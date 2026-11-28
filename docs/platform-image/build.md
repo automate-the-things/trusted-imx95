@@ -234,7 +234,9 @@ Gaps, all provisional:
   in `local.conf.template` (#14 answered). The run above is the one before that.
 - Reproducibility: the first real two-build run (2026-11-27, "Results of the
   --repro and debug builds" below) found the images **not identical**; the
-  causes are named there and the row stays open.
+  causes are named there. The fourth run (2026-11-28) is identical and
+  published; the wic differs from the third run's, so cross-run
+  reproducibility is still open.
 - The debug image was built on its own on 2026-11-27 (same section).
 - The host-tool list in the script (gcc, g++, make, git, python3, tar, xz,
   bzip2, patch, perl, unzip, wget, diffstat, chrpath, gawk, cpio, file, socat,
@@ -605,6 +607,46 @@ and `make platform-image ARGS=--repro` on a fresh double build is not rerun
 here, so no output was published and `make platform-image-verify` was not run
 on a published output. The next full `--repro` run publishes if nothing else
 differs. The reproducibility row stays open until that run.
+
+### Fourth `--repro` run with the #266 compare fix: identical, published
+
+Date: 2026-11-28 (both builds and the compare 17:55Z to 21:51Z). Checkout
+commit `3758416801978b5b9a303e31d384e7b4ad06d82d` (main with #264, plus the
+#266 narrowing of the compare's rel->rel check to reference fields),
+`platform_image_dirty=no`, manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182` (`platform-image/manifest.lock`
+unchanged), `SOURCE_DATE_EPOCH=1302044400`, `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"`, build and download directories outside the clone.
+`ARGS=--check` passed first. Each build had its own empty `SSTATE_DIR`; build B
+attempted 4716 tasks, 0 restored, all succeeded (1 warning). The published
+build took `build_seconds=6893`. No script was changed: the run exposed no
+script defect.
+
+Result: `platform-image-repro: OK, 5 artefacts identical`, and the output was
+published to `.platform-image/out/`. `make platform-image-verify
+OUT=<out dir>` passes (`OK, 5 artefacts, pins match`). Published `SHA256SUMS`,
+stamp `20261128180708`:
+
+| Artefact | Bytes | SHA-256 |
+| --- | --- | --- |
+| `.manifest` | 3166 | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` |
+| `.spdx.json` (SBOM, as shipped) | 3698968 | `f784324bcaf753ac515c7cd311bd4428226580d58a94396f2b6f381485070ed9` |
+| `.tar.zst` (rootfs) | 22452684 | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` |
+| `.wic.bmap` | 3825 | `2ff6a386a8ffc516b15eb20a4c543fb4047c702e94f9d0c049d714b1fa533371` |
+| `.wic.zst` | 39565523 | `bf8a1492c480300dc1a55642eb34deeeadc915efd298262ba14d66bfaeac9f93` |
+
+The two builds of this run are identical: wic, bmap, rootfs and manifest byte
+for byte, and the SBOM after the compare's normalisation (the shipped SBOM is
+as Yocto writes it, pending the owner's Q6 answer). The rootfs tarball and the
+manifest equal every earlier run's.
+
+Open, not investigated in this run: the `.wic.zst` and `.wic.bmap` hashes
+differ from the third run's (`c95a3c4d...`, `a1046000...`), although the
+rootfs tarball is the same. Within one `--repro` run both builds agree, so the
+difference lies in an input that changes between runs but not between the two
+builds of one run; the build stamp `IMAGE_VERSION_SUFFIX`
+(`20261128180708` here) is the first candidate, not confirmed. Reproducibility
+across runs on different days is therefore not shown yet.
 
 ## Checking an output directory (provisional)
 
