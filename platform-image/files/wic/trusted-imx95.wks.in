@@ -11,8 +11,18 @@
 # is written out so that the --diskid below is always a GUID.
 # --uuid is the GPT partition GUID; --fsuuid is the ext4 UUID and, for the vfat
 # partition, its volume id (8 hex digits, 0x prefix).
+#
+# Every filesystem partition has a --fixed-size (MiB). Without one, wic sizes
+# the ext4 root from the build host's rootfs directory: ROOTFS_SIZE (OE-core
+# image.bbclass get_rootfs_size, lstat sizes of the directories included) and
+# then `du -ks` of that directory (wic partition.py prepare_rootfs_ext). Both
+# measure the build host's file system (block allocation, directory format),
+# not the rootfs contents, so the same rootfs gave a different partition size,
+# and a different wic image, on another build tree (#160). 1024 MiB is the
+# root size docs/platform-image/emmc-layout.md gives; wic fails the build when
+# the rootfs outgrows it.
 part u-boot --source rawcopy --sourceparams="file=imx-boot.tagged" --ondisk mmcblk --no-table --align ${IMX_BOOT_SEEK} --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0001
 part /boot --source bootimg-partition --ondisk mmcblk --fstype=vfat --label boot --active --align 8192 --fixed-size 256 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0002 --fsuuid 0x5c0de001
-part / --source rootfs --ondisk mmcblk --fstype=ext4 --label root --align 8192 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0003 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0004
+part / --source rootfs --ondisk mmcblk --fstype=ext4 --label root --align 8192 --fixed-size 1024 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0003 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0004
 
 bootloader --ptable gpt --diskid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0000

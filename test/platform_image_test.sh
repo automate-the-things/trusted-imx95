@@ -480,6 +480,11 @@ wks_fixed() {
 			*--fstype=ext4*) [[ $l =~ --fsuuid[[:space:]]+$guid([[:space:]]|$) ]] || return 1 ;;
 			*--fstype=vfat*) [[ $l =~ --fsuuid[[:space:]]+0x[0-9a-f]{8}([[:space:]]|$) ]] || return 1 ;;
 			esac
+			# A filesystem partition without --fixed-size is sized from the
+			# build host's directory (du), which differs between hosts.
+			case $l in
+			*--fstype=*) [[ $l =~ --fixed-size[[:space:]]+[0-9]+([[:space:]]|$) ]] || return 1 ;;
+			esac
 			;;
 		bootloader*) [[ $l =~ --diskid[[:space:]]+$guid([[:space:]]|$) ]] && disk=1 ;;
 		esac
@@ -491,6 +496,8 @@ sed 's/ --fsuuid 0x[0-9a-f]*//' "$wks" >"$nt/wks.novfat"
 neg "a vfat partition without a fixed volume id is caught" wks_fixed "$nt/wks.novfat"
 sed 's/ --uuid [0-9a-f-]*//' "$wks" >"$nt/wks.nouuid"
 neg "a partition without --uuid is caught" wks_fixed "$nt/wks.nouuid"
+sed '/--fstype=ext4/s/ --fixed-size [0-9]*//' "$wks" >"$nt/wks.nosize"
+neg "an ext4 partition sized from the build host (no --fixed-size) is caught" wks_fixed "$nt/wks.nosize"
 
 # imx-boot reproducibility (#160): the imx-oei and imx-system-manager makefiles write the
 # build time with plain date, which ignores SOURCE_DATE_EPOCH; each bbappend carries a patch
