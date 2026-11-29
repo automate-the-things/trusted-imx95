@@ -344,6 +344,49 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an empty nonce line is refused" 2 "cannot read the nonce"
 	exec 4>&-
+	# A refused message leaves the credential unread: the nonce comes from a
+	# pipe the test still holds, and its bytes must be there after the refusal.
+	mkfifo "$tmp/mfifo"
+	exec 8<>"$tmp/mfifo"
+	nonce_unread() { # nonce_unread WHAT: the nonce line written to fd 8 is still in the pipe
+		local left=
+		IFS= read -r -t 2 left <&8 || true
+		[ "$left" = 4321 ] || fail "$1: the nonce was read (left in the pipe: '$left')"
+	}
+	printf '4321\n' >&8
+	rm -f "$tmp/hsm.log" "$tmp/got.msg"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg.big" 3<&8
+	check "an over-long message is refused with the nonce pipe open" 2 "cannot read the message from fd 6"
+	no_hsm_call "over-long message, nonce on a pipe"
+	nonce_unread "over-long message"
+	# A terminal on the message fd is refused without reading it or the nonce.
+	# The pty's master end stays open in the child, so a read of the slave
+	# would block until the timeout (exit 124) instead of failing.
+	printf '4321\n' >&8
+	rm -f "$tmp/hsm.log" "$tmp/got.msg"
+	if command -v python3 >/dev/null 2>&1; then
+		# shellcheck disable=SC2016 # Python source, not shell
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run python3 -I -c '
+import os, sys
+m, s = os.openpty()
+os.set_inheritable(m, True)
+os.dup2(s, 6)
+os.execvp(sys.argv[1], sys.argv[1:])
+' timeout 5 "$tmp/ele_cli" 5 3 sign 7 6 3<&8
+	elif command -v script >/dev/null 2>&1; then
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run script -qec "timeout 5 '$tmp/ele_cli' 5 3 sign 7 6 6<>/dev/tty 3<&8" /dev/null
+	else
+		echo "SKIP: a terminal on the message fd: neither python3 nor script(1) is installed"
+		OUT=skip
+	fi
+	if [ "$OUT" != skip ]; then
+		check "a terminal on the message fd is refused" 2 "cannot read the message from fd 6"
+		no_hsm_call "terminal message fd"
+		nonce_unread "terminal message fd"
+	else
+		IFS= read -r -t 2 _ <&8 || true
+	fi
+	exec 8>&-
 	for i in $(seq 0 63); do printf '%b' "\\x$(printf '%02x' $(((3 * i + 1) & 255)))"; done >"$tmp/sig.bin"
 	rm -f "$tmp/hsm.log"
 	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >"$tmp/sig.out"
