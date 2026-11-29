@@ -367,6 +367,30 @@ tfa_tag() {
 	}
 }
 step tfa-tag tfa_tag
+echo "imx-atf: tag ${pin[TFA_TAG]} peels to ${pin[TFA_COMMIT]}"
+# tfa_cites: the imx-atf lines the docs cite (af9eb2c
+# plat/imx/imx9/imx95/platform.mk:63-64, include/platform_def.h:33-34) say
+# what the lock pins, in the fetched tree; the first line that differs fails.
+cite_line() { # <file> <line> <want>: the line, blanks squeezed, equals want
+	local rel=${1#"$work/src/tfa/"} got
+	[ -f "$1" ] || { echo "imx-atf cites: $rel is missing"; return 1; }
+	got=$(sed -n "${2}p" "$1" | tr -s '[:space:]' ' ')
+	got=${got% }
+	[ "$got" = "$3" ] || { echo "imx-atf cites: $rel:$2 is '$got', want '$3'"; return 1; }
+}
+# BL32_BASE/BL32_SIZE are the cited defaults (a lock that moves BL32 overrides
+# them on the make line); BL31 is the lock's pin, which nothing overrides.
+tfa_bl32_base=0x8C000000 tfa_bl32_size=0x02000000
+tfa_cites() {
+	local d=$work/src/tfa/plat/imx/imx9/imx95 limit
+	limit=$(printf '0x%08X' $((pin[BL31_BASE] + pin[BL31_SIZE])))
+	cite_line "$d/platform.mk" 63 "BL32_BASE ?= $tfa_bl32_base" &&
+		cite_line "$d/platform.mk" 64 "BL32_SIZE ?= $tfa_bl32_size" &&
+		cite_line "$d/include/platform_def.h" 33 "#define BL31_BASE U(${pin[BL31_BASE]})" &&
+		cite_line "$d/include/platform_def.h" 34 "#define BL31_LIMIT U($limit)"
+}
+step tfa-cites tfa_cites
+echo "imx-atf cites: OK (platform.mk:63-64 BL32_BASE $tfa_bl32_base BL32_SIZE $tfa_bl32_size, platform_def.h:33-34 BL31 ${pin[BL31_BASE]} to $(printf '0x%08X' $((pin[BL31_BASE] + pin[BL31_SIZE]))))"
 step src-optee fetch_src optee "${pin[OPTEE_REPO]}" "${pin[OPTEE_COMMIT]}"
 step src-ftpm fetch_src ftpm "${pin[FTPM_REPO]}" "${pin[FTPM_COMMIT]}"
 step src-mstpm fetch_src mstpm "${pin[MSTPM_REPO]}" "${pin[MSTPM_COMMIT]}"

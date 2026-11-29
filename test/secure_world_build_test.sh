@@ -410,7 +410,17 @@ fetch)
 	# another when STUB_TAG_MOVED is set.
 	case "${!#}" in
 	refs/tags/*) echo "${!#}" >"$dir/.stubtag"; [ -z "${STUB_TAG_MOVED:-}" ] || echo 1111111111111111111111111111111111111111 >"$dir/.stubhead" ;;
-	*) echo "${!#}" >"$dir/.stubhead" ;;
+	*)
+		echo "${!#}" >"$dir/.stubhead"
+		# The imx-atf lines the docs cite, at their lines (platform.mk:63-64,
+		# platform_def.h:33-34); STUB_CITE_SIZE changes one, STUB_CITE_SHIFT
+		# moves platform_def.h's up a line.
+		if [ "${dir##*/}" = tfa ]; then
+			p=$dir/plat/imx/imx9/imx95
+			mkdir -p "$p/include"
+			{ for i in $(seq 62); do echo "# $i"; done; printf 'BL32_BASE\t\t?=\t0x8C000000\nBL32_SIZE ?= %s\n$(eval $(call add_define,BL32_BASE))\n' "${STUB_CITE_SIZE:-0x02000000}"; } >"$p/platform.mk"
+			{ for i in $(seq $((32 - ${STUB_CITE_SHIFT:-0}))); do echo "/* $i */"; done; printf '#define BL31_BASE\t\t\tU(0x8A200000)\n#define BL31_LIMIT\t\t\tU(0x8A240000)\n'; } >"$p/include/platform_def.h"
+		fi ;;
 	esac ;;
 checkout) ;;
 rev-parse)
@@ -497,6 +507,9 @@ nothing_published() { [ ! -e "$TMP_ROOT/$1/out/SHA256SUMS" ] && [ ! -e "$TMP_ROO
 
 fullrun ok "$oklock"
 check "an offline build reaches publication" 0 "secure-world-build: OK" "bl31.bin" "tee.bin"
+check "the build prints the imx-atf tag peel and cites lines" 0 \
+	"imx-atf: tag lf-6.18.37-2.1.0 peels to af9eb2c1748ee3abc0ead7dc76e462f50c573036" \
+	"imx-atf cites: OK (platform.mk:63-64 BL32_BASE 0x8C000000 BL32_SIZE 0x02000000, platform_def.h:33-34 BL31 0x8A200000 to 0x8A240000)"
 expect "the artefacts are published" test -s "$TMP_ROOT/ok/out/bl31.bin" -a -s "$TMP_ROOT/ok/out/tee.bin" -a -s "$TMP_ROOT/ok/out/build-info.txt"
 sums_verify() { (cd "$1" && sha256sum -c --quiet SHA256SUMS); }
 expect "the published SHA256SUMS verifies" sums_verify "$TMP_ROOT/ok/out"
@@ -595,6 +608,18 @@ expect "build-info.txt records the TF-A tag" has_line "tfa: $(lock_value "$good"
 fullrun tagmoved "$oklock" STUB_TAG_MOVED=1
 check "a TF-A tag that does not peel to TFA_COMMIT stops the build" nonzero "tfa-tag failed" "tag $(lock_value "$good" TFA_TAG) peels to 1111111111111111111111111111111111111111"
 expect "a moved tag publishes nothing" nothing_published tagmoved
+case $OUT in *"imx-atf: tag"*) fail "a moved tag prints no peel line" "it printed one" ;; *) pass "a moved tag prints no peel line" ;; esac
+# The cited imx-atf lines: one that says another value, and lines moved off
+# their cited numbers, each stop the build naming the line.
+fullrun citesize "$oklock" STUB_CITE_SIZE=0x04000000
+check "an imx-atf whose cited BL32_SIZE line differs stops the build" nonzero "tfa-cites failed" \
+	"imx-atf cites: plat/imx/imx9/imx95/platform.mk:64 is 'BL32_SIZE ?= 0x04000000', want 'BL32_SIZE ?= 0x02000000'"
+expect "a differing cite publishes nothing" nothing_published citesize
+case $OUT in *"imx-atf cites: OK"*) fail "a differing cite prints no OK line" "it printed one" ;; *) pass "a differing cite prints no OK line" ;; esac
+fullrun citeshift "$oklock" STUB_CITE_SHIFT=1
+check "an imx-atf whose cited platform_def.h lines moved stops the build" nonzero "tfa-cites failed" \
+	"imx-atf cites: plat/imx/imx9/imx95/include/platform_def.h:33 is '#define BL31_LIMIT U(0x8A240000)', want '#define BL31_BASE U(0x8A200000)'"
+expect "moved cites publish nothing" nothing_published citeshift
 
 # The BL31 build call (the only make call in the TF-A tree): its platform is the
 # TFA_PLAT of the lock (read here with the script's NAME=value rule, not typed
