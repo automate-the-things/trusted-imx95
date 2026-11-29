@@ -4,15 +4,19 @@
 #  1. Every tree is a github.com/nxp-imx https URL, its pin is 40 hex and
 #     equals the pin file:key it cites, imx-secure-enclave is listed at the
 #     secure-key-handling pin, and the vendor steps pass no secret.
-#  2. Each rule broken in a copy is refused (a go-xkms URL among them).
+#  2. Each rule broken in a copy is refused (a go-xkms URL among them, and
+#     each git setting the vendor calls need, deleted one at a time).
 #  3. The fetch step's own script, run with a fake git: a good tree is kept
-#     read-only; a pin the PR head's lockfile changes is the one fetched; a
-#     head pin that is malformed, twice, missing or behind a link, a failed
-#     fetch or a HEAD other than the pin drops the tree, prints an ::error
-#     line, fails the step without a pipeline error, and the prompt's vendor
-#     block then says vendor context was not available. So does a tree whose
-#     files are each under the budget but together over it, in the checkout,
-#     in .git, or growing while git runs (the run's budget is 4 MiB).
+#     read-only; when the PR head's lockfile moves the pin, the base pin is
+#     still the one fetched and the prompt names both pins as unverified; a
+#     head pin that is malformed, twice, missing or behind a link gets the
+#     base tree too, and fails the step. A failed fetch or a HEAD other than
+#     the pin drops the tree, prints an ::error line, fails the step without
+#     a pipeline error, and the prompt's vendor block then says vendor context
+#     was not available. So does a tree whose files are each under the budget
+#     but together over it, in the checkout, in .git, or growing while git
+#     runs (4 MiB a tree in the run), and a tree that would take the trees
+#     together over their budget (6 MiB in the run).
 # The mutations are Python expressions whose $ names are workflow text.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -84,8 +88,23 @@ refused "a fetch step that stops the review" \
 	's.replace("        id: vendor\n        if: steps.guard.outputs.requested == '"'"'true'"'"' && steps.guard.outputs.skip == '"'"''"'"' && steps.guard.outputs.nocode != '"'"'true'"'"'\n        continue-on-error: true\n", "        id: vendor\n        if: steps.guard.outputs.requested == '"'"'true'"'"' && steps.guard.outputs.skip == '"'"''"'"' && steps.guard.outputs.nocode != '"'"'true'"'"'\n", 1)'
 refused "a fetch step that dies" \
 	's.replace("              miss \"$name\" \"could not fetch", "              die \"could not fetch", 1)'
-refused "a fetch of the base pin, not the head's" \
-	's.replace("            pin=$hp\n", "            : \"$hp\"\n", 1)'
+refused "a fetch of the head's pin, not the base's" \
+	's.replace("            # The aggregate budget: what", "            pin=$hp\n            # The aggregate budget: what", 1)'
+refused "a moved pin kept out of the prompt" \
+	's.replace("              cat \"$WORK/vendor.pins\"\n", "              :\n", 1)'
+refused "an unreadable head pin that passes the step" \
+	's.replace(" && [ -z \"$pinbad\" ]\n", "\n", 1)'
+# Each git setting of the vendor calls, deleted alone.
+refused "git without env -i" \
+	's.replace("            env -i PATH=\"$PATH\" HOME=\"$scratch\"", "            env PATH=\"$PATH\" HOME=\"$scratch\"", 1)'
+for setting in protocol.allow=never core.hooksPath=/dev/null submodule.recurse=false \
+	transfer.fsckObjects=true fetch.fsckObjects=true; do
+	refused "git without $setting" "s.replace('-c $setting ', '', 1)"
+done
+refused "no cap on the trees together" \
+	's.replace("cap=$(( total_kib - used_kib ))", "cap=$max_kib", 1)'
+refused "a scratch directory in /tmp" \
+	's.replace("scratch=\"$DEPS.vendor-scratch\"", "scratch=$(mktemp -d)", 1)'
 refused "a head pin taken unchecked" \
 	's.replace("[[ ${vals[0]} =~ ^[0-9a-f]{40}$ ]]", "[[ -n ${vals[0]} ]]", 1)'
 refused "no watchdog while git runs" \
@@ -97,18 +116,23 @@ refused "a review gated on the vendor fetch" \
 
 # --- 3. the fetch step and the prompt block, run ----------------------------
 python3 -I "$check" extract "$wf" fetch "$tmp/fetch.sh" || bad "extract the fetch step"
-# The run's budget: 4 MiB a tree, not 1 GiB (the per-file limit with it).
+# The run's budget: 4 MiB a tree, not 1 GiB (the per-file limit with it),
+# and 6 MiB all trees together, not 2 GiB.
 python3 -I -c 'import sys
-p = sys.argv[1]; s = open(p).read(); old = "max_kib=$(( 1024 * 1024 ))"
-assert s.count(old) == 1, "no max_kib line"
-open(p, "w").write(s.replace(old, "max_kib=4096"))' "$tmp/fetch.sh" || bad "set the run's budget"
+p = sys.argv[1]; s = open(p).read()
+for old, new in (("max_kib=$(( 1024 * 1024 ))", "max_kib=4096"),
+                 ("total_kib=$(( 2 * 1024 * 1024 ))", "total_kib=6144")):
+    assert s.count(old) == 1, "no line " + old
+    s = s.replace(old, new)
+open(p, "w").write(s)' "$tmp/fetch.sh" || bad "set the run's budget"
 python3 -I "$check" extract "$wf" prompt "$tmp/prompt.sh" || bad "extract the prompt block"
 pin=1111111111111111111111111111111111111111
 bin="$tmp/bin"
 mkdir -p "$bin"
 # A fake git: its mode comes from a file beside it (the step runs git under
 # env -i). ok: the tree gets a file and a symbolic link, and HEAD is the
-# commit fetched (kept in the file "fetched"); fail: fetch fails; mismatch:
+# commit fetched (kept in the file "fetched"); big: the checkout has a 3 MiB
+# file too; fail: fetch fails; mismatch:
 # HEAD is another commit; many: the checkout is 1500 files of 4 KiB; store:
 # the fetch writes 8 packs of 1 MiB; slow: the fetch writes a 256 KiB pack
 # every 0.05 s, up to 400 (counted in "written"), until it is killed.
@@ -133,7 +157,8 @@ checkout) echo 'int main(void) { return 0; }' > main.c; ln -s /etc/hostname link
 	if [ "$mode" = many ]; then
 		mkdir -p many
 		for i in $(seq 1500); do head -c 4096 /dev/zero > "many/f$i" || exit 1; done
-	fi ;;
+	fi
+	[ "$mode" != big ] || head -c 3145728 /dev/zero > big.bin ;;
 rev-parse) if [ "$mode" = mismatch ]; then echo 2222222222222222222222222222222222222222; else cat "$here/fetched"; fi ;;
 *) exit 1 ;;
 esac
@@ -165,7 +190,13 @@ shopt -s inherit_errexit
 umask 077
 die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
 LIB
-	printf 'tree https://github.com/nxp-imx/tree %s some/file.lock:key\n' "$pin" > "$tmp/run/work/vendor.trees"
+	# The base lists ${ntrees:-1} trees: tree, tree2, tree3 ...
+	local i t
+	: > "$tmp/run/work/vendor.trees"
+	for i in $(seq "${ntrees:-1}"); do
+		t=tree; [ "$i" -eq 1 ] || t=tree$i
+		printf '%s https://github.com/nxp-imx/%s %s some/file.lock:key\n' "$t" "$t" "$pin" >> "$tmp/run/work/vendor.trees"
+	done
 	rc=0
 	WORK="$tmp/run/work" DEPS="$tmp/run/deps" GITHUB_WORKSPACE="$tmp/run/ws" PATH="$bin:$PATH" \
 		bash "$tmp/fetch.sh" > "$tmp/run/out" 2>&1 || rc=$?
@@ -178,8 +209,9 @@ dest="$tmp/run/deps/vendor/tree@$pin"
 if [ "$rc" -eq 0 ] && [ -f "$dest/main.c" ] && [ ! -e "$dest/.git" ] && [ ! -L "$dest/link" ] &&
 	[ ! -w "$dest/main.c" ] && [ ! -w "$dest" ] && [ "$(stat -c %a "$dest/main.c")" = 444 ] &&
 	[ ! -s "$tmp/run/work/vendor.missing" ] && [ ! -e "$tmp/run/work/error" ] &&
+	[ ! -s "$tmp/run/work/vendor.pins" ] && [ ! -e "$tmp/run/deps.vendor-scratch" ] &&
 	has "$tmp/run/work/vendor.md" "tree: https://github.com/nxp-imx/tree at commit $pin"; then
-	pass "a good tree is kept read-only (readable), without .git or links"
+	pass "a good tree is kept read-only (readable), without .git or links, its scratch gone"
 else
 	bad "a good tree: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
 fi
@@ -227,34 +259,55 @@ for mode in many store slow; do
 	fi
 done
 
-# The head bumps the pin: the head's commit is fetched, not the base's.
+# The head moves the pin: the base's commit is fetched, never the head's
+# (a forge serves a fork's commit through the parent URL), and the prompt
+# names the old and the new pin and says the new one is not verified.
 new=3333333333333333333333333333333333333333
 run_fetch ok "pin=$new"
-dest="$tmp/run/deps/vendor/tree@$new"
-if [ "$rc" -eq 0 ] && [ -f "$dest/main.c" ] && [ ! -e "$tmp/run/deps/vendor/tree@$pin" ] &&
-	[ "$(cat "$bin/fetched")" = "$new" ] && [ ! -s "$tmp/run/work/vendor.missing" ] &&
-	has "$tmp/run/work/vendor.md" "tree: https://github.com/nxp-imx/tree at commit $new" &&
-	has "$tmp/run/prompt" "at commit $new"; then
-	pass "a head pin that differs from the base: the head's commit is fetched"
+dest="$tmp/run/deps/vendor/tree@$pin"
+if [ "$rc" -eq 0 ] && [ -f "$dest/main.c" ] && [ ! -e "$tmp/run/deps/vendor/tree@$new" ] &&
+	[ "$(cat "$bin/fetched")" = "$pin" ] && [ ! -s "$tmp/run/work/vendor.missing" ] &&
+	has "$tmp/run/work/vendor.md" "tree: https://github.com/nxp-imx/tree at commit $pin" &&
+	! has "$tmp/run/work/vendor.md" "$new" && has "$tmp/run/out" "::warning title=Vendor context::" &&
+	has "$tmp/run/prompt" "## Vendor pins the change moves" &&
+	has "$tmp/run/prompt" "the pin some/file.lock:key from $pin (old, the base) to $new (new)" &&
+	has "$tmp/run/prompt" "the provenance of the new pin is not verified." &&
+	has "$tmp/run/prompt" "at commit $pin"; then
+	pass "a head pin that differs from the base: only the base pin is fetched, the prompt names old and new as unverified"
 else
-	bad "a head pin that differs from the base: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
+	bad "a head pin that differs from the base: rc=$rc fetched=$(cat "$bin/fetched" 2>/dev/null) $(tr '\n' ' ' < "$tmp/run/out") prompt: $(tr '\n' ' ' < "$tmp/run/prompt")"
 fi
 
-# A head pin that does not read as one 40-hex commit: no fetch, the tree is
-# dropped, the step fails, the review still gets its prompt.
+# A head pin that does not read as one 40-hex commit: the base pin is
+# fetched, the prompt says so, and the step fails.
 for head in "text=key=3333" "text=key=\$(touch $tmp/ran)" "text=key=$new
 key=$new" "text=other=$new" missing link; do
 	run_fetch ok "$head"
 	label=${head//$'\n'/;}
 	if [ "$rc" -ne 0 ] && has "$tmp/run/out" "::error title=Vendor context::vendor tree tree:" &&
-		[ ! -e "$bin/fetched" ] && [ ! -e "$tmp/ran" ] && [ -z "$(ls -A "$tmp/run/deps/vendor")" ] &&
-		has "$tmp/run/work/vendor.missing" "(the base pins $pin)" && [ ! -e "$tmp/run/work/error" ] &&
-		has "$tmp/run/prompt" "## Vendor context not available" && ! has "$tmp/run/prompt" "## Vendor sources"; then
-		pass "a bad head pin ($label): no fetch, the step fails, the review runs without the tree"
+		[ "$(cat "$bin/fetched")" = "$pin" ] && [ ! -e "$tmp/ran" ] &&
+		[ -f "$tmp/run/deps/vendor/tree@$pin/main.c" ] && [ ! -e "$tmp/run/work/error" ] &&
+		has "$tmp/run/work/vendor.pins" "The tree above is at the base pin $pin" &&
+		has "$tmp/run/prompt" "## Vendor pins the change moves" && has "$tmp/run/prompt" "## Vendor sources"; then
+		pass "a bad head pin ($label): the base pin is fetched, the prompt says so, the step fails"
 	else
 		bad "a bad head pin ($label): rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
 	fi
 done
+
+# The trees together: two trees of about 3 MiB each fit the 4 MiB a tree,
+# not the 6 MiB of all trees; the first is kept, the second dropped.
+ntrees=2 run_fetch big
+if [ "$rc" -ne 0 ] && [ -f "$tmp/run/deps/vendor/tree@$pin/big.bin" ] &&
+	[ ! -e "$tmp/run/deps/vendor/tree2@$pin" ] &&
+	has "$tmp/run/out" "::error title=Vendor context::vendor tree tree2:" &&
+	has "$tmp/run/out" "of the 6144 KiB for all vendor trees together are taken" &&
+	has "$tmp/run/work/vendor.missing" "- tree2:" && ! has "$tmp/run/work/vendor.missing" "- tree:" &&
+	[ ! -e "$tmp/run/work/error" ] && [ ! -e "$tmp/run/deps.vendor-scratch" ]; then
+	pass "over the budget of all trees together: the tree that passes it is dropped ($(grep -o 'vendor tree tree2: [^;]*' "$tmp/run/out"))"
+else
+	bad "the trees together: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
+fi
 
 # A fetch step that never ran: the prompt still says so.
 chmod -R u+w "$tmp/run"

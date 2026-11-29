@@ -134,14 +134,37 @@ def check(wf, root):
             errs.append(f"the vendor fetch step lacks '{need}'")
     if not re.search(r'if \[ "\$got" != "\$pin" \]; then\n\s*miss ', fbody):
         errs.append("the vendor fetch step does not drop a tree whose HEAD is not the pin")
+    # The base pin is the one fetched (Tenant security read on #273): a pin
+    # the PR head writes is named in the prompt, never fetched.
     if 'src_root=$(realpath -e "$GITHUB_WORKSPACE/src")' not in fbody or \
-            not re.search(r'if ! hp=\$\(head_pin "\$src"\); then\n\s*miss ', fbody) or \
-            not re.search(r'\n\s*pin=\$hp\n', fbody):
-        errs.append("the vendor fetch step does not fetch the pin the PR head's file:key holds"
-                    " (or drop the tree when it is not one 40-hex commit)")
+            'if ! hp=$(head_pin "$src"); then' not in fbody or \
+            'elif [ "$hp" != "$pin" ]; then' not in fbody or \
+            fbody.count('>> "$WORK/vendor.pins"') != 2 or \
+            re.search(r"\bpin=\"?\$\{?hp\b", fbody):
+        errs.append("the vendor fetch step does not fetch the base pin and name a pin the PR head"
+                    " moves in $WORK/vendor.pins")
+    if 'cat "$WORK/vendor.pins"' not in code(review) or \
+            "the provenance of the new pin is not verified." not in fbody:
+        errs.append("the prompt does not name the pins the PR moves, or not as unverified")
+    # The git calls run with no environment and no configuration but these.
+    m = re.search(r"\n(\s*)vgit\(\) \{\n(.*?)\n\1\}", fbody, re.S)
+    vgit = m.group(2) if m else ""
+    if not re.match(r"\s*env -i PATH=", vgit):
+        errs.append("the vendor git calls do not start from env -i")
+    for need in ("-c protocol.allow=never", "-c protocol.https.allow=always",
+                 "-c core.hooksPath=/dev/null", "-c submodule.recurse=false",
+                 "-c transfer.fsckObjects=true", "-c fetch.fsckObjects=true"):
+        if need not in vgit:
+            errs.append(f"the vendor git calls lack '{need}'")
+    # One budget for all trees together, and no scratch under /tmp.
+    for need in ("total_kib=", "cap=$(( total_kib - used_kib ))", "used_kib=$(( used_kib + kib ))"):
+        if need not in fbody:
+            errs.append(f"the vendor fetch step lacks '{need}' (no cap on all vendor trees together)")
+    if 'scratch="$DEPS.vendor-scratch"' not in fbody or "mktemp" in fbody or "/tmp" in fbody:
+        errs.append("the vendor fetch step's scratch directory is not beside $DEPS (it is under /tmp)")
     # The aggregate budget (Codex round 2 on #273): a watchdog over the whole
     # tree while git runs, and a measure with .git in it when git ends.
-    for need in ('if ! fetch_bounded "$tree" "$url" "$pin"; then', 'killtree "$pid"',
+    for need in ('if ! fetch_bounded "$tree" "$url" "$pin" "$cap"; then', 'killtree "$pid"',
                  'kib=$(du -sk "$tree" 2>/dev/null | cut -f1 || true)'):
         if need not in fbody:
             errs.append(f"the vendor fetch step lacks '{need}' (the tree's total size is not bounded while git runs)")
@@ -150,6 +173,8 @@ def check(wf, root):
         errs.append("the vendor fetch step does not measure the tree with .git in it before removing .git")
     if not re.search(r"\[\[ \$\{vals\[0\]\} =~ \^\[0-9a-f\]\{40\}\$ \]\]", fbody):
         errs.append("the vendor fetch step does not check the head pin is 40 hex")
+    if not re.search(r'\[ "\$\{#missing\[@\]\}" -eq 0 \] && \[ -z "\$pinbad" \]\n', fbody):
+        errs.append("the vendor fetch step does not fail on a head pin it cannot read")
     begins = [i for i, l in enumerate(chk) if l.strip() == BEGIN]
     ends = [i for i, l in enumerate(chk) if l.strip() == END]
     if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:
