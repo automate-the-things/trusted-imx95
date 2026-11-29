@@ -104,6 +104,20 @@ start)
 				tail -n +2 "$R/proc/net/tcp"
 			} >"$R/proc/net/tcp.new" && mv "$R/proc/net/tcp.new" "$R/proc/net/tcp"
 		fi
+		# run/tcp6 names the daemon's IPv6 bind (wild, addr or mapped): its
+		# socket is then only in tcp6, after another daemon's port-22 listener
+		# on 2001:db8::22 whose inode xkmsd does not hold (RFC 3849 addresses)
+		if [ -e "$R/run/tcp6" ]; then
+			case $(cat "$R/run/tcp6") in
+			addr) six=B80D0120000000000000000005000000 ;;  # 2001:db8::5
+			mapped) six=0000000000000000FFFF0000070200C0 ;; # ::ffff:192.0.2.7
+			*) six=00000000000000000000000000000000 ;;      # ::
+			esac
+			head -n 1 "$R/proc/net/tcp" >"$R/proc/net/tcp.new" && mv "$R/proc/net/tcp.new" "$R/proc/net/tcp"
+			printf '%s\n' '  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode' \
+				'   0: B80D0120000000000000000022000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 77778 1 0 0' \
+				"   1: $six:20FB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345 1 0 0" >"$R/proc/net/tcp6"
+		fi
 		;;
 	esac
 	;;
@@ -183,9 +197,9 @@ body=$(cat "$R/usr/local/bin/xkmsd")
 [ "$(cat "$R/run/state")" = active ] || exit 0
 case $body in *NOLISTEN*) exit 0 ;; esac
 if [ "$tool" = ss ]; then
-	echo 'LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:* users:(("xkmsd",pid=4242,fd=3))'
+	echo "LISTEN 0 4096 ${FAKE_LADDR:-0.0.0.0:8443} 0.0.0.0:* users:((\"xkmsd\",pid=4242,fd=3))"
 else
-	echo 'tcp 0 0 0.0.0.0:8443 0.0.0.0:* LISTEN 4242/xkmsd'
+	echo "tcp 0 0 ${FAKE_LADDR:-0.0.0.0:8443} 0.0.0.0:* LISTEN 4242/xkmsd"
 fi
 EOF
 	chmod +x "$FAKE_OPT/$tool/$tool"
@@ -490,6 +504,35 @@ ok "probe /proc only, another listener first: deploy succeeds" [ "$RC" = 0 ]
 ok "probe /proc only, another listener first: the fixture lists port 22 first" bash -c 'sed -n 2p "$1" | grep -q ":0016 "' _ "$R/proc/net/tcp"
 ok "probe /proc only, another listener first: the daemon's port 8443 is probed" out_has "$R/run/curl.argv" ":8443/v1/barrier/status"
 ok "probe /proc only, another listener first: port 22 is never probed" out_lacks "$R/run/curl.argv" ":22/"
+# the daemon's socket only in /proc/net/tcp6 (a Go ":8443" bind), XKMS_PORT unset
+n=20
+for six in wild:192.0.2.10 addr:'[2001:db8:0:0:0:0:0:5]' mapped:192.0.2.7 uihost:'[2001:db8::9]'; do
+	mode=${six%%:*} want=${six#*:} n=$((n + 1))
+	R=$tmp/board-tcp6-$mode
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	if [ "$mode" = uihost ]; then echo wild >"$R/run/tcp6"; else echo "$mode" >"$R/run/tcp6"; fi
+	uih=""
+	[ "$mode" != uihost ] || uih=2001:db8::9
+	XKMS_UI_HOST=$uih XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-tcp6-$mode.log" board.invalid "$tmp/b-new"
+	ok "probe tcp6 only ($mode): deploy succeeds" [ "$RC" = 0 ]
+	# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+	ok "probe tcp6 only ($mode): the fixture has no IPv4 listener" bash -c '[ "$(wc -l <"$1")" = 1 ]' _ "$R/proc/net/tcp"
+	ok "probe tcp6 only ($mode): the daemon is probed at https://$want:8443" out_has "$R/run/curl.argv" "https://$want:8443/v1/barrier/status"
+	ok "probe tcp6 only ($mode): the unowned port-22 listener listed first is skipped" out_lacks "$R/run/curl.argv" ":22/"
+done
+# ss and netstat reporting an IPv6 listener: the same URL forms
+for six in 'ss|[2001:db8::5]:8443|[2001:db8::5]' 'netstat|2001:db8::5:8443|[2001:db8::5]' \
+	'ss|[::]:8443|192.0.2.10' 'netstat|:::8443|192.0.2.10' 'ss|[::ffff:192.0.2.7]:8443|192.0.2.7'; do
+	probe=${six%%|*} rest=${six#*|} want=${six##*|} n=$((n + 1))
+	laddr=${rest%|*}
+	R=$tmp/board-$probe-v6-$n
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	FAKE_LADDR=$laddr FAKE_TOOLS=$probe XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-$probe-v6-$n.log" board.invalid "$tmp/b-new"
+	ok "probe $probe, IPv6 listener $laddr: deploy succeeds" [ "$RC" = 0 ]
+	ok "probe $probe, IPv6 listener $laddr: probed at https://$want:8443" out_has "$R/run/curl.argv" "https://$want:8443/v1/barrier/status"
+done
 R=$tmp/board-proc-noport
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R

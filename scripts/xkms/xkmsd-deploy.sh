@@ -18,7 +18,7 @@
 #   XKMS_SETTLE       seconds the unit must stay up after the check (3)
 #   XKMS_MIN_FREE_KB  free space to leave after the backup, in KiB (51200)
 #   XKMS_PORT         TCP port the listener must be on (any port if unset); the
-#                     board needs one of ss, netstat or /proc/net/tcp
+#                     board needs one of ss, netstat or /proc/net/tcp{,6}
 #   XKMS_STAMP        backup name (default: the UTC time now); tests set it
 #   XKMS_FAKE_ROOT    prefix for every board path; tests only, empty on a board
 set -uo pipefail
@@ -175,8 +175,8 @@ r_stop() { # r_stop <who>: stop the unit, then prove nothing of it still runs
 r_preflight() { # r_preflight <new binary KiB>
 	r_init
 	command -v systemctl >/dev/null || { echo "board: no systemctl"; return 1; }
-	type ss >/dev/null 2>&1 || type netstat >/dev/null 2>&1 || [ -r "$R/proc/net/tcp" ] ||
-		{ echo "board: none of ss, netstat or /proc/net/tcp, cannot check the listener"; return 1; }
+	type ss >/dev/null 2>&1 || type netstat >/dev/null 2>&1 || [ -r "$R/proc/net/tcp" ] || [ -r "$R/proc/net/tcp6" ] ||
+		{ echo "board: none of ss, netstat or /proc/net/tcp{,6}, cannot check the listener"; return 1; }
 	systemctl cat "$UNIT" >/dev/null 2>&1 || { echo "board: unit $UNIT does not exist"; return 1; }
 	[ -x "$BIN" ] || { echo "board: $BIN is missing"; return 1; }
 	[ -d "$ETC" ] || { echo "board: $ETC is missing"; return 1; }
@@ -338,7 +338,7 @@ r_health() { # r_health [<go-xkms commit>]
 }
 
 r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the host)
-	local p line a="" la st hx port h ino
+	local p line a="" la st hx port h ino t w6
 	p=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)
 	[ "${p:-0}" != 0 ] || return 1
 	if type ss >/dev/null 2>&1; then
@@ -357,24 +357,36 @@ r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the
 			break
 		done < <(netstat -ltnp 2>/dev/null)
 	fi
-	if [ -z "$a" ] && [ -r "$R/proc/net/tcp" ]; then
+	for t in tcp tcp6; do
+		[ -z "$a" ] && [ -r "$R/proc/net/$t" ] || continue
 		while read -r _ la _ st _ _ _ _ _ ino _; do
 			[ "$st" = 0A ] || continue
 			hx=${la%%:*}
 			port=$((16#${la##*:}))
 			[ -z "${PORT:-}" ] || [ "$port" = "$PORT" ] || continue
-			[ ${#hx} = 8 ] || continue
+			[ ${#hx} = 8 ] || [ ${#hx} = 32 ] || continue
 			# only a socket xkmsd holds open, never another daemon's listener
 			r_owns "$p" "$ino" || continue
-			a="$((16#${hx:6:2})).$((16#${hx:4:2})).$((16#${hx:2:2})).$((16#${hx:0:2})):$port"
+			a="$(r_hexaddr "$hx"):$port"
 			break
-		done <"$R/proc/net/tcp"
+		done <"$R/proc/net/$t"
+	done
+	if [ -z "$a" ]; then
+		# nothing found: XKMS_UI_HOST with XKMS_PORT still names the listener
+		# r_health already saw
+		[ -n "${UIHOST:-}" ] && [ -n "${PORT:-}" ] || return 1
+		echo "$(r_uihost):$PORT"
+		return 0
 	fi
-	[ -n "$a" ] || return 1
 	port=${a##*:}
 	h=${a%:*}
+	h=${h#\[}
+	h=${h%\]}
+	case $h in ::ffff:*.*) h=${h#::ffff:} ;; esac
+	w6=0
+	[ "$h" != "::" ] || w6=1
 	case $h in
-	"0.0.0.0" | "*" | "[::]" | "::" | "")
+	"0.0.0.0" | "*" | "::" | "")
 		# a wildcard bind: the board's first address. BusyBox hostname has no -I.
 		h=""
 		read -r h _ < <(hostname -I 2>/dev/null) || :
@@ -382,11 +394,36 @@ r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the
 			read -r _ _ _ h _ < <(ip -4 -o addr show scope global 2>/dev/null) || :
 			h=${h%/*}
 		fi
+		case $h in *:*) h="[$h]" ;; esac # hostname -I may list IPv6 first
+		# no address at all: an IPv6 wildcard still answers on loopback
+		[ -n "$h" ] || [ "$w6" = 0 ] || h="[::1]"
 		;;
+	*:*) h="[$h]" ;; # an IPv6 literal goes in brackets in a URL
 	esac
-	[ -z "${UIHOST:-}" ] || h=$UIHOST
+	[ -z "${UIHOST:-}" ] || h=$(r_uihost)
 	[ -n "$h" ] || return 1
 	echo "$h:$port"
+}
+r_uihost() { # r_uihost: UIHOST for a URL (an IPv6 literal in brackets)
+	case $UIHOST in *:*) echo "[$UIHOST]" ;; *) echo "$UIHOST" ;; esac
+}
+r_hexaddr() { # r_hexaddr <hex>: a /proc/net/tcp{,6} local address as text
+	local hx=$1 w i g=""
+	if [ ${#hx} = 8 ]; then
+		echo "$((16#${hx:6:2})).$((16#${hx:4:2})).$((16#${hx:2:2})).$((16#${hx:0:2}))"
+		return
+	fi
+	# tcp6: four 32-bit words, each in host (little-endian) byte order
+	case $hx in
+	00000000000000000000000000000000) echo "::"; return ;;
+	0000000000000000FFFF0000*) echo "::ffff:$(r_hexaddr "${hx:24:8}")"; return ;;
+	esac
+	for i in 0 8 16 24; do
+		w=${hx:i:8}
+		w=${w:6:2}${w:4:2}${w:2:2}${w:0:2}
+		g="$g:$(printf '%x' "$((16#${w:0:4}))"):$(printf '%x' "$((16#${w:4:4}))")"
+	done
+	echo "${g#:}"
 }
 
 r_sealed() { # r_sealed <addr>: prints true or false from /v1/barrier/status; 1 on no answer
@@ -652,7 +689,7 @@ board() {
 	{
 		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-}" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_listening r_owns r_curl r_health r_addr r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
+			r_listening r_owns r_curl r_health r_addr r_hexaddr r_uihost r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
 		echo "r_$action $args"
 		# r_unseal reads its request body as the line after its own command
 		[ "$action" != unseal ] || unseal_body
