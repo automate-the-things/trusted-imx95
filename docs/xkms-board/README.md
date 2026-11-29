@@ -144,7 +144,7 @@ the admin client certificate. The passphrase never appears in an argv, an
 environment string on a command line, a file on the board or a log. The
 deploy then requires `"sealed":false`. The passphrase is sent only after the
 board's certificate is found, to a server that certificate proves. A failed
-unseal (a wrong passphrase, no board certificate, an HTTP error) is a failed
+unseal (a wrong passphrase, no board CA bundle, an HTTP error) is a failed
 check like any other: the deploy restores the backup and exits nonzero.
 
 The console is served over HTTPS on port 8443 of the board's address, at the

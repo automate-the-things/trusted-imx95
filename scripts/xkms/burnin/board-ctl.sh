@@ -17,7 +17,7 @@
 #                       positional <board> is not exported to --ctl, so set both)
 #   XKMS_BOARD_CTL      xkmsctl on the board        (default /usr/local/bin/xkmsctl)
 #   XKMS_BOARD_TLS_CA   CA file on the board        (default /var/lib/xkms/storage/unified-tls/ca-bundle.pem,
-#                       the served certificate, which is self-signed today)
+#                       the board's own CA; the served certificate chains to it)
 #   XKMS_BOARD_TLS_CERT client certificate          (default /var/lib/xkms/storage/admin-cert.pem)
 #   XKMS_BOARD_TLS_KEY  client key, used by path    (default /var/lib/xkms/storage/admin-key.pem)
 #
