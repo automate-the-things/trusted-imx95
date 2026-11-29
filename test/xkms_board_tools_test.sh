@@ -36,6 +36,23 @@ for t in ${FAKE_TOOLS:-}; do PATH=$FAKE_OPT/$t:$PATH; done
 export PATH
 exec sh -c "$*"
 EOF
+# Stub hostname: the fake listeners bind 0.0.0.0, so the deploy asks for the
+# board's first address. The host's own hostname may lack -I (BusyBox in the
+# CI image); the answer is a documentation address (RFC 5737).
+cat >"$fakebin/hostname" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = -I ]; then echo "${FAKE_HOSTS_I-192.0.2.10 }"; else echo fakeboard; fi
+EOF
+# Stub ip: `ip -4|-6 -o addr show scope global` lists FAKE_IP4 or FAKE_IP6
+# (default none), so the host's own addresses never reach a test.
+cat >"$fakebin/ip" <<'EOF'
+#!/bin/sh
+case $1 in
+-4) [ -z "${FAKE_IP4:-}" ] || echo "2: eth0    inet $FAKE_IP4/24 brd + scope global eth0" ;;
+-6) [ -z "${FAKE_IP6:-}" ] || echo "2: eth0    inet6 $FAKE_IP6/64 scope global" ;;
+esac
+EOF
+chmod +x "$fakebin/ip"
 cat >"$fakebin/systemctl" <<'EOF'
 #!/bin/bash
 R=$XKMS_FAKE_ROOT
@@ -50,6 +67,7 @@ case $1 in
 restart)
 	[ ! -e "$R/run/restartfail" ] || exit 1
 	bump
+	rm -f "$R/run/unsealed" # every restart re-seals the barrier
 	echo active >"$st"
 	;;
 kill)
@@ -75,6 +93,7 @@ start)
 	esac
 	echo active >"$st"
 	bump
+	rm -f "$R/run/unsealed" # every start re-seals the barrier
 	mkdir -p "$R/proc/4242"
 	echo xkmsd >"$R/proc/4242/comm"
 	case $body in *NOLISTEN*) ;; *)
@@ -86,6 +105,29 @@ start)
 			'   1: 0100007F:0050 0100007F:9999 01 00000000:00000000 00:00000000 00000000     0        0 12346 1 0 0' >"$R/proc/net/tcp"
 		printf '%s\n' '  sl  local_address rem_address   st' >"$R/proc/net/tcp6"
 		ln -sfn 'socket:[12345]' "$R/proc/4242/fd/3"
+		# run/sshd: another daemon's listener on port 22 (0x0016), listed
+		# first, whose inode xkmsd does not hold
+		if [ -e "$R/run/sshd" ]; then
+			{
+				head -n 1 "$R/proc/net/tcp"
+				echo '   2: 010200C0:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 77777 1 0 0'
+				tail -n +2 "$R/proc/net/tcp"
+			} >"$R/proc/net/tcp.new" && mv "$R/proc/net/tcp.new" "$R/proc/net/tcp"
+		fi
+		# run/tcp6 names the daemon's IPv6 bind (wild, addr or mapped): its
+		# socket is then only in tcp6, after another daemon's port-22 listener
+		# on 2001:db8::22 whose inode xkmsd does not hold (RFC 3849 addresses)
+		if [ -e "$R/run/tcp6" ]; then
+			case $(cat "$R/run/tcp6") in
+			addr) six=B80D0120000000000000000005000000 ;;  # 2001:db8::5
+			mapped) six=0000000000000000FFFF0000070200C0 ;; # ::ffff:192.0.2.7
+			*) six=00000000000000000000000000000000 ;;      # ::
+			esac
+			head -n 1 "$R/proc/net/tcp" >"$R/proc/net/tcp.new" && mv "$R/proc/net/tcp.new" "$R/proc/net/tcp"
+			printf '%s\n' '  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode' \
+				'   0: B80D0120000000000000000022000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 77778 1 0 0' \
+				"   1: $six:20FB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345 1 0 0" >"$R/proc/net/tcp6"
+		fi
 		;;
 	esac
 	;;
@@ -93,6 +135,82 @@ show) if [ "$2 $3" = "-p User" ]; then echo "${FAKE_UNIT_USER:-}"
 	elif [ "$(cat "$st")" = active ]; then cat "$R/run/pid" 2>/dev/null || echo 4242; else echo 0; fi ;;
 esac
 EOF
+cat >"$fakebin/curl" <<'EOF'
+#!/bin/bash
+# Stub curl on the fake board: every argv goes to run/curl.argv. The barrier
+# status needs the admin client cert (else 401) and is sealed until an unseal
+# whose body is {"secret":"<base64 of run/pass>"} with the cert; the body is
+# kept in run/unseal.body. /ui/ answers 404 for a build marked NOUI. A call
+# with -k/--insecure, or without --cacert naming the server's CA,
+# storage/unified-tls/ca-bundle.pem (present; storage/unified-tls/cert.pem and
+# storage/ca-bundle.pem do not count), fails like a certificate error: exit 60, no answer,
+# and a request body is never read.
+R=$XKMS_FAKE_ROOT
+printf '%s\n' "$*" >>"$R/run/curl.argv"
+url="" w="" o="" data=0 cert=0 key=0 ca=0 insecure=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	-k | --insecure) insecure=1 ;;
+	-[!-]*k*) insecure=1 ;;
+	--cacert) case $2 in */var/lib/xkms/storage/unified-tls/ca-bundle.pem) [ -s "$2" ] && ca=1 ;; esac; shift ;;
+	-w) w=$2; shift ;;
+	-o) o=$2; shift ;;
+	--data-binary) [ "$2" = @- ] && data=1; shift ;;
+	--cert) case $2 in */var/lib/xkms/storage/admin-cert.pem) cert=1 ;; esac; shift ;;
+	--key) case $2 in */var/lib/xkms/storage/admin-key.pem) key=1 ;; esac; shift ;;
+	-H | --max-time) shift ;;
+	-*) ;;
+	*) url=$1 ;;
+	esac
+	shift
+done
+if [ "$insecure" = 1 ] || [ "$ca" = 0 ]; then
+	echo "$url" >>"$R/run/curl.refused"
+	exit 60
+fi
+auth=$((cert && key))
+case $url in
+https://*/v1/barrier/status)
+	if [ "$auth" = 0 ]; then code=401 body='{"error":"client certificate required"}'
+	elif [ -e "$R/run/unsealed" ]; then code=200 body='{"sealed": false}'
+	else code=200 body='{"sealed": true}'; fi ;;
+https://*/v1/barrier/unseal)
+	body=""
+	[ "$data" = 0 ] || body=$(cat)
+	printf '%s' "$body" >"$R/run/unseal.body"
+	want="{\"secret\":\"$(printf '%s' "$(cat "$R/run/pass" 2>/dev/null)" | base64 -w0)\"}"
+	if [ "$auth" = 1 ] && [ -s "$R/run/pass" ] && [ "$body" = "$want" ]; then
+		touch "$R/run/unsealed"
+		code=200 body='{"sealed": false}'
+	else code=400 body='{"error":"invalid secret"}'; fi ;;
+https://*/ui/)
+	case $(cat "$R/usr/local/bin/xkmsd") in
+	*NOUI*) code=404 body='404 page not found' ;;
+	*) code=200 body='<!doctype html><html><head><title>xKMS Console</title></head></html>' ;;
+	esac ;;
+*) exit 7 ;;
+esac
+# a build marked PARTIALUI, PARTIALSTATUS or PARTIALUNSEAL: that answer is a
+# 200 whose body stops early (the /ui/ page just after its <title>), then
+# curl fails like a connection cut mid-transfer (18, partial file) after
+# still printing the code
+rc=0
+case $url in
+*/ui/) part=PARTIALUI ;;
+*/v1/barrier/status) part=PARTIALSTATUS ;;
+*) part=PARTIALUNSEAL ;;
+esac
+case $(cat "$R/usr/local/bin/xkmsd") in *"$part"*)
+	echo "$url" >>"$R/run/curl.partial"
+	[ "$part" != PARTIALUI ] || body=${body%</head></html>}
+	rc=18
+	;;
+esac
+if [ -n "$o" ]; then printf '%s' "$body" >"$o"; else printf '%s' "$body"; fi
+[ -z "$w" ] || printf '%b' "${w//'%{http_code}'/$code}"
+exit "$rc"
+EOF
+chmod +x "$fakebin/curl"
 # ss and netstat exist only when FAKE_TOOLS names them (default: neither, as on
 # the board's ss-less image; a stub that exits 127 makes the probe fall through).
 export FAKE_OPT=$tmp/opt
@@ -107,9 +225,9 @@ body=$(cat "$R/usr/local/bin/xkmsd")
 [ "$(cat "$R/run/state")" = active ] || exit 0
 case $body in *NOLISTEN*) exit 0 ;; esac
 if [ "$tool" = ss ]; then
-	echo 'LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:* users:(("xkmsd",pid=4242,fd=3))'
+	echo "LISTEN 0 4096 ${FAKE_LADDR:-0.0.0.0:8443} 0.0.0.0:* users:((\"xkmsd\",pid=4242,fd=3))"
 else
-	echo 'tcp 0 0 0.0.0.0:8443 0.0.0.0:* LISTEN 4242/xkmsd'
+	echo "tcp 0 0 ${FAKE_LADDR:-0.0.0.0:8443} 0.0.0.0:* LISTEN 4242/xkmsd"
 fi
 EOF
 	chmod +x "$FAKE_OPT/$tool/$tool"
@@ -240,6 +358,9 @@ mkboard() { # mkboard <root>: the old build, a config, keys and storage
 	head -c 4096 /dev/urandom >"$r/var/lib/xkms/db"
 	touch "$r/etc/systemd/xkmsd.service"
 	echo active >"$r/run/state"
+	# the daemon's served certificate, which the deploy's curl must trust
+	mkdir -p "$r/var/lib/xkms/storage/unified-tls"
+	printf '%s\n' '-----BEGIN CERTIFICATE-----' "fake-$RANDOM" '-----END CERTIFICATE-----' >"$r/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
 }
 
 restored() { # restored <root> <snap>
@@ -298,6 +419,170 @@ ok "success: backup holds the old data" diff -r "$R/var/backups/xkms/20260101T00
 ok "success: no staged binary left" [ ! -e "$R/usr/local/bin/.xkmsd.new" ]
 ok "success: secrets are not printed" out_lacks "$tmp/ok.log" SECRETMATERIAL
 ok "success: backup dir is private" [ "$(stat -c %a "$R/var/backups/xkms")" = 700 ]
+ok "success: a sealed barrier is reported, not a failure" out_has "$tmp/ok.log" "health: barrier sealed; unseal with --unseal-file or the UI"
+ok "success: /ui/ is probed and serves the console" out_has "$tmp/ok.log" "health: /ui/ serves the console"
+ok "success: the probes use the listener address, not loopback" out_lacks "$R/run/curl.argv" "127.0.0.1"
+ok "success: the status probe carries the admin client cert" out_has "$R/run/curl.argv" "--cert $R/var/lib/xkms/storage/admin-cert.pem --key $R/var/lib/xkms/storage/admin-key.pem https://"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "success: every HTTPS call checks the server against the board's certificate" bash -c '[ -s "$1" ] && [ "$(grep -c "https://" "$1")" = "$(grep -c -- "--cacert $2/var/lib/xkms/storage/unified-tls/ca-bundle.pem " "$1")" ]' _ "$R/run/curl.argv" "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "success: no HTTPS call is made with -k or --insecure" bash -c '! grep -qE -- "(^| )(-k|--insecure|-[a-zA-Z]*k[a-zA-Z]*)( |$)" "$1"' _ "$R/run/curl.argv"
+ok "success: the fake curl refused nothing" [ ! -e "$R/run/curl.refused" ]
+
+# --- --unseal-file: the passphrase reaches the board only on the ssh stdin -------
+pp="pp-$RANDOM$RANDOM-$$-\"q\\"
+ppb=$(printf '%s' "$pp" | base64 -w0)
+pf=$tmp/unseal.pp
+printf '%s\n' "$pp" >"$pf"
+chmod 600 "$pf"
+R=$tmp/board-unseal
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+printf '%s' "$pp" >"$R/run/pass"
+: >"$FAKE_SSH_LOG"
+XKMS_STAMP=20260101T000020Z D "$tmp/unseal.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal: deploy exits 0" [ "$RC" = 0 ]
+ok "unseal: the barrier opens" out_has "$tmp/unseal.log" "unseal: barrier unsealed"
+ok "unseal: health sees it unsealed" out_has "$tmp/unseal.log" "health: barrier unsealed"
+ok "unseal: the body is {\"secret\":<base64>}" [ "$(cat "$R/run/unseal.body")" = "{\"secret\":\"$ppb\"}" ]
+ok "unseal: the unseal POST carries the admin client cert" out_has "$R/run/curl.argv" "--cert $R/var/lib/xkms/storage/admin-cert.pem --key $R/var/lib/xkms/storage/admin-key.pem -o /dev/null"
+ok "unseal: the passphrase is in no curl argv" out_lacks "$R/run/curl.argv" "$pp"
+ok "unseal: nor its base64" out_lacks "$R/run/curl.argv" "$ppb"
+ok "unseal: the passphrase is in no ssh argv" out_lacks "$FAKE_SSH_LOG" "$pp"
+ok "unseal: nor in the output" out_lacks "$tmp/unseal.log" "$pp"
+# shellcheck disable=SC2016 # $1/$2 are bash -c positional args, expanded by the inner shell
+ok "unseal: no copy of the passphrase is left on the board" bash -c '! grep -rqF -- "$1" "$2/usr" "$2/etc" "$2/var" "$2/tmp" 2>/dev/null' _ "$pp" "$R"
+R=$tmp/board-unseal-bad
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapU"
+printf '%s' "other-$RANDOM" >"$R/run/pass"
+XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000021Z D "$tmp/unseal-bad.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal failure: exits nonzero" [ "$RC" = 1 ]
+ok "unseal failure: says so with the http code" out_has "$tmp/unseal-bad.log" "unseal: failed (400)"
+ok "unseal failure: rolls back like any failed check" out_has "$tmp/unseal-bad.log" "FAILED: unseal failed; restoring backup"
+ok "unseal failure: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapU"
+ok "unseal failure: the old build runs again" [ "$(cat "$R/run/state")" = active ]
+
+# --- no board certificate: the passphrase is never sent, and the deploy rolls back
+R=$tmp/board-unseal-noca
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+rm -f "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
+snap "$R" "$tmp/snapN"
+printf '%s' "$pp" >"$R/run/pass"
+XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000022Z D "$tmp/unseal-noca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal without the board certificate: exits nonzero" [ "$RC" = 1 ]
+ok "unseal without the board certificate: says the passphrase was not sent" out_has "$tmp/unseal-noca.log" "no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "unseal without the board certificate: no unseal request is made" bash -c '[ ! -e "$1/run/unseal.body" ] && ! grep -qs "/v1/barrier/unseal" "$1/run/curl.argv"' _ "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "unseal without the board certificate: the passphrase is nowhere in the curl argv or output" bash -c '! grep -qsF -- "$1" "$2/run/curl.argv" "$3"' _ "$pp" "$R" "$tmp/unseal-noca.log"
+ok "unseal without the board certificate: rolls back" out_has "$tmp/unseal-noca.log" "FAILED: unseal failed; restoring backup"
+ok "unseal without the board certificate: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+ok "unseal without the board certificate: the barrier stays sealed" [ ! -e "$R/run/unsealed" ]
+
+# --- the fake curl trusts only the server's CA, unified-tls/ca-bundle.pem. The
+# self-signed bootstrap unified-tls/cert.pem and the client-CA root
+# storage/ca-bundle.pem do not verify the served chain on the real board.
+R=$tmp/board-cafiles
+mkboard "$R"
+for f in unified-tls/cert.pem ca-bundle.pem; do
+	cp "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem" "$R/var/lib/xkms/storage/$f"
+done
+: >"$R/run/curl.argv"
+for f in unified-tls/cert.pem ca-bundle.pem; do
+	rc=0; XKMS_FAKE_ROOT=$R "$fakebin/curl" -s --cacert "$R/var/lib/xkms/storage/$f" -w '%{http_code}' https://192.0.2.10:8443/ui/ >/dev/null 2>&1 || rc=$?
+	ok "fake curl: --cacert storage/$f is refused with exit 60" [ "$rc" = 60 ]
+done
+rc=0; XKMS_FAKE_ROOT=$R "$fakebin/curl" -s --cacert "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem" -w '%{http_code}' https://192.0.2.10:8443/ui/ >/dev/null 2>&1 || rc=$?
+ok "fake curl: --cacert storage/unified-tls/ca-bundle.pem is accepted" [ "$rc" = 0 ]
+
+# --- a board with only the old unified-tls/cert.pem (and the client-CA
+# storage/ca-bundle.pem) fails closed: no passphrase is sent, and it rolls back
+R=$tmp/board-oldca
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+mv "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+cp "$R/var/lib/xkms/storage/unified-tls/cert.pem" "$R/var/lib/xkms/storage/ca-bundle.pem"
+snap "$R" "$tmp/snapO"
+printf '%s' "$pp" >"$R/run/pass"
+XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000023Z D "$tmp/oldca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "only the old unified-tls/cert.pem: exits nonzero" [ "$RC" = 1 ]
+ok "only the old unified-tls/cert.pem: names the missing trust anchor" out_has "$tmp/oldca.log" "no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "only the old unified-tls/cert.pem: no unseal request is made" bash -c '[ ! -e "$1/run/unseal.body" ] && ! grep -qs "/v1/barrier/unseal" "$1/run/curl.argv"' _ "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "only the old unified-tls/cert.pem: neither old file is ever passed to --cacert" bash -c '! grep -qsE -- "--cacert [^ ]*(unified-tls/cert\.pem|storage/ca-bundle\.pem)" "$1/run/curl.argv"' _ "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "only the old unified-tls/cert.pem: the passphrase is nowhere in the curl argv or output" bash -c '! grep -qsF -- "$1" "$2/run/curl.argv" "$3"' _ "$pp" "$R" "$tmp/oldca.log"
+ok "only the old unified-tls/cert.pem: rolls back" out_has "$tmp/oldca.log" "restoring backup"
+ok "only the old unified-tls/cert.pem: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapO"
+ok "only the old unified-tls/cert.pem: the barrier stays sealed" [ ! -e "$R/run/unsealed" ]
+chmod 644 "$pf"
+: >"$FAKE_SSH_LOG"
+D "$tmp/unseal-mode.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal file mode 644: refused" [ "$RC" != 0 ]
+ok "unseal file mode 644: says why" out_has "$tmp/unseal-mode.log" "must be mode 600"
+ok "unseal file mode 644: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
+chmod 600 "$pf"
+D "$tmp/unseal-dry.log" --dry-run --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal dry-run: exits 0" [ "$RC" = 0 ]
+ok "unseal dry-run: plans the unseal" out_has "$tmp/unseal-dry.log" "plan: unseal:"
+ok "unseal dry-run: plans the UI probe" out_has "$tmp/unseal-dry.log" "plan: UI: GET"
+ok "unseal dry-run: the passphrase is not in the plan" out_lacks "$tmp/unseal-dry.log" "$pp"
+ok "unseal dry-run: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
+
+# --- a build without the console: /ui/ 404 fails the deploy and rolls back ------
+R=$tmp/board-noui
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-noui" NOUICOMMIT NOUI
+XKMS_STAMP=20260101T000022Z D "$tmp/noui.log" board.invalid "$tmp/b-noui"
+ok "/ui/ 404: exit 1" [ "$RC" = 1 ]
+ok "/ui/ 404: says why" out_has "$tmp/noui.log" "health: GET /ui/ answered 404"
+ok "/ui/ 404: rolls back" out_has "$tmp/noui.log" "FAILED: health check failed"
+ok "/ui/ 404: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+
+# --- a transfer curl did not finish is a failed check, whatever arrived first
+R=$tmp/board-partui
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-partui" PARTUICOMMIT PARTIALUI
+XKMS_STAMP=20260101T000030Z D "$tmp/partui.log" board.invalid "$tmp/b-partui"
+ok "partial /ui/: the fake sent 200 and the <title>, then cut the transfer" out_has "$R/run/curl.partial" "/ui/"
+ok "partial /ui/: exit 1" [ "$RC" = 1 ]
+ok "partial /ui/: says curl failed" out_has "$tmp/partui.log" "health: GET /ui/ failed (curl exit 18)"
+ok "partial /ui/: never reports the console served" out_lacks "$tmp/partui.log" "/ui/ serves the console"
+ok "partial /ui/: rolls back" out_has "$tmp/partui.log" "FAILED: health check failed"
+ok "partial /ui/: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+ok "partial /ui/: the old build runs again" [ "$(cat "$R/run/state")" = active ]
+R=$tmp/board-partstatus
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-partstatus" PARTSTCOMMIT PARTIALSTATUS
+XKMS_STAMP=20260101T000031Z D "$tmp/partstatus.log" board.invalid "$tmp/b-partstatus"
+ok "partial barrier status: the fake cut the transfer" out_has "$R/run/curl.partial" "/v1/barrier/status"
+ok "partial barrier status: exit 1" [ "$RC" = 1 ]
+ok "partial barrier status: says there was no status" out_has "$tmp/partstatus.log" "health: no barrier status from https://"
+ok "partial barrier status: rolls back" out_has "$tmp/partstatus.log" "FAILED: health check failed"
+ok "partial barrier status: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+R=$tmp/board-partunseal
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+printf '%s' "$pp" >"$R/run/pass"
+mkbuild "$tmp/b-partunseal" PARTUNCOMMIT PARTIALUNSEAL
+XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000032Z D "$tmp/partunseal.log" --unseal-file "$pf" board.invalid "$tmp/b-partunseal"
+ok "partial unseal: the fake answered 200, then cut the transfer" out_has "$R/run/curl.partial" "/v1/barrier/unseal"
+ok "partial unseal: exit 1" [ "$RC" = 1 ]
+ok "partial unseal: says curl failed, with the code it saw" out_has "$tmp/partunseal.log" "unseal: failed (curl exit 18, http 200)"
+ok "partial unseal: rolls back" out_has "$tmp/partunseal.log" "FAILED: unseal failed; restoring backup"
+ok "partial unseal: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+ok "partial unseal: the passphrase is not in the output" out_lacks "$tmp/partunseal.log" "$pp"
 
 # --- the listener probe: ss, netstat, or /proc/net/tcp only ----------------------
 ok "default fake board has no ss" bash -c '! type ss >/dev/null 2>&1'
@@ -314,6 +599,86 @@ mkboard "$R"
 export XKMS_FAKE_ROOT=$R
 XKMS_PORT=8443 XKMS_STAMP=20260101T000011Z D "$tmp/probe-port.log" board.invalid "$tmp/b-new"
 ok "probe /proc only: listener on the port is found" [ "$RC" = 0 ]
+R=$tmp/board-proc-sshd
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+touch "$R/run/sshd"
+XKMS_STAMP=20260101T000013Z D "$tmp/probe-sshd.log" board.invalid "$tmp/b-new"
+ok "probe /proc only, another listener first: deploy succeeds" [ "$RC" = 0 ]
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "probe /proc only, another listener first: the fixture lists port 22 first" bash -c 'sed -n 2p "$1" | grep -q ":0016 "' _ "$R/proc/net/tcp"
+ok "probe /proc only, another listener first: the daemon's port 8443 is probed" out_has "$R/run/curl.argv" ":8443/v1/barrier/status"
+ok "probe /proc only, another listener first: port 22 is never probed" out_lacks "$R/run/curl.argv" ":22/"
+# the daemon's socket only in /proc/net/tcp6 (a Go ":8443" bind), XKMS_PORT unset
+n=20
+for six in wild:192.0.2.10 addr:'[2001:db8:0:0:0:0:0:5]' mapped:192.0.2.7 uihost:'[2001:db8::9]'; do
+	mode=${six%%:*} want=${six#*:} n=$((n + 1))
+	R=$tmp/board-tcp6-$mode
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	if [ "$mode" = uihost ]; then echo wild >"$R/run/tcp6"; else echo "$mode" >"$R/run/tcp6"; fi
+	uih=""
+	[ "$mode" != uihost ] || uih=2001:db8::9
+	XKMS_UI_HOST=$uih XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-tcp6-$mode.log" board.invalid "$tmp/b-new"
+	ok "probe tcp6 only ($mode): deploy succeeds" [ "$RC" = 0 ]
+	# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+	ok "probe tcp6 only ($mode): the fixture has no IPv4 listener" bash -c '[ "$(wc -l <"$1")" = 1 ]' _ "$R/proc/net/tcp"
+	ok "probe tcp6 only ($mode): the daemon is probed at https://$want:8443" out_has "$R/run/curl.argv" "https://$want:8443/v1/barrier/status"
+	ok "probe tcp6 only ($mode): the unowned port-22 listener listed first is skipped" out_lacks "$R/run/curl.argv" ":22/"
+done
+# ss and netstat reporting an IPv6 listener: the same URL forms
+for six in 'ss|[2001:db8::5]:8443|[2001:db8::5]' 'netstat|2001:db8::5:8443|[2001:db8::5]' \
+	'ss|[::]:8443|[::1]' 'netstat|:::8443|192.0.2.10' 'ss|[::ffff:192.0.2.7]:8443|192.0.2.7'; do
+	probe=${six%%|*} rest=${six#*|} want=${six##*|} n=$((n + 1))
+	laddr=${rest%|*}
+	R=$tmp/board-$probe-v6-$n
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	FAKE_LADDR=$laddr FAKE_TOOLS=$probe XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-$probe-v6-$n.log" board.invalid "$tmp/b-new"
+	ok "probe $probe, IPv6 listener $laddr: deploy succeeds" [ "$RC" = 0 ]
+	ok "probe $probe, IPv6 listener $laddr: probed at https://$want:8443" out_has "$R/run/curl.argv" "https://$want:8443/v1/barrier/status"
+done
+# a wildcard listener is probed on a board address of its own family:
+# name|ss/netstat|their address|run/tcp6|hostname -I|ip -4|ip -6|expected host
+while IFS='|' read -r name tools laddr t6 hosts ip4 ip6 want; do
+	n=$((n + 1))
+	R=$tmp/board-fam-$n
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	[ -z "$t6" ] || echo "$t6" >"$R/run/tcp6"
+	FAKE_TOOLS=$tools FAKE_LADDR=$laddr FAKE_HOSTS_I=$hosts FAKE_IP4=$ip4 FAKE_IP6=$ip6 \
+		XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-fam-$n.log" board.invalid "$tmp/b-new"
+	ok "address family, $name: deploy succeeds" [ "$RC" = 0 ]
+	ok "address family, $name: probed at https://$want:8443" out_has "$R/run/curl.argv" "https://$want:8443/v1/barrier/status"
+	# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+	ok "address family, $name: every probe used that host" bash -c '! grep -v -F -- "https://$1:8443/" "$2" | grep -q https://' _ "$want" "$R/run/curl.argv"
+done <<'EOF'
+IPv4 wildcard in /proc, hostname -I lists IPv6 first||||2001:db8::10 192.0.2.10|||192.0.2.10
+IPv4 wildcard via ss, hostname -I lists IPv6 first|ss|0.0.0.0:8443||2001:db8::10 192.0.2.10|||192.0.2.10
+IPv4 wildcard via netstat, hostname -I lists IPv6 first|netstat|0.0.0.0:8443||2001:db8::10 192.0.2.10|||192.0.2.10
+IPv4 wildcard, hostname -I has only IPv6, ip -4 has one||||2001:db8::10|192.0.2.11|2001:db8::11|192.0.2.11
+IPv4 wildcard, BusyBox hostname, ip -4 has one|||||192.0.2.11|2001:db8::11|192.0.2.11
+IPv6-only wildcard via ss, hostname -I lists IPv4 first|ss|[::]:8443||192.0.2.10 2001:db8::10|||[2001:db8::10]
+IPv6-only wildcard via ss, hostname -I has only IPv4, ip -6 has one|ss|[::]:8443||192.0.2.10|192.0.2.11|2001:db8::11|[2001:db8::11]
+IPv6 wildcard in /proc/net/tcp6, hostname -I lists IPv4 first|||wild|192.0.2.10 2001:db8::10|||[2001:db8::10]
+IPv6 wildcard via netstat, hostname -I lists IPv4 first|netstat|:::8443||192.0.2.10 2001:db8::10|||[2001:db8::10]
+dual-stack wildcard via ss, hostname -I lists IPv6 first|ss|*:8443||2001:db8::10 192.0.2.10|||192.0.2.10
+EOF
+# XKMS_UI_HOST must be an address the listener accepts
+for six in '|0.0.0.0:8443|2001:db8::9|IPv6; the listener is IPv4 only' 'ss|[::]:8443|192.0.2.9|IPv4; the listener is IPv6 only'; do
+	IFS='|' read -r tools laddr uih why <<<"$six"
+	n=$((n + 1))
+	R=$tmp/board-uifam-$n
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	snap "$R" "$tmp/snapN"
+	FAKE_TOOLS=$tools FAKE_LADDR=$laddr XKMS_UI_HOST=$uih XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-uifam-$n.log" board.invalid "$tmp/b-new"
+	ok "XKMS_UI_HOST $uih on a ${laddr%:*} listener: deploy fails" [ "$RC" = 1 ]
+	ok "XKMS_UI_HOST $uih on a ${laddr%:*} listener: says why" out_has "$tmp/probe-uifam-$n.log" "XKMS_UI_HOST $uih is $why"
+	# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+	ok "XKMS_UI_HOST $uih on a ${laddr%:*} listener: nothing is probed" bash -c '! [ -s "$1" ] || ! grep -q /ui/ "$1"' _ "$R/run/curl.argv"
+	ok "XKMS_UI_HOST $uih on a ${laddr%:*} listener: rolls back" restored "$R" "$tmp/snapN"
+done
 R=$tmp/board-proc-noport
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R
@@ -720,7 +1085,13 @@ build)
 	env | LC_ALL=C sort >>"$gobin/build.env"
 	echo "\$*" >>"$gobin/build.args"
 	find . -type f -not -path './.git/*' | LC_ALL=C sort >>"$gobin/build.files"
-	while [ \$# -gt 0 ]; do case \$1 in -o) printf 'stub binary\n' >"\$2"; shift ;; esac; shift; done
+	# with the ui tag the stub embeds web/dist/index.html, unless $gobin/noembed
+	ui=0
+	[[ " \$* " != *" ui "* ]] || [ -e "$gobin/noembed" ] || ui=1
+	while [ \$# -gt 0 ]; do case \$1 in -o)
+		printf 'stub binary\n' >"\$2"
+		[ "\$ui" = 0 ] || cat web/dist/index.html >>"\$2"
+		shift ;; esac; shift; done
 	;;
 env) printf 'linux\namd64\n' ;;
 *) exit 2 ;;
@@ -731,7 +1102,9 @@ gx=$tmp/go-xkms
 mkdir -p "$gx"
 git -C "$gx" init -q
 echo 0.1.0 >"$gx/VERSION"
-git -C "$gx" add VERSION
+mkdir -p "$gx/web/dist"
+printf '<!doctype html>\n<html><head><title>xKMS Test Console</title></head></html>\n' >"$gx/web/dist/index.html"
+git -C "$gx" add VERSION web/dist/index.html
 GIT_AUTHOR_DATE=2026-01-02T03:04:05Z GIT_COMMITTER_DATE=2026-01-02T03:04:05Z \
 	git -C "$gx" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init
 gxc=$(git -C "$gx" rev-parse HEAD)
@@ -789,6 +1162,26 @@ same_pinned_records() {
 }
 ok "build: two builds of one commit give identical records that carry the pin and the environment" same_pinned_records
 ok "build: the pinned build lists the files it was built from" out_has "$gobin/build.files" "./VERSION"
+ok "build: the default build passes the ui tag" out_has "$gobin/build.args" " ui -ldflags"
+ok "build: the manifest records the embedded console" out_has "$tmp/bld-2/$gxc/manifest.txt" "ui: web/dist embedded in xkmsd (<title>xKMS Test Console</title>)"
+touch "$gobin/noembed"
+BLD "$tmp/bld-noembed.log" "$tmp/bld-noembed" "$pin"
+rm -f "$gobin/noembed"
+ok "build: ui tag but no console in the binary is refused" [ "$RC" != 0 ]
+ok "build: and the gap is named" out_has "$tmp/bld-noembed.log" "does not embed web/dist"
+ok "build: and no binary is left" [ ! -e "$tmp/bld-noembed/$gxc/xkmsd" ]
+gx2=$tmp/go-xkms-nodist
+git init -q "$gx2"
+echo 0.1.0 >"$gx2/VERSION"
+git -C "$gx2" add VERSION
+git -C "$gx2" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init
+set +e
+env PATH="$gobin:$PATH" XKMS_REPO="$gx2" XKMS_SRC="$tmp/gosrc2" XKMS_OUT="$tmp/bld-nodist" \
+	"$here/scripts/xkms/xkmsd-build.sh" "$(git -C "$gx2" rev-parse HEAD)" >"$tmp/bld-nodist.log" 2>&1
+RC=$?
+set -e
+ok "build: ui tag on a checkout without web/dist is refused" [ "$RC" != 0 ]
+ok "build: and names the missing web/dist/index.html" out_has "$tmp/bld-nodist.log" "has no web/dist/index.html"
 no_build_dirs() { # no build.* checkout is left next to the source cache
 	local d
 	for d in "$tmp"/build.*; do [ ! -e "$d" ] || return 1; done
@@ -821,6 +1214,8 @@ XB_DRY() { # XB_DRY <log> [VAR=value...]: the build script's --dry-run on the fa
 }
 XB_DRY "$tmp/xb-dry.log"
 ok "build dry-run: exits 0" [ "$RC" = 0 ]
+ok "build dry-run: the default tags include ui" out_has "$tmp/xb-dry.log" "-tags 'codec_cbor codec_json codec_msgpack pkcs8 frost ui'"
+ok "build dry-run: plans the web/dist embed check" out_has "$tmp/xb-dry.log" "plan: tags include ui:"
 ok "build dry-run: the plan line names the version ldflags" out_has "$tmp/xb-dry.log" "plan: -ldflags '-s -w -X main.Version=<git describe --tags --always --abbrev=12 of the commit> -X main.GitCommit=<full commit sha> -X main.BuildDate=<commit date, UTC, RFC 3339>' on both binaries"
 ok "build dry-run: no host client unless asked" out_lacks "$tmp/xb-dry.log" "host/xkmsctl"
 XB_DRY "$tmp/xb-dry-host.log" XKMSCTL_HOST=1

@@ -136,7 +136,7 @@ ok "no marker in any capture" no_marker
 
 reset
 (unset XKMS_BOARD_CTL XKMS_BOARD_TLS_CA XKMS_BOARD_TLS_CERT XKMS_BOARD_TLS_KEY; XKMS_BOARD=b "$bc" key list >/dev/null 2>&1)
-ok "defaults name the board paths" bash -c "grep -qF '/usr/local/bin/xkmsctl' '$FAKE_SSH_LOG' && grep -qF '/var/lib/xkms/storage/unified-tls/cert.pem' '$FAKE_SSH_LOG' && grep -qF '/var/lib/xkms/storage/admin-cert.pem' '$FAKE_SSH_LOG' && grep -qF '/var/lib/xkms/storage/admin-key.pem' '$FAKE_SSH_LOG'"
+ok "defaults name the board paths" bash -c "grep -qF '/usr/local/bin/xkmsctl' '$FAKE_SSH_LOG' && grep -qF '/var/lib/xkms/storage/unified-tls/ca-bundle.pem' '$FAKE_SSH_LOG' && grep -qF '/var/lib/xkms/storage/admin-cert.pem' '$FAKE_SSH_LOG' && grep -qF '/var/lib/xkms/storage/admin-key.pem' '$FAKE_SSH_LOG'"
 
 # --- exit status -------------------------------------------------------------
 reset

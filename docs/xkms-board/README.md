@@ -9,7 +9,7 @@ the owner approved it on 2026-11-25. It is not done.
 | Step | Command | Result |
 | --- | --- | --- |
 | Build | `scripts/xkms/xkmsd-build.sh [<commit>]` | `build/xkms/<commit>/{xkmsd,xkmsctl,manifest.txt}`, static linux/arm64, stamped with the go-xkms commit (`xkmsd --version` prints it); `XKMSCTL_HOST=1` also builds `host/xkmsctl` for the build host |
-| Deploy | `scripts/xkms/xkmsd-deploy.sh <ssh target> build/xkms/<commit>` | new binary running, backup in `/var/backups/xkms/<stamp>/` |
+| Deploy | `scripts/xkms/xkmsd-deploy.sh [--unseal-file <file>] <ssh target> build/xkms/<commit>` | new binary running and serving `/ui/`, unsealed with `--unseal-file`; backup in `/var/backups/xkms/<stamp>/` |
 | Roll back | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored |
 | Upgrade | `scripts/xkms/xkmsd-upgrade.sh [--apply] <ssh target>` | says whether the board runs the latest go-xkms; with `--apply`, builds and deploys it |
 | Burn in | `scripts/xkms/burnin/*.sh` | see [burn-in.md](burn-in.md) |
@@ -22,7 +22,12 @@ a temporary directory next to it, so an untracked or ignored file left in the
 cache (a stray `.go` file would be compiled in) never reaches the build; the
 script refuses to build if `git status --ignored` of that checkout is not
 empty. It builds with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 -trimpath`, tags
-`codec_cbor codec_json codec_msgpack pkcs8 frost`. The version is the commit
+`codec_cbor codec_json codec_msgpack pkcs8 frost ui`. The `ui` tag embeds
+go-xkms's committed `web/dist` console; without it xkmsd answers 404 on
+`/ui/`. With `ui` in the tags the script refuses a checkout that has no
+`web/dist/index.html`, and refuses the result when the built xkmsd does not
+carry that page's `<title>`. The manifest then records the embedded console.
+The version is the commit
 and the build date is the commit date, so a rebuild at one commit gives the
 same SHA-256 on the same toolchain.
 
@@ -58,11 +63,98 @@ xkmsd, when any of them is or holds a mount point (`findmnt`, else
 reserves room on each filesystem for the backup, the staged binary and the
 copies a rollback makes beside the live trees. The newest 5 backups are kept. `--dry-run` contacts nothing.
 xkmsd has no config validate mode, so a bad config shows as a failed start.
-The board needs systemctl and one of `ss`, `netstat` or `/proc/net/tcp` (tried
-in that order) to find the listener; `XKMS_PORT` pins the port.
+The board needs systemctl and one of `ss`, `netstat` or `/proc/net/tcp` and
+`/proc/net/tcp6` (tried in that order) to find the listener; `XKMS_PORT` pins
+the port.
+
+After those checks the deploy probes the daemon over HTTPS on the address its
+listener binds; xkmsd does not answer on loopback. If it listens on every
+address, the board's first address of the listener's family is used (see
+below), and `XKMS_UI_HOST` overrides it.
+`GET /ui/` must answer 200 with a `<title>`; otherwise the deploy fails and
+restores the backup. `GET /v1/barrier/status` is called with the board's admin
+client certificate from `/var/lib/xkms/storage/` and must answer 200. A
+transfer curl does not finish (its exit status is not 0) is a failed check
+for every request, the unseal included, whatever part of the answer arrived
+first. Every one of these requests
+checks the server against the CA that issues the board's served certificate,
+`/var/lib/xkms/storage/unified-tls/ca-bundle.pem` (`curl --cacert`, never `-k`;
+the same file the burn-in's `board-ctl.sh` trusts). Neither
+`unified-tls/cert.pem` (a self-signed bootstrap certificate, not the served
+one) nor `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) verifies
+the server. Without that file no
+request is sent and the deploy fails and restores the backup. With only
+`/proc/net/tcp` and `/proc/net/tcp6` to read, the address is taken from a
+listening socket that xkmsd itself holds open, never from another daemon's
+listener. An IPv6 address goes in brackets in the URL and an IPv4-mapped
+address (`::ffff:a.b.c.d`) is used as plain IPv4.
+
+A wildcard listener is probed on a board address it accepts, taken from
+`hostname -I`, then `ip -4|-6 -o addr show scope global`:
+
+- the IPv4 wildcard: the first IPv4 address, even when IPv6 is listed first;
+- `ss`'s IPv6-only wildcard `[::]`: the first IPv6 address, else IPv6 loopback;
+- `ss`'s dual-stack wildcard `*`: IPv4 first, then IPv6;
+- `::` from `netstat` or `/proc/net/tcp6`, which cannot tell the two apart:
+  IPv6 first (both kinds accept it), then IPv4, then IPv6 loopback.
+
+`XKMS_UI_HOST` applies to every listener found this way, IPv6 literals
+included; an address literal of the other family than an IPv4-only or
+IPv6-only listener is refused, and the deploy restores the backup.
+
+### Live check
+
+What the real board answered on 2026-11-29 to the deploy's own curl calls
+(go-xkms e9c1ae3, real curl):
+
+- xkmsd serves a leaf `O=go-xkms, OU=system, CN=<board>` issued by
+  `O=go-xkms, CN=xkms Root CA (imx95)` and sends the root in its chain. The
+  leaf's SAN holds the board's hostname, `localhost`, the board's IP address
+  and the IPv6 loopback.
+- `unified-tls/cert.pem` is a different, self-signed bootstrap certificate
+  (`CN=<board>`, no extensions). With it as `--cacert`, curl exits 60
+  ("self-signed certificate in certificate chain") on both
+  `/v1/barrier/status` and `/ui/`.
+- `unified-tls/ca-bundle.pem` (one certificate, the xkms root) verifies the
+  served chain: `GET /v1/barrier/status` with the admin client certificate
+  answers 200, and `GET /ui/` answers 200 with `<title>xKMS Console</title>`,
+  with no client certificate.
+- `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) does not verify
+  the server; curl gets no answer.
+- An untrusted CA as `--cacert` is rejected with exit 60 before any request
+  body is sent.
+- `POST /v1/barrier/unseal` with `{"secret":"<base64 of the passphrase>"}`
+  and the admin client certificate answered 204.
+
+### Unsealing and the web UI
+
+Every xkmsd start or restart re-seals the barrier, and a deploy restarts
+xkmsd. Without `--unseal-file` the deploy reports
+`health: barrier sealed; unseal with --unseal-file or the UI` and still
+succeeds. To unseal as part of the deploy:
+
+    scripts/xkms/xkmsd-deploy.sh --unseal-file <file> <ssh target> build/xkms/<commit>
+
+`<file>` is a local file whose first line is the barrier passphrase (the SO
+PIN). It must be a regular file, mode 600 and owned by you; anything else is
+refused before the board is contacted. The passphrase goes to the board only
+on the ssh session's stdin. On the board, curl gets it through a pipe and
+POSTs `{"secret":"<base64 of the passphrase>"}` to `/v1/barrier/unseal` with
+the admin client certificate. The passphrase never appears in an argv, an
+environment string on a command line, a file on the board or a log. The
+deploy then requires `"sealed":false`. The passphrase is sent only after the
+board's certificate is found, to a server that certificate proves. A failed
+unseal (a wrong passphrase, no board certificate, an HTTP error) is a failed
+check like any other: the deploy restores the backup and exits nonzero.
+
+The console is served over HTTPS on port 8443 of the board's address, at the
+path `/ui/`. You log in with mTLS: import the
+admin client certificate (the owner's admin `.p12`) into the browser. A sealed
+daemon can also be unsealed from the UI.
 
 `bash test/xkms_board_tools_test.sh` runs the deploy against a fake board
-(stub ssh, systemctl, df and, per case, ss, netstat or /proc/net/tcp), the
+(stub ssh, systemctl, df, curl for the barrier and `/ui/` and, per case, ss,
+netstat or /proc/net/tcp), the
 burn-in ledger, restart proofs and `concurrency.sh` against a stub xkmsctl,
 and every burn-in `--help` and `--dry-run`.
 It does not touch a real board.

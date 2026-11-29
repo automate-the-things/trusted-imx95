@@ -18,14 +18,14 @@
 #   XKMS_SETTLE       seconds the unit must stay up after the check (3)
 #   XKMS_MIN_FREE_KB  free space to leave after the backup, in KiB (51200)
 #   XKMS_PORT         TCP port the listener must be on (any port if unset); the
-#                     board needs one of ss, netstat or /proc/net/tcp
+#                     board needs one of ss, netstat or /proc/net/tcp{,6}
 #   XKMS_STAMP        backup name (default: the UTC time now); tests set it
 #   XKMS_FAKE_ROOT    prefix for every board path; tests only, empty on a board
 set -uo pipefail
 
 usage() {
 	cat <<'EOF'
-usage: xkmsd-deploy.sh [--dry-run] <ssh target> <build dir>
+usage: xkmsd-deploy.sh [--dry-run] [--unseal-file <file>] <ssh target> <build dir>
        xkmsd-deploy.sh --rollback <stamp> [--dry-run] <ssh target>
 
 Install build/xkms/<commit>/xkmsd on the board:
@@ -35,12 +35,26 @@ Install build/xkms/<commit>/xkmsd on the board:
      to /var/backups/xkms/<UTC stamp>/ with a SHA256SUMS list
   4. install the new binary and start the unit
   5. health check: unit active, a listener owned by the daemon, the version
-     names the build's go-xkms commit, and the unit stays up
+     names the build's go-xkms commit, and the unit stays up; then, on the
+     listener's own address (not loopback), GET /v1/barrier/status (every
+     restart re-seals: with --unseal-file the passphrase is POSTed to
+     /v1/barrier/unseal with the board's admin client certificate, and a
+     failed unseal rolls back; without --unseal-file a sealed barrier is
+     reported, not a failure) and GET /ui/ must answer 200 with a <title>
+     (a build without the ui tag answers 404). Every request checks the
+     server against the board's own certificate,
+     /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without it nothing is sent
+     and the deploy rolls back
   6. on any failure restore the backup, restart, and exit nonzero
 The newest 5 backups are kept. xkmsd has no config validate mode: the config
 is checked by the start itself, and a bad one fails step 5.
 
+  --unseal-file <f>   a local file (mode 600, yours) whose first line is the
+                      barrier passphrase (the SO PIN); curl on the board sends
+                      it from the ssh session's stdin, never from argv or a file
   --rollback <stamp>  restore that backup and restart; no build dir needed
+XKMS_UI_HOST overrides the address the probes use when the daemon listens on
+a wildcard address.
   --dry-run           print the plan; contact nothing
 EOF
 }
@@ -60,6 +74,10 @@ r_init() {
 	ETC="$R/etc/xkms"
 	VAR="$R/var/lib/xkms"
 	BK="$R/var/backups/xkms"
+	ADMINCERT="$R/var/lib/xkms/storage/admin-cert.pem"
+	ADMINKEY="$R/var/lib/xkms/storage/admin-key.pem"
+	# the board's own served certificate (self-signed), the CA board-ctl.sh trusts
+	TLSCA="$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
 	umask 077
 }
 
@@ -157,8 +175,8 @@ r_stop() { # r_stop <who>: stop the unit, then prove nothing of it still runs
 r_preflight() { # r_preflight <new binary KiB>
 	r_init
 	command -v systemctl >/dev/null || { echo "board: no systemctl"; return 1; }
-	type ss >/dev/null 2>&1 || type netstat >/dev/null 2>&1 || [ -r "$R/proc/net/tcp" ] ||
-		{ echo "board: none of ss, netstat or /proc/net/tcp, cannot check the listener"; return 1; }
+	type ss >/dev/null 2>&1 || type netstat >/dev/null 2>&1 || [ -r "$R/proc/net/tcp" ] || [ -r "$R/proc/net/tcp6" ] ||
+		{ echo "board: none of ss, netstat or /proc/net/tcp{,6}, cannot check the listener"; return 1; }
 	systemctl cat "$UNIT" >/dev/null 2>&1 || { echo "board: unit $UNIT does not exist"; return 1; }
 	[ -x "$BIN" ] || { echo "board: $BIN is missing"; return 1; }
 	[ -d "$ETC" ] || { echo "board: $ETC is missing"; return 1; }
@@ -261,12 +279,25 @@ r_listening() { # r_listening <pid>: a LISTEN socket owned by pid (on port $PORT
 		while read -r _ la _ st _ _ _ _ _ ino _; do
 			[ "$st" = 0A ] || continue
 			[ -z "$hp" ] || [ "${la##*:}" = "$hp" ] || continue
-			for f in "$R/proc/$p/fd/"*; do
-				[ "$(readlink "$f" 2>/dev/null)" = "socket:[$ino]" ] && return 0
-			done
+			r_owns "$p" "$ino" && return 0
 		done <"$R/proc/net/$t"
 	done
 	return 1
+}
+
+r_owns() { # r_owns <pid> <inode>: the socket inode is one of pid's open files
+	local f
+	[ -n "$2" ] && [ "$2" != 0 ] || return 1
+	for f in "$R/proc/$1/fd/"*; do
+		[ "$(readlink "$f" 2>/dev/null)" = "socket:[$2]" ] && return 0
+	done
+	return 1
+}
+
+r_curl() { # r_curl <curl args>: HTTPS to xkmsd, the server checked against its own certificate
+	r_init
+	[ -s "$TLSCA" ] || return 77
+	curl -s --cacert "$TLSCA" "$@"
 }
 
 r_health() { # r_health [<go-xkms commit>]
@@ -291,7 +322,7 @@ r_health() { # r_health [<go-xkms commit>]
 	fi
 	echo "health: $UNIT active, listener owned by pid $pid"
 	if [ -n "${1:-}" ]; then
-		v=$("$BIN" --version 2>&1)
+		v=$("$BIN" --version 2>&1) || { echo "health: $BIN --version failed"; return 1; }
 		case $v in
 		*"$1"*) echo "health: version names $1" ;;
 		*) echo "health: installed binary does not report $1"; return 1 ;;
@@ -304,6 +335,208 @@ r_health() { # r_health [<go-xkms commit>]
 		return 1
 	}
 	echo "health: ok"
+}
+
+r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the host)
+	local p line a="" la st hx port h ino t fam=""
+	p=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)
+	[ "${p:-0}" != 0 ] || return 1
+	if type ss >/dev/null 2>&1; then
+		while read -r line; do
+			[[ $line == *"pid=$p,"* ]] || continue
+			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
+			read -r _ _ _ a _ <<<"$line"
+			break
+		done < <(ss -ltnp 2>/dev/null)
+	fi
+	if [ -z "$a" ] && type netstat >/dev/null 2>&1; then
+		while read -r line; do
+			[[ $line == *" $p/"* ]] || continue
+			[ -z "${PORT:-}" ] || [[ $line == *":$PORT "* ]] || continue
+			read -r _ _ _ a _ <<<"$line"
+			break
+		done < <(netstat -ltnp 2>/dev/null)
+	fi
+	for t in tcp tcp6; do
+		[ -z "$a" ] && [ -r "$R/proc/net/$t" ] || continue
+		while read -r _ la _ st _ _ _ _ _ ino _; do
+			[ "$st" = 0A ] || continue
+			hx=${la%%:*}
+			port=$((16#${la##*:}))
+			[ -z "${PORT:-}" ] || [ "$port" = "$PORT" ] || continue
+			[ ${#hx} = 8 ] || [ ${#hx} = 32 ] || continue
+			# only a socket xkmsd holds open, never another daemon's listener
+			r_owns "$p" "$ino" || continue
+			a="$(r_hexaddr "$hx"):$port"
+			break
+		done <"$R/proc/net/$t"
+	done
+	if [ -z "$a" ]; then
+		# nothing found: XKMS_UI_HOST with XKMS_PORT still names the listener
+		# r_health already saw
+		[ -n "${UIHOST:-}" ] && [ -n "${PORT:-}" ] || return 1
+		echo "$(r_uihost):$PORT"
+		return 0
+	fi
+	port=${a##*:}
+	h=${a%:*}
+	# the listener's address family: 4, 6, or 46/64 (either, the first one
+	# preferred). ss prints a dual-stack wildcard as * and an IPV6_V6ONLY one
+	# as [::]; netstat and /proc show both as ::, so those prefer IPv6, which
+	# either kind accepts.
+	case $h in
+	"*") fam=46 ;;
+	"[::]") fam=6 ;;
+	"::" | "") fam=64 ;;
+	esac
+	h=${h#\[}
+	h=${h%\]}
+	case $h in ::ffff:*.*) h=${h#::ffff:} ;; esac # an IPv4-mapped bind is IPv4
+	[ -n "$fam" ] || case $h in *:*) fam=6 ;; *) fam=4 ;; esac
+	case $h in
+	"0.0.0.0" | "*" | "::" | "")
+		# a wildcard bind: the board's first address of the listener's family
+		case $fam in
+		4) h=$(r_hostaddr 4) || h="" ;;
+		46) h=$(r_hostaddr "4 6") || h="[::1]" ;;
+		6) h=$(r_hostaddr 6) || h="[::1]" ;;
+		*) h=$(r_hostaddr "6 4") || h="[::1]" ;;
+		esac
+		;;
+	*:*) h="[$h]" ;; # an IPv6 literal goes in brackets in a URL
+	esac
+	if [ -n "${UIHOST:-}" ]; then
+		# an address literal must be one the listener accepts
+		case $fam:$UIHOST in
+		4:*:*) echo "XKMS_UI_HOST $UIHOST is IPv6; the listener is IPv4 only" >&2; return 1 ;;
+		6:*[!0-9.]*) ;;
+		6:*) echo "XKMS_UI_HOST $UIHOST is IPv4; the listener is IPv6 only" >&2; return 1 ;;
+		esac
+		h=$(r_uihost)
+	fi
+	[ -n "$h" ] || return 1
+	echo "$h:$port"
+}
+r_hostaddr() { # r_hostaddr "<families>": the board's first global address of family 4 or 6, tried in the order given; IPv6 bracketed
+	local f x all
+	all=$(hostname -I 2>/dev/null) || all="" # BusyBox hostname has no -I
+	for f in $1; do
+		for x in $all; do
+			case $f:$x in
+			4:*:*) ;;
+			4:*.*) echo "$x"; return 0 ;;
+			6:[Ff][Ee]80:*) ;; # link-local needs a zone; never in a URL
+			6:*:*) echo "[$x]"; return 0 ;;
+			esac
+		done
+		type ip >/dev/null 2>&1 || continue
+		x=""
+		read -r _ _ _ x _ < <(ip -"$f" -o addr show scope global 2>/dev/null) || :
+		x=${x%/*}
+		[ -n "$x" ] || continue
+		if [ "$f" = 6 ]; then echo "[$x]"; else echo "$x"; fi
+		return 0
+	done
+	return 1
+}
+r_uihost() { # r_uihost: UIHOST for a URL (an IPv6 literal in brackets)
+	case $UIHOST in *:*) echo "[$UIHOST]" ;; *) echo "$UIHOST" ;; esac
+}
+r_hexaddr() { # r_hexaddr <hex>: a /proc/net/tcp{,6} local address as text
+	local hx=$1 w i g=""
+	if [ ${#hx} = 8 ]; then
+		echo "$((16#${hx:6:2})).$((16#${hx:4:2})).$((16#${hx:2:2})).$((16#${hx:0:2}))"
+		return
+	fi
+	# tcp6: four 32-bit words, each in host (little-endian) byte order
+	case $hx in
+	00000000000000000000000000000000) echo "::"; return ;;
+	0000000000000000FFFF0000*) echo "::ffff:$(r_hexaddr "${hx:24:8}")"; return ;;
+	esac
+	for i in 0 8 16 24; do
+		w=${hx:i:8}
+		w=${w:6:2}${w:4:2}${w:2:2}${w:0:2}
+		g="$g:$(printf '%x' "$((16#${w:0:4}))"):$(printf '%x' "$((16#${w:4:4}))")"
+	done
+	echo "${g#:}"
+}
+
+r_sealed() { # r_sealed <addr>: prints true or false from /v1/barrier/status; 1 on no answer
+	local s
+	r_init
+	# the status answers 401 without the admin client certificate. A transfer
+	# curl did not finish, or any code but 200, is no answer.
+	s=$(r_curl --max-time 5 -w '\n%{http_code}' --cert "$ADMINCERT" --key "$ADMINKEY" "https://$1/v1/barrier/status" 2>/dev/null) || return 1
+	[ "${s##*$'\n'}" = 200 ] || return 1
+	s=${s%$'\n'*}
+	s=${s//[[:space:]]/}
+	case $s in
+	*'"sealed":true'*) echo true ;;
+	*'"sealed":false'*) echo false ;;
+	*) return 1 ;;
+	esac
+}
+
+r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
+	local pp a i s code rc
+	IFS= read -r pp || [ -n "$pp" ] || { echo "unseal: failed (no passphrase on stdin)"; return 1; }
+	r_init
+	# fail closed: the passphrase goes only to a server its certificate proves
+	[ -s "$TLSCA" ] || {
+		pp=""
+		echo "unseal: failed (no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent)"
+		return 1
+	}
+	a=$(r_addr) || { echo "unseal: failed (no listener address for $UNIT)"; return 1; }
+	i=0
+	while [ "$i" -lt "$WAIT" ]; do
+		s=$(r_sealed "$a") && break
+		i=$((i + 1))
+		sleep 1
+	done
+	case ${s:-} in
+	false) echo "unseal: barrier already unsealed"; return 0 ;;
+	true) ;;
+	*) echo "unseal: failed (no barrier status from https://$a after ${WAIT}s)"; return 1 ;;
+	esac
+	# go-xkms takes {"secret":"<base64 of the passphrase>"} from the admin
+	# client. printf is a builtin: the passphrase and the body reach base64
+	# and curl on pipes, never in an argv.
+	code=$( { printf '{"secret":"'; printf '%s' "$pp" | base64 -w0; printf '"}'; } |
+		r_curl --max-time 10 --cert "$ADMINCERT" --key "$ADMINKEY" -o /dev/null -w '%{http_code}' \
+			-H 'Content-Type: application/json' --data-binary @- "https://$a/v1/barrier/unseal" 2>/dev/null) ||
+		{ rc=$?; pp=""; echo "unseal: failed (curl exit $rc${code:+, http $code})"; return 1; }
+	pp=""
+	case $code in 2??) ;; *) echo "unseal: failed (${code:-no answer})"; return 1 ;; esac
+	i=0
+	while [ "$i" -lt "$WAIT" ]; do
+		[ "$(r_sealed "$a")" = false ] && { echo "unseal: barrier unsealed"; return 0; }
+		i=$((i + 1))
+		sleep 1
+	done
+	echo "unseal: failed (barrier still sealed ${WAIT}s after the unseal)"
+	return 1
+}
+
+r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
+	local a s out code rc
+	r_init
+	[ -s "$TLSCA" ] || { echo "health: no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem to check the server against"; return 1; }
+	a=$(r_addr) || { echo "health: no listener address for $UNIT"; return 1; }
+	s=$(r_sealed "$a") || { echo "health: no barrier status from https://$a/v1/barrier/status"; return 1; }
+	if [ "$s" = true ]; then
+		[ "$1" = 0 ] || { echo "health: barrier still sealed after the unseal"; return 1; }
+		echo "health: barrier sealed; unseal with --unseal-file or the UI"
+	else
+		echo "health: barrier unsealed"
+	fi
+	# a transfer curl did not finish is a failed check, whatever arrived first
+	out=$(r_curl --max-time 10 -w '\n%{http_code}' "https://$a/ui/" 2>/dev/null) ||
+		{ rc=$?; echo "health: GET /ui/ failed (curl exit $rc)"; return 1; }
+	code=${out##*$'\n'}
+	[ "$code" = 200 ] || { echo "health: GET /ui/ answered ${code:-nothing}, not 200 (built without the ui tag?)"; return 1; }
+	case $out in *"<title>"*) ;; *) echo "health: GET /ui/ has no <title>"; return 1 ;; esac
+	echo "health: /ui/ serves the console"
 }
 
 r_restore() { # r_restore <stamp>
@@ -404,6 +637,7 @@ r_prune() {
 # ---------------------------------------------------------------------------
 
 dry=0
+unseal_file=""
 rollback=""
 pos=()
 while [ $# -gt 0 ]; do
@@ -413,6 +647,11 @@ while [ $# -gt 0 ]; do
 		exit 0
 		;;
 	--dry-run) dry=1 ;;
+	--unseal-file)
+		[ $# -ge 2 ] || die "--unseal-file needs a file"
+		unseal_file=$2
+		shift
+		;;
 	--rollback)
 		[ $# -ge 2 ] || die "--rollback needs a stamp"
 		rollback=$2
@@ -449,6 +688,16 @@ fake=${XKMS_FAKE_ROOT:-}
 for v in "$keep" "$wait_s" "$settle" "$minkb"; do
 	case $v in '' | *[!0-9]*) die "numeric option expected, got '$v'" ;; esac
 done
+case ${XKMS_UI_HOST:-} in *[!A-Za-z0-9.:-]*) die "bad XKMS_UI_HOST" ;; esac
+
+# The unseal file holds the barrier passphrase: a regular file of the
+# caller's, mode 600. It is read here and sent only on the ssh session's stdin.
+if [ -n "$unseal_file" ]; then
+	[ -f "$unseal_file" ] && [ ! -L "$unseal_file" ] || die "--unseal-file $unseal_file is not a regular file"
+	[ "$(stat -c %a "$unseal_file")" = 600 ] || die "--unseal-file $unseal_file must be mode 600"
+	[ "$(stat -c %u "$unseal_file")" = "$(id -u)" ] || die "--unseal-file $unseal_file must be owned by the caller"
+	[ -s "$unseal_file" ] || die "--unseal-file $unseal_file is empty"
+fi
 
 if [ "$dry" = 1 ]; then
 	if [ -n "$rollback" ]; then
@@ -458,6 +707,13 @@ if [ "$dry" = 1 ]; then
 		echo "plan: ssh $target: preflight (unit, disk), upload the binary, check its hash and --version"
 		echo "plan: ssh $target: stop xkmsd, back up to /var/backups/xkms/$stamp/, install, start"
 		echo "plan: health check: unit active, listener, version names the commit, stays up ${settle}s"
+		if [ -n "$unseal_file" ]; then
+			echo "plan: unseal: wait for the sealed barrier, then curl on the board POSTs {\"secret\":<base64 of the passphrase from $unseal_file>} to /v1/barrier/unseal with the admin client cert (sent on the ssh stdin, never in argv); require \"sealed\":false; a failed unseal rolls back"
+		else
+			echo "plan: barrier: GET /v1/barrier/status; a sealed barrier is reported, not a failure (no --unseal-file)"
+		fi
+		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title>, else roll back"
+		echo "plan: TLS: every request checks the server against /var/lib/xkms/storage/unified-tls/ca-bundle.pem on the board (never -k); without it nothing is sent and the deploy rolls back"
 		echo "plan: on failure restore /var/backups/xkms/$stamp and restart; keep the newest $keep backups"
 	fi
 	exit 0
@@ -472,11 +728,21 @@ board() {
 	shift
 	[ $# -eq 0 ] || args=$(printf '%q ' "$@")
 	{
-		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-}"
+		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-}" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_listening r_health r_restore r_backup_commit r_prune
+			r_listening r_owns r_curl r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
 		echo "r_$action $args"
+		# r_unseal reads its request body as the line after its own command
+		[ "$action" != unseal ] || unseal_body
 	} | ssh "${ssh_opts[@]}" "$target" "bash -s"
+}
+
+# unseal_body: the first line of the unseal file (the passphrase), on stdout
+# (the ssh pipe) only; r_unseal builds the request on the board.
+unseal_body() {
+	local p=""
+	IFS= read -r p <"$unseal_file" || [ -n "$p" ] || true
+	printf '%s\n' "${p%$'\r'}"
 }
 
 if [ -n "$rollback" ]; then
@@ -531,5 +797,14 @@ board backup "$stamp" || {
 board install || rollback_now "install failed"
 board start || rollback_now "start failed"
 board health "$commit" || rollback_now "health check failed"
+# Without --unseal-file a sealed barrier is normal after a restart; an
+# attempted unseal that fails (a wrong passphrase, no board certificate, an
+# HTTP error) is a failed check and rolls back like any other.
+unsealed=0
+if [ -n "$unseal_file" ]; then
+	board unseal || rollback_now "unseal failed"
+	unsealed=1
+fi
+board probe "$unsealed" || rollback_now "health check failed"
 board prune
 echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp"

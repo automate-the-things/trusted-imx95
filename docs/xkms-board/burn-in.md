@@ -67,7 +67,7 @@ the `xkms` user and names the key by path only:
 Set `XKMS_BOARD` to the same target as the positional `<board>`. It adds
 `--tls-ca`, `--tls-cert` and `--tls-key` from `XKMS_BOARD_TLS_CA`,
 `XKMS_BOARD_TLS_CERT` and `XKMS_BOARD_TLS_KEY` (defaults under
-`/var/lib/xkms/storage`: `unified-tls/cert.pem` as the CA, `admin-cert.pem`,
+`/var/lib/xkms/storage`: `unified-tls/ca-bundle.pem` as the CA, `admin-cert.pem`,
 `admin-key.pem`); `XKMS_BOARD_CTL` is the board's `xkmsctl`. Files named by
 `--output`, `--key-output`, `--ca-cert`, `--ca-key`, `--csr`, `cert save` and
 `key export` move through a per-call temp directory on the board, removed on
