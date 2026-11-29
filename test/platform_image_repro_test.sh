@@ -144,7 +144,7 @@ mkts() {
 mksbom() {
 	mkts "$1" "$2"
 	echo mf >"$1/img-m.rootfs-$2.manifest"
-	echo "${3:-spdx}" >"$1/img-m.rootfs-$2.spdx.json"
+	printf '{"version":"%s"}\n' "${3:-spdx}" >"$1/img-m.rootfs-$2.spdx.json"
 	(cd "$1" && sha256sum -- img-m.* >SHA256SUMS)
 }
 mkts "$a" 20261123000001
@@ -169,6 +169,209 @@ mksbom "$b" 20261123000002 spdx-changed
 run bash "$script" "$a" "$b"
 check "an SBOM with one changed byte: names the .spdx.json member" 1 "img-m.rootfs.spdx.json differs"
 
+# An SBOM is compared normalised: the same graph in another element order and
+# with other CreationInfo numbering is equal; a changed package version is not.
+sbom() { # DIR TIMESTAMP JSON
+	mkts "$1" "$2"
+	printf '%s\n' "$3" >"$1/img-m.rootfs-$2.spdx.json"
+	(cd "$1" && sha256sum -- img-m.* >SHA256SUMS)
+}
+ci1='{"@id":"_:CreationInfo_1","type":"CreationInfo","created":"2026-11-23T00:00:00Z"}'
+ci2='{"@id":"_:CreationInfo_2","type":"CreationInfo","created":"2026-11-24T00:00:00Z"}'
+pa='{"spdxId":"urn:p:a","type":"software_Package","name":"a","software_packageVersion":"1.0","creationInfo":"_:CreationInfo_1"}'
+pb='{"spdxId":"urn:p:b","type":"software_Package","name":"b","software_packageVersion":"2.0","creationInfo":"_:CreationInfo_2"}'
+sbom "$a" 20261123000001 "{\"@graph\":[$ci1,$ci2,$pa,$pb],\"rootElement\":[\"urn:p:a\",\"urn:p:b\"]}"
+# b: reversed graph, the two CreationInfo blank nodes numbered 7 and 3 instead of 1 and 2.
+sbom "$b" 20261123000002 "{\"@graph\":[${pb//CreationInfo_2/CreationInfo_3},${pa//CreationInfo_1/CreationInfo_7},${ci2//CreationInfo_2/CreationInfo_3},${ci1//CreationInfo_1/CreationInfo_7}],\"rootElement\":[\"urn:p:b\",\"urn:p:a\"]}"
+run bash "$script" "$a" "$b"
+check "SBOMs differing only in element order and CreationInfo numbering compare equal" 0 "OK, 4 artefacts identical"
+sbom "$b" 20261123000002 "{\"@graph\":[${pb//CreationInfo_2/CreationInfo_3},${pa//CreationInfo_1/CreationInfo_7},${ci2//CreationInfo_2/CreationInfo_3},${ci1//CreationInfo_1/CreationInfo_7}],\"rootElement\":[\"urn:p:b\",\"urn:p:a\"]}"
+sed_v=${pa//1.0/1.1}
+sbom "$b" 20261123000002 "{\"@graph\":[${pb//CreationInfo_2/CreationInfo_3},${sed_v//CreationInfo_1/CreationInfo_7},${ci2//CreationInfo_2/CreationInfo_3},${ci1//CreationInfo_1/CreationInfo_7}],\"rootElement\":[\"urn:p:b\",\"urn:p:a\"]}"
+run bash "$script" "$a" "$b"
+check "an SBOM with a changed package version differs" 1 "img-m.rootfs.spdx.json differs"
+
+# The task hash in an id ("<prefix>/<pn>-<uuid>/<64 hex>/<suffix>", OE-core's
+# sbom30.py new_spdxid) differs from build to build and is stripped from ids and
+# references; the ids here are synthetic.
+h1=$(printf 'a%.0s' $(seq 64))
+h2=$(printf 'b%.0s' $(seq 64))
+uid=12345678-1234-1234-1234-123456789abc
+idsbom() { # PREFIX HASH VERSION: one package and a reference to it
+	printf '{"@graph":[{"spdxId":"%s/%s/package/a","type":"software_Package","name":"a","software_packageVersion":"%s"}],"rootElement":["%s/%s/package/a"]}' \
+		"$1" "$2" "$3" "$1" "$2"
+}
+sbom "$a" 20261123000001 "$(idsbom "https://example.invalid/spdx/pkg-$uid" "$h1" 1.0)"
+sbom "$b" 20261123000002 "$(idsbom "https://example.invalid/spdx/pkg-$uid" "$h2" 1.0)"
+run bash "$script" "$a" "$b"
+check "SBOMs whose ids differ only in the task-hash segment compare equal" 0 "OK, 4 artefacts identical"
+sbom "$b" 20261123000002 "$(idsbom "https://example.invalid/spdx/pkg-$uid" "$h2" 1.1)"
+run bash "$script" "$a" "$b"
+check "the same pair with a changed package version differs" 1 "img-m.rootfs.spdx.json differs"
+# A 64-hex segment that does not follow a <pn>-<uuid> segment is not stripped.
+sbom "$a" 20261123000001 "$(idsbom "https://example.invalid/spdx/pkg" "$h1" 1.0)"
+sbom "$b" 20261123000002 "$(idsbom "https://example.invalid/spdx/pkg" "$h2" 1.0)"
+run bash "$script" "$a" "$b"
+check "a hex segment not after <pn>-<uuid> is kept: the SBOMs differ" 1 "img-m.rootfs.spdx.json differs"
+# The same text in a non-id field (a download location) is not stripped.
+locsbom() { # HASH: ids identical, only the download location digest varies
+	printf '{"@graph":[{"spdxId":"https://example.invalid/spdx/pkg-%s/%s/package/a","type":"software_Package","name":"a","software_downloadLocation":"https://example.invalid/spdx/pkg-%s/%s/source.tar.gz"}]}' \
+		"$uid" "$h1" "$uid" "$1"
+}
+sbom "$a" 20261123000001 "$(locsbom "$h1")"
+sbom "$b" 20261123000002 "$(locsbom "$h2")"
+run bash "$script" "$a" "$b"
+check "a digest differing only in a non-id field (download location) differs" 1 "img-m.rootfs.spdx.json differs"
+
+# A shared element is owned by the recipe whose task ran first: a licence id's
+# <pn>-<uuid> owner segment, the hash ending a relationship id, the CreationInfo
+# "created" time and the image build stamp differ between two builds of the same
+# graph (the relationship hash is replaced by one derived from the relationship's
+# content, the others by constants); the ids here are synthetic.
+shbom() { # LICENCE-OWNER RELATIONSHIP-HASH CREATED STAMP LICENCE-EXPRESSION [DOWNLOAD-LOCATION]
+	local ns=http://spdx.org/spdxdocs/img-$uid/UNIHASH lic=http://spdx.org/spdxdocs/$1/UNIHASH/license/3_28_0/MIT
+	printf '{"@graph":[{"@id":"_:C1","type":"CreationInfo","created":"%s"},' "$3"
+	printf '{"spdxId":"%s","type":"simplelicensing_LicenseExpression","simplelicensing_licenseExpression":"%s","creationInfo":"_:C1"},' "$lic" "$5"
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"hasDeclaredLicense","from":"%s/package/a","to":["%s"],"creationInfo":"_:C1"},' "$ns" "$2" "$ns" "$lic"
+	printf '{"spdxId":"%s/image/img-m_rootfs-%s_wic","name":"img-m.rootfs-%s.wic","software_downloadLocation":"%s","type":"software_File"}]}' "$ns" "$4" "$4" "${6:-https://example.invalid/img.tar.gz}"
+}
+sbom "$a" 20261123000001 "$(shbom "acl-$uid" 0123456789abcdef0123456789abcdef 2025-02-27T16:29:06Z 20261123000001 MIT)"
+sbom "$b" 20261123000002 "$(shbom "attr-87654321-4321-4321-4321-cba987654321" fedcba9876543210fedcba9876543210 2011-04-05T23:00:00Z 20261123000002 MIT)"
+run bash "$script" "$a" "$b"
+check "SBOMs differing only in licence owner, relationship hash, created time and build stamp compare equal" 0 "OK, 4 artefacts identical"
+sbom "$b" 20261123000002 "$(shbom "attr-87654321-4321-4321-4321-cba987654321" fedcba9876543210fedcba9876543210 2011-04-05T23:00:00Z 20261123000002 Apache-2.0)"
+run bash "$script" "$a" "$b"
+check "the same pair with a changed licence expression differs" 1 "img-m.rootfs.spdx.json differs"
+# A relationship id's hash is replaced by one derived from the relationship's
+# own content, not by one constant: with two relationships R1 (a to l) and R2
+# (b to l), the SBOMs differ when an element lists R1 in one and R2 in the other.
+relbom() { # HASH-OF-R1 HASH-OF-R2 HASH-LISTED
+	local ns=http://spdx.org/spdxdocs/img-$uid/UNIHASH
+	printf '{"@graph":['
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"hasDeclaredLicense","from":"%s/package/a","to":["%s/license/l"]},' "$ns" "$1" "$ns" "$ns"
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"hasDeclaredLicense","from":"%s/package/b","to":["%s/license/l"]},' "$ns" "$2" "$ns" "$ns"
+	printf '{"spdxId":"%s/image/img-m_rootfs_wic","name":"img-m.rootfs.wic","type":"software_File","element":["%s/relationship/%s"]}]}' "$ns" "$ns" "$3"
+}
+sbom "$a" 20261123000001 "$(relbom aaaa1111 bbbb2222 aaaa1111)"
+sbom "$b" 20261123000002 "$(relbom cccc3333 dddd4444 cccc3333)"
+run bash "$script" "$a" "$b"
+check "relationships with other hashes, the same one listed, compare equal" 0 "OK, 4 artefacts identical"
+sbom "$b" 20261123000002 "$(relbom cccc3333 dddd4444 dddd4444)"
+run bash "$script" "$a" "$b"
+check "an element listing the other relationship differs" 1 "img-m.rootfs.spdx.json differs"
+# A relationship that references another relationship is refused: ids derived
+# for relationships that refer to one another need graph canonicalisation (a
+# round-by-round derivation collapses distinct cycles and depends on the order
+# of the old ids), and a gate that publishes on a pass must not guess.
+relbom2() { # HASH-R1 HASH-R2 HASH-Q1 HASH-Q2 HASH-LISTED
+	local ns=http://spdx.org/spdxdocs/img-$uid/UNIHASH
+	printf '{"@graph":['
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"hasDeclaredLicense","from":"%s/package/a","to":["%s/license/l"]},' "$ns" "$1" "$ns" "$ns"
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"hasDeclaredLicense","from":"%s/package/b","to":["%s/license/l"]},' "$ns" "$2" "$ns" "$ns"
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"contains","from":"%s/relationship/%s","to":["%s/license/l"]},' "$ns" "$3" "$ns" "$1" "$ns"
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"contains","from":"%s/relationship/%s","to":["%s/license/l"]},' "$ns" "$4" "$ns" "$2" "$ns"
+	printf '{"spdxId":"%s/image/img-m_rootfs_wic","name":"img-m.rootfs.wic","type":"software_File","rootElement":["%s/relationship/%s"]}]}' "$ns" "$ns" "$5"
+}
+sbom "$a" 20261123000001 "$(relbom2 aaaa1111 bbbb2222 eeee5555 ffff6666 eeee5555)"
+sbom "$b" 20261123000002 "$(relbom2 cccc3333 dddd4444 gggg7777 hhhh8888 gggg7777)"
+run bash "$script" "$a" "$b"
+check "a relationship referencing a relationship is refused" 1 "unsupported: relationship references relationship"
+# Two relationships referencing each other (a cycle) are refused too.
+relcyc() { # HASH-X HASH-Y HASH-LISTED
+	local ns=http://spdx.org/spdxdocs/img-$uid/UNIHASH
+	printf '{"@graph":['
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"contains","from":"%s/relationship/%s","to":["%s/license/l"]},' "$ns" "$1" "$ns" "$2" "$ns"
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"dependsOn","from":"%s/relationship/%s","to":["%s/license/l"]},' "$ns" "$2" "$ns" "$1" "$ns"
+	printf '{"spdxId":"%s/image/img-m_rootfs_wic","name":"img-m.rootfs.wic","type":"software_File","rootElement":["%s/relationship/%s"]}]}' "$ns" "$ns" "$3"
+}
+sbom "$a" 20261123000001 "$(relcyc aaaa1111 bbbb2222 aaaa1111)"
+sbom "$b" 20261123000002 "$(relcyc cccc3333 dddd4444 cccc3333)"
+run bash "$script" "$a" "$b"
+check "a relationship cycle is refused" 1 "unsupported: relationship references relationship"
+# Four relationships in one 4-cycle against four in two 2-cycles, every other
+# field equal, must never compare equal (they are refused).
+rel4() { # MODE: one4 or two2; ids r1..r4 with one hash each
+	local ns=http://spdx.org/spdxdocs/img-$uid/UNIHASH i n
+	printf '{"@graph":['
+	for i in 1 2 3 4; do
+		case $1/$i in
+		one4/*) n=$((i % 4 + 1)) ;;
+		two2/1) n=2 ;;
+		two2/2) n=1 ;;
+		two2/3) n=4 ;;
+		two2/4) n=3 ;;
+		esac
+		printf '{"spdxId":"%s/relationship/h%s%s","type":"Relationship","relationshipType":"contains","from":"%s/relationship/h%s%s","to":["%s/license/l"]},' "$ns" "$i" "$2" "$ns" "$n" "$2" "$ns"
+	done
+	printf '{"spdxId":"%s/image/img-m_rootfs_wic","name":"img-m.rootfs.wic","type":"software_File"}]}' "$ns"
+}
+sbom "$a" 20261123000001 "$(rel4 one4 x)"
+sbom "$b" 20261123000002 "$(rel4 two2 y)"
+run bash "$script" "$a" "$b"
+check "a 4-cycle against two 2-cycles does not compare equal" 1 "unsupported: relationship references relationship"
+# A relationship whose "to" array lists two relationships is refused, whichever
+# order their old ids are in.
+relto() { # HASH-R1 HASH-R2
+	local ns=http://spdx.org/spdxdocs/img-$uid/UNIHASH
+	printf '{"@graph":['
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"contains","from":"%s/package/a","to":["%s/license/l"]},' "$ns" "$1" "$ns" "$ns"
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"contains","from":"%s/package/b","to":["%s/license/l"]},' "$ns" "$2" "$ns" "$ns"
+	printf '{"spdxId":"%s/relationship/qqqq","type":"Relationship","relationshipType":"contains","from":"%s/package/c","to":["%s/relationship/%s","%s/relationship/%s"]}]}' "$ns" "$ns" "$ns" "$1" "$ns" "$2"
+}
+sbom "$a" 20261123000001 "$(relto aaaa1111 bbbb2222)"
+sbom "$b" 20261123000002 "$(relto bbbb2222 aaaa1111)"
+run bash "$script" "$a" "$b"
+check "a relationship listing two relationships in its to array is refused" 1 "unsupported: relationship references relationship"
+# Plain data is never read as a reference (#266): a relationship whose
+# description equals another relationship's id (or ends like one) is not a
+# relationship that references a relationship, so the SBOM compares equal to
+# itself and to an identical copy.
+reldesc() { # HASH-R1 HASH-R2
+	local ns=http://spdx.org/spdxdocs/img-$uid/UNIHASH
+	printf '{"@graph":['
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"contains","from":"%s/package/a","to":["%s/license/l"],"description":"%s/relationship/%s","summary":"see relationship/%s"},' "$ns" "$1" "$ns" "$ns" "$ns" "$2" "$2"
+	printf '{"spdxId":"%s/relationship/%s","type":"Relationship","relationshipType":"contains","from":"%s/package/b","to":["%s/license/l"],"name":"%s/relationship/%s"}]}' "$ns" "$2" "$ns" "$ns" "$ns" "$1"
+}
+sbom "$a" 20261123000001 "$(reldesc aaaa1111 bbbb2222)"
+sbom "$b" 20261123000002 "$(reldesc aaaa1111 bbbb2222)"
+run bash "$script" "$a" "$b"
+check "a relationship description equal to a relationship id compares equal to an identical copy" 0 "OK, 4 artefacts identical"
+run bash "$script" "$a" "$a"
+check "a relationship description equal to a relationship id compares equal to itself" 0 "OK, 4 artefacts identical"
+# The stamp is normalised only in names and ids: a download location that
+# differs only in a rootfs-<14 digits> pattern is a real difference.
+sbom "$a" 20261123000001 "$(shbom "acl-$uid" 0123456789abcdef0123456789abcdef 2025-02-27T16:29:06Z 20261123000001 MIT https://example.invalid/rootfs-20261123000001.tar.gz)"
+sbom "$b" 20261123000002 "$(shbom "acl-$uid" 0123456789abcdef0123456789abcdef 2025-02-27T16:29:06Z 20261123000002 MIT https://example.invalid/rootfs-20261123000002.tar.gz)"
+run bash "$script" "$a" "$b"
+check "SBOMs differing in a download location by a rootfs stamp differ" 1 "img-m.rootfs.spdx.json differs"
+# The stamp is normalised only for the image's own elements (document, sbom,
+# image files): a package whose name (and id) differ only in the stamp is a
+# real difference, and so is a package whose name alone differs.
+pkgbom() { # STAMP-IN-ID STAMP-IN-NAME
+	local ns=http://spdx.org/spdxdocs/img-$uid/UNIHASH
+	printf '{"@graph":[{"spdxId":"%s/package/sdk_rootfs-%s","name":"sdk.rootfs-%s","type":"software_Package"}]}' "$ns" "$1" "$2"
+}
+sbom "$a" 20261123000001 "$(pkgbom 20261123000001 20261123000001)"
+sbom "$b" 20261123000002 "$(pkgbom 20261123000002 20261123000002)"
+run bash "$script" "$a" "$b"
+check "packages named sdk.rootfs-<stamp> with different stamps differ" 1 "img-m.rootfs.spdx.json differs"
+sbom "$a" 20261123000001 "$(pkgbom 20261123000001 20261123000001)"
+sbom "$b" 20261123000002 "$(pkgbom 20261123000001 20261123000002)"
+run bash "$script" "$a" "$b"
+check "packages with the same id and names differing in the stamp differ" 1 "img-m.rootfs.spdx.json differs"
+# A string that equals a relationship id in a field that is not a reference
+# (a download location) is data: it is not rewritten to the canonical id, so
+# changing it together with the relationship hash is a real difference.
+sbom "$a" 20261123000001 "$(shbom "acl-$uid" 0123456789abcdef0123456789abcdef 2025-02-27T16:29:06Z 20261123000001 MIT "http://spdx.org/spdxdocs/img-$uid/UNIHASH/relationship/0123456789abcdef0123456789abcdef")"
+sbom "$b" 20261123000002 "$(shbom "acl-$uid" fedcba9876543210fedcba9876543210 2025-02-27T16:29:06Z 20261123000002 MIT "http://spdx.org/spdxdocs/img-$uid/UNIHASH/relationship/fedcba9876543210fedcba9876543210")"
+run bash "$script" "$a" "$b"
+check "a download location equal to a relationship id is not rewritten and differs" 1 "img-m.rootfs.spdx.json differs"
+# The same pair with a download location that does not change compares equal.
+sbom "$a" 20261123000001 "$(shbom "acl-$uid" 0123456789abcdef0123456789abcdef 2025-02-27T16:29:06Z 20261123000001 MIT "http://spdx.org/spdxdocs/img-$uid/UNIHASH/relationship/same")"
+sbom "$b" 20261123000002 "$(shbom "acl-$uid" fedcba9876543210fedcba9876543210 2025-02-27T16:29:06Z 20261123000002 MIT "http://spdx.org/spdxdocs/img-$uid/UNIHASH/relationship/same")"
+run bash "$script" "$a" "$b"
+check "the image element's stamped name and id and a constant look-alike location compare equal" 0 "OK, 4 artefacts identical"
+
 # Nothing to compare is a failure, never "0 artefacts identical".
 mk "$a"
 mk "$b"
@@ -190,7 +393,7 @@ for d in "$a" "$b"; do
 	rm "$d"/img-m.*
 	echo bmap >"$d/img-m.rootfs-20261123000001.wic.bmap"
 	echo mf >"$d/img-m.rootfs-20261123000001.manifest"
-	echo spdx >"$d/img-m.rootfs-20261123000001.spdx.json"
+	echo '{"version":"spdx"}' >"$d/img-m.rootfs-20261123000001.spdx.json"
 	(cd "$d" && sha256sum -- img-m.* >SHA256SUMS)
 done
 run bash "$script" "$a" "$b"

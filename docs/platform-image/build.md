@@ -232,10 +232,12 @@ Gaps, all provisional:
 
 - **EULA.** Accepted on 2026-11-24 by the owner: `ACCEPT_FSL_EULA = "1"` is set
   in `local.conf.template` (#14 answered). The run above is the one before that.
-- Reproducibility is untested on real artefacts: the check exists (see
-  "Reproducibility check" below) but no real two-build run has happened.
-- The debug image was not run on its own; its target shares every failing
-  recipe.
+- Reproducibility: the first real two-build run (2026-11-27, "Results of the
+  --repro and debug builds" below) found the images **not identical**; the
+  causes are named there. The fourth run (2026-11-28) is identical and
+  published; the wic differs from the third run's, so cross-run
+  reproducibility is still open.
+- The debug image was built on its own on 2026-11-27 (same section).
 - The host-tool list in the script (gcc, g++, make, git, python3, tar, xz,
   bzip2, patch, perl, unzip, wget, diffstat, chrpath, gawk, cpio, file, socat,
   zstd, lz4c) is a working list from this run, not Yocto's full required list.
@@ -274,9 +276,10 @@ Artefacts (name prefix `trusted-imx95-image-imx95-19x19-lpddr5-frdm-pro.rootfs-2
 | `.manifest` | 3166 | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` |
 | `.spdx.json` (SBOM) | 3700404 | `541cd494c29b857540db3c298621bc2e3a58726752c34a118f4501a32a8fc9e1` |
 
-The image is unsigned. No `--repro` run has happened on real artefacts.
+The image is unsigned. The `--repro` run is recorded in "Results of the --repro
+and debug builds" below.
 
-## Reproducibility check (provisional, not run)
+## Reproducibility check (provisional; first real run found a difference)
 
 `make platform-image ARGS=--repro` (or `scripts/platform-image-build.sh --repro`)
 runs the build twice, each in its own freshly emptied build directory
@@ -287,7 +290,7 @@ carries the marker this mode wrote. Then
 `scripts/platform-image-repro-compare.sh OUT_A OUT_B` compares the outputs, and
 `.platform-image/out/` is written only when they match; on a difference the two
 outputs stay for inspection and nothing is published. `--check` with `--repro`
-builds nothing.
+builds nothing. Each build has its own empty `SSTATE_DIR` (`<dir>.repro-a/sstate-cache`), so neither restores the other's tasks; the image uses the project wks `platform-image/files/wic/trusted-imx95.wks.in` (a `wic/` directory at the layer root fails OE-core's sanity check, which wants `files/wic`), which fixes the partition GUIDs, the ext4 UUID and the FAT volume id. The SBOM (`*.spdx.json`) is compared normalised (elements sorted, CreationInfo ids renumbered, nothing dropped) because BitBake writes the same graph in a different order each run; the compare also strips the per-build task-hash segment from every SPDX id and reference (the 64-hex segment after `<pn>-<uuid>`, from OE-core's `new_spdxid`), while the shipped SBOM stays as Yocto writes it, pending the owner's Q6 answer; every other file is compared byte for byte.
 
 What is compared: each output against its own `SHA256SUMS` (a missing file, an
 unlisted file or a changed byte fails); then every artefact in both
@@ -302,16 +305,415 @@ the compare script has no exception option. An empty comparison fails too: two
 
 The SBOM (`.spdx.json`) and the package manifest (`.manifest`) are artefacts
 like the rest: they are listed in `SHA256SUMS`, paired across the two builds by
-their name without the build timestamp, and compared byte for byte. Whether
-Yocto's SPDX 3.0 output is byte-reproducible is not verified on real artefacts,
-because the EULA (#14) blocks the build; if it is not, the compare will fail
-on it and the cause has to be found then, not allowed.
+their name without the build timestamp, and compared byte for byte. The first
+real run shows Yocto's SPDX 3.0 image SBOM is not byte-reproducible (see the
+results section); the compare reports it and allows nothing.
 
-No real run has happened: the build stops at the NXP EULA (#14, the owner's to
-accept), so only the stub bitbake tests
-(`test/platform_image_repro_test.sh`, `test/platform_image_build_test.sh`)
-have exercised this.
+The real run is in "Results of the --repro and debug builds" below. Besides
+that run, `test/platform_image_repro_test.sh` and
+`test/platform_image_build_test.sh` exercise the mode against a stub bitbake.
 
+
+## Results of the --repro and debug builds
+
+Date: 2026-11-27. Same host class, caps and checkout as the first build
+(`BB_NUMBER_THREADS=16`, `PARALLEL_MAKE="-j 16"`, build and output directories
+outside the clone), checkout commit `ce27c75d97262e8236b66a34b2285b9da1987a23`,
+`platform_image_dirty=no`, manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182` (`platform-image/manifest.lock`
+unchanged; `platform-image-verify` checks every layer commit against it),
+`SOURCE_DATE_EPOCH=1302044400`.
+`ARGS=--check` passed first. No script was changed: the run exposed no script
+defect. The EULA was not touched by this run (the template sets it).
+
+A container kill between sessions stopped both builds mid-compile; the build
+directories were kept and the builds restarted. The debug restart then failed
+once in `binutils-native` `do_compile` (gas link: undefined x86 target symbols,
+the half-written objects of the killed build). `bitbake -c cleansstate
+binutils-native` and a restart finished it; this is not a script or recipe
+fault. The `--repro` mode empties its two directories itself, so its restart
+began from nothing.
+
+### `make platform-image ARGS=--repro`: NOT identical (gap, row open)
+
+Nothing was published to the default output directory. Both outputs were kept
+and both pass `make platform-image-verify`. Build A took 6472 s. Build B
+attempted 4716 tasks, 4686 of which "didn't need to be rerun": the two builds
+share the host-tools cache's sstate directory, so B restored the recipes' built
+packages from A and re-ran only the image assembly (rootfs, wic, SBOM), 1161 s.
+So this run compares the image assembly of the same packages, **not** two
+independent compiles of every recipe; whether the compiled packages are
+reproducible is not shown, and a run with a separate `SSTATE_DIR` per build is
+still to do.
+
+| Artefact (name without the build stamp) | Build A SHA-256 | Build B SHA-256 | Same |
+| --- | --- | --- | --- |
+| `.manifest` | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` | yes |
+| `.tar.zst` (rootfs) | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` | yes |
+| `.wic.zst` | `0ec7d0f69ce1b5787abd44b998f15b952e58635d891e8a82a5ba973f5390c5af` | `7d8ca4c77b0623e8aaa3967da431f7ded93f63e4c516dee1556db6a1961e70b6` | **no** |
+| `.wic.bmap` | `4798177db2553e86c8008872a1bf5a7b57cf767f44629d77b2b9e6adb10b7ffb` | `87de17ec36899bd46fff61e0e5af1d354e9e17c915773f2e1d2aa4ee70c16e86` | **no** |
+| `.spdx.json` (SBOM) | `6b4027da615551eea26642afa4d63664238e551346500380c3522e5a83acd33f` | `5c358a66379d5ecb9e55d06151ec0f7c5993fe33b4289a4f9bb0f38fa2d2d936` | **no** |
+
+The rootfs tarball and the package manifest are bit-identical across the two
+builds (and equal to the first build's, 2026-11-24). `build-info.txt` matched
+on every line but `build_seconds`.
+
+Differing files and the cause found:
+
+- `.wic.zst` and `.wic.bmap` (the `.bmap` follows the image's block map). The
+  decompressed images have the same size (443534336 bytes) and differ in 62450
+  bytes. The first differences read from a byte comparison are the two GPT
+  partition GUIDs (bytes 1040-1055 and 1168-1183) and with them the
+  partition-array and header CRCs (528-531, 600-603), the FAT volume serial of
+  the `boot` partition (8388647-8388650), and a 16-byte run in the ext4
+  superblock (276825193-276825207) that is the filesystem UUID. The remaining
+  differences were not itemised; they are consistent with the checksums that
+  depend on that UUID, but that was not verified. The disk GUID and the partition
+  table layout are the same, and the rootfs tarball that feeds the root
+  partition is identical. The likely cause is the wks file wic uses,
+  NXP's `imx-imx-boot-bootpart.wks.in`: its three `part` lines set no `--uuid`
+  and no `--fsuuid`. The fix, not made in this slice (it is outside its file
+  map), is an own wks file in `platform-image/` with fixed `--uuid` and
+  `--fsuuid` (and a FAT serial) per partition, selected by `WKS_FILE`.
+- `.spdx.json`. Both documents hold 5063 graph elements of the same types. They
+  differ in the order of `@graph`, in the numbering of the `_:CreationInfoNN`
+  blank nodes (all 4916 elements with the same `spdxId` differ only there), and
+  in which recipe's document carries 62 shared licence elements (62 `spdxId`s
+  appear only in A and 62 others only in B, for example the same licence under
+  another recipe's document; the order in which the recipe documents are
+  combined is the likely cause, not confirmed). A
+  fix is outside this slice: a normalising step or a Yocto SPDX setting,
+  to be chosen with the reproducible-build survey's question 6.
+
+### Second `--repro` run with the #257 fixes: NOT identical (gap, row open)
+
+Date: 2026-11-27 (builds started 06:30Z, finished 10:43Z). Checkout commit
+`7f7b60073e0d624663d6377911ae636513a8a329` (main with #257, plus the move of the
+wks to `platform-image/files/wic/`), `platform_image_dirty=no`, manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182`, `SOURCE_DATE_EPOCH=1302044400`,
+`BB_NUMBER_THREADS=16`, `PARALLEL_MAKE="-j 16"`. `ARGS=--check` passed first.
+Each build had its own empty `SSTATE_DIR` and ran all 4716 tasks (none restored):
+build A 7576 s, build B about 7000 s (08:46Z to 10:43Z). Nothing was published; both outputs were
+kept and both pass `make platform-image-verify` (5 artefacts, pins match).
+
+One script-side defect surfaced: the first attempt stopped before bitbake, because
+OE-core's sanity check refuses a `wic/` directory at the layer root ("wic/wks
+files need to be moved to files/wic"). The wks now lives in
+`platform-image/files/wic/` and `test/platform_image_test.sh` fails if
+`platform-image/wic` exists.
+
+| Artefact (name without the build stamp) | Build A SHA-256 | Build B SHA-256 | Same |
+| --- | --- | --- | --- |
+| `.manifest` | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` | yes |
+| `.tar.zst` (rootfs) | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` | yes |
+| `.wic.zst` | `4460c60063c2f17d1c8410567be0b13e2a4e8e88ca45fad9e9166b7df114f794` | `93b4d32ddaff3b1609979d8604831ff1997871dc5138e6cf88d4257c3dd1ae24` | **no** |
+| `.wic.bmap` | `c4c781c1b3d89fadc213fc8008aaf6df1408aaf6e970c89355dfc22b183b939b` | `c72aea5715f314da5fbd586625db0c5370ee928aac97346cae0a4025e96dbe34` | **no** |
+| `.spdx.json` (SBOM, as shipped) | `5ec0b4be7aa3bb621b8ab72f48d791b89b55613d183614240ca80ec2b0f3c0f0` | `a72650dec1de1c12988ad4d9185cc45b13441127170fd118accdf2c8665d175b` | **no** |
+
+The rootfs tarball and package manifest are identical across two fully
+independent compiles of every recipe (and equal to the earlier runs'): the
+compiled packages are reproducible. The partition GUIDs, filesystem UUIDs, FAT
+volume id and GPT CRCs now match (#257's wks works).
+
+Differing files and the cause found:
+
+- `.wic.zst` and `.wic.bmap`. The decompressed images have the same size
+  (443534336 bytes) and differ in 103 bytes, all below 1 MiB (before the first
+  partition at 8 MiB), in the bootloader area: byte ranges (0-based) 65712-65759,
+  65840-65887 (two 48-byte runs), and a handful of single bytes at 224809-224815
+  and 754957-754963. Every partition's contents are identical. The cause is
+  inside the `imx-boot` image that wic writes there (the 48-byte runs have the
+  size of a SHA-384 digest); `cmp -l` of the two builds' deployed
+  `imx-boot-<machine>-sd.bin-flash_a55` shows the same 103 bytes (the first at
+  file offset 32944, wic offset 65712 minus the 32 KiB boot offset), so the
+  difference is made by the `imx-boot` recipe, not by wic; the field was not
+  named.
+  Next step: build `imx-boot` twice from the same sstate, or `cmp` the two
+  `imx-boot` files in each build's deploy directory, to name the field and
+  the recipe.
+- `.spdx.json`. The compare normalises the SBOM (sorted, CreationInfo ids
+  renumbered) and still reports a difference. Both documents hold 5063 graph
+  elements, but about 84 `spdxId`s are in A only and 84 others in B only (for
+  example the licence elements of `acl`, `acl-native`, `attr`, `util-linux`, and
+  the image's own `document` and `sbom` ids). Those ids embed a hash of the
+  owning document, which differs between the builds, so the normalisation, which
+  keys on the id, cannot make them equal. Next step: normalise by stripping
+  that hash component from ids and references, or find what feeds it.
+
+The reproducibility row stays open.
+
+### imx-boot difference
+
+Date: 2026-11-27 (slice 3 of #160, Refs #160). Built on a fresh host
+(`make platform-image-hosttools`, `make platform-image-parse`, same pinned
+layers, `SOURCE_DATE_EPOCH=1302044400`, `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"`).
+
+Result of the brief's test: `bitbake imx-boot`, copy
+`imx-boot-<machine>-sd.bin-flash_a55` (and `-flash_all`) as A, `bitbake -c
+cleansstate imx-boot`, build again, copy as B: **A and B are byte-identical**
+(`cmp` finds no difference in either file). The `imx-boot` recipe (and
+`mkimage_imx8`) is therefore deterministic for the same inputs; the 103 bytes of
+the second `--repro` run come from its inputs, which the two independent builds
+compiled twice.
+
+Where the 103 bytes sit, read from the container format of the unchanged A
+image (container header: 16 bytes, then 128-byte image entries; an entry's
+SHA-384 field starts 32 bytes into it):
+
+| Offsets (imx-boot file) | Field | Image it belongs to |
+| --- | --- | --- |
+| 32944-32991 (48 bytes) | hash of image 1 of the container at 0x8000 (entry at 0x8090) | `oei-m33-ddr.bin` joined with the LPDDR5 imem/dmem firmware (image at 0x2B000), from `imx-oei` |
+| 33072-33119 (48 bytes) | hash of image 2 of the same container (entry at 0x8110) | `m33_image-mx95frdm-pro.bin` (image at 0x8A000), from `imx-system-manager` |
+| 192041-192047 (a few bytes) | image data, offset 0x3EA9 of image 1, inside `oei-m33-ddr.bin` | the OEI build time `HH:MM:SS` |
+| 722189-722195 (a few bytes) | image data, offset 0x26F8D of image 2, inside `m33_image-mx95frdm-pro.bin` | the System Manager build time `HH:MM:SS` |
+
+The image hashes are made by `set_image_hash` in imx-mkimage `src/imx8qxb0.c`
+(lines 234-292), which digests the input file, so a changed input changes its
+hash and nothing else. The hash is not itself a source of difference.
+
+Cause, shown by rebuilding only the two firmware recipes in the same build
+directory (`bitbake -c cleansstate imx-oei imx-system-manager`, then build):
+`oei-m33-ddr.bin` differs from the first build in 5 bytes and
+`m33_image-mx95frdm-pro.bin` in 6, all of them the time-of-day string
+(`18:22:54` against `20:12:32`; `18:24:14` against `20:12:56`) next to the build
+date `Nov 27 2026`. Both recipes write it in their own
+`<oei|sm>/makefiles/build_info.mak`: `date +'#define OEI_DATE "%b %d %C%y"'`
+and `OEI_TIME "%T"` (lines 71-72, and line 98 for the release-notes date) in
+imx-oei, and `SM_DATE`/`SM_TIME` (lines 83-84, 117) in imx-system-manager. Plain `date`
+reads the wall clock and ignores `SOURCE_DATE_EPOCH`. The date part differs only
+when the two builds straddle a day or month. The cause is therefore the
+wall-clock time, fed by `date`, in two firmware images from NXP's sources.
+
+Pin (slice 4): `platform-image/recipes-bsp/imx-oei/imx-oei_%.bbappend` and
+`platform-image/recipes-bsp/imx-system-manager/imx-system-manager_%.bbappend`
+each add `files/0001-build-info-use-source-date-epoch.patch`, which rewrites the
+three `date` calls of that recipe's `build_info.mak` to `date -u -d
+@$(SOURCE_DATE_EPOCH)`. `test/platform_image_test.sh` checks both structurally.
+
+Verified (2026-11-27): `bitbake -c cleansstate imx-oei imx-system-manager
+imx-boot`, `bitbake imx-boot`, copy the outputs as A; the same again as B, about
+three minutes later (the unpinned build time moves in that interval). `cmp` of A
+against B:
+
+```
+cmp equal: imx-boot-imx95-19x19-lpddr5-frdm-pro-sd.bin-flash_a55
+cmp equal: imx-boot-imx95-19x19-lpddr5-frdm-pro-sd.bin-flash_all
+cmp equal: m33_image-mx95frdm-pro.bin
+cmp equal: oei-m33-ddr.bin
+```
+
+So the imx-boot difference is pinned: the two firmware images no longer carry the
+wall-clock time and the container hashes follow.
+
+### `make platform-image PI_DEBUG=1`
+
+Built both targets, `trusted-imx95-image` and `trusted-imx95-image-debug`
+(10 artefacts); `build_seconds=1219` for the run that finished (the earlier
+partial run's tasks were reused). `make platform-image-verify OUT=<out dir>`
+passes (10 artefacts, pins match). Output `SHA256SUMS`, stamp
+`20261127015816`:
+
+| Artefact | SHA-256 |
+| --- | --- |
+| `trusted-imx95-image-debug` `.manifest` | `3183831da97d482e5998965cb150469a323b05409bdc7f120aeac525f0aa7b34` |
+| `trusted-imx95-image-debug` `.spdx.json` | `2d041bf89a0fc9c6c3defac861f7323b3eaca5dad900262371d0fb47a2d22d80` |
+| `trusted-imx95-image-debug` `.tar.zst` | `15c645e589d9a4260d1468405a44864e34274e90a05ca36553089706804c3da1` |
+| `trusted-imx95-image-debug` `.wic.bmap` | `d2b187e90bc104ac4de3c119cfed28dc9d7bb4e49e2a671f909105fca5142eb7` |
+| `trusted-imx95-image-debug` `.wic.zst` | `1d0e3051ea227b7f1e12f00003753594b63dfb726fad51af08c5488153d02022` |
+| `trusted-imx95-image` `.manifest` | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` |
+| `trusted-imx95-image` `.spdx.json` | `a9f870c5e2637567ee4cb6863784480a1ea0dd0671bfbbd85b246c674a5079df` |
+| `trusted-imx95-image` `.tar.zst` | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` |
+| `trusted-imx95-image` `.wic.bmap` | `80d8ecb868c79bad17917f8c0d63a806f138db6d423804bb34ab3caec5daf874` |
+| `trusted-imx95-image` `.wic.zst` | `8272a69cb17ae10fd5f72311e9350612dc07665f28a10f6950e97353ee60eaf9` |
+
+The production rootfs tarball and manifest hashes equal the two `--repro` builds'
+and the first build's: three builds, one hash. The debug build was not run
+under `--repro`.
+
+Open: the bootloader-area wic bytes and the SBOM ids of the second `--repro` run
+above (the run with a separate `SSTATE_DIR` per build is done). The
+reproducibility row stays open.
+
+### Third `--repro` run with the #257 and #263 fixes: wic identical, SBOM still differs (gap, row open)
+
+Date: 2026-11-28 (build A 00:51Z to 02:58Z, 7740 s; build B 03:03Z to 05:02Z,
+7238 s). Checkout commit `1b76aed7d62e0ae3fd83cc730976db0ce8de23d4` (main with
+#257 and #263), `platform_image_dirty=no`, manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182`, `SOURCE_DATE_EPOCH=1302044400`,
+`BB_NUMBER_THREADS=16`, `PARALLEL_MAKE="-j 16"`. `ARGS=--check` passed first.
+Each build had its own empty `SSTATE_DIR` and ran all 4716 tasks. The compare
+stopped on the SBOM and nothing was published, so `make platform-image-verify`
+was not run on a published output.
+
+| Artefact (name without the build stamp) | Build A SHA-256 | Build B SHA-256 | Same |
+| --- | --- | --- | --- |
+| `.manifest` | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` | yes |
+| `.tar.zst` (rootfs) | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` | yes |
+| `.wic.zst` | `c95a3c4d991210f617ac9210de825ddbf16a42946a36e5f925fe774e6e3588ba` | `c95a3c4d991210f617ac9210de825ddbf16a42946a36e5f925fe774e6e3588ba` | yes |
+| `.wic.bmap` | `a104600003d3ce3fca66d1671d53d5f6baf001fbc864bf332e776a26592eaedb` | `a104600003d3ce3fca66d1671d53d5f6baf001fbc864bf332e776a26592eaedb` | yes |
+| `.spdx.json` (SBOM, as shipped) | `91063601618860195f78658c969cf1f9ebdfddc091256ded6989d5b930dcf284` | `fcd601c61af882e3c0c57fe17cd7366b865638f5a6c8c292de6d92bf82abc070` | **no** |
+
+The wic image is now identical (the #263 imx-oei/System Manager time pin closed
+the bootloader-area difference), as are the rootfs and the manifest. Only the
+SBOM differs, and the compare reports it after its normalisation (sorted,
+renumbered, task hash stripped from ids). Both documents hold 5063 graph
+elements. Cause found by comparing the two normalised documents:
+
+- The SPDX 3.0 writer deduplicates licence-expression elements across recipe
+  documents, so each one is owned by (its id is under the namespace of) the
+  recipe whose task ran first. Which recipe that is depends on task scheduling,
+  which differs per run: the `LGPL-2.1-or-later AND GPL-2.0-or-later` element is
+  under `attr` in A and under `acl` in B, and `GPL-2.0-or-later` is under a
+  different owner in each. 67 licence elements exist in each document; the
+  owners of some differ, and every reference to them follows.
+- Relationship element ids (`.../relationship/<hash>`) are a hash over the
+  from/to ids, so they differ wherever an id they cover differs. After the owner
+  namespace of licence ids is replaced by a constant, 17 elements still differ
+  (creation-info numbering blanked); after the relationship hash is also
+  blanked, 7 still differ and were not named in this run.
+
+Rerun of the compare on these two kept SBOMs (no rebuild) with the normalisation
+extended in the next slice:
+
+1. Licence owner and relationship hash replaced by constants: 7 elements still
+   differed. They are the image's own document element, its `sbom` root, three
+   image-file elements (`.tar.zst`, `.wic.bmap`, `.wic.zst`) and the
+   `hasOutput` relationship; the cause is the image build stamp
+   (`IMAGE_VERSION_SUFFIX`, `20261128005108` in A and `20261128030308` in B) in
+   their `name` fields and ids. The compare already ignores that stamp in file
+   names; it now ignores it in the SBOM too (`.rootfs-<14 digits>`, in
+   `name` values and ids only).
+2. After that the element contents were equal, but 26 elements still pointed at
+   a different CreationInfo node: a recipe, CVE or licence element that several
+   recipe documents write keeps the CreationInfo (and so the `created` time) of
+   whichever document the SBOM merge saw first, which changes with task order
+   (for example the `dbus` recipe element: `created` 2025-02-27 in A and
+   2011-04-05, the `SOURCE_DATE_EPOCH`, in B). The compare replaces every
+   CreationInfo `created` by a constant; `SOURCE_DATE_EPOCH` stays compared
+   through `build-info.txt`.
+
+With the licence owner, the relationship hash, the image stamp and `created`
+replaced, `scripts/platform-image-repro-compare.sh` on the two kept outputs
+reports `OK, 5 artefacts identical`: all 5063 graph elements are equal. The
+compare gives each relationship an id from a hash of its own content and
+rewrites every reference through that mapping. It refuses (exit 1, `unsupported:
+relationship references relationship <id>`) an SBOM in which a relationship
+refers to another relationship, because ids for such a graph, a cycle above all,
+need graph canonicalisation; neither kept SBOM has such a reference (1491
+relationships each, none refers to another). The
+shipped SBOM is unchanged and still differs byte for byte (the hashes above),
+and `make platform-image ARGS=--repro` on a fresh double build is not rerun
+here, so no output was published and `make platform-image-verify` was not run
+on a published output. The next full `--repro` run publishes if nothing else
+differs. The reproducibility row stays open until that run.
+
+### Fourth `--repro` run with the #266 compare fix: identical, published
+
+Date: 2026-11-28 (both builds and the compare 17:55Z to 21:51Z). Checkout
+commit `3758416801978b5b9a303e31d384e7b4ad06d82d` (main with #264, plus the
+#266 narrowing of the compare's rel->rel check to reference fields),
+`platform_image_dirty=no`, manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182` (`platform-image/manifest.lock`
+unchanged), `SOURCE_DATE_EPOCH=1302044400`, `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"`, build and download directories outside the clone.
+`ARGS=--check` passed first. Each build had its own empty `SSTATE_DIR`; build B
+attempted 4716 tasks, 0 restored, all succeeded (1 warning). The published
+build took `build_seconds=6893`. No script was changed: the run exposed no
+script defect.
+
+Result: `platform-image-repro: OK, 5 artefacts identical`, and the output was
+published to `.platform-image/out/`. `make platform-image-verify
+OUT=<out dir>` passes (`OK, 5 artefacts, pins match`). Published `SHA256SUMS`,
+stamp `20261128180708`:
+
+| Artefact | Bytes | SHA-256 |
+| --- | --- | --- |
+| `.manifest` | 3166 | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` |
+| `.spdx.json` (SBOM, as shipped) | 3698968 | `f784324bcaf753ac515c7cd311bd4428226580d58a94396f2b6f381485070ed9` |
+| `.tar.zst` (rootfs) | 22452684 | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` |
+| `.wic.bmap` | 3825 | `2ff6a386a8ffc516b15eb20a4c543fb4047c702e94f9d0c049d714b1fa533371` |
+| `.wic.zst` | 39565523 | `bf8a1492c480300dc1a55642eb34deeeadc915efd298262ba14d66bfaeac9f93` |
+
+The two builds of this run are identical: wic, bmap, rootfs and manifest byte
+for byte, and the SBOM after the compare's normalisation (the shipped SBOM is
+as Yocto writes it, pending the owner's Q6 answer). The rootfs tarball and the
+manifest equal every earlier run's.
+
+Open, not investigated in this run: the `.wic.zst` and `.wic.bmap` hashes
+differ from the third run's (`c95a3c4d...`, `a1046000...`), although the
+rootfs tarball is the same. Within one `--repro` run both builds agree, so the
+difference lies in an input that changes between runs but not between the two
+builds of one run; the build stamp `IMAGE_VERSION_SUFFIX`
+(`20261128180708` here) was the first candidate. The fifth run below rules the
+stamp out and fixes the cause it found by reading, the root partition size.
+
+### Fifth `--repro` run: fixed root partition size, build B on another stamp
+
+Date: 2026-11-28 to 2026-11-29 (both builds and the compare 23:33Z to 03:29Z).
+Checkout commit `58b72fcf1e00fc00f91883c8f01b7713fa4fc0d7`,
+`platform_image_dirty=no`, manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182` (`platform-image/manifest.lock`
+unchanged), `SOURCE_DATE_EPOCH=1302044400`, `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"`, build and download directories outside the clone.
+`ARGS=--check` passed first. Each build had its own empty `SSTATE_DIR` and
+attempted 4716 tasks, 0 restored, all succeeded. The published build took
+`build_seconds=7065`.
+
+Cause of the fourth run's open difference, found by reading, not by comparing
+the two runs' images (their artefacts are not kept here): the build stamp is
+ruled out, because the third run's builds A and B had different stamps
+(`20261128005108`, `20261128030308`) and an identical wic. Every other input wic
+writes was already fixed: the partition GUIDs, disk GUID, FAT volume id and
+ext4 UUID by the project wks, and the ext4 timestamps, hash seed and MBR
+identifier through `SOURCE_DATE_EPOCH` (wic recipe `wic_0.3.0.bb`, source
+`src/wic/partition.py` lines 401-414, `src/wic/direct.py` lines 319-327). The
+ext4 root partition had no `--fixed-size`, so its size came from the build
+host: `ROOTFS_SIZE` (OE-core `meta/classes-recipe/image.bbclass` lines 540-568,
+which sums lstat sizes including directories through `oe.utils.directory_size`,
+`meta/lib/oe/utils.py` lines 510-532) and then `du -ks` of the rootfs directory
+(wic `src/wic/partition.py` lines 341-345 and 144-168). Both measure block
+allocation and directory size on the build host's file system, not the rootfs
+contents. Two builds of one run on one tree agree, while another tree, with
+another directory layout, can give another size.
+
+Fix: `platform-image/files/wic/trusted-imx95.wks.in` gives the root partition
+`--fixed-size 1024` (MiB), the size `docs/platform-image/emmc-layout.md` gives.
+wic fails the build if the rootfs outgrows it. `test/platform_image_test.sh` now
+fails a wks whose filesystem partition has no `--fixed-size`. `--repro` also
+builds B with a fixed build stamp, `20380119031407`, instead of the wall clock
+(`PLATFORM_IMAGE_REPRO_STAMP`, passed to bitbake as `DATE`/`TIME` with `-R`), so
+any stamp that reaches an artefact makes the two builds differ. The stub test
+is in `test/platform_image_build_test.sh`.
+
+Result: `platform-image-repro: OK, 5 artefacts identical`, with build B on the
+2038 stamp, so the build stamp reaches none of the compared artefacts. The
+output was published to `.platform-image/out/`. `make platform-image-verify
+OUT=<out dir>` passes (`OK, 5 artefacts, pins match`). Published `SHA256SUMS`,
+stamp `20261128233657`:
+
+| Artefact | Bytes | SHA-256 |
+| --- | --- | --- |
+| `.manifest` | 3166 | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` |
+| `.spdx.json` (SBOM, as shipped) | 3700580 | `35ceb6ee5c3e19aba27b6eda9f01d30be6e27c1f1be490bc4e9e382dbb8af4e8` |
+| `.tar.zst` (rootfs) | 22452684 | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` |
+| `.wic.bmap` | 3836 | `9f0bc05acfc31d1c1227f2dac65cb6cc1c314ede4883489c11b829b27b27ec4c` |
+| `.wic.zst` | 39571432 | `568a0a3ca210053db31ab28cc2d4c2af83289835238b4530c36df775af1a48c5` |
+
+The rootfs tarball and the manifest equal every earlier run's. The wic and bmap
+differ from the fourth run's (`bf8a1492...`, `2ff6a386...`) as expected,
+because the root partition is now 1024 MiB. The shipped SBOM differs from the
+fourth run's, as it does between builds (the compare normalises it, pending the
+owner's Q6 answer).
+
+Open: this run builds both images on one host and one file system. It shows
+that the build stamp and other per-build inputs do not reach the image, but by
+itself it cannot show reproducibility across hosts or build trees, the class of
+input this run fixed. The bmap's block ranges also follow how the build host
+stores the sparse image. The fix is confirmed by reading, not yet by a
+comparison: cross-run reproducibility of the wic and bmap is shown only when a
+later run, on another day or file system, gives the hashes above. The
+reproducibility row stays open until then.
 
 ## Checking an output directory (provisional)
 
@@ -335,9 +737,10 @@ through the `package-management` image feature, not a package name; a
 provisional default, pending #14), again matched by whole name. The debug
 target's manifest is not checked. Exit 0 is OK, 1 a mismatch, 2 a usage error.
 
-A consumer runs it before AHAB signing (#14 Q4 (b)) or provisioning. Nothing has
-been checked on real artefacts: the EULA (#14) blocks the build, so only the
-stub test, `test/platform_image_verify_test.sh`, has run it.
+A consumer runs it before AHAB signing (#14 Q4 (b)) or provisioning. It has
+passed on real artefacts: the first build's output, and on 2026-11-27 the debug
+output and both `--repro` outputs (see the results section below). Its stub
+test is `test/platform_image_verify_test.sh`.
 
 ## Operator procedure (provisional, the EULA is accepted)
 
