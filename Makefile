@@ -39,7 +39,7 @@ export PATH := $(TOOLS_DIR):$(PATH)
 NEED_TOOL = command -v $(1) >/dev/null 2>&1 || { echo "$@: $(1) is not on PATH or in .tools/bin; run make tools (or make docker-run CMD='make $@')"; exit 1; }
 
 # Every shell script git tracks, and every Python script under scripts/.
-SH_SCRIPTS := $(sort $(wildcard scripts/*.sh scripts/ahab/*.sh test/*.sh test/integration/*.sh))
+SH_SCRIPTS := $(sort $(wildcard scripts/*.sh scripts/ahab/*.sh scripts/xkms/*.sh scripts/xkms/burnin/*.sh scripts/board-rescue/*.sh scripts/board-rescue/init scripts/board-rescue/udhcpc.script test/*.sh test/integration/*.sh))
 PY_SCRIPTS := $(sort $(wildcard scripts/*.py test/okp/*.py))
 UNIT_TESTS := $(sort $(wildcard test/*_test.sh))
 IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
@@ -51,7 +51,10 @@ IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
-	platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-hosttools
+	hdp-boundary-check integration-test-hsm-device-protocol \
+	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board \
+	hsm-self-defence-check integration-test-hsm-self-defence \
+	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-layer-check platform-image-hosttools platform-image-verify
 
 help: ## List the targets
 	@echo "Targets:"
@@ -123,8 +126,8 @@ pins-check: ## Offline: scripts/tool-pins.sh and scripts/ahab/requirements.txt a
 pins-report: ## Offline: print every pin (tools, images, requirements, workflow actions) from the files in the tree
 	@scripts/pins-report.sh scripts/tool-pins.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt .github/workflows
 
-deps-check: ## Latest-version check: every pin in scripts/tool-pins.sh (needs the network)
-	@scripts/deps-check.sh scripts/tool-pins.sh
+deps-check: ## Latest-version check: scripts/tool-pins.sh, Alpine, scripts/ahab/requirements.txt (PyPI) and the workflow action pins (needs the network)
+	@DEPS_REQUIREMENTS=scripts/ahab/requirements.txt DEPS_WORKFLOWS=.github/workflows scripts/deps-check.sh scripts/tool-pins.sh
 
 ## --- The lint-class gates the canonical ci.yml runs on the PR tier ---
 
@@ -214,6 +217,9 @@ integration-test-secure-world: ## The secure-world integration test (test/integr
 
 ## --- The platform image (docs/platform-image/build.md) ---
 
+platform-image: ## Build trusted-imx95-image (PI_DEBUG=1 adds the debug image) from the pinned layers; artefacts, SHA256SUMS, build-info.txt in .platform-image/out (needs bitbake, network, hours; not in CI; ARGS=--check builds nothing; ARGS=--repro builds twice in separate directories and publishes only if the two outputs are identical)
+	@scripts/platform-image-build.sh $(ARGS)
+
 platform-image-fetch: ## Check out the layers platform-image/manifest.lock pins, outside the clone (needs network; no build)
 	@scripts/platform-image-fetch.sh platform-image/manifest.lock
 
@@ -225,6 +231,14 @@ platform-image-parse: ## Metadata check on a build host: fetch the pins, bitbake
 
 platform-image-kernel-config: ## Kernel config check on a build host: bitbake linux-imx -c configure, then the generated .config against platform-image/kernel-required.txt (run platform-image-parse first; needs bitbake; not in CI)
 	@scripts/platform-image-kernel-config.sh
+
+platform-image-layer-check: ## Layer check on a fetched tree: every BBLAYERS layer has a conf/layer.conf, its LAYERDEPENDS are provided and its LAYERSERIES_COMPAT has the oe-core series (needs a fetched tree, no bitbake; not in CI)
+	@scripts/platform-image-layer-check.sh
+
+platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 accepts a dirty build) against platform-image/manifest.lock: SHA256SUMS, machine, manifest and layer commits, an SBOM per target (offline, needs no bitbake; not in CI)
+	@[ -n "$(OUT)" ] || { echo "platform-image-verify: set OUT=<output directory>"; exit 2; }
+	@case "$(ALLOW_DIRTY)" in ""|0|1) ;; *) echo "platform-image-verify: ALLOW_DIRTY must be 0, 1 or empty (empty or 0 = off, 1 = on), got '$(ALLOW_DIRTY)'" >&2; exit 2 ;; esac
+	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$(OUT)"
 
 ## --- AHAB container signing (docs/boot-container/signing-pipeline.md) ---
 
@@ -257,6 +271,13 @@ integration-test-boot-container: ## The boot-container row end to end: ahab-sign
 	done
 	@echo "integration-test-boot-container: OK"
 
+integration-test-xkms-board: ## The xkms-board row, host side: the deploy against a fake board, the upgrade check, the rescue protocol (stubs and plain files; no board, no network)
+	@for t in xkms_board_tools_test xkms_upgrade_test board_rescue_test; do \
+		echo "--- bash test/$$t.sh"; \
+		bash "test/$$t.sh" || { echo "integration-test-xkms-board: FAIL $$t"; exit 1; }; \
+	done
+	@echo "integration-test-xkms-board: OK"
+
 ## --- The test-PKI boot image (docs/boot-container/boot-image.md; no board, no flash) ---
 
 BI_OUT ?= $(CURDIR)/out/boot-image
@@ -281,6 +302,58 @@ skh-policy-check: ## Check a trace of enclave operations against the secure-key-
 
 integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row
 	@bash test/integration/secure_key_handling_test.sh
+
+## --- hsm-self-defence: blocked (owner rulings 1243 and 1244, #26) ---
+
+HSD_ROOT ?= $(CURDIR)
+# HSD_ROOT reaches the recipe through the environment, never expanded into its shell source.
+# Make expands a command-line variable (a shell function in it runs) when it builds the
+# recipe environment, so a command-line value holding a dollar sign is refused before
+# anything runs ($(origin) and $(value) do not expand it). An environment value is
+# passed on as it is: a path with a dollar sign is given as
+# HSD_ROOT='<dir>' make hsm-self-defence-check.
+ifeq ($(origin HSD_ROOT),command line)
+ifneq ($(findstring $$,$(value HSD_ROOT)),)
+$(error hsm-self-defence-check: a command-line HSD_ROOT holding a dollar sign is refused, Make would expand it; set it in the environment instead: HSD_ROOT='<dir>' make hsm-self-defence-check)
+endif
+endif
+export HSD_ROOT
+
+hsm-self-defence-check: ## Check the hsm-self-defence row holds as written: blocked and planned in docs/SPEC.md, blocked in ROADMAP.md, its missing documents listed, nothing built (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
+	@python3 scripts/hsm-self-defence-check.py "$$HSD_ROOT"
+
+integration-test-hsm-self-defence: ## Integration test of the hsm-self-defence row: make hsm-self-defence-check on this tree and on trees that break the row
+	@bash test/integration/hsm_self_defence_test.sh
+
+HDP_TREE ?= $(CURDIR)
+# HDP_TREE reaches the recipe through the environment, never expanded into its shell source.
+# Make expands a command-line variable (a shell function in it runs) when it builds the
+# recipe environment, so a command-line value holding a dollar sign is refused before
+# anything runs ($(origin) and $(value) do not expand it). An environment value is
+# passed on as it is: a path with a dollar sign is given as
+# HDP_TREE='<dir>' make hdp-boundary-check.
+ifeq ($(origin HDP_TREE),command line)
+ifneq ($(findstring $$,$(value HDP_TREE)),)
+$(error hdp-boundary-check: a command-line HDP_TREE holding a dollar sign is refused, Make would expand it; set it in the environment instead: HDP_TREE='<dir>' make hdp-boundary-check)
+endif
+endif
+export HDP_TREE
+
+hdp-boundary-check: ## Check a tree keeps the hsm-device-protocol row (HDP_TREE=<dir>, default this repository; a path holding a dollar sign only through the environment, never on the command line): the row's facts, no wire protocol or xkmsd here, go-xkms #1521 named, xkmsd from a tagged release only
+	@python3 scripts/hdp-boundary-check.py "$$HDP_TREE"
+
+integration-test-hsm-device-protocol: ## Integration test of the hsm-device-protocol row: make hdp-boundary-check end to end on the repository and on a tree that breaks the row
+	@bash test/integration/hsm_device_protocol_test.sh
+
+# OKP_TRACE reaches the recipe through the environment, never expanded into its shell source.
+export OKP_TRACE
+
+okp-policy-check: ## Check the trace of a provisioning run against the oem-key-provisioning row (OKP_TRACE=<file.jsonl>; key exchange then wrapped-key import with both rollback flags, fuses and the close recorded once and owner-approved; host-side, no enclave)
+	@[ -n "$$OKP_TRACE" ] || { echo "okp-policy-check: set OKP_TRACE=<file.jsonl>"; exit 2; }
+	@python3 scripts/okp-policy-check.py "$$OKP_TRACE"
+
+integration-test-oem-key-provisioning: ## Integration test of the oem-key-provisioning row: make okp-policy-check end to end on provisioning runs that keep and break the row
+	@bash test/integration/oem_key_provisioning_test.sh
 
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh
