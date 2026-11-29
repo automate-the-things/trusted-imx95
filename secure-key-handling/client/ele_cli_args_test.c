@@ -135,12 +135,15 @@ int main(void)
 
 	CHECK(parse("1", "3", "gen", NULL, NULL) == 0, "gen accepted");
 	CHECK(parse("1", "3", "del", "4", NULL) == 0, "del accepted");
-	CHECK(parse("1", "3", "sign", "4", "m") == 0, "sign accepted");
+	CHECK(parse("1", "3", "sign", "4", "5") == 0, "sign accepted");
 	CHECK(parse("1", "3", "del", "4294967297", NULL) != 0, "del 4294967297 refused");
 	CHECK(parse("1", "3", "del", "1junk", NULL) != 0, "del 1junk refused");
 	CHECK(parse("1", "3", "del", "-1", NULL) != 0, "del -1 refused");
 	CHECK(parse("1", "3", "del", "", NULL) != 0, "del '' refused");
-	CHECK(parse("1", "3", "sign", "-1", "m") != 0, "sign -1 refused");
+	CHECK(parse("1", "3", "sign", "-1", "5") != 0, "sign -1 refused");
+	CHECK(parse("1", "3", "sign", "4", "m") != 0, "a message on argv refused");
+	CHECK(parse("1", "3", "sign", "4", "3") != 0, "message fd equal to the nonce fd refused");
+	CHECK(parse("1", "3", "sign", "4", "1024") != 0, "message fd above 1023 refused");
 	CHECK(parse("1x", "3", "gen", NULL, NULL) != 0, "bad store id refused");
 	CHECK(parse("1", "99999", "gen", NULL, NULL) != 0, "bad nonce fd refused");
 	CHECK(parse("1", "3", "gen", "4", NULL) != 0, "gen with a key id refused");
@@ -165,7 +168,7 @@ int main(void)
 	}
 
 	{
-		char *ok[] = { "x", "--raw", "1", "3", "sign", "4", "m" };
+		char *ok[] = { "x", "--raw", "1", "3", "sign", "4", "5" };
 		char *bad[] = { "x", "--raw", "1", "3", "del", "4" };
 		char *unk[] = { "x", "--rw", "1", "3", "gen" };
 		struct ele_cli_cmd cmd;

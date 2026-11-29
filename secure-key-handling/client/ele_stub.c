@@ -1,3 +1,6 @@
+#ifndef ELE_TEST
+#error "test-only: ele_stub.c must never be built into a production object"
+#endif
 /* See ele_stub.h. A flag the caller did not send is never acknowledged. */
 #include "ele_stub.h"
 
