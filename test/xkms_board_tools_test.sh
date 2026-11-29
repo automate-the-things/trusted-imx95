@@ -50,6 +50,7 @@ case $1 in
 restart)
 	[ ! -e "$R/run/restartfail" ] || exit 1
 	bump
+	rm -f "$R/run/unsealed" # every restart re-seals the barrier
 	echo active >"$st"
 	;;
 kill)
@@ -75,6 +76,7 @@ start)
 	esac
 	echo active >"$st"
 	bump
+	rm -f "$R/run/unsealed" # every start re-seals the barrier
 	mkdir -p "$R/proc/4242"
 	echo xkmsd >"$R/proc/4242/comm"
 	case $body in *NOLISTEN*) ;; *)
@@ -93,6 +95,54 @@ show) if [ "$2 $3" = "-p User" ]; then echo "${FAKE_UNIT_USER:-}"
 	elif [ "$(cat "$st")" = active ]; then cat "$R/run/pid" 2>/dev/null || echo 4242; else echo 0; fi ;;
 esac
 EOF
+cat >"$fakebin/curl" <<'EOF'
+#!/bin/bash
+# Stub curl on the fake board: every argv goes to run/curl.argv. The barrier
+# status needs the admin client cert (else 401) and is sealed until an unseal
+# whose body is {"secret":"<base64 of run/pass>"} with the cert; the body is
+# kept in run/unseal.body. /ui/ answers 404 for a build marked NOUI.
+R=$XKMS_FAKE_ROOT
+printf '%s\n' "$*" >>"$R/run/curl.argv"
+url="" w="" o="" data=0 cert=0 key=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	-w) w=$2; shift ;;
+	-o) o=$2; shift ;;
+	--data-binary) [ "$2" = @- ] && data=1; shift ;;
+	--cert) case $2 in */var/lib/xkms/storage/admin-cert.pem) cert=1 ;; esac; shift ;;
+	--key) case $2 in */var/lib/xkms/storage/admin-key.pem) key=1 ;; esac; shift ;;
+	-H | --max-time) shift ;;
+	-*) ;;
+	*) url=$1 ;;
+	esac
+	shift
+done
+auth=$((cert && key))
+case $url in
+https://*/v1/barrier/status)
+	if [ "$auth" = 0 ]; then code=401 body='{"error":"client certificate required"}'
+	elif [ -e "$R/run/unsealed" ]; then code=200 body='{"sealed": false}'
+	else code=200 body='{"sealed": true}'; fi ;;
+https://*/v1/barrier/unseal)
+	body=""
+	[ "$data" = 0 ] || body=$(cat)
+	printf '%s' "$body" >"$R/run/unseal.body"
+	want="{\"secret\":\"$(printf '%s' "$(cat "$R/run/pass" 2>/dev/null)" | base64 -w0)\"}"
+	if [ "$auth" = 1 ] && [ -s "$R/run/pass" ] && [ "$body" = "$want" ]; then
+		touch "$R/run/unsealed"
+		code=200 body='{"sealed": false}'
+	else code=400 body='{"error":"invalid secret"}'; fi ;;
+https://*/ui/)
+	case $(cat "$R/usr/local/bin/xkmsd") in
+	*NOUI*) code=404 body='404 page not found' ;;
+	*) code=200 body='<!doctype html><html><head><title>xKMS Console</title></head></html>' ;;
+	esac ;;
+*) exit 7 ;;
+esac
+if [ -n "$o" ]; then printf '%s' "$body" >"$o"; else printf '%s' "$body"; fi
+[ -z "$w" ] || printf '%b' "${w//'%{http_code}'/$code}"
+EOF
+chmod +x "$fakebin/curl"
 # ss and netstat exist only when FAKE_TOOLS names them (default: neither, as on
 # the board's ss-less image; a stub that exits 127 makes the probe fall through).
 export FAKE_OPT=$tmp/opt
@@ -298,6 +348,71 @@ ok "success: backup holds the old data" diff -r "$R/var/backups/xkms/20260101T00
 ok "success: no staged binary left" [ ! -e "$R/usr/local/bin/.xkmsd.new" ]
 ok "success: secrets are not printed" out_lacks "$tmp/ok.log" SECRETMATERIAL
 ok "success: backup dir is private" [ "$(stat -c %a "$R/var/backups/xkms")" = 700 ]
+ok "success: a sealed barrier is reported, not a failure" out_has "$tmp/ok.log" "health: barrier sealed; unseal with --unseal-file or the UI"
+ok "success: /ui/ is probed and serves the console" out_has "$tmp/ok.log" "health: /ui/ serves the console"
+ok "success: the probes use the listener address, not loopback" out_lacks "$R/run/curl.argv" "127.0.0.1"
+ok "success: the status probe carries the admin client cert" out_has "$R/run/curl.argv" "--cert $R/var/lib/xkms/storage/admin-cert.pem --key $R/var/lib/xkms/storage/admin-key.pem https://"
+
+# --- --unseal-file: the passphrase reaches the board only on the ssh stdin -------
+pp="pp-$RANDOM$RANDOM-$$-\"q\\"
+ppb=$(printf '%s' "$pp" | base64 -w0)
+pf=$tmp/unseal.pp
+printf '%s\n' "$pp" >"$pf"
+chmod 600 "$pf"
+R=$tmp/board-unseal
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+printf '%s' "$pp" >"$R/run/pass"
+: >"$FAKE_SSH_LOG"
+XKMS_STAMP=20260101T000020Z D "$tmp/unseal.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal: deploy exits 0" [ "$RC" = 0 ]
+ok "unseal: the barrier opens" out_has "$tmp/unseal.log" "unseal: barrier unsealed"
+ok "unseal: health sees it unsealed" out_has "$tmp/unseal.log" "health: barrier unsealed"
+ok "unseal: the body is {\"secret\":<base64>}" [ "$(cat "$R/run/unseal.body")" = "{\"secret\":\"$ppb\"}" ]
+ok "unseal: the unseal POST carries the admin client cert" out_has "$R/run/curl.argv" "--cert $R/var/lib/xkms/storage/admin-cert.pem --key $R/var/lib/xkms/storage/admin-key.pem -o /dev/null"
+ok "unseal: the passphrase is in no curl argv" out_lacks "$R/run/curl.argv" "$pp"
+ok "unseal: nor its base64" out_lacks "$R/run/curl.argv" "$ppb"
+ok "unseal: the passphrase is in no ssh argv" out_lacks "$FAKE_SSH_LOG" "$pp"
+ok "unseal: nor in the output" out_lacks "$tmp/unseal.log" "$pp"
+ok "unseal: no copy of the passphrase is left on the board" bash -c '! grep -rqF -- "$1" "$2/usr" "$2/etc" "$2/var" "$2/tmp" 2>/dev/null' _ "$pp" "$R"
+R=$tmp/board-unseal-bad
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapU"
+printf '%s' "other-$RANDOM" >"$R/run/pass"
+XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000021Z D "$tmp/unseal-bad.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal failure: exit 3" [ "$RC" = 3 ]
+ok "unseal failure: says so with the http code" out_has "$tmp/unseal-bad.log" "unseal: failed (400)"
+ok "unseal failure: no rollback, the new build stays installed" cmp -s "$tmp/b-new/xkmsd" "$R/usr/local/bin/xkmsd"
+ok "unseal failure: not a restore" out_lacks "$tmp/unseal-bad.log" "FAILED"
+ok "unseal failure: the new build runs" [ "$(cat "$R/run/state")" = active ]
+ok "unseal failure: and stays sealed" [ ! -e "$R/run/unsealed" ]
+ok "unseal failure: the sealed barrier is reported" out_has "$tmp/unseal-bad.log" "health: barrier sealed"
+chmod 644 "$pf"
+: >"$FAKE_SSH_LOG"
+D "$tmp/unseal-mode.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal file mode 644: refused" [ "$RC" != 0 ]
+ok "unseal file mode 644: says why" out_has "$tmp/unseal-mode.log" "must be mode 600"
+ok "unseal file mode 644: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
+chmod 600 "$pf"
+D "$tmp/unseal-dry.log" --dry-run --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal dry-run: exits 0" [ "$RC" = 0 ]
+ok "unseal dry-run: plans the unseal" out_has "$tmp/unseal-dry.log" "plan: unseal:"
+ok "unseal dry-run: plans the UI probe" out_has "$tmp/unseal-dry.log" "plan: UI: GET"
+ok "unseal dry-run: the passphrase is not in the plan" out_lacks "$tmp/unseal-dry.log" "$pp"
+ok "unseal dry-run: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
+
+# --- a build without the console: /ui/ 404 fails the deploy and rolls back ------
+R=$tmp/board-noui
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-noui" NOUICOMMIT NOUI
+XKMS_STAMP=20260101T000022Z D "$tmp/noui.log" board.invalid "$tmp/b-noui"
+ok "/ui/ 404: exit 1" [ "$RC" = 1 ]
+ok "/ui/ 404: says why" out_has "$tmp/noui.log" "health: GET /ui/ answered 404"
+ok "/ui/ 404: rolls back" out_has "$tmp/noui.log" "FAILED: health check failed"
+ok "/ui/ 404: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
 
 # --- the listener probe: ss, netstat, or /proc/net/tcp only ----------------------
 ok "default fake board has no ss" bash -c '! type ss >/dev/null 2>&1'
@@ -720,7 +835,13 @@ build)
 	env | LC_ALL=C sort >>"$gobin/build.env"
 	echo "\$*" >>"$gobin/build.args"
 	find . -type f -not -path './.git/*' | LC_ALL=C sort >>"$gobin/build.files"
-	while [ \$# -gt 0 ]; do case \$1 in -o) printf 'stub binary\n' >"\$2"; shift ;; esac; shift; done
+	# with the ui tag the stub embeds web/dist/index.html, unless $gobin/noembed
+	ui=0
+	[[ " \$* " != *" ui "* ]] || [ -e "$gobin/noembed" ] || ui=1
+	while [ \$# -gt 0 ]; do case \$1 in -o)
+		printf 'stub binary\n' >"\$2"
+		[ "\$ui" = 0 ] || cat web/dist/index.html >>"\$2"
+		shift ;; esac; shift; done
 	;;
 env) printf 'linux\namd64\n' ;;
 *) exit 2 ;;
@@ -731,7 +852,9 @@ gx=$tmp/go-xkms
 mkdir -p "$gx"
 git -C "$gx" init -q
 echo 0.1.0 >"$gx/VERSION"
-git -C "$gx" add VERSION
+mkdir -p "$gx/web/dist"
+printf '<!doctype html>\n<html><head><title>xKMS Test Console</title></head></html>\n' >"$gx/web/dist/index.html"
+git -C "$gx" add VERSION web/dist/index.html
 GIT_AUTHOR_DATE=2026-01-02T03:04:05Z GIT_COMMITTER_DATE=2026-01-02T03:04:05Z \
 	git -C "$gx" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init
 gxc=$(git -C "$gx" rev-parse HEAD)
@@ -789,6 +912,26 @@ same_pinned_records() {
 }
 ok "build: two builds of one commit give identical records that carry the pin and the environment" same_pinned_records
 ok "build: the pinned build lists the files it was built from" out_has "$gobin/build.files" "./VERSION"
+ok "build: the default build passes the ui tag" out_has "$gobin/build.args" " ui -ldflags"
+ok "build: the manifest records the embedded console" out_has "$tmp/bld-2/$gxc/manifest.txt" "ui: web/dist embedded in xkmsd (<title>xKMS Test Console</title>)"
+touch "$gobin/noembed"
+BLD "$tmp/bld-noembed.log" "$tmp/bld-noembed" "$pin"
+rm -f "$gobin/noembed"
+ok "build: ui tag but no console in the binary is refused" [ "$RC" != 0 ]
+ok "build: and the gap is named" out_has "$tmp/bld-noembed.log" "does not embed web/dist"
+ok "build: and no binary is left" [ ! -e "$tmp/bld-noembed/$gxc/xkmsd" ]
+gx2=$tmp/go-xkms-nodist
+git init -q "$gx2"
+echo 0.1.0 >"$gx2/VERSION"
+git -C "$gx2" add VERSION
+git -C "$gx2" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init
+set +e
+env PATH="$gobin:$PATH" XKMS_REPO="$gx2" XKMS_SRC="$tmp/gosrc2" XKMS_OUT="$tmp/bld-nodist" \
+	"$here/scripts/xkms/xkmsd-build.sh" "$(git -C "$gx2" rev-parse HEAD)" >"$tmp/bld-nodist.log" 2>&1
+RC=$?
+set -e
+ok "build: ui tag on a checkout without web/dist is refused" [ "$RC" != 0 ]
+ok "build: and names the missing web/dist/index.html" out_has "$tmp/bld-nodist.log" "has no web/dist/index.html"
 no_build_dirs() { # no build.* checkout is left next to the source cache
 	local d
 	for d in "$tmp"/build.*; do [ ! -e "$d" ] || return 1; done
@@ -821,6 +964,8 @@ XB_DRY() { # XB_DRY <log> [VAR=value...]: the build script's --dry-run on the fa
 }
 XB_DRY "$tmp/xb-dry.log"
 ok "build dry-run: exits 0" [ "$RC" = 0 ]
+ok "build dry-run: the default tags include ui" out_has "$tmp/xb-dry.log" "-tags 'codec_cbor codec_json codec_msgpack pkcs8 frost ui'"
+ok "build dry-run: plans the web/dist embed check" out_has "$tmp/xb-dry.log" "plan: tags include ui:"
 ok "build dry-run: the plan line names the version ldflags" out_has "$tmp/xb-dry.log" "plan: -ldflags '-s -w -X main.Version=<git describe --tags --always --abbrev=12 of the commit> -X main.GitCommit=<full commit sha> -X main.BuildDate=<commit date, UTC, RFC 3339>' on both binaries"
 ok "build dry-run: no host client unless asked" out_lacks "$tmp/xb-dry.log" "host/xkmsctl"
 XB_DRY "$tmp/xb-dry-host.log" XKMSCTL_HOST=1
