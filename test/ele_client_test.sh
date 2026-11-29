@@ -318,8 +318,8 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "generate, HSM_NO_ERROR with key id zero: exit 3, unknown outcome" 3 "outcome unknown"
 	case $OUT in *"was generated"* | *"key 0"*) fail "key id zero on generate claimed a key" ;; esac
 	cli 0 --split-confirmed 5 3 del 7
-	check "delete with HSM_NO_ERROR (a hidden counter warning looks the same) fails closed" 1 "update refused (committed-not-rollback-protected); key 7 delete is NOT rollback-protected"
-	case $OUT in *"deleted "*) fail "del claimed success without a counter acknowledgement" ;; esac
+	check "delete with HSM_NO_ERROR (a hidden counter warning looks the same) fails closed" 1 "delete failed (committed-not-rollback-protected): key 7 deleted but NOT rollback-protected"
+	case $OUT in "deleted "* | *$'\n'"deleted "*) fail "del claimed success without a counter acknowledgement" ;; esac
 	# TENANT ASK 5, the fail-closed default: over the shipped backend plus the
 	# fake returning HSM_NO_ERROR, gen and del exit 1, stdout is empty, and
 	# stderr names the key, "NOT rollback-protected" and the fixed reason.
@@ -342,6 +342,10 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		# The message ends in a real newline, never an escaped backslash-n.
 		[ -s "$tmp/fc.err" ] && [ -z "$(tail -c 1 "$tmp/fc.err")" ] || fail "$op fail-closed: stderr does not end in a newline"
 		if grep -qF '\n' "$tmp/fc.err"; then fail "$op fail-closed: stderr holds a literal backslash-n"; fi
+		# The operation ran on the device: stderr says what happened, never a plain "refused".
+		if grep -q 'refused' "$tmp/fc.err"; then fail "$op fail-closed: stderr says refused for an operation that ran"; fi
+		grep -Eq 'created but NOT rollback-protected|key 7 deleted but NOT rollback-protected' "$tmp/fc.err" || fail "$op fail-closed: stderr does not say the key was created or deleted"
+		grep -q 'reconcile' "$tmp/fc.err" || fail "$op fail-closed: the reconcile hint is missing on stderr"
 		if python3 -I -c 'import re,sys
 t=open(sys.argv[1]).read()
 sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$tmp/fc.err"; then

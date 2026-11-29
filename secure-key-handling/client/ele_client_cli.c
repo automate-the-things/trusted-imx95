@@ -150,21 +150,21 @@ int main(int argc, char **argv)
 	if (rc != 0 && cmd.op == ELE_CLI_GEN && st != ELE_NOT_COMMITTED && id != 0)
 		/* The key exists but the update was refused: name it so it can be
 		 * reconciled or deleted. Not a protected key. */
-		fprintf(stderr, "ele_client: update refused (%s); key %u was generated and is NOT rollback-protected: reconcile or delete it; %s\n",
+		fprintf(stderr, "ele_client: generate failed (%s): key %u created but NOT rollback-protected: reconcile or delete it; %s\n",
 			ele_commit_name(st), id, CTR_REASON);
 	else if (rc != 0 && cmd.op == ELE_CLI_GEN && st != ELE_NOT_COMMITTED)
 		/* The counter acknowledgement failed or was absent: no key handle
 		 * is released (fail closed), though the enclave may hold a key. */
-		fprintf(stderr, "ele_client: update refused (%s); the generated key is NOT rollback-protected and no key handle is released without the counter acknowledgement: the key store may hold an unnamed key; %s\n",
+		fprintf(stderr, "ele_client: generate failed (%s): a key was created but NOT rollback-protected, and no key handle is released without the counter acknowledgement: the key store may hold an unnamed key; reconcile the key store; %s\n",
 			ele_commit_name(st), CTR_REASON);
 	else if (rc != 0 && cmd.op == ELE_CLI_DEL && st != ELE_NOT_COMMITTED)
 		/* Every key-store update fails closed: the counter acknowledgement
 		 * cannot be established for a delete (client.md, "Fail-closed rule"). The delete may
 		 * have taken effect, but its old store blob may stay replayable. */
-		fprintf(stderr, "ele_client: update refused (%s); key %u delete is NOT rollback-protected: the old key-store state may be replayable; %s\n",
+		fprintf(stderr, "ele_client: delete failed (%s): key %u deleted but NOT rollback-protected: the old key-store state may be replayable; reconcile the key store; %s\n",
 			ele_commit_name(st), cmd.key_id, CTR_REASON);
 	else if (rc != 0 && cmd.op != ELE_CLI_SIGN && st != ELE_NOT_COMMITTED)
-		fprintf(stderr, "ele_client: update refused (%s)\n", ele_commit_name(st));
+		fprintf(stderr, "ele_client: update failed (%s): the key store may have changed; reconcile it\n", ele_commit_name(st));
 	else if (rc != 0)
 		fprintf(stderr, "ele_client: failed\n");
 done:

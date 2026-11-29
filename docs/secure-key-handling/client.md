@@ -70,13 +70,15 @@ rollback-protected ([below](#delete-is-never-rollback-protected-a-gap-for-the-ow
 (`HSM_KEY_STORE_COUNTER`: accepted, counter not advanced, so the prior blob can still be replayed;
 [architecture.md](architecture.md#key-store-rollback-protection)), a missing strict acknowledgement, or a send of both
 flags that is not rollback-protected (counter not acknowledged, or the split not confirmed). The commit state is still
-returned and printed (`update refused (...)`), so the diagnostic is kept. **Strict mode fails closed (owner, Q2 option
+returned and printed (`generate failed (...)` or `delete failed (...)`: the operation ran on the device), so the diagnostic is kept. **Strict mode fails closed (owner, Q2 option
 (c)):** a generate returns an error and releases no key handle unless the counter flag was sent and acknowledged; a
 strict-only generate, or one whose counter acknowledgement failed or is absent (always so through the shipped
-library), returns key id 0 and the command prints `no key handle is released without the counter acknowledgement`.
+library), returns key id 0 and the command prints `generate failed (...): a key was created but NOT rollback-protected,
+and no key handle is released without the counter acknowledgement: the key store may hold an unnamed key; reconcile the
+key store; <reason>`.
 The enclave may still hold the key, unnamed. Only when the counter was acknowledged but the update was refused (a
 counter warning, or the split not confirmed) is the identifier returned with the failure and printed
-(`key N was generated and is NOT rollback-protected`) so it can be reconciled or deleted, not presented as a protected
+(`generate failed (...): key N created but NOT rollback-protected: reconcile or delete it; <reason>`) so it can be reconciled or deleted, not presented as a protected
 key. A strict-only send (a delete) does **not** succeed:
 `ele_delete_key` returns failure unless the counter is acknowledged, which the binding never reports (the fail-closed rule). The
 delete may nevertheless have taken effect on the device while failing the rollback policy, so a caller must treat the
@@ -100,7 +102,7 @@ The key-store child writes a one-byte marker to the parent just before the vendo
   retry, then exits **3**. Success is never reported and nothing is retried. A sign is not an update and stays a plain
   failure. If the marker itself cannot be written, the update is not run.
 
-Exit codes: 0 success, 1 failure (or an update refused), 2 usage or setup (including a lock or nonce read failure), 3
+Exit codes: 0 success, 1 failure (including a generate or delete that ran on the device and is reported failed), 2 usage or setup (including a lock or nonce read failure), 3
 outcome unknown (the key store may have changed; check it before retrying). Tests: the backend test splits the
 child-killed, exits-nonzero, short-result, status -1 and vendor-error-code cases into before-marker (plain failure) and
 after-marker (unknown) cases for generate and delete, and `test/ele_client_test.sh` drives exit 3 end to end.
@@ -180,8 +182,11 @@ the acknowledgement.
 
 **What that means in production.** Generate and delete never report success through the shipped backend:
 
-- the strict flag acknowledged and the counter acknowledgement unprovable: exit 1, nothing on stdout, and on stderr the
-  key id, `NOT rollback-protected` and the fixed reason `the pinned library cannot prove the monotonic-counter
+- the strict flag acknowledged and the counter acknowledgement unprovable: the operation runs on the device and is then
+  reported failed: exit 1, nothing on stdout, and on stderr `generate failed (...): a key was created but NOT
+  rollback-protected, and no key handle is released without the counter acknowledgement: the key store may hold an
+  unnamed key; reconcile the key store; <reason>` (no key id is printed) or `delete failed (...): key N deleted but NOT
+  rollback-protected: the old key-store state may be replayable; reconcile the key store; <reason>`, where the reason is `the pinned library cannot prove the monotonic-counter
   acknowledgement (fail closed)`;
 - any other return code after the started marker (`HSM_KEY_STORE_COUNTER` included), a lost result or a dead child:
   exit 3, an unknown outcome (see above).
@@ -310,8 +315,8 @@ crosses a process boundary: the session and key-store handles are created and cl
 counter acknowledgement established (counter acknowledged, no warning, split configured), which the binding never
 establishes. The reason, the outcomes and the tests are in
 [Fail-closed rule](#fail-closed-rule). A delete exits 1 with
-`update refused (...); key N delete is NOT rollback-protected`, exactly as a generate does; the delete may have taken
-effect and its old key-store blob may stay replayable. Memory-lock tests: the open is refused when the lock
+`delete failed (...): key N deleted but NOT rollback-protected: the old key-store state may be replayable; reconcile the
+key store; <reason>`; the delete ran on the device and may have taken effect and its old key-store blob may stay replayable. Memory-lock tests: the open is refused when the lock
 fails (a stub, and the real `mlockall` in a child with `RLIMIT_MEMLOCK` 0); `test/ele_client_test.sh` raises the soft
 memory-lock limit to the hard one and fails, naming the limit, on a host where the lock still cannot be taken. Isolation
 tests (`ele_hsm_backend_test.c`, the double records into shared memory): the vendor call runs in a different pid; a child
@@ -324,7 +329,9 @@ disk, a closed pipe) the command exits 1 and prints the key id and its commit st
 happened. A test sends stdout to `/dev/full` and asserts exit 1 and the key id on stderr. The command ignores `SIGPIPE`
 before any HSM call, so a reader that has gone away reaches the same checked path (`EPIPE`) instead of killing the
 process after the operation; a closed-reader test asserts exit 1 and the key id on stderr. Because the binding never
-reports a rollback-protected generate (above), a refused `gen` already names its key id on stderr; the checked
+reports a rollback-protected generate (above), a failed `gen` through it releases no key id: stderr says a key was
+created but NOT rollback-protected and that the key store may hold an unnamed key (a `gen` whose counter was
+acknowledged but whose update failed names `key N created but NOT rollback-protected`); the checked
 stdout path of `gen` is kept for a backend that can acknowledge the counter.
 
 **Contract evidence and tests.** `scripts/ele-lib-build.sh` compiles `ele_hsm_consts_check.c`, whose `_Static_assert`s
