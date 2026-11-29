@@ -41,8 +41,18 @@ EOF
 # CI image); the answer is a documentation address (RFC 5737).
 cat >"$fakebin/hostname" <<'EOF'
 #!/bin/sh
-if [ "${1:-}" = -I ]; then echo "192.0.2.10 "; else echo fakeboard; fi
+if [ "${1:-}" = -I ]; then echo "${FAKE_HOSTS_I-192.0.2.10 }"; else echo fakeboard; fi
 EOF
+# Stub ip: `ip -4|-6 -o addr show scope global` lists FAKE_IP4 or FAKE_IP6
+# (default none), so the host's own addresses never reach a test.
+cat >"$fakebin/ip" <<'EOF'
+#!/bin/sh
+case $1 in
+-4) [ -z "${FAKE_IP4:-}" ] || echo "2: eth0    inet $FAKE_IP4/24 brd + scope global eth0" ;;
+-6) [ -z "${FAKE_IP6:-}" ] || echo "2: eth0    inet6 $FAKE_IP6/64 scope global" ;;
+esac
+EOF
+chmod +x "$fakebin/ip"
 cat >"$fakebin/systemctl" <<'EOF'
 #!/bin/bash
 R=$XKMS_FAKE_ROOT
@@ -179,8 +189,25 @@ https://*/ui/)
 	esac ;;
 *) exit 7 ;;
 esac
+# a build marked PARTIALUI, PARTIALSTATUS or PARTIALUNSEAL: that answer is a
+# 200 whose body stops early (the /ui/ page just after its <title>), then
+# curl fails like a connection cut mid-transfer (18, partial file) after
+# still printing the code
+rc=0
+case $url in
+*/ui/) part=PARTIALUI ;;
+*/v1/barrier/status) part=PARTIALSTATUS ;;
+*) part=PARTIALUNSEAL ;;
+esac
+case $(cat "$R/usr/local/bin/xkmsd") in *"$part"*)
+	echo "$url" >>"$R/run/curl.partial"
+	[ "$part" != PARTIALUI ] || body=${body%</head></html>}
+	rc=18
+	;;
+esac
 if [ -n "$o" ]; then printf '%s' "$body" >"$o"; else printf '%s' "$body"; fi
 [ -z "$w" ] || printf '%b' "${w//'%{http_code}'/$code}"
+exit "$rc"
 EOF
 chmod +x "$fakebin/curl"
 # ss and netstat exist only when FAKE_TOOLS names them (default: neither, as on
@@ -479,6 +506,45 @@ ok "/ui/ 404: says why" out_has "$tmp/noui.log" "health: GET /ui/ answered 404"
 ok "/ui/ 404: rolls back" out_has "$tmp/noui.log" "FAILED: health check failed"
 ok "/ui/ 404: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
 
+# --- a transfer curl did not finish is a failed check, whatever arrived first
+R=$tmp/board-partui
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-partui" PARTUICOMMIT PARTIALUI
+XKMS_STAMP=20260101T000030Z D "$tmp/partui.log" board.invalid "$tmp/b-partui"
+ok "partial /ui/: the fake sent 200 and the <title>, then cut the transfer" out_has "$R/run/curl.partial" "/ui/"
+ok "partial /ui/: exit 1" [ "$RC" = 1 ]
+ok "partial /ui/: says curl failed" out_has "$tmp/partui.log" "health: GET /ui/ failed (curl exit 18)"
+ok "partial /ui/: never reports the console served" out_lacks "$tmp/partui.log" "/ui/ serves the console"
+ok "partial /ui/: rolls back" out_has "$tmp/partui.log" "FAILED: health check failed"
+ok "partial /ui/: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+ok "partial /ui/: the old build runs again" [ "$(cat "$R/run/state")" = active ]
+R=$tmp/board-partstatus
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+mkbuild "$tmp/b-partstatus" PARTSTCOMMIT PARTIALSTATUS
+XKMS_STAMP=20260101T000031Z D "$tmp/partstatus.log" board.invalid "$tmp/b-partstatus"
+ok "partial barrier status: the fake cut the transfer" out_has "$R/run/curl.partial" "/v1/barrier/status"
+ok "partial barrier status: exit 1" [ "$RC" = 1 ]
+ok "partial barrier status: says there was no status" out_has "$tmp/partstatus.log" "health: no barrier status from https://"
+ok "partial barrier status: rolls back" out_has "$tmp/partstatus.log" "FAILED: health check failed"
+ok "partial barrier status: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+R=$tmp/board-partunseal
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapN"
+printf '%s' "$pp" >"$R/run/pass"
+mkbuild "$tmp/b-partunseal" PARTUNCOMMIT PARTIALUNSEAL
+XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000032Z D "$tmp/partunseal.log" --unseal-file "$pf" board.invalid "$tmp/b-partunseal"
+ok "partial unseal: the fake answered 200, then cut the transfer" out_has "$R/run/curl.partial" "/v1/barrier/unseal"
+ok "partial unseal: exit 1" [ "$RC" = 1 ]
+ok "partial unseal: says curl failed, with the code it saw" out_has "$tmp/partunseal.log" "unseal: failed (curl exit 18, http 200)"
+ok "partial unseal: rolls back" out_has "$tmp/partunseal.log" "FAILED: unseal failed; restoring backup"
+ok "partial unseal: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+ok "partial unseal: the passphrase is not in the output" out_lacks "$tmp/partunseal.log" "$pp"
+
 # --- the listener probe: ss, netstat, or /proc/net/tcp only ----------------------
 ok "default fake board has no ss" bash -c '! type ss >/dev/null 2>&1'
 ok "default fake board has no netstat" bash -c '! type netstat >/dev/null 2>&1'
@@ -523,7 +589,7 @@ for six in wild:192.0.2.10 addr:'[2001:db8:0:0:0:0:0:5]' mapped:192.0.2.7 uihost
 done
 # ss and netstat reporting an IPv6 listener: the same URL forms
 for six in 'ss|[2001:db8::5]:8443|[2001:db8::5]' 'netstat|2001:db8::5:8443|[2001:db8::5]' \
-	'ss|[::]:8443|192.0.2.10' 'netstat|:::8443|192.0.2.10' 'ss|[::ffff:192.0.2.7]:8443|192.0.2.7'; do
+	'ss|[::]:8443|[::1]' 'netstat|:::8443|192.0.2.10' 'ss|[::ffff:192.0.2.7]:8443|192.0.2.7'; do
 	probe=${six%%|*} rest=${six#*|} want=${six##*|} n=$((n + 1))
 	laddr=${rest%|*}
 	R=$tmp/board-$probe-v6-$n
@@ -532,6 +598,47 @@ for six in 'ss|[2001:db8::5]:8443|[2001:db8::5]' 'netstat|2001:db8::5:8443|[2001
 	FAKE_LADDR=$laddr FAKE_TOOLS=$probe XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-$probe-v6-$n.log" board.invalid "$tmp/b-new"
 	ok "probe $probe, IPv6 listener $laddr: deploy succeeds" [ "$RC" = 0 ]
 	ok "probe $probe, IPv6 listener $laddr: probed at https://$want:8443" out_has "$R/run/curl.argv" "https://$want:8443/v1/barrier/status"
+done
+# a wildcard listener is probed on a board address of its own family:
+# name|ss/netstat|their address|run/tcp6|hostname -I|ip -4|ip -6|expected host
+while IFS='|' read -r name tools laddr t6 hosts ip4 ip6 want; do
+	n=$((n + 1))
+	R=$tmp/board-fam-$n
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	[ -z "$t6" ] || echo "$t6" >"$R/run/tcp6"
+	FAKE_TOOLS=$tools FAKE_LADDR=$laddr FAKE_HOSTS_I=$hosts FAKE_IP4=$ip4 FAKE_IP6=$ip6 \
+		XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-fam-$n.log" board.invalid "$tmp/b-new"
+	ok "address family, $name: deploy succeeds" [ "$RC" = 0 ]
+	ok "address family, $name: probed at https://$want:8443" out_has "$R/run/curl.argv" "https://$want:8443/v1/barrier/status"
+	# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+	ok "address family, $name: every probe used that host" bash -c '! grep -v -F -- "https://$1:8443/" "$2" | grep -q https://' _ "$want" "$R/run/curl.argv"
+done <<'EOF'
+IPv4 wildcard in /proc, hostname -I lists IPv6 first||||2001:db8::10 192.0.2.10|||192.0.2.10
+IPv4 wildcard via ss, hostname -I lists IPv6 first|ss|0.0.0.0:8443||2001:db8::10 192.0.2.10|||192.0.2.10
+IPv4 wildcard via netstat, hostname -I lists IPv6 first|netstat|0.0.0.0:8443||2001:db8::10 192.0.2.10|||192.0.2.10
+IPv4 wildcard, hostname -I has only IPv6, ip -4 has one||||2001:db8::10|192.0.2.11|2001:db8::11|192.0.2.11
+IPv4 wildcard, BusyBox hostname, ip -4 has one|||||192.0.2.11|2001:db8::11|192.0.2.11
+IPv6-only wildcard via ss, hostname -I lists IPv4 first|ss|[::]:8443||192.0.2.10 2001:db8::10|||[2001:db8::10]
+IPv6-only wildcard via ss, hostname -I has only IPv4, ip -6 has one|ss|[::]:8443||192.0.2.10|192.0.2.11|2001:db8::11|[2001:db8::11]
+IPv6 wildcard in /proc/net/tcp6, hostname -I lists IPv4 first|||wild|192.0.2.10 2001:db8::10|||[2001:db8::10]
+IPv6 wildcard via netstat, hostname -I lists IPv4 first|netstat|:::8443||192.0.2.10 2001:db8::10|||[2001:db8::10]
+dual-stack wildcard via ss, hostname -I lists IPv6 first|ss|*:8443||2001:db8::10 192.0.2.10|||192.0.2.10
+EOF
+# XKMS_UI_HOST must be an address the listener accepts
+for six in '|0.0.0.0:8443|2001:db8::9|IPv6; the listener is IPv4 only' 'ss|[::]:8443|192.0.2.9|IPv4; the listener is IPv6 only'; do
+	IFS='|' read -r tools laddr uih why <<<"$six"
+	n=$((n + 1))
+	R=$tmp/board-uifam-$n
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	snap "$R" "$tmp/snapN"
+	FAKE_TOOLS=$tools FAKE_LADDR=$laddr XKMS_UI_HOST=$uih XKMS_STAMP=20260101T0000${n}Z D "$tmp/probe-uifam-$n.log" board.invalid "$tmp/b-new"
+	ok "XKMS_UI_HOST $uih on a ${laddr%:*} listener: deploy fails" [ "$RC" = 1 ]
+	ok "XKMS_UI_HOST $uih on a ${laddr%:*} listener: says why" out_has "$tmp/probe-uifam-$n.log" "XKMS_UI_HOST $uih is $why"
+	# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+	ok "XKMS_UI_HOST $uih on a ${laddr%:*} listener: nothing is probed" bash -c '! [ -s "$1" ] || ! grep -q /ui/ "$1"' _ "$R/run/curl.argv"
+	ok "XKMS_UI_HOST $uih on a ${laddr%:*} listener: rolls back" restored "$R" "$tmp/snapN"
 done
 R=$tmp/board-proc-noport
 mkboard "$R"

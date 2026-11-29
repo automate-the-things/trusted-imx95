@@ -69,22 +69,35 @@ the port.
 
 After those checks the deploy probes the daemon over HTTPS on the address its
 listener binds; xkmsd does not answer on loopback. If it listens on every
-address, the board's first address is used, and `XKMS_UI_HOST` overrides it.
+address, the board's first address of the listener's family is used (see
+below), and `XKMS_UI_HOST` overrides it.
 `GET /ui/` must answer 200 with a `<title>`; otherwise the deploy fails and
 restores the backup. `GET /v1/barrier/status` is called with the board's admin
-client certificate from `/var/lib/xkms/storage/`. Every one of these requests
+client certificate from `/var/lib/xkms/storage/` and must answer 200. A
+transfer curl does not finish (its exit status is not 0) is a failed check
+for every request, the unseal included, whatever part of the answer arrived
+first. Every one of these requests
 checks the server against the board's own served certificate,
 `/var/lib/xkms/storage/unified-tls/cert.pem` (`curl --cacert`, never `-k`;
 the same file the burn-in's `board-ctl.sh` trusts). Without that file no
 request is sent and the deploy fails and restores the backup. With only
 `/proc/net/tcp` and `/proc/net/tcp6` to read, the address is taken from a
 listening socket that xkmsd itself holds open, never from another daemon's
-listener. An IPv6 address goes in brackets in the URL, an IPv4-mapped address
-(`::ffff:a.b.c.d`) is used as plain IPv4, and the IPv6 wildcard `::` is
-treated like the IPv4 wildcard (the board's first address, or IPv6 loopback if
-it has none).
+listener. An IPv6 address goes in brackets in the URL and an IPv4-mapped
+address (`::ffff:a.b.c.d`) is used as plain IPv4.
+
+A wildcard listener is probed on a board address it accepts, taken from
+`hostname -I`, then `ip -4|-6 -o addr show scope global`:
+
+- the IPv4 wildcard: the first IPv4 address, even when IPv6 is listed first;
+- `ss`'s IPv6-only wildcard `[::]`: the first IPv6 address, else IPv6 loopback;
+- `ss`'s dual-stack wildcard `*`: IPv4 first, then IPv6;
+- `::` from `netstat` or `/proc/net/tcp6`, which cannot tell the two apart:
+  IPv6 first (both kinds accept it), then IPv4, then IPv6 loopback.
+
 `XKMS_UI_HOST` applies to every listener found this way, IPv6 literals
-included.
+included; an address literal of the other family than an IPv4-only or
+IPv6-only listener is refused, and the deploy restores the backup.
 
 ### Unsealing and the web UI
 

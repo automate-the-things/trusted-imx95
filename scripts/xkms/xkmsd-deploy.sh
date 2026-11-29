@@ -322,7 +322,7 @@ r_health() { # r_health [<go-xkms commit>]
 	fi
 	echo "health: $UNIT active, listener owned by pid $pid"
 	if [ -n "${1:-}" ]; then
-		v=$("$BIN" --version 2>&1)
+		v=$("$BIN" --version 2>&1) || { echo "health: $BIN --version failed"; return 1; }
 		case $v in
 		*"$1"*) echo "health: version names $1" ;;
 		*) echo "health: installed binary does not report $1"; return 1 ;;
@@ -338,7 +338,7 @@ r_health() { # r_health [<go-xkms commit>]
 }
 
 r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the host)
-	local p line a="" la st hx port h ino t w6
+	local p line a="" la st hx port h ino t fam=""
 	p=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)
 	[ "${p:-0}" != 0 ] || return 1
 	if type ss >/dev/null 2>&1; then
@@ -380,29 +380,64 @@ r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the
 	fi
 	port=${a##*:}
 	h=${a%:*}
+	# the listener's address family: 4, 6, or 46/64 (either, the first one
+	# preferred). ss prints a dual-stack wildcard as * and an IPV6_V6ONLY one
+	# as [::]; netstat and /proc show both as ::, so those prefer IPv6, which
+	# either kind accepts.
+	case $h in
+	"*") fam=46 ;;
+	"[::]") fam=6 ;;
+	"::" | "") fam=64 ;;
+	esac
 	h=${h#\[}
 	h=${h%\]}
-	case $h in ::ffff:*.*) h=${h#::ffff:} ;; esac
-	w6=0
-	[ "$h" != "::" ] || w6=1
+	case $h in ::ffff:*.*) h=${h#::ffff:} ;; esac # an IPv4-mapped bind is IPv4
+	[ -n "$fam" ] || case $h in *:*) fam=6 ;; *) fam=4 ;; esac
 	case $h in
 	"0.0.0.0" | "*" | "::" | "")
-		# a wildcard bind: the board's first address. BusyBox hostname has no -I.
-		h=""
-		read -r h _ < <(hostname -I 2>/dev/null) || :
-		if [ -z "$h" ] && type ip >/dev/null 2>&1; then
-			read -r _ _ _ h _ < <(ip -4 -o addr show scope global 2>/dev/null) || :
-			h=${h%/*}
-		fi
-		case $h in *:*) h="[$h]" ;; esac # hostname -I may list IPv6 first
-		# no address at all: an IPv6 wildcard still answers on loopback
-		[ -n "$h" ] || [ "$w6" = 0 ] || h="[::1]"
+		# a wildcard bind: the board's first address of the listener's family
+		case $fam in
+		4) h=$(r_hostaddr 4) || h="" ;;
+		46) h=$(r_hostaddr "4 6") || h="[::1]" ;;
+		6) h=$(r_hostaddr 6) || h="[::1]" ;;
+		*) h=$(r_hostaddr "6 4") || h="[::1]" ;;
+		esac
 		;;
 	*:*) h="[$h]" ;; # an IPv6 literal goes in brackets in a URL
 	esac
-	[ -z "${UIHOST:-}" ] || h=$(r_uihost)
+	if [ -n "${UIHOST:-}" ]; then
+		# an address literal must be one the listener accepts
+		case $fam:$UIHOST in
+		4:*:*) echo "XKMS_UI_HOST $UIHOST is IPv6; the listener is IPv4 only" >&2; return 1 ;;
+		6:*[!0-9.]*) ;;
+		6:*) echo "XKMS_UI_HOST $UIHOST is IPv4; the listener is IPv6 only" >&2; return 1 ;;
+		esac
+		h=$(r_uihost)
+	fi
 	[ -n "$h" ] || return 1
 	echo "$h:$port"
+}
+r_hostaddr() { # r_hostaddr "<families>": the board's first global address of family 4 or 6, tried in the order given; IPv6 bracketed
+	local f x all
+	all=$(hostname -I 2>/dev/null) || all="" # BusyBox hostname has no -I
+	for f in $1; do
+		for x in $all; do
+			case $f:$x in
+			4:*:*) ;;
+			4:*.*) echo "$x"; return 0 ;;
+			6:[Ff][Ee]80:*) ;; # link-local needs a zone; never in a URL
+			6:*:*) echo "[$x]"; return 0 ;;
+			esac
+		done
+		type ip >/dev/null 2>&1 || continue
+		x=""
+		read -r _ _ _ x _ < <(ip -"$f" -o addr show scope global 2>/dev/null) || :
+		x=${x%/*}
+		[ -n "$x" ] || continue
+		if [ "$f" = 6 ]; then echo "[$x]"; else echo "$x"; fi
+		return 0
+	done
+	return 1
 }
 r_uihost() { # r_uihost: UIHOST for a URL (an IPv6 literal in brackets)
 	case $UIHOST in *:*) echo "[$UIHOST]" ;; *) echo "$UIHOST" ;; esac
@@ -429,8 +464,11 @@ r_hexaddr() { # r_hexaddr <hex>: a /proc/net/tcp{,6} local address as text
 r_sealed() { # r_sealed <addr>: prints true or false from /v1/barrier/status; 1 on no answer
 	local s
 	r_init
-	# the status answers 401 without the admin client certificate
-	s=$(r_curl --max-time 5 --cert "$ADMINCERT" --key "$ADMINKEY" "https://$1/v1/barrier/status" 2>/dev/null) || return 1
+	# the status answers 401 without the admin client certificate. A transfer
+	# curl did not finish, or any code but 200, is no answer.
+	s=$(r_curl --max-time 5 -w '\n%{http_code}' --cert "$ADMINCERT" --key "$ADMINKEY" "https://$1/v1/barrier/status" 2>/dev/null) || return 1
+	[ "${s##*$'\n'}" = 200 ] || return 1
+	s=${s%$'\n'*}
 	s=${s//[[:space:]]/}
 	case $s in
 	*'"sealed":true'*) echo true ;;
@@ -440,7 +478,7 @@ r_sealed() { # r_sealed <addr>: prints true or false from /v1/barrier/status; 1 
 }
 
 r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
-	local pp a i s code
+	local pp a i s code rc
 	IFS= read -r pp || [ -n "$pp" ] || { echo "unseal: failed (no passphrase on stdin)"; return 1; }
 	r_init
 	# fail closed: the passphrase goes only to a server its certificate proves
@@ -466,7 +504,8 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 	# and curl on pipes, never in an argv.
 	code=$( { printf '{"secret":"'; printf '%s' "$pp" | base64 -w0; printf '"}'; } |
 		r_curl --max-time 10 --cert "$ADMINCERT" --key "$ADMINKEY" -o /dev/null -w '%{http_code}' \
-			-H 'Content-Type: application/json' --data-binary @- "https://$a/v1/barrier/unseal" 2>/dev/null)
+			-H 'Content-Type: application/json' --data-binary @- "https://$a/v1/barrier/unseal" 2>/dev/null) ||
+		{ rc=$?; pp=""; echo "unseal: failed (curl exit $rc${code:+, http $code})"; return 1; }
 	pp=""
 	case $code in 2??) ;; *) echo "unseal: failed (${code:-no answer})"; return 1 ;; esac
 	i=0
@@ -480,7 +519,7 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 }
 
 r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
-	local a s out code
+	local a s out code rc
 	r_init
 	[ -s "$TLSCA" ] || { echo "health: no board certificate at /var/lib/xkms/storage/unified-tls/cert.pem to check the server against"; return 1; }
 	a=$(r_addr) || { echo "health: no listener address for $UNIT"; return 1; }
@@ -491,7 +530,9 @@ r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui
 	else
 		echo "health: barrier unsealed"
 	fi
-	out=$(r_curl --max-time 10 -w '\n%{http_code}' "https://$a/ui/" 2>/dev/null)
+	# a transfer curl did not finish is a failed check, whatever arrived first
+	out=$(r_curl --max-time 10 -w '\n%{http_code}' "https://$a/ui/" 2>/dev/null) ||
+		{ rc=$?; echo "health: GET /ui/ failed (curl exit $rc)"; return 1; }
 	code=${out##*$'\n'}
 	[ "$code" = 200 ] || { echo "health: GET /ui/ answered ${code:-nothing}, not 200 (built without the ui tag?)"; return 1; }
 	case $out in *"<title>"*) ;; *) echo "health: GET /ui/ has no <title>"; return 1 ;; esac
@@ -689,7 +730,7 @@ board() {
 	{
 		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-}" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_listening r_owns r_curl r_health r_addr r_hexaddr r_uihost r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
+			r_listening r_owns r_curl r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
 		echo "r_$action $args"
 		# r_unseal reads its request body as the line after its own command
 		[ "$action" != unseal ] || unseal_body
