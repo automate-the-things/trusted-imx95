@@ -3,8 +3,8 @@
 # repository (make integration-test-secure-world): the committed
 # secure-world/bsp.lock checks, and make refuses, before anything is fetched,
 # a lock that breaks owner rulings 771 and 1234 (docs/SPEC.md, secure-world
-# row): a BL31 source that is neither upstream Arm TF-A nor NXP's imx-atf, a
-# TF-A pin whose tag is not that source's release tag, or an OP-TEE OS that is
+# row): a BL31 source that is not NXP's imx-atf (upstream Arm TF-A included),
+# an imx-atf tag that is not the BSP release's, or an OP-TEE OS that is
 # not NXP's BSP OP-TEE. Offline; runs as uid 10001 on a
 # read-only root in the integration image.
 set -uo pipefail
@@ -38,7 +38,9 @@ tfa_tag=TFA_TAG=lf-6.18.37-2.1.0
 optee_repo=OPTEE_REPO=https://github.com/nxp-imx/imx-optee-os.git
 
 for c in \
-	"forkrepo|$tfa_repo|TFA_REPO=https://github.com/example/atf.git|is neither upstream Arm TF-A nor NXP's imx-atf" \
+	"forkrepo|$tfa_repo|TFA_REPO=https://github.com/example/atf.git|is not NXP's imx-atf" \
+	"uprepo|$tfa_repo|TFA_REPO=https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git|is not NXP's imx-atf" \
+	"othertag|$tfa_tag|TFA_TAG=lf-6.12.20-2.0.0|is not the BSP release LF_RELEASE" \
 	"rctag|$tfa_tag|TFA_TAG=lf-6.18.37-rc0|is not an imx-atf release tag" \
 	"uptag|$tfa_tag|TFA_TAG=v2.15.0|is not an imx-atf release tag" \
 	"upoptee|$optee_repo|OPTEE_REPO=https://github.com/OP-TEE/optee_os.git|is not NXP's BSP OP-TEE"; do

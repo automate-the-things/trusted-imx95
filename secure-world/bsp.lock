@@ -29,14 +29,11 @@ META_IMX_COMMIT=2eb758f42cfb96042344815b7dd7755b06ba1e3b
 # commit above sets SRCBRANCH=lf_v2.14 and SRCREV to the commit below; the pin
 # is the commit, not the branch. Its tree has plat/imx/imx9/imx95, so the
 # platform name is imx95.
-# TFA_TAG is the release tag: the script takes only an imx-atf URL with an
-# lf-X.Y.Z-A.B.C tag (or an upstream Arm TF-A URL with a vX.Y.Z tag), and the
-# build fetches the tag and fails unless it peels to TFA_COMMIT. The tag names
-# the commit; it is passed to no build step. lf-6.18.37-2.1.0 is the imx-atf
-# tag of this BSP release as docs/secure-world/upstream-survey.md (S2) and
-# memory-protection-survey.md (S2) name it. That it peels to the commit below
-# was NOT established offline (no vendor source here); until a build runs, the
-# tag check is the guard, and it fails closed if the tag points elsewhere.
+# TFA_TAG is the release tag and must equal LF_RELEASE: the script takes only
+# the imx-atf URL below as the BL31 source, with that tag, and the build
+# fetches the tag and fails unless it peels to TFA_COMMIT. The tag names the
+# commit; it is passed to no build step. The public imx-atf repository's tag
+# lf-6.18.37-2.1.0 is annotated and peels to the commit below.
 TFA_REPO=https://github.com/nxp-imx/imx-atf.git
 TFA_TAG=lf-6.18.37-2.1.0
 TFA_COMMIT=af9eb2c1748ee3abc0ead7dc76e462f50c573036
@@ -54,24 +51,27 @@ OPTEE_PLATFORM=imx-mx95evk
 # (CFG_TZDRAM_START, CFG_TZDRAM_SIZE): one pair, passed to both builds, which
 # must agree or OP-TEE runs in memory the normal world can reach. PROPOSED,
 # PENDING OWNER APPROVAL: these are NXP's vendor defaults (0x8C000000, 32 MiB,
-# ending 0x8DFFFFFF, matching the SM's secure window), read from
-# docs/secure-world/memory-protection-survey.md sections 5 and 6, not from the
-# vendor source (absent here). Base and size are 2 MiB aligned.
+# ending 0x8DFFFFFF, the end of the SM's secure window below): imx-atf
+# TFA_COMMIT plat/imx/imx9/imx95/platform.mk:63-64 sets BL32_BASE and
+# BL32_SIZE to them with ?=, so the pair the script passes on the make line
+# is the one BL31 uses. Base and size are 2 MiB aligned.
 BL32_BASE=0x8C000000
 BL32_SIZE=0x02000000
 
-# The BL31 window (resident EL3 firmware): 0x8A200000-0x8A240000, 256 KiB, from
-# docs/secure-world/memory-protection-survey.md section 5 (imx95
-# platform_def.h in both TF-A trees). The BL32 window must not intersect it;
-# it must also lie inside the SM secure window below.
+# The BL31 window (resident EL3 firmware): 0x8A200000-0x8A240000, 256 KiB:
+# imx-atf TFA_COMMIT plat/imx/imx9/imx95/include/platform_def.h:33-34
+# (BL31_BASE, BL31_LIMIT); the script also fixes these two values. The BL32
+# window must not intersect it; it must also lie inside the SM secure window.
 BL31_BASE=0x8A200000
 BL31_SIZE=0x00040000
 
 # The SM's secure window for the A55 (SM_SECURE_BASE, SM_SECURE_END inclusive):
-# the BL32 window above must lie inside it. Read from
+# the BL32 and BL31 windows above must lie inside it. From
 # docs/secure-world/memory-protection-survey.md sections 4 and 6. PROPOSED,
-# PENDING OWNER APPROVAL, unverified against the SM configuration (vendor
-# source absent here); the first `make system-manager` is the real check.
+# PENDING OWNER APPROVAL. The script requires it to equal the DDR EXEC grant
+# of system-manager/ap-s-grants.txt, and every scripts/sm-build.sh build
+# refuses a configuration in which a DDR grant of any agent but AP-S
+# overlaps it.
 SM_SECURE_BASE=0x8A000000
 SM_SECURE_END=0x8DFFFFFF
 

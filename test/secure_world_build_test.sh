@@ -146,13 +146,21 @@ edit_nowheel() { [[ "$1" == PYWHEEL=* ]] || printf '%s\n' "$1"; }
 edit_badwheel() { [[ "$1" == PYWHEEL=cffi* ]] && echo PYWHEEL=cffi==2.1.1 || printf '%s\n' "$1"; }
 edit_shape() { [[ "$1" == TFA_PLAT=* ]] && printf '%s\nnot a pin\n' "$1" || printf '%s\n' "$1"; }
 # Owner rulings 771 and 1234: the script itself refuses a TF-A source that is
-# neither upstream Arm TF-A nor NXP's imx-atf, a TF-A pin whose tag is not that
-# source's release tag, and an OP-TEE that is not NXP's BSP OP-TEE.
+# not NXP's imx-atf (an upstream Arm TF-A lock included), an imx-atf tag that
+# is not a release tag or not LF_RELEASE, and an OP-TEE that is not NXP's BSP
+# OP-TEE.
 edit_forkrepo() { [[ "$1" == TFA_REPO=* ]] && echo TFA_REPO=https://github.com/example/atf.git || printf '%s\n' "$1"; }
 edit_rctag() { [[ "$1" == TFA_TAG=* ]] && echo TFA_TAG=lf-6.18.37-rc0 || printf '%s\n' "$1"; }
 edit_branchtag() { [[ "$1" == TFA_TAG=* ]] && echo TFA_TAG=master || printf '%s\n' "$1"; }
 edit_uptag() { [[ "$1" == TFA_TAG=* ]] && echo TFA_TAG=v2.15.0 || printf '%s\n' "$1"; }
 edit_notag() { [[ "$1" == TFA_TAG=* ]] || printf '%s\n' "$1"; }
+edit_uprepo() {
+	if [[ "$1" == TFA_REPO=* ]]; then echo TFA_REPO=https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git
+	elif [[ "$1" == TFA_TAG=* ]]; then echo TFA_TAG=v2.15.0
+	else printf '%s\n' "$1"; fi
+}
+edit_armrepo() { [[ "$1" == TFA_REPO=* ]] && echo TFA_REPO=https://github.com/ARM-software/arm-trusted-firmware.git || printf '%s\n' "$1"; }
+edit_othertag() { [[ "$1" == TFA_TAG=* ]] && echo TFA_TAG=lf-6.12.20-2.0.0 || printf '%s\n' "$1"; }
 edit_upoptee() { [[ "$1" == OPTEE_REPO=* ]] && echo OPTEE_REPO=https://github.com/OP-TEE/optee_os.git || printf '%s\n' "$1"; }
 
 for c in \
@@ -184,7 +192,10 @@ for c in \
 	"smorder|SM_SECURE_BASE 0x8E000000 must be below SM_SECURE_END" \
 	"smbasealign|SM_SECURE_BASE must be 2 MiB aligned" \
 	"smendalign|SM_SECURE_END + 1 must be 2 MiB aligned" \
-	"forkrepo|is neither upstream Arm TF-A nor NXP's imx-atf" \
+	"forkrepo|is not NXP's imx-atf" \
+	"uprepo|TFA_REPO https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git is not NXP's imx-atf" \
+	"armrepo|is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source" \
+	"othertag|TFA_TAG lf-6.12.20-2.0.0 is not the BSP release LF_RELEASE lf-6.18.37-2.1.0" \
 	"rctag|TFA_TAG lf-6.18.37-rc0 is not an imx-atf release tag" \
 	"branchtag|TFA_TAG master is not an imx-atf release tag" \
 	"uptag|TFA_TAG v2.15.0 is not an imx-atf release tag" \

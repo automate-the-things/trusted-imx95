@@ -162,14 +162,16 @@ fi
 # so a pair that differs from the platform's own constants would let BL32 be
 # placed over the resident BL31. The constants are fixed here and the lock must
 # equal them (fail closed on any other value):
-#   BL31_BASE 0x8A200000: TF-A da738d5 (the commit docs/boot-container/boot-image.md
-#     cites), plat/imx/imx9/imx95/include/platform_def.h:34, `BL31_BASE U(0x8A200000)`.
-#   BL31_SIZE 0x00040000: the 256 KiB BL31 limit (BL31_LIMIT 0x8A240000) of the same
-#     imx95 platform_def.h, as recorded for both the NXP and the upstream tree in
-#     docs/secure-world/memory-protection-survey.md section 5.
-# The pinned imx-atf commit (TFA_COMMIT) was not read in this checkout; moving to
-# another commit or platform means re-reading these two values from its
-# platform_def.h and changing them here.
+#   BL31_BASE 0x8A200000: imx-atf af9eb2c (TFA_COMMIT),
+#     plat/imx/imx9/imx95/include/platform_def.h:33, `BL31_BASE U(0x8A200000)`.
+#   BL31_SIZE 0x00040000: BL31_LIMIT 0x8A240000 minus BL31_BASE, the same
+#     platform_def.h:34.
+# BL32_BASE and BL32_SIZE are not fixed here: the same commit's
+# plat/imx/imx9/imx95/platform.mk:63-64 sets them with `?=` (defaults
+# 0x8C000000, 0x02000000) and :65-66 passes them to the build as defines, so the
+# lock's pair given on the make command line is the one BL31 is built with.
+# Moving to another commit or platform means re-reading these values from its
+# platform_def.h and platform.mk and changing them here.
 plat_bl31_base=$((0x8A200000))
 plat_bl31_size=$((0x00040000))
 { [ "$bl31_base" -eq "$plat_bl31_base" ] && [ "$bl31_size" -eq "$plat_bl31_size" ]; } ||
@@ -201,20 +203,18 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 	die "$lock: BL32_BASE ${pin[BL32_BASE]} differs from the boot container's tee.bin (load_address $tee_load, entry_point $tee_entry in ${container#"$root"/}): BL31 would enter an address where OP-TEE was not loaded"
 
 # Owner ruling 1234 (superseding the part of ruling 771 that excluded imx-atf):
-# BL31 is NXP's imx-atf at the BSP release's revision, or upstream Arm TF-A at
-# a tagged release; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
-# else. Each source takes its own kind of release tag, which the build fetches
-# and requires to peel to TFA_COMMIT.
+# BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
+# only BL31 source; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
+# else. The build fetches the tag and requires it to peel to TFA_COMMIT.
 case "${pin[TFA_REPO]}" in
-https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git | https://github.com/ARM-software/arm-trusted-firmware.git)
-	[[ "${pin[TFA_TAG]}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not an upstream release tag vX.Y.Z (owner ruling 771)"
-	;;
 https://github.com/nxp-imx/imx-atf.git)
 	[[ "${pin[TFA_TAG]}" =~ ^lf-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
 		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not an imx-atf release tag lf-X.Y.Z-A.B.C (owner ruling 1234)"
+	# The imx-atf tag of the BSP release: the BL31 is the release's own.
+	[ "${pin[TFA_TAG]}" = "${pin[LF_RELEASE]}" ] ||
+		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not the BSP release LF_RELEASE ${pin[LF_RELEASE]} (owner ruling 1234)"
 	;;
-*) die "$lock: TFA_REPO ${pin[TFA_REPO]} is neither upstream Arm TF-A nor NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git (owner rulings 771 and 1234)" ;;
+*) die "$lock: TFA_REPO ${pin[TFA_REPO]} is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source (owner ruling 1234)" ;;
 esac
 [ "${pin[OPTEE_REPO]}" = https://github.com/nxp-imx/imx-optee-os.git ] ||
 	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git (owner ruling 771)"
