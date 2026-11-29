@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Check the VENDOR_TREES CUSTOMIZE block of code-review.yml (#271).
 
-Usage: code_review_vendor_check.py WORKFLOW REPO_ROOT
+Usage:
+  code_review_vendor_check.py check WORKFLOW REPO_ROOT
+  code_review_vendor_check.py extract WORKFLOW fetch|prompt OUT
 
-Every tree must have a public https URL on the allow-list, a 40-hex pin, and
-the pin must equal the value of the file:key it cites in REPO_ROOT. The step
-that fetches the trees must pass no secret and no token, and must run after
-the module fetch and before the Codex review. Prints one line per failure and
-exits 1 on any; exits 0 and prints the trees when all hold.
+check: every tree has a github.com/nxp-imx https URL, a 40-hex pin, and the
+pin equals the value of the file:key it cites in REPO_ROOT. The check step
+holds the block; the fetch step after it passes no secret and no token, is
+continue-on-error and never dies, and the Codex review step's condition does
+not depend on it. Prints one line per failure and exits 1 on any; exits 0
+and prints the trees when all hold.
+
+extract: writes the fetch step's run script, or the prompt's vendor-context
+block, dedented, to OUT, for the test to run.
 """
 import os
 import re
@@ -15,12 +21,17 @@ import sys
 
 BEGIN = "# CUSTOMIZE vendor trees (per repository; keep everything below this block verbatim)."
 END = "# End of CUSTOMIZE vendor trees."
-STEP = "- name: Fetch the pinned vendor sources"
+PROMPT_BEGIN = "# Vendor context (#271)."
+PROMPT_END = "# End of vendor context."
+CHECK_STEP = "- name: Check the vendor trees"
+FETCH_STEP = "- name: Fetch the pinned vendor sources"
 DEPS_STEP = "- name: Fetch the first-party modules the change requires"
 REVIEW_STEP = "- name: Review the head with codex as uid 1000"
-ALLOWED_URL = re.compile(r"^https://github\.com/(nxp-imx/[A-Za-z0-9._-]+|jeremyhahn/go-xkms)$")
+GUARD_IF = ("if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' "
+            "&& steps.guard.outputs.nocode != 'true'")
+ALLOWED_URL = re.compile(r"^https://github\.com/nxp-imx/[A-Za-z0-9._-]+$")
 PIN = re.compile(r"^[0-9a-f]{40}$")
-# Anything that could hand the step a credential.
+# Anything that could hand a vendor step a credential.
 FORBIDDEN = [
     "secrets.", "github.token", "${{", "GH_TOKEN", "GITHUB_TOKEN", "TOKEN_FILE",
     "$HDR", "Authorization", "extraheader", "http.extraHeader", "credential.helper=!",
@@ -39,6 +50,20 @@ def step_text(lines, start):
             break
         out.append(line)
     return out
+
+
+def run_script(step):
+    """The step's `run: |` body, dedented."""
+    for i, line in enumerate(step):
+        if line.strip() == "run: |":
+            body = step[i + 1:]
+            ind = min(len(l) - len(l.lstrip()) for l in body if l.strip())
+            return "\n".join(l[ind:] for l in body) + "\n"
+    return None
+
+
+def code(step):
+    return "\n".join(l for l in step if not l.lstrip().startswith("#"))
 
 
 def pin_value(root, src):
@@ -62,43 +87,59 @@ def pin_value(root, src):
     return found[0], None
 
 
-def main():
-    wf, root = sys.argv[1], sys.argv[2]
+def steps(lines):
+    idx = {n: [i for i, l in enumerate(lines) if l.strip() == n]
+           for n in (DEPS_STEP, CHECK_STEP, FETCH_STEP, REVIEW_STEP)}
+    errs = [f"step '{n}' appears {len(h)} times, not once" for n, h in idx.items() if len(h) != 1]
+    return {n: h[0] for n, h in idx.items() if len(h) == 1}, errs
+
+
+def check(wf, root):
     with open(wf, encoding="utf-8") as fh:
         lines = fh.read().split("\n")
-    errs = []
-    idx = {name: [i for i, l in enumerate(lines) if l.strip() == name] for name in (STEP, DEPS_STEP, REVIEW_STEP)}
-    for name, hits in idx.items():
-        if len(hits) != 1:
-            errs.append(f"step '{name}' appears {len(hits)} times, not once")
+    at, errs = steps(lines)
     if errs:
         print("\n".join(errs))
         return 1
-    s, d, r = idx[STEP][0], idx[DEPS_STEP][0], idx[REVIEW_STEP][0]
-    if not d < s < r:
-        errs.append("the vendor step is not after the module fetch and before the Codex review")
-    step = step_text(lines, s)
-    body = "\n".join(l for l in step if not l.lstrip().startswith("#"))
-    for f in FORBIDDEN:
-        if f in body:
-            errs.append(f"the vendor step contains '{f}'")
-    if re.search(r"^\s*env:", "\n".join(step), re.M):
-        errs.append("the vendor step has an env: block (it needs none)")
-    for need in ("--depth 1", "--detach FETCH_HEAD", "rev-parse HEAD", 'rm -rf "$dest/.git"',
+    if not at[DEPS_STEP] < at[CHECK_STEP] < at[FETCH_STEP] < at[REVIEW_STEP]:
+        errs.append("the vendor steps are not: module fetch, check, fetch, Codex review")
+    chk = step_text(lines, at[CHECK_STEP])
+    fetch = step_text(lines, at[FETCH_STEP])
+    review = step_text(lines, at[REVIEW_STEP])
+    for name, st in (("check", chk), ("fetch", fetch)):
+        body = code(st)
+        for f in FORBIDDEN:
+            if f in body:
+                errs.append(f"the vendor {name} step contains '{f}'")
+        if re.search(r"^\s*env:", "\n".join(st), re.M):
+            errs.append(f"the vendor {name} step has an env: block (it needs none)")
+        if not any(l.strip() == GUARD_IF for l in st):
+            errs.append(f"the vendor {name} step does not run on the review's own condition")
+    fbody = code(fetch)
+    if not any(l.strip() == "continue-on-error: true" for l in fetch):
+        errs.append("the vendor fetch step is not continue-on-error: a failed fetch would stop the review")
+    if any(l.strip() == "continue-on-error: true" for l in chk):
+        errs.append("the vendor check step is continue-on-error: a bad VENDOR_TREES entry must fail the job")
+    if re.search(r"\bdie\b", fbody):
+        errs.append("the vendor fetch step calls die (it records a pipeline error; use miss)")
+    if not any(l.strip() == GUARD_IF for l in review) or "steps.vendor" in "\n".join(review):
+        errs.append("the Codex review step's condition is not the guard's alone")
+    for need in ("--depth 1", "--detach FETCH_HEAD", "rev-parse HEAD", 'rm -rf "$tree/.git"',
                  'chmod -R a-w "$dest"', "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
                  "credential.helper=", "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1",
-                 "timeout ", "ulimit -f", "max_kib", 'vendor="$DEPS/vendor"'):
-        if need not in body:
-            errs.append(f"the vendor step lacks '{need}'")
-    if not re.search(r'\[ "\$got" = "\$pin" \] \|\| die', body):
-        errs.append("the vendor step does not fail when the fetched HEAD is not the pin")
-    begins = [i for i, l in enumerate(step) if l.strip() == BEGIN]
-    ends = [i for i, l in enumerate(step) if l.strip() == END]
+                 "timeout ", "ulimit -f", "max_kib", 'vendor="$DEPS/vendor"', "umask 022",
+                 "::error title=Vendor context::"):
+        if need not in fbody:
+            errs.append(f"the vendor fetch step lacks '{need}'")
+    if not re.search(r'if \[ "\$got" != "\$pin" \]; then\n\s*miss ', fbody):
+        errs.append("the vendor fetch step does not drop a tree whose HEAD is not the pin")
+    begins = [i for i, l in enumerate(chk) if l.strip() == BEGIN]
+    ends = [i for i, l in enumerate(chk) if l.strip() == END]
     if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:
-        errs.append("the vendor step has no single CUSTOMIZE vendor trees block")
+        errs.append("the vendor check step has no single CUSTOMIZE vendor trees block")
         print("\n".join(errs))
         return 1
-    block = step[begins[0] + 1:ends[0]]
+    block = chk[begins[0] + 1:ends[0]]
     m = re.search(r"VENDOR_TREES='\n(.*?)\n\s*'\s*$", "\n".join(block), re.S)
     if not m:
         errs.append("the CUSTOMIZE block does not set VENDOR_TREES='...'")
@@ -117,7 +158,7 @@ def main():
             errs.append(f"tree {name} is listed twice")
         names.add(name)
         if not ALLOWED_URL.match(url):
-            errs.append(f"tree {name}: '{url}' is not a public https URL on the allow-list")
+            errs.append(f"tree {name}: '{url}' is not a github.com/nxp-imx https URL")
         if not PIN.match(pin):
             errs.append(f"tree {name}: pin '{pin}' is not 40 hex")
         val, err = pin_value(root, src)
@@ -133,5 +174,34 @@ def main():
     return 0
 
 
+def extract(wf, what, out):
+    with open(wf, encoding="utf-8") as fh:
+        lines = fh.read().split("\n")
+    at, errs = steps(lines)
+    if errs:
+        print("\n".join(errs))
+        return 1
+    if what == "fetch":
+        text = run_script(step_text(lines, at[FETCH_STEP]))
+    else:
+        review = step_text(lines, at[REVIEW_STEP])
+        b = [i for i, l in enumerate(review) if l.strip() == PROMPT_BEGIN]
+        e = [i for i, l in enumerate(review) if l.strip() == PROMPT_END]
+        if len(b) != 1 or len(e) != 1 or b[0] > e[0]:
+            print("the review step has no single vendor-context prompt block")
+            return 1
+        body = review[b[0]:e[0] + 1]
+        ind = min(len(l) - len(l.lstrip()) for l in body if l.strip())
+        text = "\n".join(l[ind:] for l in body) + "\n"
+    if not text:
+        print(f"no {what} script")
+        return 1
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1] == "check":
+        sys.exit(check(sys.argv[2], sys.argv[3]))
+    sys.exit(extract(sys.argv[2], sys.argv[3], sys.argv[4]))
