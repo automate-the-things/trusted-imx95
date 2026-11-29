@@ -246,12 +246,14 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	run "$tmp/ele_cli_ok" 5 3 gen 3<"$tmp/nonce"
 	check "gen with the split unconfirmed still fails on the double" 1 "refused"
 	# The message to sign is read from a descriptor (here fd 6), never argv.
-	printf 'msg' >"$tmp/msg"
+	# Binary, with NUL bytes and a newline: a cut at a NUL or a newline shows.
+	printf 'm\000s\000\000g\n' >"$tmp/msg"
 	cli() { # cli ERR ARGS...: run with nonce on fd 3 and the message on fd 6, the double's log in $tmp/hsm.log
 		local err=$1
 		shift
 		rm -f "$tmp/hsm.log"
-		ELE_FAKE_ERR=$err ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" "$@" 3<"$tmp/nonce" 6<"$tmp/msg"
+		rm -f "$tmp/got.msg"
+		ELE_FAKE_ERR=$err ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" "$@" 3<"$tmp/nonce" 6<"$tmp/msg"
 	}
 	no_hsm_call() { [ ! -e "$tmp/hsm.log" ] || fail "$1: an HSM call was made"; }
 	# ele_hsm_open locks all process memory before the library sees the nonce.
@@ -287,6 +289,15 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	cli 0 5 3 sign 7 6
 	check "sign of a message read from fd 6 prints the signature as one line of lowercase hex" 0 "$want"
 	[ "$OUT" = "$want" ] || fail "sign output is not exactly the signature hex"
+	# The library got exactly the bytes and the length of the input.
+	cmp -s "$tmp/msg" "$tmp/got.msg" || fail "sign: the message the library got differs from fd 6's bytes"
+	check_len() { # check_len N WHAT: the double logged a sign of exactly N bytes
+		case $(cat "$tmp/hsm.log" 2>/dev/null) in
+		*"sign key=7 len=$1"$'\n'* | *"sign key=7 len=$1") ;;
+		*) fail "$2: the library was not given $1 bytes" ;;
+		esac
+	}
+	check_len 7 "sign of a 7-byte binary message"
 	# The argv form is gone: a message on the command line is a usage error,
 	# and nothing is read or opened.
 	cli 0 5 3 sign 7 msg
@@ -296,16 +307,25 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "the message fd must differ from the nonce fd" 2 "usage"
 	cli 0 5 3 sign 7 1024
 	check "a message fd above 1023 is refused" 2 "usage"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6</dev/null
+	signfd() { # signfd FILE: sign with the message on fd 6 from FILE, capturing what the library got
+		rm -f "$tmp/hsm.log" "$tmp/got.msg"
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$1"
+	}
+	signfd /dev/null
 	check "an empty message from fd 6 is signed" 0 "$want"
-	head -c 65536 /dev/zero >"$tmp/msg.max"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$tmp/msg.max"
+	[ -e "$tmp/got.msg" ] && [ ! -s "$tmp/got.msg" ] || fail "empty message: the library did not get an empty message"
+	check_len 0 "empty message"
+	# Random test data generated at run time, NUL bytes included.
+	head -c 65536 /dev/urandom >"$tmp/msg.max"
+	signfd "$tmp/msg.max"
 	check "a 65536-byte message is signed" 0 "$want"
-	head -c 65537 /dev/zero >"$tmp/msg.big"
-	rm -f "$tmp/hsm.log"
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$tmp/msg.big"
+	cmp -s "$tmp/msg.max" "$tmp/got.msg" || fail "65536-byte message: the library got other bytes"
+	check_len 65536 "65536-byte message"
+	head -c 65537 /dev/urandom >"$tmp/msg.big"
+	rm -f "$tmp/hsm.log" "$tmp/got.msg"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$tmp/msg.big"
 	check "a message over 65536 bytes is refused before the key store opens" 2 "cannot read the message from fd 6"
-	[ ! -e "$tmp/hsm.log" ] || fail "an over-long message reached the key store"
+	[ ! -e "$tmp/hsm.log" ] && [ ! -e "$tmp/got.msg" ] || fail "an over-long message reached the key store"
 	rm -f "$tmp/hsm.log"
 	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce"
 	check "a closed message fd is refused" 2 "cannot read the message from fd 6"
