@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# secure-world-build.sh [--lock FILE] [--work DIR] [--out DIR] [--cache DIR]
-#                       [--jobs N] [--check-lock]
+# secure-world-build.sh [--lock FILE] [--grants FILE] [--work DIR] [--out DIR]
+#                       [--cache DIR] [--jobs N] [--check-lock]
 #
 # `make secure-world`: builds the Cortex-A secure world from the pins in
 # secure-world/bsp.lock (docs/secure-world/build.md): TF-A BL31 for i.MX 95
@@ -31,6 +31,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 lock=$root/secure-world/bsp.lock
+grants=$root/system-manager/ap-s-grants.txt
+container=$root/scripts/ahab/boot-image.yaml
 # The sources and build trees stay outside the checkout: the tree secret scan
 # reads every file under it, and the fetched trees carry test keys.
 base=${XDG_CACHE_HOME:-${HOME:?HOME is unset}/.cache}/trusted-imx95/secure-world
@@ -49,6 +51,8 @@ die() {
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--lock) lock=${2:?--lock needs a file} && shift 2 ;;
+	--grants) grants=${2:?--grants needs a file} && shift 2 ;;
+	--container) container=${2:?--container needs a file} && shift 2 ;;
 	--work) work=${2:?--work needs a directory} && shift 2 ;;
 	--out) out=${2:?--out needs a directory} && shift 2 ;;
 	--cache) cache=${2:?--cache needs a directory} && shift 2 ;;
@@ -56,7 +60,7 @@ while [ $# -gt 0 ]; do
 	--check-lock) check_only=1 && shift ;;
 	--single) single=1 && shift ;;
 	-h | --help)
-		echo "usage: secure-world-build.sh [--lock FILE] [--work DIR] [--out DIR] [--cache DIR] [--jobs N] [--check-lock]"
+		echo "usage: secure-world-build.sh [--lock FILE] [--grants FILE] [--container FILE] [--work DIR] [--out DIR] [--cache DIR] [--jobs N] [--check-lock]"
 		exit 0
 		;;
 	*) die "unknown argument: $1" ;;
@@ -68,7 +72,7 @@ done
 
 declare -A pin=()
 wheels=()
-names=" LF_RELEASE MANIFEST_REPO MANIFEST_COMMIT META_IMX_REPO META_IMX_COMMIT TFA_REPO TFA_TAG TFA_COMMIT TFA_PLAT OPTEE_REPO OPTEE_COMMIT OPTEE_PLATFORM FTPM_REPO FTPM_COMMIT MSTPM_REPO MSTPM_COMMIT TOOLCHAIN_VERSION TOOLCHAIN_URL TOOLCHAIN_SHA256 "
+names=" LF_RELEASE MANIFEST_REPO MANIFEST_COMMIT META_IMX_REPO META_IMX_COMMIT TFA_REPO TFA_TAG TFA_COMMIT TFA_PLAT OPTEE_REPO OPTEE_COMMIT OPTEE_PLATFORM BL32_BASE BL32_SIZE BL31_BASE BL31_SIZE SM_SECURE_BASE SM_SECURE_END FTPM_REPO FTPM_COMMIT MSTPM_REPO MSTPM_COMMIT TOOLCHAIN_VERSION TOOLCHAIN_URL TOOLCHAIN_SHA256 "
 
 [ -f "$lock" ] || die "$lock: no such lock file"
 n=0
@@ -89,7 +93,16 @@ while IFS= read -r line || [ -n "$line" ]; do
 	case "$name" in
 	*_COMMIT) [[ "$value" =~ ^[0-9a-f]{40}$ ]] || die "$lock:$n: $name must be a 40-hex commit, not $value" ;;
 	*_SHA256) [[ "$value" =~ ^[0-9a-f]{64}$ ]] || die "$lock:$n: $name must be a 64-hex SHA-256, not $value" ;;
-	*_REPO | *_URL) [[ "$value" =~ ^https://[A-Za-z0-9./_-]+$ ]] || die "$lock:$n: $name must be an https URL, not $value" ;;
+	*_REPO | *_URL)
+		[[ "$value" =~ ^https://([A-Za-z0-9.-]+)/[A-Za-z0-9./_-]+$ ]] || die "$lock:$n: $name must be an https URL with a path, not $value"
+		# Only these hosts serve a pinned source; any other host (a mirror, a
+		# lookalike name, a user@ or :port form) is refused before a fetch.
+		case "${BASH_REMATCH[1]}" in
+		github.com | developer.arm.com) ;;
+		*) die "$lock:$n: $name host ${BASH_REMATCH[1]} is not on the allow-list (github.com, developer.arm.com)" ;;
+		esac
+		;;
+	BL32_BASE | BL32_SIZE | BL31_BASE | BL31_SIZE | SM_SECURE_BASE | SM_SECURE_END) [[ "$value" =~ ^0x[0-9A-Fa-f]{1,16}$ ]] || die "$lock:$n: $name must be hex with a 0x prefix (at most 16 digits), not $value" ;;
 	*) [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]] || die "$lock:$n: $name has characters outside [A-Za-z0-9._-]: $value" ;;
 	esac
 	pin[$name]=$value
@@ -99,15 +112,120 @@ for name in $names; do
 done
 [ "${#wheels[@]}" -gt 0 ] || die "$lock: no PYWHEEL line"
 
-# Owner ruling 771 (docs/SPEC.md, secure-world row): BL31 is upstream Arm
-# TF-A at a tagged release, never NXP's imx-atf fork; OP-TEE OS is NXP's BSP
-# OP-TEE. The lock may name nothing else.
+# The secure DRAM window of BL31 and OP-TEE is one pair, passed to both builds.
+# Each value is a hand-kept pin (docs/secure-world/memory-protection-survey.md,
+# section 5): size nonzero, both 2 MiB aligned, base+size within 64 bits.
+bl32_base=$((pin[BL32_BASE]))
+bl32_size=$((pin[BL32_SIZE]))
+[ "$bl32_size" -gt 0 ] || die "$lock: BL32_SIZE must be nonzero, not ${pin[BL32_SIZE]}"
+[ $((bl32_base % 0x200000)) -eq 0 ] || die "$lock: BL32_BASE must be 2 MiB aligned, not ${pin[BL32_BASE]}"
+[ $((bl32_size % 0x200000)) -eq 0 ] || die "$lock: BL32_SIZE must be 2 MiB aligned, not ${pin[BL32_SIZE]}"
+[ "$bl32_base" -ge 0 ] && [ "$bl32_size" -ge 0 ] && [ $((bl32_base + bl32_size)) -gt "$bl32_base" ] ||
+	die "$lock: BL32_BASE ${pin[BL32_BASE]} + BL32_SIZE ${pin[BL32_SIZE]} wraps past 64 bits"
+
+# The BL32 window must lie inside the SM's secure window (SM_SECURE_END is
+# inclusive). The window is pinned in the lock, and the lock's pin must equal
+# the System Manager's own secure memory grant: the `DDR EXEC` line of the
+# AP-S allowlist (system-manager/ap-s-grants.txt, checked against the built
+# configuration by scripts/sm-build.sh). A pin that drifts from the grant would
+# put BL31 or BL32 outside what the System Manager protects.
+sm_base=$((pin[SM_SECURE_BASE]))
+sm_end=$((pin[SM_SECURE_END]))
+[ "$sm_base" -ge 0 ] && [ "$sm_end" -ge 0 ] && [ "$sm_base" -lt "$sm_end" ] ||
+	die "$lock: SM_SECURE_BASE ${pin[SM_SECURE_BASE]} must be below SM_SECURE_END ${pin[SM_SECURE_END]}"
+[ $((sm_base % 0x200000)) -eq 0 ] || die "$lock: SM_SECURE_BASE must be 2 MiB aligned, not ${pin[SM_SECURE_BASE]}"
+[ $(((sm_end + 1) % 0x200000)) -eq 0 ] || die "$lock: SM_SECURE_END + 1 must be 2 MiB aligned, not ${pin[SM_SECURE_END]}"
+[ -f "$grants" ] || die "$grants: no such AP-S grants file"
+ddr_n=0 ddr_line=
+while IFS= read -r line || [ -n "$line" ]; do
+	if [[ "$line" =~ ^DDR[[:space:]]+EXEC([[:space:]]|,|$) ]]; then
+		ddr_n=$((ddr_n + 1))
+		ddr_line=$line
+	fi
+done <"$grants"
+[ "$ddr_n" -ne 0 ] || die "$grants: no DDR EXEC grant line"
+[ "$ddr_n" -eq 1 ] || die "$grants: $ddr_n DDR EXEC grant lines, want one"
+[[ "$ddr_line" =~ ^DDR[[:space:]]+EXEC,[[:space:]]*begin=(0x[0-9A-Fa-f]{1,16}),[[:space:]]*end=(0x[0-9A-Fa-f]{1,16})[[:space:]]*$ ]] ||
+	die "$grants: the DDR EXEC grant is not 'DDR EXEC, begin=0x..., end=0x...': $ddr_line"
+ddr_base_s=${BASH_REMATCH[1]} ddr_end_s=${BASH_REMATCH[2]}
+{ [ "$sm_base" -eq $((ddr_base_s)) ] && [ "$sm_end" -eq $((ddr_end_s)) ]; } ||
+	die "$lock: SM_SECURE_BASE ${pin[SM_SECURE_BASE]} to SM_SECURE_END ${pin[SM_SECURE_END]} differs from the System Manager's DDR EXEC grant $ddr_base_s to $ddr_end_s ($grants)"
+[ "$sm_base" -le "$bl32_base" ] && [ $((bl32_base + bl32_size - 1)) -le "$sm_end" ] ||
+	die "$lock: BL32 window (BL32_BASE ${pin[BL32_BASE]}, BL32_SIZE ${pin[BL32_SIZE]}) is not inside the SM secure window (SM_SECURE_BASE ${pin[SM_SECURE_BASE]} to SM_SECURE_END ${pin[SM_SECURE_END]})"
+
+# BL31's own window (pinned from survey section 5) must be sane and inside the
+# SM window, and the BL32 window must not intersect it: OP-TEE's secure memory
+# may not cover resident EL3 firmware. Half-open ranges [base, base+size).
+bl31_base=$((pin[BL31_BASE]))
+bl31_size=$((pin[BL31_SIZE]))
+[ "$bl31_size" -gt 0 ] || die "$lock: BL31_SIZE must be nonzero, not ${pin[BL31_SIZE]}"
+[ "$bl31_base" -ge 0 ] && [ "$bl31_size" -ge 0 ] && [ $((bl31_base + bl31_size)) -gt "$bl31_base" ] ||
+	die "$lock: BL31_BASE ${pin[BL31_BASE]} + BL31_SIZE ${pin[BL31_SIZE]} wraps past 64 bits"
+[ "$sm_base" -le "$bl31_base" ] && [ $((bl31_base + bl31_size - 1)) -le "$sm_end" ] ||
+	die "$lock: BL31 window (BL31_BASE ${pin[BL31_BASE]}, BL31_SIZE ${pin[BL31_SIZE]}) is not inside the SM secure window (SM_SECURE_BASE ${pin[SM_SECURE_BASE]} to SM_SECURE_END ${pin[SM_SECURE_END]})"
+if [ "$bl32_base" -lt $((bl31_base + bl31_size)) ] && [ "$bl31_base" -lt $((bl32_base + bl32_size)) ]; then
+	die "$lock: BL32 window (BL32_BASE ${pin[BL32_BASE]}, BL32_SIZE ${pin[BL32_SIZE]}) overlaps the BL31 window (BL31_BASE ${pin[BL31_BASE]}, BL31_SIZE ${pin[BL31_SIZE]})"
+fi
+
+# The BL31 window must be the one the pinned TF-A links BL31 at. The lock's pair
+# only describes BL31 to the checks above; the build does not pass it to TF-A,
+# so a pair that differs from the platform's own constants would let BL32 be
+# placed over the resident BL31. The constants are fixed here and the lock must
+# equal them (fail closed on any other value):
+#   BL31_BASE 0x8A200000: imx-atf af9eb2c (TFA_COMMIT),
+#     plat/imx/imx9/imx95/include/platform_def.h:33, `BL31_BASE U(0x8A200000)`.
+#   BL31_SIZE 0x00040000: BL31_LIMIT 0x8A240000 minus BL31_BASE, the same
+#     platform_def.h:34.
+# BL32_BASE and BL32_SIZE are not fixed here: the same commit's
+# plat/imx/imx9/imx95/platform.mk:63-64 sets them with `?=` (defaults
+# 0x8C000000, 0x02000000) and :65-66 passes them to the build as defines, so the
+# lock's pair given on the make command line is the one BL31 is built with.
+# Moving to another commit or platform means re-reading these values from its
+# platform_def.h and platform.mk and changing them here.
+plat_bl31_base=$((0x8A200000))
+plat_bl31_size=$((0x00040000))
+{ [ "$bl31_base" -eq "$plat_bl31_base" ] && [ "$bl31_size" -eq "$plat_bl31_size" ]; } ||
+	die "$lock: BL31 window (BL31_BASE ${pin[BL31_BASE]}, BL31_SIZE ${pin[BL31_SIZE]}) differs from the BL31 the pinned TF-A links at (BASE 0x8A200000, SIZE 0x00040000, imx95 platform_def.h)"
+
+# BL32_BASE must be where the boot container loads and enters tee.bin. BL31 is
+# built to enter BL32 at BL32_BASE and OP-TEE is built to run from it, but the
+# container (scripts/ahab/boot-image.yaml, assembled by scripts/boot-image-inputs.sh)
+# writes the tee.bin entry's load_address and entry_point as fixed values: a
+# BL32_BASE that differs from them would send BL31 to an address where OP-TEE was
+# not loaded. The container does not take its address from the lock, so any
+# other base is refused (fail closed) until the whole boot path carries it.
+tee_load='' tee_entry='' tee_n=0 in_tee=0
+while IFS= read -r line || [ -n "$line" ]; do
+	if [[ "$line" =~ ^[[:space:]]*-[[:space:]]+image_path:[[:space:]]*tee\.bin[[:space:]]*$ ]]; then
+		tee_n=$((tee_n + 1))
+		in_tee=1
+	elif [[ "$line" =~ ^[[:space:]]*-[[:space:]] ]]; then
+		in_tee=0
+	elif [ "$in_tee" = 1 ] && [[ "$line" =~ ^[[:space:]]*load_address:[[:space:]]*[\'\"]?(0x[0-9A-Fa-f]{1,16})[\'\"]?[[:space:]]*$ ]]; then
+		tee_load=${BASH_REMATCH[1]}
+	elif [ "$in_tee" = 1 ] && [[ "$line" =~ ^[[:space:]]*entry_point:[[:space:]]*[\'\"]?(0x[0-9A-Fa-f]{1,16})[\'\"]?[[:space:]]*$ ]]; then
+		tee_entry=${BASH_REMATCH[1]}
+	fi
+done <"$container" 2>/dev/null || die "$container: cannot read the boot container description"
+[ "$tee_n" -eq 1 ] || die "$container: $tee_n tee.bin entries, want one"
+{ [ -n "$tee_load" ] && [ -n "$tee_entry" ]; } || die "$container: the tee.bin entry has no load_address or entry_point"
+{ [ "$((tee_load))" -eq "$bl32_base" ] && [ "$((tee_entry))" -eq "$bl32_base" ]; } ||
+	die "$lock: BL32_BASE ${pin[BL32_BASE]} differs from the boot container's tee.bin (load_address $tee_load, entry_point $tee_entry in ${container#"$root"/}): BL31 would enter an address where OP-TEE was not loaded"
+
+# Owner ruling 1234 (superseding the part of ruling 771 that excluded imx-atf):
+# BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
+# only BL31 source; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
+# else. The build fetches the tag and requires it to peel to TFA_COMMIT.
 case "${pin[TFA_REPO]}" in
-https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git | https://github.com/ARM-software/arm-trusted-firmware.git) ;;
-*) die "$lock: TFA_REPO ${pin[TFA_REPO]} is not upstream Arm TF-A (owner ruling 771: upstream TF-A, not NXP's imx-atf)" ;;
+https://github.com/nxp-imx/imx-atf.git)
+	[[ "${pin[TFA_TAG]}" =~ ^lf-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not an imx-atf release tag lf-X.Y.Z-A.B.C (owner ruling 1234)"
+	# The imx-atf tag of the BSP release: the BL31 is the release's own.
+	[ "${pin[TFA_TAG]}" = "${pin[LF_RELEASE]}" ] ||
+		die "$lock: TFA_TAG ${pin[TFA_TAG]} is not the BSP release LF_RELEASE ${pin[LF_RELEASE]} (owner ruling 1234)"
+	;;
+*) die "$lock: TFA_REPO ${pin[TFA_REPO]} is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source (owner ruling 1234)" ;;
 esac
-[[ "${pin[TFA_TAG]}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-	die "$lock: TFA_TAG ${pin[TFA_TAG]} is not an upstream release tag vX.Y.Z (owner ruling 771)"
 [ "${pin[OPTEE_REPO]}" = https://github.com/nxp-imx/imx-optee-os.git ] ||
 	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git (owner ruling 771)"
 
@@ -193,7 +311,7 @@ cache=$(cd "$cache" && pwd -P)
 if [ "$single" = 0 ]; then
 	for i in 1 2; do
 		echo "secure-world-build: clean build $i of 2"
-		bash "${BASH_SOURCE[0]}" --single --lock "$lock" --work "$work/build-$i" \
+		bash "${BASH_SOURCE[0]}" --single --lock "$lock" --grants "$grants" --container "$container" --work "$work/build-$i" \
 			--out "$work/out-$i" --cache "$cache" --jobs "$jobs" || die "build $i of 2 failed; nothing published"
 	done
 	differ=0
@@ -295,29 +413,73 @@ tfa_tag() {
 	}
 }
 step tfa-tag tfa_tag
+echo "imx-atf: tag ${pin[TFA_TAG]} peels to ${pin[TFA_COMMIT]}"
+# tfa_cites: the imx-atf lines the docs cite (af9eb2c
+# plat/imx/imx9/imx95/platform.mk:63-64, include/platform_def.h:33-34) say
+# what the lock pins, in the fetched tree; the first line that differs fails.
+cite_line() { # <file> <line> <want>: the line, blanks squeezed, equals want
+	local rel=${1#"$work/src/tfa/"} got
+	[ -f "$1" ] || { echo "imx-atf cites: $rel is missing"; return 1; }
+	got=$(sed -n "${2}p" "$1" | tr -s '[:space:]' ' ')
+	got=${got% }
+	[ "$got" = "$3" ] || { echo "imx-atf cites: $rel:$2 is '$got', want '$3'"; return 1; }
+}
+# BL32_BASE/BL32_SIZE are the cited defaults (a lock that moves BL32 overrides
+# them on the make line); BL31 is the lock's pin, which nothing overrides.
+tfa_bl32_base=0x8C000000 tfa_bl32_size=0x02000000
+tfa_cites() {
+	local d=$work/src/tfa/plat/imx/imx9/imx95 limit
+	limit=$(printf '0x%08X' $((pin[BL31_BASE] + pin[BL31_SIZE])))
+	cite_line "$d/platform.mk" 63 "BL32_BASE ?= $tfa_bl32_base" &&
+		cite_line "$d/platform.mk" 64 "BL32_SIZE ?= $tfa_bl32_size" &&
+		cite_line "$d/include/platform_def.h" 33 "#define BL31_BASE U(${pin[BL31_BASE]})" &&
+		cite_line "$d/include/platform_def.h" 34 "#define BL31_LIMIT U($limit)"
+}
+step tfa-cites tfa_cites
+echo "imx-atf cites: OK (platform.mk:63-64 BL32_BASE $tfa_bl32_base BL32_SIZE $tfa_bl32_size, platform_def.h:33-34 BL31 ${pin[BL31_BASE]} to $(printf '0x%08X' $((pin[BL31_BASE] + pin[BL31_SIZE]))))"
 step src-optee fetch_src optee "${pin[OPTEE_REPO]}" "${pin[OPTEE_COMMIT]}"
 step src-ftpm fetch_src ftpm "${pin[FTPM_REPO]}" "${pin[FTPM_COMMIT]}"
 step src-mstpm fetch_src mstpm "${pin[MSTPM_REPO]}" "${pin[MSTPM_COMMIT]}"
 
 # --- The build ---------------------------------------------------------------
 
-export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$work/src/optee" log -1 --format=%ct)}
-export PATH=$work/venv/bin:$PATH
-export LC_ALL=C TZ=UTC
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$work/src/optee" log -1 --format=%ct)}
+[[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH must be a number of seconds, not $SOURCE_DATE_EPOCH"
 src=$work/src
 bld=$work/build
 ftpm_uuid=bc50d971-d4c9-42c4-82cb-343fb7f37896
 pkcs11_uuid=fd02c9da-306c-48c7-a49c-bbd827ae86ee
 
+# vmake <make args...>: the vendor makefiles run under `env -i` with only the
+# variables below, so nothing from the caller's environment (CFLAGS,
+# CROSS_COMPILE, MAKEFLAGS, CC, a PATH with another compiler first, ...)
+# reaches a vendor build. The allow-list, all fixed here: PATH (the venv's
+# python3 first, then the system directories), HOME (an empty directory in
+# the work tree), LC_ALL=C, TZ=UTC and SOURCE_DATE_EPOCH. The compiler is
+# named only by CROSS_COMPILE on each make command line. make itself is the
+# one on the caller's PATH, resolved once here to an absolute path.
+vmake_path=$work/venv/bin:/usr/local/bin:/usr/bin:/bin
+make_bin=$(command -v make)
+mkdir -p "$work/home"
+vmake() {
+	env -i PATH="$vmake_path" HOME="$work/home" LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$make_bin" "$@"
+}
+
 # TF-A BL31, release build, with the OP-TEE dispatcher (SPD=opteed), as the
-# upstream platform imx95 (plat/imx/imx9/imx95) builds it with OP-TEE.
-step bl31 make -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
-	PLAT="${pin[TFA_PLAT]}" SPD=opteed bl31
+# NXP imx-atf platform imx95 (plat/imx/imx9/imx95) builds it with OP-TEE.
+step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
+	PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" bl31
 
 # OP-TEE's flags: the release recipe's log levels, the secure storage of the
 # TRUSTED_IMX95_FTPM_NV selection (above), the PKCS#11 TA, and both TAs early. Both
 # required TAs are early TAs, so loading TAs from the REE file system is off
 # (CFG_REE_FS_TA=n): the public default TA key then trusts nothing.
+# Hardening, against the pinned OP-TEE's defaults in mk/config.mk: the core
+# debug code off (CFG_TEE_CORE_DEBUG ?= y at :69), core ASLR on
+# (CFG_CORE_ASLR ?= y at :346, stated so a platform default cannot drop it),
+# and -fstack-protector-strong for the core and the TAs
+# (CFG_CORE_STACK_PROTECTOR_STRONG at :363, CFG_TA_STACK_PROTECTOR_STRONG at
+# :369). plat-imx/conf.mk sets none of these.
 optee_flags=(
 	PLATFORM="${pin[OPTEE_PLATFORM]}" CFG_ARM64_core=y
 	CROSS_COMPILE="$cross" CROSS_COMPILE64="$cross"
@@ -325,15 +487,18 @@ optee_flags=(
 	"${nv_flags[@]}"
 	CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n
 	CFG_PKCS11_TA=y
+	CFG_TZDRAM_START="${pin[BL32_BASE]}" CFG_TZDRAM_SIZE="${pin[BL32_SIZE]}"
+	CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y
+	CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y
 )
 # The TA dev kit the fTPM TA builds against.
-step optee-devkit make -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
+step optee-devkit vmake -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
 # The fTPM TA, its NV in the storage of the TRUSTED_IMX95_FTPM_NV selection.
-step ftpm make -C "$src/ftpm" -j"$jobs" O="$bld/ftpm" CROSS_COMPILE="$cross" \
+step ftpm vmake -C "$src/ftpm" -j"$jobs" O="$bld/ftpm" CROSS_COMPILE="$cross" \
 	TA_DEV_KIT_DIR="$bld/optee-devkit/export-ta_arm64" CFG_MS_TPM_20_REF="$src/mstpm" \
 	CFG_FTPM_TA_TEE_STORAGE_ID="$nv_sid" CFG_TEE_TA_LOG_LEVEL=0
 # OP-TEE OS with the fTPM TA and the in-tree PKCS#11 TA linked in as early TAs.
-step optee make -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
+step optee vmake -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
 	CFG_EARLY_TA=y EARLY_TA_PATHS="$bld/ftpm/$ftpm_uuid.stripped.elf" \
 	CFG_IN_TREE_EARLY_TAS="pkcs11/$pkcs11_uuid" all
 
@@ -355,12 +520,14 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 {
 	echo "lock: $(sha256sum "$lock" | cut -d' ' -f1)"
 	echo "release: ${pin[LF_RELEASE]} (provisional, #14 Q2)"
-	echo "tfa: ${pin[TFA_COMMIT]} tag ${pin[TFA_TAG]} PLAT=${pin[TFA_PLAT]} SPD=opteed"
+	echo "tfa: ${pin[TFA_COMMIT]} tag ${pin[TFA_TAG]} PLAT=${pin[TFA_PLAT]} SPD=opteed BL32_BASE=${pin[BL32_BASE]} BL32_SIZE=${pin[BL32_SIZE]}"
 	echo "optee: ${pin[OPTEE_COMMIT]} ${optee_flags[*]//CROSS_COMPILE*=*/} CFG_EARLY_TA=y early TAs $ftpm_uuid (fTPM) $pkcs11_uuid (PKCS#11)"
 	echo "ftpm: ${pin[FTPM_COMMIT]} ms-tpm-20-ref ${pin[MSTPM_COMMIT]} storage $nv_sid"
 	echo "ftpm-nv: $nv (TRUSTED_IMX95_FTPM_NV; ${nv_flags[*]})"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
+	echo "optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y"
+	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"
 echo "secure-world-build: OK in $(($(date +%s) - start)) s, $out:"

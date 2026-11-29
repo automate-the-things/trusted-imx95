@@ -33,11 +33,19 @@ The output directory holds:
 | `build-info.txt` | The lock file's digest, the commits, the flags, the toolchain and `SOURCE_DATE_EPOCH` |
 
 **Host.** x86_64 Linux with glibc, with `git`, `curl`, `make`, `tar`, `xz`, `sha256sum`, CPython 3.13 and `uv` on
-`PATH`, and network access to the pinned URLs only: github.com, developer.arm.com and PyPI. The script checks the
+`PATH`, and network access to the pinned URLs only: github.com, developer.arm.com and PyPI. The lock check refuses
+any `*_REPO` or `*_URL` pin whose host is not github.com or developer.arm.com (exact host names; a user, a port or a
+lookalike name is refused), before anything is fetched. The script checks the
 architecture and each tool and stops, naming any that is missing. The project's Alpine (musl) `toolchain` stage cannot
 run Arm's glibc-hosted toolchain or install the lock's glibc wheels, so `make docker-run` does not build this. CI uses
-the Dockerfile's `secure-world` stage instead (`make docker-build-sw`; below). The earlier builds ran in a Debian 13
-container on a build node with no Docker.
+the Dockerfile's `secure-world` stage instead (`make docker-build-sw`; below).
+
+**Vendor make environment.** Every vendor `make` (BL31, the OP-TEE dev kit, the fTPM TA, OP-TEE) runs under
+`env -i` with only `PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin`, `HOME=<work>/home`, `LC_ALL=C`, `TZ=UTC` and
+`SOURCE_DATE_EPOCH`; `make` is the one on the caller's `PATH`, by absolute path. A caller's `CFLAGS`, `MAKEFLAGS`,
+`CC`, `CROSS_COMPILE` or any other variable does not reach a vendor build; the compiler is named only by
+`CROSS_COMPILE` on each make command line. `build-info.txt` records this (`vendor-make-env:`), and the unit test
+checks the variables every stubbed make starts with.
 
 ## The pins
 
@@ -49,8 +57,9 @@ every value below from the new release's manifest and recipes and editing the lo
 |---|---|---|
 | NXP Linux BSP release | `lf-6.18.37-2.1.0`; `imx-manifest` commit `0c44ab18abe471b4326037b61893f4e69b6fc182` | The tag, peeled |
 | meta-imx | `rel_imx_6.18.37_2.1.0`, commit `2eb758f42cfb96042344815b7dd7755b06ba1e3b` | `imx-6.18.37-2.1.0.xml` in that manifest |
-| TF-A | Upstream Arm TF-A, tag `v2.15.0`, peeled commit `da738d5eae93af342fdc4995dd3c05acb4c9d757`, fetched from the GitHub mirror `ARM-software/arm-trusted-firmware` | The newest release tag of `git.trustedfirmware.org/TF-A/trusted-firmware-a.git`; its tree has `plat/imx/imx9/imx95`. The lock pins the tag too (`TFA_TAG`), and the build fetches it and fails unless it peels to the commit |
+| TF-A BL31 | `nxp-imx/imx-atf`, commit `af9eb2c1748ee3abc0ead7dc76e462f50c573036` (branch `lf_v2.14`; the pin is the commit) | `meta-imx-bsp/recipes-bsp/imx-atf/imx-atf_2.14.bb` in meta-imx: its `SRCREV`. The release manifest itself lists no imx-atf entry. Its tree has `plat/imx/imx9/imx95`. The lock pins the release tag too (`TFA_TAG`, `lf-6.18.37-2.1.0`, as the surveys name it), and the build fetches it and fails unless it peels to the commit; it then prints `imx-atf: tag <TFA_TAG> peels to <TFA_COMMIT>`. After the fetch the build also reads the lines the docs cite in the fetched tree, `plat/imx/imx9/imx95/platform.mk:63-64` (`BL32_BASE ?= 0x8C000000`, `BL32_SIZE ?= 0x02000000`) and `plat/imx/imx9/imx95/include/platform_def.h:33-34` (`BL31_BASE U(<BL31_BASE>)`, `BL31_LIMIT U(<BL31_BASE + BL31_SIZE>)`), blanks squeezed, prints `imx-atf cites: OK` and fails naming the first line that differs. The public repository's tag is annotated and peels to `af9eb2c` (`git ls-remote`). The lock check takes only this repository and requires `TFA_TAG` to equal `LF_RELEASE` |
 | OP-TEE OS 4.10 | `nxp-imx/imx-optee-os`, branch `lf-6.18.37_2.1.0`, commit `99f40897dd1fc28b4c792773b167e3db629db2ff` | `optee-os_4.10.0.imx.bb` in meta-imx |
+| `SM_SECURE_BASE` `0x8A000000`, `SM_SECURE_END` `0x8DFFFFFF` (inclusive; the A55 secure window) | Proposed, pending owner approval; unverified against the SM configuration (vendor source absent here) | [Survey](memory-protection-survey.md) sections 4 and 6. TF-A assumes the SM made the window secure-only and does not check it (section 5). The script refuses a `BL32_BASE`/`BL32_SIZE` window that is not inside this one, so a BL32 move outside it is an offline error, and refuses a pair that differs from the `DDR EXEC` grant in `system-manager/ap-s-grants.txt`, also offline. Against the real SM configuration, every `make system-manager` build (`scripts/sm-build.sh`, after the patches apply and before `make`) checks two things: the `AP-S` agent's grants equal that allowlist (`scripts/sm-grants-check.sh --ap-s`), and no other DDR grant, of `AP-NS`, of any other agent or LM, of a `DOMn` domain (`ELE`, `V2X`), or before the first LM, overlaps `SM_SECURE_BASE` to `SM_SECURE_END` (`scripts/sm-grants-check.sh --secure-window`, which also fails on any DDR line whose range it cannot read). Either failure stops the build. The pinned file grants the `ELE` and `V2X` domains DDR over the window, so patch 0003 splits those grants around it ([SM build.md section 7b](../system-manager-config/build.md#7b-this-repositorys-third-delta-no-ddr-grant-over-the-secure-window)) |
 | fTPM TA | `OP-TEE/optee_ftpm`, tag `4.10.0`, commit `a09269b15de635e1816fe832e26adfbfb44c5455` | The tag, peeled |
 | TPM 2.0 reference | `microsoft/ms-tpm-20-ref`, commit `98b60a44aba79b15fcce1c0d1e46cf5918400f6a` | The commit `optee_ftpm`'s README names |
 | Toolchain | Arm GNU Toolchain 15.2.Rel1 (GCC 15.2.1), `aarch64-none-linux-gnu`, tarball SHA-256 `9a685b335bd709d683a8c782253c37e8c36c10e6924e59e39d4769b02132eb43` | Arm's published `.sha256asc`. GCC 15 matches the release's Yocto (`GCCVERSION 15.%`) |
@@ -63,15 +72,10 @@ wheels.
 
 Two choices here differ from the wording elsewhere:
 
-- **TF-A is upstream Arm TF-A**, as owner ruling 771 says, at the release tag `v2.15.0` with `PLAT=imx95 SPD=opteed`.
-  It is not the BSP release's `imx-atf` fork, whose revision the release carries. `make secure-world` builds this
-  BL31 with the pinned OP-TEE. That the BL31 boots and starts this OP-TEE on the board is not checked: upstream's
-  `BL32_BASE` (`0x8C000000`) and the OP-TEE flavour's secure memory start were read as the same address, not run.
-  **Known gap:** NXP's fork adds SiP services that upstream `v2.15.0` lacks on the i.MX 95: the Cortex-M7 (SRC) and
-  logical-machine (LMM) calls in `imx95_m7.c` and `imx95_lmm.c`. Linux's remoteproc for the M7 may depend on them, and
-  a System Manager SCMI path that starts or stops another logical machine from Linux needs them. Whether the
-  board needs them is open ([tfa-scmi-survey.md](tfa-scmi-survey.md), section 2.2 and the questions on NXP's SiP
-  services); until it is answered, those calls are absent from the build.
+- **BL31 is NXP's `imx-atf`** at the commit the BSP release's recipe names, with `PLAT=imx95 SPD=opteed`. Owner
+  ruling 1234 counts `imx-atf` as upstream TF-A; it supersedes the part of ruling 771 that pinned upstream
+  `v2.15.0` and excluded `imx-atf`. `make secure-world` builds this BL31 with the pinned OP-TEE. That the BL31 boots and starts this
+  OP-TEE on the board is not checked. The pin is a commit on NXP's `lf_v2.14` branch; the tag `TFA_TAG` only names it, and the build checks that the tag peels to it.
 - **The OP-TEE platform is `imx-mx95evk`.** This OP-TEE tree has no FRDM-IMX95-PRO flavour: `mx95evk` is the only
   i.MX 95 flavour in `core/arch/arm/plat-imx/conf.mk`, and the release's OP-TEE recipe maps the `mx95` machines to
   it. The FRDM-Pro machine is one of them through the shared `imx95-evk.inc`; that this mapping applies was not
@@ -81,21 +85,23 @@ Two choices here differ from the wording elsewhere:
 ### BSP-only TF-A services
 
 What NXP's `imx-atf` carries that upstream `v2.15.0` lacks on the i.MX 95, from the public sources in
-[tfa-scmi-survey.md](tfa-scmi-survey.md) section 2.2, each with its consumer:
+[tfa-scmi-survey.md](tfa-scmi-survey.md) section 2.2, each with its consumer. The pinned BL31 is `imx-atf`, so the
+first three are now **provided by the pin** (the tree has `imx95_m7.c` and `imx95_lmm.c`); that a consumer needs them
+on the board is not checked:
 
 | Service | Consumer | State |
 |---|---|---|
-| SRC SiP call for the Cortex-M7 (`imx95_m7.c`: set reset address, prepare, start, stop, query) | Linux remoteproc for the M7, on NXP's BSP (by the fork's code comments; not checked against the kernel) | **Open** |
-| LMM SiP call (`imx95_lmm.c`: boot or force-shutdown a logical machine) | A Linux-side start or stop of another logical machine over the secure SCMI agent; no consumer found in this repository | **Open** |
-| SCMI base protocol compiled in | Agent discovery for the M7 code; no other consumer found | **Open** (follows the M7 call) |
+| SRC SiP call for the Cortex-M7 (`imx95_m7.c`: set reset address, prepare, start, stop, query) | Linux remoteproc for the M7, on NXP's BSP (by the fork's code comments; not checked against the kernel) | Provided by the pin; use on the board open |
+| LMM SiP call (`imx95_lmm.c`: boot or force-shutdown a logical machine) | A Linux-side start or stop of another logical machine over the secure SCMI agent; no consumer found in this repository | Provided by the pin; use on the board open |
+| SCMI base protocol compiled in | Agent discovery for the M7 code; no other consumer found | Provided by the pin; use on the board open |
 | FF-A shared-memory helper with `SPD=trusty` | none found: this build uses `SPD=opteed` | Not needed |
 
-The three open rows are one question for the owner (survey question 3): whether the M7 is driven from Linux. Until it
-is answered, the build omits them.
+Still open: whether the M7 is driven from Linux (survey question 3), and that this BL31 boots and starts OP-TEE on the
+board.
 
 ## The flags
 
-TF-A: `PLAT=imx95 SPD=opteed bl31`, the upstream TF-A imx95 platform build arguments this repository uses.
+TF-A: `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31`, the `imx-atf` platform `imx95` build arguments this repository uses (owner ruling 1234). The `BL32_BASE`/`BL32_SIZE` pair is the lock's, and OP-TEE gets the same values below as `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`.
 
 OP-TEE, set on each OP-TEE make:
 
@@ -106,6 +112,10 @@ OP-TEE, set on each OP-TEE make:
 | `CFG_REE_FS=y CFG_RPMB_FS=n` | Secure storage on the REE file system by default. RPMB needs its key programmed, once and irreversibly: the owner's decision ([ftpm/README.md](../ftpm/README.md#nv-storage)) |
 | `CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n` | No TA is loaded from the file system. The PTA that installs TAs into REE FS storage needs REE FS TA support and would not link |
 | `CFG_PKCS11_TA=y` | The PKCS#11 TA (already the default; stated) |
+| `CFG_TZDRAM_START=0x8C000000 CFG_TZDRAM_SIZE=0x02000000` | OP-TEE's secure DRAM window, from the lock's `BL32_BASE` and `BL32_SIZE`, the same pair the BL31 make call gets as `BL32_BASE=` and `BL32_SIZE=`. Proposed, pending owner approval: NXP's vendor defaults, so no built byte changes. The two builds must agree, or OP-TEE would run in memory the normal world can reach ([survey](memory-protection-survey.md) section 5); the unit test checks every make call carries the lock's pair. Offline, the window must lie inside `SM_SECURE_BASE` to `SM_SECURE_END`; that no non-secure DDR grant of the SM configuration reaches into that range is checked by every `make system-manager` build (the `SM_SECURE_BASE` row above), not offline |
+| `CFG_TEE_CORE_DEBUG=n` | The core's debug code off; the pinned tree's `mk/config.mk:69` defaults it to `y` |
+| `CFG_CORE_ASLR=y` | Core address-space layout randomisation (`mk/config.mk:346`, default `y`; stated so no platform default drops it). Where the seed comes from on the board is checked in step (c) |
+| `CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y` | `-fstack-protector-strong` for the core and the TAs (`mk/config.mk:363`, `:369`); the fTPM TA gets the TA setting through the dev kit. `plat-imx/conf.mk` sets none of these four. `build-info.txt` records them (`optee-hardening:`) and the unit test checks every OP-TEE make call carries them |
 | `CFG_EARLY_TA=y` | Early TAs, linked into `tee.bin` |
 | `EARLY_TA_PATHS=<fTPM TA's stripped ELF>` | The fTPM TA, UUID `bc50d971-d4c9-42c4-82cb-343fb7f37896`, as an early TA (ruling 927) |
 | `CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee` | The PKCS#11 TA as an early TA too, so `tee.bin` carries both and neither depends on the root file system |
@@ -154,22 +164,20 @@ secure-world-build: reproducible, two clean builds identical, <out>:
 <sha256>  tee.bin
 ```
 
-`test/secure_world_build_test.sh` covers a match and a difference with stubbed builds (no network). The hashes below
-were first matched by hand on 2026-11-21, at the upstream TF-A v2.15.0 pin (`da738d5e`; the earlier hashes were of the
-imx-atf pin and are superseded), on a Debian 13 (trixie) x86_64 host with the pinned toolchain, each build with an
-empty work, output and cache directory and the default `SOURCE_DATE_EPOCH`; the scripted check has not yet been run
-against the real sources and toolchain (provisional until a host with network access runs it). The BSP stays
-provisional exactly as `bsp.lock` says (release `lf-6.18.37-2.1.0`, #14 Q2).
+`test/secure_world_build_test.sh` covers a match and a difference with stubbed builds (no network). The table
+below is filled from a `make secure-world` run with the toolchain and network access, or from the `secure-world-build`
+CI job; until then the two-build check has not run against the real sources. The BSP stays provisional as `bsp.lock`
+says (release `lf-6.18.37-2.1.0`, #14 Q2).
 
 | Build | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
 |---|---|---|
-| 1 | `5a81a6f5d98f21724c578a9034f4dba29a14cf3aaccd63f12d493eb3e88be6d8` | `224b0a6a71532fe63429ab3e6430bca85d3b39a4fa3981fd2796f0c7f1535fb0` |
-| 2 | `5a81a6f5d98f21724c578a9034f4dba29a14cf3aaccd63f12d493eb3e88be6d8` | `224b0a6a71532fe63429ab3e6430bca85d3b39a4fa3981fd2796f0c7f1535fb0` |
+| 1 | not yet recorded | not yet recorded |
+| 2 | not yet recorded | not yet recorded |
 
 The hashes belong to one build configuration, pinned by a digest that `test/secure_world_build_test.sh` recomputes:
 every non-comment, non-blank line of `secure-world/bsp.lock` but `TFA_TAG` (it names `TFA_COMMIT`, is checked at
 fetch and reaches no build step), the script's two UUID assignments, its `optee_flags`
-array and every `make` build step (`bl31`, `optee-devkit`, `ftpm` with its flags, and `optee`), whitespace squeezed,
+array, the `vmake` environment allow-list and every `vmake` build step (`bl31`, `optee-devkit`, `ftpm` with its flags, and `optee`), whitespace squeezed,
 and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines of
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (owner ruling 1234; the boot container's `tee.bin` and the image's OP-TEE select the same
@@ -178,7 +186,7 @@ The test fails when any pin, toolchain or wheel line of the lock, or any build a
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `6a32b2474943574046030142a2ae5efc257b7ef1acecc89233b8ae00bdea0a4e`
+Build configuration digest: `1a4fd096d7233f04c887743fec16ac72ffea578bc0cf9a40b449abc0e4bd4fa8`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 
@@ -199,9 +207,9 @@ all miss `SECURE_WORLD_PATTERN` (`secure-world/`, the script, the pin file, the 
 build) and the CI Gate counts it passed (mode `sw`). A push, schedule, manual run or the full tier always builds.
 `make test` runs only the offline lock check and the script's unit tests.
 
-*Owner ruling 771 in the script.* The lock check refuses a `TFA_REPO` other than upstream Arm TF-A
-(`git.trustedfirmware.org` or its `ARM-software` GitHub mirror), so NXP's `imx-atf` cannot be pinned; a `TFA_TAG` that
-is not a release tag `vX.Y.Z` (no `-rc`, no branch); and an `OPTEE_REPO` other than NXP's
+*Owner rulings 771 and 1234 in the script.* The lock check refuses a `TFA_REPO` other than NXP's `imx-atf`
+(`github.com/nxp-imx/imx-atf.git`, ruling 1234; upstream Arm TF-A, from `git.trustedfirmware.org` or its
+`ARM-software` GitHub mirror, is refused); a `TFA_TAG` other than `LF_RELEASE`; and an `OPTEE_REPO` other than NXP's
 `github.com/nxp-imx/imx-optee-os.git`. `make secure-world-check-lock` (`SW_LOCK=<file>`) runs that check alone, offline,
 and `make integration-test-secure-world` drives it and `make secure-world` end to end on a fixture copy of the
 repository, offline: the committed lock passes, and each such lock is refused before any fetch, with no work directory
@@ -212,8 +220,8 @@ manylinux_2_28_x86_64`, `cffi-2.1.1-cp313-cp313-manylinux2014_x86_64`, and `pycp
 Offline check on a CPython 3.13.5, x86_64, glibc 2.41 host, run as `python3 -I -m pip debug --verbose` and looking up
 each tag in the compatible-tags list: all three tags are accepted. The image's glibc 2.36 is above the 2.28 floor, but
 that host is not the image. The authoritative check is in the `secure-world` stage: a `RUN` runs the same
-`pip debug --verbose` in the image and fails the image build if any of the three tags is missing. That `RUN` has not
-run yet (no Docker where this was written).
+`pip debug --verbose` in the image and fails the image build if any of the three tags is missing, on every image
+build.
 
 ## Step (c) on the board
 
@@ -233,8 +241,8 @@ lab's board host, one lane at a time, and any boot-media change is announced fir
 
 ## ROADMAP state
 
-The `secure-world` (a) and (b) and `ftpm` (a) states below belong in [ROADMAP.md](../../ROADMAP.md). This lane could
-not write that file: the lane's write guard protects it.
+The `secure-world` (a) and (b) and `ftpm` (a) states below belong in [ROADMAP.md](../../ROADMAP.md), which this
+document does not edit.
 
 - `secure-world` (a): pinned in `secure-world/bsp.lock`, release `lf-6.18.37-2.1.0` provisional (#14 Q2).
 - `secure-world` (b): `make secure-world` builds both artefacts with a SHA-256 manifest; builds twice in clean directories and fails unless both

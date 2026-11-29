@@ -12,9 +12,12 @@
 # does not cover, so it is MISSING and left at OE-core's default.
 #
 # firmware-ele-imx is not named: the machine adds it for the i.MX95
-# (hardening-survey section 7). xkmsd is MISSING: no go-xkms recipe exists yet,
-# and what xkmsd needs at run time is go-xkms's to say (hardening-survey
-# question 7). The enclave access policy recipe (a proposal, not installed here)
+# (hardening-survey section 7). xkmsd is installed from the xkmsd recipe
+# (recipes-security/xkmsd, a tagged go-xkms release; docs/SPEC.md,
+# `platform-image`: "It runs xkmsd from go-xkms on its Linux side"), with its
+# system user, its systemd unit (installed, disabled until the image-build
+# row's enclave backend exists) and its default configuration. The
+# enclave access policy recipe (a proposal, not installed here)
 # would only restrict the enclave node to the xkmsd group; it is not xkmsd.
 
 # hardening-survey section 7 and question 7 (b): the project image is built from
@@ -28,11 +31,20 @@ SUMMARY = "trusted-imx95 production image (provisional default, pending #14)"
 # (verified-boot-survey section 3.6 and question 5 (a): dm-verity comes later).
 IMAGE_FEATURES += "read-only-rootfs"
 
+# MISSING: no survey names the disk layout (boot-device layout is open). The
+# read-only root (survey section above) needs one persistent writable
+# partition, xkms-state, for xkmsd's state: the wic image builds it.
+IMAGE_FSTYPES += "wic"
+# MISSING: the layout file itself, platform-image/files/wic/trusted-imx95.wks.in, is
+# this row's smallest layout, not a survey's.
+WKS_FILE = "trusted-imx95.wks.in"
+
 # hardening-survey section 7: add only the boot packagegroup (kernel, systemd
-# through INIT_MANAGER); the machine adds firmware-ele-imx.
+# through INIT_MANAGER); the machine adds firmware-ele-imx. docs/SPEC.md,
+# `platform-image`: xkmsd runs on the Linux side.
 # R6 (xkmsd-node.md section 3) is proposed, pending owner approval: the access
 # policy recipe stays out of the image until the owner decides.
-IMAGE_INSTALL = "packagegroup-core-boot ${CORE_IMAGE_EXTRA_INSTALL}"
+IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
 
 # SPEC row ftpm, issue #140 (provisional): the BSP's OP-TEE client with
 # tee-supplicant, started at boot, and the persistent /data partition its
@@ -40,14 +52,11 @@ IMAGE_INSTALL = "packagegroup-core-boot ${CORE_IMAGE_EXTRA_INSTALL}"
 # system stays read-only.
 # MISSING: no survey covers OP-TEE; docs/ftpm/README.md records the fTPM choice.
 IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
-# The wks is the distro's (WKS_FILE in conf/distro/trusted-imx95.conf,
-# platform-image/files/wic/trusted-imx95.wks.in): its fixed identifiers keep
-# the wic image reproducible (#160), and its tee-data partition holds /data.
-# This recipe sets no WKS_FILE of its own. MISSING: no survey names the
-# partition layout; the tee-data partition is provisional (docs/ftpm/README.md,
+# The wks (WKS_FILE above, platform-image/files/wic/trusted-imx95.wks.in):
+# its fixed identifiers keep the wic image reproducible (#160), and its
+# tee-data partition holds /data. MISSING: no survey names the partition
+# layout; the tee-data partition is provisional (docs/ftpm/README.md,
 # "Where the NV lives").
-# MISSING: no survey names a disk image format; the wic is provisional, as above.
-IMAGE_FSTYPES += "wic"
 # MISSING: provisional. A rootfs archive, the file-by-file input of the reproducible-build check
 # (scripts/platform-image-repro-check.sh); the machine's own IMAGE_FSTYPES are unreadable without a build.
 IMAGE_FSTYPES += "tar"

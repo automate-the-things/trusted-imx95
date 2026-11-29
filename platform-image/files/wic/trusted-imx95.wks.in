@@ -2,7 +2,8 @@
 # conf/distro/trusted-imx95.conf). The partition layout is that of NXP's
 # imx-imx-boot-bootpart.wks.in (Freescale/meta-freescale, files/wic/, the
 # commit pinned in platform-image/manifest.lock), which the board's machine
-# conf selects through SOC_DEFAULT_WKS_FILE. That file sets no identifiers, so
+# conf selects through SOC_DEFAULT_WKS_FILE, plus the persistent state
+# partition below. NXP's file sets no identifiers, so
 # wic drew a new disk GUID, partition GUIDs, FAT volume serial and ext4 UUID
 # on every build and two builds of the same inputs differed (#160). Every
 # identifier is fixed here; they are not secrets and name no device.
@@ -22,9 +23,21 @@
 # root size docs/platform-image/emmc-layout.md gives; wic fails the build when
 # the rootfs outgrows it.
 #
+# xkms-state is the one writable, persistent partition. The root is read-only
+# and OE-core's volatile /var/lib does not survive a reboot, so xkmsd's state
+# (/var/lib/xkms) lives here; var-lib-xkms.mount (xkmsd recipe) mounts it by
+# this label and xkmsd.service refuses to start without it. It is not in the
+# root's fstab (--no-fstab-update): the mount unit owns it.
+#
+# /boot and / are mounted by UUID (--use-uuid), not by a device name: the boot
+# media differs (eMMC, microSD, NOR-boot with an eMMC root) and a /dev/mmcblk
+# number is not stable across them. Every mounted partition but xkms-state
+# and tee-data (below; neither is in the fstab) carries --use-uuid or
+# --use-label; test/platform_image_xkmsd_test.sh checks it.
+#
 # The fTPM NV (SPEC row ftpm, #140, provisional): the root file system stays
 # read-only, so OP-TEE's REE-FS storage lives on its own writable partition,
-# GPT name tee-data, after the root. tee-data-mount
+# GPT name tee-data, after the root and xkms-state. tee-data-mount
 # (recipes-security/optee/trusted-imx95-tee-nv) mounts it on /data before
 # tee-supplicant starts, from the root's own disk (the kernel's PARTNAME), so
 # it writes no fstab entry. The NV is kept on tee-data when the root partition
@@ -33,8 +46,9 @@
 # tee-data; 64 MiB is provisional. Its identifiers are fixed like the others:
 # scripts/platform-image-repro-check.sh compares tee-data byte for byte.
 part u-boot --source rawcopy --sourceparams="file=imx-boot.tagged" --ondisk mmcblk --no-table --align ${IMX_BOOT_SEEK} --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0001
-part /boot --source bootimg-partition --ondisk mmcblk --fstype=vfat --label boot --active --align 8192 --fixed-size 256 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0002 --fsuuid 0x5c0de001
-part / --source rootfs --ondisk mmcblk --fstype=ext4 --label root --align 8192 --fixed-size 1024 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0003 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0004 --part-name root
-part /data --ondisk mmcblk --fstype=ext4 --label tee-data --part-name tee-data --no-fstab-update --fixed-size 64 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0005 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0006
+part /boot --source bootimg-partition --ondisk mmcblk --fstype=vfat --label boot --use-uuid --active --align 8192 --fixed-size 256 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0002 --fsuuid 0x5c0de001
+part / --source rootfs --ondisk mmcblk --fstype=ext4 --label root --use-uuid --align 8192 --fixed-size 1024 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0003 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0004 --part-name root
+part /var/lib/xkms --ondisk mmcblk --fstype=ext4 --label xkms-state --align 8192 --fixed-size 256 --no-fstab-update --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0005 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0006
+part /data --ondisk mmcblk --fstype=ext4 --label tee-data --part-name tee-data --no-fstab-update --fixed-size 64 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0007 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0008
 
 bootloader --ptable gpt --diskid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0000
