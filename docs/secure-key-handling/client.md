@@ -246,16 +246,43 @@ binding does not.
 acknowledgement, so the backend reports no operation rollback-protected; see
 [Fail-closed rule](#fail-closed-rule).
 **The counter split is read from the device, never taken from the caller.** In each generate or delete, the forked
-child calls `hsm_dev_mono_counter` right after the session opens and before the key store opens, with every
-fuse-word count and `enforce_fuse` at 0. In the pinned library a nil configuration is a read of the partition
-already written in OTP, and the read fails when no partition exists
-(`include/hsm/internal/hsm_dev_mono_counter.h:47-49`). Without a partition a counter operation only warns and applies
-no rollback protection (`:39-40`). The message is supported on the ELE platform (`src/plat/ele/sab_msg.def:73`), and
-the reply carries the counts (`src/common/sab_msg/sab_dev_mono_counter.c:48-50`). The split is configured only when
-the read succeeds and gives the ELE HSM at least one fuse word. A failed read counts as not configured. On a split
-that is not configured, a generate is refused there, before any update (no key store, no generate call). A delete
-still runs and reports `split_configured` false. The arguments are never set: a nonzero count would write the fuses,
-and the test double records any nonzero argument (the backend test checks there is none).
+child calls `hsm_dev_mono_counter` right after the session opens and before the key store opens. The argument structure
+is zeroed by the backend (`read_split`), and nothing the caller passes reaches it. A generate is refused when the split
+is not configured, before any update (no key store, no generate call). A delete still runs and reports
+`split_configured` false. The split is configured only when the read returns `HSM_NO_ERROR` and gives the ELE HSM at
+least one fuse word; a failed read counts as not configured.
+
+*Fuse safety: the zero-argument call is a read (vendor trace, pinned commit
+`463845060a79dd9a6d39db3b3d8dff60225b9dfd`, 1-based lines, citations only).* The trace below covers the library. The
+firmware is not public, so the firmware side rests on the API's own documentation.
+
+- API, `src/common/hsm_api/hsm_dev_mono_counter.c:15-71`. A nonzero count sum with any count at 0 and no `enforce_fuse`
+  is refused in the library (`:38-50`); an all-zero structure passes that check. The call sends
+  `ROM_DEV_MONO_COUNTER_REQ` (`:52-57`; 0xC9 in `src/common/include/sab_msg_def.h:135`). It stores the reply rating in
+  `warning` (`:59`) and returns an error for a library failure or an error rating (`:60-66`). The header documents the
+  call as partitioning the counter fuse words, issued once per device (`include/hsm/internal/hsm_dev_mono_counter.h:37-39`).
+  It documents a nil configuration (all counts 0) as a read that succeeds on a provisioned device and fails when no
+  configuration exists (`:48-50`). Without a configuration, counter operations warn and apply no rollback protection
+  (`:40-41`).
+- Request builder, `src/common/sab_msg/sab_dev_mono_counter.c:16-32`. It copies exactly the three 8-bit counts into
+  the message (`:24-26`). `enforce_fuse` is never sent, and the message holds only the three counts and a reserved
+  byte (`src/common/sab_msg/include/sab_dev_mono_counter.h:11-17`). The command buffer is zeroed before the builder
+  runs (`src/common/sab_msg/sab_process_msg.c:174`), so a zero-argument call sends a message whose every count is 0.
+  The handler is registered for `ROM_DEV_MONO_COUNTER_REQ` (`src/common/sab_msg/sab_init_proc_msg.c:323-328`), and
+  the message exists on the ELE platform only (`src/plat/ele/sab_msg.def:74`).
+- Response handler, `src/common/sab_msg/sab_dev_mono_counter.c:34-54`. On a failure status it returns without touching
+  the counts (`:46-47`), so they stay 0 and the split reads as not configured. Otherwise it copies the three 8-bit
+  counts from the reply (`:49-51`; reply layout `sab_dev_mono_counter.h:19-26`). The backend tests `ele_hsm_fuse_word`
+  for nonzero, which is the decoding the library gives.
+- NXP's own read in the library's tests is the same zero structure (`test/common/test_dev_mono_counter.c:42-55`).
+
+**Read-only, as far as the public source shows.** Nothing in the library turns a zero-argument call into a
+configuration, and the only documented meaning of an all-zero request is a read. Whether the ROM ever programs fuses
+on an all-zero request is firmware behaviour, and the public tree says only that it does not. The backend never sets
+an argument. The test double counts any nonzero field, `warning` included. The backend test drives generate, delete
+and sign across every request-flag set, the operator assertion and every device answer, and checks that only the
+all-zero form reaches the call, once per generate or delete and never on a sign (`read_form_only`). Every test checks
+that no call carried a nonzero field. Nothing here is run on a board.
 
 **The `ele_client` command** (`ele_client [--split-confirmed] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> |
 del <key-id>`) is the front end of this backend; it widens the row beyond the host stub, at the coordinator's resume brief
@@ -443,7 +470,7 @@ and only the board can. "Read twice" means a second reader (lane 162-skh-next2) 
 | A success-tagged response with a warning rating maps to `HSM_NO_ERROR` (the warning is only logged), so a counter warning on a success-tagged reply is invisible to the caller | `hsm_api/hsm_utils.c:223-224`, `:24-48` (the map lookup at `:26`; every case falls through to `HSM_NO_ERROR` at `:48`); success rating 0x10 is `HSM_KEY_STORE_COUNTER` in `src/plat/ele/include/plat_err_def.h:289` | read twice |
 | `HSM_KEY_STORE_COUNTER` reaches the caller only from an error-tagged response | `hsm_api/hsm_utils.c:226` (error path, through the error map at `:54`), `:118` (the error case); the result is returned at `:228` | read twice |
 | No per-flag acknowledgement is exposed; "both flags acknowledged" is inferred from `HSM_NO_ERROR` | no field in the argument structures; see the two rows above and the next row | **provisional** (the inference itself; the absence of a field is read twice, next row) |
-| No reply field, accessor or delete flag carries the counter acknowledgement for one operation | searched `include/hsm/`, `src/common/hsm_api/`, `src/common/sab_msg/` and `include/common/` for monotonic, counter, rollback and acknowledge: `include/hsm/internal/hsm_delete_key.h:29-34` (key id and flags; the only flag, strict, at `:54`); `include/hsm/internal/hsm_key_generate.h:28-30` (the counter flag is a request, documented as completing only when the counter is updated); `include/hsm/internal/hsm_utils.h:68-70` (the `HSM_KEY_STORE_COUNTER` code). Two indicators that are not a per-operation acknowledgement: `hsm_get_info` returns the device-wide `chip_monotonic_counter` (`include/common/get_info.h:25`, filled at `src/common/sab_msg/sab_get_info.c:57`), a value, not a per-call result; `hsm_dev_mono_counter` (`include/hsm/internal/hsm_dev_mono_counter.h:17-57`) partitions counter fuse words, a provisioning step, never run here. The counter-exhausted warning is documented as returned on each key-store export to the NVM (`include/hsm/mainpage.h:71`, `:148`); the export status is handled on the NVM manager's path (`src/common/sab_msg/sab_storage_export_finish.c:43-52`), not in the client's reply | read twice; for the owner (see "What is left open") |
+| No reply field, accessor or delete flag carries the counter acknowledgement for one operation | searched `include/hsm/`, `src/common/hsm_api/`, `src/common/sab_msg/` and `include/common/` for monotonic, counter, rollback and acknowledge: `include/hsm/internal/hsm_delete_key.h:29-34` (key id and flags; the only flag, strict, at `:54`); `include/hsm/internal/hsm_key_generate.h:28-30` (the counter flag is a request, documented as completing only when the counter is updated); `include/hsm/internal/hsm_utils.h:68-70` (the `HSM_KEY_STORE_COUNTER` code). Two indicators that are not a per-operation acknowledgement: `hsm_get_info` returns the device-wide `chip_monotonic_counter` (`include/common/get_info.h:25`, filled at `src/common/sab_msg/sab_get_info.c:57`), a value, not a per-call result; `hsm_dev_mono_counter` (`include/hsm/internal/hsm_dev_mono_counter.h:17-57`) partitions counter fuse words, a provisioning step; the backend calls it only in its all-zero read form, to read the split (see [What is bound](#what-is-bound)), never to configure it. The counter-exhausted warning is documented as returned on each key-store export to the NVM (`include/hsm/mainpage.h:71`, `:148`); the export status is handled on the NVM manager's path (`src/common/sab_msg/sab_storage_export_finish.c:43-52`), not in the client's reply | read twice; for the owner (see "What is left open") |
 | Generate writes the key id into the caller's variable whatever the rating | `sab_msg/sab_key_generate.c:94-95` (the handler does not check the rating); the response handler runs at `sab_msg/sab_process_msg.c:333` | read twice |
 | A successful sign does not update `signature_size`; the PSA build stores the response size in `exp_signature_size` instead | `sab_msg/sab_sign_gen.c:178` | read twice |
 | The signature is 64 bytes (P-256 `r\|\|s`) | not stated at the call; the reply carries a 16-bit `signature_size` (`sab_msg/include/sab_sign_gen.h:75-82`) and the backend refuses any size but 64 | **provisional** (size not fixed by the library; board) |
