@@ -42,8 +42,8 @@ Install build/xkms/<commit>/xkmsd on the board:
      failed unseal rolls back; without --unseal-file a sealed barrier is
      reported, not a failure) and GET /ui/ must answer 200 with a <title>
      (a build without the ui tag answers 404). Every request checks the
-     server against the board's own certificate,
-     /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without it nothing is sent
+     server against the board's own CA bundle (the served certificate chains
+     to it), /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without it nothing is sent
      and the deploy rolls back
   6. on any failure restore the backup, restart, and exit nonzero
 The newest 5 backups are kept. xkmsd has no config validate mode: the config
@@ -53,9 +53,10 @@ is checked by the start itself, and a bad one fails step 5.
                       barrier passphrase (the SO PIN); curl on the board sends
                       it from the ssh session's stdin, never from argv or a file
   --rollback <stamp>  restore that backup and restart; no build dir needed
+  --dry-run           print the plan; contact nothing
+
 XKMS_UI_HOST overrides the address the probes use when the daemon listens on
 a wildcard address.
-  --dry-run           print the plan; contact nothing
 EOF
 }
 
@@ -76,7 +77,7 @@ r_init() {
 	BK="$R/var/backups/xkms"
 	ADMINCERT="$R/var/lib/xkms/storage/admin-cert.pem"
 	ADMINKEY="$R/var/lib/xkms/storage/admin-key.pem"
-	# the board's own served certificate (self-signed), the CA board-ctl.sh trusts
+	# the board's own CA bundle (the served certificate chains to it), the CA board-ctl.sh trusts
 	TLSCA="$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
 	umask 077
 }
@@ -484,7 +485,7 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 	# fail closed: the passphrase goes only to a server its certificate proves
 	[ -s "$TLSCA" ] || {
 		pp=""
-		echo "unseal: failed (no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent)"
+		echo "unseal: failed (no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent)"
 		return 1
 	}
 	a=$(r_addr) || { echo "unseal: failed (no listener address for $UNIT)"; return 1; }
@@ -521,7 +522,7 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
 	local a s out code rc
 	r_init
-	[ -s "$TLSCA" ] || { echo "health: no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem to check the server against"; return 1; }
+	[ -s "$TLSCA" ] || { echo "health: no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem to check the server against"; return 1; }
 	a=$(r_addr) || { echo "health: no listener address for $UNIT"; return 1; }
 	s=$(r_sealed "$a") || { echo "health: no barrier status from https://$a/v1/barrier/status"; return 1; }
 	if [ "$s" = true ]; then
@@ -697,6 +698,12 @@ if [ -n "$unseal_file" ]; then
 	[ "$(stat -c %a "$unseal_file")" = 600 ] || die "--unseal-file $unseal_file must be mode 600"
 	[ "$(stat -c %u "$unseal_file")" = "$(id -u)" ] || die "--unseal-file $unseal_file must be owned by the caller"
 	[ -s "$unseal_file" ] || die "--unseal-file $unseal_file is empty"
+	# the same first line unseal_body sends; never print it
+	p=""
+	IFS= read -r p <"$unseal_file" || [ -n "$p" ] || true
+	p=${p%$'\r'}
+	[ -n "$p" ] || die "--unseal-file $unseal_file: the first line (the passphrase) is empty"
+	p=""
 fi
 
 if [ "$dry" = 1 ]; then
@@ -731,7 +738,9 @@ board() {
 		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-}" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
 			r_listening r_owns r_curl r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
-		echo "r_$action $args"
+		# the action line ends the remote shell with the action's status:
+		# nothing later on its stdin is ever run as a command
+		printf 'r_%s %s; exit $?\n' "$action" "$args"
 		# r_unseal reads its request body as the line after its own command
 		[ "$action" != unseal ] || unseal_body
 	} | ssh "${ssh_opts[@]}" "$target" "bash -s"
@@ -798,7 +807,7 @@ board install || rollback_now "install failed"
 board start || rollback_now "start failed"
 board health "$commit" || rollback_now "health check failed"
 # Without --unseal-file a sealed barrier is normal after a restart; an
-# attempted unseal that fails (a wrong passphrase, no board certificate, an
+# attempted unseal that fails (a wrong passphrase, no board CA bundle, an
 # HTTP error) is a failed check and rolls back like any other.
 unsealed=0
 if [ -n "$unseal_file" ]; then

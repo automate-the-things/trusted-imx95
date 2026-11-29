@@ -34,6 +34,12 @@ while [ "$1" = -o ]; do shift 2; done
 shift
 for t in ${FAKE_TOOLS:-}; do PATH=$FAKE_OPT/$t:$PATH; done
 export PATH
+# FAKE_SSH_TAIL: a stray line after the deploy's own stdin, as the remote
+# shell would see it; the deploy's action line must exit before it runs
+if [ -n "${FAKE_SSH_TAIL:-}" ] && [ "$*" = "bash -s" ]; then
+	{ cat; printf '%s\n' "$FAKE_SSH_TAIL"; } | sh -c "$*"
+	exit $?
+fi
 exec sh -c "$*"
 EOF
 # Stub hostname: the fake listeners bind 0.0.0.0, so the deploy asks for the
@@ -464,7 +470,7 @@ ok "unseal failure: rolls back like any failed check" out_has "$tmp/unseal-bad.l
 ok "unseal failure: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapU"
 ok "unseal failure: the old build runs again" [ "$(cat "$R/run/state")" = active ]
 
-# --- no board certificate: the passphrase is never sent, and the deploy rolls back
+# --- no board CA bundle: the passphrase is never sent, and the deploy rolls back
 R=$tmp/board-unseal-noca
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R
@@ -473,7 +479,7 @@ snap "$R" "$tmp/snapN"
 printf '%s' "$pp" >"$R/run/pass"
 XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000022Z D "$tmp/unseal-noca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
 ok "unseal without the board certificate: exits nonzero" [ "$RC" = 1 ]
-ok "unseal without the board certificate: says the passphrase was not sent" out_has "$tmp/unseal-noca.log" "no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent"
+ok "unseal without the board certificate: says the passphrase was not sent" out_has "$tmp/unseal-noca.log" "no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "unseal without the board certificate: no unseal request is made" bash -c '[ ! -e "$1/run/unseal.body" ] && ! grep -qs "/v1/barrier/unseal" "$1/run/curl.argv"' _ "$R"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
@@ -509,7 +515,7 @@ snap "$R" "$tmp/snapO"
 printf '%s' "$pp" >"$R/run/pass"
 XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000023Z D "$tmp/oldca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
 ok "only the old unified-tls/cert.pem: exits nonzero" [ "$RC" = 1 ]
-ok "only the old unified-tls/cert.pem: names the missing trust anchor" out_has "$tmp/oldca.log" "no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem"
+ok "only the old unified-tls/cert.pem: names the missing trust anchor" out_has "$tmp/oldca.log" "no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "only the old unified-tls/cert.pem: no unseal request is made" bash -c '[ ! -e "$1/run/unseal.body" ] && ! grep -qs "/v1/barrier/unseal" "$1/run/curl.argv"' _ "$R"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
@@ -526,6 +532,44 @@ ok "unseal file mode 644: refused" [ "$RC" != 0 ]
 ok "unseal file mode 644: says why" out_has "$tmp/unseal-mode.log" "must be mode 600"
 ok "unseal file mode 644: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
 chmod 600 "$pf"
+# --- an unseal file whose first line is empty is refused before any ssh -------
+pfe=$tmp/unseal-empty.pp
+printf '\nsecret-%s\n' "$RANDOM$RANDOM" >"$pfe"
+chmod 600 "$pfe"
+: >"$FAKE_SSH_LOG"
+D "$tmp/unseal-empty.log" --unseal-file "$pfe" board.invalid "$tmp/b-new"
+ok "unseal file with an empty first line: refused" [ "$RC" != 0 ]
+ok "unseal file with an empty first line: says why" out_has "$tmp/unseal-empty.log" "the first line (the passphrase) is empty"
+ok "unseal file with an empty first line: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
+printf '\r\nsecret-%s\n' "$RANDOM$RANDOM" >"$pfe"
+D "$tmp/unseal-emptycr.log" --unseal-file "$pfe" board.invalid "$tmp/b-new"
+ok "unseal file whose first line is a lone CR: refused" [ "$RC" != 0 ]
+ok "unseal file whose first line is a lone CR: contacts nothing" [ ! -s "$FAKE_SSH_LOG" ]
+# --- a line after the action on the remote stdin is never executed -----------
+R=$tmp/board-stray
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+mark=$tmp/stray.mark
+pfc=$tmp/unseal-cmd.pp
+printf 'touch %s.pp\n' "$mark" >"$pfc"
+chmod 600 "$pfc"
+printf 'touch %s.pp' "$mark" >"$R/run/pass"
+FAKE_SSH_TAIL="touch $mark" XKMS_STAMP=20260101T000024Z D "$tmp/stray.log" --unseal-file "$pfc" board.invalid "$tmp/b-new"
+ok "stray stdin line: the deploy still exits 0" [ "$RC" = 0 ]
+ok "stray stdin line: the barrier opens" out_has "$tmp/stray.log" "unseal: barrier unsealed"
+ok "stray stdin line: the line after the action is not executed" [ ! -e "$mark" ]
+ok "stray stdin line: a command-shaped passphrase is not executed" [ ! -e "$mark.pp" ]
+R=$tmp/board-stray-bad
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapS"
+printf 'other-%s' "$RANDOM" >"$R/run/pass"
+FAKE_SSH_TAIL="touch $mark; exit 0" XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000025Z D "$tmp/stray-bad.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "stray stdin line: a failing action's status still reaches the deploy" [ "$RC" = 1 ]
+ok "stray stdin line: the failed unseal rolls back" out_has "$tmp/stray-bad.log" "FAILED: unseal failed; restoring backup"
+ok "stray stdin line: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapS"
+ok "stray stdin line: the failing run executed no stray line either" [ ! -e "$mark" ]
+: >"$FAKE_SSH_LOG"
 D "$tmp/unseal-dry.log" --dry-run --unseal-file "$pf" board.invalid "$tmp/b-new"
 ok "unseal dry-run: exits 0" [ "$RC" = 0 ]
 ok "unseal dry-run: plans the unseal" out_has "$tmp/unseal-dry.log" "plan: unseal:"
