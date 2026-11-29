@@ -91,7 +91,15 @@ while IFS= read -r line || [ -n "$line" ]; do
 	case "$name" in
 	*_COMMIT) [[ "$value" =~ ^[0-9a-f]{40}$ ]] || die "$lock:$n: $name must be a 40-hex commit, not $value" ;;
 	*_SHA256) [[ "$value" =~ ^[0-9a-f]{64}$ ]] || die "$lock:$n: $name must be a 64-hex SHA-256, not $value" ;;
-	*_REPO | *_URL) [[ "$value" =~ ^https://[A-Za-z0-9./_-]+$ ]] || die "$lock:$n: $name must be an https URL, not $value" ;;
+	*_REPO | *_URL)
+		[[ "$value" =~ ^https://([A-Za-z0-9.-]+)/[A-Za-z0-9./_-]+$ ]] || die "$lock:$n: $name must be an https URL with a path, not $value"
+		# Only these hosts serve a pinned source; any other host (a mirror, a
+		# lookalike name, a user@ or :port form) is refused before a fetch.
+		case "${BASH_REMATCH[1]}" in
+		github.com | developer.arm.com) ;;
+		*) die "$lock:$n: $name host ${BASH_REMATCH[1]} is not on the allow-list (github.com, developer.arm.com)" ;;
+		esac
+		;;
 	BL32_BASE | BL32_SIZE | BL31_BASE | BL31_SIZE | SM_SECURE_BASE | SM_SECURE_END) [[ "$value" =~ ^0x[0-9A-Fa-f]{1,16}$ ]] || die "$lock:$n: $name must be hex with a 0x prefix (at most 16 digits), not $value" ;;
 	*) [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]] || die "$lock:$n: $name has characters outside [A-Za-z0-9._-]: $value" ;;
 	esac
@@ -365,23 +373,43 @@ step src-mstpm fetch_src mstpm "${pin[MSTPM_REPO]}" "${pin[MSTPM_COMMIT]}"
 
 # --- The build ---------------------------------------------------------------
 
-export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$work/src/optee" log -1 --format=%ct)}
-export PATH=$work/venv/bin:$PATH
-export LC_ALL=C TZ=UTC
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$work/src/optee" log -1 --format=%ct)}
+[[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH must be a number of seconds, not $SOURCE_DATE_EPOCH"
 src=$work/src
 bld=$work/build
 ftpm_uuid=bc50d971-d4c9-42c4-82cb-343fb7f37896
 pkcs11_uuid=fd02c9da-306c-48c7-a49c-bbd827ae86ee
 
+# vmake <make args...>: the vendor makefiles run under `env -i` with only the
+# variables below, so nothing from the caller's environment (CFLAGS,
+# CROSS_COMPILE, MAKEFLAGS, CC, a PATH with another compiler first, ...)
+# reaches a vendor build. The allow-list, all fixed here: PATH (the venv's
+# python3 first, then the system directories), HOME (an empty directory in
+# the work tree), LC_ALL=C, TZ=UTC and SOURCE_DATE_EPOCH. The compiler is
+# named only by CROSS_COMPILE on each make command line. make itself is the
+# one on the caller's PATH, resolved once here to an absolute path.
+vmake_path=$work/venv/bin:/usr/local/bin:/usr/bin:/bin
+make_bin=$(command -v make)
+mkdir -p "$work/home"
+vmake() {
+	env -i PATH="$vmake_path" HOME="$work/home" LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$make_bin" "$@"
+}
+
 # TF-A BL31, release build, with the OP-TEE dispatcher (SPD=opteed), as the
 # NXP imx-atf platform imx95 (plat/imx/imx9/imx95) builds it with OP-TEE.
-step bl31 make -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
+step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
 	PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" bl31
 
 # OP-TEE's flags: the release recipe's log levels, REE FS secure storage
 # (RPMB is the owner's decision), the PKCS#11 TA, and both TAs early. Both
 # required TAs are early TAs, so loading TAs from the REE file system is off
 # (CFG_REE_FS_TA=n): the public default TA key then trusts nothing.
+# Hardening, against the pinned OP-TEE's defaults in mk/config.mk: the core
+# debug code off (CFG_TEE_CORE_DEBUG ?= y at :69), core ASLR on
+# (CFG_CORE_ASLR ?= y at :346, stated so a platform default cannot drop it),
+# and -fstack-protector-strong for the core and the TAs
+# (CFG_CORE_STACK_PROTECTOR_STRONG at :363, CFG_TA_STACK_PROTECTOR_STRONG at
+# :369). plat-imx/conf.mk sets none of these.
 optee_flags=(
 	PLATFORM="${pin[OPTEE_PLATFORM]}" CFG_ARM64_core=y
 	CROSS_COMPILE="$cross" CROSS_COMPILE64="$cross"
@@ -390,15 +418,17 @@ optee_flags=(
 	CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n
 	CFG_PKCS11_TA=y
 	CFG_TZDRAM_START="${pin[BL32_BASE]}" CFG_TZDRAM_SIZE="${pin[BL32_SIZE]}"
+	CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y
+	CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y
 )
 # The TA dev kit the fTPM TA builds against.
-step optee-devkit make -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
+step optee-devkit vmake -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
 # The fTPM TA, its NV in REE FS storage.
-step ftpm make -C "$src/ftpm" -j"$jobs" O="$bld/ftpm" CROSS_COMPILE="$cross" \
+step ftpm vmake -C "$src/ftpm" -j"$jobs" O="$bld/ftpm" CROSS_COMPILE="$cross" \
 	TA_DEV_KIT_DIR="$bld/optee-devkit/export-ta_arm64" CFG_MS_TPM_20_REF="$src/mstpm" \
 	CFG_FTPM_TA_TEE_STORAGE_ID=TEE_STORAGE_PRIVATE_REE CFG_TEE_TA_LOG_LEVEL=0
 # OP-TEE OS with the fTPM TA and the in-tree PKCS#11 TA linked in as early TAs.
-step optee make -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
+step optee vmake -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
 	CFG_EARLY_TA=y EARLY_TA_PATHS="$bld/ftpm/$ftpm_uuid.stripped.elf" \
 	CFG_IN_TREE_EARLY_TAS="pkcs11/$pkcs11_uuid" all
 
@@ -425,6 +455,8 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "ftpm: ${pin[FTPM_COMMIT]} ms-tpm-20-ref ${pin[MSTPM_COMMIT]} storage TEE_STORAGE_PRIVATE_REE"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
+	echo "optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y"
+	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"
 echo "secure-world-build: OK in $(($(date +%s) - start)) s, $out:"

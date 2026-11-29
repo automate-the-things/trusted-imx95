@@ -193,7 +193,7 @@ for c in \
 	"smbasealign|SM_SECURE_BASE must be 2 MiB aligned" \
 	"smendalign|SM_SECURE_END + 1 must be 2 MiB aligned" \
 	"forkrepo|is not NXP's imx-atf" \
-	"uprepo|TFA_REPO https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git is not NXP's imx-atf" \
+	"uprepo|TFA_REPO host git.trustedfirmware.org is not on the allow-list" \
 	"armrepo|is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source" \
 	"othertag|TFA_TAG lf-6.12.20-2.0.0 is not the BSP release LF_RELEASE lf-6.18.37-2.1.0" \
 	"rctag|TFA_TAG lf-6.18.37-rc0 is not an imx-atf release tag" \
@@ -412,9 +412,15 @@ cat >"$fs/uv" <<'EOF'
 [ "$1" != venv ] || mkdir -p "${!#}/bin"
 exit 0
 EOF
+# The build runs make under env -i, so the stub reads its settings from
+# make.env beside it (written by fullrun) and logs the names it was given.
 cat >"$fs/make" <<'EOF'
 #!/bin/bash
+envnames=$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u | tr '\n' ' ')
+# shellcheck disable=SC1091
+. "${0%/*}/make.env"
 echo "$*" >>"$STUB_LOG"
+echo "$envnames" >>"$STUB_LOG.env"
 dir= o= bb= plat= target=
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -463,7 +469,15 @@ fullrun() {
 	shift 2
 	mkdir -p "$TMP_ROOT/$n"
 	: >"$TMP_ROOT/$n/make.log"
+	: >"$TMP_ROOT/$n/make.log.env"
 	: >"$TMP_ROOT/$n/bash.log"
+	{
+		printf 'STUB_LOG=%q\n' "$TMP_ROOT/$n/make.log"
+		local a
+		for a in "$@"; do
+			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
+		done
+	} >"$fs/make.env"
 	run env PATH="$fp" STUB_TARBALL="$TMP_ROOT/fix/toolchain.tar.xz" STUB_LOG="$TMP_ROOT/$n/make.log" \
 		STUB_BASH_LOG="$TMP_ROOT/$n/bash.log" "$@" \
 		bash "$sw" --lock "$l" ${FR_GRANTS:+--grants "$FR_GRANTS"} ${FR_CONTAINER:+--container "$FR_CONTAINER"} --work "$TMP_ROOT/$n/work" --out "$TMP_ROOT/$n/out" --cache "$TMP_ROOT/$n/cache"
