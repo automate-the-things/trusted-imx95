@@ -32,7 +32,12 @@ PV = "0.64.2-alpha"
 # The archive is for an x86_64 build host only.
 XKMS_GO_VERSION = "1.27.3"
 
-SRC_URI = "git://github.com/jeremyhahn/go-xkms;protocol=https;nobranch=1;tag=${XKMS_TAG};destsuffix=go-xkms \
+# The go-xkms entry names the tag literally, not as ${XKMS_TAG}: the
+# hsm-device-protocol boundary check (scripts/hdp-boundary-check.py, B5)
+# cannot resolve a variable. It is the same value as XKMS_TAG: raise XKMS_TAG,
+# this tag, SRCREV and PV together (test/platform_image_xkmsd_test.sh checks
+# the two tags agree).
+SRC_URI = "git://github.com/jeremyhahn/go-xkms;protocol=https;nobranch=1;tag=v0.64.2-alpha;destsuffix=go-xkms \
            https://go.dev/dl/go${XKMS_GO_VERSION}.linux-amd64.tar.gz;name=go;subdir=go-toolchain \
            file://xkmsd-build.sh \
            file://xkmsd.service \
