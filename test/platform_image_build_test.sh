@@ -423,13 +423,36 @@ rm -rf "$tmp/d" "$tmp/out"
 PI_DEBUG=1 TRUSTED_IMX95_FTPM_NV=reefs brun "$stub:$tools"
 check "debug image, reefs: builds" 0 "OK, 12 artefacts"
 rm -rf "$tmp/d" "$tmp/out"
+# Nothing exported (Codex round 4): bitbake's value is still compared with the
+# standalone build's. A bitbake that uses rpmb from configuration the standalone
+# build does not see is refused; an auto.conf requiring an .inc that sets rpmb is
+# seen by both, so the two agree and the image builds.
+BB_NV=rpmb brun "$stub:$tools"
+check "nothing exported, bitbake uses rpmb, the standalone build reefs: fails closed" nonzero "the fTPM NV backends disagree" "'reefs' in the recipe default" "bitbake uses 'rpmb'"
+expect "nothing exported, backends disagree: bitbake built nothing" test -z "$(bbtargets)"
+expect "nothing exported, backends disagree: nothing published" test ! -e "$tmp/out"
+mkdir -p "$tmp/d/build/conf"
+printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$tmp/d/build/conf/nv.inc"
+printf 'require nv.inc\n' >"$tmp/d/build/conf/auto.conf"
+ALLOW_DIRTY=1 BB_NV=rpmb brun "$stub:$tools"
+check "auto.conf requiring an .inc that sets rpmb: both builds use rpmb" 0 "OK, 6 artefacts" "fTPM NV backend rpmb" "$tmp/d/build/conf/auto.conf"
+rm -rf "$tmp/out"
+ALLOW_DIRTY=1 BB_NV=rpmb TRUSTED_IMX95_FTPM_NV=reefs brun "$stub:$tools"
+check "reefs exported against rpmb in an included .inc: fails closed" nonzero "the fTPM NV backends disagree" "'reefs' in the environment"
+expect "reefs exported against an included rpmb: bitbake built nothing" test -z "$(bbtargets)"
+rm -rf "$tmp/out"
+printf "include \${TOPDIR}/conf/nv.inc\\n" >"$tmp/d/build/conf/auto.conf"
+ALLOW_DIRTY=1 BB_NV=rpmb brun "$stub:$tools"
+check "an include the standalone build cannot resolve: refused" nonzero "cannot be resolved here" "$tmp/d/build/conf/auto.conf"
+expect "an unresolvable include: bitbake built nothing" test -z "$(bbtargets)"
+rm -rf "$tmp/d" "$tmp/out"
 
 # An ignored input (.git/info/exclude) that BitBake still loads is dirty. The
 # build runs from a scratch git copy of the script and platform-image/.
 sc=$tmp/scratch-clone
 rm -rf "$sc" "$tmp/d" "$tmp/out"
 mkdir -p "$sc/scripts"
-cp "$script" "$ROOT/scripts/platform-image-effective.sh" "$sc/scripts/"
+cp "$script" "$ROOT/scripts/platform-image-effective.sh" "$ROOT/scripts/ftpm-nv-select.sh" "$sc/scripts/"
 cp -r "$ROOT/platform-image" "$sc/platform-image"
 git -C "$sc" init -q
 git -C "$sc" add -A

@@ -375,6 +375,42 @@ nv_conf_refused append 'TRUSTED_IMX95_FTPM_NV = "rpmb"\nTRUSTED_IMX95_FTPM_NV:ap
 nv_conf_refused single-quoted "TRUSTED_IMX95_FTPM_NV = 'reefs'\\n"
 rm -f "$pi/build/conf/local.conf"
 
+# Included configuration (Codex round 4): BitBake reads the files a conf file
+# includes or requires, so this build does too. A selector only in an included
+# file, absent from the environment, is the selection; one the environment
+# contradicts fails closed; an include this build cannot resolve is refused.
+mkdir -p "$pi/build/conf/sub"
+printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$pi/build/conf/sub/nv.inc"
+printf 'require sub/nv.inc\n' >"$pi/build/conf/auto.conf"
+fullrun nvinc-only "$oklock" PLATFORM_IMAGE_DIR="$pi"
+check "auto.conf requiring an .inc that sets rpmb, nothing exported: builds" 0 "secure-world-build: OK"
+expect "auto.conf requiring an .inc that sets rpmb: the selection is rpmb" has "$(<"$TMP_ROOT/nvinc-only/out/build-info.txt")" "ftpm-nv: rpmb"
+fullrun nvinc-clash "$oklock" PLATFORM_IMAGE_DIR="$pi" TRUSTED_IMX95_FTPM_NV=reefs
+check "reefs exported against rpmb in an included .inc fails closed" nonzero "the fTPM NV backends disagree" "'reefs' in the environment" "'rpmb' in $pi/build/conf/auto.conf"
+expect "an included NV disagreement publishes nothing" nothing_published nvinc-clash
+# Relative to the build directory (TOPDIR), and nested includes.
+printf 'include conf/sub/mid.inc\n' >"$pi/build/conf/auto.conf"
+printf 'require nv.inc\nTRUSTED_IMX95_FTPM_NV ?= "reefs"\n' >"$pi/build/conf/sub/mid.inc"
+fullrun nvinc-nested "$oklock" PLATFORM_IMAGE_DIR="$pi"
+check "a nested include from TOPDIR: builds" 0 "secure-world-build: OK"
+expect "a nested include: the earlier = wins over a later ?=, rpmb" has "$(<"$TMP_ROOT/nvinc-nested/out/build-info.txt")" "ftpm-nv: rpmb"
+# nv_inc_refused <name> <auto.conf text> <message>: refused, nothing built.
+nv_inc_refused() {
+	printf '%b' "$2" >"$pi/build/conf/auto.conf"
+	fullrun "nvinc-$1" "$oklock" PLATFORM_IMAGE_DIR="$pi"
+	check "included conf, $1: refused" nonzero "$3" "$pi/build/conf/"
+	expect "included conf, $1: nothing is published" nothing_published "nvinc-$1"
+	expect "included conf, $1: nothing is built" test ! -s "$TMP_ROOT/nvinc-$1/make.log"
+}
+nv_inc_refused missing 'include sub/absent.inc\n' "BitBake may find it elsewhere"
+nv_inc_refused variable "require \${TOPDIR}/conf/sub/nv.inc\\n" "cannot be resolved here"
+nv_inc_refused include-all 'include_all conf/sub/nv.inc\n' "cannot be resolved here"
+printf 'TRUSTED_IMX95_FTPM_NV:append = "x"\n' >"$pi/build/conf/sub/nv.inc"
+nv_inc_refused override-in-inc 'require sub/nv.inc\n' "refusing the line"
+printf 'require nv.inc\n' >"$pi/build/conf/sub/nv.inc"
+nv_inc_refused loop 'require sub/nv.inc\n' "nest deeper than 16"
+rm -rf "$pi/build/conf/auto.conf" "$pi/build/conf/sub"
+
 has_line() {
 	local l
 	while IFS= read -r l; do

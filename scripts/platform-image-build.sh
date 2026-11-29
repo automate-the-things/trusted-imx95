@@ -295,26 +295,31 @@ distro=$effective_distro
 
 # The fTPM NV backend bitbake builds the image with (the optee-ftpm recipe's
 # datastore, which holds the recipe default too) against the selection of
-# scripts/secure-world-build.sh, which reads the same TRUSTED_IMX95_FTPM_NV from
-# the environment, the templates and this build's conf/*.conf. An exported value
-# bitbake does not use (a local.conf or auto.conf assignment wins over it) is
-# refused: the boot container's tee.bin and the image's OP-TEE must use the
-# same storage (docs/SPEC.md, secure storage). The debug image refuses rpmb on
-# the effective value, whichever way it was set.
+# scripts/secure-world-build.sh, resolved here with the same helper from the
+# environment, the templates, this build's conf/*.conf and every file they
+# include or require. The two must be equal whether or not a selector is
+# exported: the boot container's tee.bin and the image's OP-TEE must use the
+# same storage (docs/SPEC.md, secure storage). Configuration the helper cannot
+# resolve is refused. The debug image refuses rpmb on the effective value,
+# whichever way it was set.
 effective_nv=$(bbval "$(bitbake -e optee-ftpm)" TRUSTED_IMX95_FTPM_NV)
 case $effective_nv in
 reefs | rpmb) ;;
 *) die "bitbake -e optee-ftpm: TRUSTED_IMX95_FTPM_NV is '$effective_nv', not reefs or rpmb" ;;
 esac
-if [ -n "${TRUSTED_IMX95_FTPM_NV:-}" ] && [ "$effective_nv" != "$TRUSTED_IMX95_FTPM_NV" ]; then
-	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$TRUSTED_IMX95_FTPM_NV' in the environment (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv' (a TRUSTED_IMX95_FTPM_NV assignment in $conf/*.conf overrides it); make them equal"
-fi
 case " $targets " in
 *" trusted-imx95-image-debug "*)
 	[ "$effective_nv" != rpmb ] || die "the debug image is for development boards only: the effective TRUSTED_IMX95_FTPM_NV is rpmb (production); build trusted-imx95-image only, or select reefs"
 	;;
 esac
-echo "platform-image-build: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV)"
+ftpm_nv_who=platform-image-build
+# shellcheck source=scripts/ftpm-nv-select.sh
+. "$root/scripts/ftpm-nv-select.sh"
+ftpm_nv_select "$root" "$conf" || exit 1
+if [ "$effective_nv" != "$ftpm_nv" ]; then
+	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$ftpm_nv' in $ftpm_nv_src (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv' (an assignment BitBake reads that the standalone build does not, or the reverse); make them equal"
+fi
+echo "platform-image-build: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
 
 start=$(date +%s)
 # PLATFORM_IMAGE_BITBAKE_ARGS (for example -k) goes before the targets.

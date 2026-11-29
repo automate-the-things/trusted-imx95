@@ -133,57 +133,18 @@ nv_value() {
 	done <"$1"
 	return 1
 }
-# conf_nv <file>: the value BitBake gives TRUSTED_IMX95_FTPM_NV from one conf
-# file, or nothing. Resolved the way BitBake parses it: = and := set the value
-# and a later one overrides; ?= sets it only while no earlier assignment has;
-# anything else that names the variable (??=, +=, :append, an override or flag
-# suffix, a single-quoted value) is refused, because this script cannot say
-# what BitBake would select from it, and the build must never pick a backend
-# BitBake would not. Runs in a command substitution: it returns 1 after a
-# message on stderr, and the caller exits.
-conf_nv() {
-	local l v='' set=0 op
-	local re='^[[:space:]]*(export[[:space:]]+)?TRUSTED_IMX95_FTPM_NV[[:space:]]*(:=|\?=|=)[[:space:]]*"([^"]*)"[[:space:]]*$'
-	local named='^[[:space:]]*(export[[:space:]]+)?TRUSTED_IMX95_FTPM_NV([^A-Za-z0-9_]|$)'
-	[ -f "$1" ] || return 0
-	while IFS= read -r l || [ -n "$l" ]; do
-		if [[ "$l" =~ $re ]]; then
-			op=${BASH_REMATCH[2]}
-			if [ "$op" != '?=' ] || [ "$set" = 0 ]; then
-				v=${BASH_REMATCH[3]}
-				set=1
-			fi
-		elif [[ "$l" =~ $named ]]; then
-			echo "secure-world-build: $1: refusing the line '$l': only TRUSTED_IMX95_FTPM_NV =, := or ?= \"value\" is read; BitBake's other forms (??=, +=, :append, overrides) cannot be resolved here" >&2
-			return 1
-		fi
-	done <"$1"
-	printf '%s' "$v"
-}
 # The image build's own configuration is a second place the selection can be
-# made: the local.conf template and the conf/*.conf of the build directory
-# (platform-image-build.sh passes the same environment variable to bitbake and
-# refuses a bitbake that uses another value). A selection there that differs from
-# the environment's, or from another file's, fails here: the tee.bin of the boot
-# container and the image's OP-TEE must use the same storage.
-nv_env=${TRUSTED_IMX95_FTPM_NV:-}
-nv_conf=
-nv_conf_src=
+# made: the local.conf template, the conf/*.conf of the build directory and every
+# file they include or require (platform-image-build.sh resolves the selection
+# with the same helper and refuses a bitbake that uses another value). A
+# selection there that differs from the environment's, or from another file's,
+# or that cannot be resolved the way BitBake would, fails here.
 pi_build_conf=${PLATFORM_IMAGE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/trusted-imx95/platform-image}/build/conf
-for f in "$root/platform-image/conf/local.conf.template" "$pi_build_conf"/*.conf; do
-	[ -f "$f" ] || continue
-	v=$(conf_nv "$f") || exit 1
-	[ -n "$v" ] || continue
-	if [ -n "$nv_conf" ] && [ "$v" != "$nv_conf" ]; then
-		die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$v' in $f but '$nv_conf' in $nv_conf_src; make them equal"
-	fi
-	nv_conf=$v
-	nv_conf_src=$f
-done
-if [ -n "$nv_env" ] && [ -n "$nv_conf" ] && [ "$nv_env" != "$nv_conf" ]; then
-	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$nv_env' in the environment (this build) but '$nv_conf' in $nv_conf_src (bitbake's image build); make them equal"
-fi
-nv=${nv_env:-${nv_conf:-$(nv_value "$nv_inc" TRUSTED_IMX95_FTPM_NV || true)}}
+ftpm_nv_who=secure-world-build
+# shellcheck source=scripts/ftpm-nv-select.sh
+. "$root/scripts/ftpm-nv-select.sh"
+ftpm_nv_select "$root" "$pi_build_conf" || exit 1
+nv=$ftpm_nv
 { [[ "$nv" =~ ^[a-z]+$ ]] &&
 	nv_set=$(nv_value "$nv_inc" "TRUSTED_IMX95_FTPM_NV_FLAGS[$nv]") &&
 	nv_sid=$(nv_value "$nv_bb" "FTPM_TA_STORAGE_ID[$nv]"); } ||
