@@ -93,7 +93,8 @@ deploy then requires `"sealed":false`. A failed unseal, such as a wrong
 passphrase, is not a build failure: the new build stays installed and sealed,
 the UI probe still runs, and the deploy exits 3.
 
-The console is at `https://<board>:8443/ui/`. You log in with mTLS: import the
+The console is served over HTTPS on port 8443 of the board's address, at the
+path `/ui/`. You log in with mTLS: import the
 admin client certificate (the owner's admin `.p12`) into the browser. A sealed
 daemon can also be unsealed from the UI.
 

@@ -354,7 +354,17 @@ r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the
 	[ -n "$a" ] || return 1
 	port=${a##*:}
 	h=${a%:*}
-	case $h in "0.0.0.0" | "*" | "[::]" | "::" | "") h=$(hostname -I 2>/dev/null) && h=${h%% *} ;; esac
+	case $h in
+	"0.0.0.0" | "*" | "[::]" | "::" | "")
+		# a wildcard bind: the board's first address. BusyBox hostname has no -I.
+		h=""
+		read -r h _ < <(hostname -I 2>/dev/null) || :
+		if [ -z "$h" ] && type ip >/dev/null 2>&1; then
+			read -r _ _ _ h _ < <(ip -4 -o addr show scope global 2>/dev/null) || :
+			h=${h%/*}
+		fi
+		;;
+	esac
 	[ -z "${UIHOST:-}" ] || h=$UIHOST
 	[ -n "$h" ] || return 1
 	echo "$h:$port"

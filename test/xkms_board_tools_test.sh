@@ -36,6 +36,13 @@ for t in ${FAKE_TOOLS:-}; do PATH=$FAKE_OPT/$t:$PATH; done
 export PATH
 exec sh -c "$*"
 EOF
+# Stub hostname: the fake listeners bind 0.0.0.0, so the deploy asks for the
+# board's first address. The host's own hostname may lack -I (BusyBox in the
+# CI image); the answer is a documentation address (RFC 5737).
+cat >"$fakebin/hostname" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = -I ]; then echo "192.0.2.10 "; else echo fakeboard; fi
+EOF
 cat >"$fakebin/systemctl" <<'EOF'
 #!/bin/bash
 R=$XKMS_FAKE_ROOT
