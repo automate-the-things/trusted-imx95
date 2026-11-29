@@ -204,4 +204,93 @@ mrun REPRO_B="$wt/a"
 expect "make target: a missing REPRO_A fails" test "$rc" -ne 0
 expect "make target: ... with a usage line (A)" has "$wt/out" "usage:"
 
+# The wks the image is built with carries fixed identifiers (#160): every part line a fixed
+# GPT --uuid, every filesystem part a fixed --fsuuid, the bootloader line a fixed --diskid,
+# all distinct; the tee-data partition (the fTPM NV) is one of them. Codex P1 on #158: a
+# second wks without them gave the wic image random GUIDs.
+# wks_fixed_ids WKS: prints the first defect and returns 1, else returns 0.
+wks_fixed_ids() {
+	local l n=0 b=0 tee=0 id ids=' ' g='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '' | '#'*) continue ;; esac
+		case $l in
+		part' '*)
+			n=$((n + 1))
+			[[ " $l " =~ \ --uuid\ ($g)\  ]] || { echo "part line without a fixed --uuid: $l"; return 1; }
+			id=${BASH_REMATCH[1]}
+			case $ids in *" $id "*) echo "duplicate identifier $id: $l"; return 1 ;; esac
+			ids="$ids$id "
+			if [[ $l == *--fstype* ]]; then
+				[[ " $l " =~ \ --fsuuid\ ($g|0x[0-9a-f]{8})\  ]] || { echo "filesystem part without a fixed --fsuuid: $l"; return 1; }
+				id=${BASH_REMATCH[1]}
+				case $ids in *" $id "*) echo "duplicate identifier $id: $l"; return 1 ;; esac
+				ids="$ids$id "
+			fi
+			[[ $l != *'--part-name tee-data '* && $l != *'--part-name tee-data' ]] || tee=1
+			;;
+		bootloader' '*)
+			b=$((b + 1))
+			[[ " $l " == *' --ptable gpt '* ]] || { echo "bootloader line without --ptable gpt: $l"; return 1; }
+			[[ " $l " =~ \ --diskid\ ($g)\  ]] || { echo "bootloader line without a fixed --diskid: $l"; return 1; }
+			id=${BASH_REMATCH[1]}
+			case $ids in *" $id "*) echo "duplicate identifier $id: $l"; return 1 ;; esac
+			ids="$ids$id "
+			;;
+		esac
+	done <"$1"
+	[ "$n" -gt 0 ] || { echo "no part line"; return 1; }
+	[ "$b" -eq 1 ] || { echo "$b bootloader lines, need exactly one"; return 1; }
+	[ "$tee" -eq 1 ] || { echo "no tee-data partition (--part-name tee-data)"; return 1; }
+}
+# wks_layer ROOT: ROOT's layer has exactly one wks file, files/wic/trusted-imx95.wks.in, the
+# distro's WKS_FILE names it, no other layer file assigns WKS_FILE, and the wks passes wks_fixed_ids.
+wks_layer() {
+	local r=$1 f l files='' set=''
+	while IFS= read -r f; do files="$files $f"; done < <(cd "$r" && find platform-image -name '*.wks*' -type f | LC_ALL=C sort)
+	[ "$files" = ' platform-image/files/wic/trusted-imx95.wks.in' ] || { echo "wks files in the layer:$files"; return 1; }
+	while IFS= read -r f; do
+		while IFS= read -r l || [ -n "$l" ]; do
+			case $l in '' | '#'*) continue ;; esac
+			[[ $l =~ ^[[:space:]]*WKS_FILE[[:space:]]*(\?\?=|\?=|:=|=|\+=|\.=|=\+|=\.) || $l =~ ^[[:space:]]*WKS_FILE: ]] || continue
+			set="$set ${f}: $l;"
+		done <"$r/$f"
+	done < <(cd "$r" && find platform-image -type f \( -name '*.conf' -o -name '*.bb' -o -name '*.bbappend' -o -name '*.inc' -o -name '*.template' \) | LC_ALL=C sort)
+	[ "$set" = ' platform-image/conf/distro/trusted-imx95.conf: WKS_FILE = "trusted-imx95.wks.in";' ] || { echo "WKS_FILE assignments:$set"; return 1; }
+	wks_fixed_ids "$r/platform-image/files/wic/trusted-imx95.wks.in"
+}
+wks=$ROOT/platform-image/files/wic/trusted-imx95.wks.in
+expect "wks: the layer's one wks, selected by the distro, carries fixed identifiers" wks_layer "$ROOT"
+expect "wks: the u-boot part is main's rawcopy of imx-boot.tagged" grep -qE '^part u-boot --source rawcopy --sourceparams="file=imx-boot\.tagged"' "$wks"
+# wks_bad NAME SED: the wks edited by SED must fail wks_fixed_ids.
+wks_bad() {
+	sed -E "$2" "$wks" >"$wt/bad.wks"
+	! cmp -s "$wks" "$wt/bad.wks" || { echo "wks_bad $1: the edit changed nothing"; return 1; }
+	! wks_fixed_ids "$wt/bad.wks" >"$wt/bad.out"
+}
+for p in 'u-boot' '/boot' '/' '/data'; do
+	q=${p//\//\\/}
+	expect "wks: a $p part without --uuid is refused" wks_bad "$p uuid" "/^part $q /s/ --uuid [^ ]+//"
+done
+for p in '/boot' '/' '/data'; do
+	q=${p//\//\\/}
+	expect "wks: a $p part without --fsuuid is refused" wks_bad "$p fsuuid" "/^part $q /s/ --fsuuid [^ ]+//"
+done
+expect "wks: a bootloader line without --diskid is refused" wks_bad diskid '/^bootloader /s/ --diskid [^ ]+//'
+expect "wks: a random (non-fixed) --diskid is refused" wks_bad diskid-word '/^bootloader /s/ --diskid [^ ]+/ --diskid random/'
+expect "wks: a duplicated identifier is refused" wks_bad dup '/^part \/data /s/9e0005/9e0003/'
+expect "wks: a wks without tee-data is refused" wks_bad tee '/^part \/data /d'
+expect "wks: a wks without a bootloader line is refused" wks_bad noboot '/^bootloader /d'
+# A second wks in the layer, or an image recipe selecting its own, is refused.
+wl=$wt/wkslayer
+mkdir -p "$wl"
+cp -R "$ROOT/platform-image" "$wl/"
+cp "$wks" "$wl/platform-image/files/wic/trusted-imx95.wks"
+# not_wks_layer ROOT: wks_layer refuses ROOT.
+not_wks_layer() { ! wks_layer "$1" >/dev/null; }
+expect "wks: a second wks file in the layer is refused" not_wks_layer "$wl"
+rm "$wl/platform-image/files/wic/trusted-imx95.wks"
+expect "wks: the scratch layer copy passes" wks_layer "$wl"
+printf 'WKS_FILE = "trusted-imx95.wks.in"\n' >>"$wl/platform-image/recipes-core/images/trusted-imx95-image.bb"
+expect "wks: an image recipe's own WKS_FILE is refused" not_wks_layer "$wl"
+
 finish

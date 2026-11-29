@@ -40,9 +40,12 @@ IMAGE_INSTALL = "packagegroup-core-boot ${CORE_IMAGE_EXTRA_INSTALL}"
 # system stays read-only.
 # MISSING: no survey covers OP-TEE; docs/ftpm/README.md records the fTPM choice.
 IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
-# MISSING: no survey names the partition layout; the wks is provisional
-# (docs/ftpm/README.md, "Where the NV lives").
-WKS_FILE = "trusted-imx95.wks"
+# The wks is the distro's (WKS_FILE in conf/distro/trusted-imx95.conf,
+# platform-image/files/wic/trusted-imx95.wks.in): its fixed identifiers keep
+# the wic image reproducible (#160), and its tee-data partition holds /data.
+# This recipe sets no WKS_FILE of its own. MISSING: no survey names the
+# partition layout; the tee-data partition is provisional (docs/ftpm/README.md,
+# "Where the NV lives").
 # MISSING: no survey names a disk image format; the wic is provisional, as above.
 IMAGE_FSTYPES += "wic"
 # MISSING: provisional. A rootfs archive, the file-by-file input of the reproducible-build check
@@ -51,15 +54,12 @@ IMAGE_FSTYPES += "tar"
 # MISSING: provisional; no survey covers the archive format. The archive keeps extended attributes, ACLs and file capabilities (POSIX/pax SCHILY.* records), which the
 # repro check compares member by member. IMAGE_CMD_TAR is the tar command image_types.bbclass uses for IMAGE_CMD:tar.
 IMAGE_CMD_TAR = "tar --format=posix --xattrs --xattrs-include='*' --acls"
-# The Freescale EULA is the owner's to accept (docs/ftpm/build.md), so the image
-# does not accept it. NXP's wic flow pulls in imx-boot, and with it
-# imx-m7-demos, which needs the EULA. This image's wks has no boot container
-# (the boot-container flow of this repository writes it, with the M7 image), so
-# imx-boot is not a dependency of the image. MISSING: no survey covers the EULA.
-WKS_FILE_DEPENDS:remove = "imx-boot"
-# Dropping imx-boot also dropped the image's only path to building optee-os, whose
-# firmware (tee.bin) carries the fTPM early TA (optee-os bbappend: do_compile
-# depends on optee-ftpm:do_deploy). The image needs it explicitly. MISSING: no survey covers it.
+# imx-boot stays in WKS_FILE_DEPENDS: the wks's u-boot part writes its
+# imx-boot.tagged at IMX_BOOT_SEEK (the owner accepted the EULA on 2026-11-24,
+# #14, local.conf.template). Without it in the deploy directory wic fails the
+# build. optee-os, whose firmware (tee.bin) carries the fTPM early TA
+# (optee-os bbappend: do_compile depends on optee-ftpm:do_deploy), is named
+# explicitly as well, so the image never relies on imx-boot alone to build it. MISSING: no survey covers it.
 do_image_complete[depends] += "optee-os:do_deploy"
 # The machine's boot partition also lists the M7 demo binaries of imx-m7-demos
 # (EULA again); the M7 image comes from the boot-container flow. MISSING: no survey covers it.

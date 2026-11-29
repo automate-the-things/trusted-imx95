@@ -88,7 +88,7 @@ expect "optee-os: the PKCS#11 TA is an in-tree early TA (as secure-world-build.s
 # tee-supplicant and the persistent NV (SPEC row ftpm, #140).
 nv=$odir/trusted-imx95-tee-nv_1.0.bb
 nvf=$odir/trusted-imx95-tee-nv
-wks=$ROOT/platform-image/files/wic/trusted-imx95.wks
+wks=$ROOT/platform-image/files/wic/trusted-imx95.wks.in
 
 expect "image installs the OP-TEE client (tee-supplicant)" nc "$img" 'IMAGE_INSTALL:append = ".* optee-client( |")'
 expect "image installs the NV recipe" nc "$img" 'IMAGE_INSTALL:append = ".* trusted-imx95-tee-nv( |")'
@@ -153,10 +153,11 @@ printf 'DEVNAME=mmcblk0p3\nPARTNAME=tee-data x\n' >"$fk/sys/devices/mmcblk0/mmcb
 expect "resolver: a name that is not exactly tee-data is refused" test "$(resolve "$fk/mi-emmc")" -ne 0
 expect "the wks has a writable tee-data partition" ncstr "$wks" '--part-name tee-data'
 expect "the wks tee-data line writes no fstab entry (only tee-data-mount.service mounts /data)" nc "$wks" '^part /data .*--part-name tee-data .*--no-fstab-update'
-expect "the image uses that wks" ncstr "$img" 'WKS_FILE = "trusted-imx95.wks"'
+expect "the distro selects that wks" ncstr "$ROOT/platform-image/conf/distro/trusted-imx95.conf" 'WKS_FILE = "trusted-imx95.wks.in"'
+expect "the image sets no WKS_FILE of its own" none 'WKS_FILE =' "$img"
 expect "the root file system stays read-only" ncstr "$img" 'IMAGE_FEATURES += "read-only-rootfs"'
 expect "the wks keeps the BSP boot partition (kernel, DTBs)" ncstr "$wks" 'part /boot --source bootimg-partition'
-expect "the wks has no raw boot-container entry" none 'rawcopy' "$wks"
+expect "the wks keeps main's raw imx-boot entry" nc "$wks" '^part u-boot --source rawcopy --sourceparams="file=imx-boot\.tagged"'
 expect "the NV recipe installs the /data mountpoint" ncstr "$nv" 'D}/data'
 expect "the NV recipe packages /data" ncstr "$nv" '+= "/data '
 # No automatic NV wipe (owner, 2026-11-25): the NV is kept on tee-data when the root
@@ -201,8 +202,8 @@ expect "SPEC row ftpm carries the owner's NV lifecycle clause" ncstr "$ROOT/docs
 expect "SPEC row ftpm no longer says a reflash loses the NV" none 'loses the NV when the root file system is reflashed' "$ROOT/docs/SPEC.md"
 expect "README says the NV cannot live on the read-only root" ncstr "$ROOT/docs/ftpm/README.md" 'why the NV cannot live on it'
 
-# The owner accepted the EULA on 2026-11-24 (#14, local.conf.template); imx-boot (-> imx-m7-demos) is still not an image dependency.
-expect "the image drops imx-boot from the wks dependencies" ncstr "$img" 'WKS_FILE_DEPENDS:remove = "imx-boot"'
+# The owner accepted the EULA on 2026-11-24 (#14, local.conf.template); the wks's u-boot part needs imx-boot deployed.
+expect "the image keeps imx-boot in the wks dependencies" none 'WKS_FILE_DEPENDS:remove' "$img"
 expect "the boot partition lists no imx-m7-demos binary" ncstr "$img" 'IMAGE_BOOT_FILES:remove = "mcore-demos/'
 expect "the image depends on optee-os:do_deploy (the firmware with the fTPM TA)" ncstr "$img" 'do_image_complete[depends] += "optee-os:do_deploy"'
 expect "optee-os depends on the fTPM TA deploy" ncstr "$os_app" 'do_compile[depends] += "optee-ftpm:do_deploy"'

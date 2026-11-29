@@ -94,11 +94,14 @@ the output is in `${S}`, and the deploy task installs from there.
 ### Image build
 
 `bitbake trusted-imx95-image-debug` first stopped (exit 1) at `imx-m7-demos` `do_unpack`: that recipe needs the Freescale
-EULA accepted (`ACCEPT_FSL_EULA`). **Accepting it awaits the owner**; the layer does not set it. NXP's wic flow pulled
-`imx-boot`, and with it `imx-m7-demos`, in through `WKS_FILE_DEPENDS`. The image now uses its own wks
-(`platform-image/files/wic/trusted-imx95.wks`, no boot container: this repository's boot-container flow writes that,
-with the M7 image) and removes `imx-boot` from `WKS_FILE_DEPENDS`, so the EULA gate is not reached. The wks was first
-not found (exit 1 at `do_image_wic`): BitBake looks in `<layer>/files/wic`, not `<layer>/wic`.
+EULA accepted (`ACCEPT_FSL_EULA`). NXP's wic flow pulled `imx-boot`, and with it `imx-m7-demos`, in through
+`WKS_FILE_DEPENDS`. That run used a wks of this row's own without the raw `imx-boot` entry, and removed `imx-boot` from
+`WKS_FILE_DEPENDS`; the wks was first not found (exit 1 at `do_image_wic`): BitBake looks in `<layer>/files/wic`, not
+`<layer>/wic`. The owner has since accepted the EULA (2026-11-24, #14, `local.conf.template`), and that wks set no
+fixed identifiers, so the wic image drew random GUIDs and was not reproducible (#160; Codex P1 on #158). The image now
+uses the distro's wks, `platform-image/files/wic/trusted-imx95.wks.in`: main's layout with its fixed `--uuid`,
+`--fsuuid` and `--diskid` values and its raw `imx-boot` entry, plus the `tee-data` partition with fixed identifiers of
+its own. `imx-boot` is back in `WKS_FILE_DEPENDS`. The runs below used the earlier wks and have not been repeated.
 
 | Command | Exit status |
 |---|---|
@@ -110,8 +113,8 @@ not found (exit 1 at `do_image_wic`): BitBake looks in `<layer>/files/wic`, not 
 ([README](README.md#nv-storage)). Not run on a board.
 
 The wic's GPT, read from the image: `boot` (256 MiB, FAT, holds `Image` and the `imx95-19x19-frdm-pro*.dtb` files),
-`root` (1 GiB) and `tee-data` (64 MiB). The wks follows the BSP's boot-partition layout and leaves out only the raw
-`imx-boot` entry; the image drops the `mcore-demos/` entries of `IMAGE_BOOT_FILES` (imx-m7-demos, EULA). The rootfs has
+`root` (1 GiB) and `tee-data` (64 MiB), from the earlier wks. The wks now carries the raw `imx-boot` entry at
+`IMX_BOOT_SEEK` as main's does; the image drops the `mcore-demos/` entries of `IMAGE_BOOT_FILES` (imx-m7-demos, EULA). The rootfs has
 the `/data` mountpoint. A rewrite of the root partition keeps the NV; a full-image flash recreates `tee-data` empty
 and so erases it (SPEC row `ftpm`, owner, 2026-11-25).
 

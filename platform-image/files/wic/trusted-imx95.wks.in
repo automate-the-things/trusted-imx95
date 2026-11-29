@@ -21,8 +21,20 @@
 # and a different wic image, on another build tree (#160). 1024 MiB is the
 # root size docs/platform-image/emmc-layout.md gives; wic fails the build when
 # the rootfs outgrows it.
+#
+# The fTPM NV (SPEC row ftpm, #140, provisional): the root file system stays
+# read-only, so OP-TEE's REE-FS storage lives on its own writable partition,
+# GPT name tee-data, after the root. tee-data-mount
+# (recipes-security/optee/trusted-imx95-tee-nv) mounts it on /data before
+# tee-supplicant starts, from the root's own disk (the kernel's PARTNAME), so
+# it writes no fstab entry. The NV is kept on tee-data when the root partition
+# is rewritten, and a full-image flash, which recreates tee-data empty, erases
+# it (owner, 2026-11-25; docs/ftpm/README.md). MISSING: no survey sizes
+# tee-data; 64 MiB is provisional. Its identifiers are fixed like the others:
+# scripts/platform-image-repro-check.sh compares tee-data byte for byte.
 part u-boot --source rawcopy --sourceparams="file=imx-boot.tagged" --ondisk mmcblk --no-table --align ${IMX_BOOT_SEEK} --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0001
 part /boot --source bootimg-partition --ondisk mmcblk --fstype=vfat --label boot --active --align 8192 --fixed-size 256 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0002 --fsuuid 0x5c0de001
-part / --source rootfs --ondisk mmcblk --fstype=ext4 --label root --align 8192 --fixed-size 1024 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0003 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0004
+part / --source rootfs --ondisk mmcblk --fstype=ext4 --label root --align 8192 --fixed-size 1024 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0003 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0004 --part-name root
+part /data --ondisk mmcblk --fstype=ext4 --label tee-data --part-name tee-data --no-fstab-update --fixed-size 64 --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0005 --fsuuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0006
 
 bootloader --ptable gpt --diskid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0000
