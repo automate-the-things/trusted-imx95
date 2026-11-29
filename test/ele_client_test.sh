@@ -339,6 +339,9 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		fi
 		grep -q 'NOT rollback-protected' "$tmp/fc.err" || fail "$op fail-closed: 'NOT rollback-protected' is missing on stderr"
 		grep -qF "$ctr_reason" "$tmp/fc.err" || fail "$op fail-closed: the fixed reason is missing on stderr"
+		# The message ends in a real newline, never an escaped backslash-n.
+		[ -s "$tmp/fc.err" ] && [ -z "$(tail -c 1 "$tmp/fc.err")" ] || fail "$op fail-closed: stderr does not end in a newline"
+		if grep -qF '\n' "$tmp/fc.err"; then fail "$op fail-closed: stderr holds a literal backslash-n"; fi
 		if python3 -I -c 'import re,sys
 t=open(sys.argv[1]).read()
 sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$tmp/fc.err"; then
