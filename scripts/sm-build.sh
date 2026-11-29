@@ -104,8 +104,6 @@ m7_clean() {
 	[ -z "$bad" ] || die "the M7 LM block of ${1##*/} still holds a test grant: $bad"
 }
 
-# The repository's patches of the configuration, in name order: their
-# concatenation must match the lock before anything is downloaded.
 # The A55 secure window (SM_SECURE_BASE to SM_SECURE_END, inclusive) from the
 # secure-world lock: every build refuses a DDR grant of any agent but AP-S that
 # overlaps it (scripts/sm-grants-check.sh --secure-window).
@@ -122,6 +120,8 @@ done <"$sw_lock"
 [[ $win_end =~ ^0x[0-9A-Fa-f]{1,16}$ ]] || die "${sw_lock##*/}: SM_SECURE_END must be hex with a 0x prefix, not '$win_end'"
 [ $((win_base)) -lt $((win_end)) ] || die "${sw_lock##*/}: SM_SECURE_BASE $win_base must be below SM_SECURE_END $win_end"
 
+# The repository's patches of the configuration, in name order: their
+# concatenation must match the lock before anything is downloaded.
 patches_dir=$(cd "$(dirname "$lock")" && pwd -P)/patches
 patches=("$patches_dir"/*.patch)
 [ -f "${patches[0]}" ] || die "no patch in $patches_dir"
