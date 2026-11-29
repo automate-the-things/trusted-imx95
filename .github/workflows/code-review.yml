@@ -2653,7 +2653,8 @@ jobs:
           # CUSTOMIZE vendor trees (per repository; keep everything below this block verbatim).
           # One line per tree: name, public https URL (github.com/nxp-imx only),
           # pinned 40-hex commit, and the file:key in this repository the pin is
-          # taken from. A pin bump changes its line here too
+          # taken from. The fetch step fetches the pin that file:key holds at the
+          # PR head; the pin here is the base's, and equals the base's file
           # (test/code_review_vendor_test.sh). secure-key-handling/ele-lib.lock
           # names github.com/NXP for imx-secure-enclave; the same commit is
           # fetched from its github.com/nxp-imx mirror.
@@ -2722,8 +2723,44 @@ jobs:
             echo "::error title=Vendor context::vendor tree $1: $2; the review runs without it"
             missing+=("- $1: $2")
           }
+          # The commit is the PR head's (Codex round 1 on #273). This workflow
+          # runs from the base, so the base's VENDOR_TREES alone names each tree,
+          # its URL and the file:key its pin is read from; the pin fetched is
+          # that key's value in the head's checkout, read as text the way the
+          # module step reads go.mod, never run. A head pin that is not one
+          # 40-hex value of a regular file there drops the tree.
+          src_root=$(realpath -e "$GITHUB_WORKSPACE/src")
+          head_pin() {
+            local file=${1%%:*} key=${1#*:} f vals
+            case "/$file/" in
+            */../* | */./* | //*) echo "pin file $file is not a plain relative path"; return 1 ;;
+            esac
+            f="$src_root/$file"
+            if [ ! -f "$f" ] || [ -L "$f" ] || [ "$(realpath -e "$f")" != "$f" ]; then
+              echo "the head has no regular file $file"
+              return 1
+            fi
+            [ "$(stat -c %s "$f")" -le 65536 ] || { echo "the head's $file is over 64 KiB"; return 1; }
+            mapfile -t vals < <(awk -v k="$key" '
+                { sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, "") }
+                /^#/ || index($0, "=") == 0 { next }
+                { kk = substr($0, 1, index($0, "=") - 1); vv = substr($0, index($0, "=") + 1)
+                  sub(/[ \t]+$/, "", kk); sub(/^[ \t]+/, "", vv)
+                  if (kk == k) print vv }' "$f")
+            if [ "${#vals[@]}" -ne 1 ] || ! [[ ${vals[0]} =~ ^[0-9a-f]{40}$ ]]; then
+              echo "the head's $file:$key is not one 40-hex commit"
+              return 1
+            fi
+            printf '%s\n' "${vals[0]}"
+          }
           while read -r name url pin src; do
             [ -n "$name" ] || continue
+            if ! hp=$(head_pin "$src"); then
+              miss "$name" "$hp (the base pins $pin)"
+              continue
+            fi
+            [ "$hp" = "$pin" ] || echo "vendor tree $name: the head pins $hp in $src; the base pinned $pin"
+            pin=$hp
             tree="$scratch/$name"
             install -d -m 0755 "$tree"
             if ! (
@@ -2752,7 +2789,7 @@ jobs:
             mv "$tree" "$dest"
             chown -R 0:0 "$dest"
             chmod -R a-w "$dest"
-            printf -- '- %s: %s at commit %s (pinned in %s), read-only under %s\n' \
+            printf -- '- %s: %s at commit %s (pinned in %s at the head), read-only under %s\n' \
               "$name" "$url" "$pin" "$src" "$dest" >> "$WORK/vendor.md"
           done < "$WORK/vendor.trees"
           chmod a-w "$vendor"

@@ -6,9 +6,11 @@
 #     secure-key-handling pin, and the vendor steps pass no secret.
 #  2. Each rule broken in a copy is refused (a go-xkms URL among them).
 #  3. The fetch step's own script, run with a fake git: a good tree is kept
-#     read-only; a failed fetch or a HEAD other than the pin drops the tree,
-#     prints an ::error line, fails the step without a pipeline error, and
-#     the prompt's vendor block then says vendor context was not available.
+#     read-only; a pin the PR head's lockfile changes is the one fetched; a
+#     head pin that is malformed, twice, missing or behind a link, a failed
+#     fetch or a HEAD other than the pin drops the tree, prints an ::error
+#     line, fails the step without a pipeline error, and the prompt's vendor
+#     block then says vendor context was not available.
 # The mutations are Python expressions whose $ names are workflow text.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -80,6 +82,10 @@ refused "a fetch step that stops the review" \
 	's.replace("        id: vendor\n        if: steps.guard.outputs.requested == '"'"'true'"'"' && steps.guard.outputs.skip == '"'"''"'"' && steps.guard.outputs.nocode != '"'"'true'"'"'\n        continue-on-error: true\n", "        id: vendor\n        if: steps.guard.outputs.requested == '"'"'true'"'"' && steps.guard.outputs.skip == '"'"''"'"' && steps.guard.outputs.nocode != '"'"'true'"'"'\n", 1)'
 refused "a fetch step that dies" \
 	's.replace("              miss \"$name\" \"could not fetch", "              die \"could not fetch", 1)'
+refused "a fetch of the base pin, not the head's" \
+	's.replace("            pin=$hp\n", "            : \"$hp\"\n", 1)'
+refused "a head pin taken unchecked" \
+	's.replace("[[ ${vals[0]} =~ ^[0-9a-f]{40}$ ]]", "[[ -n ${vals[0]} ]]", 1)'
 refused "a review gated on the vendor fetch" \
 	's.replace("        id: codex\n        if: steps.guard.outputs.requested", "        id: codex\n        if: steps.vendor.outcome == '"'"'success'"'"' && steps.guard.outputs.requested", 1)'
 
@@ -90,8 +96,9 @@ pin=1111111111111111111111111111111111111111
 bin="$tmp/bin"
 mkdir -p "$bin"
 # A fake git: its mode comes from a file beside it (the step runs git under
-# env -i). ok: the tree gets a file and a symbolic link; fail: fetch fails;
-# mismatch: HEAD is another commit.
+# env -i). ok: the tree gets a file and a symbolic link, and HEAD is the
+# commit fetched (kept in the file "fetched"); fail: fetch fails; mismatch:
+# HEAD is another commit.
 cat > "$bin/git" <<'FAKE'
 #!/usr/bin/env bash
 here=$(dirname "$0")
@@ -99,23 +106,34 @@ mode=$(cat "$here/mode")
 while [ "$#" -gt 0 ] && [ "$1" = -c ]; do shift 2; done
 case "$1" in
 init) mkdir -p .git ;;
-fetch) [ "$mode" != fail ] || { echo "fatal: unable to access" >&2; exit 128; } ;;
+fetch) printf '%s\n' "${!#}" > "$here/fetched"
+	[ "$mode" != fail ] || { echo "fatal: unable to access" >&2; exit 128; } ;;
 checkout) echo 'int main(void) { return 0; }' > main.c; ln -s /etc/hostname link ;;
-rev-parse) if [ "$mode" = mismatch ]; then echo 2222222222222222222222222222222222222222; else cat "$here/pin"; fi ;;
+rev-parse) if [ "$mode" = mismatch ]; then echo 2222222222222222222222222222222222222222; else cat "$here/fetched"; fi ;;
 *) exit 1 ;;
 esac
 FAKE
 # chown to root needs root; the step's other effects are what is tested.
 printf '#!/bin/sh\nexit 0\n' > "$bin/chown"
 chmod +x "$bin/git" "$bin/chown"
-printf '%s\n' "$pin" > "$bin/pin"
 
-# run_fetch MODE: run the fetch step in a fresh WORK and DEPS.
+# run_fetch MODE [HEAD]: run the fetch step in a fresh WORK, DEPS and head
+# checkout. The base lists tree at $pin from some/file.lock:key; HEAD is the
+# head's some/file.lock: "pin=<sha>" (the default: $pin), "text=<content>",
+# "missing", or "link" (a symbolic link to a file that holds $pin).
 run_fetch() {
 	printf '%s\n' "$1" > "$bin/mode"
+	rm -f "$bin/fetched"
 	chmod -R u+w "$tmp/run" 2>/dev/null || true
 	rm -rf "$tmp/run"
-	mkdir -p "$tmp/run/work" "$tmp/run/deps"
+	mkdir -p "$tmp/run/work" "$tmp/run/deps" "$tmp/run/ws/src/some"
+	local head=${2:-pin=$pin} lock="$tmp/run/ws/src/some/file.lock"
+	case "$head" in
+	pin=*) printf '# a lock\nother=x\nkey=%s\n' "${head#pin=}" > "$lock" ;;
+	text=*) printf '%s\n' "${head#text=}" > "$lock" ;;
+	link) printf 'key=%s\n' "$pin" > "$tmp/run/elsewhere"; ln -s "$tmp/run/elsewhere" "$lock" ;;
+	missing) ;;
+	esac
 	cat > "$tmp/run/work/lib.sh" <<'LIB'
 set -euo pipefail
 shopt -s inherit_errexit
@@ -124,7 +142,7 @@ die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
 LIB
 	printf 'tree https://github.com/nxp-imx/tree %s some/file.lock:key\n' "$pin" > "$tmp/run/work/vendor.trees"
 	rc=0
-	WORK="$tmp/run/work" DEPS="$tmp/run/deps" PATH="$bin:$PATH" \
+	WORK="$tmp/run/work" DEPS="$tmp/run/deps" GITHUB_WORKSPACE="$tmp/run/ws" PATH="$bin:$PATH" \
 		bash "$tmp/fetch.sh" > "$tmp/run/out" 2>&1 || rc=$?
 	WORK="$tmp/run/work" bash "$tmp/prompt.sh" > "$tmp/run/prompt" 2>&1 || bad "$1: the prompt block failed"
 }
@@ -160,6 +178,35 @@ for mode in fail mismatch; do
 		pass "$mode: the prompt says vendor context was not available"
 	else
 		bad "$mode: the prompt: $(tr '\n' ' ' < "$tmp/run/prompt")"
+	fi
+done
+
+# The head bumps the pin: the head's commit is fetched, not the base's.
+new=3333333333333333333333333333333333333333
+run_fetch ok "pin=$new"
+dest="$tmp/run/deps/vendor/tree@$new"
+if [ "$rc" -eq 0 ] && [ -f "$dest/main.c" ] && [ ! -e "$tmp/run/deps/vendor/tree@$pin" ] &&
+	[ "$(cat "$bin/fetched")" = "$new" ] && [ ! -s "$tmp/run/work/vendor.missing" ] &&
+	has "$tmp/run/work/vendor.md" "tree: https://github.com/nxp-imx/tree at commit $new" &&
+	has "$tmp/run/prompt" "at commit $new"; then
+	pass "a head pin that differs from the base: the head's commit is fetched"
+else
+	bad "a head pin that differs from the base: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
+fi
+
+# A head pin that does not read as one 40-hex commit: no fetch, the tree is
+# dropped, the step fails, the review still gets its prompt.
+for head in "text=key=3333" "text=key=\$(touch $tmp/ran)" "text=key=$new
+key=$new" "text=other=$new" missing link; do
+	run_fetch ok "$head"
+	label=${head//$'\n'/;}
+	if [ "$rc" -ne 0 ] && has "$tmp/run/out" "::error title=Vendor context::vendor tree tree:" &&
+		[ ! -e "$bin/fetched" ] && [ ! -e "$tmp/ran" ] && [ -z "$(ls -A "$tmp/run/deps/vendor")" ] &&
+		has "$tmp/run/work/vendor.missing" "(the base pins $pin)" && [ ! -e "$tmp/run/work/error" ] &&
+		has "$tmp/run/prompt" "## Vendor context not available" && ! has "$tmp/run/prompt" "## Vendor sources"; then
+		pass "a bad head pin ($label): no fetch, the step fails, the review runs without the tree"
+	else
+		bad "a bad head pin ($label): rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
 	fi
 done
 

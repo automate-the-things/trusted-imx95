@@ -7,7 +7,8 @@ Usage:
 
 check: every tree has a github.com/nxp-imx https URL, a 40-hex pin, and the
 pin equals the value of the file:key it cites in REPO_ROOT. The check step
-holds the block; the fetch step after it passes no secret and no token, is
+holds the block; the fetch step after it fetches the pin that file:key holds
+in the PR head's checkout, after checking it is 40 hex; it passes no secret and no token, is
 continue-on-error and never dies, and the Codex review step's condition does
 not depend on it. Prints one line per failure and exits 1 on any; exits 0
 and prints the trees when all hold.
@@ -133,6 +134,13 @@ def check(wf, root):
             errs.append(f"the vendor fetch step lacks '{need}'")
     if not re.search(r'if \[ "\$got" != "\$pin" \]; then\n\s*miss ', fbody):
         errs.append("the vendor fetch step does not drop a tree whose HEAD is not the pin")
+    if 'src_root=$(realpath -e "$GITHUB_WORKSPACE/src")' not in fbody or \
+            not re.search(r'if ! hp=\$\(head_pin "\$src"\); then\n\s*miss ', fbody) or \
+            not re.search(r'\n\s*pin=\$hp\n', fbody):
+        errs.append("the vendor fetch step does not fetch the pin the PR head's file:key holds"
+                    " (or drop the tree when it is not one 40-hex commit)")
+    if not re.search(r"\[\[ \$\{vals\[0\]\} =~ \^\[0-9a-f\]\{40\}\$ \]\]", fbody):
+        errs.append("the vendor fetch step does not check the head pin is 40 hex")
     begins = [i for i, l in enumerate(chk) if l.strip() == BEGIN]
     ends = [i for i, l in enumerate(chk) if l.strip() == END]
     if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:
