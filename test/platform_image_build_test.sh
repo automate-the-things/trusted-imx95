@@ -57,6 +57,17 @@ n=0
 for f in "${SSTATE_DIR:-/nonexistent}"/* "${SSTATE_DIR:-/nonexistent}"/.[!.]*; do [ -e "$f" ] && n=$((n + 1)); done
 echo "${SSTATE_DIR-unset} $n" >>"$BB_LOG.sstate"
 [ -z "${BB_FAIL:-}" ] || exit 1
+# Options before the targets. -R FILE (the --repro build stamp): the DATE and
+# TIME it sets are this build's stamp; without it the stub's wall clock, the
+# same for every build. BB_STAMPLEAK: the stamp reaches the wic image.
+bbstamp=wallclock
+while [ $# -gt 0 ]; do
+	case $1 in
+	-R) bbstamp=$(sed -n 's/^[A-Z]* = "\([0-9]*\)"$/\1/p' "$2" | tr -d '\n'); shift 2 ;;
+	-*) shift ;;
+	*) break ;;
+	esac
+done
 d=tmp/deploy/images/$BB_MACHINE
 mkdir -p "$d"
 for t in "$@"; do
@@ -82,6 +93,7 @@ for t in "$@"; do
 		continue
 	fi
 	echo wic-$t >"$d/$b.wic.zst"
+	[ -z "${BB_STAMPLEAK:-}" ] || echo "stamp $bbstamp" >>"$d/$b.wic.zst"
 	echo tar-$t >"$d/$b.tar.zst"
 	echo ext4-$t >"$d/$b.ext4"
 	echo bmap-$t >"$d/$b.wic.bmap"
@@ -433,6 +445,27 @@ rm -rf "$tmp/d" "$tmp/out" "$tmp"/d.repro-* "$tmp"/out.repro-*
 BB_NONDET=1 BB_TS_SEQ="$tmp/seq" brun "$stub:$tools" --repro
 check "--repro: a nondeterministic artefact fails" nonzero "tar.zst differs" "not reproducible" "nothing published"
 expect "--repro: nothing published" test ! -e "$tmp/out"
+
+# Build 2 of --repro has a fixed build stamp, not build 1's wall clock (#160).
+rm -rf "$tmp/d" "$tmp/out" "$tmp"/d.repro-* "$tmp"/out.repro-*
+BB_TS_SEQ="$tmp/seq" brun "$stub:$tools" --repro
+check "--repro: build 2's stamp is reported" 0 "build stamp 20380119031407 (not the wall clock)" "two builds identical"
+# logline LINE: LINE is a whole line of the stub's bitbake log.
+logline() { local l; while IFS= read -r l; do [ "$l" != "$1" ] || return 0; done <"$tmp/log"; return 1; }
+expect "--repro: build 1 runs on the wall clock (no -R)" logline "bitbake trusted-imx95-image"
+expect "--repro: build 2 reads its stamp file (-R)" logline "bitbake -R $tmp/d.repro-b/repro-stamp.conf trusted-imx95-image"
+expect "--repro: the stamp file sets DATE and TIME" test "$(cat "$tmp/d.repro-b/repro-stamp.conf")" = "$(printf 'DATE = "20380119"\nTIME = "031407"')"
+expect "--repro: build 1 has no stamp file" test ! -e "$tmp/d.repro-a/repro-stamp.conf"
+# A stamp that reaches the wic image is caught: the two builds differ.
+rm -rf "$tmp/d" "$tmp/out" "$tmp"/d.repro-* "$tmp"/out.repro-*
+BB_STAMPLEAK=1 BB_TS_SEQ="$tmp/seq" brun "$stub:$tools" --repro
+check "--repro: a build stamp in the wic image fails" nonzero "wic.zst differs" "not reproducible" "nothing published"
+expect "--repro: a stamp leak publishes nothing" test ! -e "$tmp/out"
+# A malformed stamp is refused before bitbake builds.
+rm -rf "$tmp/d" "$tmp/out" "$tmp"/d.repro-* "$tmp"/out.repro-*
+PLATFORM_IMAGE_REPRO_STAMP=2038-01-19 brun "$stub:$tools"
+check "a malformed PLATFORM_IMAGE_REPRO_STAMP is refused" nonzero "must be 14 digits"
+expect "a malformed stamp builds nothing" test ! -e "$tmp/out"
 
 # An existing, unmarked directory is never emptied.
 rm -rf "$tmp/d" "$tmp/out" "$tmp"/d.repro-* "$tmp"/out.repro-*

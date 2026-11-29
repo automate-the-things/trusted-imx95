@@ -645,8 +645,75 @@ differ from the third run's (`c95a3c4d...`, `a1046000...`), although the
 rootfs tarball is the same. Within one `--repro` run both builds agree, so the
 difference lies in an input that changes between runs but not between the two
 builds of one run; the build stamp `IMAGE_VERSION_SUFFIX`
-(`20261128180708` here) is the first candidate, not confirmed. Reproducibility
-across runs on different days is therefore not shown yet.
+(`20261128180708` here) was the first candidate. The fifth run below rules the
+stamp out and fixes the cause it found by reading, the root partition size.
+
+### Fifth `--repro` run: fixed root partition size, build B on another stamp
+
+Date: 2026-11-28 to 2026-11-29 (both builds and the compare 23:33Z to 03:29Z).
+Checkout commit `58b72fcf1e00fc00f91883c8f01b7713fa4fc0d7`,
+`platform_image_dirty=no`, manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182` (`platform-image/manifest.lock`
+unchanged), `SOURCE_DATE_EPOCH=1302044400`, `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"`, build and download directories outside the clone.
+`ARGS=--check` passed first. Each build had its own empty `SSTATE_DIR` and
+attempted 4716 tasks, 0 restored, all succeeded. The published build took
+`build_seconds=7065`.
+
+Cause of the fourth run's open difference, found by reading, not by comparing
+the two runs' images (their artefacts are not kept here): the build stamp is
+ruled out, because the third run's builds A and B had different stamps
+(`20261128005108`, `20261128030308`) and an identical wic. Every other input wic
+writes was already fixed: the partition GUIDs, disk GUID, FAT volume id and
+ext4 UUID by the project wks, and the ext4 timestamps, hash seed and MBR
+identifier through `SOURCE_DATE_EPOCH` (wic recipe `wic_0.3.0.bb`, source
+`src/wic/partition.py` lines 401-414, `src/wic/direct.py` lines 319-327). The
+ext4 root partition had no `--fixed-size`, so its size came from the build
+host: `ROOTFS_SIZE` (OE-core `meta/classes-recipe/image.bbclass` lines 540-568,
+which sums lstat sizes including directories through `oe.utils.directory_size`,
+`meta/lib/oe/utils.py` lines 510-532) and then `du -ks` of the rootfs directory
+(wic `src/wic/partition.py` lines 341-345 and 144-168). Both measure block
+allocation and directory size on the build host's file system, not the rootfs
+contents. Two builds of one run on one tree agree, while another tree, with
+another directory layout, can give another size.
+
+Fix: `platform-image/files/wic/trusted-imx95.wks.in` gives the root partition
+`--fixed-size 1024` (MiB), the size `docs/platform-image/emmc-layout.md` gives.
+wic fails the build if the rootfs outgrows it. `test/platform_image_test.sh` now
+fails a wks whose filesystem partition has no `--fixed-size`. `--repro` also
+builds B with a fixed build stamp, `20380119031407`, instead of the wall clock
+(`PLATFORM_IMAGE_REPRO_STAMP`, passed to bitbake as `DATE`/`TIME` with `-R`), so
+any stamp that reaches an artefact makes the two builds differ. The stub test
+is in `test/platform_image_build_test.sh`.
+
+Result: `platform-image-repro: OK, 5 artefacts identical`, with build B on the
+2038 stamp, so the build stamp reaches none of the compared artefacts. The
+output was published to `.platform-image/out/`. `make platform-image-verify
+OUT=<out dir>` passes (`OK, 5 artefacts, pins match`). Published `SHA256SUMS`,
+stamp `20261128233657`:
+
+| Artefact | Bytes | SHA-256 |
+| --- | --- | --- |
+| `.manifest` | 3166 | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` |
+| `.spdx.json` (SBOM, as shipped) | 3700580 | `35ceb6ee5c3e19aba27b6eda9f01d30be6e27c1f1be490bc4e9e382dbb8af4e8` |
+| `.tar.zst` (rootfs) | 22452684 | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` |
+| `.wic.bmap` | 3836 | `9f0bc05acfc31d1c1227f2dac65cb6cc1c314ede4883489c11b829b27b27ec4c` |
+| `.wic.zst` | 39571432 | `568a0a3ca210053db31ab28cc2d4c2af83289835238b4530c36df775af1a48c5` |
+
+The rootfs tarball and the manifest equal every earlier run's. The wic and bmap
+differ from the fourth run's (`bf8a1492...`, `2ff6a386...`) as expected,
+because the root partition is now 1024 MiB. The shipped SBOM differs from the
+fourth run's, as it does between builds (the compare normalises it, pending the
+owner's Q6 answer).
+
+Open: this run builds both images on one host and one file system. It shows
+that the build stamp and other per-build inputs do not reach the image, but by
+itself it cannot show reproducibility across hosts or build trees, the class of
+input this run fixed. The bmap's block ranges also follow how the build host
+stores the sparse image. The fix is confirmed by reading, not yet by a
+comparison: cross-run reproducibility of the wic and bmap is shown only when a
+later run, on another day or file system, gives the hashes above. The
+reproducibility row stays open until then.
 
 ## Checking an output directory (provisional)
 
