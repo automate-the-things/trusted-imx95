@@ -70,7 +70,8 @@ cfg() {
 	{
 		echo '# fake mx95frdm-pro'
 		echo 'LM0 name="AP"'
-		echo 'SCMI_AGENT1 name="AP"'
+		echo 'SCMI_AGENT1 name="AP-S"'
+		echo 'SYS ALL'
 		echo 'PD_HSIO OWNER'
 		echo 'LM1 name="M7"'
 		allowlist
@@ -112,8 +113,12 @@ fixture() {
 	local d=$1 patched=$2 sm
 	fixture_repo "$d"
 	sm="$d/system-manager"
-	mkdir -p "$sm/patches" "$TMP_ROOT/pa/configs/other"
+	mkdir -p "$sm/patches" "$TMP_ROOT/pa/configs/other" "$d/secure-world"
 	cp "$GRANTS" "$sm/m7-grants.txt"
+	# The A55 secure window sm-build.sh refuses other DDR grants in.
+	cp "$ROOT/secure-world/bsp.lock" "$d/secure-world/bsp.lock"
+	# The fake AP-S block's two lines (see cfg): the allowlist sm-build.sh checks it against.
+	printf '# fake\nSYS ALL\nPD_HSIO OWNER\n' >"$sm/ap-s-grants.txt"
 	cp "$repo/configs/other/fakepro.cfg" "$TMP_ROOT/pa/configs/other/fakepro.cfg"
 	mkdir -p "$TMP_ROOT/pb/configs/other"
 	cp "$patched" "$TMP_ROOT/pb/configs/other/fakepro.cfg"
@@ -157,6 +162,13 @@ fixture "$TMP_ROOT/test" "$TMP_ROOT/test.cfg"
 run make -s -C "$TMP_ROOT/test" system-manager
 check "make system-manager: a test grant left in the M7 block stops the build" nonzero \
 	"still holds a test grant"
+
+# Another LM's DDR grant reaching into the A55 secure window stops the build.
+cfg "$TMP_ROOT/ns.cfg" 'LM2 name="NS"' 'DDR EXEC, begin=0x08D000000, end=0x08FFFFFFF'
+fixture "$TMP_ROOT/ns" "$TMP_ROOT/ns.cfg"
+run make -s -C "$TMP_ROOT/ns" system-manager
+check "make system-manager: a non-secure DDR grant overlapping the secure window stops the build" nonzero \
+	"window: OVERLAP" "overlaps the secure window"
 
 # --- 2. what the committed allowlist gives the Cortex-M7 ---
 

@@ -443,11 +443,11 @@ for ii in 0 1 2; do
 	expect "a55: container 3 entry $ii runs on cortex-a55 (parsed '$(field 2 "$ii" core_id)')" [ "$(field 2 "$ii" core_id)" = cortex-a55 ]
 done
 # Cited constants (read at the pins of secure-world/bsp.lock, 2026-11-23):
-#  tee: TF-A da738d5eae93 plat/imx/imx9/imx95/platform.mk:56, BL32_BASE ?= 0x8C000000, and
+#  tee: imx-atf af9eb2c plat/imx/imx9/imx95/platform.mk:63, the BL32_BASE default, and
 #       imx-optee-os 99f40897 core/arch/arm/plat-imx/conf.mk:729, CFG_TZDRAM_START =
 #       CFG_DRAM_BASE + 0x0C000000, with CFG_DRAM_BASE ?= 0x80000000 for the mx95
 #       flavours at conf.mk:299.
-#  atf: TF-A da738d5eae93 plat/imx/imx9/imx95/include/platform_def.h:34,
+#  atf: imx-atf af9eb2c plat/imx/imx9/imx95/include/platform_def.h:33,
 #       BL31_BASE U(0x8A200000); SPSDK 3.14.0's atf default is the same address.
 #  uboot: a stand-in, SPSDK's default, not asserted.
 WANT_ATF_LOAD=0x8a200000 WANT_ATF_ENTRY=0x8a200000
