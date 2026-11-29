@@ -35,7 +35,7 @@ IMAGE_FEATURES += "read-only-rootfs"
 # read-only root (survey section above) needs one persistent writable
 # partition, xkms-state, for xkmsd's state: the wic image builds it.
 IMAGE_FSTYPES += "wic"
-# MISSING: the layout file itself, platform-image/wic/trusted-imx95.wks.in, is
+# MISSING: the layout file itself, platform-image/files/wic/trusted-imx95.wks.in, is
 # this row's smallest layout, not a survey's.
 WKS_FILE = "trusted-imx95.wks.in"
 
