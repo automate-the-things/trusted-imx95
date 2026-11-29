@@ -10,7 +10,9 @@
 #     head pin that is malformed, twice, missing or behind a link, a failed
 #     fetch or a HEAD other than the pin drops the tree, prints an ::error
 #     line, fails the step without a pipeline error, and the prompt's vendor
-#     block then says vendor context was not available.
+#     block then says vendor context was not available. So does a tree whose
+#     files are each under the budget but together over it, in the checkout,
+#     in .git, or growing while git runs (the run's budget is 4 MiB).
 # The mutations are Python expressions whose $ names are workflow text.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -86,11 +88,20 @@ refused "a fetch of the base pin, not the head's" \
 	's.replace("            pin=$hp\n", "            : \"$hp\"\n", 1)'
 refused "a head pin taken unchecked" \
 	's.replace("[[ ${vals[0]} =~ ^[0-9a-f]{40}$ ]]", "[[ -n ${vals[0]} ]]", 1)'
+refused "no watchdog while git runs" \
+	's.replace("                killtree \"$pid\"\n", "                :\n", 1)'
+refused "the total measured without .git" \
+	's.replace("            kib=$(du -sk \"$tree\" | cut -f1) || kib=\"\"\n", "            kib=0\n", 1)'
 refused "a review gated on the vendor fetch" \
 	's.replace("        id: codex\n        if: steps.guard.outputs.requested", "        id: codex\n        if: steps.vendor.outcome == '"'"'success'"'"' && steps.guard.outputs.requested", 1)'
 
 # --- 3. the fetch step and the prompt block, run ----------------------------
 python3 -I "$check" extract "$wf" fetch "$tmp/fetch.sh" || bad "extract the fetch step"
+# The run's budget: 4 MiB a tree, not 1 GiB (the per-file limit with it).
+python3 -I -c 'import sys
+p = sys.argv[1]; s = open(p).read(); old = "max_kib=$(( 1024 * 1024 ))"
+assert s.count(old) == 1, "no max_kib line"
+open(p, "w").write(s.replace(old, "max_kib=4096"))' "$tmp/fetch.sh" || bad "set the run's budget"
 python3 -I "$check" extract "$wf" prompt "$tmp/prompt.sh" || bad "extract the prompt block"
 pin=1111111111111111111111111111111111111111
 bin="$tmp/bin"
@@ -98,7 +109,9 @@ mkdir -p "$bin"
 # A fake git: its mode comes from a file beside it (the step runs git under
 # env -i). ok: the tree gets a file and a symbolic link, and HEAD is the
 # commit fetched (kept in the file "fetched"); fail: fetch fails; mismatch:
-# HEAD is another commit.
+# HEAD is another commit; many: the checkout is 1500 files of 4 KiB; store:
+# the fetch writes 8 packs of 1 MiB; slow: the fetch writes a 256 KiB pack
+# every 0.05 s, up to 400 (counted in "written"), until it is killed.
 cat > "$bin/git" <<'FAKE'
 #!/usr/bin/env bash
 here=$(dirname "$0")
@@ -107,8 +120,20 @@ while [ "$#" -gt 0 ] && [ "$1" = -c ]; do shift 2; done
 case "$1" in
 init) mkdir -p .git ;;
 fetch) printf '%s\n' "${!#}" > "$here/fetched"
-	[ "$mode" != fail ] || { echo "fatal: unable to access" >&2; exit 128; } ;;
-checkout) echo 'int main(void) { return 0; }' > main.c; ln -s /etc/hostname link ;;
+	[ "$mode" != fail ] || { echo "fatal: unable to access" >&2; exit 128; }
+	mkdir -p .git/objects/pack
+	case "$mode" in
+	store) for i in $(seq 8); do head -c 1048576 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1; done ;;
+	slow) for i in $(seq 400); do
+			head -c 262144 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1
+			echo "$i" > "$here/written"; sleep 0.05
+		done ;;
+	esac ;;
+checkout) echo 'int main(void) { return 0; }' > main.c; ln -s /etc/hostname link
+	if [ "$mode" = many ]; then
+		mkdir -p many
+		for i in $(seq 1500); do head -c 4096 /dev/zero > "many/f$i" || exit 1; done
+	fi ;;
 rev-parse) if [ "$mode" = mismatch ]; then echo 2222222222222222222222222222222222222222; else cat "$here/fetched"; fi ;;
 *) exit 1 ;;
 esac
@@ -123,7 +148,7 @@ chmod +x "$bin/git" "$bin/chown"
 # "missing", or "link" (a symbolic link to a file that holds $pin).
 run_fetch() {
 	printf '%s\n' "$1" > "$bin/mode"
-	rm -f "$bin/fetched"
+	rm -f "$bin/fetched" "$bin/written"
 	chmod -R u+w "$tmp/run" 2>/dev/null || true
 	rm -rf "$tmp/run"
 	mkdir -p "$tmp/run/work" "$tmp/run/deps" "$tmp/run/ws/src/some"
@@ -178,6 +203,27 @@ for mode in fail mismatch; do
 		pass "$mode: the prompt says vendor context was not available"
 	else
 		bad "$mode: the prompt: $(tr '\n' ' ' < "$tmp/run/prompt")"
+	fi
+done
+
+# Files each under the budget, together over it (.git counted): the tree is
+# dropped, and the slow fetch is stopped by the watchdog, not by git ending.
+for mode in many store slow; do
+	start=$SECONDS
+	run_fetch "$mode"
+	written=$(cat "$bin/written" 2>/dev/null || echo 0)
+	case "$mode" in
+	slow) why="passed the 4096 KiB limit while git ran" ;;
+	*) why="KiB limit" ;;
+	esac
+	if [ "$rc" -ne 0 ] && has "$tmp/run/out" "::error title=Vendor context::vendor tree tree:" &&
+		has "$tmp/run/out" "$why" && [ -z "$(ls -A "$tmp/run/deps/vendor")" ] &&
+		[ ! -s "$tmp/run/work/vendor.md" ] && [ ! -e "$tmp/run/work/error" ] &&
+		[ "$written" -lt 400 ] && [ $(( SECONDS - start )) -lt 15 ] &&
+		has "$tmp/run/prompt" "## Vendor context not available"; then
+		pass "$mode: over the total budget with .git counted, the tree is dropped ($(grep -o 'vendor tree tree: [^;]*' "$tmp/run/out"))"
+	else
+		bad "$mode: rc=$rc written=$written in $(( SECONDS - start )) s, vendor: $(find "$tmp/run/deps/vendor" -mindepth 1 -maxdepth 1 -printf '%f ') $(tr '\n' ' ' < "$tmp/run/out")"
 	fi
 done
 

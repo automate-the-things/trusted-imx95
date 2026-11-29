@@ -139,6 +139,15 @@ def check(wf, root):
             not re.search(r'\n\s*pin=\$hp\n', fbody):
         errs.append("the vendor fetch step does not fetch the pin the PR head's file:key holds"
                     " (or drop the tree when it is not one 40-hex commit)")
+    # The aggregate budget (Codex round 2 on #273): a watchdog over the whole
+    # tree while git runs, and a measure with .git in it when git ends.
+    for need in ('if ! fetch_bounded "$tree" "$url" "$pin"; then', 'killtree "$pid"',
+                 'kib=$(du -sk "$tree" 2>/dev/null | cut -f1 || true)'):
+        if need not in fbody:
+            errs.append(f"the vendor fetch step lacks '{need}' (the tree's total size is not bounded while git runs)")
+    final = 'kib=$(du -sk "$tree" | cut -f1) || kib=""'
+    if final not in fbody or fbody.find(final) > fbody.find('rm -rf "$tree/.git"'):
+        errs.append("the vendor fetch step does not measure the tree with .git in it before removing .git")
     if not re.search(r"\[\[ \$\{vals\[0\]\} =~ \^\[0-9a-f\]\{40\}\$ \]\]", fbody):
         errs.append("the vendor fetch step does not check the head pin is 40 hex")
     begins = [i for i, l in enumerate(chk) if l.strip() == BEGIN]
