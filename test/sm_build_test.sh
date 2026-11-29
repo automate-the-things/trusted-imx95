@@ -381,9 +381,52 @@ check "grants --ap-s --print shows the AP-S grants" 0 "PERF_A55 ALL, x=1"
 expect "grants: the committed AP-S allowlist is non-empty and lists no M7 right" \
 	bash -c '[ -s "$1" ] && ! grep -Eq "^(LMM_|CPU_M7P|PD_M7)" "$1"' _ "$ROOT/system-manager/ap-s-grants.txt"
 
+# --secure-window: no DDR grant but AP-S's may overlap [base, end] (end inclusive).
+# win_cfg <name> <AP-NS DDR line>: a configuration whose AP-S agent holds the
+# window and whose AP-NS agent holds the given line.
+win_cfg() {
+	printf 'LM1 name="M7"\nDDR EXEC, begin=0x080000000, end=0x087FFFFFF\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\nDDR EXEC, begin=0x08A000000, end=0x08DFFFFFF\nSCMI_AGENT2 name="AP-NS"\n%s\n' "$2" >"$g/win-$1.cfg"
+}
+win_cfg below 'DDR EXEC, begin=0x088000000, end=0x089FFFFFF'
+win_cfg above 'DDR EXEC, begin=0x08E000000, end=0x0FFFFFFFF'
+win_cfg abovesize 'DDR EXEC, begin=0x08E000000, size=32M'
+win_cfg start 'DDR EXEC, begin=0x088000000, end=0x08A000000'
+win_cfg end 'DDR EXEC, begin=0x08DFFFFFF, end=0x08FFFFFFF'
+win_cfg contains 'DDR EXEC, begin=0x080000000, end=0x0FFFFFFFF'
+win_cfg sizeover 'DDR EXEC, begin=0x089000000, size=0x1000001'
+win_cfg unparsable 'DDR EXEC, begin=0x08E000000, end=top'
+win_cfg nobegin 'DDR EXEC, end=0x08FFFFFFF'
+win_cfg cont 'DDR EXEC, \
+  begin=0x08C000000, end=0x08C0FFFFF'
+printf 'DDR EXEC, begin=0x08B000000, end=0x08BFFFFFF\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\n' >"$g/win-prelm.cfg"
+printf 'LM1 name="M7"\nSCMI_AGENT1 name="AP-S", secure\nDDR EXEC, begin=0x08A000000, end=0x08DFFFFFF\n' >"$g/win-wronglm.cfg"
+for c in below above abovesize; do
+	run "$gc" --secure-window "$g/win-$c.cfg" 0x8A000000 0x8DFFFFFF
+	check "secure-window: an AP-NS grant adjacent to the window ($c) passes" 0 "window: OK"
+done
+for c in start end contains sizeover cont prelm wronglm; do
+	run "$gc" --secure-window "$g/win-$c.cfg" 0x8A000000 0x8DFFFFFF
+	check "secure-window: a non-AP-S grant overlapping the window ($c) fails" 1 "window: OVERLAP" "window: FAILED"
+done
+run "$gc" --secure-window "$g/win-start.cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: the overlap message names the agent and the grant" 1 'SCMI_AGENT2 name="AP-NS" grants DDR EXEC, begin=0x088000000, end=0x08A000000'
+for c in unparsable nobegin; do
+	run "$gc" --secure-window "$g/win-$c.cfg" 0x8A000000 0x8DFFFFFF
+	check "secure-window: an unparsable DDR grant ($c) fails closed" 1 "window: UNPARSABLE" "window: FAILED"
+done
+run "$gc" --secure-window "$g/win-below.cfg" 0x8A000000 nope
+check "secure-window: an unparsable window fails" 1 "bad secure window"
+run "$gc" --secure-window "$g/none.cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: an unreadable cfg fails" 1 "cannot read"
+
 lock toolchain_sha256=0000000000000000000000000000000000000000000000000000000000000000
 run env SM_OUT="$TMP_ROOT/out2" bash "$sm" "$TMP_ROOT/lock"
 check "a toolchain of another digest fails" nonzero "toolchain SHA-256 is $tc_sha"
+run env SM_OUT="$TMP_ROOT/out2" SM_SECURE_LOCK="$TMP_ROOT/no-sw.lock" bash "$sm" "$TMP_ROOT/lock"
+check "sm-build: a missing secure window lock fails before any build" nonzero "cannot read the secure window lock"
+printf 'SM_SECURE_BASE=0x8A000000\n' >"$TMP_ROOT/sw-noend.lock"
+run env SM_OUT="$TMP_ROOT/out2" SM_SECURE_LOCK="$TMP_ROOT/sw-noend.lock" bash "$sm" "$TMP_ROOT/lock"
+check "sm-build: a secure window lock without SM_SECURE_END fails" nonzero "SM_SECURE_END must be hex"
 
 # The lock's form, offline.
 lock

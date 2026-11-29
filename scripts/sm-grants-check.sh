@@ -16,6 +16,9 @@
 # the file puts an agent's defines before its SCMI_AGENT line, so the defines
 # met in the LM before the AP-S line are listed, and the defines that end the
 # section (the next agent's, AP-NS) are not.
+# sm-grants-check.sh --secure-window <cfg> <base> <end>  refuses any DDR grant
+# that is not the AP-S agent's and overlaps the A55 secure window (end
+# inclusive), and any DDR line whose range it cannot read.
 # Host side only.
 set -euo pipefail
 
@@ -107,6 +110,87 @@ allow() {
 	printf '%s\n' "${out[@]}" | LC_ALL=C sort
 }
 
+# num <text>: a 0x hex or decimal number with an optional K, M or G suffix, as
+# a decimal; empty when the text is not one.
+num() {
+	local v=$1 mul=1
+	case "$v" in
+	*K) mul=1024 v=${v%K} ;;
+	*M) mul=$((1024 * 1024)) v=${v%M} ;;
+	*G) mul=$((1024 * 1024 * 1024)) v=${v%G} ;;
+	esac
+	if [[ $v =~ ^0x[0-9A-Fa-f]{1,16}$ ]] || [[ $v =~ ^[0-9]{1,18}$ ]]; then
+		[[ $v == 0x* ]] || v=$((10#$v))
+		echo $((v * mul))
+	fi
+}
+
+# window <cfg> <base> <end>: every DDR grant of the configuration that is not the
+# AP-S agent's (any other agent of LM "AP", such as AP-NS, any other LM, or a
+# line before the first LM) and that overlaps the secure window [base, end]
+# (end inclusive) fails. A DDR line whose range cannot be read fails closed:
+# a grant the check cannot place is never taken as outside the window.
+window() {
+	local cfg=$1 l acc="" lm="" agent="" n=0 bad=0 b e s ws we bs=$'\\'
+	[ -r "$cfg" ] && [ -f "$cfg" ] || die "cannot read ${cfg##*/}"
+	ws=$(num "$2")
+	we=$(num "$3")
+	[ -n "$ws" ] && [ -n "$we" ] && [ "$ws" -le "$we" ] || die "bad secure window '$2' to '$3'"
+	while IFS= read -r l || [ -n "$l" ]; do
+		n=$((n + 1))
+		l=${l%%#*}
+		l=$(printf '%s' "$l" | tr -s '[:space:]' ' ')
+		l=${l# }
+		l=${l% }
+		if [[ $l == *"$bs" ]]; then
+			acc+="${l%"$bs"} "
+			continue
+		fi
+		l="$acc$l"
+		acc=""
+		if [[ $l =~ ^LM[0-9]+\  ]]; then
+			lm=$l agent=""
+			continue
+		fi
+		if [[ $l =~ ^SCMI_AGENT[0-9]+\  ]]; then
+			agent=$l
+			continue
+		fi
+		[[ $l =~ ^DDR([ ,]|$) ]] || continue
+		# The AP-S agent's own DDR grants are the secure window itself.
+		if [[ $lm == *'name="AP"'* ]] && [[ $agent == *'name="AP-S"'* ]]; then continue; fi
+		b="" e=""
+		if [[ $l =~ (^|[ ,])begin=([^ ,]+) ]]; then b=$(num "${BASH_REMATCH[2]}"); fi
+		if [[ $l =~ (^|[ ,])end=([^ ,]+) ]]; then
+			e=$(num "${BASH_REMATCH[2]}")
+			if [[ $l =~ (^|[ ,])size= ]]; then e=""; fi
+		elif [[ $l =~ (^|[ ,])size=([^ ,]+) ]] && [ -n "$b" ]; then
+			s=$(num "${BASH_REMATCH[2]}")
+			if [ -n "$s" ] && [ "$s" -gt 0 ]; then e=$((b + s - 1)); fi
+		fi
+		if [ -z "$b" ] || [ -z "$e" ] || [ "$e" -lt "$b" ]; then
+			echo "window: UNPARSABLE ${cfg##*/}:$n: $l"
+			bad=1
+			continue
+		fi
+		if [ "$b" -le "$we" ] && [ "$e" -ge "$ws" ]; then
+			echo "window: OVERLAP ${cfg##*/}:$n: ${lm:-(no LM)} ${agent:+$agent }grants $l, inside the secure window $2 to $3"
+			bad=1
+		fi
+	done <"$cfg"
+	[ -z "$acc" ] || { echo "window: UNPARSABLE ${cfg##*/}: a continuation runs off the end"; bad=1; }
+	if [ "$bad" = 1 ]; then
+		echo "window: FAILED"
+		exit 1
+	fi
+	echo "window: OK (no other DDR grant overlaps $2 to $3)"
+}
+
+if [ "${1:-}" = "--secure-window" ]; then
+	[ $# -eq 4 ] || die "usage: --secure-window <cfg> <base> <end>"
+	window "$2" "$3" "$4"
+	exit 0
+fi
 mode=m7
 if [ "${1:-}" = "--ap-s" ]; then
 	mode=aps
