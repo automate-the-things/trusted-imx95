@@ -1,3 +1,6 @@
+#ifndef ELE_TEST
+#error "test-only: ele_hsm_fake.c must never be built into a production object"
+#endif
 /* A test double for the HSM library calls the backend makes. PROVISIONAL.
  * It is compiled against the pinned library's headers (so a prototype or a
  * structure member that drifts fails the build) and replaces libele_hsm in
