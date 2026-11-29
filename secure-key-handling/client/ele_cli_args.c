@@ -21,7 +21,9 @@ int ele_parse_u32(const char *s, uint32_t *out)
 	unsigned int base = 10, d;
 	const char *p = s;
 
+#ifdef ELE_TEST
 	ele_parse_u32_calls++;
+#endif
 	if (!s || !out)
 		return -1;
 	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
@@ -98,8 +100,11 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 
 /* Calls to the generic ele_parse_u32, counted so a test can show the nonce
  * path never makes one (the generic parser keeps its value in an ordinary
- * automatic variable that is never erased). */
+ * automatic variable that is never erased). Like the hooks below, it exists
+ * only in the test build (-DELE_TEST). */
+#ifdef ELE_TEST
 volatile unsigned long ele_parse_u32_calls;
+#endif
 
 /* The nonce parser: the same strict rules as ele_parse_u32 (one optional 0x/0X
  * prefix, then only digits of the base, no empty rest, no overflow), but the
@@ -239,8 +244,10 @@ int ele_harden_process(void)
 	return rc;
 }
 
+#ifdef ELE_TEST
 int (*ele_cli_lockall_override)(void);
 void (*ele_cli_read_hook)(void);
+#endif
 
 /* Order is the point: dumpable off and all memory locked first; only then is
  * the first credential byte read. On any failure nothing is read. */
@@ -256,14 +263,20 @@ int ele_cli_open_nonce(int fd, struct ele_nonce_slot **out)
 	if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
 		return ELE_CLI_NONCE_NOLOCK;
 #endif
+#ifdef ELE_TEST
 	rc = ele_cli_lockall_override ? ele_cli_lockall_override() : mlockall(MCL_CURRENT | MCL_FUTURE);
+#else
+	rc = mlockall(MCL_CURRENT | MCL_FUTURE);
+#endif
 	if (rc != 0)
 		return ELE_CLI_NONCE_NOLOCK;
 	s = ele_nonce_slot_new();
 	if (!s)
 		return ELE_CLI_NONCE_NOLOCK;
+#ifdef ELE_TEST
 	if (ele_cli_read_hook)
 		ele_cli_read_hook();
+#endif
 	if (ele_nonce_slot_read(fd, s) != 0) {
 		ele_nonce_slot_free(s);
 		return ELE_CLI_NONCE_BAD;

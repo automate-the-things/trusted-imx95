@@ -53,4 +53,41 @@ rc=$?
 check "target fails when the fetch fails" test "$rc" -ne 0
 check "the test does not run after a failed fetch" test ! -e "$bad/test.env"
 
+# The production build has no test hooks: each client source compiled without
+# -DELE_TEST neither defines nor references a test-only symbol (nm), and the
+# same source compiled with -DELE_TEST has them, so the check can see them.
+# The backend and the command line need the vendor headers: ELE_SRC, or the
+# source `make ele-client-test` fetched (REQUIRE_ELE_SRC=1 makes it required).
+hooks='ele_hsm_wipe_hook|ele_hsm_lockall_override|ele_hsm_scrub_hook|ele_hsm_result_len_override|ele_hsm_event_hook|ele_parse_u32_calls|ele_cli_lockall_override|ele_cli_read_hook'
+cdir=$here/secure-key-handling/client
+src=${ELE_SRC:-${ELE_BASE:-${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/ele-lib}/src-work/src}
+# shellcheck disable=SC2329 # both are called through check
+has_hooks() { nm "$1" | grep -Ewq "$hooks"; }
+# shellcheck disable=SC2329
+no_hooks() { ! has_hooks "$1"; }
+if command -v cc >/dev/null 2>&1 && command -v nm >/dev/null 2>&1; then
+	cflags=(-std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -I"$cdir")
+	files=(ele_cli_args.c)
+	if [ -d "$src/include/hsm" ]; then
+		cflags+=(-I"$src/include" -I"$src/include/hsm" -I"$src/include/common" -I"$src/include/she"
+			-I"$src/include/crrm" -I"$src/include/prime" -I"$src/src/plat/ele/include"
+			-I"$src/src/common/include" -DPSA_COMPLIANT)
+		files+=(ele_hsm_backend.c ele_client_cli.c)
+	else
+		echo "note: no vendor source at $src: only ele_cli_args.c is checked for test hooks"
+		[ "${REQUIRE_ELE_SRC:-}" = 1 ] && check "vendor source present (REQUIRE_ELE_SRC=1)" false
+	fi
+	for f in "${files[@]}"; do
+		o=$tmp/prod-${f%.c}.o
+		cc "${cflags[@]}" -c -o "$o" "$cdir/$f" >"$tmp/cc.log" 2>&1
+		check "$f compiles without ELE_TEST" test $? -eq 0
+		check "$f production object has no test-hook symbols" no_hooks "$o"
+		[ "$f" = ele_client_cli.c ] && continue
+		cc "${cflags[@]}" -DELE_TEST -c -o "$tmp/test-${f%.c}.o" "$cdir/$f" >"$tmp/cc.log" 2>&1
+		check "$f test object (-DELE_TEST) has the hooks, so the check sees them" has_hooks "$tmp/test-${f%.c}.o"
+	done
+else
+	echo "note: no cc or nm: the test-hook symbol check is skipped"
+fi
+
 exit $fails

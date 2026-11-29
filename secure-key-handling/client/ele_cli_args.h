@@ -53,19 +53,23 @@ int ele_nonce_slot_read(int fd, struct ele_nonce_slot *s);
  * ele_parse_u32. ele_parse_u32_calls counts calls to the generic parser, for
  * a test of that. */
 int ele_nonce_parse(const char *text, uint32_t *acc);
+#ifdef ELE_TEST /* test build only */
 extern volatile unsigned long ele_parse_u32_calls;
+#endif
 
 /* The one entry the CLI uses to obtain the nonce. Order: PR_SET_DUMPABLE 0,
  * mlockall(MCL_CURRENT|MCL_FUTURE), the locked slot, and only then the first
  * read of the descriptor. A failed lock returns ELE_CLI_NONCE_NOLOCK and reads
  * nothing; an unreadable or malformed nonce returns ELE_CLI_NONCE_BAD. On 0,
- * *out is the slot. Test hooks, NULL in production: ele_cli_lockall_override
+ * *out is the slot. Test hooks, only in the test build: ele_cli_lockall_override
  * replaces mlockall; ele_cli_read_hook runs just before the first read. */
 #define ELE_CLI_NONCE_NOLOCK (-2)
 #define ELE_CLI_NONCE_BAD (-1)
 int ele_cli_open_nonce(int fd, struct ele_nonce_slot **out);
+#ifdef ELE_TEST /* test build only */
 extern int (*ele_cli_lockall_override)(void);
 extern void (*ele_cli_read_hook)(void);
+#endif
 
 /* Make the process non-dumpable (prctl PR_SET_DUMPABLE 0) and set
  * RLIMIT_CORE to 0, so no core file or ptrace carries the credential.
