@@ -26,7 +26,7 @@ tc_sha=$(sha256sum "$TMP_ROOT/tc.tar.xz" | cut -d' ' -f1)
 # configs/other/perf-<FAKE_PERF>.h (default "good"); FAKE_PERF=missing writes none.
 repo="$TMP_ROOT/imx-sm"
 mkdir -p "$repo/configs/other"
-printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\n' >"$repo/configs/other/fakepro.cfg"
+printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$repo/configs/other/fakepro.cfg"
 perf_fixture() { # <name> <M7 record's perf line> [other record's perf line]
 	{
 		printf '/* SCMI AGENT0 Config (M7) */\n#define A0 \\\n    { \\\n        .name = "M7", \\\n%s\n    }\n' "$2"
@@ -61,8 +61,8 @@ cfg_sha=$(sha256sum "$repo/configs/other/fakepro.cfg" | cut -d' ' -f1)
 # The repository's patch, faked: one patch beside the lock, changing the fake
 # configuration. patched_sha is the configuration after it applies.
 mkdir -p "$TMP_ROOT/patches" "$TMP_ROOT/pa/configs/other" "$TMP_ROOT/pb/configs/other"
-printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\n' >"$TMP_ROOT/pa/configs/other/fakepro.cfg"
-printf 'LM1 name="M7"\nboard=fake-closed\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\n' >"$TMP_ROOT/pb/configs/other/fakepro.cfg"
+printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/pa/configs/other/fakepro.cfg"
+printf 'LM1 name="M7"\nboard=fake-closed\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/pb/configs/other/fakepro.cfg"
 (cd "$TMP_ROOT" && diff -u pa/configs/other/fakepro.cfg pb/configs/other/fakepro.cfg |
 	{ read -r _; read -r _; echo "--- a/configs/other/fakepro.cfg"; echo "+++ b/configs/other/fakepro.cfg"; cat; }) \
 	>"$TMP_ROOT/patches/0001-fake.patch" || true
@@ -418,6 +418,17 @@ run "$gc" --secure-window "$g/win-below.cfg" 0x8A000000 nope
 check "secure-window: an unparsable window fails" 1 "bad secure window"
 run "$gc" --secure-window "$g/none.cfg" 0x8A000000 0x8DFFFFFF
 check "secure-window: an unreadable cfg fails" 1 "cannot read"
+run "$gc" --secure-window "$g/win-below.cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: the OK line names the cfg, the window and the count" 0 "secure-window: OK $g/win-below.cfg 0x8A000000..0x8DFFFFFF (2 non-AP-S DDR grants checked)"
+# An empty match is never OK: a configuration whose only DDR grant is AP-S's,
+# or with no DDR line at all, fails.
+printf 'LM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\nDDR EXEC, begin=0x08A000000, end=0x08DFFFFFF\nSCMI_AGENT2 name="AP-NS"\nPERIPH lpuart1\n' >"$g/win-apsonly.cfg"
+printf 'LM2 name="AP"\nSCMI_AGENT2 name="AP-NS"\nMEM EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$g/win-noddr.cfg"
+for c in apsonly noddr; do
+	run "$gc" --secure-window "$g/win-$c.cfg" 0x8A000000 0x8DFFFFFF
+	check "secure-window: a cfg with no non-AP-S DDR line ($c) fails" 1 "window: NO GRANTS win-$c.cfg" "window: FAILED"
+	case $OUT in *"window: OK"*) fail "secure-window: no OK line for $c" "it printed one" ;; *) pass "secure-window: no OK line for $c" ;; esac
+done
 
 lock toolchain_sha256=0000000000000000000000000000000000000000000000000000000000000000
 run env SM_OUT="$TMP_ROOT/out2" bash "$sm" "$TMP_ROOT/lock"

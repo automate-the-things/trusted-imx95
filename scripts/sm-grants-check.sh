@@ -18,7 +18,8 @@
 # section (the next agent's, AP-NS) are not.
 # sm-grants-check.sh --secure-window <cfg> <base> <end>  refuses any DDR grant
 # that is not the AP-S agent's and overlaps the A55 secure window (end
-# inclusive), and any DDR line whose range it cannot read.
+# inclusive), and any DDR line whose range it cannot read. A configuration
+# with no DDR grant of any agent but AP-S fails too: an empty match is never OK.
 # Host side only.
 set -euo pipefail
 
@@ -131,7 +132,7 @@ num() {
 # (end inclusive) fails. A DDR line whose range cannot be read fails closed:
 # a grant the check cannot place is never taken as outside the window.
 window() {
-	local cfg=$1 l acc="" lm="" agent="" n=0 bad=0 b e s ws we bs=$'\\'
+	local cfg=$1 l acc="" lm="" agent="" n=0 bad=0 checked=0 b e s ws we bs=$'\\'
 	[ -r "$cfg" ] && [ -f "$cfg" ] || die "cannot read ${cfg##*/}"
 	ws=$(num "$2")
 	we=$(num "$3")
@@ -159,6 +160,7 @@ window() {
 		[[ $l =~ ^DDR([ ,]|$) ]] || continue
 		# The AP-S agent's own DDR grants are the secure window itself.
 		if [[ $lm == *'name="AP"'* ]] && [[ $agent == *'name="AP-S"'* ]]; then continue; fi
+		checked=$((checked + 1))
 		b="" e=""
 		if [[ $l =~ (^|[ ,])begin=([^ ,]+) ]]; then b=$(num "${BASH_REMATCH[2]}"); fi
 		if [[ $l =~ (^|[ ,])end=([^ ,]+) ]]; then
@@ -179,11 +181,17 @@ window() {
 		fi
 	done <"$cfg"
 	[ -z "$acc" ] || { echo "window: UNPARSABLE ${cfg##*/}: a continuation runs off the end"; bad=1; }
+	# An empty match proves nothing: a configuration with no DDR grant of any
+	# agent but AP-S (a renamed key, a reformatted file, the wrong file) fails.
+	if [ "$checked" = 0 ]; then
+		echo "window: NO GRANTS ${cfg##*/}: no DDR grant of any agent but AP-S, so nothing was checked against $2 to $3"
+		bad=1
+	fi
 	if [ "$bad" = 1 ]; then
 		echo "window: FAILED"
 		exit 1
 	fi
-	echo "window: OK (no other DDR grant overlaps $2 to $3)"
+	echo "secure-window: OK $cfg $2..$3 ($checked non-AP-S DDR grants checked)"
 }
 
 if [ "${1:-}" = "--secure-window" ]; then
