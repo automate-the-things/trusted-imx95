@@ -44,7 +44,7 @@ Install build/xkms/<commit>/xkmsd on the board:
      reported, not a failure) and GET /ui/ must answer 200 with a <title>
      (a build without the ui tag answers 404). The probes go to the REST
      listener, XKMS_PORT (default 8443), not the gRPC one. Every request
-     checks the server, never -k: while the barrier is sealed xkmsd serves its
+     checks the server, never skipping the check: while the barrier is sealed xkmsd serves its
      persisted self-signed bootstrap certificate, so the sealed-window
      requests (barrier status, unseal) pin that certificate,
      /var/lib/xkms/storage/unified-tls/cert.pem; once it answers
@@ -94,7 +94,7 @@ r_init() {
 }
 
 r_sums() { # r_sums <dir>: the per-file SHA-256 list of a tree, sorted by path
-	(cd "$1" && find . -type f -exec sha256sum {} + | LC_ALL=C sort -k2)
+	(cd "$1" && find . -type f -exec sha256sum {} + | LC_ALL=C sort --key=2)
 }
 
 r_treesum() { r_sums "$1" | sha256sum | cut -d' ' -f1; }
@@ -250,7 +250,7 @@ r_backup() { # r_backup <stamp>: with xkmsd stopped
 	echo "$was" >"$d/WAS_ACTIVE"
 	{
 		(cd "$d" && sha256sum xkmsd)
-		(cd "$d" && find etc-xkms var-lib-xkms -type f -exec sha256sum {} + | LC_ALL=C sort -k2)
+		(cd "$d" && find etc-xkms var-lib-xkms -type f -exec sha256sum {} + | LC_ALL=C sort --key=2)
 	} >"$d/SHA256SUMS"
 	(cd "$d" && sha256sum -c --quiet SHA256SUMS) || {
 		echo "board: backup does not verify"
@@ -306,7 +306,7 @@ r_owns() { # r_owns <pid> <inode>: the socket inode is one of pid's open files
 	return 1
 }
 
-r_curl() { # r_curl <curl args>: HTTPS to xkmsd, the server checked against CURLCA (default the CA bundle), never -k
+r_curl() { # r_curl <curl args>: HTTPS to xkmsd, the server checked against CURLCA (default the CA bundle); the check is never skipped
 	local ca
 	r_init
 	ca=${CURLCA:-$TLSCA}
@@ -743,7 +743,7 @@ if [ "$dry" = 1 ]; then
 		fi
 		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title>, else roll back"
 		echo "plan: REST listener: port ${XKMS_PORT:-8443} (XKMS_PORT), never the gRPC one"
-		echo "plan: TLS: never -k; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem, once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without the CA bundle nothing is sent and the deploy rolls back"
+		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem, once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without the CA bundle nothing is sent and the deploy rolls back"
 		echo "plan: on failure restore /var/backups/xkms/$stamp and restart; keep the newest $keep backups"
 	fi
 	exit 0

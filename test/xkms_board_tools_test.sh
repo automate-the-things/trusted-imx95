@@ -158,7 +158,16 @@ while [ $# -gt 0 ]; do
 	case $1 in
 	-k | --insecure) insecure=1 ;;
 	-[!-]*k*) insecure=1 ;;
-	--cacert) case $2 in */var/lib/xkms/storage/unified-tls/ca-bundle.pem) [ -s "$2" ] && ca=1 ;; esac; shift ;;
+	--cacert)
+		# run/bootstrap: like the real daemon, while sealed it serves the
+		# self-signed unified-tls/cert.pem, which only that file verifies
+		if [ -e "$R/run/bootstrap" ] && [ ! -e "$R/run/unsealed" ]; then
+			case $2 in */var/lib/xkms/storage/unified-tls/cert.pem) [ -s "$2" ] && ca=1 ;; esac
+		else
+			case $2 in */var/lib/xkms/storage/unified-tls/ca-bundle.pem) [ -s "$2" ] && ca=1 ;; esac
+		fi
+		shift
+		;;
 	-w) w=$2; shift ;;
 	-o) o=$2; shift ;;
 	--data-binary) [ "$2" = @- ] && data=1; shift ;;
@@ -175,6 +184,8 @@ if [ "$insecure" = 1 ] || [ "$ca" = 0 ]; then
 	exit 60
 fi
 auth=$((cert && key))
+# the daemon's gRPC listener speaks no REST: like an HTTP/2-only gRPC server
+case $url in https://*:9443/*) exit 35 ;; esac
 case $url in
 https://*/v1/barrier/status)
 	if [ "$auth" = 0 ]; then code=401 body='{"error":"client certificate required"}'
@@ -230,11 +241,14 @@ case " ${FAKE_TOOLS:-} " in *" $tool "*) ;; *) exit 127 ;; esac
 body=$(cat "$R/usr/local/bin/xkmsd")
 [ "$(cat "$R/run/state")" = active ] || exit 0
 case $body in *NOLISTEN*) exit 0 ;; esac
-if [ "$tool" = ss ]; then
-	echo "LISTEN 0 4096 ${FAKE_LADDR:-0.0.0.0:8443} 0.0.0.0:* users:((\"xkmsd\",pid=4242,fd=3))"
-else
-	echo "tcp 0 0 ${FAKE_LADDR:-0.0.0.0:8443} 0.0.0.0:* LISTEN 4242/xkmsd"
-fi
+for a in ${FAKE_LFIRST:-} "${FAKE_LADDR:-0.0.0.0:8443}"; do
+	# FAKE_LFIRST: a listener of the daemon's listed first (its gRPC one)
+	if [ "$tool" = ss ]; then
+		echo "LISTEN 0 4096 $a 0.0.0.0:* users:((\"xkmsd\",pid=4242,fd=3))"
+	else
+		echo "tcp 0 0 $a 0.0.0.0:* LISTEN 4242/xkmsd"
+	fi
+done
 EOF
 	chmod +x "$FAKE_OPT/$tool/$tool"
 done
@@ -525,6 +539,46 @@ ok "only the old unified-tls/cert.pem: the passphrase is nowhere in the curl arg
 ok "only the old unified-tls/cert.pem: rolls back" out_has "$tmp/oldca.log" "restoring backup"
 ok "only the old unified-tls/cert.pem: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapO"
 ok "only the old unified-tls/cert.pem: the barrier stays sealed" [ ! -e "$R/run/unsealed" ]
+
+# --- the sealed window: the daemon serves its self-signed bootstrap
+# unified-tls/cert.pem until the unseal, and a CA-bundle chain after it
+R=$tmp/board-bootstrap
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+printf '%s\n' '-----BEGIN CERTIFICATE-----' "boot-$RANDOM" '-----END CERTIFICATE-----' >"$R/var/lib/xkms/storage/unified-tls/cert.pem"
+touch "$R/run/bootstrap"
+printf '%s' "$pp" >"$R/run/pass"
+XKMS_STAMP=20260101T000026Z D "$tmp/boot.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "sealed window: deploy exits 0" [ "$RC" = 0 ]
+ok "sealed window: the barrier opens" out_has "$tmp/boot.log" "unseal: barrier unsealed"
+ok "sealed window: health sees it unsealed" out_has "$tmp/boot.log" "health: barrier unsealed"
+ok "sealed window: the unseal POST pins the bootstrap cert" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --max-time 10 --cert"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "sealed window: the /ui/ check uses the CA bundle" bash -c 'grep -F "/ui/" "$1" | grep -qF -- "--cacert $2/var/lib/xkms/storage/unified-tls/ca-bundle.pem " && ! grep -F "/ui/" "$1" | grep -qF "unified-tls/cert.pem"' _ "$R/run/curl.argv" "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "sealed window: no HTTPS call is made with -k or --insecure" bash -c '! grep -qE -- "(^| )(-k|--insecure|-[a-zA-Z]*k[a-zA-Z]*)( |$)" "$1"' _ "$R/run/curl.argv"
+ok "sealed window: the passphrase is in no curl argv" out_lacks "$R/run/curl.argv" "$pp"
+R=$tmp/board-bootstrap-sealed
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+cp "$tmp/board-bootstrap/var/lib/xkms/storage/unified-tls/cert.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+touch "$R/run/bootstrap"
+XKMS_STAMP=20260101T000027Z D "$tmp/boot-sealed.log" board.invalid "$tmp/b-new"
+ok "sealed window, no --unseal-file: deploy exits 0" [ "$RC" = 0 ]
+ok "sealed window, no --unseal-file: the sealed barrier is reported" out_has "$tmp/boot-sealed.log" "health: barrier sealed; unseal with --unseal-file or the UI"
+ok "sealed window, no --unseal-file: /ui/ answers through the bootstrap pin" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --max-time 10 -w"
+
+# --- two listeners, the gRPC one (9443) first: XKMS_PORT unset probes the
+# REST one, 8443, and never 9443
+for probe in ss netstat; do
+	R=$tmp/board-2l-$probe
+	mkboard "$R"
+	export XKMS_FAKE_ROOT=$R
+	FAKE_TOOLS=$probe FAKE_LFIRST=0.0.0.0:9443 XKMS_STAMP=20260101T000028Z D "$tmp/2l-$probe.log" board.invalid "$tmp/b-new"
+	ok "two listeners ($probe), gRPC first: deploy exits 0" [ "$RC" = 0 ]
+	ok "two listeners ($probe): the REST port 8443 is probed" out_has "$R/run/curl.argv" ":8443/v1/barrier/status"
+	ok "two listeners ($probe): the gRPC port 9443 never is" out_lacks "$R/run/curl.argv" ":9443/"
+done
 chmod 644 "$pf"
 : >"$FAKE_SSH_LOG"
 D "$tmp/unseal-mode.log" --unseal-file "$pf" board.invalid "$tmp/b-new"

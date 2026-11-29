@@ -64,8 +64,9 @@ reserves room on each filesystem for the backup, the staged binary and the
 copies a rollback makes beside the live trees. The newest 5 backups are kept. `--dry-run` contacts nothing.
 xkmsd has no config validate mode, so a bad config shows as a failed start.
 The board needs systemctl and one of `ss`, `netstat` or `/proc/net/tcp` and
-`/proc/net/tcp6` (tried in that order) to find the listener; `XKMS_PORT` pins
-the port.
+`/proc/net/tcp6` (tried in that order) to find the listener; `XKMS_PORT` is
+the port of the daemon's HTTPS REST listener (default 8443), so the probes
+never take its gRPC listener (9443).
 
 After those checks the deploy probes the daemon over HTTPS on the address its
 listener binds; xkmsd does not answer on loopback. If it listens on every
@@ -76,13 +77,17 @@ restores the backup. `GET /v1/barrier/status` is called with the board's admin
 client certificate from `/var/lib/xkms/storage/` and must answer 200. A
 transfer curl does not finish (its exit status is not 0) is a failed check
 for every request, the unseal included, whatever part of the answer arrived
-first. Every one of these requests
-checks the server against the CA that issues the board's served certificate,
-`/var/lib/xkms/storage/unified-tls/ca-bundle.pem` (`curl --cacert`, never `-k`;
-the same file the burn-in's `board-ctl.sh` trusts). Neither
-`unified-tls/cert.pem` (a self-signed bootstrap certificate, not the served
-one) nor `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) verifies
-the server. Without that file no
+first. Every one of these requests checks the server (`curl --cacert`, never
+`-k`). While the barrier is sealed (every restart re-seals it) xkmsd serves
+its persisted self-signed bootstrap certificate,
+`/var/lib/xkms/storage/unified-tls/cert.pem`, which does not chain to the CA
+bundle: the sealed-window requests (the barrier status and the unseal) pin
+that certificate. Once the status answers `"sealed":false`, every request
+(the status re-check and `/ui/`) checks the server against the CA that issues
+the served certificate, `/var/lib/xkms/storage/unified-tls/ca-bundle.pem` (the
+same file the burn-in's `board-ctl.sh` trusts).
+`/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) never verifies
+the server. Without the CA bundle no
 request is sent and the deploy fails and restores the backup. With only
 `/proc/net/tcp` and `/proc/net/tcp6` to read, the address is taken from a
 listening socket that xkmsd itself holds open, never from another daemon's
@@ -112,7 +117,8 @@ What the real board answered on 2026-11-29 to the deploy's own curl calls
   leaf's SAN holds the board's hostname, `localhost`, the board's IP address
   and the IPv6 loopback.
 - `unified-tls/cert.pem` is a different, self-signed bootstrap certificate
-  (`CN=<board>`, no extensions). With it as `--cacert`, curl exits 60
+  (`CN=<board>`, no extensions), the one xkmsd serves while the barrier is
+  sealed. Once unsealed, with it as `--cacert`, curl exits 60
   ("self-signed certificate in certificate chain") on both
   `/v1/barrier/status` and `/ui/`.
 - `unified-tls/ca-bundle.pem` (one certificate, the xkms root) verifies the
