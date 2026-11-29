@@ -374,6 +374,7 @@ ok "unseal: the passphrase is in no curl argv" out_lacks "$R/run/curl.argv" "$pp
 ok "unseal: nor its base64" out_lacks "$R/run/curl.argv" "$ppb"
 ok "unseal: the passphrase is in no ssh argv" out_lacks "$FAKE_SSH_LOG" "$pp"
 ok "unseal: nor in the output" out_lacks "$tmp/unseal.log" "$pp"
+# shellcheck disable=SC2016 # $1/$2 are bash -c positional args, expanded by the inner shell
 ok "unseal: no copy of the passphrase is left on the board" bash -c '! grep -rqF -- "$1" "$2/usr" "$2/etc" "$2/var" "$2/tmp" 2>/dev/null' _ "$pp" "$R"
 R=$tmp/board-unseal-bad
 mkboard "$R"
