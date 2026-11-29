@@ -77,9 +77,12 @@ client certificate from `/var/lib/xkms/storage/` and must answer 200. A
 transfer curl does not finish (its exit status is not 0) is a failed check
 for every request, the unseal included, whatever part of the answer arrived
 first. Every one of these requests
-checks the server against the board's own served certificate,
-`/var/lib/xkms/storage/unified-tls/cert.pem` (`curl --cacert`, never `-k`;
-the same file the burn-in's `board-ctl.sh` trusts). Without that file no
+checks the server against the CA that issues the board's served certificate,
+`/var/lib/xkms/storage/unified-tls/ca-bundle.pem` (`curl --cacert`, never `-k`;
+the same file the burn-in's `board-ctl.sh` trusts). Neither
+`unified-tls/cert.pem` (a self-signed bootstrap certificate, not the served
+one) nor `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) verifies
+the server. Without that file no
 request is sent and the deploy fails and restores the backup. With only
 `/proc/net/tcp` and `/proc/net/tcp6` to read, the address is taken from a
 listening socket that xkmsd itself holds open, never from another daemon's
@@ -98,6 +101,30 @@ A wildcard listener is probed on a board address it accepts, taken from
 `XKMS_UI_HOST` applies to every listener found this way, IPv6 literals
 included; an address literal of the other family than an IPv4-only or
 IPv6-only listener is refused, and the deploy restores the backup.
+
+### Live check
+
+What the real board answered on 2026-11-29 to the deploy's own curl calls
+(go-xkms e9c1ae3, real curl):
+
+- xkmsd serves a leaf `O=go-xkms, OU=system, CN=<board>` issued by
+  `O=go-xkms, CN=xkms Root CA (imx95)` and sends the root in its chain. The
+  leaf's SAN holds the board's hostname, `localhost`, the board's IP address
+  and the IPv6 loopback.
+- `unified-tls/cert.pem` is a different, self-signed bootstrap certificate
+  (`CN=<board>`, no extensions). With it as `--cacert`, curl exits 60
+  ("self-signed certificate in certificate chain") on both
+  `/v1/barrier/status` and `/ui/`.
+- `unified-tls/ca-bundle.pem` (one certificate, the xkms root) verifies the
+  served chain: `GET /v1/barrier/status` with the admin client certificate
+  answers 200, and `GET /ui/` answers 200 with `<title>xKMS Console</title>`,
+  with no client certificate.
+- `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) does not verify
+  the server; curl gets no answer.
+- An untrusted CA as `--cacert` is rejected with exit 60 before any request
+  body is sent.
+- `POST /v1/barrier/unseal` with `{"secret":"<base64 of the passphrase>"}`
+  and the admin client certificate answered 204.
 
 ### Unsealing and the web UI
 

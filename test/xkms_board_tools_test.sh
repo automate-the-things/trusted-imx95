@@ -141,8 +141,9 @@ cat >"$fakebin/curl" <<'EOF'
 # status needs the admin client cert (else 401) and is sealed until an unseal
 # whose body is {"secret":"<base64 of run/pass>"} with the cert; the body is
 # kept in run/unseal.body. /ui/ answers 404 for a build marked NOUI. A call
-# with -k/--insecure, or without --cacert naming the board's served
-# certificate (present), fails like a certificate error: exit 60, no answer,
+# with -k/--insecure, or without --cacert naming the server's CA,
+# storage/unified-tls/ca-bundle.pem (present; storage/unified-tls/cert.pem and
+# storage/ca-bundle.pem do not count), fails like a certificate error: exit 60, no answer,
 # and a request body is never read.
 R=$XKMS_FAKE_ROOT
 printf '%s\n' "$*" >>"$R/run/curl.argv"
@@ -151,7 +152,7 @@ while [ $# -gt 0 ]; do
 	case $1 in
 	-k | --insecure) insecure=1 ;;
 	-[!-]*k*) insecure=1 ;;
-	--cacert) case $2 in */var/lib/xkms/storage/unified-tls/cert.pem) [ -s "$2" ] && ca=1 ;; esac; shift ;;
+	--cacert) case $2 in */var/lib/xkms/storage/unified-tls/ca-bundle.pem) [ -s "$2" ] && ca=1 ;; esac; shift ;;
 	-w) w=$2; shift ;;
 	-o) o=$2; shift ;;
 	--data-binary) [ "$2" = @- ] && data=1; shift ;;
@@ -359,7 +360,7 @@ mkboard() { # mkboard <root>: the old build, a config, keys and storage
 	echo active >"$r/run/state"
 	# the daemon's served certificate, which the deploy's curl must trust
 	mkdir -p "$r/var/lib/xkms/storage/unified-tls"
-	printf '%s\n' '-----BEGIN CERTIFICATE-----' "fake-$RANDOM" '-----END CERTIFICATE-----' >"$r/var/lib/xkms/storage/unified-tls/cert.pem"
+	printf '%s\n' '-----BEGIN CERTIFICATE-----' "fake-$RANDOM" '-----END CERTIFICATE-----' >"$r/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
 }
 
 restored() { # restored <root> <snap>
@@ -423,7 +424,7 @@ ok "success: /ui/ is probed and serves the console" out_has "$tmp/ok.log" "healt
 ok "success: the probes use the listener address, not loopback" out_lacks "$R/run/curl.argv" "127.0.0.1"
 ok "success: the status probe carries the admin client cert" out_has "$R/run/curl.argv" "--cert $R/var/lib/xkms/storage/admin-cert.pem --key $R/var/lib/xkms/storage/admin-key.pem https://"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
-ok "success: every HTTPS call checks the server against the board's certificate" bash -c '[ -s "$1" ] && [ "$(grep -c "https://" "$1")" = "$(grep -c -- "--cacert $2/var/lib/xkms/storage/unified-tls/cert.pem " "$1")" ]' _ "$R/run/curl.argv" "$R"
+ok "success: every HTTPS call checks the server against the board's certificate" bash -c '[ -s "$1" ] && [ "$(grep -c "https://" "$1")" = "$(grep -c -- "--cacert $2/var/lib/xkms/storage/unified-tls/ca-bundle.pem " "$1")" ]' _ "$R/run/curl.argv" "$R"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "success: no HTTPS call is made with -k or --insecure" bash -c '! grep -qE -- "(^| )(-k|--insecure|-[a-zA-Z]*k[a-zA-Z]*)( |$)" "$1"' _ "$R/run/curl.argv"
 ok "success: the fake curl refused nothing" [ ! -e "$R/run/curl.refused" ]
@@ -467,12 +468,12 @@ ok "unseal failure: the old build runs again" [ "$(cat "$R/run/state")" = active
 R=$tmp/board-unseal-noca
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R
-rm -f "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+rm -f "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
 snap "$R" "$tmp/snapN"
 printf '%s' "$pp" >"$R/run/pass"
 XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000022Z D "$tmp/unseal-noca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
 ok "unseal without the board certificate: exits nonzero" [ "$RC" = 1 ]
-ok "unseal without the board certificate: says the passphrase was not sent" out_has "$tmp/unseal-noca.log" "no board certificate at /var/lib/xkms/storage/unified-tls/cert.pem; the passphrase was not sent"
+ok "unseal without the board certificate: says the passphrase was not sent" out_has "$tmp/unseal-noca.log" "no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "unseal without the board certificate: no unseal request is made" bash -c '[ ! -e "$1/run/unseal.body" ] && ! grep -qs "/v1/barrier/unseal" "$1/run/curl.argv"' _ "$R"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
@@ -480,6 +481,44 @@ ok "unseal without the board certificate: the passphrase is nowhere in the curl 
 ok "unseal without the board certificate: rolls back" out_has "$tmp/unseal-noca.log" "FAILED: unseal failed; restoring backup"
 ok "unseal without the board certificate: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
 ok "unseal without the board certificate: the barrier stays sealed" [ ! -e "$R/run/unsealed" ]
+
+# --- the fake curl trusts only the server's CA, unified-tls/ca-bundle.pem. The
+# self-signed bootstrap unified-tls/cert.pem and the client-CA root
+# storage/ca-bundle.pem do not verify the served chain on the real board.
+R=$tmp/board-cafiles
+mkboard "$R"
+for f in unified-tls/cert.pem ca-bundle.pem; do
+	cp "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem" "$R/var/lib/xkms/storage/$f"
+done
+: >"$R/run/curl.argv"
+for f in unified-tls/cert.pem ca-bundle.pem; do
+	rc=0; XKMS_FAKE_ROOT=$R "$fakebin/curl" -s --cacert "$R/var/lib/xkms/storage/$f" -w '%{http_code}' https://192.0.2.10:8443/ui/ >/dev/null 2>&1 || rc=$?
+	ok "fake curl: --cacert storage/$f is refused with exit 60" [ "$rc" = 60 ]
+done
+rc=0; XKMS_FAKE_ROOT=$R "$fakebin/curl" -s --cacert "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem" -w '%{http_code}' https://192.0.2.10:8443/ui/ >/dev/null 2>&1 || rc=$?
+ok "fake curl: --cacert storage/unified-tls/ca-bundle.pem is accepted" [ "$rc" = 0 ]
+
+# --- a board with only the old unified-tls/cert.pem (and the client-CA
+# storage/ca-bundle.pem) fails closed: no passphrase is sent, and it rolls back
+R=$tmp/board-oldca
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+mv "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+cp "$R/var/lib/xkms/storage/unified-tls/cert.pem" "$R/var/lib/xkms/storage/ca-bundle.pem"
+snap "$R" "$tmp/snapO"
+printf '%s' "$pp" >"$R/run/pass"
+XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000023Z D "$tmp/oldca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "only the old unified-tls/cert.pem: exits nonzero" [ "$RC" = 1 ]
+ok "only the old unified-tls/cert.pem: names the missing trust anchor" out_has "$tmp/oldca.log" "no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "only the old unified-tls/cert.pem: no unseal request is made" bash -c '[ ! -e "$1/run/unseal.body" ] && ! grep -qs "/v1/barrier/unseal" "$1/run/curl.argv"' _ "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "only the old unified-tls/cert.pem: neither old file is ever passed to --cacert" bash -c '! grep -qsE -- "--cacert [^ ]*(unified-tls/cert\.pem|storage/ca-bundle\.pem)" "$1/run/curl.argv"' _ "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "only the old unified-tls/cert.pem: the passphrase is nowhere in the curl argv or output" bash -c '! grep -qsF -- "$1" "$2/run/curl.argv" "$3"' _ "$pp" "$R" "$tmp/oldca.log"
+ok "only the old unified-tls/cert.pem: rolls back" out_has "$tmp/oldca.log" "restoring backup"
+ok "only the old unified-tls/cert.pem: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapO"
+ok "only the old unified-tls/cert.pem: the barrier stays sealed" [ ! -e "$R/run/unsealed" ]
 chmod 644 "$pf"
 : >"$FAKE_SSH_LOG"
 D "$tmp/unseal-mode.log" --unseal-file "$pf" board.invalid "$tmp/b-new"

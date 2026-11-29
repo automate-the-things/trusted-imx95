@@ -16,7 +16,7 @@
 #   XKMS_BOARD          ssh target of the board, as root (required; the suite's
 #                       positional <board> is not exported to --ctl, so set both)
 #   XKMS_BOARD_CTL      xkmsctl on the board        (default /usr/local/bin/xkmsctl)
-#   XKMS_BOARD_TLS_CA   CA file on the board        (default /var/lib/xkms/storage/unified-tls/cert.pem,
+#   XKMS_BOARD_TLS_CA   CA file on the board        (default /var/lib/xkms/storage/unified-tls/ca-bundle.pem,
 #                       the served certificate, which is self-signed today)
 #   XKMS_BOARD_TLS_CERT client certificate          (default /var/lib/xkms/storage/admin-cert.pem)
 #   XKMS_BOARD_TLS_KEY  client key, used by path    (default /var/lib/xkms/storage/admin-key.pem)
@@ -51,7 +51,7 @@ umask 077
 board=${XKMS_BOARD:-}
 ctl=${XKMS_BOARD_CTL:-/usr/local/bin/xkmsctl}
 store=/var/lib/xkms/storage
-tls_ca=${XKMS_BOARD_TLS_CA:-$store/unified-tls/cert.pem}
+tls_ca=${XKMS_BOARD_TLS_CA:-$store/unified-tls/ca-bundle.pem}
 tls_cert=${XKMS_BOARD_TLS_CERT:-$store/admin-cert.pem}
 tls_key=${XKMS_BOARD_TLS_KEY:-$store/admin-key.pem}
 

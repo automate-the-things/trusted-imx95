@@ -43,7 +43,7 @@ Install build/xkms/<commit>/xkmsd on the board:
      reported, not a failure) and GET /ui/ must answer 200 with a <title>
      (a build without the ui tag answers 404). Every request checks the
      server against the board's own certificate,
-     /var/lib/xkms/storage/unified-tls/cert.pem; without it nothing is sent
+     /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without it nothing is sent
      and the deploy rolls back
   6. on any failure restore the backup, restart, and exit nonzero
 The newest 5 backups are kept. xkmsd has no config validate mode: the config
@@ -77,7 +77,7 @@ r_init() {
 	ADMINCERT="$R/var/lib/xkms/storage/admin-cert.pem"
 	ADMINKEY="$R/var/lib/xkms/storage/admin-key.pem"
 	# the board's own served certificate (self-signed), the CA board-ctl.sh trusts
-	TLSCA="$R/var/lib/xkms/storage/unified-tls/cert.pem"
+	TLSCA="$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
 	umask 077
 }
 
@@ -484,7 +484,7 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 	# fail closed: the passphrase goes only to a server its certificate proves
 	[ -s "$TLSCA" ] || {
 		pp=""
-		echo "unseal: failed (no board certificate at /var/lib/xkms/storage/unified-tls/cert.pem; the passphrase was not sent)"
+		echo "unseal: failed (no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent)"
 		return 1
 	}
 	a=$(r_addr) || { echo "unseal: failed (no listener address for $UNIT)"; return 1; }
@@ -521,7 +521,7 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
 	local a s out code rc
 	r_init
-	[ -s "$TLSCA" ] || { echo "health: no board certificate at /var/lib/xkms/storage/unified-tls/cert.pem to check the server against"; return 1; }
+	[ -s "$TLSCA" ] || { echo "health: no board certificate at /var/lib/xkms/storage/unified-tls/ca-bundle.pem to check the server against"; return 1; }
 	a=$(r_addr) || { echo "health: no listener address for $UNIT"; return 1; }
 	s=$(r_sealed "$a") || { echo "health: no barrier status from https://$a/v1/barrier/status"; return 1; }
 	if [ "$s" = true ]; then
@@ -713,7 +713,7 @@ if [ "$dry" = 1 ]; then
 			echo "plan: barrier: GET /v1/barrier/status; a sealed barrier is reported, not a failure (no --unseal-file)"
 		fi
 		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title>, else roll back"
-		echo "plan: TLS: every request checks the server against /var/lib/xkms/storage/unified-tls/cert.pem on the board (never -k); without it nothing is sent and the deploy rolls back"
+		echo "plan: TLS: every request checks the server against /var/lib/xkms/storage/unified-tls/ca-bundle.pem on the board (never -k); without it nothing is sent and the deploy rolls back"
 		echo "plan: on failure restore /var/backups/xkms/$stamp and restart; keep the newest $keep backups"
 	fi
 	exit 0
