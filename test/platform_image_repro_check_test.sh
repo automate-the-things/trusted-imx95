@@ -243,19 +243,25 @@ wks_fixed_ids() {
 	[ "$tee" -eq 1 ] || { echo "no tee-data partition (--part-name tee-data)"; return 1; }
 }
 # wks_layer ROOT: ROOT's layer has exactly one wks file, files/wic/trusted-imx95.wks.in, the
-# distro's WKS_FILE names it, no other layer file assigns WKS_FILE, and the wks passes wks_fixed_ids.
+# distro's WKS_FILE names it, every WKS_FILE assignment in the layer (the distro's and the
+# image recipe's) is exactly `WKS_FILE = "trusted-imx95.wks.in"`, and the wks passes wks_fixed_ids.
 wks_layer() {
-	local r=$1 f l files='' set=''
+	local r=$1 f l files='' bad='' distro=0 want='WKS_FILE = "trusted-imx95.wks.in"'
 	while IFS= read -r f; do files="$files $f"; done < <(cd "$r" && find platform-image -name '*.wks*' -type f | LC_ALL=C sort)
 	[ "$files" = ' platform-image/files/wic/trusted-imx95.wks.in' ] || { echo "wks files in the layer:$files"; return 1; }
 	while IFS= read -r f; do
 		while IFS= read -r l || [ -n "$l" ]; do
 			case $l in '' | '#'*) continue ;; esac
 			[[ $l =~ ^[[:space:]]*WKS_FILE[[:space:]]*(\?\?=|\?=|:=|=|\+=|\.=|=\+|=\.) || $l =~ ^[[:space:]]*WKS_FILE: ]] || continue
-			set="$set ${f}: $l;"
+			if [ "$l" != "$want" ]; then
+				bad="$bad ${f}: $l;"
+			elif [ "$f" = platform-image/conf/distro/trusted-imx95.conf ]; then
+				distro=1
+			fi
 		done <"$r/$f"
 	done < <(cd "$r" && find platform-image -type f \( -name '*.conf' -o -name '*.bb' -o -name '*.bbappend' -o -name '*.inc' -o -name '*.template' \) | LC_ALL=C sort)
-	[ "$set" = ' platform-image/conf/distro/trusted-imx95.conf: WKS_FILE = "trusted-imx95.wks.in";' ] || { echo "WKS_FILE assignments:$set"; return 1; }
+	[ -z "$bad" ] || { echo "WKS_FILE assignments not naming trusted-imx95.wks.in:$bad"; return 1; }
+	[ "$distro" = 1 ] || { echo "the distro does not set $want"; return 1; }
 	wks_fixed_ids "$r/platform-image/files/wic/trusted-imx95.wks.in"
 }
 wks=$ROOT/platform-image/files/wic/trusted-imx95.wks.in
@@ -267,17 +273,17 @@ wks_bad() {
 	! cmp -s "$wks" "$wt/bad.wks" || { echo "wks_bad $1: the edit changed nothing"; return 1; }
 	! wks_fixed_ids "$wt/bad.wks" >"$wt/bad.out"
 }
-for p in 'u-boot' '/boot' '/' '/data'; do
+for p in 'u-boot' '/boot' '/' '/var/lib/xkms' '/data'; do
 	q=${p//\//\\/}
 	expect "wks: a $p part without --uuid is refused" wks_bad "$p uuid" "/^part $q /s/ --uuid [^ ]+//"
 done
-for p in '/boot' '/' '/data'; do
+for p in '/boot' '/' '/var/lib/xkms' '/data'; do
 	q=${p//\//\\/}
 	expect "wks: a $p part without --fsuuid is refused" wks_bad "$p fsuuid" "/^part $q /s/ --fsuuid [^ ]+//"
 done
 expect "wks: a bootloader line without --diskid is refused" wks_bad diskid '/^bootloader /s/ --diskid [^ ]+//'
 expect "wks: a random (non-fixed) --diskid is refused" wks_bad diskid-word '/^bootloader /s/ --diskid [^ ]+/ --diskid random/'
-expect "wks: a duplicated identifier is refused" wks_bad dup '/^part \/data /s/9e0005/9e0003/'
+expect "wks: a duplicated identifier is refused" wks_bad dup '/^part \/data /s/9e0007/9e0005/'
 expect "wks: a wks without tee-data is refused" wks_bad tee '/^part \/data /d'
 expect "wks: a wks without a bootloader line is refused" wks_bad noboot '/^bootloader /d'
 # A second wks in the layer, or an image recipe selecting its own, is refused.
@@ -290,7 +296,16 @@ not_wks_layer() { ! wks_layer "$1" >/dev/null; }
 expect "wks: a second wks file in the layer is refused" not_wks_layer "$wl"
 rm "$wl/platform-image/files/wic/trusted-imx95.wks"
 expect "wks: the scratch layer copy passes" wks_layer "$wl"
-printf 'WKS_FILE = "trusted-imx95.wks.in"\n' >>"$wl/platform-image/recipes-core/images/trusted-imx95-image.bb"
-expect "wks: an image recipe's own WKS_FILE is refused" not_wks_layer "$wl"
+wimg=$wl/platform-image/recipes-core/images/trusted-imx95-image.bb
+cp "$wimg" "$wt/image.bb"
+printf 'WKS_FILE = "trusted-imx95.wks"\n' >>"$wimg"
+expect "wks: an image recipe's WKS_FILE naming another wks is refused" not_wks_layer "$wl"
+cp "$wt/image.bb" "$wimg"
+printf 'WKS_FILE:append = " other.wks"\n' >>"$wimg"
+expect "wks: an override of WKS_FILE is refused" not_wks_layer "$wl"
+cp "$wt/image.bb" "$wimg"
+wdis=$wl/platform-image/conf/distro/trusted-imx95.conf
+sed -i 's/^WKS_FILE = "trusted-imx95.wks.in"$/WKS_FILE ?= "trusted-imx95.wks.in"/' "$wdis"
+expect "wks: a distro without its WKS_FILE assignment is refused" not_wks_layer "$wl"
 
 finish

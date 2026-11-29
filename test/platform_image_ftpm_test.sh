@@ -154,7 +154,7 @@ expect "resolver: a name that is not exactly tee-data is refused" test "$(resolv
 expect "the wks has a writable tee-data partition" ncstr "$wks" '--part-name tee-data'
 expect "the wks tee-data line writes no fstab entry (only tee-data-mount.service mounts /data)" nc "$wks" '^part /data .*--part-name tee-data .*--no-fstab-update'
 expect "the distro selects that wks" ncstr "$ROOT/platform-image/conf/distro/trusted-imx95.conf" 'WKS_FILE = "trusted-imx95.wks.in"'
-expect "the image sets no WKS_FILE of its own" none 'WKS_FILE =' "$img"
+expect "the image's WKS_FILE names that same wks" ncstr "$img" 'WKS_FILE = "trusted-imx95.wks.in"'
 expect "the root file system stays read-only" ncstr "$img" 'IMAGE_FEATURES += "read-only-rootfs"'
 expect "the wks keeps the BSP boot partition (kernel, DTBs)" ncstr "$wks" 'part /boot --source bootimg-partition'
 expect "the wks keeps main's raw imx-boot entry" nc "$wks" '^part u-boot --source rawcopy --sourceparams="file=imx-boot\.tagged"'

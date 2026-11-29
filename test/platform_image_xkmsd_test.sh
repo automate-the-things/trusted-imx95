@@ -110,6 +110,8 @@ state_ok() {
 		'part /'*)
 			case $pl in
 			*'--label xkms-state'*) ;;
+			# the fTPM NV partition: tee-data-mount mounts it by GPT name (#140)
+			*'--label tee-data --part-name tee-data '*'--no-fstab-update'*) ;;
 			*'--use-uuid'* | *'--use-label'*) ;;
 			*) echo "the mounted partition '$pl' is not mounted by uuid or label"; return 1 ;;
 			esac
