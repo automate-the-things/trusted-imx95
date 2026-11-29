@@ -95,6 +95,15 @@ start)
 			'   1: 0100007F:0050 0100007F:9999 01 00000000:00000000 00:00000000 00000000     0        0 12346 1 0 0' >"$R/proc/net/tcp"
 		printf '%s\n' '  sl  local_address rem_address   st' >"$R/proc/net/tcp6"
 		ln -sfn 'socket:[12345]' "$R/proc/4242/fd/3"
+		# run/sshd: another daemon's listener on port 22 (0x0016), listed
+		# first, whose inode xkmsd does not hold
+		if [ -e "$R/run/sshd" ]; then
+			{
+				head -n 1 "$R/proc/net/tcp"
+				echo '   2: 010200C0:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 77777 1 0 0'
+				tail -n +2 "$R/proc/net/tcp"
+			} >"$R/proc/net/tcp.new" && mv "$R/proc/net/tcp.new" "$R/proc/net/tcp"
+		fi
 		;;
 	esac
 	;;
@@ -107,12 +116,18 @@ cat >"$fakebin/curl" <<'EOF'
 # Stub curl on the fake board: every argv goes to run/curl.argv. The barrier
 # status needs the admin client cert (else 401) and is sealed until an unseal
 # whose body is {"secret":"<base64 of run/pass>"} with the cert; the body is
-# kept in run/unseal.body. /ui/ answers 404 for a build marked NOUI.
+# kept in run/unseal.body. /ui/ answers 404 for a build marked NOUI. A call
+# with -k/--insecure, or without --cacert naming the board's served
+# certificate (present), fails like a certificate error: exit 60, no answer,
+# and a request body is never read.
 R=$XKMS_FAKE_ROOT
 printf '%s\n' "$*" >>"$R/run/curl.argv"
-url="" w="" o="" data=0 cert=0 key=0
+url="" w="" o="" data=0 cert=0 key=0 ca=0 insecure=0
 while [ $# -gt 0 ]; do
 	case $1 in
+	-k | --insecure) insecure=1 ;;
+	-[!-]*k*) insecure=1 ;;
+	--cacert) case $2 in */var/lib/xkms/storage/unified-tls/cert.pem) [ -s "$2" ] && ca=1 ;; esac; shift ;;
 	-w) w=$2; shift ;;
 	-o) o=$2; shift ;;
 	--data-binary) [ "$2" = @- ] && data=1; shift ;;
@@ -124,6 +139,10 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+if [ "$insecure" = 1 ] || [ "$ca" = 0 ]; then
+	echo "$url" >>"$R/run/curl.refused"
+	exit 60
+fi
 auth=$((cert && key))
 case $url in
 https://*/v1/barrier/status)
@@ -297,6 +316,9 @@ mkboard() { # mkboard <root>: the old build, a config, keys and storage
 	head -c 4096 /dev/urandom >"$r/var/lib/xkms/db"
 	touch "$r/etc/systemd/xkmsd.service"
 	echo active >"$r/run/state"
+	# the daemon's served certificate, which the deploy's curl must trust
+	mkdir -p "$r/var/lib/xkms/storage/unified-tls"
+	printf '%s\n' '-----BEGIN CERTIFICATE-----' "fake-$RANDOM" '-----END CERTIFICATE-----' >"$r/var/lib/xkms/storage/unified-tls/cert.pem"
 }
 
 restored() { # restored <root> <snap>
@@ -359,6 +381,11 @@ ok "success: a sealed barrier is reported, not a failure" out_has "$tmp/ok.log" 
 ok "success: /ui/ is probed and serves the console" out_has "$tmp/ok.log" "health: /ui/ serves the console"
 ok "success: the probes use the listener address, not loopback" out_lacks "$R/run/curl.argv" "127.0.0.1"
 ok "success: the status probe carries the admin client cert" out_has "$R/run/curl.argv" "--cert $R/var/lib/xkms/storage/admin-cert.pem --key $R/var/lib/xkms/storage/admin-key.pem https://"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "success: every HTTPS call checks the server against the board's certificate" bash -c '[ -s "$1" ] && [ "$(grep -c "https://" "$1")" = "$(grep -c -- "--cacert $2/var/lib/xkms/storage/unified-tls/cert.pem " "$1")" ]' _ "$R/run/curl.argv" "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "success: no HTTPS call is made with -k or --insecure" bash -c '! grep -qE -- "(^| )(-k|--insecure|-[a-zA-Z]*k[a-zA-Z]*)( |$)" "$1"' _ "$R/run/curl.argv"
+ok "success: the fake curl refused nothing" [ ! -e "$R/run/curl.refused" ]
 
 # --- --unseal-file: the passphrase reaches the board only on the ssh stdin -------
 pp="pp-$RANDOM$RANDOM-$$-\"q\\"
@@ -389,13 +416,29 @@ export XKMS_FAKE_ROOT=$R
 snap "$R" "$tmp/snapU"
 printf '%s' "other-$RANDOM" >"$R/run/pass"
 XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000021Z D "$tmp/unseal-bad.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
-ok "unseal failure: exit 3" [ "$RC" = 3 ]
+ok "unseal failure: exits nonzero" [ "$RC" = 1 ]
 ok "unseal failure: says so with the http code" out_has "$tmp/unseal-bad.log" "unseal: failed (400)"
-ok "unseal failure: no rollback, the new build stays installed" cmp -s "$tmp/b-new/xkmsd" "$R/usr/local/bin/xkmsd"
-ok "unseal failure: not a restore" out_lacks "$tmp/unseal-bad.log" "FAILED"
-ok "unseal failure: the new build runs" [ "$(cat "$R/run/state")" = active ]
-ok "unseal failure: and stays sealed" [ ! -e "$R/run/unsealed" ]
-ok "unseal failure: the sealed barrier is reported" out_has "$tmp/unseal-bad.log" "health: barrier sealed"
+ok "unseal failure: rolls back like any failed check" out_has "$tmp/unseal-bad.log" "FAILED: unseal failed; restoring backup"
+ok "unseal failure: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapU"
+ok "unseal failure: the old build runs again" [ "$(cat "$R/run/state")" = active ]
+
+# --- no board certificate: the passphrase is never sent, and the deploy rolls back
+R=$tmp/board-unseal-noca
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+rm -f "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+snap "$R" "$tmp/snapN"
+printf '%s' "$pp" >"$R/run/pass"
+XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000022Z D "$tmp/unseal-noca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "unseal without the board certificate: exits nonzero" [ "$RC" = 1 ]
+ok "unseal without the board certificate: says the passphrase was not sent" out_has "$tmp/unseal-noca.log" "no board certificate at /var/lib/xkms/storage/unified-tls/cert.pem; the passphrase was not sent"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "unseal without the board certificate: no unseal request is made" bash -c '[ ! -e "$1/run/unseal.body" ] && ! grep -qs "/v1/barrier/unseal" "$1/run/curl.argv"' _ "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "unseal without the board certificate: the passphrase is nowhere in the curl argv or output" bash -c '! grep -qsF -- "$1" "$2/run/curl.argv" "$3"' _ "$pp" "$R" "$tmp/unseal-noca.log"
+ok "unseal without the board certificate: rolls back" out_has "$tmp/unseal-noca.log" "FAILED: unseal failed; restoring backup"
+ok "unseal without the board certificate: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapN"
+ok "unseal without the board certificate: the barrier stays sealed" [ ! -e "$R/run/unsealed" ]
 chmod 644 "$pf"
 : >"$FAKE_SSH_LOG"
 D "$tmp/unseal-mode.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
@@ -437,6 +480,16 @@ mkboard "$R"
 export XKMS_FAKE_ROOT=$R
 XKMS_PORT=8443 XKMS_STAMP=20260101T000011Z D "$tmp/probe-port.log" board.invalid "$tmp/b-new"
 ok "probe /proc only: listener on the port is found" [ "$RC" = 0 ]
+R=$tmp/board-proc-sshd
+mkboard "$R"
+export XKMS_FAKE_ROOT=$R
+touch "$R/run/sshd"
+XKMS_STAMP=20260101T000013Z D "$tmp/probe-sshd.log" board.invalid "$tmp/b-new"
+ok "probe /proc only, another listener first: deploy succeeds" [ "$RC" = 0 ]
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "probe /proc only, another listener first: the fixture lists port 22 first" bash -c 'sed -n 2p "$1" | grep -q ":0016 "' _ "$R/proc/net/tcp"
+ok "probe /proc only, another listener first: the daemon's port 8443 is probed" out_has "$R/run/curl.argv" ":8443/v1/barrier/status"
+ok "probe /proc only, another listener first: port 22 is never probed" out_lacks "$R/run/curl.argv" ":22/"
 R=$tmp/board-proc-noport
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R

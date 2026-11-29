@@ -71,7 +71,13 @@ listener binds; xkmsd does not answer on loopback. If it listens on every
 address, the board's first address is used, and `XKMS_UI_HOST` overrides it.
 `GET /ui/` must answer 200 with a `<title>`; otherwise the deploy fails and
 restores the backup. `GET /v1/barrier/status` is called with the board's admin
-client certificate from `/var/lib/xkms/storage/`.
+client certificate from `/var/lib/xkms/storage/`. Every one of these requests
+checks the server against the board's own served certificate,
+`/var/lib/xkms/storage/unified-tls/cert.pem` (`curl --cacert`, never `-k`;
+the same file the burn-in's `board-ctl.sh` trusts). Without that file no
+request is sent and the deploy fails and restores the backup. With only
+`/proc/net/tcp` to read, the address is taken from a listening socket that
+xkmsd itself holds open, never from another daemon's listener.
 
 ### Unsealing and the web UI
 
@@ -89,9 +95,10 @@ on the ssh session's stdin. On the board, curl gets it through a pipe and
 POSTs `{"secret":"<base64 of the passphrase>"}` to `/v1/barrier/unseal` with
 the admin client certificate. The passphrase never appears in an argv, an
 environment string on a command line, a file on the board or a log. The
-deploy then requires `"sealed":false`. A failed unseal, such as a wrong
-passphrase, is not a build failure: the new build stays installed and sealed,
-the UI probe still runs, and the deploy exits 3.
+deploy then requires `"sealed":false`. The passphrase is sent only after the
+board's certificate is found, to a server that certificate proves. A failed
+unseal (a wrong passphrase, no board certificate, an HTTP error) is a failed
+check like any other: the deploy restores the backup and exits nonzero.
 
 The console is served over HTTPS on port 8443 of the board's address, at the
 path `/ui/`. You log in with mTLS: import the
