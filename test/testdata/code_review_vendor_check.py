@@ -168,6 +168,8 @@ def check(wf, root):
                  'kib=$(du -sk "$tree" 2>/dev/null | cut -f1 || true)'):
         if need not in fbody:
             errs.append(f"the vendor fetch step lacks '{need}' (the tree's total size is not bounded while git runs)")
+    if not re.search(r'if \[ "\$\{kib:-0\}" -gt "\$cap" \]; then\n\s*killtree "\$pid"\n', fbody):
+        errs.append("the vendor fetch step's watchdog does not kill git when the tree passes its cap")
     final = 'kib=$(du -sk "$tree" | cut -f1) || kib=""'
     if final not in fbody or fbody.find(final) > fbody.find('rm -rf "$tree/.git"'):
         errs.append("the vendor fetch step does not measure the tree with .git in it before removing .git")
@@ -175,6 +177,28 @@ def check(wf, root):
         errs.append("the vendor fetch step does not check the head pin is 40 hex")
     if not re.search(r'\[ "\$\{#missing\[@\]\}" -eq 0 \] && \[ -z "\$pinbad" \]\n', fbody):
         errs.append("the vendor fetch step does not fail on a head pin it cannot read")
+    # The vendor fetch is in the job's time (Codex round 4 on #273): VENDOR_S
+    # is the step's timeout-minutes, the refresh's lock wait reserves it with
+    # the review's REVIEW_NEED, and the step stops short of REVIEW_NEED.
+    text = "\n".join(lines)
+    vs = re.findall(r"^\s*VENDOR_S=(\d+)$", text, re.M)
+    mins = [l.strip()[len("timeout-minutes:"):].strip() for l in fetch
+            if l.strip().startswith("timeout-minutes:")]
+    if len(vs) != 1 or len(mins) != 1 or not mins[0].isdigit() or int(mins[0]) * 60 != int(vs[0]):
+        errs.append("the vendor fetch step's timeout-minutes is not VENDOR_S (lib.sh) in minutes")
+    if len(re.findall(r"^\s*REVIEW_NEED=\$\(\( 2700 \+ 30 \+ 440 \)\)$", text, re.M)) != 1:
+        errs.append("lib.sh does not set REVIEW_NEED to the largest codex pass, its kill grace and posting")
+    refresh = re.findall(r"wait_s=\$\(lock_wait \$\(\( 130 \+ 360 \+ (.*?) \)\)\)", text)
+    if len(refresh) != 1 or refresh[0] != "VENDOR_S + REVIEW_NEED":
+        errs.append("the login refresh's lock wait does not reserve the vendor fetch (VENDOR_S)"
+                    " with the review (REVIEW_NEED)")
+    for need in ("step_end=$(( $(date +%s) + VENDOR_S - 60 ))",
+                 "review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED ))",
+                 '[ "$review_end" -ge "$step_end" ] || step_end=$review_end',
+                 'if [ "$(date +%s)" -ge "$step_end" ]; then\n                killtree "$pid"',
+                 'if [ $(( step_end - $(date +%s) )) -lt 30 ]; then\n              miss "$name" "skipped for time'):
+        if need not in fbody:
+            errs.append(f"the vendor fetch step lacks '{need.split(chr(10))[0]}' (it can take the review's time)")
     begins = [i for i, l in enumerate(chk) if l.strip() == BEGIN]
     ends = [i for i, l in enumerate(chk) if l.strip() == END]
     if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:

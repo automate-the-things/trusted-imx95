@@ -1582,6 +1582,14 @@ jobs:
           # wait: the budget left since $WORK/job-start, less the NEED seconds
           # the job still uses once it holds the lock. No time left: die.
           JOB_BUDGET=$(( 75 * 60 ))
+          # THE VENDOR FETCH IS IN THE BUDGET (Codex round 4 on #273). VENDOR_S
+          # is the vendor fetch step's timeout-minutes in seconds; REVIEW_NEED
+          # is what the job uses after it: the largest codex pass with its kill
+          # grace (2700 + 30) and posting and cleanup (440). The refresh's lock
+          # wait reserves both; the vendor step starts no tree, and stops the
+          # one it fetches, once less than REVIEW_NEED would be left.
+          VENDOR_S=600
+          REVIEW_NEED=$(( 2700 + 30 + 440 ))
           lock_wait() {
             local start left
             start=$(cat "$WORK/job-start") || die "cannot read the job's start time ($WORK/job-start)"
@@ -2225,8 +2233,9 @@ jobs:
             # `codex login status` renews nothing (v5.4); one minimal model
             # call does, run in an empty directory so it reads no checkout.
             refresh_dir=$(mktemp -d) || die "cannot create a directory for the Codex refresh call"
-            # The refresh call, the module fetch, the largest review and posting.
-            wait_s=$(lock_wait $(( 130 + 360 + 2730 + 440 )))
+            # The refresh call, the module fetch, the vendor fetch, the largest
+            # review and posting.
+            wait_s=$(lock_wait $(( 130 + 360 + VENDOR_S + REVIEW_NEED )))
             rc=0
             flock -w "$wait_s" -E 75 "$CODEX_MASTER/.review.lock" \
               timeout -k 10 120 \
@@ -2687,6 +2696,7 @@ jobs:
         id: vendor
         if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' && steps.guard.outputs.nocode != 'true'
         continue-on-error: true
+        # VENDOR_S in lib.sh, in minutes; the refresh's lock wait reserves it.
         timeout-minutes: 10
         run: |
           # shellcheck source=/dev/null
@@ -2706,6 +2716,14 @@ jobs:
           total_kib=$(( 2 * 1024 * 1024 ))   # 2 GiB all trees together
           used_kib=0
           pinbad=""
+          # The step's time (VENDOR_S, lib.sh): it ends 60 s before its
+          # timeout-minutes, and early enough to leave the review REVIEW_NEED
+          # of the job's JOB_BUDGET.
+          job_start=$(cat "$WORK/job-start") || job_start=""
+          [[ $job_start =~ ^[0-9]+$ ]] || job_start=0
+          step_end=$(( $(date +%s) + VENDOR_S - 60 ))
+          review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED ))
+          [ "$review_end" -ge "$step_end" ] || step_end=$review_end
           # The scratch directory sits beside $DEPS, on its file system and
           # never under the runner's shared temporary directory; the cleanup
           # step removes it with $DEPS.
@@ -2776,8 +2794,8 @@ jobs:
             done
           }
           # fetch_bounded TREE URL PIN CAP: init TREE, fetch PIN from URL and
-          # check it out, within 180 s a git command, max_kib a file and CAP KiB
-          # in all; else sets why and returns 1.
+          # check it out, within 180 s a git command, max_kib a file, CAP KiB
+          # in all and the step's step_end; else sets why and returns 1.
           fetch_bounded() {
             local tree=$1 cap=$4 pid kib
             why=""
@@ -2795,6 +2813,12 @@ jobs:
                 killtree "$pid"
                 wait "$pid" 2>/dev/null || true
                 why="the tree with .git passed the $cap KiB limit while git ran"
+                return 1
+              fi
+              if [ "$(date +%s)" -ge "$step_end" ]; then
+                killtree "$pid"
+                wait "$pid" 2>/dev/null || true
+                why="stopped for time: the review needs the job's last $REVIEW_NEED s"
                 return 1
               fi
               sleep 0.5
@@ -2870,6 +2894,10 @@ jobs:
             [ "$cap" -le "$max_kib" ] || cap=$max_kib
             if [ "$cap" -le 0 ]; then
               miss "$name" "the vendor trees together reached the $total_kib KiB limit"
+              continue
+            fi
+            if [ $(( step_end - $(date +%s) )) -lt 30 ]; then
+              miss "$name" "skipped for time: less than 30 s of the vendor fetch is left before the review's $REVIEW_NEED s"
               continue
             fi
             tree="$scratch/$name"

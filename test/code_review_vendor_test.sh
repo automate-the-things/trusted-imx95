@@ -105,6 +105,19 @@ refused "no cap on the trees together" \
 	's.replace("cap=$(( total_kib - used_kib ))", "cap=$max_kib", 1)'
 refused "a scratch directory in /tmp" \
 	's.replace("scratch=\"$DEPS.vendor-scratch\"", "scratch=$(mktemp -d)", 1)'
+# The vendor fetch's time is in the job's budget (Codex round 4 on #273).
+refused "a login refresh that does not reserve the vendor fetch" \
+	's.replace("130 + 360 + VENDOR_S + REVIEW_NEED", "130 + 360 + REVIEW_NEED", 1)'
+refused "a vendor step allowance that is not its timeout-minutes" \
+	's.replace("          VENDOR_S=600\n", "          VENDOR_S=300\n", 1)'
+refused "a review need short of the largest codex pass" \
+	's.replace("REVIEW_NEED=$(( 2700 + 30 + 440 ))", "REVIEW_NEED=$(( 1500 + 30 + 440 ))", 1)'
+refused "a vendor step that ignores the job's budget" \
+	's.replace("          [ \"$review_end\" -ge \"$step_end\" ] || step_end=$review_end\n", "", 1)'
+refused "no time stop while git runs" \
+	's.replace("if [ \"$(date +%s)\" -ge \"$step_end\" ]; then", "if false; then", 1)'
+refused "no time check before a tree" \
+	's.replace("if [ $(( step_end - $(date +%s) )) -lt 30 ]; then", "if false; then", 1)'
 refused "a head pin taken unchecked" \
 	's.replace("[[ ${vals[0]} =~ ^[0-9a-f]{40}$ ]]", "[[ -n ${vals[0]} ]]", 1)'
 refused "no watchdog while git runs" \
@@ -135,7 +148,8 @@ mkdir -p "$bin"
 # file too; fail: fetch fails; mismatch:
 # HEAD is another commit; many: the checkout is 1500 files of 4 KiB; store:
 # the fetch writes 8 packs of 1 MiB; slow: the fetch writes a 256 KiB pack
-# every 0.05 s, up to 400 (counted in "written"), until it is killed.
+# every 0.05 s, up to 400 (counted in "written"), until it is killed; hang:
+# the fetch sleeps 60 s (its pid in "hung").
 cat > "$bin/git" <<'FAKE'
 #!/usr/bin/env bash
 here=$(dirname "$0")
@@ -148,6 +162,7 @@ fetch) printf '%s\n' "${!#}" > "$here/fetched"
 	mkdir -p .git/objects/pack
 	case "$mode" in
 	store) for i in $(seq 8); do head -c 1048576 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1; done ;;
+	hang) echo "$$" > "$here/hung"; sleep 60 ;;
 	slow) for i in $(seq 400); do
 			head -c 262144 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1
 			echo "$i" > "$here/written"; sleep 0.05
@@ -173,7 +188,7 @@ chmod +x "$bin/git" "$bin/chown"
 # "missing", or "link" (a symbolic link to a file that holds $pin).
 run_fetch() {
 	printf '%s\n' "$1" > "$bin/mode"
-	rm -f "$bin/fetched" "$bin/written"
+	rm -f "$bin/fetched" "$bin/written" "$bin/hung"
 	chmod -R u+w "$tmp/run" 2>/dev/null || true
 	rm -rf "$tmp/run"
 	mkdir -p "$tmp/run/work" "$tmp/run/deps" "$tmp/run/ws/src/some"
@@ -189,7 +204,12 @@ set -euo pipefail
 shopt -s inherit_errexit
 umask 077
 die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
+JOB_BUDGET=$(( 75 * 60 ))
+VENDOR_S=${T_VENDOR_S:-600}
+REVIEW_NEED=$(( 2700 + 30 + 440 ))
 LIB
+	# The job started T_AGO seconds ago (default: now).
+	echo $(( $(date +%s) - ${T_AGO:-0} )) > "$tmp/run/work/job-start"
 	# The base lists ${ntrees:-1} trees: tree, tree2, tree3 ...
 	local i t
 	: > "$tmp/run/work/vendor.trees"
@@ -307,6 +327,32 @@ if [ "$rc" -ne 0 ] && [ -f "$tmp/run/deps/vendor/tree@$pin/big.bin" ] &&
 	pass "over the budget of all trees together: the tree that passes it is dropped ($(grep -o 'vendor tree tree2: [^;]*' "$tmp/run/out"))"
 else
 	bad "the trees together: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
+fi
+
+# The job's time (Codex round 4 on #273). The job started 1310 s ago, so
+# only 20 s are left before the review's REVIEW_NEED: no tree is fetched,
+# and the prompt says why.
+T_AGO=1310 run_fetch ok
+if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [ ! -e "$tmp/run/deps/vendor/tree@$pin" ] &&
+	has "$tmp/run/out" "vendor tree tree: skipped for time" &&
+	has "$tmp/run/prompt" "skipped for time" &&
+	[ ! -e "$tmp/run/work/error" ] && [ ! -e "$tmp/run/deps.vendor-scratch" ]; then
+	pass "the review's time is near: the tree is skipped ($(grep -o 'vendor tree tree: [^;]*' "$tmp/run/out"))"
+else
+	bad "time near: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
+fi
+# A step of 92 s ends 32 s in: a fetch that hangs is stopped then, killed.
+t0=$(date +%s)
+T_VENDOR_S=92 run_fetch hang
+took=$(( $(date +%s) - t0 ))
+hung=$(cat "$bin/hung" 2>/dev/null || echo none)
+if [ "$rc" -ne 0 ] && [ "$took" -lt 50 ] && [ "$hung" != none ] && ! kill -0 "$hung" 2>/dev/null &&
+	[ ! -e "$tmp/run/deps/vendor/tree@$pin" ] &&
+	has "$tmp/run/out" "vendor tree tree: could not fetch https://github.com/nxp-imx/tree at $pin: stopped for time" &&
+	has "$tmp/run/prompt" "stopped for time" && [ ! -e "$tmp/run/deps.vendor-scratch" ]; then
+	pass "a fetch past the step's time is stopped in ${took} s and killed"
+else
+	bad "time out: rc=$rc took=$took hung=$hung $(tr '\n' ' ' < "$tmp/run/out")"
 fi
 
 # A fetch step that never ran: the prompt still says so.
