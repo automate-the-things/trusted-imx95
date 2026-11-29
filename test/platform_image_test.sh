@@ -459,4 +459,71 @@ expect "fetch: pin B over an ignored file it tracks is refused" test "$rc" -ne 0
 expect "fetch: the ignored file survives byte for byte" cmp -s "$tmp/secret.want" "$t2/sources/stub/secret.txt"
 expect "fetch: the layer is still at pin A" test "$(git -C "$t2/sources/stub" rev-parse HEAD)" = "$pa"
 
+# The wic image is reproducible (#160): the distro selects the project wks, and
+# the wks fixes every partition's --uuid, the ext4 and vfat --fsuuid and the disk id.
+wksname=$(conf_val "$distro" WKS_FILE || true)
+wks=$ROOT/platform-image/files/wic/$wksname
+expect "the distro sets WKS_FILE to a wks file of the layer" test -n "$wksname" -a -f "$wks"
+# OE-core's sanity check fails the build when the layer root holds wic/ (it wants files/wic).
+neg "the layer root has no wic/ directory (OE-core's sanity check refuses it)" test -e "$ROOT/platform-image/wic"
+# wks_fixed FILE: every part line has --uuid (a GUID); an ext4 part has a --fsuuid
+# (a UUID), a vfat part a 0x-prefixed 8-digit --fsuuid; the bootloader line a --diskid.
+wks_fixed() {
+	local l parts=0 disk=0 guid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		'#'*) continue ;;
+		part\ *)
+			parts=$((parts + 1))
+			[[ $l =~ --uuid[[:space:]]+$guid([[:space:]]|$) ]] || return 1
+			case $l in
+			*--fstype=ext4*) [[ $l =~ --fsuuid[[:space:]]+$guid([[:space:]]|$) ]] || return 1 ;;
+			*--fstype=vfat*) [[ $l =~ --fsuuid[[:space:]]+0x[0-9a-f]{8}([[:space:]]|$) ]] || return 1 ;;
+			esac
+			# A filesystem partition without --fixed-size is sized from the
+			# build host's directory (du), which differs between hosts.
+			case $l in
+			*--fstype=*) [[ $l =~ --fixed-size[[:space:]]+[0-9]+([[:space:]]|$) ]] || return 1 ;;
+			esac
+			;;
+		bootloader*) [[ $l =~ --diskid[[:space:]]+$guid([[:space:]]|$) ]] && disk=1 ;;
+		esac
+	done <"$1"
+	[ "$parts" -ge 3 ] && [ "$disk" -eq 1 ]
+}
+expect "the wks fixes every partition's --uuid, the ext4 and vfat --fsuuid and the disk id" wks_fixed "$wks"
+sed 's/ --fsuuid 0x[0-9a-f]*//' "$wks" >"$nt/wks.novfat"
+neg "a vfat partition without a fixed volume id is caught" wks_fixed "$nt/wks.novfat"
+sed 's/ --uuid [0-9a-f-]*//' "$wks" >"$nt/wks.nouuid"
+neg "a partition without --uuid is caught" wks_fixed "$nt/wks.nouuid"
+sed '/--fstype=ext4/s/ --fixed-size [0-9]*//' "$wks" >"$nt/wks.nosize"
+neg "an ext4 partition sized from the build host (no --fixed-size) is caught" wks_fixed "$nt/wks.nosize"
+
+# imx-boot reproducibility (#160): the imx-oei and imx-system-manager makefiles write the
+# build time with plain date, which ignores SOURCE_DATE_EPOCH; each bbappend carries a patch
+# that rewrites all three date calls of its build_info.mak.
+fw_date_pinned() { # recipe-dir bbappend-name
+	local d=$1 b=$2 p
+	p=$d/files/0001-build-info-use-source-date-epoch.patch
+	[ -f "$d/$b" ] && [ -f "$p" ] || return 1
+	grep -Eq '^FILESEXTRAPATHS:prepend := "\$\{THISDIR\}/files:"$' "$d/$b" || return 1
+	grep -Eq '^SRC_URI \+= "file://0001-build-info-use-source-date-epoch\.patch"$' "$d/$b" || return 1
+	grep -Eq '^Upstream-Status: ' "$p" || return 1 # OE-core's patch-status QA fails do_patch without it
+	[ "$(grep -Ec '^-.*\$\(AT\)date \+' "$p")" -eq 3 ] || return 1
+	[ "$(grep -Ec '^\+.*\$\(AT\)date -u -d @\$\(SOURCE_DATE_EPOCH\) \+' "$p")" -eq 3 ] || return 1
+	! grep -Eq '^\+.*\$\(AT\)date \+' "$p"
+}
+bsp=$ROOT/platform-image/recipes-bsp
+expect "imx-oei builds its firmware time from SOURCE_DATE_EPOCH (bbappend + patch)" \
+	fw_date_pinned "$bsp/imx-oei" 'imx-oei_%.bbappend'
+expect "imx-system-manager builds its firmware time from SOURCE_DATE_EPOCH (bbappend + patch)" \
+	fw_date_pinned "$bsp/imx-system-manager" 'imx-system-manager_%.bbappend'
+rm -rf "$nt/bsp"
+cp -R "$bsp" "$nt/bsp"
+sed -i '/^SRC_URI/d' "$nt/bsp/imx-oei/imx-oei_%.bbappend"
+neg "a bbappend that does not add the patch is caught" fw_date_pinned "$nt/bsp/imx-oei" 'imx-oei_%.bbappend'
+sed -i 's/ -u -d @[$](SOURCE_DATE_EPOCH)//' "$nt/bsp/imx-system-manager/files/0001-build-info-use-source-date-epoch.patch"
+neg "a patch that leaves a plain date call is caught" fw_date_pinned "$nt/bsp/imx-system-manager" 'imx-system-manager_%.bbappend'
+rm -rf "$nt/bsp"
+
 finish

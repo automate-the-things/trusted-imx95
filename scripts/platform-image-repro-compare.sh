@@ -8,6 +8,12 @@
 # Then build-info.txt must be readable, carry SOURCE_DATE_EPOCH and a layer
 # revision, and match line by line, ignoring only build_seconds= (it differs
 # every run).
+# The one exception to byte-for-byte: a *.spdx.json SBOM is compared after a
+# normalisation (python3, stdlib only): blank-node ids (CreationInfo numbering)
+# renumbered by their content, every list sorted by SPDX id or name. BitBake
+# emits the same graph in a different order and numbering on each run; nothing
+# else is dropped, so a changed version, licence, hash or relationship still
+# differs. The bytes of each SBOM are still checked against its SHA256SUMS.
 # At least one artefact must be compared: two empty SHA256SUMS fail.
 # Exit 0: "platform-image-repro: OK, N artefacts identical" (N >= 1); 1: each
 # difference named with both values; 2: usage error. No network, no bitbake.
@@ -68,10 +74,275 @@ norm() {
 		printf '%s\n' "$1"
 	fi
 }
+# spdx_hash FILE: the sha256 of FILE's SPDX JSON in a canonical form: blank-node
+# ids ("_:...", the CreationInfo numbering) renumbered by the content of the
+# node they name, every list sorted by SPDX id or name (then by content), keys
+# sorted. In every id and id reference the per-build task hash is replaced by the
+# constant UNIHASH: OE-core's SPDX 3.0 writer builds an id as
+# "<SPDX_NAMESPACE_PREFIX>/<PN>-<uuid5>/<BB_UNIHASH>/<suffix>..." (meta/lib/oe/
+# sbom30.py new_spdxid, l.358-364 at OE-core 5d1aa5c8; its alias ids already
+# carry the literal UNIHASH), so the hash is the 64-hex segment directly after
+# the "<PN>-<uuid>" segment. The same graph built twice keeps ids that differ
+# only there. The replacement applies only to a value under an id key ("@id",
+# "spdxId", "SPDXID") and to a string that equals such an id elsewhere in the
+# document (a reference); any other string, a download location for one, is left
+# untouched, so a digest differing there still shows. Also constants: the owner
+# segment of a licence id and a CreationInfo "created" time (see LICOWNER and
+# unihash below). The hash ending a relationship id is replaced by a sha256 of
+# that relationship's own normalised content, and every reference to the old id
+# is rewritten through that mapping, so relationships with different content
+# (from, to, type) keep different ids and a changed reference still shows. A
+# relationship that references another relationship is refused (exit 1,
+# "unsupported: relationship references relationship <id>"): canonical ids of
+# such a graph, a cycle above all, need graph canonicalisation (see relids
+# below). The image build
+# stamp (".rootfs-<14 digits>") is replaced only in such an id and in the value
+# of a "name" key, never in another field (a download location, a version; see
+# STAMP and unihash below). Nothing else is removed. Fails (exit 1) when FILE is
+# not a JSON document.
+read -r -d '' SPDX_NORMALISE_PY <<'PYEOF' || true
+import hashlib, json, re, sys
+
+IDK = ("@id", "spdxId", "SPDXID")
+
+# "/<PN>-<uuid 8-4-4-4-12>/<64 hex>" followed by "/" or the end of the string.
+UNIHASH = re.compile(
+    r"(/[^/]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+    r"/[0-9a-f]{64}(?=/|$)"
+)
+
+
+# A licence-expression element is shared between recipe documents: its id sits
+# under the namespace of whichever recipe's task ran first, which changes from
+# run to run, so the owner segment is replaced by a constant. A relationship id
+# ends in a hash that varies from run to run; it is NOT replaced by one
+# constant (that would give every relationship of a namespace the same id and
+# collapse the references to them). Instead each relationship gets an id
+# derived from its own normalised content (see relids below), and every
+# reference to the old id is rewritten through that old -> new mapping. A
+# relationship that references another relationship is refused (see relids).
+LICOWNER = re.compile(r"/spdxdocs/[^/]+/UNIHASH/license/")
+RELHASH = re.compile(r"(/UNIHASH/relationship/)[^/]+$")
+STAMP = re.compile(r"([._]rootfs)-[0-9]{14}(?![0-9])")
+
+# The generated image's own elements are the document, the SBOM and the image
+# files (SpdxDocument, software_Sbom, software_File); their ids sit under the
+# document, sbom or image segment of the image namespace and carry the build
+# stamp. STAMP is replaced only in such an id (and in a reference to one) and
+# in the "name" of an element that has such an id. Any other element (a
+# package named "sdk.rootfs-<14 digits>") keeps its stamp, so two builds that
+# differ in it still differ.
+IMGID = re.compile(
+    r"^[a-z]+://[^/]+/spdxdocs/[^/]+/[^/]+/(?:document|sbom|image)/[^/]+$"
+)
+
+# The only places a string is read as a reference to an element: the value of
+# one of these keys (SPDX 3 relationship ends, root elements, creation info and
+# its creators) and the "value" of a DictionaryEntry (a licence id -> licence
+# text element). A string elsewhere that happens to equal an element id, such
+# as a software_downloadLocation, is plain data and is never rewritten.
+REFK = (
+    "from", "to", "rootElement", "element",
+    "creationInfo", "createdBy", "createdUsing",
+)
+
+
+def isref(key, parent):
+    if key in REFK:
+        return True
+    return key == "value" and isinstance(parent, dict) and parent.get("type") == "DictionaryEntry"
+
+
+def isimage(o):
+    return isinstance(o, dict) and any(
+        isinstance(o.get(k), str) and IMGID.match(o[k]) for k in IDK
+    )
+
+
+def fixid(s):
+    s = UNIHASH.sub(r"\1/UNIHASH", s)
+    return LICOWNER.sub("/spdxdocs/OWNER/UNIHASH/license/", s)
+
+
+def collect(o, ids):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k in IDK and isinstance(v, str):
+                ids.add(v)
+            collect(v, ids)
+    elif isinstance(o, list):
+        for v in o:
+            collect(v, ids)
+
+
+def unihash(o, ids, key=None, parent=None):
+    # Only a value under an id key, or a string equal to a collected id under a
+    # reference key (see REFK), is rewritten; every other string is left as it
+    # is, whatever it equals. The image build stamp is replaced only in an id
+    # of the image's own elements and in their "name" (see IMGID), never in
+    # any other field or element.
+    if isinstance(o, dict):
+        r = {k: unihash(v, ids, k, o) for k, v in o.items()}
+        # An element that several recipe documents write (a recipe, a CVE, a
+        # licence) keeps the CreationInfo of whichever document the SBOM merge
+        # saw first, so the "created" time of a CreationInfo node varies with
+        # task order; it is replaced by a constant (SOURCE_DATE_EPOCH is
+        # compared through build-info.txt).
+        if r.get("type") == "CreationInfo" and "created" in r:
+            r["created"] = "CREATED"
+        return r
+    if isinstance(o, list):
+        return [unihash(v, ids, key, parent) for v in o]
+    if isinstance(o, str):
+        isid = key in IDK or (isref(key, parent) and o in ids)
+        if (isid and IMGID.match(o)) or (key == "name" and isimage(parent)):
+            # IMAGE_VERSION_SUFFIX: 14 digits after ".rootfs-" or "_rootfs-".
+            o = STAMP.sub(r"\1-STAMP", o)
+        return fixid(o) if isid else o
+    return o
+
+
+def canon(o):
+    return json.dumps(o, sort_keys=True, separators=(",", ":"))
+
+
+def blank(s):
+    return isinstance(s, str) and s.startswith("_:")
+
+
+def strip(o):
+    # Content with every blank id replaced by one constant, so a node's rank
+    # does not depend on the numbering of any node.
+    if isinstance(o, dict):
+        return {k: strip(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [strip(v) for v in o]
+    return "_:" if blank(o) else o
+
+
+defs = {}
+
+
+def walk(o):
+    if isinstance(o, dict):
+        for k in IDK:
+            if blank(o.get(k)) and o[k] not in defs:
+                defs[o[k]] = canon(strip({a: b for a, b in o.items() if a != k}))
+        for v in o.values():
+            walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            walk(v)
+
+
+def sortkey(x):
+    ident = ""
+    if isinstance(x, dict):
+        for k in IDK + ("name",):
+            if isinstance(x.get(k), str):
+                ident = x[k]
+                break
+    return (ident, canon(x))
+
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        doc = json.load(fh)
+except (OSError, ValueError) as e:
+    print("not a readable JSON document: %s" % e, file=sys.stderr)
+    sys.exit(1)
+allids = set()
+collect(doc, allids)
+doc = unihash(doc, allids)
+walk(doc)
+rank = {c: i for i, c in enumerate(sorted(set(defs.values())))}
+new = {old: "_:n%d" % rank[c] for old, c in defs.items()}
+
+
+def rewrite(o, m, key=None, parent=None):
+    # Old id -> new id, applied to a definition (an id key) and to a reference
+    # (a REFK key), never to any other string.
+    if isinstance(o, dict):
+        return {k: rewrite(v, m, k, o) for k, v in o.items()}
+    if isinstance(o, list):
+        return sorted((rewrite(v, m, key, parent) for v in o), key=sortkey)
+    if isinstance(o, str) and (key in IDK or isref(key, parent)):
+        return m.get(o, o)
+    return o
+
+
+def reldefs(o, defs):
+    # Old relationship id -> the relationship's content without its id. If an
+    # id is defined twice, the smaller content wins, whatever the order.
+    if isinstance(o, dict):
+        for k in IDK:
+            v = o.get(k)
+            if isinstance(v, str) and RELHASH.search(v):
+                c = {a: b for a, b in o.items() if a != k}
+                if v not in defs or canon(c) < canon(defs[v]):
+                    defs[v] = c
+        for v in o.values():
+            reldefs(v, defs)
+    elif isinstance(o, list):
+        for v in o:
+            reldefs(v, defs)
+
+
+def strs(o, key=None, parent=None):
+    # The strings read as references (a REFK key, or the value of a
+    # DictionaryEntry), the same set the id rewrite and STAMP use. Every other
+    # field (name, summary, description, ...) is plain data: a description that
+    # equals or ends like a relationship id is not a reference.
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield from strs(v, k, o)
+    elif isinstance(o, list):
+        for v in o:
+            yield from strs(v, key, parent)
+    elif isinstance(o, str) and isref(key, parent):
+        yield o
+
+
+def relids(o):
+    # Old relationship id -> a canonical id: the sha256 of the relationship's
+    # normalised content (its own id removed). That is only well defined when a
+    # relationship refers to elements, never to another relationship: ids of
+    # relationships that refer to one another (a chain, and above all a cycle)
+    # would need a canonical labelling of the whole graph, and an id derived
+    # round by round collapses distinct cycles or depends on the order of the
+    # old ids. Such a document is refused, which is the safe answer for a gate
+    # that publishes on a pass. (The SBOMs this build writes have no such
+    # reference.)
+    defs = {}
+    reldefs(o, defs)
+    for old, c in sorted(defs.items()):
+        for s in strs(c):
+            if s in defs or RELHASH.search(s):
+                print("unsupported: relationship references relationship %s" % s,
+                      file=sys.stderr)
+                sys.exit(1)
+    m = {}
+    for old, c in defs.items():
+        h = hashlib.sha256(canon(c).encode("utf-8")).hexdigest()
+        m[old] = RELHASH.sub(lambda g: g.group(1) + h, old)
+    return m
+
+
+doc = rewrite(doc, new)
+relmap = relids(doc)
+print(hashlib.sha256(canon(rewrite(doc, relmap)).encode("utf-8")).hexdigest())
+PYEOF
+spdx_hash() {
+	command -v python3 >/dev/null 2>&1 || {
+		say "python3 is needed to compare an SBOM"
+		return 1
+	}
+	python3 -I -c "$SPDX_NORMALISE_PY" "$1"
+}
 names_a=()
 names_b=()
 load() {
-	local p=$1 dir=$2 line h n k f got
+	local p=$1 dir=$2 line h n k f got nh
 	local -n names=names_$p hashes=hash_$p listed=listed_$p
 	if [ ! -f "$dir/SHA256SUMS" ]; then
 		fail "$dir has no SHA256SUMS"
@@ -97,6 +368,15 @@ load() {
 		got=$(sha256sum <"$dir/$n")
 		got=${got%% *}
 		[ "$got" = "$h" ] || fail "$n: bytes do not match $dir/SHA256SUMS (listed $h, actual $got)"
+		case $n in
+		*.spdx.json)
+			if nh=$(spdx_hash "$dir/$n"); then
+				hashes["$k"]=$nh
+			else
+				fail "$n: cannot normalise the SBOM in $dir"
+			fi
+			;;
+		esac
 	done <"$dir/SHA256SUMS"
 	for f in "$dir"/*; do
 		[ -e "$f" ] || [ -L "$f" ] || continue
