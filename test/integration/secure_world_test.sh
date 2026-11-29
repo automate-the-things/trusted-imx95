@@ -2,7 +2,8 @@
 # The secure-world row end to end through make, in a fixture copy of the
 # repository (make integration-test-secure-world): the committed
 # secure-world/bsp.lock checks, and make refuses, before anything is fetched,
-# a lock that breaks owner rulings 771 and 1234 (docs/SPEC.md, secure-world
+# a lock whose source host is not github.com or developer.arm.com, and a lock
+# that breaks owner rulings 771 and 1234 (docs/SPEC.md, secure-world
 # row): a BL31 source that is not NXP's imx-atf (upstream Arm TF-A included),
 # an imx-atf tag that is not the BSP release's, or an OP-TEE OS that is
 # not NXP's BSP OP-TEE. Offline; runs as uid 10001 on a
@@ -49,7 +50,12 @@ for c in \
 	IFS='|' read -r name from to want <<<"$c"
 	lock=$(badlock "$name" "$from" "$to")
 	run make -s -C "$repo" secure-world-check-lock SW_LOCK="$lock"
-	check "make secure-world-check-lock: a lock with $name is refused" nonzero "$want" "owner ruling"
+	# A ruling refusal names the ruling; a host refusal names the allow-list.
+	case "$want" in
+	*"allow-list"*) cite="(github.com, developer.arm.com)" ;;
+	*) cite="owner ruling" ;;
+	esac
+	check "make secure-world-check-lock: a lock with $name is refused" nonzero "$want" "$cite"
 	# make secure-world stops at the lock: no work directory, nothing published.
 	run make -s -C "$repo" secure-world SW_LOCK="$lock" \
 		SW_WORK="$TMP_ROOT/$name/work" SW_OUT="$TMP_ROOT/$name/out" SW_CACHE="$TMP_ROOT/$name/cache"
