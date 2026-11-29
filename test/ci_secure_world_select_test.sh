@@ -112,6 +112,7 @@ for p in \
 	secure-world/bsp.lock \
 	secure-world/sub/dir/file \
 	scripts/secure-world-build.sh \
+	scripts/ftpm-nv-select.sh \
 	scripts/tool-pins.sh \
 	scripts/in-toolchain-image.sh \
 	scripts/image-tag.sh \
