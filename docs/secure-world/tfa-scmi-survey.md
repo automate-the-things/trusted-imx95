@@ -83,7 +83,8 @@ section 6).
 
 Traced 2026-11-24 against the pins: imx-atf `af9eb2c1748ee3abc0ead7dc76e462f50c573036`
 (`secure-world/bsp.lock`), built as `scripts/secure-world-build.sh` builds it
-(`make PLAT=imx95 SPD=opteed bl31`, no other option), and imx-sm
+(`make PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31` under `env -i`; the BL32 pair
+changes no handler below), and imx-sm
 `eec232878ab7dd460f5a8f3767d39dc7e9412efa` with `configs/other/mx95frdm-pro.cfg`
 (`system-manager/sm.lock`). "atf" and "sm" below are those two commits; line
 numbers are 1-based. `platform.mk` (atf `plat/imx/imx9/imx95/platform.mk:30-31,42-43`)

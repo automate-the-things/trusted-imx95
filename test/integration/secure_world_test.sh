@@ -39,7 +39,9 @@ optee_repo=OPTEE_REPO=https://github.com/nxp-imx/imx-optee-os.git
 
 for c in \
 	"forkrepo|$tfa_repo|TFA_REPO=https://github.com/example/atf.git|is not NXP's imx-atf" \
-	"uprepo|$tfa_repo|TFA_REPO=https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git|is not NXP's imx-atf" \
+	"uprepo|$tfa_repo|TFA_REPO=https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git|host git.trustedfirmware.org is not on the allow-list" \
+	"armrepo|$tfa_repo|TFA_REPO=https://github.com/ARM-software/arm-trusted-firmware.git|is not NXP's imx-atf" \
+	"hostrepo|$tfa_repo|TFA_REPO=https://gitlab.com/nxp-imx/imx-atf.git|host gitlab.com is not on the allow-list" \
 	"othertag|$tfa_tag|TFA_TAG=lf-6.12.20-2.0.0|is not the BSP release LF_RELEASE" \
 	"rctag|$tfa_tag|TFA_TAG=lf-6.18.37-rc0|is not an imx-atf release tag" \
 	"uptag|$tfa_tag|TFA_TAG=v2.15.0|is not an imx-atf release tag" \

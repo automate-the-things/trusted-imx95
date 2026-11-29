@@ -161,6 +161,12 @@ edit_uprepo() {
 }
 edit_armrepo() { [[ "$1" == TFA_REPO=* ]] && echo TFA_REPO=https://github.com/ARM-software/arm-trusted-firmware.git || printf '%s\n' "$1"; }
 edit_othertag() { [[ "$1" == TFA_TAG=* ]] && echo TFA_TAG=lf-6.12.20-2.0.0 || printf '%s\n' "$1"; }
+# Hosts outside the allow-list (github.com, developer.arm.com), in any URL pin.
+edit_hostlook() { [[ "$1" == TOOLCHAIN_URL=* ]] && echo TOOLCHAIN_URL=https://github.com.example.net/t.tar.xz || printf '%s\n' "$1"; }
+edit_hostmirror() { [[ "$1" == MSTPM_REPO=* ]] && echo MSTPM_REPO=https://gitlab.com/microsoft/ms-tpm-20-ref.git || printf '%s\n' "$1"; }
+edit_hostuser() { [[ "$1" == OPTEE_REPO=* ]] && echo OPTEE_REPO=https://u@github.com/nxp-imx/imx-optee-os.git || printf '%s\n' "$1"; }
+edit_hostport() { [[ "$1" == FTPM_REPO=* ]] && echo FTPM_REPO=https://github.com:8443/OP-TEE/optee_ftpm.git || printf '%s\n' "$1"; }
+edit_hostbare() { [[ "$1" == META_IMX_REPO=* ]] && echo META_IMX_REPO=https://github.com || printf '%s\n' "$1"; }
 edit_upoptee() { [[ "$1" == OPTEE_REPO=* ]] && echo OPTEE_REPO=https://github.com/OP-TEE/optee_os.git || printf '%s\n' "$1"; }
 
 for c in \
@@ -194,6 +200,11 @@ for c in \
 	"smendalign|SM_SECURE_END + 1 must be 2 MiB aligned" \
 	"forkrepo|is not NXP's imx-atf" \
 	"uprepo|TFA_REPO host git.trustedfirmware.org is not on the allow-list" \
+	"hostlook|TOOLCHAIN_URL host github.com.example.net is not on the allow-list" \
+	"hostmirror|MSTPM_REPO host gitlab.com is not on the allow-list" \
+	"hostuser|OPTEE_REPO must be an https URL with a path" \
+	"hostport|FTPM_REPO must be an https URL with a path" \
+	"hostbare|META_IMX_REPO must be an https URL with a path" \
 	"armrepo|is not NXP's imx-atf, https://github.com/nxp-imx/imx-atf.git, the only BL31 source" \
 	"othertag|TFA_TAG lf-6.12.20-2.0.0 is not the BSP release LF_RELEASE lf-6.18.37-2.1.0" \
 	"rctag|TFA_TAG lf-6.18.37-rc0 is not an imx-atf release tag" \
@@ -524,6 +535,45 @@ expect "the fTPM TA is an early TA" has "$optee_line" "EARLY_TA_PATHS=$TMP_ROOT/
 expect "the PKCS#11 TA is an early TA" has "$optee_line" "CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee"
 expect "the fTPM TA keeps its NV in REE FS storage" has "$ftpm_line" "CFG_FTPM_TA_TEE_STORAGE_ID=TEE_STORAGE_PRIVATE_REE"
 expect "PKCS#11 is built" has "$optee_line" "CFG_PKCS11_TA=y"
+# (e) every OP-TEE make call (dev kit and image, both builds) carries the
+# hardening flags, and none carries the opposite value.
+all_optee_hardened() {
+	local l f n=0
+	while IFS= read -r l; do
+		[[ "$l" == *"/optee "* ]] || continue
+		n=$((n + 1))
+		for f in CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y; do
+			[[ " $l " == *" $f "* ]] || return 1
+		done
+		[[ "$l" != *CFG_TEE_CORE_DEBUG=y* && "$l" != *CFG_CORE_ASLR=n* ]] || return 1
+	done <<<"$1"
+	[ "$n" -ge 4 ]
+}
+expect "every OP-TEE make call sets debug off, ASLR and the stack protector" all_optee_hardened "$mlog"
+not_hardened() { ! all_optee_hardened "$1"; }
+expect "a make log without CFG_CORE_ASLR=y fails the hardening check" not_hardened "${mlog//CFG_CORE_ASLR=y/}"
+expect "build-info records the OP-TEE hardening" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
+	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y"
+expect "build-info records the vendor make environment" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
+	"vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
+
+# (d) the vendor makes run under env -i: a caller's CFLAGS, MAKEFLAGS, CC,
+# CROSS_COMPILE or LD_PRELOAD-free junk never reaches make. The stub logs the
+# names of the variables it was started with (bash adds PWD, SHLVL, _).
+fullrun leak "$oklock" CFLAGS=-O0 MAKEFLAGS=-k CC=/leaked-by-caller/cc CROSS_COMPILE=/leaked-by-caller/ LEAKME=1
+check "a build with CFLAGS, MAKEFLAGS and CC in the environment still builds" 0 "secure-world-build: OK"
+only_allowed_env() {
+	local l n=0
+	while IFS= read -r l; do
+		n=$((n + 1))
+		[ "$l" = "HOME LC_ALL OLDPWD PATH PWD SHLVL SOURCE_DATE_EPOCH TZ _ " ] ||
+			[ "$l" = "HOME LC_ALL PATH PWD SHLVL SOURCE_DATE_EPOCH TZ _ " ] || return 1
+	done <"$1"
+	[ "$n" -ge 8 ]
+}
+expect "every vendor make sees only the allow-listed variables" only_allowed_env "$TMP_ROOT/leak/make.log.env"
+no_leaked_args() { [[ "$(<"$1")" != *"/leaked-by-caller/"* ]]; }
+expect "no make command line carries the caller's CC or CROSS_COMPILE" no_leaked_args "$TMP_ROOT/leak/make.log"
 
 has_line() {
 	local l
@@ -705,7 +755,9 @@ optee_config_digest() {
 	while IFS= read -r l; do
 		if [[ "$l" == "optee_flags=("* ]]; then on=1; fi
 		if [[ "$l" == "ftpm_uuid="* || "$l" == "pkcs11_uuid="* ]]; then acc+="$l"$'\n'; fi
-		if [[ "$l" == "step "*" make "* ]]; then on=2; fi
+		if [[ "$l" =~ ^step\ [a-z0-9-]+\ v?make\  ]]; then on=2; fi
+		# vmake's body: the env -i allow-list every vendor make runs under.
+		if [[ "$l" == "vmake_path="* || "$l" == "vmake() {" ]]; then on=3; fi
 		if [ "$on" != 0 ]; then
 			l=${l//$'\t'/ }
 			while [[ "$l" == *"  "* ]]; do l=${l//  / }; done
@@ -713,6 +765,7 @@ optee_config_digest() {
 		fi
 		if [ "$on" = 1 ] && [[ "$l" == ")" ]]; then on=0; fi
 		if [ "$on" = 2 ] && [[ "$l" != *"\\" ]]; then on=0; fi
+		if [ "$on" = 3 ] && [[ "$l" == "vmake_path="* || "$l" == "}" ]]; then on=0; fi
 	done <"$sc"
 	printf '%s' "$acc" | sha256sum | cut -d' ' -f1
 }
