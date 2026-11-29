@@ -249,8 +249,8 @@ The counter split cannot be read through these calls, so the backend reports it 
 `counter_split_confirmed` after confirming it on the device. It is false by default, so nothing is reported
 rollback-protected on an unconfirmed split.
 
-**The `ele_client` command** (`ele_client [--split-confirmed] <store-id> <nonce-fd> gen | sign <key-id> <msg> | del
-<key-id>`) is the front end of this backend; it widens the row beyond the host stub, at the coordinator's resume brief
+**The `ele_client` command** (`ele_client [--split-confirmed] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> |
+del <key-id>`) is the front end of this backend; it widens the row beyond the host stub, at the coordinator's resume brief
 2. The nonce is an access credential for the key store, so it is read from a file
 descriptor (`3<nonce-file`; a terminal is refused) and never from the arguments, where a process listing would show
 it. Every number (store id, descriptor, key id) is parsed strictly (decimal or `0x` hex, no sign, no space, no
@@ -259,8 +259,14 @@ trailing character, at most `UINT32_MAX`) and the whole command line is checked 
 counter split is configured on the device; without it nothing is rollback-protected, and generate is refused before any
 HSM call is made (a test asserts zero generate calls on the double).
 
+**The message to sign** comes from a file descriptor too (`sign <key-id> <msg-fd>`, e.g. `6<msg-file`), never from the
+arguments. The descriptor follows the nonce's rules: at most 1023, and it must differ from `<nonce-fd>`. A terminal
+is refused. The message is read to EOF, before the nonce and before any HSM service is opened. It may be empty and is
+at most 65536 bytes; a longer message is refused, never truncated. A read failure exits 2 with `ele_client: cannot read
+the message from fd N`. A message on the command line is a usage error (exit 2), and tests check both.
+
 **`sign` output.** `sign` writes the signature bytes to stdout as one line of lowercase hex, or as raw bytes with
-`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg>`; `--raw` is refused on any other command). A test
+`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg-fd>`; `--raw` is refused on any other command). A test
 compares the output with the double's known signature bytes exactly.
 
 **Nonce handling.** The command first sets the process non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`) and `RLIMIT_CORE` to

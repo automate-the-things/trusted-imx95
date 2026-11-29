@@ -20,16 +20,24 @@ struct ele_cli_cmd {
 	int nonce_fd;
 	enum ele_cli_op op;
 	uint32_t key_id;
-	const char *msg;
+	int msg_fd; /* sign: the message is read from this descriptor */
 };
 
 /* Decimal digits, or 0x and hex digits. No sign, no space, no trailing
  * character, no overflow, at most UINT32_MAX. Returns 0 or -1. */
 int ele_parse_u32(const char *s, uint32_t *out);
 
-/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg> | del <key-id>.
- * --raw is for sign only. Returns 0 or -1; nothing is opened here. */
+/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>.
+ * --raw is for sign only. Both descriptors are at most 1023 and differ; the
+ * message is never an argument. Returns 0 or -1; nothing is opened here. */
 int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd);
+
+/* The largest message sign accepts, in bytes. */
+#define ELE_MSG_MAX 65536
+/* Reads the message to sign from fd to EOF into buf (cap bytes). A terminal,
+ * a read error or more than cap bytes returns -1; on 0, *len is the length
+ * (possibly 0). */
+int ele_cli_read_msg(int fd, uint8_t *buf, size_t cap, size_t *len);
 
 /* The one home of the credential: the text read from the descriptor and the
  * parsed value, in an anonymous mapping of its own that is locked (mlock)

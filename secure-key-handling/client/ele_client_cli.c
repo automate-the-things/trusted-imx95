@@ -4,7 +4,7 @@
  * never a key: a key is an id.
  *
  *   ele_client <store-id> <nonce-fd> gen
- *   ele_client [--raw] <store-id> <nonce-fd> sign <key-id> <message>
+ *   ele_client [--raw] <store-id> <nonce-fd> sign <key-id> <msg-fd>
  *       the signature on stdout: one line of lowercase hex, or --raw bytes
  *   ele_client <store-id> <nonce-fd> del <key-id>
  * The nonce is a credential: read from the descriptor, never from argv.
@@ -23,8 +23,9 @@
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg> | del <key-id>\n"
-			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n");
+	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>\n"
+			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
+			"       sign reads the message from <msg-fd> to EOF (e.g. 4<msg-file; another fd, at most 65536 bytes), never from arguments\n");
 	return 2;
 }
 
@@ -38,6 +39,8 @@ int main(int argc, char **argv)
 	uint32_t id = 0;
 	uint8_t sig[128] = { 0 };
 	size_t n = sizeof(sig), i;
+	static uint8_t msg[ELE_MSG_MAX];
+	size_t msg_len = 0;
 	int rc = 1;
 
 	/* No core file and no ptrace may carry the credential; the one copy of
@@ -68,6 +71,13 @@ int main(int argc, char **argv)
 	if (cmd.op == ELE_CLI_GEN && !cmd.split_confirmed) {
 		fprintf(stderr, "ele_client: generate refused: the counter split is not confirmed (--split-confirmed); failed\n");
 		return 1;
+	}
+	/* The message to sign comes from its descriptor, never from argv, and is
+	 * read whole before the credential and before any HSM call. */
+	if (cmd.op == ELE_CLI_SIGN && ele_cli_read_msg(cmd.msg_fd, msg, sizeof(msg), &msg_len) != 0) {
+		fprintf(stderr, "ele_client: cannot read the message from fd %d (a file or pipe, not a terminal; at most %d bytes)\n",
+			cmd.msg_fd, ELE_MSG_MAX);
+		return 2;
 	}
 	/* Locked storage first: when it cannot be locked the credential is never read. */
 	rc = ele_cli_open_nonce(cmd.nonce_fd, &slot);
@@ -106,7 +116,7 @@ int main(int argc, char **argv)
 		}
 		break;
 	case ELE_CLI_SIGN:
-		rc = ele_sign(&cl, cmd.key_id, (const uint8_t *)cmd.msg, strlen(cmd.msg), sig, &n) == 0 ? 0 : 1;
+		rc = ele_sign(&cl, cmd.key_id, msg, msg_len, sig, &n) == 0 ? 0 : 1;
 		if (rc == 0 && cmd.raw) {
 			/* The signature bytes, exactly, on stdout. */
 			if (fwrite(sig, 1, n, stdout) != n || ferror(stdout))

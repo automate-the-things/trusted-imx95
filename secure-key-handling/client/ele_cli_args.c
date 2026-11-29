@@ -85,7 +85,11 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->op = ELE_CLI_SIGN;
 		if (ele_parse_u32(argv[4], &cmd->key_id) != 0)
 			return -1;
-		cmd->msg = argv[5];
+		/* The message comes from a descriptor, like the nonce, never from
+		 * argv: a message argument is not a number and is refused here. */
+		if (ele_parse_u32(argv[5], &fd) != 0 || fd > 1023 || (int)fd == cmd->nonce_fd)
+			return -1;
+		cmd->msg_fd = (int)fd;
 	} else if (!strcmp(argv[3], "del") && argc == 5) {
 		cmd->op = ELE_CLI_DEL;
 		if (ele_parse_u32(argv[4], &cmd->key_id) != 0)
@@ -95,6 +99,40 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 	}
 	if (raw && cmd->op != ELE_CLI_SIGN)
 		return -1;
+	return 0;
+}
+
+int ele_cli_read_msg(int fd, uint8_t *buf, size_t cap, size_t *len)
+{
+	size_t n = 0;
+	ssize_t r;
+	uint8_t extra;
+
+	if (!buf || !len || isatty(fd))
+		return -1;
+	/* To EOF, bounded by cap: one byte more than cap is a refusal, never a
+	 * silently truncated message. An empty message is allowed. */
+	while (n < cap) {
+		r = read(fd, buf + n, cap - n);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			return -1;
+		if (r == 0) {
+			*len = n;
+			return 0;
+		}
+		n += (size_t)r;
+	}
+	for (;;) {
+		r = read(fd, &extra, 1);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r != 0)
+			return -1;
+		break;
+	}
+	*len = n;
 	return 0;
 }
 

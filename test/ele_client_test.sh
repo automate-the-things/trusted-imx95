@@ -245,11 +245,13 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "del that commits with the strict acknowledgement exits 0" 0 "deleted "
 	run "$tmp/ele_cli_ok" 5 3 gen 3<"$tmp/nonce"
 	check "gen with the split unconfirmed still fails on the double" 1 "refused"
-	cli() { # cli ERR ARGS...: run with nonce on fd 3, the double's log in $tmp/hsm.log
+	# The message to sign is read from a descriptor (here fd 6), never argv.
+	printf 'msg' >"$tmp/msg"
+	cli() { # cli ERR ARGS...: run with nonce on fd 3 and the message on fd 6, the double's log in $tmp/hsm.log
 		local err=$1
 		shift
 		rm -f "$tmp/hsm.log"
-		ELE_FAKE_ERR=$err ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" "$@" 3<"$tmp/nonce"
+		ELE_FAKE_ERR=$err ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" "$@" 3<"$tmp/nonce" 6<"$tmp/msg"
 	}
 	no_hsm_call() { [ ! -e "$tmp/hsm.log" ] || fail "$1: an HSM call was made"; }
 	# ele_hsm_open locks all process memory before the library sees the nonce.
@@ -282,27 +284,49 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# sign prints the double's known signature bytes, byte i = (3i+1)&0xff.
 	want=
 	for i in $(seq 0 63); do want+=$(printf '%02x' $(((3 * i + 1) & 255))); done
-	cli 0 5 3 sign 7 msg
-	check "sign prints the signature as one line of lowercase hex" 0 "$want"
+	cli 0 5 3 sign 7 6
+	check "sign of a message read from fd 6 prints the signature as one line of lowercase hex" 0 "$want"
 	[ "$OUT" = "$want" ] || fail "sign output is not exactly the signature hex"
+	# The argv form is gone: a message on the command line is a usage error,
+	# and nothing is read or opened.
+	cli 0 5 3 sign 7 msg
+	check "a message on argv is refused" 2 "usage"
+	[ ! -e "$tmp/hsm.log" ] || fail "a message on argv reached the key store"
+	cli 0 5 3 sign 7 3
+	check "the message fd must differ from the nonce fd" 2 "usage"
+	cli 0 5 3 sign 7 1024
+	check "a message fd above 1023 is refused" 2 "usage"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6</dev/null
+	check "an empty message from fd 6 is signed" 0 "$want"
+	head -c 65536 /dev/zero >"$tmp/msg.max"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$tmp/msg.max"
+	check "a 65536-byte message is signed" 0 "$want"
+	head -c 65537 /dev/zero >"$tmp/msg.big"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$tmp/msg.big"
+	check "a message over 65536 bytes is refused before the key store opens" 2 "cannot read the message from fd 6"
+	[ ! -e "$tmp/hsm.log" ] || fail "an over-long message reached the key store"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce"
+	check "a closed message fd is refused" 2 "cannot read the message from fd 6"
 	# A producer that writes the nonce line and keeps its end open (no EOF):
 	# the client must stop at the newline. The timeout turns a hang into a failure.
 	mkfifo "$tmp/nfifo"
 	exec 4<>"$tmp/nfifo"
 	printf '1234\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "the nonce line is read without waiting for EOF (producer keeps its end open)" 0 "$want"
 	# Over-length, empty and newline-only input still fail.
 	printf '12345678901234567\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an over-long nonce line is refused" 2 "cannot read the nonce"
 	printf '\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an empty nonce line is refused" 2 "cannot read the nonce"
 	exec 4>&-
 	for i in $(seq 0 63); do printf '%b' "\\x$(printf '%02x' $(((3 * i + 1) & 255)))"; done >"$tmp/sig.bin"
 	rm -f "$tmp/hsm.log"
-	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 msg 3<"$tmp/nonce" >"$tmp/sig.out"
+	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >"$tmp/sig.out"
 	cmp -s "$tmp/sig.out" "$tmp/sig.bin" || fail "sign --raw is not exactly the signature bytes"
 	cli 0 --raw 5 3 del 7
 	check "--raw on del refused" 2 "usage"
@@ -373,13 +397,13 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	# Hexadecimal sign output on an unbuffered stdout that cannot be written.
 	if [ -w /dev/full ] && command -v stdbuf >/dev/null 2>&1; then
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" stdbuf -o0 "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" stdbuf -o0 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "hex sign with an unbuffered full stdout exited 0"
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "hex sign with a buffered full stdout exited 0"
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 msg 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "raw sign with a full stdout exited 0"
 	else
 		fail "/dev/full or stdbuf is not available here"
