@@ -47,7 +47,11 @@ Install build/xkms/<commit>/xkmsd on the board:
      checks the server, never skipping the check: while the barrier is sealed xkmsd serves its
      persisted self-signed bootstrap certificate, so the sealed-window
      requests (barrier status, unseal) pin that certificate,
-     /var/lib/xkms/storage/unified-tls/cert.pem; once it answers
+     /var/lib/xkms/storage/unified-tls/cert.pem. That certificate names the
+     board (its subject CN, or a SAN DNS name), not an address, so those
+     requests go to https://<that name>:<port>/ with curl --resolve to the
+     listener's address (openssl on the board reads the name; a certificate
+     without a usable name is refused, the passphrase unsent); once it answers
      "sealed":false every request (the status re-check, /ui/) checks against
      the board's CA bundle, /var/lib/xkms/storage/unified-tls/ca-bundle.pem.
      Without the CA bundle nothing is sent and the deploy rolls back
@@ -307,11 +311,58 @@ r_owns() { # r_owns <pid> <inode>: the socket inode is one of pid's open files
 }
 
 r_curl() { # r_curl <curl args>: HTTPS to xkmsd, the server checked against CURLCA (default the CA bundle); the check is never skipped
-	local ca
+	local ca n x hp h port path
+	local -a pin=() uargs=()
 	r_init
 	ca=${CURLCA:-$TLSCA}
 	[ -s "$ca" ] || return 77
-	curl -s --cacert "$ca" "$@"
+	if [ "$ca" = "$BOOTCA" ]; then
+		# the bootstrap certificate names the board, not its address: the
+		# URL carries that name and curl connects it to the listener's
+		# address, so the name check still runs against the pinned cert
+		n=$(r_bootname "$ca") || return 78
+		for x in "$@"; do
+			case $x in
+			https://*)
+				hp=${x#https://}
+				hp=${hp%%/*}
+				path=${x#"https://$hp"}
+				port=${hp##*:}
+				h=${hp%:*}
+				case $h in
+				"$n") ;;                                            # already the name
+				\[*\]) pin=(--resolve "$n:$port:$h") ;;            # an IPv6 literal
+				*[!0-9.]*) pin=(--connect-to "$n:$port:$h:$port") ;; # another host name
+				*) pin=(--resolve "$n:$port:$h") ;;                # an IPv4 literal
+				esac
+				x="https://$n:$port$path"
+				;;
+			esac
+			uargs+=("$x")
+		done
+		set -- "${uargs[@]}"
+	fi
+	curl -s --cacert "$ca" "${pin[@]}" "$@"
+}
+
+r_bootname() { # r_bootname <cert>: the host name the cert proves (first SAN DNS name, else the subject CN); 1 when it has none
+	local n="" line
+	type openssl >/dev/null 2>&1 || { echo "the bootstrap certificate needs openssl on the board to read its name" >&2; return 1; }
+	while IFS= read -r line; do
+		line=${line//[[:space:]]/}
+		case $line in DNS:*) n=${line#DNS:}; n=${n%%,*}; break ;; esac
+	done < <(openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n')
+	if [ -z "$n" ]; then
+		while IFS= read -r line; do
+			case $line in *commonName*=*) n=${line#*=}; n=${n//[[:space:]]/}; break ;; esac
+		done < <(openssl x509 -in "$1" -noout -subject -nameopt multiline 2>/dev/null)
+	fi
+	# a name curl can check: letters, digits, dots and hyphens only
+	case $n in "" | *[!A-Za-z0-9.-]* | .* | -*)
+		echo "the bootstrap certificate $1 has no host name to check the server against" >&2
+		return 1 ;;
+	esac
+	echo "$n"
 }
 
 r_health() { # r_health [<go-xkms commit>]
@@ -475,15 +526,21 @@ r_hexaddr() { # r_hexaddr <hex>: a /proc/net/tcp{,6} local address as text
 	echo "${g#:}"
 }
 
-r_sealed() { # r_sealed <addr>: prints "false", or "true <CA file that verified the server>"; 1 on no answer
-	local s ca
+r_sealed() { # r_sealed <addr>: prints "false", or "true <CA file that verified the server>"; 1 on no answer, 2 (reason printed) when the bootstrap cert names no host
+	local s ca rc
 	r_init
 	# the status answers 401 without the admin client certificate. A transfer
 	# curl did not finish, or any code but 200, is no answer. The CA bundle is
 	# tried first; a sealed daemon serves its bootstrap certificate instead,
 	# and only a "sealed":true is taken through that pin.
 	for ca in "$TLSCA" "$BOOTCA"; do
-		s=$(CURLCA=$ca r_curl --max-time 5 -w '\n%{http_code}' --cert "$ADMINCERT" --key "$ADMINKEY" "https://$1/v1/barrier/status" 2>/dev/null) || continue
+		s=$(CURLCA=$ca r_curl --max-time 5 -w '\n%{http_code}' --cert "$ADMINCERT" --key "$ADMINKEY" "https://$1/v1/barrier/status" 2>/dev/null) || {
+			rc=$?
+			[ "$rc" = 78 ] || continue
+			# shellcheck disable=SC2069 # the reason (stderr) is the output; stdout is dropped
+			r_bootname "$ca" 2>&1 >/dev/null
+			return 2
+		}
 		[ "${s##*$'\n'}" = 200 ] || continue
 		s=${s%$'\n'*}
 		s=${s//[[:space:]]/}
@@ -509,6 +566,7 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 	i=0
 	while [ "$i" -lt "$WAIT" ]; do
 		s=$(r_sealed "$a") && break
+		[ $? = 2 ] && { pp=""; echo "unseal: failed ($s; the passphrase was not sent)"; return 1; }
 		i=$((i + 1))
 		sleep 1
 	done
@@ -542,7 +600,11 @@ r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui
 	r_init
 	[ -s "$TLSCA" ] || { echo "health: no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem to check the server against"; return 1; }
 	a=$(r_addr) || { echo "health: no listener address for $UNIT"; return 1; }
-	s=$(r_sealed "$a") || { echo "health: no barrier status from https://$a/v1/barrier/status"; return 1; }
+	s=$(r_sealed "$a") || {
+		[ $? = 2 ] && { echo "health: $s"; return 1; }
+		echo "health: no barrier status from https://$a/v1/barrier/status"
+		return 1
+	}
 	if [ "$s" != false ]; then
 		[ "$1" = 0 ] || { echo "health: barrier still sealed after the unseal"; return 1; }
 		echo "health: barrier sealed; unseal with --unseal-file or the UI"
@@ -743,7 +805,7 @@ if [ "$dry" = 1 ]; then
 		fi
 		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title>, else roll back"
 		echo "plan: REST listener: port ${XKMS_PORT:-8443} (XKMS_PORT), never the gRPC one"
-		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem, once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without the CA bundle nothing is sent and the deploy rolls back"
+		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem and reach the listener by the name it holds (curl --resolve), once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without the CA bundle nothing is sent and the deploy rolls back"
 		echo "plan: on failure restore /var/backups/xkms/$stamp and restart; keep the newest $keep backups"
 	fi
 	exit 0
@@ -760,7 +822,7 @@ board() {
 	{
 		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-8443}" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_listening r_owns r_curl r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
+			r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
 		# the action line ends the remote shell with the action's status:
 		# nothing later on its stdin is ever run as a command
 		printf 'r_%s %s; exit $?\n' "$action" "$args"
