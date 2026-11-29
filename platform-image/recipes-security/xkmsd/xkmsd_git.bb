@@ -7,7 +7,8 @@
 # SRCREV and PV together when go-xkms tags a newer one.
 #
 # This recipe installs the binary, the xkmsd system user, its systemd unit
-# (enabled, sandboxed; files/xkmsd.service) and its default configuration
+# (sandboxed; files/xkmsd.service; disabled until the image-build row's enclave
+# backend exists) and its default configuration
 # (files/xkmsd.yaml, /etc/xkms/xkmsd.yaml, the path go-xkms's own unit reads).
 # The xkmsd group is the one the enclave-access recipe (R6, proposed) names;
 # useradd skips a group or user that already exists.
@@ -55,10 +56,14 @@ USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system xkmsd"
 USERADD_PARAM:${PN} = "--system --gid xkmsd --home-dir /var/lib/xkms --no-create-home --shell /sbin/nologin xkmsd"
 
-# The unit starts at boot.
+# The unit is installed but DISABLED (Tenant ruling, 2026-11-29): on the
+# production configuration the daemon refuses to start until an enclave
+# backend exists, so an enabled unit would only restart and fail at boot. The
+# image-build row enables it, with this one line, once that backend exists;
+# the unit keeps its WantedBy=multi-user.target for that.
 SYSTEMD_PACKAGES = "${PN}"
 SYSTEMD_SERVICE:${PN} = "xkmsd.service"
-SYSTEMD_AUTO_ENABLE:${PN} = "enable"
+SYSTEMD_AUTO_ENABLE:${PN} = "disable"
 
 # Provisional: the Go modules are downloaded in do_compile and checked by
 # `go mod verify` against go.sum at the pinned commit. A module list in

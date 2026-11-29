@@ -138,11 +138,17 @@ user_ok() {
 	return 0
 }
 
-# install_ok FILE: the recipe enables the unit and installs it and the config.
+# install_ok FILE: the recipe installs the unit and the config, and ships the
+# unit DISABLED (Tenant ruling, 2026-11-29): SYSTEMD_AUTO_ENABLE must say
+# "disable" (the systemd class enables a unit when it is unset), and the recipe
+# makes no wants link and writes no preset that would enable it another way.
 install_ok() {
 	local f=$1
 	[ "$(val "$f" 'SYSTEMD_SERVICE:${PN}')" = xkmsd.service ] || { echo "no SYSTEMD_SERVICE xkmsd.service"; return 1; }
-	[ "$(val "$f" 'SYSTEMD_AUTO_ENABLE:${PN}')" = enable ] || { echo "the unit is not enabled"; return 1; }
+	[ "$(val "$f" 'SYSTEMD_AUTO_ENABLE:${PN}')" = disable ] || { echo "the unit is not shipped disabled"; return 1; }
+	! has "$f" '.wants' || { echo "the recipe makes a wants link"; return 1; }
+	! has "$f" 'preset' || { echo "the recipe writes a systemd preset"; return 1; }
+	! has "$f" 'systemctl' || { echo "the recipe runs systemctl"; return 1; }
 	has "$f" 'file://xkmsd.service' || { echo "the unit is not in SRC_URI"; return 1; }
 	has "$f" 'file://xkmsd.yaml' || { echo "the config is not in SRC_URI"; return 1; }
 	has "$f" '${UNPACKDIR}/xkmsd.service ${D}${systemd_system_unitdir}/xkmsd.service' || { echo "the unit is not installed"; return 1; }
@@ -329,7 +335,11 @@ neg "negative: other build tags" build_ok "$(bcopy 'XKMS_TAGS="pkcs8,tpm2,' 'XKM
 neg "negative: no USERADD_PARAM" user_ok "$(rcopy 'USERADD_PARAM:${PN}' 'X_PARAM:${PN}' nouser)"
 neg "negative: user with a login shell" user_ok "$(rcopy '/sbin/nologin' '/bin/sh' shell)"
 neg "negative: no useradd class" user_ok "$(rcopy 'inherit pkgconfig useradd systemd' 'inherit pkgconfig systemd' noua)"
-neg "negative: unit not enabled" install_ok "$(rcopy 'SYSTEMD_AUTO_ENABLE:${PN} = "enable"' 'SYSTEMD_AUTO_ENABLE:${PN} = "disable"' noenable)"
+neg "negative: unit enabled" install_ok "$(rcopy 'SYSTEMD_AUTO_ENABLE:${PN} = "disable"' 'SYSTEMD_AUTO_ENABLE:${PN} = "enable"' enabled)"
+neg "negative: no SYSTEMD_AUTO_ENABLE (the class default enables)" install_ok "$(rcopy 'SYSTEMD_AUTO_ENABLE:${PN} = "disable"' '' noautoen)"
+neg "negative: wants link in do_install" install_ok "$(rcopy 'install -d ${D}${systemd_system_unitdir}' 'install -d ${D}${systemd_system_unitdir}/multi-user.target.wants' wants)"
+neg "negative: systemd preset enables the unit" install_ok "$(rcopy 'CONFFILES:${PN}' 'FILES:${PN} += "${systemd_unitdir}/system-preset/90-xkmsd.preset"
+CONFFILES:${PN}' preset)"
 neg "negative: no SYSTEMD_SERVICE" install_ok "$(rcopy 'SYSTEMD_SERVICE:${PN}' 'X_SERVICE:${PN}' nosvc)"
 neg "negative: config world-readable" install_ok "$(rcopy 'install -m 0640 -g xkmsd' 'install -m 0644' confmode)"
 neg "negative: config not in SRC_URI" install_ok "$(rcopy 'file://xkmsd.yaml' 'file://other.yaml' confsrc)"

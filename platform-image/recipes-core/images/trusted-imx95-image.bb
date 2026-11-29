@@ -15,7 +15,8 @@
 # (hardening-survey section 7). xkmsd is installed from the xkmsd recipe
 # (recipes-security/xkmsd, a tagged go-xkms release; docs/SPEC.md,
 # `platform-image`: "It runs xkmsd from go-xkms on its Linux side"), with its
-# system user, its enabled systemd unit and its default configuration. The
+# system user, its systemd unit (installed, disabled until the image-build
+# row's enclave backend exists) and its default configuration. The
 # enclave access policy recipe (a proposal, not installed here)
 # would only restrict the enclave node to the xkmsd group; it is not xkmsd.
 

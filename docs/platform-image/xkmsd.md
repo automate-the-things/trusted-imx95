@@ -48,8 +48,16 @@ What the production file does:
   instead of looping and flooding the journal. That is the fail-closed
   behaviour. `test/platform_image_xkmsd_test.sh` requires both limits, as
   positive numbers (0 or `infinity` would switch the bound off), and has a
-  fixture for each way to lose it. Whether the unit should stay enabled until
-  the backend exists is a question for the owner.
+  fixture for each way to lose it.
+- **The unit ships disabled** (Tenant ruling, 2026-11-29, fail-safe, no new
+  requirement). The recipe installs `xkmsd.service` with
+  `SYSTEMD_AUTO_ENABLE:${PN} = "disable"`: no preset and no wants link enable
+  it, so a production image does not start a daemon that can only refuse its
+  configuration and restart every five seconds. The unit keeps
+  `WantedBy=multi-user.target`, so the image-build row enables it with one
+  line once the enclave backend exists. `test/platform_image_xkmsd_test.sh`
+  requires `disable` and fails on `enable`, on the line removed (the systemd
+  class then enables the unit), on a wants link and on a preset.
 
 Checks: `test/platform_image_xkmsd_test.sh` fails when an active line of the
 production file, outside its `rng:` section, names `software` or `pkcs8`
@@ -157,13 +165,14 @@ that does not hold prints a `FAIL` line and the script exits non-zero.
    it. This step changes the board for a moment, so it runs only when steps 1 to
    3 passed.
 
-**Expected result on a production image today.** The production configuration
-names no key custody (§Key custody), so the real daemon refuses it and the
-enabled unit reaches `failed` after five starts. Step 1 requires the unit to be
-active, so the script fails closed on such an image, at its first line. That is
-a true report, not a script fault: the unit is not serving. A run that passes
-needs a configuration the daemon accepts (the enclave backend, once go-xkms has
-one). Until then the script is checked against its stubs only.
+**Expected result on a production image today.** The unit ships disabled
+(§Key custody), and the production configuration names no key custody, so the
+real daemon would refuse it if started. Step 1 requires the unit to be active,
+so the script fails closed on such an image, at its first line. That is a true
+report, not a script fault: the unit is not serving. A run that passes needs
+the image-build row: a configuration the daemon accepts (the enclave backend,
+once go-xkms has one) and the unit enabled. Until then the script is checked
+against its stubs only.
 
 ## Owner decisions, 2026-11-25 (queue 339)
 
@@ -178,8 +187,20 @@ Two points of this page were proposals and are now **approved by the owner,
   the mount) is deferred to the image-build row: approved by the owner,
   2026-11-25. Nothing here boots an image or reboots a board.
 
-Everything else the image-build row is to do on the target stays proposed,
-pending owner approval: boot the image, run the on-target check above, and
-confirm there that the bounded restart (`StartLimitBurst=5` in 300 seconds)
-takes the unit to `failed` on a production config that fails closed. That bound
-is checked statically only until then.
+## Deferred to the image-build row (Tenant ruling, 2026-11-29)
+
+This row builds no image and boots nothing, so two on-target checks are
+deferred to the image-build row and are not acceptance checks of this row:
+
+- **Read-only root mount.** That the booted root filesystem is mounted
+  read-only (`read-only-rootfs` in the image recipe) and that `xkms-state` is
+  the only writable persistent mount. This row checks the recipe and the wic
+  layout statically only.
+- **Reboot persistence.** That state under `/var/lib/xkms` survives a reboot,
+  as (b) above.
+
+The image-build row also enables `xkmsd.service` once the enclave backend
+exists, runs the on-target check above, and confirms there that the bounded
+restart (`StartLimitBurst=5` in 300 seconds) takes the unit to `failed` on a
+production config that fails closed. That bound is checked statically only
+until then.
