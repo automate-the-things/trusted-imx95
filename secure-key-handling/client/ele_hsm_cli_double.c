@@ -1,3 +1,6 @@
+#ifndef ELE_TEST
+#error "test-only: ele_hsm_cli_double.c must never be built into a production object"
+#endif
 /* A test-only stand-in for ele_hsm_backend.c, linked with ele_client_cli.c by
  * test/ele_client_test.sh and never by the shipped build. The shipped backend
  * cannot report a counter acknowledgement (client.md, "Fail-closed rule"), so a generate or a

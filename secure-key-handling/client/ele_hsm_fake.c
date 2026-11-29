@@ -1,3 +1,6 @@
+#ifndef ELE_TEST
+#error "test-only: ele_hsm_fake.c must never be built into a production object"
+#endif
 /* A test double for the HSM library calls the backend makes. PROVISIONAL.
  * It is compiled against the pinned library's headers (so a prototype or a
  * structure member that drifts fails the build) and replaces libele_hsm in
@@ -224,6 +227,20 @@ hsm_err_t hsm_generate_signature(hsm_hdl_t signature_gen_hdl, op_generate_sign_a
 	 * updated by a successful sign; the response size is stored in
 	 * exp_signature_size (PSA build). */
 	args->exp_signature_size = fake.sign_exp_set ? fake.sign_exp_size : 64;
-	note("sign key=%u", (unsigned)args->key_identifier);
+	/* The exact message bytes and length the library would sign, so a test
+	 * can compare them with its input (a zero length, a cut at a NUL byte or
+	 * the wrong buffer shows). */
+	{
+		const char *path = getenv("ELE_FAKE_MSG");
+		FILE *f;
+
+		if (path && (f = fopen(path, "wb")) != NULL) {
+			if (args->message_size &&
+			    fwrite(args->message, 1, args->message_size, f) != args->message_size)
+				note("sign message capture failed");
+			fclose(f);
+		}
+	}
+	note("sign key=%u len=%u", (unsigned)args->key_identifier, (unsigned)args->message_size);
 	return HSM_NO_ERROR;
 }

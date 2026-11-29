@@ -121,7 +121,8 @@ Open, MISSING, and deliberately not set: the `BBFILES += recipes-*/*/*.bbappend`
 line in `conf/layer.conf` (no survey covers the search path), `BB_NO_NETWORK`, hash equivalence, the
 `SPDX_INCLUDE_*`, `SPDX_INVOKED_BY` and `SPDX_ON_BEHALF_OF` fields
 (reproducible-build-survey question 6 has no recommendation), the xkmsd
-package (go-xkms has no recipe yet; hardening-survey question 7), and any
+package's key custody (no enclave backend at the pin; see
+[xkmsd.md](xkmsd.md)), and any
 login-policy image feature in the production image.
 
 ## Kernel hardening fragment
@@ -714,6 +715,72 @@ stores the sparse image. The fix is confirmed by reading, not yet by a
 comparison: cross-run reproducibility of the wic and bmap is shown only when a
 later run, on another day or file system, gives the hashes above. The
 reproducibility row stays open until then.
+
+### Sixth `--repro` run, confirming the fixed root size: identical, published; wic still differs from the fifth run (gap, row open)
+
+Date: 2026-11-29 (both builds and the compare 14:36Z to 19:10Z). Checkout
+commit `2483b55861d230cabe9fe26ccb3f29bebf99a932` (main with #268, #269 and
+#270), `platform_image_dirty=no`, manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182` (`platform-image/manifest.lock`
+unchanged), `SOURCE_DATE_EPOCH=1302044400`, `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"` (the container's CPU quota is 16), build, download and
+host-tool directories under `<build dir>`, outside the clone. `ARGS=--check`
+passed first (after `make platform-image-hosttools`). Each build had its own
+empty `SSTATE_DIR` and attempted 4716 tasks, 0 restored, all succeeded (1
+warning). The published build took `build_seconds=8167`. No script was
+changed: the run exposed no script defect.
+
+Result: `platform-image-repro: OK, 5 artefacts identical` (build B on the 2038
+stamp), and the output was published to `.platform-image/out/`. `make
+platform-image-verify OUT=<out dir>` passes (`OK, 5 artefacts, pins match`).
+Published `SHA256SUMS`, stamp `20261129143956`:
+
+| Artefact | Bytes | SHA-256 |
+| --- | --- | --- |
+| `.manifest` | 3166 | `9a786f5267c99ef5c6dbcb8469a58b2ba9d5cd834b46c6e190326d519e5996d8` |
+| `.spdx.json` (SBOM, as shipped) | 3701030 | `29ed03e3c9b0f381374e76141b23f6296364c1fe1982b3473bb0ad79a080ebad` |
+| `.tar.zst` (rootfs) | 22452684 | `c091f99f0c13b6e1742a0083a311135dabbf0f312cd30f1413623cc6ac37b043` |
+| `.wic.bmap` | 3836 | `1e1ba6cc46e6c0438fe2c7453e239f1aa96992a982e4ae0c2be3d44674edd935` |
+| `.wic.zst` | 39571431 | `a370dbf6734eb9959d0abb07d4de0215c751f40c6b03737a45087bf2d4d9d2be` |
+
+The rootfs tarball and the manifest again equal every earlier run's. The wic
+digest does **not** match across runs: the `.wic.zst` and `.wic.bmap` differ
+from the fifth run's (`568a0a3c...`, 39571432 bytes; `9f0bc05a...`), although
+both runs use the fixed 1024 MiB root partition (the bmap has the same size,
+3836 bytes, so the image layout is the same and the content differs). The
+fixed root size was therefore not the only input that varies between runs.
+The shipped SBOM differs as it does between builds (normalised by the
+compare, pending the owner's Q6 answer).
+
+What this run rules out, by reading this run's wic: no input under
+`platform-image/` or `scripts/platform-image-*.sh` changed between the fifth
+run's checkout and this one (`git diff` of those paths is empty), and the
+decompressed wic holds neither the checkout commit, the clone path, the build
+directories nor the build date as text. The FAT boot partition's files are all
+dated `SOURCE_DATE_EPOCH` (2011-04-05), and the ext4 root's superblock has
+`mkfs_time`, `wtime` and `lastcheck` at `SOURCE_DATE_EPOCH`, the wks UUID and
+a fixed hash seed. The fifth run's images were not kept, so the differing
+bytes are not located yet.
+
+Remaining cause, a hypothesis not yet shown: the ext4 root is written by
+`mkfs.ext4 -d` from the rootfs directory on the build host, which allocates
+inodes and blocks in the host's `readdir` order. Two builds of one run sit on
+one host file system and get one order; a run on another host or file system
+can get another, with the same files (the identical tarball) in other inodes
+and blocks, which changes the wic and the bmap's ranges and checksums. The FAT
+boot partition, written by `mcopy`, can depend on the same order. To locate
+it, the next run keeps its wic and compares per-partition digests with this
+run's (decompressed wic, 1350583296 bytes, SHA-256
+`18ccbc10812e4c9a56f644e189abee11d45e7f93682301ec299697455dabcdb5`):
+
+| Region (512-byte sectors) | SHA-256 |
+| --- | --- |
+| before partition 1 (0-16383: GPT, imx-boot) | `6b6be0b968ab541994bf66aa02e68b6f82768fa35f1746e494424cd60bfb8fe1` |
+| partition 1 `boot`, FAT (16384-540671) | `77724acabec12157cd584709fd3be84fb6d44142e534e1b972ab0f9d4708fce6` |
+| partition 2 `root`, ext4 (540672-2637823) | `f4be26600ff1b487755f774591599d34de217bec058c7f5824eb9a3c3b921772` |
+
+The reproducibility row stays open: one `--repro` run's two builds agree, but
+two runs' wic images do not yet.
 
 ## Checking an output directory (provisional)
 

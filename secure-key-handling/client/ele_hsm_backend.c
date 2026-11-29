@@ -18,12 +18,16 @@
 #include "ele_hsm_backend.h"
 #include "ele_secure.h"
 
+#ifdef ELE_TEST
+/* Test hooks: they exist only in the test build (-DELE_TEST); the production
+ * object has none of these symbols (test/ele_client_make_test.sh checks). */
 void (*ele_hsm_wipe_hook)(const void *copy, size_t len);
 
 int (*ele_hsm_lockall_override)(void);
 void (*ele_hsm_scrub_hook)(size_t len);
 size_t ele_hsm_result_len_override;
 void (*ele_hsm_event_hook)(const char *event);
+#endif
 
 #ifndef MADV_WIPEONFORK
 #define MADV_WIPEONFORK 18
@@ -31,8 +35,12 @@ void (*ele_hsm_event_hook)(const char *event);
 
 static void ele_hsm_event(const char *event)
 {
+#ifdef ELE_TEST
 	if (ele_hsm_event_hook)
 		ele_hsm_event_hook(event);
+#else
+	(void)event;
+#endif
 }
 
 /* The library copies the nonce into its own stack buffer (process_sab_msg's
@@ -45,8 +53,10 @@ static void ele_hsm_event(const char *event)
 
 static int lock_process(void)
 {
+#ifdef ELE_TEST
 	if (ele_hsm_lockall_override)
 		return ele_hsm_lockall_override();
+#endif
 	return mlockall(MCL_CURRENT | MCL_FUTURE);
 }
 
@@ -55,8 +65,10 @@ __attribute__((noinline)) static void scrub_stack(void)
 	volatile unsigned char buf[ELE_SCRUB_BYTES];
 
 	ele_secure_zero((void *)buf, sizeof(buf));
+#ifdef ELE_TEST
 	if (ele_hsm_scrub_hook)
 		ele_hsm_scrub_hook(sizeof(buf));
+#endif
 }
 
 /* P-256 r||s; provisional, the library does not report the length. */
@@ -426,8 +438,10 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 	err = hsm_open_key_store_service(sess, &ks, &store);
 	ele_secure_zero(&nonce, sizeof(nonce));
 	ele_secure_zero(&ks, sizeof(ks));
+#ifdef ELE_TEST
 	if (ele_hsm_wipe_hook)
 		ele_hsm_wipe_hook(&ks, sizeof(ks));
+#endif
 	scrub_stack();
 	if (err == HSM_NO_ERROR) {
 		op_service(rq, store, split, &res, wfd);
@@ -435,8 +449,10 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 	}
 	(void)hsm_close_session(sess);
 out:
+#ifdef ELE_TEST
 	if (ele_hsm_result_len_override && ele_hsm_result_len_override < n)
 		n = ele_hsm_result_len_override;
+#endif
 	if (!child_started) {
 		for (;;) {
 			ssize_t w = write(wfd, "N", 1);

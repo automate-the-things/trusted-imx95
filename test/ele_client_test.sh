@@ -135,12 +135,12 @@ case $OUT in *"not empty and was not made"*) fail "an empty --work was refused" 
 # The client policy tests, built with the host compiler.
 d=$ROOT/secure-key-handling/client
 if command -v cc >/dev/null 2>&1; then
-	run cc -std=c99 -Wall -Wextra -Werror -o "$tmp/ele_client_test" \
+	run cc -std=c99 -DELE_TEST -Wall -Wextra -Werror -o "$tmp/ele_client_test" \
 		"$d/ele_client.c" "$d/ele_stub.c" "$d/ele_client_test.c"
 	check "client tests compile" 0
 	run "$tmp/ele_client_test"
 	check "client policy tests: both flags, strict only, counter only, neither, counter warning fails" 0 "all passed"
-	run cc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -o "$tmp/ele_cli_args_test" \
+	run cc -std=c99 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror -o "$tmp/ele_cli_args_test" \
 		"$d/ele_cli_args.c" "$d/ele_cli_args_test.c"
 	check "cli argument tests compile" 0
 	run "$tmp/ele_cli_args_test"
@@ -207,14 +207,14 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# The shipped backend against a test double of libele_hsm (built on the
 	# library's headers): the flags it sends and its return-code translation.
 	bsrc=("$d/ele_hsm_backend.c" "$d/ele_hsm_fake.c" "$d/ele_client.c")
-	run cc -std=gnu11 -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_hsm_backend_test" \
+	run cc -std=gnu11 -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_hsm_backend_test" \
 		"${bsrc[@]}" "$d/ele_hsm_backend_test.c"
 	check "backend test compiles against the double" 0
 	run "$tmp/ele_hsm_backend_test"
 	check "backend: flags sent (strict+counter; delete strict only; no CREATE/PLAINTEXT) and HSM_NO_ERROR/HSM_KEY_STORE_COUNTER/other" 0 "all passed"
 
 	# The command line over the same double.
-	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli" \
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli" \
 		"${bsrc[@]}" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
 	check "ele_client command line compiles against the double" 0
 	# This is the shipped link (backend plus the library's double, no success
@@ -233,7 +233,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# so no generate or delete succeeds through it. The success path and the
 	# checks of its stdout writes run against a test-only backend double,
 	# linked with the same command line source; it is not part of the shipped build.
-	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli_ok" \
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli_ok" \
 		"$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
 	check "ele_client command line compiles against the success double" 0
 	# Control for the nm check above: the success double's symbols do show in its own build.
@@ -252,11 +252,15 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		check "gen with --split-confirmed but the device split not configured ($sm) is refused" 1 "NOT rollback-protected"
 		case $OUT in *"key 7 rollback-protected"*) fail "the operator flag alone marked the split configured" ;; esac
 	done
-	cli() { # cli ERR ARGS...: run with nonce on fd 3, the double's log in $tmp/hsm.log
+	# The message to sign is read from a descriptor (here fd 6), never argv.
+	# Binary, with NUL bytes and a newline: a cut at a NUL or a newline shows.
+	printf 'm\000s\000\000g\n' >"$tmp/msg"
+	cli() { # cli ERR ARGS...: run with nonce on fd 3 and the message on fd 6, the double's log in $tmp/hsm.log
 		local err=$1
 		shift
 		rm -f "$tmp/hsm.log"
-		ELE_FAKE_ERR=$err ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" "$@" 3<"$tmp/nonce"
+		rm -f "$tmp/got.msg"
+		ELE_FAKE_ERR=$err ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" "$@" 3<"$tmp/nonce" 6<"$tmp/msg"
 	}
 	no_hsm_call() { [ ! -e "$tmp/hsm.log" ] || fail "$1: an HSM call was made"; }
 	# ele_hsm_open locks all process memory before the library sees the nonce.
@@ -301,27 +305,110 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# sign prints the double's known signature bytes, byte i = (3i+1)&0xff.
 	want=
 	for i in $(seq 0 63); do want+=$(printf '%02x' $(((3 * i + 1) & 255))); done
-	cli 0 5 3 sign 7 msg
-	check "sign prints the signature as one line of lowercase hex" 0 "$want"
+	cli 0 5 3 sign 7 6
+	check "sign of a message read from fd 6 prints the signature as one line of lowercase hex" 0 "$want"
 	[ "$OUT" = "$want" ] || fail "sign output is not exactly the signature hex"
+	# The library got exactly the bytes and the length of the input.
+	cmp -s "$tmp/msg" "$tmp/got.msg" || fail "sign: the message the library got differs from fd 6's bytes"
+	check_len() { # check_len N WHAT: the double logged a sign of exactly N bytes
+		case $(cat "$tmp/hsm.log" 2>/dev/null) in
+		*"sign key=7 len=$1"$'\n'* | *"sign key=7 len=$1") ;;
+		*) fail "$2: the library was not given $1 bytes" ;;
+		esac
+	}
+	check_len 7 "sign of a 7-byte binary message"
+	# The argv form is gone: a message on the command line is a usage error,
+	# and nothing is read or opened.
+	cli 0 5 3 sign 7 msg
+	check "a message on argv is refused" 2 "usage"
+	[ ! -e "$tmp/hsm.log" ] || fail "a message on argv reached the key store"
+	cli 0 5 3 sign 7 3
+	check "the message fd must differ from the nonce fd" 2 "usage"
+	cli 0 5 3 sign 7 1024
+	check "a message fd above 1023 is refused" 2 "usage"
+	signfd() { # signfd FILE: sign with the message on fd 6 from FILE, capturing what the library got
+		rm -f "$tmp/hsm.log" "$tmp/got.msg"
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$1"
+	}
+	signfd /dev/null
+	check "an empty message from fd 6 is signed" 0 "$want"
+	[ -e "$tmp/got.msg" ] && [ ! -s "$tmp/got.msg" ] || fail "empty message: the library did not get an empty message"
+	check_len 0 "empty message"
+	# Random test data generated at run time, NUL bytes included.
+	head -c 65536 /dev/urandom >"$tmp/msg.max"
+	signfd "$tmp/msg.max"
+	check "a 65536-byte message is signed" 0 "$want"
+	cmp -s "$tmp/msg.max" "$tmp/got.msg" || fail "65536-byte message: the library got other bytes"
+	check_len 65536 "65536-byte message"
+	head -c 65537 /dev/urandom >"$tmp/msg.big"
+	rm -f "$tmp/hsm.log" "$tmp/got.msg"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce" 6<"$tmp/msg.big"
+	check "a message over 65536 bytes is refused before the key store opens" 2 "cannot read the message from fd 6"
+	[ ! -e "$tmp/hsm.log" ] && [ ! -e "$tmp/got.msg" ] || fail "an over-long message reached the key store"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 sign 7 6 3<"$tmp/nonce"
+	check "a closed message fd is refused" 2 "cannot read the message from fd 6"
 	# A producer that writes the nonce line and keeps its end open (no EOF):
 	# the client must stop at the newline. The timeout turns a hang into a failure.
 	mkfifo "$tmp/nfifo"
 	exec 4<>"$tmp/nfifo"
 	printf '1234\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "the nonce line is read without waiting for EOF (producer keeps its end open)" 0 "$want"
 	# Over-length, empty and newline-only input still fail.
 	printf '12345678901234567\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an over-long nonce line is refused" 2 "cannot read the nonce"
 	printf '\n' >&4
-	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nfifo"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nfifo"
 	check "an empty nonce line is refused" 2 "cannot read the nonce"
 	exec 4>&-
+	# A refused message leaves the credential unread: the nonce comes from a
+	# pipe the test still holds, and its bytes must be there after the refusal.
+	mkfifo "$tmp/mfifo"
+	exec 8<>"$tmp/mfifo"
+	nonce_unread() { # nonce_unread WHAT: the nonce line written to fd 8 is still in the pipe
+		local left=
+		IFS= read -r -t 2 left <&8 || true
+		[ "$left" = 4321 ] || fail "$1: the nonce was read (left in the pipe: '$left')"
+	}
+	printf '4321\n' >&8
+	rm -f "$tmp/hsm.log" "$tmp/got.msg"
+	ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run timeout 10 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg.big" 3<&8
+	check "an over-long message is refused with the nonce pipe open" 2 "cannot read the message from fd 6"
+	no_hsm_call "over-long message, nonce on a pipe"
+	nonce_unread "over-long message"
+	# A terminal on the message fd is refused without reading it or the nonce.
+	# The pty's master end stays open in the child, so a read of the slave
+	# would block until the timeout (exit 124) instead of failing.
+	printf '4321\n' >&8
+	rm -f "$tmp/hsm.log" "$tmp/got.msg"
+	if command -v python3 >/dev/null 2>&1; then
+		# shellcheck disable=SC2016 # Python source, not shell
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run python3 -I -c '
+import os, sys
+m, s = os.openpty()
+os.set_inheritable(m, True)
+os.dup2(s, 6)
+os.execvp(sys.argv[1], sys.argv[1:])
+' timeout 5 "$tmp/ele_cli" 5 3 sign 7 6 3<&8
+	elif command -v script >/dev/null 2>&1; then
+		ELE_FAKE_ERR=0 ELE_FAKE_LOG="$tmp/hsm.log" ELE_FAKE_MSG="$tmp/got.msg" run script -qec "timeout 5 '$tmp/ele_cli' 5 3 sign 7 6 6<>/dev/tty 3<&8" /dev/null
+	else
+		echo "SKIP: a terminal on the message fd: neither python3 nor script(1) is installed"
+		OUT=skip
+	fi
+	if [ "$OUT" != skip ]; then
+		check "a terminal on the message fd is refused" 2 "cannot read the message from fd 6"
+		no_hsm_call "terminal message fd"
+		nonce_unread "terminal message fd"
+	else
+		IFS= read -r -t 2 _ <&8 || true
+	fi
+	exec 8>&-
 	for i in $(seq 0 63); do printf '%b' "\\x$(printf '%02x' $(((3 * i + 1) & 255)))"; done >"$tmp/sig.bin"
 	rm -f "$tmp/hsm.log"
-	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 msg 3<"$tmp/nonce" >"$tmp/sig.out"
+	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >"$tmp/sig.out"
 	cmp -s "$tmp/sig.out" "$tmp/sig.bin" || fail "sign --raw is not exactly the signature bytes"
 	cli 0 --raw 5 3 del 7
 	check "--raw on del refused" 2 "usage"
@@ -337,8 +424,8 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "generate, HSM_NO_ERROR with key id zero: exit 3, unknown outcome" 3 "outcome unknown"
 	case $OUT in *"was generated"* | *"key 0"*) fail "key id zero on generate claimed a key" ;; esac
 	cli 0 --split-confirmed 5 3 del 7
-	check "delete with HSM_NO_ERROR (a hidden counter warning looks the same) fails closed" 1 "update refused (committed-not-rollback-protected); key 7 delete is NOT rollback-protected"
-	case $OUT in *"deleted "*) fail "del claimed success without a counter acknowledgement" ;; esac
+	check "delete with HSM_NO_ERROR (a hidden counter warning looks the same) fails closed" 1 "delete failed (committed-not-rollback-protected): key 7 deleted but NOT rollback-protected"
+	case $OUT in "deleted "* | *$'\n'"deleted "*) fail "del claimed success without a counter acknowledgement" ;; esac
 	# TENANT ASK 5, the fail-closed default: over the shipped backend plus the
 	# fake returning HSM_NO_ERROR, gen and del exit 1, stdout is empty, and
 	# stderr names the key, "NOT rollback-protected" and the fixed reason.
@@ -358,6 +445,13 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 		fi
 		grep -q 'NOT rollback-protected' "$tmp/fc.err" || fail "$op fail-closed: 'NOT rollback-protected' is missing on stderr"
 		grep -qF "$ctr_reason" "$tmp/fc.err" || fail "$op fail-closed: the fixed reason is missing on stderr"
+		# The message ends in a real newline, never an escaped backslash-n.
+		[ -s "$tmp/fc.err" ] && [ -z "$(tail -c 1 "$tmp/fc.err")" ] || fail "$op fail-closed: stderr does not end in a newline"
+		if grep -qF '\n' "$tmp/fc.err"; then fail "$op fail-closed: stderr holds a literal backslash-n"; fi
+		# The operation ran on the device: stderr says what happened, never a plain "refused".
+		if grep -q 'refused' "$tmp/fc.err"; then fail "$op fail-closed: stderr says refused for an operation that ran"; fi
+		grep -Eq 'created but NOT rollback-protected|key 7 deleted but NOT rollback-protected' "$tmp/fc.err" || fail "$op fail-closed: stderr does not say the key was created or deleted"
+		grep -q 'reconcile' "$tmp/fc.err" || fail "$op fail-closed: the reconcile hint is missing on stderr"
 		if python3 -I -c 'import re,sys
 t=open(sys.argv[1]).read()
 sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$tmp/fc.err"; then
@@ -385,13 +479,13 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	# Hexadecimal sign output on an unbuffered stdout that cannot be written.
 	if [ -w /dev/full ] && command -v stdbuf >/dev/null 2>&1; then
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" stdbuf -o0 "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" stdbuf -o0 "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "hex sign with an unbuffered full stdout exited 0"
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" 5 3 sign 7 msg 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "hex sign with a buffered full stdout exited 0"
 		rc=0
-		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 msg 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw 5 3 sign 7 6 6<"$tmp/msg" 3<"$tmp/nonce" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" != 0 ] || fail "raw sign with a full stdout exited 0"
 	else
 		fail "/dev/full or stdbuf is not available here"
