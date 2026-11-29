@@ -1,4 +1,4 @@
-# AP-S agent (secure, LM2 "AP") grants of the pinned mx95frdm-pro.cfg: pinned imx-sm (system-manager/sm.lock), patches 0001 and 0002 applied (they do not touch AP-S).
+# AP-S agent (secure, LM2 "AP") grants of the pinned mx95frdm-pro.cfg: pinned imx-sm (system-manager/sm.lock), patches 0001 to 0003 applied (they do not touch AP-S).
 # Proposed, pending owner approval. Checked by scripts/sm-grants-check.sh --ap-s in every scripts/sm-build.sh build.
 # Written from `scripts/sm-grants-check.sh --ap-s --print` of the patched file, each line reviewed: the table in docs/secure-world/tfa-scmi-survey.md
 # section 2.2.2 gives, per line, the config file:line (unpatched, at the pinned commit), the decision and the reason. The reason comments below are short.

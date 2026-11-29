@@ -149,7 +149,12 @@ window() {
 		fi
 		l="$acc$l"
 		acc=""
-		if [[ $l =~ ^LM[0-9]+\  ]]; then
+		# A DOMn header (ELE, ISP, V2X) sets the domain id of the memory
+		# lines under it, as an LMn header does (imx-sm eec2328
+		# configs/configtool.pl:2776-2796), and each such line becomes a
+		# TRDC MRC region for that domain (configtool.pl:2993, 3311-3330):
+		# a grant, checked like an LM's.
+		if [[ $l =~ ^(LM|DOM)[0-9]+\  ]]; then
 			lm=$l agent=""
 			continue
 		fi

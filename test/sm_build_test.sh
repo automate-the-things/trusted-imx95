@@ -429,6 +429,35 @@ for c in apsonly noddr; do
 	check "secure-window: a cfg with no non-AP-S DDR line ($c) fails" 1 "window: NO GRANTS win-$c.cfg" "window: FAILED"
 	case $OUT in *"window: OK"*) fail "secure-window: no OK line for $c" "it printed one" ;; *) pass "secure-window: no OK line for $c" ;; esac
 done
+# The pinned file's ELE and V2X domain grants (mx95frdm-pro.cfg:82, 107-109,
+# under DOM0 and DOM12) overlap the window; patch 0003 splits them around it.
+# The fixture is 0003's pre-image with the two domain headers before its hunks.
+patch3="$ROOT/system-manager/patches/0003-no-ddr-grant-over-secure-window.patch"
+mkdir -p "$g/dom/configs/other"
+awk 'BEGIN { h = 0 }
+	/^@@/ { h++; print (h == 1 ? "DOM0                name=\"ELE\", did=0" : "DOM12               name=\"V2X\", did=12"); next }
+	h && (/^[ -]/ || /^$/) { print substr($0, 2) }' "$patch3" >"$g/dom/configs/other/mx95frdm-pro.cfg"
+dom_cfg="$g/dom/configs/other/mx95frdm-pro.cfg"
+for want in 'DDR                 DATA, begin=0x080000000, end=0x87FFFFFFF, nodbg' \
+	'DDR                 READONLY, begin=0x080000000, end=0x08AFFFFFF, nodbg' \
+	'DDR                 DATA, begin=0x08B000000, end=0x08BFFFFFF, nodbg' \
+	'DDR                 READONLY, begin=0x08C000000, end=0x87FFFFFFF, nodbg'; do
+	expect "the ELE and V2X fixture holds the pinned line $(printf '%s' "$want" | tr -s ' ')" has_line "$want" "$dom_cfg"
+done
+run "$gc" --secure-window "$dom_cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: the pinned ELE and V2X DDR grants fail" 1 "window: FAILED" \
+	'DOM0 name="ELE", did=0 grants DDR DATA, begin=0x080000000, end=0x87FFFFFFF, nodbg, inside' \
+	'DOM12 name="V2X", did=12 grants DDR READONLY, begin=0x080000000, end=0x08AFFFFFF, nodbg, inside' \
+	'DOM12 name="V2X", did=12 grants DDR DATA, begin=0x08B000000, end=0x08BFFFFFF, nodbg, inside' \
+	'DOM12 name="V2X", did=12 grants DDR READONLY, begin=0x08C000000, end=0x87FFFFFFF, nodbg, inside'
+n_over=$(printf '%s\n' "$OUT" | awk '/^window: OVERLAP/ { n++ } END { print n + 0 }')
+if [ "$n_over" = 4 ]; then pass "secure-window: all four ELE and V2X lines overlap"; else fail "secure-window: all four ELE and V2X lines overlap" "$n_over OVERLAP lines"; fi
+run git -C "$g/dom" apply "$patch3"
+check "0003 applies to the ELE and V2X fixture" 0
+run "$gc" --secure-window "$dom_cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: the ELE and V2X grants pass after 0003" 0 "secure-window: OK $dom_cfg 0x8A000000..0x8DFFFFFF (4 non-AP-S DDR grants checked)"
+run awk '/^[-+][^-+]/ && !/^[-+]DDR / { print "not a DDR line: " $0; bad = 1 } END { exit bad }' "$patch3"
+check "0003 changes only DDR lines" 0
 
 lock toolchain_sha256=0000000000000000000000000000000000000000000000000000000000000000
 run env SM_OUT="$TMP_ROOT/out2" bash "$sm" "$TMP_ROOT/lock"

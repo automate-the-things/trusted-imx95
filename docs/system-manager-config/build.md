@@ -224,6 +224,49 @@ diff, proposed and pending owner approval; it is not digest-pinned in `sm.lock`.
 against, the real pinned file** patched by 0001 and 0002 (`grants: OK (60 lines)`). `test/sm_build_test.sh` covers the
 check offline, and a fake build whose patched file widens the M7 block.
 
+## 7b. This repository's third delta: no DDR grant over the secure window
+
+**Proposed, provisional, pending owner approval (#13). Nothing was flashed, signed or run on a board.**
+
+`scripts/sm-build.sh` refuses a build when any DDR grant other than the `AP-S` agent's overlaps the A55 secure window
+`0x8A000000` to `0x8DFFFFFF` (`scripts/sm-grants-check.sh --secure-window`; the window is pinned in
+`secure-world/bsp.lock`). In CI, the pinned file patched by 0001 and 0002 failed that check on four lines that sit under no
+LM. They sit under domain headers instead:
+
+| Line (0002's output) | Domain | Grant | In the window |
+|---|---|---|---|
+| 82 | `DOM0 name="ELE", did=0` | `DDR DATA` `0x080000000` to `0x87FFFFFFF` | all of it, read and write |
+| 107 | `DOM12 name="V2X", did=12` | `DDR READONLY` `0x080000000` to `0x08AFFFFFF` | `0x8A000000` to `0x8AFFFFFF`, read |
+| 108 | `DOM12 name="V2X", did=12` | `DDR DATA` `0x08B000000` to `0x08BFFFFFF` | all of it, read and write |
+| 109 | `DOM12 name="V2X", did=12` | `DDR READONLY` `0x08C000000` to `0x87FFFFFFF` | `0x8C000000` to `0x8DFFFFFF`, read |
+
+What these lines do: in the configuration tool of the pinned imx-sm (`configs/configtool.pl` at `eec2328`), a
+`DOMn` header sets the domain id of the lines under it, exactly as an `LMn` header does (lines 2776-2796). Each memory
+line under it with no `did=` of its own takes that id (line 2993). It becomes a TRDC memory region descriptor for
+that domain, written with its valid bit set (lines 3311-3330). So these are access grants to the ELE and V2X bus
+domains, not a memory map, and the window was open to both. `scripts/sm-grants-check.sh` now reads a `DOMn` header
+as it reads an `LMn` header, so a failure names the domain.
+
+The delta is [`system-manager/patches/0003-no-ddr-grant-over-secure-window.patch`](../../system-manager/patches/0003-no-ddr-grant-over-secure-window.patch),
+applied after 0002. It splits each grant around the window and adds nothing:
+
+- ELE: `DDR DATA` `0x080000000` to `0x089FFFFFF` and `0x08E000000` to `0x87FFFFFFF`.
+- V2X: `DDR READONLY` over the same two ranges. The `DATA` range `0x8B000000` to `0x8BFFFFFF` lies wholly inside the
+  window, so it is dropped.
+
+The file keeps its line count after line 109, so no later line moves. With 0003 applied, the check prints
+`secure-window: OK ... 0x8A000000..0x8DFFFFFF (7 non-AP-S DDR grants checked)` on the real file. Before 0003 it
+printed the four `OVERLAP` lines above. `test/sm_build_test.sh` keeps those four lines, under their domain headers,
+as a fixture that must fail. It also checks that 0003 turns them into a passing file, and that 0003 changes only
+`DDR` lines of `DOM0` and `DOM12`.
+
+**Risk, unconfirmed on a board.** ELE (EdgeLock Enclave) authenticates boot images, and V2X is a crypto accelerator.
+If ELE reads TF-A (`0x8A200000`) or OP-TEE (`0x8C000000`) in DDR to check their hashes, the boot fails with 0003.
+The same is true if V2X firmware uses `0x8B000000` to `0x8BFFFFFF`. Neither is settled by the imx-sm source. The
+first boot of an image with 0003 must be watched on the console. Revert: drop 0003 and restore the two `sm.lock`
+digests; then the secure-window check fails again, by design, until the owner rules on ELE and V2X access to the
+window.
+
 ## 8. Not confirmed
 
 - The run recorded in section 2 was in the lane's Linux x86_64 container, not the devcontainer image. The
