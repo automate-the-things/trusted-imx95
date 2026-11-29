@@ -38,7 +38,9 @@ Install build/xkms/<commit>/xkmsd on the board:
      names the build's go-xkms commit, and the unit stays up; then, on the
      listener's own address (not loopback), GET /v1/barrier/status (every
      restart re-seals: with --unseal-file the passphrase is POSTed to
-     /v1/barrier/unseal and the barrier must open; without it a sealed
+     /v1/barrier/unseal with the board's admin client certificate; a failed
+     unseal is no rollback: the new build stays up sealed and the deploy
+     exits 3; without --unseal-file a sealed
      barrier is reported, not a failure) and GET /ui/ must answer 200 with
      a <title> (a build without the ui tag answers 404)
   6. on any failure restore the backup, restart, and exit nonzero
@@ -70,6 +72,8 @@ r_init() {
 	ETC="$R/etc/xkms"
 	VAR="$R/var/lib/xkms"
 	BK="$R/var/backups/xkms"
+	ADMINCERT="$R/var/lib/xkms/storage/admin-cert.pem"
+	ADMINKEY="$R/var/lib/xkms/storage/admin-key.pem"
 	umask 077
 }
 
@@ -358,7 +362,9 @@ r_addr() { # r_addr: host:port the daemon's listener binds (UIHOST overrides the
 
 r_sealed() { # r_sealed <addr>: prints true or false from /v1/barrier/status; 1 on no answer
 	local s
-	s=$(curl -sk --max-time 5 "https://$1/v1/barrier/status" 2>/dev/null) || return 1
+	r_init
+	# the status answers 401 without the admin client certificate
+	s=$(curl -sk --max-time 5 --cert "$ADMINCERT" --key "$ADMINKEY" "https://$1/v1/barrier/status" 2>/dev/null) || return 1
 	s=${s//[[:space:]]/}
 	case $s in
 	*'"sealed":true'*) echo true ;;
@@ -367,10 +373,10 @@ r_sealed() { # r_sealed <addr>: prints true or false from /v1/barrier/status; 1 
 	esac
 }
 
-r_unseal() { # r_unseal: the request body is the next line of this session's stdin
-	local body a i s code
-	IFS= read -r body || { echo "unseal: no passphrase on stdin"; return 1; }
-	a=$(r_addr) || { echo "unseal: no listener address for $UNIT"; return 1; }
+r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
+	local pp a i s code
+	IFS= read -r pp || [ -n "$pp" ] || { echo "unseal: failed (no passphrase on stdin)"; return 1; }
+	a=$(r_addr) || { echo "unseal: failed (no listener address for $UNIT)"; return 1; }
 	i=0
 	while [ "$i" -lt "$WAIT" ]; do
 		s=$(r_sealed "$a") && break
@@ -380,20 +386,24 @@ r_unseal() { # r_unseal: the request body is the next line of this session's std
 	case ${s:-} in
 	false) echo "unseal: barrier already unsealed"; return 0 ;;
 	true) ;;
-	*) echo "unseal: no barrier status from https://$a after ${WAIT}s"; return 1 ;;
+	*) echo "unseal: failed (no barrier status from https://$a after ${WAIT}s)"; return 1 ;;
 	esac
-	# printf is a builtin: the body reaches curl on a pipe, never in an argv
-	code=$(printf '%s' "$body" | curl -sk --max-time 10 -o /dev/null -w '%{http_code}' \
-		-H 'Content-Type: application/json' --data-binary @- "https://$a/v1/barrier/unseal" 2>/dev/null)
-	body=""
-	case $code in 2??) ;; *) echo "unseal: POST /v1/barrier/unseal answered ${code:-nothing}"; return 1 ;; esac
+	# go-xkms takes {"secret":"<base64 of the passphrase>"} from the admin
+	# client. printf is a builtin: the passphrase and the body reach base64
+	# and curl on pipes, never in an argv.
+	r_init
+	code=$( { printf '{"secret":"'; printf '%s' "$pp" | base64 -w0; printf '"}'; } |
+		curl -sk --max-time 10 --cert "$ADMINCERT" --key "$ADMINKEY" -o /dev/null -w '%{http_code}' \
+			-H 'Content-Type: application/json' --data-binary @- "https://$a/v1/barrier/unseal" 2>/dev/null)
+	pp=""
+	case $code in 2??) ;; *) echo "unseal: failed (${code:-no answer})"; return 1 ;; esac
 	i=0
 	while [ "$i" -lt "$WAIT" ]; do
 		[ "$(r_sealed "$a")" = false ] && { echo "unseal: barrier unsealed"; return 0; }
 		i=$((i + 1))
 		sleep 1
 	done
-	echo "unseal: barrier still sealed ${WAIT}s after the unseal"
+	echo "unseal: failed (barrier still sealed ${WAIT}s after the unseal)"
 	return 1
 }
 
@@ -583,7 +593,7 @@ if [ "$dry" = 1 ]; then
 		echo "plan: ssh $target: stop xkmsd, back up to /var/backups/xkms/$stamp/, install, start"
 		echo "plan: health check: unit active, listener, version names the commit, stays up ${settle}s"
 		if [ -n "$unseal_file" ]; then
-			echo "plan: unseal: wait for the sealed barrier, then curl on the board POSTs the passphrase from $unseal_file to /v1/barrier/unseal (sent on the ssh stdin, never in argv); require \"sealed\":false"
+			echo "plan: unseal: wait for the sealed barrier, then curl on the board POSTs {\"secret\":<base64 of the passphrase from $unseal_file>} to /v1/barrier/unseal with the admin client cert (sent on the ssh stdin, never in argv); require \"sealed\":false; a failed unseal keeps the new build sealed and exits 3"
 		else
 			echo "plan: barrier: GET /v1/barrier/status; a sealed barrier is reported, not a failure (no --unseal-file)"
 		fi
@@ -611,15 +621,12 @@ board() {
 	} | ssh "${ssh_opts[@]}" "$target" "bash -s"
 }
 
-# unseal_body: the JSON unseal request from the first line of the unseal file,
-# on stdout (the ssh pipe) only. go-xkms's field name is assumed: passphrase.
+# unseal_body: the first line of the unseal file (the passphrase), on stdout
+# (the ssh pipe) only; r_unseal builds the request on the board.
 unseal_body() {
 	local p=""
-	IFS= read -r p <"$unseal_file" || [ -n "$p" ]
-	p=${p%$'\r'}
-	p=${p//\\/\\\\}
-	p=${p//\"/\\\"}
-	printf '{"passphrase":"%s"}\n' "$p"
+	IFS= read -r p <"$unseal_file" || [ -n "$p" ] || true
+	printf '%s\n' "${p%$'\r'}"
 }
 
 if [ -n "$rollback" ]; then
@@ -674,11 +681,21 @@ board backup "$stamp" || {
 board install || rollback_now "install failed"
 board start || rollback_now "start failed"
 board health "$commit" || rollback_now "health check failed"
+# A failed unseal (a wrong passphrase, an HTTP error) is not a build
+# failure: the new build keeps running sealed and the deploy exits 3.
 unsealed=0
+unseal_rc=0
 if [ -n "$unseal_file" ]; then
-	board unseal || rollback_now "unseal failed"
-	unsealed=1
+	if board unseal; then
+		unsealed=1
+	else
+		unseal_rc=3
+	fi
 fi
 board probe "$unsealed" || rollback_now "health check failed"
 board prune
+if [ "$unseal_rc" != 0 ]; then
+	echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp; the barrier is still SEALED (unseal failed)" >&2
+	exit 3
+fi
 echo "xkmsd-deploy: deployed go-xkms $commit; backup $stamp"
