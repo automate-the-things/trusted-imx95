@@ -9,7 +9,7 @@ the owner approved it on 2026-11-25. It is not done.
 | Step | Command | Result |
 | --- | --- | --- |
 | Build | `scripts/xkms/xkmsd-build.sh [<commit>]` | `build/xkms/<commit>/{xkmsd,xkmsctl,manifest.txt}`, static linux/arm64, stamped with the go-xkms commit (`xkmsd --version` prints it); `XKMSCTL_HOST=1` also builds `host/xkmsctl` for the build host |
-| Deploy | `scripts/xkms/xkmsd-deploy.sh <ssh target> build/xkms/<commit>` | new binary running, backup in `/var/backups/xkms/<stamp>/` |
+| Deploy | `scripts/xkms/xkmsd-deploy.sh [--unseal-file <file>] <ssh target> build/xkms/<commit>` | new binary running and serving `/ui/`, unsealed with `--unseal-file`; backup in `/var/backups/xkms/<stamp>/` |
 | Roll back | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored |
 | Upgrade | `scripts/xkms/xkmsd-upgrade.sh [--apply] <ssh target>` | says whether the board runs the latest go-xkms; with `--apply`, builds and deploys it |
 | Burn in | `scripts/xkms/burnin/*.sh` | see [burn-in.md](burn-in.md) |
@@ -22,7 +22,12 @@ a temporary directory next to it, so an untracked or ignored file left in the
 cache (a stray `.go` file would be compiled in) never reaches the build; the
 script refuses to build if `git status --ignored` of that checkout is not
 empty. It builds with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 -trimpath`, tags
-`codec_cbor codec_json codec_msgpack pkcs8 frost`. The version is the commit
+`codec_cbor codec_json codec_msgpack pkcs8 frost ui`. The `ui` tag embeds
+go-xkms's committed `web/dist` console; without it xkmsd answers 404 on
+`/ui/`. With `ui` in the tags the script refuses a checkout that has no
+`web/dist/index.html`, and refuses the result when the built xkmsd does not
+carry that page's `<title>`. The manifest then records the embedded console.
+The version is the commit
 and the build date is the commit date, so a rebuild at one commit gives the
 same SHA-256 on the same toolchain.
 
@@ -61,8 +66,40 @@ xkmsd has no config validate mode, so a bad config shows as a failed start.
 The board needs systemctl and one of `ss`, `netstat` or `/proc/net/tcp` (tried
 in that order) to find the listener; `XKMS_PORT` pins the port.
 
+After those checks the deploy probes the daemon over HTTPS on the address its
+listener binds; xkmsd does not answer on loopback. If it listens on every
+address, the board's first address is used, and `XKMS_UI_HOST` overrides it.
+`GET /ui/` must answer 200 with a `<title>`; otherwise the deploy fails and
+restores the backup. `GET /v1/barrier/status` is called with the board's admin
+client certificate from `/var/lib/xkms/storage/`.
+
+### Unsealing and the web UI
+
+Every xkmsd start or restart re-seals the barrier, and a deploy restarts
+xkmsd. Without `--unseal-file` the deploy reports
+`health: barrier sealed; unseal with --unseal-file or the UI` and still
+succeeds. To unseal as part of the deploy:
+
+    scripts/xkms/xkmsd-deploy.sh --unseal-file <file> <ssh target> build/xkms/<commit>
+
+`<file>` is a local file whose first line is the barrier passphrase (the SO
+PIN). It must be a regular file, mode 600 and owned by you; anything else is
+refused before the board is contacted. The passphrase goes to the board only
+on the ssh session's stdin. On the board, curl gets it through a pipe and
+POSTs `{"secret":"<base64 of the passphrase>"}` to `/v1/barrier/unseal` with
+the admin client certificate. The passphrase never appears in an argv, an
+environment string on a command line, a file on the board or a log. The
+deploy then requires `"sealed":false`. A failed unseal, such as a wrong
+passphrase, is not a build failure: the new build stays installed and sealed,
+the UI probe still runs, and the deploy exits 3.
+
+The console is at `https://<board>:8443/ui/`. You log in with mTLS: import the
+admin client certificate (the owner's admin `.p12`) into the browser. A sealed
+daemon can also be unsealed from the UI.
+
 `bash test/xkms_board_tools_test.sh` runs the deploy against a fake board
-(stub ssh, systemctl, df and, per case, ss, netstat or /proc/net/tcp), the
+(stub ssh, systemctl, df, curl for the barrier and `/ui/` and, per case, ss,
+netstat or /proc/net/tcp), the
 burn-in ledger, restart proofs and `concurrency.sh` against a stub xkmsctl,
 and every burn-in `--help` and `--dry-run`.
 It does not touch a real board.
