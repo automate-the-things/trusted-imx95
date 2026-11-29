@@ -47,7 +47,9 @@ FROM base AS toolchain
 # is built for glibc; this image is musl and has no /lib64/ld-linux-x86-64.so.2.
 # build-base: a native C compiler (cc), musl-dev's libc headers and binutils, which
 # test/hsd_a55_test.sh compiles the A55 host tests with (it fails without cc).
-RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base
+# openssl: test/xkms_board_tools_test.sh makes a throwaway bootstrap cert and
+# serves it with openssl s_server for the sealed-window TLS tests.
+RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl
 COPY --from=fetch /out/bin/ /usr/local/bin/
 # SPSDK 3.14.0 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
 # scripts/ahab/spsdk-venv.sh installs its closure, every file checked against a

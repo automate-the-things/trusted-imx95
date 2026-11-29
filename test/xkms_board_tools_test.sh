@@ -560,6 +560,12 @@ export XKMS_FAKE_ROOT=$R
 # board and no extensions (no SAN), so only that name verifies; the key
 # stays in $tmp and nothing is committed
 bootname=xkms-boot-test
+# openssl makes the cert and serves it below; without it this test fails
+# rather than skip (the toolchain image installs it)
+command -v openssl >/dev/null || {
+	fail "sealed-window TLS" "openssl is not installed; these tests need it"
+	exit 1
+}
 mkdir -p "$tmp/tls"
 printf '[e]\nsubjectKeyIdentifier=none\nauthorityKeyIdentifier=none\n' >"$tmp/tls/noext.cnf"
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/tls/boot-key.pem" \
