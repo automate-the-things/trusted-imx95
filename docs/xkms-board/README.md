@@ -82,7 +82,11 @@ first. Every one of these requests checks the server (`curl --cacert`, never
 its persisted self-signed bootstrap certificate,
 `/var/lib/xkms/storage/unified-tls/cert.pem`, which does not chain to the CA
 bundle: the sealed-window requests (the barrier status and the unseal) pin
-that certificate. Once the status answers `"sealed":false`, every request
+that certificate. It names the board (its subject CN, or a SAN DNS name), not
+an address, so those requests use that name in the URL, with
+`curl --resolve` mapping it to the listener's address; `openssl` on the board reads the
+name, and a certificate with no usable name is refused before the passphrase
+is sent. Once the status answers `"sealed":false`, every request
 (the status re-check and `/ui/`) checks the server against the CA that issues
 the served certificate, `/var/lib/xkms/storage/unified-tls/ca-bundle.pem` (the
 same file the burn-in's `board-ctl.sh` trusts).

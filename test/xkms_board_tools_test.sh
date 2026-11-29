@@ -153,7 +153,7 @@ cat >"$fakebin/curl" <<'EOF'
 # and a request body is never read.
 R=$XKMS_FAKE_ROOT
 printf '%s\n' "$*" >>"$R/run/curl.argv"
-url="" w="" o="" data=0 cert=0 key=0 ca=0 insecure=0
+url="" w="" o="" data=0 cert=0 key=0 ca=0 insecure=0 pin=""
 while [ $# -gt 0 ]; do
 	case $1 in
 	-k | --insecure) insecure=1 ;;
@@ -162,7 +162,7 @@ while [ $# -gt 0 ]; do
 		# run/bootstrap: like the real daemon, while sealed it serves the
 		# self-signed unified-tls/cert.pem, which only that file verifies
 		if [ -e "$R/run/bootstrap" ] && [ ! -e "$R/run/unsealed" ]; then
-			case $2 in */var/lib/xkms/storage/unified-tls/cert.pem) [ -s "$2" ] && ca=1 ;; esac
+			case $2 in */var/lib/xkms/storage/unified-tls/cert.pem) [ -s "$2" ] && ca=boot ;; esac
 		else
 			case $2 in */var/lib/xkms/storage/unified-tls/ca-bundle.pem) [ -s "$2" ] && ca=1 ;; esac
 		fi
@@ -173,12 +173,23 @@ while [ $# -gt 0 ]; do
 	--data-binary) [ "$2" = @- ] && data=1; shift ;;
 	--cert) case $2 in */var/lib/xkms/storage/admin-cert.pem) cert=1 ;; esac; shift ;;
 	--key) case $2 in */var/lib/xkms/storage/admin-key.pem) key=1 ;; esac; shift ;;
+	--resolve | --connect-to) pin=$2; shift ;;
 	-H | --max-time) shift ;;
 	-*) ;;
 	*) url=$1 ;;
 	esac
 	shift
 done
+if [ "$ca" = boot ]; then
+	# like curl, the name check runs on the URL's host: the bootstrap cert
+	# names only the board (its CN, run/bootname), never an address, so it
+	# verifies a URL on that name connected to the listener, nothing else
+	ca=0
+	n=$(cat "$R/run/bootname" 2>/dev/null)
+	h=${url#https://}
+	h=${h%%/*}
+	[ -z "$n" ] || [ "${h%:*}" != "$n" ] || case ${pin:-} in "$n:"*) ca=1 ;; esac
+fi
 if [ "$insecure" = 1 ] || [ "$ca" = 0 ]; then
 	echo "$url" >>"$R/run/curl.refused"
 	exit 60
@@ -545,14 +556,29 @@ ok "only the old unified-tls/cert.pem: the barrier stays sealed" [ ! -e "$R/run/
 R=$tmp/board-bootstrap
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R
-printf '%s\n' '-----BEGIN CERTIFICATE-----' "boot-$RANDOM" '-----END CERTIFICATE-----' >"$R/var/lib/xkms/storage/unified-tls/cert.pem"
+# a throwaway bootstrap cert made now, like the daemon's: a CN naming the
+# board and no extensions (no SAN), so only that name verifies; the key
+# stays in $tmp and nothing is committed
+bootname=xkms-boot-test
+mkdir -p "$tmp/tls"
+printf '[e]\nsubjectKeyIdentifier=none\nauthorityKeyIdentifier=none\n' >"$tmp/tls/noext.cnf"
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/tls/boot-key.pem" \
+	-subj "/CN=$bootname" -out "$tmp/tls/boot.csr" 2>/dev/null &&
+	openssl x509 -req -in "$tmp/tls/boot.csr" -key "$tmp/tls/boot-key.pem" -days 1 \
+		-extfile "$tmp/tls/noext.cnf" -extensions e -out "$tmp/tls/boot.pem" 2>/dev/null ||
+	echo "openssl cannot make the test bootstrap cert" >&2
+# shellcheck disable=SC2016 # $1 is a bash -c positional arg, expanded by the inner shell
+ok "bootstrap cert: CN only, no extensions" bash -c 'openssl x509 -in "$1" -noout -text | { ! grep -q "X509v3"; }' _ "$tmp/tls/boot.pem"
+cp "$tmp/tls/boot.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+echo "$bootname" >"$R/run/bootname"
 touch "$R/run/bootstrap"
 printf '%s' "$pp" >"$R/run/pass"
 XKMS_STAMP=20260101T000026Z D "$tmp/boot.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
 ok "sealed window: deploy exits 0" [ "$RC" = 0 ]
 ok "sealed window: the barrier opens" out_has "$tmp/boot.log" "unseal: barrier unsealed"
 ok "sealed window: health sees it unsealed" out_has "$tmp/boot.log" "health: barrier unsealed"
-ok "sealed window: the unseal POST pins the bootstrap cert" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --max-time 10 --cert"
+ok "sealed window: the unseal POST pins the bootstrap cert by its name" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --resolve $bootname:8443:"
+ok "sealed window: the unseal POST goes to the cert's name" out_has "$R/run/curl.argv" "https://$bootname:8443/v1/barrier/unseal"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "sealed window: the /ui/ check uses the CA bundle" bash -c 'grep -F "/ui/" "$1" | grep -qF -- "--cacert $2/var/lib/xkms/storage/unified-tls/ca-bundle.pem " && ! grep -F "/ui/" "$1" | grep -qF "unified-tls/cert.pem"' _ "$R/run/curl.argv" "$R"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
@@ -562,11 +588,52 @@ R=$tmp/board-bootstrap-sealed
 mkboard "$R"
 export XKMS_FAKE_ROOT=$R
 cp "$tmp/board-bootstrap/var/lib/xkms/storage/unified-tls/cert.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+echo "$bootname" >"$R/run/bootname"
 touch "$R/run/bootstrap"
 XKMS_STAMP=20260101T000027Z D "$tmp/boot-sealed.log" board.invalid "$tmp/b-new"
 ok "sealed window, no --unseal-file: deploy exits 0" [ "$RC" = 0 ]
 ok "sealed window, no --unseal-file: the sealed barrier is reported" out_has "$tmp/boot-sealed.log" "health: barrier sealed; unseal with --unseal-file or the UI"
-ok "sealed window, no --unseal-file: /ui/ answers through the bootstrap pin" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --max-time 10 -w"
+ok "sealed window, no --unseal-file: /ui/ answers through the bootstrap pin" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --resolve $bootname:8443:"
+ok "sealed window, no --unseal-file: /ui/ goes to the cert's name" out_has "$R/run/curl.argv" "https://$bootname:8443/ui/"
+
+# --- real TLS: the deploy's own r_curl against openssl s_server serving the
+# CN-only bootstrap cert on 127.0.0.1, with the host's real curl. curl checks
+# the name, so a --cacert probe by address fails, and the deploy's probe by
+# the cert's name (--resolve to the address) passes.
+R=$tmp/board-tls
+mkdir -p "$R/var/lib/xkms/storage/unified-tls"
+cp "$tmp/tls/boot.pem" "$R/var/lib/xkms/storage/unified-tls/cert.pem"
+fns=$(awk '/^(r_init|r_curl|r_bootname)\(\) \{/,/^\}/' "$deploy")
+tlsport="" sp=""
+for _ in 1 2 3 4 5; do
+	p=$((20000 + RANDOM % 20000))
+	openssl s_server -quiet -accept "127.0.0.1:$p" -cert "$tmp/tls/boot.pem" -key "$tmp/tls/boot-key.pem" -www </dev/null >/dev/null 2>&1 &
+	sp=$!
+	i=0
+	while [ "$i" -lt 50 ] && kill -0 "$sp" 2>/dev/null; do
+		if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then tlsport=$p; break; fi
+		i=$((i + 1))
+		sleep 0.1
+	done
+	[ -z "$tlsport" ] || break
+	kill "$sp" 2>/dev/null
+	wait "$sp" 2>/dev/null || :
+done
+ok "real TLS: openssl s_server listens on 127.0.0.1" [ -n "$tlsport" ]
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "real TLS: a plain --cacert probe by IP fails the name check" bash -c '"$1/curl" -s -o /dev/null --max-time 5 --cacert "$2" "https://127.0.0.1:$3/"; [ $? = 60 ]' _ "$tmp/hosttools" "$tmp/tls/boot.pem" "$tlsport"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "real TLS: the deploy's bootstrap probe passes through --resolve" bash -c 'eval "$1"; R=$2; PATH=$4; r_init; [ "$(CURLCA=$BOOTCA r_curl --max-time 5 -o /dev/null -w "%{http_code}" "https://127.0.0.1:$3/")" = 200 ]' _ "$fns" "$R" "$tlsport" "$tmp/hosttools"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "real TLS: the CA-bundle path is unchanged (no bundle, no request)" bash -c 'eval "$1"; R=$2; r_init; r_curl --max-time 5 "https://127.0.0.1:$3/"; [ $? = 77 ]' _ "$fns" "$R" "$tlsport"
+[ -z "$sp" ] || { kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null || :; }
+# a bootstrap cert that names no host is refused before any request
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$tmp/tls/noname-key.pem" \
+	-subj "/O=xkms" -days 1 -out "$R/var/lib/xkms/storage/unified-tls/cert.pem" 2>/dev/null
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "bootstrap cert without a name: refused (78), no request" bash -c 'eval "$1"; R=$2; r_init; curl() { echo called >"$R/curl.called"; }; CURLCA=$BOOTCA r_curl "https://127.0.0.1:1/" 2>/dev/null; [ $? = 78 ] && [ ! -e "$R/curl.called" ]' _ "$fns" "$R"
+# shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
+ok "bootstrap cert without a name: the reason names it" bash -c 'eval "$1"; R=$2; r_init; r_bootname "$BOOTCA" 2>&1 | grep -q "has no host name"' _ "$fns" "$R"
 
 # --- two listeners, the gRPC one (9443) first: XKMS_PORT unset probes the
 # REST one, 8443, and never 9443
