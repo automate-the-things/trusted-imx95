@@ -263,7 +263,9 @@ HSM call is made (a test asserts zero generate calls on the double).
 arguments. The descriptor follows the nonce's rules: at most 1023, and it must differ from `<nonce-fd>`. A terminal
 is refused. The message is read to EOF, before the nonce and before any HSM service is opened. It may be empty and is
 at most 65536 bytes; a longer message is refused, never truncated. A read failure exits 2 with `ele_client: cannot read
-the message from fd N`. A message on the command line is a usage error (exit 2), and tests check both.
+the message from fd N`. A message on the command line is a usage error (exit 2), and tests check both. Because the
+message is read to EOF, a FIFO or pipe whose writer never closes its end blocks `ele_client` (no signature, no HSM
+call) until the writer closes it; the caller must close the write end once the message is written.
 
 **`sign` output.** `sign` writes the signature bytes to stdout as one line of lowercase hex, or as raw bytes with
 `--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg-fd>`; `--raw` is refused on any other command). A test

@@ -25,7 +25,7 @@ static int usage(void)
 {
 	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>\n"
 			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
-			"       sign reads the message from <msg-fd> to EOF (e.g. 4<msg-file; another fd, at most 65536 bytes), never from arguments\n");
+			"       sign reads the message from <msg-fd> to EOF (e.g. 6<msg-file; another fd, at most 65536 bytes), never from arguments\n");
 	return 2;
 }
 
