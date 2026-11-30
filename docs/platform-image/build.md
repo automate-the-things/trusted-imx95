@@ -1007,7 +1007,7 @@ Compare its deployed `Image` with `1d46d403...` and its wic with this run's
 differs again, diff it against this build's files, kept outside the clone
 with the earlier ones, the same way.
 
-### Eighth `--repro` run: first build in a new container (in progress, row open)
+### Eighth `--repro` run: the two builds are identical; in a new container the kernel `Image` from run 7's inputs equals run 7's (row open)
 
 Date: 2026-11-30, in a new container. Branch tip `823ca44` (row/160-repro7
 with run 7's kernel fixes, merged with main: #158 ftpm, the xkmsd recipe, the
@@ -1028,8 +1028,7 @@ does on aarch64), checked by `test/platform_image_xkmsd_test.sh`. A clean
 build does not hit this.)
 
 Second attempt, at the fix commit: build 1 attempted 4861 tasks and
-finished; build 2 (stamp `20380119031407`) was still running when this was
-written. Build 1's artefacts (stamp `20261130045951`):
+finished. Build 1's artefacts (stamp `20261130045951`):
 
 - `.wic.zst` `337c18530ff00e93b864d9f17c541040e3462a0e1dbb2ee13400e51338f64c2f`;
   decompressed, 1686127616 bytes,
@@ -1056,12 +1055,35 @@ all succeeded, and finished at 09:02Z. The compare gives `platform-image-repro:
 OK, 6 artefacts identical`, and the output was published to
 `.platform-image/out/`: within this run the two builds, on two stamps years
 apart, are identical, the wic included, so build 1's table above is build 2's
-too. Open, for the next slice: build 2's deployed names on the 2038 stamp. The cross-container
-check of the kernel fix needs the kernel built from run 7's inputs: rebuild
-`linux-imx` in this container from commit `55d8b9d` (a `git worktree` outside
-the clone, its own build directory) and compare its `Image` with
-`1d46d403...`. A future run, in yet another container, can then compare this
-run's `1185e14d...`.
+too.
+
+Build 2's deployed names carry the fixed stamp: the 20 names in its deploy
+directory with a 14-digit stamp (kernel, dtbs, modules, image files) all have
+`20380119031407`, and none has another; build 1's 20 all have its wall-clock
+`20261130045951`. So run 7's `DATETIME` fix reaches every deployed name.
+
+Kernel across containers: this run's `Image` cannot be compared with run 7's,
+because its inputs differ (`ftpm.cfg`). So `linux-imx` was rebuilt in this
+container from run 7's inputs: a `git worktree` of commit `55d8b9d` (run 7's
+kernel fixes, before the main merge) outside the clone, layers from build 2's
+fetch (`manifest.lock` is the same at both commits), its own build directory
+and `SSTATE_DIR` (build 2's cache attached read-only as `SSTATE_MIRRORS`, so
+the toolchain was restored and the kernel's own tasks ran), stamp
+`20380119031407`. `bitbake linux-imx` attempted 1026 tasks, 992 not rerun, all
+succeeded. Results:
+
+| | Run 7 (previous container) | Run 7's inputs, rebuilt in this container | This run, build 2 |
+| --- | --- | --- | --- |
+| `.config` | `fd9888bb...` | `fd9888bb5dcf573769dd0ed7278fc6e98228105d1bfc70737cfd6eaf9419dcae`, same | `6b2451b7...` (`ftpm.cfg`) |
+| `Image`, 39029248 bytes | `1d46d403...` | `1d46d4035216624bc51923d2b211e7909db34b95eed54dd6086e48c2f8151965`, **same** | `1185e14d...` |
+| ten dtbs, concatenated in name order | | `554065386b43118d54b8c22d8f04b584e05e1e971bc1a3f60c2cc3d84ca7fd0e` | the same |
+
+The kernel built from one pinned source and config is now byte-identical
+across containers, a fresh `DL_DIR`, fresh host tools and a different build
+stamp, so run 7's kernel fixes hold. A later run, in another container, can
+compare this run's `Image` (`1185e14d...`) and wic (`165c80e7...`
+decompressed) directly. The row stays open until two runs' wic images are
+compared at the same inputs.
 
 ## Checking an output directory (provisional)
 
