@@ -45,3 +45,31 @@ WKS_FILE = "trusted-imx95.wks.in"
 # R6 (xkmsd-node.md section 3) is proposed, pending owner approval: the access
 # policy recipe stays out of the image until the owner decides.
 IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
+
+# SPEC row ftpm, issue #140 (provisional): the BSP's OP-TEE client with
+# tee-supplicant, started at boot, and the persistent /data partition its
+# REE-FS storage (the fTPM NV) lives on, mounted before it starts. The root file
+# system stays read-only.
+# MISSING: no survey covers OP-TEE; docs/ftpm/README.md records the fTPM choice.
+IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
+# The wks (WKS_FILE above, platform-image/files/wic/trusted-imx95.wks.in):
+# its fixed identifiers keep the wic image reproducible (#160), and its
+# tee-data partition holds /data. MISSING: no survey names the partition
+# layout; the tee-data partition is provisional (docs/ftpm/README.md,
+# "Where the NV lives").
+# MISSING: provisional. A rootfs archive, the file-by-file input of the reproducible-build check
+# (scripts/platform-image-repro-check.sh); the machine's own IMAGE_FSTYPES are unreadable without a build.
+IMAGE_FSTYPES += "tar"
+# MISSING: provisional; no survey covers the archive format. The archive keeps extended attributes, ACLs and file capabilities (POSIX/pax SCHILY.* records), which the
+# repro check compares member by member. IMAGE_CMD_TAR is the tar command image_types.bbclass uses for IMAGE_CMD:tar.
+IMAGE_CMD_TAR = "tar --format=posix --xattrs --xattrs-include='*' --acls"
+# imx-boot stays in WKS_FILE_DEPENDS: the wks's u-boot part writes its
+# imx-boot.tagged at IMX_BOOT_SEEK (the owner accepted the EULA on 2026-11-24,
+# #14, local.conf.template). Without it in the deploy directory wic fails the
+# build. optee-os, whose firmware (tee.bin) carries the fTPM early TA
+# (optee-os bbappend: do_compile depends on optee-ftpm:do_deploy), is named
+# explicitly as well, so the image never relies on imx-boot alone to build it. MISSING: no survey covers it.
+do_image_complete[depends] += "optee-os:do_deploy"
+# The machine's boot partition also lists the M7 demo binaries of imx-m7-demos
+# (EULA again); the M7 image comes from the boot-container flow. MISSING: no survey covers it.
+IMAGE_BOOT_FILES:remove = "mcore-demos/imx95-19x19-frdm_m7_TCM_hello_world.bin mcore-demos/imx95-19x19-frdm_m7_TCM_power_mode_switch.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_pingpong_rtos_linux_remote.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_str_echo_rtos.bin"
