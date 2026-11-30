@@ -36,9 +36,12 @@ int ele_hsm_open(struct ele_hsm_ctx *ctx, uint32_t key_store_id, uint32_t *nonce
 /* The nonce is a credential: *nonce is erased on every path, and so is the
  * library argument structure holding its copy. */
 
+#ifdef ELE_TEST
+/* The test hooks below exist only in the test build (-DELE_TEST); the
+ * production build has none of them. */
 /* Test hook: called after the library's argument structure (which held the
  * nonce) has been erased, with its address and size, so a test can check the
- * erasure. NULL in production. */
+ * erasure. Unset by default. */
 extern void (*ele_hsm_wipe_hook)(const void *copy, size_t len);
 /* Test hook, 0 in production: when nonzero and below the result size, the
  * key-store child writes only this many bytes of its result (a short read). */
@@ -48,16 +51,17 @@ extern size_t ele_hsm_result_len_override;
  * can check the order: the nonce is sent only after the child has locked. */
 extern void (*ele_hsm_event_hook)(const char *event);
 /* All vendor calls of an operation run in one forked child; the wipe hook is
- * called in that child. */
-
-/* ele_hsm_open locks all process memory (mlockall) before the library sees the
- * nonce, and fails closed when that fails. Test hooks, NULL in production:
+ * called in that child. Test hooks, unset by default:
  * ele_hsm_lockall_override replaces the mlockall call (a unit test cannot
  * count on the memory-lock limit of its host); ele_hsm_scrub_hook is called
  * with the number of stack bytes zeroed each time the stack is scrubbed. */
-#define ELE_HSM_OPEN_NOLOCK (-2) /* ele_hsm_open: the memory could not be locked */
 extern int (*ele_hsm_lockall_override)(void);
 extern void (*ele_hsm_scrub_hook)(size_t len);
+#endif
+
+/* ele_hsm_open locks all process memory (mlockall) before the library sees the
+ * nonce, and fails closed when that fails. */
+#define ELE_HSM_OPEN_NOLOCK (-2) /* ele_hsm_open: the memory could not be locked */
 void ele_hsm_close(struct ele_hsm_ctx *ctx);
 
 #endif

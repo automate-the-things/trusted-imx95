@@ -3,7 +3,8 @@
 # which accepts kernel-yocto fragments and rejects DELTA_KERNEL_DEFCONFIG
 # (hardening-survey section 5). Not parsed by bitbake yet.
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
-SRC_URI += "file://hardening.cfg"
+# ftpm.cfg: the firmware TPM driver (SPEC row ftpm, issue #140; provisional).
+SRC_URI += "file://hardening.cfg file://ftpm.cfg"
 
 # Reproducibility (#160, docs/platform-image/build.md, seventh run): the kernel
 # embeds its .config (CONFIG_IKCONFIG) as kernel/config_data.gz, compressed
