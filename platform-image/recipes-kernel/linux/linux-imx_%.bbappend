@@ -4,7 +4,9 @@
 # (hardening-survey section 5). Not parsed by bitbake yet.
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 # ftpm.cfg: the firmware TPM driver (SPEC row ftpm, issue #140; provisional).
-SRC_URI += "file://hardening.cfg file://ftpm.cfg"
+# ima.cfg: IMA measurement only, no appraisal or EVM (issue #284,
+# docs/hsm-self-defence/ima.md).
+SRC_URI += "file://hardening.cfg file://ftpm.cfg file://ima.cfg"
 
 # Reproducibility (#160, docs/platform-image/build.md, seventh run): the kernel
 # embeds its .config (CONFIG_IKCONFIG) as kernel/config_data.gz, compressed
