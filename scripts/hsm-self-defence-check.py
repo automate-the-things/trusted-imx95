@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """hsm-self-defence-check.py <root>: the hsm-self-defence row holds as written.
 
-The row is blocked (owner rulings 1243 and 1244, #26). This check proves the
-tree keeps it that way: docs/SPEC.md states the row as written and leaves it
-planned, ROADMAP.md marks it blocked on the owner with the A55 side proposed,
-docs/references/README.md lists it under the missing documents, and nothing in
-the tree builds it beyond the A55 service files #183 put in hsm-self-defence/.
+The owner answered item 372 (a) on 2026-11-30: the Cortex-A55 tamper detector
+(#283) and the IMA log (#284) are built here; the NPU model is a later row. The
+parts that need trusted-firmware's or go-xkms's rows or system-manager-config
+stay blocked (owner rulings 1243 and 1244, #26). This check proves the tree
+keeps it that way: docs/SPEC.md states the row as written and in progress,
+ROADMAP.md says the same, docs/references/README.md lists it under the missing
+documents, and nothing builds hsm-self-defence/ beyond the detector: no build
+file names tamper_event, quarantine or any other source under it.
 Prints one "ok"/"FAIL" line per check; exits 0 when all hold, 1 when one
 fails, 2 on a usage error.
 """
+import fnmatch
 import glob
 import os
 import re
@@ -17,17 +21,46 @@ import sys
 TARGET = re.compile(r"^([A-Za-z0-9_.%/-]+)\s*:(?!=)")
 
 ROW = "hsm-self-defence"
-OPENING = "Later (owner rulings 1243 and 1244, #26): it stays blocked."
+STATUS = "in progress"
+OPENING = ("The Cortex-A55 tamper detector and the IMA log are built in this repository "
+           "(owner, item 372 (a), 2026-11-30); the NPU model is a later row.")
+FOLDER = "[hsm-self-defence/](hsm-self-defence/README.md)"
 # What the row says, phrase by phrase (docs/SPEC.md, Features).
 PHRASES = [
+    "The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` "
+    "stay blocked until those rows land (owner rulings 1243 and 1244, #26), and "
+    "`make hsm-self-defence-check` refuses any build of them.",
     "The HSM device side of the tamper response",
     "trusted-firmware's `hsm-self-defence` row enforces on the Cortex-M7",
     "go-xkms's `hsm-self-defence` row names",
     "NXP's System Manager, whose configuration is this repository's (`system-manager-config`)",
     "the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown",
-    "Whether the Cortex-A55 tamper detector, the NPU model and the IMA log are built in this repository is not decided, and is an open question for the owner",
-    "gives the EdgeLock tamper pins; the one that does is missing",
+    "gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files",
+    "are with the owner to download",
 ]
+# The only make targets and scripts the row's name may carry: this check.
+ALLOWED_TARGETS = {"hsm-self-defence-check", "integration-test-hsm-self-defence"}
+ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
+# ROADMAP.md's words for the row (item 372 (a)) and its NPU model sub-line.
+ROADMAP_WORDS = [
+    "in progress: the A55 tamper detector (#283) and the IMA log (#284)",
+    "the M7-facing parts blocked on the lower rows",
+]
+ROADMAP_NPU = "  - NPU model: a later row"
+# The A55 HSM service tree #183 put on main: exactly these files, plus the
+# detector's (#283), which build files may name.
+TREE_FILES = [
+    "a55/quarantine.c",
+    "a55/quarantine.h",
+    "a55/quarantine_test.c",
+    "a55/tamper_event.c",
+    "a55/tamper_event.h",
+    "a55/tamper_event_test.c",
+]
+DETECTOR = "a55/detector*"
+# What a build file may not name: the blocked A55 sources, and any path under
+# hsm-self-defence/ but the detector's.
+BLOCKED = re.compile(r"tamper_event|quarantine|" + re.escape(ROW) + r"/(?!a55/detector)")
 # The only make targets and scripts a blocked row may carry: this check.
 ALLOWED_TARGETS = {"hsm-self-defence-check", "integration-test-hsm-self-defence"}
 ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
@@ -35,6 +68,9 @@ ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
 ROADMAP_A55 = "A55 side proposed, pending owner approval"
 # The A55 HSM service tree #183 put on main: exactly these files, no others.
 TREE_FILES = [
+    "a55/detector.c",
+    "a55/detector.h",
+    "a55/detector_test.c",
     "a55/quarantine.c",
     "a55/quarantine.h",
     "a55/quarantine_test.c",
@@ -144,12 +180,11 @@ def compiling_files(root):
                 p = os.path.join(d, f)
                 if keep(f) and os.path.isfile(p):
                     files.add(os.path.relpath(p, root))
-    names = [ROW + "/"] + [os.path.basename(t) for t in TREE_FILES]
     hits = []
     for rel in sorted(files):
         with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
             text = f.read()
-        if any(n in text for n in names):
+        if BLOCKED.search(text):
             hits.append(rel)
     return hits, unresolved
 
@@ -174,23 +209,25 @@ def main(argv):
             r.check(False, "SPEC.md: the row has four cells", f"found {len(cells)}")
         else:
             _, status, req, folder = cells
-            r.check(status == "planned", "SPEC.md: the row stays planned", f"status is '{status}'")
-            r.check(req.startswith(OPENING), "SPEC.md: the row stays blocked (rulings 1243 and 1244)",
+            r.check(status == STATUS, f"SPEC.md: the row is {STATUS}", f"status is '{status}'")
+            r.check(req.startswith(OPENING), "SPEC.md: the row opens with item 372 (a)",
                     f"requirements do not open with '{OPENING}'")
             for p in PHRASES:
                 r.check(p in req, f"SPEC.md: the row says '{p}'", "phrase missing")
-            r.check(folder == "none", "SPEC.md: the row has no feature folder", f"folder is '{folder}'")
+            r.check(folder == FOLDER, "SPEC.md: the row's folder is hsm-self-defence/", f"folder is '{folder}'")
 
     roadmap = read(root, "ROADMAP.md")
     if isinstance(roadmap, OSError):
         r.check(False, "ROADMAP.md", f"unreadable ({roadmap.strerror})")
     else:
-        lines = [l for l in roadmap if l.startswith(f"- **{ROW}**")]
-        line = lines[0] if len(lines) == 1 else ""
-        r.check(len(lines) == 1, "ROADMAP.md: one hsm-self-defence line", f"found {len(lines)}")
-        r.check("blocked: owner approval" in line, "ROADMAP.md: blocked on owner approval", "not marked blocked")
-        r.check(ROADMAP_A55 in line, "ROADMAP.md: the A55 side is proposed, pending owner approval",
-                f"does not say '{ROADMAP_A55}'")
+        idx = [i for i, l in enumerate(roadmap) if l.startswith(f"- **{ROW}**")]
+        line = roadmap[idx[0]] if len(idx) == 1 else ""
+        r.check(len(idx) == 1, "ROADMAP.md: one hsm-self-defence line", f"found {len(idx)}")
+        for w in ROADMAP_WORDS:
+            r.check(w in line, f"ROADMAP.md: the line says '{w}'", "words missing")
+        nxt = roadmap[idx[0] + 1] if len(idx) == 1 and idx[0] + 1 < len(roadmap) else ""
+        r.check(nxt.startswith(ROADMAP_NPU), "ROADMAP.md: the NPU model is a later row",
+                f"the next line does not start '{ROADMAP_NPU.strip()}'")
 
     refs = read(root, "docs/references/README.md")
     if isinstance(refs, OSError):
@@ -217,7 +254,7 @@ def main(argv):
         hits, unresolved = compiling_files(root)
         r.check(not unresolved, "build files: an include the checker cannot resolve",
                 ", ".join(f"{f} includes '{w}'" for f, w in unresolved))
-        r.check(not hits, "build files: nothing compiles the hsm-self-defence A55 sources",
+        r.check(not hits, "build files: nothing compiles the hsm-self-defence A55 sources but the detector",
                 "named by " + ", ".join(hits))
     except OSError as e:
         r.check(False, "build files: nothing compiles the hsm-self-defence A55 sources",
@@ -226,16 +263,16 @@ def main(argv):
     have = sorted(os.path.relpath(os.path.join(d, f), tree)
                   for d, _, fs in os.walk(tree) for f in fs)
     missing = [f for f in TREE_FILES if f not in have]
-    extra = [f for f in have if f not in TREE_FILES]
+    extra = [f for f in have if f not in TREE_FILES and not fnmatch.fnmatchcase(f, DETECTOR)]
     r.check(not missing, "hsm-self-defence/: the files #183 introduced are present",
             "missing " + ", ".join(missing))
-    r.check(not extra, "hsm-self-defence/: nothing beyond the files #183 introduced",
+    r.check(not extra, "hsm-self-defence/: nothing beyond the files #183 introduced and the detector's",
             "found " + ", ".join(extra))
 
     if r.failed:
         print(f"hsm-self-defence-check: FAIL ({r.failed} of {r.n} checks)")
         return 1
-    print(f"hsm-self-defence-check: OK (blocked as written, {r.n} checks)")
+    print(f"hsm-self-defence-check: OK (as written, {r.n} checks)")
     return 0
 
 

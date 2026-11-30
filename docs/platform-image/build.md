@@ -1085,6 +1085,51 @@ compare this run's `Image` (`1185e14d...`) and wic (`165c80e7...`
 decompressed) directly. The row stays open until two runs' wic images are
 compared at the same inputs.
 
+### Ninth `--repro` run: across containers at the same inputs the whole wic is identical
+
+Date: 2026-11-30, in a new container. Main at `028c949` (run 8's merge, #280;
+the one later commit on main, #281, is documents only), so the inputs are run
+8's: the same layer pins, `platform-image/` tree, `ftpm.cfg` and partition
+layout. `BB_NUMBER_THREADS=16`, `PARALLEL_MAKE="-j 16"` (the container's quota
+is 16 CPUs); build, download and host-tool directories under `<build dir>`,
+outside the clone, all fresh (empty `DL_DIR`, new buildtools from
+`make platform-image-hosttools`). `ARGS=--check` passed. No script or recipe
+change was needed.
+
+Build 1 (stamp `20261130110003`) attempted 4861 tasks, all succeeded,
+10:59Z to 13:03Z. Build 2 (stamp `20380119031407`, its own `SSTATE_DIR`)
+attempted 4861 tasks, all succeeded, and finished at 15:13Z. The compare
+gives `platform-image-repro: OK, 6 artefacts identical`, and the output was
+published to `.platform-image/out/`.
+
+Each build's `.wic.zst` was decompressed and hashed whole and by region, and
+the kernel `Image` copied out of the boot FAT with `mcopy`. Build 1 and build
+2 give the same values in every row, so one column stands for both:
+
+| | Run 8, build 1 | Run 9, builds 1 and 2 |
+| --- | --- | --- |
+| `.wic.zst` | `337c18530ff00e93b864d9f17c541040e3462a0e1dbb2ee13400e51338f64c2f` | the same |
+| wic, decompressed, 1686127616 bytes | `165c80e70ba49fc8dcc8eb496bbbfcf7b4d60797f7d6b9b1d3e19b2fc0644cf1` | the same |
+| kernel `Image` (boot FAT), 39029248 bytes | `1185e14d84dfa57e73adf0725c7444f4707d1e619ad003cca4c8eeb51dfa8fe0` | the same |
+| before partition 1 (0-16383: GPT, imx-boot) | `8fb12be2eae381dbdf566ce5e5dc008f3ed28aaa30b9583392117e2b098992d1` | the same |
+| partition 1 `boot`, FAT (16384-540671) | `e9c2e146951aa1090d2754653bd31e37826e9f769f1cc5082a9b3ee7574409aa` | the same |
+| partition 2 `root`, ext4 (540672-2637823) | `dc7e4859574f1a1b56fafda8fbef9ff76dae24590b86d8946cca9245dc267d86` | the same |
+| partition 3 `xkms-state` (2637824-3162111) | `fbd18fcf9730570480ad3afb157786f45c93cb591421b7598efcddb73cde21fc` | the same |
+| partition 4 `tee-data` (3162112-3293183) | `2be8b2b0e9c45fca116740852f8265c26d3d2efee47f004c043759f28963005c` | the same |
+| after the last partition (3293184-3293217, backup GPT) | `9cae26e84a1029de69896bfb39345532beac79b03cccfd8fb483f757231f5ed1` | the same |
+
+The partition table (`sgdisk -p`) is the four partitions above, at the same
+sectors as run 8's. Even the compressed `.wic.zst` is byte-identical to run
+8's, across two containers, three build stamps (run 8's `20261130045951`, this
+run's `20261130110003` and `20380119031407`) and separate download and
+sstate caches.
+
+Result: at the same inputs the whole wic image is identical across
+containers, as well as between the two builds of one run. No region differs,
+so no cause is open. The row's reproducibility question is answered for
+`trusted-imx95-image` at main `028c949`; the image stays provisional (the BSP
+baseline is the owner's, #14) and was not flashed.
+
 ## Checking an output directory (provisional)
 
 `scripts/platform-image-verify.sh [--allow-dirty] OUT [LOCK]`, or
