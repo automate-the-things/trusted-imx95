@@ -37,8 +37,10 @@ here in this survey's own words.
 | S9 | NXP Linux fork, `drivers/firmware/imx/ele_base_msg.c` and `se_ctrl.c` (secure enclave driver) | branch `lf-6.18.y`, head `6e694eda40aa` on 2026-11-12; `lf-6.12.y` head `df24f9428e38` also read | https://github.com/nxp-imx/linux-imx/tree/lf-6.18.y/drivers/firmware/imx |
 | S10 | NXP `imx-secure-enclave` library: `include/hsm/internal/hsm_get_event.h`, `src/common/hsm_api/hsm_get_event.c`, `src/common/sab_msg/include/sab_get_event.h`, `include/common/get_info.h` | tag `lf-6.18.37-2.1.0` | https://github.com/nxp-imx/imx-secure-enclave/tree/lf-6.18.37-2.1.0 |
 
-Not reached or not public: the i.MX 95 Reference Manual (IMX95RM), the i.MX 95
-Security Reference Manual and the EdgeLock enclave API reference manual for the
+Held by the owner since 2026-11-30, after this survey: IMX95RM Rev. 7 and
+RM00284 Rev. 4.5 ([references](../references/README.md)). Not reached or not
+public at survey time: the i.MX 95 Reference Manual (IMX95RM), the i.MX 95
+Security Reference Manual (still missing) and the EdgeLock enclave API reference manual for the
 i.MX 95 (all behind NXP's secure-files access, not read); an i.MX 95-specific
 AHAB guide in either U-Boot tree (none exists at the tags above; S6 is the
 nearest, covering i.MX 8ULP and i.MX 9 together); an ELE driver in mainline

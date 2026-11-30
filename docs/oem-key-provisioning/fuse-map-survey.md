@@ -39,8 +39,8 @@ Sources this lane could not reach, or did not read:
 
 | Title | Why | Where it would help |
 |-------|-----|---------------------|
-| i.MX 95 Applications Processor Reference Manual (IMX95RM) | not public; vendor-nxp repository unreachable from the lane | fuse map, boot fuses, life-cycle fuse encoding |
-| i.MX 95 Security Reference Manual | not public | debug fuses, lock semantics, life-cycle rules |
+| i.MX 95 Applications Processor Reference Manual (IMX95RM) | not public; Rev. 7 held by the owner since 2026-11-30, not readable from the lane | fuse map, boot fuses, life-cycle fuse encoding |
+| i.MX 95 Security Reference Manual | not public; requested by the owner under NDA, still missing | debug fuses, lock semantics, life-cycle rules |
 | EdgeLock Secure Enclave API reference (RM00284, cited in SPEC) | in the vendor-nxp repository, unreachable from the lane | write-fuse, forward life cycle and commit service rules |
 | NXP AN14533, anti-rollback application note (linked from S7: https://www.nxp.com/doc/AN14533) | not fetched in this slice | version fuse layout and commit rules |
 | `spsdk/apps/nxpfuses.py` (SPSDK v3.13.0) | present in the tag, not read | whole-configuration fuse programming |

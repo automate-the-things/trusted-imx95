@@ -32,7 +32,7 @@ beyond where it shares the commit mechanism with revocation (section 7).
 | S8 | NXP SPSDK, `docs/release_notes.rst` | as S5 | https://github.com/nxp-mcuxpresso/spsdk/blob/master/docs/release_notes.rst | yes |
 | U1 | NXP AN12312 and AN14471 (application notes) | not determined | https://www.nxp.com/docs/en/application-note/AN12312.pdf, https://www.nxp.com/docs/en/application-note/AN14471.pdf | no (HTTP 404 from the survey) |
 | U2 | NXP CST 3.1.0 user guide (`CST_UG.pdf`) | 3.1.0 | NXP download, login required | no |
-| U3 | i.MX 95 Security Reference Manual and IMX95RM | not determined | NDA | no |
+| U3 | i.MX 95 Security Reference Manual and IMX95RM | IMX95RM Rev. 7; SRM not determined | NDA | no at survey time; IMX95RM held by the owner since 2026-11-30, SRM still missing |
 
 ## 3. The AHAB key model on the i.MX 95
 

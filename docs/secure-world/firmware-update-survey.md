@@ -108,8 +108,12 @@ OP-TEE's own.
 - **Not confirmed from public sources:** the exact comparison the ELE makes
   (whether it rejects a container whose fuse version is below the fused
   value, and how this interacts with the life cycle), and how many fuse
-  bits the i.MX 95 gives to the OEM version. These details are in the i.MX 95
-  Security Reference Manual, which is not public and is listed as missing in
+  bits the i.MX 95 gives to the OEM version. Partly answered since: the ROM and
+  enclave reject a container whose fuse version is below the fused floor, and
+  the SoC offers 16 monotonic fuse bits for firmware versions (IMX95RM Rev. 7
+  §13.5 Tables 47/48, pp. 288-289; §13.12.2, p. 303). The fuse word and the
+  life-cycle interaction need the i.MX 95 Security Reference Manual, which is
+  not yet available and is listed as missing in
   [references/](../references/README.md). The EdgeLock API reference manual
   in that directory (RM00284) describes the monotonic counters, but not
   their link to the container header.
@@ -174,10 +178,11 @@ OP-TEE's own.
 - NXP U-Boot's ROM API code can report a boot stage of *secondary* or
   *recovery* [S3, `arch/arm/mach-imx/spl_imx_romapi.c`]. This shows that the
   i.MX 9 boot ROM can boot a second copy of the first container set.
-- **Not confirmed from public sources:** how the i.MX 95 ROM chooses the
-  secondary set (fuse-selected offset, a fall-back on authentication
-  failure, or both), and where the set sits on each boot device. This is in
-  the i.MX 95 Reference Manual (IMX95RM), which is listed as missing.
+- **Answered since (IMX95RM Rev. 7):** the ROM uses both. The secondary set
+  sits at a fuse-selected offset of 1 MB × 2^n (`BOOT_CFG8[15:8]`, above 10
+  disables it), and the ROM falls back to it after a non-fatal failure; on
+  eMMC it is in the other boot partition (§13.12.2, pp. 303-304; §13.13.10,
+  p. 317).
 
 ### 6.3 What public guidance does not cover
 

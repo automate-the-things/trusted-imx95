@@ -33,7 +33,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 | Issue #35 itself | The forge API answered 403 from the lane | The survey follows the lane brief and the SPEC row; any scope in the issue text that they do not repeat is not covered |
 | NXP AN14861, Secure OEM Key Provisioning with EdgeLock Secure Enclave, https://www.nxp.com/docs/en/application-note/AN14861.pdf | 404 from the lane (nxp.com's home page answered 200, so the documents may be gated or blocked for automated clients) | Whether AN14861 is public is **unconfirmed**. The SPEC row cites it from the private reference set; this survey does not |
 | NXP AN14533 (anti-rollback, which S2 cites), https://www.nxp.com/doc/AN14533 | 404 from the lane | **Unconfirmed** |
-| IMX95RM, the i.MX 95 Security Reference Manual, the ELE firmware API reference manual | Not public, or 404 from the lane | The fuse map, the number of version fuse bits and the exact life-cycle effects stay **unconfirmed**, as the SPEC row already says |
+| IMX95RM, the i.MX 95 Security Reference Manual, the ELE firmware API reference manual | Not public, or 404 from the lane; IMX95RM Rev. 7 and RM00284 Rev. 4.5 held by the owner since 2026-11-30, the Security Reference Manual still missing | The fuse map, the number of version fuse bits and the exact life-cycle effects stay **unconfirmed**, as the SPEC row already says |
 | NXP EdgeLock 2GO product page and the FRDM-IMX95 product page on nxp.com | 404 from the lane | **Unconfirmed** |
 | SPSDK documentation on readthedocs for 3.13.0 | 404 from the lane | S1 and S4 cover the same content from the source tree and the installed tool's help |
 | The source bodies of S5, S7 and S9 (C headers, `ele_ahab.c`, the OP-TEE ELE driver) and the YAML templates SPSDK generates | The lane's read guard does not allow reading code outside this repository | For these sources only the file names and the documentation are surveyed; what the code does is **unconfirmed** |
@@ -93,7 +93,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 | Key exchange, then the import of the wrapped key | Partly: the signed `key_exchange_req` (S1), the KA public-key export (S1) and the import-key formats (S6). The message contents and the order of steps are **unconfirmed** without AN14861 |
 | Life cycle OEM open → OEM closed through the enclave | Yes for the existence of the calls (S1, S6). Reversibility and fuse effects are **unconfirmed** |
 | Monotonic counter fuses configured once | Partly: the version commit (S2) and a header named for the monotonic counter (S5). Bit counts are **unconfirmed** |
-| i.MX 95 fuse map and life-cycle effects | Not public; IMX95RM and the Security RM stay missing |
+| i.MX 95 fuse map and life-cycle effects | Not public; IMX95RM Rev. 7 is held (fuse rules and life-cycle outline only); the security fuse words and per-state rules need the Security Reference Manual, still missing |
 
 ## Questions for the owner
 

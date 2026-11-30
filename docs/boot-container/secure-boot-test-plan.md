@@ -36,7 +36,7 @@ are listed as missing in [docs/SPEC.md](../SPEC.md). They were not read.
 | S6 | SPSDK documentation, `nxpimage` command reference (`ahab parse`, `ahab verify`, `ahab info`) | SPSDK v3.13.0 | https://spsdk.readthedocs.io/en/v3.13.0/apps/nxpimage.html | yes |
 | S7 | SPSDK documentation, `nxpele` command reference (`get-events`, `get-info`) | SPSDK v3.13.0 | https://spsdk.readthedocs.io/en/v3.13.0/apps/nxpele.html | yes |
 | S8 | U-Boot source, `arch/arm/mach-imx/ele_ahab.c` (the `ahab_status` command and its event decoding) | U-Boot v2026.10 | https://github.com/u-boot/u-boot/blob/v2026.10/arch/arm/mach-imx/ele_ahab.c | file reached, **content not read** (see section 8) |
-| S9 | i.MX 95 Reference Manual (IMX95RM), i.MX 95 Security Reference Manual | — | not public | **no** |
+| S9 | i.MX 95 Reference Manual (IMX95RM), i.MX 95 Security Reference Manual | IMX95RM Rev. 7 | not public | **no** at plan time; IMX95RM held by the owner since 2026-11-30, the Security Reference Manual still missing |
 
 Note on S3: at v2026.10 the directory holds only the encrypted boot guide and
 its CSF example; the earlier i.MX 8 secure boot guide is no longer in it.
