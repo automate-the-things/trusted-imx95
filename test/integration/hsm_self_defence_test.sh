@@ -19,6 +19,10 @@ tree() {
 	cp "$ROOT/ROADMAP.md" "$ROOT/Makefile" "$t/"
 	cp "$ROOT/scripts/hsm-self-defence-check.py" "$ROOT/scripts/tool-pins.sh" "$t/scripts/"
 	cp -r "$ROOT/hsm-self-defence" "$t/"
+	# The IMA log's fragment and policy (#284), which the check reads.
+	mkdir -p "$t/platform-image/recipes-kernel/linux/files" "$t/platform-image/recipes-security/ima/files"
+	cp "$ROOT/platform-image/recipes-kernel/linux/files/ima.cfg" "$t/platform-image/recipes-kernel/linux/files/"
+	cp "$ROOT/platform-image/recipes-security/ima/files/ima-policy" "$t/platform-image/recipes-security/ima/files/"
 	echo "$t"
 }
 

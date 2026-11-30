@@ -269,4 +269,43 @@ expect "docs/ftpm/build.md says nothing was built with rpmb" has "$doc" 'Nothing
 expect "docs/ftpm/README.md names the NV selector" has "$ROOT/docs/ftpm/README.md" "$sel"
 expect "docs/ftpm/README.md marks the RPMB frame route unconfirmed" has "$ROOT/docs/ftpm/README.md" 'Open, all **unconfirmed**'
 
+# IMA measurement policy (issue #284, docs/hsm-self-defence/ima.md): shipped in
+# the image, loaded by systemd, its three measure rules present, no appraise
+# rule, and its root-file-system UUID the wks file's.
+imadir=$ROOT/platform-image/recipes-security/ima
+imapol=$imadir/files/ima-policy
+imarec=$imadir/trusted-imx95-ima-policy_1.0.bb
+sdappend=$ROOT/platform-image/recipes-core/systemd/systemd_%.bbappend
+expect "the IMA policy file exists" test -f "$imapol"
+expect "the IMA policy recipe ships the file" nc "$imarec" '^SRC_URI = "file://ima-policy"$'
+expect "the IMA policy recipe installs /etc/ima/ima-policy" nc "$imarec" 'install -m 0644 \$\{UNPACKDIR\}/ima-policy \$\{D\}\$\{sysconfdir\}/ima/ima-policy'
+expect "the IMA policy recipe packages /etc/ima/ima-policy" nc "$imarec" '^FILES:\$\{PN\} = "\$\{sysconfdir\}/ima/ima-policy"$'
+expect "image installs the IMA policy recipe" nc "$img" 'IMAGE_INSTALL:append = ".* trusted-imx95-ima-policy( |")'
+expect "systemd is built with its IMA setup" nc "$sdappend" '^PACKAGECONFIG:append = ".* ima( |")'
+expect "the policy measures executed programs" nc "$imapol" '^measure func=BPRM_CHECK mask=MAY_EXEC$'
+expect "the policy measures executable mappings" nc "$imapol" '^measure func=FILE_MMAP mask=MAY_EXEC$'
+expect "the policy measures reads on the root file system" nc "$imapol" '^measure func=FILE_CHECK mask=MAY_READ fsuuid=[0-9a-f-]+$'
+# only_measure FILE: every rule line is a measure rule (no appraise,
+# dont_measure, audit or hash rule).
+only_measure() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '' | '#'*) continue ;; 'measure '*) ;; *) echo "not a measure rule: $l"; return 1 ;; esac
+	done <"$1"
+}
+expect "every policy rule is a measure rule, none appraises" only_measure "$imapol"
+cp "$imapol" "$TMP_ROOT/ima-appraise-policy"
+echo 'appraise func=BPRM_CHECK appraise_type=imasig' >>"$TMP_ROOT/ima-appraise-policy"
+run only_measure "$TMP_ROOT/ima-appraise-policy"
+check "negative: a policy with an appraise rule fails" nonzero "not a measure rule: appraise func=BPRM_CHECK"
+root_uuid='' pol_uuid=''
+while IFS= read -r l || [ -n "$l" ]; do
+	[[ $l =~ ^part\ /\ .*--fsuuid\ ([0-9a-f-]+) ]] && root_uuid=${BASH_REMATCH[1]}
+done <"$wks"
+while IFS= read -r l || [ -n "$l" ]; do
+	[[ $l =~ ^measure\ func=FILE_CHECK\ .*fsuuid=([0-9a-f-]+)$ ]] && pol_uuid=${BASH_REMATCH[1]}
+done <"$imapol"
+expect "the wks file gives the root file system a fixed UUID" test -n "$root_uuid"
+expect "the policy's fsuuid is the root file system's in the wks" test "$pol_uuid" = "$root_uuid"
+
 finish
