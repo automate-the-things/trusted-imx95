@@ -17,7 +17,10 @@ XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11"
 
 # Never let go fetch another toolchain than the pinned one.
 export GOTOOLCHAIN=local
-export GOFLAGS="-mod=readonly -modcacherw -trimpath -buildvcs=false"
+# -buildmode=pie: with CGO the binary is linked by the target gcc, which links
+# PIE; Go's default exe mode compiles non-PIC code, so the PIE has relocations
+# in .text and package QA fails it [textrel] (#160, eighth --repro run).
+export GOFLAGS="-mod=readonly -modcacherw -trimpath -buildvcs=false -buildmode=pie"
 export CGO_ENABLED=1
 
 cd "$src"

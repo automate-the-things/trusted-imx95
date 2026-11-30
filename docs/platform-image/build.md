@@ -1007,6 +1007,84 @@ Compare its deployed `Image` with `1d46d403...` and its wic with this run's
 differs again, diff it against this build's files, kept outside the clone
 with the earlier ones, the same way.
 
+### Eighth `--repro` run: the two builds are identical; in a new container the kernel `Image` from run 7's inputs equals run 7's (row open)
+
+Date: 2026-11-30, in a new container. Branch tip `823ca44` (row/160-repro7
+with run 7's kernel fixes, merged with main: #158 ftpm, the xkmsd recipe, the
+xkms-state and tee-data partitions), `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"` (the container's quota is 16 CPUs), build, download
+and host-tool directories under `<build dir>`, outside the clone.
+`ARGS=--check` passed (after `make platform-image-hosttools`).
+
+First attempt: build 1 attempted 4732 tasks and stopped at
+`xkmsd:do_package_qa`: `ELF binary /usr/bin/xkmsd has relocations in .text
+[textrel]`. With CGO the binary is linked by the target gcc, which links PIE,
+while Go's default `exe` build mode compiles non-PIC code. Fix:
+`xkmsd-build.sh` passes `-buildmode=pie` in `GOFLAGS` (as oe-core's go class
+does on aarch64), checked by `test/platform_image_xkmsd_test.sh`. A clean
+`bitbake xkmsd` in build 1's tree then passed package QA. (Re-running xkmsd's
+`do_configure` in a tree that already configured it fails: base.bbclass runs
+`make clean`, and go-xkms's `clean` target needs `go` on `PATH`. A fresh
+build does not hit this.)
+
+Second attempt, at the fix commit: build 1 attempted 4861 tasks and
+finished. Build 1's artefacts (stamp `20261130045951`):
+
+- `.wic.zst` `337c18530ff00e93b864d9f17c541040e3462a0e1dbb2ee13400e51338f64c2f`;
+  decompressed, 1686127616 bytes,
+  `165c80e70ba49fc8dcc8eb496bbbfcf7b4d60797f7d6b9b1d3e19b2fc0644cf1`.
+- Kernel `Image` (in the boot FAT, by `mcopy`, and as deployed),
+  39029248 bytes, `1185e14d84dfa57e73adf0725c7444f4707d1e619ad003cca4c8eeb51dfa8fe0`.
+  This is **not** run 7's `1d46d403...`. The kernel's inputs changed: the
+  main merge adds `ftpm.cfg` to the kernel's `SRC_URI` (#158), and the
+  `.config` is `6b2451b7b6737f0d113b7f4f1a81a3c800a5cc2f6e691781ba0317de71618691`,
+  not run 7's `fd9888bb...`. So this digest cannot show whether run 7's fix
+  holds across containers.
+
+| Region (512-byte sectors) | Run 7, build A | Run 8, build 1 |
+| --- | --- | --- |
+| before partition 1 (0-16383: GPT, imx-boot) | `6b6be0b968ab5419...` | `8fb12be2eae381dbdf566ce5e5dc008f3ed28aaa30b9583392117e2b098992d1`, differs (new partition table; imx-boot not yet separated) |
+| partition 1 `boot`, FAT (16384-540671) | `8cb671568f5e6e5e...` | `e9c2e146951aa1090d2754653bd31e37826e9f769f1cc5082a9b3ee7574409aa`, differs (other `Image`) |
+| partition 2 `root`, ext4 (540672-2637823) | `f4be26600ff1b487...` | `dc7e4859574f1a1b56fafda8fbef9ff76dae24590b86d8946cca9245dc267d86`, differs (xkmsd, tee-nv in the rootfs) |
+| partition 3 `xkms-state` (2637824-3162111) | none | `fbd18fcf9730570480ad3afb157786f45c93cb591421b7598efcddb73cde21fc` |
+| partition 4 `tee-data` (3162112-3293183) | none | `2be8b2b0e9c45fca116740852f8265c26d3d2efee47f004c043759f28963005c` |
+| after the last partition (3293184-3293217, backup GPT) | none | `9cae26e84a1029de69896bfb39345532beac79b03cccfd8fb483f757231f5ed1` |
+
+Build 2 (stamp `20380119031407`, its own `SSTATE_DIR`) attempted 4861 tasks,
+all succeeded, and finished at 09:02Z. The compare gives `platform-image-repro:
+OK, 6 artefacts identical`, and the output was published to
+`.platform-image/out/`: within this run the two builds, on two stamps years
+apart, are identical, the wic included, so build 1's table above is build 2's
+too.
+
+Build 2's deployed names carry the fixed stamp: the 20 names in its deploy
+directory with a 14-digit stamp (kernel, dtbs, modules, image files) all have
+`20380119031407`, and none has another; build 1's 20 all have its wall-clock
+`20261130045951`. So run 7's `DATETIME` fix reaches every deployed name.
+
+Kernel across containers: this run's `Image` cannot be compared with run 7's,
+because its inputs differ (`ftpm.cfg`). So `linux-imx` was rebuilt in this
+container from run 7's inputs: a `git worktree` of commit `55d8b9d` (run 7's
+kernel fixes, before the main merge) outside the clone, layers from build 2's
+fetch (`manifest.lock` is the same at both commits), its own build directory
+and `SSTATE_DIR` (build 2's cache attached read-only as `SSTATE_MIRRORS`, so
+the toolchain was restored and the kernel's own tasks ran), stamp
+`20380119031407`. `bitbake linux-imx` attempted 1026 tasks, 992 not rerun, all
+succeeded. Results:
+
+| | Run 7 (previous container) | Run 7's inputs, rebuilt in this container | This run, build 2 |
+| --- | --- | --- | --- |
+| `.config` | `fd9888bb...` | `fd9888bb5dcf573769dd0ed7278fc6e98228105d1bfc70737cfd6eaf9419dcae`, same | `6b2451b7...` (`ftpm.cfg`) |
+| `Image`, 39029248 bytes | `1d46d403...` | `1d46d4035216624bc51923d2b211e7909db34b95eed54dd6086e48c2f8151965`, **same** | `1185e14d...` |
+| ten dtbs, concatenated in name order | | `554065386b43118d54b8c22d8f04b584e05e1e971bc1a3f60c2cc3d84ca7fd0e` | the same |
+
+The kernel built from one pinned source and config is now byte-identical
+across containers, a fresh `DL_DIR`, fresh host tools and a different build
+stamp, so run 7's kernel fixes hold. A later run, in another container, can
+compare this run's `Image` (`1185e14d...`) and wic (`165c80e7...`
+decompressed) directly. The row stays open until two runs' wic images are
+compared at the same inputs.
+
 ## Checking an output directory (provisional)
 
 `scripts/platform-image-verify.sh [--allow-dirty] OUT [LOCK]`, or
