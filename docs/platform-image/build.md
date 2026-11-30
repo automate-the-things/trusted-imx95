@@ -1051,8 +1051,12 @@ written. Build 1's artefacts (stamp `20261130045951`):
 | partition 4 `tee-data` (3162112-3293183) | none | `2be8b2b0e9c45fca116740852f8265c26d3d2efee47f004c043759f28963005c` |
 | after the last partition (3293184-3293217, backup GPT) | none | `9cae26e84a1029de69896bfb39345532beac79b03cccfd8fb483f757231f5ed1` |
 
-Open, for the next slice: build 2's result and the compare, its deployed
-names on the 2038 stamp, and the same table for build 2. The cross-container
+Build 2 (stamp `20380119031407`, its own `SSTATE_DIR`) attempted 4861 tasks,
+all succeeded, and finished at 09:02Z. The compare gives `platform-image-repro:
+OK, 6 artefacts identical`, and the output was published to
+`.platform-image/out/`: within this run the two builds, on two stamps years
+apart, are identical, the wic included, so build 1's table above is build 2's
+too. Open, for the next slice: build 2's deployed names on the 2038 stamp. The cross-container
 check of the kernel fix needs the kernel built from run 7's inputs: rebuild
 `linux-imx` in this container from commit `55d8b9d` (a `git worktree` outside
 the clone, its own build directory) and compare its `Image` with
