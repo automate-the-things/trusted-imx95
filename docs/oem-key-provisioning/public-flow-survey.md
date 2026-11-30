@@ -121,7 +121,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
    - (b) Close at enrolment.
    - (c) Also move to OEM locked.
 
-   Recommendation: (a), with OEM open used to check images, since OEM open only warns on a failed check (F1, F4). Decide on (c) only after IMX95RM shows what locked rules out, field return in particular (**unconfirmed**).
+   Recommendation: (a), with OEM open used to check images, since OEM open only warns on a failed check (F1, F4). Decide on (c) only after the i.MX 95 Security Reference Manual shows what locked rules out, field return in particular (**unconfirmed**); IMX95RM Rev. 7, now held, gives only the outline (§16.2.2, p. 360; §13.17, p. 334).
 
    Answered by owner ruling 1234 (2026-11-23): the life cycle is closed only at the provisioning station, never on a development board ([SPEC.md](../SPEC.md), `oem-key-provisioning` row). Still open: whether OEM locked, (c), is ever used.
 5. **When is the OEM firmware version committed to fuses?**
@@ -136,4 +136,4 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 
    No recommendation until the blob protection is confirmed.
 7. **Which silicon revision is the FRDM-IMX95-PRO in the kit, A0 or B0?** The ELE firmware container (S8) and SPSDK's keystore-reprovisioning support (S4) differ by revision. Recommendation: record the revision in [references/](../references/README.md) before any provisioning design is written.
-8. **Can AN14861 and AN14533 be cited publicly?** This lane could not reach them on nxp.com. Recommendation: confirm whether they are public, and add IMX95RM, the Security Reference Manual and the ELE firmware API reference to [references/](../references/README.md), because F1, F2 and F4 stay unconfirmed without them.
+8. **Can AN14861 and AN14533 be cited publicly?** This lane could not reach them on nxp.com. Recommendation: confirm whether they are public, and add IMX95RM, the Security Reference Manual and the ELE firmware API reference to [references/](../references/README.md), because F1, F2 and F4 stay unconfirmed without them. Done in part, 2026-11-30: IMX95RM Rev. 7 and RM00284 Rev. 4.5 are listed there as held; the Security Reference Manual is still missing.

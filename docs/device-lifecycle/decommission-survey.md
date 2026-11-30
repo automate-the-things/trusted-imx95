@@ -15,10 +15,12 @@ and attested identity; and which steps of a return or decommission cannot be
 undone.
 
 Only public sources were used: upstream open-source code on GitHub and NXP's
-public GitHub repositories. The i.MX 95 Reference Manual (IMX95RM), the i.MX 95
-Security Reference Manual and the ELE API reference manual (RM00284) are
-NXP-controlled documents that this lane cannot read; every point that only
-those documents can settle is listed in section 7. Every statement below is a
+public GitHub repositories. The i.MX 95 Reference Manual (IMX95RM) and the ELE
+API reference manual (RM00284) are NXP-controlled documents; IMX95RM Rev. 7 and
+RM00284 Rev. 4.5 have been held by the owner since 2026-11-30, and the points
+taken from them are cited by section and page. The i.MX 95 Security Reference
+Manual is still missing; every point that only it can settle is listed in
+section 7. Every statement below is a
 summary in this document's own words, not vendor text. Where a statement is an
 inference from code rather than something the code or a document says, it is
 marked **inference**.

@@ -18,8 +18,11 @@ plan the owner approves before any fuse is touched.
 Method: NXP's public GitHub repositories (the U-Boot fork and SPSDK) were read at the
 branches and tags in section 2. The i.MX 95 Reference Manual (IMX95RM), the i.MX 95
 Security Reference Manual and the EdgeLock Enclave API reference are not public:
-they need an NXP account, and some need an NDA. This lane could not reach them, and
-the project's vendor-nxp context repository was not readable from the lane either.
+they need an NXP account, and some need an NDA. This lane could not reach them at
+survey time, and the project's vendor-nxp context repository was not readable from
+the lane either. Since 2026-11-30 the owner holds IMX95RM Rev. 7 and RM00284 Rev. 4.5;
+the points taken from them are cited by section and page. The Security Reference
+Manual is still missing.
 So every fuse index below comes from public source code or guides, and none from
 those manuals. The index of a field that only one source gives is marked as such.
 
@@ -259,8 +262,9 @@ They are written when the owner approves this plan, not here.
 - The rules of the `LOCK_CFG*` fields, and whether the close sets any lock itself.
 - How the 16-bit, redundant debug words map onto 32-bit enclave writes.
 - The values the boot configuration fuses need for this board.
-- Everything in IMX95RM, the i.MX 95 Security Reference Manual, RM00284 and AN14533,
-  none of which this lane read.
+- Everything in the i.MX 95 Security Reference Manual (still missing) and AN14533,
+  neither of which this lane read, and everything in IMX95RM Rev. 7 and RM00284
+  Rev. 4.5 (held since 2026-11-30) beyond the points cited above.
 
 ## 7. Questions for the owner
 
@@ -287,7 +291,9 @@ They are written when the owner approves this plan, not here.
    choose (b) or (c) for production once authenticated debug has been surveyed.
 6. **Boot from pins or from fuses?**
    Options: (a) keep the boot pins; (b) burn `BOOT_CFG*` and `BT_FUSE_SEL`.
-   Recommendation: (a) on development boards, since the values need IMX95RM.
+   Recommendation: (a) on development boards. The values are in IMX95RM Rev. 7
+   (§13.3, pp. 283-285; §13.16.3 Table 73, p. 333), now held, but burning them is
+   a fuse write: owner approval required, not planned.
 7. **Target life cycle?**
    Options: (a) stay OEM open; (b) OEM closed; (c) OEM locked. Recommendation: (b)
    on one sacrificial board first (superseded by ruling 1234), after P1 and P2 pass. Do not choose (c) until a

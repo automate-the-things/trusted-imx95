@@ -29,7 +29,7 @@ All sources were read on 2026-11-12 from the public internet. "Ref" is the git r
 | S12 | Linux kernel documentation, "dm-verity" (admin guide, device-mapper) | docs.kernel.org `latest` (built from 7.4.0-rc2), read 2026-11-12 | https://docs.kernel.org/admin-guide/device-mapper/verity.html |
 | S13 | U-Boot, `doc/usage/fit/dm-verity.rst` (FIT dm-verity boot parameters) | as S1 | https://docs.u-boot.org/en/latest/usage/fit/dm-verity.html |
 
-Unreachable or not read: NXP CST download page and CST 4.0.1 release notes (404 from this survey; NXP account required); AN14533 (https://www.nxp.com/doc/AN14533, not fetched); the i.MX 95 Security Reference Manual and IMX95RM (not public); the NXP i.MX Linux User's Guide. See §4.
+Unreachable or not read: NXP CST download page and CST 4.0.1 release notes (404 from this survey; NXP account required); AN14533 (https://www.nxp.com/doc/AN14533, not fetched); the i.MX 95 Security Reference Manual (not public, still missing); IMX95RM (not public; Rev. 7 held by the owner since 2026-11-30 and cited where used); the NXP i.MX Linux User's Guide. See §4.
 
 ## 3. The chain, stage by stage
 
