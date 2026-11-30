@@ -306,16 +306,21 @@ done
 distro=$effective_distro
 
 # PLATFORM_IMAGE_REPRO_STAMP (14 digits, set by --repro for its second build):
-# bitbake's build stamp (DATE, TIME and so DATETIME, IMAGE_VERSION_SUFFIX) is
-# that value instead of the wall clock, through a -R (postread) file outside
-# conf/. A stamp that reaches an artefact then makes the two builds differ.
+# bitbake's build stamp (DATETIME, and so IMAGE_VERSION_SUFFIX and the deployed
+# kernel, dtb and image names) is that value instead of the wall clock, through
+# a -R (postread) file outside conf/. A stamp that reaches an artefact then
+# makes the two builds differ. The file must set DATETIME itself: bitbake's
+# cooker sets DATE and TIME to the wall clock when each build starts
+# (BBCooker.buildSetVars in bitbake's lib/bb/cooker.py), after the -R file, so
+# DATE and TIME there alone never reach a task (the seventh --repro run's
+# build 2 got wall-clock names; `bitbake -e` does not show it).
 stamp_args=()
 if [ -n "${PLATFORM_IMAGE_REPRO_STAMP:-}" ]; then
 	case $PLATFORM_IMAGE_REPRO_STAMP in
 	[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
 	*) die "PLATFORM_IMAGE_REPRO_STAMP must be 14 digits (YYYYMMDDHHMMSS), got '$PLATFORM_IMAGE_REPRO_STAMP'" ;;
 	esac
-	printf 'DATE = "%s"\nTIME = "%s"\n' "${PLATFORM_IMAGE_REPRO_STAMP:0:8}" "${PLATFORM_IMAGE_REPRO_STAMP:8:6}" >"$dir/repro-stamp.conf"
+	printf 'DATE = "%s"\nTIME = "%s"\nDATETIME = "%s"\n' "${PLATFORM_IMAGE_REPRO_STAMP:0:8}" "${PLATFORM_IMAGE_REPRO_STAMP:8:6}" "$PLATFORM_IMAGE_REPRO_STAMP" >"$dir/repro-stamp.conf"
 	stamp_args=(-R "$dir/repro-stamp.conf")
 	echo "platform-image-build: build stamp $PLATFORM_IMAGE_REPRO_STAMP (not the wall clock)"
 fi

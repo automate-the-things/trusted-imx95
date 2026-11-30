@@ -57,13 +57,15 @@ n=0
 for f in "${SSTATE_DIR:-/nonexistent}"/* "${SSTATE_DIR:-/nonexistent}"/.[!.]*; do [ -e "$f" ] && n=$((n + 1)); done
 echo "${SSTATE_DIR-unset} $n" >>"$BB_LOG.sstate"
 [ -z "${BB_FAIL:-}" ] || exit 1
-# Options before the targets. -R FILE (the --repro build stamp): the DATE and
-# TIME it sets are this build's stamp; without it the stub's wall clock, the
-# same for every build. BB_STAMPLEAK: the stamp reaches the wic image.
+# Options before the targets. -R FILE (the --repro build stamp): as in
+# bitbake, whose cooker resets DATE and TIME to the wall clock when a build
+# starts, only the DATETIME it sets is this build's stamp; without one the
+# stub's wall clock, the same for every build. BB_STAMPLEAK: the stamp reaches
+# the wic image.
 bbstamp=wallclock
 while [ $# -gt 0 ]; do
 	case $1 in
-	-R) bbstamp=$(sed -n 's/^[A-Z]* = "\([0-9]*\)"$/\1/p' "$2" | tr -d '\n'); shift 2 ;;
+	-R) bbstamp=$(sed -n 's/^DATETIME = "\([0-9]*\)"$/\1/p' "$2"); bbstamp=${bbstamp:-wallclock}; shift 2 ;;
 	-*) shift ;;
 	*) break ;;
 	esac
@@ -454,7 +456,7 @@ check "--repro: build 2's stamp is reported" 0 "build stamp 20380119031407 (not 
 logline() { local l; while IFS= read -r l; do [ "$l" != "$1" ] || return 0; done <"$tmp/log"; return 1; }
 expect "--repro: build 1 runs on the wall clock (no -R)" logline "bitbake trusted-imx95-image"
 expect "--repro: build 2 reads its stamp file (-R)" logline "bitbake -R $tmp/d.repro-b/repro-stamp.conf trusted-imx95-image"
-expect "--repro: the stamp file sets DATE and TIME" test "$(cat "$tmp/d.repro-b/repro-stamp.conf")" = "$(printf 'DATE = "20380119"\nTIME = "031407"')"
+expect "--repro: the stamp file sets DATE, TIME and DATETIME" test "$(cat "$tmp/d.repro-b/repro-stamp.conf")" = "$(printf 'DATE = "20380119"\nTIME = "031407"\nDATETIME = "20380119031407"')"
 expect "--repro: build 1 has no stamp file" test ! -e "$tmp/d.repro-a/repro-stamp.conf"
 # A stamp that reaches the wic image is caught: the two builds differ.
 rm -rf "$tmp/d" "$tmp/out" "$tmp"/d.repro-* "$tmp"/out.repro-*

@@ -781,7 +781,7 @@ run's (decompressed wic, 1350583296 bytes, SHA-256
 The reproducibility row stays open: one `--repro` run's two builds agree, but
 two runs' wic images do not yet.
 
-### Seventh `--repro` run: the difference is in the FAT boot partition (in progress, row open)
+### Seventh `--repro` run: the two builds are identical; across runs the FAT boot partition differs (row open)
 
 Date: 2026-11-29 to 2026-11-30, started 21:04Z. Checkout commit
 `698d4f78` (main with #272), manifest commit
@@ -789,8 +789,46 @@ Date: 2026-11-29 to 2026-11-30, started 21:04Z. Checkout commit
 `PARALLEL_MAKE="-j 16"`, build, download and host-tool directories under
 `<build dir>`, outside the clone. `ARGS=--check` passed first (after `make
 platform-image-hosttools` into a fresh directory). Build A attempted 4716
-tasks and finished; build B and the compare were still running when this was
-written, so this run's `repro` verdict is not recorded yet.
+tasks and finished (`build_seconds=7659`).
+
+Build B did not finish in the `--repro` loop: a restart of the build
+container killed it in `trusted-imx95-image:do_rootfs` (task 4703 of 4716),
+leaving no exit status. It was finished in place, in its own tree, with the
+variables the loop gives build 2 (`PLATFORM_IMAGE_REPRO_STAMP=20380119031407`,
+its own `SSTATE_DIR`, `PLATFORM_IMAGE_OUT=<out dir>.repro-b`):
+`platform-image-build: OK, 5 artefacts` (`build_seconds=201` for the rest).
+`platform-image-repro-compare.sh` on the two outputs then stopped at
+`build-info checkout_commit differs`, as it should: the resumed build ran at
+the lane's work-in-progress commit `5d0e949a`, which changes only this file.
+With that one line set to build A's commit in a copy of build B's output, the
+compare gives `platform-image-repro: OK, 5 artefacts identical`. The `.wic.zst`
+(`6e84f27f...`), `.wic.bmap` (`10fed56c...`), `.tar.zst` (`c091f99f...`) and
+`.manifest` (`9a786f52...`) are byte-equal; the shipped SBOMs differ
+(`fedfa18b...`, `093ee0f5...`) and are equal after the compare's
+normalisation. Nothing was published from this run (the loop did not reach
+its publish step).
+
+Defect found by this run and fixed: build 2's fixed build stamp never reached
+bitbake's tasks. The `--repro` loop's stamp file set only `DATE` and `TIME`,
+and bitbake's cooker sets both to the wall clock when each build starts
+(`BBCooker.buildSetVars`, `lib/bb/cooker.py` at the pinned bitbake commit
+`acfe02fa38b5da9e6a36c6cedcf91d4fcbefbfbd`), after the `-R` file is read.
+Build B's artefacts carry wall-clock stamps: the image
+`...rootfs-20261130012613...` and the deployed kernel and dtbs
+`...-20261129232239...` (the killed run's start), not `20380119031407`, while
+`bitbake -e -R <stamp file> trusted-imx95-image` shows `DATETIME="20380119031407"`
+(`-e` does not run that step). So the fifth and sixth runs' claim that the
+stamp reaches no compared artefact rested on two builds hours apart, not on
+two stamps years apart. Fix: `scripts/platform-image-build.sh` writes
+`DATETIME = "<stamp>"` into the stamp file as well; `DATETIME` is what
+`IMAGE_VERSION_SUFFIX` and the deployed names use, and the cooker leaves it
+alone. The stub bitbake in `test/platform_image_build_test.sh` now takes only
+`DATETIME` from `-R`, as bitbake does, so the stamp-leak case fails without
+the fix (checked: the new test against the old script exits 1). On the real
+build, `bitbake -R <stamp file> -f -c deploy linux-imx` in build B's tree with
+the fixed stamp file deployed
+`Image--6.18.37+git0+6e694eda40-r0-imx95-19x19-lpddr5-frdm-pro-20380119031407.bin`;
+the next full `--repro` run shows it for every build 2 artefact name.
 
 Build A's artefacts: `.tar.zst` (rootfs) `c091f99f...`, equal to every
 earlier run; `.wic.zst` 39571432 bytes, SHA-256
