@@ -21,7 +21,7 @@ On the i.MX 95 neither real-time clock is reached by Linux directly. Both are ow
 | Board RTC | NXP PCA2131 on the 15x15 FRDM-IMX95 board, driven by the SM over I2C; whether the FRDM-IMX95-PRO carries it is **unconfirmed** (§6) | `pca2131`, the first board RTC id after the device RTCs | seconds, calendar fields | [S1] `boards/mcimx95frdm/sm/brd_sm_bbm.c` |
 
 - The SM's FRDM board code switches the PCA2131 into its battery switch-over power mode when the time is set or read, and reads back its time-valid and battery status [S1]. The PCA2131 therefore can keep time on a backup supply. Whether the FRDM-IMX95-PRO is shipped with a coin cell or backup capacitor fitted for it, and what supplies the BBNSM domain when the board is off, are **not confirmed** (§6).
-- The BBNSM is, by its name, the *non-secure* part of the battery-backed module [S1]. No public source surveyed describes a separate secure RTC on the i.MX 95 that the A55 secure world can read; the i.MX 95 Security Reference Manual, which would say, is not public (§6).
+- The BBNSM is, by its name, the *non-secure* part of the battery-backed module [S1]. No public source surveyed describes a separate secure RTC on the i.MX 95 that the A55 secure world can read. IMX95RM Rev. 7 (held since 2026-11-30) answers it: the BBSM, reachable only by the enclave, holds a secure RTC that keeps running with the SoC off, keys and a monotonic counter, and zeroizes on a violation; host access to it is described as a future enclave API, so the A55 cannot use it today. The BBNSM is the non-secure RTC and power-button block (§16.5, pp. 363-364).
 - The upstream Linux driver `rtc-imx-sm-bbm` registers one RTC and reads, sets and arms an alarm on RTC id 0 only, the BBNSM [S4]. Linux does not see the PCA2131 through it. Both `imx95.dtsi` trees surveyed declare the BBM protocol node under the SCMI firmware node [S2, S3]; neither FRDM device tree declares an I2C RTC node of its own [S2, S3].
 
 ### 2.2 Who may set which clock
@@ -107,7 +107,7 @@ X.509 validity is a window, `notBefore` to `notAfter`, checked against the relyi
 ## 6. Not confirmed
 
 - Whether the FRDM-IMX95-PRO ships with a coin cell or backup capacitor for the PCA2131, and what powers the BBNSM domain when the board is off. The board user manual (UM12527) and schematic would say; they were not read for this survey.
-- Whether the i.MX 95 has a secure RTC (in the secure part of the battery-backed module, or in the enclave) that the A55 secure world can read. The i.MX 95 Reference Manual (IMX95RM) and Security Reference Manual are not public (SPEC.md lists both as missing).
+- Answered by IMX95RM Rev. 7 §16.5, pp. 363-364: the secure RTC is in the BBSM, reachable only by the enclave; host access is a future enclave API, so the A55 secure world cannot read it today (see §2).
 - Whether the EdgeLock enclave firmware keeps or uses time internally, for example in attestation evidence. The enclave firmware API for the i.MX 95 was not among the public sources reached; the public user-space library shows no time interface (§3.1).
 - How many monotonic-counter fuse words the i.MX 95 has, and so how many rollback updates are possible over the device's life.
 - Whether the SM's agent isolation holds against a compromised Linux, so that removing `AP-NS` set permission really prevents set-back. Taken from the configuration, not tested.
@@ -141,7 +141,7 @@ All read on 2026-11-12. Repository sources give the branch, tag or commit survey
 | S12 | RFC 3161, Internet X.509 PKI Time-Stamp Protocol (TSP) | August 2001 | https://www.rfc-editor.org/rfc/rfc3161 |
 | S13 | go-xkms: `pkg/image/timestamp.go`, `pkg/image/verifier.go`, `pkg/ca/verification.go`, `pkg/certstore/composite_certstore.go`, `pkg/attestation/verifier.go`, `pkg/oidc/client.go`, `docs/certificate-authority/engineering.md` | `main` commit `d55b1b7` (2026-11-11) | https://github.com/jeremyhahn/go-xkms |
 
-Unreachable or not read: the i.MX 95 Reference Manual and Security Reference Manual (not public); the EdgeLock enclave firmware API reference for the i.MX 95 (not found publicly); the FRDM-IMX95 board user manual and schematic (not read for this survey); NXP's `imx-optee-os` fork (not surveyed).
+Read later: IMX95RM Rev. 7 (held since 2026-11-30, §16.5). Unreachable or not read: the i.MX 95 Security Reference Manual (not public, requested under NDA); the EdgeLock enclave firmware API reference for the i.MX 95 (not found publicly); the FRDM-IMX95 board user manual and schematic (not read for this survey); NXP's `imx-optee-os` fork (not surveyed).
 
 ## 8. Questions for the owner
 

@@ -28,7 +28,7 @@ text. Facts this repository's surveys already hold are linked, not restated. A v
 ## Components and boot order
 
 The A55 boot path, in order. The stages before BL31 are the board's existing boot chain; how the boot container
-hands the A55 its first image is in the `boot-container` row and the missing IMX95RM and Security Reference Manual.
+hands the A55 its first image is in the `boot-container` row, IMX95RM Rev. 7 (held since 2026-11-30) and the Security Reference Manual (still missing).
 
 1. **Boot ROM and EdgeLock secure enclave.** AHAB verifies each signed container image before it runs
    ([SPEC.md](../SPEC.md), `boot-container` row).

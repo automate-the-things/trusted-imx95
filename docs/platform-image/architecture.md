@@ -105,9 +105,10 @@ is written to each device, its partition layout and the update path are not in a
   lane could read.
 - **The NXP Linux BSP documentation** the build needs is not in [references/](../references/README.md)
   (docs/SPEC.md, Features, `platform-image`; Release criteria).
-- **IMX95RM**, the i.MX 95 Applications Processor Reference Manual, and **the i.MX 95 Security Reference Manual** are
-  missing ([references/README.md](../references/README.md), "Still missing"). The boot ROM behaviour, including how
-  it reads each boot device, comes from them.
+- **The i.MX 95 Security Reference Manual** is still missing ([references/README.md](../references/README.md)).
+  **IMX95RM**, the i.MX 95 Applications Processor Reference Manual, has been held since 2026-11-30 (Rev. 7); it gives
+  the boot ROM behaviour, including the boot devices and the fallback to the secondary image set (§13.3, pp. 283-285;
+  §13.12.2, pp. 303-304). What the ROM enforces in each life-cycle state still needs the Security Reference Manual.
 - **The System Manager documentation** is missing (docs/SPEC.md, Features, `system-manager-config`).
 - **The image's partition layout** is put together, region by region and with its sources, in
   [emmc-layout.md](emmc-layout.md) (proposed, pending owner approval); the vendor documents in

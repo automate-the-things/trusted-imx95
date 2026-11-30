@@ -16,8 +16,9 @@ This survey answers three questions for the row:
 
 Only public sources were used: NXP's public GitHub repository named in §2. The NXP documents that
 [SPEC.md](../SPEC.md) cites from the private reference set (RM00284, AN14861) were not used for this
-survey, and the ones SPEC.md lists as missing (IMX95RM, the i.MX 95 Security Reference Manual) were
-not sought. Where SPEC.md relies on them, this file says so and does not restate them. Every statement is a summary in our own words, cited as
+survey, and the ones SPEC.md listed as missing at survey time (IMX95RM, the i.MX 95 Security Reference
+Manual) were not sought. IMX95RM Rev. 7 has since been held (2026-11-30); the Security Reference Manual is
+still missing. Where SPEC.md relies on them, this file says so and does not restate them. Every statement is a summary in our own words, cited as
 `[S<n>]` against the source list. A statement the sources do not support is in §6, not in the body.
 
 ## 2. Sources surveyed
@@ -292,7 +293,8 @@ Rules the proposal follows, each from §3–§4:
   keys never leave the enclave (§3.1).
 - Whether the Cortex-M7 can reach the HSM API. S1's library and NVM daemon are Linux user space only.
 - Sources not reached: none. The ELE sections of NXP's i.MX 95 reference manual and Security
-  Reference Manual are not public and were not sought.
+  Reference Manual are not public and were not sought. IMX95RM Rev. 7 has been held since
+  2026-11-30; the Security Reference Manual is still missing.
 
 ## 7. Questions for the owner
 

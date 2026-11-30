@@ -134,8 +134,9 @@ Files read in each tree:
 
 - On the i.MX 95, the System Manager on the Cortex-M33 assigns the processors, resources and memory regions to
   logical machines. Its board configuration sets the secure and non-secure access rights, and the SoC enforces them
-  in hardware. This survey read that model from the configuration files only. The hardware semantics (TRDC) are in
-  IMX95RM, which is missing ([references/](../references/README.md)).
+  in hardware. This survey read that model from the configuration files only. The hardware is the TRDC: ten
+  instances, 16 domain IDs each, not reachable from the non-secure world, and their settings are lost when the
+  owning power domain turns off (IMX95RM Rev. 7 §11.2, pp. 254-259, p. 262).
 - `configs/mx95frdm.cfg` at `rel_imx_sm_2026q3` defines three logical machines (S7):
   - **LM0** is the System Manager itself, on the M33, secure.
   - **LM1** is the Cortex-M7. It is given DDR from 0x80000000 to 0x89FFFFFF.
@@ -229,4 +230,6 @@ surveyed.
    - (a) Yes, through `imx-mkimage`'s `-sw_version`, tied to the `boot-container` anti-rollback floor.
    - (b) Not yet.
 
-   *No recommendation.* The field exists (S8), but its effect is in the missing i.MX 95 Security Reference Manual.
+   *No recommendation.* The field exists (S8). The 16-bit SW version only chooses between image sets that share
+   one fuse version; the floor is the 8-bit fuse version (IMX95RM Rev. 7 §13.5 Tables 47/48, pp. 288-289). Which
+   fuse word holds the floor needs the i.MX 95 Security Reference Manual, which is not yet available.

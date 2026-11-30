@@ -29,7 +29,7 @@ All sources were read on 2026-11-12 from the public internet. "Ref" is the git r
 | S12 | Linux kernel documentation, "dm-verity" (admin guide, device-mapper) | docs.kernel.org `latest` (built from 7.4.0-rc2), read 2026-11-12 | https://docs.kernel.org/admin-guide/device-mapper/verity.html |
 | S13 | U-Boot, `doc/usage/fit/dm-verity.rst` (FIT dm-verity boot parameters) | as S1 | https://docs.u-boot.org/en/latest/usage/fit/dm-verity.html |
 
-Unreachable or not read: NXP CST download page and CST 4.0.1 release notes (404 from this survey; NXP account required); AN14533 (https://www.nxp.com/doc/AN14533, not fetched); the i.MX 95 Security Reference Manual and IMX95RM (not public); the NXP i.MX Linux User's Guide. See §4.
+Unreachable or not read: NXP CST download page and CST 4.0.1 release notes (404 from this survey; NXP account required); AN14533 (https://www.nxp.com/doc/AN14533, not fetched); the i.MX 95 Security Reference Manual (not public, still missing); IMX95RM (not public; Rev. 7 held by the owner since 2026-11-30 and cited where used); the NXP i.MX Linux User's Guide. See §4.
 
 ## 3. The chain, stage by stage
 
@@ -97,11 +97,11 @@ Two public mechanisms carry the chain from U-Boot to Linux. They can be combined
 - On an OEM open part, a container whose version is too low still boots and leaves an ELE "bad version" event. On OEM closed or locked parts it does not boot (S11). This is the only public i.MX 95 source found that says how enforcement depends on the life cycle.
 - A separate `sw_version` lets a boot companion choose between images that share a fuse version (S10).
 - AHAB anti-rollback covers only the containers: SPL, BL31, OP-TEE, U-Boot and, with S4, the OS container. A FIT-signed kernel and a dm-verity root filesystem need their own rollback rule, for example a version check in U-Boot or OP-TEE, or a counter in the enclave (RM00284 §3.24 per `docs/SPEC.md`). That mechanism was not surveyed (§4).
-- How many fuse version steps the i.MX 95 has is in the fuse map, which is missing (IMX95RM, Security Reference Manual).
+- How many fuse version steps the i.MX 95 has: the container's fuse version is 8 bits and the SoC offers 16 monotonic fuse bits for firmware versions; the ROM and enclave reject a container whose fuse version is below the fused floor (IMX95RM Rev. 7 §13.5 Tables 47/48, pp. 288-289; §13.12.2, p. 303). Which fuse word holds the OEM floor needs the i.MX 95 Security Reference Manual, which is not yet available.
 
 ## 4. What could not be confirmed
 
-1. **The i.MX 95 Security Reference Manual and IMX95RM** are not public and not in `references/`. Without them the following could not be confirmed: ROM behaviour on a failed signature in each life cycle (beyond S11's version check), the fuse map, the number of anti-rollback fuse steps, and whether the `_no_ahabfw` mkimage targets boot on a closed part.
+1. **The i.MX 95 Security Reference Manual and IMX95RM.** IMX95RM Rev. 7 is now held (2026-11-30, [references/](../references/README.md)); it gives the version fields and the 16 monotonic fuse bits (§3 above) and says that in OEM open the ROM authenticates but ignores failures (§13.17, p. 334). The Security Reference Manual is not yet available; without it the following stay unconfirmed: ROM behaviour on a failed signature in OEM closed and later states, the fuse map, and whether the `_no_ahabfw` mkimage targets boot on a closed part.
 2. **CST 4.0.1**: the download page and release notes could not be reached (404 from this survey; NXP downloads need an account).
 3. **AN14533** (anti-rollback application note, linked from S11) was not read.
 4. **SPSDK signature provider interface**: the plugin API, and whether it supports PKCS#11 or ML-DSA in an HSM, was not read.

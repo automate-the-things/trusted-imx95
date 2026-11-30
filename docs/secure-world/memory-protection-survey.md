@@ -19,9 +19,10 @@ Issue #63 asks for three things, each covered here:
   and DMA from the 10 GbE card (§10);
 - answers to the memory-encryption and DMA-isolation questions of the threat model (issue #48) (§10, §12).
 
-This survey reads only public NXP and upstream source trees, at the tags named in §2. It does not use the
-i.MX 95 Reference Manual (IMX95RM) or the Security Reference Manual, which are not public and are listed as
-missing in the references index. Every statement of behaviour is therefore a reading of source code and
+This survey reads only public NXP and upstream source trees, at the tags named in §2. It was written
+without the i.MX 95 Reference Manual (IMX95RM) or the Security Reference Manual, which are not public.
+IMX95RM Rev. 7 has been held since 2026-11-30, and the points later taken from it are cited by section and page;
+the Security Reference Manual is still missing. Every statement of behaviour is therefore a reading of source code and
 configuration, not of a hardware manual; §11 lists what that leaves unconfirmed. All addresses below are
 copied from the cited configuration files and are physical addresses.
 
@@ -44,7 +45,8 @@ S1-S5 and S10 were reached from the lane by `git clone` at the tags shown, S6-S9
 its tag. NXP's public i.MX 95 product page and fact sheet were tried at their usual nxp.com addresses and
 returned "not found" to the lane, so no NXP marketing or data-sheet claim is used here.
 The i.MX 95 Reference Manual, the Security Reference Manual and NXP's System Manager user guide were not
-reached (not public, or not found as public pages) and are not used.
+reached (not public, or not found as public pages) and are not used, except IMX95RM Rev. 7, held since
+2026-11-30 and cited where used.
 
 ## 3. Hardware mechanisms
 
@@ -55,8 +57,9 @@ per *domain* (a domain ID, `did`, carried on each bus transaction) with a permis
 secure/privileged attribute of each bus master are set by per-master formatting rules (`DFMT0`/`DFMT1`:
 `sa=secure`, `sa=nonsecure` or `sa=bypass`, which passes the core's own TrustZone state through). The SM
 programs these rules into the resource domain controller's memory region checkers, DDR among them
-(`devices/MIMX95/sm/dev_sm_rdc.c` in S1); NXP calls this block the Trusted Resource Domain Controller (TRDC). The register-level behaviour of the TRDC is in IMX95RM,
-which this lane could not read (§11).
+(`devices/MIMX95/sm/dev_sm_rdc.c` in S1); NXP calls this block the Trusted Resource Domain Controller (TRDC). IMX95RM Rev. 7 gives ten TRDC instances
+with 16 domain IDs each, not reachable from the non-secure world, whose settings are lost when the owning power
+domain turns off; the per-instance DAC/MRC/MBC counts are in its Table 38 (§11.2, pp. 254-259, p. 262).
 
 So the secure world's DRAM on this part is "the DRAM regions whose rule for the A55's domain says
 secure-only", and it is protected against the other cores and DMA masters only to the extent that their
@@ -178,9 +181,10 @@ encryption engine for DRAM on the i.MX 95:
 - TF-A (S2, S3) and OP-TEE (S4, S5) set up no DRAM encryption for the i.MX 95;
 - NXP's kernel configuration and device trees (S6-S8) declare no such block.
 
-Whether the silicon has a DRAM inline-encryption engine at all is a question for IMX95RM or the Security
-Reference Manual, which are not public (§11). For this survey the answer is: the public BSP stores all DRAM
-contents, including the secure window of §4, in the clear.
+The silicon has one: the DDR has a PRINCE-based inline encryption engine (IEE) with 64 KB region alignment, but
+IMX95RM Rev. 7 describes turning it on as a future enclave API for the application cores, so it is not usable
+today (§16.4, p. 363). For this survey the answer is: the public BSP stores all DRAM contents, including the
+secure window of §4, in the clear.
 
 ## 9. DMA protection for the PCIe and Ethernet devices
 
@@ -236,8 +240,8 @@ is that long-term secrets must stay in the EdgeLock enclave (the `secure-key-han
 ## 11. What could not be confirmed
 
 - **TRDC hardware semantics.** The meaning of `sec_rw`, `full`, `nodbg` and `clr=` and the region granularity
-  are read from the SM configuration names and `devices/MIMX95/sm/dev_sm_rdc.c` (S1), not from IMX95RM,
-  which is not public. Whether the secure-only rule also blocks debug access, and how the checkers behave
+  are read from the SM configuration names and `devices/MIMX95/sm/dev_sm_rdc.c` (S1). IMX95RM Rev. 7 is now
+  held and gives the instance list and limits (§11.2, pp. 254-259); these names were not checked against it. Whether the secure-only rule also blocks debug access, and how the checkers behave
   on a violation, is unconfirmed.
 - **No TZASC on the i.MX 95.** Inferred from S2-S5 (no TZC code, `CFG_TZC380=n`), not from a hardware manual.
 - **The V2X grant.** Why S1 gives the V2X domain read access to all DRAM and write access to
