@@ -34,7 +34,9 @@ hands the A55 its first image is in the `boot-container` row, IMX95RM Rev. 7 (he
    ([SPEC.md](../SPEC.md), `boot-container` row).
 2. **System Manager on the Cortex-M33.** NXP's firmware; the board boots on the M33 (UM12527 §2.3 Table 7).
 3. **The A55 loader stage that starts BL31.** In NXP's i.MX flow this is U-Boot SPL loading BL31, OP-TEE and
-   U-Boot proper from the boot container; that this holds for the FRDM-IMX95-PRO image is **unconfirmed**.
+   U-Boot proper from the boot container. The pinned sources confirm this for the FRDM-IMX95-PRO image, with no
+   TF-A BL2 ([measured-boot.md](measured-boot.md#boot-flow)); that the deployed binary is that build is
+   **unconfirmed (board)**.
 4. **TF-A BL31** (`secure-world`).
 5. **OP-TEE OS with the fTPM as an early TA.** The fTPM TA is OP-TEE's `optee_ftpm` project, which runs
    Microsoft's TPM 2.0 reference implementation (`ms-tpm-20-ref`); it is not part of `optee_os` itself
@@ -43,7 +45,8 @@ hands the A55 its first image is in the `boot-container` row, IMX95RM Rev. 7 (he
    pending [question 2](#open-questions-for-the-owner): `optee_ftpm` 4.10.0 on the `ms-tpm-20-ref` commit its
    README names, built by `make secure-world` ([secure-world/build.md](../secure-world/build.md#the-flags)).
 6. **U-Boot proper.** Upstream U-Boot has a TEE-backed TPM 2.0 driver for the OP-TEE fTPM (`CONFIG_TPM2_FTPM_TEE`);
-   whether the BSP's U-Boot builds it for this board is **unconfirmed**. Without it U-Boot cannot extend PCRs.
+   the BSP's U-Boot does not build it for this board at the pinned commit
+   ([measured-boot.md](measured-boot.md#u-boot-proper)). Without it U-Boot cannot extend PCRs.
 7. **Linux with `tpm_ftpm_tee`.** The kernel's firmware-TPM driver (`CONFIG_TCG_FTPM_TEE`) finds the TA on the TEE
    bus and registers a TPM 2.0 device; the kernel's resource manager exposes it as `/dev/tpmrm0`. With REE FS
    storage the TA's NV needs `tee-supplicant`: the kernel lists the TA on the TEE bus only when the supplicant first
@@ -135,17 +138,18 @@ forward and replayed.
 | Stage | Can it extend the fTPM PCRs? | Gap |
 |---|---|---|
 | Boot ROM, enclave (AHAB) | No: runs before OP-TEE | No TCG event log from the ROM or the enclave is known; AHAB verification is not a measurement. The enclave's own attestation (RM00284 §3.12) is a separate root |
-| System Manager (M33) | No: runs before OP-TEE, on another core | No known event log; unconfirmed |
-| Cortex-M7 image | No: another core | Measured, if at all, only by whatever loads it; unconfirmed |
-| U-Boot SPL | No: before BL31 and OP-TEE | Could only add to an event log a later stage forwards; unconfirmed |
-| TF-A BL31 | Not directly | Upstream TF-A has a measured-boot option that writes an event log; the fTPM TA can take such a log through `CFG_TA_MEASURED_BOOT` (off by default, 1 KiB by default) ([ta-options-survey.md](../secure-world/ta-options-survey.md#ftpm-ta)). Whether the i.MX 95 BL31 port builds it is unconfirmed |
-| OP-TEE OS and early TAs | Not by itself | Not measured by any stage read here |
-| U-Boot proper | Yes, with `CONFIG_TPM2_FTPM_TEE` and reachable NV (RPMB only) | With REE FS, U-Boot has no NV path; whether the BSP builds the driver is unconfirmed |
-| Linux kernel, initramfs | Yes, once `/dev/tpmrm0` exists | Anything before the supplicant starts is measured only if U-Boot extended it |
-| Linux user space (IMA) | Yes | Whether IMA is built is `hsm-self-defence`'s open question ([SPEC.md](../SPEC.md)) |
+| System Manager (M33) | No: runs before OP-TEE, on another core | No event log at the pinned imx-sm ([measured-boot.md](measured-boot.md#system-manager)); nothing measures it |
+| Cortex-M7 image | No: another core | Loaded by the ROM and enclave flow, measured by no stage ([measured-boot.md](measured-boot.md#cortex-m7-image)) |
+| U-Boot SPL | No: before BL31 and OP-TEE | Loads BL31, OP-TEE and U-Boot and logs nothing ([measured-boot.md](measured-boot.md#u-boot-spl)) |
+| TF-A BL31 | Not directly | Upstream TF-A has a measured-boot option that writes an event log; the fTPM TA can take such a log through `CFG_TA_MEASURED_BOOT` (off by default, 1 KiB by default) ([ta-options-survey.md](../secure-world/ta-options-survey.md#ftpm-ta)). The i.MX 95 BL31 port does not build it and there is no BL2 ([measured-boot.md](measured-boot.md#tf-a-bl31)) |
+| OP-TEE OS and early TAs | Not by itself | Not measured by any stage; its event-log forwarding is off ([measured-boot.md](measured-boot.md#op-tee-os-and-early-tas)) |
+| U-Boot proper | Yes, with `CONFIG_TPM2_FTPM_TEE` and reachable NV (RPMB only) | With REE FS, U-Boot has no NV path; the BSP does not build the driver ([measured-boot.md](measured-boot.md#u-boot-proper)) |
+| Linux kernel, initramfs | Yes, once `/dev/tpmrm0` exists | Anything before the supplicant starts is measured only if U-Boot extended it; no firmware log reaches it ([measured-boot.md](measured-boot.md#linux-kernel-and-initramfs)) |
+| Linux user space (IMA) | Yes | IMA starts in TPM-bypass ([measured-boot.md](measured-boot.md#linux-user-space-ima)) |
 
-Each "unconfirmed" above is a gap until the board shows otherwise. The depth device-attest-01 needs is
-[question 6](#open-questions-for-the-owner).
+The per-stage reading at the pinned sources, with what closing each gap would take, is
+[measured-boot.md](measured-boot.md). What source cannot settle is marked **unconfirmed (board)** there.
+The depth device-attest-01 needs is [question 6](#open-questions-for-the-owner).
 
 ## Later steps, not this design
 
