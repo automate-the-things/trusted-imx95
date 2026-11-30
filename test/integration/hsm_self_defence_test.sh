@@ -47,7 +47,7 @@ run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: a shipped row fails" nonzero "status is 'shipped'"
 
 t=$(tree unblocked)
-edit "$t/docs/SPEC.md" "#26): it stays blocked. The HSM" "#26). The HSM"
+edit "$t/docs/SPEC.md" "#26): it stays blocked. While" "#26). While"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: a row that no longer stays blocked fails" nonzero \
 	"FAIL 3 SPEC.md: the row stays blocked"
