@@ -32,7 +32,7 @@ Out of scope, cited only: the signing tool decision (#30), the negative test pla
 | S7 | nxp-mcuxpresso/spsdk, docs `docs/apps/nxpuuu.rst`, `docs/apps/sdpshost.rst`, LICENSE | tag `v3.13.0` | https://github.com/nxp-mcuxpresso/spsdk/tree/v3.13.0 |
 | S8 | SPSDK 3.13.0 as installed from PyPI: `--help` of `nxpimage`, `nxpuuu`, `nxpele`, and the family database queried per feature | `spsdk==3.13.0`, bundled `libuuu==1.5.243` | https://pypi.org/project/spsdk/3.13.0/ |
 | S9 | NXP RM00284, EdgeLock Enclave Hardware Security Module API | Rev. 4.5 | `jeremyhahn/vendor-nxp`: `docs/edgelock/RM00284.pdf` (private; cited from S2 only) |
-| S10 | i.MX 95 Applications Processor Reference Manual (IMX95RM) | — | **missing** (S3, "Still missing") |
+| S10 | i.MX 95 Applications Processor Reference Manual (IMX95RM) | Rev. 7 (9 Nov 2026) | held by the owner since 2026-11-30 |
 | S11 | i.MX 95 Security Reference Manual | — | **missing** (S3, "Still missing"; NDA) |
 | S12 | NXP i.MX Linux User's Guide (the BSP's own uuu and eMMC instructions for i.MX 95) | — | **missing**: not in docs/references/, not surveyed |
 
@@ -44,8 +44,10 @@ SW4 setting puts the boot ROM in the USB serial downloader.
 
 This survey could not open UM12527 itself (S1 is in a private repository the survey has no access to). So the SW4
 switch positions for each mode, the USB connector the serial downloader enumerates on, and whether the ROM falls
-back to the serial downloader when the selected device holds no valid container are **not confirmed here**. The ROM
-fallback behaviour also needs IMX95RM (S10), which is missing.
+back to the serial downloader when the selected device holds no valid container are **not confirmed here**. IMX95RM Rev. 7
+(S10) now gives the ROM fallback: after a non-fatal failure the ROM tries the secondary image set on the same device,
+then recovery boot over LPSPI (if fused on), then serial download over USB; fatal errors reset through the watchdog
+(§13.3.2, p. 284; Fig. 14, p. 286; §13.12.2, pp. 303-304).
 
 What the host tools say about the serial downloader (S4, S5, S6):
 
@@ -135,9 +137,13 @@ configuration is therefore **unverified**, and it must not be assumed to leave t
 The recovery path rests on an assumed property: the serial downloader is in the boot ROM, and the SW4
 serial-download setting makes the ROM enter it whatever the eMMC holds. If so, a bad container in eMMC cannot remove
 it while the device is in OEM open and no fuse that disables it has been blown. The SW4 behaviour is in UM12527 §2.3
-(S1, not read in this survey) and the ROM behaviour in IMX95RM (S10, missing): **unconfirmed** on this board. Which fuses can disable the
-serial downloader or change boot-mode selection is in IMX95RM or the Security Reference Manual (S10, S11), both
-missing: **unconfirmed**. This survey proposes no fuse step.
+(S1, not read in this survey) and the ROM behaviour in IMX95RM Rev. 7 (S10): BOOT_MODE[3:0] selects serial download over USB1 (x001), eMMC on
+USDHC1 (x010), SD on USDHC2 (x011), FlexSPI NOR (x100) or NAND (x101), and there is a boot-from-fuses mode (§13.3,
+pp. 283-285, Table 46); still **to be validated** on this board. The fuses that matter are Force_Boot_from_Fuse
+(BOOT_CFG0[30], the ROM ignores the pins), Force_Serial_Download (BOOT_CFG0[31]) and USB1_SDP_Disable
+(BOOT_CFG11[1]); with USB1 disabled and SDP on USB2 not enabled, serial download is shut on both ports. B0 silicon
+ships with SDP on USB2 fuse-disabled, so only USB1 offers it (§13.14 Table 63, p. 318; §13.16.3 Table 73, p. 333;
+UG10210 Rev. 2.0 §2, p. 8). This survey proposes no fuse step: any of these is owner approval required, not planned.
 
 The developer loop, in order of preference:
 
@@ -152,11 +158,11 @@ The developer loop, in order of preference:
    no host tool but needs a prepared card. SD is recorded as a boot device of this board (S3); its SW4 setting is in
    UM12527 §2.3 (S1, not read): **unconfirmed**.
 3. **Second boot partition.** An eMMC device has two boot partitions. uuu's script uses `mmc partconf` to set which
-   one the card offers for boot (S4). Whether the i.MX 95 ROM boots from the partition so selected is
-   **unconfirmed** (IMX95RM, missing). Keeping
-   the last known-good container in the other partition would give a recovery that needs no switch change. Whether
-   the i.MX 95 ROM falls back between boot partitions by itself is **unconfirmed** (needs IMX95RM); without that,
-   this is a manual switch done from U-Boot or over uuu (question 4).
+   one the card offers for boot (S4). IMX95RM Rev. 7 says the ROM takes the primary image set
+   from the boot partition EXT_CSD[179] selects and the secondary set from the other one; both sets in one
+   partition is unsupported (§13.13.10, p. 317). After a non-fatal failure of the primary set the ROM tries the
+   secondary set by itself (§13.12.2, pp. 303-304). So the last known-good container in the other partition gives a
+   recovery that needs no switch change; still **to be validated** on this board (question 4).
 
 A container the ROM rejects in OEM open still matters less than in closed: in the open life cycle the enclave
 records authentication failures as events rather than refusing to run. That is the general AHAB OEM-open model; no
@@ -238,7 +244,8 @@ against the required entries of the role its position names: a missing entry (ab
 entry, an entry of the wrong type or core, or an image digest that differs from the approved build rejects the
 container. Because O1 and O2 share the OEM root and policy, these entries are what tells the two roles apart; the
 signer checks cannot. Which image-type and core fields `nxpimage ahab parse` reports per entry is **unverified** at
-3.13.0 (needs the AHAB chapter of IMX95RM or the Security Reference Manual, or SPSDK's source); until it is, the
+3.13.0 (the field values are in IMX95RM Rev. 7 §13.5 Tables 47-51, pp. 286-293: image types 0x3 executable,
+0x4 data, 0x5 OEI, 0x6 ELE firmware; cores 0x1 M33, 0x2 A55, 0xB M7; what `parse` prints needs SPSDK's source); until it is, the
 entries are read by the independent parser of step 2.3. The OEM SRK hash is never compared with
 the vendor container, and the vendor record never accepts an OEM container. Each record is reviewed apart from the
 others, and a missing record rejects every container of its role.
@@ -285,8 +292,9 @@ Each run records the tool version, the exact command, the stage that rejected, a
 rejection. N4 and N5 are the only fixtures that isolate cryptographic verification. If `nxpimage ahab verify` does not
 reject both as signature failures, it is not a signature verifier for this procedure. The independent check of owner
 question 7 (b) then replaces it at 2.1, and that check is put through N1 and N3 to N6. Building N4 and N5 means editing
-the signature and header fields of an AHAB container. Where those fields are on the i.MX 95 needs the AHAB chapter of
-IMX95RM or the Security Reference Manual (S10, S11, missing), or SPSDK's source, which this survey did not read:
+the signature and header fields of an AHAB container. Where those fields are on the i.MX 95 is in IMX95RM Rev. 7 §13.5
+(S10; header version 0x2, tag 0x87, Tables 47-51, pp. 286-293; flags with SRK set, SRK index and revoke mask,
+pp. 289-291); whether SPSDK's source matches was not read:
 **unverified**. N7, N8 and N9 are built by signing, not by editing: they are valid containers whose key index,
 revocation mask or version the policy forbids. N7 needs an approved SRK table with more than one key and a policy
 record that marks one index revoked; N8 needs a recorded floor above the lowest version the build can set. The
@@ -306,8 +314,9 @@ test plan itself belongs to #118.
       keys, outside the build that produced the image. For the vendor container (role V1), compare it with the
       **pinned vendor record** instead (the container digest, required; the independently approved NXP SRK hash
       only in addition), never with the OEM hash. The build's own output is never the reference. Three points are **unverified**: whether `parse` extracts the SRK
-      table at all, which output file carries it, and the hash rule for the i.MX 95 SRK table. They need the AHAB
-      chapter of IMX95RM or the Security Reference Manual (S10, S11, missing), a check of SPSDK's source, or test N2.
+      table at all, which output file carries it, and the hash rule for the i.MX 95 SRK table. The hash rule is in
+      IMX95RM Rev. 7 (OEM_SRKH, OEM_PQC_SRKH: SHA-512 of the SRK tables, p. 295, p. 298); the output file needs a
+      check of SPSDK's source or test N2.
    3. *Revocation and rollback policy check (stage 2.3):* read each container's `used_srk_id`, `srk_revoke_mask`
       and `fuse_version` from the `nxpimage ahab parse` output (S8) and compare them with the record of its role:
       the vendor container with the pinned vendor record (exact match on all three), each OEM container with the
@@ -319,7 +328,8 @@ test plan itself belongs to #118.
       record then states "no index revoked" and the current floor explicitly, and a missing record is a rejection,
       not a pass. Whether `parse` reports these three fields, and in which output, is **unverified** at 3.13.0
       (N7, N8, N9); if it does not, they must be read from the container's signature block by an independent
-      parser, whose field offsets need IMX95RM or the Security Reference Manual (S10, S11, missing).
+      parser, whose field offsets are in IMX95RM Rev. 7 §13.5 (container flags: SRK set bits 0-3, SRK index bits
+      4-5, revoke mask bits 8-11, pp. 289-291).
    A container that fails any of the three stages is rejected and is not loaded or written. Passing 2.1 alone, or
    2.1 and 2.2 alone, never accepts a container.
 3. **Board run in OEM open (diagnostic):** reset the board into SW4 serial download, load the accepted container over
@@ -345,9 +355,11 @@ and an approved revocation and version policy, both recorded outside the build (
 
 1. UM12527 §2.3 was not read in this survey: the private context repository was not reachable. SW4 positions, the
    download USB connector and Table 7 are cited only through SPEC.md (S2).
-2. ROM fallback to the serial downloader or between eMMC boot partitions: needs IMX95RM (missing).
-3. Fuses that disable the serial downloader or fix the boot mode: needs IMX95RM or the Security Reference Manual
-   (both missing).
+2. ROM fallback to the serial downloader or between eMMC boot partitions: answered by IMX95RM Rev. 7 (§13.12.2,
+   §13.13.10); to be validated on the board.
+3. Fuses that disable the serial downloader or fix the boot mode: answered by IMX95RM Rev. 7 (BOOT_CFG0[30],
+   BOOT_CFG0[31], BOOT_CFG11[1]; §13.14 Table 63, §13.16.3 Table 73). What each life-cycle state enforces on top
+   needs the Security Reference Manual, still missing.
 4. The exact OEM-open rule for authentication failures on the i.MX 95 (event versus refusal): needs the Security
    Reference Manual (missing).
 5. The board's part number and silicon revision (a0, a1 or b0 in SPSDK 3.13.0).
@@ -358,7 +370,8 @@ and an approved revocation and version policy, both recorded outside the build (
    target is already running (§5). This is **unverified**: taken from the script text, not from a run. A write is
    bound to a booted candidate only by the §5 conditions (same SHA-256, same session or a fresh ROM download).
 8. Which `nxpimage ahab parse` output carries the SRK table, and the i.MX 95 rule for hashing it into the fused
-   value: needs IMX95RM or the Security Reference Manual (both missing), or SPSDK's source. Likewise, whether
+   value: IMX95RM Rev. 7 gives OEM_SRKH and OEM_PQC_SRKH as SHA-512 digests of the SRK tables (§13.5, p. 295, p. 298);
+   the fuse words that hold them need the Security Reference Manual, still missing. Likewise, whether
    `parse` reports `used_srk_id`, `srk_revoke_mask` and `fuse_version` (§8 step 2.3), and where those fields sit
    in the i.MX 95 signature block: **unverified** (N7 to N9).
 9. Board-side confirmation of the signing root: an OEM-open board has no SRK hash fused, so a board run in OEM open
@@ -385,9 +398,12 @@ and an approved revocation and version policy, both recorded outside the build (
    (b) proceed with OEM-open testing only and defer every fuse question. Recommendation: **(a)**: §6 and §7 cannot be
    closed without them; (b) is safe in the meantime as far as fuses and the life cycle go, because nothing here fuses.
    Recovery from a bad container still rests on the unconfirmed ROM behaviour of §6.
+   *Done in part, 2026-11-30*: IMX95RM Rev. 7 is held and answers the §6 ROM behaviour (to be validated on the
+   board); the Security Reference Manual is requested under NDA and still missing.
 4. **Recovery layout of the eMMC boot partitions?** (a) one boot partition, recovery by serial downloader only;
    (b) keep a known-good container in the second boot partition and switch with `mmc partconf`; (c) (a) plus a
-   prepared SD card per board. Recommendation: **(c)** until IMX95RM confirms the ROM's partition behaviour; then
+   prepared SD card per board. Recommendation: **(c)** until the board confirms the ROM's partition behaviour, which
+   IMX95RM Rev. 7 §13.13.10 now describes (primary set in the selected boot partition, secondary in the other); then
    reconsider (b) with #42.
 5. **Should the diagnostic board run (§8 step 3) be automated in #9's pipeline on a lab board?** (a) yes, with the
    event output attached to every candidate as diagnostics; (b) manual for now. Recommendation: **(a)** once
