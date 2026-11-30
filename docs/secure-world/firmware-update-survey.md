@@ -245,8 +245,8 @@ SPL-level second container.
 
 | Item | Why | Where it would be |
 | --- | --- | --- |
-| The ELE's exact rule for the container fuse version, and the number of OEM version fuse bits on the i.MX 95 | Not in any public source found | i.MX 95 Security Reference Manual (not public; missing from [references/](../references/README.md)) |
-| How the i.MX 95 ROM picks a secondary image set, and where that set sits | Not in any public source found | IMX95RM (missing) |
+| The ELE's exact rule for the container fuse version, and the number of OEM version fuse bits on the i.MX 95 | Partly answered: the ROM and enclave reject a container whose 8-bit fuse version is below the fused floor; the SoC offers 16 monotonic fuse bits for firmware versions; the 16-bit SW version only chooses between image sets with the same fuse version (IMX95RM Rev. 7 §13.5 Tables 47/48, pp. 288-289; §13.12.2, p. 303) | Open: which fuse word holds the OEM floor and when the enclave burns it needs the i.MX 95 Security Reference Manual, not yet available |
+| How the i.MX 95 ROM picks a secondary image set, and where that set sits | Answered: after a non-fatal failure the ROM tries the secondary set on the same device, then LPSPI recovery if fused on, then USB serial download. The secondary set sits at 1 MB × 2^n (`BOOT_CFG8[15:8]`, above 10 disables it); with two valid sets the higher SW version wins; on eMMC the primary set is in the boot partition `EXT_CSD[179]` selects and the secondary in the other | IMX95RM Rev. 7 §13.3.2, p. 284; §13.12.2, pp. 303-304; §13.13.10, p. 317 |
 | NXP's prose guidance on the dual bootloader and the bootloader rollback index | The i.MX Android security user's guide was not fetched; the code was read instead | NXP Android documentation on nxp.com (may need a login) |
 | Whether U-Boot FWU metadata can drive SPL's second-container choice on the i.MX 95 | No public i.MX 95 code does it | Would need a port |
 | Whether NXP's i.MX 95 OP-TEE build enables `CFG_RPMB_FS` | Not read | `imx-optee-os` `core/arch/arm/plat-imx` |

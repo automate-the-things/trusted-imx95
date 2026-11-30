@@ -49,7 +49,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 - The error list separates a signed-message check that fails in OEM closed (an error) from the same failure in OEM open (only a warning) (S6, §5.20). So OEM open is the state where provisioning can be tried and checked without bricking the board.
 - SPSDK's `nxpele` can move the life cycle forward to `oem_closed` or `oem_locked`, and only to those two (S1, `nxpele forward-lifecycle-update --help`).
 - SPSDK's signed-message tool has a `return_lifecycle_update_req` message for the i.MX 95 family `mimx9596` (S1, `nxpimage signed-msg get-template --help` and `get-families`). From its name it is the signed request for a field-return state. Its content and effect are **unconfirmed**.
-- Whether a move to OEM closed or OEM locked can be undone on the i.MX 95, and what each one burns, are **unconfirmed**: they need IMX95RM and the Security Reference Manual.
+- A move to OEM closed or OEM locked cannot be undone: the enclave owns the life cycle and it only moves forward (IMX95RM Rev. 7 §16.2.2, p. 360). In OEM open the ROM authenticates but ignores failures, and checks tighten from OEM closed (§13.17, p. 334). What each state burns and the field-return procedure need the i.MX 95 Security Reference Manual, which is not yet available.
 
 ### F2. Key exchange and key import
 
@@ -71,7 +71,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 - SPSDK's i.MX95 anti-rollback example works like this (S2, own summary). The container carries the fuse version to burn. A separate ELE commit request then burns it, once for the NXP firmware version and once for the OEM version. Afterwards, an OEM container with a lower version is refused in OEM closed or locked. In OEM open, the same container still boots and the ELE logs a bad-version event.
 - `nxpele commit` can also commit NXP or OEM SRK revocation (S1, `nxpele commit --help`).
 - `nxpele` can write single fuses and shadow fuses. SPSDK's example warns that a fuse write is one-time and cannot be reversed (S1, S3).
-- How many version fuse bits the i.MX 95 has, and where the SRK hash fuses sit, are **unconfirmed** (IMX95RM).
+- The container's fuse version is 8 bits, the SoC offers 16 monotonic fuse bits for firmware versions, and OEM_SRKH and OEM_PQC_SRKH are SHA-512 digests (IMX95RM Rev. 7 §13.5 Tables 47/48, pp. 288-289, p. 295; §13.12.2, p. 303). Which fuse words hold the floor and the SRK hashes needs the i.MX 95 Security Reference Manual, which is not yet available.
 
 ### F5. How a host talks to the enclave
 

@@ -150,7 +150,7 @@ Notes:
 
 | Item | Why | Where it would be confirmed |
 |------|-----|-----------------------------|
-| i.MX 95 SRK hash fuse words, their lock, and the revoke fuse bits | Not in any public source we reached | i.MX 95 Security Reference Manual and IMX95RM (NDA; listed as missing in docs/references/README.md) |
+| i.MX 95 SRK hash fuse words, their lock, and the revoke fuse bits | Known: OEM_SRKH and OEM_PQC_SRKH are SHA-512 digests; container flags carry SRK set (bits 0-3), index (bits 4-5) and revoke mask (bits 8-11), and the enclave burns revokes (IMX95RM Rev. 7 §13.5, pp. 289-291, p. 295, p. 298). Open: the fuse word numbers | Needs the i.MX 95 Security Reference Manual, not yet available |
 | Whether the enclave refuses a revoke mask that includes the SRK signing the same container, and whether all four SRKs can be revoked | Not stated in the sources reached; our section 4 reasoning assumes the revoking container must use a surviving SRK | as above |
 | Whether the i.MX 95 has more than one OEM SRK set (for example a post-quantum set beside the classical one), and which sets it accepts | SPSDK models several sets per family (S5), but we did not trace the i.MX 95 family data | SPSDK family database for `mx95`; the SRM |
 | Whether there is any SGK-level revocation | No public source we reached mentions one | the SRM; CST user guide |
