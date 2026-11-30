@@ -53,7 +53,7 @@ IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
 # MISSING: no survey covers OP-TEE; docs/ftpm/README.md records the fTPM choice.
 IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
 # Issue #284 (part of #26): the IMA measurement policy, /etc/ima/ima-policy,
-# which systemd loads at boot; measurement only (docs/hsm-self-defence/ima.md).
+# which systemd loads at boot; measurement only (issue #284's ima.md).
 # MISSING: no survey covers IMA; ima.md records the policy and its reasons.
 IMAGE_INSTALL:append = " trusted-imx95-ima-policy"
 # The wks (WKS_FILE above, platform-image/files/wic/trusted-imx95.wks.in):

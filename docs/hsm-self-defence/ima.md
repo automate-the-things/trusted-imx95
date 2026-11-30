@@ -1,0 +1,180 @@
+# IMA measurement log in the platform image (first slice, offline)
+
+Issue #284, part of #26 (owner item 372 (a)). This slice adds Linux IMA to the
+platform image as a measurement log only. It has no appraisal, no EVM and no
+keys: IMA records what ran and what was read, and it refuses nothing. Nothing
+here has been built or run on a board yet; the [board validation
+list](#board-validation-list) is what the first board run checks.
+
+## What is measured, and where it goes
+
+The kernel side is the fragment
+[`ima.cfg`](../../platform-image/recipes-kernel/linux/files/ima.cfg), applied
+by the linux-imx bbappend next to `hardening.cfg` and `ftpm.cfg`. Its options
+are listed in [`kernel-required.txt`](../../platform-image/kernel-required.txt):
+
+| Option | Value | Why |
+| --- | --- | --- |
+| `INTEGRITY`, `IMA` | y | IMA itself |
+| `IMA_MEASURE_PCR_IDX` | 10 | the PCR IMA extends (the usual one) |
+| `IMA_NG_TEMPLATE` | y | the ima-ng template: a file hash with its algorithm name, and the path |
+| `CRYPTO_SHA256`, `IMA_DEFAULT_HASH_SHA256` | y | sha256 file hashes, not the sha1 default |
+| `IMA_READ_POLICY` | y | a verifier on the board can read the loaded policy back |
+| `IMA_WRITE_POLICY` | not set | the policy is loaded once and cannot be replaced |
+| `IMA_APPRAISE`, `IMA_ARCH_POLICY`, `EVM` | not set | measurement only |
+
+No `ima_appraise=` or `ima_policy=` boot argument is set.
+
+The policy is [`ima-policy`](../../platform-image/recipes-security/ima/files/ima-policy).
+It is installed at `/etc/ima/ima-policy` by the `trusted-imx95-ima-policy`
+recipe, which the image installs. systemd's IMA setup loads it from PID 1 at
+boot (systemd v259 `src/core/ima-setup.c:17`, `IMA_POLICY_PATH
+"/etc/ima/ima-policy"`). OE-core 5d1aa5c builds systemd with that setup:
+`meta/recipes-core/systemd/systemd_259.5.bb:136`, `PACKAGECONFIG[ima]`, with
+`ima` in the default list at line 58. A systemd bbappend in the layer keeps
+`ima` on whatever a distro sets. The policy has three rules:
+
+| Rule | Measures |
+| --- | --- |
+| `measure func=BPRM_CHECK mask=MAY_EXEC` | every program executed, on any file system |
+| `measure func=FILE_MMAP mask=MAY_EXEC` | every library or other file mapped executable |
+| `measure func=FILE_CHECK mask=MAY_READ fsuuid=7c0b6f1e-…0004` | every file read on the read-only root, named by the fixed UUID the wks file gives it |
+
+This covers xkmsd's binary `/usr/bin/xkmsd` (by the first and third rules) and
+its configuration `/etc/xkms/xkmsd.yaml` (by the third). The writable
+partitions, `/var/lib/xkms` (xkmsd's state) and `/data` (the fTPM NV), are not
+measured: their contents change at run time and a hash would only record that.
+
+Why this policy and not `ima_policy=tcb`:
+
+- An IMA rule cannot name a path, so "xkmsd's config" has to be reached through
+  something a rule can match.
+- The tcb policy measures file reads only for uid 0. xkmsd runs as its own
+  system user, whose uid is given out at build time, so a `uid=` rule cannot
+  name it either.
+- The root file system is read-only and its UUID is fixed in
+  `platform-image/files/wic/trusted-imx95.wks.in` (#160), so `fsuuid=` names
+  exactly the files the image ships. Each file is measured once per boot, the
+  first time it is read.
+
+## Init order: IMA starts before the firmware TPM exists
+
+**Confirmed from source** at the pinned revisions: linux-imx 6e694eda
+(meta-imx 2eb758f, `linux-imx_6.18.bb`), imx-optee-os 99f4089 and optee_ftpm
+a09269b (`secure-world/bsp.lock`).
+
+1. IMA picks its TPM once. `init_ima` runs as a `late_initcall`
+   (`security/integrity/ima/ima_main.c:1311`, "Start IMA after the TPM is
+   available"). `ima_init` sets `ima_tpm_chip = tpm_default_chip()`
+   (`ima_init.c:121-123`); with no chip it logs "No TPM chip found, activating
+   TPM-bypass!". That is the only assignment of `ima_tpm_chip`: IMA never looks
+   for a TPM again.
+2. The fTPM is a TEE-bus device. Its TA declares
+   `TA_FLAG_DEVICE_ENUM_TEE_STORAGE_PRIVATE`
+   (optee_ftpm `include/user_ta_header_defines.h:53-56`). OP-TEE's device PTA
+   returns TAs with that flag for `PTA_CMD_GET_DEVICES_SUPP` when the REE file
+   system is on (`core/pta/device.c:100-105`), and answers
+   `PTA_CMD_GET_DEVICES_RPMB` only when it is off (lines 106-110). Both of the
+   project's NV flag sets keep `CFG_REE_FS` on (`docs/ftpm/README.md`).
+3. The kernel asks for the `_SUPP` list only when tee-supplicant opens the
+   supplicant device: `optee_open` schedules `optee_bus_scan`
+   (`drivers/tee/optee/core.c:98-134`), which calls
+   `optee_enumerate_devices(PTA_CMD_GET_DEVICES_SUPP)` (line 67). The probe-time
+   scan asks only for `PTA_CMD_GET_DEVICES` (`smc_abi.c:1936`).
+4. tee-supplicant is a systemd service, so `tpm_ftpm_tee` probes and
+   `/dev/tpmrm0` appears after userspace has started, long after
+   `late_initcall`. Building the driver in (`ftpm.cfg`) does not change that.
+
+What follows, also from source:
+
+- IMA runs in TPM-bypass for the whole boot. The extend paths return before
+  `tpm_pcr_extend` when `ima_tpm_chip` is NULL (`ima_queue.c:148`, `:268`).
+  **PCR 10 is never extended.**
+- The `boot_aggregate` entry, which should hash the boot PCRs, is all zeros
+  (`ima_init.c:73`, `ima_add_boot_aggregate` computes it only with a chip).
+- The measurement list is still kept in kernel memory and readable in
+  securityfs. It is a log, but **not anchored to the TPM**: nothing outside the
+  running kernel vouches that it is complete or unaltered.
+
+### Options
+
+| Option | What it takes | Trade-off |
+| --- | --- | --- |
+| (a) RPMB-only fTPM storage | `CFG_REE_FS=n` and the kernel RPMB route, so the TA is enumerated by `PTA_CMD_GET_DEVICES_RPMB` once the eMMC RPMB device registers | A secure-world and NV change. It conflicts with owner ruling 1244: the RPMB key is not programmed on development boards. Whether enumeration then lands before `late_initcall` is unconfirmed. |
+| (b) Kernel patch: IMA takes the TPM late | a patch to IMA that attaches a TPM appearing after init and extends the entries logged before it | Out of this slice; a local kernel patch to carry and review. The entries before the attach are only as good as the kernel that held them. |
+| (c) Change the TA flag to `TA_FLAG_DEVICE_ENUM` | probe-time enumeration | Not viable: the fTPM's storage needs tee-supplicant, which is not running at probe. |
+| (d) Userspace replay | a service extends a PCR from the list once `/dev/tpmrm0` exists | Weak: userspace becomes the anchor, and entries after the replay still are not extended unless it keeps polling. |
+
+Choice for this slice: none of them. The gap is recorded and IMA ships as a log
+only. (a) is the only option without a local kernel change, and it waits on the
+owner's RPMB decision; (b) is the follow-up if the log has to be anchored on
+development boards.
+
+## How a verifier reads the list
+
+On the board, as root:
+
+- `/sys/kernel/security/ima/ascii_runtime_measurements`: one line per entry,
+  `PCR template-hash template-name file-hash path`, for example
+  `10 <hex> ima-ng sha256:<hex> /usr/bin/xkmsd`. The first entry is
+  `boot_aggregate`.
+- `/sys/kernel/security/ima/binary_runtime_measurements`: the same list in the
+  binary form tools replay.
+- `/sys/kernel/security/ima/policy`: the loaded policy (`IMA_READ_POLICY`).
+
+With a TPM attached, a verifier replays the list: starting from zeros, each
+entry extends the running value by its template hash, and the end value must
+equal PCR 10 read from the TPM (`tpm2_pcrread sha256:10`), in a quote signed by
+the TPM for freshness. The file hashes are then compared with the image's known
+values (`/usr/bin/xkmsd`, `/etc/xkms/xkmsd.yaml` and the rest of the root file
+system are fixed per build).
+
+In this slice the replay cannot succeed: PCR 10 stays at its reset value and
+`boot_aggregate` is zeros. A verifier can still compare the file hashes in the
+list with the image's, and should treat a PCR 10 that is not all zeros as a
+sign that something else extended it. Neither check is evidence that the list
+is complete.
+
+## What IMA cannot show
+
+- The A55 is a witness, not a guard. A compromised kernel can stop measuring,
+  drop or rewrite entries, or report a list it made up. IMA only records what
+  a trustworthy kernel saw; the kernel itself is measured by the boot chain,
+  not by IMA.
+- Without the TPM anchor (above), even an honest list cannot be told apart from
+  a forged one by a remote verifier.
+- Measurement only: a changed file is recorded, then runs anyway.
+- Writable partitions are not measured, nor are files read before the policy
+  is loaded (the kernel's default policy is empty, so the earliest userspace,
+  up to systemd's IMA setup, is not in the list).
+- Files read again after a change on the same inode are measured again only
+  when IMA sees the change; on the read-only root that does not arise.
+
+## Reproducibility inputs
+
+- `ima.cfg` changes the kernel `.config`, so the embedded configuration
+  (`CONFIG_IKCONFIG`, `kernel/config_data.gz`) and the kernel `Image` change.
+- `/etc/ima/ima-policy` is a new file in the root file system, so the rootfs
+  archive and the wic image change.
+- The systemd bbappend changes systemd's `PACKAGECONFIG` text; if `ima` was
+  already in the default list the built files should be the same.
+
+The next `--repro` run (#160) confirms that the image stays reproducible with
+these inputs.
+
+## Board validation list
+
+1. `zcat /proc/config.gz` shows the `ima.cfg` values and no
+   `CONFIG_IMA_APPRAISE=y` or `CONFIG_EVM=y`.
+2. The kernel log has "No TPM chip found, activating TPM-bypass!" (the
+   finding above), or, if not, record which TPM IMA found.
+3. `/sys/kernel/security/ima/policy` reads back the three rules of
+   `/etc/ima/ima-policy`; the journal shows systemd loaded it.
+4. `ascii_runtime_measurements` has `boot_aggregate` (zeros in bypass),
+   `/usr/bin/xkmsd` and `/etc/xkms/xkmsd.yaml` with sha256 hashes equal to the
+   files in the built rootfs.
+5. `tpm2_pcrread sha256:10` (after tee-supplicant) gives the reset value.
+6. xkmsd starts and serves as before; the boot time and the list length after
+   an hour of service are recorded.
+7. No file is refused: an edited copy of a binary on a writable partition still
+   runs (measurement only).
