@@ -265,7 +265,7 @@ expect "docs/ftpm/build.md names the reefs value" has "$doc" '`reefs`'
 expect "docs/ftpm/build.md names the rpmb value" has "$doc" '`rpmb`'
 expect "docs/ftpm/build.md cites ruling 1234" has "$doc" 'ruling 1234'
 # shellcheck disable=SC2016 # markdown backticks, literal
-expect "docs/ftpm/build.md says nothing was built with rpmb" has "$doc" 'Nothing was parsed or built with `rpmb`'
+expect "docs/ftpm/build.md says no Yocto build used rpmb" has "$doc" 'no Yocto build parsed or built the image with `rpmb`'
 expect "docs/ftpm/README.md names the NV selector" has "$ROOT/docs/ftpm/README.md" "$sel"
 expect "docs/ftpm/README.md marks the RPMB frame route unconfirmed" has "$ROOT/docs/ftpm/README.md" 'Open, all **unconfirmed**'
 

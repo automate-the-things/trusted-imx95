@@ -82,11 +82,14 @@ provisioning-station step after OEM close and stays out of this repository: noth
 
 The build selects the location with `TRUSTED_IMX95_FTPM_NV`: `reefs` (default, development boards) or `rpmb`
 (production). Neither lets OP-TEE program the RPMB key, so RPMB writes fail until the provisioning station has
-programmed it after OEM close; nothing was parsed or built with `rpmb` ([build.md](build.md#the-defaults-each-provisional)).
+programmed it after OEM close. The secure world (`bl31.bin`, `tee.bin`) was built with `rpmb`, twice and
+byte-identical, with `CFG_RPMB_WRITE_KEY=n` and `CFG_RPMB_TESTKEY=n` in its effective configuration; no Yocto build
+parsed or built the image with `rpmb` ([build.md](build.md#the-rpmb-selection-built)). The pinned OP-TEE 4.10 has
+`CFG_REE_FS_INTEGRITY_RPMB`, and the `rpmb` build turns it on (it follows `CFG_RPMB_FS`).
 Open, all **unconfirmed**: how OP-TEE's RPMB frames reach the eMMC (`tee-supplicant`, or the kernel's in-kernel RPMB
-routing and `CONFIG_RPMB`); whether the pinned OP-TEE 4.10 has `CFG_REE_FS_INTEGRITY_RPMB` (the survey reads it in
-4.11.0) and what it means for the RPMB objects when a full-image flash recreates `/data/tee` under `rpmb`; U-Boot's
-RPMB path on this board.
+routing and `CONFIG_RPMB`); what `CFG_REE_FS_INTEGRITY_RPMB` means for the RPMB objects when a full-image flash
+recreates `/data/tee` under `rpmb`; U-Boot's RPMB path on this board; RPMB access at runtime (no board has run the
+`rpmb` `tee.bin`).
 
 **Where the NV lives (provisional).** `tee-supplicant` (the BSP's OP-TEE client, enabled in the image) keeps OP-TEE's
 REE file system under `/data/tee` (`--fs-parent-path`). `/data` is a separate writable partition, GPT name `tee-data`
