@@ -36,8 +36,8 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The per-core debug UARTs are on J22, and their port mapping is not fixed (UM12527 §2.19).
 - The processor data sheet gives electrical, pin and package facts and refers to IMX95RM for the programming
   model (IMX95CEC; [references/README.md](../references/README.md), "NXP documents"). The clocks, power domains
-  and resources the System Manager controls are therefore not given by any document in the references (see
-  [Missing](#missing)).
+  and resources the System Manager controls are not given there; IMX95RM Rev. 7, held since 2026-11-30, covers
+  them in Ch. 17-20, not yet extracted (see [Missing](#missing)).
 
 ## What the Cortex-M7 needs from it
 

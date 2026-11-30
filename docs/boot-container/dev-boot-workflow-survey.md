@@ -84,8 +84,8 @@ Notes:
   the version number, not tested: **unverified**. If it holds, the choice between them is about how the project pins
   and drives the tool, not about capability (question 1).
 - SPSDK's "blhost" is the MCU boot-loader host. uuu's device table (S5) has the i.MX 95 ROM speaking SDPS, not the
-  MCU boot loader, so blhost is not expected to be the loading tool for this board. This is not checked against
-  IMX95RM, which is missing. `nxpele` names `mboot` as one of its transports, but which i.MX 95 firmware answers on it
+  MCU boot loader, so blhost is not expected to be the loading tool for this board. IMX95RM Rev. 7, held since
+  2026-11-30, agrees: the ROM speaks USB HID SDP, not other protocols (§13.3.2, p. 284). `nxpele` names `mboot` as one of its transports, but which i.MX 95 firmware answers on it
   is **unconfirmed**. The likely `nxpele` transports here are U-Boot's serial console and fastboot. They work only if
   the project's U-Boot carries the enclave message support `nxpele` expects, which was not surveyed:
   **unverified**.
@@ -126,7 +126,8 @@ The protection holds only under one of these conditions, made an explicit step i
 
 The offset of the container inside the boot partition, which fastboot target maps to which partition,
 and the partition the i.MX 95 ROM reads are set by U-Boot's configuration and the ROM: they belong to the boot media
-and layout survey (#42) and need IMX95RM (S10), which is missing.
+and layout survey (#42) and need IMX95RM (S10), held as Rev. 7 since 2026-11-30: the ROM reads the primary set
+from the boot partition that EXT_CSD[179] names and the secondary set from the other one (§13.13.10, p. 317).
 
 `uuu -b emmc_all <image.wic>` writes a whole disk image instead (S4 README) and is not the boot-container loop.
 Its script, `emmc_burn_all.lst`, was not read in this survey. What it writes to the boot partitions and their boot

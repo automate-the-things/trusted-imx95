@@ -59,7 +59,8 @@ What the ruling leaves in force or does not settle:
 - The processor data sheet gives electrical, pin and package facts and refers to IMX95RM for the programming
   model (IMX95CEC; [references/README.md](../references/README.md), "NXP documents"). Which of these cores carry
   a TrustZone secure state, and how the processor partitions memory and peripherals between secure and non-secure
-  masters, are therefore not given (see [Missing](#missing)).
+  masters, are not given there; IMX95RM Rev. 7, held since 2026-11-30, gives the outline (§16.2.8, p. 362; see
+  [Missing](#missing)).
 
 ## The EdgeLock secure enclave
 

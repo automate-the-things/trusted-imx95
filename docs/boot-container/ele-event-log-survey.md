@@ -275,4 +275,5 @@ from, so that a newer U-Boot or an NXP manual can update them.
    Reference Manual and the ELE API reference would settle every item in §7.
    (a) request them from NXP; (b) proceed on the public sources and the
    board's own output.
-   Recommendation: (a), as SPEC.md already lists the first two as missing.
+   Recommendation: (a). Done in part, 2026-11-30: IMX95RM Rev. 7 and RM00284
+   Rev. 4.5 are held; the Security Reference Manual is still missing.

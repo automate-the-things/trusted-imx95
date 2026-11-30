@@ -330,7 +330,8 @@ would settle each:
   DDR self-refresh, oscillators). Defined in the SM's i.MX 95 device code
   (`devices/MIMX95/sm/dev_sm_system.c`, not read: the survey may not read source
   code outside its repository) and in the i.MX 95 Reference Manual (IMX95RM),
-  which this repository lists as missing.
+  held as Rev. 7 since 2026-11-30; its clock and power chapters (Ch. 17-20) are
+  not yet extracted.
 - **The ELE's behaviour across suspend, mix power-down and reset**: which key
   store contents are volatile, whether sessions must be reopened, and whether the
   ELE re-checks anything on wake. Needs the ELE API reference (RM00284, private

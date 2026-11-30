@@ -38,7 +38,9 @@ Each source is cited below by its tag in square brackets.
 
 Not reached, listed as unconfirmed: NXP's i.MX 95 Reference Manual
 (IMX95RM) and the i.MX 95 Security Reference Manual. Both sit behind NXP's
-documentation login and were not tried.
+documentation login and were not tried at survey time. IMX95RM Rev. 7 has
+since been held (2026-11-30) and is cited where used; the Security Reference
+Manual is still missing.
 
 The imx-sm files were read from a shallow clone of tag
 `rel_imx_sm_2026q3`; the meta-imx files were fetched from GitHub's raw file
@@ -126,7 +128,8 @@ service at the tag named.
     A `DEBUG` command names the DID used by the debug access port and trace,
     which is given access to everything; an MRC entry can opt out of that
     with `nodbg` [SM-CFGDOC]. NXP recommends the standard DID map in the TRDC
-    section of the SoC reference manual, which this survey could not read.
+    section of the SoC reference manual, which this survey could not read at
+    survey time; that chapter is IMX95RM Rev. 7 §11.2 (pp. 254-259), now held.
 15. The EdgeLock enclave may leave some MRC regions set up after loading the
     boot container; the SM clears four by default, more if configured
     [SM-CFGDOC].

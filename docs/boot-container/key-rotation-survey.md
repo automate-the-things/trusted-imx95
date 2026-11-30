@@ -143,8 +143,9 @@ Notes:
   commit any revoke bit an image happens to carry. The row should commit only the bits it means, and only from a
   release step that the owner has approved (question 4).
 - The SPEC ties the anti-rollback floor to RM00284 §3.24 (the monotonic counter) and to the AHAB version field. How
-  the 8-bit fuse version maps to fuse words on the i.MX 95, and how many increments it allows, is in the i.MX 95
-  reference manuals, which are not public (section 8).
+  the 8-bit fuse version maps to fuse words on the i.MX 95, and how many increments it allows, is only partly answered:
+  IMX95RM Rev. 7, held since 2026-11-30, gives 16 monotonic fuse bits for firmware versions (§13.5 Tables 47/48,
+  pp. 288-289; §13.12.2, p. 303); the fuse words need the Security Reference Manual, still missing (section 8).
 
 ## 8. What could not be confirmed
 

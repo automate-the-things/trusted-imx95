@@ -174,4 +174,7 @@ go-xkms.
    anti-rollback (U3).
    (a) request them from NXP under NDA into the private vendor repository; (b) proceed on SPSDK's
    device database alone.
+   *Done in part, 2026-11-30*: IMX95RM Rev. 7 is held. It gives OEM_SRKH and OEM_PQC_SRKH as SHA-512
+   digests (p. 295) and the version fields (§13.5 Tables 47/48, pp. 288-289); the fuse words need the
+   Security Reference Manual, still missing.
    Recommendation: (a). The two public sources disagree on the digest.

@@ -42,7 +42,8 @@ Not reached, listed as unconfirmed:
   doxygen sources in [SM-REPO]; it was not built here. Only the chapters named
   above were read, and only in part.
 - The NXP-hosted i.MX 95 System Manager user's guide and IMX95RM. NXP's
-  documentation portal needs a login; neither was tried.
+  documentation portal needs a login; neither was tried. IMX95RM Rev. 7 has
+  since been held (2026-11-30) and is cited where used.
 - The contents of [SMCT], [MKIMAGE], [OEI], [SCMI], [NXP-PRO] and
   [LINUX-DTS] beyond the facts in the table.
 
@@ -240,7 +241,9 @@ Not reached, listed as unconfirmed:
    Manual (built from the pinned tag), IMX95RM and the i.MX 95 Security
    Reference Manual to `references/` or the private vendor context? Several
    open points above need them, including SM image authentication and the
-   LMM semantics.
+   LMM semantics. Done in part, 2026-11-30: IMX95RM Rev. 7 is held and
+   answers SM image authentication (§13.5, pp. 286-288); the Security
+   Reference Manual is still missing.
 
    Recommendation: yes. Building the SM manual from the pinned tag needs only
    public sources (finding 7, [SM-README]).

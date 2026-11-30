@@ -365,8 +365,9 @@ This is a proposal for #55 to adopt or reject, not a design:
   the S1 sensor names, and whether Linux sets trip points on them.
 - Whether the Linux DT's `mu2` is the SM's MU index 3.
 - What `GPR4`-`GPR7`, `BRD_SM_CTRL_PCA2131` and each `PERLPI_*` grant
-  control. The SoC reference manual (IMX95RM) is not public in full
-  and is listed as missing in docs/SPEC.md.
+  control. The SoC reference manual (IMX95RM) is not public in full;
+  Rev. 7 has been held since 2026-11-30, but these grants were not checked
+  against it.
 - Whether the DDR window shared by AP-NS and the M7 in S1 is the
   RPMsg area and whether the M7 executes from it.
 - Whether TF-A uses `PERF_A55`. The i.MX 95 platform in NXP's TF-A

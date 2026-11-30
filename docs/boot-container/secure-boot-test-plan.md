@@ -22,7 +22,8 @@ marked **not confirmed** and collected in section 8.
 
 The vendor documents that would settle most points — the i.MX 95 Reference
 Manual (IMX95RM) and the i.MX 95 Security Reference Manual — are not public and
-are listed as missing in [docs/SPEC.md](../SPEC.md). They were not read.
+were not read for this plan. Since 2026-11-30 the owner holds IMX95RM Rev. 7; the
+Security Reference Manual is still missing.
 
 ## 2. Sources surveyed
 
@@ -209,8 +210,9 @@ Proposed, in order:
 7. What the boot ROM does with a truncated container (C6): fall back to another
    boot source, the serial downloader, or stop.
 8. The i.MX 95 fuse words for the SRK hash: S4 §1.6 gives fuse bank 16 for the
-   i.MX 93 and i.MX 95, but for a different SoC revision and BSP; IMX95RM (S9)
-   would confirm it. This plan programs no fuse.
+   i.MX 93 and i.MX 95, but for a different SoC revision and BSP; IMX95RM Rev. 7
+   (S9), now held, gives OEM_SRKH as a SHA-512 digest (p. 295) but not its fuse
+   words; the Security Reference Manual (S9) would confirm them. This plan programs no fuse.
 9. The U-Boot secure boot guides of S4 and S5 are in NXP's fork, not upstream
    U-Boot v2026.10 (S3); whether upstream carries equivalents elsewhere was not
    established.
@@ -253,7 +255,9 @@ Proposed, in order:
 5. **Obtaining S9.** Should the i.MX 95 Security Reference Manual and IMX95RM
    be requested from NXP under NDA and added to the private context? Options:
    (a) yes; (b) no, rely on public sources and observation. Recommendation:
-   (a): items 1, 2, 3, 5 and 8 of section 8 depend on it.
+   (a): items 1, 2, 3, 5 and 8 of section 8 depend on it. Done in part,
+   2026-11-30: IMX95RM Rev. 7 is held; the Security Reference Manual is
+   still missing.
 6. **Container format.** Do the tests target AHAB container v2 only (B0 and
    later silicon, the template default) or v1 too? Options: (a) v2 only;
    (b) both. Recommendation: (a) if the FRDM-IMX95-PRO carries B0 or later

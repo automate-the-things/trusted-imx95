@@ -23,7 +23,7 @@ Method: I read the public source trees at the tags in §2, fetched them on 2026-
 | S8 | NIST CSRC, CMVP validated modules, vendor "NXP", status Active | fetched 2026-11-12 | https://csrc.nist.gov/projects/cryptographic-module-validation-program/validated-modules/search |
 | S9 | NIST CSRC, CMVP Modules In Process list | fetched 2026-11-12 | https://csrc.nist.gov/Projects/cryptographic-module-validation-program/modules-in-process/modules-in-process-list |
 
-**Not reached:** NXP's i.MX 95 product pages on nxp.com (HTTP 404 on `https://www.nxp.com/products/i.MX-95` and `https://www.nxp.com/products/i.MX95`). **Not used:** the i.MX 95 Reference Manual (IMX95RM), the i.MX 95 Security Reference Manual, the EdgeLock enclave firmware release notes and the SE051 documentation. None was found among the public sources reached, and SPEC lists all of them as missing. Whether NXP publishes any of them without a login is **unconfirmed**.
+**Not reached:** NXP's i.MX 95 product pages on nxp.com (HTTP 404 on `https://www.nxp.com/products/i.MX-95` and `https://www.nxp.com/products/i.MX95`). **Not used:** the i.MX 95 Reference Manual (IMX95RM), the i.MX 95 Security Reference Manual, the EdgeLock enclave firmware release notes and the SE051 documentation. None was found among the public sources reached, and SPEC listed all of them as missing at survey time. IMX95RM Rev. 7 has since been held (2026-11-30) but was not used here; the Security Reference Manual is still missing. Whether NXP publishes any of them without a login is **unconfirmed**.
 
 ## 3. The i.MX 95's random sources
 

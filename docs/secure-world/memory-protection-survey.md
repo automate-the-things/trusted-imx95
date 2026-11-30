@@ -19,9 +19,10 @@ Issue #63 asks for three things, each covered here:
   and DMA from the 10 GbE card (§10);
 - answers to the memory-encryption and DMA-isolation questions of the threat model (issue #48) (§10, §12).
 
-This survey reads only public NXP and upstream source trees, at the tags named in §2. It does not use the
-i.MX 95 Reference Manual (IMX95RM) or the Security Reference Manual, which are not public and are listed as
-missing in the references index. Every statement of behaviour is therefore a reading of source code and
+This survey reads only public NXP and upstream source trees, at the tags named in §2. It was written
+without the i.MX 95 Reference Manual (IMX95RM) or the Security Reference Manual, which are not public.
+IMX95RM Rev. 7 has been held since 2026-11-30, and the points later taken from it are cited by section and page;
+the Security Reference Manual is still missing. Every statement of behaviour is therefore a reading of source code and
 configuration, not of a hardware manual; §11 lists what that leaves unconfirmed. All addresses below are
 copied from the cited configuration files and are physical addresses.
 
@@ -44,7 +45,8 @@ S1-S5 and S10 were reached from the lane by `git clone` at the tags shown, S6-S9
 its tag. NXP's public i.MX 95 product page and fact sheet were tried at their usual nxp.com addresses and
 returned "not found" to the lane, so no NXP marketing or data-sheet claim is used here.
 The i.MX 95 Reference Manual, the Security Reference Manual and NXP's System Manager user guide were not
-reached (not public, or not found as public pages) and are not used.
+reached (not public, or not found as public pages) and are not used, except IMX95RM Rev. 7, held since
+2026-11-30 and cited where used.
 
 ## 3. Hardware mechanisms
 
