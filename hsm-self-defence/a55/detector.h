@@ -13,13 +13,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define HSD_FORMAT_VERSION 1u
+#define HSD_FORMAT_VERSION 2u
 /* Longest line (without its newline) any parser accepts. */
 #define HSD_LINE_MAX 512u
 /* Reset-reason name buffer, including the terminating NUL. */
 #define HSD_REASON_MAX 32u
 /* Upper bound of hsd_record_format's output, including the NUL. */
 #define HSD_RECORD_TEXT_MAX 2048u
+
+/* Input bounds, in bytes. Text longer than its bound is malformed, never cut:
+ * a reader reads at most bound + 1 bytes so an overlong input stays overlong.
+ * A single-value input is one line plus an optional newline. */
+#define HSD_VALUE_TEXT_MAX (HSD_LINE_MAX + 1u)
+#define HSD_KERNEL_LOG_MAX 262144u
+#define HSD_DMSETUP_MAX 65536u
 
 enum hsd_state {
 	HSD_ABSENT = 0, /* the caller had no text for this input */
@@ -53,6 +60,7 @@ struct hsd_inputs {
 	struct hsd_text ele_circuit_breaker_state; /* ele_stats/... */
 	struct hsd_text dmsetup_status;            /* `dmsetup status` output */
 	struct hsd_text lockdown;                  /* securityfs lockdown file */
+	struct hsd_text case_switch;               /* case-open GPIO value */
 };
 
 struct hsd_u32_field {
@@ -94,6 +102,9 @@ struct hsd_record {
 	struct hsd_u32_field ele_circuit_breaker_state;
 	struct hsd_verity_field verity;
 	struct hsd_lockdown_field lockdown;
+	/* The case-open switch's raw line level, 0 or 1. Which level means
+	 * "open" is not decided here (wiring polarity is a board item). */
+	struct hsd_u32_field case_switch;
 };
 
 /* Fill *out from *in. Always writes every field of *out. */
@@ -104,6 +115,7 @@ void hsd_parse_u32(struct hsd_text t, struct hsd_u32_field *out);
 void hsd_parse_kernel_log(struct hsd_text t, struct hsd_record *out);
 void hsd_parse_dmsetup_status(struct hsd_text t, struct hsd_verity_field *out);
 void hsd_parse_lockdown(struct hsd_text t, struct hsd_lockdown_field *out);
+void hsd_parse_case_switch(struct hsd_text t, struct hsd_u32_field *out);
 
 /* Stable names: "absent", "present", "malformed"; "a55-self-reported",
  * "sm-reported"; "none", "integrity", "confidentiality". */

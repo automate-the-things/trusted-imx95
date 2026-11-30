@@ -56,6 +56,7 @@ A *line* is the text up to a newline (`\n`), without it. No line longer than
 | ELE `circuit_breaker_state` | `ele_stats/circuit_breaker_state` | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F1 |
 | dm-verity status | the output of `dmsetup status` | `a55-self-reported` | see below | a55 F7 |
 | Lockdown mode | `/sys/kernel/security/lockdown` | `a55-self-reported` | see below | a55 F7 |
+| Case-open switch | the switch GPIO line's value file | `a55-self-reported` | `0` or `1` | tamper stage 1 |
 
 **Decimal values.** One or more ASCII digits and nothing else: no sign, no spaces, no
 `0x`, no second newline, no carriage return. A value above the range is malformed. The
@@ -105,7 +106,8 @@ bytes; a smaller buffer gets an empty string and `-1`, never a cut record.
 
 | Key | Value |
 |-----|-------|
-| `detector.version` | `1` |
+| `case_switch.level` | `0` or `1`: the raw line level of the case-open switch, not "open" or "closed" |
+| `detector.version` | `2` (version 1 had no `case_switch.*` keys) |
 | `ele.<counter>.state`, `ele.<counter>.trust`, `ele.<counter>.value` | per counter: `circuit_breaker_state`, `recovery_count`, `timeout_count` |
 | `lockdown.mode` | `none`, `integrity` or `confidentiality` |
 | `sm.<slot>.errid`, `sm.<slot>.origin`, `sm.<slot>.reason` | per slot: `lm_boot`, `lm_shutdown`, `sys_boot`, `sys_shutdown` |
@@ -117,7 +119,10 @@ bytes; a smaller buffer gets an empty string and `-1`, never a cut record.
 An example, every input present except the LM shutdown reason (the test's golden
 record):
 
-    detector.version=1
+    case_switch.level=1
+    case_switch.state=present
+    case_switch.trust=a55-self-reported
+    detector.version=2
     ele.circuit_breaker_state.state=present
     ele.circuit_breaker_state.trust=a55-self-reported
     ele.circuit_breaker_state.value=0

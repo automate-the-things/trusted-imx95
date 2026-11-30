@@ -352,10 +352,101 @@ static void test_lockdown(void)
 	      "lockdown overlong line");
 }
 
+/* ---- case-open switch ------------------------------------------------- */
+
+static struct hsd_u32_field cs(struct hsd_text t)
+{
+	struct hsd_u32_field f;
+
+	memset(&f, 0x5a, sizeof(f));
+	hsd_parse_case_switch(t, &f);
+	CHECK(f.trust == HSD_TRUST_A55, "case switch is A55-self-reported");
+	if (f.state != HSD_PRESENT)
+		CHECK(f.value == 0, "case switch level 0 unless present");
+	return f;
+}
+
+static void test_case_switch(void)
+{
+	static const char *const bad[] = {
+		"", "\n", "2\n", "2", "01\n", "10", "0\n\n", "1\r\n", " 1\n",
+		"1 \n", "-1\n", "high\n", "\n1",
+	};
+	char nul[] = {'1', '\0'};
+	struct hsd_u32_field f;
+	size_t i;
+
+	f = cs(T("0\n"));
+	CHECK(f.state == HSD_PRESENT && f.value == 0, "case switch 0");
+	f = cs(T("1\n"));
+	CHECK(f.state == HSD_PRESENT && f.value == 1, "case switch 1");
+	f = cs(T("0"));
+	CHECK(f.state == HSD_PRESENT && f.value == 0, "case switch 0, no newline");
+	f = cs(T("1"));
+	CHECK(f.state == HSD_PRESENT && f.value == 1, "case switch 1, no newline");
+	CHECK(cs(ABSENT).state == HSD_ABSENT, "case switch absent");
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		CHECK(cs(T(bad[i])).state == HSD_MALFORMED, bad[i]);
+	CHECK(cs(TN(nul, sizeof(nul))).state == HSD_MALFORMED,
+	      "case switch NUL byte");
+}
+
+/* ---- whole-input bounds: over the bound is malformed, never cut -------- */
+
+static char huge[HSD_KERNEL_LOG_MAX + 2];
+
+static void test_bounds(void)
+{
+	static const char line[] = "SYS Boot reason: por, origin: 0, errid: 0\n";
+	static const char dmline[] = "rootfs: 0 1 verity V\n";
+	struct hsd_record r;
+	size_t n, l = sizeof(line) - 1;
+	uint32_t v;
+
+	/* A log of exactly HSD_KERNEL_LOG_MAX bytes is parsed. */
+	memset(huge, '\n', sizeof(huge));
+	memcpy(huge + HSD_KERNEL_LOG_MAX - l, line, l);
+	r = klog(TN(huge, HSD_KERNEL_LOG_MAX));
+	CHECK(reason_is(&r.sm_sys_boot, "por", 0, 0), "kernel log at the bound");
+	/* One byte more: every slot malformed, even with the line inside. */
+	memset(huge, '\n', sizeof(huge));
+	memcpy(huge, line, l);
+	r = klog(TN(huge, HSD_KERNEL_LOG_MAX + 1));
+	CHECK(r.sm_sys_boot.state == HSD_MALFORMED &&
+		      r.sm_sys_shutdown.state == HSD_MALFORMED &&
+		      r.sm_lm_boot.state == HSD_MALFORMED &&
+		      r.sm_lm_shutdown.state == HSD_MALFORMED &&
+		      r.sm_sys_boot.reason[0] == '\0',
+	      "kernel log over the bound");
+
+	/* dmsetup: HSD_DMSETUP_MAX bytes of whole lines, then one more. */
+	l = sizeof(dmline) - 1;
+	for (n = 0; n + l <= HSD_DMSETUP_MAX; n += l)
+		memcpy(huge + n, dmline, l);
+	CHECK(dm_is(dm(TN(huge, n)), (uint32_t)(n / l), 0),
+	      "dmsetup under the bound");
+	memcpy(huge + n, dmline, l);
+	CHECK(dm(TN(huge, n + l)).state == HSD_MALFORMED,
+	      "dmsetup over the bound");
+
+	/* Single values: HSD_VALUE_TEXT_MAX is a full line plus newline. */
+	memset(huge, '0', HSD_VALUE_TEXT_MAX + 1);
+	huge[HSD_VALUE_TEXT_MAX - 1] = '\n';
+	CHECK(u32(TN(huge, HSD_VALUE_TEXT_MAX), &v) == HSD_PRESENT && v == 0,
+	      "value of HSD_VALUE_TEXT_MAX");
+	huge[HSD_VALUE_TEXT_MAX - 1] = '0';
+	huge[HSD_VALUE_TEXT_MAX] = '\n';
+	CHECK(u32(TN(huge, HSD_VALUE_TEXT_MAX + 1), &v) == HSD_MALFORMED,
+	      "value over HSD_VALUE_TEXT_MAX");
+}
+
 /* ---- record and serialisation ----------------------------------------- */
 
 static const char golden_full[] =
-	"detector.version=1\n"
+	"case_switch.level=1\n"
+	"case_switch.state=present\n"
+	"case_switch.trust=a55-self-reported\n"
+	"detector.version=2\n"
 	"ele.circuit_breaker_state.state=present\n"
 	"ele.circuit_breaker_state.trust=a55-self-reported\n"
 	"ele.circuit_breaker_state.value=0\n"
@@ -394,7 +485,9 @@ static const char golden_full[] =
 	"watchdog.trust=a55-self-reported\n";
 
 static const char golden_absent[] =
-	"detector.version=1\n"
+	"case_switch.state=absent\n"
+	"case_switch.trust=a55-self-reported\n"
+	"detector.version=2\n"
 	"ele.circuit_breaker_state.state=absent\n"
 	"ele.circuit_breaker_state.trust=a55-self-reported\n"
 	"ele.recovery_count.state=absent\n"
@@ -461,6 +554,7 @@ static void test_record(void)
 	in.ele_circuit_breaker_state = T("0\n");
 	in.dmsetup_status = T("rootfs: 0 2097152 verity V\n");
 	in.lockdown = T("none [integrity] confidentiality\n");
+	in.case_switch = T("1\n");
 	hsd_detect(&in, &r);
 	n = hsd_record_format(&r, buf, sizeof(buf));
 	CHECK(n == (int)strlen(golden_full) && strcmp(buf, golden_full) == 0,
@@ -484,13 +578,15 @@ static void test_record(void)
 	in.ele_circuit_breaker_state = T("open\n");
 	in.dmsetup_status = T("rootfs: 0 1 verity ?\n");
 	in.lockdown = T("none [integrity] secret\n");
+	in.case_switch = T("2\n");
 	hsd_detect(&in, &r);
 	n = hsd_record_format(&r, buf, sizeof(buf));
 	CHECK(n > 0 && sorted_lines(buf), "malformed record sorted");
 	CHECK(strstr(buf, "=present") == NULL && strstr(buf, "=absent") == NULL,
 	      "every field malformed");
 	CHECK(strstr(buf, ".value=") == NULL && strstr(buf, ".reason=") == NULL &&
-		      strstr(buf, "lockdown.mode") == NULL,
+		      strstr(buf, "lockdown.mode") == NULL &&
+		      strstr(buf, "case_switch.level") == NULL,
 	      "no values for malformed fields");
 
 	/* Worst case length fits HSD_RECORD_TEXT_MAX. */
@@ -514,6 +610,8 @@ static void test_record(void)
 	r.verity.targets = r.verity.corrupted = UINT32_MAX;
 	r.lockdown.state = HSD_PRESENT;
 	r.lockdown.mode = HSD_LOCKDOWN_CONFIDENTIALITY;
+	r.case_switch.state = HSD_PRESENT;
+	r.case_switch.value = 1;
 	n = hsd_record_format(&r, buf, sizeof(buf));
 	CHECK(n > 0 && (size_t)n < HSD_RECORD_TEXT_MAX && sorted_lines(buf),
 	      "worst-case record fits");
@@ -545,6 +643,8 @@ int main(void)
 	test_kernel_log();
 	test_dmsetup();
 	test_lockdown();
+	test_case_switch();
+	test_bounds();
 	test_record();
 	if (fails) {
 		printf("FAIL %d of %d checks\n", fails, checks);
