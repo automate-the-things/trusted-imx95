@@ -1,9 +1,11 @@
-# hsm-self-defence: the Cortex-A55 tamper detector (first slice)
+# hsm-self-defence: the Cortex-A55 tamper detector
 
-Status: first slice of issue #283 (part of #26), host-tested only. Nothing here was run
-on a board. The code is `hsm-self-defence/a55/detector.{c,h}`; its host test is
-`detector_test.c`, run by `test/hsd_a55_detector_test.sh`. This note wins over the code
-if they disagree.
+Status: two slices of issue #283 (part of #26), host-tested only. Nothing here was run
+on a board. Slice 1 (#287) is the parser library `hsm-self-defence/a55/detector.{c,h}`,
+tested by `detector_test.c` through `test/hsd_a55_detector_test.sh`. Slice 2 (#291) adds
+the case-open switch input, the input bounds (record format version 2) and the input
+reader `hsm-self-defence/a55/reader.{c,h}`, tested by `reader_test.c` through
+`test/hsd_a55_reader_test.sh`. This note wins over the code if they disagree.
 
 The design is the [A55 self-defence design note](a55-self-defence-design.md): the A55 is
 a **witness**, not the root of trust. The detector follows it. It turns the raw text of
@@ -13,14 +15,19 @@ rung of the design's response ladder is the owner's decision (design question 4)
 Findings are cited as in the design note: `a55 F1` is finding F1 of the
 [A55 signals survey](a55-signals-survey.md).
 
-## What the slice is, and what it is not
+## What the slices are, and what they are not
 
-- A portable C99 library with no device access: the caller passes in the text it read
-  for each input (or nothing, for an input it could not read). No allocation, bounded
-  buffers, ASCII only, no `<ctype.h>` and no `strtol`, so nothing depends on the locale.
-- Not in this slice: a reader for `/sys` or `/proc`, a daemon, a platform-image recipe,
-  and any channel to the M7 or go-xkms (design question 5 is open). There is no Makefile
-  target: build files may not name `hsm-self-defence` sources until #282 lands
+- The detector is a portable C99 library with no device access: the caller passes in the
+  text it read for each input (or nothing, for an input it could not read). No
+  allocation, bounded buffers, ASCII only, no `<ctype.h>` and no `strtol`, so nothing
+  depends on the locale.
+- The reader (see [The reader](#the-reader)) reads each input's file under a root
+  directory into caller-owned buffers for the detector. It opens files read-only and
+  writes nothing.
+- Not in these slices: a daemon, the collector that snapshots the kernel log and
+  `dmsetup status` into files, a platform-image recipe, and any channel to the M7 or
+  go-xkms (design question 5 is open). There is no Makefile target yet; build files may
+  name the detector's and the reader's sources but no other `hsm-self-defence` source
   (`make hsm-self-defence-check`).
 - The M7-facing tamper-event parser and quarantine state machine in the same directory
   (#183, [tamper-response note](a55-tamper-response-design.md)) are separate and
@@ -57,6 +64,13 @@ A *line* is the text up to a newline (`\n`), without it. No line longer than
 | dm-verity status | the output of `dmsetup status` | `a55-self-reported` | see below | a55 F7 |
 | Lockdown mode | `/sys/kernel/security/lockdown` | `a55-self-reported` | see below | a55 F7 |
 | Case-open switch | the switch GPIO line's value file | `a55-self-reported` | `0` or `1` | tamper stage 1 |
+
+**Input bounds.** Each input has a whole-text bound: `HSD_VALUE_TEXT_MAX` (513 bytes,
+one line plus its newline) for the single-value inputs, `HSD_KERNEL_LOG_MAX` (262144
+bytes) for the kernel log and `HSD_DMSETUP_MAX` (65536 bytes) for `dmsetup status`.
+Text over its bound is malformed (for the kernel log, all four reset-reason slots): it
+is never cut and parsed in part, since the cut-off part could hold a line that changes
+the answer.
 
 **Decimal values.** One or more ASCII digits and nothing else: no sign, no spaces, no
 `0x`, no second newline, no carriage return. A value above the range is malformed. The
@@ -95,6 +109,62 @@ many of them show `C`.
 `integrity` or `confidentiality`, and exactly one is in square brackets: that is the
 mode. An unknown token, a repeated token, two bracketed tokens, none bracketed, or any
 other spacing is malformed.
+
+**Case-open switch.** The owner's tamper stage 1 (2026-11-30): a switch on a free SoC
+GPIO of the board's expansion header, read by Linux on the A55. The input is the line's
+value as one ASCII `0` or `1`, optionally followed by one newline; anything else (`2`,
+an empty file, two lines, a carriage return, a space) is malformed. The record keeps the
+raw level only (`case_switch.level`). Which level means "case open" depends on the
+wiring (pull-up or pull-down, normally open or closed) and is decided by a later board
+slice, not here; nothing in the detector reads the level as open or closed.
+
+## The reader
+
+`hsd_read_inputs(cfg, out, buf)` fills `struct hsd_inputs` from files under a root
+directory. `struct hsd_reader_config` names the root and one path per input, relative to
+the root; `struct hsd_reader_buffers` is the caller's storage (each buffer holds its
+input's bound + 1 bytes, about 330 KiB in all, so give it static storage) and also
+receives a status per input. `HSD_READER_CONFIG_DEFAULT` is the default config:
+
+| Input | Default path (root `/`) | Note |
+|-------|-------------------------|------|
+| Kernel log | `run/hsd-a55/kernel-log` | a snapshot of the current boot's log, written by a collector |
+| Watchdog boot status | `sys/class/watchdog/watchdog0/bootstatus` | |
+| ELE counters | `hsd-a55-placeholder/ele_stats/<counter>` | **placeholder**: the board path is not known |
+| dm-verity status | `run/hsd-a55/dmsetup-status` | `dmsetup status` output, written by a collector |
+| Lockdown mode | `sys/kernel/security/lockdown` | |
+| Case-open switch | `hsd-a55-placeholder/case_switch/value` | **placeholder**: the board path is not known |
+
+The placeholders name a directory that is not on the platform image, so those inputs
+read as absent until a board slice sets the real paths. The reader runs no command: the
+kernel log and the `dmsetup status` output are files some other component writes (a
+later slice); until then they are absent too.
+
+Rules:
+
+- The root is opened as a directory; each path is opened with `openat` on it, with
+  `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK`. A path that is NULL, empty, absolute
+  or has a `..` component is refused without being opened.
+- A symlink as the last path component is refused (`O_NOFOLLOW`). Directories along the
+  path may be symlinks, since sysfs class directories are; the root is trusted to be the
+  A55's real filesystem, and a compromised A55 can forge any of these inputs anyway
+  (a55 F7).
+- Only a regular file is read; a directory, FIFO or device is refused (`O_NONBLOCK` keeps
+  a FIFO from stalling the open).
+- At most the input's bound + 1 bytes are read, so a file over the bound reaches the
+  detector over the bound and is malformed, never silently truncated.
+- A missing, refused or unreadable file is absent, not an error; the per-input status
+  says why (`ok`, `missing`, `unreadable`, `symlink`, `not-regular`, `bad-path`,
+  `no-root`). The return value is the number of inputs read, or -1 when the root cannot
+  be opened (every input absent).
+- No exec, no allocation, no writes. POSIX C99 (`_POSIX_C_SOURCE 200809L`).
+
+`test/hsd_a55_reader_test.sh` builds a fake root tree in a temp dir and covers every
+input present (fake tree to reader to detector to the golden record below), missing,
+unreadable (mode 000; skipped, with a message, when run as root), overlong, malformed, a
+symlink, `..` and absolute paths, a directory and a FIFO, and the case switch at `0`,
+`1`, `2` and empty. Two mutants of `reader.c`, one without `O_NOFOLLOW` and one reading
+only the bound, must fail it.
 
 ## Record format
 
@@ -197,3 +267,11 @@ All from the design note's board validation list; none is done.
   verity target with forward error correction (a55 F7).
 - Whether the non-secure A55 agent may read the reset reason on the PRO (design note,
   fault-recovery survey section 8).
+- The `ele_stats` directory's path on the platform image, to replace the reader's
+  placeholder (a55 F1).
+- The case-open switch (tamper stage 1): which free SoC GPIO pin of the J15 expansion
+  header carries it; the wiring and so the polarity (which level means "open"); how the
+  kernel exposes the line to the reader (a sysfs or debugfs value file, or a small helper
+  that writes the line's value to a file, since the GPIO character device is not a plain
+  file), and so the path that replaces the reader's placeholder. None of this changes
+  the board permanently.
