@@ -98,6 +98,28 @@ live() {
 expect "the bbappend exists" test -f "$bbappend"
 expect "the bbappend names hardening.cfg" live "$bbappend" 'SRC_URI[[:space:]]*\+=.*file://hardening\.cfg'
 expect "the bbappend prepends the files directory" live "$bbappend" 'FILESEXTRAPATHS:prepend'
+# Reproducibility (#160): the IKCONFIG blob is gzipped by the first `gzip` on
+# PATH; without gzip-native in DEPENDS a first build uses the host's gzip and a
+# rebuild the pinned pigz, so the two Images differ.
+gzip_dep='^DEPENDS[[:space:]]*\+=[[:space:]]*"([^"]*[[:space:]])?gzip-native([[:space:]][^"]*)?"[[:space:]]*$'
+expect "the bbappend stages gzip-native for do_compile (reproducible IKCONFIG)" live "$bbappend" "$gzip_dep"
+while IFS= read -r l || [ -n "$l" ]; do
+	[[ $l == DEPENDS*gzip-native* ]] || printf '%s\n' "$l"
+done <"$bbappend" >"$TMP_ROOT/nogzip.bbappend"
+run live "$TMP_ROOT/nogzip.bbappend" "$gzip_dep"
+check "negative: a bbappend without the gzip-native DEPENDS fails" nonzero
+echo '# DEPENDS += "gzip-native"' >>"$TMP_ROOT/nogzip.bbappend"
+run live "$TMP_ROOT/nogzip.bbappend" "$gzip_dep"
+check "negative: a commented-out gzip-native DEPENDS fails" nonzero
+# The GPU driver's Kbuild bakes `$(shell hostname)` into HOST unless make is
+# given HOST; the bbappend must pass the fixed KBUILD_BUILD_HOST.
+host_arg='^EXTRA_OEMAKE[[:space:]]*\+=[[:space:]]*'\''([^'\'']*[[:space:]])?HOST="\$\{KBUILD_BUILD_HOST\}"([[:space:]][^'\'']*)?'\''[[:space:]]*$'
+expect "the bbappend passes HOST=\${KBUILD_BUILD_HOST} to make (GPU driver build host)" live "$bbappend" "$host_arg"
+while IFS= read -r l || [ -n "$l" ]; do
+	[[ $l == EXTRA_OEMAKE*HOST=* ]] || printf '%s\n' "$l"
+done <"$bbappend" >"$TMP_ROOT/nohost.bbappend"
+run live "$TMP_ROOT/nohost.bbappend" "$host_arg"
+check "negative: a bbappend without the HOST make argument fails" nonzero
 expect "the fragment exists" test -f "$frag"
 expect "the fragment is non-empty" test -s "$frag"
 
