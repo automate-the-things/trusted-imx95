@@ -107,11 +107,11 @@ between this repository and that row ([Scope](#scope-owner-ruling-771)).
 
 ## Missing
 
-- IMX95RM, the i.MX 95 Applications Processor Reference Manual: which cores implement a TrustZone secure state,
-  the secure and non-secure memory map, the resource domain and access controllers, and how bus masters and
-  peripherals are assigned to a security state ([references/README.md](../references/README.md),
-  "Still missing").
-- The i.MX 95 Security Reference Manual: the i.MX 95's TrustZone configuration, the boot ROM's hand-off to each
+- IMX95RM, the i.MX 95 Applications Processor Reference Manual, is now held as Rev. 7
+  ([references/README.md](../references/README.md)). It answers the TrustZone question: TrustZone-M is always on for
+  the M33; DRAM TrustZone protection comes from the TRDC's memory region checkers; TRDC access control does not
+  override the A55's accesses, so the A55 MMU must enforce the split after boot (IMX95RM Rev. 7 §16.2.8, p. 362).
+- The i.MX 95 Security Reference Manual, not yet available: the boot ROM's hand-off to each
   core and its security state, and the fuses that lock the configuration ([SPEC.md](../SPEC.md),
   `secure-world` row; [references/README.md](../references/README.md), "Still missing").
 - The System Manager documentation: whether the System Manager assigns cores, memory or peripherals to a security

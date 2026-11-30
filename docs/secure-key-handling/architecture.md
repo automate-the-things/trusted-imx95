@@ -97,9 +97,11 @@ under [Missing](#missing).
   (strict-operation flag, acknowledgement, monotonic counter); RM00284 §3.4, §3.8, §3.12 (signing, data storage,
   attestation); RM00284 §3.45 (no Generic Crypto APIs on the i.MX 95); UM12527 §1.1, §1.5 Table 3, §2.5 Table 9
   (SE051, U28, I2C2, 0x48, J4). Each needs a reader with access to confirm the section numbers and the facts.
-- **IMX95RM**, the i.MX 95 Applications Processor Reference Manual: the messaging path from each core to the enclave,
-  and which cores may reach it.
-- **The i.MX 95 Security Reference Manual**: the enclave's configuration on the i.MX 95, the fuse map behind the
+- **IMX95RM**, the i.MX 95 Applications Processor Reference Manual, now held as Rev. 7: six enclave messaging units
+  (0-5), IRQs 21-26 routed the same way to the M33, A55 and M7, enclave window `0x4750_0000`-`0x4757_FFFF` mapped for
+  all three cores (§4.2 Table 22, p. 112, p. 115). Which unit serves which core and world, and how the TRDC gates
+  them, need the Security Reference Manual.
+- **The i.MX 95 Security Reference Manual**, not yet available: the messaging-unit assignment, the enclave's configuration on the i.MX 95, the fuse map behind the
   monotonic counter, and the TrustZone configuration.
 - **The SE051 documentation**: its key storage, its API, and how it would sit beside the enclave.
 - **The System Manager documentation**: which resources it grants the Cortex-M7, including any route to the enclave.

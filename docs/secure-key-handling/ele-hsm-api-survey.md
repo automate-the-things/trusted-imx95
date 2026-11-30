@@ -122,7 +122,7 @@ None of its commit subjects names the HSM key-store API. The fuse and life-cycle
 - S6 has an ELE messaging-unit driver, `drivers/elemu` (version 2.1.4, by its change log).
 - S7, the Secure Subsystem (SSS) API middleware, gives a common crypto and key-store interface to NXP secure-subsystem hardware. It also serves as a Zephyr module [S7 README].
 - S7's only port is `port/kw45_k4w1` [S7 layout]. That is a wireless MCU family, not the i.MX 95.
-- This survey found **no public library that calls the ELE HSM API from the i.MX 95's Cortex-M7**, and no public statement that the M7 has a messaging unit to the enclave. Both are **unconfirmed**, and RM00284 or IMX95RM would settle them.
+- This survey found **no public library that calls the ELE HSM API from the i.MX 95's Cortex-M7**, and no public statement that the M7 has a messaging unit to the enclave. The second is now partly settled: the enclave's six messaging units (0-5) have their IRQs 21-26 routed the same way to the M33, A55 and M7, and its window `0x4750_0000`-`0x4757_FFFF` is mapped for all three cores (IMX95RM Rev. 7 §4.2 Table 22, p. 112, p. 115); the HSM event API names two paths, MU RTD (0x01) and MU APPS (0x02) (RM00284 Rev. 4.5 §3.30, p. 110). Which unit the M7 may use, and how the TRDC gates it, needs the i.MX 95 Security Reference Manual, which is not yet available. The library question stays **unconfirmed**.
 - An M7 caller would also need its own storage agent for the key-store blobs, the role S1's NVM daemon plays on Linux (§3.3). No public M7 version of it was found.
 
 ## 6. What this means for the row's open question
@@ -156,7 +156,7 @@ The M7 side may give better isolation from Linux, which the `hsm-self-defence` r
    - (b) Cortex-A55 OP-TEE, through new trusted-application work on the opaque key store.
    - (c) The Cortex-M7, through new firmware and a new storage agent.
 
-   *Recommendation:* (a). It is the only path with public, maintained i.MX 95 support (§6). Revisit (c) if RM00284 or IMX95RM confirms M7 access to the enclave.
+   *Recommendation:* (a). It is the only path with public, maintained i.MX 95 support (§6). Revisit (c) once the i.MX 95 Security Reference Manual (not yet available) confirms which messaging unit the M7 may use; IMX95RM Rev. 7 shows the units are routed to the M7 (§4.2 Table 22).
 2. **Which kernel carries the enclave driver?**
    - (a) NXP's `linux-imx` at the BSP branch that matches the library tag.
    - (b) Mainline Linux, carrying NXP's driver patches.
@@ -190,6 +190,6 @@ The M7 side may give better isolation from Linux, which the `hsm-self-defence` r
    - (c) Defer until the secure-world row is decided.
 
    *Recommendation:* (c). The sources read do not show whether the two can share the enclave safely (§7 item 6).
-8. **May the survey obtain the missing documents?** The i.MX 95 edition or section of RM00284 that lists the HSM API messages per revision, IMX95RM for the messaging units, and a rendered copy of S1's API reference.
+8. **May the survey obtain the missing documents?** The i.MX 95 edition or section of RM00284 that lists the HSM API messages per revision, the i.MX 95 Security Reference Manual for the messaging-unit assignment (IMX95RM Rev. 7 is now held), and a rendered copy of S1's API reference.
 
    *Recommendation:* yes. Items 1–5 of §7 depend on them.
