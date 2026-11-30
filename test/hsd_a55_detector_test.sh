@@ -38,8 +38,8 @@ else
 	echo "$OUT"
 fi
 
-# Every key of the full golden record in detector_test.c is documented, in
-# the doc's record example, in the same order.
+# Every key of the full golden record in detector_test.c is documented in
+# a55-detector.md.
 testtxt=$(<"$src/detector_test.c")
 doctxt=$(<"$doc")
 golden=${testtxt#*golden_full\[\] =}

@@ -23,9 +23,9 @@ printf '%s\n' "- **hsm-self-defence** — x — blocked: owner approval; A55 sid
 printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual | hsm-self-defence | x | x |" \
 	"| i.MX 95 Security Reference Manual | secure-world, hsm-self-defence | x | x |" >"$t/docs/references/README.md"
 printf 'build:\n\t@true\n' >"$t/Makefile"
-# The A55 service files #183 put in hsm-self-defence/: the checker wants exactly these.
+# The A55 service files #183 and #283 put in hsm-self-defence/: the checker wants exactly these.
 mkdir -p "$t/hsm-self-defence/a55"
-for f in quarantine.c quarantine.h quarantine_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
+for f in detector.c detector.h detector_test.c quarantine.c quarantine.h quarantine_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
 	: >"$t/hsm-self-defence/a55/$f"
 done
 

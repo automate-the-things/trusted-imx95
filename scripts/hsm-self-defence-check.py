@@ -35,6 +35,9 @@ ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
 ROADMAP_A55 = "A55 side proposed, pending owner approval"
 # The A55 HSM service tree #183 put on main: exactly these files, no others.
 TREE_FILES = [
+    "a55/detector.c",
+    "a55/detector.h",
+    "a55/detector_test.c",
     "a55/quarantine.c",
     "a55/quarantine.h",
     "a55/quarantine_test.c",
