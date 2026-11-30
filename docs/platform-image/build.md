@@ -781,7 +781,7 @@ run's (decompressed wic, 1350583296 bytes, SHA-256
 The reproducibility row stays open: one `--repro` run's two builds agree, but
 two runs' wic images do not yet.
 
-### Seventh `--repro` run: the two builds are identical; across runs the FAT boot partition differs (row open)
+### Seventh `--repro` run: the two builds are identical; across runs the FAT boot partition's kernel `Image` differs, two causes fixed (row open)
 
 Date: 2026-11-29 to 2026-11-30, started 21:04Z. Checkout commit
 `698d4f78` (main with #272), manifest commit
@@ -890,9 +890,100 @@ the kernel `Image`, and the kernel build of one pinned source and config is
 not reproducible across rebuilds, though the two builds of one `--repro` run
 agree. The test does not separate the fresh clone from the other things a
 rebuild changes (a newly unpacked source tree, the wall-clock time, the
-scheduling of a parallel build). Next: diff the two `vmlinux` files by section
-(`readelf -S`, then the differing symbols) to name the varying bytes; build
-A's original `Image`, `vmlinux` and `.config` are kept outside the clone.
+scheduling of a parallel build). Build A's original `Image`, `vmlinux` and
+`.config` are kept outside the clone.
+
+`vmlinux` diff (done): the differing ELF sections are `.text` (226 bytes),
+`.rodata` (59987), `__ksymtab_gpl` (1), `.notes` (20, the build id),
+`.init.text` (12), `.relr.dyn` (4), `.debug_info` (84) and `.symtab` (103).
+Every section has the same size and address in both. The first differing
+symbol in `.rodata` is `kernel_config_data`, the `CONFIG_IKCONFIG` gzip blob
+between the `IKCFG_ST` and `IKCFG_ED` markers. It is 55989 bytes in build A
+and 56019 in the rebuild, so every `.rodata` symbol after it (`config_gz_proc_ops`,
+`audit_*`, `seccomp_*`, `bpf_*`, ...) sits at another address. The other
+sections differ only where code and tables refer to those symbols: the
+`adrp`/`add` immediates in `.text` (`ikconfig_read_current`, `audit_log_start`,
+`bpf_map_get`, ...) and the symbol values in `.symtab`.
+
+Both blobs decompress to the same `.config` (`fd9888bb...`), and both have the
+same gzip header (`1f8b0800000000000203`: no name, mtime 0, best
+compression). Only the compressor differs. The kernel makes the blob with
+`cat kernel/config_data | gzip -n -f -9` (`kernel/.config_data.gz.cmd`; the
+kernel's `KGZIP` defaults to `gzip`). Run on that `.config`, the command
+reproduces:
+
+- build A's blob byte for byte with the host's GNU gzip 1.13 (`/usr/bin/gzip`,
+  which the host-tool directory links);
+- the rebuild's blob with pigz 2.8, with `-p 1` and with `-p 16`.
+
+In the recipe's native sysroot, `gzip` is pigz. It comes from `pigz-native`,
+the provider of `gzip-native` (`PREFERRED_PROVIDER_gzip-native` in
+`default-providers.inc`). `kernel.bbclass` adds
+`gzip-native:do_populate_sysroot` to `do_deploy[depends]` only, so the
+sysroot gets pigz when `do_deploy` runs, after `do_compile`. Build A's logs
+show the order:
+
+1. `do_compile` finished at 22:17 and found only the host's gzip on `PATH`.
+2. `do_deploy` logged `Installed into sysroot: ['linux-imx',
+   'depmodwrapper-cross', 'pigz-native']` (22:53).
+3. The forced rebuild's `do_compile` found pigz first.
+
+So which gzip makes the config blob depends on whether `do_deploy` has
+already run in the tree, and in a first build on the host's gzip. This
+explains build A against the rebuild. Runs 6 and 7 were both first builds, so
+it does not explain them, unless their hosts' gzip differed. The second cause
+below does.
+
+Fix: the platform-image layer's `linux-imx` bbappend adds `gzip-native` to
+`DEPENDS`. The recipe sysroot then holds pigz from `do_prepare_recipe_sysroot`
+on, and every `do_compile` compresses the config with the pinned pigz, built
+from its sstate. `test/platform_image_kernel_test.sh` checks for the line and
+fails on the old tree.
+
+A clean build with that fix (`bitbake -c clean linux-imx`, then `-c compile`,
+in build A's tree) embeds the rebuild's 56019-byte blob, so the config blob
+is now settled. `vmlinux` still differs from the rebuild's (`da0715fe...`
+against `964ed3b9...`), but only in `.notes` (the build id) and in 11 bytes
+of `.rodata`, with the same symbol table. The 11 bytes are a 12-character
+string in the Vivante GPU driver's `"%s built at %s"` text, next to its
+version `6.4.11.p4.1190909`. Build A, the rebuild and this build each have
+another 12-hex-digit value there.
+
+`drivers/mxc/gpu-viv/Kbuild` sets `HOST := $(shell hostname)` and passes
+`-DHOST=\"$(HOST)\"`. The string is the build container's hostname, its
+12-character container id, and occurs once in each `vmlinux` and `Image`.
+The two builds of a run share one container and agree. Every lane slice runs
+in a new container, so no two runs share a hostname. This is the cross-run
+difference in the FAT partition: an `Image` that names its build container.
+Run 6's `Image` is gone, so its value is not shown. Nothing else in the
+kernel tree reads `HOST`.
+
+Fix: the bbappend passes `HOST="${KBUILD_BUILD_HOST}"` (`oe-host`, as in the
+version string) through `EXTRA_OEMAKE`. A make command-line variable
+overrides the Kbuild's `:=`, and every `oe_runmake` of the kernel gets it.
+The kernel test checks for that line too, and fails on the old tree.
+
+A clean build with both fixes, in the same tree and container, gives these
+results:
+
+- `vmlinux` `2e6ddbdc0ce8628c60a2a7c79736b0b4f786cb48a43c1aff78bc59b86d692cda`.
+- `Image` `1d46d4035216624bc51923d2b211e7909db34b95eed54dd6086e48c2f8151965`.
+- The same `.config`.
+- The 56019-byte pigz config blob.
+- `oe-host` (then a NUL and `6.4.11.p4.1190909`) where the container id was.
+- No occurrence of the container's hostname in `vmlinux` or `Image`.
+
+The string is shorter, so later GPU driver strings and their references
+moved. This digest is the one to expect.
+
+These builds do not show that the kernel is reproducible across containers.
+A `--repro` run builds twice in one container, so it cannot show it either.
+
+Next: in a new slice, so in another container, run the next full `--repro`.
+Compare its deployed `Image` with `1d46d403...` and its wic with this run's
+(the FAT partition will differ, because the `Image` changed). If the `Image`
+differs again, diff it against this build's files, kept outside the clone
+with the earlier ones, the same way.
 
 ## Checking an output directory (provisional)
 
