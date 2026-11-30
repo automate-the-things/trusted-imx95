@@ -153,8 +153,11 @@ to debug. In particular, the following are **unconfirmed** for the i.MX 95:
   presumably field return) and whether it is reversible by anyone;
 - what *bricked* means in practice and how a part reaches it.
 
-These are the facts IMX95RM, the i.MX 95 Security Reference Manual and RM00284
-are expected to hold; see section 7. Until they are read, the survey treats a
+IMX95RM Rev. 7 answers only part of this: the enclave owns the life cycle and
+it only moves forward, and it burns the revoke and field-return fuses from
+container fields (§16.2.2, p. 360; §13.6.1.4, p. 298). The per-state rules and
+the field-return procedure need the i.MX 95 Security Reference Manual, which
+is not yet available; see section 7. Until it is read, the survey treats a
 field-return state as one that may expose the board to NXP or OEM failure
 analysis and must not be relied on to erase secrets: the erasure has to be
 done in software first (section 6), and it counts only once the validation in
@@ -229,8 +232,9 @@ sanitised before that validation is done.
 
 ## 7. What could not be confirmed
 
-Each of these needs a document the lane could not read (IMX95RM, the i.MX 95
-Security Reference Manual, RM00284 ELE API reference, all NXP-controlled), or
+Each of these needs the i.MX 95 Security Reference Manual, which is not yet
+available (IMX95RM Rev. 7 and RM00284 Rev. 4.5 are now held, but give only
+the life-cycle outline given above), or
 the go-trusted-platform `hsm-device-lifecycle` design, which does not exist
 yet.
 
@@ -284,8 +288,9 @@ yet.
 5. **Should the board ever enter OEM locked?** Options: (a) never; (b) at
    manufacture, after OEM closed, to prevent field return; (c) at
    decommission, as a final step. No recommendation: what OEM locked does on
-   the i.MX 95 is unconfirmed (section 7, item 4); answer after IMX95RM is
-   read. Moving the life cycle is out of scope for this survey, and (b) and
+   the i.MX 95 is unconfirmed (section 7, item 4); it needs the i.MX 95
+   Security Reference Manual, which is not yet available (IMX95RM Rev. 7
+   does not give the per-state rules). Moving the life cycle is out of scope for this survey, and (b) and
    (c) are not recommended pending the owner's decision.
 6. **Who holds the authority to sign a field-return message?** Options: (a)
    the same offline SRK holder that signs boot images; (b) a separate

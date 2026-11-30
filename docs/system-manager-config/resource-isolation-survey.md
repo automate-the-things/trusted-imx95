@@ -267,13 +267,19 @@ port [SM-PRO], so it reads as an EVK configuration adapted for the FRDM PRO.
 ## Not confirmed
 
 - Issue #55's text (no forge access from the survey).
-- The i.MX 95 reference manual (IMX95RM) TRDC chapter: the instance list,
-  the standard DID map, which masters each MDAC covers, the block sizes of
-  each MBC and the number of MRC regions. NXP's documents defer to it
-  [SM-CFGDOC]; it is behind NXP's login and was not tried.
-- The i.MX 95 Security Reference Manual: whether the EdgeLock enclave locks
-  the TRDC configuration or checks it, and how TRDC behaves across
-  life-cycle states.
+- The i.MX 95 reference manual (IMX95RM) TRDC chapter, now held as Rev. 7:
+  ten TRDCs (AON, two Wakeup, NoC, Camera, Display, GPU, NETC, HSIO, VPU),
+  16 domain IDs each; per-instance DAC/MRC/MBC counts are in Table 38 (for
+  example AON 39/1/2, NoC 7/1/5, NETC 9/0/1); not reachable from the
+  non-secure world; settings are lost when the owning power domain turns
+  off; DAC_W0 is CM7_AHBP (IMX95RM Rev. 7 §11.2, pp. 254-259, p. 262). The
+  rules in this survey were not yet checked against it.
+- Out of reset the EdgeLock enclave can program every TRDC and hands control
+  over through a `BLK_CTRL_S_AONMIX` handshake (IMX95RM Rev. 7 §16.3,
+  pp. 362-363). Whether it locks the TRDC again afterwards, the V2X domain's
+  ownership and how TRDC behaves across life-cycle states are not stated
+  there and need the i.MX 95 Security Reference Manual, which is not yet
+  available.
 - The part of `mx95frdm-pro.cfg` not read (lines with the remaining SM
   resources, the rest of the Linux peripheral list), including whether a
   `DEBUG` DID is set.
@@ -348,8 +354,9 @@ port [SM-PRO], so it reads as an EVK configuration adapted for the FRDM PRO.
    - (a) Keep NXP's rules.
    - (b) Remove the V2X write window if the project does not use V2X.
 
-   Recommendation: (b) if V2X is unused, after IMX95RM or NXP confirms what
-   the window is for.
+   Recommendation: (b) if V2X is unused, after NXP or the i.MX 95 Security
+   Reference Manual (not yet available) confirms what the window is for;
+   IMX95RM Rev. 7 does not state V2X ownership (§16.3, pp. 362-363).
 7. **Debug monitor and debug DID in the shipped SM.**
    - (a) Build with `M=0` and no `DEBUG` DID for anything flashed beyond the
      bench.
@@ -366,7 +373,9 @@ port [SM-PRO], so it reads as an EVK configuration adapted for the FRDM PRO.
    EVK board port [SM-CFGDOC], [SM-PRO], so pin the tag and review each
    change against the row's needs.
 9. **Do we need the reference manual before we change any rule?** The DID
-   map and MBC/MRC limits come from IMX95RM, which is missing.
+   map and MBC/MRC limits come from IMX95RM, now held as Rev. 7 (§11.2,
+   Table 38); the enclave's lock of the TRDC still needs the Security
+   Reference Manual.
    - (a) Yes: get IMX95RM (and the Security Reference Manual) first.
    - (b) No: change only rules expressed through names that NXP's
      `device.cfg` already defines.

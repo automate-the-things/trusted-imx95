@@ -166,7 +166,7 @@ the debug question does not arise.
 | A. OEM Closed, authenticated debug only, single-UUID DCs | nothing without a DC signed by our SRK and the matching DCK | the OEM issues a DC for that one returned part's UUID, opens only the domains needed (`cc_socu`), and debugs it. No life-cycle change. | SRK signing is needed for every DC. A DCK leak opens only the parts named in DCs made for that DCK. A zero-UUID DC must never be issued. | S2, S5 |
 | B. OEM Closed plus the debug-disable fuses | nothing at the port | the port cannot help. Diagnosis is only through what the signed software reports (consoles, logs, SM reset records, S8). Whether field return (`FR_OEM`) re-opens debug on a fused part is unconfirmed. | Irreversible. Returned parts may be undiagnosable, so in practice a returned board is replaced, not analysed. | S2 §2, S10 |
 | C. A, then move a returned part to field return (`FR_OEM`) | same as A while in the field | a signed, UUID-bound request moves that part to field return, one way (shown for the i.MX 93) | The part never returns to OEM Closed, so it is scrapped or kept as a lab part after analysis. What field return unlocks (debug, keys) is unconfirmed for the i.MX 95. | S10, S9 |
-| D. OEM Locked | not stated in public sources | not stated | Unknown until the Security Reference Manual is read | S9 |
+| D. OEM Locked | not stated in public sources | not stated | Needs the i.MX 95 Security Reference Manual, which is not yet available; IMX95RM Rev. 7 says only that the life cycle moves forward, never back (§16.2.2, p. 360) | S9 |
 
 Whichever option is chosen, the signed software must not reopen debug itself. The SM debug
 monitor and any U-Boot shell are reachable in every life cycle (§6).
