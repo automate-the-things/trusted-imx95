@@ -877,6 +877,23 @@ two builds share and each run creates anew (a fresh git clone of the kernel
 for every run). The next step is to rebuild `linux-imx` from a fresh `DL_DIR`
 in one build tree and compare its `Image` and dtbs with the digests above.
 
+Fresh-`DL_DIR` test (done): in build A's tree, with an empty download
+directory, `bitbake -C fetch linux-imx` (1024 tasks, 992 not rerun, all
+succeeded; 16 threads) cloned the kernel anew and rebuilt it. The checkout is
+the same commit, `6e694eda40aabd6671fca82b5416dbd76beeebb9` (the recipe's
+pinned `SRCREV`), and the `.config` is the same
+(`fd9888bb5dcf573769dd0ed7278fc6e98228105d1bfc70737cfd6eaf9419dcae`). All ten
+dtbs are byte-equal to build A's. The `Image` is **not**: `5fe1eef99c899cd126d9f69d290ab5e882bf5ed0676a06d56377667a184155be`
+against build A's `1ea32fc4...`, and `vmlinux` differs too (`964ed3b9...`
+against `03104e61...`). So the cross-run difference in the FAT partition is
+the kernel `Image`, and the kernel build of one pinned source and config is
+not reproducible across rebuilds, though the two builds of one `--repro` run
+agree. The test does not separate the fresh clone from the other things a
+rebuild changes (a newly unpacked source tree, the wall-clock time, the
+scheduling of a parallel build). Next: diff the two `vmlinux` files by section
+(`readelf -S`, then the differing symbols) to name the varying bytes; build
+A's original `Image`, `vmlinux` and `.config` are kept outside the clone.
+
 ## Checking an output directory (provisional)
 
 `scripts/platform-image-verify.sh [--allow-dirty] OUT [LOCK]`, or
