@@ -60,9 +60,11 @@ Sources S7 to S24 are listed under "Additional sources" after F5.
 
 **Unconfirmed**: the detector thresholds, whether the enclave's glitch and voltage
 detectors cover the Cortex-M7 and A55 supply rails or only the enclave's own, and
-whether any of them can be tuned or enabled by software or fuses. These would be in
-the i.MX 95 Reference Manual (IMX95RM) and the Security Reference Manual, which I
-could not reach (see S20, S21).
+whether any of them can be tuned or enabled by software or fuses. Partly answered since:
+container flags bits 20-27 turn on the glitch, voltage and temperature detectors, and the
+OEM_VDET_DISABLE and OEM_DGDET_DISABLE fuses can be set only in OEM open (IMX95RM Rev. 7
+§13.5, pp. 289-291; §16.6, p. 364). Thresholds, rail coverage and the tamper response need
+the i.MX 95 Security Reference Manual, which is not yet available (S21).
 
 ### F2. The EdgeLock secure enclave
 
@@ -145,7 +147,7 @@ Criteria AVA_VAN level).
 | S11 | PSA Certified product list | page fetched 2026-11-12 | https://products.psacertified.org/ | yes, but script-rendered; no i.MX 95 entry in the static page |
 | S12 | SESIP site | page fetched 2026-11-12 | https://www.sesip.org/ | yes; no i.MX 95 or EdgeLock entry found |
 | S13 | Common Criteria certified products | n/a | https://www.commoncriteriaportal.org/products/ | **no**: HTTP 403 |
-| S20 | NXP i.MX 95 Applications Processor Reference Manual (IMX95RM) | n/a | https://www.nxp.com/docs/en/reference-manual/IMX95RM.pdf | **no**: HTTP 404 (NXP answers 404 to this survey for every page) |
+| S20 | NXP i.MX 95 Applications Processor Reference Manual (IMX95RM) | n/a | https://www.nxp.com/docs/en/reference-manual/IMX95RM.pdf | **no** at survey time (HTTP 404); Rev. 7 held by the owner since 2026-11-30 |
 | S21 | NXP i.MX 95 Security Reference Manual | n/a | no public URL found | **no** |
 | S22 | NXP i.MX 95 data sheet and fact sheet | n/a | https://www.nxp.com/docs/en/data-sheet/IMX95AEC.pdf, https://www.nxp.com/docs/en/fact-sheet/IMX95FS.pdf | **no**: HTTP 404 |
 | S23 | NXP i.MX 95 and EdgeLock secure enclave product pages | n/a | https://www.nxp.com/products/i.MX95 | **no**: HTTP 404 |
@@ -199,7 +201,8 @@ Criteria AVA_VAN level).
    loses keys.
 5. **Should the project get the NXP security documents under NDA?**
    (a) yes, IMX95RM and the Security Reference Manual, so the gaps above can be
-   closed; (b) no, stay on public sources and keep the gaps as stated risks.
+   closed (done in part, 2026-11-30: IMX95RM Rev. 7 is held; the Security Reference
+   Manual is requested under NDA and still missing); (b) no, stay on public sources and keep the gaps as stated risks.
    Recommendation: (a). Every open point in "What could not be confirmed" needs
    S20 or S21, and SPEC.md already lists both as missing.
 6. **Does the project need a certified enclave?**

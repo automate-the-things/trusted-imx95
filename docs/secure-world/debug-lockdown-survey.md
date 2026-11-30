@@ -31,7 +31,7 @@ Each source is public. "Reached" means this survey read it; the version is the o
 | S1 | U-Boot (NXP fork), *i.MX 8ULP / i.MX 9x AHAB secure boot guide* (`doc/imx/ahab/guides/mx8ulp_9x_secure_boot.txt`) | branch `lf_v2024.04`, commit `e3219a5` (2025-02-18) | <https://github.com/nxp-imx/uboot-imx/blob/lf_v2024.04/doc/imx/ahab/guides/mx8ulp_9x_secure_boot.txt> | yes |
 | S2 | SPSDK, *Secure debug enablement on AHABv2 based devices* (Jupyter example `examples/dat/imx9/ahabv2_debug_authentication.ipynb`) | tag `v3.13.0` | <https://github.com/nxp-mcuxpresso/spsdk/blob/v3.13.0/examples/dat/imx9/ahabv2_debug_authentication.ipynb> | yes |
 | S3 | SPSDK, *Debug authentication on i.MX9* (`examples/dat/imx9/imx9_debug_auth.rst`), a pointer page to S4 | tag `v3.13.0` | <https://github.com/nxp-mcuxpresso/spsdk/blob/v3.13.0/examples/dat/imx9/imx9_debug_auth.rst> | yes |
-| S4 | NXP AN14579, *Secure Debug Enablement on ELE-based Platforms* | not known | <https://docs.nxp.com/bundle/AN14579/page/topics/introduction.html> | **no**: the portal renders the text with JavaScript and the survey got only the page shell; the PDF URL answered 404 |
+| S4 | NXP AN14579, *Secure Debug Enablement on ELE-based Platforms* | Rev. 1.0 (24 Feb 2025) | <https://docs.nxp.com/bundle/AN14579/page/topics/introduction.html> | **not at survey time** (the portal gave only the page shell); held by the owner since 2026-11-30, see [references](../references/README.md) |
 | S5 | SPSDK, i.MX 95 DC example and its field comments (`examples/dat/imx9/inputs/dc_config_95.yaml`, `dc_config_95.diffc`) | tag `v3.13.0` | <https://github.com/nxp-mcuxpresso/spsdk/tree/v3.13.0/examples/dat/imx9/inputs> | yes |
 | S6 | SPSDK, i.MX 95 DAT example configuration (`examples/dat/imx9/inputs/dat_config_95.yaml`) | tag `v3.13.0` | same directory as S5 | yes |
 | S7 | NXP imx-sm, *Monitor* (`sm/doc/monitor.md`) | tag `rel_imx_sm_2026q3` (also `lf-6.18.37-2.1.0`), commit `eec2328` (2026-09-03) | <https://github.com/nxp-imx/imx-sm/blob/rel_imx_sm_2026q3/sm/doc/monitor.md> | yes |
@@ -64,8 +64,10 @@ file cites it by issue number and does not link to it.
   lane ran nothing.
 - In OEM Closed, the SPSDK example says, debug is **only** available through debug
   authentication, and debug can be turned off altogether by fuse programming; it sends
-  the reader to the i.MX 95 Security Reference Manual for that (S2 §2). The survey could
-  not read that manual (it is not public), so which fuses do this, and whether the
+  the reader to the i.MX 95 Security Reference Manual for that (S2 §2). AN14579 Rev. 1.0,
+  now held, confirms that debug authentication works only in OEM Closed and that closing
+  is irreversible (§2, p. 2; §3.3, pp. 4-5). The Security Reference Manual is not yet
+  available, so which fuses do this, and whether the
   disable is per core or global, is unconfirmed.
 - In OEM Open the debug port is, by implication of S2, open without authentication. The
   lane found no public source that states this outright for the i.MX 95: unconfirmed.
@@ -123,8 +125,10 @@ What follows from this for a lockdown policy:
   `uuid` comment). Only a DC that names one part's UUID is scoped to that part. Any DC
   this project issues therefore needs a UUID rule.
 - `cc_socu` lets a DC open fewer than all debug domains (S5). Which bit is which domain
-  (A55 cluster, M33, M7, secure or non-secure debug, trace) is in the ELE user guide,
-  which the survey could not read: unconfirmed.
+  (A55 cluster, M33, M7, secure or non-secure debug, trace) is unconfirmed. AN14579
+  Rev. 1.0 gives only that `cc_socu` 0x00FFFFF0 opens all OEM domains and that a DC
+  with UUID 0 covers the whole family (§3.3, pp. 4-5); the per-bit layout needs the
+  i.MX 95 Security Reference Manual (not yet available) and the ELE user guide.
 - How long an authenticated session lasts (until reset, until power-off) is not stated in
   the sources the survey read: unconfirmed.
 
@@ -233,11 +237,13 @@ consoles covers them as a class.
 
 ## 7. What could not be confirmed
 
-1. **AN14579** (S4), NXP's application note on secure debug for ELE-based parts, could
-   not be read: the documentation portal needs JavaScript and the PDF URL answered 404.
-   Everything below that "S4 would say" stays open until someone reads it.
-2. The **i.MX 95 Security Reference Manual** and the **ELE API reference / user guide**
-   are not public (S2 and S5 refer to them). Not confirmed without them:
+1. **AN14579** (S4): the owner obtained Rev. 1.0 (24 Feb 2025) on 2026-11-30. It confirms
+   the challenge-response flow: a debug certificate (DC) signed by an OEM SRK, a debug
+   authentication response signed by the DC's key (DCK), only in OEM Closed; UUID 0 means
+   the whole family; `cc_socu` 0x00FFFFF0 opens all OEM domains; closing is irreversible
+   (AN14579 Rev. 1.0 §2, p. 2; §3.3, pp. 4-5; IMX95RM Rev. 7 Ch. 14, pp. 341-347).
+2. The **i.MX 95 Security Reference Manual** (not yet available) and the **ELE user
+   guide** (S2 and S5 refer to them). Not confirmed without them:
    - which fuses disable debug, and whether per domain or for the whole SoC;
    - the bit layout of `cc_socu` (which debug domains and enables exist);
    - what OEM Locked (S9) and OEM field return (S10, shown for the i.MX 93) do to
@@ -270,8 +276,9 @@ consoles covers them as a class.
    - (d) OEM Locked (S9): its effect on debug is not confirmed for the i.MX 95 (§7 item 2).
 
    The field-return cost of each is set out in §5.3. Recommendation: (b) for the product,
-   with (c) left open until AN14579 and the Security Reference Manual say what the fuses
-   cover and whether field return is still possible.
+   with (c) left open until the Security Reference Manual (not yet available) says what the
+   fuses cover and whether field return is still possible; AN14579 Rev. 1.0 does not name
+   them.
    Development boards stay in (a). This is irreversible, so it waits for #9 (signing
    tool) and the SRK custody decision. The survey recommends no step and runs none.
 
@@ -332,4 +339,6 @@ consoles covers them as a class.
 
 8. **Should someone with portal access fetch AN14579 and the i.MX 95 Security Reference
    Manual into the private reference set?** Questions 1, 3 and 6 depend on them.
-   Recommendation: yes, before any decision on question 1.
+   Done in part, 2026-11-30: AN14579 Rev. 1.0 is held; the Security Reference Manual is
+   requested under NDA and still missing. Recommendation: yes, before any decision on
+   question 1.

@@ -13,8 +13,11 @@ repository's tooling should decode (input to #9 and #118).
 Only public sources were used: upstream and NXP source trees on GitHub, read at
 the tags given in §2. Where a fact comes only from source code, it is what the
 code does at that tag, not a statement from NXP's reference manuals; the
-manuals that would confirm it (IMX95RM, the i.MX 95 Security Reference Manual,
-the ELE API reference) are not public and were not read. Every
+manuals that would confirm it were not read for the survey. Added 2026-11-30:
+RM00284 Rev. 4.5 says Get Event (0xA2) returns up to 8 events since the last
+power cycle, each with a response code, a command ID and the IPC path (MU RTD
+or MU APPS) (§3.30, pp. 110-111); it does not describe keeping them across a
+power cycle. The i.MX 95 Security Reference Manual is not yet available. Every
 "unconfirmed" mark is collected in §7. Tables in this file list identifiers and
 numeric codes (facts needed for interoperability), with descriptions written
 here in this survey's own words.
@@ -227,8 +230,9 @@ from, so that a newer U-Boot or an NXP manual can update them.
   (inferred from S6's procedure and S1's warning, §5).
 - What an i.MX 95 with no SRK hash fused reports for a signed image (§5).
 - That `imx-secure-enclave`'s `hsm_get_event()` is supported on the i.MX 95.
-- Anything in IMX95RM, the i.MX 95 Security Reference Manual or the ELE API
-  reference manual, none of which is public.
+- Whether events persist beyond a power cycle: RM00284 Rev. 4.5 gives the Get
+  Event format (§3.30, pp. 110-111) but not persistence; anything else needs the
+  i.MX 95 Security Reference Manual, which is not yet available.
 
 ## 8. Questions for the owner
 
