@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The hsm-self-defence row end to end through make: the row is blocked (owner
-# rulings 1243 and 1244, #26), so make hsm-self-defence-check passes on this
-# tree, which keeps it as docs/SPEC.md writes it, and fails on copies that
-# ship it, unblock it, drop what it names or start building it. Runs offline
+# The hsm-self-defence row end to end through make: the A55 detector and the
+# IMA log are built here (owner, item 372 (a)), the M7-facing parts stay
+# blocked (owner rulings 1243 and 1244, #26), so make hsm-self-defence-check
+# passes on this tree, which keeps it as docs/SPEC.md writes it, and fails on
+# copies that ship it, unblock it, drop what it names or build blocked parts. Runs offline
 # on a read-only root (make integration-test, make
 # integration-test-hsm-self-defence); writes only under $TMP_ROOT.
 set -uo pipefail
@@ -33,50 +34,49 @@ EOF
 }
 
 run make -s -C "$ROOT" hsm-self-defence-check
-check "make hsm-self-defence-check: this tree keeps the row blocked as written" 0 \
-	"ok 2 SPEC.md: the row stays planned" "ok 3 SPEC.md: the row stays blocked" \
-	"no target builds hsm-self-defence" "hsm-self-defence-check: OK (blocked as written"
+check "make hsm-self-defence-check: this tree keeps the row as written" 0 \
+	"ok 2 SPEC.md: the row is in progress" "ok 3 SPEC.md: the row opens with item 372 (a)" \
+	"no target builds hsm-self-defence" "hsm-self-defence-check: OK (as written"
 
 t=$(tree same)
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: an unchanged copy passes" 0 "hsm-self-defence-check: OK"
 
 t=$(tree shipped)
-edit "$t/docs/SPEC.md" "| hsm-self-defence | planned |" "| hsm-self-defence | shipped |"
+edit "$t/docs/SPEC.md" "| hsm-self-defence | in progress |" "| hsm-self-defence | shipped |"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: a shipped row fails" nonzero "status is 'shipped'"
 
-t=$(tree unblocked)
-edit "$t/docs/SPEC.md" "#26): it stays blocked. While" "#26). While"
+t=$(tree reblocked)
+edit "$t/docs/SPEC.md" "| in progress | The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, item 372 (a), 2026-11-30); the NPU model is a later row." \
+	"| in progress | Later (owner rulings 1243 and 1244, #26): it stays blocked."
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: a row that no longer stays blocked fails" nonzero \
-	"FAIL 3 SPEC.md: the row stays blocked"
+check "make hsm-self-defence-check: the old blocked opening fails" nonzero \
+	"FAIL 3 SPEC.md: the row opens with item 372 (a)"
 
-t=$(tree decided)
-edit "$t/docs/SPEC.md" "is not decided, and is an open question for the owner" "is decided"
+t=$(tree unblocked)
+edit "$t/docs/SPEC.md" "stay blocked until those rows land" "are built"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: deciding the owner's open A55 question fails" nonzero \
-	"the Cortex-A55 tamper detector" "phrase missing"
+check "make hsm-self-defence-check: unblocking the M7-facing parts fails" nonzero \
+	"stay blocked until those rows land" "phrase missing"
 
 t=$(tree pins)
-edit "$t/docs/SPEC.md" "gives the EdgeLock tamper pins; the one that does is missing" "gives the EdgeLock tamper pins"
+edit "$t/docs/SPEC.md" "are with the owner to download" "are here"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: dropping the missing tamper-pin document fails" nonzero \
-	"the one that does is missing" "phrase missing"
+check "make hsm-self-defence-check: dropping the tamper-pin documents the owner downloads fails" nonzero \
+	"are with the owner to download" "phrase missing"
 
 t=$(tree roadmap)
-edit "$t/ROADMAP.md" "blocked: owner approval; A55 side proposed, pending owner approval" "in progress"
+edit "$t/ROADMAP.md" "the M7-facing parts blocked on the lower rows" "the M7-facing parts in progress"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: a ROADMAP line no longer blocked fails" nonzero \
-	"ROADMAP.md: blocked on owner approval: not marked blocked" \
-	"ROADMAP.md: the A55 side is proposed, pending owner approval"
+check "make hsm-self-defence-check: a ROADMAP line whose M7-facing parts are no longer blocked fails" nonzero \
+	"ROADMAP.md: the line says 'the M7-facing parts blocked on the lower rows': words missing"
 
-t=$(tree a55roadmap)
-edit "$t/ROADMAP.md" "A55 side proposed, pending owner approval" "A55 side open"
+t=$(tree npu)
+edit "$t/ROADMAP.md" "  - NPU model: a later row" "  - NPU model: in progress"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: any other wording of the A55 side fails" nonzero \
-	"FAIL 14 ROADMAP.md: the A55 side is proposed, pending owner approval" \
-	"does not say 'A55 side proposed, pending owner approval'"
+check "make hsm-self-defence-check: an NPU model no longer a later row fails" nonzero \
+	"ROADMAP.md: the NPU model is a later row"
 
 t=$(tree refs)
 edit "$t/docs/references/README.md" "secure-world, hsm-self-defence | Not on the public" "secure-world | Not on the public"
