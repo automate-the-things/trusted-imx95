@@ -298,7 +298,7 @@ cp "$imapol" "$TMP_ROOT/ima-appraise-policy"
 echo 'appraise func=BPRM_CHECK appraise_type=imasig' >>"$TMP_ROOT/ima-appraise-policy"
 run only_measure "$TMP_ROOT/ima-appraise-policy"
 check "negative: a policy with an appraise rule fails" nonzero "not a measure rule: appraise func=BPRM_CHECK"
-root_uuid= pol_uuid=
+root_uuid='' pol_uuid=''
 while IFS= read -r l || [ -n "$l" ]; do
 	[[ $l =~ ^part\ /\ .*--fsuuid\ ([0-9a-f-]+) ]] && root_uuid=${BASH_REMATCH[1]}
 done <"$wks"
