@@ -168,11 +168,12 @@ Not reached, listed as unconfirmed:
   (finding 15).
 - How meta-imx resolves `mx95frdm-pro` (finding 21) and what monitor mode 2
   does (finding 22).
-- Whether the SM image is authenticated as part of the AHAB container on a
-  closed device. The SM documentation read here does not say; IMX95RM and the
-  security reference manual would.
-- Anything specific to IMX95RM, the i.MX 95 Security Reference Manual, or the
-  rendered SM manual. None of them were read.
+- Whether the SM image is authenticated as part of the AHAB container:
+  answered since. The Cortex-M33 firmware sits in the mandatory OEM container
+  and the enclave verifies it with the rest (IMX95RM Rev. 7 §13.5,
+  pp. 286-288).
+- Anything specific to the i.MX 95 Security Reference Manual (not yet
+  available) or the rendered SM manual. Neither was read.
 
 ## Questions for the owner
 

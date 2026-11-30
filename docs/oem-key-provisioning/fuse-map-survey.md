@@ -134,7 +134,14 @@ confirmed in public sources**.
   `BOOT_CFG0` holds `BT_FUSE_SEL`, which selects whether boot settings come from
   the fuses or from the boot pins. Its lock is `BOOT_CFG_LOCK` in `LOCK_CFG7` (S4).
 - The fuse values a given boot device needs (eMMC, SD, FlexSPI) are not summarised
-  here; their meaning is in IMX95RM, which is **not public**.
+  here; their meaning is in IMX95RM Rev. 7 (§13.14 Table 63, p. 318; §13.16.3
+  Table 73, p. 333), now held. It also gives the general fuse rules: lock bits give
+  write, override and read protection per group (`LOCK_CFG`, `BOOT_CFG_LOCK` and
+  others); ECC words must be written in one operation, redundant words can be built
+  up over several; reads go through the fuse shadow block at `0x4751_8000` + 4 × word,
+  and writes only through the enclave API (§5.1.1 Table 26, pp. 144-147; §5.3, p. 156;
+  §5.4, p. 171). The security fuse words themselves need the i.MX 95 Security Reference
+  Manual, which is not yet available.
 
 ### 3.5 Anti-rollback and SRK revocation
 
@@ -227,8 +234,8 @@ recorded before the step runs.
 | P2 | SRK hash, `0x80`-`0x87` (A0/A1) or `0x80`-`0x8F` (B0) | the SRK hash table from the signing tool. Two people compare it against a hash computed independently from the SRK public keys. | read back all zero; revision known (P0) | read back equals the table; signed image boots with no events | **no** |
 | P3 | PQC SRK hash, `0x1C0`-`0x1CF` (B0 only, if chosen) | PQC SRK table hash from SPSDK | as P2 | as P2 | **no** |
 | P4 | debug fields `0x38`-`0x3A` (section 3.3) | owner's debug policy (question 5) | P2 verified | read back equals the policy; debugger refused where disabled | **no** |
-| P5 | boot configuration `BOOT_CFG*` (section 3.4) | only if the owner chooses fuse boot (question 6); values from IMX95RM | IMX95RM obtained | board boots from the intended device with the boot pins changed | **no** |
-| P6 | locks (`LOCK_CFG*`) | owner's choice (question 4), after the Security Reference Manual is read | P2 to P5 verified | read back | **no** |
+| P5 | boot configuration `BOOT_CFG*` (section 3.4) | only if the owner chooses fuse boot (question 6); values from IMX95RM Rev. 7 (§13.3, pp. 283-285; §13.14 Table 63, p. 318; §13.16.3 Table 73, p. 333) | IMX95RM Rev. 7 held (2026-11-30); owner approval required, not planned | board boots from the intended device with the boot pins changed | **no** |
+| P6 | locks (`LOCK_CFG*`) | owner's choice (question 4), after the Security Reference Manual (not yet available) is read; the lock groups are in IMX95RM Rev. 7 §5.1.1 Table 26, pp. 144-147 | P2 to P5 verified; owner approval required, not planned | read back | **no** |
 | P7 | version commit (`OEM_FW_FUSE`, `NXP_FW_FUSE`) | the `fuse_version` in the signed release container | a version policy exists (question 8) | `get-info` shows the version. OEM container, still OEM open: an older-version OEM container still boots and the enclave reports an event for it (section 3.5); check that the event is reported. Refusal is checked only after P8. NXP container, a separate check: an older-version NXP container is refused already in OEM open (section 3.5) | **no** |
 | P7a | none (restore the release image) | the intended signed release image, its `fuse_version` at or above the version committed in P7 | P7's downgrade test done | the boot device again selects the release image, not the downgrade-test image (every boot slot or set checked); after a reboot it boots; `get-info` or `get-events` shows **zero** enclave events from this boot | yes |
 | P8 | life cycle to OEM closed (owner-approved step) | n/a | P1 and P2 show no events; if P7 ran, P7a done. Whether or not P7 ran, a read-only pre-close gate taken on the boot **immediately before** P8, after the last reset any earlier step needs, with no other image booted, no write and no import since: life cycle reads OEM open, the full SRK hash of the revision's range matches, zero enclave events, and any imported keys persist with their expected attributes ([provisioning-failure-survey.md](provisioning-failure-survey.md) §5 step 6); run only at the provisioning station (ruling 1234) | life cycle reads `0x40`; signed image boots; unsigned image refused; if P7 ran, an OEM container below the committed version is refused (section 3.5); then the release image is restored again and boots with no events | **no** |

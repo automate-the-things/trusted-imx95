@@ -106,7 +106,7 @@ Whether the key import (step 5) must instead come after the close is not confirm
 
 ## 6. Not confirmed
 
-- Every statement above about the i.MX 95 in particular. All sources read cover the i.MX 93, the i.MX 8ULP or ELE parts in general. The i.MX 95 Reference Manual and Security Reference Manual (fuse map, life-cycle encoding, ECC and lock rules for fuse words) are not public.
+- Every statement above about the i.MX 95 in particular. All sources read cover the i.MX 93, the i.MX 8ULP or ELE parts in general. The ECC and lock rules are now answered: lock bits give write, override and read protection per group; ECC words must be written in one operation, redundant words can be built up; reads go through the fuse shadow block, writes only through the enclave API (IMX95RM Rev. 7 §5.1.1 Table 26, pp. 144-147; §5.3, p. 156; §5.4, p. 171). The security fuse words and the life-cycle encoding need the i.MX 95 Security Reference Manual, which is not yet available.
 - Whether a wrong SRK hash stops the boot in OEM open on the i.MX 95, and whether there is any SRK-hash replacement or revocation path before the close.
 - Whether an SRK-hash word that reads 0 can be written in a later session after a partial write, and what a word interrupted mid-write reads as.
 - What the enclave does if power is lost during the change to OEM closed.
