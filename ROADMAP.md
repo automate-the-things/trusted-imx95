@@ -47,7 +47,8 @@ Planned, undated. No issue is filed yet; each line gets its issue once the owner
 - **oem-key-provisioning** — OEM keys imported and the life cycle closed through the enclave, closed only at the provisioning station and never on a development board (owner ruling 1234) — issue #176 — blocked: owner approval; IMX95RM and the Security Reference Manual missing
 - **hsm-device-protocol** — the device side of go-xkms's xkmsd-to-device protocol over 1 GbE and 10 GbE — issue #24 — the HSM is an xkmsd node (owner rulings 1243 and 1244); needs go-xkms's wire protocol (`go-xkms#1521`)
 - **device-lifecycle** — the device side of go-trusted-platform's provisioning, enrollment and attestation — issue #177 (folder index #25) — blocked: owner approval; per owner ruling 1234 the device first presents an EdgeLock enclave attestation (RM00284 §3.12, requested by the Cortex-A55), then go-xkms endorse-01 certifies the fTPM EK, then enroll-01 and device-attest-01 in the `tpm` format (ruling 927); the root, the EK binding and the wire format are open for go-xkms and go-trusted-platform
-- **hsm-self-defence** — the HSM device side of the Cortex-M7 tamper response — issue #26 — blocked: owner approval; A55 side proposed, pending owner approval
+- **hsm-self-defence** — the HSM device side of the Cortex-M7 tamper response — issue #26 — in progress: the A55 tamper detector (#283) and the IMA log (#284) (owner, item 372 (a), 2026-11-30); the M7-facing parts blocked on the lower rows (trusted-firmware's and go-xkms's `hsm-self-defence` rows, `system-manager-config`)
+  - NPU model: a later row (owner, item 372 (a)) — no issue yet
 
 ## Future
 
