@@ -69,7 +69,9 @@ needle='if (!take_u64(t.text, n, &pos, UINT32_MAX, &v) || pos != n)'
 if [[ $parser != *"$needle"* ]]; then
 	fail "mutant: trailing-junk check present in parser" "needle not found"
 else
-	printf '%s\n' "${parser/"$needle"/if (!take_u64(t.text, n, &pos, UINT32_MAX, &v))}" >"$scratch/detector.c"
+	# The replacement is quoted: bash 5.2 expands an unquoted '&' to the match.
+	mutant='if (!take_u64(t.text, n, &pos, UINT32_MAX, &v))'
+	printf '%s\n' "${parser/"$needle"/"$mutant"}" >"$scratch/detector.c"
 	run cc "${cflags[@]}" -I"$scratch" -o "$scratch/t" "$scratch/detector_test.c" "$scratch/detector.c"
 	if [ "$RC" -ne 0 ]; then
 		fail "mutant parser (accepts trailing junk) compiles" "$OUT"
