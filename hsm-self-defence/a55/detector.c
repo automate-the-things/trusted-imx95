@@ -257,6 +257,14 @@ void hsd_parse_kernel_log(struct hsd_text t, struct hsd_record *out)
 	reason_init(&out->sm_lm_shutdown);
 	if (t.text == NULL)
 		return;
+	if (t.len > HSD_KERNEL_LOG_MAX) {
+		/* Over the bound: never parse a cut log (it may hide a line). */
+		reason_bad(&out->sm_sys_boot);
+		reason_bad(&out->sm_sys_shutdown);
+		reason_bad(&out->sm_lm_boot);
+		reason_bad(&out->sm_lm_shutdown);
+		return;
+	}
 	while (i < t.len) {
 		l = line_len(t.text, t.len, i);
 		kernel_log_line(t.text + i, l, out);
@@ -324,7 +332,7 @@ void hsd_parse_dmsetup_status(struct hsd_text t, struct hsd_verity_field *out)
 	out->state = HSD_MALFORMED;
 	if (n > 0 && t.text[n - 1] == '\n')
 		n--;
-	if (n == 0)
+	if (n == 0 || t.len > HSD_DMSETUP_MAX)
 		goto bad;
 	while (i <= n) {
 		l = line_len(t.text, n, i);
@@ -416,6 +424,26 @@ void hsd_detect(const struct hsd_inputs *in, struct hsd_record *out)
 		      &out->ele_circuit_breaker_state);
 	hsd_parse_dmsetup_status(in->dmsetup_status, &out->verity);
 	hsd_parse_lockdown(in->lockdown, &out->lockdown);
+	hsd_parse_case_switch(in->case_switch, &out->case_switch);
+}
+
+void hsd_parse_case_switch(struct hsd_text t, struct hsd_u32_field *out)
+{
+	size_t n = t.len;
+
+	out->trust = HSD_TRUST_A55;
+	out->value = 0;
+	if (t.text == NULL) {
+		out->state = HSD_ABSENT;
+		return;
+	}
+	out->state = HSD_MALFORMED;
+	if (n == 2 && t.text[1] == '\n')
+		n = 1;
+	if (n != 1 || (t.text[0] != '0' && t.text[0] != '1'))
+		return;
+	out->state = HSD_PRESENT;
+	out->value = (uint32_t)(t.text[0] - '0');
 }
 
 const char *hsd_state_name(enum hsd_state s)
@@ -523,6 +551,10 @@ int hsd_record_format(const struct hsd_record *r, char *buf, size_t cap)
 	if (cap > 0)
 		buf[0] = '\0';
 	/* Emission order is the sorted (byte-wise) order of the keys. */
+	if (r->case_switch.state == HSD_PRESENT)
+		put_u(&o, "case_switch.level", r->case_switch.value);
+	put(&o, "case_switch.state", hsd_state_name(r->case_switch.state));
+	put(&o, "case_switch.trust", hsd_trust_name(r->case_switch.trust));
 	put_u(&o, "detector.version", HSD_FORMAT_VERSION);
 	put_u32_field(&o, "ele.circuit_breaker_state",
 		      &r->ele_circuit_breaker_state);

@@ -49,26 +49,8 @@ ROADMAP_WORDS = [
     "the M7-facing parts blocked on the lower rows",
 ]
 ROADMAP_NPU = "  - NPU model: a later row"
-# The A55 HSM service tree #183 put on main: exactly these files, plus the
-# detector's (#283), which build files may name.
-TREE_FILES = [
-    "a55/quarantine.c",
-    "a55/quarantine.h",
-    "a55/quarantine_test.c",
-    "a55/tamper_event.c",
-    "a55/tamper_event.h",
-    "a55/tamper_event_test.c",
-]
-DETECTOR = "a55/detector*"
-# What a build file may not name: the blocked A55 sources, and any path under
-# hsm-self-defence/ but the detector's.
-BLOCKED = re.compile(r"tamper_event|quarantine|" + re.escape(ROW) + r"/(?!a55/detector)")
-# The only make targets and scripts a blocked row may carry: this check.
-ALLOWED_TARGETS = {"hsm-self-defence-check", "integration-test-hsm-self-defence"}
-ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
-# ROADMAP.md's words for the A55 side (main, #183): proposed, not decided.
-ROADMAP_A55 = "A55 side proposed, pending owner approval"
-# The A55 HSM service tree #183 put on main: exactly these files, no others.
+# The A55 HSM service tree #183 put on main, and the detector's files (#283):
+# exactly these files, plus any further detector or reader file.
 TREE_FILES = [
     "a55/detector.c",
     "a55/detector.h",
@@ -76,10 +58,18 @@ TREE_FILES = [
     "a55/quarantine.c",
     "a55/quarantine.h",
     "a55/quarantine_test.c",
+    "a55/reader.c",
+    "a55/reader.h",
+    "a55/reader_test.c",
     "a55/tamper_event.c",
     "a55/tamper_event.h",
     "a55/tamper_event_test.c",
 ]
+# The detector (#283) and its input reader (#291): build files may name them.
+DETECTOR = ("a55/detector*", "a55/reader*")
+# What a build file may not name: the blocked A55 sources, and any path under
+# hsm-self-defence/ but the detector's or the reader's.
+BLOCKED = re.compile(r"tamper_event|quarantine|" + re.escape(ROW) + r"/(?!a55/(?:detector|reader))")
 
 
 class Report:
@@ -286,8 +276,9 @@ def main(argv):
     have = sorted(os.path.relpath(os.path.join(d, f), tree)
                   for d, _, fs in os.walk(tree) for f in fs)
     missing = [f for f in TREE_FILES if f not in have]
-    extra = [f for f in have if f not in TREE_FILES and not fnmatch.fnmatchcase(f, DETECTOR)]
-    r.check(not missing, "hsm-self-defence/: the files #183 introduced are present",
+    extra = [f for f in have if f not in TREE_FILES
+             and not any(fnmatch.fnmatchcase(f, g) for g in DETECTOR)]
+    r.check(not missing, "hsm-self-defence/: the files #183 and the detector introduced are present",
             "missing " + ", ".join(missing))
     r.check(not extra, "hsm-self-defence/: nothing beyond the files #183 introduced and the detector's",
             "found " + ", ".join(extra))

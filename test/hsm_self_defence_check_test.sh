@@ -28,7 +28,7 @@ printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual | hsm-
 printf 'build:\n\t@true\n' >"$t/Makefile"
 # The A55 service files #183 and #283 put in hsm-self-defence/: the checker wants exactly these.
 mkdir -p "$t/hsm-self-defence/a55"
-for f in detector.c detector.h detector_test.c quarantine.c quarantine.h quarantine_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
+for f in detector.c detector.h detector_test.c quarantine.c quarantine.h quarantine_test.c reader.c reader.h reader_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
 	: >"$t/hsm-self-defence/a55/$f"
 done
 # The IMA log (#284): a measurement-only fragment and policy.
@@ -68,6 +68,23 @@ b=$(fixture detector)
 printf 'build:\n\tcc -o /tmp/d hsm-self-defence/a55/detector.c\n' >"$b/Makefile"
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: detector files, and a build file naming them, pass" 0 "hsm-self-defence-check: OK"
+
+# The detector's input reader (#291) is part of the detector: allowed in the
+# tree and in a build file, and required like the detector's files.
+b=$(fixture reader)
+printf 'build:\n\tcc -o /tmp/d hsm-self-defence/a55/detector.c hsm-self-defence/a55/reader.c\n' >"$b/Makefile"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: reader files, and a build file naming them, pass" 0 "hsm-self-defence-check: OK"
+
+b=$(fixture readergone)
+rm "$b/hsm-self-defence/a55/reader.c"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a missing reader.c fails" 1 "missing a55/reader.c"
+
+b=$(fixture readerq)
+printf 'build:\n\tcc -o /tmp/d hsm-self-defence/a55/reader.c hsm-self-defence/a55/quarantine.c\n' >"$b/Makefile"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a build file naming reader.c and quarantine.c fails" 1 "$MSG" "named by Makefile"
 
 b=$(fixture other)
 : >"$b/hsm-self-defence/a55/ima.c"
