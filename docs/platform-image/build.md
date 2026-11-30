@@ -781,6 +781,64 @@ run's (decompressed wic, 1350583296 bytes, SHA-256
 The reproducibility row stays open: one `--repro` run's two builds agree, but
 two runs' wic images do not yet.
 
+### Seventh `--repro` run: the difference is in the FAT boot partition (in progress, row open)
+
+Date: 2026-11-29 to 2026-11-30, started 21:04Z. Checkout commit
+`698d4f78` (main with #272), manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182`, `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"`, build, download and host-tool directories under
+`<build dir>`, outside the clone. `ARGS=--check` passed first (after `make
+platform-image-hosttools` into a fresh directory). Build A attempted 4716
+tasks and finished; build B and the compare were still running when this was
+written, so this run's `repro` verdict is not recorded yet.
+
+Build A's artefacts: `.tar.zst` (rootfs) `c091f99f...`, equal to every
+earlier run; `.wic.zst` 39571432 bytes, SHA-256
+`6e84f27fc079354ef9aa4bf4e97a854cba946267b4d2a5ec1d7f28d9496aca35`; `.wic.bmap`
+`10fed56c4db819210f9f3d2f553572596ee6e821630c94a81b3b25c5c43737c7`. The wic
+differs from both the fifth and the sixth run's. Decompressed wic, 1350583296
+bytes, SHA-256 `0a30aa85a5dcedb8c5c6e05d2dcbed03f96475ed6a40436555149d3bec694261`:
+
+| Region (512-byte sectors) | Run 6 | Run 7, build A |
+| --- | --- | --- |
+| before partition 1 (0-16383: GPT, imx-boot) | `6b6be0b968ab5419...` | `6b6be0b968ab541994bf66aa02e68b6f82768fa35f1746e494424cd60bfb8fe1`, same |
+| partition 1 `boot`, FAT (16384-540671) | `77724acabec12157...` | `8cb671568f5e6e5e476c2a84bea3bbde9a4fa990731549f29c14827fd782f0b5`, **differs** |
+| partition 2 `root`, ext4 (540672-2637823) | `f4be26600ff1b487...` | `f4be26600ff1b487755f774591599d34de217bec058c7f5824eb9a3c3b921772`, same |
+
+The ext4 root and the region before partition 1 are byte-identical across
+runs, so the sixth run's hypothesis (`mkfs.ext4 -d` following the host's
+`readdir` order) is ruled out, and the GPT and imx-boot are ruled out. Only
+the FAT boot partition differs. Inspecting it (decoded boot sector, both FATs,
+every directory entry, the free clusters and each file's cluster slack):
+
+- Metadata is ruled out: the volume id is the wks's `0x5C0DE001`, the two FATs
+  are equal, every entry's create, access and write time is
+  `SOURCE_DATE_EPOCH` (2011-04-05 23:00:00, create centiseconds 0), entries
+  are in name order with contiguous clusters, and the reserved sectors, the
+  free clusters and every file's slack are all zero bytes.
+- `tee.bin` (`713ee016...`) and `mcore-demos/..._power_mode_switch.bin` are
+  ruled out: their bytes occur verbatim inside the imx-boot region, which
+  equals run 6's.
+- The four `mcore-demos/*.bin` are ruled out: each equals the file in NXP's
+  `imx95-m7-demo-26.09.00.bin`, whose SHA-256 is the recipe's pinned
+  `4fce1f91...` (`imx-m7-demos_26.09.00.bb`).
+- What is left are the kernel's outputs: `Image` (39029248 bytes, SHA-256
+  `1ea32fc4dc1bf0953f869f8c8b5df6f8b4abfde105404d7babd81bf6eb8aa426`) and the
+  ten dtbs (concatenated in name order, SHA-256
+  `8e628d168f45d14ef0d9a93f3fafeae1bbff423774c88479d6b6ed636ac4fe0c`). The
+  rootfs holds no `/lib/modules`, so it says nothing about the kernel build.
+  The `Image`'s version string has the fixed `oe-user@oe-host` and the
+  kernel's commit date, its embedded config (`CONFIG_IKCONFIG`) holds no path
+  or date, there is no BTF or `IKHEADERS`, and any absolute build path would
+  already differ between builds A and B (`build.repro-a`, `build.repro-b`).
+
+Open: which of `Image` and the dtbs differs across runs is not shown, because
+no earlier run kept its files. An input that is equal for a run's two builds
+and fresh each run fits: `DL_DIR` lives in the host-tool directory, which the
+two builds share and each run creates anew (a fresh git clone of the kernel
+for every run). The next step is to rebuild `linux-imx` from a fresh `DL_DIR`
+in one build tree and compare its `Image` and dtbs with the digests above.
+
 ## Checking an output directory (provisional)
 
 `scripts/platform-image-verify.sh [--allow-dirty] OUT [LOCK]`, or
