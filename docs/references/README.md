@@ -61,7 +61,8 @@ i.MX 95 board, not our device.
 
 The SPEC's release criteria need six document sets that are not in this file's tables ([SPEC.md](../SPEC.md),
 Release criteria). For each one, this section gives the SPEC rows that need it, what it would answer, how it can be
-obtained, and the public sources that answer part of it. Public sources were checked on 2026-11-12. Where this
+obtained, and the public sources that answer part of it. A seventh entry, the FRDM-IMX95-PRO design files, is wanted
+for the tamper pins (below). Public sources were checked on 2026-11-12. Where this
 section says *not confirmed*, the fact could not be checked from a public source and must not be relied on. When a
 missing document is obtained, it goes into `jeremyhahn/vendor-nxp` (or a new private context repository for a
 non-NXP vendor), never into this repository, and its row moves into the tables above.
@@ -76,14 +77,15 @@ non-NXP vendor), never into this repository, and its row moves into the tables a
 | NXP Linux BSP documentation | platform-image, device-lifecycle | Open | UG10163 and UG10164 are the documents themselves; `nxp-imx/meta-imx` |
 | SE051 documentation | secure-key-handling, device-lifecycle | Open (data sheet, application notes); some items via NXP's download service (not confirmed) | The SE051 data sheet, AN12973 |
 | 10 GbE expansion card documentation | hsm-device-protocol | Unknown: the card is not named | None found. Open, owner |
+| FRDM-IMX95-PRO design files (the schematic) | hsm-self-defence | NXP account login; the owner fetches them | None found. Open |
 
 ### IMX95RM, i.MX 95 Applications Processor Reference Manual
 
 - **Rows.** `boot-container` (the AHAB version field, the fuse map for the key hashes, the boot ROM behaviour),
   `system-manager-config` (clocks, power domains, resources the System Manager hands out), `oem-key-provisioning`
   (the i.MX 95 fuse map and life-cycle effects), `secure-world` and `hsm-self-defence` (the SPEC says the TrustZone
-  configuration and the EdgeLock tamper pins are in a missing document; whether that document is IMX95RM or the
-  Security Reference Manual is not confirmed).
+  configuration is in a missing document; whether that document is IMX95RM or the Security Reference Manual is not
+  confirmed). For the EdgeLock tamper pins, see UM12527 and the design files below.
 - **Would answer.** The programming model of the processor, which the data sheet IMX95CEC refers to IMX95RM for (see
   the table above).
 - **Access.** NXP lists it on the i.MX 95 product page as *i.MX 95 Applications Processor Reference Manual
@@ -102,7 +104,8 @@ non-NXP vendor), never into this repository, and its row moves into the tables a
 
 - **Rows.** `boot-container` and `oem-key-provisioning` (the AHAB boot flow, the key-hash fuses, the life cycle),
   `secure-key-handling` (the enclave beyond its HSM API), `secure-world` (TrustZone configuration, not confirmed),
-  `hsm-self-defence` (the tamper pins, not confirmed).
+  `hsm-self-defence` (the tamper pins: not confirmed whether this manual gives them; the board documents below are
+  the ones wanted for the header).
 - **Would answer.** The secure boot flow, the security fuses and the life-cycle states of the i.MX 95. Das U-Boot's
   AHAB introduction sends the reader to each processor's Security Reference Manual for the boot flow (below).
 - **Access.** It is not listed among the documents on the public i.MX 95 product page (checked 2026-11-12,
@@ -169,6 +172,19 @@ non-NXP vendor), never into this repository, and its row moves into the tables a
 - **Access.** Unknown. The SPEC says the card is not in the board kit; no public source found names the card.
   Open, owner: which card.
 - **Public substitutes.** None found.
+
+### FRDM-IMX95-PRO design files and the tamper-pin header
+
+- **Rows.** `hsm-self-defence` (the EdgeLock and board tamper pins; the SPEC row says the document that gives them is
+  missing).
+- **Would answer.** Which pins the 1x4 header carrying I2C, ADC and tamper connects to, and how they reach the
+  processor's tamper inputs. The FRDM-IMX95-PRO board page names two documents for that header: UM12527 (the
+  FRDM-IMX95-PRO board user manual) and the FRDM-IMX95-PRO design files (the schematic). Source: the NXP FRDM-IMX95-PRO board
+  page (the URL was not checked in this session).
+- **Access.** Both need an NXP account login. The owner is asked to fetch them. UM12527 Rev. 1.0 is already held (the
+  table above). Whether the held revision gives the header's tamper pinout is not confirmed. The design files are not
+  held and are wanted. When they are obtained they go into `jeremyhahn/vendor-nxp`, not this repository.
+- **Public substitutes.** None found. Open.
 
 ### The CST executable under CST_PATH
 
