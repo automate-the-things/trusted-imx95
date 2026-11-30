@@ -102,7 +102,7 @@ t=$(tree notree)
 rm -r "$t/hsm-self-defence"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: a tree without hsm-self-defence/ fails" nonzero \
-	"the files #183 introduced are present" "missing a55/quarantine.c, a55/quarantine.h" "a55/tamper_event_test.c"
+	"the files #183 introduced are present" "missing a55/detector.c, a55/detector.h" "a55/tamper_event_test.c"
 
 t=$(tree nospec)
 rm "$t/docs/SPEC.md"
