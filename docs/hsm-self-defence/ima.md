@@ -24,6 +24,9 @@ are listed in [`kernel-required.txt`](../../platform-image/kernel-required.txt):
 | `IMA_APPRAISE`, `IMA_ARCH_POLICY`, `EVM` | not set | measurement only |
 
 No `ima_appraise=` or `ima_policy=` boot argument is set.
+`make hsm-self-defence-check` keeps it measurement only: it fails when
+`ima.cfg` sets an `IMA_APPRAISE*`, `IMA_ARCH_POLICY` or `EVM*` option, or when
+`ima-policy` has any rule other than `measure` or `dont_measure`.
 
 The policy is [`ima-policy`](../../platform-image/recipes-security/ima/files/ima-policy).
 It is installed at `/etc/ima/ima-policy` by the `trusted-imx95-ima-policy`

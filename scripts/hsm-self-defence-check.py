@@ -8,7 +8,9 @@ stay blocked (owner rulings 1243 and 1244, #26). This check proves the tree
 keeps it that way: docs/SPEC.md states the row as written and in progress,
 ROADMAP.md says the same, docs/references/README.md lists it under the missing
 documents, and nothing builds hsm-self-defence/ beyond the detector: no build
-file names tamper_event, quarantine or any other source under it.
+file names tamper_event, quarantine or any other source under it. It also
+proves the IMA log (#284) is measurement only: ima.cfg sets no IMA appraisal or
+EVM option and ima-policy has no rule but measure and dont_measure.
 Prints one "ok"/"FAIL" line per check; exits 0 when all hold, 1 when one
 fails, 2 on a usage error.
 """
@@ -118,6 +120,12 @@ CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\r?\n[ \t]*")
 ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_.-]*)\s*(?:::=|:=|\?=|=)\s*(.*)$")
 VARREF = re.compile(r"\$(?:\(([A-Za-z_][A-Za-z0-9_.-]*)\)|\{([A-Za-z_][A-Za-z0-9_.-]*)\})")
 BUILD_SUFFIXES = (".bb", ".bbappend", ".inc", ".mk", ".sh")
+# The IMA log (#284) is measurement only: its kernel fragment turns on no
+# appraisal or EVM option, and its policy has only measure rules.
+IMA_CFG = "platform-image/recipes-kernel/linux/files/ima.cfg"
+IMA_POLICY = "platform-image/recipes-security/ima/files/ima-policy"
+IMA_REFUSING = re.compile(r"^\s*(CONFIG_(?:IMA_APPRAISE\w*|IMA_ARCH_POLICY|EVM\w*))\s*=\s*(?!n\s*$)")
+IMA_ACTIONS = {"measure", "dont_measure"}
 
 
 def make_includes(root, rel, seen, variables, unresolved):
@@ -259,6 +267,21 @@ def main(argv):
     except OSError as e:
         r.check(False, "build files: nothing compiles the hsm-self-defence A55 sources",
                 f"unreadable ({e})")
+    cfg = read(root, IMA_CFG)
+    if isinstance(cfg, OSError):
+        r.check(False, f"{IMA_CFG}: the IMA fragment", f"unreadable ({cfg.strerror})")
+    else:
+        on = [m.group(1) for m in map(IMA_REFUSING.match, cfg) if m]
+        r.check(not on, "ima.cfg: no IMA appraisal or EVM option is set (measurement only)",
+                "sets " + ", ".join(on))
+    pol = read(root, IMA_POLICY)
+    if isinstance(pol, OSError):
+        r.check(False, f"{IMA_POLICY}: the IMA policy", f"unreadable ({pol.strerror})")
+    else:
+        rules = [l.split("#", 1)[0].split() for l in pol]
+        bad = [" ".join(w) for w in rules if w and w[0] not in IMA_ACTIONS]
+        r.check(not bad, "ima-policy: only measure rules, no appraise rule (measurement only)",
+                "rule " + "; ".join(bad))
     tree = os.path.join(root, ROW)
     have = sorted(os.path.relpath(os.path.join(d, f), tree)
                   for d, _, fs in os.walk(tree) for f in fs)

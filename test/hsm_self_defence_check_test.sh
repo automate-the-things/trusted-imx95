@@ -31,6 +31,12 @@ mkdir -p "$t/hsm-self-defence/a55"
 for f in detector.c detector.h detector_test.c quarantine.c quarantine.h quarantine_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
 	: >"$t/hsm-self-defence/a55/$f"
 done
+# The IMA log (#284): a measurement-only fragment and policy.
+mkdir -p "$t/platform-image/recipes-kernel/linux/files" "$t/platform-image/recipes-security/ima/files"
+printf '%s\n' "CONFIG_IMA=y" "# CONFIG_IMA_APPRAISE is not set" "# CONFIG_EVM is not set" \
+	>"$t/platform-image/recipes-kernel/linux/files/ima.cfg"
+printf '%s\n' "# measure only" "measure func=BPRM_CHECK mask=MAY_EXEC" \
+	>"$t/platform-image/recipes-security/ima/files/ima-policy"
 
 run python3 "$CHECK" "$t"
 check "hsm-self-defence-check: a minimal tree that keeps the row passes" 0 "hsm-self-defence-check: OK"
@@ -141,5 +147,31 @@ printf 'build:\n\t@true\ninclude \\\n  mk/extra.mk\n' >"$b/Makefile"
 printf 'extra:\n\tcc -c hsm-self-defence/a55/quarantine.c\n' >"$b/mk/extra.mk"
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: an include continued onto the next line is followed" 1 "$MSG" "named by mk/extra.mk"
+
+# The IMA log (#284) stays measurement only.
+cfg=platform-image/recipes-kernel/linux/files/ima.cfg
+pol=platform-image/recipes-security/ima/files/ima-policy
+b=$(fixture imaok)
+printf '%s\n' "CONFIG_EVM=n" "# CONFIG_IMA_ARCH_POLICY is not set" >>"$b/$cfg"
+printf '%s\n' "dont_measure fsmagic=0x9fa0  # procfs" "measure func=FILE_CHECK mask=MAY_READ # not appraise" >>"$b/$pol"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a measurement-only IMA fragment and policy pass" 0 "hsm-self-defence-check: OK"
+
+b=$(fixture imaappraise)
+printf '%s\n' "appraise func=BPRM_CHECK appraise_type=imasig" >>"$b/$pol"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: an IMA policy with an appraise rule fails" 1 \
+	"ima-policy: only measure rules, no appraise rule (measurement only): rule appraise func=BPRM_CHECK"
+
+b=$(fixture imacfg)
+printf '%s\n' "CONFIG_IMA_APPRAISE=y" "CONFIG_EVM=y" >>"$b/$cfg"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: an IMA fragment turning on appraisal or EVM fails" 1 \
+	"ima.cfg: no IMA appraisal or EVM option is set (measurement only): sets CONFIG_IMA_APPRAISE, CONFIG_EVM"
+
+b=$(fixture imagone)
+rm "$b/$pol"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a missing IMA policy fails" 1 "$pol: the IMA policy: unreadable"
 
 finish
