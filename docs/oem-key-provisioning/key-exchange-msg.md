@@ -56,3 +56,10 @@ Each may change.
 - Which fields a real key-exchange message carries, and the UUID restriction: not decided (AN14861 §5.2;
   RM00284 §3.20).
 - Whether the enclave rejects a message signed by a key outside its SRK table: not tested, needs a device.
+- **Production blocker: the enclave's key-agreement public key.** Signing this request authenticates the OEM to
+  the enclave. It does not authenticate the enclave's key-agreement public key to the HSM side, and that key reaches
+  the HSM side only through the station. Before any production wrap, the HSM or go-xkms side must authenticate that
+  key independently of the station. It can check the key against an NXP key-agreement public key it trusts from an
+  authenticated NXP source, or against device-bound evidence that it checks against an NXP root it trusts. No held
+  vendor document shows either for the i.MX 95, so production import stays blocked until one is confirmed
+  ([key-import-tlv.md](key-import-tlv.md#production-prerequisites)).

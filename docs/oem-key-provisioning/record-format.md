@@ -64,6 +64,18 @@ path (never the value), or not JSON. It refuses:
   not lowercase hex of 64 or 128 characters. Each is named by its path; the member's name and value are
   not printed.
 
+## Device evidence in a record
+
+If a record carries device-signed evidence, it counts only under two conditions:
+
+- the nonce was generated for that one request by the verifier or the HSM side, not chosen by the station, and the
+  evidence arrived within a response time that side bounds;
+- the signature checks against an NXP root or attestation key that the verifier trusts independently of the
+  station.
+
+An attestation public key that the station itself puts in the record proves nothing about the device. Without
+such evidence, a record is only as trustworthy as the station that wrote it.
+
 ## Pre-close mode
 
 > **Internal and test-only; no public surface.** A second mode of the same test helper, used only by

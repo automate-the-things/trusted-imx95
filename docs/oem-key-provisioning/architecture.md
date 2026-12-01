@@ -122,10 +122,94 @@ The steps that cannot be undone are marked; each needs explicit, recorded approv
 The order of the last two steps relative to each other, and relative to the key import, is not given by the
 SPEC row's citations (see [Missing](#missing)); the table lists them in the SPEC row's order, not as a decision.
 
+## Station safety rules
+
+These rules bind any future provisioning station. They are this project's design constraints, not vendor statements.
+This repository scripts none of the steps they guard.
+
+### Key custody at the station
+
+- Production import has two prerequisites. First, the wrap runs inside HSM or go-xkms custody. Second, the HSM side
+  authenticates the enclave's key-agreement public key independently of the station. Until both are confirmed,
+  there is no production import path ([key-import-tlv.md](key-import-tlv.md#production-prerequisites)).
+- The station never holds an OEM private key, an SRK private key or a key-wrapping key in the clear. It never stores
+  a PKCS#11 PIN or token for the signing HSM on disk. Its credential to go-xkms is short-lived and scoped to the wrap
+  operation; it is not a key.
+- The station may hold public material: the SRK table and its hash, the enclave's public key-exchange output, and
+  certificates. It relays the enclave's key-agreement public key but is not trusted for it.
+
+### Wrapped blob custody
+
+Whether a wrapped blob is bound to one device is **unconfirmed** for the i.MX 95. In the flow of AN14861 §5.2 and
+§5.3 the wrapping keys are shared by every device with the same SRK hash, and no held document shows a separately
+authenticated device identifier in the import blob. Until device binding is confirmed from vendor documents, the
+station treats every wrapped blob as a **possibly reusable provisioning credential**, not as harmless ciphertext:
+
+- only the provisioning account can read a blob;
+- a blob is kept only for the wrap-to-import window of the one device it was made for. It is then deleted, along
+  with every temporary file and every other copy;
+- a blob goes to no destination other than that device;
+- the station record keeps a hash of each blob, never the blob ([record-format.md](record-format.md)).
+
+This custody does not rely on a blob being useless on another device.
+
+### Fuse writes and the SRK hash
+
+- Every fuse write needs explicit, recorded approval and runs only at the provisioning station. This covers the SRK
+  hash, any post-quantum SRK hash, debug, boot configuration, lock fields, the monotonic counter and firmware
+  version commits. So does every life-cycle move, to OEM closed or to OEM locked; OEM locked is not planned. Fuses
+  are one-time programmable (IMX95RM Rev. 7 §5.1.1, §5.3).
+- Before any SRK hash write, the station identifies the silicon revision, and with it the hash width and the full
+  word range; the width differs between silicon revisions. If the revision cannot be identified,
+  it stops.
+- It writes only when the life cycle reads OEM open and every word in the range reads either zero or its expected
+  value. Any other value makes the part an engineering sample that is never closed.
+- The expected hash is computed from the SRK table in the signed image to be shipped. It is compared with a second
+  computation made independently from the SRK public keys ([srk-hash-check.md](srk-hash-check.md)), and with the
+  words to be written, in the order the device reads them.
+- Only freshly loaded values count. After a write the station power-cycles the board and reads back the whole range,
+  never a part of it: on a revision with the wider hash, a check over half the words passes on half a hash.
+- The station holds the board on a power supply it controls through the SRK hash writes and the life-cycle close.
+  This is because what an interruption of either step leaves is not given by any held document.
+
+### Key import
+
+- A missing acknowledgement of a strict operation is an **indeterminate update**. The enclave may already have
+  written the key store, spent a counter fuse, or both. The station does not retry blindly. After a reset, it first
+  checks whether the key store opens, whether the key is present with its expected attributes, and the counter
+  state; only then may it retry. Every retry can spend one-time counter fuses.
+- Every enclave warning on an import is a failure. This includes a failed signed-message check, which the enclave
+  may report only as a warning while the life cycle is OEM open.
+- When the monotonic counter is used up, the station stops provisioning that device. It does not accept key store
+  updates that are no longer rollback-protected.
+- Each imported key's life-cycle attribute must allow use in OEM closed, and each key is checked to answer before
+  the close.
+
+### Pre-close gate and the close
+
+- The gate runs after the last reset or power cycle that provisioning needs. No fuse write, import or other image
+  boot may come after that reset. The station boots the signed image to be shipped and re-checks, read-only and
+  from freshly loaded values, that:
+  - the life cycle reads OEM open;
+  - the whole SRK hash range matches the expected hash;
+  - the boot reports zero enclave events;
+  - each imported key persists with its expected attributes;
+  - the counter state agrees with the key store.
+
+  Each result goes into the station record.
+- Any failure, reset or power event stops the close, and the gate runs again from a fresh boot. The close runs only
+  in the same boot as a passing gate, with nothing in between.
+- After any negative test, for example a downgrade test after a version commit, no irreversible step follows until
+  the release image is selected again on every boot slot and a boot with zero enclave events is checked.
+- After the close, the station power-cycles the board, reads OEM closed and requires zero enclave events on the
+  signed image.
+
 ## Station tooling
 
 The station uses NXP's SPSDK, pinned at 3.14.0 in `scripts/ahab/requirements.txt`, together with `libuuu` 1.5.243
 from the same hashed lock file. `test/okp_spsdk_lock_test.sh` keeps this section and the lock file in agreement.
+The tools are installed with hash checking required. A hash mismatch stops the step, and so does a step that needs
+a tool whose location variable is unset.
 
 ## Boundaries
 
