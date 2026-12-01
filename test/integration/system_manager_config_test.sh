@@ -205,7 +205,7 @@ holds() { [[ $(<"$1") == *"$2"* ]]; }
 ROW='| system-manager-config | '
 expect "SPEC.md: the row is there" holds "$SPEC" "$ROW"
 for s in "The configuration of NXP's System Manager on the Cortex-M33, which stays NXP's code." \
-	"The configuration change is approved and follows the findings of #167." \
+	"The configuration change is approved by the owner after the findings of #167: it follows them." \
 	"It gives the Cortex-M7 firmware of trusted-firmware's \`imx95\` row its clocks, power and resources through SCMI, and the power domains and PHYs that \`hsm-self-defence\` acts on." \
 	"The System Manager's documentation and IMX95RM are not in [references/](references/README.md) and are listed as missing." \
 	"[system-manager-config/architecture.md](system-manager-config/architecture.md)"; do
