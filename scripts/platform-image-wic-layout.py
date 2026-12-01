@@ -325,6 +325,25 @@ def read_entries(img, h, fails, which):
     return out
 
 
+def check_bounds(h, last, fails, which):
+    """The usable LBA range of one GPT header against the image and the
+    metadata it names (UEFI 2.10 section 5.3.2): the primary's entry array
+    lies before the first usable LBA, the backup's after the last usable LBA,
+    and the range lies inside the image between them."""
+    esec = -(-h["n"] * h["esize"] // SECTOR)
+    if h["first"] > h["last"]:
+        fails.append("%s GPT header: first usable LBA %d after last usable LBA %d" % (which, h["first"], h["last"]))
+    if h["last"] >= last:
+        fails.append("%s GPT header: last usable LBA %d at or past the backup header (LBA %d)" % (which, h["last"], last))
+    if which == "primary":
+        if h["ents"] < 2 or h["ents"] + esec > h["first"]:
+            fails.append("primary GPT header: first usable LBA %d inside the GPT (entries at LBA %d, %d sectors)"
+                         % (h["first"], h["ents"], esec))
+    elif h["ents"] <= h["last"] or h["ents"] + esec > last:
+        fails.append("backup GPT header: entry array at LBA %d (%d sectors) not between the last usable LBA %d "
+                     "and the backup header (LBA %d)" % (h["ents"], esec, h["last"], last))
+
+
 def cmd_check(args):
     _regions, table, boot, disk_end, plan_fails, _n = plan(args)
     # The plan's own failures (an overlap, flash.bin off IMX_BOOT_SEEK) stand:
@@ -353,7 +372,13 @@ def cmd_check(args):
                 fails.append("primary GPT header: backup LBA %d, image ends at LBA %d" % (h["alt"], last))
             if boot["diskid"] and h["disk"] != boot["diskid"]:
                 fails.append("disk GUID %s, wks --diskid %s" % (h["disk"], boot["diskid"]))
+            check_bounds(h, last, fails, "primary")
             ents = read_entries(img, h, fails, "primary")
+            for e in ents:
+                if e["sectors"] < 1 or e["start"] < h["first"] or e["start"] + e["sectors"] - 1 > h["last"]:
+                    fails.append("entry %d (%s): LBA %d..%d outside the usable range %d..%d"
+                                 % (e["index"], e["name"], e["start"], e["start"] + e["sectors"] - 1,
+                                    h["first"], h["last"]))
             byidx = {e["index"]: e for e in ents}
             for t in table:
                 e = byidx.pop(t["num"], None)
@@ -373,6 +398,10 @@ def cmd_check(args):
                     fails.append("backup GPT header: my/alternate LBA %d/%d" % (b["my"], b["alt"]))
                 if b["ecrc"] != h["ecrc"] or b["disk"] != h["disk"]:
                     fails.append("backup GPT header: entries CRC or disk GUID differ from the primary")
+                check_bounds(b, last, fails, "backup")
+                for k in ("first", "last", "n", "esize"):
+                    if b[k] != h[k]:
+                        fails.append("backup GPT header: %s %d, primary %d" % (k, b[k], h[k]))
                 read_entries(img, b, fails, "backup")
     for t in table:
         print("ENTRY %d %-12s start=%d sectors=%d guid=%s" % (t["num"], t["name"], t["start"], t["sectors"], t["guid"]))

@@ -110,9 +110,14 @@ for i, (g, n, s, c) in enumerate(rows):
 ecrc = zlib.crc32(ents)
 
 
-def header(my, alt, at):
+# bounds: both headers claim usable LBAs past the image end, CRCs valid.
+# bounds-backup: only the backup's last usable LBA differs, CRCs valid.
+usable_last = total + 100 if mutation == "bounds" else total - 34
+
+
+def header(my, alt, at, lu=usable_last):
     h = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0,
-                              my, alt, 34, total - 34,
+                              my, alt, 34, lu,
                               uuid.UUID(boot["diskid"]).bytes_le, at, 128, 128, ecrc))
     struct.pack_into("<I", h, 16, zlib.crc32(bytes(h)))
     return h
@@ -135,7 +140,7 @@ with open(out, "wb") as f:
     f.seek((last - 32) * S)
     f.write(ents)
     f.seek(last * S)
-    f.write(header(last, 1, last - 32))
+    f.write(header(last, 1, last - 32, total - 40 if mutation == "bounds-backup" else usable_last))
     if mutation == "truncate":
         f.truncate((total - 1) * S)
 PY
@@ -163,6 +168,13 @@ mk shift && chk shift
 check "check: shifted start" 1 "FAIL entry 2 (root): start"
 mk extra && chk extra
 check "check: extra entry" 1 "FAIL entry 4 (extra): extra"
+mk bounds && chk bounds
+check "check: last usable LBA past the image end, CRCs valid" 1 \
+	"FAIL primary GPT header: last usable LBA" "FAIL backup GPT header: last usable LBA" \
+	"at or past the backup header" "SUMMARY wic-check: FAIL"
+mk bounds-backup && chk bounds-backup
+check "check: backup usable range differs from the primary, CRCs valid" 1 \
+	"FAIL backup GPT header: last " "SUMMARY wic-check: FAIL"
 mk truncate && chk truncate
 check "check: truncated image" 1 "FAIL backup GPT header missing at the image end"
 
