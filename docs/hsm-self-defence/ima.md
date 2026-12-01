@@ -157,8 +157,11 @@ dependencies) does board validation item 4 offline:
    `--log binary_runtime_measurements`). Both must pass with the same replay
    value.
 
-What `check` does: it accepts only `ima-ng` entries on PCR 10 and fails on any
-other template, PCR, bad hex, short or overlong record, naming the entry. It
+What `check` does: it accepts `ima-ng` and `ima-sig` entries on PCR 10 and
+fails on any other template, PCR, bad hex, short or overlong record, naming
+the entry. The kernel writes a space in a path as `_`, so manifest paths are
+compared in that form; two manifest paths that read alike fail. An empty list
+is an unreadable input. It
 recomputes every template digest from the entry's data (in bypass that is the
 only integrity the list carries), replays the list and prints the value. With
 `--expect-bypass` the first entry must be `boot_aggregate` with a zero hash,
@@ -183,14 +186,17 @@ list with the right hashes, and nothing anchors it (see
 
 Source of the binary layout: the pinned linux-imx tree was not available to
 the lane that wrote the checker, so the layout is upstream's: the `ima-ng`
-fields from the kernel's IMA templates documentation
+and `ima-sig` fields from the kernel's IMA templates documentation
 (`Documentation/security/IMA-templates.rst`: `d-ng` is `<algo>:` then the
-digest, `n-ng` the path) and the record framing of upstream
+digest, `n-ng` the path, `sig` the file signature) and the record framing of upstream
 `security/integrity/ima/ima_fs.c` (`ima_measurements_show`: PCR index, template
 digest, name length and name, data length and data; each field a length then
 its bytes; little-endian on the board). It has not been checked at the pinned
 revision: the first board run confirms it when the ASCII and binary copies
-give the same replay.
+give the same replay. The test
+[`test/ima_log_check_test.sh`](../../test/ima_log_check_test.sh) holds a
+fixture written byte by byte from that description, with its template
+digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 
 ## What IMA cannot show
 
