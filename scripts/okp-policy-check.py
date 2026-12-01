@@ -23,7 +23,7 @@ Each record has a "step":
   list of strings (empty means none); absent, null or any other type is not
   committed.
 - counter_fuse_config (RM00284 section 3.24): the monotonic counter fuses are
-  configured once. A fuse write is irreversible: it needs a recorded
+  configured once. A fuse write is irreversible: it needs the owner's
   explicit approval ("owner_approval", a non-empty reference), the outcome
   "status": "ok" (as for key_exchange; absent, null, "error", any other
   string or a non-string fails and completes nothing) and runs at

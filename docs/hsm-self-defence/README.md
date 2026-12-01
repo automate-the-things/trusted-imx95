@@ -14,7 +14,7 @@ These are this project's design constraints for the folder, not vendor statement
   lose keys. A tamper response never uses a life-cycle or fuse action.
 - The J6 header does not reach the tamper pads as the board ships. The rework that connects it must remove the I2C
   links before fitting the tamper links; fitting both would tie a 3.3 V bus to the 1.8 V tamper pads. The rework waits
-  on the i.MX 95 Security Reference Manual and on approval.
+  on the i.MX 95 Security Reference Manual and on the owner's explicit approval.
 - The Cortex-A55 is the side under attack, so it is a witness only: it never decides or issues a key deletion
   ([a55-tamper-response-design.md](a55-tamper-response-design.md)), and the production image disables debugfs
   ([a55-self-defence-design.md](a55-self-defence-design.md)).

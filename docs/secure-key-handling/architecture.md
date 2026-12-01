@@ -173,7 +173,7 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 - The SE051 never holds a copy or backup of an enclave key.
 - If it is unused, it still has its default SCP03 keys, so it is confirmed disabled and holds no project key.
 - If it is used, Linux never holds its SCP03 keys: OP-TEE does, and SCP03 is on before OP-TEE leaves the secure world.
-  Rotating the SCP03 keys is a one-time NVM change that needs approval, and more than one user reaches the part only
+  Rotating the SCP03 keys is a one-time NVM change that needs the owner's approval, and more than one user reaches the part only
   through NXP's middleware.
 
 ### Algorithms

@@ -7,7 +7,8 @@ The board has a firmware TPM 2.0, so that it is provisioned like any other syste
 workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #140.
 
 Documentation only: nothing here is run, scripted or provisioned. In particular, no RPMB key is programmed and no
-fuse is touched; the RPMB key is a provisioning-station step after OEM close.
+fuse is touched; the RPMB key is a provisioning-station step after OEM close, a one-time, irreversible step that is the
+owner's decision alone.
 
 Sources are the documents in [references/](../references/README.md) and public upstream projects named in the
 text. A version not yet chosen is marked **to be pinned**; a fact no source read here gives is marked

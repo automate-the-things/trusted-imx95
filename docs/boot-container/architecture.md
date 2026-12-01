@@ -106,7 +106,7 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 
 ### Release acceptance
 
-- A container is accepted on host checks against an SRK hash and policy record approved independently of the build and
+- A container is accepted on host checks against an SRK hash and policy record the owner approved independently of the build and
   kept outside it. The build's own output is never the reference, and a missing record is a rejection
   ([signing-pipeline.md](signing-pipeline.md#policy-check)). The reference values state explicitly that no SRK is
   revoked and what the current floor is.

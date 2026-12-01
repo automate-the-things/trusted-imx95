@@ -107,7 +107,7 @@ OP-TEE, set on each OP-TEE make:
 |---|---|
 | `PLATFORM=imx-mx95evk CFG_ARM64_core=y` | The i.MX 95 flavour; a 64-bit core |
 | `CFG_TEE_CORE_LOG_LEVEL=0 CFG_TEE_TA_LOG_LEVEL=0` | The release recipe's log levels |
-| `CFG_REE_FS=y CFG_RPMB_FS=n` | Secure storage on the REE file system by default. RPMB needs its key programmed, once and irreversibly ([ftpm/README.md](../ftpm/README.md#nv-storage)) |
+| `CFG_REE_FS=y CFG_RPMB_FS=n` | Secure storage on the REE file system by default. RPMB needs its key programmed, once and irreversibly: the owner's decision ([ftpm/README.md](../ftpm/README.md#nv-storage)) |
 | `CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n` | No TA is loaded from the file system. The PTA that installs TAs into REE FS storage needs REE FS TA support and would not link |
 | `CFG_PKCS11_TA=y` | The PKCS#11 TA (already the default; stated) |
 | `CFG_TZDRAM_START=0x8C000000 CFG_TZDRAM_SIZE=0x02000000` | OP-TEE's secure DRAM window, from the lock's `BL32_BASE` and `BL32_SIZE`, the same pair the BL31 make call gets as `BL32_BASE=` and `BL32_SIZE=`. Proposed: NXP's vendor defaults, so no built byte changes. The two builds must agree, or OP-TEE would run in memory the normal world can reach; the unit test checks every make call carries the lock's pair. Offline, the window must lie inside `SM_SECURE_BASE` to `SM_SECURE_END`; that no non-secure DDR grant of the SM configuration reaches into that range is checked by every `make system-manager` build (the `SM_SECURE_BASE` row above), not offline |

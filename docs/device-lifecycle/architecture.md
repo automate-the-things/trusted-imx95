@@ -77,7 +77,7 @@ provisional with the rest of this file. They fix no root, binding or wire format
 - Certificate revocation and the revoked device record cannot be undone and are done only once the board is certain
   to be retired, certificate revocation list first
   ([decommission-runbook.md](decommission-runbook.md#order-of-steps)). Field return and any other chip state move stay
-  out of scope, and no decommission step is scripted until a procedure is approved.
+  out of scope, and no decommission step is scripted until the owner approves a procedure.
 
 ## Open items for go-xkms
 

@@ -45,7 +45,7 @@ Columns: what sits there, where, who writes it, source. "Unconfirmed" is the ans
 | What | Offset | Written by | Source |
 |------|--------|------------|--------|
 | The fTPM's NV, only if RPMB is chosen over the REE file system | addressed by RPMB block, not by byte offset; layout unconfirmed | OP-TEE through `tee-supplicant`; the production NV is written after OEM close by the provisioning station | F (storage table) |
-| The RPMB authentication key | the device's key register | Nothing in this repository writes it. Programming it is one-time and irreversible, and needs explicit approval | F §open questions |
+| The RPMB authentication key | the device's key register | Nothing in this repository writes it. Programming it is one-time and irreversible, and is the owner's decision | F §open questions |
 
 ### User area
 

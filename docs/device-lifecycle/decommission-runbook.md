@@ -2,7 +2,7 @@
 
 > **Status: PROPOSED, documentation only; nothing here is scripted, and no step is run on a development board** · Row: device-lifecycle · Issue: #177
 
-This runbook orders the decommission steps of a board and says who does what. It is not scripted yet.
+This runbook orders the decommission steps of a board and says who does what. It is not scripted until the owner approves.
 
 ## Scope and defaults
 
@@ -41,12 +41,13 @@ Step 3:
 
 - Delete every key in the enclave key store with a deletion the enclave acknowledges for both the strict (sync) flag and the monotonic flag, as SPEC row `secure-key-handling` requires; close the store; remove the `nvm_daemon` storage directory.
 - **Unresolved validation.** Whether the enclave rejects a restored pre-deletion blob after a reset is not yet shown. Until that is validated on hardware, the wipe is treated as recoverable, and a board is not called sanitised, and is not released as sanitised, after step 3 alone.
-- The firmware TPM's NV and the PKCS#11 state live in the root file system and go with it, as [docs/SPEC.md](../SPEC.md) and [docs/ftpm/README.md](../ftpm/README.md#nv-storage) state; they are not restated here. On a board whose TPM data lives in the root file system, a cleared or erased root file system also ends the board's TPM identity (ftpm re-provisioning). A board with RPMB-backed fTPM storage ([docs/ftpm/README.md](../ftpm/README.md)) keeps its TPM identity across a root file system erase, and is not called sanitised until an approved RPMB disposal procedure exists; this runbook describes no RPMB step.
+- The firmware TPM's NV and the PKCS#11 state live in the root file system and go with it, as [docs/SPEC.md](../SPEC.md) and [docs/ftpm/README.md](../ftpm/README.md#nv-storage) state; they are not restated here. On a board whose TPM data lives in the root file system, a cleared or erased root file system also ends the board's TPM identity (ftpm re-provisioning). A board with RPMB-backed fTPM storage ([docs/ftpm/README.md](../ftpm/README.md)) keeps its TPM identity across a root file system erase, and is not called sanitised until an owner-approved RPMB disposal procedure exists; this runbook describes no RPMB step.
 
 Step 6a (the rest of the storage):
 
 - The eMMC wipe method and its effect on the media are **to be validated**; this page names no method.
-- RPMB: nothing to wipe while RPMB is unused; this runbook programs, wipes and enables nothing there.
+- RPMB: nothing to wipe while RPMB is unused. RPMB stays with the owner; this runbook programs, wipes and enables
+  nothing there.
 
 ## Control-plane steps
 
@@ -61,10 +62,12 @@ Steps 1, 4, 5 and 7 are requests to go-trusted-platform (issue #884). Verb: none
 
 ## Not in this runbook
 
-- 6b (field return) and 6c (retire for good by a chip state move): moves of the chip's state, treated as one-way. They stay not recommended, and this page gives no instruction for them.
+- 6b (field return) and 6c (retire for good by a chip state move): moves of the chip's state, treated as one-way. They stay not recommended pending the owner's decision, and this page gives no instruction for them.
 - Any fuse or chip-state change on any board.
 - RPMB: no key, no wipe, no enablement.
 - A script, or a go-trusted-platform verb.
+
+Both wait for the owner.
 
 ## Evidence of completion
 

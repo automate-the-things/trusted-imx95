@@ -4,10 +4,11 @@
 > The detail of the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
 Every statement below cites a document and section listed in [references/README.md](../references/README.md).
-A fact the documents do not give is under [Missing](#missing); a choice not yet made is under
+A fact the documents do not give is under [Missing](#missing); a choice the owner has not made is under
 [Open questions](#open-questions). No key, fuse address or fuse value appears here.
 
-This file is documentation only: it describes the flow and runs nothing against a device.
+This row is blocked on the owner's approval ([SPEC.md](../SPEC.md), `oem-key-provisioning` row). This file is
+documentation only: it describes the flow and runs nothing against a device.
 
 ## Problem
 
@@ -43,11 +44,11 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
 ## Life-cycle close
 
 - The device's life cycle moves from OEM open to OEM closed through the enclave (RM00284 §3.23).
-- **Irreversible. Needs explicit, recorded approval before it is run on any device.** Closing the life cycle is a
+- **Irreversible. Needs the owner's explicit approval before it is run on any device.** Closing the life cycle is a
   one-way step; this project treats it as irreversible.
 - **Station only:** the life cycle is closed only at the provisioning station, never on a development board.
   Provisioning runs at that station. RPMB key programming for the [ftpm](../ftpm/README.md) row follows OEM close
-  at that station, and nothing in this repository performs it.
+  at that station; it is the owner's decision alone and nothing in this repository performs it.
   No script and no build target closes the life cycle; `test/no_lifecycle_close_test.sh` fails the build if a
   script, make target or workflow in this repository runs a life-cycle change or a fuse write.
 - What closing the life cycle enforces on the i.MX 95, at boot and in the enclave, is defined by IMX95RM Rev. 7
@@ -57,7 +58,7 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
 ## Monotonic counter fuses
 
 - The enclave's monotonic counter fuses are configured once (RM00284 §3.24).
-- **Irreversible. Needs explicit, recorded approval before it is run on any device.** Configuring them is a fuse
+- **Irreversible. Needs the owner's explicit approval before it is run on any device.** Configuring them is a fuse
   write (RM00284 §3.24).
 - The anti-rollback floor of the `boot-container` row follows this counter (RM00284 §3.24; [SPEC.md](../SPEC.md),
   `boot-container` row; IMX95RM Rev. 7 §13.12.2). This file names no fuse word or layout for the counter (see
@@ -66,7 +67,7 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
 ## Host-side SRK hash check
 
 A host-side check compares the SRK table hash of a public SRK set with an expected value; it programs nothing
-([srk-hash-check.md](srk-hash-check.md), provisional). Programming the hash is not scripted in this repository.
+([srk-hash-check.md](srk-hash-check.md), provisional). Programming the hash is the owner's decision alone.
 
 A host-side test builds and verifies a key-exchange signed message on a test SRK set; it sends nothing to a device
 ([key-exchange-msg.md](key-exchange-msg.md); wrapped-key blob format on test keys: [key-import-tlv.md](key-import-tlv.md), provisional).
@@ -91,8 +92,8 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
   `warnings` field must be present and a list (empty means none), so an absent, null or non-list `warnings` is
   not committed;
 - `counter_fuse_config` (RM00284 §3.24) and `lifecycle_close` from OEM open to OEM closed through the enclave
-  (RM00284 §3.23) each carry a recorded approval and run at most once (the approval reference is the trace field
-  `owner_approval`), and complete the run only with the outcome
+  (RM00284 §3.23) each carry a recorded owner approval and run at most once (the approval reference is the trace
+  field `owner_approval`), and complete the run only with the outcome
   `"status": "ok"` (an absent, null, error, unknown or non-string status fails and completes nothing); a fuse write is accepted only when
   `already_configured` is present and the JSON boolean false, so fuses already configured, or a prior state that
   is absent, null or not a boolean, are not written;
@@ -109,15 +110,15 @@ keep and break the row.
 
 ## Order of the steps
 
-The steps that cannot be undone are marked; each needs explicit, recorded approval ([SPEC.md](../SPEC.md),
-`oem-key-provisioning` row; RM00284 §3.23, §3.24).
+The steps that cannot be undone are marked; each needs the owner's explicit approval. The row is blocked on that
+approval ([SPEC.md](../SPEC.md), `oem-key-provisioning` row; RM00284 §3.23, §3.24).
 
 | Step | Source | Reversible | Where it runs |
 |---|---|---|---|
 | Key exchange with the enclave | AN14861 §2, §5.2; RM00284 §3.20 | Not given (see [Missing](#missing)) | Provisioning station only; the repository holds a host-side exercise on test keys only ([key-exchange-msg.md](key-exchange-msg.md)) |
 | Import of the wrapped OEM key into the key store | AN14861 §5.3; RM00284 §3.2.6.3 | Not given (see [Missing](#missing)) | Provisioning station only; the repository holds a host-side exercise on test keys only ([key-import-tlv.md](key-import-tlv.md)) |
-| Configure the monotonic counter fuses | RM00284 §3.24 | No: fuse write, explicit approval | Provisioning station only; never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
-| Move the life cycle from OEM open to OEM closed | RM00284 §3.23 | No: life-cycle close, explicit approval | Provisioning station only; never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
+| Configure the monotonic counter fuses | RM00284 §3.24 | No: fuse write, owner's explicit approval | Provisioning station only; never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
+| Move the life cycle from OEM open to OEM closed | RM00284 §3.23 | No: life-cycle close, owner's explicit approval | Provisioning station only; never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
 
 The order of the last two steps relative to each other, and relative to the key import, is not given by the
 SPEC row's citations (see [Missing](#missing)); the table lists them in the SPEC row's order, not as a decision.
@@ -155,7 +156,7 @@ This custody does not rely on a blob being useless on another device.
 
 ### Fuse writes and the SRK hash
 
-- Every fuse write needs explicit, recorded approval and runs only at the provisioning station. This covers the SRK
+- Every fuse write needs the owner's explicit, recorded approval and runs only at the provisioning station. This covers the SRK
   hash, any post-quantum SRK hash, debug, boot configuration, lock fields, the monotonic counter and firmware
   version commits. So does every life-cycle move, to OEM closed or to OEM locked; OEM locked is not planned. Fuses
   are one-time programmable (IMX95RM Rev. 7 §5.1.1, §5.3).
