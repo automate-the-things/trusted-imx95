@@ -127,6 +127,10 @@ for mut in muts:
     elif name == "xkmsd-symlink":
         ln("etc/xkms/xkmsd.yaml", "/var/lib/xkms/config.yaml")
         f("var/lib/xkms/config.yaml", b"log:\n  level: info\n", 0o640, 999, 999)
+    elif name == "xkmsd-chain":
+        ln("etc/xkms/xkmsd.yaml", "/var/lib/xkms/current")
+        ln("var/lib/xkms/current", "/etc/xkms-safe.yaml")
+        f("etc/xkms-safe.yaml", b"log:\n  level: info\n", 0o640, 0, 999)
     elif name == "xkmsd-dangling":
         ln("etc/xkms/extra.yaml", "/var/lib/missing.yaml")
     elif name == "xkmsd-enabled":
@@ -326,6 +330,11 @@ audit --tar "$TMP_ROOT/xkmsd-symlink.tar"
 check "a root-owned config link to an xkmsd-owned file fails on the target and its directory" 1 \
 	"FAIL xkmsd-perms: /var/lib/xkms/config.yaml writable by others than root: owned by uid 999" \
 	"FAIL xkmsd-perms: /var/lib/xkms writable by others than root: owned by uid 999"
+mk xkmsd-chain.tar xkmsd-chain
+audit --tar "$TMP_ROOT/xkmsd-chain.tar"
+check "a config link through an intermediate link in an xkmsd-owned directory fails on that directory" 1 \
+	"FAIL xkmsd-perms: /var/lib/xkms writable by others than root: owned by uid 999"
+[[ $OUT == *"/etc/xkms-safe.yaml writable"* ]] && fail "the root-owned final target is not a finding" "$OUT"
 mk xkmsd-dangling.tar xkmsd-dangling
 audit --tar "$TMP_ROOT/xkmsd-dangling.tar"
 check "a config link that does not resolve inside the archive fails" 1 \

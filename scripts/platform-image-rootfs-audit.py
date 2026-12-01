@@ -207,8 +207,12 @@ def read_archive(path):
     return members
 
 
-def resolve(members, path):
-    """Follows symbolic links inside the archive; returns the final path or None on a loop."""
+def resolve(members, path, trail=None):
+    """Follows symbolic links inside the archive; returns the final path or None on a loop.
+
+    With trail (a list), every archive path the walk passes through, each
+    directory and each link on the way, is appended to it in order.
+    """
     parts = [p for p in path.split("/") if p not in ("", ".")]
     out = []
     hops = 0
@@ -218,7 +222,10 @@ def resolve(members, path):
             if out:
                 out.pop()
             continue
-        m = members.get("/".join(out + [p]))
+        here = "/".join(out + [p])
+        m = members.get(here)
+        if trail is not None and m is not None:
+            trail.append(here)
         if m is not None and m.kind == "sym":
             hops += 1
             if hops > 40:
@@ -635,14 +642,16 @@ def check_xkmsd_perms(rep, members):
     # Check i. xkmsd_git.bb do_install: /usr/bin/xkmsd 0755 and /etc/xkms
     # 0750 root:xkmsd with xkmsd.yaml 0640 root:xkmsd. Whoever can write the
     # binary or its configuration runs code or changes policy as xkmsd.
-    # Symbolic links are followed, at the top and below /etc/xkms: the target
-    # and every directory above it must be root's alone, and a link that does
-    # not resolve inside the archive fails.
+    # Symbolic links are followed, at the top and below /etc/xkms: the target,
+    # every directory above it and every directory and link passed through on
+    # the way (an intermediate link's directory too) must be root's alone, and
+    # a link that does not resolve inside the archive fails.
     c = "xkmsd-perms"
     rep.start()
     targets = []
     seen = set()
     links = []
+    passed = set()
 
     def add(real):
         if real in seen:
@@ -653,14 +662,22 @@ def check_xkmsd_perms(rep, members):
             return
         for n in sorted(x for x in members if x.startswith(real + "/")):
             if members[n].kind == "sym":
-                links.append(n)
                 follow(n, f"{show(n)} -> {members[n].linkname} does not resolve inside the archive")
             elif n not in seen:
                 seen.add(n)
                 targets.append(n)
 
     def follow(p, missing):
-        real = resolve(members, p)
+        # Every directory and link the walk passes through counts: whoever
+        # can replace one of them redirects the path.
+        trail = []
+        real = resolve(members, p, trail)
+        for t in trail:
+            if members[t].kind == "sym":
+                if t not in links:
+                    links.append(t)
+            else:
+                passed.add(t)
         if real is None or real not in members:
             rep.line("FAIL", c, missing)
             return
@@ -671,7 +688,7 @@ def check_xkmsd_perms(rep, members):
     for n in links:
         if members[n].uid != 0:
             rep.line("FAIL", c, f"{show(n)} writable by others than root: owned by uid {members[n].uid}")
-    parents = set()
+    parents = set(passed)
     for n in targets + links + ["usr/bin/xkmsd", "etc/xkms"]:
         parts = n.split("/")
         parents.update("/".join(parts[:i]) for i in range(1, len(parts)))
