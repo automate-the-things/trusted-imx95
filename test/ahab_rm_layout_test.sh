@@ -54,10 +54,21 @@ def container(start, entries, srk_set=2, flags_extra=0):
     elif mut != "sig-align-4":
         sig_at = (sig_at + 7) & ~7
     sig = bytes([0x00, 0x68, 0x00, 0xD8, 0, 0, 0, 0]) + hashlib.sha384(b"fake sig").digest() * 2
-    sb_len = sig_at + len(sig)
+    # a55-big: the second container's signature block ends in 16 KB of zero padding,
+    # so that header is over 16 KB and every other rule still holds.
+    pad = 0x4000 if mut == "a55-big" and start == SLOT else 0
+    sb_len = sig_at + len(sig) + pad
+    if mut == "sig-overlap":
+        # The SRK array's length and its SRK data's length run on through the
+        # signature: the two parts share bytes, the table and its hash unchanged.
+        extra = sb_len - 0x10 - len(arr)
+        a2 = bytearray(arr)
+        struct.pack_into("<H", a2, 1, len(arr) + extra)
+        struct.pack_into("<H", a2, len(arr) - 0x68 + 1, 0x68 + extra)
+        arr = bytes(a2)
     sb = bytes([0x01]) + struct.pack("<H", sb_len) + bytes([0x90])
     sb += struct.pack("<HHHHI", 0, 0x10, sig_at, 0, 0)
-    sb += arr + bytes(sig_at - 0x10 - len(arr)) + sig
+    sb += arr + bytes(sig_at - 0x10 - len(arr)) + sig + bytes(pad)
     length = sigoff + sb_len
     ver = 0x03 if mut == "version" and start == 0 else 0x02
     tag = 0x88 if mut == "tag" and start == 0 else 0x87
@@ -85,8 +96,10 @@ if mut == "dup-kind":
     specs.append([("m33b", 0x1FFC0000, 0x1FFC0000, 0x113)])
 if mut == "ele-after":
     specs.append([("ele", 0, 0, 0x166 & ~0xF0 | 0x10)])
+if mut in ("a55-extra", "a55-big"):
+    specs.append([("a55b", 0x8A400000, 0x8A400000, 0x223)])
 nslots = len(specs)
-img = bytearray(SLOT * nslots)
+img = bytearray(SLOT * nslots + (0x8000 if mut == "a55-big" else 0))
 pos = len(img)
 tables = []
 for k, spec in enumerate(specs):
@@ -147,6 +160,7 @@ iv image-iv c0/e0
 sig-align sigblk-align c0/-
 srk-tag srk-table-tag c0/-
 srk-hash srk-hash c0/-
+sig-overlap sigblk-overlap c0/-
 dup-kind one-per-kind c1/-
 ele-after set-order c1/-
 m7-out m7-tcm c0/e1
@@ -185,6 +199,18 @@ check "profile: an SD image at 36 KB fails the boot offset" 1 "FAIL boot-offset 
 printf 'boot_device=sd\nboot_offset=0x108000\npage_size=512\n' >"$P3"
 rmc clean "$P3"
 check "profile: an SD image at 32 KB + 1 MB (the second set) passes" 0 "ok boot-offset -"
+# a55-own-container lifts only one-per-kind: the extra A55 container is still held to
+# header-size and oem-align.
+P4=$TMP_ROOT/a55.profile
+profile "$P4" a55-own-container
+gen a55-extra a55-extra
+rmc a55-extra "$P4"
+check "deviation: an extra A55-only OEM container passes when a55-own-container is listed" 0 \
+	"known deviation a55-own-container" "ok header-size c1/-" "ok oem-align c1/-" "rm-layout: OK, containers 2"
+gen m-a55-big a55-big
+rmc m-a55-big "$P4"
+check "mutant a55-big: the extra A55 container's header over 16 KB fails header-size" 1 \
+	"FAIL header-size c1/-" "rm-layout: FAIL"
 run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash 00
 check "srk-hash: a value that is not a SHA-512 is refused" 1 "FAIL srk-hash -"
 
