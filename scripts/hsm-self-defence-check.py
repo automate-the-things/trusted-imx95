@@ -25,12 +25,12 @@ TARGET = re.compile(r"^([A-Za-z0-9_.%/-]+)\s*:(?!=)")
 ROW = "hsm-self-defence"
 STATUS = "in progress"
 OPENING = ("The Cortex-A55 tamper detector and the IMA log are built in this repository "
-           "(#283, #284); the NPU model is a later row.")
+           "(owner, 2026-11-30); the NPU model is a later row.")
 FOLDER = "[hsm-self-defence/](hsm-self-defence/README.md)"
 # What the row says, phrase by phrase (docs/SPEC.md, Features).
 PHRASES = [
     "The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` "
-    "stay blocked until those rows land (#26), and "
+    "stay blocked until those rows land (owner decision, #26), and "
     "`make hsm-self-defence-check` refuses any build of them.",
     "The HSM device side of the tamper response",
     "trusted-firmware's `hsm-self-defence` row enforces on the Cortex-M7",
@@ -38,7 +38,7 @@ PHRASES = [
     "NXP's System Manager, whose configuration is this repository's (`system-manager-config`)",
     "the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown",
     "gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files",
-    "are still to be obtained",
+    "are with the owner to download",
 ]
 # The only make targets and scripts the row's name may carry: this check.
 ALLOWED_TARGETS = {"hsm-self-defence-check", "integration-test-hsm-self-defence"}

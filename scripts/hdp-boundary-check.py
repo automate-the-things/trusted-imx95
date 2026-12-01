@@ -14,7 +14,7 @@ Checks, each one line of output:
   defines the protocol, the two 1 GbE ports and the 10 GbE card on the
   Slim-SAS connector (UM12527 sections 1.2 and 2.18), the card is
   not in the kit and its documentation is missing, go-xkms #1521 owns the open
-  questions, and the HSM is an xkmsd node (decided, #24).
+  questions, and the HSM is an xkmsd node (owner decision, #24).
 - B2 missing: docs/references/README.md lists UM12527 and lists the 10 GbE
   expansion card documentation as missing, for the hsm-device-protocol row.
 - B3 no-protocol: no file in the tree defines a wire protocol (protocol schema
@@ -62,14 +62,14 @@ ROW_FACTS = (
     ("the card is not in the kit", "not in the board kit"),
     ("the card's documentation is missing", "documentation is missing"),
     ("go-xkms #1521 owns the open questions", "go-xkms #1521"),
-    ("the HSM is an xkmsd node", "(decided, #24)"),
+    ("the HSM is an xkmsd node", "(owner decision, #24)"),
     ("the protocol is never defined here", "never defines"),
 )
 
 # Facts whose reference must sit in the same sentence or bullet as the statement
 # itself: (what, reference, statement pattern).
 ROW_SENTENCES = (
-    ("the HSM is an xkmsd node", "(decided, #24)", re.compile(r"\bHSM is an xkmsd node\b", re.IGNORECASE)),
+    ("the HSM is an xkmsd node", "(owner decision, #24)", re.compile(r"\bHSM is an xkmsd node\b", re.IGNORECASE)),
     ("go-xkms #1521 owns the open questions", "go-xkms #1521", re.compile(r"\bopen questions\b", re.IGNORECASE)),
 )
 # A sentence ends at ., ! or ? followed by whitespace, whatever the next character is

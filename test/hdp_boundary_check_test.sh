@@ -46,7 +46,7 @@ python3 - "$t/docs/SPEC.md" <<'EOF'
 import sys
 p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
-s = s.replace("The HSM is an xkmsd node (decided", "The HSM is a device (decided").replace("go-xkms's open questions (go-xkms #1521)", "go-xkms's questions (go-xkms #1521)")
+s = s.replace("The HSM is an xkmsd node (owner decision", "The HSM is a device (owner decision").replace("go-xkms's open questions (go-xkms #1521)", "go-xkms's questions (go-xkms #1521)")
 s = s.replace("which go-xkms still owns.", "which go-xkms still owns. The open questions are listed elsewhere.")
 open(p, "w", encoding="utf-8").write(s)
 EOF

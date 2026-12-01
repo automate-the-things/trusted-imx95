@@ -198,7 +198,7 @@ expect "the TPM target is wanted by multi-user.target" ncstr "$tpmt" 'WantedBy=m
 
 # SPEC row ftpm: the NV is kept on tee-data and erased by a full-image flash.
 # shellcheck disable=SC2016 # the backquotes are SPEC text, not an expansion
-expect "SPEC row ftpm carries the NV lifecycle clause" ncstr "$ROOT/docs/SPEC.md" 'the NV is kept on the `tee-data` partition and erased by a full-image flash;'
+expect "SPEC row ftpm carries the owner's NV lifecycle clause" ncstr "$ROOT/docs/SPEC.md" 'the NV is kept on the `tee-data` partition and erased by a full-image flash (owner, 2026-11-25);'
 expect "SPEC row ftpm no longer says a reflash loses the NV" none 'loses the NV when the root file system is reflashed' "$ROOT/docs/SPEC.md"
 expect "README says the NV cannot live on the read-only root" ncstr "$ROOT/docs/ftpm/README.md" 'why the NV cannot live on it'
 
