@@ -45,6 +45,7 @@ must change the board's `/proc/sys/kernel/random/boot_id`.
 | `diskfull.sh` | a filler leaves xkmsd `--margin-kib` (covering the blocks reserved for root when xkmsd runs as root; both reported), then writes go on until xkmsd reports no space; writes are acknowledged or refused promptly, xkmsd stays up, nothing acknowledged is lost, writes work again once the filler is removed | no no-space error within `--max-writes` writes or `--max-kib` KiB (the disk was never seen full), a hang, a crash, a loss, or no recovery. The filler `.burnin-filler` is removed on exit |
 | `concurrency.sh` | parallel clients racing on one key id: at most one create wins, concurrent signatures verify, delete leaves the key gone, unique-id writes all survive | two creates acknowledged, a failed or bad signature (each client needs one verified signature), a lost write |
 | `restart-load.sh` | restarts and `kill -9` while writers run: xkmsd comes back each time and no acknowledged write is lost | a restart that does not recover, or any loss (CRITICAL) |
+| `tlsposture.sh` | how the REST (8443) and gRPC (9443) ports set up TLS, from this host with `openssl s_client` and `curl` only (no ssh, needs no `xkmsctl`): TLS 1.0 and 1.1 refused; TLS 1.2 suites from a fixed list; the server certificate chains to `--tls-ca`, has an EC ≥ 256 or RSA ≥ 2048 key, no SHA-1/MD5 signature, more than `--min-days` (30) left and a SAN covering `--addr`; compression off. TLS 1.2/1.3, the accepted suites, ALPN `h2` on gRPC and the UI's security headers (HSTS, nosniff, frame restriction, a versioned `Server`) are INFO only. A check the host's openssl cannot make (it cannot offer TLS 1.0/1.1, or a listed suite) is a `SKIP`, named in the SUMMARY, never a PASS. Complements `netface.sh` (#302), which covers client certificates and unauthenticated routes | no TLS handshake on a port, TLS 1.0 or 1.1 accepted, a CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT or anonymous suite accepted under TLS 1.2, a certificate that does not chain, has a weak key or a SHA-1/MD5 signature, expires within `--min-days` or whose SAN misses the address, compression on, or a client-initiated renegotiation that succeeds |
 
 ## Running
 
@@ -52,6 +53,16 @@ must change the board's `/proc/sys/kernel/random/boot_id`.
     scripts/xkms/burnin/durability.sh <board>
     scripts/xkms/burnin/soak.sh --hours 8 <board>
     scripts/xkms/burnin/powerloss.sh --hard-reboot <board>
+    scripts/xkms/burnin/tlsposture.sh --addr <board address> --tls-ca <board CA bundle> \
+        --tls-cert <client cert> --tls-key <client key>
+
+`tlsposture.sh` takes the address, not the ssh target (default: the host of
+`--server`), and the TLS files from its own options or from `--tls-ca`,
+`--tls-cert` and `--tls-key` in `--ctl-args`. The client certificate is only
+for `GET /ui/`; the board's admin key stays on the board (see Board client
+below), so give a client credential the board accepts that may live on this
+host, or none: without one the handshake checks still run and the UI header
+check is a `SKIP`.
 
 ### Board client
 
@@ -81,4 +92,5 @@ None of the scripts touches fuses, the life cycle or RPMB.
 
 Written and linted; the scripts' own `--help` and `--dry-run` are tested. Only
 `functional.sh` has run, against a local embedded keystore; the rest await a
-run on the board.
+run on the board. `tlsposture.sh` has not run on the board yet; it is tested
+against local TLS fakes and mutants (`test/xkms_burnin_tls_test.sh`).
