@@ -116,6 +116,9 @@ OP-TEE, set on each OP-TEE make:
 | `CFG_TEE_CORE_DEBUG=n` | The core's debug code off; the pinned tree's `mk/config.mk:69` defaults it to `y` |
 | `CFG_CORE_ASLR=y` | Core address-space layout randomisation (`mk/config.mk:346`, default `y`; stated so no platform default drops it). Where the seed comes from on the board is checked in step (c) |
 | `CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y` | `-fstack-protector-strong` for the core and the TAs (`mk/config.mk:363`, `:369`); the fTPM TA gets the TA setting through the dev kit. `plat-imx/conf.mk` sets none of these four. `build-info.txt` records them (`optee-hardening:`) and the unit test checks every OP-TEE make call carries them |
+| `CFG_INSECURE=n` | A production configuration, not a developer one (#306). Defaulted `y` twice in the pinned tree: `core/arch/arm/plat-imx/conf.mk:8` and `mk/config.mk:1026` (comment at `:1007-1016`: products override it once the stubs are replaced). What it changes is in [Production configuration](#production-configuration-306) |
+| `CFG_ENABLE_EMBEDDED_TESTS=n` | No test code in the core (#306). `core/arch/arm/plat-imx/conf.mk:743-744` sets it `y` for every i.MX ("Enable embedded tests by default"); upstream's default is `n` (`mk/config.mk:586`). It drives `CFG_TEE_CORE_EMBED_INTERNAL_TESTS` (`mk/config.mk:589`: the core's test PTAs, `core/sub.mk:7`, `core/pta/sub.mk:1`) and `CFG_TA_BGET_TEST` (`mk/config.mk:595`) |
+| `CFG_WITH_SOFTWARE_PRNG=y` | Kept, stated (#306): the i.MX 95's ELE driver default (`core/drivers/crypto/ele/crypto.mk:26`), seeded from the ELE TRNG at boot. The ELE runtime RNG does not build with `CFG_INSECURE=n` at this pin; an open item, see [Production configuration](#production-configuration-306) |
 | `CFG_EARLY_TA=y` | Early TAs, linked into `tee.bin` |
 | `EARLY_TA_PATHS=<fTPM TA's stripped ELF>` | The fTPM TA, UUID `bc50d971-d4c9-42c4-82cb-343fb7f37896`, as an early TA (ruling 927) |
 | `CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee` | The PKCS#11 TA as an early TA too, so `tee.bin` carries both and neither depends on the root file system |
@@ -132,6 +135,58 @@ fetched `optee_os` tree. Its private half is public, so the signature proves not
 and is not loaded through the signature check. The build sets `CFG_REE_FS_TA=n`, so OP-TEE rejects every TA
 loaded from the file system and the public key is trusted for nothing. No key is in this repository and the build writes none to it. Replacing the key belongs to the
 `secure-key-handling` and `boot-container` rows.
+
+### Production configuration (#306)
+
+The generated `conf.mk` of both builds carried `CFG_INSECURE=y`, `CFG_ENABLE_EMBEDDED_TESTS=y` and
+`CFG_WITH_SOFTWARE_PRNG=y`: platform and upstream defaults the make line did not override. The citations below are
+`nxp-imx/imx-optee-os` at `OPTEE_COMMIT` (`99f40897`). Where a C file is named, what it does was checked on the built
+objects of a `CFG_INSECURE=n` build (their symbol tables, and the disassembly of `plat_rng_init`), not by quoting it.
+
+**`CFG_INSECURE=n`.** In this tree, for the `imx-mx95evk` flavour, the flag:
+
+- marks the boot as a developer configuration (`core/arch/arm/kernel/boot.c:1047`);
+- provides weak fallbacks that only an insecure build may link: an RNG seed without a hardware source
+  (`core/tee/tee_cryp_utl.c:208`) and a fixed hardware unique key (`core/kernel/otp_stubs.c:21`). With `n` the
+  i.MX 95 links the ELE driver's own instead (`core/drivers/crypto/ele/ele.c`: `plat_rng_init`,
+  `tee_otp_get_hw_unique_key`, `tee_otp_get_die_id`, `plat_get_aslr_seed`), and a platform without them would fail to
+  link rather than fall back;
+- lets the REE FS continue without RPMB rollback protection when that is not implemented
+  (`core/tee/tee_ree_fs.c:632`, `:667`); with `n` it does not. What this does on the board, for the `rpmb` build
+  before its RPMB key is programmed, is checked in step (c);
+- refuses a fixed ASLR seed, `CFG_CORE_ASLR_SEED` (`mk/config.mk:1028-1032`); this build sets none;
+- changes nothing else for this flavour: the `plat-imx/conf.mk:686-699` uses are for i.MX 6 and i.MX 8M only.
+
+It does not refuse the upstream default TA signing key: the `n` build signs the PKCS#11 TA with `keys/default_ta.pem`
+as before (see **TA signing key** above: early TAs only, `CFG_REE_FS_TA=n`). No owner key is needed for this
+change. The ELE derives the hardware unique key on the board; that it does so is part of step (c).
+
+**`CFG_ENABLE_EMBEDDED_TESTS=n`.** Removes the core's internal test PTAs and the TA heap allocator test (the table
+above). `CFG_TA_MBEDTLS_SELF_TEST` (`mk/config.mk:774`, default `y`, not tied to this flag) still compiles mbedTLS's
+self-test functions into the TA library; nothing calls them at run time. Not changed here.
+
+**`CFG_WITH_SOFTWARE_PRNG=y`, an open item.** The pinned tree has a hardware RNG driver for the i.MX 95: the ELE
+driver's `hw_get_random_bytes`, compiled when `CFG_WITH_SOFTWARE_PRNG=n`. It is not used, for two reasons:
+
+1. It does not build with `CFG_INSECURE=n` at this pin. With the software PRNG off, the ELE driver no longer defines
+   `plat_rng_init`, and `tee_cryp_init` (`core/tee/tee_cryp_utl.c:220`) still calls it. Only the insecure weak default
+   (`:208`) would satisfy the link: `undefined reference to 'plat_rng_init'`.
+2. NXP's makefile (`core/drivers/crypto/ele/crypto.mk:21-26`) says defects in the ELE firmware stop OP-TEE and the
+   Linux ELE driver from using the RNG at the same time, and so keeps the software PRNG; the ELE runtime RNG is safe
+   only with the Linux ELE driver off ([rng-survey](../secure-key-handling/rng-survey.md) §5.1, option (b)).
+
+With `y` the RNG is OP-TEE's software PRNG (`core/crypto.mk:80`), seeded once at boot by the ELE driver's
+`plat_rng_init`: it reads the seed from the ELE TRNG (`imx_ele_rng_get_random`), panics if that fails, and passes it
+to `crypto_rng_init`. That answers the seed-source question of the rng-survey (§9) for this build: hardware entropy,
+fail-closed, but no reseeding from the ELE afterwards. Switching to the ELE runtime RNG needs both a `plat_rng_init`
+for the `n` case (an OP-TEE patch or a later pin) and the Linux ELE driver's RNG use settled on the board.
+
+**The gate.** After the dev kit and the OP-TEE image are built, `scripts/secure-world-build.sh` reads each generated
+`conf.mk` and publishes nothing unless it shows `CFG_INSECURE=n`, `CFG_ENABLE_EMBEDDED_TESTS=n` and
+`CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`, so a pin or platform default that turns one back on stops the build. It
+prints `secure-world-build: optee conf.mk: CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`,
+and `build-info.txt` lists the three flags on its `optee-hardening:` line. `test/secure_world_build_test.sh` covers a
+passing `conf.mk` fixture and fixtures with each of the three set to `y`, or `CFG_INSECURE` empty.
 
 ## Reproducibility
 
@@ -186,7 +241,7 @@ The test fails when any pin, toolchain or wheel line of the lock, or any build a
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `1a4fd096d7233f04c887743fec16ac72ffea578bc0cf9a40b449abc0e4bd4fa8`
+Build configuration digest: `f910127626bd76845b9754356f2618e0f7c8fa4af15d1651a2240ad0abec2d94`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 

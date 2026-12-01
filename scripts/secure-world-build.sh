@@ -480,6 +480,15 @@ step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cr
 # and -fstack-protector-strong for the core and the TAs
 # (CFG_CORE_STACK_PROTECTOR_STRONG at :363, CFG_TA_STACK_PROTECTOR_STRONG at
 # :369). plat-imx/conf.mk sets none of these.
+# Production, not a developer configuration (#306): CFG_INSECURE=n (defaulted
+# y by plat-imx/conf.mk:8 and mk/config.mk:1026; insecure-only fallbacks such
+# as the weak RNG seed and HUK stubs then cannot link, so the ELE driver's own
+# must) and CFG_ENABLE_EMBEDDED_TESTS=n (plat-imx/conf.mk:744 sets it y; it
+# turns on the core's internal test PTAs and the TA bget test,
+# mk/config.mk:589,595). CFG_WITH_SOFTWARE_PRNG=y is the ELE driver's default
+# (core/drivers/crypto/ele/crypto.mk:26), stated: its seed comes from the ELE
+# TRNG. The ELE runtime RNG (=n) does not link with CFG_INSECURE=n at this pin
+# and NXP warns it clashes with the Linux ELE driver (docs/secure-world/build.md).
 optee_flags=(
 	PLATFORM="${pin[OPTEE_PLATFORM]}" CFG_ARM64_core=y
 	CROSS_COMPILE="$cross" CROSS_COMPILE64="$cross"
@@ -490,6 +499,7 @@ optee_flags=(
 	CFG_TZDRAM_START="${pin[BL32_BASE]}" CFG_TZDRAM_SIZE="${pin[BL32_SIZE]}"
 	CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y
 	CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y
+	CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y
 )
 # The TA dev kit the fTPM TA builds against.
 step optee-devkit vmake -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
@@ -501,6 +511,27 @@ step ftpm vmake -C "$src/ftpm" -j"$jobs" O="$bld/ftpm" CROSS_COMPILE="$cross" \
 step optee vmake -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
 	CFG_EARLY_TA=y EARLY_TA_PATHS="$bld/ftpm/$ftpm_uuid.stripped.elf" \
 	CFG_IN_TREE_EARLY_TAS="pkcs11/$pkcs11_uuid" all
+
+# The production gate (#306): the conf.mk OP-TEE generated, after its platform
+# and upstream defaults, must show the core not marked insecure and no test
+# code built in, for the dev kit the TAs build against and for tee.bin. A
+# pin or platform that forces another value stops the build here.
+optee_conf_required=(CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n)
+optee_conf_check() {
+	local conf=$1/conf.mk want name l v
+	[ -f "$conf" ] || die "${conf#"$bld"/}: OP-TEE wrote no conf.mk; nothing published"
+	for want in "${optee_conf_required[@]}"; do
+		name=${want%%=*} v=
+		while IFS= read -r l || [ -n "$l" ]; do
+			[[ "$l" == "$name="* ]] && v=${l#*=}
+		done <"$conf"
+		[ "$name=$v" = "$want" ] ||
+			die "${conf#"$bld"/}: $name=${v:-<unset>}, a production OP-TEE needs $want; nothing published"
+	done
+}
+optee_conf_check "$bld/optee-devkit"
+optee_conf_check "$bld/optee"
+echo "secure-world-build: optee conf.mk: ${optee_conf_required[*]}"
 
 # --- The artefacts -----------------------------------------------------------
 
@@ -526,7 +557,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "ftpm-nv: $nv (TRUSTED_IMX95_FTPM_NV; ${nv_flags[*]})"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
-	echo "optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y"
+	echo "optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
 	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"
