@@ -1,0 +1,107 @@
+# Auditing the built root file system (offline)
+
+Issue #318, part of the platform-image row (#204). Provisional, like the image
+itself (the image is pending the owner on #14).
+
+The image recipes say what goes into the root file system, and the existing
+tests check the recipe text; `make platform-image-verify` checks hashes, pins,
+manifests and SBOMs. None of them reads what came out. A setuid binary, an
+empty root password, a debug tool or a private key left in the rootfs of a
+key-custody device would pass all of them.
+`scripts/platform-image-rootfs-audit.py` reads the rootfs archive the build
+already writes (`IMAGE_FSTYPES += "tar"` in
+`platform-image/recipes-core/images/trusted-imx95-image.bb`) and reports what
+is in it. It changes no recipe and decides no policy: where a check needs a
+policy, it takes the survey's words or the recipe's own setting, and says so.
+
+**Not run on a real build yet; the coordinator runs it on the next
+platform-image build output.** It is proven against fixture archives only
+(`test/platform_image_rootfs_audit_test.sh`).
+
+## Running it
+
+```sh
+python3 scripts/platform-image-rootfs-audit.py \
+    --tar tmp/deploy/images/<machine>/<target>-<machine>.rootfs.tar \
+    [--profile production|debug] [--repo .]
+```
+
+The archive is the one in the build's deploy directory
+(`tmp/deploy/images/<machine>`), named `<target>-<machine>.rootfs*.tar*`, the
+pattern `scripts/platform-image-repro-check.sh` picks; `<target>` is
+`trusted-imx95-image` or `trusted-imx95-image-debug`. It reads `.tar`,
+`.tar.gz`, `.tar.xz` and `.tar.bz2` with Python's `tarfile`, and `.tar.zst`
+through `zstd -dc` when `zstd` is on `PATH` (exit 2 naming it when it is not).
+
+It never extracts anything to disk. It streams the archive once, keeping each
+member's type, mode, owner and link target, the first 8 KiB of every regular
+file, and the whole of the few small files a check reads (`/etc/passwd`,
+`/etc/shadow`, `/etc/group`, `/etc/ssh/*`, the xkmsd unit and its drop-ins).
+
+`--profile production` (the default) is for `trusted-imx95-image`; `--profile
+debug` is for `trusted-imx95-image-debug`, where debug tools and a root
+password are reported as INFO. `--repo DIR` compares the image's
+`xkmsd.service` with the repository's copy.
+
+Output is one line per finding, `PASS|FAIL|INFO <check>: <detail>`, a PASS line
+for each check with no failure, and `SUMMARY rootfs-audit: PASS|FAIL`. Exit 0
+when no check fails, 1 when one does, 2 on a usage error or an archive that
+cannot be read (missing, not a tar, no member, `zstd` missing or failing,
+`--repo` without the unit file). Paths are printed with control and non-ASCII
+characters escaped; file contents are never printed.
+
+## The checks
+
+| Check | FAIL when | Source |
+|---|---|---|
+| a. `setuid` | a regular file (or hard link) has the setuid or setgid bit and is not in the allow-list; each one is listed | hardening-survey section 8 (`NoNewPrivileges`, `RestrictSUIDSGID` in xkmsd's sandbox) and section 7 (nothing beyond what boot needs) |
+| b. `accounts` | `/etc/passwd` is missing or malformed; an account has an empty password field (in `passwd`, or in `shadow` behind an `x`); root has a usable password in the production profile (INFO in debug); an account other than root has uid 0. Login shells other than `nologin`, `false` and `sync` are INFO | trusted-imx95-image.bb (no image feature relaxes root login), trusted-imx95-image-debug.bb (`debug-tweaks` left out) |
+| c. `debug-tools` | in the production profile, a file in `bin`, `sbin`, `usr/bin`, `usr/sbin` or `usr/local/{bin,sbin}` named `gdb`, `gdbserver`, `strace`, `ltrace`, `tcpdump`, `tpm2` or `tpm2_*` (tpm2-tools), `opkg`, `rpm`, `dpkg`, `apt`, `apt-get`, `dnf`, `yum`, `apk`, a compiler (`cc`, `c++`, `tcc`, `gcc`, `g++`, `clang` with a target prefix or version suffix), or an `imx-test` / `unit_tests` directory. INFO in the debug profile. Shells present are INFO | hardening-survey section 7 (no `gdb`, `strace`, `imx-test`, package manager in production); trusted-imx95-image-debug.bb (`IMAGE_INSTALL:append`, `tools-debug package-management`) |
+| d. `private-keys` | a text file (no NUL byte in its first 8 KiB) has a PEM private-key header, or an OpenSSH one, at the start of a line in its first 8 KiB; the path is printed, never the contents | docs/SPEC.md secure-key-handling row: keys live in the enclave |
+| e. `world-writable` | a regular file is world-writable, or a directory is world-writable without the sticky bit | hardening-survey section 7 (read-only root); a writable file or directory lets any process replace what another runs |
+| f. `ownership` | a member's uid has no `/etc/passwd` entry or its gid no `/etc/group` entry, or either file is missing | the accounts the image defines (base-passwd, the `useradd` lines in xkmsd_git.bb) |
+| g. `sshd` | an OpenSSH `sshd` is present and its effective global configuration has `PasswordAuthentication yes`, `KbdInteractiveAuthentication yes` with `UsePAM yes`, or `PermitRootLogin yes` with either; its presence and settings are INFO | trusted-imx95-image.bb installs no ssh server |
+| h. `units` | the image does not match `SYSTEMD_AUTO_ENABLE` in `xkmsd_git.bb`: with `"disable"`, `xkmsd.service` is enabled (a link under `etc/systemd/system/*.wants/` or `*.requires/`); with `"enable"`, it is not; `xkmsd.service` is masked; no `xkmsd.service` unit file; with `--repo`, the unit differs from `platform-image/recipes-security/xkmsd/files/xkmsd.service` or a drop-in (`xkmsd.service.d/`) exists. The recipe is read from `--repo`, or from the checkout holding the script; a missing recipe or a value other than `enable`/`disable` exits 2. Every enabled unit is INFO | docs/SPEC.md `platform-image` (the board runs xkmsd); xkmsd_git.bb (`SYSTEMD_AUTO_ENABLE`); hardening-survey section 8 (the sandbox the unit carries) |
+| i. `xkmsd-perms` | `/usr/bin/xkmsd` or `/etc/xkms` is missing, or it or anything under `/etc/xkms` is owned by a uid other than 0, group-writable or world-writable | xkmsd_git.bb `do_install` (0755 binary, `/etc/xkms` 0750 root:xkmsd, `xkmsd.yaml` 0640) |
+
+The sshd configuration is read as `sshd` reads it: the first value of an
+option wins, `Include` is expanded where it stands (relative paths under
+`/etc/ssh`), and an option not set takes OpenSSH's default
+(`PasswordAuthentication yes`, `PermitRootLogin prohibit-password`,
+`KbdInteractiveAuthentication yes`, `UsePAM no`). Reading stops at the first
+`Match` block, which is not evaluated (INFO).
+
+## The setuid and setgid allow-list
+
+Empty. Booting the production image (systemd from `packagegroup-core-boot`,
+xkmsd, tee-supplicant) needs no setuid or setgid program, and xkmsd's unit
+sets `NoNewPrivileges=yes` and `RestrictSUIDSGID=yes`, so no such program could
+raise xkmsd's privileges. A real build may carry some (a `busybox.suid`, the
+D-Bus launch helper, `unix_chkpwd`); each one then FAILs until the owner
+decides (#14), and an entry goes into `SETUID_ALLOW` in the script with its
+reason.
+
+## xkmsd installed but not enabled, on purpose
+
+`xkmsd_git.bb` sets `SYSTEMD_AUTO_ENABLE:${PN} = "disable"`: the daemon
+refuses to start until an enclave backend exists, so the unit is installed
+disabled (Tenant ruling 2026-11-29), and the image-build row flips that one
+line later. Check h follows the recipe rather than a fixed rule: today it
+passes when `xkmsd.service` is installed and not enabled, and fails if
+something enables it anyway; once the recipe says `"enable"`, it fails when
+the unit is not enabled.
+
+## What it does not check
+
+- File capabilities (the `security.capability` extended attribute, which the
+  archive keeps in its pax records) are not read; a capability grants
+  privilege as a setuid bit does.
+- Device nodes and FIFOs are not checked for world-writability.
+- `dropbear`, if present, is reported but its options (on its command line)
+  are not read.
+- The install path of `imx-test` is matched by name only; its meta-imx recipe
+  was not read.
+- A PEM key that starts after the first 8 KiB of a file, or inside a binary
+  file, is not found.
+- It audits one archive; it does not check that the archive matches the wic
+  image (the reproducible-build check compares archives between builds).

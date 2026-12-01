@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+# scripts/platform-image-rootfs-audit.py: the offline audit of a built rootfs
+# archive. Every fixture archive is built here, at run time, in the temp dir,
+# by python3 tarfile with modes and owners set in the TarInfo (no root, nothing
+# committed); the private key is generated with openssl genpkey. A clean
+# production rootfs passes, and one mutant per check fails it.
+set -uo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+AUD="$ROOT/scripts/platform-image-rootfs-audit.py"
+UNIT_REL=platform-image/recipes-security/xkmsd/files/xkmsd.service
+UNIT="$ROOT/$UNIT_REL"
+RECIPE=platform-image/recipes-security/xkmsd/xkmsd_git.bb
+MK="$TMP_ROOT/mk.py"
+
+for tool in python3 openssl; do
+	command -v "$tool" >/dev/null || fail "$tool is not on PATH"
+done
+
+# mk.py <out> <unit file> [mutation[=arg]...]: a rootfs archive shaped like the
+# image's (members ./etc/..., as tar -C <rootfs> . writes them), compressed by
+# the suffix of <out> (.tar.zst is written uncompressed, for the zstd shim).
+cat >"$MK" <<'EOF'
+import io
+import sys
+import tarfile
+
+out, unit_path, *muts = sys.argv[1:]
+DASHES = "-" * 5
+
+
+def key_header(kind):
+    return (DASHES + "BEGIN " + kind + "PRIV" + "ATE KEY" + DASHES).encode()
+
+
+ELF = b"\x7fELF\x02\x01\x01\x00" + bytes(8)
+with open(unit_path, "rb") as fh:
+    unit = fh.read()
+passwd = ["root:x:0:0:root:/root:/bin/sh",
+          "daemon:x:1:1:daemon:/usr/sbin:/sbin/nologin",
+          "xkmsd:x:999:999::/var/lib/xkms:/sbin/nologin"]
+shadow = ["root:*:20000:0:99999:7:::", "daemon:*:20000:0:99999:7:::", "xkmsd:!:20000::::::"]
+group = ["root:x:0:", "daemon:x:1:", "xkmsd:x:999:"]
+entries = {}
+
+
+def d(p, mode=0o755, uid=0, gid=0):
+    entries[p] = ("dir", mode, uid, gid, None)
+
+
+def f(p, data, mode=0o644, uid=0, gid=0):
+    entries[p] = ("file", mode, uid, gid, data)
+
+
+def ln(p, target):
+    entries[p] = ("sym", 0o777, 0, 0, target)
+
+
+for p in ("", "bin", "etc", "etc/systemd", "etc/systemd/system",
+          "etc/systemd/system/multi-user.target.wants", "usr", "usr/bin", "usr/sbin", "usr/lib",
+          "usr/lib/systemd", "usr/lib/systemd/system", "var", "var/lib"):
+    d(p)
+d("root", 0o700)
+d("tmp", 0o1777)
+d("etc/xkms", 0o750, 0, 999)
+d("var/lib/xkms", 0o750, 999, 999)
+f("bin/busybox", ELF, 0o755)
+ln("bin/sh", "busybox")
+f("usr/bin/xkmsd", ELF, 0o755)
+f("usr/lib/systemd/system/xkmsd.service", unit)
+ln("etc/systemd/system/multi-user.target.wants/tee-supplicant.service",
+   "/usr/lib/systemd/system/tee-supplicant.service")
+f("etc/xkms/xkmsd.yaml", b"log:\n  level: info\n", 0o640, 0, 999)
+# A binary that carries the OpenSSH header as a string, as ssh-keygen does.
+f("usr/lib/libfake.so", ELF + b"\n" + key_header("OPENSSH ") + b"\n", 0o755)
+
+for mut in muts:
+    name, _, arg = mut.partition("=")
+    if name == "setuid":
+        f("usr/bin/newtool", ELF, 0o4755)
+    elif name == "setgid":
+        f("usr/bin/grouptool", ELF, 0o2755)
+    elif name == "empty-pw":
+        passwd.append("guest:x:1000:1000::/home/guest:/bin/sh")
+        shadow.append("guest::20000:0:99999:7:::")
+        group.append("guest:x:1000:")
+    elif name == "uid0":
+        passwd.append("toor:x:0:0::/root:/bin/sh")
+        shadow.append("toor:*:20000:0:99999:7:::")
+    elif name == "root-pw":
+        shadow[0] = "root:$6$fixture$" + "a" * 20 + ":20000:0:99999:7:::"
+    elif name == "tool":
+        f(arg, ELF, 0o755)
+    elif name == "key":
+        with open(arg, "rb") as fh:
+            f("etc/ssl/private/leak.pem", fh.read(), 0o600)
+    elif name == "sshkey":
+        f("root/id_test", key_header("OPENSSH ") + b"\nnot a key\n", 0o600)
+    elif name == "ww-dir":
+        d("var/spool", 0o777)
+    elif name == "ww-file":
+        f("usr/lib/notes.txt", b"notes\n", 0o666)
+    elif name == "orphan":
+        f("usr/lib/orphan", b"x\n", 0o644, 1234, 0)
+    elif name == "sshd":
+        f("usr/sbin/sshd", ELF, 0o755)
+        d("etc/ssh")
+        if arg == "rootpw":
+            f("etc/ssh/sshd_config", b"PermitRootLogin yes\nPasswordAuthentication yes\n")
+        elif arg == "keys":
+            f("etc/ssh/sshd_config", b"PermitRootLogin prohibit-password\n"
+              b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n")
+        elif arg == "include":
+            d("etc/ssh/sshd_config.d")
+            f("etc/ssh/sshd_config.d/10-local.conf", b"PasswordAuthentication no\n")
+            f("etc/ssh/sshd_config", b"Include sshd_config.d/*.conf\nPasswordAuthentication yes\n"
+              b"KbdInteractiveAuthentication no\n")
+    elif name == "xkmsd-enabled":
+        ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
+    elif name == "unit-differs":
+        f("usr/lib/systemd/system/xkmsd.service", unit + b"# changed\n")
+    elif name == "dropin":
+        d("etc/systemd/system/xkmsd.service.d")
+        f("etc/systemd/system/xkmsd.service.d/override.conf", b"[Service]\nUser=root\n")
+    elif name == "xkmsd-writable":
+        d("etc/xkms", 0o770, 0, 999)
+    elif name == "no-xkmsd":
+        del entries["usr/bin/xkmsd"]
+    else:
+        sys.exit(f"mk.py: unknown mutation {mut}")
+
+f("etc/passwd", ("\n".join(passwd) + "\n").encode())
+f("etc/shadow", ("\n".join(shadow) + "\n").encode(), 0o400)
+f("etc/group", ("\n".join(group) + "\n").encode())
+
+mode = {"gz": "w:gz", "xz": "w:xz", "bz2": "w:bz2"}.get(out.rsplit(".", 1)[-1], "w")
+with tarfile.open(out, mode, format=tarfile.PAX_FORMAT) as tf:
+    for p in sorted(entries):
+        kind, perm, uid, gid, data = entries[p]
+        ti = tarfile.TarInfo("./" + p if p else ".")
+        ti.mode, ti.uid, ti.gid, ti.mtime = perm, uid, gid, 0
+        if kind == "dir":
+            ti.type = tarfile.DIRTYPE
+            tf.addfile(ti)
+        elif kind == "sym":
+            ti.type, ti.linkname = tarfile.SYMTYPE, data
+            tf.addfile(ti)
+        else:
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+EOF
+
+# mk <name> [mutation...]: builds $TMP_ROOT/<name>.
+mk() {
+	local name=$1
+	shift
+	python3 "$MK" "$TMP_ROOT/$name" "$UNIT" "$@" || fail "mk.py $name $*"
+}
+audit() { run python3 "$AUD" "$@"; }
+
+mk clean.tar
+audit --tar "$TMP_ROOT/clean.tar" --repo "$ROOT"
+check "a clean production rootfs passes every check, the unit identical to the repo's" 0 \
+	"PASS setuid:" "PASS accounts:" "PASS debug-tools:" "PASS private-keys:" "PASS world-writable:" \
+	"PASS ownership:" "PASS sshd: no OpenSSH server" \
+	"PASS units: xkmsd.service installed, not enabled as $RECIPE sets SYSTEMD_AUTO_ENABLE \"disable\"" \
+	"identical to platform-image/recipes-security/xkmsd/files/xkmsd.service" "PASS xkmsd-perms:" \
+	"INFO units: enabled: multi-user.target.wants/tee-supplicant.service" "INFO accounts: login shell root: /bin/sh" \
+	"SUMMARY rootfs-audit: PASS"
+[[ $OUT == *"libfake.so"* ]] && fail "a binary holding the OpenSSH header string is not a key" "$OUT"
+
+# a. setuid and setgid files.
+mk setuid.tar setuid
+audit --tar "$TMP_ROOT/setuid.tar"
+check "a setuid binary not in the allow-list fails" 1 \
+	"FAIL setuid: /usr/bin/newtool setuid mode 4755 uid 0 gid 0, not in the allow-list" "SUMMARY rootfs-audit: FAIL"
+mk setgid.tar setgid
+audit --tar "$TMP_ROOT/setgid.tar"
+check "a setgid binary not in the allow-list fails" 1 "FAIL setuid: /usr/bin/grouptool setgid mode 2755"
+
+# b. accounts.
+mk empty-pw.tar empty-pw
+audit --tar "$TMP_ROOT/empty-pw.tar"
+check "an empty password field fails" 1 "FAIL accounts: guest has an empty password field" \
+	"INFO accounts: login shell guest: /bin/sh"
+mk uid0.tar uid0
+audit --tar "$TMP_ROOT/uid0.tar"
+check "a second uid-0 account fails" 1 "FAIL accounts: toor has uid 0: a second root account"
+mk root-pw.tar root-pw
+audit --tar "$TMP_ROOT/root-pw.tar"
+check "root with a usable password fails in production" 1 "FAIL accounts: root has a usable password (production profile)"
+audit --tar "$TMP_ROOT/root-pw.tar" --profile debug
+check "root with a usable password is INFO in the debug profile" 0 "INFO accounts: root has a usable password (debug profile)"
+
+# c. debug and admin tools.
+mk gdb.tar tool=usr/bin/gdb
+audit --tar "$TMP_ROOT/gdb.tar"
+check "gdb in the production profile fails" 1 "FAIL debug-tools: /usr/bin/gdb (debugger)"
+audit --tar "$TMP_ROOT/gdb.tar" --profile debug
+check "gdb in the debug profile is INFO" 0 "INFO debug-tools: /usr/bin/gdb (debugger)" "SUMMARY rootfs-audit: PASS"
+mk tools.tar tool=usr/bin/tpm2_getcap tool=usr/bin/opkg tool=usr/bin/aarch64-poky-linux-gcc tool=usr/sbin/tcpdump
+audit --tar "$TMP_ROOT/tools.tar"
+check "tpm2-tools, a package manager, a compiler and tcpdump fail in production" 1 \
+	"/usr/bin/tpm2_getcap (tpm2-tools)" "/usr/bin/opkg (package manager)" \
+	"/usr/bin/aarch64-poky-linux-gcc (compiler)" "/usr/sbin/tcpdump (packet capture)"
+
+# d. private keys, generated at run time; the contents are never printed.
+openssl genpkey -algorithm ED25519 -out "$TMP_ROOT/key.pem" 2>/dev/null || fail "openssl genpkey"
+mk key.tar "key=$TMP_ROOT/key.pem"
+audit --tar "$TMP_ROOT/key.tar"
+check "a PEM private key file fails, named by path" 1 "FAIL private-keys: /etc/ssl/private/leak.pem: PEM private-key header"
+mapfile -t keylines <"$TMP_ROOT/key.pem"
+[[ $OUT == *"${keylines[1]}"* ]] && fail "the audit printed the key's contents" "$OUT"
+mk sshkey.tar sshkey
+audit --tar "$TMP_ROOT/sshkey.tar"
+check "an OpenSSH private key file fails" 1 "FAIL private-keys: /root/id_test: OpenSSH private-key header"
+
+# e. world-writable.
+mk ww-dir.tar ww-dir
+audit --tar "$TMP_ROOT/ww-dir.tar"
+check "a world-writable directory without the sticky bit fails" 1 \
+	"FAIL world-writable: /var/spool directory mode 0777 without the sticky bit"
+[[ $OUT == *"/tmp directory"* ]] && fail "/tmp (1777) is not a world-writable finding" "$OUT"
+mk ww-file.tar ww-file
+audit --tar "$TMP_ROOT/ww-file.tar"
+check "a world-writable file fails" 1 "FAIL world-writable: /usr/lib/notes.txt file mode 0666"
+
+# f. ownership.
+mk orphan.tar orphan
+audit --tar "$TMP_ROOT/orphan.tar"
+check "a file owned by a uid with no passwd entry fails" 1 \
+	"FAIL ownership: /usr/lib/orphan owner uid 1234 has no passwd entry"
+
+# g. sshd.
+mk sshd-rootpw.tar sshd=rootpw
+audit --tar "$TMP_ROOT/sshd-rootpw.tar"
+check "sshd with password root login fails" 1 "INFO sshd: /usr/sbin/sshd present" \
+	"FAIL sshd: PasswordAuthentication yes" "FAIL sshd: PermitRootLogin yes: root logs in with a password"
+mk sshd-default.tar sshd=default
+audit --tar "$TMP_ROOT/sshd-default.tar"
+check "sshd on OpenSSH's defaults allows passwords and fails" 1 \
+	"no /etc/ssh/sshd_config: OpenSSH's defaults apply" "FAIL sshd: PasswordAuthentication yes"
+mk sshd-keys.tar sshd=keys
+audit --tar "$TMP_ROOT/sshd-keys.tar"
+check "sshd with keys only passes, present as INFO" 0 "INFO sshd: /usr/sbin/sshd present" "PASS sshd: sshd accepts no password"
+mk sshd-include.tar sshd=include
+audit --tar "$TMP_ROOT/sshd-include.tar"
+check "an Include read first wins over a later line of sshd_config" 0 "PasswordAuthentication no" "PASS sshd:"
+
+# h. enabled units and the xkmsd unit.
+# The image enables xkmsd.service exactly when the recipe's SYSTEMD_AUTO_ENABLE
+# says "enable": the repository's recipe says "disable"; a copy of the
+# repository whose recipe says "enable" proves the other direction.
+# shellcheck disable=SC2016 # ${PN} is BitBake's, matched literally
+[[ $(<"$ROOT/$RECIPE") == *'SYSTEMD_AUTO_ENABLE:${PN} = "disable"'* ]] ||
+	fail "the test assumes $RECIPE sets SYSTEMD_AUTO_ENABLE disable"
+repo_with() { # DIR VALUE: a repository copy holding the unit and a recipe set to VALUE
+	mkdir -p "$1/${UNIT_REL%/*}"
+	cp "$UNIT" "$1/$UNIT_REL"
+	python3 - "$ROOT/$RECIPE" "$1/$RECIPE" "$2" <<'PY'
+import re, sys
+src, dst, value = sys.argv[1:]
+body = open(src, encoding="utf-8").read()
+body, n = re.subn(r'^(SYSTEMD_AUTO_ENABLE:\$\{PN\} = )"disable"', r'\1"%s"' % value, body, flags=re.M)
+assert n == 1, n
+open(dst, "w", encoding="utf-8").write(body)
+PY
+}
+repo_with "$TMP_ROOT/repo-enable" enable
+mk enabled.tar xkmsd-enabled
+audit --tar "$TMP_ROOT/enabled.tar"
+check "xkmsd.service enabled while the recipe says disable fails" 1 \
+	"FAIL units: xkmsd.service is enabled (/etc/systemd/system/multi-user.target.wants/xkmsd.service); $RECIPE sets SYSTEMD_AUTO_ENABLE \"disable\""
+audit --tar "$TMP_ROOT/clean.tar" --repo "$TMP_ROOT/repo-enable"
+check "xkmsd.service not enabled while the recipe says enable fails" 1 \
+	"FAIL units: xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); $RECIPE sets SYSTEMD_AUTO_ENABLE \"enable\""
+audit --tar "$TMP_ROOT/enabled.tar" --repo "$TMP_ROOT/repo-enable"
+check "xkmsd.service enabled as the recipe says enable passes" 0 \
+	"PASS units: xkmsd.service enabled as $RECIPE sets SYSTEMD_AUTO_ENABLE \"enable\"" \
+	"INFO units: enabled: multi-user.target.wants/xkmsd.service"
+mk differs.tar unit-differs
+audit --tar "$TMP_ROOT/differs.tar"
+check "a changed unit is not compared without --repo" 0 "INFO units: /usr/lib/systemd/system/xkmsd.service not compared (no --repo)"
+audit --tar "$TMP_ROOT/differs.tar" --repo "$ROOT"
+check "a unit that differs from the repo's fails with --repo" 1 \
+	"FAIL units: /usr/lib/systemd/system/xkmsd.service differs from platform-image/recipes-security/xkmsd/files/xkmsd.service"
+mk dropin.tar dropin
+audit --tar "$TMP_ROOT/dropin.tar" --repo "$ROOT"
+check "a drop-in for xkmsd.service fails with --repo" 1 \
+	"FAIL units: /etc/systemd/system/xkmsd.service.d/override.conf: a drop-in changes xkmsd.service"
+
+# i. xkmsd permissions.
+mk xkmsd-writable.tar xkmsd-writable
+audit --tar "$TMP_ROOT/xkmsd-writable.tar"
+check "/etc/xkms writable by its group fails" 1 \
+	"FAIL xkmsd-perms: /etc/xkms writable by others than root: group-writable (gid 999)"
+mk no-xkmsd.tar no-xkmsd
+audit --tar "$TMP_ROOT/no-xkmsd.tar"
+check "no /usr/bin/xkmsd fails" 1 "FAIL xkmsd-perms: /usr/bin/xkmsd is not in the archive"
+
+# Compressed inputs.
+for z in gz xz bz2; do
+	mk "clean.tar.$z"
+	audit --tar "$TMP_ROOT/clean.tar.$z" --repo "$ROOT"
+	check "a .tar.$z input is read" 0 "SUMMARY rootfs-audit: PASS"
+done
+mk gdb.tar.gz tool=usr/bin/gdb
+audit --tar "$TMP_ROOT/gdb.tar.gz"
+check "a .tar.gz mutant fails as the .tar does" 1 "FAIL debug-tools: /usr/bin/gdb"
+
+# .tar.zst goes through zstd -dc: a shim that cats its last operand stands in.
+mk clean.tar.zst
+mkdir -p "$TMP_ROOT/zbin" "$TMP_ROOT/nobin"
+# shellcheck disable=SC2016 # the shim's own variables, expanded when it runs
+printf '#!/bin/sh\nfor a; do f=$a; done\nexec cat -- "$f"\n' >"$TMP_ROOT/zbin/zstd"
+chmod +x "$TMP_ROOT/zbin/zstd"
+run env PATH="$TMP_ROOT/zbin:$PATH" python3 "$AUD" --tar "$TMP_ROOT/clean.tar.zst"
+check "a .tar.zst input is piped through zstd -dc" 0 "SUMMARY rootfs-audit: PASS"
+PY=$(command -v python3)
+run env PATH="$TMP_ROOT/nobin" "$PY" "$AUD" --tar "$TMP_ROOT/clean.tar.zst"
+check "a .tar.zst input without zstd on PATH exits 2 naming it" 2 "zstd is not on PATH"
+
+# Usage errors and unreadable input.
+audit
+check "no --tar is a usage error" 2 "--tar"
+audit --tar "$TMP_ROOT/clean.tar" --profile staging
+check "an unknown profile is a usage error" 2 "invalid choice"
+audit --tar "$TMP_ROOT/missing.tar"
+check "a missing archive exits 2" 2 "missing.tar: not a readable file"
+printf 'not a tar archive\n' >"$TMP_ROOT/junk.tar"
+audit --tar "$TMP_ROOT/junk.tar"
+check "a file that is not a tar archive exits 2" 2 "not a readable tar archive"
+python3 -c 'import sys, tarfile; tarfile.open(sys.argv[1], "w").close()' "$TMP_ROOT/empty.tar"
+audit --tar "$TMP_ROOT/empty.tar"
+check "an archive with no member exits 2" 2 "the archive has no member"
+audit --tar "$TMP_ROOT/clean.tar" --repo "$TMP_ROOT/nobin"
+check "a --repo without the xkmsd unit exits 2" 2 "no platform-image/recipes-security/xkmsd/files/xkmsd.service"
+mkdir -p "$TMP_ROOT/repo-norecipe/${UNIT_REL%/*}"
+cp "$UNIT" "$TMP_ROOT/repo-norecipe/$UNIT_REL"
+audit --tar "$TMP_ROOT/clean.tar" --repo "$TMP_ROOT/repo-norecipe"
+check "a --repo without the xkmsd recipe exits 2" 2 "cannot read the xkmsd recipe"
+repo_with "$TMP_ROOT/repo-odd" maybe
+audit --tar "$TMP_ROOT/clean.tar" --repo "$TMP_ROOT/repo-odd"
+check "a recipe SYSTEMD_AUTO_ENABLE neither enable nor disable exits 2" 2 \
+	"SYSTEMD_AUTO_ENABLE \"maybe\" is neither enable nor disable"
+run python3 "$AUD" --help
+check "--help prints the usage" 0 "usage: platform-image-rootfs-audit.py"
+
+finish

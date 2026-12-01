@@ -196,6 +196,8 @@ Not verified: see "The first build" for the real build. The NXP EULA is
 accepted (`ACCEPT_FSL_EULA = "1"` in `local.conf.template`, the owner's
 acceptance of 2026-11-24; #14 is answered).
 
+The rootfs contents: [rootfs-audit.md](rootfs-audit.md) (#318), an offline audit not run on a real build yet.
+
 ## The first build (provisional)
 
 Command, on a non-root x86_64 host with the network (provisional default,
