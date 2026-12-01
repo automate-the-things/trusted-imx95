@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the handbook template's code-review regression suites (test/testdata,
-# copied unchanged from handbook commit 129788e) against this repository's
+# copied unchanged from handbook commits 129788e and 6d217fc) against this repository's
 # .github/workflows/code-review.yml. Each suite reads the gate, twin-exit,
 # approval and lock-wait code out of the workflow and runs it under bash and jq
 # against a fake forge; nothing reaches the network. Needs python3, jq, curl.
@@ -20,10 +20,19 @@ case "$line1" in
 	fail=1
 	;;
 esac
-for suite in "$root"/test/testdata/code-review-*-tests.py; do
+# Some suites read code-review.yml from the parent of their own directory
+# (code-review-v5140-tests.py takes no path argument) and others load sibling
+# suites from it, so every suite runs from a copy laid out that way; each
+# still gets the workflow path as its argument.
+lay=$(mktemp -d)
+trap 'rm -rf "$lay"' EXIT
+mkdir -p "$lay/testdata"
+cp "$wf" "$lay/code-review.yml"
+cp "$root"/test/testdata/code-review-*-tests.py "$lay/testdata/"
+for suite in "$lay"/testdata/code-review-*-tests.py; do
 	n=$((n + 1))
 	echo "== $(basename "$suite")"
-	if ! python3 -I "$suite" "$wf"; then
+	if ! python3 -I -B "$suite" "$wf"; then
 		echo "FAIL: $(basename "$suite")"
 		fail=1
 	fi
