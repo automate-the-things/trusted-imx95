@@ -47,8 +47,9 @@ unchecked() {
 latest_github() {
 	local body code rc=0 xt='' tok=0
 	body=$(mktemp)
-	[ -z "${GITHUB_TOKEN:-${GH_TOKEN:-}}" ] || tok=1
+	# Tracing stops before any expansion of GITHUB_TOKEN or GH_TOKEN: bash -x would print its value.
 	case $- in *x*) xt=1 && set +x ;; esac
+	[ -z "${GITHUB_TOKEN:-${GH_TOKEN:-}}" ] || tok=1
 	code=$(gh_release_get "$1" "$body" "$tok") || rc=$?
 	# An organization policy can refuse the job token on a repository outside the organization (#372):
 	# a 401 or 403 with the token is asked once more without it.

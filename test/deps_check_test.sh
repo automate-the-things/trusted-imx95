@@ -323,6 +323,15 @@ check "DEPS_RELEASES_DIR reports what --fetch could not read" 0 \
 run dc env DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
 check "a live action lookup refused both ways is reported" 0 "REPORT could not check ACTION:example/refused (HTTP 403)"
 if [[ "$OUT" == *"$TOKEN"* ]]; then fail "no token in the output after a retry"; else pass "no token in the output after a retry"; fi
+# Under bash -x no traced line carries the token, from GITHUB_TOKEN or from GH_TOKEN, on a first answer or a retry.
+# The failure message names the variable only: it never prints the trace, which would print the token.
+tool_pins POL:orgpolicy AAA:aaa >"$pins"
+printf 'PINNED_TOOLS=POL,AAA\n' >>"$pins"
+trace_tok=$(printf '%s%s%s' trace "$RANDOM" "$$")
+run dc env GITHUB_TOKEN="$trace_tok" GH_TOKEN= bash -x "$CHECK" "$pins"
+if [[ "$OUT" == *"$trace_tok"* ]]; then fail "bash -x traces no GITHUB_TOKEN value"; elif [[ "$OUT" != *"+ "* ]]; then fail "bash -x traces the run"; else pass "bash -x traces no GITHUB_TOKEN value"; fi
+run dc env GITHUB_TOKEN= GH_TOKEN="$trace_tok" bash -x "$CHECK" "$pins"
+if [[ "$OUT" == *"$trace_tok"* ]]; then fail "bash -x traces no GH_TOKEN value"; elif [[ "$OUT" != *"+ "* ]]; then fail "bash -x traces the run"; else pass "bash -x traces no GH_TOKEN value"; fi
 
 # The repository's own workflows: every SHA pin's comment names an exact release, and --fetch with its default
 # directory reads them. Every action's latest release is served as the same canned answer.
