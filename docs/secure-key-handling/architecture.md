@@ -135,8 +135,9 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 ### Randomness
 
-- Long-term keys are generated inside the enclave from its own randomness. No long-term key is imported from Linux or
-  from the SE051.
+- The board's long-term keys are generated inside the enclave from its own randomness. None is imported from Linux or
+  from the SE051. The fTPM's identity keys are not board keys and are generated in OP-TEE (row `ftpm` of
+  [SPEC.md](../SPEC.md)).
 - Randomness on the Linux side comes only from blocking `getrandom(2)`, never from reading `/dev/hwrng` directly. The
   enclave's TRNG driver is built into the kernel, not loaded as a module.
 - While Linux uses the enclave's RNG, OP-TEE keeps its own software generator, and its seeding is confirmed before

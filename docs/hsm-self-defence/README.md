@@ -20,5 +20,5 @@ These are this project's design constraints for the folder, not vendor statement
   ([a55-self-defence-design.md](a55-self-defence-design.md)).
 - A key deletion counts only when the enclave acknowledges both the strict flag and the monotonic-counter flag, and it
   is not counted as irreversible until hardware shows a restored pre-deletion blob is rejected after a reset.
-- Long-term keys stay in the enclave. Software cryptography on the A55 makes no claim against power, electromagnetic
+- The board's long-term keys stay in the enclave; the fTPM's identity keys in OP-TEE are not board keys. Software cryptography on the A55 makes no claim against power, electromagnetic
   or fault attacks.

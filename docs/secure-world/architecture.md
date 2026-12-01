@@ -100,8 +100,9 @@ step that breaks one stops; none of them is waived for a test.
   addresses) agree, and a build that finds them different fails. An OP-TEE built outside NXP's tree sets
   `CFG_TZDRAM_START` and `CFG_TZDRAM_SIZE` explicitly.
 - After boot the A55 MMU keeps the secure/non-secure split (IMX95RM Rev. 7 §16.2.8).
-- DRAM has no protection here against cold-boot reads or bus probing (IMX95RM Rev. 7 §16.4), so long-term secrets
-  stay in the enclave, never in DRAM-backed OP-TEE state.
+- DRAM has no protection here against cold-boot reads or bus probing (IMX95RM Rev. 7 §16.4), so the board's keys
+  stay in the enclave, never in DRAM-backed OP-TEE state. The fTPM's identity keys do live in OP-TEE (row `ftpm`), and
+  have no protection against these attacks.
 - Every Linux DMA master stays in the A55 non-secure domain. The kernel command line never sets
   `iommu.passthrough=1`, and unused PCIe/M.2 slots are disabled in the device tree.
 
@@ -161,8 +162,11 @@ step that breaks one stops; none of them is waived for a test.
 
 ### OP-TEE storage and TAs
 
-- No RPMB key is programmed and nothing lasting is written to OP-TEE secure storage before the life-cycle close;
-  programming the RPMB key is a provisioning-station step ([ftpm/README.md](../ftpm/README.md#nv-storage)).
+- No RPMB key is programmed before the life-cycle close, and nothing a production device must keep in the field is
+  written to OP-TEE secure storage before it; programming the RPMB key is a provisioning-station step
+  ([ftpm/README.md](../ftpm/README.md#nv-storage)). This does not forbid the fTPM's persistent NV on development
+  boards, which stay OEM open: [SPEC.md](../SPEC.md) (row `ftpm`) keeps it in OP-TEE secure storage on the REE file
+  system, with no rollback protection, and a full-image flash erases it.
 - `CFG_RPMB_WRITE_KEY` and `CFG_RPMB_TESTKEY` are development settings only.
 - The default TA signing key is never deployed. A production build embeds only the TA public key; the private key stays
   in go-xkms custody.
@@ -170,8 +174,10 @@ step that breaks one stops; none of them is waived for a test.
   built, since it leaves stored objects copyable between devices.
 - REE FS storage alone has no rollback protection. A TA counts as revoked only after its successor has loaded and the
   new version floor has persisted.
-- No long-term key is kept in OP-TEE storage, and enclave keys ([secure-key-handling/](../secure-key-handling/architecture.md))
-  never move into the fTPM or PKCS#11 TAs. A TA's confidentiality holds only once the secure window is locked.
+- The board's keys of the `secure-key-handling` row stay in the enclave's key store
+  ([secure-key-handling/](../secure-key-handling/architecture.md)): none is kept in OP-TEE storage, and none moves into
+  the fTPM or PKCS#11 TAs. The fTPM's own keys are not board keys: its endorsement key and any attestation key are the
+  device's TPM identity, and [SPEC.md](../SPEC.md) (row `ftpm`) places them in OP-TEE storage. A TA's confidentiality holds only once the secure window is locked.
 
 ### Trusted time
 
