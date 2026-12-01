@@ -149,6 +149,7 @@ check "the right Rev. in a table row's revision cell passes" 0 "PASS revision:" 
 # paragraph (lines 3 to 15).
 marked() {
 	local r=$2
+	# shellcheck disable=SC2016 # the backticks are literal Markdown code spans
 	printf '# M\n\nLinked [AN99907](references/README.md) Rev. %s.\n\nReference-linked [AN99907][r] Rev. %s.\n\nBold **AN99907** Rev. %s.\n\nBold __AN99907__, Rev. %s.\n\nItalic *AN99907* Rev. %s.\n\nItalic _AN99907_ Rev. %s.\n\nCode `AN99907` Rev. %s.\n\n[r]: references/README.md\n' \
 		"$r" "$r" "$r" "$r" "$r" "$r" "$r" >"$1"
 }
@@ -167,6 +168,7 @@ check "a wrong Rev. after a linked, bold, italic or code-span ID fails at its fi
 marked "$t/docs/m.md" 7
 run python3 "$CHK" --root "$t"
 check "the right Rev. after a linked, bold, italic or code-span ID passes" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
+# shellcheck disable=SC2016 # the backticks are literal Markdown code spans
 printf '\nCode `AN99908` Rev. 1 cites an unindexed note; `AN99909` alone does not.\n' >>"$t/docs/m.md"
 run python3 "$CHK" --root "$t"
 check "a code-span ID with a revision is a citation, without one it is not" 1 \
