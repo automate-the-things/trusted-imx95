@@ -162,10 +162,10 @@ is complete.
 - The systemd bbappend changes systemd's `PACKAGECONFIG` text; if `ima` was
   already in the default list the built files should be the same.
 
-The tenth `--repro` run (main `b02909d`, [build.md](../platform-image/build.md),
-"Tenth `--repro` run") confirmed that the image stays reproducible with these
-inputs. Its two builds are identical. Against run 9's inputs, rebuilt in the
-same container, the only differences are these:
+A `--repro` run confirmed that the image stays reproducible with these inputs
+([build.md](../platform-image/build.md), "Reproducibility status"). Its two
+builds are identical. Against the inputs before IMA, rebuilt in the same
+container, the only differences are these:
 
 - the kernel `Image`, from the `ima.cfg` options and the three that IMA's
   Kconfig selects: `CRYPTO_SHA1` built in, `SECURITY_PATH` and `TCG_CRB`;

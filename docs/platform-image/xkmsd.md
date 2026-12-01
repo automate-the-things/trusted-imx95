@@ -1,6 +1,6 @@
 # Platform image: how xkmsd is packaged and checked
 
-Every setting here is a provisional default, pending the owner's answer on #14.
+Every setting here is a provisional default (#14).
 xkmsd is go-xkms's daemon; this repository only packages it (SPEC.md,
 Boundaries). Files: `platform-image/recipes-security/xkmsd/` (recipe, unit, mount
 and config), `scripts/platform-image-xkmsd-smoke.sh` and
@@ -15,9 +15,8 @@ where root can read them. The order was: use the enclave key-custody backend if
 go-xkms at the pin has one; if it has none, leave key operations unavailable
 until the enclave is provisioned.
 
-Approved by the owner, 2026-11-25 (queue 339): the production configuration drops
-software key custody, and key operations fail closed until the enclave is
-provisioned.
+Decided: the production configuration drops software key custody, and key
+operations fail closed until the enclave is provisioned.
 
 **Case that applied: go-xkms has no enclave key-custody backend at the pin
 (`v0.64.2-alpha`, commit `9f040cea`), so production fails closed.** Read in the
@@ -49,8 +48,7 @@ What the production file does:
   behaviour. `test/platform_image_xkmsd_test.sh` requires both limits, as
   positive numbers (0 or `infinity` would switch the bound off), and has a
   fixture for each way to lose it.
-- **The unit ships disabled** (Tenant ruling, 2026-11-29, fail-safe, no new
-  requirement). The recipe installs `xkmsd.service` with
+- **The unit ships disabled** (fail-safe). The recipe installs `xkmsd.service` with
   `SYSTEMD_AUTO_ENABLE:${PN} = "disable"`: no preset and no wants link enable
   it, so a production image does not start a daemon that can only refuse its
   configuration and restart every five seconds. The unit keeps
@@ -117,8 +115,7 @@ named. So against the pinned daemon a run reports the SIGTERM `FAIL`, the two
 `ok` refusal lines, and then fails. The stubbed test has the three stop fixtures
 assert both `ok` lines and a non-zero exit.
 
-Upstream question for go-xkms (to be raised by the coordinator; nothing is
-posted from this repository): does xkmsd handle SIGTERM with a clean shutdown
+Upstream question for go-xkms: does xkmsd handle SIGTERM with a clean shutdown
 (exit 0 and `Server shutdown complete`) when the barrier is still sealed, or
 only after an unseal? `xkmsd.service` stops the daemon with SIGTERM, so a
 sealed node that dies by the signal reports a failed stop to systemd.
@@ -174,20 +171,17 @@ the image-build row: a configuration the daemon accepts (the enclave backend,
 once go-xkms has one) and the unit enabled. Until then the script is checked
 against its stubs only.
 
-## Owner decisions, 2026-11-25 (queue 339)
-
-Two points of this page were proposals and are now **approved by the owner,
-2026-11-25**:
+## Decisions
 
 - (a) **Key custody.** The production configuration drops software key custody,
-  and key operations fail closed until the enclave is provisioned: approved by
-  the owner, 2026-11-25. §Key custody describes what the file does.
+  and key operations fail closed until the enclave is provisioned. §Key custody
+  describes what the file does.
 - (b) **Reboot persistence test deferred.** The check that state under
   `/var/lib/xkms` survives a reboot (write a marker, reboot, read the marker and
-  the mount) is deferred to the image-build row: approved by the owner,
-  2026-11-25. Nothing here boots an image or reboots a board.
+  the mount) is deferred to the image-build row. Nothing here boots an image or
+  reboots a board.
 
-## Deferred to the image-build row (Tenant ruling, 2026-11-29)
+## Deferred to the image-build row
 
 This row builds no image and boots nothing, so two on-target checks are
 deferred to the image-build row and are not acceptance checks of this row:

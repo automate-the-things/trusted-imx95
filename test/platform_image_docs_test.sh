@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Structure test of docs/platform-image/emmc-layout.md (provisional, pending the
-# owner's answer on #14): required headings, the "proposed, pending owner
-# approval" status, a source cell in every region table row, no closing keyword.
+# Structure test of docs/platform-image/emmc-layout.md (provisional, #14):
+# required headings, the "Status: proposed" line, a source cell in every region table row, no closing keyword.
 # A scratch copy with a heading removed must fail. It also holds the ROADMAP
 # pointer: the platform-image entry names issue #204 and not "no issue yet".
 set -euo pipefail
@@ -16,10 +15,10 @@ check_doc() {
 	local f=$1 h l in_regions=0 cells last
 	for h in "## Scope" "## Sources" "## Regions" "### boot0 (hardware boot partition 1)" \
 		"### boot1 (hardware boot partition 2)" "### RPMB" "### User area" \
-		"## What is still missing" "## Questions for the owner" "## Board steps outside this lane"; do
+		"## What is still missing" "## Open questions" "## Board steps"; do
 		grep -qxF "$h" "$f" || echo "missing heading $h"
 	done
-	grep -qi 'proposed, pending owner approval' "$f" || echo "missing status 'proposed, pending owner approval'"
+	grep -qi 'Status: proposed' "$f" || echo "missing status 'Status: proposed'"
 	if grep -Eqi '\b(closes|fixes|resolves) +#[0-9]' "$f"; then echo "closing keyword present"; fi
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in
@@ -50,10 +49,10 @@ scratch=$TMP_ROOT/scratch.md
 cp "$doc" "$scratch"
 rm -f "$scratch.n"
 while IFS= read -r l || [ -n "$l" ]; do
-	[ "$l" = "## Questions for the owner" ] || printf '%s\n' "$l" >>"$scratch.n"
+	[ "$l" = "## Open questions" ] || printf '%s\n' "$l" >>"$scratch.n"
 done <"$scratch"
 run check_doc "$scratch.n"
-expect "a scratch copy without the Questions heading is reported" test "${OUT##*missing heading ## Questions for the owner*}" != "$OUT"
+expect "a scratch copy without the Questions heading is reported" test "${OUT##*missing heading ## Open questions*}" != "$OUT"
 
 printf '%s\n' '| a thing | 0 | someone | |' >"$TMP_ROOT/row.md"
 { echo "## Regions"; cat "$TMP_ROOT/row.md"; } >"$TMP_ROOT/row2.md"

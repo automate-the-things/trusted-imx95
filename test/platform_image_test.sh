@@ -62,7 +62,7 @@ expect "distro does not require an fsl-imx-* distro (the release's fsl-imx-fb-mi
 expect "distro sets neither DISTRO_FEATURES_DEFAULT nor DISTRO_FEATURES_BACKFILL_CONSIDERED (obsolete on wrynose)" test "$obsolete" -eq 0
 expect "distro names no signing step" test "$signs" -eq 0
 
-# The image recipes (provisional default, hardening-survey section 7).
+# The image recipes (provisional default, docs/platform-image/build.md).
 img=$ROOT/platform-image/recipes-core/images/trusted-imx95-image.bb
 dbg=$ROOT/platform-image/recipes-core/images/trusted-imx95-image-debug.bb
 layer=$ROOT/platform-image/conf/layer.conf
@@ -296,7 +296,7 @@ for t in trusted-imx95-image trusted-imx95-image-debug; do
 	neg "a Makefile naming $t differently is caught" check_target "$imgdir" "$t" "$nt/Makefile.renamed"
 done
 
-# No file of ours overrides Yocto's reproducible or SBOM defaults (reproducible-build-survey sections 3, 4).
+# No file of ours overrides Yocto's reproducible or SBOM defaults (docs/platform-image/build.md, "Reproducibility status").
 ovr=0
 for f in "$ROOT"/platform-image/conf/layer.conf "$ROOT"/platform-image/conf/distro/*.conf \
 	"$ROOT"/platform-image/conf/*.template "$img" "$dbg"; do
@@ -306,14 +306,15 @@ for f in "$ROOT"/platform-image/conf/layer.conf "$ROOT"/platform-image/conf/dist
 done
 expect "no platform-image file overrides the epoch, the rootfs timestamp or create-spdx" test "$ovr" -eq 0
 
-# Every assignment is preceded by a comment citing a survey or saying MISSING.
+# Every assignment is preceded by a comment citing docs/platform-image/build.md or another design note
+# (a path ending .md) or saying MISSING.
 assign_re='^[A-Za-z_][A-Za-z0-9_.:-]*[[:space:]]*[?:+.]*='
 for f in "$img" "$dbg" "$distro"; do
 	cited=0 uncited=0 prev=
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in
 		'#'*)
-			[[ $l == *survey* || $l == *MISSING* ]] && cited=1
+			[[ $l == *.md* || $l == *MISSING* ]] && cited=1
 			prev=c
 			continue
 			;;
@@ -324,7 +325,7 @@ for f in "$img" "$dbg" "$distro"; do
 		fi
 		cited=0 prev=
 	done <"$f"
-	expect "every assignment in ${f##*/} cites a survey or MISSING" test "$uncited" -eq 0
+	expect "every assignment in ${f##*/} cites a design note or MISSING" test "$uncited" -eq 0
 done
 
 # scripts/platform-image-fetch.sh against a local file:// stub, no network.
