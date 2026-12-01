@@ -160,7 +160,7 @@ expect "the wks keeps the BSP boot partition (kernel, DTBs)" ncstr "$wks" 'part 
 expect "the wks keeps main's raw imx-boot entry" nc "$wks" '^part u-boot --source rawcopy --sourceparams="file=imx-boot\.tagged"'
 expect "the NV recipe installs the /data mountpoint" ncstr "$nv" 'D}/data'
 expect "the NV recipe packages /data" ncstr "$nv" '+= "/data '
-# No automatic NV wipe (owner, 2026-11-25): the NV is kept on tee-data when the root
+# No automatic NV wipe: the NV is kept on tee-data when the root
 # partition is rewritten, and a full-image flash, which recreates tee-data empty, erases it.
 # The removed names are assembled so this file does not itself carry them.
 trap 'rm -rf "$fk"' EXIT
@@ -185,7 +185,7 @@ expect "README keeps the no-rollback-protection caveat" has "$ROOT/docs/ftpm/REA
 expect "README has no automatic wipe" none "$wname" "$ROOT/docs/ftpm/README.md"
 expect "build.md has no automatic wipe" none "$wname" "$doc"
 
-# The boot ordering point for TPM users (docs/secure-world/ta-options-survey.md item 6).
+# The boot ordering point for TPM users (docs/ftpm/README.md, component 7).
 tpmt=$nvf/trusted-imx95-tpm.target
 expect "the TPM target requires dev-tpmrm0.device" ncstr "$tpmt" 'Requires=dev-tpmrm0.device'
 expect "the TPM target is ordered after dev-tpmrm0.device" ncstr "$tpmt" 'After=dev-tpmrm0.device'
@@ -202,13 +202,13 @@ expect "SPEC row ftpm carries the owner's NV lifecycle clause" ncstr "$ROOT/docs
 expect "SPEC row ftpm no longer says a reflash loses the NV" none 'loses the NV when the root file system is reflashed' "$ROOT/docs/SPEC.md"
 expect "README says the NV cannot live on the read-only root" ncstr "$ROOT/docs/ftpm/README.md" 'why the NV cannot live on it'
 
-# The owner accepted the EULA on 2026-11-24 (#14, local.conf.template); the wks's u-boot part needs imx-boot deployed.
+# The EULA is accepted (#14, local.conf.template); the wks's u-boot part needs imx-boot deployed.
 expect "the image keeps imx-boot in the wks dependencies" none 'WKS_FILE_DEPENDS:remove' "$img"
 expect "the boot partition lists no imx-m7-demos binary" ncstr "$img" 'IMAGE_BOOT_FILES:remove = "mcore-demos/'
 expect "the image depends on optee-os:do_deploy (the firmware with the fTPM TA)" ncstr "$img" 'do_image_complete[depends] += "optee-os:do_deploy"'
 expect "optee-os depends on the fTPM TA deploy" ncstr "$os_app" 'do_compile[depends] += "optee-ftpm:do_deploy"'
-expect "the layer carries the owner's EULA acceptance of 2026-11-24 (#14)" ncstr "$ROOT/platform-image/conf/local.conf.template" 'ACCEPT_FSL_EULA = "1"'
-# NV storage selector (owner ruling 1234): reefs by default, rpmb for production.
+expect "the layer carries the EULA acceptance (#14)" ncstr "$ROOT/platform-image/conf/local.conf.template" 'ACCEPT_FSL_EULA = "1"'
+# NV storage selector (docs/ftpm/README.md, question 1): reefs by default, rpmb for production.
 sel=TRUSTED_IMX95_FTPM_NV
 expect "the selector defaults to reefs" ncstr "$flags" "$sel ?= \"reefs\""
 expect "the reefs set holds REE FS on" ncstr "$flags" "${sel}_FLAGS[reefs] = \"CFG_REE_FS=y CFG_RPMB_FS=n\""
@@ -263,7 +263,7 @@ expect "docs/ftpm/build.md names the NV selector" has "$doc" "$sel"
 expect "docs/ftpm/build.md names the reefs value" has "$doc" '`reefs`'
 # shellcheck disable=SC2016 # markdown backticks, literal
 expect "docs/ftpm/build.md names the rpmb value" has "$doc" '`rpmb`'
-expect "docs/ftpm/build.md cites ruling 1234" has "$doc" 'ruling 1234'
+expect "docs/ftpm/build.md ties the selector to the design's question 1" has "$doc" '[question 1](README.md#open-questions)'
 # shellcheck disable=SC2016 # markdown backticks, literal
 expect "docs/ftpm/build.md says nothing was built with rpmb" has "$doc" 'Nothing was parsed or built with `rpmb`'
 expect "docs/ftpm/README.md names the NV selector" has "$ROOT/docs/ftpm/README.md" "$sel"
