@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+"""dma-posture-check.py: check offline that the Arm SMMUv3 stays in front of the
+DMA masters (PCIe hosts, the NETC bus and its ENETC functions, USB controllers).
+
+Reads up to three inputs, each optional, at least one required:
+  --dt-dir DIR            a device tree laid out as /sys/firmware/devicetree/base
+                          (a directory per node, a file per property, big-endian
+                          cells)
+  --cmdline FILE          a kernel command line (as /proc/cmdline)
+  --cmdline-string S      a kernel command line given inline
+                          (without either, /chosen/bootargs from --dt-dir)
+  --kconfig FILE          a kernel .config
+
+Prints one line per check, "PASS|FAIL|INFO <check>: <detail>", then
+"SUMMARY dma-posture: PASS|FAIL". Exit 0 on pass, 1 on any FAIL, 2 on a usage
+error or an unreadable or malformed input.
+
+A flattened .dtb is not read here: --dtb follows in a later slice, reusing the
+FDT parser of the dtb-secure-window row. Documented in
+docs/secure-world/dma-posture.md. Python 3 standard library only.
+"""
+
+import argparse
+import os
+import re
+import struct
+import sys
+
+SMMU_V3 = "arm,smmu-v3"
+
+# The DMA master classes, matched on any string of a node's compatible.
+# kind "host": a PCI host bridge; its iommu-map routes the requester IDs of the
+#   functions below it (or of the devices in its slots) to the SMMU.
+# kind "device": a master with its own iommus, or, under a PCI host, the host's
+#   iommu-map entry for its requester ID.
+# child: for a host, the class only applies when a child matches this pattern
+#   (a generic ECAM bus is the NETC bus only when it carries ENETC functions).
+MASTERS = (
+    ("PCIe host controller", "host", r"fsl,imx[0-9a-z]+-pcie", None),
+    ("NETC bus", "host", r"pci-host-ecam-generic", r"pci1131,e10[0-9a-f]|pci1131,ef00|pci1957,e100|pci1957,ef00"),
+    ("ENETC function", "device", r"pci1131,e10[0-9a-f]|pci1131,ef00|pci1957,e100|pci1957,ef00", None),
+    ("USB controller", "device", r"snps,dwc3|fsl,imx[0-9a-z]+-usb|chipidea,usb2", None),
+)
+
+# Kernel arguments that turn the SMMU off, into passthrough, or into lazy
+# invalidation. Names are compared with '-' read as '_', as the kernel does.
+def kbool(value):
+    """The kernel's kstrtobool: True, False, or None for a value it refuses."""
+    v = (value or "").lower()
+    if v[:1] in ("y", "t", "1"):
+        return True
+    if v[:1] in ("n", "f", "0"):
+        return False
+    if v[:1] == "o" and v[1:2] in ("n", "f"):
+        return v[1] == "n"
+    return None
+
+
+CMDLINE_FAILS = (
+    ("iommu.passthrough", lambda v: kbool(v) is True,
+     "the default IOMMU domain becomes passthrough: devices reach all of DRAM"),
+    ("iommu", lambda v: v in ("pt", "off"),
+     "the IOMMU is put in passthrough or switched off"),
+    ("iommu.strict", lambda v: kbool(v) is False,
+     "lazy invalidation: a device keeps reaching unmapped pages until the next flush"),
+    ("arm_smmu_v3.disable_bypass", lambda v: kbool(v) is False,
+     "the SMMU lets transactions from unconfigured stream IDs bypass translation"),
+)
+
+KCONFIG_LINE = re.compile(r'^CONFIG_([A-Za-z0-9_]+)=(y|m|n|-?[0-9]+|0[xX][0-9a-fA-F]+|"(?:[^"\\]|\\.)*")$')
+KCONFIG_UNSET = re.compile(r"^# CONFIG_([A-Za-z0-9_]+) is not set$")
+
+
+class InputError(Exception):
+    """An unreadable or malformed input: exit 2."""
+
+
+class Report:
+    def __init__(self):
+        self.failed = False
+
+    def line(self, verdict, check, detail):
+        if verdict == "FAIL":
+            self.failed = True
+        print(f"{verdict} {check}: {detail}")
+
+
+# ---------------------------------------------------------------- device tree
+
+class Node:
+    def __init__(self, path, parent):
+        self.path = path
+        self.parent = parent
+        self.props = {}
+        self.children = []
+
+    def strings(self, name):
+        raw = self.props.get(name)
+        if raw is None:
+            return None
+        return [s.decode("utf-8", "replace") for s in raw.rstrip(b"\0").split(b"\0")]
+
+    def string(self, name):
+        s = self.strings(name)
+        return None if s is None else (s[0] if s else "")
+
+    def cells(self, name):
+        raw = self.props.get(name)
+        if raw is None:
+            return None
+        if len(raw) % 4:
+            raise InputError(f"{self.path}/{name}: {len(raw)} bytes is not a whole number of 32-bit cells")
+        return list(struct.unpack(f">{len(raw) // 4}I", raw))
+
+    def cell(self, name):
+        c = self.cells(name)
+        if c is None:
+            return None
+        if len(c) != 1:
+            raise InputError(f"{self.path}/{name}: {len(c) * 4} bytes, want one 32-bit cell")
+        return c[0]
+
+    def self_enabled(self):
+        status = self.string("status")
+        return status is None or status in ("okay", "ok")
+
+    def enabled(self):
+        node = self
+        while node is not None:
+            if not node.self_enabled():
+                return False
+            node = node.parent
+        return True
+
+    def compatible_matches(self, pattern):
+        return any(re.fullmatch(pattern, c) for c in self.strings("compatible") or [])
+
+
+def load_tree(root):
+    if not os.path.isdir(root):
+        raise InputError(f"--dt-dir {root}: not a directory")
+    nodes = {}
+
+    def walk(directory, path, parent):
+        node = Node(path, parent)
+        nodes[path] = node
+        try:
+            entries = sorted(os.listdir(directory))
+        except OSError as err:
+            raise InputError(f"{directory}: {err.strerror}") from err
+        for entry in entries:
+            full = os.path.join(directory, entry)
+            if os.path.islink(full):
+                continue
+            if os.path.isdir(full):
+                child = walk(full, (path.rstrip("/") + "/" + entry), node)
+                node.children.append(child)
+            else:
+                try:
+                    with open(full, "rb") as f:
+                        node.props[entry] = f.read()
+                except OSError as err:
+                    raise InputError(f"{full}: {err.strerror}") from err
+        return node
+
+    walk(root, "/", None)
+    phandles = {}
+    for node in nodes.values():
+        for name in ("phandle", "linux,phandle"):
+            value = node.cell(name)
+            if value is not None:
+                phandles[value] = node
+    return nodes, phandles
+
+
+def iommu_cells(target, referrer, prop):
+    n = target.cell("#iommu-cells")
+    if n is None:
+        raise InputError(f"{referrer.path}/{prop}: target {target.path} has no #iommu-cells")
+    return n
+
+
+def parse_iommus(node, phandles):
+    """[(target, specifier)] from iommus; a dangling phandle is an input error."""
+    cells = node.cells("iommus")
+    out = []
+    i = 0
+    while i < len(cells):
+        target = phandles.get(cells[i])
+        if target is None:
+            raise InputError(f"{node.path}/iommus: phandle {cells[i]:#x} resolves to no node")
+        n = iommu_cells(target, node, "iommus")
+        if i + 1 + n > len(cells):
+            raise InputError(f"{node.path}/iommus: {len(cells) * 4} bytes, the last entry is short of {target.path}'s #iommu-cells = {n}")
+        out.append((target, cells[i + 1:i + 1 + n]))
+        i += 1 + n
+    if not out:
+        raise InputError(f"{node.path}/iommus: empty")
+    return out
+
+
+def parse_iommu_map(node, phandles):
+    """[(rid_base, target or None, phandle, out_base, length)] from iommu-map.
+    A phandle that resolves to nothing is kept as None (a FAIL, not an input
+    error): the SMMUv3 binding's one specifier cell is assumed to step over it."""
+    cells = node.cells("iommu-map")
+    out = []
+    i = 0
+    while i < len(cells):
+        if i + 2 > len(cells):
+            raise InputError(f"{node.path}/iommu-map: {len(cells) * 4} bytes, the last entry is short")
+        rid_base, ph = cells[i], cells[i + 1]
+        target = phandles.get(ph)
+        n = 1 if target is None else iommu_cells(target, node, "iommu-map")
+        if i + 2 + n + 1 > len(cells):
+            raise InputError(f"{node.path}/iommu-map: {len(cells) * 4} bytes, the last entry is short (want rid-base, phandle, {n} specifier cell(s), length)")
+        out.append((rid_base, target, ph, cells[i + 2:i + 2 + n], cells[i + 2 + n]))
+        i += 3 + n
+    if not out:
+        raise InputError(f"{node.path}/iommu-map: empty")
+    return out
+
+
+def classify(node):
+    for label, kind, pattern, child in MASTERS:
+        if not node.compatible_matches(pattern):
+            continue
+        if child and not any(c.compatible_matches(child) for c in node.children):
+            continue
+        return label, kind
+    return None
+
+
+def smmu_verdict(target):
+    """None when target is an enabled SMMUv3, else the reason it is not."""
+    if not target.compatible_matches(re.escape(SMMU_V3)):
+        return f"{target.path} is not an {SMMU_V3}"
+    if not target.enabled():
+        return f"{target.path} ({SMMU_V3}) is disabled"
+    return None
+
+
+def pci_host_of(node):
+    parent = node.parent
+    while parent is not None:
+        if parent.props.get("device_type", b"").rstrip(b"\0") == b"pci" or "iommu-map" in parent.props:
+            return parent
+        parent = parent.parent
+    return None
+
+
+def check_info(node, phandles, report, label):
+    if "dma-ranges" in node.props:
+        report.line("INFO", "dt-master", f"{node.path} ({label}): has dma-ranges")
+    regions = node.cells("memory-region") or []
+    for ph in regions:
+        target = phandles.get(ph)
+        if target is not None and target.compatible_matches("restricted-dma-pool"):
+            report.line("INFO", "dt-master", f"{node.path} ({label}): memory-region {target.path} is a restricted-dma-pool")
+
+
+def check_map(node, phandles):
+    """Faults of the iommu-map of node, [] when every entry goes to an enabled SMMUv3."""
+    faults = []
+    for rid_base, target, ph, _, length in parse_iommu_map(node, phandles):
+        if target is None:
+            faults.append(f"iommu-map entry at rid {rid_base:#x}: phandle {ph:#x} resolves to no node")
+            continue
+        why = smmu_verdict(target)
+        if why:
+            faults.append(f"iommu-map entry at rid {rid_base:#x}: {why}")
+        if length == 0:
+            faults.append(f"iommu-map entry at rid {rid_base:#x}: length 0 maps no requester ID")
+    return faults
+
+
+def check_function(node, host, phandles):
+    """A PCI function under a host with an iommu-map: its requester ID is mapped."""
+    if "iommu-map" not in host.props:
+        return [f"its PCI host {host.path} has no iommu-map"]
+    reg = node.cells("reg")
+    entries = parse_iommu_map(host, phandles)
+    if not reg:
+        return [f"no reg: its requester ID under {host.path} is unknown"]
+    mask = host.cell("iommu-map-mask")
+    rid = (reg[0] >> 8) & 0xFFFF
+    if mask is not None:
+        rid &= mask
+    for rid_base, target, ph, _, length in entries:
+        if rid_base <= rid < rid_base + length:
+            if target is None:
+                return [f"requester ID {rid:#x}: {host.path} iommu-map phandle {ph:#x} resolves to no node"]
+            why = smmu_verdict(target)
+            return [f"requester ID {rid:#x}: {why}"] if why else []
+    return [f"requester ID {rid:#x} is in no {host.path} iommu-map entry"]
+
+
+def check_tree(root, report):
+    nodes, phandles = load_tree(root)
+    smmus = [n for n in nodes.values() if n.compatible_matches(re.escape(SMMU_V3))]
+    if not smmus:
+        report.line("FAIL", "dt-smmu", f"no node is compatible with {SMMU_V3}")
+    for smmu in smmus:
+        if smmu.enabled():
+            report.line("PASS", "dt-smmu", f"{smmu.path} ({SMMU_V3}) is enabled")
+        else:
+            report.line("FAIL", "dt-smmu", f"{smmu.path} ({SMMU_V3}) is disabled (status {smmu.string('status')!r} on it or a parent)")
+
+    masters = 0
+    for path in sorted(nodes):
+        node = nodes[path]
+        found = classify(node)
+        if found is None:
+            continue
+        label, kind = found
+        if not node.enabled():
+            report.line("INFO", "dt-master", f"{path} ({label}): disabled, not checked")
+            continue
+        masters += 1
+        check_info(node, phandles, report, label)
+        faults = []
+        via = None
+        if "iommus" in node.props:
+            for target, _ in parse_iommus(node, phandles):
+                why = smmu_verdict(target)
+                if why:
+                    faults.append(f"iommus: {why}")
+            via = "iommus"
+        if "iommu-map" in node.props:
+            faults.extend(check_map(node, phandles))
+            via = "iommu-map" if via is None else via + " and iommu-map"
+        if via is None and kind == "device":
+            host = pci_host_of(node)
+            if host is not None:
+                faults.extend(check_function(node, host, phandles))
+                via = f"its requester ID in {host.path} iommu-map"
+        if via is None:
+            faults.append("no iommu-map or iommus: its DMA is not routed to the SMMU")
+        if faults:
+            for fault in faults:
+                report.line("FAIL", "dt-master", f"{path} ({label}): {fault}")
+        else:
+            report.line("PASS", "dt-master", f"{path} ({label}): behind an enabled {SMMU_V3} by {via}")
+    if not masters:
+        report.line("INFO", "dt-master", "no enabled DMA master of the listed classes (see --list-masters)")
+    return nodes
+
+
+# --------------------------------------------------------------- command line
+
+def split_cmdline(text):
+    """The kernel's next_arg: whitespace separates, double quotes group;
+    the arguments after a bare "--" go to init and are dropped."""
+    args, cur, quoted, have = [], [], False, False
+    for ch in text:
+        if ch == '"':
+            quoted = not quoted
+            have = True
+            continue
+        if ch.isspace() and not quoted:
+            if have:
+                args.append("".join(cur))
+            cur, have = [], False
+            continue
+        cur.append(ch)
+        have = True
+    if quoted:
+        raise InputError("kernel command line: unterminated double quote")
+    if have:
+        args.append("".join(cur))
+    if "--" in args:
+        args = args[:args.index("--")]
+    return args
+
+
+def check_cmdline(text, source, report):
+    report.line("INFO", "cmdline-source", source)
+    bad = 0
+    for arg in split_cmdline(text):
+        name, eq, value = arg.partition("=")
+        key = name.replace("-", "_").lower()
+        val = value if eq else None
+        for param, failing, why in CMDLINE_FAILS:
+            if key == param.replace("-", "_") and failing(val):
+                report.line("FAIL", "cmdline", f"{arg}: {why}")
+                bad += 1
+                break
+        else:
+            if any(word in key for word in ("iommu", "smmu", "swiotlb", "dma")):
+                report.line("INFO", "cmdline", f"{arg}")
+    if not bad:
+        report.line("PASS", "cmdline", "no argument turns the SMMU off, into passthrough or into lazy invalidation")
+
+
+# ------------------------------------------------------------- kernel config
+
+def load_kconfig(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError) as err:
+        raise InputError(f"--kconfig {path}: {err}") from err
+    symbols = {}
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line:
+            continue
+        m = KCONFIG_LINE.match(line)
+        if m:
+            symbols[m.group(1)] = m.group(2)
+            continue
+        m = KCONFIG_UNSET.match(line)
+        if m:
+            symbols[m.group(1)] = "n"
+            continue
+        if line.startswith("#"):
+            continue
+        raise InputError(f"--kconfig {path}:{number}: not a kernel config line: {raw!r}")
+    return symbols
+
+
+def check_kconfig(path, report):
+    symbols = load_kconfig(path)
+
+    def shown(sym):
+        v = symbols.get(sym)
+        return f"CONFIG_{sym}={v}" if v not in (None, "n") else f"CONFIG_{sym} is not set"
+
+    for sym, why in (("IOMMU_SUPPORT", "no IOMMU support at all"),
+                     ("ARM_SMMU_V3", "no built-in SMMUv3 driver: nothing translates DMA before modules load, if ever")):
+        if symbols.get(sym) == "y":
+            report.line("PASS", "kconfig", shown(sym))
+        else:
+            report.line("FAIL", "kconfig", f"{shown(sym)}: {why}")
+    if symbols.get("IOMMU_DEFAULT_PASSTHROUGH") == "y":
+        report.line("FAIL", "kconfig", "CONFIG_IOMMU_DEFAULT_PASSTHROUGH=y: the default domain is passthrough, devices reach all of DRAM")
+    else:
+        report.line("PASS", "kconfig", shown("IOMMU_DEFAULT_PASSTHROUGH"))
+    for sym in ("IOMMU_DEFAULT_DMA_STRICT", "IOMMU_DEFAULT_DMA_LAZY", "DMA_RESTRICTED_POOL"):
+        report.line("INFO", "kconfig", shown(sym))
+
+
+# ----------------------------------------------------------------------- main
+
+def list_masters():
+    print("DMA master classes (compatible patterns, full-string regular expressions):")
+    for label, kind, pattern, child in MASTERS:
+        extra = f"; only with a child matching {child}" if child else ""
+        print(f"  {label} [{kind}]: {pattern}{extra}")
+    print(f"IOMMU: {SMMU_V3}")
+
+
+def parse_args(argv):
+    p = argparse.ArgumentParser(
+        prog="dma-posture-check.py",
+        description="Check offline that the Arm SMMUv3 stays in front of the PCIe, NETC/ENETC and USB DMA masters.",
+        epilog="Exit 0 on pass, 1 on any FAIL, 2 on a usage error or unreadable input. See docs/secure-world/dma-posture.md.")
+    p.add_argument("--dt-dir", metavar="DIR", help="device tree laid out as /sys/firmware/devicetree/base")
+    p.add_argument("--cmdline", metavar="FILE", help="kernel command line file (as /proc/cmdline)")
+    p.add_argument("--cmdline-string", metavar="S", help="kernel command line given inline")
+    p.add_argument("--kconfig", metavar="FILE", help="kernel .config")
+    p.add_argument("--list-masters", action="store_true", help="print the DMA master table and exit")
+    args = p.parse_args(argv)
+    if args.list_masters:
+        return args
+    if args.cmdline is not None and args.cmdline_string is not None:
+        p.error("give --cmdline or --cmdline-string, not both")
+    if not any(v is not None for v in (args.dt_dir, args.cmdline, args.cmdline_string, args.kconfig)):
+        p.error("give at least one of --dt-dir, --cmdline, --cmdline-string, --kconfig")
+    return args
+
+
+def main(argv):
+    args = parse_args(argv)
+    if args.list_masters:
+        list_masters()
+        return 0
+    report = Report()
+    try:
+        nodes = check_tree(args.dt_dir, report) if args.dt_dir is not None else {}
+        if args.cmdline_string is not None:
+            check_cmdline(args.cmdline_string, "--cmdline-string", report)
+        elif args.cmdline is not None:
+            try:
+                with open(args.cmdline, encoding="utf-8") as f:
+                    text = f.read()
+            except (OSError, UnicodeDecodeError) as err:
+                raise InputError(f"--cmdline {args.cmdline}: {err}") from err
+            check_cmdline(text.rstrip("\0\n"), f"--cmdline {args.cmdline}", report)
+        elif "/chosen" in nodes and nodes["/chosen"].string("bootargs") is not None:
+            check_cmdline(nodes["/chosen"].string("bootargs"), "/chosen/bootargs of --dt-dir", report)
+        else:
+            report.line("INFO", "cmdline-source", "none: no --cmdline, --cmdline-string or /chosen/bootargs; the command line is not checked")
+        if args.kconfig is not None:
+            check_kconfig(args.kconfig, report)
+    except InputError as err:
+        print(f"dma-posture-check: {err}", file=sys.stderr)
+        return 2
+    print(f"SUMMARY dma-posture: {'FAIL' if report.failed else 'PASS'}")
+    return 1 if report.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
