@@ -14,8 +14,13 @@
 #   resets     R<n>:<what> a reset region (Table 96), IR<n>:<what> an individual reset (Table 97), IR:<what> one
 #              whose index is not recorded here
 #   isolation  what the slice's isolation control cuts off (Table 98)
-#   owner      the agent that holds the slice in the patched configuration: M7 (LM "M7"), AP-S or AP-NS (agents
-#              of LM "AP"), SM (the System Manager, LM0, or no agent at all)
+#              In both columns `unknown` means the manual names controls that may sit in this slice without
+#              placing them in one slice: the four HSIO PHY individual resets (Table 97, p. 615) and the HSIO
+#              USB, PLL and PCIe isolation (Table 98, p. 616) are on HSIO_TOP or HSIO_WAON, which one is not
+#              established (power-domain-map.md)
+#   owner      the agent the patched configuration gives the slice to: M7 (LM "M7"), AP-S or AP-NS (agents of
+#              LM "AP"), SM (the System Manager, LM0, or no agent at all); scripts/sm-pd-map-check.sh derives
+#              it from the configuration and fails on a difference
 #   cite       IMX95RM-r7:p<page>[,p<page>...]
 #
 # rm_index rm_name sm_pd default blocks resets isolation owner cite
@@ -34,8 +39,8 @@
 12 DRAM PD_DDR on DDR_CTRL,DDR_PHY R0:func,IR:ddr-phy - SM IMX95RM-r7:p614,p615,p619,p624
 13 DISPLAY PD_DISPLAY off DC,DC0-1,LVDS R0:func,IR:lvds-display - AP-NS IMX95RM-r7:p614,p615,p619,p624
 14 GPU PD_GPU off GPU R0:func - AP-NS IMX95RM-r7:p614,p619,p624
-15 HSIO_TOP PD_HSIO_TOP on USB1,USB2,PCIE1,PCIE2 R0:func,IR0:usb1-phy,IR1:usb2-phy,IR2:pcie1-phy,IR3:pcie2-phy usb,pll,pcie AP-NS IMX95RM-r7:p614,p615,p616,p619,p624
-16 HSIO_WAON PD_HSIO_WAON on - - - SM IMX95RM-r7:p619,p624
+15 HSIO_TOP PD_HSIO_TOP on USB1,USB2,PCIE1,PCIE2 R0:func,unknown unknown AP-NS IMX95RM-r7:p614,p615,p616,p619,p624
+16 HSIO_WAON PD_HSIO_WAON on - unknown unknown SM IMX95RM-r7:p619,p624
 17 M7 PD_M7 off M7P R0:func - M7 IMX95RM-r7:p614,p619,p624,p627
 18 NETC PD_NETC off NETC0-2,NETC_EMDIO0,NETC_TIMER0,NETC_IERB,SAI2 R0:func,IR0:eth-phy-pcs ethernet AP-NS IMX95RM-r7:p398,p614,p615,p616,p619,p624
 19 NOC PD_NOC on GIC,SMMU,OCRAM R0:func - SM IMX95RM-r7:p614,p619,p624
