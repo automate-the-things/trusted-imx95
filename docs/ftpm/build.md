@@ -189,6 +189,16 @@ fTPM's parts, read from the wks (`platform-image/files/wic/trusted-imx95.wks.in`
 - GPT GUIDs and the disk GUID: fixed in the wks, and the GPT at both ends of the image is identical. The empty
   `tee-data` partition is identical too.
 
+**The tenth run repeats it with the IMA inputs.** The
+[tenth `--repro` run](../platform-image/build.md#tenth---repro-run-the-ima-inputs-284-the-two-builds-identical-every-change-tied-to-an-ima-input)
+(#284, 2026-11-30, main `b02909d`) built the image twice again on two build stamps and separate sstate caches, and its
+compare printed `platform-image-repro: OK, 6 artefacts identical`. Against the ninth run's inputs, rebuilt in the same
+container, the region before partition 1 (GPT and `imx-boot`, which carries `tee.bin`), partition 3 `xkms-state` and
+partition 4 `tee-data` are the same, and the partition table is unchanged. The regions that differ are the boot FAT
+(the kernel `Image`, through the IMA options in `ima.cfg`) and the root ext4 (the added `/etc/ima/ima-policy`), each
+tied to an IMA input. So the fTPM's parts above stay reproducible with the IMA inputs. The image stays provisional (#14)
+and was not flashed.
+
 Still open:
 
 - `make platform-image-repro-check REPRO_A=<dir> REPRO_B=<dir>` ([what it compares](../platform-image/build.md)) has
