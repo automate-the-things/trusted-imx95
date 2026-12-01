@@ -8,6 +8,8 @@ A fact the documents do not give is under [Missing](#missing); a choice the owne
 [Open questions](#open-questions). The scope below is the owner's ruling; the rest of this file gathers what the
 references give about the cores and the enclave the secure world runs beside, and names what they leave out.
 
+The host-side check of a captured board boot against the pinned build (step (c)) is [board-check.md](board-check.md).
+
 ## Scope (owner ruling 771)
 
 Owner ruling 771 (2026-11-17) settles the secure world's scope ([SPEC.md](../SPEC.md), Boundaries, `secure-world`
