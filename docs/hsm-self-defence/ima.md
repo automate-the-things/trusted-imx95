@@ -1,6 +1,6 @@
 # IMA measurement log in the platform image (first slice, offline)
 
-Issue #284, part of #26 (owner item 372 (a)). This slice adds Linux IMA to the
+Issue #284, part of #26. This slice adds Linux IMA to the
 platform image as a measurement log only. It has no appraisal, no EVM and no
 keys: IMA records what ran and what was read, and it refuses nothing. Nothing
 here has been built or run on a board yet; the [board validation
@@ -103,14 +103,14 @@ What follows, also from source:
 
 | Option | What it takes | Trade-off |
 | --- | --- | --- |
-| (a) RPMB-only fTPM storage | `CFG_REE_FS=n` and the kernel RPMB route, so the TA is enumerated by `PTA_CMD_GET_DEVICES_RPMB` once the eMMC RPMB device registers | A secure-world and NV change. It conflicts with owner ruling 1244: the RPMB key is not programmed on development boards. Whether enumeration then lands before `late_initcall` is unconfirmed. |
+| (a) RPMB-only fTPM storage | `CFG_REE_FS=n` and the kernel RPMB route, so the TA is enumerated by `PTA_CMD_GET_DEVICES_RPMB` once the eMMC RPMB device registers | A secure-world and NV change. The RPMB key is not programmed on development boards. Whether enumeration then lands before `late_initcall` is unconfirmed. |
 | (b) Kernel patch: IMA takes the TPM late | a patch to IMA that attaches a TPM appearing after init and extends the entries logged before it | Out of this slice; a local kernel patch to carry and review. The entries before the attach are only as good as the kernel that held them. |
 | (c) Change the TA flag to `TA_FLAG_DEVICE_ENUM` | probe-time enumeration | Not viable: the fTPM's storage needs tee-supplicant, which is not running at probe. |
 | (d) Userspace replay | a service extends a PCR from the list once `/dev/tpmrm0` exists | Weak: userspace becomes the anchor, and entries after the replay still are not extended unless it keeps polling. |
 
 Choice for this slice: none of them. The gap is recorded and IMA ships as a log
-only. (a) is the only option without a local kernel change, and it waits on the
-owner's RPMB decision; (b) is the follow-up if the log has to be anchored on
+only. (a) is the only option without a local kernel change, and it waits on a
+programmed RPMB key; (b) is the follow-up if the log has to be anchored on
 development boards.
 
 ## How a verifier reads the list
@@ -162,10 +162,10 @@ is complete.
 - The systemd bbappend changes systemd's `PACKAGECONFIG` text; if `ima` was
   already in the default list the built files should be the same.
 
-The tenth `--repro` run (main `b02909d`, [build.md](../platform-image/build.md),
-"Tenth `--repro` run") confirmed that the image stays reproducible with these
-inputs. Its two builds are identical. Against run 9's inputs, rebuilt in the
-same container, the only differences are these:
+A `--repro` run confirmed that the image stays reproducible with these inputs
+([build.md](../platform-image/build.md), "Reproducibility status"). Its two
+builds are identical. Against the inputs before IMA, rebuilt in the same
+container, the only differences are these:
 
 - the kernel `Image`, from the `ima.cfg` options and the three that IMA's
   Kconfig selects: `CRYPTO_SHA1` built in, `SECURITY_PATH` and `TCG_CRB`;

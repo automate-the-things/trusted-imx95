@@ -1,5 +1,5 @@
 SUMMARY = "OP-TEE firmware TPM 2.0 TA (optee_ftpm 4.10.0 on ms-tpm-20-ref), built as an early TA"
-# SPEC row ftpm, issue #140. Provisional, pending the owner's answers in
+# SPEC row ftpm, issue #140. Provisional; the open questions are in
 # docs/ftpm/README.md. Parsed and fetched by bitbake (docs/ftpm/build.md); not built.
 #
 # Both pins are those of docs/secure-world/build.md (and secure-world/bsp.lock):
@@ -22,8 +22,8 @@ inherit deploy
 
 FTPM_TA_UUID = "bc50d971-d4c9-42c4-82cb-343fb7f37896"
 
-# The NV storage follows the selector of optee-ftpm-flags.inc, owner ruling 1234
-# (question 1): reefs (development boards, default) is REE FS storage, rpmb
+# The NV storage follows the selector of optee-ftpm-flags.inc
+# (docs/ftpm/README.md): reefs (development boards, default) is REE FS storage, rpmb
 # (production) is RPMB storage. Any other value stops the parse.
 # CFG_TA_MEASURED_BOOT stays off, the TA's default (docs/ftpm/README.md,
 # "Measured boot").

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Offline checks of the firmware TPM image configuration (proposed, pending owner
-# approval, SPEC row ftpm, issue #140): the revision pins match
+# Offline checks of the firmware TPM image configuration (proposed,
+# SPEC row ftpm, issue #140): the revision pins match
 # docs/secure-world/build.md, NV is on REE FS with RPMB off, and the debug image
 # alone carries tpm2-tools.
 set -euo pipefail
@@ -160,7 +160,7 @@ expect "the wks keeps the BSP boot partition (kernel, DTBs)" ncstr "$wks" 'part 
 expect "the wks keeps main's raw imx-boot entry" nc "$wks" '^part u-boot --source rawcopy --sourceparams="file=imx-boot\.tagged"'
 expect "the NV recipe installs the /data mountpoint" ncstr "$nv" 'D}/data'
 expect "the NV recipe packages /data" ncstr "$nv" '+= "/data '
-# No automatic NV wipe (owner, 2026-11-25): the NV is kept on tee-data when the root
+# No automatic NV wipe (docs/ftpm/README.md): the NV is kept on tee-data when the root
 # partition is rewritten, and a full-image flash, which recreates tee-data empty, erases it.
 # The removed names are assembled so this file does not itself carry them.
 trap 'rm -rf "$fk"' EXIT
@@ -185,7 +185,7 @@ expect "README keeps the no-rollback-protection caveat" has "$ROOT/docs/ftpm/REA
 expect "README has no automatic wipe" none "$wname" "$ROOT/docs/ftpm/README.md"
 expect "build.md has no automatic wipe" none "$wname" "$doc"
 
-# The boot ordering point for TPM users (docs/secure-world/ta-options-survey.md item 6).
+# The boot ordering point for TPM users (docs/hsm-self-defence/ima.md, "Init order").
 tpmt=$nvf/trusted-imx95-tpm.target
 expect "the TPM target requires dev-tpmrm0.device" ncstr "$tpmt" 'Requires=dev-tpmrm0.device'
 expect "the TPM target is ordered after dev-tpmrm0.device" ncstr "$tpmt" 'After=dev-tpmrm0.device'
@@ -196,19 +196,19 @@ expect "the recipe installs the TPM target" ncstr "$nv" 'trusted-imx95-tpm.targe
 expect "the recipe enables the TPM target from multi-user.target" ncstr "$nv" 'multi-user.target.wants/trusted-imx95-tpm.target'
 expect "the TPM target is wanted by multi-user.target" ncstr "$tpmt" 'WantedBy=multi-user.target'
 
-# SPEC row ftpm (owner, 2026-11-25): the NV is kept on tee-data and erased by a full-image flash.
+# SPEC row ftpm: the NV is kept on tee-data and erased by a full-image flash.
 # shellcheck disable=SC2016 # the backquotes are SPEC text, not an expansion
 expect "SPEC row ftpm carries the owner's NV lifecycle clause" ncstr "$ROOT/docs/SPEC.md" 'the NV is kept on the `tee-data` partition and erased by a full-image flash (owner, 2026-11-25);'
 expect "SPEC row ftpm no longer says a reflash loses the NV" none 'loses the NV when the root file system is reflashed' "$ROOT/docs/SPEC.md"
 expect "README says the NV cannot live on the read-only root" ncstr "$ROOT/docs/ftpm/README.md" 'why the NV cannot live on it'
 
-# The owner accepted the EULA on 2026-11-24 (#14, local.conf.template); the wks's u-boot part needs imx-boot deployed.
+# The EULA is accepted in local.conf.template (#14); the wks's u-boot part needs imx-boot deployed.
 expect "the image keeps imx-boot in the wks dependencies" none 'WKS_FILE_DEPENDS:remove' "$img"
 expect "the boot partition lists no imx-m7-demos binary" ncstr "$img" 'IMAGE_BOOT_FILES:remove = "mcore-demos/'
 expect "the image depends on optee-os:do_deploy (the firmware with the fTPM TA)" ncstr "$img" 'do_image_complete[depends] += "optee-os:do_deploy"'
 expect "optee-os depends on the fTPM TA deploy" ncstr "$os_app" 'do_compile[depends] += "optee-ftpm:do_deploy"'
 expect "the layer carries the owner's EULA acceptance of 2026-11-24 (#14)" ncstr "$ROOT/platform-image/conf/local.conf.template" 'ACCEPT_FSL_EULA = "1"'
-# NV storage selector (owner ruling 1234): reefs by default, rpmb for production.
+# NV storage selector (docs/ftpm/build.md): reefs by default, rpmb for production.
 sel=TRUSTED_IMX95_FTPM_NV
 expect "the selector defaults to reefs" ncstr "$flags" "$sel ?= \"reefs\""
 expect "the reefs set holds REE FS on" ncstr "$flags" "${sel}_FLAGS[reefs] = \"CFG_REE_FS=y CFG_RPMB_FS=n\""

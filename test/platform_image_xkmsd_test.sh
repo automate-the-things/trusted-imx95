@@ -142,7 +142,7 @@ user_ok() {
 }
 
 # install_ok FILE: the recipe installs the unit and the config, and ships the
-# unit DISABLED (Tenant ruling, 2026-11-29): SYSTEMD_AUTO_ENABLE must say
+# unit DISABLED (fail-safe): SYSTEMD_AUTO_ENABLE must say
 # "disable" (the systemd class enables a unit when it is unset), and the recipe
 # makes no wants link and writes no preset that would enable it another way.
 install_ok() {

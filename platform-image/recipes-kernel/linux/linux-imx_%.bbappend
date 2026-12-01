@@ -1,14 +1,14 @@
-# Proposed, pending owner approval (hardening-survey section 10, Q1 (c)): applies
-# the kernel hardening fragment. The recipe is meta-imx-bsp's linux-imx_6.18.bb,
-# which accepts kernel-yocto fragments and rejects DELTA_KERNEL_DEFCONFIG
-# (hardening-survey section 5). Not parsed by bitbake yet.
+# Provisional (#14): applies the kernel hardening fragment. The recipe is
+# meta-imx-bsp's linux-imx_6.18.bb, which accepts kernel-yocto fragments and
+# rejects DELTA_KERNEL_DEFCONFIG (docs/platform-image/build.md).
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 # ftpm.cfg: the firmware TPM driver (SPEC row ftpm, issue #140; provisional).
 # ima.cfg: IMA measurement only, no appraisal or EVM (issue #284 and its
 # ima.md).
 SRC_URI += "file://hardening.cfg file://ftpm.cfg file://ima.cfg"
 
-# Reproducibility (#160, docs/platform-image/build.md, seventh run): the kernel
+# Reproducibility (#160, docs/platform-image/build.md, "Reproducibility
+# status"): the kernel
 # embeds its .config (CONFIG_IKCONFIG) as kernel/config_data.gz, compressed
 # with the first `gzip` on PATH. kernel.bbclass stages gzip-native (pigz) only
 # for do_deploy, so a first do_compile used the host's gzip and a rebuild used

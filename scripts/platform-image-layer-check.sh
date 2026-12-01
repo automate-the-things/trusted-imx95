@@ -16,7 +16,7 @@
 # needed, so the check is weaker than bitbake's own parse
 # (scripts/platform-image-parse.sh). Not in CI: it needs a fetched tree.
 # Test hooks: PLATFORM_IMAGE_BBLAYERS_TEMPLATE, PLATFORM_IMAGE_REPO_DIR.
-# Provisional default, pending the owner's answer on #14.
+# Provisional default (#14).
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)

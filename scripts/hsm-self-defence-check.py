@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """hsm-self-defence-check.py <root>: the hsm-self-defence row holds as written.
 
-The owner answered item 372 (a) on 2026-11-30: the Cortex-A55 tamper detector
-(#283) and the IMA log (#284) are built here; the NPU model is a later row. The
-parts that need trusted-firmware's or go-xkms's rows or system-manager-config
-stay blocked (owner rulings 1243 and 1244, #26). This check proves the tree
+The Cortex-A55 tamper detector (#283) and the IMA log (#284) are built here;
+the NPU model is a later row. The parts that need trusted-firmware's or
+go-xkms's rows or system-manager-config stay blocked (#26). This check proves the tree
 keeps it that way: docs/SPEC.md states the row as written and in progress,
 ROADMAP.md says the same, docs/references/README.md lists it under the missing
 documents, and nothing builds hsm-self-defence/ beyond the detector: no build
@@ -43,7 +42,7 @@ PHRASES = [
 # The only make targets and scripts the row's name may carry: this check.
 ALLOWED_TARGETS = {"hsm-self-defence-check", "integration-test-hsm-self-defence"}
 ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
-# ROADMAP.md's words for the row (item 372 (a)) and its NPU model sub-line.
+# ROADMAP.md's words for the row and its NPU model sub-line.
 ROADMAP_WORDS = [
     "in progress: the A55 tamper detector (#283) and the IMA log (#284)",
     "the M7-facing parts blocked on the lower rows",

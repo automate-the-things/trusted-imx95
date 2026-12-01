@@ -1,5 +1,5 @@
-# The required kernel symbol=value set (proposed, pending owner approval, issue #14;
-# hardening-survey section 10, Q1 (c) and Q5 (b)). One SYMBOL=VALUE per line, no
+# The required kernel symbol=value set (provisional, issue #14;
+# docs/platform-image/build.md). One SYMBOL=VALUE per line, no
 # CONFIG_ prefix; n means "not set". The one table both checks read, so they
 # cannot drift apart:
 #   test/platform_image_kernel_test.sh        the fragment hardening.cfg (offline, in make test)

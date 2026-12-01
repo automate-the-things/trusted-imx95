@@ -42,7 +42,7 @@
 # tee-supplicant starts, from the root's own disk (the kernel's PARTNAME), so
 # it writes no fstab entry. The NV is kept on tee-data when the root partition
 # is rewritten, and a full-image flash, which recreates tee-data empty, erases
-# it (owner, 2026-11-25; docs/ftpm/README.md). MISSING: no survey sizes
+# it (docs/ftpm/README.md). MISSING: no design note sizes
 # tee-data; 64 MiB is provisional. Its identifiers are fixed like the others:
 # scripts/platform-image-repro-check.sh compares tee-data byte for byte.
 part u-boot --source rawcopy --sourceparams="file=imx-boot.tagged" --ondisk mmcblk --no-table --align ${IMX_BOOT_SEEK} --uuid 7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0001
