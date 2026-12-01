@@ -67,7 +67,9 @@ negative() {
 }
 negative "status line dropped" c_status '/^> \*\*Status:/d'
 negative "go-xkms #1521 dropped" c_status 's/go-xkms #1521/go-xkms/g'
+# shellcheck disable=SC2016 # sed's $a, not a shell expansion
 negative "home path" c_words '$a see /home/someone/notes'
+# shellcheck disable=SC2016 # sed's $a, not a shell expansion
 negative "private address" c_words '$a host 192.168.1.20'
 negative "dead link" c_links 's|\(\.\./SPEC\.md\)|(no-such-file.md)|'
 negative "row out of order" c_reqs '/^\| R3 \|/d'

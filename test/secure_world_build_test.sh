@@ -51,6 +51,7 @@ expect "docs/SPEC.md's BL31 release criterion names imx-atf and secure-world/bsp
 expect "docs/secure-world/architecture.md has no 'tagged upstream release'" file_lacks "$ROOT/docs/secure-world/architecture.md" "tagged upstream release"
 expect "ROADMAP.md has no 'tagged upstream release'" file_lacks "$ROOT/ROADMAP.md" "tagged upstream release"
 planted=$TMP_ROOT/planted-spec.md
+# shellcheck disable=SC2016 # literal Markdown backticks
 printf '%s\n' '- BL31 is pinned to a tagged upstream Arm TF-A release, imx-atf, `secure-world/bsp.lock`.' >"$planted"
 expect "a planted 'tagged upstream Arm TF-A' criterion is flagged by the wording check" file_has "$planted" "tagged upstream Arm TF-A"
 criterion_flagged() { ! criterion_ok "$1"; }

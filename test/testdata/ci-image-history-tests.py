@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for ci-image-history.sh (Tenant Agent rulings 888, 899 and 901).
+"""Tests for ci-image-history.sh.
 
 A pool build takes the LAN caches as BuildKit secrets, which no layer and no
 history entry keeps; a build argument's value is recorded in every RUN of the
@@ -70,7 +70,7 @@ def image(history, config):
     return {"a_1.history": history, "a_1.config": config}
 
 
-# ---- ci.yml v1.45 and ci-image-cache.sh v4 (ruling 901) ----------------------
+# ---- ci.yml v1.45 and ci-image-cache.sh v4 ---------------------------------
 # Every pool-routable job that builds an image checks the images it will use,
 # after its last build step and before its first use, on a pool runner; and
 # publish (ci-image-cache.sh, the release runner) checks the toolchain image

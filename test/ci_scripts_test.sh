@@ -421,7 +421,7 @@ check "docs-check: this repository's docs/, ROADMAP.md and README.md pass" 0 "do
 expect "make lint runs docs-check (so ci.yml's make lint enforces it)" \
 	grep -qE '^lint:.* docs-check( |$)' "$ROOT/Makefile"
 
-# --- ci.yml: marking a draft ready starts the Gate (handbook v1.35.3, DS-8551)
+# --- ci.yml: marking a draft ready starts the Gate (handbook v1.35.3)
 run python3 - "$ROOT/.github/workflows/ci.yml" <<'EOF'
 import re, sys
 lines = open(sys.argv[1]).read().split("\n")
