@@ -2905,6 +2905,14 @@ jobs:
           CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
         run: scripts/ci-mask-lan.sh
 
+      # v1.56 (2026-11-22, the Tenant Agent's 12:47Z order): the SPEC/ROADMAP
+      # agreement check (handbook roadmap.md §2a), from the checkout, with no
+      # token and no network. Every feature in docs/SPEC.md's `## Features`
+      # table sits in the ROADMAP.md section its status names, and ROADMAP.md
+      # names no other. It runs on every event, a docs-only PR included.
+      - name: SPEC and ROADMAP agree (roadmap.md §2a)
+        run: python3 -I scripts/spec-roadmap-check.py
+
       # v1.30 (fix 1): the registry cache first. A miss, or an unreachable
       # registry, falls through to the local build below.
       - name: Pull the toolchain image from the registry cache
