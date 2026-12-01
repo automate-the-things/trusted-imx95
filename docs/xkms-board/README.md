@@ -11,6 +11,7 @@ It is not done.
 | Build | `scripts/xkms/xkmsd-build.sh [<commit>]` | `build/xkms/<commit>/{xkmsd,xkmsctl,manifest.txt}`, static linux/arm64, stamped with the go-xkms commit (`xkmsd --version` prints it); `XKMSCTL_HOST=1` also builds `host/xkmsctl` for the build host |
 | Deploy | `scripts/xkms/xkmsd-deploy.sh [--unseal-file <file>] <ssh target> build/xkms/<commit>` | new binary running and serving `/ui/`, unsealed with `--unseal-file`; backup in `/var/backups/xkms/<stamp>/` |
 | Roll back | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored |
+| Unseal only | `scripts/xkms/xkmsd-deploy.sh --unseal-only --unseal-file <file> <ssh target>` | the running xkmsd unsealed; no stop, install or backup; exit 0 only when unsealed (`--barrier-status` just reports it) |
 | Upgrade | `scripts/xkms/xkmsd-upgrade.sh [--apply] <ssh target>` | says whether the board runs the latest go-xkms; with `--apply`, builds and deploys it |
 | Burn in | `scripts/xkms/burnin/*.sh` | see [burn-in.md](burn-in.md) |
 
