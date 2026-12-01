@@ -99,9 +99,16 @@ runtime xtest.rt xtest="$(printf '%s\n' "23495 subtests of which 0 failed" "103 
 bootlog level0.log xtest.rt
 check "log level 0: the driver build id names OP-TEE, the warning check is a SKIP" 0 \
 	"PASS bl31-version: BL31 v2.14.0(release):${pin[TFA_COMMIT]:0:7}" \
-	"PASS optee-version: driver revision $OPTEE_REV" "SKIP optee-insecure: OP-TEE printed no info-level line" \
+	"PASS optee-version: driver revision $OPTEE_REV" "SKIP optee-insecure: OP-TEE printed no info-level core line" \
 	"INFO xtest: 23495 subtests of which 0 failed; 103 test cases of which 0 failed" \
 	"SUMMARY secure-world-bootlog: PASS; skipped: optee-insecure"
+
+log ta-only.log core= bl31="NOTICE:  BL31: v2.14.0(release):${pin[TFA_COMMIT]:0:7}" \
+	extra="$(printf '%s\n' "I/TA: PKCS11 TA loaded" "D/TA: entry_open_session" "F/TA: ta_entry")"
+bootlog ta-only.log good.rt
+check "TA traces alone do not show the core's warning could print: still a SKIP" 0 \
+	"SKIP optee-insecure: OP-TEE printed no info-level core line" \
+	"SUMMARY secure-world-bootlog: PASS; skipped: optee-insecure, xtest"
 
 log debug.log extra="D/TC:0 0 call_initcalls:43 level 1"
 bootlog debug.log
