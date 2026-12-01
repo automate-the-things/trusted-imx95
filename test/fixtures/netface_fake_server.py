@@ -101,8 +101,24 @@ class Fake:
             raw.settimeout(5)
             self.maybe_extra_ca()
             try:
-                conn = self.ctx.wrap_socket(raw, server_side=True)
+                conn = self.ctx.wrap_socket(raw, server_side=True, do_handshake_on_connect=False)
             except (OSError, ssl.SSLError):
+                return
+            try:
+                conn.do_handshake()
+            except (OSError, ssl.SSLError):
+                # the alert is sent; close only after the client is done
+                # sending, as a close with its request unread would be a TCP
+                # reset that drops the alert from the client's receive buffer
+                try:
+                    with socket.socket(fileno=os.dup(conn.fileno())) as d:
+                        d.shutdown(socket.SHUT_WR)
+                        d.settimeout(2)
+                        while d.recv(4096):
+                            pass
+                except OSError:
+                    pass
+                conn.close()
                 return
             with conn:
                 data = b""
