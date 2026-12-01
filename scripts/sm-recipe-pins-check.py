@@ -502,8 +502,9 @@ def image_only_reason(root, path):
         ", ".join(targets) or "no file")
 
 
-def check_image_delta(report, trees, root, bbappends, strict, recipe, unresolved):
-    """Credit a system-manager patch only when a bbappend that applies to the
+def check_image_delta(report, trees, root, bbappends, strict, recipe, unresolved, gate):
+    """Credit a system-manager patch only when a bbappend that BitBake reads
+    (gate: BBFILES, BBFILES_DYNAMIC, BBMASK) and that applies to the
     recipe BitBake selects adds it. recipe is that recipe's path, or None
     when the selection is not known (unresolved says why); then only a
     bbappend whose version is % (any version) is credited."""
@@ -511,7 +512,10 @@ def check_image_delta(report, trees, root, bbappends, strict, recipe, unresolved
     carried = {}
     for bba in bbappends:
         want = bbappend_version(bba)
-        if want is None:
+        excluded = gate.why_not(bba)
+        if excluded is not None:
+            why = "BitBake never reads %s: %s" % (trees.show(bba), excluded)
+        elif want is None:
             why = ("its name is not %s_<version>.bbappend, so BitBake applies it to no %s_*.bb "
                    "recipe" % (PN, PN))
         elif version is not None:
@@ -586,6 +590,62 @@ def layer_info(trees, parser, cache, path):
             break
         d = os.path.dirname(d)
     return None, None
+
+
+class AppendGate:
+    """Which bbappends BitBake reads: a bbappend counts only when its own
+    layer.conf's BBFILES (or a BBFILES_DYNAMIC entry whose collection a read
+    layer.conf declares) matches it and no BBMASK entry of the confs read
+    (conf, then every layer.conf) masks it."""
+
+    def __init__(self, trees, parser, conf):
+        self.trees, self.parser, self.cache = trees, parser, {}
+        self.collections = set()
+        stores = [conf] if conf is not None else []
+        for lr in parser.roots:
+            try:
+                _, st = layer_info(trees, parser, self.cache, os.path.join(lr, "conf", "x"))
+                cols, _ = st.get("BBFILE_COLLECTIONS")
+            except InputError:
+                continue
+            self.collections.update((cols or "").split())
+            stores.append(st)
+        self.masks = []
+        for st in stores:
+            val, where = st.get("BBMASK")
+            for m in (val or "").split():
+                try:
+                    self.masks.append((re.compile(m), m, where))
+                except re.error as e:
+                    raise InputError("%s: BBMASK entry %s is not a regular expression (%s)"
+                                     % (where, m, e))
+
+    def why_not(self, path):
+        """None when BitBake reads the bbappend, else why it does not."""
+        real = os.path.realpath(path)
+        for rx, m, where in self.masks:
+            if rx.search(real):
+                return "BBMASK entry %s (%s) masks it" % (m, where)
+        lr, st = layer_info(self.trees, self.parser, self.cache, path)
+        if lr is None:
+            return "no conf/layer.conf above it"
+        conf = self.trees.show(os.path.join(lr, "conf", "layer.conf"))
+        files, _ = st.get("BBFILES")
+        if any(glob_match(p, real) for p in (files or "").split()):
+            return None
+        dyn, dyn_where = st.get("BBFILES_DYNAMIC")
+        for e in (dyn or "").split():
+            col, _, pat = e.partition(":")
+            if not glob_match(pat, real):
+                continue
+            neg = col.startswith("!")
+            col = col.lstrip("!")
+            if (col in self.collections) != neg:
+                return None
+            return "its BBFILES_DYNAMIC entry (%s) needs collection %s %s BBLAYERS, and the " \
+                "layer.conf files read say otherwise" % (dyn_where, col,
+                                                        "out of" if neg else "in")
+        return "no BBFILES entry of %s matches it" % conf
 
 
 def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have_fsl):
@@ -770,6 +830,7 @@ def recipe_checks(report, trees, args, sm, manifest, root):
         parser.parse(distro, conf)
     else:
         report.add("INFO", "parse", "no distro conf %s; not read" % DISTRO_CONF)
+    gate = AppendGate(trees, parser, conf)
     recipe = recipes[0] if len(recipes) == 1 else None
     if recipe:
         store = conf.copy()
@@ -781,7 +842,14 @@ def recipe_checks(report, trees, args, sm, manifest, root):
                 dirnames[:] = sorted(d for d in dirnames if d != ".git")
                 for f in sorted(filenames):
                     p = os.path.join(dirpath, f)
-                    if f.endswith(".bbappend") and is_sm_recipe_file(p) and applies(p, pv):
+                    if not (f.endswith(".bbappend") and is_sm_recipe_file(p)
+                            and applies(p, pv)):
+                        continue
+                    excluded = gate.why_not(p)
+                    if excluded is not None:
+                        report.add("INFO", "parse", "bbappend %s not applied: %s"
+                                   % (trees.show(p), excluded))
+                    else:
                         report.add("INFO", "parse", "bbappend %s applied after %s"
                                    % (trees.show(p), trees.show(recipe)))
                         parser.parse(p, store)
@@ -817,7 +885,9 @@ def recipe_checks(report, trees, args, sm, manifest, root):
         else:
             report.add("FAIL", "config", "SYSTEM_MANAGER_CONFIG %s (%s) is not sm_config %s"
                        % (cfg, cwhere, sm["sm_config"]))
-    return check_selection(report, trees, parser, conf, root, recipe, bool(args.meta_freescale))
+    selected, unresolved = check_selection(report, trees, parser, conf, root, recipe,
+                                           bool(args.meta_freescale))
+    return selected, unresolved, gate
 
 
 def main(argv):
@@ -856,13 +926,19 @@ def main(argv):
         check_lock(report, sm, manifest)
         bbappends = check_layer_override(report, trees, root)
         if args.meta_imx:
-            selected, unresolved = recipe_checks(report, trees, args, sm, manifest, root)
+            selected, unresolved, gate = recipe_checks(report, trees, args, sm, manifest, root)
         else:
             report.add("INFO", "recipe", "srcrev, branch, config, monitor-mode, recipe-path and "
                        "recipe-selection not run (--tree-only)")
             selected, unresolved = None, "--tree-only"
+            parser = Parser(trees, report)
+            conf = Store()
+            distro = os.path.join(root, DISTRO_CONF)
+            if os.path.isfile(distro):
+                parser.parse(distro, conf)
+            gate = AppendGate(trees, parser, conf)
         check_image_delta(report, trees, root, bbappends, args.strict_delta, selected,
-                          unresolved)
+                          unresolved, gate)
     except (InputError, OSError) as e:
         print("sm-recipe-pins: %s" % e, file=sys.stderr)
         return 2

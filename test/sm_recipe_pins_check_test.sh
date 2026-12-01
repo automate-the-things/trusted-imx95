@@ -170,10 +170,11 @@ else
 	pass "--strict-delta does not fail the carried 0003"
 fi
 
-# carry_in <version>: copies of every system-manager patch, added by an
-# imx-system-manager_<version>.bbappend beside the image's own.
+# carry_in <version> [dir]: copies of every system-manager patch, added by an
+# imx-system-manager_<version>.bbappend in dir (default: beside the image's own).
 carry_in() {
-	local d=$T/repo/platform-image/recipes-bsp/imx-system-manager p b
+	local d=${2:-$T/repo/platform-image/recipes-bsp/imx-system-manager} p b
+	mkdir -p "$d/files"
 	for p in "$T"/repo/system-manager/patches/*.patch; do
 		b=carried-$(basename "$p")
 		cp "$p" "$d/files/$b"
@@ -210,6 +211,59 @@ check "patches in the selected 2026q3 recipe's bbappend pass --strict-delta" 0 \
 	"PASS image-delta: system-manager/patches/0002-" \
 	"PASS image-delta: system-manager/patches/0003-" \
 	"SUMMARY sm-recipe-pins: PASS"
+
+# A bbappend BitBake never reads carries nothing. Outside the layer's BBFILES
+# globs (one directory too deep):
+fresh deep-append
+deep=platform-image/recipes-bsp/imx-system-manager/extra
+carry_in % "$T/repo/$deep"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "patches in a bbappend outside BBFILES fail --strict-delta" 1 \
+	"FAIL image-delta: system-manager/patches/0001-" \
+	"FAIL image-delta: system-manager/patches/0002-" \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"is not credited: BitBake never reads $deep/imx-system-manager_%.bbappend: no BBFILES entry of platform-image/conf/layer.conf matches it" \
+	"SUMMARY sm-recipe-pins: FAIL"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a bbappend outside BBFILES is not credited with --tree-only" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"BitBake never reads $deep/imx-system-manager_%.bbappend"
+
+# With the layer's *.bbappend BBFILES entry removed. The single-quoted lines
+# are BitBake text: ${LAYERDIR} stays literal.
+fresh no-append-glob
+carry_in %
+# shellcheck disable=SC2016
+w "$T/repo/platform-image/conf/layer.conf" \
+	'BBPATH .= ":${LAYERDIR}"' \
+	'BBFILES += "${LAYERDIR}/recipes-*/*/*.bb"' \
+	'BBFILE_COLLECTIONS += "trusted-imx95"' \
+	'BBFILE_PATTERN_trusted-imx95 = "^${LAYERDIR}/"' \
+	'BBFILE_PRIORITY_trusted-imx95 = "9"'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "no *.bbappend BBFILES entry: nothing is credited" 1 \
+	"FAIL image-delta: system-manager/patches/0001-" \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"BitBake never reads $bba: no BBFILES entry of platform-image/conf/layer.conf matches it" \
+	"INFO parse: bbappend $bba not applied: no BBFILES entry"
+if [[ "$OUT" == *"PASS image-delta"* ]]; then
+	fail "no *.bbappend BBFILES entry: no PASS image-delta" "$OUT"
+else
+	pass "no *.bbappend BBFILES entry: no PASS image-delta"
+fi
+
+# Masked by a BBMASK entry in the distro conf:
+fresh masked
+carry_in %
+printf '%s\n' 'BBMASK += "platform-image/recipes-bsp/imx-system-manager/"' >>"$T/repo/platform-image/conf/distro/trusted-imx95.conf"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "a BBMASKed bbappend fails --strict-delta" 1 \
+	"FAIL image-delta: system-manager/patches/0002-" \
+	"BitBake never reads $bba: BBMASK entry platform-image/recipes-bsp/imx-system-manager/ (platform-image/conf/distro/trusted-imx95.conf:"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a BBMASKed bbappend is not credited with --tree-only" 1 \
+	"FAIL image-delta: system-manager/patches/0002-" \
+	"BitBake never reads $bba: BBMASK entry"
 
 # FAIL mutants.
 fresh srcrev-inc

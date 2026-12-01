@@ -74,7 +74,11 @@ In-tree checks (always run):
   `--strict-delta` it is a FAIL. A bbappend applies when its `imx-system-manager_<version>` name
   matches the file name of the recipe that recipe-selection picks (`%` matches any version). When
   the selection is not known (`--tree-only`, no `--meta-freescale`, or not settled), only a `_%`
-  bbappend is credited. Patches of a bbappend that does not apply get an INFO. A bbappend patch is
+  bbappend is credited. A bbappend counts only when BitBake reads it: its layer's `BBFILES` (or a
+  `BBFILES_DYNAMIC` entry whose collection a `layer.conf` read declares) matches it, and no
+  `BBMASK` entry of the distro, machine or layer confs read masks it; the srcrev, config and
+  monitor-mode checks parse only those bbappends too. Patches of a bbappend that does not apply
+  get an INFO. A bbappend patch is
   found through `FILESEXTRAPATHS` (with `${THISDIR}`), then `files/` and `imx-system-manager/`
   beside it. A missing file is exit 2. Each image-only patch gets an INFO with a one-line reason
   that cites the `scripts/sm-build.sh` lines the script finds when it runs.
