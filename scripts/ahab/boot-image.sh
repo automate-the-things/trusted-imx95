@@ -22,7 +22,9 @@
 # nxpimage ahab verify on the image and checks that each of the three
 # containers authenticates, that the payloads nxpimage ahab parse extracts are
 # the inputs byte for byte, runs scripts/ahab/policy-check.sh on the whole image
-# against boot-image-manifest.yaml (it must print policy: OK), then flips one byte
+# against boot-image-manifest.yaml (it must print policy: OK) and
+# scripts/ahab/rm-layout-check.py against boot-image-rm-profile.txt (it must print
+# rm-layout: OK), then flips one byte
 # in each signed payload, each container header and each signature block and
 # requires verification to fail every time. The work directory is deleted on
 # exit. The .bcf fuse script nxpimage writes is deleted unread and never run.
@@ -249,6 +251,18 @@ echo "policy: OK"
 if [ -n "$policy_out" ]; then
 	cp "$policy" "$policy_out"
 fi
+
+# 2c. The same image read byte by byte, without SPSDK, against the IMX95RM Rev. 7
+# container layout and the profile's named known deviations (rm-layout-check.py,
+# boot-image-rm-profile.txt; docs/boot-container/boot-image.md "Layout check"). The
+# expected SRK table hash is what srk-hash.py prints for this configuration.
+srk_hash=$(cd "$work" && "$py" -I "$here/srk-hash.py" boot-image.yaml) || die "srk-hash.py failed"
+if ! python3 -I "$here/rm-layout-check.py" "$image" --profile "$here/boot-image-rm-profile.txt" \
+	--srk-hash "$srk_hash" >"$work/rm-layout.log" 2>&1; then
+	while IFS= read -r l; do [[ "$l" != FAIL* ]] || echo "$l" >&2; done <"$work/rm-layout.log"
+	die "rm-layout-check FAILED for the assembled image"
+fi
+tail -n 1 "$work/rm-layout.log"
 
 # 3. Tamper test: one flipped byte in each signed payload must fail verify.
 for f in $PAYLOADS; do
