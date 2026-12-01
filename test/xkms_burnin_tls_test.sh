@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+# Tests scripts/xkms/burnin/tlsposture.sh against fake TLS listeners
+# (test/fixtures/tlsposture_fake.py, python3's ssl module) on 127.0.0.1 and
+# free ports. A CA, a second CA, server and client certificates are made here
+# with openssl in a temp dir at run time; no key or certificate is in the repo.
+# The good fake passes every phase; each mutant must FAIL its check. No board,
+# no network beyond loopback. Every fake is stopped by the PID recorded here.
+set -u
+here=$(cd "$(dirname "$0")/.." && pwd)
+tp=$here/scripts/xkms/burnin/tlsposture.sh
+fake=$here/test/fixtures/tlsposture_fake.py
+tmp=$(mktemp -d)
+PIDS=()
+cleanup() {
+	local p
+	for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
+	for p in "${PIDS[@]}"; do wait "$p" 2>/dev/null; done
+	rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+FAILS=0
+ok() {
+	local name=$1
+	shift
+	if "$@"; then echo "ok   $name"; else echo "FAIL $name"; FAILS=$((FAILS + 1)); fi
+}
+has() { # has <file> <fixed text>: some line contains the text
+	local line
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in *"$2"*) return 0 ;; esac
+	done <"$1"
+	return 1
+}
+lacks() { ! has "$@"; }
+note() { echo "note $*"; }
+
+for t in openssl python3 curl; do
+	command -v "$t" >/dev/null 2>&1 || { echo "FAIL $t is needed"; exit 1; }
+done
+REAL_OPENSSL=$(command -v openssl)
+
+# --- certificates, made now -------------------------------------------------
+c=$tmp/certs
+mkdir -p "$c"
+ec_key() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$1" 2>/dev/null; }
+mk_ca() { # mk_ca <name>
+	ec_key "$c/$1.key" &&
+		openssl req -x509 -new -key "$c/$1.key" -subj "/CN=test $1" -days 3650 -out "$c/$1.pem" 2>/dev/null
+}
+# mk_cert <name> <ca> <days> <san|-> [<key file to use>] [<digest>]
+mk_cert() {
+	local n=$1 ca=$2 days=$3 san=$4 key=${5:-} md=${6:-sha256} ext=()
+	if [ -n "$key" ]; then cp "$key" "$c/$n.key"; else ec_key "$c/$n.key" || return 1; fi
+	openssl req -new -key "$c/$n.key" -subj "/CN=127.0.0.1" -out "$c/$n.csr" 2>/dev/null || return 1
+	if [ "$san" != - ]; then
+		printf 'subjectAltName=%s\n' "$san" >"$c/$n.ext"
+		ext=(-extfile "$c/$n.ext")
+	fi
+	openssl x509 -req -in "$c/$n.csr" -CA "$c/$ca.pem" -CAkey "$c/$ca.key" -CAcreateserial \
+		-days "$days" "-$md" "${ext[@]}" -out "$c/$n.pem" 2>/dev/null
+}
+if ! mk_ca ca1 || ! mk_ca ca2; then
+	echo "FAIL cannot make the test CAs"
+	exit 1
+fi
+mk_cert good ca1 365 IP:127.0.0.1 || { echo "FAIL cannot make the server certificate"; exit 1; }
+mk_cert client ca1 365 - || { echo "FAIL cannot make the client certificate"; exit 1; }
+mk_cert expiring ca1 5 IP:127.0.0.1
+# the CN is the address; only the SAN may count
+mk_cert wrongsan ca1 365 DNS:other.invalid
+mk_cert otherca ca2 365 IP:127.0.0.1
+have_rsa1024=0
+if openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out "$c/rsa1024.gen" 2>/dev/null &&
+	mk_cert rsa1024 ca1 365 IP:127.0.0.1 "$c/rsa1024.gen"; then
+	have_rsa1024=1
+fi
+have_sha1=0
+if mk_cert sha1 ca1 365 IP:127.0.0.1 "" sha1; then have_sha1=1; fi
+
+# --- fakes -------------------------------------------------------------------
+# start_fake <name> <cert> [fake options...]: sets PORT, or returns 1 when
+# this host cannot build that listener
+start_fake() {
+	local n=$1 cert=$2
+	shift 2
+	python3 -I "$fake" --cert "$c/$cert.pem" --key "$c/$cert.key" --port-file "$tmp/$n.port" \
+		--log "$tmp/$n.accepts" "$@" >"$tmp/$n.fake.log" 2>&1 </dev/null &
+	LASTPID=$!
+	PIDS+=("$LASTPID")
+	for _ in $(seq 100); do
+		[ -s "$tmp/$n.port" ] && break
+		kill -0 "$LASTPID" 2>/dev/null || return 1
+		sleep 0.05
+	done
+	[ -s "$tmp/$n.port" ] || return 1
+	read -r PORT <"$tmp/$n.port"
+}
+GOODCIPHERS='ECDHE+AESGCM:ECDHE+CHACHA20'
+start_fake goodrest good --client-ca "$c/ca1.pem" --http --headers || { echo "FAIL the good REST fake did not start"; exit 1; }
+P_REST=$PORT
+start_fake goodgrpc good --client-ca "$c/ca1.pem" --alpn h2 || { echo "FAIL the good gRPC fake did not start"; exit 1; }
+P_GRPC=$PORT
+start_fake cbc good --client-ca "$c/ca1.pem" --http --ciphers "$GOODCIPHERS:ECDHE-ECDSA-AES128-SHA256" && P_CBC=$PORT
+start_fake expiring expiring --http && P_EXP=$PORT
+start_fake wrongsan wrongsan --http && P_SAN=$PORT
+start_fake otherca otherca --http && P_CA2=$PORT
+P_RSA="" P_SHA1="" P_LEGACY="" P_RENEG=""
+if [ "$have_rsa1024" = 1 ] && start_fake rsa1024 rsa1024 --http --ciphers "$GOODCIPHERS:@SECLEVEL=0"; then P_RSA=$PORT; fi
+if [ "$have_sha1" = 1 ] && start_fake sha1 sha1 --http --ciphers "$GOODCIPHERS:@SECLEVEL=0"; then P_SHA1=$PORT; fi
+start_fake legacy good --http --min 1.0 --ciphers "$GOODCIPHERS:ECDHE-ECDSA-AES128-SHA:@SECLEVEL=0" && P_LEGACY=$PORT
+start_fake reneg good --http --allow-reneg && P_RENEG=$PORT
+# a port nothing listens on any more
+start_fake dead good --http || { echo "FAIL the dead-port fake did not start"; exit 1; }
+P_DEAD=$PORT
+PID_dead=$LASTPID
+# the dry run's target: it must never see a connection
+start_fake dry good --http || { echo "FAIL the dry-run fake did not start"; exit 1; }
+P_DRY=$PORT
+kill "$PID_dead"
+wait "$PID_dead" 2>/dev/null
+
+# an openssl that cannot offer TLS 1.0 or 1.1
+nolegacy=$tmp/nolegacy-openssl
+cat >"$nolegacy" <<'EOF'
+#!/bin/sh
+for a in "$@"; do
+	case $a in -tls1 | -tls1_1) echo "no protocols available" >&2; exit 1 ;; esac
+done
+exec "$REAL_OPENSSL" "$@"
+EOF
+chmod +x "$nolegacy"
+export REAL_OPENSSL
+
+# --- runs, in parallel ------------------------------------------------------
+TLS=(--tls-ca "$c/ca1.pem" --tls-cert "$c/client.pem" --tls-key "$c/client.key")
+RUNS=()
+run_bg() { # run_bg <name> <tlsposture args...>
+	local n=$1
+	shift
+	mkdir -p "$tmp/w.$n"
+	"$tp" --work "$tmp/w.$n" "$@" >"$tmp/$n.log" 2>&1 </dev/null &
+	eval "RUN_$n=$!"
+	RUNS+=("$n")
+}
+rc_of() { # rc_of <name>: wait for the run, its exit status
+	local p
+	eval "p=\$RUN_$1"
+	wait "$p"
+}
+one() { run_bg "$1" --addr 127.0.0.1 --rest-port "$2" --grpc-port "$2" "${@:3}"; }
+
+start=$(date +%s)
+# the good run takes its address from --server and its TLS files from --ctl-args
+run_bg good --server "https://127.0.0.1:$P_REST" --rest-port "$P_REST" --grpc-port "$P_GRPC" \
+	--ctl-args "--transport rest --tls-ca $c/ca1.pem --tls-cert $c/client.pem --tls-key $c/client.key"
+run_bg nocert --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" --tls-ca "$c/ca1.pem"
+run_bg skiplegacy --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$nolegacy"
+[ -z "${P_CBC:-}" ] || one cbc "$P_CBC" "${TLS[@]}"
+[ -z "${P_EXP:-}" ] || one expiring "$P_EXP" "${TLS[@]}"
+[ -z "${P_SAN:-}" ] || one wrongsan "$P_SAN" "${TLS[@]}"
+[ -z "${P_CA2:-}" ] || one otherca "$P_CA2" "${TLS[@]}"
+[ -z "$P_RSA" ] || one rsa1024 "$P_RSA" "${TLS[@]}"
+[ -z "$P_SHA1" ] || one sha1 "$P_SHA1" "${TLS[@]}"
+[ -z "$P_LEGACY" ] || one legacy "$P_LEGACY" "${TLS[@]}"
+[ -z "$P_RENEG" ] || one reneg "$P_RENEG" "${TLS[@]}"
+one dead "$P_DEAD" "${TLS[@]}"
+
+# --- usage and dry run (while the runs go) ------------------------------------
+"$tp" --help >"$tmp/help.log" 2>&1
+ok "--help exits 0" [ $? = 0 ]
+ok "--help names the options" has "$tmp/help.log" "--min-days"
+"$tp" --bogus >/dev/null 2>&1
+ok "an unknown option exits 2" [ $? = 2 ]
+"$tp" --addr 127.0.0.1 --rest-port x >/dev/null 2>&1
+ok "a non-numeric port exits 2" [ $? = 2 ]
+"$tp" --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" >/dev/null 2>&1
+ok "no --tls-ca exits 2" [ $? = 2 ]
+"$tp" --rest-port "$P_REST" --tls-ca "$c/ca1.pem" >/dev/null 2>&1
+ok "no address (no --addr, no --server) exits 2" [ $? = 2 ]
+
+# --dry-run opens no socket: openssl, curl and ssh on PATH only record a
+# call, and the good fakes count every accepted connection.
+rec=$tmp/recbin
+mkdir -p "$rec"
+for t in openssl curl ssh nc timeout python3; do
+	printf '#!/bin/sh\necho "%s $*" >>"%s"\nexit 1\n' "$t" "$tmp/dry.calls" >"$rec/$t"
+	chmod +x "$rec/$t"
+done
+PATH=$rec:$PATH XKMS_TLS_OPENSSL="" "$tp" --dry-run --addr 127.0.0.1 --rest-port "$P_DRY" --grpc-port "$P_DRY" \
+	--tls-ca "$c/ca1.pem" board.invalid >"$tmp/dry.log" 2>&1
+ok "--dry-run exits 0" [ $? = 0 ]
+ok "--dry-run prints a plan" has "$tmp/dry.log" "plan: "
+ok "--dry-run runs no openssl, curl or ssh" [ ! -e "$tmp/dry.calls" ]
+sleep 0.2
+ok "--dry-run opens no connection to the listener" [ ! -e "$tmp/dry.accepts" ]
+
+# --- results ----------------------------------------------------------------
+rc_of good
+rc=$?
+L=$tmp/good.log
+ok "good: exits 0" [ "$rc" = 0 ]
+ok "good: SUMMARY PASS" has "$L" "SUMMARY tlsposture: PASS"
+ok "good: no FAIL line" lacks "$L" "FAIL "
+ok "good: the address comes from --server" has "$L" "INFO rest reach: 127.0.0.1:$P_REST answers"
+for p in rest grpc; do
+	for chk in "cipher-forbidden: none of" "cert-chain: chains to" "cert-key: EC 256 bits" \
+		"cert-signature: ecdsa-with-SHA256" "cert-validity: more than 30 days" "cert-san: the SAN covers 127.0.0.1" \
+		"compression: off" "renegotiation: client-initiated renegotiation refused"; do
+		ok "good: PASS $p $chk" has "$L" "PASS $p $chk"
+	done
+	for v in 1.0 1.1; do
+		if has "$L" "SKIP proto-legacy"; then
+			ok "good: TLS $v not PASS when the host cannot offer it" lacks "$L" "PASS $p proto-tls$v"
+		else
+			ok "good: PASS $p proto-tls$v refused" has "$L" "PASS $p proto-tls$v: refused"
+		fi
+	done
+	ok "good: INFO $p TLS 1.2 accepted" has "$L" "INFO $p proto-tls1.2: accepted"
+	ok "good: INFO $p TLS 1.3 accepted" has "$L" "INFO $p proto-tls1.3: accepted"
+	ok "good: INFO $p accepted allowed suites" has "$L" "INFO $p cipher-allowed: TLS 1.2 accepts ECDHE-ECDSA-AES128-GCM-SHA256"
+done
+ok "good: INFO grpc ALPN h2" has "$L" "INFO grpc alpn: h2 negotiated"
+ok "good: INFO HSTS present" has "$L" "INFO rest ui-hsts: present"
+ok "good: INFO nosniff present" has "$L" "INFO rest ui-nosniff: present"
+ok "good: INFO frame restriction present" has "$L" "INFO rest ui-frame: present (CSP"
+ok "good: INFO a versioned Server header" has "$L" "INFO rest ui-server: the Server header names a version"
+ok "good: the UI headers are never PASS" lacks "$L" "PASS rest ui-"
+ok "good: the UI headers are never FAIL" lacks "$L" "FAIL rest ui-"
+
+rc_of nocert
+rc=$?
+L=$tmp/nocert.log
+ok "no client cert: exits 0" [ "$rc" = 0 ]
+ok "no client cert: TLS 1.2 still seen through a client-cert-requiring server" has "$L" "INFO rest proto-tls1.2: accepted"
+ok "no client cert: the UI check is a named SKIP" has "$L" "SKIP rest:ui-headers"
+ok "no client cert: the SUMMARY names that SKIP" has "$L" "rest:ui-headers"
+ok "no client cert: no UI PASS" lacks "$L" "PASS rest ui-"
+
+rc_of skiplegacy
+rc=$?
+L=$tmp/skiplegacy.log
+ok "legacy SKIP: exits 0 (a SKIP is no FAIL)" [ "$rc" = 0 ]
+ok "legacy SKIP: prints the named SKIP" has "$L" "SKIP proto-legacy: host openssl cannot offer it"
+ok "legacy SKIP: TLS 1.0 not counted as PASS" lacks "$L" "proto-tls1.0: refused"
+ok "legacy SKIP: TLS 1.1 not counted as PASS" lacks "$L" "proto-tls1.1: refused"
+ok "legacy SKIP: the SUMMARY names it" has "$L" "skipped=proto-legacy"
+
+# mutant <name> <expected FAIL text>
+mutant() {
+	local n=$1 want=$2 rc
+	rc_of "$n"
+	rc=$?
+	ok "$n: exits 1" [ "$rc" = 1 ]
+	ok "$n: SUMMARY FAIL" has "$tmp/$n.log" "SUMMARY tlsposture: FAIL"
+	ok "$n: FAIL $want" has "$tmp/$n.log" "FAIL rest $want"
+}
+if [ -n "${P_CBC:-}" ]; then mutant cbc "cipher-forbidden: the server accepted ECDHE-ECDSA-AES128-SHA256"; else ok "the CBC fake starts" false; fi
+if [ -n "${P_EXP:-}" ]; then
+	mutant expiring "cert-validity: expires within 30 days"
+	ok "expiring: the chain still passes" has "$tmp/expiring.log" "PASS rest cert-chain"
+else ok "the expiring fake starts" false; fi
+if [ -n "${P_SAN:-}" ]; then
+	mutant wrongsan "cert-san: the SAN does not cover 127.0.0.1"
+	ok "wrongsan: a CN of 127.0.0.1 does not count" lacks "$tmp/wrongsan.log" "PASS rest cert-san"
+else ok "the wrong-SAN fake starts" false; fi
+if [ -n "${P_CA2:-}" ]; then mutant otherca "cert-chain: the server certificate does not chain"; else ok "the second-CA fake starts" false; fi
+if [ -n "$P_RSA" ]; then
+	mutant rsa1024 "cert-key: RSA key of 1024 bits"
+else
+	note "this host's openssl cannot make or serve an RSA-1024 server certificate: the SHA-1 signature case stands in"
+	ok "a SHA-1 fake stands in for RSA-1024" [ -n "$P_SHA1" ]
+fi
+if [ -n "$P_SHA1" ]; then mutant sha1 "cert-signature: signed with ecdsa-with-SHA1"; else note "this host's openssl cannot make or serve a SHA-1 signed certificate"; fi
+if [ -n "$P_LEGACY" ]; then
+	rc_of legacy
+	rc=$?
+	if has "$tmp/legacy.log" "SKIP proto-legacy"; then
+		note "this host's openssl cannot offer TLS 1.0: the legacy fake is a SKIP"
+		ok "legacy fake: the named SKIP" has "$tmp/legacy.log" "SKIP proto-legacy: host openssl cannot offer it"
+		ok "legacy fake: no TLS 1.0 PASS" lacks "$tmp/legacy.log" "proto-tls1.0: refused"
+	else
+		ok "legacy: exits 1" [ "$rc" = 1 ]
+		ok "legacy: FAIL rest proto-tls1.0 accepted" has "$tmp/legacy.log" "FAIL rest proto-tls1.0: the server accepted TLS 1.0"
+		ok "legacy: FAIL rest proto-tls1.1 accepted" has "$tmp/legacy.log" "FAIL rest proto-tls1.1: the server accepted TLS 1.1"
+	fi
+else
+	note "this host's python/openssl cannot build a TLS 1.0 server: the wrapper-openssl case covers the SKIP"
+fi
+if [ -n "$P_RENEG" ]; then
+	rc_of reneg
+	rc=$?
+	ok "reneg: exits 1" [ "$rc" = 1 ]
+	ok "reneg: FAIL a client-initiated renegotiation succeeded" has "$tmp/reneg.log" "FAIL rest renegotiation: a client-initiated TLS 1.2 renegotiation succeeded"
+else
+	note "this host cannot build a renegotiating server"
+fi
+rc_of dead
+rc=$?
+ok "dead port: exits 1" [ "$rc" = 1 ]
+ok "dead port: FAIL reach, never a refused-protocol PASS" has "$tmp/dead.log" "FAIL rest reach: no TLS handshake"
+ok "dead port: no PASS line" lacks "$tmp/dead.log" "PASS "
+
+ok "the runs took under a minute" [ $(($(date +%s) - start)) -lt 60 ]
+
+if [ "$FAILS" -ne 0 ]; then
+	for n in "${RUNS[@]}"; do
+		echo "--- $n"
+		cat "$tmp/$n.log"
+	done
+	echo "xkms_burnin_tls_test: $FAILS failure(s)"
+	exit 1
+fi
+echo "xkms_burnin_tls_test: all passed"

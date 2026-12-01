@@ -1,0 +1,481 @@
+#!/usr/bin/env bash
+# (k) TLS posture of xkmsd's network face: protocol floor, cipher suites,
+# server certificate, ALPN on gRPC and the UI's security headers on REST.
+# Host side only (openssl s_client, curl); nothing is written on the board.
+# shellcheck disable=SC1091,SC2034
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$here/lib.sh"
+
+usage() {
+	cat <<'EOF'
+usage: tlsposture.sh [options] [<board ssh target, unused>]
+
+Measures how xkmsd's REST and gRPC ports set up TLS, from this host over the
+network only (openssl s_client and curl; no ssh, nothing written anywhere).
+For each port:
+  1. protocol floor: a handshake forced to TLS 1.0 and to TLS 1.1 must be
+     refused (FAIL if accepted); TLS 1.2 and 1.3 are INFO. A version this
+     host's openssl cannot offer is a SKIP, never a PASS
+  2. TLS 1.2 cipher suites from a fixed list: an accepted forbidden suite
+     (CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT, anonymous) is FAIL;
+     the accepted allowed ones (ECDHE with AES-GCM or ChaCha20-Poly1305) are INFO
+  3. server certificate: chains to --tls-ca, EC >= 256 or RSA >= 2048 bits,
+     not signed with SHA-1 or MD5, valid for more than --min-days, a SAN
+     covering --addr (no CN fallback); TLS compression off; a client-initiated
+     TLS 1.2 renegotiation that succeeds is FAIL (the secure-renegotiation
+     flag is INFO)
+  4. gRPC port: ALPN h2 negotiated (INFO)
+  5. REST port: GET /ui/ with the client certificate; Strict-Transport-Security,
+     X-Content-Type-Options: nosniff, a frame restriction and a versioned
+     Server header are INFO only
+Client-certificate and unauthenticated-route checks are netface.sh's.
+The SUMMARY line names every SKIP.
+
+  --addr <host>       address to probe (default: the host of --server)
+  --rest-port <n>     REST port (default 8443)
+  --grpc-port <n>     gRPC port (default 9443)
+  --min-days <n>      a server certificate expiring sooner is FAIL (default 30)
+  --tls-ca <file>     the board CA bundle (required; default: --tls-ca in --ctl-args)
+  --tls-cert <file>   client certificate (default: --tls-cert in --ctl-args)
+  --tls-key <file>    client key (default: --tls-key in --ctl-args)
+  --openssl <path>    the openssl binary (or XKMS_TLS_OPENSSL; default openssl)
+EOF
+	bi_common_usage
+}
+
+rest_port=8443
+grpc_port=9443
+addr=""
+min_days=30
+tls_ca=""
+tls_cert=""
+tls_key=""
+ossl=${XKMS_TLS_OPENSSL:-openssl}
+hs_timeout=${XKMS_TLS_TIMEOUT:-15}
+while [ $# -gt 0 ]; do
+	case $1 in
+	-h | --help) usage; exit 0 ;;
+	--rest-port | --grpc-port | --addr | --min-days | --tls-ca | --tls-cert | --tls-key | --openssl)
+		[ $# -ge 2 ] || bi_die "$1 needs a value"
+		case $1 in
+		--rest-port) rest_port=$2 ;;
+		--grpc-port) grpc_port=$2 ;;
+		--addr) addr=$2 ;;
+		--min-days) min_days=$2 ;;
+		--tls-ca) tls_ca=$2 ;;
+		--tls-cert) tls_cert=$2 ;;
+		--tls-key) tls_key=$2 ;;
+		--openssl) ossl=$2 ;;
+		esac
+		shift 2
+		;;
+	*)
+		bi_common_opt "$@"
+		[ "$BI_N" -gt 0 ] || bi_die "unknown option $1"
+		shift "$BI_N"
+		;;
+	esac
+done
+for v in "$rest_port" "$grpc_port" "$min_days"; do
+	case $v in '' | *[!0-9]*) bi_die "numeric option expected, got '$v'" ;; esac
+done
+
+# The TLS files the other burn-in scripts hand xkmsctl, when not given here.
+prev=""
+for a in "${BI_CTL_ARGS[@]}"; do
+	case $prev in
+	--tls-ca) [ -n "$tls_ca" ] || tls_ca=$a ;;
+	--tls-cert) [ -n "$tls_cert" ] || tls_cert=$a ;;
+	--tls-key) [ -n "$tls_key" ] || tls_key=$a ;;
+	esac
+	prev=$a
+done
+
+# tp_server_host <url>: the host part of a URL (brackets of an IPv6 literal removed).
+tp_server_host() {
+	local h=${1#*://}
+	h=${h%%/*}
+	h=${h##*@}
+	case $h in
+	\[*\]*) h=${h#\[}; h=${h%%\]*} ;;
+	*:*:*) ;;
+	*:*) h=${h%:*} ;;
+	esac
+	printf '%s' "$h"
+}
+[ -n "$addr" ] || [ -z "$BI_SERVER" ] || addr=$(tp_server_host "$BI_SERVER")
+
+if [ "$BI_DRY" = 1 ]; then
+	bi_plan "probe ${addr:-<host of --server>} on REST port $rest_port and gRPC port $grpc_port from this host with $ossl s_client and curl; no ssh, nothing written"
+	bi_plan "each port: TLS 1.0 and 1.1 must be refused (SKIP where this host cannot offer them), TLS 1.2/1.3 INFO"
+	bi_plan "each port: TLS 1.2 suites tried one by one; an accepted CBC, RSA-kx, 3DES, RC4, NULL, EXPORT or anonymous suite is FAIL"
+	bi_plan "each port: the server certificate chains to ${tls_ca:-<--tls-ca>}, EC>=256/RSA>=2048, no SHA-1/MD5 signature, more than $min_days days left, SAN covers the address; compression off; client renegotiation refused"
+	bi_plan "gRPC port: ALPN h2 (INFO); REST port: GET /ui/ security headers (INFO)"
+	exit 0
+fi
+
+[ -n "$addr" ] || bi_die "no address: give --addr or --server"
+[ -n "$tls_ca" ] || bi_die "--tls-ca is required: the board CA bundle the server certificate must chain to"
+[ -r "$tls_ca" ] || bi_die "cannot read the CA bundle $tls_ca"
+if [ -n "$tls_cert" ] || [ -n "$tls_key" ]; then
+	[ -r "$tls_cert" ] && [ -r "$tls_key" ] || bi_die "--tls-cert and --tls-key go together and must be readable"
+fi
+command -v "$ossl" >/dev/null 2>&1 || bi_die "openssl not found ($ossl)"
+command -v curl >/dev/null 2>&1 || bi_die "curl not found"
+bi_need work
+
+# Suites tried under TLS 1.2 (OpenSSL names). Allowed: ECDHE with an AEAD.
+TP_ALLOWED="ECDHE-ECDSA-AES128-GCM-SHA256 ECDHE-ECDSA-AES256-GCM-SHA384 ECDHE-ECDSA-CHACHA20-POLY1305
+ECDHE-RSA-AES128-GCM-SHA256 ECDHE-RSA-AES256-GCM-SHA384 ECDHE-RSA-CHACHA20-POLY1305"
+# Forbidden: CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT, anonymous.
+TP_FORBIDDEN="ECDHE-ECDSA-AES128-SHA ECDHE-ECDSA-AES256-SHA ECDHE-ECDSA-AES128-SHA256 ECDHE-ECDSA-AES256-SHA384
+ECDHE-RSA-AES128-SHA ECDHE-RSA-AES256-SHA ECDHE-RSA-AES128-SHA256 ECDHE-RSA-AES256-SHA384
+DHE-RSA-AES128-SHA DHE-RSA-AES256-SHA256
+AES128-GCM-SHA256 AES256-GCM-SHA384 AES128-SHA AES256-SHA AES128-SHA256 AES256-SHA256
+DES-CBC3-SHA ECDHE-RSA-DES-CBC3-SHA ECDHE-ECDSA-DES-CBC3-SHA
+RC4-SHA RC4-MD5 ECDHE-RSA-RC4-SHA ECDHE-ECDSA-RC4-SHA
+NULL-SHA NULL-SHA256 ECDHE-RSA-NULL-SHA ECDHE-ECDSA-NULL-SHA
+EXP-RC4-MD5 EXP-DES-CBC-SHA EXP-EDH-RSA-DES-CBC-SHA
+ADH-AES128-GCM-SHA256 ADH-AES256-GCM-SHA384 AECDH-AES128-SHA AECDH-AES256-SHA"
+# In neither list (finite-field DHE with an AEAD): INFO when accepted.
+TP_OTHER="DHE-RSA-AES128-GCM-SHA256 DHE-RSA-AES256-GCM-SHA384 DHE-RSA-CHACHA20-POLY1305"
+
+TP_SKIPS=()
+tp_skip() { # tp_skip <name> <why>: never a PASS; the SUMMARY names it
+	TP_SKIPS+=("$1")
+	echo "SKIP $1: $2"
+}
+tp_info() { echo "INFO $*"; }
+tp_pass() {
+	BI_CHECKS=$((BI_CHECKS + 1))
+	echo "PASS $*"
+}
+
+# tp_match <file> <ERE with one group>: print the group of the first matching line.
+tp_match() {
+	local line re=$2
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		if [[ $line =~ $re ]]; then
+			printf '%s\n' "${BASH_REMATCH[1]}"
+			return 0
+		fi
+	done <"$1"
+	return 1
+}
+tp_has() { tp_match "$1" "($2)" >/dev/null; }
+
+tp_hostport() { # tp_hostport <port>
+	case $addr in *:*) printf '[%s]:%s' "$addr" "$1" ;; *) printf '%s:%s' "$addr" "$1" ;; esac
+}
+
+# tp_hs <out> <port> <s_client args...>: one handshake, the transcript in <out>.
+# Sends nothing after the handshake. The client certificate goes with every
+# handshake so a server that requires one still answers.
+tp_hs() {
+	local out=$1 port=$2
+	shift 2
+	local cc=()
+	[ -z "$tls_cert" ] || cc=(-cert "$tls_cert" -key "$tls_key")
+	timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$port")" "${cc[@]}" "$@" </dev/null >"$out" 2>&1
+}
+# tp_cipher <out>: the suite the server chose, empty when there was none.
+tp_cipher() {
+	local c
+	c=$(tp_match "$1" '^New, [^,]+, Cipher is ([^ ]+)') || return 0
+	[ "$c" = "(NONE)" ] || printf '%s' "$c"
+}
+tp_proto() { tp_match "$1" '^New, ([^,]+), Cipher is' || true; }
+
+# What this host's openssl can offer at all.
+legacy_off=()
+for v in 1.0 1.1; do
+	f=tls1
+	[ "$v" = 1.0 ] || f=tls1_1
+	o=$("$ossl" ciphers -s "-$f" 'ALL:@SECLEVEL=0' 2>/dev/null) || o=""
+	[ -n "$o" ] || legacy_off+=("TLS $v")
+done
+[ "${#legacy_off[@]}" -eq 0 ] || tp_skip proto-legacy "host openssl cannot offer it (${legacy_off[*]})"
+cipher_off=()
+tp_offerable() {
+	local o
+	o=$("$ossl" ciphers -s -tls1_2 "$1:@SECLEVEL=0" 2>/dev/null) || return 1
+	[ "$o" = "$1" ]
+}
+allowed=() forbidden=() other=()
+for s in $TP_ALLOWED; do if tp_offerable "$s"; then allowed+=("$s"); else cipher_off+=("$s"); fi; done
+for s in $TP_FORBIDDEN; do if tp_offerable "$s"; then forbidden+=("$s"); else cipher_off+=("$s"); fi; done
+for s in $TP_OTHER; do if tp_offerable "$s"; then other+=("$s"); else cipher_off+=("$s"); fi; done
+[ "${#cipher_off[@]}" -eq 0 ] || tp_skip cipher-unofferable "host openssl cannot offer it (${cipher_off[*]})"
+
+W=$BI_WORK
+tp_protocols() { # tp_protocols <label> <port>
+	local l=$1 p=$2 v f c out
+	for v in 1.0 1.1 1.2 1.3; do
+		case $v in 1.0) f=tls1 ;; 1.1) f=tls1_1 ;; 1.2) f=tls1_2 ;; 1.3) f=tls1_3 ;; esac
+		case " ${legacy_off[*]-} " in *" $v "*) continue ;; esac
+		out=$W/$l.proto-$v.out
+		if [ "$v" = 1.0 ] || [ "$v" = 1.1 ]; then
+			tp_hs "$out" "$p" "-$f" -cipher 'ALL:@SECLEVEL=0'
+		else
+			tp_hs "$out" "$p" "-$f"
+		fi
+		c=$(tp_cipher "$out")
+		if tp_has "$out" 'no protocols available'; then
+			tp_skip "$l:proto-tls$v" "host openssl cannot offer it"
+			continue
+		fi
+		case $v in
+		1.0 | 1.1)
+			if [ -n "$c" ]; then
+				bi_fail "$l proto-tls$v: the server accepted TLS $v ($c)"
+			else
+				tp_pass "$l proto-tls$v: refused"
+			fi
+			;;
+		*)
+			if [ -n "$c" ]; then tp_info "$l proto-tls$v: accepted ($c)"; else tp_info "$l proto-tls$v: refused"; fi
+			;;
+		esac
+	done
+}
+
+tp_ciphers() { # tp_ciphers <label> <port>
+	local l=$1 p=$2 s c out ok=() bad=0 oth=()
+	out=$W/$l.cipher.out
+	for s in "${allowed[@]}"; do
+		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
+		c=$(tp_cipher "$out")
+		[ "$c" != "$s" ] || ok+=("$s")
+	done
+	for s in "${forbidden[@]}"; do
+		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
+		c=$(tp_cipher "$out")
+		if [ "$c" = "$s" ]; then
+			bi_fail "$l cipher-forbidden: the server accepted $s under TLS 1.2"
+			bad=$((bad + 1))
+		fi
+	done
+	for s in "${other[@]}"; do
+		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
+		c=$(tp_cipher "$out")
+		[ "$c" != "$s" ] || oth+=("$s")
+	done
+	[ "$bad" -ne 0 ] || tp_pass "$l cipher-forbidden: none of ${#forbidden[@]} forbidden TLS 1.2 suites accepted"
+	tp_info "$l cipher-allowed: TLS 1.2 accepts ${ok[*]:-none of the allowed suites}"
+	[ "${#oth[@]}" -eq 0 ] || tp_info "$l cipher-other: TLS 1.2 also accepts ${oth[*]} (in neither list)"
+}
+
+# tp_leaf <transcript> <pem>: the first certificate in an s_client transcript.
+tp_leaf() {
+	local line on=0
+	: >"$2"
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		[ "$line" != "-----BEGIN CERTIFICATE-----" ] || on=1
+		[ "$on" = 0 ] || printf '%s\n' "$line" >>"$2"
+		[ "$line" != "-----END CERTIFICATE-----" ] || [ "$on" = 0 ] || return 0
+	done <"$1"
+	[ -s "$2" ]
+}
+
+# tp_dns_match <pattern> <host>: RFC 6125 style, one left-most wildcard label.
+tp_dns_match() {
+	local pat=${1,,} h=${2,,}
+	h=${h%.}
+	[ "$pat" != "$h" ] || return 0
+	case $pat in
+	\*.*.*)
+		local rest=${pat#\*.}
+		case $h in *.*) [ "${h#*.}" = "$rest" ] && [ -n "${h%%.*}" ] ;; *) return 1 ;; esac
+		;;
+	*) return 1 ;;
+	esac
+}
+
+tp_cert() { # tp_cert <label> <port>
+	local l=$1 p=$2
+	local out=$W/$l.cert.out leaf=$W/$l.leaf.pem code txt alg bits sig san e found=0
+	tp_hs "$out" "$p" -CAfile "$tls_ca" -verify_return_error -showcerts
+	code=$(tp_match "$out" '^ *Verify return code: (.*)$') || code=""
+	if [ -n "$(tp_cipher "$out")" ] && [ "${code%% *}" = 0 ]; then
+		tp_pass "$l cert-chain: chains to $tls_ca"
+	else
+		bi_fail "$l cert-chain: the server certificate does not chain to $tls_ca (${code:-no verify result})"
+		# read the failing certificate only to report on it
+		out=$W/$l.cert-unverified.out
+		tp_hs "$out" "$p" -CAfile "$tls_ca" -cipher 'ALL:@SECLEVEL=0' -showcerts
+	fi
+	if ! tp_leaf "$out" "$leaf"; then
+		bi_fail "$l cert: no server certificate received"
+		return 0
+	fi
+	txt=$W/$l.leaf.txt
+	"$ossl" x509 -in "$leaf" -noout -text >"$txt" 2>&1
+	alg=$(tp_match "$txt" 'Public Key Algorithm: *([^ ]+)') || alg=""
+	bits=$(tp_match "$txt" 'Public-Key: *\(([0-9]+) bit\)') || bits=0
+	case $alg in
+	id-ecPublicKey)
+		if [ "$bits" -ge 256 ]; then tp_pass "$l cert-key: EC $bits bits"; else bi_fail "$l cert-key: EC key of $bits bits (fewer than 256)"; fi
+		;;
+	rsaEncryption | rsassaPss)
+		if [ "$bits" -ge 2048 ]; then tp_pass "$l cert-key: RSA $bits bits"; else bi_fail "$l cert-key: RSA key of $bits bits (fewer than 2048)"; fi
+		;;
+	ED25519 | ED448) tp_pass "$l cert-key: $alg" ;;
+	*) bi_fail "$l cert-key: key type '${alg:-unknown}' is neither EC nor RSA" ;;
+	esac
+	sig=$(tp_match "$txt" 'Signature Algorithm: *([^ ]+)') || sig=""
+	case ${sig,,} in
+	'' ) bi_fail "$l cert-signature: no signature algorithm found" ;;
+	*sha1* | *md5* | *md2*) bi_fail "$l cert-signature: signed with $sig" ;;
+	*) tp_pass "$l cert-signature: $sig" ;;
+	esac
+	e=$("$ossl" x509 -in "$leaf" -noout -enddate 2>/dev/null) || e=""
+	if ! "$ossl" x509 -in "$leaf" -noout -checkend 0 >/dev/null 2>&1; then
+		bi_fail "$l cert-validity: expired (${e#notAfter=})"
+	elif ! "$ossl" x509 -in "$leaf" -noout -checkend $((min_days * 86400)) >/dev/null 2>&1; then
+		bi_fail "$l cert-validity: expires within $min_days days (${e#notAfter=})"
+	else
+		tp_pass "$l cert-validity: more than $min_days days left (${e#notAfter=})"
+	fi
+	# The SAN alone: no fallback to the subject CN.
+	san=$("$ossl" x509 -in "$leaf" -noout -ext subjectAltName 2>/dev/null | tr '\n' ' ') || san=""
+	if [[ $addr =~ ^[0-9.]+$ ]] || [[ $addr == *:* ]]; then
+		# -checkip looks only at SAN IP entries
+		case $("$ossl" x509 -in "$leaf" -noout -checkip "$addr" 2>/dev/null) in
+		*"does match"*) found=1 ;;
+		esac
+	else
+		local entry
+		for entry in ${san//,/ }; do
+			case $entry in DNS:*) tp_dns_match "${entry#DNS:}" "$addr" && found=1 ;; esac
+		done
+	fi
+	if [ "$found" = 1 ]; then
+		tp_pass "$l cert-san: the SAN covers $addr"
+	else
+		bi_fail "$l cert-san: the SAN does not cover $addr (${san:-no SAN})"
+	fi
+}
+
+tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiation
+	local l=$1 p=$2
+	local out=$W/$l.proto-1.2.out comp reneg rout=$W/$l.reneg.out cc=()
+	if [ -z "$(tp_cipher "$out")" ]; then
+		tp_pass "$l compression: off (no TLS 1.2; TLS 1.3 has no compression)"
+		tp_info "$l renegotiation: not tried (no TLS 1.2 handshake)"
+		return 0
+	fi
+	comp=$(tp_match "$out" '^Compression: *(.*)$') || comp=""
+	if [ "$comp" = NONE ]; then tp_pass "$l compression: off"; else bi_fail "$l compression: ${comp:-unknown}"; fi
+	reneg=$(tp_match "$out" '^(Secure Renegotiation IS.*)$') || reneg="no secure-renegotiation line"
+	tp_info "$l renegotiation: $reneg"
+	[ -z "$tls_cert" ] || cc=(-cert "$tls_cert" -key "$tls_key")
+	# R on its own line asks s_client to renegotiate; the pause keeps stdin
+	# open while the server answers.
+	{
+		sleep 1
+		printf 'R\n'
+		sleep 2
+	} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$p")" -tls1_2 -msg -CAfile "$tls_ca" "${cc[@]}" >"$rout" 2>&1
+	local line seen=0 again=0
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in
+		RENEGOTIATING*) seen=1 ;;
+		"<<< "*ServerHello*) [ "$seen" = 0 ] || again=1 ;;
+		esac
+	done <"$rout"
+	if [ "$again" = 1 ]; then
+		bi_fail "$l renegotiation: a client-initiated TLS 1.2 renegotiation succeeded"
+	elif [ "$seen" = 1 ]; then
+		tp_pass "$l renegotiation: client-initiated renegotiation refused"
+	else
+		tp_info "$l renegotiation: the client never got to ask (the connection ended first)"
+	fi
+}
+
+tp_alpn() { # tp_alpn <label> <port>
+	local l=$1 p=$2
+	local out=$W/$l.alpn.out a
+	tp_hs "$out" "$p" -alpn h2 -CAfile "$tls_ca"
+	a=$(tp_match "$out" '^ALPN protocol: *(.*)$') || a=""
+	if [ "$a" = h2 ]; then tp_info "$l alpn: h2 negotiated"; else tp_info "$l alpn: h2 not negotiated (${a:-no ALPN})"; fi
+}
+
+tp_present() { # tp_present <name> <value>: an INFO line, never a FAIL
+	if [ -n "$2" ]; then tp_info "$1: present ($2)"; else tp_info "$1: absent"; fi
+}
+
+tp_ui() { # tp_ui <label> <port>
+	local l=$1 p=$2
+	local hdr=$W/$l.ui.headers code rc host cc=() line name val hsts="" nosniff="" frame="" server=""
+	if [ -z "$tls_cert" ]; then
+		tp_skip "$l:ui-headers" "no client certificate (--tls-cert/--tls-key) to GET /ui/ with"
+		return 0
+	fi
+	cc=(--cert "$tls_cert" --key "$tls_key")
+	host=$addr
+	case $host in *:*) host="[$host]" ;; esac
+	code=$(curl -sS --max-time "$hs_timeout" --cacert "$tls_ca" "${cc[@]}" -D "$hdr" -o /dev/null -w '%{http_code}' "https://$host:$p/ui/" 2>"$W/$l.ui.err")
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		tp_info "$l ui-headers: GET /ui/ failed (curl exit $rc: $(head -c 200 "$W/$l.ui.err" | tr '\n' ' '))"
+		return 0
+	fi
+	tp_info "$l ui-headers: GET /ui/ answered $code"
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		case $line in *:*) ;; *) continue ;; esac
+		name=${line%%:*}
+		val=${line#*:}
+		val=${val# }
+		case ${name,,} in
+		strict-transport-security) hsts=$val ;;
+		x-content-type-options) [ "${val,,}" != nosniff ] || nosniff=$val ;;
+		content-security-policy) case ${val,,} in *frame-ancestors*) frame="CSP $val" ;; esac ;;
+		x-frame-options) [ -n "$frame" ] || frame="X-Frame-Options $val" ;;
+		server) server=$val ;;
+		esac
+	done <"$hdr"
+	tp_present "$l ui-hsts" "$hsts"
+	tp_present "$l ui-nosniff" "$nosniff"
+	tp_present "$l ui-frame" "$frame"
+	case $server in
+	*[0-9]*) tp_info "$l ui-server: the Server header names a version ($server)" ;;
+	'') tp_info "$l ui-server: no Server header" ;;
+	*) tp_info "$l ui-server: $server (no version)" ;;
+	esac
+}
+
+tp_port() { # tp_port <label> <port>
+	local l=$1 p=$2
+	local out=$W/$l.reach.out
+	tp_hs "$out" "$p" -CAfile "$tls_ca"
+	if [ -z "$(tp_cipher "$out")" ]; then
+		bi_fail "$l reach: no TLS handshake with $(tp_hostport "$p"); its checks are not run"
+		return 0
+	fi
+	tp_info "$l reach: $(tp_hostport "$p") answers $(tp_proto "$out") $(tp_cipher "$out")"
+	tp_protocols "$l" "$p"
+	tp_ciphers "$l" "$p"
+	tp_cert "$l" "$p"
+	tp_tls12_extras "$l" "$p"
+	case $l in
+	grpc) tp_alpn "$l" "$p" ;;
+	rest) tp_ui "$l" "$p" ;;
+	esac
+}
+
+tp_port rest "$rest_port"
+tp_port grpc "$grpc_port"
+
+v=PASS
+[ "$BI_FAILED" -eq 0 ] || v=FAIL
+skipped=""
+if [ "${#TP_SKIPS[@]}" -gt 0 ]; then
+	skipped=$(printf '%s,' "${TP_SKIPS[@]}")
+	skipped=" skipped=${skipped%,}"
+fi
+echo "SUMMARY tlsposture: $v checks=$BI_CHECKS failed=$BI_FAILED critical=0$skipped"
+[ "$v" = PASS ]

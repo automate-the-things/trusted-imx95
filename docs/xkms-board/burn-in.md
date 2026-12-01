@@ -46,6 +46,7 @@ must change the board's `/proc/sys/kernel/random/boot_id`.
 | `concurrency.sh` | parallel clients racing on one key id: at most one create wins, concurrent signatures verify, delete leaves the key gone, unique-id writes all survive | two creates acknowledged, a failed or bad signature (each client needs one verified signature), a lost write |
 | `restart-load.sh` | restarts and `kill -9` while writers run: xkmsd comes back each time and no acknowledged write is lost | a restart that does not recover, or any loss (CRITICAL) |
 | `netface.sh` | what the network reaches, read-only: xkmsd's listeners (ss, netstat or `/proc`; other daemons and bind addresses are INFO), every REST route with no client certificate and with one from a throwaway CA made at run time, plain HTTP, gRPC `key list` the same two ways, then a bounded flood (`--flood-conns`, at most 1024, held half-open plus a no-certificate handshake loop) and a settle | xkmsd owns a listener beyond TCP `--rest-port`/`--grpc-port`; an authenticated route or plain HTTP answers 2xx without a valid certificate; gRPC succeeds without one; nothing is proven (an authenticated route answers other than 2xx or 401/403, gRPC fails without an authentication refusal, the flood held no connection); after the settle MainPID changed (CRITICAL), the unit is not active, the authenticated probe fails, descriptors grew over `--max-fd-growth`, or any unauthenticated request succeeded. With `board-ctl.sh` the gRPC part is `SKIP` (needs a host `xkmsctl`), never a PASS |
+| `tlsposture.sh` | how the REST (8443) and gRPC (9443) ports set up TLS, from this host with `openssl s_client` and `curl` only (no ssh, needs no `xkmsctl`): TLS 1.0 and 1.1 refused; TLS 1.2 suites from a fixed list; the server certificate chains to `--tls-ca`, has an EC ≥ 256 or RSA ≥ 2048 key, no SHA-1/MD5 signature, more than `--min-days` (30) left and a SAN covering `--addr`; compression off. TLS 1.2/1.3, the accepted suites, ALPN `h2` on gRPC and the UI's security headers (HSTS, nosniff, frame restriction, a versioned `Server`) are INFO only. A check the host's openssl cannot make (it cannot offer TLS 1.0/1.1, or a listed suite) is a `SKIP`, named in the SUMMARY, never a PASS. Complements `netface.sh` (#302), which covers client certificates and unauthenticated routes | no TLS handshake on a port, TLS 1.0 or 1.1 accepted, a CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT or anonymous suite accepted under TLS 1.2, a certificate that does not chain, has a weak key or a SHA-1/MD5 signature, expires within `--min-days` or whose SAN misses the address, compression on, or a client-initiated renegotiation that succeeds |
 
 ## Running
 
@@ -54,12 +55,22 @@ must change the board's `/proc/sys/kernel/random/boot_id`.
     scripts/xkms/burnin/soak.sh --hours 8 <board>
     scripts/xkms/burnin/powerloss.sh --hard-reboot <board>
     scripts/xkms/burnin/netface.sh --tls-ca <ca.pem> --ctl-args "<transport/TLS>" <board>
+    scripts/xkms/burnin/tlsposture.sh --addr <board address> --tls-ca <board CA bundle> \
+        --tls-cert <client cert> --tls-key <client key>
 
 `netface.sh` reads its routes from `--routes <file>` (`METHOD PATH auth|public`
 per line) or from the list in the script, taken from go-xkms `faf449e` (the
 board's build) plus `/v1/barrier/*` from the deploy script. If that list falls
 behind go-xkms, `--routes` with `GET /v1/barrier/status`, `GET /api/v1/keys` and
 `POST /api/v1/keys/{id}/sign` (all `auth`) is the minimum to probe.
+
+`tlsposture.sh` takes the address, not the ssh target (default: the host of
+`--server`), and the TLS files from its own options or from `--tls-ca`,
+`--tls-cert` and `--tls-key` in `--ctl-args`. The client certificate is only
+for `GET /ui/`; the board's admin key stays on the board (see Board client
+below), so give a client credential the board accepts that may live on this
+host, or none: without one the handshake checks still run and the UI header
+check is a `SKIP`.
 
 ### Board client
 
@@ -91,3 +102,5 @@ Written and linted; the scripts' own `--help` and `--dry-run` are tested. Only
 `functional.sh` has run, against a local embedded keystore; the rest await a
 run on the board. `netface.sh` is tested against a local fake xkmsd
 (`test/xkms_burnin_netface_test.sh`) and has not run on the board.
+`tlsposture.sh` has not run on the board yet; it is tested
+against local TLS fakes and mutants (`test/xkms_burnin_tls_test.sh`).
