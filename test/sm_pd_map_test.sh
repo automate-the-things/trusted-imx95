@@ -222,9 +222,11 @@ check "owner: NETC0 granted to two agents in the cfg fails" 1 "pd-map: OWNER PD_
 cfg_edit 's/^NETC0 OWNER$/NETC0 perm=none, api=none/'
 pdc
 check "owner: NETC0 with api=none in the cfg leaves NETC to SM and fails" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
 cfg_edit '$a\PD_NETC pd=none'
 pdc
 check "owner: a trailing PD_NETC pd=none revokes the AP-NS grant and fails" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
 cfg_edit '$a\PD_NETC pd=none\nNETC0 OWNER'
 pdc
 check "owner: a revocation followed by a later grant to the same agent passes" 0 "pd-map: OK"
