@@ -227,6 +227,15 @@ else
 	fail "unused file: PASS line for its directory" "$OUT"
 fi
 
+# :append adds no space: BitBake fetches one entry made of both pieces, a file
+# that does not exist, though each piece alone names one that does.
+L=$(fresh append-no-space)
+f=$L/recipes-security/ima/trusted-imx95-ima-policy_1.0.bb
+printf 'SRC_URI:append = "file://ima-policy"\n' >>"$f"
+checker "$L"
+check "SRC_URI:append without a leading space joins into one missing local file" 1 \
+	"FAIL local-file recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: file://ima-policyfile://ima-policy"
+
 # --- input it cannot read: exit 2 ----------------------------------------------
 
 L=$(fresh inline-python)

@@ -39,7 +39,9 @@ cannot read; that message names the file and line.
 - **Syntax.** Backslash continuations are joined and comment lines dropped.
   The check reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.`
   assignments, `:append` and `:prepend`, and `VAR[flag] =` flags. It skips
-  shell function bodies.
+  shell function bodies. `SRC_URI`'s pieces are joined as bitbake joins them
+  (`:append`, `:prepend`, `.=` and `=.` add no space) before the value is
+  split into entries, so two pieces with no space between them are one entry.
 - **Variables.** `${THISDIR}` (the directory of the file being read),
   `${LAYERDIR}`, `${PN}`, `${PV}`, `${BPN}` and `${BP}` are expanded as
   bitbake derives them from the file name. A name like `name_version.bb`

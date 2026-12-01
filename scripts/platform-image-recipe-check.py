@@ -333,11 +333,28 @@ def split_entry(entry):
 
 
 def src_entries(recipe):
-    """[(entry, Assign)] of SRC_URI, expanded."""
+    """[(entry, Assign)] of SRC_URI, expanded.
+
+    The segments are joined as BitBake joins them (:append, :prepend, .= and
+    =. add no space) before the value is split, so two pieces with no space
+    between them make one entry, as the fetcher sees it. Each entry carries
+    the assignment its first character came from.
+    """
     out = []
+    cur = []
+    owner = None
     for text, a in segments(recipe, "SRC_URI") or []:
-        for entry in expand(recipe, text, a.where, "SRC_URI").split():
-            out.append((entry, a))
+        for ch in expand(recipe, text, a.where, "SRC_URI"):
+            if ch.isspace():
+                if cur:
+                    out.append(("".join(cur), owner))
+                    cur = []
+            else:
+                if not cur:
+                    owner = a
+                cur.append(ch)
+    if cur:
+        out.append(("".join(cur), owner))
     return out
 
 
