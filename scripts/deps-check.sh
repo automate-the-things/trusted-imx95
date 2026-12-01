@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others, but a GitHub release lookup refused or unavailable (HTTP 403 or 429 after a retry without the token, 5xx, no reply) is reported "could not check", not failed; --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
+# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup refused with the token is asked once more without it; one still refused or unavailable, HTTP 403, 429, 5xx or no reply, fails as "could not check"); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
 set -euo pipefail
 
 fetch=
@@ -35,15 +35,16 @@ gh_release_get() {
 	return "$rc"
 }
 
-# unchecked <name> <repo> <reason>: a release lookup that could not be read is reported, not failed, as
-# DEPS_CHECK_LAG=report treats lag; the next run checks it again.
+# unchecked <name> <repo> <reason>: a release lookup that still cannot be read after the retry without the token
+# fails the check (fail closed): a pin nobody could compare is not known to be current.
 unchecked() {
-	echo "deps-check: REPORT could not check $1 ($3): the latest release of $2 is not judged in this run"
+	echo "deps-check: FAIL   could not check $1 ($3): the latest release of $2 cannot be read"
+	bad=1
 }
 
 # latest_github <owner/repo> prints "<tag> <published_at>". On failure it prints the reason and returns 2 when
 # the release could not be checked (HTTP 403, 429 or 5xx after the retry without the token, or no HTTP reply),
-# 1 otherwise (a 404, a reply with no release): the first is reported, the second fails.
+# 1 otherwise (a 404, a reply with no release). Both fail; the first as "could not check".
 latest_github() {
 	local body code rc=0 xt='' tok=0
 	body=$(mktemp)
@@ -243,7 +244,7 @@ for tool in "${tools[@]}"; do
 	else
 		got=$(latest_github "$repo") || lrc=$?
 		if [ "$lrc" -eq 2 ]; then
-			# --fetch records the miss, so the check that reads the file reports it too.
+			# --fetch records the miss, so the check that reads the file fails on it too.
 			[ -z "$fetch" ] || printf 'UNCHECKED %s\n' "$got" >"$fetch/$tool"
 			unchecked "$tool" "$repo" "$got"
 			continue

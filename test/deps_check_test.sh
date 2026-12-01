@@ -247,9 +247,9 @@ check "a stale pin no requirement caps still fails beside capped ones" 1 \
 	"FAIL   PYPI:extra-pkg 1.0.0 is behind 1.2.0" \
 	"FAIL   PYPI:stale-pkg 1.0.0 is behind 1.2.0"
 
-# A GitHub release lookup that is refused or unavailable (HTTP 403, 429, 5xx, no reply) is reported "could not
-# check", never failed (#372); a 401 or 403 with the token is asked once more without it, and the anonymous answer
-# is judged. A readable stale release still fails, and so does a 404.
+# A 401 or 403 with the token is asked once more without it, and the anonymous answer is judged (#372). A lookup
+# still refused or unavailable (HTTP 403, 429, 5xx, no reply) fails as "could not check" (fail closed), in a live
+# check, in --fetch and in the DEPS_RELEASES_DIR check. A readable stale release still fails, and so does a 404.
 # refuse <owner/repo> <status> [token]: the stub answers the repo's latest release with an HTTP error, only to a
 # request with the token when "token" is given.
 refuse() { printf '%s' "$2" >"$STUB_DIR/answers/$(printf 'https://api.github.com/repos/%s/releases/latest' "$1" | tr -c 'A-Za-z0-9.' '_').code${3:+-$3}"; }
@@ -281,47 +281,51 @@ tool_pins REF:refused LIM:limited DOWN:down SLOW:timeout >"$pins"
 printf 'PINNED_TOOLS=REF,LIM,DOWN,SLOW\n' >>"$pins"
 : >"$STUB_DIR/args.log"
 run dc "$CHECK" "$pins"
-check "a 403 both ways, a 429, a 503 and no reply are reported, not failed" 0 \
-	"REPORT could not check REF (HTTP 403)" \
-	"REPORT could not check LIM (HTTP 429)" \
-	"REPORT could not check DOWN (HTTP 503)" \
-	"REPORT could not check SLOW (curl exit 28)"
+check "a 403 both ways, a 429, a 503 and no reply fail as could not check" 1 \
+	"FAIL   could not check REF (HTTP 403)" \
+	"FAIL   could not check LIM (HTTP 429)" \
+	"FAIL   could not check DOWN (HTTP 503)" \
+	"FAIL   could not check SLOW (curl exit 28)"
 if [ "$(calls example/refused | wc -l)" = 2 ] && [ "$(calls example/limited | wc -l)" = 1 ]; then
 	pass "a 403 is retried without the token, a 429 is not"
 else
 	fail "a 403 is retried without the token, a 429 is not" "$(<"$STUB_DIR/args.log")"
 fi
-if [[ "$OUT" == *FAIL* ]]; then fail "an unchecked release is no failure" "$OUT"; else pass "an unchecked release is no failure"; fi
 run dc env GITHUB_TOKEN= "$CHECK" "$pins"
-check "with no token a 403 is reported too" 0 "REPORT could not check REF (HTTP 403)"
+check "with no token a 403 fails too" 1 "FAIL   could not check REF (HTTP 403)"
 tool_pins REF:refused LIM:limited BBB:bbb CCC:ccc >"$pins"
 printf 'PINNED_TOOLS=REF,LIM,BBB,CCC\n' >>"$pins"
 run dc "$CHECK" "$pins"
 check "a readable stale release and a 404 still fail beside unchecked ones" 1 \
-	"REPORT could not check REF (HTTP 403)" \
-	"REPORT could not check LIM (HTTP 429)" \
+	"FAIL   could not check REF (HTTP 403)" \
+	"FAIL   could not check LIM (HTTP 429)" \
 	"FAIL   BBB 1.0.0 is behind 2.1.0" \
 	"FAIL   CCC: the latest release of example/ccc cannot be read (HTTP 404)"
-# --fetch records the miss, and the check that reads its files (CI's second step) reports it; an action too.
+# --fetch records the miss and fails, and the check that reads its files (CI's second step) fails on it; an action too.
 tool_pins REF:refused AAA:aaa >"$pins"
 printf 'PINNED_TOOLS=REF,AAA\n' >>"$pins"
 printf 'jobs:\n  j:\n    steps:\n      - uses: example/refused@%s # v1.0.0\n      - uses: example/uptodate@%s # v1.0.0\n' "$sha" "$sha" >"$wf/x.yml"
 rm -rf "$TMP_ROOT/rel-372"
 mkdir -p "$TMP_ROOT/rel-372"
 run dc env DEPS_WORKFLOWS="$wf" "$CHECK" --fetch "$TMP_ROOT/rel-372" "$pins"
-check "--fetch reports a lookup it could not read and still fetches the rest" 0 \
-	"REPORT could not check REF (HTTP 403)" \
+check "--fetch fails a lookup it could not read and still fetches the rest" 1 \
+	"FAIL   could not check REF (HTTP 403)" \
 	"FETCH  AAA v1.0.0" \
-	"REPORT could not check ACTION:example/refused (HTTP 403)" \
+	"FAIL   could not check ACTION:example/refused (HTTP 403)" \
 	"FETCH  ACTION:example/uptodate v1.0.0"
+if [ "$(<"$TMP_ROOT/rel-372/REF")" = "UNCHECKED HTTP 403" ] && [ "$(<"$TMP_ROOT/rel-372/ACTION@example@refused")" = "UNCHECKED HTTP 403" ]; then
+	pass "--fetch records an UNCHECKED release for a tool and an action"
+else
+	fail "--fetch records an UNCHECKED release for a tool and an action"
+fi
 run dc env DEPS_RELEASES_DIR="$TMP_ROOT/rel-372" DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
-check "DEPS_RELEASES_DIR reports what --fetch could not read" 0 \
-	"REPORT could not check REF (HTTP 403)" \
+check "DEPS_RELEASES_DIR fails an UNCHECKED record" 1 \
+	"FAIL   could not check REF (HTTP 403)" \
 	"OK     AAA 1.0.0 (latest)" \
-	"REPORT could not check ACTION:example/refused (HTTP 403)" \
+	"FAIL   could not check ACTION:example/refused (HTTP 403)" \
 	"OK     ACTION:example/uptodate 1.0.0 (latest)"
 run dc env DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
-check "a live action lookup refused both ways is reported" 0 "REPORT could not check ACTION:example/refused (HTTP 403)"
+check "a live action lookup refused both ways fails" 1 "FAIL   could not check ACTION:example/refused (HTTP 403)"
 if [[ "$OUT" == *"$TOKEN"* ]]; then fail "no token in the output after a retry"; else pass "no token in the output after a retry"; fi
 # Under bash -x no traced line carries the token, from GITHUB_TOKEN or from GH_TOKEN, on a first answer or a retry.
 # The failure message names the variable only: it never prints the trace, which would print the token.
