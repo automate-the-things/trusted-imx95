@@ -40,7 +40,17 @@ if [ -n "${FAKE_SSH_TAIL:-}" ] && [ "$*" = "bash -s" ]; then
 	{ cat; printf '%s\n' "$FAKE_SSH_TAIL"; } | sh -c "$*"
 	exit $?
 fi
-exec sh -c "$*"
+# FAKE_REBOOT: a "b" written to the fake root's sysrq-trigger reboots the fake
+# board after the command: a new boot_id, xkmsd started again (so sealed)
+[ -n "${FAKE_REBOOT:-}" ] || exec sh -c "$*"
+sh -c "$*"
+rc=$?
+if [ "$(cat "$XKMS_FAKE_ROOT/proc/sysrq-trigger" 2>/dev/null)" = b ]; then
+	: >"$XKMS_FAKE_ROOT/proc/sysrq-trigger"
+	echo "boot-$$" >"$XKMS_FAKE_ROOT/proc/sys/kernel/random/boot_id"
+	systemctl start
+fi
+exit $rc
 EOF
 # Stub hostname: the fake listeners bind 0.0.0.0, so the deploy asks for the
 # board's first address. The host's own hostname may lack -I (BusyBox in the
@@ -68,7 +78,11 @@ bin=$R/usr/local/bin/xkmsd
 body=$(cat "$bin")
 # run/pid, when present, is the MainPID, and each start or restart changes it
 # unless run/samepid exists; run/restartfail and run/killfail fail those verbs
-bump() { [ ! -e "$R/run/pid" ] || [ -e "$R/run/samepid" ] || echo $(($(cat "$R/run/pid") + 1)) >"$R/run/pid"; }
+bump() {
+	[ ! -e "$R/run/pid" ] || [ -e "$R/run/samepid" ] || echo $(($(cat "$R/run/pid") + 1)) >"$R/run/pid"
+	# the new MainPID's /proc view is the daemon's (4242's), once it exists
+	[ ! -e "$R/run/pid" ] || [ ! -d "$R/proc/4242" ] || [ -e "$R/proc/$(cat "$R/run/pid")" ] || ln -s 4242 "$R/proc/$(cat "$R/run/pid")"
+}
 case $1 in
 restart)
 	[ ! -e "$R/run/restartfail" ] || exit 1
@@ -208,7 +222,10 @@ https://*/v1/barrier/unseal)
 	printf '%s' "$body" >"$R/run/unseal.body"
 	want="{\"secret\":\"$(printf '%s' "$(cat "$R/run/pass" 2>/dev/null)" | base64 -w0)\"}"
 	if [ "$auth" = 1 ] && [ -s "$R/run/pass" ] && [ "$body" = "$want" ]; then
+		# FAKE_UNSEAL_SLEEP: the node stays sealed that long into the unseal
+		sleep "${FAKE_UNSEAL_SLEEP:-0}"
 		touch "$R/run/unsealed"
+		echo x >>"$R/run/unseals"
 		code=200 body='{"sealed": false}'
 	else code=400 body='{"error":"invalid secret"}'; fi ;;
 https://*/ui/)
@@ -284,6 +301,8 @@ set -- "${a[@]}"
 [ "$1" = key ] || exit 2
 v=$2 id=${3:-}
 case " ${FAKE_CTL_FAIL:-} " in *" $v "*) echo "error: $v failed" >&2; exit 1 ;; esac
+# FAKE_CTL_SEALED: like xkmsd, a sealed barrier refuses every key request
+[ -z "${FAKE_CTL_SEALED:-}" ] || [ -e "$XKMS_FAKE_ROOT/run/unsealed" ] || { echo "error: barrier is sealed" >&2; exit 1; }
 case $v in
 generate)
 	# FAKE_CTL_NOSPACE_AFTER: while the burn-in filler exists, creates past
@@ -1562,6 +1581,233 @@ for s in "$here"/scripts/xkms/burnin/*.sh; do
 	ok "burn-in $n --dry-run prints a plan" out_has "$tmp/dr.log" "plan:"
 	ok "burn-in $n --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
 done
+
+# --- the burn-in scripts unseal xkmsd after every restart (#139) --------------
+# The fake board re-seals on every start or restart, and FAKE_CTL_SEALED makes
+# the fake xkmsctl refuse every key request while it is sealed, as xkmsd does.
+# The passphrase is throwaway text made here.
+R=$tmp/boardU
+mkboard "$R"
+mkdir -p "$R/proc/sys/kernel/random"
+echo boot-0001 >"$R/proc/sys/kernel/random/boot_id"
+echo 100 >"$R/run/pid"
+export XKMS_FAKE_ROOT=$R XKMS_KILL_WAIT=0 XKMS_REBOOT_WAIT=0 XKMS_DEPLOY=$deploy
+upp="u$RANDOM-$$-$RANDOM-x"
+printf '%s' "$upp" >"$R/run/pass"
+upf=$tmp/bi-unseal.pp
+printf '%s\n' "$upp" >"$upf"
+chmod 600 "$upf"
+systemctl start # the daemon's listener, sealed
+BU() { # BU <log> <script> [args...]: a burn-in script on the re-sealing fake, unsealed at the start; set RC
+	local log=$1 s=$2
+	shift 2
+	rm -f "$R/run/unseals"
+	rm -rf "$tmp/kms" "$tmp/bi"
+	mkdir -p "$tmp/kms" "$tmp/bi"
+	echo active >"$R/run/state"
+	touch "$R/run/unsealed"
+	set +e
+	FAKE_CTL_SEALED=1 FAKE_KMS=$tmp/kms XKMS_CTL=xkmsctl XKMS_WORK=$tmp/bi BI_WRITE_CERT=0 XKMS_READY_WAIT=${BU_WAIT:-2} \
+		"${BU_DIR:-$here/scripts/xkms/burnin}/$s" "$@" >"$log" 2>&1
+	RC=$?
+	set -e
+}
+no_pp() { # no_pp <file|dir>...: the passphrase is in none of them
+	! grep -rqF -- "$upp" "$@"
+}
+# shellcheck disable=SC2317 # called through ok
+cond() { eval "$1"; } # cond '<shell condition>': for ok with && in it
+nunseal() { # accepted unseals on the fake board since the last BU
+	if [ -e "$R/run/unseals" ]; then grep -c . "$R/run/unseals"; else echo 0; fi
+}
+: >"$FAKE_SSH_LOG"
+BU "$tmp/u-dur.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
+ok "re-sealing board, --unseal-file: durability.sh passes" [ "$RC" = 0 ]
+ok "re-sealing board, --unseal-file: each of the 3 restarts is unsealed" [ "$(nunseal)" = 3 ]
+ok "re-sealing board, --unseal-file: no sealed line" out_lacks "$tmp/u-dur.log" "xkmsd is sealed"
+ok "durability: the passphrase is in no ssh argv" no_pp "$FAKE_SSH_LOG"
+ok "durability: the passphrase is in no output" no_pp "$tmp/u-dur.log"
+ok "durability: the passphrase is in no file of the work dir (ledgers)" no_pp "$tmp/bi"
+ok "durability: the passphrase reached the board as the unseal body" [ "$(cat "$R/run/unseal.body")" = "{\"secret\":\"$(printf '%s' "$upp" | base64 -w0)\"}" ]
+
+t0=$SECONDS
+BU "$tmp/u-dur-sealed.log" durability.sh --keys 2 board.invalid
+ok "re-sealing board, no --unseal-file: durability.sh FAILs" [ "$RC" != 0 ]
+ok "re-sealing board, no --unseal-file: the restart is named sealed" out_has "$tmp/u-dur-sealed.log" "xkmsd is sealed after the graceful restart: pass --unseal-file"
+ok "re-sealing board, no --unseal-file: not the generic line" out_lacks "$tmp/u-dur-sealed.log" "xkmsd does not answer after the graceful restart"
+ok "re-sealing board, no --unseal-file: FAILs in under 10 s (XKMS_READY_WAIT)" [ $((SECONDS - t0)) -lt 10 ]
+
+# between the restart and the unseal the node is sealed for 2 s: the writers'
+# refused creates are unknown, never lost
+: >"$FAKE_SSH_LOG"
+FAKE_UNSEAL_SLEEP=2 BU "$tmp/u-rl.log" restart-load.sh --writers 2 --cycles 2 --gap-secs 1 --unseal-file "$upf" board.invalid
+ok "re-sealing board, --unseal-file: restart-load.sh passes" [ "$RC" = 0 ]
+ok "restart-load: graceful and kill -9 restarts are both unsealed" [ "$(nunseal)" = 2 ]
+ok "restart-load: creates refused while sealed are unknown" out_has "$tmp/u-rl.log" "never acknowledged (failed or in flight at a stop or cut): unknown, not checked"
+ok "restart-load: refused-while-sealed creates are never lost" out_lacks "$tmp/u-rl.log" "CRITICAL"
+ok "restart-load: the passphrase is in no ssh argv, output or ledger" no_pp "$FAKE_SSH_LOG" "$tmp/u-rl.log" "$tmp/bi"
+BU "$tmp/u-rl-sealed.log" restart-load.sh --writers 1 --cycles 1 --gap-secs 1 board.invalid
+ok "re-sealing board, no --unseal-file: restart-load.sh FAILs" [ "$RC" != 0 ]
+ok "re-sealing board, no --unseal-file: restart-load names the sealed barrier" out_has "$tmp/u-rl-sealed.log" "xkmsd is sealed after the graceful restart: pass --unseal-file"
+
+FAKE_REBOOT=1 BU "$tmp/u-pl.log" powerloss.sh --hard-reboot --keys 2 --writer-secs 1 --cycles 1 --unseal-file "$upf" board.invalid
+ok "re-sealing board: powerloss --hard-reboot passes" [ "$RC" = 0 ]
+ok "powerloss: the fake board rebooted" [ "$(cat "$R/proc/sys/kernel/random/boot_id")" != boot-0001 ]
+ok "powerloss: xkmsd is unsealed after the reboot" [ "$(nunseal)" = 1 ]
+ok "powerloss: the passphrase is in no output or ledger" no_pp "$tmp/u-pl.log" "$tmp/bi"
+
+printf '%s' "other-$RANDOM" >"$R/run/pass"
+BU "$tmp/u-wrong.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
+ok "wrong passphrase: durability.sh FAILs" [ "$RC" != 0 ]
+ok "wrong passphrase: the restart fails on the unseal" out_has "$tmp/u-wrong.log" "the unseal after the graceful restart failed"
+printf '%s' "$upp" >"$R/run/pass"
+
+# bad unseal files are refused before any ssh
+cp "$upf" "$tmp/u-644.pp"
+chmod 644 "$tmp/u-644.pp"
+ln -sfn "$upf" "$tmp/u-link.pp"
+printf '\n%s\n' "$upp" >"$tmp/u-empty.pp"
+chmod 600 "$tmp/u-empty.pp"
+mkdir -p "$tmp/statbin"
+cat >"$tmp/statbin/stat" <<'EOF'
+#!/bin/bash
+# Stub stat: the owner (%u) is another user's
+case " $* " in *" %u "*) echo $(($(id -u) + 1)) ;; *) exec "${0%/*}/../hosttools/stat" "$@" ;; esac
+EOF
+chmod +x "$tmp/statbin/stat"
+for bad in 644 link empty; do
+	: >"$FAKE_SSH_LOG"
+	BU "$tmp/u-bad-$bad.log" durability.sh --keys 2 --unseal-file "$tmp/u-$bad.pp" board.invalid
+	ok "unseal file ($bad) is refused (usage exit)" [ "$RC" = 2 ]
+	ok "unseal file ($bad) is refused before any ssh" [ ! -s "$FAKE_SSH_LOG" ]
+done
+: >"$FAKE_SSH_LOG"
+PATH=$tmp/statbin:$PATH BU "$tmp/u-bad-owner.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
+ok "unseal file of another owner is refused" [ "$RC" = 2 ]
+ok "unseal file of another owner is refused before any ssh" [ ! -s "$FAKE_SSH_LOG" ]
+ok "unseal file of another owner: says so" out_has "$tmp/u-bad-owner.log" "must be owned by the caller"
+: >"$FAKE_SSH_LOG"
+XKMS_UNSEAL_FILE=$tmp/u-644.pp BU "$tmp/u-bad-env.log" restart-load.sh --writers 1 --cycles 1 board.invalid
+# shellcheck disable=SC2016 # cond evaluates it
+ok "XKMS_UNSEAL_FILE is checked too, before any ssh" cond '[ "$RC" = 2 ] && [ ! -s "$FAKE_SSH_LOG" ]'
+
+# --- xkmsd-deploy.sh --unseal-only and --barrier-status ------------------------
+rm -f "$R/run/unsealed"
+echo active >"$R/run/state"
+: >"$FAKE_SSH_LOG"
+: >"$R/run/systemctl.log"
+D "$tmp/uo.log" --unseal-only --unseal-file "$upf" board.invalid
+# shellcheck disable=SC2016 # cond evaluates it
+ok "--unseal-only: unseals a sealed daemon" cond '[ "$RC" = 0 ] && [ -e "$R/run/unsealed" ]'
+ok "--unseal-only: says so" out_has "$tmp/uo.log" "health: barrier unsealed"
+# shellcheck disable=SC2016 # cond evaluates it
+ok "--unseal-only: no stop or start" cond '! grep -qE "^(stop|start|restart|kill)" "$R/run/systemctl.log"'
+# shellcheck disable=SC2016 # cond evaluates it
+ok "--unseal-only: no install or backup" cond '[ ! -d "$R/var/backups/xkms" ] && out_has "$R/usr/local/bin/xkmsd" OLDCOMMIT'
+ok "--unseal-only: the passphrase is in no ssh argv or output" no_pp "$FAKE_SSH_LOG" "$tmp/uo.log"
+D "$tmp/uo-again.log" --unseal-only --unseal-file "$upf" board.invalid
+ok "--unseal-only: an unsealed barrier is left alone, exit 0" [ "$RC" = 0 ]
+ok "--unseal-only: reports already unsealed" out_has "$tmp/uo-again.log" "unseal: barrier already unsealed"
+rm -f "$R/run/unsealed"
+printf '%s' "other-$RANDOM" >"$R/run/pass"
+D "$tmp/uo-wrong.log" --unseal-only --unseal-file "$upf" board.invalid
+ok "--unseal-only: a wrong passphrase exits 1" [ "$RC" = 1 ]
+printf '%s' "$upp" >"$R/run/pass"
+D "$tmp/bs.log" --barrier-status board.invalid
+# shellcheck disable=SC2016 # cond evaluates it
+ok "--barrier-status: reports the sealed barrier" cond '[ "$RC" = 0 ] && out_has "$tmp/bs.log" "health: barrier sealed"'
+: >"$FAKE_SSH_LOG"
+D "$tmp/uo-rb.log" --unseal-only --unseal-file "$upf" --rollback 20260101T000000Z board.invalid
+# shellcheck disable=SC2016 # cond evaluates it
+ok "--unseal-only refuses --rollback" cond '[ "$RC" != 0 ] && out_has "$tmp/uo-rb.log" "refuse --rollback"'
+D "$tmp/uo-nf.log" --unseal-only board.invalid
+# shellcheck disable=SC2016 # cond evaluates it
+ok "--unseal-only needs --unseal-file" cond '[ "$RC" != 0 ] && out_has "$tmp/uo-nf.log" "needs --unseal-file"'
+D "$tmp/uo-bd.log" --unseal-only --unseal-file "$upf" board.invalid "$tmp/b-new"
+# shellcheck disable=SC2016 # cond evaluates it
+ok "--unseal-only refuses a build dir" cond '[ "$RC" != 0 ] && out_has "$tmp/uo-bd.log" "no build dir"'
+D "$tmp/uo-dry.log" --dry-run --unseal-only --unseal-file "$upf" board.invalid
+# shellcheck disable=SC2016 # cond evaluates it
+ok "--unseal-only --dry-run exits 0 with a plan" cond '[ "$RC" = 0 ] && out_has "$tmp/uo-dry.log" "plan: ssh board.invalid: no stop, install or backup"'
+D "$tmp/uo-644.log" --unseal-only --unseal-file "$tmp/u-644.pp" board.invalid
+ok "--unseal-only refuses a mode 644 file" [ "$RC" != 0 ]
+ok "--unseal-only refusals and --dry-run contact nothing" [ ! -s "$FAKE_SSH_LOG" ]
+
+# --- suite.sh: order, CRITICAL stop, --destructive, the record ------------------
+stubs=$tmp/suite-stubs
+mkdir -p "$stubs"
+for s in functional concurrency durability restart-load soak diskfull powerloss; do
+	cat >"$stubs/$s.sh" <<'EOF'
+#!/bin/bash
+# Stub burn-in script: notes its name and arguments; STUB_FAIL or STUB_CRIT
+# names the script that FAILs or prints a CRITICAL line
+n=$(basename "$0" .sh)
+echo "$n $*" >>"$STUB_ORDER"
+case " ${STUB_CRIT:-} " in *" $n "*) echo "CRITICAL: acknowledged key bi-x does not exist"; echo "SUMMARY $n: FAIL checks=1 failed=0 critical=1"; exit 1 ;; esac
+case " ${STUB_FAIL:-} " in *" $n "*) echo "FAIL x"; echo "SUMMARY $n: FAIL checks=1 failed=1 critical=0"; exit 1 ;; esac
+echo "SUMMARY $n: PASS checks=1 failed=0 critical=0"
+EOF
+	chmod +x "$stubs/$s.sh"
+done
+SU() { # SU <log> [args...]: suite.sh on the stubs; set RC; the order in $tmp/suite-order
+	local log=$1
+	shift
+	rm -rf "$tmp/su"
+	: >"$tmp/suite-order"
+	set +e
+	STUB_ORDER=$tmp/suite-order XKMS_SUITE_DIR=$stubs XKMS_WORK=$tmp/su \
+		"$here/scripts/xkms/burnin/suite.sh" "$@" >"$log" 2>&1
+	RC=$?
+	set -e
+}
+order() { cut -d' ' -f1 "$tmp/suite-order" | tr '\n' ' '; }
+SU "$tmp/su1.log" --unseal-file "$upf" board.invalid
+rec=$tmp/su/suite-record.txt
+ok "suite: all PASS exits 0" [ "$RC" = 0 ]
+ok "suite: the order, nothing destructive by default" [ "$(order)" = "functional concurrency durability restart-load soak " ]
+ok "suite: soak runs one hour by default" out_has "$tmp/suite-order" "soak --ctl xkmsctl --unseal-file $upf --work $tmp/su/soak --hours 1 board.invalid"
+ok "suite: --unseal-file is passed to every script" [ "$(grep -c -- "--unseal-file $upf" "$tmp/suite-order")" = 5 ]
+ok "suite record: UTC start" grep -qE '^start: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' "$rec"
+ok "suite record: UTC end" grep -qE '^end: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' "$rec"
+ok "suite record: the board's xkmsd --version" out_has "$rec" "xkmsd-version: Git Commit: OLDCOMMIT"
+ok "suite record: the go-xkms commit" out_has "$rec" "go-xkms-commit: OLDCOMMIT"
+ok "suite record: each SUMMARY with its exit status" out_has "$rec" "durability: exit 0; SUMMARY durability: PASS checks=1 failed=0 critical=0"
+ok "suite record: diskfull not run without --destructive" out_has "$rec" "diskfull: not run (no --destructive)"
+ok "suite record: powerloss not run without --destructive" out_has "$rec" "powerloss: not run (no --destructive)"
+ok "suite record: the verdict" out_has "$rec" "verdict: PASS"
+ok "suite record: no board target" out_lacks "$rec" "board.invalid"
+ok "suite record: no unseal file path" out_lacks "$rec" "$upf"
+ok "suite record: no passphrase" no_pp "$rec"
+STUB_FAIL=concurrency SU "$tmp/su2.log" board.invalid
+ok "suite: a plain FAIL carries on" [ "$(order)" = "functional concurrency durability restart-load soak " ]
+ok "suite: a plain FAIL exits 1" [ "$RC" = 1 ]
+ok "suite: a plain FAIL is the verdict" out_has "$rec" "verdict: FAIL"
+STUB_CRIT=durability SU "$tmp/su3.log" --destructive board.invalid
+ok "suite: stops after the first CRITICAL" [ "$(order)" = "functional concurrency durability " ]
+ok "suite: CRITICAL exits 1" [ "$RC" = 1 ]
+ok "suite record: CRITICAL verdict" out_has "$rec" "verdict: CRITICAL"
+ok "suite record: the scripts after it are not run" out_has "$rec" "powerloss: not run (stopped after the CRITICAL in durability)"
+SU "$tmp/su4.log" --destructive --soak-hours 3 board.invalid
+ok "suite --destructive: diskfull, then powerloss --hard-reboot last" [ "$(order)" = "functional concurrency durability restart-load soak diskfull powerloss " ]
+ok "suite --destructive: powerloss gets --hard-reboot" out_has "$tmp/suite-order" "powerloss --ctl xkmsctl --work $tmp/su/powerloss --hard-reboot board.invalid"
+ok "suite --soak-hours: passed to soak" out_has "$tmp/suite-order" "--hours 3"
+: >"$FAKE_SSH_LOG"
+SU "$tmp/su5.log" --dry-run --destructive board.invalid
+# shellcheck disable=SC2016 # cond evaluates it
+ok "suite --dry-run: runs nothing, contacts nothing" cond '[ "$RC" = 0 ] && [ ! -s "$tmp/suite-order" ] && [ ! -s "$FAKE_SSH_LOG" ]'
+SU "$tmp/su6.log" --unseal-file "$tmp/u-644.pp" board.invalid
+# shellcheck disable=SC2016 # cond evaluates it
+ok "suite: a bad unseal file is refused before anything runs" cond '[ "$RC" = 2 ] && [ ! -s "$tmp/suite-order" ]'
+
+# --- mutant: a lib.sh without the unseal call must fail the re-sealing case ---
+mut=$tmp/burnin-mutant
+rm -rf "$mut"
+cp -r "$here/scripts/xkms/burnin" "$mut"
+grep -v 'bi_unseal || {' "$here/scripts/xkms/burnin/lib.sh" >"$mut/lib.sh"
+ok "mutant: the unseal call was removed" [ "$(grep -c 'bi_unseal || {' "$mut/lib.sh")" = 0 ]
+BU_DIR=$mut BU "$tmp/u-mut.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
+ok "mutant: without the unseal, the re-sealing durability case FAILs" [ "$RC" != 0 ]
+unset XKMS_DEPLOY
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "$FAILS failed"
