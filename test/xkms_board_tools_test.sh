@@ -1743,6 +1743,8 @@ for s in functional concurrency durability restart-load soak diskfull powerloss;
 # names the script that FAILs or prints a CRITICAL line
 n=$(basename "$0" .sh)
 echo "$n $*" >>"$STUB_ORDER"
+# STUB_HOOK runs in the script STUB_HOOK_IN names
+[ "$n" != "${STUB_HOOK_IN:-}" ] || eval "$STUB_HOOK"
 case " ${STUB_CRIT:-} " in *" $n "*) echo "CRITICAL: acknowledged key bi-x does not exist"; echo "SUMMARY $n: FAIL checks=1 failed=0 critical=1"; exit 1 ;; esac
 case " ${STUB_FAIL:-} " in *" $n "*) echo "FAIL x"; echo "SUMMARY $n: FAIL checks=1 failed=1 critical=0"; exit 1 ;; esac
 echo "SUMMARY $n: PASS checks=1 failed=0 critical=0"
@@ -1754,6 +1756,8 @@ SU() { # SU <log> [args...]: suite.sh on the stubs; set RC; the order in $tmp/su
 	shift
 	rm -rf "$tmp/su"
 	: >"$tmp/suite-order"
+	# SU_PRE: shell code run before the suite, on the fresh work dir
+	[ -z "${SU_PRE:-}" ] || { mkdir -p "$tmp/su" && eval "$SU_PRE"; }
 	set +e
 	STUB_ORDER=$tmp/suite-order XKMS_SUITE_DIR=$stubs XKMS_WORK=$tmp/su \
 		"$here/scripts/xkms/burnin/suite.sh" "$@" >"$log" 2>&1
@@ -1798,6 +1802,49 @@ ok "suite --dry-run: runs nothing, contacts nothing" cond '[ "$RC" = 0 ] && [ ! 
 SU "$tmp/su6.log" --unseal-file "$tmp/u-644.pp" board.invalid
 # shellcheck disable=SC2016 # cond evaluates it
 ok "suite: a bad unseal file is refused before anything runs" cond '[ "$RC" = 2 ] && [ ! -s "$tmp/suite-order" ]'
+
+# fail closed: a record or a log that cannot be written stops the suite with
+# FAIL (a directory in the way fails the write even for root)
+# shellcheck disable=SC2016 # SU evaluates it
+SU_PRE='mkdir "$tmp/su/suite-record.txt"' SU "$tmp/su-norec.log" board.invalid
+ok "suite: an unwritable record exits 1" [ "$RC" = 1 ]
+ok "suite: an unwritable record says so" out_has "$tmp/su-norec.log" "cannot save the run record"
+ok "suite: an unwritable record runs nothing" [ ! -s "$tmp/suite-order" ]
+# shellcheck disable=SC2016 # the stub evaluates it
+STUB_HOOK_IN=durability STUB_HOOK='rm -f "$XKMS_WORK/suite-record.txt"; mkdir "$XKMS_WORK/suite-record.txt"' \
+	SU "$tmp/su-recmid.log" board.invalid
+ok "suite: a record lost mid-run exits 1" [ "$RC" = 1 ]
+ok "suite: a record lost mid-run says so" out_has "$tmp/su-recmid.log" "cannot save the run record"
+ok "suite: a record lost mid-run stops the suite" [ "$(grep -c . "$tmp/suite-order")" = 3 ]
+# shellcheck disable=SC2016 # SU evaluates it
+SU_PRE='mkdir "$tmp/su/functional.log"' SU "$tmp/su-nolog.log" board.invalid
+ok "suite: an unwritable log exits 1" [ "$RC" = 1 ]
+ok "suite: an unwritable log says so" out_has "$tmp/su-nolog.log" "cannot save the log of functional.sh"
+ok "suite: an unwritable log prints FAIL" out_has "$tmp/su-nolog.log" "SUMMARY suite: FAIL"
+ok "suite: an unwritable log stops the suite" [ "$(grep -c . "$tmp/suite-order")" = 1 ]
+ok "suite: the record says the log was lost" out_has "$tmp/su/suite-record.txt" "functional: exit 0; its log could not be saved"
+
+# the unseal retries end at a deadline, not after a count: each attempt here
+# takes 2 s and finds no listener; XKMS_READY_WAIT=3 must give up within ~5 s
+# (a count of 3 would take 8 s or more)
+cat >"$tmp/slow-deploy" <<'EOF'
+#!/bin/bash
+echo x >>"$SLOW_COUNT"
+sleep 2
+echo "unseal: failed (no listener address for xkmsd)"
+exit 1
+EOF
+chmod +x "$tmp/slow-deploy"
+: >"$tmp/slow-count"
+t0=$SECONDS
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+SLOW_COUNT=$tmp/slow-count XKMS_DEPLOY=$tmp/slow-deploy XKMS_READY_WAIT=3 XKMS_UNSEAL_FILE=$upf \
+	LB "$tmp/slow.log" 'bi_unseal'
+t1=$((SECONDS - t0))
+ok "unseal retries: a board that never comes up fails" [ "$RC" != 0 ]
+ok "unseal retries: give up at the deadline (<7 s, took ${t1}s)" [ "$t1" -lt 7 ]
+ok "unseal retries: at most 2 attempts of 2 s in 3 s" [ "$(grep -c . "$tmp/slow-count")" -le 2 ]
+ok "unseal retries: says it gave up" out_has "$tmp/slow.log" "the unseal gave up"
 
 # --- mutant: a lib.sh without the unseal call must fail the re-sealing case ---
 mut=$tmp/burnin-mutant

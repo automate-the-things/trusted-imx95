@@ -138,14 +138,23 @@ bi_unseal_check() {
 # listening, or not yet answering the status, is waited for up to
 # BI_READY_WAIT seconds; any other failure (a wrong passphrase) fails at once.
 bi_unseal() {
-	local out rc i=0
+	# retries only while xkmsd is not up yet, until BI_READY_WAIT seconds have
+	# passed (a deadline, not a count: one attempt can take many seconds); each
+	# attempt's own health wait is cut to the time left
+	local out rc left deadline=$((SECONDS + BI_READY_WAIT))
 	while :; do
-		out=$("$BI_DEPLOY" --unseal-only --unseal-file "$BI_UNSEAL" "$BI_BOARD" 2>&1)
+		left=$((deadline - SECONDS))
+		[ "$left" -gt 0 ] || left=1
+		[ "$left" -lt "${XKMS_HEALTH_WAIT:-30}" ] || left=${XKMS_HEALTH_WAIT:-30}
+		out=$(XKMS_HEALTH_WAIT=$left "$BI_DEPLOY" --unseal-only --unseal-file "$BI_UNSEAL" "$BI_BOARD" 2>&1)
 		rc=$?
 		[ "$rc" != 0 ] || { printf '%s\n' "$out"; return 0; }
 		case $out in *"no listener address"* | *"no barrier status"*) ;; *) break ;; esac
-		i=$((i + 1))
-		[ "$i" -lt "$BI_READY_WAIT" ] || break
+		[ $((SECONDS + 1)) -lt "$deadline" ] || {
+			out="$out
+the unseal gave up: xkmsd was not up ${BI_READY_WAIT}s after the restart"
+			break
+		}
 		sleep 1
 	done
 	printf '%s\n' "$out"

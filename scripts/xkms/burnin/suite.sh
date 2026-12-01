@@ -17,7 +17,8 @@ and only with --destructive, last:
   6. diskfull.sh     7. powerloss.sh --hard-reboot
 The suite stops after the first script that prints a CRITICAL line; after a
 plain FAIL it carries on and reports it. Each script's output is kept in
-<work>/<script>.log.
+<work>/<script>.log. If a log or the record cannot be written, the suite
+stops at once with FAIL (it cannot tell whether a CRITICAL went unseen).
 
 The record, <work>/suite-record.txt, holds the UTC start and end, the board's
 `xkmsd --version` output and the go-xkms commit it names, each script's
@@ -79,33 +80,38 @@ common+=(--ctl "$BI_CTL")
 [ "${#BI_CTL_ARGS[@]}" -eq 0 ] || common+=(--ctl-args "${BI_CTL_ARGS[*]}")
 [ -z "$BI_UNSEAL" ] || common+=(--unseal-file "$BI_UNSEAL")
 
-{
-	echo "suite: xkmsd burn-in"
-	echo "start: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-} >"$rec"
+# fail closed: a suite whose record or logs cannot be saved has proven nothing
+nosave() {
+	echo "suite: cannot save $1: the suite stops"
+	echo "SUMMARY suite: FAIL"
+	exit 1
+}
+r() { printf '%s\n' "$@" >>"$rec" 2>/dev/null || nosave "the run record $rec"; }
+: >"$rec" 2>/dev/null || nosave "the run record $rec"
+r "suite: xkmsd burn-in" "start: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # the board's own xkmsd --version: no address in it; the commit is its
 # "Git Commit:" line, as the deploy reads it
 commit=""
 ver=$(bi_board "$BI_ROOT/usr/local/bin/xkmsd --version" 2>/dev/null) || ver=""
 if [ -z "$ver" ]; then
-	echo "xkmsd-version: unknown (no answer from the board)" >>"$rec"
+	r "xkmsd-version: unknown (no answer from the board)"
 else
 	n=0
 	while IFS= read -r l && [ "$n" -lt 10 ]; do
 		[ -n "${l//[[:space:]]/}" ] || continue
-		printf 'xkmsd-version: %s\n' "${l#"${l%%[![:space:]]*}"}" >>"$rec"
+		r "xkmsd-version: ${l#"${l%%[![:space:]]*}"}"
 		case $l in *"Git Commit:"*) commit=${l#*Git Commit:}; commit=${commit//[[:space:]]/} ;; esac
 		n=$((n + 1))
 	done <<<"$ver"
 fi
-echo "go-xkms-commit: ${commit:-unknown}" >>"$rec"
+r "go-xkms-commit: ${commit:-unknown}"
 
 verdict=PASS
 stopped=""
 for s in "${steps[@]}"; do
 	if [ -n "$stopped" ]; then
-		echo "$s: not run (stopped after the CRITICAL in $stopped)" >>"$rec"
+		r "$s: not run (stopped after the CRITICAL in $stopped)"
 		continue
 	fi
 	args=("${common[@]}" --work "$BI_WORK/$s")
@@ -116,7 +122,12 @@ for s in "${steps[@]}"; do
 	log=$BI_WORK/$s.log
 	echo "=== $s.sh"
 	"$dir/$s.sh" "${args[@]}" "$BI_BOARD" 2>&1 | tee "$log"
-	rc=${PIPESTATUS[0]}
+	rc=${PIPESTATUS[0]} trc=${PIPESTATUS[1]}
+	# the CRITICAL check reads the log: without a whole log, stop
+	if [ "$trc" != 0 ] || [ ! -r "$log" ]; then
+		r "$s: exit $rc; its log could not be saved: the suite stops here"
+		nosave "the log of $s.sh ($log)"
+	fi
 	sum="" crit=0
 	while IFS= read -r l; do
 		case $l in
@@ -124,22 +135,19 @@ for s in "${steps[@]}"; do
 		CRITICAL*) crit=1 ;;
 		esac
 	done <"$log"
-	echo "$s: exit $rc; ${sum:-no SUMMARY line}" >>"$rec"
+	r "$s: exit $rc; ${sum:-no SUMMARY line}"
 	if [ "$crit" = 1 ]; then
 		verdict=CRITICAL
 		stopped=$s
-		echo "$s: CRITICAL: the suite stops here" >>"$rec"
+		r "$s: CRITICAL: the suite stops here"
 	elif [ "$rc" != 0 ] && [ "$verdict" = PASS ]; then
 		verdict=FAIL
 	fi
 done
 for s in diskfull powerloss; do
-	[ "$destructive" = 1 ] || echo "$s: not run (no --destructive)" >>"$rec"
+	[ "$destructive" = 1 ] || r "$s: not run (no --destructive)"
 done
-{
-	echo "end: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-	echo "verdict: $verdict"
-} >>"$rec"
+r "end: $(date -u +%Y-%m-%dT%H:%M:%SZ)" "verdict: $verdict"
 echo "run record: $rec"
 echo "SUMMARY suite: $verdict"
 [ "$verdict" = PASS ]
