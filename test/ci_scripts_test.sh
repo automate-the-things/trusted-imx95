@@ -328,7 +328,7 @@ check "check-script-tests: a failing test fails the count" 1 "test/mini_test.sh 
 # and docs-check targets run. Its one test counts its runs.
 mk2="$TMP_ROOT/mk2"
 mkdir -p "$mk2/scripts" "$mk2/test" "$mk2/docs"
-for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py; do
+for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py doc-hygiene-check.py; do
 	cp "$ROOT/scripts/$s" "$mk2/scripts/"
 done
 cp "$ROOT/Makefile" "$mk2/"

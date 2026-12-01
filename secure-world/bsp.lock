@@ -12,8 +12,8 @@
 # none is invented. A value that could not be read would be the word
 # UNREAD, which the script refuses.
 
-# The NXP Linux BSP release. PROVISIONAL: build-system-options.md (#137)
-# recommends it; the BSP baseline is not decided yet.
+# The NXP Linux BSP release. PROVISIONAL: the platform image's baseline
+# (docs/platform-image/build.md, #14); the BSP baseline is not decided yet.
 # The tag lf-6.18.37-2.1.0 of github.com/nxp-imx/imx-manifest, peeled.
 LF_RELEASE=lf-6.18.37-2.1.0
 MANIFEST_REPO=https://github.com/nxp-imx/imx-manifest.git

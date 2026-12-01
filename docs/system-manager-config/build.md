@@ -13,8 +13,8 @@ make docker-run CMD='make system-manager'    # the same, in the devcontainer ima
 ```
 
 The pins are in [`system-manager/sm.lock`](../../system-manager/sm.lock). They are **provisional**: they follow
-NXP's BSP release `imx-6.18.37-2.1.0`, the baseline `docs/platform-image/build-system-options.md`
-recommends (on #137, not yet on this branch); the BSP baseline is not decided yet.
+NXP's BSP release `imx-6.18.37-2.1.0`, the platform image's baseline
+([platform-image/build.md](../platform-image/build.md)); the BSP baseline is not decided yet.
 
 | Pin | Value | Where it was read |
 |---|---|---|
