@@ -210,8 +210,34 @@ for s in $TP_OTHER; do if tp_offerable "$s"; then other+=("$s"); else cipher_off
 [ "${#cipher_off[@]}" -eq 0 ] || tp_skip cipher-unofferable "host openssl cannot offer it (${cipher_off[*]})"
 
 W=$BI_WORK
+# tp_outcome <out> <rc>: what one probe handshake (tp_hs, exit status rc)
+# shows. accepted: a cipher was agreed. local: this host's openssl could not
+# offer what was asked (a SKIP). refused: the server answered with a TLS
+# alert refusing the version or suite (protocol version, handshake failure,
+# insufficient security). inconclusive: anything else (a timeout, a reset, an
+# EOF, a local error): it proves nothing about the server.
+tp_outcome() {
+	if [ -n "$(tp_cipher "$1")" ]; then
+		echo accepted
+	elif tp_has "$1" 'no protocols available|no ciphers available|no cipher match'; then
+		echo local
+	elif [ "$2" != 124 ] && tp_has "$1" 'alert protocol version|alert handshake failure|alert insufficient security'; then
+		echo refused
+	else
+		echo inconclusive
+	fi
+}
+# tp_why <out> <rc>: a short reason for an inconclusive probe
+tp_why() {
+	if [ "$2" = 124 ]; then
+		printf 'no answer within %ss' "$hs_timeout"
+	else
+		printf 'exit %s, no refusal alert: %s' "$2" "$(tp_match "$1" '([^:]*errno=[0-9]+|[A-Za-z ]*(reset|eof|EOF|refused)[A-Za-z ]*)' || echo 'see the probe output')"
+	fi
+}
+
 tp_protocols() { # tp_protocols <label> <port>
-	local l=$1 p=$2 v f c out
+	local l=$1 p=$2 v f c out rc res
 	for v in 1.0 1.1 1.2 1.3; do
 		case $v in 1.0) f=tls1 ;; 1.1) f=tls1_1 ;; 1.2) f=tls1_2 ;; 1.3) f=tls1_3 ;; esac
 		case " ${legacy_off[*]-} " in *" $v "*) continue ;; esac
@@ -221,48 +247,66 @@ tp_protocols() { # tp_protocols <label> <port>
 		else
 			tp_hs "$out" "$p" "-$f"
 		fi
+		rc=$?
 		c=$(tp_cipher "$out")
-		if tp_has "$out" 'no protocols available'; then
+		res=$(tp_outcome "$out" "$rc")
+		if [ "$res" = local ]; then
 			tp_skip "$l:proto-tls$v" "host openssl cannot offer it"
 			continue
 		fi
-		case $v in
-		1.0 | 1.1)
-			if [ -n "$c" ]; then
-				bi_fail "$l proto-tls$v: the server accepted TLS $v ($c)"
-			else
-				tp_pass "$l proto-tls$v: refused"
-			fi
-			;;
-		*)
-			if [ -n "$c" ]; then tp_info "$l proto-tls$v: accepted ($c)"; else tp_info "$l proto-tls$v: refused"; fi
-			;;
+		case $v:$res in
+		1.0:accepted | 1.1:accepted) bi_fail "$l proto-tls$v: the server accepted TLS $v ($c)" ;;
+		1.0:refused | 1.1:refused) tp_pass "$l proto-tls$v: refused (the server's alert)" ;;
+		1.0:* | 1.1:*) bi_fail "$l proto-tls$v: not shown refused ($(tp_why "$out" "$rc")): inconclusive" ;;
+		*:accepted) tp_info "$l proto-tls$v: accepted ($c)" ;;
+		*:refused) tp_info "$l proto-tls$v: refused" ;;
+		*) tp_info "$l proto-tls$v: inconclusive ($(tp_why "$out" "$rc"))" ;;
 		esac
 	done
 }
 
 tp_ciphers() { # tp_ciphers <label> <port>
-	local l=$1 p=$2 s c out ok=() bad=0 oth=()
+	local l=$1 p=$2 s c out rc ok=() bad=0 refused=0 unsure=() off=() oth=()
 	out=$W/$l.cipher.out
 	for s in "${allowed[@]}"; do
 		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
 		c=$(tp_cipher "$out")
 		[ "$c" != "$s" ] || ok+=("$s")
 	done
+	# each forbidden suite is a PASS only on the server's refusal alert; a
+	# timeout, reset or EOF proves nothing, and a suite this host's openssl
+	# would not offer is a SKIP
 	for s in "${forbidden[@]}"; do
 		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
+		rc=$?
 		c=$(tp_cipher "$out")
-		if [ "$c" = "$s" ]; then
-			bi_fail "$l cipher-forbidden: the server accepted $s under TLS 1.2"
-			bad=$((bad + 1))
-		fi
+		case $(tp_outcome "$out" "$rc") in
+		accepted)
+			if [ "$c" = "$s" ]; then
+				bi_fail "$l cipher-forbidden: the server accepted $s under TLS 1.2"
+				bad=$((bad + 1))
+			else
+				unsure+=("$s (agreed $c)")
+			fi
+			;;
+		refused) refused=$((refused + 1)) ;;
+		local) off+=("$s") ;;
+		*) unsure+=("$s ($(tp_why "$out" "$rc"))") ;;
+		esac
 	done
 	for s in "${other[@]}"; do
 		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
 		c=$(tp_cipher "$out")
 		[ "$c" != "$s" ] || oth+=("$s")
 	done
-	[ "$bad" -ne 0 ] || tp_pass "$l cipher-forbidden: none of ${#forbidden[@]} forbidden TLS 1.2 suites accepted"
+	[ "${#off[@]}" -eq 0 ] || tp_skip "$l:cipher-forbidden-local" "host openssl refused to offer ${off[*]}"
+	if [ "${#unsure[@]}" -gt 0 ]; then
+		bi_fail "$l cipher-forbidden: ${#unsure[@]} suite(s) not shown refused, inconclusive: ${unsure[*]:0:3}"
+	elif [ "$bad" -eq 0 ] && [ "$refused" -gt 0 ]; then
+		tp_pass "$l cipher-forbidden: none of $refused forbidden TLS 1.2 suites accepted (each refused with the server's alert)"
+	elif [ "$bad" -eq 0 ]; then
+		tp_skip "$l:cipher-forbidden" "no forbidden suite could be offered"
+	fi
 	tp_info "$l cipher-allowed: TLS 1.2 accepts ${ok[*]:-none of the allowed suites}"
 	[ "${#oth[@]}" -eq 0 ] || tp_info "$l cipher-other: TLS 1.2 also accepts ${oth[*]} (in neither list)"
 }

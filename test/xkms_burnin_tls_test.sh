@@ -110,6 +110,10 @@ if [ "$have_rsa1024" = 1 ] && start_fake rsa1024 rsa1024 --http --ciphers "$GOOD
 if [ "$have_sha1" = 1 ] && start_fake sha1 sha1 --http --ciphers "$GOODCIPHERS:@SECLEVEL=0"; then P_SHA1=$PORT; fi
 start_fake legacy good --http --min 1.0 --ciphers "$GOODCIPHERS:ECDHE-ECDSA-AES128-SHA:@SECLEVEL=0" && P_LEGACY=$PORT
 start_fake reneg good --http --allow-reneg && P_RENEG=$PORT
+# interrupted probes: after the reach handshake every connection is reset
+# before any TLS (no alert)
+P_RESET=""
+start_fake reset good --http --reset-after 1 && P_RESET=$PORT
 # a port nothing listens on any more
 start_fake dead good --http || { echo "FAIL the dead-port fake did not start"; exit 1; }
 P_DEAD=$PORT
@@ -130,6 +134,19 @@ done
 exec "$REAL_OPENSSL" "$@"
 EOF
 chmod +x "$nolegacy"
+# timed-out probes: the TLS 1.0 and 1.1 probes and the first forbidden suite's
+# probe hang until tlsposture.sh's timeout kills them (no answer, no alert)
+stall=$tmp/stall-openssl
+cat >"$stall" <<'EOF'
+#!/bin/sh
+if [ "$1" = s_client ]; then
+	for a in "$@"; do
+		case $a in -tls1 | -tls1_1 | ECDHE-ECDSA-AES128-SHA:@SECLEVEL=0) exec sleep 30 ;; esac
+	done
+fi
+exec "$REAL_OPENSSL" "$@"
+EOF
+chmod +x "$stall"
 export REAL_OPENSSL
 
 # --- runs, in parallel ------------------------------------------------------
@@ -165,6 +182,8 @@ run_bg skiplegacy --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "
 [ -z "$P_LEGACY" ] || one legacy "$P_LEGACY" "${TLS[@]}"
 [ -z "$P_RENEG" ] || one reneg "$P_RENEG" "${TLS[@]}"
 one dead "$P_DEAD" "${TLS[@]}"
+[ -z "$P_RESET" ] || one reset "$P_RESET" "${TLS[@]}"
+XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$stall"
 
 # --- usage and dry run (while the runs go) ------------------------------------
 "$tp" --help >"$tmp/help.log" 2>&1
@@ -300,6 +319,36 @@ rc=$?
 ok "dead port: exits 1" [ "$rc" = 1 ]
 ok "dead port: FAIL reach, never a refused-protocol PASS" has "$tmp/dead.log" "FAIL rest reach: no TLS handshake"
 ok "dead port: no PASS line" lacks "$tmp/dead.log" "PASS "
+
+# a reset or a timeout is never a refusal (review of #303)
+if [ -n "$P_RESET" ]; then
+	rc_of reset
+	rc=$?
+	L=$tmp/reset.log
+	ok "reset probes: exits 1" [ "$rc" = 1 ]
+	ok "reset probes: the forbidden suites are inconclusive" has "$L" "FAIL rest cipher-forbidden:"
+	ok "reset probes: ... not shown refused" has "$L" "not shown refused, inconclusive"
+	ok "reset probes: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+	ok "reset probes: no refused-protocol PASS" lacks "$L" "proto-tls1.0: refused"
+	if ! has "$L" "SKIP proto-legacy"; then
+		ok "reset probes: TLS 1.0 inconclusive" has "$L" "FAIL rest proto-tls1.0: not shown refused"
+	fi
+else
+	ok "the reset fake starts" false
+fi
+rc_of stall
+rc=$?
+L=$tmp/stall.log
+ok "timed-out probes: exits 1" [ "$rc" = 1 ]
+ok "timed-out probes: the stalled suite is inconclusive" has "$L" "FAIL rest cipher-forbidden: 1 suite(s) not shown refused, inconclusive: ECDHE-ECDSA-AES128-SHA (no answer within 2s)"
+ok "timed-out probes: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+ok "timed-out probes: the certificate still passes" has "$L" "PASS rest cert-chain"
+if has "$L" "SKIP proto-legacy"; then
+	ok "timed-out probes: no TLS 1.0 PASS" lacks "$L" "proto-tls1.0: refused"
+else
+	ok "timed-out probes: TLS 1.0 inconclusive" has "$L" "FAIL rest proto-tls1.0: not shown refused (no answer within 2s): inconclusive"
+	ok "timed-out probes: TLS 1.1 inconclusive" has "$L" "FAIL rest proto-tls1.1: not shown refused (no answer within 2s): inconclusive"
+fi
 
 ok "the runs took under a minute" [ $(($(date +%s) - start)) -lt 60 ]
 

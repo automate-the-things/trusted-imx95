@@ -11,6 +11,7 @@ import argparse
 import os
 import socket
 import ssl
+import struct
 import threading
 
 VERSIONS = {
@@ -79,6 +80,7 @@ def main():
     p.add_argument("--headers", action="store_true")
     p.add_argument("--allow-reneg", action="store_true")
     p.add_argument("--log", default="")
+    p.add_argument("--reset-after", type=int, default=0)
     p.add_argument("--port-file", required=True)
     args = p.parse_args()
 
@@ -104,8 +106,15 @@ def main():
     with open(tmp, "w") as f:
         f.write("%d\n" % srv.getsockname()[1])
     os.rename(tmp, args.port_file)
+    accepted = 0
     while True:
         raw, _ = srv.accept()
+        accepted += 1
+        if args.reset_after and accepted > args.reset_after:
+            # an interrupted probe: a TCP reset before any TLS, never an alert
+            raw.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            raw.close()
+            continue
         if args.log:
             with open(args.log, "a") as f:
                 f.write("accept\n")
