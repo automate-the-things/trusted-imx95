@@ -33,6 +33,48 @@ Open: whether the station's checklist records the enclave attestation as a preco
 
 This section fixes no root; the root stays open for go-xkms. Which key signs the enclave's attestation response, how its public key or certificate is published, and the response's signature algorithm are not confirmed by the public references. NXP's HSM API reference (RM00284 §3.12) is the document to read for them. Public key attestation trusts whatever key the caller names as the attesting key, so its trust depends on how that key was put in place.
 
+## Security constraints
+
+These are this project's design constraints for the device side of the life cycle, not vendor statements, and they are
+provisional with the rest of this file. They fix no root, binding or wire format for go-xkms.
+
+### Attestation evidence
+
+- An enclave attestation counts only once a verifier has checked its signature against a root it trusts. Reading or
+  printing a response is not verification, and the device-side length checks are not either
+  ([evidence-bundle.md](evidence-bundle.md)).
+- The nonce is the verifier's, and the verifier checks that the response carries it. The device never puts a value of
+  its own in the nonce field, since that would let a replayed response verify.
+- The OEM SRK hash in the enclave evidence identifies the signing root that secure boot checks against; it is not an
+  attestation of the booted image. No claim of image attestation is made: it stays **unresolved**.
+- The enclave attestation and the EK are two items bound only by the session that carries them. That binding does not
+  prove that both come from the same device, so a verifier does not treat it as proof (see
+  [Open items for go-xkms](#open-items-for-go-xkms)).
+- The fTPM's EK derives from a seed in secure-world storage, not from the chip: wiping that storage changes the EK, and a
+  copy of it carries the same EK to another board. An EK alone is therefore never evidence of a particular chip, and a
+  factory record of an EK is only as trustworthy as the place that made it.
+
+### Enrollment
+
+- The device's operational key is generated in the enclave and never leaves it. An enrollment in which the CA or any
+  other party sends the device a private key does not meet this row.
+- Possession is proved by the request's own signature over the key; the evidence that the key is enclave-held and of
+  the device's state is carried with the request, not assumed.
+
+### Life cycle and decommission
+
+- Nothing on a development board moves the chip's life cycle; the life cycle closes only at the provisioning station
+  ([Where the life cycle closes](#where-the-life-cycle-closes)). No script in this row calls a life-cycle change, fuse
+  write or RPMB write, from U-Boot or from Linux.
+- A life-cycle move is not an erase: it is not shown to remove any key, so the key-store wipe is mandatory before a
+  board leaves custody ([decommission-runbook.md](decommission-runbook.md#board-side-wipe)).
+- A key-store wipe counts as irreversible only after hardware shows that a restored pre-deletion blob is rejected after
+  a reset. Until then no board is called or released as sanitised after the wipe alone.
+- Certificate revocation and the revoked device record cannot be undone and are done only once the board is certain
+  to be retired, certificate revocation list first
+  ([decommission-runbook.md](decommission-runbook.md#order-of-steps)). Field return and any other chip state move stay
+  out of scope, and no decommission step is scripted until a procedure is approved.
+
 ## Open items for go-xkms
 
 The public references do not give these. Nothing here fixes them.
