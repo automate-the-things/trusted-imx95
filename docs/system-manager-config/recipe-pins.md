@@ -69,8 +69,12 @@ In-tree checks (always run):
     `?=`, `:remove`); a `SRC_URI` addition carrying anything other than local files (the `file` fetcher).
 
   Every other line of an `imx-system-manager` file, or that names the recipe, is INFO.
-- **image-delta**: for each `system-manager/patches/*.patch`, PASS if a bbappend adds a patch with
-  the same SHA-256 (any name), else INFO. With `--strict-delta` it is a FAIL. A bbappend patch is
+- **image-delta**: for each `system-manager/patches/*.patch`, PASS if a bbappend that applies to
+  the selected recipe adds a patch with the same SHA-256 (any name), else INFO. With
+  `--strict-delta` it is a FAIL. A bbappend applies when its `imx-system-manager_<version>` name
+  matches the file name of the recipe that recipe-selection picks (`%` matches any version). When
+  the selection is not known (`--tree-only`, no `--meta-freescale`, or not settled), only a `_%`
+  bbappend is credited. Patches of a bbappend that does not apply get an INFO. A bbappend patch is
   found through `FILESEXTRAPATHS` (with `${THISDIR}`), then `files/` and `imx-system-manager/`
   beside it. A missing file is exit 2. Each image-only patch gets an INFO with a one-line reason
   that cites the `scripts/sm-build.sh` lines the script finds when it runs.

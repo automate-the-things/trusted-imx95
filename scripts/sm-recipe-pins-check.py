@@ -502,11 +502,32 @@ def image_only_reason(root, path):
         ", ".join(targets) or "no file")
 
 
-def check_image_delta(report, trees, root, bbappends, strict):
+def check_image_delta(report, trees, root, bbappends, strict, recipe, unresolved):
+    """Credit a system-manager patch only when a bbappend that applies to the
+    recipe BitBake selects adds it. recipe is that recipe's path, or None
+    when the selection is not known (unresolved says why); then only a
+    bbappend whose version is % (any version) is credited."""
+    version = recipe_version(recipe) if recipe else None
     carried = {}
     for bba in bbappends:
+        want = bbappend_version(bba)
+        if want is None:
+            why = ("its name is not %s_<version>.bbappend, so BitBake applies it to no %s_*.bb "
+                   "recipe" % (PN, PN))
+        elif version is not None:
+            why = None if applies(bba, version) else (
+                "it applies to version %s, not the selected recipe %s"
+                % (want, trees.show(recipe)))
+        else:
+            why = None if want == "%" else (
+                "it applies only to version %s, and the selected recipe is not known (%s)"
+                % (want, unresolved))
         for where, p in bbappend_patches(trees, bba):
-            carried.setdefault(sha256(p), []).append((where, p))
+            if why is None:
+                carried.setdefault(sha256(p), []).append((where, p))
+            else:
+                report.add("INFO", "image-delta", "%s (added at %s) is not credited: %s"
+                           % (trees.show(p), where, why))
     ours = sorted(glob.glob(os.path.join(root, SM_PATCHES, "*.patch")))
     hashes = set()
     for p in ours:
@@ -519,9 +540,9 @@ def check_image_delta(report, trees, root, bbappends, strict):
                        "at %s, same SHA-256)" % (name, trees.show(q), where))
         else:
             report.add("FAIL" if strict else "INFO", "image-delta",
-                       "%s is not carried by the image route: no patch the %s bbappend adds "
-                       "has its SHA-256 %s; PROPOSED, pending owner approval (#13)"
-                       % (name, PN, h[:16]))
+                       "%s is not carried by the image route: no patch a %s bbappend that "
+                       "applies to the selected recipe adds has its SHA-256 %s; PROPOSED, "
+                       "pending owner approval (#13)" % (name, PN, h[:16]))
     for h, adds in sorted(carried.items()):
         if h in hashes:
             continue
@@ -568,9 +589,10 @@ def layer_info(trees, parser, cache, path):
 
 
 def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have_fsl):
+    """Returns (the recipe BitBake selects, None), or (None, why it is not known)."""
     if not have_fsl:
         report.add("INFO", "recipe-selection", "not run: needs --meta-freescale too")
-        return
+        return None, "recipe-selection needs --meta-freescale"
     cache = {}
     collections = set()
     for lr in parser.roots:
@@ -659,7 +681,7 @@ def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have
         report.add("INFO", "recipe-selection", "%s = %s (%s)" % (var, pref, pref_where))
     if missing:
         report.add("INFO", "recipe-selection", "selection not settled: %s" % "; ".join(missing))
-        return
+        return None, "recipe selection not settled"
     unknown = sorted({e[3] for e in entries if e[3] is not True})
     outcomes = {}
     for mask in range(1 << len(unknown)):
@@ -678,7 +700,7 @@ def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have
         report.add("INFO", "recipe-selection", "selection not settled: it depends on %s"
                    % (", ".join("collection " + u.lstrip("!") for u in unknown)
                       or "recipes of equal priority and version"))
-        return
+        return None, "recipe selection not settled"
     chosen = next(iter(outcomes))
     why = "%s, then the highest PV" % ("PREFERRED_VERSION" if pref else "the highest layer priority")
     scope = " whether or not %s is in BBLAYERS" % ", ".join(u.lstrip("!") for u in unknown) \
@@ -691,13 +713,25 @@ def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have
                    "recipe %s whose SRCREV the srcrev check read" % (
                        trees.show(chosen), why, scope,
                        trees.show(srcrev_recipe) if srcrev_recipe else "(none)"))
+    return chosen, None
+
+
+def bbappend_version(path):
+    """The version part of imx-system-manager_<version>.bbappend, else None."""
+    m = re.match(r"^%s_(.+)\.bbappend$" % re.escape(PN), os.path.basename(path))
+    return m.group(1) if m else None
+
+
+def recipe_version(path):
+    """The version part of imx-system-manager_<version>.bb: BitBake matches a
+    bbappend against the recipe's file name, not its PV variable."""
+    return os.path.basename(path)[len(PN) + 1:-len(".bb")]
 
 
 def applies(bbappend, pv):
-    stem = os.path.basename(bbappend)[:-len(".bbappend")]
-    if stem == PN:
+    want = bbappend_version(bbappend)
+    if want is None:
         return False
-    want = stem[len(PN) + 1:]
     return fnmatch.fnmatchcase(pv, want.replace("%", "*"))
 
 
@@ -783,7 +817,7 @@ def recipe_checks(report, trees, args, sm, manifest, root):
         else:
             report.add("FAIL", "config", "SYSTEM_MANAGER_CONFIG %s (%s) is not sm_config %s"
                        % (cfg, cwhere, sm["sm_config"]))
-    check_selection(report, trees, parser, conf, root, recipe, bool(args.meta_freescale))
+    return check_selection(report, trees, parser, conf, root, recipe, bool(args.meta_freescale))
 
 
 def main(argv):
@@ -821,12 +855,14 @@ def main(argv):
         manifest = read_lock(os.path.join(root, MANIFEST_LOCK), MANIFEST_KEYS)
         check_lock(report, sm, manifest)
         bbappends = check_layer_override(report, trees, root)
-        check_image_delta(report, trees, root, bbappends, args.strict_delta)
         if args.meta_imx:
-            recipe_checks(report, trees, args, sm, manifest, root)
+            selected, unresolved = recipe_checks(report, trees, args, sm, manifest, root)
         else:
             report.add("INFO", "recipe", "srcrev, branch, config, monitor-mode, recipe-path and "
                        "recipe-selection not run (--tree-only)")
+            selected, unresolved = None, "--tree-only"
+        check_image_delta(report, trees, root, bbappends, args.strict_delta, selected,
+                          unresolved)
     except (InputError, OSError) as e:
         print("sm-recipe-pins: %s" % e, file=sys.stderr)
         return 2

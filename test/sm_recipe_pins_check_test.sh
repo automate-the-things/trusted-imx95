@@ -170,6 +170,47 @@ else
 	pass "--strict-delta does not fail the carried 0003"
 fi
 
+# carry_in <version>: copies of every system-manager patch, added by an
+# imx-system-manager_<version>.bbappend beside the image's own.
+carry_in() {
+	local d=$T/repo/platform-image/recipes-bsp/imx-system-manager p b
+	for p in "$T"/repo/system-manager/patches/*.patch; do
+		b=carried-$(basename "$p")
+		cp "$p" "$d/files/$b"
+		printf '%s\n' "SRC_URI += \"file://$b\"" >>"$d/imx-system-manager_$1.bbappend"
+	done
+}
+
+# Patches carried only for the unselected 2026q1 recipe are not credited:
+# BitBake selects meta-imx's 2026q3, which never sees that bbappend.
+fresh q1-only
+carry_in 2026q1
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "patches in a 2026q1-only bbappend fail --strict-delta" 1 \
+	"FAIL image-delta: system-manager/patches/0001-" \
+	"FAIL image-delta: system-manager/patches/0002-" \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"is not credited: it applies to version 2026q1, not the selected recipe meta-imx:$rdir/imx-system-manager_2026q3.bb" \
+	"SUMMARY sm-recipe-pins: FAIL"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a 2026q1-only bbappend is not credited without a selection" 1 \
+	"FAIL image-delta: system-manager/patches/0001-" \
+	"is not credited: it applies only to version 2026q1, and the selected recipe is not known (--tree-only)"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --strict-delta
+check "a 2026q1-only bbappend is not credited when selection is not run" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"the selected recipe is not known (recipe-selection needs --meta-freescale)"
+
+# The same patches in a bbappend for the selected 2026q3 recipe are credited.
+fresh q3-carry
+carry_in 2026q3
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "patches in the selected 2026q3 recipe's bbappend pass --strict-delta" 0 \
+	"PASS image-delta: system-manager/patches/0001-" \
+	"PASS image-delta: system-manager/patches/0002-" \
+	"PASS image-delta: system-manager/patches/0003-" \
+	"SUMMARY sm-recipe-pins: PASS"
+
 # FAIL mutants.
 fresh srcrev-inc
 printf '%s\n' "SRCREV = \"$other\"" >>"$T/meta-imx/$rdir/$inc"
