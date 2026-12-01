@@ -144,6 +144,7 @@ m7_powers() {
 
 # cfg_lines <file> [depth]: the cfg's lines as configtool reads them (see the
 # header), includes replaced, one space between words, empty lines dropped.
+# shellcheck disable=SC2094 # the recursive call reads the included file, not $f
 cfg_lines() {
 	local f=$1 depth=${2:-0} l line="" w -
 	set -f
