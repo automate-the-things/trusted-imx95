@@ -9,7 +9,7 @@ Sources are the repository documents linked in each item, the [survey](on-device
 | Part | Where | Source |
 |---|---|---|
 | xkmsd | Cortex-A55 Linux, in the platform image | rulings 1243, 1244; [SPEC.md](../SPEC.md) rows `platform-image`, `hsm-device-protocol` |
-| Key operations | The enclave's HSM API, called from the A55 through the secure-key-handling client | ruling 1234; [ele-hsm-api-survey.md](../secure-key-handling/ele-hsm-api-survey.md) §8 question 1, option (a) |
+| Key operations | The enclave's HSM API, called from the A55 through the secure-key-handling client | [secure-key-handling/architecture.md](../secure-key-handling/architecture.md#the-calling-side) |
 | Board keys | The enclave's key store; they do not leave it in the clear | SPEC row `secure-key-handling` |
 | Device identity | The firmware TPM in OP-TEE (device-attest-01, `tpm` format); its keys are not board keys | SPEC rows `ftpm`, `device-lifecycle`; ruling 927 |
 | Cortex-M7, System Manager | Unchanged: the M7 stays trusted-firmware's product and the System Manager stays NXP's | SPEC row `secure-world` |

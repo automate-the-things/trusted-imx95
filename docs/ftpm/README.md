@@ -65,10 +65,10 @@ objects, in the storage `CFG_FTPM_TA_TEE_STORAGE_ID` selects
 
 | | RPMB on the board's eMMC | REE file system |
 |---|---|---|
-| Rollback | The eMMC's write counter anchors the state ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §2) | None: root on Linux can restore an older copy of the files |
+| Rollback | The eMMC's write counter anchors the state | None: root on Linux can restore an older copy of the files |
 | Survives a rootfs reflash | Yes, unless the RPMB data is wiped too | Yes for a rewrite of the root partition (the NV is on `tee-data`, which it does not touch); no for a full-image flash, which recreates `tee-data` empty |
 | Use from U-Boot | U-Boot can serve OP-TEE's RPMB requests itself (unconfirmed for this board) | No `tee-supplicant` before Linux, so U-Boot cannot reach the TPM's NV |
-| Precondition | The eMMC's RPMB authentication key is programmed: once, irreversibly ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §5) | None |
+| Precondition | The eMMC's RPMB authentication key is programmed: once, irreversibly | None |
 | Confidentiality | OP-TEE encrypts objects with keys derived from the hardware unique key | The same |
 
 Both rest on OP-TEE's hardware unique key; whether the i.MX 95 port derives it from the enclave is unconfirmed
@@ -158,8 +158,8 @@ hardware runs happen on the lab's board host, one lane at a time. The boot media
 
 1. **RPMB key programming. Decided, owner ruling 1234.** The NV is in the eMMC RPMB on production devices, written
    only after OEM close, and in the REE file system on development boards only (no rollback protection). The key
-   programming is a one-time, irreversible provisioning-station step after OEM close
-   ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §5, §10), outside this repository. A root rewrite keeps
+   programming is a one-time, irreversible provisioning-station step after OEM close,
+   outside this repository. A root rewrite keeps
    the NV; a full-image flash erases it (owner, 2026-11-25).
 2. **fTPM TA source and revision.** The `ms-tpm-20-ref` TA in OP-TEE's `optee_ftpm`, or an fTPM carried in a newer
    `optee_os`; which revision; and whether the BSP's OP-TEE 4.10 builds it unchanged. Proposed and built

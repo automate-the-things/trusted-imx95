@@ -22,8 +22,8 @@ Each record is checked against the row (docs/secure-key-handling/architecture.md
 - key_update and key_delete are rollback-protected only when the request sent
   both the strict-operation flag ("strict") and the monotonic-counter flag
   ("monotonic"), the enclave acknowledged both for that operation, it returned
-  no warning, and the counter split is configured (RM00284 section 2.4.2;
-  owner decision 241). One flag alone is not rollback-protected.
+  no warning, and the counter split is configured (RM00284 section 2.4.2).
+  One flag alone is not rollback-protected.
 
 Prints one line per record and a summary. Exit status: 0 when every record
 holds, 1 when one does not, 2 when the trace cannot be read.
