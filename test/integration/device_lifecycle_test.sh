@@ -201,7 +201,7 @@ for line in open(sys.argv[1]):
 EOF
 )
 for want in "go-trusted-platform's \`hsm-device-lifecycle\`" "which builds no firmware for it" \
-	"RM00284 §3.12" "The device attests through its firmware TPM" "the device first presents an EdgeLock enclave attestation" "endorse-01 certify the fTPM's EK" \
+	"RM00284 §3.12" "has the device attest through its firmware TPM" "the device presents an EdgeLock enclave attestation" "endorse-01 certify the fTPM's EK" \
 	"followed by enroll-01 and device-attest-01 in the \`tpm\` format" \
 	"(device-lifecycle/architecture.md)"; do
 	if [[ "$row" == *"$want"* ]]; then pass "SPEC row: $want"; else fail "SPEC row lacks: $want" "$row"; fi
