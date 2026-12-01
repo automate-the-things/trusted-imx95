@@ -72,6 +72,8 @@ cfg() {
 	mkdir -p "$(dirname "$f")"
 	{
 		echo '# fake mx95frdm-pro'
+		# The define that makes "X OWNER" a grant, before any agent uses it.
+		echo 'OWNER: perm=rw, api=all'
 		echo 'LM0 name="AP"'
 		echo 'SCMI_AGENT1 name="AP-S"'
 		echo 'SYS ALL'
@@ -122,9 +124,10 @@ fixture() {
 	cp "$ROOT/secure-world/bsp.lock" "$d/secure-world/bsp.lock"
 	# The fake AP-S block's two lines (see cfg): the allowlist sm-build.sh checks it against.
 	printf '# fake\nSYS ALL\nPD_HSIO_TOP OWNER\n' >"$sm/ap-s-grants.txt"
-	# The committed power-domain map, its owners moved to fit the fake AP-S
-	# list: HSIO_TOP to AP-S, the A55 slices (which the fake list lacks) to SM.
-	awk '/^[0-9]/ { if ($3 ~ /^PD_A55/) $8 = "SM"; if ($3 == "PD_HSIO_TOP") $8 = "AP-S" } { print }' \
+	# The committed power-domain map, its owners moved to fit the fake cfg,
+	# which gives HSIO_TOP to AP-S, PD_M7 to the M7 and no other slice to
+	# any agent: those are the System Manager's.
+	awk '/^[0-9]/ { $8 = "SM"; if ($3 == "PD_M7") $8 = "M7"; if ($3 == "PD_HSIO_TOP") $8 = "AP-S" } { print }' \
 		"$ROOT/system-manager/power-domains.txt" >"$sm/power-domains.txt"
 	cp "$repo/configs/other/fakepro.cfg" "$TMP_ROOT/pa/configs/other/fakepro.cfg"
 	mkdir -p "$TMP_ROOT/pb/configs/other"
@@ -154,7 +157,7 @@ cfg "$TMP_ROOT/good.cfg"
 fixture "$TMP_ROOT/good" "$TMP_ROOT/good.cfg"
 run make -s -C "$TMP_ROOT/good" system-manager
 check "make system-manager: the patched M7 block equals the committed allowlist" 0 \
-	"grants: OK ($n lines)" "pd-map: OK (23 slices, owners checked against 2 grants files)" "reproducible, m33_image.bin"
+	"grants: OK ($n lines)" "pd-map: OK (23 slices, owners checked against fakepro.cfg and 2 grants files)" "reproducible, m33_image.bin"
 expect "make system-manager: the image is in out/system-manager" \
 	test -s "$TMP_ROOT/good/out/system-manager/m33_image.bin"
 
