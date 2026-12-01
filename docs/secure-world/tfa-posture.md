@@ -33,7 +33,9 @@ python3 scripts/tfa-posture-check.py --tree <imx-atf tree> [--lock FILE] [--set 
 It applies `:=`, `=`, `?=`, `+=` and `override` with GNU make's precedence (command-line variables win over every
 assignment that is not `override`), expands `$(VAR)` and `${VAR}`, and evaluates `ifeq`, `ifneq`, `ifdef` and
 `ifndef` when every operand is known. A value behind `$(shell ...)`, a `$(call ...)` or `$(eval ...)` that may assign
-it, or a condition it cannot evaluate is UNKNOWN with the file and line. Report mode exits 0; `--strict` exits 1 on
+it, or a condition it cannot evaluate is UNKNOWN with the file and line. An `include` behind such a condition makes
+every value the included file assigns UNKNOWN (every item when the file name does not expand), never the earlier
+default. Report mode exits 0; `--strict` exits 1 on
 any OPEN or UNKNOWN item; usage errors, a missing tree or included makefile and an unreadable file exit 2. Its test is
 `test/tfa_posture_check_test.sh` (a synthetic tree built at run time; no TF-A source is committed).
 

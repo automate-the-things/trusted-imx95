@@ -102,6 +102,9 @@ class Resolver:
         for name, value in cmdline:
             self.vars[name] = Var(value, "simple", "command line", "command line")
         self.read = set(READ_FIXED)
+        # >0 while parsing a file included under a condition not evaluated:
+        # every assignment there is uncertain.
+        self.uncertain = 0
 
     # --- expansion ---------------------------------------------------------
     def expand(self, text, depth=0):
@@ -325,6 +328,33 @@ class Resolver:
             return
         self.parse(rel)
 
+    def uncertain_include(self, text, where, optional):
+        """An include under a condition not evaluated: taint what it may assign.
+
+        A name that does not expand, or the platform helpers (which pick the
+        platform makefiles), poison every posture variable. A file that is
+        read is parsed with every assignment uncertain; a missing file assigns
+        nothing (make would fail if the condition held).
+        """
+        items = [r[0] for r in ITEMS]
+        try:
+            names = self.expand(text).split()
+        except Unknown as e:
+            self.poison(items, where, "include %s under a condition not evaluated, not resolvable (%s)" % (text, e))
+            return
+        for name in names:
+            rel = os.path.normpath(name)
+            if rel == PLAT_HELPERS:
+                self.poison(items, where, "include %s under a condition not evaluated" % rel)
+                continue
+            if not os.path.isfile(os.path.join(self.tree, rel)):
+                continue
+            self.uncertain += 1
+            try:
+                self.include(rel, where, optional)
+            finally:
+                self.uncertain -= 1
+
     def plat_helpers(self, where):
         # plat_helpers.mk:26,31-32 search plat/ for <PLAT>/platform.mk (and
         # platform_defaults.mk) with $(call rwildcard); mirrored here.
@@ -396,6 +426,8 @@ class Resolver:
                 stack.pop()
                 continue
             act = self.active(stack)
+            if act is True and self.uncertain:
+                act = None
             if word == "define" or (word in ("override", "export") and " define " in " " + stripped + " "):
                 name = stripped.split()[-1]
                 name = re.sub(r"\s*(=|:=|::=)$", "", name)
@@ -411,7 +443,11 @@ class Resolver:
             m = INCLUDE.match(stripped)
             if m:
                 if act is None:
+                    # The include may or may not happen: whatever the file may
+                    # assign is unknown (read under self.uncertain), never the
+                    # default kept from before.
                     self.files.append("not evaluated include %s (%s)" % (m.group(2), where))
+                    self.uncertain_include(m.group(2), where, m.group(1) != "include")
                     continue
                 try:
                     names = self.expand(m.group(2)).split()
