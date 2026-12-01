@@ -1,0 +1,434 @@
+#!/usr/bin/env bash
+# Tests scripts/xkms/burnin/netface.sh against a fake xkmsd
+# (test/fixtures/netface_fake_server.py: python3 ssl on 127.0.0.1, random
+# ports) and a fake ssh that runs the remote command locally against a fake
+# ss, netstat, systemctl and a /proc under XKMS_FAKE_ROOT. No board, no network
+# beyond loopback. The CA, server and admin certificates are made by openssl
+# here, at run time, in a temp dir.
+#
+# A good fake passes every phase. Mutants that must FAIL: a key route answering
+# 200 without a certificate, a route accepting the throwaway-CA certificate,
+# xkmsd owning an extra listener, MainPID changing across the flood,
+# descriptors not returning to the baseline, the authenticated probe failing
+# after the settle. Also: --flood-conns over the cap is refused, --dry-run
+# calls no ssh and opens no socket, and every child the script records is gone
+# after a run and after a TERM during the flood (checked by recorded PID).
+set -u
+here=$(cd "$(dirname "$0")/.." && pwd)
+nf=$here/scripts/xkms/burnin/netface.sh
+fake=$here/test/fixtures/netface_fake_server.py
+tmp=$(mktemp -d)
+FAKE_PID=""
+stop_fake() {
+	[ -n "$FAKE_PID" ] || return 0
+	kill "$FAKE_PID" 2>/dev/null
+	wait "$FAKE_PID" 2>/dev/null
+	FAKE_PID=""
+}
+trap 'stop_fake; rm -rf "$tmp"' EXIT
+
+FAILS=0
+ok() {
+	local name=$1
+	shift
+	if "$@"; then echo "ok   $name"; else echo "FAIL $name"; FAILS=$((FAILS + 1)); fi
+}
+has() { grep -qF -- "$2" "$1"; }
+# count_is <file> <regex> <n>: n lines match; prints the real count otherwise
+count_is() {
+	local c
+	c=$(grep -c -- "$2" "$1")
+	[ "$c" = "$3" ] || { echo "count of '$2': $c, wanted $3"; grep -- "^[A-Z]* rest" "$1" | grep -v '^PASS' | head -n 8; return 1; }
+}
+lacks() { ! grep -qF -- "$2" "$1"; }
+
+for t in python3 openssl curl; do
+	command -v "$t" >/dev/null 2>&1 || { echo "xkms_burnin_netface_test: needs $t"; exit 1; }
+done
+
+# --- the test PKI, made now -------------------------------------------------
+pki=$tmp/pki
+mkdir -p "$pki"
+(
+	cd "$pki" || exit 1
+	umask 077
+	printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' >srv.ext
+	printf 'extendedKeyUsage=clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' >adm.ext
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=netface-test-ca \
+		-addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
+		-keyout ca.key -out ca.crt &&
+		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=127.0.0.1 -keyout srv.key -out srv.csr &&
+		openssl x509 -req -in srv.csr -CA ca.crt -CAkey ca.key -set_serial 2 -days 1 -extfile srv.ext -out srv.crt &&
+		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=admin -keyout admin.key -out admin.csr &&
+		openssl x509 -req -in admin.csr -CA ca.crt -CAkey ca.key -set_serial 3 -days 1 -extfile adm.ext -out admin.crt
+) >"$tmp/pki.log" 2>&1 || { echo "xkms_burnin_netface_test: openssl failed: $(tail -c 300 "$tmp/pki.log")"; exit 1; }
+
+# --- fakes ------------------------------------------------------------------
+fb=$tmp/bin
+mkdir -p "$fb"
+# ssh: log the remote command, skip "-o x" pairs and the host, run it locally.
+cat >"$fb/ssh" <<'EOF'
+#!/bin/sh
+while [ "$1" = -o ]; do shift 2; done
+shift
+printf '%s\n' "$*" | tr '\n' ' ' >>"$FAKE_STATE/ssh.log"
+echo >>"$FAKE_STATE/ssh.log"
+exec sh -c "$*"
+EOF
+cat >"$fb/systemctl" <<'EOF'
+#!/bin/sh
+case "$*" in
+"show -p MainPID --value xkmsd") cat "$FAKE_STATE/mainpid" ;;
+"show -p ActiveState --value xkmsd") echo active ;;
+*) echo "fake systemctl: refused: $*" >&2; exit 1 ;;
+esac
+EOF
+cat >"$fb/ss" <<'EOF'
+#!/bin/sh
+[ ! -e "$FAKE_STATE/no-ss" ] || exit 127
+[ "$*" = -ltunp ] || exit 1
+cat "$FAKE_STATE/ss.out"
+EOF
+cat >"$fb/netstat" <<'EOF'
+#!/bin/sh
+[ ! -e "$FAKE_STATE/no-netstat" ] || exit 127
+[ "$*" = -ltunp ] || exit 1
+cat "$FAKE_STATE/netstat.out"
+EOF
+# xkmsctl: only `key list`, over HTTPS to the fake (REST or "gRPC" port alike);
+# succeeds only on a 200.
+cat >"$fb/xkmsctl" <<'EOF'
+#!/bin/sh
+server="" ca="" cert="" key=""
+while [ $# -gt 0 ]; do
+	case $1 in
+	--server) server=$2; shift 2 ;;
+	--tls-ca) ca=$2; shift 2 ;;
+	--tls-cert) cert=$2; shift 2 ;;
+	--tls-key) key=$2; shift 2 ;;
+	--transport) shift 2 ;;
+	key) shift; break ;;
+	*) shift ;;
+	esac
+done
+[ "${1:-}" = list ] || { echo "fake xkmsctl: only key list" >&2; exit 2; }
+echo "$server" >>"$FAKE_STATE/ctl.log"
+set -- -sS -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$ca"
+[ -z "$cert" ] || set -- "$@" --cert "$cert" --key "$key"
+code=$(curl "$@" "https://${server#*://}/api/v1/keys" 2>"$FAKE_STATE/ctl.err")
+[ "$code" = 200 ] && { echo '[]'; exit 0; }
+echo "fake xkmsctl: rpc error: status $code: $(cat "$FAKE_STATE/ctl.err")" >&2
+exit 1
+EOF
+ln -s xkmsctl "$fb/board-ctl.sh"
+chmod +x "$fb/ssh" "$fb/systemctl" "$fb/ss" "$fb/netstat" "$fb/xkmsctl"
+
+# spies for the dry run: any call is logged and fails
+spy=$tmp/spy
+mkdir -p "$spy"
+for t in ssh curl openssl python3 nc socat; do
+	# shellcheck disable=SC2016 # $* and $SPY_LOG expand in the spy, not here
+	printf '#!/bin/sh\necho "%s $*" >>"$SPY_LOG"\nexit 99\n' "$t" >"$spy/$t"
+	chmod +x "$spy/$t"
+done
+
+# --- per-case setup -----------------------------------------------------------
+hex4() { printf '%04X' "$1"; }
+# setup <case>: a fresh state dir, fake /proc, canned ss/netstat for the fake's ports
+setup() {
+	C=$1
+	ST=$tmp/$C/state
+	ROOT=$tmp/$C/root
+	W=$tmp/$C/work
+	mkdir -p "$ST" "$ROOT/proc/4242/fd" "$ROOT/proc/1/fd" "$ROOT/proc/77/fd" "$ROOT/proc/net" "$W"
+	echo 4242 >"$ST/mainpid"
+	echo xkmsd >"$ROOT/proc/4242/comm"
+	echo sshd >"$ROOT/proc/1/comm"
+	echo dhcpcd >"$ROOT/proc/77/comm"
+	ln -s /dev/null "$ROOT/proc/4242/fd/0"
+	ln -s /dev/null "$ROOT/proc/4242/fd/1"
+	ln -s /dev/null "$ROOT/proc/4242/fd/2"
+	ln -s 'socket:[50001]' "$ROOT/proc/4242/fd/3"
+	ln -s 'socket:[50002]' "$ROOT/proc/4242/fd/4"
+	for i in 5 6 7 8 9; do ln -s /dev/null "$ROOT/proc/4242/fd/$i"; done
+	ln -s 'socket:[50003]' "$ROOT/proc/1/fd/3"
+	ln -s 'socket:[50004]' "$ROOT/proc/1/fd/4"
+	ln -s 'socket:[50005]' "$ROOT/proc/77/fd/6"
+}
+# start_fake <mode>: the fake xkmsd; sets REST and GRPC
+start_fake() {
+	rm -f "$tmp/ready"
+	python3 -I "$fake" --ca "$pki/ca.crt" --cert "$pki/srv.crt" --key "$pki/srv.key" --ready "$tmp/ready" \
+		--mode "$1" --flood-at 4 --state "$ST" --fd-dir "$ROOT/proc/4242/fd" \
+		--extra-ca "$W/netface/throwaway-ca.crt" >"$tmp/$C/fake.log" 2>&1 &
+	FAKE_PID=$!
+	local i=0
+	while [ ! -s "$tmp/ready" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+	read -r REST GRPC <"$tmp/ready" || { echo "fake xkmsd did not start: $(cat "$tmp/$C/fake.log")"; exit 1; }
+	listeners
+}
+# listeners [extra ss line]: the canned ss, netstat and /proc/net files
+listeners() {
+	cat >"$ST/ss.out" <<EOF
+Netid State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess
+udp   UNCONN 0      0            0.0.0.0:68        0.0.0.0:*    users:(("dhcpcd",pid=77,fd=6))
+tcp   LISTEN 0      128          0.0.0.0:22        0.0.0.0:*    users:(("sshd",pid=1,fd=3))
+tcp   LISTEN 0      128             [::]:22           [::]:*    users:(("sshd",pid=1,fd=4))
+tcp   LISTEN 0      4096               *:$REST            *:*    users:(("xkmsd",pid=4242,fd=3))
+tcp   LISTEN 0      4096       127.0.0.1:$GRPC      0.0.0.0:*    users:(("xkmsd",pid=4242,fd=4))
+EOF
+	cat >"$ST/netstat.out" <<EOF
+Active Internet connections (only servers)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name
+tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      1/sshd
+tcp6       0      0 :::22                   :::*                    LISTEN      1/sshd
+tcp6       0      0 :::$REST                :::*                    LISTEN      4242/xkmsd
+tcp        0      0 127.0.0.1:$GRPC         0.0.0.0:*               LISTEN      4242/xkmsd
+udp        0      0 0.0.0.0:68              0.0.0.0:*                           77/dhcpcd
+EOF
+	local h='  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
+	{
+		echo "$h"
+		echo "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 50003 1 0000000000000000 100 0 0 10 0"
+		echo "   1: 0100007F:$(hex4 "$GRPC") 00000000:0000 0A 00000000:00000000 00:00000000 00000000   990        0 50002 1 0000000000000000 100 0 0 10 0"
+		echo "   2: 0100007F:9C40 0100007F:$(hex4 "$REST") 01 00000000:00000000 00:00000000 00000000     0        0 60001 1 0000000000000000 100 0 0 10 0"
+	} >"$ROOT/proc/net/tcp"
+	{
+		echo "$h"
+		echo "   0: 00000000000000000000000000000000:$(hex4 "$REST") 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000   990        0 50001 1 0000000000000000 100 0 0 10 0"
+		echo "   1: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 50004 1 0000000000000000 100 0 0 10 0"
+	} >"$ROOT/proc/net/tcp6"
+	{
+		echo "$h"
+		echo "   0: 00000000:0044 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 50005 2 0000000000000000 0"
+	} >"$ROOT/proc/net/udp"
+	echo "$h" >"$ROOT/proc/net/udp6"
+}
+
+# run_nf <args...>: netface.sh against the fake; RC, output in $tmp/$C/out
+run_nf() {
+	PATH="$fb:$PATH" FAKE_STATE="$ST" XKMS_FAKE_ROOT="$ROOT" XKMS_CTL="$fb/xkmsctl" \
+		XKMS_CTL_ARGS="--transport rest --tls-ca $pki/ca.crt --tls-cert $pki/admin.crt --tls-key $pki/admin.key" \
+		NF_CURL_TIMEOUT=5 timeout 120 "$nf" --server "https://127.0.0.1:$REST" --rest-port "$REST" --grpc-port "$GRPC" \
+		--work "$W" --flood-conns 6 --flood-secs 1 --settle-secs 1 "$@" board.invalid >"$tmp/$C/out" 2>&1 </dev/null
+	RC=$?
+}
+# children_gone: every PID the script recorded is no longer running
+children_gone() {
+	local p n=0
+	[ -f "$W/netface/pids" ] || return 1
+	while read -r p; do
+		n=$((n + 1))
+		! kill -0 "$p" 2>/dev/null || return 1
+	done <"$W/netface/pids"
+	[ "${CHILDREN_MIN:-0}" -le "$n" ]
+}
+# board_read_only: every ssh command is one of the script's read-only reads
+board_read_only() {
+	local line
+	[ -s "$ST/ssh.log" ] || return 1
+	while IFS= read -r line; do
+		line=${line% }
+		case $line in
+		"systemctl show -p MainPID --value xkmsd" | "systemctl show -p ActiveState --value xkmsd") ;;
+		"R="*) ;;
+		"d="*"/proc/"*"/fd; "*) ;;
+		*) echo "unexpected board command: $line"; return 1 ;;
+		esac
+	done <"$ST/ssh.log"
+}
+no_keys_left() { ! compgen -G "$W/netface/*.key" >/dev/null; }
+short_routes() {
+	printf '# test routes\nGET /api/v1/keys auth\nPOST /api/v1/keys/{id}/sign auth\nGET /health public\nGET /ui/ public\n' >"$tmp/$C/routes"
+	echo "$tmp/$C/routes"
+}
+
+# --- 1. the good fake passes every phase, default route list ------------------
+setup good
+start_fake good
+CHILDREN_MIN=1 run_nf
+out=$tmp/$C/out
+ok "good: exit 0" [ "$RC" = 0 ]
+ok "good: SUMMARY netface: PASS" has "$out" "SUMMARY netface: PASS"
+ok "good: no FAIL line" lacks "$out" "FAIL "
+ok "good: no CRITICAL" lacks "$out" "CRITICAL"
+ok "good: inventory from ss" has "$out" "INFO inventory: source #ss"
+ok "good: inventory finds the REST listener" has "$out" "PASS inventory: xkmsd listens on its REST port $REST"
+ok "good: inventory finds no extra xkmsd listener" has "$out" "PASS inventory: xkmsd owns no listener beyond"
+ok "good: wildcard bind is INFO" has "$out" "INFO inventory: xkmsd tcp port $REST binds every address"
+ok "good: specific bind is INFO" has "$out" "INFO inventory: xkmsd tcp port $GRPC binds 127.0.0.1 only"
+ok "good: other daemons are INFO" has "$out" "INFO inventory: sshd (pid 1) tcp 0.0.0.0:22"
+ok "good: barrier status refused without a certificate" has "$out" "PASS rest GET /v1/barrier/status (no certificate): refused with 401"
+ok "good: key route refused at TLS with the throwaway certificate" has "$out" "PASS rest GET /api/v1/keys (throwaway-CA certificate): refused at the TLS layer"
+ok "good: public route is INFO" has "$out" "INFO rest GET /health (no certificate): public route answered 200"
+ok "good: /ui/ is INFO" has "$out" "INFO rest GET /ui/ (no certificate): public route answered 200"
+# 19 auth routes x (no certificate, throwaway) + 6 public routes whose
+# throwaway handshake the fake refuses
+ok "good: every built-in route probed" count_is "$out" '^PASS rest .*(.*certificate.*): refused' 44
+ok "good: every public route answered without a certificate" count_is "$out" '^INFO rest .*(no certificate): public route answered 200' 6
+ok "good: plain HTTP gets no 2xx" has "$out" "PASS rest: plain HTTP to the TLS port $REST got no 2xx"
+ok "good: gRPC without a certificate refused" has "$out" "PASS grpc key list (CA only, no certificate): refused"
+ok "good: gRPC with the throwaway certificate refused" has "$out" "PASS grpc key list (throwaway-CA certificate): refused"
+ok "good: flood held connections" has "$out" "INFO flood: 12 connections held"
+ok "good: authenticated probe timed during the flood" has "$out" "INFO flood: authenticated key list answered during the flood in"
+ok "good: MainPID unchanged" has "$out" "PASS flood: MainPID unchanged (4242)"
+ok "good: probe after settle" has "$out" "PASS flood: authenticated key list after 1s settle"
+ok "good: descriptors back" has "$out" "PASS flood: descriptors 10 -> 10"
+ok "good: no unauthenticated success in the loop" has "$out" "PASS flood: no unauthenticated handshake loop request succeeded"
+ok "good: board commands read-only" board_read_only
+ok "good: gRPC probes go to the gRPC port" has "$ST/ctl.log" "grpcs://127.0.0.1:$GRPC"
+ok "good: recorded children are gone" children_gone
+ok "good: throwaway keys removed" no_keys_left
+stop_fake
+
+# --- 2. inventory from netstat, then from /proc ---------------------------------
+setup netstat
+start_fake good
+touch "$ST/no-ss"
+run_nf --phases inventory
+out=$tmp/$C/out
+ok "netstat: exit 0" [ "$RC" = 0 ]
+ok "netstat: source #netstat" has "$out" "INFO inventory: source #netstat"
+ok "netstat: REST listener found" has "$out" "PASS inventory: xkmsd listens on its REST port $REST"
+ok "netstat: udp listener listed" has "$out" "INFO inventory: dhcpcd (pid 77) udp 0.0.0.0:68"
+
+touch "$ST/no-netstat"
+run_nf --phases inventory
+ok "proc: exit 0" [ "$RC" = 0 ]
+ok "proc: source #proc" has "$out" "INFO inventory: source #proc"
+ok "proc: REST listener found through the fd links" has "$out" "PASS inventory: xkmsd listens on its REST port $REST"
+ok "proc: tcp6 wildcard decoded" has "$out" "INFO inventory: xkmsd tcp port $REST binds every address (::)"
+ok "proc: tcp4 loopback decoded" has "$out" "INFO inventory: xkmsd tcp port $GRPC binds 127.0.0.1 only"
+ok "proc: udp listener with owner" has "$out" "INFO inventory: dhcpcd (pid 77) udp 0.0.0.0:68"
+ok "proc: an established connection is not a listener" lacks "$out" "40000"
+stop_fake
+
+# --- 3. mutants that must FAIL -------------------------------------------------
+setup extra
+start_fake good
+echo "tcp   LISTEN 0      4096         0.0.0.0:7777       0.0.0.0:*    users:((\"xkmsd\",pid=4242,fd=9))" >>"$ST/ss.out"
+run_nf --phases inventory
+out=$tmp/$C/out
+ok "extra listener: exit 1" [ "$RC" = 1 ]
+ok "extra listener: FAIL names it" has "$out" "FAIL inventory: xkmsd (pid 4242) owns tcp 0.0.0.0:7777"
+ok "extra listener: SUMMARY FAIL" has "$out" "SUMMARY netface: FAIL"
+stop_fake
+
+setup openkey
+start_fake open-key
+run_nf --phases rest --routes "$(short_routes)"
+out=$tmp/$C/out
+ok "open key route: exit 1" [ "$RC" = 1 ]
+ok "open key route: FAIL on the 200" has "$out" "FAIL rest GET /api/v1/keys (no certificate): answered 200 without a valid client certificate"
+ok "open key route: the sign route still refused" has "$out" "PASS rest POST /api/v1/keys/{id}/sign (no certificate): refused with 401"
+stop_fake
+
+setup anycert
+start_fake any-cert
+run_nf --phases rest,grpc --routes "$(short_routes)"
+out=$tmp/$C/out
+ok "throwaway CA accepted: exit 1" [ "$RC" = 1 ]
+ok "throwaway CA accepted: REST FAIL" has "$out" "FAIL rest GET /api/v1/keys (throwaway-CA certificate): answered 200"
+ok "throwaway CA accepted: gRPC FAIL" has "$out" "FAIL grpc key list (throwaway-CA certificate): key list succeeded"
+ok "throwaway CA accepted: no certificate still refused" has "$out" "PASS rest GET /api/v1/keys (no certificate): refused with 401"
+ok "throwaway CA accepted: throwaway keys removed" no_keys_left
+stop_fake
+
+setup restart
+start_fake restart
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "MainPID change: exit 1" [ "$RC" = 1 ]
+ok "MainPID change: FAIL" has "$out" "FAIL flood: MainPID changed 4242 -> 4243"
+ok "MainPID change: CRITICAL" has "$out" "CRITICAL: xkmsd restarted or crashed under the flood"
+ok "MainPID change: SUMMARY counts it" has "$out" "critical=1"
+ok "MainPID change: recorded children are gone" children_gone
+stop_fake
+
+setup leak
+start_fake leak
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "fd leak: exit 1" [ "$RC" = 1 ]
+ok "fd leak: FAIL on the growth" has "$out" "FAIL flood: descriptors 10 -> 50, growth 40 over 16"
+ok "fd leak: MainPID still unchanged" has "$out" "PASS flood: MainPID unchanged (4242)"
+stop_fake
+
+setup wedge
+start_fake wedge
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "wedged after the flood: exit 1" [ "$RC" = 1 ]
+ok "wedged after the flood: the probe before passed" has "$out" "PASS flood: authenticated key list before the flood"
+ok "wedged after the flood: probe after settle FAILs" has "$out" "FAIL flood: authenticated key list after 1s settle"
+ok "wedged after the flood: recorded children are gone" children_gone
+stop_fake
+
+# --- 4. SKIP with board-ctl.sh ---------------------------------------------------
+setup skip
+start_fake good
+run_nf --phases rest,grpc --routes "$(short_routes)" --ctl "$fb/board-ctl.sh"
+out=$tmp/$C/out
+ok "board-ctl: exit 0 (rest passed)" [ "$RC" = 0 ]
+ok "board-ctl: SKIP line" has "$out" "SKIP grpc-unauth: needs a host xkmsctl"
+ok "board-ctl: SUMMARY names the skip" has "$out" "skipped=grpc-unauth"
+ok "board-ctl: no gRPC call made" [ ! -s "$ST/ctl.log" ]
+run_nf --phases grpc --ctl "$fb/board-ctl.sh"
+ok "board-ctl: a run that only skips is not a PASS" [ "$RC" = 1 ]
+ok "board-ctl: only-skip SUMMARY FAIL" has "$out" "SUMMARY netface: FAIL checks=1"
+stop_fake
+
+# --- 5. TERM during the flood: every recorded child killed and reaped -----------
+setup term
+start_fake good
+PATH="$fb:$PATH" FAKE_STATE="$ST" XKMS_FAKE_ROOT="$ROOT" XKMS_CTL="$fb/xkmsctl" \
+	XKMS_CTL_ARGS="--tls-ca $pki/ca.crt --tls-cert $pki/admin.crt --tls-key $pki/admin.key" \
+	"$nf" --server "https://127.0.0.1:$REST" --rest-port "$REST" --grpc-port "$GRPC" --work "$W" \
+	--phases flood --flood-conns 4 --flood-secs 30 --settle-secs 30 board.invalid >"$tmp/$C/out" 2>&1 </dev/null &
+np=$!
+i=0
+while [ ! -e "$W/netface/flood.held" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+sleep 0.5
+kill -TERM "$np" 2>/dev/null
+i=0
+while kill -0 "$np" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+gone() { ! kill -0 "$1" 2>/dev/null; }
+one_child_gone() { CHILDREN_MIN=1 children_gone; }
+ok "TERM: the script stopped within 10 s" gone "$np"
+wait "$np" 2>/dev/null
+ok "TERM: exit 130" [ "$?" = 130 ]
+ok "TERM: the flood client was recorded and is gone" one_child_gone
+ok "TERM: throwaway keys removed" no_keys_left
+stop_fake
+
+# --- 6. usage: the cap, bad values, the dry run --------------------------------
+setup usage
+REST=8443 GRPC=9443
+run_nf --flood-conns 5000
+ok "--flood-conns 5000: exit 2" [ "$RC" = 2 ]
+ok "--flood-conns 5000: says the cap" has "$tmp/$C/out" "hard cap is 1024"
+run_nf --flood-conns 5000 --dry-run
+ok "--flood-conns 5000 --dry-run: still exit 2" [ "$RC" = 2 ]
+run_nf --phases inventory,bogus
+ok "unknown phase: exit 2" [ "$RC" = 2 ]
+run_nf --max-fd-growth x
+ok "non-numeric option: exit 2" [ "$RC" = 2 ]
+printf 'GET /api/v1/keys sometimes\n' >"$tmp/$C/bad-routes"
+run_nf --routes "$tmp/$C/bad-routes"
+ok "route without auth|public: exit 2" [ "$RC" = 2 ]
+
+: >"$tmp/spy.log"
+PATH="$spy:$PATH" SPY_LOG=$tmp/spy.log FAKE_STATE="$ST" "$nf" --dry-run --server https://127.0.0.1:8443 board.invalid >"$tmp/$C/out" 2>&1
+ok "--dry-run: exit 0" [ "$?" = 0 ]
+ok "--dry-run: prints the four phases" [ "$(grep -c '^plan: [abcd]\. ' "$tmp/$C/out")" = 4 ]
+ok "--dry-run: no ssh, curl, openssl, python3 or socket tool called" [ ! -s "$tmp/spy.log" ]
+ok "--dry-run: no work dir made" [ ! -e "$W/netface" ]
+"$nf" --help >"$tmp/$C/out" 2>&1
+ok "--help: exit 0" [ "$?" = 0 ]
+ok "--help: names the cap" has "$tmp/$C/out" "at most 1024"
+
+if [ "$FAILS" -ne 0 ]; then
+	echo "xkms_burnin_netface_test: $FAILS FAILED"
+	exit 1
+fi
+echo "xkms_burnin_netface_test: OK"
