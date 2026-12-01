@@ -138,6 +138,66 @@ list with the image's, and should treat a PCR 10 that is not all zeros as a
 sign that something else extended it. Neither check is evidence that the list
 is complete.
 
+### Checking the list against the built image
+
+[`scripts/ima-log-check.py`](../../scripts/ima-log-check.py) (Python 3, no
+dependencies) does board validation item 4 offline:
+
+1. Copy `ascii_runtime_measurements` and `binary_runtime_measurements` off the
+   board, and note `tpm2_pcrread sha1:10` (after tee-supplicant).
+2. List the built root file system from the image build (the rootfs archive of
+   the same build, extracted):
+   `python3 scripts/ima-log-check.py manifest <rootfs dir> > manifest.txt`.
+   It prints `sha256:<hex> <path>` for every regular file, the path absolute
+   from the root, sorted bytewise; symlinks and special files are not listed.
+3. Check each copy:
+   `python3 scripts/ima-log-check.py check --log ascii_runtime_measurements
+   --manifest manifest.txt --expect-bypass --require /usr/bin/xkmsd
+   --require /etc/xkms/xkmsd.yaml --pcr10 <PCR 10>` (and the same with
+   `--log binary_runtime_measurements`). Both must pass with the same replay
+   value.
+
+What `check` does: it accepts `ima-ng` and `ima-sig` entries on PCR 10 and
+fails on any other template, PCR, bad hex, short or overlong record, naming
+the entry. The kernel writes a space in a path as `_`, so manifest paths are
+compared in that form; two manifest paths that read alike fail. An empty list
+is an unreadable input. It
+recomputes every template digest from the entry's data (in bypass that is the
+only integrity the list carries), replays the list and prints the value. With
+`--expect-bypass` the first entry must be `boot_aggregate` with a zero hash,
+and a PCR 10 that is not zeros fails as "something else extended PCR 10";
+without it the replay must equal `--pcr10`. Against the manifest, a listed file
+with another sha256, or a file hash that is not sha256, fails; a path not in
+the manifest (a program on `/data`, say) is a `note: ... unknown` line, a
+failure with `--strict`; each `--require` path must be in the list with the
+manifest's hash. Exit 0 is a pass, 1 a failed check, 2 a usage error or an
+unreadable input.
+
+The legacy files carry SHA-1 template digests; newer kernels add per-bank
+files such as `ascii_runtime_measurements_sha256`. The ASCII form shows its
+bank by the hash length; for a binary file other than the legacy one, pass
+`--bank sha256` (default `sha1`).
+
+What it proves: the files the kernel reported reading have the hashes of the
+built image, and the list is internally consistent. What it does not prove:
+that the list is what ran. A compromised kernel can still report a made-up
+list with the right hashes, and nothing anchors it (see
+[What IMA cannot show](#what-ima-cannot-show)).
+
+Source of the binary layout: the pinned linux-imx tree was not available to
+the lane that wrote the checker, so the layout is upstream's: the `ima-ng`
+and `ima-sig` fields from the kernel's IMA templates documentation
+(`Documentation/security/IMA-templates.rst`: `d-ng` is `<algo>:` then the
+digest, `n-ng` the path, `sig` the file signature) and the record framing of upstream
+`security/integrity/ima/ima_fs.c` (`ima_measurements_show`: PCR index, template
+digest, name length and name, data length and data; each field a length then
+its bytes; little-endian on the board). It has not been checked at the pinned
+revision: the first board run confirms it when the ASCII and binary copies
+give the same replay. The test
+[`test/ima_log_check_test.sh`](../../test/ima_log_check_test.sh) holds a
+fixture written byte by byte from that description, with its template
+digests and PCR 10 value worked out by `sha1sum`, not by the checker.
+
 ## What IMA cannot show
 
 - The A55 is a witness, not a guard. A compromised kernel can stop measuring,
@@ -184,7 +244,9 @@ same files. Every other wic region is unchanged.
    `/etc/ima/ima-policy`; the journal shows systemd loaded it.
 4. `ascii_runtime_measurements` has `boot_aggregate` (zeros in bypass),
    `/usr/bin/xkmsd` and `/etc/xkms/xkmsd.yaml` with sha256 hashes equal to the
-   files in the built rootfs.
+   files in the built rootfs: run `scripts/ima-log-check.py` on both
+   securityfs copies ([Checking the list against the built
+   image](#checking-the-list-against-the-built-image)).
 5. `tpm2_pcrread sha256:10` (after tee-supplicant) gives the reset value.
 6. xkmsd starts and serves as before; the boot time and the list length after
    an hour of service are recorded.
