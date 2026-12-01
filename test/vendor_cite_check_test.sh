@@ -117,7 +117,6 @@ table() {
 | S1 | NXP AN99901, Invented Note One | Rev. R1 (1 Jan 2026) | x |
 | S2 | NXP AN99907, Invented Note Seven, and NXP AN99903, Invented Missing Note | Rev. R2; Rev. R3 | x |
 | S3 | NXP AN99907 | Rev. R4 | see also AN99901 |
-| S4 | NXP AN99901 and NXP AN99907, two IDs and one revision: not read | Rev. 9 | x |
 EOF
 	python3 - "$1" "$2" "$3" "$4" "$5" <<'EOF'
 import sys
@@ -139,10 +138,41 @@ check "a wrong Rev. in a table row's revision cell fails at the row's file:line"
 expect "the k-th ID of a cell takes the k-th revision: AN99907 Rev. 7 is right" \
 	test "${OUT/tb.md:6 cites AN99907/}" = "$OUT"
 expect "an ID after the revision cell takes no revision from it" test "${OUT/tb.md:7 cites AN99901/}" = "$OUT"
-expect "two IDs and one revision: the revision is not read" test "${OUT/tb.md:8/}" = "$OUT"
 table "$t/docs/tb.md" 2.0 7 3 7
 run python3 "$CHK" --root "$t"
 check "the right Rev. in a table row's revision cell passes" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
+
+# alternate <file> <rev of AN99901> <of AN99907>: a row of alternating
+# document and revision columns; each revision field pairs with the IDs
+# between it and the previous field.
+alternate() {
+	printf '# Alt\n\n| Document | Revision | Document | Revision |\n|---|---|---|---|\n| NXP AN99901 | Rev. %s | NXP AN99907 | Rev. %s |\n' \
+		"$2" "$3" >"$1"
+}
+t="$TMP_ROOT/alternate"
+fake "$t"
+alternate "$t/docs/alt.md" 1 8
+run python3 "$CHK" --root "$t"
+check "alternating document and revision columns: each wrong Rev. fails" 1 \
+	"FAIL revision: docs/alt.md:5 cites AN99901 Rev. 1; the index gives Rev. 2.0" \
+	"FAIL revision: docs/alt.md:5 cites AN99907 Rev. 8; the index gives Rev. 7" "SUMMARY vendor-cite: FAIL"
+alternate "$t/docs/alt.md" 2.0 7
+run python3 "$CHK" --root "$t"
+check "alternating document and revision columns: the right Revs. pass" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
+
+t="$TMP_ROOT/unpaired"
+fake "$t"
+printf '# U\n\n| Document | Revision |\n|---|---|\n| NXP AN99901 and NXP AN99907 | Rev. 7 |\n' >"$t/docs/u.md"
+run python3 "$CHK" --root "$t"
+check "two IDs and one revision in a row fail; the revision cannot be paired" 1 \
+	"FAIL revision: docs/u.md:5 cites AN99901 in a table row whose revision field does not pair one to one with its IDs" \
+	"FAIL revision: docs/u.md:5 cites AN99907 in a table row whose revision field does not pair" "SUMMARY vendor-cite: FAIL"
+rm "$t/docs/u.md"
+printf '| NXP AN99905 and NXP AN99906 | Rev. 1 |\n' >>"$t/docs/references/README.md"
+run python3 "$CHK" --root "$t"
+check "an index row with two IDs and one revision fails" 1 \
+	"FAIL revision: docs/references/README.md:" "gives AN99905 in a table row whose revision field does not pair" \
+	"gives AN99906 in a table row whose revision field does not pair" "SUMMARY vendor-cite: FAIL"
 
 # marked <file> <rev>: a doc citing AN99907 at <rev> with the ID inside an
 # inline link, a reference link, bold, italic and a code span, one form per

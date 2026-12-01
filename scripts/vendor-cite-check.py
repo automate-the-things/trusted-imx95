@@ -28,7 +28,9 @@ Checks, one output line each (PASS, FAIL or INFO <check>: <detail>):
   prose the ID's revision is the first `Rev. <N>` (or `Rev <N>`) after it in
   its paragraph, list item or quote, before the next ID, whatever comes
   between (`<ID>, Title, Rev. <N>`, `<ID> is held as Rev. <N>`); `Rev. <N>
-  of [the] <ID>` names the ID after it. Tables: see revisions(). A mismatch FAILs, naming file:line and both
+  of [the] <ID>` names the ID after it. Tables: see revisions(); a row (in a
+  doc or the index) whose revision field cannot be paired one to one with
+  the IDs before it FAILs. A mismatch FAILs, naming file:line and both
   revisions; an index that gives one ID two revisions FAILs. An ID the index
   gives no revision for, cited with one, is INFO.
 - unused: an index entry no doc cites is INFO, never FAIL.
@@ -78,6 +80,11 @@ URL = re.compile(r"<?\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s>)]*>?")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 QUOTE = re.compile(r"^\s*(?:>\s?)+")
 CELL_SEP = re.compile(r"(?<!\\)\|")
+# The revision of an ID in a table row whose revision field does not pair
+# one to one with the IDs before it; never a real revision (REV needs digits).
+UNPAIRED = "?"
+UNPAIRED_TEXT = ("in a table row whose revision field does not pair one to one with its IDs; "
+                 "give each ID its revision in its own cell")
 INDEX = os.path.join("docs", "references", "README.md")
 INDEX_SECTIONS = ("missing documents", "cited, not held")
 
@@ -192,9 +199,13 @@ def revisions(kind, text):
     until that revision moves to a unit of its own. In a table row (or an index unit) an
     ID's revision is the first `Rev N` after it in its own cell, before the
     next ID; the title may come between. An ID whose cell gives it none
-    takes one from the row's revision field, the cells with no ID: the k-th
-    such ID before that field takes its k-th revision, when the counts
-    agree, so `| A and B | Rev. 2; Rev. 1 |` gives A Rev. 2 and B Rev. 1."""
+    takes one from the revision field after it, the run of cells with no ID
+    before the next ID cell: the k-th such ID since the previous revision
+    field takes the field's k-th revision, when the counts agree, so
+    `| A and B | Rev. 2; Rev. 1 |` gives A Rev. 2 and B Rev. 1, and
+    `| A | Rev. 1 | B | Rev. 8 |` gives A Rev. 1 and B Rev. 8. When the counts
+    differ (`| A and B | Rev. 2 |`) each of those IDs gets UNPAIRED, which
+    FAILs: no revision in a row goes unchecked."""
     if kind != "table":
         revs, before = {}, set()
         for r in REV_OF.finditer(text):
@@ -215,20 +226,31 @@ def revisions(kind, text):
         start = sep.end()
     cells.append((start, len(text)))
     revs, waiting, field = {}, [], []
+
+    def settle():
+        # One group: the IDs since the last revision field, and that field.
+        if waiting and len(waiting) == len(field):
+            revs.update(zip(waiting, field))
+        elif waiting and field:
+            revs.update((w, UNPAIRED) for w in waiting)
+        waiting.clear()
+        field.clear()
+
     for a, b in cells:
         found = list(ID.finditer(text, a, b))
         if not found:
             field.extend(r.group(1) for r in REV.finditer(text, a, b))
             continue
+        if field:
+            settle()
         for i, m in enumerate(found):
             stop = found[i + 1].start() if i + 1 < len(found) else b
             r = REV.search(text, m.end(), stop)
             if r:
                 revs[m.start()] = r.group(1)
-            elif not field:
+            else:
                 waiting.append(m.start())
-    if waiting and len(waiting) == len(field):
-        revs.update(zip(waiting, field))
+    settle()
     return revs
 
 
@@ -326,7 +348,10 @@ def check(root):
     for d in sorted(index):
         revs = {}
         for n, r in index[d]:
-            if r is not None:
+            if r == UNPAIRED:
+                bad += 1
+                out.append(f"FAIL revision: {INDEX}:{n} gives {d} {UNPAIRED_TEXT}")
+            elif r is not None:
                 revs.setdefault(norm(r), []).append((n, r))
         if len(revs) > 1:
             bad += 1
@@ -337,7 +362,10 @@ def check(root):
         for rel, n, rev in cited.get(d, []):
             if rev is None:
                 continue
-            if want is None:
+            if rev == UNPAIRED:
+                bad += 1
+                out.append(f"FAIL revision: {rel}:{n} cites {d} {UNPAIRED_TEXT}")
+            elif want is None:
                 out.append(f"INFO revision: {rel}:{n} cites {d} Rev. {rev}; the index gives {d} no revision")
             elif norm(rev) != norm(want):
                 bad += 1
