@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the handbook template's code-review regression suites (test/testdata,
-# copied unchanged from handbook commit 824e4979) against this repository's
+# copied unchanged from handbook commit 129788e) against this repository's
 # .github/workflows/code-review.yml. Each suite reads the gate, twin-exit,
 # approval and lock-wait code out of the workflow and runs it under bash and jq
 # against a fake forge; nothing reaches the network. Needs python3, jq, curl.
