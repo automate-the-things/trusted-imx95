@@ -107,9 +107,13 @@ refused "a scratch directory in /tmp" \
 	's.replace("scratch=\"$DEPS.vendor-scratch\"", "scratch=$(mktemp -d)", 1)'
 # The vendor fetch's time is in the job's budget (Codex round 4 on #273).
 refused "a login refresh that reserves the vendor fetch past GitHub's JOB_BUDGET" \
-	's.replace("130 + 360 + REVIEW_NEED", "130 + 360 + VENDOR_S + REVIEW_NEED", 1)'
+	's.replace("130 + 360 + VENDOR_MARGIN + REVIEW_NEED", "130 + 360 + VENDOR_S + VENDOR_MARGIN + REVIEW_NEED", 1)'
 refused "a login refresh that does not reserve the review" \
-	's.replace("130 + 360 + REVIEW_NEED", "130 + 360 + 2730", 1)'
+	's.replace("130 + 360 + VENDOR_MARGIN + REVIEW_NEED", "130 + 360 + 2730", 1)'
+refused "a login refresh that does not reserve the vendor step's margin" \
+	's.replace("130 + 360 + VENDOR_MARGIN + REVIEW_NEED", "130 + 360 + REVIEW_NEED", 1)'
+refused "a vendor deadline with no margin before the review's lock" \
+	's.replace("- REVIEW_NEED - VENDOR_MARGIN ))", "- REVIEW_NEED ))", 1)'
 refused "a codex pass whose reservation passes GitHub's JOB_BUDGET" \
 	's.replace("JOB_BUDGET=$(( JOB_BUDGET - 540 ))", "JOB_BUDGET=$(( JOB_BUDGET - 1400 ))", 1)'
 # Every lock wait's reservation stays below GitHub's JOB_BUDGET (Codex round
@@ -150,6 +154,14 @@ for old, new in (("max_kib=$(( 1024 * 1024 ))", "max_kib=4096"),
     s = s.replace(old, new)
 open(p, "w").write(s)' "$tmp/fetch.sh" || bad "set the run's budget"
 python3 -I "$check" extract "$wf" prompt "$tmp/prompt.sh" || bad "extract the prompt block"
+# lib.sh's budget, JOB_BUDGET through lock_wait, as the workflow has it.
+python3 -I "$check" extract "$wf" lib "$tmp/budget.sh" || bad "extract lib.sh's budget"
+# GitHub's numbers: the job's budget, the review's need and the vendor
+# step's margin (0 where the workflow has none).
+gh_budget=0 review_need=0 margin=0
+read -r gh_budget review_need margin < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
+	echo "$JOB_BUDGET $REVIEW_NEED ${VENDOR_MARGIN:-0}"' _ "$tmp/budget.sh") ||
+	bad "read lib.sh's budget"
 pin=1111111111111111111111111111111111111111
 bin="$tmp/bin"
 mkdir -p "$bin"
@@ -215,9 +227,11 @@ set -euo pipefail
 shopt -s inherit_errexit
 umask 077
 die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
-JOB_BUDGET=$(( 75 * 60 ))
-VENDOR_S=${T_VENDOR_S:-600}
-REVIEW_NEED=$(( 2700 + 30 + 440 ))
+CODEX_MASTER=codex-master
+LIB
+	cat "$tmp/budget.sh" >> "$tmp/run/work/lib.sh"
+	cat >> "$tmp/run/work/lib.sh" <<'LIB'
+VENDOR_S=${T_VENDOR_S:-$VENDOR_S}
 LIB
 	# The job started T_AGO seconds ago (default: now).
 	echo $(( $(date +%s) - ${T_AGO:-0} )) > "$tmp/run/work/job-start"
@@ -340,10 +354,29 @@ else
 	bad "the trees together: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
 fi
 
-# The job's time (Codex round 4 on #273). The job started 1310 s ago, so
-# only 20 s are left before the review's REVIEW_NEED: no tree is fetched,
-# and the prompt says why.
-T_AGO=1310 run_fetch ok
+# lock_after NAME: follow the clock from the end of the fetch step to
+# codex_pass's lock_wait (Codex round 2 on #373). The review step's
+# preparation is given 120 s (one try of its GET of the pull request, curl
+# --max-time 60, and 60 s for its start, chown, find, git and the prompt):
+# the job's start moves 120 s back. Then lock_wait, lib.sh's own, must
+# leave at least 1 s for a small head (1500 s) and for one of 300 or more
+# files (2700 s), each with its 30 s kill grace and 440 s of posting.
+lock_after() {
+	local need left
+	echo $(( $(cat "$tmp/run/work/job-start") - 120 )) > "$tmp/run/work/job-start"
+	for need in $(( 1500 + 30 + 440 )) $(( 2700 + 30 + 440 )); do
+		if left=$(WORK="$tmp/run/work" FORGE=github bash -c '. "$WORK/lib.sh"; lock_wait "$1"' _ "$need" 2>&1); then
+			pass "$1: 120 s later codex_pass's lock_wait for $need s still has $left s"
+		else
+			bad "$1: 120 s later codex_pass's lock_wait for $need s dies ($left)"
+		fi
+	done
+}
+
+# The job's time (Codex round 4 on #273), on GitHub's budget: only 20 s
+# are left before the review's REVIEW_NEED and the vendor step's margin, so
+# no tree is fetched, and the prompt says why.
+T_AGO=$(( gh_budget - review_need - margin - 20 )) FORGE=github run_fetch ok
 if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [ ! -e "$tmp/run/deps/vendor/tree@$pin" ] &&
 	has "$tmp/run/out" "vendor tree tree: skipped for time" &&
 	has "$tmp/run/prompt" "skipped for time" &&
@@ -352,6 +385,23 @@ if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [ ! -e "$tmp/run/deps/vendor/tr
 else
 	bad "time near: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
 fi
+lock_after "a fetch step past its deadline"
+# The job's budget is the deadline (Codex round 2 on #373): 32 s are left
+# before the review's REVIEW_NEED and the margin. A fetch that hangs is
+# stopped then, within the margin's 60 s for the step, and codex_pass's
+# lock_wait still has time after the review step's preparation.
+t0=$(date +%s)
+T_AGO=$(( gh_budget - review_need - margin - 32 )) FORGE=github run_fetch hang
+took=$(( $(date +%s) - t0 ))
+hung=$(cat "$bin/hung" 2>/dev/null || echo none)
+if [ "$rc" -ne 0 ] && [ "$took" -le $(( 32 + 60 )) ] && [ "$hung" != none ] && ! kill -0 "$hung" 2>/dev/null &&
+	has "$tmp/run/out" "vendor tree tree: could not fetch https://github.com/nxp-imx/tree at $pin: stopped for time" &&
+	[ ! -e "$tmp/run/deps.vendor-scratch" ]; then
+	pass "the job's budget as the deadline: a hung fetch is stopped and the step ends in ${took} s"
+else
+	bad "budget deadline: rc=$rc took=$took hung=$hung $(tr '\n' ' ' < "$tmp/run/out")"
+fi
+lock_after "a fetch stopped at the job's deadline"
 # A step of 92 s ends 32 s in: a fetch that hangs is stopped then, killed.
 t0=$(date +%s)
 T_VENDOR_S=92 run_fetch hang

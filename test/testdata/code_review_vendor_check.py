@@ -112,7 +112,8 @@ def budget(text, review):
     gh = int(base[0]) * 60 - int(cut[0])
     names = {}
     for name, pat in (("VENDOR_S", r"^\s*VENDOR_S=(\d+)$"),
-                      ("REVIEW_NEED", r"^\s*REVIEW_NEED=\$\(\( ([\d +]+) \)\)$")):
+                      ("REVIEW_NEED", r"^\s*REVIEW_NEED=\$\(\( ([\d +]+) \)\)$"),
+                      ("VENDOR_MARGIN", r"^\s*VENDOR_MARGIN=\$\(\( ([\d +]+) \)\)$")):
         vals = re.findall(pat, text, re.M)
         if len(vals) == 1:
             names[name] = sum(int(v) for v in vals[0].split("+"))
@@ -238,12 +239,15 @@ def check(wf, root):
     # review alone (Codex round 1 on #373), and every lock wait's reservation
     # fits in GitHub's JOB_BUDGET.
     refresh = re.findall(r"wait_s=\$\(lock_wait \$\(\( 130 \+ 360 \+ (.*?) \)\)\)", text)
-    if len(refresh) != 1 or refresh[0] != "REVIEW_NEED":
-        errs.append("the login refresh's lock wait does not reserve the review (REVIEW_NEED) alone")
+    if len(refresh) != 1 or refresh[0] != "VENDOR_MARGIN + REVIEW_NEED":
+        errs.append("the login refresh's lock wait does not reserve the vendor step's margin and the"
+                    " review (VENDOR_MARGIN + REVIEW_NEED) alone")
+    if len(re.findall(r"^\s*VENDOR_MARGIN=\$\(\( [\d +]+ \)\)$", text, re.M)) != 1:
+        errs.append("lib.sh does not set VENDOR_MARGIN once, a sum of seconds")
     _, _, berrs = budget(text, review)
     errs.extend(berrs)
     for need in ("step_end=$(( $(date +%s) + VENDOR_S - 60 ))",
-                 "review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED ))",
+                 "review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED - VENDOR_MARGIN ))",
                  '[ "$review_end" -ge "$step_end" ] || step_end=$review_end',
                  'if [ "$(date +%s)" -ge "$step_end" ]; then\n                killtree "$pid"',
                  'if [ $(( step_end - $(date +%s) )) -lt 30 ]; then\n              miss "$name" "skipped for time'):
@@ -299,6 +303,20 @@ def extract(wf, what, out):
         return 1
     if what == "fetch":
         text = run_script(step_text(lines, at[FETCH_STEP]))
+    elif what == "lib":
+        # lib.sh's budget: JOB_BUDGET through the end of lock_wait.
+        b = [i for i, l in enumerate(lines) if l.strip() == "JOB_BUDGET=$(( 75 * 60 ))"]
+        e = [i for i, l in enumerate(lines) if l.strip() == "lock_wait() {"]
+        if len(b) != 1 or len(e) != 1 or b[0] > e[0]:
+            print("lib.sh has no single JOB_BUDGET line before lock_wait")
+            return 1
+        ind = len(lines[e[0]]) - len(lines[e[0]].lstrip())
+        end = next((j for j in range(e[0] + 1, len(lines))
+                    if lines[j].strip() == "}" and len(lines[j]) - len(lines[j].lstrip()) == ind), None)
+        if end is None:
+            print("lock_wait has no end")
+            return 1
+        text = "\n".join(l[ind:] for l in lines[b[0]:end + 1]) + "\n"
     else:
         review = step_text(lines, at[REVIEW_STEP])
         b = [i for i, l in enumerate(review) if l.strip() == PROMPT_BEGIN]

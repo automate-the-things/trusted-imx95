@@ -2706,6 +2706,27 @@ jobs:
           # #373: with VENDOR_S, 4260 s passed GitHub's 3960 s JOB_BUDGET).
           VENDOR_S=600
           REVIEW_NEED=$(( 2700 + 30 + 440 ))
+          # THE FETCH STOPS SHORT OF THE REVIEW'S LOCK (Codex round 2 on #373).
+          # The vendor fetch's deadline is VENDOR_MARGIN before the review's
+          # REVIEW_NEED, so codex_pass's lock_wait, for a head of 300 or more
+          # files too, still has time when it comes. VENDOR_MARGIN bounds what
+          # runs from the deadline to that call:
+          #   60 s the fetch step past its deadline: the watchdog's next look
+          #        (one du and 0.5 s), killtree (each process stopped, then
+          #        killed, within 5 s each; a hung fetch goes in about 1 s in
+          #        test/code_review_vendor_test.sh), the finish of a tree
+          #        fetched just before it (rev-parse, rm .git, du, mv, chmod
+          #        over at most 1 GiB) and the scratch removal: the 60 s the
+          #        step also keeps before its own timeout-minutes;
+          #   60 s one try of the review step's GET of the pull request (curl
+          #        --max-time 60);
+          #   60 s the review step's start and the rest before codex_pass: the
+          #        chown of the checkout, the find over $DEPS and the vendor
+          #        trees, git merge-base and diff, the prompt, and lock_wait's
+          #        own 1 s.
+          # The refresh reserves it with REVIEW_NEED: a fetch step that starts
+          # at or past its deadline still runs before the review.
+          VENDOR_MARGIN=$(( 60 + 60 + 60 ))
           lock_wait() {
             local start left
             start=$(cat "$WORK/job-start") || die "cannot read the job's start time ($WORK/job-start)"
@@ -3453,10 +3474,11 @@ jobs:
             # `codex login status` renews nothing (v5.4); one minimal model
             # call does, run in an empty directory so it reads no checkout.
             refresh_dir=$(mktemp -d) || die "cannot create a directory for the Codex refresh call"
-            # The refresh call, the module fetch, the largest review and
-            # posting. The vendor fetch is not reserved: it stops at the
-            # review's REVIEW_NEED, so it takes only what is left over.
-            wait_s=$(lock_wait $(( 130 + 360 + REVIEW_NEED )))
+            # The refresh call, the module fetch, the vendor step's margin,
+            # the largest review and posting. The vendor fetch itself is not
+            # reserved: it stops VENDOR_MARGIN before the review's
+            # REVIEW_NEED, so it takes only what is left over.
+            wait_s=$(lock_wait $(( 130 + 360 + VENDOR_MARGIN + REVIEW_NEED )))
             rc=0
             flock -w "$wait_s" -E 75 "$CODEX_MASTER/.review.lock" \
               timeout -k 10 120 \
@@ -3940,11 +3962,12 @@ jobs:
           pinbad=""
           # The step's time (VENDOR_S, lib.sh): it ends 60 s before its
           # timeout-minutes, and early enough to leave the review REVIEW_NEED
-          # of the job's JOB_BUDGET.
+          # of the job's JOB_BUDGET, and VENDOR_MARGIN (lib.sh) before it to
+          # stop, clean up and reach codex_pass's lock_wait.
           job_start=$(cat "$WORK/job-start") || job_start=""
           [[ $job_start =~ ^[0-9]+$ ]] || job_start=0
           step_end=$(( $(date +%s) + VENDOR_S - 60 ))
-          review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED ))
+          review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED - VENDOR_MARGIN ))
           [ "$review_end" -ge "$step_end" ] || step_end=$review_end
           # The scratch directory sits beside $DEPS, on its file system and
           # never under the runner's shared temporary directory; the cleanup
@@ -4040,7 +4063,7 @@ jobs:
               if [ "$(date +%s)" -ge "$step_end" ]; then
                 killtree "$pid"
                 wait "$pid" 2>/dev/null || true
-                why="stopped for time: the review needs the job's last $REVIEW_NEED s"
+                why="stopped for time: the review needs the job's last $(( REVIEW_NEED + VENDOR_MARGIN )) s"
                 return 1
               fi
               sleep 0.5
@@ -4119,7 +4142,7 @@ jobs:
               continue
             fi
             if [ $(( step_end - $(date +%s) )) -lt 30 ]; then
-              miss "$name" "skipped for time: less than 30 s of the vendor fetch is left before the review's $REVIEW_NEED s"
+              miss "$name" "skipped for time: less than 30 s of the vendor fetch is left before the review's $(( REVIEW_NEED + VENDOR_MARGIN )) s"
               continue
             fi
             tree="$scratch/$name"
