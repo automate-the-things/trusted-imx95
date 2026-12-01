@@ -11,7 +11,7 @@ The design is the [A55 self-defence design note](a55-self-defence-design.md): th
 a **witness**, not the root of trust. The detector follows it. It turns the raw text of
 each A55 input into one fixed record of **observations**. It holds no verdict, takes no
 key action, and nothing in it deletes or zeroises anything. Which observation feeds which
-rung of the design's response ladder is open (design question 4).
+rung of the design's response ladder is open, and is the owner's decision (design question 4).
 
 ## What the slices are, and what they are not
 
@@ -108,7 +108,7 @@ many of them show `C`.
 mode. An unknown token, a repeated token, two bracketed tokens, none bracketed, or any
 other spacing is malformed.
 
-**Case-open switch.** Tamper stage 1: a switch on a free SoC
+**Case-open switch.** The owner's tamper stage 1 (2026-11-30): a switch on a free SoC
 GPIO of the board's expansion header, read by Linux on the A55. The input is the line's
 value as one ASCII `0` or `1`, optionally followed by one newline; anything else (`2`,
 an empty file, two lines, a carriage return, a space) is malformed. The record keeps the

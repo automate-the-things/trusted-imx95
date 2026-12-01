@@ -46,7 +46,7 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
 - The device's life cycle moves from OEM open to OEM closed through the enclave (RM00284 §3.23).
 - **Irreversible. Needs the owner's explicit approval before it is run on any device.** Closing the life cycle is a
   one-way step; this project treats it as irreversible.
-- **Station only:** the life cycle is closed only at the provisioning station, never on a development board.
+- **Station only (the owner's decision):** the life cycle is closed only at the provisioning station, never on a development board.
   Provisioning runs at that station. RPMB key programming for the [ftpm](../ftpm/README.md) row follows OEM close
   at that station; it is the owner's decision alone and nothing in this repository performs it.
   No script and no build target closes the life cycle; `test/no_lifecycle_close_test.sh` fails the build if a
@@ -239,8 +239,8 @@ a tool whose location variable is unset.
 
 ## Open questions
 
-- Which side calls the enclave's HSM API, the Cortex-A55 Linux side or the Cortex-M7: open, under
-  `secure-key-handling` ([SPEC.md](../SPEC.md)).
+- Answered by the owner, 2026-11-23: provisioning at the station uses SPSDK, pinned at 3.14.0 in `scripts/ahab/requirements.txt`. The 3.13.0 floor and the uuu/`libuuu` sub-choice are proposed, pending owner approval.
+- Which side calls the enclave's HSM API, the Cortex-A55 Linux side or the Cortex-M7: the owner's, under `secure-key-handling` ([SPEC.md](../SPEC.md)).
 - Which life-cycle attribute an imported production key carries. One that also allows OEM open lets the key answer the
   pre-close check, but leaves it usable on a part that is still open; one that allows only OEM closed keeps it unusable
   there, and the pre-close check then cannot exercise it.

@@ -4,7 +4,7 @@
 
 ## Decision
 
-go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API. The decision names no root, no binding and no wire format. The board has a firmware TPM, and the device follows the endorse-01, enroll-01, device-attest-01 sequence ([ftpm](../ftpm/README.md)).
+The owner decided (2026-11-23): go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API. The decision names no root, no binding and no wire format. By the owner's decision the board has a firmware TPM, and the device follows the endorse-01, enroll-01, device-attest-01 sequence ([ftpm](../ftpm/README.md)).
 
 ## Device-side order
 
@@ -21,13 +21,15 @@ Where the device-side steps stop, and where the life cycle closes: [Where the li
 
 ## Where the life cycle closes
 
+> Status: the owner's decision, cited; anything beyond it is proposed, pending owner approval.
+
 - Steps 1 to 4 above run on a board in any life-cycle state and move none.
 - The life cycle closes only at the provisioning station, never on a development board. The station belongs to the OEM key provisioning feature ([docs/oem-key-provisioning/](../oem-key-provisioning/architecture.md)).
 - Development boards stay open, and their firmware TPM keeps its state in the root file system (see [docs/ftpm/](../ftpm/README.md)). Nothing more about that is said here.
 - The collector and everything in `scripts/device-lifecycle/` read and compose only: they write no fuse, no life-cycle state and no RPMB, and `test/device_lifecycle_docs_test.sh` checks the folder's scripts against a named deny list.
 - The life-cycle steps of decommissioning stay not described here; see [Not in this runbook](decommission-runbook.md#not-in-this-runbook).
 
-Open: whether the station's checklist records the enclave attestation as a precondition for closing. Default: no; that is a verifier's concern (the root, below).
+Owner question, proposed, pending owner approval: whether the station's checklist records the enclave attestation as a precondition for closing. Default: no; that is a verifier's concern (the root, below).
 
 ## What the public references give about the root
 

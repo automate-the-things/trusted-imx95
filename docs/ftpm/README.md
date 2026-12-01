@@ -3,10 +3,8 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 `ftpm` · Last verified: 2026-11-20
 > The detail of the `ftpm` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
-The board has a firmware TPM 2.0, so that it is provisioned like any other system through go-xkms's existing TPM 2.0
-workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #140.
-
-Documentation only: nothing here is run, scripted or provisioned. In particular, no RPMB key is programmed and no
+By the owner's decision (2026-11-18) the board has a firmware TPM 2.0, so that it is provisioned like any other system through go-xkms's existing TPM 2.0
+workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #140. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138). Documentation only: nothing here is run, scripted or provisioned. In particular, no RPMB key is programmed and no
 fuse is touched; the RPMB key is a provisioning-station step after OEM close, a one-time, irreversible step that is the
 owner's decision alone.
 
@@ -69,7 +67,7 @@ objects, in the storage `CFG_FTPM_TA_TEE_STORAGE_ID` selects.
 Both rest on OP-TEE's hardware unique key; whether the i.MX 95 port derives it from the enclave is unconfirmed. Wiping the NV store destroys
 the TPM's seeds, and with them the EK the issued certificate names ([EK lifecycle](#ek-lifecycle)).
 
-The location is decided: on production devices the NV is in the eMMC RPMB, written
+The owner decided the location (2026-11-23): on production devices the NV is in the eMMC RPMB, written
 only after OEM close; the REE file system (on the `tee-data` partition) holds it on development boards only. A
 development board therefore has no rollback protection. Programming the RPMB key is a
 provisioning-station step after OEM close and stays out of this repository: nothing here writes it.
@@ -106,8 +104,7 @@ is none or more than one. The NV is plain files that root on Linux can copy or r
    handle. Nothing is done before the owner approves the template.
 2. **No manufacturer certificate.** A discrete TPM ships an EK certificate from its maker; this fTPM has none, and
    nothing on the board vouches for the EK on its own.
-3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock
-   enclave attestation. What it checks before it signs, and where it
+3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock enclave attestation (the owner's decision). What it checks before it signs, and where it
    stores the certificate, are go-xkms's; go-xkms was not read here.
 4. **enroll-01**, then **device-attest-01** in the `tpm` format, as go-xkms defines them.
 5. **Re-provisioning.** Anything that clears the endorsement hierarchy or wipes the NV store gives the board a new
@@ -146,7 +143,7 @@ does not change.
 
 ## Open questions for the owner
 
-1. **RPMB key programming. Decided.** The NV is in the eMMC RPMB on production devices, written
+1. **RPMB key programming. Decided by the owner.** The NV is in the eMMC RPMB on production devices, written
    only after OEM close, and in the REE file system on development boards only (no rollback protection). The key
    programming is a one-time, irreversible provisioning-station step after OEM close, outside this
    repository. A root rewrite keeps the NV; a full-image flash erases it (owner, 2026-11-25).

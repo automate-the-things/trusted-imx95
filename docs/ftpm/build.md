@@ -96,7 +96,7 @@ the output is in `${S}`, and the deploy task installs from there.
 EULA accepted (`ACCEPT_FSL_EULA`). NXP's wic flow pulled `imx-boot`, and with it `imx-m7-demos`, in through
 `WKS_FILE_DEPENDS`. That run used a wks of this row's own without the raw `imx-boot` entry, and removed `imx-boot` from
 `WKS_FILE_DEPENDS`; the wks was first not found (exit 1 at `do_image_wic`): BitBake looks in `<layer>/files/wic`, not
-`<layer>/wic`. The EULA is now accepted (#14, `local.conf.template`), and that wks set no
+`<layer>/wic`. The owner has since accepted the EULA (2026-11-24, #14, `local.conf.template`), and that wks set no
 fixed identifiers, so the wic image drew random GUIDs and was not reproducible (#160; Codex P1 on #158). The image now
 uses the distro's wks, `platform-image/files/wic/trusted-imx95.wks.in`: main's layout with its fixed `--uuid`,
 `--fsuuid` and `--diskid` values and its raw `imx-boot` entry, plus the `tee-data` partition with fixed identifiers of

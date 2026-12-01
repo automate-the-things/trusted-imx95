@@ -59,9 +59,7 @@ For go-xkms, which has to define them first (go-xkms #1521):
 3. How xkmsd asks for device attestation, and which evidence it expects beyond the fTPM's `tpm` format (SPEC row `device-lifecycle`).
 4. The tagged release the image pins, and the Go toolchain and build inputs that release needs.
 
-For this repository:
-
-5. Whether the enclave interface allows several processes at once, its message size limit and its behaviour after an enclave reset. NXP's driver gives each open descriptor its own context but allows one command in flight per interface, and shows no reset handling beyond a timeout. The image's udev rule for the node (the enclave-access recipe, R6) sets its group and mode. Still **unconfirmed**: the message size limit, and what a descriptor sees after an enclave reset.
+For the owner, or for this repository: 5. Whether the enclave interface allows several processes at once, its message size limit and its behaviour after an enclave reset. NXP's driver gives each open descriptor its own context but allows one command in flight per interface, and shows no reset handling beyond a timeout. The image's udev rule for the node (the enclave-access recipe, the proposed default for R6, pending owner approval) sets its group and mode. Still **unconfirmed**: the message size limit, and what a descriptor sees after an enclave reset.
 6. Whether the enclave driver works on the FRDM-IMX95-PRO: **unconfirmed**.
 7. Whether the SE051 holds any key (SPEC row `secure-key-handling`).
 8. The IMA log and the runtime integrity form (R9; threat model TH17).

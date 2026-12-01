@@ -4,12 +4,11 @@
 > A station-side proposal. The record schema and the registry belong to go-trusted-platform
 > ([SPEC.md](../SPEC.md), Boundaries). Nothing here is a device fact.
 
-The provisioning station leaves one record per device. This page proposes the fields of that record
-and what it must never hold. The checker uses these defaults for the record's open choices: the
+The provisioning station (the owner's decision) leaves one record per device. This page proposes the fields of that record
+and what it must never hold. Until the owner answers, the checker uses these defaults for the record's open choices: the
 enclave UID is the key, with the board serial alongside; only a hash of each wrapped blob is kept,
 never the blob; the SRK lock state and the life-cycle state before and after are mandatory. They sit
-in one table at the top of the test-only checker `test/okp/record-check.py`, so
-another choice is a one-line edit.
+in one table at the top of the test-only checker `test/okp/record-check.py`, so another owner answer is a one-line edit.
 
 The signature envelope is not chosen. The checker reads the plain JSON payload; the signature
 envelope is go-trusted-platform's.
@@ -46,7 +45,7 @@ hex or base64 of 32 bytes or more is refused, so write the UID in its reported t
 
 ## What the checker refuses
 
-> **Internal and test-only.** The checker is a test helper under `test/okp/`: nothing installs it,
+> **Internal and test-only (owner default).** The checker is a test helper under `test/okp/`: nothing installs it,
 > no Makefile target runs it, no SPEC row names it, and it is not a command of this repository.
 > `make test` runs it on the fixtures (test/okp_record_check_test.sh).
 
@@ -86,5 +85,4 @@ such evidence, a record is only as trustworthy as the station that wrote it.
 > `step_times` are not required, since such a record cannot hold them. The ordinary field, hash-width and
 > secret checks still run.
 
-There is no public target and no public invocation. Whether the SPEC row should name this record is
-open.
+There is no public target and no public invocation. Owner question (proposed, pending owner approval): whether the SPEC row should name this record.

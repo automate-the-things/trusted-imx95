@@ -2,7 +2,7 @@
 
 Status: **PROVISIONAL**, the assembly slice of issue #161 in the `boot-container` row of
 [docs/SPEC.md](../SPEC.md). Every value marked *default* below is a provisional choice, not the owner's, and is open to
-change. Signing tool: SPSDK 3.14.0 ([signing-pipeline.md](signing-pipeline.md)); chip: i.MX 95 B0 (SPSDK
+change. Signing tool: SPSDK 3.14.0, the owner's decision ([signing-pipeline.md](signing-pipeline.md)); chip: i.MX 95 B0 (SPSDK
 family `mimx9596`, revision `b0`).
 
 `make boot-image-test` assembles the full boot image from its inputs, signs it with a throwaway

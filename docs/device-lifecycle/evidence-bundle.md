@@ -6,9 +6,9 @@ This page proposes the one evidence bundle the Cortex-A55 hands to go-xkms for e
 
 ## Decision basis
 
-As recorded in [architecture.md](architecture.md#decision): go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API; the sequence is endorse-01, enroll-01, device-attest-01 in the `tpm` format. That decision fixes only the order and the caller. It does not fix the root, the EK binding, the EK template or the wire encoding.
+The owner's decision, as recorded in [architecture.md](architecture.md#decision): go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API; the sequence is endorse-01, enroll-01, device-attest-01 in the `tpm` format. That decision fixes only the order and the caller. It does not fix the root, the EK binding, the EK template or the wire encoding.
 
-Defaults followed here: the enclave attestation and the EK are carried as two independent items bound by the session; the nonce stays the verifier's; response versions 2 and 3 and a 16-byte verifier nonce are accepted. That the 96-byte signature is ECDSA P-384 is an assumption, unconfirmed.
+Provisional defaults followed here, pending the owner ([README](README.md#open-questions-for-the-owner) B1, B3 and A3): the enclave attestation and the EK are carried as two independent items bound by the session; the nonce stays the verifier's; response versions 2 and 3 and a 16-byte verifier nonce are accepted. That the 96-byte signature is ECDSA P-384 is an assumption, unconfirmed.
 
 ## Fields
 

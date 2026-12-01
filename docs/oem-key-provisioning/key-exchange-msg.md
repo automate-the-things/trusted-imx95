@@ -7,8 +7,7 @@ A host-side exercise of the message format. `make okp-keyexchange-test` builds a
 `nxpimage signed-msg verify`.
 
 **This exercises the message format only. It sends nothing to a device, proves nothing about a real enclave, and this
-file documents no command to send a message to a board.** `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. A key exchange runs on a device only at the
-provisioning station ([architecture.md](architecture.md#provisioning-flow)). The message holds no ECDH key: the template's
+file documents no command to send a message to a board.** `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Whether and when a key exchange is run on a device is the owner's decision, and it runs only at the provisioning station ([architecture.md](architecture.md#provisioning-flow)). The message holds no ECDH key: the template's
 optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out, and the digests and key IDs are zero test values.
 
 ## What the test does
@@ -42,7 +41,7 @@ optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out, and the di
 
 ## Provisional defaults
 
-Each may change.
+Each is the owner's to change.
 
 - Algorithm and key sizes: ECDSA P-384 SRKs, `key_exchange_algorithm` ECDH HKDF SHA256 KEY IMPORT, an AES derived key
   of 256 bits, persistent lifetime, usage Cache and Derive. These are the template's defaults, not a choice for a device.
@@ -53,7 +52,7 @@ Each may change.
 
 ## Open
 
-- Which fields a real key-exchange message carries, and the UUID restriction: not decided (AN14861 §5.2;
+- Which fields a real key-exchange message carries, and the UUID restriction: the owner's, not decided (AN14861 §5.2;
   RM00284 §3.20).
 - Whether the enclave rejects a message signed by a key outside its SRK table: not tested, needs a device.
 - **Production blocker: the enclave's key-agreement public key.** Signing this request authenticates the OEM to

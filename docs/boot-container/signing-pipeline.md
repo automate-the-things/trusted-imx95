@@ -1,7 +1,7 @@
 # Boot-container signing pipeline (test PKI)
 
 Status: host-side pipeline for issue #9, in the `boot-container` row of
-[docs/SPEC.md](../SPEC.md). Signing tool: SPSDK 3.14.0, ECDSA P-384, i.MX 95 B0
+[docs/SPEC.md](../SPEC.md). Signing tool, the owner's decision: SPSDK 3.14.0, ECDSA P-384, i.MX 95 B0
 (SPSDK family `mimx9596`, revision `b0`).
 
 `make ahab-sign-test` builds one AHAB OEM container around a random test payload, signs it with a
@@ -69,8 +69,7 @@ load and entry address match the yaml, and that a flipped payload byte is reject
 | `hash_type` | `sha384` | the test PKI's P-384 (this page) |
 
 The TCM lies in the M7MIX ranges the System Manager grants the M7
-([system-manager-config/build.md](../system-manager-config/build.md) §5). Whether the M7 image runs from TCM
-or DDR is open; this container uses the TCM.
+([system-manager-config/build.md](../system-manager-config/build.md) §5). Whether the M7 image runs from TCM or DDR is open, a question for the owner; this container uses the TCM.
 
 The AHAB core ids and image types behind SPSDK's names are defined in IMX95RM Rev. 7 §13.5, and the TCM
 configuration in §3.2 and §32.5. Left open: which of the two addresses the ROM or the enclave treats as load
@@ -163,8 +162,7 @@ come from `oem-key-provisioning` and stay MISSING. `test/ahab_policy_test.sh` (`
 also in `make test`) writes a policy file from a test-PKI container's own parsed values in a temp
 directory, and checks the passing and each failing case.
 
-The real policy file is a reviewed file kept apart from the build that produces the image, and its absence
-fails the check (provisional).
+The real policy file is a reviewed file kept apart from the build that produces the image, and its absence fails the check (provisional, pending the owner's approval of where the real policy file lives). SPEC and the test plan stay the owner's.
 
 ## Tamper matrix
 

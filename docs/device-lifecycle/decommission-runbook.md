@@ -6,12 +6,12 @@ This runbook orders the decommission steps of a board and says who does what. It
 
 ## Scope and defaults
 
-The four defaults below scope the runbook. Each stays proposed.
+The four defaults below scope the runbook. Each stays proposed, pending the owner.
 
-| Question | Default used here |
+| Owner question | Default used here |
 |---|---|
 | What end of life means | Scrap only; no part goes back to NXP |
-| Is the key-store wipe mandatory | Yes, always, before the board leaves custody |
+| Is the key-store wipe mandatory | Yes, always, before the board leaves the owner's custody |
 | May a key outlive its device | No key outlives its device; step 2 therefore has nothing to export |
 | The revocation of record | Both, the certificate revocation list first, then the device record |
 

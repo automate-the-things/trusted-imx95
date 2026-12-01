@@ -1,7 +1,6 @@
 # hsm-self-defence: what the Cortex-A55 side can and cannot do (design note)
 
-Status: design note for the owner's decision (issue #26). Documentation only, and **provisional** while the
-go-xkms and trusted-firmware `hsm-self-defence` rows, `system-manager-config` and the
+Status: design note for the owner's decision (issue #26). Documentation only, and **provisional**, pending the owner, while the go-xkms and trusted-firmware `hsm-self-defence` rows, `system-manager-config` and the
 EdgeLock tamper-pin wiring are open. Nothing here was run on a board. No key, fuse or
 zeroisation procedure is described, and no protocol or message format is defined.
 
@@ -18,10 +17,9 @@ react to tampering belongs to the M7 and the System Manager, which the A55 does 
 control. Nothing in this note lets an A55 observation be the only thing standing between
 an attacker and a key.
 
-The A55 Linux side is the caller of the enclave's key API, so one duty follows: when the
+The A55 Linux side is the caller of the enclave's key API (the owner's decision), so one duty follows: when the
 M7 runs its tamper response, the A55 HSM service quarantines its key-store sessions. That
-is a reaction to the M7's event, not an A55 decision; it is designed, as a proposal, in the
-[tamper-response note](a55-tamper-response-design.md).
+is a reaction to the M7's event, not an A55 decision; it is designed, as a proposal, in the [tamper-response note](a55-tamper-response-design.md), pending owner approval.
 
 ## Inputs the A55 can use
 
@@ -88,7 +86,7 @@ the board, and none is changed by this note):
 ## Response ladder (provisional)
 
 For an anomaly the A55 itself observes. Each rung is provisional and a higher rung does
-not need the lower ones. Which rung applies to which input is not decided (question 4).
+not need the lower ones. Which rung applies to which input is not decided; it is the owner's decision (question 4).
 
 - Rung 1: **Log only.** Write the observation to the kernel log and the audit log, with the
    input name from the table. This is local to the A55, so a compromised A55 may drop it.
@@ -105,7 +103,7 @@ strong action by itself.
 
 ## Provisional defaults
 
-Each is a provisional default, not a decision.
+Each is a provisional default, not a decision. Each waits for the owner.
 
 - **Reset reason at boot** (default, pending owner): read the SM reset reason once at boot and keep it in a file
   readable by the HSM service. The file format and its consumer are open (question 1).
@@ -113,7 +111,7 @@ Each is a provisional default, not a decision.
   board.
 - **debugfs** (default, pending owner): the production image disables debugfs, so the SM log is not exposed there,
   and the reset reason is read at boot instead.
-- **IMA and audit**: IMA measures only ([ima.md](ima.md)); audit is not in the baseline.
+- **IMA and audit** (default, pending owner): IMA measures only ([ima.md](ima.md)); audit is not in the baseline.
 
 ## Board validation list
 
@@ -134,7 +132,7 @@ Every item is to be validated on the board.
 
 ## Open questions
 
-All provisional; none is answered here.
+These are the owner's to answer. All provisional; none is answered here.
 
 1. **Who consumes the A55 reset-reason record?**
    - (a) The HSM service only, as a local file.
@@ -173,8 +171,7 @@ All provisional; none is answered here.
    Recommendation: (a). For the M7's tamper event the same question is question 1 of the
    [tamper-response note](a55-tamper-response-design.md), which names the candidates.
 
-6. **Does the A55 HSM service quarantine its key-store sessions on the M7's tamper event?**
-   (proposed)
+6. **Does the A55 HSM service quarantine its key-store sessions on the M7's tamper event?** (proposed, pending owner approval)
    - (a) Yes, as the tamper-response note designs it: refuse new key operations, end the
      service's sessions, do not retry; no A55 observation of its own triggers deletion.
    - (b) No: the A55 stays a pure witness and the M7 alone stops it.

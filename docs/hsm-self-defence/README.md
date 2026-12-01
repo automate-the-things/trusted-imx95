@@ -1,6 +1,6 @@
 # hsm-self-defence
 
-The Cortex-A55 tamper detector and the IMA log are built in this repository: the detector is #283 and the IMA log is #284. The NPU model is a later row. The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` stay blocked until those rows land (#26).
+The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, 2026-11-30): the detector is #283 and the IMA log is #284. The NPU model is a later row. The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` stay blocked until those rows land (owner decision, #26). The SPEC sentence that `make hsm-self-defence-check` refuses any build of the feature while it is blocked is owner approved (2026-11-30); it now covers the blocked parts.
 
 `make hsm-self-defence-check` refuses any build of the blocked parts.
 

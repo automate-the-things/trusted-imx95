@@ -2,15 +2,14 @@
 
 Status: design note, **proposed, pending owner approval** (issue #26). Documentation only, and **provisional**.
 Nothing here was run on a board. No key, fuse or zeroisation procedure is described. The
-message contract is **proposed**, not decided; the A55 parser implements it as proposed. A
+message contract is **proposed**, not decided, and is for the owner to approve; the A55 parser implements it as proposed. A
 fact not yet confirmed is marked **unconfirmed**.
 
 Scope: what the Cortex-A55 Linux side does when the Cortex-M7 runs its tamper response.
 
 ## Scope
 
-The Cortex-A55 Linux side is the caller of the enclave's key (HSM) API, and the Cortex-M7
-is not a caller (the `secure-key-handling` row). So the A55 HSM service holds the key-store
+The Cortex-A55 Linux side is the caller of the enclave's key (HSM) API (the owner's decision), and the Cortex-M7 is not a caller (the `secure-key-handling` row). So the A55 HSM service holds the key-store
 sessions with the EdgeLock secure enclave. The
 [design note](a55-self-defence-design.md) treats the A55 as a witness only. This note adds
 one duty and keeps the principle:
@@ -254,7 +253,7 @@ Every item is to be validated on the board.
 
 ## Open questions
 
-All proposed; none is answered here. Earlier questions are in the [earlier design note](a55-self-defence-design.md).
+These are the owner's to answer. All proposed; none is answered here. Earlier questions are in the [earlier design note](a55-self-defence-design.md).
 
 1. **Which channel carries the event?**
    - (a) A (SCMI notification, adapter record) as the trigger, D for the full record if it exists.
