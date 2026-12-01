@@ -3,7 +3,9 @@
 
 Usage:
   code_review_vendor_check.py check WORKFLOW REPO_ROOT
-  code_review_vendor_check.py extract WORKFLOW fetch|prompt OUT
+  code_review_vendor_check.py budget WORKFLOW
+  code_review_vendor_check.py extract WORKFLOW fetch|prompt|lib|api|more OUT
+  code_review_vendor_check.py worst ARGS-FILE
 
 check: every tree has a github.com/nxp-imx https URL, a 40-hex pin, and the
 pin equals the value of the file:key it cites in REPO_ROOT. The check step
@@ -13,9 +15,14 @@ continue-on-error and never dies, and the Codex review step's condition does
 not depend on it. Prints one line per failure and exits 1 on any; exits 0
 and prints the trees when all hold.
 
-extract: writes the fetch step's run script, or the prompt's vendor-context
-block, dedented, to OUT, for the test to run.
+extract: writes the fetch step's run script, the prompt's vendor-context
+block, lib.sh's budget (JOB_BUDGET through lock_wait), lib.sh's api() or the
+continuation pass's time lines (more=), dedented, to OUT, for the test to run.
+
+worst: the longest one curl call can take, from its arguments (one a line):
+"unbounded" when nothing bounds it.
 """
+import ast
 import os
 import re
 import sys
@@ -95,12 +102,123 @@ def steps(lines):
     return {n: h[0] for n, h in idx.items() if len(h) == 1}, errs
 
 
+def lib_text(lines):
+    """lib.sh's budget block, JOB_BUDGET through lock_wait, dedented."""
+    b = [i for i, l in enumerate(lines) if l.strip() == "JOB_BUDGET=$(( 75 * 60 ))"]
+    e = [i for i, l in enumerate(lines) if l.strip() == "lock_wait() {"]
+    if len(b) != 1 or len(e) != 1 or b[0] > e[0]:
+        return None, "lib.sh has no single JOB_BUDGET line before lock_wait"
+    ind = len(lines[e[0]]) - len(lines[e[0]].lstrip())
+    end = next((j for j in range(e[0] + 1, len(lines))
+                if lines[j].strip() == "}" and len(lines[j]) - len(lines[j].lstrip()) == ind), None)
+    if end is None:
+        return None, "lock_wait has no end"
+    return "\n".join(l[ind:] for l in lines[b[0]:end + 1]) + "\n", ""
+
+
+def shell_func(lines, head, after=0):
+    """The first shell function whose line starts with HEAD past line AFTER,
+    dedented, or None."""
+    b = next((i for i in range(after, len(lines)) if lines[i].lstrip().startswith(head)), None)
+    if b is None:
+        return None
+    ind = len(lines[b]) - len(lines[b].lstrip())
+    end = next((j for j in range(b + 1, len(lines))
+                if lines[j].strip() == "}" and len(lines[j]) - len(lines[j].lstrip()) == ind), None)
+    if end is None:
+        return None
+    return "\n".join(l[ind:] for l in lines[b:end + 1]) + "\n"
+
+
+def lib_api(lines):
+    """lib.sh's api(): the first in the codex job's lib.sh."""
+    b = next((i for i, l in enumerate(lines) if l.strip() == "cat > \"$WORK/lib.sh\" <<'LIB'"), None)
+    if b is None:
+        return None
+    return shell_func(lines, "api() { # method path [json-file]", b)
+
+
+def arith(expr, names):
+    """The value of a shell $(( )) expression of whole numbers and NAMES:
+    + - * << and parentheses only."""
+    tree = ast.parse(expr.strip(), mode="eval")
+
+    def val(n):
+        if isinstance(n, ast.Expression):
+            return val(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, int):
+            return n.value
+        if isinstance(n, ast.Name):
+            if n.id not in names:
+                raise ValueError(f"'{n.id}' is not set before it is used")
+            return names[n.id]
+        if isinstance(n, ast.BinOp):
+            ops = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b,
+                   ast.Mult: lambda a, b: a * b, ast.LShift: lambda a, b: a << b}
+            if type(n.op) in ops:
+                return ops[type(n.op)](val(n.left), val(n.right))
+        raise ValueError(f"'{expr.strip()}' is not a sum of whole numbers and names")
+    return val(tree)
+
+
+def lib_names(text):
+    """Each NAME=N or NAME=$(( expr )) of lib.sh's budget block, in order.
+    Returns the values and the expression text of each name; a name set
+    twice is an error."""
+    names, exprs, errs = {}, {}, []
+    for name, num, expr in re.findall(r"^\s*([A-Z][A-Z_]*)=(?:(\d+)|\$\(\( (.*?) \)\))$", text, re.M):
+        if name in exprs:
+            errs.append(f"lib.sh sets {name} twice")
+            continue
+        try:
+            names[name] = int(num) if num else arith(expr, names)
+        except (ValueError, SyntaxError) as err:
+            errs.append(f"lib.sh's {name}: {err}")
+            continue
+        exprs[name] = num or expr
+    return names, exprs, errs
+
+
+def curl_worst(args):
+    """The longest a curl call with ARGS can take, in seconds, or None when
+    nothing bounds it. --max-time bounds each try. A retry starts only before
+    --retry-max-time has passed since the first try, after a backoff of at
+    most --retry-delay or 2^(retries-1) s (curl doubles from 1 s, up to 600);
+    a Retry-After that would pass --retry-max-time is refused. Without
+    --retry-max-time a server's Retry-After sets the wait: no bound."""
+    opts = {}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--max-time", "-m", "--retry", "--retry-max-time", "--retry-delay") and i + 1 < len(args):
+            opts["--max-time" if a == "-m" else a] = args[i + 1]
+            i += 2
+            continue
+        i += 1
+    try:
+        vals = {k: int(v) for k, v in opts.items()}
+    except ValueError:
+        return None
+    m = vals.get("--max-time")
+    if not m:
+        return None
+    n = vals.get("--retry", 0)
+    if n == 0:
+        return m
+    r = vals.get("--retry-max-time")
+    if not r:
+        return None
+    delay = vals["--retry-delay"] if "--retry-delay" in vals else min(1 << (n - 1), 600)
+    return r + delay + m
+
+
 def budget(text, review):
     """GitHub's JOB_BUDGET and the value of every lock_wait reservation.
 
     lib.sh sets JOB_BUDGET=$(( M * 60 )) and takes S seconds off it on GitHub;
-    each `lock_wait $(( a + b ... ))` is summed with VENDOR_S and REVIEW_NEED
-    from lib.sh and limit as the largest codex pass in the review step. A
+    each `lock_wait $(( a + b ... ))` is summed with the names lib.sh's budget
+    block sets (lib_names) and limit as the largest codex pass in the review
+    step. A
     reservation must stay below the budget, or lock_wait always dies.
     """
     errs = []
@@ -110,13 +228,11 @@ def budget(text, review):
     if len(base) != 1 or len(cut) != 1:
         return 0, [], ["lib.sh does not set JOB_BUDGET once and take the gate steps off it on GitHub once"]
     gh = int(base[0]) * 60 - int(cut[0])
-    names = {}
-    for name, pat in (("VENDOR_S", r"^\s*VENDOR_S=(\d+)$"),
-                      ("REVIEW_NEED", r"^\s*REVIEW_NEED=\$\(\( ([\d +]+) \)\)$"),
-                      ("VENDOR_MARGIN", r"^\s*VENDOR_MARGIN=\$\(\( ([\d +]+) \)\)$")):
-        vals = re.findall(pat, text, re.M)
-        if len(vals) == 1:
-            names[name] = sum(int(v) for v in vals[0].split("+"))
+    lib, err = lib_text(text.split("\n"))
+    if lib is None:
+        return gh, [], [err]
+    names, _, errs = lib_names(lib)
+    names.pop("JOB_BUDGET", None)
     limits = re.findall(r"^\s*limit=(\d+)$", "\n".join(review), re.M)
     if limits:
         names["limit"] = max(int(v) for v in limits)
@@ -140,6 +256,55 @@ def budget(text, review):
     if not sums:
         errs.append("no lock_wait reservation found")
     return gh, sums, errs
+
+
+def time_parts(lines, review):
+    """The vendor step's margin and every request before the review's lock
+    (Codex round 3 on #373): named parts, each request's worst case its curl
+    flags', and the continuation pass's own slack."""
+    errs = []
+    lib, err = lib_text(lines)
+    if lib is None:
+        return [err]
+    names, exprs, nerrs = lib_names(lib)
+    errs.extend(nerrs)
+    m = re.findall(r"^\s*VENDOR_MARGIN=\$\(\( (.*?) \)\)$", lib, re.M)
+    parts = m[0].split(" + ") if len(m) == 1 else []
+    if not parts or not all(re.fullmatch(r"[A-Z][A-Z_]*", p) for p in parts):
+        errs.append("lib.sh's VENDOR_MARGIN is not one sum of named parts (no bare seconds)")
+    for need in ("VENDOR_STOP_S", "API_GET_S", "REVIEW_PREP_S", "LOCK_SLACK_S"):
+        if need not in parts:
+            errs.append(f"lib.sh's VENDOR_MARGIN lacks {need}")
+    stop = exprs.get("VENDOR_STOP_S", "")
+    for need in ("VENDOR_DU_S", "VENDOR_KILL_S", "2 * VENDOR_RM_S"):
+        if need not in stop:
+            errs.append(f"lib.sh's VENDOR_STOP_S does not count {need}")
+    # The step keeps 60 s of its timeout-minutes for its stop work.
+    if names.get("VENDOR_STOP_S", 61) > 60:
+        errs.append("lib.sh's VENDOR_STOP_S is over the 60 s the fetch step keeps for it")
+    if names.get("LOCK_SLACK_S", 0) < 1:
+        errs.append("lib.sh's LOCK_SLACK_S leaves lock_wait no second")
+    want = curl_worst(["--max-time", str(names.get("API_TRY_S", "")),
+                       "--retry", str(names.get("API_RETRIES", "")),
+                       "--retry-max-time", str(names.get("API_RETRY_S", ""))])
+    if want is None or names.get("API_GET_S", -1) < want:
+        errs.append(f"lib.sh's API_GET_S is below the worst case of a GET's curl flags ({want})")
+    # Every curl of api() and pr_diff takes its flags from those names.
+    for fn, head in (("api()", None), ("pr_diff", "pr_diff() {")):
+        body = lib_api(lines) if head is None else shell_func(lines, head)
+        if not body:
+            errs.append(f"lib.sh has no {fn}")
+            continue
+        if '--max-time "$API_TRY_S"' not in body or \
+                '--retry "$API_RETRIES" --retry-all-errors --retry-max-time "$API_RETRY_S"' not in body:
+            errs.append(f"lib.sh's {fn} curl is not bounded by API_TRY_S, API_RETRIES and API_RETRY_S")
+    # The continuation pass reads the clock after its prompt is written and
+    # keeps LOCK_SLACK_S for codex_pass's lock_wait.
+    rv = "\n".join(review)
+    more = 'more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - 440 - LOCK_SLACK_S ))'
+    if rv.count(more) != 1 or rv.find('} > "$WORK/prompt2.md"') > rv.find(more):
+        errs.append("the continuation pass does not read the time left last and keep LOCK_SLACK_S")
+    return errs
 
 
 def check(wf, root):
@@ -172,14 +337,14 @@ def check(wf, root):
         errs.append("the vendor fetch step calls die (it records a pipeline error; use miss)")
     if not any(l.strip() == GUARD_IF for l in review) or "steps.vendor" in "\n".join(review):
         errs.append("the Codex review step's condition is not the guard's alone")
-    for need in ("--depth 1", "--detach FETCH_HEAD", "rev-parse HEAD", 'rm -rf "$tree/.git"',
-                 'chmod -R a-w "$dest"', "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+    for need in ("--depth 1", "--detach FETCH_HEAD", "rev-parse HEAD", "rm -rf .git || exit 1",
+                 "chmod -R a-w . || exit 1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
                  "credential.helper=", "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1",
                  "timeout ", "ulimit -f", "max_kib", 'vendor="$DEPS/vendor"', "umask 022",
                  "::error title=Vendor context::"):
         if need not in fbody:
             errs.append(f"the vendor fetch step lacks '{need}'")
-    if not re.search(r'if \[ "\$got" != "\$pin" \]; then\n\s*miss ', fbody):
+    if not re.search(r'if \[ "\$got" != "\$3" \]; then\n\s*echo "fetched HEAD [^\n]*\n\s*exit 1\n', fbody):
         errs.append("the vendor fetch step does not drop a tree whose HEAD is not the pin")
     # The base pin is the one fetched (Tenant security read on #273): a pin
     # the PR head writes is named in the prompt, never fetched.
@@ -204,7 +369,7 @@ def check(wf, root):
         if need not in vgit:
             errs.append(f"the vendor git calls lack '{need}'")
     # One budget for all trees together, and no scratch under /tmp.
-    for need in ("total_kib=", "cap=$(( total_kib - used_kib ))", "used_kib=$(( used_kib + kib ))"):
+    for need in ("total_kib=", "cap=$(( total_kib - used_kib ))", "used_kib=$(( used_kib + tree_kib ))"):
         if need not in fbody:
             errs.append(f"the vendor fetch step lacks '{need}' (no cap on all vendor trees together)")
     if 'scratch="$DEPS.vendor-scratch"' not in fbody or "mktemp" in fbody or "/tmp" in fbody:
@@ -212,14 +377,41 @@ def check(wf, root):
     # The aggregate budget (Codex round 2 on #273): a watchdog over the whole
     # tree while git runs, and a measure with .git in it when git ends.
     for need in ('if ! fetch_bounded "$tree" "$url" "$pin" "$cap"; then', 'killtree "$pid"',
-                 'kib=$(du -sk "$tree" 2>/dev/null | cut -f1 || true)'):
+                 'kib=$(timeout -s KILL "$VENDOR_DU_S" du -sk "$tree" 2>/dev/null | cut -f1 || true)'):
         if need not in fbody:
             errs.append(f"the vendor fetch step lacks '{need}' (the tree's total size is not bounded while git runs)")
-    if not re.search(r'if \[ "\$\{kib:-0\}" -gt "\$cap" \]; then\n\s*killtree "\$pid"\n', fbody):
-        errs.append("the vendor fetch step's watchdog does not kill git when the tree passes its cap")
-    final = 'kib=$(du -sk "$tree" | cut -f1) || kib=""'
-    if final not in fbody or fbody.find(final) > fbody.find('rm -rf "$tree/.git"'):
+    if not re.search(r'elif \[ "\$kib" -gt "\$cap" \]; then\n\s*why="[^"\n]+"\n', fbody) or \
+            not re.search(r'if ! \[\[ \$kib =~ \^\[0-9\]\+\$ \]\]; then\n\s*why="[^"\n]+"\n\s*elif', fbody) or \
+            not re.search(r'if \[ -n "\$why" \]; then\n\s*killtree "\$pid"\n', fbody):
+        errs.append("the vendor fetch step's watchdog does not kill git when the tree passes its cap"
+                    " or cannot be measured")
+    # The finish (.git and links removed, chown, chmod) runs in the watched
+    # subshell (Codex round 3 on #373): nothing of a tree runs after the
+    # step's deadline but its bounded removal.
+    m = re.search(r"\n(\s*)fetch_bounded\(\) \{\n(.*?)\n\1\}", fbody, re.S)
+    fb = m.group(2) if m else ""
+    sub = re.search(r"\n(\s*)\(\n(.*?)\n\1\) &\n", fb, re.S)
+    sub = sub.group(2) if sub else ""
+    final = 'kib=$(du -sk . | cut -f1) || kib=""'
+    for need in (final, "rm -rf .git || exit 1", "find . -type l -delete || exit 1",
+                 "chown -R 0:0 . || exit 1", "chmod -R a-w . || exit 1"):
+        if need not in sub:
+            errs.append(f"the vendor fetch step's watched subshell lacks '{need}' (a tree is finished"
+                        " outside the watchdog's deadline)")
+    if final not in sub or sub.find(final) > sub.find("rm -rf .git"):
         errs.append("the vendor fetch step does not measure the tree with .git in it before removing .git")
+    loop = fbody[fbody.find('if ! fetch_bounded "$tree"'):]
+    for bad in ("rm -rf", "chown", "chmod -R", "du -sk", "find "):
+        if bad in loop[:loop.find('done < "$WORK/vendor.trees"')]:
+            errs.append(f"the vendor fetch step runs '{bad}' on a tree after fetch_bounded (unbounded"
+                        " by the deadline)")
+    for need in ('timeout -s KILL "$VENDOR_RM_S" rm -rf "$scratch" || true',
+                 'timeout -s KILL "$VENDOR_RM_S" rm -rf "${scratch:?}/$1" || true',
+                 "by=$(( $(date +%s) + VENDOR_KILL_S ))"):
+        if need not in fbody:
+            errs.append(f"the vendor fetch step lacks '{need}' (its stop work is not within VENDOR_STOP_S)")
+    if "seq 50" in fbody:
+        errs.append("killtree waits by count, not by VENDOR_KILL_S")
     if not re.search(r"\[\[ \$\{vals\[0\]\} =~ \^\[0-9a-f\]\{40\}\$ \]\]", fbody):
         errs.append("the vendor fetch step does not check the head pin is 40 hex")
     if not re.search(r'\[ "\$\{#missing\[@\]\}" -eq 0 \] && \[ -z "\$pinbad" \]\n', fbody):
@@ -242,14 +434,13 @@ def check(wf, root):
     if len(refresh) != 1 or refresh[0] != "VENDOR_MARGIN + REVIEW_NEED":
         errs.append("the login refresh's lock wait does not reserve the vendor step's margin and the"
                     " review (VENDOR_MARGIN + REVIEW_NEED) alone")
-    if len(re.findall(r"^\s*VENDOR_MARGIN=\$\(\( [\d +]+ \)\)$", text, re.M)) != 1:
-        errs.append("lib.sh does not set VENDOR_MARGIN once, a sum of seconds")
+    errs.extend(time_parts(lines, review))
     _, _, berrs = budget(text, review)
     errs.extend(berrs)
     for need in ("step_end=$(( $(date +%s) + VENDOR_S - 60 ))",
                  "review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED - VENDOR_MARGIN ))",
                  '[ "$review_end" -ge "$step_end" ] || step_end=$review_end',
-                 'if [ "$(date +%s)" -ge "$step_end" ]; then\n                killtree "$pid"',
+                 'if [ "$(date +%s)" -ge "$step_end" ]; then\n                why="stopped for time',
                  'if [ $(( step_end - $(date +%s) )) -lt 30 ]; then\n              miss "$name" "skipped for time'):
         if need not in fbody:
             errs.append(f"the vendor fetch step lacks '{need.split(chr(10))[0]}' (it can take the review's time)")
@@ -305,18 +496,23 @@ def extract(wf, what, out):
         text = run_script(step_text(lines, at[FETCH_STEP]))
     elif what == "lib":
         # lib.sh's budget: JOB_BUDGET through the end of lock_wait.
-        b = [i for i, l in enumerate(lines) if l.strip() == "JOB_BUDGET=$(( 75 * 60 ))"]
-        e = [i for i, l in enumerate(lines) if l.strip() == "lock_wait() {"]
-        if len(b) != 1 or len(e) != 1 or b[0] > e[0]:
-            print("lib.sh has no single JOB_BUDGET line before lock_wait")
+        text, err = lib_text(lines)
+        if text is None:
+            print(err)
             return 1
-        ind = len(lines[e[0]]) - len(lines[e[0]].lstrip())
-        end = next((j for j in range(e[0] + 1, len(lines))
-                    if lines[j].strip() == "}" and len(lines[j]) - len(lines[j].lstrip()) == ind), None)
-        if end is None:
-            print("lock_wait has no end")
+    elif what == "api":
+        text = lib_api(lines)
+        if text is None:
+            print("lib.sh has no api()")
             return 1
-        text = "\n".join(l[ind:] for l in lines[b[0]:end + 1]) + "\n"
+    elif what == "more":
+        # The continuation pass's time: its more= line and the cap after it.
+        review = step_text(lines, at[REVIEW_STEP])
+        m = [i for i, l in enumerate(review) if l.strip().startswith("more=$((")]
+        if len(m) != 1 or not review[m[0] + 1].strip().startswith('[ "$more" -le "$limit" ]'):
+            print("the review step has no single more= line with its cap after it")
+            return 1
+        text = "\n".join(l.strip() for l in review[m[0]:m[0] + 2]) + "\n"
     else:
         review = step_text(lines, at[REVIEW_STEP])
         b = [i for i, l in enumerate(review) if l.strip() == PROMPT_BEGIN]
@@ -351,4 +547,9 @@ if __name__ == "__main__":
         if berrs:
             print("\n".join(berrs))
         sys.exit(1 if berrs else 0)
+    if sys.argv[1] == "worst":
+        with open(sys.argv[2], encoding="utf-8") as fh:
+            w = curl_worst(fh.read().split("\n"))
+        print("unbounded" if w is None else w)
+        sys.exit(0)
     sys.exit(extract(sys.argv[2], sys.argv[3], sys.argv[4]))

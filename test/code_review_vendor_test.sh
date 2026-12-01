@@ -81,7 +81,7 @@ refused "a secret in the fetch step" \
 refused "the token header in the fetch step" \
 	's.replace("          vendor=\"$DEPS/vendor\"\n", "          vendor=\"$DEPS/vendor\"\n          h=$HDR\n", 1)'
 refused "a HEAD mismatch kept" \
-	's.replace("if [ \"$got\" != \"$pin\" ]; then\n              miss", "if false; then\n              miss", 1)'
+	's.replace("if [ \"$got\" != \"$3\" ]; then", "if false; then", 1)'
 refused "a submodule update" \
 	's.replace("vgit checkout -q --detach FETCH_HEAD", "vgit checkout -q --detach FETCH_HEAD && vgit submodule update --init", 1)'
 refused "a fetch step that stops the review" \
@@ -138,7 +138,29 @@ refused "a head pin taken unchecked" \
 refused "no watchdog while git runs" \
 	's.replace("                killtree \"$pid\"\n", "                :\n", 1)'
 refused "the total measured without .git" \
-	's.replace("            kib=$(du -sk \"$tree\" | cut -f1) || kib=\"\"\n", "            kib=0\n", 1)'
+	's.replace("              kib=$(du -sk . | cut -f1) || kib=\"\"\n", "              kib=0\n", 1)'
+# Every request and step between the vendor fetch's stop and the review's
+# lock has a bounded, named time (Codex round 3 on #373).
+refused "an api() GET with no overall deadline" \
+	's.replace(" --retry-all-errors --retry-max-time \"$API_RETRY_S\")", " --retry-all-errors)", 1)'
+refused "a pr_diff with no overall deadline" \
+	's.replace("--retry \"$API_RETRIES\" --retry-all-errors --retry-max-time \"$API_RETRY_S\" \\\n", "--retry \"$API_RETRIES\" --retry-all-errors \\\n", 1)'
+refused "a GET's reserved time below its curl flags' worst case" \
+	's.replace("API_GET_S=$(( API_RETRY_S + ", "API_GET_S=$(( ", 1)'
+refused "a vendor margin with bare seconds" \
+	's.replace("VENDOR_MARGIN=$(( VENDOR_STOP_S + API_GET_S", "VENDOR_MARGIN=$(( 45 + API_GET_S", 1)'
+refused "a vendor margin without the review's GET" \
+	's.replace("VENDOR_MARGIN=$(( VENDOR_STOP_S + API_GET_S + ", "VENDOR_MARGIN=$(( VENDOR_STOP_S + ", 1)'
+refused "stop work over the step's 60 s" \
+	's.replace("VENDOR_REST_S=5\n", "VENDOR_REST_S=50\n", 1)'
+refused "a tree finished after the watchdog" \
+	's.replace("              chown -R 0:0 . || exit 1\n", "", 1).replace("            mv \"$tree\" \"$dest\"\n", "            chown -R 0:0 \"$tree\"\n            mv \"$tree\" \"$dest\"\n", 1)'
+refused "an unbounded removal of a dropped tree" \
+	's.replace("timeout -s KILL \"$VENDOR_RM_S\" rm -rf \"${scratch:?}/$1\" || true", "rm -rf \"${scratch:?}/$1\"", 1)'
+refused "a killtree that waits by count" \
+	's.replace("              while [ \"$(date +%s)\" -lt \"$by\" ]; do\n                case \"$(pstate \"$p\")\" in T", "              for _ in $(seq 50); do\n                case \"$(pstate \"$p\")\" in T", 1)'
+refused "a continuation pass with no slack for its lock wait" \
+	's.replace(" - 30 - 440 - LOCK_SLACK_S ))", " - 30 - 440 ))", 1)'
 refused "a review gated on the vendor fetch" \
 	's.replace("        id: codex\n        if: steps.guard.outputs.requested", "        id: codex\n        if: steps.vendor.outcome == '"'"'success'"'"' && steps.guard.outputs.requested", 1)'
 
@@ -162,6 +184,139 @@ gh_budget=0 review_need=0 margin=0
 read -r gh_budget review_need margin < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
 	echo "$JOB_BUDGET $REVIEW_NEED ${VENDOR_MARGIN:-0}"' _ "$tmp/budget.sh") ||
 	bad "read lib.sh's budget"
+# The parts of the margin (Codex round 3 on #373), 60 s each where lib.sh
+# names none (0eaa170's margin: stop work, one GET try, the review's start).
+api_get=60 api_try=60 stop_s=60 prep_s=60
+read -r api_get api_try stop_s prep_s < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
+	echo "${API_GET_S:-60} ${API_TRY_S:-60} ${VENDOR_STOP_S:-60} ${REVIEW_PREP_S:-60}"' _ "$tmp/budget.sh") ||
+	bad "read the vendor margin's parts"
+
+# --- the requests before the review's lock, at their worst ------------------
+# lib.sh's api() run with a fake curl that keeps its arguments: the time
+# lib.sh reserves for a GET (API_GET_S) and for any other call (API_TRY_S)
+# must cover the worst case of the curl flags api() passes (Codex round 3 on
+# #373: --retry 3 with no overall deadline took up to 247 s, and a server's
+# Retry-After had no bound, where 60 s was reserved).
+python3 -I "$check" extract "$wf" api "$tmp/api.sh" || bad "extract lib.sh's api()"
+mkdir -p "$tmp/curlbin" "$tmp/apiw"
+cat > "$tmp/curlbin/curl" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$CURL_ARGS"
+out=/dev/null
+while [ "$#" -gt 0 ]; do
+	[ "$1" != -o ] || out=$2
+	shift
+done
+printf '{}' > "$out"
+printf 200
+FAKE
+chmod +x "$tmp/curlbin/curl"
+: > "$tmp/apiw/hdr"
+printf '{}' > "$tmp/apiw/body.json"
+# api_args METHOD: api()'s curl arguments for METHOD, one a line, in
+# $tmp/apiw/args.METHOD.
+api_args() {
+	WORK="$tmp/apiw" CURL_ARGS="$tmp/apiw/args.$1" PATH="$tmp/curlbin:$PATH" FORGE=github bash -c '
+		set -euo pipefail
+		CODEX_MASTER=codex-master
+		die() { echo "die: $*" >&2; exit 1; }
+		. "$1"
+		HDR=$WORK/hdr REPO_API=https://api.invalid/repos/o/r FORGE_API=https://api.invalid
+		. "$2"
+		api "$3" /pulls/1 "$WORK/body.json" > /dev/null' _ "$tmp/budget.sh" "$tmp/api.sh" "$1"
+}
+get_worst=unknown post_worst=unknown
+if api_args GET && api_args POST; then
+	get_worst=$(python3 -I "$check" worst "$tmp/apiw/args.GET")
+	post_worst=$(python3 -I "$check" worst "$tmp/apiw/args.POST")
+else
+	bad "run lib.sh's api() with a fake curl"
+fi
+if [[ $get_worst =~ ^[0-9]+$ ]] && [ "$get_worst" -le "$api_get" ]; then
+	pass "a GET's curl flags end within $get_worst s, inside the $api_get s lib.sh reserves for it"
+else
+	bad "a GET's curl flags take up to $get_worst s; lib.sh reserves $api_get s ($(tr '\n' ' ' < "$tmp/apiw/args.GET" 2>/dev/null))"
+fi
+if [[ $post_worst =~ ^[0-9]+$ ]] && [ "$post_worst" -le "$api_try" ]; then
+	pass "a POST's curl flags end within $post_worst s, inside the $api_try s lib.sh reserves for it"
+else
+	bad "a POST's curl flags take up to $post_worst s; lib.sh reserves $api_try s"
+fi
+# The worst case is curl's: api()'s GET flags, their times cut to 2 s a try
+# and 3 s of retries, run by the real curl against a local server that never
+# answers, and one that answers 503 with a Retry-After of 100 s. Each call
+# ends within its computed worst case (and a second for the clock), so a
+# slow, retried GET gives up in time.
+if command -v curl > /dev/null; then
+	python3 -I -c 'import sys
+args = open(sys.argv[1]).read().split("\n")[:-1]
+out = []
+i = 0
+while i < len(args):
+    a = args[i]
+    if a in ("--max-time", "--retry-max-time") and i + 1 < len(args):
+        out += [a, "2" if a == "--max-time" else "3"]
+        i += 2
+        continue
+    if a == "-o" and i + 1 < len(args):
+        out += [a, sys.argv[3]]
+        i += 2
+        continue
+    out.append(sys.argv[2] if a.startswith("https://api.invalid") else a)
+    i += 1
+open(sys.argv[4], "w").write("\n".join(out) + "\n")' "$tmp/apiw/args.GET" "http://127.0.0.1:PORT/pulls/1" \
+		"$tmp/apiw/out.json" "$tmp/apiw/scaled" || bad "scale api()'s GET flags"
+	scaled_worst=$(python3 -I "$check" worst "$tmp/apiw/scaled")
+	for mode in silent retry-after; do
+		rm -f "$tmp/apiw/port"
+		python3 -I -c 'import os, socket, sys
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(16)
+s.settimeout(60)
+with open(sys.argv[2] + ".tmp", "w") as fh:
+    fh.write(str(s.getsockname()[1]))
+os.rename(sys.argv[2] + ".tmp", sys.argv[2])
+held = []
+while True:
+    try:
+        c, _ = s.accept()
+    except OSError:
+        break
+    held.append(c)
+    if sys.argv[1] == "retry-after":
+        c.settimeout(5)
+        try:
+            c.recv(65536)
+        except OSError:
+            pass
+        c.sendall(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 100\r\nContent-Length: 0\r\n\r\n")' \
+			"$mode" "$tmp/apiw/port" &
+		srv=$!
+		for _ in $(seq 50); do
+			[ ! -s "$tmp/apiw/port" ] || break
+			sleep 0.1
+		done
+		port=$(cat "$tmp/apiw/port" 2>/dev/null || echo none)
+		mapfile -t cargs < <(sed "s/PORT/$port/" "$tmp/apiw/scaled")
+		t0=$(date +%s%N)
+		(cd "$tmp/apiw" && timeout -s KILL 40 curl "${cargs[@]}" > /dev/null 2>&1) || true
+		took_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+		kill "$srv" 2>/dev/null || true
+		wait "$srv" 2>/dev/null || true
+		case "$mode" in
+		silent) label="never answers" ;;
+		*) label="answers 503 with a Retry-After of 100 s" ;;
+		esac
+		if [[ $scaled_worst =~ ^[0-9]+$ ]] && [ "$took_ms" -le $(( (scaled_worst + 1) * 1000 )) ]; then
+			pass "a GET with api()'s flags (2 s a try, 3 s of retries) to a server that $label: ends in $took_ms ms, within its worst case of $scaled_worst s"
+		else
+			bad "a GET with api()'s flags (2 s a try, 3 s of retries) to a server that $label: took $took_ms ms, worst case $scaled_worst s"
+		fi
+	done
+else
+	pass "no curl on this host: the scaled GET runs are skipped"
+fi
 pin=1111111111111111111111111111111111111111
 bin="$tmp/bin"
 mkdir -p "$bin"
@@ -202,7 +357,16 @@ rev-parse) if [ "$mode" = mismatch ]; then echo 22222222222222222222222222222222
 esac
 FAKE
 # chown to root needs root; the step's other effects are what is tested.
-printf '#!/bin/sh\nexit 0\n' > "$bin/chown"
+# In mode chownhang (git as ok) chown sleeps 60 s instead (its pid in "hung").
+cat > "$bin/chown" <<'FAKE'
+#!/bin/sh
+here=$(dirname "$0")
+if [ "$(cat "$here/mode")" = chownhang ]; then
+	echo "$$" > "$here/hung"
+	exec sleep 60
+fi
+exit 0
+FAKE
 chmod +x "$bin/git" "$bin/chown"
 
 # run_fetch MODE [HEAD]: run the fetch step in a fresh WORK, DEPS and head
@@ -354,23 +518,41 @@ else
 	bad "the trees together: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
 fi
 
-# lock_after NAME: follow the clock from the end of the fetch step to
-# codex_pass's lock_wait (Codex round 2 on #373). The review step's
-# preparation is given 120 s (one try of its GET of the pull request, curl
-# --max-time 60, and 60 s for its start, chown, find, git and the prompt):
-# the job's start moves 120 s back. Then lock_wait, lib.sh's own, must
-# leave at least 1 s for a small head (1500 s) and for one of 300 or more
-# files (2700 s), each with its 30 s kill grace and 440 s of posting.
-lock_after() {
-	local need left
-	echo $(( $(cat "$tmp/run/work/job-start") - 120 )) > "$tmp/run/work/job-start"
+# walk_lock NAME SINCE: follow the clock from the moment SINCE (the fetch
+# step's end) to codex_pass's lock_wait, with each part of the way at its
+# worst (Codex rounds 2 and 3 on #373): the review step's GET of the pull
+# request at its curl flags' worst case ($get_worst s) and its preparation
+# (REVIEW_PREP_S, $prep_s s). The job's start moves that far back. Then
+# lock_wait, lib.sh's own, must leave at least 1 s for a small head (1500 s)
+# and for one of 300 or more files (2700 s), each with its 30 s kill grace
+# and 440 s of posting.
+walk_lock() {
+	local need left walk
+	if ! [[ $get_worst =~ ^[0-9]+$ ]]; then
+		bad "$1: the review's GET has no worst case ($get_worst), so codex_pass's lock_wait has no bound"
+		return
+	fi
+	walk=$(( get_worst + prep_s + $(date +%s) - $2 ))
+	echo $(( $(cat "$tmp/run/work/job-start") - walk )) > "$tmp/run/work/job-start"
 	for need in $(( 1500 + 30 + 440 )) $(( 2700 + 30 + 440 )); do
 		if left=$(WORK="$tmp/run/work" FORGE=github bash -c '. "$WORK/lib.sh"; lock_wait "$1"' _ "$need" 2>&1); then
-			pass "$1: 120 s later codex_pass's lock_wait for $need s still has $left s"
+			pass "$1: $walk s on (GET $get_worst s, preparation $prep_s s) codex_pass's lock_wait for $need s still has $left s"
 		else
-			bad "$1: 120 s later codex_pass's lock_wait for $need s dies ($left)"
+			bad "$1: $walk s on (GET $get_worst s, preparation $prep_s s) codex_pass's lock_wait for $need s dies ($left)"
 		fi
 	done
+}
+# lock_after NAME: walk_lock from the fetch step's end, now; the step ended
+# at most VENDOR_STOP_S past its deadline.
+lock_after() {
+	local deadline
+	deadline=$(( $(cat "$tmp/run/work/job-start") + gh_budget - review_need - margin ))
+	if [ "$(date +%s)" -le $(( deadline + stop_s )) ]; then
+		pass "$1: the step ended within VENDOR_STOP_S ($stop_s s) of its deadline"
+	else
+		bad "$1: the step ended $(( $(date +%s) - deadline )) s past its deadline, over VENDOR_STOP_S ($stop_s s)"
+	fi
+	walk_lock "$1" "$(date +%s)"
 }
 
 # The job's time (Codex round 4 on #273), on GitHub's budget: only 20 s
@@ -388,13 +570,13 @@ fi
 lock_after "a fetch step past its deadline"
 # The job's budget is the deadline (Codex round 2 on #373): 32 s are left
 # before the review's REVIEW_NEED and the margin. A fetch that hangs is
-# stopped then, within the margin's 60 s for the step, and codex_pass's
-# lock_wait still has time after the review step's preparation.
+# stopped then, within the margin's VENDOR_STOP_S, and codex_pass's
+# lock_wait still has time after the review step's GET and preparation.
 t0=$(date +%s)
 T_AGO=$(( gh_budget - review_need - margin - 32 )) FORGE=github run_fetch hang
 took=$(( $(date +%s) - t0 ))
 hung=$(cat "$bin/hung" 2>/dev/null || echo none)
-if [ "$rc" -ne 0 ] && [ "$took" -le $(( 32 + 60 )) ] && [ "$hung" != none ] && ! kill -0 "$hung" 2>/dev/null &&
+if [ "$rc" -ne 0 ] && [ "$took" -le $(( 32 + stop_s )) ] && [ "$hung" != none ] && ! kill -0 "$hung" 2>/dev/null &&
 	has "$tmp/run/out" "vendor tree tree: could not fetch https://github.com/nxp-imx/tree at $pin: stopped for time" &&
 	[ ! -e "$tmp/run/deps.vendor-scratch" ]; then
 	pass "the job's budget as the deadline: a hung fetch is stopped and the step ends in ${took} s"
@@ -402,6 +584,22 @@ else
 	bad "budget deadline: rc=$rc took=$took hung=$hung $(tr '\n' ' ' < "$tmp/run/out")"
 fi
 lock_after "a fetch stopped at the job's deadline"
+# A tree is finished under the watchdog (Codex round 3 on #373): git ends,
+# but the finish (here chown) hangs past the deadline. The tree is dropped,
+# never finished after it, and the step ends within VENDOR_STOP_S.
+t0=$(date +%s)
+T_AGO=$(( gh_budget - review_need - margin - 32 )) FORGE=github run_fetch chownhang
+took=$(( $(date +%s) - t0 ))
+hung=$(cat "$bin/hung" 2>/dev/null || echo none)
+if [ "$rc" -ne 0 ] && [ "$took" -le $(( 32 + stop_s )) ] && [ "$hung" != none ] && ! kill -0 "$hung" 2>/dev/null &&
+	[ ! -e "$tmp/run/deps/vendor/tree@$pin" ] && [ ! -s "$tmp/run/work/vendor.md" ] &&
+	has "$tmp/run/out" "vendor tree tree: could not fetch https://github.com/nxp-imx/tree at $pin: stopped for time" &&
+	[ ! -e "$tmp/run/deps.vendor-scratch" ]; then
+	pass "a finish that hangs past the deadline: the tree is dropped, the step ends in ${took} s"
+else
+	bad "finish past the deadline: rc=$rc took=$took hung=$hung $(tr '\n' ' ' < "$tmp/run/out")"
+fi
+lock_after "a finish stopped at the job's deadline"
 # A step of 92 s ends 32 s in: a fetch that hangs is stopped then, killed.
 t0=$(date +%s)
 T_VENDOR_S=92 run_fetch hang
@@ -414,6 +612,29 @@ if [ "$rc" -ne 0 ] && [ "$took" -lt 50 ] && [ "$hung" != none ] && ! kill -0 "$h
 	pass "a fetch past the step's time is stopped in ${took} s and killed"
 else
 	bad "time out: rc=$rc took=$took hung=$hung $(tr '\n' ' ' < "$tmp/run/out")"
+fi
+
+# The whole way at its worst (Codex round 3 on #373): the fetch step ends
+# VENDOR_STOP_S past its deadline (60 s where lib.sh names none), then the
+# review's GET at its worst case and its preparation; codex_pass's lock_wait
+# still has a second.
+now=$(date +%s)
+echo $(( now - stop_s - (gh_budget - review_need - margin) )) > "$tmp/run/work/job-start"
+walk_lock "a fetch step that ends VENDOR_STOP_S ($stop_s s) past its deadline" "$now"
+
+# The continuation pass (the budget audit of Codex round 3 on #373): with
+# less time left than the first pass's limit, more= takes what is left, and
+# codex_pass's lock_wait for more + 30 + 440 s, a moment later, must still
+# leave 1 s (main's more= left 0 s and the lock wait always died).
+python3 -I "$check" extract "$wf" more "$tmp/more.sh" || bad "extract the continuation's more= lines"
+echo $(( $(date +%s) - (gh_budget - 30 - 440 - 1000) )) > "$tmp/run/work/job-start"
+if left=$(WORK="$tmp/run/work" FORGE=github bash -c 'set -euo pipefail; . "$WORK/lib.sh"; limit=2700
+	. "$1"
+	[ "$more" -lt "$limit" ] || { echo "more= was capped at $limit, not the time left"; exit 1; }
+	lock_wait $(( more + 30 + 440 ))' _ "$tmp/more.sh" 2>&1); then
+	pass "a continuation pass given the job's last time: its lock_wait still has $left s"
+else
+	bad "a continuation pass given the job's last time: its lock_wait dies ($left)"
 fi
 
 # A fetch step that never ran: the prompt still says so.
