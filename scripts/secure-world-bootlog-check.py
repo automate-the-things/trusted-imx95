@@ -37,6 +37,9 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 BL31_RE = re.compile(r"BL31:\s+v(\d+\.\d+(?:\.\d+)?)\((\w+)\):(\S+)")
 # OP-TEE core trace lines: <level letter>/TC: (core) and <level>/TA: (TAs).
 OPTEE_TRACE_RE = re.compile(r"(?<![A-Za-z])([EIDF])/T[CA]:")
+# Core traces only: a TA's log level is set apart from the core's, so a TA's
+# I/TA line says nothing about whether the core could print its warning.
+OPTEE_CORE_TRACE_RE = re.compile(r"(?<![A-Za-z])([EIDF])/TC:")
 OPTEE_VERSION_RE = re.compile(r"[EIDF]/TC:.*OP-TEE version:\s+(\S+)")
 INSECURE_RE = re.compile(r"configuration might be insecure")
 # Linux drivers/tee/optee/smc_abi.c: "optee: " messages (pr_fmt with KBUILD_MODNAME).
@@ -154,17 +157,17 @@ def check_optee_version(log, pins, out):
 
 def check_optee_insecure(log, out):
     warnings = sum(1 for line in log if INSECURE_RE.search(line))
-    levels = [m.group(1) for line in log for m in [OPTEE_TRACE_RE.search(line)] if m]
+    levels = [m.group(1) for line in log for m in [OPTEE_CORE_TRACE_RE.search(line)] if m]
     if warnings:
         out("FAIL", "optee-insecure",
             f"OP-TEE printed its insecure-configuration warning {warnings} time(s)")
     elif not any(level in "IDF" for level in levels):
         out("SKIP", "optee-insecure",
-            "OP-TEE printed no info-level line (core log level below 2), "
-            "so the warning could not print either")
+            "OP-TEE printed no info-level core line (core log level below 2; "
+            "TA lines do not count), so the warning could not print either")
     else:
         out("PASS", "optee-insecure",
-            "OP-TEE printed info-level lines and no insecure-configuration warning")
+            "OP-TEE printed info-level core lines and no insecure-configuration warning")
 
 
 def check_optee_debug(log, out):
