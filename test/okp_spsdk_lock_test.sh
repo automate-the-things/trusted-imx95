@@ -183,7 +183,7 @@ s = s + s[i:]'
 run_scratch dup
 expect_fail "a duplicated name fails and is named" "zipp" "appears twice"
 
-scratch uuuver 's = s.replace("`libuuu` 1.5.243", "`libuuu` 1.5.199", 1)' architecture.md
+scratch uuuver 's = s.replace(" 1.5.243", " 1.5.199", 1)' architecture.md
 run_scratch uuuver
 expect_fail "architecture.md with another libuuu version fails and names document and version" "architecture.md" "1.5.199"
 
