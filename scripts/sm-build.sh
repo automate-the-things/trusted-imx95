@@ -197,6 +197,8 @@ build() {
 		die "the AP-S grants differ from system-manager/ap-s-grants.txt"
 	"$root/scripts/sm-grants-check.sh" --secure-window "$tree/${pin[sm_config_file]}" "$win_base" "$win_end" >&2 ||
 		die "a DDR grant other than AP-S's overlaps the secure window $win_base to $win_end"
+	"$root/scripts/sm-pd-map-check.sh" "$patches_dir/../power-domains.txt" "$tree/${pin[sm_config_file]}" >&2 ||
+		die "system-manager/power-domains.txt does not hold for the patched ${pin[sm_config_file]}"
 	if ! (cd "$tree" && export SOURCE_DATE_EPOCH="$epoch" SM_CROSS_COMPILE="$cross" PATH="$out/shim:$PATH" &&
 		make config="${pin[sm_config]}" cfg &&
 		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" all) >"$log" 2>&1; then
