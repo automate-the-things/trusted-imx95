@@ -45,18 +45,20 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
 ## Measured-boot gaps
 
 None is closed by this configuration; `CFG_TA_MEASURED_BOOT` stays off. The gaps listed in
-[README.md](README.md#measured-boot) all stand:
+[README.md](README.md#measured-boot) all stand, read at the pinned sources in
+[measured-boot.md](measured-boot.md):
 
-- Boot ROM and enclave (AHAB): no event log known; verification is not a measurement.
-- System Manager (M33): no known event log.
-- Cortex-M7 image: measured only by whatever loads it, if at all.
-- U-Boot SPL: runs before BL31 and OP-TEE; could only add to a log a later stage forwards.
-- TF-A BL31: whether the i.MX 95 port builds TF-A's measured-boot event log is unconfirmed.
-- OP-TEE OS and early TAs: not measured by any stage.
-- U-Boot proper: needs `CONFIG_TPM2_FTPM_TEE` (unconfirmed for the BSP) and, with REE FS, has no NV path.
+- Boot ROM and enclave (AHAB): no event log known; verification is not a measurement. **unconfirmed (board)**.
+- System Manager (M33): no event log at the pinned imx-sm; nothing measures it.
+- Cortex-M7 image: loaded by the ROM and enclave flow; no stage measures it.
+- U-Boot SPL: loads BL31, OP-TEE and U-Boot from the second container and logs nothing; there is no BL2.
+- TF-A BL31: the i.MX 95 port does not build TF-A's measured boot (`MEASURED_BOOT := 0`, no BL2).
+- OP-TEE OS and early TAs: not measured by any stage; `CFG_CORE_TPM_EVENT_LOG` is off, so no log is forwarded.
+- U-Boot proper: the BSP's defconfig does not build `CONFIG_TPM2_FTPM_TEE`, and with REE FS it has no NV path.
 - Linux kernel and initramfs: measured only once `/dev/tpmrm0` exists, so anything before `tee-supplicant` is
-  measured only if U-Boot extended it.
-- Linux user space (IMA): whether IMA is built is `hsm-self-defence`'s open question.
+  measured only if U-Boot extended it; no firmware event log reaches the kernel.
+- Linux user space (IMA): IMA starts in TPM-bypass and does not extend PCR 10
+  ([ima.md](../hsm-self-defence/ima.md)).
 
 ## What the build host showed
 
