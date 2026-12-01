@@ -8,8 +8,8 @@
 #    with the grants check OK, and fails on a widened grant or a test grant.
 # 2. The committed allowlist gives the M7 its SCMI agent, channels and mailbox,
 #    its core and its power domain, and no test grant.
-# 3. The row's documents hold as SPEC.md writes the row: the approval after the
-#    survey of #167, the power domains and PHYs of hsm-self-defence, and the
+# 3. The row's documents hold as SPEC.md writes the row: the approval that
+#    follows #167, the power domains and PHYs of hsm-self-defence, and the
 #    System Manager documentation listed as missing, and IMX95RM Rev. 7 as held.
 #
 # Offline. The integration image has neither curl nor perl: the fake imx-sm
@@ -205,7 +205,7 @@ holds() { [[ $(<"$1") == *"$2"* ]]; }
 ROW='| system-manager-config | '
 expect "SPEC.md: the row is there" holds "$SPEC" "$ROW"
 for s in "The configuration of NXP's System Manager on the Cortex-M33, which stays NXP's code." \
-	"The configuration change is approved after the survey of #167 (owner rulings 1243 and 1244): it follows that survey." \
+	"The configuration change is approved and follows the findings of #167." \
 	"It gives the Cortex-M7 firmware of trusted-firmware's \`imx95\` row its clocks, power and resources through SCMI, and the power domains and PHYs that \`hsm-self-defence\` acts on." \
 	"The System Manager's documentation and IMX95RM are not in [references/](references/README.md) and are listed as missing." \
 	"[system-manager-config/architecture.md](system-manager-config/architecture.md)"; do

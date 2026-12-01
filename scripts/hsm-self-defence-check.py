@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """hsm-self-defence-check.py <root>: the hsm-self-defence row holds as written.
 
-The owner answered item 372 (a) on 2026-11-30: the Cortex-A55 tamper detector
+The Cortex-A55 tamper detector
 (#283) and the IMA log (#284) are built here; the NPU model is a later row. The
 parts that need trusted-firmware's or go-xkms's rows or system-manager-config
-stay blocked (owner rulings 1243 and 1244, #26). This check proves the tree
+stay blocked (#26). This check proves the tree
 keeps it that way: docs/SPEC.md states the row as written and in progress,
 ROADMAP.md says the same, docs/references/README.md lists it under the missing
 documents, and nothing builds hsm-self-defence/ beyond the detector: no build
@@ -25,12 +25,12 @@ TARGET = re.compile(r"^([A-Za-z0-9_.%/-]+)\s*:(?!=)")
 ROW = "hsm-self-defence"
 STATUS = "in progress"
 OPENING = ("The Cortex-A55 tamper detector and the IMA log are built in this repository "
-           "(owner, item 372 (a), 2026-11-30); the NPU model is a later row.")
+           "(#283, #284); the NPU model is a later row.")
 FOLDER = "[hsm-self-defence/](hsm-self-defence/README.md)"
 # What the row says, phrase by phrase (docs/SPEC.md, Features).
 PHRASES = [
     "The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` "
-    "stay blocked until those rows land (owner rulings 1243 and 1244, #26), and "
+    "stay blocked until those rows land (#26), and "
     "`make hsm-self-defence-check` refuses any build of them.",
     "The HSM device side of the tamper response",
     "trusted-firmware's `hsm-self-defence` row enforces on the Cortex-M7",
@@ -38,12 +38,12 @@ PHRASES = [
     "NXP's System Manager, whose configuration is this repository's (`system-manager-config`)",
     "the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown",
     "gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files",
-    "are with the owner to download",
+    "are still to be obtained",
 ]
 # The only make targets and scripts the row's name may carry: this check.
 ALLOWED_TARGETS = {"hsm-self-defence-check", "integration-test-hsm-self-defence"}
 ALLOWED_SCRIPTS = {"hsm-self-defence-check.py"}
-# ROADMAP.md's words for the row (item 372 (a)) and its NPU model sub-line.
+# ROADMAP.md's words for the row and its NPU model sub-line.
 ROADMAP_WORDS = [
     "in progress: the A55 tamper detector (#283) and the IMA log (#284)",
     "the M7-facing parts blocked on the lower rows",
@@ -208,7 +208,7 @@ def main(argv):
         else:
             _, status, req, folder = cells
             r.check(status == STATUS, f"SPEC.md: the row is {STATUS}", f"status is '{status}'")
-            r.check(req.startswith(OPENING), "SPEC.md: the row opens with item 372 (a)",
+            r.check(req.startswith(OPENING), "SPEC.md: the row opens with the built parts",
                     f"requirements do not open with '{OPENING}'")
             for p in PHRASES:
                 r.check(p in req, f"SPEC.md: the row says '{p}'", "phrase missing")

@@ -4,7 +4,7 @@
 The hsm-device-protocol row of docs/SPEC.md as a fail-closed check of a
 repository tree. The row is the device side of go-xkms's hsm-device-protocol:
 go-xkms defines the wire protocol and implements xkmsd, and this repository
-never does (SPEC Boundaries; owner rulings 1243 and 1244, #24). The check
+never does (SPEC Boundaries, #24). The check
 decides whether a tree keeps that boundary and states the row's facts; it
 talks to no board and to no xkmsd.
 
@@ -12,9 +12,9 @@ Checks, each one line of output:
 
 - B1 row: the SPEC row `hsm-device-protocol` exists and states its facts: go-xkms
   defines the protocol, the two 1 GbE ports and the 10 GbE card on the
-  Slim-SAS connector (UM12527 section 1.2 Table 1, section 2.18), the card is
+  Slim-SAS connector (UM12527 sections 1.2 and 2.18), the card is
   not in the kit and its documentation is missing, go-xkms #1521 owns the open
-  questions, and the HSM is an xkmsd node (rulings 1243 and 1244).
+  questions, and the HSM is an xkmsd node (decided, #24).
 - B2 missing: docs/references/README.md lists UM12527 and lists the 10 GbE
   expansion card documentation as missing, for the hsm-device-protocol row.
 - B3 no-protocol: no file in the tree defines a wire protocol (protocol schema
@@ -58,18 +58,18 @@ ROW_FACTS = (
     ("go-xkms defines the protocol", "which go-xkms defines"),
     ("the two 1 GbE ports", "two 1 GbE ports"),
     ("the 10 GbE card on the Slim-SAS connector", "10 GbE expansion card on the Slim-SAS connector"),
-    ("the UM12527 citation", "UM12527 §1.2 Table 1, §2.18"),
+    ("the UM12527 citation", "UM12527 §1.2, §2.18"),
     ("the card is not in the kit", "not in the board kit"),
     ("the card's documentation is missing", "documentation is missing"),
     ("go-xkms #1521 owns the open questions", "go-xkms #1521"),
-    ("the HSM is an xkmsd node", "rulings 1243 and 1244"),
+    ("the HSM is an xkmsd node", "(decided, #24)"),
     ("the protocol is never defined here", "never defines"),
 )
 
 # Facts whose reference must sit in the same sentence or bullet as the statement
 # itself: (what, reference, statement pattern).
 ROW_SENTENCES = (
-    ("the HSM is an xkmsd node", "rulings 1243 and 1244", re.compile(r"\bHSM is an xkmsd node\b", re.IGNORECASE)),
+    ("the HSM is an xkmsd node", "(decided, #24)", re.compile(r"\bHSM is an xkmsd node\b", re.IGNORECASE)),
     ("go-xkms #1521 owns the open questions", "go-xkms #1521", re.compile(r"\bopen questions\b", re.IGNORECASE)),
 )
 # A sentence ends at ., ! or ? followed by whitespace, whatever the next character is
