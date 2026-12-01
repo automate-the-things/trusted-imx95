@@ -72,6 +72,9 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - The release boot container carries the M7 image; a container without it fails acceptance
   ([signing-pipeline.md](../boot-container/signing-pipeline.md)).
 - No logical machine other than the M7's is a safety execution environment (S-EENV).
+- A watchdog the configuration assigns supervises nothing until the software on that core starts it. The M7's
+  watchdog (`WDOG5`) counts as supervision only once the M7 firmware (trusted-firmware's `imx95` row) is shown to
+  start and feed it.
 - After any power-down of the M7 its image is reloaded and authenticated again before it runs; TCM contents are not
   assumed to survive.
 - The tamper response cuts the network through `LMM_SHUTDOWN` of the A55 machine (LM2), with a system power-state
@@ -98,6 +101,9 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   Linux never resets or powers off the system, and never boots, stops, suspends or re-vectors the M7.
 - Only the owner of an M7 or System Manager resource holds power, clock, CPU, pin, reset or performance rights on it
   (the M7's power domain, clocks, CPU and watchdog clock; the PMIC I2C pins; the M7's pins).
+- In a production configuration AP-NS does not own the debug-port pins (`PIN_DAP_*`), since it could remux them;
+  they go to the System Manager or stay unowned. A development configuration may leave them with Linux. The pinned
+  file's owner of these pins is not yet checked.
 - AP-NS holds no voltage-protocol grant, and cannot move the trip points of, or switch off, a sensor the M7 watches.
 - No agent holds a base-protocol grant over another agent.
 - No object is held at exclusive or full rights by two agents unless the reviewed list names the hand-over; neither
@@ -119,7 +125,12 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   A55. A low-power mode that breaks either rule is blocked.
 - No power-down of a mix whose enclave behaviour across it is unconfirmed.
 - Wake sources are only those the product needs; no debug or removable-media wake.
-- Automatic low-power entry (`auto=`) stays unset.
+- No logical machine boots automatically on an event an attacker can cause, such as a button press: the `auto=` key
+  stays unset on every LM line.
+- Secrets the A55 leaves in DDR across a suspend are guarded only by the TRDC carve-outs while it sleeps, with no
+  protection against cold-boot reads; whether they are cleared before suspend is open, and A55 suspend is not enabled
+  for a release until it is decided.
+- A low-power mode is enabled only with board evidence that a request to suspend the M7 while the A55 runs is refused.
 
 ### Production build
 

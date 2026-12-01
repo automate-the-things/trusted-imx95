@@ -163,7 +163,7 @@ This custody does not rely on a blob being useless on another device.
   word range; the width differs between silicon revisions. If the revision cannot be identified,
   it stops.
 - It writes only when the life cycle reads OEM open and every word in the range reads either zero or its expected
-  value. Any other value makes the part an engineering sample that is never closed.
+  value. Any other value makes the part an engineering sample: it is physically marked as one and never closed.
 - The expected hash is computed from the SRK table in the signed image to be shipped. It is compared with a second
   computation made independently from the SRK public keys ([srk-hash-check.md](srk-hash-check.md)), and with the
   words to be written, in the order the device reads them.
@@ -239,3 +239,8 @@ a tool whose location variable is unset.
 
 - Which side calls the enclave's HSM API, the Cortex-A55 Linux side or the Cortex-M7: open, under
   `secure-key-handling` ([SPEC.md](../SPEC.md)).
+- Which life-cycle attribute an imported production key carries. One that also allows OEM open lets the key answer the
+  pre-close check, but leaves it usable on a part that is still open; one that allows only OEM closed keeps it unusable
+  there, and the pre-close check then cannot exercise it.
+- Who is present at a ceremony that uses the SRK keys or the import master key: one operator, or two people under dual
+  control with a witness who signs the log.

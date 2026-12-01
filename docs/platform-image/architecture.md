@@ -114,6 +114,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 
 - An update's signature is verified before anything is written to the device. The update signing key is held in the
   HSM and is separate from the SRK keys.
+- One update signature covers the whole release as a single unit, so parts signed separately cannot be combined into a
+  release that was never built.
 - An update never leaves the device without a bootable image: the previous good image stays bootable until the new one
   has booted and been marked good.
 - Downgrades are refused. AHAB's version check covers the boot containers only, so the kernel and root file system need

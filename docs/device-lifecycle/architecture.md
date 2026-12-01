@@ -50,6 +50,8 @@ provisional with the rest of this file. They fix no root, binding or wire format
 - The enclave attestation and the EK are two items bound only by the session that carries them. That binding does not
   prove that both come from the same device, so a verifier does not treat it as proof (see
   [Open items for go-xkms](#open-items-for-go-xkms)).
+- An attestation-key certificate in the TPM's attestation format does not by itself show that the attestation key
+  sits in the same TPM as the EK. That binding is shown from outside the TPM, never taken from the certificate alone.
 - The fTPM's EK derives from a seed in secure-world storage, not from the chip: wiping that storage changes the EK, and a
   copy of it carries the same EK to another board. An EK alone is therefore never evidence of a particular chip, and a
   factory record of an EK is only as trustworthy as the place that made it.
@@ -60,6 +62,8 @@ provisional with the rest of this file. They fix no root, binding or wire format
   other party sends the device a private key does not meet this row.
 - Possession is proved by the request's own signature over the key; the evidence that the key is enclave-held and of
   the device's state is carried with the request, not assumed.
+- The attestation evidence names the requested public key, directly or by a reference a verifier can check. Evidence
+  that does not cover the requested key is not accepted for the request.
 
 ### Life cycle and decommission
 

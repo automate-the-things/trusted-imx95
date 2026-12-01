@@ -173,7 +173,8 @@ step that breaks one stops; none of them is waived for a test.
 - OP-TEE derives its hardware unique key from the enclave (OP-TEE 4.9.0 or later); a constant-key fallback is never
   built, since it leaves stored objects copyable between devices.
 - REE FS storage alone has no rollback protection. A TA counts as revoked only after its successor has loaded and the
-  new version floor has persisted.
+  new version floor has persisted in storage with rollback protection (RPMB); a floor kept on the REE file system alone
+  can be rolled back with it, and revokes nothing.
 - The board's keys of the `secure-key-handling` row stay in the enclave's key store
   ([secure-key-handling/](../secure-key-handling/architecture.md)): none is kept in OP-TEE storage, and none moves into
   the fTPM or PKCS#11 TAs. The fTPM's own keys are not board keys: its endorsement key and any attestation key are the

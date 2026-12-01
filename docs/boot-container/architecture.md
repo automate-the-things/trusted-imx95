@@ -110,12 +110,17 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   kept outside it. The build's own output is never the reference, and a missing record is a rejection
   ([signing-pipeline.md](signing-pipeline.md#policy-check)). The reference values state explicitly that no SRK is
   revoked and what the current floor is.
+- A container is accepted only when all three host stages pass: signature verification, the comparison with the
+  approved trust anchor, and the revocation and version policy. Passing one or two of them never accepts it. The
+  procedure accepts no container for a real device until every negative fixture has been rejected at its named stage,
+  with the pinned tool versions.
 - The host checks C2 to C4 (wrong SRK table, revoked key, lower version) are policy checks only; a board does not
   confirm them until it is closed.
 - A board run while OEM open is diagnostic only, never evidence of the signing root
   ([boot-image.md](boot-image.md#what-step-c-on-the-board-would-check)). Before close, the SRK hash is fused while
   open and a signed image must boot with an empty enclave event log (IMX95RM Rev. 7 §13.17). Any board run is the
-  owner's call.
+  owner's call. The enclave event expected from a board run before the fuses are written is recorded from that board,
+  never assumed.
 - An event-log decoder reports an unknown event code raw, never drops it, and a pass/fail verdict fails on any unknown
   code. The decoder uses the i.MX 95 life-cycle decode, not another chip's.
 - Writing a container to a board's boot media writes only the known-good file that has booted, identified by its
