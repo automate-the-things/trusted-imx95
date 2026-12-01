@@ -2209,8 +2209,10 @@ jobs:
           # which excludes each pull-request event and every other branch. Nothing is
           # simulated: an arbitrary branch name, a list element's expression and a
           # server_url that is not github.com stay unknown by never being read.
+          # v1.64 (#347): preflight's v1.49 selection, which read
+          # vars.CI_PREFLIGHT_RUNS_ON, is withdrawn with it; preflight is literal
+          # ubuntu-latest, so that expression is no longer accepted anywhere.
           SELECT_OK = {
-              "github.server_url == 'https://github.com' && (!startsWith(github.event_name, 'pull_request') || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_PREFLIGHT_RUNS_ON || '[\"self-hosted\",\"linux\",\"x64\",\"bigdisk\"]') || 'ubuntu-latest'",
               "github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk'",
               "github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '\"ubuntu-latest\"') || 'ci-gate'",
           }
