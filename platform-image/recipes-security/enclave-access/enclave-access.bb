@@ -5,7 +5,7 @@
 #
 # It creates the group only: no user, no login, no home and no service unit.
 # xkmsd and its unit are go-xkms's recipe, which does not exist yet.
-SUMMARY = "udev rule reserving the enclave node for the xkmsd group"
+SUMMARY = "udev rule reserving the enclave node for the xkmsd group (proposed)"
 # MISSING: no license is chosen for image configuration; documentation only.
 LICENSE = "CLOSED"
 

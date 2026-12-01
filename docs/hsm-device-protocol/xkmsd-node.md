@@ -35,8 +35,8 @@ Each item is proposed unless its status says decided.
 
 | # | Requirement | Status | Source |
 |---|---|---|---|
-| R1 | xkmsd runs on the A55 Linux side of the platform image | decided | SPEC rows `platform-image`, `hsm-device-protocol` |
-| R2 | xkmsd performs key operations through the enclave HSM API; the A55 is the caller | decided | SPEC row `device-lifecycle` |
+| R1 | xkmsd runs on the A55 Linux side of the platform image | decided | owner decision (#24); SPEC rows `platform-image`, `hsm-device-protocol` |
+| R2 | xkmsd performs key operations through the enclave HSM API; the A55 is the caller | decided | owner decision (#24); SPEC row `device-lifecycle` |
 | R3 | The image carries the enclave driver. NXP's tree has it, mainline does not, so the image builds on NXP's kernel tree or carries its patches | proposed | SPEC row `platform-image` |
 | R4 | The user-space enclave library is pinned by tag and commit with the kernel of the same BSP release | proposed | `platform-image/manifest.lock` |
 | R5 | The key store blob storage has a place on the image, and a key update counts as committed only when the enclave acknowledges both the strict-operation flag and the monotonic-counter flag | proposed | SPEC row `secure-key-handling` |

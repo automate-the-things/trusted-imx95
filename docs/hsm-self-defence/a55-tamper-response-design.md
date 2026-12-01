@@ -1,8 +1,9 @@
 # hsm-self-defence: the A55 HSM service's tamper response (design note)
 
-Status: design note (issue #26). Documentation only, and **provisional**. Nothing here was
-run on a board. No key, fuse or zeroisation procedure is described. The message contract
-is the one the A55 parser implements; a fact not yet confirmed is marked **unconfirmed**.
+Status: design note, **proposed** (issue #26). Documentation only, and **provisional**.
+Nothing here was run on a board. No key, fuse or zeroisation procedure is described. The
+message contract is **proposed**, not decided; the A55 parser implements it as proposed. A
+fact not yet confirmed is marked **unconfirmed**.
 
 Scope: what the Cortex-A55 Linux side does when the Cortex-M7 runs its tamper response.
 
@@ -58,7 +59,7 @@ hands the service one byte buffer; the service does not know which channel produ
 
 ## The tamper-event message contract
 
-A fixed-size, little-endian, versioned record. Version 1 is 28 bytes.
+A fixed-size, little-endian, versioned record. **Proposed.** Version 1 is 28 bytes.
 
 ### Fields
 
@@ -223,7 +224,7 @@ Rules:
 
 ## Code
 
-Portable C99, host-tested, no enclave call and no device (issue #26):
+Status: **proposed**. Portable C99, host-tested, no enclave call and no device (issue #26):
 
 - `hsm-self-defence/a55/tamper_event.c` and `.h`: the parser. It returns the reject names
   of checks 1 to 10; an unknown event code passes it; the replay check (11) needs the last
@@ -253,7 +254,7 @@ Every item is to be validated on the board.
 
 ## Open questions
 
-Earlier questions are in the [earlier design note](a55-self-defence-design.md).
+All proposed; none is answered here. Earlier questions are in the [earlier design note](a55-self-defence-design.md).
 
 1. **Which channel carries the event?**
    - (a) A (SCMI notification, adapter record) as the trigger, D for the full record if it exists.

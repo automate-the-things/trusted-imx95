@@ -43,6 +43,10 @@ c_reqs() {
 		[ "$id" = "R$want" ] || echo "row $id out of order, want R$want"
 		case $status in decided | proposed) ;; *) echo "$id: status '$status' is not decided or proposed" ;; esac
 		[ -n "$src" ] || echo "$id: empty source"
+		# A decided row must cite the recorded decision; a proposal cannot be relabelled decided.
+		if [ "$status" = decided ] && [[ $src != *"owner decision (#"[0-9]*")"* ]]; then
+			echo "$id: decided without a recorded owner decision in its source"
+		fi
 		want=$((want + 1))
 	done < <(grep -E '^\| R[0-9]+ \|' "$1")
 	[ "$want" -gt 1 ] || echo "no requirement rows"
@@ -75,6 +79,8 @@ negative "dead link" c_links 's|\(\.\./SPEC\.md\)|(no-such-file.md)|'
 negative "row out of order" c_reqs '/^\| R3 \|/d'
 negative "unknown status" c_reqs '/^\| R4 \|/s/\| proposed \|/| maybe |/'
 negative "empty source" c_reqs '/^\| R5 \|/s/\| [^|]+ \|$/|  |/'
+negative "proposal relabelled decided" c_reqs '/^\| R5 \|/s/\| proposed \|/| decided |/'
+negative "decided row without its decision" c_reqs '/^\| R1 \|/s/owner decision \(#24\); //'
 negative "no header" c_reqs '/^\| # \| Requirement/d'
 
 finish
