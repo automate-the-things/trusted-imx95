@@ -110,7 +110,8 @@ S7 was read only at heading level; no claim above rests on it.
 - The kernel tty Kconfig (`RPMSG_TTY`) and the mainline `drivers/remoteproc/Kconfig`: fetched, not read.
 - `unix(7)` (https://man7.org/linux/man-pages/man7/unix.7.html), `systemd.socket` and `sd_listen_fds` (https://www.freedesktop.org/software/systemd/man/latest/systemd.socket.html): fetched, not read.
 - OP-TEE architecture and porting pages on the tee-supplicant, `/dev/tee*` and `/dev/teepriv0` nodes: fetched, not read.
-- i.MX 95 Reference Manual and NXP i.MX Linux release notes: not public or not read.
+- IMX95RM, i.MX 95 Applications Processor Reference Manual: Rev. 7 is held since 2026-11-30 ([references/README.md](../references/README.md)), but it was not read for this survey.
+- NXP i.MX Linux release notes: not read.
 
 ## Questions for the owner
 
