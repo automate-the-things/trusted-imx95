@@ -2,7 +2,7 @@
 # ci.yml's merge queue wiring (ci-template v1.64, #347): the merge_group
 # trigger and the jobs and gate that run on it, checked by the template's own
 # tests, copied unchanged to test/testdata/merge-queue-tests.py from handbook
-# commit 6d217fc. That script reads ci.yml from the parent of its own
+# commit 32e4d41. That script reads ci.yml from the parent of its own
 # directory, so it runs here on a copy laid out that way.
 set -uo pipefail
 # shellcheck source=test/lib.sh
