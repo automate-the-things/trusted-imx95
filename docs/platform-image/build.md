@@ -1132,6 +1132,80 @@ so no cause is open. The row's reproducibility question is answered for
 `trusted-imx95-image` at main `028c949`; the image stays provisional (the BSP
 baseline is the owner's, #14) and was not flashed.
 
+### Tenth `--repro` run: the IMA inputs (#284), the two builds identical, every change tied to an IMA input
+
+Date: 2026-11-30, in a new container. Main at `b02909d` (#288 added IMA). The
+platform inputs changed since run 9 are the IMA ones only (`git diff --stat
+028c949 b02909d -- platform-image scripts`): `ima.cfg` in the linux-imx
+bbappend, the `trusted-imx95-ima-policy` recipe (`/etc/ima/ima-policy`) in the
+image, the systemd bbappend (`PACKAGECONFIG` keeps `ima`), and
+`kernel-required.txt` and `hsm-self-defence-check.py`, which the build does not
+read. `BB_NUMBER_THREADS=16`, `PARALLEL_MAKE="-j 16"` (the container's quota is
+16 CPUs). Build, download and host-tool directories were fresh, under `<build
+dir>`, outside the clone. `ARGS=--check` passed. No script or recipe change was
+needed.
+
+Build 1 (stamp `20261130184039`) attempted 4879 tasks (run 9: 4861; the
+policy recipe adds the rest), all succeeded, in 7520 s. Build 2 (stamp
+`20380119031407`, its own `SSTATE_DIR`) attempted 4879 tasks, all succeeded,
+and finished at 22:56Z. The compare gives `platform-image-repro: OK, 6
+artefacts identical`. The output was published to the artefacts directory.
+Build 1 and build 2 give the same values in every row below, so one column
+stands for both.
+
+Run 9's inputs were also rebuilt in this container: a `git worktree` of
+`028c949` outside the clone, its own build directory and `SSTATE_DIR`, build
+2's cache as `SSTATE_MIRRORS` (a `site.conf`, so `ALLOW_DIRTY=1`; recorded
+dirty), stamp `20380119031407`. It attempted 4861 tasks, 4647 restored, all
+succeeded. Its wic is run 9's, byte for byte: `.wic.zst` `337c1853...`, whole
+`165c80e7...`, every region in run 9's table, `Image` `1185e14d...`. So
+three containers now give the same image at those inputs. The rebuild is also
+the reference for the file-level comparisons below.
+
+| | Run 9 (and run 9's inputs rebuilt here) | Run 10, builds 1 and 2 |
+| --- | --- | --- |
+| `.wic.zst` | `337c18530ff00e93b864d9f17c541040e3462a0e1dbb2ee13400e51338f64c2f` | `c1b96430254539053d71472f7787ea1779c748a2bca0e66a7aa16c065a0f19ee`, differs |
+| wic, decompressed, 1686127616 bytes | `165c80e70ba49fc8dcc8eb496bbbfcf7b4d60797f7d6b9b1d3e19b2fc0644cf1` | `fb81710bef3d0af62ec61802738eea03bb265b16be4412a2bd19444224e7d628`, differs (same size) |
+| kernel `Image` (boot FAT) | 39029248 bytes, `1185e14d84dfa57e73adf0725c7444f4707d1e619ad003cca4c8eeb51dfa8fe0` | 39160320 bytes, `4d8752982f2d0938ac4125c8e2e182ea8c5c83afd3569e1fe49b59f1f8dda801`, differs: `ima.cfg` |
+| kernel `.config` | `6b2451b7b6737f0d113b7f4f1a81a3c800a5cc2f6e691781ba0317de71618691` | `571ec87fb7015dbbe69f73a62c08937a55ba852a507c5cd8dee2f72138bad717`, differs: `ima.cfg` |
+| before partition 1 (0-16383: GPT, imx-boot) | `8fb12be2eae381dbdf566ce5e5dc008f3ed28aaa30b9583392117e2b098992d1` | the same |
+| partition 1 `boot`, FAT (16384-540671) | `e9c2e146951aa1090d2754653bd31e37826e9f769f1cc5082a9b3ee7574409aa` | `e3bd2406af2014da63db0a64485b7264abd1b77607b8cbee5329d05e42af4fd2`, differs: `Image` only |
+| partition 2 `root`, ext4 (540672-2637823) | `dc7e4859574f1a1b56fafda8fbef9ff76dae24590b86d8946cca9245dc267d86` | `ad72f3b5e338c230a536784894e6fe68a9ea1b12b2d077c3e81c9c7d10152130`, differs: `/etc/ima/ima-policy` only |
+| partition 3 `xkms-state` (2637824-3162111) | `fbd18fcf9730570480ad3afb157786f45c93cb591421b7598efcddb73cde21fc` | the same |
+| partition 4 `tee-data` (3162112-3293183) | `2be8b2b0e9c45fca116740852f8265c26d3d2efee47f004c043759f28963005c` | the same |
+| after the last partition (3293184-3293217, backup GPT) | `9cae26e84a1029de69896bfb39345532beac79b03cccfd8fb483f757231f5ed1` | the same |
+
+The partition table (`sgdisk -p`) is unchanged: the same four partitions at
+the same sectors. Each changed region, against run 9's inputs rebuilt here:
+
+- Boot FAT: the 12 files were copied out with `mcopy` and compared one by one.
+  Only `Image` differs. The ten dtbs and `tee.bin` are identical (the ten dtbs
+  concatenated in C-locale name order: `8e628d16...` in both). The `.config`
+  diff is the `ima.cfg` options (`IMA`, PCR 10, `ima-ng`, SHA-256 default
+  hash, `IMA_READ_POLICY`, `IMA_APPRAISE` and `IMA_WRITE_POLICY` not set, and
+  the defaults IMA brings) plus three options IMA's own `select`s set
+  (`security/integrity/ima/Kconfig` of the pinned kernel, lines 9, 11 and 14):
+  `CRYPTO_SHA1` from `m` to `y`, `SECURITY_PATH=y`, and `TCG_CRB=y` (selected
+  when `TCG_TPM` and `ACPI` are set; it was not set before). `Image` grows by 131072 bytes.
+- Root ext4: the two rootfs archives were compared member by member (content
+  digest, type, mode, owner, link target, mtime). Of 2786 and 2788 members the
+  only difference is two added members, `./etc/ima` and
+  `./etc/ima/ima-policy` (1008 bytes, mode 0644, root, mtime
+  `SOURCE_DATE_EPOCH`). In the ext4 the file's content equals the layer's
+  `ima-policy` (`4d47adef...`). `dumpe2fs -h` differs only in free blocks and
+  free inodes (two fewer of each: the directory and the file) and the
+  superblock checksum. The UUID, sizes and features are the same. Nothing
+  else in the root file system changed: systemd's files are byte-identical,
+  so the systemd bbappend's `PACKAGECONFIG` change (`ima` was already in
+  OE-core's default list) changes no built file.
+
+Result: with the IMA inputs the image stays reproducible. The two builds of
+this run are identical, on two stamps years apart. Every region that differs
+from run 9 is explained by an IMA input: the boot FAT by `ima.cfg` through the
+kernel `Image`, and the root file system by `/etc/ima/ima-policy`. The other
+regions are unchanged. No region is unexplained, so no cause is open. The
+image stays provisional (#14) and was not flashed.
+
 ## Checking an output directory (provisional)
 
 `scripts/platform-image-verify.sh [--allow-dirty] OUT [LOCK]`, or
