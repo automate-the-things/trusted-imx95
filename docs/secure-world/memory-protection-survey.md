@@ -170,6 +170,9 @@ to the DT it is handed); this lane did not trace where. If Linux did touch the w
 would block the access; the effect would be a bus fault rather than a leak, but the reservation is still
 needed for a working system.
 
+The offline check for this, and a re-read of the tree at the pinned linux-imx commit, are in
+[linux-reservations.md](linux-reservations.md).
+
 ## 8. Inline DDR encryption
 
 **Not found in public sources.** None of the surveyed sources configures, enables or names an inline
