@@ -417,7 +417,9 @@ phase_inventory() {
 
 nf_throwaway() {
 	local d=$nf_dir
-	[ -s "$d/throwaway-client.crt" ] && return 0
+	# made once per run; a reused work dir has the certificates but not the
+	# keys (removed on exit), so any missing file means all are made again
+	[ -s "$d/throwaway-client.crt" ] && [ -s "$d/throwaway-client.key" ] && [ -s "$d/throwaway-ca.crt" ] && return 0
 	(
 		umask 077
 		printf 'extendedKeyUsage=clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' >"$d/throwaway.ext"
@@ -463,7 +465,15 @@ nf_judge() {
 		;;
 	401 | 403) nf_pass "$label: refused with $code"; return ;;
 	000) ;;
-	*) nf_info "$label: answered $code (neither 2xx nor 401/403)"; return ;;
+	*)
+		# a public route may answer anything; on an auth route nothing is proven
+		if [ "$cls" = public ]; then
+			nf_info "$label: public route answered $code"
+		else
+			bi_fail "$label: answered $code, neither a refusal (401/403) nor 2xx: inconclusive"
+		fi
+		return
+		;;
 	esac
 	case $rc in
 	35 | 52 | 55 | 56 | 16 | 92) nf_pass "$label: refused at the TLS layer (curl rc $rc)" ;;
@@ -493,6 +503,7 @@ phase_rest() {
 	res=$(nf_curl http "$rest_port" GET "${NF_PROBE_PATH:-/}")
 	case ${res% *} in
 	2??) bi_fail "rest: plain HTTP to the TLS port $rest_port answered ${res% *}" ;;
+	000) case ${res#* } in 6 | 7 | 28) bi_fail "rest: plain HTTP to the TLS port $rest_port: no answer (curl rc ${res#* }); nothing proven" ;; *) nf_pass "rest: plain HTTP to the TLS port $rest_port got no 2xx (status 000, curl rc ${res#* })" ;; esac ;;
 	*) nf_pass "rest: plain HTTP to the TLS port $rest_port got no 2xx (status ${res% *}, curl rc ${res#* })" ;;
 	esac
 }
@@ -505,10 +516,18 @@ nf_grpc_judge() {
 		bi_fail "$1: key list succeeded"
 		return
 	fi
+	# a PASS needs the server's own refusal: a gRPC Unauthenticated or
+	# PermissionDenied status, or a TLS alert from the server about the client
+	# certificate. Anything else (bad flags, our CA, no answer) proves nothing.
 	case $3 in
+	*"code = Unauthenticated"* | *"code = PermissionDenied"* | \
+		*"remote error: tls: certificate required"* | *"remote error: tls: bad certificate"* | \
+		*"remote error: tls: unknown certificate authority"*)
+		nf_pass "$1: refused (${3:0:160})"
+		;;
 	*x509:* | *"certificate signed by unknown authority"*) bi_fail "$1: xkmsctl could not verify the server (check --tls-ca); nothing proven: ${3:0:200}" ;;
 	*[Cc]onnection\ refused* | *[Nn]o\ route* | *[Ii]/[Oo]\ timeout* | *[Dd]eadline\ exceeded*) bi_fail "$1: no answer on the gRPC port: ${3:0:200}" ;;
-	*) nf_pass "$1: refused (${3:0:120})" ;;
+	*) bi_fail "$1: failed, but not with an authentication refusal (exit $2); nothing proven: ${3:0:200}" ;;
 	esac
 }
 
@@ -607,7 +626,7 @@ nf_unauth_probe() {
 }
 
 phase_flood() {
-	local pid0 pid1 st1 fd0 fd1 fp t0 t1 t max ports=("$rest_port") out unauth
+	local pid0 pid1 st1 fd0 fd1 fp t0 t1 t max ports=("$rest_port") out unauth held
 	[ "$grpc_port" = "$rest_port" ] || ports+=("$grpc_port")
 	pid0=$(bi_mainpid 2>/dev/null) || pid0=""
 	case $pid0 in '' | 0 | *[!0-9]*) bi_fail "flood: $BI_UNIT is not running before the flood (MainPID '$pid0')"; return ;; esac
@@ -646,6 +665,14 @@ phase_flood() {
 	wait "$fp" 2>/dev/null
 	out=$(tail -n 1 "$nf_dir/flood.out" 2>/dev/null)
 	nf_info "flood: client ${out:-printed nothing}"
+	# no held connection means no flood: nothing after it is proven
+	held=""
+	[[ $out =~ (^|\ )held=([0-9]+) ]] && held=${BASH_REMATCH[2]}
+	if [ "${held:-0}" -ge 1 ]; then
+		nf_pass "flood: $held flood connections held"
+	else
+		bi_fail "flood: no flood connection was established (held '${held:-none}'); the flood proves nothing"
+	fi
 	case $out in
 	*unauth_ok=*)
 		unauth=${out##*unauth_ok=}

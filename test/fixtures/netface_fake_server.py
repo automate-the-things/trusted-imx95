@@ -17,6 +17,8 @@ It counts concurrent connections; once --flood-at are open the flood is
   restart   writes a new pid to <--state>/mainpid
   leak      creates 40 files in --fd-dir (descriptors that never close)
   wedge     every request answers 503 from then on
+  odd       /api/v1/keys answers 404 without a certificate (always): neither
+            a refusal nor an answer, so nothing is proven
 
 Test fixture only: certificates and keys are made by the test at run time.
 """
@@ -38,7 +40,7 @@ PUBLIC = {
     "/v1/ca/bootstrap",
     "/ui/",
 }
-REASON = {200: "OK", 401: "Unauthorized", 503: "Service Unavailable", 400: "Bad Request"}
+REASON = {200: "OK", 401: "Unauthorized", 404: "Not Found", 503: "Service Unavailable", 400: "Bad Request"}
 
 
 class Fake:
@@ -73,6 +75,8 @@ class Fake:
             return 200
         if self.args.mode == "open-key" and path == "/api/v1/keys":
             return 200
+        if self.args.mode == "odd" and path == "/api/v1/keys" and not has_cert:
+            return 404
         return 200 if has_cert else 401
 
     def maybe_extra_ca(self):
@@ -141,7 +145,7 @@ def main():
     p.add_argument("--cert", required=True)
     p.add_argument("--key", required=True)
     p.add_argument("--ready", required=True)
-    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge"])
+    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd"])
     p.add_argument("--flood-at", type=int, default=4)
     p.add_argument("--state", default=".")
     p.add_argument("--fd-dir", default="")

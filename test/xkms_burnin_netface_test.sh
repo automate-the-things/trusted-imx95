@@ -115,13 +115,37 @@ done
 echo "$server" >>"$FAKE_STATE/ctl.log"
 set -- -sS -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$ca"
 [ -z "$cert" ] || set -- "$@" --cert "$cert" --key "$key"
+# ctl-broken: a gRPC call fails for a reason that has nothing to do with auth
+case $server in grpcs://*) [ ! -e "$FAKE_STATE/ctl-broken" ] || { echo "Error: unknown flag: --transport" >&2; exit 1; } ;; esac
 code=$(curl "$@" "https://${server#*://}/api/v1/keys" 2>"$FAKE_STATE/ctl.err")
+crc=$?
 [ "$code" = 200 ] && { echo '[]'; exit 0; }
-echo "fake xkmsctl: rpc error: status $code: $(cat "$FAKE_STATE/ctl.err")" >&2
+# the messages grpc-go gives for each refusal
+case $code:$crc in
+401:* | 403:*) echo "Error: rpc error: code = Unauthenticated desc = client certificate required" >&2 ;;
+000:35 | 000:56) echo 'Error: rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: remote error: tls: unknown certificate authority"' >&2 ;;
+*) echo "Error: rpc error: code = Unavailable desc = status $code, curl rc $crc: $(cat "$FAKE_STATE/ctl.err")" >&2 ;;
+esac
 exit 1
 EOF
 ln -s xkmsctl "$fb/board-ctl.sh"
-chmod +x "$fb/ssh" "$fb/systemctl" "$fb/ss" "$fb/netstat" "$fb/xkmsctl"
+# python3: with flood-noconn, the flood client's ports become port 1 (closed),
+# so it holds no connection at all
+real_py=$(command -v python3)
+printf '#!/bin/sh\nREAL=%s\n' "$real_py" >"$fb/python3"
+cat >>"$fb/python3" <<'EOF'
+case ${2:-} in
+*/flood.py)
+	if [ -e "$FAKE_STATE/flood-noconn" ]; then
+		a=$1 s=$2
+		shift 2
+		set -- "$a" "$s" "$1" "$2" "$3" "$4" "$5" "$6" "$7" 1
+	fi
+	;;
+esac
+exec "$REAL" "$@"
+EOF
+chmod +x "$fb/ssh" "$fb/systemctl" "$fb/ss" "$fb/netstat" "$fb/xkmsctl" "$fb/python3"
 
 # spies for the dry run: any call is logged and fails
 spy=$tmp/spy
@@ -362,6 +386,51 @@ ok "wedged after the flood: exit 1" [ "$RC" = 1 ]
 ok "wedged after the flood: the probe before passed" has "$out" "PASS flood: authenticated key list before the flood"
 ok "wedged after the flood: probe after settle FAILs" has "$out" "FAIL flood: authenticated key list after 1s settle"
 ok "wedged after the flood: recorded children are gone" children_gone
+stop_fake
+
+# --- 3b. nothing proven is never a PASS (review of #320) -------------------------
+# a gRPC failure that is not an authentication refusal
+setup grpcbroken
+start_fake good
+touch "$ST/ctl-broken"
+run_nf --phases grpc
+out=$tmp/$C/out
+ok "gRPC unrelated failure: exit 1" [ "$RC" = 1 ]
+ok "gRPC unrelated failure: FAIL, not a refusal" has "$out" "FAIL grpc key list (CA only, no certificate): failed, but not with an authentication refusal"
+ok "gRPC unrelated failure: no gRPC PASS" lacks "$out" "PASS grpc"
+stop_fake
+
+# an auth route that answers neither 2xx nor 401/403
+setup odd
+start_fake odd
+run_nf --phases rest --routes "$(short_routes)"
+out=$tmp/$C/out
+ok "inconclusive REST status: exit 1" [ "$RC" = 1 ]
+ok "inconclusive REST status: FAIL names it" has "$out" "FAIL rest GET /api/v1/keys (no certificate): answered 404, neither a refusal (401/403) nor 2xx: inconclusive"
+ok "inconclusive REST status: SUMMARY FAIL" has "$out" "SUMMARY netface: FAIL"
+stop_fake
+
+# a flood that never held a connection
+setup noconn
+start_fake good
+touch "$ST/flood-noconn"
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "flood with no connection: exit 1" [ "$RC" = 1 ]
+ok "flood with no connection: FAIL" has "$out" "FAIL flood: no flood connection was established"
+ok "flood with no connection: recorded children are gone" children_gone
+stop_fake
+
+# a reused work dir: the throwaway keys were removed on exit, so they are made again
+setup reuse
+start_fake good
+run_nf --phases rest --routes "$(short_routes)"
+ok "reused work dir: first run exit 0" [ "$RC" = 0 ]
+run_nf --phases rest --routes "$(short_routes)"
+out=$tmp/$C/out
+ok "reused work dir: second run exit 0" [ "$RC" = 0 ]
+ok "reused work dir: throwaway certificate refused at TLS again" has "$out" "PASS rest GET /api/v1/keys (throwaway-CA certificate): refused at the TLS layer"
+ok "reused work dir: throwaway keys removed again" no_keys_left
 stop_fake
 
 # --- 4. SKIP with board-ctl.sh ---------------------------------------------------
