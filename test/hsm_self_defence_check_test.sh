@@ -17,9 +17,9 @@ check "hsm-self-defence-check: no root is a usage error" 2 "usage: hsm-self-defe
 # A minimal tree: the row, its ROADMAP line and its missing documents.
 t="$TMP_ROOT/min"
 mkdir -p "$t/docs/references"
-old_opening="Later (#26): it stays blocked."
-opening="The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, 2026-11-30); the NPU model is a later row."
-spec="| hsm-self-defence | in progress | $opening The parts that need trusted-firmware's or go-xkms's \`hsm-self-defence\` row or \`system-manager-config\` stay blocked until those rows land (owner decision, #26), and \`make hsm-self-defence-check\` refuses any build of them. The HSM device side of the tamper response that trusted-firmware's \`hsm-self-defence\` row enforces on the Cortex-M7 and go-xkms's \`hsm-self-defence\` row names. The M7 acts through NXP's System Manager, whose configuration is this repository's (\`system-manager-config\`), and the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown. No document gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files, are with the owner to download. | [hsm-self-defence/](hsm-self-defence/README.md) |"
+old_opening="Later (owner rulings 1243 and 1244, #26): it stays blocked."
+opening="The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, item 372 (a), 2026-11-30); the NPU model is a later row."
+spec="| hsm-self-defence | in progress | $opening The parts that need trusted-firmware's or go-xkms's \`hsm-self-defence\` row or \`system-manager-config\` stay blocked until those rows land (owner rulings 1243 and 1244, #26), and \`make hsm-self-defence-check\` refuses any build of them. The HSM device side of the tamper response that trusted-firmware's \`hsm-self-defence\` row enforces on the Cortex-M7 and go-xkms's \`hsm-self-defence\` row names. The M7 acts through NXP's System Manager, whose configuration is this repository's (\`system-manager-config\`), and the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown. No document gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files, are with the owner to download. | [hsm-self-defence/](hsm-self-defence/README.md) |"
 printf '%s\n' "| Row | Status | Requirements | Folder |" "|---|---|---|---|" "$spec" >"$t/docs/SPEC.md"
 printf '%s\n' "- **hsm-self-defence** — x — in progress: the A55 tamper detector (#283) and the IMA log (#284); the M7-facing parts blocked on the lower rows" \
 	"  - NPU model: a later row — no issue yet" >"$t/ROADMAP.md"
@@ -55,12 +55,12 @@ printf '%s\n' "| Row | Status | Requirements | Folder |" "|---|---|---|---|" "$s
 MSG="build files: nothing compiles the hsm-self-defence A55 sources but the detector"
 fixture() { rm -rf "${TMP_ROOT:?}/$1"; cp -r "$t" "$TMP_ROOT/$1"; echo "$TMP_ROOT/$1"; }
 
-# The old blocked opening fails; the detector (#283) may be in
+# Item 372 (a): the old blocked opening fails; the detector (#283) may be in
 # the tree and named by a build file; the blocked A55 sources may not.
 b=$(fixture oldopening)
 printf '%s\n' "| Row | Status | Requirements | Folder |" "|---|---|---|---|" "${spec/"$opening"/"$old_opening"}" >"$b/docs/SPEC.md"
 run python3 "$CHECK" "$b"
-check "hsm-self-defence-check: the old blocked opening fails" 1 "SPEC.md: the row opens with the built parts: requirements do not open with"
+check "hsm-self-defence-check: the old blocked opening fails" 1 "SPEC.md: the row opens with item 372 (a): requirements do not open with"
 
 b=$(fixture detector)
 : >"$b/hsm-self-defence/a55/detector.c"
