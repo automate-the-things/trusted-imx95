@@ -4,8 +4,10 @@ Scripts in `scripts/xkms/burnin/`. Each takes the board's ssh target (root,
 key auth) and drives xkmsd through `xkmsctl`; each has `--help` and
 `--dry-run` (prints the plan, touches nothing). They share these options:
 `--server <url>`, `--ctl <path>`, `--ctl-args "<..>"` (transport and TLS
-files), `--work <dir>`, or the environment `XKMS_SERVER`, `XKMS_CTL`,
-`XKMS_CTL_ARGS`, `XKMS_WORK`, `XKMS_BOARD`.
+files), `--work <dir>`, `--unseal-file <file>`, or the environment
+`XKMS_SERVER`, `XKMS_CTL`, `XKMS_CTL_ARGS`, `XKMS_WORK`, `XKMS_BOARD`,
+`XKMS_UNSEAL_FILE`. `XKMS_READY_WAIT` (seconds, default 120) is how long a
+restart may take before xkmsd must answer again.
 
 Needs: `xkmsctl` (from the build dir; the linux/arm64 one is for the board, run
 a host build of go-xkms's `xkmsctl` on the machine that runs the scripts),
@@ -36,6 +38,24 @@ A restart counts only when it is proven: every systemctl step must succeed, a
 graceful or `kill -9` restart must change xkmsd's MainPID, and a hard reboot
 must change the board's `/proc/sys/kernel/random/boot_id`.
 
+### Unsealing after a restart
+
+Every xkmsd start re-seals its barrier, and a sealed xkmsd refuses key
+operations, so without an unseal every check after a restart would fail. With
+`--unseal-file <file>` (or `XKMS_UNSEAL_FILE`) each proven restart is followed
+by `xkmsd-deploy.sh --unseal-only --unseal-file <file> <board>`: no stop,
+install or backup, only the barrier status and the unseal with the board's own
+`curl` (as in README.md). A restart whose unseal fails is a failed restart. The file
+is the deploy's unseal file (a regular file, mode 600, owned by you,
+passphrase on the first line); it is checked before any board
+contact, and a refused file exits 2. The passphrase goes only to the
+deploy's ssh stdin, never into an argument, log or the work directory.
+
+Without the file a restart that leaves xkmsd sealed fails with
+`xkmsd is sealed after the <mode> restart: pass --unseal-file`. Creates a
+writer sends while xkmsd is sealed are refused, never acknowledged, so they
+count as unknown, never lost.
+
 | Script | Proves | Fails when |
 | --- | --- | --- |
 | `functional.sh` | every `xkmsctl` operation works against the live daemon (create, get, list, sign/verify, encrypt/decrypt, copy, delete, certificates; rotate where a key-version store exists) | an operation errors, or a refused-by-policy operation is accepted |
@@ -51,9 +71,9 @@ must change the board's `/proc/sys/kernel/random/boot_id`.
 ## Running
 
     scripts/xkms/burnin/functional.sh --ctl-args "<transport/TLS>" <board>
-    scripts/xkms/burnin/durability.sh <board>
+    scripts/xkms/burnin/durability.sh --unseal-file <file> <board>
     scripts/xkms/burnin/soak.sh --hours 8 <board>
-    scripts/xkms/burnin/powerloss.sh --hard-reboot <board>
+    scripts/xkms/burnin/powerloss.sh --hard-reboot --unseal-file <file> <board>
     scripts/xkms/burnin/netface.sh --tls-ca <ca.pem> --ctl-args "<transport/TLS>" <board>
     scripts/xkms/burnin/tlsposture.sh --addr <board address> --tls-ca <board CA bundle> \
         --tls-cert <client cert> --tls-key <client key>
@@ -71,6 +91,40 @@ for `GET /ui/`; the board's admin key stays on the board (see Board client
 below), so give a client credential the board accepts that may live on this
 host, or none: without one the handshake checks still run and the UI header
 check is a `SKIP`.
+
+### The whole suite
+
+`scripts/xkms/burnin/suite.sh` runs, in order, `functional.sh`,
+`concurrency.sh`, `durability.sh`, `restart-load.sh` and `soak.sh --hours
+<--soak-hours>` (default 1); with `--destructive` it then runs `diskfull.sh`
+and, last, `powerloss.sh --hard-reboot`. Each gets the common options, the
+unseal file included, and its own work directory `<work>/<script>`; its output
+is kept in `<work>/<script>.log`. The suite stops after the first script that
+prints a CRITICAL line and carries on after a plain FAIL. It prints
+`SUMMARY suite: PASS|FAIL|CRITICAL` and exits 0 only on PASS. `--dry-run`
+prints the plan and contacts nothing.
+
+The run record `<work>/suite-record.txt` has one `name: value` line each:
+
+    suite: xkmsd burn-in
+    start: <UTC time>
+    xkmsd-version: <a line of the board's xkmsd --version>   (up to 10)
+    go-xkms-commit: <its Git Commit, or unknown>
+    <script>: exit <n>; <the script's SUMMARY line>
+    <script>: CRITICAL: the suite stops here
+    <script>: not run (stopped after the CRITICAL in <script>)
+    diskfull: not run (no --destructive)
+    end: <UTC time>
+    verdict: PASS|FAIL|CRITICAL
+
+It never holds the board's address or ssh target, key material, the
+passphrase or the unseal file's path.
+
+The board run:
+
+    XKMS_BOARD=<board> scripts/xkms/burnin/suite.sh \
+        --ctl scripts/xkms/burnin/board-ctl.sh --ctl-args "--transport rest" \
+        --unseal-file <passphrase file> --soak-hours 8 --destructive <board>
 
 ### Board client
 
@@ -98,9 +152,12 @@ None of the scripts touches fuses, the life cycle or RPMB.
 
 ## Status
 
-Written and linted; the scripts' own `--help` and `--dry-run` are tested. Only
-`functional.sh` has run, against a local embedded keystore; the rest await a
-run on the board. `netface.sh` is tested against a local fake xkmsd
+Written and linted; the scripts' own `--help` and `--dry-run` are tested.
+The unseal after each restart, `suite.sh` and its record are tested against a
+fake board that re-seals on every start (`test/xkms_board_tools_test.sh`).
+Only `functional.sh` has run, against a local embedded keystore; the suite run
+on the board is still to be done.
+`netface.sh` is tested against a local fake xkmsd
 (`test/xkms_burnin_netface_test.sh`) and has not run on the board.
 `tlsposture.sh` has not run on the board yet; it is tested
 against local TLS fakes and mutants (`test/xkms_burnin_tls_test.sh`).

@@ -28,6 +28,8 @@ usage() {
 	cat <<'EOF'
 usage: xkmsd-deploy.sh [--dry-run] [--unseal-file <file>] <ssh target> <build dir>
        xkmsd-deploy.sh --rollback <stamp> [--dry-run] <ssh target>
+       xkmsd-deploy.sh --unseal-only --unseal-file <file> [--dry-run] <ssh target>
+       xkmsd-deploy.sh --barrier-status [--dry-run] <ssh target>
 
 Install build/xkms/<commit>/xkmsd on the board:
   1. preflight: board reachable, unit exists, enough disk
@@ -63,6 +65,11 @@ is checked by the start itself, and a bad one fails step 5.
                       barrier passphrase (the SO PIN); curl on the board sends
                       it from the ssh session's stdin, never from argv or a file
   --rollback <stamp>  restore that backup and restart; no build dir needed
+  --unseal-only       with --unseal-file: unseal the running daemon (step 5's
+                      unseal and barrier check only; no stop, install or
+                      backup); exit 0 when the barrier ends unsealed
+  --barrier-status    print the barrier status (sealed or unsealed); exit 0
+                      on an answer, 1 on none; sends nothing else
   --dry-run           print the plan; contact nothing
 
 XKMS_UI_HOST overrides the address the probes use when the daemon listens on
@@ -595,8 +602,7 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 	return 1
 }
 
-r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
-	local a s out code rc ca
+r_barrier() { # r_barrier <1 when unsealed by this run|0>: the barrier part of r_probe; sets the caller's a and s
 	r_init
 	[ -s "$TLSCA" ] || { echo "health: no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem to check the server against"; return 1; }
 	a=$(r_addr) || { echo "health: no listener address for $UNIT"; return 1; }
@@ -611,6 +617,16 @@ r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui
 	else
 		echo "health: barrier unsealed"
 	fi
+}
+
+r_unseal_only() { # r_unseal_only: r_unseal (the passphrase is the next stdin line), then the barrier check
+	local a s
+	r_unseal && r_barrier 1
+}
+
+r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
+	local a s out code rc ca
+	r_barrier "$1" || return 1
 	# a transfer curl did not finish is a failed check, whatever arrived
 	# first. A sealed daemon still serves its bootstrap certificate, so the UI
 	# check pins the one the status was verified against; once unsealed it is
@@ -724,6 +740,7 @@ r_prune() {
 dry=0
 unseal_file=""
 rollback=""
+only=""
 pos=()
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -732,6 +749,8 @@ while [ $# -gt 0 ]; do
 		exit 0
 		;;
 	--dry-run) dry=1 ;;
+	--unseal-only) only=unseal ;;
+	--barrier-status) only=status ;;
 	--unseal-file)
 		[ $# -ge 2 ] || die "--unseal-file needs a file"
 		unseal_file=$2
@@ -748,7 +767,11 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-if [ -n "$rollback" ]; then
+if [ -n "$only" ]; then
+	[ -z "$rollback" ] || die "--unseal-only and --barrier-status refuse --rollback"
+	[ "$only" = status ] || [ -n "$unseal_file" ] || die "--unseal-only needs --unseal-file"
+	[ ${#pos[@]} -eq 1 ] || die "--unseal-only and --barrier-status take the ssh target only, no build dir"
+elif [ -n "$rollback" ]; then
 	[ ${#pos[@]} -eq 1 ] || { usage >&2; exit 2; }
 else
 	[ ${#pos[@]} -eq 2 ] || { usage >&2; exit 2; }
@@ -791,7 +814,11 @@ if [ -n "$unseal_file" ]; then
 fi
 
 if [ "$dry" = 1 ]; then
-	if [ -n "$rollback" ]; then
+	if [ "$only" = unseal ]; then
+		echo "plan: ssh $target: no stop, install or backup; wait for the barrier status, then curl on the board POSTs {\"secret\":<base64 of the passphrase from $unseal_file>} to /v1/barrier/unseal with the admin client cert (sent on the ssh stdin, never in argv); require \"sealed\":false (an unsealed barrier is left alone)"
+	elif [ "$only" = status ]; then
+		echo "plan: ssh $target: GET /v1/barrier/status with the admin client cert; print sealed or unsealed; change nothing"
+	elif [ -n "$rollback" ]; then
 		echo "plan: ssh $target: verify backup $stamp, stop xkmsd, restore binary, /etc/xkms and /var/lib/xkms, start, health check"
 	else
 		echo "plan: read $builddir/manifest.txt; check $builddir/xkmsd against its SHA-256"
@@ -822,12 +849,12 @@ board() {
 	{
 		printf 'R=%q; UNIT=xkmsd; KEEP=%q; WAIT=%q; SETTLE=%q; MINKB=%q; PORT=%q; UIHOST=%q\n' "$fake" "$keep" "$wait_s" "$settle" "$minkb" "${XKMS_PORT:-8443}" "${XKMS_UI_HOST:-}"
 		declare -f r_init r_sums r_treesum r_fs r_free r_mounts r_mounted r_mountcheck r_real r_links r_linkcheck r_stop r_preflight r_stage r_unstage r_backup r_install r_start \
-			r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_probe r_restore r_backup_commit r_prune
+			r_listening r_owns r_curl r_bootname r_health r_addr r_hostaddr r_hexaddr r_uihost r_sealed r_unseal r_barrier r_unseal_only r_probe r_restore r_backup_commit r_prune
 		# the action line ends the remote shell with the action's status:
 		# nothing later on its stdin is ever run as a command
 		printf 'r_%s %s; exit $?\n' "$action" "$args"
 		# r_unseal reads its request body as the line after its own command
-		[ "$action" != unseal ] || unseal_body
+		case $action in unseal | unseal_only) unseal_body ;; esac
 	} | ssh "${ssh_opts[@]}" "$target" "bash -s"
 }
 
@@ -838,6 +865,14 @@ unseal_body() {
 	IFS= read -r p <"$unseal_file" || [ -n "$p" ] || true
 	printf '%s\n' "${p%$'\r'}"
 }
+
+# --unseal-only: the deploy's own unseal and barrier check on a running
+# daemon; nothing is stopped, installed or backed up. --barrier-status: the
+# barrier check alone, which never sends anything but the status request.
+case $only in
+unseal) board unseal_only && exit 0 || exit 1 ;;
+status) board barrier 0 && exit 0 || exit 1 ;;
+esac
 
 if [ -n "$rollback" ]; then
 	echo "xkmsd-deploy: rolling back to $stamp"
