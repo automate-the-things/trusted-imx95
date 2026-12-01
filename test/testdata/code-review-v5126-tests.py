@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# Copied unchanged from the handbook: software/templates/github-actions/testdata/code-review-v5126-tests.py at commit 824e4979.
 """code-review-v5126-tests.py -- the regression tests for code-review.yml
 v5.12.6 (Tenant Agent ruling 1046: the gate held a hosted runner up to
 4500 s while a twin run's Codex review queued for the one codex runner).
@@ -14,7 +13,8 @@ Nothing reaches the network.
   Q. A TWIN REVIEWS THE HEAD (its `Codex review` queued or in progress) and
      the head has no approval, or a REQUEST_CHANGES: the gate fails with
      exit 3 at once, naming the twin run, and never sleeps.
-  A. A TWIN REVIEWS THE HEAD but the head is already APPROVED: it passes.
+  A. A TWIN REVIEWS THE HEAD and the head is already APPROVED: since
+     v5.12.12 (ruling 1084) it fails too, naming the twin run.
   N. NO TWIN (none listed, or a twin whose review has ended): the verdict
      decides as before (APPROVED passes, REQUEST_CHANGES and none fail).
   E. AN API ERROR listing the runs or a twin's jobs fails closed (exit 3),
@@ -39,6 +39,10 @@ NON_CODE = re.search(r"\n  NON_CODE_PATHS: '([^']*)'\n", _ENV).group(1)
 ROW_BRANCH = re.search(r"\n  ROW_BRANCH: '([^']*)'\n", _ENV).group(1)
 TRUSTED_AUTHORS = re.search(r"\n  TRUSTED_AUTHORS: '([^']*)'\n", _ENV).group(1)
 TRUSTED_PR = re.search(r"\n  TRUSTED_PR: '([^']*)'\n", _ENV).group(1)
+# v5.14.2: the review attempt reader (CODEX_ATTEMPT_JQ) that the handoff, the
+# gates and the queue job run; "" in a workflow before v5.14.2.
+_AJ = re.search(r"\n  CODEX_ATTEMPT_JQ: \|\n((?:    [^\n]*\n|\n)+?)(?=  \S|\S)", _ENV)
+ATTEMPT_JQ = "".join(l[4:] + "\n" for l in _AJ.group(1).split("\n")) if _AJ else ""
 FAILS = []
 HEAD = "a" * 40
 BASE = "b" * 40
@@ -141,8 +145,11 @@ def run_gate(script, verdict, queued=(), in_progress=(), twin_jobs="in_progress"
         ["/actions/runs/77", 200, json.dumps({"workflow_id": 5})],
         ["/actions/workflows/5/runs?*status=queued*", runs_code, runs_body([77] + list(queued))],
         ["/actions/workflows/5/runs?*status=in_progress*", runs_code, runs_body(list(in_progress))],
+        # v5.14.2: the approved gate's attempt read (every status) finds no other run;
+        # code-review-v5142-tests.py runs that reader.
+        [f"/actions/workflows/5/runs?head_sha={HEAD}&per_page=100", 200, json.dumps({"total_count": 0, "workflow_runs": []})],
         ["/actions/runs/*/jobs?*", jobs_code, jobs_body(twin_jobs)],
-        ["/pulls/7", 200, json.dumps({"head": {"sha": HEAD}, "labels": [{"name": "code-review"}]})],
+        ["/pulls/7", 200, json.dumps({"user": {"login": "o-agent[bot]"}, "head": {"sha": HEAD, "repo": {"full_name": "o/r"}}, "base": {"repo": {"full_name": "o/r"}, "ref": "main"}, "labels": [{"name": "code-review"}]})],
         ["/pulls/7/reviews?*page=1", 200, json.dumps(reviews)],
         ["/pulls/7/reviews?*", 200, "[]"],
     ]
@@ -155,7 +162,7 @@ def run_gate(script, verdict, queued=(), in_progress=(), twin_jobs="in_progress"
             (bin_dir / name).chmod(0o755)
         log = tmp / "requests.log"
         log.write_text("")
-        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp), "FAKE_LOG": str(log),
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp), "FAKE_LOG": str(log), "CODEX_ATTEMPT_JQ": ATTEMPT_JQ,
                "FAKE_ROUTES": json.dumps(routes), "FAKE_BASE": API,
                "FORGE": "github", "REVIEWER": REVIEWER, "REPO_API": API, "PR_NUM": "7",
                "EVENT_SHA": HEAD, "BASE_SHA": BASE, "BASE_REF": "main", "GITHUB_RUN_ID": "77",
@@ -184,7 +191,7 @@ def main():
     check(re.search(r"\n    timeout-minutes: 10\n", gate) is not None, "T1 the gate's timeout-minutes is 10")
     check("4500" not in gate, "T2 no 4500 is left in the gate")
     check(re.search(r"\bsleep\b", script) is None, "T3 the gate's step never sleeps")
-    check("v5.12.6" in src.splitlines()[0], "T4 the header names v5.12.6")
+    check("\n# v5.12.6 (" in src, "T4 the header keeps the v5.12.6 entry")
 
     # Q
     for where, kw in (("queued", {"queued": [91]}), ("in progress", {"in_progress": [91]})):
@@ -192,14 +199,14 @@ def main():
             rc, out, reqs, secs = run_gate(script, verdict, twin_jobs="queued" if where == "queued" else "in_progress", **kw)
             what = f"Q twin run {where}, verdict {verdict or 'none'}"
             check(rc == 3, f"{what}: exit 3 (got {rc})")
-            check("runs in run 91" in out and "ruling 1046" in out, f"{what}: names the twin run")
+            check("runs in run 91" in out and "ruling 10" in out, f"{what}: names the twin run")
             check(not any(r.startswith("sleep") for r in reqs) and secs < 20, f"{what}: no sleep ({secs:.1f} s)")
             check(any(r.startswith("/pulls/7/reviews") for r in reqs), f"{what}: read the verdict first")
 
     # A
     for status in ("queued", "in_progress"):
         rc, out, reqs, _ = run_gate(script, "APPROVED", in_progress=[91], twin_jobs=status)
-        check(rc == 0 and "approved" in out, f"A twin review {status}, head APPROVED: passes (got {rc})")
+        check(rc == 3 and "runs in run 91" in out, f"A twin review {status}, head APPROVED: fails closed (v5.12.12) (got {rc})")
 
     # N
     for label, kw in (("no twin", {}), ("twin review ended", {"in_progress": [91], "twin_jobs": "completed"})):
