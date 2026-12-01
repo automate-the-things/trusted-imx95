@@ -2,20 +2,76 @@
 # test/sm_pd_map_test.sh: scripts/sm-pd-map-check.sh on fake cfg and grants
 # trees in a temp dir: one clean case and one negative case per rule (columns,
 # missing slice, duplicate index, wrong name or PD, bad default, unmapped
-# PD_*, owner against the grants files, cite). Offline, no vendor source.
+# PD_*, owner against the cfg and against the grants files, cite), mutants
+# that move an AP-NS slice to SM and an SM slice to AP-NS, and the cfg reading
+# (includes, defines, continuations). Offline, no vendor source.
 # shellcheck source=test/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 pc="$ROOT/scripts/sm-pd-map-check.sh"
 real_map="$ROOT/system-manager/power-domains.txt"
 
-# A fake tree: the map, the M7 and AP-S grants beside it, and a cfg whose LM
-# blocks name the PDs the patched file names (PD_M7, the A55 slices).
+# A fake tree: the map, the M7 and AP-S grants beside it, and a cfg shaped like
+# the patched mx95frdm-pro.cfg. It includes a fake device file that defines the
+# resources (each in its slice, the always-on WAKEUP defined empty as the real
+# device.cfg does), and its agents hold the slices the committed map gives
+# them: M7 powers PD_M7 from its LM and owns M7P; the AP LM powers the A55
+# slices and AP-S owns A55P; AP-NS owns one resource in each of its seven.
 t="$TMP_ROOT/t"
-mkdir -p "$t"
+mkdir -p "$t/cfg" "$t/dev"
 printf '# fake\nPD_M7 start=1, stop=2\nM7P OWNER\nLPUART3 OWNER\n' >"$t/m7-grants.txt"
 printf '# fake\nA55C0 OWNER\nA55C1 OWNER\nA55C2 OWNER\nA55C3 OWNER\nA55C4 OWNER\nA55C5 OWNER\nA55P OWNER, sema=0x1\nSYS ALL\n' >"$t/ap-s-grants.txt"
-printf 'LM1 name="M7"\nPD_M7 start=1, stop=2  # a comment PD_NOT_SEEN\nSCMI_AGENT0 name="M7"\nLM2 name="AP"\nPD_A55P start=2, stop=8\nPD_A55C0 stop=7\nSCMI_AGENT1 name="AP-S"\nSCMI_AGENT2 name="AP-NS"\nNETC OWNER\n' >"$t/fake.cfg"
+cat >"$t/dev/device.cfg" <<'EOF'
+# fake device
+M7P:        PD_M7, CPU_M7P
+A55P:       PD_A55P
+A55C0:      CPU_A55C0
+LPUART3:    PD_WAKEUP, CLK_LPUART3
+ISP:        PD_CAMERA
+DC:         PD_DISPLAY
+GPU_NPROT:  PD_GPU, DFMT1
+USB1:       PD_HSIO_TOP
+NETC0:      PD_NETC, MBC_E0=0.0-3
+NPU:        PD_NPU
+VPU:        MBC_V0=0, \
+            PD_VPU
+DFMT1:      sa=secure
+PD_WAKEUP:
+EOF
+cat >"$t/cfg/fake.cfg" <<'EOF'
+# fake mx95frdm-pro
+include ../dev/device.cfg
+ALL: api=all
+OWNER: perm=rw, api=all
+LM0 name="SM", rpc=none
+LM1 name="M7"
+PD_M7 start=1, stop=2  # a comment PD_NOT_SEEN
+SCMI_AGENT0 name="M7"
+M7P OWNER
+LPUART3 OWNER
+SYS ALL
+LM2 name="AP"
+PD_A55P start=2, stop=8
+PD_A55C0 stop=7
+PD_A55C1 stop=6
+PD_A55C2 stop=5
+PD_A55C3 stop=4
+PD_A55C4 stop=3
+PD_A55C5 stop=2
+SCMI_AGENT1 name="AP-S", secure
+A55C0 OWNER
+A55P OWNER, sema=0x1
+OWNER: perm=rw, api=all
+SCMI_AGENT2 name="AP-NS"
+ISP OWNER
+DC OWNER
+GPU_NPROT OWNER
+USB1 OWNER
+NETC0 OWNER
+NPU OWNER
+VPU OWNER
+EOF
+cp "$t/cfg/fake.cfg" "$t/fake.cfg.keep"
 
 # map_with <index> <replacement line or empty>: the committed map with the row
 # of that rm_index replaced (or dropped when empty), into $t/power-domains.txt.
@@ -37,24 +93,32 @@ row() {
 	while IFS= read -r l; do [ "${l%% *}" != "$1" ] || { printf '%s\n' "$l"; return 0; }; done <"$real_map"
 	return 1
 }
-pdc() { run bash "$pc" "$t/power-domains.txt" "${1:-$t/fake.cfg}"; }
+pdc() { run bash "$pc" "$t/power-domains.txt" "${1:-$t/cfg/fake.cfg}"; }
+# cfg_edit <sed expression>: the fake cfg, edited, back in place.
+cfg_edit() { sed "$1" "$t/fake.cfg.keep" >"$t/cfg/fake.cfg"; }
 
 # shellcheck disable=SC2016 # expands in the child shell
 expect "the committed map has 23 slice rows" bash -c '[ "$(bash "$1" --print "$2" | wc -l)" = 24 ]' _ "$pc" "$real_map"
 
 cp "$real_map" "$t/power-domains.txt"
 pdc
-check "clean: the committed map passes against the fake tree" 0 "pd-map: OK (23 slices, owners checked against 2 grants files)"
+check "clean: the committed map passes against the fake tree" 0 "pd-map: OK (23 slices, owners checked against fake.cfg and 2 grants files)"
 
 # The committed map against the committed grants files: a copy of both beside
-# each other, with a cfg naming the patched file's PDs.
+# each other, with the fake cfg.
 mkdir -p "$TMP_ROOT/real"
 cp "$real_map" "$ROOT/system-manager/m7-grants.txt" "$ROOT/system-manager/ap-s-grants.txt" "$TMP_ROOT/real/"
-run bash "$pc" "$TMP_ROOT/real/power-domains.txt" "$t/fake.cfg"
+run bash "$pc" "$TMP_ROOT/real/power-domains.txt" "$t/cfg/fake.cfg"
 check "clean: the committed map agrees with the committed grants files" 0 "pd-map: OK (23 slices"
 
 run bash "$pc" --print "$real_map"
-check "--print shows the header and the NETC row" 0 "rm_index" "NETC" "PD_NETC" "IR0:eth-phy-pcs"
+check "--print shows the header, the NETC row and the HSIO_TOP row" 0 "rm_index" "NETC" "PD_NETC" "IR0:eth-phy-pcs" "PD_HSIO_TOP"
+# The manual does not say which HSIO slice carries the PHY resets and the
+# isolation: the map says unknown on both, and claims neither.
+expect "the HSIO controls are unknown on both HSIO slices" bash -c '
+	grep -Eq "^15 HSIO_TOP PD_HSIO_TOP on [^ ]+ R0:func,unknown unknown AP-NS " "$1" &&
+	grep -Eq "^16 HSIO_WAON PD_HSIO_WAON on - unknown unknown SM " "$1" &&
+	! grep -Eq "^1[56] .*(usb1-phy|pcie2-phy|usb,pll)" "$1"' _ "$real_map"
 
 # Columns.
 map_with 18 "$(row 18) extra"
@@ -141,7 +205,7 @@ check "a malformed cite fails" 1 "pd-map: CITE power-domains.txt:" "cite 'IMX95R
 # No grants file beside the map: nothing to check the owners against.
 mkdir -p "$TMP_ROOT/lone"
 cp "$real_map" "$TMP_ROOT/lone/"
-run bash "$pc" "$TMP_ROOT/lone/power-domains.txt" "$t/fake.cfg"
+run bash "$pc" "$TMP_ROOT/lone/power-domains.txt" "$t/cfg/fake.cfg"
 check "a map with no grants file beside it fails" 1 "no *-grants.txt beside power-domains.txt"
 run bash "$pc" "$t/power-domains.txt" "$TMP_ROOT/absent.cfg"
 check "an unreadable cfg fails" 1 "cannot read absent.cfg"
