@@ -26,6 +26,10 @@ fx=(--table "$layer/kernel-required.txt" --bbappend "$layer/linux/x.bbappend")
 printf '%s\n' '# Automatically generated file; DO NOT EDIT.' 'CONFIG_A=y' '# CONFIG_B is not set' \
 	'CONFIG_C=0xb0' 'CONFIG_D=y' >"$tmp/good.config"
 
+expect "the script is executable in git (mode 100755), so direct invocation works" \
+	test "$(git -C "$ROOT" ls-files -s -- scripts/platform-image-kernel-resolve.sh | cut -c1-6)" = 100755
+expect "the script is executable on disk" test -x "$script"
+
 run bash "$script" --help
 check "--help exits 0 and names both modes" 0 "--check CONFIG" "--resolve --src DIR"
 
