@@ -196,6 +196,15 @@ give() {
 	*) cfg_owner[$1]+="$2 " ;;
 	esac
 }
+
+# revoke <PD_x> <agent>: take the agent out of the owners of the domain.
+revoke() {
+	local cur=" ${cfg_owner[$1]:-} "
+	cur=${cur// $2 / }
+	cur=${cur# }
+	[ -z "${cur% }" ] && cur=""
+	cfg_owner[$1]=$cur
+}
 cfg_owners() {
 	local lines lm="" agent="" first x p api
 	local -a w
@@ -241,7 +250,14 @@ cfg_owners() {
 			esac
 		done
 		[ -n "$p" ] || p=$api
-		[ -n "$p" ] && [ "$p" != none ] || continue
+		# A later none revokes an earlier grant (later assignment wins).
+		if [ -n "$p" ] && [ "$p" = none ]; then
+			for x in "${exp[@]}"; do
+				[[ ! $x =~ ^PD_[A-Za-z0-9_]+$ ]] || revoke "$x" "$agent"
+			done
+			continue
+		fi
+		[ -n "$p" ] || continue
 		for x in "${exp[@]}"; do
 			[[ ! $x =~ ^PD_[A-Za-z0-9_]+$ ]] || give "$x" "$agent"
 		done
