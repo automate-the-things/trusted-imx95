@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# Tests scripts/bsp-recipe-pins-check.py (docs/secure-world/recipe-pins.md):
+# the in-tree checks on this repository, then a scratch meta-imx tree whose
+# four recipes the test writes from the lock values at run time (no recipe
+# text is committed), with a scratch copy of the three locks and of
+# platform-image/. The good tree passes; each mutant fails or exits 2.
+# Offline, no network.
+set -euo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+script=$ROOT/scripts/bsp-recipe-pins-check.py
+W=$TMP_ROOT/w
+
+# The recipe paths the lock comments name (inputs.lock names the last two
+# from recipes-bsp/, inside meta-imx-bsp).
+ATF=meta-imx-bsp/recipes-bsp/imx-atf/imx-atf_2.14.bb
+OPD=meta-imx-bsp/dynamic-layers/meta-arm/recipes-security/optee
+OPTEE=$OPD/optee-os_4.10.0.imx.bb
+OPTEE_INC=$OPD/optee-os-imx.inc
+OPTEE_COMMON=$OPD/optee-os-common-imx.inc
+UBOOT=meta-imx-bsp/recipes-bsp/u-boot/u-boot-imx-common_2026.04.inc
+ELE=meta-imx-bsp/recipes-bsp/firmware-imx/firmware-ele-imx_2.0.7.bb
+
+# lockval <file> <key>: the value of key=value in a lock.
+lockval() {
+	local line
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in "$2="*)
+			printf '%s\n' "${line#*=}"
+			return 0
+			;;
+		esac
+	done <"$1"
+	echo "lockval: no $2 in $1" >&2
+	return 1
+}
+
+# setlock <file> <key> <value>: rewrite key's line.
+setlock() {
+	local line out=
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in "$2="*) line="$2=$3" ;; esac
+		out+="$line"$'\n'
+	done <"$1"
+	printf '%s' "$out" >"$1"
+}
+
+# put <path under W/meta> <line>...: write a recipe file.
+put() {
+	local f=$W/meta/$1
+	shift
+	mkdir -p "$(dirname "$f")"
+	printf '%s\n' "$@" >"$f"
+}
+
+# add <path under W> <line>...: append lines to a file.
+add() {
+	local f=$W/$1
+	shift
+	mkdir -p "$(dirname "$f")"
+	printf '%s\n' "$@" >>"$f"
+}
+
+# fresh: a good scratch repository (W/repo) and meta-imx tree (W/meta).
+fresh() {
+	rm -rf "$W"
+	mkdir -p "$W/repo/secure-world" "$W/repo/boot-container" "$W/meta"
+	cp "$ROOT/secure-world/bsp.lock" "$W/repo/secure-world/"
+	cp "$ROOT/boot-container/inputs.lock" "$W/repo/boot-container/"
+	cp -R "$ROOT/platform-image" "$W/repo/platform-image"
+
+	local b=$W/repo/secure-world/bsp.lock i=$W/repo/boot-container/inputs.lock
+	local tfa optee urev ubranch url sha abbrev
+	tfa=$(lockval "$b" TFA_COMMIT)
+	optee=$(lockval "$b" OPTEE_COMMIT)
+	urev=$(lockval "$i" uboot_commit)
+	ubranch=$(lockval "$i" uboot_branch)
+	url=$(lockval "$i" ele_installer_url)
+	sha=$(lockval "$i" ele_installer_sha256)
+	abbrev=${url##*/}
+	abbrev=${abbrev%.bin}
+	abbrev=${abbrev##*-}
+
+	# shellcheck disable=SC2016 # bitbake ${...} references, literal
+	put "$ATF" '# scratch imx-atf' \
+		'SRC_URI = "git://example.invalid/atf.git;protocol=https;branch=${SRCBRANCH} \' \
+		'           file://local.patch"' \
+		'PV .= "+git${SRCPV}"' \
+		'ATF_PLATFORM ??= "imx95"' \
+		'SRCBRANCH = "lf_v2.14"' \
+		"SRCREV = \"$tfa\"" \
+		'inherit deploy' \
+		'do_install() {' \
+		'    install -d ${D}/firmware' \
+		'}'
+	# shellcheck disable=SC2016 # bitbake ${...} references, literal
+	put "$OPTEE" 'require optee-os-imx.inc' \
+		'SRCBRANCH = "lf-scratch"' \
+		'SRCREV = "${OPTEE_IMX_REV}"'
+	put "$OPTEE_INC" 'require optee-os-common-imx.inc'
+	# shellcheck disable=SC2016 # bitbake ${...} references, literal
+	put "$OPTEE_COMMON" 'require recipes-security/optee/optee-os.inc' \
+		"OPTEE_IMX_REV = \"$optee\"" \
+		'SRC_URI:prepend = "git://example.invalid/optee.git;branch=${SRCBRANCH} "'
+	# shellcheck disable=SC2016 # bitbake ${...} references, literal
+	put "$UBOOT" 'SRC_URI = "git://example.invalid/uboot.git;branch=${SRCBRANCH}"' \
+		"SRCBRANCH = \"$ubranch\"" \
+		'LOCALVERSION ?= "-${SRCBRANCH}"' \
+		"SRCREV = \"$urev\""
+	# shellcheck disable=SC2016 # bitbake ${...} references, literal
+	put "$ELE" 'inherit deploy' \
+		'SRC_URI = "https://example.invalid/${BP}-${IMX_SRCREV_ABBREV}.bin"' \
+		"IMX_SRCREV_ABBREV = \"$abbrev\"" \
+		"SRC_URI[sha256sum] = \"$sha\""
+}
+
+# chk <name> <rc> <substring>...: run the script on the scratch trees.
+chk() {
+	local name=$1 rc=$2
+	shift 2
+	run python3 "$script" --root "$W/repo" --meta-imx "$W/meta" "${EXTRA[@]}"
+	check "$name" "$rc" "$@"
+}
+EXTRA=()
+
+# --- the real repository, in-tree checks only.
+run python3 "$script" --tree-only
+check "--tree-only passes on this repository" 0 \
+	"PASS meta-imx-commit:" "PASS tfa-tag:" "PASS manifest-tag:" "PASS ftpm-srcrev:" \
+	"PASS mstpm-srcrev:" "PASS layer-overrides:" "SUMMARY bsp-recipe-pins: PASS"
+check "--tree-only lists the optee-os bbappend's lines as INFO" 0 \
+	"INFO layer-overrides: platform-image/recipes-security/optee/optee-os_%.bbappend:"
+
+# --- the good scratch tree.
+fresh
+chk "the good scratch tree passes" 0 "PASS tfa-srcrev:" "PASS optee-srcrev:" \
+	"PASS uboot-srcrev:" "PASS uboot-srcbranch:" "PASS ele-version:" \
+	"PASS ele-installer:" "PASS ele-sha256:" "PASS recipe-path: imx-atf:" \
+	"INFO meta-imx-head: not a git tree" "SUMMARY bsp-recipe-pins: PASS"
+chk "the optee-os SRCREV resolves through its require chain" 0 \
+	"INFO optee-files: read $OPTEE, $OPTEE_INC, $OPTEE_COMMON"
+
+# --- mutants that FAIL.
+other=0123456789abcdef0123456789abcdef01234567
+
+fresh
+add "meta/$ATF" "SRCREV = \"$other\""
+chk "another imx-atf SRCREV fails" 1 "FAIL tfa-srcrev:" "recipe has $other" "SUMMARY bsp-recipe-pins: FAIL"
+
+fresh
+add "meta/$OPTEE_COMMON" "OPTEE_IMX_REV = \"$other\""
+chk "another OP-TEE SRCREV in a required .inc fails" 1 "FAIL optee-srcrev:" "recipe has $other"
+
+fresh
+add "meta/$UBOOT" 'SRCBRANCH = "lf_v2099.01"'
+chk "another U-Boot branch fails" 1 "FAIL uboot-srcbranch:" "recipe has lf_v2099.01"
+
+fresh
+add "meta/$UBOOT" "SRCREV = \"$other\""
+chk "another U-Boot SRCREV fails" 1 "FAIL uboot-srcrev:"
+
+fresh
+add "meta/$ELE" 'PV = "9.9.9"'
+chk "another ELE PV fails" 1 "FAIL ele-version:" "recipe has 9.9.9" "FAIL ele-installer:"
+
+fresh
+add "meta/$ELE" 'IMX_SRCREV_ABBREV = "fffffff"'
+chk "another ELE installer abbreviation fails" 1 "FAIL ele-installer:" "PASS ele-version:"
+
+fresh
+add "meta/$ELE" "SRC_URI[sha256sum] = \"${other}${other:0:24}\""
+chk "another ELE installer SHA-256 fails" 1 "FAIL ele-sha256:"
+
+fresh
+mv "$W/meta/$ATF" "$W/meta/${ATF%_2.14.bb}_2.15.bb"
+chk "a moved imx-atf recipe fails" 1 "FAIL recipe-path: imx-atf:" "names a moved or renamed file"
+
+fresh
+add repo/platform-image/recipes-bsp/scratch/scratch_%.bbappend "SRCREV:pn-optee-os = \"$other\""
+chk "a bbappend setting SRCREV:pn-optee-os fails" 1 "FAIL layer-overrides:" "sets SRCREV for optee-os" \
+	"INFO layer-overrides: platform-image/recipes-bsp/scratch/scratch_%.bbappend:1 (optee-os)"
+run python3 "$script" --root "$W/repo" --tree-only
+check "the same bbappend fails --tree-only" 1 "FAIL layer-overrides:"
+
+fresh
+add repo/platform-image/conf/distro/trusted-imx95.conf 'PREFERRED_VERSION_u-boot-imx = "2025.04%"'
+chk "a PREFERRED_VERSION_u-boot-imx conf line fails" 1 "FAIL layer-overrides:" \
+	"sets PREFERRED_VERSION_u-boot-imx for u-boot-imx"
+
+fresh
+add repo/platform-image/recipes-security/optee/optee-os_%.bbappend 'SRC_URI = "git://example.invalid/fork.git"'
+chk "an optee-os bbappend replacing SRC_URI fails" 1 "FAIL layer-overrides:" "replaces SRC_URI for optee-os"
+
+fresh
+add repo/platform-image/recipes-bsp/u-boot/u-boot-imx_%.bbappend 'SRC_URI += "file://local.cfg"'
+chk "a u-boot-imx bbappend adding a local file passes, listed as INFO" 0 \
+	"INFO layer-overrides: platform-image/recipes-bsp/u-boot/u-boot-imx_%.bbappend:1 (u-boot-imx)" \
+	"PASS layer-overrides:"
+
+fresh
+add repo/platform-image/recipes-bsp/u-boot/u-boot-imx_%.bbappend 'SRC_URI:append = " git://example.invalid/extra.git"'
+chk "a u-boot-imx bbappend appending a remote SRC_URI fails" 1 "adds a non-local SRC_URI entry"
+
+fresh
+setlock "$W/repo/boot-container/inputs.lock" meta_imx_commit "$other"
+chk "meta_imx_commit differing from META_IMX_COMMIT fails" 1 "FAIL meta-imx-commit:"
+
+fresh
+setlock "$W/repo/secure-world/bsp.lock" TFA_TAG lf-0.0.0
+chk "TFA_TAG differing from LF_RELEASE fails" 1 "FAIL tfa-tag:"
+
+# --- --meta-imx-commit.
+fresh
+pinned=$(lockval "$W/repo/secure-world/bsp.lock" META_IMX_COMMIT)
+EXTRA=(--meta-imx-commit "$pinned")
+chk "--meta-imx-commit at META_IMX_COMMIT passes on an export" 0 "PASS meta-imx-head:"
+EXTRA=(--meta-imx-commit "$other")
+chk "--meta-imx-commit other than META_IMX_COMMIT fails" 1 "FAIL meta-imx-head:"
+mkdir -p "$W/meta/.git/refs/heads"
+printf 'ref: refs/heads/main\n' >"$W/meta/.git/HEAD"
+printf '%s\n' "$other" >"$W/meta/.git/refs/heads/main"
+EXTRA=(--meta-imx-commit "$pinned")
+chk "--meta-imx-commit other than the tree's HEAD fails" 1 "FAIL meta-imx-head:" "HEAD is $other"
+printf '%s\n' "$pinned" >"$W/meta/.git/refs/heads/main"
+chk "--meta-imx-commit equal to the tree's HEAD passes" 0 "PASS meta-imx-head:"
+EXTRA=()
+
+# --- input the script does not resolve: exit 2.
+fresh
+add "meta/$ATF" "SRCREV = \"\${@'$other'}\""
+chk "a \${@python} expression in a recipe exits 2" 2 "python expression in SRCREV"
+
+fresh
+add "meta/$UBOOT" "SRCREV:append = \"x\""
+chk "an override on SRCREV exits 2" 2 "(an override) is not resolved"
+
+fresh
+add "meta/$ATF" 'SRCBRANCH .= "-x"'
+run python3 "$script" --root "$W/repo" --meta-imx "$W/meta"
+check "a .= on SRCBRANCH exits 2" 2 "'SRCBRANCH .=' is not resolved"
+
+fresh
+put "$OPTEE_COMMON" 'require recipes-security/optee/optee-os.inc' "OPTEE_IMX_REV ?= \"$other\""
+chk "a ?= after a require outside the tree exits 2" 2 "may be set by 'require recipes-security/optee/optee-os.inc'"
+
+# --- usage errors: exit 2.
+run python3 "$script" --root "$W/repo"
+check "neither --meta-imx nor --tree-only exits 2" 2 "exactly one of"
+run python3 "$script" --root "$W/repo" --tree-only --meta-imx "$W/meta"
+check "both --meta-imx and --tree-only exits 2" 2 "exactly one of"
+run python3 "$script" --root "$W/repo" --tree-only --meta-imx-commit "$other"
+check "--meta-imx-commit without --meta-imx exits 2" 2 "needs --meta-imx"
+run python3 "$script" --root "$W/repo" --meta-imx "$W/meta" --meta-imx-commit abc
+check "a short --meta-imx-commit exits 2" 2 "40-hex"
+run python3 "$script" --root "$W/repo" --meta-imx "$W/nonexistent"
+check "a missing --meta-imx directory exits 2" 2 "is not a directory"
+run python3 "$script" --no-such-option
+check "an unknown option exits 2" 2
+run python3 "$script" --help
+check "--help exits 0" 0 "--tree-only"
+
+finish
