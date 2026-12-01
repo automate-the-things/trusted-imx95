@@ -7,7 +7,10 @@ Every NXP document the docs cite is in the references index
 The docs are every Markdown file under docs/, plus README.md and ROADMAP.md.
 A citation is a document ID (the ID table below) in the text of a line outside
 fenced code; inline code, link targets and bare URLs are not citations (a URL
-or path that holds the ID names a file, it does not cite the document). The
+or path that holds the ID names a file, it does not cite the document), except
+that a code span holding just an ID cites it when a revision follows. Link
+text, emphasis and those code spans are read without their delimiters, so
+[ID](x.md) Rev. 7, **ID** Rev. 7 and `ID` Rev. 7 are revision citations. The
 Markdown rules are scripts/check-doc-links.py's, imported as
 scripts/docs-check.py imports them.
 
@@ -59,8 +62,15 @@ ID_TABLE = (
 ID = re.compile("|".join(f"(?:{p})" for _, p in ID_TABLE))
 # A revision after an ID: `Rev. 7`, `Rev 7`, `Rev.7`, `Rev. 4.5`.
 REV = re.compile(r"\bRev\.?\s*(\d+(?:\.\d+)*)")
-# A cited revision: the ID, an optional comma, then the revision.
-CITED_REV = re.compile(r"(?:" + ID.pattern + r"),?\s+" + REV.pattern)
+ID_ONLY = re.compile(r"(?:" + ID.pattern + r")")
+# What prose() leaves of the backticks around a code span that holds one ID.
+CODE_MARK = "\x00"
+# A cited revision: the ID, an optional comma, then the revision; the
+# blanks and code marks prose() leaves of the ID's delimiters may come
+# between.
+CITED_REV = re.compile(r"(?:" + ID.pattern + r")[\s" + CODE_MARK + r"]*,?\s+" + REV.pattern)
+# An emphasis or bracket run that opens or closes a word: **ID**, _ID_, [ID].
+DELIM = re.compile(r"(?<![A-Za-z0-9])[*_\[\]]+(?=\S)|(?<=\S)[*_\[\]]+(?![A-Za-z0-9])")
 URL = re.compile(r"<?\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s>)]*>?")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 QUOTE = re.compile(r"^\s*(?:>\s?)+")
@@ -82,18 +92,38 @@ def blank(text, start, end):
 
 
 def prose(line):
-    """The line with inline code, link targets and bare URLs blanked out.
+    """The line as the ID and revision patterns read it, columns kept.
 
-    Blanking keeps the columns, so the ID and revision patterns see the
-    citation text exactly where it was."""
-    text = links.CODE_SPAN.sub(lambda m: " " * len(m.group(0)), line)
+    Inline code is blanked, except a span that holds one ID and nothing
+    else: its backticks become CODE_MARK, so `IMX95RM` Rev. 7 reads as
+    IMX95RM Rev. 7 (a citation only when a revision follows, see
+    citations). A link reference definition's destination is blanked; an
+    inline or reference link keeps its text and loses its brackets and
+    target, so [IMX95RM](x.md) Rev. 7 reads as IMX95RM Rev. 7. Bare URLs
+    are blanked. Emphasis and bracket runs (* _ [ ]) that open or close a
+    word are blanked, so **IMX95RM**, Rev. 7 reads as IMX95RM, Rev. 7;
+    a `_` inside a word stays. Blanking keeps the columns, so each ID keeps
+    its offset and its line."""
+    def code(m):
+        n = len(m.group(1))
+        inner = m.group(0)[n:-n]
+        if ID_ONLY.fullmatch(inner.strip()):
+            return CODE_MARK * n + inner + CODE_MARK * n
+        return " " * len(m.group(0))
+    text = links.CODE_SPAN.sub(code, line)
     d = links.REF_DEF.match(text)
     if d:
         g = 2 if d.group(2) is not None else 3
         text = blank(text, d.start(g), d.end(g))
     for m in links.LINK.finditer(text):
-        text = blank(text, m.start(1), m.end(1))
+        text = blank(text, m.start(), text.index("[", m.start()) + 1)
+        text = blank(text, text.index("]", m.start()), m.end())
+    for m in links.REF_USE.finditer(text):
+        text = blank(text, m.start(), m.start(1))
+        text = blank(text, m.end(1), m.end())
     for m in URL.finditer(text):
+        text = blank(text, m.start(), m.end())
+    for m in DELIM.finditer(text):
         text = blank(text, m.start(), m.end())
     return text
 
@@ -220,14 +250,25 @@ def index_units(path):
     return found
 
 
+def citations(kind, text):
+    """(ID match, revision or None) for each ID of one unit. An ID that
+    prose() kept from a code span is a citation only with a revision: a
+    bare `AN12345` names a file or a symbol, `AN12345` Rev. 2 cites."""
+    revs = revisions(kind, text)
+    for m in ID.finditer(text):
+        rev = revs.get(m.start())
+        if rev is None and text[:m.start()].rstrip(" ").endswith(CODE_MARK):
+            continue
+        yield m, rev
+
+
 def read_index(path):
     """{id: [(lineno, revision or None)]} from the index file, each entry's
     revision read as a table row's (see revisions)."""
     entries = {}
     for lineno, text in index_units(path):
-        revs = revisions("table", text)
-        for m in ID.finditer(text):
-            entries.setdefault(m.group(0), []).append((lineno, revs.get(m.start())))
+        for m, rev in citations("table", text):
+            entries.setdefault(m.group(0), []).append((lineno, rev))
     return entries
 
 
@@ -237,9 +278,8 @@ def cites(root, rel):
     line."""
     for kind, segments in units(os.path.join(root, rel)):
         text, line_at = joined(segments)
-        revs = revisions(kind, text)
-        for m in ID.finditer(text):
-            yield m.group(0), line_at(m.start()), revs.get(m.start())
+        for m, rev in citations(kind, text):
+            yield m.group(0), line_at(m.start()), rev
 
 
 def check(root):

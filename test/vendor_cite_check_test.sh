@@ -144,6 +144,35 @@ table "$t/docs/tb.md" 2.0 7 3 7
 run python3 "$CHK" --root "$t"
 check "the right Rev. in a table row's revision cell passes" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
 
+# marked <file> <rev>: a doc citing AN99907 at <rev> with the ID inside an
+# inline link, a reference link, bold, italic and a code span, one form per
+# paragraph (lines 3 to 15).
+marked() {
+	local r=$2
+	printf '# M\n\nLinked [AN99907](references/README.md) Rev. %s.\n\nReference-linked [AN99907][r] Rev. %s.\n\nBold **AN99907** Rev. %s.\n\nBold __AN99907__, Rev. %s.\n\nItalic *AN99907* Rev. %s.\n\nItalic _AN99907_ Rev. %s.\n\nCode `AN99907` Rev. %s.\n\n[r]: references/README.md\n' \
+		"$r" "$r" "$r" "$r" "$r" "$r" "$r" >"$1"
+}
+t="$TMP_ROOT/marked"
+fake "$t"
+marked "$t/docs/m.md" 6
+run python3 "$CHK" --root "$t"
+check "a wrong Rev. after a linked, bold, italic or code-span ID fails at its file:line" 1 \
+	"FAIL revision: docs/m.md:3 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/m.md:5 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/m.md:7 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/m.md:9 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/m.md:11 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/m.md:13 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/m.md:15 cites AN99907 Rev. 6; the index gives Rev. 7" "SUMMARY vendor-cite: FAIL"
+marked "$t/docs/m.md" 7
+run python3 "$CHK" --root "$t"
+check "the right Rev. after a linked, bold, italic or code-span ID passes" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
+printf '\nCode `AN99908` Rev. 1 cites an unindexed note; `AN99909` alone does not.\n' >>"$t/docs/m.md"
+run python3 "$CHK" --root "$t"
+check "a code-span ID with a revision is a citation, without one it is not" 1 \
+	"FAIL indexed: AN99908 is not in docs/references/README.md; cited at docs/m.md:19"
+expect "a code-span ID without a revision is not a citation" test "${OUT/AN99909/}" = "$OUT"
+
 t="$TMP_ROOT/not-citations"
 fake "$t"
 cat >"$t/docs/code.md" <<'EOF'
