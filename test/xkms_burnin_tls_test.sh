@@ -114,6 +114,10 @@ start_fake reneg good --http --allow-reneg && P_RENEG=$PORT
 # before any TLS (no alert)
 P_RESET=""
 start_fake reset good --http --reset-after 1 && P_RESET=$PORT
+# interrupted renegotiation: the server stalls on, or resets at, the request
+P_RNSTALL="" P_RNRESET=""
+start_fake rnstall good --http --on-reneg stall && P_RNSTALL=$PORT
+start_fake rnreset good --http --on-reneg reset && P_RNRESET=$PORT
 # a port nothing listens on any more
 start_fake dead good --http || { echo "FAIL the dead-port fake did not start"; exit 1; }
 P_DEAD=$PORT
@@ -183,6 +187,8 @@ run_bg skiplegacy --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "
 [ -z "$P_RENEG" ] || one reneg "$P_RENEG" "${TLS[@]}"
 one dead "$P_DEAD" "${TLS[@]}"
 [ -z "$P_RESET" ] || one reset "$P_RESET" "${TLS[@]}"
+[ -z "$P_RNSTALL" ] || one rnstall "$P_RNSTALL" "${TLS[@]}"
+[ -z "$P_RNRESET" ] || one rnreset "$P_RNRESET" "${TLS[@]}"
 XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$stall"
 
 # --- usage and dry run (while the runs go) ------------------------------------
@@ -255,6 +261,8 @@ ok "no client cert: TLS 1.2 still seen through a client-cert-requiring server" h
 ok "no client cert: the UI check is a named SKIP" has "$L" "SKIP rest:ui-headers"
 ok "no client cert: the SUMMARY names that SKIP" has "$L" "rest:ui-headers"
 ok "no client cert: no UI PASS" lacks "$L" "PASS rest ui-"
+ok "no client cert: renegotiation not tried is a named SKIP" has "$L" "SKIP rest:renegotiation: not tried: no client certificate"
+ok "no client cert: no renegotiation PASS" lacks "$L" "PASS rest renegotiation"
 
 rc_of skiplegacy
 rc=$?
@@ -349,6 +357,25 @@ else
 	ok "timed-out probes: TLS 1.0 inconclusive" has "$L" "FAIL rest proto-tls1.0: not shown refused (no answer within 2s): inconclusive"
 	ok "timed-out probes: TLS 1.1 inconclusive" has "$L" "FAIL rest proto-tls1.1: not shown refused (no answer within 2s): inconclusive"
 fi
+
+# a renegotiation request the server never refuses with an alert is not a
+# refusal: a stall (stdin closes or the timeout hits) or a reset proves nothing
+for n in rnstall rnreset; do
+	pv=P_${n^^}
+	if [ -n "${!pv}" ]; then
+		rc_of "$n"
+		rc=$?
+		L=$tmp/$n.log
+		ok "$n: exits 1" [ "$rc" = 1 ]
+		ok "$n: the renegotiation is inconclusive" has "$L" "FAIL rest renegotiation: not shown refused"
+		ok "$n: ... and says so" has "$L" "): inconclusive"
+		ok "$n: no renegotiation PASS" lacks "$L" "PASS rest renegotiation"
+		ok "$n: the certificate still passes" has "$L" "PASS rest cert-chain"
+	else
+		ok "the $n fake starts" false
+	fi
+done
+ok "good: the refusal names the server's alert" has "$tmp/good.log" "PASS rest renegotiation: client-initiated renegotiation refused (the server's alert: warning no_renegotiation)"
 
 ok "the runs took under a minute" [ $(($(date +%s) - start)) -lt 60 ]
 

@@ -23,8 +23,9 @@ For each port:
   3. server certificate: chains to --tls-ca, EC >= 256 or RSA >= 2048 bits,
      not signed with SHA-1 or MD5, valid for more than --min-days, a SAN
      covering --addr (no CN fallback); TLS compression off; a client-initiated
-     TLS 1.2 renegotiation that succeeds is FAIL (the secure-renegotiation
-     flag is INFO)
+     TLS 1.2 renegotiation that succeeds is FAIL, and so is one the server
+     does not refuse with an alert (a timeout, reset or EOF is inconclusive;
+     the secure-renegotiation flag is INFO)
   4. gRPC port: ALPN h2 negotiated (INFO)
   5. REST port: GET /ui/ with the client certificate; Strict-Transport-Security,
      X-Content-Type-Options: nosniff, a frame restriction and a versioned
@@ -423,19 +424,30 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 		printf 'R\n'
 		sleep 2
 	} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$p")" -tls1_2 -msg -CAfile "$tls_ca" "${cc[@]}" >"$rout" 2>&1
-	local line seen=0 again=0
+	local rc=${PIPESTATUS[1]} line seen=0 again=0 alert=""
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in
 		RENEGOTIATING*) seen=1 ;;
 		"<<< "*ServerHello*) [ "$seen" = 0 ] || again=1 ;;
+		# the first alert the server sends after the request
+		"<<< "*Alert*) [ "$seen" = 0 ] || [ -n "$alert" ] || alert=${line##*, } ;;
 		esac
 	done <"$rout"
+	# a refusal is the server's alert; a timeout, a reset, an EOF or stdin
+	# closing before the answer proves nothing
 	if [ "$again" = 1 ]; then
 		bi_fail "$l renegotiation: a client-initiated TLS 1.2 renegotiation succeeded"
-	elif [ "$seen" = 1 ]; then
-		tp_pass "$l renegotiation: client-initiated renegotiation refused"
+	elif [ "$seen" = 0 ] && [ -z "$tls_cert" ]; then
+		# a server that requires a client certificate ends the session first
+		tp_skip "$l:renegotiation" "not tried: no client certificate (--tls-cert/--tls-key) and the connection ended before the request ($(tp_why "$rout" "$rc"))"
+	elif [ "$seen" = 0 ]; then
+		bi_fail "$l renegotiation: not shown refused (the client never got to ask: $(tp_why "$rout" "$rc")): inconclusive"
+	elif [ "$rc" != 124 ] && case $alert in *no_renegotiation | *handshake_failure | *unexpected_message) true ;; *) false ;; esac; then
+		tp_pass "$l renegotiation: client-initiated renegotiation refused (the server's alert: $alert)"
+	elif [ -n "$alert" ] && [ "$rc" != 124 ]; then
+		bi_fail "$l renegotiation: not shown refused (the server's alert $alert is not a refusal): inconclusive"
 	else
-		tp_info "$l renegotiation: the client never got to ask (the connection ended first)"
+		bi_fail "$l renegotiation: not shown refused ($(tp_why "$rout" "$rc")): inconclusive"
 	fi
 }
 

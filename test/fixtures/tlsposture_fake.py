@@ -9,10 +9,12 @@ nothing here holds key material. Stopped by the test with SIGTERM to its PID.
 """
 import argparse
 import os
+import select
 import socket
 import ssl
 import struct
 import threading
+import time
 
 VERSIONS = {
     "1.0": ssl.TLSVersion.TLSv1,
@@ -46,10 +48,33 @@ def answer(conn, headers):
     conn.sendall(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
 
 
+def reneg_asked(conn):
+    """After the handshake: True when the client's next record is a TLS
+    handshake record (a renegotiation ClientHello), not application data or
+    an alert. Peeks at the socket, so nothing is consumed."""
+    ready, _, _ = select.select([conn], [], [], 10)
+    if not ready:
+        return False
+    peek = socket.socket(fileno=os.dup(conn.fileno()))
+    try:
+        head = peek.recv(1, socket.MSG_PEEK)
+    finally:
+        peek.close()
+    return head == b"\x16"
+
+
 def serve_one(ctx, raw, args):
     try:
         raw.settimeout(10)
         with ctx.wrap_socket(raw, server_side=True) as conn:
+            if args.on_reneg and reneg_asked(conn):
+                if args.on_reneg == "stall":
+                    # never answer the renegotiation request
+                    time.sleep(30)
+                else:
+                    # a TCP reset, never an alert
+                    conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                return
             if args.http:
                 answer(conn, args.headers)
             else:
@@ -79,6 +104,8 @@ def main():
     p.add_argument("--http", action="store_true")
     p.add_argument("--headers", action="store_true")
     p.add_argument("--allow-reneg", action="store_true")
+    # stall or reset once the client asks to renegotiate (an interrupted probe)
+    p.add_argument("--on-reneg", default="", choices=["", "stall", "reset"])
     p.add_argument("--log", default="")
     p.add_argument("--reset-after", type=int, default=0)
     p.add_argument("--port-file", required=True)
