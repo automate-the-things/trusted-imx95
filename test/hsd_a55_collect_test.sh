@@ -6,7 +6,9 @@
 # only, so a missing command is really missing. Covers both snapshots written
 # (content, mode 0600), overlong output kept to exactly bound + 1 bytes, a
 # failing or missing command removing the old snapshot (exit 1, the other
-# still written), OUTDIR a symlink or missing (exit 2, nothing written), and
+# still written), a snapshot write failing part way (exit 1, nothing moved
+# into place, plus a mutant that ignores the write's status and must fail),
+# OUTDIR a symlink or missing (exit 2, nothing written), and
 # the collector feeding hsd-a55-detect end to end. Runs shellcheck on the
 # collector when shellcheck is on PATH. No cc fails the test.
 set -euo pipefail
@@ -47,6 +49,13 @@ chmod 755 "$stubs/dmesg" "$stubs/dmsetup"
 nodmsetup=$TMP_ROOT/nodmsetup
 mkdir -p "$nodmsetup"
 cp "$stubs/dmesg" "$nodmsetup/dmesg"
+# badhead: the stubs plus a head that writes part of its output, then fails,
+# as a write to a full OUTDIR does.
+badhead=$TMP_ROOT/badhead
+mkdir -p "$badhead"
+cp "$stubs/dmesg" "$stubs/dmsetup" "$badhead/"
+printf '#!/bin/sh\nprintf partial\nexit 1\n' >"$badhead/head"
+chmod 755 "$badhead/head"
 
 pfx='[    0.512345] imx-sm-misc scmi_dev.5: '
 printf '[    0.100000] Booting Linux on physical CPU 0x0\n%sSYS Boot reason: wdog3, origin: 2, errid: -1\n' "$pfx" >"$TMP_ROOT/log"
@@ -122,6 +131,37 @@ expect "collect: a symlinked OUTDIR gets nothing" test "$(find "$TMP_ROOT/real" 
 collect_run "$stubs" "$TMP_ROOT/missing"
 check "collect: a missing OUTDIR exits 2" 2 "nothing written"
 expect "collect: a missing OUTDIR is not created" test ! -e "$TMP_ROOT/missing"
+
+# write_fail <collector>: a snapshot write that fails part way removes the old
+# snapshots, moves no partial file into place, leaves no temp file, exits 1.
+write_fail() {
+	local collect=$1 d
+	d=$(mktemp -d "$TMP_ROOT/wf.XXXXXX")
+	collect_run "$stubs" "$d"
+	collect_run "$badhead" "$d"
+	check "collect: a failed snapshot write exits 1" 1 \
+		"kernel-log not collected (write failed)" "dmsetup-status not collected (write failed)"
+	expect "collect: a failed write moves no kernel-log into place" test ! -e "$d/kernel-log"
+	expect "collect: a failed write moves no dmsetup-status into place" test ! -e "$d/dmsetup-status"
+	expect "collect: no temp file left after a failed write" test "$(find "$d" -mindepth 1 | wc -l)" -eq 0
+}
+write_fail "$collect"
+
+# Mutant: a collector that ignores the write's status must fail write_fail.
+# shellcheck disable=SC2016 # the needle is collector text, not expanded here
+needle='[ "$wst" != 0 ]'
+text=$(<"$collect")
+if [[ $text != *"$needle"* ]]; then
+	fail "mutant write_ignored: needle in detector-collect.sh" "needle not found: $needle"
+else
+	printf '%s\n' "${text/"$needle"/false}" >"$TMP_ROOT/mutant-collect.sh"
+	n=$(FAILS=0; write_fail "$TMP_ROOT/mutant-collect.sh" >/dev/null; echo "$FAILS")
+	if [ "$n" -gt 0 ]; then
+		pass "mutant write_ignored (the write's status unchecked) fails the test"
+	else
+		fail "mutant write_ignored (the write's status unchecked) fails the test" "every case passed"
+	fi
+fi
 
 # End to end: collector -> hsd-a55-detect --root <tree>.
 run cc -std=c99 -Wall -Wextra -Werror -O1 -I"$src" -o "$TMP_ROOT/hsd-a55-detect" \

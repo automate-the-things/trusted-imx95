@@ -14,6 +14,8 @@
 # temp file in OUTDIR and moved into place. When a command is missing or
 # fails, its old snapshot is removed (a stale snapshot must read as absent,
 # not as current), the other input is still collected, and the exit code is 1.
+# The same holds when writing the temp file fails: every pipe stage's status
+# is checked, and a partial temp file is removed, never moved into place.
 # Commands come from PATH. No filtering of the log.
 set -u
 umask 077
@@ -53,15 +55,32 @@ snap() {
 		drop "$name" "no temp file"
 		return 0
 	fi
+	# Both pipe stages report their status on fd 3 (POSIX sh has no
+	# pipefail): c<status> for the command, w<status> for the write of the
+	# temp file. A failed write (a full OUTDIR, say) drops the snapshot; a
+	# partial temp file is never moved into place.
 	st=$({ {
 		"$@" 2>/dev/null
-		echo $? >&3
+		echo "c$?" >&3
 	} | {
 		head -c "$keep" >"$tmp"
+		echo "w$?" >&3
 		cat >/dev/null
 	}; } 3>&1)
-	if [ "$st" != 0 ]; then
-		drop "$name" "$1 exit $st"
+	cst=
+	wst=
+	for s in $st; do
+		case $s in
+		c*) cst=${s#c} ;;
+		w*) wst=${s#w} ;;
+		esac
+	done
+	if [ "$cst" != 0 ]; then
+		drop "$name" "$1 exit ${cst:-unknown}"
+		return 0
+	fi
+	if [ "$wst" != 0 ]; then
+		drop "$name" "write failed"
 		return 0
 	fi
 	# A symlink at the name is replaced, not followed; a directory is refused.

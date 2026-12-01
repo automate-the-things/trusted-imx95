@@ -229,6 +229,9 @@ snapshots the reader's defaults name: the current boot's kernel log (`dmesg`) to
 - When a command is missing or fails, its old snapshot is removed (a stale snapshot must
   read as absent, not as current), the other input is still collected, and the script
   exits 1. Otherwise it exits 0. Commands come from `PATH`.
+- The same holds when writing the temp file fails (a full `/run`, say): the status of both
+  pipe stages, the command and the write, is checked, and a partial temp file is removed,
+  never moved into place.
 - No filtering of the log.
 
 `test/hsd_a55_detect_test.sh` builds the command (with sanitizers when available) and
@@ -238,8 +241,9 @@ path, no temp file left, an unopenable root (exit 3, all absent), mode 0640 and 
 line without input text; two mutants (writing in place through the out path, leaving the
 temp file on failure) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg` and
 `dmsetup` on `PATH`, runs the collector through `sh` and covers both snapshots written,
-overlong output, a failing or missing command, OUTDIR a symlink or missing, and the
-collector feeding the command end to end.
+overlong output, a failing or missing command, a snapshot write that fails part way
+(nothing moved into place; a mutant that ignores the write's status must fail it), OUTDIR
+a symlink or missing, and the collector feeding the command end to end.
 
 ## Record format
 
