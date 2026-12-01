@@ -84,6 +84,112 @@ consequence of it: the board's keys stay in the enclave's key store as that row 
 ([SPEC.md](../SPEC.md), `secure-key-handling` row). The firmware split between this repository and that row is in
 [Scope](#scope).
 
+## Security constraints
+
+These are this project's design constraints for the secure world, not vendor statements. A build, image or board
+step that breaks one stops; none of them is waived for a test.
+
+### Memory isolation
+
+- The A55 secure window (`SM_SECURE_BASE` to `SM_SECURE_END`, [build.md](build.md#the-pins)) lies outside every
+  DDR range a non-secure agent, a non-secure DMA master or another domain may write. TF-A does not check this, so the
+  build checks do ([build.md](build.md#the-pins)). Write access of the `V2X` domain into the window is an open finding
+  until the System Manager configuration removes it.
+- The BL32 window lies inside the secure window. The four places that name it (the lock's `BL32_BASE`/`BL32_SIZE`,
+  OP-TEE's `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`, the System Manager's `AP-S` DDR grant and the boot container's load
+  addresses) agree, and a build that finds them different fails. An OP-TEE built outside NXP's tree sets
+  `CFG_TZDRAM_START` and `CFG_TZDRAM_SIZE` explicitly.
+- After boot the A55 MMU keeps the secure/non-secure split (IMX95RM Rev. 7 §16.2.8).
+- DRAM has no protection here against cold-boot reads or bus probing (IMX95RM Rev. 7 §16.4), so long-term secrets
+  stay in the enclave, never in DRAM-backed OP-TEE state.
+- Every Linux DMA master stays in the A55 non-secure domain. The kernel command line never sets
+  `iommu.passthrough=1`, and unused PCIe/M.2 slots are disabled in the device tree.
+
+### The System Manager as the control point
+
+- The System Manager configuration is the one place where SCMI rights and TRDC access are set. It changes only through
+  a System Manager rebuild and a re-signed boot container.
+- The `AP-S` agent never holds Cortex-M7 control (`LMM_*`, `CPU_M7P`, `PD_M7`, `BASE_AGENT` over the M7); the build
+  checks its grants against `system-manager/ap-s-grants.txt`. The `AP-NS` agent never holds the A55 CPUs, the ARM PLL,
+  the secure messaging units (MU1, the ELE MUs the secure side uses) or any part of the secure window.
+- If only the secure world or the M7 calls the enclave, the enclave's messaging units are removed from `AP-NS`.
+
+### Cortex-M7 boundary
+
+- The M7's DDR is outside every non-secure A55 grant.
+- Linux holding notify-only SCMI rights over the M7 does not stop the TF-A SiP calls that start, stop or reset the M7
+  or another logical machine ([build.md](build.md#bsp-only-tf-a-services)). The M7 counts as controlled by the System
+  Manager alone only once those SiP calls are removed, or restricted and tested.
+- Messages between the A55 and the M7 over shared memory: every descriptor lies inside the shared pool with a fixed
+  size; the receiver copies a message before parsing it and never parses security data in place; ring indices and
+  counts are bounded; the resource table is not read after the M7 starts; the shared window holds no secret and a
+  buffer is cleared on release; the format is versioned with explicit lengths. A CRC is not authentication. The
+  shared window is kept as small as the traffic needs.
+
+### Debug lockdown
+
+- A debug certificate is never issued for the all-zero UUID. Each one names a single device UUID and opens the fewest
+  debug domains it needs (AN14579 Rev. 1.0 §2, §3.3). Issuing one is an SRK-key operation, held to the same custody as
+  signing.
+- A production image ships no System Manager monitor: its build sets the monitor off explicitly rather than relying on
+  a default. The development build's monitor setting ([system-manager-config/build.md](../system-manager-config/build.md))
+  is not a production setting.
+- Production U-Boot prints output only: no interactive shell, and no fuse or `ahab_close` commands.
+- No signed software reopens debug.
+- Debug-disable fuses, the OEM locked state and field return are irreversible (IMX95RM Rev. 7 §16.2.2) and are never
+  set without the owner's explicit approval. Development boards stay OEM open.
+
+### TF-A release settings
+
+- BL31 for a release is built with `DEBUG=0`, `LOG_LEVEL` 20 or lower, `ENABLE_ASSERTIONS=1`, `HARDEN_SLS=1` and
+  `SEPARATE_CODE_AND_RODATA=1`, and SDEI stays off.
+- U-Boot SPL is built with `CONFIG_AHAB_BOOT`; without it the second container loads unverified.
+- The boot container's load addresses match `BL31_BASE`, `BL32_BASE` and the secure window.
+- OP-TEE is at 4.11.0 or carries the fixes for CVE-2026-33317, CVE-2026-41434, CVE-2026-42546 and CVE-2026-53763;
+  until then those are treated as open.
+- The upstream OP-TEE driver path that handles enclave ECC keys in plain text stays disabled: enclave keys never leave
+  the enclave in the clear.
+
+### Firmware update and rollback
+
+- The update unit is the whole second container.
+- A container's software version alone is not rollback protection; rollback of the second container stays open until a
+  committed version floor exists.
+- Committing a fuse version floor (`ahab_commit`) is irreversible and is never scripted; each commit needs the owner's
+  explicit approval.
+- RPMB has one owner. The SPL rollback index and OP-TEE's RPMB file system are not used together.
+
+### OP-TEE storage and TAs
+
+- No RPMB key is programmed and nothing lasting is written to OP-TEE secure storage before the life-cycle close;
+  programming the RPMB key is a provisioning-station step ([ftpm/README.md](../ftpm/README.md#nv-storage)).
+- `CFG_RPMB_WRITE_KEY` and `CFG_RPMB_TESTKEY` are development settings only.
+- The default TA signing key is never deployed. A production build embeds only the TA public key; the private key stays
+  in go-xkms custody.
+- OP-TEE derives its hardware unique key from the enclave (OP-TEE 4.9.0 or later); a constant-key fallback is never
+  built, since it leaves stored objects copyable between devices.
+- REE FS storage alone has no rollback protection. A TA counts as revoked only after its successor has loaded and the
+  new version floor has persisted.
+- No long-term key is kept in OP-TEE storage, and enclave keys ([secure-key-handling/](../secure-key-handling/architecture.md))
+  never move into the fTPM or PKCS#11 TAs. A TA's confidentiality holds only once the secure window is locked.
+
+### Trusted time
+
+- `AP-NS` holds no right to set the RTC, the M7 refuses RTC set requests from Linux, and no secure-world handler sets
+  the RTC for a normal-world caller.
+- A time floor is kept only in storage with proven rollback protection, never by advancing a fuse counter. The NTS-KE
+  bootstrap does not depend on that floor.
+- A signed time counts as current only when it answers a device challenge within a bounded interval. Attestation
+  freshness uses a verifier nonce, not device time.
+- A CRL number is a rollback check, not proof of freshness; `nextUpdate` needs trusted time. Signatures are checked at
+  the RFC 3161 `genTime`.
+- Time checks made in Linux are not protected against root; this stays open.
+
+### Board checks
+
+Board checks of the secure world are read-only. Nothing changes a fuse, the life cycle, RPMB or tamper settings to test
+anything; such a change needs the owner's explicit approval first.
+
 ## Boundaries
 
 - The System Manager on the Cortex-M33 is never replaced ([SPEC.md](../SPEC.md), Boundaries).
