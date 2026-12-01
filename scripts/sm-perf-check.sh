@@ -10,14 +10,14 @@
 # one, or another value is an error. Failure output names what was found and
 # shows one line at most.
 #
-# Why: docs/system-manager-config/scmi-permissions-survey.md section 8 rests on
+# Why: docs/system-manager-config/build.md section 5 (PERF_M7) rests on
 # this table. Nothing generated or vendor-written is committed; sm-build.sh
 # runs this check on every build, so CI re-reads the table each time.
 # Host side only.
 set -euo pipefail
 
-# The one expected value (survey section 8): the permission the M7 agent holds
-# on PERF_M7. Change it only with the survey.
+# The one expected value (build.md section 5): the permission the M7 agent holds
+# on PERF_M7. Change it only with that document.
 want_perm=SM_SCMI_PERM_ALL
 
 die() {

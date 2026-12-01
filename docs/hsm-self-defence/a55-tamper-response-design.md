@@ -8,9 +8,7 @@ for `26-hsd-a55-2` to implement a parser against; nothing in it is built.
 Scope: what the Cortex-A55 Linux side does when the Cortex-M7 runs its tamper response.
 Findings are cited by survey and id (`a55 F1`, `tamper F3`, `fault-sca F1`; see the
 [A55 signals survey](a55-signals-survey.md), the [tamper survey](tamper-survey.md) and the
-[fault and SCA survey](fault-sca-survey.md)) or by section of the
-[fault-recovery survey](../system-manager-config/fault-recovery-survey.md) and the
-[SCMI permissions survey](../system-manager-config/scmi-permissions-survey.md). A fact that
+[fault and SCA survey](fault-sca-survey.md)). A fact that
 no survey confirms is marked **unconfirmed**. All text is a summary in my own words; vendor
 text is not quoted.
 
