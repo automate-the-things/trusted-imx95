@@ -1414,7 +1414,7 @@ jobs:
           # PROTECTED: the workflow file names (stems) that always take a review round
           # (InfoSec Y-3): the review workflow(s), the automerge workflow and every
           # release, publish or nightly workflow in .github/workflows/.
-          PROTECTED = ["code-review", "qwen-review", "automerge", "release", "nightly"]
+          PROTECTED = ["code-review", "qwen-review", "automerge", "release", "nightly", "releasability", "signatures"]
           # CI_FILE and GATE_JOB: the CI workflow and its gate job, whose `needs` list
           # on main must still name jobs that exist at the head (InfoSec Y-4).
           CI_FILE = ".github/workflows/ci.yml"
@@ -2065,7 +2065,7 @@ jobs:
           # PROTECTED: the workflow file names (stems) that always take a review round
           # (InfoSec Y-3): the review workflow(s), the automerge workflow and every
           # release, publish or nightly workflow in .github/workflows/.
-          PROTECTED = ["code-review", "qwen-review", "automerge", "release", "nightly"]
+          PROTECTED = ["code-review", "qwen-review", "automerge", "release", "nightly", "releasability", "signatures"]
           # CI_FILE and GATE_JOB: the CI workflow and its gate job, whose `needs` list
           # on main must still name jobs that exist at the head (InfoSec Y-4).
           CI_FILE = ".github/workflows/ci.yml"
@@ -3467,7 +3467,7 @@ jobs:
 
       # ROOT (a node action). Untrusted code from here on: no credential in
       # .git/config, and the next step hands the tree to uid 1000.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' && steps.guard.outputs.nocode != 'true'
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -5165,7 +5165,7 @@ jobs:
           echo "Reviewing $EVENT_SHA as $REVIEWER with $MODEL ($(opencode --version))."
 
       # Root's, and it stays root's: never chowned (v5.2.2).
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == ''
         with:
           ref: ${{ github.event.pull_request.head.sha }}
