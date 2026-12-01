@@ -35,6 +35,15 @@ LIST_MAX = 100
 # The unit the image installs (platform-image/recipes-security/xkmsd/xkmsd_git.bb,
 # do_install), compared with --repo.
 REPO_UNIT = "platform-image/recipes-security/xkmsd/files/xkmsd.service"
+# The recipe whose SYSTEMD_AUTO_ENABLE says whether the image enables that unit
+# (check h). Read from --repo, or from the checkout this script lives in.
+REPO_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
+SCRIPT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# SYSTEMD_AUTO_ENABLE (bare, :${PN} or :xkmsd) with any plain assignment
+# operator; poky's systemd.bbclass default is "enable" when the recipe sets none.
+AUTO_ENABLE_RE = re.compile(
+    r'^[ \t]*SYSTEMD_AUTO_ENABLE(?::\$\{PN\}|:xkmsd)?[ \t]*(?:\?\?=|\?=|:=|=)[ \t]*"([^"]*)"',
+    re.M)
 
 # Check a. Setuid and setgid regular files allowed in the image, path ->
 # reason. Empty on purpose: booting the production image (systemd from
@@ -525,11 +534,30 @@ def check_sshd(rep, members):
     rep.passed(c, "sshd accepts no password")
 
 
-def check_units(rep, members, repo):
+def recipe_auto_enable(repo):
+    # The xkmsd recipe's SYSTEMD_AUTO_ENABLE: "enable" or "disable"; the last
+    # assignment wins, as in BitBake when none is conditional.
+    path = os.path.join(repo, REPO_RECIPE)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            body = fh.read()
+    except (OSError, UnicodeDecodeError) as err:
+        raise Usage(f"{path}: cannot read the xkmsd recipe ({err.__class__.__name__})") from None
+    values = AUTO_ENABLE_RE.findall(body)
+    value = values[-1].strip() if values else "enable"
+    if value not in ("enable", "disable"):
+        raise Usage(f"{path}: SYSTEMD_AUTO_ENABLE \"{value}\" is neither enable nor disable")
+    return value
+
+
+def check_units(rep, members, repo, auto_enable):
     # Check h. docs/SPEC.md, `platform-image`: the board runs xkmsd; its unit
     # is platform-image/recipes-security/xkmsd/files/xkmsd.service, which
     # carries the hardening-survey section 8 sandbox. The image's copy is
-    # that file unchanged (with --repo), with no drop-in, and enabled.
+    # that file unchanged (with --repo), with no drop-in, and enabled exactly
+    # when xkmsd_git.bb's SYSTEMD_AUTO_ENABLE says "enable" (the recipe ships
+    # it "disable" until an enclave backend exists: the daemon refuses to start
+    # without one).
     c = "units"
     rep.start()
     wants = re.compile(r"^etc/systemd/system/[^/]+\.(?:wants|requires)/[^/]+$")
@@ -539,8 +567,13 @@ def check_units(rep, members, repo):
     mask = members.get("etc/systemd/system/xkmsd.service")
     if mask is not None and mask.kind == "sym" and mask.linkname == "/dev/null":
         rep.line("FAIL", c, "xkmsd.service is masked")
-    if not any(posixpath.basename(n) == "xkmsd.service" for n in enabled):
-        rep.line("FAIL", c, "xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link)")
+    links = [n for n in enabled if posixpath.basename(n) == "xkmsd.service"]
+    recipe = f'{REPO_RECIPE} sets SYSTEMD_AUTO_ENABLE "{auto_enable}"'
+    if auto_enable == "enable" and not links:
+        rep.line("FAIL", c, f"xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); {recipe}")
+    if auto_enable == "disable":
+        for n in links:
+            rep.line("FAIL", c, f"xkmsd.service is enabled ({show(n)}); {recipe}")
     unit_path = None
     for p in ("etc/systemd/system/xkmsd.service", "usr/lib/systemd/system/xkmsd.service",
               "lib/systemd/system/xkmsd.service"):
@@ -561,7 +594,8 @@ def check_units(rep, members, repo):
             rep.line("FAIL", c, f"{show(unit_path)} differs from {REPO_UNIT}")
     for n in dropins:
         rep.line("FAIL" if repo is not None else "INFO", c, f"{show(n)}: a drop-in changes xkmsd.service")
-    rep.passed(c, f"xkmsd.service enabled ({len(enabled)} enabled units)"
+    state = "enabled" if links else "installed, not enabled"
+    rep.passed(c, f"xkmsd.service {state} as {recipe} ({len(enabled)} enabled units)"
                + (f", identical to {REPO_UNIT}" if repo is not None else ""))
 
 
@@ -612,11 +646,14 @@ def main(argv):
     ap.add_argument("--profile", choices=("production", "debug"), default="production",
                     help="debug turns debug tools and a root password into INFO (default production)")
     ap.add_argument("--repo", metavar="DIR",
-                    help="repository checkout: compare the image's xkmsd.service with " + REPO_UNIT)
+                    help="repository checkout: compare the image's xkmsd.service with " + REPO_UNIT
+                    + " and read SYSTEMD_AUTO_ENABLE from " + REPO_RECIPE
+                    + " (default: the checkout holding this script)")
     args = ap.parse_args(argv[1:])
     try:
         if args.repo is not None and not os.path.isfile(os.path.join(args.repo, REPO_UNIT)):
             raise Usage(f"--repo {args.repo}: no {REPO_UNIT}")
+        auto_enable = recipe_auto_enable(args.repo if args.repo is not None else SCRIPT_REPO)
         members = read_archive(args.tar)
     except Usage as err:
         print(f"platform-image-rootfs-audit: {err}", file=sys.stderr)
@@ -632,7 +669,7 @@ def main(argv):
     check_world_writable(rep, members)
     check_ownership(rep, members, acc)
     check_sshd(rep, members)
-    check_units(rep, members, args.repo)
+    check_units(rep, members, args.repo, auto_enable)
     check_xkmsd_perms(rep, members)
     print(f"SUMMARY rootfs-audit: {'FAIL' if rep.failed else 'PASS'}")
     return 1 if rep.failed else 0
