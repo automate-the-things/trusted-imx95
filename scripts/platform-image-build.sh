@@ -28,9 +28,12 @@ die() {
 }
 
 # The image suffixes (the same list as platform-image-verify.sh and
-# platform-image-repro-compare.sh; a test keeps them equal). Metadata
-# (.testdata.json, .manifest, .spdx.json, .wic.bmap) is never an image.
-IMAGE_SUFFIXES=".wic .wic.zst .wic.gz .wic.xz .wic.bz2 .ext4 .tar.zst .tar.gz .tar.xz .tar.bz2"
+# platform-image-repro-compare.sh; a test keeps them equal). The plain .tar
+# is the image recipe's IMAGE_FSTYPES "tar", the input of
+# platform-image-repro-check.sh; a test ties every IMAGE_FSTYPES type in the
+# image recipes to this list. Metadata (.testdata.json, .manifest, .spdx.json,
+# .wic.bmap) is never an image.
+IMAGE_SUFFIXES=".wic .wic.zst .wic.gz .wic.xz .wic.bz2 .ext4 .tar .tar.zst .tar.gz .tar.xz .tar.bz2"
 is_image() {
 	local s
 	for s in $IMAGE_SUFFIXES; do
@@ -377,7 +380,8 @@ printf '%s\n' "written by scripts/platform-image-build.sh; the script may delete
 n=0
 for t in $targets; do
 	# Real files only (the deploy directory links the latest build by a plain
-	# name): the wic image, its bmap, and the rootfs tarball and ext4. The
+	# name): the wic image, its bmap, the rootfs tarballs (plain .tar and
+	# compressed) and the ext4. The
 	# debug image's prefix "-debug-" never matches the production one.
 	# The package manifest and the SPDX SBOM (create-spdx stays on) are
 	# published with them: what went into the image. A target with an image
