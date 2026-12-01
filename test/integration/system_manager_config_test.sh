@@ -10,7 +10,7 @@
 #    its core and its power domain, and no test grant.
 # 3. The row's documents hold as SPEC.md writes the row: the approval after the
 #    survey of #167, the power domains and PHYs of hsm-self-defence, and the
-#    System Manager documentation and IMX95RM listed as missing.
+#    System Manager documentation listed as missing, and IMX95RM Rev. 7 as held.
 #
 # Offline. The integration image has neither curl nor perl: the fake imx-sm
 # needs no perl, and its toolchain is a file:// URL, so a shim stands in for
@@ -226,15 +226,22 @@ expect "architecture.md: the grants are the committed allowlist" holds "$ARCH" \
 	"[\`system-manager/m7-grants.txt\`](../../system-manager/m7-grants.txt)"
 expect "architecture.md: the System Manager documentation is missing" holds "$ARCH" \
 	"- The System Manager documentation:"
-expect "architecture.md: IMX95RM is missing" holds "$ARCH" "- IMX95RM:"
+expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM is now held as Rev. 7"
 expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
 expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation |"
 
-# Negative: the document check sees a dropped Missing entry.
+# Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
 body=$(<"$TMP_ROOT/arch.md")
-printf '%s\n' "${body//- IMX95RM:/- (dropped):}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "- IMX95RM:"
-check "negative: an architecture.md without IMX95RM under Missing fails the check" 1
+printf '%s\n' "${body//- IMX95RM is now held as Rev. 7/- (dropped)}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "- IMX95RM is now held as Rev. 7"
+check "negative: an architecture.md without the IMX95RM Rev. 7 held entry fails the check" 1
+
+# Negative: the document check sees a dropped System Manager documentation Missing entry.
+cp "$ARCH" "$TMP_ROOT/arch.md"
+body=$(<"$TMP_ROOT/arch.md")
+printf '%s\n' "${body//- The System Manager documentation:/- (dropped):}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "- The System Manager documentation:"
+check "negative: an architecture.md without the System Manager documentation under Missing fails the check" 1
 
 finish
