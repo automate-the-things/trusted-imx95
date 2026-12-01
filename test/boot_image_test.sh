@@ -236,6 +236,7 @@ expect "image: stand-in inputs collected" [ -s "$TMP_ROOT/in3/inputs.txt" ]
 run "$BI" --inputs "$TMP_ROOT/in3" --out "$img_out" --policy-out "$TMP_ROOT/img.policy"
 check "image: assemble, verify every container, check the whole image, tamper payloads, headers, signature blocks" 0 \
 	"3 of 3 containers authenticate" "6 payloads equal their inputs" "policy: OK" \
+	"rm-layout: OK, containers 3, known deviations: a55-own-container(simplification) ele-core-6(unconfirmed) ele-oem-srk(simplification) m7-load-m7-view(unconfirmed) sig-align-4(unconfirmed)" \
 	"tamper: ele.bin" "tamper: m33_image.bin" "tamper: m7_image.bin" \
 	"tamper: bl31.bin" "tamper: u-boot.bin" "tamper: tee.bin" \
 	"tamper: container 0 header" "tamper: container 0 signature block" \
@@ -285,6 +286,25 @@ PC=$ROOT/scripts/ahab/policy-check.sh
 BIM=$ROOT/scripts/ahab/boot-image-manifest.yaml
 run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/img.policy" "$BIM"
 check "policy: the whole image passes against boot-image-manifest.yaml" 0 "policy: OK"
+
+# The SPSDK-free layout check (scripts/ahab/rm-layout-check.py): the build above printed
+# rm-layout: OK; the same image fails a copy of boot-image-rm-profile.txt without
+# m7-load-m7-view, naming the deviation and the M7 entry. The SRK table hash is the one
+# the policy file carries (nxpimage's hash file).
+RMC=$ROOT/scripts/ahab/rm-layout-check.py
+RMP=$ROOT/scripts/ahab/boot-image-rm-profile.txt
+rm_srk=
+while IFS='=' read -r k v; do
+	if [ "$k" = SRK_TABLE_HASH ]; then rm_srk=$v; fi
+done <"$TMP_ROOT/img.policy"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$rm_srk"
+check "rm-layout: the written image passes boot-image-rm-profile.txt" 0 "rm-layout: OK, containers 3"
+while IFS= read -r l; do
+	[[ "$l" == deviation=m7-load-m7-view* ]] || echo "$l"
+done <"$RMP" >"$TMP_ROOT/rm-no-m7.profile"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$TMP_ROOT/rm-no-m7.profile" --srk-hash "$rm_srk"
+check "rm-layout: the image fails a profile without m7-load-m7-view" 1 \
+	"FAIL deviation c1/e1: m7-load-m7-view (rule m7-tcm)" "rm-layout: FAIL (1)"
 man=$(<"$BIM")
 swapped=${man//ATF_/@@_}
 swapped=${swapped//TEE_/ATF_}
