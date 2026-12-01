@@ -228,6 +228,63 @@ held "$t/docs/h.md" 7
 run python3 "$CHK" --root "$t"
 check "the right Rev. later in the ID's paragraph passes" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
 
+# fenced <file> <rev>: a doc citing AN99907 at <rev> after each of four fenced
+# blocks that hold a fence-like line which does not close them: a tilde fence
+# in a backtick block, a shorter backtick run in a longer one, a backtick
+# fence in a tilde block, and a fence with an info string. The code in them
+# names AN99908, which no index holds.
+fenced() {
+	local body
+	body=$(
+		cat <<'EOF'
+# F
+
+```sh
+~~~
+AN99908 Rev. 1 in code
+```
+
+AN99907 Rev. RV after a backtick block holding a tilde fence.
+
+````
+```
+AN99908 Rev. 1 in code
+```
+````
+
+AN99907 Rev. RV after a long fence holding a shorter one.
+
+~~~
+```
+AN99908 in code
+~~~
+
+AN99907 Rev. RV after a tilde block holding a backtick fence.
+
+```
+```text
+AN99908 in code
+```
+
+AN99907 Rev. RV after a block holding a fence with an info string.
+EOF
+	)
+	printf '%s\n' "${body//RV/$2}" >"$1"
+}
+t="$TMP_ROOT/fenced"
+fake "$t"
+fenced "$t/docs/f.md" 6
+run python3 "$CHK" --root "$t"
+check "a wrong Rev. after a block holding a non-closing fence fails" 1 \
+	"FAIL revision: docs/f.md:8 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/f.md:16 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/f.md:23 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/f.md:30 cites AN99907 Rev. 6; the index gives Rev. 7" "SUMMARY vendor-cite: FAIL"
+expect "a fence-like line inside a block does not end it: its code is not cited" test "${OUT/AN99908/}" = "$OUT"
+fenced "$t/docs/f.md" 7
+run python3 "$CHK" --root "$t"
+check "the right Rev. after those blocks passes, their code uncited" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
+
 t="$TMP_ROOT/not-citations"
 fake "$t"
 cat >"$t/docs/code.md" <<'EOF'

@@ -77,6 +77,10 @@ REV_OF = re.compile(REV.pattern + r"[\s" + CODE_MARK + r"]+of\s+(?:the\s+)?(?:NX
 # An emphasis or bracket run that opens or closes a word: **ID**, _ID_, [ID].
 DELIM = re.compile(r"(?<![A-Za-z0-9])[*_\[\]]+(?=\S)|(?<=\S)[*_\[\]]+(?![A-Za-z0-9])")
 URL = re.compile(r"<?\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s>)]*>?")
+# A fence line: a run of 3 or more backticks or tildes, the run as group 1 and
+# the rest (the info string, or nothing on a closing fence) as group 2. A
+# backtick fence's info string holds no backtick (CommonMark).
+FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 QUOTE = re.compile(r"^\s*(?:>\s?)+")
 CELL_SEP = re.compile(r"(?<!\\)\|")
@@ -146,15 +150,23 @@ def units(path):
     segments are the (lineno, prose) of the unit's lines. A blank line, a
     fence, a heading, a table row or a new list item ends the unit before
     it; a blockquote's `>` markers are blanked so a quoted citation joins
-    the same way."""
+    the same way. Fenced code ends only at a fence of the opening's character
+    at least as long, with nothing after it (CommonMark): a `~~~` or a
+    shorter run inside a backtick block is code, not its end; a fence never
+    closed runs to the end of the file."""
     with open(path, encoding="utf-8") as fh:
         lines = fh.read().splitlines()
-    out, cur, fenced = [], None, False
+    out, cur, fence = [], None, None  # fence: the opening run inside fenced code
     for lineno, line in enumerate(lines, 1):
-        if links.FENCE.match(line):
-            fenced, cur = not fenced, None
-            continue
-        if fenced:
+        f = FENCE.match(line)
+        if fence is None:
+            if f:
+                fence, cur = f.group(1), None
+                continue
+        else:
+            run = f.group(1) if f else ""
+            if run[:1] == fence[0] and len(run) >= len(fence) and not f.group(2).strip():
+                fence = None
             continue
         text = prose(QUOTE.sub(lambda m: " " * len(m.group(0)), line))
         if not text.strip():
