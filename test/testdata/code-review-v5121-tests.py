@@ -27,7 +27,8 @@ reaches the network.
      files a resumed round's verdict, and neither otherwise.
   M. THE RE-ARM STEP (v5.12.0), run end to end: it arms auto-merge pinned to
      the approved head; on GitHub's "clean status" refusal it squash-merges
-     pinned to that head; a closed, moved, draft or armed PR, an unreadable
+     pinned to that head (v5.14.1: after reading that the base branch has
+     no merge queue; code-review-v5141-tests.py tests the queue); a closed, moved, draft or armed PR, an unreadable
      PR and any other refusal make no mutation, or no merge, and the step
      always exits 0.
 
@@ -125,7 +126,11 @@ path = url[len(base):] if base and url.startswith(base) else url
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps({"method": method, "path": path, "body": data}) + "\n")
 code, body = 404, '{"message":"no route"}'
-for m, glob, c, b in json.loads(os.environ["FAKE_ROUTES"]):
+for route in json.loads(os.environ["FAKE_ROUTES"]):
+    m, glob, c, b = route[:4]
+    # v5.14.1: an optional fifth field the request body must contain.
+    if len(route) > 4 and (data is None or route[4] not in data):
+        continue
     if m == method and fnmatch.fnmatchcase(path, glob):
         code, body = c, b
         break
@@ -311,14 +316,18 @@ def main():
     gh = "https://api.github.test"
 
     def rearm(pr, graphql=(200, '{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"number":7}}}}'),
-              merge=(200, '{"sha":"' + "d" * 40 + '","merged":true}'), pr_code=200):
+              merge=(200, '{"sha":"' + "d" * 40 + '","merged":true}'), pr_code=200,
+              queue=(200, '{"data":{"repository":{"mergeQueue":null}}}')):
         with tempfile.TemporaryDirectory() as d:
             tmp = pathlib.Path(d)
             work = tmp / "work"
             work.mkdir()
             (work / "hdr").write_text("Authorization: Bearer t\n")
             (work / "lib.sh").write_text(f'load_token() {{ HDR="{work}/hdr"; }}\nHDR="{work}/hdr"\n')
+            # v5.14.1: the merge-queue read is a GraphQL POST too, routed by
+            # its body; it precedes the arm route, which takes every other.
             routes = [["GET", "/repos/o/r/pulls/7", pr_code, json.dumps(pr)],
+                      ["POST", "/graphql", queue[0], queue[1], "mergeQueue(branch:"],
                       ["POST", "/graphql", graphql[0], graphql[1]],
                       ["PUT", "/repos/o/r/pulls/7/merge", merge[0], merge[1]]]
             env, log = fake_env(tmp, routes, gh, {
@@ -329,12 +338,14 @@ def main():
             return out.returncode, requests(log), out.stdout + out.stderr
 
     def pr(**kw):
-        p = {"state": "open", "head": {"sha": HEAD}, "draft": False, "auto_merge": None, "node_id": "PR_n7"}
+        p = {"state": "open", "head": {"sha": HEAD}, "draft": False, "auto_merge": None, "node_id": "PR_n7",
+             "base": {"ref": "main", "repo": {"full_name": "o/r"}}}
         p.update(kw)
         return p
 
     def mutations(reqs):
-        return [r for r in reqs if r["method"] != "GET"]
+        # v5.14.1: the merge-queue read is a GraphQL POST, not a mutation.
+        return [r for r in reqs if r["method"] != "GET" and "mergeQueue(branch:" not in (r["body"] or "")]
 
     rc, reqs, _ = rearm(pr())
     muts = mutations(reqs)
