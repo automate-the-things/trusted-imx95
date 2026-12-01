@@ -132,14 +132,37 @@ ln -s xkmsctl "$fb/board-ctl.sh"
 # python3: with flood-noconn, the flood client's ports become port 1 (closed),
 # so it holds no connection at all
 real_py=$(command -v python3)
-printf '#!/bin/sh\nREAL=%s\n' "$real_py" >"$fb/python3"
+#   with flood-slowconn, every connect of the flood client takes 0.3 s (the
+#   shim below), so setting up the held connections outlasts --flood-secs;
+#   with flood-stub, the client is not run: it reports 3 held connections and
+#   prints the result line in $FAKE_STATE/flood-stub
+cat >"$fb/slowconn.py" <<'EOF'
+import runpy, socket, sys, time
+real = socket.create_connection
+def slow(*a, **k):
+    time.sleep(0.3)
+    return real(*a, **k)
+socket.create_connection = slow
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+EOF
+printf '#!/bin/sh\nREAL=%s\nSHIM=%s\n' "$real_py" "$fb/slowconn.py" >"$fb/python3"
 cat >>"$fb/python3" <<'EOF'
 case ${2:-} in
 */flood.py)
+	if [ -e "$FAKE_STATE/flood-stub" ]; then
+		echo 3 >"$7"
+		cat "$FAKE_STATE/flood-stub"
+		exit 0
+	fi
 	if [ -e "$FAKE_STATE/flood-noconn" ]; then
 		a=$1 s=$2
 		shift 2
 		set -- "$a" "$s" "$1" "$2" "$3" "$4" "$5" "$6" "$7" 1
+	fi
+	if [ -e "$FAKE_STATE/flood-slowconn" ]; then
+		shift
+		exec "$REAL" -I "$SHIM" "$@"
 	fi
 	;;
 esac
@@ -433,6 +456,40 @@ out=$tmp/$C/out
 ok "flood with no connection: exit 1" [ "$RC" = 1 ]
 ok "flood with no connection: FAIL" has "$out" "FAIL flood: no flood connection was established"
 ok "flood with no connection: recorded children are gone" children_gone
+stop_fake
+
+# connection setup longer than --flood-secs: the measured interval starts
+# after setup, so the handshake loop still makes requests
+setup slowconn
+start_fake good
+touch "$ST/flood-slowconn"
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "slow connection setup: exit 0" [ "$RC" = 0 ]
+ok "slow connection setup: the loop made requests after setup" lacks "$out" "loops=0 "
+ok "slow connection setup: the probes ran while the connections were held" has "$out" " probed=1 "
+ok "slow connection setup: PASS counts the requests" has "$out" "PASS flood: no unauthenticated handshake loop request succeeded ("
+stop_fake
+
+# a flood client whose handshake loop made no request proves nothing
+setup noloop
+start_fake good
+echo 'held=3 open_failed=0 setup=1.0s flood=0.0s loops=0 refused=0 probed=1 unauth_ok=0' >"$ST/flood-stub"
+run_nf --phases flood
+out=$tmp/$C/out
+ok "no handshake loop request: exit 1" [ "$RC" = 1 ]
+ok "no handshake loop request: FAIL" has "$out" "FAIL flood: the handshake loop made no request; the flood proves nothing"
+ok "no handshake loop request: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
+stop_fake
+
+# a flood client that let go of its connections before the probes finished
+setup noprobe
+start_fake good
+echo 'held=3 open_failed=0 setup=0.1s flood=1.0s loops=5 refused=5 probed=0 unauth_ok=0' >"$ST/flood-stub"
+run_nf --phases flood
+out=$tmp/$C/out
+ok "probes after the flood: exit 1" [ "$RC" = 1 ]
+ok "probes after the flood: FAIL" has "$out" "FAIL flood: the during-flood probes did not finish while the flood held its connections"
 stop_fake
 
 # a reused work dir: the throwaway keys were removed on exit, so they are made again

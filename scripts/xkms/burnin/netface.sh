@@ -32,8 +32,11 @@ Probes xkmsd's network face from the host, in four phases:
                 xkmsctl); a SKIP is never a PASS and the SUMMARY names it.
   d. flood      --flood-conns TCP connections per port held without
                 finishing the TLS handshake, plus a no-certificate handshake
-                loop, for --flood-secs. An authenticated key list is timed
-                during the flood (INFO). After --settle-secs: MainPID
+                loop, for --flood-secs counted after the connections are
+                set up (setup has its own budget). The loop must make at
+                least one request and the connections stay held until the
+                during-flood probes are done, else FAIL. An authenticated
+                key list is timed during the flood (INFO). After --settle-secs: MainPID
                 unchanged and the unit active (a crash is CRITICAL), the
                 authenticated probe answers, descriptor growth at most
                 --max-fd-growth, and no unauthenticated call ever succeeded.
@@ -608,6 +611,7 @@ import os, resource, socket, ssl, sys, time
 host, addr, ca, path, marker = sys.argv[1:6]
 secs, conns = float(sys.argv[6]), int(sys.argv[7])
 ports = [int(p) for p in sys.argv[8:]]
+done = marker + ".done"
 try:
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     want = conns * len(ports) + 64
@@ -617,11 +621,13 @@ try:
         resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
 except (ValueError, OSError):
     pass
-deadline = time.monotonic() + secs
+# connection setup has its own budget; the measured interval starts after it
+t0 = time.monotonic()
+setup_end = t0 + max(secs, 5.0)
 held, open_failed = [], 0
 for port in ports:
     for _ in range(conns):
-        if time.monotonic() >= deadline:
+        if time.monotonic() >= setup_end:
             break
         try:
             s = socket.create_connection((addr, port), timeout=2)
@@ -629,12 +635,23 @@ for port in ports:
             held.append(s)
         except OSError:
             open_failed += 1
-with open(marker, "w") as m:
-    m.write("%d\n" % len(held))
 ctx = ssl.create_default_context(cafile=ca)
 req = ("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % (path, host)).encode()
+start = time.monotonic()
+setup = start - t0
+deadline = start + secs
+# past the deadline the connections stay held and the loop goes on until the
+# shell's during-flood probes are done (it creates <marker>.done), bounded
+cap = deadline + secs + 60
+with open(marker, "w") as m:
+    m.write("%d\n" % len(held))
 loops = refused = unauth_ok = 0
-while time.monotonic() < deadline:
+probed = False
+while True:
+    now = time.monotonic()
+    probed = os.path.exists(done)
+    if now >= cap or (now >= deadline and probed):
+        break
     loops += 1
     try:
         with socket.create_connection((addr, ports[0]), timeout=2) as raw:
@@ -648,9 +665,11 @@ while time.monotonic() < deadline:
     except (OSError, ssl.SSLError):
         refused += 1
     time.sleep(0.005)
+flood = time.monotonic() - start
 for s in held:
     s.close()
-print("held=%d open_failed=%d loops=%d refused=%d unauth_ok=%d" % (len(held), open_failed, loops, refused, unauth_ok))
+print("held=%d open_failed=%d setup=%.1fs flood=%.1fs loops=%d refused=%d probed=%d unauth_ok=%d"
+      % (len(held), open_failed, setup, flood, loops, refused, int(probed), unauth_ok))
 EOF
 }
 
@@ -675,7 +694,7 @@ nf_unauth_probe() {
 }
 
 phase_flood() {
-	local pid0 pid1 st1 fd0 fd1 fp t0 t1 t max ports=("$rest_port") out unauth held
+	local pid0 pid1 st1 fd0 fd1 fp t0 t1 t max ports=("$rest_port") out unauth held loops probed
 	[ "$grpc_port" = "$rest_port" ] || ports+=("$grpc_port")
 	pid0=$(bi_mainpid 2>/dev/null) || pid0=""
 	case $pid0 in '' | 0 | *[!0-9]*) bi_fail "flood: $BI_UNIT is not running before the flood (MainPID '$pid0')"; return ;; esac
@@ -683,14 +702,16 @@ phase_flood() {
 	nf_info "flood: before: MainPID $pid0, state $(nf_state), ${fd0:-unknown} descriptors"
 	bi_check "flood: authenticated key list before the flood" bi_ctl key list
 	nf_flood_py >"$nf_dir/flood.py"
-	rm -f "$nf_dir/flood.held"
+	rm -f "$nf_dir/flood.held" "$nf_dir/flood.held.done"
 	python3 -I "$nf_dir/flood.py" "$host" "$addr" "$tls_ca" "${NF_PROBE_PATH:-/api/v1/keys}" "$nf_dir/flood.held" \
 		"$flood_secs" "$flood_conns" "${ports[@]}" >"$nf_dir/flood.out" 2>"$nf_dir/flood.err" </dev/null &
 	fp=$!
 	nf_track "$fp"
-	# wait for the held connections (bounded by the flood length)
+	# wait for the held connections (the client's setup budget, max(flood, 5 s),
+	# plus one connect timeout)
 	t=0
-	while [ ! -e "$nf_dir/flood.held" ] && [ "$t" -lt $((flood_secs * 10)) ]; do
+	max=$((flood_secs > 5 ? flood_secs : 5))
+	while [ ! -e "$nf_dir/flood.held" ] && [ "$t" -lt $(((max + 3) * 10)) ]; do
 		sleep 0.1
 		t=$((t + 1))
 	done
@@ -703,6 +724,8 @@ phase_flood() {
 		nf_info "flood: authenticated key list failed during the flood"
 	fi
 	nf_unauth_probe "flood: during the flood"
+	# the client holds its connections until these probes are done
+	: >"$nf_dir/flood.held.done"
 	# the flood client stops at its own deadline; kill it if it overruns
 	max=$((flood_secs + 15))
 	t=0
@@ -722,17 +745,26 @@ phase_flood() {
 	else
 		bi_fail "flood: no flood connection was established (held '${held:-none}'); the flood proves nothing"
 	fi
-	case $out in
-	*unauth_ok=*)
-		unauth=${out##*unauth_ok=}
-		if [ "$unauth" = 0 ]; then
-			nf_pass "flood: no unauthenticated handshake loop request succeeded"
-		else
-			bi_fail "flood: $unauth unauthenticated requests succeeded during the flood"
+	# the handshake loop must have made requests, and the during-flood probes
+	# must have run while the connections were held; otherwise nothing is proven
+	loops="" probed="" unauth=""
+	[[ $out =~ (^|\ )loops=([0-9]+) ]] && loops=${BASH_REMATCH[2]}
+	[[ $out =~ (^|\ )probed=([0-9]+) ]] && probed=${BASH_REMATCH[2]}
+	[[ $out =~ (^|\ )unauth_ok=([0-9]+) ]] && unauth=${BASH_REMATCH[2]}
+	if [ -z "$loops" ] || [ -z "$probed" ] || [ -z "$unauth" ]; then
+		bi_fail "flood: the flood client gave no result: $(head -c 200 "$nf_dir/flood.err")"
+	else
+		if [ "$probed" != 1 ]; then
+			bi_fail "flood: the during-flood probes did not finish while the flood held its connections; they prove nothing about the flood"
 		fi
-		;;
-	*) bi_fail "flood: the flood client gave no result: $(head -c 200 "$nf_dir/flood.err")" ;;
-	esac
+		if [ "$unauth" != 0 ]; then
+			bi_fail "flood: $unauth unauthenticated requests succeeded during the flood"
+		elif [ "$loops" -lt 1 ]; then
+			bi_fail "flood: the handshake loop made no request; the flood proves nothing"
+		else
+			nf_pass "flood: no unauthenticated handshake loop request succeeded ($loops requests)"
+		fi
+	fi
 	[ "$settle_secs" -eq 0 ] || nf_sleep "$settle_secs"
 
 	pid1=$(bi_mainpid 2>/dev/null) || pid1=""
