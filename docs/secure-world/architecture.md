@@ -9,14 +9,14 @@ A fact the documents do not give is under [Missing](#missing); a choice the owne
 
 ## Scope
 
-[SPEC.md](../SPEC.md) (Boundaries, `secure-world` row, Release criteria) settles the secure world's scope:
+The owner's decision of 2026-11-17, recorded in [SPEC.md](../SPEC.md) (Boundaries, `secure-world` row, Release criteria) and approved by the owner on 2026-11-21 (PR #138), settles the secure world's scope:
 
 - **Cortex-A55.** The secure world is Trusted Firmware-A (BL31) from NXP's `imx-atf`, at the revision the
-  named NXP Linux BSP release carries (`bsp.lock`), and NXP's BSP OP-TEE OS, at the revision that same release
+  named NXP Linux BSP release carries (the owner's decision, `bsp.lock`), and NXP's BSP OP-TEE OS, at the revision that same release
   carries. It is not this repository's own code: this repository configures it, builds it reproducibly, and puts
   its images in the boot container that AHAB verifies ([SPEC.md](../SPEC.md), `boot-container` row).
 - **Trusted applications.** OP-TEE runs the PKCS#11 TA, which go-xkms's PKCS#11 backend uses, and hosts the
-  firmware TPM TA, which Linux sees as `/dev/tpmrm0`. The firmware TPM has its own row, `ftpm`: the TA, the kernel
+  firmware TPM TA, which Linux sees as `/dev/tpmrm0`. By the owner's decision the firmware TPM has its own row, `ftpm`: the TA, the kernel
   driver, its NV storage, the EK and measured boot are designed in [ftpm/](../ftpm/README.md). Any custom TA is
   reached through `/dev/tee0`.
 - **Linux.** go-trusted-platform and go-xkms run in Linux, on the Cortex-A55 cluster
@@ -69,7 +69,7 @@ What the scope leaves in force or does not settle:
 
 The Cortex-A55 Linux side calls the HSM API
 ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md#the-calling-side)). Which security
-state on the Cortex-A55 opens a session to the enclave is not given by RM00284 as cited here.
+state on the Cortex-A55 opens a session to the enclave is not given by RM00284 as cited here, and is an open question for the owner ([SPEC.md](../SPEC.md), `secure-key-handling` row).
 
 ## The SE051 secure element
 
@@ -226,6 +226,8 @@ anything; such a change needs the owner's explicit approval first.
 - The SE051 documentation ([SPEC.md](../SPEC.md), `secure-key-handling` row).
 
 ## Open questions
+
+These are the owner's.
 
 - The SE051's role beside the enclave, and whether it holds any key ([SPEC.md](../SPEC.md),
   `secure-key-handling` row).

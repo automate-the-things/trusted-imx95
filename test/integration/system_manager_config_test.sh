@@ -215,9 +215,9 @@ done
 expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
 	"NXP's System Manager runs on the Cortex-M33 and stays NXP's code"
 expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
-	"The configuration change is approved and follows the review of #167"
+	"The configuration change is approved by the owner and follows the review of #167"
 expect "architecture.md: the M7 grant delta stays proposed" holds "$ARCH" \
-	"The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed and is not yet approved (#13)."
+	"The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed, pending owner approval (#13)."
 expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
 	"its clocks, power and resources through SCMI"
 expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \

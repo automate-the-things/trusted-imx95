@@ -17,10 +17,10 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 
 ## Status
 
-- The configuration change is approved and follows the review of #167 ([SPEC.md](../SPEC.md),
+- The configuration change is approved by the owner and follows the review of #167 ([SPEC.md](../SPEC.md),
   `system-manager-config` row), which asks whether the Cortex-M7 needs a `PERF_M7` line to set its own clock or
   performance level.
-- The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed and is not yet approved (#13).
+- The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed, pending owner approval (#13).
 - `make integration-test-system-manager-config` checks this row end to end, offline: `make system-manager` on a fake
   imx-sm whose patched M7 block is the committed allowlist, the grants that allowlist gives the Cortex-M7, and the
   statements of this file and of SPEC.md that the row rests on (`test/integration/system_manager_config_test.sh`).
@@ -170,7 +170,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 
 ## M7 grant delta (patch 0002)
 
-> **Proposed, not yet approved (#13).** This section is the requirement and the acceptance criteria of
+> **Proposed, pending owner approval (#13).** This section is the requirement and the acceptance criteria of
 > [`system-manager/patches/0002-m7-no-test-grants.patch`](../../system-manager/patches/0002-m7-no-test-grants.patch).
 > It belongs to the same `system-manager-config` row as the fault reactions; it is not a separate change.
 

@@ -1,6 +1,6 @@
 # Platform image: how xkmsd is packaged and checked
 
-Every setting here is a provisional default (#14).
+Every setting here is a provisional default, pending the owner's answer on #14.
 xkmsd is go-xkms's daemon; this repository only packages it (SPEC.md,
 Boundaries). Files: `platform-image/recipes-security/xkmsd/` (recipe, unit, mount
 and config), `scripts/platform-image-xkmsd-smoke.sh` and
@@ -15,7 +15,7 @@ where root can read them. The order was: use the enclave key-custody backend if
 go-xkms at the pin has one; if it has none, leave key operations unavailable
 until the enclave is provisioned.
 
-Decided: the production configuration drops software key custody, and key
+Approved by the owner, 2026-11-25: the production configuration drops software key custody, and key
 operations fail closed until the enclave is provisioned.
 
 **Case that applied: go-xkms has no enclave key-custody backend at the pin
@@ -179,7 +179,7 @@ against its stubs only.
   describes what the file does.
 - (b) **Reboot persistence test deferred.** The check that state under
   `/var/lib/xkms` survives a reboot (write a marker, reboot, read the marker and
-  the mount) is deferred to the image-build row. Nothing here boots an image or
+  the mount) is deferred to the image-build row: approved by the owner, 2026-11-25. Nothing here boots an image or
   reboots a board.
 
 ## Deferred to the image-build row

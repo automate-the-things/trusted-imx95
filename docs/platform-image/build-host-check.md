@@ -1,7 +1,7 @@
 # Build-host check of the platform image metadata
 
 A real BitBake run of the metadata in `platform-image/`, recorded so it can be
-repeated. Provisional (#14). No image was built:
+repeated. Provisional, pending the owner's answer on #14. No image was built:
 the run parses the metadata and configures the kernel.
 
 - Date: 2026-11-22.

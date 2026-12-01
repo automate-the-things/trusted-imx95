@@ -14,7 +14,7 @@ make docker-run CMD='make system-manager'    # the same, in the devcontainer ima
 
 The pins are in [`system-manager/sm.lock`](../../system-manager/sm.lock). They are **provisional**: they follow
 NXP's BSP release `imx-6.18.37-2.1.0`, the platform image's baseline
-([platform-image/build.md](../platform-image/build.md)); the BSP baseline is not decided yet.
+([platform-image/build.md](../platform-image/build.md)); the BSP baseline is the owner's and is not chosen yet (#14).
 
 | Pin | Value | Where it was read |
 |---|---|---|
@@ -112,7 +112,7 @@ The pinned `mx95frdm-pro.cfg` was read for the resources the Cortex-M7 firmware 
 | A55 LM control `LMM_2` | M7 LM, API | Granted, all rights |
 | System power `SYS` | M7 LM, API | Granted, all rights (kept) |
 | Fault reactions: M7 lock-up, M7 reset, `WDOG5`, `SW1` | M7 LM, Faults | Present, each `lm_reset`; `SW0` to the FuSa reaction. **Finding:** fail-open for the tamper responder; needs `sys_reset` or `sys_shutdown` (section 6) |
-| `PD_NETC`, `NETC*`, `NETC_EMDIO0`, `BLK_CTRL_NETCMIX`, `PIN_ENET1_*`/`PIN_ENET2_*` | A55 non-secure agent (`AP-NS`), Resources and Pins | Owned by `AP-NS`, not the M7. **Finding:** only if the response switches the network off through these resources; `LMM_SHUTDOWN` of LM2 needs no change |
+| `PD_NETC`, `NETC*`, `NETC_EMDIO0`, `BLK_CTRL_NETCMIX`, `PIN_ENET1_*`/`PIN_ENET2_*` | A55 non-secure agent (`AP-NS`), Resources and Pins | Owned by `AP-NS`, not the M7. **Finding:** only if the owner picks a response that switches the network off through these resources; `LMM_SHUTDOWN` of LM2 needs no change |
 | Reset domains, `PD_WAKEUP` | none for the M7 | Not granted; whether the M7 needs them is still unconfirmed |
 
 Two further points the file shows: LM1 carries `skip=1` (as LM2 does), whose effect on when the SM boots the M7 is
@@ -124,7 +124,7 @@ the M7 fault reactions; a `PERF_M7` grant is not among them (row above; provisio
 
 ## 6. This repository's delta: the M7 fault reactions fail closed
 
-**Proposed, not yet approved (#13).** The choice between `sys_reset` and `sys_shutdown` is not decided; the patch
+**Proposed, pending owner approval (#13).** The choice between `sys_reset` and `sys_shutdown` is the owner's and is not decided; the patch
 takes `sys_reset` (`sys_shutdown` if a restart loop is a concern). **Nothing was flashed, signed
 or run on a board.**
 
@@ -157,7 +157,7 @@ output only.
 
 ## 7. This repository's second delta: the M7 LM's test-only grants dropped
 
-**Proposed, provisional, not yet approved (#13).** Whether the dev/production split of System Manager images
+**Proposed, provisional, pending owner approval (#13).** Whether the dev/production split of System Manager images
 exists is not decided, so this delta may belong to a production image only. **Nothing was flashed, signed or run on
 a board.**
 
@@ -194,7 +194,7 @@ one. The image and the boot container must be rebuilt and re-signed after any ch
 
 Unconfirmed: whether a `test` key widens access in a release build; whether the SM's configuration tool accepts the file without `test` keys is checked only by the build below.
 The `CHANNEL db=0` `test=default` key stays, because the tool needs a default test channel, so the M7 block still carries one `test` key and
-`sm-build.sh` exempts exactly `test=default`. Whether the tool can be satisfied another way is not confirmed.
+`sm-build.sh` exempts exactly `test=default`. Whether the tool can be satisfied another way is the owner's to confirm.
 
 SM build run: `make system-manager` applied 0001 and 0002, passed the `sm-build.sh` M7 block check and built twice
 with identical output (rc=0, 134 s). `m33_image.bin` SHA-256
@@ -203,7 +203,7 @@ it is not signed and not yet booted.
 
 ## 7a. The M7 LM's grants are an allowlist
 
-**Proposed, not yet approved (#13).** This is the "minimal grants" half of the row: the M7 gets what it needs
+**Proposed, pending owner approval (#13).** This is the "minimal grants" half of the row: the M7 gets what it needs
 and nothing else. [`scripts/sm-grants-check.sh`](../../scripts/sm-grants-check.sh) `<patched cfg> <allowlist>` extracts every
 grant line of the M7 LM block (comments and blanks dropped, backslash continuations joined, whitespace collapsed,
 sorted) and fails on a line the list lacks (`grants: UNLISTED`) and on a listed line the file lacks (`grants: STALE`).
@@ -214,13 +214,13 @@ stops the build.
 The list is [`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt) (60 lines), a record of the file after
 0001 and 0002. Regenerate it with `scripts/sm-grants-check.sh --print <patched cfg>`
 (`out/system-manager/tree-1/configs/other/mx95frdm-pro.cfg` after `make system-manager`). Any change to it is a reviewed
-diff, proposed and not yet approved; it is not digest-pinned in `sm.lock`. **It was produced from, and checked
+diff, proposed and pending owner approval; it is not digest-pinned in `sm.lock`. **It was produced from, and checked
 against, the real pinned file** patched by 0001 and 0002 (`grants: OK (60 lines)`). `test/sm_build_test.sh` covers the
 check offline, and a fake build whose patched file widens the M7 block.
 
 ## 7b. This repository's third delta: no DDR grant over the secure window
 
-**Proposed, provisional, not yet approved (#13). Nothing was flashed, signed or run on a board.**
+**Proposed, provisional, pending owner approval (#13). Nothing was flashed, signed or run on a board.**
 
 `scripts/sm-build.sh` refuses a build when any DDR grant other than the `AP-S` agent's overlaps the A55 secure window
 `0x8A000000` to `0x8DFFFFFF` (`scripts/sm-grants-check.sh --secure-window`; the window is pinned in

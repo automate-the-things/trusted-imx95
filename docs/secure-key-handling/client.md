@@ -8,7 +8,7 @@ the work.
 
 ## The calling side
 
-The client runs on the Cortex-A55 Linux side, which calls the HSM API. The policy code reaches the library through an
+The client runs on the Cortex-A55 Linux side, which calls the HSM API (the owner's decision). The policy code reaches the library through an
 ops table. A generate or delete through the shipped ELE library is reported as failed with "NOT rollback-protected",
 because the library does not expose the counter acknowledgement ([Fail-closed rule](#fail-closed-rule)).
 
@@ -50,8 +50,7 @@ section only.
 sign and delete. No key material crosses its interface: a key is a numeric id and sign returns only a signature.
 
 An update or delete reports **rollback-protected** only when both the strict-operation flag and the
-monotonic-counter flag were sent and acknowledged for that same operation, with no counter warning and the counter
-split configured (RM00284 §2.4.2; [architecture.md](architecture.md#key-store-rollback-protection)).
+monotonic-counter flag were sent and acknowledged for that same operation, with no counter warning and the counter split configured (owner decision 241; RM00284 §2.4.2; [architecture.md](architecture.md#key-store-rollback-protection)).
 
 | Flags sent and acknowledged | No counter warning, split configured | Result |
 |---|---|---|
@@ -68,8 +67,7 @@ rollback-protected ([below](#delete-is-never-rollback-protected-an-open-gap-for-
 (`HSM_KEY_STORE_COUNTER`: accepted, counter not advanced, so the prior blob can still be replayed;
 [architecture.md](architecture.md#key-store-rollback-protection)), a missing strict acknowledgement, or a send of both
 flags that is not rollback-protected (counter not acknowledged, or the split not confirmed). The commit state is still
-returned and printed (`generate failed (...)` or `delete failed (...)`: the operation ran on the device), so the diagnostic is kept. **Strict mode fails closed
-([Fail-closed rule](#fail-closed-rule)):** a generate returns an error and releases no key handle unless the counter flag was sent and acknowledged; a
+returned and printed (`generate failed (...)` or `delete failed (...)`: the operation ran on the device), so the diagnostic is kept. **Strict mode fails closed (the owner's decision, [Fail-closed rule](#fail-closed-rule)):** a generate returns an error and releases no key handle unless the counter flag was sent and acknowledged; a
 strict-only generate, or one whose counter acknowledgement failed or is absent (always so through the shipped
 library), returns key id 0 and the command prints `generate failed (...): a key was created but NOT rollback-protected,
 and no key handle is released without the counter acknowledgement: the key store may hold an unnamed key; reconcile the
@@ -165,7 +163,7 @@ absent.
 
 ## Fail-closed rule
 
-**Decided.** A generate or delete through the shipped ELE library is reported
+**Decided by the owner (2026-11-24, option (c)).** A generate or delete through the shipped ELE library is reported
 as failed with "NOT rollback-protected", because the library does not expose the counter acknowledgement. Options (a),
 patching the library, and (b), accepting `HSM_NO_ERROR`, are not taken. The rule is not in [SPEC.md](../SPEC.md); this
 section is the one statement of it, and the other sections link here.
@@ -217,7 +215,7 @@ flags, and its one flag is `HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION` (`internal/hs
 monotonic-counter flag on a delete, so the enclave can never acknowledge both flags for one. The rollback rule is not
 weakened: the client sends the strict flag alone on a delete and reports every delete as committed but **not
 rollback-protected**, and a test asserts it. The consequence is that a deleted key can come back if the key store is
-rolled back to an earlier copy. The gap is open (for example: accept it, delete by
+rolled back to an earlier copy. The gap is open, and is the owner's to decide (for example: accept it, delete by
 another route, or ask NXP). It is recorded here, not solved.
 
 ## What is bound
@@ -420,7 +418,7 @@ and only the board can. "Read twice" means a second reader re-read the row in a 
 | A success-tagged response with a warning rating maps to `HSM_NO_ERROR` (the warning is only logged), so a counter warning on a success-tagged reply is invisible to the caller | `hsm_api/hsm_utils.c:223-224`, `:24-48` (the map lookup at `:26`; every case falls through to `HSM_NO_ERROR` at `:48`); success rating 0x10 is `HSM_KEY_STORE_COUNTER` in `src/plat/ele/include/plat_err_def.h:289` | read twice |
 | `HSM_KEY_STORE_COUNTER` reaches the caller only from an error-tagged response | `hsm_api/hsm_utils.c:226` (error path, through the error map at `:54`), `:118` (the error case); the result is returned at `:228` | read twice |
 | No per-flag acknowledgement is exposed; "both flags acknowledged" is inferred from `HSM_NO_ERROR` | no field in the argument structures; see the two rows above and the next row | **provisional** (the inference itself; the absence of a field is read twice, next row) |
-| No reply field, accessor or delete flag carries the counter acknowledgement for one operation | searched `include/hsm/`, `src/common/hsm_api/`, `src/common/sab_msg/` and `include/common/` for monotonic, counter, rollback and acknowledge: `include/hsm/internal/hsm_delete_key.h:29-34` (key id and flags; the only flag, strict, at `:54`); `include/hsm/internal/hsm_key_generate.h:28-30` (the counter flag is a request, documented as completing only when the counter is updated); `include/hsm/internal/hsm_utils.h:68-70` (the `HSM_KEY_STORE_COUNTER` code). Two indicators that are not a per-operation acknowledgement: `hsm_get_info` returns the device-wide `chip_monotonic_counter` (`include/common/get_info.h:25`, filled at `src/common/sab_msg/sab_get_info.c:57`), a value, not a per-call result; `hsm_dev_mono_counter` (`include/hsm/internal/hsm_dev_mono_counter.h:17-57`) partitions counter fuse words, a provisioning step, never run here. The counter-exhausted warning is documented as returned on each key-store export to the NVM (`include/hsm/mainpage.h:71`, `:148`); the export status is handled on the NVM manager's path (`src/common/sab_msg/sab_storage_export_finish.c:43-52`), not in the client's reply | read twice; open (see "What is left open") |
+| No reply field, accessor or delete flag carries the counter acknowledgement for one operation | searched `include/hsm/`, `src/common/hsm_api/`, `src/common/sab_msg/` and `include/common/` for monotonic, counter, rollback and acknowledge: `include/hsm/internal/hsm_delete_key.h:29-34` (key id and flags; the only flag, strict, at `:54`); `include/hsm/internal/hsm_key_generate.h:28-30` (the counter flag is a request, documented as completing only when the counter is updated); `include/hsm/internal/hsm_utils.h:68-70` (the `HSM_KEY_STORE_COUNTER` code). Two indicators that are not a per-operation acknowledgement: `hsm_get_info` returns the device-wide `chip_monotonic_counter` (`include/common/get_info.h:25`, filled at `src/common/sab_msg/sab_get_info.c:57`), a value, not a per-call result; `hsm_dev_mono_counter` (`include/hsm/internal/hsm_dev_mono_counter.h:17-57`) partitions counter fuse words, a provisioning step, never run here. The counter-exhausted warning is documented as returned on each key-store export to the NVM (`include/hsm/mainpage.h:71`, `:148`); the export status is handled on the NVM manager's path (`src/common/sab_msg/sab_storage_export_finish.c:43-52`), not in the client's reply | read twice; for the owner (see "What is left open") |
 | Generate writes the key id into the caller's variable whatever the rating | `sab_msg/sab_key_generate.c:94-95` (the handler does not check the rating); the response handler runs at `sab_msg/sab_process_msg.c:333` | read twice |
 | A successful sign does not update `signature_size`; the PSA build stores the response size in `exp_signature_size` instead | `sab_msg/sab_sign_gen.c:178` | read twice |
 | The signature is 64 bytes (P-256 `r\|\|s`) | not stated at the call; the reply carries a 16-bit `signature_size` (`sab_msg/include/sab_sign_gen.h:75-82`) and the backend refuses any size but 64 | **provisional** (size not fixed by the library; board) |
@@ -433,7 +431,7 @@ double (`ele_hsm_fake.c`) follows the same source: a sign leaves `signature_size
 
 ## What is left open
 
-- **Open:** the delete gap (above); the SE051's role. The calling side and the fail-closed rule are decided.
+- **Owner:** the delete gap (above); the SE051's role. The calling side and the fail-closed rule are decided.
   From the second reading, for the counter acknowledgement (no code change made on it): the counter-flag request is documented as completing
   only once the counter is updated, but the exhausted-counter warning reaches the caller as `HSM_NO_ERROR` on a
   success-tagged reply and is otherwise documented on the NVM export path, which the NVM manager handles, not the

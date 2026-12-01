@@ -44,7 +44,7 @@ Columns: what sits there, where, who writes it, source. "Unconfirmed" is the ans
 
 | What | Offset | Written by | Source |
 |------|--------|------------|--------|
-| The fTPM's NV, only if RPMB is chosen over the REE file system | addressed by RPMB block, not by byte offset; layout unconfirmed | OP-TEE through `tee-supplicant`; the production NV is written after OEM close by the provisioning station | F (storage table) |
+| The fTPM's NV, only if RPMB is chosen over the REE file system | addressed by RPMB block, not by byte offset; layout unconfirmed | OP-TEE through `tee-supplicant`; the production NV is written after OEM close by the provisioning station (the owner's decision) | F (storage table) |
 | The RPMB authentication key | the device's key register | Nothing in this repository writes it. Programming it is one-time and irreversible, and is the owner's decision | F §open questions |
 
 ### User area
@@ -72,8 +72,10 @@ offsets are not given by any source).
 
 ## Open questions
 
+These are the owner's to answer.
+
 1. The production boot medium, and with it whether `flash.bin` sits in boot0 or at 32 KiB of the user area.
-2. Whether boot1 holds anything, and whether the user-area layout of #140 is accepted: both wait on question 1.
+2. Whether boot1 holds anything, and whether the user-area layout of #140 is accepted: both wait on question 1 and on PR #158.
 
 ## Board steps
 

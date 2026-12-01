@@ -1,7 +1,7 @@
 # platform-image — architecture
 
 > **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-01
-> A reference digest for the SPEC row [`platform-image`](../SPEC.md#features). Every statement cites a document and
+> A reference digest for the SPEC row [`platform-image`](../SPEC.md#features), which stays blocked on the owner's approval. Every statement cites a document and
 > section; a fact the documents do not give is under [Missing](#missing), never guessed. Nothing here decides an open
 > question: those are under [Open questions](#open-questions).
 
@@ -40,12 +40,12 @@ The SPEC row names the board's default boot device and its alternatives, and the
 
 | Piece | Owner | Source |
 |---|---|---|
-| The Linux image and its build | This repository; the build system is an open question | docs/SPEC.md, Boundaries; Release criteria |
+| The Linux image and its build | This repository; how it is built is the owner's decision | docs/SPEC.md, Boundaries; Release criteria |
 | The boot container and its signing | This repository, row `boot-container` | docs/SPEC.md, Features, `boot-container` |
 | The System Manager configuration | This repository, row `system-manager-config`; the System Manager itself is NXP's | docs/SPEC.md, Boundaries |
 | xkmsd and the wire protocol | go-xkms, running xkmsd on the board's Linux side | docs/SPEC.md, Boundaries |
 | Provisioning, enrollment and attestation of the device and its image | go-trusted-platform | docs/SPEC.md, Boundaries; Features, `device-lifecycle` |
-| The Cortex-M7 firmware | trusted-firmware's `imx95` row; the split is an open question | docs/SPEC.md, Boundaries; Release criteria |
+| The Cortex-M7 firmware | trusted-firmware's `imx95` row; the split is open for the owner | docs/SPEC.md, Boundaries; Release criteria |
 
 ## Data flow
 
@@ -154,7 +154,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 - It does not use the CompuLab Yocto image in `resources/` as the device's image: that image is reference material
   for another i.MX 95 board ([references/README.md](../references/README.md), "CompuLab reference material";
   docs/SPEC.md, Boundaries).
-- It does not choose a build system: the build system is under [Open questions](#open-questions) (docs/SPEC.md,
+- It does not choose a build system: the build is the owner's decision and is under [Open questions](#open-questions) (docs/SPEC.md,
   Release criteria). The provisional default is in [build.md](build.md).
 
 ## Missing
@@ -175,7 +175,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 
 ## Open questions
 
-This document answers none of them.
+These are the owner's; this document answers none of them.
 
 1. How the platform image is built: the image build system (#14). The CompuLab Yocto image is reference only
    (docs/SPEC.md, Release criteria).

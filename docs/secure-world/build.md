@@ -49,7 +49,7 @@ checks the variables every stubbed make starts with.
 
 ## The pins
 
-The release is **provisional**. Changing the release means re-reading
+The release is **provisional**: the owner has not chosen the BSP baseline (#14). Changing the release means re-reading
 every value below from the new release's manifest and recipes and editing the lock file. No other file changes.
 
 | Pin | Value | Read from |
@@ -71,8 +71,7 @@ wheels.
 
 Two choices here differ from the wording elsewhere:
 
-- **BL31 is NXP's `imx-atf`** at the commit the BSP release's recipe names, with `PLAT=imx95 SPD=opteed`. This
-  repository counts `imx-atf` as upstream TF-A ([SPEC.md](../SPEC.md), `secure-world` row). `make secure-world` builds this BL31 with the pinned OP-TEE. That the BL31 boots and starts this
+- **BL31 is NXP's `imx-atf`** at the commit the BSP release's recipe names, with `PLAT=imx95 SPD=opteed`. By the owner's decision this repository counts `imx-atf` as upstream TF-A ([SPEC.md](../SPEC.md), `secure-world` row). `make secure-world` builds this BL31 with the pinned OP-TEE. That the BL31 boots and starts this
   OP-TEE on the board is not checked. The pin is a commit on NXP's `lf_v2.14` branch; the tag `TFA_TAG` only names it, and the build checks that the tag peels to it.
 - **The OP-TEE platform is `imx-mx95evk`.** This OP-TEE tree has no FRDM-IMX95-PRO flavour: `mx95evk` is the only
   i.MX 95 flavour in `core/arch/arm/plat-imx/conf.mk`, and the release's OP-TEE recipe maps the `mx95` machines to
@@ -99,7 +98,7 @@ board.
 
 ## The flags
 
-TF-A: `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31`, the `imx-atf` platform `imx95` build arguments this repository uses. The `BL32_BASE`/`BL32_SIZE` pair is the lock's, and OP-TEE gets the same values below as `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`.
+TF-A: `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31`, the `imx-atf` platform `imx95` build arguments this repository uses (the owner's decision). The `BL32_BASE`/`BL32_SIZE` pair is the lock's, and OP-TEE gets the same values below as `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`.
 
 OP-TEE, set on each OP-TEE make:
 
@@ -205,7 +204,7 @@ all miss `SECURE_WORLD_PATTERN` (`secure-world/`, the script, the pin file, the 
 build) and the CI Gate counts it passed (mode `sw`). A push, schedule, manual run or the full tier always builds.
 `make test` runs only the offline lock check and the script's unit tests.
 
-*The BL31 and OP-TEE sources in the script.* The lock check refuses a `TFA_REPO` other than NXP's `imx-atf`
+*The owner's BL31 and OP-TEE source decisions in the script.* The lock check refuses a `TFA_REPO` other than NXP's `imx-atf`
 (`github.com/nxp-imx/imx-atf.git`; upstream Arm TF-A, from `git.trustedfirmware.org` or its
 `ARM-software` GitHub mirror, is refused); a `TFA_TAG` other than `LF_RELEASE`; and an `OPTEE_REPO` other than NXP's
 `github.com/nxp-imx/imx-optee-os.git`. `make secure-world-check-lock` (`SW_LOCK=<file>`) runs that check alone, offline,

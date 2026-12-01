@@ -3,8 +3,7 @@
 > **Status: DRAFT, awaiting the owner's approval** · Scope: trusted-imx95 · Last verified: 2026-12-01
 
 The detail behind the `secure-key-handling` row of [SPEC.md](../SPEC.md): where the board's keys live, what protects
-the key store, which enclave services the board uses, and what each open choice needs from the references. The open
-choices are under [Open questions](#open-questions).
+the key store, which enclave services the board uses, and what each open choice needs from the references. It decides nothing the owner has not decided; the open choices are under [Open questions](#open-questions).
 
 ## Sources
 
@@ -54,7 +53,7 @@ The Generic Crypto APIs are not available on the i.MX 95; nothing in this featur
 
 ## The calling side
 
-The Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does not call it. The table below stays as the record of
+The owner decided that the Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does not call it. The table below stays as the record of
 the alternatives. The i.MX 95 has Cortex-A55 cores, one Cortex-M33, one Cortex-M7 and the EdgeLock secure enclave
 ([references/README.md](../references/README.md#the-device)). The Cortex-M33 runs NXP's System Manager, which stays
 NXP's code ([SPEC.md](../SPEC.md), row `system-manager-config`). The candidates were the Cortex-A55 Linux side and the
@@ -73,7 +72,7 @@ The keys stay in the enclave's key store (RM00284 §2.4, §3.2), and the rollbac
 ## The SE051 secure element
 
 The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Whether it holds any key, and its
-role beside the enclave, is open (see [Open questions](#open-questions)). A role for it needs the SE051's own
+role beside the enclave, is the owner's choice (see [Open questions](#open-questions)). A role for it needs the SE051's own
 documentation, which is under [Missing](#missing).
 
 ## What this feature does not do
@@ -218,5 +217,7 @@ and [oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.
 
 ## Open questions
 
-1. Closed: the Cortex-A55 Linux side calls the HSM API.
+These are the owner's.
+
+1. Closed: the Cortex-A55 Linux side calls the HSM API (the owner's decision).
 2. Does the SE051 hold any key, and what is its role beside the enclave?

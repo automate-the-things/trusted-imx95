@@ -35,10 +35,10 @@ CompuLab's, outside this repository.
 | AN14861, Secure OEM Key Provisioning with EdgeLock Secure Enclave | oem-key-provisioning | Rev. 1.0 | NXP website, NXP account |
 | AN14471, Using Hardware Security Module for Code Signing | boot-container | Rev. 1.0 | NXP website |
 | HSM Code-Signing Journey (NXP presentation) | boot-container | 7 Jun 2024 | NXP website |
-| System Manager documentation | system-manager-config, hsm-self-defence, boot-container | built from the pinned `nxp-imx/imx-sm` release | https://github.com/nxp-imx/imx-sm (doxygen build); configuration tool https://github.com/nxp-imx/imx-smct |
+| System Manager documentation | system-manager-config, hsm-self-defence, boot-container | built from the pinned `nxp-imx/imx-sm` release; which release tag the platform image uses is the owner's, not decided | https://github.com/nxp-imx/imx-sm (doxygen build); configuration tool https://github.com/nxp-imx/imx-smct |
 | UG10163, i.MX Linux User's Guide | platform-image, device-lifecycle | the release matching the pinned BSP | https://nxp.com/docs/en/user-guide/UG10163.pdf |
 | UG10164, i.MX Yocto Project User's Guide | platform-image | the release matching the pinned BSP | https://nxp.com/docs/en/user-guide/UG10164.pdf |
-| SE051 data sheet, Plug & Trust Secure Element | secure-key-handling, device-lifecycle | latest | https://www.nxp.com/products/SE051 |
+| SE051 data sheet, Plug & Trust Secure Element | secure-key-handling (whether the SE051 holds any key: open, owner), device-lifecycle (whether it takes part in attestation: open, owner) | latest | https://www.nxp.com/products/SE051 |
 | AN12973, SE051 configurations | secure-key-handling | latest | https://www.nxp.com/products/SE051 |
 | AN13030, Plug & Trust Middleware Documentation, and AN13254, Secure attestation with EdgeLock SE05x | secure-key-handling, device-lifecycle | latest | https://www.nxp.com/products/SE051, NXP secure download service |
 
@@ -80,4 +80,4 @@ The SPEC's release criteria ([SPEC.md](../SPEC.md), Release criteria) need these
 | Document | SPEC rows that need it | Access | Public substitute (partial) |
 |---|---|---|---|
 | i.MX 95 Security Reference Manual | boot-container, oem-key-provisioning, secure-key-handling, secure-world, hsm-self-defence | Not on the public product page; available from NXP on request | Das U-Boot's AHAB documentation; RM00284 |
-| 10 GbE expansion card documentation | hsm-device-protocol | Unknown: the card is not named | None found |
+| 10 GbE expansion card documentation | hsm-device-protocol | Unknown: the card is not named | None found; open, owner |
