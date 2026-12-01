@@ -45,6 +45,7 @@ must change the board's `/proc/sys/kernel/random/boot_id`.
 | `diskfull.sh` | a filler leaves xkmsd `--margin-kib` (covering the blocks reserved for root when xkmsd runs as root; both reported), then writes go on until xkmsd reports no space; writes are acknowledged or refused promptly, xkmsd stays up, nothing acknowledged is lost, writes work again once the filler is removed | no no-space error within `--max-writes` writes or `--max-kib` KiB (the disk was never seen full), a hang, a crash, a loss, or no recovery. The filler `.burnin-filler` is removed on exit |
 | `concurrency.sh` | parallel clients racing on one key id: at most one create wins, concurrent signatures verify, delete leaves the key gone, unique-id writes all survive | two creates acknowledged, a failed or bad signature (each client needs one verified signature), a lost write |
 | `restart-load.sh` | restarts and `kill -9` while writers run: xkmsd comes back each time and no acknowledged write is lost | a restart that does not recover, or any loss (CRITICAL) |
+| `netface.sh` | what the network reaches, read-only: xkmsd's listeners (ss, netstat or `/proc`; other daemons and bind addresses are INFO), every REST route with no client certificate and with one from a throwaway CA made at run time, plain HTTP, gRPC `key list` the same two ways, then a bounded flood (`--flood-conns`, at most 1024, held half-open plus a no-certificate handshake loop) and a settle | xkmsd owns a listener beyond TCP `--rest-port`/`--grpc-port`; an authenticated route or plain HTTP answers 2xx without a valid certificate; gRPC succeeds without one; after the settle MainPID changed (CRITICAL), the unit is not active, the authenticated probe fails, descriptors grew over `--max-fd-growth`, or any unauthenticated request succeeded. With `board-ctl.sh` the gRPC part is `SKIP` (needs a host `xkmsctl`), never a PASS |
 
 ## Running
 
@@ -52,6 +53,13 @@ must change the board's `/proc/sys/kernel/random/boot_id`.
     scripts/xkms/burnin/durability.sh <board>
     scripts/xkms/burnin/soak.sh --hours 8 <board>
     scripts/xkms/burnin/powerloss.sh --hard-reboot <board>
+    scripts/xkms/burnin/netface.sh --tls-ca <ca.pem> --ctl-args "<transport/TLS>" <board>
+
+`netface.sh` reads its routes from `--routes <file>` (`METHOD PATH auth|public`
+per line) or from the list in the script, taken from go-xkms `faf449e` (the
+board's build) plus `/v1/barrier/*` from the deploy script. If that list falls
+behind go-xkms, `--routes` with `GET /v1/barrier/status`, `GET /api/v1/keys` and
+`POST /api/v1/keys/{id}/sign` (all `auth`) is the minimum to probe.
 
 ### Board client
 
@@ -81,4 +89,5 @@ None of the scripts touches fuses, the life cycle or RPMB.
 
 Written and linted; the scripts' own `--help` and `--dry-run` are tested. Only
 `functional.sh` has run, against a local embedded keystore; the rest await a
-run on the board.
+run on the board. `netface.sh` is tested against a local fake xkmsd
+(`test/xkms_burnin_netface_test.sh`) and has not run on the board.
