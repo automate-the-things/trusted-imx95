@@ -185,7 +185,7 @@ expect "README keeps the no-rollback-protection caveat" has "$ROOT/docs/ftpm/REA
 expect "README has no automatic wipe" none "$wname" "$ROOT/docs/ftpm/README.md"
 expect "build.md has no automatic wipe" none "$wname" "$doc"
 
-# The boot ordering point for TPM users (docs/secure-world/ta-options-survey.md item 6).
+# The boot ordering point for TPM users (docs/ftpm/build.md).
 tpmt=$nvf/trusted-imx95-tpm.target
 expect "the TPM target requires dev-tpmrm0.device" ncstr "$tpmt" 'Requires=dev-tpmrm0.device'
 expect "the TPM target is ordered after dev-tpmrm0.device" ncstr "$tpmt" 'After=dev-tpmrm0.device'

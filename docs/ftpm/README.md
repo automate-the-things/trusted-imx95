@@ -21,7 +21,7 @@ text. Facts this repository's surveys already hold are linked, not restated. A v
   BSP's OP-TEE (4.10, as the ruling reports it) carries the PKCS#11 TA only. The BSP release is pinned, provisionally,
   under the `secure-world` row (`secure-world` step (a), [secure-world/build.md](../secure-world/build.md#the-pins)):
   `lf-6.18.37-2.1.0`, whose recipe builds OP-TEE 4.10.0 (`optee-os_4.10.0.imx.bb`).
-- `secure-world` provides TF-A BL31 and OP-TEE ([secure-world/architecture.md](../secure-world/architecture.md#scope-owner-ruling-771)).
+- `secure-world` provides TF-A BL31 and OP-TEE ([secure-world/architecture.md](../secure-world/architecture.md#scope)).
   This row owns what the firmware TPM adds on top: the TA, the kernel driver, the TPM's NV storage, the EK and
   measured boot.
 
@@ -37,8 +37,7 @@ hands the A55 its first image is in the `boot-container` row, IMX95RM Rev. 7 (he
    U-Boot proper from the boot container; that this holds for the FRDM-IMX95-PRO image is **unconfirmed**.
 4. **TF-A BL31** (`secure-world`).
 5. **OP-TEE OS with the fTPM as an early TA.** The fTPM TA is OP-TEE's `optee_ftpm` project, which runs
-   Microsoft's TPM 2.0 reference implementation (`ms-tpm-20-ref`); it is not part of `optee_os` itself
-   ([ta-options-survey.md](../secure-world/ta-options-survey.md#ftpm-ta), S7, S8). Built as an early TA, it is
+   Microsoft's TPM 2.0 reference implementation (`ms-tpm-20-ref`); it is not part of `optee_os` itself. Built as an early TA, it is
    linked into the OP-TEE image, so the TA itself needs no file system to load. Its source revision is pinned,
    pending [question 2](#open-questions-for-the-owner): `optee_ftpm` 4.10.0 on the `ms-tpm-20-ref` commit its
    README names, built by `make secure-world` ([secure-world/build.md](../secure-world/build.md#the-flags)).
@@ -48,8 +47,7 @@ hands the A55 its first image is in the `boot-container` row, IMX95RM Rev. 7 (he
    bus and registers a TPM 2.0 device; the kernel's resource manager exposes it as `/dev/tpmrm0`. With REE FS
    storage the TA's NV needs `tee-supplicant`: the kernel lists the TA on the TEE bus only when the supplicant first
    opens `/dev/teepriv0`, and the driver's probe then opens the TA and registers the chip
-   ([trace, item 6](../secure-world/ta-options-survey.md#unconfirmed-items), read at the pinned kernel,
-   OP-TEE and systemd commits). "`/dev/tpmrm0` present at boot" therefore means present once the supplicant has
+   (read at the pinned kernel, OP-TEE and systemd commits). "`/dev/tpmrm0` present at boot" therefore means present once the supplicant has
    started. The pinned systemd's udev rules already provide `dev-tpmrm0.device`, but its `tpm2.target` is not held for
    a unit that does not name it, so the image carries `trusted-imx95-tpm.target` (`Requires=` and `After=`
    `dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`, wanted by `multi-user.target`). A TPM user
@@ -59,9 +57,7 @@ hands the A55 its first image is in the `boot-container` row, IMX95RM Rev. 7 (he
 ## NV storage
 
 The TPM's NV memory (seeds, persistent handles, NV indices, counters) is kept as the TA's OP-TEE persistent
-objects, in the storage `CFG_FTPM_TA_TEE_STORAGE_ID` selects
-([ta-options-survey.md](../secure-world/ta-options-survey.md#ftpm-ta);
-[optee-storage-survey.md](../secure-world/optee-storage-survey.md)).
+objects, in the storage `CFG_FTPM_TA_TEE_STORAGE_ID` selects.
 
 | | RPMB on the board's eMMC | REE file system |
 |---|---|---|
@@ -71,8 +67,8 @@ objects, in the storage `CFG_FTPM_TA_TEE_STORAGE_ID` selects
 | Precondition | The eMMC's RPMB authentication key is programmed: once, irreversibly | None |
 | Confidentiality | OP-TEE encrypts objects with keys derived from the hardware unique key | The same |
 
-Both rest on OP-TEE's hardware unique key; whether the i.MX 95 port derives it from the enclave is unconfirmed
-([ta-options-survey.md](../secure-world/ta-options-survey.md), unconfirmed item 1). Wiping the NV store destroys
+Both rest on OP-TEE's hardware unique key; whether the i.MX 95 port derives it from the enclave is unconfirmed.
+Wiping the NV store destroys
 the TPM's seeds, and with them the EK the issued certificate names ([EK lifecycle](#ek-lifecycle)).
 
 Owner ruling 1234 (2026-11-23) decides the location: on production devices the NV is in the eMMC RPMB, written
@@ -138,7 +134,7 @@ forward and replayed.
 | System Manager (M33) | No: runs before OP-TEE, on another core | No known event log; unconfirmed |
 | Cortex-M7 image | No: another core | Measured, if at all, only by whatever loads it; unconfirmed |
 | U-Boot SPL | No: before BL31 and OP-TEE | Could only add to an event log a later stage forwards; unconfirmed |
-| TF-A BL31 | Not directly | Upstream TF-A has a measured-boot option that writes an event log; the fTPM TA can take such a log through `CFG_TA_MEASURED_BOOT` (off by default, 1 KiB by default) ([ta-options-survey.md](../secure-world/ta-options-survey.md#ftpm-ta)). Whether the i.MX 95 BL31 port builds it is unconfirmed |
+| TF-A BL31 | Not directly | Upstream TF-A has a measured-boot option that writes an event log; the fTPM TA can take such a log through `CFG_TA_MEASURED_BOOT` (off by default, 1 KiB by default). Whether the i.MX 95 BL31 port builds it is unconfirmed |
 | OP-TEE OS and early TAs | Not by itself | Not measured by any stage read here |
 | U-Boot proper | Yes, with `CONFIG_TPM2_FTPM_TEE` and reachable NV (RPMB only) | With REE FS, U-Boot has no NV path; whether the BSP builds the driver is unconfirmed |
 | Linux kernel, initramfs | Yes, once `/dev/tpmrm0` exists | Anything before the supplicant starts is measured only if U-Boot extended it |

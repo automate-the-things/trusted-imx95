@@ -15,7 +15,7 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
 | Kernel driver | `platform-image/recipes-kernel/linux/files/ftpm.cfg`, listed in the `linux-imx` bbappend | `CONFIG_TCG_TPM=y` and `CONFIG_TCG_FTPM_TEE=y`, built in, so `/dev/tpmrm0` exists once `tee-supplicant` has started. Both symbols are in `platform-image/kernel-required.txt` |
 | TA recipe | `platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb` | `optee_ftpm` 4.10.0 on `ms-tpm-20-ref`, at the commits [secure-world/build.md](../secure-world/build.md#the-pins) pins and `secure-world/bsp.lock` holds; no floating revision |
 | OP-TEE OS | `optee-os_%.bbappend` and `optee-os-tadevkit_%.bbappend`, with the shared `optee-ftpm-flags.inc` | `CFG_EARLY_TA=y` with the fTPM TA (UUID in the bbappend) in `EARLY_TA_PATHS` and the PKCS#11 TA in `CFG_IN_TREE_EARLY_TAS`, and the NV storage flags chosen by `TRUSTED_IMX95_FTPM_NV`: `reefs` (default) `CFG_REE_FS=y`, `CFG_RPMB_FS=n`; `rpmb` `CFG_REE_FS=y`, `CFG_RPMB_FS=y`, `CFG_RPMB_WRITE_KEY=n`, `CFG_RPMB_TESTKEY=n` |
-| TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists ([survey item 6 (e)](../secure-world/ta-options-survey.md#unconfirmed-items)). No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=sysinit.target`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
+| TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists. No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=sysinit.target`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
 | Debug image | `trusted-imx95-image-debug.bb` | tpm2-tools; the production image does not carry it |
 
 ## The defaults, each provisional
@@ -35,8 +35,8 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
    and with them the EK (SPEC row `ftpm`, owner, 2026-11-25).
 2. **The TA is `optee_ftpm` 4.10.0** (ms-tpm-20-ref), as an early TA linked into `tee.bin`
    ([question 2](README.md#open-questions-for-the-owner)).
-3. **The kernel driver is built in**, not a module. The trace ([ta-options-survey.md](../secure-world/ta-options-survey.md#unconfirmed-items),
-   item 6 (d)) shows this does not change when the device appears: the TA is put on the TEE bus only after
+3. **The kernel driver is built in**, not a module. Reading the pinned kernel and OP-TEE
+   sources shows this does not change when the device appears: the TA is put on the TEE bus only after
    `tee-supplicant` opens `/dev/teepriv0`.
 4. **No EK template is chosen in the image** ([question 3](README.md#open-questions-for-the-owner)). The EK is
    created at first boot by provisioning; RSA 2048 or ECC P-256 stays open.

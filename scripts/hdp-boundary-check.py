@@ -4,7 +4,7 @@
 The hsm-device-protocol row of docs/SPEC.md as a fail-closed check of a
 repository tree. The row is the device side of go-xkms's hsm-device-protocol:
 go-xkms defines the wire protocol and implements xkmsd, and this repository
-never does (SPEC Boundaries; owner rulings 1243 and 1244, #24). The check
+never does (SPEC Boundaries, #24). The check
 decides whether a tree keeps that boundary and states the row's facts; it
 talks to no board and to no xkmsd.
 
@@ -27,7 +27,7 @@ Checks, each one line of output:
   variables not counted, no `branch=`, no AUTOREV), as
   docs/hsm-device-protocol/xkmsd-node.md section 2 proposes. With no recipe
   the check holds and says the recipe is missing. The policy is proposed and
-  pending owner approval: a B5 violation prints a NOTICE and does not fail
+  not yet approved: a B5 violation prints a NOTICE and does not fail
   the run; B1 to B4 fail closed.
 
 Exit status: 0 when every check holds, 1 when one does not, 2 when the tree
@@ -315,7 +315,7 @@ def main(argv):
         return 2
     note = "" if recipes else " (no xkmsd recipe yet: missing, go-xkms has no tagged release to pin)"
     # B5 is the tagged-release-only policy, proposed in xkmsd-node.md and not yet
-    # approved by the owner: a violation is a notice, every other check fails closed.
+    # approved: a violation is a notice, every other check fails closed.
     b5_title = "B5 release: xkmsd recipes fetch a tagged go-xkms release" + note
     for title, faults in results:
         if faults:
