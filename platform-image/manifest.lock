@@ -1,7 +1,7 @@
 # platform-image/manifest.lock: the pins `make platform-image-fetch` checks
 # out (scripts/platform-image-fetch.sh; docs/platform-image/build.md).
 #
-# Provisional default (#14): NXP's BSP
+# Provisional default, pending the owner's answer on #14: NXP's BSP
 # manifest imx-6.18.37-2.1.0.xml, every layer at the commit the manifest
 # gives, the same BSP release system-manager/sm.lock and secure-world/bsp.lock
 # pin. key=value lines; the script and the test parse them, never source them.

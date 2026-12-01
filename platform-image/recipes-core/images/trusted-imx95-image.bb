@@ -1,5 +1,5 @@
 # The production root filesystem of the FRDM-IMX95-PRO image.
-# Provisional default (#14; docs/platform-image/build.md). Not parsed or built yet: no bitbake run has used this file.
+# Provisional default, pending the owner's answer on #14 (docs/platform-image/build.md). Not parsed or built yet: no bitbake run has used this file.
 #
 # This recipe signs nothing and holds no key: AHAB signing is a separate step
 # after the build (docs/boot-container/signing-pipeline.md).
@@ -42,7 +42,7 @@ WKS_FILE = "trusted-imx95.wks.in"
 # through INIT_MANAGER); the machine adds firmware-ele-imx. docs/SPEC.md,
 # `platform-image`: xkmsd runs on the Linux side.
 # The enclave access policy recipe (xkmsd-node.md section 3, R6) is a
-# proposal and stays out of the image.
+# proposal, pending owner approval, and stays out of the image until the owner decides.
 IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
 
 # SPEC row ftpm, issue #140 (provisional): the BSP's OP-TEE client with
@@ -67,7 +67,7 @@ IMAGE_FSTYPES += "tar"
 # repro check compares member by member. IMAGE_CMD_TAR is the tar command image_types.bbclass uses for IMAGE_CMD:tar.
 IMAGE_CMD_TAR = "tar --format=posix --xattrs --xattrs-include='*' --acls"
 # imx-boot stays in WKS_FILE_DEPENDS: the wks's u-boot part writes its
-# imx-boot.tagged at IMX_BOOT_SEEK (the EULA is accepted in
+# imx-boot.tagged at IMX_BOOT_SEEK (the owner accepted the EULA on 2026-11-24, #14,
 # local.conf.template). Without it in the deploy directory wic fails the
 # build. optee-os, whose firmware (tee.bin) carries the fTPM early TA
 # (optee-os bbappend: do_compile depends on optee-ftpm:do_deploy), is named

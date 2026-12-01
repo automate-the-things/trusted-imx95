@@ -3,8 +3,8 @@
 #
 # key=value lines; the script parses them, it never sources this file.
 # Provisional: imx-sm as NXP's BSP release lf-6.18.37-2.1.0 ships it, the
-# platform image's baseline (docs/platform-image/build.md); the BSP is not
-# chosen yet (#14 Q2). Every hash below was read from its
+# platform image's baseline (docs/platform-image/build.md); the owner
+# has not chosen the BSP yet (#14 Q2). Every hash below was read from its
 # source on 2026-11-20, none is typed by hand.
 
 # NXP's System Manager. The tag lf-6.18.37-2.1.0 is an annotated tag on this

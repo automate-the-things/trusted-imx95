@@ -1,11 +1,11 @@
 SUMMARY = "Persistent storage and start-up of tee-supplicant for the fTPM NV (provisional)"
-# SPEC row ftpm, issue #140. Provisional; the open questions are in
+# SPEC row ftpm, issue #140. Provisional, pending the owner's answers in
 # docs/ftpm/README.md. The fTPM's NV lives in OP-TEE's REE file system, which
 # tee-supplicant keeps under /data/tee. The root file system is read-only, so
 # /data is its own partition (platform-image/files/wic/trusted-imx95.wks.in, GPT name
 # tee-data), mounted before tee-supplicant starts. No key is stored here.
 # The NV is kept on tee-data when the root partition is rewritten; a full-image
-# flash recreates tee-data empty and so erases it (docs/ftpm/README.md).
+# flash recreates tee-data empty and so erases it (owner, 2026-11-25; docs/ftpm/README.md).
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
 

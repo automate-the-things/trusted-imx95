@@ -46,8 +46,8 @@ marks docs/hsm-self-defence/a55-tamper-response-design.md \
 	"Status: **proposed, pending owner approval**. Portable C99" \
 	"All proposed; none is answered here."
 
-expect "the enclave-access recipe summary stays proposed" \
-	grep -qF 'for the xkmsd group (proposed)"' "$ROOT/platform-image/recipes-security/enclave-access/enclave-access.bb"
+expect "the enclave-access recipe summary stays proposed, pending owner approval" \
+	grep -qF 'for the xkmsd group (proposed, pending owner approval)"' "$ROOT/platform-image/recipes-security/enclave-access/enclave-access.bb"
 
 # Negative: the check notices a dropped mark (run on a scratch copy).
 scratch=$(mktemp -d)

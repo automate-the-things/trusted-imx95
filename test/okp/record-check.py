@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check one proposed station record (JSON) for required fields and for secrets.
 
-Proposed format: see docs/oem-key-provisioning/record-format.md.
-Internal and test-only: it lives under test/, nothing installs
+Proposed, pending owner approval: see docs/oem-key-provisioning/record-format.md.
+Internal and test-only (owner default): it lives under test/, nothing installs
 it, no Makefile target runs it, and no SPEC row names it. Only the okp tests under
 test/ call it; it is not a command of this repository.
 Reads the one file named on the command line and nothing else: no network, no
@@ -19,7 +19,7 @@ import json
 import re
 import sys
 
-# --- owner answers: begin (the record's open choices, each with its current default)
+# --- owner answers: begin (the record's open choices, each with its current default, pending the owner)
 OWNER_ANSWERS = {
     "Q1_board_serial_required": True,  # Q1 (a): enclave UID is the key, board serial alongside
     "Q3_blob_hash_only": True,  # Q3 (a): only a hash of each wrapped blob, never the blob

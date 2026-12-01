@@ -7,7 +7,7 @@
 # with the OP-TEE dispatcher, and OP-TEE OS with the fTPM TA and the PKCS#11
 # TA linked in as early TAs, secure storage as TRUSTED_IMX95_FTPM_NV selects
 # (reefs by default; the flag sets are the platform image's
-# optee-ftpm-flags.inc). It writes
+# optee-ftpm-flags.inc, the owner's decision). It writes
 # bl31.bin, tee.bin, SHA256SUMS and build-info.txt to the output directory.
 #
 # The build runs twice, each in its own clean directory under the work
@@ -211,7 +211,7 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 { [ "$((tee_load))" -eq "$bl32_base" ] && [ "$((tee_entry))" -eq "$bl32_base" ]; } ||
 	die "$lock: BL32_BASE ${pin[BL32_BASE]} differs from the boot container's tee.bin (load_address $tee_load, entry_point $tee_entry in ${container#"$root"/}): BL31 would enter an address where OP-TEE was not loaded"
 
-# BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
+# By the owner's decision, BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
 # only BL31 source; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
 # else. The build fetches the tag and requires it to peel to TFA_COMMIT.
 case "${pin[TFA_REPO]}" in
@@ -228,7 +228,7 @@ esac
 	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git (owner ruling 771)"
 
 # --- The fTPM NV storage -------------------------------------------------------
-# One selector for the platform image and this build:
+# One selector for the platform image and this build (the owner's decision):
 # TRUSTED_IMX95_FTPM_NV, reefs or rpmb, its default the platform image's. The
 # OP-TEE flag set of each value is read from optee-ftpm-flags.inc and the fTPM
 # TA's storage ID from the optee-ftpm recipe, so the tee.bin the boot container

@@ -17,7 +17,7 @@
 # At least one artefact must be compared: two empty SHA256SUMS fail.
 # Exit 0: "platform-image-repro: OK, N artefacts identical" (N >= 1); 1: each
 # difference named with both values; 2: usage error. No network, no bitbake.
-# Provisional (#14).
+# Provisional, pending the owner's answer on #14.
 set -uo pipefail
 
 say() { echo "platform-image-repro: $*" >&2; }

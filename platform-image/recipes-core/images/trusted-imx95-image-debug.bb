@@ -1,5 +1,5 @@
 # The debug root filesystem: the production image plus shells and debug tools.
-# Provisional default (#14; docs/platform-image/build.md). Not parsed or built yet: no bitbake run has used this file.
+# Provisional default, pending the owner's answer on #14 (docs/platform-image/build.md). Not parsed or built yet: no bitbake run has used this file.
 #
 # This image NEVER holds production keys: it is for bring-up on a development
 # board only, and nothing signed for production is ever put on it
@@ -25,7 +25,7 @@ IMAGE_INSTALL:append = " bash gdb strace imx-test"
 # bring-up. Debug image only; the production image does not carry it.
 IMAGE_INSTALL:append = " tpm2-tools"
 
-# The fTPM NV is in RPMB on production devices only (docs/ftpm/README.md). This
+# By the owner's decision the fTPM NV is in RPMB on production devices only (docs/ftpm/README.md). This
 # image is for development boards and never holds production keys, so it
 # refuses the rpmb selection of optee-ftpm-flags.inc.
 python () {

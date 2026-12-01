@@ -1,5 +1,5 @@
 # The device-lifecycle evidence collector (docs/device-lifecycle/evidence-bundle.md,
-# "Device collector"). Proposed; refs #177. Not parsed
+# "Device collector"). Proposed, pending owner approval; refs #177. Not parsed
 # or built yet: no bitbake run has used this file.
 #
 # Opt-in. No image recipe names it and CORE_IMAGE_EXTRA_INSTALL is empty by

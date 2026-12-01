@@ -1,5 +1,5 @@
 # AP-S agent (secure, LM2 "AP") grants of the pinned mx95frdm-pro.cfg: pinned imx-sm (system-manager/sm.lock), patches 0001 to 0003 applied (they do not touch AP-S).
-# Proposed, not yet approved. Checked by scripts/sm-grants-check.sh --ap-s in every scripts/sm-build.sh build.
+# Proposed, pending owner approval. Checked by scripts/sm-grants-check.sh --ap-s in every scripts/sm-build.sh build.
 # Written from `scripts/sm-grants-check.sh --ap-s --print` of the patched file, each line reviewed. The reason comments below are short.
 # It holds no LMM_*, CPU_M7P or PD_M7 line: that absence is what makes the TF-A SiP calls for the M7 refuse.
 # Never add an LMM_*, CPU_M7P or PD_M7 line, and never a wildcard: a grant is listed whole or the build stops.

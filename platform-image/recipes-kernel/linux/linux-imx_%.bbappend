@@ -1,4 +1,4 @@
-# Provisional (#14): applies the kernel hardening fragment. The recipe is
+# Proposed, pending owner approval (#14): applies the kernel hardening fragment. The recipe is
 # meta-imx-bsp's linux-imx_6.18.bb, which accepts kernel-yocto fragments and
 # rejects DELTA_KERNEL_DEFCONFIG (docs/platform-image/build.md).
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"

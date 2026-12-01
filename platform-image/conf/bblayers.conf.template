@@ -1,4 +1,4 @@
-# bblayers.conf template. Provisional default (#14). Not built yet: the layer set is a proposal, no bitbake run has parsed
+# bblayers.conf template. Provisional default, pending the owner's answer on #14. Not built yet: the layer set is a proposal, no bitbake run has parsed
 # it. Replace ##FETCH_DIR## with the directory scripts/platform-image-fetch.sh
 # checked the layers out into (paths as manifest.lock gives them).
 # meta-poky is listed because the distro requires poky.conf. meta-perl is
