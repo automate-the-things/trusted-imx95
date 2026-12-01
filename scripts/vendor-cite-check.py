@@ -24,8 +24,11 @@ Checks, one output line each (PASS, FAIL or INFO <check>: <detail>):
 
 - indexed: every cited ID is in the index. A miss FAILs, naming the ID and
   each file:line that cites it.
-- revision: every `<ID> Rev. <N>` citation (also `Rev <N>`, `<ID>, Rev. <N>`)
-  cites the index's revision. A mismatch FAILs, naming file:line and both
+- revision: every ID cited with a revision cites the index's revision. In
+  prose the ID's revision is the first `Rev. <N>` (or `Rev <N>`) after it in
+  its paragraph, list item or quote, before the next ID, whatever comes
+  between (`<ID>, Title, Rev. <N>`, `<ID> is held as Rev. <N>`); `Rev. <N>
+  of [the] <ID>` names the ID after it. Tables: see revisions(). A mismatch FAILs, naming file:line and both
   revisions; an index that gives one ID two revisions FAILs. An ID the index
   gives no revision for, cited with one, is INFO.
 - unused: an index entry no doc cites is INFO, never FAIL.
@@ -65,10 +68,10 @@ REV = re.compile(r"\bRev\.?\s*(\d+(?:\.\d+)*)")
 ID_ONLY = re.compile(r"(?:" + ID.pattern + r")")
 # What prose() leaves of the backticks around a code span that holds one ID.
 CODE_MARK = "\x00"
-# A cited revision: the ID, an optional comma, then the revision; the
-# blanks and code marks prose() leaves of the ID's delimiters may come
-# between.
-CITED_REV = re.compile(r"(?:" + ID.pattern + r")[\s" + CODE_MARK + r"]*,?\s+" + REV.pattern)
+# A revision named before its ID: `Rev. 7 of the IMX95RM`. The revision is
+# group 1, the ID group 2; blanks and code marks prose() leaves may come between.
+REV_OF = re.compile(REV.pattern + r"[\s" + CODE_MARK + r"]+of\s+(?:the\s+)?(?:NXP\s+)?[\s" + CODE_MARK + r"]*("
+                    + ID.pattern + r")")
 # An emphasis or bracket run that opens or closes a word: **ID**, _ID_, [ID].
 DELIM = re.compile(r"(?<![A-Za-z0-9])[*_\[\]]+(?=\S)|(?<=\S)[*_\[\]]+(?![A-Za-z0-9])")
 URL = re.compile(r"<?\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s>)]*>?")
@@ -180,15 +183,32 @@ def joined(segments):
 def revisions(kind, text):
     """{offset of an ID: its revision} in one unit.
 
-    In prose the revision is a `Rev N` right after the ID, optionally after
-    a comma, however the lines wrap. In a table row (or an index unit) an
+    In prose (a paragraph, list item or quote, however its lines wrap) an
+    ID's revision is the first `Rev N` after it before the next ID, whatever
+    comes between: `IMX95RM, the reference manual, is held as Rev. 7`. A
+    `Rev N of [the] ID` gives its revision to the ID after it and to no ID
+    before. So no revision that follows an ID in its unit goes unchecked; a
+    paragraph that names an ID and then another document's revision FAILs
+    until that revision moves to a unit of its own. In a table row (or an index unit) an
     ID's revision is the first `Rev N` after it in its own cell, before the
     next ID; the title may come between. An ID whose cell gives it none
     takes one from the row's revision field, the cells with no ID: the k-th
     such ID before that field takes its k-th revision, when the counts
     agree, so `| A and B | Rev. 2; Rev. 1 |` gives A Rev. 2 and B Rev. 1."""
     if kind != "table":
-        return {m.start(): m.group(m.lastindex) for m in CITED_REV.finditer(text)}
+        revs, before = {}, set()
+        for r in REV_OF.finditer(text):
+            revs[r.start(2)] = r.group(1)
+            before.add(r.start())
+        found = list(ID.finditer(text))
+        for i, m in enumerate(found):
+            stop = found[i + 1].start() if i + 1 < len(found) else len(text)
+            if m.start() in revs:
+                continue
+            r = next((r for r in REV.finditer(text, m.end(), stop) if r.start() not in before), None)
+            if r:
+                revs[m.start()] = r.group(1)
+        return revs
     cells, start = [], 0
     for sep in CELL_SEP.finditer(text):
         cells.append((start, sep.start()))

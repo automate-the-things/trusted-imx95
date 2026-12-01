@@ -175,6 +175,29 @@ check "a code-span ID with a revision is a citation, without one it is not" 1 \
 	"FAIL indexed: AN99908 is not in docs/references/README.md; cited at docs/m.md:19"
 expect "a code-span ID without a revision is not a citation" test "${OUT/AN99909/}" = "$OUT"
 
+# held <file> <rev>: a doc citing AN99907 at <rev> in the prose forms the docs
+# use, words between the ID and the revision, one form per paragraph (lines 3
+# to 13); line 11 names AN99901 first and gives the revision of the ID after it.
+held() {
+	printf '# H\n\nThe note (AN99907) is now held as Rev. %s.\n\nAN99907, Invented Note Seven, is now held as Rev. %s.\n\nAN99907 (not public; Rev. %s, section 3).\n\nAN99907 is not public. The owner holds Rev. %s.\n\nAN99901 is cited; Rev. %s of the AN99907 is held.\n\nNXP AN99907\nis held as\nRev. %s.\n' \
+		"$2" "$2" "$2" "$2" "$2" "$2" >"$1"
+}
+t="$TMP_ROOT/held"
+fake "$t"
+held "$t/docs/h.md" 6
+run python3 "$CHK" --root "$t"
+check "a wrong Rev. later in the ID's paragraph fails at the ID's file:line" 1 \
+	"FAIL revision: docs/h.md:3 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/h.md:5 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/h.md:7 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/h.md:9 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/h.md:11 cites AN99907 Rev. 6; the index gives Rev. 7" \
+	"FAIL revision: docs/h.md:13 cites AN99907 Rev. 6; the index gives Rev. 7" "SUMMARY vendor-cite: FAIL"
+expect "Rev. N of the ID goes to the ID after it, not the one before" test "${OUT/cites AN99901/}" = "$OUT"
+held "$t/docs/h.md" 7
+run python3 "$CHK" --root "$t"
+check "the right Rev. later in the ID's paragraph passes" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
+
 t="$TMP_ROOT/not-citations"
 fake "$t"
 cat >"$t/docs/code.md" <<'EOF'
