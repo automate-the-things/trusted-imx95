@@ -3,8 +3,8 @@
 Build, deploy and burn in the go-xkms daemon on the i.MX95 board. The board's
 ssh target is always an argument; no address is kept in the repository.
 
-Scope: the `xkms-board` row of [SPEC.md](../SPEC.md#features), in progress;
-the owner approved it on 2026-11-25. It is not done.
+Scope: the `xkms-board` row of [SPEC.md](../SPEC.md#features), in progress.
+It is not done.
 
 | Step | Command | Result |
 | --- | --- | --- |
@@ -159,7 +159,7 @@ check like any other: the deploy restores the backup and exits nonzero.
 
 The console is served over HTTPS on port 8443 of the board's address, at the
 path `/ui/`. You log in with mTLS: import the
-admin client certificate (the owner's admin `.p12`) into the browser. A sealed
+admin client certificate (the administrator's `.p12`) into the browser. A sealed
 daemon can also be unsealed from the UI.
 
 `bash test/xkms_board_tools_test.sh` runs the deploy against a fake board
@@ -171,7 +171,7 @@ It does not touch a real board.
 
 ## Upgrade
 
-The board runs the latest go-xkms (the owner's 2026-11-24 directive).
+The board runs the latest go-xkms.
 `scripts/xkms/xkmsd-upgrade.sh [--apply] [--ref <go-xkms ref>] <ssh target>`
 resolves the ref (default `refs/heads/main` of `XKMS_REPO`, the same default as
 the build script; an annotated tag is peeled) to exactly one commit, runs
