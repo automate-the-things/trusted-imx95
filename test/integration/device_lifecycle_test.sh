@@ -218,7 +218,7 @@ assert "EK" in steps[1] and "/dev/tpmrm0" in steps[1], steps[1]
 assert "endorse-01 checks the attestation, then certifies the EK" in steps[2], steps[2]
 assert "enroll-01, then device-attest-01 in the `tpm` format" in steps[3], steps[3]
 items = text.split("## Open items for go-xkms", 1)[1]
-for label in ("(A2)", "(B1, B3)", "(C2, F2)"):
+for label in ("The root the enclave attestation chains to", "How the attestation binds the EK", "The wire format of the attestation"):
     assert label in items, label
 print("architecture: order and open items")
 EOF
