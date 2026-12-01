@@ -72,6 +72,12 @@ def tree(case):
     devices = [node("remoteproc-cm7", [("compatible", s("fsl,imx95-cm7")), ("memory-region", u32(1))])]
     if base == "isp":
         devices.append(node("isp@4ae00000", [("compatible", s("fsl,imx95-isp")), ("memory-region", u32(2))]))
+    if base in ("sram", "sram-in"):
+        at = 0x4AF80000 if base == "sram" else 0x8B000000
+        devices.append(node("soc", [("#address-cells", u32(ac)), ("#size-cells", u32(sc))], [
+            node(f"ocram@{at:x}", [("reg", pair(at, 0x18000)), ("phandle", u32(3))]),
+            node("remoteproc", [("compatible", s("example,isp-rproc"))], [node("mba", [("memory-region", u32(3))])]),
+        ]))
     if base == "dangling":
         devices.append(node("isp@4ae00000", [("compatible", s("fsl,imx95-isp")), ("memory-region", u32(0x99))]))
 
@@ -225,6 +231,16 @@ run python3 "$CHK" --dtb "$D"
 check "a device memory-region at 0x8B000000 fails and names the device" 1 \
 	"FAIL device: /isp@4ae00000 0x8B000000-0x8BFFFFFF memory-region /reserved-memory/isp-buf@8b000000" \
 	"INFO v2x: /reserved-memory/isp-buf@8b000000 0x8B000000-0x8BFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb sram
+run python3 "$CHK" --dtb "$D" --stage live
+check "a memory-region naming an on-chip RAM node outside /reserved-memory is read by its reg" 0 \
+	"PASS device: /soc/remoteproc/mba 0x4AF80000-0x4AF97FFF memory-region /soc/ocram@4af80000 (outside /reserved-memory"
+
+dtb sram-in
+run python3 "$CHK" --dtb "$D"
+check "a memory-region naming a node outside /reserved-memory whose reg is in the window fails" 1 \
+	"FAIL device: /soc/remoteproc/mba 0x8B000000-0x8B017FFF memory-region /soc/ocram@8b000000"
 
 dtb nowin
 run python3 "$CHK" --dtb "$D" --stage live --window 0x90000000-0x900FFFFF
