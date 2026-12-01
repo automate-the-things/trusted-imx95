@@ -2214,6 +2214,9 @@ jobs:
               "github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk'",
               "github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '\"ubuntu-latest\"') || 'ci-gate'",
           }
+          LITERAL_SELECT_OK = {
+              "github.server_url == 'https://github.com' && 'ubuntu-latest' || 'bigdisk'",
+          }
           COND_OK = {
               "github.event_name == 'push' && github.ref == 'refs/heads/main'",
               "github.event_name == 'push' && github.ref == 'refs/heads/main' && (github.server_url != 'https://github.com' || vars.RELEASE_RUNNER == 'true')",
@@ -2241,7 +2244,7 @@ jobs:
           # is left out of the dump, its `run` replaced by a marker), and (c) the
           # reading job listing that job in its own `needs`.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "c46d6bb1be8a22c0d98840387ddce8b9890473183462627921b46f771d608f09"
+          PRODUCER_SHA256 = "c1843a57828183087ec3241079ad689bdaae5b66ef58502825b49e1dfbb40445"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
@@ -2277,6 +2280,12 @@ jobs:
               text = squash(ro)
               expr = inner(ro)
               if expr is not None and re.sub(r"\s+", " ", expr) in SELECT_OK and producer_ok(expr, path, job, doc):
+                  return None
+              # CUSTOMIZE (#347, code-review v5.12.12 to v5.14.0): the review template's
+              # hosted line, exactly. It reads no output and no variable, and its two
+              # literal labels (ubuntu-latest on github.com, bigdisk elsewhere) are not
+              # `release`, so it is accepted in any workflow file.
+              if expr is not None and re.sub(r"\s+", " ", expr) in LITERAL_SELECT_OK:
                   return None
               if OPEN in text or text.startswith("group:") or "group:" in text:
                   return ("its runs-on holds an expression that is not one of the template's selection expressions "
