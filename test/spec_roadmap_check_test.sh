@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests scripts/spec-roadmap-check.py (ci-template v1.56, handbook roadmap.md
-# §2a; adopted with ci-template v1.64, #347). It runs the handbook's suite
+# §2a; adopted with ci-template v1.65, #347). It runs the handbook's suite
 # test/testdata/spec-roadmap-check-tests.py (copied unchanged from handbook
 # commit 129788e) on a copy laid out as the template directory, with this
 # repository's ci.yml and script, and then runs the script itself on an
