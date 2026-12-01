@@ -106,8 +106,19 @@ refused "no cap on the trees together" \
 refused "a scratch directory in /tmp" \
 	's.replace("scratch=\"$DEPS.vendor-scratch\"", "scratch=$(mktemp -d)", 1)'
 # The vendor fetch's time is in the job's budget (Codex round 4 on #273).
-refused "a login refresh that does not reserve the vendor fetch" \
-	's.replace("130 + 360 + VENDOR_S + REVIEW_NEED", "130 + 360 + REVIEW_NEED", 1)'
+refused "a login refresh that reserves the vendor fetch past GitHub's JOB_BUDGET" \
+	's.replace("130 + 360 + REVIEW_NEED", "130 + 360 + VENDOR_S + REVIEW_NEED", 1)'
+refused "a login refresh that does not reserve the review" \
+	's.replace("130 + 360 + REVIEW_NEED", "130 + 360 + 2730", 1)'
+refused "a codex pass whose reservation passes GitHub's JOB_BUDGET" \
+	's.replace("JOB_BUDGET=$(( JOB_BUDGET - 540 ))", "JOB_BUDGET=$(( JOB_BUDGET - 1400 ))", 1)'
+# Every lock wait's reservation stays below GitHub's JOB_BUDGET (Codex round
+# 1 on #373: the refresh reserved 4260 s of 3960 s and always died).
+if out=$(python3 -I "$check" budget "$wf" 2>&1); then
+	pass "every lock_wait reservation fits GitHub's JOB_BUDGET ($(tr '\n' ';' <<<"$out"))"
+else
+	bad "a lock_wait reservation passes GitHub's JOB_BUDGET: $out"
+fi
 refused "a vendor step allowance that is not its timeout-minutes" \
 	's.replace("          VENDOR_S=600\n", "          VENDOR_S=300\n", 1)'
 refused "a review need short of the largest codex pass" \

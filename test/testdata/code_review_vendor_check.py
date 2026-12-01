@@ -95,6 +95,52 @@ def steps(lines):
     return {n: h[0] for n, h in idx.items() if len(h) == 1}, errs
 
 
+def budget(text, review):
+    """GitHub's JOB_BUDGET and the value of every lock_wait reservation.
+
+    lib.sh sets JOB_BUDGET=$(( M * 60 )) and takes S seconds off it on GitHub;
+    each `lock_wait $(( a + b ... ))` is summed with VENDOR_S and REVIEW_NEED
+    from lib.sh and limit as the largest codex pass in the review step. A
+    reservation must stay below the budget, or lock_wait always dies.
+    """
+    errs = []
+    base = re.findall(r"^\s*JOB_BUDGET=\$\(\( (\d+) \* 60 \)\)$", text, re.M)
+    cut = re.findall(r'^\s*\[ "\$\{FORGE:-\}" != github \] \|\| JOB_BUDGET=\$\(\( JOB_BUDGET - (\d+) \)\)$',
+                     text, re.M)
+    if len(base) != 1 or len(cut) != 1:
+        return 0, [], ["lib.sh does not set JOB_BUDGET once and take the gate steps off it on GitHub once"]
+    gh = int(base[0]) * 60 - int(cut[0])
+    names = {}
+    for name, pat in (("VENDOR_S", r"^\s*VENDOR_S=(\d+)$"),
+                      ("REVIEW_NEED", r"^\s*REVIEW_NEED=\$\(\( ([\d +]+) \)\)$")):
+        vals = re.findall(pat, text, re.M)
+        if len(vals) == 1:
+            names[name] = sum(int(v) for v in vals[0].split("+"))
+    limits = re.findall(r"^\s*limit=(\d+)$", "\n".join(review), re.M)
+    if limits:
+        names["limit"] = max(int(v) for v in limits)
+    sums = []
+    for expr in re.findall(r"lock_wait \$\(\( ([^()]*?) \)\)", text):
+        total = 0
+        for term in expr.split("+"):
+            term = term.strip()
+            if term.isdigit():
+                total += int(term)
+            elif term in names:
+                total += names[term]
+            else:
+                errs.append(f"lock_wait reservation '{expr}': cannot value '{term}'")
+                break
+        else:
+            sums.append((expr, total))
+            if total >= gh:
+                errs.append(f"lock_wait reservation '{expr}' is {total} s, not below GitHub's"
+                            f" JOB_BUDGET of {gh} s: the lock wait always dies")
+    if not sums:
+        errs.append("no lock_wait reservation found")
+    return gh, sums, errs
+
+
 def check(wf, root):
     with open(wf, encoding="utf-8") as fh:
         lines = fh.read().split("\n")
@@ -188,10 +234,14 @@ def check(wf, root):
         errs.append("the vendor fetch step's timeout-minutes is not VENDOR_S (lib.sh) in minutes")
     if len(re.findall(r"^\s*REVIEW_NEED=\$\(\( 2700 \+ 30 \+ 440 \)\)$", text, re.M)) != 1:
         errs.append("lib.sh does not set REVIEW_NEED to the largest codex pass, its kill grace and posting")
+    # The vendor fetch stops at REVIEW_NEED, so the refresh reserves the
+    # review alone (Codex round 1 on #373), and every lock wait's reservation
+    # fits in GitHub's JOB_BUDGET.
     refresh = re.findall(r"wait_s=\$\(lock_wait \$\(\( 130 \+ 360 \+ (.*?) \)\)\)", text)
-    if len(refresh) != 1 or refresh[0] != "VENDOR_S + REVIEW_NEED":
-        errs.append("the login refresh's lock wait does not reserve the vendor fetch (VENDOR_S)"
-                    " with the review (REVIEW_NEED)")
+    if len(refresh) != 1 or refresh[0] != "REVIEW_NEED":
+        errs.append("the login refresh's lock wait does not reserve the review (REVIEW_NEED) alone")
+    _, _, berrs = budget(text, review)
+    errs.extend(berrs)
     for need in ("step_end=$(( $(date +%s) + VENDOR_S - 60 ))",
                  "review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED ))",
                  '[ "$review_end" -ge "$step_end" ] || step_end=$review_end',
@@ -270,4 +320,17 @@ def extract(wf, what, out):
 if __name__ == "__main__":
     if sys.argv[1] == "check":
         sys.exit(check(sys.argv[2], sys.argv[3]))
+    if sys.argv[1] == "budget":
+        with open(sys.argv[2], encoding="utf-8") as fh:
+            wf_lines = fh.read().split("\n")
+        at, serrs = steps(wf_lines)
+        if serrs:
+            print("\n".join(serrs))
+            sys.exit(1)
+        gh_s, rsv, berrs = budget("\n".join(wf_lines), step_text(wf_lines, at[REVIEW_STEP]))
+        for e, v in rsv:
+            print(f"{v} of {gh_s}: lock_wait $(( {e} ))")
+        if berrs:
+            print("\n".join(berrs))
+        sys.exit(1 if berrs else 0)
     sys.exit(extract(sys.argv[2], sys.argv[3], sys.argv[4]))

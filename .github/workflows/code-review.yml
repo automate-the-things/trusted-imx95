@@ -2699,9 +2699,11 @@ jobs:
           # THE VENDOR FETCH IS IN THE BUDGET (Codex round 4 on #273). VENDOR_S
           # is the vendor fetch step's timeout-minutes in seconds; REVIEW_NEED
           # is what the job uses after it: the largest codex pass with its kill
-          # grace (2700 + 30) and posting and cleanup (440). The refresh's lock
-          # wait reserves both; the vendor step starts no tree, and stops the
-          # one it fetches, once less than REVIEW_NEED would be left.
+          # grace (2700 + 30) and posting and cleanup (440). The vendor step
+          # starts no tree, and stops the one it fetches, once less than
+          # REVIEW_NEED would be left: it takes only the slack, so the refresh's
+          # lock wait reserves REVIEW_NEED and not VENDOR_S (Codex round 1 on
+          # #373: with VENDOR_S, 4260 s passed GitHub's 3960 s JOB_BUDGET).
           VENDOR_S=600
           REVIEW_NEED=$(( 2700 + 30 + 440 ))
           lock_wait() {
@@ -3451,9 +3453,10 @@ jobs:
             # `codex login status` renews nothing (v5.4); one minimal model
             # call does, run in an empty directory so it reads no checkout.
             refresh_dir=$(mktemp -d) || die "cannot create a directory for the Codex refresh call"
-            # The refresh call, the module fetch, the vendor fetch, the largest
-            # review and posting.
-            wait_s=$(lock_wait $(( 130 + 360 + VENDOR_S + REVIEW_NEED )))
+            # The refresh call, the module fetch, the largest review and
+            # posting. The vendor fetch is not reserved: it stops at the
+            # review's REVIEW_NEED, so it takes only what is left over.
+            wait_s=$(lock_wait $(( 130 + 360 + REVIEW_NEED )))
             rc=0
             flock -w "$wait_s" -E 75 "$CODEX_MASTER/.review.lock" \
               timeout -k 10 120 \
@@ -3914,7 +3917,8 @@ jobs:
         id: vendor
         if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' && steps.guard.outputs.nocode != 'true'
         continue-on-error: true
-        # VENDOR_S in lib.sh, in minutes; the refresh's lock wait reserves it.
+        # VENDOR_S in lib.sh, in minutes; the step stops at the review's
+        # REVIEW_NEED, so no lock wait reserves it.
         timeout-minutes: 10
         run: |
           # shellcheck source=/dev/null
