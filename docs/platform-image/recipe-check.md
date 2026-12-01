@@ -1,0 +1,122 @@
+# The layer's recipe check (offline)
+
+`scripts/platform-image-recipe-check.py` reads the text of the layer's own
+recipes. It checks that each recipe fetches only what it names, that every
+fetch is pinned, and that every recipe carries a licence. It never runs
+bitbake, fetches nothing and sets no licence policy. Issue #343, part of the
+platform-image row (#204).
+
+Some properties are already checked one recipe at a time:
+[platform_image_ftpm_test.sh](../../test/platform_image_ftpm_test.sh) checks
+the fTPM SRCREVs,
+[platform_image_xkmsd_test.sh](../../test/platform_image_xkmsd_test.sh) checks
+xkmsd's pin and
+[platform_image_kernel_test.sh](../../test/platform_image_kernel_test.sh)
+checks the kernel fragments. This check covers the whole layer, for the
+errors that a full bitbake parse or fetch would otherwise find only hours
+into a build.
+
+## How to run it
+
+```sh
+python3 scripts/platform-image-recipe-check.py                 # the layer in platform-image/
+python3 scripts/platform-image-recipe-check.py --layer <dir>   # another copy of it
+bash test/platform_image_recipe_check_test.sh                  # its test
+```
+
+Each output line is `PASS|FAIL|INFO <check> <file>: <detail>`, with `<file>`
+relative to the layer. The last line is
+`SUMMARY platform-image-recipe-check: PASS` or `... FAIL`. The exit status is
+0 on PASS and 1 on any FAIL. It is 2 on a usage error or on input the check
+cannot read; that message names the file and line.
+
+## What it reads
+
+- **Recipes.** The `.bb` and `.bbappend` files that the BBFILES globs in
+  `conf/layer.conf` select. The globs are read from the file, not written
+  into the script. A `require` or `include` that resolves inside the layer
+  is read as part of the recipe that names it, as bitbake does.
+- **Syntax.** Backslash continuations are joined and comment lines dropped.
+  The check reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.`
+  assignments, `:append` and `:prepend`, and `VAR[flag] =` flags. It skips
+  shell function bodies.
+- **Variables.** `${THISDIR}` (the directory of the file being read),
+  `${LAYERDIR}`, `${PN}`, `${PV}`, `${BPN}` and `${BP}` are expanded as
+  bitbake derives them from the file name. A name like `name_version.bb`
+  gives PN and PV. A recipe without a version gets bitbake.conf's PV default,
+  1.0. A bbappend's `%` leaves PV unknown. A variable that the recipe sets
+  without an override is expanded to its value. Any other `${...}` that a rule
+  reads stays as it is and gets an INFO line (`INFO expand`). A rule fails
+  only when it needs that value.
+- **What exits 2.** These constructs exit 2 and name the file:line; the check
+  never guesses past them:
+  - inline python (`${@...}`) in SRC_URI, a SRCREV, LICENSE,
+    LIC_FILES_CHKSUM, FILESEXTRAPATHS or a require path;
+  - a python function whose body names one of those variables, or AUTOREV
+    or FILESPATH;
+  - an `:remove` or any other conditional override of SRC_URI, a SRCREV or
+    FILESEXTRAPATHS;
+  - a SRC_URI scheme other than `file`, `git`, `gitsm`, `https` and
+    `http`;
+  - any line that is none of the forms above.
+
+  Inline python in a variable that no rule reads (EXTRA_OEMAKE in the fTPM
+  recipes), and the debug image's anonymous python, get an INFO line only.
+
+## The rules
+
+A SRC_URI entry is named here by its scheme: a `file` entry is one with the
+`file` scheme, a `git` entry one with the `git` scheme, and so on.
+
+| Check | Rule | Result |
+|---|---|---|
+| `local-file` | Every `file` entry resolves in the recipe's search path (below). An entry that names a directory resolves to a directory; a glob needs one match. | A missing file is FAIL. |
+| `unused-file` | A file under a recipe's `files/` or `${BPN}/` directory that no SRC_URI in the layer names. | INFO, never FAIL: open work adds files ahead of the SRC_URI line that names them. |
+| `require` | Every `require` and `include` resolves, first next to the file that names it and then from the layer root. | An unresolved `require` is FAIL. An unresolved `include` is INFO, as bitbake treats it. A path that is not in the layer and is on the script's upstream list (`UPSTREAM_REQUIRES`; today `recipes-core/images/core-image-minimal.bb`) is INFO. |
+| `git-pin` | Every `git` and `gitsm` entry has `protocol=https`. Its SRCREV is set in the recipe to 40 lowercase hex digits: `SRCREV_<name>` for a `name=<name>` entry, otherwise `SRCREV`. AUTOREV anywhere in the recipe is FAIL. | `nobranch=1` or `branch=` is INFO. A bbappend that adds no git entry is skipped. |
+| `archive-checksum` | Every `http` entry is FAIL. Every `https` entry needs `SRC_URI[<name>.sha256sum]`, or `SRC_URI[sha256sum]` when it has no `name=`, as 64 hex digits. | An md5sum alone does not pass. |
+| `licence` | Every `.bb` has LICENSE. Unless LICENSE is `CLOSED`, it needs LIC_FILES_CHKSUM, and each entry carries `md5=` (32 hex digits) or `sha256=` (64). | An image recipe that sets no SRC_URI and no LICENSE and requires an upstream image recipe is INFO (inherited). A bbappend that sets LICENSE is FAIL; one that sets LIC_FILES_CHKSUM is INFO. |
+
+For each recipe, each check that applies to it prints one PASS line, or its
+FAIL lines. `unused-file` prints one PASS line for each directory whose files
+are all named.
+
+## The search path for `file` entries
+
+The search path is the FILESEXTRAPATHS directories, in order, followed by
+OE-core's default FILESPATH bases next to the recipe. These are read from
+OE-core at `layer_openembedded_core_commit` in
+[manifest.lock](../../platform-image/manifest.lock),
+5d1aa5c806c061a2994f4decb59016610f093213:
+
+- `meta/classes-global/base.bbclass`, line 75. FILESPATH is built from three
+  bases next to the recipe, in this order: `${FILE_DIRNAME}/${BP}`,
+  `${FILE_DIRNAME}/${BPN}` and `${FILE_DIRNAME}/files`.
+- `meta/classes-global/utils.bbclass`, lines 277-292 (`base_set_filespath`).
+  FILESEXTRAPATHS is put before the bases, without its `__default:` marker.
+  Each path is then repeated under every FILESOVERRIDES subdirectory, and the
+  plain path comes last.
+- `meta/conf/bitbake.conf`, lines 383-387. These define FILE_DIRNAME, say
+  that FILESPATH is set in base.bbclass, and give FILESEXTRAPATHS its
+  `__default:` value.
+
+A bbappend's FILE_DIRNAME is the directory of the recipe it appends, which
+lives in another layer. For a bbappend, the search path is therefore its
+FILESEXTRAPATHS only.
+
+## What it does not do
+
+- **Override subdirectories.** It searches the plain bases only, not their
+  FILESOVERRIDES subdirectories (machine, distro and architecture names). A
+  file found only under such a subdirectory is reported missing.
+- **Full variable expansion.** It does not do bitbake's full expansion. It
+  reads no class (`inherit`), no configuration file and no other layer's
+  recipe, so it cannot see a SRC_URI or LICENSE that comes from one. It runs
+  no python, and it ignores overrides other than `:append` and `:prepend`.
+- **Network fetches.** It fetches nothing. It does not check that a URL
+  exists, that a SRCREV is on the remote or that a checksum matches the
+  archive.
+- **Vendor recipes.** It does not judge how this layer overrides vendor
+  recipes: imx-atf, optee-os, u-boot-imx and firmware-ele-imx against
+  meta-imx's recipes are row #324's (bsp.lock). It does not judge the
+  licence choices either.
