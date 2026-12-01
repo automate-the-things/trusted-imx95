@@ -36,15 +36,15 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The per-core debug UARTs are on J22, and their port mapping is not fixed (UM12527 §2.19).
 - The processor data sheet gives electrical, pin and package facts and refers to IMX95RM for the programming
   model (IMX95CEC; [references/README.md](../references/README.md), "NXP documents"). The clocks, power domains
-  and resources the System Manager controls are therefore not given by any document in the references (see
-  [Missing](#missing)).
+  and resources the System Manager controls are not given there; IMX95RM Rev. 7, held since 2026-11-30, covers
+  them in Ch. 17-20, not yet extracted (see [Missing](#missing)).
 
 ## What the Cortex-M7 needs from it
 
 - Clocks, power and resources, requested through SCMI ([SPEC.md](../SPEC.md), `system-manager-config` row). Which
   SCMI protocols, agents, channels and resource assignments the System Manager exposes, and their names and
-  identifiers, are in the System Manager documentation and IMX95RM, both missing (see [Missing](#missing)). No
-  value is configured here until they are obtained.
+  identifiers, are in the System Manager documentation (missing, see [Missing](#missing)); the clock and power
+  chapters of IMX95RM Rev. 7 (Ch. 17-20), now held, were not extracted. No value is configured here until they are.
 - The precise set of resources the Cortex-M7 firmware requests is trusted-firmware's `imx95` row
   ([SPEC.md](../SPEC.md), Boundaries); this file links to it and does not restate it.
 
@@ -116,8 +116,9 @@ If the owner rejects this delta: drop patch 0002, its entry in `sm.lock`, and th
 
 - The System Manager documentation: its configuration format, its SCMI protocols, agents and channels, and how a
   resource is assigned to the Cortex-M7 ([SPEC.md](../SPEC.md), `system-manager-config` row).
-- IMX95RM: the clock tree, the power domains, and which domain feeds each PHY and block
-  ([references/README.md](../references/README.md), "Still missing").
+- IMX95RM is now held as Rev. 7 ([references/README.md](../references/README.md)). The clock tree, the power
+  domains and which domain feeds each PHY and block are in its CCM, GPC and SRC chapters (Ch. 17-20), which are not
+  yet extracted.
 - The NXP Linux BSP documentation: how the Cortex-A55 side shares System Manager resources with the Cortex-M7.
 - The EdgeLock tamper pins ([SPEC.md](../SPEC.md), `hsm-self-defence` row).
 - The 10 GbE expansion card documentation ([SPEC.md](../SPEC.md), `hsm-device-protocol` row).

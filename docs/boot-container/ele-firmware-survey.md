@@ -120,9 +120,9 @@ source code was not traced to confirm it, and which fuse word it uses on the i.M
 
 Since the firmware is part of the boot image, a failed update is a failed boot-image update:
 - If the write is torn or the new firmware container fails authentication, the ROM cannot load it,
-  and the board does not boot from that image. Whether the i.MX 95 ROM then tries a second copy of
-  the boot image (a secondary image set) is in the reference manual, which is not public (SPEC.md
-  lists IMX95RM as missing); not confirmed.
+  and the board does not boot from that image. The i.MX 95 ROM does then try a second copy of
+  the boot image (a secondary image set): after a non-fatal failure the ROM tries the secondary image set on the same device, then
+  recovery and serial download (IMX95RM Rev. 7 §13.12.2, pp. 303-304); to be validated on the board.
 - If the new image boots but misbehaves, rolling back to the old image works only as long as nobody
   has run the commit of section 5. After the commit, the old image is refused if its `fuse_version`
   is below the new floor, and a fuse, once written, cannot be cleared.
@@ -183,8 +183,10 @@ Proposal (to be decided by the owner, question 1):
   notes for the 2.0.x packages: no public page lists them. NXP's i.MX Linux release notes, which may,
   were not reached (the NXP documentation site needs a login for most i.MX 95 documents).
 - **ROM fallback to a secondary boot image on the i.MX 95**, and the fuse word `ahab_commit` writes
-  for the firmware version: both are in IMX95RM and the i.MX 95 Security Reference Manual, which
-  SPEC.md already lists as missing.
+  for the firmware version: the fallback is in IMX95RM Rev. 7 §13.12.2 (secondary set, then recovery
+  and serial download); the fuse word needs the i.MX 95 Security Reference Manual, which is not yet available. The
+  running ELE firmware version is read with ELE Get Info, which returns a 32-bit version and version_ext with the
+  chip UID, life cycle and FIPS mode (RM00284 Rev. 4.5 §3.19, p. 80).md already lists as missing.
 - **What the enclave offers without the firmware container** (`_no_ahabfw` images [S9]).
 - **The silicon revision of the FRDM-IMX95-PRO** (B0 or B1), which decides which container the build
   embeds. Not stated in any public source reached; reading it from a board answers it.

@@ -365,8 +365,9 @@ This is a proposal for #55 to adopt or reject, not a design:
   the S1 sensor names, and whether Linux sets trip points on them.
 - Whether the Linux DT's `mu2` is the SM's MU index 3.
 - What `GPR4`-`GPR7`, `BRD_SM_CTRL_PCA2131` and each `PERLPI_*` grant
-  control. The SoC reference manual (IMX95RM) is not public in full
-  and is listed as missing in docs/SPEC.md.
+  control. The SoC reference manual (IMX95RM) is not public in full;
+  Rev. 7 has been held since 2026-11-30, but these grants were not checked
+  against it.
 - Whether the DDR window shared by AP-NS and the M7 in S1 is the
   RPMsg area and whether the M7 executes from it.
 - Whether TF-A uses `PERF_A55`. The i.MX 95 platform in NXP's TF-A
@@ -497,7 +498,7 @@ Every upstream claim below cites a path under the imx-sm tree and a
 line at commit `eec232878ab7` (tag `lf-6.18.37-2.1.0`, pinned in
 `system-manager/sm.lock`). The imx-sm source is not in this repository,
 and no vendor text is copied here. To check a claim, fetch that tag
-the way `scripts/sm-build.sh` does (lines 133-144, which fail closed if
+the way `scripts/sm-build.sh` does (lines 149-160, which fail closed if
 the commit differs) and open the cited line.
 
 (i) **Checked by this repository on every build.** Item 2 of 8.2: the
@@ -532,7 +533,7 @@ below lists each runtime claim with its file and line.
 
 **Reproduce the vendor read.** Upstream: `https://github.com/nxp-imx/imx-sm`,
 tag `lf-6.18.37-2.1.0`, commit `eec232878ab7dd460f5a8f3767d39dc7e9412efa`.
-Fetch it as `scripts/sm-build.sh` does (lines 140-143, 165-166), into the
+Fetch it as `scripts/sm-build.sh` does (lines 156-159, 181-182), into the
 git-ignored `out/` (create the parent first), never into a tracked path:
 
 ```
@@ -755,7 +756,7 @@ under the cite-only rule (the placement outcome of item 7 is checked by
   refused by item 3 unless it holds `PERF_M7` at PRIV or above, and this
   `.cfg` gives the domain only to the M7's LM; the build fails if any other
   agent holds it (`scripts/sm-perf-check.sh:72-79`, cited by
-  `scripts/sm-build.sh:189-190`). SM-internal callers of `LMM_PerfLevelSet`
+  `scripts/sm-build.sh:209-210`). SM-internal callers of `LMM_PerfLevelSet`
   (cited only, listed in 8.0): the LM start and stop lists
   (`sm/lmm/lmm_sys.c:1161`, `:1272`) and the monitor write command
   (`sm/utilities/monitor/monitor_cmds.c:1809`). The PRO `.cfg` carries

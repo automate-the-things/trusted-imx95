@@ -39,8 +39,8 @@ provisioning step is run or scripted.
 | U1 | UM12527, FRDM-IMX95-PRO board user manual (SW4 boot switch table, boot device list) | n/a | https://www.nxp.com/docs/en/user-manual/UM12527.pdf | **no** (HTTP 404 from the survey) |
 | U2 | NXP FRDM-IMX95-PRO product page | n/a | https://www.nxp.com/design/design-center/development-boards-and-designs/FRDM-IMX95-PRO | **no** (HTTP 404 from the survey) |
 | U3 | i.MX Linux User's Guide (flashing and boot-switch chapters) | n/a | https://www.nxp.com/docs/en/user-guide/IMX_LINUX_USERS_GUIDE.pdf | **no** (HTTP 404 from the survey) |
-| U4 | IMX95RM, i.MX 95 Reference Manual (boot ROM, boot media offsets, fallback) | n/a | https://www.nxp.com/docs/en/reference-manual/IMX95RM.pdf | **no** (HTTP 404 from the survey) |
-| U5 | i.MX 95 Security Reference Manual | n/a | not public (NXP secure-files access) | **no** |
+| U4 | IMX95RM, i.MX 95 Reference Manual (boot ROM, boot media offsets, fallback) | Rev. 7 | https://www.nxp.com/docs/en/reference-manual/IMX95RM.pdf | **no** at survey time (HTTP 404); held by the owner since 2026-11-30 |
+| U5 | i.MX 95 Security Reference Manual | n/a | not public (NXP secure-files access) | **no**; requested by the owner under NDA, still missing |
 
 The NXP web pages (U1 to U4) answered every request from the survey with the
 same short 404 page. That may be bot filtering and not a missing document.
@@ -309,9 +309,12 @@ S4).
      updates;
    - (c) a single copy, with USB serial download as the recovery path.
 
-   No recommendation. Whether the i.MX 95 ROM falls back by itself to the
-   other boot partition, or to a secondary container set, is unconfirmed
-   without IMX95RM (U4).
+   No recommendation. The ROM does fall back by itself: after a non-fatal
+   failure it tries the secondary set on the same device, then LPSPI
+   recovery if fused on, then USB serial download. On eMMC the primary set
+   is in the boot partition `EXT_CSD[179]` selects and the secondary in the
+   other; both in one partition is not supported (IMX95RM Rev. 7 §13.3.2,
+   p. 284; §13.12.2, pp. 303-304; §13.13.10, p. 317; U4).
 5. **Anti-rollback version in the TF-A/U-Boot container.**
    - (a) set `ROLLBACK_INDEX_IN_CONTAINER` from the release version;
    - (b) leave it unset for now.
@@ -339,8 +342,11 @@ S4).
    boot, because a writable environment can change the boot command. Raise
    it again with the boot-container row.
 8. **Missing manuals.** Can the owner supply UM12527 (SW4 positions, NOR
-   part) and IMX95RM (ROM offsets, fallback), or open access to them? Until
-   then, sections 2.2 and 3.5 stay **Unconfirmed**. Options:
+   part) and IMX95RM (ROM offsets, fallback), or open access to them? Done
+   in part, 2026-11-30: the owner holds UM12527 Rev. 1.0 and IMX95RM Rev. 7
+   (fallback as in question 4; set offsets SD 32 KB, eMMC 0 in the boot
+   partition or 32 KB in the user area, NOR 0x1000, §13.5, pp. 286-293).
+   Until the lanes can read them, sections 2.2 and 3.5 stay **Unconfirmed**. Options:
    - (a) add them to the private vendor context repository;
    - (b) give the lanes a reachable copy;
    - (c) accept the gaps for now.

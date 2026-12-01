@@ -348,7 +348,9 @@ whether it already calls the FuSa protocol; that repository was not read.
 ## 9. What could not be confirmed
 
 - **NXP i.MX 95 Reference Manual (IMX95RM)** and the **i.MX 95 Security
-  Reference Manual**: not public without an NXP account, so not reached. They
+  Reference Manual**: not public without an NXP account, so not reached at
+  survey time. IMX95RM Rev. 7 has been held since 2026-11-30 but was not used
+  here; the Security Reference Manual is still missing. They
   are needed for the full FCCU fault list, the reset controller (SRC)
   behaviour, the watchdog-to-FCCU routing and the tamper pins. SPEC already
   lists them as missing.

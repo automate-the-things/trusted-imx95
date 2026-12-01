@@ -307,7 +307,8 @@ guessed in the text above.
    leading to a state it calls OEM Closed with value `0x20` [S6 §1.8], while
    upstream's i.MX 95 decoder names `0x20` "OEM secure world closed" and
    `0x40` "OEM closed" [S12]. Which state a closed FRDM-IMX95-PRO needs comes
-   from the i.MX 95 Security Reference Manual, which SPEC.md lists as missing.
+   from the i.MX 95 Security Reference Manual, which is not yet available
+   (IMX95RM Rev. 7 says only that the life cycle moves forward, §16.2.2, p. 360).
    This survey runs and scripts no life-cycle step.
 7. Whether go-xkms can act as the PKCS#11 or engine signer for mkimage
    (option B) or for SPSDK (option A).
@@ -389,9 +390,11 @@ guessed in the text above.
    Recommendation: **(a)** [S4, S9, S10, S12]. A U-Boot recovery path is
    one more way to write storage or run code. Recovery could move to the boot
    ROM's serial download mode, which loads containers that the ELE then checks
-   like any boot image [S1 §1.4]; how the ROM's download mode behaves on a
-   closed i.MX 95 is in the Security Reference Manual and is **not
-   confirmed**.
+   like any boot image [S1 §1.4]. The ROM speaks USB HID serial download
+   and can have it shut off by fuse (`USB1_SDP_Disable`, `BOOT_CFG11[1]`;
+   IMX95RM Rev. 7 §13.3, pp. 283-285; §13.16.3 Table 73, p. 333); how download
+   mode behaves on a closed i.MX 95 needs the i.MX 95 Security Reference
+   Manual, which is not yet available, and stays **not confirmed**.
 
 5. **Which AHAB signing tool and version does SPEC.md name?**
    Options: (a) CST 3.1.0 (SPEC.md today); (b) CST 4.0.1; (c) SPSDK.

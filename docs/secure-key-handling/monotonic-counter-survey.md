@@ -65,7 +65,7 @@ Both widths are in [S2] `src/mkimage_imx8.c`, which masks the arguments to 0xFF 
 
 **Public API.** U-Boot's `ahab_commit` command ([S3] `arch/arm/mach-imx/ele_ahab.c`) asks the enclave to burn into fuses any new SRK revocation and firmware-version information found in the NXP (ELE firmware) and OEM containers that just booted. The command help says this in its own words. The same file has an enclave failure code named `ELE_BAD_MONOTONIC_COUNTER_FAILURE_IND`, This suggests the enclave reports a container whose version is below the fused counter as a failure of its own; see "Not confirmed" below. This is the boot-time counter. The fuse burn happens only when someone runs commit; booting a newer image doesn't raise the floor by itself.
 
-**Wear limit.** Every raise of the floor burns fuses and can't be undone. The fuse field's width bounds how many raises are possible. An 8-bit `fuse_version` allows at most 255 raises above 0. Whether the i.MX 95 fuse field is that wide, and whether it is coded as a value or as a thermometer of bits, is **not confirmed**: it is in IMX95RM and the i.MX 95 Security Reference Manual, which are not public.
+**Wear limit.** Every raise of the floor burns fuses and can't be undone. The fuse field's width bounds how many raises are possible. An 8-bit `fuse_version` allows at most 255 raises above 0. IMX95RM Rev. 7 confirms the container's fuse version is 8 bits and says the SoC offers 16 monotonic fuse bits for firmware versions (§13.5 Tables 47/48, pp. 288-289; §13.12.2, p. 303). RM00284 Rev. 4.5 adds that Get Info reports a 16-bit chip monotonic counter and that an HSM API splits the monotonic-counter fuse words among users (§3.19, p. 80; §3.24, pp. 102-103). Which fuse word holds the OEM floor, how it is coded and when the enclave burns it needs the i.MX 95 Security Reference Manual, which is not yet available.
 
 **Not confirmed.**
 
@@ -126,7 +126,7 @@ What follows from this: none of the three counters carries over to a replacement
 - Where the hardware unique key comes from in upstream OP-TEE 4.8.0 for `mx95` (§3.3).
 - The board's eMMC part, its RPMB size and its endurance. The JEDEC eMMC standard [S5] (needs a login).
 - The NXP SE051 on the board: SE05x applets offer counter objects, but the SE051 documentation is missing (see [SPEC.md](../SPEC.md)), so it was not surveyed.
-- IMX95RM and the i.MX 95 Security Reference Manual are not public and were not used.
+- IMX95RM Rev. 7 was obtained by the owner on 2026-11-30 after this survey; its facts are added to the "Wear limit" paragraph. The i.MX 95 Security Reference Manual is not yet available.
 
 ## 7. Questions for the owner
 

@@ -229,8 +229,10 @@ To keep encryption open for a later release at low cost:
 
 ## 8. Not confirmed
 
-Points this survey could not confirm from public sources. The i.MX 95 Security Reference Manual and IMX95RM would
-settle most of them; both are missing ([references](../references/README.md)).
+Points this survey could not confirm from public sources. IMX95RM Rev. 7, now held, says containers support a DEK
+blob and a per-image encrypted flag, and gives the DEK blob format (pp. 299-300). The key-wrap fuse and life-cycle
+preconditions need the i.MX 95 Security Reference Manual, which is not yet available
+([references](../references/README.md)).
 
 1. That the i.MX 95 supports AHAB encrypted boot at all. The NXP guide covers "i.MX 9x" through the i.MX 93 [S1];
    no public source reached names the i.MX 95.
@@ -262,8 +264,8 @@ Sources not read:
 | NXP AN14471, *Using Hardware Security Module for Code Signing* (https://www.nxp.com/docs/en/application-note/AN14471.pdf) | Reached (HTTP 200), but not read: the survey has no PDF text tool. The SPEC already cites it for HSM custody; whether it covers the DEK is unconfirmed. |
 | NXP AN12312, *Secure Boot on i.MX 8 and i.MX 8X Families using AHAB* (https://www.nxp.com/docs/en/application-note/AN12312.pdf) | Not reached (HTTP 404 from the survey). |
 | NXP i.MX Linux User's Guide (https://www.nxp.com/docs/en/user-guide/IMX_LINUX_USERS_GUIDE.pdf) | Not reached (HTTP 404 from the survey). |
-| NXP IMX95RM (https://www.nxp.com/docs/en/reference-manual/IMX95RM.pdf) | Not reached (HTTP 404 from the survey); listed as missing in the SPEC. |
-| i.MX 95 Security Reference Manual | Not public (NDA); listed as missing in the SPEC. |
+| NXP IMX95RM (https://www.nxp.com/docs/en/reference-manual/IMX95RM.pdf) | Not reached (HTTP 404 from the survey); Rev. 7 held by the owner since 2026-11-30. |
+| i.MX 95 Security Reference Manual | Not public (NDA); requested by the owner, still missing. |
 | NXP RM00284 (EdgeLock Enclave HSM API) and the "ELE API Reference Guide" the U-Boot guide cites [S1] | Not read in this survey; the generate-key-blob request is known here only through U-Boot [S3] and SPSDK [S7]. |
 | NXP CST 3.1.0 and 4.0.1 user guides | Behind NXP's download login; not read. |
 

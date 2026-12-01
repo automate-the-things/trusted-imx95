@@ -165,7 +165,7 @@ Status: not confirmed. Board behaviour: to be validated on the board.
 - S3, S4 and S5: reached by HTTP status only; F6 and F7 are from general knowledge.
 - The i.MX 95 devicetree and the secure-monitor call implementation (trusted firmware).
 - Upstream file content for F5.
-- The IMX95RM and Security Reference Manual, as in the tamper survey.
+- The Security Reference Manual, still missing, as in the tamper survey. IMX95RM Rev. 7 is held since 2026-11-30; it gives the tamper pins (§16.6, p. 364) but not the tamper response actions.
 
 ## What is still missing
 

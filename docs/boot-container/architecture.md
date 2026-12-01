@@ -33,9 +33,14 @@ not give.
 
 - The boot container is an AHAB container; AN14471 describes signing AHAB containers with keys held in an HSM
   (AN14471 §3.1, §3.6).
-- The container's layout, its version field and the fuses that hold the hashes of its public keys come from
-  IMX95RM and the i.MX 95 Security Reference Manual, both missing (see [Missing](#missing)). No field, offset or
-  fuse is named here.
+- The container's layout comes from IMX95RM Rev. 7: header version 0x2, tag 0x87; image types 0x3 executable,
+  0x4 data, 0x5 OEI, 0x6 ELE firmware; cores 0x1 Cortex-M33, 0x2 Cortex-A55, 0xB Cortex-M7; the container set
+  starts at 32 KB on SD, at 0 in the eMMC boot partition (32 KB in the user area) and at 0x1000 on FlexSPI NOR
+  (IMX95RM Rev. 7 §13.5, pp. 286-293, Tables 47-51). The header carries an 8-bit fuse version and a 16-bit SW
+  version (Tables 47/48, pp. 288-289). OEM_SRKH and OEM_PQC_SRKH are SHA-512 digests of the SRK tables (§13.5,
+  p. 295, p. 298).
+- Which fuse words hold the rollback floor and the key hashes needs the i.MX 95 Security Reference Manual, which is
+  not yet available (see [Missing](#missing)).
 
 ## Signing
 
@@ -87,10 +92,11 @@ not give.
 
 ## Missing
 
-- The i.MX 95 Applications Processor Reference Manual (IMX95RM): the AHAB container layout, the boot ROM
-  behaviour, the fuse map ([references/README.md](../references/README.md), "Still missing").
-- The i.MX 95 Security Reference Manual: the AHAB version field, the fuses for the key hashes, what the OEM closed
-  life cycle enforces at boot ([references/README.md](../references/README.md), "Still missing").
+- The i.MX 95 Applications Processor Reference Manual (IMX95RM) is now held as Rev. 7
+  ([references/README.md](../references/README.md)); the container layout and boot ROM behaviour above come from it.
+- The i.MX 95 Security Reference Manual, not yet available: which fuse words hold the rollback floor and the key
+  hashes, what the OEM closed life cycle enforces at boot ([references/README.md](../references/README.md),
+  "Still missing").
 - The System Manager documentation: how the Cortex-M33 boot hands over to the System Manager and to the
   Cortex-M7 image.
 - The NXP Linux BSP documentation: how the Cortex-A55 images are placed in the container.
@@ -104,7 +110,8 @@ not give.
 
 - CST 3.1.0 or SPSDK for signing AHAB containers: the owner's decision.
 - How the anti-rollback floor is implemented on each of the two mechanisms, the enclave's monotonic counter and the
-  AHAB version field, once the Security Reference Manual gives the version field. Both are required (SPEC.md,
+  AHAB version field (8-bit fuse version, IMX95RM Rev. 7 §13.5 Tables 47/48, pp. 288-289), once the Security
+  Reference Manual, not yet available, names the fuse word that holds the floor. Both are required (SPEC.md,
   `boot-container` and `secure-key-handling` rows); neither is offered alone.
 - When the life cycle is closed and where provisioning runs: the owner's, under `oem-key-provisioning`
   ([SPEC.md](../SPEC.md)).

@@ -43,6 +43,7 @@ SH_SCRIPTS := $(sort $(wildcard scripts/*.sh scripts/ahab/*.sh scripts/xkms/*.sh
 PY_SCRIPTS := $(sort $(wildcard scripts/*.py test/okp/*.py))
 UNIT_TESTS := $(sort $(wildcard test/*_test.sh))
 IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
+PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
 .PHONY: help build test coverage integration-test integration-test-local security gosec \
 	deps-check pins-check pins-report lint lint-shell lint-python lint-workflows lint-docs docs-check check-tracked-cst cst-check \
@@ -55,7 +56,8 @@ IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-layer-check platform-image-hosttools platform-image-verify \
-	ele-lib ele-lib-check ele-client-test
+	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
+	ele-lib ele-lib-check ele-client-test platform-image-repro-check
 
 help: ## List the targets
 	@echo "Targets:"
@@ -210,7 +212,7 @@ SW_LOCK  ?= $(CURDIR)/secure-world/bsp.lock
 secure-world: ## Build bl31.bin and tee.bin (fTPM and PKCS#11 early TAs) from secure-world/bsp.lock into SW_OUT, with SHA256SUMS
 	@scripts/secure-world-build.sh --lock "$(SW_LOCK)" --work "$(SW_WORK)" --out "$(SW_OUT)" --cache "$(SW_CACHE)"
 
-secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>): its pins and owner ruling 771's sources; no fetch, no build
+secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>): its pins and owner ruling 1234's source (imx-atf only, TFA_TAG equal to LF_RELEASE, hosts on the allow-list); no fetch, no build
 	@scripts/secure-world-build.sh --lock "$(SW_LOCK)" --check-lock
 
 integration-test-secure-world: ## The secure-world integration test (test/integration/secure_world_test.sh), offline
@@ -232,6 +234,22 @@ ele-client-test: ## Fetch the pinned secure-enclave source outside the checkout 
 	@ELE_SRC="$(ELE_BASE)/src-work/src" REQUIRE_ELE_SRC=1 bash test/ele_client_test.sh
 
 ## --- The platform image (docs/platform-image/build.md) ---
+
+integration-test-platform-image: ## The platform-image row's checks: every test/platform_image*_test.sh (no bitbake), then the xkmsd build-and-start smoke test (needs network, Go and a C toolchain; fails, never skips)
+	@[ -n "$(PI_TESTS)" ] || { echo "integration-test-platform-image: no test/platform_image*_test.sh found"; exit 1; }
+	@fail=0; for t in $(PI_TESTS); do \
+		echo "--- $$t"; bash "$$t" || { echo "FAIL $$t"; fail=1; }; \
+	done; \
+	echo "--- make platform-image-xkmsd-smoke"; \
+	$(MAKE) --no-print-directory platform-image-xkmsd-smoke || { echo "FAIL platform-image-xkmsd-smoke"; fail=1; }; \
+	exit $$fail
+
+platform-image-xkmsd-smoke: ## Fetch the go-xkms commit the xkmsd recipe pins, build it with the recipe's build script, start it on the development config dev/xkmsd-dev.yaml (temp dir), check ready and a clean stop, and check it fails closed on a read-only state dir (needs network, Go, gcc, libusb headers; XKMSD_SMOKE_CACHE keeps the checkout and Go caches)
+	@scripts/platform-image-xkmsd-smoke.sh
+
+platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_HOST=<ssh destination>, required, root): xkmsd.service active as xkmsd under its sandbox, state on the xkms-state mount, no start on a read-only state mount (stops the unit and remounts for a moment; not in CI, no default host)
+	@[ -n "$${XKMSD_TARGET_HOST:-}" ] || { echo "platform-image-xkmsd-target-check: set XKMSD_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
+	@scripts/platform-image-xkmsd-target-check.sh
 
 platform-image: ## Build trusted-imx95-image (PI_DEBUG=1 adds the debug image) from the pinned layers; artefacts, SHA256SUMS, build-info.txt in .platform-image/out (needs bitbake, network, hours; not in CI; ARGS=--check builds nothing; ARGS=--repro builds twice in separate directories and publishes only if the two outputs are identical)
 	@scripts/platform-image-build.sh $(ARGS)
@@ -255,6 +273,10 @@ platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 acce
 	@[ -n "$(OUT)" ] || { echo "platform-image-verify: set OUT=<output directory>"; exit 2; }
 	@case "$(ALLOW_DIRTY)" in ""|0|1) ;; *) echo "platform-image-verify: ALLOW_DIRTY must be 0, 1 or empty (empty or 0 = off, 1 = on), got '$(ALLOW_DIRTY)'" >&2; exit 2 ;; esac
 	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$(OUT)"
+
+platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A=<dir> REPRO_B=<dir> are the deploy directories of two clean builds; compares firmware, kernel, boot and tee-data partitions and the rootfs archive (needs no network; not in CI)
+	@test -n "$(REPRO_A)" -a -n "$(REPRO_B)" || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
+	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
 
 ## --- AHAB container signing (docs/boot-container/signing-pipeline.md) ---
 
