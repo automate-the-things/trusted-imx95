@@ -93,11 +93,20 @@ SUB_RE = re.compile(r"^  ([A-Za-z0-9_-]+): ?(.*)$")
 BANK_RE = re.compile(r"^  - ([a-z0-9_]+): \[([0-9, ]*)\]$")
 
 
-def parse_map(path, text):
-    """Two-level `key:` / `  sub: value` YAML as tpm2-tools prints it."""
+def parse_map(path, text, nested=False):
+    """Two-level `key:` / `  sub: value` YAML as tpm2-tools prints it.
+
+    With nested=True (properties-fixed), a line indented four spaces or more
+    inside a property's block is a display value nested under one of its
+    fields: it is skipped, never stored, so it cannot stand in for the
+    property's two-space `raw:`. tpm2-tools 5.7 prints none
+    (tools/tpm2_getcap.c:259-267, 320-513); another version may.
+    """
     out, current = {}, None
     for n, line in enumerate(text.splitlines(), 1):
         if not line.strip():
+            continue
+        if nested and current is not None and line.startswith("    "):
             continue
         sub = SUB_RE.match(line)
         if sub and current is not None:
@@ -124,7 +133,7 @@ def hexint(path, value):
 
 
 def parse_fixed(path):
-    props = parse_map(path, read(path))
+    props = parse_map(path, read(path), nested=True)
     if "TPM2_PT_FAMILY_INDICATOR" not in props and "TPM2_PT_MANUFACTURER" not in props:
         raise InputError(f"{path}: not `tpm2_getcap properties-fixed` output")
     raws = {}

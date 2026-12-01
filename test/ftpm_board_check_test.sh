@@ -194,6 +194,44 @@ good_fixed() {
 		"${ORC[TPM2_PT_FIRMWARE_VERSION_1]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_2]}"
 }
 
+# fixed_full <file> [nested]: every property tpm2-tools 5.7 prints for
+# properties-fixed, in its order and layout (tools/tpm2_getcap.c:259-267,
+# 320-513: TPM2_PT_LEVEL's raw in decimal, TPM2_PT_REVISION's value a float,
+# TPM2_PT_MEMORY raw only, TPM2_PT_MODES raw then a value line per flag). The
+# pinned values are the oracle's; the rest are made up. With "nested", lines
+# indented four spaces are added under fields, flags and a decoy raw among
+# them, as another tpm2-tools layout might print them.
+fixed_full() {
+	local f=$1 nested=${2:-} p
+	{
+		printf 'TPM2_PT_FAMILY_INDICATOR:\n  raw: %s\n  value: "%s"\n' \
+			"${ORC[TPM2_PT_FAMILY_INDICATOR]}" "$(chars4 "${ORC[TPM2_PT_FAMILY_INDICATOR]}")"
+		[ -n "$nested" ] && printf '    raw: 0x312E3200\n'
+		printf 'TPM2_PT_LEVEL:\n  raw: 0\nTPM2_PT_REVISION:\n  raw: 0x8A\n  value: 1.38\n'
+		printf 'TPM2_PT_DAY_OF_YEAR:\n  raw: 0x0\nTPM2_PT_YEAR:\n  raw: 0x0\n'
+		for p in MANUFACTURER VENDOR_STRING_1 VENDOR_STRING_2 VENDOR_STRING_3 VENDOR_STRING_4; do
+			printf 'TPM2_PT_%s:\n  raw: %s\n  value: "%s"\n' "$p" "${ORC[TPM2_PT_$p]}" "$(chars4 "${ORC[TPM2_PT_$p]}")"
+		done
+		printf 'TPM2_PT_VENDOR_TPM_TYPE:\n  raw: 0x0\n'
+		printf 'TPM2_PT_FIRMWARE_VERSION_1:\n  raw: %s\n' "${ORC[TPM2_PT_FIRMWARE_VERSION_1]}"
+		printf 'TPM2_PT_FIRMWARE_VERSION_2:\n  raw: %s\n' "${ORC[TPM2_PT_FIRMWARE_VERSION_2]}"
+		for p in INPUT_BUFFER=0x400 HR_TRANSIENT_MIN=0x3 HR_PERSISTENT_MIN=0x7 HR_LOADED_MIN=0x3 \
+			ACTIVE_SESSIONS_MAX=0x40 PCR_COUNT=0x18 PCR_SELECT_MIN=0x3 CONTEXT_GAP_MAX=0xFFFF \
+			NV_COUNTERS_MAX=0x0 NV_INDEX_MAX=0x800 MEMORY=0x6 CLOCK_UPDATE=0x1000 CONTEXT_HASH=0xB \
+			CONTEXT_SYM=0x6 CONTEXT_SYM_SIZE=0x100 ORDERLY_COUNT=0xFF MAX_COMMAND_SIZE=0x1000 \
+			MAX_RESPONSE_SIZE=0x1000 MAX_DIGEST=0x40 MAX_OBJECT_CONTEXT=0x714 MAX_SESSION_CONTEXT=0x148 \
+			PS_FAMILY_INDICATOR=0x1 PS_LEVEL=0x0 PS_REVISION=0x0 PS_DAY_OF_YEAR=0x0 PS_YEAR=0x0 \
+			SPLIT_MAX=0x80 TOTAL_COMMANDS=0x71 LIBRARY_COMMANDS=0x68 VENDOR_COMMANDS=0x0 NV_BUFFER_MAX=0x400; do
+			printf 'TPM2_PT_%s:\n  raw: %s\n' "${p%%=*}" "${p#*=}"
+			if [ -n "$nested" ] && [ "${p%%=*}" = MEMORY ]; then
+				printf '  value:\n    sharedNV\n    objectCopiedToRam\n    - sharedRAM: clear\n'
+			fi
+		done
+		printf 'TPM2_PT_MODES:\n  raw: 0x1\n  value: TPMA_MODES_FIPS_140_2\n'
+		[ -n "$nested" ] && printf '    TPMA_MODES_FIPS_140_2: set\n'
+	} >"$f"
+}
+
 good_fixed "$F/fixed"
 pcrs "$F/pcrs" sha1=23 sha256=23
 ek "$F/ek" board rsa
@@ -231,6 +269,16 @@ printf -- '- 0x81000001\n- 0x81010001\n' >"$F/handles"
 chk "$F/fixed" "$F/pcrs" "$F/ek" --getcap-handles "$F/handles" --ek-after-reboot "$F/ek-again"
 check "the EK handle listed persistent passes" 0 "PASS ek-handle: 0x81010001 is listed persistent" \
 	"SUMMARY ftpm-board: PASS"
+
+fixed_full "$F/fixed-full"
+chk "$F/fixed-full" "$F/pcrs" "$F/ek" --ek-after-reboot "$F/ek-again"
+check "a complete tpm2-tools 5.7 properties-fixed capture passes" 0 "PASS family:" "PASS manufacturer:" \
+	"PASS firmware:" "INFO pcr-count: TPM2_PT_PCR_COUNT 24" "SUMMARY ftpm-board: PASS"
+
+fixed_full "$F/fixed-nested" nested
+chk "$F/fixed-nested" "$F/pcrs" "$F/ek" --ek-after-reboot "$F/ek-again"
+check "nested display lines are skipped and never replace a property's raw" 0 \
+	"PASS family: TPM2_PT_FAMILY_INDICATOR is 2.0" "PASS manufacturer:" "SUMMARY ftpm-board: PASS"
 
 # Mutants, each one fault.
 fixed "$F/family12" 0x312E3200 "${ORC[TPM2_PT_MANUFACTURER]}" "${ORC[TPM2_PT_VENDOR_STRING_1]}" \

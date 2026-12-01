@@ -50,7 +50,12 @@ and the `readpublic` keys (`name`, `name-alg`, `attributes`, `type`, `bits`,
 `exponent`, `curve-id`, `kdfa-alg`, `scheme`, `sym-alg`, `sym-mode`,
 `sym-keybits`, `rsa`, `x`, `y`, `authorization policy`). It compares raw
 numbers, not the printed strings, so the check does not depend on how
-tpm2-tools renders a vendor string with spaces in it.
+tpm2-tools renders a vendor string with spaces in it. In the
+`properties-fixed` capture, a line indented four spaces or more under a
+property is a nested display value and is skipped, never read as that
+property's `raw:`; tpm2-tools 5.7 prints none (`tools/tpm2_getcap.c:259-267,
+320-513`), and the test runs a complete 5.7-layout capture and one with such
+lines.
 
 ## The capture (read only, debug image)
 
