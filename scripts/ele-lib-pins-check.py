@@ -1,0 +1,564 @@
+#!/usr/bin/env python3
+"""Check offline that secure-key-handling/ele-lib.lock names the secure-enclave
+library the platform image's BSP layers build (docs/secure-key-handling/ele-lib-pins.md).
+
+In-tree checks (always; alone with --tree-only):
+  lock-form              ele-lib.lock parses as scripts/ele-lib-build.sh's parse_lock
+                         and --check-lock read it
+  release                ELE_BRANCH lf-<ver> is manifest.lock's layer_meta_imx_ref
+                         refs/tags/rel_imx_<ver>
+  header-meta-imx        each commit prefix the lock's header comment gives after the
+  header-meta-freescale  word meta-imx (meta-freescale) starts manifest.lock's
+                         layer_meta_imx_commit (layer_meta_freescale_commit)
+  layer-overrides        nothing under platform-image/ overrides imx-secure-enclave
+
+Recipe checks (each layer checkout enables its own):
+  bbappend-count, srcrev, srcbranch, repo   --meta-imx DIR
+  plat                                      --meta-freescale DIR
+  (repo and srcrev/srcbranch read meta-freescale's base recipe as well when it is
+  given, with meta-imx's bbappend applied on top, as BitBake does.)
+
+The recipe reader resolves only =, ?= and := assignments and ${VAR} expansion of
+variables set in the files it reads. Any other construct on a variable a check
+needs exits 2 and names it.
+
+Output: PASS|FAIL|INFO <check>: <detail> lines, then SUMMARY ele-lib-pins: PASS|FAIL.
+Exit 0 on pass, 1 on any FAIL, 2 on a usage error or input it cannot read.
+"""
+
+import argparse
+import os
+import re
+import sys
+
+LOCK = "secure-key-handling/ele-lib.lock"
+MANIFEST = "platform-image/manifest.lock"
+LAYER_TREE = "platform-image"
+LOCK_NAMES = ("ELE_REPO", "ELE_BRANCH", "ELE_COMMIT", "ELE_ARCHIVE_SHA256",
+              "ELE_PLAT", "TOOLCHAIN_LOCK")
+MANIFEST_KEYS = ("layer_meta_imx_ref", "layer_meta_imx_commit",
+                 "layer_meta_freescale_commit")
+RECIPE = "imx-secure-enclave"
+DEFAULT_RECIPE_FILE = RECIPE + "_git.bb"
+MACHINE_OVERRIDES = ("mx95", "mx9-nxp-bsp")
+OVERRIDE_VARS = ("SRCREV", "SRCBRANCH", "SRC_URI", "PV", "PLAT", "PREFERRED_VERSION")
+
+LAYER_WORD = re.compile(r"(?<![\w-])(meta-imx|meta-freescale)(?![\w-])")
+# A commit prefix: 7 to 40 lower-case hex digits with at least one decimal
+# digit, so an English word spelt in hex letters is not taken for one.
+HEX = re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}(?![0-9A-Za-z])")
+RECIPE_WORD = re.compile(r"(?<!\w)" + re.escape(RECIPE) + r"(?![\w-])")
+
+ASSIGN = re.compile(
+    r"""^\s*(?:export\s+)?(?P<name>[A-Za-z0-9_${}/.+~-]+?)"""
+    r"""(?P<ovr>(?::[A-Za-z0-9_${}.~+-]+)*)(?:\[(?P<flag>[^\]]*)\])?"""
+    r"""\s*(?P<op>\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)\s*"""
+    r"""(?P<q>["'])(?P<val>.*)(?P=q)\s*$""")
+FUNC = re.compile(r"^\s*(?:fakeroot\s+)?(?:python\s+)?[\w.${}:-]*\s*\(\s*\)\s*\{\s*$")
+DEF = re.compile(r"^def\s+\w+\s*\(")
+INCLUDE = re.compile(r"^\s*(require|include|include_all)\s+(\S.*?)\s*$")
+DIRECTIVE = re.compile(r"^\s*(inherit|inherit_defer|addtask|deltask|addhandler|"
+                       r"EXPORT_FUNCTIONS|addpylib)(\s|$)")
+VAR_REF = re.compile(r"\$\{([A-Za-z0-9_+./~-]+)\}")
+LHS = re.compile(r"^\s*(?:export\s+)?(\S+?)\s*(?:\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)")
+
+
+class InputError(Exception):
+    """Input the check cannot read without guessing: exit 2."""
+
+
+def word(name):
+    return re.compile(r"(?<![\w])" + re.escape(name) + r"(?![\w])")
+
+
+# --- in-tree files -----------------------------------------------------------
+
+def parse_lock(path):
+    """ele-lib-build.sh's parse_lock and --check-lock rules; returns the values
+    and the header comment as (line number, text) pairs."""
+    if not os.path.isfile(path):
+        raise InputError(f"{LOCK} is not a file")
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    values, header, in_header = {}, [], True
+    for n, line in enumerate(lines, 1):
+        if line == "" or line.startswith("#"):
+            if in_header and line.startswith("#"):
+                header.append((n, line[1:].strip()))
+            continue
+        in_header = False
+        m = re.fullmatch(r"([A-Z0-9_]+)=(.*)", line)
+        if not m:
+            raise InputError(f"{LOCK}:{n}: malformed line")
+        name, value = m.group(1), m.group(2)
+        if name not in LOCK_NAMES:
+            raise InputError(f"{LOCK}:{n}: unknown name {name}")
+        if name in values:
+            raise InputError(f"{LOCK}:{n}: {name} appears twice")
+        if value == "UNREAD":
+            raise InputError(f"{LOCK}:{n}: {name} is UNREAD")
+        if value == "":
+            raise InputError(f"{LOCK}:{n}: {name} is empty")
+        values[name] = value
+    for name in LOCK_NAMES:
+        if name not in values:
+            raise InputError(f"{LOCK}: {name} is missing")
+    shapes = (("ELE_COMMIT", r"[0-9a-f]{40}", "is not 40 hex digits"),
+              ("ELE_ARCHIVE_SHA256", r"[0-9a-f]{64}", "is not 64 hex digits"),
+              ("ELE_REPO", r"https://[A-Za-z0-9./_-]+", "is not an https URL"),
+              ("ELE_PLAT", r"[a-z0-9]+", "is not a platform name"))
+    for name, pattern, why in shapes:
+        if not re.fullmatch(pattern, values[name]):
+            raise InputError(f"{LOCK}: {name} {why}")
+    tc = values["TOOLCHAIN_LOCK"]
+    if tc.startswith("/") or ".." in tc:
+        raise InputError(f"{LOCK}: TOOLCHAIN_LOCK is not a path inside the tree")
+    return values, header
+
+
+def parse_manifest(path):
+    if not os.path.isfile(path):
+        raise InputError(f"{MANIFEST} is not a file")
+    found = {}
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f.read().split("\n"), 1):
+            if line.strip() == "" or line.startswith("#"):
+                continue
+            m = re.fullmatch(r"([A-Za-z0-9_]+)=(.*)", line)
+            if not m:
+                raise InputError(f"{MANIFEST}:{n}: malformed line")
+            if m.group(1) in MANIFEST_KEYS:
+                if m.group(1) in found:
+                    raise InputError(f"{MANIFEST}:{n}: {m.group(1)} appears twice")
+                found[m.group(1)] = m.group(2)
+    for key in MANIFEST_KEYS:
+        if key not in found:
+            raise InputError(f"{MANIFEST}: {key} is missing")
+    for key in ("layer_meta_imx_commit", "layer_meta_freescale_commit"):
+        if not re.fullmatch(r"[0-9a-f]{40}", found[key]):
+            raise InputError(f"{MANIFEST}: {key} is not 40 hex digits")
+    return found
+
+
+def header_prefixes(header):
+    """{layer: [(line, prefix)]}: the first commit prefix after each mention of
+    meta-imx or meta-freescale, before the next mention of either."""
+    text = "\n".join(t for _, t in header)
+    out = {"meta-imx": [], "meta-freescale": []}
+    mentions = list(LAYER_WORD.finditer(text))
+    for i, m in enumerate(mentions):
+        end = mentions[i + 1].start() if i + 1 < len(mentions) else len(text)
+        h = HEX.search(text, m.end(), end)
+        if h:
+            line = header[text.count("\n", 0, h.start())][0]
+            out[m.group(1)].append((line, h.group(0)))
+    return out
+
+
+def walk(top):
+    for d, dirs, files in os.walk(top):
+        dirs[:] = sorted(x for x in dirs if x != ".git")
+        for f in sorted(files):
+            yield os.path.join(d, f)
+
+
+def layer_overrides(root):
+    """Every line under platform-image/ that sets an override variable for the
+    recipe, and every imx-secure-enclave*.bbappend there."""
+    top = os.path.join(root, LAYER_TREE)
+    if not os.path.isdir(top):
+        raise InputError(f"{LAYER_TREE}/ is not a directory")
+    hits, count = [], 0
+    for path in walk(top):
+        count += 1
+        rel = os.path.relpath(path, root)
+        base = os.path.basename(path)
+        is_append = base.startswith(RECIPE) and base.endswith(".bbappend")
+        if is_append:
+            hits.append(f"{rel}: an {RECIPE} bbappend")
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for n, line in enumerate(f.read().split("\n"), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                m = LHS.match(line)
+                if not m:
+                    continue
+                lhs = m.group(1)
+                var = next((v for v in OVERRIDE_VARS
+                            if re.match(re.escape(v) + r"(?![A-Za-z0-9])", lhs)), None)
+                if var and (is_append or RECIPE_WORD.search(lhs)):
+                    hits.append(f"{rel}:{n}: sets {lhs}")
+    return hits, count
+
+
+# --- the BitBake subset reader -----------------------------------------------
+
+class Stmt:
+    def __init__(self, where, name, overrides, flag, op, value):
+        self.where, self.name, self.overrides = where, name, overrides
+        self.flag, self.op, self.value = flag, op, value
+
+
+class Recipe:
+    """Statements of a recipe and its appends, in parse order."""
+
+    def __init__(self, allowed_overrides=()):
+        self.stmts = []
+        self.opaque = []   # (where, what): text the reader does not resolve
+        self.allowed = tuple(allowed_overrides)
+
+    def read(self, path, layer_dir, label):
+        layer_real = os.path.realpath(layer_dir)
+        rel = os.path.relpath(path, layer_dir)
+        with open(path, encoding="utf-8", errors="replace") as f:
+            raw = f.read().split("\n")
+        i = 0
+        while i < len(raw):
+            start, line = i + 1, raw[i]
+            while line.endswith("\\") and i + 1 < len(raw):
+                i += 1
+                line = line[:-1] + raw[i]
+            i += 1
+            where = f"{label}:{rel}:{start}"
+            s = line.strip()
+            if s == "" or s.startswith("#"):
+                continue
+            if FUNC.match(line):
+                body = [line]
+                while i < len(raw) and raw[i].rstrip() != "}":
+                    body.append(raw[i])
+                    i += 1
+                i += 1
+                # A shell function sets no BitBake variable; a Python one can.
+                if re.match(r"\s*(?:fakeroot\s+)?python(\s|\()", line):
+                    self.opaque.append((where, "a Python function", "\n".join(body)))
+                continue
+            if DEF.match(line):
+                body = [line]
+                while i < len(raw) and (raw[i] == "" or raw[i][:1] in " \t"):
+                    body.append(raw[i])
+                    i += 1
+                self.opaque.append((where, "a Python def", "\n".join(body)))
+                continue
+            m = INCLUDE.match(line)
+            if m:
+                self._include(m.group(1), m.group(2), path, layer_dir, layer_real,
+                              label, where)
+                continue
+            if DIRECTIVE.match(line):
+                continue
+            m = ASSIGN.match(line)
+            if m:
+                ovr = tuple(x for x in m.group("ovr").split(":") if x)
+                self.stmts.append(Stmt(where, m.group("name"), ovr, m.group("flag"),
+                                       m.group("op"), m.group("val")))
+                continue
+            self.opaque.append((where, "a line the reader does not parse", line))
+
+    def _include(self, kind, arg, cur, layer_dir, layer_real, label, where):
+        if kind == "include_all":
+            raise InputError(f"{where}: include_all is not resolved")
+        target = self.expand_text(arg, where, f"{kind} {arg}")
+        if os.path.isabs(target):
+            cands = [target]
+        else:
+            cands = [os.path.join(os.path.dirname(cur), target),
+                     os.path.join(layer_dir, target)]
+        for c in cands:
+            real = os.path.realpath(c)
+            if (real == layer_real or real.startswith(layer_real + os.sep)) \
+                    and os.path.isfile(real):
+                self.read(real, layer_real, label)
+                return
+        raise InputError(f"{where}: {kind} {arg} is outside {label} DIR or missing; "
+                         f"the check reads no file outside DIR")
+
+    def _check_opaque(self, name):
+        pat = word(name)
+        for where, what, text in self.opaque:
+            if pat.search(text):
+                raise InputError(f"{where}: {name} appears in {what}; "
+                                 f"the check resolves only =, ?= and :=")
+
+    def raw(self, name, upto=None, overrides_ok=False):
+        """(value, Stmt, override) before stmts[upto], or (None, None, None)."""
+        self._check_opaque(name)
+        stmts = self.stmts if upto is None else self.stmts[:upto]
+        plain, by_ovr = None, {}
+        for idx, s in enumerate(stmts):
+            if s.name != name or s.flag is not None:
+                continue
+            if s.op not in ("=", "?=", ":="):
+                raise InputError(f"{s.where}: {name} {s.op} \"...\"; the check "
+                                 f"resolves only =, ?= and :=")
+            if "${@" in s.value:
+                raise InputError(f"{s.where}: {name} uses ${{@...}} (inline Python); "
+                                 f"the check does not evaluate it")
+            if s.overrides:
+                if not (overrides_ok and len(s.overrides) == 1
+                        and s.overrides[0] in self.allowed):
+                    raise InputError(f"{s.where}: {name}:{':'.join(s.overrides)} is an "
+                                     f"override the check does not resolve")
+                key = s.overrides[0]
+            else:
+                key = None
+            cur = plain if key is None else by_ovr.get(key)
+            if s.op == "?=" and cur is not None:
+                continue
+            value = s.value
+            if s.op == ":=":
+                value = self.expand_text(value, s.where, name, upto=idx)
+            entry = (value, s)
+            if key is None:
+                plain = entry
+            else:
+                by_ovr[key] = entry
+        if len(by_ovr) > 1:
+            raise InputError(f"{name} is set for {', '.join(sorted(by_ovr))}; "
+                             f"the lock comment names neither alone")
+        if by_ovr:
+            key, (value, s) = next(iter(by_ovr.items()))
+            return value, s, key
+        if plain:
+            return plain[0], plain[1], None
+        return None, None, None
+
+    def expand_text(self, text, where, what, upto=None, depth=0):
+        if depth > 20:
+            raise InputError(f"{where}: {what}: ${{...}} expansion does not end")
+        if "${@" in text:
+            raise InputError(f"{where}: {what} uses ${{@...}} (inline Python); "
+                             f"the check does not evaluate it")
+
+        def sub(m):
+            value, s, _ = self.raw(m.group(1), upto)
+            if value is None:
+                raise InputError(f"{where}: {what} refers to ${{{m.group(1)}}}, "
+                                 f"which no file read sets")
+            return self.expand_text(value, s.where, m.group(1), upto, depth + 1)
+
+        out = VAR_REF.sub(sub, text)
+        if "${" in out:
+            raise InputError(f"{where}: {what} has a ${{...}} the check does not resolve")
+        return out
+
+    def get(self, name, overrides_ok=False):
+        """(expanded value, where, override used) or (None, None, None)."""
+        value, s, key = self.raw(name, overrides_ok=overrides_ok)
+        if value is None:
+            return None, None, None
+        return self.expand_text(value, s.where, name), s, key
+
+
+def append_applies(append_base, recipe_base):
+    """BitBake's rule: a bbappend applies to the recipe of the same file name; a
+    % in the append's name matches any rest of the recipe's name."""
+    stem = append_base[:-len(".bbappend")] + ".bb"
+    if "%" in stem:
+        return recipe_base.startswith(stem[:stem.index("%")])
+    return stem == recipe_base
+
+
+def normalise_repo(url):
+    """host (lower case) and path of a URL, without scheme, user, port,
+    ;parameters, trailing slash or .git."""
+    url = url.split(";", 1)[0]
+    m = re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::\d+)?(/.*)?", url)
+    if not m:
+        return None
+    path = (m.group(2) or "").rstrip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    return m.group(1).lower() + path
+
+
+# --- the checks ----------------------------------------------------------------
+
+class Report:
+    def __init__(self):
+        self.lines, self.failed = [], False
+
+    def add(self, status, check, detail):
+        self.lines.append(f"{status} {check}: {detail}")
+        if status == "FAIL":
+            self.failed = True
+
+
+def tree_checks(root, rep):
+    lock, header = parse_lock(os.path.join(root, LOCK))
+    rep.add("PASS", "lock-form", f"{LOCK}: {len(LOCK_NAMES)} names, each once, "
+            f"none empty or UNREAD, values well formed")
+    man = parse_manifest(os.path.join(root, MANIFEST))
+
+    b = re.fullmatch(r"lf-(\S+)", lock["ELE_BRANCH"])
+    r = re.fullmatch(r"refs/tags/rel_imx_(\S+)", man["layer_meta_imx_ref"])
+    if not b or not r:
+        rep.add("FAIL", "release", f"ELE_BRANCH {lock['ELE_BRANCH']} or layer_meta_imx_ref "
+                f"{man['layer_meta_imx_ref']} is not lf-<ver> / refs/tags/rel_imx_<ver>")
+    elif b.group(1) == r.group(1):
+        rep.add("PASS", "release", f"ELE_BRANCH {lock['ELE_BRANCH']} and layer_meta_imx_ref "
+                f"{man['layer_meta_imx_ref']} name release {b.group(1)}")
+    else:
+        rep.add("FAIL", "release", f"ELE_BRANCH {lock['ELE_BRANCH']} names release "
+                f"{b.group(1)}, layer_meta_imx_ref {man['layer_meta_imx_ref']} names "
+                f"{r.group(1)}")
+
+    prefixes = header_prefixes(header)
+    for layer, key in (("meta-imx", "layer_meta_imx_commit"),
+                       ("meta-freescale", "layer_meta_freescale_commit")):
+        check, full = f"header-{layer}", man[key]
+        found = prefixes[layer]
+        if not found:
+            rep.add("INFO", check, f"the {LOCK} header gives no commit prefix after {layer}")
+            continue
+        for line, p in found:
+            if full.startswith(p):
+                rep.add("PASS", check, f"{LOCK}:{line}: {p} is a prefix of {key} {full}")
+            else:
+                rep.add("FAIL", check, f"{LOCK}:{line}: the header names {p}, "
+                        f"{MANIFEST} {key} is {full}")
+
+    hits, count = layer_overrides(root)
+    for h in hits:
+        rep.add("FAIL", "layer-overrides", h)
+    if not hits:
+        rep.add("PASS", "layer-overrides", f"no file of {count} under {LAYER_TREE}/ "
+                f"overrides {RECIPE} or is an {RECIPE} bbappend")
+    return lock, header
+
+
+def named_override(header):
+    text = " ".join(t for _, t in header)
+    named = [o for o in MACHINE_OVERRIDES if word(o).search(text)]
+    return named if len(named) == 1 else list(MACHINE_OVERRIDES)
+
+
+def recipe_checks(lock, header, meta_imx, meta_freescale, rep):
+    allowed = named_override(header)
+    recipe_base, base_files = DEFAULT_RECIPE_FILE, []
+    if meta_freescale:
+        recipes = [p for p in walk(meta_freescale)
+                   if re.fullmatch(re.escape(RECIPE) + r"_[^/]*\.bb", os.path.basename(p))]
+        if len(recipes) != 1:
+            raise InputError(f"meta-freescale has {len(recipes)} {RECIPE}_*.bb recipes, "
+                             f"not one: " + ", ".join(os.path.relpath(p, meta_freescale)
+                                                       for p in recipes))
+        base_files = recipes
+        recipe_base = os.path.basename(recipes[0])
+
+    appends = []
+    if meta_imx:
+        candidates = [p for p in walk(meta_imx)
+                      if os.path.basename(p).startswith(RECIPE)
+                      and p.endswith(".bbappend")]
+        appends = [p for p in candidates if append_applies(os.path.basename(p), recipe_base)]
+        names = ", ".join(os.path.relpath(p, meta_imx) for p in appends) or "none"
+        for p in candidates:
+            if p not in appends:
+                rep.add("INFO", "bbappend-count", f"not counted, applies to another recipe "
+                        f"than {recipe_base}: {os.path.relpath(p, meta_imx)}")
+        rep.add("PASS" if len(appends) == 1 else "FAIL", "bbappend-count",
+                f"{len(appends)} bbappend(s) apply to {recipe_base} in meta-imx: {names}")
+
+    rec = Recipe(allowed)
+    for p in base_files:
+        rec.read(p, meta_freescale, "meta-freescale")
+    for p in appends:
+        rec.read(p, meta_imx, "meta-imx")
+    weak_note = "" if meta_freescale else \
+        " (a ?= default: the base recipe's value wins; give --meta-freescale)"
+
+    if meta_imx:
+        for check, var, pin in (("srcrev", "SRCREV", "ELE_COMMIT"),
+                                ("srcbranch", "SRCBRANCH", "ELE_BRANCH")):
+            if not appends:
+                rep.add("FAIL", check, f"meta-imx has no {RECIPE} bbappend to read {var} from")
+                continue
+            value, s, _ = rec.get(var)
+            if value is None:
+                rep.add("FAIL", check, f"{var} is not set in the files read")
+                continue
+            note = weak_note if s.op == "?=" else ""
+            if value == lock[pin]:
+                rep.add("PASS", check, f"{pin} {lock[pin]} = {var} at {s.where}{note}")
+            else:
+                rep.add("FAIL", check, f"{pin} is {lock[pin]}, {var} at {s.where} is "
+                        f"{value}{note}")
+
+        value, s, _ = rec.get("SRC_URI")
+        if value is None:
+            rep.add("INFO", "repo", "SRC_URI is not set in the meta-imx bbappend; give "
+                    "--meta-freescale to read the base recipe's")
+        else:
+            gits = [u for u in value.split() if re.match(r"(git|gitsm)://", u)]
+            want = normalise_repo(lock["ELE_REPO"])
+            if len(gits) != 1:
+                rep.add("FAIL", "repo", f"SRC_URI at {s.where} has {len(gits)} git URLs, "
+                        f"not one: {' '.join(gits) or 'none'}")
+            elif normalise_repo(gits[0]) == want:
+                rep.add("PASS", "repo", f"ELE_REPO {lock['ELE_REPO']} and SRC_URI at "
+                        f"{s.where} name {want}")
+            else:
+                rep.add("FAIL", "repo", f"ELE_REPO {lock['ELE_REPO']} names {want}, SRC_URI "
+                        f"at {s.where} names {normalise_repo(gits[0])} ({gits[0]})")
+
+    if meta_freescale:
+        value, s, key = rec.get("PLAT", overrides_ok=True)
+        if value is None:
+            rep.add("FAIL", "plat", "PLAT is not set in the files read")
+        else:
+            how = (f"PLAT:{key}" if key else
+                   f"plain PLAT, no PLAT:{'/'.join(allowed)} override")
+            if value == lock["ELE_PLAT"]:
+                rep.add("PASS", "plat", f"ELE_PLAT {lock['ELE_PLAT']} = {how} at {s.where}")
+            else:
+                rep.add("FAIL", "plat", f"ELE_PLAT is {lock['ELE_PLAT']}, {how} at {s.where} "
+                        f"is {value}")
+
+
+def main(argv):
+    default_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ap = argparse.ArgumentParser(
+        prog="ele-lib-pins-check.py",
+        description="Check offline that secure-key-handling/ele-lib.lock names the "
+                    "secure-enclave library the platform image's BSP layers build.",
+        epilog="Exit 0 on pass, 1 on any FAIL, 2 on a usage error or unreadable input.")
+    ap.add_argument("--root", default=default_root, metavar="DIR",
+                    help="the repository tree (default: this repository)")
+    ap.add_argument("--tree-only", action="store_true",
+                    help="run only the in-tree checks")
+    ap.add_argument("--meta-imx", metavar="DIR",
+                    help="a meta-imx checkout at manifest.lock's layer_meta_imx_commit")
+    ap.add_argument("--meta-freescale", metavar="DIR",
+                    help="a meta-freescale checkout at layer_meta_freescale_commit")
+    args = ap.parse_args(argv)
+
+    rep = Report()
+    try:
+        if args.tree_only and (args.meta_imx or args.meta_freescale):
+            raise InputError("--tree-only takes no layer checkout")
+        for opt, d in (("--root", args.root), ("--meta-imx", args.meta_imx),
+                       ("--meta-freescale", args.meta_freescale)):
+            if d is not None and not os.path.isdir(d):
+                raise InputError(f"{opt} {d} is not a directory")
+        lock, header = tree_checks(args.root, rep)
+        if args.meta_imx or args.meta_freescale:
+            recipe_checks(lock, header, args.meta_imx, args.meta_freescale, rep)
+    except InputError as e:
+        for line in rep.lines:
+            print(line)
+        print(f"ele-lib-pins-check: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"ele-lib-pins-check: {e}", file=sys.stderr)
+        return 2
+    for line in rep.lines:
+        print(line)
+    print(f"SUMMARY ele-lib-pins: {'FAIL' if rep.failed else 'PASS'}")
+    return 1 if rep.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
