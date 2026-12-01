@@ -189,7 +189,8 @@ entry i) and exits 1 on any FAIL. `test/ahab_rm_layout_test.sh` (in `make test`)
 a temp dir and runs one mutant per rule.
 
 It walks the containers from the image offset in 16 KB steps for as long as a container tag is found
-(the test image puts every header in its own 16 KB slot). The rule names are those of the output.
+and the slot's header starts before the earliest payload any container read so far points at, so payload
+bytes are never read as a header (the test image puts every header in its own 16 KB slot). The rule names are those of the output.
 
 - **Container header** (IMX95RM Rev. 7 §13.5, Tables 47-48, pp. 288-291): `header-tag`,
   `header-version`, `header-length`; in the flags word `flags-srk-set`, `flags-reserved`, `flags-vdet`

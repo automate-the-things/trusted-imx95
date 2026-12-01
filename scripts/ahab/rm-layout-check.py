@@ -462,10 +462,15 @@ def main():
     check_boot_offset(prof, r)
     cs = []
     cur = start
-    while cur + ARRAY_START <= len(d):
+    # Headers come before payloads: the next slot is a header only while it ends
+    # before the earliest payload any container read so far points at, so payload
+    # bytes that happen to hold 0x87 at +3 are never read as a container.
+    first_payload = len(d)
+    while cur + ARRAY_START <= first_payload:
         if cs and d[cur + 3] != TAG_CONTAINER:
             break
         cs.append(check_container(d, cur, len(cs), prof, expect, r))
+        first_payload = min([first_payload] + [e[5] for e in cs[-1].entries if e[6] > 0])
         if cs[-1].length <= ARRAY_START:
             break
         cur += SLOT

@@ -106,6 +106,10 @@ for k, spec in enumerate(specs):
     ents = []
     for tag, load, entry, fl in spec:
         p = payload(tag)
+        if mut == "hdr-bytes" and pos == SLOT * nslots:
+            # The first payload sits on the next 16 KB boundary and starts like a
+            # container header: version 0x02, tag 0x87 at +3.
+            p = bytes([0x02, 0x10, 0x00, 0x87]) + p[4:]
         ents.append((pos, p, load, entry, fl))
         img += p
         pos += len(p)
@@ -211,6 +215,13 @@ gen m-a55-big a55-big
 rmc m-a55-big "$P4"
 check "mutant a55-big: the extra A55 container's header over 16 KB fails header-size" 1 \
 	"FAIL header-size c1/-" "rm-layout: FAIL"
+# Header discovery stops at the earliest payload: payload bytes on the next 16 KB
+# boundary that look like a container header are payload, not a second container.
+gen hdr-bytes hdr-bytes
+rmc hdr-bytes "$P0"
+check "payload: header-shaped bytes at the first payload's 16 KB boundary are not read as a container" 0 \
+	"rm-layout: OK, containers 1"
+if [[ "$OUT" == *c1/* ]]; then fail "payload: no c1 line for header-shaped payload bytes" "$OUT"; else pass "payload: no c1 line for header-shaped payload bytes"; fi
 run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash 00
 check "srk-hash: a value that is not a SHA-512 is refused" 1 "FAIL srk-hash -"
 
