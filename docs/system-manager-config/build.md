@@ -23,7 +23,7 @@ NXP's BSP release `imx-6.18.37-2.1.0`, the platform image's baseline
 | Commit | `eec232878ab7dd460f5a8f3767d39dc7e9412efa` | the tag, peeled |
 | Board configuration | `mx95frdm-pro`, file `configs/other/mx95frdm-pro.cfg` | meta-imx machine `imx95-19x19-lpddr5-frdm-pro` |
 | Configuration SHA-256 | `37d8f4c2b324cdc8dafb1de3f3f741850c86ca2e842880b9fdbdc16db72c1d63` | the file at the commit |
-| Monitor mode | `M=2`, as meta-imx's recipe passes it; production's choice is open | |
+| Monitor mode | `M=2`, as meta-imx's recipe passes it: a development image; production images use `M=0` ([architecture.md](architecture.md#production-build)) | |
 | Toolchain | Arm GNU Toolchain `15.2.rel1`, x86_64 host, `arm-none-eabi` | imx-sm's `TC_VERSION` default |
 | Toolchain SHA-256 | `597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16` | Arm's published `.sha256asc`, and the download |
 
@@ -282,5 +282,5 @@ decided.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,
   `g++-multilib` and `srecord`; the build container had `gcc`, and whether the build uses any of the three was not
   checked.
-- The monitor mode for production images (`M=2` here), the BSP release and the boot container target
-  stay open.
+- The BSP release and the boot container target stay open. The monitor mode is not: production images use `M=0`
+  ([architecture.md](architecture.md#production-build)); this build's `M=2` image is a development image.
