@@ -307,6 +307,10 @@ def check_sigblk(d, c, sigoff, expect_hash, r):
     # Each part's length, its bounds and the zero padding up to the next part.
     end = 16
     for n, o in parts:
+        # A part that starts before the previous one ends shares its bytes.
+        if not r.check(o >= end, "sigblk-overlap", where,
+                       "%s at %#x starts inside the previous part, which ends at %#x" % (n, o, end)):
+            return
         if any(d[sb + end:sb + o]):
             r.fail("sigblk-padding", where, "non-zero bytes between %#x and the %s at %#x" % (end, n, o))
         plen = u16(d, sb + o + 1)
@@ -369,6 +373,14 @@ def check_set(cs, prof, r):
     seen = {}
     for c in cs:
         where = "c%d/-" % c.k
+        # Header size and alignment hold for every container, a second one of a
+        # kind (the a55-own-container deviation lifts only one-per-kind) included.
+        r.check(c.length <= (SLOT if c.kind != "oem" else OEM_HEADER_MAX), "header-size", where,
+                "%s container header %#x is over 16 KB" % (c.kind, c.length))
+        if c.kind == "oem":
+            align = max(KB, prof["page_size"])
+            r.check((c.start - cs[0].start) % align == 0, "oem-align", where,
+                    "OEM container at %#x is not aligned to %#x" % (c.start, align))
         if c.kind in seen:
             a55_only = all(e[1] == TYPE_EXEC and e[2] == CORE_A55 for e in c.entries)
             first_extra = c.k == max(x.k for x in seen.values()) + 1
@@ -381,7 +393,7 @@ def check_set(cs, prof, r):
         later = [x for x in seen if x in rank and rank[x] > rank[c.kind]]
         r.check(not later, "set-order", where, "the %s container comes after the %s container" % (c.kind, ",".join(later)))
         seen[c.kind] = c
-        # SRK set of each kind, header size and alignment.
+        # SRK set of each kind.
         want = 1 if c.kind in ("ele", "v2x") else 2
         if c.srk_set == want:
             r.ok("srk-set", where)
@@ -389,12 +401,6 @@ def check_set(cs, prof, r):
             r.deviate("ele-oem-srk", "srk-set", where, "ELE container signed with the OEM SRK set")
         else:
             r.fail("srk-set", where, "%s container with SRK set %s, want %s" % (c.kind, SRK_SETS.get(c.srk_set, c.srk_set), SRK_SETS[want]))
-        r.check(c.length <= (SLOT if c.kind != "oem" else OEM_HEADER_MAX), "header-size", where,
-                "%s container header %#x is over 16 KB" % (c.kind, c.length))
-        if c.kind == "oem":
-            align = max(KB, prof["page_size"])
-            r.check((c.start - cs[0].start) % align == 0, "oem-align", where,
-                    "OEM container at %#x is not aligned to %#x" % (c.start, align))
     oem = seen.get("oem")
     if not r.check(oem is not None, "oem-present", "-", "no OEM container"):
         return
