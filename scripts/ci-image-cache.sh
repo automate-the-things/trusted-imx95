@@ -31,7 +31,7 @@
 # daemon holds it, and otherwise rebuilds from source with no cache.
 # test/ci_scripts_test.sh holds this. A pull request run, and a run outside
 # CI, keep v2's behaviour.
-# ci-image-cache.sh v2 (2026-11-08, Company Agent m2101 item 2): the
+# ci-image-cache.sh v2 (2026-11-08): the
 # namespace comes only from CI_IMAGE_NAMESPACE, the repository Actions
 # variable; unset, the script stops.
 # ci-image-cache.sh v1 (ci-template v1.30, fix 1 of the 72-hour CI evaluation):
@@ -54,8 +54,8 @@
 # host[:port] from GITHUB_SERVER_URL, as in go-qrdb's scripts/ci-registry.sh;
 # no address is written here. The namespace is CI_IMAGE_NAMESPACE, the
 # repository Actions variable (v2: no default here), public for anonymous
-# pull (ruling 217(4)); only the release
-# runner writes there (rulings 169 and 173). On github.com both commands do
+# pull; only the release
+# runner writes there. On github.com both commands do
 # nothing.
 #
 # pull exits 0 when the daemon holds the tag after it, and 1 otherwise; the
@@ -63,7 +63,7 @@
 # unreachable registry or a failed pull falls back to the local build, never to
 # a red job. A pulled image keeps its digest in the log.
 #
-# publish reads the release runner's credential contract (ruling 173):
+# publish reads the release runner's credential contract:
 # RELEASE_REGISTRY, which must be this forge's registry, RELEASE_REGISTRY_USER
 # and RELEASE_REGISTRY_TOKEN. No credential value is printed or put on a
 # command line: docker reads the token on stdin, into a private DOCKER_CONFIG

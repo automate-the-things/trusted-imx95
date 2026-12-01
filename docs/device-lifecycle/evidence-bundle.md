@@ -1,18 +1,18 @@
 # device-lifecycle: endorse-01 evidence bundle
 
-> **Status: PROPOSED, pending owner approval, go-xkms and go-trusted-platform** · Row: device-lifecycle · Issue: #177
+> **Status: PROPOSED, pending go-xkms and go-trusted-platform** · Row: device-lifecycle · Issue: #177
 
-This page proposes the one evidence bundle the Cortex-A55 hands to go-xkms for endorse-01. go-xkms's endorse-01 verifier and go-trusted-platform #884 own the real wire format and the verification; this is the device side's input to them, a proposal for go-xkms and go-trusted-platform, not an interface of this repository. This repository ships no verifier: a test-only fixture helper (`test/device_lifecycle/bundle_fixture.py`) builds and checks synthetic bundles for its own tests and is not a command for users or for the provisioning station. Everything below beyond the order and the caller is proposed, pending owner approval.
+This page proposes the one evidence bundle the Cortex-A55 hands to go-xkms for endorse-01. go-xkms's endorse-01 verifier and go-trusted-platform #884 own the real wire format and the verification; this is the device side's input to them, a proposal for go-xkms and go-trusted-platform, not an interface of this repository. This repository ships no verifier: a test-only fixture helper (`test/device_lifecycle/bundle_fixture.py`) builds and checks synthetic bundles for its own tests and is not a command for users or for the provisioning station. Everything below beyond the order and the caller is proposed.
 
 ## Decision basis
 
-Owner ruling 1234 (Tenant, 2026-11-23), as recorded in [architecture.md](architecture.md#decision): go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API. Owner ruling 927 sets the endorse-01, enroll-01, device-attest-01 sequence in the `tpm` format. The ruling decides only that order and that caller. It does not decide the root (A2), the EK binding (B1, B3), the EK template (B5) or the wire encoding (C2, F2); labels are those of the [README](README.md).
+As recorded in [architecture.md](architecture.md#decision): go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API; the sequence is endorse-01, enroll-01, device-attest-01 in the `tpm` format. That decision fixes only the order and the caller. It does not fix the root, the EK binding, the EK template or the wire encoding.
 
-Provisional defaults followed here: B1 (a) now with (d) as the carried evidence, and B3 (b), the nonce stays the verifier's ([evidence-binding-survey.md](evidence-binding-survey.md#questions-for-the-owner)); A3 (a), response versions 2 and 3 and a 16-byte verifier nonce ([attestation-survey.md](attestation-survey.md#questions-for-the-owner)). That the 96-byte signature is ECDSA P-384 is an inference, marked unconfirmed in attestation-survey.md section 1.1.
+Defaults followed here: the enclave attestation and the EK are carried as two independent items bound by the session; the nonce stays the verifier's; response versions 2 and 3 and a 16-byte verifier nonce are accepted. That the 96-byte signature is ECDSA P-384 is an assumption, unconfirmed.
 
 ## Fields
 
-A JSON object, UTF-8, keys sorted, compact separators, one trailing newline. Byte fields are unpadded base64url. Proposed, pending owner approval.
+A JSON object, UTF-8, keys sorted, compact separators, one trailing newline. Byte fields are unpadded base64url. Proposed.
 
 | Field | Type | Size | Meaning |
 |---|---|---|---|
@@ -23,7 +23,7 @@ A JSON object, UTF-8, keys sorted, compact separators, one trailing newline. Byt
 | `ele_attestation.signature` | bytes | 96 | the response signature, read as ECDSA P-384 `r \|\| s` (unconfirmed) |
 | `ele_attestation.verifier_nonce` | bytes | 16 | the nonce the verifier chose |
 | `ftpm_ek.public` | bytes | 4 or more | a TPM2B_PUBLIC: 2-byte big-endian size, then the public area |
-| `ftpm_ek.template` | string | free | the EK template; free text because B5 is open |
+| `ftpm_ek.template` | string | free | the EK template; free text because the template is open |
 | `binding` | string | | `session`: option (d), two independent items bound by the session only |
 
 No other key is allowed at any level.
@@ -38,41 +38,41 @@ These are the checks the proposal assumes a verifier makes; the verifier is go-x
 
 | Check | Status |
 |---|---|
-| Exact key set at every level; `format`, `version`, `binding` | proposed, pending owner approval |
-| `response_version` is 2 or 3; strict unpadded base64url | proposed, pending owner approval |
-| `verifier_nonce` is 16 bytes and equals the verifier's own nonce | follows B3 (b) |
-| The 16 bytes occur exactly once in `signed` | assumption: the nonce's position in the response is not public (RM00284 section 3.12, attestation-survey.md section 1.1), so no offset is used |
+| Exact key set at every level; `format`, `version`, `binding` | proposed |
+| `response_version` is 2 or 3; strict unpadded base64url | proposed |
+| `verifier_nonce` is 16 bytes and equals the verifier's own nonce | follows the default: the nonce stays the verifier's |
+| The 16 bytes occur exactly once in `signed` | assumption: the nonce's position in the response is not public (RM00284 §3.12), so no offset is used |
 | `signature` is 96 bytes and verifies over `signed` as ECDSA P-384 with SHA-384 against the enclave key | assumption: the algorithm is inferred, unconfirmed |
-| `ftpm_ek.public` has a size field equal to the remaining length and type RSA (0x0001) or ECC (0x0023) | proposed, pending owner approval |
-| `ftpm_ek.public` equals the EK read by the verifier, when it has one | proposed, pending owner approval |
+| `ftpm_ek.public` has a size field equal to the remaining length and type RSA (0x0001) or ECC (0x0023) | proposed |
+| `ftpm_ek.public` equals the EK read by the verifier, when it has one | proposed |
 
-The signed region and the signature are treated as opaque bytes. The check does not say which root the enclave key chains to (A2).
+The signed region and the signature are treated as opaque bytes. The check does not say which root the enclave key chains to.
 
 ## Device collector
 
-Proposed, pending owner approval. `scripts/device-lifecycle/collect-evidence.sh --nonce HEX --response-version N --ek-handle 0xHHHHHHHH --ek-template S -o OUT` composes the bundle on the Cortex-A55, in the order ruling 1234 sets:
+Proposed. `scripts/device-lifecycle/collect-evidence.sh --nonce HEX --response-version N --ek-handle 0xHHHHHHHH --ek-template S -o OUT` composes the bundle on the Cortex-A55, in the order [architecture.md](architecture.md#device-side-order) sets:
 
 1. It validates the nonce (32 hex digits), the response version (the decimal digit 2 or 3, as the Fields table allows) and the handle (persistent range 0x81000000 to 0x81FFFFFF) and refuses before running anything else.
 2. It runs the enclave attestation: `$ELE_ATTEST_CMD NONCE_HEX SIGNED_OUT SIGNATURE_OUT`. The command is named by the environment variable, has no default, and must write the signed region and the signature to the two given paths and exit 0. The collector refuses to run without it.
-   Proposed, pending owner approval: it then refuses (exit 2, no OUT, the TPM not read) when the signature file is not exactly 96 bytes.
-3. Only if that succeeded, it reads the EK public area with `tpm2_readpublic -c HANDLE -f tss -o FILE`, a read-only command. Proposed, pending owner approval: it refuses (exit 2, no OUT) when the EK file is shorter than 4 bytes or its first two bytes, big-endian, do not equal the remaining length.
+   Proposed: it then refuses (exit 2, no OUT, the TPM not read) when the signature file is not exactly 96 bytes.
+3. Only if that succeeded, it reads the EK public area with `tpm2_readpublic -c HANDLE -f tss -o FILE`, a read-only command. Proposed: it refuses (exit 2, no OUT) when the EK file is shorter than 4 bytes or its first two bytes, big-endian, do not equal the remaining length.
 4. It composes the JSON bundle into a temporary file, without verifying anything, and copies it to OUT. OUT is written only when every step passed; a failed copy or move fails the collector.
 
 The length checks look at the device's own collected output before it publishes; they are not verification of the evidence (no signature check, no nonce search, no type check), which stays with go-xkms and go-trusted-platform.
 
-The collector never calls `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or any NV-writing command. The handle is a required argument with no default because the EK template and handle are open (B5). The collector composes the bundle in shell and needs no interpreter. Because shell cannot JSON-escape safely, `--ek-template` must match `^[A-Za-z0-9._-]{1,64}$`; anything else is refused with exit 2 before `ELE_ATTEST_CMD` runs (proposed, pending owner approval; B5 stays open).
+The collector never calls `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or any NV-writing command. The handle is a required argument with no default because the EK template and handle are open. The collector composes the bundle in shell and needs no interpreter. Because shell cannot JSON-escape safely, `--ek-template` must match `^[A-Za-z0-9._-]{1,64}$`; anything else is refused with exit 2 before `ELE_ATTEST_CMD` runs (proposed; the template stays open).
 
-Run-time needs on the A55 (proposed, pending owner approval):
+Run-time needs on the A55 (proposed):
 
 - `bash`, and coreutils: `base64`, `tr`, `stat`, `od`, `mktemp`, `mv -T`.
 - tpm2-tools, for `tpm2_readpublic`, and the TPM resource manager device `/dev/tpmrm0`.
 - The enclave client behind `ELE_ATTEST_CMD` (row 162).
 
-Packaging (proposed, pending owner approval): the opt-in recipe `platform-image/recipes-core/device-lifecycle/trusted-imx95-collect-evidence_1.0.bb` installs `scripts/device-lifecycle/collect-evidence.sh` from this repository (a local file source through `FILESEXTRAPATHS`, no network fetch, no EULA) to `${sbindir}` at mode 0755. Its `RDEPENDS` are `bash`, `coreutils` and `tpm2-tools`; the enclave client (row 162) is not one, and `ELE_ATTEST_CMD` has no default. `tpm2-tools` comes from the `meta-security` layer that `platform-image/manifest.lock` pins (`layer_meta_security_path=sources/meta-security`, commit `c0d1d6200e7a84c39fb940cb1f22aad4b0b3d808`), in its `meta-tpm` sublayer, recipe `meta-tpm/recipes-tpm2/tpm2-tools/tpm2-tools_5.7.bb` at that commit (read from git.yoctoproject.org); the sublayer must be in `bblayers.conf`.
+Packaging (proposed): the opt-in recipe `platform-image/recipes-core/device-lifecycle/trusted-imx95-collect-evidence_1.0.bb` installs `scripts/device-lifecycle/collect-evidence.sh` from this repository (a local file source through `FILESEXTRAPATHS`, no network fetch, no EULA) to `${sbindir}` at mode 0755. Its `RDEPENDS` are `bash`, `coreutils` and `tpm2-tools`; the enclave client (row 162) is not one, and `ELE_ATTEST_CMD` has no default. `tpm2-tools` comes from the `meta-security` layer that `platform-image/manifest.lock` pins (`layer_meta_security_path=sources/meta-security`, commit `c0d1d6200e7a84c39fb940cb1f22aad4b0b3d808`), in its `meta-tpm` sublayer, recipe `meta-tpm/recipes-tpm2/tpm2-tools/tpm2-tools_5.7.bb` at that commit (read from git.yoctoproject.org); the sublayer must be in `bblayers.conf`.
 
 No image installs it by default: the production image's package list is `packagegroup-core-boot` only (`platform-image/recipes-core/images/trusted-imx95-image.bb:32`), and neither image recipe names the collector. To opt in, a builder sets `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-collect-evidence"`. Making it a default waits for the ftpm image work (#140) and row 162. Deleting the recipe reverses the change. The recipe is checked statically (`test/platform_image_collector_test.sh`); no bitbake run has used it.
 
-It waits on two things: the enclave client's attestation command (row 162, `secure-key-handling`, has none yet, so `ELE_ATTEST_CMD` is a contract, not a binding) and the answer to B5. It is tested only against doubles for both commands (`test/device_lifecycle_collect_test.sh`); nothing here touches life cycle, which closes only at the provisioning station.
+It waits on two things: the enclave client's attestation command (row 162, `secure-key-handling`, has none yet, so `ELE_ATTEST_CMD` is a contract, not a binding) and the choice of EK template. It is tested only against doubles for both commands (`test/device_lifecycle_collect_test.sh`); nothing here touches life cycle, which closes only at the provisioning station.
 
 ## Test vectors (test-only)
 
@@ -82,9 +82,9 @@ The fixture helper's `vectors` subcommand writes labelled synthetic cases for th
 
 | Item | Belongs to |
 |---|---|
-| The root the attestation chains to (A2) | go-xkms endorse-01 verifier; no issue exists yet |
-| How the attestation binds the EK (B1, B3) | go-xkms endorse-01; no issue exists yet |
-| The EK template (B5) | go-xkms endorse-01, with the fTPM row ([ftpm](../ftpm/README.md)) |
-| The wire encoding and its carriage (C2, F2) | go-trusted-platform #884; go-xkms #1521 (`hsm-device-protocol`) |
+| The root the attestation chains to | go-xkms endorse-01 verifier; no issue exists yet |
+| How the attestation binds the EK | go-xkms endorse-01; no issue exists yet |
+| The EK template | go-xkms endorse-01, with the fTPM row ([ftpm](../ftpm/README.md)) |
+| The wire encoding and its carriage | go-trusted-platform #884; go-xkms #1521 (`hsm-device-protocol`) |
 
-NXP documents (RM00284 section 3.12 and the surveys' sources) are cited by label only, never copied.
+NXP documents (RM00284 §3.12) are cited by document and section only, never copied.

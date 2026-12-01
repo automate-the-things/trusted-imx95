@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The hsm-self-defence row end to end through make: the A55 detector and the
-# IMA log are built here (owner, item 372 (a)), the M7-facing parts stay
-# blocked (owner rulings 1243 and 1244, #26), so make hsm-self-defence-check
+# IMA log are built here (#283, #284), the M7-facing parts stay
+# blocked (#26), so make hsm-self-defence-check
 # passes on this tree, which keeps it as docs/SPEC.md writes it, and fails on
 # copies that ship it, unblock it, drop what it names or build blocked parts. Runs offline
 # on a read-only root (make integration-test, make
@@ -39,7 +39,7 @@ EOF
 
 run make -s -C "$ROOT" hsm-self-defence-check
 check "make hsm-self-defence-check: this tree keeps the row as written" 0 \
-	"ok 2 SPEC.md: the row is in progress" "ok 3 SPEC.md: the row opens with item 372 (a)" \
+	"ok 2 SPEC.md: the row is in progress" "ok 3 SPEC.md: the row opens with the built parts" \
 	"no target builds hsm-self-defence" "hsm-self-defence-check: OK (as written"
 
 t=$(tree same)
@@ -52,11 +52,11 @@ run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: a shipped row fails" nonzero "status is 'shipped'"
 
 t=$(tree reblocked)
-edit "$t/docs/SPEC.md" "| in progress | The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, item 372 (a), 2026-11-30); the NPU model is a later row." \
-	"| in progress | Later (owner rulings 1243 and 1244, #26): it stays blocked."
+edit "$t/docs/SPEC.md" "| in progress | The Cortex-A55 tamper detector and the IMA log are built in this repository (#283, #284); the NPU model is a later row." \
+	"| in progress | Later (#26): it stays blocked."
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: the old blocked opening fails" nonzero \
-	"FAIL 3 SPEC.md: the row opens with item 372 (a)"
+	"FAIL 3 SPEC.md: the row opens with the built parts"
 
 t=$(tree unblocked)
 edit "$t/docs/SPEC.md" "stay blocked until those rows land" "are built"
@@ -65,10 +65,10 @@ check "make hsm-self-defence-check: unblocking the M7-facing parts fails" nonzer
 	"stay blocked until those rows land" "phrase missing"
 
 t=$(tree pins)
-edit "$t/docs/SPEC.md" "are with the owner to download" "are here"
+edit "$t/docs/SPEC.md" "are still to be obtained" "are here"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
-check "make hsm-self-defence-check: dropping the tamper-pin documents the owner downloads fails" nonzero \
-	"are with the owner to download" "phrase missing"
+check "make hsm-self-defence-check: dropping the tamper-pin documents still to be obtained fails" nonzero \
+	"are still to be obtained" "phrase missing"
 
 t=$(tree roadmap)
 edit "$t/ROADMAP.md" "the M7-facing parts blocked on the lower rows" "the M7-facing parts in progress"

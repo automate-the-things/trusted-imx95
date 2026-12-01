@@ -23,7 +23,7 @@ for want in \
 	"from OEM open to OEM closed through the enclave (RM00284 §3.23)" \
 	"monotonic counter fuses are configured once (RM00284 §3.24)" \
 	"IMX95RM and the i.MX 95 Security Reference Manual, both missing" \
-	"the life cycle is closed only at the provisioning station, never on a development board" \
+	"The life cycle is closed only at the provisioning station, never on a development board" \
 	"(oem-key-provisioning/architecture.md)"; do
 	expect "SPEC row states: $want" test "${row/"$want"/}" != "$row"
 done

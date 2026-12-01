@@ -138,7 +138,7 @@ flagged() {
 # check <okp dir> <lifecycle dir>: report each uncovered token, rc 1 if any.
 check() {
 	local okp=$1 lc=$2 f n t rc=0
-	for f in "$okp"/*-survey.md "$lc"/decommission-survey.md; do
+	for f in "$okp"/*-survey.md "$lc"/*-survey.md; do
 		[ -f "$f" ] || continue
 		while IFS=$'\t' read -r n t; do
 			if flagged "$t"; then continue; fi
@@ -184,7 +184,6 @@ fi
 copy_docs() {
 	mkdir -p "$1/okp" "$1/lc"
 	cp "$OKP_DIR"/*-survey.md "$1/okp/"
-	cp "$LC_DIR/decommission-survey.md" "$1/lc/"
 }
 
 # A made-up life-cycle verb named in backticks fails and is named.

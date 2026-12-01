@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The device-lifecycle row end to end (make integration-test-device-lifecycle,
 # make integration-test): the board's side of go-trusted-platform's
-# hsm-device-lifecycle under owner rulings 927 and 1234. The Cortex-A55's
+# hsm-device-lifecycle as the SPEC row sets it. The Cortex-A55's
 # collector (scripts/device-lifecycle/collect-evidence.sh) runs against doubles
 # of the enclave's HSM API attestation call and of tpm2_readpublic, and a
 # stand-in control plane (a test double here, not an interface of this
@@ -130,7 +130,7 @@ collect() { # collect <nonce> <out> [env...]
 		--response-version 3 --ek-handle 0x81010001 --ek-template test-template -o "$out"
 }
 
-# --- 1. The whole lifecycle in the order ruling 1234 sets ------------------
+# --- 1. The whole lifecycle in the order the SPEC row sets ---------------
 nonce=$(cp_ nonce)
 collect "$nonce" "$W/bundle.json"
 check "device: the A55 collects the enclave attestation and the EK" 0 "collect-evidence: wrote"
@@ -201,7 +201,7 @@ for line in open(sys.argv[1]):
 EOF
 )
 for want in "go-trusted-platform's \`hsm-device-lifecycle\`" "which builds no firmware for it" \
-	"RM00284 §3.12" "Owner ruling 927" "Owner ruling 1234" "endorse-01 certify the fTPM's EK" \
+	"RM00284 §3.12" "The device attests through its firmware TPM" "the device first presents an EdgeLock enclave attestation" "endorse-01 certify the fTPM's EK" \
 	"followed by enroll-01 and device-attest-01 in the \`tpm\` format" \
 	"(device-lifecycle/architecture.md)"; do
 	if [[ "$row" == *"$want"* ]]; then pass "SPEC row: $want"; else fail "SPEC row lacks: $want" "$row"; fi
@@ -218,7 +218,7 @@ assert "EK" in steps[1] and "/dev/tpmrm0" in steps[1], steps[1]
 assert "endorse-01 checks the attestation, then certifies the EK" in steps[2], steps[2]
 assert "enroll-01, then device-attest-01 in the `tpm` format" in steps[3], steps[3]
 items = text.split("## Open items for go-xkms", 1)[1]
-for label in ("(A2)", "(B1, B3)", "(C2, F2)"):
+for label in ("The root the enclave attestation chains to", "How the attestation binds the EK", "The wire format of the attestation"):
     assert label in items, label
 print("architecture: order and open items")
 EOF

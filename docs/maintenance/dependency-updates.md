@@ -43,7 +43,7 @@ Every `uses:` in `.github/workflows/*.yml` is `owner/repo@<40 lowercase hex> # <
 1. Take the commit the new tag points to, from the action's own repository.
 2. Move **every** workflow to it in one commit: one action repository (for example `actions/checkout`) names one commit across the directory, or `make pins-check` fails (rule i) naming both places.
 3. A `uses: ./...` local action is not checked.
-4. Editing `.github/` needs `LANE_POLICY_ALLOW` set to `.github/*` for a lane; a maintainer does it by hand.
+4. Editing `.github/` is a reviewed change of its own; a maintainer makes it by hand.
 5. Run `make pins-check`, `make lint` (actionlint reads the workflows), then `make test`.
 
 ## Landing it
