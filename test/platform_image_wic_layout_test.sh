@@ -141,11 +141,20 @@ with open(out, "wb") as f:
 PY
 
 mk() { python3 -I -B "$TMP_ROOT/mkgpt.py" "$script" "$TMP_ROOT/small.wks" "$TMP_ROOT/$1.wic" "$1"; }
-chk() { run python3 "$script" check --wic "$TMP_ROOT/$1.wic" --wks "$TMP_ROOT/small.wks" --var "$seek"; }
+chk() { # NAME [plan option...]
+	local name=$1
+	shift
+	run python3 "$script" check --wic "$TMP_ROOT/$name.wic" --wks "$TMP_ROOT/small.wks" --var "$seek" "$@"
+}
 
 mk good && chk good
 check "check: good image" 0 "ENTRY 1 boot" "start=2048 sectors=4096" "SUMMARY wic-check: PASS"
 [[ $OUT != *FAIL* ]] || fail "check: good image has a FAIL line" "$OUT"
+# The plan's failures stand in check: the GPT matches the plan, but a 512 KiB
+# flash.bin at 32 KiB runs into an environment at 512 KiB.
+chk good --uboot-size 0x80000 --env-offset 0x80000 --env-size 0x4000
+check "check: plan overlap with a matching GPT fails" 1 \
+	"FAIL overlap: flash.bin [32768,557056) and u-boot-env [524288,540672)" "SUMMARY wic-check: FAIL"
 mk hdrcrc && chk hdrcrc
 check "check: flipped header CRC" 1 "FAIL primary GPT header: header CRC mismatch" "SUMMARY wic-check: FAIL"
 mk guid && chk guid

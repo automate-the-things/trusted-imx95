@@ -326,8 +326,10 @@ def read_entries(img, h, fails, which):
 
 
 def cmd_check(args):
-    _regions, table, boot, disk_end, _f, _n = plan(args)
-    fails = []
+    _regions, table, boot, disk_end, plan_fails, _n = plan(args)
+    # The plan's own failures (an overlap, flash.bin off IMX_BOOT_SEEK) stand:
+    # a GPT that matches a bad plan does not make the layout good.
+    fails = list(plan_fails)
     try:
         img = open(args.wic, "rb")
     except OSError as e:
