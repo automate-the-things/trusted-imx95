@@ -19,12 +19,16 @@ symbol is UNKNOWN, never off.
 <board>.env). Its `#ifdef`, `#ifndef`, `#if defined(...)`, `#else` and
 `#endif` lines are evaluated against <config>; an `#include <...>` is read
 from the first --include-dir that holds it (U-Boot's include/ directory),
-or reported with a WARN line. Three more items follow: the default of
+or reported with a WARN line; an active `#include` that is not read leaves
+the environment unexamined in part, so none of its items is CLOSED (each
+that would be is UNKNOWN). Three more items follow: the default of
 `sec_boot`, whether `bootcmd` (from the environment, else CONFIG_BOOTCOMMAND)
 reaches an unauthenticated boot path (bootflow, source, sysboot, bootefi,
-pxe) before the AHAB path (a command naming sec_boot, auth_cntr or
-${cntr_addr}), and which variables boot with booti, bootz or bootm on
-anything but ${cntr_addr}.
+pxe) before the AHAB path, and which variables boot with booti, bootz or
+bootm on anything but ${cntr_addr}. The AHAB path is a command that
+authenticates: `auth_cntr`, or booti, bootz or bootm on ${cntr_addr}. A
+condition or assignment that only names sec_boot or ${cntr_addr} (such as
+`test ${sec_boot} = yes`) authenticates nothing and is walked past.
 
 Exit 0 in report mode; with --strict, 1 when any item is OPEN or UNKNOWN.
 Exit 2 on a usage error, a file that cannot be read, or a config line that is
@@ -44,8 +48,9 @@ PROG = "uboot-posture-check"
 # Markers of a boot path that does not go through the AHAB container check,
 # and of the AHAB path itself (uboot-auth-survey.md §5.3, [S3]).
 UNAUTH_CMDS = ("bootflow", "source", "sysboot", "bootefi", "pxe")
-AHAB_RE = re.compile(r"\bsec_boot\b|\bauth_cntr\b|\$\{?cntr_addr\}?")
+AUTH_CMDS = ("auth_cntr",)
 RAW_BOOT_CMDS = ("booti", "bootz", "bootm")
+CNTR_ADDR_RE = re.compile(r"\$\{?cntr_addr\}?")
 
 # One row per item of uboot-auth-survey.md §5.1-5.3:
 # (item, kind, symbols, want, display, section, owner question or None).
@@ -296,8 +301,9 @@ def eval_cond(expr, look):
         return None
 
 
-def read_env(path, look, include_dirs, warns, depth=0):
-    """Return {name: (value, certain)} from a .env file."""
+def read_env(path, look, include_dirs, warns, unread, depth=0):
+    """Return {name: (value, certain)} from a .env file. Each active
+    #include that is not read is appended to `unread`."""
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -366,10 +372,12 @@ def read_env(path, look, include_dirs, warns, depth=0):
                 found = next((os.path.join(d, name) for d in include_dirs
                               if os.path.isfile(os.path.join(d, name))), None)
                 if found and depth < 8:
-                    for k, v in read_env(found, look, include_dirs, warns, depth + 1).items():
+                    for k, v in read_env(found, look, include_dirs, warns, unread,
+                                         depth + 1).items():
                         env[k] = (v[0], v[1] and certain)
                 else:
                     warns.append(f"WARN env: {path}:{n}: #include <{name}> not read")
+                    unread.append(f"{path}:{n}")
             last = None
             continue
         if not s:
@@ -416,11 +424,23 @@ def first_path(name, env, chain, seen):
     return first_path_text(env[name][0], env, chain, seen)
 
 
+def authenticates(words):
+    """True when the command authenticates a container: auth_cntr, or a
+    booti/bootz/bootm of ${cntr_addr}. A command that only names sec_boot or
+    ${cntr_addr} (a test, a setenv, a load) authenticates nothing."""
+    if not words:
+        return False
+    if words[0] in AUTH_CMDS:
+        return True
+    return (words[0] in RAW_BOOT_CMDS and len(words) > 1
+            and CNTR_ADDR_RE.fullmatch(words[1]) is not None)
+
+
 def first_path_text(text, env, chain, seen):
     for seg in split_commands(text):
         seg = expand_head(seg, env)
         words = seg.split()
-        if AHAB_RE.search(seg):
+        if authenticates(words):
             return ("ahab", seg, chain)
         if words and words[0] in UNAUTH_CMDS:
             return ("unauth", words[0], chain)
@@ -444,14 +464,24 @@ def raw_boots(env):
             words = expand_head(seg, env).split()
             if words and words[0] in RAW_BOOT_CMDS:
                 target = words[1] if len(words) > 1 else ""
-                if not re.fullmatch(r"\$\{?cntr_addr\}?", target):
+                if not CNTR_ADDR_RE.fullmatch(target):
                     out.append(name)
                     break
     return out
 
 
-def env_items(env, look):
-    """The three --env items: (state, item, got, want, section, owner Q)."""
+def env_items(env, look, incomplete=False):
+    """The three --env items: (state, item, got, want, section, owner Q).
+    With `incomplete` (an active #include was not read) no item is CLOSED:
+    the unread file may set sec_boot, change bootcmd or hold a raw boot."""
+    rows = env_items_read(env, look)
+    if incomplete:
+        rows = [("UNKNOWN" if r[0] == "CLOSED" else r[0],) + r[1:] for r in rows]
+    return rows
+
+
+def env_items_read(env, look):
+    """The three --env items from the environment as read."""
     rows = []
     if "sec_boot" in env:
         value, cert = env["sec_boot"]
@@ -507,8 +537,8 @@ def main(argv):
     try:
         config = read_config(args.config)
         look = Lookup(config, resolved=not args.defconfig)
-        warns = []
-        env = read_env(args.env, look, args.include_dir, warns) if args.env else None
+        warns, unread = [], []
+        env = read_env(args.env, look, args.include_dir, warns, unread) if args.env else None
     except UsageError as err:
         print(f"{PROG}: {err}", file=sys.stderr)
         return 2
@@ -522,7 +552,7 @@ def main(argv):
         state, got = judge(item, look)
         rows.append((state, item[0], got, item[4], item[5], item[6]))
     if env is not None:
-        rows.extend(env_items(env, look))
+        rows.extend(env_items(env, look, incomplete=bool(unread)))
     counts = {"CLOSED": 0, "OPEN": 0, "UNKNOWN": 0}
     for row in rows:
         counts[row[0]] += 1
