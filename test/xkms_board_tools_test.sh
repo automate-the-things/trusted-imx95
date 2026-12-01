@@ -1638,9 +1638,10 @@ ok "re-sealing board, no --unseal-file: not the generic line" out_lacks "$tmp/u-
 ok "re-sealing board, no --unseal-file: FAILs in under 10 s (XKMS_READY_WAIT)" [ $((SECONDS - t0)) -lt 10 ]
 
 # between the restart and the unseal the node is sealed for 2 s: the writers'
-# refused creates are unknown, never lost
+# refused creates are unknown, never lost. The deadline (BU_WAIT) leaves room
+# for that 2 s: a success after the deadline is rejected
 : >"$FAKE_SSH_LOG"
-FAKE_UNSEAL_SLEEP=2 BU "$tmp/u-rl.log" restart-load.sh --writers 2 --cycles 2 --gap-secs 1 --unseal-file "$upf" board.invalid
+BU_WAIT=6 FAKE_UNSEAL_SLEEP=2 BU "$tmp/u-rl.log" restart-load.sh --writers 2 --cycles 2 --gap-secs 1 --unseal-file "$upf" board.invalid
 ok "re-sealing board, --unseal-file: restart-load.sh passes" [ "$RC" = 0 ]
 ok "restart-load: graceful and kill -9 restarts are both unsealed" [ "$(nunseal)" = 2 ]
 ok "restart-load: creates refused while sealed are unknown" out_has "$tmp/u-rl.log" "never acknowledged (failed or in flight at a stop or cut): unknown, not checked"
@@ -1845,6 +1846,110 @@ ok "unseal retries: a board that never comes up fails" [ "$RC" != 0 ]
 ok "unseal retries: give up at the deadline (<7 s, took ${t1}s)" [ "$t1" -lt 7 ]
 ok "unseal retries: at most 2 attempts of 2 s in 3 s" [ "$(grep -c . "$tmp/slow-count")" -le 2 ]
 ok "unseal retries: says it gave up" out_has "$tmp/slow.log" "the unseal gave up"
+
+# no attempt runs past the deadline. (a) a stalled ssh: the stub prints nothing
+# and waits on a child, as the deploy waits on its ssh; the whole attempt,
+# child included, must be gone at the deadline
+cat >"$tmp/stall-deploy" <<'EOF'
+#!/bin/bash
+echo $$ >"$STALL_PIDS"
+sleep "${STALL_SECS:-30}" &
+echo $! >>"$STALL_PIDS"
+wait
+exit 1
+EOF
+chmod +x "$tmp/stall-deploy"
+gave3="the unseal gave up: xkmsd did not unseal within 3s after the restart"
+not() { ! "$@"; }
+pids_gone() { # pids_gone <file>: no pid in <file> runs any more (a zombie counts as gone)
+	local p s n
+	while read -r p; do
+		n=0
+		while [ -r "/proc/$p/stat" ] && read -r _ _ s _ <"/proc/$p/stat" 2>/dev/null && [ "$s" != Z ]; do
+			[ "$n" -lt 10 ] || return 1
+			n=$((n + 1))
+			sleep 0.1
+		done
+	done <"$1"
+}
+stall_bounded() { # stall_bounded <secs> <log>: gave up, and in under 7 s
+	[ "$1" -lt 7 ] && out_has "$2" "$gave3"
+}
+: >"$tmp/stall-pids"
+t0=$SECONDS
+STALL_PIDS=$tmp/stall-pids XKMS_DEPLOY=$tmp/stall-deploy XKMS_READY_WAIT=3 XKMS_UNSEAL_FILE=$upf \
+	LB "$tmp/stall.log" 'bi_unseal'
+t1=$((SECONDS - t0))
+ok "unseal deadline, stalled ssh: fails" [ "$RC" != 0 ]
+ok "unseal deadline, stalled ssh: says it gave up, in under 7 s (took ${t1}s)" stall_bounded "$t1" "$tmp/stall.log"
+ok "unseal deadline, stalled ssh: the stub ran" [ "$(grep -c . "$tmp/stall-pids")" = 2 ]
+ok "unseal deadline, stalled ssh: the stub and its child are gone" pids_gone "$tmp/stall-pids"
+
+# (b) a success that comes after the deadline is not accepted: under the real
+# timeout the attempt is stopped first; with a timeout that lets it run on (a
+# lax stand-in), the re-check after the attempt rejects it
+cat >"$tmp/late-deploy" <<'EOF'
+#!/bin/bash
+echo x >>"$LATE_COUNT"
+sleep "$LATE_SECS"
+echo "unseal: barrier unsealed"
+exit 0
+EOF
+chmod +x "$tmp/late-deploy"
+: >"$tmp/late-count"
+t0=$SECONDS
+LATE_COUNT=$tmp/late-count LATE_SECS=5 XKMS_DEPLOY=$tmp/late-deploy XKMS_READY_WAIT=3 XKMS_UNSEAL_FILE=$upf \
+	LB "$tmp/late.log" 'bi_unseal'
+t1=$((SECONDS - t0))
+ok "unseal deadline, late success: fails" [ "$RC" != 0 ]
+ok "unseal deadline, late success: stopped at the deadline (<5 s, took ${t1}s)" [ "$t1" -lt 5 ]
+ok "unseal deadline, late success: says it gave up" out_has "$tmp/late.log" "$gave3"
+: >"$tmp/late-count"
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+LATE_COUNT=$tmp/late-count LATE_SECS=4 XKMS_DEPLOY=$tmp/late-deploy XKMS_READY_WAIT=2 XKMS_UNSEAL_FILE=$upf \
+	LB "$tmp/late-lax.log" 'timeout() { shift 3; "$@"; }; bi_unseal'
+ok "unseal deadline, late success past a lax timeout: the attempt ran to its end" out_has "$tmp/late-lax.log" "unseal: barrier unsealed"
+ok "unseal deadline, late success past a lax timeout: fails" [ "$RC" != 0 ]
+ok "unseal deadline, late success past a lax timeout: says the success came too late" out_has "$tmp/late-lax.log" \
+	"the unseal gave up: xkmsd did not unseal within 2s after the restart (its success came after the deadline and is rejected)"
+
+# (c) slow status answers: the board-side wait is an iteration count of about
+# 3 s each here; XKMS_READY_WAIT=3 must still give up within the deadline + 2 s
+cat >"$tmp/slowst-deploy" <<'EOF'
+#!/bin/bash
+echo "$XKMS_HEALTH_WAIT" >>"$SLOWST_WAITS"
+sleep $((XKMS_HEALTH_WAIT * 3))
+echo "unseal: failed (no barrier status from https://192.0.2.10:8443 after ${XKMS_HEALTH_WAIT}s)"
+exit 1
+EOF
+chmod +x "$tmp/slowst-deploy"
+: >"$tmp/slowst-waits"
+t0=$SECONDS
+SLOWST_WAITS=$tmp/slowst-waits XKMS_DEPLOY=$tmp/slowst-deploy XKMS_READY_WAIT=3 XKMS_UNSEAL_FILE=$upf \
+	LB "$tmp/slowst.log" 'bi_unseal'
+t1=$((SECONDS - t0))
+ok "unseal deadline, slow status: fails" [ "$RC" != 0 ]
+ok "unseal deadline, slow status: gives up within the deadline + 2 s (took ${t1}s)" [ "$t1" -lt 6 ]
+ok "unseal deadline, slow status: says it gave up" out_has "$tmp/slowst.log" "$gave3"
+ok "unseal deadline, slow status: the board-side wait is cut to the time left" [ "$(sort -n "$tmp/slowst-waits" | tail -n 1)" -le 3 ]
+
+# --- mutant: a lib.sh without the timeout must fail the stalled-ssh bound ---
+mutlib=$tmp/lib-no-timeout.sh
+libsrc=$(<"$lib")
+printf '%s\n' "${libsrc//timeout -k 2 \"\$left\" /}" >"$mutlib"
+# shellcheck disable=SC2016 # literal source text, not an expansion
+ok "mutant: the attempt timeout was removed" out_lacks "$mutlib" 'timeout -k 2 "$left"'
+# shellcheck disable=SC2016 # literal source text, not an expansion
+ok "mutant: the source had it" out_has "$lib" 'timeout -k 2 "$left"'
+: >"$tmp/stall-pids"
+t0=$SECONDS
+reallib=$lib
+lib=$mutlib
+STALL_SECS=8 STALL_PIDS=$tmp/stall-pids XKMS_DEPLOY=$tmp/stall-deploy XKMS_READY_WAIT=3 XKMS_UNSEAL_FILE=$upf \
+	LB "$tmp/stall-mut.log" 'bi_unseal'
+lib=$reallib
+t1=$((SECONDS - t0))
+ok "mutant: without the timeout, the stalled ssh outruns the deadline (took ${t1}s)" not stall_bounded "$t1" "$tmp/stall-mut.log"
 
 # --- mutant: a lib.sh without the unseal call must fail the re-sealing case ---
 mut=$tmp/burnin-mutant

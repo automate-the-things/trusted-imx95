@@ -139,20 +139,38 @@ bi_unseal_check() {
 # BI_READY_WAIT seconds; any other failure (a wrong passphrase) fails at once.
 bi_unseal() {
 	# retries only while xkmsd is not up yet, until BI_READY_WAIT seconds have
-	# passed (a deadline, not a count: one attempt can take many seconds); each
-	# attempt's own health wait is cut to the time left
-	local out rc left deadline=$((SECONDS + BI_READY_WAIT))
+	# passed: one deadline for the whole unseal, not a count of attempts.
+	# Every attempt runs under timeout with the whole seconds left, so none
+	# runs past the deadline (a slow status loop on the board, a stalled
+	# ssh). No --foreground: timeout then signals the attempt's whole process
+	# group, its ssh too; with --foreground only the deploy script would die
+	# and its ssh would hold the output pipe, and this function, open. The
+	# board-side wait (XKMS_HEALTH_WAIT, an iteration count there) is cut to
+	# the time left as well. The passphrase stays in the file the deploy
+	# reads: timeout only wraps the same argv.
+	local out rc left hw deadline=$((SECONDS + BI_READY_WAIT))
+	local gave="the unseal gave up: xkmsd did not unseal within ${BI_READY_WAIT}s after the restart"
 	while :; do
 		left=$((deadline - SECONDS))
 		[ "$left" -gt 0 ] || left=1
-		[ "$left" -lt "${XKMS_HEALTH_WAIT:-30}" ] || left=${XKMS_HEALTH_WAIT:-30}
-		out=$(XKMS_HEALTH_WAIT=$left "$BI_DEPLOY" --unseal-only --unseal-file "$BI_UNSEAL" "$BI_BOARD" 2>&1)
+		hw=$left
+		[ "$hw" -lt "${XKMS_HEALTH_WAIT:-30}" ] || hw=${XKMS_HEALTH_WAIT:-30}
+		out=$(XKMS_HEALTH_WAIT=$hw timeout -k 2 "$left" "$BI_DEPLOY" --unseal-only --unseal-file "$BI_UNSEAL" "$BI_BOARD" 2>&1)
 		rc=$?
-		[ "$rc" != 0 ] || { printf '%s\n' "$out"; return 0; }
+		case $rc in
+		0)
+			[ "$SECONDS" -gt "$deadline" ] || { printf '%s\n' "$out"; return 0; }
+			out="${out:+$out$'\n'}$gave (its success came after the deadline and is rejected)"
+			break
+			;;
+		124 | 137)
+			out="${out:+$out$'\n'}$gave (the attempt was stopped at the deadline)"
+			break
+			;;
+		esac
 		case $out in *"no listener address"* | *"no barrier status"*) ;; *) break ;; esac
 		[ $((SECONDS + 1)) -lt "$deadline" ] || {
-			out="$out
-the unseal gave up: xkmsd was not up ${BI_READY_WAIT}s after the restart"
+			out="$out"$'\n'"$gave"
 			break
 		}
 		sleep 1
