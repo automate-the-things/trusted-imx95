@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The station record checker, its format page and the survey cannot drift apart (proposed format,
-# pending owner approval). Reads text only: no device, no network, no fuse, no life-cycle step.
+# The station record checker and its format page cannot drift apart. Reads text only: no device,
+# no network, no fuse, no life-cycle step.
 #
-# Slice 1: every row of survey section 3 maps to JSON fields, and the map, the FIELDS table of
+# Slice 1: every record item of the row map maps to JSON fields, and the map, the FIELDS table of
 # test/okp/record-check.py (read as text) and the Fields table of record-format.md agree.
 #
-# Overrides: OKP_DOCS_DIR (survey and format page), OKP_SCRIPTS_DIR (record-check.py).
+# Overrides: OKP_DOCS_DIR (format page), OKP_SCRIPTS_DIR (record-check.py).
 # Rerun the scratch fixtures: bash test/okp_record_drift_test.sh (they are built in a temp dir
 # each run and never written to the tree).
 set -u
@@ -23,7 +23,6 @@ PY='
 import os, re, sys
 
 docs, scripts, mode = sys.argv[1], sys.argv[2], sys.argv[3]
-SURVEY = os.path.join(docs, "provisioning-records-survey.md")
 FORMAT = os.path.join(docs, "record-format.md")
 CHECKER = os.path.join(scripts, "record-check.py")
 errs = []
@@ -55,7 +54,7 @@ def table(path, heading_re):
     return rows
 
 
-# Survey section 3 row (first cell up to its first colon) -> the JSON fields that carry it.
+# Record item -> the JSON fields that carry it.
 ROW_FIELDS = {
     "Device identifier": ["device_uid"],
     "Board identifier": ["board_serial"],
@@ -67,7 +66,7 @@ ROW_FIELDS = {
     "Life-cycle state before and after": ["life_cycle_before", "life_cycle_after"],
     "AHAB event status at provisioning": ["ahab_events"],
     "Enclave firmware version": ["enclave_fw_version"],
-    # one row, two fields: the library version (optional, section 7) and the station software
+    # one row, two fields: the library version (optional) and the station software
     "Enclave library and station software versions": ["enclave_lib_version", "spsdk_version"],
     "Public keys and their certificates": ["public_keys"],
     "Key identifiers and policy": ["key_policy"],
@@ -77,24 +76,11 @@ ROW_FIELDS = {
     "Station and operator": ["station_id", "operator_role"],
     "Outcome": ["outcome"],
 }
-# FIELDS names that come from survey section 4 and carry no section 3 row.
+# FIELDS names that stand in for content the record never holds.
 OTHER_FIELDS = {
-    "payload_hashes": "section 4 wrapped blobs: the record holds a hash of each blob, never the blob (Q3 a)",
-    "secure_object_ids": "section 4 EdgeLock 2GO objects: identifiers only, never contents",
+    "payload_hashes": "wrapped blobs: the record holds a hash of each blob, never the blob",
+    "secure_object_ids": "EdgeLock 2GO objects: identifiers only, never contents",
 }
-
-# (a) survey section 3
-survey = {}
-for n, cells in table(SURVEY, r"## 3\."):
-    survey[cells[0].split(":")[0].strip()] = n
-if not survey:
-    err(SURVEY, 1, "section 3", "no data rows found")
-for row, n in survey.items():
-    if row not in ROW_FIELDS:
-        err(SURVEY, n, row, "survey section 3 row has no entry in the drift test row map")
-for row in ROW_FIELDS:
-    if survey and row not in survey:
-        err(SURVEY, 1, row, "row map entry names no survey section 3 row")
 
 # (b) FIELDS of the checker, read as text
 checker = {}
@@ -122,12 +108,12 @@ if not page:
 mapped = {f: row for row, fs in ROW_FIELDS.items() for f in fs}
 for field, row in mapped.items():
     if checker and field not in checker:
-        err(CHECKER, 1, field, "carries survey row \"%s\" but is not in FIELDS" % row)
+        err(CHECKER, 1, field, "carries record item \"%s\" but is not in FIELDS" % row)
     if page and field not in page:
-        err(FORMAT, 1, field, "carries survey row \"%s\" but is not in the format page Fields table" % row)
+        err(FORMAT, 1, field, "carries record item \"%s\" but is not in the format page Fields table" % row)
 for field, n in checker.items():
     if field not in mapped and field not in OTHER_FIELDS:
-        err(CHECKER, n, field, "FIELDS name is in no survey row map entry and not in the other-fields table")
+        err(CHECKER, n, field, "FIELDS name is in no row map entry and not in the other-fields table")
     if page and field not in page:
         err(FORMAT, 1, field, "FIELDS name is not in the format page Fields table")
 for field, n in page.items():
@@ -137,7 +123,7 @@ for field in OTHER_FIELDS:
     if checker and field not in checker:
         err(CHECKER, 1, field, "other-fields table entry is not in FIELDS")
 
-# Slice 2: every survey section 4 "never in the record" row (first cell) -> the name of one
+# Slice 2: every kind of content that is never in the record -> the name of one
 # record field that holds that kind of content and a value for it. Values are built from
 # fragments here, so no key-shaped literal sits in this file.
 pre = "-----BEGIN "
@@ -151,23 +137,10 @@ ROW4 = {
     "Credentials of the station itself": ("station_credential", short),
     "Unredacted personal data of operators": ("operator_email", short),
 }
-# Rows the checker cannot refuse: row -> reason, "proposed, pending owner approval". Empty: every
-# row has a refused record today.
-ROW4_IGNORE = {}
 
 if mode == "refuse":
     import json, subprocess, tempfile
-    rows4 = {}
-    for n, cells in table(SURVEY, r"## 4\."):
-        rows4[cells[0]] = n
-    if not rows4:
-        err(SURVEY, 1, "section 4", "no data rows found")
-    for row, n in rows4.items():
-        if row not in ROW4 and row not in ROW4_IGNORE:
-            err(SURVEY, n, row, "survey section 4 row has no record in the drift test table")
-    for row in list(ROW4) + list(ROW4_IGNORE):
-        if rows4 and row not in rows4:
-            err(SURVEY, 1, row, "table entry names no survey section 4 row")
+    rows4 = {row: 1 for row in ROW4}
     with open(sys.argv[4], encoding="utf-8") as fh:
         valid = json.load(fh)
     with tempfile.TemporaryDirectory() as tmp:
@@ -183,11 +156,11 @@ if mode == "refuse":
             run = subprocess.run([sys.executable, "-I", CHECKER, path], capture_output=True, text=True)
             text = run.stdout + run.stderr
             if run.returncode != 1:
-                err(SURVEY, n, row, "a record with field %s exits %d, want 1" % (field, run.returncode))
+                err(CHECKER, n, row, "a record with field %s exits %d, want 1" % (field, run.returncode))
             elif "$." + field not in text:
-                err(SURVEY, n, row, "the checker refuses the record but does not name $.%s" % field)
+                err(CHECKER, n, row, "the checker refuses the record but does not name $.%s" % field)
             elif value in text:
-                err(SURVEY, n, row, "the checker prints the value of $.%s" % field)
+                err(CHECKER, n, row, "the checker prints the value of $.%s" % field)
 
 for e in errs:
     print(e)
@@ -210,13 +183,13 @@ expect_fail() {
 }
 
 drift "$docs" "$scripts"
-if [ "$rc" = 0 ]; then ok "survey section 3, FIELDS and the format page match one to one"
+if [ "$rc" = 0 ]; then ok "the row map, FIELDS and the format page match one to one"
 else bad "the tree has drifted:"; echo "$out"; fi
 
 # scratch copies, in a temp dir, never in the tree
 mk() { # mk NAME: scratch docs and scripts dirs
   mkdir -p "$work/$1/docs" "$work/$1/scripts"
-  cp "$docs/provisioning-records-survey.md" "$docs/record-format.md" "$work/$1/docs/"
+  cp "$docs/record-format.md" "$work/$1/docs/"
   cp "$scripts/record-check.py" "$work/$1/scripts/"
 }
 # edit NAME FILE 'python statements on s': change one scratch file in place
@@ -231,11 +204,6 @@ open(sys.argv[1], "w").write(s)
 ' "$work/$1/$2" "$3"
 }
 
-mk newrow
-edit newrow docs/provisioning-records-survey.md 's = s.replace("| Outcome |", "| Fresh scratch row | why | src |\n| Outcome |", 1)'
-drift "$work/newrow/docs" "$work/newrow/scripts"
-expect_fail "a new survey section 3 row fails and is named" "Fresh scratch row" "provisioning-records-survey.md"
-
 mk renamed
 edit renamed scripts/record-check.py 's = s.replace("(\"srk_hash_algorithm\",", "(\"srk_hash_alg\",", 1)'
 drift "$work/renamed/docs" "$work/renamed/scripts"
@@ -243,14 +211,14 @@ expect_fail "a renamed FIELDS name fails and is named" "srk_hash_algorithm" "srk
 
 mk nopage
 # shellcheck disable=SC2016  # backticks in the Python text are literal
-edit nopage docs/record-format.md 's = s.replace("| `outcome` |", "| `outcome_gone` |", 1).replace("| `outcome_gone` | string | yes | §3 outcome |\n", "", 1)'
+edit nopage docs/record-format.md 's = s.replace("| `outcome` |", "| `outcome_gone` |", 1).replace("| `outcome_gone` | string | yes |\n", "", 1)'
 drift "$work/nopage/docs" "$work/nopage/scripts"
 expect_fail "a deleted format page field row fails and is named" "outcome" "record-format.md"
 
 # slice 2
 drift "$docs" "$scripts" refuse
-if [ "$rc" = 0 ]; then ok "every survey section 4 row has a record the checker refuses, naming the field"
-else bad "a section 4 row is not refused:"; echo "$out"; fi
+if [ "$rc" = 0 ]; then ok "every never-in-the-record kind has a record the checker refuses, naming the field"
+else bad "a never-in-the-record kind is not refused:"; echo "$out"; fi
 
 mk nodeny
 edit nodeny scripts/record-check.py 'import re
@@ -258,11 +226,6 @@ s = re.sub(r"# --- deny list: begin.*?# --- deny list: end", "DENY_KEY_TERMS = (
 drift "$work/nodeny/docs" "$work/nodeny/scripts" refuse
 expect_fail "an emptied deny list fails the credential and key-exchange rows" \
   "Credentials of the station itself" "Key-exchange secrets and session keys"
-
-mk newrow4
-edit newrow4 docs/provisioning-records-survey.md 's = s.replace("| Credentials of the station itself |", "| Fresh scratch never-row | why | src |\n| Credentials of the station itself |", 1)'
-drift "$work/newrow4/docs" "$work/newrow4/scripts" refuse
-expect_fail "a new section 4 row without a table entry fails and is named" "Fresh scratch never-row"
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"

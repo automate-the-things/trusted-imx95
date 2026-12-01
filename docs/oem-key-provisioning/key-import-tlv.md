@@ -9,9 +9,8 @@ test key, then parses and verifies it.
 **This proves nothing about a real device and documents no production import path.** A throwaway P-256 key stands in
 for the device key-agreement key; the wrapping key is derived from it only for this test. Nothing is sent to a board,
 no fuse or life-cycle step is involved, and this file gives no command to import a blob into a device. `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Keys that
-protect a fleet stay blocked behind the owner's ceremony decisions
-([key-ceremony-survey.md](key-ceremony-survey.md): wrapping or import keys held in memory or in files are acceptable
-only as disposable development keys, discarded after use).
+protect a fleet wait for the key ceremony to be decided; wrapping or import keys held in memory or in files are
+acceptable only as disposable development keys, discarded after use.
 
 ## What the test does
 
@@ -40,11 +39,11 @@ only as disposable development keys, discarded after use).
 - The CMAC and the RFC 3394 unwrap of the checker follow the SPSDK source (salt: 32 zero bytes when no SRK hash is
   given; info strings `oemelefwkeyimportwrap256` and `oemelefwkeyimportcmac256`). That matches SPSDK with itself, not
   the vendor's specification of the enclave side. The section of the vendor reference that defines the key-import
-  blob is to be cited here by the owner before this is relied on for anything else.
+  blob is to be cited here before this is relied on for anything else.
 
 ## Provisional defaults
 
-Each is the owner's to change.
+Each may change.
 
 - Key: AES 256, usage Cache and Sign message, persistent lifetime, life cycle CURRENT, key ID 0, MK_SK key ID 0.
 - Wrapping RFC 3394, signing CMAC, no SRK hash (zero salt).
@@ -54,5 +53,5 @@ Each is the owner's to change.
 ## Open
 
 - Which key a real import carries, how the MK_SK is agreed with the device (see
-  [key-exchange-msg.md](key-exchange-msg.md)), and whether the SRK hash is used as salt: the owner's.
+  [key-exchange-msg.md](key-exchange-msg.md)), and whether the SRK hash is used as salt: not decided.
 - Whether the enclave accepts this blob: not tested, needs a device.

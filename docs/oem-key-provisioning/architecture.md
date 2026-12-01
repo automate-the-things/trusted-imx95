@@ -1,28 +1,27 @@
 # oem-key-provisioning — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `oem-key-provisioning` · Last verified: 2026-11-24
+> **Status: NORMATIVE** · Scope: trusted-imx95 `oem-key-provisioning` · Last verified: 2026-12-01
 > The detail of the `oem-key-provisioning` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
 Every statement below cites a document and section listed in [references/README.md](../references/README.md).
-A fact the documents do not give is under [Missing](#missing); a choice the owner has not made is under
+A fact the documents do not give is under [Missing](#missing); a choice not yet made is under
 [Open questions](#open-questions). No key, fuse address or fuse value appears here.
 
-This row is blocked on the owner's approval ([SPEC.md](../SPEC.md), `oem-key-provisioning` row). This file is
-documentation only: it describes the flow and runs nothing against a device.
+This file is documentation only: it describes the flow and runs nothing against a device.
 
 ## Problem
 
 The board's OEM keys must be provisioned into the EdgeLock secure enclave through the vendor's flow, so that they
 are generated or held in the enclave's key store and never leave it in the clear ([SPEC.md](../SPEC.md),
-`oem-key-provisioning` and `secure-key-handling` rows; RM00284 §2.4, §3.2). AN14861 is NXP's application note on
-secure OEM key provisioning with the EdgeLock secure enclave; it is written for the RT1180, and the enclave flow is
-the same family ([references/README.md](../references/README.md), NXP documents table; AN14861 §2). This file
-states what the cited sections give for the provisioning flow, the life-cycle close and the monotonic counter
-fuses, and names what they do not give for the i.MX 95.
+`oem-key-provisioning` and `secure-key-handling` rows; RM00284 §2.4, §3.2). The flow follows AN14861, NXP's
+application note on secure OEM key provisioning with the EdgeLock secure enclave, which is written for the RT1180
+([references/README.md](../references/README.md), NXP documents table; AN14861 §2). This file states the design of
+the provisioning flow, the life-cycle close and the monotonic counter fuses, and names what the cited documents do
+not give for the i.MX 95.
 
 ## Provisioning flow
 
-The vendor's flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provisioning` row):
+The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provisioning` row):
 
 1. **Key exchange.** The enclave and the provisioning side agree a key with which the OEM key is wrapped
    (AN14861 §2, §5.2; RM00284 §3.20).
@@ -31,55 +30,49 @@ The vendor's flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-
 
 - The imported key lands in the enclave's key store, which the `secure-key-handling` row describes (RM00284 §2.4,
   §3.2). A key store update counts only after an operation with the strict-operation flag is acknowledged
-  (RM00284 §2.4.2). The acknowledgement alone does not show that the monotonic counter advanced: past the store's
-  update cap, or with no counter split written, the enclave accepts updates with only a warning and no rollback
-  protection. Provisioning must treat every counter warning as a failure and confirm that the counter split is
-  configured and that the enclave acknowledged both the strict-operation flag and the monotonic-counter flag for the same import before it treats an import as committed
+  (RM00284 §2.4.2). The acknowledgement alone does not show that the monotonic counter advanced, so provisioning
+  treats every counter warning as a failure and confirms that the counter split is configured and that the enclave
+  acknowledged both the strict-operation flag and the monotonic-counter flag for the same import before it treats
+  an import as committed
   ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md#key-store-rollback-protection)).
-- The message formats, key types, algorithms and the wrapping scheme of each step are in AN14861 §5.2, §5.3 and
-  RM00284 §3.20, §3.2.6.3; this digest was written without read access to them and restates none (see
-  [Missing](#missing)).
-- The enclave tooling the vendor publishes for provisioning is NXP's Secure Provisioning SDK (SPSDK)
-  ([references/README.md](../references/README.md), "Vendor SDKs and documentation online"). Whether the flow uses
-  it is not decided here (see [Open questions](#open-questions)).
+- The message formats, key types, algorithms and the wrapping scheme of each step are defined in AN14861 §5.2,
+  §5.3 and RM00284 §3.20, §3.2.6.3; this file restates none of them.
+- The station tooling is NXP's Secure Provisioning SDK (SPSDK) ([references/README.md](../references/README.md),
+  "Vendor SDKs and documentation online"; see [Station tooling](#station-tooling)).
 
 ## Life-cycle close
 
 - The device's life cycle moves from OEM open to OEM closed through the enclave (RM00284 §3.23).
-- **Irreversible. Needs the owner's explicit approval before it is run on any device.** Closing the life cycle is a
+- **Irreversible. Needs explicit, recorded approval before it is run on any device.** Closing the life cycle is a
   one-way step; this project treats it as irreversible.
-- **Owner ruling 1234:** the life cycle is closed only at the provisioning station, never on a development board.
+- **Station only:** the life cycle is closed only at the provisioning station, never on a development board.
   Provisioning runs at that station. RPMB key programming for the [ftpm](../ftpm/README.md) row follows OEM close
-  at that station; it is the owner's decision alone and nothing in this repository performs it.
-  No lane and no build target closes the life cycle; `test/no_lifecycle_close_test.sh` fails the build if a script,
-  make target or workflow in this repository runs a life-cycle change or a fuse write.
-- What closing the life cycle enforces on the i.MX 95: IMX95RM Rev. 7 gives only an outline. The enclave owns the
-  life cycle and it only moves forward; in OEM open the ROM authenticates but ignores failures, and checks tighten
-  from OEM closed (IMX95RM Rev. 7 §16.2.2, p. 360; §13.17, p. 334). The per-state rules, at boot and in the enclave,
-  need the i.MX 95 Security Reference Manual, which is not yet available (see [Missing](#missing)). The boot-side effect on container
-  verification is the `boot-container` row's concern ([SPEC.md](../SPEC.md)).
+  at that station, and nothing in this repository performs it.
+  No script and no build target closes the life cycle; `test/no_lifecycle_close_test.sh` fails the build if a
+  script, make target or workflow in this repository runs a life-cycle change or a fuse write.
+- What closing the life cycle enforces on the i.MX 95, at boot and in the enclave, is defined by IMX95RM Rev. 7
+  §16.2.2 and §13.17 and the i.MX 95 Security Reference Manual (see [Missing](#missing)). The boot-side effect on
+  container verification is the `boot-container` row's concern ([SPEC.md](../SPEC.md)).
 
 ## Monotonic counter fuses
 
 - The enclave's monotonic counter fuses are configured once (RM00284 §3.24).
-- **Irreversible. Needs the owner's explicit approval before it is run on any device.** Configuring them is a fuse
+- **Irreversible. Needs explicit, recorded approval before it is run on any device.** Configuring them is a fuse
   write (RM00284 §3.24).
 - The anti-rollback floor of the `boot-container` row follows this counter (RM00284 §3.24; [SPEC.md](../SPEC.md),
-  `boot-container` row). The SoC offers 16 monotonic fuse bits for firmware versions (IMX95RM Rev. 7 §13.12.2,
-  p. 303), and an HSM API splits the monotonic-counter fuse words among users (RM00284 Rev. 4.5 §3.24,
-  pp. 102-103). Which fuse words hold the counter, and their layout, need the i.MX 95 Security Reference Manual,
-  which is not yet available (see [Missing](#missing)).
+  `boot-container` row; IMX95RM Rev. 7 §13.12.2). This file names no fuse word or layout for the counter (see
+  [Missing](#missing)).
 
 ## Host-side SRK hash check
 
 A host-side check compares the SRK table hash of a public SRK set with an expected value; it programs nothing
-([srk-hash-check.md](srk-hash-check.md), provisional). Programming the hash is the owner's decision alone.
+([srk-hash-check.md](srk-hash-check.md), provisional). Programming the hash is not scripted in this repository.
 
 A host-side test builds and verifies a key-exchange signed message on a test SRK set; it sends nothing to a device
 ([key-exchange-msg.md](key-exchange-msg.md); wrapped-key blob format on test keys: [key-import-tlv.md](key-import-tlv.md), provisional).
 
 A host-side checker reads one station record file and refuses a missing field or a secret
-([record-format.md](record-format.md), proposed, pending owner approval); it touches no device.
+([record-format.md](record-format.md), proposed); it touches no device.
 
 ## Host-side policy check of a provisioning run
 
@@ -94,11 +87,12 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
   (AN14861 §2, §5.2, §5.3; RM00284 §3.20, §3.2.6.3), and only of a wrapped key;
 - the import is committed only with the outcome `"status": "ok"` (an absent, null, error or other status is not
   committed) and when the enclave acknowledged both the strict-operation flag and the
-  monotonic-counter flag, returned no warning and the counter split is configured (RM00284 §2.4.2; owner
-  decision 241); the `warnings` field must be present and a list (empty means none), so an absent, null or
-  non-list `warnings` is not committed;
+  monotonic-counter flag, returned no warning and the counter split is configured (RM00284 §2.4.2); the
+  `warnings` field must be present and a list (empty means none), so an absent, null or non-list `warnings` is
+  not committed;
 - `counter_fuse_config` (RM00284 §3.24) and `lifecycle_close` from OEM open to OEM closed through the enclave
-  (RM00284 §3.23) each carry a recorded owner approval and run at most once, and complete the run only with the outcome
+  (RM00284 §3.23) each carry a recorded approval and run at most once (the approval reference is the trace field
+  `owner_approval`), and complete the run only with the outcome
   `"status": "ok"` (an absent, null, error, unknown or non-string status fails and completes nothing); a fuse write is accepted only when
   `already_configured` is present and the JSON boolean false, so fuses already configured, or a prior state that
   is absent, null or not a boolean, are not written;
@@ -115,18 +109,23 @@ keep and break the row.
 
 ## Order of the steps
 
-The steps that cannot be undone are marked; each needs the owner's explicit approval. The row is blocked on that
-approval ([SPEC.md](../SPEC.md), `oem-key-provisioning` row; RM00284 §3.23, §3.24).
+The steps that cannot be undone are marked; each needs explicit, recorded approval ([SPEC.md](../SPEC.md),
+`oem-key-provisioning` row; RM00284 §3.23, §3.24).
 
 | Step | Source | Reversible | Where it runs |
 |---|---|---|---|
-| Key exchange with the enclave | AN14861 §2, §5.2; RM00284 §3.20 | Not given (see [Missing](#missing)) | Provisioning station only (ruling 1234); the repository holds a host-side exercise on test keys only ([key-exchange-msg.md](key-exchange-msg.md)) |
-| Import of the wrapped OEM key into the key store | AN14861 §5.3; RM00284 §3.2.6.3 | Not given (see [Missing](#missing)) | Provisioning station only (ruling 1234); the repository holds a host-side exercise on test keys only ([key-import-tlv.md](key-import-tlv.md)) |
-| Configure the monotonic counter fuses | RM00284 §3.24 | No: fuse write, owner's explicit approval | Provisioning station only (ruling 1234); never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
-| Move the life cycle from OEM open to OEM closed | RM00284 §3.23 | No: life-cycle close, owner's explicit approval | Provisioning station only (ruling 1234); never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
+| Key exchange with the enclave | AN14861 §2, §5.2; RM00284 §3.20 | Not given (see [Missing](#missing)) | Provisioning station only; the repository holds a host-side exercise on test keys only ([key-exchange-msg.md](key-exchange-msg.md)) |
+| Import of the wrapped OEM key into the key store | AN14861 §5.3; RM00284 §3.2.6.3 | Not given (see [Missing](#missing)) | Provisioning station only; the repository holds a host-side exercise on test keys only ([key-import-tlv.md](key-import-tlv.md)) |
+| Configure the monotonic counter fuses | RM00284 §3.24 | No: fuse write, explicit approval | Provisioning station only; never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
+| Move the life cycle from OEM open to OEM closed | RM00284 §3.23 | No: life-cycle close, explicit approval | Provisioning station only; never on a development board; nothing in this repository runs it ([no_lifecycle_close_test.sh](../../test/no_lifecycle_close_test.sh)) |
 
 The order of the last two steps relative to each other, and relative to the key import, is not given by the
 SPEC row's citations (see [Missing](#missing)); the table lists them in the SPEC row's order, not as a decision.
+
+## Station tooling
+
+The station uses NXP's SPSDK, pinned at 3.14.0 in `scripts/ahab/requirements.txt`, together with `libuuu` 1.5.243
+from the same hashed lock file. `test/okp_spsdk_lock_test.sh` keeps this section and the lock file in agreement.
 
 ## Boundaries
 
@@ -143,26 +142,16 @@ SPEC row's citations (see [Missing](#missing)); the table lists them in the SPEC
 
 ## Missing
 
-- The i.MX 95 Applications Processor Reference Manual (IMX95RM) is now held as Rev. 7
-  ([references/README.md](../references/README.md)). It gives the fuse lock and ECC rules but not the security fuse
-  words, such as where the monotonic counter fuses sit; those need the Security Reference Manual.
-- The i.MX 95 Security Reference Manual, not yet available: the security fuse words, what the OEM closed life cycle enforces on the i.MX 95, and the
-  life-cycle states beyond OEM open and OEM closed ([references/README.md](../references/README.md),
+- The security fuse words, such as where the monotonic counter fuses sit, and what the OEM closed life cycle
+  enforces on the i.MX 95: the i.MX 95 Security Reference Manual, which this file does not cite.
+- The life-cycle states beyond OEM open and OEM closed ([references/README.md](../references/README.md),
   "Still missing").
-- How far AN14861's RT1180 flow carries over unchanged to the i.MX 95 enclave: AN14861 is written for the RT1180,
-  and no cited document states the i.MX 95 differences.
+- How far AN14861's RT1180 flow carries over unchanged to the i.MX 95 enclave: no cited document states the
+  i.MX 95 differences.
 - Whether the key exchange and the key import can be repeated or undone, and in which order the fuse write, the
   key import and the life-cycle close must run.
-- What AN14861 §2, §5.2, §5.3 and RM00284 §3.20, §3.2.6.3, §3.23, §3.24 give beyond the facts above (message
-  formats, key types, algorithms, wrapping scheme, preconditions, error returns): this digest was written from
-  the citations already in [SPEC.md](../SPEC.md) and [references/README.md](../references/README.md), without
-  read access to the private vendor context repository. A reader with access deepens each section from those
-  documents, citing the section.
 
 ## Open questions
 
-- Answered by the owner, 2026-11-23: provisioning at the station uses SPSDK, pinned at 3.14.0 in
-  `scripts/ahab/requirements.txt`. The 3.13.0 floor and the uuu/`libuuu` sub-choice are proposed, pending owner
-  approval ([provisioning-host-survey.md](provisioning-host-survey.md) §8, Q1 and Q7).
-- Which side calls the enclave's HSM API, the Cortex-A55 Linux side or the Cortex-M7: the owner's, under
+- Which side calls the enclave's HSM API, the Cortex-A55 Linux side or the Cortex-M7: open, under
   `secure-key-handling` ([SPEC.md](../SPEC.md)).

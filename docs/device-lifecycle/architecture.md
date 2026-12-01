@@ -24,7 +24,7 @@ Where the device-side steps stop, and where the life cycle closes: [Where the li
 > Status: ruling 1234, cited; anything beyond the ruling is proposed, pending owner approval.
 
 - Steps 1 to 4 above run on a board in any life-cycle state and move none.
-- Ruling 1234 puts the closing of the life cycle only at the provisioning station, never on a development board. The station is described in [key-ceremony-survey.md](../oem-key-provisioning/key-ceremony-survey.md), cited only (in the OEM key provisioning folder).
+- Ruling 1234 puts the closing of the life cycle only at the provisioning station, never on a development board.
 - Development boards stay open, and their firmware TPM keeps its state in the root file system (ruling 1244; see [docs/ftpm/](../ftpm/README.md)). Nothing more about that is said here.
 - The collector and everything in `scripts/device-lifecycle/` read and compose only: they write no fuse, no life-cycle state and no RPMB, and `test/device_lifecycle_docs_test.sh` checks the folder's scripts against a named deny list.
 - The life-cycle steps of decommissioning stay not described here; see [Not in this runbook](decommission-runbook.md#not-in-this-runbook).
