@@ -85,6 +85,65 @@ printf 'AN99907 Rev 8.\n' >>"$t/docs/r.md"
 run python3 "$CHK" --root "$t"
 check "Rev 8 against the index's Rev. 7 fails" 1 "FAIL revision: docs/r.md:4 cites AN99907 Rev. 8; the index gives Rev. 7"
 
+# wrapped <file> <rev of AN99901> <of AN99907> <of AN99903>: a doc whose
+# citations wrap the revision onto the next line: a paragraph, a list item's
+# continuation line and a blockquote.
+wrapped() {
+	printf '# W\n\nThe note is AN99901\nRev. %s, wrapped.\n\n- A list item names AN99907,\n  Rev. %s on its continuation line.\n\n> A quote names AN99903\n> Rev %s.\n' \
+		"$2" "$3" "$4" >"$1"
+}
+t="$TMP_ROOT/wrapped"
+fake "$t"
+wrapped "$t/docs/w.md" 1 8 4
+run python3 "$CHK" --root "$t"
+check "a wrong Rev. on the line after the ID fails at the ID's file:line" 1 \
+	"FAIL revision: docs/w.md:3 cites AN99901 Rev. 1; the index gives Rev. 2.0" \
+	"FAIL revision: docs/w.md:6 cites AN99907 Rev. 8; the index gives Rev. 7" \
+	"FAIL revision: docs/w.md:9 cites AN99903 Rev. 4; the index gives Rev. 3" "SUMMARY vendor-cite: FAIL"
+wrapped "$t/docs/w.md" 2.0 7 3
+run python3 "$CHK" --root "$t"
+check "the right Rev. on the line after the ID passes" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
+
+# table <file> <rev of AN99901> <of AN99907, AN99903> <of AN99907>: a doc
+# whose table rows give the revision in a cell of its own, past the title and
+# a cell separator; one row names two IDs in a cell and their revisions in
+# order in the revision cell; one row's later cell names another ID.
+table() {
+	cat >"$1" <<'EOF'
+# T
+
+| Source | Document | Revision | Notes |
+|---|---|---|---|
+| S1 | NXP AN99901, Invented Note One | Rev. R1 (1 Jan 2026) | x |
+| S2 | NXP AN99907, Invented Note Seven, and NXP AN99903, Invented Missing Note | Rev. R2; Rev. R3 | x |
+| S3 | NXP AN99907 | Rev. R4 | see also AN99901 |
+| S4 | NXP AN99901 and NXP AN99907, two IDs and one revision: not read | Rev. 9 | x |
+EOF
+	python3 - "$1" "$2" "$3" "$4" "$5" <<'EOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+for i, rev in enumerate(sys.argv[2:], 1):
+    s = s.replace(f"Rev. R{i}", f"Rev. {rev}")
+open(p, "w", encoding="utf-8").write(s)
+EOF
+}
+t="$TMP_ROOT/table"
+fake "$t"
+table "$t/docs/tb.md" 1.0 7 4 8
+run python3 "$CHK" --root "$t"
+check "a wrong Rev. in a table row's revision cell fails at the row's file:line" 1 \
+	"FAIL revision: docs/tb.md:5 cites AN99901 Rev. 1.0; the index gives Rev. 2.0" \
+	"FAIL revision: docs/tb.md:6 cites AN99903 Rev. 4; the index gives Rev. 3" \
+	"FAIL revision: docs/tb.md:7 cites AN99907 Rev. 8; the index gives Rev. 7" "SUMMARY vendor-cite: FAIL"
+expect "the k-th ID of a cell takes the k-th revision: AN99907 Rev. 7 is right" \
+	test "${OUT/tb.md:6 cites AN99907/}" = "$OUT"
+expect "an ID after the revision cell takes no revision from it" test "${OUT/tb.md:7 cites AN99901/}" = "$OUT"
+expect "two IDs and one revision: the revision is not read" test "${OUT/tb.md:8/}" = "$OUT"
+table "$t/docs/tb.md" 2.0 7 3 7
+run python3 "$CHK" --root "$t"
+check "the right Rev. in a table row's revision cell passes" 0 "PASS revision:" "SUMMARY vendor-cite: PASS"
+
 t="$TMP_ROOT/not-citations"
 fake "$t"
 cat >"$t/docs/code.md" <<'EOF'

@@ -34,6 +34,7 @@ passes, 1 when one fails, 2 on a usage error or a missing index.
 """
 
 import argparse
+import bisect
 import importlib.util
 import os
 import re
@@ -62,6 +63,8 @@ REV = re.compile(r"\bRev\.?\s*(\d+(?:\.\d+)*)")
 CITED_REV = re.compile(r"(?:" + ID.pattern + r"),?\s+" + REV.pattern)
 URL = re.compile(r"<?\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s>)]*>?")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+QUOTE = re.compile(r"^\s*(?:>\s?)+")
+CELL_SEP = re.compile(r"(?<!\\)\|")
 INDEX = os.path.join("docs", "references", "README.md")
 INDEX_SECTIONS = ("missing documents", "cited, not held")
 
@@ -95,16 +98,88 @@ def prose(line):
     return text
 
 
-def outside_fences(path):
-    """(lineno, prose) for each line outside fenced code."""
+def units(path):
+    """The logical units outside fenced code, as (kind, segments).
+
+    kind is "table" for a table row and "text" for a heading, a list item
+    with its continuation lines, or a paragraph with its wrapped lines;
+    segments are the (lineno, prose) of the unit's lines. A blank line, a
+    fence, a heading, a table row or a new list item ends the unit before
+    it; a blockquote's `>` markers are blanked so a quoted citation joins
+    the same way."""
     with open(path, encoding="utf-8") as fh:
         lines = fh.read().splitlines()
-    fenced = False
+    out, cur, fenced = [], None, False
     for lineno, line in enumerate(lines, 1):
         if links.FENCE.match(line):
-            fenced = not fenced
-        elif not fenced:
-            yield lineno, prose(line)
+            fenced, cur = not fenced, None
+            continue
+        if fenced:
+            continue
+        text = prose(QUOTE.sub(lambda m: " " * len(m.group(0)), line))
+        if not text.strip():
+            cur = None
+        elif text.lstrip().startswith("|"):
+            out.append(("table", [(lineno, text)]))
+            cur = None
+        elif heading(text):
+            out.append(("text", [(lineno, text)]))
+            cur = None
+        elif cur is None or LIST_ITEM.match(text):
+            cur = [(lineno, text)]
+            out.append(("text", cur))
+        else:
+            cur.append((lineno, text))
+    return out
+
+
+def joined(segments):
+    """(text, line_at): the unit's lines joined by a space, and a function
+    giving the source line number of an offset in that text."""
+    starts, parts, pos = [], [], 0
+    for _, text in segments:
+        starts.append(pos)
+        parts.append(text)
+        pos += len(text) + 1
+
+    def line_at(offset):
+        return segments[bisect.bisect_right(starts, offset) - 1][0]
+    return " ".join(parts), line_at
+
+
+def revisions(kind, text):
+    """{offset of an ID: its revision} in one unit.
+
+    In prose the revision is a `Rev N` right after the ID, optionally after
+    a comma, however the lines wrap. In a table row (or an index unit) an
+    ID's revision is the first `Rev N` after it in its own cell, before the
+    next ID; the title may come between. An ID whose cell gives it none
+    takes one from the row's revision field, the cells with no ID: the k-th
+    such ID before that field takes its k-th revision, when the counts
+    agree, so `| A and B | Rev. 2; Rev. 1 |` gives A Rev. 2 and B Rev. 1."""
+    if kind != "table":
+        return {m.start(): m.group(m.lastindex) for m in CITED_REV.finditer(text)}
+    cells, start = [], 0
+    for sep in CELL_SEP.finditer(text):
+        cells.append((start, sep.start()))
+        start = sep.end()
+    cells.append((start, len(text)))
+    revs, waiting, field = {}, [], []
+    for a, b in cells:
+        found = list(ID.finditer(text, a, b))
+        if not found:
+            field.extend(r.group(1) for r in REV.finditer(text, a, b))
+            continue
+        for i, m in enumerate(found):
+            stop = found[i + 1].start() if i + 1 < len(found) else b
+            r = REV.search(text, m.end(), stop)
+            if r:
+                revs[m.start()] = r.group(1)
+            elif not field:
+                waiting.append(m.start())
+    if waiting and len(waiting) == len(field):
+        revs.update(zip(waiting, field))
+    return revs
 
 
 def doc_files(root):
@@ -130,48 +205,41 @@ def index_units(path):
     """(first lineno, text) of each index unit: a table row, a list item with
     its continuation lines, or a paragraph, when it is a table row or sits in
     an index section."""
-    units, cur, section = [], None, None
-    for lineno, text in outside_fences(path):
-        h = heading(text)
+    found, section = [], None
+    for kind, segments in units(path):
+        lineno, first = segments[0]
+        h = heading(first) if kind == "text" and len(segments) == 1 else None
         if h:
-            cur = None
             level, title = h
             if section and level <= section:
                 section = None
             if title in INDEX_SECTIONS and section is None:
                 section = level
-            continue
-        if not text.strip():
-            cur = None
-        elif text.lstrip().startswith("|"):
-            units.append([lineno, text, True])
-            cur = None
-        elif LIST_ITEM.match(text) or cur is None:
-            cur = [lineno, text, section is not None]
-            units.append(cur)
-        else:
-            cur[1] += " " + text
-    return [(n, t) for n, t, keep in units if keep]
+        elif kind == "table" or section is not None:
+            found.append((lineno, joined(segments)[0]))
+    return found
 
 
 def read_index(path):
-    """{id: [(lineno, revision or None)]} from the index file."""
+    """{id: [(lineno, revision or None)]} from the index file, each entry's
+    revision read as a table row's (see revisions)."""
     entries = {}
     for lineno, text in index_units(path):
-        found = list(ID.finditer(text))
-        for i, m in enumerate(found):
-            stop = found[i + 1].start() if i + 1 < len(found) else len(text)
-            r = REV.search(text, m.end(), stop)
-            entries.setdefault(m.group(0), []).append((lineno, r.group(1) if r else None))
+        revs = revisions("table", text)
+        for m in ID.finditer(text):
+            entries.setdefault(m.group(0), []).append((lineno, revs.get(m.start())))
     return entries
 
 
 def cites(root, rel):
-    """(id, lineno, revision or None) for each citation in a doc."""
-    for lineno, text in outside_fences(os.path.join(root, rel)):
-        revs = {m.start(): m.group(m.lastindex) for m in CITED_REV.finditer(text)}
+    """(id, lineno, revision or None) for each citation in a doc; lineno is
+    the line the ID itself sits on, even when its revision wraps to a later
+    line."""
+    for kind, segments in units(os.path.join(root, rel)):
+        text, line_at = joined(segments)
+        revs = revisions(kind, text)
         for m in ID.finditer(text):
-            yield m.group(0), lineno, revs.get(m.start())
+            yield m.group(0), line_at(m.start()), revs.get(m.start())
 
 
 def check(root):
