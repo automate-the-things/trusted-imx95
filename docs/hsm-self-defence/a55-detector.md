@@ -11,9 +11,7 @@ The design is the [A55 self-defence design note](a55-self-defence-design.md): th
 a **witness**, not the root of trust. The detector follows it. It turns the raw text of
 each A55 input into one fixed record of **observations**. It holds no verdict, takes no
 key action, and nothing in it deletes or zeroises anything. Which observation feeds which
-rung of the design's response ladder is the owner's decision (design question 4).
-Findings are cited as in the design note: `a55 F1` is finding F1 of the
-[A55 signals survey](a55-signals-survey.md).
+rung of the design's response ladder is open (design question 4).
 
 ## What the slices are, and what they are not
 
@@ -47,23 +45,23 @@ Every field carries the trust level of its row in the design's inputs table:
 - `sm-reported`: the System Manager produced the value and the A55 kernel only relays
   it. A compromised A55 can hide it but not change what the SM recorded.
 - `a55-self-reported`: a kernel or process on the A55 produced it; a compromised A55 can
-  forge or suppress it (a55 F7).
+  forge or suppress it.
 
 ## Inputs and their grammar
 
 A *line* is the text up to a newline (`\n`), without it. No line longer than
 `HSD_LINE_MAX` (512) bytes is accepted. Single-value inputs may end with one newline.
 
-| Input | Caller passes | Trust | Grammar | Finding |
-|-------|---------------|-------|---------|---------|
-| SM reset reason | the kernel log of the current boot | `sm-reported` | see below | a55 F4 |
-| Watchdog boot status | the watchdog's `bootstatus` sysfs file | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F4 |
-| ELE `timeout_count` | `ele_stats/timeout_count` | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F1 |
-| ELE `recovery_count` | `ele_stats/recovery_count` | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F1 |
-| ELE `circuit_breaker_state` | `ele_stats/circuit_breaker_state` | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F1 |
-| dm-verity status | the output of `dmsetup status` | `a55-self-reported` | see below | a55 F7 |
-| Lockdown mode | `/sys/kernel/security/lockdown` | `a55-self-reported` | see below | a55 F7 |
-| Case-open switch | the switch GPIO line's value file | `a55-self-reported` | `0` or `1` | tamper stage 1 |
+| Input | Caller passes | Trust | Grammar |
+|-------|---------------|-------|---------|
+| SM reset reason | the kernel log of the current boot | `sm-reported` | see below |
+| Watchdog boot status | the watchdog's `bootstatus` sysfs file | `a55-self-reported` | decimal, 0 to 4294967295 |
+| ELE `timeout_count` | `ele_stats/timeout_count` | `a55-self-reported` | decimal, 0 to 4294967295 |
+| ELE `recovery_count` | `ele_stats/recovery_count` | `a55-self-reported` | decimal, 0 to 4294967295 |
+| ELE `circuit_breaker_state` | `ele_stats/circuit_breaker_state` | `a55-self-reported` | decimal, 0 to 4294967295 |
+| dm-verity status | the output of `dmsetup status` | `a55-self-reported` | see below |
+| Lockdown mode | `/sys/kernel/security/lockdown` | `a55-self-reported` | see below |
+| Case-open switch | the switch GPIO line's value file | `a55-self-reported` | `0` or `1` |
 
 **Input bounds.** Each input has a whole-text bound: `HSD_VALUE_TEXT_MAX` (513 bytes,
 one line plus its newline) for the single-value inputs, `HSD_KERNEL_LOG_MAX` (262144
@@ -78,7 +76,7 @@ watchdog value is recorded raw; the "card reset" flag of the Linux watchdog inte
 a bit in it and is not decoded here.
 
 **SM reset reason.** The SM misc driver prints the boot and the shutdown reason once at
-probe (a55 F4). The detector looks for lines containing
+probe. The detector looks for lines containing
 
     <scope> <kind> reason: <name>, origin: <int>, errid: <int>
 
@@ -110,7 +108,7 @@ many of them show `C`.
 mode. An unknown token, a repeated token, two bracketed tokens, none bracketed, or any
 other spacing is malformed.
 
-**Case-open switch.** The owner's tamper stage 1 (2026-11-30): a switch on a free SoC
+**Case-open switch.** Tamper stage 1: a switch on a free SoC
 GPIO of the board's expansion header, read by Linux on the A55. The input is the line's
 value as one ASCII `0` or `1`, optionally followed by one newline; anything else (`2`,
 an empty file, two lines, a carriage return, a space) is malformed. The record keeps the
@@ -147,8 +145,7 @@ Rules:
   or has a `..` component is refused without being opened.
 - A symlink as the last path component is refused (`O_NOFOLLOW`). Directories along the
   path may be symlinks, since sysfs class directories are; the root is trusted to be the
-  A55's real filesystem, and a compromised A55 can forge any of these inputs anyway
-  (a55 F7).
+  A55's real filesystem, and a compromised A55 can forge any of these inputs anyway.
 - Only a regular file is read; a directory, FIFO or device is refused (`O_NONBLOCK` keeps
   a FIFO from stalling the open).
 - At most the input's bound + 1 bytes are read, so a file over the bound reaches the
@@ -232,26 +229,26 @@ record):
 
 ## What is confirmed and what is not
 
-Sources are those of the [A55 signals survey](a55-signals-survey.md): S1 is the NXP
+Sources: S1 is the NXP
 kernel fork at tag `lf-6.18.37-2.1.0`
 (<https://github.com/nxp-imx/linux-imx/tree/lf-6.18.37-2.1.0>); S4 and S5 are upstream
 `security/lockdown/lockdown.c` and `drivers/md/dm-verity-target.c` at `v6.18`.
 
 - **Confirmed from source (S1) that the inputs exist:** the `ele_stats` group with the
-  three counters (a55 F1), the SM misc driver printing the boot and shutdown reasons with
+  three counters, the SM misc driver printing the boot and shutdown reasons with
   an origin and an error id at probe, and the `imx2_wdt` driver reporting a card reset
-  through the watchdog boot status (a55 F4).
-- **Not confirmed: the exact text.** The survey records what each source reports, not
+  through the watchdog boot status.
+- **Not confirmed: the exact text.** The sources say what each input reports, not
   its print format. The reset-reason line layout above (scope word, capitalisation,
   separators, the reason names), the ELE counters being plain decimals (in particular
   `circuit_breaker_state` as a number, not a word), and the lockdown and `dmsetup status`
   layouts are this slice's grammar, written from general kernel knowledge. S4 and S5 were
-  not read (a55 F7). If the board prints something else, the detector reports
+  not read. If the board prints something else, the detector reports
   `malformed`, which is the intended failure.
 - **Not confirmed: the meaning.** Which watchdog the i.MX 95 uses, and so whether boot
-  status is reported at all (a55 F4); the mapping from SM faults to reason names
-  (a55 F4); whether the counters rise after a real ELE abort (a55 F1); dm-verity and
-  lockdown behaviour on the board (a55 F7). IMA and audit (a55 F6, F7) are not inputs of
+  status is reported at all; the mapping from SM faults to reason names;
+  whether the counters rise after a real ELE abort; dm-verity and
+  lockdown behaviour on the board. IMA and audit are not inputs of
   this slice.
 
 ## Board validation still open
@@ -259,17 +256,16 @@ kernel fork at tag `lf-6.18.37-2.1.0`
 All from the design note's board validation list; none is done.
 
 - The kernel's reset-reason lines after each reset cause, including a watchdog timeout
-  and an ELE-originated reset, against the grammar above (a55 F4).
-- Whether the PRO's A55 watchdog driver reports a card reset in `bootstatus` (a55 F4).
+  and an ELE-originated reset, against the grammar above.
+- Whether the PRO's A55 watchdog driver reports a card reset in `bootstatus`.
 - The text of the three `ele_stats` files, and whether the counters rise after a real
-  ELE abort (a55 F1).
+  ELE abort.
 - `dmsetup status` and `/sys/kernel/security/lockdown` on the platform image, including a
-  verity target with forward error correction (a55 F7).
-- Whether the non-secure A55 agent may read the reset reason on the PRO (design note,
-  fault-recovery survey section 8).
+  verity target with forward error correction.
+- Whether the non-secure A55 agent may read the reset reason on the PRO (design note).
 - The `ele_stats` directory's path on the platform image, to replace the reader's
-  placeholder (a55 F1).
-- The case-open switch (tamper stage 1): which free SoC GPIO pin of the J15 expansion
+  placeholder.
+- The case-open switch (tamper stage 1): which free SoC GPIO pin of the expansion
   header carries it; the wiring and so the polarity (which level means "open"); how the
   kernel exposes the line to the reader (a sysfs or debugfs value file, or a small helper
   that writes the line's value to a file, since the GPIO character device is not a plain
