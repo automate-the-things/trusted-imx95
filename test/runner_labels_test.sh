@@ -820,4 +820,66 @@ rawfile "$yes_dup"
 run bash -c "cd '$work' && python3 -I mut-safe.py"
 check "mutant safe: the yes:/on: collapse slips through, so the strict loader is what refuses it" 0 "OK:"
 
+# ci-template v1.65 (#347, handbook #159): preflight's runs-on is the v1.63
+# expression under CI_RUNNER_POOL == 'balanced', ubuntu-latest otherwise. This
+# repository pins that expression by digest (PRE_SELECT_SHA256) and accepts it in
+# ci.yml's preflight job alone; every other place, or any other text, is (a).
+pre65=$(python3 -I -c '
+import re, sys
+m = re.search(r"\n    runs-on: (\$\{\{ vars\.CI_RUNNER_POOL == .balanced. && .*\}\})   # v1\.65\n", open(sys.argv[1]).read())
+print(m.group(1) if m else "")
+' "$ROOT/.github/workflows/ci.yml")
+if [ -n "$pre65" ]; then
+	pass "ci.yml: preflight's runs-on is the v1.65 form"
+else
+	fail "ci.yml: preflight's runs-on is the v1.65 form" "no '    runs-on: \${{ vars.CI_RUNNER_POOL == 'balanced' && ... }}   # v1.65' line"
+fi
+resetwf
+stepcmd
+check "v1.65: the real ci.yml with its pool-reading preflight passes" 0 "OK:"
+FIXNAME=ci.yml fixture "$pre65"
+check "v1.65: the preflight expression on another ci.yml job is refused" 1 "(a) its runs-on holds an expression"
+fixture "$pre65"
+check "v1.65: the preflight expression outside ci.yml is refused" 1 "(a) its runs-on holds an expression"
+resetwf
+pre65_ne=$(printf '%s' "$pre65" | python3 -I -c 'import sys; print(sys.stdin.read().replace("== '"'"'balanced'"'"'", "!= '"'"'balanced'"'"'", 1))')
+ci_edit "    runs-on: $pre65   # v1.65" "    runs-on: $pre65_ne   # v1.65"
+if cmp -s "$ROOT/.github/workflows/ci.yml" "$work/.github/workflows/ci.yml"; then
+	echo "FAIL fixture is identical to ci.yml: the preflight edit did not apply"
+	exit 1
+fi
+stepcmd
+check "v1.65: preflight self-hosted with the pool unset (== turned !=) is refused" 1 "ci.yml:preflight: (a) its runs-on holds an expression"
+resetwf
+# The template's part L6, on this repository's checker: the real preflight in
+# each of the eight states for each event. Unset pool: ubuntu-latest everywhere
+# (v1.64). Balanced: v1.63's table. merge_group: hosted in every state.
+run python3 -I - "$work/step.py" "$ROOT/.github/workflows/ci.yml" <<'PY'
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+ns = {"__name__": "rl_defs"}
+exec(src.split("\nROOT = os.path.abspath(", 1)[0], ns)
+doc = ns["load_workflow"](open(sys.argv[2], encoding="utf-8").read())
+ro = doc["jobs"]["preflight"]["runs-on"]
+BIG = ["self-hosted", "linux", "x64", "bigdisk"]
+MAINL = ["self-hosted", "linux", "x64", "main-label"]
+events = (("push to main", "push", "refs/heads/main", None),
+          ("same-repository pull_request", "pull_request", "refs/pull/1/merge", "o/r"),
+          ("fork pull_request", "pull_request", "refs/pull/1/merge", "fork/r"),
+          ("merge_group", "merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc", None),
+          ("schedule", "schedule", "refs/heads/main", None),
+          ("workflow_dispatch on main", "workflow_dispatch", "refs/heads/main", None),
+          ("push of another branch", "push", "refs/heads/feature", None),
+          ("same-repository pull_request_target", "pull_request_target", "refs/heads/main", "o/r"))
+want = {("bal-unset", "push to main"): BIG, ("bal-unset", "same-repository pull_request"): BIG,
+        ("bal-main", "push to main"): MAINL, ("bal-main", "same-repository pull_request"): BIG,
+        ("bal-main-set", "push to main"): MAINL}
+sels = ns["PRE_SELS"]
+bad = [f"{sel}, {label}: {got}" for sel in sels for label, ev, ref, head in events
+       if (got := ns["runs_on_labels"](ro, ev, ref, head, sel)) != want.get((sel, label), ["ubuntu-latest"])]
+print(f"states={len(sels)} bad={bad}")
+sys.exit(0 if len(sels) == 8 and not bad else 1)
+PY
+check "v1.65 L6: preflight hosted with the pool unset, v1.63 placement balanced, merge_group hosted, in all eight states" 0 "states=8 bad=[]"
+
 finish
