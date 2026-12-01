@@ -38,15 +38,26 @@ TOOLS_DIR := $(CURDIR)/.tools/bin
 export PATH := $(TOOLS_DIR):$(PATH)
 NEED_TOOL = command -v $(1) >/dev/null 2>&1 || { echo "$@: $(1) is not on PATH or in .tools/bin; run make tools (or make docker-run CMD='make $@')"; exit 1; }
 
-# Every shell script git tracks, and every Python script under scripts/.
-SH_SCRIPTS := $(sort $(wildcard scripts/*.sh scripts/ahab/*.sh scripts/xkms/*.sh scripts/xkms/burnin/*.sh scripts/board-rescue/*.sh scripts/board-rescue/init scripts/board-rescue/udhcpc.script test/*.sh test/integration/*.sh))
-PY_SCRIPTS := $(sort $(wildcard scripts/*.py test/okp/*.py))
+# Every shell and Python script git tracks outside .github/: the .sh and .py
+# files under scripts/, test/ and platform-image/ (two levels deep under
+# scripts/ and test/, three under platform-image/), and, by name, each tracked
+# shell script without a .sh suffix. Make only, no git, so that the targets also
+# work in an exported tree; test/lint_coverage_test.sh fails when a tracked
+# script is missing here (make lint-files prints the lists).
+SH_SCRIPTS := $(sort $(wildcard scripts/*.sh scripts/*/*.sh scripts/*/*/*.sh \
+	test/*.sh test/*/*.sh \
+	platform-image/*/*.sh platform-image/*/*/*.sh platform-image/*/*/*/*.sh \
+	scripts/board-rescue/init scripts/board-rescue/udhcpc.script \
+	platform-image/recipes-security/optee/trusted-imx95-tee-nv/tee-data-mount))
+PY_SCRIPTS := $(sort $(wildcard scripts/*.py scripts/*/*.py scripts/*/*/*.py \
+	test/*.py test/*/*.py \
+	platform-image/*/*.py platform-image/*/*/*.py platform-image/*/*/*/*.py))
 UNIT_TESTS := $(sort $(wildcard test/*_test.sh))
 IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
 .PHONY: help build test coverage integration-test integration-test-local security gosec \
-	deps-check pins-check pins-report lint lint-shell lint-python lint-workflows lint-docs docs-check check-tracked-cst cst-check \
+	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
@@ -141,7 +152,7 @@ lint-shell: ## shellcheck every shell script
 	@shellcheck -x $(SH_SCRIPTS)
 	@echo "lint-shell: OK ($(words $(SH_SCRIPTS)) scripts)"
 
-# PY_SCRIPTS includes the test-only helpers under test/okp/. ast.parse writes
+# PY_SCRIPTS includes the test-only helpers under test/. ast.parse writes
 # no __pycache__ into the clone.
 lint-python: ## Every Python script and test helper parses (python3 only)
 	@[ -n "$(PY_SCRIPTS)" ] || { echo "lint-python: no Python script found"; exit 1; }
@@ -149,6 +160,10 @@ lint-python: ## Every Python script and test helper parses (python3 only)
 		python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$$f" \
 		|| { echo "lint-python: $$f does not parse"; exit 1; }; done
 	@echo "lint-python: OK ($(words $(PY_SCRIPTS)) scripts: $(PY_SCRIPTS))"
+
+lint-files: ## Print the files lint-shell and lint-python check, one SH <path> or PY <path> per line
+	@for f in $(SH_SCRIPTS); do echo "SH $$f"; done
+	@for f in $(PY_SCRIPTS); do echo "PY $$f"; done
 
 lint-workflows: ## actionlint every workflow (with shellcheck of their run steps)
 	@$(call NEED_TOOL,actionlint)
