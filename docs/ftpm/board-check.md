@@ -26,8 +26,11 @@ and Localities*, Version 1.1 Revision 1.00 (February 2019).
 ## The checks
 
 Each check prints `PASS|FAIL|INFO|SKIP <check>: <detail>`; the run ends with
-`SUMMARY ftpm-board: PASS|FAIL`, naming any failed or skipped check. Exit 0
-is a pass, 1 a fail, 2 a usage error or a capture the script cannot parse.
+`SUMMARY ftpm-board: PASS|FAIL|INCOMPLETE`, naming any failed or skipped
+check. Exit 0 is a pass, with every check run and passed; 1 a fail; 2 a usage
+error or a capture the script cannot parse; 3 `INCOMPLETE`, nothing failed but
+a check was skipped. A board passes only with both EK captures, before and
+after the reboot.
 
 | Check | What it proves | Source |
 | --- | --- | --- |
@@ -39,7 +42,7 @@ is a pass, 1 a fail, 2 a usage error or a capture the script cannot parse.
 | `ek-handle` | The EK handle (default `0x81010001`) lies in the endorsement primary key range `0x81010000`-`0x810100FF`; with `--getcap-handles`, it is also listed persistent. | Provisioning Guidance §7.8, Table 2 (the EK at `0x81010001`); Handle Registry, Table 11 (the range); EK Credential Profile §2.2.1.7 and §2.2.1.8 (discovery, handle offsets); tpm2-tools `tools/tpm2_getcap.c:742-747` |
 | `ek-present` | `tpm2_readpublic` returned a public area at the handle. An empty capture, or one holding only a tool error, is a FAIL: the EK is missing. | tpm2-tools `tools/tpm2_readpublic.c:44-49, 61-67` |
 | `ek-template` | The key at the handle is the default EK: type, name algorithm sha256, attributes `fixedTPM`, `fixedParent`, `sensitiveDataOrigin`, `adminWithPolicy`, `restricted`, `decrypt` (raw `0x300b2`), AES-128 CFB, a null scheme, PolicySecret(TPM_RH_ENDORSEMENT) as its policy (computed by the script at run time), and RSA 2048 with exponent 65537 (`--ek-type rsa`, the default) or NIST P-256 with a null KDF (`--ek-type ecc`). | EK Credential Profile Annex B.3.3 (Template L-1) and B.3.4 (Template L-2), B.3.2 (PolicyA); tpm2-tools `tools/tpm2_createek.c:25-32, 34, 136, 140`, printed by `lib/tpm2_util.c:385-396, 457-562` |
-| `ek-persistence` | With `--ek-after-reboot`, the EK's name and whole public area are identical after a plain reboot. A difference, or no EK after the reboot, is a FAIL with "NV lost or reset": with the NV on REE FS storage (the recipe's default, `TRUSTED_IMX95_FTPM_NV ?= "reefs"`), this is the first sign the NV was lost or reset. Without the second capture the check is `SKIP` and SUMMARY names it; it never passes. | the two `tpm2_readpublic` captures |
+| `ek-persistence` | With `--ek-after-reboot`, the EK's name and whole public area are identical after a plain reboot. A difference, or no EK after the reboot, is a FAIL with "NV lost or reset": with the NV on REE FS storage (the recipe's default, `TRUSTED_IMX95_FTPM_NV ?= "reefs"`), this is the first sign the NV was lost or reset. Without the second capture the check is `SKIP`, SUMMARY names it and the run is `INCOMPLETE` (exit 3), never a pass. | the two `tpm2_readpublic` captures |
 
 The parser keeps only the field names and short tokens it needs:
 `TPM2_PT_*` keys with their `raw:` values, the `selected-pcrs:` bank lines,

@@ -2,8 +2,10 @@
 # scripts/ftpm-board-check.py: the ftpm row's board check (ROADMAP "ftpm" (c))
 # against fixtures written here at run time, in the layout tpm2-tools 5.7
 # prints (tools/tpm2_getcap.c, lib/pcr.c, tools/tpm2_readpublic.c,
-# lib/tpm2_util.c). The expected values come from the script's own reading
-# of the optee-ftpm recipe (--print-expected); the recipe's SRCREV is read
+# lib/tpm2_util.c). The fixtures are built from an oracle written here from
+# the pinned sources and the EK Credential Profile (PolicyA recomputed with
+# sha256sum and held to the published digest), and the script's own expected
+# values (--print-expected) are compared with it; the recipe's SRCREV is read
 # here too. EK public areas are made-up hex built from sha256 of seed words,
 # not keys. No capture is committed.
 set -uo pipefail
@@ -40,6 +42,66 @@ chars4() {
 	done
 	printf '%s' "$s"
 }
+
+# hexbin <hex>: the bytes the hex digits spell, on stdout.
+hexbin() {
+	local h=$1 i
+	for ((i = 0; i < ${#h}; i += 2)); do printf '%b' "\\x${h:i:2}"; done
+}
+
+# policysecret <handle hex>: the SHA-256 policy digest of one
+# TPM2_PolicySecret(<handle>) with an empty policyRef, from the empty digest:
+# PolicyUpdate extends TPM_CC_PolicySecret (0x151) and the handle's name, then
+# the policyRef (TPM 2.0 Library Part 3, TPM2_PolicySecret and PolicyUpdate).
+# Computed here with sha256sum, apart from the script's Python.
+policysecret() {
+	local d
+	d=$(hexbin "$(printf '%064d' 0)00000151$1" | sha256sum)
+	d=$(hexbin "${d%% *}" | sha256sum)
+	printf '%s' "${d%% *}"
+}
+
+# The oracle the fixtures are built from: the pinned values written here from
+# their sources, not read from the script, so a wrong constant or digest in the
+# script fails the comparisons below and every capture built from these.
+#   family "2.0": ms-tpm-20-ref 98b60a4 TpmTypes.h:291 (SPEC_FAMILY)
+#   manufacturer "MSFT", vendor strings "SSE ", "fTPM", "", "", firmware
+#   versions: ms-tpm-20-ref 98b60a4 VendorString.h:43, :59-62, :79, :84
+#   EK attributes 0x300b2 (fixedTPM fixedParent sensitiveDataOrigin
+#   adminWithPolicy restricted decrypt): EK Credential Profile V2.5 R2 B.3.3
+#   PolicyA, PolicySecret(TPM_RH_ENDORSEMENT 0x4000000B): the same profile,
+#   B.3.2, whose published SHA-256 digest is the literal below.
+declare -A ORC=(
+	[TPM2_PT_FAMILY_INDICATOR]=0x322E3000
+	[TPM2_PT_MANUFACTURER]=0x4D534654
+	[TPM2_PT_VENDOR_STRING_1]=0x53534520
+	[TPM2_PT_VENDOR_STRING_2]=0x6654504D
+	[TPM2_PT_VENDOR_STRING_3]=0x0
+	[TPM2_PT_VENDOR_STRING_4]=0x0
+	[TPM2_PT_FIRMWARE_VERSION_1]=0x20180710
+	[TPM2_PT_FIRMWARE_VERSION_2]=0x00105300
+	[ek-attributes]=0x300b2
+)
+ORC[ek-policy]=$(policysecret 4000000b)
+policy_a_published=837197674484b3f81a90cc8d46a5d724fd52d76e06520b64f2a1da1b331469aa
+expect "PolicyA computed here is the EK Credential Profile's published digest" \
+	test "${ORC[ek-policy]}" = "$policy_a_published"
+expect "the oracle's text values read MSFT / SSE / fTPM" \
+	test "$(chars4 "${ORC[TPM2_PT_MANUFACTURER]}")/$(chars4 "${ORC[TPM2_PT_VENDOR_STRING_1]}")/$(chars4 "${ORC[TPM2_PT_VENDOR_STRING_2]}")" = "MSFT/SSE /fTPM"
+
+# same_as_oracle <key>: the script's expected value equals the oracle's.
+same_as_oracle() {
+	local a=${EXP[$1]:-} b=${ORC[$1]}
+	[ -n "$a" ] || return 1
+	case $1 in
+	ek-policy) [ "${a,,}" = "$b" ] ;;
+	*) [ $((a)) -eq $((b)) ] ;;
+	esac
+}
+for key in "${!ORC[@]}"; do
+	expect "the script's $key is the oracle's ${ORC[$key]}" same_as_oracle "$key"
+done
+
 
 # hexof <seed> <n>: n*64 made-up hex digits from sha256 of the seed.
 hexof() {
@@ -106,7 +168,7 @@ ek() {
 	{
 		printf 'name: %s\nqualified name: %s\n' "$name" "000b$(hexof "$seed-qn" 1)"
 		printf 'name-alg:\n  value: sha256\n  raw: 0xb\n'
-		printf 'attributes:\n  value: fixedtpm|fixedparent|sensitivedataorigin|adminwithpolicy|restricted|decrypt\n  raw: %s\n' "${EXP[ek-attributes]}"
+		printf 'attributes:\n  value: fixedtpm|fixedparent|sensitivedataorigin|adminwithpolicy|restricted|decrypt\n  raw: %s\n' "${ORC[ek-attributes]}"
 		printf 'type:\n  value: %s\n  raw: %s\n' "$kind" "$typeraw"
 		if [ "$kind" = rsa ]; then
 			printf 'exponent: 65537\nbits: 2048\n'
@@ -122,14 +184,14 @@ ek() {
 		else
 			printf 'x: %s\ny: %s\n' "$(hexof "$seed-x" 1)" "$(hexof "$seed-y" 1)"
 		fi
-		printf 'authorization policy: %s\n' "${EXP[ek-policy]}"
+		printf 'authorization policy: %s\n' "${ORC[ek-policy]}"
 	} >"$f"
 }
 
 good_fixed() {
-	fixed "$1" "${EXP[TPM2_PT_FAMILY_INDICATOR]}" "${EXP[TPM2_PT_MANUFACTURER]}" \
-		"${EXP[TPM2_PT_VENDOR_STRING_1]}" "${EXP[TPM2_PT_VENDOR_STRING_2]}" \
-		"${EXP[TPM2_PT_FIRMWARE_VERSION_1]}" "${EXP[TPM2_PT_FIRMWARE_VERSION_2]}"
+	fixed "$1" "${ORC[TPM2_PT_FAMILY_INDICATOR]}" "${ORC[TPM2_PT_MANUFACTURER]}" \
+		"${ORC[TPM2_PT_VENDOR_STRING_1]}" "${ORC[TPM2_PT_VENDOR_STRING_2]}" \
+		"${ORC[TPM2_PT_FIRMWARE_VERSION_1]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_2]}"
 }
 
 good_fixed "$F/fixed"
@@ -150,36 +212,44 @@ check "a good capture with the same EK after the reboot passes" 0 \
 expect "a full pass names no skip" test "${OUT/skipped/}" = "$OUT"
 
 chk "$F/fixed" "$F/pcrs" "$F/ek"
-check "without the after-reboot capture the persistence check is skipped, named in SUMMARY" 0 \
-	"SKIP ek-persistence:" "SUMMARY ftpm-board: PASS (skipped: ek-persistence)"
+check "without the after-reboot capture the run is INCOMPLETE, exit 3, never a pass" 3 \
+	"SKIP ek-persistence:" "SUMMARY ftpm-board: INCOMPLETE (skipped: ek-persistence)"
 expect "a missing after-reboot capture never passes ek-persistence" test "${OUT/PASS ek-persistence/}" = "$OUT"
+expect "a missing after-reboot capture never prints SUMMARY PASS" test "${OUT/ftpm-board: PASS/}" = "$OUT"
+
+fixed "$F/family12" 0x312E3200 "${ORC[TPM2_PT_MANUFACTURER]}" "${ORC[TPM2_PT_VENDOR_STRING_1]}" \
+	"${ORC[TPM2_PT_VENDOR_STRING_2]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_1]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_2]}"
+chk "$F/family12" "$F/pcrs" "$F/ek"
+check "a fail outranks a skip: FAIL, exit 1" 1 "SUMMARY ftpm-board: FAIL (failed: family; skipped: ek-persistence)"
 
 ek "$F/ek-ecc" board ecc
-chk "$F/fixed" "$F/pcrs" "$F/ek-ecc" --ek-type ecc --ek-handle 0x81010002
-check "an L-2 ECC EK passes with --ek-type ecc" 0 "PASS ek-template: EK template L-2 ECC NIST P256"
+chk "$F/fixed" "$F/pcrs" "$F/ek-ecc" --ek-type ecc --ek-handle 0x81010002 --ek-after-reboot "$F/ek-ecc"
+check "an L-2 ECC EK passes with --ek-type ecc" 0 "PASS ek-template: EK template L-2 ECC NIST P256" \
+	"SUMMARY ftpm-board: PASS"
 
 printf -- '- 0x81000001\n- 0x81010001\n' >"$F/handles"
-chk "$F/fixed" "$F/pcrs" "$F/ek" --getcap-handles "$F/handles"
-check "the EK handle listed persistent passes" 0 "PASS ek-handle: 0x81010001 is listed persistent"
+chk "$F/fixed" "$F/pcrs" "$F/ek" --getcap-handles "$F/handles" --ek-after-reboot "$F/ek-again"
+check "the EK handle listed persistent passes" 0 "PASS ek-handle: 0x81010001 is listed persistent" \
+	"SUMMARY ftpm-board: PASS"
 
 # Mutants, each one fault.
-fixed "$F/family12" 0x312E3200 "${EXP[TPM2_PT_MANUFACTURER]}" "${EXP[TPM2_PT_VENDOR_STRING_1]}" \
-	"${EXP[TPM2_PT_VENDOR_STRING_2]}" "${EXP[TPM2_PT_FIRMWARE_VERSION_1]}" "${EXP[TPM2_PT_FIRMWARE_VERSION_2]}"
+fixed "$F/family12" 0x312E3200 "${ORC[TPM2_PT_MANUFACTURER]}" "${ORC[TPM2_PT_VENDOR_STRING_1]}" \
+	"${ORC[TPM2_PT_VENDOR_STRING_2]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_1]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_2]}"
 chk "$F/family12" "$F/pcrs" "$F/ek"
 check "family 1.2 fails" 1 "FAIL family: TPM2_PT_FAMILY_INDICATOR is '1.2'" "SUMMARY ftpm-board: FAIL"
 
-fixed "$F/other-maker" "${EXP[TPM2_PT_FAMILY_INDICATOR]}" "$(raw4 IFX)" "$(raw4 SLB9)" "$(raw4 '670 ')" \
-	"${EXP[TPM2_PT_FIRMWARE_VERSION_1]}" "${EXP[TPM2_PT_FIRMWARE_VERSION_2]}"
+fixed "$F/other-maker" "${ORC[TPM2_PT_FAMILY_INDICATOR]}" "$(raw4 IFX)" "$(raw4 SLB9)" "$(raw4 '670 ')" \
+	"${ORC[TPM2_PT_FIRMWARE_VERSION_1]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_2]}"
 chk "$F/other-maker" "$F/pcrs" "$F/ek"
 check "another manufacturer fails and is named" 1 "FAIL manufacturer: answered by manufacturer 'IFX'" "'SLB9'"
 
-fixed "$F/other-vendor" "${EXP[TPM2_PT_FAMILY_INDICATOR]}" "${EXP[TPM2_PT_MANUFACTURER]}" "$(raw4 'xCG ')" \
-	"${EXP[TPM2_PT_VENDOR_STRING_2]}" "${EXP[TPM2_PT_FIRMWARE_VERSION_1]}" "${EXP[TPM2_PT_FIRMWARE_VERSION_2]}"
+fixed "$F/other-vendor" "${ORC[TPM2_PT_FAMILY_INDICATOR]}" "${ORC[TPM2_PT_MANUFACTURER]}" "$(raw4 'xCG ')" \
+	"${ORC[TPM2_PT_VENDOR_STRING_2]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_1]}" "${ORC[TPM2_PT_FIRMWARE_VERSION_2]}"
 chk "$F/other-vendor" "$F/pcrs" "$F/ek"
 check "the right manufacturer with another vendor string fails" 1 "FAIL manufacturer:" "'xCG '"
 
-fixed "$F/other-fw" "${EXP[TPM2_PT_FAMILY_INDICATOR]}" "${EXP[TPM2_PT_MANUFACTURER]}" "${EXP[TPM2_PT_VENDOR_STRING_1]}" \
-	"${EXP[TPM2_PT_VENDOR_STRING_2]}" "$(printf '0x%X' $((EXP[TPM2_PT_FIRMWARE_VERSION_1] + 1)))" "${EXP[TPM2_PT_FIRMWARE_VERSION_2]}"
+fixed "$F/other-fw" "${ORC[TPM2_PT_FAMILY_INDICATOR]}" "${ORC[TPM2_PT_MANUFACTURER]}" "${ORC[TPM2_PT_VENDOR_STRING_1]}" \
+	"${ORC[TPM2_PT_VENDOR_STRING_2]}" "$(printf '0x%X' $((ORC[TPM2_PT_FIRMWARE_VERSION_1] + 1)))" "${ORC[TPM2_PT_FIRMWARE_VERSION_2]}"
 chk "$F/other-fw" "$F/pcrs" "$F/ek"
 check "another firmware version fails" 1 "FAIL firmware:" "is not optee_ftpm 4.10.0's"
 
@@ -216,6 +286,16 @@ text=$(<"$F/ek-user")
 printf '%s\n' "${text/raw: 0x300b2/raw: 0x300f2}" >"$F/ek-user"
 chk "$F/fixed" "$F/pcrs" "$F/ek-user"
 check "EK attributes with userWithAuth fail" 1 "FAIL ek-template:" "attributes 0x300f2, want 0x300b2"
+
+# PolicySecret(TPM_RH_OWNER 0x40000001) in place of PolicyA: a policy digest of
+# the right shape for the wrong hierarchy.
+ek "$F/ek-owner-policy" board rsa
+text=$(<"$F/ek-owner-policy")
+printf '%s\n' "${text/authorization policy: ${ORC[ek-policy]}/authorization policy: $(policysecret 40000001)}" >"$F/ek-owner-policy"
+expect "the wrong-policy fixture carries another digest" test "$(<"$F/ek-owner-policy")" != "$text"
+chk "$F/fixed" "$F/pcrs" "$F/ek-owner-policy" --ek-after-reboot "$F/ek-owner-policy"
+check "an EK whose policy is not PolicyA fails" 1 "FAIL ek-template:" \
+	"authorization policy is not PolicySecret(TPM_RH_ENDORSEMENT)" "SUMMARY ftpm-board: FAIL"
 
 ek "$F/ek-rebooted" reflashed rsa
 chk "$F/fixed" "$F/pcrs" "$F/ek" --ek-after-reboot "$F/ek-rebooted"

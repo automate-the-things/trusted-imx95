@@ -8,8 +8,9 @@ of the EK at its persistent handle, and the same read after a plain reboot
 command.
 
 Output: one line per check, `PASS|FAIL|INFO|SKIP <check>: <detail>`, then
-`SUMMARY ftpm-board: PASS|FAIL`. Exit 0 on pass, 1 on fail, 2 on a usage
-error or input it cannot parse.
+`SUMMARY ftpm-board: PASS|FAIL|INCOMPLETE`. Exit 0 on pass (every check run
+and passed), 1 on fail, 2 on a usage error or input it cannot parse, 3 when
+nothing failed but a check was skipped (no --ek-after-reboot capture).
 
 Sources (file:line at the pinned commits; docs/ftpm/board-check.md has the
 full list): optee_ftpm a09269b reference/include/VendorString.h and sub.mk:12;
@@ -408,14 +409,16 @@ def main(argv):
         check_persistence(rep, ek, after)
     else:
         rep.line("SKIP", "ek-persistence", "no --ek-after-reboot capture; not proven")
-    verdict = "FAIL" if rep.failed else "PASS"
+    # A skipped check is not proven, so the run is not a pass: INCOMPLETE,
+    # exit 3. A FAIL outranks it (exit 1).
+    verdict = "FAIL" if rep.failed else "INCOMPLETE" if rep.skipped else "PASS"
     notes = []
     if rep.failed:
         notes.append("failed: " + ", ".join(rep.failed))
     if rep.skipped:
         notes.append("skipped: " + ", ".join(rep.skipped))
     print(f"SUMMARY ftpm-board: {verdict}" + (f" ({'; '.join(notes)})" if notes else ""))
-    return 1 if rep.failed else 0
+    return 1 if rep.failed else 3 if rep.skipped else 0
 
 
 if __name__ == "__main__":
