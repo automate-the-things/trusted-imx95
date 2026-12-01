@@ -39,6 +39,10 @@ NON_CODE = re.search(r"\n  NON_CODE_PATHS: '([^']*)'\n", _ENV).group(1)
 ROW_BRANCH = re.search(r"\n  ROW_BRANCH: '([^']*)'\n", _ENV).group(1)
 TRUSTED_AUTHORS = re.search(r"\n  TRUSTED_AUTHORS: '([^']*)'\n", _ENV).group(1)
 TRUSTED_PR = re.search(r"\n  TRUSTED_PR: '([^']*)'\n", _ENV).group(1)
+# v5.14.2: the review attempt reader (CODEX_ATTEMPT_JQ) that the handoff, the
+# gates and the queue job run; "" in a workflow before v5.14.2.
+_AJ = re.search(r"\n  CODEX_ATTEMPT_JQ: \|\n((?:    [^\n]*\n|\n)+?)(?=  \S|\S)", _ENV)
+ATTEMPT_JQ = "".join(l[4:] + "\n" for l in _AJ.group(1).split("\n")) if _AJ else ""
 FAILS = []
 HEAD = "a" * 40
 BASE = "b" * 40
@@ -141,6 +145,9 @@ def run_gate(script, verdict, queued=(), in_progress=(), twin_jobs="in_progress"
         ["/actions/runs/77", 200, json.dumps({"workflow_id": 5})],
         ["/actions/workflows/5/runs?*status=queued*", runs_code, runs_body([77] + list(queued))],
         ["/actions/workflows/5/runs?*status=in_progress*", runs_code, runs_body(list(in_progress))],
+        # v5.14.2: the approved gate's attempt read (every status) finds no other run;
+        # code-review-v5142-tests.py runs that reader.
+        [f"/actions/workflows/5/runs?head_sha={HEAD}&per_page=100", 200, json.dumps({"total_count": 0, "workflow_runs": []})],
         ["/actions/runs/*/jobs?*", jobs_code, jobs_body(twin_jobs)],
         ["/pulls/7", 200, json.dumps({"user": {"login": "o-agent[bot]"}, "head": {"sha": HEAD, "repo": {"full_name": "o/r"}}, "base": {"repo": {"full_name": "o/r"}, "ref": "main"}, "labels": [{"name": "code-review"}]})],
         ["/pulls/7/reviews?*page=1", 200, json.dumps(reviews)],
@@ -155,7 +162,7 @@ def run_gate(script, verdict, queued=(), in_progress=(), twin_jobs="in_progress"
             (bin_dir / name).chmod(0o755)
         log = tmp / "requests.log"
         log.write_text("")
-        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp), "FAKE_LOG": str(log),
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp), "FAKE_LOG": str(log), "CODEX_ATTEMPT_JQ": ATTEMPT_JQ,
                "FAKE_ROUTES": json.dumps(routes), "FAKE_BASE": API,
                "FORGE": "github", "REVIEWER": REVIEWER, "REPO_API": API, "PR_NUM": "7",
                "EVENT_SHA": HEAD, "BASE_SHA": BASE, "BASE_REF": "main", "GITHUB_RUN_ID": "77",
