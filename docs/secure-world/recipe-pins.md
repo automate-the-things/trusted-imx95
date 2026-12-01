@@ -36,8 +36,8 @@ it cannot read with certainty (see [Limits](#limits)).
 | `manifest-tag` | `LF_RELEASE` (bsp.lock), `manifest_tag` (manifest.lock) | One NXP BSP release |
 | `manifest-commit` | `MANIFEST_COMMIT` (bsp.lock), `manifest_commit` (manifest.lock) | One imx-manifest commit |
 | `tfa-tag` | `TFA_TAG`, `LF_RELEASE` (bsp.lock) | The TF-A tag is the release tag |
-| `ftpm-srcrev` | `FTPM_COMMIT` (bsp.lock), `SRCREV_ftpm` in `platform-image/recipes-security/optee/optee-ftpm_*.bb` | The image's fTPM TA is the pinned one |
-| `mstpm-srcrev` | `MSTPM_COMMIT` (bsp.lock), `SRCREV_mstpm` in the same recipe | The image's TPM reference code is the pinned one |
+| `ftpm-srcrev` | `FTPM_COMMIT` (bsp.lock), the effective `SRCREV_ftpm` of `platform-image/recipes-security/optee/optee-ftpm_*.bb` (its last plain assignment, through the files it requires; an override, `+=` or an unread include FAILs), and no optee-ftpm bbappend or other layer file setting it | The image's fTPM TA is the pinned one |
+| `mstpm-srcrev` | `MSTPM_COMMIT` (bsp.lock), the effective `SRCREV_mstpm` of the same recipe, by the same rule | The image's TPM reference code is the pinned one |
 | `layer-overrides` | every `.bb`, `.bbappend`, `.inc`, `.conf`, `.bbclass` and `.template` file under `platform-image/` | No file of this layer moves the source or version of `imx-atf`, `optee-os`, `optee-os-tadevkit`, `u-boot-imx` or `firmware-ele-imx` |
 
 `layer-overrides` fails on an assignment to `SRCREV`, `SRCREV_<name>`, `SRCBRANCH`, `PV` or `PREFERRED_VERSION*` that
