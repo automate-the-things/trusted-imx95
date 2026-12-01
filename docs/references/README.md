@@ -213,3 +213,22 @@ package; that `cst` sits in the same directory of CST 3.1.0 is not confirmed fro
 against the archive in `jeremyhahn/vendor-nxp` when the build is written. No build target uses `CST_PATH` yet. The
 same introduction shows `ahab_pki_tree` features "starting from v4.0.0", so CST 4.x exists; whether CST 3.1.0 is
 enough for the i.MX 95's AHAB containers is not confirmed. Open, owner.
+
+## Cited, not held
+
+The documents below are cited by the surveys but are not held and are not listed above.
+`scripts/vendor-cite-check.py` checks that every NXP document ID the docs cite is in this file. The title is the one
+the citing survey gives; where a survey gives none, it says *not checked*. The public-page column records only the HTTP
+status of the URL the surveys use, fetched on 2026-12-01. No revision is known for any of them, and nothing in this
+section confirms whether a document is public or what it covers. When one is obtained, its row moves into the tables
+above.
+
+| Document | Title, as the citing survey gives it | Cited by | Public page, 2026-12-01 |
+|---|---|---|---|
+| NXP AN12312 | *Secure Boot on i.MX 8 and i.MX 8X Families using AHAB* | `docs/boot-container/anti-rollback-survey.md`, `docs/boot-container/encrypted-boot-survey.md`, `docs/boot-container/key-rotation-survey.md`, `docs/oem-key-provisioning/key-ceremony-survey.md` | https://www.nxp.com/docs/en/application-note/AN12312.pdf: HTTP 404 |
+| NXP AN12691 | not checked | `docs/device-lifecycle/enrollment-survey.md` | https://www.nxp.com/docs/en/application-note/AN12691.pdf: HTTP 404 |
+| NXP AN13994 | not checked | `docs/oem-key-provisioning/key-ceremony-survey.md` | https://www.nxp.com/docs/en/application-note/AN13994.pdf: HTTP 404 |
+| NXP AN14533 | not checked (the surveys call it an anti-rollback application note) | `docs/oem-key-provisioning/fuse-map-survey.md`, `docs/oem-key-provisioning/public-flow-survey.md`, `docs/platform-image/verified-boot-survey.md` | https://www.nxp.com/doc/AN14533: HTTP 404 |
+| NXP AN14544 | *EdgeLock 2GO provisioning methods* | `docs/device-lifecycle/attestation-survey.md`, `docs/oem-key-provisioning/key-ceremony-survey.md`, `docs/oem-key-provisioning/provisioning-records-survey.md` | https://docs.nxp.com/bundle/AN14544/page/topics/edgelock_2go_provisioning_methods.html: HTTP 200, content rendered by script, not read; title not confirmed |
+| NXP AN14586 | EdgeLock 2GO introduction | `docs/oem-key-provisioning/key-ceremony-survey.md` | https://docs.nxp.com/bundle/AN14586/page/topics/introduction.html: HTTP 200, content rendered by script, not read; title not confirmed |
+| NXP UG10192 | not checked (the survey gives it as the RT1180 EdgeLock Secure Enclave user guide, after AN14861) | `docs/oem-key-provisioning/key-ceremony-survey.md` | not checked |
