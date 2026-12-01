@@ -268,6 +268,10 @@ def check(args):
             blob = fh.read()
     except OSError as err:
         raise UsageError(f"{args.log}: {err.strerror}") from err
+    if not blob:
+        # Before anything that needs the bank: an empty ASCII list has no
+        # template hash to infer it from.
+        raise UsageError(f"{args.log}: the list is empty")
     files = read_manifest(args.manifest) if args.manifest else None
     if args.require and files is None:
         raise UsageError("--require needs --manifest")
