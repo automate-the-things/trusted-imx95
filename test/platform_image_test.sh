@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Offline checks of platform-image/ (provisional default, pending the owner's
-# answer on #14): the lock parses, every commit is 40 hex, the machine matches
+# Offline checks of platform-image/ (provisional default, issue #14): the lock parses, every commit is 40 hex, the machine matches
 # sm.lock, and the distro configuration names no signing step.
 set -euo pipefail
 # shellcheck source=test/lib.sh

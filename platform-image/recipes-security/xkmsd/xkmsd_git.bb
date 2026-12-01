@@ -2,8 +2,8 @@
 # FRDM-IMX95-PRO (docs/SPEC.md, Features, `platform-image`: "It runs xkmsd
 # from go-xkms on its Linux side"). Consumed as a tagged go-xkms release only:
 # no copied code, no replace directive, no branch pin
-# (docs/hsm-device-protocol/xkmsd-node.md, "How xkmsd is consumed"). The owner
-# keeps the board on the latest go-xkms release (2026-11-24): raise the tag,
+# (docs/hsm-device-protocol/xkmsd-node.md, "How xkmsd is consumed"). The board
+# runs the latest go-xkms release: raise the tag,
 # SRCREV and PV together when go-xkms tags a newer one.
 #
 # This recipe installs the binary, the xkmsd system user, its systemd unit
@@ -61,7 +61,7 @@ USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system xkmsd"
 USERADD_PARAM:${PN} = "--system --gid xkmsd --home-dir /var/lib/xkms --no-create-home --shell /sbin/nologin xkmsd"
 
-# The unit is installed but DISABLED (Tenant ruling, 2026-11-29): on the
+# The unit is installed but DISABLED (fail-safe): on the
 # production configuration the daemon refuses to start until an enclave
 # backend exists, so an enabled unit would only restart and fail at boot. The
 # image-build row enables it, with this one line, once that backend exists;

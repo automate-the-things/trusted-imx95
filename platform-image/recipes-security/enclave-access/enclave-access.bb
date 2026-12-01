@@ -1,14 +1,13 @@
 # Access rule for the secure-enclave device node: one udev rule and one system
 # group. Requirement R6 (docs/hsm-device-protocol/xkmsd-node.md section 3) is
-# proposed, pending owner approval; this recipe is the lane's proposed default
-# and changes if the owner decides otherwise. Sources:
+# a proposal; this recipe is its proposed default. Sources:
 # docs/hsm-device-protocol/enclave-interface-trace.md (a) (the driver sets no
 # mode on the node) and docs/hsm-device-protocol/local-seam-trace.md (d).
 #
 # It creates the group only: no user, no login, no home and no service unit.
 # xkmsd and its unit are go-xkms's recipe, which does not exist yet.
 SUMMARY = "udev rule reserving the enclave node for the xkmsd group (proposed, pending owner approval)"
-# MISSING: no survey names a license for image configuration; documentation only.
+# MISSING: no license is chosen for image configuration; documentation only.
 LICENSE = "CLOSED"
 
 SRC_URI = "file://90-enclave-access.rules"
