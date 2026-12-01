@@ -127,3 +127,4 @@ These are the owner's. This document answers none of them.
    (docs/SPEC.md, Features, `device-lifecycle`).
 
 The provisional default build configuration is in [build.md](build.md).
+The kernel fragments resolved against the real Kconfig tree are in [kernel-resolve.md](kernel-resolve.md).
