@@ -464,15 +464,23 @@ def check_ownership(rep, members, acc):
 
 
 def sshd_options(members, rep, c):
-    """Effective global sshd options: the first value wins, Include expanded,
-    Match blocks not evaluated (reading stops at the first Match)."""
+    """Effective sshd options: the first global value wins, Include expanded.
+
+    Match conditions are not evaluated: every keyword set after a Match line
+    (in that file or an Include read inside it) is returned in the second
+    value as (path, key, value), to be treated as one that may apply to some
+    connection.
+    """
     opts = {}
+    cond = []
     seen = set()
+    in_match = False
 
     def load(path, depth):
+        nonlocal in_match
         body = text(members, path)
         if body is None or depth > 8 or path in seen:
-            return True
+            return
         seen.add(path)
         for line in body.splitlines():
             line = line.strip()
@@ -483,17 +491,22 @@ def sshd_options(members, rep, c):
             val = kv[1] if len(kv) > 1 else ""
             key = SSHD_ALIASES.get(key, key)
             if key == "match":
-                rep.line("INFO", c, f"{show(path)}: Match blocks not evaluated")
-                return False
+                if not in_match:
+                    rep.line("INFO", c, f"{show(path)}: Match block conditions not evaluated; "
+                             "their settings are taken as applying")
+                in_match = True
+                continue
             if key == "include":
                 for pat in val.split():
                     pat = norm(pat if pat.startswith("/") else "etc/ssh/" + pat)
                     for inc in sorted(n for n in members if fnmatch.fnmatchcase(n, pat)):
-                        if not load(inc, depth + 1):
-                            return False
+                        load(inc, depth + 1)
                 continue
-            opts.setdefault(key, val.split()[0].lower() if val.split() else "")
-        return True
+            first = val.split()[0].lower() if val.split() else ""
+            if in_match:
+                cond.append((path, key, first))
+            else:
+                opts.setdefault(key, first)
 
     if text(members, "etc/ssh/sshd_config") is None:
         rep.line("INFO", c, "no /etc/ssh/sshd_config: OpenSSH's defaults apply")
@@ -501,7 +514,7 @@ def sshd_options(members, rep, c):
         load("etc/ssh/sshd_config", 0)
     for k, v in SSHD_DEFAULTS.items():
         opts.setdefault(k, v)
-    return opts
+    return opts, cond
 
 
 def check_sshd(rep, members):
@@ -519,14 +532,22 @@ def check_sshd(rep, members):
         rep.passed(c, "no OpenSSH server in the archive")
         return
     rep.line("INFO", c, f"{show(sshd[0])} present")
-    o = sshd_options(members, rep, c)
-    password = o["passwordauthentication"] == "yes"
-    pam_kbd = o["kbdinteractiveauthentication"] == "yes" and o["usepam"] == "yes"
+    o, cond = sshd_options(members, rep, c)
+    # A Match block may set an option for some connection: any value it sets
+    # counts as possible (UsePAM is not allowed in Match; the global one holds).
+    can = {k: {v} for k, v in o.items()}
+    for path, k, v in cond:
+        can.setdefault(k, set()).add(v)
+        if (k in ("passwordauthentication", "kbdinteractiveauthentication", "permitrootlogin")
+                and v == "yes"):
+            rep.line("INFO", c, f"{show(path)}: a Match block sets {k} yes")
+    password = "yes" in can["passwordauthentication"]
+    pam_kbd = "yes" in can["kbdinteractiveauthentication"] and "yes" in can["usepam"]
     if password:
         rep.line("FAIL", c, "PasswordAuthentication yes: password authentication is permitted")
     if pam_kbd:
         rep.line("FAIL", c, "KbdInteractiveAuthentication yes with UsePAM yes: password login through PAM is permitted")
-    if o["permitrootlogin"] == "yes" and (password or pam_kbd):
+    if "yes" in can["permitrootlogin"] and (password or pam_kbd):
         rep.line("FAIL", c, "PermitRootLogin yes: root logs in with a password")
     rep.line("INFO", c, f"PermitRootLogin {o['permitrootlogin']}, PasswordAuthentication "
              f"{o['passwordauthentication']}, KbdInteractiveAuthentication "
@@ -614,21 +635,48 @@ def check_xkmsd_perms(rep, members):
     # Check i. xkmsd_git.bb do_install: /usr/bin/xkmsd 0755 and /etc/xkms
     # 0750 root:xkmsd with xkmsd.yaml 0640 root:xkmsd. Whoever can write the
     # binary or its configuration runs code or changes policy as xkmsd.
+    # Symbolic links are followed, at the top and below /etc/xkms: the target
+    # and every directory above it must be root's alone, and a link that does
+    # not resolve inside the archive fails.
     c = "xkmsd-perms"
     rep.start()
     targets = []
-    for p in ("usr/bin/xkmsd", "etc/xkms"):
+    seen = set()
+    links = []
+
+    def add(real):
+        if real in seen:
+            return
+        seen.add(real)
+        targets.append(real)
+        if members[real].kind != "dir":
+            return
+        for n in sorted(x for x in members if x.startswith(real + "/")):
+            if members[n].kind == "sym":
+                links.append(n)
+                follow(n, f"{show(n)} -> {members[n].linkname} does not resolve inside the archive")
+            elif n not in seen:
+                seen.add(n)
+                targets.append(n)
+
+    def follow(p, missing):
         real = resolve(members, p)
         if real is None or real not in members:
-            rep.line("FAIL", c, f"{show(p)} is not in the archive")
-            continue
-        targets.append(real)
-        if members[real].kind == "dir":
-            targets += sorted(n for n in members if n.startswith(real + "/"))
-    for n in targets:
-        m = members[n]
-        why = writable_by_others(m) if m.kind != "sym" else (
-            [f"owned by uid {m.uid}"] if m.uid != 0 else [])
+            rep.line("FAIL", c, missing)
+            return
+        add(real)
+
+    for p in ("usr/bin/xkmsd", "etc/xkms"):
+        follow(p, f"{show(p)} is not in the archive")
+    for n in links:
+        if members[n].uid != 0:
+            rep.line("FAIL", c, f"{show(n)} writable by others than root: owned by uid {members[n].uid}")
+    parents = set()
+    for n in targets + links + ["usr/bin/xkmsd", "etc/xkms"]:
+        parts = n.split("/")
+        parents.update("/".join(parts[:i]) for i in range(1, len(parts)))
+    for n in targets + sorted(p for p in parents - seen if p in members and members[p].kind != "sym"):
+        why = writable_by_others(members[n])
         if why:
             rep.line("FAIL", c, f"{show(n)} writable by others than root: {', '.join(why)}")
     rep.passed(c, f"{len(targets)} xkmsd paths writable by root only")

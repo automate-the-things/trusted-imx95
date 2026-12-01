@@ -116,6 +116,19 @@ for mut in muts:
             f("etc/ssh/sshd_config.d/10-local.conf", b"PasswordAuthentication no\n")
             f("etc/ssh/sshd_config", b"Include sshd_config.d/*.conf\nPasswordAuthentication yes\n"
               b"KbdInteractiveAuthentication no\n")
+        elif arg == "match":
+            f("etc/ssh/sshd_config", b"PermitRootLogin prohibit-password\n"
+              b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+              b"Match User operator\n    PasswordAuthentication yes\n")
+        elif arg == "match-keys":
+            f("etc/ssh/sshd_config", b"PermitRootLogin prohibit-password\n"
+              b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+              b"Match User operator\n    X11Forwarding no\n")
+    elif name == "xkmsd-symlink":
+        ln("etc/xkms/xkmsd.yaml", "/var/lib/xkms/config.yaml")
+        f("var/lib/xkms/config.yaml", b"log:\n  level: info\n", 0o640, 999, 999)
+    elif name == "xkmsd-dangling":
+        ln("etc/xkms/extra.yaml", "/var/lib/missing.yaml")
     elif name == "xkmsd-enabled":
         ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
     elif name == "unit-differs":
@@ -247,6 +260,16 @@ check "sshd with keys only passes, present as INFO" 0 "INFO sshd: /usr/sbin/sshd
 mk sshd-include.tar sshd=include
 audit --tar "$TMP_ROOT/sshd-include.tar"
 check "an Include read first wins over a later line of sshd_config" 0 "PasswordAuthentication no" "PASS sshd:"
+mk sshd-match.tar sshd=match
+audit --tar "$TMP_ROOT/sshd-match.tar"
+check "a Match block that turns PasswordAuthentication on fails, conditions not evaluated" 1 \
+	"INFO sshd: /etc/ssh/sshd_config: a Match block sets passwordauthentication yes" \
+	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
+[[ $OUT == *"PASS sshd:"* ]] && fail "sshd with a password Match block passed" "$OUT"
+mk sshd-match-keys.tar sshd=match-keys
+audit --tar "$TMP_ROOT/sshd-match-keys.tar"
+check "a Match block that sets no authentication option passes" 0 \
+	"Match block conditions not evaluated" "PASS sshd: sshd accepts no password"
 
 # h. enabled units and the xkmsd unit.
 # The image enables xkmsd.service exactly when the recipe's SYSTEMD_AUTO_ENABLE
@@ -298,6 +321,15 @@ check "/etc/xkms writable by its group fails" 1 \
 mk no-xkmsd.tar no-xkmsd
 audit --tar "$TMP_ROOT/no-xkmsd.tar"
 check "no /usr/bin/xkmsd fails" 1 "FAIL xkmsd-perms: /usr/bin/xkmsd is not in the archive"
+mk xkmsd-symlink.tar xkmsd-symlink
+audit --tar "$TMP_ROOT/xkmsd-symlink.tar"
+check "a root-owned config link to an xkmsd-owned file fails on the target and its directory" 1 \
+	"FAIL xkmsd-perms: /var/lib/xkms/config.yaml writable by others than root: owned by uid 999" \
+	"FAIL xkmsd-perms: /var/lib/xkms writable by others than root: owned by uid 999"
+mk xkmsd-dangling.tar xkmsd-dangling
+audit --tar "$TMP_ROOT/xkmsd-dangling.tar"
+check "a config link that does not resolve inside the archive fails" 1 \
+	"FAIL xkmsd-perms: /etc/xkms/extra.yaml -> /var/lib/missing.yaml does not resolve inside the archive"
 
 # Compressed inputs.
 for z in gz xz bz2; do
