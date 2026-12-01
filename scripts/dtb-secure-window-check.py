@@ -490,6 +490,13 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
     if rm is not None:
         ac, sc = node_cells(rm, (rac, rsc))
         for n in rm.children:
+            # Linux's fdt_scan_reserved_mem() skips a child that is not available
+            # (of_fdt_device_is_available: status absent, "okay" or "ok"), so a
+            # disabled node reserves nothing and covers none of the window.
+            status = strings(n, "status")
+            if status and status[0] not in ("okay", "ok"):
+                emit("INFO", "disabled", n.path, "-", f'status "{status[0]}": Linux ignores this reservation')
+                continue
             reservations.append(Reservation(n, ac, sc, memory))
     by_node = {r.node: r for r in reservations}
 
