@@ -40,27 +40,16 @@ b=$(bitbake -e linux-imx | sed -n 's/^B="\(.*\)"$/\1/p')
 cfg=$b/.config
 [ -f "$cfg" ] || { echo "platform-image-kernel-config: $cfg was not generated" >&2; exit 1; }
 
-declare -A got=()
-while IFS= read -r l || [ -n "$l" ]; do
-	if [[ $l =~ ^#\ CONFIG_([A-Z0-9_]+)\ is\ not\ set$ ]]; then
-		got[${BASH_REMATCH[1]}]=n
-	elif [[ $l =~ ^CONFIG_([A-Z0-9_]+)=(.*)$ ]]; then
-		got[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
-	fi
-done <"$cfg"
-
-rc=0 n=0
-while IFS= read -r l || [ -n "$l" ]; do
-	case $l in '' | '#'*) continue ;; esac
-	s=${l%%=*} w=${l#*=}
-	n=$((n + 1))
-	g=${got[$s]:-}
-	if [ -z "$g" ] && [ "$w" = n ]; then g=n; fi
-	if [ "$g" != "$w" ]; then
-		echo "platform-image-kernel-config: required $s: want $w, got ${g:-missing}" >&2
-		rc=1
-	fi
-done <"$req"
-[ "$n" -gt 0 ] || { echo "platform-image-kernel-config: no required symbols in $req" >&2; exit 1; }
-[ "$rc" -eq 0 ] || exit 1
+# The comparison is scripts/platform-image-kernel-resolve.sh --check (#314), on
+# the required table's symbols alone, as before: it prints one line per symbol
+# ("<STATUS> required SYM: want W, got G") and a SUMMARY line.
+rc=0
+out=$("$BASH" "$root/scripts/platform-image-kernel-resolve.sh" --check "$cfg" --required-only --table "$req" 2>&1) || rc=$?
+if [ "$rc" -ne 0 ]; then
+	printf '%s\n' "$out" >&2
+	exit 1
+fi
+printf '%s\n' "$out"
+n=0
+[[ $out =~ SUMMARY\ kernel-resolve:\ ([0-9]+)\ kept ]] && n=${BASH_REMATCH[1]}
 echo "platform-image-kernel-config: OK ($n symbols in $cfg)"
