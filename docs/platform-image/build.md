@@ -117,6 +117,21 @@ Reproducible builds and the SBOM stay at Yocto's defaults
 (SPDX 3.0) are on, and the test fails if any file under `platform-image/` sets
 the first two or removes the third.
 
+`make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>`
+(`scripts/platform-image-repro-check.sh`) compares two builds. On the build
+host: build the image twice from clean (separate `TMPDIR`s, same inputs), then
+pass the two deploy directories (`tmp/deploy/images/<machine>`). It needs no
+network and is not in CI. It compares byte for byte the fTPM TA's stripped ELF,
+`tee.bin`, `Image` and the `imx95-19x19-frdm-pro*.dtb` files, and the `.wic`'s
+`boot` and `tee-data` partitions (by GPT name) with the GPT entries' names,
+starts and sizes; and from the rootfs archive (`IMAGE_FSTYPES += "tar"`,
+provisional, added for this check) each member's name, type, mode, owner, link
+target and content hash. It does not compare the root partition byte for byte
+(whether ext4 is reproducible is unconfirmed; its content is the rootfs
+archive's), so not the `.wic` digest either, nor the GPT GUIDs. It
+prints each difference with both SHA-256s and exits nonzero. Paths and GUID
+behaviour are unconfirmed by a build: [docs/ftpm/build.md](../ftpm/build.md#reproducible-build).
+
 Open, MISSING, and deliberately not set: the `BBFILES += recipes-*/*/*.bbappend`
 line in `conf/layer.conf` (no survey covers the search path), `BB_NO_NETWORK`, hash equivalence, the
 `SPDX_INCLUDE_*`, `SPDX_INVOKED_BY` and `SPDX_ON_BEHALF_OF` fields
@@ -124,6 +139,12 @@ line in `conf/layer.conf` (no survey covers the search path), `BB_NO_NETWORK`, h
 package's key custody (no enclave backend at the pin; see
 [xkmsd.md](xkmsd.md)), and any
 login-policy image feature in the production image.
+
+## Firmware TPM
+
+The image carries a firmware TPM (SPEC row `ftpm`, provisional): the kernel driver fragment `ftpm.cfg`, OP-TEE
+with the fTPM as an early TA, and tpm2-tools in the debug image only. What is built, each default and what is left
+for the build host: [ftpm/build.md](../ftpm/build.md).
 
 ## Kernel hardening fragment
 
@@ -781,6 +802,407 @@ run's (decompressed wic, 1350583296 bytes, SHA-256
 
 The reproducibility row stays open: one `--repro` run's two builds agree, but
 two runs' wic images do not yet.
+
+### Seventh `--repro` run: the two builds are identical; across runs the FAT boot partition's kernel `Image` differs, two causes fixed (row open)
+
+Date: 2026-11-29 to 2026-11-30, started 21:04Z. Checkout commit
+`698d4f78` (main with #272), manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182`, `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"`, build, download and host-tool directories under
+`<build dir>`, outside the clone. `ARGS=--check` passed first (after `make
+platform-image-hosttools` into a fresh directory). Build A attempted 4716
+tasks and finished (`build_seconds=7659`).
+
+Build B did not finish in the `--repro` loop: a restart of the build
+container killed it in `trusted-imx95-image:do_rootfs` (task 4703 of 4716),
+leaving no exit status. It was finished in place, in its own tree, with the
+variables the loop gives build 2 (`PLATFORM_IMAGE_REPRO_STAMP=20380119031407`,
+its own `SSTATE_DIR`, `PLATFORM_IMAGE_OUT=<out dir>.repro-b`):
+`platform-image-build: OK, 5 artefacts` (`build_seconds=201` for the rest).
+`platform-image-repro-compare.sh` on the two outputs then stopped at
+`build-info checkout_commit differs`, as it should: the resumed build ran at
+the lane's work-in-progress commit `5d0e949a`, which changes only this file.
+With that one line set to build A's commit in a copy of build B's output, the
+compare gives `platform-image-repro: OK, 5 artefacts identical`. The `.wic.zst`
+(`6e84f27f...`), `.wic.bmap` (`10fed56c...`), `.tar.zst` (`c091f99f...`) and
+`.manifest` (`9a786f52...`) are byte-equal; the shipped SBOMs differ
+(`fedfa18b...`, `093ee0f5...`) and are equal after the compare's
+normalisation. Nothing was published from this run (the loop did not reach
+its publish step).
+
+Defect found by this run and fixed: build 2's fixed build stamp never reached
+bitbake's tasks. The `--repro` loop's stamp file set only `DATE` and `TIME`,
+and bitbake's cooker sets both to the wall clock when each build starts
+(`BBCooker.buildSetVars`, `lib/bb/cooker.py` at the pinned bitbake commit
+`acfe02fa38b5da9e6a36c6cedcf91d4fcbefbfbd`), after the `-R` file is read.
+Build B's artefacts carry wall-clock stamps: the image
+`...rootfs-20261130012613...` and the deployed kernel and dtbs
+`...-20261129232239...` (the killed run's start), not `20380119031407`, while
+`bitbake -e -R <stamp file> trusted-imx95-image` shows `DATETIME="20380119031407"`
+(`-e` does not run that step). So the fifth and sixth runs' claim that the
+stamp reaches no compared artefact rested on two builds hours apart, not on
+two stamps years apart. Fix: `scripts/platform-image-build.sh` writes
+`DATETIME = "<stamp>"` into the stamp file as well; `DATETIME` is what
+`IMAGE_VERSION_SUFFIX` and the deployed names use, and the cooker leaves it
+alone. The stub bitbake in `test/platform_image_build_test.sh` now takes only
+`DATETIME` from `-R`, as bitbake does, so the stamp-leak case fails without
+the fix (checked: the new test against the old script exits 1). On the real
+build, `bitbake -R <stamp file> -f -c deploy linux-imx` in build B's tree with
+the fixed stamp file deployed
+`Image--6.18.37+git0+6e694eda40-r0-imx95-19x19-lpddr5-frdm-pro-20380119031407.bin`;
+the next full `--repro` run shows it for every build 2 artefact name.
+
+Build A's artefacts: `.tar.zst` (rootfs) `c091f99f...`, equal to every
+earlier run; `.wic.zst` 39571432 bytes, SHA-256
+`6e84f27fc079354ef9aa4bf4e97a854cba946267b4d2a5ec1d7f28d9496aca35`; `.wic.bmap`
+`10fed56c4db819210f9f3d2f553572596ee6e821630c94a81b3b25c5c43737c7`. The wic
+differs from both the fifth and the sixth run's. Decompressed wic, 1350583296
+bytes, SHA-256 `0a30aa85a5dcedb8c5c6e05d2dcbed03f96475ed6a40436555149d3bec694261`:
+
+| Region (512-byte sectors) | Run 6 | Run 7, build A |
+| --- | --- | --- |
+| before partition 1 (0-16383: GPT, imx-boot) | `6b6be0b968ab5419...` | `6b6be0b968ab541994bf66aa02e68b6f82768fa35f1746e494424cd60bfb8fe1`, same |
+| partition 1 `boot`, FAT (16384-540671) | `77724acabec12157...` | `8cb671568f5e6e5e476c2a84bea3bbde9a4fa990731549f29c14827fd782f0b5`, **differs** |
+| partition 2 `root`, ext4 (540672-2637823) | `f4be26600ff1b487...` | `f4be26600ff1b487755f774591599d34de217bec058c7f5824eb9a3c3b921772`, same |
+
+The ext4 root and the region before partition 1 are byte-identical across
+runs, so the sixth run's hypothesis (`mkfs.ext4 -d` following the host's
+`readdir` order) is ruled out, and the GPT and imx-boot are ruled out. Only
+the FAT boot partition differs. Inspecting it (decoded boot sector, both FATs,
+every directory entry, the free clusters and each file's cluster slack):
+
+- Metadata is ruled out: the volume id is the wks's `0x5C0DE001`, the two FATs
+  are equal, every entry's create, access and write time is
+  `SOURCE_DATE_EPOCH` (2011-04-05 23:00:00, create centiseconds 0), entries
+  are in name order with contiguous clusters, and the reserved sectors, the
+  free clusters and every file's slack are all zero bytes.
+- `tee.bin` (`713ee016...`) and `mcore-demos/..._power_mode_switch.bin` are
+  ruled out: their bytes occur verbatim inside the imx-boot region, which
+  equals run 6's.
+- The four `mcore-demos/*.bin` are ruled out: each equals the file in NXP's
+  `imx95-m7-demo-26.09.00.bin`, whose SHA-256 is the recipe's pinned
+  `4fce1f91...` (`imx-m7-demos_26.09.00.bb`).
+- What is left are the kernel's outputs: `Image` (39029248 bytes, SHA-256
+  `1ea32fc4dc1bf0953f869f8c8b5df6f8b4abfde105404d7babd81bf6eb8aa426`) and the
+  ten dtbs (concatenated in name order, SHA-256
+  `8e628d168f45d14ef0d9a93f3fafeae1bbff423774c88479d6b6ed636ac4fe0c`). The
+  rootfs holds no `/lib/modules`, so it says nothing about the kernel build.
+  The `Image`'s version string has the fixed `oe-user@oe-host` and the
+  kernel's commit date, its embedded config (`CONFIG_IKCONFIG`) holds no path
+  or date, there is no BTF or `IKHEADERS`, and any absolute build path would
+  already differ between builds A and B (`build.repro-a`, `build.repro-b`).
+
+Open: which of `Image` and the dtbs differs across runs is not shown, because
+no earlier run kept its files. An input that is equal for a run's two builds
+and fresh each run fits: `DL_DIR` lives in the host-tool directory, which the
+two builds share and each run creates anew (a fresh git clone of the kernel
+for every run). The next step is to rebuild `linux-imx` from a fresh `DL_DIR`
+in one build tree and compare its `Image` and dtbs with the digests above.
+
+Fresh-`DL_DIR` test (done): in build A's tree, with an empty download
+directory, `bitbake -C fetch linux-imx` (1024 tasks, 992 not rerun, all
+succeeded; 16 threads) cloned the kernel anew and rebuilt it. The checkout is
+the same commit, `6e694eda40aabd6671fca82b5416dbd76beeebb9` (the recipe's
+pinned `SRCREV`), and the `.config` is the same
+(`fd9888bb5dcf573769dd0ed7278fc6e98228105d1bfc70737cfd6eaf9419dcae`). All ten
+dtbs are byte-equal to build A's. The `Image` is **not**: `5fe1eef99c899cd126d9f69d290ab5e882bf5ed0676a06d56377667a184155be`
+against build A's `1ea32fc4...`, and `vmlinux` differs too (`964ed3b9...`
+against `03104e61...`). So the cross-run difference in the FAT partition is
+the kernel `Image`, and the kernel build of one pinned source and config is
+not reproducible across rebuilds, though the two builds of one `--repro` run
+agree. The test does not separate the fresh clone from the other things a
+rebuild changes (a newly unpacked source tree, the wall-clock time, the
+scheduling of a parallel build). Build A's original `Image`, `vmlinux` and
+`.config` are kept outside the clone.
+
+`vmlinux` diff (done): the differing ELF sections are `.text` (226 bytes),
+`.rodata` (59987), `__ksymtab_gpl` (1), `.notes` (20, the build id),
+`.init.text` (12), `.relr.dyn` (4), `.debug_info` (84) and `.symtab` (103).
+Every section has the same size and address in both. The first differing
+symbol in `.rodata` is `kernel_config_data`, the `CONFIG_IKCONFIG` gzip blob
+between the `IKCFG_ST` and `IKCFG_ED` markers. It is 55989 bytes in build A
+and 56019 in the rebuild, so every `.rodata` symbol after it (`config_gz_proc_ops`,
+`audit_*`, `seccomp_*`, `bpf_*`, ...) sits at another address. The other
+sections differ only where code and tables refer to those symbols: the
+`adrp`/`add` immediates in `.text` (`ikconfig_read_current`, `audit_log_start`,
+`bpf_map_get`, ...) and the symbol values in `.symtab`.
+
+Both blobs decompress to the same `.config` (`fd9888bb...`), and both have the
+same gzip header (`1f8b0800000000000203`: no name, mtime 0, best
+compression). Only the compressor differs. The kernel makes the blob with
+`cat kernel/config_data | gzip -n -f -9` (`kernel/.config_data.gz.cmd`; the
+kernel's `KGZIP` defaults to `gzip`). Run on that `.config`, the command
+reproduces:
+
+- build A's blob byte for byte with the host's GNU gzip 1.13 (`/usr/bin/gzip`,
+  which the host-tool directory links);
+- the rebuild's blob with pigz 2.8, with `-p 1` and with `-p 16`.
+
+In the recipe's native sysroot, `gzip` is pigz. It comes from `pigz-native`,
+the provider of `gzip-native` (`PREFERRED_PROVIDER_gzip-native` in
+`default-providers.inc`). `kernel.bbclass` adds
+`gzip-native:do_populate_sysroot` to `do_deploy[depends]` only, so the
+sysroot gets pigz when `do_deploy` runs, after `do_compile`. Build A's logs
+show the order:
+
+1. `do_compile` finished at 22:17 and found only the host's gzip on `PATH`.
+2. `do_deploy` logged `Installed into sysroot: ['linux-imx',
+   'depmodwrapper-cross', 'pigz-native']` (22:53).
+3. The forced rebuild's `do_compile` found pigz first.
+
+So which gzip makes the config blob depends on whether `do_deploy` has
+already run in the tree, and in a first build on the host's gzip. This
+explains build A against the rebuild. Runs 6 and 7 were both first builds, so
+it does not explain them, unless their hosts' gzip differed. The second cause
+below does.
+
+Fix: the platform-image layer's `linux-imx` bbappend adds `gzip-native` to
+`DEPENDS`. The recipe sysroot then holds pigz from `do_prepare_recipe_sysroot`
+on, and every `do_compile` compresses the config with the pinned pigz, built
+from its sstate. `test/platform_image_kernel_test.sh` checks for the line and
+fails on the old tree.
+
+A clean build with that fix (`bitbake -c clean linux-imx`, then `-c compile`,
+in build A's tree) embeds the rebuild's 56019-byte blob, so the config blob
+is now settled. `vmlinux` still differs from the rebuild's (`da0715fe...`
+against `964ed3b9...`), but only in `.notes` (the build id) and in 11 bytes
+of `.rodata`, with the same symbol table. The 11 bytes are a 12-character
+string in the Vivante GPU driver's `"%s built at %s"` text, next to its
+version `6.4.11.p4.1190909`. Build A, the rebuild and this build each have
+another 12-hex-digit value there.
+
+`drivers/mxc/gpu-viv/Kbuild` sets `HOST := $(shell hostname)` and passes
+`-DHOST=\"$(HOST)\"`. The string is the build container's hostname, its
+12-character container id, and occurs once in each `vmlinux` and `Image`.
+The two builds of a run share one container and agree. Every lane slice runs
+in a new container, so no two runs share a hostname. This is the cross-run
+difference in the FAT partition: an `Image` that names its build container.
+Run 6's `Image` is gone, so its value is not shown. Nothing else in the
+kernel tree reads `HOST`.
+
+Fix: the bbappend passes `HOST="${KBUILD_BUILD_HOST}"` (`oe-host`, as in the
+version string) through `EXTRA_OEMAKE`. A make command-line variable
+overrides the Kbuild's `:=`, and every `oe_runmake` of the kernel gets it.
+The kernel test checks for that line too, and fails on the old tree.
+
+A clean build with both fixes, in the same tree and container, gives these
+results:
+
+- `vmlinux` `2e6ddbdc0ce8628c60a2a7c79736b0b4f786cb48a43c1aff78bc59b86d692cda`.
+- `Image` `1d46d4035216624bc51923d2b211e7909db34b95eed54dd6086e48c2f8151965`.
+- The same `.config`.
+- The 56019-byte pigz config blob.
+- `oe-host` (then a NUL and `6.4.11.p4.1190909`) where the container id was.
+- No occurrence of the container's hostname in `vmlinux` or `Image`.
+
+The string is shorter, so later GPU driver strings and their references
+moved. This digest is the one to expect.
+
+These builds do not show that the kernel is reproducible across containers.
+A `--repro` run builds twice in one container, so it cannot show it either.
+
+Next: in a new slice, so in another container, run the next full `--repro`.
+Compare its deployed `Image` with `1d46d403...` and its wic with this run's
+(the FAT partition will differ, because the `Image` changed). If the `Image`
+differs again, diff it against this build's files, kept outside the clone
+with the earlier ones, the same way.
+
+### Eighth `--repro` run: the two builds are identical; in a new container the kernel `Image` from run 7's inputs equals run 7's (row open)
+
+Date: 2026-11-30, in a new container. Branch tip `823ca44` (row/160-repro7
+with run 7's kernel fixes, merged with main: #158 ftpm, the xkmsd recipe, the
+xkms-state and tee-data partitions), `BB_NUMBER_THREADS=16`,
+`PARALLEL_MAKE="-j 16"` (the container's quota is 16 CPUs), build, download
+and host-tool directories under `<build dir>`, outside the clone.
+`ARGS=--check` passed (after `make platform-image-hosttools`).
+
+First attempt: build 1 attempted 4732 tasks and stopped at
+`xkmsd:do_package_qa`: `ELF binary /usr/bin/xkmsd has relocations in .text
+[textrel]`. With CGO the binary is linked by the target gcc, which links PIE,
+while Go's default `exe` build mode compiles non-PIC code. Fix:
+`xkmsd-build.sh` passes `-buildmode=pie` in `GOFLAGS` (as oe-core's go class
+does on aarch64), checked by `test/platform_image_xkmsd_test.sh`. A clean
+`bitbake xkmsd` in build 1's tree then passed package QA. (Re-running xkmsd's
+`do_configure` in a tree that already configured it fails: base.bbclass runs
+`make clean`, and go-xkms's `clean` target needs `go` on `PATH`. A fresh
+build does not hit this.)
+
+Second attempt, at the fix commit: build 1 attempted 4861 tasks and
+finished. Build 1's artefacts (stamp `20261130045951`):
+
+- `.wic.zst` `337c18530ff00e93b864d9f17c541040e3462a0e1dbb2ee13400e51338f64c2f`;
+  decompressed, 1686127616 bytes,
+  `165c80e70ba49fc8dcc8eb496bbbfcf7b4d60797f7d6b9b1d3e19b2fc0644cf1`.
+- Kernel `Image` (in the boot FAT, by `mcopy`, and as deployed),
+  39029248 bytes, `1185e14d84dfa57e73adf0725c7444f4707d1e619ad003cca4c8eeb51dfa8fe0`.
+  This is **not** run 7's `1d46d403...`. The kernel's inputs changed: the
+  main merge adds `ftpm.cfg` to the kernel's `SRC_URI` (#158), and the
+  `.config` is `6b2451b7b6737f0d113b7f4f1a81a3c800a5cc2f6e691781ba0317de71618691`,
+  not run 7's `fd9888bb...`. So this digest cannot show whether run 7's fix
+  holds across containers.
+
+| Region (512-byte sectors) | Run 7, build A | Run 8, build 1 |
+| --- | --- | --- |
+| before partition 1 (0-16383: GPT, imx-boot) | `6b6be0b968ab5419...` | `8fb12be2eae381dbdf566ce5e5dc008f3ed28aaa30b9583392117e2b098992d1`, differs (new partition table; imx-boot not yet separated) |
+| partition 1 `boot`, FAT (16384-540671) | `8cb671568f5e6e5e...` | `e9c2e146951aa1090d2754653bd31e37826e9f769f1cc5082a9b3ee7574409aa`, differs (other `Image`) |
+| partition 2 `root`, ext4 (540672-2637823) | `f4be26600ff1b487...` | `dc7e4859574f1a1b56fafda8fbef9ff76dae24590b86d8946cca9245dc267d86`, differs (xkmsd, tee-nv in the rootfs) |
+| partition 3 `xkms-state` (2637824-3162111) | none | `fbd18fcf9730570480ad3afb157786f45c93cb591421b7598efcddb73cde21fc` |
+| partition 4 `tee-data` (3162112-3293183) | none | `2be8b2b0e9c45fca116740852f8265c26d3d2efee47f004c043759f28963005c` |
+| after the last partition (3293184-3293217, backup GPT) | none | `9cae26e84a1029de69896bfb39345532beac79b03cccfd8fb483f757231f5ed1` |
+
+Build 2 (stamp `20380119031407`, its own `SSTATE_DIR`) attempted 4861 tasks,
+all succeeded, and finished at 09:02Z. The compare gives `platform-image-repro:
+OK, 6 artefacts identical`, and the output was published to
+`.platform-image/out/`: within this run the two builds, on two stamps years
+apart, are identical, the wic included, so build 1's table above is build 2's
+too.
+
+Build 2's deployed names carry the fixed stamp: the 20 names in its deploy
+directory with a 14-digit stamp (kernel, dtbs, modules, image files) all have
+`20380119031407`, and none has another; build 1's 20 all have its wall-clock
+`20261130045951`. So run 7's `DATETIME` fix reaches every deployed name.
+
+Kernel across containers: this run's `Image` cannot be compared with run 7's,
+because its inputs differ (`ftpm.cfg`). So `linux-imx` was rebuilt in this
+container from run 7's inputs: a `git worktree` of commit `55d8b9d` (run 7's
+kernel fixes, before the main merge) outside the clone, layers from build 2's
+fetch (`manifest.lock` is the same at both commits), its own build directory
+and `SSTATE_DIR` (build 2's cache attached read-only as `SSTATE_MIRRORS`, so
+the toolchain was restored and the kernel's own tasks ran), stamp
+`20380119031407`. `bitbake linux-imx` attempted 1026 tasks, 992 not rerun, all
+succeeded. Results:
+
+| | Run 7 (previous container) | Run 7's inputs, rebuilt in this container | This run, build 2 |
+| --- | --- | --- | --- |
+| `.config` | `fd9888bb...` | `fd9888bb5dcf573769dd0ed7278fc6e98228105d1bfc70737cfd6eaf9419dcae`, same | `6b2451b7...` (`ftpm.cfg`) |
+| `Image`, 39029248 bytes | `1d46d403...` | `1d46d4035216624bc51923d2b211e7909db34b95eed54dd6086e48c2f8151965`, **same** | `1185e14d...` |
+| ten dtbs, concatenated in name order | | `554065386b43118d54b8c22d8f04b584e05e1e971bc1a3f60c2cc3d84ca7fd0e` | the same |
+
+The kernel built from one pinned source and config is now byte-identical
+across containers, a fresh `DL_DIR`, fresh host tools and a different build
+stamp, so run 7's kernel fixes hold. A later run, in another container, can
+compare this run's `Image` (`1185e14d...`) and wic (`165c80e7...`
+decompressed) directly. The row stays open until two runs' wic images are
+compared at the same inputs.
+
+### Ninth `--repro` run: across containers at the same inputs the whole wic is identical
+
+Date: 2026-11-30, in a new container. Main at `028c949` (run 8's merge, #280;
+the one later commit on main, #281, is documents only), so the inputs are run
+8's: the same layer pins, `platform-image/` tree, `ftpm.cfg` and partition
+layout. `BB_NUMBER_THREADS=16`, `PARALLEL_MAKE="-j 16"` (the container's quota
+is 16 CPUs); build, download and host-tool directories under `<build dir>`,
+outside the clone, all fresh (empty `DL_DIR`, new buildtools from
+`make platform-image-hosttools`). `ARGS=--check` passed. No script or recipe
+change was needed.
+
+Build 1 (stamp `20261130110003`) attempted 4861 tasks, all succeeded,
+10:59Z to 13:03Z. Build 2 (stamp `20380119031407`, its own `SSTATE_DIR`)
+attempted 4861 tasks, all succeeded, and finished at 15:13Z. The compare
+gives `platform-image-repro: OK, 6 artefacts identical`, and the output was
+published to `.platform-image/out/`.
+
+Each build's `.wic.zst` was decompressed and hashed whole and by region, and
+the kernel `Image` copied out of the boot FAT with `mcopy`. Build 1 and build
+2 give the same values in every row, so one column stands for both:
+
+| | Run 8, build 1 | Run 9, builds 1 and 2 |
+| --- | --- | --- |
+| `.wic.zst` | `337c18530ff00e93b864d9f17c541040e3462a0e1dbb2ee13400e51338f64c2f` | the same |
+| wic, decompressed, 1686127616 bytes | `165c80e70ba49fc8dcc8eb496bbbfcf7b4d60797f7d6b9b1d3e19b2fc0644cf1` | the same |
+| kernel `Image` (boot FAT), 39029248 bytes | `1185e14d84dfa57e73adf0725c7444f4707d1e619ad003cca4c8eeb51dfa8fe0` | the same |
+| before partition 1 (0-16383: GPT, imx-boot) | `8fb12be2eae381dbdf566ce5e5dc008f3ed28aaa30b9583392117e2b098992d1` | the same |
+| partition 1 `boot`, FAT (16384-540671) | `e9c2e146951aa1090d2754653bd31e37826e9f769f1cc5082a9b3ee7574409aa` | the same |
+| partition 2 `root`, ext4 (540672-2637823) | `dc7e4859574f1a1b56fafda8fbef9ff76dae24590b86d8946cca9245dc267d86` | the same |
+| partition 3 `xkms-state` (2637824-3162111) | `fbd18fcf9730570480ad3afb157786f45c93cb591421b7598efcddb73cde21fc` | the same |
+| partition 4 `tee-data` (3162112-3293183) | `2be8b2b0e9c45fca116740852f8265c26d3d2efee47f004c043759f28963005c` | the same |
+| after the last partition (3293184-3293217, backup GPT) | `9cae26e84a1029de69896bfb39345532beac79b03cccfd8fb483f757231f5ed1` | the same |
+
+The partition table (`sgdisk -p`) is the four partitions above, at the same
+sectors as run 8's. Even the compressed `.wic.zst` is byte-identical to run
+8's, across two containers, three build stamps (run 8's `20261130045951`, this
+run's `20261130110003` and `20380119031407`) and separate download and
+sstate caches.
+
+Result: at the same inputs the whole wic image is identical across
+containers, as well as between the two builds of one run. No region differs,
+so no cause is open. The row's reproducibility question is answered for
+`trusted-imx95-image` at main `028c949`; the image stays provisional (the BSP
+baseline is the owner's, #14) and was not flashed.
+
+### Tenth `--repro` run: the IMA inputs (#284), the two builds identical, every change tied to an IMA input
+
+Date: 2026-11-30, in a new container. Main at `b02909d` (#288 added IMA). The
+platform inputs changed since run 9 are the IMA ones only (`git diff --stat
+028c949 b02909d -- platform-image scripts`): `ima.cfg` in the linux-imx
+bbappend, the `trusted-imx95-ima-policy` recipe (`/etc/ima/ima-policy`) in the
+image, the systemd bbappend (`PACKAGECONFIG` keeps `ima`), and
+`kernel-required.txt` and `hsm-self-defence-check.py`, which the build does not
+read. `BB_NUMBER_THREADS=16`, `PARALLEL_MAKE="-j 16"` (the container's quota is
+16 CPUs). Build, download and host-tool directories were fresh, under `<build
+dir>`, outside the clone. `ARGS=--check` passed. No script or recipe change was
+needed.
+
+Build 1 (stamp `20261130184039`) attempted 4879 tasks (run 9: 4861; the
+policy recipe adds the rest), all succeeded, in 7520 s. Build 2 (stamp
+`20380119031407`, its own `SSTATE_DIR`) attempted 4879 tasks, all succeeded,
+and finished at 22:56Z. The compare gives `platform-image-repro: OK, 6
+artefacts identical`. The output was published to the artefacts directory.
+Build 1 and build 2 give the same values in every row below, so one column
+stands for both.
+
+Run 9's inputs were also rebuilt in this container: a `git worktree` of
+`028c949` outside the clone, its own build directory and `SSTATE_DIR`, build
+2's cache as `SSTATE_MIRRORS` (a `site.conf`, so `ALLOW_DIRTY=1`; recorded
+dirty), stamp `20380119031407`. It attempted 4861 tasks, 4647 restored, all
+succeeded. Its wic is run 9's, byte for byte: `.wic.zst` `337c1853...`, whole
+`165c80e7...`, every region in run 9's table, `Image` `1185e14d...`. So
+three containers now give the same image at those inputs. The rebuild is also
+the reference for the file-level comparisons below.
+
+| | Run 9 (and run 9's inputs rebuilt here) | Run 10, builds 1 and 2 |
+| --- | --- | --- |
+| `.wic.zst` | `337c18530ff00e93b864d9f17c541040e3462a0e1dbb2ee13400e51338f64c2f` | `c1b96430254539053d71472f7787ea1779c748a2bca0e66a7aa16c065a0f19ee`, differs |
+| wic, decompressed, 1686127616 bytes | `165c80e70ba49fc8dcc8eb496bbbfcf7b4d60797f7d6b9b1d3e19b2fc0644cf1` | `fb81710bef3d0af62ec61802738eea03bb265b16be4412a2bd19444224e7d628`, differs (same size) |
+| kernel `Image` (boot FAT) | 39029248 bytes, `1185e14d84dfa57e73adf0725c7444f4707d1e619ad003cca4c8eeb51dfa8fe0` | 39160320 bytes, `4d8752982f2d0938ac4125c8e2e182ea8c5c83afd3569e1fe49b59f1f8dda801`, differs: `ima.cfg` |
+| kernel `.config` | `6b2451b7b6737f0d113b7f4f1a81a3c800a5cc2f6e691781ba0317de71618691` | `571ec87fb7015dbbe69f73a62c08937a55ba852a507c5cd8dee2f72138bad717`, differs: `ima.cfg` |
+| before partition 1 (0-16383: GPT, imx-boot) | `8fb12be2eae381dbdf566ce5e5dc008f3ed28aaa30b9583392117e2b098992d1` | the same |
+| partition 1 `boot`, FAT (16384-540671) | `e9c2e146951aa1090d2754653bd31e37826e9f769f1cc5082a9b3ee7574409aa` | `e3bd2406af2014da63db0a64485b7264abd1b77607b8cbee5329d05e42af4fd2`, differs: `Image` only |
+| partition 2 `root`, ext4 (540672-2637823) | `dc7e4859574f1a1b56fafda8fbef9ff76dae24590b86d8946cca9245dc267d86` | `ad72f3b5e338c230a536784894e6fe68a9ea1b12b2d077c3e81c9c7d10152130`, differs: `/etc/ima/ima-policy` only |
+| partition 3 `xkms-state` (2637824-3162111) | `fbd18fcf9730570480ad3afb157786f45c93cb591421b7598efcddb73cde21fc` | the same |
+| partition 4 `tee-data` (3162112-3293183) | `2be8b2b0e9c45fca116740852f8265c26d3d2efee47f004c043759f28963005c` | the same |
+| after the last partition (3293184-3293217, backup GPT) | `9cae26e84a1029de69896bfb39345532beac79b03cccfd8fb483f757231f5ed1` | the same |
+
+The partition table (`sgdisk -p`) is unchanged: the same four partitions at
+the same sectors. Each changed region, against run 9's inputs rebuilt here:
+
+- Boot FAT: the 12 files were copied out with `mcopy` and compared one by one.
+  Only `Image` differs. The ten dtbs and `tee.bin` are identical (the ten dtbs
+  concatenated in C-locale name order: `8e628d16...` in both). The `.config`
+  diff is the `ima.cfg` options (`IMA`, PCR 10, `ima-ng`, SHA-256 default
+  hash, `IMA_READ_POLICY`, `IMA_APPRAISE` and `IMA_WRITE_POLICY` not set, and
+  the defaults IMA brings) plus three options IMA's own `select`s set
+  (`security/integrity/ima/Kconfig` of the pinned kernel, lines 9, 11 and 14):
+  `CRYPTO_SHA1` from `m` to `y`, `SECURITY_PATH=y`, and `TCG_CRB=y` (selected
+  when `TCG_TPM` and `ACPI` are set; it was not set before). `Image` grows by 131072 bytes.
+- Root ext4: the two rootfs archives were compared member by member (content
+  digest, type, mode, owner, link target, mtime). Of 2786 and 2788 members the
+  only difference is two added members, `./etc/ima` and
+  `./etc/ima/ima-policy` (1008 bytes, mode 0644, root, mtime
+  `SOURCE_DATE_EPOCH`). In the ext4 the file's content equals the layer's
+  `ima-policy` (`4d47adef...`). `dumpe2fs -h` differs only in free blocks and
+  free inodes (two fewer of each: the directory and the file) and the
+  superblock checksum. The UUID, sizes and features are the same. Nothing
+  else in the root file system changed: systemd's files are byte-identical,
+  so the systemd bbappend's `PACKAGECONFIG` change (`ima` was already in
+  OE-core's default list) changes no built file.
+
+Result: with the IMA inputs the image stays reproducible. The two builds of
+this run are identical, on two stamps years apart. Every region that differs
+from run 9 is explained by an IMA input: the boot FAT by `ima.cfg` through the
+kernel `Image`, and the root file system by `/etc/ima/ima-policy`. The other
+regions are unchanged. No region is unexplained, so no cause is open. The
+image stays provisional (#14) and was not flashed.
 
 ## Checking an output directory (provisional)
 

@@ -37,7 +37,8 @@ All imx-sm paths below are at tag `rel_imx_sm_2026q3`, the newest tag on the pub
 | S8 | torvalds/linux, `arch/arm64/boot/dts/freescale/imx95.dtsi`, `imx95-power.h`, `imx95-clock.h` | `v6.18`; fetched, **not read** (see §8) | https://github.com/torvalds/linux/tree/v6.18/arch/arm64/boot/dts/freescale |
 | S9 | NXP UM12527, FRDM-IMX95-PRO Board User Manual, §1.2 Table 1, §2.18 | Rev. 1.0; in `jeremyhahn/vendor-nxp`, **not reachable** from this lane | private context repository (see [references](../references/README.md)) |
 
-Missing, as [references/](../references/README.md) records: IMX95RM and the System Manager documentation as NXP
+IMX95RM Rev. 7 was obtained by the owner on 2026-11-30 ([references/](../references/README.md)). Missing, as
+[references/](../references/README.md) records: the System Manager documentation as NXP
 publishes it for the BSP release. The imx-sm repository's own Doxygen sources (S4, S5) stand in for the latter
 here; they are not the released manual.
 
@@ -67,7 +68,8 @@ LM1 layout but is **unconfirmed** (§8 item 1).
   `msel`, so the M7 firmware does not need to ask for it; S1 lists it on the M7 agent only as a `test` resource.
   S10's start and stop steps and any `test` key are **unconfirmed**.
 - `PD_WAKEUP`: holds the M7MIX TCM memory (S2). Who may switch it, and whether it is always on while the M7 runs,
-  is **unconfirmed** (needs IMX95RM; see §8).
+  is **unconfirmed** (see §8). IMX95RM Rev. 7 gives the TCM's size: 256 KB ITCM plus 256 KB DTCM by default, ITCM
+  at `0x303C0000` in the M33 view (§3.2 Table 13, pp. 63-64, p. 77); who switches the domain was not taken from it.
 - TCM retention: S2 puts the TCM memory outside `PD_M7`, so switching `PD_M7` off at LM stop does not by itself
   imply that the TCM content is lost; but S2 is a resource listing, not a retention statement. Whether the TCM
   keeps its content across `PD_M7` off, an M7 LM stop or reset, or a low-power mode is **unconfirmed** (§8 item 5).
@@ -99,8 +101,8 @@ could not read (§8).
 ### 3.4 Performance domains
 
 - `PERF_M7`: granted with `M7P` (S2); provisional, see scmi-permissions-survey.md section 8 (#167). The M7 sets its own operating level through the SCMI Performance domain
-  management protocol on this domain. The levels and their frequencies come from imx-sm's device code and
-  IMX95RM; **unconfirmed** here.
+  management protocol on this domain. The levels and their frequencies come from imx-sm's device code and the
+  clock and power chapters of IMX95RM Rev. 7 (Ch. 17-20), which were not extracted; **unconfirmed** here.
 
 ## 4. Tamper-response targets
 
@@ -269,10 +271,13 @@ In S1 (reference; S10 **unconfirmed**), the A55 non-secure agent (`AP-NS`) owns 
    headers, and in Linux's `imx95-power.h` and `imx95-clock.h` (S8). This lane's read guard does not allow reading
    C headers outside the repository, so they were not read.
 4. **Reset domains.** Whether the M7 needs any SCMI reset domain, and which. Needs the device headers (item 3) and
-   IMX95RM (missing).
+   the reset chapters of IMX95RM Rev. 7 (Ch. 17-20), now held but not extracted.
 5. **`PD_WAKEUP` and the M7.** Whether the WAKEUP domain that holds the M7MIX TCMs can go off while the M7 runs,
    and whether the TCM content is retained across `PD_M7` off, an M7 LM stop or reset, and each low-power mode
-   (§3.1; low-power-survey.md §"Cortex-M7" row). Needs IMX95RM (missing).
+   (§3.1; low-power-survey.md §"Cortex-M7" row). Partly answered: the TCM is 256 KB ITCM plus 256 KB DTCM by
+   default; `M7_CFG` (`BLK_CTRL_S_AONMIX` +0x124) TCM_SIZE can give 512 KB ITCM, 512 KB DTCM, 128/384 or 384/128,
+   honoured only while the M7 TCM-size fuse is unblown and the M7 is held in reset (IMX95RM Rev. 7 §3.2 Table 13,
+   pp. 63-64, p. 77; §32.5.1.42, pp. 1111-1112). TCM retention across power-down is not established in it.
 6. **`PERFORMANCE_LEVEL_SET` rights.** S5 marks the message PRIV; whether owning `M7P` gives the M7 that right on
    `PERF_M7` without a `PERF_M7` API line is provisional, see scmi-permissions-survey.md section 8 (#167); the permission model stays with #107.
 7. **The M7's SCMI mailbox.** S1 and S10 bind the M7 agent to MU index 9 (S1 also names test MU index 8), while Zephyr's M7 device tree
@@ -293,7 +298,9 @@ In S1 (reference; S10 **unconfirmed**), the A55 non-secure agent (`AP-NS`) owns 
    Recommendation: **(a), with (d) as the fallback**. (a) needs no new grant: S10 gives the M7 `LMM_2` with full
    rights. (d) needs no new grant only if S10 gives the M7 `SYS` as S1 does, which is **unconfirmed**; if it does
    not, (d) is a grant to add and review in #107. (b) does not achieve "off" on its own. Confirm (a)'s effect on
-   `PD_NETC`, and that `AP-NS` owns it in S10, against S10 and IMX95RM.
+   `PD_NETC`, and that `AP-NS` owns it in S10, against S10. Not in these documents: IMX95RM Rev. 7 gives NETC
+   its own TRDC instance (§11.2, p. 258), but its power-domain membership was not confirmed in a light pass; the
+   GPC and SRC chapters are where to look.
 2. **How are the PHYs themselves silenced?**
    - (a) Leave them powered; rely on `PD_NETC` off (MAC side down).
    - (b) Give the M7 the PHY reset or enable GPIOs in the SM configuration.
@@ -312,6 +319,6 @@ In S1 (reference; S10 **unconfirmed**), the A55 non-secure agent (`AP-NS`) owns 
    - (a) Hold it: the tamper response needs a whole-system shutdown.
    - (b) Restrict it to notify only and do shutdowns through LMM.
    Recommendation: **(a)** for `hsm-self-defence`, with the permission review in #107.
-5. **Obtain the missing documents?** IMX95RM and NXP's System Manager documentation for the BSP release, and
+5. **Obtain the missing documents?** Done in part, 2026-11-30: IMX95RM Rev. 7 is held. NXP's System Manager documentation for the BSP release, and
    lane read access to UM12527, resolve §8 items 2 to 5; a full read of S10 resolves item 1. Options: obtain them now, or proceed on public sources
    and mark the gaps. Recommendation: obtain them before any configuration change is written.

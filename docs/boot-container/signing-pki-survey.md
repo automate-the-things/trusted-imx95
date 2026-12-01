@@ -67,7 +67,9 @@ travels inside each signed container [S1 §1, §2.2].
   private context repository): **Unconfirmed**. The two-table layout applies only if the board is B0 or later.
 - **Hash width.** U-Boot's AHAB guide gives a 256-bit SRK hash for the i.MX 9x family [S1 §2.2]; SPSDK's B0 fuse
   description gives 512-bit SRKH and PQC_SRKH fields, and 256 bits for the A revisions [S4]. The two sources
-  disagree for B0: **Unconfirmed** until the Security Reference Manual is in hand.
+  disagree for B0. Settled: IMX95RM Rev. 7 gives OEM_SRKH and OEM_PQC_SRKH as SHA-512 digests of the SRK
+  tables, so 512 bits, classic and PQC (§13.5, p. 295, p. 298). The fuse words that hold them need the i.MX 95
+  Security Reference Manual, not yet available.
 
 ### 3.3 Signing-key (SGK) certificates
 
@@ -85,15 +87,20 @@ travels inside each signed container [S1 §1, §2.2].
   and length [S7]; NXP's tooling always fills all four [S1 §2.2].
 - On the i.MX 95 each container header carries a fuse version and a software version, and its signature block
   holds the SRK table, the signature, an optional SGK certificate and an optional encryption blob [S2]. The
-  fuse version is the anti-rollback field the SPEC row names; its fuse mapping is **Unconfirmed** (IMX95RM).
+  fuse version is the anti-rollback field the SPEC row names. It is 8 bits, the SW version 16 bits, and the
+  ROM and enclave reject a container whose fuse version is below the fused floor (IMX95RM Rev. 7 §13.5
+  Tables 47/48, pp. 288-289). Which fuse word holds the OEM floor needs the i.MX 95 Security Reference Manual,
+  not yet available.
 - The container selects which of the four SRKs signed it and may carry a revocation mask that tells the ELE to
   revoke SRKs by index [S5]. Revocation burns fuses and is out of scope here.
 - On the i.MX 8ULP and i.MX 9x families the fused SRK hash is 256 bits (SHA-256 over the table); on i.MX 8/8x it
   is 512 bits [S1 §2.2]. At boot the ELE compares the table's hash with the SRK_HASH fuses before trusting any
   key in it [S1 §2.2].
-- The fuse words that hold the hash, the SRK revocation bits and the life-cycle effect of closing the device are
-  in IMX95RM and the i.MX 95 Security Reference Manual, which this repository does not have
-  ([references](../references/README.md#missing-documents)): **Unconfirmed**. This survey scripts no fuse step.
+- Container flags carry the SRK set (bits 0-3), the SRK index (bits 4-5) and a revoke mask (bits 8-11); the
+  enclave burns revokes from the container (IMX95RM Rev. 7 §13.5, pp. 289-291, p. 298). The fuse words that hold
+  the hash and the revoke bits, and the life-cycle effect of closing the device, need the i.MX 95 Security
+  Reference Manual, which is not yet available ([references](../references/README.md#missing-documents)):
+  **Unconfirmed**. This survey scripts no fuse step.
 
 ## 4. The production layout the test PKI (#9) mirrors
 
@@ -165,14 +172,15 @@ is #9's decision.
 
 - The silicon revision on the FRDM-IMX95-PRO (A1 or B0), and so whether the PQC table applies (§3.2).
 - Which PQC algorithms the B0 ROM and ELE firmware accept: Dilithium-3, ML-DSA-65, ML-DSA-87 or LMS (§3.2).
-- The SRK hash width on B0: 256 bits [S1] against 512 bits [S4] (§3.2).
-- The fuse words for SRKH, PQC SRKH, SRK revocation and the fuse version, and the life-cycle effects (§3.4); these
-  are in IMX95RM and the i.MX 95 Security Reference Manual, both missing.
+- The SRK hash width on B0: settled, 512 bits (SHA-512, IMX95RM Rev. 7 §13.5, p. 295, p. 298; §3.2).
+- The fuse words for SRKH, PQC SRKH, SRK revocation and the fuse version, and the life-cycle effects (§3.4): these
+  need the i.MX 95 Security Reference Manual, not yet available.
 - Whether an SGK certificate is supported for the PQC table, and with which algorithms (§3.3).
 - How CST 4.x or SPSDK reaches an HSM-held key in go-xkms (§5). CST 4.x itself was not surveyed: its PKI script's
   options are known here only through U-Boot's guide [S1]; NXP's CST download is behind NXP's licence page.
 - Unreachable or not public from this survey: NXP's AN14471, the CST user and HSM guides, RM00284, UM12527 (all in
-  the private context repository), IMX95RM and the i.MX 95 Security Reference Manual.
+  the private context repository) and the i.MX 95 Security Reference Manual (not yet available). IMX95RM Rev. 7
+  is now held ([references](../references/README.md)).
 
 ## 8. Questions for the owner
 

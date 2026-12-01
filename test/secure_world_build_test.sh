@@ -500,7 +500,7 @@ fullrun() {
 		done
 	} >"$fs/make.env"
 	run env PATH="$fp" STUB_TARBALL="$TMP_ROOT/fix/toolchain.tar.xz" STUB_LOG="$TMP_ROOT/$n/make.log" \
-		STUB_BASH_LOG="$TMP_ROOT/$n/bash.log" "$@" \
+		STUB_BASH_LOG="$TMP_ROOT/$n/bash.log" PLATFORM_IMAGE_DIR="$TMP_ROOT/pi-none" "$@" \
 		bash "$sw" --lock "$l" ${FR_GRANTS:+--grants "$FR_GRANTS"} ${FR_CONTAINER:+--container "$FR_CONTAINER"} --work "$TMP_ROOT/$n/work" --out "$TMP_ROOT/$n/out" --cache "$TMP_ROOT/$n/cache"
 }
 nothing_published() { [ ! -e "$TMP_ROOT/$1/out/SHA256SUMS" ] && [ ! -e "$TMP_ROOT/$1/out/bl31.bin" ] && [ ! -e "$TMP_ROOT/$1/out/tee.bin" ]; }
@@ -587,6 +587,151 @@ only_allowed_env() {
 expect "every vendor make sees only the allow-listed variables" only_allowed_env "$TMP_ROOT/leak/make.log.env"
 no_leaked_args() { [[ "$(<"$1")" != *"/leaked-by-caller/"* ]]; }
 expect "no make command line carries the caller's CC or CROSS_COMPILE" no_leaked_args "$TMP_ROOT/leak/make.log"
+
+# The OP-TEE the boot container ships takes its NV storage from the selector
+# the platform image uses (optee-ftpm-flags.inc, owner ruling 1234): for each
+# value, the same OP-TEE flag set on the dev kit and OS builds, and the fTPM
+# TA's storage ID from optee-ftpm_*.bb. A script that hard-codes one set, or
+# ignores the selector, fails here.
+nv_inc=$ROOT/platform-image/recipes-security/optee/optee-ftpm-flags.inc
+nv_bb=$ROOT/platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb
+# flag_value <file> <name> <key>: the quoted value of `name[key] = "..."`.
+flag_value() {
+	local l
+	while IFS= read -r l; do
+		if [[ "$l" == "$2[$3] = \""*\" ]]; then
+			l=${l#*\"}
+			printf '%s\n' "${l%\"}"
+			return 0
+		fi
+	done <"$1"
+	return 1
+}
+# carries_set <make line> <flags>: every K=V of the set, and no other K=.
+carries_set() {
+	local w line=" $1 "
+	[ -n "$2" ] || return 1
+	for w in $2; do
+		[[ "$line" == *" $w "* ]] || return 1
+		[[ "${line//" $w "/ }" != *" ${w%%=*}="* ]] || return 1
+	done
+}
+for nv in reefs rpmb; do
+	nv_set=$(flag_value "$nv_inc" TRUSTED_IMX95_FTPM_NV_FLAGS "$nv" || true)
+	nv_sid=$(flag_value "$nv_bb" FTPM_TA_STORAGE_ID "$nv" || true)
+	expect "optee-ftpm-flags.inc has a $nv flag set" test -n "$nv_set"
+	expect "optee-ftpm_4.10.0.bb has a $nv storage ID" test -n "$nv_sid"
+	fullrun "nv-$nv" "$oklock" TRUSTED_IMX95_FTPM_NV="$nv"
+	check "TRUSTED_IMX95_FTPM_NV=$nv builds and publishes" 0 "secure-world-build: OK"
+	nv_log=$(<"$TMP_ROOT/nv-$nv/make.log")
+	nv_os=$(printf '%s\n' "$nv_log" | while IFS= read -r l; do [[ "$l" == *"/optee "* && "$l" == *" all" ]] && echo "$l"; done | head -n 1 || true)
+	nv_kit=$(printf '%s\n' "$nv_log" | while IFS= read -r l; do [[ "$l" == *ta_dev_kit* ]] && echo "$l"; done | head -n 1 || true)
+	nv_ta=$(printf '%s\n' "$nv_log" | while IFS= read -r l; do [[ "$l" == *"/ftpm "* ]] && echo "$l"; done | head -n 1 || true)
+	expect "$nv: OP-TEE OS carries the inc's flag set ($nv_set)" carries_set "$nv_os" "$nv_set"
+	expect "$nv: the TA dev kit carries the inc's flag set" carries_set "$nv_kit" "$nv_set"
+	expect "$nv: the fTPM TA's storage ID is the recipe's ($nv_sid)" has "$nv_ta" " CFG_FTPM_TA_TEE_STORAGE_ID=$nv_sid"
+	expect "$nv: build-info.txt names the NV selection" has "$(<"$TMP_ROOT/nv-$nv/out/build-info.txt")" "ftpm-nv: $nv"
+done
+fullrun nv-bad "$oklock" TRUSTED_IMX95_FTPM_NV=emmc
+check "an unknown TRUSTED_IMX95_FTPM_NV is refused" nonzero "TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not emmc"
+expect "nothing is published for an unknown NV selection" nothing_published nv-bad
+
+# One selection for both builds (owner ruling 1234): the image build's own
+# configuration, the conf/*.conf of its build directory, selects the NV backend
+# of this build when the environment does not, and a disagreement with the
+# environment or between two files fails closed before anything is built.
+pi=$TMP_ROOT/pi-conf
+mkdir -p "$pi/build/conf"
+for nv in reefs rpmb; do
+	printf 'MACHINE = "x"\nTRUSTED_IMX95_FTPM_NV = "%s"\n' "$nv" >"$pi/build/conf/local.conf"
+	fullrun "nvconf-$nv" "$oklock" PLATFORM_IMAGE_DIR="$pi"
+	check "$nv in the image build's local.conf reaches this build" 0 "secure-world-build: OK"
+	nvc_log=$(<"$TMP_ROOT/nvconf-$nv/make.log")
+	nvc_set=$(flag_value "$nv_inc" TRUSTED_IMX95_FTPM_NV_FLAGS "$nv" || true)
+	nvc_os=$(printf '%s\n' "$nvc_log" | while IFS= read -r l; do [[ "$l" == *"/optee "* && "$l" == *" all" ]] && echo "$l"; done | head -n 1 || true)
+	expect "$nv in local.conf: OP-TEE OS carries the $nv flag set" carries_set "$nvc_os" "$nvc_set"
+	expect "$nv in local.conf: build-info.txt names $nv" has "$(<"$TMP_ROOT/nvconf-$nv/out/build-info.txt")" "ftpm-nv: $nv"
+	# the same value in the environment agrees
+	fullrun "nvconf-env-$nv" "$oklock" PLATFORM_IMAGE_DIR="$pi" TRUSTED_IMX95_FTPM_NV="$nv"
+	check "$nv in the environment and in local.conf agree" 0 "secure-world-build: OK"
+done
+printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$pi/build/conf/local.conf"
+fullrun nvconf-clash "$oklock" PLATFORM_IMAGE_DIR="$pi" TRUSTED_IMX95_FTPM_NV=reefs
+check "reefs in the environment against rpmb in local.conf fails closed" nonzero "the fTPM NV backends disagree" "'reefs' in the environment" "'rpmb' in $pi/build/conf/local.conf"
+expect "an environment/local.conf NV disagreement publishes nothing" nothing_published nvconf-clash
+expect "an environment/local.conf NV disagreement builds nothing" test ! -s "$TMP_ROOT/nvconf-clash/make.log"
+printf 'TRUSTED_IMX95_FTPM_NV = "reefs"\n' >"$pi/build/conf/auto.conf"
+fullrun nvconf-two "$oklock" PLATFORM_IMAGE_DIR="$pi"
+check "two conf files that select different backends fail closed" nonzero "the fTPM NV backends disagree" "make them equal"
+expect "two disagreeing conf files publish nothing" nothing_published nvconf-two
+rm -f "$pi/build/conf/auto.conf"
+
+# BitBake's assignment semantics inside one conf file (Codex round 3, P1): a ?=
+# applies only while nothing has set the value, = and := override, and the
+# forms this script cannot resolve are refused. The build never picks a backend
+# BitBake would not.
+# nv_conf_case <name> <backend> <conf text>: the build runs and selects backend.
+nv_conf_case() {
+	printf '%b' "$3" >"$pi/build/conf/local.conf"
+	fullrun "nvsem-$1" "$oklock" PLATFORM_IMAGE_DIR="$pi"
+	check "conf semantics, $1: builds" 0 "secure-world-build: OK"
+	expect "conf semantics, $1: the selection is $2" has "$(<"$TMP_ROOT/nvsem-$1/out/build-info.txt")" "ftpm-nv: $2"
+}
+# nv_conf_refused <name> <conf text>: the build is refused and builds nothing.
+nv_conf_refused() {
+	printf '%b' "$2" >"$pi/build/conf/local.conf"
+	fullrun "nvsem-$1" "$oklock" PLATFORM_IMAGE_DIR="$pi"
+	check "conf semantics, $1: refused" nonzero "refusing the line"
+	expect "conf semantics, $1: nothing is published" nothing_published "nvsem-$1"
+	expect "conf semantics, $1: nothing is built" test ! -s "$TMP_ROOT/nvsem-$1/make.log"
+}
+nv_conf_case eq-then-weak rpmb 'TRUSTED_IMX95_FTPM_NV = "rpmb"\nTRUSTED_IMX95_FTPM_NV ?= "reefs"\n'
+nv_conf_case immediate-then-weak rpmb 'TRUSTED_IMX95_FTPM_NV := "rpmb"\nTRUSTED_IMX95_FTPM_NV ?= "reefs"\n'
+nv_conf_case weak-then-eq rpmb 'TRUSTED_IMX95_FTPM_NV ?= "reefs"\nTRUSTED_IMX95_FTPM_NV = "rpmb"\n'
+nv_conf_case weak-then-weak reefs 'TRUSTED_IMX95_FTPM_NV ?= "reefs"\nTRUSTED_IMX95_FTPM_NV ?= "rpmb"\n'
+nv_conf_case eq-then-eq reefs 'TRUSTED_IMX95_FTPM_NV = "rpmb"\nTRUSTED_IMX95_FTPM_NV = "reefs"\n'
+nv_conf_refused default-weak 'TRUSTED_IMX95_FTPM_NV ??= "reefs"\n'
+nv_conf_refused eq-then-default-weak 'TRUSTED_IMX95_FTPM_NV = "rpmb"\nTRUSTED_IMX95_FTPM_NV ??= "reefs"\n'
+nv_conf_refused default-weak-then-eq 'TRUSTED_IMX95_FTPM_NV ??= "reefs"\nTRUSTED_IMX95_FTPM_NV = "rpmb"\n'
+nv_conf_refused append 'TRUSTED_IMX95_FTPM_NV = "rpmb"\nTRUSTED_IMX95_FTPM_NV:append = "x"\n'
+nv_conf_refused single-quoted "TRUSTED_IMX95_FTPM_NV = 'reefs'\\n"
+rm -f "$pi/build/conf/local.conf"
+
+# Included configuration (Codex round 4): BitBake reads the files a conf file
+# includes or requires, so this build does too. A selector only in an included
+# file, absent from the environment, is the selection; one the environment
+# contradicts fails closed; an include this build cannot resolve is refused.
+mkdir -p "$pi/build/conf/sub"
+printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$pi/build/conf/sub/nv.inc"
+printf 'require sub/nv.inc\n' >"$pi/build/conf/auto.conf"
+fullrun nvinc-only "$oklock" PLATFORM_IMAGE_DIR="$pi"
+check "auto.conf requiring an .inc that sets rpmb, nothing exported: builds" 0 "secure-world-build: OK"
+expect "auto.conf requiring an .inc that sets rpmb: the selection is rpmb" has "$(<"$TMP_ROOT/nvinc-only/out/build-info.txt")" "ftpm-nv: rpmb"
+fullrun nvinc-clash "$oklock" PLATFORM_IMAGE_DIR="$pi" TRUSTED_IMX95_FTPM_NV=reefs
+check "reefs exported against rpmb in an included .inc fails closed" nonzero "the fTPM NV backends disagree" "'reefs' in the environment" "'rpmb' in $pi/build/conf/auto.conf"
+expect "an included NV disagreement publishes nothing" nothing_published nvinc-clash
+# Relative to the build directory (TOPDIR), and nested includes.
+printf 'include conf/sub/mid.inc\n' >"$pi/build/conf/auto.conf"
+printf 'require nv.inc\nTRUSTED_IMX95_FTPM_NV ?= "reefs"\n' >"$pi/build/conf/sub/mid.inc"
+fullrun nvinc-nested "$oklock" PLATFORM_IMAGE_DIR="$pi"
+check "a nested include from TOPDIR: builds" 0 "secure-world-build: OK"
+expect "a nested include: the earlier = wins over a later ?=, rpmb" has "$(<"$TMP_ROOT/nvinc-nested/out/build-info.txt")" "ftpm-nv: rpmb"
+# nv_inc_refused <name> <auto.conf text> <message>: refused, nothing built.
+nv_inc_refused() {
+	printf '%b' "$2" >"$pi/build/conf/auto.conf"
+	fullrun "nvinc-$1" "$oklock" PLATFORM_IMAGE_DIR="$pi"
+	check "included conf, $1: refused" nonzero "$3" "$pi/build/conf/"
+	expect "included conf, $1: nothing is published" nothing_published "nvinc-$1"
+	expect "included conf, $1: nothing is built" test ! -s "$TMP_ROOT/nvinc-$1/make.log"
+}
+nv_inc_refused missing 'include sub/absent.inc\n' "BitBake may find it elsewhere"
+nv_inc_refused variable "require \${TOPDIR}/conf/sub/nv.inc\\n" "cannot be resolved here"
+nv_inc_refused include-all 'include_all conf/sub/nv.inc\n' "cannot be resolved here"
+printf 'TRUSTED_IMX95_FTPM_NV:append = "x"\n' >"$pi/build/conf/sub/nv.inc"
+nv_inc_refused override-in-inc 'require sub/nv.inc\n' "refusing the line"
+printf 'require nv.inc\n' >"$pi/build/conf/sub/nv.inc"
+nv_inc_refused loop 'require sub/nv.inc\n' "nest deeper than 16"
+rm -rf "$pi/build/conf/auto.conf" "$pi/build/conf/sub"
 
 has_line() {
 	local l
@@ -769,9 +914,18 @@ expect "a wrong artefact hash publishes nothing" nothing_published badhash
 # of the script (bl31, optee-devkit, ftpm and optee, with their flags and
 # continuation lines), whitespace squeezed. This check recomputes it from the
 # files, so a changed pin or flag cannot leave old hashes standing.
-# optee_config_digest [lock [script]]: defaults to the committed files.
+# The NV storage selection is part of it: the TRUSTED_IMX95_FTPM_NV lines of
+# optee-ftpm-flags.inc and the FTPM_TA_STORAGE_ID lines of the fTPM recipe,
+# which the script reads its OP-TEE storage flags and TA storage ID from.
+# optee_config_digest [lock [script [inc [recipe]]]]: defaults to the committed files.
 optee_config_digest() {
-	local lk=${1:-$good} sc=${2:-$sw} l on=0 acc=
+	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} l on=0 acc=
+	while IFS= read -r l || [ -n "$l" ]; do
+		[[ "$l" == TRUSTED_IMX95_FTPM_NV* ]] && acc+="${l//[[:space:]]/ }"$'\n'
+	done <"$inc"
+	while IFS= read -r l || [ -n "$l" ]; do
+		[[ "$l" == "FTPM_TA_STORAGE_ID["* || "$l" == "TRUSTED_IMX95_FTPM_NV ?="* ]] && acc+="${l//[[:space:]]/ }"$'\n'
+	done <"$bb"
 	while IFS= read -r l || [ -n "$l" ]; do
 		# TFA_TAG names TFA_COMMIT (checked at fetch) and reaches no build step.
 		[[ -z "${l//[[:space:]]/}" || "$l" == \#* || "$l" == TFA_TAG=* ]] && continue
@@ -811,7 +965,7 @@ expect "build.md records the digest of the lock file and the script's build step
 edit_optee_pin() { [[ "$1" == OPTEE_COMMIT=* ]] && echo OPTEE_COMMIT=0123456789abcdef0123456789abcdef01234567 || printf '%s\n' "$1"; }
 edit_ftpm_pin() { [[ "$1" == FTPM_COMMIT=* ]] && echo FTPM_COMMIT=0123456789abcdef0123456789abcdef01234567 || printf '%s\n' "$1"; }
 edit_mstpm_pin() { [[ "$1" == MSTPM_COMMIT=* ]] && echo MSTPM_COMMIT=0123456789abcdef0123456789abcdef01234567 || printf '%s\n' "$1"; }
-tied_with() { [ "$(recorded_config_digest)" = "$(optee_config_digest "$1" "$2")" ]; }
+tied_with() { [ "$(recorded_config_digest)" = "$(optee_config_digest "$@")" ]; }
 not_tied_with() { ! tied_with "$@"; }
 for n in optee_pin ftpm_pin mstpm_pin; do
 	lk=$(lockcopy "dg$n" "edit_$n")
@@ -821,12 +975,22 @@ lk=$(lockcopy dgtag edit_rctag)
 expect "the TF-A tag line, which no build step reads, leaves the digest" tied_with "$lk" "$sw"
 lk=$(lockcopy dgtfa edit_unread)
 expect "a changed TF-A commit in the lock fails the digest guard" not_tied_with "$lk" "$sw"
-ftpm_script=$TMP_ROOT/ftpm-script.sh
-: >"$ftpm_script"
-while IFS= read -r l; do
-	printf '%s\n' "${l//TEE_STORAGE_PRIVATE_REE/TEE_STORAGE_PRIVATE_RPMB}" >>"$ftpm_script"
-done <"$sw"
-expect "a changed fTPM flag in the script fails the digest guard" not_tied_with "$good" "$ftpm_script"
+# edited_copy <name> <file> <from> <to>: a copy of the file with from -> to.
+edited_copy() {
+	local l c=$TMP_ROOT/$1
+	: >"$c"
+	while IFS= read -r l || [ -n "$l" ]; do
+		printf '%s\n' "${l//"$3"/"$4"}" >>"$c"
+	done <"$2"
+	cmp -s "$c" "$2" && return 1
+	printf '%s\n' "$c"
+}
+ftpm_script=$(edited_copy ftpm-script.sh "$sw" CFG_PKCS11_TA=y CFG_PKCS11_TA=n)
+expect "a changed OP-TEE flag in the script fails the digest guard" not_tied_with "$good" "$ftpm_script"
+dg_inc=$(edited_copy flags.inc "$nv_inc" '[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n"' '[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y"')
+expect "a changed NV flag set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_inc"
+dg_bb=$(edited_copy ftpm.bb "$nv_bb" '[reefs] = "TEE_STORAGE_PRIVATE_REE"' '[reefs] = "TEE_STORAGE_PRIVATE_RPMB"')
+expect "a changed fTPM storage ID in the recipe fails the digest guard" not_tied_with "$good" "$sw" "$nv_inc" "$dg_bb"
 
 # --- build.md's pin rows follow bsp.lock ----------------------------------------
 # The pin table of build.md states each source's repository and commit as prose.

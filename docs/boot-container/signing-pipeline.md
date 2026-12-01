@@ -73,10 +73,13 @@ The TCM lies in the M7MIX ranges the System Manager grants the M7
 ([system-manager-config/build.md](../system-manager-config/build.md) §5). The DDR window
 (`0x80000000`, survey §5) is not used: the survey's owner question 10.1 (TCM or DDR) is open.
 
-Stays MISSING, never guessed: which of the two addresses the ROM or ELE treats as load and which as
-entry (survey U1, needs IMX95RM); the numeric AHAB core id and image type codes behind SPSDK's names
-(U1); the TCM sizes and ITCM/DTCM split (U2); the container version, `fuse_version` and SRK hash fuse
-values for a real device (U3, as above).
+Now known from IMX95RM Rev. 7: the AHAB core ids (0x1 Cortex-M33, 0x2 Cortex-A55, 0xB Cortex-M7) and
+image types (0x3 executable, 0x4 data, 0x5 OEI, 0x6 ELE firmware) behind SPSDK's names (§13.5, pp. 286-293,
+Tables 47-51; U1); the TCM default of 256 KB ITCM plus 256 KB DTCM and its `M7_CFG` options (§3.2 Table 13,
+pp. 63-64; §32.5.1.42, pp. 1111-1112; U2). Stays MISSING, never guessed: which of the two addresses the ROM or
+ELE treats as load and which as entry (U1; not settled by the facts read from IMX95RM Rev. 7); the container
+version, `fuse_version` and SRK hash fuse values for a real device (U3, as above; the fuse words need the
+i.MX 95 Security Reference Manual, not yet available).
 
 ## HSM custody test
 
@@ -160,8 +163,9 @@ the SRK table hash as `ahab_oem0_srk0_hash.txt` in the same output directory (th
 - The vendor (nxp) record is mandatory and exact: SRK table hash, used SRK id, revoke mask and `NXP_FUSE_VERSION` must all be present and equal the container's own values; absent keys fail closed.
 - The manifest values and the nxp pins are recorded independently of the build, in the release policy file (or the environment), never in the repository: the committed manifest holds `policy:<KEY>` references only. Provisional default, pending the owner's decision on #12.
 
-No policy values are committed. The real values need IMX95RM and the Security Reference Manual
-(not in `docs/references`) and `oem-key-provisioning`: they stay MISSING (test plan §9 Q3).
+No policy values are committed. IMX95RM Rev. 7 gives the field widths (8-bit fuse version, 16-bit SW
+version, SHA-512 SRK hashes; §13.5 Tables 47/48, pp. 288-289, p. 295); the real values need the i.MX 95
+Security Reference Manual (not yet available) and `oem-key-provisioning`: they stay MISSING (test plan §9 Q3).
 `test/ahab_policy_test.sh` (`make ahab-policy-test`, also in `make test`) writes a policy file from
 a test-PKI container's own parsed values in a temp directory, and checks the passing and each
 failing case.
@@ -202,6 +206,7 @@ which check caught it. Verify checks the container against its own SRK table, so
 for the fuse and policy checks (`scripts/ahab/policy-check.sh`).
 
 - The container's anti-rollback `fuse_version` and header version for a real device, and a real
-  device's SRK hash fuse values. Their sources (IMX95RM, the i.MX 95 Security Reference Manual)
-  are not in `docs/references`. See the comments in `container.yaml`.
+  device's SRK hash fuse values. IMX95RM Rev. 7 gives the header version (0x2) and the field widths
+  (§13.5, pp. 286-293); the fuse words need the i.MX 95 Security Reference Manual, not yet available.
+  See the comments in `container.yaml`.
 - HSM signing (go-xkms custody) and the CST cross-check are out of scope here.

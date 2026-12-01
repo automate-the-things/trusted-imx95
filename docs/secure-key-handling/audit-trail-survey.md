@@ -66,7 +66,7 @@ S1 does not show an API that lets an application read or advance the counter for
 
 What this means for the board:
 
-- The counter is made of fuse words, so each advance burns fuse bits, and the count of advances in the board's life is bounded. The exact count on the i.MX 95 is in the Security Reference Manual, which is missing (SPEC.md; §8). The counter cannot be advanced once per log record.
+- The counter is made of fuse words, so each advance burns fuse bits, and the count of advances in the board's life is bounded. RM00284 Rev. 4.5 says Get Info reports a 16-bit chip monotonic counter and an HSM API splits the monotonic-counter fuse words among users (§3.19, p. 80; §3.24, pp. 102-103). The exact count each user gets needs the i.MX 95 Security Reference Manual, which is not yet available (§8). The counter cannot be advanced once per log record.
 - The counter does **not**, on the sources read, anchor the audit chain. An earlier draft proposed writing the current chain head into the audit record of each strict key store update (key generate, import, delete). That record is a log entry outside the key store blob. The counter protects only the blob (and only while it is configured and still advancing, which the caller must confirm, treating any counter warning as a failure; [monotonic-counter-survey.md](monotonic-counter-survey.md) §4). Advancing it authenticates nothing outside the blob, so Linux can keep the current key store and still delete or replace the log history, head included. Signing does not update the key store, so it does not advance the counter either.
 - The counter could anchor the head only through a mechanism that commits the head inside the protected store atomically with the store update, so that one counter advance covers both. No source read here documents such a mechanism. The data storage service below is a candidate, but whether a data object is committed in the same strict operation as a key change, and whether it is covered by the counter, is **unconfirmed** (§8).
 - The key store blob itself is written by NXP's NVM daemon to a directory on the Linux file system (`/etc/ele/` for the ELE on i.MX 95, S1 README Table 2). The enclave encrypts and authenticates it; the counter guards it against rollback. The audit log would sit beside it, not inside it.
@@ -167,7 +167,7 @@ Recommendation, where the sources support one: start with A alone, with a linear
 
 ## 8. What could not be confirmed
 
-- The number of monotonic counter advances the i.MX 95's fuses allow, and whether `hsm_data_storage` advances the counter on each write: in the Security Reference Manual, which is missing.
+- The number of monotonic counter advances the i.MX 95's fuses allow, and whether `hsm_data_storage` advances the counter on each write: needs the i.MX 95 Security Reference Manual, which is not yet available (the counter width and fuse-word split are in RM00284 Rev. 4.5 §3.19, §3.24; see §3).
 - Whether the i.MX 95 enclave can attest one of its own public keys (the audit key) so that a verifier can authenticate it independently of Linux, and which NXP root that evidence chains to (§5).
 - Any mechanism that commits an audit chain head inside the protected key store atomically with a key store update, so that the counter covers it (option C, §4.2, §7). Neither the data storage header nor any other source read here documents one.
 - Whether S1 has an application-usable counter read or increment apart from key store updates: none was found in the headers at `lf-6.6.52-2.2.2`.

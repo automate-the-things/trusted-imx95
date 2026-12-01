@@ -32,7 +32,7 @@ beyond where it shares the commit mechanism with revocation (section 7).
 | S8 | NXP SPSDK, `docs/release_notes.rst` | as S5 | https://github.com/nxp-mcuxpresso/spsdk/blob/master/docs/release_notes.rst | yes |
 | U1 | NXP AN12312 and AN14471 (application notes) | not determined | https://www.nxp.com/docs/en/application-note/AN12312.pdf, https://www.nxp.com/docs/en/application-note/AN14471.pdf | no (HTTP 404 from the survey) |
 | U2 | NXP CST 3.1.0 user guide (`CST_UG.pdf`) | 3.1.0 | NXP download, login required | no |
-| U3 | i.MX 95 Security Reference Manual and IMX95RM | not determined | NDA | no |
+| U3 | i.MX 95 Security Reference Manual and IMX95RM | IMX95RM Rev. 7; SRM not determined | NDA | no at survey time; IMX95RM held by the owner since 2026-11-30, SRM still missing |
 
 ## 3. The AHAB key model on the i.MX 95
 
@@ -143,14 +143,15 @@ Notes:
   commit any revoke bit an image happens to carry. The row should commit only the bits it means, and only from a
   release step that the owner has approved (question 4).
 - The SPEC ties the anti-rollback floor to RM00284 §3.24 (the monotonic counter) and to the AHAB version field. How
-  the 8-bit fuse version maps to fuse words on the i.MX 95, and how many increments it allows, is in the i.MX 95
-  reference manuals, which are not public (section 8).
+  the 8-bit fuse version maps to fuse words on the i.MX 95, and how many increments it allows, is only partly answered:
+  IMX95RM Rev. 7, held since 2026-11-30, gives 16 monotonic fuse bits for firmware versions (§13.5 Tables 47/48,
+  pp. 288-289; §13.12.2, p. 303); the fuse words need the Security Reference Manual, still missing (section 8).
 
 ## 8. What could not be confirmed
 
 | Item | Why | Where it would be confirmed |
 |------|-----|-----------------------------|
-| i.MX 95 SRK hash fuse words, their lock, and the revoke fuse bits | Not in any public source we reached | i.MX 95 Security Reference Manual and IMX95RM (NDA; listed as missing in docs/references/README.md) |
+| i.MX 95 SRK hash fuse words, their lock, and the revoke fuse bits | Known: OEM_SRKH and OEM_PQC_SRKH are SHA-512 digests; container flags carry SRK set (bits 0-3), index (bits 4-5) and revoke mask (bits 8-11), and the enclave burns revokes (IMX95RM Rev. 7 §13.5, pp. 289-291, p. 295, p. 298). Open: the fuse word numbers | Needs the i.MX 95 Security Reference Manual, not yet available |
 | Whether the enclave refuses a revoke mask that includes the SRK signing the same container, and whether all four SRKs can be revoked | Not stated in the sources reached; our section 4 reasoning assumes the revoking container must use a surviving SRK | as above |
 | Whether the i.MX 95 has more than one OEM SRK set (for example a post-quantum set beside the classical one), and which sets it accepts | SPSDK models several sets per family (S5), but we did not trace the i.MX 95 family data | SPSDK family database for `mx95`; the SRM |
 | Whether there is any SGK-level revocation | No public source we reached mentions one | the SRM; CST user guide |

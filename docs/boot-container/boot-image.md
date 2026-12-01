@@ -49,8 +49,10 @@ load address and entry point equal the values above.
 
 The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out
 ([m7-load-path-survey.md](m7-load-path-survey.md) §3, §5). The order and the grouping into containers
-are a default: the boot ROM's order of copy, authenticate and start is **missing** (IMX95RM, see
-[architecture.md](architecture.md) "Missing"). `scripts/ahab/container-manifest.yaml` (the policy
+are a default. The boot ROM's order is now known: it loads a container set, has the enclave verify it, then
+jumps. The set is the NXP/ELE container, an optional V2X container, then the mandatory OEM container (the
+Cortex-M33 System Manager, OEI, DDR firmware, optional Cortex-A55 images, the Cortex-M7 image, which the M33 ROM
+loads) (IMX95RM Rev. 7 §13.5, pp. 286-293, Tables 47-51; §13.12.3, pp. 305-308). `scripts/ahab/container-manifest.yaml` (the policy
 checker's manifest, #12) describes a different split (an NXP container, then an M7-only OEM container,
 then a data-only A55 container); this image does not satisfy it and is not checked against it.
 
@@ -131,8 +133,10 @@ before reading its click-through licence; it built nothing from it and deleted i
 from any other NXP-licensed repository is in this repository.
 
 The address facts the entry relies on stay as before: load `0x00000000`, the M7's own view of its TCM, and
-entry `0x303C0000` (survey §3, §5). The TCM size and split and whether the TCM needs ECC initialisation
-before it is written are **unconfirmed** (survey U2, IMX95RM not read).
+entry `0x303C0000` (survey §3, §5). The TCM is 256 KB ITCM plus 256 KB DTCM by default, ITCM at `0x303C0000`
+in the M33's view; `M7_CFG` TCM_SIZE can change the split only while the M7 TCM-size fuse is unblown and the M7 is
+held in reset (IMX95RM Rev. 7 §3.2 Table 13, pp. 63-64, p. 77; §32.5.1.42, pp. 1111-1112). Whether the TCM needs
+ECC initialisation before it is written stays **unconfirmed** (not in the facts read from IMX95RM Rev. 7).
 
 ## What the test checks
 
@@ -177,8 +181,9 @@ image starts on this board at its silicon revision; it says nothing about the si
 OEM-open device holds no SRK hash (§7 there). Nothing in this repository does it, and the test PKI image
 cannot pass a closed device, whose fuses hold another SRK hash. What it would add to the host checks:
 whether the enclave accepts the container order and entry layout chosen above, whether each core starts
-at the stated address, and what the event log says. Each of those is unconfirmed until IMX95RM and the
-Security Reference Manual are read.
+at the stated address, and what the event log says. IMX95RM Rev. 7 gives the container order and the ROM's
+load, verify and jump sequence (§13.5, §13.12.3); the board run is still what confirms them on this board. The
+per-life-cycle rules need the i.MX 95 Security Reference Manual, which is not yet available.
 
 ## Left open
 

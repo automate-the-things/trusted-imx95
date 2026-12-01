@@ -248,8 +248,10 @@ threat model for RPMsg.
 
 1. The TRDC registers the SM tool generates for `mx95frdm` were not read;
    section 4.2 is our reading of the configuration file, not of the generated
-   `config_trdc.h` or of the TRDC chapter of the reference manual (IMX95RM,
-   listed as missing in SPEC.md).
+   `config_trdc.h` or of the TRDC chapter of the reference manual. IMX95RM
+   Rev. 7 is now held: ten TRDCs with 16 domain IDs each, and DAC_W0 is
+   CM7_AHBP (§11.2, pp. 254-259, p. 262); section 4.2 was not yet checked
+   against it.
 2. Whether NXP's FRDM configuration lets Linux start or stop the M7. The
    configuration grants Linux only LMM notifications on LM1 [S1], but the
    Linux driver `imx_rproc.c` could not be read from the survey.
