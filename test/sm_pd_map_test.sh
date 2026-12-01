@@ -72,6 +72,7 @@ NPU OWNER
 VPU OWNER
 EOF
 cp "$t/cfg/fake.cfg" "$t/fake.cfg.keep"
+cp "$t/dev/device.cfg" "$t/device.cfg.keep"
 
 # map_with <index> <replacement line or empty>: the committed map with the row
 # of that rm_index replaced (or dropped when empty), into $t/power-domains.txt.
@@ -96,6 +97,8 @@ row() {
 pdc() { run bash "$pc" "$t/power-domains.txt" "${1:-$t/cfg/fake.cfg}"; }
 # cfg_edit <sed expression>: the fake cfg, edited, back in place.
 cfg_edit() { sed "$1" "$t/fake.cfg.keep" >"$t/cfg/fake.cfg"; }
+# dev_edit <sed expression>: the fake device file, edited, back in place.
+dev_edit() { sed "$1" "$t/device.cfg.keep" >"$t/dev/device.cfg"; }
 
 # shellcheck disable=SC2016 # expands in the child shell
 expect "the committed map has 23 slice rows" bash -c '[ "$(bash "$1" --print "$2" | wc -l)" = 24 ]' _ "$pc" "$real_map"
@@ -192,6 +195,45 @@ printf '# fake\nPD_M7 start=2, stop=1\n' >"$t/m7-grants.txt"
 pdc
 check "owner: an M7 PD line without start=1, stop=2 fails" 1 "pd-map: OWNER PD_M7 is M7 in the map, but m7-grants.txt has no 'PD_M7 ... start=1, stop=2' line"
 cp "$TMP_ROOT/m7.keep" "$t/m7-grants.txt"
+
+# Owners against the cfg, for every agent. The two mutants of the map: an
+# AP-NS slice moved to SM, and an SM slice moved to AP-NS.
+r=$(row 18)
+map_with 18 "${r/ AP-NS IMX95RM/ SM IMX95RM}"
+pdc
+check "owner: AP-NS slice NETC moved to SM in the map fails" 1 "pd-map: OWNER PD_NETC is SM in the map, but fake.cfg gives it to AP-NS" "pd-map: FAILED"
+r=$(row 22)
+map_with 22 "${r/ SM IMX95RM/ AP-NS IMX95RM}"
+pdc
+check "owner: SM slice WAKEUP moved to AP-NS in the map fails" 1 "pd-map: OWNER PD_WAKEUP is AP-NS in the map, but fake.cfg gives it to no agent (SM)" "pd-map: FAILED"
+r=$(row 8)
+map_with 8 "${r/ AP-S IMX95RM/ SM IMX95RM}"
+pdc
+check "owner: AP-S slice A55C3 moved to SM in the map fails" 1 "pd-map: OWNER PD_A55C3 is SM in the map, but fake.cfg gives it to AP-S"
+cp "$real_map" "$t/power-domains.txt"
+# Mutants of the cfg, the map left as committed.
+cfg_edit '/^NETC0 OWNER$/d;s/^A55C0 OWNER$/&\nNETC0 OWNER/'
+pdc
+check "owner: NETC0 granted to AP-S in the cfg fails" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to AP-S"
+cfg_edit 's/^A55C0 OWNER$/&\nNETC0 OWNER/'
+pdc
+check "owner: NETC0 granted to two agents in the cfg fails" 1 "pd-map: OWNER PD_NETC: fake.cfg gives it to more than one agent (AP-S AP-NS)"
+cfg_edit 's/^NETC0 OWNER$/NETC0 perm=none, api=none/'
+pdc
+check "owner: NETC0 with api=none in the cfg leaves NETC to SM and fails" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+cfg_edit 's|^include ../dev/device.cfg$|include ../dev/absent.cfg|'
+pdc
+check "a missing include fails" 1 "cannot read absent.cfg (included or given)"
+cp "$t/fake.cfg.keep" "$t/cfg/fake.cfg"
+dev_edit '/^PD_WAKEUP:$/d'
+pdc
+check "owner: WAKEUP not defined empty, LPUART3 gives it to M7, fails" 1 "pd-map: OWNER PD_WAKEUP is SM in the map, but fake.cfg gives it to M7"
+dev_edit 's/MBC_V0=0, \\$/MBC_V0=0,/'
+pdc
+check "owner: a broken continuation leaves VPU to SM and fails" 1 "pd-map: OWNER PD_VPU is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+cp "$t/device.cfg.keep" "$t/dev/device.cfg"
+pdc
+check "clean: the fake tree restored passes again" 0 "pd-map: OK (23 slices"
 
 # Cite.
 r=$(row 18)
