@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""vendor-cite-check.py [--root DIR]
+
+Every NXP document the docs cite is in the references index
+(docs/references/README.md), and every revision they cite is the index's.
+
+The docs are every Markdown file under docs/, plus README.md and ROADMAP.md.
+A citation is a document ID (the ID table below) in the text of a line outside
+fenced code; inline code, link targets and bare URLs are not citations (a URL
+or path that holds the ID names a file, it does not cite the document). The
+Markdown rules are scripts/check-doc-links.py's, imported as
+scripts/docs-check.py imports them.
+
+The index is every ID in a table of docs/references/README.md and every ID in
+its "Missing documents" and "Cited, not held" sections. The index gives an ID a
+revision when a `Rev. N` (or `Rev N`) follows the ID in the same table row,
+list item or paragraph, before the next ID. Revisions compare with trailing
+`.0` parts dropped: Rev. 7 and Rev 7.0 are the same.
+
+Checks, one output line each (PASS, FAIL or INFO <check>: <detail>):
+
+- indexed: every cited ID is in the index. A miss FAILs, naming the ID and
+  each file:line that cites it.
+- revision: every `<ID> Rev. <N>` citation (also `Rev <N>`, `<ID>, Rev. <N>`)
+  cites the index's revision. A mismatch FAILs, naming file:line and both
+  revisions; an index that gives one ID two revisions FAILs. An ID the index
+  gives no revision for, cited with one, is INFO.
+- unused: an index entry no doc cites is INFO, never FAIL.
+- self: the index file is not scanned as a citer of itself.
+
+The last line is `SUMMARY vendor-cite: PASS|FAIL`. Output names files and
+lines, never the text around a citation. Exit status: 0 when every check
+passes, 1 when one fails, 2 on a usage error or a missing index.
+"""
+
+import argparse
+import importlib.util
+import os
+import re
+import sys
+
+sys.dont_write_bytecode = True  # the import below leaves no __pycache__ in the tree
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("check_doc_links", os.path.join(HERE, "check-doc-links.py"))
+links = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(links)
+
+# The NXP document IDs, one table: (what, pattern). A match is the document's ID.
+ID_TABLE = (
+    ("reference manual, RM + 5 digits", r"\bRM\d{5}\b"),
+    ("application note, AN + 5 digits", r"\bAN\d{5}\b"),
+    ("user manual, UM + 5 digits", r"\bUM\d{5}\b"),
+    ("user guide, UG + 5 digits", r"\bUG\d{5}\b"),
+    ("i.MX 95 reference manual", r"\bIMX95RM\b"),
+    ("i.MX 95 data sheet", r"\bIMX95CEC\b"),
+    ("i.MX 95 Security Reference Manual, by its name", r"\bSecurity Reference Manual\b"),
+)
+ID = re.compile("|".join(f"(?:{p})" for _, p in ID_TABLE))
+# A revision after an ID: `Rev. 7`, `Rev 7`, `Rev.7`, `Rev. 4.5`.
+REV = re.compile(r"\bRev\.?\s*(\d+(?:\.\d+)*)")
+# A cited revision: the ID, an optional comma, then the revision.
+CITED_REV = re.compile(r"(?:" + ID.pattern + r"),?\s+" + REV.pattern)
+URL = re.compile(r"<?\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s>)]*>?")
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+INDEX = os.path.join("docs", "references", "README.md")
+INDEX_SECTIONS = ("missing documents", "cited, not held")
+
+
+def norm(rev):
+    """A revision with trailing .0 parts dropped: 7.0 -> 7, 4.50 stays 4.50."""
+    parts = rev.split(".")
+    while len(parts) > 1 and parts[-1] == "0":
+        parts.pop()
+    return ".".join(parts)
+
+
+def blank(text, start, end):
+    return text[:start] + " " * (end - start) + text[end:]
+
+
+def prose(line):
+    """The line with inline code, link targets and bare URLs blanked out.
+
+    Blanking keeps the columns, so the ID and revision patterns see the
+    citation text exactly where it was."""
+    text = links.CODE_SPAN.sub(lambda m: " " * len(m.group(0)), line)
+    d = links.REF_DEF.match(text)
+    if d:
+        g = 2 if d.group(2) is not None else 3
+        text = blank(text, d.start(g), d.end(g))
+    for m in links.LINK.finditer(text):
+        text = blank(text, m.start(1), m.end(1))
+    for m in URL.finditer(text):
+        text = blank(text, m.start(), m.end())
+    return text
+
+
+def outside_fences(path):
+    """(lineno, prose) for each line outside fenced code."""
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    fenced = False
+    for lineno, line in enumerate(lines, 1):
+        if links.FENCE.match(line):
+            fenced = not fenced
+        elif not fenced:
+            yield lineno, prose(line)
+
+
+def doc_files(root):
+    """The docs, relative to root: README.md, ROADMAP.md, docs/**/*.md."""
+    found = [n for n in ("README.md", "ROADMAP.md") if os.path.isfile(os.path.join(root, n))]
+    for dirpath, dirnames, filenames in os.walk(os.path.join(root, "docs")):
+        dirnames.sort()
+        for f in sorted(filenames):
+            if f.endswith(".md"):
+                found.append(os.path.relpath(os.path.join(dirpath, f), root))
+    return found
+
+
+def heading(line):
+    """(level, title) of an ATX heading, or None."""
+    m = links.HEADING.match(line)
+    if not m:
+        return None
+    return len(line) - len(line.lstrip("#")), m.group(1).strip().lower()
+
+
+def index_units(path):
+    """(first lineno, text) of each index unit: a table row, a list item with
+    its continuation lines, or a paragraph, when it is a table row or sits in
+    an index section."""
+    units, cur, section = [], None, None
+    for lineno, text in outside_fences(path):
+        h = heading(text)
+        if h:
+            cur = None
+            level, title = h
+            if section and level <= section:
+                section = None
+            if title in INDEX_SECTIONS and section is None:
+                section = level
+            continue
+        if not text.strip():
+            cur = None
+        elif text.lstrip().startswith("|"):
+            units.append([lineno, text, True])
+            cur = None
+        elif LIST_ITEM.match(text) or cur is None:
+            cur = [lineno, text, section is not None]
+            units.append(cur)
+        else:
+            cur[1] += " " + text
+    return [(n, t) for n, t, keep in units if keep]
+
+
+def read_index(path):
+    """{id: [(lineno, revision or None)]} from the index file."""
+    entries = {}
+    for lineno, text in index_units(path):
+        found = list(ID.finditer(text))
+        for i, m in enumerate(found):
+            stop = found[i + 1].start() if i + 1 < len(found) else len(text)
+            r = REV.search(text, m.end(), stop)
+            entries.setdefault(m.group(0), []).append((lineno, r.group(1) if r else None))
+    return entries
+
+
+def cites(root, rel):
+    """(id, lineno, revision or None) for each citation in a doc."""
+    for lineno, text in outside_fences(os.path.join(root, rel)):
+        revs = {m.start(): m.group(m.lastindex) for m in CITED_REV.finditer(text)}
+        for m in ID.finditer(text):
+            yield m.group(0), lineno, revs.get(m.start())
+
+
+def check(root):
+    """The output lines and whether every check passed."""
+    index_path = os.path.join(root, INDEX)
+    index = read_index(index_path)
+    out, ok = [], True
+    cited = {}
+    files = [f for f in doc_files(root) if os.path.normpath(f) != INDEX]
+    for rel in files:
+        for doc, lineno, rev in cites(root, rel):
+            cited.setdefault(doc, []).append((rel, lineno, rev))
+
+    misses = [d for d in sorted(cited) if d not in index]
+    for d in misses:
+        where = ", ".join(f"{rel}:{n}" for rel, n, _ in cited[d])
+        out.append(f"FAIL indexed: {d} is not in {INDEX}; cited at {where}")
+    if misses:
+        ok = False
+    else:
+        out.append(f"PASS indexed: {len(cited)} cited IDs, all in {INDEX}")
+
+    bad = 0
+    for d in sorted(index):
+        revs = {}
+        for n, r in index[d]:
+            if r is not None:
+                revs.setdefault(norm(r), []).append((n, r))
+        if len(revs) > 1:
+            bad += 1
+            given = "; ".join(f"Rev. {v[0][1]} at {INDEX}:{v[0][0]}" for v in revs.values())
+            out.append(f"FAIL revision: the index gives {d} more than one revision: {given}")
+            continue
+        want = next(iter(revs.values()))[0][1] if revs else None
+        for rel, n, rev in cited.get(d, []):
+            if rev is None:
+                continue
+            if want is None:
+                out.append(f"INFO revision: {rel}:{n} cites {d} Rev. {rev}; the index gives {d} no revision")
+            elif norm(rev) != norm(want):
+                bad += 1
+                out.append(f"FAIL revision: {rel}:{n} cites {d} Rev. {rev}; the index gives Rev. {want}")
+    if bad:
+        ok = False
+    else:
+        n = sum(1 for d in cited for _, _, r in cited[d] if r is not None)
+        out.append(f"PASS revision: {n} revision citations agree with the index")
+
+    unused = [d for d in sorted(index) if d not in cited]
+    for d in unused:
+        out.append(f"INFO unused: {d} is in the index at {INDEX}:{index[d][0][0]}; no doc cites it")
+    out.append(f"PASS unused: {len(index) - len(unused)} of {len(index)} index entries are cited")
+    out.append(f"PASS self: {INDEX} is the index and is not scanned as a citer ({len(files)} docs scanned)")
+    out.append(f"SUMMARY vendor-cite: {'PASS' if ok else 'FAIL'}")
+    return out, ok
+
+
+def main(argv):
+    repo = os.path.dirname(HERE)
+    p = argparse.ArgumentParser(
+        prog="vendor-cite-check.py",
+        description="Check that every NXP document the docs cite is in docs/references/README.md "
+        "and that every cited revision matches it. Exit 0 pass, 1 fail, 2 usage error or no index.")
+    p.add_argument("--root", default=repo, metavar="DIR", help="the repository tree to check (default: this repository)")
+    args = p.parse_args(argv)
+    root = os.path.abspath(args.root)
+    if not os.path.isfile(os.path.join(root, INDEX)):
+        print(f"vendor-cite-check: {INDEX} not found under {args.root}", file=sys.stderr)
+        return 2
+    try:
+        out, ok = check(root)
+    except (OSError, UnicodeDecodeError) as err:
+        print(f"vendor-cite-check: {err}", file=sys.stderr)
+        return 2
+    print("\n".join(out))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
