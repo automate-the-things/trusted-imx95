@@ -410,6 +410,20 @@ ok "inconclusive REST status: FAIL names it" has "$out" "FAIL rest GET /api/v1/k
 ok "inconclusive REST status: SUMMARY FAIL" has "$out" "SUMMARY netface: FAIL"
 stop_fake
 
+# an auth route that accepts the unauthenticated request, then closes or resets
+# with no answer and no TLS alert: no status, nothing proven (review of #303)
+for mode in close reset; do
+	setup "$mode"
+	start_fake "$mode"
+	run_nf --phases rest --routes "$(short_routes)"
+	out=$tmp/$C/out
+	ok "$mode after the request: exit 1" [ "$RC" = 1 ]
+	ok "$mode after the request: FAIL, not a refusal" has "$out" "FAIL rest GET /api/v1/keys (no certificate): no HTTP status and no client-certificate alert from the server"
+	ok "$mode after the request: no PASS without a certificate" lacks "$out" "PASS rest GET /api/v1/keys (no certificate)"
+	ok "$mode after the request: the throwaway certificate still refused by an alert" has "$out" "PASS rest GET /api/v1/keys (throwaway-CA certificate): refused at the TLS layer"
+	stop_fake
+done
+
 # a flood that never held a connection
 setup noconn
 start_fake good

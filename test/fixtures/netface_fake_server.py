@@ -27,6 +27,7 @@ import argparse
 import os
 import socket
 import ssl
+import struct
 import sys
 import threading
 
@@ -111,6 +112,14 @@ class Fake:
                         break
                     data += chunk
                 line = data.split(b"\r\n", 1)[0].decode("latin-1").split()
+                has_cert = conn.getpeercert(binary_form=True) is not None
+                if self.args.mode in ("close", "reset") and not has_cert and len(line) >= 2:
+                    if line[1].split("?", 1)[0] not in PUBLIC:
+                        # accepted the request, then no answer: a close
+                        # (empty reply) or a TCP reset, never a TLS alert
+                        if self.args.mode == "reset":
+                            conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                        return
                 if len(line) < 2:
                     code = 400
                 else:
@@ -145,7 +154,7 @@ def main():
     p.add_argument("--cert", required=True)
     p.add_argument("--key", required=True)
     p.add_argument("--ready", required=True)
-    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd"])
+    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd", "close", "reset"])
     p.add_argument("--flood-at", type=int, default=4)
     p.add_argument("--state", default=".")
     p.add_argument("--fd-dir", default="")

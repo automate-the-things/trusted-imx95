@@ -450,12 +450,50 @@ nf_curl() {
 	[ "$addr" = "$host" ] || a+=(--connect-to "$hostu:$port:$addru:$port")
 	[ $# -lt 6 ] || a+=(--cert "$5" --key "$6")
 	case $m in POST | PUT | PATCH) a+=(-H 'Content-Type: application/json' --data '{}') ;; esac
-	code=$(curl "${a[@]}" "$scheme://$hostu:$port$pth" 2>>"$nf_dir/curl.err")
+	# this call's stderr in curl.last (nf_judge reads the TLS alert from it),
+	# every call's in curl.err
+	code=$(curl "${a[@]}" "$scheme://$hostu:$port$pth" 2>"$nf_dir/curl.last")
 	rc=$?
+	cat "$nf_dir/curl.last" >>"$nf_dir/curl.err" 2>/dev/null
 	printf '%s %s' "${code:-000}" "$rc"
 }
 
 # nf_judge <label> <class> <code> <rc>: the verdict of one unauthenticated request
+# nf_alerted: the last curl call's stderr names a TLS alert from the server
+# about the client certificate (OpenSSL's text for certificate required, bad
+# certificate, unknown CA, certificate unknown, access denied)
+nf_alerted() {
+	case $(nf_alert_text) in
+	*"alert certificate required"* | *"alert bad certificate"* | *"alert unknown ca"* | \
+		*"alert certificate unknown"* | *"alert access denied"*) return 0 ;;
+	esac
+	return 1
+}
+nf_alert_text() {
+	local err=""
+	[ ! -r "$nf_dir/curl.last" ] || err=$(tr '\n' ' ' <"$nf_dir/curl.last")
+	printf '%s' "${err:0:160}"
+}
+# nf_probe: nf_curl, and when it ends with no status and no alert in the TLS
+# exchange (a request body written after the server's alert fails with rc 55
+# before curl reads the alert), one bodyless GET with the same credentials:
+# a TLS-layer refusal does not depend on the method. Only an alert in that
+# re-probe counts (nf_judge reads curl.last); anything else stays inconclusive.
+nf_probe() {
+	local res a
+	res=$(nf_curl "$@")
+	case ${res% *}:${res#* } in
+	000:35 | 000:55 | 000:56)
+		if ! nf_alerted && [ "$3" != GET ]; then
+			a=("$@")
+			a[2]=GET
+			nf_curl "${a[@]}" >/dev/null
+		fi
+		;;
+	esac
+	printf '%s' "$res"
+}
+
 nf_judge() {
 	local label=$1 cls=$2 code=$3 rc=$4
 	case $code in
@@ -475,8 +513,19 @@ nf_judge() {
 		return
 		;;
 	esac
+	# no HTTP status: a PASS needs the server's TLS alert about the client
+	# certificate (nf_alerted). An empty reply, a reset, a timeout or any other
+	# handshake failure proves nothing.
 	case $rc in
-	35 | 52 | 55 | 56 | 16 | 92) nf_pass "$label: refused at the TLS layer (curl rc $rc)" ;;
+	35 | 55 | 56)
+		if nf_alerted; then
+			nf_pass "$label: refused at the TLS layer (curl rc $rc: $(nf_alert_text))"
+			return
+		fi
+		;;
+	esac
+	case $rc in
+	35 | 52 | 55 | 56 | 16 | 92) bi_fail "$label: no HTTP status and no client-certificate alert from the server (curl rc $rc): inconclusive, nothing proven" ;;
 	51 | 58 | 60 | 77 | 83) bi_fail "$label: TLS problem on this side (curl rc $rc): check --tls-ca and the host name; nothing proven" ;;
 	6 | 7 | 28) bi_fail "$label: no answer (curl rc $rc)" ;;
 	*) bi_fail "$label: curl rc $rc, no HTTP status" ;;
@@ -495,9 +544,9 @@ phase_rest() {
 		u=$(nf_path "$pth")
 		[ -n "$NF_PROBE_PATH" ] || [ "$cls" != auth ] || [ "$m" != GET ] || NF_PROBE_PATH=$u
 		[ "$pth" != /ui/ ] || cls=public
-		res=$(nf_curl https "$rest_port" "$m" "$u")
+		res=$(nf_probe https "$rest_port" "$m" "$u")
 		nf_judge "rest $m $pth (no certificate)" "$cls" "${res% *}" "${res#* }"
-		res=$(nf_curl https "$rest_port" "$m" "$u" "$nf_dir/throwaway-client.crt" "$nf_dir/throwaway-client.key")
+		res=$(nf_probe https "$rest_port" "$m" "$u" "$nf_dir/throwaway-client.crt" "$nf_dir/throwaway-client.key")
 		nf_judge "rest $m $pth (throwaway-CA certificate)" "$cls" "${res% *}" "${res#* }"
 	done
 	res=$(nf_curl http "$rest_port" GET "${NF_PROBE_PATH:-/}")
