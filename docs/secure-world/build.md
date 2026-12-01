@@ -220,14 +220,20 @@ secure-world-build: reproducible, two clean builds identical, <out>:
 ```
 
 `test/secure_world_build_test.sh` covers a match and a difference with stubbed builds (no network). The table
-below is filled from a `make secure-world` run with the toolchain and network access, or from the `secure-world-build`
-CI job; until then the two-build check has not run against the real sources. The BSP stays provisional as `bsp.lock`
-says (release `lf-6.18.37-2.1.0`, #14 Q2).
+below comes from two `make secure-world` runs on 2026-12-01 (#306), one per fTPM NV selection
+(`TRUSTED_IMX95_FTPM_NV=reefs` and `=rpmb`), with work and output directories outside the checkout. Each run printed
+`reproducible, two clean builds identical`, so builds 1 and 2 of a run share the hashes below. The generated
+`conf.mk` of both OP-TEE builds (`<work dir>/build-{1,2}/build/optee/conf.mk` and `optee-devkit/conf.mk`) reads
+`CFG_INSECURE=n`, `CFG_ENABLE_EMBEDDED_TESTS=n` and `CFG_WITH_SOFTWARE_PRNG=y`
+([Production configuration](#production-configuration-306)). The BSP stays provisional as `bsp.lock` says (release
+`lf-6.18.37-2.1.0`, #14 Q2).
 
-| Build | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
-|---|---|---|
-| 1 | not yet recorded | not yet recorded |
-| 2 | not yet recorded | not yet recorded |
+| fTPM NV | Builds | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
+|---|---|---|---|
+| `reefs` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `76eb6af39268015064a0dd37aa38eaec24b9b055ded20ef6f1eea90ed7e4996b` |
+| `rpmb` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `c9f5fe9e839de3344e44a294d43036afdb61d46710b8c832829eddaf821e0e84` |
+
+`bl31.bin` does not depend on the OP-TEE flags or the NV selection, so it is the same in both rows.
 
 The hashes belong to one build configuration, pinned by a digest that `test/secure_world_build_test.sh` recomputes:
 every non-comment, non-blank line of `secure-world/bsp.lock` but `TFA_TAG` (it names `TFA_COMMIT`, is checked at
@@ -236,7 +242,7 @@ array, the `vmake` environment allow-list and every `vmake` build step (`bl31`, 
 and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines of
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (owner ruling 1234; the boot container's `tee.bin` and the image's OP-TEE select the same
-storage). The hashes above are for the default selection, `reefs`.
+storage). The table has one row per selection; `reefs` is the default.
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
