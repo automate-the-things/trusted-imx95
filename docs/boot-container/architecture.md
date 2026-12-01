@@ -69,6 +69,114 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
 - The device's life cycle moves from OEM open to OEM closed through the enclave (RM00284 §3.23). What closing
   the life cycle changes for the verification of a container is not settled here (see [Missing](#missing)).
 
+## Security constraints
+
+These are this project's design constraints for the boot container, not vendor statements. Where a constraint is not
+met yet, it says so; an unmet constraint is an open finding, never a waived one. The platform image's boot-chain,
+update and irreversible-step constraints are in
+[platform-image/architecture.md](../platform-image/architecture.md#security-constraints); the secure world's debug and
+rollback constraints are in [secure-world/architecture.md](../secure-world/architecture.md#security-constraints).
+
+### Keys and custody
+
+- The device holds no signing key, only the fused SRK hash. Every SRK and signing key stays in the HSM
+  ([Signing](#signing)); a build host holds public keys only
+  ([signing-pipeline.md](signing-pipeline.md#hsm-custody-test)).
+- All four SRKs are generated and in custody before their hash is fused. The spare SRKs do not share custody with the
+  active one, and at least one is kept offline.
+- The SRK keys only certify subordinate signing keys and are otherwise kept offline; images are signed with a
+  subordinate key under the active SRK.
+- No SRK hash is fused before the i.MX 95 Security Reference Manual has been read for the fuse words concerned (see
+  [Missing](#missing)).
+
+### Test PKI separation
+
+- No test private key is ever committed; test keys are generated per run and deleted with the run's work directory
+  ([signing-pipeline.md](signing-pipeline.md#how-to-run)). The fuse scripts the signing tool writes are deleted unread
+  and never run.
+- Test keys and their files carry a test-only marker in their names. A test-only SRK hash is never a value for a
+  device's fuses.
+- The build recomputes the SRK table hash from the image it signed. A production build fails if that hash is on the
+  deny-list of known test and example SRK hashes, or if it differs from the recorded production hash; a test build
+  fails unless the hash is on the test list. The vendor container is checked against its own pinned record, never
+  against the OEM values ([signing-pipeline.md](signing-pipeline.md#policy-check)). The deny-list and the build-time
+  recompute are **not implemented yet**.
+- The test PKI mirrors the production structure (certificate-authority flags, subordinate keys), so that a test pass
+  says something about the production layout.
+
+### Release acceptance
+
+- A container is accepted on host checks against an SRK hash and policy record approved independently of the build and
+  kept outside it. The build's own output is never the reference, and a missing record is a rejection
+  ([signing-pipeline.md](signing-pipeline.md#policy-check)). The reference values state explicitly that no SRK is
+  revoked and what the current floor is.
+- The host checks C2 to C4 (wrong SRK table, revoked key, lower version) are policy checks only; a board does not
+  confirm them until it is closed.
+- A board run while OEM open is diagnostic only, never evidence of the signing root
+  ([boot-image.md](boot-image.md#what-step-c-on-the-board-would-check)). Before close, the SRK hash is fused while
+  open and a signed image must boot with an empty enclave event log (IMX95RM Rev. 7 §13.17). Any board run is the
+  owner's call.
+- An event-log decoder reports an unknown event code raw, never drops it, and a pass/fail verdict fails on any unknown
+  code. The decoder uses the i.MX 95 life-cycle decode, not another chip's.
+- Writing a container to a board's boot media writes only the known-good file that has booted, identified by its
+  SHA-256. A known-good container is kept beside every candidate. Board tooling runs with fuse scripts disabled, and
+  enclave tooling runs only read commands (information, events, fuse reads).
+- On a device, the first OEM container carries the OEI, the System Manager, the Cortex-M7 image and the SPL; the test
+  layout of [boot-image.md](boot-image.md#containers-and-order-default) is a default that does not do so yet. The OEM
+  SRK hash is never compared with the vendor container's.
+- The silicon revision of the target is confirmed before the first signed image is made for it.
+
+### Commits, revocation and the version floor
+
+- `fuse_version` stays at 0 until the fuse word for the OEM floor is confirmed (IMX95RM Rev. 7 §13.5). It is a
+  security epoch: it is raised only for a security fix, never per release. The build sets `fuse_version` and
+  `sw_version` explicitly in every container, never by default.
+- A floor is committed only after the recovery image is at or above the new floor, and only after the new image has
+  booted and been marked good ([platform-image/architecture.md](../platform-image/architecture.md#irreversible-steps)).
+- An SRK is revoked only on a confirmed or suspected compromise, since the number of revocations is small and each is
+  permanent; a planned retirement switches the subordinate key instead. The revoking image is signed by a surviving
+  SRK and has booted on every board before the commit.
+- A commit names only the bits it intends, chosen and reviewed per release bit by bit, never a broad mask. The
+  enclave-firmware bit is committed only with a pinned, tested firmware package. Commits come from an owner-approved
+  release step, are never scripted or automatic, and are never made on development boards.
+- A revocation also changes which keys can authenticate debug; that is reviewed with the revocation.
+- Each release records the enclave firmware package it shipped with alongside its `fuse_version`.
+- Fuses that disable serial download or fix the boot mode are written only with the owner's approval.
+
+### Vendor firmware
+
+- The enclave firmware binary is never committed and never released on its own. It is fetched only after explicit
+  acceptance of its licence and is pinned by SHA-256 ([boot-image.md](boot-image.md#inputs-and-their-pins)); the build
+  never unpacks it by itself.
+
+### Cortex-M7 load path
+
+- The Cortex-M7 image is loaded from the signed boot container and started before any Cortex-A55 code runs; the A55
+  never runs while the M7 is stopped or not yet started.
+- Loading the M7 from Linux (remoteproc) or from a U-Boot command is rejected; the M7 is updated only by replacing the
+  boot image. Linux holds no more than notification rights over the M7's logical machine
+  ([system-manager-config/architecture.md](../system-manager-config/architecture.md#security-constraints)).
+- **Blocked:** an older signed M7 image with the same `fuse_version` still loads, so no rollback claim is made for the
+  M7 image until a floor that covers it exists.
+
+### Product U-Boot
+
+- The closed build has no stored or writable environment, no command line, and a boot command that runs only the
+  authenticated path, with no scan of arbitrary media. Legacy image formats are off, FIT signature checks are on and
+  FIT configurations are signed, with the FIT key held in an HSM.
+- The closed build carries no fuse, life-cycle close, serial-download, USB mass-storage or DFU command. Appending
+  boot arguments is a debug-build setting only; the kernel command line comes only from authenticated data.
+- Every authentication failure ends in a halt or a reset, never a shell. The tamper cases are run against the closed
+  build before release.
+- Until a device-side floor exists for the kernel stage, its rollback floor and revocation are checked on the host.
+
+### Encryption
+
+- The first release signs and does not encrypt. Boot images therefore carry no secret and no non-public code.
+- If encrypted boot is adopted later: the data-encryption key blobs are made at factory provisioning, the clear key is
+  never on a field device or in an image, and life-cycle close is a prerequisite; that choice is the owner's.
+  Encryption gives no rollback protection, and a boot-time measurement stays a release gate either way.
+
 ## Boundaries
 
 - This repository builds the boot container of the platform image; go-trusted-platform's image pipeline never
