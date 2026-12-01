@@ -16,7 +16,8 @@ usage() {
 		"       $me --resolve --src DIR --defconfig NAME --out DIR [--cross PREFIX] [--table FILE] [--bbappend FILE]" \
 		"" \
 		"--check compares CONFIG with every line of the required table and every" \
-		"assignment of the fragments the bbappend's SRC_URI lists, one line per symbol:" \
+		"assignment of the fragments the bbappend's SRC_URI assignments list\" \\
+		\"(a backslash continuation line belongs to its assignment), one line per symbol:" \
 		"  KEPT     the .config has the wanted value (a missing symbol counts as n)" \
 		"  DROPPED  wanted y, m or a value; the .config has it unset or missing" \
 		"  CHANGED  the .config has another value" \
@@ -86,15 +87,30 @@ done
 [ -f "$bbappend" ] || die "no bbappend: $bbappend"
 [ -z "$src" ] || [ -d "$src" ] || die "no source directory: $src"
 
-# The fragments, in the order the bbappend's SRC_URI lines list them.
+# The fragments, in the order the bbappend's SRC_URI assignments list them. A
+# physical line ending in a backslash is joined with the next one (backslash
+# dropped, a space between) before the SRC_URI match, so a continuation belongs
+# to the assignment it continues; one of another variable adds nothing.
 frags=()
-while IFS= read -r l || [ -n "$l" ]; do
-	[[ $l =~ ^[[:space:]]*SRC_URI([:+=. a-z_]*)= ]] || continue
-	for w in $l; do
+frag_words() { # frag_words LOGICAL_LINE: collect the file://*.cfg words of a SRC_URI assignment
+	local w
+	[[ $1 =~ ^[[:space:]]*SRC_URI([:+=. a-z_]*)= ]] || return 0
+	for w in $1; do
 		w=${w//\"/}
 		[[ $w == file://*.cfg ]] && frags+=("${bbappend%/*}/files/${w#file://}")
 	done
+	return 0
+}
+joined=''
+while IFS= read -r l || [ -n "$l" ]; do
+	if [[ $l == *\\ ]]; then
+		joined+="${l%\\} "
+		continue
+	fi
+	frag_words "$joined$l"
+	joined=''
 done <"$bbappend"
+[ -z "$joined" ] || frag_words "$joined" # a last line ending in a backslash
 [ "${#frags[@]}" -gt 0 ] || die "the bbappend lists no .cfg fragment: $bbappend"
 for f in "${frags[@]}"; do [ -f "$f" ] || die "fragment listed in the bbappend is missing: $f"; done
 

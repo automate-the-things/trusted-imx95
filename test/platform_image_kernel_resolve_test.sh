@@ -147,6 +147,38 @@ printf '%s\n' 'SRC_URI += "file://fix.patch"' >"$tmp/nocfg.bbappend"
 run bash "$script" --check "$tmp/good.config" --bbappend "$tmp/nocfg.bbappend"
 check "a bbappend with no .cfg fragment: exit 2" 2 "lists no .cfg fragment"
 
+# BitBake backslash continuations: a SRC_URI assignment may span physical lines.
+printf '%s\n' 'CONFIG_X=y' >"$layer/linux/files/cont.cfg"
+# shellcheck disable=SC1003 # a BitBake line continuation, written literally
+printf '%s\n' 'SRC_URI += "file://one.cfg \' '    file://cont.cfg \' '    file://fix.patch"' >"$layer/linux/m1.bbappend"
+run bash "$script" --check "$tmp/good.config" --table "$layer/kernel-required.txt" --bbappend "$layer/linux/m1.bbappend"
+check "a SRC_URI over three lines: first-line and continued fragments are both checked" 1 \
+	"KEPT     required A: want y, got y" "DRIFT    X: cont.cfg:1 sets y, kernel-required.txt lacks it"
+runr --cross xx- --bbappend "$layer/linux/m1.bbappend"
+expect "--resolve: a continued fragment is merged after the first-line fragment" \
+	test "$(<"$tmp/stub.log")" = "make ARCH=arm64 O=$out CROSS=xx- imx_test_defconfig
+merge ARCH=arm64 -m -O $out $out/.config $layer/linux/files/one.cfg $layer/linux/files/cont.cfg
+make ARCH=arm64 O=$out CROSS=xx- olddefconfig"
+# shellcheck disable=SC1003
+printf '%s\n' 'SRC_URI += "file://fix.patch \' '    file://cont.cfg"' >"$layer/linux/m2.bbappend"
+run bash "$script" --check "$tmp/good.config" --table "$layer/kernel-required.txt" --bbappend "$layer/linux/m2.bbappend"
+check "a fragment listed only on a continuation line is found" 1 "DRIFT    X: cont.cfg:1 sets y"
+# shellcheck disable=SC1003
+printf '%s\n' 'FOO = "a \' '    file://nope.cfg"' 'SRC_URI += "file://one.cfg"' >"$layer/linux/m3.bbappend"
+run bash "$script" --check "$tmp/good.config" --required-only --table "$layer/kernel-required.txt" --bbappend "$layer/linux/m3.bbappend"
+check "a .cfg on the continuation of another variable is not collected" 0 \
+	"SUMMARY kernel-resolve: 4 kept, 0 dropped, 0 changed, 0 unknown"
+# shellcheck disable=SC1003
+printf '%s\n' 'SRC_URI += "file://one.cfg" \' >"$layer/linux/m4.bbappend"
+run bash "$script" --check "$tmp/good.config" --required-only --table "$layer/kernel-required.txt" --bbappend "$layer/linux/m4.bbappend"
+check "a trailing backslash on the last line keeps the words before it" 0 \
+	"SUMMARY kernel-resolve: 4 kept, 0 dropped, 0 changed, 0 unknown"
+# shellcheck disable=SC1003
+printf '%s' 'SRC_URI += "file://one.cfg" \' >"$layer/linux/m5.bbappend"
+run bash "$script" --check "$tmp/good.config" --required-only --table "$layer/kernel-required.txt" --bbappend "$layer/linux/m5.bbappend"
+check "a trailing backslash with no final newline exits cleanly" 0 \
+	"SUMMARY kernel-resolve: 4 kept, 0 dropped, 0 changed, 0 unknown"
+
 # The defaults read the repository's table and bbappend.
 while IFS= read -r l || [ -n "$l" ]; do
 	case $l in '' | '#'*) continue ;; esac
