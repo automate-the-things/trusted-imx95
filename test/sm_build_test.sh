@@ -111,7 +111,7 @@ awk '/^[0-9]/ { $8 = "SM" } { print }' "$ROOT/system-manager/power-domains.txt" 
 lock
 out="$TMP_ROOT/out"
 run env SM_OUT="$out" bash "$sm" "$TMP_ROOT/lock"
-check "two identical builds pass" 0 "fetching" "reproducible, m33_image.bin" "pd-map: OK (23 slices, owners checked against 2 grants files)"
+check "two identical builds pass" 0 "fetching" "reproducible, m33_image.bin" "pd-map: OK (23 slices, owners checked against fakepro.cfg and 2 grants files)"
 expect "the manifest says reproducible" has_line "reproducible=yes" "$out/sm-manifest.txt"
 expect "the image's date stamp is the commit's" has_line "2023-11-14T22:13:20" "$out/m33_image.bin"
 expect "the manifest has the commit's time" has_line "source_date_epoch=1700000000" "$out/sm-manifest.txt"
