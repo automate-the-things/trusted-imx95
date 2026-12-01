@@ -20,3 +20,5 @@ it-image.tar
 # rescue initramfs output and the cached busybox .deb (scripts/board-rescue/build-initramfs.sh)
 /build/board-rescue/
 /.ele-lib/
+# Python bytecode from running the test/testdata suites in place (#347)
+__pycache__/
