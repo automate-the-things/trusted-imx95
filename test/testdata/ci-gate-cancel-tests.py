@@ -21,6 +21,8 @@ Cases:
   G8 schedule, busy, cancelled          -> gate skipped
   G9 pull_request, verdict busy         -> gate runs (busy only skips schedule)
   G10 pull_request, need failed         -> gate runs
+  G11 merge_group, run cancelled        -> gate runs (always(), v1.64)
+  G12 merge_group, need failed          -> gate runs
 
 Run: python3 -I test/testdata/ci-gate-cancel-tests.py
 """
@@ -182,6 +184,10 @@ def main():
         ("G8 schedule busy cancelled skips the gate", dict(event="schedule", verdict="busy", cancelled=True), False),
         ("G9 pull_request busy verdict still runs the gate", dict(event="pull_request", verdict="busy"), True),
         ("G10 pull_request with a failed need runs the gate", dict(event="pull_request", need_failed=True), True),
+        # v1.64 (#347): a merge-queue run joins the always() branch, so a
+        # cancelled queue run still reports a failing CI Gate.
+        ("G11 merge_group cancelled runs the gate", dict(event="merge_group", cancelled=True), True),
+        ("G12 merge_group with a failed need runs the gate", dict(event="merge_group", need_failed=True), True),
     ]
     bad = 0
     for name, kw, want in cases:
@@ -189,20 +195,32 @@ def main():
         ok = got == want
         bad += not ok
         print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" (want {want}, got {got})"))
-    # Mutation self-check (M1): without the pull_request always() branch the
-    # same cases must fail, so G1/G2 are proven to bite. The mutant is built
+    # Mutation self-checks: without the always() branch the cancelled cases
+    # must fail (M1), and without its merge_group term the queue case must
+    # fail (M2), so G1, G2 and G11 are proven to bite. The mutants are built
     # in memory from the real expression; nothing is written.
-    branch = "startsWith(github.event_name, 'pull_request') && always() ||"
+    branch = "(startsWith(github.event_name, 'pull_request') || github.event_name == 'merge_group') && always() ||"
     if branch not in expr:
-        print("FAIL M1 the pull_request always() branch is not in the gate if:")
+        print("FAIL M1 the pull_request/merge_group always() branch is not in the gate if:")
         return 1
+    bites = [c for c in cases if c[1].get("cancelled") and c[2]]
     mutant = expr.replace(branch, "")
-    for name, kw, want in cases[:2]:
+    for name, kw, want in bites:
         if runs(mutant, **kw) == want:
             bad += 1
-            print("FAIL M1 mutant without the PR always() branch still passes: " + name)
+            print("FAIL M1 mutant without the always() branch still passes: " + name)
         else:
-            print("ok   M1 mutant without the PR always() branch fails: " + name)
+            print("ok   M1 mutant without the always() branch fails: " + name)
+    queue = " || github.event_name == 'merge_group'"
+    mutant = expr.replace(queue, "", 1)
+    for name, kw, want in bites:
+        if kw["event"] != "merge_group":
+            continue
+        if runs(mutant, **kw) == want:
+            bad += 1
+            print("FAIL M2 mutant without the merge_group term still passes: " + name)
+        else:
+            print("ok   M2 mutant without the merge_group term fails: " + name)
     return 1 if bad else 0
 
 
