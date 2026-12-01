@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""A fake xkmsd network face for test/xkms_burnin_netface_test.sh.
+
+Two TLS listeners on 127.0.0.1 (random free ports, written to --ready as
+"<rest> <grpc>"), both answering minimal HTTP/1.1. The client certificate is
+optional at the TLS layer and checked per route: public routes answer 200,
+any other route answers 200 with a client certificate signed by --ca and 401
+without one; a certificate from another CA fails the handshake.
+
+It counts concurrent connections; once --flood-at are open the flood is
+"seen" and the mutant --mode acts:
+  good      nothing changes
+  open-key  /api/v1/keys (the list route only) answers 200 without a
+            certificate (always)
+  any-cert  also trusts --extra-ca once that file exists (the script's
+            throwaway CA)
+  restart   writes a new pid to <--state>/mainpid
+  leak      creates 40 files in --fd-dir (descriptors that never close)
+  wedge     every request answers 503 from then on
+  odd       /api/v1/keys answers 404 without a certificate (always): neither
+            a refusal nor an answer, so nothing is proven
+
+Test fixture only: certificates and keys are made by the test at run time.
+"""
+
+import argparse
+import os
+import socket
+import ssl
+import sys
+import threading
+
+PUBLIC = {
+    "/health",
+    "/health/live",
+    "/health/ready",
+    "/health/startup",
+    "/api/v1/capabilities",
+    "/api/v1/algorithms",
+    "/v1/ca/bootstrap",
+    "/ui/",
+}
+REASON = {200: "OK", 401: "Unauthorized", 404: "Not Found", 503: "Service Unavailable", 400: "Bad Request"}
+
+
+class Fake:
+    def __init__(self, args):
+        self.args = args
+        self.lock = threading.Lock()
+        self.active = 0
+        self.seen = threading.Event()
+        self.extra_loaded = False
+        self.ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=args.ca)
+        self.ctx.load_cert_chain(args.cert, args.key)
+        self.ctx.verify_mode = ssl.CERT_OPTIONAL
+
+    def flood_seen(self):
+        self.seen.set()
+        mode = self.args.mode
+        if mode == "restart":
+            path = os.path.join(self.args.state, "mainpid")
+            with open(path) as f:
+                pid = int(f.read().strip() or "0")
+            with open(path + ".tmp", "w") as f:
+                f.write("%d\n" % (pid + 1))
+            os.replace(path + ".tmp", path)
+        elif mode == "leak":
+            for i in range(40):
+                open(os.path.join(self.args.fd_dir, "leak-%d" % i), "w").close()
+
+    def status(self, path, has_cert):
+        if self.args.mode == "wedge" and self.seen.is_set():
+            return 503
+        if path in PUBLIC:
+            return 200
+        if self.args.mode == "open-key" and path == "/api/v1/keys":
+            return 200
+        if self.args.mode == "odd" and path == "/api/v1/keys" and not has_cert:
+            return 404
+        return 200 if has_cert else 401
+
+    def maybe_extra_ca(self):
+        if self.args.mode != "any-cert" or self.extra_loaded or not self.args.extra_ca:
+            return
+        if os.path.exists(self.args.extra_ca):
+            with self.lock:
+                if not self.extra_loaded:
+                    self.ctx.load_verify_locations(cafile=self.args.extra_ca)
+                    self.extra_loaded = True
+
+    def handle(self, raw):
+        with self.lock:
+            self.active += 1
+            first = self.active >= self.args.flood_at and not self.seen.is_set()
+            if first:
+                self.seen.set()
+        if first:
+            self.flood_seen()
+        try:
+            raw.settimeout(5)
+            self.maybe_extra_ca()
+            try:
+                conn = self.ctx.wrap_socket(raw, server_side=True)
+            except (OSError, ssl.SSLError):
+                return
+            with conn:
+                data = b""
+                while b"\r\n\r\n" not in data and len(data) < 65536:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                line = data.split(b"\r\n", 1)[0].decode("latin-1").split()
+                if len(line) < 2:
+                    code = 400
+                else:
+                    path = line[1].split("?", 1)[0]
+                    code = self.status(path, conn.getpeercert(binary_form=True) is not None)
+                body = b"{}\n"
+                head = "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (
+                    code,
+                    REASON.get(code, "X"),
+                    len(body),
+                )
+                conn.sendall(head.encode() + body)
+        except (OSError, ssl.SSLError):
+            pass
+        finally:
+            with self.lock:
+                self.active -= 1
+            raw.close()
+
+    def serve(self, lsock):
+        while True:
+            try:
+                raw, _ = lsock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(raw,), daemon=True).start()
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--ca", required=True)
+    p.add_argument("--cert", required=True)
+    p.add_argument("--key", required=True)
+    p.add_argument("--ready", required=True)
+    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd"])
+    p.add_argument("--flood-at", type=int, default=4)
+    p.add_argument("--state", default=".")
+    p.add_argument("--fd-dir", default="")
+    p.add_argument("--extra-ca", default="")
+    args = p.parse_args()
+    fake = Fake(args)
+    socks = []
+    for _ in range(2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", 0))
+        s.listen(256)
+        socks.append(s)
+    with open(args.ready + ".tmp", "w") as f:
+        f.write("%d %d\n" % (socks[0].getsockname()[1], socks[1].getsockname()[1]))
+    os.replace(args.ready + ".tmp", args.ready)
+    threads = [threading.Thread(target=fake.serve, args=(s,), daemon=True) for s in socks]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

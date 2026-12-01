@@ -49,6 +49,7 @@ Each item is proposed, pending owner approval, unless the text says a ruling dec
 | R12 | The device identity stays in the fTPM and is never the same key as a board key | proposed, pending owner approval | SPEC rows `ftpm`, `secure-key-handling` |
 
 R6 to R11 carry no number or protocol detail on purpose: sizes, message formats and timeouts belong to go-xkms.
+R10 is measured by `scripts/xkms/burnin/netface.sh` (see `docs/xkms-board/burn-in.md`); its thresholds are script options, and the measurement makes nothing a requirement: R10 stays proposed.
 
 ## 4. Open questions
 
