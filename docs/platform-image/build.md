@@ -1,7 +1,8 @@
 # Platform image build configuration
 
 The build configuration of the platform image. Every choice here is a
-provisional default (#14).
+provisional default (#14) recommends (section 10 and
+section 11), written down so the owner can read a working proposal.
 
 ## What is in the tree
 

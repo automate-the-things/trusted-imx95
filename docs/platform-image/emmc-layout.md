@@ -1,6 +1,6 @@
 # Platform image: eMMC layout
 
-> **Status: proposed.** Provisional, part of the image build system (#14). This document decides nothing: it puts,
+> **Status: proposed, pending owner approval.** Provisional, part of the image build system (#14). This document decides nothing: it puts,
 > region by region, what is known about where each piece of the image sits on the FRDM-IMX95-PRO's eMMC, with the
 > source of each fact. A fact without a source is marked **unconfirmed**. Refs #160.
 
@@ -8,7 +8,7 @@
 
 The four regions of the eMMC device (the two hardware boot partitions, the RPMB partition and the user area): what
 sits in each, at what offset, and who writes it. Not covered: the update and rollback path (still
-[Missing](architecture.md#missing)), the choice of production boot medium, and any procedure for writing the device.
+[Missing](architecture.md#missing)), the choice of production boot medium decision (the owner's), and any procedure for writing the device.
 Board steps are named only to say what they do; nothing here runs, scripts or authorises one.
 
 ## Sources

@@ -156,7 +156,7 @@ the SRK table hash as `ahab_oem0_srk0_hash.txt` in the same output directory (th
 
 - Each OEM image entry in the manifest carries `core_id`, `image_type`, `sha256` (of the image bytes the container header references, as SPSDK parses offset and size; 64 hex), `load_address` (`0x` hex string) and, optionally, `entry_point`. A substituted payload, a relocated image or a different entry point FAILS; a missing, empty or malformed field FAILS. Quote addresses in YAML (an unquoted number is rejected).
 - The vendor (nxp) record is mandatory and exact: SRK table hash, used SRK id, revoke mask and `NXP_FUSE_VERSION` must all be present and equal the container's own values; absent keys fail closed.
-- The manifest values and the nxp pins are recorded independently of the build, in the release policy file (or the environment), never in the repository: the committed manifest holds `policy:<KEY>` references only (provisional, #12).
+- The manifest values and the nxp pins are recorded independently of the build, in the release policy file (or the environment), never in the repository: the committed manifest holds `policy:<KEY>` references only (provisional, pending the owner's decision on #12).
 
 No policy values are committed. The field widths are defined in IMX95RM Rev. 7 §13.5; the real values
 come from `oem-key-provisioning` and stay MISSING. `test/ahab_policy_test.sh` (`make ahab-policy-test`,

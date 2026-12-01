@@ -4,7 +4,7 @@
 > The detail of the `system-manager-config` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
 Every statement below cites a document and section listed in [references/README.md](../references/README.md).
-A fact the documents do not give is under [Missing](#missing); a choice not yet made is under
+A fact the documents do not give is under [Missing](#missing); a choice the owner has not yet made is under
 [Open questions](#open-questions). No configuration value appears here that the references do not give.
 
 ## Problem
@@ -124,6 +124,8 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - Only the A55 machine suspends itself; no agent but the M7 suspends the M7 machine. Resume order is the M7, then the
   A55. A low-power mode that breaks either rule is blocked.
 - No power-down of a mix whose enclave behaviour across it is unconfirmed.
+- A TRDC loses its rules when its power domain turns off (IMX95RM Rev. 7 §11.2). A low-power mode that powers one
+  down is enabled only once the rules are shown to be applied again before any agent runs on resume.
 - Wake sources are only those the product needs; no debug or removable-media wake.
 - No logical machine boots automatically on an event an attacker can cause, such as a button press: the `auto=` key
   stays unset on every LM line.
@@ -160,7 +162,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 
 - The System Manager is never replaced; only its configuration lives here ([SPEC.md](../SPEC.md), Boundaries).
 - The Cortex-M7 firmware and its `frdm-imx95-m7` board profile are trusted-firmware's `imx95` row
-  ([SPEC.md](../SPEC.md), Boundaries); the firmware split is open ([SPEC.md](../SPEC.md), Release criteria).
+  ([SPEC.md](../SPEC.md), Boundaries); the firmware split is open for the owner ([SPEC.md](../SPEC.md), Release criteria).
 - The `hsm-self-defence` row is blocked on go-xkms and go-quicbaas and is only named here
   ([SPEC.md](../SPEC.md), Features).
 - The CompuLab UCM-iMX95 material is reference only and is not cited for this device
@@ -204,7 +206,7 @@ allowlist below, checked against the patched PRO file.
 
 ### Revert
 
-If this delta is rejected: drop patch 0002, its entry in `sm.lock`, and the grants check
+If the owner rejects this delta is rejected: drop patch 0002, its entry in `sm.lock`, and the grants check
 (`scripts/sm-grants-check.sh` with `system-manager/m7-grants.txt`); the build then runs on 0001 alone.
 
 ## Missing
@@ -219,7 +221,7 @@ If this delta is rejected: drop patch 0002, its entry in `sm.lock`, and the gran
 
 ## Open questions
 
-- The firmware split between this repository and trusted-firmware's `imx95` row ([SPEC.md](../SPEC.md),
+- The firmware split between this repository and trusted-firmware's `imx95` row: the owner's decision ([SPEC.md](../SPEC.md),
   Release criteria).
-- Whether the Cortex-A55 side of `hsm-self-defence` is built here ([SPEC.md](../SPEC.md),
+- Whether the Cortex-A55 side of `hsm-self-defence` is built here: the owner's decision ([SPEC.md](../SPEC.md),
   `hsm-self-defence` row).

@@ -72,7 +72,7 @@ checked.
 
 - The source of truth is NXP's `configs/other/mx95frdm-pro.cfg` at the pinned commit, the base: the
   lock pins its SHA-256 and the build fails if it differs. This repository holds no copy; its delta is the patch
-  of section 6 (proposed, #13).
+  of section 6 (proposed, pending the owner, #13).
 - `make cfg` turns it into the C headers in `configs/mx95frdm-pro/` of the build tree; they are build output,
   regenerated on every build, never carried.
 - The file names the 19x19 EVK board port (`board=mcimx95evk`); its header comment still says "MX95 EVK".
@@ -258,7 +258,7 @@ as a fixture that must fail. It also checks that 0003 turns them into a passing 
 If ELE reads TF-A (`0x8A200000`) or OP-TEE (`0x8C000000`) in DDR to check their hashes, the boot fails with 0003.
 The same is true if V2X firmware uses `0x8B000000` to `0x8BFFFFFF`. Neither is settled by the imx-sm source. The
 first boot of an image with 0003 must be watched on the console. Revert: drop 0003 and restore the two `sm.lock`
-digests; then the secure-window check fails again, by design, until ELE and V2X access to the window is
+digests; then the secure-window check fails again, by design, until the owner rules on ELE and V2X access to the window is
 decided.
 
 ## 8. Not confirmed

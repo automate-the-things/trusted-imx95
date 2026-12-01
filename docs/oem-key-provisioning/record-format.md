@@ -1,6 +1,6 @@
 # Station record format
 
-> **Status: proposed** · Scope: trusted-imx95 `oem-key-provisioning` · Last verified: 2026-12-01
+> **Status: proposed, pending owner approval** · Scope: trusted-imx95 `oem-key-provisioning` · Last verified: 2026-12-01
 > A station-side proposal. The record schema and the registry belong to go-trusted-platform
 > ([SPEC.md](../SPEC.md), Boundaries). Nothing here is a device fact.
 

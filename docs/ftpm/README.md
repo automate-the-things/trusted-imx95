@@ -38,7 +38,7 @@ hands the A55 its first image is in the `boot-container` row.
 5. **OP-TEE OS with the fTPM as an early TA.** The fTPM TA is OP-TEE's `optee_ftpm` project, which runs
    Microsoft's TPM 2.0 reference implementation (`ms-tpm-20-ref`); it is not part of `optee_os` itself. Built as an
    early TA, it is linked into the OP-TEE image, so the TA itself needs no file system to load. Its source revision is
-   pinned, pending [question 2](#open-questions): `optee_ftpm` 4.10.0 on the `ms-tpm-20-ref` commit its
+   pinned, pending [question 2](#open-questions-for-the-owner): `optee_ftpm` 4.10.0 on the `ms-tpm-20-ref` commit its
    README names, built by `make secure-world` ([secure-world/build.md](../secure-world/build.md#the-flags)).
 6. **U-Boot proper.** Upstream U-Boot has a TEE-backed TPM 2.0 driver for the OP-TEE fTPM (`CONFIG_TPM2_FTPM_TEE`);
    whether the BSP's U-Boot builds it for this board is **unconfirmed**. Without it U-Boot cannot extend PCRs.
@@ -86,7 +86,7 @@ REE file system under `/data/tee` (`--fs-parent-path`). `/data` is a separate wr
 (`platform-image/files/wic/trusted-imx95.wks.in`), mounted by `tee-data-mount.service` before the supplicant starts; the root file system
 stays read-only, which is why the NV cannot live on it. The NV therefore persists across a reboot.
 
-**Lifecycle.** The NV is not wiped automatically:
+**Lifecycle (owner, 2026-11-25).** The NV is not wiped automatically:
 - A rewrite of the root partition keeps the NV. It lives on `tee-data`, which a root update does not touch, so the
   TPM's seeds and EK and the PKCS#11 keys survive root updates. Nothing on the board erases the NV on its own.
 - Writing the whole `.wic` is the reprovisioning path: it recreates `tee-data` empty, and so erases the fTPM NV
@@ -102,9 +102,8 @@ is none or more than one. The NV is plain files that root on Linux can copy or r
 
 ## EK lifecycle
 
-1. **First boot.** The TPM has empty NV. An endorsement key is created from the endorsement primary seed with the
-   template [question 3](#open-questions) settles, and made persistent if that answer puts it at a persistent
-   handle. Nothing is done before the template is settled.
+1. **First boot.** The TPM has empty NV. An endorsement key is created from the endorsement primary seed with the template the owner picks ([question 3](#open-questions-for-the-owner)), and made persistent if that answer puts it at a persistent
+   handle. Nothing is done before the owner approves the template.
 2. **No manufacturer certificate.** A discrete TPM ships an EK certificate from its maker; this fTPM has none, and
    nothing on the board vouches for the EK on its own.
 3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock
@@ -112,12 +111,12 @@ is none or more than one. The NV is plain files that root on Linux can copy or r
    stores the certificate, are go-xkms's; go-xkms was not read here.
 4. **enroll-01**, then **device-attest-01** in the `tpm` format, as go-xkms defines them.
 5. **Re-provisioning.** Anything that clears the endorsement hierarchy or wipes the NV store gives the board a new
-   EK, and the issued certificate no longer matches it ([question 4](#open-questions)).
+   EK, and the issued certificate no longer matches it ([question 4](#open-questions-for-the-owner)).
 
 The EK, and any attestation key derived for device-attest-01, are fTPM keys in OP-TEE storage, not enclave keys.
 They are the device's TPM identity. The `secure-key-handling` row's requirement that the board's keys stay in the
 enclave's key store is unchanged, and no board key moves into the fTPM
-([question 7](#open-questions)).
+([question 7](#open-questions-for-the-owner)).
 
 ## Measured boot
 
@@ -138,20 +137,19 @@ forward and replayed.
 | Linux user space (IMA) | Yes | Whether IMA is built is `hsm-self-defence`'s open question ([SPEC.md](../SPEC.md)) |
 
 Each "unconfirmed" above is a gap until the board shows otherwise. The depth device-attest-01 needs is
-[question 6](#open-questions).
+[question 6](#open-questions-for-the-owner).
 
 ## Later steps, not this design
 
-The image configuration is in [build.md](build.md) (provisional). The board test ([ROADMAP.md](../../ROADMAP.md), `ftpm`) comes after this
-row is approved. The redeploy goes together with the xkmsd web-console build and the barrier re-init. The boot media
+The image configuration is in [build.md](build.md) (provisional). The board test ([ROADMAP.md](../../ROADMAP.md), `ftpm`) comes after the owner approves this row. The redeploy goes together with the xkmsd web-console build and the barrier re-init. The boot media
 does not change.
 
-## Open questions
+## Open questions for the owner
 
 1. **RPMB key programming. Decided.** The NV is in the eMMC RPMB on production devices, written
    only after OEM close, and in the REE file system on development boards only (no rollback protection). The key
    programming is a one-time, irreversible provisioning-station step after OEM close, outside this
-   repository. A root rewrite keeps the NV; a full-image flash erases it.
+   repository. A root rewrite keeps the NV; a full-image flash erases it (owner, 2026-11-25).
 2. **fTPM TA source and revision.** The `ms-tpm-20-ref` TA in OP-TEE's `optee_ftpm`, or an fTPM carried in a newer
    `optee_os`; which revision; and whether the BSP's OP-TEE 4.10 builds it unchanged. Proposed and built
    ([secure-world/build.md](../secure-world/build.md#the-pins)): `optee_ftpm` 4.10.0, which the BSP's OP-TEE 4.10 builds

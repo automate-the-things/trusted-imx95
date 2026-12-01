@@ -1,6 +1,6 @@
 # hsm-self-defence: the A55 HSM service's tamper response (design note)
 
-Status: design note, **proposed** (issue #26). Documentation only, and **provisional**.
+Status: design note, **proposed, pending owner approval** (issue #26). Documentation only, and **provisional**.
 Nothing here was run on a board. No key, fuse or zeroisation procedure is described. The
 message contract is **proposed**, not decided; the A55 parser implements it as proposed. A
 fact not yet confirmed is marked **unconfirmed**.
@@ -49,7 +49,7 @@ No channel that carries an M7 tamper event to Linux is confirmed. The candidates
 | C. SCMI Misc protocol event or reset-reason read | The Misc protocol has a system reset reason query | Any event; the reset reason is read after the fact | No |
 | D. A direct M7-to-A55 message path (a messaging unit with shared memory, for example RPMsg) | Only that the non-secure A55 agent has access to a DDR window inside the M7's range, likely the RPMsg area (not confirmed) | That it exists, who owns it, and that trusted-firmware's M7 image uses it | Yes: the record of the contract below, in full |
 
-Provisional default (question 1): **A as the always-on trigger, D for the
+Provisional default, pending owner (question 1): **A as the always-on trigger, D for the
 full record if it exists**. A is the only channel whose permission is partly sourced and
 that needs no new M7 code beyond the LM stop it already does; its weakness is that it
 can say only "the M7 side is going down", which maps to the single event
@@ -224,7 +224,7 @@ Rules:
 
 ## Code
 
-Status: **proposed**. Portable C99, host-tested, no enclave call and no device (issue #26):
+Status: **proposed, pending owner approval**. Portable C99, host-tested, no enclave call and no device (issue #26):
 
 - `hsm-self-defence/a55/tamper_event.c` and `.h`: the parser. It returns the reject names
   of checks 1 to 10; an unknown event code passes it; the replay check (11) needs the last

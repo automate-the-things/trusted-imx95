@@ -61,7 +61,7 @@ is written to each device and the update path are under [Missing](#missing).
   the kernel (an AHAB OS container or a signed FIT) and the integrity of the root filesystem (dm-verity) need
   separately configured controls and are **unresolved**: see TH1 in the [threat model](../threat-model.md).
   Boot-container authentication is not verification of the Linux image.
-- The image is attested by go-trusted-platform; the evidence the device presents is an open question
+- The image is attested by go-trusted-platform; the evidence the device presents is an open question for the owner
   (docs/SPEC.md, Features, `device-lifecycle`).
 - Keys stay in the EdgeLock secure enclave's key store (docs/SPEC.md, Features, `secure-key-handling`); the image
   holds no key in the clear.
@@ -169,7 +169,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   and §13.12.2. What the ROM enforces in each life-cycle state needs the Security Reference Manual.
 - **The System Manager documentation** is missing (docs/SPEC.md, Features, `system-manager-config`).
 - **The image's partition layout** is put together, region by region and with its sources, in
-  [emmc-layout.md](emmc-layout.md) (proposed); the user-area part is #140's proposal.
+  [emmc-layout.md](emmc-layout.md) (proposed, pending owner approval); the user-area part is #140's proposal.
 - **The update and rollback path, and how the image is written to each boot device,** are given by no document in
   [references/](../references/README.md).
 

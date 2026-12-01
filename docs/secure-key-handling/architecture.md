@@ -1,6 +1,6 @@
 # secure-key-handling: architecture
 
-> **Status: DRAFT** · Scope: trusted-imx95 · Last verified: 2026-12-01
+> **Status: DRAFT, awaiting the owner's approval** · Scope: trusted-imx95 · Last verified: 2026-12-01
 
 The detail behind the `secure-key-handling` row of [SPEC.md](../SPEC.md): where the board's keys live, what protects
 the key store, which enclave services the board uses, and what each open choice needs from the references. The open
@@ -23,7 +23,7 @@ key in the clear, and what crosses the boundary is a request through the HSM API
 
 A key update or a key deletion counts as rollback-protected only when the enclave acknowledges both the
 strict-operation flag and the monotonic-counter flag for that operation; an operation acknowledged with only one of
-them is not rollback-protected (RM00284 §2.4.2). An update made without both flags, or not yet acknowledged for
+them is not rollback-protected (RM00284 §2.4.2; owner decision 241). An update made without both flags, or not yet acknowledged for
 both, is not a committed update.
 
 The acknowledgement alone does not show that the monotonic counter advanced. The public library's sources show that
@@ -206,7 +206,7 @@ object per line (`make skh-policy-check SKH_TRACE=<file>`). It does not talk to 
 recorded run of the caller kept the row. A record fails when it uses an API other than the HSM API (RM00284 §3.45),
 an operation other than the services in the table above, carries a key in the clear or generates a key outside the
 enclave (RM00284 §2.4, §3.2). A key update or deletion passes only with both flags sent and acknowledged, no warning
-and the counter split configured (RM00284 §2.4.2). The caller on the Cortex-A55 records the trace; the record's
+and the counter split configured (RM00284 §2.4.2; owner decision 241). The caller on the Cortex-A55 records the trace; the record's
 fields are the check's, until that caller exists.
 
 `test/skh_policy_check_test.sh` holds one vector per rule, and `make integration-test-secure-key-handling` drives the

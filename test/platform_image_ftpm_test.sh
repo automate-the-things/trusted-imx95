@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Offline checks of the firmware TPM image configuration (proposed,
-# SPEC row ftpm, issue #140): the revision pins match
+# Offline checks of the firmware TPM image configuration (proposed, pending owner
+# approval, SPEC row ftpm, issue #140): the revision pins match
 # docs/secure-world/build.md, NV is on REE FS with RPMB off, and the debug image
 # alone carries tpm2-tools.
 set -euo pipefail
@@ -160,7 +160,7 @@ expect "the wks keeps the BSP boot partition (kernel, DTBs)" ncstr "$wks" 'part 
 expect "the wks keeps main's raw imx-boot entry" nc "$wks" '^part u-boot --source rawcopy --sourceparams="file=imx-boot\.tagged"'
 expect "the NV recipe installs the /data mountpoint" ncstr "$nv" 'D}/data'
 expect "the NV recipe packages /data" ncstr "$nv" '+= "/data '
-# No automatic NV wipe: the NV is kept on tee-data when the root
+# No automatic NV wipe (owner, 2026-11-25): the NV is kept on tee-data when the root
 # partition is rewritten, and a full-image flash, which recreates tee-data empty, erases it.
 # The removed names are assembled so this file does not itself carry them.
 trap 'rm -rf "$fk"' EXIT
@@ -263,7 +263,7 @@ expect "docs/ftpm/build.md names the NV selector" has "$doc" "$sel"
 expect "docs/ftpm/build.md names the reefs value" has "$doc" '`reefs`'
 # shellcheck disable=SC2016 # markdown backticks, literal
 expect "docs/ftpm/build.md names the rpmb value" has "$doc" '`rpmb`'
-expect "docs/ftpm/build.md ties the selector to the design's question 1" has "$doc" '[question 1](README.md#open-questions)'
+expect "docs/ftpm/build.md ties the selector to the design's question 1" has "$doc" '[question 1](README.md#open-questions-for-the-owner)'
 # shellcheck disable=SC2016 # markdown backticks, literal
 expect "docs/ftpm/build.md says nothing was built with rpmb" has "$doc" 'Nothing was parsed or built with `rpmb`'
 expect "docs/ftpm/README.md names the NV selector" has "$ROOT/docs/ftpm/README.md" "$sel"

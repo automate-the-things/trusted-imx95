@@ -4,7 +4,7 @@
 > The detail of the `boot-container` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
 Every statement below cites a document and section listed in [references/README.md](../references/README.md).
-A fact the documents do not give is under [Missing](#missing); a choice not yet made is under
+A fact the documents do not give is under [Missing](#missing); a choice the owner has not yet made is under
 [Open questions](#open-questions). No vendor configuration value is restated here: the documents are cited by
 revision and section.
 
@@ -65,7 +65,7 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
 - A key update and a key deletion each count as rollback-protected only when the enclave acknowledges both the
   strict-operation flag and the monotonic-counter flag for that operation. The two are independent requirements:
   an acknowledgement of one does not imply the other, and an operation acknowledged with only one of them is not
-  rollback-protected (RM00284 §2.4.2; [SPEC.md](../SPEC.md), `secure-key-handling` row).
+  rollback-protected (RM00284 §2.4.2; [SPEC.md](../SPEC.md), `secure-key-handling` row; owner decision 241).
 - The device's life cycle moves from OEM open to OEM closed through the enclave (RM00284 §3.23). What closing
   the life cycle changes for the verification of a container is not settled here (see [Missing](#missing)).
 
@@ -126,6 +126,9 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 - Writing a container to a board's boot media writes only the known-good file that has booted, identified by its
   SHA-256. A known-good container is kept beside every candidate. Board tooling runs with fuse scripts disabled, and
   enclave tooling runs only read commands (information, events, fuse reads).
+- A write is bound to the booted file only by the same SHA-256 and the same ROM-download session, or a fresh one
+  whose log shows the ROM stage loading that file. A fastboot target that is already running proves nothing about
+  what has booted, and a write through it alone is refused.
 - On a device, the first OEM container carries the OEI, the System Manager, the Cortex-M7 image and the SPL; the test
   layout of [boot-image.md](boot-image.md#containers-and-order-default) is a default that does not do so yet. The OEM
   SRK hash is never compared with the vendor container's.
@@ -208,5 +211,5 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 - How the anti-rollback floor is implemented on each of the two mechanisms, the enclave's monotonic counter and the
   AHAB version field (IMX95RM Rev. 7 §13.5), once the fuse word that holds the floor is settled. Both are
   required (SPEC.md, `boot-container` and `secure-key-handling` rows); neither is offered alone.
-- When the life cycle is closed and where provisioning runs, under `oem-key-provisioning`
+- When the life cycle is closed and where provisioning runs: the owner's, under `oem-key-provisioning`
   ([SPEC.md](../SPEC.md)).

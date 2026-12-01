@@ -1,6 +1,6 @@
 # secure-key-handling: the enclave HSM API client
 
-> **Status: the Linux-side client is the chosen design; the fail-closed rule is decided; other defaults below are PROVISIONAL** · Scope: trusted-imx95 · Last verified: 2026-12-01
+> **Status: the Linux-side client is the chosen design; the fail-closed rule is decided; other defaults below are PROVISIONAL, awaiting the owner's answer** · Scope: trusted-imx95 · Last verified: 2026-12-01
 
 A minimal key-store client over the EdgeLock enclave's HSM API, built from NXP's public secure-enclave user library
 at a pinned revision. It follows [architecture.md](architecture.md). Every default marked provisional below can be changed without losing
@@ -62,7 +62,7 @@ split configured (RM00284 §2.4.2; [architecture.md](architecture.md#key-store-r
 | Neither | n/a | not committed (the call fails) |
 
 The table is for an update that can carry both flags (key generate). A delete cannot, so it is at best committed, never
-rollback-protected ([below](#delete-is-never-rollback-protected-an-open-gap)).
+rollback-protected ([below](#delete-is-never-rollback-protected-an-open-gap-for-the-owner)).
 
 **The call fails, and the command exits nonzero, whenever the update is not what was asked for:** a counter warning
 (`HSM_KEY_STORE_COUNTER`: accepted, counter not advanced, so the prior blob can still be replayed;
@@ -200,7 +200,7 @@ script checks that the `ele_client` link line in `scripts/ele-lib-build.sh` name
 test-only double that answers every update as committed) nor `ele_hsm_fake.c`, shows the check refuses a copy of the
 script with the double added, and checks with `nm` that a host CLI built the shipped way has none of the double's symbols.
 
-**Two options not taken:**
+**Two options not taken:** (no recommendation; both are the owner's to choose):
 
 - (a) A build-time patch of the pinned library, outside the tree, to surface the raw SAB rating.
 - (b) Accept strict plus `HSM_NO_ERROR` as a committed but not rollback-protected success.
@@ -210,7 +210,7 @@ script with the double added, and checks with `nm` that a host CLI built the shi
 Wrapped-key import is out of scope for this row and belongs to oem-key-provisioning (`docs/SPEC.md:36`). The client has
 generate, sign and delete only.
 
-## Delete is never rollback-protected (an open gap)
+## Delete is never rollback-protected (an open gap, for the owner)
 
 The library's key delete takes the strict-operation flag only: `op_delete_key_args_t` has a key identifier and
 flags, and its one flag is `HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION` (`internal/hsm_delete_key.h`). There is no

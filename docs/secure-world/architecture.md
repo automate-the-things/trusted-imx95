@@ -4,7 +4,7 @@
 > The detail of the `secure-world` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
 Every statement below cites a document and section listed in [references/README.md](../references/README.md).
-A fact the documents do not give is under [Missing](#missing); a choice not yet made is under
+A fact the documents do not give is under [Missing](#missing); a choice the owner has not yet made is under
 [Open questions](#open-questions).
 
 ## Scope
@@ -74,7 +74,7 @@ state on the Cortex-A55 opens a session to the enclave is not given by RM00284 a
 ## The SE051 secure element
 
 The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Its documentation is missing, and
-whether it holds any key, or which world reaches it, is open ([SPEC.md](../SPEC.md), `secure-key-handling` row).
+whether it holds any key, or which world reaches it, is open question for the owner ([SPEC.md](../SPEC.md), `secure-key-handling` row).
 
 ## What trusted-firmware's `imx95` row assumes
 
@@ -144,6 +144,8 @@ step that breaks one stops; none of them is waived for a test.
 
 - BL31 for a release is built with `DEBUG=0`, `LOG_LEVEL` 20 or lower, `ENABLE_ASSERTIONS=1`, `HARDEN_SLS=1` and
   `SEPARATE_CODE_AND_RODATA=1`, and SDEI stays off.
+- BL31 is built with `ENABLE_STACK_PROTECTOR=strong` once the i.MX 95 port supplies a canary source; until then the
+  stack protector is off and that is an open finding.
 - U-Boot SPL is built with `CONFIG_AHAB_BOOT`; without it the second container loads unverified.
 - The boot container's load addresses match `BL31_BASE`, `BL32_BASE` and the secure window.
 - OP-TEE is at 4.11.0 or carries the fixes for CVE-2026-33317, CVE-2026-41434, CVE-2026-42546 and CVE-2026-53763;

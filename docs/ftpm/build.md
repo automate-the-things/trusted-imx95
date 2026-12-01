@@ -2,8 +2,8 @@
 
 > **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-11-22
 > How the firmware TPM is configured into the platform image. The design is [README.md](README.md); conflicts with it
-> are defects in this file. Issue #140. Everything below is a **provisional default**: the
-> [open questions](README.md#open-questions) are not answered, and they stay open.
+> are defects in this file. Issue #140. Everything below is a **provisional default**: the owner has not answered the
+> [open questions](README.md#open-questions-for-the-owner), and they stay open.
 
 The recipes have been parsed, the TA and OP-TEE with the early TA compiled and the kernel `.config` checked under bitbake ([below](#what-the-build-host-showed)); the image build result is recorded there too. Nothing here programs a key, a fuse, a life-cycle
 state or the RPMB key, and no step to do so is scripted or documented as a command to run.
@@ -20,7 +20,7 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
 
 ## The defaults, each provisional
 
-1. **NV storage chosen by one selector, `TRUSTED_IMX95_FTPM_NV`** ([question 1](README.md#open-questions),
+1. **NV storage chosen by one selector, `TRUSTED_IMX95_FTPM_NV`** ([question 1](README.md#open-questions-for-the-owner),
    decided). `reefs`, the default, is for development boards: the NV is in the OP-TEE REE file system
    (`CFG_REE_FS=y`, `CFG_RPMB_FS=n`; the TA's `CFG_FTPM_TA_TEE_STORAGE_ID` is `TEE_STORAGE_PRIVATE_REE`). `rpmb` is the
    production selection: the NV is in the eMMC RPMB (`CFG_RPMB_FS=y`, REE FS stays on for the PKCS#11 TA and other
@@ -32,12 +32,12 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
    are: **no rollback protection** (root on Linux can restore an older copy of the files). The NV is kept on the
    `tee-data` partition when the root partition is rewritten; a full `.wic` flash is the reprovisioning path: it
    recreates `tee-data` empty and so erases the fTPM NV and all OP-TEE REE-FS storage, which destroys the TPM's seeds
-   and with them the EK (SPEC row `ftpm`).
+   and with them the EK (SPEC row `ftpm`, owner, 2026-11-25).
 2. **The TA is `optee_ftpm` 4.10.0** (ms-tpm-20-ref), as an early TA linked into `tee.bin`
-   ([question 2](README.md#open-questions)).
+   ([question 2](README.md#open-questions-for-the-owner)).
 3. **The kernel driver is built in**, not a module. Reading the pinned kernel, OP-TEE and systemd shows this does not change when the device appears: the TA is put on the TEE bus only after
    `tee-supplicant` opens `/dev/teepriv0`.
-4. **No EK template is chosen in the image** ([question 3](README.md#open-questions)). The EK is
+4. **No EK template is chosen in the image** ([question 3](README.md#open-questions-for-the-owner)). The EK is
    created at first boot by provisioning; RSA 2048 or ECC P-256 stays open.
 5. **tpm2-tools only in the debug image**, which never holds production keys.
 
@@ -115,7 +115,7 @@ The wic's GPT, read from the image: `boot` (256 MiB, FAT, holds `Image` and the 
 `root` (1 GiB) and `tee-data` (64 MiB), from the earlier wks. The wks now carries the raw `imx-boot` entry at
 `IMX_BOOT_SEEK` as main's does; the image drops the `mcore-demos/` entries of `IMAGE_BOOT_FILES` (imx-m7-demos, EULA). The rootfs has
 the `/data` mountpoint. A rewrite of the root partition keeps the NV; a full-image flash recreates `tee-data` empty
-and so erases it (SPEC row `ftpm`).
+and so erases it (SPEC row `ftpm`, owner, 2026-11-25).
 
 ### Reproducible build
 

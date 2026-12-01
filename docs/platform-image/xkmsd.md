@@ -174,7 +174,8 @@ against its stubs only.
 ## Decisions
 
 - (a) **Key custody.** The production configuration drops software key custody,
-  and key operations fail closed until the enclave is provisioned. §Key custody
+  and key operations fail closed until the enclave is provisioned: approved by
+  the owner, 2026-11-25. §Key custody
   describes what the file does.
 - (b) **Reboot persistence test deferred.** The check that state under
   `/var/lib/xkms` survives a reboot (write a marker, reboot, read the marker and

@@ -39,7 +39,7 @@ acceptable only as disposable development keys, discarded after use.
 - The CMAC and the RFC 3394 unwrap of the checker follow the SPSDK source (salt: 32 zero bytes when no SRK hash is
   given; info strings `oemelefwkeyimportwrap256` and `oemelefwkeyimportcmac256`). That matches SPSDK with itself, not
   the vendor's specification of the enclave side. The section of the vendor reference that defines the key-import
-  blob is to be cited here before this is relied on for anything else.
+  blob is to be cited here by the owner before this is relied on for anything else.
 
 ## Provisional defaults
 

@@ -1,18 +1,18 @@
 # device-lifecycle: feature folder index
 
-> **Status: INDEX, PROVISIONAL, pending go-trusted-platform's hsm-device-lifecycle row (#25, #177)** · Row: device-lifecycle · Issue: #25
+> **Status: INDEX, PROVISIONAL, pending go-trusted-platform's hsm-device-lifecycle row and the owner (#25, #177)** · Row: device-lifecycle · Issue: #25
 
 ## Purpose
 
-This folder is the device side of go-trusted-platform's `hsm-device-lifecycle` row (see [SPEC.md](../SPEC.md), row `device-lifecycle`). The board has a firmware TPM, so the device attests through that TPM, and go-xkms's `device-attest-01` challenge, `tpm` format, is the route to a certificate. The go-trusted-platform row is blocked, so everything here is provisional (#25). The enclave attestation comes first and the Cortex-A55 calls the enclave ([architecture.md](architecture.md)). This index lists the documents; it decides nothing.
+This folder is the device side of go-trusted-platform's `hsm-device-lifecycle` row (see [SPEC.md](../SPEC.md), row `device-lifecycle`). The board has a firmware TPM, so the device attests through that TPM, and go-xkms's `device-attest-01` challenge, `tpm` format, is the route to a certificate. The go-trusted-platform row is blocked, so everything here is provisional (#25). The enclave attestation comes first and the Cortex-A55 calls the enclave ([architecture.md](architecture.md)). This index lists the documents and gathers their owner questions in one place; it decides nothing.
 
 ## Documents
 
 | Document | Question it answers | Status (from the file's own status line) |
 |---|---|---|
 | [architecture.md](architecture.md) | The device-side order, the open items for go-xkms, and where the life cycle closes | PROVISIONAL, pending go-xkms and go-trusted-platform |
-| [evidence-bundle.md](evidence-bundle.md) | What the device hands to endorse-01 | PROPOSED, pending go-xkms and go-trusted-platform |
-| [decommission-runbook.md](decommission-runbook.md) | The ordered decommission steps, who acts, and what is not described | PROPOSED, documentation only; nothing here is scripted, and no step is run on a development board |
+| [evidence-bundle.md](evidence-bundle.md) | What the device hands to endorse-01 | PROPOSED, pending owner approval, go-xkms and go-trusted-platform |
+| [decommission-runbook.md](decommission-runbook.md) | The ordered decommission steps, who acts, and what is not described | PROPOSED, pending owner approval, documentation only; nothing here is scripted, and no step is run on a development board |
 | [../ftpm/README.md](../ftpm/README.md) | The firmware TPM design: components, NV storage, EK lifecycle, measured boot | NORMATIVE |
 
 ## How the pieces fit

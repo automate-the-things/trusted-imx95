@@ -13,7 +13,7 @@ go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifie
 3. The device hands the enclave attestation and the EK to go-xkms. endorse-01 checks the attestation, then certifies the EK.
 4. enroll-01, then device-attest-01 in the `tpm` format.
 
-A device-side proposal for what step 3 hands over is in [evidence-bundle.md](evidence-bundle.md) (proposed).
+A device-side proposal for what step 3 hands over is in [evidence-bundle.md](evidence-bundle.md) (proposed, pending owner approval).
 
 Which channel carries step 3 stays with go-xkms's `hsm-device-protocol` and go-trusted-platform's enrollment API.
 
@@ -87,6 +87,6 @@ The public references do not give these. Nothing here fixes them.
 |---|---|---|
 | The root the enclave attestation chains to | No root is named in the references; see [what the public references give](#what-the-public-references-give-about-the-root) | go-xkms endorse-01 verifier; no issue exists yet |
 | How the attestation binds the EK | The attestation's nonce is the verifier's; the EK is read separately in step 2, so nothing yet ties the two | go-xkms endorse-01; no issue exists yet |
-| The wire format of the attestation and its carriage | Not specified in the references; a device-side proposal exists ([evidence-bundle.md](evidence-bundle.md), proposed) | go-trusted-platform #884 (enrollment and attestation API); go-xkms #1521 (`hsm-device-protocol`) |
+| The wire format of the attestation and its carriage | Not specified in the references; a device-side proposal exists ([evidence-bundle.md](evidence-bundle.md), proposed, pending owner approval) | go-trusted-platform #884 (enrollment and attestation API); go-xkms #1521 (`hsm-device-protocol`) |
 
-Any requirement on the device beyond this decision is proposed. NXP documents are cited only, never copied.
+Any requirement on the device beyond this decision is proposed, pending owner approval. NXP documents are cited only, never copied.

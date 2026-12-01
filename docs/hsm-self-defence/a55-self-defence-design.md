@@ -1,6 +1,6 @@
 # hsm-self-defence: what the Cortex-A55 side can and cannot do (design note)
 
-Status: design note (issue #26). Documentation only, and **provisional** while the
+Status: design note for the owner's decision (issue #26). Documentation only, and **provisional** while the
 go-xkms and trusted-firmware `hsm-self-defence` rows, `system-manager-config` and the
 EdgeLock tamper-pin wiring are open. Nothing here was run on a board. No key, fuse or
 zeroisation procedure is described, and no protocol or message format is defined.
@@ -94,7 +94,7 @@ not need the lower ones. Which rung applies to which input is not decided (quest
    input name from the table. This is local to the A55, so a compromised A55 may drop it.
 - Rung 2: **Report to the M7 or to go-xkms over an existing channel.** The channel is **not
    decided** (question 5). The report is a hint; the M7 decides what to do with it.
-- Rung 3: **Request an LM reset of the A55.** Only if the A55 may ask for it (question
+- Rung 3: **Request an LM reset of the A55.** Only if the owner lets the A55 ask for it (question
    2 below); otherwise the A55 reports and the M7 resets the LM. The A55's own watchdog
    (default below) is a related, separate recovery.
 - Rung 4: **Leave zeroisation and shutdown to the M7 and ELE path.** The A55 never takes
@@ -107,11 +107,11 @@ strong action by itself.
 
 Each is a provisional default, not a decision.
 
-- **Reset reason at boot**: read the SM reset reason once at boot and keep it in a file
+- **Reset reason at boot** (default, pending owner): read the SM reset reason once at boot and keep it in a file
   readable by the HSM service. The file format and its consumer are open (question 1).
-- **A55 watchdog**: keep the A55 watchdog enabled, with a timeout to be chosen on the
+- **A55 watchdog** (default, pending owner): keep the A55 watchdog enabled, with a timeout to be chosen on the
   board.
-- **debugfs**: the production image disables debugfs, so the SM log is not exposed there,
+- **debugfs** (default, pending owner): the production image disables debugfs, so the SM log is not exposed there,
   and the reset reason is read at boot instead.
 - **IMA and audit**: IMA measures only ([ima.md](ima.md)); audit is not in the baseline.
 
