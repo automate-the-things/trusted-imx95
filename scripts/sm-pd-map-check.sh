@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# sm-pd-map-check.sh <map> <patched cfg>   check the power-domain slice map
+# sm-pd-map-check.sh --print <map>         print it as a table
+#
+# The map (system-manager/power-domains.txt) has one line per i.MX 95 power-
+# domain slice, nine whitespace-separated columns:
+#   rm_index rm_name sm_pd default blocks resets isolation owner cite
+# The check fails unless:
+#   - every line has nine columns (COLUMNS);
+#   - rm_index runs 0-22, each index once (MISSING, DUPLICATE, INDEX), and each
+#     row's rm_name, sm_pd and default match the fixed list below (NAME, PD,
+#     DEFAULT): IMX95RM Rev. 7 §19.3.1 Table 100 p. 619 and Table 106 p. 624,
+#     and imx-sm's DEV_SM_PD_* (devices/MIMX95/sm/dev_sm_power.h);
+#   - every PD_* the cfg or a *-grants.txt beside the map names is the sm_pd of
+#     exactly one row (UNMAPPED);
+#   - each owner is M7, AP-S, AP-NS or SM and agrees with the grants files
+#     beside the map (OWNER): <agent>-grants.txt is the agent's list (m7 is M7,
+#     ap-s is AP-S). A list "names" a slice when one of its lines starts with
+#     the slice's PD_x, or with x itself granted OWNER. A named slice must be
+#     owned by that list's agent; a slice owned by an agent that has a list
+#     must be named in it, and an M7 slice by a PD_x line with start=1 and
+#     stop=2 (the M7 LM powers its own domain up and down);
+#   - each row's cite is IMX95RM-r7:p<page>[,p<page>...] (CITE).
+# No grants file beside the map is an error: an owner checked against nothing
+# proves nothing. Host side only.
+set -euo pipefail
+
+die() {
+	echo "sm-pd-map-check: $*" >&2
+	exit 1
+}
+
+# The fixed list: rm_index -> "rm_name sm_pd default".
+FIXED=(
+	"ANA PD_ANA on"
+	"AON PD_AON on"
+	"BBSM PD_BBSM on"
+	"CAMERA PD_CAMERA off"
+	"CCMSRCGPC PD_CCMSRCGPC on"
+	"A55C0 PD_A55C0 off"
+	"A55C1 PD_A55C1 off"
+	"A55C2 PD_A55C2 off"
+	"A55C3 PD_A55C3 off"
+	"A55C4 PD_A55C4 off"
+	"A55C5 PD_A55C5 off"
+	"A55P PD_A55P off"
+	"DRAM PD_DDR on"
+	"DISPLAY PD_DISPLAY off"
+	"GPU PD_GPU off"
+	"HSIO_TOP PD_HSIO_TOP on"
+	"HSIO_WAON PD_HSIO_WAON on"
+	"M7 PD_M7 off"
+	"NETC PD_NETC off"
+	"NOC PD_NOC on"
+	"NPU PD_NPU on"
+	"VPU PD_VPU off"
+	"WAKEUP PD_WAKEUP on"
+)
+
+# rows <map>: the map's data lines, comments and blank lines dropped,
+# whitespace collapsed, as "<line number> <line>".
+rows() {
+	local l n=0
+	[ -r "$1" ] && [ -f "$1" ] || die "cannot read ${1##*/}"
+	while IFS= read -r l || [ -n "$l" ]; do
+		n=$((n + 1))
+		l=${l%%#*}
+		l=$(printf '%s' "$l" | tr -s '[:space:]' ' ')
+		l=${l# }
+		l=${l% }
+		[ -z "$l" ] || echo "$n $l"
+	done <"$1"
+}
+
+# pds <file>: every PD_* token of the file, comments dropped, one per line.
+pds() {
+	local l t
+	while IFS= read -r l || [ -n "$l" ]; do
+		l=${l%%#*}
+		while [[ $l =~ (^|[^A-Za-z0-9_])(PD_[A-Za-z0-9_]+)(.*)$ ]]; do
+			t=${BASH_REMATCH[2]}
+			l=${BASH_REMATCH[3]}
+			echo "$t"
+		done
+	done <"$1"
+}
+
+# names <grants file> <sm_pd>: the list names the slice (see the header).
+names() {
+	local l bare=${2#PD_} f
+	while IFS= read -r l || [ -n "$l" ]; do
+		l=${l%%#*}
+		l=$(printf '%s' "$l" | tr -s '[:space:]' ' ')
+		l=${l# }
+		f=${l%% *}
+		[ "$f" != "$2" ] || return 0
+		if [ "$f" = "$bare" ] && [[ $l =~ ^[^\ ]+\ OWNER([ ,]|$) ]]; then return 0; fi
+	done <"$1"
+	return 1
+}
+
+# m7_powers <grants file> <sm_pd>: a "<sm_pd> ... start=1 ... stop=2" line.
+m7_powers() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		l=${l%%#*}
+		l=$(printf '%s' "$l" | tr -s '[:space:]' ' ')
+		l=${l# }
+		[ "${l%% *}" = "$2" ] || continue
+		if [[ $l =~ [\ ,]start=1([ ,]|$) ]] && [[ $l =~ [\ ,]stop=2([ ,]|$) ]]; then return 0; fi
+	done <"$1"
+	return 1
+}
+
+if [ "${1:-}" = "--print" ]; then
+	[ $# -eq 2 ] || die "usage: --print <map>"
+	table=$(
+		echo "rm_index rm_name sm_pd default blocks resets isolation owner cite"
+		rows "$2" | cut -d' ' -f2-
+	)
+	# Pad each column to its widest cell (no `column`: not in every image).
+	w=()
+	while read -ra col; do
+		for i in "${!col[@]}"; do
+			[ "${#col[$i]}" -le "${w[$i]:-0}" ] || w[i]=${#col[$i]}
+		done
+	done <<<"$table"
+	while read -ra col; do
+		line=""
+		for i in "${!col[@]}"; do
+			line+=$(printf '%-*s ' "${w[$i]}" "${col[$i]}")
+		done
+		printf '%s\n' "${line% }"
+	done <<<"$table"
+	exit 0
+fi
+[ $# -eq 2 ] || die "usage: sm-pd-map-check.sh <map> <patched cfg> | --print <map>"
+map=$1 cfg=$2
+[ -r "$cfg" ] && [ -f "$cfg" ] || die "cannot read ${cfg##*/}"
+dir=$(cd "$(dirname "$map")" && pwd -P)
+grants=()
+for g in "$dir"/*-grants.txt; do
+	[ -f "$g" ] && grants+=("$g")
+done
+[ "${#grants[@]}" -gt 0 ] || die "no *-grants.txt beside ${map##*/}: the owners cannot be checked"
+# agent_of <grants file>: m7-grants.txt is M7, ap-s-grants.txt is AP-S.
+agent_of() {
+	local b=${1##*/}
+	b=${b%-grants.txt}
+	printf '%s\n' "${b^^}"
+}
+
+data=$(rows "$map")
+[ -n "$data" ] || die "${map##*/} has no rows"
+bad=0
+declare -A seen_idx=() pd_rows=() owner_of=()
+while read -r n rest; do
+	where="${map##*/}:$n"
+	read -ra col <<<"$rest"
+	if [ "${#col[@]}" -eq 8 ] && ! [[ ${col[7]} == IMX95RM* ]]; then
+		echo "pd-map: CITE $where: the row has no cite"
+		bad=1
+		continue
+	fi
+	if [ "${#col[@]}" -ne 9 ]; then
+		echo "pd-map: COLUMNS $where: ${#col[@]} columns, want 9 (rm_index rm_name sm_pd default blocks resets isolation owner cite)"
+		bad=1
+		continue
+	fi
+	idx=${col[0]} name=${col[1]} pd=${col[2]} def=${col[3]} owner=${col[7]} cite=${col[8]}
+	if ! [[ $idx =~ ^(0|[1-9][0-9]?)$ ]] || [ "$idx" -ge "${#FIXED[@]}" ]; then
+		echo "pd-map: INDEX $where: rm_index '$idx' is not 0-$((${#FIXED[@]} - 1))"
+		bad=1
+		continue
+	fi
+	if [ -n "${seen_idx[$idx]+set}" ]; then
+		echo "pd-map: DUPLICATE $where: rm_index $idx is also on line ${seen_idx[$idx]}"
+		bad=1
+	else
+		seen_idx[$idx]=$n
+	fi
+	read -r want_name want_pd want_def <<<"${FIXED[$idx]}"
+	[ "$name" = "$want_name" ] || { echo "pd-map: NAME $where: slice $idx is $want_name, not $name"; bad=1; }
+	[ "$pd" = "$want_pd" ] || { echo "pd-map: PD $where: slice $idx is $want_pd in imx-sm, not $pd"; bad=1; }
+	[ "$def" = "$want_def" ] || { echo "pd-map: DEFAULT $where: $want_name is $want_def when the M33 boots, not $def"; bad=1; }
+	pd_rows[$pd]+="$n "
+	case $owner in
+	M7 | AP-S | AP-NS | SM) owner_of[$pd]=$owner ;;
+	*)
+		echo "pd-map: OWNER $where: owner '$owner' is not M7, AP-S, AP-NS or SM"
+		bad=1
+		;;
+	esac
+	[[ $cite =~ ^IMX95RM-r7:p[0-9]+(,p[0-9]+)*$ ]] || { echo "pd-map: CITE $where: cite '$cite' is not IMX95RM-r7:p<page>[,p<page>...]"; bad=1; }
+done <<<"$data"
+
+for i in "${!FIXED[@]}"; do
+	[ -n "${seen_idx[$i]+set}" ] || { echo "pd-map: MISSING slice $i (${FIXED[$i]%% *}) has no row"; bad=1; }
+done
+for pd in "${!pd_rows[@]}"; do
+	read -ra on <<<"${pd_rows[$pd]}"
+	[ "${#on[@]}" -le 1 ] || { echo "pd-map: DUPLICATE $pd is mapped on lines ${on[*]}"; bad=1; }
+done
+
+# Every PD_* of the cfg and of the grants files is mapped, exactly once.
+while IFS= read -r pd; do
+	[ -n "$pd" ] || continue
+	[ -n "${pd_rows[$pd]+set}" ] || { echo "pd-map: UNMAPPED $pd (named in ${cfg##*/} or a grants file) has no row"; bad=1; }
+done < <({ pds "$cfg"; for g in "${grants[@]}"; do pds "$g"; done; } | LC_ALL=C sort -u)
+
+# The owners agree with the grants files.
+for g in "${grants[@]}"; do
+	agent=$(agent_of "$g")
+	for pd in "${!owner_of[@]}"; do
+		owner=${owner_of[$pd]}
+		if names "$g" "$pd"; then
+			[ "$owner" = "$agent" ] || { echo "pd-map: OWNER $pd is $owner in the map, but ${g##*/} grants it to $agent"; bad=1; }
+		elif [ "$owner" = "$agent" ]; then
+			echo "pd-map: OWNER $pd is $owner in the map, but ${g##*/} does not name it"
+			bad=1
+		fi
+		if [ "$owner" = M7 ] && [ "$agent" = M7 ] && ! m7_powers "$g" "$pd"; then
+			echo "pd-map: OWNER $pd is M7 in the map, but ${g##*/} has no '$pd ... start=1, stop=2' line"
+			bad=1
+		fi
+	done
+done
+
+if [ "$bad" = 1 ]; then
+	echo "pd-map: FAILED"
+	exit 1
+fi
+echo "pd-map: OK (${#seen_idx[@]} slices, owners checked against ${#grants[@]} grants files)"
