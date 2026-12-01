@@ -31,7 +31,7 @@ sm_patch_sha256=0567fbeabbfab5bfd0227c0eee9722c3139fba138a7c25d811147a93a4593397
 sm_patched_config_sha256=ef6b6bef3e93004bc678093eba5d48b6092ac6ac127f285365f2e85df3358a39
 
 # The monitor mode meta-imx's recipe passes (SYSTEM_MANAGER_MONITOR_MODE ??= 2).
-# Production's choice is open (sm-build-survey.md section 10, question 4).
+# Production's choice is open.
 sm_monitor_mode=2
 
 # Arm GNU Toolchain, the version imx-sm's makefiles default to (TC_VERSION).

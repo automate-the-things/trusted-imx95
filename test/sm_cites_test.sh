@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# test/sm_cites_test.sh: the repo-script line cites of the PERF_M7 survey
-# (docs/system-manager-config/scmi-permissions-survey.md, sections 8.0 and 8.2,
-# and docs/system-manager-config/build.md) still point at the lines they name.
+# test/sm_cites_test.sh: the repo-script line cites of the PERF_M7 review
+# (docs/system-manager-config/build.md) still point at the lines they name.
 # Offline, no vendor source. One row per cite: the script, the first and last
 # cited line (1-based), and the token the FIRST cited line must contain, so a
 # line inserted above the cited code moves the token out of its line and fails.

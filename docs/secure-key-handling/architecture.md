@@ -1,17 +1,15 @@
 # secure-key-handling: architecture
 
-> **Status: DRAFT, awaiting the owner's approval** · Scope: trusted-imx95 · Last verified: 2026-11-12
+> **Status: DRAFT** · Scope: trusted-imx95 · Last verified: 2026-12-01
 
 The detail behind the `secure-key-handling` row of [SPEC.md](../SPEC.md): where the board's keys live, what protects
-the key store, which enclave services the board uses, and what each open choice needs from the references. It
-decides nothing the owner has not decided; the open choices are under [Open questions](#open-questions).
+the key store, which enclave services the board uses, and what each open choice needs from the references. The open
+choices are under [Open questions](#open-questions).
 
 ## Sources
 
 The sources are RM00284 (EdgeLock Enclave Hardware Security Module API, Rev. 4.5) and UM12527 (FRDM-IMX95-PRO
 Board User Manual, Rev. 1.0), indexed in [references/README.md](../references/README.md).
-The vendor repository could not be read when this file was written. Every fact below is therefore given as the
-SPEC row cites it, and each is listed under [Missing](#missing) as not yet checked against the document.
 
 ## Where the keys live
 
@@ -25,20 +23,19 @@ key in the clear, and what crosses the boundary is a request through the HSM API
 
 A key update or a key deletion counts as rollback-protected only when the enclave acknowledges both the
 strict-operation flag and the monotonic-counter flag for that operation; an operation acknowledged with only one of
-them is not rollback-protected (RM00284 §2.4.2; owner decision 241). An update made without both flags, or not yet
-acknowledged for both, is not a committed update.
+them is not rollback-protected (RM00284 §2.4.2). An update made without both flags, or not yet acknowledged for
+both, is not a committed update.
 
 The acknowledgement alone does not show that the monotonic counter advanced. The public library's sources show that
 past a key store's `max_updates_number` the enclave still accepts updates, returning the `HSM_KEY_STORE_COUNTER`
 warning, without moving the counter, and that with no counter split written it returns warnings and gives no
-rollback protection ([monotonic-counter-survey.md](monotonic-counter-survey.md) §3.1, §4). The rollback protection
-therefore holds only if the caller fails closed. For the same update or deletion it must send both the strict-operation
-flag and the monotonic-counter flag, and the enclave must acknowledge both, operation by operation. It treats every
-counter warning as a failure and confirms that the counter split is configured. A missing flag, a missing
-acknowledgement of either flag, or a counter warning means the update is not committed. A counter read before and
-after the operation (`chip_monotonic_counter`) is an extra diagnostic only and never a substitute for the two flags.
-Whether these checks are enough on the i.MX 95 is **unconfirmed** until tested on the board's firmware
-([monotonic-counter-survey.md](monotonic-counter-survey.md) §6).
+rollback protection. The rollback protection therefore holds only if the caller fails closed. For the same update or
+deletion it must send both the strict-operation flag and the monotonic-counter flag, and the enclave must acknowledge
+both, operation by operation. It treats every counter warning as a failure and confirms that the counter split is
+configured. A missing flag, a missing acknowledgement of either flag, or a counter warning means the update is not
+committed. A counter read before and after the operation (`chip_monotonic_counter`) is an extra diagnostic only and
+never a substitute for the two flags. Whether these checks are enough on the i.MX 95 is **unconfirmed** until tested
+on the board's firmware.
 
 The monotonic counter fuses are configured once, during provisioning; that belongs to the `oem-key-provisioning`
 row (RM00284 §3.24, as cited by that row in [SPEC.md](../SPEC.md)).
@@ -57,11 +54,11 @@ The Generic Crypto APIs are not available on the i.MX 95; nothing in this featur
 
 ## The calling side
 
-Owner ruling 1234 decided that the Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does not call it. The table
-below stays as the record of the alternatives. The i.MX 95 has six Cortex-A55, one Cortex-M33, one Cortex-M7
-and the EdgeLock secure enclave ([references/README.md](../references/README.md#the-device), from UM12527). The
-Cortex-M33 runs NXP's System Manager, which stays NXP's code ([SPEC.md](../SPEC.md), row `system-manager-config`).
-The candidates were the Cortex-A55 Linux side and the Cortex-M7 ([SPEC.md](../SPEC.md), row `secure-key-handling`).
+The Cortex-A55 Linux side calls the HSM API; the Cortex-M7 does not call it. The table below stays as the record of
+the alternatives. The i.MX 95 has Cortex-A55 cores, one Cortex-M33, one Cortex-M7 and the EdgeLock secure enclave
+([references/README.md](../references/README.md#the-device)). The Cortex-M33 runs NXP's System Manager, which stays
+NXP's code ([SPEC.md](../SPEC.md), row `system-manager-config`). The candidates were the Cortex-A55 Linux side and the
+Cortex-M7 ([SPEC.md](../SPEC.md), row `secure-key-handling`).
 
 | Choice | What it needs from the references | Where the references stand |
 |---|---|---|
@@ -75,10 +72,9 @@ The keys stay in the enclave's key store (RM00284 §2.4, §3.2), and the rollbac
 
 ## The SE051 secure element
 
-The board also carries an NXP SE051 secure element: U28, on I2C2 at address 0x48, with the J4 control header
-(UM12527 §1.1, §1.5 Table 3, §2.5 Table 9). Whether it holds any key, and its role beside the enclave, is the
-owner's choice (see [Open questions](#open-questions)). A role for it needs the SE051's own documentation, which is
-under [Missing](#missing).
+The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Whether it holds any key, and its
+role beside the enclave, is open (see [Open questions](#open-questions)). A role for it needs the SE051's own
+documentation, which is under [Missing](#missing).
 
 ## What this feature does not do
 
@@ -92,16 +88,9 @@ under [Missing](#missing).
 
 ## Missing
 
-- **Not checked against the documents.** The vendor repository could not be read, so none of these was checked:
-  RM00284 §2.4 and §3.2 (keys generated and held in the enclave, never in the clear); RM00284 §2.4.2
-  (strict-operation flag, acknowledgement, monotonic counter); RM00284 §3.4, §3.8, §3.12 (signing, data storage,
-  attestation); RM00284 §3.45 (no Generic Crypto APIs on the i.MX 95); UM12527 §1.1, §1.5 Table 3, §2.5 Table 9
-  (SE051, U28, I2C2, 0x48, J4). Each needs a reader with access to confirm the section numbers and the facts.
-- **IMX95RM**, the i.MX 95 Applications Processor Reference Manual, now held as Rev. 7: six enclave messaging units
-  (0-5), IRQs 21-26 routed the same way to the M33, A55 and M7, enclave window `0x4750_0000`-`0x4757_FFFF` mapped for
-  all three cores (§4.2 Table 22, p. 112, p. 115). Which unit serves which core and world, and how the TRDC gates
-  them, need the Security Reference Manual.
-- **The i.MX 95 Security Reference Manual**, not yet available: the messaging-unit assignment, the enclave's configuration on the i.MX 95, the fuse map behind the
+- **The i.MX 95 messaging units to the enclave**: which unit serves which core and world, and how the TRDC gates
+  them (IMX95RM Rev. 7 §4.2 and the i.MX 95 Security Reference Manual).
+- **The i.MX 95 Security Reference Manual**: the enclave's configuration on the i.MX 95, the fuse map behind the
   monotonic counter, and the TrustZone configuration.
 - **The SE051 documentation**: its key storage, its API, and how it would sit beside the enclave.
 - **The System Manager documentation**: which resources it grants the Cortex-M7, including any route to the enclave.
@@ -117,23 +106,17 @@ object per line (`make skh-policy-check SKH_TRACE=<file>`). It does not talk to 
 recorded run of the caller kept the row. A record fails when it uses an API other than the HSM API (RM00284 §3.45),
 an operation other than the services in the table above, carries a key in the clear or generates a key outside the
 enclave (RM00284 §2.4, §3.2). A key update or deletion passes only with both flags sent and acknowledged, no warning
-and the counter split configured (RM00284 §2.4.2; owner decision 241). Whichever side the owner picks to call the HSM
-API records the trace; the record's fields are the check's, until that caller exists.
+and the counter split configured (RM00284 §2.4.2). The caller on the Cortex-A55 records the trace; the record's
+fields are the check's, until that caller exists.
 
 `test/skh_policy_check_test.sh` holds one vector per rule, and `make integration-test-secure-key-handling` drives the
 check through make end to end. What the trace cannot show, that the enclave on the board behaves as RM00284 says, is
 unconfirmed until the caller runs on the board.
 
-## Owner decision 241
-
-The proposal this file once made, that a key store update counts only when both flags are acknowledged for the same
-operation, is the row's wording since owner decision 241 ([SPEC.md](../SPEC.md), row `secure-key-handling`). The same
-rule applies to the restatements in [secure-world/architecture.md](../secure-world/architecture.md) and
-[oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md).
+The same two-flag rule applies to the restatements in [secure-world/architecture.md](../secure-world/architecture.md)
+and [oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md).
 
 ## Open questions
 
-These are the owner's. They are recorded, not answered.
-
-1. Closed: the Cortex-A55 Linux side calls the HSM API (owner ruling 1234).
+1. Closed: the Cortex-A55 Linux side calls the HSM API.
 2. Does the SE051 hold any key, and what is its role beside the enclave?

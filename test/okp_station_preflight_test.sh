@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The test-only helper test/okp_station_preflight_helper.sh refuses by default, checks SPSDK_VENV and the SPSDK pin,
-# and runs no step (issue #176, owner ruling 1234). Test doubles only: the venv's python is a
+# and runs no step (issue #176). Test doubles only: the venv's python is a
 # stub script, and every device tool on PATH is a double that logs its call. The log must be
 # empty in every case.
 set -euo pipefail
