@@ -71,14 +71,14 @@ fi
 
 spec_ok=0
 while IFS= read -r line || [ -n "$line" ]; do
-	if [[ "$line" == "| oem-key-provisioning |"* && "$line" == *"The life cycle is closed only at the provisioning station, never on a development board"* ]]; then
+	if [[ "$line" == "| oem-key-provisioning |"* && "$line" == *"the life cycle is closed only at the provisioning station, never on a development board"* ]]; then
 		spec_ok=1
 	fi
 done <"$ROOT/docs/SPEC.md"
 if [ "$spec_ok" -eq 1 ]; then
 	pass "SPEC.md oem-key-provisioning row closes the life cycle only at the provisioning station"
 else
-	fail "SPEC.md oem-key-provisioning row lacks 'The life cycle is closed only at the provisioning station, never on a development board'"
+	fail "SPEC.md oem-key-provisioning row lacks 'the life cycle is closed only at the provisioning station, never on a development board'"
 fi
 
 finish

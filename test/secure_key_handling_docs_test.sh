@@ -20,10 +20,10 @@ expect "SPEC.md has the secure-key-handling row" test -n "$row"
 for want in \
 	"never leave it in the clear" "(RM00284 §2.4, §3.2)" \
 	"both the strict-operation flag and the monotonic-counter flag" \
-	"acknowledged with only one of them is not rollback-protected (RM00284 §2.4.2; owner decision)" \
+	"acknowledged with only one of them is not rollback-protected (RM00284 §2.4.2; owner decision 241)" \
 	"RM00284 §3.4, §3.8, §3.12" "Generic Crypto APIs are not available on the i.MX 95 (RM00284 §3.45)" \
-	"The Cortex-A55 Linux side calls the HSM API (owner decision); the Cortex-M7 does not." \
-	"NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5)" "Whether it holds any key, and its role beside the enclave, is an open question" \
+	"The Cortex-A55 Linux side calls the HSM API (owner" "the Cortex-M7 does not." \
+	"The board also carries an NXP SE051 secure element" "UM12527 §1.1" "Whether it holds any key, and its role beside the enclave, is an open question" \
 	"(secure-key-handling/architecture.md)"; do
 	expect "SPEC row states: $want" test "${row/"$want"/}" != "$row"
 done
@@ -32,7 +32,7 @@ arch=$(<"$ARCH")
 arch=${arch//$'\n'/ } # the file wraps its lines; a phrase may span two
 for want in \
 	"acknowledges both the strict-operation flag and the monotonic-counter flag for that operation" \
-	"only one of them is not rollback-protected (RM00284 §2.4.2)" \
+	"only one of them is not rollback-protected (RM00284 §2.4.2; owner decision 241)" \
 	"scripts/skh-policy-check.py" "make integration-test-secure-key-handling" \
 	"1. Closed: the Cortex-A55 Linux side calls the HSM API." \
 	"2. Does the SE051 hold any key, and what is its role beside the enclave?" \

@@ -41,7 +41,11 @@ c_reqs() {
 		status=$(printf '%s' "$status" | sed -E 's/^ +| +$//g')
 		src=$(printf '%s' "$src" | sed -E 's/^ +| +$//g')
 		[ "$id" = "R$want" ] || echo "row $id out of order, want R$want"
-		case $status in decided | proposed) ;; *) echo "$id: status '$status' is not decided or proposed" ;; esac
+		# A proposal says it waits for the owner; a bare "proposed" drops the approver.
+		case $status in
+		decided | "proposed, pending owner approval") ;;
+		*) echo "$id: status '$status' is not decided or proposed, pending owner approval" ;;
+		esac
 		[ -n "$src" ] || echo "$id: empty source"
 		# A decided row must cite the recorded decision; a proposal cannot be relabelled decided.
 		if [ "$status" = decided ] && [[ $src != *"owner decision (#"[0-9]*")"* ]]; then
@@ -77,9 +81,10 @@ negative "home path" c_words '$a see /home/someone/notes'
 negative "private address" c_words '$a host 192.168.1.20'
 negative "dead link" c_links 's|\(\.\./SPEC\.md\)|(no-such-file.md)|'
 negative "row out of order" c_reqs '/^\| R3 \|/d'
-negative "unknown status" c_reqs '/^\| R4 \|/s/\| proposed \|/| maybe |/'
+negative "unknown status" c_reqs '/^\| R4 \|/s/\| proposed, pending owner approval \|/| maybe |/'
+negative "proposal without its approver" c_reqs '/^\| R6 \|/s/\| proposed, pending owner approval \|/| proposed |/'
 negative "empty source" c_reqs '/^\| R5 \|/s/\| [^|]+ \|$/|  |/'
-negative "proposal relabelled decided" c_reqs '/^\| R5 \|/s/\| proposed \|/| decided |/'
+negative "proposal relabelled decided" c_reqs '/^\| R5 \|/s/\| proposed, pending owner approval \|/| decided |/'
 negative "decided row without its decision" c_reqs '/^\| R1 \|/s/owner decision \(#24\); //'
 negative "no header" c_reqs '/^\| # \| Requirement/d'
 

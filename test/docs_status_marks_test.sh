@@ -40,10 +40,10 @@ marks docs/hsm-self-defence/a55-self-defence-design.md \
 	"the dm-verity, lockdown, audit and IMA rows are not confirmed"
 
 marks docs/hsm-self-defence/a55-tamper-response-design.md \
-	"Status: design note, **proposed** (issue #26)" \
+	"Status: design note, **proposed, pending owner approval** (issue #26)" \
 	"message contract is **proposed**, not decided" \
 	"versioned record. **Proposed.** Version 1" \
-	"Status: **proposed**. Portable C99" \
+	"Status: **proposed, pending owner approval**. Portable C99" \
 	"All proposed; none is answered here."
 
 expect "the enclave-access recipe summary stays proposed" \
