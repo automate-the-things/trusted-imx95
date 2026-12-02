@@ -95,7 +95,7 @@ X.509 validity is a window, `notBefore` to `notAfter`, checked against the relyi
 - Its OIDC client validates JWTs with one minute of leeway (`pkg/oidc/client.go`) [S13]: it needs a current time within about a minute.
 - Its CA backdates `notBefore` to absorb clock skew between issuer and relying party (`docs/certificate-authority/engineering.md`) [S13], so a device clock a little slow does not reject a fresh certificate.
 - Its CRL numbers are monotonic per issuer and not derived from wall-clock time (same document) [S13]; a device can use the CRL number to refuse an older CRL without a clock. That is a rollback check only, not freshness: an attacker can keep presenting the last accepted, validly signed CRL and withhold a newer one that revokes their certificate, and the CRL number cannot show that a newer CRL exists. Freshness needs the CRL's `nextUpdate` checked against trusted current time, or an independently authenticated fresh revocation response (§4.3).
-- go-xkms's `hsm-device-protocol` is not yet written: it is the owner's open question (SPEC.md `hsm-device-protocol`, go-xkms #1521). Whether it carries time or a freshness nonce to the device is therefore **not confirmed**.
+- go-xkms's `hsm-device-protocol` is not yet written: it is the owner's open question (SPEC.md `hsm-device-protocol`, go-xkms #1521 (GitHub #1573)). Whether it carries time or a freshness nonce to the device is therefore **not confirmed**.
 
 ### 5.2 go-trusted-platform (surveyed at `main` commit `641fd51`, 2026-11-11, latest tag `v0.1.0-alpha` [S10])
 
