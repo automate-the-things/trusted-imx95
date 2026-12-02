@@ -624,6 +624,44 @@ ok "flood with the wrong --tls-ca: no PASS for an unauthenticated probe" lacks "
 ok "flood with the wrong --tls-ca: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
 stop_fake
 
+# host curl configuration never weakens a probe (review of #303, round 17):
+# a ~/.curlrc with `insecure` and a --tls-ca that did not sign the server
+# certificate: every REST probe fails on this side, none PASSes
+setup curlrc
+start_fake good
+mkdir -p "$tmp/$C/home"
+printf 'insecure\n' >"$tmp/$C/home/.curlrc"
+HOME=$tmp/$C/home CURL_HOME=$tmp/$C/home run_nf --phases rest --routes "$(short_routes)" --tls-ca "$pki/other-ca.crt"
+out=$tmp/$C/out
+ok "a .curlrc with insecure, wrong --tls-ca: exit 1" [ "$RC" = 1 ]
+ok "a .curlrc with insecure, wrong --tls-ca: the REST probes fail certificate verification" has "$out" "TLS problem on this side (curl rc 60)"
+ok "a .curlrc with insecure, wrong --tls-ca: no REST refusal PASS (an answer read through TLS)" lacks "$out" ": refused with 40"
+ok "a .curlrc with insecure, wrong --tls-ca: no REST TLS-layer refusal PASS" lacks "$out" "refused at the TLS layer"
+ok "a .curlrc with insecure, wrong --tls-ca: the only REST PASS is plain HTTP" [ "$(grep -c '^PASS rest' "$out")" = "$(grep -c '^PASS rest: plain HTTP to the TLS port' "$out")" ]
+stop_fake
+
+# a curl that cannot confine its trust to --tls-ca (no --capath) proves
+# nothing: every TLS probe is inconclusive, none PASSes
+setup nocapath
+start_fake good
+mkdir -p "$tmp/$C/bin"
+cat >"$tmp/$C/bin/curl" <<'EOF'
+#!/bin/sh
+for a in "$@"; do
+	case $a in --capath) echo "curl: option --capath: the installed libcurl version does not support this" >&2; exit 4 ;; esac
+done
+exec "$REAL_CURL" "$@"
+EOF
+chmod +x "$tmp/$C/bin/curl"
+REAL_CURL=$(command -v curl) PATH=$tmp/$C/bin:$PATH run_nf --phases rest --routes "$(short_routes)"
+out=$tmp/$C/out
+ok "curl without --capath: exit 1" [ "$RC" = 1 ]
+ok "curl without --capath: inconclusive" has "$out" "this host's curl cannot confine its trust to --tls-ca (curl rc 4:"
+ok "curl without --capath: no REST refusal PASS" lacks "$out" ": refused with 40"
+ok "curl without --capath: no REST TLS-layer refusal PASS" lacks "$out" "refused at the TLS layer"
+stop_fake
+
+
 # flood connections the server dropped, or never let open, are not held: every
 # requested port needs all --flood-conns connections still open after the
 # during-flood probes (review of #303, rounds 6 and 7)

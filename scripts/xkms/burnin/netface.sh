@@ -460,13 +460,20 @@ nf_path() {
 # nf_curl <scheme> <port> <method> <path> [cert key]: prints "<http code> <curl rc>"
 nf_curl() {
 	local scheme=$1 port=$2 m=$3 pth=$4 code rc
-	local a=(-sS -o /dev/null -w '%{http_code}' --max-time "${NF_CURL_TIMEOUT:-10}" --cacert "$tls_ca" -X "$m")
+	# trust --tls-ca alone: -q (the first argument) skips ~/.curlrc and every
+	# other curl config file (an `insecure` there would turn verification off);
+	# --cacert replaces the bundle but not the CA directory curl was built with,
+	# so --capath names an empty one; the environment names --tls-ca too, for a
+	# curl that falls back to OpenSSL's default locations
+	local a=(-q -sS -o /dev/null -w '%{http_code}' --max-time "${NF_CURL_TIMEOUT:-10}" --cacert "$tls_ca" --capath "$nf_dir/no-capath" -X "$m")
 	[ "$addr" = "$host" ] || a+=(--connect-to "$hostu:$port:$addru:$port")
 	[ $# -lt 6 ] || a+=(--cert "$5" --key "$6")
 	case $m in POST | PUT | PATCH) a+=(-H 'Content-Type: application/json' --data '{}') ;; esac
+	mkdir -p "$nf_dir/no-capath"
 	# this call's stderr in curl.last (nf_judge reads the TLS alert from it),
 	# every call's in curl.err
-	code=$(curl "${a[@]}" "$scheme://$hostu:$port$pth" 2>"$nf_dir/curl.last")
+	code=$(SSL_CERT_FILE=$tls_ca SSL_CERT_DIR=$nf_dir/no-capath CURL_CA_BUNDLE=$tls_ca \
+		curl "${a[@]}" "$scheme://$hostu:$port$pth" 2>"$nf_dir/curl.last")
 	rc=$?
 	cat "$nf_dir/curl.last" >>"$nf_dir/curl.err" 2>/dev/null
 	printf '%s %s' "${code:-000}" "$rc"
@@ -542,6 +549,7 @@ nf_judge() {
 	35 | 52 | 55 | 56 | 16 | 92) bi_fail "$label: no HTTP status and no client-certificate alert from the server (curl rc $rc): inconclusive, nothing proven" ;;
 	51 | 58 | 60 | 77 | 83) bi_fail "$label: TLS problem on this side (curl rc $rc): check --tls-ca and the host name; nothing proven" ;;
 	6 | 7 | 28) bi_fail "$label: no answer (curl rc $rc)" ;;
+	2 | 4 | 48) bi_fail "$label: this host's curl cannot confine its trust to --tls-ca (curl rc $rc: $(head -c 160 "$nf_dir/curl.last" | tr '\n' ' ')): inconclusive, nothing proven" ;;
 	*) bi_fail "$label: curl rc $rc, no HTTP status" ;;
 	esac
 }
