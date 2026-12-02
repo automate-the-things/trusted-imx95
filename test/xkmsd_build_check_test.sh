@@ -213,7 +213,7 @@ check "a good xkmsd and xkmsctl pass every check" 0 \
 	"INFO buildinfo-where xkmsd got=.go.buildinfo-section" \
 	"OK buildinfo-env xkmsctl got=" "INFO buildinfo-path xkmsctl got=example.invalid/cmd/xkmsctl" \
 	"OK manifest-env manifest got=$good_env want=$good_env" \
-	"SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info, 0 inconclusive"
+	"SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info, 0 unbound"
 expect "the good case prints no FAIL line" test "${OUT/FAIL /}" = "$OUT"
 
 case_dir ldflags-recorded --set="-ldflags=$ldflags"
@@ -343,24 +343,34 @@ run python3 "$CHK" "$D"
 check "a wrong main.Version fails though the expected bytes are elsewhere and the commit is right" 1 \
 	"FAIL buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=v9.9.9 want=GitCommit=$commit,Version=$version"
 
-# Stripped (-s): no symbols to bind the values, so at best INCONCLUSIVE.
+# Stripped (-s): no symbols to bind the values, so at best UNBOUND, never OK.
 case_dir stripped --stripped
 run python3 "$CHK" "$D"
-check "a stripped binary with exact string headers is INCONCLUSIVE and exits 1" 1 \
-	"INCONCLUSIVE buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=exact-header" \
-	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info, 1 inconclusive"
-run python3 "$CHK" --accept-unbound-stamp "$D"
-check "--accept-unbound-stamp accepts the INCONCLUSIVE stamp" 0 \
-	"INCONCLUSIVE buildinfo-stamp xkmsd" "1 inconclusive (accepted)"
+check "a stripped binary with exact string headers is UNBOUND and exits 1" 1 \
+	"UNBOUND buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=exact-header" \
+	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info, 1 unbound"
+
+case_dir stripped-decoy --stripped --drop-var main.GitCommit --drop-var main.Version \
+	--var "main.Decoy1=$commit" --var "main.Decoy2=$version"
+run python3 "$CHK" "$D"
+check "a stripped binary whose expected strings are only in unrelated variables is UNBOUND, not 0" 1 \
+	"UNBOUND buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=exact-header" \
+	"0 failed, 10 info, 1 unbound"
+
+# The option that once let an unbound stamp exit 0 is gone: an argument error.
+removed_opt="--accept-unbound"
+removed_opt+="-stamp"
+run python3 "$CHK" "$removed_opt" "$D"
+check "the removed option is an argument error" 2 "unrecognized arguments: $removed_opt"
 
 case_dir stripped-abbrev --stripped --drop-var main.Version
 set_version "$D" "$abbrev"
-run python3 "$CHK" --accept-unbound-stamp "$D"
-check "a stripped binary with no exact header for the version fails, accepted or not" 1 \
+run python3 "$CHK" "$D"
+check "a stripped binary with no exact header for the version fails" 1 \
 	"FAIL buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=(no-exact-header)"
 
 case_dir stripped-prefix --stripped --var "main.Version=$version-dirty"
-run python3 "$CHK" --accept-unbound-stamp "$D"
+run python3 "$CHK" "$D"
 check "a stripped binary whose version string only starts with the expected one fails" 1 \
 	"FAIL buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=(no-exact-header)"
 
@@ -380,10 +390,10 @@ run python3 "$CHK" "$D"
 check "a ui line whose title is absent from xkmsd fails" 1 "FAIL ui xkmsd got=(absent) want=$title"
 
 case_dir nosection --no-section
-run python3 "$CHK" --accept-unbound-stamp "$D"
-check "the blob is found by its aligned magic when the section header is absent" 0 \
+run python3 "$CHK" "$D"
+check "the blob is found by its aligned magic when the section header is absent" 1 \
 	"INFO buildinfo-where xkmsd got=first-writable-PT_LOAD" "OK buildinfo-go xkmsd got=go1.27.4" \
-	"INCONCLUSIVE buildinfo-stamp xkmsd got=stripped:"
+	"UNBOUND buildinfo-stamp xkmsd got=stripped:" "0 failed, 10 info, 1 unbound"
 
 case_dir hostctl
 mkdir -p "$D/host"

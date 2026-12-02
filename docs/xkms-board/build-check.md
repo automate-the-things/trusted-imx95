@@ -23,9 +23,11 @@ default is `scripts/xkms/xkmsd-build.sh` of the checker's repository. A
 script that sets no `GOARM64` is an input the checker cannot judge (exit 2).
 The script never stands in for a value the manifest lacks.
 
-Each check prints one line, `OK|FAIL|INFO <check> <binary> got=<value>
-want=<value>`, then `SUMMARY xkmsd-build-check: <ok> ok, <f> failed, <i>
-info`. Exit 0: no check failed. Exit 1: a check failed. Exit 2: a usage
+Each check prints one line, `OK|FAIL|INFO|UNBOUND <check> <binary>
+got=<value> want=<value>`, then `SUMMARY xkmsd-build-check: <ok> ok, <f>
+failed, <i> info, <u> unbound`. Exit 0: every check OK or INFO. Exit 1: a
+check failed or the stamp is UNBOUND (below); no option turns either into
+exit 0. Exit 2: a usage
 error, a missing directory, file or manifest key (`go-xkms-commit`, which is
 40 hex digits, `version`, `go-pinned`, `go-version`, `env`, `flags`,
 `sha256`), a file that is not ELF, or a binary with no build information or
@@ -44,7 +46,7 @@ For `xkmsd` and for `xkmsctl`:
 | `buildinfo-go` | the Go version of the build information equals `go-pinned` | `readRawBuildInfo` (below) |
 | `buildinfo-tags` | the `-tags` build setting, split at commas, equals the `-tags` list of the manifest's `flags:` line, in order; a `flags:` line without `-tags` FAILs (`want=(not-in-manifest)`) | `pkg.go` 2493 records the tags joined by commas |
 | `buildinfo-ldflags` | when recorded, the `-ldflags` build setting equals the manifest's `-ldflags` value; not recorded under `-trimpath` (INFO); missing without `-trimpath`: FAIL | `pkg.go` 2470-2481 (go.dev/issue/52372) |
-| `buildinfo-stamp` | the manifest's `-ldflags` carries `-X main.GitCommit=<go-xkms-commit>` and `-X main.Version=<version>`, and so does the binary, each value bound to its variable and compared exactly (no prefix or substring passes): through the `-ldflags` setting when recorded, otherwise through the symbol table; a stripped binary is INCONCLUSIVE at best (below) | `xkmsd-build.sh` `ldflags=`; `addstrdata` in `src/cmd/link/internal/ld/data.go` |
+| `buildinfo-stamp` | the manifest's `-ldflags` carries `-X main.GitCommit=<go-xkms-commit>` and `-X main.Version=<version>`, and so does the binary, each value bound to its variable and compared exactly (no prefix or substring passes): through the `-ldflags` setting when recorded, otherwise through the symbol table; a stripped binary is UNBOUND at best (below) | `xkmsd-build.sh` `ldflags=`; `addstrdata` in `src/cmd/link/internal/ld/data.go` |
 | `buildinfo-env` | build settings `CGO_ENABLED`, `GOOS`, `GOARCH` and `GOARM64` each equal to the manifest's `env:` value, and `-trimpath` to the manifest's `flags:` line (`-trimpath` is `true`); a value the manifest does not record reads `(not-in-manifest)` and FAILs | `pkg.go` 2496 (`-trimpath`), 2505 (`CGO_ENABLED`), 2525-2526 (`GOOS`, the `GOARM64` architecture variable) |
 | `buildinfo-vcs` | no `vcs` or `vcs.*` key; one present FAILs and is named (the build passes `-buildvcs=false`) | `pkg.go` 2626 and around it |
 
@@ -87,15 +89,14 @@ in `src/cmd/link/internal/ld/data.go`, `go1.27.4`). The checker:
   is exactly the expected value's and whose pointer is an address of those
   bytes. `got=stripped:GitCommit=<mark>,Version=<mark>`, each mark
   `exact-header` or `(no-exact-header)`. A missing header proves the stamp
-  wrong: FAIL. Both present is **INCONCLUSIVE**: consistent with the
+  wrong: FAIL. Both present is **UNBOUND**: consistent with the
   manifest, not proof of it, since another string variable with the expected
   value would make the same header.
 
-INCONCLUSIVE counts in the `SUMMARY` line and makes the exit status 1, as a
-FAIL does. `--accept-unbound-stamp` makes an INCONCLUSIVE stamp exit 0 (the
-`SUMMARY` line then says `(accepted)`); it never turns a FAIL into a pass.
-`xkmsd-build.sh` builds with `-s -w`, so its binaries read INCONCLUSIVE and
-need the flag to exit 0.
+UNBOUND counts in the `SUMMARY` line and makes the exit status 1, as a FAIL
+does; it is never a pass, and no option makes it one. `xkmsd-build.sh` builds
+with `-s -w`, so its binaries read UNBOUND and exit 1: proving their stamp
+needs a build that keeps the symbol table.
 
 ## Formats read
 
@@ -168,7 +169,7 @@ It does not prove:
   data (`-buildvcs=false`), and the stamp is whatever `-X` was given;
 - the `-ldflags` of a `-trimpath` build: Go does not record them, so only
   the two `-X` values are read, through their variables;
-- the stamp of a stripped build: INCONCLUSIVE at best (above);
+- the stamp of a stripped build: UNBOUND at best (above);
 - anything about `host/xkmsctl` beyond its hash;
 - the `env:` line's other variables (`GOFLAGS`, `GOEXPERIMENT`, `GOPROXY`
   and so on), the `go-version:` line or the `build-date:` line.
@@ -189,9 +190,9 @@ The checker's output, hashes shortened and the `want=` of the
 read predates the stamp binding: its `buildinfo-stamp` line is the earlier
 byte search, which passed any binary holding the two values anywhere. The
 build passes `-s`, so the checker as it is now reports that line as
-`stripped:` and at best INCONCLUSIVE (exit 1 without
-`--accept-unbound-stamp`), and the `SUMMARY` line adds an `inconclusive`
-count; that is the rule above, not a second read of these files.
+`stripped:` and at best UNBOUND (exit 1), the `SUMMARY` line adds an
+`unbound` count, and a `manifest-env` line is added; that is the rule
+above, not a second read of these files.
 
 ```text
 OK sha256 xkmsd got=3dceff8c…0a98c want=3dceff8c…0a98c

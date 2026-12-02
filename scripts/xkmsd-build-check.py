@@ -449,7 +449,7 @@ def stamp_of(ldflags):
 class Report:
     def __init__(self):
         self.lines = []
-        self.counts = {"OK": 0, "FAIL": 0, "INFO": 0, "INCONCLUSIVE": 0}
+        self.counts = {"OK": 0, "FAIL": 0, "INFO": 0, "UNBOUND": 0}
 
     def add(self, status, check, binary, got, want):
         self.counts[status] += 1
@@ -506,10 +506,12 @@ def check_binary(rep, name, elf, info, exp):
         got = "symtab:GitCommit=%s,Version=%s" % (elf.go_string("main.GitCommit"), elf.go_string("main.Version"))
     elif got is None:
         # Stripped (-s): no symbol names, so a value cannot be bound to its variable. A
-        # string header of exactly the expected bytes is necessary for a match, not proof.
+        # string header of exactly the expected bytes is necessary for a match, not proof:
+        # any other string variable holding the value makes the same header. UNBOUND is
+        # never a pass; there is no option that turns it into one.
         marks = ["exact-header" if elf.has_string_header(exp[k]) else "(no-exact-header)" for k in ("commit", "version")]
         got = "stripped:GitCommit=%s,Version=%s" % tuple(marks)
-        status = "INCONCLUSIVE" if marks == ["exact-header"] * 2 and manifest_ok else "FAIL"
+        status = "UNBOUND" if marks == ["exact-header"] * 2 and manifest_ok else "FAIL"
     if status is None:
         status = "OK" if got.split(":", 1)[-1] == want_stamp and manifest_ok else "FAIL"
     rep.add(status, "buildinfo-stamp", name,
@@ -550,17 +552,13 @@ def main(argv=None):
         description="Check offline that a built xkmsd (build/xkms/<commit>) is what its manifest.txt says: "
         "SHA-256s, static linux/arm64 ELF, Go build information (toolchain, tags, ldflags, commit and "
         "version stamp, CGO_ENABLED=0, GOOS, GOARCH, GOARM64, -trimpath, no vcs.* key). "
-        "Exit 0 all OK, 1 a check failed or is INCONCLUSIVE (unless accepted), 2 usage error or an "
+        "Exit 0 all OK, 1 a check failed or the stamp is UNBOUND (a stripped binary), 2 usage error or an "
         "input it cannot judge.",
     )
     ap.add_argument("builddir", help="build directory holding xkmsd, xkmsctl and manifest.txt")
     ap.add_argument("--script", default=os.path.join(here, "scripts", "xkms", "xkmsd-build.sh"),
                     help="build script read as text (never run) for the GOARM64 the board requires "
                     "(default: scripts/xkms/xkmsd-build.sh of this repository)")
-    ap.add_argument("--accept-unbound-stamp", action="store_true",
-                    help="exit 0 when the only non-OK check is an INCONCLUSIVE buildinfo-stamp: a stripped "
-                    "binary (-ldflags -s) whose commit and version cannot be bound to main.GitCommit and "
-                    "main.Version, though a string header of exactly each value exists")
     args = ap.parse_args(argv)
 
     try:
@@ -621,10 +619,10 @@ def main(argv=None):
     for line in rep.lines:
         print(line)
     c = rep.counts
-    print("SUMMARY %s: %d ok, %d failed, %d info, %d inconclusive%s"
-          % (PROG, c["OK"], c["FAIL"], c["INFO"], c["INCONCLUSIVE"],
-             " (accepted)" if c["INCONCLUSIVE"] and args.accept_unbound_stamp else ""))
-    return 1 if c["FAIL"] or (c["INCONCLUSIVE"] and not args.accept_unbound_stamp) else 0
+    print("SUMMARY %s: %d ok, %d failed, %d info, %d unbound"
+          % (PROG, c["OK"], c["FAIL"], c["INFO"], c["UNBOUND"]))
+    # Only a run where every check proved its match exits 0.
+    return 1 if c["FAIL"] or c["UNBOUND"] else 0
 
 
 if __name__ == "__main__":
