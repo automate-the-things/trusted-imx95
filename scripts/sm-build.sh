@@ -104,6 +104,22 @@ m7_clean() {
 	[ -z "$bad" ] || die "the M7 LM block of ${1##*/} still holds a test grant: $bad"
 }
 
+# The A55 secure window (SM_SECURE_BASE to SM_SECURE_END, inclusive) from the
+# secure-world lock: every build refuses a DDR grant of any agent but AP-S that
+# overlaps it (scripts/sm-grants-check.sh --secure-window).
+sw_lock=${SM_SECURE_LOCK:-$root/secure-world/bsp.lock}
+[ -r "$sw_lock" ] && [ -f "$sw_lock" ] || die "cannot read the secure window lock ${sw_lock##*/}"
+win_base="" win_end=""
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in
+	SM_SECURE_BASE=*) [ -z "$win_base" ] || die "${sw_lock##*/}: SM_SECURE_BASE twice"; win_base=${line#*=} ;;
+	SM_SECURE_END=*) [ -z "$win_end" ] || die "${sw_lock##*/}: SM_SECURE_END twice"; win_end=${line#*=} ;;
+	esac
+done <"$sw_lock"
+[[ $win_base =~ ^0x[0-9A-Fa-f]{1,16}$ ]] || die "${sw_lock##*/}: SM_SECURE_BASE must be hex with a 0x prefix, not '$win_base'"
+[[ $win_end =~ ^0x[0-9A-Fa-f]{1,16}$ ]] || die "${sw_lock##*/}: SM_SECURE_END must be hex with a 0x prefix, not '$win_end'"
+[ $((win_base)) -lt $((win_end)) ] || die "${sw_lock##*/}: SM_SECURE_BASE $win_base must be below SM_SECURE_END $win_end"
+
 # The repository's patches of the configuration, in name order: their
 # concatenation must match the lock before anything is downloaded.
 patches_dir=$(cd "$(dirname "$lock")" && pwd -P)/patches
@@ -177,6 +193,10 @@ build() {
 	m7_clean "$tree/${pin[sm_config_file]}"
 	"$root/scripts/sm-grants-check.sh" "$tree/${pin[sm_config_file]}" "$patches_dir/../m7-grants.txt" >&2 ||
 		die "the M7 LM's grants differ from system-manager/m7-grants.txt"
+	"$root/scripts/sm-grants-check.sh" --ap-s "$tree/${pin[sm_config_file]}" "$patches_dir/../ap-s-grants.txt" >&2 ||
+		die "the AP-S grants differ from system-manager/ap-s-grants.txt"
+	"$root/scripts/sm-grants-check.sh" --secure-window "$tree/${pin[sm_config_file]}" "$win_base" "$win_end" >&2 ||
+		die "a DDR grant other than AP-S's overlaps the secure window $win_base to $win_end"
 	if ! (cd "$tree" && export SOURCE_DATE_EPOCH="$epoch" SM_CROSS_COMPILE="$cross" PATH="$out/shim:$PATH" &&
 		make config="${pin[sm_config]}" cfg &&
 		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" all) >"$log" 2>&1; then

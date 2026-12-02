@@ -26,7 +26,7 @@ tc_sha=$(sha256sum "$TMP_ROOT/tc.tar.xz" | cut -d' ' -f1)
 # configs/other/perf-<FAKE_PERF>.h (default "good"); FAKE_PERF=missing writes none.
 repo="$TMP_ROOT/imx-sm"
 mkdir -p "$repo/configs/other"
-printf 'LM1 name="M7"\nboard=fake\n' >"$repo/configs/other/fakepro.cfg"
+printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$repo/configs/other/fakepro.cfg"
 perf_fixture() { # <name> <M7 record's perf line> [other record's perf line]
 	{
 		printf '/* SCMI AGENT0 Config (M7) */\n#define A0 \\\n    { \\\n        .name = "M7", \\\n%s\n    }\n' "$2"
@@ -61,8 +61,8 @@ cfg_sha=$(sha256sum "$repo/configs/other/fakepro.cfg" | cut -d' ' -f1)
 # The repository's patch, faked: one patch beside the lock, changing the fake
 # configuration. patched_sha is the configuration after it applies.
 mkdir -p "$TMP_ROOT/patches" "$TMP_ROOT/pa/configs/other" "$TMP_ROOT/pb/configs/other"
-printf 'LM1 name="M7"\nboard=fake\n' >"$TMP_ROOT/pa/configs/other/fakepro.cfg"
-printf 'LM1 name="M7"\nboard=fake-closed\n' >"$TMP_ROOT/pb/configs/other/fakepro.cfg"
+printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/pa/configs/other/fakepro.cfg"
+printf 'LM1 name="M7"\nboard=fake-closed\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/pb/configs/other/fakepro.cfg"
 (cd "$TMP_ROOT" && diff -u pa/configs/other/fakepro.cfg pb/configs/other/fakepro.cfg |
 	{ read -r _; read -r _; echo "--- a/configs/other/fakepro.cfg"; echo "+++ b/configs/other/fakepro.cfg"; cat; }) \
 	>"$TMP_ROOT/patches/0001-fake.patch" || true
@@ -104,6 +104,7 @@ has_line() {
 
 # The M7 grants allowlist sits beside the lock; the fake patched block is one line.
 printf '# fake\nboard=fake-closed\n' >"$TMP_ROOT/m7-grants.txt"
+printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
 lock
 out="$TMP_ROOT/out"
 run env SM_OUT="$out" bash "$sm" "$TMP_ROOT/lock"
@@ -134,6 +135,12 @@ lock
 run env SM_OUT="$TMP_ROOT/out4" bash "$sm" "$TMP_ROOT/lock"
 check "sm-build.sh stops a build whose patched file widens the M7 block" nonzero "grants: UNLISTED board=fake-closed" "differ from system-manager/m7-grants.txt"
 printf '# fake\nboard=fake-closed\n' >"$TMP_ROOT/m7-grants.txt"
+# The same for the AP-S agent: an allowlist that lacks a granted line stops the build.
+printf '# fake\nPERF_A55 ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
+lock
+run env SM_OUT="$TMP_ROOT/out4b" bash "$sm" "$TMP_ROOT/lock"
+check "sm-build.sh stops a build whose AP-S block is not on the allowlist" nonzero "grants: UNLISTED SYS ALL" "the AP-S grants differ from system-manager/ap-s-grants.txt"
+printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
 
 # The generated SCMI table: the M7 agent holds PERF_M7 at ALL, no other agent.
 lock
@@ -330,9 +337,136 @@ expect "grants: --print output is the allowlist's lines" \
 expect "grants: the committed allowlist is non-empty" \
 	[ -s "$ROOT/system-manager/m7-grants.txt" ]
 
+# --ap-s: the AP-S agent's section of LM "AP" equals the reviewed list.
+printf 'LM1 name="M7"\nSCMI_AGENT0 name="M7"\nLMM_2 ALL\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\n# c\nSYS ALL\nPERF_A55 ALL, \\\n  x=1\nSCMI_AGENT2 name="AP-NS"\nLMM_1 NOTIFY\n' >"$g/aps.cfg"
+printf '# list\nSYS ALL\nPERF_A55 ALL, x=1\n' >"$g/aps-ok.txt"
+printf 'SYS ALL\n' >"$g/aps-stale.txt"
+printf 'SYS ALL\nPERF_A55 ALL, x=1\nCPU_M7P ALL\n' >"$g/aps-stale2.txt"
+printf 'LM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\nSYS ALL\nPERF_A55 ALL, x=1\nLMM_M7 ALL\n' >"$g/aps-lmm.cfg"
+printf 'LM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\nSYS ALL\nPERF_A55 ALL, x=1\nCPU_M7P ALL\nPD_M7 ALL\n' >"$g/aps-cpu.cfg"
+printf 'LM2 name="AP"\nSCMI_AGENT2 name="AP-NS"\nSYS ALL\n' >"$g/aps-none.cfg"
+printf 'LM1 name="M7"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nLM2 name="AP"\nSCMI_AGENT2 name="AP-NS"\n' >"$g/aps-wronglm.cfg"
+run "$gc" --ap-s "$g/aps.cfg" "$g/aps-ok.txt"
+check "grants --ap-s: a block matching the allowlist passes (other agents and LMs ignored)" 0 "grants: OK (2 lines)"
+run "$gc" --ap-s "$g/aps-lmm.cfg" "$g/aps-ok.txt"
+check "grants --ap-s: an extra LMM_M7 line is UNLISTED" 1 "grants: UNLISTED LMM_M7 ALL" "grants: FAILED"
+run "$gc" --ap-s "$g/aps-cpu.cfg" "$g/aps-ok.txt"
+check "grants --ap-s: extra CPU_M7P and PD_M7 lines are UNLISTED" 1 "grants: UNLISTED CPU_M7P ALL" "grants: UNLISTED PD_M7 ALL"
+run "$gc" --ap-s "$g/aps.cfg" "$g/aps-stale2.txt"
+check "grants --ap-s: a listed line the file lacks is STALE" 1 "grants: STALE CPU_M7P ALL" "grants: FAILED"
+run "$gc" --ap-s "$g/aps.cfg" "$g/aps-stale.txt"
+check "grants --ap-s: a removed listed line is UNLISTED the other way" 1 "grants: UNLISTED PERF_A55 ALL, x=1"
+# Define lines (DFMT0:, OWNER: ...): the AP-S agent's own sit before its header and
+# are grants; the ones that end its section belong to the next agent (AP-NS).
+printf 'LM2 name="AP"\nDFMT0: sa=bypass\nOWNER: perm=sec_rw, api=all\nSCMI_AGENT1 name="AP-S", secure\nSYS ALL\nDFMT0: sa=nonsecure\nOWNER: perm=rw, api=all\nSCMI_AGENT2 name="AP-NS"\nLMM_1 NOTIFY\n' >"$g/aps-def.cfg"
+printf 'SYS ALL\nDFMT0: sa=bypass\nOWNER: perm=sec_rw, api=all\n' >"$g/aps-def-ok.txt"
+run "$gc" --ap-s "$g/aps-def.cfg" "$g/aps-def-ok.txt"
+check "grants --ap-s: the AP-S defines before its header are grants, the next agent's are not" 0 "grants: OK (3 lines)"
+run "$gc" --ap-s "$g/aps-def.cfg" "$g/aps-ok.txt"
+check "grants --ap-s: a define before the AP-S header that the list lacks is UNLISTED" 1 "grants: UNLISTED DFMT0: sa=bypass" "grants: UNLISTED OWNER: perm=sec_rw, api=all"
+printf 'LM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\nSYS ALL\nOWNER: perm=rw, api=all\nPERF_A55 ALL\nSCMI_AGENT2 name="AP-NS"\n' >"$g/aps-mid.cfg"
+printf 'SYS ALL\n' >"$g/aps-mid-no.txt"
+run "$gc" --ap-s "$g/aps-mid.cfg" "$g/aps-mid-no.txt"
+check "grants --ap-s: a define in the middle of the section is a grant and hides no line after it" 1 "grants: UNLISTED OWNER: perm=rw, api=all" "grants: UNLISTED PERF_A55 ALL"
+run "$gc" --ap-s "$g/aps-none.cfg" "$g/aps-ok.txt"
+check "grants --ap-s: an absent AP-S block fails by name" 1 "no AP-S agent block in LM AP"
+run "$gc" --ap-s "$g/aps-wronglm.cfg" "$g/aps-ok.txt"
+check "grants --ap-s: an AP-S agent outside LM AP is not taken" 1 "no AP-S agent block in LM AP"
+printf 'SCMI_AGENT0 name="M7"\nLMM_2 ALL\n' >"$g/aps-m7.txt"
+run "$gc" "$g/aps.cfg" "$g/aps-m7.txt"
+check "grants: the M7 mode ignores the AP-S block" 0 "grants: OK (2 lines)"
+run "$gc" --ap-s --print "$g/aps.cfg"
+check "grants --ap-s --print shows the AP-S grants" 0 "PERF_A55 ALL, x=1"
+# shellcheck disable=SC2016 # expands in the child shell
+expect "grants: the committed AP-S allowlist is non-empty and lists no M7 right" \
+	bash -c '[ -s "$1" ] && ! grep -Eq "^(LMM_|CPU_M7P|PD_M7)" "$1"' _ "$ROOT/system-manager/ap-s-grants.txt"
+
+# --secure-window: no DDR grant but AP-S's may overlap [base, end] (end inclusive).
+# win_cfg <name> <AP-NS DDR line>: a configuration whose AP-S agent holds the
+# window and whose AP-NS agent holds the given line.
+win_cfg() {
+	printf 'LM1 name="M7"\nDDR EXEC, begin=0x080000000, end=0x087FFFFFF\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\nDDR EXEC, begin=0x08A000000, end=0x08DFFFFFF\nSCMI_AGENT2 name="AP-NS"\n%s\n' "$2" >"$g/win-$1.cfg"
+}
+win_cfg below 'DDR EXEC, begin=0x088000000, end=0x089FFFFFF'
+win_cfg above 'DDR EXEC, begin=0x08E000000, end=0x0FFFFFFFF'
+win_cfg abovesize 'DDR EXEC, begin=0x08E000000, size=32M'
+win_cfg start 'DDR EXEC, begin=0x088000000, end=0x08A000000'
+win_cfg end 'DDR EXEC, begin=0x08DFFFFFF, end=0x08FFFFFFF'
+win_cfg contains 'DDR EXEC, begin=0x080000000, end=0x0FFFFFFFF'
+win_cfg sizeover 'DDR EXEC, begin=0x089000000, size=0x1000001'
+win_cfg unparsable 'DDR EXEC, begin=0x08E000000, end=top'
+win_cfg nobegin 'DDR EXEC, end=0x08FFFFFFF'
+win_cfg cont 'DDR EXEC, \
+  begin=0x08C000000, end=0x08C0FFFFF'
+printf 'DDR EXEC, begin=0x08B000000, end=0x08BFFFFFF\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\n' >"$g/win-prelm.cfg"
+printf 'LM1 name="M7"\nSCMI_AGENT1 name="AP-S", secure\nDDR EXEC, begin=0x08A000000, end=0x08DFFFFFF\n' >"$g/win-wronglm.cfg"
+for c in below above abovesize; do
+	run "$gc" --secure-window "$g/win-$c.cfg" 0x8A000000 0x8DFFFFFF
+	check "secure-window: an AP-NS grant adjacent to the window ($c) passes" 0 "window: OK"
+done
+for c in start end contains sizeover cont prelm wronglm; do
+	run "$gc" --secure-window "$g/win-$c.cfg" 0x8A000000 0x8DFFFFFF
+	check "secure-window: a non-AP-S grant overlapping the window ($c) fails" 1 "window: OVERLAP" "window: FAILED"
+done
+run "$gc" --secure-window "$g/win-start.cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: the overlap message names the agent and the grant" 1 'SCMI_AGENT2 name="AP-NS" grants DDR EXEC, begin=0x088000000, end=0x08A000000'
+for c in unparsable nobegin; do
+	run "$gc" --secure-window "$g/win-$c.cfg" 0x8A000000 0x8DFFFFFF
+	check "secure-window: an unparsable DDR grant ($c) fails closed" 1 "window: UNPARSABLE" "window: FAILED"
+done
+run "$gc" --secure-window "$g/win-below.cfg" 0x8A000000 nope
+check "secure-window: an unparsable window fails" 1 "bad secure window"
+run "$gc" --secure-window "$g/none.cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: an unreadable cfg fails" 1 "cannot read"
+run "$gc" --secure-window "$g/win-below.cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: the OK line names the cfg, the window and the count" 0 "secure-window: OK $g/win-below.cfg 0x8A000000..0x8DFFFFFF (2 non-AP-S DDR grants checked)"
+# An empty match is never OK: a configuration whose only DDR grant is AP-S's,
+# or with no DDR line at all, fails.
+printf 'LM2 name="AP"\nSCMI_AGENT1 name="AP-S", secure\nDDR EXEC, begin=0x08A000000, end=0x08DFFFFFF\nSCMI_AGENT2 name="AP-NS"\nPERIPH lpuart1\n' >"$g/win-apsonly.cfg"
+printf 'LM2 name="AP"\nSCMI_AGENT2 name="AP-NS"\nMEM EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$g/win-noddr.cfg"
+for c in apsonly noddr; do
+	run "$gc" --secure-window "$g/win-$c.cfg" 0x8A000000 0x8DFFFFFF
+	check "secure-window: a cfg with no non-AP-S DDR line ($c) fails" 1 "window: NO GRANTS win-$c.cfg" "window: FAILED"
+	case $OUT in *"window: OK"*) fail "secure-window: no OK line for $c" "it printed one" ;; *) pass "secure-window: no OK line for $c" ;; esac
+done
+# The pinned file's ELE and V2X domain grants (mx95frdm-pro.cfg:82, 107-109,
+# under DOM0 and DOM12) overlap the window; patch 0003 splits them around it.
+# The fixture is 0003's pre-image with the two domain headers before its hunks.
+patch3="$ROOT/system-manager/patches/0003-no-ddr-grant-over-secure-window.patch"
+mkdir -p "$g/dom/configs/other"
+awk 'BEGIN { h = 0 }
+	/^@@/ { h++; print (h == 1 ? "DOM0                name=\"ELE\", did=0" : "DOM12               name=\"V2X\", did=12"); next }
+	h && (/^[ -]/ || /^$/) { print substr($0, 2) }' "$patch3" >"$g/dom/configs/other/mx95frdm-pro.cfg"
+dom_cfg="$g/dom/configs/other/mx95frdm-pro.cfg"
+for want in 'DDR                 DATA, begin=0x080000000, end=0x87FFFFFFF, nodbg' \
+	'DDR                 READONLY, begin=0x080000000, end=0x08AFFFFFF, nodbg' \
+	'DDR                 DATA, begin=0x08B000000, end=0x08BFFFFFF, nodbg' \
+	'DDR                 READONLY, begin=0x08C000000, end=0x87FFFFFFF, nodbg'; do
+	expect "the ELE and V2X fixture holds the pinned line $(printf '%s' "$want" | tr -s ' ')" has_line "$want" "$dom_cfg"
+done
+run "$gc" --secure-window "$dom_cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: the pinned ELE and V2X DDR grants fail" 1 "window: FAILED" \
+	'DOM0 name="ELE", did=0 grants DDR DATA, begin=0x080000000, end=0x87FFFFFFF, nodbg, inside' \
+	'DOM12 name="V2X", did=12 grants DDR READONLY, begin=0x080000000, end=0x08AFFFFFF, nodbg, inside' \
+	'DOM12 name="V2X", did=12 grants DDR DATA, begin=0x08B000000, end=0x08BFFFFFF, nodbg, inside' \
+	'DOM12 name="V2X", did=12 grants DDR READONLY, begin=0x08C000000, end=0x87FFFFFFF, nodbg, inside'
+n_over=$(printf '%s\n' "$OUT" | awk '/^window: OVERLAP/ { n++ } END { print n + 0 }')
+if [ "$n_over" = 4 ]; then pass "secure-window: all four ELE and V2X lines overlap"; else fail "secure-window: all four ELE and V2X lines overlap" "$n_over OVERLAP lines"; fi
+run git -C "$g/dom" apply "$patch3"
+check "0003 applies to the ELE and V2X fixture" 0
+run "$gc" --secure-window "$dom_cfg" 0x8A000000 0x8DFFFFFF
+check "secure-window: the ELE and V2X grants pass after 0003" 0 "secure-window: OK $dom_cfg 0x8A000000..0x8DFFFFFF (4 non-AP-S DDR grants checked)"
+run awk '/^[-+][^-+]/ && !/^[-+]DDR / { print "not a DDR line: " $0; bad = 1 } END { exit bad }' "$patch3"
+check "0003 changes only DDR lines" 0
+
 lock toolchain_sha256=0000000000000000000000000000000000000000000000000000000000000000
 run env SM_OUT="$TMP_ROOT/out2" bash "$sm" "$TMP_ROOT/lock"
 check "a toolchain of another digest fails" nonzero "toolchain SHA-256 is $tc_sha"
+run env SM_OUT="$TMP_ROOT/out2" SM_SECURE_LOCK="$TMP_ROOT/no-sw.lock" bash "$sm" "$TMP_ROOT/lock"
+check "sm-build: a missing secure window lock fails before any build" nonzero "cannot read the secure window lock"
+printf 'SM_SECURE_BASE=0x8A000000\n' >"$TMP_ROOT/sw-noend.lock"
+run env SM_OUT="$TMP_ROOT/out2" SM_SECURE_LOCK="$TMP_ROOT/sw-noend.lock" bash "$sm" "$TMP_ROOT/lock"
+check "sm-build: a secure window lock without SM_SECURE_END fails" nonzero "SM_SECURE_END must be hex"
 
 # The lock's form, offline.
 lock

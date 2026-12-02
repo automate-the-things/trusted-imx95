@@ -21,7 +21,8 @@ it chooses which tests to run on each SoC and silicon revision. It is still not 
 
 The enclave reference manual that docs/SPEC.md cites (RM00284) and the i.MX 95 Security
 Reference Manual are not public, and this survey did not read them. Claims that would need
-them are marked *not confirmed in public sources*.
+them are marked *not confirmed in public sources*. Since 2026-11-30 the owner holds RM00284
+Rev. 4.5 and IMX95RM Rev. 7; the Security Reference Manual is still missing.
 
 ## 2. Sources surveyed
 
@@ -182,7 +183,9 @@ needs Go Cryptographic Module v1.26.0 or later (S9). If device-side ML-KEM is ev
 6. Any certification of the i.MX 95 enclave (FIPS 140-3, Common Criteria, SESIP, PSA). None
    was found in S7 or S8.
 7. RM00284 and the i.MX 95 Security Reference Manual are not public. The SPEC claims that
-   cite them were not checked against this survey.
+   cite them were not checked against this survey. RM00284 Rev. 4.5 and IMX95RM Rev. 7 have
+   been held since 2026-11-30 and can be used for that check; the Security Reference Manual
+   is still missing.
 
 ## 8. Questions for the owner
 

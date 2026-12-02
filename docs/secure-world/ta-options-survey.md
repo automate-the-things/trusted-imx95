@@ -41,8 +41,8 @@ documentation were read, C sources were not (see [Unconfirmed items](#unconfirme
 | S11 | NXP RM00284, EdgeLock Enclave Hardware Security Module API, §3.4, §3.8, §3.12, §3.45 (private context repository, not reachable from the lane; section topics as cited in SPEC.md) | Rev. 4.5 | private: `jeremyhahn/vendor-nxp`, `docs/edgelock/RM00284.pdf` |
 | S12 | trusted-imx95 `docs/SPEC.md`, rows secure-world and secure-key-handling (read) | base 4b753a7 | [../SPEC.md](../SPEC.md) |
 
-Missing vendor documents a fact below needs: the i.MX 95 Applications Processor Reference Manual (IMX95RM) and the
-i.MX 95 Security Reference Manual. Neither is in [references/](../references/README.md).
+Vendor documents a fact below needs: the i.MX 95 Applications Processor Reference Manual (IMX95RM), now held as Rev. 7
+(2026-11-30), and the i.MX 95 Security Reference Manual, still missing ([references/](../references/README.md)).
 
 ## OP-TEE on the i.MX 95
 
@@ -68,8 +68,10 @@ Upstream status at OP-TEE os 4.9.0 (S1):
 - With the ELE driver enabled, the build defaults OP-TEE to a software PRNG. The build file's comment gives the
   reason: the enclave firmware does not let OP-TEE and the Linux kernel use the enclave's RNG at the same time, so
   runtime enclave RNG in OP-TEE needs the kernel's enclave driver off (S2). This is also the only evidence in the
-  read sources that both worlds talk to the enclave concurrently; which messaging unit each world owns is an
-  IMX95RM / Security Reference Manual fact and is missing.
+  read sources that both worlds talk to the enclave concurrently. The enclave has six messaging units (0-5), their
+  IRQs 21-26 routed the same way to the M33, A55 and M7, and its window `0x4750_0000`-`0x4757_FFFF` is mapped for
+  all three cores (IMX95RM Rev. 7 §4.2 Table 22, p. 112, p. 115); which unit each world owns needs the i.MX 95
+  Security Reference Manual, which is not yet available.
 
 The OP-TEE documentation's supported-platforms table does not list any i.MX 95 board (S4): the documentation lags
 the source. NXP's platform page (S5) states that OP-TEE's default i.MX security configuration is left open
@@ -77,8 +79,10 @@ the source. NXP's platform page (S5) states that OP-TEE's default i.MX security 
 NXP's releases may change features and security level. NXP's fork (S10) carries BSP release tags up to
 lf-6.18.37-2.1.0; what it adds for the i.MX 95 beyond upstream was not surveyed (#32).
 
-TrustZone configuration on the i.MX 95 (which controller isolates secure DRAM, and its default state) needs IMX95RM
-and the Security Reference Manual, both missing; it is #63's topic. Every "Linux cannot read it" claim below holds
+TrustZone configuration on the i.MX 95 (which controller isolates secure DRAM) is now answered: the TRDC's memory
+region checkers give DRAM its TrustZone protection, TrustZone-M is always on for the M33, and the A55 MMU must
+enforce the split after boot because TRDC access control does not override A55 accesses (IMX95RM Rev. 7 §16.2.8,
+p. 362); it is #63's topic. Every "Linux cannot read it" claim below holds
 only once #63 has locked secure DRAM away from the normal world.
 
 ## fTPM TA
@@ -101,7 +105,8 @@ from the boot firmware through an OP-TEE system call (`CFG_TA_MEASURED_BOOT`, of
   the stored objects readable and copyable to other devices (S6); whether the i.MX 95 port implements it is
   unconfirmed (item 1 below).
 - **What a Linux-side attacker reaches.** Root on Linux can send any TPM command to the fTPM (the Linux kernel's
-  firmware-TPM driver exposes it as an ordinary TPM device: general knowledge, not read at a tag here); TPM
+  firmware-TPM driver registers an ordinary TPM chip, so `tpm0` and `tpmrm0` appear: linux-imx `6e694eda40aa`,
+  `drivers/char/tpm/tpm_ftpm_tee.c:171-251` and `drivers/char/tpm/tpm-chip.c:423-452`, see item 6); TPM
   authorisation and policy still apply. Root can delete or replace the encrypted NV files (denial of service, and
   rollback unless RPMB anchors them), and can stop `tee-supplicant`, which stalls the TA's storage. Root cannot read
   key material unless secure DRAM is reachable (#63) or the HUK path is weak (unconfirmed for the i.MX 95).
@@ -140,7 +145,7 @@ The HSM API's detail is #51.
 |---|---|---|---|
 | Keys live | A55 secure DRAM, in the TA | A55 secure DRAM, in the TA | Enclave key store (RM00284 §3.4 per SPEC.md) |
 | Persists | OP-TEE objects, REE FS or RPMB (#62) | OP-TEE objects, REE FS or RPMB (#62) | Enclave key store, its rollback counter (RM00284 §2.4.2 per SPEC.md); export format and location: #51 |
-| Root on Linux reaches | TPM commands under TPM auth; storage files; supplicant | Token under PIN or TEE identity; storage files; supplicant | Whatever the caller's messaging unit allows: IMX95RM / Security Reference Manual, missing; #51 |
+| Root on Linux reaches | TPM commands under TPM auth; storage files; supplicant | Token under PIN or TEE identity; storage files; supplicant | Whatever the caller's messaging unit allows: six shared units (IMX95RM Rev. 7 §4.2 Table 22); their assignment needs the Security Reference Manual, not yet available; #51 |
 | Depends on | OP-TEE, TF-A, HUK path, #63 | OP-TEE, TF-A, HUK path, #63 | The enclave firmware; no OP-TEE needed if Linux calls it |
 | Interface | TPM 2.0 | PKCS#11 | NXP HSM API, no standard interface |
 | Matches SPEC.md key tier | No: keys outside the enclave | No: keys outside the enclave | Yes |
@@ -171,13 +176,60 @@ configured is unconfirmed.
    how the fTPM derives its endorsement seed, and whether the PKCS#11 TA has any hardware key hook.
 2. That the i.MX 95 OP-TEE port runs on the FRDM-IMX95-PRO: there is no flavour for it upstream; DDR size and
    console UART need UM12527 (not read here) and #32.
-3. TrustZone isolation of secure DRAM on the i.MX 95, and its default state: needs IMX95RM and the Security
-   Reference Manual (missing); #63.
+3. TrustZone isolation of secure DRAM on the i.MX 95: answered. TrustZone-M is always on for the M33; DRAM
+   TrustZone protection comes from the TRDC's memory region checkers; TRDC access control does not override the
+   A55's accesses, so the A55 MMU must enforce the split after boot (IMX95RM Rev. 7 §16.2.8, p. 362); #63.
 4. Which messaging unit each world uses to reach the enclave, and whether both may use it at once beyond the RNG
-   caveat: needs IMX95RM and the Security Reference Manual (missing); #51.
+   caveat: six units (0-5) serve the M33, A55 and M7 alike (IMX95RM Rev. 7 §4.2 Table 22, p. 112, p. 115), and the
+   HSM event API names two paths, MU RTD (0x01) and MU APPS (0x02) (RM00284 Rev. 4.5 §3.30, p. 110). The per-core
+   and per-world assignment and the TRDC gating of the units need the i.MX 95 Security Reference Manual, which is
+   not yet available; #51.
 5. RM00284's content (S11): not reachable from the lane; only SPEC.md's section topics are used.
-6. The Linux kernel's firmware-TPM driver and its start-up dependency on `tee-supplicant`: general knowledge, no
-   kernel tag read here.
+6. **Resolved (2026-11-24, REE FS, development boards).** How `/dev/tpmrm0` appears and why it waits for
+   `tee-supplicant`, read from the pinned sources (shallow fetches; cite the repo, commit and path:line to fetch the
+   same files):
+   - (a) The TA, `OP-TEE/optee_ftpm` at `a09269b15de6`: `include/user_ta_header_defines.h:53-56` sets
+     `TA_FLAG_SINGLE_INSTANCE | TA_FLAG_INSTANCE_KEEP_ALIVE | TA_FLAG_INSTANCE_KEEP_CRASHED |
+     TA_FLAG_DEVICE_ENUM_TEE_STORAGE_PRIVATE`. `TA_FLAG_DEVICE_ENUM_SUPP` is **not** set. `TA_CreateEntryPoint`
+     (`fTPM.c:133`) calls `_plat__NVEnable` (`fTPM.c:156`, `:166`; a failure is `TEE_Panic`), which opens the NV
+     objects with `TEE_OpenPersistentObject` (`platform/NVMem.c:167`, `:311`). The NV is therefore needed when the
+     first session opens.
+   - (b) OP-TEE OS (`nxp-imx/imx-optee-os` at `99f40897dd1f`, the pin in `secure-world/bsp.lock`),
+     `core/pta/device.c:97-105`: `PTA_CMD_GET_DEVICES` lists TAs flagged `TA_FLAG_DEVICE_ENUM`;
+     `PTA_CMD_GET_DEVICES_SUPP` lists those flagged `_SUPP`, and, when `CFG_REE_FS` is on (or RPMB FS needs the
+     supplicant), also those flagged `TA_FLAG_DEVICE_ENUM_TEE_STORAGE_PRIVATE` (`:101-104`; `add_ta` accepts one
+     flag per TA, `:26-33`). So the fTPM TA is listed only by the `_SUPP` command, never by the first. Linux
+     (`nxp-imx/linux-imx` at `6e694eda40aa`, the commit `meta-imx` `2eb758f42cfb` pins in
+     `meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:23`): the OP-TEE driver enumerates once at its own
+     probe with `PTA_CMD_GET_DEVICES` (`drivers/tee/optee/smc_abi.c:1936`), and with `PTA_CMD_GET_DEVICES_SUPP`
+     from a work item scheduled by `optee_open()` the first time the supplicant's device (`teepriv0`) is opened
+     (`drivers/tee/optee/core.c:108-126`, work `optee_bus_scan` at `:65-68`). Each UUID found becomes a device on
+     the TEE bus (`drivers/tee/optee/device.c:78-107`, `:164-168`).
+   - (c) `drivers/char/tpm/tpm_ftpm_tee.c`: the driver matches the TA UUID `bc50d971-d4c9-42c4-82cb-343fb7f37896`
+     (`:328-332`); `ftpm_tee_probe` (`:171-251`) opens a session with the TA (`:201`, so the NV is read here),
+     allocates the chip (`:221`) and calls `tpm_chip_register` (`:232`). That reaches `tpm_add_char_device`
+     (`tpm-chip.c:423-452`), which adds `/dev/tpm0` (`:427`) and, for a TPM 2 chip, calls `tpm_devs_add`
+     (`:436-437`); that creates the `tpmrm%d` device in class `tpmrm` (`tpm2-space.c:608-631`). The same probe
+     also serves a platform device with the compatible `microsoft,ftpm` (`:253-258`, `:312`); whether the
+     BSP device tree has such a node was not read, and a node would probe at boot without the supplicant.
+   - (d) Built in (`=y`) changes nothing about the order. The TEE bus exists from `subsys_initcall`
+     (`drivers/tee/tee_core.c:1446`); the driver registers in `module_init` (`tpm_ftpm_tee.c:369`, `:354`); the
+     device does not exist until the `_SUPP` scan runs, and registering a device probes the already-registered
+     driver. A module would behave the same and would only need loading.
+   - Conclusion: with REE FS, `/dev/tpmrm0` appears after `tee-supplicant` opens `/dev/teepriv0`, then the scan,
+     the probe and the TA's NV open, in that order. It appears without any other trigger. Not shown here: that
+     `CFG_REE_FS` is on in the built OP-TEE (the recipe sets it, `optee-ftpm-flags.inc`; the default in
+     `core/core.mk` was not read), and the time from the supplicant opening `teepriv0` to the device.
+   - (e) systemd, `systemd/systemd` at `b3d8fc43e9cb` (the `SRCREV` of `systemd.inc` in the pinned
+     `openembedded-core` `5d1aa5c806c0`, `meta/recipes-core/systemd/systemd.inc:17`, version 259.5):
+     `rules.d/99-systemd.rules.in:89-90` tags `SUBSYSTEM=="tpmrm"` and `"tpm"` with `systemd`, so
+     `dev-tpmrm0.device` exists as a unit once the device appears, and the first rule also sets
+     `SYSTEMD_WANTS+="tpm2.target"`. `units/tpm2.target:14-16` is `After=` and `Wants=` on `dev-tpmrm0.device`
+     and `dev-tpm0.device`. `tpm2.target` is thus started when the device appears, and does not by itself hold a
+     unit that does not name it. The generator that queues it at boot (`src/tpm2-setup/tpm2-generator.c:9-14`,
+     `:37-57`) does so only when firmware reports a TPM 2 device; `tpm2_support()` (in `tpm2-util.h`) was not
+     read, but a device-tree board has no EFI or ACPI report, so it is not expected to queue it. A TPM user
+     needs `Wants=` and `After=` on a unit it names. No udev rule needs adding for the pinned systemd.
 7. NXP's fork (S10): what it changes for the i.MX 95 was not surveyed.
 8. go-xkms's TPM2 and PKCS#11 backend configuration: go-xkms not read.
 
@@ -204,8 +256,8 @@ its own row, `ftpm` ([../ftpm/README.md](../ftpm/README.md)). The questions are 
    - (b) Through a custom TA that calls the HSM API from the secure world and exposes PKCS#11 to Linux.
    - (c) From the Cortex-M7 (the open question already in SPEC.md).
 
-   Recommendation: none yet; it waits on #51 (what the HSM API offers each world) and the missing IMX95RM and
-   Security Reference Manual (messaging-unit ownership).
+   Recommendation: none yet; it waits on #51 (what the HSM API offers each world) and on the i.MX 95 Security
+   Reference Manual, not yet available (messaging-unit ownership; IMX95RM Rev. 7 gives only the six shared units).
 3. **Is the fTPM wanted for measured boot and device evidence, beside the enclave's attestation (RM00284 §3.12)?**
    - (a) No: enclave attestation only.
    - (b) Yes: fTPM quotes over a measured-boot log, keys not used for custody.

@@ -10,7 +10,7 @@
 #    its core and its power domain, and no test grant.
 # 3. The row's documents hold as SPEC.md writes the row: the approval after the
 #    survey of #167, the power domains and PHYs of hsm-self-defence, and the
-#    System Manager documentation and IMX95RM listed as missing.
+#    System Manager documentation listed as missing, and IMX95RM Rev. 7 as held.
 #
 # Offline. The integration image has neither curl nor perl: the fake imx-sm
 # needs no perl, and its toolchain is a file:// URL, so a shim stands in for
@@ -70,7 +70,8 @@ cfg() {
 	{
 		echo '# fake mx95frdm-pro'
 		echo 'LM0 name="AP"'
-		echo 'SCMI_AGENT1 name="AP"'
+		echo 'SCMI_AGENT1 name="AP-S"'
+		echo 'SYS ALL'
 		echo 'PD_HSIO OWNER'
 		echo 'LM1 name="M7"'
 		allowlist
@@ -112,8 +113,12 @@ fixture() {
 	local d=$1 patched=$2 sm
 	fixture_repo "$d"
 	sm="$d/system-manager"
-	mkdir -p "$sm/patches" "$TMP_ROOT/pa/configs/other"
+	mkdir -p "$sm/patches" "$TMP_ROOT/pa/configs/other" "$d/secure-world"
 	cp "$GRANTS" "$sm/m7-grants.txt"
+	# The A55 secure window sm-build.sh refuses other DDR grants in.
+	cp "$ROOT/secure-world/bsp.lock" "$d/secure-world/bsp.lock"
+	# The fake AP-S block's two lines (see cfg): the allowlist sm-build.sh checks it against.
+	printf '# fake\nSYS ALL\nPD_HSIO OWNER\n' >"$sm/ap-s-grants.txt"
 	cp "$repo/configs/other/fakepro.cfg" "$TMP_ROOT/pa/configs/other/fakepro.cfg"
 	mkdir -p "$TMP_ROOT/pb/configs/other"
 	cp "$patched" "$TMP_ROOT/pb/configs/other/fakepro.cfg"
@@ -157,6 +162,13 @@ fixture "$TMP_ROOT/test" "$TMP_ROOT/test.cfg"
 run make -s -C "$TMP_ROOT/test" system-manager
 check "make system-manager: a test grant left in the M7 block stops the build" nonzero \
 	"still holds a test grant"
+
+# Another LM's DDR grant reaching into the A55 secure window stops the build.
+cfg "$TMP_ROOT/ns.cfg" 'LM2 name="NS"' 'DDR EXEC, begin=0x08D000000, end=0x08FFFFFFF'
+fixture "$TMP_ROOT/ns" "$TMP_ROOT/ns.cfg"
+run make -s -C "$TMP_ROOT/ns" system-manager
+check "make system-manager: a non-secure DDR grant overlapping the secure window stops the build" nonzero \
+	"window: OVERLAP" "overlaps the secure window"
 
 # --- 2. what the committed allowlist gives the Cortex-M7 ---
 
@@ -214,15 +226,22 @@ expect "architecture.md: the grants are the committed allowlist" holds "$ARCH" \
 	"[\`system-manager/m7-grants.txt\`](../../system-manager/m7-grants.txt)"
 expect "architecture.md: the System Manager documentation is missing" holds "$ARCH" \
 	"- The System Manager documentation:"
-expect "architecture.md: IMX95RM is missing" holds "$ARCH" "- IMX95RM:"
+expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM is now held as Rev. 7"
 expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
 expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation |"
 
-# Negative: the document check sees a dropped Missing entry.
+# Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
 body=$(<"$TMP_ROOT/arch.md")
-printf '%s\n' "${body//- IMX95RM:/- (dropped):}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "- IMX95RM:"
-check "negative: an architecture.md without IMX95RM under Missing fails the check" 1
+printf '%s\n' "${body//- IMX95RM is now held as Rev. 7/- (dropped)}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "- IMX95RM is now held as Rev. 7"
+check "negative: an architecture.md without the IMX95RM Rev. 7 held entry fails the check" 1
+
+# Negative: the document check sees a dropped System Manager documentation Missing entry.
+cp "$ARCH" "$TMP_ROOT/arch.md"
+body=$(<"$TMP_ROOT/arch.md")
+printf '%s\n' "${body//- The System Manager documentation:/- (dropped):}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "- The System Manager documentation:"
+check "negative: an architecture.md without the System Manager documentation under Missing fails the check" 1
 
 finish

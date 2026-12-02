@@ -6,7 +6,7 @@ Row: `oem-key-provisioning` ([SPEC.md](../SPEC.md)). Issue #132. Documentation o
 
 The question is what happens when OEM provisioning of an i.MX 95 is interrupted or goes wrong part way: power lost between fuse writes, a failed import of a wrapped key, or a wrong SRK hash fused. For each, which partial states can be recovered, which leave a device that does not boot, which leave a device that boots but is not secure, and how a provisioning station tells them apart. Section 5 gives the order of steps and the checks before each irreversible one, as input to #99.
 
-Only public sources were used: NXP's public GitHub repositories and public documents, and upstream U-Boot. Each source is listed with the version or commit read. Everything below is a summary in this repository's own words; no vendor text is copied. Where the only public source is written for a sibling part (the i.MX 93, which uses the same EdgeLock secure enclave (ELE) and AHAB container scheme), the text says so; i.MX 95 behaviour that is inferred from it is marked as not confirmed. The i.MX 95 Reference Manual (IMX95RM) and Security Reference Manual are not public and were not read (see [SPEC.md](../SPEC.md)).
+Only public sources were used: NXP's public GitHub repositories and public documents, and upstream U-Boot. Each source is listed with the version or commit read. Everything below is a summary in this repository's own words; no vendor text is copied. Where the only public source is written for a sibling part (the i.MX 93, which uses the same EdgeLock secure enclave (ELE) and AHAB container scheme), the text says so; i.MX 95 behaviour that is inferred from it is marked as not confirmed. The i.MX 95 Reference Manual (IMX95RM) is not public; the owner has held Rev. 7 since 2026-11-30, and the points taken from it are cited by section and page. The i.MX 95 Security Reference Manual is not public and was not read; it is still missing.
 
 ## 2. Sources surveyed
 
@@ -106,7 +106,7 @@ Whether the key import (step 5) must instead come after the close is not confirm
 
 ## 6. Not confirmed
 
-- Every statement above about the i.MX 95 in particular. All sources read cover the i.MX 93, the i.MX 8ULP or ELE parts in general. The i.MX 95 Reference Manual and Security Reference Manual (fuse map, life-cycle encoding, ECC and lock rules for fuse words) are not public.
+- Every statement above about the i.MX 95 in particular. All sources read cover the i.MX 93, the i.MX 8ULP or ELE parts in general. The ECC and lock rules are now answered: lock bits give write, override and read protection per group; ECC words must be written in one operation, redundant words can be built up; reads go through the fuse shadow block, writes only through the enclave API (IMX95RM Rev. 7 §5.1.1 Table 26, pp. 144-147; §5.3, p. 156; §5.4, p. 171). The security fuse words and the life-cycle encoding need the i.MX 95 Security Reference Manual, which is not yet available.
 - Whether a wrong SRK hash stops the boot in OEM open on the i.MX 95, and whether there is any SRK-hash replacement or revocation path before the close.
 - Whether an SRK-hash word that reads 0 can be written in a later session after a partial write, and what a word interrupted mid-write reads as.
 - What the enclave does if power is lost during the change to OEM closed.
@@ -132,7 +132,7 @@ Whether the key import (step 5) must instead come after the close is not confirm
    Recommendation: (b), physically marked and never closed. Sources support no repair (§3.3).
 5. **May the lane obtain the non-public i.MX 95 Security Reference Manual and Reference Manual, or a readable AN14861, to close the items in §6?**
    Options: (a) yes, through the private context repository; (b) no, keep the survey public-only.
-   Recommendation: (a), for the fuse-word lock rules and the interrupted-close behaviour; #99 should not be finalised without them.
+   Recommendation: (a), for the fuse-word lock rules and the interrupted-close behaviour; #99 should not be finalised without them. Done in part, 2026-11-30: IMX95RM Rev. 7 is held and gives the general lock and ECC rules (§5.1.1 Table 26, pp. 144-147; §5.3, p. 156); the security fuse words and the interrupted-close behaviour still need the Security Reference Manual.
 6. **How many monotonic-counter bits may provisioning spend per device?**
    Options: (a) one strict operation per key group, with retries limited by the station; (b) no limit.
    Recommendation: (a). Each strict operation burns OTP, and once the counter is used up, updates lose rollback protection (S3). So the station fails closed: it treats `HSM_KEY_STORE_COUNTER` and every counter warning as a failure, confirms that the counter split is configured, requires the enclave's acknowledgement of both the strict-operation flag and the monotonic-counter flag for the same operation (a counter check is only a diagnostic), and stops provisioning that device rather than accept unprotected updates.

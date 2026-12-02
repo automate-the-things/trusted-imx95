@@ -87,7 +87,7 @@ What the boot container holds, from NXP's public build tool. For the i.MX 95, im
 Ways to update it in the field:
 
 1. **Do not update it in the field.** The boot container changes only at manufacture or service. This is the smallest risk of bricking the board. Every SM, TF-A, OP-TEE or U-Boot security fix then needs a service visit.
-2. **eMMC hardware boot partitions (A/B at the boot-partition level).** Write the new container to the inactive eMMC boot partition, then switch the eMMC's boot partition selection. RAUC supports this as the `boot-emmc` slot type [S3]. Not confirmed: whether the i.MX 95 boot ROM falls back to the other boot partition, or to a secondary container set, when AHAB authentication of the selected one fails. That behaviour is in IMX95RM and the Security Reference Manual, which SPEC lists as missing. Without such a fallback, a bad container that is correctly signed but fails to boot cannot be recovered by the ROM. Recovery would then need serial download over USB.
+2. **eMMC hardware boot partitions (A/B at the boot-partition level).** Write the new container to the inactive eMMC boot partition, then switch the eMMC's boot partition selection. RAUC supports this as the `boot-emmc` slot type [S3]. The i.MX 95 boot ROM does fall back: after a non-fatal failure it tries the secondary image set on the same device, then LPSPI recovery if fused on, then USB serial download. On eMMC the primary set is in the boot partition `EXT_CSD[179]` selects and the secondary set in the other; with two valid sets the higher SW version wins (IMX95RM Rev. 7 §13.3.2, p. 284; §13.12.2, pp. 303-304; §13.13.10, p. 317). A container that is correctly signed but fails later in boot is not a ROM failure, so it still needs another recovery path.
 3. **Boot artifacts carried inside the OS update** (the LmP model) [S10]. The roll-back trigger for a failed boot loader is hardware-specific there too, so it comes down to the same ROM question as option 2.
 
 ## 6. Anti-rollback
@@ -117,7 +117,7 @@ Against the requirements (a)–(e) in section 2:
 ## 8. What could not be confirmed
 
 - **Issue #66 text.** The issue could not be read from the survey (`gh` is not authenticated, and the public API hit its rate limit). This survey follows the survey brief's description of the issue.
-- **i.MX 95 boot ROM fallback.** Whether the boot ROM, on an AHAB authentication failure, falls back to the other eMMC boot partition or to a secondary container set. The sources are IMX95RM and the i.MX 95 Security Reference Manual, which are missing from the references (SPEC).
+- **i.MX 95 boot ROM fallback.** Answered since: on a non-fatal failure the ROM tries the secondary set in the other eMMC boot partition, then recovery boot, then USB serial download (IMX95RM Rev. 7 §13.12.2, pp. 303-304; §13.13.10, p. 317). What counts as fatal in each life cycle needs the i.MX 95 Security Reference Manual, which is not yet available.
 - **The fuse version on the i.MX 95.** The public source read for this ([verified-boot survey §3.8](verified-boot-survey.md)) says the ELE checks the container `fuse_version` against fuses, and that `sw_version` is for software to choose among images. Two things are unconfirmed: whether the ELE checks `sw_version` at all, and which fuse word holds the fuse version and how many steps it has. This needs the same missing manuals. I read only the U-Boot command text [S16] and the mkimage options [S19, S20].
 - **Mender.** Its A/B rollback mechanics with U-Boot and its downgrade policy. The device-side overview page returned 404.
 - **SWUpdate.** Build-side signing from an HSM, and whether it can update the eMMC boot partitions.
@@ -135,7 +135,7 @@ Against the requirements (a)–(e) in section 2:
    Recommendation: **(a)**. It fits the RAUC and U-Boot boot-count model [S2, S15], and each slot can be verified as a whole (for example with dm-verity). (b) follows only if the owner picks LmP.
 3. **Is the AHAB boot container (SM, TF-A, OP-TEE, U-Boot) updated in the field?**
    Options: (a) never in the field; (b) yes, through the eMMC boot partitions (RAUC `boot-emmc`); (c) yes, carried inside the OS update.
-   Recommendation: **(a) for now, keeping (b) as the design target**. Choose (b) only once the boot ROM fallback behaviour (section 8) is confirmed from IMX95RM or the Security Reference Manual. Without it, a bad container can only be recovered over serial download.
+   Recommendation: **(a) for now, keeping (b) as the design target**. The boot ROM fallback (section 8) is now confirmed from IMX95RM Rev. 7 (§13.12.2, pp. 303-304; §13.13.10, p. 317), which removes the main obstacle to (b); moving to (b) is the owner's call.
 4. **When is the AHAB version committed to the fuses (`ahab_commit`)?**
    Options: (a) never automatically, only as an attended service step; (b) automatically, after the new image has booted and been marked good; (c) at install time.
    Recommendation: **never (c)**: it removes the fallback (section 6). Committing burns fuses, so it is out of scope for this survey, and (a) and (b) are **not recommended pending the owner's decision**. Whether the "marked good" order in section 6 is safe on the i.MX 95 is assumed, not shown, and is **to be validated**. This survey scripts nothing.

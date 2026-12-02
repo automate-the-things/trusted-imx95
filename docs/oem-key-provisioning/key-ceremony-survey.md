@@ -47,9 +47,9 @@ was exported). Each claim carries a source tag in brackets, for example
 | S13 | IANA, *Root KSK Ceremonies* page | page fetched 2026-11-12 (lists ceremonies up to 2027-08) | https://www.iana.org/dnssec/ceremonies | yes |
 
 Not reached, or not public: NXP AN12312 and AN13994 (HTTP 404 at the
-`nxp.com/docs` URLs tried); the i.MX 95 reference manual (IMX95RM) and the
-i.MX 95 Security Reference Manual, which [SPEC.md](../SPEC.md) already lists
-as missing; NXP's EdgeLock Secure Enclave user guides (AN14861 says the
+`nxp.com/docs` URLs tried); the i.MX 95 reference manual (IMX95RM), not
+public, of which the owner has held Rev. 7 since 2026-11-30; the i.MX 95
+Security Reference Manual, still missing; NXP's EdgeLock Secure Enclave user guides (AN14861 says the
 RT1180 one, UG10192, is available only through NXP sales [S9]); go-xkms's
 own documentation (not public as far as this lane could tell).
 

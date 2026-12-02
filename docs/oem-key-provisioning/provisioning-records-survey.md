@@ -158,8 +158,10 @@ What this survey can say, and what it leaves to the other repositories:
   post-quantum SRK table; whether a device must have it written and locked
   before the close is not confirmed in public sources (fuse-map survey §3.1).
 - **The i.MX 95 life-cycle values.** S1 shows the i.MX 93 values (OEM Open,
-  OEM Closed); the i.MX 95 values are in IMX95RM and the i.MX 95 Security
-  Reference Manual, which SPEC lists as missing.
+  OEM Closed). IMX95RM Rev. 7 says the enclave owns the life cycle and it
+  only moves forward (§16.2.2, p. 360); the i.MX 95 values and per-state
+  rules need the i.MX 95 Security Reference Manual, which is not yet
+  available.
 - **EdgeLock 2GO for the i.MX 95.** S3's `el2go-host` guide describes
   per-product provisioning for MCX parts only; whether EdgeLock 2GO serves the
   i.MX 95 was not confirmed. S5 could not be read.

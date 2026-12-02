@@ -1,0 +1,277 @@
+# hsm-self-defence: the Cortex-A55 tamper detector
+
+Status: two slices of issue #283 (part of #26), host-tested only. Nothing here was run
+on a board. Slice 1 (#287) is the parser library `hsm-self-defence/a55/detector.{c,h}`,
+tested by `detector_test.c` through `test/hsd_a55_detector_test.sh`. Slice 2 (#291) adds
+the case-open switch input, the input bounds (record format version 2) and the input
+reader `hsm-self-defence/a55/reader.{c,h}`, tested by `reader_test.c` through
+`test/hsd_a55_reader_test.sh`. This note wins over the code if they disagree.
+
+The design is the [A55 self-defence design note](a55-self-defence-design.md): the A55 is
+a **witness**, not the root of trust. The detector follows it. It turns the raw text of
+each A55 input into one fixed record of **observations**. It holds no verdict, takes no
+key action, and nothing in it deletes or zeroises anything. Which observation feeds which
+rung of the design's response ladder is the owner's decision (design question 4).
+Findings are cited as in the design note: `a55 F1` is finding F1 of the
+[A55 signals survey](a55-signals-survey.md).
+
+## What the slices are, and what they are not
+
+- The detector is a portable C99 library with no device access: the caller passes in the
+  text it read for each input (or nothing, for an input it could not read). No
+  allocation, bounded buffers, ASCII only, no `<ctype.h>` and no `strtol`, so nothing
+  depends on the locale.
+- The reader (see [The reader](#the-reader)) reads each input's file under a root
+  directory into caller-owned buffers for the detector. It opens files read-only and
+  writes nothing.
+- Not in these slices: a daemon, the collector that snapshots the kernel log and
+  `dmsetup status` into files, a platform-image recipe, and any channel to the M7 or
+  go-xkms (design question 5 is open). There is no Makefile target yet; build files may
+  name the detector's and the reader's sources but no other `hsm-self-defence` source
+  (`make hsm-self-defence-check`).
+- The M7-facing tamper-event parser and quarantine state machine in the same directory
+  (#183, [tamper-response note](a55-tamper-response-design.md)) are separate and
+  unchanged.
+
+## States and trust levels
+
+Every field has a state:
+
+- `absent`: the caller had no text for the input.
+- `present`: the text matches the grammar below; the values are recorded.
+- `malformed`: text was given but does not match the grammar. Nothing is guessed: a
+  malformed field carries no value.
+
+Every field carries the trust level of its row in the design's inputs table:
+
+- `sm-reported`: the System Manager produced the value and the A55 kernel only relays
+  it. A compromised A55 can hide it but not change what the SM recorded.
+- `a55-self-reported`: a kernel or process on the A55 produced it; a compromised A55 can
+  forge or suppress it (a55 F7).
+
+## Inputs and their grammar
+
+A *line* is the text up to a newline (`\n`), without it. No line longer than
+`HSD_LINE_MAX` (512) bytes is accepted. Single-value inputs may end with one newline.
+
+| Input | Caller passes | Trust | Grammar | Finding |
+|-------|---------------|-------|---------|---------|
+| SM reset reason | the kernel log of the current boot | `sm-reported` | see below | a55 F4 |
+| Watchdog boot status | the watchdog's `bootstatus` sysfs file | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F4 |
+| ELE `timeout_count` | `ele_stats/timeout_count` | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F1 |
+| ELE `recovery_count` | `ele_stats/recovery_count` | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F1 |
+| ELE `circuit_breaker_state` | `ele_stats/circuit_breaker_state` | `a55-self-reported` | decimal, 0 to 4294967295 | a55 F1 |
+| dm-verity status | the output of `dmsetup status` | `a55-self-reported` | see below | a55 F7 |
+| Lockdown mode | `/sys/kernel/security/lockdown` | `a55-self-reported` | see below | a55 F7 |
+| Case-open switch | the switch GPIO line's value file | `a55-self-reported` | `0` or `1` | tamper stage 1 |
+
+**Input bounds.** Each input has a whole-text bound: `HSD_VALUE_TEXT_MAX` (513 bytes,
+one line plus its newline) for the single-value inputs, `HSD_KERNEL_LOG_MAX` (262144
+bytes) for the kernel log and `HSD_DMSETUP_MAX` (65536 bytes) for `dmsetup status`.
+Text over its bound is malformed (for the kernel log, all four reset-reason slots): it
+is never cut and parsed in part, since the cut-off part could hold a line that changes
+the answer.
+
+**Decimal values.** One or more ASCII digits and nothing else: no sign, no spaces, no
+`0x`, no second newline, no carriage return. A value above the range is malformed. The
+watchdog value is recorded raw; the "card reset" flag of the Linux watchdog interface is
+a bit in it and is not decoded here.
+
+**SM reset reason.** The SM misc driver prints the boot and the shutdown reason once at
+probe (a55 F4). The detector looks for lines containing
+
+    <scope> <kind> reason: <name>, origin: <int>, errid: <int>
+
+anywhere in a line (so a timestamp or driver prefix is allowed), where `<scope>` is `SYS`
+or `LM` preceded by a space or the line start, `<kind>` is `Boot` or `Shutdown` in any
+ASCII case, `<name>` is 1 to 31 of `[A-Za-z0-9_]`, and each `<int>` is a decimal with an
+optional minus sign within the 32-bit signed range (`-1` is the driver's "not valid").
+The text after `errid` must end the line. This gives four slots: `sm.sys_boot`,
+`sm.sys_shutdown`, `sm.lm_boot` and `sm.lm_shutdown`.
+
+- A line whose `<kind> reason: ` is not preceded by a known scope makes both slots of
+  that kind malformed: it is not assigned to a scope by guess.
+- A slot's line that does not match, or is longer than `HSD_LINE_MAX`, makes the slot
+  malformed. Lines without `boot reason: ` or `shutdown reason: ` are skipped, whatever
+  their length.
+- A repeat of the same slot with equal values is fine; a repeat that disagrees makes it
+  malformed, and a malformed slot stays malformed. The caller passes one boot's log.
+
+**dm-verity status.** Each line is `[<name>: ]<start> <length> <type>[ <params>]`, with
+`<start>` and `<length>` 64-bit decimals and single spaces. For `<type>` `verity` the
+params are `V` (verified) or `C` (corruption seen), optionally followed by one decimal
+(a forward-error-correction count, not recorded). Other target types are listed and
+skipped. `No devices found` as the only line means no targets. An empty input, an empty
+line or anything else is malformed. The record keeps the number of verity targets and how
+many of them show `C`.
+
+**Lockdown.** One line of tokens separated by single spaces; each token is `none`,
+`integrity` or `confidentiality`, and exactly one is in square brackets: that is the
+mode. An unknown token, a repeated token, two bracketed tokens, none bracketed, or any
+other spacing is malformed.
+
+**Case-open switch.** The owner's tamper stage 1 (2026-11-30): a switch on a free SoC
+GPIO of the board's expansion header, read by Linux on the A55. The input is the line's
+value as one ASCII `0` or `1`, optionally followed by one newline; anything else (`2`,
+an empty file, two lines, a carriage return, a space) is malformed. The record keeps the
+raw level only (`case_switch.level`). Which level means "case open" depends on the
+wiring (pull-up or pull-down, normally open or closed) and is decided by a later board
+slice, not here; nothing in the detector reads the level as open or closed.
+
+## The reader
+
+`hsd_read_inputs(cfg, out, buf)` fills `struct hsd_inputs` from files under a root
+directory. `struct hsd_reader_config` names the root and one path per input, relative to
+the root; `struct hsd_reader_buffers` is the caller's storage (each buffer holds its
+input's bound + 1 bytes, about 330 KiB in all, so give it static storage) and also
+receives a status per input. `HSD_READER_CONFIG_DEFAULT` is the default config:
+
+| Input | Default path (root `/`) | Note |
+|-------|-------------------------|------|
+| Kernel log | `run/hsd-a55/kernel-log` | a snapshot of the current boot's log, written by a collector |
+| Watchdog boot status | `sys/class/watchdog/watchdog0/bootstatus` | |
+| ELE counters | `hsd-a55-placeholder/ele_stats/<counter>` | **placeholder**: the board path is not known |
+| dm-verity status | `run/hsd-a55/dmsetup-status` | `dmsetup status` output, written by a collector |
+| Lockdown mode | `sys/kernel/security/lockdown` | |
+| Case-open switch | `hsd-a55-placeholder/case_switch/value` | **placeholder**: the board path is not known |
+
+The placeholders name a directory that is not on the platform image, so those inputs
+read as absent until a board slice sets the real paths. The reader runs no command: the
+kernel log and the `dmsetup status` output are files some other component writes (a
+later slice); until then they are absent too.
+
+Rules:
+
+- The root is opened as a directory; each path is opened with `openat` on it, with
+  `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK`. A path that is NULL, empty, absolute
+  or has a `..` component is refused without being opened.
+- A symlink as the last path component is refused (`O_NOFOLLOW`). Directories along the
+  path may be symlinks, since sysfs class directories are; the root is trusted to be the
+  A55's real filesystem, and a compromised A55 can forge any of these inputs anyway
+  (a55 F7).
+- Only a regular file is read; a directory, FIFO or device is refused (`O_NONBLOCK` keeps
+  a FIFO from stalling the open).
+- At most the input's bound + 1 bytes are read, so a file over the bound reaches the
+  detector over the bound and is malformed, never silently truncated.
+- A missing, refused or unreadable file is absent, not an error; the per-input status
+  says why (`ok`, `missing`, `unreadable`, `symlink`, `not-regular`, `bad-path`,
+  `no-root`). The return value is the number of inputs read, or -1 when the root cannot
+  be opened (every input absent).
+- No exec, no allocation, no writes. POSIX C99 (`_POSIX_C_SOURCE 200809L`).
+
+`test/hsd_a55_reader_test.sh` builds a fake root tree in a temp dir and covers every
+input present (fake tree to reader to detector to the golden record below), missing,
+unreadable (mode 000; skipped, with a message, when run as root), overlong, malformed, a
+symlink, `..` and absolute paths, a directory and a FIFO, and the case switch at `0`,
+`1`, `2` and empty. Two mutants of `reader.c`, one without `O_NOFOLLOW` and one reading
+only the bound, must fail it.
+
+## Record format
+
+`hsd_record_format` writes the record as `key=value` lines, each ending in `\n`. The keys
+are unique and in byte-wise sorted order, and the format is stable: a change bumps
+`detector.version`. Each field writes `<field>.state` and `<field>.trust`; its value keys
+appear only when the state is `present`. The output fits `HSD_RECORD_TEXT_MAX` (2048)
+bytes; a smaller buffer gets an empty string and `-1`, never a cut record.
+
+| Key | Value |
+|-----|-------|
+| `case_switch.level` | `0` or `1`: the raw line level of the case-open switch, not "open" or "closed" |
+| `detector.version` | `2` (version 1 had no `case_switch.*` keys) |
+| `ele.<counter>.state`, `ele.<counter>.trust`, `ele.<counter>.value` | per counter: `circuit_breaker_state`, `recovery_count`, `timeout_count` |
+| `lockdown.mode` | `none`, `integrity` or `confidentiality` |
+| `sm.<slot>.errid`, `sm.<slot>.origin`, `sm.<slot>.reason` | per slot: `lm_boot`, `lm_shutdown`, `sys_boot`, `sys_shutdown` |
+| `verity.corrupted`, `verity.targets` | counts of verity targets with `C`, and of all verity targets |
+| `watchdog.bootstatus` | the raw boot status |
+| `*.state` | `absent`, `present` or `malformed` |
+| `*.trust` | `a55-self-reported` or `sm-reported` |
+
+An example, every input present except the LM shutdown reason (the test's golden
+record):
+
+    case_switch.level=1
+    case_switch.state=present
+    case_switch.trust=a55-self-reported
+    detector.version=2
+    ele.circuit_breaker_state.state=present
+    ele.circuit_breaker_state.trust=a55-self-reported
+    ele.circuit_breaker_state.value=0
+    ele.recovery_count.state=present
+    ele.recovery_count.trust=a55-self-reported
+    ele.recovery_count.value=1
+    ele.timeout_count.state=present
+    ele.timeout_count.trust=a55-self-reported
+    ele.timeout_count.value=3
+    lockdown.mode=integrity
+    lockdown.state=present
+    lockdown.trust=a55-self-reported
+    sm.lm_boot.errid=0
+    sm.lm_boot.origin=7
+    sm.lm_boot.reason=sw
+    sm.lm_boot.state=present
+    sm.lm_boot.trust=sm-reported
+    sm.lm_shutdown.state=absent
+    sm.lm_shutdown.trust=sm-reported
+    sm.sys_boot.errid=-1
+    sm.sys_boot.origin=2
+    sm.sys_boot.reason=wdog3
+    sm.sys_boot.state=present
+    sm.sys_boot.trust=sm-reported
+    sm.sys_shutdown.errid=-1
+    sm.sys_shutdown.origin=2
+    sm.sys_shutdown.reason=wdog3
+    sm.sys_shutdown.state=present
+    sm.sys_shutdown.trust=sm-reported
+    verity.corrupted=0
+    verity.state=present
+    verity.targets=1
+    verity.trust=a55-self-reported
+    watchdog.bootstatus=32
+    watchdog.state=present
+    watchdog.trust=a55-self-reported
+
+## What is confirmed and what is not
+
+Sources are those of the [A55 signals survey](a55-signals-survey.md): S1 is the NXP
+kernel fork at tag `lf-6.18.37-2.1.0`
+(<https://github.com/nxp-imx/linux-imx/tree/lf-6.18.37-2.1.0>); S4 and S5 are upstream
+`security/lockdown/lockdown.c` and `drivers/md/dm-verity-target.c` at `v6.18`.
+
+- **Confirmed from source (S1) that the inputs exist:** the `ele_stats` group with the
+  three counters (a55 F1), the SM misc driver printing the boot and shutdown reasons with
+  an origin and an error id at probe, and the `imx2_wdt` driver reporting a card reset
+  through the watchdog boot status (a55 F4).
+- **Not confirmed: the exact text.** The survey records what each source reports, not
+  its print format. The reset-reason line layout above (scope word, capitalisation,
+  separators, the reason names), the ELE counters being plain decimals (in particular
+  `circuit_breaker_state` as a number, not a word), and the lockdown and `dmsetup status`
+  layouts are this slice's grammar, written from general kernel knowledge. S4 and S5 were
+  not read (a55 F7). If the board prints something else, the detector reports
+  `malformed`, which is the intended failure.
+- **Not confirmed: the meaning.** Which watchdog the i.MX 95 uses, and so whether boot
+  status is reported at all (a55 F4); the mapping from SM faults to reason names
+  (a55 F4); whether the counters rise after a real ELE abort (a55 F1); dm-verity and
+  lockdown behaviour on the board (a55 F7). IMA and audit (a55 F6, F7) are not inputs of
+  this slice.
+
+## Board validation still open
+
+All from the design note's board validation list; none is done.
+
+- The kernel's reset-reason lines after each reset cause, including a watchdog timeout
+  and an ELE-originated reset, against the grammar above (a55 F4).
+- Whether the PRO's A55 watchdog driver reports a card reset in `bootstatus` (a55 F4).
+- The text of the three `ele_stats` files, and whether the counters rise after a real
+  ELE abort (a55 F1).
+- `dmsetup status` and `/sys/kernel/security/lockdown` on the platform image, including a
+  verity target with forward error correction (a55 F7).
+- Whether the non-secure A55 agent may read the reset reason on the PRO (design note,
+  fault-recovery survey section 8).
+- The `ele_stats` directory's path on the platform image, to replace the reader's
+  placeholder (a55 F1).
+- The case-open switch (tamper stage 1): which free SoC GPIO pin of the J15 expansion
+  header carries it; the wiring and so the polarity (which level means "open"); how the
+  kernel exposes the line to the reader (a sysfs or debugfs value file, or a small helper
+  that writes the line's value to a file, since the GPIO character device is not a plain
+  file), and so the path that replaces the reader's placeholder. None of this changes
+  the board permanently.

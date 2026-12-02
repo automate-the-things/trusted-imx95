@@ -193,7 +193,9 @@ this tree, takes its location from an environment variable, stops and names the 
 3. Whether uuu 1.5.243 and SPSDK's `nxpuuu` name the i.MX 95 family for their built-in scripts (§3.2).
 4. The SoC part number on the FRDM-IMX95-PRO, and so which SPSDK device entry applies (UM12527 is private, not read here).
 5. Whether a wrapped key from the AN14861 flow is bound to one device, and its format on the i.MX 95 (AN14861 is written
-   for the RT1180, S11; IMX95RM and the i.MX 95 Security Reference Manual are missing). The key-ceremony survey records
+   for the RT1180, S11). Not in these documents: AN14861 Rev. 1.0 describes, for the RT1180 only, an OEM master key
+   from the enclave key exchange and a TLV import blob wrapped with RFC 3394 or AES-CBC and signed with CMAC (§2, p. 2;
+   §5.3, pp. 7-8); the i.MX 95 may work the same way, but no held document says so. The key-ceremony survey records
    fleet-shared import and wrapping keys for devices with the same SRK hash, and no source read shows a separately
    authenticated device UID in the import TLV. Until binding is verified, the host treats every blob as a reusable
    provisioning credential (§4); its custody does not rest on the blob being useless on another device.
@@ -222,7 +224,8 @@ this tree, takes its location from an environment variable, stops and names the 
 3. **Is blhost in scope?**
    Options: (a) drop it from the i.MX 95 flow unless an i.MX 95 source shows the ROM speaks mboot; (b) keep it listed
    pending IMX95RM.
-   Recommendation: (a), revisited when IMX95RM is in references (§7 item 1).
+   Recommendation: (a). IMX95RM Rev. 7 says the ROM speaks USB HID serial download (the uuu side), not other
+   protocols (§13.3.2, p. 284; §13.12.2, pp. 303-304).
 4. **Where does the OEM key get wrapped for the enclave?**
    Options: (a) a new go-xkms row that produces the enclave's import blob inside go-xkms custody; (b) a generic go-xkms
    export reshaped on the host.
