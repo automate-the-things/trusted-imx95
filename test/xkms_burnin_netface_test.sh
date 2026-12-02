@@ -117,6 +117,8 @@ while [ $# -gt 0 ]; do
 	esac
 done
 [ "${1:-}" = list ] || { echo "fake xkmsctl: only key list" >&2; exit 2; }
+# ctl-default: the server a real xkmsctl takes from its own config without --server
+[ -n "$server" ] || server=$(cat "$FAKE_STATE/ctl-default" 2>/dev/null)
 echo "$server" >>"$FAKE_STATE/ctl.log"
 set -- -sS -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$ca"
 [ -z "$cert" ] || set -- "$@" --cert "$cert" --key "$key"
@@ -715,6 +717,59 @@ run_nf --phases grpc --server "https://xkms-netface.invalid:$REST" --addr 127.0.
 ok "--addr, relay bypassed: exit 1" [ "$RC" = 1 ]
 ok "--addr, relay bypassed: FAIL" has "$out" "FAIL grpc key list (CA only, no certificate): the call did not reach --addr 127.0.0.1 through the relay"
 ok "--addr, relay bypassed: no gRPC PASS" lacks "$out" "PASS grpc"
+stop_fake
+
+# the flood's authenticated key list (before, during, after the settle) goes
+# to --addr as well, through the relay on the REST port (review of #303,
+# round 18): a --server name that does not resolve fails no healthy target
+setup addrflood
+start_fake good
+CHILDREN_MIN=1 run_nf --phases flood --server "https://xkms-netface.invalid:$REST" --addr 127.0.0.1
+out=$tmp/$C/out
+ok "flood --addr: exit 0" [ "$RC" = 0 ]
+ok "flood --addr: the key list before the flood PASSes" has "$out" "PASS flood: authenticated key list before the flood"
+ok "flood --addr: the key list answered during the flood" has "$out" "INFO flood: authenticated key list answered during the flood"
+ok "flood --addr: the key list after the settle PASSes" has "$out" "PASS flood: authenticated key list after 1s settle"
+ok "flood --addr: the relay carried the three key lists to --addr" count_is "$W/netface/relay.log" "^CONNECT xkms-netface.invalid:$REST -> 127.0.0.1:$REST\$" 3
+ok "flood --addr: the relay is gone" children_gone
+# --server names a healthy endpoint, --addr one with nothing listening: the
+# key lists must not PASS on the --server endpoint
+stop_fake
+setup addrother
+start_fake good
+CHILDREN_MIN=1 run_nf --phases flood --server "https://127.0.0.1:$REST" --addr 127.0.0.2
+out=$tmp/$C/out
+ok "flood, --server elsewhere: exit 1" [ "$RC" = 1 ]
+ok "flood, --server elsewhere: no key list PASS" lacks "$out" "PASS flood: authenticated key list"
+ok "flood, --server elsewhere: no answer during the flood" lacks "$out" "INFO flood: authenticated key list answered during the flood"
+ok "flood, --server elsewhere: the key list before FAILs on --addr" has "$out" "FAIL flood: authenticated key list before the flood: the call did not reach --addr 127.0.0.2 through the relay"
+ok "flood, --server elsewhere: the key list after FAILs on --addr" has "$out" "FAIL flood: authenticated key list after 1s settle: the call did not reach --addr 127.0.0.2 through the relay"
+ok "flood, --server elsewhere: the relay is gone" children_gone
+# board-ctl.sh runs xkmsctl on the board: nothing routes it to --addr
+stop_fake
+setup addrboard
+start_fake good
+CHILDREN_MIN=1 run_nf --phases flood --server "https://xkms-netface.invalid:$REST" --addr 127.0.0.1 --ctl "$fb/board-ctl.sh"
+out=$tmp/$C/out
+ok "flood --addr, board-ctl: exit 1" [ "$RC" = 1 ]
+ok "flood --addr, board-ctl: no key list PASS" lacks "$out" "PASS flood: authenticated key list"
+ok "flood --addr, board-ctl: inconclusive FAIL" has "$out" "FAIL flood: authenticated key list before the flood: board-ctl.sh runs xkmsctl on the board, so the call cannot be made against --addr 127.0.0.1"
+# no --server URL: xkmsctl would call its own default server, which is not
+# the probed address; through the relay it reaches --addr or FAILs
+stop_fake
+setup nourl
+start_fake good
+echo "https://127.0.0.1:$REST" >"$ST/ctl-default"
+CHILDREN_MIN=1 run_nf --phases flood --server ""
+out=$tmp/$C/out
+ok "flood, no --server URL: exit 1" [ "$RC" = 1 ]
+ok "flood, no --server URL: no key list PASS from xkmsctl's default server" lacks "$out" "PASS flood: authenticated key list"
+ok "flood, no --server URL: the key list FAILs on the board address" has "$out" "FAIL flood: authenticated key list before the flood: the call did not reach --addr board.invalid through the relay"
+echo "https://xkms-netface.invalid:$REST" >"$ST/ctl-default"
+CHILDREN_MIN=1 run_nf --phases flood --server "" --addr 127.0.0.1
+ok "flood, no --server URL, --addr: the key list PASSes through the relay" has "$out" "PASS flood: authenticated key list before the flood"
+ok "flood, no --server URL, --addr: the relay carried it to --addr" has "$W/netface/relay.log" "CONNECT xkms-netface.invalid:$REST -> 127.0.0.1:$REST"
+ok "flood, no --server URL: the relay is gone" children_gone
 stop_fake
 
 # plain HTTP to the TLS port answered with no status at all: nothing proven

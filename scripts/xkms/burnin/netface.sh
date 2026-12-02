@@ -50,7 +50,13 @@ Probes xkmsd's network face from the host, in four phases:
   --addr <host>        address to connect to (default the host of --server,
                        else of the ssh target); the certificate is still
                        checked against that host name (REST through curl
-                       --connect-to, gRPC through a local CONNECT relay)
+                       --connect-to; gRPC, and the flood's authenticated
+                       xkmsctl calls, through a local CONNECT relay). An
+                       xkmsctl call the relay did not carry FAILs, and so
+                       does every flood xkmsctl call with board-ctl.sh as
+                       --ctl, unless --server is a URL of the --addr host.
+                       Without a --server URL the flood's xkmsctl calls
+                       take the relay too
   --tls-ca <file>      CA that signed xkmsd's server certificate, on this
                        host (default the --tls-ca in --ctl-args)
   --routes <file>      route list, one "METHOD /path auth|public" per line,
@@ -191,6 +197,23 @@ nf_host_of() {
 	*:*:*) ;;
 	*:*) h=${h%:*} ;;
 	esac
+	printf '%s' "$h"
+}
+
+# nf_port_of <url>: the explicit port of a URL, or nothing
+nf_port_of() {
+	local h=$1
+	case $h in https://* | http://* | grpc://* | grpcs://* | quic://*) ;; *) return 0 ;; esac
+	h=${h#*://}
+	h=${h%%/*}
+	h=${h##*@}
+	case $h in
+	\[*\]:*) h=${h##*\]:} ;;
+	\[* | *:*:*) return 0 ;;
+	*:*) h=${h##*:} ;;
+	*) return 0 ;;
+	esac
+	case $h in '' | *[!0-9]*) return 0 ;; esac
 	printf '%s' "$h"
 }
 case $BI_SERVER in
@@ -604,15 +627,19 @@ nf_grpc_judge() {
 	esac
 }
 
-# nf_relay_py: a local HTTP CONNECT relay for xkmsctl's gRPC calls when --addr
-# is not the host of --server, as curl's --connect-to is for REST: grpc-go
-# sends CONNECT <host>:<port> with the host name unresolved, so TLS still uses
-# that name for SNI and the certificate check, and the relay connects to
-# --addr. It relays only the gRPC port and logs every CONNECT it served.
+# nf_relay_py: a local HTTP CONNECT relay for xkmsctl's calls (gRPC, and the
+# authenticated calls of the flood phase on any transport) when --addr is not
+# the host of --server, as curl's --connect-to is for REST: Go's HTTPS_PROXY
+# support sends CONNECT <host>:<port> with the host name unresolved, so TLS
+# still uses that name for SNI and the certificate check, and the relay
+# connects to --addr on that port. It relays only the ports given (the gRPC
+# and REST ports and the port of --server), refuses any other, and logs every
+# CONNECT it served.
 nf_relay_py() {
 	cat <<'EOF'
 import os, socket, sys, threading
-addr, port, log, portfile = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+addr, log, portfile = sys.argv[1], sys.argv[2], sys.argv[3]
+ports = set(int(p) for p in sys.argv[4:])
 lock = threading.Lock()
 ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 ls.bind(("127.0.0.1", 0))
@@ -653,10 +680,12 @@ def handle(c):
             buf += d
         head, _, rest = buf.partition(b"\r\n\r\n")
         f = head.split(b"\r\n", 1)[0].decode("latin-1").split()
-        if len(f) != 3 or f[0] != "CONNECT" or f[1].rpartition(":")[2] != str(port):
+        p = f[1].rpartition(":")[2] if len(f) == 3 else ""
+        if f[:1] != ["CONNECT"] or not p.isdigit() or int(p) not in ports:
             note("refused " + " ".join(f[:2]))
             c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             return
+        port = int(p)
         try:
             u = socket.create_connection((addr, port), timeout=10)
         except OSError as e:
@@ -689,13 +718,15 @@ EOF
 # nf_relay: start the relay once (recorded, killed on exit); sets NF_RELAY_PORT
 NF_RELAY_PORT=""
 nf_relay() {
-	local p t=0
+	local p t=0 ports=("$grpc_port" "$rest_port")
 	[ -z "$NF_RELAY_PORT" ] || return 0
+	p=$(nf_port_of "$BI_SERVER")
+	[ -z "$p" ] || ports+=("$p")
 	command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >"$nf_dir/relay.err"; return 1; }
 	nf_relay_py >"$nf_dir/relay.py"
 	rm -f "$nf_dir/relay.port"
 	: >"$nf_dir/relay.log"
-	python3 -I "$nf_dir/relay.py" "$addr" "$grpc_port" "$nf_dir/relay.log" "$nf_dir/relay.port" \
+	python3 -I "$nf_dir/relay.py" "$addr" "$nf_dir/relay.log" "$nf_dir/relay.port" "${ports[@]}" \
 		>/dev/null 2>"$nf_dir/relay.err" </dev/null &
 	p=$!
 	nf_track "$p"
@@ -740,6 +771,48 @@ nf_grpc_probe() {
 		return
 	fi
 	nf_grpc_judge "$label" "$rc" "$out"
+}
+
+# nf_actl <xkmsctl args...>: bi_ctl for the authenticated calls of the flood
+# phase, made against the endpoint the rest of the run probes. When --server
+# is a URL whose host is --addr, it is bi_ctl itself. Otherwise (--addr is
+# another address, or no --server URL names the endpoint and xkmsctl would
+# call its own default) a host xkmsctl goes through nf_relay, which connects
+# to --addr whatever name xkmsctl keeps for TLS; a call the relay did not
+# carry proves nothing and fails, whatever xkmsctl answered. board-ctl.sh
+# runs xkmsctl on the board, where nothing routes the call to --addr: it fails
+# too. The reason comes first, so bi_check's FAIL line shows it.
+nf_actl() {
+	local n0 rc out
+	case $BI_SERVER in
+	https://* | http://* | grpc://* | grpcs://* | quic://*)
+		if [ "$addr" = "$host" ]; then
+			bi_ctl "$@"
+			return
+		fi
+		;;
+	esac
+	if nf_ctl_is_board; then
+		echo "board-ctl.sh runs xkmsctl on the board, so the call cannot be made against --addr $addr (give a --server URL whose host is that address, or a host xkmsctl); nothing proven"
+		return 1
+	fi
+	if ! nf_relay; then
+		echo "the relay to --addr $addr did not start ($(head -c 160 "$nf_dir/relay.err" 2>/dev/null)); nothing proven"
+		return 1
+	fi
+	n0=$(nf_relay_count)
+	out=$(
+		unset NO_PROXY no_proxy ALL_PROXY all_proxy HTTP_PROXY http_proxy
+		export HTTPS_PROXY="http://127.0.0.1:$NF_RELAY_PORT" https_proxy="http://127.0.0.1:$NF_RELAY_PORT"
+		bi_ctl "$@" 2>&1
+	)
+	rc=$?
+	if [ "$(nf_relay_count)" -le "$n0" ]; then
+		echo "the call did not reach --addr $addr through the relay (xkmsctl exit $rc: an xkmsctl that ignores HTTPS_PROXY, a host name Go treats as local, or no connection to --addr); nothing proven: ${out:0:160}"
+		return 1
+	fi
+	printf '%s\n' "$out"
+	return "$rc"
 }
 
 phase_grpc() {
@@ -953,7 +1026,7 @@ phase_flood() {
 	case $pid0 in '' | 0 | *[!0-9]*) bi_fail "flood: $BI_UNIT is not running before the flood (MainPID '$pid0')"; return ;; esac
 	fd0=$(nf_fds "$pid0") || fd0=""
 	nf_info "flood: before: MainPID $pid0, state $(nf_state), ${fd0:-unknown} descriptors"
-	bi_check "flood: authenticated key list before the flood" bi_ctl key list
+	bi_check "flood: authenticated key list before the flood" nf_actl key list
 	nf_flood_py >"$nf_dir/flood.py"
 	rm -f "$nf_dir/flood.held" "$nf_dir/flood.held.done"
 	python3 -I "$nf_dir/flood.py" "$host" "$addr" "$tls_ca" "${NF_PROBE_PATH:-/api/v1/keys}" "$nf_dir/flood.held" \
@@ -978,7 +1051,7 @@ phase_flood() {
 	else
 		nf_info "flood: $(cat "$nf_dir/flood.held") connections held on port(s) ${ports[*]}"
 		t0=$(date +%s%N)
-		if BI_CTL_TIMEOUT=$((flood_secs + 10)) bi_ctl key list >/dev/null 2>&1; then
+		if BI_CTL_TIMEOUT=$((flood_secs + 10)) nf_actl key list >/dev/null 2>&1; then
 			t1=$(date +%s%N)
 			nf_info "flood: authenticated key list answered during the flood in $(((t1 - t0) / 1000000)) ms"
 		else
@@ -1048,7 +1121,7 @@ phase_flood() {
 	fi
 	st1=$(nf_state) || st1=""
 	if [ "$st1" = active ]; then nf_pass "flood: $BI_UNIT active after settle"; else bi_fail "flood: $BI_UNIT is '${st1:-unknown}' after settle"; fi
-	bi_check "flood: authenticated key list after ${settle_secs}s settle" bi_ctl key list
+	bi_check "flood: authenticated key list after ${settle_secs}s settle" nf_actl key list
 	if [ "$pid1" != "$pid0" ]; then
 		nf_info "flood: descriptor growth not compared (another process)"
 	elif ! fd1=$(nf_fds "$pid1") || [ -z "$fd0" ]; then
