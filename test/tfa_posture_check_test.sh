@@ -196,6 +196,46 @@ printf '$(eval $(call set_one,ENABLE_RUNTIME_INSTRUMENTATION))\n' >>"$T/$PLATMK"
 chk
 check "\$(eval \$(call)) item: UNKNOWN" 0 "UNKNOWN ENABLE_RUNTIME_INSTRUMENTATION got=? want=- ($PLATMK:5: \$(eval/call ...))"
 
+# 10a. An include under a condition not evaluated is read with every
+# assignment in it UNKNOWN: it may set SDEI_SUPPORT := 1 (#363 finding 1).
+fresh
+mkdir -p "$T/lib/xlat_tables_v2"
+printf 'SDEI_SUPPORT := 1\n' >"$T/lib/xlat_tables_v2/xlat_tables.mk"
+printf 'SOC_REV := $(shell cat rev)\nifeq (${SOC_REV},b0)\ninclude lib/xlat_tables_v2/xlat_tables.mk\nendif\n' >>"$T/$PLATMK"
+chk
+check "include under an unknown condition: UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 (lib/xlat_tables_v2/xlat_tables.mk:1: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+chk --strict
+check "include under an unknown condition: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
+
+# 10b. A helper variable set through a macro's computed target, then a
+# condition on it: the helper is UNKNOWN, so is what it guards (#363 finding 2).
+fresh
+printf '$(eval $(call set_one,FEATURE))\nifeq (${FEATURE},1)\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "macro-set helper guards SDEI: UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+chk --strict
+check "macro-set helper guards SDEI: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
+
+# 10c. A computed macro target that cannot be known: every item is UNKNOWN
+# and from then on an unset variable is too (ifndef is not taken as true).
+fresh
+printf '$(eval $(call set_one,$(shell echo FEATURE)))\nifndef NEVER_SET\nBRANCH_PROTECTION := 9\nendif\n' >>"$T/$PLATMK"
+chk
+check "macro target not knowable: UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:5: \$(eval/call ...) sets a name not knowable (set_one: \$(1)); attack-surface-survey.md §4)" \
+	"UNKNOWN BRANCH_PROTECTION got=? want=- ($PLATMK:7: assigned under a condition not evaluated)"
+
+# 10d. A computed function name is bound to every define it can name: here
+# pick_RULE, which sets FEATURE, which guards SDEI.
+fresh
+printf 'define pick_RULE\n    $(1) := 1\nendef\n' >>"$T/make_helpers/build_macros.mk"
+printf 'FILTER := $(shell echo pick)\n$(eval $(call $(FILTER)_RULE,FEATURE))\nifeq (${FEATURE},1)\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "computed function name: UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:8: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+
 # 11. SDEI enabled in the platform file: OPEN, citing the survey section.
 fresh
 printf 'SDEI_SUPPORT := 1\n' >>"$T/$PLATMK"
