@@ -1770,7 +1770,15 @@ rg checkout -q "$RBAD"
 
 # ci.yml's releasability job, against a stub forge API: it needs the scan's
 # own status, from pull_request_target, success and the newest of its context.
-stepscript "$ROOT/.github/workflows/ci.yml" "Read the head commit's Releasability status" "$TMP_ROOT/relgate.sh"
+# REL_GATE_CI_YML: another ci.yml's gate to run the fixtures against (see
+# test/rel_fixtures_at.sh); REL_FIXTURE_LOG: where fx logs each fixture's code.
+stepscript "${REL_GATE_CI_YML:-$ROOT/.github/workflows/ci.yml}" "Read the head commit's Releasability status" "$TMP_ROOT/relgate.sh"
+fx() { # fx <fixture> <cmd...>: run, and log "<rc> <fixture>" to $REL_FIXTURE_LOG when set
+	local id=$1
+	shift
+	run "$@"
+	[ -z "${REL_FIXTURE_LOG:-}" ] || printf '%s %s\n' "$RC" "$id" >>"$REL_FIXTURE_LOG"
+}
 expect "ci.yml: the releasability job's script is extracted" test -s "$TMP_ROOT/relgate.sh"
 rstub=$TMP_ROOT/relstub
 mkdir -p "$rstub"
@@ -1871,10 +1879,11 @@ MR0=$(mg rev-parse HEAD)
 printf 'one\ntwo\nthree, on main\n' >"$mq/a.txt"
 mg commit -qam main
 MB=$(mg rev-parse HEAD)
-# #11 edits the same file as main, merged line by line.
+# #11 adds a file, from before main's change: each path of the merge is one
+# side's.
 mg checkout -q -b pr11 "$MR0"
-printf 'one, on 11\ntwo\nthree\n' >"$mq/a.txt"
-mg commit -qam pr11
+printf 'eleven\n' >"$mq/k.txt"
+mg add -A && mg commit -qm pr11
 MH11=$(mg rev-parse HEAD)
 # #12 is queued behind #11.
 mg checkout -q -b pr12 "$MB"
@@ -1923,6 +1932,11 @@ case $url in
 */pulls/*) r=pull-${url##*/} ;;
 */actions/workflows/releasability.yml/runs\?head_sha=*) q=${url#*head_sha=}; r=runs-${q%%&*}-${q#*event=}; r=${r%%&*} ;;
 */actions/runs/*/attempts/*/jobs\?per_page=100) q=${url%/jobs\?*}; a=${q##*/}; q=${q%/attempts/*}; r=jobs-${q##*/}-$a ;;
+# The run's jobs, as an older gate read them: GitHub serves the newest
+# attempt, here the one the last runs reply named for that run.
+*/actions/runs/*/jobs\?per_page=100) q=${url%/jobs\?*}; q=${q##*/}; a=$(cat "$MQ_ROUTES/att-$q" 2>/dev/null) || a=1
+	[[ $a =~ ^[1-9][0-9]*$ ]] || a=1
+	r=jobs-$q-$a ;;
 */check-runs/*/annotations\?per_page=100) q=${url%/annotations\?*}; r=ann-${q##*/} ;;
 *) r=none ;;
 esac
@@ -1933,6 +1947,12 @@ if [ "$(wc -l <"$f")" -gt 1 ]; then
 	tail -n +2 "$f" >"$f.t" && mv "$f.t" "$f"
 fi
 [ -z "$out" ] || printf '%s' "${line#* }" >"$out"
+case $r in
+runs-*)
+	printf '%s' "${line#* }" | jq -r '.workflow_runs[]? | "\(.id) \(.run_attempt)"' 2>/dev/null |
+		while read -r i a; do [[ $i =~ ^[0-9]+$ ]] && printf '%s' "$a" >"$MQ_ROUTES/att-$i"; done
+	;;
+esac
 printf '%s' "${line%% *}"
 EOF
 chmod +x "$mqstub/curl"
@@ -1984,7 +2004,7 @@ mqsleeps() { grep -c '^sleep ' "$TMP_ROOT/mq.log"; }
 mqreads() { grep -c "^url .*/actions/workflows/releasability.yml/runs?head_sha=$1&event=$2&per_page=100\$" "$TMP_ROOT/mq.log"; }
 
 mqreset
-run mqgate "$M11" 11
+fx pass-plain mqgate "$M11" 11
 check "ci.yml releasability: merge_group passes when the queue commit merges two scanned parents" 0 \
 	"${M11:0:12} is the clean merge of ${MB:0:12} and #11's head ${MH11:0:12}" \
 	"OK   Releasability (pull_request_target): success on #11's head ${MH11:0:12}" \
@@ -2147,7 +2167,7 @@ run mqgate "$M11" 11
 check "ci.yml releasability: merge_group states its default deadline" 0 "waiting up to 600s (every 15s)"
 unset relwait relpoll
 relbase=404
-run mqgate "$M11" 11
+fx r4-base-404 mqgate "$M11" 11
 check "ci.yml releasability: merge_group on a base without releasability.yml fails: it has no bootstrap" 1 \
 	"FAIL merge_group: the queue's base ${MB:0:12} has no .github/workflows/releasability.yml"
 relbase=
@@ -2167,9 +2187,10 @@ mqcommit() { # mqcommit <branch> <from> <message>: commits the index on a new br
 	mg checkout -q -b "$1" "$2" && mg add -A && mg commit -qm "$3" && mg rev-parse HEAD
 }
 mqreset
-run mqgate "$M11" 11
-check "ci.yml releasability: merge_group passes a line merge with no attribute or binary change" 0 \
-	"merge_group: the .gitattributes files of all 3 commits read are the base's" "OK   merge_group:"
+fx pass-each-path-one-side mqgate "$M11" 11
+check "ci.yml releasability: merge_group passes a merge whose every path is one side's, with no attribute change" 0 \
+	"merge_group: the .gitattributes files of all 3 commits read are the base's" \
+	"merge_group: every path of ${M11:0:12} is ${MB:0:12}'s or #11's head's" "OK   merge_group:"
 # The Codex case: #31's file is -diff (binary) in .gitattributes, so its
 # scan skipped it; main drops the attribute; the merge holds it as text.
 mg checkout -q -b va0 "$MB"
@@ -2241,9 +2262,9 @@ run mqgate "$MNQ" 35
 check "ci.yml releasability: merge_group: git's own merge of a side with a NUL conflicts" 1 \
 	"FAIL #35's head ${MNH:0:12} does not merge cleanly onto ${MNB:0:12}"
 txm run mqgate "$MNQ" 35
-check "ci.yml releasability: merge_group fails a file binary in the head's scan and text in the merge" 1 \
-	"FAIL merge_group: ${MNQ:0:12} merges ${MNB:0:12} and #35's head ${MNH:0:12} into text files that are binary on a side" \
-	"so no scan read all their lines: d.dat."
+check "ci.yml releasability: merge_group fails a file binary in the head's scan and text in the merge: its blob is neither side's" 1 \
+	"FAIL merge_group: ${MNQ:0:12} holds paths whose blob and mode are in neither ${MNB:0:12} nor #35's head ${MNH:0:12} at that path, so no scan read them: d.dat." \
+	"merge the base branch into #35's branch, so its own scan reads the merged text, and queue it again"
 mg checkout -q vn0
 printf 'l1\nl2\nl3\nl4\n' >"$mq/d.dat"
 MNH2=$(mqcommit vn2-head "$MN0" pr36)
@@ -2253,8 +2274,8 @@ MNB2=$(mqcommit vn2-base "$MN0" 'main adds to the binary file')
 MNQ2=$(txm sq "$MNB2" "$MNH2")
 mqone 36 "$MNB2" "$MNH2" "$MNQ2"
 txm run mqgate "$MNQ2" 36
-check "ci.yml releasability: merge_group fails a file binary in the base's scan and text in the merge" 1 \
-	"into text files that are binary on a side" "read all their lines: d.dat."
+check "ci.yml releasability: merge_group fails a file binary in the base's scan and text in the merge: its blob is neither side's" 1 \
+	"nor #36's head ${MNH2:0:12} at that path, so no scan read them: d.dat."
 mg checkout -q vn0
 printf '\0\nother\n' >"$mq/d.dat"
 MNH3=$(mqcommit vn3-head "$MN0" pr37)
@@ -2262,6 +2283,90 @@ MNQ3=$(sq "$MN0" "$MNH3")
 mqone 37 "$MN0" "$MNH3" "$MNQ3"
 run mqgate "$MNQ3" 37
 check "ci.yml releasability: merge_group passes a binary file one side alone changes" 0 "OK   merge_group:"
+# Identity (Codex, round 6 on #366): every path of a queue commit must hold
+# the blob and mode of that path in one of its parents. The Codex case: an
+# unchanged `old.txt -diff` rule, main adds a line to old.txt (its scan skips
+# the file), #41 renames old.txt to new.txt, and the clean merge holds main's
+# line in new.txt, which is text: no scan read it.
+mg checkout -q main
+printf 'old.txt -diff\n' >"$mq/.gitattributes"
+printf 'r1\nr2\nr3\nr4\nr5\nr6\n' >"$mq/old.txt"
+MV0=$(mqcommit vr0 "$MB" 'a file the scan skips')
+printf 'r1\nr2\nr3\nr4\nr5\nr6\nsee host-17.corp.example\n' >"$mq/old.txt"
+mg commit -qam 'main adds to the skipped file'
+MVB=$(mg rev-parse HEAD)
+mg checkout -q -b vr-head "$MV0"
+mg mv old.txt new.txt
+mg commit -qm pr41
+MVH=$(mg rev-parse HEAD)
+MVQ=$(sq "$MVB" "$MVH")
+mqone 41 "$MVB" "$MVH" "$MVQ"
+fx r5-rename mqgate "$MVQ" 41
+check "ci.yml releasability: merge_group fails a rename on the head merged with main's change to the old path" 1 \
+	"FAIL merge_group: ${MVQ:0:12} holds paths whose blob and mode are in neither ${MVB:0:12} nor #41's head ${MVH:0:12} at that path, so no scan read them: new.txt." \
+	"merge the base branch into #41's branch, so its own scan reads the merged text, and queue it again"
+expect "ci.yml releasability: the rename fixture's merge holds main's line in new.txt" \
+	test "$(mg cat-file -p "$MVQ:new.txt" | tail -n 1)" = "see host-17.corp.example"
+# A line merge of one file: main and #42 change different lines of a.txt.
+mg checkout -q -b vl-head "$MR0"
+printf 'one, on 42\ntwo\nthree\n' >"$mq/a.txt"
+mg commit -qam pr42
+MLH=$(mg rev-parse HEAD)
+MLQ=$(sq "$MB" "$MLH")
+mqone 42 "$MB" "$MLH" "$MLQ"
+fx r5-same-file mqgate "$MLQ" 42
+check "ci.yml releasability: merge_group fails a line merge of disjoint hunks of one file" 1 \
+	"FAIL merge_group: ${MLQ:0:12} holds paths whose blob and mode are in neither ${MB:0:12} nor #42's head ${MLH:0:12} at that path, so no scan read them: a.txt."
+# #43 copies c.txt to d.txt, changes the copy and drops c.txt; main changes
+# c.txt; the merge carries main's change into d.txt.
+mg checkout -q main
+printf 'c1\nc2\nc3\nc4\nc5\nc6\n' >"$mq/c.txt"
+MC0=$(mqcommit vc0 "$MB" 'a file to copy')
+printf 'c1, on main\nc2\nc3\nc4\nc5\nc6\n' >"$mq/c.txt"
+mg commit -qam 'main changes the file'
+MCB=$(mg rev-parse HEAD)
+mg checkout -q -b vc-head "$MC0"
+printf 'c1\nc2\nc3\nc4\nc5\nc6, on 43\n' >"$mq/d.txt"
+mg rm -q c.txt
+mg add -A && mg commit -qm pr43
+MCH=$(mg rev-parse HEAD)
+MCQ=$(sq "$MCB" "$MCH")
+mqone 43 "$MCB" "$MCH" "$MCQ"
+fx r5-copy-modify mqgate "$MCQ" 43
+check "ci.yml releasability: merge_group fails a copy that is changed and merged with main's change" 1 \
+	"in neither ${MCB:0:12} nor #43's head ${MCH:0:12} at that path, so no scan read them: d.txt."
+# #44 keeps c.txt: each path is one side's, read by that side's scan.
+mg checkout -q -b vc2-head "$MC0"
+printf 'c1\nc2\nc3\nc4\nc5\nc6, on 44\n' >"$mq/d.txt"
+mg add -A && mg commit -qm pr44
+MC2H=$(mg rev-parse HEAD)
+MC2Q=$(sq "$MCB" "$MC2H")
+mqone 44 "$MCB" "$MC2H" "$MC2Q"
+fx pass-copy-kept mqgate "$MC2Q" 44
+check "ci.yml releasability: merge_group passes a copy whose every path is one side's" 0 "OK   merge_group:"
+# #45 makes c.txt executable; main changes its text: the merge's mode is
+# #45's and its blob main's, a path in neither side.
+mg checkout -q -b vx-head "$MC0"
+chmod +x "$mq/c.txt"
+mg commit -qam pr45
+MXH=$(mg rev-parse HEAD)
+MXQ=$(sq "$MCB" "$MXH")
+mqone 45 "$MCB" "$MXH" "$MXQ"
+fx r5-mode mqgate "$MXQ" 45
+check "ci.yml releasability: merge_group fails a mode change merged with main's change to the file" 1 \
+	"in neither ${MCB:0:12} nor #45's head ${MXH:0:12} at that path, so no scan read them: c.txt."
+# #46 merged main in first: the queue commit's tree is its head's, read by
+# its own scan.
+mg checkout -q -b vj-head "$MR0"
+printf 'one, on 46\ntwo\nthree\n' >"$mq/a.txt"
+mg commit -qam pr46
+mg merge -q --no-edit main
+MJH=$(mg rev-parse HEAD)
+MJQ=$(sq "$MB" "$MJH")
+mqone 46 "$MB" "$MJH" "$MJQ"
+fx pass-main-merged-in mqgate "$MJQ" 46
+check "ci.yml releasability: merge_group passes a pull request that merged main in" 0 \
+	"merge_group: every path of ${MJQ:0:12} is ${MB:0:12}'s or #46's head's" "OK   merge_group:"
 mg checkout -q main
 # The scans' digests. A base whose releasability.yml publishes one needs
 # every scan's: one pattern digest, one script digest, the base's attributes.
@@ -2281,7 +2386,7 @@ mqd() { # mqd <head's annotations reply> [base's]: #38 queued alone on MDB, both
 	scanroute 42 1 "${2:-$(note "$(mqdg 1 2)")}"
 }
 mqd "$(note "$(mqdg 1 2)")"
-run mqgate "$MDQ" 38
+fx pass-digests-match mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group passes scans with one pattern digest, one script digest and the base's attributes" 0 \
 	"OK   Releasability (pull_request_target): success on #38's head ${MDH:0:12} (run 41, attempt 1)" \
 	"merge_group: all 2 scans read the same patterns, script and attributes" "OK   merge_group:"
@@ -2301,12 +2406,12 @@ run mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails a scan that read other attributes than the base's" 1 \
 	"FAIL merge_group: the scan of #38's head ${MDH:0:12} read .gitattributes files other than the base's"
 mqd '200 []'
-run mqgate "$MDQ" 38
+fx r4-no-digest-head mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails when one of two scans published no digest" 1 \
 	"FAIL merge_group: the scan of #38's head ${MDH:0:12} (run 41, attempt 1) publishes no readable digest" \
 	"a re-run repeats the old workflow" "land the entry another way (an owner bypass)"
 mqd "$(note "$(mqdg 1 2)")" '200 []'
-run mqgate "$MDQ" 38
+fx r4-no-digest-base mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails when the base's scan published no digest" 1 \
 	"FAIL merge_group: the scan of the base ${MDB:0:12} (run 42, attempt 1) publishes no readable digest"
 mqd "$(note "$(mqdg 1 2)")" '500 {}'
@@ -2320,24 +2425,24 @@ run mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails a malformed digest" 1 "FAIL merge_group: the scan of #38's head ${MDH:0:12} (run 41, attempt 1) publishes no readable digest"
 mqd "$(note "$(mqdg 1 2)")"
 scanroute 41 1 "$(note "$(mqdg 1 2)")" failure
-run mqgate "$MDQ" 38
+fx r4-job-not-success mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group reads no digest from an attempt whose Releasability job did not succeed" 1 \
 	"FAIL merge_group: the scan of #38's head ${MDH:0:12} (run 41, attempt 1) publishes no readable digest"
 mqd "$(note "$(mqdg 1 2)")"
 route "jobs-41-1" '200 {"jobs":[{"id":411,"name":"Releasability","status":"completed","conclusion":"success"},{"id":413,"name":"Releasability","status":"completed","conclusion":"success"}]}'
-run mqgate "$MDQ" 38
+fx r4-two-jobs mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group reads no digest from an attempt with two Releasability jobs" 1 \
 	"FAIL merge_group: the scan of #38's head ${MDH:0:12} (run 41, attempt 1) publishes no readable digest"
 mqd "$(note "$(mqdg 1 2)")"
 route "runs-$MDH-pull_request_target" "$(wratt=null wr "$MDH" pull_request_target 41 completed '"success"')"
-run mqgate "$MDQ" 38
+fx r4-no-attempt mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails a run reply with no attempt" 1 \
 	"FAIL the Releasability run of #38's head ${MDH:0:12} names no run id and attempt"
 # No bootstrap (Codex, round 5 on #366): scans that publish no digest are
 # never reused, even on a base whose releasability.yml publishes none.
 mqreset
 rm -f "$mqr"/jobs-* "$mqr"/ann-*
-run mqgate "$M11" 11
+fx r4-no-digest-all mqgate "$M11" 11
 check "ci.yml releasability: merge_group fails when no scan published a digest, on a base that publishes none" 1 \
 	"FAIL merge_group: the scan of #11's head ${MH11:0:12} (run 5, attempt 1) publishes no readable digest"
 # No cached success (Codex, round 5 on #366): every poll reads each scan's
@@ -2350,33 +2455,33 @@ mqre() { # mqre <head's poll-2 runs reply>: #38 on MDB, the base's scan running 
 	route "runs-$MDB-push" "$(wr "$MDB" push 42 in_progress null)" "$(wr "$MDB" push 42 completed '"success"')"
 }
 mqre "$(wratt=2 wr "$MDH" pull_request_target 41 completed '"failure"')"
-run mqgate "$MDQ" 38
+fx r4-rerun-fails mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails when a scan that succeeded is re-run and fails" 1 \
 	"FAIL Releasability (pull_request_target): 'failure' on #38's head ${MDH:0:12}"
 expect "ci.yml releasability: merge_group read the head's scan again after its success" \
 	test "$(mqreads "$MDH" pull_request_target) $(mqsleeps)" = "2 1"
 mqre "$(wratt=2 wr "$MDH" pull_request_target 41 completed '"cancelled"')"
-run mqgate "$MDQ" 38
+fx r4-rerun-cancelled mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails when a scan that succeeded is re-run and cancelled" 1 \
 	"FAIL Releasability (pull_request_target): 'cancelled' on #38's head ${MDH:0:12}"
 mqre "$(wratt=2 wr "$MDH" pull_request_target 41 in_progress null)"
-run mqgate "$MDQ" 38
+fx r4-rerun-running mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails when a scan that succeeded is re-run and still runs at the deadline" 1 \
 	"FAIL merge_group: after the 30s deadline, not yet scanned: #38's head ${MDH:0:12} (pull_request_target: 'in_progress');"
 mqre "$(wratt=2 wr "$MDH" pull_request_target 41 in_progress '"success"')"
-run mqgate "$MDQ" 38
+fx r4-rerun-stale-success mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group reads a running attempt as running, whatever conclusion it still shows" 1 \
 	"not yet scanned: #38's head ${MDH:0:12} (pull_request_target: 'in_progress');"
 mqre "$(wratt=2 wr "$MDH" pull_request_target 41 completed '"success"')"
 scanroute 41 2 "$(note "$(mqdg 3 2)")"
-run mqgate "$MDQ" 38
+fx r4-rerun-other-digest mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group fails when a re-run succeeds with another digest" 1 \
 	"read different private pattern sets"
 expect "ci.yml releasability: merge_group read the re-run attempt's digest" \
 	grep -qxF "url https://api.github.example/repos/o/r/check-runs/412/annotations?per_page=100" "$TMP_ROOT/mq.log"
 mqre "$(wratt=2 wr "$MDH" pull_request_target 41 completed '"success"')"
 scanroute 41 2 "$(note "$(mqdg 1 2)")"
-run mqgate "$MDQ" 38
+fx pass-rerun-same-digest mqgate "$MDQ" 38
 check "ci.yml releasability: merge_group passes a re-run that succeeds with the same digest" 0 \
 	"success on #38's head ${MDH:0:12} (run 41, attempt 2)" "OK   merge_group:"
 # Two queue refs at one commit fail.
@@ -2384,7 +2489,7 @@ mqreset
 route refs "200 [$(qref 11 "$MB" "$M11"),$(qref 12 "$M11" "$M12"),$(qref 14 "$MB" "$M11")]"
 route pull-12 "$(pull 12 "$MH12")"
 route "runs-$MH12-pull_request_target" "$(ok "$MH12" pull_request_target)"
-run mqgate "$M12" 12
+fx r4-two-refs mqgate "$M12" 12
 check "ci.yml releasability: merge_group fails when two queue refs point at one commit" 1 \
 	"FAIL more than one queue ref points at ${M11:0:12}"
 # shellcheck disable=SC2016 # the workflow's text

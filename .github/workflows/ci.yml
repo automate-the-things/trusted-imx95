@@ -4282,13 +4282,15 @@ jobs:
   # the clean merge of its parent and its pull request's head, and passes
   # only when those were scanned: each head by its pull_request_target run,
   # the queue's base by its push run on main. A queue commit whose parent is
-  # another queued entry is read the same way, down to the base. The scan
-  # matches a line's text, and a clean merge holds only lines of its two
-  # sides, so the merge holds no match that neither side holds, provided the
-  # scan reads each file as it read it on that side: every .gitattributes
-  # file must be the base's in each commit read, a file merged from both
-  # sides that is text must be text on both, and every scan must publish
-  # the same pattern digest and script digest and the base's attributes
+  # another queued entry is read the same way, down to the base. Every path
+  # of each queue commit must hold the blob and mode of the same path in one
+  # of its two parents, so every blob of the merge is one a parent's scan
+  # read there: a merge of both sides' changes to one path (a line merge, a
+  # rename or copy carrying the other side's change, a merge driver) fails,
+  # and the pull request merges main in and queues again. Each scan must read
+  # each such blob as it is read in the merge: every .gitattributes file must
+  # be the base's in each commit read, and every scan must publish the same
+  # pattern digest and script digest and the base's attributes
   # (see the step). A scan without a digest is never reused, and merge_group
   # has no bootstrap. Every poll reads each scan's newest attempt again, and
   # it passes only on a poll where all succeeded. Otherwise it fails, and the
@@ -4447,14 +4449,23 @@ jobs:
             # tree, no pathspec, exclude, ignore file or tree-read config,
             # and a per-line waiver. The tree decides only (a) the
             # attributes, read from the .gitattributes files of the scan's
-            # checkout (main), and (b) git's binary test. The parents' scans
-            # cover the merge only where both are unchanged, so either
-            # difference fails:
+            # checkout (main), and (b) git's binary test of each blob. So a
+            # parent's scan covers a path of the merge only where the merge
+            # holds the very blob that scan read, at the same path, under the
+            # same attributes. Two rules, each failing closed:
             # (a) every .gitattributes file, path and blob, is the base's in
             # each queue commit, head and merge base;
-            # (b) a file that differs from both sides of a merge, and is text
-            # there, is text on both sides, by git grep -I itself (a file
-            # equal to one side is read as that side read it).
+            # (b) identity (Codex, round 6 on #366): every path of each queue
+            # commit is byte-identical, blob and mode, to the same path in
+            # one of its two parents: the parent (the base, or an entry ahead,
+            # itself read by this rule down to the base) or the pull
+            # request's head. A path whose blob is in neither parent at that
+            # path is text no scan read: a line merge of both sides, a rename
+            # or copy that carried the other side's change, a merge driver's
+            # output, a mode change merged with a content change. Symlinks
+            # and submodule entries are paths like any other. With (a), a
+            # path equal to one side is skipped or read by git grep -I as
+            # that side's scan did, so no binary test is needed.
             attrsof() { # attrsof <commit>: the digest of its .gitattributes files, as releasability.yml publishes it
               git ls-tree -r -z "$1" > "$tmp/mq-lt" || return 1
               { grep -z -E $'[\t/]\\.gitattributes$' "$tmp/mq-lt" || true; } | sha256sum | cut -c1-64
@@ -4465,26 +4476,18 @@ jobs:
               [ "$a" = "$ab" ] || { echo "FAIL merge_group: ${alab[$i]} ${acs[$i]:0:12} and the base ${p:0:12} differ in their .gitattributes files. A scan reads the attributes of main's checkout, so a file it skipped as binary can be text in the queue commit, read by no scan: drop the attribute change from the pull request, or land it another way (an owner bypass)"; exit 1; }
             done
             echo "merge_group: the .gitattributes files of all ${#acs[@]} commits read are the base's"
-            mqnames() { # mqnames <commit> <-I|-a> <out>: of $specs, the files of <commit> holding a line, sorted, NUL-separated
-              local rc=0 f
-              git grep -l -z "$2" -e '' "$1" -- "${specs[@]}" > "$3.raw" || rc=$?
-              [ "$rc" -le 1 ] || return 1
-              while IFS= read -r -d '' f; do printf '%s\0' "${f#"$1":}"; done < "$3.raw" | LC_ALL=C sort -z > "$3"
-            }
             for st in "${steps[@]}"; do
               read -r qc sp sh sn <<<"$st"
-              { git diff-tree -r -z --no-renames --name-only "$sp" "$qc" && git diff-tree -r -z --no-renames --name-only "$sh" "$qc"; } > "$tmp/mq-d" \
+              # A path of qc differing from a parent (added, changed, or
+              # changed in type or mode; not deleted) is listed once per
+              # parent: listed twice, it is in neither.
+              { git diff-tree -r -z --no-renames --diff-filter=d --name-only "$sp" "$qc" \
+                && git diff-tree -r -z --no-renames --diff-filter=d --name-only "$sh" "$qc"; } > "$tmp/mq-d" \
                 || { echo "FAIL the changes merged in ${qc:0:12} cannot be read"; exit 1; }
-              specs=()
-              while IFS= read -r -d '' f; do specs+=(":(top,literal)$f"); done < <(LC_ALL=C sort -z "$tmp/mq-d" | uniq -z -d)
-              [ "${#specs[@]}" -gt 0 ] || continue
-              { mqnames "$qc" -I "$tmp/mq-tq" && mqnames "$sp" -a "$tmp/mq-ap" && mqnames "$sp" -I "$tmp/mq-tp" \
-                && mqnames "$sh" -a "$tmp/mq-ah" && mqnames "$sh" -I "$tmp/mq-th"; } \
-                || { echo "FAIL git grep cannot read the files merged in ${qc:0:12}"; exit 1; }
-              { LC_ALL=C comm -z -23 "$tmp/mq-ap" "$tmp/mq-tp"; LC_ALL=C comm -z -23 "$tmp/mq-ah" "$tmp/mq-th"; } | LC_ALL=C sort -z -u > "$tmp/mq-bin"
               bad=''
-              while IFS= read -r -d '' f; do bad+=$(printf ' %q' "$f"); done < <(LC_ALL=C comm -z -12 "$tmp/mq-tq" "$tmp/mq-bin")
-              [ -z "$bad" ] || { echo "FAIL merge_group: ${qc:0:12} merges ${sp:0:12} and $sn's head ${sh:0:12} into text files that are binary on a side, where git grep -I skipped them, so no scan read all their lines:$bad. Make them text on the pull request's branch, or land it another way (an owner bypass)"; exit 1; }
+              while IFS= read -r -d '' f; do bad+=$(printf ' %q' "$f"); done < <(LC_ALL=C sort -z "$tmp/mq-d" | uniq -z -d)
+              [ -z "$bad" ] || { echo "FAIL merge_group: ${qc:0:12} holds paths whose blob and mode are in neither ${sp:0:12} nor $sn's head ${sh:0:12} at that path, so no scan read them:$bad. A merge of both sides' changes (a line merge, a rename or copy carrying the other side's change, a merge driver's output) is not reused: merge the base branch into $sn's branch, so its own scan reads the merged text, and queue it again"; exit 1; }
+              echo "merge_group: every path of ${qc:0:12} is ${sp:0:12}'s or $sn's head's"
             done
             # The scans' digests: releasability.yml publishes, as a notice
             # titled releasability-scan, a PBKDF2 of its patterns (never the
