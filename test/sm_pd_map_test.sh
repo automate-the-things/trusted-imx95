@@ -230,6 +230,26 @@ check "owner: a trailing PD_NETC pd=none revokes the AP-NS grant and fails" 1 "p
 cfg_edit '$a\PD_NETC pd=none\nNETC0 OWNER'
 pdc
 check "owner: a revocation followed by a later grant to the same agent passes" 0 "pd-map: OK"
+# api= and pd= on one line: the later one wins, in token order.
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\PD_NETC pd=all, api=none'
+pdc
+check "owner: pd=all then api=none revokes the AP-NS grant and fails" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\PD_NETC api=none, pd=all'
+pdc
+check "owner: api=none then pd=all keeps the AP-NS grant and passes" 0 "pd-map: OK"
+# A slice an included file gives an agent needs a row too.
+printf 'PD_FOO OWNER\n' >"$t/cfg/extra.cfg"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\include extra.cfg'
+pdc
+check "a PD_* an included file grants, with no row, fails" 1 "pd-map: UNMAPPED PD_FOO (fake.cfg or a file it includes gives it to AP-NS) has no row" "pd-map: FAILED"
+printf 'FOO_RES: PD_FOO\nFOO_RES OWNER\n' >"$t/cfg/extra.cfg"
+pdc
+check "a PD_* an included define grants, with no row, fails" 1 "pd-map: UNMAPPED PD_FOO (fake.cfg or a file it includes gives it to AP-NS) has no row"
+rm -f "$t/cfg/extra.cfg"
+cp "$t/fake.cfg.keep" "$t/cfg/fake.cfg"
 cfg_edit 's|^include ../dev/device.cfg$|include ../dev/absent.cfg|'
 pdc
 check "a missing include fails" 1 "cannot read absent.cfg (included or given)"

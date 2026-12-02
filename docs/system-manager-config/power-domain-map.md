@@ -143,12 +143,14 @@ Who can switch it: in the patched configuration the slice belongs to AP-NS. The 
 
 - Every row has nine columns.
 - Each index from 0 to 22 appears exactly once, with the name, imx-sm name and boot state of the fixed list above.
-- Every `PD_*` that the patched configuration or a grants file names is mapped exactly once.
+- Every `PD_*` that the patched configuration or a grants file names, and every `PD_*` that the configuration gives
+  an agent through an included file or a define, is mapped exactly once.
 - Every owner is M7, AP-S, AP-NS or SM, and equals the owner the patched configuration gives the slice. The check
   reads that file the way imx-sm's configuration tool does: it follows `include` lines, drops comments, joins
   continued lines and expands the `NAME:` defines in order. Then:
-  - an agent holds a slice when one of its lines grants rights (`pd=`, or else `api=`, other than `none`) on
-    something that expands to that slice;
+  - an agent holds a slice when one of its lines grants rights on something that expands to that slice: the
+    last `pd=` or `api=` on the line, in token order, is the slice's permission, and `none` there revokes an
+    earlier grant to that agent;
   - an LM that switches a slice on or off at start or stop (`start=`, `stop=`) gives it to the LM's first agent;
   - a slice no agent holds is the System Manager's (SM), and a slice two agents hold fails the check.
 - A grants file that names a slice makes its agent the owner. A slice owned by M7 or AP-S has to be named in that
