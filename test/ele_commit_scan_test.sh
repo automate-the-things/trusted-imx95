@@ -3,8 +3,11 @@
 # synthetic U-Boot trees, environment files and repositories built at run time
 # in the shape of the pinned U-Boot (docs/boot-container/ele-commit-path.md).
 # No U-Boot source is committed; no network.
+# The fixtures hold U-Boot ${var} text that the shell must not expand:
+# shellcheck disable=SC2016
 set -uo pipefail
 
+# shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 SCAN="$ROOT/scripts/ele-commit-scan.py"
@@ -90,7 +93,7 @@ check "second C caller: --strict exits 1" 1 "2 automatic"
 UB3="$T/ub3"
 base_tree "$UB3"
 put "$UB3/drivers/misc/commit_all.h" \
-	'#define COMMIT_ALL() \' \
+	"#define COMMIT_ALL() \\" \
 	'	ele_commit(0, NULL, NULL)' \
 	'static const struct ops ele_ops = {' \
 	'	.commit = ele_commit,' \
@@ -142,7 +145,7 @@ check "a boot script the environment does not hold: UNKNOWN" 0 \
 	"0 automatic, 1 unknown"
 
 put "$E/cont.env" \
-	'bootcmd=echo start; \' \
+	"bootcmd=echo start; \\" \
 	'run x' \
 	'x=ahab_commit 1'
 scan --env "$E/cont.env" --repo "$EMPTY"
@@ -199,8 +202,10 @@ check "repository script: REPO, comment: INFO" 0 \
 	"REPO ele_commit secure-key-handling/client/c.h:1 as enum tag" \
 	"INFO ele_commit secure-key-handling/client/c.h:1" \
 	"0 automatic, 0 unknown, 2 repo, 2 info"
-expect "docs/, test/ and other dirs not scanned" \
-	bash -c '[[ "$1" != *docs/notes.md* && "$1" != *x_test.sh* && "$1" != *other/x.sh* ]]' _ "$OUT"
+not_scanned() {
+	[[ "$OUT" != *docs/notes.md* && "$OUT" != *x_test.sh* && "$OUT" != *other/x.sh* ]]
+}
+expect "docs/, test/ and other dirs not scanned" not_scanned
 scan --repo "$R" --strict
 check "REPO only: --strict exits 0" 0 "2 repo"
 
