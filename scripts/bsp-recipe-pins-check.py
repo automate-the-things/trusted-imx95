@@ -17,7 +17,9 @@ In-tree checks (always run; alone with --tree-only):
   mstpm-srcrev      optee-ftpm's SRCREV_mstpm line = MSTPM_COMMIT
   layer-overrides   no file under platform-image/ overrides the source or
                     version of imx-atf, optee-os(-tadevkit), u-boot-imx or
-                    firmware-ele-imx (each line that touches them is INFO)
+                    firmware-ele-imx (each line that touches them is INFO);
+                    code, unset, computed names and provider swaps that may
+                    do so fail closed
 
 Recipe checks (with --meta-imx DIR): the recipe each lock comment names is
 read at that path in DIR, with its require/include chain inside DIR, and
@@ -32,7 +34,8 @@ read at that path in DIR, with its require/include chain inside DIR, and
 Only plain =, ?= and := assignments and ${VAR} expansion of variables set in
 the files read are resolved. Any other construct on a variable a check needs
 (an override, +=, .=, ${@...}, a require outside DIR that a later plain
-assignment does not supersede) exits 2 naming it; the script never guesses.
+assignment does not supersede, code that names it or may write a variable
+whose name it cannot read) exits 2 naming it; the script never guesses.
 
 Output: PASS|FAIL|INFO <check>: <detail> lines, then
 SUMMARY bsp-recipe-pins: PASS|FAIL. Exit 0 on pass, 1 on any FAIL, 2 on a
@@ -41,9 +44,11 @@ docs/secure-world/recipe-pins.md.
 """
 
 import argparse
+import ast
 import os
 import re
 import sys
+import textwrap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ROOT = os.path.dirname(HERE)
@@ -78,6 +83,29 @@ INCLUDE = re.compile(r"^(require|include)\s+(\S+)\s*$")
 EXPORT_ONLY = re.compile(r"^export\s+[A-Za-z0-9_]+\s*$")
 UNSET = re.compile(r"^unset\s+(\S+)")
 REF = re.compile(r"\$\{([^}]*)\}")
+PYCODE = re.compile(r"^(?:fakeroot\s+)?python\b|^def\s")
+INHERIT = re.compile(r"^(?:inherit|inherit_defer)\s+(.*)$")
+
+# Variables besides SRCREV*, SRC_URI and PREFERRED_VERSION* that choose the
+# source a recipe builds or its version.
+SOURCE_VARS = ("SRCBRANCH", "PV", "SRCPV", "S", "UNPACKDIR", "EXTERNALSRC", "EXTERNALSRC_BUILD")
+
+# The context of a configuration file or class: it applies to every recipe.
+GLOBAL = "every recipe"
+
+# Calls a ${@...} expression in the layer may make: datastore reads, messages,
+# the bb.utils / oe.utils selectors and string methods. Anything else may
+# change a variable and fails the layer check.
+READ_CALLS = frozenset(
+    (
+        "getVar getVarFlag fatal note warn contains contains_any conditional vartrue "
+        "split strip rstrip lstrip replace join startswith endswith lower upper format str int len bool"
+    ).split()
+)
+
+# Datastore calls that write, and calls that run or reach code by name.
+MUTATOR = re.compile(r"^(?:set|append|prepend|del|rename)Var")
+DYNAMIC = frozenset(("exec", "eval", "compile", "getattr", "setattr", "delattr", "__import__", "globals", "locals", "vars"))
 
 
 class ParseError(Exception):
@@ -182,6 +210,74 @@ def unquote(val, where):
     raise ParseError(f"{where}: value {val!r} is not quoted")
 
 
+def inline_exprs(text):
+    """The source of every ${@...} expression in text, None for one whose
+    braces do not close."""
+    out, i = [], 0
+    while True:
+        j = text.find("${@", i)
+        if j < 0:
+            return out
+        depth, k = 1, j + 3
+        while k < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[k], 0)
+            k += 1
+        out.append(None if depth else text[j + 3 : k - 1])
+        i = k
+
+
+def call_name(node):
+    f = node.func
+    if isinstance(f, ast.Attribute):
+        return f.attr
+    if isinstance(f, ast.Name):
+        return f.id
+    return None
+
+
+def inline_why(expr):
+    """None when a ${@...} expression only reads (every call is in
+    READ_CALLS, no private attribute), else why it may write."""
+    if expr is None:
+        return "has a ${@...} expression whose braces do not close"
+    try:
+        tree = ast.parse(expr.strip(), mode="eval")
+    except SyntaxError:
+        return "has a ${@...} expression this check cannot parse"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = call_name(node)
+            if name not in READ_CALLS:
+                return f"has a ${{@...}} expression that calls {name or 'a computed function'}"
+        if isinstance(node, ast.Attribute) and node.attr.startswith("_"):
+            return f"has a ${{@...}} expression that reads {node.attr}"
+    return None
+
+
+def py_writes(src):
+    """(literal variable names, any) Python source may set through the
+    datastore; any is True when a write's name is not a literal, when code is
+    run or reached by name, or when the source does not parse."""
+    try:
+        tree = ast.parse(textwrap.dedent(src))
+    except SyntaxError:
+        return set(), True
+    names, anyvar = set(), False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = call_name(node)
+        if name is None or name in DYNAMIC:
+            anyvar = True
+        elif MUTATOR.match(name):
+            a = node.args[0] if node.args else None
+            if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                names.add(re.split(r"[:\[]", a.value)[0])
+            else:
+                anyvar = True
+    return names, anyvar
+
+
 class Recipe:
     """The ordered assignments of a recipe and of the files it requires
     inside the meta-imx tree. Every assignment is recorded; a construct this
@@ -247,7 +343,12 @@ class Recipe:
                         body.append(lines[i][1])
                         i += 1
                     i += 1
-                self.events.append(("code", "\n".join(body), where))
+                body = "\n".join(body)
+                if PYCODE.match(s):
+                    names, anyvar = py_writes(body)
+                else:
+                    names, anyvar = self._inline_writes(body)
+                self.events.append(("code", body, where, names, anyvar))
                 continue
             m = UNSET.match(s)
             if m:
@@ -259,7 +360,22 @@ class Recipe:
             name = m.group("name")
             base = name.split(":")[0]
             key = base + (m.group("flag") or "")
+            if "${@" in m.group("val"):
+                names, anyvar = self._inline_writes(m.group("val"))
+                self.events.append(("code", m.group("val"), where, names, anyvar))
             self.events.append(("assign", key, name[len(base):], m.group("op"), m.group("val"), where))
+
+    @staticmethod
+    def _inline_writes(text):
+        names, anyvar = set(), False
+        for expr in inline_exprs(text):
+            if expr is None:
+                anyvar = True
+                continue
+            n, a = py_writes(expr.strip())
+            names |= n
+            anyvar = anyvar or a
+        return names, anyvar
 
     def resolve(self, key, upto=None, chain=()):
         """(value, where) of key after the first `upto` events, or (None, None)."""
@@ -271,8 +387,10 @@ class Recipe:
                 taint = ev[1]
                 continue
             if ev[0] == "code":
-                if f"'{key}'" in ev[1] or f'"{key}"' in ev[1]:
-                    raise ParseError(f"{ev[2]}: a function names {key}; a value set in code is not resolved by this check")
+                if f"'{key}'" in ev[1] or f'"{key}"' in ev[1] or key.split("[")[0] in ev[3]:
+                    raise ParseError(f"{ev[2]}: code names {key}; a value set in code is not resolved by this check")
+                if ev[4]:
+                    raise ParseError(f"{ev[2]}: code may set a variable whose name this check cannot read, {key} included")
                 continue
             if ev[0] == "unset":
                 if ev[1] == key:
@@ -439,10 +557,13 @@ def check_ftpm(root, rep, ftpm, mstpm):
 
 
 def ftpm_setters(root, own):
-    """(file:line, variable) of every assignment under the layer, outside the
+    """(file:line, variable) of every line under the layer, outside the
     optee-ftpm recipe and the files it requires, that may set its SRCREV_ftpm
     or SRCREV_mstpm: an optee-ftpm bbappend's SRCREV* (variable None: any of
-    them), or a SRCREV_ftpm / SRCREV_mstpm assignment in any other file."""
+    them), a SRCREV_ftpm / SRCREV_mstpm assignment or unset in any other file,
+    and, in an optee-ftpm bbappend or a configuration file or class, Python
+    code, a ${@...} expression that may write, an unset of SRCREV* or a
+    variable name built from ${...} (variable None)."""
     hits = []
     layer = os.path.join(root, LAYER)
     for dirpath, dirnames, filenames in os.walk(layer):
@@ -454,9 +575,24 @@ def ftpm_setters(root, own):
             # copies conf/*.conf.template into the build's conf/ (#309).
             if rel in own or not re.search(r"\.(bb|bbappend|inc|conf|bbclass)(\.template|\.sample)?$", f):
                 continue
-            append = f.endswith(".bbappend") and f.split("_")[0].split(".")[0] == "optee-ftpm"
+            append = f.endswith(".bbappend") and bool(append_targets(f, ("optee-ftpm",)))
+            wide = append or is_global(f)
             for n, text in logical_lines(path):
-                m = ASSIGN.match(text.strip())
+                s = text.strip()
+                if not s or s.startswith("#"):
+                    continue
+                if wide and (PYCODE.match(s) or s.startswith("addhandler") or any(inline_why(e) for e in inline_exprs(s))):
+                    hits.append((f"{rel}:{n}", None))
+                    continue
+                m = UNSET.match(s)
+                if m:
+                    var = m.group(1)
+                    if var in ("SRCREV_ftpm", "SRCREV_mstpm"):
+                        hits.append((f"{rel}:{n}", var))
+                    elif wide and (var == "SRCREV" or var.startswith("SRCREV_") or "${" in var):
+                        hits.append((f"{rel}:{n}", None))
+                    continue
+                m = ASSIGN.match(s)
                 if not m:
                     continue
                 name = m.group("name")
@@ -465,6 +601,8 @@ def ftpm_setters(root, own):
                 if base in ("SRCREV_ftpm", "SRCREV_mstpm"):
                     hits.append((f"{rel}:{n}", base))
                 elif (append or for_ftpm) and (base == "SRCREV" or base.startswith("SRCREV_")):
+                    hits.append((f"{rel}:{n}", None))
+                elif wide and "${" in base:
                     hits.append((f"{rel}:{n}", None))
     return hits
 
@@ -497,7 +635,7 @@ def override_kind(name, flag, op, val):
     base = re.sub(r"_pn-.*$", "", base)
     if base == "SRCREV" or base.startswith("SRCREV_"):
         return "sets " + base
-    if base in ("SRCBRANCH", "PV") or base.startswith("PREFERRED_VERSION"):
+    if base in SOURCE_VARS or base.startswith("PREFERRED_VERSION"):
         return "sets " + base
     if base == "SRC_URI":
         if flag:
@@ -514,40 +652,140 @@ def override_kind(name, flag, op, val):
     return None
 
 
+def is_source_var(var):
+    """Whether unsetting var may change a recipe's source or version."""
+    return var == "SRC_URI" or override_kind(var, "", "=", "") is not None
+
+
+def is_global(fname):
+    """A configuration file, template or class: it may apply to every recipe."""
+    return re.search(r"\.(conf|bbclass)(\.template|\.sample)?$|\.(template|sample)$", fname) is not None
+
+
+def append_targets(fname, names):
+    """The names among `names` whose recipes a bbappend file name applies to.
+    As BitBake matches them, a '%' matches the rest of the recipe's file name,
+    so 'optee%.bbappend' applies to every recipe whose file starts 'optee'."""
+    stem = fname[: -len(".bbappend")]
+    if "%" in stem:
+        prefix = stem.split("%")[0]
+        return [x for x in names if (x + "_").startswith(prefix) or prefix.startswith(x + "_")]
+    return [x for x in names if stem.split("_")[0] == x]
+
+
+def find_class(root, cls):
+    for d in ("classes", "classes-recipe", "classes-global"):
+        p = os.path.join(root, LAYER, d, cls + ".bbclass")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def provider_why(base, val):
+    """Why an assignment may put another recipe in a family recipe's place,
+    or None."""
+    words = val.strip().strip("\"'").split()
+    m = re.fullmatch(r"PREFERRED_PROVIDER_(.+)", base)
+    if m:
+        prov = m.group(1)
+        if (family_of(prov) or prov.startswith("virtual/")) and not (len(words) == 1 and family_of(words[0])):
+            return f"makes {' '.join(words) or 'nothing'} the provider of {prov}, which a recipe of {', '.join(sorted(FAMILY))} may provide"
+    if base in ("PROVIDES", "RPROVIDES"):
+        hit = [w for w in words if family_of(w)]
+        if hit:
+            return f"lets this recipe provide {hit[0]}"
+    return None
+
+
 def scan_file(root, path, recipe, rep, seen):
     """INFO every line of path that touches a family recipe (all of it when
-    recipe is set: a bbappend or a file it requires), FAIL an override."""
+    recipe is a family recipe: a bbappend, a file it requires or a class it
+    inherits), FAIL an override. recipe is GLOBAL for a configuration file or
+    class, which applies to every recipe, and None for any other file. In a
+    family or GLOBAL context, code this check does not read (Python, an event
+    handler, a ${@...} expression that may write) fails, as do an unset of a
+    source variable and a variable name built from ${...}."""
     if (path, recipe) in seen:
         return
     seen.add((path, recipe))
     rel = os.path.relpath(path, root)
+
+    def fail(n, why):
+        rep.line("FAIL", "layer-overrides", f"{rel}:{n} {why}")
+
     for n, text in logical_lines(path):
         s = text.strip()
         if not s or s.startswith("#"):
             continue
+        shown = s if len(s) <= 120 else s[:117] + "..."
+        if recipe:
+            for expr in inline_exprs(s):
+                why = inline_why(expr)
+                if why:
+                    fail(n, f"{why}; this check does not read what it sets for {recipe}")
+            if PYCODE.match(s):
+                fail(n, f"Python code runs in the context of {recipe} and may set its source variables; this check does not read code")
+                continue
+            if s.startswith("addhandler"):
+                fail(n, f"adds an event handler that runs for {recipe}; this check does not read code")
+                continue
         m = INCLUDE.match(s)
         if m and recipe:
-            rep.line("INFO", "layer-overrides", f"{rel}:{n} ({recipe}): {s}")
+            if recipe != GLOBAL:
+                rep.line("INFO", "layer-overrides", f"{rel}:{n} ({recipe}): {s}")
             target = m.group(2)
             for cand in (os.path.join(os.path.dirname(path), target), os.path.join(root, LAYER, target)):
-                if os.path.isfile(cand):
+                if "${" not in target and os.path.isfile(cand):
                     scan_file(root, cand, recipe, rep, seen)
                     break
             else:
-                rep.line("FAIL", "layer-overrides", f"{rel}:{n}: {target} is not in {LAYER}/; this check cannot read what it sets")
+                if recipe == GLOBAL and "${" not in target:
+                    rep.line("INFO", "layer-overrides", f"{rel}:{n}: {target} is not in {LAYER}/; not read")
+                else:
+                    fail(n, f"{target} is not in {LAYER}/; this check cannot read what it sets")
+            continue
+        m = INHERIT.match(s)
+        if m and recipe:
+            if recipe != GLOBAL:
+                rep.line("INFO", "layer-overrides", f"{rel}:{n} ({recipe}): {shown}")
+            for cls in m.group(1).split():
+                found = None if "${" in cls else find_class(root, cls)
+                if "${" in cls:
+                    fail(n, f"inherits {cls}, a class name this check cannot read")
+                elif found:
+                    scan_file(root, found, recipe, rep, seen)
+            continue
+        m = UNSET.match(s)
+        if m and recipe:
+            var = m.group(1)
+            if "${" in var or is_source_var(var):
+                fail(n, f"unsets {var} for {recipe}")
             continue
         m = ASSIGN.match(s)
         if not m:
             continue
         name, flag, op = m.group("name"), m.group("flag") or "", m.group("op")
+        base = name.split(":")[0]
+        why = provider_why(base, m.group("val"))
+        if why:
+            fail(n, why)
+        if recipe and "${" in base:
+            fail(n, f"sets {base}, a variable name built from ${{...}} that may name a source variable of {recipe}")
+            continue
         target = recipe or touched_recipe(name)
+        if recipe == GLOBAL:
+            # pn-<recipe> and PREFERRED_VERSION_<recipe> name one recipe.
+            if touched_recipe(name):
+                target = touched_recipe(name)
+            elif re.search(r"(?:^|[:_])pn-", name) or base.startswith("PREFERRED_VERSION"):
+                target = None
         if not target:
             continue
-        shown = s if len(s) <= 120 else s[:117] + "..."
-        rep.line("INFO", "layer-overrides", f"{rel}:{n} ({target}): {shown}")
         why = override_kind(name, flag, op, m.group("val"))
+        if target != GLOBAL:
+            rep.line("INFO", "layer-overrides", f"{rel}:{n} ({target}): {shown}")
         if why:
-            rep.line("FAIL", "layer-overrides", f"{rel}:{n} {why} for {target}")
+            fail(n, f"{why} for {target}")
 
 
 def check_layer(root, rep):
@@ -562,16 +800,19 @@ def check_layer(root, rep):
         for f in sorted(filenames):
             path = os.path.join(dirpath, f)
             if f.endswith(".bbappend"):
-                fam = family_of(f[: -len(".bbappend")].split("_")[0])
-                if fam:
+                for fam in append_targets(f, FAMILY):
                     scan_file(root, path, fam, rep, seen)
+            elif f.endswith(".bb") and family_of(f[: -len(".bb")].split("_")[0]):
+                rep.line("FAIL", "layer-overrides", f"{os.path.relpath(path, root)} is a recipe named {f.split('_')[0].removesuffix('.bb')}; it may replace meta-imx's")
     for dirpath, dirnames, filenames in os.walk(layer):
         dirnames.sort()
         for f in sorted(filenames):
             path = os.path.join(dirpath, f)
             if any(p == path for p, _ in seen):
                 continue
-            if re.search(r"\.(bb|bbappend|inc|conf|bbclass|template)$", f):
+            if is_global(f):
+                scan_file(root, path, GLOBAL, rep, seen)
+            elif re.search(r"\.(bb|bbappend|inc)$", f):
                 scan_file(root, path, None, rep, seen)
     if not rep.failed:
         rep.line("PASS", "layer-overrides", f"no file under {LAYER}/ overrides the source or version of " + ", ".join(sorted(FAMILY)))

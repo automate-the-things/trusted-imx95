@@ -252,6 +252,103 @@ fresh
 add repo/platform-image/recipes-bsp/u-boot/u-boot-imx_%.bbappend 'SRC_URI:append = " git://example.invalid/extra.git"'
 chk "a u-boot-imx bbappend appending a remote SRC_URI fails" 1 "adds a non-local SRC_URI entry"
 
+# --- code and constructs that may change a family recipe's source fail closed.
+OPTEE_APPEND=repo/platform-image/recipes-security/optee/optee-os_%.bbappend
+DISTRO_CONF=repo/platform-image/conf/distro/trusted-imx95.conf
+fresh
+add "$OPTEE_APPEND" 'python __anonymous() {' "    d.setVar('SRCREV', '$other')" '}'
+chk "an optee-os bbappend setting SRCREV in anonymous Python fails" 1 "FAIL layer-overrides:" \
+	"optee-os_%.bbappend:" "Python code runs in the context of optee-os"
+fresh
+add "$OPTEE_APPEND" 'def pick(d):' "    d.setVar('SRCREV', '$other')"
+chk "a Python def in an optee-os bbappend fails" 1 "Python code runs in the context of optee-os"
+fresh
+add "$OPTEE_APPEND" "PINX = \"\${@d.setVar('SRCREV', '$other')}\""
+chk "a \${@...} expression that writes fails" 1 "expression that calls setVar"
+fresh
+add "$OPTEE_APPEND" "PINX = \"\${@d.getVar('PN')\""
+chk "a \${@...} expression whose braces do not close fails" 1 "braces do not close"
+fresh
+add "$OPTEE_APPEND" "PINX = \"\${@1 +}\""
+chk "a \${@...} expression that does not parse fails" 1 "cannot parse"
+fresh
+add "$OPTEE_APPEND" "PINX = \"\${@d.__class__}\""
+chk "a \${@...} expression reading a private attribute fails" 1 "expression that reads __class__"
+fresh
+add "$OPTEE_APPEND" "PINX = \"\${@bb.utils.contains('DISTRO_FEATURES', 'x', 'y', '', d)}\""
+chk "a read-only \${@...} expression passes" 0 "PASS layer-overrides:"
+fresh
+add repo/platform-image/classes/pin-swap.bbclass "SRCREV = \"$other\""
+add "$OPTEE_APPEND" 'inherit pin-swap'
+chk "an optee-os bbappend inheriting a layer class that sets SRCREV fails" 1 \
+	"classes/pin-swap.bbclass:1 sets SRCREV for optee-os"
+fresh
+add "$OPTEE_APPEND" "inherit \${PINCLASS}"
+chk "an optee-os bbappend inheriting a computed class name fails" 1 "a class name this check cannot read"
+fresh
+add "$OPTEE_APPEND" 'unset SRCREV'
+chk "an optee-os bbappend unsetting SRCREV fails" 1 "unsets SRCREV for optee-os"
+fresh
+add "$OPTEE_APPEND" 'addhandler pin_handler'
+chk "an optee-os bbappend adding an event handler fails" 1 "adds an event handler that runs for optee-os"
+fresh
+add "$OPTEE_APPEND" "\${PINVAR} = \"$other\""
+chk "an optee-os bbappend setting a computed variable name fails" 1 "a variable name built from"
+fresh
+add "$OPTEE_APPEND" "S = \"\${WORKDIR}/fork\""
+chk "an optee-os bbappend setting S fails" 1 "sets S for optee-os"
+fresh
+add repo/platform-image/conf/local.conf.template 'EXTERNALSRC:pn-optee-os = "/src/fork"'
+chk "a conf template setting EXTERNALSRC for optee-os fails" 1 "sets EXTERNALSRC for optee-os"
+fresh
+add repo/platform-image/recipes-security/optee/optee%.bbappend "SRCREV = \"$other\""
+chk "a wildcard bbappend matching optee-os sets its SRCREV and fails" 1 \
+	"optee%.bbappend:1 sets SRCREV for optee-os" "optee%.bbappend:1 sets SRCREV for optee-os-tadevkit" \
+	"FAIL ftpm-srcrev:"
+# A configuration file or class applies to every recipe.
+fresh
+add "$DISTRO_CONF" "SRCREV:forcevariable = \"$other\""
+chk "a conf line forcing SRCREV for every recipe fails" 1 "sets SRCREV for every recipe"
+fresh
+add "$DISTRO_CONF" "SRCREV:pn-busybox = \"$other\""
+chk "a conf line setting another recipe's SRCREV passes" 0 "PASS layer-overrides:"
+fresh
+add repo/platform-image/classes/pin-hook.bbclass 'python () {' "    d.setVar('SRCREV', '$other')" '}'
+chk "Python code in a layer class fails" 1 "Python code runs in the context of every recipe"
+fresh
+add "$DISTRO_CONF" "require \${PINCONF}"
+chk "a conf require of a computed path fails" 1 "this check cannot read what it sets"
+# Another recipe in a family recipe's place.
+fresh
+add "$DISTRO_CONF" 'PREFERRED_PROVIDER_virtual/bootloader = "u-boot-fork"'
+chk "a conf line making another recipe the bootloader fails" 1 "makes u-boot-fork the provider of virtual/bootloader"
+fresh
+add "$DISTRO_CONF" 'PREFERRED_PROVIDER_virtual/bootloader = "u-boot-imx"'
+chk "a conf line keeping u-boot-imx the bootloader passes" 0 "PASS layer-overrides:"
+fresh
+add repo/platform-image/recipes-bsp/fork/fork_1.0.bb 'PROVIDES += "optee-os"'
+chk "a layer recipe providing optee-os fails" 1 "lets this recipe provide optee-os"
+fresh
+add repo/platform-image/recipes-bsp/fork/imx-atf_9.9.bb 'SUMMARY = "fork"'
+chk "a layer recipe named imx-atf fails" 1 "is a recipe named imx-atf"
+# The fTPM revisions: code in an optee-ftpm bbappend or a conf file may set them.
+fresh
+add repo/platform-image/recipes-security/optee/optee-ftpm_%.bbappend 'python () {' "    d.setVar('SRCREV_' + 'ftpm', '$other')" '}'
+chk "Python code in an optee-ftpm bbappend fails ftpm-srcrev" 1 "FAIL ftpm-srcrev:" "optee-ftpm_%.bbappend:1 may set it"
+fresh
+add repo/platform-image/conf/local.conf.template 'unset SRCREV_ftpm'
+chk "a conf template unsetting SRCREV_ftpm fails" 1 "FAIL ftpm-srcrev:" "local.conf.template:" "may set it"
+fresh
+add repo/platform-image/conf/local.conf.template "PINX = \"\${@d.setVar('SRCREV_mstpm', '$other')}\""
+chk "a conf template \${@...} expression that writes fails mstpm-srcrev" 1 "FAIL mstpm-srcrev:" "local.conf.template:" "may set it"
+# meta-imx recipes: code that may set the resolved variable exits 2.
+fresh
+add "meta/$ATF" 'python () {' "    d.setVar('SRC' + 'REV', '$other')" '}'
+chk "Python setting a computed variable name in imx-atf exits 2" 2 "code may set a variable whose name this check cannot read, SRCREV"
+fresh
+add "meta/$ATF" "PINX = \"\${@d.setVar('SRCREV', '$other')}\""
+chk "a \${@...} expression setting SRCREV in imx-atf exits 2" 2 "code names SRCREV"
+
 fresh
 setlock "$W/repo/boot-container/inputs.lock" meta_imx_commit "$other"
 chk "meta_imx_commit differing from META_IMX_COMMIT fails" 1 "FAIL meta-imx-commit:"
