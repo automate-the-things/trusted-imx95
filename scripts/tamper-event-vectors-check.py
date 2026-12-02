@@ -580,7 +580,7 @@ def check_header(r, o, path, text):
                 r.fail(f"header: {what} 0x{val:04x} ({label}) has no enumerator in enum {names[0]}", base)
         for name, val, ln in items:
             if val not in want:
-                r.fail(f"header: {name} = 0x{val:04x} is not a {what} in the note", f"{base}:{ln}")
+                r.fail(f"header: {name} = 0x{val:04x} is not one of the note's {what} values", f"{base}:{ln}")
 
 
 def check_source(r, o, path, text, others):
