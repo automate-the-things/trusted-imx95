@@ -7,12 +7,15 @@ neither and loads nothing into a kernel. the ima-policy-check doc
 gives the sources, the checks and the grammar entries left unsettled.
 
 The grammar below comes from linux-imx tag lf-6.18.37-2.1.0, commit
-6e694eda40aabd6671fca82b5416dbd76beeebb9. Cites are file:line at that commit:
-  P = security/integrity/ima/ima_policy.c
-  A = Documentation/ABI/testing/ima_policy
-  K = security/integrity/ima/Kconfig
-  H = security/integrity/ima/ima.h
-Only keyword, value and config symbol names are taken from those files.
+6e694eda40aabd6671fca82b5416dbd76beeebb9. Cites name a file and a function or symbol in it at that commit:
+  ima_policy.c = security/integrity/ima/ima_policy.c
+  ima_template.c = security/integrity/ima/ima_template.c
+  ima.h = security/integrity/ima/ima.h
+  Kconfig = security/integrity/ima/Kconfig
+  the ABI = Documentation/ABI/testing/ima_policy
+  hash_info.c = lib/crypto/hash_info.c
+Only keyword, value, template, algorithm and config symbol names are taken
+from those files.
 
 Output lines are "PASS|FAIL|INFO <check> <line>: <detail>"; the last line is
 "SUMMARY ima-policy-check: PASS|FAIL". Exit 0 on pass, 1 on any FAIL, 2 on a
@@ -27,16 +30,16 @@ import sys
 POLICY = "platform-image/recipes-security/ima/files/ima-policy"
 KCONFIG = "platform-image/recipes-kernel/linux/files/ima.cfg"
 
-# Actions: A:22-23; the Opt_measure..Opt_dont_hash cases of ima_parse_rule
-# (P:1409-1915), enum policy_opt (P:1064-1081). A second action in one rule is
-# refused (each action case, P:1409-1915); a rule with none is refused by
-# ima_validate_rule (P:1244-1379, action UNKNOWN).
+# Actions: the ABI "action:" line; the Opt_measure..Opt_dont_hash cases of
+# ima_parse_rule and enum policy_opt (ima_policy.c). A second action in one rule
+# is refused (each action case of ima_parse_rule); a rule with none is refused by
+# ima_validate_rule (ima_policy.c, action UNKNOWN).
 ACTIONS = ("measure", "dont_measure", "appraise", "dont_appraise", "audit", "hash", "dont_hash")
 
-# func= values the parser takes (Opt_func case of ima_parse_rule, P:1409-1915;
-# A:34-38). PATH_CHECK is an alias of FILE_CHECK and FILE_MMAP of MMAP_CHECK
-# (same case). KEY_CHECK only when CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS is on
-# (same case; K:300-303).
+# func= values the parser takes (Opt_func case of ima_parse_rule; the ABI "func:"
+# line). PATH_CHECK is an alias of FILE_CHECK and FILE_MMAP of MMAP_CHECK (same
+# case). KEY_CHECK only when CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS is on (same case;
+# that symbol in Kconfig).
 FUNCS = {
     "FILE_CHECK": "FILE_CHECK", "PATH_CHECK": "FILE_CHECK",
     "MODULE_CHECK": "MODULE_CHECK", "FIRMWARE_CHECK": "FIRMWARE_CHECK",
@@ -48,28 +51,54 @@ FUNCS = {
     "CRITICAL_DATA": "CRITICAL_DATA", "SETXATTR_CHECK": "SETXATTR_CHECK",
 }
 
-# mask= values, each with an optional "^" prefix (Opt_mask case, P:1409-1915; A:39-40).
+# mask= values, each with an optional "^" prefix (Opt_mask case of
+# ima_parse_rule; the ABI "mask:" line).
 MASKS = ("MAY_EXEC", "MAY_WRITE", "MAY_READ", "MAY_APPEND")
 
-# appraise_type= values and the rule flags each sets (Opt_appraise_type case,
-# P:1409-1915; A:51-58). "imasig|modsig" needs CONFIG_IMA_APPRAISE_MODSIG
-# (same case; K:233-244).
+# appraise_type= values and the rule flags each sets (Opt_appraise_type case
+# of ima_parse_rule; the ABI "appraise_type:" lines). "imasig|modsig" needs
+# CONFIG_IMA_APPRAISE_MODSIG (same case; that symbol in Kconfig).
 APPRAISE_TYPES = {
     "imasig": {"DIGSIG", "BLACKLIST"},
     "sigv3": {"DIGSIG", "BLACKLIST"},
     "imasig|modsig": {"DIGSIG", "MODSIG", "BLACKLIST"},
 }
 
+# appraise_algos= is a ","-separated list; ima_parse_appraise_algos (ima_policy.c)
+# refuses the rule on an item that is not exactly one of these names, an empty
+# item included (match_string on hash_algo_name, hash_info.c). It also refuses an
+# algorithm the running kernel lacks (crypto_has_alg), which is not checked here.
+HASH_ALGOS = ("md4", "md5", "sha1", "rmd160", "sha256", "sha384", "sha512", "sha224",
+              "rmd128", "rmd256", "rmd320", "wp256", "wp384", "wp512", "tgr128", "tgr160",
+              "tgr192", "sm3", "streebog256", "streebog512", "sha3-256", "sha3-384",
+              "sha3-512")
+
+# template= takes a defined template by name or by format (lookup_template_desc,
+# ima_template.c): the built-in ones in builtin_templates, name -> format (the
+# "ima" pair is IMA_TEMPLATE_IMA_NAME and IMA_TEMPLATE_IMA_FMT, ima.h). The
+# placeholder entry takes its format from the ima_template_fmt= boot parameter;
+# this check does not read the kernel command line and refuses such a format.
+TEMPLATES = {
+    "ima": "d|n",
+    "ima-ng": "d-ng|n-ng",
+    "ima-sig": "d-ng|n-ng|sig",
+    "ima-ngv2": "d-ngv2|n-ng",
+    "ima-sigv2": "d-ngv2|n-ng|sig",
+    "ima-buf": "d-ng|n-ng|buf",
+    "ima-modsig": "d-ng|n-ng|sig|d-modsig|modsig",
+    "evm-sig": "d-ng|n-ng|evmsig|xattrnames|xattrlengths|xattrvalues|iuid|igid|imode",
+}
+
 # Option keywords: keyword -> (operators, value kind, rule flag, duplicate slot).
-# Keyword spellings: A:24-79 and the audit keys ima_parse_rule logs
-# (P:1409-1915); the "<" and ">" forms: the Opt_*_gt and Opt_*_lt members of
-# enum policy_opt (P:1064-1081) and ima_log_string_op (P:1164-1191); a value is
-# required after the operator (match_one "%s", lib/parser.c:34-99).
+# Keyword spellings: the ABI and the policy_tokens table (ima_policy.c); the "<"
+# and ">" forms: the Opt_*_gt and Opt_*_lt members of enum policy_opt and
+# ima_log_string_op (ima_policy.c); a value is required after the operator
+# (match_one "%s", lib/parser.c).
 # Duplicate slots: the parser refuses a second option that fills the same slot
-# (each case's "already set" test, P:1409-1915; ima_lsm_rule_init,
-# P:1132-1162). uid and euid share one slot, gid and egid another. Slot None:
-# the parser takes the option again. "fsmagic" and "fsuuid" are refused again
-# only when the first value was not zero or the null UUID (their cases).
+# (each case's "already set" test in ima_parse_rule; ima_lsm_rule_init). uid
+# and euid share one slot, gid and egid another. Slot None: the parser takes the
+# option again. "fsmagic" and "fsuuid" are refused again only when the first
+# value was not zero or the null UUID (their cases).
 OPTIONS = {
     "func": ("=", "func", "FUNC", "func"),
     "mask": ("=", "mask", "MASK", "mask"),
@@ -90,17 +119,18 @@ OPTIONS = {
     "subj_type": ("=", "lsm", None, "subj_type"),
     "digest_type": ("=", "digest", "VERITY", None),
     "appraise_type": ("=", "appraise_type", None, None),
-    "appraise_flag": ("=", "any", None, None),
-    "appraise_algos": ("=", "unsettled", "ALGOS", "appraise_algos"),
+    "appraise_flag": ("=", "deprecated", None, None),
+    "appraise_algos": ("=", "algos", "ALGOS", "appraise_algos"),
     "pcr": ("=", "pcr", "PCR", None),
-    "template": ("=", "unsettled", None, "template"),
-    "keyrings": ("=", "str", "KEYRINGS", "keyrings"),
-    "label": ("=", "str", "LABEL", "label"),
+    "template": ("=", "template", None, "template"),
+    "keyrings": ("=", "list", "KEYRINGS", "keyrings"),
+    "label": ("=", "list", "LABEL", "label"),
 }
-# permit_directio takes no value (Opt_permit_directio, P:1409-1915; A:30).
+# permit_directio takes no value (Opt_permit_directio case of ima_parse_rule; the
+# ABI "option:" line).
 FLAG_WORDS = {"permit_directio": "DIRECTIO"}
 
-# Rule flags each func= group takes (ima_validate_rule, P:1244-1379). A func
+# Rule flags each func= group takes (ima_validate_rule, ima_policy.c). A func
 # outside every group (none here) and a flag outside its group's set refuse the rule.
 _FILE = {"FUNC", "MASK", "FSMAGIC", "UID", "FOWNER", "FSUUID", "INMASK", "EUID", "PCR",
          "FSNAME", "GID", "EGID", "FGROUP", "DIGSIG", "DIRECTIO", "ALGOS", "BLACKLIST",
@@ -117,19 +147,21 @@ GROUPS = {
     "SETXATTR_CHECK": {"FUNC", "ALGOS"},
 }
 # func= values whose rule is measure or dont_measure only, and which take no
-# LSM condition (ima_validate_rule, P:1244-1379).
+# LSM condition (ima_validate_rule, ima_policy.c).
 MEASURE_ONLY_FUNCS = ("KEXEC_CMDLINE", "KEY_CHECK", "CRITICAL_DATA")
 NO_LSM_FUNCS = ("KEY_CHECK", "CRITICAL_DATA")
 
 # Config symbols an option or value needs: symbol -> (Kconfig cite, the symbols
 # it depends on, all of which have to be on). Every IMA symbol is inside
-# "if IMA" (K:33-335).
+# "if IMA" (Kconfig).
 SYMBOLS = {
-    "IMA_MEASURE_ASYMMETRIC_KEYS": ("K:300-303, default y", ("ASYMMETRIC_PUBLIC_KEY_SUBTYPE",)),
-    "IMA_APPRAISE_MODSIG": ("K:233-244, default n", ("IMA_APPRAISE", "INTEGRITY_ASYMMETRIC_KEYS")),
-    # Without it ima_filter_rule_init is a stub that fails (H:559-563), and the
-    # first policy written refuses the rule (ima_lsm_rule_init, P:1132-1162).
-    "IMA_LSM_RULES": ("K:56-61, default y", ("AUDIT",)),
+    "IMA_MEASURE_ASYMMETRIC_KEYS": ("Kconfig IMA_MEASURE_ASYMMETRIC_KEYS, default y",
+                                    ("ASYMMETRIC_PUBLIC_KEY_SUBTYPE",)),
+    "IMA_APPRAISE_MODSIG": ("Kconfig IMA_APPRAISE_MODSIG, default n",
+                            ("IMA_APPRAISE", "INTEGRITY_ASYMMETRIC_KEYS")),
+    # Without it ima_filter_rule_init is a stub that fails (ima.h), and the
+    # first policy written refuses the rule (ima_lsm_rule_init, ima_policy.c).
+    "IMA_LSM_RULES": ("Kconfig IMA_LSM_RULES, default y", ("AUDIT",)),
 }
 NEEDS_FUNC = {"KEY_CHECK": "IMA_MEASURE_ASYMMETRIC_KEYS"}
 NEEDS_OPTION = {"keyrings": "IMA_MEASURE_ASYMMETRIC_KEYS",
@@ -141,18 +173,21 @@ NEEDS_VALUE = {("appraise_type", "imasig|modsig"): "IMA_APPRAISE_MODSIG"}
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 NULL_UUID = "00000000-0000-0000-0000-000000000000"
 # uid_t and gid_t are 32 bits and (uid_t)-1 is the invalid id the parser refuses
-# (uid_valid / gid_valid tests in the uid, gid, fowner and fgroup cases, P:1409-1915).
+# (uid_valid / gid_valid tests in the uid, gid, fowner and fgroup cases of
+# ima_parse_rule).
 ID_MAX = 0xFFFFFFFE
 ULONG_MAX = 0xFFFFFFFFFFFFFFFF  # unsigned long on arm64, kstrtoul
-# pcr= is read by kstrtoint base 10, then refused when INVALID_PCR (ima.h) holds:
-# below 0, or not below the bit width of measured_pcrs, an unsigned long (H:192),
-# 64 bits on arm64. So the index is 0 to 63.
+# pcr= is read by kstrtoint base 10, which takes one leading "+" or "-", then
+# refused when INVALID_PCR (a macro in ima_policy.c) holds: below 0, or not below
+# the bit width of measured_pcrs in struct ima_iint_cache (ima.h), an unsigned
+# long, 64 bits on arm64. So the index is 0 to 63, and "+10" is PCR 10.
 PCR_MAX = 63
 
 
 def kstrtoul(text, base):
     """The value kstrtoul takes: an optional "+", for base 16 an optional "0x",
-    then digits only (lib/kstrtox.c:25-40, 131-137). None when it refuses."""
+    then digits only (_parse_integer_fixup_radix and kstrtoull, lib/kstrtox.c).
+    None when it refuses."""
     s = text[1:] if text.startswith("+") else text
     if base == 16 and s[:2].lower() == "0x":
         s = s[2:]
@@ -164,7 +199,8 @@ def kstrtoul(text, base):
 
 
 def kstrtoint(text):
-    """kstrtoint base 10: an optional sign, digits, within int (lib/kstrtox.c:258-271)."""
+    """kstrtoint base 10: an optional sign, digits, within int (kstrtoint and
+    kstrtoll, lib/kstrtox.c)."""
     m = re.fullmatch(r"[+-]?[0-9]+", text)
     if not m:
         return None
@@ -202,9 +238,9 @@ def symbol_state(cfg, sym):
 
 def split_rule(line):
     """Tokens as the kernel splits them: ima_parse_add_rule takes one line and
-    skips leading spaces and tabs, a "#" line and an empty line (P:1924-1960);
+    skips leading spaces and tabs, a "#" line and an empty line (ima_policy.c);
     ima_parse_rule splits on space and tab, skips empty tokens and stops at a
-    token that starts with "#" (P:1409-1915). Other whitespace is not a separator."""
+    token that starts with "#" (ima_policy.c). Other whitespace is not a separator."""
     body = line.lstrip(" \t")
     if not body or body.startswith("#"):
         return []
@@ -267,11 +303,11 @@ def check_value(r, n, key, op, val, rule):
     elif kind == "uuid":
         if not UUID_RE.match(val):
             r.out("FAIL", "option", n, f"fsuuid= value '{val}' is not a UUID uuid_parse takes "
-                  "(8-4-4-4-12 hex digits; lib/uuid.c:88-121)")
+                  "(8-4-4-4-12 hex digits; uuid_parse, lib/uuid.c)")
             return None
         if len(val) > 36:
             r.out("INFO", "option", n, f"fsuuid= value '{val}': the kernel reads the first 36 "
-                  "characters and ignores the rest (lib/uuid.c:88-102)")
+                  "characters and ignores the rest (uuid_parse, lib/uuid.c)")
         rule.setdefault("values", {})[key] = val[:36].lower()
     elif kind == "id":
         v = kstrtoul(val, 10)
@@ -282,7 +318,7 @@ def check_value(r, n, key, op, val, rule):
         v = kstrtoint(val)
         if v is None or not 0 <= v <= PCR_MAX:
             r.out("FAIL", "option", n, f"pcr= value '{val}' is not a decimal PCR index from 0 to "
-                  f"{PCR_MAX} (kstrtoint base 10, then INVALID_PCR, ima.h)")
+                  f"{PCR_MAX} (kstrtoint base 10, then INVALID_PCR, ima_policy.c)")
             return None
         rule["pcr"] = v
     elif kind == "digest":
@@ -304,9 +340,36 @@ def check_value(r, n, key, op, val, rule):
             r.out("FAIL", "option", n, f"appraise_type={val} after digest_type=verity is refused")
             return None
         return set(APPRAISE_TYPES[val])
-    elif kind in ("unsettled", "lsm"):
-        what = "LSM label" if kind == "lsm" else "value"
-        r.out("INFO", "option", n, f"{tok}: the {what} is not checked offline "
+    elif kind == "deprecated":
+        # Stricter than the kernel: the Opt_appraise_flag case of ima_parse_rule
+        # logs the value and sets no flag (the ABI marks the option deprecated:
+        # every appraisal checks the blacklist), so the kernel takes it on any
+        # action with any value and the rule does not do what it says.
+        r.out("FAIL", "option", n, f"{tok}: appraise_flag= is deprecated and the kernel ignores "
+              "it (Opt_appraise_flag sets no flag); drop it (appraise_type= sets the "
+              "blacklist check on appraise rules)")
+        return None
+    elif kind == "list":
+        if "" in val.split("|"):
+            r.out("FAIL", "option", n, f"{key}= value '{val}' has an empty item between '|' "
+                  "(ima_alloc_rule_opt_list refuses it)")
+            return None
+    elif kind == "algos":
+        bad = [a for a in val.split(",") if a not in HASH_ALGOS]
+        if bad:
+            r.out("FAIL", "option", n, f"appraise_algos= value '{val}' has an item that is not a "
+                  f"hash algorithm name: {', '.join(repr(a) for a in bad)} "
+                  "(ima_parse_appraise_algos, hash_algo_name)")
+            return None
+        r.out("INFO", "option", n, f"{tok}: whether the running kernel has each algorithm "
+              "(crypto_has_alg) is not checked offline")
+    elif kind == "template":
+        if val not in TEMPLATES and val not in TEMPLATES.values():
+            r.out("FAIL", "option", n, f"template= value '{val}' is neither a built-in template "
+                  "name nor a built-in format (lookup_template_desc, ima_template.c)")
+            return None
+    elif kind == "lsm":
+        r.out("INFO", "option", n, f"{tok}: the LSM label is not checked offline "
               "(unsettled, the ima-policy-check doc)")
     return {flag} if flag else set()
 
@@ -386,7 +449,7 @@ def check_symbol(r, n, cfg, sym, tok):
 
 
 def check_action_options(r, n, rule, cfg):
-    """ima_validate_rule (P:1244-1379): the rule's flags against its action and func."""
+    """ima_validate_rule (ima_policy.c): the rule's flags against its action and func."""
     action, flags, func = rule["action"], rule["flags"], rule["func"]
     toks = rule.get("tokens", {})
     if action is None:
@@ -436,11 +499,11 @@ def main(argv):
     r = Report()
     ima = cfg.get("IMA")
     if ima == "n":
-        r.out("FAIL", "kconfig", 0, "the fragment turns CONFIG_IMA off: the kernel has no policy file (K:4-31)")
+        r.out("FAIL", "kconfig", 0, "the fragment turns CONFIG_IMA off: the kernel has no policy file (Kconfig IMA)")
     elif ima is None:
-        r.out("INFO", "kconfig", 0, "the fragment does not set CONFIG_IMA (K:4-31)")
+        r.out("INFO", "kconfig", 0, "the fragment does not set CONFIG_IMA (Kconfig IMA)")
     rules = 0
-    # One rule per "\n"-ended line (ima_read_policy, ima_fs.c:292-330; P:1924-1960).
+    # One rule per "\n"-ended line (ima_read_policy, ima_fs.c; ima_parse_add_rule, ima_policy.c).
     for n, line in enumerate(text.split("\n"), 1):
         toks = split_rule(line)
         if toks:
@@ -448,7 +511,7 @@ def main(argv):
             check_rule(r, n, toks, cfg)
     if rules == 0:
         r.out("FAIL", "rules", 0, "no rules: the kernel refuses an empty policy when the file is "
-              "closed (ima_check_policy, P:1021-1026) and keeps its boot policy")
+              "closed (ima_check_policy, ima_policy.c) and keeps its boot policy")
     print(f"SUMMARY ima-policy-check: {'FAIL' if r.failed else 'PASS'}")
     return 1 if r.failed else 0
 
