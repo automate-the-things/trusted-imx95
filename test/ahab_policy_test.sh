@@ -46,8 +46,87 @@ fi
 hash=${OUT#*"SRK table hash (test PKI only): "}
 hash=${hash%%$'\n'*}
 venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
+# The cases below parse the same few containers again and again. From here
+# policy-check.sh runs on a shim of the pinned venv (SPSDK_VENV=$shim): its
+# nxpimage answers --version once and keeps each "ahab parse" result by
+# container digest and arguments, so every container is parsed once; any
+# other nxpimage command and python run the real venv. The first
+# matching-policy case and the complete mixed-signer control set
+# SPSDK_VENV=$venv: the full path end to end, every parse its own.
+shim="$TMP_ROOT/spsdk-shim"
+mkdir -p "$shim/bin" "$TMP_ROOT/parse-cache"
+{
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\ncache=%q\n' "$venv/bin/nxpimage" "$TMP_ROOT/parse-cache"
+	cat <<'EOF'
+if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+	[ -s "$cache/version" ] || "$real" --version >"$cache/version" 2>/dev/null
+	cat "$cache/version"
+	exit 0
+fi
+{ [ "${1:-}" = ahab ] && [ "${2:-}" = parse ]; } || exec "$real" "$@"
+a=("$@") i=0 bin= out= key=
+while [ "$i" -lt "${#a[@]}" ]; do
+	case "${a[i]}" in
+	-b) bin=${a[i + 1]:-} i=$((i + 2)) ;;
+	-o) out=${a[i + 1]:-} i=$((i + 2)) ;;
+	*) key="$key ${a[i]}" i=$((i + 1)) ;;
+	esac
+done
+{ [ -n "$bin" ] && [ -n "$out" ] && [ -f "$bin" ]; } || exec "$real" "$@"
+d=$(sha256sum <"$bin")
+c=$(printf '%s%s' "${d%% *}" "$key" | sha256sum)
+c="$cache/${c%% *}"
+if [ ! -d "$c" ]; then
+	rc=0
+	"$real" "$@" >"$c.log" 2>&1 || rc=$?
+	mkdir "$c.new"
+	[ ! -d "$out" ] || cp -R "$out/." "$c.new/"
+	echo "$rc" >"$c.rc"
+	mv "$c.new" "$c"
+fi
+mkdir -p "$out"
+cp -R "$c/." "$out/"
+cat "$c.log"
+exit "$(cat "$c.rc")"
+EOF
+} >"$shim/bin/nxpimage"
+{
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\ncache=%q\n' "$venv/bin/python" "$TMP_ROOT/parse-cache"
+	cat <<'EOF'
+# Only policy-check.sh's inspection (python -I -c <script> <args>) is kept: by
+# the script, every argument (a file or directory by its content) and the
+# environment, so the same inputs give the answer the first run gave.
+{ [ "${1:-}" = -I ] && [ "${2:-}" = -c ]; } || exec "$real" "$@"
+key=$(
+	for a in "$@"; do
+		if [ -f "$a" ]; then
+			printf 'f %s\n' "$(sha256sum <"$a")"
+		elif [ -d "$a" ]; then
+			(cd "$a" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf 'd %s %s\n' "$f" "$(sha256sum <"$f")"; done)
+		else
+			printf 'a %s\n' "$a"
+		fi
+	done
+	env | LC_ALL=C sort | while IFS= read -r v; do
+		case "$v" in _=* | PWD=* | OLDPWD=* | SHLVL=*) ;; *) printf 'e %s\n' "$v" ;; esac
+	done
+)
+c=$(printf '%s' "$key" | sha256sum)
+c="$cache/py-${c%% *}"
+if [ ! -e "$c.rc" ]; then
+	rc=0
+	"$real" "$@" >"$c.out" 2>"$c.err" || rc=$?
+	echo "$rc" >"$c.rc"
+fi
+cat "$c.out"
+cat "$c.err" >&2
+exit "$(cat "$c.rc")"
+EOF
+} >"$shim/bin/python"
+chmod +x "$shim/bin/nxpimage" "$shim/bin/python"
+export SPSDK_VENV="$shim"
 mkdir "$TMP_ROOT/parsed"
-(cd "$TMP_ROOT" && "$venv/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$bin" -o parsed) >"$TMP_ROOT/parse.log" 2>&1 ||
+(cd "$TMP_ROOT" && "$shim/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$bin" -o parsed) >"$TMP_ROOT/parse.log" 2>&1 ||
 	{ tail -n 5 "$TMP_ROOT/parse.log"; fail "nxpimage ahab parse failed"; }
 cfg_val() {
 	local l
@@ -111,7 +190,7 @@ mkpol() {
 
 good="$TMP_ROOT/good.policy"
 mkpol "$good" "$hash" "$id" "$mask" "$fuse"
-run "$POLICY" "$bin" "$good"
+run env SPSDK_VENV="$venv" "$POLICY" "$bin" "$good"
 check "a container with a matching policy passes" 0 \
 	"policy: srk_table_hash OK" "policy: used_srk_id OK" "policy: srk_revoke_mask OK" "policy: fuse_version OK" "policy: OK"
 
@@ -361,7 +440,7 @@ nxpdigest() {
 	local d="$pki/$1.parsed" s
 	DG=
 	mkdir -p "$d"
-	if ! "$venv/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$pki/$1.bin" -o "$d" >"$pki/$1.plog" 2>&1; then
+	if ! "$shim/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$pki/$1.bin" -o "$d" >"$pki/$1.plog" 2>&1; then
 		tail -n 5 "$pki/$1.plog"
 		fail "nxpimage ahab parse failed for $1"
 		return 1
@@ -400,7 +479,7 @@ if mkbin full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55 && nxpdigest full && dg=$DG; th
 	MIXED_RAN=1
 	h=$(<"$pki/full.hash")
 	mixpol "$pki/full.policy" "$h" "$dg" full
-	run "$REAL" "$pki/full.bin" "$pki/full.policy" "$pki/mix.yaml"
+	run env SPSDK_VENV="$venv" "$REAL" "$pki/full.bin" "$pki/full.policy" "$pki/mix.yaml"
 	check "a complete mixed-signer image (nxp, OEM M7, OEM A55) passes" 0 \
 		"policy: position 0 nxp container sha256 OK" "policy: position 1 oem image entries OK" "policy: position 2 oem image entries OK" \
 		"policy: 3 container(s) to check" "policy: srk_table_hash [container 2] OK" "policy: OK"
