@@ -627,6 +627,7 @@ except (ValueError, OSError):
 t0 = time.monotonic()
 setup_end = t0 + max(secs, 5.0)
 held, open_failed = [], 0
+opened, failed = {p: 0 for p in ports}, {p: 0 for p in ports}
 for port in ports:
     for _ in range(conns):
         if time.monotonic() >= setup_end:
@@ -634,9 +635,11 @@ for port in ports:
         try:
             s = socket.create_connection((addr, port), timeout=2)
             s.sendall(b"\x16\x03\x01")  # the start of a TLS record, never finished
-            held.append(s)
+            held.append((port, s))
+            opened[port] += 1
         except OSError:
             open_failed += 1
+            failed[port] += 1
 ctx = ssl.create_default_context(cafile=ca)
 req = ("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % (path, host)).encode()
 start = time.monotonic()
@@ -699,10 +702,40 @@ while True:
     time.sleep(0.005)
 refused, inconclusive, unauth_ok = counts["refused"], counts["inconclusive"], counts["unauth_ok"]
 flood = time.monotonic() - start
-for s in held:
+
+
+def alive(s):
+    # still open and the server silent: a peek that would block. EOF, a
+    # reset, or any byte from the server (it answered or ended the unfinished
+    # handshake) means the server let go of the connection
+    try:
+        s.setblocking(False)
+        s.recv(1, socket.MSG_PEEK)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+# checked after the shell's during-flood probes are done (<marker>.done) and
+# the interval is over: a connection closed by then was not held through the
+# probes (a closed connection never reopens)
+live = {p: 0 for p in ports}
+for port, s in held:
+    if alive(s):
+        live[port] += 1
+for _, s in held:
     s.close()
-print("held=%d open_failed=%d setup=%.1fs flood=%.1fs loops=%d refused=%d inconclusive=%d probed=%d unauth_ok=%d"
-      % (len(held), open_failed, setup, flood, loops, refused, inconclusive, int(probed), unauth_ok))
+
+
+def per_port(d):
+    return ",".join("%d:%d" % (p, d[p]) for p in ports)
+
+
+print("held=%d open_failed=%d opened=%s failed=%s live=%s setup=%.1fs flood=%.1fs loops=%d refused=%d inconclusive=%d probed=%d unauth_ok=%d"
+      % (len(held), open_failed, per_port(opened), per_port(failed), per_port(live), setup, flood, loops, refused,
+         inconclusive, int(probed), unauth_ok))
 EOF
 }
 
