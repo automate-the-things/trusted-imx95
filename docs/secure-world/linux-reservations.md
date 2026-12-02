@@ -1,0 +1,120 @@
+# Linux reservations over the A55 secure window
+
+`scripts/dtb-secure-window-check.py` is an offline check that a device tree keeps Linux off the A55 secure
+window. That window is `SM_SECURE_BASE`..`SM_SECURE_END` of [`secure-world/bsp.lock`](../../secure-world/bsp.lock)
+(`0x8A000000`-`0x8DFFFFFF`, inclusive). It holds BL31 and OP-TEE, and the System Manager closes it to the non-secure
+A55. The check reads a flattened device tree (FDT version 17) or a directory capture of a live tree. It uses only the
+Python standard library, and it changes nothing.
+
+## Why the Linux side has to agree
+
+Three places describe the same window:
+
+- `bsp.lock` pins it, together with the BL31 and BL32 ranges inside it. The build script refuses a lock whose BL32
+  window falls outside it.
+- [`system-manager/patches/0003-no-ddr-grant-over-secure-window.patch`](../../system-manager/patches/0003-no-ddr-grant-over-secure-window.patch)
+  keeps the System Manager from granting that DDR range to the non-secure A55.
+- The Linux device tree decides which memory Linux maps and hands out.
+
+If the device tree leaves the window mapped, or puts a pool or a device buffer there, Linux will sooner or later
+touch the window. The System Manager rules then turn the access into a bus fault. The result is a crash rather than a
+leak, but the system still stops working. So the device tree needs to say what the other two say: the window is
+reserved, `no-map`, and nothing in Linux allocates there.
+
+## What each check proves
+
+Each output line has the form `PASS|FAIL|WARN|INFO <check>: <node path> <range> <detail>`. Ranges are inclusive and
+printed as `0x%08X-0x%08X`. The last line is `SUMMARY dtb-secure-window: PASS` or `FAIL`. The exit code is 0 on PASS,
+1 on any FAIL, and 2 on a usage error or malformed input.
+
+| Check | Rule |
+| --- | --- |
+| `window` | INFO: the window and where it came from: the lock's `SM_SECURE_BASE`-`SM_SECURE_END`, or `--window`. |
+| `memory` | INFO: every `/memory` range. |
+| `usable` | INFO: `linux,usable-memory-range` in `/chosen`, if present. Linux maps only that range. |
+| `memreserve` | INFO: every `/memreserve/` entry. |
+| `pool` | FAIL: a CMA or `reusable` pool overlaps the window. A dynamic pool without `alloc-ranges` counts as overlapping when any `/memory` range overlaps the window. PASS otherwise. |
+| `reservation` | FAIL: a static reservation in the window lacks `no-map`. PASS for one with `no-map`. |
+| `device` | FAIL: a device's `memory-region` points into the window, naming the device, unless the device is OP-TEE (INFO). A target outside `/reserved-memory` is read by its own `reg`, without translation. |
+| `coverage` | Covered means a static `no-map` reservation that is not a pool, or a `/memreserve/` entry. Gap means part of the window that Linux maps but nothing covers. With `--stage built`, a gap is a WARN, because the reservation is expected to be added at boot. With `--stage live`, a gap is a FAIL. |
+| `v2x` | INFO: what lies over `0x8B000000`-`0x8BFFFFFF`, the V2X range asked about in the bring-up checklist. |
+| `bl31`, `bl32` | INFO: whether the lock's BL31 and BL32 ranges are covered. |
+| `optee` | INFO: whether `/firmware/optee` is present. |
+| `outside` | INFO: every reservation outside the window. |
+
+Two limits to keep in mind:
+
+- The `pool` FAIL is conservative. The kernel places a dynamic pool outside memblock-reserved memory, so a `no-map`
+  reservation added at boot would keep CMA out of the window. The check still fails, because the built tree does not
+  show that the reservation exists.
+- A `/memreserve/` entry counts as covered, but Linux only marks it reserved in memblock and keeps it in the linear
+  map. A `no-map` node is the stronger form.
+
+The parser functions (`parse_fdt`, `load_dt_dir`, `Node`, `reg_ranges`, `phandle_map`) are importable, so other
+offline checks can reuse them.
+
+## Built vs live
+
+`--stage built` (the default) checks the tree the build produces. Firmware can add the window reservation later
+(OP-TEE can add a `reserved-memory` node to the tree it is handed, and TF-A has an FDT overlay hook), so an uncovered
+window is only a WARN at this stage. Pools, mapped static reservations and device regions in the window are already a
+FAIL, because firmware will not remove them.
+
+`--stage live` checks the tree the running kernel actually got. By then every fixup has happened, so an uncovered
+window is a FAIL.
+
+## Running it
+
+On a built blob (`--lock` defaults to `secure-world/bsp.lock`):
+
+```sh
+scripts/dtb-secure-window-check.py --dtb path/to/imx95-board.dtb --lock secure-world/bsp.lock
+```
+
+On a live tree, first capture it on the board (this only reads):
+
+```sh
+tar -C /sys/firmware/devicetree -czf dt-live.tgz base
+```
+
+Then unpack it on the host and run the check against it:
+
+```sh
+mkdir dt-live && tar -C dt-live -xzf dt-live.tgz
+scripts/dtb-secure-window-check.py --dt-dir dt-live/base --lock secure-world/bsp.lock --stage live
+```
+
+The directory form has no `/memreserve/` block. To include it, check `/sys/firmware/fdt` (the blob the kernel
+booted with) with `--dtb` as well.
+
+`--window BASE-END` replaces the lock's window (the lock is still read for BL31 and BL32), for example `--window 0x8A000000-0x8DFFFFFF`.
+
+## Real read, 2026-12-01
+
+- Source: meta-imx `2eb758f4`, `meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:22,24` pins linux-imx branch
+  `lf-6.18.y` at `6e694eda40aabd6671fca82b5416dbd76beeebb9`. All the line ranges below are in that commit, under
+  `arch/arm64/boot/dts/freescale/`.
+- `imx95-19x19-frdm-pro.dts:13` includes `imx95.dtsi`. `:55-58` declares `memory@80000000` with 2 GiB at
+  `0x80000000`. `:60-114` is `reserved-memory` with 2/2 cells:
+  - `linux,cma` (`:65-71`): `shared-dma-pool`, `reusable`, size `0x3C000000`, `alloc-ranges` `0x80000000`-`0xFEFFFFFF`,
+    `linux,cma-default`;
+  - `vdev0vring0`/`vdev0vring1`/`vdev1vring0`/`vdev1vring1` at `0x88000000`-`0x8801FFFF`, `no-map` (`:78-96`);
+  - `vdevbuffer@88020000`, 1 MiB `shared-dma-pool`, `no-map` (`:103-107`);
+  - `rsc-table@88220000`, 4 KiB (`:98-101`);
+  - `vpu_boot@a0000000`, 1 MiB, `no-map` (`:73-76`);
+  - `ele-reserved@a4120000`, 1 MiB, `no-map` (`:109-113`), used by `&ele_if0` (`:24-26`).
+  - The M7 remoteproc's `memory-region` list is at `:304-305`.
+- `imx95.dtsi`: the root has 2/2 cells (`:19-20`). `firmware` (`:368`) has no `optee` node. The ISP remoteproc
+  (`:2090-2101`, status disabled) points its `memory-region` at `ocram@4af80000` (`:2085-2088`), on-chip RAM, not DDR.
+
+Verdict:
+
+- Section 7 of the [memory protection survey](memory-protection-survey.md) is confirmed. No node covers
+  `0x8A000000`-`0x8DFFFFFF`. The default CMA pool may land anywhere in `0x80000000`-`0xFEFFFFFF`, which includes the
+  window, so the check FAILs the `pool` rule on this tree and WARNs the `coverage` rule in the built stage.
+- `0x8B000000`: nothing in the tree reserves or references it. There is no V2X or ISP buffer there. The ISP
+  firmware region is on-chip RAM at `0x4AF80000`.
+- No `dtc` and no built `imx95-19x19-frdm-pro*.dtb` were available, so the checker has not run on the real blob.
+- Restricting the CMA `alloc-ranges` to above the window (for example from `0x8E000000`), or adding a `no-map`
+  window node, is a device tree change for a separate reviewed row. This read changed no lock and no System Manager
+  patch.
