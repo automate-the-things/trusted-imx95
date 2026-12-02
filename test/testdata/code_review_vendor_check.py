@@ -272,7 +272,7 @@ def time_parts(lines, review):
     parts = m[0].split(" + ") if len(m) == 1 else []
     if not parts or not all(re.fullmatch(r"[A-Z][A-Z_]*", p) for p in parts):
         errs.append("lib.sh's VENDOR_MARGIN is not one sum of named parts (no bare seconds)")
-    for need in ("VENDOR_STOP_S", "API_GET_S", "REVIEW_PREP_S", "LOCK_SLACK_S"):
+    for need in ("VENDOR_STOP_S", "API_GET_S", "REVIEW_PREP_S", "VENDOR_CHECK_S", "LOCK_SLACK_S"):
         if need not in parts:
             errs.append(f"lib.sh's VENDOR_MARGIN lacks {need}")
     stop = exprs.get("VENDOR_STOP_S", "")
@@ -447,6 +447,27 @@ def check(wf, root):
                  'if [ $(( step_end - $(date +%s) )) -lt 30 ]; then\n              miss "$name" "skipped for time'):
         if need not in fbody:
             errs.append(f"the vendor fetch step lacks '{need.split(chr(10))[0]}' (it can take the review's time)")
+    # The review's preparation has the job's clock (Codex round 4 on #373):
+    # each long step of it is killed once codex_pass's lock_wait could not
+    # start, and the vendor trees' check has VENDOR_CHECK_S and drops them.
+    rbody = "\n".join(review)
+    for need in ("t=$(( start + JOB_BUDGET - $(date +%s) - need ))",
+                 'bounded chown -R 1000:1000 "$SRC" ||',
+                 'found=$(bounded find "$DEPS" -path "$DEPS/vendor" -prune -o ',
+                 '"$(bounded as_codex git rev-parse HEAD)"',
+                 "bounded as_codex git cat-file -e ",
+                 "base=$(bounded as_codex git merge-base ",
+                 "files=$(bounded as_codex git diff --name-only ",
+                 "need=$(( limit + 30 + 440 ))",
+                 '[ "$t" -le "$VENDOR_CHECK_S" ] || t=$VENDOR_CHECK_S',
+                 'found=$(timeout -s KILL "$t" find "$vendor" ',
+                 'chmod 0700 "$vendor"',
+                 ': > "$WORK/vendor.md"'):
+        if need not in rbody:
+            errs.append(f"the review step lacks '{need.strip()}' (its preparation is not bounded by the job's time)")
+    prep = rbody.split("codex_pass() {")[0]
+    if re.search(r"^\s*chown -R|[^d] as_codex git (rev-parse|merge-base|diff|cat-file)", prep, re.M):
+        errs.append("the review step runs a chown or git of its preparation with no bound")
     begins = [i for i, l in enumerate(chk) if l.strip() == BEGIN]
     ends = [i for i, l in enumerate(chk) if l.strip() == END]
     if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:
@@ -516,6 +537,15 @@ def extract(wf, what, out):
             print("the review step has no single more= line with its cap after it")
             return 1
         text = "\n".join(l.strip() for l in review[m[0]:m[0] + 2]) + "\n"
+    elif what == "prep":
+        # The review step's preparation: its run body up to codex_pass.
+        body = run_script(step_text(lines, at[REVIEW_STEP])) or ""
+        cut = body.split("\n")
+        m = [i for i, l in enumerate(cut) if l.strip().startswith("codex_pass() {")]
+        if len(m) != 1:
+            print("the review step has no single codex_pass")
+            return 1
+        text = "\n".join(cut[:m[0]]) + "\n"
     elif what == "refresh":
         # The login refresh: its directory, its lock wait and call, and the
         # checks of the call's end.

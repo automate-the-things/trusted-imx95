@@ -167,6 +167,20 @@ refused "a continuation pass with no slack for its lock wait" \
 	's.replace(" - 30 - 440 - LOCK_SLACK_S ))", " - 30 - 440 ))", 1)'
 refused "a review gated on the vendor fetch" \
 	's.replace("        id: codex\n        if: steps.guard.outputs.requested", "        id: codex\n        if: steps.vendor.outcome == '"'"'success'"'"' && steps.guard.outputs.requested", 1)'
+# The review's preparation has the job's clock, and the vendor trees'
+# check its own bound that drops them (Codex round 4 on #373).
+refused "a chown of the checkout with no bound" \
+	's.replace("          bounded chown -R 1000:1000 \"$SRC\" ||", "          chown -R 1000:1000 \"$SRC\" ||", 1)'
+refused "a git merge-base with no bound" \
+	's.replace("base=$(bounded as_codex git merge-base ", "base=$(as_codex git merge-base ", 1)'
+refused "a modules check that walks the vendor trees" \
+	's.replace(" -path \"$DEPS/vendor\" -prune -o ", " ", 1)'
+refused "a vendor check with no VENDOR_CHECK_S" \
+	's.replace("              [ \"$t\" -le \"$VENDOR_CHECK_S\" ] || t=$VENDOR_CHECK_S\n", "", 1)'
+refused "a vendor margin without the vendor check" \
+	's.replace(" + VENDOR_CHECK_S + LOCK_SLACK_S ))", " + LOCK_SLACK_S ))", 1)'
+refused "a preparation bound on the small pass after the head's size is known" \
+	's.replace("          need=$(( limit + 30 + 440 ))\n", "", 1)'
 
 # --- 3. the fetch step and the prompt block, run ----------------------------
 python3 -I "$check" extract "$wf" fetch "$tmp/fetch.sh" || bad "extract the fetch step"
@@ -194,6 +208,11 @@ api_get=60 api_try=60 stop_s=60 prep_s=60
 read -r api_get api_try stop_s prep_s < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
 	echo "${API_GET_S:-60} ${API_TRY_S:-60} ${VENDOR_STOP_S:-60} ${REVIEW_PREP_S:-60}"' _ "$tmp/budget.sh") ||
 	bad "read the vendor margin's parts"
+# The review's check of the vendor trees (Codex round 4 on #373), 0 where
+# lib.sh names none.
+check_s=0
+read -r check_s < <(FORGE=github bash -c 'set -euo pipefail; . "$1"; echo "${VENDOR_CHECK_S:-0}"' _ "$tmp/budget.sh") ||
+	bad "read the vendor check's time"
 
 # --- the requests before the review's lock, at their worst ------------------
 # lib.sh's api() run with a fake curl that keeps its arguments: the time
@@ -526,7 +545,8 @@ fi
 # step's end) to codex_pass's lock_wait, with each part of the way at its
 # worst (Codex rounds 2 and 3 on #373): the review step's GET of the pull
 # request at its curl flags' worst case ($get_worst s) and its preparation
-# (REVIEW_PREP_S, $prep_s s). The job's start moves that far back. Then
+# (REVIEW_PREP_S, $prep_s s) with its check of the vendor trees
+# (VENDOR_CHECK_S, $check_s s). The job's start moves that far back. Then
 # lock_wait, lib.sh's own, must leave at least 1 s for a small head (1500 s)
 # and for one of 300 or more files (2700 s), each with its 30 s kill grace
 # and 440 s of posting.
@@ -536,13 +556,13 @@ walk_lock() {
 		bad "$1: the review's GET has no worst case ($get_worst), so codex_pass's lock_wait has no bound"
 		return
 	fi
-	walk=$(( get_worst + prep_s + $(date +%s) - $2 ))
+	walk=$(( get_worst + prep_s + check_s + $(date +%s) - $2 ))
 	echo $(( $(cat "$tmp/run/work/job-start") - walk )) > "$tmp/run/work/job-start"
 	for need in $(( 1500 + 30 + 440 )) $(( 2700 + 30 + 440 )); do
 		if left=$(WORK="$tmp/run/work" FORGE=github bash -c '. "$WORK/lib.sh"; lock_wait "$1"' _ "$need" 2>&1); then
-			pass "$1: $walk s on (GET $get_worst s, preparation $prep_s s) codex_pass's lock_wait for $need s still has $left s"
+			pass "$1: $walk s on (GET $get_worst s, preparation $prep_s s, vendor check $check_s s) codex_pass's lock_wait for $need s still has $left s"
 		else
-			bad "$1: $walk s on (GET $get_worst s, preparation $prep_s s) codex_pass's lock_wait for $need s dies ($left)"
+			bad "$1: $walk s on (GET $get_worst s, preparation $prep_s s, vendor check $check_s s) codex_pass's lock_wait for $need s dies ($left)"
 		fi
 	done
 }
@@ -686,6 +706,146 @@ for ago in 0 90 250; do
 		bad "the login refresh $ago s into the job: $out"
 	fi
 done
+
+# The review step's preparation, run as the workflow has it (Codex round 4
+# on #373): the checkout is a git repository whose head changes 300 files
+# (a large head, 2700 s), $DEPS holds a module and one vendor tree. Stubs
+# keep root's view (this test is not root): find and stat read this user's
+# uid as 0, chown changes nothing, and as_codex runs the command as it is
+# (uid 1000 can read only its own login). PREP_SLOW names the stub that
+# sleeps 70 s first: find while it walks the vendor trees, or chown.
+python3 -I "$check" extract "$wf" prep "$tmp/prep.sh" || bad "extract the review step's preparation"
+pp="$tmp/pp"
+mkdir -p "$pp/bin" "$pp/src" "$pp/runner"
+me=$(id -u)
+real_find=$(command -v find) real_stat=$(command -v stat)
+cat > "$pp/bin/find" <<FAKE
+#!/usr/bin/env bash
+args=() prune=0
+for a in "\$@"; do
+	[ "\$a" != 0 ] || [ "\${args[-1]:-}" != -uid ] || a=$me
+	[ "\$a" != -prune ] || prune=1
+	args+=("\$a")
+done
+walks=\$(( 1 - prune ))
+case "\$1" in */vendor) walks=1 ;; esac
+if [ "\${PREP_SLOW:-}" = find ] && [ "\$walks" = 1 ]; then
+	read -rt 70 <> <(:) || true
+fi
+exec $real_find "\${args[@]}"
+FAKE
+cat > "$pp/bin/stat" <<FAKE
+#!/usr/bin/env bash
+out=\$($real_stat "\$@") || exit
+[ "\$1" != -c ] || out=\${out/#$me /0 }
+printf '%s\n' "\$out"
+FAKE
+cat > "$pp/bin/chown" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${PREP_SLOW:-}" = chown ]; then
+	read -rt 70 <> <(:) || true
+fi
+FAKE
+chmod +x "$pp/bin/find" "$pp/bin/stat" "$pp/bin/chown"
+git -C "$pp/src" init -q
+git -C "$pp/src" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m base
+for i in $(seq 300); do echo "$i" > "$pp/src/f$i"; done
+git -C "$pp/src" add .
+git -C "$pp/src" -c user.name=t -c user.email=t@t.invalid commit -q -m head
+pp_base=$(git -C "$pp/src" rev-parse HEAD~1)
+pp_head=$(git -C "$pp/src" rev-parse HEAD)
+echo prompt > "$pp/review-prompt.md"
+echo '{}' > "$pp/schema.json"
+cat > "$pp/lib.sh" <<'LIB'
+set -euo pipefail
+shopt -s inherit_errexit
+die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
+CODEX_MASTER=codex-master
+as_codex() {
+	if [ "$1" = test ]; then
+		[ "$2 $3" = "-r $CODEX_JOB_HOME/auth.json" ]
+		return
+	fi
+	"$@"
+}
+api() { printf '{"base":{"ref":"main"},"title":"t","body":"b"}'; }
+LIB
+cat "$tmp/budget.sh" >> "$pp/lib.sh"
+# run_prep MODE AGO [CAP]: the preparation with PREP_SLOW=MODE, AGO s into
+# the job, then codex_pass's lock_wait for the head's limit, all killed at
+# CAP s (120); its output in $pp/out, its status in prc. PREP_BAD=1 makes a
+# vendor file writable to all.
+run_prep() {
+	chmod -R u+w "$pp/deps" 2>/dev/null || true
+	rm -rf "$pp/work" "$pp/deps" "$pp/out-dir"
+	mkdir -p "$pp/work" "$pp/deps/mod@v1" "$pp/deps/vendor/tree@$pin"
+	cp "$pp/lib.sh" "$pp/work/lib.sh"
+	echo x > "$pp/deps/mod@v1/go.mod"
+	echo x > "$pp/deps/vendor/tree@$pin/main.c"
+	chmod -R go-w "$pp/deps"
+	[ -z "${PREP_BAD:-}" ] || chmod 0666 "$pp/deps/vendor/tree@$pin/main.c"
+	printf -- '- tree: https://github.com/nxp-imx/tree at commit %s\n' "$pin" > "$pp/work/vendor.md"
+	: > "$pp/work/vendor.missing"
+	: > "$pp/work/vendor.pins"
+	: > "$pp/runner/env"
+	echo $(( $(date +%s) - $2 )) > "$pp/work/job-start"
+	prc=0
+	PREP_SLOW=$1 WORK="$pp/work" DEPS="$pp/deps" SRC="$pp/src" OUT="$pp/out-dir" FORGE=github \
+		REVIEW_PROMPT="$pp/review-prompt.md" REVIEW_SCHEMA="$pp/schema.json" \
+		GITHUB_ENV="$pp/runner/env" GITHUB_PATH="$pp/runner/env" GITHUB_OUTPUT="$pp/runner/env" \
+		GITHUB_STEP_SUMMARY="$pp/runner/env" GITHUB_REPOSITORY=o/r PR_NUM=1 BASE_REF=main \
+		BASE_SHA="$pp_base" EVENT_SHA="$pp_head" EFFORT=medium MODEL=m TOKEN_FILE="$pp/token" \
+		HDR="$pp/hdr" CODEX_COPY="$pp/copy" CODEX_JOB_HOME="$pp/job-home" PATH="$pp/bin:$PATH" \
+		timeout -s KILL "${3:-120}" bash -c '
+			. "$1"
+			echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' _ "$tmp/prep.sh" > "$pp/out" 2>&1 || prc=$?
+}
+# The whole way at its worst for a large head: the fetch step ended
+# VENDOR_STOP_S past its deadline and the GET took its worst case; the rest
+# is the preparation's.
+worst_ago=$(( stop_s + (gh_budget - review_need - margin) + get_worst ))
+run_prep none "$worst_ago"
+if [ "$prc" -eq 0 ] && grep -Eq '^lock_wait has [1-9][0-9]* s$' "$pp/out" && has "$pp/work/prompt.md" "## Vendor sources" &&
+	[ "$(stat -c %a "$pp/deps/vendor")" != 700 ]; then
+	pass "the review's preparation at the worst walk: the vendor tree is checked and kept ($(grep -o 'lock_wait has [0-9]* s' "$pp/out"))"
+else
+	bad "the review's preparation at the worst walk: rc=$prc $(tr '\n' ' ' < "$pp/out")"
+fi
+# A check of the vendor trees that does not end, at the same worst walk:
+# the trees are dropped, the review goes on without them, and codex_pass's
+# lock_wait still has time. Before this round the one find over $DEPS took
+# the review's time with it.
+t0=$(date +%s)
+run_prep find "$worst_ago"
+took=$(( $(date +%s) - t0 ))
+if [ "$prc" -eq 0 ] && grep -Eq '^lock_wait has [1-9][0-9]* s$' "$pp/out" && [ "$took" -lt 30 ] &&
+	has "$pp/out" "::warning title=Vendor context::the vendor trees were dropped" &&
+	[ "$(stat -c %a "$pp/deps/vendor")" = 700 ] && [ ! -s "$pp/work/vendor.md" ] &&
+	has "$pp/work/prompt.md" "## Vendor context not available" &&
+	has "$pp/work/prompt.md" "every vendor tree: dropped for time" && ! has "$pp/work/prompt.md" "## Vendor sources"; then
+	pass "a vendor check that does not end: the trees are dropped in ${took} s, the review goes on ($(grep -o 'lock_wait has [0-9]* s' "$pp/out"))"
+else
+	bad "a vendor check that does not end: rc=$prc took=$took $(tr '\n' ' ' < "$pp/out")"
+fi
+# A file uid 1000 could write in a vendor tree still stops the review.
+PREP_BAD=1 run_prep none 0
+if [ "$prc" -ne 0 ] && has "$pp/work/error" "holds a file uid 1000 could own or write"; then
+	pass "a vendor file uid 1000 could write still stops the review"
+else
+	bad "a writable vendor file: rc=$prc $(tr '\n' ' ' < "$pp/out")"
+fi
+# A chown of the checkout that does not end is killed once the review could
+# no longer start (5 s on here), with the reason; it never runs on to the
+# job's timeout.
+t0=$(date +%s)
+run_prep chown $(( gh_budget - (1500 + 30 + 440) - 5 )) 40
+took=$(( $(date +%s) - t0 ))
+if [ "$prc" -ne 0 ] && [ "$prc" -ne 137 ] && [ "$took" -le 10 ] && has "$pp/work/error" "cannot hand $pp/src to uid 1000"; then
+	pass "a chown of the checkout that does not end is stopped in ${took} s, when the review could no longer start"
+else
+	bad "a chown that does not end: rc=$prc took=$took $(tr '\n' ' ' < "$pp/out")"
+fi
+chmod -R u+w "$pp/deps" 2>/dev/null || true
 
 # A fetch step that never ran: the prompt still says so.
 chmod -R u+w "$tmp/run"

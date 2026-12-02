@@ -2737,21 +2737,28 @@ jobs:
           #     links removed, measured, made root's and read-only) under the
           #     watchdog, so a tree not finished at the deadline is dropped;
           #   API_GET_S, the review step's GET of the pull request (above);
-          #   REVIEW_PREP_S, the review step's start and the rest before
-          #     codex_pass: the chown of the checkout, the find over $DEPS and
-          #     the vendor trees, git merge-base and diff, and the prompt;
+          #   REVIEW_PREP_S, the rest of the review step's preparation that
+          #     main had too: the chown of the checkout, the find over the
+          #     modules, git rev-parse, merge-base and diff, and the prompt.
+          #     Each of those is killed once codex_pass's lock_wait could no
+          #     longer find its 1 s, the moment main's review died too;
+          #   VENDOR_CHECK_S, the review step's find over the vendor trees,
+          #     killed then: a check that does not end drops the trees, never
+          #     the review (Codex round 4 on #373);
           #   LOCK_SLACK_S, lock_wait's own 1 s and 1 s for the clock's
           #     whole seconds.
-          # The refresh reserves it with REVIEW_NEED: a fetch step that starts
-          # at or past its deadline still runs before the review.
+          # The fetch is optional: the refresh reserves REVIEW_NEED alone, as
+          # main did, and a fetch step that starts at or past its deadline
+          # fetches nothing.
           VENDOR_DU_S=10
           VENDOR_KILL_S=10
           VENDOR_RM_S=10
           VENDOR_REST_S=5
           VENDOR_STOP_S=$(( VENDOR_DU_S + VENDOR_KILL_S + 2 * VENDOR_RM_S + VENDOR_REST_S ))
           REVIEW_PREP_S=60
+          VENDOR_CHECK_S=10
           LOCK_SLACK_S=2
-          VENDOR_MARGIN=$(( VENDOR_STOP_S + API_GET_S + REVIEW_PREP_S + LOCK_SLACK_S ))
+          VENDOR_MARGIN=$(( VENDOR_STOP_S + API_GET_S + REVIEW_PREP_S + VENDOR_CHECK_S + LOCK_SLACK_S ))
           lock_wait() {
             local start left
             start=$(cat "$WORK/job-start") || die "cannot read the job's start time ($WORK/job-start)"
@@ -4263,10 +4270,43 @@ jobs:
           [ -r "${REVIEW_PROMPT:-}" ] || die "the image has no review prompt (REVIEW_PROMPT='${REVIEW_PROMPT:-}')"
           [ -r "${REVIEW_SCHEMA:-}" ] || die "the image has no findings schema (REVIEW_SCHEMA='${REVIEW_SCHEMA:-}')"
 
+          # THE PREPARATION HAS THE JOB'S CLOCK (Codex round 4 on #373). Each
+          # step of it that can take long runs under `bounded`, killed once it
+          # has run so long that codex_pass's lock_wait for NEED could no
+          # longer find its 1 s: then main's review died too, so no bound
+          # stops a review main would have run. NEED is the small pass's until
+          # the head's size is known, then the head's own.
+          need=$(( 1500 + 30 + 440 ))
+          # prep_t: the seconds left for a step, or nothing when none is.
+          prep_t() {
+            local start t
+            start=$(cat "$WORK/job-start") || return 1
+            [[ $start =~ ^[0-9]+$ ]] || return 1
+            t=$(( start + JOB_BUDGET - $(date +%s) - need ))
+            [ "$t" -ge 1 ] || return 1
+            echo "$t"
+          }
+          # bounded [as_codex] COMMAND...: COMMAND, killed at prep_t; 124 when
+          # no time is left to start it.
+          bounded() {
+            local t
+            if ! t=$(prep_t); then
+              echo "::error::no time is left in the job's $JOB_BUDGET s to prepare the review (it needs $need s after that)" >&2
+              return 124
+            fi
+            if [ "$1" = as_codex ]; then
+              shift
+              as_codex timeout -s KILL "$t" "$@"
+            else
+              timeout -s KILL "$t" "$@"
+            fi
+          }
+
           # Hand the checkout to uid 1000, and give it one directory for the
           # result. Nothing root runs later reads either except through
           # as_codex: a root git in a tree uid 1000 controls runs its config.
-          chown -R 1000:1000 "$SRC"
+          bounded chown -R 1000:1000 "$SRC" ||
+            die "cannot hand $SRC to uid 1000 (chown ended $?, or the job's time ran out)"
           rm -rf "$OUT"
           install -d -m 0700 -o 1000 -g 1000 "$OUT"
 
@@ -4289,8 +4329,14 @@ jobs:
           done
           as_codex test -r "$CODEX_JOB_HOME/auth.json" || die "uid 1000 cannot read its per-job Codex login"
           # The fetched modules are root's and read-only to uid 1000 (v4.2).
+          # The vendor trees under them are checked on their own, below.
           if [ -d "$DEPS" ]; then
-            [ -z "$(find "$DEPS" \( ! -uid 0 -o \( ! -type l -perm /022 \) \) -print -quit)" ] ||
+            rc=0
+            found=$(bounded find "$DEPS" -path "$DEPS/vendor" -prune -o \( ! -uid 0 -o \( ! -type l -perm /022 \) \) -print -quit) || rc=$?
+            case $rc in
+            124 | 137) die "the check of $DEPS did not end before the job's time for the review ran out" ;;
+            esac
+            [ -z "$found" ] ||
               die "$DEPS holds a file uid 1000 could own or write; refusing to run codex beside it"
             ! as_codex test -w "$DEPS" || die "uid 1000 can write $DEPS; refusing to run codex"
           fi
@@ -4299,7 +4345,7 @@ jobs:
           done
 
           cd "$SRC"
-          [ "$(as_codex git rev-parse HEAD)" = "$EVENT_SHA" ] || die "the checkout is not $EVENT_SHA"
+          [ "$(bounded as_codex git rev-parse HEAD)" = "$EVENT_SHA" ] || die "the checkout is not $EVENT_SHA"
 
           # The PR as it is now, for the prompt: its title and body are the
           # author's text, so they are fenced as data with an unguessable mark.
@@ -4312,11 +4358,11 @@ jobs:
           # v5.10.9 (ruling 418): from the event's base commit, as the key's
           # diff is, never origin/<base> as the checkout fetched it later.
           [[ $BASE_SHA =~ ^[0-9a-f]{40}$ ]] || die "the event carries no base commit ('$BASE_SHA')"
-          as_codex git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null ||
-            die "the checkout has no base commit $BASE_SHA (the base branch moved off it); push a new head or re-add code-review"
-          base=$(as_codex git merge-base "$BASE_SHA" HEAD) ||
+          bounded as_codex git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null ||
+            die "the checkout has no base commit $BASE_SHA (the base branch moved off it, or the job's time ran out); push a new head or re-add code-review"
+          base=$(bounded as_codex git merge-base "$BASE_SHA" HEAD) ||
             die "no merge base between $BASE_SHA and $EVENT_SHA"
-          files=$(as_codex git diff --name-only "$base" HEAD) || die "cannot diff $base..$EVENT_SHA"
+          files=$(bounded as_codex git diff --name-only "$base" HEAD) || die "cannot diff $base..$EVENT_SHA"
           [ -n "$files" ] ||
             die "PR $PR_NUM changes no files against $base_ref; nothing to review"
           # A LARGE HEAD (v5.6) gets the budget to be read in full: high effort
@@ -4330,7 +4376,48 @@ jobs:
             case "$EFFORT" in low|medium) EFFORT=high ;; esac
             echo "Large head: $nfiles changed files (>= $large); codex runs at $EFFORT effort for up to $limit s."
           fi
+          need=$(( limit + 30 + 440 ))
           printf '%s\n' "$EFFORT" > "$WORK/effort"
+
+          # THE VENDOR TREES ARE CONTEXT, NEVER A REASON TO STOP THE REVIEW
+          # (#271; Codex round 4 on #373). They are checked as the modules
+          # are, within VENDOR_CHECK_S (lib.sh) and the job's time. A check
+          # that does not end then, or fails, drops them: uid 1000 can no
+          # longer enter $DEPS/vendor and the prompt says they were not
+          # available. A file there uid 1000 could own or write still stops
+          # the review, as one in the modules does. With no tree listed,
+          # whatever the directory holds is closed the same way.
+          vendor="$DEPS/vendor"
+          if [ -e "$vendor" ] || [ -L "$vendor" ]; then
+            rc=1 t=0 found=""
+            if [ -s "$WORK/vendor.md" ]; then
+              t=$(prep_t) || t=0
+              [ "$t" -le "$VENDOR_CHECK_S" ] || t=$VENDOR_CHECK_S
+              rc=124
+              if [ "$t" -ge 1 ]; then
+                rc=0
+                found=$(timeout -s KILL "$t" find "$vendor" \( ! -uid 0 -o \( ! -type l -perm /022 \) \) -print -quit) || rc=$?
+              fi
+            fi
+            [ "$rc" != 0 ] || [ -z "$found" ] ||
+              die "$vendor holds a file uid 1000 could own or write; refusing to run codex beside it"
+            if [ "$rc" != 0 ]; then
+              if [ -L "$vendor" ] || [ ! -d "$vendor" ]; then
+                rm -f -- "$vendor"
+              else
+                chmod 0700 "$vendor"
+              fi
+              if [ -e "$vendor" ] || [ -L "$vendor" ]; then
+                [ ! -L "$vendor" ] && [ "$(stat -c '%u %a %F' "$vendor")" = "0 700 directory" ] ||
+                  die "cannot close $vendor to uid 1000"
+              fi
+              if [ -s "$WORK/vendor.md" ]; then
+                echo "::warning title=Vendor context::the vendor trees were dropped: their check did not end within $t s (find ended $rc); the review runs without them"
+                : > "$WORK/vendor.md"
+                printf -- "- every vendor tree: dropped for time: the review's check of the trees did not end within %s s\n" "$t" >> "$WORK/vendor.missing"
+              fi
+            fi
+          fi
           mark=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
           {
             cat "$REVIEW_PROMPT"
