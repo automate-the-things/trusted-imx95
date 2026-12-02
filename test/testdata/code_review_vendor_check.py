@@ -484,6 +484,7 @@ def check(wf, root):
                         " bounded by the job's time, or leaves the fetch no need)")
     for need in ("need=$(( limit + 30 + 440 ))",
                  'case "$limit" in 1500 | 2700) ;; *) die ',
+                 't=$(( t - REVIEW_REST_S - LOCK_SLACK_S ))',
                  '[ "$t" -le "$VENDOR_CHECK_S" ] || t=$VENDOR_CHECK_S',
                  'found=$(timeout -s KILL "$t" find "$vendor" ',
                  'chmod 0700 "$vendor"',

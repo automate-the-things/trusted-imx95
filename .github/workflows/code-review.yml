@@ -4520,7 +4520,13 @@ jobs:
           if [ -e "$vendor" ] || [ -L "$vendor" ]; then
             rc=1 t=0 found=""
             if [ -s "$WORK/vendor.md" ]; then
+              # What comes after the check is kept back first: the rest of
+              # this step (REVIEW_REST_S) and lock_wait's 1 s with the clock's
+              # (LOCK_SLACK_S). Under 1 s left for the check drops the trees
+              # at once (Codex round 7 on #373).
               t=$(prep_t) || t=0
+              t=$(( t - REVIEW_REST_S - LOCK_SLACK_S ))
+              [ "$t" -ge 0 ] || t=0
               [ "$t" -le "$VENDOR_CHECK_S" ] || t=$VENDOR_CHECK_S
               rc=124
               if [ "$t" -ge 1 ]; then

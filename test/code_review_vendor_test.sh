@@ -17,6 +17,10 @@
 #     but together over it, in the checkout, in .git, or growing while git
 #     runs (4 MiB a tree in the run), and a tree that would take the trees
 #     together over their budget (6 MiB in the run).
+#  4. The steps before codex_pass's lock, run in order on a stub clock: a
+#     large head, a 124 s GET, a chown of 60, 300 or 600 s and a vendor
+#     fetch run to its deadline still leave codex_pass's lock_wait its 1 s
+#     (VENDOR_TIMELINE_MAIN / VENDOR_TIMELINE_BEFORE run other revisions).
 # The mutations are Python expressions whose $ names are workflow text.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -55,7 +59,14 @@ esac
 # expression (on variable s) must fail the check.
 refused() {
 	local name=$1 expr=$2
-	python3 -I -c 'import sys; s=open(sys.argv[1]).read(); s2='"$expr"'; assert s2 != s, "mutation changed nothing"; open(sys.argv[2],"w").write(s2)' \
+	# Each replace's needle must be in the workflow exactly once.
+	python3 -I -c 'import sys
+class S(str):
+    def replace(self, old, new, count=-1):
+        n = str.count(self, old)
+        assert n == 1, "the needle %r is in the workflow %d times, not once" % (old[:60], n)
+        return S(str.replace(self, old, new, count))
+s = S(open(sys.argv[1]).read()); s2 = str('"$expr"'); assert s2 != s, "mutation changed nothing"; open(sys.argv[2], "w").write(s2)' \
 		"$wf" "$tmp/wf.yml" || { bad "$name: the mutation did not apply"; return; }
 	if python3 -I "$check" check "$tmp/wf.yml" "$root" > "$tmp/out" 2>&1; then
 		bad "$name: accepted"
@@ -77,9 +88,9 @@ refused "a pin that differs from its pin file" \
 refused "a pin source that does not exist" \
 	's.replace("system-manager/sm.lock:sm_commit", "system-manager/none.lock:sm_commit", 1)'
 refused "a secret in the fetch step" \
-	's.replace("          vendor=\"$DEPS/vendor\"\n", "          vendor=\"$DEPS/vendor\"\n          t=${{ secrets.X }}\n", 1)'
+	's.replace("\n\n          vendor=\"$DEPS/vendor\"\n", "\n\n          vendor=\"$DEPS/vendor\"\n          t=${{ secrets.X }}\n", 1)'
 refused "the token header in the fetch step" \
-	's.replace("          vendor=\"$DEPS/vendor\"\n", "          vendor=\"$DEPS/vendor\"\n          h=$HDR\n", 1)'
+	's.replace("\n\n          vendor=\"$DEPS/vendor\"\n", "\n\n          vendor=\"$DEPS/vendor\"\n          h=$HDR\n", 1)'
 refused "a HEAD mismatch kept" \
 	's.replace("if [ \"$got\" != \"$3\" ]; then", "if false; then", 1)'
 refused "a submodule update" \
@@ -148,7 +159,7 @@ refused "a head pin taken unchecked" \
 refused "no watchdog while git runs" \
 	's.replace("                killtree \"$pid\"\n", "                :\n", 1)'
 refused "the total measured without .git" \
-	's.replace("              kib=$(du -sk . | cut -f1) || kib=\"\"\n", "              kib=0\n", 1)'
+	's.replace("              kib=$(du -sk . | cut -f1) || kib=\"\"\n              if ! [[ $kib =~ ^[0-9]+$ ]] || [ \"$kib\" -gt \"$cap\" ]; then\n                echo \"the tree with .git is", "              kib=0\n              if ! [[ $kib =~ ^[0-9]+$ ]] || [ \"$kib\" -gt \"$cap\" ]; then\n                echo \"the tree with .git is", 1)'
 # Every request and step between the vendor fetch's stop and the review's
 # lock has a bounded, named time (Codex round 3 on #373).
 refused "an api() GET with no overall deadline" \
@@ -183,10 +194,12 @@ refused "a modules check that walks the vendor trees" \
 	's.replace(" -path \"$DEPS/vendor\" -prune -o ", " ", 1)'
 refused "a vendor check with no VENDOR_CHECK_S" \
 	's.replace("              [ \"$t\" -le \"$VENDOR_CHECK_S\" ] || t=$VENDOR_CHECK_S\n", "", 1)'
+refused "a vendor check that spends the time after it" \
+	's.replace("              t=$(( t - REVIEW_REST_S - LOCK_SLACK_S ))\n", "", 1)'
 refused "a vendor margin without the vendor check" \
 	's.replace("VENDOR_STOP_S + VENDOR_CHECK_S + ", "VENDOR_STOP_S + ", 1)'
 refused "a preparation bound on the small pass after the head's size is known" \
-	's.replace("          need=$(( limit + 30 + 440 ))\n", "", 1)'
+	's.replace("          fi\n          need=$(( limit + 30 + 440 ))\n", "          fi\n", 1)'
 
 # --- 3. the fetch step and the prompt block, run ----------------------------
 python3 -I "$check" extract "$wf" fetch "$tmp/fetch.sh" || bad "extract the fetch step"
@@ -208,11 +221,11 @@ gh_budget=0 review_need=0 margin=0
 read -r gh_budget review_need margin < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
 	echo "$JOB_BUDGET $REVIEW_NEED ${VENDOR_MARGIN:-0}"' _ "$tmp/budget.sh") ||
 	bad "read lib.sh's budget"
-# The parts of the margin (Codex round 3 on #373), 60 s each where lib.sh
-# names none (0eaa170's margin: stop work, one GET try, the review's start).
-api_get=60 api_try=60 stop_s=60 prep_s=60
-read -r api_get api_try stop_s prep_s < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
-	echo "${API_GET_S:-60} ${API_TRY_S:-60} ${VENDOR_STOP_S:-60} ${REVIEW_PREP_S:-60}"' _ "$tmp/budget.sh") ||
+# The time lib.sh reserves for a GET and for any other request (Codex round
+# 3 on #373), and the fetch step's stop work past its deadline.
+api_get=60 api_try=60 stop_s=60
+read -r api_get api_try stop_s < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
+	echo "${API_GET_S:-60} ${API_TRY_S:-60} ${VENDOR_STOP_S:-60}"' _ "$tmp/budget.sh") ||
 	bad "read the vendor margin's parts"
 # The review's check of the vendor trees (Codex round 4 on #373), 0 where
 # lib.sh names none.
@@ -356,8 +369,9 @@ mkdir -p "$bin"
 # HEAD is another commit; many: the checkout is 1500 files of 4 KiB; store:
 # the fetch writes 8 packs of 1 MiB; slow: the fetch writes a 256 KiB pack
 # every 0.05 s, up to 400 (counted in "written"), until it is killed; hang:
-# the fetch sleeps 60 s (its pid in "hung"); race: the fetch waits up to
-# 300 s (its pid in "racing", which the timeline's date reads).
+# the fetch sleeps 60 s (its pid in "hung"); race: the first fetch is as
+# ok, each after it waits up to 300 s (its pid in "racing", which the
+# timeline's clock reads).
 cat > "$bin/git" <<'FAKE'
 #!/usr/bin/env bash
 here=$(dirname "$0")
@@ -371,7 +385,11 @@ fetch) printf '%s\n' "${!#}" > "$here/fetched"
 	case "$mode" in
 	store) for i in $(seq 8); do head -c 1048576 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1; done ;;
 	hang) echo "$$" > "$here/hung"; sleep 60 ;;
-	race) echo "$$" > "$here/racing"; read -rt 300 <> <(:) || true ;;
+	race) if [ -e "$here/raced" ]; then
+			echo "$$" > "$here/racing"; read -rt 300 <> <(:) || true
+		else
+			: > "$here/raced"
+		fi ;;
 	slow) for i in $(seq 400); do
 			head -c 262144 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1
 			echo "$i" > "$here/written"; sleep 0.05
@@ -736,6 +754,10 @@ case "\$1" in */vendor) walks=1 ;; esac
 if [ "\${PREP_SLOW:-}" = find ] && [ "\$walks" = 1 ]; then
 	read -rt 70 <> <(:) || true
 fi
+# On the timeline's clock, a walk of the vendor trees takes TL_FIND s.
+if [ -n "\${TL_FIND:-}" ] && [ "\$walks" = 1 ]; then
+	case "\$1" in */vendor) "\$TL_BUMP" "\$TL_FIND" ;; esac
+fi
 exec $real_find "\${args[@]}"
 FAKE
 cat > "$pp/bin/stat" <<FAKE
@@ -749,6 +771,10 @@ cat > "$pp/bin/chown" <<'FAKE'
 if [ "${PREP_SLOW:-}" = chown ]; then
 	read -rt 70 <> <(:) || true
 fi
+# On the timeline's clock, the chown of the checkout takes TL_CHOWN s.
+if [ -n "${TL_CHOWN:-}" ] && [ "$1 $2" = "-R 1000:1000" ]; then
+	"$TL_BUMP" "$TL_CHOWN"
+fi
 FAKE
 chmod +x "$pp/bin/find" "$pp/bin/stat" "$pp/bin/chown"
 git -C "$pp/src" init -q
@@ -760,7 +786,7 @@ pp_base=$(git -C "$pp/src" rev-parse HEAD~1)
 pp_head=$(git -C "$pp/src" rev-parse HEAD)
 echo prompt > "$pp/review-prompt.md"
 echo '{}' > "$pp/schema.json"
-cat > "$pp/lib.sh" <<'LIB'
+cat > "$pp/stubs.sh" <<'LIB'
 set -euo pipefail
 shopt -s inherit_errexit
 die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
@@ -774,9 +800,13 @@ as_codex() {
 	fi
 	"$@"
 }
-api() { printf '{"base":{"ref":"main"},"title":"t","body":"b"}'; }
+# On the timeline's clock, a GET takes TL_GET s (its retries at their worst).
+api() {
+	[ -z "${TL_GET:-}" ] || [ "$1" != GET ] || "$TL_BUMP" "$TL_GET"
+	printf '{"base":{"ref":"main"},"title":"t","body":"b"}'
+}
 LIB
-cat "$tmp/budget.sh" >> "$pp/lib.sh"
+cat "$pp/stubs.sh" "$tmp/budget.sh" > "$pp/lib.sh"
 # run_prep MODE AGO [CAP]: the preparation with PREP_SLOW=MODE, AGO s into
 # the job, then codex_pass's lock_wait for the head's limit, all killed at
 # CAP s (120); its output in $pp/out, its status in prc. PREP_BAD=1 makes a
@@ -833,6 +863,21 @@ if [ "$prc" -eq 0 ] && grep -Eq '^lock_wait has [1-9][0-9]* s$' "$pp/out" && [ "
 else
 	bad "a vendor check that does not end: rc=$prc took=$took $(tr '\n' ' ' < "$pp/out")"
 fi
+# A vendor check near the review's deadline (Codex round 7 on #373): the
+# job leaves 5 s over the large head's need when the preparation starts and
+# the check's find does not end. The time after the check is kept back, so
+# the trees are dropped at once and codex_pass's lock_wait still has its
+# 1 s; a check given those 5 s left the review none.
+t0=$(date +%s)
+run_prep find $(( gh_budget - (2700 + 30 + 440) - 5 )) 40
+took=$(( $(date +%s) - t0 ))
+if [ "$prc" -eq 0 ] && grep -Eq '^lock_wait has [1-9][0-9]* s$' "$pp/out" && [ "$took" -lt 5 ] &&
+	has "$pp/out" "::warning title=Vendor context::the vendor trees were dropped" &&
+	has "$pp/work/prompt.md" "every vendor tree: dropped for time"; then
+	pass "a vendor check 5 s from the review's need: the trees are dropped at once (${took} s), the review goes on ($(grep -o 'lock_wait has [0-9]* s' "$pp/out"))"
+else
+	bad "a vendor check 5 s from the review's need: rc=$prc took=$took $(tr '\n' ' ' < "$pp/out")"
+fi
 # A file uid 1000 could write in a vendor tree still stops the review.
 PREP_BAD=1 run_prep none 0
 if [ "$prc" -ne 0 ] && has "$pp/work/error" "holds a file uid 1000 could own or write"; then
@@ -852,6 +897,143 @@ else
 	bad "a chown that does not end: rc=$prc took=$took $(tr '\n' ' ' < "$pp/out")"
 fi
 chmod -R u+w "$pp/deps" 2>/dev/null || true
+
+# --- 4. the way to the review's lock, step by step, on the job's clock ------
+# Codex rounds 4 to 6 on #373: the steps before codex_pass's lock run as the
+# workflow has them, each its own process, on a clock a stub date moves on.
+# The job is 30 s old at the first step and 1 s passes between steps; a GET
+# takes 124 s (its retries at their worst), the chown of the checkout P s;
+# the vendor fetch's first tree is fetched and the second runs to the
+# step's deadline (10 s a look of the watchdog while its git runs, then the
+# rest of VENDOR_STOP_S); the check of the trees takes VENDOR_CHECK_S. The
+# head is large (300 files). At every P, codex_pass's lock_wait for the
+# head's need must have its 1 s. VENDOR_TIMELINE_MAIN=<rev> runs the
+# workflow at <rev> the same way (main: it must keep its lock at every P);
+# VENDOR_TIMELINE_BEFORE=<rev> one that lost it (it must lose it at 300 s).
+tl="$tmp/tl"
+mkdir -p "$tl/bin"
+real_date=$(command -v date)
+cat > "$tl/bump" <<FAKE
+#!/usr/bin/env bash
+echo \$(( \$(cat "$tl/off") + \$1 )) > "$tl/off"
+FAKE
+cat > "$tl/bin/date" <<FAKE
+#!/usr/bin/env bash
+if [ "\$#" = 1 ] && [ "\$1" = +%s ]; then
+	off=\$(cat "$tl/off")
+	# 10 s a look of the watchdog (one look each 0.5 s; the calls of the
+	# same look, killtree's among them, move it once) while the racing git
+	# runs: not once it is stopped, killed or a zombie (killtree's own
+	# wait is in VENDOR_STOP_S).
+	p=\$(cat "$bin/racing" 2>/dev/null) || p=""
+	s=""
+	[ -z "\$p" ] || s=\$(cat "/proc/\$p/stat" 2>/dev/null) || s=""
+	s=\${s##*) }
+	now=\$($real_date +%s%N)
+	last=\$(cat "$tl/look" 2>/dev/null) || last=0
+	case "\${s%% *}" in
+	R | S | D)
+		if [ \$(( now - last )) -ge 400000000 ]; then
+			off=\$(( off + 10 ))
+			echo "\$off" > "$tl/off"
+			echo "\$now" > "$tl/look"
+		fi ;;
+	esac
+	echo \$(( \$($real_date +%s) + off ))
+	exit
+fi
+exec $real_date "\$@"
+FAKE
+chmod +x "$tl/bump" "$tl/bin/date"
+# timeline NAME WF P: WF's steps to the lock, the chown taking P s. Sets
+# tl_left (the seconds codex_pass's lock_wait has, or "none": it died) and
+# tl_fetch (how the fetch ended); the log in $tl/NAME-P/log.
+timeline() {
+	local d="$tl/$1-$3" st
+	tl_left=none tl_fetch="did not run" tl_clock=""
+	chmod -R u+w "$d" 2>/dev/null || true
+	rm -rf "$d"
+	mkdir -p "$d/work" "$d/deps/mod@v1" "$d/ws" "$d/runner" "$d/chain"
+	python3 -I "$check" extract "$2" chain "$d/chain" > "$d/log" 2>&1 || return 0
+	cat "$pp/stubs.sh" "$d/chain/lib.sh" > "$d/work/lib.sh"
+	st=$(FORGE=github bash -c 'set -euo pipefail; . "$1"; echo "${VENDOR_STOP_S:-10}"' _ "$d/chain/lib.sh")
+	echo x > "$d/deps/mod@v1/go.mod"
+	chmod -R go-w "$d/deps"
+	cp -a "$pp/src" "$d/ws/src"
+	mkdir -p "$d/ws/src/some"
+	printf 'key=%s\n' "$pin" > "$d/ws/src/some/file.lock"
+	printf '%s https://github.com/nxp-imx/%s %s some/file.lock:key\n' \
+		tree tree "$pin" tree2 tree2 "$pin" > "$d/work/vendor.trees"
+	: > "$d/runner/env"
+	echo race > "$bin/mode"
+	rm -f "$bin/fetched" "$bin/racing" "$bin/raced"
+	echo 0 > "$tl/off"
+	rm -f "$tl/look"
+	echo $(( $(date +%s) - 30 )) > "$d/work/job-start"
+	(
+		export WORK="$d/work" DEPS="$d/deps" SRC="$d/ws/src" GITHUB_WORKSPACE="$d/ws" OUT="$d/out" FORGE=github \
+			REVIEW_PROMPT="$pp/review-prompt.md" REVIEW_SCHEMA="$pp/schema.json" \
+			GITHUB_ENV="$d/runner/env" GITHUB_PATH="$d/runner/env" GITHUB_OUTPUT="$d/runner/env" \
+			GITHUB_STEP_SUMMARY="$d/runner/env" GITHUB_REPOSITORY=o/r PR_NUM=1 BASE_REF=main \
+			BASE_SHA="$pp_base" EVENT_SHA="$pp_head" EFFORT=medium MODEL=m TOKEN_FILE="$pp/token" \
+			HDR="$pp/hdr" CODEX_COPY="$pp/copy" CODEX_JOB_HOME="$pp/job-home" \
+			TL_BUMP="$tl/bump" TL_GET=124 TL_CHOWN="$3" TL_FIND="$check_s"
+		# at WHAT: the job's elapsed time on the clock, in the log.
+		at() { echo "clock: $1 at $(( $("$tl/bin/date" +%s) - $(cat "$d/work/job-start") )) s" >> "$d/log"; }
+		if [ -f "$d/chain/prep.sh" ]; then
+			"$tl/bump" 1
+			PATH="$tl/bin:$pp/bin:$PATH" bash "$d/chain/prep.sh" >> "$d/log" 2>&1 || exit 0
+			at "the preparation step ended"
+		fi
+		if [ -f "$d/chain/fetch.sh" ]; then
+			"$tl/bump" 1
+			PATH="$tl/bin:$bin:$PATH" bash "$d/chain/fetch.sh" >> "$d/log" 2>&1 || true
+			rm -f "$bin/racing"
+			# The stop work past the watchdog's last look, at its bound.
+			! has "$d/log" "stopped for time" || "$tl/bump" $(( st - 10 ))
+			at "the fetch step ended"
+		fi
+		"$tl/bump" 1
+		PATH="$tl/bin:$pp/bin:$PATH" bash -c '. "$1"
+			echo "clock: the lock wait at $(( $(date +%s) - $(cat "$WORK/job-start") )) s"
+			echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' _ "$d/chain/review.sh" >> "$d/log" 2>&1 || true
+	) || true
+	if has "$d/log" "stopped for time"; then
+		tl_fetch="ran to its deadline"
+	elif has "$d/log" "skipped for time"; then
+		tl_fetch="was skipped for time"
+	elif [ -f "$d/chain/fetch.sh" ]; then
+		tl_fetch="ended before its deadline"
+	fi
+	tl_left=$(sed -n 's/^lock_wait has \([0-9][0-9]*\) s$/\1/p' "$d/log")
+	[ -n "$tl_left" ] || tl_left=none
+	tl_clock=$(sed -n 's/^clock: //p' "$d/log" | paste -sd ';' -)
+}
+for p in 60 300 600; do
+	timeline tip "$wf" "$p"
+	if [ "$tl_left" != none ] && [ "$tl_left" -ge 1 ] &&
+		{ [ "$p" = 600 ] || { [ "$tl_fetch" = "ran to its deadline" ] && has "$tl/tip-$p/work/prompt.md" "## Vendor sources"; }; }; then
+		pass "a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s ($tl_clock)"
+	else
+		bad "a large head, a 124 s GET, a ${p} s chown: the fetch $tl_fetch, lock_wait has $tl_left s: $(tail -n 5 "$tl/tip-$p/log" | tr '\n' ' ')"
+	fi
+done
+for spec in "main=${VENDOR_TIMELINE_MAIN:-}" "before=${VENDOR_TIMELINE_BEFORE:-}"; do
+	name=${spec%%=*} rev=${spec#*=}
+	[ -n "$rev" ] || continue
+	if ! git -C "$root" show "$rev:.github/workflows/code-review.yml" > "$tl/$name.yml" 2> /dev/null; then
+		bad "the timeline of $name: no workflow at $rev"
+		continue
+	fi
+	for p in 60 300 600; do
+		timeline "$name" "$tl/$name.yml" "$p"
+		line="the workflow at $rev ($name), a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s ($tl_clock)"
+		case "$name:$p:$tl_left" in
+		main:*:none | before:300:[0-9]*) bad "$line: $(tail -n 3 "$tl/$name-$p/log" | tr '\n' ' ')" ;;
+		*) pass "$line" ;;
+		esac
+	done
+done
 
 # A fetch step that never ran: the prompt still says so.
 chmod -R u+w "$tmp/run"
