@@ -36,11 +36,17 @@ def tree(case):
     ac = sc = 1 if case.endswith("-ac1") else 2
     base = case[:-4] if case.endswith("-ac1") else case
 
+    # Cells the /reserved-memory node declares: the root's, except in the rm-* cases.
+    mac, msc = {"rm-cells": (2, 2), "rm-sc": (2, 1)}.get(base, (ac, sc))
+
     def pair(addr, size):
+        return cells(ac, (addr, mac), (size, msc))
+
+    def rpair(addr, size):
         return cells(ac, (addr, ac), (size, sc))
 
     def num(v):
-        return cells(ac, (v, sc))
+        return cells(ac, (v, msc))
 
     def s(text):
         return text.encode() + b"\0"
@@ -55,14 +61,16 @@ def tree(case):
         node("vdev0vring0@88000000", [("reg", pair(0x88000000, 0x8000)), ("no-map", b""), ("phandle", u32(1))]),
         node("fw@90000000", [("reg", pair(0x90000000, 0x100000)), ("no-map", b"")]),
     ]
-    if base not in ("nowin", "memreserve", "usable"):
+    if base not in ("nowin", "memreserve", "usable", "usable-mem", "usable-add", "usable-zero"):
         secure = [("reg", pair(WIN, WSIZE)), ("no-map", b"")]
         if base in ("disabled", "okay"):
             secure.append(("status", s(base)))
+        if base == "status-empty":
+            secure.append(("status", b""))
         rsv.append(node("secure@8a000000", secure))
     cma = [("compatible", s("shared-dma-pool")), ("reusable", b""), ("size", num(0x10000000)),
            ("alignment", num(0x2000)), ("linux,cma-default", b"")]
-    if base == "cma-over":
+    if base in ("cma-over", "rm-unit"):
         cma.append(("alloc-ranges", pair(0x88000000, 0x10000000)))
     elif base != "cma-anywhere":
         cma.append(("alloc-ranges", pair(0xC0000000, 0x30000000)))
@@ -86,11 +94,28 @@ def tree(case):
 
     chosen = [("bootargs", s("console=ttyLP0"))]
     if base == "usable":
-        chosen.append(("linux,usable-memory-range", pair(0x8E000000, 0x72000000)))
-    root = node("", [("#address-cells", u32(ac)), ("#size-cells", u32(sc)), ("compatible", s("example,board"))], [
+        chosen.append(("linux,usable-memory-range", rpair(0x8E000000, 0x72000000)))
+    if base == "usable-add":
+        chosen.append(("linux,usable-memory-range", rpair(0x90000000, 0x70000000) + rpair(WIN, WSIZE)))
+    if base == "usable-zero":
+        chosen.append(("linux,usable-memory-range", rpair(0x8E000000, 0)))
+    mem = [("device_type", s("memory")), ("reg", rpair(0x80000000, 0x80000000))]
+    if base in ("usable-mem", "usable-add"):
+        mem = [("device_type", s("memory")), ("reg", rpair(0x90000000, 0x70000000))]
+    if base == "usable-mem":
+        mem.append(("linux,usable-memory", rpair(0x80000000, 0x80000000)))
+    rm_props = [("#address-cells", u32(mac)), ("#size-cells", u32(msc)), ("ranges", b"")]
+    if base == "rm-noranges":
+        rm_props = rm_props[:2]
+    if base == "rm-nocells":
+        rm_props = rm_props[2:]
+    root_props = [("#address-cells", u32(ac)), ("#size-cells", u32(sc)), ("compatible", s("example,board"))]
+    if base == "root-nocells":
+        root_props = root_props[1:]
+    root = node("", root_props, [
         node("chosen", chosen),
-        node("memory@80000000", [("device_type", s("memory")), ("reg", pair(0x80000000, 0x80000000))]),
-        node("reserved-memory", [("#address-cells", u32(ac)), ("#size-cells", u32(sc)), ("ranges", b"")], rsv),
+        node("memory@80000000", mem),
+        node("reserved-memory@0" if base == "rm-unit" else "reserved-memory", rm_props, rsv),
         node("firmware", [], [node("optee", [("compatible", s("linaro,optee-tz")), ("method", s("smc"))])]),
     ] + devices)
     memreserve = [(WIN, WSIZE)] if base == "memreserve" else []
@@ -224,6 +249,66 @@ dtb usable
 run python3 "$CHK" --dtb "$D" --stage live
 check "linux,usable-memory-range that leaves out the window passes --stage live" 0 \
 	"INFO usable: /chosen 0x8E000000-0xFFFFFFFF" "PASS coverage: - 0x8A000000-0x8DFFFFFF Linux's memory layout does not map the window"
+
+# Linux's reserved-memory root check rejects a /reserved-memory node without ranges,
+# or whose cells are absent or differ from the root's, and ignores every child.
+dtb rm-noranges
+run python3 "$CHK" --dtb "$D" --stage live
+check "a /reserved-memory node without ranges covers nothing: --stage live fails" 1 \
+	"FAIL reserved-memory: /reserved-memory - Linux rejects this node (it has no ranges)" \
+	"INFO ignored: /reserved-memory/secure@8a000000" "WARN device: /remoteproc-cm7 - memory-region /reserved-memory/vdev0vring0@88000000" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+run python3 "$CHK" --dtb "$D"
+check "a /reserved-memory node without ranges fails --stage built too" 1 \
+	"FAIL reserved-memory: /reserved-memory - Linux rejects this node (it has no ranges)" "SUMMARY dtb-secure-window: FAIL"
+
+dtb rm-cells-ac1
+run python3 "$CHK" --dtb "$D" --stage live
+check "a /reserved-memory with 2/2 cells under a 1/1 root covers nothing" 1 \
+	"FAIL reserved-memory: /reserved-memory - Linux rejects this node (its #size-cells is 2, the root's is 1)" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb rm-sc
+run python3 "$CHK" --dtb "$D" --stage live
+check "a /reserved-memory #size-cells unlike the root's covers nothing" 1 \
+	"FAIL reserved-memory: /reserved-memory - Linux rejects this node (its #size-cells is 1, the root's is 2)" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb rm-nocells
+run python3 "$CHK" --dtb "$D" --stage live
+check "a /reserved-memory node without its own cells covers nothing" 1 \
+	"FAIL reserved-memory: /reserved-memory - Linux rejects this node (it has no #size-cells)" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb rm-unit
+run python3 "$CHK" --dtb "$D"
+check "a /reserved-memory@0 node is the one Linux reads: its CMA pool over the window fails" 1 \
+	"FAIL pool: /reserved-memory@0/linux,cma 0x88000000-0x97FFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb root-nocells
+run python3 "$CHK" --dtb "$D"
+check "a root without #address-cells exits 2" 2 "/ has no #address-cells"
+
+dtb status-empty
+run python3 "$CHK" --dtb "$D" --stage live
+check "an empty status is not available: the window reservation covers nothing" 1 \
+	"INFO disabled: /reserved-memory/secure@8a000000 - status \"\"" "FAIL coverage: - 0x8A000000-0x8DFFFFFF"
+
+dtb usable-mem
+run python3 "$CHK" --dtb "$D" --stage live
+check "linux,usable-memory replaces a /memory reg that leaves out the window" 1 \
+	"INFO memory: /memory@80000000 0x80000000-0xFFFFFFFF /memory linux,usable-memory" "FAIL coverage: - 0x8A000000-0x8DFFFFFF"
+
+dtb usable-add
+run python3 "$CHK" --dtb "$D" --stage live
+check "the second linux,usable-memory-range is added to memory: the window is mapped" 1 \
+	"INFO usable: /chosen 0x8A000000-0x8DFFFFFF linux,usable-memory-range: Linux adds this second range" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF"
+
+dtb usable-zero
+run python3 "$CHK" --dtb "$D" --stage live
+check "a zero-size linux,usable-memory-range caps nothing: the window is mapped" 1 \
+	"a zero-size first range caps nothing" "FAIL coverage: - 0x8A000000-0x8DFFFFFF"
 
 dtb cma-anywhere
 run python3 "$CHK" --dtb "$D"
