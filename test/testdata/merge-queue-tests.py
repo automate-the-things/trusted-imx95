@@ -94,6 +94,8 @@ def main():
     check(gate is not None, "M9 the ci-gate if: is found")
     if gate:
         expr = gate.group(1).replace("needs.preflight.outputs.verdict", "github.verdict")
+        # A need's result (the red-gating-job term) reads as unset: no job failed.
+        expr = re.sub(r"needs\.([a-z]+)\.result", r"github.result_\1", expr)
         for ev in ("merge_group", "pull_request"):
             for cancelled in (False, True):
                 e = expr.replace("always()", "True").replace("cancelled()", repr(cancelled))

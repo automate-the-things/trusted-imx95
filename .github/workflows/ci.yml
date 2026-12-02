@@ -4873,6 +4873,62 @@ jobs:
   # v1.21: on the ci-gate runners (Tenant Agent m386: only CI Gate runs there;
   # a 1-CPU gate runner cannot hold a stage). trivy and fips are in nightly.yml
   # (v1.9, devops.md §8a: the alpha regime).
+  # trusted-imx95 (#178): fail fast. A red gating job (Preflight, Row, Lint,
+  # Releasability) cancels the rest of its run, so a one-second check that
+  # fails reports in minutes instead of after the coverage job. Only on a
+  # pull_request or merge_group run on github.com (Gitea has no cancel
+  # route); a push to main, a schedule or a dispatch run is never cancelled.
+  # A cancelled run never passes: CI Gate runs on always() when a gating job
+  # failed and fails on that job, and fails on any cancelled job. Row is its
+  # own job, so its failure does not wait for Lint. Neither job checks out
+  # or runs the tree; the token's one write is the run's own cancel. They
+  # are outside CI Gate's needs, like publish-images: a skip on a green run
+  # is their normal result, and the gate already fails on what they react to.
+  # testdata/ci-gate-cancel-tests.py F1-F9 hold the cases.
+  cancel-on-red:
+    name: Cancel the run on a red Preflight, Lint or Releasability
+    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # CI Gate's runner
+    needs: [preflight, lint, releasability]
+    if: ${{ failure() && github.server_url == 'https://github.com' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel
+          RESULTS: "preflight=${{ needs.preflight.result }} lint=${{ needs.lint.result }} releasability=${{ needs.releasability.result }}"
+        run: |
+          echo "a gating job is red (${RESULTS}): cancelling the rest of this run; CI Gate fails on it"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H 'Accept: application/vnd.github+json' "${RUN_URL}") || code=000
+          case "${code}" in
+            202|409) echo "cancel requested (HTTP ${code})" ;;
+            *) echo "::warning::the cancel request answered HTTP ${code}; the run goes on and CI Gate still fails on the red job" ;;
+          esac
+
+  cancel-on-red-row:
+    name: Cancel the run on a red Row
+    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # CI Gate's runner
+    needs: [preflight, row]
+    if: ${{ failure() && github.server_url == 'https://github.com' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the rest of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel
+          RESULTS: "preflight=${{ needs.preflight.result }} row=${{ needs.row.result }}"
+        run: |
+          echo "a gating job is red (${RESULTS}): cancelling the rest of this run; CI Gate fails on it"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H 'Accept: application/vnd.github+json' "${RUN_URL}") || code=000
+          case "${code}" in
+            202|409) echo "cancel requested (HTTP ${code})" ;;
+            *) echo "::warning::the cancel request answered HTTP ${code}; the run goes on and CI Gate still fails on the red job" ;;
+          esac
+
   ci-gate:
     name: CI Gate
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # v1.48
@@ -4895,7 +4951,12 @@ jobs:
     # variable CI_MERGE_QUEUE is `true`, a pull request takes !cancelled():
     # the queue's merge_group run, still on always(), is what guards main, so
     # a cancelled PR run posts no gate and leaves nothing waiting.
-    if: ${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') }}
+    # trusted-imx95 (#178): a red gating job (preflight, row, lint,
+    # releasability) cancels the rest of a pull_request or merge_group run
+    # (the cancel-on-red jobs below), so the gate also runs on always() when
+    # one of them failed: a run cancelled that way posts a failing gate on
+    # every event, a queued repository's pull request included, never a skip.
+    if: ${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || (needs.preflight.result == 'failure' || needs.row.result == 'failure' || needs.lint.result == 'failure' || needs.releasability.result == 'failure') && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') }}
     timeout-minutes: 5        # v1.30
     # CUSTOMIZE: the repo's job list. Add every CUSTOMIZE job here AND as a
     # check line below; remove none of the template's jobs. v1.30: lint
