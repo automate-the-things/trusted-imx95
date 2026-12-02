@@ -35,6 +35,67 @@ has() { # has <file> <fixed text>: some line contains the text
 lacks() { ! has "$@"; }
 note() { echo "note $*"; }
 
+# offers_comp <s_client -msg output>: the ClientHello offered a compression
+# method other than null, read as tlsposture.sh reads it: the handshake
+# header (4), the version (2), the random (32), the session id, the cipher
+# suites, then the compression methods. 1: only null, 2: no ClientHello read
+offers_comp() {
+	local line on=0 b=() i n
+	while IFS= read -r line || [ -n "$line" ]; do
+		if [ "$on" = 1 ]; then
+			# shellcheck disable=SC2206 # the hex bytes of the message
+			case $line in "    "[0-9a-f][0-9a-f]" "* | "    "[0-9a-f][0-9a-f]) b+=($line) && continue ;; esac
+			break
+		fi
+		case $line in ">>> "*", ClientHello") on=1 ;; esac
+	done <"$1"
+	i=38
+	[ "${#b[@]}" -gt "$i" ] || return 2
+	i=$((i + 1 + 16#${b[i]}))
+	[ "${#b[@]}" -gt $((i + 1)) ] || return 2
+	i=$((i + 2 + 16#${b[i]} * 256 + 16#${b[i + 1]}))
+	[ "${#b[@]}" -gt "$i" ] || return 2
+	n=$((16#${b[i]}))
+	for ((n = i + 1 + n, i++; i < n && i < ${#b[@]}; i++)); do
+		[ "${b[i]}" = 00 ] || return 0
+	done
+	return 1
+}
+# what tlsposture.sh prints for compression when this host's openssl cannot
+# offer it (as one built without zlib): an inconclusive FAIL
+NOCOMP="compression: not shown off (this host's openssl did not offer TLS compression"
+HOSTCOMP=1
+# comp_off <case> <log> <port> <the PASS text after "compression: off">: the
+# compression verdict, or on a host that cannot offer compression the
+# checker's inconclusive FAIL in its place
+comp_off() {
+	if [ "$HOSTCOMP" = 1 ]; then
+		ok "$1: PASS $3 compression: off$4" has "$2" "PASS $3 compression: off$4"
+	else
+		ok "$1: $3 compression inconclusive (this openssl cannot offer it)" has "$2" "FAIL $3 $NOCOMP"
+		ok "$1: no $3 compression PASS" lacks "$2" "PASS $3 compression"
+	fi
+}
+# only_comp_fails <log>: no FAIL line but, on a host that cannot offer
+# compression, the compression one
+only_comp_fails() {
+	local line
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in
+		"FAIL rest $NOCOMP"* | "FAIL grpc $NOCOMP"*) [ "$HOSTCOMP" = 0 ] || return 1 ;;
+		"FAIL "*) return 1 ;;
+		esac
+	done <"$1"
+}
+# clean_rc <case> <rc> <log>: exits 0 with no FAIL line; on a host that
+# cannot offer compression exits 1 with only the compression FAIL
+clean_rc() {
+	local want=0
+	[ "$HOSTCOMP" = 1 ] || want=1
+	ok "$1: exits $want" [ "$2" = "$want" ]
+	ok "$1: no FAIL line but what this host cannot offer" only_comp_fails "$3"
+}
+
 for t in openssl python3 curl; do
 	command -v "$t" >/dev/null 2>&1 || { echo "FAIL $t is needed"; exit 1; }
 done
@@ -302,6 +363,18 @@ exec "$REAL_CURL" "$@"
 EOF
 chmod +x "$tmp/hostcurl/curl" "$tmp/nocapathcurl/curl"
 
+# can this host's openssl offer TLS compression? tlsposture.sh's compression
+# probe, read the same way: without zlib (the devcontainer image's openssl)
+# the ClientHello offers only null, and every compression verdict is the
+# checker's inconclusive FAIL
+timeout 10 "$REAL_OPENSSL" s_client -connect "127.0.0.1:$P_REST" -tls1_2 -comp \
+	-cipher "ECDHE-ECDSA-AES128-GCM-SHA256:@SECLEVEL=0" -msg -CAfile "$c/ca1.pem" \
+	</dev/null >"$tmp/hostcomp.out" 2>&1
+if ! offers_comp "$tmp/hostcomp.out"; then
+	HOSTCOMP=0
+	echo "skip: this host's openssl does not offer TLS compression (no zlib): the compression cases expect the checker's inconclusive FAIL, not PASS"
+fi
+
 # --- runs, in parallel ------------------------------------------------------
 TLS=(--tls-ca "$c/ca1.pem" --tls-cert "$c/client.pem" --tls-key "$c/client.key")
 RUNS=()
@@ -437,14 +510,17 @@ fi
 rc_of good
 rc=$?
 L=$tmp/good.log
-ok "good: exits 0" [ "$rc" = 0 ]
-ok "good: SUMMARY PASS" has "$L" "SUMMARY tlsposture: PASS"
-ok "good: no FAIL line" lacks "$L" "FAIL "
+clean_rc good "$rc" "$L"
+if [ "$HOSTCOMP" = 1 ]; then
+	ok "good: SUMMARY PASS" has "$L" "SUMMARY tlsposture: PASS"
+else
+	ok "good: SUMMARY FAIL, the compression probe inconclusive" has "$L" "SUMMARY tlsposture: FAIL"
+fi
 ok "good: the address comes from --server" has "$L" "INFO rest reach: 127.0.0.1:$P_REST answers"
 for p in rest grpc; do
 	for chk in "cipher-forbidden: none of" "cert-chain: chains to" "cert-key: EC 256 bits" \
 		"cert-signature: ecdsa-with-SHA256" "cert-validity: more than 30 days" "cert-san: the SAN covers 127.0.0.1" \
-		"compression: off" "renegotiation: client-initiated renegotiation refused"; do
+		"renegotiation: client-initiated renegotiation refused"; do
 		ok "good: PASS $p $chk" has "$L" "PASS $p $chk"
 	done
 	for v in 1.0 1.1; do
@@ -482,7 +558,7 @@ ok "no client cert: no renegotiation SKIP" lacks "$L" "SKIP rest:renegotiation"
 rc_of skiplegacy
 rc=$?
 L=$tmp/skiplegacy.log
-ok "legacy SKIP: exits 0 (a SKIP is no FAIL)" [ "$rc" = 0 ]
+clean_rc "legacy SKIP (a SKIP is no FAIL)" "$rc" "$L"
 ok "legacy SKIP: prints the named SKIP" has "$L" "SKIP proto-legacy: host openssl cannot offer it"
 ok "legacy SKIP: TLS 1.0 not counted as PASS" lacks "$L" "proto-tls1.0: refused"
 ok "legacy SKIP: TLS 1.1 not counted as PASS" lacks "$L" "proto-tls1.1: refused"
@@ -664,7 +740,7 @@ for n in b12stall b12reset; do
 		L=$tmp/$n.log
 		ok "$n: exits 1" [ "$rc" = 1 ]
 		ok "$n: says a cipher probe stood in" has "$L" "INFO rest TLS 1.2: the baseline probe was inconclusive, a cipher probe negotiated TLS 1.2"
-		ok "$n: compression judged on that handshake" has "$L" "PASS rest compression: off"
+		comp_off "$n (judged on that handshake)" "$L" rest ""
 		ok "$n: no 'no TLS 1.2' compression PASS" lacks "$L" "compression: off (no TLS 1.2"
 		ok "$n: no TLS 1.2-refused compression PASS" lacks "$L" "compression: off (TLS 1.2 refused"
 		ok "$n: FAIL a client-initiated renegotiation succeeded" has "$L" "FAIL rest renegotiation: a client-initiated TLS 1.2 renegotiation succeeded"
@@ -749,15 +825,20 @@ if [ -n "$P_NCRENEG" ]; then
 else
 	ok "the ncreneg fake starts" false
 fi
-ok "good: compression offered and the server chose none" has "$tmp/good.log" "PASS rest compression: off (the server chose none when offered compression)"
-ok "good: ... on the gRPC port too" has "$tmp/good.log" "PASS grpc compression: off (the server chose none when offered compression)"
+for p in rest grpc; do
+	comp_off good "$tmp/good.log" "$p" " (the server chose none when offered compression)"
+done
 # compression is judged on a handshake that offers it (review of #303)
 if [ -n "$P_COMP" ]; then
 	rc_of comp
 	rc=$?
 	L=$tmp/comp.log
 	ok "comp: exits 1" [ "$rc" = 1 ]
-	ok "comp: FAIL the server chose compression" has "$L" "FAIL rest compression: the server chose TLS compression (method 1) when the client offered it"
+	if [ "$HOSTCOMP" = 1 ]; then
+		ok "comp: FAIL the server chose compression" has "$L" "FAIL rest compression: the server chose TLS compression (method 1) when the client offered it"
+	else
+		ok "comp: compression inconclusive, this openssl cannot offer it" has "$L" "FAIL rest $NOCOMP"
+	fi
 	ok "comp: no compression PASS" lacks "$L" "PASS rest compression"
 else
 	ok "the compression fake starts" false
@@ -810,12 +891,11 @@ if [ -n "$P_T12" ]; then
 	rc_of t12cert
 	rc=$?
 	L=$tmp/t12cert.log
-	ok "t12cert: exits 0" [ "$rc" = 0 ]
-	ok "t12cert: no FAIL line" lacks "$L" "FAIL "
+	clean_rc t12cert "$rc" "$L"
 	ok "t12cert: TLS 1.3 refused (INFO)" has "$L" "INFO rest proto-tls1.3: refused"
 	ok "t12cert: forbidden suites refused" has "$L" "PASS rest cipher-forbidden: none of"
 	ok "t12cert: ... on the gRPC port too" has "$L" "PASS grpc cipher-forbidden: none of"
-	ok "t12cert: compression judged on TLS 1.2" has "$L" "PASS rest compression: off (the server chose none when offered compression)"
+	comp_off "t12cert (judged on TLS 1.2)" "$L" rest " (the server chose none when offered compression)"
 	ok "t12cert: renegotiation refused" has "$L" "PASS rest renegotiation: client-initiated renegotiation refused"
 	rc_of t12nocert
 	rc=$?
@@ -861,7 +941,7 @@ if [ -n "$P_HH" ]; then
 	ok "hellohf: a forbidden suite taken at hello is FAIL" has "$L" "FAIL rest cipher-forbidden: the server accepted ECDHE-ECDSA-AES128-SHA under TLS 1.2"
 	ok "hellohf: ... on the gRPC port too" has "$L" "FAIL grpc cipher-forbidden: the server accepted ECDHE-ECDSA-AES128-SHA under TLS 1.2"
 	ok "hellohf: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
-	ok "hellohf: compression still judged" has "$L" "PASS rest compression: off (the server chose none when offered compression)"
+	comp_off "hellohf (still judged)" "$L" rest " (the server chose none when offered compression)"
 	ok "hellohf: SUMMARY FAIL" has "$L" "SUMMARY tlsposture: FAIL"
 else
 	ok "the hello-then-handshake-failure fake starts" false
