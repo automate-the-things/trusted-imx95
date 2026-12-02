@@ -1,4 +1,5 @@
 # Private-pattern scan on pull_request_target: checks out the base only and greps the PR head commit's tree.
+# On push to main and on merge_group it greps that commit's own tree (the merge queue's commit for merge_group).
 # RELEASABILITY_PATTERNS is a secret of the main-only `releasability` environment; the job fails closed without it and on fork PRs.
 # Each secret line is class<TAB>regex; a match fails, printed as path and line only; a line carrying `lab-string-ok: <reason>` is waived.
 name: Releasability
@@ -10,10 +11,18 @@ on:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [main]
+  # The merge queue's commit (main plus the queued pull requests) is scanned
+  # too: ci.yml's Releasability job waits for this check run on it. No branch
+  # filter (the ruleset scopes the queue). The environment's deployment
+  # branch policy must admit gh-readonly-queue/main/* for this job to start.
+  merge_group:
+    types: [checks_requested]
 
+# A queue run has its own group per merge-group commit and is never
+# cancelled: the queue waits for its result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'merge_group' && format('mq-{0}', github.event.merge_group.head_sha) || github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 permissions:
   contents: read
@@ -30,10 +39,12 @@ jobs:
       contents: read
     steps:
       # pull_request_target checks out the base branch by default. The ref is
-      # named anyway so no edit can point it at the pull request.
+      # named anyway so no edit can point it at the pull request. A push or a
+      # merge-group run checks out its own commit (github.sha), the commit
+      # whose workflow file is running; nothing in the tree is run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.base.ref }}
+          ref: ${{ (github.event_name == 'push' || github.event_name == 'merge_group') && github.sha || github.event.pull_request.base.ref }}
           fetch-depth: 1
           persist-credentials: false
       - name: Releasability (private patterns)
@@ -41,7 +52,7 @@ jobs:
           RELEASABILITY_PATTERNS: ${{ secrets.RELEASABILITY_PATTERNS }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
         run: |
@@ -60,6 +71,11 @@ jobs:
             # The pull request's head, as objects only: nothing is checked
             # out or run.
             git -c protocol.version=2 fetch -q --no-tags --depth=1 origin "+refs/pull/${PR}/head:refs/remotes/pr/head" 2>/dev/null || true
+            isrev "$HEAD_SHA" || git fetch -q --no-tags --depth=1 origin "$HEAD_SHA" 2>/dev/null || true
+          elif [ "$EVENT" = merge_group ]; then
+            # The queue's commit is a commit of this repository (no fork, no
+            # pull request fields); it is the checkout, else fetched as objects.
+            [ -n "$HEAD_SHA" ] || { echo "::error::a merge_group run without its head commit"; exit 1; }
             isrev "$HEAD_SHA" || git fetch -q --no-tags --depth=1 origin "$HEAD_SHA" 2>/dev/null || true
           fi
           isrev "$HEAD_SHA" || { echo "::error::the head ${HEAD_SHA:0:12} cannot be read (moved on: the next synchronize run scans the new head)"; exit 1; }
