@@ -141,7 +141,7 @@ OP-TEE's own.
 - **RPMB ownership.** SPL runs this check before it starts BL31 and BL32,
   so it cannot reach OP-TEE's RPMB file system or the OP-TEE AVB trusted
   application that U-Boot proper uses for its rollback indexes
-  ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §4.3). It reads
+  ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md#rpmb)). It reads
   and writes the partition itself, as a second raw RPMB user. OP-TEE's RPMB
   file system takes the whole partition, and another raw writer is expected
   to corrupt it or be corrupted by it (rpmb-survey.md §7.2). The two would
@@ -308,7 +308,7 @@ SPL-level second container.
    Options: (a) yes, `CFG_RPMB_FS=y`; (b) no, REE-FS storage only.
    Recommendation: (a) if the board boots from eMMC and OP-TEE holds state
    of its own, with OP-TEE as the **only** RPMB owner, as
-   [rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §7.3 recommends.
+   [secure-key-handling/architecture.md](../secure-key-handling/architecture.md#rpmb) recommends.
    That excludes the SPL rollback index of §5.2, which writes RPMB directly
    before OP-TEE runs: the two are not supported together until a shared
    layout and a compatible key derivation are validated (§5.2). Under (a),
