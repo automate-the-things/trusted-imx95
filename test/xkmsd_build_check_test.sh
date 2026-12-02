@@ -131,6 +131,7 @@ tags="codec_cbor codec_json codec_msgpack pkcs8 frost ui"
 ldflags="-s -w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=2026-01-01T00:00:00Z"
 title="<title>xkms test console</title>"
 envline="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOAMD64=v1 GOARM64=v8.0 GOFLAGS= GOTOOLCHAIN=local"
+good_env="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true"
 good_sets=(-buildmode=exe -compiler=gc "-tags=${tags// /,}" -trimpath=true CGO_ENABLED=0 GOARCH=arm64 GOARM64=v8.0 GOOS=linux)
 
 # gen <file> [generator options...]: a binary with the good settings, the
@@ -211,7 +212,8 @@ check "a good xkmsd and xkmsctl pass every check" 0 \
 	"INFO buildinfo-path xkmsd got=example.invalid/cmd/xkmsd" "INFO buildinfo-deps xkmsd got=2" \
 	"INFO buildinfo-where xkmsd got=.go.buildinfo-section" \
 	"OK buildinfo-env xkmsctl got=" "INFO buildinfo-path xkmsctl got=example.invalid/cmd/xkmsctl" \
-	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info, 0 inconclusive"
+	"OK manifest-env manifest got=$good_env want=$good_env" \
+	"SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info, 0 inconclusive"
 expect "the good case prints no FAIL line" test "${OUT/FAIL /}" = "$OUT"
 
 case_dir ldflags-recorded --set="-ldflags=$ldflags"
@@ -242,7 +244,63 @@ check "CGO_ENABLED=1 fails" 1 "FAIL buildinfo-env xkmsd got=CGO_ENABLED=1 GOOS=l
 
 case_dir goarm --set=GOARM64=v9.0
 run python3 "$CHK" "$D"
-check "a GOARM64 other than the build's fails" 1 "FAIL buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v9.0 -trimpath=true"
+check "a GOARM64 other than the manifest's fails" 1 "FAIL buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v9.0 -trimpath=true"
+
+# The manifest's own env: and flags: values are checked against the board
+# settings and are what the binary is compared with: each case below changes
+# only the manifest, never the binary.
+case_dir menv-same
+drop_line "$D/manifest.txt" "env:" "env: $envline"
+run python3 "$CHK" "$D"
+check "a manifest env: equal to the board settings and the binary passes" 0 \
+	"OK manifest-env manifest got=$good_env want=$good_env" "OK buildinfo-env xkmsd got=$good_env want=$good_env"
+
+case_dir menv-cgo
+drop_line "$D/manifest.txt" "env:" "env: ${envline/CGO_ENABLED=0/CGO_ENABLED=1}"
+run python3 "$CHK" "$D"
+check "a manifest with CGO_ENABLED=1 fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=1 GOOS=linux" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=1 GOOS=linux"
+
+case_dir menv-goos
+drop_line "$D/manifest.txt" "env:" "env: ${envline/GOOS=linux/GOOS=windows}"
+run python3 "$CHK" "$D"
+check "a manifest with GOOS=windows fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=windows GOARCH=arm64" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=0 GOOS=windows"
+
+case_dir menv-goarch
+drop_line "$D/manifest.txt" "env:" "env: ${envline/GOARCH=arm64/GOARCH=amd64}"
+run python3 "$CHK" "$D"
+check "a manifest with GOARCH=amd64 fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=amd64" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=amd64"
+
+case_dir menv-nogoarm
+drop_line "$D/manifest.txt" "env:" "env: ${envline/GOARM64=v8.0 /}"
+run python3 "$CHK" "$D"
+check "a manifest env: without GOARM64 fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=(absent) -trimpath=true" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=(not-in-manifest) -trimpath=true"
+
+case_dir menv-goarm
+drop_line "$D/manifest.txt" "env:" "env: ${envline/GOARM64=v8.0/GOARM64=v9.0}"
+run python3 "$CHK" "$D"
+check "a manifest GOARM64 other than the build script's fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v9.0 -trimpath=true want=$good_env"
+
+case_dir mflags-notrimpath
+drop_line "$D/manifest.txt" "flags:" "flags: -buildvcs=false -tags '$tags' -ldflags '$ldflags'"
+run python3 "$CHK" "$D"
+check "a manifest flags: without -trimpath fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=(absent)" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=(not-in-manifest)"
+
+case_dir mflags-notags
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -ldflags '$ldflags'"
+run python3 "$CHK" "$D"
+check "a manifest flags: without -tags fails" 1 \
+	"FAIL buildinfo-tags xkmsd got=${tags// /,} want=(not-in-manifest)"
 
 case_dir tag --set="-tags=codec_cbor,codec_json,codec_msgpack,pkcs8,ui"
 run python3 "$CHK" "$D"
@@ -290,7 +348,7 @@ case_dir stripped --stripped
 run python3 "$CHK" "$D"
 check "a stripped binary with exact string headers is INCONCLUSIVE and exits 1" 1 \
 	"INCONCLUSIVE buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=exact-header" \
-	"SUMMARY xkmsd-build-check: 16 ok, 0 failed, 10 info, 1 inconclusive"
+	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info, 1 inconclusive"
 run python3 "$CHK" --accept-unbound-stamp "$D"
 check "--accept-unbound-stamp accepts the INCONCLUSIVE stamp" 0 \
 	"INCONCLUSIVE buildinfo-stamp xkmsd" "1 inconclusive (accepted)"
@@ -337,13 +395,14 @@ printf 'x' >>"$D/host/xkmsctl"
 run python3 "$CHK" "$D"
 check "a listed host/xkmsctl with a wrong hash fails" 1 "FAIL sha256 host/xkmsctl got="
 
-case_dir scriptdefault
-manifest "$D"
-drop_line "$D/manifest.txt" "env:" "env: CGO_ENABLED=0 GOOS=linux GOARCH=arm64"
+case_dir scriptgoarm
 printf '%s\n' 'GOARM64=v8.2' >"$TMP_ROOT/fake-build.sh"
 run python3 "$CHK" --script "$TMP_ROOT/fake-build.sh" "$D"
-check "GOARM64 comes from --script when the manifest's env lacks it" 1 \
-	"FAIL buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.2 -trimpath=true"
+check "the required GOARM64 is the one --script sets" 1 \
+	"FAIL manifest-env manifest got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.2 -trimpath=true"
+printf '%s\n' 'true' >"$TMP_ROOT/fake-build.sh"
+run python3 "$CHK" --script "$TMP_ROOT/fake-build.sh" "$D"
+check "a --script that sets no GOARM64 exits 2" 2 "no GOARM64 in"
 
 # Inputs the checker cannot judge: exit 2, nothing on stdout.
 case_dir nocommit

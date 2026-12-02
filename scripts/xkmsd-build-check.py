@@ -67,6 +67,10 @@ FLAGS_OFFSET = 15
 FLAGS_VERSION_INL = 0x2
 
 REQUIRED_KEYS = ("go-xkms-commit", "version", "go-pinned", "go-version", "env", "flags", "sha256")
+# Build settings the board requires, in report order; GOARM64's value is the one
+# the build script sets (script_goarm64), the others are fixed.
+ENV_KEYS = ("CGO_ENABLED", "GOOS", "GOARCH", "GOARM64", "-trimpath")
+BOARD_ENV = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64", "-trimpath": "true"}
 
 
 class Unusable(Exception):
@@ -388,7 +392,7 @@ def read_manifest(path):
 
 
 def flag_values(flags):
-    """-tags and -ldflags of the manifest's flags: line (shell-quoted)."""
+    """-tags, -ldflags and -trimpath of the manifest's flags: line (shell-quoted)."""
     try:
         words = shlex.split(flags)
     except ValueError as exc:
@@ -400,19 +404,24 @@ def flag_values(flags):
                 out[name] = words[i + 1]
             elif w.startswith(name + "="):
                 out[name] = w[len(name) + 1 :]
+        if w == "-trimpath":
+            out["-trimpath"] = "true"
+        elif w.startswith("-trimpath="):
+            out["-trimpath"] = w[len("-trimpath=") :]
     return out
 
 
-def script_defaults(path):
-    """GOARM64 and the default tag list of the build script, read as text."""
+def script_goarm64(path):
+    """The GOARM64 the build script sets, read as text: the board's required value."""
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except OSError as exc:
         raise Unusable("cannot read build script %s: %s" % (path, exc.strerror)) from None
     goarm = re.search(r"\bGOARM64=([^\s\"']+)", text)
-    tags = re.search(r"tags=\$\{XKMSD_TAGS:-([^}]*)\}", text)
-    return (goarm.group(1) if goarm else None), (tags.group(1).split() if tags else None)
+    if goarm is None:
+        raise Unusable("no GOARM64 in %s" % path)
+    return goarm.group(1)
 
 
 def stamp_of(ldflags):
@@ -475,7 +484,8 @@ def check_binary(rep, name, elf, info, exp):
     rep.cmp("buildinfo-go", name, vers, exp["go-pinned"])
 
     got_tags = s["-tags"].split(",") if "-tags" in s else []
-    rep.cmp("buildinfo-tags", name, ",".join(got_tags) or "(absent)", ",".join(exp["tags"]))
+    want_tags = ",".join(exp["tags"]) if exp["tags"] is not None else "(not-in-manifest)"
+    rep.cmp("buildinfo-tags", name, ",".join(got_tags) or "(absent)", want_tags)
 
     if "-ldflags" in s:
         rep.cmp("buildinfo-ldflags", name, repr(s["-ldflags"]), repr(exp["ldflags"]))
@@ -505,11 +515,11 @@ def check_binary(rep, name, elf, info, exp):
     rep.add(status, "buildinfo-stamp", name,
             got if manifest_ok else got + ";manifest-ldflags-lacks-stamp", want_stamp)
 
-    env_keys = ("CGO_ENABLED", "GOOS", "GOARCH", "GOARM64", "-trimpath")
-    want_env = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64", "GOARM64": exp["goarm64"], "-trimpath": "true"}
+    # The binary against the manifest's own values: a value the manifest does not
+    # record is never filled in, so it cannot match.
     rep.cmp("buildinfo-env", name,
-            " ".join("%s=%s" % (k, s.get(k, "(absent)")) for k in env_keys),
-            " ".join("%s=%s" % (k, want_env[k]) for k in env_keys))
+            " ".join("%s=%s" % (k, s.get(k, "(absent)")) for k in ENV_KEYS),
+            " ".join("%s=%s" % (k, exp["env"].get(k) or "(not-in-manifest)") for k in ENV_KEYS))
 
     vcs = [k for k, _ in settings if k == "vcs" or k.startswith("vcs.")]
     rep.cmp("buildinfo-vcs", name, ",".join(vcs) or "none", "none")
@@ -545,8 +555,8 @@ def main(argv=None):
     )
     ap.add_argument("builddir", help="build directory holding xkmsd, xkmsctl and manifest.txt")
     ap.add_argument("--script", default=os.path.join(here, "scripts", "xkms", "xkmsd-build.sh"),
-                    help="build script read as text (never run) for GOARM64 and the tag list when the "
-                    "manifest lacks them (default: scripts/xkms/xkmsd-build.sh of this repository)")
+                    help="build script read as text (never run) for the GOARM64 the board requires "
+                    "(default: scripts/xkms/xkmsd-build.sh of this repository)")
     ap.add_argument("--accept-unbound-stamp", action="store_true",
                     help="exit 0 when the only non-OK check is an INCONCLUSIVE buildinfo-stamp: a stripped "
                     "binary (-ldflags -s) whose commit and version cannot be bound to main.GitCommit and "
@@ -566,17 +576,15 @@ def main(argv=None):
             env = dict(w.split("=", 1) for w in shlex.split(keys["env"]) if "=" in w)
         except ValueError as exc:
             raise Unusable("manifest env: line does not parse (%s)" % exc) from None
-        goarm64, tags = env.get("GOARM64"), (fv["-tags"].split() if "-tags" in fv else None)
-        if goarm64 is None or tags is None:
-            s_goarm, s_tags = script_defaults(args.script)
-            goarm64 = goarm64 if goarm64 is not None else s_goarm
-            tags = tags if tags is not None else s_tags
-            if goarm64 is None or tags is None:
-                raise Unusable("no GOARM64 or tag list in the manifest or in %s" % args.script)
         if "-ldflags" not in fv:
             raise Unusable("manifest flags: line has no -ldflags")
+        board = dict(BOARD_ENV, GOARM64=script_goarm64(args.script))
+        # What the manifest itself records, absent values left absent.
+        recorded = {k: env.get(k) for k in ENV_KEYS if k != "-trimpath"}
+        recorded["-trimpath"] = fv.get("-trimpath")
         exp = {"commit": keys["go-xkms-commit"], "version": keys["version"], "go-pinned": keys["go-pinned"],
-               "tags": tags, "ldflags": fv["-ldflags"], "goarm64": goarm64, "shas": shas}
+               "tags": fv["-tags"].split() if "-tags" in fv else None, "ldflags": fv["-ldflags"],
+               "env": recorded, "shas": shas}
         host_listed = "host/xkmsctl" in shas or "host-xkmsctl" in keys
         host = os.path.join(d, "host", "xkmsctl")
         if host_listed and not os.path.isfile(host):
@@ -598,6 +606,10 @@ def main(argv=None):
         return 2
 
     rep = Report()
+    # The manifest's recorded settings against the board's required ones.
+    rep.cmp("manifest-env", "manifest",
+            " ".join("%s=%s" % (k, recorded[k] if recorded[k] is not None else "(absent)") for k in ENV_KEYS),
+            " ".join("%s=%s" % (k, board[k]) for k in ENV_KEYS))
     for name, elf, info in loaded:
         check_binary(rep, name, elf, info, exp)
         if name == "xkmsd":
