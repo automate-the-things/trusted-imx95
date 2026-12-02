@@ -515,16 +515,89 @@ def append_applies(append_base, recipe_base):
 
 
 def normalise_repo(url):
-    """host (lower case) and path of a URL, without scheme, user, port,
-    ;parameters, trailing slash or .git."""
+    """host (lower case), port when given, and path of a URL, without scheme,
+    user, ;parameters (src_uri_checks reads those), trailing slash or .git."""
     url = url.split(";", 1)[0]
-    m = re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::\d+)?(/.*)?", url)
+    m = re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(:\d+)?(/.*)?", url)
     if not m:
         return None
-    path = (m.group(2) or "").rstrip("/")
+    path = (m.group(3) or "").rstrip("/")
     if path.endswith(".git"):
         path = path[:-4]
-    return m.group(1).lower() + path
+    return m.group(1).lower() + (m.group(2) or "") + path
+
+
+# The git URL parameters the check resolves. Any other parameter (subpath=,
+# destsuffix=, usehead=, bareclone=, nocheckout=, lfs=, user=, ...) changes
+# what is fetched or where it lands in ways the check does not follow: FAIL.
+GIT_PARAMS = ("protocol", "branch", "name", "rev", "tag", "nobranch")
+
+
+def src_uri_checks(value, where, lock, rep):
+    """The repo, srcrev and srcbranch rules on the library's SRC_URI: exactly
+    one entry, a git:// URL naming ELE_REPO's host and path over its scheme,
+    on branch=ELE_BRANCH, with no parameter that selects another revision."""
+    entries = value.split()
+    gits = [u for u in entries if re.match(r"git://", u)]
+    for u in entries:
+        if u not in gits:
+            rep.add("FAIL", "repo", f"SRC_URI at {where} has {u}, not a git:// URL: the "
+                    f"lock pins one git commit, and a patch, archive, file or submodule "
+                    f"fetch beside it changes the source the build compiles")
+    if len(gits) != 1:
+        rep.add("FAIL", "repo", f"SRC_URI at {where} has {len(gits)} git URLs, not one: "
+                f"{' '.join(gits) or 'none'}")
+        return
+    url = gits[0]
+    params, bad = {}, []
+    for p in url.split(";")[1:]:
+        if not p:
+            continue
+        k, eq, v = p.partition("=")
+        if not eq:
+            bad.append(f"{p} (no value)")
+        elif k in params:
+            bad.append(f"{k}= given twice")
+        elif k not in GIT_PARAMS:
+            bad.append(f"{p} (a parameter the check does not resolve)")
+        params[k] = v
+    for b in bad:
+        rep.add("FAIL", "repo", f"SRC_URI at {where}: {b} in {url}")
+
+    want = normalise_repo(lock["ELE_REPO"])
+    got = normalise_repo(url)
+    scheme = lock["ELE_REPO"].split("://", 1)[0].lower()
+    proto = params.get("protocol", "git")
+    if got != want:
+        rep.add("FAIL", "repo", f"ELE_REPO {lock['ELE_REPO']} names {want}, SRC_URI at "
+                f"{where} names {got} ({url})")
+    elif proto != scheme:
+        rep.add("FAIL", "repo", f"ELE_REPO {lock['ELE_REPO']} is fetched over {scheme}, "
+                f"SRC_URI at {where} over protocol={proto} ({url})")
+    elif not bad:
+        rep.add("PASS", "repo", f"ELE_REPO {lock['ELE_REPO']} and SRC_URI at {where} name "
+                f"{want} over {scheme}")
+
+    if "name" in params:
+        rep.add("FAIL", "srcrev", f"SRC_URI at {where} names its fetcher ({params['name']}): "
+                f"BitBake takes the revision from SRCREV_<name>; the check compares "
+                f"SRCREV only")
+    if "tag" in params:
+        rep.add("FAIL", "srcrev", f"SRC_URI at {where} has tag={params['tag']}: BitBake "
+                f"resolves the tag at fetch time, not ELE_COMMIT {lock['ELE_COMMIT']}")
+    if "rev" in params and params["rev"] != lock["ELE_COMMIT"]:
+        rep.add("FAIL", "srcrev", f"SRC_URI at {where} has rev={params['rev']}: BitBake "
+                f"fetches it in place of SRCREV; ELE_COMMIT is {lock['ELE_COMMIT']}")
+    if "nobranch" in params:
+        rep.add("FAIL", "srcbranch", f"SRC_URI at {where} has nobranch={params['nobranch']}: "
+                f"BitBake does not check that the revision is on ELE_BRANCH "
+                f"{lock['ELE_BRANCH']}")
+    if "branch" not in params:
+        rep.add("FAIL", "srcbranch", f"SRC_URI at {where} has no branch=: BitBake takes "
+                f"its default branch, not ELE_BRANCH {lock['ELE_BRANCH']}")
+    elif params["branch"] != lock["ELE_BRANCH"]:
+        rep.add("FAIL", "srcbranch", f"ELE_BRANCH is {lock['ELE_BRANCH']}, SRC_URI at "
+                f"{where} has branch={params['branch']}")
 
 
 # --- the checks ----------------------------------------------------------------
@@ -659,23 +732,7 @@ def recipe_checks(lock, header, meta_imx, meta_freescale, rep):
             rep.add("INFO", "repo", "SRC_URI is not set in the meta-imx bbappend; give "
                     "--meta-freescale to read the base recipe's")
         else:
-            gits = [u for u in value.split() if re.match(r"(git|gitsm)://", u)]
-            want = normalise_repo(lock["ELE_REPO"])
-            names = [p[len("name="):] for g in gits for p in g.split(";")[1:]
-                     if p.startswith("name=")]
-            if names:
-                rep.add("FAIL", "srcrev", f"SRC_URI at {s.where} names its fetcher "
-                        f"({', '.join(names)}): BitBake takes the revision from "
-                        f"SRCREV_<name>; the check compares SRCREV only")
-            if len(gits) != 1:
-                rep.add("FAIL", "repo", f"SRC_URI at {s.where} has {len(gits)} git URLs, "
-                        f"not one: {' '.join(gits) or 'none'}")
-            elif normalise_repo(gits[0]) == want:
-                rep.add("PASS", "repo", f"ELE_REPO {lock['ELE_REPO']} and SRC_URI at "
-                        f"{s.where} name {want}")
-            else:
-                rep.add("FAIL", "repo", f"ELE_REPO {lock['ELE_REPO']} names {want}, SRC_URI "
-                        f"at {s.where} names {normalise_repo(gits[0])} ({gits[0]})")
+            src_uri_checks(value, s.where, lock, rep)
 
     if meta_freescale:
         value, s, key = rec.get("PLAT", overrides_ok=True)

@@ -396,6 +396,44 @@ both
 only_fail "another organisation FAILs repo" repo
 check "repo names both" 1 "example.org/Org/libenclave" "example.org/Other/libenclave"
 
+# uri_fail <case> <include text> <check> <expected output>: the library's
+# SRC_URI is one git:// URL on ELE_REPO over its scheme, on branch=ELE_BRANCH,
+# with no parameter that selects another revision or tree.
+uri_fail() {
+	new_case "$1"
+	put "$C/mf/$RECIPE_INC" "$2"
+	both
+	only_fail "$1 FAILs $3" "$3"
+	check "$1 is named" 1 "$4"
+}
+# shellcheck disable=SC2016 # recipe text, not a shell expansion
+BR=';branch=${SRCBRANCH}'
+GITURL='git://Example.ORG/Org/libenclave.git;protocol=https'
+uri_fail uri-rev "${INC_T//"$BR"/;rev=@OLD@$BR}" srcrev "has rev=$OLD"
+uri_fail uri-tag "${INC_T//"$BR"/;tag=v1.0$BR}" srcrev "has tag=v1.0"
+uri_fail uri-branch "${INC_T//"$BR"/;branch=lf-0.0.1_0.0.0}" srcbranch \
+	"ELE_BRANCH is lf-$REL, SRC_URI at meta-freescale:$RECIPE_INC:2 has branch=lf-0.0.1_0.0.0"
+uri_fail uri-no-branch "${INC_T//"$BR"/}" srcbranch "has no branch="
+uri_fail uri-nobranch "${INC_T//"$BR"/;nobranch=1$BR}" srcbranch "has nobranch=1"
+uri_fail uri-patch "${INC_T//"$BR"/$BR file://0001-fix.patch}" repo "has file://0001-fix.patch, not a git:// URL"
+uri_fail uri-tarball "${INC_T//"$BR"/$BR https://example.org/libenclave-1.0.tar.gz}" repo \
+	"has https://example.org/libenclave-1.0.tar.gz, not a git:// URL"
+uri_fail uri-gitsm "${INC_T//"git://Example"/gitsm://Example}" repo "has 0 git URLs"
+uri_fail uri-subpath "${INC_T//"$BR"/;subpath=src$BR}" repo "subpath=src (a parameter the check does not resolve)"
+uri_fail uri-destsuffix "${INC_T//"$BR"/;destsuffix=other$BR}" repo "destsuffix=other"
+uri_fail uri-usehead "${INC_T//"$BR"/;usehead=1$BR}" repo "usehead=1"
+uri_fail uri-dup "${INC_T//"$BR"/;branch=lf-0.0.1_0.0.0$BR}" repo "branch= given twice"
+uri_fail uri-no-value "${INC_T//"$BR"/;nocheckout$BR}" repo "nocheckout (no value)"
+uri_fail uri-protocol "${INC_T//protocol=https/protocol=ssh}" repo "over protocol=ssh"
+uri_fail uri-no-protocol "${INC_T//";protocol=https"/}" repo "over protocol=git"
+uri_fail uri-port "${INC_T//"$GITURL"/git://example.org:8443/Org/libenclave.git;protocol=https}" repo \
+	"names example.org:8443/Org/libenclave"
+
+new_case uri-rev-pinned
+put "$C/mf/$RECIPE_INC" "${INC_T//"$BR"/;rev=@SR@$BR}"
+both
+check "rev= equal to ELE_COMMIT passes" 0 "PASS srcrev" "PASS repo" "SUMMARY ele-lib-pins: PASS"
+
 new_case no-src-uri
 put "$C/mf/$RECIPE_INC" "${INC_T//SRC_URI = /DOC_URI = }"
 both
