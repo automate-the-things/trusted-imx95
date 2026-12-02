@@ -85,9 +85,14 @@ The pad's internal pull-up holds the line high; the closed switch pulls it to GN
 | Lid open (switch open) | `1` |
 | Wire cut or pulled off | `1` |
 | No switch fitted | `1` |
+| Signal wire shorted to GND, or to the GND wire | `0` |
+| Switch contact stuck closed | `0` |
 
-Every fault of the wiring reads like an open lid, so a cut wire never hides an
-opening. The detector records the raw level only (`case_switch.level`); that `1` means
+Only an open circuit is guaranteed to read like an open lid: a cut or
+unplugged wire, or no switch fitted, never hides an opening. Other faults can:
+a short between the two wires, the signal shorted to ground anywhere, or a
+contact that is stuck closed (welded, jammed or bridged) all hold the line at
+`0`, and a lid opening is then not seen. This wiring does not detect them. The detector records the raw level only (`case_switch.level`); that `1` means
 "open" is this wiring's meaning, applied by whatever reads the record.
 
 ## Not confirmed

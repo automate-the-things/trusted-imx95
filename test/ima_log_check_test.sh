@@ -313,6 +313,8 @@ for fmt in "" "--format ascii" "--format binary"; do
 	# shellcheck disable=SC2086
 	run python3 "$CHK" check --log "$T/empty.txt" $fmt
 	check "an empty list exits 2 (${fmt:-format auto-detected})" 2 "empty.txt: the list is empty"
+	expect "an empty list is a finding, not a traceback (${fmt:-format auto-detected})" \
+		[ "$(grep -c Traceback <<<"$OUT")" = 0 ]
 done
 run python3 "$CHK" check --log "$T/good.txt" --require /usr/bin/xkmsd
 check "--require without --manifest exits 2" 2 "--require needs --manifest"
