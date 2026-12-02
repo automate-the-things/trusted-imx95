@@ -1741,6 +1741,32 @@ check "releasability.yml: an unknown class fails" 1 "pattern line 1 has an unkno
 relpat=$relpat_keep
 run rel push 0123456789abcdef0123456789abcdef01234567
 check "releasability.yml: a head that cannot be read fails" 1 "cannot be read"
+# The scan's digest, for ci.yml's merge_group gate: patterns (a PBKDF2, never
+# the patterns), the script, and the checkout's .gitattributes files.
+reldg() { sed -n 's/^::notice title=releasability-scan:://p' <<<"$OUT"; }
+relattrs() { git -C "$rr" ls-tree -r -z HEAD | { grep -z -E $'[\t/]\\.gitattributes$' || true; } | sha256sum | cut -c1-64; }
+run rel push "$RC0"
+reld1=$(reldg)
+expect "releasability.yml: the scan publishes its digest" \
+	grep -qxE "patterns=[0-9a-f]{64} code=[0-9a-f]{64} attrs=$(relattrs)" <<<"$reld1"
+novalue "releasability.yml: the digest holds no pattern"
+relsha=$(printf 'host-[0-9]+\\.corp\\.example\n' | sha256sum | cut -c1-64)
+if [[ "$reld1" == *"$relsha"* ]]; then fail "releasability.yml: the pattern digest is not a plain sha256" "$reld1"; else pass "releasability.yml: the pattern digest is not a plain sha256"; fi
+run rel pull_request_target "$RC0"
+expect "releasability.yml: one pattern set, script and checkout give one digest" test "$(reldg)" = "$reld1"
+relpat=$(printf 'lab-host\thost-[0-9]+\\.corp\\.example\nlab-host\tother\n')
+run rel push "$RC0"
+reld2=$(reldg)
+expect "releasability.yml: another pattern set gives another pattern digest, the same script digest" \
+	test "${reld2%% *}" != "${reld1%% *}" -a "${reld2#* }" = "${reld1#* }"
+relpat=$relpat_keep
+printf '*.txt -diff\n' >"$rr/.gitattributes"
+rg add -A && rg commit -qm attrs
+run rel push "$RC0"
+reld3=$(reldg)
+expect "releasability.yml: the checkout's .gitattributes files are in the digest" \
+	test "${reld3##* }" = "attrs=$(relattrs)" -a "${reld3##* }" != "${reld1##* }"
+rg checkout -q "$RBAD"
 
 # ci.yml's releasability job, against a stub forge API: it needs the scan's
 # own status, from pull_request_target, success and the newest of its context.
@@ -1896,6 +1922,8 @@ case $url in
 */git/matching-refs/heads/gh-readonly-queue/main/) r=refs ;;
 */pulls/*) r=pull-${url##*/} ;;
 */actions/workflows/releasability.yml/runs\?head_sha=*) q=${url#*head_sha=}; r=runs-${q%%&*}-${q#*event=}; r=${r%%&*} ;;
+*/actions/runs/*/jobs\?per_page=100) q=${url%/jobs\?*}; r=jobs-${q##*/} ;;
+*/check-runs/*/annotations\?per_page=100) q=${url%/annotations\?*}; r=ann-${q##*/} ;;
 *) r=none ;;
 esac
 f=$MQ_ROUTES/$r
@@ -2111,6 +2139,184 @@ relbase=404
 run mqgate "$M11" 11
 check "ci.yml releasability: merge_group on a base without releasability.yml is the bootstrap" 0 "OK   bootstrap: no releasability.yml at ${MB:0:12}"
 relbase=
+# What the scan sees (Codex, round 4 on #366): the parents' scans are reused
+# only where git grep -I reads the queue commit's files as it read them on
+# the parents. Each case is one pull request queued alone, both scans
+# successful.
+mqone() { # mqone <pr> <base> <head> <queue commit>
+	rm -f "$mqr"/*
+	route refs "200 [$(qref "$1" "$2" "$4")]"
+	route "pull-$1" "$(pull "$1" "$3")"
+	route "runs-$3-pull_request_target" "$(ok "$3" pull_request_target)"
+	route "runs-$2-push" "$(ok "$2" push)"
+}
+mqcommit() { # mqcommit <branch> <from> <message>: commits the index on a new branch; prints its sha
+	mg checkout -q -b "$1" "$2" && mg add -A && mg commit -qm "$3" && mg rev-parse HEAD
+}
+mqreset
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group passes a line merge with no attribute or binary change" 0 \
+	"merge_group: the .gitattributes files of all 3 commits read are the base's" "OK   merge_group:"
+# The Codex case: #31's file is -diff (binary) in .gitattributes, so its
+# scan skipped it; main drops the attribute; the merge holds it as text.
+mg checkout -q -b va0 "$MB"
+printf 'secret.txt -diff\n' >"$mq/.gitattributes"
+mg add -A && mg commit -qm attrs
+MA0=$(mg rev-parse HEAD)
+printf 'see host-17.corp.example\n' >"$mq/secret.txt"
+MAH=$(mqcommit va-head "$MA0" pr31)
+mg checkout -q va0
+mg rm -q .gitattributes
+mg commit -qm 'main drops the attribute'
+MAB=$(mg rev-parse HEAD)
+MAQ=$(sq "$MAB" "$MAH")
+mqone 31 "$MAB" "$MAH" "$MAQ"
+run mqgate "$MAQ" 31
+check "ci.yml releasability: merge_group fails a head whose file its scan skipped by an attribute main dropped" 1 \
+	"FAIL merge_group: #31's head ${MAH:0:12} and the base ${MAB:0:12} differ in their .gitattributes files" \
+	"land it another way (an owner bypass)"
+# A pull request that adds a .gitattributes file, at the top or below.
+mg checkout -q main
+printf '*.dat binary\n' >"$mq/.gitattributes"
+MGH=$(mqcommit vg-head "$MB" pr32)
+MGQ=$(sq "$MB" "$MGH")
+mqone 32 "$MB" "$MGH" "$MGQ"
+run mqgate "$MGQ" 32
+check "ci.yml releasability: merge_group fails a pull request that changes .gitattributes" 1 \
+	"FAIL merge_group: the queue commit ${MGQ:0:12} and the base ${MB:0:12} differ in their .gitattributes files"
+mg checkout -q main
+mkdir -p "$mq/docs"
+printf '*.md -diff\n' >"$mq/docs/.gitattributes"
+MGH2=$(mqcommit vg2-head "$MB" pr33)
+MGQ2=$(sq "$MB" "$MGH2")
+mqone 33 "$MB" "$MGH2" "$MGQ2"
+run mqgate "$MGQ2" 33
+check "ci.yml releasability: merge_group fails a .gitattributes change in any directory" 1 \
+	"the queue commit ${MGQ2:0:12} and the base ${MB:0:12} differ in their .gitattributes files"
+# Main and the pull request add the same .gitattributes: the merge base differs.
+mg checkout -q main
+printf '*.bin -diff\n' >"$mq/.gitattributes"
+MSB=$(mqcommit vs-base "$MB" 'main adds attributes')
+mg checkout -q main
+printf '*.bin -diff\n' >"$mq/.gitattributes"
+printf 'c\n' >"$mq/c.txt"
+MSH=$(mqcommit vs-head "$MB" pr34)
+MSQ=$(sq "$MSB" "$MSH")
+mqone 34 "$MSB" "$MSH" "$MSQ"
+run mqgate "$MSQ" 34
+check "ci.yml releasability: merge_group fails when the merge base's .gitattributes differ from both sides" 1 \
+	"FAIL merge_group: the merge base of #34's head and ${MSB:0:12}, ${MB:0:12} and the base ${MSB:0:12} differ"
+# Binary on a side (a NUL in git's first 8000 bytes), text in the merge.
+# git's own merge never merges such a file (it conflicts), so these merges
+# take a merge driver that forces text, as another merge engine might; the
+# job merges with the same driver, through the environment.
+txm() {
+	GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=merge.default GIT_CONFIG_VALUE_0=txm \
+		GIT_CONFIG_KEY_1=merge.txm.driver GIT_CONFIG_VALUE_1='diff3 -m -a %A %O %B >%A.m && mv %A.m %A' "$@"
+}
+mg checkout -q main
+printf '\0\nl1\nl2\nl3\nl4\n' >"$mq/d.dat"
+MN0=$(mqcommit vn0 "$MB" 'a binary file')
+printf '\0\nl1\nl2\nl3\nl4\nsee host-17.corp.example\n' >"$mq/d.dat"
+MNH=$(mqcommit vn-head "$MN0" pr35)
+mg checkout -q vn0
+printf 'l1\nl2\nl3\nl4\n' >"$mq/d.dat"
+MNB=$(mqcommit vn-base "$MN0" 'main makes it text')
+MNQ=$(txm sq "$MNB" "$MNH")
+mqone 35 "$MNB" "$MNH" "$MNQ"
+run mqgate "$MNQ" 35
+check "ci.yml releasability: merge_group: git's own merge of a side with a NUL conflicts" 1 \
+	"FAIL #35's head ${MNH:0:12} does not merge cleanly onto ${MNB:0:12}"
+txm run mqgate "$MNQ" 35
+check "ci.yml releasability: merge_group fails a file binary in the head's scan and text in the merge" 1 \
+	"FAIL merge_group: ${MNQ:0:12} merges ${MNB:0:12} and #35's head ${MNH:0:12} into text files that are binary on a side" \
+	"so no scan read all their lines: d.dat."
+mg checkout -q vn0
+printf 'l1\nl2\nl3\nl4\n' >"$mq/d.dat"
+MNH2=$(mqcommit vn2-head "$MN0" pr36)
+mg checkout -q vn0
+printf '\0\nl1\nl2\nl3\nl4\nsee host-17.corp.example\n' >"$mq/d.dat"
+MNB2=$(mqcommit vn2-base "$MN0" 'main adds to the binary file')
+MNQ2=$(txm sq "$MNB2" "$MNH2")
+mqone 36 "$MNB2" "$MNH2" "$MNQ2"
+txm run mqgate "$MNQ2" 36
+check "ci.yml releasability: merge_group fails a file binary in the base's scan and text in the merge" 1 \
+	"into text files that are binary on a side" "read all their lines: d.dat."
+mg checkout -q vn0
+printf '\0\nother\n' >"$mq/d.dat"
+MNH3=$(mqcommit vn3-head "$MN0" pr37)
+MNQ3=$(sq "$MN0" "$MNH3")
+mqone 37 "$MN0" "$MNH3" "$MNQ3"
+run mqgate "$MNQ3" 37
+check "ci.yml releasability: merge_group passes a binary file one side alone changes" 0 "OK   merge_group:"
+mg checkout -q main
+# The scans' digests. A base whose releasability.yml publishes one needs
+# every scan's: one pattern digest, one script digest, the base's attributes.
+mkdir -p "$mq/.github/workflows"
+# shellcheck disable=SC2016 # the fixture's text
+printf 'echo "::notice title=releasability-scan::patterns=$pd code=$sd attrs=$ad"\n' >"$mq/.github/workflows/releasability.yml"
+MDB=$(mqcommit vd-base "$MB" 'releasability.yml with the digest')
+printf 'one, on 38\ntwo\nthree, on main\n' >"$mq/a.txt"
+MDH=$(mqcommit vd-head "$MDB" pr38)
+MDQ=$(sq "$MDB" "$MDH")
+mg checkout -q main
+mqattrs() { git -C "$mq" ls-tree -r -z "$1" | { grep -z -E $'[\t/]\\.gitattributes$' || true; } | sha256sum | cut -c1-64; }
+mqdg() { printf 'patterns=%064d code=%064d attrs=%s' "$1" "$2" "${3:-$(mqattrs "$MDB")}"; } # mqdg <p> <c> [attrs]
+scanroute() { # scanroute <run id> <annotations reply>: the run's one Releasability job, id 100 + run
+	route "jobs-$1" "200 {\"jobs\":[{\"id\":$((100 + $1)),\"name\":\"Releasability\"}]}"
+	route "ann-$((100 + $1))" "$2"
+}
+note() { printf '200 [{"title":"releasability-scan","message":"%s","annotation_level":"notice"}]' "$1"; }
+mqd() { # mqd <head's annotations reply> [base's]: #38 queued alone on MDB, both scans successful
+	mqone 38 "$MDB" "$MDH" "$MDQ"
+	route "runs-$MDH-pull_request_target" "$(wr "$MDH" pull_request_target 41 completed '"success"')"
+	route "runs-$MDB-push" "$(wr "$MDB" push 42 completed '"success"')"
+	scanroute 41 "$1"
+	scanroute 42 "${2:-$(note "$(mqdg 1 2)")}"
+}
+mqd "$(note "$(mqdg 1 2)")"
+run mqgate "$MDQ" 38
+check "ci.yml releasability: merge_group passes scans with one pattern digest, one script digest and the base's attributes" 0 \
+	"merge_group: all 2 scans read the same patterns, script and attributes" "OK   merge_group:"
+expect "ci.yml releasability: merge_group reads each scan's digest from its run's job" \
+	grep -qxF "url https://api.github.example/repos/o/r/check-runs/141/annotations?per_page=100" "$TMP_ROOT/mq.log"
+mqd "$(note "$(mqdg 3 2)")"
+run mqgate "$MDQ" 38
+check "ci.yml releasability: merge_group fails scans of different pattern sets" 1 \
+	"FAIL merge_group: the scans of #38's head ${MDH:0:12} and the base ${MDB:0:12} read different private pattern sets"
+mqd "$(note "$(mqdg 1 4)")"
+run mqgate "$MDQ" 38
+check "ci.yml releasability: merge_group fails scans of different scan scripts" 1 "ran different scan scripts"
+mqd "$(note "$(mqdg 1 2 "$(mqattrs "$MA0")")")"
+run mqgate "$MDQ" 38
+check "ci.yml releasability: merge_group fails a scan that read other attributes than the base's" 1 \
+	"FAIL merge_group: the scan of #38's head ${MDH:0:12} read .gitattributes files other than the base's"
+mqd '200 []'
+run mqgate "$MDQ" 38
+check "ci.yml releasability: merge_group fails a scan that published no digest" 1 \
+	"FAIL the scan digest of #38's head ${MDH:0:12} (run 41) cannot be read"
+mqd "$(note "$(mqdg 1 2)")" '500 {}'
+run mqgate "$MDQ" 38
+check "ci.yml releasability: merge_group fails a digest it cannot read" 1 "FAIL the scan digest of the base ${MDB:0:12} (run 42) cannot be read"
+mqd "200 [{\"title\":\"releasability-scan\",\"message\":\"$(mqdg 1 2)\"},{\"title\":\"releasability-scan\",\"message\":\"$(mqdg 3 2)\"}]"
+run mqgate "$MDQ" 38
+check "ci.yml releasability: merge_group fails a run with two digests" 1 "FAIL the scan digest of #38's head"
+mqd "$(note "patterns=1 code=2 attrs=3")"
+run mqgate "$MDQ" 38
+check "ci.yml releasability: merge_group fails a malformed digest" 1 "FAIL the scan digest of #38's head"
+mqreset
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group on a base whose releasability.yml publishes no digest reads none" 0 \
+	"::notice::bootstrap: the releasability.yml of ${MB:0:12} publishes no scan digest" "OK   merge_group:"
+expect "ci.yml releasability: merge_group reads no digest on that base" \
+	test "$(grep -c '/jobs?' "$TMP_ROOT/mq.log")" = 0
+# shellcheck disable=SC2016 # the workflow's text
+relsame() { # the gate's attribute digest is the scan's, and releasability.yml publishes the digest the gate reads
+	local d=$'grep -z -E $\'[\\t/]\\\\.gitattributes$\''
+	grep -qF "$d" "$rel" && grep -qF "$d" "$ROOT/.github/workflows/ci.yml" &&
+		grep -qF 'echo "::notice title=releasability-scan::patterns=$pd code=$sd attrs=$ad"' "$rel"
+}
+expect "releasability.yml and ci.yml: one attribute digest, and the scan publishes the digest the gate reads" relsame
 # The job, as written.
 # shellcheck disable=SC2016 # workflow expressions, not shell ones
 mgbase='BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}'

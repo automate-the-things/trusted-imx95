@@ -4284,7 +4284,13 @@ jobs:
   # the queue's base by its push run on main. A queue commit whose parent is
   # another queued entry is read the same way, down to the base. The scan
   # matches a line's text, and a clean merge holds only lines of its two
-  # sides, so the merge holds no match that neither side holds.
+  # sides, so the merge holds no match that neither side holds, provided the
+  # scan reads each file as it read it on that side: every .gitattributes
+  # file must be the base's in each commit read, a file merged from both
+  # sides that is text must be text on both, and every scan must publish
+  # the same pattern digest and script digest and the base's attributes
+  # (see the step). Otherwise it fails, and the pull request lands another
+  # way.
   releasability:
     name: Releasability [the private-pattern scan's status]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # v1.48
@@ -4391,7 +4397,7 @@ jobs:
             # The chain: the queue's commit, then each parent that a queue ref
             # points at (a pull request queued ahead), then the base. At most
             # max entries, the ruleset's merge limit; more fails.
-            max=5 cur=$HEAD_SHA heads=() names=() p=''
+            max=5 cur=$HEAD_SHA heads=() names=() p='' steps=() acs=() alab=()
             while :; do
               [ "${#heads[@]}" -lt "$max" ] || { echo "FAIL more than $max queued pull requests below ${HEAD_SHA:0:12}"; exit 1; }
               get "$GH_API/pulls/$pr" "$tmp/mq-pr.json" || { echo "FAIL pull request #$pr cannot be read"; exit 1; }
@@ -4416,6 +4422,10 @@ jobs:
               [ "${t%%$'\n'*}" = "$(git rev-parse "$cur^{tree}")" ] \
                 || { echo "FAIL the tree of ${cur:0:12} is not the clean merge of ${p:0:12} and #$pr's head ${h:0:12}"; exit 1; }
               echo "merge_group: ${cur:0:12} is the clean merge of ${p:0:12} and #$pr's head ${h:0:12}"
+              read -r -a mbs <<<"$(git merge-base --all "$p" "$h" 2>/dev/null | tr '\n' ' ')"
+              [ "${#mbs[@]}" -ge 1 ] || { echo "FAIL #$pr's head ${h:0:12} and ${p:0:12} have no merge base"; exit 1; }
+              steps+=("$cur $p $h #$pr") acs+=("$cur" "$h") alab+=("the queue commit" "#$pr's head")
+              for m in "${mbs[@]}"; do acs+=("$m") alab+=("the merge base of #$pr's head and ${p:0:12},"); done
               heads+=("$h") names+=("#$pr's head")
               q=$(jq -r --arg s "$p" '[.[]? | select(.object.sha == $s) | .ref] | first // ""' "$tmp/mq-refs.json") \
                 || { echo "FAIL the merge queue's refs cannot be read"; exit 1; }
@@ -4423,6 +4433,75 @@ jobs:
               pr=$(prof "$q") || { echo "FAIL the queue ref '$q' names no pull request"; exit 1; }
               cur=$p
             done
+            # What the scan sees (Codex, round 4 on #366). releasability.yml
+            # runs `git grep -I -i -E -f <patterns> <commit> --`: the whole
+            # tree, no pathspec, exclude, ignore file or tree-read config,
+            # and a per-line waiver. The tree decides only (a) the
+            # attributes, read from the .gitattributes files of the scan's
+            # checkout (main), and (b) git's binary test. The parents' scans
+            # cover the merge only where both are unchanged, so either
+            # difference fails:
+            # (a) every .gitattributes file, path and blob, is the base's in
+            # each queue commit, head and merge base;
+            # (b) a file that differs from both sides of a merge, and is text
+            # there, is text on both sides, by git grep -I itself (a file
+            # equal to one side is read as that side read it).
+            attrsof() { # attrsof <commit>: the digest of its .gitattributes files, as releasability.yml publishes it
+              git ls-tree -r -z "$1" > "$tmp/mq-lt" || return 1
+              { grep -z -E $'[\t/]\\.gitattributes$' "$tmp/mq-lt" || true; } | sha256sum | cut -c1-64
+            }
+            ab=$(attrsof "$p") || { echo "FAIL the .gitattributes files of ${p:0:12} cannot be read"; exit 1; }
+            for i in "${!acs[@]}"; do
+              a=$(attrsof "${acs[$i]}") || { echo "FAIL the .gitattributes files of ${acs[$i]:0:12} cannot be read"; exit 1; }
+              [ "$a" = "$ab" ] || { echo "FAIL merge_group: ${alab[$i]} ${acs[$i]:0:12} and the base ${p:0:12} differ in their .gitattributes files. A scan reads the attributes of main's checkout, so a file it skipped as binary can be text in the queue commit, read by no scan: drop the attribute change from the pull request, or land it another way (an owner bypass)"; exit 1; }
+            done
+            echo "merge_group: the .gitattributes files of all ${#acs[@]} commits read are the base's"
+            mqnames() { # mqnames <commit> <-I|-a> <out>: of $specs, the files of <commit> holding a line, sorted, NUL-separated
+              local rc=0 f
+              git grep -l -z "$2" -e '' "$1" -- "${specs[@]}" > "$3.raw" || rc=$?
+              [ "$rc" -le 1 ] || return 1
+              while IFS= read -r -d '' f; do printf '%s\0' "${f#"$1":}"; done < "$3.raw" | LC_ALL=C sort -z > "$3"
+            }
+            for st in "${steps[@]}"; do
+              read -r qc sp sh sn <<<"$st"
+              { git diff-tree -r -z --no-renames --name-only "$sp" "$qc" && git diff-tree -r -z --no-renames --name-only "$sh" "$qc"; } > "$tmp/mq-d" \
+                || { echo "FAIL the changes merged in ${qc:0:12} cannot be read"; exit 1; }
+              specs=()
+              while IFS= read -r -d '' f; do specs+=(":(top,literal)$f"); done < <(LC_ALL=C sort -z "$tmp/mq-d" | uniq -z -d)
+              [ "${#specs[@]}" -gt 0 ] || continue
+              { mqnames "$qc" -I "$tmp/mq-tq" && mqnames "$sp" -a "$tmp/mq-ap" && mqnames "$sp" -I "$tmp/mq-tp" \
+                && mqnames "$sh" -a "$tmp/mq-ah" && mqnames "$sh" -I "$tmp/mq-th"; } \
+                || { echo "FAIL git grep cannot read the files merged in ${qc:0:12}"; exit 1; }
+              { LC_ALL=C comm -z -23 "$tmp/mq-ap" "$tmp/mq-tp"; LC_ALL=C comm -z -23 "$tmp/mq-ah" "$tmp/mq-th"; } | LC_ALL=C sort -z -u > "$tmp/mq-bin"
+              bad=''
+              while IFS= read -r -d '' f; do bad+=$(printf ' %q' "$f"); done < <(LC_ALL=C comm -z -12 "$tmp/mq-tq" "$tmp/mq-bin")
+              [ -z "$bad" ] || { echo "FAIL merge_group: ${qc:0:12} merges ${sp:0:12} and $sn's head ${sh:0:12} into text files that are binary on a side, where git grep -I skipped them, so no scan read all their lines:$bad. Make them text on the pull request's branch, or land it another way (an owner bypass)"; exit 1; }
+            done
+            # The scans' digests: releasability.yml publishes, as a notice
+            # titled releasability-scan, a PBKDF2 of its patterns (never the
+            # patterns), the sha256 of its script and the digest of the
+            # .gitattributes files it read. All scans must share the first
+            # two and read the base's attributes, so a scan run before the
+            # patterns, the scan or main's attributes changed is not reused.
+            # A base whose releasability.yml publishes none is the bootstrap.
+            rw=$(git cat-file -p "$p:.github/workflows/releasability.yml" 2>/dev/null) || rw=''
+            needd=0 dg=()
+            if [[ $rw == *'title=releasability-scan::'* ]]; then
+              needd=1
+            else
+              echo "::notice::bootstrap: the releasability.yml of ${p:0:12} publishes no scan digest, so none is compared"
+            fi
+            scanof() { # scanof <run id>: the digest that run published
+              local j d
+              [[ $1 =~ ^[0-9]+$ ]] || return 1
+              get "$GH_API/actions/runs/$1/jobs?per_page=100" "$tmp/mq-jobs.json" || return 1
+              j=$(jq -r '[.jobs[]? | select(.name == "Releasability") | .id] | if length == 1 then .[0] | tostring else "" end' "$tmp/mq-jobs.json") || return 1
+              [[ $j =~ ^[0-9]+$ ]] || return 1
+              get "$GH_API/check-runs/$j/annotations?per_page=100" "$tmp/mq-ann.json" || return 1
+              d=$(jq -r '[.[]? | select(.title == "releasability-scan") | .message] | if length == 1 then .[0] else "" end' "$tmp/mq-ann.json") || return 1
+              [[ $d =~ ^patterns=[0-9a-f]{64}\ code=[0-9a-f]{64}\ attrs=[0-9a-f]{64}$ ]] || return 1
+              printf '%s' "$d"
+            }
             # The scans, read as runs of releasability.yml by event (a pull
             # request cannot add one: pull_request_target and push on main
             # load the workflow from main); the newest run on a commit decides.
@@ -4439,14 +4518,29 @@ jobs:
                 s=${shas[$i]} e=${evs[$i]}
                 get "$GH_API/actions/workflows/releasability.yml/runs?head_sha=$s&event=$e&per_page=100" "$tmp/mq-runs.json" \
                   || { echo "FAIL the Releasability runs of ${s:0:12} cannot be read"; exit 1; }
-                st=$(jq -r --arg s "$s" --arg e "$e" '[.workflow_runs[]? | select(.head_sha == $s and .event == $e and .path == ".github/workflows/releasability.yml")] | max_by(.id) | if . == null then "none" else (.conclusion // .status // "none") end' "$tmp/mq-runs.json") || st=unreadable
+                out=$(jq -r --arg s "$s" --arg e "$e" '[.workflow_runs[]? | select(.head_sha == $s and .event == $e and .path == ".github/workflows/releasability.yml")] | max_by(.id) | if . == null then "none 0" else "\(.conclusion // .status // "none") \(.id)" end' "$tmp/mq-runs.json") || out=unreadable
+                read -r st rid <<<"$out"
                 case $st in
-                  success) ok[i]=1; echo "OK   Releasability ($e): success on ${names[$i]} ${s:0:12}" ;;
+                  success)
+                    if [ "$needd" = 1 ]; then
+                      dg[i]=$(scanof "$rid") || { echo "FAIL the scan digest of ${names[$i]} ${s:0:12} (run ${rid:-?}) cannot be read: the run predates the digest, so re-run that scan, or the API failed"; exit 1; }
+                    fi
+                    ok[i]=1; echo "OK   Releasability ($e): success on ${names[$i]} ${s:0:12}" ;;
                   none|queued|in_progress|pending|waiting|requested) waiting+=" ${names[$i]} ${s:0:12} ($e: '$st');" ;;
                   *) echo "FAIL Releasability ($e): '$st' on ${names[$i]} ${s:0:12}"; exit 1 ;;
                 esac
               done
               if [ -z "$waiting" ]; then
+                if [ "$needd" = 1 ]; then
+                  read -r p0 c0 _ <<<"${dg[0]}"
+                  for i in "${!shas[@]}"; do
+                    read -r dp dc da <<<"${dg[$i]}"
+                    [ "$da" = "attrs=$ab" ] || { echo "FAIL merge_group: the scan of ${names[$i]} ${shas[$i]:0:12} read .gitattributes files other than the base's (main's changed after it ran), so it may have skipped a file the queue commit holds as text: re-run that scan"; exit 1; }
+                    [ "$dp" = "$p0" ] || { echo "FAIL merge_group: the scans of ${names[0]} ${shas[0]:0:12} and ${names[$i]} ${shas[$i]:0:12} read different private pattern sets (the set changed between them): re-run the older scan"; exit 1; }
+                    [ "$dc" = "$c0" ] || { echo "FAIL merge_group: the scans of ${names[0]} ${shas[0]:0:12} and ${names[$i]} ${shas[$i]:0:12} ran different scan scripts (releasability.yml changed between them): re-run the older scan"; exit 1; }
+                  done
+                  echo "merge_group: all ${#shas[@]} scans read the same patterns, script and attributes"
+                fi
                 echo "OK   merge_group: ${HEAD_SHA:0:12} is the clean merge of scanned commits"
                 exit 0
               fi
