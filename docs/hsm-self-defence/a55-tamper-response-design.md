@@ -311,8 +311,9 @@ All proposed, pending owner approval. Earlier questions are in the
      is rejected here.
    - (c) The M7 uses an abort or a system reaction and no delete.
 
-   Recommendation: none from the sources; (b) is rejected, and (a) against (c) needs the
-   missing reference manuals.
+   Recommendation: none from the sources; (b) is rejected, and (a) against (c) needs
+   IMX95RM Rev. 7, held since 2026-11-30 but not yet extracted for this question, and the
+   i.MX 95 Security Reference Manual, which is still missing.
 
 ## Proposed SPEC changes (proposed, pending owner approval)
 
