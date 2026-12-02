@@ -59,16 +59,25 @@ characters escaped; file contents are never printed.
 | d. `private-keys` | a text file (no NUL byte in its first 8 KiB) has a PEM private-key header, or an OpenSSH one, at the start of a line in its first 8 KiB; the path is printed, never the contents | docs/SPEC.md secure-key-handling row: keys live in the enclave |
 | e. `world-writable` | a regular file is world-writable, or a directory is world-writable without the sticky bit | hardening-survey section 7 (read-only root); a writable file or directory lets any process replace what another runs |
 | f. `ownership` | a member's uid has no `/etc/passwd` entry or its gid no `/etc/group` entry, or either file is missing | the accounts the image defines (base-passwd, the `useradd` lines in xkmsd_git.bb) |
-| g. `sshd` | an OpenSSH `sshd` is present and its effective global configuration has `PasswordAuthentication yes`, `KbdInteractiveAuthentication yes` with `UsePAM yes`, or `PermitRootLogin yes` with either; its presence and settings are INFO | trusted-imx95-image.bb installs no ssh server |
+| g. `sshd` | an OpenSSH `sshd` is present and its effective global configuration leaves `PasswordAuthentication`, or `KbdInteractiveAuthentication` with `UsePAM`, at anything but `no`, or has `PermitRootLogin yes` with either; a value `sshd` does not support, a line or file `sshd` would refuse, an included file that was not read, or a `Match` block that sets a password option to anything but `no`; its presence and settings are INFO | trusted-imx95-image.bb installs no ssh server |
 | h. `units` | the image does not match `SYSTEMD_AUTO_ENABLE` in `xkmsd_git.bb`: with `"disable"`, `xkmsd.service` is enabled (a link under `etc/systemd/system/*.wants/` or `*.requires/`); with `"enable"`, it is not; `xkmsd.service` is masked; no `xkmsd.service` unit file; with `--repo`, the unit differs from `platform-image/recipes-security/xkmsd/files/xkmsd.service` or a drop-in (`xkmsd.service.d/`) exists. The recipe is read from `--repo`, or from the checkout holding the script; a missing recipe or a value other than `enable`/`disable` exits 2. Every enabled unit is INFO | docs/SPEC.md `platform-image` (the board runs xkmsd); xkmsd_git.bb (`SYSTEMD_AUTO_ENABLE`); hardening-survey section 8 (the sandbox the unit carries) |
-| i. `xkmsd-perms` | `/usr/bin/xkmsd` or `/etc/xkms` is missing, or it or anything under `/etc/xkms` is owned by a uid other than 0, group-writable or world-writable | xkmsd_git.bb `do_install` (0755 binary, `/etc/xkms` 0750 root:xkmsd, `xkmsd.yaml` 0640) |
+| i. `xkmsd-perms` | `/usr/bin/xkmsd` or `/etc/xkms` is missing, or it, anything under `/etc/xkms`, the archive root, a directory on the way to any of them, or a symbolic link they are reached through or its target (followed inside the archive, relative and absolute, chains included; a directory a link points to is checked with everything under it) is owned by a uid other than 0, group-writable or world-writable; a link whose target is not in the archive, a link loop (more than 40 links) or an archive without a root entry fails | xkmsd_git.bb `do_install` (0755 binary, `/etc/xkms` 0750 root:xkmsd, `xkmsd.yaml` 0640) |
 
-The sshd configuration is read as `sshd` reads it: the first value of an
-option wins, `Include` is expanded where it stands (relative paths under
-`/etc/ssh`), and an option not set takes OpenSSH's default
+The sshd configuration is read as `sshd` reads it (OpenSSH `servconf.c`
+and `argv_split()` in `misc.c`): keywords are case-insensitive and end at a
+space, a tab or one `=`; arguments are split on spaces and tabs with `''` and
+`""` quotes removed and backslash escapes applied, and a word starting with
+`#` ends the line; the first value of an option wins; `Include` is expanded
+where it stands, quoted or not (relative paths under `/etc/ssh`), as glob(3)
+expands it: one directory per component, links followed, a wildcard never
+matching a `/` or a leading dot, matches in sorted order, nesting at most
+16 deep. Only files under `/etc/ssh` of at most 1 MiB are read: an included
+file elsewhere or larger fails. An option not set takes OpenSSH's default
 (`PasswordAuthentication yes`, `PermitRootLogin prohibit-password`,
-`KbdInteractiveAuthentication yes`, `UsePAM no`). Reading stops at the first
-`Match` block, which is not evaluated (INFO).
+`KbdInteractiveAuthentication yes`, `UsePAM no`). Only an explicit `no`
+(any case) turns a password option off. Lines after a `Match` belong to its
+block, which is not evaluated (INFO): they set no global value, and a
+password option in one must be `no`.
 
 ## The setuid and setgid allow-list
 
