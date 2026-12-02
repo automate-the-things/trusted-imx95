@@ -35,6 +35,7 @@ CHECK_STEP = "- name: Check the vendor trees"
 FETCH_STEP = "- name: Fetch the pinned vendor sources"
 DEPS_STEP = "- name: Fetch the first-party modules the change requires"
 REVIEW_STEP = "- name: Review the head with codex as uid 1000"
+PREP_STEP = "- name: Prepare the review as uid 1000"
 GUARD_IF = ("if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' "
             "&& steps.guard.outputs.nocode != 'true'")
 ALLOWED_URL = re.compile(r"^https://github\.com/nxp-imx/[A-Za-z0-9._-]+$")
@@ -97,7 +98,7 @@ def pin_value(root, src):
 
 def steps(lines):
     idx = {n: [i for i, l in enumerate(lines) if l.strip() == n]
-           for n in (DEPS_STEP, CHECK_STEP, FETCH_STEP, REVIEW_STEP)}
+           for n in (DEPS_STEP, CHECK_STEP, PREP_STEP, FETCH_STEP, REVIEW_STEP)}
     errs = [f"step '{n}' appears {len(h)} times, not once" for n, h in idx.items() if len(h) != 1]
     return {n: h[0] for n, h in idx.items() if len(h) == 1}, errs
 
@@ -272,9 +273,14 @@ def time_parts(lines, review):
     parts = m[0].split(" + ") if len(m) == 1 else []
     if not parts or not all(re.fullmatch(r"[A-Z][A-Z_]*", p) for p in parts):
         errs.append("lib.sh's VENDOR_MARGIN is not one sum of named parts (no bare seconds)")
-    for need in ("VENDOR_STOP_S", "API_GET_S", "REVIEW_PREP_S", "VENDOR_CHECK_S", "LOCK_SLACK_S"):
+    for need in ("VENDOR_STOP_S", "VENDOR_CHECK_S", "REVIEW_REST_S", "LOCK_SLACK_S"):
         if need not in parts:
             errs.append(f"lib.sh's VENDOR_MARGIN lacks {need}")
+    # The preparation runs before the fetch (Codex round 5 on #373): the
+    # margin holds nothing of it, so the fetch takes none of its time.
+    for bad in ("API_GET_S", "REVIEW_PREP_S"):
+        if bad in parts:
+            errs.append(f"lib.sh's VENDOR_MARGIN holds {bad}: the preparation runs before the fetch")
     stop = exprs.get("VENDOR_STOP_S", "")
     for need in ("VENDOR_DU_S", "VENDOR_KILL_S", "2 * VENDOR_RM_S"):
         if need not in stop:
@@ -314,11 +320,17 @@ def check(wf, root):
     if errs:
         print("\n".join(errs))
         return 1
-    if not at[DEPS_STEP] < at[CHECK_STEP] < at[FETCH_STEP] < at[REVIEW_STEP]:
-        errs.append("the vendor steps are not: module fetch, check, fetch, Codex review")
+    if not at[DEPS_STEP] < at[CHECK_STEP] < at[PREP_STEP] < at[FETCH_STEP] < at[REVIEW_STEP]:
+        errs.append("the vendor steps are not: module fetch, check, the review's preparation, fetch,"
+                    " Codex review")
     chk = step_text(lines, at[CHECK_STEP])
     fetch = step_text(lines, at[FETCH_STEP])
     review = step_text(lines, at[REVIEW_STEP])
+    prepst = step_text(lines, at[PREP_STEP])
+    if not any(l.strip() == GUARD_IF for l in prepst) or \
+            any(l.strip() == "continue-on-error: true" for l in prepst):
+        errs.append("the review's preparation step does not run on the review's own condition,"
+                    " or is continue-on-error")
     for name, st in (("check", chk), ("fetch", fetch)):
         body = code(st)
         for f in FORBIDDEN:
@@ -436,10 +448,12 @@ def check(wf, root):
         errs.append("the login refresh's lock wait does not reserve the review (REVIEW_NEED) alone,"
                     " as main did")
     errs.extend(time_parts(lines, review))
-    _, _, berrs = budget(text, review)
+    _, _, berrs = budget(text, prepst + review)
     errs.extend(berrs)
     for need in ("step_end=$(( $(date +%s) + VENDOR_S - 60 ))",
-                 "review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED - VENDOR_MARGIN ))",
+                 'n=$(cat "$WORK/need" 2>/dev/null) || n=""',
+                 'case "$n" in "$(( 1500 + 30 + 440 ))" | "$(( 2700 + 30 + 440 ))") need=$n ;; esac',
+                 "review_end=$(( job_start + JOB_BUDGET - need - VENDOR_MARGIN ))",
                  '[ "$review_end" -ge "$step_end" ] || step_end=$review_end',
                  'late=$(( step_end - $(date +%s) ))\n          if [ "$late" -lt 30 ]; then\n'
                  '            echo "::warning title=Vendor context::the vendor fetch is skipped for time',
@@ -451,23 +465,41 @@ def check(wf, root):
     # each long step of it is killed once codex_pass's lock_wait could not
     # start, and the vendor trees' check has VENDOR_CHECK_S and drops them.
     rbody = "\n".join(review)
-    for need in ("t=$(( start + JOB_BUDGET - $(date +%s) - need ))",
-                 'bounded chown -R 1000:1000 "$SRC" ||',
+    pbody = "\n".join(prepst)
+    lib, _ = lib_text(lines)
+    if "t=$(( start + JOB_BUDGET - $(date +%s) - need ))" not in (lib or ""):
+        errs.append("lib.sh's prep_t does not keep the head's need of the job's time")
+    for need in ('bounded chown -R 1000:1000 "$SRC" ||',
                  'found=$(bounded find "$DEPS" -path "$DEPS/vendor" -prune -o ',
                  '"$(bounded as_codex git rev-parse HEAD)"',
                  "bounded as_codex git cat-file -e ",
                  "base=$(bounded as_codex git merge-base ",
                  "files=$(bounded as_codex git diff --name-only ",
                  "need=$(( limit + 30 + 440 ))",
+                 'printf \'%s\\n\' "$need" > "$WORK/need"',
+                 '} > "$WORK/prompt.md"',
+                 "for _ in 1 2; do as_codex bash -c 'kill -KILL -1' 2>/dev/null || true; done"):
+        if need not in pbody:
+            errs.append(f"the review's preparation step lacks '{need.strip()}' (its preparation is not"
+                        " bounded by the job's time, or leaves the fetch no need)")
+    for need in ("need=$(( limit + 30 + 440 ))",
+                 'case "$limit" in 1500 | 2700) ;; *) die ',
                  '[ "$t" -le "$VENDOR_CHECK_S" ] || t=$VENDOR_CHECK_S',
                  'found=$(timeout -s KILL "$t" find "$vendor" ',
                  'chmod 0700 "$vendor"',
-                 ': > "$WORK/vendor.md"'):
+                 ': > "$WORK/vendor.md"',
+                 '} >> "$WORK/prompt.md"'):
         if need not in rbody:
             errs.append(f"the review step lacks '{need.strip()}' (its preparation is not bounded by the job's time)")
-    prep = rbody.split("codex_pass() {")[0]
+    prep = pbody + "\n" + rbody.split("codex_pass() {")[0]
     if re.search(r"^\s*chown -R|[^d] as_codex git (rev-parse|merge-base|diff|cat-file)", prep, re.M):
-        errs.append("the review step runs a chown or git of its preparation with no bound")
+        errs.append("the review's preparation runs a chown or git with no bound")
+    # Nothing slow is left after the fetch: the review step neither walks
+    # the modules nor asks the forge before its lock.
+    rprep = rbody.split("codex_pass() {")[0]
+    for bad in ("api GET", 'find "$DEPS"', "chown -R", "as_codex git"):
+        if bad in rprep:
+            errs.append(f"the review step runs '{bad}' after the vendor fetch, in the fetch's margin")
     begins = [i for i, l in enumerate(chk) if l.strip() == BEGIN]
     ends = [i for i, l in enumerate(chk) if l.strip() == END]
     if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:
@@ -509,7 +541,50 @@ def check(wf, root):
     return 0
 
 
+def review_prep(lines, review_at):
+    """The review step's run body up to codex_pass, or None."""
+    cut = (run_script(step_text(lines, review_at)) or "").split("\n")
+    m = [i for i, l in enumerate(cut) if l.strip().startswith("codex_pass() {")]
+    if len(m) != 1:
+        return None
+    return "\n".join(cut[:m[0]]) + "\n"
+
+
+def chain(wf, out):
+    """The way to codex_pass's lock as any version of the workflow runs it
+    (this tip, 72a9c184 or main): out/lib.sh (lib.sh's budget), and in step
+    order out/prep.sh, out/fetch.sh (each where the workflow has the step)
+    and out/review.sh, the review step up to codex_pass."""
+    with open(wf, encoding="utf-8") as fh:
+        lines = fh.read().split("\n")
+    os.makedirs(out, exist_ok=True)
+    lib, err = lib_text(lines)
+    if lib is None:
+        print(err)
+        return 1
+    parts = [("lib.sh", lib)]
+    for name, st in (("prep.sh", PREP_STEP), ("fetch.sh", FETCH_STEP)):
+        hits = [i for i, l in enumerate(lines) if l.strip() == st]
+        if len(hits) > 1:
+            print(f"step '{st}' appears {len(hits)} times")
+            return 1
+        if hits:
+            parts.append((name, run_script(step_text(lines, hits[0]))))
+    hits = [i for i, l in enumerate(lines) if l.strip() == REVIEW_STEP]
+    text = review_prep(lines, hits[0]) if len(hits) == 1 else None
+    if text is None:
+        print("no single review step with one codex_pass")
+        return 1
+    parts.append(("review.sh", text))
+    for name, body in parts:
+        with open(os.path.join(out, name), "w", encoding="utf-8") as fh:
+            fh.write(body)
+    return 0
+
+
 def extract(wf, what, out):
+    if what == "chain":
+        return chain(wf, out)
     with open(wf, encoding="utf-8") as fh:
         lines = fh.read().split("\n")
     at, errs = steps(lines)
@@ -538,14 +613,13 @@ def extract(wf, what, out):
             return 1
         text = "\n".join(l.strip() for l in review[m[0]:m[0] + 2]) + "\n"
     elif what == "prep":
-        # The review step's preparation: its run body up to codex_pass.
-        body = run_script(step_text(lines, at[REVIEW_STEP])) or ""
-        cut = body.split("\n")
-        m = [i for i, l in enumerate(cut) if l.strip().startswith("codex_pass() {")]
-        if len(m) != 1:
+        # The review's preparation: the preparation step's run body, then
+        # the review step's up to codex_pass, in one shell.
+        text = review_prep(lines, at[REVIEW_STEP])
+        if text is None:
             print("the review step has no single codex_pass")
             return 1
-        text = "\n".join(cut[:m[0]]) + "\n"
+        text = (run_script(step_text(lines, at[PREP_STEP])) or "") + "\n" + text
     elif what == "refresh":
         # The login refresh: its directory, its lock wait and call, and the
         # checks of the call's end.
@@ -585,7 +659,7 @@ if __name__ == "__main__":
         if serrs:
             print("\n".join(serrs))
             sys.exit(1)
-        gh_s, rsv, berrs = budget("\n".join(wf_lines), step_text(wf_lines, at[REVIEW_STEP]))
+        gh_s, rsv, berrs = budget("\n".join(wf_lines), step_text(wf_lines, at[PREP_STEP]) + step_text(wf_lines, at[REVIEW_STEP]))
         for e, v in rsv:
             print(f"{v} of {gh_s}: lock_wait $(( {e} ))")
         if berrs:

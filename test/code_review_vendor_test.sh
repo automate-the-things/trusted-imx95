@@ -117,7 +117,13 @@ refused "a login refresh that reserves the vendor step's margin" \
 refused "a vendor step that starts its fetch past its deadline" \
 	's.replace("          if [ \"$late\" -lt 30 ]; then\n", "          if false; then\n", 1)'
 refused "a vendor deadline with no margin before the review's lock" \
-	's.replace("- REVIEW_NEED - VENDOR_MARGIN ))", "- REVIEW_NEED ))", 1)'
+	's.replace("- need - VENDOR_MARGIN ))", "- need ))", 1)'
+refused "a vendor deadline that ignores the head's need" \
+	's.replace("          case \"$n\" in \"$(( 1500 + 30 + 440 ))\" | \"$(( 2700 + 30 + 440 ))\") need=$n ;; esac\n", "", 1)'
+refused "a preparation that leaves uid 1000 running into the vendor fetch" \
+	's.replace("          for _ in 1 2; do as_codex bash -c '"'"'kill -KILL -1'"'"' 2>/dev/null || true; done\n", "", 1)'
+refused "a review step that asks the forge again after the vendor fetch" \
+	's.replace("          cd \"$SRC\"\n\n", "          cd \"$SRC\"\n          pr=$(api GET \"/pulls/$PR_NUM\")\n\n", 1)'
 refused "a codex pass whose reservation passes GitHub's JOB_BUDGET" \
 	's.replace("JOB_BUDGET=$(( JOB_BUDGET - 540 ))", "JOB_BUDGET=$(( JOB_BUDGET - 1400 ))", 1)'
 # Every lock wait's reservation stays below GitHub's JOB_BUDGET (Codex round
@@ -152,9 +158,9 @@ refused "a pr_diff with no overall deadline" \
 refused "a GET's reserved time below its curl flags' worst case" \
 	's.replace("API_GET_S=$(( API_RETRY_S + ", "API_GET_S=$(( ", 1)'
 refused "a vendor margin with bare seconds" \
-	's.replace("VENDOR_MARGIN=$(( VENDOR_STOP_S + API_GET_S", "VENDOR_MARGIN=$(( 45 + API_GET_S", 1)'
-refused "a vendor margin without the review's GET" \
-	's.replace("VENDOR_MARGIN=$(( VENDOR_STOP_S + API_GET_S + ", "VENDOR_MARGIN=$(( VENDOR_STOP_S + ", 1)'
+	's.replace("VENDOR_MARGIN=$(( VENDOR_STOP_S + ", "VENDOR_MARGIN=$(( 45 + ", 1)'
+refused "a vendor margin without the review step's rest" \
+	's.replace(" + REVIEW_REST_S + LOCK_SLACK_S ))", " + LOCK_SLACK_S ))", 1)'
 refused "stop work over the step's 60 s" \
 	's.replace("VENDOR_REST_S=5\n", "VENDOR_REST_S=50\n", 1)'
 refused "a tree finished after the watchdog" \
@@ -178,7 +184,7 @@ refused "a modules check that walks the vendor trees" \
 refused "a vendor check with no VENDOR_CHECK_S" \
 	's.replace("              [ \"$t\" -le \"$VENDOR_CHECK_S\" ] || t=$VENDOR_CHECK_S\n", "", 1)'
 refused "a vendor margin without the vendor check" \
-	's.replace(" + VENDOR_CHECK_S + LOCK_SLACK_S ))", " + LOCK_SLACK_S ))", 1)'
+	's.replace("VENDOR_STOP_S + VENDOR_CHECK_S + ", "VENDOR_STOP_S + ", 1)'
 refused "a preparation bound on the small pass after the head's size is known" \
 	's.replace("          need=$(( limit + 30 + 440 ))\n", "", 1)'
 
@@ -210,8 +216,8 @@ read -r api_get api_try stop_s prep_s < <(FORGE=github bash -c 'set -euo pipefai
 	bad "read the vendor margin's parts"
 # The review's check of the vendor trees (Codex round 4 on #373), 0 where
 # lib.sh names none.
-check_s=0
-read -r check_s < <(FORGE=github bash -c 'set -euo pipefail; . "$1"; echo "${VENDOR_CHECK_S:-0}"' _ "$tmp/budget.sh") ||
+check_s=0 rest_s=0
+read -r check_s rest_s < <(FORGE=github bash -c 'set -euo pipefail; . "$1"; echo "${VENDOR_CHECK_S:-0} ${REVIEW_REST_S:-0}"' _ "$tmp/budget.sh") ||
 	bad "read the vendor check's time"
 
 # --- the requests before the review's lock, at their worst ------------------
@@ -350,7 +356,8 @@ mkdir -p "$bin"
 # HEAD is another commit; many: the checkout is 1500 files of 4 KiB; store:
 # the fetch writes 8 packs of 1 MiB; slow: the fetch writes a 256 KiB pack
 # every 0.05 s, up to 400 (counted in "written"), until it is killed; hang:
-# the fetch sleeps 60 s (its pid in "hung").
+# the fetch sleeps 60 s (its pid in "hung"); race: the fetch waits up to
+# 300 s (its pid in "racing", which the timeline's date reads).
 cat > "$bin/git" <<'FAKE'
 #!/usr/bin/env bash
 here=$(dirname "$0")
@@ -364,6 +371,7 @@ fetch) printf '%s\n' "${!#}" > "$here/fetched"
 	case "$mode" in
 	store) for i in $(seq 8); do head -c 1048576 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1; done ;;
 	hang) echo "$$" > "$here/hung"; sleep 60 ;;
+	race) echo "$$" > "$here/racing"; read -rt 300 <> <(:) || true ;;
 	slow) for i in $(seq 400); do
 			head -c 262144 /dev/zero > ".git/objects/pack/p$i.pack" || exit 1
 			echo "$i" > "$here/written"; sleep 0.05
@@ -543,26 +551,22 @@ fi
 
 # walk_lock NAME SINCE: follow the clock from the moment SINCE (the fetch
 # step's end) to codex_pass's lock_wait, with each part of the way at its
-# worst (Codex rounds 2 and 3 on #373): the review step's GET of the pull
-# request at its curl flags' worst case ($get_worst s) and its preparation
-# (REVIEW_PREP_S, $prep_s s) with its check of the vendor trees
-# (VENDOR_CHECK_S, $check_s s). The job's start moves that far back. Then
-# lock_wait, lib.sh's own, must leave at least 1 s for a small head (1500 s)
-# and for one of 300 or more files (2700 s), each with its 30 s kill grace
-# and 440 s of posting.
+# worst (Codex rounds 2, 3 and 5 on #373). The review's preparation (its
+# GET, chown, git calls and prompt) ran in its own step before the fetch;
+# after the fetch come only the review step's check of the vendor trees
+# (VENDOR_CHECK_S, $check_s s) and its rest (REVIEW_REST_S, $rest_s s).
+# The job's start moves that far back. Then lock_wait, lib.sh's own, must
+# leave at least 1 s for a small head (1500 s) and for one of 300 or more
+# files (2700 s), each with its 30 s kill grace and 440 s of posting.
 walk_lock() {
 	local need left walk
-	if ! [[ $get_worst =~ ^[0-9]+$ ]]; then
-		bad "$1: the review's GET has no worst case ($get_worst), so codex_pass's lock_wait has no bound"
-		return
-	fi
-	walk=$(( get_worst + prep_s + check_s + $(date +%s) - $2 ))
+	walk=$(( check_s + rest_s + $(date +%s) - $2 ))
 	echo $(( $(cat "$tmp/run/work/job-start") - walk )) > "$tmp/run/work/job-start"
 	for need in $(( 1500 + 30 + 440 )) $(( 2700 + 30 + 440 )); do
 		if left=$(WORK="$tmp/run/work" FORGE=github bash -c '. "$WORK/lib.sh"; lock_wait "$1"' _ "$need" 2>&1); then
-			pass "$1: $walk s on (GET $get_worst s, preparation $prep_s s, vendor check $check_s s) codex_pass's lock_wait for $need s still has $left s"
+			pass "$1: $walk s on (vendor check $check_s s, the review step's rest $rest_s s) codex_pass's lock_wait for $need s still has $left s"
 		else
-			bad "$1: $walk s on (GET $get_worst s, preparation $prep_s s, vendor check $check_s s) codex_pass's lock_wait for $need s dies ($left)"
+			bad "$1: $walk s on (vendor check $check_s s, the review step's rest $rest_s s) codex_pass's lock_wait for $need s dies ($left)"
 		fi
 	done
 }
@@ -654,10 +658,10 @@ else
 	bad "time out: rc=$rc took=$took hung=$hung $(tr '\n' ' ' < "$tmp/run/out")"
 fi
 
-# The whole way at its worst (Codex round 3 on #373): the fetch step ends
-# VENDOR_STOP_S past its deadline (60 s where lib.sh names none), then the
-# review's GET at its worst case and its preparation; codex_pass's lock_wait
-# still has a second.
+# The whole way at its worst (Codex rounds 3 and 5 on #373): the fetch step
+# ends VENDOR_STOP_S past its deadline (60 s where lib.sh names none), then
+# the review step's vendor check and its rest; codex_pass's lock_wait still
+# has a second.
 now=$(date +%s)
 echo $(( now - stop_s - (gh_budget - review_need - margin) )) > "$tmp/run/work/job-start"
 walk_lock "a fetch step that ends VENDOR_STOP_S ($stop_s s) past its deadline" "$now"
@@ -762,6 +766,8 @@ shopt -s inherit_errexit
 die() { echo "::error::$*" >&2; printf '%s\n' "$*" >> "$WORK/error"; exit 1; }
 CODEX_MASTER=codex-master
 as_codex() {
+	# uid 1000's reap (kill -KILL -1) would end this test's own processes.
+	[ "$1 $2" != "bash -c" ] || return 0
 	if [ "$1" = test ]; then
 		[ "$2 $3" = "-r $CODEX_JOB_HOME/auth.json" ]
 		return
@@ -800,10 +806,10 @@ run_prep() {
 			. "$1"
 			echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' _ "$tmp/prep.sh" > "$pp/out" 2>&1 || prc=$?
 }
-# The whole way at its worst for a large head: the fetch step ended
-# VENDOR_STOP_S past its deadline and the GET took its worst case; the rest
-# is the preparation's.
-worst_ago=$(( stop_s + (gh_budget - review_need - margin) + get_worst ))
+# The whole way at its worst for a large head: the preparation (here at
+# once) and then the review step's part when the fetch step ended
+# VENDOR_STOP_S past its deadline.
+worst_ago=$(( stop_s + (gh_budget - review_need - margin) ))
 run_prep none "$worst_ago"
 if [ "$prc" -eq 0 ] && grep -Eq '^lock_wait has [1-9][0-9]* s$' "$pp/out" && has "$pp/work/prompt.md" "## Vendor sources" &&
 	[ "$(stat -c %a "$pp/deps/vendor")" != 700 ]; then
