@@ -13,15 +13,17 @@ go-trusted-platform's.
   ima-log-check.py check --log FILE [--format ascii|binary] [--bank ALGO]
                          [--manifest FILE] [--require PATH ...]
                          [--expect-bypass] [--pcr10 HEX] [--strict]
-      Parse the list (only the ima-ng template, PCR 10), recompute every
-      template digest from its template data, replay the list and compare
-      the file hashes with the manifest.
+      Parse the list (the ima-ng and ima-sig templates, PCR 10), recompute
+      every template digest from its template data, replay the list and
+      compare the file hashes with the manifest.
 
 The list layout: each entry is the PCR index (u32), the template digest, the
 template name (u32 length, then the name) and the template data (u32 length,
-then the data). For ima-ng the data is two fields, each a u32 length then
-the bytes: d-ng is `<algo>:` NUL then the file digest, n-ng is the path then
-NUL. The template digest is the bank's hash of the template data. Integers
+then the data). The data is a run of fields, each a u32 length then the
+bytes: ima-ng is d-ng|n-ng, ima-sig is d-ng|n-ng|sig. d-ng is `<algo>:` NUL
+then the file digest, n-ng is the path then NUL, sig is the file signature
+(empty when the file has none). The kernel writes a space in a path as `_`,
+so a manifest path is compared in that form. The template digest is the bank's hash of the template data. Integers
 are little-endian, as on the board. The legacy binary file carries SHA-1
 template digests; newer kernels add per-bank files (`..._sha256`), so the
 binary digest length is given with --bank (default sha1); the ASCII form
@@ -39,7 +41,8 @@ import struct
 import sys
 
 PROG = "ima-log-check"
-TEMPLATE = "ima-ng"
+# Accepted templates and their fields, in order.
+TEMPLATES = {"ima-ng": ("d-ng", "n-ng"), "ima-sig": ("d-ng", "n-ng", "sig")}
 PCR = 10
 BOOT_AGGREGATE = "boot_aggregate"
 # Hash algorithms a d-ng field may name, with their digest sizes.
@@ -146,17 +149,24 @@ def is_hex(s, size):
     return len(s) == 2 * size and all(c in "0123456789abcdef" for c in s)
 
 
-def template_data(algo, file_digest, path_bytes):
-    d = algo.encode() + b":\0" + file_digest
-    n = path_bytes + b"\0"
-    return struct.pack("<I", len(d)) + d + struct.pack("<I", len(n)) + n
+def kernel_path(path):
+    """A path as the kernel writes it in n-ng: every space becomes `_`."""
+    return path.replace(" ", "_")
 
 
-def parse_template_data(index, data):
-    """Split ima-ng template data into (algo, file digest, path)."""
+def template_data(algo, file_digest, path_bytes, sig=None):
+    """The template data of an ima-ng entry, or of ima-sig when sig is given."""
+    fields = [algo.encode() + b":\0" + file_digest, path_bytes + b"\0"]
+    if sig is not None:
+        fields.append(sig)
+    return b"".join(struct.pack("<I", len(x)) + x for x in fields)
+
+
+def parse_template_data(index, data, names):
+    """Split template data with the fields `names` into (algo, file digest, path)."""
     fields = []
     off = 0
-    for name in ("d-ng", "n-ng"):
+    for name in names:
         if len(data) - off < 4:
             raise ParseError(index, f"short record: no {name} length")
         (size,) = struct.unpack_from("<I", data, off)
@@ -166,8 +176,8 @@ def parse_template_data(index, data):
         fields.append(data[off:off + size])
         off += size
     if off != len(data):
-        raise ParseError(index, f"overlong record: {len(data) - off} bytes after n-ng")
-    d, n = fields
+        raise ParseError(index, f"overlong record: {len(data) - off} bytes after {names[-1]}")
+    d, n = fields[:2]
     algo_b, sep, digest = d.partition(b":\0")
     algo = algo_b.decode("ascii", "replace")
     if not sep or algo not in DIGEST_SIZES:
@@ -200,8 +210,8 @@ def parse_binary(blob, bank):
         off += nlen
         if pcr != PCR:
             raise ParseError(index, f"PCR {pcr}, not {PCR}")
-        if name != TEMPLATE:
-            raise ParseError(index, f"template {name!r}, only {TEMPLATE} is accepted")
+        if name not in TEMPLATES:
+            raise ParseError(index, f"template {name!r}, only {' and '.join(TEMPLATES)} are accepted")
         if len(blob) - off < 4:
             raise ParseError(index, "short record: no template data length")
         (dlen,) = struct.unpack_from("<I", blob, off)
@@ -210,7 +220,7 @@ def parse_binary(blob, bank):
             raise ParseError(index, f"short record: template data needs {dlen} bytes")
         data = blob[off:off + dlen]
         off += dlen
-        algo, fdigest, path = parse_template_data(index, data)
+        algo, fdigest, path = parse_template_data(index, data, TEMPLATES[name])
         entries.append(Entry(index, pcr, digest, algo, fdigest, path, data))
     return entries
 
@@ -234,15 +244,26 @@ def parse_ascii(blob, bank):
                 raise ParseError(index, f"template hash of {len(thash)} hex digits is no known bank")
         if not is_hex(thash, size):
             raise ParseError(index, "bad hex in the template hash")
-        if name != TEMPLATE:
-            raise ParseError(index, f"template {name!r}, only {TEMPLATE} is accepted")
+        if name not in TEMPLATES:
+            raise ParseError(index, f"template {name!r}, only {' and '.join(TEMPLATES)} are accepted")
         algo, sep, fhex = fhash.partition(":")
         if not sep or algo not in DIGEST_SIZES:
             raise ParseError(index, f"file hash {fhash!r} has no known '<algo>:' prefix")
         if not is_hex(fhex, DIGEST_SIZES[algo]):
             raise ParseError(index, "bad hex in the file hash")
         fdigest = bytes.fromhex(fhex)
-        data = template_data(algo, fdigest, os.fsencode(path))
+        sig = None
+        if name == "ima-sig":
+            # The kernel writes a space before every field, the empty sig
+            # too, and no path holds a space (it writes `_`): the sig is
+            # what follows the last space.
+            path, sep, sighex = path.rpartition(" ")
+            if not sep or not path:
+                raise ParseError(index, "short record: ima-sig has no sig field")
+            if len(sighex) % 2 or not is_hex(sighex, len(sighex) // 2):
+                raise ParseError(index, "bad hex in the sig field")
+            sig = bytes.fromhex(sighex)
+        data = template_data(algo, fdigest, os.fsencode(path), sig)
         entries.append(Entry(index, PCR, bytes.fromhex(thash), algo, fdigest, path, data))
     return entries, (BANKS[size] if size else bank)
 
@@ -340,24 +361,35 @@ def check(args):
 
     # File hashes against the manifest.
     if files is not None:
+        # The kernel writes a space in a path as `_`: compare in that form.
+        # Two manifest paths with the same form are ambiguous (None).
+        kfiles = {}
+        for path, hexd in files.items():
+            k = kernel_path(path)
+            kfiles[k] = None if k in kfiles else hexd
         seen = {}
         for e in entries[1:] if first is not None and first.path == BOOT_AGGREGATE else entries:
             if e.algo != "sha256":
                 f.fail(f"entry {e.index}: {e.path}: file hash is {e.algo}, not sha256")
                 continue
             got = e.file_digest.hex()
-            seen.setdefault(e.path, []).append(got)
-            if e.path not in files:
+            k = kernel_path(e.path)
+            seen.setdefault(k, []).append(got)
+            if k not in kfiles:
                 msg = f"entry {e.index}: unknown {e.path} (not in the manifest)"
                 f.fail(msg) if args.strict else f.note(msg)
-            elif files[e.path] != got:
-                f.fail(f"entry {e.index}: {e.path}: sha256 {got}, the manifest has {files[e.path]}")
+            elif kfiles[k] is None:
+                f.fail(f"entry {e.index}: {e.path}: more than one manifest path reads so "
+                       "(a space is written as _)")
+            elif kfiles[k] != got:
+                f.fail(f"entry {e.index}: {e.path}: sha256 {got}, the manifest has {kfiles[k]}")
         for path in args.require:
+            k = kernel_path(path)
             if path not in files:
                 f.fail(f"required {path} is not in the manifest")
-            elif path not in seen:
+            elif k not in seen:
                 f.fail(f"required {path} is not in the list")
-            elif files[path] not in seen[path]:
+            elif files[path] not in seen[k]:
                 f.fail(f"required {path} is in the list without the manifest's sha256")
             else:
                 f.note(f"required {path}: sha256 matches the manifest")
