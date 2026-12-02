@@ -30,13 +30,18 @@ The checker is [scripts/tfa-posture-check.py](../../scripts/tfa-posture-check.py
 python3 scripts/tfa-posture-check.py --tree <imx-atf tree> [--lock FILE] [--set VAR=VALUE]... [--strict] [--list-files]
 ```
 
-It applies `:=`, `=`, `?=`, `+=` and `override` with GNU make's precedence (command-line variables win over every
-assignment that is not `override`), expands `$(VAR)` and `${VAR}`, and evaluates `ifeq`, `ifneq`, `ifdef` and
+It applies `:=`, `::=`, `:::=`, `=`, `?=`, `+=` and `!=` (UNKNOWN: a shell runs it), with the `override`, `export`
+and `private` modifiers in any order, by GNU make's precedence (command-line variables win over every assignment that
+is not `override`). A `define` is an assignment of its body under its header's operator (none is `=`), so `ifdef`
+sees it, a later `define` replaces an earlier assignment and the reverse, and `define X ?=` sets `X` only when unset;
+`undefine` unsets a name again. A `define` or `undefine` under a false condition does nothing, one under a condition
+it cannot evaluate makes the name UNKNOWN, and one of a name it cannot expand is not knowable (below). It expands `$(VAR)` and `${VAR}`, and evaluates `ifeq`, `ifneq`, `ifdef` and
 `ifndef` when every operand is known. A value behind `$(shell ...)`, a `$(call ...)` or `$(eval ...)` that may assign
 it, or a condition it cannot evaluate is UNKNOWN with the file and line. A makefile included under a condition it
 cannot evaluate is still read, with every assignment in it UNKNOWN. A macro's computed target (`$(1) := 1`) is bound
 to the call's arguments, so a helper variable it sets is UNKNOWN too, and a computed function name (`$(X)_RULE`) is
-bound to every `define` it can name. A line that is one `$(eval TEXT)` without a `$(call ...)` is read as make reads
+bound to every macro it can name; a `define` or `undefine` in a macro body sets its bound name as an
+assignment does. A line that is one `$(eval TEXT)` without a `$(call ...)` is read as make reads
 it: TEXT is expanded (a `define`d variable reads as its body) and the result is read as makefile lines, so
 `POSTURE = SDEI_SUPPORT := 1` then `$(eval $(POSTURE))` sets `SDEI_SUPPORT`. An `$(eval ...)` whose text cannot be
 expanded, expands to a conditional, include or `define`, or assigns a computed name inside another function is not
