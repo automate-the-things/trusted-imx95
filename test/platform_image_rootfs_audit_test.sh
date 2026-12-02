@@ -90,6 +90,20 @@ for mut in muts:
         shadow.append("toor:*:20000:0:99999:7:::")
     elif name == "root-pw":
         shadow[0] = "root:$6$fixture$" + "a" * 20 + ":20000:0:99999:7:::"
+    elif name == "uid00":
+        # The C library reads 00 as 0: a second root.
+        passwd.append("toor:*:00:0::/root:/bin/sh")
+    elif name == "bad-ids":
+        passwd.append("odd:x:1x:0::/:/sbin/nologin")
+        passwd.append("neg:x:-1:0::/:/sbin/nologin")
+        passwd.append("gidless:x:1001:+5::/:/sbin/nologin")
+        group.append("oddgroup:x:-5:")
+    elif name == "pw-marker":
+        # arg is built at run time; it sits in every password field shape.
+        shadow[0] = "root:$6$" + arg + ":20000:0:99999:7:::"
+        passwd.append("guest:" + arg + ":1000:1000::/home/guest:/sbin/nologin")
+        passwd.append("broken:" + arg + ":x:0::/:/sbin/nologin")
+        shadow.append(arg)
     elif name == "tool":
         f(arg, ELF, 0o755)
     elif name == "key":
@@ -136,13 +150,19 @@ for mut in muts:
             f("etc/ssh/sshd_config.d/50-pw.conf", b"PasswordAuthentication yes\n")
             f("etc/ssh/sshd_config", b"Include sshd_config.d/*.conf\nKbdInteractiveAuthentication no\n")
         elif arg == "include-linkdir":
-            # The drop-in directory is a link: glob follows it; the file
-            # behind it is outside /etc/ssh, so its contents were not kept.
+            # The drop-in directory is a link: glob follows it to a .conf
+            # file outside /etc/ssh, which is read.
             d("usr/share")
             d("usr/share/sshd.d")
             f("usr/share/sshd.d/50-pw.conf", b"PasswordAuthentication yes\n")
             ln("etc/ssh/sshd_config.d", "/usr/share/sshd.d")
             f("etc/ssh/sshd_config", b"Include sshd_config.d/*.conf\nPasswordAuthentication no\n"
+              b"KbdInteractiveAuthentication no\n")
+        elif arg == "include-unread":
+            # Neither under /etc/ssh nor a .conf name: its contents are not kept.
+            d("usr/share")
+            f("usr/share/sshd-extra", b"PasswordAuthentication yes\n")
+            f("etc/ssh/sshd_config", b"Include /usr/share/sshd-extra\nPasswordAuthentication no\n"
               b"KbdInteractiveAuthentication no\n")
         elif arg == "unknown":
             f("etc/ssh/sshd_config", b"PasswordAuthentication maybe\nKbdInteractiveAuthentication no\n")
@@ -163,6 +183,33 @@ for mut in muts:
     elif name == "dropin":
         d("etc/systemd/system/xkmsd.service.d")
         f("etc/systemd/system/xkmsd.service.d/override.conf", b"[Service]\nUser=root\n")
+    elif name == "shared-dropin":
+        # A drop-in for every service (service.d/), which xkmsd.service reads.
+        d("etc/systemd/system/service.d")
+        d("usr/lib/systemd/system/service.d")
+        bodies = {"root": b"[Service]\nUser=root\nNoNewPrivileges=no\n",
+                  "comment": b"# a comment only\n",
+                  "bad": b"[Service]\nUser root\n",
+                  "timeout": b"[Service]\nTimeoutStopFailureMode=abort\n"}
+        if arg == "masked":
+            # The vendor drop-in is masked by a /dev/null link of its name.
+            f("usr/lib/systemd/system/service.d/override.conf", bodies["root"])
+            ln("etc/systemd/system/service.d/override.conf", "/dev/null")
+        elif arg == "hidden":
+            # A same-named file in /etc hides the vendor one.
+            f("usr/lib/systemd/system/service.d/override.conf", bodies["root"])
+            f("etc/systemd/system/service.d/override.conf", bodies["comment"])
+        elif arg == "vendor":
+            f("usr/lib/systemd/system/service.d/50-x.conf", bodies["root"])
+        else:
+            f("etc/systemd/system/service.d/override.conf", bodies[arg])
+    elif name == "run-unit":
+        for p in ("run", "run/systemd", "run/systemd/system"):
+            d(p)
+        f("run/systemd/system/xkmsd.service", unit.replace(b"NoNewPrivileges=yes", b"NoNewPrivileges=no"))
+    elif name == "vendor-wants":
+        d("usr/lib/systemd/system/multi-user.target.wants")
+        ln("usr/lib/systemd/system/multi-user.target.wants/xkmsd.service", "../xkmsd.service")
     elif name == "xkmsd-writable":
         d("etc/xkms", 0o770, 0, 999)
     elif name == "xkms-link":
@@ -259,9 +306,29 @@ audit --tar "$TMP_ROOT/uid0.tar"
 check "a second uid-0 account fails" 1 "FAIL accounts: toor has uid 0: a second root account"
 mk root-pw.tar root-pw
 audit --tar "$TMP_ROOT/root-pw.tar"
-check "root with a usable password fails in production" 1 "FAIL accounts: root has a usable password (production profile)"
+check "root with a usable password fails in production" 1 "FAIL accounts: root has a usable password hash (production profile)"
 audit --tar "$TMP_ROOT/root-pw.tar" --profile debug
-check "root with a usable password is INFO in the debug profile" 0 "INFO accounts: root has a usable password (debug profile)"
+check "root with a usable password is INFO in the debug profile" 0 "INFO accounts: root has a usable password hash (debug profile)"
+mk uid00.tar uid00
+audit --tar "$TMP_ROOT/uid00.tar"
+check "a uid of 00 is uid 0: a second root account fails" 1 "FAIL accounts: toor has uid 0: a second root account"
+mk bad-ids.tar bad-ids
+audit --tar "$TMP_ROOT/bad-ids.tar"
+check "a uid or gid that is not a decimal number fails as malformed" 1 \
+	"FAIL accounts: /etc/passwd line 4 is malformed" "FAIL accounts: /etc/passwd line 5 is malformed" \
+	"FAIL accounts: /etc/passwd line 6 is malformed" "FAIL accounts: /etc/group line 4 is malformed"
+# No password field, hash or anything derived from one is printed: a marker
+# built at run time sits in each and appears nowhere in the output.
+MARK="m${RANDOM}x$$"
+MARK="${MARK}q${MARK}"
+mk pw-marker.tar "pw-marker=$MARK"
+for prof in production debug; do
+	audit --tar "$TMP_ROOT/pw-marker.tar" --profile "$prof"
+	check "password fields are reported by class only ($prof)" 1 "root has a usable password hash ($prof profile)" \
+		"guest has a usable password hash" "FAIL accounts: /etc/passwd line 5 is malformed" \
+		"FAIL accounts: /etc/shadow line 4 is malformed"
+	[[ $OUT == *"$MARK"* ]] && fail "the audit printed a password field ($prof)" "$OUT"
+done
 
 # c. debug and admin tools.
 mk gdb.tar tool=usr/bin/gdb
@@ -335,15 +402,18 @@ check "an Include * matches neither a subdirectory nor a dot file" 1 \
 	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
 mk sshd-include-linkdir.tar sshd=include-linkdir
 audit --tar "$TMP_ROOT/sshd-include-linkdir.tar"
-check "an Include through a linked directory outside /etc/ssh is found, not read, and fails" 1 \
-	"FAIL sshd: /etc/ssh/sshd_config.d/50-pw.conf: not read"
+check "an Include through a linked directory outside /etc/ssh is followed and its yes fails" 1 \
+	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
+mk sshd-include-unread.tar sshd=include-unread
+audit --tar "$TMP_ROOT/sshd-include-unread.tar"
+check "an included file whose contents were not kept fails" 1 "FAIL sshd: /usr/share/sshd-extra: not read"
 mk sshd-unknown.tar sshd=unknown
 audit --tar "$TMP_ROOT/sshd-unknown.tar"
 check "a PasswordAuthentication value sshd does not support fails" 1 \
-	"FAIL sshd: PasswordAuthentication maybe (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, no)"
+	"FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, no)"
 mk sshd-extra-arg.tar sshd=extra-arg
 audit --tar "$TMP_ROOT/sshd-extra-arg.tar"
-check "a second argument fails" 1 "FAIL sshd: PasswordAuthentication no yes (/etc/ssh/sshd_config line 1): not a value"
+check "a second argument fails" 1 "FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value"
 mk sshd-open-quote.tar sshd=open-quote
 audit --tar "$TMP_ROOT/sshd-open-quote.tar"
 check "an unclosed quote fails" 1 "FAIL sshd: /etc/ssh/sshd_config line 1: PasswordAuthentication: a quote is not closed"
@@ -396,7 +466,42 @@ check "a unit that differs from the repo's fails with --repo" 1 \
 mk dropin.tar dropin
 audit --tar "$TMP_ROOT/dropin.tar" --repo "$ROOT"
 check "a drop-in for xkmsd.service fails with --repo" 1 \
-	"FAIL units: /etc/systemd/system/xkmsd.service.d/override.conf: a drop-in changes xkmsd.service"
+	"FAIL units: /etc/systemd/system/xkmsd.service.d/override.conf line 2: [Service] User=: a drop-in changes xkmsd.service"
+# Drop-ins are applied as systemd applies them, shared service.d/ ones too.
+mk shared-root.tar shared-dropin=root
+audit --tar "$TMP_ROOT/shared-root.tar"
+check "a shared service.d drop-in setting User=root and NoNewPrivileges=no fails" 1 \
+	"FAIL units: /etc/systemd/system/service.d/override.conf line 2: [Service] User=: a drop-in changes xkmsd.service" \
+	"FAIL units: /etc/systemd/system/service.d/override.conf line 3: [Service] NoNewPrivileges=: a drop-in changes"
+mk shared-comment.tar shared-dropin=comment
+audit --tar "$TMP_ROOT/shared-comment.tar" --repo "$ROOT"
+check "a shared drop-in holding a comment only passes" 0 "PASS units:" "1 drop-ins" "SUMMARY rootfs-audit: PASS"
+mk shared-bad.tar shared-dropin=bad
+audit --tar "$TMP_ROOT/shared-bad.tar"
+check "a drop-in systemd cannot parse fails" 1 \
+	"FAIL units: /etc/systemd/system/service.d/override.conf: line 2: neither a section nor an assignment"
+mk shared-timeout.tar shared-dropin=timeout
+audit --tar "$TMP_ROOT/shared-timeout.tar"
+check "a drop-in setting a timeout is INFO" 0 \
+	"INFO units: /etc/systemd/system/service.d/override.conf line 2: [Service] TimeoutStopFailureMode= applies" "PASS units:"
+mk shared-vendor.tar shared-dropin=vendor
+audit --tar "$TMP_ROOT/shared-vendor.tar"
+check "a vendor service.d drop-in under /usr/lib fails" 1 \
+	"FAIL units: /usr/lib/systemd/system/service.d/50-x.conf line 2: [Service] User=: a drop-in changes"
+mk shared-masked.tar shared-dropin=masked
+audit --tar "$TMP_ROOT/shared-masked.tar"
+check "a drop-in masked by a /dev/null link of its name is not applied" 0 "PASS units:" "0 drop-ins"
+mk shared-hidden.tar shared-dropin=hidden
+audit --tar "$TMP_ROOT/shared-hidden.tar"
+check "a drop-in hidden by a same-named one in /etc is not applied" 0 "PASS units:" "1 drop-ins"
+mk run-unit.tar run-unit
+audit --tar "$TMP_ROOT/run-unit.tar" --repo "$ROOT"
+check "a unit in /run/systemd/system takes precedence and is compared" 1 \
+	"FAIL units: /run/systemd/system/xkmsd.service differs from platform-image/recipes-security/xkmsd/files/xkmsd.service"
+mk vendor-wants.tar vendor-wants
+audit --tar "$TMP_ROOT/vendor-wants.tar"
+check "xkmsd.service enabled by a link under /usr/lib fails while the recipe says disable" 1 \
+	"FAIL units: xkmsd.service is enabled (/usr/lib/systemd/system/multi-user.target.wants/xkmsd.service)"
 
 # i. xkmsd permissions.
 mk xkmsd-writable.tar xkmsd-writable

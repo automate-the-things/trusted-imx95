@@ -152,7 +152,10 @@ def want_whole(name):
         return True
     if name.startswith("etc/ssh/"):
         return True
-    return posixpath.basename(name) == "xkmsd.service" or "/xkmsd.service.d/" in name
+    # The xkmsd unit, and every .conf file: a systemd drop-in, in a unit's
+    # own directory or a shared one, or the file such a drop-in links to.
+    base = posixpath.basename(name)
+    return base == "xkmsd.service" or base.endswith(".conf")
 
 
 def open_archive(path):
@@ -315,47 +318,74 @@ class Report:
             self.line("PASS", check, detail)
 
 
+ID_RE = re.compile(r"[0-9]+\Z")
+
+
+def parse_id(field):
+    """A uid or gid field as the C library reads it: ASCII decimal digits,
+    leading zeros allowed (00 is uid 0). Anything else, a sign included, or
+    a value past the largest valid id, is None (malformed)."""
+    if not ID_RE.match(field):
+        return None
+    value = int(field, 10)
+    return value if value < 0xFFFFFFFF else None
+
+
+def field_class(field):
+    """The class of a passwd or shadow password field: empty (no password),
+    locked (starts with * or !) or usable. Only the class is returned."""
+    if field == "":
+        return "empty"
+    if field[0] in "*!":
+        return "locked"
+    return "usable"
+
+
 class Accounts:
-    """etc/passwd, etc/shadow and etc/group, parsed."""
+    """etc/passwd, etc/shadow and etc/group, parsed. A password or hash field
+    is reduced to its class (empty, locked or usable) as it is read and kept
+    nowhere: nothing derived from one can reach the report."""
 
     def __init__(self, members):
         self.passwd_text = text(members, "etc/passwd")
         self.group_text = text(members, "etc/group")
         shadow_text = text(members, "etc/shadow")
-        self.users = []  # (line number, fields)
-        self.malformed = []
+        self.malformed = []  # "file line n", for the report
+        shadow = {}
+        for n, line in enumerate((shadow_text or "").splitlines(), 1):
+            if not line.strip():
+                continue
+            f = line.split(":")
+            if len(f) < 2:
+                self.malformed.append(f"/etc/shadow line {n}")
+                continue
+            shadow.setdefault(f[0], field_class(f[1]))
+        self.users = []  # (name, uid, gid, login state, shell)
         for n, line in enumerate((self.passwd_text or "").splitlines(), 1):
             if not line.strip():
                 continue
             f = line.split(":")
-            if len(f) != 7 or not f[2].isdigit():
-                self.malformed.append(n)
+            uid = parse_id(f[2]) if len(f) == 7 else None
+            gid = parse_id(f[3]) if len(f) == 7 else None
+            if uid is None or gid is None:
+                self.malformed.append(f"/etc/passwd line {n}")
                 continue
-            self.users.append(f)
-        self.shadow = {}
-        for line in (shadow_text or "").splitlines():
-            f = line.split(":")
-            if len(f) >= 2:
-                self.shadow.setdefault(f[0], f[1])
-        self.uids = {int(f[2]) for f in self.users}
+            if f[1] == "x":
+                state = shadow.get(f[0], "locked")
+            else:
+                state = field_class(f[1])
+            self.users.append((f[0], uid, gid, state, f[6]))
+        self.uids = {u[1] for u in self.users}
         self.gids = set()
-        for line in (self.group_text or "").splitlines():
+        for n, line in enumerate((self.group_text or "").splitlines(), 1):
+            if not line.strip():
+                continue
             f = line.split(":")
-            if len(f) >= 3 and f[2].isdigit():
-                self.gids.add(int(f[2]))
-
-    def password(self, user):
-        """(state, field): state is empty, locked or usable."""
-        field = user[1]
-        if field == "x":
-            if user[0] not in self.shadow:
-                return "locked", "x without a shadow entry"
-            field = self.shadow[user[0]]
-        if field == "":
-            return "empty", field
-        if field[0] in "*!":
-            return "locked", field
-        return "usable", field
+            gid = parse_id(f[2]) if len(f) == 4 else None
+            if gid is None:
+                self.malformed.append(f"/etc/group line {n}")
+                continue
+            self.gids.add(gid)
 
 
 def check_setuid(rep, members):
@@ -382,27 +412,30 @@ def check_accounts(rep, acc, profile):
     # second root; the production image leaves root login at OE-core's default
     # with no image feature that relaxes it (trusted-imx95-image.bb header),
     # and the debug image leaves debug-tweaks out (trusted-imx95-image-debug.bb).
+    # A uid is compared as a number (00 is 0); a line whose uid or gid is
+    # not a decimal number is malformed. Only an account name and the class
+    # of its password field are reported, never the field.
     c = "accounts"
     rep.start()
     if acc.passwd_text is None:
         rep.line("FAIL", c, "no /etc/passwd in the archive")
         return
-    for n in acc.malformed:
-        rep.line("FAIL", c, f"/etc/passwd line {n} is malformed")
-    for u in acc.users:
-        state, _ = acc.password(u)
+    for where in acc.malformed:
+        rep.line("FAIL", c, f"{where} is malformed")
+    for name, uid, _gid, state, _shell in acc.users:
+        who = show(name)[1:]
         if state == "empty":
-            rep.line("FAIL", c, f"{u[0]} has an empty password field: it logs in with no password")
-        elif state == "usable" and u[0] == "root":
+            rep.line("FAIL", c, f"{who} has an empty password field: it logs in with no password")
+        elif state == "usable" and name == "root":
             rep.line("FAIL" if profile == "production" else "INFO", c,
-                     f"root has a usable password ({profile} profile)")
+                     f"root has a usable password hash ({profile} profile)")
         elif state == "usable":
-            rep.line("INFO", c, f"{u[0]} has a usable password")
-        if u[2] == "0" and u[0] != "root":
-            rep.line("FAIL", c, f"{u[0]} has uid 0: a second root account")
-    for u in acc.users:
-        if u[6] and u[6] not in NOLOGIN:
-            rep.line("INFO", c, f"login shell {u[0]}: {u[6]}")
+            rep.line("INFO", c, f"{who} has a usable password hash")
+        if uid == 0 and name != "root":
+            rep.line("FAIL", c, f"{who} has uid 0: a second root account")
+    for name, _uid, _gid, _state, shell in acc.users:
+        if shell and shell not in NOLOGIN:
+            rep.line("INFO", c, f"login shell {show(name)[1:]}: {show(shell)[1:]}")
     rep.passed(c, f"{len(acc.users)} accounts: no empty password, no second uid 0"
                + (", root password locked" if profile == "production" else ""))
 
@@ -660,9 +693,14 @@ def check_sshd(rep, members):
     v = {}
     for k, (name, allowed) in SSHD_VALUES.items():
         args, where = o[k]
-        v[k] = args[0].lower()
-        if len(args) != 1 or v[k] not in allowed:
-            rep.line("FAIL", c, f"{name} {' '.join(args)} ({where}): not a value sshd supports "
+        # The value printed is the script's own constant, never the text
+        # read from the image.
+        word = args[0].lower() if len(args) == 1 else None
+        if word in allowed:
+            v[k] = allowed[allowed.index(word)]
+        else:
+            v[k] = "(unsupported)"
+            rep.line("FAIL", c, f"{name} ({where}): not a value sshd supports "
                      f"({', '.join(allowed)})")
     password = v["passwordauthentication"] != "no"
     pam_kbd = v["kbdinteractiveauthentication"] != "no" and v["usepam"] != "no"
@@ -695,52 +733,192 @@ def recipe_auto_enable(repo):
     return value
 
 
+# systemd's unit search path for the system manager, highest precedence
+# first (systemd.unit(5), "Unit File Load Path"; /lib/systemd/system where
+# /usr is not merged).
+UNIT_DIRS = (
+    "etc/systemd/system.control", "run/systemd/system.control", "run/systemd/transient",
+    "run/systemd/generator.early", "etc/systemd/system", "etc/systemd/system.attached",
+    "run/systemd/system", "run/systemd/system.attached", "run/systemd/generator",
+    "usr/local/lib/systemd/system", "usr/lib/systemd/system", "lib/systemd/system",
+    "run/systemd/generator.late",
+)
+# What a drop-in may set for xkmsd.service and only be reported: its
+# description and its timeouts (systemd ships a service.d/ drop-in setting
+# TimeoutStopFailureMode). Any other setting, the sandbox's included, fails.
+UNIT_DROPIN_SAFE = {
+    ("Unit", "Description"), ("Unit", "Documentation"),
+    ("Service", "TimeoutSec"), ("Service", "TimeoutStartSec"), ("Service", "TimeoutStopSec"),
+    ("Service", "TimeoutAbortSec"), ("Service", "TimeoutStopFailureMode"), ("Service", "RestartSec"),
+}
+UNIT_KEY_RE = re.compile(r"[A-Za-z0-9_-]+\Z")
+
+
+def sd_entry(members, path):
+    """How systemd sees the unit or drop-in file at path: ("absent", None),
+    ("masked", None) for a link to /dev/null or an empty file, ("file",
+    member) for a regular file (links followed inside the archive) whose
+    contents were kept, or ("bad", why) for anything else."""
+    parent, _, base = path.rpartition("/")
+    real_parent, err, _ = walk(members, parent)
+    if err is not None or members[real_parent].kind != "dir":
+        return "absent", None
+    m = members.get(f"{real_parent}/{base}" if real_parent else base)
+    if m is None:
+        return "absent", None
+    if m.kind == "sym" and m.linkname == "/dev/null":
+        return "masked", None
+    final, err, _ = walk(members, path)
+    if err is not None:
+        return "bad", err
+    m = members[final]
+    if m.kind != "reg":
+        return "bad", f"{show(final)} is not a regular file"
+    if m.data is None:
+        return "bad", f"{show(final)} not read (larger than {SMALL_MAX} bytes, or not a unit or .conf name)"
+    if not m.data:
+        return "masked", None
+    return "file", m
+
+
+def dropin_dir_names(unit):
+    """The drop-in directories systemd reads for unit, most specific first:
+    unit.d, then one per dash prefix (a-b-.service.d, a-.service.d), then
+    the type's own (service.d)."""
+    stem, _, kind = unit.rpartition(".")
+    names = [unit + ".d"]
+    parts = stem.split("-")
+    for i in range(len(parts) - 1, 0, -1):
+        names.append("-".join(parts[:i]) + f"-.{kind}.d")
+    names.append(f"{kind}.d")
+    return names
+
+
+def unit_dropins(members, unit):
+    """The drop-ins systemd applies to unit, in the order it applies them:
+    [(path, state, member or why)] with state file or bad. Directories are
+    taken in search-path order; a .conf name found first hides the same name
+    later, a link to /dev/null masks it; the survivors sort by name."""
+    found = {}
+    for d in UNIT_DIRS:
+        for name in dropin_dir_names(unit):
+            real, err, _ = walk(members, f"{d}/{name}")
+            if err is not None or members[real].kind != "dir":
+                continue
+            prefix = real + "/"
+            for n in sorted(members):
+                if not n.startswith(prefix) or "/" in n[len(prefix):]:
+                    continue
+                base = n[len(prefix):]
+                if not base.endswith(".conf") or base in found:
+                    continue
+                state, got = sd_entry(members, f"{d}/{name}/{base}")
+                found[base] = (f"{d}/{name}/{base}", state, got)
+    return [found[b] for b in sorted(found) if found[b][1] != "masked"]
+
+
+def unit_assignments(data):
+    """[(line number, section, key)] for every assignment in a unit file, as
+    systemd parses it: # and ; start a comment, a trailing backslash
+    continues the value on the next line. Raises ValueError naming the line
+    for what systemd would not take as a section or an assignment."""
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeDecodeError as err:
+        raise ValueError("not UTF-8") from err
+    out, section, cont = [], None, False
+    for n, raw in enumerate(lines, 1):
+        s = raw.strip()
+        if cont:
+            if s[:1] not in ("#", ";"):
+                cont = s.endswith("\\")
+            continue
+        if not s or s[0] in "#;":
+            continue
+        if s[0] == "[":
+            if len(s) < 3 or s[-1] != "]":
+                raise ValueError(f"line {n}: a section header that is not closed")
+            section = s[1:-1]
+            continue
+        key, eq, _ = s.partition("=")
+        key = key.strip()
+        if not eq or not UNIT_KEY_RE.match(key):
+            raise ValueError(f"line {n}: neither a section nor an assignment")
+        if section is None:
+            raise ValueError(f"line {n}: an assignment before any section")
+        out.append((n, section, key))
+        cont = s.endswith("\\")
+    return out
+
+
 def check_units(rep, members, repo, auto_enable):
     # Check h. docs/SPEC.md, `platform-image`: the board runs xkmsd; its unit
     # is platform-image/recipes-security/xkmsd/files/xkmsd.service, which
-    # carries the hardening-survey section 8 sandbox. The image's copy is
-    # that file unchanged (with --repo), with no drop-in, and enabled exactly
-    # when xkmsd_git.bb's SYSTEMD_AUTO_ENABLE says "enable" (the recipe ships
-    # it "disable" until an enclave backend exists: the daemon refuses to start
-    # without one).
+    # carries the hardening-survey section 8 sandbox. The effective unit is
+    # built as systemd builds it: the first unit file found on the unit
+    # search path, then every drop-in from xkmsd.service.d/ and the shared
+    # service.d/ in systemd's precedence order. The unit is the repository's
+    # file unchanged (with --repo), no drop-in sets anything but a timeout or
+    # a description, and the unit is enabled exactly when xkmsd_git.bb's
+    # SYSTEMD_AUTO_ENABLE says "enable" (the recipe ships it "disable" until
+    # an enclave backend exists: the daemon refuses to start without one).
     c = "units"
     rep.start()
-    wants = re.compile(r"^etc/systemd/system/[^/]+\.(?:wants|requires)/[^/]+$")
+    dirs = "|".join(re.escape(d) for d in UNIT_DIRS)
+    wants = re.compile(rf"^(?:{dirs})/[^/]+\.(?:wants|requires|upholds)/[^/]+$")
     enabled = sorted(n for n, m in members.items() if m.kind == "sym" and wants.match(n))
     for n in enabled:
-        rep.line("INFO", c, f"enabled: {n[len('etc/systemd/system/'):]} -> {members[n].linkname}")
-    mask = members.get("etc/systemd/system/xkmsd.service")
-    if mask is not None and mask.kind == "sym" and mask.linkname == "/dev/null":
-        rep.line("FAIL", c, "xkmsd.service is masked")
-    links = [n for n in enabled if posixpath.basename(n) == "xkmsd.service"]
+        shown = n[len("etc/systemd/system/"):] if n.startswith("etc/systemd/system/") else show(n)
+        rep.line("INFO", c, f"enabled: {shown} -> {show(members[n].linkname)[1:]}")
+    links = [n for n in enabled if "xkmsd.service" in
+             (posixpath.basename(n), posixpath.basename(members[n].linkname))]
     recipe = f'{REPO_RECIPE} sets SYSTEMD_AUTO_ENABLE "{auto_enable}"'
     if auto_enable == "enable" and not links:
         rep.line("FAIL", c, f"xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); {recipe}")
     if auto_enable == "disable":
         for n in links:
             rep.line("FAIL", c, f"xkmsd.service is enabled ({show(n)}); {recipe}")
-    unit_path = None
-    for p in ("etc/systemd/system/xkmsd.service", "usr/lib/systemd/system/xkmsd.service",
-              "lib/systemd/system/xkmsd.service"):
-        if lookup(members, p) is not None:
-            unit_path = p
-            break
-    dropins = sorted(n for n, m in members.items() if m.kind != "dir"
-                     and re.match(r"^(?:etc|run|usr/lib|lib)/systemd/system/xkmsd\.service\.d/", n))
+    unit_path, unit = None, None
+    for d in UNIT_DIRS:
+        state, got = sd_entry(members, f"{d}/xkmsd.service")
+        if state == "absent":
+            continue
+        unit_path = f"{d}/xkmsd.service"
+        if state == "masked":
+            rep.line("FAIL", c, f"xkmsd.service is masked ({show(unit_path)})")
+        elif state == "bad":
+            rep.line("FAIL", c, f"{show(unit_path)}: {got}")
+        else:
+            unit = got
+        break
     if unit_path is None:
         rep.line("FAIL", c, "no xkmsd.service unit file in the archive")
-    elif repo is None:
+    elif unit is not None and repo is None:
         rep.line("INFO", c, f"{show(unit_path)} not compared (no --repo)")
-    else:
-        ours = lookup(members, unit_path)
+    elif unit is not None:
         with open(os.path.join(repo, REPO_UNIT), "rb") as fh:
             want = fh.read()
-        if ours.data != want:
+        if unit.data != want:
             rep.line("FAIL", c, f"{show(unit_path)} differs from {REPO_UNIT}")
-    for n in dropins:
-        rep.line("FAIL" if repo is not None else "INFO", c, f"{show(n)}: a drop-in changes xkmsd.service")
+    dropins = unit_dropins(members, "xkmsd.service")
+    for path, state, got in dropins:
+        if state == "bad":
+            rep.line("FAIL", c, f"{show(path)}: {got}; a drop-in xkmsd.service would read")
+            continue
+        try:
+            sets = unit_assignments(got.data)
+        except ValueError as err:
+            rep.line("FAIL", c, f"{show(path)}: {err}; a drop-in xkmsd.service would read")
+            continue
+        for n, section, key in sets:
+            where = f"{show(path)} line {n}: [{show(section)[1:]}] {key}="
+            if (section, key) in UNIT_DROPIN_SAFE:
+                rep.line("INFO", c, f"{where} applies to xkmsd.service")
+            else:
+                rep.line("FAIL", c, f"{where}: a drop-in changes xkmsd.service")
     state = "enabled" if links else "installed, not enabled"
-    rep.passed(c, f"xkmsd.service {state} as {recipe} ({len(enabled)} enabled units)"
+    rep.passed(c, f"xkmsd.service {state} as {recipe} ({len(enabled)} enabled units, "
+               f"{len(dropins)} drop-ins)"
                + (f", identical to {REPO_UNIT}" if repo is not None else ""))
 
 
