@@ -87,6 +87,12 @@ trees() {
 		"SYSTEM_MANAGER_CONFIG = \"\${@'a' if d else 'b'}\""
 	w "$fs/conf/machine/include/imx-base.inc" \
 		'include conf/machine/include/fsl-default-settings.inc'
+	# Every file the confs and recipes read is in a given tree, so the
+	# good trees certify a PASS; an unread one is an UNKNOWN.
+	w "$fs/conf/machine/include/fsl-default-settings.inc" '# scratch'
+	w "$fs/conf/machine/include/arm/armv8-2a/tune-cortexa55.inc" '# scratch'
+	w "$fs/conf/distro/poky.conf" '# scratch'
+	w "$fs/dynamic-layers/arm-toolchain/recipes-bsp/imx-system-manager/imx-system-manager.inc" '# scratch'
 	w "$fs/dynamic-layers/arm-toolchain/recipes-bsp/imx-system-manager/imx-system-manager_2026q1.bb" \
 		'SRCBRANCH = "other"' \
 		"SRCREV = \"$other\"" \
@@ -116,19 +122,27 @@ check "good trees pass" 0 \
 	"PASS recipe-path:" "PASS lock:" "PASS layer-override:" \
 	"INFO recipe-selection: bitbake selects meta-imx:$rdir/imx-system-manager_2026q3.bb" \
 	"whether or not arm-toolchain is in BBLAYERS" \
-	"INFO parse: conf/machine/include/arm/armv8-2a/tune-cortexa55.inc (require at meta-freescale:conf/machine/include/imx95-evk.inc:2) is not in the given trees" \
 	"SUMMARY sm-recipe-pins: PASS"
+if [[ "$OUT" == *UNKNOWN* ]]; then
+	fail "good trees read every file" "$OUT"
+else
+	pass "good trees read every file"
+fi
 
 run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx"
-check "meta-imx alone passes, selection not run" 0 \
+check "meta-imx alone: the machine's include is not read, so UNKNOWN" 0 \
 	"INFO recipe-selection: not run: needs --meta-freescale too" \
-	"INFO parse: conf/machine/include/imx95-evk.inc (require at meta-imx:meta-imx-bsp/conf/machine/$machine.conf:3) is not in the given trees" \
-	"SUMMARY sm-recipe-pins: PASS"
+	"UNKNOWN parse: conf/machine/include/imx95-evk.inc (require at meta-imx:meta-imx-bsp/conf/machine/$machine.conf:3) is not read: not in the given trees" \
+	"SUMMARY sm-recipe-pins: UNKNOWN"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --strict
+check "--strict: an UNKNOWN exits 1" 1 "SUMMARY sm-recipe-pins: UNKNOWN"
 
 # The real repository, in-tree checks only: one image-delta INFO per patch.
 patches=("$ROOT"/system-manager/patches/*.patch)
 run python3 "$chk" --tree-only
-check "--tree-only on the repo passes" 0 "SUMMARY sm-recipe-pins: PASS" \
+check "--tree-only on the repo: no FAIL, UNKNOWN for the distro conf's unread include" 0 \
+	"UNKNOWN parse: conf/distro/poky.conf (require at platform-image/conf/distro/trusted-imx95.conf:3) is not read" \
+	"PASS layer-override:" "SUMMARY sm-recipe-pins: UNKNOWN" \
 	"is image-only: it fixes the build date"
 n=0
 while IFS= read -r line; do
@@ -295,6 +309,59 @@ run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
 check "identical copies in two bbappends' directories are credited" 1 \
 	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route as"
 
+# FILESEXTRAPATHS set in an include counts where the include sits in the
+# bbappend, with THISDIR the include's directory.
+shadow fep-include
+same "$sd/files/0100-carried.patch"
+other "$sd/inc/shadow/0100-carried.patch"
+w "$sd/inc/shadow.inc" "FILESEXTRAPATHS:prepend := \"$td/shadow:\""
+printf '%s\n' 'require inc/shadow.inc' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "an include that prepends a shadow directory with another copy fails" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"INFO image-delta: platform-image/recipes-bsp/imx-system-manager/inc/shadow/0100-carried.patch (added at $bba:"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "the shadow include fails with the meta-imx trees too" 1 \
+	"FAIL image-delta: system-manager/patches/0003-"
+shadow fep-include-credit
+other "$sd/files/0100-carried.patch"
+same "$sd/inc/shadow/0100-carried.patch"
+w "$sd/inc/shadow.inc" "FILESEXTRAPATHS:prepend := \"$td/shadow:\""
+printf '%s\n' 'require inc/shadow.inc' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "the copy in the include's shadow directory is the one credited" 0 \
+	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route as platform-image/recipes-bsp/imx-system-manager/inc/shadow/0100-carried.patch"
+shadow fep-include-missing
+same "$sd/files/0100-carried.patch"
+printf '%s\n' 'include no-such.inc' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "an include the check cannot read leaves the patch unestablished" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"it can set FILESEXTRAPATHS or FILESPATH"
+shadow fep-class
+same "$sd/files/0100-carried.patch"
+w "$T/repo/platform-image/classes/sm-fep.bbclass" 'FILESEXTRAPATHS:prepend := "/elsewhere:"'
+printf '%s\n' 'inherit sm-fep' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a class that sets FILESEXTRAPATHS leaves the patch unestablished" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"class platform-image/classes/sm-fep.bbclass sets FILESEXTRAPATHS"
+shadow fep-filespath
+same "$sd/files/0100-carried.patch"
+printf '%s\n' 'FILESPATH = "/elsewhere"' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a bbappend that sets FILESPATH leaves the patch unestablished" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" "sets the search path itself"
+shadow fep-meta-imx
+same "$sd/files/0100-carried.patch"
+printf '%s\n' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+w "$T/meta-imx/$rdir/imx-system-manager_%.bbappend" "FILESEXTRAPATHS:prepend := \"$td/files:\""
+other "$T/meta-imx/$rdir/files/0100-carried.patch"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "a meta-imx bbappend's directory with another copy is not resolved" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"which one BitBake fetches depends on the order it parses the bbappends in"
+
 # FAIL mutants.
 fresh srcrev-inc
 printf '%s\n' "SRCREV = \"$other\"" >>"$T/meta-imx/$rdir/$inc"
@@ -341,6 +408,86 @@ printf '%s\n' 'python __anonymous () {' "    d.setVar('SRCREV', '$other')" '}' >
 full
 check "anonymous python in the meta-imx include fails" 1 \
 	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:9 runs when bitbake parses the recipe"
+
+# Inherited classes are read like the recipe: their anonymous python, event
+# handlers and assignments count, in BitBake's order.
+fresh class-anon-layer
+w "$T/repo/platform-image/classes/sm-pin.bbclass" 'python(){' "    d.setVar('SRCREV', '$other')" '}'
+printf '%s\n' 'inherit sm-pin' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "anonymous python in a class the layer's bbappend inherits fails" 1 \
+	"FAIL layer-override: platform-image/classes/sm-pin.bbclass:1 anonymous python for imx-system-manager (python(){)"
+full
+check "the inherited class's anonymous python fails the recipe too" 1 \
+	"FAIL parse: anonymous python at platform-image/classes/sm-pin.bbclass:1 runs when bitbake parses the recipe"
+
+fresh class-anon-meta-imx
+w "$T/meta-imx/meta-imx-bsp/classes-recipe/sm-rev.bbclass" 'addhandler sm_rev' 'python sm_rev() {' \
+	"    d.setVar('SRCREV', '$other')" '}'
+printf '%s\n' 'inherit sm-rev' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an event handler in a class the meta-imx include inherits fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:meta-imx-bsp/classes-recipe/sm-rev.bbclass:1 (addhandler sm_rev) runs"
+
+fresh class-mode
+w "$T/meta-imx/meta-imx-bsp/classes/sm-mode.bbclass" 'SYSTEM_MANAGER_MONITOR_MODE = "1"'
+printf '%s\n' 'inherit sm-mode' >>"$T/meta-imx/$rdir/$inc"
+full
+check "a class that sets the monitor mode fails" 1 \
+	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 1 (meta-imx:meta-imx-bsp/classes/sm-mode.bbclass:1) is not sm_monitor_mode $mode"
+
+fresh class-defer
+w "$T/meta-imx/meta-imx-bsp/classes/sm-late.bbclass" "SRCREV = \"$other\""
+printf '%s\n' 'inherit_defer sm-late' >>"$T/meta-imx/$rdir/imx-system-manager_2026q3.bb"
+full
+check "an inherit_defer class reads after the recipe and its SRCREV wins" 1 \
+	"FAIL srcrev: SRCREV $other (meta-imx:meta-imx-bsp/classes/sm-late.bbclass:1) is not sm_commit $commit"
+
+fresh class-global-meta-imx
+w "$T/meta-imx/meta-imx-bsp/classes-global/sm-global.bbclass" 'python () {' "    d.setVar('SRCREV', '$other')" '}'
+printf '%s\n' 'INHERIT += "sm-global"' >>"$T/meta-imx/meta-imx-bsp/conf/machine/$machine.conf"
+full
+check "a class the machine conf INHERITs is read into the recipe" 1 \
+	"FAIL parse: anonymous python at meta-imx:meta-imx-bsp/classes-global/sm-global.bbclass:1 runs"
+
+fresh class-global-layer
+w "$T/repo/platform-image/classes/sm-glob.bbclass" "SRCREV = \"$other\""
+printf '%s\n' 'INHERIT += "sm-glob"' >>"$T/repo/platform-image/conf/distro/trusted-imx95.conf"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "a class the layer's distro conf INHERITs is held to the recipe's rules" 1 \
+	"FAIL layer-override: platform-image/classes/sm-glob.bbclass:1 sets SRCREV for imx-system-manager"
+
+fresh class-missing
+printf '%s\n' 'inherit no-such-class' >>"$T/repo/$bba"
+full
+check "an inherit no given tree holds is UNKNOWN" 0 \
+	"UNKNOWN layer-override: $bba:9: inherit no-such-class is not read: no classes-recipe/no-such-class.bbclass or classes/no-such-class.bbclass in the given trees" \
+	"UNKNOWN parse: $bba:9: inherit no-such-class is not read" "SUMMARY sm-recipe-pins: UNKNOWN"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "an unresolvable inherit fails under --strict" 1 "SUMMARY sm-recipe-pins: UNKNOWN"
+w "$T/repo/platform-image/classes/sm-a.bbclass" '# one copy'
+w "$T/meta-imx/meta-imx-bsp/classes/sm-a.bbclass" '# another copy'
+printf '%s\n' 'inherit sm-a' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "different copies of a class in two layers are UNKNOWN" 1 \
+	"UNKNOWN parse: meta-imx:$rdir/$inc:9: inherit sm-a is not read: " \
+	"depends on the BBPATH order, which the check does not establish"
+
+# Forms the parser does not interpret are UNKNOWN, never skipped.
+fresh forms
+# shellcheck disable=SC2016
+printf '%s\n' 'SRC${X} = "x"' 'addfragments conf/fragments OE_FRAGMENTS' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict
+check "a computed variable name and an uninterpreted statement are UNKNOWN" 1 \
+	"UNKNOWN parse: $bba:9: the variable name is an expansion" \
+	"UNKNOWN parse: $bba:10: a statement the check does not interpret (addfragments"
+fresh immediate-python
+# shellcheck disable=SC2016
+printf '%s\n' "X := \"\${@d.setVar('SRCREV', '$other')}\"" >>"$T/repo/$bba"
+full
+check "inline python in a := assignment runs at parse time and fails" 1 \
+	"FAIL layer-override: $bba:9 python that runs at parse time" \
+	"FAIL parse: anonymous python at $bba:9 (inline python in a := assignment) runs"
 
 fresh moved
 mkdir -p "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm"
