@@ -29,13 +29,16 @@ fx evk.config \
 	'CONFIG_CMD_FUSE=y' 'CONFIG_CMD_FASTBOOT=y' 'CONFIG_BOOTMETH_EXTLINUX=y'
 
 # Every item at its closing value; absent bools are off in a resolved .config.
-fx closed.config \
+CLOSED_LINES=(
 	'CONFIG_ENV_IS_NOWHERE=y' 'CONFIG_ENV_WRITEABLE_LIST=y' \
 	'CONFIG_ENV_FLAGS_LIST_STATIC="bootcount:dw"' 'CONFIG_ENV_APPEND=y' \
 	'CONFIG_ENV_ACCESS_IGNORE_FORCE=y' '# CONFIG_ENV_OVERWRITE is not set' \
 	'# CONFIG_CMDLINE is not set' 'CONFIG_BOOTDELAY=-2' 'CONFIG_AUTOBOOT_KEYED=y' \
 	'CONFIG_AUTOBOOT_ENCRYPTION=y' 'CONFIG_SILENT_CONSOLE=y' \
-	'CONFIG_BOOTCOMMAND="run bsp_bootcmd"' 'CONFIG_AHAB_BOOT=y'
+	'CONFIG_AHAB_BOOT=y')
+fx closed.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="auth_cntr ${cntr_addr}"'
+# The same, with a boot command that runs an environment variable.
+fx run_bsp.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="run bsp_bootcmd"'
 
 run python3 "$CHK" "$T/evk.config"
 check "EVK-like config: the open items are OPEN, report mode exits 0" 0 \
@@ -105,7 +108,7 @@ fx script_first.env 'sec_boot=yes' 'bsp_bootcmd=if run loadbootscript; then run 
 	$'\tif test ${sec_boot} = yes; then run auth_os; fi' \
 	'loadbootscript=fatload mmc 0:1 ${loadaddr} ${script}' 'bootscript=echo Running; source' \
 	'auth_os=booti ${cntr_addr}'
-run python3 "$CHK" --env "$T/script_first.env" "$T/closed.config"
+run python3 "$CHK" --env "$T/script_first.env" "$T/run_bsp.config"
 check "env: bootcmd from CONFIG_BOOTCOMMAND, a sourced script first is OPEN" 0 \
 	"OPEN env:bootcmd-order got=source-first(CONFIG_BOOTCOMMAND>bsp_bootcmd>bootscript)"
 
@@ -125,12 +128,41 @@ run python3 "$CHK" --env "$T/cntr_mention.env" "$T/closed.config"
 check "env: a load or setenv naming cntr_addr is walked past" 0 \
 	"OPEN env:bootcmd-order got=bootflow-first(bootcmd)"
 # auth_cntr is the AHAB path.
-fx auth_cntr.env 'sec_boot=yes' 'bootcmd=if test ${sec_boot} = yes; then run auth_os; fi' \
+fx auth_cntr.env 'sec_boot=yes' \
+	'bootcmd=if test ${sec_boot} = yes; then run auth_os; else reset; fi' \
 	'auth_os=auth_cntr ${cntr_addr}'
 run python3 "$CHK" --strict --env "$T/auth_cntr.env" "$T/closed.config"
-check "env: auth_cntr after a sec_boot test is ahab-first" 0 \
+check "env: auth_cntr after a sec_boot test, else reset, is ahab-first" 0 \
 	"CLOSED env:bootcmd-order got=ahab-first(bootcmd>auth_os)" \
 	"SUMMARY uboot-posture: 26 closed, 0 open, 0 unknown"
+
+# Every branch of an if is walked: authentication in one branch closes
+# nothing for the others, and an if without else may run past it.
+fx then_auth.env 'sec_boot=yes' \
+	'bootcmd=if test ${mode} = safe; then auth_cntr ${cntr_addr}; else source ${loadaddr}; fi'
+run python3 "$CHK" --strict --env "$T/then_auth.env" "$T/closed.config"
+check "env: auth_cntr in then, source in else is source-first, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)" "SUMMARY uboot-posture: 25 closed, 1 open, 0 unknown"
+fx elif_auth.env 'sec_boot=yes' \
+	'bootcmd=if test ${mode} = a; then auth_cntr ${cntr_addr}; elif test ${mode} = b; then source ${loadaddr}; else reset; fi'
+run python3 "$CHK" --strict --env "$T/elif_auth.env" "$T/closed.config"
+check "env: source in an elif branch is source-first, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx no_else.env 'sec_boot=yes' 'bootcmd=if test ${sec_boot} = yes; then auth_cntr ${cntr_addr}; fi'
+run python3 "$CHK" --strict --env "$T/no_else.env" "$T/closed.config"
+check "env: auth_cntr under an if without else is UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)" "SUMMARY uboot-posture: 25 closed, 0 open, 1 unknown"
+fx both_auth.env 'sec_boot=yes' \
+	'bootcmd=if test ${mode} = a; then auth_cntr ${cntr_addr}; else run auth_os; fi' \
+	'auth_os=booti ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/both_auth.env" "$T/closed.config"
+check "env: the AHAB path in both branches is CLOSED" 0 \
+	"CLOSED env:bootcmd-order got=ahab-first(bootcmd)" "SUMMARY uboot-posture: 26 closed, 0 open, 0 unknown"
+fx loop_auth.env 'sec_boot=yes' \
+	'bootcmd=while test ${n} -lt 3; do auth_cntr ${cntr_addr}; done; source ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/loop_auth.env" "$T/closed.config"
+check "env: auth_cntr in a loop body may not run, the source after it is reached" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
 
 # && and || separate commands too: a command after either is reached.
 fx and_first.env 'sec_boot=yes' 'bootcmd=echo ready && source ${loadaddr}; auth_cntr ${cntr_addr}'
@@ -148,6 +180,27 @@ for op in '&&' '||'; do
 	run python3 "$CHK" --strict "$T/andor.config"
 	check "BOOTCOMMAND: source after $op is OPEN, --strict exits 1" 1 'OPEN BOOTCOMMAND got="echo ready'
 done
+
+# BOOTCOMMAND from the configuration alone: a raw boot is OPEN; a run or a
+# ${var} command name, or an if that may skip the AHAB path, is UNKNOWN.
+for cmd in 'booti ${loadaddr} - ${fdt_addr}' 'bootz ${loadaddr}' 'bootm ${loadaddr}'; do
+	fx raw.config "${CLOSED_LINES[@]}" "CONFIG_BOOTCOMMAND=\"$cmd\""
+	run python3 "$CHK" --strict "$T/raw.config"
+	check "BOOTCOMMAND: a raw ${cmd%% *} is OPEN, --strict exits 1" 1 \
+		"OPEN BOOTCOMMAND got=\"$cmd\"" "SUMMARY uboot-posture: 22 closed, 1 open, 0 unknown"
+done
+run python3 "$CHK" --strict "$T/run_bsp.config"
+check "BOOTCOMMAND: a run target unread is UNKNOWN, --strict exits 1" 1 \
+	'UNKNOWN BOOTCOMMAND got="run bsp_bootcmd"' "SUMMARY uboot-posture: 22 closed, 0 open, 1 unknown"
+for cmd in '${bootfn} ${cntr_addr}' 'if test ${sec_boot} = yes; then auth_cntr ${cntr_addr}; fi'; do
+	fx unsure.config "${CLOSED_LINES[@]}" "CONFIG_BOOTCOMMAND=\"$cmd\""
+	run python3 "$CHK" --strict "$T/unsure.config"
+	check "BOOTCOMMAND: '$cmd' is UNKNOWN, --strict exits 1" 1 "UNKNOWN BOOTCOMMAND got=\"$cmd\""
+done
+fx cond_raw.config "${CLOSED_LINES[@]}" \
+	'CONFIG_BOOTCOMMAND="if test ${sec_boot} = yes; then auth_cntr ${cntr_addr}; else booti ${loadaddr}; fi"'
+run python3 "$CHK" --strict "$T/cond_raw.config"
+check "BOOTCOMMAND: a raw boot in the else branch is OPEN" 1 'OPEN BOOTCOMMAND got="if test'
 
 # Both branches of an unresolved #if (#if 1 is outside eval_cond's grammar) are
 # kept: a variable bootcmd runs, or a ${var} command name, that is source in one
@@ -192,6 +245,18 @@ check "env: #include without --include-dir is a WARN line, no env item CLOSED" 0
 	"SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
 run python3 "$CHK" --strict --env "$T/with_include.env" "$T/closed.config"
 check "env: an unread #include fails --strict" 1 "SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
+# An included += appends to the value set before the #include.
+fx inc/env/append.env 'bootcmd+=auth_cntr ${cntr_addr}'
+fx include_append.env 'sec_boot=yes' 'bootcmd=source ${loadaddr};' '#include <env/append.env>'
+run python3 "$CHK" --strict --env "$T/include_append.env" --include-dir "$T/inc" "$T/closed.config"
+check "env: an included bootcmd+= keeps the source before it, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)" "SUMMARY uboot-posture: 25 closed, 1 open, 0 unknown"
+# Under an unresolved #if the included assignments are uncertain.
+fx inc/env/set.env 'bootcmd=auth_cntr ${cntr_addr}'
+fx include_unsure.env 'sec_boot=yes' '#if 1' '#include <env/set.env>' '#endif'
+run python3 "$CHK" --strict --env "$T/include_unsure.env" --include-dir "$T/inc" "$T/closed.config"
+check "env: an #include under an unresolved #if is uncertain, --strict exits 1" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
 
 # An unresolved #ifdef (a defconfig) leaves sec_boot UNKNOWN.
 run python3 "$CHK" --defconfig --env "$T/bootflow_first.env" "$T/evk_defconfig"
