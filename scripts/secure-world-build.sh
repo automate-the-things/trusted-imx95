@@ -272,6 +272,29 @@ nv=$ftpm_nv
 [[ "$nv_sid" =~ ^TEE_STORAGE_PRIVATE_[A-Z]+$ ]] ||
 	die "$nv_bb: the $nv storage ID is not TEE_STORAGE_PRIVATE_*: $nv_sid"
 read -ra nv_flags <<<"$nv_set"
+# The production OP-TEE set (#306) and the conf.mk gate's flags come from the
+# same file, so the image's OP-TEE and this tee.bin are hardened alike. Neither
+# may drop the production flags: an inc that does stops the build here.
+for hv in HARDENING CONF_REQUIRED; do
+	hs=$(nv_value "$nv_inc" "TRUSTED_IMX95_OPTEE_$hv") ||
+		die "$nv_inc: no TRUSTED_IMX95_OPTEE_$hv line, the production OP-TEE set (#306)"
+	[[ "$hs" =~ ^[A-Z0-9_]+=[a-z0-9]+(\ [A-Z0-9_]+=[a-z0-9]+)*$ ]] ||
+		die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv is not NAME=value words: $hs"
+	hfloor="CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n"
+	if [ "$hv" = HARDENING ]; then
+		read -ra optee_hardening <<<"$hs"
+	else
+		read -ra optee_conf_required <<<"$hs"
+		hfloor+=" CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"
+	fi
+	for hw in $hfloor; do
+		# The last NAME= word is the one make keeps.
+		hgot=
+		for ha in $hs; do [[ "$ha" == "${hw%%=*}="* ]] && hgot=$ha; done
+		[ "$hgot" = "$hw" ] ||
+			die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv must carry $hw, a production OP-TEE (#306): $hs"
+	done
+done
 
 if [ "$check_only" = 1 ]; then
 	echo "secure-world-build: $lock OK (${pin[LF_RELEASE]}, TF-A ${pin[TFA_TAG]} ${pin[TFA_COMMIT]:0:12}, OP-TEE ${pin[OPTEE_COMMIT]:0:12}, fTPM ${pin[FTPM_COMMIT]:0:12}, toolchain ${pin[TOOLCHAIN_VERSION]})"
@@ -480,6 +503,8 @@ step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cr
 # and -fstack-protector-strong for the core and the TAs
 # (CFG_CORE_STACK_PROTECTOR_STRONG at :363, CFG_TA_STACK_PROTECTOR_STRONG at
 # :369). plat-imx/conf.mk sets none of these.
+# The hardening set is TRUSTED_IMX95_OPTEE_HARDENING of optee-ftpm-flags.inc,
+# the one the image's OP-TEE takes; it holds the following.
 # Production, not a developer configuration (#306): CFG_INSECURE=n (defaulted
 # y by plat-imx/conf.mk:8 and mk/config.mk:1026; insecure-only fallbacks such
 # as the weak RNG seed and HUK stubs then cannot link, so the ELE driver's own
@@ -497,9 +522,7 @@ optee_flags=(
 	CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n
 	CFG_PKCS11_TA=y
 	CFG_TZDRAM_START="${pin[BL32_BASE]}" CFG_TZDRAM_SIZE="${pin[BL32_SIZE]}"
-	CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y
-	CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y
-	CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y
+	"${optee_hardening[@]}"
 )
 # The TA dev kit the fTPM TA builds against.
 step optee-devkit vmake -C "$src/optee" -j"$jobs" O="$bld/optee-devkit" "${optee_flags[@]}" ta_dev_kit
@@ -516,7 +539,8 @@ step optee vmake -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
 # and upstream defaults, must show the core not marked insecure and no test
 # code built in, for the dev kit the TAs build against and for tee.bin. A
 # pin or platform that forces another value stops the build here.
-optee_conf_required=(CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n)
+# optee_conf_required is TRUSTED_IMX95_OPTEE_CONF_REQUIRED of $nv_inc (read
+# above), the set the image's optee-os and optee-os-tadevkit check as well.
 optee_conf_check() {
 	local conf=$1/conf.mk want name l v
 	[ -f "$conf" ] || die "${conf#"$bld"/}: OP-TEE wrote no conf.mk; nothing published"
@@ -557,7 +581,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "ftpm-nv: $nv (TRUSTED_IMX95_FTPM_NV; ${nv_flags[*]})"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
-	echo "optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_INSECURE=n CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
+	echo "optee-hardening: ${optee_hardening[*]} (ELE-seeded)"
 	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"
