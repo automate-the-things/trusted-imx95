@@ -84,6 +84,9 @@ def main():
     lib = dedent(once(r"cat > \"\$WORK/lib\.sh\" <<'LIB'\n(.*?)\n          LIB\n", review, "lib.sh"))
     fok = once(r"\n(findings_ok\(\) \{\n.*?\n\})\n", lib, "findings_ok")
     codex = step(review, "Review the head with codex as uid 1000")
+    # The continuation block reads lib.sh's LOCK_SLACK_S (set -u): the
+    # harness takes its value from lib.sh, not a copy.
+    slack = int(once(r"\nLOCK_SLACK_S=(\d+)\n", "\n" + lib + "\n", "LOCK_SLACK_S in lib.sh"))
     post = step(review, "Post the verdict")
     cont = dedent(once(r"\n(          unread=\$\(jq -r '\(\.unread // \[\]\)\[\]'.*?printf '%s' \"\$unread\" > \"\$WORK/unread\"\n)",
                        codex, "the continuation block"))
@@ -125,6 +128,7 @@ def main():
             (work / "job-start").write_text(str(int(__import__("time").time()) - 4500 + left + 470))
             harness = f"""set -euo pipefail
 WORK=$1; JOB_BUDGET=4500; limit={limit}; mark=m4rk
+LOCK_SLACK_S={slack}
 files=$'{files.replace(chr(10), "\\n")}'
 die() {{ echo "DIE: $*"; exit 7; }}
 codex_pass() {{ echo "$1 $2 $3" >> "$WORK/calls"; cp "$WORK/second.json" "$3"; }}
