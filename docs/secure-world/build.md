@@ -255,7 +255,8 @@ and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines
 storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands. The table has
 one row per selection; `reefs` is the default. The digest below was recomputed when the hardening flags moved into
 the inc (#306, Codex round 3); the make arguments did not change (the same words, in the same order), so the hashes
-above stand.
+above stand. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
+production flags (#299), are in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
@@ -321,5 +322,6 @@ document does not edit.
 - `secure-world` (a): pinned in `secure-world/bsp.lock`, release `lf-6.18.37-2.1.0` provisional (#14 Q2).
 - `secure-world` (b): `make secure-world` builds both artefacts with a SHA-256 manifest; builds twice in clean directories and fails unless both
   artefacts are byte-identical ([Reproducibility](#reproducibility)). The `secure-world-build` CI job runs `make secure-world` in the devcontainer Dockerfile's digest-pinned glibc `secure-world` stage, when secure-world inputs change, and is in the CI Gate. Nothing has run on the board.
-- `ftpm` (a): OP-TEE side built: `optee_ftpm` 4.10.0 on the pinned `ms-tpm-20-ref`, an early TA, NV in REE FS. The
+- `ftpm` (a): OP-TEE side built: `optee_ftpm` 4.10.0 on the pinned `ms-tpm-20-ref`, an early TA, NV in REE FS by default; the
+  production `rpmb` selection (NV in RPMB, no RPMB key programming) builds reproducibly too, unrun on a board. The
   kernel's `CONFIG_TCG_FTPM_TEE` remains, with the image build.
