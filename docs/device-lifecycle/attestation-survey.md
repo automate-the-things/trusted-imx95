@@ -61,7 +61,7 @@ Together, the two calls could give:
 ### 1.4 What the enclave evidence does not cover
 
 - **Not measured.** None of the fields in 1.1 is a measurement of the Linux image, the kernel or user space [S1].
-- **What it does show.** The OEM SRK hash identifies the signing root that AHAB secure boot checks containers against. That is signing-root identity evidence, not image attestation. Every image signed under the same root gives the same hash, so the evidence cannot tell them apart. The hash also does not show that the Linux kernel and user space were verified, or that verification was enforced, on this boot. AHAB's verification rules are documented in IMX95RM and the Security Reference Manual, which are not public and are listed as missing in [SPEC](../SPEC.md).
+- **What it does show.** The OEM SRK hash identifies the signing root that AHAB secure boot checks containers against. That is signing-root identity evidence, not image attestation. Every image signed under the same root gives the same hash, so the evidence cannot tell them apart. The hash also does not show that the Linux kernel and user space were verified, or that verification was enforced, on this boot. IMX95RM Rev. 7, held since 2026-11-30, gives only the outline of AHAB's verification rules: in OEM open the ROM authenticates but ignores failures, and the checks tighten from OEM closed (§13.17, p. 334). The rules per life-cycle state need the i.MX 95 Security Reference Manual, still missing.
 - **Not present.** No public source read here shows a measured-boot log (in the style of a TPM PCR or a DICE chain) that the ELE keeps or signs: **unconfirmed / not found**.
 
 ## 2. Key and certificate chain
@@ -122,7 +122,7 @@ Together, the two calls could give:
 
 - NXP RM00284, EdgeLock Enclave HSM API (§3.12 device attestation): a vendor document in the private reference set, not read here.
 - NXP AN14544, EdgeLock 2GO provisioning methods: https://docs.nxp.com/bundle/AN14544/page/topics/edgelock_2go_provisioning_methods.html (not read).
-- i.MX 95 Reference Manual (IMX95RM) and the i.MX 95 Security Reference Manual: not public, listed as missing in [SPEC](../SPEC.md).
+- i.MX 95 Reference Manual (IMX95RM): not public; Rev. 7 held by the owner since 2026-11-30 ([references/](../references/README.md)). The i.MX 95 Security Reference Manual: not public, requested by the owner under NDA, still missing.
 - RFC 9711 (Entity Attestation Token) and the IETF PSA attestation token document (draft-tschofenig-rats-psa-token, cited by S4): not read.
 - Veraison services: https://github.com/veraison/services (not read).
 - NXP public product pages for EdgeLock 2GO and for the FRDM-IMX95-PRO silicon revision: not read.

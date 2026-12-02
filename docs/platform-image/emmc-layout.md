@@ -20,7 +20,7 @@ nothing here runs, scripts or authorises one.
 | S-rows | [boot-media-survey.md](boot-media-survey.md), section 1 (S1 to S11) and the sections cited per row | `flash.bin` offsets, the U-Boot environment, `uuu` behaviour |
 | F | [docs/ftpm/README.md](../ftpm/README.md) | RPMB and the REE file system as the fTPM's NV |
 | R | [rpmb-survey.md](../secure-key-handling/rpmb-survey.md) | The RPMB key: one-time, irreversible |
-| W | `platform-image/files/wic/trusted-imx95.wks` as proposed in #140 (PR #158, branch `row/140-ftpm-image`), **not on this branch** | The user-area partitions |
+| W | `platform-image/files/wic/trusted-imx95.wks.in` with the `tee-data` partition of #140 (PR #158, branch `row/140-ftpm-image`) | The user-area partitions |
 | O | Owner ruling 1234, as stated in the brief of this lane; not recorded in a document of this repository | Who writes the production RPMB NV |
 
 ## Regions

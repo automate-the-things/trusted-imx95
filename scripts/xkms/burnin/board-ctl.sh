@@ -102,7 +102,7 @@ cleanup() {
 	trap '' HUP INT TERM
 	stop_ssh
 	if [ -n "$rdir" ]; then
-		timeout -k 2 "${XKMS_BOARD_CLEANUP_TIMEOUT:-10}" ssh -o BatchMode=yes -o ConnectTimeout=5 \
+		timeout --kill-after=2 "${XKMS_BOARD_CLEANUP_TIMEOUT:-10}" ssh -o BatchMode=yes -o ConnectTimeout=5 \
 			-o ServerAliveInterval=2 -o ServerAliveCountMax=2 "$board" "rm -rf $(q "$rdir")" \
 			</dev/null >/dev/null 2>&1
 	fi

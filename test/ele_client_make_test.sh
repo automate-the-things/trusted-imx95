@@ -53,4 +53,127 @@ rc=$?
 check "target fails when the fetch fails" test "$rc" -ne 0
 check "the test does not run after a failed fetch" test ! -e "$bad/test.env"
 
+# The production build has no test hooks: each client source compiled without
+# -DELE_TEST neither defines nor references a test-only symbol (nm), and the
+# same source compiled with -DELE_TEST has them, so the check can see them.
+# The backend and the command line need the vendor headers: ELE_SRC, or the
+# source `make ele-client-test` fetched (REQUIRE_ELE_SRC=1 makes it required).
+hooks='ele_hsm_wipe_hook|ele_hsm_lockall_override|ele_hsm_scrub_hook|ele_hsm_result_len_override|ele_hsm_event_hook|ele_parse_u32_calls|ele_cli_lockall_override|ele_cli_read_hook'
+cdir=$here/secure-key-handling/client
+src=${ELE_SRC:-${ELE_BASE:-${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/ele-lib}/src-work/src}
+# shellcheck disable=SC2329 # both are called through check
+has_hooks() { nm "$1" | grep -Ewq "$hooks"; }
+# shellcheck disable=SC2329
+no_hooks() { ! has_hooks "$1"; }
+if command -v cc >/dev/null 2>&1 && command -v nm >/dev/null 2>&1; then
+	cflags=(-std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -I"$cdir")
+	files=(ele_cli_args.c)
+	if [ -d "$src/include/hsm" ]; then
+		cflags+=(-I"$src/include" -I"$src/include/hsm" -I"$src/include/common" -I"$src/include/she"
+			-I"$src/include/crrm" -I"$src/include/prime" -I"$src/src/plat/ele/include"
+			-I"$src/src/common/include" -DPSA_COMPLIANT)
+		files+=(ele_hsm_backend.c ele_client_cli.c)
+	else
+		echo "note: no vendor source at $src: only ele_cli_args.c is checked for test hooks"
+		[ "${REQUIRE_ELE_SRC:-}" = 1 ] && check "vendor source present (REQUIRE_ELE_SRC=1)" false
+	fi
+	for f in "${files[@]}"; do
+		o=$tmp/prod-${f%.c}.o
+		cc "${cflags[@]}" -c -o "$o" "$cdir/$f" >"$tmp/cc.log" 2>&1
+		check "$f compiles without ELE_TEST" test $? -eq 0
+		check "$f production object has no test-hook symbols" no_hooks "$o"
+		[ "$f" = ele_client_cli.c ] && continue
+		cc "${cflags[@]}" -DELE_TEST -c -o "$tmp/test-${f%.c}.o" "$cdir/$f" >"$tmp/cc.log" 2>&1
+		check "$f test object (-DELE_TEST) has the hooks, so the check sees them" has_hooks "$tmp/test-${f%.c}.o"
+	done
+else
+	echo "note: no cc or nm: the test-hook symbol check is skipped"
+fi
+
+# Header-free, so it runs in CI (`make test`) without the vendor source: the
+# production sources are compiled the production way (no -DELE_TEST), the
+# backend against a declarations-only hsm_api.h written here (types,
+# constants and prototypes, no definitions; never the fake). No object may
+# name a test hook, getenv or an ELE_FAKE_ variable, as a symbol (nm) or as
+# a string (strings). Two control objects show the check sees each kind.
+# The three test-only sources must not compile without -DELE_TEST.
+# shellcheck disable=SC2329 # called through check
+test_refs() { # test_refs OBJ: OBJ names a test hook, getenv or ELE_FAKE_
+	nm "$1" | grep -Eq "\\b($hooks|getenv)\\b|ELE_FAKE_" && return 0
+	strings -a "$1" | grep -q 'ELE_FAKE_'
+}
+# shellcheck disable=SC2329
+no_test_refs() { ! test_refs "$1"; }
+if command -v cc >/dev/null 2>&1 && command -v nm >/dev/null 2>&1 && command -v strings >/dev/null 2>&1; then
+	decl=$tmp/decl
+	mkdir "$decl"
+	cat >"$decl/hsm_api.h" <<'EOF'
+/* Declarations only, for the header-free hook check: no definition here. */
+#include <stdint.h>
+typedef uint32_t hsm_hdl_t;
+typedef int hsm_err_t;
+typedef uint32_t hsm_signature_scheme_id_t;
+#define HSM_NO_ERROR 0
+#define HSM_KEY_STORE_COUNTER 0x10
+#define HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION (1u << 7)
+#define HSM_OP_KEY_GENERATION_FLAGS_MONOTONIC_COUNTER (1u << 5)
+#define HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION (1u << 7)
+#define HSM_OP_GENERATE_SIGN_FLAGS_INPUT_MESSAGE (1u << 0)
+#define HSM_SVC_KEY_STORE_FLAGS_LOAD (1u << 0)
+#define HSM_SVC_KEY_STORE_FLAGS_STRICT_OPERATION (1u << 7)
+#define HSM_SVC_KEY_STORE_FLAGS_MONOTONIC (1u << 5)
+#define HSM_KEY_TYPE_ECC_NIST 0x7112
+#define HSM_SE_KEY_STORAGE_PERSISTENT 0x1
+#define HSM_KEY_USAGE_SIGN_HASH 0x1000
+#define HSM_KEY_SIZE_ECC_NIST_256 256
+#define ALGO_ECDSA_SHA256 0x06000609
+#define PERMITTED_ALGO_ECDSA_SHA256 0x06000609
+typedef struct { uint32_t session_priority; } open_session_args_t;
+typedef struct { uint32_t key_store_identifier; uint32_t authentication_nonce; uint8_t flags; } open_svc_key_store_args_t;
+typedef struct { uint8_t flags; } open_svc_key_management_args_t;
+typedef struct { uint8_t flags; } open_svc_sign_gen_args_t;
+typedef struct {
+	uint32_t *key_identifier; uint8_t flags; uint32_t key_type; uint32_t key_group;
+	uint32_t key_lifetime; uint32_t key_usage; uint32_t permitted_algo; uint32_t bit_key_sz;
+} op_generate_key_args_t;
+typedef struct { uint32_t key_identifier; uint8_t flags; } op_delete_key_args_t;
+typedef struct {
+	uint32_t key_identifier; uint8_t *message; uint32_t message_size; uint8_t *signature;
+	uint16_t signature_size; uint16_t exp_signature_size; hsm_signature_scheme_id_t scheme_id; uint8_t flags;
+} op_generate_sign_args_t;
+hsm_err_t hsm_open_session(open_session_args_t *args, hsm_hdl_t *session_hdl);
+hsm_err_t hsm_close_session(hsm_hdl_t session_hdl);
+hsm_err_t hsm_open_key_store_service(hsm_hdl_t session_hdl, open_svc_key_store_args_t *args, hsm_hdl_t *key_store_hdl);
+hsm_err_t hsm_close_key_store_service(hsm_hdl_t key_store_hdl);
+hsm_err_t hsm_open_key_management_service(hsm_hdl_t key_store_hdl, open_svc_key_management_args_t *args, hsm_hdl_t *key_management_hdl);
+hsm_err_t hsm_close_key_management_service(hsm_hdl_t key_management_hdl);
+hsm_err_t hsm_open_signature_generation_service(hsm_hdl_t key_store_hdl, open_svc_sign_gen_args_t *args, hsm_hdl_t *signature_hdl);
+hsm_err_t hsm_close_signature_generation_service(hsm_hdl_t signature_hdl);
+hsm_err_t hsm_generate_key(hsm_hdl_t key_management_hdl, op_generate_key_args_t *args);
+hsm_err_t hsm_delete_key(hsm_hdl_t key_management_hdl, op_delete_key_args_t *args);
+hsm_err_t hsm_generate_signature(hsm_hdl_t signature_hdl, op_generate_sign_args_t *args);
+EOF
+	hcflags=(-std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -I"$cdir" -I"$decl")
+	for f in ele_cli_args.c ele_client.c ele_client_cli.c ele_hsm_backend.c; do
+		o=$tmp/hf-${f%.c}.o
+		cc "${hcflags[@]}" -c -o "$o" "$cdir/$f" >"$tmp/cc.log" 2>&1
+		check "$f compiles header-free without ELE_TEST" test $? -eq 0
+		check "$f production object names no test hook, getenv or ELE_FAKE_ (nm, strings)" no_test_refs "$o"
+	done
+	printf '#include <stdlib.h>\nconst char *ctl_env(void) { return getenv("HOME"); }\n' >"$tmp/ctl-getenv.c"
+	printf 'const char ctl_name[] = "ELE_FAKE_LOG";\n' >"$tmp/ctl-name.c"
+	for c in ctl-getenv ctl-name; do
+		cc -c -o "$tmp/$c.o" "$tmp/$c.c" >"$tmp/cc.log" 2>&1
+		check "control: an object with $c is caught by the check" test_refs "$tmp/$c.o"
+	done
+	for f in ele_hsm_fake.c ele_hsm_cli_double.c ele_stub.c; do
+		cc "${hcflags[@]}" -c -o "$tmp/tonly.o" "$cdir/$f" >"$tmp/tonly.log" 2>&1
+		check "$f does not compile without -DELE_TEST" test $? -ne 0
+		check "$f names the test-only error" grep -q "test-only: $f must never be built into a production object" "$tmp/tonly.log"
+	done
+else
+	echo "FAIL no cc, nm or strings: the header-free test-hook check cannot run"
+	fails=1
+fi
+
 exit $fails

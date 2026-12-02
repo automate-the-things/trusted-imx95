@@ -20,11 +20,23 @@ val_re='^(y|n|-?[0-9]+|0x[0-9a-fA-F]+)$'
 # generated .config against, so the two cannot drift apart.
 reqfile=$ROOT/platform-image/kernel-required.txt
 REQUIRED=()
+FTPM_REQ=()
+ftpmfrag=$kdir/files/ftpm.cfg
+IMA_REQ=()
+imafrag=$kdir/files/ima.cfg
 while IFS= read -r l || [ -n "$l" ]; do
 	case $l in '' | '#'*) continue ;; esac
-	REQUIRED+=("$l")
+	# The firmware TPM symbols belong to ftpm.cfg, the IMA ones (issue #284) to
+	# ima.cfg, the rest to hardening.cfg.
+	case $l in
+	TCG_TPM=* | TCG_FTPM_TEE=*) FTPM_REQ+=("$l") ;;
+	INTEGRITY=* | IMA=* | IMA_*=* | EVM=* | CRYPTO_SHA256=*) IMA_REQ+=("$l") ;;
+	*) REQUIRED+=("$l") ;;
+	esac
 done <"$reqfile"
 expect "the shared required table has entries" test "${#REQUIRED[@]}" -gt 20
+expect "the required table names both firmware TPM symbols" test "${#FTPM_REQ[@]}" -eq 2
+expect "the required table names the IMA symbols" test "${#IMA_REQ[@]}" -ge 8
 
 # symbols FILE: prints "SYMBOL VALUE" per non-comment, non-blank line (VALUE n
 # for "# CONFIG_X is not set"), or "BAD <line>" for a malformed one.
@@ -91,6 +103,28 @@ live() {
 expect "the bbappend exists" test -f "$bbappend"
 expect "the bbappend names hardening.cfg" live "$bbappend" 'SRC_URI[[:space:]]*\+=.*file://hardening\.cfg'
 expect "the bbappend prepends the files directory" live "$bbappend" 'FILESEXTRAPATHS:prepend'
+# Reproducibility (#160): the IKCONFIG blob is gzipped by the first `gzip` on
+# PATH; without gzip-native in DEPENDS a first build uses the host's gzip and a
+# rebuild the pinned pigz, so the two Images differ.
+gzip_dep='^DEPENDS[[:space:]]*\+=[[:space:]]*"([^"]*[[:space:]])?gzip-native([[:space:]][^"]*)?"[[:space:]]*$'
+expect "the bbappend stages gzip-native for do_compile (reproducible IKCONFIG)" live "$bbappend" "$gzip_dep"
+while IFS= read -r l || [ -n "$l" ]; do
+	[[ $l == DEPENDS*gzip-native* ]] || printf '%s\n' "$l"
+done <"$bbappend" >"$TMP_ROOT/nogzip.bbappend"
+run live "$TMP_ROOT/nogzip.bbappend" "$gzip_dep"
+check "negative: a bbappend without the gzip-native DEPENDS fails" nonzero
+echo '# DEPENDS += "gzip-native"' >>"$TMP_ROOT/nogzip.bbappend"
+run live "$TMP_ROOT/nogzip.bbappend" "$gzip_dep"
+check "negative: a commented-out gzip-native DEPENDS fails" nonzero
+# The GPU driver's Kbuild bakes `$(shell hostname)` into HOST unless make is
+# given HOST; the bbappend must pass the fixed KBUILD_BUILD_HOST.
+host_arg='^EXTRA_OEMAKE[[:space:]]*\+=[[:space:]]*'\''([^'\'']*[[:space:]])?HOST="\$\{KBUILD_BUILD_HOST\}"([[:space:]][^'\'']*)?'\''[[:space:]]*$'
+expect "the bbappend passes HOST=\${KBUILD_BUILD_HOST} to make (GPU driver build host)" live "$bbappend" "$host_arg"
+while IFS= read -r l || [ -n "$l" ]; do
+	[[ $l == EXTRA_OEMAKE*HOST=* ]] || printf '%s\n' "$l"
+done <"$bbappend" >"$TMP_ROOT/nohost.bbappend"
+run live "$TMP_ROOT/nohost.bbappend" "$host_arg"
+check "negative: a bbappend without the HOST make argument fails" nonzero
 expect "the fragment exists" test -f "$frag"
 expect "the fragment is non-empty" test -s "$frag"
 
@@ -118,6 +152,12 @@ for kv in "${REQUIRED[@]}"; do
 done
 expect "every required hardening symbol has its required value (SysRq mask is hex 0xb0)" test "$q5ok" -eq 1
 
+ftok=1
+for kv in "${FTPM_REQ[@]}"; do
+	[ "$(value_of "$ftpmfrag" "${kv%%=*}" || true)" = "${kv#*=}" ] || { ftok=0; echo "wrong: $kv"; }
+done
+expect "ftpm.cfg sets the firmware TPM symbols the required table names" test "$ftok" -eq 1
+expect "the bbappend names ftpm.cfg" live "$bbappend" 'SRC_URI[[:space:]]*\+=.*file://ftpm\.cfg'
 expect "layer.conf BBFILES line covers the bbappend" live "$layer" 'BBFILES[[:space:]]*\+=.*recipes-\*/\*/\*\.bbappend'
 
 # The checker passes the real fragment and fails on a copy with an out-of-scope symbol.
@@ -152,5 +192,52 @@ check "negative: a required protection set to n fails" nonzero "required SLAB_FR
 mut dec dec_sysrq
 run checker "$tmp/dec.cfg"
 check "negative: the SysRq mask as decimal 176 fails" nonzero "required MAGIC_SYSRQ_DEFAULT_ENABLE: want 0xb0, got 176"
+
+# IMA, measurement only (issue #284, docs/hsm-self-defence/ima.md): ima.cfg
+# sets every IMA symbol of the required table, and no appraisal, EVM, signature
+# keyring or writable-policy option is set to anything but "not set".
+imacheck() {
+	local f=$1 kv s v rc=0
+	[ -f "$f" ] || { echo "missing: $f"; return 1; }
+	for kv in "${IMA_REQ[@]}"; do
+		v=$(value_of "$f" "${kv%%=*}" || echo missing)
+		[ "$v" = "${kv#*=}" ] || { echo "required ${kv%%=*}: want ${kv#*=}, got $v"; rc=1; }
+	done
+	while read -r s v; do
+		[ "$s" = BAD ] && { echo "malformed: $v"; rc=1; continue; }
+		case $s in
+		IMA_APPRAISE* | IMA_ARCH_POLICY | IMA_SECURE_AND_OR_TRUSTED_BOOT | IMA_WRITE_POLICY | \
+			IMA_SIG_TEMPLATE | IMA_*KEYRING* | IMA_LOAD_X509* | EVM | EVM_* | \
+			INTEGRITY_SIGNATURE | INTEGRITY_ASYMMETRIC_KEYS | INTEGRITY_*KEYRING*)
+			[ "$v" = n ] || { echo "appraisal or EVM option set: $s=$v"; rc=1; } ;;
+		esac
+	done < <(symbols "$f")
+	return "$rc"
+}
+expect "ima.cfg exists" test -f "$imafrag"
+expect "the bbappend names ima.cfg" live "$bbappend" 'SRC_URI[[:space:]]*\+=.*file://ima\.cfg'
+expect "the required table keeps IMA appraisal out" live "$reqfile" '^IMA_APPRAISE=n$'
+expect "the required table keeps EVM out" live "$reqfile" '^EVM=n$'
+expect "the required table puts IMA in PCR 10" live "$reqfile" '^IMA_MEASURE_PCR_IDX=10$'
+run imacheck "$imafrag"
+check "positive: ima.cfg sets the IMA symbols and no appraisal or EVM" 0
+cp "$imafrag" "$tmp/ima-appraise.cfg"
+echo 'CONFIG_IMA_APPRAISE=y' >>"$tmp/ima-appraise.cfg"
+run imacheck "$tmp/ima-appraise.cfg"
+check "negative: ima.cfg with IMA appraisal fails" nonzero "appraisal or EVM option set: IMA_APPRAISE=y"
+cp "$imafrag" "$tmp/ima-evm.cfg"
+echo 'CONFIG_EVM=y' >>"$tmp/ima-evm.cfg"
+run imacheck "$tmp/ima-evm.cfg"
+check "negative: ima.cfg with EVM fails" nonzero "appraisal or EVM option set: EVM=y"
+ima_pcr() { if [ "$1" = CONFIG_IMA_MEASURE_PCR_IDX=10 ]; then echo 'CONFIG_IMA_MEASURE_PCR_IDX=11'; else printf '%s\n' "$1"; fi; }
+while IFS= read -r l || [ -n "$l" ]; do ima_pcr "$l"; done <"$imafrag" >"$tmp/ima-pcr.cfg"
+run imacheck "$tmp/ima-pcr.cfg"
+check "negative: ima.cfg with another PCR fails" nonzero "required IMA_MEASURE_PCR_IDX: want 10, got 11"
+# No ima_appraise= boot argument anywhere in the image layer.
+appraise_arg=0
+while IFS= read -r -d '' f; do
+	live "$f" 'ima_appraise' && { appraise_arg=1; echo "ima_appraise in $f"; }
+done < <(find "$ROOT/platform-image" -type f -print0)
+expect "no ima_appraise boot argument in the image layer" test "$appraise_arg" -eq 0
 
 finish

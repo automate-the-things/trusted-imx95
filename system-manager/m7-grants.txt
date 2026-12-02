@@ -1,4 +1,4 @@
-# M7 LM (name="M7") grants of the patched mx95frdm-pro.cfg: pinned imx-sm after patches 0001 and 0002. Verified against the real file.
+# M7 LM (name="M7") grants of the patched mx95frdm-pro.cfg: pinned imx-sm after patches 0001 to 0003 (0003 does not touch M7). Verified against the real file.
 # Proposed, pending owner approval. Checked by scripts/sm-grants-check.sh in every scripts/sm-build.sh build.
 # Regenerate: scripts/sm-grants-check.sh --print <patched cfg>. Any change is a reviewed diff.
 BRD_SM_CTRL_BUTTON NOTIFY

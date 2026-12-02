@@ -79,6 +79,7 @@ build_ok() {
 	has "$f" 'export GOTOOLCHAIN=local' || { echo "go may fetch another toolchain"; return 1; }
 	has "$f" 'go mod verify' || { echo "modules are not verified"; return 1; }
 	has "$f" '-mod=readonly' || { echo "go.mod may be rewritten"; return 1; }
+	has "$f" '-buildvcs=false -buildmode=pie"' || { echo "the binary is not built as PIE (package QA fails it: textrel)"; return 1; }
 	has "$f" 'go mod download' || { echo "modules are not downloaded"; return 1; }
 	has "$f" 'go build -tags "$XKMS_TAGS"' || { echo "there is no go build command"; return 1; }
 	has "$f" '-o "$out" ./cmd/xkmsd' || { echo "go build does not build ./cmd/xkmsd"; return 1; }
@@ -110,6 +111,8 @@ state_ok() {
 		'part /'*)
 			case $pl in
 			*'--label xkms-state'*) ;;
+			# the fTPM NV partition: tee-data-mount mounts it by GPT name (#140)
+			*'--label tee-data --part-name tee-data '*'--no-fstab-update'*) ;;
 			*'--use-uuid'* | *'--use-label'*) ;;
 			*) echo "the mounted partition '$pl' is not mounted by uuid or label"; return 1 ;;
 			esac
@@ -327,6 +330,7 @@ bcopy() { # FROM TO NAME: a copy of the build script with FROM replaced by TO
 	printf '%s' "$scratch/$3.sh"
 }
 neg "negative: GOTOOLCHAIN not local" build_ok "$(bcopy 'export GOTOOLCHAIN=local' 'export GOTOOLCHAIN=auto' tc)"
+neg "negative: not built as PIE (textrel in the CGO-linked binary)" build_ok "$(bcopy ' -buildmode=pie"' '"' nopie)"
 neg "negative: no go mod verify" build_ok "$(bcopy 'go mod verify' 'true' verify)"
 neg "negative: verify only in a comment" build_ok "$(bcopy 'go mod verify' '# go mod verify' cverify)"
 neg "negative: the script's go build command removed" build_ok "$(bcopy 'go build -tags' 'true -tags' nogobuild)"

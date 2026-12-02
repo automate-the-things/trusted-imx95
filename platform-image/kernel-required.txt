@@ -36,3 +36,21 @@ CRASH_DUMP=n
 PANIC_ON_OOPS=y
 PANIC_TIMEOUT=-1
 MAGIC_SYSRQ_DEFAULT_ENABLE=0xb0
+# The firmware TPM driver (SPEC row ftpm, issue #140; provisional), set by
+# ftpm.cfg. The offline test checks these against ftpm.cfg, not hardening.cfg.
+TCG_TPM=y
+TCG_FTPM_TEE=y
+# IMA measurement only (issue #284, docs/hsm-self-defence/ima.md), set by ima.cfg.
+# The offline test checks these against ima.cfg, not hardening.cfg. The n lines
+# keep appraisal, EVM and a writable policy out of the kernel.
+INTEGRITY=y
+IMA=y
+IMA_MEASURE_PCR_IDX=10
+IMA_NG_TEMPLATE=y
+CRYPTO_SHA256=y
+IMA_DEFAULT_HASH_SHA256=y
+IMA_READ_POLICY=y
+IMA_WRITE_POLICY=n
+IMA_APPRAISE=n
+IMA_ARCH_POLICY=n
+EVM=n

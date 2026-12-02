@@ -33,7 +33,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 | Issue #35 itself | The forge API answered 403 from the lane | The survey follows the lane brief and the SPEC row; any scope in the issue text that they do not repeat is not covered |
 | NXP AN14861, Secure OEM Key Provisioning with EdgeLock Secure Enclave, https://www.nxp.com/docs/en/application-note/AN14861.pdf | 404 from the lane (nxp.com's home page answered 200, so the documents may be gated or blocked for automated clients) | Whether AN14861 is public is **unconfirmed**. The SPEC row cites it from the private reference set; this survey does not |
 | NXP AN14533 (anti-rollback, which S2 cites), https://www.nxp.com/doc/AN14533 | 404 from the lane | **Unconfirmed** |
-| IMX95RM, the i.MX 95 Security Reference Manual, the ELE firmware API reference manual | Not public, or 404 from the lane | The fuse map, the number of version fuse bits and the exact life-cycle effects stay **unconfirmed**, as the SPEC row already says |
+| IMX95RM, the i.MX 95 Security Reference Manual, the ELE firmware API reference manual | Not public, or 404 from the lane; IMX95RM Rev. 7 and RM00284 Rev. 4.5 held by the owner since 2026-11-30, the Security Reference Manual still missing | The fuse map, the number of version fuse bits and the exact life-cycle effects stay **unconfirmed**, as the SPEC row already says |
 | NXP EdgeLock 2GO product page and the FRDM-IMX95 product page on nxp.com | 404 from the lane | **Unconfirmed** |
 | SPSDK documentation on readthedocs for 3.13.0 | 404 from the lane | S1 and S4 cover the same content from the source tree and the installed tool's help |
 | The source bodies of S5, S7 and S9 (C headers, `ele_ahab.c`, the OP-TEE ELE driver) and the YAML templates SPSDK generates | The lane's read guard does not allow reading code outside this repository | For these sources only the file names and the documentation are surveyed; what the code does is **unconfirmed** |
@@ -49,7 +49,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 - The error list separates a signed-message check that fails in OEM closed (an error) from the same failure in OEM open (only a warning) (S6, §5.20). So OEM open is the state where provisioning can be tried and checked without bricking the board.
 - SPSDK's `nxpele` can move the life cycle forward to `oem_closed` or `oem_locked`, and only to those two (S1, `nxpele forward-lifecycle-update --help`).
 - SPSDK's signed-message tool has a `return_lifecycle_update_req` message for the i.MX 95 family `mimx9596` (S1, `nxpimage signed-msg get-template --help` and `get-families`). From its name it is the signed request for a field-return state. Its content and effect are **unconfirmed**.
-- Whether a move to OEM closed or OEM locked can be undone on the i.MX 95, and what each one burns, are **unconfirmed**: they need IMX95RM and the Security Reference Manual.
+- A move to OEM closed or OEM locked cannot be undone: the enclave owns the life cycle and it only moves forward (IMX95RM Rev. 7 §16.2.2, p. 360). In OEM open the ROM authenticates but ignores failures, and checks tighten from OEM closed (§13.17, p. 334). What each state burns and the field-return procedure need the i.MX 95 Security Reference Manual, which is not yet available.
 
 ### F2. Key exchange and key import
 
@@ -71,7 +71,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 - SPSDK's i.MX95 anti-rollback example works like this (S2, own summary). The container carries the fuse version to burn. A separate ELE commit request then burns it, once for the NXP firmware version and once for the OEM version. Afterwards, an OEM container with a lower version is refused in OEM closed or locked. In OEM open, the same container still boots and the ELE logs a bad-version event.
 - `nxpele commit` can also commit NXP or OEM SRK revocation (S1, `nxpele commit --help`).
 - `nxpele` can write single fuses and shadow fuses. SPSDK's example warns that a fuse write is one-time and cannot be reversed (S1, S3).
-- How many version fuse bits the i.MX 95 has, and where the SRK hash fuses sit, are **unconfirmed** (IMX95RM).
+- The container's fuse version is 8 bits, the SoC offers 16 monotonic fuse bits for firmware versions, and OEM_SRKH and OEM_PQC_SRKH are SHA-512 digests (IMX95RM Rev. 7 §13.5 Tables 47/48, pp. 288-289, p. 295; §13.12.2, p. 303). Which fuse words hold the floor and the SRK hashes needs the i.MX 95 Security Reference Manual, which is not yet available.
 
 ### F5. How a host talks to the enclave
 
@@ -93,7 +93,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 | Key exchange, then the import of the wrapped key | Partly: the signed `key_exchange_req` (S1), the KA public-key export (S1) and the import-key formats (S6). The message contents and the order of steps are **unconfirmed** without AN14861 |
 | Life cycle OEM open → OEM closed through the enclave | Yes for the existence of the calls (S1, S6). Reversibility and fuse effects are **unconfirmed** |
 | Monotonic counter fuses configured once | Partly: the version commit (S2) and a header named for the monotonic counter (S5). Bit counts are **unconfirmed** |
-| i.MX 95 fuse map and life-cycle effects | Not public; IMX95RM and the Security RM stay missing |
+| i.MX 95 fuse map and life-cycle effects | Not public; IMX95RM Rev. 7 is held (fuse rules and life-cycle outline only); the security fuse words and per-state rules need the Security Reference Manual, still missing |
 
 ## Questions for the owner
 
@@ -121,7 +121,7 @@ A claim marked **unconfirmed** could not be checked against a source that this l
    - (b) Close at enrolment.
    - (c) Also move to OEM locked.
 
-   Recommendation: (a), with OEM open used to check images, since OEM open only warns on a failed check (F1, F4). Decide on (c) only after IMX95RM shows what locked rules out, field return in particular (**unconfirmed**).
+   Recommendation: (a), with OEM open used to check images, since OEM open only warns on a failed check (F1, F4). Decide on (c) only after the i.MX 95 Security Reference Manual shows what locked rules out, field return in particular (**unconfirmed**); IMX95RM Rev. 7, now held, gives only the outline (§16.2.2, p. 360; §13.17, p. 334).
 
    Answered by owner ruling 1234 (2026-11-23): the life cycle is closed only at the provisioning station, never on a development board ([SPEC.md](../SPEC.md), `oem-key-provisioning` row). Still open: whether OEM locked, (c), is ever used.
 5. **When is the OEM firmware version committed to fuses?**
@@ -136,4 +136,4 @@ A claim marked **unconfirmed** could not be checked against a source that this l
 
    No recommendation until the blob protection is confirmed.
 7. **Which silicon revision is the FRDM-IMX95-PRO in the kit, A0 or B0?** The ELE firmware container (S8) and SPSDK's keystore-reprovisioning support (S4) differ by revision. Recommendation: record the revision in [references/](../references/README.md) before any provisioning design is written.
-8. **Can AN14861 and AN14533 be cited publicly?** This lane could not reach them on nxp.com. Recommendation: confirm whether they are public, and add IMX95RM, the Security Reference Manual and the ELE firmware API reference to [references/](../references/README.md), because F1, F2 and F4 stay unconfirmed without them.
+8. **Can AN14861 and AN14533 be cited publicly?** This lane could not reach them on nxp.com. Recommendation: confirm whether they are public, and add IMX95RM, the Security Reference Manual and the ELE firmware API reference to [references/](../references/README.md), because F1, F2 and F4 stay unconfirmed without them. Done in part, 2026-11-30: IMX95RM Rev. 7 and RM00284 Rev. 4.5 are listed there as held; the Security Reference Manual is still missing.

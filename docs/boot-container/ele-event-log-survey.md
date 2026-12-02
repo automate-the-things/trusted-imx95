@@ -13,8 +13,11 @@ repository's tooling should decode (input to #9 and #118).
 Only public sources were used: upstream and NXP source trees on GitHub, read at
 the tags given in §2. Where a fact comes only from source code, it is what the
 code does at that tag, not a statement from NXP's reference manuals; the
-manuals that would confirm it (IMX95RM, the i.MX 95 Security Reference Manual,
-the ELE API reference) are not public and were not read. Every
+manuals that would confirm it were not read for the survey. Added 2026-11-30:
+RM00284 Rev. 4.5 says Get Event (0xA2) returns up to 8 events since the last
+power cycle, each with a response code, a command ID and the IPC path (MU RTD
+or MU APPS) (§3.30, pp. 110-111); it does not describe keeping them across a
+power cycle. The i.MX 95 Security Reference Manual is not yet available. Every
 "unconfirmed" mark is collected in §7. Tables in this file list identifiers and
 numeric codes (facts needed for interoperability), with descriptions written
 here in this survey's own words.
@@ -34,8 +37,10 @@ here in this survey's own words.
 | S9 | NXP Linux fork, `drivers/firmware/imx/ele_base_msg.c` and `se_ctrl.c` (secure enclave driver) | branch `lf-6.18.y`, head `6e694eda40aa` on 2026-11-12; `lf-6.12.y` head `df24f9428e38` also read | https://github.com/nxp-imx/linux-imx/tree/lf-6.18.y/drivers/firmware/imx |
 | S10 | NXP `imx-secure-enclave` library: `include/hsm/internal/hsm_get_event.h`, `src/common/hsm_api/hsm_get_event.c`, `src/common/sab_msg/include/sab_get_event.h`, `include/common/get_info.h` | tag `lf-6.18.37-2.1.0` | https://github.com/nxp-imx/imx-secure-enclave/tree/lf-6.18.37-2.1.0 |
 
-Not reached or not public: the i.MX 95 Reference Manual (IMX95RM), the i.MX 95
-Security Reference Manual and the EdgeLock enclave API reference manual for the
+Held by the owner since 2026-11-30, after this survey: IMX95RM Rev. 7 and
+RM00284 Rev. 4.5 ([references](../references/README.md)). Not reached or not
+public at survey time: the i.MX 95 Reference Manual (IMX95RM), the i.MX 95
+Security Reference Manual (still missing) and the EdgeLock enclave API reference manual for the
 i.MX 95 (all behind NXP's secure-files access, not read); an i.MX 95-specific
 AHAB guide in either U-Boot tree (none exists at the tags above; S6 is the
 nearest, covering i.MX 8ULP and i.MX 9 together); an ELE driver in mainline
@@ -227,8 +232,9 @@ from, so that a newer U-Boot or an NXP manual can update them.
   (inferred from S6's procedure and S1's warning, §5).
 - What an i.MX 95 with no SRK hash fused reports for a signed image (§5).
 - That `imx-secure-enclave`'s `hsm_get_event()` is supported on the i.MX 95.
-- Anything in IMX95RM, the i.MX 95 Security Reference Manual or the ELE API
-  reference manual, none of which is public.
+- Whether events persist beyond a power cycle: RM00284 Rev. 4.5 gives the Get
+  Event format (§3.30, pp. 110-111) but not persistence; anything else needs the
+  i.MX 95 Security Reference Manual, which is not yet available.
 
 ## 8. Questions for the owner
 
@@ -269,4 +275,5 @@ from, so that a newer U-Boot or an NXP manual can update them.
    Reference Manual and the ELE API reference would settle every item in §7.
    (a) request them from NXP; (b) proceed on the public sources and the
    board's own output.
-   Recommendation: (a), as SPEC.md already lists the first two as missing.
+   Recommendation: (a). Done in part, 2026-11-30: IMX95RM Rev. 7 and RM00284
+   Rev. 4.5 are held; the Security Reference Manual is still missing.

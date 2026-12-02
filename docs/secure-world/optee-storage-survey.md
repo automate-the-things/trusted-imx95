@@ -36,8 +36,9 @@ provisioning step was run or scripted.
 | S8 | NXP U-Boot fork, "i.MX 8ULP/9x Secure boot guide using AHAB" | branch `lf_v2025.04` | https://github.com/nxp-imx/uboot-imx/blob/lf_v2025.04/doc/imx/ahab/guides/mx8ulp_9x_secure_boot.txt | boot image content, SRK fuse, closing the device |
 | S9 | NXP, "i.MX Linux User's Guide" (UG10163) | not determined | https://www.nxp.com/docs/en/user-guide/UG10163.pdf | downloaded, **not read**: the survey has no PDF reader |
 
-Not reached or not used: the i.MX 95 Security Reference Manual and IMX95RM
-(not public), the ELE firmware API reference for the i.MX 95 (not found as
+Not reached or not used: the i.MX 95 Security Reference Manual (not public,
+still missing) and IMX95RM (not public; Rev. 7 held since 2026-11-30, not
+used here), the ELE firmware API reference for the i.MX 95 (not found as
 a public document), and the OP-TEE "Subkeys" page (present in S2's tree,
 not read; section 7 relies on S4's summary of it).
 
@@ -311,7 +312,9 @@ names today.
    what the enclave grants it (section 9).
 8. Subkey revocation (section 8).
 9. The content of S9 (not readable in the survey), and the non-public i.MX 95
-   Security Reference Manual, IMX95RM and ELE API reference.
+   Security Reference Manual (still missing), and IMX95RM and the ELE API
+   reference (IMX95RM Rev. 7 and RM00284 Rev. 4.5 held since 2026-11-30, not
+   yet read for this survey).
 
 ## 11. Questions for the owner
 

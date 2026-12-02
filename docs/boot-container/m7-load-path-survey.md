@@ -114,7 +114,7 @@ Sources: S1, S2 `mx95frdm.cfg`.
 
 | Option | mkimage target (S1) | Load / entry | What it needs | Notes |
 |--------|---------------------|--------------|---------------|-------|
-| TCM | `flash_m7`, `flash_all` (= `flash_lpboot_sm_all`, the EVK default) | `0x0` in the M7 view, written at `0x303C0000` | nothing before it | The size comes from the M7MIX ranges the SM grants the M7 (`0x20380000-0x2047FFFF` and `0x4A060000-0x4A09FFFF` in the 15x15 `mx95frdm.cfg`, reference only; the PRO file's ranges are **unconfirmed**); the split of those into ITCM and DTCM, and their exact sizes, are in IMX95RM, not read (**unconfirmed**, U2). |
+| TCM | `flash_m7`, `flash_all` (= `flash_lpboot_sm_all`, the EVK default) | `0x0` in the M7 view, written at `0x303C0000` | nothing before it | The size comes from the M7MIX ranges the SM grants the M7 (`0x20380000-0x2047FFFF` and `0x4A060000-0x4A09FFFF` in the 15x15 `mx95frdm.cfg`, reference only; the PRO file's ranges are **unconfirmed**); the TCM is 256 KB ITCM plus 256 KB DTCM by default (IMX95RM Rev. 7 §3.2 Table 13, pp. 63-64; U2); how those map onto the granted ranges is **unconfirmed**. |
 | DDR | `flash_m7_ddr`, `flash_all_ddr` | `0x80000000` | the DDR OEI in the same container, so the DDR is up before the copy | The FRDM SM grants the M7 `DDR EXEC 0x80000000-0x89FFFFFF` (160 MiB). The same range overlaps the ELE domain's `DDR DATA` and the V2X domain's read-only range in that file; the A55 and Linux memory map must keep out of it. |
 | NOR XIP | `flash_m7_flexspi_xip` | `0x28132000` | FlexSPI NOR boot | Executes from flash; the FRDM board's boot media are not surveyed here. |
 
@@ -208,7 +208,7 @@ What this repository (boot-container, with system-manager-config) must **hand to
 `imx95` row:
 
 - The load address and size budget of the M7 image: `0x0` (TCM, M7 view) or `0x80000000` (DDR),
-  from §5, and the TCM sizes once IMX95RM confirms them (U2). trusted-firmware links for it.
+  from §5, and the TCM sizes (256 KB ITCM plus 256 KB DTCM by default, U2). trusted-firmware links for it.
 - The SM side of the M7 LM: SCMI agent on MU 9 with its three SMT channels, the resources and
   SCMI API rights the M7 holds (§4), its TRDC memory grants, and its fault reactions. These are
   this repository's (`system-manager-config`), and the M7 firmware's SCMI client must match them.
@@ -231,13 +231,21 @@ What it must **take from** trusted-firmware:
 ## 9. Not confirmed
 
 - **U1** The i.MX 95 boot ROM's exact order (load all images of the container, then authenticate;
-  or image by image) and that it, not the SM, copies the M7 image. Needs the i.MX 95 Reference
-  Manual boot chapter and the Security Reference Manual (SPEC.md lists both as missing). S4 gives
-  the 8ULP/9x general flow only.
-- **U2** The M7 ITCM/DTCM sizes and their split in the ranges S2 grants. Needs IMX95RM.
+  or image by image) and that it, not the SM, copies the M7 image. Answered: the ROM loads, asks the
+  enclave to verify, then jumps; the M7 image sits in the mandatory OEM container and the M33 ROM loads
+  it (IMX95RM Rev. 7 §13.5, pp. 286-293; §13.12.3, pp. 305-308).
+- **U2** The M7 ITCM/DTCM sizes and their split in the ranges S2 grants. Answered: 256 KB ITCM plus
+  256 KB DTCM by default, ITCM at `0x303C0000` in the M33 view; `M7_CFG` (`BLK_CTRL_S_AONMIX` +0x124)
+  TCM_SIZE gives 512 KB ITCM, 512 KB DTCM, 128/384 or 384/128, honoured only while the M7 TCM-size
+  fuse is unblown and the M7 is held in reset (IMX95RM Rev. 7 §3.2 Table 13, pp. 63-64, p. 77;
+  §32.5.1.42, pp. 1111-1112).
 - **U3** Which mechanism enforces a version floor on the M7's container before the M7 executes
   on the i.MX 95, and what floor it protects. The ELE is documented to check only the fuse
-  version; nothing read here shows it checking `-sw_version`. Needs the Security Reference Manual.
+  version; nothing read here shows it checking `-sw_version`. Partly answered: the ROM and enclave
+  reject a container whose 8-bit fuse version is below the fused floor, and the 16-bit SW version
+  only chooses between image sets that share one fuse version (IMX95RM Rev. 7 §13.5 Tables 47/48,
+  pp. 288-289). Which fuse word holds the floor needs the i.MX 95 Security Reference Manual, which is
+  not yet available.
 - **U4** Whether an SM LM reset of the M7 reloads and re-authenticates the image or only restarts
   the CPU. Needs a code-level read of imx-sm's `sm/lmm` and device boot code at
   `rel_imx_sm_2026q3`.

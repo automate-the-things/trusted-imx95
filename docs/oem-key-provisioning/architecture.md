@@ -53,8 +53,10 @@ The vendor's flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-
   at that station; it is the owner's decision alone and nothing in this repository performs it.
   No lane and no build target closes the life cycle; `test/no_lifecycle_close_test.sh` fails the build if a script,
   make target or workflow in this repository runs a life-cycle change or a fuse write.
-- What closing the life cycle enforces on the i.MX 95, at boot and in the enclave, comes from IMX95RM and the
-  i.MX 95 Security Reference Manual, both missing (see [Missing](#missing)). The boot-side effect on container
+- What closing the life cycle enforces on the i.MX 95: IMX95RM Rev. 7 gives only an outline. The enclave owns the
+  life cycle and it only moves forward; in OEM open the ROM authenticates but ignores failures, and checks tighten
+  from OEM closed (IMX95RM Rev. 7 §16.2.2, p. 360; §13.17, p. 334). The per-state rules, at boot and in the enclave,
+  need the i.MX 95 Security Reference Manual, which is not yet available (see [Missing](#missing)). The boot-side effect on container
   verification is the `boot-container` row's concern ([SPEC.md](../SPEC.md)).
 
 ## Monotonic counter fuses
@@ -63,8 +65,10 @@ The vendor's flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-
 - **Irreversible. Needs the owner's explicit approval before it is run on any device.** Configuring them is a fuse
   write (RM00284 §3.24).
 - The anti-rollback floor of the `boot-container` row follows this counter (RM00284 §3.24; [SPEC.md](../SPEC.md),
-  `boot-container` row). Which fuses hold the counter on the i.MX 95, and their layout, come from the fuse map in
-  IMX95RM, which is missing (see [Missing](#missing)).
+  `boot-container` row). The SoC offers 16 monotonic fuse bits for firmware versions (IMX95RM Rev. 7 §13.12.2,
+  p. 303), and an HSM API splits the monotonic-counter fuse words among users (RM00284 Rev. 4.5 §3.24,
+  pp. 102-103). Which fuse words hold the counter, and their layout, need the i.MX 95 Security Reference Manual,
+  which is not yet available (see [Missing](#missing)).
 
 ## Host-side SRK hash check
 
@@ -139,9 +143,10 @@ SPEC row's citations (see [Missing](#missing)); the table lists them in the SPEC
 
 ## Missing
 
-- The i.MX 95 Applications Processor Reference Manual (IMX95RM): the fuse map, including where the monotonic
-  counter fuses sit ([references/README.md](../references/README.md), "Still missing").
-- The i.MX 95 Security Reference Manual: what the OEM closed life cycle enforces on the i.MX 95, and the
+- The i.MX 95 Applications Processor Reference Manual (IMX95RM) is now held as Rev. 7
+  ([references/README.md](../references/README.md)). It gives the fuse lock and ECC rules but not the security fuse
+  words, such as where the monotonic counter fuses sit; those need the Security Reference Manual.
+- The i.MX 95 Security Reference Manual, not yet available: the security fuse words, what the OEM closed life cycle enforces on the i.MX 95, and the
   life-cycle states beyond OEM open and OEM closed ([references/README.md](../references/README.md),
   "Still missing").
 - How far AN14861's RT1180 flow carries over unchanged to the i.MX 95 enclave: AN14861 is written for the RT1180,

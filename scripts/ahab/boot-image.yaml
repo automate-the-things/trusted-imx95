@@ -70,14 +70,14 @@ containers:
       sw_version: 0
       signer: type=file;file_path=srk0.pem
       images:
-        # BL31 at 0x8A200000: TF-A da738d5 plat/imx/imx9/imx95/include/
-        # platform_def.h:34 (BL31_BASE U(0x8A200000)). SPSDK 3.14.0's atf default
+        # BL31 at 0x8A200000: imx-atf af9eb2c (secure-world/bsp.lock TFA_COMMIT)
+        # plat/imx/imx9/imx95/include/platform_def.h:33 (BL31_BASE). SPSDK 3.14.0's atf default
         # is the same address, so the shorthand stays; the test asserts it.
         - atf: bl31.bin
         # U-Boot is a stand-in here: SPSDK's default address, not a pinned value.
         - uboot: u-boot.bin
         # tee.bin (OP-TEE core/tee-raw.bin) at the address OP-TEE and TF-A name:
-        # TF-A da738d5 plat/imx/imx9/imx95/platform.mk:56 (BL32_BASE ?= 0x8C000000)
+        # imx-atf af9eb2c plat/imx/imx9/imx95/platform.mk:63 (BL32_BASE default)
         # and imx-optee-os 99f4089 core/arch/arm/plat-imx/conf.mk:729
         # (CFG_TZDRAM_START = CFG_DRAM_BASE + 0x0C000000), with CFG_DRAM_BASE
         # 0x80000000 for the mx95 flavours at conf.mk:299. Written out

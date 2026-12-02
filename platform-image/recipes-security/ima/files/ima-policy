@@ -1,0 +1,16 @@
+# IMA measurement policy of the trusted-imx95 image (issue #284, part of #26).
+# Measurement only: no appraise rule, nothing here can refuse a file.
+# systemd (PID 1) writes this file to /sys/kernel/security/ima/policy at boot;
+# the kernel has no IMA_WRITE_POLICY, so it cannot be replaced afterwards.
+# Reasons and the verifier's view: docs/hsm-self-defence/ima.md.
+#
+# Every program the kernel executes, on any file system.
+measure func=BPRM_CHECK mask=MAY_EXEC
+# Every library or other file mapped executable, on any file system.
+measure func=FILE_MMAP mask=MAY_EXEC
+# Every file read on the read-only root file system, named by its fixed UUID
+# (platform-image/files/wic/trusted-imx95.wks.in). This covers xkmsd's binary
+# /usr/bin/xkmsd and its configuration /etc/xkms/xkmsd.yaml, which xkmsd reads
+# as its own user. The writable partitions (/var/lib/xkms, /data) are not
+# measured: their contents change at run time.
+measure func=FILE_CHECK mask=MAY_READ fsuuid=7c0b6f1e-5a3d-4e1c-9b52-0d1a1c9e0004
