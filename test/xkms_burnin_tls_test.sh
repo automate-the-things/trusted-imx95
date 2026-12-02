@@ -70,6 +70,11 @@ mk_cert expiring ca1 5 IP:127.0.0.1
 # the CN is the address; only the SAN may count
 mk_cert wrongsan ca1 365 DNS:other.invalid
 mk_cert otherca ca2 365 IP:127.0.0.1
+# a host CA directory (hashed, as /etc/ssl/certs) that trusts the second CA;
+# the probes must not trust it (OpenSSL 1.0.x s_client read it even with -CAfile)
+hoststore=$c/hoststore
+mkdir -p "$hoststore"
+ln -s ../ca2.pem "$hoststore/$(openssl x509 -hash -noout -in "$c/ca2.pem").0"
 have_rsa1024=0
 if openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out "$c/rsa1024.gen" 2>/dev/null &&
 	mk_cert rsa1024 ca1 365 IP:127.0.0.1 "$c/rsa1024.gen"; then
@@ -199,12 +204,28 @@ for x in "$@"; do [ "$x" = -comp ] || a+=("$x"); done
 exec "$REAL_OPENSSL" "${a[@]}"
 EOF
 chmod +x "$nocomp"
+# an openssl s_client without -no-CAfile, -no-CApath and -no-CAstore: it
+# cannot leave out this host's default CA certificates
+nocaopts=$tmp/nocaopts-openssl
+cat >"$nocaopts" <<'EOF'
+#!/bin/sh
+if [ "$1" = s_client ] && [ "$2" = -help ]; then
+	"$REAL_OPENSSL" s_client -help 2>&1 | grep -v -e '-no-CA'
+	exit 0
+fi
+for a in "$@"; do
+	case $a in -no-CA*) echo "s_client: unknown option: $a" >&2; exit 1 ;; esac
+done
+exec "$REAL_OPENSSL" "$@"
+EOF
+chmod +x "$nocaopts"
 export REAL_OPENSSL
 
 # --- runs, in parallel ------------------------------------------------------
 TLS=(--tls-ca "$c/ca1.pem" --tls-cert "$c/client.pem" --tls-key "$c/client.key")
 RUNS=()
-run_bg() { # run_bg <name> <tlsposture args...>
+# run_bg <name> <tlsposture args...>: a run in the background
+run_bg() {
 	local n=$1
 	shift
 	mkdir -p "$tmp/w.$n"
@@ -220,26 +241,31 @@ rc_of() { # rc_of <name>: wait for the run, its exit status
 one() { run_bg "$1" --addr 127.0.0.1 --rest-port "$2" --grpc-port "$2" "${@:3}"; }
 
 start=$(date +%s)
+# the runs that wait out probe timeouts go first: their waits overlap the rest
+XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$stall"
+# the stalled renegotiation runs to the probe timeout on each port; 6s still
+# covers the probe's own 3s of pauses
+[ -z "$P_RNSTALL" ] || XKMS_TLS_TIMEOUT=6 one rnstall "$P_RNSTALL" "${TLS[@]}"
+[ -z "$P_B12STALL" ] || XKMS_TLS_TIMEOUT=3 one b12stall "$P_B12STALL" "${TLS[@]}"
 # the good run takes its address from --server and its TLS files from --ctl-args
 run_bg good --server "https://127.0.0.1:$P_REST" --rest-port "$P_REST" --grpc-port "$P_GRPC" \
 	--ctl-args "--transport rest --tls-ca $c/ca1.pem --tls-cert $c/client.pem --tls-key $c/client.key"
 run_bg nocert --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" --tls-ca "$c/ca1.pem"
 run_bg skiplegacy --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$nolegacy"
+run_bg nocaopts --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$nocaopts"
 [ -z "${P_CBC:-}" ] || one cbc "$P_CBC" "${TLS[@]}"
 [ -z "${P_EXP:-}" ] || one expiring "$P_EXP" "${TLS[@]}"
 [ -z "${P_SAN:-}" ] || one wrongsan "$P_SAN" "${TLS[@]}"
-[ -z "${P_CA2:-}" ] || one otherca "$P_CA2" "${TLS[@]}"
+# this host's default CA file and directory trust the second CA: --tls-ca
+# alone counts
+[ -z "${P_CA2:-}" ] || SSL_CERT_FILE="$c/ca2.pem" SSL_CERT_DIR=$hoststore one otherca "$P_CA2" "${TLS[@]}"
 [ -z "$P_RSA" ] || one rsa1024 "$P_RSA" "${TLS[@]}"
 [ -z "$P_SHA1" ] || one sha1 "$P_SHA1" "${TLS[@]}"
 [ -z "$P_LEGACY" ] || one legacy "$P_LEGACY" "${TLS[@]}"
 [ -z "$P_RENEG" ] || one reneg "$P_RENEG" "${TLS[@]}"
 one dead "$P_DEAD" "${TLS[@]}"
 [ -z "$P_RESET" ] || one reset "$P_RESET" "${TLS[@]}"
-# the stalled renegotiation runs to the probe timeout on each port; 6s still
-# covers the probe's own 3s of pauses
-[ -z "$P_RNSTALL" ] || XKMS_TLS_TIMEOUT=6 one rnstall "$P_RNSTALL" "${TLS[@]}"
 [ -z "$P_RNRESET" ] || one rnreset "$P_RNRESET" "${TLS[@]}"
-[ -z "$P_B12STALL" ] || XKMS_TLS_TIMEOUT=3 one b12stall "$P_B12STALL" "${TLS[@]}"
 [ -z "$P_B12RESET" ] || one b12reset "$P_B12RESET" "${TLS[@]}"
 [ -z "$P_B12NONE" ] || one b12none "$P_B12NONE" "${TLS[@]}"
 if [ -n "$P_HF" ]; then
@@ -269,7 +295,6 @@ if [ -n "$P_CACHE" ]; then
 	eval "RUN_cache1=$!"
 	RUNS+=(cache1)
 fi
-XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$stall"
 
 # --- usage and dry run (while the runs go) ------------------------------------
 "$tp" --help >"$tmp/help.log" 2>&1
@@ -371,6 +396,14 @@ ok "legacy SKIP: prints the named SKIP" has "$L" "SKIP proto-legacy: host openss
 ok "legacy SKIP: TLS 1.0 not counted as PASS" lacks "$L" "proto-tls1.0: refused"
 ok "legacy SKIP: TLS 1.1 not counted as PASS" lacks "$L" "proto-tls1.1: refused"
 ok "legacy SKIP: the SUMMARY names it" has "$L" "skipped=proto-legacy"
+
+rc_of nocaopts
+rc=$?
+L=$tmp/nocaopts.log
+ok "no -no-CA options: exits 1" [ "$rc" = 1 ]
+ok "no -no-CA options: the chain inconclusive" has "$L" "FAIL rest cert-chain: not shown to chain to $c/ca1.pem alone (this host's openssl s_client has no -no-CAfile -no-CApath -no-CAstore, so its default CA certificates are trusted too): inconclusive"
+ok "no -no-CA options: no chain PASS" lacks "$L" "PASS rest cert-chain"
+ok "no -no-CA options: the other checks still run" has "$L" "PASS rest cert-key: EC 256 bits"
 
 # mutant <name> <expected FAIL text>
 mutant() {

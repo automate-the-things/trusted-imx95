@@ -20,7 +20,8 @@ For each port:
   2. TLS 1.2 cipher suites from a fixed list: an accepted forbidden suite
      (CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT, anonymous) is FAIL;
      the accepted allowed ones (ECDHE with AES-GCM or ChaCha20-Poly1305) are INFO
-  3. server certificate: chains to --tls-ca, EC >= 256 or RSA >= 2048 bits,
+  3. server certificate: chains to --tls-ca alone (this host's default CA
+     certificates are not trusted), EC >= 256 or RSA >= 2048 bits,
      not signed with SHA-1 or MD5, valid for more than --min-days, a SAN
      covering --addr (no CN fallback); TLS compression off; a client-initiated
      TLS 1.2 renegotiation that succeeds is FAIL, and so is one the server
@@ -126,6 +127,19 @@ command -v "$ossl" >/dev/null 2>&1 || bi_die "openssl not found ($ossl)"
 command -v curl >/dev/null 2>&1 || bi_die "curl not found"
 bi_need work
 
+# Trust --tls-ca alone. OpenSSL 1.0.x s_client loads this host's default CA
+# file and directory even with -CAfile, so a server certificate from any CA
+# there would verify as chaining to --tls-ca; -no-CAfile, -no-CApath (1.1.0)
+# and -no-CAstore (3.0) rule that out, and they spare each probe without
+# -CAfile the load of the system bundle. noca_off names the exclusions this
+# host's openssl lacks: then no certificate is shown to chain to --tls-ca alone.
+noca=() noca_off=()
+h=$("$ossl" s_client -help 2>&1) || true
+for f in -no-CAfile -no-CApath -no-CAstore; do
+	# an openssl with no CA store at all (1.1.1) has none to exclude
+	case $h in *" $f "*) noca+=("$f") ;; *) [ "$f" = -no-CAstore ] && [[ $h != *" -CAstore "* ]] || noca_off+=("$f") ;; esac
+done
+
 # Suites tried under TLS 1.2 (OpenSSL names). Allowed: ECDHE with an AEAD.
 TP_ALLOWED="ECDHE-ECDSA-AES128-GCM-SHA256 ECDHE-ECDSA-AES256-GCM-SHA384 ECDHE-ECDSA-CHACHA20-POLY1305
 ECDHE-RSA-AES128-GCM-SHA256 ECDHE-RSA-AES256-GCM-SHA384 ECDHE-RSA-CHACHA20-POLY1305"
@@ -179,7 +193,10 @@ tp_hs() {
 	shift 2
 	local cc=()
 	[ -z "$tls_cert" ] || cc=(-cert "$tls_cert" -key "$tls_key")
-	timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$port")" "${cc[@]}" "$@" </dev/null >"$out" 2>&1
+	# no command substitution: this runs for every probe
+	local hp=$addr:$port
+	case $addr in *:*) hp="[$addr]:$port" ;; esac
+	timeout "$hs_timeout" "$ossl" s_client -connect "$hp" "${noca[@]}" "${cc[@]}" "$@" </dev/null >"$out" 2>&1
 }
 # tp_cipher <out>: the suite the server chose, empty when there was none.
 tp_cipher() {
@@ -238,9 +255,12 @@ tp_cc13() {
 					printf 'HEAD / HTTP/1.0\r\n\r\n'
 					sleep 1
 				} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$1")" "-tls${v/./_}" -msg \
-					-CAfile "$tls_ca" -cert "$tls_cert" -key "$tls_key" >"$out" 2>&1
+					"${noca[@]}" -CAfile "$tls_ca" -cert "$tls_cert" -key "$tls_key" >"$out" 2>&1
 				rc=${PIPESTATUS[1]}
-				[ "$v" = 1.3 ] && [ "$rc" != 124 ] && tp_has "$out" '^<<< .*Alert \[[^]]*\], fatal protocol_version$' || break
+				if [ "$v" = 1.3 ] && [ "$rc" != 124 ] && tp_has "$out" '^<<< .*Alert \[[^]]*\], fatal protocol_version$'; then
+					continue
+				fi
+				break
 			done
 			# TLS 1.3 and 1.2 alike: a session ticket or a 2xx comes only after
 			# the server has taken the client certificate
@@ -255,7 +275,10 @@ tp_cc13() {
 			fi
 		fi
 	fi
-	cat "$f"
+	local r
+	# the cached reason is one line (an echo); a fork-free cat
+	IFS= read -r r <"$f" || true
+	printf '%s\n' "$r"
 }
 
 # tp_outcome <out> <rc> [<port>]: what one probe handshake (tp_hs, exit
@@ -413,7 +436,11 @@ tp_cert() { # tp_cert <label> <port>
 	local out=$W/$l.cert.out leaf=$W/$l.leaf.pem code txt alg bits sig san e found=0
 	tp_hs "$out" "$p" -CAfile "$tls_ca" -verify_return_error -showcerts
 	code=$(tp_match "$out" '^ *Verify return code: (.*)$') || code=""
-	if [ -n "$(tp_cipher "$out")" ] && [ "${code%% *}" = 0 ]; then
+	if [ "${#noca_off[@]}" -gt 0 ]; then
+		bi_fail "$l cert-chain: not shown to chain to $tls_ca alone (this host's openssl s_client has no ${noca_off[*]}, so its default CA certificates are trusted too): inconclusive"
+		out=$W/$l.cert-unverified.out
+		tp_hs "$out" "$p" -CAfile "$tls_ca" -cipher 'ALL:@SECLEVEL=0' -showcerts
+	elif [ -n "$(tp_cipher "$out")" ] && [ "${code%% *}" = 0 ]; then
 		tp_pass "$l cert-chain: chains to $tls_ca"
 	else
 		bi_fail "$l cert-chain: the server certificate does not chain to $tls_ca (${code:-no verify result})"
@@ -581,7 +608,7 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 		sleep 1
 		printf 'R\n'
 		sleep 2
-	} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$p")" -tls1_2 "${pick[@]}" -msg -CAfile "$tls_ca" "${cc[@]}" >"$rout" 2>&1
+	} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$p")" -tls1_2 "${pick[@]}" -msg "${noca[@]}" -CAfile "$tls_ca" "${cc[@]}" >"$rout" 2>&1
 	local rc=${PIPESTATUS[1]} line seen=0 again=0 alert=""
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in
