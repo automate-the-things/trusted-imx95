@@ -316,9 +316,15 @@ fi
 # nothing committed): a nonzero fuse_version, and several containers.
 pki="$TMP_ROOT/pki"
 mkdir "$pki"
+# The eight keys are independent: generate them side by side.
+keygen_pids=()
 for i in 0 1 2 3 4 5 6 7; do
-	"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$pki/srk$i.pem" >/dev/null 2>"$pki/keygen.log" ||
-		{ tail -n 3 "$pki/keygen.log"; fail "nxpcrypto key generate failed for srk$i"; finish; exit 1; }
+	"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$pki/srk$i.pem" >/dev/null 2>"$pki/keygen$i.log" &
+	keygen_pids+=("$!")
+done
+for i in 0 1 2 3 4 5 6 7; do
+	wait "${keygen_pids[i]}" ||
+		{ tail -n 3 "$pki/keygen$i.log"; fail "nxpcrypto key generate failed for srk$i"; finish; exit 1; }
 done
 head -c 4096 /dev/urandom >"$pki/payload.bin"
 head -c 4096 /dev/urandom >"$pki/payload2.bin"
@@ -359,7 +365,9 @@ ymlc() {
 }
 # mkbin <name> <container spec>...: builds $pki/<name>.bin, one
 # "<fuse>:<srk base>[:<srk_set>[:<m7|a55>[:<payload file>[:<load address>]]]]" per container; the first container's SRK table hash goes to $pki/<name>.hash.
-mkbin() {
+# mkbin_export <name> <container spec>...: the nxpimage export itself, into
+# $pki/<name>.d (its log in $pki/<name>.log).
+mkbin_export() {
 	local name=$1 spec sf sb ss sk sp sl
 	shift
 	mkdir "$pki/$name.d"
@@ -376,7 +384,26 @@ mkbin() {
 			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}"
 		done
 	} >"$pki/$name.d/c.yaml"
-	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1 ||
+	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1
+}
+# mkbin_start <name> <container spec>...: runs that export in the
+# background; mkbin with the same arguments waits for it and checks it.
+declare -A mkbin_job=()
+mkbin_start() {
+	mkbin_export "$@" >/dev/null 2>&1 &
+	mkbin_job[$1]="$! $*"
+}
+mkbin() {
+	local name=$1 job rc=0
+	job=${mkbin_job[$name]:-}
+	if [ -n "$job" ]; then
+		[ "${job#* }" = "$*" ] || { fail "mkbin $name: arguments differ from its mkbin_start"; return 1; }
+		wait "${job%% *}" || rc=$?
+		unset 'mkbin_job[$name]'
+	else
+		mkbin_export "$@" || rc=$?
+	fi
+	[ "$rc" -eq 0 ] ||
 		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export failed for $name"; return 1; }
 	cp "$pki/$name.d/$name.bin" "$pki/$name.bin"
 	local hf found=0
@@ -388,6 +415,21 @@ mkbin() {
 	done
 	[ "$found" -eq 1 ] || { fail "nxpimage ahab export wrote no ahab_*_hash.txt for $name"; return 1; }
 }
+
+# Every image below is exported up front, side by side; each mkbin call then
+# waits for its own export (mkbin refuses arguments that differ from these).
+mkbin_start f3 3:0
+mkbin_start two-ok 3:0 3:0
+mkbin_start two-srk 3:0 3:4
+mkbin_start two-fuse 3:0 1:0
+mkbin_start oem-none 0:0 0:0:none
+mkbin_start full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55
+mkbin_start subst 0:4:nxp:a55 0:0:oem:m7:payload2.bin 0:0:oem:a55
+mkbin_start moved 0:4:nxp:a55 0:0:oem:m7:payload.bin:0x00001000 0:0:oem:a55
+mkbin_start fullf 2:4:nxp:a55 0:0:oem:m7 0:0:oem:a55
+mkbin_start nom7 0:4:nxp:a55 0:0:oem:a55 0:0:oem:a55
+mkbin_start swapped 0:4:nxp:a55 0:0:oem:a55 0:0:oem:m7
+mkbin_start distinct 0:4:nxp:a55 0:0:oem:m7 0:4:oem:a55
 
 # Above the floor: a container with fuse_version 3 is accepted at floors 1 and
 # 3 and rejected at floor 4 (a -ge turned into -eq fails the floor-1 case).
@@ -702,6 +744,9 @@ expect "the mixed-signer block fullf ran" test "$RAN_fullf" -eq 1
 expect "the mixed-signer block nom7 ran" test "$RAN_nom7" -eq 1
 expect "the mixed-signer block swapped ran" test "$RAN_swapped" -eq 1
 expect "the mixed-signer block distinct ran" test "$RAN_distinct" -eq 1
+
+# An export no check waited for (its case was skipped) ends before cleanup.
+for job in "${mkbin_job[@]}"; do wait "${job%% *}" || true; done
 
 # The checks leave nothing in the clone.
 expect "the clone is clean after the checks" test -z "$(git -C "$ROOT" status --porcelain)"
