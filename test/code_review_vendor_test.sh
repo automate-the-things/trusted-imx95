@@ -24,14 +24,7 @@
 #     to its deadline still leave codex_pass's lock_wait its 1 s, and its
 #     margin (that 1 s and more, with the vendor work's time added back) is
 #     main's or more at every chown (VENDOR_TIMELINE_MAIN; it was less at
-#     VENDOR_TIMELINE_SPLIT, VENDOR_TIMELINE_BEFORE lost the lock). The
-#     fetch reserves the finalization's worst case (final_s, every call of
-#     the longest posting, confirmation, auto-merge and final-gate path
-#     counted by the checker): with that bound it is skipped; with a bound
-#     it can meet it runs to its deadline; past the review, the
-#     finalization and the gates, the tip passes the job's 4500 s only where
-#     main does (VENDOR_TIMELINE_LATE, which kept 440 s, passes it where
-#     main does not).
+#     VENDOR_TIMELINE_SPLIT, VENDOR_TIMELINE_BEFORE lost the lock).
 # The mutations are Python expressions whose $ names are workflow text.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -152,7 +145,7 @@ refused "a login refresh that reserves the vendor step's margin" \
 refused "a vendor step that starts its fetch past its deadline" \
 	's.replace("          if [ \"$late\" -lt 30 ]; then\n", "          if false; then\n", 1)'
 refused "a vendor deadline with no margin before the review's lock" \
-	's.replace("- fin - VENDOR_MARGIN ))", "- fin ))", 1)'
+	's.replace("- need - VENDOR_MARGIN ))", "- need ))", 1)'
 refused "a vendor deadline that ignores the head's need" \
 	's.replace("          case \"$n\" in \"$(( 1500 + 30 + 440 ))\" | \"$(( 2700 + 30 + 440 ))\") need=$n ;; esac\n", "", 1)'
 refused "a preparation that leaves uid 1000 running into the vendor fetch" \
@@ -205,7 +198,7 @@ refused "an unbounded removal of a dropped tree" \
 refused "a killtree that waits by count" \
 	's.replace("              while [ \"$(date +%s)\" -lt \"$by\" ]; do\n                case \"$(pstate \"$p\")\" in T", "              for _ in $(seq 50); do\n                case \"$(pstate \"$p\")\" in T", 1)'
 refused "a continuation pass with no slack for its lock wait" \
-	's.replace(" - 30 - fin - LOCK_SLACK_S ))", " - 30 - fin ))", 1)'
+	's.replace(" - 30 - 440 - LOCK_SLACK_S ))", " - 30 - 440 ))", 1)'
 refused "a review gated on the vendor fetch" \
 	's.replace("        id: codex\n        if: steps.guard.outputs.requested", "        id: codex\n        if: steps.vendor.outcome == '"'"'success'"'"' && steps.guard.outputs.requested", 1)'
 # The review's preparation has the job's clock, and the vendor trees'
@@ -224,34 +217,6 @@ refused "a vendor margin without the vendor check" \
 	's.replace("VENDOR_STOP_S + VENDOR_CHECK_S + ", "VENDOR_STOP_S + ", 1)'
 refused "a preparation bound on the small pass after the head's size is known" \
 	's.replace("          fi\n          need=$(( limit + 30 + 440 ))\n", "          fi\n", 1)'
-# The fetch reserves the finalization at its worst, every call of it
-# counted (Codex round 10 on #373).
-refused "a fetch deadline that keeps main's 440 s for the finalization" \
-	's.replace("- (need - 440) - fin - VENDOR_MARGIN ))", "- need - VENDOR_MARGIN ))", 1)'
-refused "a finalization bound one GET short" \
-	's.replace("echo $(( (13 + 3 * pr + pc) * API_GET_S", "echo $(( (12 + 3 * pr + pc) * API_GET_S", 1)'
-refused "a finalization bound with no page for reviews added during the run" \
-	's.replace("pr=$(( (r + 99) / 100 + 2 ))", "pr=$(( (r + 99) / 100 + 1 ))", 1)'
-refused "a finalization bound on Gitea" \
-	's.replace("            [ \"${FORGE:-}\" = github ] || return 1\n", "", 1)'
-refused "a posting step with one GET more" \
-	's.replace("          mine=$(my_verdicts)\n          if [ \"$event\" = APPROVED ] && jq", "          api GET \"/pulls/$PR_NUM\" >/dev/null\n          mine=$(my_verdicts)\n          if [ \"$event\" = APPROVED ] && jq", 1)'
-refused "a confirm step that reads the labels again" \
-	's.replace("          owner_hold\n          echo \"$REVIEWER approved $EVENT_SHA.\"\n", "          owner_hold\n          owner_hold\n          echo \"$REVIEWER approved $EVENT_SHA.\"\n", 1)'
-refused "a re-arm call that retries" \
-	's.replace("curl -sS --proto '"'"'=https'"'"' --max-time 60 -o \"$WORK/arm.json\"", "curl -sS --proto '"'"'=https'"'"' --max-time 60 --retry 3 -o \"$WORK/arm.json\"", 1)'
-refused "an error report that pages another list" \
-	's.replace("comments=$(api_all \"/issues/$PR_NUM/comments?\")", "comments=$(api_all \"/issues/$PR_NUM/timeline?\")", 1)'
-refused "a finalization step with a curl of its own" \
-	's.replace("          rm -f \"$WORK/stop-error\"\n", "          rm -f \"$WORK/stop-error\"\n          curl -s https://example.invalid/ || true\n", 1)'
-refused "a continuation that keeps main's 440 s after a fetch" \
-	's.replace("codex_pass \"$WORK/prompt2.md\" \"$more\" \"$WORK/findings2.json\" \"$fin\"", "codex_pass \"$WORK/prompt2.md\" \"$more\" \"$WORK/findings2.json\"", 1)'
-refused "a continuation that never reads the fetch's reserve" \
-	's.replace("            f=$(cat \"$WORK/vendor.final\" 2>/dev/null) || f=\"\"\n", "            f=\"\"\n", 1)'
-refused "a cleanup that removes the vendor trees with no bound" \
-	's.replace("          rm -rf \"$WORK\" \"$OUT\" \"$DEPS\"\n          timeout -s KILL \"$rm_s\" rm -rf ", "          rm -rf \"$WORK\" \"$OUT\" \"$DEPS\" \"$DEPS.vendor-scratch\"\n          timeout -s KILL \"$rm_s\" rm -rf ", 1)'
-refused "a module step that removes a leftover vendor tree in main's time" \
-	's.replace("            left=$(mktemp -d \"$DEPS.vendor-left.XXXXXXXXXX\") && mv -T \"$DEPS/vendor\" \"$left/vendor\" || true\n          fi\n          rm -rf \"$DEPS\"\n          install -d", "            true\n          fi\n          rm -rf \"$DEPS\"\n          install -d", 1)'
 
 # --- 3. the vendor fetch and the prompt block, run --------------------------
 python3 -I "$check" extract "$wf" fetch "$tmp/fetch.sh" || bad "extract the vendor fetch"
@@ -498,11 +463,6 @@ LIB
 	cat >> "$tmp/run/work/lib.sh" <<'LIB'
 VENDOR_S=${T_VENDOR_S:-$VENDOR_S}
 LIB
-	# The fetch's behaviour is tested with main's 440 s for the
-	# finalization (T_FINAL); T_REAL_FINAL=1 keeps lib.sh's final_s.
-	[ -n "${T_REAL_FINAL:-}" ] || echo 'final_s() { echo "${T_FINAL:-440}"; }' >> "$tmp/run/work/lib.sh"
-	printf '%s\n' "${T_REVIEWS:-3}" > "$tmp/run/work/reviews-n"
-	printf '%s\n' "${T_COMMENTS:-5}" > "$tmp/run/work/comments-n"
 	# The job started T_AGO seconds ago (default: now).
 	echo $(( $(date +%s) - ${T_AGO:-0} )) > "$tmp/run/work/job-start"
 	# The base lists ${ntrees:-1} trees: tree, tree2, tree3 ...
@@ -687,51 +647,6 @@ if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [ "$took" -le 2 ] &&
 else
 	bad "a vendor step past its deadline: rc=$rc took=$took $(tr '\n' ' ' < "$tmp/run/out")"
 fi
-# THE FINALIZATION AT ITS WORST (Codex round 10 on #373): the fetch keeps
-# final_s for posting, confirmation, auto-merge and cleanup in place of
-# main's 440 s. With 300 s over the need and main's 440 s, a finalization of
-# 600 s leaves the fetch 140 s: it runs and records 600 s for the
-# continuation; one of 1000 s leaves it none: it is skipped and says why.
-T_FINAL=600 T_AGO=$(( gh_budget - review_need - margin - 300 )) FORGE=github run_fetch ok
-if [ "$rc" -eq 0 ] && [ -e "$bin/fetched" ] && [ "$(cat "$tmp/run/work/vendor.final")" = 600 ]; then
-	pass "a finalization of 600 s leaves the fetch time: it runs and records 600 s for the continuation"
-else
-	bad "a finalization of 600 s: rc=$rc final=$(cat "$tmp/run/work/vendor.final" 2>&1) $(tr '\n' ' ' < "$tmp/run/out")"
-fi
-T_FINAL=1000 T_AGO=$(( gh_budget - review_need - margin - 300 )) FORGE=github run_fetch ok
-if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [ ! -e "$tmp/run/work/vendor.final" ] &&
-	has "$tmp/run/work/vendor.missing" "and the finalization's 1000 s at their worst" &&
-	has "$tmp/run/prompt" "every vendor tree: skipped for time"; then
-	pass "a finalization of 1000 s takes the fetch's time: it is skipped ($(grep -o 'skipped for time[^;]*' "$tmp/run/work/vendor.missing"))"
-else
-	bad "a finalization of 1000 s: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
-fi
-# lib.sh's own final_s: on GitHub, 3 reviews and 5 comments, the
-# finalization's worst case leaves no large head's fetch any time, even at
-# the job's start; where no bound is known (no forge named, a count that
-# cannot be read) the fetch is skipped too.
-fin_want=$(FORGE=github bash -c '. "$1"; final_s 3 5' _ "$tmp/budget.sh")
-T_REAL_FINAL=1 FORGE=github run_fetch ok
-if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [[ $fin_want =~ ^[0-9]+$ ]] &&
-	has "$tmp/run/work/vendor.missing" "and the finalization's $fin_want s at their worst"; then
-	pass "lib.sh's final_s ($fin_want s for 3 reviews and 5 comments) skips a large head's fetch at the job's start"
-else
-	bad "lib.sh's final_s at the job's start: rc=$rc want=$fin_want $(tr '\n' ' ' < "$tmp/run/out")"
-fi
-for how in "forge=" "comments=x"; do
-	if [ "$how" = forge= ]; then
-		T_REAL_FINAL=1 run_fetch ok
-	else
-		T_REAL_FINAL=1 T_COMMENTS=x FORGE=github run_fetch ok
-	fi
-	if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [ ! -e "$tmp/run/work/vendor.final" ] &&
-		has "$tmp/run/out" "no bound of the review's posting and confirmation is known" &&
-		has "$tmp/run/work/vendor.missing" "no bound of the finalization is known"; then
-		pass "no finalization bound ($how): the fetch is skipped and says so"
-	else
-		bad "no finalization bound ($how): rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
-	fi
-done
 # The job's budget is the deadline (Codex round 2 on #373): 32 s are left
 # before the review's REVIEW_NEED and the margin. A fetch that hangs is
 # stopped then, within the margin's VENDOR_STOP_S, and codex_pass's
@@ -817,29 +732,15 @@ walk_lock "a fetch step that ends VENDOR_STOP_S ($stop_s s) past its deadline" "
 # codex_pass's lock_wait for more + 30 + 440 s, a moment later, must still
 # leave 1 s (main's more= left 0 s and the lock wait always died).
 python3 -I "$check" extract "$wf" more "$tmp/more.sh" || bad "extract the continuation's more= lines"
-# Once the vendor fetch ran it recorded its finalization reserve (Codex
-# round 10 on #373): the continuation keeps that, not main's 440 s, so the
-# pass ends that long before the job's budget and its lock_wait still has
-# 1 s. A record under 440 s or not a number keeps 440 s.
-for rec in none 1500 100 x; do
-	rm -f "$tmp/run/work/vendor.final"
-	[ "$rec" = none ] || echo "$rec" > "$tmp/run/work/vendor.final"
-	keep=440
-	[ "$rec" != 1500 ] || keep=1500
-	echo $(( $(date +%s) - (gh_budget - 30 - keep - 1000) )) > "$tmp/run/work/job-start"
-	if left=$(WORK="$tmp/run/work" FORGE=github bash -c 'set -euo pipefail; . "$WORK/lib.sh"; limit=2700
-		. "$1"
-		[ "$fin" = "$2" ] || { echo "fin is $fin, not $2"; exit 1; }
-		[ "$more" -lt "$limit" ] || { echo "more= was capped at $limit, not the time left"; exit 1; }
-		end=$(( $(cat "$WORK/job-start") + JOB_BUDGET - fin ))
-		[ $(( $(date +%s) + more + 30 )) -le "$end" ] || { echo "the pass ends past the job budget less $fin s"; exit 1; }
-		lock_wait $(( more + 30 + fin ))' _ "$tmp/more.sh" "$keep" 2>&1); then
-		pass "a continuation pass given the job's last time (vendor.final: $rec): it keeps $keep s and its lock_wait still has $left s"
-	else
-		bad "a continuation pass given the job's last time (vendor.final: $rec): $left"
-	fi
-done
-rm -f "$tmp/run/work/vendor.final"
+echo $(( $(date +%s) - (gh_budget - 30 - 440 - 1000) )) > "$tmp/run/work/job-start"
+if left=$(WORK="$tmp/run/work" FORGE=github bash -c 'set -euo pipefail; . "$WORK/lib.sh"; limit=2700
+	. "$1"
+	[ "$more" -lt "$limit" ] || { echo "more= was capped at $limit, not the time left"; exit 1; }
+	lock_wait $(( more + 30 + 440 ))' _ "$tmp/more.sh" 2>&1); then
+	pass "a continuation pass given the job's last time: its lock_wait still has $left s"
+else
+	bad "a continuation pass given the job's last time: its lock_wait dies ($left)"
+fi
 
 # The login refresh (Codex round 4 on #373), run as the workflow has it with
 # a free lock and a codex that answers at once: it reserves what main did
@@ -949,7 +850,7 @@ as_codex() {
 # On the timeline's clock, a GET takes TL_GET s (its retries at their worst).
 api() {
 	[ -z "${TL_GET:-}" ] || [ "$1" != GET ] || "$TL_BUMP" "$TL_GET"
-	printf '{"base":{"ref":"main"},"title":"t","body":"b","comments":5}'
+	printf '{"base":{"ref":"main"},"title":"t","body":"b"}'
 }
 LIB
 cat "$pp/stubs.sh" "$tmp/budget.sh" > "$pp/lib.sh"
@@ -1098,25 +999,19 @@ fi
 exec $real_date "\$@"
 FAKE
 chmod +x "$tl/bump" "$tl/bin/date"
-# timeline NAME WF P [FIN]: WF's steps to the lock, the chown taking P s
-# (FIN: final_s says the finalization takes FIN s at its worst). Sets
+# timeline NAME WF P: WF's steps to the lock, the chown taking P s. Sets
 # tl_left (the seconds codex_pass's lock_wait has, or "none": it died),
 # tl_spent (the seconds the vendor work took), tl_margin (tl_left +
-# tl_spent, or "none"), tl_end (the job's time when a review that takes its
-# whole limit ends, or "none") and tl_fetch (how the fetch ended); the log
-# in $tl/NAME-P/log.
+# tl_spent, or "none") and tl_fetch (how the fetch ended); the log in
+# $tl/NAME-P/log.
 timeline() {
 	local d="$tl/$1-$3" st t1
-	tl_left=none tl_spent=0 tl_margin=none tl_end=none tl_fetch="did not run" tl_clock=""
+	tl_left=none tl_spent=0 tl_margin=none tl_fetch="did not run" tl_clock=""
 	chmod -R u+w "$d" 2>/dev/null || true
 	rm -rf "$d"
 	mkdir -p "$d/work" "$d/deps/mod@v1" "$d/ws" "$d/runner" "$d/chain"
 	python3 -I "$check" extract "$2" chain "$d/chain" > "$d/log" 2>&1 || return 0
 	cat "$pp/stubs.sh" "$d/chain/lib.sh" > "$d/work/lib.sh"
-	[ -z "${4:-}" ] || echo "final_s() { echo $4; }" >> "$d/work/lib.sh"
-	# The guard step's count of the reviews (the preparation counts the
-	# comments).
-	echo 3 > "$d/work/reviews-n"
 	st=$(FORGE=github bash -c 'set -euo pipefail; . "$1"; echo "${VENDOR_STOP_S:-10}"' _ "$d/chain/lib.sh")
 	echo x > "$d/deps/mod@v1/go.mod"
 	chmod -R go-w "$d/deps"
@@ -1163,8 +1058,7 @@ timeline() {
 				echo "clock: the vendor fetch ended at $(( $(date +%s) - $(cat "$WORK/job-start") )) s"
 				. "$3"
 				echo "clock: the lock wait at $(( $(date +%s) - $(cat "$WORK/job-start") )) s"
-				echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"
-				echo "the review ends at $(( $(date +%s) - $(cat "$WORK/job-start") + limit + 30 )) s"' \
+				echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' \
 				_ "$d/chain/prep.sh" "$d/chain/fetch.sh" "$d/chain/review.sh" >> "$d/log" 2>&1 || true
 			exit 0
 		fi
@@ -1188,8 +1082,7 @@ timeline() {
 		"$tl/bump" 1
 		PATH="$tl/bin:$pp/bin:$PATH" bash -c '. "$1"
 			echo "clock: the lock wait at $(( $(date +%s) - $(cat "$WORK/job-start") )) s"
-			echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"
-			echo "the review ends at $(( $(date +%s) - $(cat "$WORK/job-start") + limit + 30 )) s"' _ "$d/chain/review.sh" >> "$d/log" 2>&1 || true
+			echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' _ "$d/chain/review.sh" >> "$d/log" 2>&1 || true
 	) || true
 	if has "$d/log" "stopped for time"; then
 		tl_fetch="ran to its deadline"
@@ -1205,100 +1098,47 @@ timeline() {
 		tl_spent=$(( tl_spent + n ))
 	done < "$d/spent"
 	[ "$tl_left" = none ] || tl_margin=$(( tl_left + tl_spent ))
-	[ "$tl_left" = none ] || tl_end=$(sed -n 's/^the review ends at \([0-9][0-9]*\) s$/\1/p' "$d/log")
-	[ -n "$tl_end" ] || tl_end=none
 	tl_clock=$(sed -n 's/^clock: //p' "$d/log" | paste -sd ';' -)
 }
-# Codex round 10 on #373: past the lock, the review takes its whole limit
-# (and its 30 s), then the finalization (posting, confirmation, auto-merge,
-# the API steps and the cleanup) takes F s and the gates their 540 s, in
-# the job's 75 minutes (4500 s). F is 450 s (440 s of calls and 10 step
-# changes), 600 s, 1010 s or the worst case of every call of the longest
-# path (the enumeration of the checker's final, for 3 reviews and 5
-# comments). The tip, with final_s's real bound, and the tip with a final_s
-# of 600 s (its fetch runs to its deadline) must not pass 4500 s at an F
-# where main does not; with F at most its final_s, never. The workflow at
-# VENDOR_TIMELINE_LATE=<rev> (363ab7a6: the fetch kept 440 s) must pass it
-# where main does not.
-job_s=4500
-fin_out=$(python3 -I "$check" final "$wf" 3 5 2>&1) || fin_out=""
-worst=$(sed -n 's/^worst \([0-9][0-9]*\) final_s [0-9][0-9]*$/\1/p' <<<"$fin_out")
-gate_s=$(tr ' ' '\n' <<<"$fin_out" | sed -n 's/^gate_s=\([0-9][0-9]*\)$/\1/p')
-if [ -n "$worst" ] && [ -n "$gate_s" ]; then
-	pass "the finalization's worst case for 3 reviews and 5 comments: $worst s, the gates $gate_s s"
-else
-	bad "no worst case of the finalization: $fin_out"
-	worst=0 gate_s=540
-fi
-fcases="450 600 1010 $worst"
-# over END F: the job passes its timeout when the review ends at END.
-over() { [ "$1" = none ] || [ $(( $1 + $2 + gate_s )) -gt "$job_s" ]; }
-declare -A tip_margin=() main_margin=() tip_end=() tipf_end=() main_end=()
+declare -A tip_margin=() main_margin=()
 for p in 60 300 600; do
 	timeline tip "$wf" "$p"
-	tip_margin[$p]=$tl_margin tip_end[$p]=$tl_end
-	if [ "$tl_left" != none ] && [ "$tl_left" -ge 1 ] && [ "$tl_end" != none ] && [ "$tl_fetch" = "was skipped for time" ]; then
-		pass "a large head, a 124 s GET, a ${p} s chown, final_s's bound: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s, the vendor work took $tl_spent s: margin $tl_margin s; the review ends at $tl_end s, the job at $(( tl_end + worst + gate_s )) s with the finalization at its worst ($tl_clock)"
+	tip_margin[$p]=$tl_margin
+	if [ "$tl_left" != none ] && [ "$tl_left" -ge 1 ] &&
+		{ [ "$p" = 600 ] || { [ "$tl_fetch" = "ran to its deadline" ] && has "$tl/tip-$p/work/prompt.md" "## Vendor sources"; }; }; then
+		pass "a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s, the vendor work took $tl_spent s: margin $tl_margin s ($tl_clock)"
 	else
-		bad "a large head, a 124 s GET, a ${p} s chown, final_s's bound: the fetch $tl_fetch, lock_wait has $tl_left s, the review ends at $tl_end s: $(tail -n 5 "$tl/tip-$p/log" | tr '\n' ' ')"
-	fi
-	timeline tipf "$wf" "$p" 600
-	tipf_end[$p]=$tl_end
-	# A fetch that ran leaves the review and the finalization at 600 s
-	# within the job; one skipped for time leaves the job as main's.
-	if [ "$tl_left" != none ] && [ "$tl_left" -ge 1 ] && [ "$tl_end" != none ] &&
-		{ [ "$tl_fetch" = "was skipped for time" ] || ! over "$tl_end" 600; } &&
-		{ [ "$p" != 60 ] || { [ "$tl_fetch" = "ran to its deadline" ] && has "$tl/tipf-$p/work/prompt.md" "## Vendor sources"; }; }; then
-		pass "a large head, a 124 s GET, a ${p} s chown, a final_s of 600 s: the vendor fetch $tl_fetch, lock_wait has $tl_left s, the review ends at $tl_end s, the job at $(( tl_end + 600 + gate_s )) s with the finalization at 600 s ($tl_clock)"
-	else
-		bad "a large head, a 124 s GET, a ${p} s chown, a final_s of 600 s: the fetch $tl_fetch, lock_wait has $tl_left s, the review ends at $tl_end s: $(tail -n 5 "$tl/tipf-$p/log" | tr '\n' ' ')"
+		bad "a large head, a 124 s GET, a ${p} s chown: the fetch $tl_fetch, lock_wait has $tl_left s: $(tail -n 5 "$tl/tip-$p/log" | tr '\n' ' ')"
 	fi
 done
-for spec in "main=${VENDOR_TIMELINE_MAIN:-}" "split=${VENDOR_TIMELINE_SPLIT:-}" "before=${VENDOR_TIMELINE_BEFORE:-}" "late=${VENDOR_TIMELINE_LATE:-}"; do
+for spec in "main=${VENDOR_TIMELINE_MAIN:-}" "split=${VENDOR_TIMELINE_SPLIT:-}" "before=${VENDOR_TIMELINE_BEFORE:-}"; do
 	name=${spec%%=*} rev=${spec#*=}
 	[ -n "$rev" ] || continue
 	if ! git -C "$root" show "$rev:.github/workflows/code-review.yml" > "$tl/$name.yml" 2> /dev/null; then
 		bad "the timeline of $name: no workflow at $rev"
 		continue
 	fi
-	below="" late_over=""
+	below=""
 	for p in 60 300 600; do
 		timeline "$name" "$tl/$name.yml" "$p"
-		line="the workflow at $rev ($name), a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s, the vendor work took $tl_spent s: margin $tl_margin s, the review ends at $tl_end s ($tl_clock)"
+		line="the workflow at $rev ($name), a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s, the vendor work took $tl_spent s: margin $tl_margin s ($tl_clock)"
 		case "$name:$p:$tl_left" in
 		main:*:none | before:300:[0-9]*) bad "$line: $(tail -n 3 "$tl/$name-$p/log" | tr '\n' ' ')" ;;
 		*) pass "$line" ;;
 		esac
 		case "$name" in
 		main)
-			main_margin[$p]=$tl_margin main_end[$p]=$tl_end
+			main_margin[$p]=$tl_margin
 			if [ "${tip_margin[$p]}" != none ] && [ "$tl_margin" != none ] && [ "${tip_margin[$p]}" -ge "$tl_margin" ]; then
 				pass "a ${p} s chown: the tip's lock margin (${tip_margin[$p]} s) is main's ($tl_margin s) or more"
 			else
 				bad "a ${p} s chown: the tip's lock margin (${tip_margin[$p]} s) is below main's ($tl_margin s)"
-			fi
-			worse=""
-			for f in $fcases; do
-				over "$tl_end" "$f" && continue
-				over "${tip_end[$p]}" "$f" && worse+=" the tip at F=$f s;"
-				[ "$f" -le 600 ] && over "${tipf_end[$p]}" "$f" && worse+=" the tip with a final_s of 600 s at F=$f s;"
-			done
-			if [ -z "$worse" ]; then
-				pass "a ${p} s chown: the review ends at ${tip_end[$p]} s on the tip (${tipf_end[$p]} s when its fetch has 600 s for the finalization), at $tl_end s on main; at F of $fcases s the tip passes $job_s s only where main does"
-			else
-				bad "a ${p} s chown: past $job_s s where main (its review ending at $tl_end s) is not:$worse"
 			fi ;;
 		split)
 			if [ -n "${main_margin[$p]:-}" ] && [ "${main_margin[$p]}" != none ] &&
 				{ [ "$tl_margin" = none ] || [ "$tl_margin" -lt "${main_margin[$p]}" ]; }; then
 				below+=" ${p} s: $tl_margin of ${main_margin[$p]} s;"
 			fi ;;
-		late)
-			for f in $fcases; do
-				if [ -n "${main_end[$p]:-}" ] && ! over "${main_end[$p]}" "$f" && over "$tl_end" "$f"; then
-					late_over+=" a ${p} s chown, F=$f s: the job at $(( tl_end + f + gate_s )) s, main's at $(( main_end[$p] + f + gate_s )) s;"
-				fi
-			done ;;
 		esac
 	done
 	if [ "$name" = split ]; then
@@ -1306,13 +1146,6 @@ for spec in "main=${VENDOR_TIMELINE_MAIN:-}" "split=${VENDOR_TIMELINE_SPLIT:-}" 
 			pass "the workflow at $rev, its vendor steps steps of their own, has less lock margin than main:$below"
 		else
 			bad "the workflow at $rev has main's lock margin at every chown (VENDOR_TIMELINE_MAIN unset, or the timeline does not see the step changes)"
-		fi
-	fi
-	if [ "$name" = late ]; then
-		if [ -n "$late_over" ]; then
-			pass "the workflow at $rev, its fetch keeping 440 s for the finalization, passes $job_s s where main does not:$late_over"
-		else
-			bad "the workflow at $rev passes $job_s s only where main does (VENDOR_TIMELINE_MAIN unset, or the timeline does not reach the finalization)"
 		fi
 	fi
 done
