@@ -92,6 +92,14 @@ boots none, so it is not followed. `${get_cmd}` in `netboot` takes the values
 that `setenv get_cmd` gives elsewhere in the environment (`dhcp`, `tftp`,
 `fatload ...`). The `#ifdef` branches of the environment file are all kept.
 
+In C sources a name outside a function is DEFINE only as a prototype or
+definition (the name followed by `(`) or as an argument of a `U_BOOT_CMD` or
+`U_BOOT_SUBCMD` registration. A function name used without a call (a function
+pointer's initialiser or assignment, `&name`, an argument), at file scope or
+inside a function, is UNKNOWN: the pointer can be called from code that does
+not name the function. Every DEFINE in the table above is a prototype, a
+definition or a `U_BOOT_CMD` entry, so the table is the same under this rule.
+
 ## 4. What builds each defining file in
 
 | File | Makefile line | Kconfig symbol | For this board |

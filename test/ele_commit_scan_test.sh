@@ -106,6 +106,39 @@ check "call in a macro body: UNKNOWN" 0 \
 scan --uboot "$UB3" --repo "$EMPTY" --strict
 check "UNKNOWN: --strict exits 1" 1 "2 unknown"
 
+# A pointer to the sender, set at file scope or inside a function, is called
+# later through the pointer: the call site does not name ele_commit.
+UB5="$T/ub5"
+base_tree "$UB5"
+put "$UB5/board/nxp/frdm/ptr.c" \
+	'static int (*commit_fn)(u16, u32 *, u32 *) = ele_commit;' \
+	'void board_late_init(void)' \
+	'{' \
+	'	commit_fn(1, NULL, NULL);' \
+	'}' \
+	'static void late(void)' \
+	'{' \
+	'	int (*fn)(u16, u32 *, u32 *);' \
+	'' \
+	'	fn = ele_commit;' \
+	'	fn(0, NULL, NULL);' \
+	'	defer_call(&ele_commit);' \
+	'}'
+scan --uboot "$UB5" --repo "$EMPTY"
+check "function pointer to the sender: UNKNOWN" 0 \
+	"UNKNOWN ele_commit board/nxp/frdm/ptr.c:1 address taken outside a function" \
+	"UNKNOWN ele_commit board/nxp/frdm/ptr.c:10 address taken in late" \
+	"UNKNOWN ele_commit board/nxp/frdm/ptr.c:12 address taken in late" \
+	"0 automatic, 3 unknown"
+check "prototype, definition and U_BOOT_CMD registration stay DEFINE" 0 \
+	"DEFINE ele_commit arch/arm/include/asm/mach-imx/ele_api.h:2" \
+	"DEFINE ele_commit drivers/misc/imx_ele/ele_api.c:1" \
+	"DEFINE ahab_commit arch/arm/mach-imx/ele_ahab.c:10" \
+	"DEFINE do_ahab_commit arch/arm/mach-imx/ele_ahab.c:10" \
+	"8 defines, 1 manual"
+scan --uboot "$UB5" --repo "$EMPTY" --strict
+check "function pointer: --strict exits 1" 1 "3 unknown"
+
 # Environment files.
 E="$T/env"
 put "$E/chain.env" \
