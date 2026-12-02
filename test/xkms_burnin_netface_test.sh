@@ -10,7 +10,10 @@
 # 200 without a certificate, a route accepting the throwaway-CA certificate,
 # xkmsd owning an extra listener, MainPID changing across the flood,
 # descriptors not returning to the baseline, the authenticated probe failing
-# after the settle. Also: --flood-conns over the cap is refused, --dry-run
+# after the settle, flood connections the server drops or refuses on any port,
+# gRPC answering without a certificate during the flood. --addr with a host
+# name that does not resolve: gRPC reaches --addr through the CONNECT relay,
+# and an xkmsctl that bypasses it FAILs. Also: --flood-conns over the cap is refused, --dry-run
 # calls no ssh and opens no socket, and every child the script records is gone
 # after a run and after a TERM during the flood (checked by recorded PID).
 set -u
@@ -52,7 +55,7 @@ mkdir -p "$pki"
 (
 	cd "$pki" || exit 1
 	umask 077
-	printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' >srv.ext
+	printf 'subjectAltName=IP:127.0.0.1,DNS:xkms-netface.invalid\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' >srv.ext
 	printf 'extendedKeyUsage=clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' >adm.ext
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=netface-test-ca \
 		-addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
@@ -117,13 +120,18 @@ set -- -sS -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$ca"
 [ -z "$cert" ] || set -- "$@" --cert "$cert" --key "$key"
 # ctl-broken: a gRPC call fails for a reason that has nothing to do with auth
 case $server in grpcs://*) [ ! -e "$FAKE_STATE/ctl-broken" ] || { echo "Error: unknown flag: --transport" >&2; exit 1; } ;; esac
+# ctl-noproxy: an xkmsctl that ignores HTTPS_PROXY (curl honours it otherwise)
+[ ! -e "$FAKE_STATE/ctl-noproxy" ] || unset https_proxy HTTPS_PROXY
 code=$(curl "$@" "https://${server#*://}/api/v1/keys" 2>"$FAKE_STATE/ctl.err")
 crc=$?
 [ "$code" = 200 ] && { echo '[]'; exit 0; }
-# the messages grpc-go gives for each refusal
-case $code:$crc in
+# the messages grpc-go gives for each refusal; a TLS alert only when curl saw
+# one (rc 56 is also a plain reset)
+alert=no
+case $(cat "$FAKE_STATE/ctl.err") in *alert*) alert=yes ;; esac
+case $code:$crc:$alert in
 401:* | 403:*) echo "Error: rpc error: code = Unauthenticated desc = client certificate required" >&2 ;;
-000:35 | 000:56) echo 'Error: rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: remote error: tls: unknown certificate authority"' >&2 ;;
+000:35:yes | 000:56:yes) echo 'Error: rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: remote error: tls: unknown certificate authority"' >&2 ;;
 *) echo "Error: rpc error: code = Unavailable desc = status $code, curl rc $crc: $(cat "$FAKE_STATE/ctl.err")" >&2 ;;
 esac
 exit 1
@@ -322,6 +330,10 @@ ok "good: MainPID unchanged" has "$out" "PASS flood: MainPID unchanged (4242)"
 ok "good: probe after settle" has "$out" "PASS flood: authenticated key list after 1s settle"
 ok "good: descriptors back" has "$out" "PASS flood: descriptors 10 -> 10"
 ok "good: no unauthenticated success in the loop" has "$out" "PASS flood: no unauthenticated handshake loop request succeeded"
+ok "good: the REST port held every flood connection" has "$out" "PASS flood: port $REST: all 6 flood connections still open after the during-flood probes"
+ok "good: the gRPC port held every flood connection" has "$out" "PASS flood: port $GRPC: all 6 flood connections still open after the during-flood probes"
+ok "good: gRPC without a certificate refused during the flood" has "$out" "PASS flood: during the flood: grpc key list (CA only, no certificate): refused"
+ok "good: no relay without --addr" [ ! -e "$W/netface/relay.log" ]
 ok "good: board commands read-only" board_read_only
 ok "good: gRPC probes go to the gRPC port" has "$ST/ctl.log" "grpcs://127.0.0.1:$GRPC"
 ok "good: recorded children are gone" children_gone
@@ -474,7 +486,7 @@ stop_fake
 # a flood client whose handshake loop made no request proves nothing
 setup noloop
 start_fake good
-echo 'held=3 open_failed=0 setup=1.0s flood=0.0s loops=0 refused=0 inconclusive=0 probed=1 unauth_ok=0' >"$ST/flood-stub"
+echo "held=12 open_failed=0 opened=$REST:6,$GRPC:6 failed=$REST:0,$GRPC:0 live=$REST:6,$GRPC:6 setup=1.0s flood=0.0s loops=0 refused=0 inconclusive=0 probed=1 unauth_ok=0" >"$ST/flood-stub"
 run_nf --phases flood
 out=$tmp/$C/out
 ok "no handshake loop request: exit 1" [ "$RC" = 1 ]
@@ -485,7 +497,7 @@ stop_fake
 # a flood client that let go of its connections before the probes finished
 setup noprobe
 start_fake good
-echo 'held=3 open_failed=0 setup=0.1s flood=1.0s loops=5 refused=5 inconclusive=0 probed=0 unauth_ok=0' >"$ST/flood-stub"
+echo "held=12 open_failed=0 opened=$REST:6,$GRPC:6 failed=$REST:0,$GRPC:0 live=$REST:6,$GRPC:6 setup=0.1s flood=1.0s loops=5 refused=5 inconclusive=0 probed=0 unauth_ok=0" >"$ST/flood-stub"
 run_nf --phases flood
 out=$tmp/$C/out
 ok "probes after the flood: exit 1" [ "$RC" = 1 ]
@@ -503,6 +515,7 @@ for mode in flood-500 flood-reset; do
 	ok "$mode: exit 1" [ "$RC" = 1 ]
 	ok "$mode: the during-flood probe FAILs" has "$out" "FAIL flood: during the flood: unauthenticated GET /api/v1/keys"
 	ok "$mode: no PASS for the during-flood probe" lacks "$out" "PASS flood: during the flood"
+	ok "$mode: the during-flood gRPC probe FAILs" has "$out" "FAIL flood: during the flood: grpc key list (CA only, no certificate): failed, but not with an authentication refusal"
 	ok "$mode: the handshake loop is inconclusive" has "$out" "handshake loop requests got neither a refusal (401/403 or a client-certificate alert) nor a 2xx: inconclusive"
 	ok "$mode: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
 	stop_fake
@@ -517,6 +530,61 @@ out=$tmp/$C/out
 ok "split 200: exit 1" [ "$RC" = 1 ]
 ok "split 200: the loop's successes FAIL" has "$out" "unauthenticated requests succeeded during the flood"
 ok "split 200: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
+stop_fake
+
+# flood connections the server dropped, or never let open, are not held: every
+# requested port needs all --flood-conns connections still open after the
+# during-flood probes (review of #303, rounds 6 and 7)
+setup closeheld
+start_fake close-held
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "dropped flood connections: exit 1" [ "$RC" = 1 ]
+ok "dropped flood connections: the REST port FAILs" has "$out" "FAIL flood: port $REST: only 0 of 6 flood connections still open after the during-flood probes (opened 6, failed to open 0): inconclusive"
+ok "dropped flood connections: the gRPC port FAILs" has "$out" "FAIL flood: port $GRPC: only 0 of 6 flood connections still open"
+ok "dropped flood connections: no per-port PASS" lacks "$out" "PASS flood: port"
+stop_fake
+
+setup grpcrefuse
+start_fake grpc-refuse
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "gRPC port refusing the flood: exit 1" [ "$RC" = 1 ]
+ok "gRPC port refusing the flood: FAIL names the port and the failed opens" has "$out" "FAIL flood: port $GRPC: only 0 of 6 flood connections still open after the during-flood probes (opened 0, failed to open 6)"
+ok "gRPC port refusing the flood: the REST port held" has "$out" "PASS flood: port $REST: all 6 flood connections still open"
+ok "gRPC port refusing the flood: the during-flood gRPC probe is no PASS" lacks "$out" "PASS flood: during the flood: grpc"
+stop_fake
+
+# the gRPC port serves an unauthenticated key list during the flood (re-check
+# of #303, round 8)
+setup grpcopenflood
+start_fake grpc-open-flood
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "gRPC open during the flood: exit 1" [ "$RC" = 1 ]
+ok "gRPC open during the flood: FAIL" has "$out" "FAIL flood: during the flood: grpc key list (CA only, no certificate): key list succeeded"
+ok "gRPC open during the flood: REST still refused" has "$out" "PASS flood: during the flood: unauthenticated GET"
+stop_fake
+
+# --addr with a host name that does not resolve: gRPC reaches --addr through
+# the relay, the name kept for SNI and the certificate check (review of #303,
+# round 8)
+setup addr
+start_fake good
+CHILDREN_MIN=1 run_nf --phases grpc --server "https://xkms-netface.invalid:$REST" --addr 127.0.0.1
+out=$tmp/$C/out
+ok "--addr: exit 0" [ "$RC" = 0 ]
+ok "--addr: gRPC without a certificate refused" has "$out" "PASS grpc key list (CA only, no certificate): refused"
+ok "--addr: gRPC with the throwaway certificate refused" has "$out" "PASS grpc key list (throwaway-CA certificate): refused"
+ok "--addr: xkmsctl named the host" has "$ST/ctl.log" "grpcs://xkms-netface.invalid:$GRPC"
+ok "--addr: the relay carried both calls to --addr" count_is "$W/netface/relay.log" "^CONNECT xkms-netface.invalid:$GRPC -> 127.0.0.1:$GRPC\$" 2
+ok "--addr: the relay is gone" children_gone
+# an xkmsctl that ignores HTTPS_PROXY never reaches --addr: nothing proven
+touch "$ST/ctl-noproxy"
+run_nf --phases grpc --server "https://xkms-netface.invalid:$REST" --addr 127.0.0.1
+ok "--addr, relay bypassed: exit 1" [ "$RC" = 1 ]
+ok "--addr, relay bypassed: FAIL" has "$out" "FAIL grpc key list (CA only, no certificate): the call did not reach --addr 127.0.0.1 through the relay"
+ok "--addr, relay bypassed: no gRPC PASS" lacks "$out" "PASS grpc"
 stop_fake
 
 # plain HTTP to the TLS port answered with no status at all: nothing proven

@@ -33,9 +33,11 @@ Probes xkmsd's network face from the host, in four phases:
   d. flood      --flood-conns TCP connections per port held without
                 finishing the TLS handshake, plus a no-certificate handshake
                 loop, for --flood-secs counted after the connections are
-                set up (setup has its own budget). The loop must make at
-                least one request and the connections stay held until the
-                during-flood probes are done, else FAIL. An authenticated
+                set up (setup has its own budget). During it, REST and gRPC
+                without a certificate must be refused. Every port must
+                still hold all its --flood-conns connections when those
+                probes are done, and the loop must make at least one
+                request, else FAIL. An authenticated
                 key list is timed during the flood (INFO). After --settle-secs: MainPID
                 unchanged and the unit active (a crash is CRITICAL), the
                 authenticated probe answers, descriptor growth at most
@@ -45,7 +47,8 @@ Probes xkmsd's network face from the host, in four phases:
   --grpc-port <n>      xkmsd's gRPC port (default 9443)
   --addr <host>        address to connect to (default the host of --server,
                        else of the ssh target); the certificate is still
-                       checked against that host name
+                       checked against that host name (REST through curl
+                       --connect-to, gRPC through a local CONNECT relay)
   --tls-ca <file>      CA that signed xkmsd's server certificate, on this
                        host (default the --tls-ca in --ctl-args)
   --routes <file>      route list, one "METHOD /path auth|public" per line,
@@ -210,7 +213,7 @@ if [ "$BI_DRY" = 1 ]; then
 			bi_plan "c. xkmsctl key list over gRPC with the CA only, then the throwaway certificate: success is a FAIL"
 		fi
 	fi
-	nf_on flood && bi_plan "d. flood: $flood_conns half-open TLS connections per port and a no-certificate handshake loop for ${flood_secs}s, settle ${settle_secs}s; MainPID, unit state, authenticated probe, fd growth <= $max_fd_growth"
+	nf_on flood && bi_plan "d. flood: $flood_conns half-open TLS connections per port and a no-certificate handshake loop for ${flood_secs}s, every connection still open after the during-flood REST and gRPC no-certificate probes, settle ${settle_secs}s; MainPID, unit state, authenticated probe, fd growth <= $max_fd_growth"
 	bi_plan "writes nothing on the board; every child is killed and reaped on exit"
 	exit 0
 fi
@@ -585,21 +588,153 @@ nf_grpc_judge() {
 	esac
 }
 
+# nf_relay_py: a local HTTP CONNECT relay for xkmsctl's gRPC calls when --addr
+# is not the host of --server, as curl's --connect-to is for REST: grpc-go
+# sends CONNECT <host>:<port> with the host name unresolved, so TLS still uses
+# that name for SNI and the certificate check, and the relay connects to
+# --addr. It relays only the gRPC port and logs every CONNECT it served.
+nf_relay_py() {
+	cat <<'EOF'
+import os, socket, sys, threading
+addr, port, log, portfile = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+lock = threading.Lock()
+ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+ls.bind(("127.0.0.1", 0))
+ls.listen(64)
+with open(portfile + ".tmp", "w") as f:
+    f.write("%d\n" % ls.getsockname()[1])
+os.replace(portfile + ".tmp", portfile)
+
+
+def note(line):
+    with lock, open(log, "a") as f:
+        f.write(line + "\n")
+
+
+def pipe(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d:
+                break
+            b.sendall(d)
+    except OSError:
+        pass
+    try:
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
+def handle(c):
+    try:
+        c.settimeout(10)
+        buf = b""
+        while b"\r\n\r\n" not in buf and len(buf) < 8192:
+            d = c.recv(4096)
+            if not d:
+                return
+            buf += d
+        head, _, rest = buf.partition(b"\r\n\r\n")
+        f = head.split(b"\r\n", 1)[0].decode("latin-1").split()
+        if len(f) != 3 or f[0] != "CONNECT" or f[1].rpartition(":")[2] != str(port):
+            note("refused " + " ".join(f[:2]))
+            c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            return
+        try:
+            u = socket.create_connection((addr, port), timeout=10)
+        except OSError as e:
+            note("failed CONNECT %s -> %s:%d: %s" % (f[1], addr, port, e))
+            c.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+            return
+        note("CONNECT %s -> %s:%d" % (f[1], addr, port))
+        with u:
+            c.settimeout(None)
+            u.settimeout(None)
+            c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            if rest:
+                u.sendall(rest)
+            t = threading.Thread(target=pipe, args=(u, c), daemon=True)
+            t.start()
+            pipe(c, u)
+            t.join()
+    except OSError:
+        pass
+    finally:
+        c.close()
+
+
+while True:
+    c, _ = ls.accept()
+    threading.Thread(target=handle, args=(c,), daemon=True).start()
+EOF
+}
+
+# nf_relay: start the relay once (recorded, killed on exit); sets NF_RELAY_PORT
+NF_RELAY_PORT=""
+nf_relay() {
+	local p t=0
+	[ -z "$NF_RELAY_PORT" ] || return 0
+	command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >"$nf_dir/relay.err"; return 1; }
+	nf_relay_py >"$nf_dir/relay.py"
+	rm -f "$nf_dir/relay.port"
+	: >"$nf_dir/relay.log"
+	python3 -I "$nf_dir/relay.py" "$addr" "$grpc_port" "$nf_dir/relay.log" "$nf_dir/relay.port" \
+		>/dev/null 2>"$nf_dir/relay.err" </dev/null &
+	p=$!
+	nf_track "$p"
+	while [ ! -s "$nf_dir/relay.port" ] && [ "$t" -lt 50 ] && kill -0 "$p" 2>/dev/null; do
+		sleep 0.1
+		t=$((t + 1))
+	done
+	read -r NF_RELAY_PORT <"$nf_dir/relay.port" 2>/dev/null || NF_RELAY_PORT=""
+	case $NF_RELAY_PORT in '' | *[!0-9]*) NF_RELAY_PORT="" && return 1 ;; esac
+}
+# nf_relay_count: the CONNECTs the relay served to --addr so far
+nf_relay_count() {
+	local n=0 l
+	if [ -r "$nf_dir/relay.log" ]; then
+		while IFS= read -r l; do
+			case $l in "CONNECT "*) n=$((n + 1)) ;; esac
+		done <"$nf_dir/relay.log"
+	fi
+	printf '%s' "$n"
+}
+
+# nf_grpc_probe <label> [cert key]: `xkmsctl key list` over gRPC with --tls-ca
+# (and the client certificate, given one), judged by nf_grpc_judge. With an
+# --addr other than the host the call goes through nf_relay (TLS still names
+# the host); a call the relay did not carry to --addr proves nothing: FAIL
+nf_grpc_probe() {
+	local label=$1 out rc n0="" e=() a=(--server "grpcs://$hostu:$grpc_port" --transport grpc --tls-ca "$tls_ca")
+	[ $# -lt 3 ] || a+=(--tls-cert "$2" --tls-key "$3")
+	if [ "$addr" != "$host" ]; then
+		if ! nf_relay; then
+			bi_fail "$label: the relay to --addr $addr did not start ($(head -c 160 "$nf_dir/relay.err" 2>/dev/null)); nothing proven"
+			return
+		fi
+		n0=$(nf_relay_count)
+		e=(-u NO_PROXY -u no_proxy -u ALL_PROXY -u all_proxy -u HTTP_PROXY -u http_proxy
+			"HTTPS_PROXY=http://127.0.0.1:$NF_RELAY_PORT" "https_proxy=http://127.0.0.1:$NF_RELAY_PORT")
+	fi
+	out=$(env "${e[@]}" timeout 20 "$BI_CTL" "${a[@]}" key list 2>&1)
+	rc=$?
+	if [ -n "$n0" ] && [ "$(nf_relay_count)" -le "$n0" ]; then
+		bi_fail "$label: the call did not reach --addr $addr through the relay (xkmsctl exit $rc; a host name Go treats as local skips HTTPS_PROXY); nothing proven: ${out:0:160}"
+		return
+	fi
+	nf_grpc_judge "$label" "$rc" "$out"
+}
+
 phase_grpc() {
-	local out rc srv="grpcs://$hostu:$grpc_port"
 	if nf_ctl_is_board; then
 		echo "SKIP grpc-unauth: needs a host xkmsctl"
 		nf_skipped+="${nf_skipped:+,}grpc-unauth"
 		return
 	fi
-	out=$(timeout 20 "$BI_CTL" --server "$srv" --transport grpc --tls-ca "$tls_ca" key list 2>&1)
-	rc=$?
-	nf_grpc_judge "grpc key list (CA only, no certificate)" "$rc" "$out"
+	nf_grpc_probe "grpc key list (CA only, no certificate)"
 	if nf_throwaway; then
-		out=$(timeout 20 "$BI_CTL" --server "$srv" --transport grpc --tls-ca "$tls_ca" \
-			--tls-cert "$nf_dir/throwaway-client.crt" --tls-key "$nf_dir/throwaway-client.key" key list 2>&1)
-		rc=$?
-		nf_grpc_judge "grpc key list (throwaway-CA certificate)" "$rc" "$out"
+		nf_grpc_probe "grpc key list (throwaway-CA certificate)" "$nf_dir/throwaway-client.crt" "$nf_dir/throwaway-client.key"
 	else
 		bi_fail "grpc: openssl could not make the throwaway certificate"
 	fi
@@ -759,6 +894,36 @@ nf_unauth_probe() {
 	nf_judge "$1: unauthenticated GET $pth" auth "${res% *}" "${res#* }"
 }
 
+# nf_port_count <client line> <key> <port>: n from the client's "key=port:n,..."
+nf_port_count() {
+	local v
+	[[ $1 =~ (^|\ )$2=([0-9:,]*) ]] || return 0
+	v=",${BASH_REMATCH[2]},"
+	[[ $v =~ ,$3:([0-9]+), ]] && printf '%s' "${BASH_REMATCH[1]}"
+	return 0
+}
+
+# nf_flood_ports <client line> <port...>: every requested port must have had
+# all --flood-conns connections opened and still open when the during-flood
+# probes were done (the client checks after flood.held.done). A port below
+# that is not shown flooded: FAIL, inconclusive, with the shortfall named.
+nf_flood_ports() {
+	local line=$1 p live opened failed
+	shift
+	for p in "$@"; do
+		live=$(nf_port_count "$line" live "$p")
+		opened=$(nf_port_count "$line" opened "$p")
+		failed=$(nf_port_count "$line" failed "$p")
+		if [ -z "$live" ]; then
+			bi_fail "flood: port $p: the flood client reported no count of connections still open; nothing proven"
+		elif [ "$live" -ge "$flood_conns" ]; then
+			nf_pass "flood: port $p: all $flood_conns flood connections still open after the during-flood probes"
+		else
+			bi_fail "flood: port $p: only $live of $flood_conns flood connections still open after the during-flood probes (opened ${opened:-?}, failed to open ${failed:-?}): inconclusive, the flood proves nothing for this port; if xkmsd ends unfinished handshakes before the flood is over, lower --flood-secs or --flood-conns"
+		fi
+	done
+}
+
 phase_flood() {
 	local pid0 pid1 st1 fd0 fd1 fp t0 t1 t max ports=("$rest_port") out unauth held loops probed inconc
 	[ "$grpc_port" = "$rest_port" ] || ports+=("$grpc_port")
@@ -790,6 +955,13 @@ phase_flood() {
 		nf_info "flood: authenticated key list failed during the flood"
 	fi
 	nf_unauth_probe "flood: during the flood"
+	# the gRPC port, without a client certificate, while the flood holds it
+	if nf_ctl_is_board; then
+		echo "SKIP flood-grpc-unauth: needs a host xkmsctl"
+		nf_skipped+="${nf_skipped:+,}flood-grpc-unauth"
+	else
+		nf_grpc_probe "flood: during the flood: grpc key list (CA only, no certificate)"
+	fi
 	# the client holds its connections until these probes are done
 	: >"$nf_dir/flood.held.done"
 	# the flood client stops at its own deadline; kill it if it overruns
@@ -807,7 +979,7 @@ phase_flood() {
 	held=""
 	[[ $out =~ (^|\ )held=([0-9]+) ]] && held=${BASH_REMATCH[2]}
 	if [ "${held:-0}" -ge 1 ]; then
-		nf_pass "flood: $held flood connections held"
+		nf_flood_ports "$out" "${ports[@]}"
 	else
 		bi_fail "flood: no flood connection was established (held '${held:-none}'); the flood proves nothing"
 	fi

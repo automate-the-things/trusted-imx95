@@ -19,6 +19,13 @@ It counts concurrent connections; once --flood-at are open the flood is
   wedge     every request answers 503 from then on
   odd       /api/v1/keys answers 404 without a certificate (always): neither
             a refusal nor an answer, so nothing is proven
+  close-held      (always) a TLS connection that has sent fewer than 6 bytes
+                  0.5 s after it is accepted is closed: the flood's
+                  half-open connections are dropped
+  grpc-refuse     (always) the gRPC listener is closed once the ready file
+                  is written: every connection to it is refused
+  grpc-open-flood the gRPC listener answers 200 without a certificate once
+                  the flood is seen
 
 Test fixture only: certificates and keys are made by the test at run time.
 """
@@ -83,9 +90,11 @@ class Fake:
             for i in range(40):
                 open(os.path.join(self.args.fd_dir, "leak-%d" % i), "w").close()
 
-    def status(self, path, has_cert):
+    def status(self, path, has_cert, idx=0):
         if self.args.mode == "wedge" and self.seen.is_set():
             return 503
+        if self.args.mode == "grpc-open-flood" and idx == 1 and self.seen.is_set():
+            return 200
         if path in PUBLIC:
             return 200
         if self.args.mode == "open-key" and path == "/api/v1/keys":
@@ -103,7 +112,7 @@ class Fake:
                     self.ctx.load_verify_locations(cafile=self.args.extra_ca)
                     self.extra_loaded = True
 
-    def handle(self, raw):
+    def handle(self, raw, idx):
         with self.lock:
             self.active += 1
             first = self.active >= self.args.flood_at and not self.seen.is_set()
@@ -112,10 +121,18 @@ class Fake:
         if first:
             self.flood_seen()
         try:
-            raw.settimeout(5)
+            # longer than any flood of the test: a held half-open connection
+            # stays open unless a mode drops it
+            raw.settimeout(30)
             head1 = raw.recv(1, socket.MSG_PEEK)
             if not head1:
                 return
+            if self.args.mode == "close-held" and head1 == b"\x16":
+                end = time.monotonic() + 0.5
+                while len(raw.recv(16, socket.MSG_PEEK)) < 6 and time.monotonic() < end:
+                    time.sleep(0.05)
+                if len(raw.recv(16, socket.MSG_PEEK)) < 6:
+                    return
             if head1 != b"\x16":
                 # plain HTTP on the TLS port: Go's server answers 400;
                 # plain-close answers nothing
@@ -174,7 +191,7 @@ class Fake:
                     code = 500
                 else:
                     path = line[1].split("?", 1)[0]
-                    code = self.status(path, conn.getpeercert(binary_form=True) is not None)
+                    code = self.status(path, conn.getpeercert(binary_form=True) is not None, idx)
                 body = b"{}\n"
                 head = "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (
                     code,
@@ -189,13 +206,13 @@ class Fake:
                 self.active -= 1
             raw.close()
 
-    def serve(self, lsock):
+    def serve(self, lsock, idx):
         while True:
             try:
                 raw, _ = lsock.accept()
             except OSError:
                 return
-            threading.Thread(target=self.handle, args=(raw,), daemon=True).start()
+            threading.Thread(target=self.handle, args=(raw, idx), daemon=True).start()
 
 
 def main():
@@ -204,7 +221,7 @@ def main():
     p.add_argument("--cert", required=True)
     p.add_argument("--key", required=True)
     p.add_argument("--ready", required=True)
-    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd", "close", "reset", "flood-500", "flood-reset", "split-200", "plain-close"])
+    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd", "close", "reset", "flood-500", "flood-reset", "split-200", "plain-close", "close-held", "grpc-refuse", "grpc-open-flood"])
     p.add_argument("--flood-at", type=int, default=4)
     p.add_argument("--state", default=".")
     p.add_argument("--fd-dir", default="")
@@ -221,7 +238,10 @@ def main():
     with open(args.ready + ".tmp", "w") as f:
         f.write("%d %d\n" % (socks[0].getsockname()[1], socks[1].getsockname()[1]))
     os.replace(args.ready + ".tmp", args.ready)
-    threads = [threading.Thread(target=fake.serve, args=(s,), daemon=True) for s in socks]
+    if args.mode == "grpc-refuse":
+        socks[1].close()
+        socks = socks[:1]
+    threads = [threading.Thread(target=fake.serve, args=(s, i), daemon=True) for i, s in enumerate(socks)]
     for t in threads:
         t.start()
     for t in threads:
