@@ -1,0 +1,87 @@
+# Weights for scripts/check-script-tests.sh's shard plan (make coverage-shard).
+# One line per test: <seconds> <test> [spsdk]
+#   seconds  the test's wall time in a CI pull request run, a whole number
+#   spsdk    the test runs the pinned SPSDK venv (scripts/ahab/spsdk-venv.sh);
+#            a shard holding one creates or checks the venv once, first
+# A test missing here weighs the script's DEFAULT_WEIGHT and still runs.
+# Refresh the seconds from a CI run's per-test times when they drift.
+244 test/ahab_policy_test.sh spsdk
+240 test/xkms_board_tools_test.sh
+133 test/boot_image_test.sh spsdk
+100 test/no_lifecycle_close_test.sh
+93 test/sm_build_test.sh
+71 test/code_review_workflow_test.sh
+52 test/ahab_tamper_test.sh spsdk
+45 test/runner_labels_test.sh
+39 test/ahab_sign_test.sh spsdk
+37 test/platform_image_xkmsd_test.sh
+4 test/ahab_hsm_test.sh spsdk
+4 test/board_rescue_test.sh
+4 test/check_script_tests_test.sh
+4 test/ci_gate_cancel_test.sh
+4 test/ci_helpers_test.sh
+4 test/ci_publish_test.sh
+4 test/ci_scripts_test.sh
+4 test/ci_secure_world_select_test.sh
+4 test/cst_guard_test.sh
+4 test/deps_check_test.sh
+4 test/device_lifecycle_bundle_test.sh spsdk
+4 test/device_lifecycle_collect_test.sh spsdk
+4 test/device_lifecycle_docs_test.sh
+4 test/device_lifecycle_vectors_test.sh spsdk
+4 test/ele_client_make_test.sh
+4 test/ele_client_test.sh
+4 test/hdp_boundary_check_test.sh
+4 test/hold_test.sh
+4 test/hsd_a55_detector_test.sh
+4 test/hsd_a55_reader_test.sh
+4 test/hsd_a55_test.sh
+4 test/hsm_device_protocol_docs_test.sh
+4 test/hsm_docs_test.sh
+4 test/hsm_self_defence_check_test.sh
+4 test/ima_log_check_test.sh
+4 test/ima_policy_check_test.sh
+4 test/key_exchange_test.sh spsdk
+4 test/key_import_test.sh spsdk
+4 test/merge_queue_test.sh
+4 test/oem_key_provisioning_docs_test.sh
+4 test/okp_docs_test.sh
+4 test/okp_guard_coverage_test.sh
+4 test/okp_host_only_test.sh
+4 test/okp_policy_check_test.sh
+4 test/okp_pre_close_test.sh
+4 test/okp_record_check_test.sh
+4 test/okp_record_drift_test.sh
+4 test/okp_spsdk_lock_test.sh
+4 test/okp_station_preflight_test.sh
+4 test/pins_check_test.sh
+4 test/pins_drift_check_test.sh
+4 test/pins_report_test.sh
+4 test/platform_image_build_test.sh
+4 test/platform_image_case_switch_test.sh
+4 test/platform_image_collector_test.sh
+4 test/platform_image_docs_test.sh
+4 test/platform_image_enclave_access_test.sh
+4 test/platform_image_ftpm_test.sh
+4 test/platform_image_hosttools_test.sh
+4 test/platform_image_kernel_config_test.sh
+4 test/platform_image_kernel_test.sh
+4 test/platform_image_layer_check_test.sh
+4 test/platform_image_parse_test.sh
+4 test/platform_image_repro_check_test.sh
+4 test/platform_image_repro_test.sh
+4 test/platform_image_test.sh
+4 test/platform_image_verify_test.sh
+4 test/platform_image_xkmsd_target_check_test.sh
+4 test/roadmap_rows_test.sh
+4 test/runner_select_test.sh
+4 test/secure_key_handling_docs_test.sh
+4 test/secure_world_build_test.sh
+4 test/skh_policy_check_test.sh
+4 test/sm_cites_test.sh
+4 test/spec_roadmap_check_test.sh
+4 test/srk_hash_check_test.sh spsdk
+4 test/xkms_burnin_ctl_test.sh
+4 test/xkms_burnin_netface_test.sh
+4 test/xkms_burnin_tls_test.sh
+4 test/xkms_upgrade_test.sh
