@@ -186,3 +186,8 @@ This page is not linked from [architecture.md](architecture.md) or
 section 6 (the M7 fault reactions delta), in a later change:
 
     The patched file's reactions, watchdog owners and safety types, fault by fault against fault-recovery-survey.md section 7: [fault-posture.md](fault-posture.md).
+
+## 8. Related checks
+
+- [recipe-pins.md](recipe-pins.md): the image's System Manager recipe against `sm.lock`.
+- [monitor-check.md](monitor-check.md): whether an SM build carries the debug monitor its lock names.
