@@ -136,7 +136,35 @@ check "a master routed to a node that is not an SMMUv3 fails" 1 \
 tree pcie-nomap '/soc/pcie@4c380000;iommu-map=-'
 run python3 "$CHECK" --dt-dir "$T/pcie-nomap"
 check "a PCIe host without iommu-map fails" 1 \
-	"FAIL dt-master: /soc/pcie@4c380000 (PCIe host controller): no iommu-map or iommus"
+	"FAIL dt-master: /soc/pcie@4c380000 (PCIe host controller): no iommu-map: the requester IDs"
+
+tree pcie-iommus-only '/soc/pcie@4c380000;iommu-map=-;iommus=c:1,0x18'
+run python3 "$CHECK" --dt-dir "$T/pcie-iommus-only"
+check "a PCIe host with only iommus to an enabled SMMUv3 fails" 1 \
+	"FAIL dt-master: /soc/pcie@4c380000 (PCIe host controller): no iommu-map: the requester IDs" \
+	"PASS dt-master: /soc/pcie@4c300000 (PCIe host controller): behind an enabled arm,smmu-v3 by iommu-map" \
+	"SUMMARY dma-posture: FAIL"
+
+tree pcie-map-and-iommus '/soc/pcie@4c380000;iommus=c:1,0x18'
+run python3 "$CHECK" --dt-dir "$T/pcie-map-and-iommus"
+check "a PCIe host with a valid iommu-map passes" 0 \
+	"PASS dt-master: /soc/pcie@4c380000 (PCIe host controller): behind an enabled arm,smmu-v3 by iommu-map" \
+	"SUMMARY dma-posture: PASS"
+
+tree pcie-map-off '/soc/iommu@49000000;compatible=s:arm,smmu-v3;phandle=c:2;#iommu-cells=c:1;status=s:disabled
+/soc/pcie@4c380000;iommu-map=c:0,2,0x18,1,0x100,2,0x19,7'
+run python3 "$CHECK" --dt-dir "$T/pcie-map-off"
+check "a PCIe host whose iommu-map goes to a disabled SMMU fails" 1 \
+	"FAIL dt-master: /soc/pcie@4c380000 (PCIe host controller): iommu-map entry at rid 0x0: /soc/iommu@49000000 (arm,smmu-v3) is disabled" \
+	"SUMMARY dma-posture: FAIL"
+
+tree netc-iommus-only '/soc/netc/pcie@4ca00000;iommu-map=-;iommus=c:1,0x20
+/soc/netc/pcie@4ca00000/ethernet@0,0;iommus=c:1,0x20'
+run python3 "$CHECK" --dt-dir "$T/netc-iommus-only"
+check "a PCI function with its own iommus under a host without iommu-map fails" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): no iommu-map" \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@0,0 (ENETC function): its PCI host /soc/netc/pcie@4ca00000 has no iommu-map" \
+	"SUMMARY dma-posture: FAIL"
 
 tree pcie-off '/soc/pcie@4c380000;iommu-map=-;status=s:disabled'
 run python3 "$CHECK" --dt-dir "$T/pcie-off"
