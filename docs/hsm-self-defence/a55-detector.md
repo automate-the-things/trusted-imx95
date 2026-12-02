@@ -1,11 +1,15 @@
 # hsm-self-defence: the Cortex-A55 tamper detector
 
-Status: two slices of issue #283 (part of #26), host-tested only. Nothing here was run
+Status: three slices of issue #283 (part of #26), host-tested only. Nothing here was run
 on a board. Slice 1 (#287) is the parser library `hsm-self-defence/a55/detector.{c,h}`,
 tested by `detector_test.c` through `test/hsd_a55_detector_test.sh`. Slice 2 (#291) adds
 the case-open switch input, the input bounds (record format version 2) and the input
 reader `hsm-self-defence/a55/reader.{c,h}`, tested by `reader_test.c` through
-`test/hsd_a55_reader_test.sh`. This note wins over the code if they disagree.
+`test/hsd_a55_reader_test.sh`. Slice 3 (#297) adds the command `hsd-a55-detect`
+(`detector_main.c`) that writes the record to a file, and the snapshot collector
+`detector-collect.sh`, tested by `test/hsd_a55_detect_test.sh` and
+`test/hsd_a55_collect_test.sh` (see [The command and the collector](#the-command-and-the-collector)).
+This note wins over the code if they disagree.
 
 The design is the [A55 self-defence design note](a55-self-defence-design.md): the A55 is
 a **witness**, not the root of trust. The detector follows it. It turns the raw text of
@@ -24,8 +28,11 @@ Findings are cited as in the design note: `a55 F1` is finding F1 of the
 - The reader (see [The reader](#the-reader)) reads each input's file under a root
   directory into caller-owned buffers for the detector. It opens files read-only and
   writes nothing.
-- Not in these slices: a daemon, the collector that snapshots the kernel log and
-  `dmsetup status` into files, a platform-image recipe, and any channel to the M7 or
+- The command runs the reader and the detector once and writes the record to one local
+  file with one summary line on stderr: rung 1 of the design's response ladder ("log
+  only"). The collector writes the two snapshot files the reader reads.
+- Not in these slices: a daemon, the systemd unit and the platform-image recipe that run
+  the collector and the command at boot (the next slice), and any channel to the M7 or
   go-xkms (design question 5 is open). There is no Makefile target yet; build files may
   name the detector's and the reader's sources but no other `hsm-self-defence` source
   (`make hsm-self-defence-check`).
@@ -137,8 +144,8 @@ receives a status per input. `HSD_READER_CONFIG_DEFAULT` is the default config:
 
 The placeholders name a directory that is not on the platform image, so those inputs
 read as absent until a board slice sets the real paths. The reader runs no command: the
-kernel log and the `dmsetup status` output are files some other component writes (a
-later slice); until then they are absent too.
+kernel log and the `dmsetup status` output are files the collector writes (slice 3); until
+it runs they are absent too.
 
 Rules:
 
@@ -165,6 +172,78 @@ unreadable (mode 000; skipped, with a message, when run as root), overlong, malf
 symlink, `..` and absolute paths, a directory and a FIFO, and the case switch at `0`,
 `1`, `2` and empty. Two mutants of `reader.c`, one without `O_NOFOLLOW` and one reading
 only the bound, must fail it.
+
+## The command and the collector
+
+**`hsd-a55-detect`** (`hsm-self-defence/a55/detector_main.c`, built with `reader.c` and
+`detector.c`):
+
+    hsd-a55-detect [--root DIR] [--set INPUT=RELPATH]... [--out PATH]
+
+- `--root DIR` (default `/`): the reader's root.
+- `--set INPUT=RELPATH`, repeatable: replaces the default path of one input, so a board
+  slice can point the two placeholders (ELE counters, case switch) at real files without
+  a rebuild. `INPUT` is the reader's input name: `kernel-log`, `watchdog-bootstatus`,
+  `ele-timeout-count`, `ele-recovery-count`, `ele-circuit-breaker-state`,
+  `dmsetup-status`, `lockdown`, `case-switch` (`hsd_reader_input_name`). An unknown
+  input, a second `--set` of the same input, or a path the reader would refuse (empty,
+  absolute, a `..` component) is a usage error.
+- `--out PATH` (default `/run/hsd-a55/record`): the record text (see
+  [Record format](#record-format)). It is written atomically: the parent directory is
+  opened with `O_NOFOLLOW` and must exist (the command creates no directory), a temp file
+  is created in it with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0640, written, `fsync`ed and
+  `renameat` over the final name, then the directory is `fsync`ed. A symlink at the final
+  name is replaced, never followed; the temp file is removed on any failure.
+- Nothing else: no option, no exec, no allocation beyond the reader's static buffers.
+
+Exit codes:
+
+| Code | Meaning |
+|------|---------|
+| 0 | record written |
+| 1 | usage error; nothing written |
+| 2 | record not written: a write step failed (if only the final directory `fsync` failed, the new record is in place but may not survive a power loss) |
+| 3 | record written, but the root could not be opened: every input is absent |
+
+One line on stderr (the journal's view, rung 1) gives the record format version, the
+count of `present`, `absent` and `malformed` fields, each input's reader status and
+whether the record was written, for example:
+
+    hsd-a55-detect: version=2 present=10 absent=1 malformed=0 kernel-log=ok ... case-switch=ok record=written
+
+No input text is echoed: it can be long and attacker-shaped. A usage error prints a
+usage line instead.
+
+**`detector-collect.sh [OUTDIR]`** (POSIX `sh`, default `/run/hsd-a55`) writes the two
+snapshots the reader's defaults name: the current boot's kernel log (`dmesg`) to
+`kernel-log` and the output of `dmsetup status` to `dmsetup-status`.
+
+- `umask 077` (snapshots are mode 0600). OUTDIR must be an existing directory and not a
+  symlink, else exit 2 and nothing is written.
+- Each output is kept to its bound + 1 bytes (262145 for the kernel log, 65537 for
+  `dmsetup status`), so overlong text reaches the detector over its bound and is
+  malformed, never cut to a valid-looking prefix. The command's remaining output is read
+  and dropped, so it is not cut off by a closed pipe.
+- Each snapshot is written to a temp file in OUTDIR and moved into place; a symlink at
+  the name is replaced, not followed.
+- When a command is missing or fails, its old snapshot is removed (a stale snapshot must
+  read as absent, not as current), the other input is still collected, and the script
+  exits 1. Otherwise it exits 0. Commands come from `PATH`.
+- The same holds when writing the temp file fails (a full `/run`, say): the status of both
+  pipe stages, the command and the write, is checked, and a partial temp file is removed,
+  never moved into place.
+- No filtering of the log.
+
+`test/hsd_a55_detect_test.sh` builds the command (with sanitizers when available) and
+covers every input present (the golden record below), `--set` for both placeholders,
+each refused `--set` form, a missing out directory, a symlink and a directory at the out
+path, no temp file left, an unopenable root (exit 3, all absent), mode 0640 and a stderr
+line without input text; two mutants (writing in place through the out path, leaving the
+temp file on failure) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg` and
+`dmsetup` on `PATH`, runs the collector through `sh` and covers both snapshots written,
+overlong output, a failing or missing command, a snapshot write that fails part way
+(nothing moved into place; a mutant that ignores the write's status must fail it), OUTDIR
+a symlink or missing, and the collector feeding the command end to end.
 
 ## Record format
 
@@ -275,3 +354,15 @@ All from the design note's board validation list; none is done.
   that writes the line's value to a file, since the GPIO character device is not a plain
   file), and so the path that replaces the reader's placeholder. None of this changes
   the board permanently.
+- The real paths for the two `--set` placeholders (the ELE counters and the case
+  switch), given to `hsd-a55-detect` by the next slice's unit.
+- The kernel log's size on the board against `HSD_KERNEL_LOG_MAX`: the collector does not
+  filter `dmesg`, so a boot log over 262144 bytes makes all four reset-reason slots
+  malformed. Whether a long boot reaches that bound is a board item.
+
+## Open items
+
+- The systemd unit and the platform-image recipe that run the collector and
+  `hsd-a55-detect` at boot are the next slice.
+- Who consumes the record is design question 1 (open); the record stays a local file
+  until it is answered, with no channel to the M7 or go-xkms (design question 5).
