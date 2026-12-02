@@ -1,5 +1,5 @@
 """ci-gate-cancel-tests.py -- evaluates the real `if:` of ci.yml's ci-gate job
-(ci-template v1.53/v1.54, #159) under GitHub's status-function semantics.
+(ci-template v1.53/v1.54, #159; v1.67) under GitHub's status-function semantics.
 
 It reads ci.yml from the parent of its own directory (test/ci_gate_cancel_test.sh
 runs it on a copy laid out that way) and takes the job-level `if:` straight from
@@ -23,6 +23,10 @@ Cases:
   G10 pull_request, need failed         -> gate runs
   G11 merge_group, run cancelled        -> gate runs (always(), v1.64)
   G12 merge_group, need failed          -> gate runs
+  v1.67, the repository variable CI_MERGE_QUEUE `true`:
+  G13 pull_request(_target), cancelled  -> gate skipped (!cancelled())
+  G14 pull_request(_target), not cancelled, need failed -> gate runs
+  G15 merge_group, cancelled            -> gate runs (always() either way)
 
 Run: python3 -I test/testdata/ci-gate-cancel-tests.py
 """
@@ -156,10 +160,11 @@ class Eval:
         raise ValueError("unknown function " + name)
 
 
-def runs(expr, event, verdict="proven", cancelled=False, need_failed=False):
+def runs(expr, event, verdict="proven", cancelled=False, need_failed=False, queue=False):
     flat = {
         "github.event_name": event,
         "needs.preflight.outputs.verdict": verdict,
+        "vars.CI_MERGE_QUEUE": "true" if queue else "",
     }
     status = {
         "always": True,
@@ -188,6 +193,13 @@ def main():
         # cancelled queue run still reports a failing CI Gate.
         ("G11 merge_group cancelled runs the gate", dict(event="merge_group", cancelled=True), True),
         ("G12 merge_group with a failed need runs the gate", dict(event="merge_group", need_failed=True), True),
+        # v1.67: with CI_MERGE_QUEUE a cancelled PR run posts no gate; the
+        # merge_group run, which guards main, keeps always().
+        ("G13a queue: pull_request cancelled skips the gate", dict(event="pull_request", cancelled=True, queue=True), False),
+        ("G13b queue: pull_request_target cancelled skips the gate", dict(event="pull_request_target", cancelled=True, queue=True), False),
+        ("G14a queue: pull_request with a failed need runs the gate", dict(event="pull_request", need_failed=True, queue=True), True),
+        ("G14b queue: pull_request_target with a failed need runs the gate", dict(event="pull_request_target", need_failed=True, queue=True), True),
+        ("G15 queue: merge_group cancelled runs the gate", dict(event="merge_group", cancelled=True, queue=True), True),
     ]
     bad = 0
     for name, kw, want in cases:
@@ -199,7 +211,7 @@ def main():
     # must fail (M1), and without its merge_group term the queue case must
     # fail (M2), so G1, G2 and G11 are proven to bite. The mutants are built
     # in memory from the real expression; nothing is written.
-    branch = "(startsWith(github.event_name, 'pull_request') || github.event_name == 'merge_group') && always() ||"
+    branch = "(github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() ||"
     if branch not in expr:
         print("FAIL M1 the pull_request/merge_group always() branch is not in the gate if:")
         return 1
@@ -211,7 +223,7 @@ def main():
             print("FAIL M1 mutant without the always() branch still passes: " + name)
         else:
             print("ok   M1 mutant without the always() branch fails: " + name)
-    queue = " || github.event_name == 'merge_group'"
+    queue = "github.event_name == 'merge_group' || "
     mutant = expr.replace(queue, "", 1)
     for name, kw, want in bites:
         if kw["event"] != "merge_group":
@@ -221,6 +233,18 @@ def main():
             print("FAIL M2 mutant without the merge_group term still passes: " + name)
         else:
             print("ok   M2 mutant without the merge_group term fails: " + name)
+    # M3 (v1.67): without the CI_MERGE_QUEUE term a queued repository's
+    # cancelled PR run would post a gate again, so G13 is proven to bite.
+    qterm = " && vars.CI_MERGE_QUEUE != 'true'"
+    mutant = expr.replace(qterm, "", 1)
+    for name, kw, want in cases:
+        if not (kw.get("queue") and kw.get("cancelled") and kw["event"] != "merge_group"):
+            continue
+        if runs(mutant, **kw) == want:
+            bad += 1
+            print("FAIL M3 mutant without the CI_MERGE_QUEUE term still passes: " + name)
+        else:
+            print("ok   M3 mutant without the CI_MERGE_QUEUE term fails: " + name)
     return 1 if bad else 0
 
 
