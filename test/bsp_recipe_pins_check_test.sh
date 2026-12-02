@@ -203,6 +203,17 @@ for var in SRCREV_ftpm SRCREV_mstpm; do
 	add repo/platform-image/conf/distro/trusted-imx95.conf "${var}:pn-optee-ftpm = \"$other\""
 	run python3 "$script" --root "$W/repo" --tree-only
 	check "a conf line setting $var for optee-ftpm fails" 1 "FAIL $what-srcrev:" "trusted-imx95.conf:"
+	# The image build copies local.conf.template into build/conf (#309).
+	fresh
+	add repo/platform-image/conf/local.conf.template "${var}:pn-optee-ftpm = \"$other\""
+	run python3 "$script" --root "$W/repo" --tree-only
+	check "a local.conf.template line setting $var for optee-ftpm fails" 1 "FAIL $what-srcrev:" \
+		"local.conf.template:" "may set it"
+	fresh
+	add repo/platform-image/conf/local.conf.template "SRCREV:pn-optee-ftpm = \"$other\""
+	run python3 "$script" --root "$W/repo" --tree-only
+	check "a local.conf.template SRCREV for optee-ftpm fails $what-srcrev" 1 "FAIL $what-srcrev:" \
+		"local.conf.template:"
 done
 fresh
 add "$FTPM_BB" 'require optee-ftpm-pins.inc'
