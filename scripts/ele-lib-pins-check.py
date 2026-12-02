@@ -63,10 +63,12 @@ ASSIGN = re.compile(
     r"""(?P<ovr>(?::[A-Za-z0-9_${}.~+-]+)*)(?:\[(?P<flag>[^\]]*)\])?"""
     r"""\s*(?P<op>\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)\s*"""
     r"""(?P<q>["'])(?P<val>.*)(?P=q)\s*$""")
-FUNC = re.compile(r"^\s*(?:fakeroot\s+)?(?:python\s+)?[\w.${}:-]*\s*\(\s*\)\s*\{\s*$")
+# BitBake's function header: python and fakeroot in either order, a name of
+# word characters and . - + { } $ :.
+FUNC = re.compile(r"^\s*(?:(?:python(?=[\s(])|fakeroot(?=\s))\s*)*[\w.+${}:-]*\s*\(\s*\)\s*\{\s*$")
 DEF = re.compile(r"^def\s+\w+\s*\(")
 # A FUNC line that opens a Python function (a shell function sets no variable).
-PYFUNC = re.compile(r"\s*(?:fakeroot\s+)?python(\s|\()")
+PYFUNC = re.compile(r"\s*(?:fakeroot\s+)*python(?=[\s(])")
 INCLUDE = re.compile(r"^\s*(require|include|include_all)\s+(\S.*?)\s*$")
 DIRECTIVE = re.compile(r"^\s*(inherit|inherit_defer|addtask|deltask|addhandler|"
                        r"EXPORT_FUNCTIONS|addpylib)(\s|$)")
@@ -97,7 +99,7 @@ WRITE_WORD = re.compile(r"\b(setVar|appendVar|prependVar|delVar|renameVar|setVar
 # namespace dictionary.
 DYNAMIC = re.compile(r"\b(?:exec|eval|compile|getattr|setattr|delattr|globals|locals|vars|"
                      r"__import__)\s*\(|\b(?:importlib|methodcaller|__dict__|__getattribute__|"
-                     r"__setattr__|__builtins__)\b")
+                     r"__setattr__|__setitem__|__builtins__)\b")
 
 
 class InputError(Exception):
@@ -494,12 +496,12 @@ class Recipe:
                 ovr = tuple(x for x in m.group("ovr").split(":") if x)
                 self.stmts.append(Stmt(where, m.group("name"), ovr, m.group("flag"),
                                        m.group("op"), m.group("val")))
-                # Any variable's ${@...} can write the datastore when BitBake
-                # expands it (at once for :=).
-                self._inline(where, f"the value of {m.group('name')}", m.group("val"))
+                # Any variable's ${@...} (in its value, flag or name) can write
+                # the datastore when BitBake expands it (at once for :=).
+                self._inline(where, f"the line setting {m.group('name')}", line)
                 continue
-            self.opaque.append((where, "a line the reader does not parse", line,
-                                inline_python(line)))
+            # Text the reader does not parse may be Python BitBake runs.
+            self.opaque.append((where, "a line the reader does not parse", line, [line]))
 
     def _inline(self, where, what, text):
         """Records the ${@...} Python in <text> for _check_opaque's datastore
@@ -557,6 +559,13 @@ class Recipe:
         """(value, Stmt, override) before stmts[upto], or (None, None, None)."""
         self._check_opaque(name)
         stmts = self.stmts if upto is None else self.stmts[:upto]
+        for s in stmts:
+            # BitBake expands a ${...} in a variable name when it finalises
+            # the recipe: SRC${X} may be SRCREV.
+            if s.flag is None and "$" in s.name and name.startswith(s.name.split("$", 1)[0]):
+                raise InputError(f"{s.where}: {s.name} is a variable name the check does "
+                                 f"not resolve; it may be {name}, and the check does "
+                                 f"not guess")
         plain, by_ovr = None, {}
         for idx, s in enumerate(stmts):
             if s.name != name or s.flag is not None:

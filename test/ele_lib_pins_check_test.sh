@@ -516,15 +516,28 @@ rec_refuse py-renamevar mi "$(pyfn 'd.renameVar("FIXTURE", "SRC" + "REV")')" 're
 # shellcheck disable=SC2016 # recipe text, not shell expansions
 INL='in a ${@...} in'
 rec_refuse inline-immediate mi "FIXTURE := \"\${@d.setVar('SRC' + 'REV', '$OLD') or ''}\"" \
-	"setVar('SRC') $INL the value of FIXTURE"
+	"setVar('SRC') $INL the line setting FIXTURE"
 rec_refuse inline-literal mi "FIXTURE = \"\${@d.setVar('SRCREV', '$OLD') or ''}\"" \
-	"setVar('SRCREV') $INL the value of FIXTURE sets SRCREV"
+	"setVar('SRCREV') $INL the line setting FIXTURE sets SRCREV"
 # shellcheck disable=SC2016
 rec_refuse inline-shell mf "$(printf 'do_compile() {\n\techo ${@d.setVar("SRC" + "REV", "x")}\n}')" \
 	"setVar(\"SRC\") $INL a shell function"
 # shellcheck disable=SC2016
 rec_refuse inline-inherit mf 'inherit ${@d.setVar("SRC" + "REV", "x") or ""}' \
 	"setVar(\"SRC\") $INL a directive"
+# shellcheck disable=SC2016
+rec_refuse inline-flag mi 'FIXTURE[${@d.setVar("SRC" + "REV", "x") or "doc"}] = "1"' \
+	"setVar(\"SRC\") $INL the line setting FIXTURE"
+# BitBake takes python and fakeroot in either order, and + in a name.
+rec_refuse py-fakeroot-order mi \
+	"$(printf 'python fakeroot do_fixture () {\n    d.setVar("SRC" + "REV", "%s")\n}' "$OLD")" "$UNNAMED"
+rec_refuse py-plus-name mi \
+	"$(printf 'python do_fixture+x () {\n    d.setVar("SRC" + "REV", "%s")\n}' "$OLD")" "$UNNAMED"
+rec_refuse unparsed-write mi "d.setVar(\"SRC\" + \"REV\", \"$OLD\")" \
+	'setVar("SRC") in a line the reader does not parse writes a variable'
+# shellcheck disable=SC2016
+rec_refuse expanded-name mi "$(printf 'FIXTURE_PART = "REV"\nSRC${FIXTURE_PART} = "%s"' "$OLD")" \
+	'SRC${FIXTURE_PART} is a variable name the check does not resolve'
 
 # Python that writes other variables by literal name, a ${@...} that only
 # reads, and a shell eval pass.

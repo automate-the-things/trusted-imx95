@@ -70,14 +70,17 @@ needs exits 2 and names it: `+=`, `.=`, `=+`, `=.`, `??=`, `${@...}`, an
 override other than the named machine override, a `require` outside the
 directory, a `${VAR}` no file read sets, or a Python function or a line it
 cannot parse that names the variable. Python the recipe runs (a Python
-function or `def`, and every `${@...}`, in any variable's value, a shell
-function or an `inherit` line) also exits 2 when it writes the datastore
+function or `def`, however `python` and `fakeroot` are ordered in its header,
+every `${@...}` in any variable's value, flag or name, a shell function or an
+`inherit` line, and a line the reader does not parse) also exits 2 when it writes the datastore
 (`setVar` and its family) on the variable, bare, under an override or
 suffixed (`SRCREV_default`), or on a name the check cannot establish: a name
 built by concatenation or `%`, held in a variable, written with an escape or
 as an f-string, any `renameVar`, a write method taken without a call
 (`sv = d.setVar`), and `getattr`, `exec`, `eval` or similar, which reach a
-method or code by a name the reader does not see. It never guesses a value.
+method or code by a name the reader does not see. So does an assignment to a
+variable name with a `${...}` in it that may expand to the variable
+(`SRC${X}`). It never guesses a value.
 Shell function text and `inherit` are otherwise skipped: a shell function
 sets no BitBake variable, and classes are not read.
 
