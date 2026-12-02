@@ -62,7 +62,8 @@ These are this project's design constraints on the System Manager configuration,
 configuration values taken from a reference. A configuration, build or board step that breaks one stops; none of them
 is waived for a test. Where the build does not yet check a constraint, the line says so, and that gap is open. The
 A55-side rules on the secure world (what the secure and non-secure A55 agents may hold, the secure window, debug) are
-in [secure-world/architecture.md](../secure-world/architecture.md#security-constraints) and are not restated here.
+in [secure-world/memory-protection-survey.md](../secure-world/memory-protection-survey.md) and
+[secure-world/debug-lockdown-survey.md](../secure-world/debug-lockdown-survey.md) and are not restated here.
 
 ### Boot and supervision
 
