@@ -1,10 +1,8 @@
 # Private-pattern scan on pull_request_target: checks out the base only and greps the PR head commit's tree.
-# On merge_group it greps the queue commit (merge_group.head_sha) the same way, from a checkout of the queue's base;
-# the job's Releasability check run lands on that commit, and ci.yml's merge_group gate reads that run.
-# RELEASABILITY_PATTERNS is a secret of the `releasability` environment, whose deployment branch policy admits main
-# and the queue's gh-readonly-queue/main/* branches; the job fails closed without it and on fork PRs.
+# On push to main, and on a run of main dispatched by hand, it greps the commit it runs on.
+# RELEASABILITY_PATTERNS is a secret of the main-only `releasability` environment; the job fails closed without it and on fork PRs.
 # Each secret line is class<TAB>regex; a match fails, printed as path and line only; a line carrying `lab-string-ok: <reason>` is waived.
-# Each run publishes a digest notice (the patterns only through a PBKDF2, the script, the checkout's attributes).
+# Each run publishes a digest notice (the patterns only through a PBKDF2) that ci.yml's merge queue gate compares across scans.
 name: Releasability
 
 on:
@@ -14,13 +12,17 @@ on:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [main]
-  # The merge queue (#347): the queue commit is scanned itself, so the
-  # required Releasability check reaches it.
-  merge_group:
-    types: [checks_requested]
+  # A scan of main run by hand (#347), for a push that got no scan run:
+  # `gh workflow run releasability.yml --ref main`. It scans the commit it
+  # runs on as push does, and ci.yml's merge queue gate takes it as the push
+  # run of that commit. Only main is scanned: the environment admits main
+  # alone and the step refuses any other ref.
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  # The event is in the group, so a dispatched scan never cancels the push
+  # scan of the same commit.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -38,12 +40,10 @@ jobs:
       contents: read
     steps:
       # pull_request_target checks out the base branch by default. The ref is
-      # named anyway so no edit can point it at the pull request. merge_group
-      # checks out the queue's base, never the queue commit, as a pull
-      # request's base: the queue commit is read as objects only.
+      # named anyway so no edit can point it at the pull request.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.ref }}
+          ref: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.sha || github.event.pull_request.base.ref }}
           fetch-depth: 1
           persist-credentials: false
       - name: Releasability (private patterns)
@@ -54,14 +54,16 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
-          # merge_group only: the queue commit and the queue's base.
-          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
-          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          REF: ${{ github.ref }}
         run: |
           set -uo pipefail
           isrev() { [ -n "$1" ] && git cat-file -e "$1^{commit}" 2>/dev/null; }
           if [ -z "${RELEASABILITY_PATTERNS:-}" ]; then
             echo "::error::the private pattern secret is not set; the gate needs the private pattern file (public-hygiene.md)"
+            exit 1
+          fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" != refs/heads/main ]; then
+            echo "::error::a dispatched scan runs on main only, not on '$REF'"
             exit 1
           fi
           if [ "$EVENT" = pull_request_target ]; then
@@ -73,15 +75,6 @@ jobs:
             # The pull request's head, as objects only: nothing is checked
             # out or run.
             git -c protocol.version=2 fetch -q --no-tags --depth=1 origin "+refs/pull/${PR}/head:refs/remotes/pr/head" 2>/dev/null || true
-            isrev "$HEAD_SHA" || git fetch -q --no-tags --depth=1 origin "$HEAD_SHA" 2>/dev/null || true
-          elif [ "$EVENT" = merge_group ]; then
-            # The queue commit, as objects only, scanned with the base's
-            # checkout (its attributes), as a pull request's head is.
-            [[ $MQ_HEAD =~ ^[0-9a-f]{40}$ && $MQ_BASE =~ ^[0-9a-f]{40}$ ]] \
-              || { echo "::error::a merge_group run without its queue commit or base"; exit 1; }
-            [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$MQ_BASE" ] \
-              || { echo "::error::the checkout is not the queue's base ${MQ_BASE:0:12}"; exit 1; }
-            HEAD_SHA=$MQ_HEAD
             isrev "$HEAD_SHA" || git fetch -q --no-tags --depth=1 origin "$HEAD_SHA" 2>/dev/null || true
           fi
           isrev "$HEAD_SHA" || { echo "::error::the head ${HEAD_SHA:0:12} cannot be read (moved on: the next synchronize run scans the new head)"; exit 1; }
@@ -126,8 +119,9 @@ jobs:
             echo "::error::the private pattern secret holds no class<TAB>regex line"
             exit 1
           fi
-          # The scan's digest, which names what a scan read (the patterns, the
-          # script and the attributes) so two scans can be compared: a PBKDF2-HMAC-SHA256 (600000
+          # The scan's digest, for ci.yml's merge_group gate (#347), which reuses
+          # this scan for a queue commit only when every parent's scan read the
+          # same patterns, script and attributes: a PBKDF2-HMAC-SHA256 (600000
           # rounds, fixed salt) of the regexes, never the regexes; the sha256 of
           # this script; and the digest of the checkout's .gitattributes files
           # (paths and blobs), from which git grep takes the attributes, split
