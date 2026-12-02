@@ -1367,7 +1367,8 @@ jobs:
   # skips and CI Gate fails. `proven`: on a push to main, the newest of this
   # workflow's last 20 successful runs whose head commit has this commit's tree
   # and whose Integration job succeeded (a ci:full PR run, a dispatch on main,
-  # an earlier main run); the guard records its id as `proof`, every bigdisk
+  # an earlier main run; on github.com a merge_group run only, LOCAL CHANGE
+  # #178); the guard records its id as `proof`, every bigdisk
   # job skips and CI Gate reads the skips as passed. A proof it cannot read
   # leaves `run`: the full tier runs. A schedule run never gets `proven`,
   # because its security stages read fresh vulnerability databases. (v1.42:
@@ -1528,10 +1529,15 @@ jobs:
           # This workflow's own file: the route counts its runs only.
           RUNS_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/workflows/ci.yml/runs
           REPO_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          # LOCAL CHANGE (#178): the tree proof on github.com reads the REST
+          # API, and waits up to 10 polls this far apart for the queue run of
+          # this very commit to complete.
+          GH_API: ${{ github.api_url }}/repos/${{ github.repository }}
+          PROOF_POLL_SECONDS: 30
           JOB_TOKEN: ${{ github.token }}
           # v1.30: a push to main reads the tree proof with it as well.
           # v1.49: off github.com only. On github.com the guard never reads it
-          # (no schedule check, no tree proof there), so the secret no longer
+          # (no schedule check; its tree proof reads with the job token), so the secret no longer
           # reaches the step on the Dells' runner.
           BOT: ${{ github.server_url != 'https://github.com' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && secrets.AGENT_TOKEN || '' }}
         run: |
@@ -1568,25 +1574,54 @@ jobs:
           # commit's tree and whose Integration jobs all succeeded (at least
           # one). It returns 1 when a reply is not 200, and 0 with PROOF
           # empty when no run proves the tree.
+          # LOCAL CHANGE (#178): on github.com the same lookup reads the REST
+          # API and takes the merge queue's merge_group runs only (event and
+          # conclusion read from each run as well as asked of the API): the
+          # queue commit's tree is the tree its push to main lands, so its
+          # green full tier proves that push. A pull_request, push, schedule
+          # or dispatch run there is never proof. The queue merges on CI
+          # Gate's check, a moment before its run completes, so while a
+          # merge_group run of this very commit is not yet completed the
+          # lookup reads again, up to 10 times, PROOF_POLL_SECONDS apart.
           proof() {
-            local tree id sha t
+            local tree id sha t api runs jobs ev sel n=0
             PROOF=
-            get "$1" "$REPO_API/git/commits/$SHA" "$RUNNER_TEMP/c.json" || return 1
-            tree=$(jq -er '.commit.tree.sha' "$RUNNER_TEMP/c.json") || return 1
-            get "$1" "$RUNS_API?status=success&limit=20" "$RUNNER_TEMP/ok.json" || return 1
-            while read -r id sha; do
-              get "$1" "$REPO_API/git/commits/$sha" "$RUNNER_TEMP/c.json" || continue
-              t=$(jq -r '.commit.tree.sha' "$RUNNER_TEMP/c.json")
-              [ "$t" = "$tree" ] || continue
-              get "$1" "$REPO_API/actions/runs/$id/jobs?limit=100" "$RUNNER_TEMP/j.json" || continue
-              if jq -e '[.jobs[] | select(.name | startswith("Integration"))] | length > 0 and all(.conclusion == "success")' \
-                   "$RUNNER_TEMP/j.json" >/dev/null; then
-                PROOF=$id
-                echo "tree $tree: run $id (head $sha) has a green full tier"
-                return 0
+            if [ "$SERVER" = https://github.com ]; then
+              api=$GH_API ev=merge_group sel='.tree.sha' jobs='per_page=100'
+              runs="$GH_API/actions/workflows/ci.yml/runs?event=merge_group&status=success&per_page=20"
+            else
+              api=$REPO_API ev='' sel='.commit.tree.sha' jobs='limit=100'
+              runs="$RUNS_API?status=success&limit=20"
+            fi
+            get "$1" "$api/git/commits/$SHA" "$RUNNER_TEMP/c.json" || return 1
+            tree=$(jq -er "$sel" "$RUNNER_TEMP/c.json") || return 1
+            while :; do
+              get "$1" "$runs" "$RUNNER_TEMP/ok.json" || return 1
+              while read -r id sha; do
+                get "$1" "$api/git/commits/$sha" "$RUNNER_TEMP/c.json" || continue
+                t=$(jq -r "$sel" "$RUNNER_TEMP/c.json")
+                [ "$t" = "$tree" ] || continue
+                get "$1" "$api/actions/runs/$id/jobs?$jobs" "$RUNNER_TEMP/j.json" || continue
+                if jq -e '[.jobs[] | select(.name | startswith("Integration"))] | length > 0 and all(.conclusion == "success")' \
+                     "$RUNNER_TEMP/j.json" >/dev/null; then
+                  PROOF=$id
+                  echo "tree $tree: run $id (head $sha${ev:+, $ev}) has a green full tier"
+                  return 0
+                fi
+              done < <(jq -r --arg ev "$ev" '.workflow_runs[]? | select($ev == "" or (.event == $ev and .conclusion == "success")) | "\(.id) \(.head_sha)"' "$RUNNER_TEMP/ok.json")
+              if [ -z "$ev" ] || [ "$n" -ge 10 ]; then
+                break
               fi
-            done < <(jq -r '.workflow_runs[]? | "\(.id) \(.head_sha)"' "$RUNNER_TEMP/ok.json")
-            echo "tree $tree: no green full-tier run among the last 20 successful runs"
+              get "$1" "$api/actions/workflows/ci.yml/runs?event=$ev&head_sha=$SHA&per_page=1" "$RUNNER_TEMP/q.json" || break
+              if ! jq -e --arg sha "$SHA" '[.workflow_runs[]? | select(.head_sha == $sha and .status != "completed")] | length > 0' \
+                   "$RUNNER_TEMP/q.json" >/dev/null; then
+                break
+              fi
+              n=$((n + 1))
+              echo "the $ev run of $SHA has not completed: reading again in ${PROOF_POLL_SECONDS}s ($n/10)"
+              sleep "$PROOF_POLL_SECONDS"
+            done
+            echo "tree $tree: no green full-tier run among the last 20 successful${ev:+ $ev} runs"
           }
           verdict=run N=0 PROOF=
           # v1.30 (fixes 3 and 5): the refusals come first.
@@ -1626,8 +1661,9 @@ jobs:
             verdict=busy
             echo "::notice::$N push run(s) of this workflow on main in flight: this schedule run skips its bigdisk jobs, and CI Gate posts skipped"
           fi
-          # v1.30 (fix 2): the tree proof, on a push to main on the forge only.
-          if [ "$verdict" = run ] && [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] && [ "$SERVER" != https://github.com ]; then
+          # v1.30 (fix 2): the tree proof, on a push to main. LOCAL CHANGE
+          # (#178): on github.com too, from the merge queue's runs.
+          if [ "$verdict" = run ] && [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
             if { [ -n "$JOB_TOKEN" ] && proof "$JOB_TOKEN"; } || { [ -n "$BOT" ] && proof "$BOT"; }; then
               if [ -n "$PROOF" ]; then
                 verdict=proven
@@ -2565,8 +2601,9 @@ jobs:
           # CI_FULL_TIER's fast pull request tier.
           # v1.68-v1.69: it moves again with the queue label that replaces the
           # pool label on merge_group and needs-owner as the only hold label.
+          # LOCAL CHANGE (#178): it moves with the github.com tree proof.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "c2c9768f71ec020293929a642ad0672c9afd92fcdf274fbb2bf1d9e6256713f7"
+          PRODUCER_SHA256 = "006e654d28b2d444e83e251c183d6ca26fb8e73ffd89a9770b4f310392b48aa6"
           SELF_STEP = "Runner labels (ruling 633)"
 
 

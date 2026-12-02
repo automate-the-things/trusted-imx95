@@ -127,6 +127,105 @@ else
 	check "tree proof: CI Gate fails a skipped history scan on a proven tree" 1 "FAIL history-scan (skipped"
 fi
 
+# The tree proof on github.com: a push to main is proven by a successful
+# merge_group run of the same tree whose Integration jobs succeeded, and by
+# nothing else. ci.yml's guard step runs as written, its REST reads answered
+# by test/testdata/fake-actions-curl.py from the JSON files of each case.
+tp="$TMP_ROOT/tree-proof-gh"
+mkdir -p "$tp/bin"
+python3 -I -c '
+import runpy, sys, textwrap
+sim = runpy.run_path(sys.argv[1], run_name="ci_proven_sim")
+jobs = sim["parse"](sys.argv[2])[1]
+steps = [s for s in jobs["preflight"]["steps"] if s["name"].startswith("Is a main push run")]
+sys.stdout.write(textwrap.dedent(steps[0]["run"]) if len(steps) == 1 else "")
+' "$ROOT/test/ci-proven-sim.py" "$ROOT/.github/workflows/ci.yml" >"$tp/guard.sh"
+expect "tree proof (github.com): the preflight guard step is read from ci.yml" test -s "$tp/guard.sh"
+printf '#!/bin/sh\nexec python3 -I %s "$@"\n' "$ROOT/test/testdata/fake-actions-curl.py" >"$tp/bin/curl"
+chmod +x "$tp/bin/curl"
+tp_main=$(printf '%040d' 1)
+tp_queue=$(printf '%040d' 2)
+tp_other=$(printf '%040d' 3)
+# tp_case <name>: a fresh case directory holding the three commits (main's and
+# the queue commit's tree are the same, the other commit's differs).
+tp_case() {
+	tpd="$tp/$1"
+	mkdir -p "$tpd"
+	printf '{"sha":"%s","tree":{"sha":"%s"}}\n' "$tp_main" "$(printf '%040d' 7)" >"$tpd/commit-$tp_main.json"
+	printf '{"sha":"%s","tree":{"sha":"%s"}}\n' "$tp_queue" "$(printf '%040d' 7)" >"$tpd/commit-$tp_queue.json"
+	printf '{"sha":"%s","tree":{"sha":"%s"}}\n' "$tp_other" "$(printf '%040d' 8)" >"$tpd/commit-$tp_other.json"
+}
+# tp_run <id> <head> <event> <conclusion>: one workflow run object.
+tp_run() {
+	printf '{"id":%s,"head_sha":"%s","event":"%s","status":"completed","conclusion":"%s"}' "$1" "$2" "$3" "$4"
+}
+# tp_jobs <id> <integration conclusion>: the run's jobs.
+tp_jobs() {
+	printf '{"jobs":[{"name":"Integration [integration image]","conclusion":"%s"},{"name":"CI Gate","conclusion":"success"}]}\n' "$2" >"$tpd/jobs-$1.json"
+}
+# tp_guard: the guard step on a push to main of tp_main on github.com.
+tp_guard() {
+	: >"$tpd/out"
+	run env PATH="$tp/bin:$PATH" FAKE_API_DIR="$tpd" RUNNER_TEMP="$tpd" GITHUB_OUTPUT="$tpd/out" \
+		EVENT=push SERVER=https://github.com REF=refs/heads/main HEAD_REF= HOLD= SHA="$tp_main" \
+		RUNS_API=http://127.0.0.1:9/unused REPO_API=http://127.0.0.1:9/unused \
+		GH_API=https://api.example.invalid/repos/o/r PROOF_POLL_SECONDS=0 \
+		JOB_TOKEN="job-$$-$RANDOM" BOT= bash -e "$tp/guard.sh"
+}
+
+tp_case queue-green
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 11 "$tp_queue" merge_group success)" >"$tpd/runs.json"
+tp_jobs 11 success
+tp_guard
+check "tree proof (github.com): a green merge_group run of the same tree proves the push" 0 "run 11 (head $tp_queue, merge_group) has a green full tier" "verdict: proven (proof: run 11)"
+expect "tree proof (github.com): the proven verdict and its run reach the step outputs" grep -qx 'proof=11' "$tpd/out"
+expect "tree proof (github.com): only merge_group runs are asked for" grep -q 'ci.yml/runs?event=merge_group&status=success' "$tpd/log"
+
+tp_case other-tree
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 12 "$tp_other" merge_group success)" >"$tpd/runs.json"
+tp_jobs 12 success
+tp_guard
+check "tree proof (github.com): a green merge_group run of another tree is no proof" 0 "no green full-tier run" "verdict: run"
+expect "tree proof (github.com): another tree's run has no proof output" grep -qx 'verdict=run' "$tpd/out"
+
+tp_case queue-failed
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 13 "$tp_queue" merge_group failure)" >"$tpd/runs.json"
+tp_jobs 13 success
+tp_guard
+check "tree proof (github.com): a failed merge_group run of the same tree is no proof" 0 "no green full-tier run" "verdict: run"
+
+tp_case integration-red
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 14 "$tp_queue" merge_group success)" >"$tpd/runs.json"
+tp_jobs 14 failure
+tp_guard
+check "tree proof (github.com): a merge_group run whose Integration failed is no proof" 0 "no green full-tier run" "verdict: run"
+
+tp_case push-run
+printf '{"workflow_runs":[%s,%s]}\n' "$(tp_run 15 "$tp_queue" push success)" "$(tp_run 16 "$tp_queue" pull_request success)" >"$tpd/runs.json"
+tp_jobs 15 success
+tp_jobs 16 success
+tp_guard
+check "tree proof (github.com): a push or pull_request run of the same tree is no proof" 0 "no green full-tier run" "verdict: run"
+
+tp_case queue-finishing
+printf '{"workflow_runs":[]}\n' >"$tpd/runs.0.json"
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 17 "$tp_main" merge_group success)" >"$tpd/runs.json"
+printf '{"workflow_runs":[{"id":17,"head_sha":"%s","event":"merge_group","status":"in_progress","conclusion":null}]}\n' "$tp_main" >"$tpd/pending.json"
+tp_jobs 17 success
+tp_guard
+check "tree proof (github.com): the push waits for its own merge_group run to complete" 0 "has not completed: reading again in 0s (1/10)" "verdict: proven (proof: run 17)"
+
+tp_case queue-stuck
+printf '{"workflow_runs":[]}\n' >"$tpd/runs.json"
+printf '{"workflow_runs":[{"id":18,"head_sha":"%s","event":"merge_group","status":"in_progress","conclusion":null}]}\n' "$tp_main" >"$tpd/pending.json"
+tp_guard
+check "tree proof (github.com): the wait for a queue run stops after 10 reads and the full tier runs" 0 "(10/10)" "verdict: run"
+
+tp_case api-down
+rm -f "$tpd/commit-$tp_main.json"
+tp_guard
+check "tree proof (github.com): an unreadable proof leaves the full tier" 0 "the tree proof could not be read" "verdict: run"
+
 # --- a stub curl for deps-check and fetch-tools ----------------------------
 
 stub="$TMP_ROOT/stub"
