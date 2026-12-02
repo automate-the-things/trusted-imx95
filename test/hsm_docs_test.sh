@@ -123,4 +123,47 @@ NEG=$(e_vectors "$TMPD/neg3.md")
 if [ -n "$NEG" ]; then pass "negative: missing reject vector detected"; else fail "negative: missing reject vector detected"; fi
 rm -rf "$TMPD"
 
+# Block 4: the A55 input-paths note.
+IP_REL=docs/hsm-self-defence/a55-input-paths.md
+IP="$ROOT/$IP_REL"
+IP_HEADINGS=("## ELE counters" "## Watchdog boot status" "## Lockdown mode" "## dm-verity status and kernel log" "## Case-open switch" "## SM reset reason" "## What changes in the reader")
+ip_headings() {
+  local h
+  for h in "${IP_HEADINGS[@]}"; do
+    grep -qxF "$h" "$1" || echo "missing heading: $h"
+  done
+}
+# Every input section (all but the last heading) has one Status line with an allowed value and cites the tag.
+ip_sections() {
+  awk '
+    function flush() { if (name != "") { if (st != 1) print "bad status count: " name; if (!tag) print "no tag cited: " name } }
+    /^## / { flush(); name = $0; st = 0; tag = 0; if ($0 == "## What changes in the reader") name = ""; next }
+    name != "" && /^Status:/ { if ($0 == "Status: **confirmed from source**" || $0 == "Status: **not confirmed**") st++; else print "bad status: " name }
+    name != "" && /lf-6\.18\.37-2\.1\.0/ { tag = 1 }
+    END { flush() }
+  ' "$1"
+}
+# The tag is cited once in the preamble and applies to every section.
+ip_tag() { grep -q 'lf-6.18.37-2.1.0' "$1" || echo "tag not cited"; }
+ip_words() { grep -inE '\b(shall|must|closes|fixes|resolves)\b|^>' "$1" || true; }
+ip_private() { grep -nE '/home/|[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$1" || true; }
+
+if [ -f "$IP" ]; then pass "input-paths note exists"; else fail "input-paths note exists"; fi
+OUT=$(ip_headings "$IP"); if [ -z "$OUT" ]; then pass "input-paths note has every input heading"; else fail "input-paths note has every input heading: $OUT"; fi
+OUT=$(ip_sections "$IP"); if [ -z "$OUT" ]; then pass "every input section has one allowed status"; else fail "every input section has one allowed status: $OUT"; fi
+OUT=$(ip_tag "$IP"); if [ -z "$OUT" ]; then pass "input-paths note cites the kernel tag"; else fail "input-paths note cites the kernel tag: $OUT"; fi
+OUT=$(ip_words "$IP"); if [ -z "$OUT" ]; then pass "input-paths note avoids banned words and quote blocks"; else fail "input-paths note avoids banned words and quote blocks: $OUT"; fi
+OUT=$(ip_private "$IP"); if [ -z "$OUT" ]; then pass "input-paths note has no private paths or addresses"; else fail "input-paths note has no private paths or addresses: $OUT"; fi
+if grep -q 'a55-input-paths.md' "$ROOT/docs/hsm-self-defence/README.md"; then pass "README links the input-paths note"; else fail "README links the input-paths note"; fi
+
+# Negative: a bad status value and a missing heading on temp copies.
+TMPD=$(mktemp -d)
+awk '$0 == "Status: **not confirmed**" && !done { print "Status: **maybe**"; done = 1; next } { print }' "$IP" >"$TMPD/ip1.md"
+NEG=$(ip_sections "$TMPD/ip1.md")
+if [ -n "$NEG" ]; then pass "negative: bad status value detected"; else fail "negative: bad status value detected"; fi
+awk '$0 != "## Lockdown mode"' "$IP" >"$TMPD/ip2.md"
+NEG=$(ip_headings "$TMPD/ip2.md")
+if [ -n "$NEG" ]; then pass "negative: missing input heading detected"; else fail "negative: missing input heading detected"; fi
+rm -rf "$TMPD"
+
 finish
