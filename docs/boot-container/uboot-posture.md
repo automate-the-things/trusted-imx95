@@ -143,15 +143,26 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    `while`/`until` are parsed into a tree and every branch is walked: a path
    ends at its first AHAB or unauthenticated boot command, or at `reset` or
    `poweroff`; an `if` without `else` also continues past its last condition,
-   and a loop continues past its condition. A `${var}` command name or a `run`
+   and a loop continues past its condition. An unauthenticated boot command is
+   any hand-off to code no AHAB check covered: the commands above, a `booti`,
+   `bootz` or `bootm` not on `${cntr_addr}`, `go`, `bootelf`, `bootvx`,
+   `zboot`, `boota`, `bootaux`, `fastboot`, `sdp`, `cpu ... release`, `rproc
+   start`, and a network or disk load while `autostart` is set (when
+   `autostart` is not followed, the item is never CLOSED). `boot` and `bootd`
+   walk `bootcmd`; `bootmenu`, and a command name that is only an abbreviation
+   U-Boot would expand, may run anything. A `${var}` command name or a `run`
    target is walked with every value an unresolved `#if` may give it, and
-   with the value a `setenv`, `env set` or `env delete` earlier on the path
-   gives it (an assignment that may be skipped keeps the old values too). A
-   value with a `$` expansion, or one set by `setexpr`, `askenv`,
-   `editenv`, `env ask` or `env edit`, is not followed, and after `env
-   import`, `env default`, `env load` or `env select` no variable is known.
+   with the value a `setenv`, `env set`, `env delete` or hush `name=value`
+   earlier on the path gives it (an assignment that may be skipped keeps the
+   old values too). A value with a `$` expansion, or one set by `setexpr`,
+   `askenv`, `editenv`, `env ask`, `env edit` or any other command that is not
+   modelled (its literal arguments and the variables loads set are treated
+   as written), is not followed, and after `env import`, `env default`, `env
+   load`, `env select` or an unknown `env` subcommand no variable is known.
    A command name or `run` target that is an expansion nothing resolves may
-   run anything: the walk continues past it and the item is never CLOSED. An
+   run anything: the walk continues past it and the item is never CLOSED.
+   `env:raw-boot` reads every value with each run-time assignment any value
+   makes applied, and is UNKNOWN when a command name in it is not followed. An
    `#include` is read where it stands, so a `+=` in it appends to the value set
    before it, and under an unresolved `#if` everything it sets is uncertain.
    `env:bootcmd-order` is OPEN when any path reaches an unauthenticated command

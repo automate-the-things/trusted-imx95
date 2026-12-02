@@ -265,8 +265,73 @@ for w in 'setexpr next sub x y ${next}' 'askenv next' 'env import -t ${loadaddr}
 		"bootcmd=setenv next auth_cntr; $w; \${next} \${cntr_addr}"
 	run python3 "$CHK" --strict --env "$T/runtime_writer.env" "$T/closed.config"
 	check "env: after '$w' the \${var} value is not followed, UNKNOWN" 1 \
-		"UNKNOWN env:bootcmd-order got=" "SUMMARY uboot-posture: 25 closed, 0 open, 1 unknown"
+		"UNKNOWN env:bootcmd-order got=" "UNKNOWN env:raw-boot got=bootcmd want=none" \
+		"SUMMARY uboot-posture: 24 closed, 0 open, 2 unknown"
 done
+
+# Every hand-off to code with no AHAB check is classified on the walk,
+# whether named directly or through a ${var} command name set at run time.
+fx handoff_alias.env 'sec_boot=yes' \
+	'bootcmd=setenv next booti; ${next} ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/handoff_alias.env" "$T/closed.config"
+check "env: setenv next booti, then \${next} \${loadaddr}, is booti-first, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=booti-first(bootcmd)" "OPEN env:raw-boot got=bootcmd want=none"
+fx handoff_local.env 'sec_boot=yes' \
+	'bootcmd=next=bootz; ${next} ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/handoff_local.env" "$T/closed.config"
+check "env: a hush next=bootz, then \${next}, is bootz-first, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=bootz-first(bootcmd)" "OPEN env:raw-boot got=bootcmd want=none"
+fx handoff_runset.env 'sec_boot=yes' \
+	"bootcmd=setenv b 'bootm \${loadaddr}'; run b; auth_cntr \${cntr_addr}"
+run python3 "$CHK" --strict --env "$T/handoff_runset.env" "$T/closed.config"
+check "env: run of a variable setenv gave a bootm is bootm-first, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=bootm-first(bootcmd>b)" "OPEN env:raw-boot got=b want=none"
+for w in 'go ${loadaddr}' 'bootelf ${loadaddr}' 'bootvx ${loadaddr}' 'zboot ${loadaddr}' \
+	'boota mmc0' 'bootaux ${loadaddr}' 'fastboot usb 0' 'sdp 0' 'cpu 1 release ${loadaddr}' \
+	'rproc start 0' 'bootefi ${loadaddr}' 'bootz ${loadaddr}'; do
+	fx handoff_cmd.env 'sec_boot=yes' "bootcmd=$w; auth_cntr \${cntr_addr}"
+	run python3 "$CHK" --strict --env "$T/handoff_cmd.env" "$T/closed.config"
+	check "env: '$w' before auth_cntr is OPEN, --strict exits 1" 1 \
+		"OPEN env:bootcmd-order got=${w%% *}-first(bootcmd)"
+	fx handoff_cmd.env 'sec_boot=yes' "bootcmd=setenv next ${w%% *}; \${next} ${w#* }; auth_cntr \${cntr_addr}"
+	run python3 "$CHK" --strict --env "$T/handoff_cmd.env" "$T/closed.config"
+	check "env: '$w' through a \${var} set at run time is OPEN, --strict exits 1" 1 \
+		"OPEN env:bootcmd-order got=${w%% *}-first(bootcmd)"
+done
+fx handoff_auto.env 'sec_boot=yes' 'autostart=yes' 'bootcmd=dhcp; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/handoff_auto.env" "$T/closed.config"
+check "env: dhcp with autostart=yes boots what it loads, OPEN" 1 \
+	"OPEN env:bootcmd-order got=dhcp-first(bootcmd)" "OPEN env:raw-boot got=bootcmd want=none"
+fx handoff_noauto.env 'sec_boot=yes' 'bootcmd=dhcp; usb start; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/handoff_noauto.env" "$T/closed.config"
+check "env: dhcp and usb start without autostart boot nothing, CLOSED" 0 \
+	"CLOSED env:bootcmd-order got=ahab-first(bootcmd)" "CLOSED env:raw-boot got=none"
+fx handoff_autox.env 'sec_boot=yes' 'autostart=no' \
+	'bootcmd=setexpr autostart sub n y ${autostart}; tftpboot; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/handoff_autox.env" "$T/closed.config"
+check "env: tftpboot after setexpr autostart is UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)" "UNKNOWN env:raw-boot got=bootcmd want=none"
+for w in 'sourc ${loadaddr}' 'bootmenu' 'boot' 'fdt get value next /chosen cmd; ${next} ${cntr_addr}'; do
+	fx handoff_unsure.env 'sec_boot=yes' 'next=auth_cntr' "bootcmd=$w; auth_cntr \${cntr_addr}"
+	run python3 "$CHK" --strict --env "$T/handoff_unsure.env" "$T/closed.config"
+	check "env: '$w' may run anything, never CLOSED, --strict exits 1" 1 \
+		"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+done
+# env:raw-boot reads every value with each run-time assignment any variable
+# makes; a command name whose value is not followed is UNKNOWN.
+fx raw_runtime.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'kboot=booti' \
+	'setk=setenv kboot go' 'other=${kboot} ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/raw_runtime.env" "$T/closed.config"
+check "env: an alias another variable sets to go at run time is a raw boot" 1 \
+	"OPEN env:raw-boot got=other want=none" "CLOSED env:bootcmd-order"
+fx raw_unknown.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'kboot=booti' \
+	'setk=setexpr kboot sub i z ${kboot}' 'other=${kboot} ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/raw_unknown.env" "$T/closed.config"
+check "env: an alias setexpr may change is UNKNOWN for env:raw-boot" 1 \
+	"UNKNOWN env:raw-boot got=other want=none"
+fx handoff.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="go ${loadaddr}; auth_cntr ${cntr_addr}"'
+run python3 "$CHK" --strict "$T/handoff.config"
+check "BOOTCOMMAND: go before auth_cntr is OPEN, --strict exits 1" 1 'OPEN BOOTCOMMAND got="go'
 fx runtime_runvar.env 'sec_boot=yes' 'target=auth_cntr ${cntr_addr}' \
 	'bootcmd=run ${target}; source ${loadaddr}'
 run python3 "$CHK" --strict --env "$T/runtime_runvar.env" "$T/closed.config"
