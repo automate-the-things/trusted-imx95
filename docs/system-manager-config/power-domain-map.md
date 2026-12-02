@@ -35,7 +35,8 @@ This page states facts only. What the Cortex-M7 does to the network on tamper is
   which puts every resource in a power domain. Bookkeeping entries, such as the TRDC, CMU and block-control
   registers, are left out of the list.
 - The owners come from the patched `configs/other/mx95frdm-pro.cfg` (patches 0001 to 0003), with the device
-  configuration's defines resolved. The check holds them against
+  configuration's defines resolved. The check derives every owner from that file in each build (see
+  [What the check enforces](#what-the-check-enforces)) and also holds the owners against
   [`m7-grants.txt`](../../system-manager/m7-grants.txt) and [`ap-s-grants.txt`](../../system-manager/ap-s-grants.txt).
 
 ## The slices
@@ -56,13 +57,16 @@ The System Manager (LM0) holds these, or no agent holds them at all:
 - **12 DRAM**, `PD_DDR`, on. It powers the DDR controller and the DDR PHY. The DDR PHY has an individual reset
   (Table 97, p. 615).
 - **16 HSIO_WAON**, `PD_HSIO_WAON`, on. The device configuration puts no resource in it, and the patched
-  configuration grants it to no agent.
+  configuration grants it to no agent. Whether the HSIO PHY resets and isolation are on this slice or on HSIO_TOP
+  is not established (see HSIO_TOP below); the map records them as unknown on both.
 - **19 NOC**, `PD_NOC`, on. It powers the interrupt controller (GIC), the SMMU and the on-chip RAM.
 - **22 WAKEUP**, `PD_WAKEUP`, on. It powers eDMA2, CAN FD 2 to 5, LPUART3 and LPUART7, watchdogs 3 to 5, the debug
   access port, eARC, and the Cortex-M7's tightly coupled memories (the M7MIX memory entry). It has three more reset
   regions besides region 0 (Table 96, pp. 614-615): the JTAG power-on reset (1), the WDOG3/4 reset (2) and the
   WDOG5 reset (3). Its isolation cuts off eARC (Table 98, p. 616). The Cortex-M7 owns LPUART3
-  ([m7-grants.txt](../../system-manager/m7-grants.txt)), but it does not hold the slice itself.
+  ([m7-grants.txt](../../system-manager/m7-grants.txt)), but it does not hold the slice itself: the device
+  configuration defines the always-on slices' names (ANA, AON, BBSM, CCMSRCGPC, HSIO_WAON, NOC and WAKEUP) as
+  empty, so no grant of a resource in them carries the slice.
 
 The Cortex-M7 LM ("M7") holds one slice:
 
@@ -90,16 +94,17 @@ The non-secure agent of the Cortex-A55 LM ("AP-NS", Linux) holds the media, I/O 
 - **15 HSIO_TOP**, `PD_HSIO_TOP`, on. It powers both USB controllers and both PCIe controllers. The manual gives the
   high-speed I/O mix four individual resets, one each for the USB1, USB2, PCIe1 and PCIe2 PHYs (IRST_0 to IRST_3,
   Table 97, p. 615). Its isolation cuts off USB, the PLL and PCIe (Table 98, p. 616). The manual names these
-  controls for "HSIO" without saying which of the two HSIO slices carries them. The map puts them on HSIO_TOP,
-  where the controllers are.
+  controls for the high-speed I/O mix without saying which of the two HSIO slices carries them, and no document
+  held here settles it. The map records them as unknown on both HSIO_TOP and HSIO_WAON and claims neither.
 - **18 NETC**, `PD_NETC`, off. It powers the Ethernet controller (NETC): its three ports `NETC0` to `NETC2`, the MDIO
   master `NETC_EMDIO0`, the timer `NETC_TIMER0` and the integrated endpoint block `NETC_IERB`. It also powers SAI2.
   See the next section.
 - **20 NPU**, `PD_NPU`, on. It powers the neural processing unit.
 - **21 VPU**, `PD_VPU`, off. It powers the video codec, the JPEG decoder and the motion-JPEG encoders and decoders.
 
-These seven slices are AP-NS's because the patched configuration gives that agent the block-control registers and
-the devices of each one. Neither [m7-grants.txt](../../system-manager/m7-grants.txt) nor
+These seven slices are AP-NS's because the patched configuration grants that agent devices in each one; for GPU,
+those are the GPU's protected and non-protected interfaces (`GPU_PROT`, `GPU_NPROT`), while the GPU mix's
+block-control registers (`BLK_CTRL_GPUMIX`) stay with the System Manager (LM0). Neither [m7-grants.txt](../../system-manager/m7-grants.txt) nor
 [ap-s-grants.txt](../../system-manager/ap-s-grants.txt) names any of them, and the check fails if either one starts
 to.
 
@@ -139,17 +144,27 @@ Who can switch it: in the patched configuration the slice belongs to AP-NS. The 
 - Every row has nine columns.
 - Each index from 0 to 22 appears exactly once, with the name, imx-sm name and boot state of the fixed list above.
 - Every `PD_*` that the patched configuration or a grants file names is mapped exactly once.
-- Every owner is M7, AP-S, AP-NS or SM. A grants file that names a slice makes its agent the owner. A slice owned
-  by M7 or AP-S has to be named in that agent's list, and an M7 slice needs a `start=1, stop=2` line there.
-- Every row carries an `IMX95RM-r7:p<page>` cite.
+- Every owner is M7, AP-S, AP-NS or SM, and equals the owner the patched configuration gives the slice. The check
+  reads that file the way imx-sm's configuration tool does: it follows `include` lines, drops comments, joins
+  continued lines and expands the `NAME:` defines in order. Then:
+  - an agent holds a slice when one of its lines grants rights (`pd=`, or else `api=`, other than `none`) on
+    something that expands to that slice;
+  - an LM that switches a slice on or off at start or stop (`start=`, `stop=`) gives it to the LM's first agent;
+  - a slice no agent holds is the System Manager's (SM), and a slice two agents hold fails the check.
+- A grants file that names a slice makes its agent the owner. A slice owned by M7 or AP-S has to be named in that
+  agent's list, and an M7 slice needs a `start=1, stop=2` line there.
+- Every row carries an `IMX95RM-r7:p<page>` cite. The resets and isolation columns are free text that the check does
+  not parse; `unknown` there means the manual does not settle it.
 
 The fixed list, the default states and the cites come from the manual pages above. The owners come from the patched
-configuration, so if a patch moves a slice to another agent, the map has to change in the same reviewed diff.
+configuration, checked in every build, so if a patch moves a slice to another agent, the map has to change in the
+same reviewed diff.
 
 ## Not recorded
 
 - The 21 memory slices (Table 101, p. 620). Only their count is given.
 - Any reset region of ANA.
-- Which of the two HSIO slices carries the HSIO resets and isolation. The map assumes HSIO_TOP (see above).
+- Which of the two HSIO slices carries the HSIO PHY resets and isolation (Table 97, p. 615; Table 98, p. 616). The
+  map records them as unknown on both.
 - Whether the numeric SCMI power-domain identifiers equal the indices above. This is not checked here; see
   [m7-resource-map-survey.md](m7-resource-map-survey.md), section 8, item 3.
