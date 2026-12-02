@@ -38,8 +38,15 @@ cannot read; that message names the file and line.
   is read as part of the recipe that names it, as bitbake does.
 - **Syntax.** Backslash continuations are joined and comment lines dropped.
   The check reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.`
-  assignments, `:append` and `:prepend`, and `VAR[flag] =` flags. It skips
-  shell function bodies.
+  assignments, `:append` and `:prepend`, and `VAR[flag]` flags. It skips
+  shell function bodies. Each operator keeps bitbake's meaning
+  (`bitbake/lib/bb/parse/ast.py`, `DataNode`): `:=` expands its value at
+  once from what is set before it, so a later assignment does not change it;
+  `+=` and `.=` ignore a `??=` default; on a flag, `?=` sets only an unset
+  flag and `??=` is a plain set. The pieces of a value (`:prepend`, the
+  assignments, `:append`) are joined before SRC_URI, LIC_FILES_CHKSUM and
+  BBFILES are split on white space and FILESEXTRAPATHS on `:`, so a piece
+  with no separator runs into its neighbour, as it does for bitbake.
 - **Variables.** `${THISDIR}` (the directory of the file being read),
   `${LAYERDIR}`, `${PN}`, `${PV}`, `${BPN}` and `${BP}` are expanded as
   bitbake derives them from the file name. A name like `name_version.bb`

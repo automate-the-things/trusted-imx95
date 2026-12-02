@@ -202,6 +202,59 @@ check "go archive without sha256sum fails archive-checksum" 1 \
 	"FAIL archive-checksum recipes-security/xkmsd/xkmsd_git.bb: https://go.dev/dl/go" \
 	") has no SRC_URI[go.sha256sum]" "SUMMARY $SUM: FAIL"
 
+# --- BitBake operator semantics ----------------------------------------------
+
+IMA=recipes-security/ima/trusted-imx95-ima-policy_1.0.bb
+SUM64=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+# := expands at once: a later FETCH_URL does not change SRC_URI.
+L=$(fresh immediate)
+printf '%s\n' 'FETCH_URL = "http://example.org/source.tar.gz"' 'SRC_URI := "${FETCH_URL}"' \
+	'FETCH_URL = "https://example.org/source.tar.gz"' "SRC_URI[sha256sum] = \"$SUM64\"" >>"$L/$IMA"
+checker "$L"
+check "SRC_URI := keeps the value at assignment (http) and fails" 1 \
+	"FAIL archive-checksum $IMA: http://example.org/source.tar.gz (" ") is http://, want https://" "SUMMARY $SUM: FAIL"
+# = expands late: the same lines with = check the later https URL.
+L=$(fresh deferred)
+printf '%s\n' 'FETCH_URL = "http://example.org/source.tar.gz"' 'SRC_URI = "${FETCH_URL}"' \
+	'FETCH_URL = "https://example.org/source.tar.gz"' "SRC_URI[sha256sum] = \"$SUM64\"" >>"$L/$IMA"
+checker "$L"
+check "SRC_URI = expands the later value (https) and passes" 0 \
+	"PASS archive-checksum $IMA: 1 https:// archive with a sha256sum" "SUMMARY $SUM: PASS"
+
+# SRC_URI pieces are joined before they are split: no separator, one entry.
+L=$(fresh no-separator)
+printf '%s\n' 'SRC_URI:append = "file://ima-policy"' >>"$L/$IMA"
+checker "$L"
+check "SRC_URI:append with no leading space runs into the entry before it" 1 \
+	"FAIL local-file $IMA: file://ima-policyfile://ima-policy (SRC_URI, $IMA:" "SUMMARY $SUM: FAIL"
+
+# FILESEXTRAPATHS pieces likewise: a prepend with no ':' fuses two directories.
+L=$(fresh fep-no-colon)
+printf '%s\n' 'FILESEXTRAPATHS:prepend := "${THISDIR}/extra"' >>"$L/recipes-kernel/linux/linux-imx_%.bbappend"
+checker "$L"
+check "FILESEXTRAPATHS:prepend with no ':' loses the files directory" 1 \
+	"FAIL local-file recipes-kernel/linux/linux-imx_%.bbappend: file://ima.cfg (SRC_URI, " "SUMMARY $SUM: FAIL"
+
+# Flag operators: ?= does not replace a flag already set, even to "".
+XK=recipes-security/xkmsd/xkmsd_git.bb
+L=$(fresh flag-weak)
+edit "$L/$XK" 'SRC_URI[go.sha256sum] = "' 'SRC_URI[go.sha256sum] = ""
+SRC_URI[go.sha256sum] ?= "'
+checker "$L"
+check "SRC_URI[go.sha256sum] ?= after = \"\" stays empty and fails" 1 \
+	"FAIL archive-checksum $XK: SRC_URI[go.sha256sum] ($XK:" ") is not 64 lowercase hex digits" "SUMMARY $SUM: FAIL"
+L=$(fresh flag-append)
+printf '%s\n' 'SRC_URI[go.sha256sum] .= "0"' >>"$L/$XK"
+checker "$L"
+check "SRC_URI[go.sha256sum] .= joins the digest and fails" 1 \
+	"FAIL archive-checksum $XK: SRC_URI[go.sha256sum] ($XK:" ") is not 64 lowercase hex digits" "SUMMARY $SUM: FAIL"
+L=$(fresh flag-noop)
+printf '%s\n' 'SRC_URI[go.sha256sum] ?= ""' >>"$L/$XK"
+checker "$L"
+check "SRC_URI[go.sha256sum] ?= after a set digest changes nothing" 0 \
+	"PASS archive-checksum $XK: " "SUMMARY $SUM: PASS"
+
 L=$(fresh http)
 edit "$L/recipes-security/xkmsd/xkmsd_git.bb" "https://go.dev/dl/" "http://go.dev/dl/"
 checker "$L"
