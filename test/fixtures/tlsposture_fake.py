@@ -162,6 +162,9 @@ def main():
     p.add_argument("--key", required=True)
     p.add_argument("--client-ca", default="")
     p.add_argument("--min", default="1.2", choices=sorted(VERSIONS))
+    # the highest protocol (empty: TLS 1.3); a TLS 1.3-only hello then gets
+    # OpenSSL's protocol_version alert
+    p.add_argument("--max", default="", choices=[""] + sorted(VERSIONS))
     p.add_argument("--ciphers", default="ECDHE+AESGCM:ECDHE+CHACHA20")
     p.add_argument("--alpn", default="")
     p.add_argument("--http", action="store_true")
@@ -177,7 +180,8 @@ def main():
     p.add_argument("--tls12-default", default="", choices=["", "stall", "reset", "reset-any"] + sorted(ALERTS))
     # the answer to any request but GET /ui/
     p.add_argument("--status", default="404 Not Found")
-    # no TLS 1.3 session tickets: only an HTTP answer can follow the handshake
+    # no session tickets (TLS 1.3 or 1.2): only an HTTP answer can follow the
+    # handshake
     p.add_argument("--no-tickets", action="store_true")
     # select TLS compression when the client offers it (OpenSSL allows it
     # only at security level 1 or lower)
@@ -191,11 +195,14 @@ def main():
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = VERSIONS[args.min]
+    if args.max:
+        ctx.maximum_version = VERSIONS[args.max]
     ctx.set_ciphers(args.ciphers + (":@SECLEVEL=0" if args.compression else ""))
     if args.compression:
         ctx.options &= ~ssl.OP_NO_COMPRESSION
     if args.no_tickets:
         ctx.num_tickets = 0
+        ctx.options |= ssl.OP_NO_TICKET
     ctx.load_cert_chain(args.cert, args.key)
     if args.client_ca:
         ctx.load_verify_locations(args.client_ca)

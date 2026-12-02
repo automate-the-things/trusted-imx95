@@ -215,32 +215,43 @@ W=$BI_WORK
 # with the same --work may be from another server or certificate
 rm -f "$W"/cc13.*
 # tp_cc13 <port>: "ok" when the server is shown to accept this tool's client
-# certificate at TLS 1.3 (a session ticket, or a 2xx HTTP answer, after the
-# handshake, and no fatal alert); otherwise the reason it is not. A 401 or 403
-# may be the server refusing that certificate, so it is no proof. Cached per
-# port for this run. A TLS 1.3 server sends its verdict on the client
-# certificate only after the client's Finished, so the probe keeps the session
-# open a moment.
+# certificate on the highest protocol it offers (a session ticket, or a 2xx
+# HTTP answer, after the handshake, and no fatal alert); otherwise the reason
+# it is not. TLS 1.3 is asked first; only a server that answers it with its
+# protocol_version alert (TLS 1.2 only) is asked on TLS 1.2. A 401 or 403 may
+# be the server refusing that certificate, so it is no proof. Cached per port
+# for this run. A TLS 1.3 server sends its verdict on the client certificate
+# only after the client's Finished, so the probe keeps the session open a
+# moment.
 tp_cc13() {
-	local f=$W/cc13.$1 out=$W/cc13.$1.out rc a
+	local f=$W/cc13.$1 out rc a v
 	if [ ! -e "$f" ]; then
 		if [ -z "$tls_cert" ]; then
 			echo "no client certificate was given (--tls-cert/--tls-key)" >"$f"
 		else
-			{
-				printf 'HEAD / HTTP/1.0\r\n\r\n'
-				sleep 1
-			} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$1")" -tls1_3 -msg \
-				-CAfile "$tls_ca" -cert "$tls_cert" -key "$tls_key" >"$out" 2>&1
-			rc=${PIPESTATUS[1]}
+			# the highest protocol the server offers: TLS 1.3, or TLS 1.2 when
+			# the server answers a TLS 1.3-only hello with its protocol_version
+			# alert (a TLS 1.2-only server). Any other answer is judged at TLS 1.3.
+			for v in 1.3 1.2; do
+				out=$W/cc13.$1.$v.out
+				{
+					printf 'HEAD / HTTP/1.0\r\n\r\n'
+					sleep 1
+				} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$1")" "-tls${v/./_}" -msg \
+					-CAfile "$tls_ca" -cert "$tls_cert" -key "$tls_key" >"$out" 2>&1
+				rc=${PIPESTATUS[1]}
+				[ "$v" = 1.3 ] && [ "$rc" != 124 ] && tp_has "$out" '^<<< .*Alert \[[^]]*\], fatal protocol_version$' || break
+			done
+			# TLS 1.3 and 1.2 alike: a session ticket or a 2xx comes only after
+			# the server has taken the client certificate
 			if a=$(tp_match "$out" '^<<< .*Alert \[[^]]*\], (fatal .*)$'); then
-				echo "the client certificate is refused at TLS 1.3 (the server's alert: $a)" >"$f"
+				echo "the client certificate is refused at TLS $v (the server's alert: $a)" >"$f"
 			elif tp_has "$out" '^<<< .*NewSessionTicket|^HTTP/[0-9.]+ 2[0-9]{2}([^0-9]|$)'; then
 				echo ok >"$f"
 			elif a=$(tp_match "$out" '^(HTTP/[0-9.]+ [0-9]{3})'); then
-				echo "the client certificate is not shown accepted at TLS 1.3 (no session ticket, and the HTTP answer $a is not a 2xx)" >"$f"
+				echo "the client certificate is not shown accepted at TLS $v (no session ticket, and the HTTP answer $a is not a 2xx)" >"$f"
 			else
-				echo "the client certificate is not shown accepted at TLS 1.3 (no session ticket or 2xx HTTP answer: $(tp_why "$out" "$rc"))" >"$f"
+				echo "the client certificate is not shown accepted at TLS $v (no session ticket or 2xx HTTP answer: $(tp_why "$out" "$rc"))" >"$f"
 			fi
 		fi
 	fi

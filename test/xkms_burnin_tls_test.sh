@@ -141,6 +141,12 @@ start_fake comp good --http --compression && P_COMP=$PORT
 # 401: nothing shows it accepts the client certificate
 P_HF401=""
 start_fake hf401 good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf --no-tickets --status "401 Unauthorized" && P_HF401=$PORT
+# TLS 1.2-only servers that require a client certificate (review of #303,
+# round 13): the forbidden suites' handshake_failure is a refusal only once
+# the certificate is shown accepted, here on TLS 1.2
+P_T12="" P_T12401=""
+start_fake t12 good --http --client-ca "$c/ca1.pem" --max 1.2 && P_T12=$PORT
+start_fake t12401 good --http --client-ca "$c/ca1.pem" --max 1.2 --no-tickets --status "401 Unauthorized" && P_T12401=$PORT
 # the cached TLS 1.3 client certificate result: one --work, two runs, and a
 # different server on the same port for the second (started after the first)
 P_CACHE=""
@@ -244,6 +250,12 @@ fi
 [ -z "$P_COMP" ] || one comp "$P_COMP" "${TLS[@]}"
 one nocomp "$P_REST" "${TLS[@]}" --openssl "$nocomp"
 [ -z "$P_HF401" ] || one hf401 "$P_HF401" "${TLS[@]}"
+if [ -n "$P_T12" ]; then
+	one t12cert "$P_T12" "${TLS[@]}"
+	one t12nocert "$P_T12" --tls-ca "$c/ca1.pem"
+	one t12badcert "$P_T12" --tls-ca "$c/ca1.pem" --tls-cert "$c/otherca.pem" --tls-key "$c/otherca.key"
+fi
+[ -z "$P_T12401" ] || one t12401 "$P_T12401" "${TLS[@]}"
 if [ -n "$P_CACHE" ]; then
 	mkdir -p "$tmp/w.cache"
 	"$tp" --work "$tmp/w.cache" --addr 127.0.0.1 --rest-port "$P_CACHE" --grpc-port "$P_CACHE" "${TLS[@]}" \
@@ -584,6 +596,44 @@ if [ -n "$P_HF401" ]; then
 	ok "hf401: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
 else
 	ok "the hf401 fake starts" false
+fi
+# a TLS 1.2-only server: the client certificate is proven on TLS 1.2 (a
+# session ticket or a 2xx after the handshake), never assumed
+if [ -n "$P_T12" ]; then
+	rc_of t12cert
+	rc=$?
+	L=$tmp/t12cert.log
+	ok "t12cert: exits 0" [ "$rc" = 0 ]
+	ok "t12cert: no FAIL line" lacks "$L" "FAIL "
+	ok "t12cert: TLS 1.3 refused (INFO)" has "$L" "INFO rest proto-tls1.3: refused"
+	ok "t12cert: forbidden suites refused" has "$L" "PASS rest cipher-forbidden: none of"
+	ok "t12cert: ... on the gRPC port too" has "$L" "PASS grpc cipher-forbidden: none of"
+	ok "t12cert: compression judged on TLS 1.2" has "$L" "PASS rest compression: off (the server chose none when offered compression)"
+	ok "t12cert: renegotiation refused" has "$L" "PASS rest renegotiation: client-initiated renegotiation refused"
+	rc_of t12nocert
+	rc=$?
+	L=$tmp/t12nocert.log
+	ok "t12nocert: exits 1" [ "$rc" = 1 ]
+	ok "t12nocert: forbidden suites inconclusive" has "$L" "FAIL rest cipher-forbidden: 24 suite(s) not shown refused, inconclusive: ECDHE-ECDSA-AES128-SHA (the server's handshake failure alert may only mean the client certificate was missing or refused: no client certificate was given"
+	ok "t12nocert: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+	rc_of t12badcert
+	rc=$?
+	L=$tmp/t12badcert.log
+	ok "t12badcert: exits 1" [ "$rc" = 1 ]
+	ok "t12badcert: the certificate refused at TLS 1.2" has "$L" "the client certificate is refused at TLS 1.2 (the server's alert: fatal unknown_ca)"
+	ok "t12badcert: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+else
+	ok "the TLS 1.2-only fake starts" false
+fi
+if [ -n "$P_T12401" ]; then
+	rc_of t12401
+	rc=$?
+	L=$tmp/t12401.log
+	ok "t12401: exits 1" [ "$rc" = 1 ]
+	ok "t12401: a 401 on TLS 1.2 is no acceptance" has "$L" "the client certificate is not shown accepted at TLS 1.2 (no session ticket, and the HTTP answer HTTP/1.1 401 is not a 2xx)"
+	ok "t12401: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+else
+	ok "the TLS 1.2-only 401 fake starts" false
 fi
 # no TLS 1.3 client certificate result outlives its run
 if [ -n "$P_CACHE" ]; then
