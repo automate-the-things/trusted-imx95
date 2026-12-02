@@ -3499,11 +3499,11 @@ jobs:
             # `codex login status` renews nothing (v5.4); one minimal model
             # call does, run in an empty directory so it reads no checkout.
             refresh_dir=$(mktemp -d) || die "cannot create a directory for the Codex refresh call"
-            # The refresh call, the module fetch, the vendor step's margin,
-            # the largest review and posting. The vendor fetch itself is not
-            # reserved: it stops VENDOR_MARGIN before the review's
-            # REVIEW_NEED, so it takes only what is left over.
-            wait_s=$(lock_wait $(( 130 + 360 + VENDOR_MARGIN + REVIEW_NEED )))
+            # The refresh call, the module fetch, the largest review and
+            # posting: what main reserved. The vendor fetch is optional and
+            # reserves nothing here: it ends VENDOR_MARGIN before the
+            # review's REVIEW_NEED, or is skipped when that time has passed.
+            wait_s=$(lock_wait $(( 130 + 360 + REVIEW_NEED )))
             rc=0
             flock -w "$wait_s" -E 75 "$CODEX_MASTER/.review.lock" \
               timeout -k 10 120 \
@@ -3995,6 +3995,17 @@ jobs:
           step_end=$(( $(date +%s) + VENDOR_S - 60 ))
           review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED - VENDOR_MARGIN ))
           [ "$review_end" -ge "$step_end" ] || step_end=$review_end
+          # The fetch is optional and takes only time the review does not
+          # need: when the step starts with less than 30 s of it left, it
+          # fetches nothing. It fails, as any tree not fetched fails it; the
+          # review runs without vendor context.
+          late=$(( step_end - $(date +%s) ))
+          if [ "$late" -lt 30 ]; then
+            echo "::warning title=Vendor context::the vendor fetch is skipped for time: $late s of it were left when the step started, under the 30 s a tree needs; the review runs without vendor trees"
+            printf -- "- every vendor tree: skipped for time: the vendor fetch started with %s s left before the review's %s s\n" \
+              "$late" "$(( REVIEW_NEED + VENDOR_MARGIN ))" > "$WORK/vendor.missing"
+            exit 1
+          fi
           # The scratch directory sits beside $DEPS, on its file system and
           # never under the runner's shared temporary directory; the cleanup
           # step removes it with $DEPS, and whatever a removal here left.

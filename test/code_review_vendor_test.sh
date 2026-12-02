@@ -107,11 +107,15 @@ refused "a scratch directory in /tmp" \
 	's.replace("scratch=\"$DEPS.vendor-scratch\"", "scratch=$(mktemp -d)", 1)'
 # The vendor fetch's time is in the job's budget (Codex round 4 on #273).
 refused "a login refresh that reserves the vendor fetch past GitHub's JOB_BUDGET" \
-	's.replace("130 + 360 + VENDOR_MARGIN + REVIEW_NEED", "130 + 360 + VENDOR_S + VENDOR_MARGIN + REVIEW_NEED", 1)'
+	's.replace("130 + 360 + REVIEW_NEED", "130 + 360 + VENDOR_S + REVIEW_NEED", 1)'
 refused "a login refresh that does not reserve the review" \
-	's.replace("130 + 360 + VENDOR_MARGIN + REVIEW_NEED", "130 + 360 + 2730", 1)'
-refused "a login refresh that does not reserve the vendor step's margin" \
-	's.replace("130 + 360 + VENDOR_MARGIN + REVIEW_NEED", "130 + 360 + REVIEW_NEED", 1)'
+	's.replace("130 + 360 + REVIEW_NEED", "130 + 360 + 2730", 1)'
+# The vendor fetch is optional: the refresh reserves no vendor time (Codex
+# round 4 on #373: with the margin it died once 69 s of the job had passed).
+refused "a login refresh that reserves the vendor step's margin" \
+	's.replace("130 + 360 + REVIEW_NEED", "130 + 360 + VENDOR_MARGIN + REVIEW_NEED", 1)'
+refused "a vendor step that starts its fetch past its deadline" \
+	's.replace("          if [ \"$late\" -lt 30 ]; then\n", "          if false; then\n", 1)'
 refused "a vendor deadline with no margin before the review's lock" \
 	's.replace("- REVIEW_NEED - VENDOR_MARGIN ))", "- REVIEW_NEED ))", 1)'
 refused "a codex pass whose reservation passes GitHub's JOB_BUDGET" \
@@ -560,14 +564,30 @@ lock_after() {
 # no tree is fetched, and the prompt says why.
 T_AGO=$(( gh_budget - review_need - margin - 20 )) FORGE=github run_fetch ok
 if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [ ! -e "$tmp/run/deps/vendor/tree@$pin" ] &&
-	has "$tmp/run/out" "vendor tree tree: skipped for time" &&
+	has "$tmp/run/out" "skipped for time" &&
 	has "$tmp/run/prompt" "skipped for time" &&
 	[ ! -e "$tmp/run/work/error" ] && [ ! -e "$tmp/run/deps.vendor-scratch" ]; then
-	pass "the review's time is near: the tree is skipped ($(grep -o 'vendor tree tree: [^;]*' "$tmp/run/out"))"
+	pass "the review's time is near: no tree is fetched ($(grep -o 'skipped for time[^;]*' "$tmp/run/out" | head -n 1))"
 else
 	bad "time near: rc=$rc $(tr '\n' ' ' < "$tmp/run/out")"
 fi
 lock_after "a fetch step past its deadline"
+# The fetch is optional (Codex round 4 on #373): a step that starts 100 s
+# after its deadline fetches nothing, makes no scratch directory, says so
+# in the log and the prompt, and ends at once, in time for the review.
+t0=$(date +%s)
+T_AGO=$(( gh_budget - review_need - margin + 100 )) FORGE=github run_fetch ok
+took=$(( $(date +%s) - t0 ))
+if [ "$rc" -ne 0 ] && [ ! -e "$bin/fetched" ] && [ "$took" -le 2 ] &&
+	[ -z "$(ls -A "$tmp/run/deps/vendor")" ] && [ ! -s "$tmp/run/work/vendor.md" ] &&
+	has "$tmp/run/out" "::warning title=Vendor context::the vendor fetch is skipped for time" &&
+	has "$tmp/run/work/vendor.missing" "- every vendor tree: skipped for time" &&
+	has "$tmp/run/prompt" "## Vendor context not available" && has "$tmp/run/prompt" "every vendor tree: skipped for time" &&
+	[ ! -e "$tmp/run/work/error" ] && [ ! -e "$tmp/run/deps.vendor-scratch" ]; then
+	pass "a vendor step that starts after its deadline skips the fetch in ${took} s and says so"
+else
+	bad "a vendor step past its deadline: rc=$rc took=$took $(tr '\n' ' ' < "$tmp/run/out")"
+fi
 # The job's budget is the deadline (Codex round 2 on #373): 32 s are left
 # before the review's REVIEW_NEED and the margin. A fetch that hangs is
 # stopped then, within the margin's VENDOR_STOP_S, and codex_pass's
@@ -636,6 +656,36 @@ if left=$(WORK="$tmp/run/work" FORGE=github bash -c 'set -euo pipefail; . "$WORK
 else
 	bad "a continuation pass given the job's last time: its lock_wait dies ($left)"
 fi
+
+# The login refresh (Codex round 4 on #373), run as the workflow has it with
+# a free lock and a codex that answers at once: it reserves what main did
+# (the refresh, the modules, the review), so it goes ahead at 0, 90 and
+# 250 s into the job. Reserving the vendor step's margin as well, it died
+# once 69 s had passed.
+python3 -I "$check" extract "$wf" refresh "$tmp/refresh.sh" || bad "extract the login refresh"
+mkdir -p "$tmp/rf/work" "$tmp/rf/master" "$tmp/rf/bin"
+cat > "$tmp/rf/bin/codex" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" > "$CODEX_HOME/refreshed"
+FAKE
+chmod +x "$tmp/rf/bin/codex"
+{
+	printf '%s\n' 'set -euo pipefail' 'die() { echo "die: $*" >&2; exit 1; }' 'CODEX_MASTER=codex-master'
+	cat "$tmp/budget.sh"
+} > "$tmp/rf/work/lib.sh"
+for ago in 0 90 250; do
+	rm -f "$tmp/rf/master/refreshed"
+	echo $(( $(date +%s) - ago )) > "$tmp/rf/work/job-start"
+	if out=$(WORK="$tmp/rf/work" FORGE=github PATH="$tmp/rf/bin:$PATH" timeout -s KILL 60 bash -c '
+		. "$WORK/lib.sh"
+		CODEX_MASTER=$1 codex_model=m
+		. "$2"
+		echo "$wait_s"' _ "$tmp/rf/master" "$tmp/refresh.sh" 2>&1) && [ -f "$tmp/rf/master/refreshed" ]; then
+		pass "the login refresh $ago s into the job takes the free lock (it could wait $out s)"
+	else
+		bad "the login refresh $ago s into the job: $out"
+	fi
+done
 
 # A fetch step that never ran: the prompt still says so.
 chmod -R u+w "$tmp/run"

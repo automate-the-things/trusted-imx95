@@ -427,19 +427,22 @@ def check(wf, root):
         errs.append("the vendor fetch step's timeout-minutes is not VENDOR_S (lib.sh) in minutes")
     if len(re.findall(r"^\s*REVIEW_NEED=\$\(\( 2700 \+ 30 \+ 440 \)\)$", text, re.M)) != 1:
         errs.append("lib.sh does not set REVIEW_NEED to the largest codex pass, its kill grace and posting")
-    # The vendor fetch stops at REVIEW_NEED, so the refresh reserves the
-    # review alone (Codex round 1 on #373), and every lock wait's reservation
-    # fits in GitHub's JOB_BUDGET.
+    # The vendor fetch is optional and ends VENDOR_MARGIN before the
+    # review's REVIEW_NEED, so the refresh reserves what main reserved: the
+    # review alone, no vendor time (Codex rounds 1 and 4 on #373), and every
+    # lock wait's reservation fits in GitHub's JOB_BUDGET.
     refresh = re.findall(r"wait_s=\$\(lock_wait \$\(\( 130 \+ 360 \+ (.*?) \)\)\)", text)
-    if len(refresh) != 1 or refresh[0] != "VENDOR_MARGIN + REVIEW_NEED":
-        errs.append("the login refresh's lock wait does not reserve the vendor step's margin and the"
-                    " review (VENDOR_MARGIN + REVIEW_NEED) alone")
+    if len(refresh) != 1 or refresh[0] != "REVIEW_NEED":
+        errs.append("the login refresh's lock wait does not reserve the review (REVIEW_NEED) alone,"
+                    " as main did")
     errs.extend(time_parts(lines, review))
     _, _, berrs = budget(text, review)
     errs.extend(berrs)
     for need in ("step_end=$(( $(date +%s) + VENDOR_S - 60 ))",
                  "review_end=$(( job_start + JOB_BUDGET - REVIEW_NEED - VENDOR_MARGIN ))",
                  '[ "$review_end" -ge "$step_end" ] || step_end=$review_end',
+                 'late=$(( step_end - $(date +%s) ))\n          if [ "$late" -lt 30 ]; then\n'
+                 '            echo "::warning title=Vendor context::the vendor fetch is skipped for time',
                  'if [ "$(date +%s)" -ge "$step_end" ]; then\n                why="stopped for time',
                  'if [ $(( step_end - $(date +%s) )) -lt 30 ]; then\n              miss "$name" "skipped for time'):
         if need not in fbody:
@@ -513,6 +516,17 @@ def extract(wf, what, out):
             print("the review step has no single more= line with its cap after it")
             return 1
         text = "\n".join(l.strip() for l in review[m[0]:m[0] + 2]) + "\n"
+    elif what == "refresh":
+        # The login refresh: its directory, its lock wait and call, and the
+        # checks of the call's end.
+        b = [i for i, l in enumerate(lines) if l.strip().startswith("refresh_dir=$(mktemp -d)")]
+        e = [i for i, l in enumerate(lines) if l.strip().startswith('die "the Codex refresh call')]
+        if len(b) != 1 or len(e) != 1 or b[0] > e[0] or lines[e[0] + 1].strip() != "fi":
+            print("the workflow has no single login refresh call")
+            return 1
+        body = lines[b[0]:e[0] + 2]
+        ind = min(len(l) - len(l.lstrip()) for l in body if l.strip())
+        text = "\n".join(l[ind:] for l in body) + "\n"
     else:
         review = step_text(lines, at[REVIEW_STEP])
         b = [i for i, l in enumerate(review) if l.strip() == PROMPT_BEGIN]
