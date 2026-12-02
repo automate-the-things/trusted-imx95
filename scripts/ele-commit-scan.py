@@ -71,6 +71,24 @@ C_LIKE = (".c", ".h", ".cc", ".cpp", ".go", ".rs")
 SCRIPT_LOADERS = ("source", "sysboot", "pxe")
 KEYWORDS = ("if", "then", "else", "elif", "fi", "do", "done", "while",
             "until", "!")
+# env subcommands that replace variables wholesale, that only read, and that
+# set one named variable to a value the scan does not follow.
+ENV_RELOADS = ("import", "default", "load", "select")
+ENV_READS = ("print", "exists", "save", "erase", "info", "export", "grep",
+             "flags", "callbacks", "delete")
+ENV_UNFOLLOWED = ("ask", "edit")
+UNFOLLOWED_SETTERS = ("setexpr", "askenv", "editenv")
+# Commands that write no variable; any other command may set its literal
+# arguments (fdt get value, part uuid, ...) and the variables loads set.
+NO_ENV_WRITE = ("echo", "test", "itest", "true", "false", "sleep", "printenv",
+                "saveenv", "exit", "reset", "poweroff")
+LOAD_OUTPUTS = ("filesize", "fileaddr", "bootfile", "ipaddr", "serverip",
+                "gatewayip", "netmask", "hostname", "rootpath", "dnsip",
+                "dnsip2", "domain")
+LOCAL_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
+CMD_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+")
+CONTROL_CMDS = (("run", "boot", "bootd", "bootflow", "setenv", "env", COMMAND)
+                + UNFOLLOWED_SETTERS + SCRIPT_LOADERS)
 CONFIG_ENV = {"CONFIG_BOOTCOMMAND": "bootcmd", "CONFIG_PREBOOT": "preboot"}
 
 
@@ -490,19 +508,77 @@ def unquote(word):
     return word.strip("\"'")
 
 
+def command_words(base, cmd):
+    """(offset, word) of one command, without leading keywords and hush
+    name=value local assignments; and the locals as (offset, name, value)."""
+    words = [(base + m.start(), m.group()) for m in WORD_RE.finditer(cmd)]
+    while words and unquote(words[0][1]) in KEYWORDS:
+        words.pop(0)
+    local = []
+    while words and LOCAL_RE.fullmatch(words[0][1]):
+        m = LOCAL_RE.fullmatch(words[0][1])
+        local.append((words[0][0], m.group(1), unquote(m.group(2))))
+        words.pop(0)
+    return words, local
+
+
+def abbreviates(name):
+    """True when U-Boot would run name as a unique prefix of a command the
+    scan follows (it runs any unambiguous abbreviation)."""
+    return (bool(CMD_NAME_RE.fullmatch(name)) and name not in CONTROL_CMDS
+            and any(c.startswith(name) for c in CONTROL_CMDS))
+
+
+def setter_events(w0, words, off0):
+    """reload / unset events of one command that may write variables."""
+    args = [unquote(w) for _, w in words[1:]]
+    names = [(off, unquote(w)) for off, w in words[1:]
+             if not unquote(w).startswith("-")]
+    head = w0.split(".")[0]
+    if head == "env":
+        sub = args[0] if args else ""
+        if sub == "set":
+            head, args, names = "setenv", args[1:], names[1:]
+        elif sub in ENV_READS:
+            return []
+        elif sub in ENV_UNFOLLOWED:
+            head, names = "askenv", names[1:]
+        else:
+            # import, default, load, select, or a subcommand not modelled.
+            return [("reload", f"env {sub}".rstrip(), off0)]
+    if head == "setenv":
+        if "-e" in args:
+            return [("reload", "setenv -e", off0)]
+        if names and "$" in names[0][1]:
+            return [("reload", "setenv ${...}", off0)]
+        return []
+    if head in UNFOLLOWED_SETTERS:
+        if not names:
+            return []
+        if "$" in names[0][1]:
+            return [("reload", f"{head} ${{...}}", off0)]
+        return [("unset", names[0][1], names[0][0])]
+    if head in NO_ENV_WRITE or head in CONTROL_CMDS:
+        return []
+    ev = [("unset", n, off0) for n in LOAD_OUTPUTS]
+    return ev + [("unset", n, off) for off, n in names
+                 if "$" not in n and CMD_NAME_RE.fullmatch(n)]
+
+
 def analyse(text):
     """Events of one value: (event, name, offset).
 
     hit: the command at a command position; run: a literal run target;
     runx: a run target given as an expansion; cmdx: an expansion at a command
     position; ref: any other expansion; loader: a command that runs a script
-    the environment does not hold; boot: boot or bootd (runs bootcmd).
+    the environment does not hold; boot: boot or bootd (runs bootcmd);
+    cmdq: a command name the scan cannot establish (part expansion, or an
+    abbreviation); reload: a command after which no variable is known (env
+    import and the like); unset: a variable set to a value not followed.
     """
     ev = []
     for base, cmd in split_commands(text):
-        words = [(base + m.start(), m.group()) for m in WORD_RE.finditer(cmd)]
-        while words and unquote(words[0][1]) in KEYWORDS:
-            words.pop(0)
+        words, _ = command_words(base, cmd)
         for off, w in words:
             for m in VAR_RE.finditer(w):
                 ev.append(("ref", m.group(1) or m.group(2), off))
@@ -515,6 +591,8 @@ def analyse(text):
         elif VAR_RE.fullmatch(w0):
             m = VAR_RE.fullmatch(w0)
             ev.append(("cmdx", m.group(1) or m.group(2), off0))
+        elif "$" in w0 or abbreviates(w0):
+            ev.append(("cmdq", w0, off0))
         elif w0 == "run":
             for off, w in words[1:]:
                 m = VAR_RE.fullmatch(unquote(w))
@@ -530,22 +608,31 @@ def analyse(text):
                 args[0] == "boot"
                 or any(a.startswith("-") and "b" in a for a in args[1:])):
             ev.append(("loader", w0, off0))
+        else:
+            ev += setter_events(w0, words, off0)
     return ev
 
 
 def setenv_values(env):
-    """Values a variable gets from setenv or env set inside another value."""
+    """Values a variable gets from setenv, env set or a hush name=value
+    inside another value."""
     extra = []
     for name, assigns in env.items():
         for a in assigns:
             for base, cmd in split_commands(a.value):
-                words = [(base + m.start(), m.group()) for m in WORD_RE.finditer(cmd)]
-                while words and unquote(words[0][1]) in KEYWORDS:
-                    words.pop(0)
+                words, local = command_words(base, cmd)
+                for off, var, value in local:
+                    b = Assign(a.label, a.loc(off), via=f"local in {name}")
+                    b.add(value, b.first)
+                    extra.append((var, b))
                 w = [unquote(x) for _, x in words]
                 if w[:1] == ["env"] and w[1:2] == ["set"]:
-                    words, w = words[1:], w[1:]
-                if len(w) < 3 or w[0] not in ("setenv", "set"):
+                    words, w = words[1:], ["setenv"] + w[2:]
+                if w[:1] != ["setenv"] or "-e" in w:
+                    continue
+                while len(w) > 1 and w[1].startswith("-"):
+                    words, w = words[:1] + words[2:], w[:1] + w[2:]
+                if len(w) < 3 or "$" in w[1]:
                     continue
                 b = Assign(a.label, a.loc(words[2][0]), via=f"setenv in {name}")
                 b.add(" ".join(w[2:]), b.first)
@@ -560,6 +647,9 @@ def scan_env(env):
     setenv_values(env)
     reached = {}
     limited = False
+    lookups = []
+    reloads = []
+    unset = set()
     queue = collections.deque((r, (r,)) for r in ENV_ROOTS if r in env)
     if "bootcmd" not in env:
         out.append(("UNKNOWN", COMMAND, "-", 0, "via bootcmd(not defined)"))
@@ -582,19 +672,39 @@ def scan_env(env):
                 elif kind == "loader":
                     out.append(("UNKNOWN", COMMAND, a.label, line,
                                 f"via {path}>{name}(script not held)"))
+                elif kind == "cmdq":
+                    out.append(("UNKNOWN", COMMAND, a.label, line,
+                                f"via {path}>{name}(command not known)"))
+                elif kind == "reload":
+                    # Every variable may hold anything after this; the
+                    # autoboot roots are looked up after it too.
+                    reloads.append(name)
+                    out.append(("UNKNOWN", COMMAND, a.label, line,
+                                f"via {path}>{name}(environment reloaded)"))
+                elif kind == "unset":
+                    unset.add(name)
                 elif kind in ("run", "cmdx", "boot", "ref", "runx"):
                     targets = [name]
                     if kind == "runx" and name in env:
                         targets = [t for v in env[name] for t in v.value.split()]
                         targets = [unquote(t) for t in targets] + [name]
                     for t in targets:
+                        shown = t if kind in ("run", "boot") else "${" + t + "}"
                         if t in env:
                             if t not in reached:
                                 queue.append((t, chain + (t,)))
+                            if kind != "ref":
+                                lookups.append((t, a.label, line, f"{path}>{shown}"))
                         elif kind != "ref":
-                            shown = t if kind in ("run", "boot") else "${" + t + "}"
                             out.append(("UNKNOWN", COMMAND, a.label, line,
                                         f"via {path}>{shown}(value not known)"))
+    for t, label, line, where in lookups:
+        if reloads:
+            out.append(("UNKNOWN", COMMAND, label, line,
+                        f"via {where}(value not known after {reloads[0]})"))
+        elif t in unset:
+            out.append(("UNKNOWN", COMMAND, label, line,
+                        f"via {where}(value not followed)"))
     for var, assigns in env.items():
         if var in reached:
             continue
