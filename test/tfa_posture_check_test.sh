@@ -216,6 +216,41 @@ printf '$(eval $(call set_one,ENABLE_RUNTIME_INSTRUMENTATION))\n' >>"$T/$PLATMK"
 chk
 check "\$(eval \$(call)) item: UNKNOWN" 0 "UNKNOWN ENABLE_RUNTIME_INSTRUMENTATION got=? want=- ($PLATMK:5: \$(eval/call ...))"
 
+# 10c. An assignment held in a variable and run by $(eval $(VAR)) is read
+# as makefile text: it opens SDEI.
+fresh
+printf 'POSTURE = SDEI_SUPPORT := 1\n$(eval $(POSTURE))\n' >>"$T/$PLATMK"
+chk
+check "\$(eval \$(VAR)) assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:6; attack-surface-survey.md §4)"
+chk --strict
+check "\$(eval \$(VAR)) assignment: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
+
+# 10d. The same through a define'd body and a nested eval.
+fresh
+printf 'define POSTURE_BODY\nSDEI_SUPPORT := 1\nendef\nINNER = $$(eval $$(POSTURE_BODY))\n$(eval $(INNER))\n' >>"$T/$PLATMK"
+chk
+check "define'd body through a nested \$(eval): OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:9; attack-surface-survey.md §4)"
+
+# 10e. An eval of a variable that cannot be resolved: UNKNOWN, not CLOSED.
+fresh
+printf 'POSTURE := $(shell cat posture.mk)\n$(eval $(POSTURE))\n' >>"$T/$PLATMK"
+chk
+check "\$(eval) of an unresolvable variable: UNKNOWN" 0 "UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:6: \$(eval \$(POSTURE)) not resolvable"
+chk --strict
+check "\$(eval) of an unresolvable variable: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
+
+# 10f. An eval inside another function with a computed name: UNKNOWN.
+fresh
+printf '$(foreach v,SDEI_SUPPORT,$(eval $(v) := 1))\n' >>"$T/$PLATMK"
+chk
+check "\$(eval) with a computed name inside \$(foreach): UNKNOWN" 0 "UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:5: \$(eval \$(v) := 1) sets a name not knowable"
+
+# 10g. A macro whose body is one variable reference sets what it expands to.
+fresh
+printf 'define run_posture\n$(POSTURE)\nendef\nPOSTURE = SDEI_SUPPORT := 1\n$(eval $(call run_posture))\n' >>"$T/$PLATMK"
+chk
+check "macro body \$(VAR) under \$(eval \$(call)): UNKNOWN" 0 "UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:9: \$(eval/call ...)"
+
 # 10a. An include under a condition not evaluated is read with every
 # assignment in it UNKNOWN: it may set SDEI_SUPPORT := 1 (#363 finding 1).
 fresh
