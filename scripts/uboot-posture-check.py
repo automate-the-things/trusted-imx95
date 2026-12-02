@@ -55,8 +55,30 @@ PROG = "uboot-posture-check"
 UNAUTH_CMDS = ("bootflow", "source", "sysboot", "bootefi", "pxe")
 AUTH_CMDS = ("auth_cntr",)
 RAW_BOOT_CMDS = ("booti", "bootz", "bootm")
+# Commands that start code with no AHAB check: a jump to an address, an
+# ELF, VxWorks, x86 or Android image, a host-driven download that can boot
+# what it receives, or a remote core started from memory.
+JUMP_CMDS = ("go", "bootelf", "bootvx", "zboot", "boota", "bootaux", "fastboot", "sdp")
+# These boot the image they load when `autostart` is yes.
+AUTOSTART_CMDS = ("tftpboot", "tftp", "dhcp", "bootp", "rarpboot", "nfs", "wget",
+                  "diskboot", "ideboot", "usbboot", "scsiboot", "nboot")
+# These run a command chosen at run time (a menu entry).
+RUNS_ANY = ("bootmenu",)
 # Nothing after these runs: the board restarts or stops, booting nothing.
 END_CMDS = ("reset", "poweroff")
+# Commands that write no environment variable.
+NO_ENV_WRITE = ("echo", "test", "itest", "true", "false", "sleep", "printenv",
+                "saveenv", "exit")
+# Variables load and network commands set themselves.
+LOAD_OUTPUTS = ("filesize", "fileaddr", "bootfile", "ipaddr", "serverip", "gatewayip",
+                "netmask", "hostname", "rootpath", "dnsip", "dnsip2", "domain")
+# Command names whose abbreviation is a hand-off, a run or a setter: U-Boot
+# runs a command named by a unique prefix of its name.
+CONTROL_CMDS = (UNAUTH_CMDS + AUTH_CMDS + RAW_BOOT_CMDS + JUMP_CMDS + AUTOSTART_CMDS
+                + RUNS_ANY + ("run", "boot", "bootd", "setenv", "env", "cpu", "rproc"))
+# U-Boot commands whose full name is a prefix of a CONTROL_CMDS name: an
+# exact name is run as itself.
+PREFIX_CMDS = ("usb", "ide", "scsi", "cp")
 CNTR_ADDR_RE = re.compile(r"\$\{?cntr_addr\}?")
 
 # One row per item of uboot-auth-survey.md §5.1-5.3:
@@ -527,11 +549,20 @@ def expand_head(seg, env, seen):
 # whole environment (env import, env default, ...), every variable not set
 # since may hold a value this script does not follow.
 ANY_VAR = "*"
+# A key of an environment in which a variable unset before an assignment
+# that may not run may still be unset (it expands to nothing), not unknown.
+UNSET_EMPTY = "\0"
 # Commands that set the variable named by their first argument to a value
 # this script does not follow.
 UNFOLLOWED_SETTERS = ("setexpr", "askenv", "editenv")
 # env subcommands that may replace any variable.
 ENV_RELOADS = ("import", "default", "load", "select")
+# env subcommands that write no variable.
+ENV_READS = ("print", "exists", "save", "erase", "info", "export", "grep")
+# A hush `name=value` word: a shell variable, looked up like the environment.
+LOCAL_SET_RE = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
+# A command name that starts with an expansion.
+HEAD_RE = re.compile(r"\$\{?(\w+)\}?(.*)", re.S)
 
 
 def env_lookup(env, name):
@@ -563,7 +594,7 @@ def env_assign(env, name, alts, certain):
         else:
             new[name] = (alts[0][0] or "", all(c for _v, c in alts), alts)
         return new
-    old = env_lookup(env, name) or [(None, False)]
+    old = env_lookup(env, name) or [("" if UNSET_EMPTY in env else None, False)]
     alts = dedupe([(v, False) for v, _c in old + (alts or [(None, False)])])
     new[name] = (alts[0][0] or "", False, alts)
     return new
@@ -634,7 +665,10 @@ def env_effect(words, env, certain):
     setenv, env set and env delete are followed; a value with a $
     expansion, and setexpr, askenv, env ask and env edit, give the variable
     a value not followed; env import, default, load and select, or a name
-    that is itself an expansion, may change any variable."""
+    that is itself an expansion, may change any variable. Any other command
+    (bar the few that write nothing) may set the variables its literal
+    arguments name, and the ones a load or network command sets: their
+    values are not followed after it."""
     if not words:
         return env
     cmd, args = words[0][0], words[1:]
@@ -642,11 +676,17 @@ def env_effect(words, env, certain):
         sub, args = args[0][0], args[1:]
         if sub in ENV_RELOADS:
             return env_reload(env)
+        if sub in ENV_READS:
+            return env
         cmd = {"set": "setenv", "delete": "delete", "ask": "askenv",
                "edit": "editenv"}.get(sub, "")
+        if not cmd:
+            return env_unknown(args, env)
     cmd = cmd.split(".")[0]
-    if cmd not in ("setenv", "delete") + UNFOLLOWED_SETTERS:
+    if cmd in NO_ENV_WRITE:
         return env
+    if cmd not in ("setenv", "delete") + UNFOLLOWED_SETTERS:
+        return env_unknown(args, env)
     flags = [w for w, _d in args if w.startswith("-")]
     args = [a for a in args if not a[0].startswith("-")]
     if cmd == "setenv" and "-e" in flags:
@@ -663,6 +703,63 @@ def env_effect(words, env, certain):
             alts = [(None, False)]
         env = env_assign(env, name, alts, certain)
     return env
+
+
+def env_unknown(args, env):
+    """The run-time environment after a command this script does not model:
+    each variable a literal argument names, and each load or network
+    output, may hold a value not followed."""
+    names = LOAD_OUTPUTS + tuple(w for w, d in args if not d and not w.startswith("-"))
+    for name in dedupe(list(names)):
+        env = env_assign(env, name, [(None, False)], False)
+    return env
+
+
+def hush_locals(words, env, certain):
+    """Leading hush `name=value` words: (the words left, the run-time
+    environment with each name set). A value with a $ expansion is not
+    followed."""
+    while words:
+        m = LOCAL_SET_RE.fullmatch(words[0][0])
+        if not m:
+            break
+        alts = [(None, False)] if words[0][1] else [(m.group(2), True)]
+        env = env_assign(env, m.group(1), alts, certain)
+        words = words[1:]
+    return words, env
+
+
+def abbreviates(name):
+    """True when `name` is a proper prefix of a hand-off, run or setter
+    command name: U-Boot may run that command."""
+    return (name not in CONTROL_CMDS + PREFIX_CMDS
+            and any(c.startswith(name) for c in CONTROL_CMDS))
+
+
+def autostarts(env):
+    """True when `autostart` may be yes (U-Boot reads y, t or 1 as yes),
+    None when its value is not followed, False otherwise."""
+    alts = env_lookup(env, "autostart") or []
+    if any(v is not None and v.strip()[:1] in ("y", "Y", "t", "T", "1") for v, _c in alts):
+        return True
+    return None if any(v is None for v, _c in alts) else False
+
+
+def handoff(plain, env):
+    """For a command's words: True when it starts code with no AHAB check,
+    None when it may (its `autostart` is not followed), False otherwise."""
+    cmd = plain[0]
+    if cmd in UNAUTH_CMDS + JUMP_CMDS:
+        return True
+    if cmd in RAW_BOOT_CMDS:
+        return not authenticates(plain)
+    if cmd == "cpu" and "release" in plain[1:]:
+        return True
+    if cmd == "rproc" and plain[1:2] == ["start"]:
+        return True
+    if cmd in AUTOSTART_CMDS:
+        return autostarts(env)
+    return False
 
 
 def merge(a, b):
@@ -764,28 +861,33 @@ def walk_items(items, env, chain, seen, past):
 
 def walk_command(seg, env, chain, seen, past):
     """first_path for one command reached with `past`: (hits, past, env).
-    A command name, or a `run` target, that is an expansion nothing
-    resolves may run anything: the walk runs past it, uncertain."""
+    Every hand-off (handoff) is an unauthenticated hit. A command name, or
+    a `run` target, that is an expansion nothing resolves, an abbreviation
+    of a hand-off, run or setter, or a menu may run anything: the walk runs
+    past it, uncertain, and no variable is known after it. boot and bootd
+    run bootcmd."""
     hits, nxt, out = [], None, None
     for s, cert, alias in expand_head(seg, env, seen):
         cert = past and cert
-        words = shell_words(s)
+        words, e = hush_locals(shell_words(s), env, cert)
         plain = [w for w, _d in words]
-        p, e = cert, env
+        p = cert
         if alias:
             h, p, e = first_path_text(s, env, chain, seen | {alias}, cert)
             hits += h
+        elif not plain:
+            pass
         elif authenticates(plain):
             hits.append(("ahab", s, chain, cert))
             p = None
-        elif plain and plain[0] in UNAUTH_CMDS:
+        elif handoff(plain, e):
             hits.append(("unauth", plain[0], chain, cert))
             p = None
-        elif plain and plain[0] in END_CMDS:
+        elif plain[0] in END_CMDS:
             p = None
-        elif words and words[0][1]:
-            p = False
-        elif plain and plain[0] == "run":
+        elif words[0][1] or abbreviates(plain[0]) or plain[0] in RUNS_ANY:
+            p, e = False, env_reload(e)
+        elif plain[0] == "run":
             for var, dyn in words[1:]:
                 if p is None:
                     break
@@ -794,33 +896,108 @@ def walk_command(seg, env, chain, seen, past):
                     continue
                 h, p, e = first_path(var, e, chain, seen, p)
                 hits += h
+        elif plain[0] in ("boot", "bootd"):
+            if "bootcmd" in seen or env_lookup(e, "bootcmd") is None:
+                p = False
+            else:
+                h, p, e = first_path("bootcmd", e, chain, seen, p)
+                hits += h
         else:
-            e = env_effect(words, env, cert)
+            if handoff(plain, e) is None:
+                p = False
+            e = env_effect(words, e, cert)
         if p is not None:
             nxt, out = merge(nxt, p), env_merge(out, e)
     return hits, nxt, (env if out is None else out)
 
 
-def raw_boot_in(value, env):
-    """True when a command string boots with booti/bootz/bootm off ${cntr_addr},
-    directly or through a ${var} alias of any value."""
+def commands(value, env, seen=frozenset()):
+    """Every command a command string may run, its ${var} command name
+    expanded with each value the variable may hold, through aliases:
+    shell_words lists with leading hush assignments dropped, or None for a
+    command whose name is an expansion not followed. An unset variable
+    expands to nothing: the next word is the command name."""
     for seg in split_commands(value):
-        for s, _cert, _alias in expand_head(seg, env, set()):
-            words = s.split()
-            if words and words[0] in RAW_BOOT_CMDS:
-                if not CNTR_ADDR_RE.fullmatch(words[1] if len(words) > 1 else ""):
-                    return True
-    return False
+        words, _e = hush_locals(shell_words(seg), env, False)
+        if not words:
+            continue
+        m = HEAD_RE.fullmatch(words[0][0]) if words[0][1] else None
+        if m is None:
+            yield words
+            continue
+        name, glued = m.groups()
+        if name in seen:
+            yield None
+            continue
+        tail = glued + " " + " ".join(w for w, _d in words[1:])
+        for v, _c in env_lookup(env, name) or [("", True)]:
+            if v is None:
+                yield None
+            else:
+                yield from commands(v.strip() + tail, env, seen | {name})
+
+
+def raw_boot_in(value, env):
+    """'raw' when a command string starts code with no AHAB check (a
+    booti/bootz/bootm off anything but ${cntr_addr}, a JUMP_CMDS command,
+    cpu release, rproc start, or a load with autostart yes), directly or
+    through a ${var} command name of any value; 'unknown' when a command
+    name is an expansion whose value is not followed, or an abbreviation of
+    a hand-off; None otherwise."""
+    state = None
+    for words in commands(value, env):
+        if words is None or words[0][1] or abbreviates(words[0][0]):
+            state = state or "unknown"
+            continue
+        plain = [w for w, _d in words]
+        got = False if plain[0] in UNAUTH_CMDS else handoff(plain, env)
+        if got:
+            return "raw"
+        if got is None:
+            state = state or "unknown"
+    return state
+
+
+def wide_env(env):
+    """`env` with every value a run-time writer anywhere in it may give a
+    variable (an assignment that may or may not run), read again until no
+    new value appears; eight rounds without that end may change anything.
+    A command whose name is an expansion not followed may change anything."""
+    wide = dict(env)
+    wide[UNSET_EMPTY] = ("", True, [])
+    for _round in range(8):
+        new = wide
+        for name in sorted(wide):
+            for v, _c in wide[name][2]:
+                for seg in split_commands(v or ""):
+                    _w, new = hush_locals(shell_words(seg), new, False)
+                for words in commands(v or "", wide):
+                    if words is None or words[0][1] or abbreviates(words[0][0]):
+                        new = env_reload(new)
+                    else:
+                        new = env_effect(words, new, False)
+        if new == wide:
+            return wide
+        wide = new
+    return env_reload(wide)
 
 
 def raw_boots(env):
-    """Variables that, in any value they may hold, boot an image with
-    booti/bootz/bootm off ${cntr_addr}. A value that is the bare command (an
-    alias such as kboot=booti) boots nothing itself; the variables that use
-    it are listed."""
-    return [name for name in sorted(env)
-            if any(v.strip() not in RAW_BOOT_CMDS and raw_boot_in(v, env)
-                   for v, _c in env[name][2])]
+    """(raw, unknown): the variables that, in any value they may hold at run
+    time (wide_env), start code with no AHAB check, and the others with a
+    command name whose value is not followed. A value that is the bare
+    command (an alias such as kboot=booti) boots nothing itself; the
+    variables that use it are listed."""
+    wide = wide_env(env)
+    raw, unknown = [], []
+    for name in sorted(n for n in wide if n not in (ANY_VAR, UNSET_EMPTY)):
+        states = {raw_boot_in(v, wide) for v, _c in wide[name][2]
+                  if v is not None and v.strip() not in RAW_BOOT_CMDS + JUMP_CMDS}
+        if "raw" in states:
+            raw.append(name)
+        elif "unknown" in states:
+            unknown.append(name)
+    return raw, unknown
 
 
 def env_items(env, look, incomplete=False):
@@ -867,9 +1044,12 @@ def env_items_read(env, look):
             state = "UNKNOWN"
         rows.append((state, "env:bootcmd-order", got, "AHAB-path-first", "5.3", 4))
 
-    raw = raw_boots(env)
-    rows.append(("OPEN" if raw else "CLOSED", "env:raw-boot",
-                 ",".join(raw) if raw else "none", "none", "5.3", 4))
+    raw, unknown = raw_boots(env)
+    if raw:
+        rows.append(("OPEN", "env:raw-boot", ",".join(raw), "none", "5.3", 4))
+    else:
+        rows.append(("UNKNOWN" if unknown else "CLOSED", "env:raw-boot",
+                     ",".join(unknown) if unknown else "none", "none", "5.3", 4))
     return rows
 
 
