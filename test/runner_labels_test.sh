@@ -820,4 +820,109 @@ rawfile "$yes_dup"
 run bash -c "cd '$work' && python3 -I mut-safe.py"
 check "mutant safe: the yes:/on: collapse slips through, so the strict loader is what refuses it" 0 "OK:"
 
+# ci-template v1.65 (#347, handbook #159): preflight's runs-on is the v1.63
+# expression under CI_RUNNER_POOL == 'balanced', ubuntu-latest otherwise. This
+# repository pins that expression by digest (PRE_SELECT_SHA256) and accepts it in
+# ci.yml's preflight job alone; every other place, or any other text, is (a).
+# v1.66 (#347, handbook #172): the same, with ubuntu-latest for a push to main
+# with the main-only labels set and merge_group placed as a same-repository pull
+# request; the digest moved with it.
+pre66=$(python3 -I -c '
+import re, sys
+m = re.search(r"\n    runs-on: (\$\{\{ vars\.CI_RUNNER_POOL == .balanced. && .*\}\})   # v1\.66\n", open(sys.argv[1]).read())
+print(m.group(1) if m else "")
+' "$ROOT/.github/workflows/ci.yml")
+if [ -n "$pre66" ]; then
+	pass "ci.yml: preflight's runs-on is the v1.66 form"
+else
+	fail "ci.yml: preflight's runs-on is the v1.66 form" "no '    runs-on: \${{ vars.CI_RUNNER_POOL == 'balanced' && ... }}   # v1.66' line"
+fi
+resetwf
+stepcmd
+check "v1.66: the real ci.yml with its pool-reading preflight passes" 0 "OK:"
+FIXNAME=ci.yml fixture "$pre66"
+check "v1.66: the preflight expression on another ci.yml job is refused" 1 "(a) its runs-on holds an expression"
+fixture "$pre66"
+check "v1.66: the preflight expression outside ci.yml is refused" 1 "(a) its runs-on holds an expression"
+resetwf
+pre66_ne=$(printf '%s' "$pre66" | python3 -I -c 'import sys; print(sys.stdin.read().replace("== '"'"'balanced'"'"'", "!= '"'"'balanced'"'"'", 1))')
+ci_edit "    runs-on: $pre66   # v1.66" "    runs-on: $pre66_ne   # v1.66"
+if cmp -s "$ROOT/.github/workflows/ci.yml" "$work/.github/workflows/ci.yml"; then
+	echo "FAIL fixture is identical to ci.yml: the preflight edit did not apply"
+	exit 1
+fi
+stepcmd
+check "v1.66: preflight self-hosted with the pool unset (== turned !=) is refused" 1 "ci.yml:preflight: (a) its runs-on holds an expression"
+resetwf
+# The v1.65 form (the main-only label spliced in, merge_group hosted) is no
+# longer the pinned expression: it is refused on ci.yml's preflight.
+pre65=$(printf '%s' "$pre66" | python3 -I -c '
+import sys
+s = sys.stdin.read()
+s = s.replace("vars.CI_MAIN_RUNNER_LABEL_DOCKER && '"'"'ubuntu-latest'"'"'", "vars.CI_MAIN_RUNNER_LABEL_DOCKER && fromJSON(format('"'"'[\"self-hosted\",\"linux\",\"x64\",\"{0}\"]'"'"', vars.CI_MAIN_RUNNER_LABEL))", 1)
+s = s.replace(" || github.event_name == '"'"'merge_group'"'"')", ")", 1)
+print(s)')
+ci_edit "    runs-on: $pre66   # v1.66" "    runs-on: $pre65   # v1.65"
+if cmp -s "$ROOT/.github/workflows/ci.yml" "$work/.github/workflows/ci.yml"; then
+	echo "FAIL fixture is identical to ci.yml: the v1.65 preflight edit did not apply"
+	exit 1
+fi
+stepcmd
+check "v1.66: the v1.65 preflight expression is refused" 1 "ci.yml:preflight: (a) its runs-on holds an expression"
+resetwf
+# The template's parts L6 and L7, on this repository's checker: the real
+# preflight in each of the eight states for each event. Unset pool:
+# ubuntu-latest everywhere (v1.64). Balanced: v1.63's table, but ubuntu-latest
+# for a push to main with the main-only labels set (v1.66), and merge_group
+# placed as a same-repository pull request (v1.66). L7: a hostile
+# CI_MAIN_RUNNER_LABEL is never spliced into preflight's labels.
+run python3 -I - "$work/step.py" "$ROOT/.github/workflows/ci.yml" <<'PY'
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+ns = {"__name__": "rl_defs"}
+exec(src.split("\nROOT = os.path.abspath(", 1)[0], ns)
+doc = ns["load_workflow"](open(sys.argv[2], encoding="utf-8").read())
+ro = doc["jobs"]["preflight"]["runs-on"]
+BIG = ["self-hosted", "linux", "x64", "bigdisk"]
+HOSTED = ["ubuntu-latest"]
+events = (("push to main", "push", "refs/heads/main", None),
+          ("same-repository pull_request", "pull_request", "refs/pull/1/merge", "o/r"),
+          ("fork pull_request", "pull_request", "refs/pull/1/merge", "fork/r"),
+          ("merge_group", "merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc", None),
+          ("schedule", "schedule", "refs/heads/main", None),
+          ("workflow_dispatch on main", "workflow_dispatch", "refs/heads/main", None),
+          ("push of another branch", "push", "refs/heads/feature", None),
+          ("same-repository pull_request_target", "pull_request_target", "refs/heads/main", "o/r"))
+want = {("bal-unset", "push to main"): BIG, ("bal-unset", "same-repository pull_request"): BIG,
+        ("bal-main", "same-repository pull_request"): BIG,
+        ("bal-unset", "merge_group"): BIG, ("bal-main", "merge_group"): BIG}
+sels = ns["PRE_SELS"]
+bad = [f"{sel}, {label}: {got}" for sel in sels for label, ev, ref, head in events
+       if (got := ns["runs_on_labels"](ro, ev, ref, head, sel)) != want.get((sel, label), HOSTED)]
+saved = dict(ns["MAIN_SET"])
+try:
+    for val in ('x","gpu', 'a\\b', 'UPPER', ''):
+        ns["MAIN_SET"]["vars.ci_main_runner_label"] = val
+        for sel in sels:
+            for label, ev, ref, head in events:
+                try:
+                    got = ns["runs_on_labels"](ro, ev, ref, head, sel)
+                except ValueError as e:
+                    bad.append(f"L7 {val!r}, {sel}, {label}: cannot be read ({e})")
+                    continue
+                if got is None or (val and any(val in g for g in got)):
+                    bad.append(f"L7 {val!r}, {sel}, {label}: {got}")
+                if sel in ("bal-main", "bal-main-set") and label == "push to main":
+                    w = (BIG if sel == "bal-main" else HOSTED) if val == "" else HOSTED
+                    if got != w:
+                        bad.append(f"L7 {val!r}, {sel}, push to main: {got}, wanted {w}")
+                elif got != want.get((sel, label), HOSTED):
+                    bad.append(f"L7 {val!r}, {sel}, {label}: {got}, wanted {want.get((sel, label), HOSTED)}")
+finally:
+    ns["MAIN_SET"].clear()
+    ns["MAIN_SET"].update(saved)
+print(f"states={len(sels)} bad={bad}")
+sys.exit(0 if len(sels) == 8 and not bad else 1)
+PY
+check "v1.66 L6/L7: preflight hosted with the pool unset; balanced, bigdisk as v1.65, ubuntu-latest for main with the main-only labels, merge_group as a same-repository pull request; no label spliced, in all eight states" 0 "states=8 bad=[]"
 finish
