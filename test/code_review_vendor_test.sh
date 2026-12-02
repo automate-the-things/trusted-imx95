@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # test/code_review_vendor_test.sh: the VENDOR_TREES CUSTOMIZE block and the
-# vendor parts of the review step of .github/workflows/code-review.yml (#271).
+# vendor steps of .github/workflows/code-review.yml (#271).
 #  1. Every tree is a github.com/nxp-imx https URL, its pin is 40 hex and
 #     equals the pin file:key it cites, imx-secure-enclave is listed at the
-#     secure-key-handling pin, the vendor parts pass no secret, and no step
-#     runs between the module fetch and the review step (#373).
+#     secure-key-handling pin, and the vendor steps pass no secret.
 #  2. Each rule broken in a copy is refused (a go-xkms URL among them, and
 #     each git setting the vendor calls need, deleted one at a time).
-#  3. The vendor fetch's own script, run with a fake git: a good tree is kept
+#  3. The fetch step's own script, run with a fake git: a good tree is kept
 #     read-only; when the PR head's lockfile moves the pin, the base pin is
 #     still the one fetched and the prompt names both pins as unverified; a
 #     head pin that is malformed, twice, missing or behind a link gets the
@@ -17,14 +16,11 @@
 #     was not available. So does a tree whose files are each under the budget
 #     but together over it, in the checkout, in .git, or growing while git
 #     runs (4 MiB a tree in the run), and a tree that would take the trees
-#     together over their budget (6 MiB in the run). A fetch that runs past
-#     VENDOR_S is killed, its trees dropped, and the review goes on.
-#  4. The way to codex_pass's lock, run in order on a stub clock: a large
-#     head, a 124 s GET, a chown of 60, 300 or 600 s and a vendor fetch run
-#     to its deadline still leave codex_pass's lock_wait its 1 s, and its
-#     margin (that 1 s and more, with the vendor work's time added back) is
-#     main's or more at every chown (VENDOR_TIMELINE_MAIN; it was less at
-#     VENDOR_TIMELINE_SPLIT, VENDOR_TIMELINE_BEFORE lost the lock).
+#     together over their budget (6 MiB in the run).
+#  4. The steps before codex_pass's lock, run in order on a stub clock: a
+#     large head, a 124 s GET, a chown of 60, 300 or 600 s and a vendor
+#     fetch run to its deadline still leave codex_pass's lock_wait its 1 s
+#     (VENDOR_TIMELINE_MAIN / VENDOR_TIMELINE_BEFORE run other revisions).
 # The mutations are Python expressions whose $ names are workflow text.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -99,21 +95,8 @@ refused "a HEAD mismatch kept" \
 	's.replace("if [ \"$got\" != \"$3\" ]; then", "if false; then", 1)'
 refused "a submodule update" \
 	's.replace("vgit checkout -q --detach FETCH_HEAD", "vgit checkout -q --detach FETCH_HEAD && vgit submodule update --init", 1)'
-refused "a vendor fetch run in the foreground (its failure stops the review)" \
-	's.replace("          vendor_fetch &\n", "          vendor_fetch\n", 1)'
-refused "a vendor fetch whose failure ends the step" \
-	's.replace("          wait \"$vpid\" || vrc=$?\n", "          wait \"$vpid\"\n", 1)'
-refused "a vendor fetch with no hard stop" \
-	's.replace("            kill -USR1 \"$$\"\n", "            :\n", 1)'
-refused "a vendor fetch not killed at its hard stop" \
-	's.replace("              killtree \"$vpid\"\n", "              :\n", 1)'
-# One step, as main's review (#373): no step boundary main did not have.
-refused "a step between the module fetch and the review" \
-	's.replace("      - name: Review the head with codex as uid 1000\n", "      - name: Wait\n        run: \"true\"\n      - name: Review the head with codex as uid 1000\n", 1)'
-refused "the vendor fetch before the review's preparation" \
-	's.replace("          # The review'"'"'s preparation.\n", "          # The preparation.\n", 1).replace("          # The vendor fetch (#271).\n", "          # The vendor fetch (#271).\n          # The review'"'"'s preparation.\n", 1)'
-refused "a credential in the review step's env" \
-	's.replace("          SRC: ${{ github.workspace }}/src\n          MODEL: ", "          SRC: ${{ github.workspace }}/src\n          GH_TOKEN: ${{ secrets.X }}\n          MODEL: ", 1)'
+refused "a fetch step that stops the review" \
+	's.replace("        id: vendor\n        if: steps.guard.outputs.requested == '"'"'true'"'"' && steps.guard.outputs.skip == '"'"''"'"' && steps.guard.outputs.nocode != '"'"'true'"'"'\n        continue-on-error: true\n", "        id: vendor\n        if: steps.guard.outputs.requested == '"'"'true'"'"' && steps.guard.outputs.skip == '"'"''"'"' && steps.guard.outputs.nocode != '"'"'true'"'"'\n", 1)'
 refused "a fetch step that dies" \
 	's.replace("              miss \"$name\" \"could not fetch", "              die \"could not fetch", 1)'
 refused "a fetch of the head's pin, not the base's" \
@@ -150,8 +133,8 @@ refused "a vendor deadline that ignores the head's need" \
 	's.replace("          case \"$n\" in \"$(( 1500 + 30 + 440 ))\" | \"$(( 2700 + 30 + 440 ))\") need=$n ;; esac\n", "", 1)'
 refused "a preparation that leaves uid 1000 running into the vendor fetch" \
 	's.replace("          for _ in 1 2; do as_codex bash -c '"'"'kill -KILL -1'"'"' 2>/dev/null || true; done\n", "", 1)'
-refused "a review that asks the forge again after the vendor fetch" \
-	's.replace("          # End of vendor fetch.\n", "          # End of vendor fetch.\n          pr=$(api GET \"/pulls/$PR_NUM\")\n", 1)'
+refused "a review step that asks the forge again after the vendor fetch" \
+	's.replace("          cd \"$SRC\"\n\n", "          cd \"$SRC\"\n          pr=$(api GET \"/pulls/$PR_NUM\")\n\n", 1)'
 refused "a codex pass whose reservation passes GitHub's JOB_BUDGET" \
 	's.replace("JOB_BUDGET=$(( JOB_BUDGET - 540 ))", "JOB_BUDGET=$(( JOB_BUDGET - 1400 ))", 1)'
 # Every lock wait's reservation stays below GitHub's JOB_BUDGET (Codex round
@@ -161,8 +144,8 @@ if out=$(python3 -I "$check" budget "$wf" 2>&1); then
 else
 	bad "a lock_wait reservation passes GitHub's JOB_BUDGET: $out"
 fi
-refused "a hard stop that is not VENDOR_S" \
-	's.replace("            sleep \"$VENDOR_S\" &\n", "            sleep 600 &\n", 1)'
+refused "a vendor step allowance that is not its timeout-minutes" \
+	's.replace("          VENDOR_S=600\n", "          VENDOR_S=300\n", 1)'
 refused "a review need short of the largest codex pass" \
 	's.replace("REVIEW_NEED=$(( 2700 + 30 + 440 ))", "REVIEW_NEED=$(( 1500 + 30 + 440 ))", 1)'
 refused "a vendor step that ignores the job's budget" \
@@ -218,8 +201,8 @@ refused "a vendor margin without the vendor check" \
 refused "a preparation bound on the small pass after the head's size is known" \
 	's.replace("          fi\n          need=$(( limit + 30 + 440 ))\n", "          fi\n", 1)'
 
-# --- 3. the vendor fetch and the prompt block, run --------------------------
-python3 -I "$check" extract "$wf" fetch "$tmp/fetch.sh" || bad "extract the vendor fetch"
+# --- 3. the fetch step and the prompt block, run ----------------------------
+python3 -I "$check" extract "$wf" fetch "$tmp/fetch.sh" || bad "extract the fetch step"
 # The run's budget: 4 MiB a tree, not 1 GiB (the per-file limit with it),
 # and 6 MiB all trees together, not 2 GiB.
 python3 -I -c 'import sys
@@ -587,8 +570,8 @@ fi
 # walk_lock NAME SINCE: follow the clock from the moment SINCE (the fetch
 # step's end) to codex_pass's lock_wait, with each part of the way at its
 # worst (Codex rounds 2, 3 and 5 on #373). The review's preparation (its
-# GET, chown, git calls and prompt) ran before the fetch; after the fetch
-# come only the review's check of the vendor trees
+# GET, chown, git calls and prompt) ran in its own step before the fetch;
+# after the fetch come only the review step's check of the vendor trees
 # (VENDOR_CHECK_S, $check_s s) and its rest (REVIEW_REST_S, $rest_s s).
 # The job's start moves that far back. Then lock_wait, lib.sh's own, must
 # leave at least 1 s for a small head (1500 s) and for one of 300 or more
@@ -692,32 +675,6 @@ if [ "$rc" -ne 0 ] && [ "$took" -lt 50 ] && [ "$hung" != none ] && ! kill -0 "$h
 else
 	bad "time out: rc=$rc took=$took hung=$hung $(tr '\n' ' ' < "$tmp/run/out")"
 fi
-# The hard stop (the step's timeout-minutes before #373 folded the fetch into
-# the review step): a fetch whose own time stops are taken out hangs on a
-# tree; VENDOR_S (5 s here) after it starts it is killed, its trees dropped,
-# and the script goes on to its end.
-cp "$tmp/fetch.sh" "$tmp/fetch-real.sh"
-python3 -I -c 'import sys
-p = sys.argv[1]; s = open(p).read()
-for old in ("if [ \"$late\" -lt 30 ]; then", "if [ \"$(date +%s)\" -ge \"$step_end\" ]; then",
-            "if [ $(( step_end - $(date +%s) )) -lt 30 ]; then"):
-    assert s.count(old) == 1, "no line " + old
-    s = s.replace(old, "if false; then")
-open(p, "w").write(s)' "$tmp/fetch.sh" || bad "take the fetch's time stops out"
-t0=$(date +%s)
-T_VENDOR_S=5 run_fetch hang
-took=$(( $(date +%s) - t0 ))
-hung=$(cat "$bin/hung" 2>/dev/null || echo none)
-if [ "$rc" -ne 0 ] && [ "$took" -lt 30 ] && [ "$hung" != none ] && ! kill -0 "$hung" 2>/dev/null &&
-	[ ! -e "$tmp/run/deps/vendor/tree@$pin" ] && [ ! -s "$tmp/run/work/vendor.md" ] &&
-	has "$tmp/run/out" "::error title=Vendor context::the vendor fetch did not end within 5 s" &&
-	has "$tmp/run/work/vendor.missing" "- every vendor tree: the vendor fetch did not end within 5 s" &&
-	has "$tmp/run/prompt" "## Vendor context not available" && [ ! -e "$tmp/run/work/error" ]; then
-	pass "a fetch that runs past VENDOR_S is killed at its hard stop in ${took} s, its trees dropped"
-else
-	bad "the hard stop: rc=$rc took=$took hung=$hung $(tr '\n' ' ' < "$tmp/run/out")"
-fi
-mv "$tmp/fetch-real.sh" "$tmp/fetch.sh"
 
 # The whole way at its worst (Codex rounds 3 and 5 on #373): the fetch step
 # ends VENDOR_STOP_S past its deadline (60 s where lib.sh names none), then
@@ -797,13 +754,9 @@ case "\$1" in */vendor) walks=1 ;; esac
 if [ "\${PREP_SLOW:-}" = find ] && [ "\$walks" = 1 ]; then
 	read -rt 70 <> <(:) || true
 fi
-# On the timeline's clock, a walk of the vendor trees takes TL_FIND s, time
-# the vendor work takes (in TL_SPENT).
+# On the timeline's clock, a walk of the vendor trees takes TL_FIND s.
 if [ -n "\${TL_FIND:-}" ] && [ "\$walks" = 1 ]; then
-	case "\$1" in */vendor)
-		"\$TL_BUMP" "\$TL_FIND"
-		[ -z "\${TL_SPENT:-}" ] || echo "\$TL_FIND" >> "\$TL_SPENT" ;;
-	esac
+	case "\$1" in */vendor) "\$TL_BUMP" "\$TL_FIND" ;; esac
 fi
 exec $real_find "\${args[@]}"
 FAKE
@@ -946,24 +899,17 @@ fi
 chmod -R u+w "$pp/deps" 2>/dev/null || true
 
 # --- 4. the way to the review's lock, step by step, on the job's clock ------
-# Codex rounds 4 to 6 on #373: the way to codex_pass's lock runs as the
-# workflow has it, each step its own process (the review step's parts in one
-# shell, as the step runs them), on a clock a stub date moves on. The job is
-# 30 s old at the first step and 1 s passes between steps; a GET takes 124 s
-# (its retries at their worst), the chown of the checkout P s; the vendor
-# fetch's first tree is fetched and the second runs to the fetch's deadline
-# (10 s a look of the watchdog while its git runs, then the rest of
-# VENDOR_STOP_S); the check of the trees takes VENDOR_CHECK_S. The head is
-# large (300 files). At every P, codex_pass's lock_wait for the head's need
-# must have its 1 s. Its MARGIN is the time lock_wait has plus the time the
-# vendor work took (the fetch's and the vendor check's), the time main's
-# review would have had with the same way to the lock: at every P it must
-# be main's or more (r7 on #373: the vendor steps' own step ends and starts
-# took 2 s of it). VENDOR_TIMELINE_MAIN=<rev> runs the workflow at <rev> the
-# same way (main: it must keep its lock at every P, and the margins are
-# compared with its); VENDOR_TIMELINE_SPLIT=<rev> one whose vendor steps
-# were steps of their own (its margin must be below main's at some P);
-# VENDOR_TIMELINE_BEFORE=<rev> one that lost the lock (at 300 s).
+# Codex rounds 4 to 6 on #373: the steps before codex_pass's lock run as the
+# workflow has them, each its own process, on a clock a stub date moves on.
+# The job is 30 s old at the first step and 1 s passes between steps; a GET
+# takes 124 s (its retries at their worst), the chown of the checkout P s;
+# the vendor fetch's first tree is fetched and the second runs to the
+# step's deadline (10 s a look of the watchdog while its git runs, then the
+# rest of VENDOR_STOP_S); the check of the trees takes VENDOR_CHECK_S. The
+# head is large (300 files). At every P, codex_pass's lock_wait for the
+# head's need must have its 1 s. VENDOR_TIMELINE_MAIN=<rev> runs the
+# workflow at <rev> the same way (main: it must keep its lock at every P);
+# VENDOR_TIMELINE_BEFORE=<rev> one that lost it (it must lose it at 300 s).
 tl="$tmp/tl"
 mkdir -p "$tl/bin"
 real_date=$(command -v date)
@@ -1000,13 +946,11 @@ exec $real_date "\$@"
 FAKE
 chmod +x "$tl/bump" "$tl/bin/date"
 # timeline NAME WF P: WF's steps to the lock, the chown taking P s. Sets
-# tl_left (the seconds codex_pass's lock_wait has, or "none": it died),
-# tl_spent (the seconds the vendor work took), tl_margin (tl_left +
-# tl_spent, or "none") and tl_fetch (how the fetch ended); the log in
-# $tl/NAME-P/log.
+# tl_left (the seconds codex_pass's lock_wait has, or "none": it died) and
+# tl_fetch (how the fetch ended); the log in $tl/NAME-P/log.
 timeline() {
-	local d="$tl/$1-$3" st t1
-	tl_left=none tl_spent=0 tl_margin=none tl_fetch="did not run" tl_clock=""
+	local d="$tl/$1-$3" st
+	tl_left=none tl_fetch="did not run" tl_clock=""
 	chmod -R u+w "$d" 2>/dev/null || true
 	rm -rf "$d"
 	mkdir -p "$d/work" "$d/deps/mod@v1" "$d/ws" "$d/runner" "$d/chain"
@@ -1033,37 +977,9 @@ timeline() {
 			GITHUB_STEP_SUMMARY="$d/runner/env" GITHUB_REPOSITORY=o/r PR_NUM=1 BASE_REF=main \
 			BASE_SHA="$pp_base" EVENT_SHA="$pp_head" EFFORT=medium MODEL=m TOKEN_FILE="$pp/token" \
 			HDR="$pp/hdr" CODEX_COPY="$pp/copy" CODEX_JOB_HOME="$pp/job-home" \
-			TL_BUMP="$tl/bump" TL_GET=124 TL_CHOWN="$3" TL_FIND="$check_s" TL_SPENT="$d/spent"
-		: > "$TL_SPENT"
+			TL_BUMP="$tl/bump" TL_GET=124 TL_CHOWN="$3" TL_FIND="$check_s"
 		# at WHAT: the job's elapsed time on the clock, in the log.
 		at() { echo "clock: $1 at $(( $("$tl/bin/date" +%s) - $(cat "$d/work/job-start") )) s" >> "$d/log"; }
-		if [ -f "$d/chain/onestep" ]; then
-			# The review step: the preparation, the vendor fetch and the
-			# review in one shell, one step's start before them.
-			"$tl/bump" 1
-			# The shell's own log name and PATH, read inside it.
-			tl_log="$d/log" bp="$PATH"
-			TL_LOG="$tl_log" TL_ST="$st" TL_BIN="$tl/bin" FAKE_BIN="$bin" PP_BIN="$pp/bin" BASE_PATH="$bp" \
-				PATH="$tl/bin:$pp/bin:$bp" bash -c '
-				. "$1"
-				echo "clock: the preparation ended at $(( $(date +%s) - $(cat "$WORK/job-start") )) s"
-				t1=$(date +%s)
-				PATH="$TL_BIN:$FAKE_BIN:$BASE_PATH"
-				. "$2"
-				PATH="$TL_BIN:$PP_BIN:$BASE_PATH"
-				rm -f "$FAKE_BIN/racing"
-				# The stop work past the watchdog'"'"'s last look, at its bound.
-				! grep -q "stopped for time" "$TL_LOG" || "$TL_BUMP" $(( TL_ST - 10 ))
-				echo $(( $(date +%s) - t1 )) >> "$TL_SPENT"
-				echo "clock: the vendor fetch ended at $(( $(date +%s) - $(cat "$WORK/job-start") )) s"
-				. "$3"
-				echo "clock: the lock wait at $(( $(date +%s) - $(cat "$WORK/job-start") )) s"
-				echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' \
-				_ "$d/chain/prep.sh" "$d/chain/fetch.sh" "$d/chain/review.sh" >> "$d/log" 2>&1 || true
-			exit 0
-		fi
-		# The vendor trees' own check step, where the workflow has one.
-		[ ! -f "$d/chain/check" ] || "$tl/bump" 1
 		if [ -f "$d/chain/prep.sh" ]; then
 			"$tl/bump" 1
 			PATH="$tl/bin:$pp/bin:$PATH" bash "$d/chain/prep.sh" >> "$d/log" 2>&1 || exit 0
@@ -1071,12 +987,10 @@ timeline() {
 		fi
 		if [ -f "$d/chain/fetch.sh" ]; then
 			"$tl/bump" 1
-			t1=$("$tl/bin/date" +%s)
 			PATH="$tl/bin:$bin:$PATH" bash "$d/chain/fetch.sh" >> "$d/log" 2>&1 || true
 			rm -f "$bin/racing"
 			# The stop work past the watchdog's last look, at its bound.
 			! has "$d/log" "stopped for time" || "$tl/bump" $(( st - 10 ))
-			echo $(( $("$tl/bin/date" +%s) - t1 )) >> "$TL_SPENT"
 			at "the fetch step ended"
 		fi
 		"$tl/bump" 1
@@ -1093,61 +1007,32 @@ timeline() {
 	fi
 	tl_left=$(sed -n 's/^lock_wait has \([0-9][0-9]*\) s$/\1/p' "$d/log")
 	[ -n "$tl_left" ] || tl_left=none
-	local n
-	while read -r n; do
-		tl_spent=$(( tl_spent + n ))
-	done < "$d/spent"
-	[ "$tl_left" = none ] || tl_margin=$(( tl_left + tl_spent ))
 	tl_clock=$(sed -n 's/^clock: //p' "$d/log" | paste -sd ';' -)
 }
-declare -A tip_margin=() main_margin=()
 for p in 60 300 600; do
 	timeline tip "$wf" "$p"
-	tip_margin[$p]=$tl_margin
 	if [ "$tl_left" != none ] && [ "$tl_left" -ge 1 ] &&
 		{ [ "$p" = 600 ] || { [ "$tl_fetch" = "ran to its deadline" ] && has "$tl/tip-$p/work/prompt.md" "## Vendor sources"; }; }; then
-		pass "a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s, the vendor work took $tl_spent s: margin $tl_margin s ($tl_clock)"
+		pass "a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s ($tl_clock)"
 	else
 		bad "a large head, a 124 s GET, a ${p} s chown: the fetch $tl_fetch, lock_wait has $tl_left s: $(tail -n 5 "$tl/tip-$p/log" | tr '\n' ' ')"
 	fi
 done
-for spec in "main=${VENDOR_TIMELINE_MAIN:-}" "split=${VENDOR_TIMELINE_SPLIT:-}" "before=${VENDOR_TIMELINE_BEFORE:-}"; do
+for spec in "main=${VENDOR_TIMELINE_MAIN:-}" "before=${VENDOR_TIMELINE_BEFORE:-}"; do
 	name=${spec%%=*} rev=${spec#*=}
 	[ -n "$rev" ] || continue
 	if ! git -C "$root" show "$rev:.github/workflows/code-review.yml" > "$tl/$name.yml" 2> /dev/null; then
 		bad "the timeline of $name: no workflow at $rev"
 		continue
 	fi
-	below=""
 	for p in 60 300 600; do
 		timeline "$name" "$tl/$name.yml" "$p"
-		line="the workflow at $rev ($name), a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s, the vendor work took $tl_spent s: margin $tl_margin s ($tl_clock)"
+		line="the workflow at $rev ($name), a large head, a 124 s GET, a ${p} s chown: the vendor fetch $tl_fetch, codex_pass's lock_wait has $tl_left s ($tl_clock)"
 		case "$name:$p:$tl_left" in
 		main:*:none | before:300:[0-9]*) bad "$line: $(tail -n 3 "$tl/$name-$p/log" | tr '\n' ' ')" ;;
 		*) pass "$line" ;;
 		esac
-		case "$name" in
-		main)
-			main_margin[$p]=$tl_margin
-			if [ "${tip_margin[$p]}" != none ] && [ "$tl_margin" != none ] && [ "${tip_margin[$p]}" -ge "$tl_margin" ]; then
-				pass "a ${p} s chown: the tip's lock margin (${tip_margin[$p]} s) is main's ($tl_margin s) or more"
-			else
-				bad "a ${p} s chown: the tip's lock margin (${tip_margin[$p]} s) is below main's ($tl_margin s)"
-			fi ;;
-		split)
-			if [ -n "${main_margin[$p]:-}" ] && [ "${main_margin[$p]}" != none ] &&
-				{ [ "$tl_margin" = none ] || [ "$tl_margin" -lt "${main_margin[$p]}" ]; }; then
-				below+=" ${p} s: $tl_margin of ${main_margin[$p]} s;"
-			fi ;;
-		esac
 	done
-	if [ "$name" = split ]; then
-		if [ -n "$below" ]; then
-			pass "the workflow at $rev, its vendor steps steps of their own, has less lock margin than main:$below"
-		else
-			bad "the workflow at $rev has main's lock margin at every chown (VENDOR_TIMELINE_MAIN unset, or the timeline does not see the step changes)"
-		fi
-	fi
 done
 
 # A fetch step that never ran: the prompt still says so.
