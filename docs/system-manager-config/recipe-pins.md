@@ -31,15 +31,28 @@ tests, and nothing would say so. The check makes that drift a FAIL.
 The parser covers the part of BitBake syntax these files use:
 
 - It joins backslash continuations and drops comments. It skips shell and python function bodies.
-  Anonymous python (`python () {` or `python __anonymous () {`) is the exception: BitBake runs it
-  while parsing and it can set any variable, so the check, which never evaluates python, fails on
-  it (see layer-override and parse below).
+  Python that BitBake runs while parsing is the exception, because it can set any variable and
+  the check never evaluates python: anonymous python in any header form (`python () {`,
+  `python(){`, `python __anonymous () {`, with or without `fakeroot`), an event handler named by
+  `addhandler`, and inline python (`${@...}`) in a `:=` assignment. The check fails on each (see
+  layer-override and parse below).
 - It reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.` in parse order. It also follows
-  `require` and `include` of files inside the given trees: first the including file's directory,
-  then every layer root (a directory holding `conf/layer.conf`).
+  `require` and `include` (first the including file's directory, then every layer root, a
+  directory holding `conf/layer.conf`) and `include_all`.
+- It reads inherited classes where BitBake does: `inherit` looks for
+  `classes-recipe/<name>.bbclass`, then `classes/<name>.bbclass`, in every layer root, and reads
+  each class once per recipe. Classes named by `inherit_defer` or `BB_DEFER_BBCLASSES` are read
+  after the recipe and every bbappend. The classes in `INHERIT` (from the configuration files,
+  looked up in `classes-global/`, then `classes/`) are read after all the configuration files.
+  Their anonymous python, event handlers and assignments count like the recipe's own.
 - It expands `${VAR}` for variables set plainly, and `${MACHINE}` from `manifest.lock`'s `machine`.
-- A `require` or `include` of a file outside the given trees (oe-core's tune files, poky's distro
-  conf) prints `INFO parse` and is not read.
+- It treats the given trees as every layer BitBake reads. A `require`, `include` or class that no
+  given tree holds (oe-core's tune files, poky's distro conf), or that two layers hold in different
+  copies (which one BitBake reads depends on the `BBPATH` order, which the check does not
+  establish), is not read, and the check prints `UNKNOWN parse` naming file:line. An `include` of a
+  missing file is UNKNOWN too, since the check cannot tell that the file is absent from every layer.
+  A statement the check does not interpret (`addfragments`, for example) and an assignment
+  whose variable name is an expansion are UNKNOWN as well. The check never skips them silently.
 - Values are resolved lazily, as BitBake does. A later plain `=` replaces an earlier value the
   check could not evaluate, so the machine conf's `SYSTEM_MANAGER_CONFIG` hides the inline python
   default of the include it requires.
@@ -69,8 +82,10 @@ conf, the machine or distro conf, the recipe or its includes, or any bbappend ap
 
 ## Checks
 
-Each check prints `PASS`, `FAIL` or `INFO <check>: <detail>`. The last line is
-`SUMMARY sm-recipe-pins: PASS|FAIL`.
+Each check prints `PASS`, `FAIL`, `UNKNOWN` or `INFO <check>: <detail>`. UNKNOWN means the check
+could not read or resolve something that can change a pin, so it does not certify the result.
+The last line is `SUMMARY sm-recipe-pins: PASS|UNKNOWN|FAIL`: FAIL if any check fails, else
+UNKNOWN if any line is UNKNOWN, else PASS.
 
 In-tree checks (always run):
 
@@ -87,6 +102,11 @@ In-tree checks (always run):
     `?=`, `:remove`); a `SRC_URI` addition carrying anything other than local files (the `file` fetcher);
     an anonymous python function.
 
+  The same rules hold for the files the layer's `imx-system-manager` files include or inherit,
+  and for the classes a layer `.conf` or `.conf.template` adds to `INHERIT`, followed transitively
+  wherever they sit, since BitBake reads them into the recipe. In those files an event handler
+  (`addhandler`) or inline python in a `:=` assignment is a FAIL too. A file in that chain the
+  check cannot resolve is `UNKNOWN layer-override`.
   Every other line of an `imx-system-manager` file, or that names the recipe, is INFO.
 - **image-delta**: for each `system-manager/patches/*.patch`, PASS if a bbappend adds a patch with
   the same SHA-256 (any name), else INFO. With `--strict-delta` it is a FAIL. The copy of a
@@ -101,7 +121,12 @@ In-tree checks (always run):
   `${...}` or is a `?=`/`??=` default; a different copy in a subdirectory of a search directory
   (BitBake looks in `<dir>/<override>/` for each `FILESOVERRIDES` entry first); or different
   copies in the directories of two bbappends that both set the variable, whose parse order the
-  check does not establish. A file that is in no directory the bbappends name, nor in `files/` or
+  check does not establish. The operations in a file a bbappend includes count where the include
+  sits, with `${THISDIR}` the included file's directory, as BitBake parses it. The copy is not
+  established either when an include in the bbappend cannot be read, when a class it inherits
+  sets `FILESEXTRAPATHS`, when any file the recipe store reads sets `FILESPATH` or unsets either
+  variable, or when a deferred class sets `FILESEXTRAPATHS` after every bbappend. The bbappends
+  that count include those in every given tree, meta-imx's among them, not only the layer's. A file that is in no directory the bbappends name, nor in `files/` or
   `imx-system-manager/` beside the bbappend, is exit 2. Only a bbappend that BitBake reads (`BBFILES`,
   `BBFILES_DYNAMIC`, `BBMASK`, above) and that applies to the recipe the image builds counts:
   `imx-system-manager_%.bbappend`, or one whose version matches the meta-imx recipe's file
@@ -122,8 +147,9 @@ Recipe checks (with `--meta-imx`):
   does not compare them: a branch and a tag can name one commit.
 - **config**: the resolved `SYSTEM_MANAGER_CONFIG` equals `sm_config`.
 - **monitor-mode**: the resolved `SYSTEM_MANAGER_MONITOR_MODE` equals `sm_monitor_mode`.
-- **parse**: FAIL, naming file:line, for each anonymous python function in the recipe, the files it
-  requires or the bbappends applied to it. The values above cannot be vouched for past it.
+- **parse**: FAIL, naming file:line, for each anonymous python function, event handler or `:=`
+  inline python in the recipe, the files it requires, the classes it, its bbappends or the
+  configuration inherit, or the bbappends applied to it. The values above cannot be vouched for past it.
 - **recipe-selection** (with `--meta-freescale` too):
   - It lists every `imx-system-manager_*.bb` in the trees and under `platform-image/`, with its
     `PV` (from the file, else the file name). A recipe a `BBMASK` entry masks is left out, with an
@@ -198,7 +224,10 @@ Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the recipe checks pass:
 
 That read predates five rules: the layer confs read first, the anonymous python FAIL, the
 bbappend version match, the `BBFILES`/`BBMASK` gate on recipes and bbappends, and
-`SRC_URI:remove`. It has not been repeated with them.
+`SRC_URI:remove`. It has not been repeated with them, nor with inherited classes and UNKNOWN.
+A run with these trees now reports UNKNOWN, not PASS. Files outside them are not read: poky's
+distro conf, which the image's distro conf requires, and oe-core's files that the machine conf
+requires. `--tree-only` on this repository gives UNKNOWN for the poky distro conf.
 
 **Recipe selection.** BitBake selects meta-imx's `imx-system-manager_2026q3.bb`:
 
@@ -230,6 +259,9 @@ python3 scripts/sm-recipe-pins-check.py --tree-only
 # Fail on every system-manager patch the image does not carry:
 python3 scripts/sm-recipe-pins-check.py --tree-only --strict-delta
 
+# Exit 1 on UNKNOWN too (a file not read, a form not resolved):
+python3 scripts/sm-recipe-pins-check.py --tree-only --strict
+
 # Recipe checks, with meta-imx and meta-freescale checked out at manifest.lock's commits
 # in a directory outside the clone:
 python3 scripts/sm-recipe-pins-check.py --meta-imx <meta-imx> --meta-freescale <meta-freescale>
@@ -237,7 +269,8 @@ python3 scripts/sm-recipe-pins-check.py --meta-imx <meta-imx> --meta-freescale <
 
 `--root DIR` points at another checkout of this repository (default: the script's own). The check
 does not verify the layer trees' commits; check them out at `manifest.lock`'s commits first. Exit
-0 is a pass, 1 is any FAIL, 2 is a usage error or input it cannot parse.
+0 is a pass or UNKNOWN, 1 is any FAIL, 2 is a usage error or input it cannot parse. With
+`--strict`, an UNKNOWN exits 1 too, so a result the check cannot certify never passes.
 
 The tests are in `test/sm_recipe_pins_check_test.sh`. They build scratch trees at run time from
 `sm.lock`'s values.
