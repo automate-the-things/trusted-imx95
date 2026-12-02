@@ -41,6 +41,25 @@
 # with a codex-review image carrying the new catalog and codex 0.172.0 or
 # later. Tests: testdata/code-review-v5146-tests.py (V3).
 #
+# Local change on v5.14.8 (2026-12-02): AN UNRELATED REMOVAL KEEPS THE
+# REQUIRED CONTEXT. v5.14.7 put `(github.event.action != 'unlabeled' ||
+# github.event.label.name == 'needs-owner')` in the `if:` and `name:` of
+# the job that carries `Code Review (codex)` (the codex job for a head in
+# this repository on GitHub, the gate otherwise). Removing any other label
+# (`ci:full`, `task:in-progress`, `dept:*`) still starts a run, and its
+# suite, the head's newest, then had no `Code Review (codex)`: the
+# missing-required-context failure v5.12.10 fixed, and an older run's
+# handoff re-runs only a failed or cancelled job of that name, so an
+# approved PR stayed blocked. Now that job runs as `Code Review (codex)` on
+# every non-draft pull-request event, `unlabeled` of any label included,
+# and reads the standing verdict, as on an unrelated `labeled` event. Only
+# what starts a review keeps the needs-owner-only restriction: the scope
+# job, the codex job's guard step (and its `if:` on Gitea) and the opencode
+# job. On GitHub an unrelated removal's codex job takes the
+# `code-review-gate-codex-<pr>-<sha>` group, as an unrelated label does, so
+# it never replaces a pending requested review. Tests:
+# testdata/code-review-v5147-tests.py (U4, U7).
+#
 # v5.14.7 (owner-approved, ruling 443): A CONFIG-ONLY CHANGE NEEDS NO
 # CODEX ROUND, AND REMOVING `needs-owner` RESTARTS THE REVIEW.
 # (1) THE CONFIG-ONLY CLASS. A pull request is config-only when, read
@@ -2115,7 +2134,6 @@ jobs:
       ${{ github.server_url == 'https://github.com'
       && github.event.pull_request.draft != true
       && github.event.pull_request.head.repo.full_name == github.repository
-      && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
       && 'Code Review (codex)' || 'Codex review' }}
     # v5.12.1: after InfoSec's guard; a change it clears takes no round.
     needs: scope
@@ -2142,16 +2160,19 @@ jobs:
     # guard step's `if:`, so an event that requests no review is a few API
     # calls and the gate step. On Gitea the job's `if:` is v5.12.9's, after
     # the scope job (needs.scope.result).
-    # v5.14.7: an `unlabeled` event only when `needs-owner` comes off; any
-    # other removal skips this job under the name `Codex review`, never the
-    # required name (above).
+    # Local change on v5.14.8 (header): on GitHub every `unlabeled` event,
+    # any label, runs this job as `Code Review (codex)` (v5.14.7 skipped an
+    # unrelated removal, leaving its suite without the required name); the
+    # guard step's `if:` keeps v5.14.7's needs-owner-only restriction, so an
+    # unrelated removal starts no review. On Gitea this job reviews only, and
+    # the restriction stays here.
     if: >-
       !cancelled()
       && github.event.pull_request.draft != true
       && github.event.pull_request.head.repo.full_name == github.repository
-      && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
       && (github.server_url == 'https://github.com'
       || (needs.scope.result == 'success'
+      && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
       && github.event.pull_request.draft != true
       && (github.event.action != 'labeled'
       || github.event.label.name == 'code-review'
@@ -6015,16 +6036,16 @@ jobs:
     name: >-
       ${{ github.event_name != 'merge_group'
       && github.event.pull_request.draft != true
-      && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
       && (github.server_url != 'https://github.com'
       || github.event.pull_request.head.repo.full_name != github.repository)
       && 'Code Review (codex)' || 'Code Review (not requested)' }}
     needs: [scope, review]
-    # v5.14.7: an `unlabeled` event only when `needs-owner` comes off.
+    # Local change on v5.14.8 (header): every `unlabeled` event, any label,
+    # as v5.12.10 runs every non-draft event; v5.14.7's needs-owner-only
+    # clause left an unrelated removal's suite without the required name.
     if: >-
       always() && github.event_name != 'merge_group'
       && github.event.pull_request.draft != true
-      && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
       && (github.server_url != 'https://github.com'
       || github.event.pull_request.head.repo.full_name != github.repository)
     # v5.12.2: one gate per head. A newer event's gate cancels an older one,
