@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Runs the handbook template's code-review regression suites (test/testdata,
-# copied unchanged from handbook commits 129788e, 6d217fc, 32e4d41, 673f49f and a2d7cf9) against this repository's
+# copied from handbook commits 129788e, 6d217fc, 32e4d41, 673f49f, a2d7cf9 and
+# 1849e56; code-review-v5146-tests.py runs its section L only where the
+# handbook's security-review.md is, its one CARRIER change) against this repository's
 # .github/workflows/code-review.yml. Each suite reads the gate, twin-exit,
 # approval and lock-wait code out of the workflow and runs it under bash and jq
 # against a fake forge; nothing reaches the network. Needs python3, jq, curl.
 set -u
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 wf=${CODE_REVIEW_TEST_YML:-$root/.github/workflows/code-review.yml}
-want_version=v5.14.5
+want_version=v5.14.8
 fail=0
 n=0
 # The workflow under test must be the adopted template version (#347). The
@@ -29,8 +31,11 @@ trap 'rm -rf "$lay"' EXIT
 mkdir -p "$lay/testdata"
 cp "$wf" "$lay/code-review.yml"
 cp "$root"/test/testdata/code-review-*-tests.py "$lay/testdata/"
-# The adopted version's own suite must be among them (v5.14.5, handbook #179).
-[ -f "$lay/testdata/code-review-v5145-tests.py" ] || { echo "FAIL: code-review-v5145-tests.py is missing from test/testdata"; fail=1; }
+# The adopted versions' own suites must be among them (v5.14.5 to v5.14.8;
+# v5.14.8 is tested by the v5.14.6 suite, its V3).
+for want in v5145 v5146 v5147; do
+	[ -f "$lay/testdata/code-review-$want-tests.py" ] || { echo "FAIL: code-review-$want-tests.py is missing from test/testdata"; fail=1; }
+done
 for suite in "$lay"/testdata/code-review-*-tests.py; do
 	n=$((n + 1))
 	echo "== $(basename "$suite")"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ci.yml's held pull request runs (ci-template v1.67, narrowed by v1.69 and
-# v1.70) and automerge.yml's `Restart a held CI run` (v13.6), run as
+# v1.70) and automerge.yml's `Restart a held CI run` (v13.7), run as
 # behaviour by the template's own tests, copied unchanged to
-# test/testdata/hold-tests.py from handbook commit 02f7a05. That script reads
+# test/testdata/hold-tests.py from handbook commit 1849e56. That script reads
 # ci.yml and automerge.yml from the parent of its own directory, so it runs
 # here on a copy laid out that way.
 set -uo pipefail
