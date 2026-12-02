@@ -91,6 +91,10 @@ wl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wl)
 ns = argparse.Namespace(wks=wks, var=["IMX_BOOT_SEEK=32"], uboot_size=None,
                         env_offset=None, env_size=None)
+if mutation == "bigboot":
+    # An 8 MiB imx-boot.tagged with the environment at 7 MiB: the GPT below
+    # matches the plan's partitions, the plan itself has the overlap.
+    ns.uboot_size, ns.env_offset, ns.env_size = 8 * 1024 * 1024, 0x700000, 0x4000
 _r, table, boot, disk_end, _f, _n = wl.plan(ns)
 S = 512
 total = disk_end // S
@@ -112,7 +116,7 @@ ecrc = zlib.crc32(ents)
 
 def header(my, alt, at):
     h = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0,
-                              my, alt, 34, total - 34,
+                              my, alt, 34, 4095 if mutation == "usable" else total - 34,
                               uuid.UUID(boot["diskid"]).bytes_le, at, 128, 128, ecrc))
     struct.pack_into("<I", h, 16, zlib.crc32(bytes(h)))
     return h
@@ -141,7 +145,11 @@ with open(out, "wb") as f:
 PY
 
 mk() { python3 -I -B "$TMP_ROOT/mkgpt.py" "$script" "$TMP_ROOT/small.wks" "$TMP_ROOT/$1.wic" "$1"; }
-chk() { run python3 "$script" check --wic "$TMP_ROOT/$1.wic" --wks "$TMP_ROOT/small.wks" --var "$seek"; }
+chk() {
+	local name=$1
+	shift
+	run python3 "$script" check --wic "$TMP_ROOT/$name.wic" --wks "$TMP_ROOT/small.wks" --var "$seek" "$@"
+}
 
 mk good && chk good
 check "check: good image" 0 "ENTRY 1 boot" "start=2048 sectors=4096" "SUMMARY wic-check: PASS"
@@ -156,6 +164,22 @@ mk extra && chk extra
 check "check: extra entry" 1 "FAIL entry 4 (extra): extra"
 mk truncate && chk truncate
 check "check: truncated image" 1 "FAIL backup GPT header missing at the image end"
+mk usable && chk usable
+check "check: entry past the last usable LBA" 1 "FAIL entry 1 (boot): LBA 2048..6143 outside the usable LBAs 34..4095"
+# The GPT matches every computed partition, but the plan has flash.bin over
+# the environment: check keeps the plan's failure.
+mk bigboot && chk bigboot --uboot-size 8388608 "${env[@]}"
+check "check: GPT matches a plan with an overlap" 1 \
+	"FAIL overlap: flash.bin [32768,8421376) and u-boot-env [7340032,7356416)" "SUMMARY wic-check: FAIL"
+[[ $OUT != *"FAIL entry"* ]] || fail "check: bigboot GPT should match the plan's partitions" "$OUT"
+
+# A zero or negative size is an empty region that overlaps nothing: refused.
+run python3 "$script" plan --wks "$wks" --var "$seek" "${env[@]}" --uboot-size -5
+check "usage: negative --uboot-size" 2 "--uboot-size -5: want a positive size"
+run python3 "$script" plan --wks "$wks" --var "$seek" --env-offset 0x700000 --env-size 0 --uboot-size 8388608
+check "usage: zero --env-size" 2 "--env-size 0: want a positive size"
+run python3 "$script" plan --wks "$wks" --var "$seek" --env-offset -1 --env-size 0x4000
+check "usage: negative --env-offset" 2 "--env-offset -1: want an offset >= 0"
 
 # check reads the image only: a read-only copy gives the same verdict.
 chmod a-w "$TMP_ROOT/good.wic"

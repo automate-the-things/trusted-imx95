@@ -175,6 +175,13 @@ def plan(args):
     seek = int(var["IMX_BOOT_SEEK"]) * 1024
     if (args.env_offset is None) != (args.env_size is None):
         raise UsageError("--env-offset and --env-size go together")
+    # A zero or negative size makes an empty region that overlaps nothing, and
+    # a negative offset puts a region before the disk: both would let a bad
+    # layout pass, so they are refused.
+    for opt, val, least in (("--uboot-size", args.uboot_size, 1), ("--env-size", args.env_size, 1),
+                            ("--env-offset", args.env_offset, 0)):
+        if val is not None and val < least:
+            raise UsageError("%s %d: want %s" % (opt, val, "a positive size" if least else "an offset >= 0"))
     parts, boot = parse_wks(args.wks, var)
     disks = {p.get("ondisk", p.get("ondrive", "sda")) for p in parts}
     if len(disks) != 1:
@@ -326,8 +333,11 @@ def read_entries(img, h, fails, which):
 
 
 def cmd_check(args):
-    _regions, table, boot, disk_end, _f, _n = plan(args)
-    fails = []
+    # The plan's own failures (an overlap, flash.bin off IMX_BOOT_SEEK, a
+    # refused --offset) hold whatever the image says: the check starts from
+    # them, so a GPT that matches a bad plan still fails.
+    _regions, table, boot, disk_end, plan_fails, notes = plan(args)
+    fails = list(plan_fails)
     try:
         img = open(args.wic, "rb")
     except OSError as e:
@@ -363,6 +373,10 @@ def cmd_check(args):
                         fails.append("entry %d (%s): %s %s, plan %s" % (t["num"], t["name"], k, e[k], t[k]))
             for e in byidx.values():
                 fails.append("entry %d (%s): extra, not in the wks" % (e["index"], e["name"]))
+            for e in ents:
+                if e["sectors"] < 1 or e["start"] < h["first"] or e["start"] + e["sectors"] - 1 > h["last"]:
+                    fails.append("entry %d (%s): LBA %d..%d outside the usable LBAs %d..%d" % (
+                        e["index"], e["name"], e["start"], e["start"] + e["sectors"] - 1, h["first"], h["last"]))
             b = read_header(img, last, fails, "backup") if last > 1 else None
             if b is None:
                 fails.append("backup GPT header missing at the image end (LBA %d)" % last)
@@ -374,6 +388,8 @@ def cmd_check(args):
                 read_entries(img, b, fails, "backup")
     for t in table:
         print("ENTRY %d %-12s start=%d sectors=%d guid=%s" % (t["num"], t["name"], t["start"], t["sectors"], t["guid"]))
+    for n in notes:
+        print("NOTE " + n)
     for f in fails:
         print("FAIL " + f)
     print("SUMMARY wic-check: %s" % ("FAIL" if fails else "PASS"))
