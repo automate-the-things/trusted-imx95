@@ -145,7 +145,9 @@ real_py=$(command -v python3)
 #   with flood-slowconn, every connect of the flood client takes 0.3 s (the
 #   shim below), so setting up the held connections outlasts --flood-secs;
 #   with flood-stub, the client is not run: it reports 3 held connections and
-#   prints the result line in $FAKE_STATE/flood-stub
+#   prints the result line in $FAKE_STATE/flood-stub;
+#   with flood-late, the client starts the given seconds late; with
+#   flood-dies, it exits without reporting
 cat >"$fb/slowconn.py" <<'EOF'
 import runpy, socket, sys, time
 real = socket.create_connection
@@ -160,6 +162,14 @@ printf '#!/bin/sh\nREAL=%s\nSHIM=%s\n' "$real_py" "$fb/slowconn.py" >"$fb/python
 cat >>"$fb/python3" <<'EOF'
 case ${2:-} in
 */flood.py)
+	# flood-late: a loaded host starts the client this many seconds late
+	if [ -e "$FAKE_STATE/flood-late" ]; then
+		sleep "$(cat "$FAKE_STATE/flood-late")"
+	fi
+	# flood-dies: the client exits before it reports any held connection
+	if [ -e "$FAKE_STATE/flood-dies" ]; then
+		exit 3
+	fi
 	if [ -e "$FAKE_STATE/flood-stub" ]; then
 		echo 3 >"$7"
 		cat "$FAKE_STATE/flood-stub"
@@ -506,6 +516,33 @@ ok "slow connection setup: exit 0" [ "$RC" = 0 ]
 ok "slow connection setup: the loop made requests after setup" lacks "$out" "loops=0 "
 ok "slow connection setup: the probes ran while the connections were held" has "$out" " probed=1 "
 ok "slow connection setup: PASS counts the requests" has "$out" "PASS flood: no unauthenticated handshake loop request succeeded ("
+stop_fake
+
+# a flood client a loaded host starts 9 s late (past the old fixed 8 s wait):
+# the during-flood probes wait for its report and run while the flood holds
+setup floodlate
+start_fake good
+echo 9 >"$ST/flood-late"
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "late flood client: exit 0" [ "$RC" = 0 ]
+ok "late flood client: the probes waited for the held connections" has "$out" "INFO flood: 12 connections held on port(s) "
+ok "late flood client: never probed before the flood" lacks "$out" "INFO flood: no connections held"
+ok "late flood client: the probes ran while the connections were held" has "$out" " probed=1 "
+ok "late flood client: PASS counts the requests" has "$out" "PASS flood: no unauthenticated handshake loop request succeeded ("
+stop_fake
+
+# a flood client that exits before it reports: the during-flood probes are
+# not run, and the flood is inconclusive at once, not after a fixed wait
+setup flooddies
+start_fake good
+touch "$ST/flood-dies"
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "flood client gone before its report: exit 1" [ "$RC" = 1 ]
+ok "flood client gone before its report: inconclusive" has "$out" "FAIL flood: the flood client reported no held connections within 68s; the during-flood probes were not run: inconclusive"
+ok "flood client gone before its report: no during-flood probe" lacks "$out" "during the flood"
+ok "flood client gone before its report: no flood PASS" lacks "$out" "PASS flood: no unauthenticated"
 stop_fake
 
 # a flood client whose handshake loop made no request proves nothing

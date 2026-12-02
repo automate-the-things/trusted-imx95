@@ -28,7 +28,9 @@ For each port:
      does not refuse with an alert (a timeout, reset or EOF is inconclusive;
      the secure-renegotiation flag is INFO)
   4. gRPC port: ALPN h2 negotiated (INFO)
-  5. REST port: GET /ui/ with the client certificate; Strict-Transport-Security,
+  5. REST port: GET /ui/ with the client certificate, trusting --tls-ca alone
+     (a certificate that does not verify against it FAILs; a curl that cannot
+     be confined to it is inconclusive); Strict-Transport-Security,
      X-Content-Type-Options: nosniff, a frame restriction and a versioned
      Server header are INFO only
 Client-certificate and unauthenticated-route checks are netface.sh's.
@@ -251,11 +253,14 @@ tp_cc13() {
 			# alert (a TLS 1.2-only server). Any other answer is judged at TLS 1.3.
 			for v in 1.3 1.2; do
 				out=$W/cc13.$1.$v.out
-				{
-					printf 'HEAD / HTTP/1.0\r\n\r\n'
-					sleep 1
-				} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$1")" "-tls${v/./_}" -msg \
-					"${noca[@]}" -CAfile "$tls_ca" -cert "$tls_cert" -key "$tls_key" >"$out" 2>&1
+				# -ign_eof: the end of the request on stdin does not end the
+				# session; s_client reads the answer until the server closes the
+				# connection (an HTTP/1.0 HEAD), bounded by the probe timeout,
+				# so a slow answer is judged like a quick one and no answer is
+				# "no answer within" (inconclusive)
+				printf 'HEAD / HTTP/1.0\r\n\r\n' |
+					timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$1")" "-tls${v/./_}" -msg -ign_eof \
+						"${noca[@]}" -CAfile "$tls_ca" -cert "$tls_cert" -key "$tls_key" >"$out" 2>&1
 				rc=${PIPESTATUS[1]}
 				if [ "$v" = 1.3 ] && [ "$rc" != 124 ] && tp_has "$out" '^<<< .*Alert \[[^]]*\], fatal protocol_version$'; then
 					continue
@@ -602,14 +607,21 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 	reneg=$(tp_match "$out" '^(Secure Renegotiation IS.*)$') || reneg="no secure-renegotiation line"
 	tp_info "$l renegotiation: $reneg"
 	[ -z "$tls_cert" ] || cc=(-cert "$tls_cert" -key "$tls_key")
-	# R on its own line asks s_client to renegotiate; the pause keeps stdin
-	# open while the server answers.
-	{
-		sleep 1
-		printf 'R\n'
-		sleep 2
-	} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$p")" -tls1_2 "${pick[@]}" -msg "${noca[@]}" -CAfile "$tls_ca" "${cc[@]}" >"$rout" 2>&1
-	local rc=${PIPESTATUS[1]} line seen=0 again=0 alert=""
+	# R on its own line asks s_client to renegotiate (s_client reads stdin only
+	# once the handshake is done; -ign_eof would turn its commands off). Its
+	# stdin is a FIFO this shell holds open, so the end of stdin never ends the
+	# session: s_client reads the server's answer until the server closes the
+	# connection, bounded by the probe timeout, so a slow answer is judged like
+	# a quick one and no answer is "no answer within" (inconclusive).
+	local fifo=$W/$l.reneg.fifo rfd rc line seen=0 again=0 alert=""
+	rm -f "$fifo"
+	mkfifo "$fifo"
+	exec {rfd}<>"$fifo"
+	printf 'R\n' >&"$rfd"
+	timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$p")" -tls1_2 "${pick[@]}" -msg "${noca[@]}" -CAfile "$tls_ca" "${cc[@]}" <"$fifo" >"$rout" 2>&1
+	rc=$?
+	exec {rfd}>&-
+	rm -f "$fifo"
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in
 		RENEGOTIATING*) seen=1 ;;
@@ -627,9 +639,11 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 		bi_fail "$l renegotiation: not shown refused (the client never got to ask: $(tp_why "$rout" "$rc" "$p"); no client certificate was given: pass --tls-cert/--tls-key with a client certificate the server accepts): inconclusive"
 	elif [ "$seen" = 0 ]; then
 		bi_fail "$l renegotiation: not shown refused (the client never got to ask: $(tp_why "$rout" "$rc" "$p")): inconclusive"
-	elif [ "$rc" != 124 ] && case $alert in *no_renegotiation | *handshake_failure | *unexpected_message) true ;; *) false ;; esac; then
+	# the server's alert is its answer, even when it then keeps the connection
+	# open until the probe timeout (a warning no_renegotiation)
+	elif case $alert in *no_renegotiation | *handshake_failure | *unexpected_message) true ;; *) false ;; esac; then
 		tp_pass "$l renegotiation: client-initiated renegotiation refused (the server's alert: $alert)"
-	elif [ -n "$alert" ] && [ "$rc" != 124 ]; then
+	elif [ -n "$alert" ]; then
 		bi_fail "$l renegotiation: not shown refused (the server's alert $alert is not a refusal): inconclusive"
 	else
 		bi_fail "$l renegotiation: not shown refused ($(tp_why "$rout" "$rc")): inconclusive"
@@ -658,9 +672,22 @@ tp_ui() { # tp_ui <label> <port>
 	cc=(--cert "$tls_cert" --key "$tls_key")
 	host=$addr
 	case $host in *:*) host="[$host]" ;; esac
-	code=$(curl -sS --max-time "$hs_timeout" --cacert "$tls_ca" "${cc[@]}" -D "$hdr" -o /dev/null -w '%{http_code}' "https://$host:$p/ui/" 2>"$W/$l.ui.err")
+	# trust --tls-ca alone, as the openssl probes do: --cacert replaces the CA
+	# bundle but not the CA directory curl was built with, so --capath names an
+	# empty one; -q skips ~/.curlrc; the environment names --tls-ca too, for a
+	# curl that falls back to OpenSSL's default locations
+	mkdir -p "$W/no-capath"
+	code=$(SSL_CERT_FILE=$tls_ca SSL_CERT_DIR=$W/no-capath CURL_CA_BUNDLE=$tls_ca \
+		curl -q -sS --max-time "$hs_timeout" --cacert "$tls_ca" --capath "$W/no-capath" "${cc[@]}" \
+		-D "$hdr" -o /dev/null -w '%{http_code}' "https://$host:$p/ui/" 2>"$W/$l.ui.err")
 	rc=$?
-	if [ "$rc" -ne 0 ]; then
+	if [ "$rc" -eq 60 ]; then
+		bi_fail "$l ui-headers: the certificate on GET /ui/ does not verify against $tls_ca alone (curl exit 60: $(head -c 200 "$W/$l.ui.err" | tr '\n' ' '))"
+		return 0
+	elif [ "$rc" -eq 2 ] || [ "$rc" -eq 4 ] || [ "$rc" -eq 48 ]; then
+		bi_fail "$l ui-headers: not checked (this host's curl cannot confine its trust to $tls_ca: curl exit $rc: $(head -c 200 "$W/$l.ui.err" | tr '\n' ' ')): inconclusive"
+		return 0
+	elif [ "$rc" -ne 0 ]; then
 		tp_info "$l ui-headers: GET /ui/ failed (curl exit $rc: $(head -c 200 "$W/$l.ui.err" | tr '\n' ' '))"
 		return 0
 	fi

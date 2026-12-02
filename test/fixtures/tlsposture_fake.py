@@ -24,7 +24,7 @@ VERSIONS = {
 }
 
 
-def answer(conn, headers, status="404 Not Found"):
+def answer(conn, headers, status="404 Not Found", delay=0.0):
     conn.settimeout(5)
     data = b""
     while b"\r\n\r\n" not in data and len(data) < 65536:
@@ -45,6 +45,8 @@ def answer(conn, headers, status="404 Not Found"):
         lines = ["HTTP/1.1 " + status]
         body = b""
     lines += ["Content-Length: %d" % len(body), "Connection: close"]
+    # a slow server: the answer comes late, the connection stays open till then
+    time.sleep(delay)
     conn.sendall(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
 
 
@@ -199,7 +201,7 @@ def serve_one(ctx, raw, args):
                     conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
                 return
             if args.http:
-                answer(conn, args.headers, args.status)
+                answer(conn, args.headers, args.status, args.answer_delay)
             else:
                 # hold the connection open briefly so a client can finish
                 conn.settimeout(3)
@@ -243,6 +245,8 @@ def main():
     # no session tickets (TLS 1.3 or 1.2): only an HTTP answer can follow the
     # handshake
     p.add_argument("--no-tickets", action="store_true")
+    # seconds before the HTTP answer (a slow or a silent server)
+    p.add_argument("--answer-delay", type=float, default=0.0)
     # select TLS compression when the client offers it (OpenSSL allows it
     # only at security level 1 or lower)
     p.add_argument("--compression", action="store_true")

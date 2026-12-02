@@ -146,6 +146,11 @@ start_fake comp good --http --compression && P_COMP=$PORT
 # 401: nothing shows it accepts the client certificate
 P_HF401=""
 start_fake hf401 good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf --no-tickets --status "401 Unauthorized" && P_HF401=$PORT
+# the same server answering its 401 3 s late: the same verdict; and one that
+# never answers before the probe timeout: inconclusive, "no answer within"
+P_HF401S="" P_HFSIL=""
+start_fake hf401slow good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf --no-tickets --status "401 Unauthorized" --answer-delay 3 && P_HF401S=$PORT
+start_fake hfsilent good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf --no-tickets --answer-delay 60 && P_HFSIL=$PORT
 # TLS 1.2-only servers that require a client certificate (review of #303,
 # round 13): the forbidden suites' handshake_failure is a refusal only once
 # the certificate is shown accepted, here on TLS 1.2
@@ -220,16 +225,39 @@ exec "$REAL_OPENSSL" "$@"
 EOF
 chmod +x "$nocaopts"
 export REAL_OPENSSL
+# curl as a distribution builds it, with a default CA directory: here the
+# host store that trusts the second CA, unless --capath names another
+REAL_CURL=$(command -v curl)
+HOSTSTORE=$hoststore
+export REAL_CURL HOSTSTORE
+mkdir -p "$tmp/hostcurl" "$tmp/nocapathcurl"
+cat >"$tmp/hostcurl/curl" <<'EOF'
+#!/bin/sh
+for a in "$@"; do [ "$a" != --capath ] || exec "$REAL_CURL" "$@"; done
+exec "$REAL_CURL" --capath "$HOSTSTORE" "$@"
+EOF
+# a curl without --capath (as some TLS backends): its trust cannot be confined
+cat >"$tmp/nocapathcurl/curl" <<'EOF'
+#!/bin/sh
+for a in "$@"; do
+	[ "$a" != --capath ] || { echo "curl: option --capath: the installed libcurl version does not support this" >&2; exit 4; }
+done
+exec "$REAL_CURL" "$@"
+EOF
+chmod +x "$tmp/hostcurl/curl" "$tmp/nocapathcurl/curl"
 
 # --- runs, in parallel ------------------------------------------------------
 TLS=(--tls-ca "$c/ca1.pem" --tls-cert "$c/client.pem" --tls-key "$c/client.key")
 RUNS=()
-# run_bg <name> <tlsposture args...>: a run in the background
+# run_bg <name> <tlsposture args...>: a run in the background. Every probe
+# is bounded by the probe timeout (checked below); the outer timeout only
+# keeps a hung run from hanging the test, and its exit 124 fails the run's
+# exit status check
 run_bg() {
 	local n=$1
 	shift
 	mkdir -p "$tmp/w.$n"
-	"$tp" --work "$tmp/w.$n" "$@" >"$tmp/$n.log" 2>&1 </dev/null &
+	timeout -k 10 600 "$tp" --work "$tmp/w.$n" "$@" >"$tmp/$n.log" 2>&1 </dev/null &
 	eval "RUN_$n=$!"
 	RUNS+=("$n")
 }
@@ -243,22 +271,24 @@ one() { run_bg "$1" --addr 127.0.0.1 --rest-port "$2" --grpc-port "$2" "${@:3}";
 start=$(date +%s)
 # the runs that wait out probe timeouts go first: their waits overlap the rest
 XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$stall"
-# the stalled renegotiation runs to the probe timeout on each port; 6s still
-# covers the probe's own 3s of pauses
+# the stalled renegotiation runs to the probe timeout on each port
 [ -z "$P_RNSTALL" ] || XKMS_TLS_TIMEOUT=6 one rnstall "$P_RNSTALL" "${TLS[@]}"
 [ -z "$P_B12STALL" ] || XKMS_TLS_TIMEOUT=3 one b12stall "$P_B12STALL" "${TLS[@]}"
+# the HTTP answer never comes: the client certificate probe runs to its timeout
+[ -z "$P_HFSIL" ] || XKMS_TLS_TIMEOUT=5 one hfsilent "$P_HFSIL" "${TLS[@]}"
+[ -z "$P_HF401S" ] || one hf401slow "$P_HF401S" "${TLS[@]}"
 # the good run takes its address from --server and its TLS files from --ctl-args
 run_bg good --server "https://127.0.0.1:$P_REST" --rest-port "$P_REST" --grpc-port "$P_GRPC" \
 	--ctl-args "--transport rest --tls-ca $c/ca1.pem --tls-cert $c/client.pem --tls-key $c/client.key"
 run_bg nocert --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" --tls-ca "$c/ca1.pem"
 run_bg skiplegacy --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$nolegacy"
-run_bg nocaopts --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$nocaopts"
+PATH=$tmp/nocapathcurl:$PATH run_bg nocaopts --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$nocaopts"
 [ -z "${P_CBC:-}" ] || one cbc "$P_CBC" "${TLS[@]}"
 [ -z "${P_EXP:-}" ] || one expiring "$P_EXP" "${TLS[@]}"
 [ -z "${P_SAN:-}" ] || one wrongsan "$P_SAN" "${TLS[@]}"
-# this host's default CA file and directory trust the second CA: --tls-ca
-# alone counts
-[ -z "${P_CA2:-}" ] || SSL_CERT_FILE="$c/ca2.pem" SSL_CERT_DIR=$hoststore one otherca "$P_CA2" "${TLS[@]}"
+# this host's default CA file and directory (openssl's and curl's) trust the
+# second CA: --tls-ca alone counts
+[ -z "${P_CA2:-}" ] || PATH=$tmp/hostcurl:$PATH SSL_CERT_FILE="$c/ca2.pem" SSL_CERT_DIR=$hoststore one otherca "$P_CA2" "${TLS[@]}"
 [ -z "$P_RSA" ] || one rsa1024 "$P_RSA" "${TLS[@]}"
 [ -z "$P_SHA1" ] || one sha1 "$P_SHA1" "${TLS[@]}"
 [ -z "$P_LEGACY" ] || one legacy "$P_LEGACY" "${TLS[@]}"
@@ -404,6 +434,8 @@ ok "no -no-CA options: exits 1" [ "$rc" = 1 ]
 ok "no -no-CA options: the chain inconclusive" has "$L" "FAIL rest cert-chain: not shown to chain to $c/ca1.pem alone (this host's openssl s_client has no -no-CAfile -no-CApath -no-CAstore, so its default CA certificates are trusted too): inconclusive"
 ok "no -no-CA options: no chain PASS" lacks "$L" "PASS rest cert-chain"
 ok "no -no-CA options: the other checks still run" has "$L" "PASS rest cert-key: EC 256 bits"
+ok "no curl --capath: the UI check inconclusive" has "$L" "FAIL rest ui-headers: not checked (this host's curl cannot confine its trust to $c/ca1.pem: curl exit 4"
+ok "no curl --capath: no UI answer read" lacks "$L" "INFO rest ui-headers: GET /ui/ answered"
 
 # mutant <name> <expected FAIL text>
 mutant() {
@@ -423,7 +455,11 @@ if [ -n "${P_SAN:-}" ]; then
 	mutant wrongsan "cert-san: the SAN does not cover 127.0.0.1"
 	ok "wrongsan: a CN of 127.0.0.1 does not count" lacks "$tmp/wrongsan.log" "PASS rest cert-san"
 else ok "the wrong-SAN fake starts" false; fi
-if [ -n "${P_CA2:-}" ]; then mutant otherca "cert-chain: the server certificate does not chain"; else ok "the second-CA fake starts" false; fi
+if [ -n "${P_CA2:-}" ]; then
+	mutant otherca "cert-chain: the server certificate does not chain"
+	ok "otherca: the UI GET trusts --tls-ca alone, not curl's CA directory" has "$tmp/otherca.log" "FAIL rest ui-headers: the certificate on GET /ui/ does not verify against $c/ca1.pem alone (curl exit 60"
+	ok "otherca: no UI answer read" lacks "$tmp/otherca.log" "INFO rest ui-headers: GET /ui/ answered"
+else ok "the second-CA fake starts" false; fi
 if [ -n "$P_RSA" ]; then
 	mutant rsa1024 "cert-key: RSA key of 1024 bits"
 else
@@ -636,6 +672,29 @@ if [ -n "$P_HF401" ]; then
 else
 	ok "the hf401 fake starts" false
 fi
+# the client certificate probe reads the HTTP answer until the server closes
+# the connection or the probe timeout: a late answer is judged as a quick one
+if [ -n "$P_HF401S" ]; then
+	rc_of hf401slow
+	rc=$?
+	L=$tmp/hf401slow.log
+	ok "hf401slow: exits 1" [ "$rc" = 1 ]
+	ok "hf401slow: a 401 3 s late is read and judged as hf401" has "$L" "FAIL rest compression: not shown off (the TLS 1.2 probe: the server's handshake failure alert may only mean the client certificate was missing or refused: the client certificate is not shown accepted at TLS 1.3 (no session ticket, and the HTTP answer HTTP/1.1 401 is not a 2xx)"
+	ok "hf401slow: no compression PASS" lacks "$L" "PASS rest compression"
+else
+	ok "the hf401slow fake starts" false
+fi
+if [ -n "$P_HFSIL" ]; then
+	rc_of hfsilent
+	rc=$?
+	L=$tmp/hfsilent.log
+	ok "hfsilent: exits 1" [ "$rc" = 1 ]
+	ok "hfsilent: no HTTP answer by the timeout is inconclusive" has "$L" "FAIL rest compression: not shown off (the TLS 1.2 probe: the server's handshake failure alert may only mean the client certificate was missing or refused: the client certificate is not shown accepted at TLS 1.3 (no session ticket or 2xx HTTP answer: no answer within 5s)"
+	ok "hfsilent: no compression PASS" lacks "$L" "PASS rest compression"
+	ok "hfsilent: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+else
+	ok "the hfsilent fake starts" false
+fi
 # a TLS 1.2-only server: the client certificate is proven on TLS 1.2 (a
 # session ticket or a 2xx after the handshake), never assumed
 if [ -n "$P_T12" ]; then
@@ -719,7 +778,17 @@ ok "good: the refusal names the server's alert" has "$tmp/good.log" "PASS rest r
 
 took=$(($(date +%s) - start))
 note "the runs took ${took}s"
-ok "the runs took under a minute" [ "$took" -lt 60 ]
+# no wall-clock limit (a loaded host stretches any run): every network probe
+# is bounded by the probe timeout instead, so no run can hang on a server
+# (code lines only: no '#' before the call)
+probes=$(grep -cE '^[^#]*s_client -connect' "$tp")
+bounded=$(grep -cE '^[^#]*timeout "[$]hs_timeout" "[$]ossl" s_client -connect' "$tp")
+ok "tlsposture.sh has its s_client probes ($probes)" [ "$probes" -ge 3 ]
+ok "every s_client probe is bounded by the probe timeout ($bounded of $probes)" [ "$bounded" = "$probes" ]
+curls=$(grep -cE '^[^#]*(^|[[:space:](])curl -' "$tp")
+cbounded=$(grep -cE '^[^#]*(^|[[:space:](])curl -q -sS --max-time "[$]hs_timeout"' "$tp")
+ok "tlsposture.sh has its curl call ($curls)" [ "$curls" -ge 1 ]
+ok "every curl call is bounded by the probe timeout ($cbounded of $curls)" [ "$cbounded" = "$curls" ]
 
 if [ "$FAILS" -ne 0 ]; then
 	for n in "${RUNS[@]}"; do

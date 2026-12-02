@@ -952,32 +952,41 @@ phase_flood() {
 		"$flood_secs" "$flood_conns" "${ports[@]}" >"$nf_dir/flood.out" 2>"$nf_dir/flood.err" </dev/null &
 	fp=$!
 	nf_track "$fp"
-	# wait for the held connections (the client's setup budget, max(flood, 5 s),
-	# plus one connect timeout)
+	# wait for the held connections: the client writes flood.held once its
+	# setup (its own budget, max(flood, 5 s), plus one connect timeout) is over,
+	# however late a loaded host starts it. The wait ends there or when the
+	# client exits, bounded by its setup budget plus 60 s; the during-flood
+	# probes run only once the client has reported, never before the flood.
 	t=0
 	max=$((flood_secs > 5 ? flood_secs : 5))
-	while [ ! -e "$nf_dir/flood.held" ] && [ "$t" -lt $(((max + 3) * 10)) ]; do
+	while [ ! -e "$nf_dir/flood.held" ] && kill -0 "$fp" 2>/dev/null && [ "$t" -lt $(((max + 63) * 10)) ]; do
 		sleep 0.1
 		t=$((t + 1))
 	done
-	nf_info "flood: $(cat "$nf_dir/flood.held" 2>/dev/null || echo 'no') connections held on port(s) ${ports[*]}"
-	t0=$(date +%s%N)
-	if BI_CTL_TIMEOUT=$((flood_secs + 10)) bi_ctl key list >/dev/null 2>&1; then
-		t1=$(date +%s%N)
-		nf_info "flood: authenticated key list answered during the flood in $(((t1 - t0) / 1000000)) ms"
+	if [ ! -e "$nf_dir/flood.held" ]; then
+		bi_fail "flood: the flood client reported no held connections within $((max + 63))s; the during-flood probes were not run: inconclusive"
+		kill -KILL "$fp" 2>/dev/null
+		wait "$fp" 2>/dev/null
 	else
-		nf_info "flood: authenticated key list failed during the flood"
+		nf_info "flood: $(cat "$nf_dir/flood.held") connections held on port(s) ${ports[*]}"
+		t0=$(date +%s%N)
+		if BI_CTL_TIMEOUT=$((flood_secs + 10)) bi_ctl key list >/dev/null 2>&1; then
+			t1=$(date +%s%N)
+			nf_info "flood: authenticated key list answered during the flood in $(((t1 - t0) / 1000000)) ms"
+		else
+			nf_info "flood: authenticated key list failed during the flood"
+		fi
+		nf_unauth_probe "flood: during the flood"
+		# the gRPC port, without a client certificate, while the flood holds it
+		if nf_ctl_is_board; then
+			echo "SKIP flood-grpc-unauth: needs a host xkmsctl"
+			nf_skipped+="${nf_skipped:+,}flood-grpc-unauth"
+		else
+			nf_grpc_probe "flood: during the flood: grpc key list (CA only, no certificate)"
+		fi
+		# the client holds its connections until these probes are done
+		: >"$nf_dir/flood.held.done"
 	fi
-	nf_unauth_probe "flood: during the flood"
-	# the gRPC port, without a client certificate, while the flood holds it
-	if nf_ctl_is_board; then
-		echo "SKIP flood-grpc-unauth: needs a host xkmsctl"
-		nf_skipped+="${nf_skipped:+,}flood-grpc-unauth"
-	else
-		nf_grpc_probe "flood: during the flood: grpc key list (CA only, no certificate)"
-	fi
-	# the client holds its connections until these probes are done
-	: >"$nf_dir/flood.held.done"
 	# the flood client stops at its own deadline; kill it if it overruns
 	max=$((flood_secs + 15))
 	t=0
