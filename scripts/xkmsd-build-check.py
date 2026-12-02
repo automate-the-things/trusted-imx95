@@ -67,6 +67,10 @@ FLAGS_OFFSET = 15
 FLAGS_VERSION_INL = 0x2
 
 REQUIRED_KEYS = ("go-xkms-commit", "version", "go-pinned", "go-version", "env", "flags", "sha256")
+# Every key xkmsd-build.sh writes; any other key is a line nothing checks.
+MANIFEST_KEYS = REQUIRED_KEYS + ("build-date", "source", "ui", "host-xkmsctl")
+# The files whose sha256 lines are verified, relative to the build directory.
+SHA_FILES = ("xkmsd", "xkmsctl", "host/xkmsctl")
 # Build settings the board requires, in report order; GOARM64's value is the one
 # the build script sets (script_goarm64), the others are fixed.
 ENV_KEYS = ("CGO_ENABLED", "GOOS", "GOARCH", "GOARM64", "-trimpath")
@@ -370,27 +374,75 @@ class Elf:
 # --- manifest and build script ---
 
 
+def inside(builddir, rel):
+    """builddir/rel, refused when it resolves (through any symbolic link) outside the
+    build directory: a file elsewhere is not the build output the manifest describes."""
+    path = os.path.join(builddir, rel)
+    root = os.path.realpath(builddir)
+    real = os.path.realpath(path)
+    if os.path.commonpath([root, real]) != root or real == root:
+        raise Unusable("%s resolves outside the build directory %s" % (path, builddir))
+    return path
+
+
+def env_values(env):
+    """NAME=value words of the manifest's env: line (shell-quoted). A word that is not
+    NAME=value, or a name given twice, leaves no single value to check: unusable."""
+    try:
+        words = shlex.split(env)
+    except ValueError as exc:
+        raise Unusable("manifest env: line does not parse (%s)" % exc) from None
+    out = {}
+    for w in words:
+        name, eq, value = w.partition("=")
+        if not eq or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise Unusable("manifest env: word %r is not NAME=value" % w)
+        if name in out:
+            raise Unusable("manifest env: repeated %s" % name)
+        out[name] = value
+    return out
+
+
 def read_manifest(path):
+    """The manifest's keys and its sha256 entries ({file: hex digest}). Every line must be
+    one the build script writes: 'key: value' with a known key, one line per key, and
+    'sha256: <64 hex>  <file>' for a file this checker verifies, one line per file. Any
+    other line (blank, malformed, an unknown key, a file name the checker does not
+    verify) would be silently unchecked, so the manifest is unusable."""
     keys, shas = {}, {}
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            line = line.rstrip("\n")
-            key, sep, value = line.partition(": ")
-            if not sep:
-                continue
-            # One line per key (one sha256 line per file): a second line, equal or
-            # contradicting, leaves no single value to check, so the manifest is unusable.
-            if key == "sha256":
-                parts = value.split()
-                if len(parts) == 2:
-                    if parts[1] in shas:
-                        raise Unusable("%s: repeated manifest sha256 line for %s" % (path, parts[1]))
-                    shas[parts[1]] = parts[0]
-                keys.setdefault(key, value)
-                continue
-            if key in keys:
-                raise Unusable("%s: repeated manifest key %s" % (path, key))
-            keys[key] = value
+    try:
+        with open(path, encoding="utf-8", errors="strict", newline="") as f:
+            lines = f.read().split("\n")
+    except UnicodeDecodeError as exc:
+        raise Unusable("%s: not UTF-8 text (%s)" % (path, exc.reason)) from None
+    if lines and lines[-1] == "":
+        lines.pop()
+    for n, line in enumerate(lines, 1):
+        if any(ord(c) < 0x20 and c != "\t" or ord(c) == 0x7F for c in line):
+            raise Unusable("%s: line %d holds a control character: %r" % (path, n, line))
+        key, sep, value = line.partition(": ")
+        if not sep or not key:
+            raise Unusable("%s: line %d is not 'key: value': %r" % (path, n, line))
+        if key not in MANIFEST_KEYS:
+            raise Unusable("%s: line %d has unknown manifest key %r" % (path, n, key))
+        # One line per key (one sha256 line per file): a second line, equal or
+        # contradicting, leaves no single value to check, so the manifest is unusable.
+        if key == "sha256":
+            m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", value)
+            if m is None:
+                raise Unusable("%s: line %d is not 'sha256: <64 hex>  <file>': %r" % (path, n, line))
+            digest, name = m.groups()
+            if name not in SHA_FILES:
+                raise Unusable("%s: line %d: unsupported manifest sha256 entry %r (checked files: %s)"
+                               % (path, n, name, ", ".join(SHA_FILES)))
+            if name in shas:
+                raise Unusable("%s: repeated manifest sha256 line for %s" % (path, name))
+            shas[name] = digest
+            keys.setdefault(key, value)
+            continue
+        if key in keys:
+            raise Unusable("%s: repeated manifest key %s" % (path, key))
+        keys[key] = value
     for k in REQUIRED_KEYS:
         if k not in keys:
             raise Unusable("%s: missing manifest key %s" % (path, k))
@@ -400,22 +452,35 @@ def read_manifest(path):
 
 
 def flag_values(flags):
-    """-tags, -ldflags and -trimpath of the manifest's flags: line (shell-quoted)."""
+    """-tags, -ldflags and -trimpath of the manifest's flags: line (shell-quoted). The go
+    command reads -name and --name alike; a flag given twice, or a value flag with no
+    value, leaves no single value to check, so the manifest is unusable."""
     try:
         words = shlex.split(flags)
     except ValueError as exc:
         raise Unusable("manifest flags: line does not parse (%s)" % exc) from None
     out = {}
-    for i, w in enumerate(words):
-        for name in ("-tags", "-ldflags"):
-            if w == name and i + 1 < len(words):
-                out[name] = words[i + 1]
-            elif w.startswith(name + "="):
-                out[name] = w[len(name) + 1 :]
-        if w == "-trimpath":
-            out["-trimpath"] = "true"
-        elif w.startswith("-trimpath="):
-            out["-trimpath"] = w[len("-trimpath=") :]
+    i = 0
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w.startswith("--"):
+            w = w[1:]
+        name, eq, value = w.partition("=")
+        if name in ("-tags", "-ldflags"):
+            if not eq:
+                if i >= len(words):
+                    raise Unusable("manifest flags: %s has no value" % name)
+                value = words[i]
+                i += 1
+        elif name == "-trimpath":
+            if not eq:
+                value = "true"
+        else:
+            continue
+        if name in out:
+            raise Unusable("manifest flags: repeated %s" % name)
+        out[name] = value
     return out
 
 
@@ -574,14 +639,11 @@ def main(argv=None):
         if not os.path.isdir(d):
             raise Unusable("%s is not a directory" % d)
         for f in ("manifest.txt", "xkmsd", "xkmsctl"):
-            if not os.path.isfile(os.path.join(d, f)):
+            if not os.path.isfile(inside(d, f)):
                 raise Unusable("missing %s in %s" % (f, d))
-        keys, shas = read_manifest(os.path.join(d, "manifest.txt"))
+        keys, shas = read_manifest(inside(d, "manifest.txt"))
         fv = flag_values(keys["flags"])
-        try:
-            env = dict(w.split("=", 1) for w in shlex.split(keys["env"]) if "=" in w)
-        except ValueError as exc:
-            raise Unusable("manifest env: line does not parse (%s)" % exc) from None
+        env = env_values(keys["env"])
         if "-ldflags" not in fv:
             raise Unusable("manifest flags: line has no -ldflags")
         board = dict(BOARD_ENV, GOARM64=script_goarm64(args.script))
@@ -592,12 +654,12 @@ def main(argv=None):
                "tags": fv["-tags"].split() if "-tags" in fv else None, "ldflags": fv["-ldflags"],
                "env": recorded, "shas": shas}
         host_listed = "host/xkmsctl" in shas or "host-xkmsctl" in keys
-        host = os.path.join(d, "host", "xkmsctl")
+        host = inside(d, "host/xkmsctl")
         if host_listed and not os.path.isfile(host):
             raise Unusable("manifest lists host/xkmsctl, %s is missing" % host)
         loaded = []
         for name in ("xkmsd", "xkmsctl"):
-            elf = Elf(os.path.join(d, name))
+            elf = Elf(inside(d, name))
             info = None
             if elf.ok64le:
                 vers, mod, where = elf.buildinfo()
