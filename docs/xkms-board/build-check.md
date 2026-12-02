@@ -1,0 +1,141 @@
+# xkms-board: checking a built xkmsd against its manifest
+
+Status: measured, check only. Issue #360, row `xkms-board` of
+[docs/SPEC.md](../SPEC.md).
+
+[`scripts/xkmsd-build-check.py`](../../scripts/xkmsd-build-check.py) reads a
+build directory written by
+[`scripts/xkms/xkmsd-build.sh`](../../scripts/xkms/xkmsd-build.sh)
+(`build/xkms/<commit>/`, holding `xkmsd`, `xkmsctl`, `manifest.txt` and, with
+`XKMSCTL_HOST=1`, `host/xkmsctl`) and checks that the bytes are what the
+manifest says. It writes nothing, runs nothing and fetches nothing. Its test
+is [`test/xkmsd_build_check_test.sh`](../../test/xkmsd_build_check_test.sh).
+
+## Run it
+
+```sh
+python3 scripts/xkmsd-build-check.py build/xkms/<commit>
+```
+
+`--script FILE` names the build script to read as text (never run) for the
+expected `GOARM64` and tag list when the manifest's `env:` or `flags:` line
+lacks them; the default is `scripts/xkms/xkmsd-build.sh` of the checker's
+repository.
+
+Each check prints one line, `OK|FAIL|INFO <check> <binary> got=<value>
+want=<value>`, then `SUMMARY xkmsd-build-check: <ok> ok, <f> failed, <i>
+info`. Exit 0: no check failed. Exit 1: a check failed. Exit 2: a usage
+error, a missing directory, file or manifest key (`go-xkms-commit`, which is
+40 hex digits, `version`, `go-pinned`, `go-version`, `env`, `flags`,
+`sha256`), a file that is not ELF, or a binary with no build information or
+with a format the checker does not read (it says "unsupported" and does not
+guess). On exit 2 it prints no check line.
+
+## What it checks
+
+For `xkmsd` and for `xkmsctl`:
+
+| Check | Rule | Source |
+|---|---|---|
+| `sha256` | the file's SHA-256 equals its `sha256:` manifest line (also `host/xkmsctl`, when the manifest lists it) | the manifest block of `xkmsd-build.sh` |
+| `elf` | `e_ident[EI_CLASS]` (offset 4) is `ELFCLASS64` (2), `e_ident[EI_DATA]` (offset 5) is `ELFDATA2LSB` (1), `e_machine` (offset 18) is `EM_AARCH64` (183), `e_type` (offset 16) is `ET_EXEC` (2) | `Elf64_Ehdr` in `/usr/include/elf.h`; `ET_EXEC` because the default build mode is `exe` (below) and the build passes no `-buildmode=pie` |
+| `static` | no program header of type `PT_INTERP` (3) or `PT_DYNAMIC` (2) | `Elf64_Phdr` in `/usr/include/elf.h`: `e_phoff` at 32, `e_phentsize` at 54, `e_phnum` at 56; `p_type` at 0 of each entry |
+| `buildinfo-go` | the Go version of the build information equals `go-pinned` | `readRawBuildInfo` (below) |
+| `buildinfo-tags` | the `-tags` build setting, split at commas, equals the `-tags` list of the manifest's `flags:` line, in order | `pkg.go` 2493 records the tags joined by commas |
+| `buildinfo-ldflags` | when recorded, the `-ldflags` build setting equals the manifest's `-ldflags` value; not recorded under `-trimpath` (INFO); missing without `-trimpath`: FAIL | `pkg.go` 2470-2481 (go.dev/issue/52372) |
+| `buildinfo-stamp` | the manifest's `-ldflags` carries `-X main.GitCommit=<go-xkms-commit>` and `-X main.Version=<version>`, and so does the binary: through the `-ldflags` setting when recorded, otherwise the two values appear as bytes in the file (an `-X` value is string data in the binary) | `xkmsd-build.sh` `ldflags=` |
+| `buildinfo-env` | build settings `CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=arm64`, `GOARM64` equal to the manifest's `env:` value (else the build script's), `-trimpath=true` | `pkg.go` 2496 (`-trimpath`), 2505 (`CGO_ENABLED`), 2525-2526 (`GOOS`, the `GOARM64` architecture variable) |
+| `buildinfo-vcs` | no `vcs` or `vcs.*` key; one present FAILs and is named (the build passes `-buildvcs=false`) | `pkg.go` 2626 and around it |
+
+For `xkmsd` only, `ui`: when the manifest has a `ui:` line, the
+`<title>…</title>` it names appears in the binary's bytes; without the line,
+INFO.
+
+INFO lines per binary: `buildinfo-path` and `buildinfo-mod` (the `path` and
+`mod` lines), `buildinfo-deps` (the number of `dep` lines) and
+`buildinfo-where` (the section or segment the blob was found in).
+
+## Formats read
+
+ELF64, from `/usr/include/elf.h` (the System V gABI layout): `Elf64_Ehdr`
+fields `e_ident` (magic at 0, class at 4, data at 5), `e_type` (16),
+`e_machine` (18), `e_phoff` (32), `e_shoff` (40), `e_phentsize` (54),
+`e_phnum` (56), `e_shentsize` (58), `e_shnum` (60), `e_shstrndx` (62);
+`Elf64_Phdr` fields `p_type` (0), `p_flags` (4, `PF_W` = 2), `p_offset` (8),
+`p_vaddr` (16), `p_filesz` (32), 56 bytes each; `Elf64_Shdr` fields
+`sh_name` (0), `sh_addr` (16), `sh_offset` (24), `sh_size` (32), 64 bytes
+each.
+
+Go build information, read at the pinned release `go1.27.4` (commit
+`7b2881024c95a11ddb86663a616340aa3a88b67f`, a `--filter=blob:none` clone at
+the tag; the two files have the same blob IDs as the installed `go1.27.4`):
+
+- `src/debug/buildinfo/buildinfo.go`:
+  - 58-63: `buildInfoMagic` (14 bytes), `buildInfoAlign` (16),
+    `buildInfoHeaderSize` (32);
+  - 115-271, `readRawBuildInfo`: the flags byte at header offset 15; bit
+    `0x2` set is the inline form of Go 1.18 and later, where the header is
+    followed by two varint-prefixed strings, the Go version and the module
+    string; the module string carries 16 framing bytes at each end, removed
+    when the byte 17 from the end is a newline. Bit `0x2` clear is the
+    older pointer form, which the checker refuses as unsupported;
+  - 284-318, `decodeString`: the varint length, then the bytes;
+  - 339-412, `searchMagic`: the first instance of the magic at a 16-byte
+    aligned address;
+  - 455-462, `elfExe.DataStart`: for ELF, the `.go.buildinfo` section.
+- `src/runtime/debug/mod.go`:
+  - 98-105, `quoteKey` and `quoteValue`: a key or value holding a space,
+    tab, CR, LF, `"` or a backquote (a key also `=`, or empty) is written
+    quoted;
+  - 108-151, `BuildInfo.String`: the `path`, `mod`, `dep`, `=>` and
+    `build` lines;
+  - 159-297, `ParseBuildInfo`: the reverse; the checker follows its rules
+    and undoes the quoting with `strconv.Unquote`'s escapes.
+- `src/cmd/go/internal/load/pkg.go` (`Package.setBuildInfo`, from 2371):
+  2453-2461 (the default build mode recorded as `exe`), 2470-2481
+  (`-ldflags` omitted under `-trimpath`), 2493 (`-tags`), 2496
+  (`-trimpath`), 2505 (`CGO_ENABLED`), 2525-2526 (`GOOS`, the architecture
+  variable), 2626 (`vcs.revision`).
+
+When an ELF file has no section headers, the checker searches the first
+writable `PT_LOAD` segment for the aligned magic, as Go's reader did before
+it looked only at the section. `go1.27.4`'s own reader
+(`elfExe.DataStart`) would report such a file as having no build
+information; the checker says where it found the blob in
+`buildinfo-where`.
+
+## What it proves, and what not
+
+It proves, for one build directory, that the files hash as the manifest
+says; that both binaries are 64-bit little-endian AArch64 executables with no
+interpreter and no dynamic section (static); and that the Go build
+information inside each was written by the pinned Go with the manifest's
+tags, `CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=arm64`, the build's `GOARM64`,
+`-trimpath` and no VCS stamp, and that the go-xkms commit and version the
+manifest names are in the binary.
+
+It does not prove:
+
+- reproducibility: two builds of the same commit still need comparing byte
+  for byte;
+- that the source was the commit: the build information carries no VCS
+  data (`-buildvcs=false`), and the stamp is whatever `-X` was given;
+- the `-ldflags` of a `-trimpath` build: Go does not record them, so only
+  the two `-X` values are found, as bytes;
+- anything about `host/xkmsctl` beyond its hash;
+- the `env:` line's other variables (`GOFLAGS`, `GOEXPERIMENT`, `GOPROXY`
+  and so on), the `go-version:` line or the `build-date:` line.
+
+## The real read
+
+REAL_READ_PLACEHOLDER
+
+## Not confirmed
+
+- That the Go linker writes `ET_EXEC` for every `-buildmode=exe` build on
+  linux/arm64: read from the build mode recorded (`pkg.go` 2453-2461) and
+  from the real read above, not from the linker's source.
+- That the `-tags` order in the build information always follows the
+  command line: `pkg.go` 2493 joins `BuildContext.BuildTags` as parsed; the
+  parsing of `-tags` was not read.
+- Build information written by a Go release other than `go1.27.4`.
