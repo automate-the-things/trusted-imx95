@@ -105,6 +105,16 @@ SSHD_DEFAULTS = {
     "usepam": "no",
 }
 SSHD_ALIASES = {"challengeresponseauthentication": "kbdinteractiveauthentication"}
+# The values sshd accepts for the options the check reads (servconf.c
+# multistate tables, compared case-insensitively); sshd refuses any other.
+SSHD_VALUES = {
+    "passwordauthentication": ("PasswordAuthentication", ("yes", "no")),
+    "kbdinteractiveauthentication": ("KbdInteractiveAuthentication", ("yes", "no")),
+    "usepam": ("UsePAM", ("yes", "no")),
+    "permitrootlogin": ("PermitRootLogin", ("yes", "prohibit-password", "without-password",
+                                            "forced-commands-only", "no")),
+}
+SSHD_MAX_DEPTH = 16  # servconf.c SERVCONF_MAX_DEPTH
 
 
 class Usage(Exception):
@@ -497,51 +507,144 @@ def check_ownership(rep, members, acc):
     rep.passed(c, f"every owner and group of {len(members)} members has an entry")
 
 
+def ssh_split(s):
+    """Splits an sshd_config argument string as OpenSSH's argv_split() with
+    terminate_on_comment does: words separated by spaces and tabs, '' and ""
+    quotes removed, a backslash escaping a quote, a backslash or (outside
+    quotes) a space, a word starting with # ending the line. None when a
+    quote is not closed (sshd refuses the line)."""
+    out, i, n = [], 0, len(s)
+    while i < n:
+        if s[i] in " \t":
+            i += 1
+            continue
+        if s[i] == "#":
+            break
+        word, quote = [], None
+        while i < n:
+            ch = s[i]
+            if ch == "\\" and i + 1 < n and (s[i + 1] in "'\"\\" or (quote is None and s[i + 1] == " ")):
+                word.append(s[i + 1])
+                i += 2
+                continue
+            if quote is None and ch in " \t":
+                break
+            if quote is None and ch in "'\"":
+                quote = ch
+            elif quote is not None and ch == quote:
+                quote = None
+            else:
+                word.append(ch)
+            i += 1
+        if quote is not None:
+            return None
+        out.append("".join(word))
+    return out
+
+
+def archive_glob(members, pattern):
+    """glob(3) over the archive, as sshd expands an Include: each component is
+    matched against the names in one directory (links followed), a wildcard
+    never matches a / or a leading dot, and the matches come sorted."""
+    paths = [""]
+    for comp in [p for p in pattern.split("/") if p]:
+        nxt = []
+        for base in paths:
+            if not any(ch in comp for ch in "*?["):
+                nxt.append(f"{base}/{comp}" if base else comp)
+                continue
+            real, err, _ = walk(members, base)
+            d = members.get(real) if err is None else None
+            if real != "" and (d is None or d.kind != "dir"):
+                continue
+            prefix = real + "/" if real else ""
+            names = {n[len(prefix):].split("/", 1)[0] for n in members if n and n.startswith(prefix)}
+            for name in sorted(names):
+                if fnmatch.fnmatchcase(name, comp) and (comp.startswith(".") or not name.startswith(".")):
+                    nxt.append(f"{base}/{name}" if base else name)
+        paths = nxt
+    return sorted(p for p in paths if walk(members, p)[1] is None)
+
+
 def sshd_options(members, rep, c):
-    """Effective global sshd options: the first value wins, Include expanded,
-    Match blocks not evaluated (reading stops at the first Match)."""
+    """Effective global sshd options, read as OpenSSH's servconf.c reads
+    them: keywords case-insensitive and ended by a space, a tab or one =,
+    arguments split and unquoted as ssh_split(), the first value of a
+    keyword wins, Include globs expanded in order where the Include stands.
+    Lines after a Match belong to its block: they set no global value, and
+    a block that sets a password option to anything but no fails. A line or
+    file sshd would refuse, and a file that was not read, fail.
+    Returns {keyword: (arguments, where)}."""
     opts = {}
     seen = set()
+    match = []
 
     def load(path, depth):
-        body = text(members, path)
-        if body is None or depth > 8 or path in seen:
-            return True
+        if depth > SSHD_MAX_DEPTH:
+            rep.line("FAIL", c, f"{show(path)}: Include nested deeper than {SSHD_MAX_DEPTH}; sshd refuses it")
+            return
+        if path in seen:
+            return
         seen.add(path)
-        for line in body.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
+        body = text(members, path)
+        if body is None:
+            rep.line("FAIL", c, f"{show(path)}: not read (not a regular file in the archive, or a file "
+                     f"outside /etc/ssh or larger than {SMALL_MAX} bytes): its options are unknown")
+            return
+        for num, raw in enumerate(body.splitlines(), 1):
+            where = f"{show(path)} line {num}"
+            line = raw.rstrip(" \t\r\n\f")
+            km = re.match(r"[ \t]*([^ \t\"=]*)", line)
+            key, rest = km.group(1), line[km.end():]
+            if key.startswith("#") or not line.strip(" \t"):
                 continue
-            kv = re.split(r"\s*=\s*|\s+", line, maxsplit=1)
-            key = kv[0].lower()
-            val = kv[1] if len(kv) > 1 else ""
-            key = SSHD_ALIASES.get(key, key)
-            if key == "match":
-                rep.line("INFO", c, f"{show(path)}: Match blocks not evaluated")
-                return False
-            if key == "include":
-                for pat in val.split():
-                    pat = norm(pat if pat.startswith("/") else "etc/ssh/" + pat)
-                    for inc in sorted(n for n in members if fnmatch.fnmatchcase(n, pat)):
-                        if not load(inc, depth + 1):
-                            return False
+            if not key or rest.startswith('"'):
+                rep.line("FAIL", c, f"{where}: a keyword sshd does not read this way: {line.strip()!r}")
                 continue
-            opts.setdefault(key, val.split()[0].lower() if val.split() else "")
-        return True
+            rest = rest.lstrip(" \t")
+            if rest.startswith("="):
+                rest = rest[1:].lstrip(" \t")
+            args = ssh_split(rest)
+            if args is None:
+                rep.line("FAIL", c, f"{where}: {key}: a quote is not closed; sshd refuses the file")
+                continue
+            if not args:
+                rep.line("FAIL", c, f"{where}: {key} without an argument; sshd refuses the file")
+                continue
+            k = SSHD_ALIASES.get(key.lower(), key.lower())
+            if k == "match":
+                if not match:
+                    rep.line("INFO", c, f"{where}: Match blocks are not evaluated; "
+                             "a password option set in one must be no")
+                match.append(where)
+                continue
+            if k == "include":
+                for pat in args:
+                    for inc in archive_glob(members, norm(pat if pat.startswith("/") else "etc/ssh/" + pat)):
+                        load(inc, depth + 1)
+                continue
+            if match:
+                if k in ("passwordauthentication", "kbdinteractiveauthentication") \
+                        and [a.lower() for a in args] != ["no"]:
+                    rep.line("FAIL", c, f"{where}: {key} {' '.join(args)} in the Match block of {match[-1]}: "
+                             "password login may be permitted for the connections it matches")
+                continue
+            opts.setdefault(k, (args, where))
 
-    if text(members, "etc/ssh/sshd_config") is None:
+    if resolve(members, "etc/ssh/sshd_config") not in members:
         rep.line("INFO", c, "no /etc/ssh/sshd_config: OpenSSH's defaults apply")
     else:
         load("etc/ssh/sshd_config", 0)
     for k, v in SSHD_DEFAULTS.items():
-        opts.setdefault(k, v)
+        opts.setdefault(k, ([v], "OpenSSH's default"))
     return opts
 
 
 def check_sshd(rep, members):
     # Check g. The production image installs no ssh server
     # (trusted-imx95-image.bb IMAGE_INSTALL); if one is there, it does not
-    # accept passwords, and root does not log in with one.
+    # accept passwords, and root does not log in with one. Only an explicit
+    # no turns a password option off; a value sshd does not support fails.
     c = "sshd"
     rep.start()
     sshd = [d + "/sshd" for d in BIN_DIRS if lookup(members, d + "/sshd") is not None]
@@ -554,17 +657,25 @@ def check_sshd(rep, members):
         return
     rep.line("INFO", c, f"{show(sshd[0])} present")
     o = sshd_options(members, rep, c)
-    password = o["passwordauthentication"] == "yes"
-    pam_kbd = o["kbdinteractiveauthentication"] == "yes" and o["usepam"] == "yes"
+    v = {}
+    for k, (name, allowed) in SSHD_VALUES.items():
+        args, where = o[k]
+        v[k] = args[0].lower()
+        if len(args) != 1 or v[k] not in allowed:
+            rep.line("FAIL", c, f"{name} {' '.join(args)} ({where}): not a value sshd supports "
+                     f"({', '.join(allowed)})")
+    password = v["passwordauthentication"] != "no"
+    pam_kbd = v["kbdinteractiveauthentication"] != "no" and v["usepam"] != "no"
     if password:
-        rep.line("FAIL", c, "PasswordAuthentication yes: password authentication is permitted")
+        rep.line("FAIL", c, f"PasswordAuthentication {v['passwordauthentication']}: password authentication is permitted")
     if pam_kbd:
-        rep.line("FAIL", c, "KbdInteractiveAuthentication yes with UsePAM yes: password login through PAM is permitted")
-    if o["permitrootlogin"] == "yes" and (password or pam_kbd):
+        rep.line("FAIL", c, f"KbdInteractiveAuthentication {v['kbdinteractiveauthentication']} with UsePAM "
+                 f"{v['usepam']}: password login through PAM is permitted")
+    if v["permitrootlogin"] == "yes" and (password or pam_kbd):
         rep.line("FAIL", c, "PermitRootLogin yes: root logs in with a password")
-    rep.line("INFO", c, f"PermitRootLogin {o['permitrootlogin']}, PasswordAuthentication "
-             f"{o['passwordauthentication']}, KbdInteractiveAuthentication "
-             f"{o['kbdinteractiveauthentication']}, UsePAM {o['usepam']}")
+    rep.line("INFO", c, f"PermitRootLogin {v['permitrootlogin']}, PasswordAuthentication "
+             f"{v['passwordauthentication']}, KbdInteractiveAuthentication "
+             f"{v['kbdinteractiveauthentication']}, UsePAM {v['usepam']}")
     rep.passed(c, "sshd accepts no password")
 
 
