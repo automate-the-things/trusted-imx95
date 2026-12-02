@@ -74,5 +74,32 @@ else
 	pass "a root with neither file fails"
 fi
 
+# 3. The repository's `standing` status (the maintenance row): Now only.
+standing() { # standing DIR SECTION
+	mkdir -p "$1/docs"
+	printf '# SPEC\n\n## Features\n\n| Feature | Status | Requirements | Detail |\n|---|---|---|---|\n| Maint | standing | R1 | x |\n\n## Requirements\n' >"$1/docs/SPEC.md"
+	{
+		printf '# ROADMAP\n\n## Complete\n\n## Now\n\n'
+		[ "$2" = Now ] && printf -- '- **Maint** — #1.\n'
+		printf '\n## Next\n\n## Later\n\n'
+		[ "$2" = Later ] && printf -- '- **Maint** — #1.\n'
+		printf '\n## Future\n'
+	} >"$1/ROADMAP.md"
+}
+standing "$tmp/standing-now" Now
+standing "$tmp/standing-later" Later
+if out=$(python3 -I "$script" "$tmp/standing-now" 2>&1); then
+	pass "a standing feature under Now: rc 0"
+else
+	bad "a standing feature under Now gave a failure: $out"
+fi
+if out=$(python3 -I "$script" "$tmp/standing-later" 2>&1); then
+	bad "a standing feature under Later passed: $out"
+elif printf '%s\n' "$out" | grep -q "::error::.*'Maint' (standing) appears in ROADMAP Later"; then
+	pass "a standing feature under Later fails, named in an ::error"
+else
+	bad "a standing feature under Later failed without the expected ::error: $out"
+fi
+
 [ "$fail" -eq 0 ] && echo "spec_roadmap_check_test: ALL PASS"
 exit "$fail"
