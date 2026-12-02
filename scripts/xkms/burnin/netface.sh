@@ -33,8 +33,10 @@ Probes xkmsd's network face from the host, in four phases:
   d. flood      --flood-conns TCP connections per port held without
                 finishing the TLS handshake, plus a no-certificate handshake
                 loop, for --flood-secs counted after the connections are
-                set up (setup has its own budget). During it, REST and gRPC
-                without a certificate must be refused. Every port must
+                set up (setup has its own budget). During it, REST (the key
+                API GET /api/v1/keys on every run, and the auth route the
+                REST phase probed first) and gRPC without a certificate
+                must be refused. Every port must
                 still hold all its --flood-conns connections when those
                 probes are done, and the loop must make at least one
                 request, else FAIL. An authenticated
@@ -213,7 +215,7 @@ if [ "$BI_DRY" = 1 ]; then
 			bi_plan "c. xkmsctl key list over gRPC with the CA only, then the throwaway certificate: success is a FAIL"
 		fi
 	fi
-	nf_on flood && bi_plan "d. flood: $flood_conns half-open TLS connections per port and a no-certificate handshake loop for ${flood_secs}s, every connection still open after the during-flood REST and gRPC no-certificate probes, settle ${settle_secs}s; MainPID, unit state, authenticated probe, fd growth <= $max_fd_growth"
+	nf_on flood && bi_plan "d. flood: $flood_conns half-open TLS connections per port and a no-certificate handshake loop for ${flood_secs}s, every connection still open after the during-flood REST (GET /api/v1/keys and the REST phase's first auth route) and gRPC no-certificate probes, settle ${settle_secs}s; MainPID, unit state, authenticated probe, fd growth <= $max_fd_growth"
 	bi_plan "writes nothing on the board; every child is killed and reaped on exit"
 	exit 0
 fi
@@ -884,14 +886,20 @@ nf_fds() {
 }
 nf_state() { bi_board "systemctl show -p ActiveState --value $BI_UNIT" 2>/dev/null; }
 
-# nf_unauth_probe <label>: an unauthenticated REST call on an auth route,
-# judged like the REST phase (nf_judge): only a 401/403 or the server's
+# nf_unauth_probe <label>: unauthenticated REST calls on auth routes, judged
+# like the REST phase (nf_judge): only a 401/403 or the server's
 # client-certificate alert is a refusal; a 2xx FAILs, anything else (another
-# status, a reset, a timeout, a TLS problem on this side) is inconclusive: FAIL
+# status, a reset, a timeout, a TLS problem on this side) is inconclusive: FAIL.
+# The key API's GET /api/v1/keys is probed on every run, whatever route the
+# REST phase picked for NF_PROBE_PATH (the first auth GET route, by default
+# /v1/barrier/status); that route is probed as well when it is another one
 nf_unauth_probe() {
-	local res pth=${NF_PROBE_PATH:-/api/v1/keys}
-	res=$(nf_probe https "$rest_port" GET "$pth")
-	nf_judge "$1: unauthenticated GET $pth" auth "${res% *}" "${res#* }"
+	local res pth paths=(/api/v1/keys)
+	[ -z "$NF_PROBE_PATH" ] || [ "$NF_PROBE_PATH" = /api/v1/keys ] || paths+=("$NF_PROBE_PATH")
+	for pth in "${paths[@]}"; do
+		res=$(nf_probe https "$rest_port" GET "$pth")
+		nf_judge "$1: unauthenticated GET $pth" auth "${res% *}" "${res#* }"
+	done
 }
 
 # nf_port_count <client line> <key> <port>: n from the client's "key=port:n,..."

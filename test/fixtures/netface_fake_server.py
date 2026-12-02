@@ -26,6 +26,9 @@ It counts concurrent connections; once --flood-at are open the flood is
                   is written: every connection to it is refused
   grpc-open-flood the gRPC listener answers 200 without a certificate once
                   the flood is seen
+  keys-open-flood the REST listener's key API (GET /api/v1/keys) answers 200
+                  without a certificate once the flood is seen; every other
+                  auth route, and the gRPC listener, stays refused
 
 Test fixture only: certificates and keys are made by the test at run time.
 """
@@ -96,6 +99,8 @@ class Fake:
         if self.args.mode == "grpc-open-flood" and idx == 1 and self.seen.is_set():
             return 200
         if path in PUBLIC:
+            return 200
+        if self.args.mode == "keys-open-flood" and idx == 0 and path == "/api/v1/keys" and self.seen.is_set():
             return 200
         if self.args.mode == "open-key" and path == "/api/v1/keys":
             return 200
@@ -221,7 +226,7 @@ def main():
     p.add_argument("--cert", required=True)
     p.add_argument("--key", required=True)
     p.add_argument("--ready", required=True)
-    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd", "close", "reset", "flood-500", "flood-reset", "split-200", "plain-close", "close-held", "grpc-refuse", "grpc-open-flood"])
+    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd", "close", "reset", "flood-500", "flood-reset", "split-200", "plain-close", "close-held", "grpc-refuse", "grpc-open-flood", "keys-open-flood"])
     p.add_argument("--flood-at", type=int, default=4)
     p.add_argument("--state", default=".")
     p.add_argument("--fd-dir", default="")

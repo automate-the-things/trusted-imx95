@@ -336,6 +336,9 @@ ok "good: the REST port held every flood connection" has "$out" "PASS flood: por
 ok "good: the gRPC port held every flood connection" has "$out" "PASS flood: port $GRPC: all 6 flood connections still open after the during-flood probes"
 ok "good: gRPC without a certificate refused during the flood" has "$out" "PASS flood: during the flood: grpc key list (CA only, no certificate): refused"
 ok "good: no relay without --addr" [ ! -e "$W/netface/relay.log" ]
+ok "good: the key API refused during the flood" has "$out" "PASS flood: during the flood: unauthenticated GET /api/v1/keys: refused with 401"
+ok "good: the REST phase's route refused during the flood" has "$out" "PASS flood: during the flood: unauthenticated GET /v1/barrier/status: refused with 401"
+ok "good: the key API refused after settle" has "$out" "PASS flood: after settle: unauthenticated GET /api/v1/keys: refused with 401"
 ok "good: board commands read-only" board_read_only
 ok "good: gRPC probes go to the gRPC port" has "$ST/ctl.log" "grpcs://127.0.0.1:$GRPC"
 ok "good: recorded children are gone" children_gone
@@ -532,6 +535,22 @@ out=$tmp/$C/out
 ok "split 200: exit 1" [ "$RC" = 1 ]
 ok "split 200: the loop's successes FAIL" has "$out" "unauthenticated requests succeeded during the flood"
 ok "split 200: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
+stop_fake
+
+# the key API open without a certificate only under load, with every default
+# phase: the REST phase picks /v1/barrier/status for the flood loop, yet the
+# during-flood and after-settle probes still reach /api/v1/keys (review of
+# #303, round 13)
+setup keysopen
+start_fake keys-open-flood
+CHILDREN_MIN=1 run_nf
+out=$tmp/$C/out
+ok "key API open under load: exit 1" [ "$RC" = 1 ]
+ok "key API open under load: the REST phase saw it refused" has "$out" "PASS rest GET /api/v1/keys (no certificate): refused with 401"
+ok "key API open under load: FAIL during the flood" has "$out" "FAIL flood: during the flood: unauthenticated GET /api/v1/keys: answered 200 without a valid client certificate"
+ok "key API open under load: FAIL after settle" has "$out" "FAIL flood: after settle: unauthenticated GET /api/v1/keys: answered 200 without a valid client certificate"
+ok "key API open under load: no PASS for the key API during the flood" lacks "$out" "PASS flood: during the flood: unauthenticated GET /api/v1/keys"
+ok "key API open under load: SUMMARY FAIL" has "$out" "SUMMARY netface: FAIL"
 stop_fake
 
 # a --tls-ca that did not sign the server certificate: every unauthenticated
