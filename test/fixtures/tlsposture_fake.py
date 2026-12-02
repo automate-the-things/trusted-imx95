@@ -67,30 +67,24 @@ def reneg_asked(conn):
 ALERTS = {"alert-hf": 40, "alert-pv": 70}
 
 
-def default_tls12_hello(raw, any_suites=False):
-    """True for a ClientHello that offers TLS 1.2 only with the default suites.
-
-    That is the shape of `s_client -tls1_2` with no -cipher: legacy version
-    0x0303, no supported_versions extension, and more suites than the one a
-    -cipher probe names plus the renegotiation SCSV. With any_suites, every
-    TLS 1.2-only ClientHello matches.
-    """
+def hello_shape(raw):
+    """(legacy version, number of suites) of a peeked ClientHello that has no
+    supported_versions extension; None for anything else."""
     data = b""
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         try:
             data = raw.recv(16384, socket.MSG_PEEK)
         except OSError:
-            return False
+            return None
         if len(data) >= 5 and len(data) >= 5 + int.from_bytes(data[3:5], "big"):
             break
         time.sleep(0.05)
     if len(data) < 5 + 4 + 2 + 32 + 1 or data[0] != 0x16 or data[5] != 1:
-        return False
+        return None
     body = data[9:5 + int.from_bytes(data[3:5], "big")]
     try:
-        if body[0:2] != b"\x03\x03":
-            return False
+        legacy = bytes(body[0:2])
         i = 2 + 32
         i += 1 + body[i]
         nsuites = int.from_bytes(body[i:i + 2], "big") // 2
@@ -100,16 +94,82 @@ def default_tls12_hello(raw, any_suites=False):
         i += 2
         while i + 4 <= end:
             if body[i:i + 2] == b"\x00\x2b":
-                return False
+                return None
             i += 4 + int.from_bytes(body[i + 2:i + 4], "big")
     except IndexError:
+        return None
+    return legacy, nsuites
+
+
+def default_tls12_hello(raw, any_suites=False):
+    """True for a ClientHello that offers TLS 1.2 only with the default suites.
+
+    That is the shape of `s_client -tls1_2` with no -cipher: legacy version
+    0x0303, no supported_versions extension, and more suites than the one a
+    -cipher probe names plus the renegotiation SCSV. With any_suites, every
+    TLS 1.2-only ClientHello matches.
+    """
+    shape = hello_shape(raw)
+    return shape is not None and shape[0] == b"\x03\x03" and (any_suites or shape[1] > 2)
+
+
+def legacy_or_one_suite_hello(raw):
+    """True for a ClientHello with no supported_versions extension that offers
+    TLS 1.0 or 1.1, or TLS 1.2 with one suite (a -cipher probe: the suite and
+    the renegotiation SCSV)."""
+    shape = hello_shape(raw)
+    if shape is None:
         return False
-    return any_suites or nsuites > 2
+    return shape[0] in (b"\x03\x01", b"\x03\x02") or (shape[0] == b"\x03\x03" and shape[1] <= 2)
+
+
+def hello_then_hf(ctx, raw):
+    """Agree at hello, then fail the handshake.
+
+    The server's first flight (ServerHello to ServerHelloDone) goes out as
+    OpenSSL builds it; the client's answer gets a fatal handshake_failure
+    alert, the way a server that took the version or suite and then refused
+    the client certificate ends the handshake. A hello the server cannot
+    take gets OpenSSL's own alert.
+    """
+    inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+    obj = ctx.wrap_bio(inc, out, server_side=True)
+    ver = b""
+    try:
+        while True:
+            data = raw.recv(16384)
+            if not data:
+                return
+            if ver:
+                raw.sendall(bytes([0x15]) + ver + bytes([0, 2, 2, ALERTS["alert-hf"]]))
+                break
+            inc.write(data)
+            try:
+                obj.do_handshake()
+            except ssl.SSLWantReadError:
+                pass
+            except ssl.SSLError:
+                raw.sendall(out.read())
+                return
+            sent = out.read()
+            if sent:
+                raw.sendall(sent)
+                if len(sent) >= 6 and sent[0] == 0x16 and sent[5] == 2:
+                    ver = sent[1:3]
+        raw.shutdown(socket.SHUT_WR)
+        raw.settimeout(2)
+        while raw.recv(4096):
+            pass
+    except OSError:
+        pass
 
 
 def serve_one(ctx, raw, args):
     try:
         raw.settimeout(10)
+        if args.hello_then_hf and legacy_or_one_suite_hello(raw):
+            hello_then_hf(args.lax_ctx, raw)
+            return
         if args.tls12_default and default_tls12_hello(raw, args.tls12_default != "stall" and args.tls12_default != "reset"):
             if args.tls12_default in ALERTS:
                 # refuse before any ServerHello: a fatal alert, then drain
@@ -186,6 +246,11 @@ def main():
     # select TLS compression when the client offers it (OpenSSL allows it
     # only at security level 1 or lower)
     p.add_argument("--compression", action="store_true")
+    # take TLS 1.0, 1.1 and any suite at hello for a TLS 1.0 or 1.1
+    # ClientHello or a TLS 1.2 one that names one suite, then answer the
+    # client's next flight with a fatal handshake_failure (after the
+    # ServerHello); every other hello is served as usual
+    p.add_argument("--hello-then-hf", action="store_true")
     p.add_argument("--log", default="")
     p.add_argument("--reset-after", type=int, default=0)
     p.add_argument("--port-file", required=True)
@@ -213,6 +278,13 @@ def main():
         # SSL_OP_ALLOW_CLIENT_RENEGOTIATION: OpenSSL 3 refuses client-initiated
         # renegotiation unless this is set
         ctx.options |= 1 << 8
+    args.lax_ctx = None
+    if args.hello_then_hf:
+        args.lax_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        args.lax_ctx.minimum_version = ssl.TLSVersion.TLSv1
+        args.lax_ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        args.lax_ctx.set_ciphers("ALL:@SECLEVEL=0")
+        args.lax_ctx.load_cert_chain(args.cert, args.key)
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

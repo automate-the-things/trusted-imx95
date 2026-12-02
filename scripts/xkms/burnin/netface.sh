@@ -380,7 +380,7 @@ nf_parse_inventory() {
 nf_wild() { case $1 in 0.0.0.0 | :: | '*') return 0 ;; esac; return 1; }
 
 phase_inventory() {
-	local mainpid raw rows n=0 extra=0 seen_rest=0 proto a p pid name
+	local mainpid raw rows n=0 extra=0 unknown=0 seen_rest=0 proto a p pid name
 	mainpid=$(bi_mainpid 2>/dev/null) || mainpid=""
 	case $mainpid in '' | 0 | *[!0-9]*) bi_fail "inventory: $BI_UNIT has no MainPID ('$mainpid')"; mainpid=-1 ;; esac
 	if ! raw=$(bi_board "$(nf_inv_cmd)" 2>"$nf_dir/inventory.err"); then
@@ -405,6 +405,12 @@ phase_inventory() {
 				extra=$((extra + 1))
 				bi_fail "inventory: $BI_UNIT (pid $pid) owns $proto $a:$p, not its REST or gRPC TCP port"
 			fi
+		elif [ "$pid" = - ]; then
+			# the listing names no owner (ss or netstat without process
+			# columns, or a socket inode no readable fd links to): this
+			# listener may be the unit's, so its absence is not shown
+			unknown=$((unknown + 1))
+			bi_fail "inventory: $proto $a:$p has no owner in the listing, so $BI_UNIT owning it is not ruled out (inconclusive)"
 		else
 			nf_info "inventory: $name (pid $pid) $proto $a:$p"
 		fi
@@ -418,7 +424,7 @@ phase_inventory() {
 	else
 		bi_fail "inventory: no $BI_UNIT listener on the REST port $rest_port"
 	fi
-	[ "$extra" -ne 0 ] || nf_pass "inventory: $BI_UNIT owns no listener beyond TCP $rest_port/$grpc_port ($n listeners on the board)"
+	[ "$extra" -ne 0 ] || [ "$unknown" -ne 0 ] || nf_pass "inventory: $BI_UNIT owns no listener beyond TCP $rest_port/$grpc_port ($n listeners on the board)"
 }
 
 # --- b. unauthenticated REST ---------------------------------------------------

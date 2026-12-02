@@ -378,6 +378,26 @@ ok "extra listener: FAIL names it" has "$out" "FAIL inventory: xkmsd (pid 4242) 
 ok "extra listener: SUMMARY FAIL" has "$out" "SUMMARY netface: FAIL"
 stop_fake
 
+# a listener the listing names no owner for may be the unit's: no PASS for
+# "owns no listener beyond", from ss without a process column or from /proc
+setup noowner
+start_fake good
+echo "tcp   LISTEN 0      4096         0.0.0.0:7777       0.0.0.0:*" >>"$ST/ss.out"
+run_nf --phases inventory
+out=$tmp/$C/out
+ok "ownerless ss listener: exit 1" [ "$RC" = 1 ]
+ok "ownerless ss listener: FAIL inconclusive names it" has "$out" "FAIL inventory: tcp 0.0.0.0:7777 has no owner in the listing, so xkmsd owning it is not ruled out (inconclusive)"
+ok "ownerless ss listener: no PASS for no extra listener" lacks "$out" "owns no listener beyond"
+ok "ownerless ss listener: the REST listener still found" has "$out" "PASS inventory: xkmsd listens on its REST port $REST"
+touch "$ST/no-ss" "$ST/no-netstat"
+echo "   3: 00000000:1E61 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 59999 1 0000000000000000 100 0 0 10 0" >>"$ROOT/proc/net/tcp"
+run_nf --phases inventory
+ok "ownerless /proc listener: source #proc" has "$out" "INFO inventory: source #proc"
+ok "ownerless /proc listener: exit 1" [ "$RC" = 1 ]
+ok "ownerless /proc listener: FAIL inconclusive names it" has "$out" "FAIL inventory: tcp 0.0.0.0:7777 has no owner in the listing"
+ok "ownerless /proc listener: no PASS for no extra listener" lacks "$out" "owns no listener beyond"
+stop_fake
+
 setup openkey
 start_fake open-key
 run_nf --phases rest --routes "$(short_routes)"

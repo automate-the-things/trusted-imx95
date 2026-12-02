@@ -147,6 +147,11 @@ start_fake hf401 good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf -
 P_T12="" P_T12401=""
 start_fake t12 good --http --client-ca "$c/ca1.pem" --max 1.2 && P_T12=$PORT
 start_fake t12401 good --http --client-ca "$c/ca1.pem" --max 1.2 --no-tickets --status "401 Unauthorized" && P_T12401=$PORT
+# a server that takes TLS 1.0, 1.1 and a forbidden suite in its ServerHello,
+# then ends the handshake with handshake_failure, while it accepts the client
+# certificate on TLS 1.3: the alert after the ServerHello is no refusal
+P_HH=""
+start_fake hellohf good --http --client-ca "$c/ca1.pem" --hello-then-hf && P_HH=$PORT
 # the cached TLS 1.3 client certificate result: one --work, two runs, and a
 # different server on the same port for the second (started after the first)
 P_CACHE=""
@@ -256,6 +261,7 @@ if [ -n "$P_T12" ]; then
 	one t12badcert "$P_T12" --tls-ca "$c/ca1.pem" --tls-cert "$c/otherca.pem" --tls-key "$c/otherca.key"
 fi
 [ -z "$P_T12401" ] || one t12401 "$P_T12401" "${TLS[@]}"
+[ -z "$P_HH" ] || one hellohf "$P_HH" "${TLS[@]}"
 if [ -n "$P_CACHE" ]; then
 	mkdir -p "$tmp/w.cache"
 	"$tp" --work "$tmp/w.cache" --addr 127.0.0.1 --rest-port "$P_CACHE" --grpc-port "$P_CACHE" "${TLS[@]}" \
@@ -634,6 +640,30 @@ if [ -n "$P_T12401" ]; then
 	ok "t12401: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
 else
 	ok "the TLS 1.2-only 401 fake starts" false
+fi
+# a ServerHello that takes the offered version or suite is no refusal, even
+# when a handshake_failure follows and the client certificate is proven:
+# s_client names the suite of the ServerHello, so the probe counts as accepted
+if [ -n "$P_HH" ]; then
+	rc_of hellohf
+	rc=$?
+	L=$tmp/hellohf.log
+	ok "hellohf: exits 1" [ "$rc" = 1 ]
+	ok "hellohf: the TLS 1.2 baseline still negotiates" has "$L" "INFO rest proto-tls1.2: accepted"
+	if has "$L" "SKIP proto-legacy"; then
+		note "this host's openssl cannot offer TLS 1.0: the hellohf protocol checks are SKIPs"
+	else
+		ok "hellohf: TLS 1.0 taken at hello is FAIL" has "$L" "FAIL rest proto-tls1.0: the server accepted TLS 1.0 ("
+		ok "hellohf: TLS 1.1 taken at hello is FAIL" has "$L" "FAIL grpc proto-tls1.1: the server accepted TLS 1.1 ("
+		ok "hellohf: no TLS 1.0 refusal PASS" lacks "$L" "proto-tls1.0: refused"
+	fi
+	ok "hellohf: a forbidden suite taken at hello is FAIL" has "$L" "FAIL rest cipher-forbidden: the server accepted ECDHE-ECDSA-AES128-SHA under TLS 1.2"
+	ok "hellohf: ... on the gRPC port too" has "$L" "FAIL grpc cipher-forbidden: the server accepted ECDHE-ECDSA-AES128-SHA under TLS 1.2"
+	ok "hellohf: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+	ok "hellohf: compression still judged" has "$L" "PASS rest compression: off (the server chose none when offered compression)"
+	ok "hellohf: SUMMARY FAIL" has "$L" "SUMMARY tlsposture: FAIL"
+else
+	ok "the hello-then-handshake-failure fake starts" false
 fi
 # no TLS 1.3 client certificate result outlives its run
 if [ -n "$P_CACHE" ]; then
