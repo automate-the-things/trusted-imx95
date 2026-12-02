@@ -15,19 +15,19 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
 | Kernel driver | `platform-image/recipes-kernel/linux/files/ftpm.cfg`, listed in the `linux-imx` bbappend | `CONFIG_TCG_TPM=y` and `CONFIG_TCG_FTPM_TEE=y`, built in, so `/dev/tpmrm0` exists once `tee-supplicant` has started. Both symbols are in `platform-image/kernel-required.txt` |
 | TA recipe | `platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb` | `optee_ftpm` 4.10.0 on `ms-tpm-20-ref`, at the commits [secure-world/build.md](../secure-world/build.md#the-pins) pins and `secure-world/bsp.lock` holds; no floating revision |
 | OP-TEE OS | `optee-os_%.bbappend` and `optee-os-tadevkit_%.bbappend`, with the shared `optee-ftpm-flags.inc` | `CFG_EARLY_TA=y` with the fTPM TA (UUID in the bbappend) in `EARLY_TA_PATHS` and the PKCS#11 TA in `CFG_IN_TREE_EARLY_TAS`, and the NV storage flags chosen by `TRUSTED_IMX95_FTPM_NV`: `reefs` (default) `CFG_REE_FS=y`, `CFG_RPMB_FS=n`; `rpmb` `CFG_REE_FS=y`, `CFG_RPMB_FS=y`, `CFG_RPMB_WRITE_KEY=n`, `CFG_RPMB_TESTKEY=n` |
-| TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists ([survey item 6 (e)](../secure-world/ta-options-survey.md#unconfirmed-items)). No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=sysinit.target`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
+| TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists. No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=sysinit.target`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
 | Debug image | `trusted-imx95-image-debug.bb` | tpm2-tools; the production image does not carry it |
 
 ## The defaults, each provisional
 
 1. **NV storage chosen by one selector, `TRUSTED_IMX95_FTPM_NV`** ([question 1](README.md#open-questions-for-the-owner),
-   owner ruling 1234). `reefs`, the default, is for development boards: the NV is in the OP-TEE REE file system
+   decided). `reefs`, the default, is for development boards: the NV is in the OP-TEE REE file system
    (`CFG_REE_FS=y`, `CFG_RPMB_FS=n`; the TA's `CFG_FTPM_TA_TEE_STORAGE_ID` is `TEE_STORAGE_PRIVATE_REE`). `rpmb` is the
    production selection: the NV is in the eMMC RPMB (`CFG_RPMB_FS=y`, REE FS stays on for the PKCS#11 TA and other
    objects; the TA's storage ID is `TEE_STORAGE_PRIVATE_RPMB`). Any other value stops the parse, and the debug image
    skips itself under `rpmb` (`bb.parse.SkipRecipe`, so every other recipe, the production image included, still parses). In neither set does an option let OP-TEE program the RPMB key: `CFG_RPMB_WRITE_KEY=n` and
    `CFG_RPMB_TESTKEY=n` are set explicitly in the `rpmb` set, so RPMB writes fail until the provisioning station has
-   programmed the key after OEM close ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §5 and §10). That step is
+   programmed the key after OEM close. That step is
    outside this repository. **Nothing was parsed or built with `rpmb`** (no bitbake here). Under `reefs` the limits
    are: **no rollback protection** (root on Linux can restore an older copy of the files). The NV is kept on the
    `tee-data` partition when the root partition is rewritten; a full `.wic` flash is the reprovisioning path: it
@@ -35,8 +35,7 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
    and with them the EK (SPEC row `ftpm`, owner, 2026-11-25).
 2. **The TA is `optee_ftpm` 4.10.0** (ms-tpm-20-ref), as an early TA linked into `tee.bin`
    ([question 2](README.md#open-questions-for-the-owner)).
-3. **The kernel driver is built in**, not a module. The trace ([ta-options-survey.md](../secure-world/ta-options-survey.md#unconfirmed-items),
-   item 6 (d)) shows this does not change when the device appears: the TA is put on the TEE bus only after
+3. **The kernel driver is built in**, not a module. Reading the pinned kernel, OP-TEE and systemd shows this does not change when the device appears: the TA is put on the TEE bus only after
    `tee-supplicant` opens `/dev/teepriv0`.
 4. **No EK template is chosen in the image** ([question 3](README.md#open-questions-for-the-owner)). The EK is
    created at first boot by provisioning; RSA 2048 or ECC P-256 stays open.
@@ -122,7 +121,7 @@ and so erases it (SPEC row `ftpm`, owner, 2026-11-25).
 
 ROADMAP `ftpm` (b) asks for a byte-for-byte rebuild check. `make platform-image-repro-check REPRO_A=<dir> REPRO_B=<dir>`
 ([what it compares](../platform-image/build.md)) is that check. It was tested only on synthetic
-deploy directories (`test/platform_image_repro_check_test.sh`); **no two-build run was made** (no bitbake in this lane).
+deploy directories (`test/platform_image_repro_check_test.sh`); **no two-build run was made**.
 Unconfirmed until one is:
 
 - The deploy paths: `optee-ftpm/<uuid>.stripped.elf` (from the recipe's `do_deploy`), `tee.bin`, `Image` and
@@ -142,7 +141,7 @@ Still open:
 
 
 
-## Effective OP-TEE storage flags and the device tree's fTPM node (lane 140-ftpm-s2)
+## Effective OP-TEE storage flags and the device tree's fTPM node
 
 Read from shallow fetches of the pinned commits (not copied; cited only).
 
