@@ -51,6 +51,12 @@ RECIPE_WORD = re.compile(r"(?<!\w)" + re.escape(RECIPE) + r"(?![\w-])")
 # BitBake's older PREFERRED_VERSION_<pn> form puts the recipe name after an
 # underscore, a word character RECIPE_WORD's lookbehind rejects.
 PREFERRED_SUFFIX = re.compile(r"^PREFERRED_VERSION_" + re.escape(RECIPE) + r"(?![\w-])")
+# A recipe file BitBake takes for the library: <pn>.bb or <pn>_<version>.bb.
+REPLACEMENT_BB = re.compile(re.escape(RECIPE) + r"(?:_[^/]*)?\.bb")
+# PROVIDES or RPROVIDES (any override or operation) naming the library makes
+# another recipe a candidate for it; PREFERRED_(R)PROVIDER_<pn> picks one.
+PROVIDES_LHS = re.compile(r"^R?PROVIDES(?![A-Za-z0-9_])")
+PROVIDER_SUFFIX = re.compile(r"^PREFERRED_R?PROVIDER_" + re.escape(RECIPE) + r"(?![\w-])")
 
 ASSIGN = re.compile(
     r"""^\s*(?:export\s+)?(?P<name>[A-Za-z0-9_${}/.+~-]+?)"""
@@ -183,7 +189,10 @@ def logical_lines(raw):
 
 def layer_overrides(root):
     """Every line under platform-image/ that sets an override variable for the
-    recipe, and every imx-secure-enclave*.bbappend there."""
+    recipe, every imx-secure-enclave*.bbappend there, every replacement
+    recipe (imx-secure-enclave.bb or imx-secure-enclave_<version>.bb, which
+    the layer's priority puts ahead of meta-freescale's) and every line that
+    makes another recipe provide the library or prefers a provider for it."""
     top = os.path.join(root, LAYER_TREE)
     if not os.path.isdir(top):
         raise InputError(f"{LAYER_TREE}/ is not a directory")
@@ -193,8 +202,11 @@ def layer_overrides(root):
         rel = os.path.relpath(path, root)
         base = os.path.basename(path)
         is_append = base.startswith(RECIPE) and base.endswith(".bbappend")
+        is_recipe = bool(REPLACEMENT_BB.fullmatch(base))
         if is_append:
             hits.append(f"{rel}: an {RECIPE} bbappend")
+        if is_recipe:
+            hits.append(f"{rel}: a replacement {RECIPE} recipe")
         with open(path, encoding="utf-8", errors="replace") as f:
             for n, line in logical_lines(f.read().split("\n")):
                 if line.lstrip().startswith("#"):
@@ -205,8 +217,13 @@ def layer_overrides(root):
                 lhs = m.group(1)
                 var = next((v for v in OVERRIDE_VARS
                             if re.match(re.escape(v) + r"(?![A-Za-z0-9])", lhs)), None)
-                if var and (is_append or RECIPE_WORD.search(lhs)
+                if var and (is_append or is_recipe or RECIPE_WORD.search(lhs)
                             or PREFERRED_SUFFIX.match(lhs)):
+                    hits.append(f"{rel}:{n}: sets {lhs}")
+                elif PROVIDES_LHS.match(lhs) and RECIPE in re.split(
+                        r"[\s\"']+", line[m.end():]):
+                    hits.append(f"{rel}:{n}: {lhs} names {RECIPE}")
+                elif PROVIDER_SUFFIX.match(lhs):
                     hits.append(f"{rel}:{n}: sets {lhs}")
     return hits, count
 
@@ -443,7 +460,8 @@ def tree_checks(root, rep):
         rep.add("FAIL", "layer-overrides", h)
     if not hits:
         rep.add("PASS", "layer-overrides", f"no file of {count} under {LAYER_TREE}/ "
-                f"overrides {RECIPE} or is an {RECIPE} bbappend")
+                f"overrides {RECIPE}, replaces or provides it, or is an {RECIPE} "
+                f"bbappend")
     return lock, header
 
 

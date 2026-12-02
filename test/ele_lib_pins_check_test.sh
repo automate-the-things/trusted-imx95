@@ -236,6 +236,41 @@ chk --root "$C/root" --tree-only
 only_fail "a PREFERRED_VERSION_ line continued with a backslash FAILs layer-overrides" layer-overrides
 check "the continued line is named at its first line" 1 "platform-image/local.conf:2: sets PREFERRED_VERSION_imx-secure-enclave"
 
+# A replacement recipe in the platform layer (priority 9) wins over
+# meta-freescale's: its bare SRCREV, SRCBRANCH and PLAT are the library's.
+PI_BB=platform-image/recipes-bsp/imx-secure-enclave
+for bb in imx-secure-enclave_git.bb imx-secure-enclave_9.9.bb imx-secure-enclave.bb; do
+	new_case "pi-recipe-$bb"
+	put "$C/root/$PI_BB/$bb" "$OTHER_T"
+	chk --root "$C/root" --tree-only
+	only_fail "a replacement recipe $bb FAILs layer-overrides" layer-overrides
+	check "the replacement $bb and its lines are named" 1 "$PI_BB/$bb: a replacement imx-secure-enclave recipe" \
+		"$PI_BB/$bb:2: sets SRCREV" "$PI_BB/$bb:3: sets PLAT"
+done
+
+new_case pi-provides
+printf 'SUMMARY = "fixture"\nPROVIDES += "imx-secure-enclave"\n' >"$C/root/platform-image/recipes-core/demo/demo_1.0.bb"
+chk --root "$C/root" --tree-only
+only_fail "a recipe that PROVIDES the library FAILs layer-overrides" layer-overrides
+check "the PROVIDES line is named" 1 "recipes-core/demo/demo_1.0.bb:2: PROVIDES names imx-secure-enclave"
+
+new_case pi-rprovides
+printf "RPROVIDES:\${PN} = \"\${PN} imx-secure-enclave\"\n" >>"$C/root/platform-image/recipes-core/demo/demo_1.0.bb"
+chk --root "$C/root" --tree-only
+only_fail "an RPROVIDES naming the library FAILs layer-overrides" layer-overrides
+
+new_case pi-preferred-provider
+printf 'PREFERRED_PROVIDER_imx-secure-enclave = "demo"\n' >"$C/root/platform-image/local.conf"
+chk --root "$C/root" --tree-only
+only_fail "a PREFERRED_PROVIDER_ line FAILs layer-overrides" layer-overrides
+check "the PREFERRED_PROVIDER_ line is named" 1 "platform-image/local.conf:1: sets PREFERRED_PROVIDER_imx-secure-enclave"
+
+new_case pi-provides-other
+put "$C/root/$PI_BB/imx-secure-enclave-tools_1.0.bb" "$OTHER_T"
+printf 'PROVIDES += "imx-secure-enclave-tools"\nPREFERRED_PROVIDER_imx-secure-enclave-tools = "demo"\n' >>"$C/root/platform-image/recipes-core/demo/demo_1.0.bb"
+chk --root "$C/root" --tree-only
+check "another recipe of the name's prefix, and providing it, passes" 0 "PASS layer-overrides"
+
 # --- recipe failures -------------------------------------------------------------
 
 new_case srcrev
