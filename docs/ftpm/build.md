@@ -180,11 +180,15 @@ compare printed `platform-image-repro: OK, 6 artefacts identical`, and the decom
 region, was the same in both builds and the same as the eighth run's in another container. What that settles of the
 fTPM's parts, read from the wks (`platform-image/files/wic/trusted-imx95.wks.in`) and the image recipe:
 
-- `tee.bin` with the fTPM and PKCS#11 early TAs: it is not a file of the image. The `imx-boot` container carries it, and
-  the wks's raw `u-boot` part writes `imx-boot.tagged` at `IMX_BOOT_SEEK`, before partition 1 (the image recipe keeps
-  `imx-boot` in `WKS_FILE_DEPENDS` and depends on `optee-os:do_deploy`). The seventh run (before #158) found its `tee.bin`'s
-  bytes verbatim inside that region, which places `tee.bin` there. The region before partition 1 (GPT and `imx-boot`) is identical, so the `tee.bin` the
-  image carries embeds nothing per build.
+- `tee.bin` with the fTPM and PKCS#11 early TAs: the image carries it twice, and both copies are covered.
+  - Inside `imx-boot`: the wks's raw `u-boot` part writes `imx-boot.tagged` at `IMX_BOOT_SEEK`, before partition 1
+    (the image recipe keeps `imx-boot` in `WKS_FILE_DEPENDS` and depends on `optee-os:do_deploy`). The seventh run
+    (before #158) found the boot partition's `tee.bin` bytes verbatim inside that region, which places `tee.bin`
+    there. The region before partition 1 (GPT and `imx-boot`) is identical.
+  - As a file in the FAT `boot` partition: that partition is identical as a whole, and the tenth run (below) copied
+    its files out and found `tee.bin` identical file by file.
+
+  So neither copy of `tee.bin` embeds anything per build.
 - The kernel `Image` and the `imx95-19x19-frdm-pro*.dtb` files, with `ftpm.cfg` in the kernel's configuration: they are
   in the FAT `boot` partition, which is identical (its volume id is the wks's fixed `--fsuuid`).
 - The rootfs, with `trusted-imx95-tee-nv` and the `/data` mountpoint: the ext4 `root` partition is identical.
