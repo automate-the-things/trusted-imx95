@@ -56,6 +56,8 @@ NAMES = (
 )
 ROLE = {row[0]: row[2] for row in NAMES}
 COMMAND = next(row[0] for row in NAMES if row[2] == "command")
+FUNCTION_ROLES = ("handler", "sender", "library")
+REGISTRARS = ("U_BOOT_CMD", "U_BOOT_SUBCMD")
 
 REPO_DIRS = ("scripts/", "platform-image/", "boot-container/",
              "secure-key-handling/", "system-manager/", "secure-world/")
@@ -235,6 +237,34 @@ def in_span(spans, starts, pos):
     return None
 
 
+def called(code, end):
+    """True when the name ending at end is followed by '(': a call, or at
+    file scope a prototype or a definition."""
+    rest = code[end:end + 256].lstrip()
+    return rest.startswith("(")
+
+
+def registration(flat, pos):
+    """True when pos is an argument of a U-Boot command registration macro
+    (U_BOOT_CMD..., U_BOOT_SUBCMD...): the innermost open '(' before pos in
+    the same statement belongs to one."""
+    depth = 0
+    k = pos - 1
+    while k >= 0:
+        c = flat[k]
+        if c == ")":
+            depth += 1
+        elif c == "(":
+            if depth == 0:
+                m = IDENT_END_RE.search(flat, max(0, k - 64), k)
+                return bool(m) and m.group(1).startswith(REGISTRARS)
+            depth -= 1
+        elif c in ";{}" and depth == 0:
+            return False
+        k -= 1
+    return False
+
+
 def c_findings(rel, text, comment_kind=None, plain_kind=None):
     """Findings of one C file. With plain_kind (the repository scan), every
     use outside a comment is plain_kind; comment mentions are comment_kind
@@ -259,7 +289,8 @@ def c_findings(rel, text, comment_kind=None, plain_kind=None):
     flat = list(code)
     for s, e, _ in directives:
         blank(flat, s, e)
-    blocks = c_blocks("".join(flat))
+    flat = "".join(flat)
+    blocks = c_blocks(flat)
     dstarts = [d[0] for d in directives]
     bstarts = [b[0] for b in blocks]
     for pos, name in sorted(hits):
@@ -273,7 +304,18 @@ def c_findings(rel, text, comment_kind=None, plain_kind=None):
                 out.append(("UNKNOWN", name, rel, line, f"in macro {dm.group(1)}"))
             continue
         b = in_span(blocks, bstarts, pos)
-        if b is None or pos == b[1] + 1:
+        outside = b is None or pos == b[1] + 1
+        if outside and registration(flat, pos):
+            out.append(("DEFINE", name, rel, line, ""))
+            continue
+        if (ROLE[name] in FUNCTION_ROLES and (outside or b[2] is not None)
+                and not called(code, pos + len(name))):
+            # The address of a commit function: whatever holds it can call
+            # it from anywhere, so the caller is not known.
+            where = "outside a function" if outside else f"in {b[2]}"
+            out.append(("UNKNOWN", name, rel, line, f"address taken {where}"))
+            continue
+        if outside:
             out.append(("DEFINE", name, rel, line, ""))
             continue
         func = b[2]
