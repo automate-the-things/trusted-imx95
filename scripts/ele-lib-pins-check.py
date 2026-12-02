@@ -48,6 +48,9 @@ LAYER_WORD = re.compile(r"(?<![\w-])(meta-imx|meta-freescale)(?![\w-])")
 # digit, so an English word spelt in hex letters is not taken for one.
 HEX = re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}(?![0-9A-Za-z])")
 RECIPE_WORD = re.compile(r"(?<!\w)" + re.escape(RECIPE) + r"(?![\w-])")
+# BitBake's older PREFERRED_VERSION_<pn> form puts the recipe name after an
+# underscore, a word character RECIPE_WORD's lookbehind rejects.
+PREFERRED_SUFFIX = re.compile(r"^PREFERRED_VERSION_" + re.escape(RECIPE) + r"(?![\w-])")
 
 ASSIGN = re.compile(
     r"""^\s*(?:export\s+)?(?P<name>[A-Za-z0-9_${}/.+~-]+?)"""
@@ -188,7 +191,8 @@ def layer_overrides(root):
                 lhs = m.group(1)
                 var = next((v for v in OVERRIDE_VARS
                             if re.match(re.escape(v) + r"(?![A-Za-z0-9])", lhs)), None)
-                if var and (is_append or RECIPE_WORD.search(lhs)):
+                if var and (is_append or RECIPE_WORD.search(lhs)
+                            or PREFERRED_SUFFIX.match(lhs)):
                     hits.append(f"{rel}:{n}: sets {lhs}")
     return hits, count
 
