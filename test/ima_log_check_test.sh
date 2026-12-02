@@ -57,6 +57,7 @@ for i, spec in enumerate(a.entries, 1):
             algo, src = "sha1", src[5:]
         fd = hashlib.new(algo, open(src, "rb").read()).digest()
     d = algo.encode() + b":\0" + fd
+    path = path.replace(" ", "_")  # the kernel writes a space as "_"
     n = path.encode() + b"\0"
     data = struct.pack("<I", len(d)) + d + struct.pack("<I", len(n)) + n
     td = hashlib.new(a.bank, data).digest()
@@ -138,6 +139,90 @@ for f in "b256.txt" "b256.bin --bank sha256"; do
 	check "sha256 bank ($f)" 0 "in the sha256 bank" "replay of PCR 10 (sha256): $(cat "$T/b256.replay")"
 done
 
+# --- an independent fixture in the kernel's format ---
+# Static bytes, written field by field from the kernel's description of the
+# format, not from the checker or gen.py above: Documentation/security/
+# IMA-templates.rst (ima-ng is d-ng|n-ng, ima-sig is d-ng|n-ng|sig; in the
+# binary list every field is a u32 length then the bytes) and the
+# ima_template_lib field layout (d-ng: "<algo>:" NUL then the digest; n-ng:
+# the path then NUL, a space written as "_"; sig: the signature, empty when
+# the file has none). Per entry binary_runtime_measurements holds the PCR, the
+# template digest (sha1 in this legacy file), the template name length and
+# name, the template data length and data; integers little-endian, as on the
+# board. The template digests and PCR 10 are worked out here with sha1sum.
+hexbin() { local h=$1 i; for ((i = 0; i < ${#h}; i += 2)); do printf '%b' "\\x${h:i:2}"; done; }
+sha1hex() { hexbin "$1" | sha1sum | cut -c1-40; }
+le32() { printf '%02x%02x%02x%02x' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255)); }
+Z32=0000000000000000000000000000000000000000000000000000000000000000
+ABC=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad # sha256 of "abc"
+NIL=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 # sha256 of ""
+expect "fixture: the file digests are sha256sum's" \
+	[ "$(printf abc | sha256sum | cut -c1-64) $(printf '' | sha256sum | cut -c1-64)" = "$ABC $NIL" ]
+KBIN="" KMUT=() KTH=()
+field() { # label hex: one field of the binary list; remember its first byte
+	[ -n "$2" ] && KMUT+=("$((${#KBIN} / 2)) $1")
+	KBIN+=$2
+}
+kentry() { # n name-length name data-length (label hex)...
+	local n=$1 nlen=$2 name=$3 dlen=$4 data="" th i
+	shift 4
+	local -a parts=("$@")
+	for ((i = 1; i < ${#parts[@]}; i += 2)); do data+=${parts[i]}; done
+	expect "fixture entry $n: template data length $dlen is the data's" [ "$(le32 $((${#data} / 2)))" = "$dlen" ]
+	th=$(sha1hex "$data")
+	KTH+=("$th")
+	field "entry $n PCR" 0a000000
+	field "entry $n template digest" "$th"
+	field "entry $n template name length" "$nlen"
+	field "entry $n template name" "$name"
+	field "entry $n template data length" "$dlen"
+	for ((i = 0; i < ${#parts[@]}; i += 2)); do field "entry $n ${parts[i]}" "${parts[i + 1]}"; done
+}
+# 1: ima-ng, boot_aggregate of zeros (TPM-bypass).
+kentry 1 06000000 696d612d6e67 3f000000 \
+	"d-ng length" 28000000 "d-ng algo" 7368613235363a00 "d-ng digest" "$Z32" \
+	"n-ng length" 0f000000 "n-ng path" 626f6f745f61676772656761746500
+# 2: ima-sig, /usr/bin/xkmsd, a 12-byte signature (digsig v2 header, sha256).
+kentry 2 07000000 696d612d736967 4f000000 \
+	"d-ng length" 28000000 "d-ng algo" 7368613235363a00 "d-ng digest" "$ABC" \
+	"n-ng length" 0f000000 "n-ng path" 2f7573722f62696e2f786b6d736400 \
+	"sig length" 0c000000 "sig" 030204deadbeef0003010203
+# 3: ima-sig, "/etc/a b" written /etc/a_b, no signature (an empty sig field).
+kentry 3 07000000 696d612d736967 3d000000 \
+	"d-ng length" 28000000 "d-ng algo" 7368613235363a00 "d-ng digest" "$NIL" \
+	"n-ng length" 09000000 "n-ng path" 2f6574632f615f6200 \
+	"sig length" 00000000 "sig" ""
+hexbin "$KBIN" >"$T/k.bin"
+# The ASCII form: a space before every field, the empty sig too.
+{
+	printf '10 %s ima-ng sha256:%s boot_aggregate\n' "${KTH[0]}" "$Z32"
+	printf '10 %s ima-sig sha256:%s /usr/bin/xkmsd 030204deadbeef0003010203\n' "${KTH[1]}" "$ABC"
+	printf '10 %s ima-sig sha256:%s /etc/a_b \n' "${KTH[2]}" "$NIL"
+} >"$T/k.txt"
+printf 'sha256:%s %s\n' "$NIL" "/etc/a b" "$ABC" /usr/bin/xkmsd >"$T/k.manifest"
+kpcr=0000000000000000000000000000000000000000
+for th in "${KTH[@]}"; do kpcr=$(sha1hex "$kpcr$th"); done
+for f in k.bin k.txt; do
+	run python3 "$CHK" check --log "$T/$f" --manifest "$T/k.manifest" --strict \
+		--require /usr/bin/xkmsd --require "/etc/a b" --pcr10 "$kpcr"
+	check "kernel-format fixture $f: accepted, PCR 10 as sha1sum replays it" 0 \
+		"note: entry 1: boot_aggregate is zeros" "note: the replay equals PCR 10" \
+		"note: required /usr/bin/xkmsd: sha256 matches the manifest" \
+		"note: required /etc/a b: sha256 matches the manifest" "ima-log-check: OK (3 entries, replay $kpcr)"
+done
+for m in "${KMUT[@]}"; do
+	off=${m%% *}
+	cp "$T/k.bin" "$T/km.bin"
+	b=$(od -An -tu1 -j "$off" -N1 "$T/k.bin" | tr -d ' ')
+	printf '%b' "\\x$(printf %02x $((b ^ 1)))" | dd of="$T/km.bin" bs=1 seek="$off" conv=notrunc status=none
+	run python3 "$CHK" check --log "$T/km.bin" --format binary --manifest "$T/k.manifest" --pcr10 "$kpcr"
+	check "kernel-format fixture, one byte changed in ${m#* }: rejected" 1 "fail: "
+done
+printf 'sha256:%s %s\n' "$NIL" "/etc/a b" "$NIL" /etc/a_b "$ABC" /usr/bin/xkmsd >"$T/k2.manifest"
+run python3 "$CHK" check --log "$T/k.txt" --manifest "$T/k2.manifest"
+check "two manifest paths that the kernel writes alike fail" 1 \
+	"fail: entry 3: /etc/a_b: more than one manifest path reads so (a space is written as _)"
+
 # --- tampering ---
 printf 'xkmsd binary, changed\n' >"$T/xkmsd.changed"
 gen "$T/fh.txt" "$T/fh.bin" boot_aggregate "/usr/bin/xkmsd=$T/xkmsd.changed" "/etc/xkms/xkmsd.yaml=$R/etc/xkms/xkmsd.yaml"
@@ -176,10 +261,11 @@ open(sys.argv[2], "w").write("".join(lines))
 EOF
 run python3 "$CHK" check --log "$T/hex.txt"
 check "bad hex in a file hash fails naming the entry" 1 "fail: parse: entry 3: bad hex in the file hash"
-gen "$T/tn.txt" "$T/tn.bin" --template ima-sig@2 "${GOOD[@]}"
+gen "$T/tn.txt" "$T/tn.bin" --template ima@2 "${GOOD[@]}"
 for f in tn.txt tn.bin; do
 	run python3 "$CHK" check --log "$T/$f"
-	check "$f: a template other than ima-ng fails" 1 "fail: parse: entry 2: template 'ima-sig', only ima-ng is accepted"
+	check "$f: a template other than ima-ng and ima-sig fails" 1 \
+		"fail: parse: entry 2: template 'ima', only ima-ng and ima-sig are accepted"
 done
 gen "$T/pc.txt" "$T/pc.bin" --pcr 11@3 "${GOOD[@]}"
 for f in pc.txt pc.bin; do
