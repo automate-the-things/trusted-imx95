@@ -23,7 +23,8 @@ import os
 import re
 import sys
 
-SECTIONS = {"shipped": {"Complete"}, "in progress": {"Now", "Next"}, "planned": {"Later"}, "future": {"Future"}}
+# "standing" is a repository line, not in the handbook copy: the maintenance row, which never closes.
+SECTIONS = {"shipped": {"Complete"}, "in progress": {"Now", "Next"}, "standing": {"Now"}, "planned": {"Later"}, "future": {"Future"}}
 ROADMAP_SECTIONS = {"Complete", "Now", "Next", "Later", "Future"}
 
 
@@ -67,7 +68,7 @@ def check(spec, roadmap):
         errs.append("SPEC.md has no `## Features` table with a `| Feature | Status |` header")
     for f, st in feats.items():
         if st not in SECTIONS:
-            errs.append(f"SPEC '{f}': status '{st}' is not shipped, in progress, planned or future")
+            errs.append(f"SPEC '{f}': status '{st}' is not shipped, in progress, standing, planned or future")
         elif f not in rm:
             errs.append(f"SPEC '{f}' ({st}) is in no ROADMAP section")
         elif rm[f] - SECTIONS[st]:
