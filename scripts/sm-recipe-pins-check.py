@@ -191,13 +191,15 @@ def unquote(val):
 
 class Store:
     """A BitBake datastore subset: plain assignments in parse order, override
-    and :append forms kept only to refuse them when a needed variable has one."""
+    and :append forms kept only to refuse them when a needed variable has one;
+    each :remove is also kept with its value (removes)."""
 
     def __init__(self, const=None):
         self.const = dict(const or {})
         self.ops = {}
         self.weak = {}
         self.qualified = {}
+        self.removes = {}  # name -> [(override suffix, raw value, file:line)]
         self.anon = []  # file:line of each anonymous python function read
 
     def copy(self):
@@ -205,6 +207,7 @@ class Store:
         s.ops = {k: list(v) for k, v in self.ops.items()}
         s.weak = dict(self.weak)
         s.qualified = {k: list(v) for k, v in self.qualified.items()}
+        s.removes = {k: list(v) for k, v in self.removes.items()}
         s.anon = list(self.anon)
         return s
 
@@ -212,6 +215,8 @@ class Store:
         base, _, suffix = name.partition(":")
         if suffix:
             self.qualified.setdefault(base, []).append((suffix, where))
+            if "remove" in suffix.split(":"):
+                self.removes.setdefault(base, []).append((suffix, val, where))
             return
         if op == "??=":
             self.weak[base] = (val, where)
@@ -452,7 +457,8 @@ def check_layer_override(report, trees, root):
 
 
 def bbappend_patches(trees, path):
-    """[(file:line, patch path)] for every file:// patch a bbappend adds."""
+    """[(file:line, patch path, SRC_URI item)] for every file:// patch a
+    bbappend adds."""
     here = os.path.dirname(path)
     dirs = []
     adds = []
@@ -476,16 +482,16 @@ def bbappend_patches(trees, path):
                 if "apply=no" in params.split(";"):
                     continue
                 if name.endswith((".patch", ".diff")) or "apply=yes" in params.split(";"):
-                    adds.append((where, name))
+                    adds.append((where, name, item))
     dirs += [os.path.join(here, "files"), os.path.join(here, PN)]
     out = []
-    for where, name in adds:
+    for where, name, item in adds:
         found = next((os.path.join(d, name) for d in dirs
                       if os.path.isfile(os.path.join(d, name))), None)
         if not found:
             raise InputError("%s: file://%s is not beside the bbappend (%s)"
                              % (where, name, ", ".join(trees.show(d) for d in dirs)))
-        out.append((where, found))
+        out.append((where, found, item))
     return out
 
 
@@ -516,12 +522,21 @@ def image_only_reason(root, path):
         ", ".join(targets) or "no file")
 
 
-def check_image_delta(report, trees, root, bbappends, strict, pv):
+def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed):
     """pv: the version of the recipe the image builds (the meta-imx recipe's
     file name), or None when it is not known; a bbappend's patches count as
-    carried only when the bbappend applies to that recipe."""
+    carried only when BitBake reads the bbappend (gate: BBFILES,
+    BBFILES_DYNAMIC, BBMASK), it applies to that recipe, and no SRC_URI:remove
+    BitBake applies to the recipe takes the patch out (removed: (item ->
+    file:line, None), or (None, why the removals are not known))."""
+    gone, unknown = removed
     carried = {}
     for bba in bbappends:
+        excluded = gate.why_not(bba)
+        if excluded is not None:
+            report.add("INFO", "image-delta", "%s: the patches it adds are not counted as "
+                       "carried: BitBake never reads it: %s" % (trees.show(bba), excluded))
+            continue
         stem = os.path.basename(bba)[:-len(".bbappend")]
         if stem != PN + "_%" and (pv is None or not applies(bba, pv)):
             why = ("it applies to no %s recipe of version %s" % (PN, pv) if pv is not None else
@@ -530,7 +545,17 @@ def check_image_delta(report, trees, root, bbappends, strict, pv):
             report.add("INFO", "image-delta", "%s: the patches it adds are not counted as "
                        "carried: %s" % (trees.show(bba), why))
             continue
-        for where, p in bbappend_patches(trees, bba):
+        for where, p, item in bbappend_patches(trees, bba):
+            if unknown is not None:
+                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
+                           "a SRC_URI:remove the check cannot resolve may take it out (%s)"
+                           % (trees.show(p), where, unknown))
+                continue
+            if item in gone:
+                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
+                           "SRC_URI:remove at %s takes %s out" % (trees.show(p), where,
+                                                                 gone[item], item))
+                continue
             carried.setdefault(sha256(p), []).append((where, p))
     ours = sorted(glob.glob(os.path.join(root, SM_PATCHES, "*.patch")))
     hashes = set()
@@ -592,7 +617,103 @@ def layer_info(trees, parser, cache, path):
     return None, None
 
 
-def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have_fsl):
+class ReadGate:
+    """Which recipes and bbappends BitBake reads. BBMASK comes from the confs
+    read (every layer.conf of the given trees, then the machine and distro
+    confs): an entry is a regular expression searched in the file's path, as
+    BitBake does, and a match masks the recipe or bbappend. A bbappend counts
+    only when its own layer.conf's BBFILES, or a BBFILES_DYNAMIC entry whose
+    collection a layer.conf read declares, matches it."""
+
+    def __init__(self, trees, parser, conf):
+        self.trees, self.parser, self.cache = trees, parser, {}
+        self.collections = set()
+        for lr in parser.roots:
+            try:
+                _, st = layer_info(trees, parser, self.cache, os.path.join(lr, "conf", "x"))
+                cols, _ = st.get("BBFILE_COLLECTIONS")
+            except InputError:
+                continue
+            self.collections.update((cols or "").split())
+        val, where = conf.get("BBMASK")
+        self.masks = []
+        for m in (val or "").split():
+            try:
+                self.masks.append((re.compile(m), m, where))
+            except re.error as e:
+                raise InputError("%s: BBMASK entry %s is not a regular expression (%s)"
+                                 % (where, m, e))
+
+    def masked(self, path):
+        """None, or which BBMASK entry masks path."""
+        real = os.path.realpath(path)
+        for rx, m, where in self.masks:
+            if rx.search(real):
+                return "BBMASK entry %s (BBMASK set at %s) masks it" % (m, where)
+        return None
+
+    def why_not(self, bbappend):
+        """None when BitBake reads the bbappend, else why it does not."""
+        why = self.masked(bbappend)
+        if why is not None:
+            return why
+        real = os.path.realpath(bbappend)
+        lr, st = layer_info(self.trees, self.parser, self.cache, bbappend)
+        if lr is None:
+            return "no conf/layer.conf above it"
+        files, _ = st.get("BBFILES")
+        if any(glob_match(p, real) for p in (files or "").split()):
+            return None
+        dyn, dyn_where = st.get("BBFILES_DYNAMIC")
+        for e in (dyn or "").split():
+            col, _, pat = e.partition(":")
+            if not glob_match(pat, real):
+                continue
+            neg = col.startswith("!")
+            col = col.lstrip("!")
+            if (col in self.collections) != neg:
+                return None
+            return ("its BBFILES_DYNAMIC entry (%s) needs collection %s %s BBLAYERS, and the "
+                    "layer.conf files read say otherwise" % (dyn_where, col,
+                                                            "out of" if neg else "in"))
+        return "no BBFILES entry of %s matches it" % self.trees.show(
+            os.path.join(lr, "conf", "layer.conf"))
+
+
+def sm_bbappends(trees):
+    """Every imx-system-manager bbappend of the given trees (the repository's
+    under platform-image/ only)."""
+    for label, troot in trees.trees:
+        top = os.path.join(troot, LAYER_DIR) if label == "repo" else troot
+        for dirpath, dirnames, filenames in os.walk(top):
+            dirnames[:] = sorted(d for d in dirnames if d != ".git")
+            for f in sorted(filenames):
+                p = os.path.join(dirpath, f)
+                if f.endswith(".bbappend") and is_sm_recipe_file(p):
+                    yield p
+
+
+def src_uri_removed(store):
+    """({SRC_URI word: file:line of the :remove}, None) for every
+    SRC_URI:remove in the store that can apply to the recipe (one scoped to
+    another recipe's pn- override does not), or (None, why) when one cannot
+    be expanded. BitBake drops every word of the final SRC_URI equal to a
+    removed word."""
+    gone = {}
+    for suffix, val, where in store.removes.get("SRC_URI", []):
+        quals = suffix.split(":")
+        if any(q.startswith("pn-") and q != "pn-" + PN for q in quals):
+            continue
+        try:
+            words = store.expand(val, where, ("SRC_URI",)).split()
+        except InputError as e:
+            return None, str(e)
+        for w in words:
+            gone.setdefault(w, where)
+    return gone, None
+
+
+def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have_fsl, gate):
     if not have_fsl:
         report.add("INFO", "recipe-selection", "not run: needs --meta-freescale too")
         return
@@ -616,6 +737,10 @@ def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have
                     cands.append(os.path.join(dirpath, f))
     entries = []  # (path, pv, priority, condition)
     for c in cands:
+        masked = gate.masked(c)
+        if masked is not None:
+            report.add("INFO", "recipe-selection", "%s is not parsed: %s" % (trees.show(c), masked))
+            continue
         pv, pv_where = recipe_pv(trees, c, parser)
         lr, st = layer_info(trees, parser, cache, c)
         if lr is None:
@@ -726,9 +851,30 @@ def applies(bbappend, pv):
     return fnmatch.fnmatchcase(pv, want.replace("%", "*"))
 
 
-def recipe_checks(report, trees, args, sm, manifest, root):
+def read_confs(report, trees, parser, root, machine_conf):
+    """The conf store: every layer.conf of the given trees, read as if all
+    were in BBLAYERS, then the machine conf (when given and present) and the
+    image's distro conf."""
+    conf = Store({"MACHINE": os.path.basename(machine_conf)[:-len(".conf")]}
+                 if machine_conf else None)
+    # bitbake reads every layer.conf of BBLAYERS before the machine and distro
+    # confs, so a plain assignment there beats a recipe's ?= or ??= default.
+    for lr in parser.roots:
+        parser.parse(os.path.join(lr, "conf", "layer.conf"), conf, layerdir=lr)
+    if machine_conf and os.path.isfile(machine_conf):
+        parser.parse(machine_conf, conf)
+    distro = os.path.join(root, DISTRO_CONF)
+    if os.path.isfile(distro):
+        parser.parse(distro, conf)
+    else:
+        report.add("INFO", "parse", "no distro conf %s; not read" % DISTRO_CONF)
+    return conf
+
+
+def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
+    """Returns the recipe's store (conf, the recipe, the bbappends BitBake
+    applies to it), or None when there is no single meta-imx recipe."""
     meta_imx = os.path.realpath(args.meta_imx)
-    parser = Parser(trees, report)
     report.add("INFO", "inputs", "meta-imx tree %s, read as layer_meta_imx_commit %s; the check "
                "does not verify the tree's commit" % (args.meta_imx, manifest.get(
                    "layer_meta_imx_commit", "(not in manifest.lock)")))
@@ -753,34 +899,23 @@ def recipe_checks(report, trees, args, sm, manifest, root):
     if path_ok:
         report.add("PASS", "recipe-path", "%s and %s exist" % (
             trees.show(recipes[0]), trees.show(machine_conf)))
-    conf = Store({"MACHINE": manifest["machine"]})
-    # bitbake reads every layer.conf of BBLAYERS before the machine and distro
-    # confs, so a plain assignment there beats a recipe's ?= or ??= default.
-    # Every layer.conf of the given trees is read, as if all were in BBLAYERS.
-    for lr in parser.roots:
-        parser.parse(os.path.join(lr, "conf", "layer.conf"), conf, layerdir=lr)
-    if os.path.isfile(machine_conf):
-        parser.parse(machine_conf, conf)
-    distro = os.path.join(root, DISTRO_CONF)
-    if os.path.isfile(distro):
-        parser.parse(distro, conf)
-    else:
-        report.add("INFO", "parse", "no distro conf %s; not read" % DISTRO_CONF)
     recipe = recipes[0] if len(recipes) == 1 else None
+    store = None
     if recipe:
         store = conf.copy()
         parser.parse(recipe, store)
         pv = os.path.basename(recipe)[len(PN) + 1:-3]
-        for label, troot in trees.trees:
-            top = os.path.join(troot, LAYER_DIR) if label == "repo" else troot
-            for dirpath, dirnames, filenames in os.walk(top):
-                dirnames[:] = sorted(d for d in dirnames if d != ".git")
-                for f in sorted(filenames):
-                    p = os.path.join(dirpath, f)
-                    if f.endswith(".bbappend") and is_sm_recipe_file(p) and applies(p, pv):
-                        report.add("INFO", "parse", "bbappend %s applied after %s"
-                                   % (trees.show(p), trees.show(recipe)))
-                        parser.parse(p, store)
+        for p in sm_bbappends(trees):
+            if not applies(p, pv):
+                continue
+            excluded = gate.why_not(p)
+            if excluded is not None:
+                report.add("INFO", "parse", "bbappend %s not applied: BitBake never reads it: %s"
+                           % (trees.show(p), excluded))
+                continue
+            report.add("INFO", "parse", "bbappend %s applied after %s"
+                       % (trees.show(p), trees.show(recipe)))
+            parser.parse(p, store)
         srcrev, where = store.get("SRCREV")
         if srcrev == sm["sm_commit"]:
             report.add("PASS", "srcrev", "SRCREV %s (%s) equals sm_commit" % (srcrev, where))
@@ -818,7 +953,8 @@ def recipe_checks(report, trees, args, sm, manifest, root):
         else:
             report.add("FAIL", "config", "SYSTEM_MANAGER_CONFIG %s (%s) is not sm_config %s"
                        % (cfg, cwhere, sm["sm_config"]))
-    check_selection(report, trees, parser, conf, root, recipe, bool(args.meta_freescale))
+    check_selection(report, trees, parser, conf, root, recipe, bool(args.meta_freescale), gate)
+    return store
 
 
 def main(argv):
@@ -856,17 +992,29 @@ def main(argv):
         manifest = read_lock(os.path.join(root, MANIFEST_LOCK), MANIFEST_KEYS)
         check_lock(report, sm, manifest)
         bbappends = check_layer_override(report, trees, root)
-        pv = None
+        parser = Parser(trees, report)
+        machine_conf = os.path.join(os.path.realpath(args.meta_imx), MACHINE_DIR,
+                                    manifest["machine"] + ".conf") if args.meta_imx else None
+        conf = read_confs(report, trees, parser, root, machine_conf)
+        gate = ReadGate(trees, parser, conf)
+        pv = store = None
         if args.meta_imx:
             recipes = glob.glob(os.path.join(args.meta_imx, RECIPE_DIR, PN + "_*.bb"))
             if len(recipes) == 1:
                 pv = os.path.basename(recipes[0])[len(PN) + 1:-3]
-        check_image_delta(report, trees, root, bbappends, args.strict_delta, pv)
-        if args.meta_imx:
-            recipe_checks(report, trees, args, sm, manifest, root)
+            store = recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate)
         else:
             report.add("INFO", "recipe", "srcrev, branch, config, monitor-mode, recipe-path and "
                        "recipe-selection not run (--tree-only)")
+        if store is None:
+            # The recipe is not known: every bbappend BitBake reads may apply,
+            # so each one's SRC_URI:remove counts.
+            store = conf.copy()
+            for p in sm_bbappends(trees):
+                if gate.why_not(p) is None:
+                    parser.parse(p, store)
+        check_image_delta(report, trees, root, bbappends, args.strict_delta, pv, gate,
+                          src_uri_removed(store))
     except (InputError, OSError) as e:
         print("sm-recipe-pins: %s" % e, file=sys.stderr)
         return 2
