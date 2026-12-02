@@ -222,6 +222,12 @@ run python3 "$CHK" check
 check "check without --log exits 2" 2 "the following arguments are required: --log"
 run python3 "$CHK" check --log "$T/missing.txt"
 check "an unreadable list exits 2" 2 "missing.txt"
+: >"$T/empty.txt"
+for fmt in "" "--format ascii" "--format binary"; do
+	# shellcheck disable=SC2086
+	run python3 "$CHK" check --log "$T/empty.txt" $fmt
+	check "an empty list exits 2 (${fmt:-format auto-detected})" 2 "empty.txt: the list is empty"
+done
 run python3 "$CHK" check --log "$T/good.txt" --require /usr/bin/xkmsd
 check "--require without --manifest exits 2" 2 "--require needs --manifest"
 run python3 "$CHK" check --log "$T/good.txt" --pcr10 xyz
