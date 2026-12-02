@@ -11,8 +11,9 @@
 #     row's rm_name, sm_pd and default match the fixed list below (NAME, PD,
 #     DEFAULT): IMX95RM Rev. 7 §19.3.1 Table 100 p. 619 and Table 106 p. 624,
 #     and imx-sm's DEV_SM_PD_* (devices/MIMX95/sm/dev_sm_power.h);
-#   - every PD_* the cfg or a *-grants.txt beside the map names is the sm_pd of
-#     exactly one row (UNMAPPED);
+#   - every PD_* the cfg or a *-grants.txt beside the map names, and every
+#     PD_* the cfg gives an agent through its includes and defines, is the
+#     sm_pd of exactly one row (UNMAPPED);
 #   - each owner is M7, AP-S, AP-NS or SM and is the agent the cfg itself
 #     gives the slice to (OWNER, see "Owners from the cfg" below);
 #   - each owner also agrees with the grants files beside the map (OWNER):
@@ -206,7 +207,7 @@ revoke() {
 	cfg_owner[$1]=$cur
 }
 cfg_owners() {
-	local lines lm="" agent="" first x p api
+	local lines lm="" agent="" first x p
 	local -a w
 	local -A lm_first=() lm_pds=()
 	lines=$(cfg_lines "$1")
@@ -242,14 +243,14 @@ cfg_owners() {
 		[ -n "$agent" ] || continue
 		exp=()
 		for x in "${w[@]}"; do expand "$x"; done
-		p="" api=""
+		# api= sets every protocol's permission, pd= the power domain one;
+		# configtool expands them in token order and the later one wins.
+		p=""
 		for x in "${exp[@]}"; do
 			case $x in
-			pd=*) p=${x#pd=} ;;
-			api=*) api=${x#api=} ;;
+			pd=* | api=*) p=${x#*=} ;;
 			esac
 		done
-		[ -n "$p" ] || p=$api
 		# A later none revokes an earlier grant (later assignment wins).
 		if [ -n "$p" ] && [ "$p" = none ]; then
 			for x in "${exp[@]}"; do
@@ -367,6 +368,12 @@ done < <({ pds "$cfg"; for g in "${grants[@]}"; do pds "$g"; done; } | LC_ALL=C 
 
 # The owners are the ones the cfg gives the slices to.
 cfg_owners "$cfg"
+# A slice the cfg gives an agent through an included file or a define is
+# mapped too: the scan above reads only the top-level cfg.
+while IFS= read -r pd; do
+	[ -n "$pd" ] || continue
+	[ -n "${pd_rows[$pd]+set}" ] || { echo "pd-map: UNMAPPED $pd (${cfg##*/} or a file it includes gives it to ${cfg_owner[$pd]% }) has no row"; bad=1; }
+done < <(printf '%s\n' "${!cfg_owner[@]}" | LC_ALL=C sort)
 mapfile -t mapped < <(printf '%s\n' "${!owner_of[@]}" | LC_ALL=C sort)
 for pd in "${mapped[@]}"; do
 	[ -n "$pd" ] || continue
