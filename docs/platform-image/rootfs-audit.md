@@ -14,8 +14,7 @@ already writes (`IMAGE_FSTYPES += "tar"` in
 is in it. It changes no recipe and decides no policy: where a check needs a
 policy, it takes the survey's words or the recipe's own setting, and says so.
 
-**Not run on a real build yet; the coordinator runs it on the next
-platform-image build output.** It is proven against fixture archives only
+**Not run on a real build yet.** It is proven against fixture archives only
 (`test/platform_image_rootfs_audit_test.sh`).
 
 ## Running it
@@ -85,7 +84,7 @@ reason.
 
 `xkmsd_git.bb` sets `SYSTEMD_AUTO_ENABLE:${PN} = "disable"`: the daemon
 refuses to start until an enclave backend exists, so the unit is installed
-disabled (Tenant ruling 2026-11-29), and the image-build row flips that one
+disabled, and the image-build row flips that one
 line later. Check h follows the recipe rather than a fixed rule: today it
 passes when `xkmsd.service` is installed and not enabled, and fails if
 something enables it anyway; once the recipe says `"enable"`, it fails when
