@@ -118,6 +118,7 @@ run bash "$pc" --print "$real_map"
 check "--print shows the header, the NETC row and the HSIO_TOP row" 0 "rm_index" "NETC" "PD_NETC" "IR0:eth-phy-pcs" "PD_HSIO_TOP"
 # The manual does not say which HSIO slice carries the PHY resets and the
 # isolation: the map says unknown on both, and claims neither.
+# shellcheck disable=SC2016 # expands in the child shell
 expect "the HSIO controls are unknown on both HSIO slices" bash -c '
 	grep -Eq "^15 HSIO_TOP PD_HSIO_TOP on [^ ]+ R0:func,unknown unknown AP-NS " "$1" &&
 	grep -Eq "^16 HSIO_WAON PD_HSIO_WAON on - unknown unknown SM " "$1" &&
