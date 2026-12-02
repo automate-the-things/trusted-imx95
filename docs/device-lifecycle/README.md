@@ -107,8 +107,8 @@ The NXP root is the one answer that matters most. A2 (attestation Q2), C3 (enrol
 
 This list is a reading of the sources, not a ruling. Where it is uncertain, the survey wins.
 
-- Blocked on go-trusted-platform: C1, C2 and F2 (enrollment and attestation API, issue #884 per the attestation survey), and E7 (a control-plane verb).
-- Blocked on go-xkms (#24 territory, itself blocked): B2 and B6 (endorse-01 checks), F2 (`hsm-device-protocol`).
+- Blocked on go-trusted-platform: C1, C2 and F2 (enrollment and attestation API, issue #884 (GitHub #886) per the attestation survey), and E7 (a control-plane verb).
+- Blocked on go-xkms (#24 is in progress; the endorse-01 checks wait on go-xkms): B2 and B6 (endorse-01 checks), F2 (`hsm-device-protocol`).
 - Blocked on NXP answers: A2, A4 and C4 (root and EdgeLock 2GO support), A3 (silicon revision), B3 (nonce handling), E5 (what OEM locked does), E1 and E6 through E5's facts. C3 and B1 follow A2.
 - Decidable by the owner alone now, on what the surveys say: B4, B5, B7, B8, B9, B10, C5, E2, E3, E4, G1, and D2 as a scoping choice. D1 stays unresolved, because the sources do not support a pick.
 - Answered by ruling 1234: A1 and F1 ([architecture.md](architecture.md#decision)).
