@@ -237,6 +237,42 @@ kconf noiommu 'CONFIG_IOMMU_SUPPORT=y' ''
 run python3 "$CHECK" --kconfig "$T/noiommu.config"
 check "an absent CONFIG_IOMMU_SUPPORT fails" 1 "FAIL kconfig: CONFIG_IOMMU_SUPPORT is not set"
 
+# Lazy invalidation as the config's default (#309): it fails unless the
+# command line overrides it with iommu.strict=1, the last one counting.
+cat >"$T/lazy.config" <<'EOF'
+CONFIG_IOMMU_SUPPORT=y
+CONFIG_ARM_SMMU_V3=y
+# CONFIG_IOMMU_DEFAULT_DMA_STRICT is not set
+CONFIG_IOMMU_DEFAULT_DMA_LAZY=y
+# CONFIG_IOMMU_DEFAULT_PASSTHROUGH is not set
+EOF
+run python3 "$CHECK" --kconfig "$T/lazy.config"
+check "CONFIG_IOMMU_DEFAULT_DMA_LAZY=y with no command line fails" 1 \
+	"FAIL dma-strict: lazy invalidation is the effective default: CONFIG_IOMMU_DEFAULT_DMA_STRICT is not set, CONFIG_IOMMU_DEFAULT_DMA_LAZY=y, no command line checked" \
+	"SUMMARY dma-posture: FAIL"
+run python3 "$CHECK" --kconfig "$T/lazy.config" --cmdline-string 'console=ttyLP0,115200 iommu.passthrough=0'
+check "CONFIG_IOMMU_DEFAULT_DMA_LAZY=y with a command line not setting iommu.strict fails" 1 \
+	"PASS cmdline:" "FAIL dma-strict: lazy invalidation is the effective default:" \
+	"no iommu.strict on the command line"
+run python3 "$CHECK" --kconfig "$T/lazy.config" --cmdline-string 'iommu.strict=0 iommu.strict=1'
+check "CONFIG_IOMMU_DEFAULT_DMA_LAZY=y overridden by a last iommu.strict=1 is strict" 1 \
+	"PASS dma-strict: strict invalidation: iommu.strict=1 on the command line" "FAIL cmdline: iommu.strict=0"
+run python3 "$CHECK" --kconfig "$T/lazy.config" --cmdline-string 'iommu.strict=on'
+check "CONFIG_IOMMU_DEFAULT_DMA_LAZY=y with iommu.strict=on passes" 0 \
+	"PASS dma-strict: strict invalidation: iommu.strict=1 on the command line" "SUMMARY dma-posture: PASS"
+run python3 "$CHECK" --kconfig "$T/lazy.config" --cmdline-string 'iommu.strict=1 iommu.strict=0'
+check "CONFIG_IOMMU_DEFAULT_DMA_LAZY=y with a last iommu.strict=0 fails" 1 \
+	"FAIL dma-strict: lazy invalidation is the effective default: iommu.strict=0 on the command line"
+run python3 "$CHECK" --kconfig "$T/good.config" --cmdline-string 'iommu.strict=0'
+check "CONFIG_IOMMU_DEFAULT_DMA_STRICT=y with iommu.strict=0 fails" 1 \
+	"FAIL dma-strict: lazy invalidation is the effective default: iommu.strict=0 on the command line"
+kconf nostrict 'CONFIG_IOMMU_DEFAULT_DMA_STRICT=y' '# CONFIG_IOMMU_DEFAULT_DMA_STRICT is not set'
+run python3 "$CHECK" --kconfig "$T/nostrict.config"
+check "neither DMA_STRICT nor DMA_LAZY set is lazy and fails" 1 "FAIL dma-strict: lazy invalidation"
+run python3 "$CHECK" --kconfig "$T/good.config"
+check "CONFIG_IOMMU_DEFAULT_DMA_STRICT=y is strict" 0 \
+	"PASS dma-strict: strict invalidation: CONFIG_IOMMU_DEFAULT_DMA_STRICT=y, CONFIG_IOMMU_DEFAULT_DMA_LAZY is not set, no command line checked"
+
 kconf garbled 'CONFIG_NR_CPUS=512' 'CONFIG_NR_CPUS 512'
 run python3 "$CHECK" --kconfig "$T/garbled.config"
 check "a garbled kconfig line exits 2" 2 "garbled.config:5: not a kernel config line"
