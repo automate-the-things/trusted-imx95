@@ -105,10 +105,13 @@ has_line() {
 # The M7 grants allowlist sits beside the lock; the fake patched block is one line.
 printf '# fake\nboard=fake-closed\n' >"$TMP_ROOT/m7-grants.txt"
 printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
+# The power-domain map sits there too: the committed map with every owner SM,
+# which the fake grants (they name no slice) agree with.
+awk '/^[0-9]/ { $8 = "SM" } { print }' "$ROOT/system-manager/power-domains.txt" >"$TMP_ROOT/power-domains.txt"
 lock
 out="$TMP_ROOT/out"
 run env SM_OUT="$out" bash "$sm" "$TMP_ROOT/lock"
-check "two identical builds pass" 0 "fetching" "reproducible, m33_image.bin"
+check "two identical builds pass" 0 "fetching" "reproducible, m33_image.bin" "pd-map: OK (23 slices, owners checked against 2 grants files)"
 expect "the manifest says reproducible" has_line "reproducible=yes" "$out/sm-manifest.txt"
 expect "the image's date stamp is the commit's" has_line "2023-11-14T22:13:20" "$out/m33_image.bin"
 expect "the manifest has the commit's time" has_line "source_date_epoch=1700000000" "$out/sm-manifest.txt"
@@ -141,6 +144,13 @@ lock
 run env SM_OUT="$TMP_ROOT/out4b" bash "$sm" "$TMP_ROOT/lock"
 check "sm-build.sh stops a build whose AP-S block is not on the allowlist" nonzero "grants: UNLISTED SYS ALL" "the AP-S grants differ from system-manager/ap-s-grants.txt"
 printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
+# The power-domain map: an M7 slice the M7 grants do not name stops the build.
+cp "$TMP_ROOT/power-domains.txt" "$TMP_ROOT/pd.keep"
+awk '$3 == "PD_M7" { $8 = "M7" } { print }' "$TMP_ROOT/pd.keep" >"$TMP_ROOT/power-domains.txt"
+lock
+run env SM_OUT="$TMP_ROOT/out4c" bash "$sm" "$TMP_ROOT/lock"
+check "sm-build.sh stops a build whose power-domain map disagrees with the grants" nonzero "pd-map: OWNER PD_M7 is M7 in the map, but m7-grants.txt does not name it" "power-domains.txt does not hold for the patched"
+cp "$TMP_ROOT/pd.keep" "$TMP_ROOT/power-domains.txt"
 
 # The generated SCMI table: the M7 agent holds PERF_M7 at ALL, no other agent.
 lock
