@@ -89,7 +89,7 @@ no tamper responder (docs/SPEC.md, `hsm-self-defence`). This repository's
 configuration must not set `skip=1` on LM1, so that a missing M7 image is a
 boot error; whether the PRO file sets it is **unconfirmed**, and host
 acceptance rejects such an image independently
-([dev-boot-workflow-survey.md](../boot-container/dev-boot-workflow-survey.md),
+([dev-boot-workflow-survey.md](../boot-container/architecture.md#release-acceptance),
 fixture N12). The boot order (M7 second, A55 third) starts the M7 first, but
 whether the SM waits for the M7 to be running before it starts LM2, or only
 issues the starts in order, is **unconfirmed** (S3 not read for it). The
