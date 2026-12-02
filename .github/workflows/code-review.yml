@@ -4470,6 +4470,8 @@ jobs:
           # (Codex round 5 on #373); what it found is read back from $WORK.
           limit=$(cat "$WORK/limit") || die "the review's preparation left no limit"
           case "$limit" in 1500 | 2700) ;; *) die "the review's preparation left a bad limit ($limit)" ;; esac
+          # lib.sh's prep_t reads need (the vendor check's time below).
+          # shellcheck disable=SC2034
           need=$(( limit + 30 + 440 ))
           files=$(cat "$WORK/files") || die "the review's preparation left no list of files"
           [ -n "$files" ] || die "the review's preparation left an empty list of files"
