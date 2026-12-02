@@ -332,11 +332,37 @@ def read_entries(img, h, fails, which):
     return out
 
 
+GPT_ENTRIES, GPT_ENTRY_SIZE = 128, 128  # W2: the array wic writes, 32 sectors
+
+
+def check_array(h, which, want_lba, last, regions, fails):
+    """The entry array a header declares, against the plan and the layout.
+
+    A reader takes the array where the header puts it, so a header that is
+    CRC-valid but declares a longer or moved array would have it read over
+    flash.bin, the environment or a partition: its extent is checked on its
+    own, not only its CRC.
+    """
+    start = h["ents"] * SECTOR
+    end = start + -(-h["n"] * h["esize"] // SECTOR) * SECTOR
+    if (h["ents"], h["n"], h["esize"]) != (want_lba, GPT_ENTRIES, GPT_ENTRY_SIZE):
+        fails.append("%s GPT: entry array at LBA %d, %d x %d bytes; the plan has %d x %d at LBA %d" % (
+            which, h["ents"], h["n"], h["esize"], GPT_ENTRIES, GPT_ENTRY_SIZE, want_lba))
+    if (h["first"], h["last"]) != (GPT_OVERHEAD, last - BACKUP_SECTORS):
+        fails.append("%s GPT header: usable LBAs %d..%d; the plan has %d..%d" % (
+            which, h["first"], h["last"], GPT_OVERHEAD, last - BACKUP_SECTORS))
+    if start < 2 * SECTOR or end > last * SECTOR:
+        fails.append("%s GPT: entry array [%d,%d) reaches the protective MBR or a GPT header" % (which, start, end))
+    for name, s, e, _src in regions:
+        if name not in ("gpt-primary", "gpt-backup") and start < e and s < end:
+            fails.append("overlap: %s GPT entry array [%d,%d) and %s [%d,%d)" % (which, start, end, name, s, e))
+
+
 def cmd_check(args):
     # The plan's own failures (an overlap, flash.bin off IMX_BOOT_SEEK, a
     # refused --offset) hold whatever the image says: the check starts from
     # them, so a GPT that matches a bad plan still fails.
-    _regions, table, boot, disk_end, plan_fails, notes = plan(args)
+    regions, table, boot, disk_end, plan_fails, notes = plan(args)
     fails = list(plan_fails)
     try:
         img = open(args.wic, "rb")
@@ -361,6 +387,7 @@ def cmd_check(args):
                 fails.append("primary GPT header: backup LBA %d, image ends at LBA %d" % (h["alt"], last))
             if boot["diskid"] and h["disk"] != boot["diskid"]:
                 fails.append("disk GUID %s, wks --diskid %s" % (h["disk"], boot["diskid"]))
+            check_array(h, "primary", 2, last, regions, fails)
             ents = read_entries(img, h, fails, "primary")
             byidx = {e["index"]: e for e in ents}
             for t in table:
@@ -385,6 +412,7 @@ def cmd_check(args):
                     fails.append("backup GPT header: my/alternate LBA %d/%d" % (b["my"], b["alt"]))
                 if b["ecrc"] != h["ecrc"] or b["disk"] != h["disk"]:
                     fails.append("backup GPT header: entries CRC or disk GUID differ from the primary")
+                check_array(b, "backup", last - BACKUP_SECTORS + 1, last, regions, fails)
                 read_entries(img, b, fails, "backup")
     for t in table:
         print("ENTRY %d %-12s start=%d sectors=%d guid=%s" % (t["num"], t["name"], t["start"], t["sectors"], t["guid"]))

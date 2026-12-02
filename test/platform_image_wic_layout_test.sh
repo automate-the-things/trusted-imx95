@@ -107,7 +107,11 @@ if mutation == "shift":
 if mutation == "extra":
     rows.append(["3f6c1d52-0a1b-4c2d-8e3f-0000000000ee", "extra", rows[-1][2] + rows[-1][3], 8])
 linux = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le
-ents = bytearray(128 * 128)
+# n256: CRC-valid headers declaring 256 entries, the primary array from LBA 2
+# into flash.bin at 32 KiB, the backup's 64 sectors into the last partition.
+# envarr: the primary array moved to LBA 1024, over a 512 KiB environment.
+N = 256 if mutation == "n256" else 128
+ents = bytearray(N * 128)
 for i, (g, n, s, c) in enumerate(rows):
     struct.pack_into("<16s16sQQQ72s", ents, i * 128, linux, uuid.UUID(g).bytes_le,
                      s, s + c - 1, 0, n.encode("utf-16-le"))
@@ -117,7 +121,7 @@ ecrc = zlib.crc32(ents)
 def header(my, alt, at):
     h = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0,
                               my, alt, 34, 4095 if mutation == "usable" else total - 34,
-                              uuid.UUID(boot["diskid"]).bytes_le, at, 128, 128, ecrc))
+                              uuid.UUID(boot["diskid"]).bytes_le, at, N, 128, ecrc))
     struct.pack_into("<I", h, 16, zlib.crc32(bytes(h)))
     return h
 
@@ -126,7 +130,9 @@ mbr = bytearray(S)
 mbr[446 + 4] = 0xEE
 struct.pack_into("<II", mbr, 446 + 8, 1, total - 1)
 mbr[510:512] = b"\x55\xaa"
-primary = header(1, last, 2)
+parr = 1024 if mutation == "envarr" else 2
+barr = last - N // 4
+primary = header(1, last, parr)
 if mutation == "hdrcrc":
     primary[16] ^= 0xFF
 with open(out, "wb") as f:
@@ -134,12 +140,12 @@ with open(out, "wb") as f:
     f.write(mbr)
     f.seek(S)
     f.write(primary)
-    f.seek(2 * S)
+    f.seek(parr * S)
     f.write(ents)
-    f.seek((last - 32) * S)
+    f.seek(barr * S)
     f.write(ents)
     f.seek(last * S)
-    f.write(header(last, 1, last - 32))
+    f.write(header(last, 1, barr))
     if mutation == "truncate":
         f.truncate((total - 1) * S)
 PY
@@ -165,13 +171,32 @@ check "check: extra entry" 1 "FAIL entry 4 (extra): extra"
 mk truncate && chk truncate
 check "check: truncated image" 1 "FAIL backup GPT header missing at the image end"
 mk usable && chk usable
-check "check: entry past the last usable LBA" 1 "FAIL entry 1 (boot): LBA 2048..6143 outside the usable LBAs 34..4095"
+check "check: entry past the last usable LBA" 1 "FAIL entry 1 (boot): LBA 2048..6143 outside the usable LBAs 34..4095" \
+	"FAIL primary GPT header: usable LBAs 34..4095; the plan has 34.." "FAIL backup GPT header: usable LBAs 34..4095"
 # The GPT matches every computed partition, but the plan has flash.bin over
 # the environment: check keeps the plan's failure.
 mk bigboot && chk bigboot --uboot-size 8388608 "${env[@]}"
 check "check: GPT matches a plan with an overlap" 1 \
 	"FAIL overlap: flash.bin [32768,8421376) and u-boot-env [7340032,7356416)" "SUMMARY wic-check: FAIL"
 [[ $OUT != *"FAIL entry"* ]] || fail "check: bigboot GPT should match the plan's partitions" "$OUT"
+# The entry arrays a CRC-valid header declares are checked by extent, not
+# only by CRC: 256 entries from LBA 2 reach flash.bin at 32 KiB, and the
+# backup's 64 sectors reach the last partition.
+mk n256 && chk n256
+check "check: a 256-entry array over flash.bin" 1 \
+	"FAIL primary GPT: entry array at LBA 2, 256 x 128 bytes; the plan has 128 x 128 at LBA 2" \
+	"FAIL overlap: primary GPT entry array [1024,33792) and flash.bin [32768," \
+	"FAIL overlap: backup GPT entry array" "and p3:tee-data" "SUMMARY wic-check: FAIL"
+# An environment at 512 KiB, in the gap before /boot: the good image passes,
+# and a primary array moved to LBA 1024 lies over it.
+envgap=(--env-offset 0x80000 --env-size 0x4000)
+chk good "${envgap[@]}"
+check "check: good image with an environment in the gap" 0 "SUMMARY wic-check: PASS"
+mk envarr && chk envarr "${envgap[@]}"
+check "check: a relocated array over the environment" 1 \
+	"FAIL primary GPT: entry array at LBA 1024, 128 x 128 bytes; the plan has 128 x 128 at LBA 2" \
+	"FAIL overlap: primary GPT entry array [524288,540672) and u-boot-env [524288,540672)" \
+	"SUMMARY wic-check: FAIL"
 
 # A zero or negative size is an empty region that overlaps nothing: refused.
 run python3 "$script" plan --wks "$wks" --var "$seek" "${env[@]}" --uboot-size -5
