@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The recipe text holds a literal ${PN}; the single quotes are meant.
 # shellcheck disable=SC2016
-# Static check of the enclave-access recipe (R6, proposed, pending owner approval):
+# Static check of the enclave-access recipe (R6, proposed):
 # the udev rule, the group-only recipe and that no image recipe installs it. No bitbake.
 set -u
 # shellcheck source=test/lib.sh
@@ -77,8 +77,8 @@ recipe_ok() {
 	return 0
 }
 
-# image_ok FILE...: no image recipe installs enclave-access (R6 is pending owner
-# approval; the recipe is a proposal and stays out of the image).
+# image_ok FILE...: no image recipe installs enclave-access (R6 is a
+# proposal; the recipe stays out of the image).
 image_ok() {
 	local f l
 	for f in "$@"; do

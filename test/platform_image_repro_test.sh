@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks of scripts/platform-image-repro-compare.sh (provisional,
-# pending the owner's answer on #14): synthetic output directories in
+# issue #14): synthetic output directories in
 # $TMP_ROOT. No network, no bitbake.
 set -euo pipefail
 # shellcheck source=test/lib.sh
