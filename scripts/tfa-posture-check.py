@@ -102,6 +102,9 @@ class Resolver:
         for name, value in cmdline:
             self.vars[name] = Var(value, "simple", "command line", "command line")
         self.read = set(READ_FIXED)
+        # Set when a $(eval/call ...) may have set a name not knowable: an
+        # unset variable then reads as UNKNOWN, not as empty.
+        self.wild = None
 
     # --- expansion ---------------------------------------------------------
     def expand(self, text, depth=0):
@@ -157,6 +160,8 @@ class Resolver:
     def value(self, name, depth=0):
         v = self.vars.get(name)
         if v is None:
+            if self.wild:
+                raise Unknown(self.wild)
             return ""
         if v.unknown:
             raise Unknown(v.unknown)
@@ -170,6 +175,9 @@ class Resolver:
         if cur is not None and cur.origin in ("command line", "override") and not override:
             return
         origin = "override" if override else "file"
+        if cur is None and self.wild and op in ("?=", "+="):
+            self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, self.wild))
+            return
         if uncertain:
             if op == "?=" and cur is not None and not cur.unknown:
                 return
@@ -217,41 +225,160 @@ class Resolver:
             self.vars[name] = Var(None, "simple", "file", where, "%s: %s" % (where, why))
 
     # --- $(eval ...) and $(call ...) ---------------------------------------
-    def call_targets(self, fn, seen=None):
-        """Assignment targets in define fn's body; None if not knowable."""
-        seen = seen or set()
+    def call_targets(self, fn, args, seen=frozenset()):
+        """Names define fn's body assigns when called with args.
+
+        args are the call's arguments, already expanded (None for one that
+        cannot be expanded). A computed target such as $(1) := 1 is bound
+        to its argument and expanded. Returns the set of names, "skipped"
+        when fn is not defined in a file read here, or None when a target
+        cannot be known."""
         if fn in seen:
             return set()
-        seen.add(fn)
         body = self.defines.get(fn)
         if body is None:
-            return None
+            return "skipped"
+        seen = seen | {fn}
         targets = set()
         for line in body:
-            m = ASSIGN.match(line.strip())
-            if m:
-                targets.add(m.group(3))
-            for sub in re.findall(r"\$[({]call\s+([^,)}\s]+)", line):
-                more = self.call_targets(sub, seen)
-                if more is None:
-                    return None
-                targets |= more
+            texts = [line.strip()] + [a.strip() for a in self.fn_args(line, "eval")]
+            for text in texts:
+                m = ASSIGN.match(text)
+                if m:
+                    name = self.bind(m.group(3), args)
+                    if name is None or not name.strip():
+                        self.unknowable = "%s: %s" % (fn, m.group(3))
+                        return None
+                    targets.update(name.split())
+            for sub, raw in self.calls(line):
+                name = self.bind(sub, args)
+                subargs = [self.bind(a, args) for a in raw]
+                for cand in [name.strip()] if name is not None else self.candidates(sub):
+                    more = self.call_targets(cand, subargs, seen)
+                    if more is None:
+                        self.unknowable = self.unknowable or "%s: $(call %s ...)" % (fn, sub)
+                        return None
+                    if more != "skipped":
+                        targets |= more
         return targets
 
+    def candidates(self, text):
+        """The defines a computed function name may name: every one whose
+        name fits text's literal parts ($(X)_RULE: every define ending in
+        _RULE). A name defined nowhere calls nothing."""
+        pat, i = "", 0
+        while i < len(text):
+            if text[i] == "$" and i + 1 < len(text) and text[i + 1] in "({":
+                j, level = i + 2, 1
+                while j < len(text) and level:
+                    if text[j] in "({":
+                        level += 1
+                    elif text[j] in ")}":
+                        level -= 1
+                    j += 1
+                pat, i = pat + ".*", j
+            elif text[i] == "$":
+                pat, i = pat + ".*", i + 2
+            else:
+                pat, i = pat + re.escape(text[i]), i + 1
+        return sorted(d for d in self.defines if re.fullmatch(pat, d.strip()))
+
+    def bind(self, text, args):
+        """text with $(1)..$(9) bound to args, then expanded; None if not knowable."""
+        unknown = []
+
+        def arg(m):
+            k = int(m.group(1) or m.group(2) or m.group(3))
+            if k == 0 or k > len(args):
+                return ""
+            if args[k - 1] is None:
+                unknown.append(k)
+                return ""
+            return args[k - 1].replace("$", "$$")
+
+        out = re.sub(r"\$\((\d)\)|\$\{(\d)\}|\$(\d)", arg, text)
+        if unknown:
+            return None
+        try:
+            return self.expand(out)
+        except Unknown:
+            return None
+
+    @staticmethod
+    def fn_args(text, fn):
+        """The argument text of every $(fn ...) / ${fn ...} in text."""
+        out = []
+        for m in re.finditer(r"\$[({]" + re.escape(fn) + r"\s", text):
+            j, level = m.end(), 1
+            while j < len(text) and level:
+                if text[j] in "({":
+                    level += 1
+                elif text[j] in ")}":
+                    level -= 1
+                j += 1
+            if not level:
+                out.append(text[m.end():j - 1])
+        return out
+
+    def calls(self, text):
+        """(fn, [raw args]) for every $(call fn,args...) in text, nested ones included."""
+        out = []
+        for inner in self.fn_args(text, "call"):
+            parts, depth, cur = [], 0, ""
+            for c in inner:
+                if c in "({":
+                    depth += 1
+                elif c in ")}":
+                    depth -= 1
+                if c == "," and depth == 0:
+                    parts.append(cur)
+                    cur = ""
+                else:
+                    cur += c
+            parts.append(cur)
+            out.append((parts[0].strip(), parts[1:]))
+        return out
+
     def eval_line(self, text, where):
-        """A top-level $(eval ...)/$(call ...) line: poison what it may set."""
+        """A top-level $(eval ...)/$(call ...) line: poison what it may set.
+
+        A call's targets are bound to its arguments, so a helper variable
+        set through a macro ($(eval $(call set_one,FEATURE))) is poisoned
+        too, not only the items. When a target cannot be known, every item,
+        every word on the line and every variable set so far is poisoned,
+        and from here on an unset variable reads as UNKNOWN."""
         items = {row[0] for row in ITEMS}
         words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+        why = "$(eval/call ...)" if "eval" in text or "call" in text else "function line"
         hit = set()
         for m in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*(:::=|::=|:=|\?=|\+=|!=|=)", text):
             hit.add(m.group(1))
-        for fn in re.findall(r"\$[({]call\s+([^,)}\s]+)", text):
-            targets = self.call_targets(fn)
-            if targets is None or any("$" in t for t in targets):
-                hit |= words & items
-            else:
-                hit |= targets
-        why = "$(eval/call ...)" if "eval" in text or "call" in text else "function line"
+        for raw_fn, raw in self.calls(text):
+            args = []
+            for a in raw:
+                try:
+                    args.append(self.expand(a))
+                except Unknown:
+                    args.append(None)
+            try:
+                fns = [self.expand(raw_fn).strip()]
+            except Unknown:
+                fns = self.candidates(raw_fn)
+            self.unknowable = None
+            for fn in fns:
+                targets = self.call_targets(fn, args)
+                if targets is None:
+                    why = "%s sets a name not knowable (%s)" % (why, self.unknowable)
+                    self.poison(sorted(items | words | set(self.vars)), where, why)
+                    self.files.append("not knowable %s (%s: %s)" % (raw_fn, where, self.unknowable))
+                    self.wild = self.wild or "%s: %s" % (where, why)
+                    return
+                if targets == "skipped":
+                    # Defined in a file not read here: its body is not known,
+                    # but a name it sets from an argument is on this line.
+                    hit |= words
+                else:
+                    hit |= targets
         self.poison(sorted(hit), where, why)
 
     # --- conditionals ------------------------------------------------------
@@ -282,7 +409,7 @@ class Resolver:
             if kind in ("ifdef", "ifndef"):
                 name = self.expand(rest.strip())
                 v = self.vars.get(name)
-                if v is not None and v.unknown:
+                if (v is not None and v.unknown) or (v is None and self.wild):
                     return None
                 defined = v is not None and v.value != ""
                 return defined if kind == "ifdef" else not defined
@@ -310,12 +437,16 @@ class Resolver:
             yield start, buf
             buf, start = "", None
 
-    def include(self, rel, where, optional):
+    def include(self, rel, where, optional, uncertain=False):
         path = os.path.join(self.tree, rel)
         if not os.path.isfile(path):
-            if optional:
+            if optional or uncertain:
                 return
             raise Fatal("included file missing: %s (%s)" % (rel, where))
+        if uncertain and rel == PLAT_HELPERS:
+            self.files.append("not evaluated include " + rel + " (" + where + ")")
+            self.poison([r[0] for r in ITEMS], where, "include %s under a condition not evaluated" % rel)
+            return
         if rel == PLAT_HELPERS:
             self.files.append("mirrored " + rel)
             self.plat_helpers(where)
@@ -323,7 +454,7 @@ class Resolver:
         if rel not in self.read:
             self.files.append("skipped " + rel + " (" + where + ")")
             return
-        self.parse(rel)
+        self.parse(rel, uncertain)
 
     def plat_helpers(self, where):
         # plat_helpers.mk:26,31-32 search plat/ for <PLAT>/platform.mk (and
@@ -348,9 +479,14 @@ class Resolver:
             self.read.add("services/spd/%s/%s.mk" % (spd, spd))
         self.read.add("lib/xlat_tables_v2/xlat_tables.mk")
 
-    def parse(self, rel):
-        self.files.append("read " + rel)
-        stack = []  # frames: [state, taken]; state True/False/None
+    def parse(self, rel, uncertain=False):
+        """Read one makefile. uncertain: it is included under a condition
+        not evaluated, so everything it assigns is UNKNOWN."""
+        self.files.append(("read under a condition not evaluated " if uncertain else "read ") + rel)
+        # frames: [state, taken]; state True/False/None. An uncertain file
+        # starts inside one not-evaluated frame, so every line in it is.
+        stack = [[None, None]] if uncertain else []
+        base = len(stack)
         in_define, in_rule = None, False
         for no, line in self.logical_lines(os.path.join(self.tree, rel)):
             where = "%s:%d" % (rel, no)
@@ -374,7 +510,7 @@ class Resolver:
                 stack.append([state, state])
                 continue
             if word == "else":
-                if not stack:
+                if len(stack) <= base:
                     raise Fatal("else without if at " + where)
                 frame = stack[-1]
                 rest = stripped[4:].strip()
@@ -391,7 +527,7 @@ class Resolver:
                     None if (frame[1] is None or state is None) else False)
                 continue
             if word == "endif":
-                if not stack:
+                if len(stack) <= base:
                     raise Fatal("endif without if at " + where)
                 stack.pop()
                 continue
@@ -410,9 +546,9 @@ class Resolver:
                 continue
             m = INCLUDE.match(stripped)
             if m:
-                if act is None:
-                    self.files.append("not evaluated include %s (%s)" % (m.group(2), where))
-                    continue
+                # Under a condition not evaluated the include is still
+                # read, with every assignment in it UNKNOWN: skipping it
+                # would keep an earlier value the file may change.
                 try:
                     names = self.expand(m.group(2)).split()
                 except Unknown as e:
@@ -421,7 +557,7 @@ class Resolver:
                                 "include %s not resolvable (%s)" % (m.group(2), e))
                     continue
                 for name in names:
-                    self.include(os.path.normpath(name), where, m.group(1) != "include")
+                    self.include(os.path.normpath(name), where, m.group(1) != "include", act is None)
                 continue
             m = ASSIGN.match(stripped)
             if m:
@@ -444,7 +580,7 @@ class Resolver:
                 continue
             if ":" in stripped:
                 in_rule = True
-        if stack:
+        if len(stack) > base:
             raise Fatal("unterminated conditional in " + rel)
 
     @staticmethod
