@@ -17,10 +17,10 @@ is [`test/xkmsd_build_check_test.sh`](../../test/xkmsd_build_check_test.sh).
 python3 scripts/xkmsd-build-check.py build/xkms/<commit>
 ```
 
-`--script FILE` names the build script to read as text (never run) for the
-`GOARM64` the board requires (the value its build environment sets); the
-default is `scripts/xkms/xkmsd-build.sh` of the checker's repository. A
-script that sets no `GOARM64` is an input the checker cannot judge (exit 2).
+The `GOARM64` the board requires is the value its build environment sets in
+`scripts/xkms/xkmsd-build.sh` of the checker's repository, read as text
+(never run); no option names another script. A missing build script, or one
+that sets no `GOARM64`, is an input the checker cannot judge (exit 2).
 The script never stands in for a value the manifest lacks.
 
 Each check prints one line, `OK|FAIL|INFO|UNBOUND <check> <binary>

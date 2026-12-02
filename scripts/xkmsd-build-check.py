@@ -629,10 +629,9 @@ def main(argv=None):
         "input it cannot judge.",
     )
     ap.add_argument("builddir", help="build directory holding xkmsd, xkmsctl and manifest.txt")
-    ap.add_argument("--script", default=os.path.join(here, "scripts", "xkms", "xkmsd-build.sh"),
-                    help="build script read as text (never run) for the GOARM64 the board requires "
-                    "(default: scripts/xkms/xkmsd-build.sh of this repository)")
     args = ap.parse_args(argv)
+    # The board's GOARM64 is the one this repository's build script sets; no option replaces it.
+    script = os.path.join(here, "scripts", "xkms", "xkmsd-build.sh")
 
     try:
         d = args.builddir
@@ -646,7 +645,7 @@ def main(argv=None):
         env = env_values(keys["env"])
         if "-ldflags" not in fv:
             raise Unusable("manifest flags: line has no -ldflags")
-        board = dict(BOARD_ENV, GOARM64=script_goarm64(args.script))
+        board = dict(BOARD_ENV, GOARM64=script_goarm64(script))
         # What the manifest itself records, absent values left absent.
         recorded = {k: env.get(k) for k in ENV_KEYS if k != "-trimpath"}
         recorded["-trimpath"] = fv.get("-trimpath")

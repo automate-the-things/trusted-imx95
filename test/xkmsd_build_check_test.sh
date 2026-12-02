@@ -425,14 +425,23 @@ printf 'x' >>"$D/host/xkmsctl"
 run python3 "$CHK" "$D"
 check "a listed host/xkmsctl with a wrong hash fails" 1 "FAIL sha256 host/xkmsctl got="
 
+# The required GOARM64 comes from the build script beside the checker; a
+# fixture tree (a copy of the checker and its own build script) is the only
+# way to give it another one.
 case_dir scriptgoarm
-printf '%s\n' 'GOARM64=v8.2' >"$TMP_ROOT/fake-build.sh"
-run python3 "$CHK" --script "$TMP_ROOT/fake-build.sh" "$D"
-check "the required GOARM64 is the one --script sets" 1 \
+FX="$TMP_ROOT/fixture-repo"
+mkdir -p "$FX/scripts/xkms"
+cp "$CHK" "$FX/scripts/xkmsd-build-check.py"
+printf '%s\n' 'GOARM64=v8.2' >"$FX/scripts/xkms/xkmsd-build.sh"
+run python3 -I "$FX/scripts/xkmsd-build-check.py" "$D"
+check "the required GOARM64 is the one the checker's build script sets" 1 \
 	"FAIL manifest-env manifest got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.2 -trimpath=true"
-printf '%s\n' 'true' >"$TMP_ROOT/fake-build.sh"
-run python3 "$CHK" --script "$TMP_ROOT/fake-build.sh" "$D"
-check "a --script that sets no GOARM64 exits 2" 2 "no GOARM64 in"
+printf '%s\n' 'true' >"$FX/scripts/xkms/xkmsd-build.sh"
+run python3 -I "$FX/scripts/xkmsd-build-check.py" "$D"
+check "a build script that sets no GOARM64 exits 2" 2 "no GOARM64 in"
+rm "$FX/scripts/xkms/xkmsd-build.sh"
+run python3 -I "$FX/scripts/xkmsd-build-check.py" "$D"
+check "a missing build script exits 2" 2 "cannot read build script"
 
 # Inputs the checker cannot judge: exit 2, nothing on stdout.
 case_dir nocommit
@@ -585,7 +594,11 @@ run python3 "$CHK" --frobnicate "$TMP_ROOT/good"
 check "an unknown option exits 2" 2 "unrecognized arguments: --frobnicate"
 
 run python3 "$CHK" --help
-check "--help exits 0" 0 "usage: xkmsd-build-check" "--script"
+check "--help exits 0" 0 "usage: xkmsd-build-check"
+case $OUT in
+*"-script"*) fail "--help offers no option to replace the build script" ;;
+*) pass "--help offers no option to replace the build script" ;;
+esac
 
 # The build script still writes what the checker reads (read-only grep).
 for key in go-xkms-commit version go-pinned go-version env flags sha256; do
