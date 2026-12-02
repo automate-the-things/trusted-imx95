@@ -1,0 +1,216 @@
+# xkmsd on the board
+
+Build, deploy and burn in the go-xkms daemon on the i.MX95 board. The board's
+ssh target is always an argument; no address is kept in the repository.
+
+Scope: the `xkms-board` row of [SPEC.md](../SPEC.md#features), in progress;
+the owner approved it on 2026-11-25. It is not done.
+
+| Step | Command | Result |
+| --- | --- | --- |
+| Build | `scripts/xkms/xkmsd-build.sh [<commit>]` | `build/xkms/<commit>/{xkmsd,xkmsctl,manifest.txt}`, static linux/arm64, stamped with the go-xkms commit (`xkmsd --version` prints it); `XKMSCTL_HOST=1` also builds `host/xkmsctl` for the build host |
+| Deploy | `scripts/xkms/xkmsd-deploy.sh [--unseal-file <file>] <ssh target> build/xkms/<commit>` | new binary running and serving `/ui/`, unsealed with `--unseal-file`; backup in `/var/backups/xkms/<stamp>/` |
+| Roll back | `scripts/xkms/xkmsd-deploy.sh --rollback <stamp> <ssh target>` | that backup restored |
+| Upgrade | `scripts/xkms/xkmsd-upgrade.sh [--apply] <ssh target>` | says whether the board runs the latest go-xkms; with `--apply`, builds and deploys it |
+| Burn in | `scripts/xkms/burnin/*.sh` | see [burn-in.md](burn-in.md) |
+
+## Build
+
+The script clones go-xkms read-only into `build/go-xkms/src` (ignored by git)
+as an object cache only. Every build runs in a fresh checkout of the commit in
+a temporary directory next to it, so an untracked or ignored file left in the
+cache (a stray `.go` file would be compiled in) never reaches the build; the
+script refuses to build if `git status --ignored` of that checkout is not
+empty. It builds with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 -trimpath`, tags
+`codec_cbor codec_json codec_msgpack pkcs8 frost ui`. The `ui` tag embeds
+go-xkms's committed `web/dist` console; without it xkmsd answers 404 on
+`/ui/`. With `ui` in the tags the script refuses a checkout that has no
+`web/dist/index.html`, and refuses the result when the built xkmsd does not
+carry that page's `<title>`. The manifest then records the embedded console.
+The version is the commit
+and the build date is the commit date, so a rebuild at one commit gives the
+same SHA-256 on the same toolchain.
+
+The toolchain is pinned. The script refuses to build, before it clones or
+compiles anything, unless `go version` is the release named by `go_pin` at the
+top of `scripts/xkms/xkmsd-build.sh` (the comment there gives its source).
+Go runs in a clean environment (`env -i`): `GOFLAGS` and `GOEXPERIMENT` empty,
+`GOTOOLCHAIN=local` (go.mod cannot swap the toolchain), `GOAMD64=v1`,
+`GOARM64=v8.0`, `CGO_ENABLED=0`, `GOWORK=off`, `GOENV=off`, `GOFIPS140=off`,
+and a fixed `GOPATH` and `GOCACHE` under `build/go-xkms/`, outside the source
+tree. Nothing from the caller's shell reaches the build except `PATH` and the
+proxy and CA variables the module download needs. The manifest lists the
+commit, the pinned and the actual Go version, the exact environment, the flags
+(with the `-X` version stamp: `git describe` of the commit, the full sha, the
+commit's own date) and the hashes.
+
+## Deploy
+
+Preflight, upload and hash check, stop, back up `/usr/local/bin/xkmsd`,
+`/etc/xkms` and `/var/lib/xkms` with a SHA256SUMS list, install, start, then a
+health check: unit active, a listener owned by the daemon, the version names
+the build's commit, the unit stays up. Any failure restores the backup and
+exits nonzero. A restore first stops the unit and proves it stopped (the
+stop succeeded, the unit is inactive with no MainPID, no xkmsd process is
+left); otherwise it refuses and leaves the live tree untouched. A restore
+renames each live item aside before its restored copy takes its place and
+deletes nothing live until the restored tree matches the backup's hashes; a
+failed rename puts back what was already swapped and stops, naming the
+backup. Because a restore replaces `/usr/local/bin/xkmsd`, `/etc/xkms` and
+`/var/lib/xkms` whole, preflight (and `--rollback`) refuses, before stopping
+xkmsd, when any of them is or holds a mount point (`findmnt`, else
+`/proc/self/mountinfo`). Preflight
+reserves room on each filesystem for the backup, the staged binary and the
+copies a rollback makes beside the live trees. The newest 5 backups are kept. `--dry-run` contacts nothing.
+xkmsd has no config validate mode, so a bad config shows as a failed start.
+The board needs systemctl and one of `ss`, `netstat` or `/proc/net/tcp` and
+`/proc/net/tcp6` (tried in that order) to find the listener; `XKMS_PORT` pins
+the port.
+
+After those checks the deploy probes the daemon over HTTPS on the address its
+listener binds; xkmsd does not answer on loopback. If it listens on every
+address, the board's first address of the listener's family is used (see
+below), and `XKMS_UI_HOST` overrides it.
+`GET /ui/` must answer 200 with a `<title>`; otherwise the deploy fails and
+restores the backup. `GET /v1/barrier/status` is called with the board's admin
+client certificate from `/var/lib/xkms/storage/` and must answer 200. A
+transfer curl does not finish (its exit status is not 0) is a failed check
+for every request, the unseal included, whatever part of the answer arrived
+first. Every one of these requests
+checks the server against the CA that issues the board's served certificate,
+`/var/lib/xkms/storage/unified-tls/ca-bundle.pem` (`curl --cacert`, never `-k`;
+the same file the burn-in's `board-ctl.sh` trusts). Neither
+`unified-tls/cert.pem` (a self-signed bootstrap certificate, not the served
+one) nor `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) verifies
+the server. Without that file no
+request is sent and the deploy fails and restores the backup. With only
+`/proc/net/tcp` and `/proc/net/tcp6` to read, the address is taken from a
+listening socket that xkmsd itself holds open, never from another daemon's
+listener. An IPv6 address goes in brackets in the URL and an IPv4-mapped
+address (`::ffff:a.b.c.d`) is used as plain IPv4.
+
+A wildcard listener is probed on a board address it accepts, taken from
+`hostname -I`, then `ip -4|-6 -o addr show scope global`:
+
+- the IPv4 wildcard: the first IPv4 address, even when IPv6 is listed first;
+- `ss`'s IPv6-only wildcard `[::]`: the first IPv6 address, else IPv6 loopback;
+- `ss`'s dual-stack wildcard `*`: IPv4 first, then IPv6;
+- `::` from `netstat` or `/proc/net/tcp6`, which cannot tell the two apart:
+  IPv6 first (both kinds accept it), then IPv4, then IPv6 loopback.
+
+`XKMS_UI_HOST` applies to every listener found this way, IPv6 literals
+included; an address literal of the other family than an IPv4-only or
+IPv6-only listener is refused, and the deploy restores the backup.
+
+### Live check
+
+What the real board answered on 2026-11-29 to the deploy's own curl calls
+(go-xkms e9c1ae3, real curl):
+
+- xkmsd serves a leaf `O=go-xkms, OU=system, CN=<board>` issued by
+  `O=go-xkms, CN=xkms Root CA (imx95)` and sends the root in its chain. The
+  leaf's SAN holds the board's hostname, `localhost`, the board's IP address
+  and the IPv6 loopback.
+- `unified-tls/cert.pem` is a different, self-signed bootstrap certificate
+  (`CN=<board>`, no extensions). With it as `--cacert`, curl exits 60
+  ("self-signed certificate in certificate chain") on both
+  `/v1/barrier/status` and `/ui/`.
+- `unified-tls/ca-bundle.pem` (one certificate, the xkms root) verifies the
+  served chain: `GET /v1/barrier/status` with the admin client certificate
+  answers 200, and `GET /ui/` answers 200 with `<title>xKMS Console</title>`,
+  with no client certificate.
+- `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) does not verify
+  the server; curl gets no answer.
+- An untrusted CA as `--cacert` is rejected with exit 60 before any request
+  body is sent.
+- `POST /v1/barrier/unseal` with `{"secret":"<base64 of the passphrase>"}`
+  and the admin client certificate answered 204.
+
+### Unsealing and the web UI
+
+Every xkmsd start or restart re-seals the barrier, and a deploy restarts
+xkmsd. Without `--unseal-file` the deploy reports
+`health: barrier sealed; unseal with --unseal-file or the UI` and still
+succeeds. To unseal as part of the deploy:
+
+    scripts/xkms/xkmsd-deploy.sh --unseal-file <file> <ssh target> build/xkms/<commit>
+
+`<file>` is a local file whose first line is the barrier passphrase (the SO
+PIN). It must be a regular file, mode 600 and owned by you; anything else is
+refused before the board is contacted. The passphrase goes to the board only
+on the ssh session's stdin. On the board, curl gets it through a pipe and
+POSTs `{"secret":"<base64 of the passphrase>"}` to `/v1/barrier/unseal` with
+the admin client certificate. The passphrase never appears in an argv, an
+environment string on a command line, a file on the board or a log. The
+deploy then requires `"sealed":false`. The passphrase is sent only after the
+board's certificate is found, to a server that certificate proves. A failed
+unseal (a wrong passphrase, no board CA bundle, an HTTP error) is a failed
+check like any other: the deploy restores the backup and exits nonzero.
+
+The console is served over HTTPS on port 8443 of the board's address, at the
+path `/ui/`. You log in with mTLS: import the
+admin client certificate (the owner's admin `.p12`) into the browser. A sealed
+daemon can also be unsealed from the UI.
+
+`bash test/xkms_board_tools_test.sh` runs the deploy against a fake board
+(stub ssh, systemctl, df, curl for the barrier and `/ui/` and, per case, ss,
+netstat or /proc/net/tcp), the
+burn-in ledger, restart proofs and `concurrency.sh` against a stub xkmsctl,
+and every burn-in `--help` and `--dry-run`.
+It does not touch a real board.
+
+## Upgrade
+
+The board runs the latest go-xkms (the owner's 2026-11-24 directive).
+`scripts/xkms/xkmsd-upgrade.sh [--apply] [--ref <go-xkms ref>] <ssh target>`
+resolves the ref (default `refs/heads/main` of `XKMS_REPO`, the same default as
+the build script; an annotated tag is peeled) to exactly one commit, runs
+`/usr/local/bin/xkmsd --version` on the board over ssh and matches the commit
+the way the deploy's health check does. It prints one line:
+
+| Line | Exit |
+| --- | --- |
+| `current <commit>` | 0 |
+| `behind: board <reported>, latest <commit>` | 10 (without `--apply`) |
+| `unknown: <reason>` (no commit in the answer, or ssh failed) | 1 |
+| any other error (the ref does not resolve, the build failed) | 1 |
+| usage | 2 |
+
+With `--apply` and behind, it runs the build for that commit, then the deploy
+with the build directory the build printed, and exits with the deploy's
+status. It never deploys after a failed build, nor when the build directory's
+manifest names another commit. With `--apply` and an unknown version it
+refuses: installing over a board whose version is not known is done by hand
+with the deploy script. Every upgrade goes through the deploy, so its backup
+and its restore on a failed health check cover every upgrade. `--dry-run`
+contacts nothing.
+
+`make integration-test-xkms-board` runs the host-side tests of this row in
+turn (the deploy and burn-in tools, the upgrade check, the rescue protocol),
+stops on the first failure and ends with `integration-test-xkms-board: OK`.
+The upgrade test uses a local bare repository, a stub ssh and stub build and
+deploy scripts. The burn-in run on the board is a separate step.
+
+## Rescue
+
+To put the whole eMMC back to a stock backup,
+`scripts/board-rescue/restore.sh` kexecs the board, over its ssh session,
+into a rescue initramfs that writes the eMMC from the backup; the protocol is in
+[the rescue README](../../scripts/board-rescue/README.md#rescue-protocol).
+The rescue port is open to the network, so everything on it after the
+board's nonce is authenticated under a per-session key that never crosses
+the network: the command line, each 1 MiB chunk of a write's image (the
+board checks a chunk's MAC before it writes a byte of it, and the first bad,
+missing or short chunk aborts the write) and every reply (`restore.sh`
+takes no reply without a MAC good for that connection's nonce). The
+whole-image digest is still checked by reading the eMMC back.
+
+An attacker on the path, without the key, can only deny service: drop or
+cut a connection, alter a chunk so the write aborts, or replace a reply so
+the restore fails. An aborted write leaves the chunks before the bad one
+written, so the eMMC stays broken until a retry (`--no-kexec` with the same
+key file) completes; the attacker cannot get a byte onto the eMMC that the
+operator did not send, nor make `restore.sh` report OK or a digest the board
+did not. `bash test/board_rescue_test.sh` drives the rescue handler and
+`restore.sh` against plain files, with an on-path proxy that alters a chunk
+and forges or replays an OK.

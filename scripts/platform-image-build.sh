@@ -10,6 +10,12 @@
 # --check names every missing host tool and prints the plan; it fetches and
 # builds nothing. --repro builds twice in separate directories and publishes
 # to OUT only when platform-image-repro-compare.sh finds the outputs equal.
+# Each --repro build gets its own SSTATE_DIR (<its directory>/sstate-cache,
+# empty at the start), so neither build restores the other's tasks and the
+# comparison covers every task, not only image assembly; DL_DIR is not
+# touched (a download cache does not change what is built). The second
+# --repro build runs with a fixed build stamp far from the wall clock
+# (PLATFORM_IMAGE_REPRO_STAMP), so an artefact that carries the stamp differs.
 # Needs the network and a Yocto build host; not in CI.
 # Provisional default, pending the owner's answer on #14.
 set -euo pipefail
@@ -168,14 +174,19 @@ if [ "$repro" -eq 1 ]; then
 			fi
 			rm -rf "$d"
 		fi
-		mkdir -p "$d"
+		mkdir -p "$d" "$d/sstate-cache"
 		printf '%s\n' "written by scripts/platform-image-build.sh --repro; the script may delete this directory" >"$d/$repro_marker"
 		rdirs+=("$d")
 		routs+=("$out.repro-$k")
 	done
+	# Build 1 takes its stamp from the wall clock; build 2 a fixed one in
+	# another year, month, day and time of day, so an artefact that carries the
+	# stamp differs between the two (the two builds of a run are otherwise only
+	# hours apart, usually on the same day).
+	rstamps=("" 20380119031407)
 	for i in 0 1; do
 		echo "platform-image-build: repro: build $((i + 1)) of 2 in ${rdirs[$i]}"
-		PLATFORM_IMAGE_OUT=${routs[$i]} "$BASH" "$root/scripts/platform-image-build.sh" "${rdirs[$i]}" ||
+		PLATFORM_IMAGE_REPRO_STAMP=${rstamps[$i]} SSTATE_DIR=${rdirs[$i]}/sstate-cache PLATFORM_IMAGE_OUT=${routs[$i]} "$BASH" "$root/scripts/platform-image-build.sh" "${rdirs[$i]}" ||
 			die "build $((i + 1)) of 2 failed; nothing published"
 	done
 	"$BASH" "$root/scripts/platform-image-repro-compare.sh" "${routs[0]}" "${routs[1]}" ||
@@ -226,6 +237,10 @@ cpus=$(nproc 2>/dev/null || echo 6)
 [ "$cpus" -le 16 ] || cpus=16
 export BB_NUMBER_THREADS=${BB_NUMBER_THREADS:-$cpus} PARALLEL_MAKE=${PARALLEL_MAKE:--j $cpus}
 export BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} BB_NUMBER_THREADS PARALLEL_MAKE"
+# --repro hands each build its own SSTATE_DIR (set above); bitbake must see it.
+if [ -n "${SSTATE_DIR:-}" ]; then
+	export SSTATE_DIR BB_ENV_PASSTHROUGH_ADDITIONS="$BB_ENV_PASSTHROUGH_ADDITIONS SSTATE_DIR"
+fi
 
 export BITBAKEDIR=$dir/sources/bitbake
 restore_u=0
@@ -290,10 +305,25 @@ for t in $targets; do
 done
 distro=$effective_distro
 
+# PLATFORM_IMAGE_REPRO_STAMP (14 digits, set by --repro for its second build):
+# bitbake's build stamp (DATE, TIME and so DATETIME, IMAGE_VERSION_SUFFIX) is
+# that value instead of the wall clock, through a -R (postread) file outside
+# conf/. A stamp that reaches an artefact then makes the two builds differ.
+stamp_args=()
+if [ -n "${PLATFORM_IMAGE_REPRO_STAMP:-}" ]; then
+	case $PLATFORM_IMAGE_REPRO_STAMP in
+	[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+	*) die "PLATFORM_IMAGE_REPRO_STAMP must be 14 digits (YYYYMMDDHHMMSS), got '$PLATFORM_IMAGE_REPRO_STAMP'" ;;
+	esac
+	printf 'DATE = "%s"\nTIME = "%s"\n' "${PLATFORM_IMAGE_REPRO_STAMP:0:8}" "${PLATFORM_IMAGE_REPRO_STAMP:8:6}" >"$dir/repro-stamp.conf"
+	stamp_args=(-R "$dir/repro-stamp.conf")
+	echo "platform-image-build: build stamp $PLATFORM_IMAGE_REPRO_STAMP (not the wall clock)"
+fi
+
 start=$(date +%s)
 # PLATFORM_IMAGE_BITBAKE_ARGS (for example -k) goes before the targets.
 # shellcheck disable=SC2086
-bitbake ${PLATFORM_IMAGE_BITBAKE_ARGS:-} $targets
+bitbake ${PLATFORM_IMAGE_BITBAKE_ARGS:-} ${stamp_args[@]+"${stamp_args[@]}"} $targets
 elapsed=$(($(date +%s) - start))
 
 # The SOURCE_DATE_EPOCH bitbake used for the first target.
