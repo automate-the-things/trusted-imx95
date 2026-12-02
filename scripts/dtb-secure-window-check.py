@@ -528,18 +528,28 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
             if target is None:
                 raise DtError(f"{n.path} memory-region phandle 0x{ph:x} resolves to no node")
             r = by_node.get(target)
-            if r is None:
-                raise DtError(f"{n.path} memory-region phandle 0x{ph:x} names {target.path}, not a /reserved-memory child")
-            hit = overlap(r.placement, wlo, whi)
-            if r.dynamic and not r.alloc and not memory:
-                hit = [(wlo, whi)]
-            detail = f"memory-region {r.node.path} ({r.kind()})"
-            if not hit:
-                emit("PASS", "device", n.path, r.where(), detail + ": outside the window")
-            elif is_optee(n):
-                emit("INFO", "device", n.path, r.where(), detail + ": OP-TEE's own region in the window")
+            if r is not None:
+                hit = overlap(r.placement, wlo, whi)
+                if r.dynamic and not r.alloc and not memory:
+                    hit = [(wlo, whi)]
+                where, detail = r.where(), f"memory-region {r.node.path} ({r.kind()})"
             else:
-                fail("device", n.path, r.where(), detail + f": a device buffer in the window at {fmt_all(hit)}")
+                # Not a /reserved-memory child (an on-chip RAM node, say): its own reg,
+                # in its parent's cells, as a bus address (no ranges translation).
+                if target.parent is None:
+                    raise DtError(f"{n.path} memory-region phandle 0x{ph:x} names the root node")
+                spans = to_spans(reg_ranges(target, "reg", *node_cells(target.parent)), target.path)
+                detail = f"memory-region {target.path} (outside /reserved-memory, reg untranslated)"
+                if not spans:
+                    emit("WARN", "device", n.path, "-", detail + ": the node has no reg to check")
+                    continue
+                hit, where = overlap(spans, wlo, whi), fmt_all(spans)
+            if not hit:
+                emit("PASS", "device", n.path, where, detail + ": outside the window")
+            elif is_optee(n):
+                emit("INFO", "device", n.path, where, detail + ": OP-TEE's own region in the window")
+            else:
+                fail("device", n.path, where, detail + f": a device buffer in the window at {fmt_all(hit)}")
 
     # coverage: is every byte of the window Linux maps kept out by no-map or /memreserve/?
     mapped = memory if usable is None else merge(sum((overlap(memory, a, b) for a, b in usable), []))
