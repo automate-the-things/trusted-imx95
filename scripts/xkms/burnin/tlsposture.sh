@@ -239,6 +239,7 @@ tp_why() {
 
 tp_protocols() { # tp_protocols <label> <port>
 	local l=$1 p=$2 v f c out rc res
+	rm -f "$W/$l.proto-1.2.rc" "$W/$l.tls12-alt.out" "$W/$l.tls12-alt.cipher"
 	for v in 1.0 1.1 1.2 1.3; do
 		case $v in 1.0) f=tls1 ;; 1.1) f=tls1_1 ;; 1.2) f=tls1_2 ;; 1.3) f=tls1_3 ;; esac
 		case " ${legacy_off[*]-} " in *" $v "*) continue ;; esac
@@ -249,6 +250,8 @@ tp_protocols() { # tp_protocols <label> <port>
 			tp_hs "$out" "$p" "-$f"
 		fi
 		rc=$?
+		# tp_tls12_extras judges compression and renegotiation on this outcome
+		[ "$v" != 1.2 ] || printf '%s\n' "$rc" >"$W/$l.proto-1.2.rc"
 		c=$(tp_cipher "$out")
 		res=$(tp_outcome "$out" "$rc")
 		if [ "$res" = local ]; then
@@ -266,12 +269,19 @@ tp_protocols() { # tp_protocols <label> <port>
 	done
 }
 
+tp_keep12() { # tp_keep12 <label> <probe output> <cipher>: keep the first TLS 1.2 handshake a cipher probe negotiated
+	[ -n "$3" ] && [ ! -e "$W/$1.tls12-alt.out" ] || return 0
+	cp "$2" "$W/$1.tls12-alt.out"
+	printf '%s\n' "$3" >"$W/$1.tls12-alt.cipher"
+}
+
 tp_ciphers() { # tp_ciphers <label> <port>
 	local l=$1 p=$2 s c out rc ok=() bad=0 refused=0 unsure=() off=() oth=()
 	out=$W/$l.cipher.out
 	for s in "${allowed[@]}"; do
 		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
 		c=$(tp_cipher "$out")
+		tp_keep12 "$l" "$out" "$c"
 		[ "$c" != "$s" ] || ok+=("$s")
 	done
 	# each forbidden suite is a PASS only on the server's refusal alert; a
@@ -281,6 +291,7 @@ tp_ciphers() { # tp_ciphers <label> <port>
 		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
 		rc=$?
 		c=$(tp_cipher "$out")
+		tp_keep12 "$l" "$out" "$c"
 		case $(tp_outcome "$out" "$rc") in
 		accepted)
 			if [ "$c" = "$s" ]; then
@@ -298,6 +309,7 @@ tp_ciphers() { # tp_ciphers <label> <port>
 	for s in "${other[@]}"; do
 		tp_hs "$out" "$p" -tls1_2 -cipher "$s:@SECLEVEL=0"
 		c=$(tp_cipher "$out")
+		tp_keep12 "$l" "$out" "$c"
 		[ "$c" != "$s" ] || oth+=("$s")
 	done
 	[ "${#off[@]}" -eq 0 ] || tp_skip "$l:cipher-forbidden-local" "host openssl refused to offer ${off[*]}"
@@ -406,10 +418,35 @@ tp_cert() { # tp_cert <label> <port>
 
 tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiation
 	local l=$1 p=$2
-	local out=$W/$l.proto-1.2.out comp reneg rout=$W/$l.reneg.out cc=()
-	if [ -z "$(tp_cipher "$out")" ]; then
-		tp_pass "$l compression: off (no TLS 1.2; TLS 1.3 has no compression)"
-		tp_info "$l renegotiation: not tried (no TLS 1.2 handshake)"
+	local out=$W/$l.proto-1.2.out comp reneg rout=$W/$l.reneg.out cc=() pick=() base brc alt
+	# the baseline TLS 1.2 probe: negotiated, refused with the server's alert,
+	# not offerable here, or inconclusive (a timeout, reset or EOF)
+	brc=$(cat "$W/$l.proto-1.2.rc" 2>/dev/null) || brc=""
+	if [ -z "$brc" ] || [ ! -e "$out" ]; then
+		base=inconclusive
+		brc=${brc:-1}
+		[ -e "$out" ] || : >"$out"
+	else
+		base=$(tp_outcome "$out" "$brc")
+	fi
+	if [ "$base" != accepted ] && [ -s "$W/$l.tls12-alt.out" ]; then
+		# a cipher probe negotiated TLS 1.2: judge that handshake, and ask
+		# for renegotiation with the same suite
+		alt=$(cat "$W/$l.tls12-alt.cipher")
+		tp_info "$l TLS 1.2: the baseline probe was $base, a cipher probe negotiated TLS 1.2 ($alt); compression and renegotiation use that suite"
+		out=$W/$l.tls12-alt.out
+		pick=(-cipher "$alt:@SECLEVEL=0")
+	elif [ "$base" = refused ]; then
+		tp_pass "$l compression: off (TLS 1.2 refused with the server's alert; TLS 1.3 has no compression)"
+		tp_info "$l renegotiation: not tried (TLS 1.2 refused with the server's alert)"
+		return 0
+	elif [ "$base" = local ]; then
+		tp_skip "$l:compression" "host openssl cannot offer TLS 1.2"
+		tp_skip "$l:renegotiation" "host openssl cannot offer TLS 1.2"
+		return 0
+	elif [ "$base" != accepted ]; then
+		bi_fail "$l compression: not shown off (the TLS 1.2 probe: $(tp_why "$out" "$brc")): inconclusive"
+		bi_fail "$l renegotiation: not tried (the TLS 1.2 probe: $(tp_why "$out" "$brc")): inconclusive"
 		return 0
 	fi
 	comp=$(tp_match "$out" '^Compression: *(.*)$') || comp=""
@@ -423,7 +460,7 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 		sleep 1
 		printf 'R\n'
 		sleep 2
-	} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$p")" -tls1_2 -msg -CAfile "$tls_ca" "${cc[@]}" >"$rout" 2>&1
+	} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$p")" -tls1_2 "${pick[@]}" -msg -CAfile "$tls_ca" "${cc[@]}" >"$rout" 2>&1
 	local rc=${PIPESTATUS[1]} line seen=0 again=0 alert=""
 	while IFS= read -r line || [ -n "$line" ]; do
 		case $line in

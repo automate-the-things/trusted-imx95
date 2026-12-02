@@ -118,6 +118,13 @@ start_fake reset good --http --reset-after 1 && P_RESET=$PORT
 P_RNSTALL="" P_RNRESET=""
 start_fake rnstall good --http --on-reneg stall && P_RNSTALL=$PORT
 start_fake rnreset good --http --on-reneg reset && P_RNRESET=$PORT
+# only the baseline TLS 1.2 probe (default suites) stalls or is reset; a
+# one-suite TLS 1.2 probe negotiates and the server allows renegotiation
+P_B12STALL="" P_B12RESET="" P_B12NONE=""
+start_fake b12stall good --http --allow-reneg --tls12-default stall && P_B12STALL=$PORT
+start_fake b12reset good --http --allow-reneg --tls12-default reset && P_B12RESET=$PORT
+# every TLS 1.2-only handshake is reset: TLS 1.2 is never shown either way
+start_fake b12none good --http --tls12-default reset-any && P_B12NONE=$PORT
 # a port nothing listens on any more
 start_fake dead good --http || { echo "FAIL the dead-port fake did not start"; exit 1; }
 P_DEAD=$PORT
@@ -189,6 +196,9 @@ one dead "$P_DEAD" "${TLS[@]}"
 [ -z "$P_RESET" ] || one reset "$P_RESET" "${TLS[@]}"
 [ -z "$P_RNSTALL" ] || one rnstall "$P_RNSTALL" "${TLS[@]}"
 [ -z "$P_RNRESET" ] || one rnreset "$P_RNRESET" "${TLS[@]}"
+[ -z "$P_B12STALL" ] || XKMS_TLS_TIMEOUT=3 one b12stall "$P_B12STALL" "${TLS[@]}"
+[ -z "$P_B12RESET" ] || one b12reset "$P_B12RESET" "${TLS[@]}"
+[ -z "$P_B12NONE" ] || one b12none "$P_B12NONE" "${TLS[@]}"
 XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$stall"
 
 # --- usage and dry run (while the runs go) ------------------------------------
@@ -375,6 +385,37 @@ for n in rnstall rnreset; do
 		ok "the $n fake starts" false
 	fi
 done
+# an inconclusive baseline TLS 1.2 probe is never "no TLS 1.2": the
+# handshake a cipher probe negotiated is judged instead
+for n in b12stall b12reset; do
+	pv=P_${n^^}
+	if [ -n "${!pv}" ]; then
+		rc_of "$n"
+		rc=$?
+		L=$tmp/$n.log
+		ok "$n: exits 1" [ "$rc" = 1 ]
+		ok "$n: says a cipher probe stood in" has "$L" "INFO rest TLS 1.2: the baseline probe was inconclusive, a cipher probe negotiated TLS 1.2"
+		ok "$n: compression judged on that handshake" has "$L" "PASS rest compression: off"
+		ok "$n: no 'no TLS 1.2' compression PASS" lacks "$L" "compression: off (no TLS 1.2"
+		ok "$n: no TLS 1.2-refused compression PASS" lacks "$L" "compression: off (TLS 1.2 refused"
+		ok "$n: FAIL a client-initiated renegotiation succeeded" has "$L" "FAIL rest renegotiation: a client-initiated TLS 1.2 renegotiation succeeded"
+		ok "$n: renegotiation was tried" lacks "$L" "renegotiation: not tried"
+	else
+		ok "the $n fake starts" false
+	fi
+done
+if [ -n "$P_B12NONE" ]; then
+	rc_of b12none
+	rc=$?
+	L=$tmp/b12none.log
+	ok "b12none: exits 1" [ "$rc" = 1 ]
+	ok "b12none: FAIL compression inconclusive" has "$L" "FAIL rest compression: not shown off (the TLS 1.2 probe: exit"
+	ok "b12none: ... and says so" has "$L" "): inconclusive"
+	ok "b12none: FAIL renegotiation not tried, inconclusive" has "$L" "FAIL rest renegotiation: not tried (the TLS 1.2 probe:"
+	ok "b12none: no compression PASS" lacks "$L" "PASS rest compression"
+else
+	ok "the b12none fake starts" false
+fi
 ok "good: the refusal names the server's alert" has "$tmp/good.log" "PASS rest renegotiation: client-initiated renegotiation refused (the server's alert: warning no_renegotiation)"
 
 ok "the runs took under a minute" [ $(($(date +%s) - start)) -lt 60 ]

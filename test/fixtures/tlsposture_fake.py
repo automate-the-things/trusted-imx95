@@ -63,9 +63,57 @@ def reneg_asked(conn):
     return head == b"\x16"
 
 
+def default_tls12_hello(raw, any_suites=False):
+    """True for a ClientHello that offers TLS 1.2 only with the default suites.
+
+    That is the shape of `s_client -tls1_2` with no -cipher: legacy version
+    0x0303, no supported_versions extension, and more suites than the one a
+    -cipher probe names plus the renegotiation SCSV. With any_suites, every
+    TLS 1.2-only ClientHello matches.
+    """
+    data = b""
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            data = raw.recv(16384, socket.MSG_PEEK)
+        except OSError:
+            return False
+        if len(data) >= 5 and len(data) >= 5 + int.from_bytes(data[3:5], "big"):
+            break
+        time.sleep(0.05)
+    if len(data) < 5 + 4 + 2 + 32 + 1 or data[0] != 0x16 or data[5] != 1:
+        return False
+    body = data[9:5 + int.from_bytes(data[3:5], "big")]
+    try:
+        if body[0:2] != b"\x03\x03":
+            return False
+        i = 2 + 32
+        i += 1 + body[i]
+        nsuites = int.from_bytes(body[i:i + 2], "big") // 2
+        i += 2 + nsuites * 2
+        i += 1 + body[i]
+        end = i + 2 + int.from_bytes(body[i:i + 2], "big")
+        i += 2
+        while i + 4 <= end:
+            if body[i:i + 2] == b"\x00\x2b":
+                return False
+            i += 4 + int.from_bytes(body[i + 2:i + 4], "big")
+    except IndexError:
+        return False
+    return any_suites or nsuites > 2
+
+
 def serve_one(ctx, raw, args):
     try:
         raw.settimeout(10)
+        if args.tls12_default and default_tls12_hello(raw, args.tls12_default == "reset-any"):
+            if args.tls12_default == "stall":
+                # never answer the default TLS 1.2 probe
+                time.sleep(30)
+            else:
+                # a TCP reset, never an alert
+                raw.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            return
         with ctx.wrap_socket(raw, server_side=True) as conn:
             if args.on_reneg and reneg_asked(conn):
                 if args.on_reneg == "stall":
@@ -106,6 +154,10 @@ def main():
     p.add_argument("--allow-reneg", action="store_true")
     # stall or reset once the client asks to renegotiate (an interrupted probe)
     p.add_argument("--on-reneg", default="", choices=["", "stall", "reset"])
+    # stall or reset only the default-suite TLS 1.2 handshake (the baseline
+    # TLS 1.2 probe); a probe that names one suite still negotiates.
+    # reset-any resets every TLS 1.2-only handshake.
+    p.add_argument("--tls12-default", default="", choices=["", "stall", "reset", "reset-any"])
     p.add_argument("--log", default="")
     p.add_argument("--reset-after", type=int, default=0)
     p.add_argument("--port-file", required=True)
