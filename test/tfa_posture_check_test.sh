@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# Tests for scripts/tfa-posture-check.py (#352): a synthetic TF-A tree in the
+# shape of imx-atf's makefiles (top-level Makefile, make_helpers/defaults.mk,
+# the platform makefile found through plat_helpers.mk, the SPD makefile,
+# stack_protector.mk and bl31.mk), built at run time. No TF-A source is
+# committed; no network.
+# The makefile and script text below is literal: ${...} in single quotes is meant.
+# shellcheck disable=SC2016
+set -euo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+CHECK="$ROOT/scripts/tfa-posture-check.py"
+PLATMK=plat/imx/imx9/imx95/platform.mk
+
+# mk_tree <dir>: the synthetic tree; every item closed or at its release value.
+mk_tree() {
+	local t=$1
+	mkdir -p "$t/make_helpers" "$t/plat/imx/imx9/imx95" "$t/services/spd/opteed" \
+		"$t/lib/stack_protector" "$t/bl31"
+	cat >"$t/Makefile" <<'EOF'
+# synthetic top-level Makefile
+include make_helpers/build_macros.mk
+include make_helpers/defaults.mk
+PLAT := ${DEFAULT_PLAT}
+include make_helpers/plat_helpers.mk
+ENABLE_ASSERTIONS := ${DEBUG}
+ENABLE_PMF := ${ENABLE_RUNTIME_INSTRUMENTATION}
+ifeq (${DEBUG},0)
+	LOG_LEVEL := 20
+else
+	LOG_LEVEL := 40
+endif
+ifneq (${SPD},none)
+	SPD_MAKE := $(wildcard services/spd/${SPD}/${SPD}.mk)
+	include ${SPD_MAKE}
+endif
+include ${PLAT_MAKEFILE_FULL}
+include lib/stack_protector/stack_protector.mk
+include bl31/bl31.mk
+
+all: bl31
+tool: FORCE
+	$(q)${MAKE} DEBUG=${DEBUG} SDEI_SUPPORT=1 -C tools all
+EOF
+	cat >"$t/make_helpers/build_macros.mk" <<'EOF'
+define add_define
+    DEFINES += -D$(1)$(if $(value $(1)),=$(value $(1)),)
+endef
+define assert_booleans
+    $(foreach bool,$(1),$(if $(filter-out 0 1,$($(bool))),$(error $(bool) not boolean)))
+endef
+define set_one
+    $(1) := 1
+endef
+EOF
+	cat >"$t/make_helpers/defaults.mk" <<'EOF'
+BRANCH_PROTECTION := 0
+DEBUG := 0
+DEFAULT_PLAT := fvp
+ENABLE_RUNTIME_INSTRUMENTATION := 0
+ENABLE_STACK_PROTECTOR := 0
+SDEI_SUPPORT := 0
+EOF
+	printf '# mirrored by the checker\n' >"$t/make_helpers/plat_helpers.mk"
+	printf 'NEED_BL32 := yes\n' >"$t/services/spd/opteed/opteed.mk"
+	cat >"$t/$PLATMK" <<'EOF'
+RESET_TO_BL31 := 1
+BL32_BASE ?= 0x8C000000
+BL32_SIZE ?= 0x02000000
+$(eval $(call add_define,BL32_BASE))
+EOF
+	cat >"$t/lib/stack_protector/stack_protector.mk" <<'EOF'
+ifeq (${ENABLE_STACK_PROTECTOR},0)
+  ENABLE_STACK_PROTECTOR := none
+endif
+EOF
+	cat >"$t/bl31/bl31.mk" <<'EOF'
+ifndef CRASH_REPORTING
+CRASH_REPORTING := $(DEBUG)
+endif
+$(eval $(call assert_booleans, CRASH_REPORTING SDEI_SUPPORT))
+EOF
+}
+
+# mk_lock <file> <base>: a lock with the three keys the checker reads.
+mk_lock() {
+	printf 'TFA_PLAT=imx95\nBL32_BASE=%s\nBL32_SIZE=0x02000000\n' "$2" >"$1"
+}
+
+LOCK="$TMP_ROOT/bsp.lock"
+mk_lock "$LOCK" 0x8C000000
+n=0
+# fresh: a new tree; its path in T.
+fresh() {
+	n=$((n + 1))
+	T="$TMP_ROOT/t$n"
+	mk_tree "$T"
+}
+chk() { run python3 "$CHECK" --tree "$T" --lock "$LOCK" "$@"; }
+
+# 1. Release defaults: every item with a closing value CLOSED, the rest INFO.
+fresh
+chk
+check "release defaults: report" 0 \
+	"CLOSED DEBUG got=0 want=0 (make_helpers/defaults.mk:2; build.md bl31.bin row)" \
+	"INFO LOG_LEVEL got=20 want=- (Makefile:9)" \
+	"INFO ENABLE_ASSERTIONS got=0 want=- (Makefile:6)" \
+	"INFO CRASH_REPORTING got=0 want=- (bl31/bl31.mk:2)" \
+	"CLOSED SDEI_SUPPORT got=0 want=0 (make_helpers/defaults.mk:6; attack-surface-survey.md §4)" \
+	"INFO ENABLE_RUNTIME_INSTRUMENTATION got=0 want=- (make_helpers/defaults.mk:4)" \
+	"INFO ENABLE_PMF got=0 want=- (Makefile:7)" \
+	"INFO ENABLE_STACK_PROTECTOR got=none want=- (lib/stack_protector/stack_protector.mk:2)" \
+	"INFO BRANCH_PROTECTION got=0 want=- (make_helpers/defaults.mk:1)" \
+	"INFO SPD got=opteed want=- (command line)" \
+	"SUMMARY tfa-posture: 2 closed, 0 open, 0 unknown, 8 info"
+chk --strict
+check "release defaults: --strict exits 0" 0 "SUMMARY tfa-posture: 2 closed, 0 open, 0 unknown, 8 info"
+# The recipe line passes SDEI_SUPPORT=1 to a sub-make; it is not an assignment.
+chk
+check "recipe lines are not read as assignments" 0 "CLOSED SDEI_SUPPORT got=0"
+
+# 2. DEBUG := 1 by default: OPEN; ifeq (${DEBUG},0) picks LOG_LEVEL 40.
+fresh
+printf 'DEBUG := 1\n' >>"$T/make_helpers/defaults.mk"
+chk
+check "DEBUG := 1: OPEN" 0 "OPEN DEBUG got=1 want=0 (make_helpers/defaults.mk:7; build.md bl31.bin row)" \
+	"INFO LOG_LEVEL got=40 want=- (Makefile:11)" "INFO ENABLE_ASSERTIONS got=1" \
+	"INFO CRASH_REPORTING got=1" "SUMMARY tfa-posture: 1 closed, 1 open, 0 unknown, 8 info"
+chk --strict
+check "DEBUG := 1: --strict exits 1" 1 "OPEN DEBUG got=1"
+
+# 3. A ?= default, then the command line (--set) wins over it.
+fresh
+printf 'CRASH_REPORTING ?= 1\n' >>"$T/make_helpers/defaults.mk"
+chk
+check "?= default applies" 0 "INFO CRASH_REPORTING got=1 want=- (make_helpers/defaults.mk:7)"
+chk --set CRASH_REPORTING=0
+check "--set beats ?=" 0 "INFO CRASH_REPORTING got=0 want=- (command line)"
+chk --set ENABLE_STACK_PROTECTOR=strong
+check "--set beats := and the later :=" 0 "INFO ENABLE_STACK_PROTECTOR got=strong want=- (command line)"
+
+# 4. override beats the command line.
+fresh
+printf 'override SDEI_SUPPORT := 1\n' >>"$T/$PLATMK"
+chk --set SDEI_SUPPORT=0
+check "override beats --set" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-surface-survey.md §4)"
+
+# 5. += appends.
+fresh
+printf 'LOG_LEVEL += 50\n' >>"$T/$PLATMK"
+chk
+check "+= appends" 0 "INFO LOG_LEVEL got=20 50 want=- ($PLATMK:5)"
+
+# 6. ifeq (${PLAT},imx95) taken and not taken.
+fresh
+printf 'ifeq (${PLAT},imx95)\nBRANCH_PROTECTION := 1\nendif\nifeq (${PLAT},imx93)\nENABLE_RUNTIME_INSTRUMENTATION := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "ifeq PLAT taken" 0 "INFO BRANCH_PROTECTION got=1 want=- ($PLATMK:6)"
+check "ifeq PLAT not taken" 0 "INFO ENABLE_RUNTIME_INSTRUMENTATION got=0 want=- (make_helpers/defaults.mk:4)"
+
+# 7. Nested conditionals, with else ifeq.
+fresh
+printf 'ifneq (${SPD},none)\n  ifeq (${DEBUG},0)\n    BRANCH_PROTECTION := 4\n  else ifeq (${DEBUG},1)\n    BRANCH_PROTECTION := 5\n  else\n    BRANCH_PROTECTION := 3\n  endif\nendif\n' >>"$T/$PLATMK"
+chk
+check "nested: inner ifeq taken" 0 "INFO BRANCH_PROTECTION got=4 want=- ($PLATMK:7)"
+chk --set DEBUG=1
+check "nested: else ifeq taken" 0 "INFO BRANCH_PROTECTION got=5 want=- ($PLATMK:9)" \
+	"OPEN DEBUG got=1 want=0 (command line; build.md bl31.bin row)" "INFO LOG_LEVEL got=40"
+chk --set DEBUG=2
+check "nested: else taken" 0 "INFO BRANCH_PROTECTION got=3 want=- ($PLATMK:11)"
+chk --set SPD=none
+check "nested: outer not taken" 0 "INFO BRANCH_PROTECTION got=0 want=- (make_helpers/defaults.mk:1)" \
+	"INFO SPD got=none"
+
+# 8. An item behind $(shell ...): UNKNOWN, naming file:line.
+fresh
+printf 'DEBUG := $(shell echo 0)\n' >>"$T/$PLATMK"
+chk
+check "\$(shell) item: UNKNOWN" 0 "UNKNOWN DEBUG got=? want=0 ($PLATMK:5: \$(shell ...); build.md bl31.bin row)" \
+	"UNKNOWN CRASH_REPORTING got=? want=- (bl31/bl31.mk:2: $PLATMK:5: \$(shell ...))" \
+	"SUMMARY tfa-posture: 1 closed, 0 open, 2 unknown, 7 info"
+chk --strict
+check "\$(shell) item: --strict exits 1" 1 "UNKNOWN DEBUG"
+
+# 9. An item behind a condition on an unknown variable: UNKNOWN.
+fresh
+printf 'SOC_REV := $(shell cat rev)\nifeq (${SOC_REV},b0)\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "unknown condition: UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+
+# 10. An item assigned through $(eval $(call ...)): UNKNOWN.
+fresh
+printf '$(eval $(call set_one,ENABLE_RUNTIME_INSTRUMENTATION))\n' >>"$T/$PLATMK"
+chk
+check "\$(eval \$(call)) item: UNKNOWN" 0 "UNKNOWN ENABLE_RUNTIME_INSTRUMENTATION got=? want=- ($PLATMK:5: \$(eval/call ...))"
+
+# 11. SDEI enabled in the platform file: OPEN, citing the survey section.
+fresh
+printf 'SDEI_SUPPORT := 1\n' >>"$T/$PLATMK"
+chk
+check "SDEI enabled: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-surface-survey.md §4)"
+chk --strict
+check "SDEI enabled: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
+
+# 12. --lock values reach BL32_BASE (the platform's ?= default does not).
+fresh
+printf 'ifeq (${BL32_BASE},0x9C000000)\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "lock BL32_BASE 0x8C000000" 0 "CLOSED SDEI_SUPPORT got=0"
+mk_lock "$TMP_ROOT/other.lock" 0x9C000000
+run python3 "$CHECK" --tree "$T" --lock "$TMP_ROOT/other.lock"
+check "lock BL32_BASE reaches the make line" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:6"
+
+# 13. Exit 2: a missing include, a missing tree, an unknown option, a bad lock.
+fresh
+rm "$T/bl31/bl31.mk"
+chk
+check "missing include exits 2" 2 "included file missing: bl31/bl31.mk (Makefile:19)"
+run python3 "$CHECK" --tree "$TMP_ROOT/none" --lock "$LOCK"
+check "missing tree exits 2" 2 "no Makefile in tree"
+run python3 "$CHECK" --tree "$T" --lock "$LOCK" --bogus
+check "unknown option exits 2" 2 "unrecognized arguments: --bogus"
+printf 'TFA_PLAT=imx95\n' >"$TMP_ROOT/short.lock"
+fresh
+run python3 "$CHECK" --tree "$T" --lock "$TMP_ROOT/short.lock"
+check "lock without BL32 keys exits 2" 2 "lacks BL32_BASE BL32_SIZE"
+chk --set NOEQUALS
+check "bad --set exits 2" 2 "--set wants VAR=VALUE"
+run python3 "$CHECK" --help
+check "--help exits 0" 0 "--tree" "--strict"
+
+# 14. The build line the checker mirrors: scripts/secure-world-build.sh passes
+# exactly PLAT=, SPD=opteed, BL32_BASE= and BL32_SIZE= (plus BUILD_BASE and
+# CROSS_COMPILE, which set no posture) and no DEBUG=. Read only.
+build="$ROOT/scripts/secure-world-build.sh"
+line=
+joined=0
+while IFS= read -r l; do
+	if [ "$joined" = 1 ]; then
+		line+=" $l"
+		[[ "$l" == *\\ ]] || break
+	elif [[ "$l" == "step bl31 "* ]]; then
+		line=$l
+		joined=1
+		[[ "$l" == *\\ ]] || break
+	fi
+done <"$build"
+vars=$(printf '%s\n' "$line" | grep -oE '(^|[[:space:]])[A-Z_0-9]+=' | tr -d ' \t' | sort | tr '\n' ' ')
+if [ "$vars" = "BL32_BASE= BL32_SIZE= BUILD_BASE= CROSS_COMPILE= PLAT= SPD= " ] &&
+	[[ "$line" == *'PLAT="${pin[TFA_PLAT]}"'* ]] && [[ "$line" == *" SPD=opteed "* ]] &&
+	[[ "$line" == *'BL32_BASE="${pin[BL32_BASE]}"'* ]] &&
+	[[ "$line" == *'BL32_SIZE="${pin[BL32_SIZE]}"'* ]] && [[ "$line" != *DEBUG=* ]]; then
+	pass "secure-world-build.sh bl31 line matches the mirrored command line"
+else
+	fail "secure-world-build.sh bl31 line drifted from the checker" "vars: $vars line: $line"
+fi
+expect "checker names the mirrored script line" grep -q 'secure-world-build.sh:470-471' "$CHECK"
+
+finish
