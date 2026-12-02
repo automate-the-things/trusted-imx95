@@ -63,7 +63,9 @@ mkdir -p "$pki"
 		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=127.0.0.1 -keyout srv.key -out srv.csr &&
 		openssl x509 -req -in srv.csr -CA ca.crt -CAkey ca.key -set_serial 2 -days 1 -extfile srv.ext -out srv.crt &&
 		openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=admin -keyout admin.key -out admin.csr &&
-		openssl x509 -req -in admin.csr -CA ca.crt -CAkey ca.key -set_serial 3 -days 1 -extfile adm.ext -out admin.crt
+		openssl x509 -req -in admin.csr -CA ca.crt -CAkey ca.key -set_serial 3 -days 1 -extfile adm.ext -out admin.crt &&
+		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=netface-other-ca \
+			-addext basicConstraints=critical,CA:TRUE -keyout other-ca.key -out other-ca.crt
 ) >"$tmp/pki.log" 2>&1 || { echo "xkms_burnin_netface_test: openssl failed: $(tail -c 300 "$tmp/pki.log")"; exit 1; }
 
 # --- fakes ------------------------------------------------------------------
@@ -530,6 +532,20 @@ out=$tmp/$C/out
 ok "split 200: exit 1" [ "$RC" = 1 ]
 ok "split 200: the loop's successes FAIL" has "$out" "unauthenticated requests succeeded during the flood"
 ok "split 200: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
+stop_fake
+
+# a --tls-ca that did not sign the server certificate: every unauthenticated
+# flood probe fails on this side, which proves nothing (review of #303, round 2)
+setup wrongca
+start_fake good
+CHILDREN_MIN=1 run_nf --phases flood --tls-ca "$pki/other-ca.crt"
+out=$tmp/$C/out
+ok "flood with the wrong --tls-ca: exit 1" [ "$RC" = 1 ]
+ok "flood with the wrong --tls-ca: the during-flood REST probe FAILs on this side" has "$out" "FAIL flood: during the flood: unauthenticated GET /api/v1/keys: TLS problem on this side"
+ok "flood with the wrong --tls-ca: the handshake loop is inconclusive" has "$out" "handshake loop requests got neither a refusal (401/403 or a client-certificate alert) nor a 2xx: inconclusive"
+ok "flood with the wrong --tls-ca: the during-flood gRPC probe FAILs" has "$out" "FAIL flood: during the flood: grpc key list (CA only, no certificate):"
+ok "flood with the wrong --tls-ca: no PASS for an unauthenticated probe" lacks "$out" "PASS flood: during the flood"
+ok "flood with the wrong --tls-ca: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
 stop_fake
 
 # flood connections the server dropped, or never let open, are not held: every
