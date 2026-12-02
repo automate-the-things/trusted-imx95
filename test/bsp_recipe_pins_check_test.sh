@@ -173,6 +173,17 @@ add "meta/$ELE" "SRC_URI[sha256sum] = \"${other}${other:0:24}\""
 chk "another ELE installer SHA-256 fails" 1 "FAIL ele-sha256:"
 
 fresh
+ele_abbrev=$(lockval "$W/repo/boot-container/inputs.lock" ele_installer_url)
+ele_abbrev=${ele_abbrev%.bin}
+ele_abbrev=${ele_abbrev##*-}
+# shellcheck disable=SC2016 # bitbake ${...} references, literal
+put "$ELE" 'inherit deploy' \
+	'SRC_URI = "https://example.invalid/${BP}-${IMX_SRCREV_ABBREV}.bin"' \
+	"IMX_SRCREV_ABBREV = \"$ele_abbrev\""
+chk "an ELE recipe without SRC_URI[sha256sum] fails" 1 \
+	"FAIL ele-sha256: the recipe sets no SRC_URI[sha256sum]" "SUMMARY bsp-recipe-pins: FAIL"
+
+fresh
 mv "$W/meta/$ATF" "$W/meta/${ATF%_2.14.bb}_2.15.bb"
 chk "a moved imx-atf recipe fails" 1 "FAIL recipe-path: imx-atf:" "names a moved or renamed file"
 

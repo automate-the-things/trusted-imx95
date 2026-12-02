@@ -662,7 +662,7 @@ def check_recipes(top, rep, bsp, inputs, comments, commit):
             rep.compare("ele-installer", f"ele_installer_url file name ({INPUTS_LOCK}) vs ${{PN}}-${{PV}}-${{IMX_SRCREV_ABBREV}}.bin ({awhere})", name, f"{pn}-{pv}-{abbrev}.bin")
         sha, swhere = r.resolve("SRC_URI[sha256sum]")
         if sha is None:
-            rep.line("INFO", "ele-sha256", "the recipe sets no SRC_URI[sha256sum]")
+            rep.line("FAIL", "ele-sha256", f"the recipe sets no SRC_URI[sha256sum]: the fetched installer is not held to ele_installer_sha256 ({INPUTS_LOCK})")
         else:
             rep.compare("ele-sha256", f"ele_installer_sha256 ({INPUTS_LOCK}) vs SRC_URI[sha256sum] ({swhere})", i("ele_installer_sha256"), sha)
 
