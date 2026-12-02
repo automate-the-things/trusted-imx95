@@ -4558,7 +4558,9 @@ jobs:
   # queue commit is instead proven, from objects in a full checkout, to be
   # the clean merge of its parent and its pull request's head, and passes
   # only when those were scanned: each head by its pull_request_target run,
-  # the queue's base by its push run on main. A queue commit whose parent is
+  # the queue's base by its push run on main, or by a run of releasability.yml
+  # dispatched by hand on main at that same commit (workflow_dispatch: a
+  # push that got no scan run is scanned again so). A queue commit whose parent is
   # another queued entry is read the same way, down to the base. Every path
   # of each queue commit must hold the blob and mode of the same path in one
   # of its two parents, so every blob of the merge is one a parent's scan
@@ -4796,8 +4798,12 @@ jobs:
             }
             # The scans, read as runs of releasability.yml by event (a pull
             # request cannot add one: pull_request_target and push on main
-            # load the workflow from main). The newest attempt of the newest
-            # run on a commit decides, read again on every poll: nothing is
+            # load the workflow from main). The base's scan is its push run
+            # or a workflow_dispatch run (#347: a push whose scan never ran
+            # is scanned again by hand); either must be on the base's branch
+            # and at the base's very commit, so it ran the base's own
+            # releasability.yml, and the newer of the two decides. The newest
+            # attempt of the newest run on a commit decides, read again on every poll: nothing is
             # kept from an earlier poll, so a re-run that fails, is cancelled
             # or still runs undoes an earlier success. The gate passes only on
             # a poll where every scan's newest attempt succeeded and their
@@ -4809,28 +4815,36 @@ jobs:
             echo "merge_group: waiting up to ${wait_s}s (every ${poll}s) for the Releasability scans of ${#shas[@]} commits"
             tries=$((wait_s / poll + 1)) n=0
             while :; do
-              n=$((n + 1)) waiting='' rids=() atts=() dg=()
+              n=$((n + 1)) waiting='' rids=() atts=() dg=() evr=()
               for i in "${!shas[@]}"; do
                 s=${shas[$i]} e=${evs[$i]}
-                get "$GH_API/actions/workflows/releasability.yml/runs?head_sha=$s&event=$e&per_page=100" "$tmp/mq-runs.json" \
-                  || { echo "FAIL the Releasability runs of ${s:0:12} cannot be read"; exit 1; }
-                out=$(jq -r --arg s "$s" --arg e "$e" '[.workflow_runs[]? | select(.head_sha == $s and .event == $e and .path == ".github/workflows/releasability.yml")] | max_by(.id) | if . == null then "none 0 0" else "\(if .status == "completed" then (.conclusion // "unknown") else (.status // "unknown") end) \(.id) \(.run_attempt // 0)" end' "$tmp/mq-runs.json") || out=unreadable
-                read -r st rid att <<<"$out"
+                if [ "$e" = push ]; then eq=(push workflow_dispatch); else eq=("$e"); fi
+                rf=()
+                for q in "${eq[@]}"; do
+                  get "$GH_API/actions/workflows/releasability.yml/runs?head_sha=$s&event=$q&per_page=100" "$tmp/mq-runs-$q.json" \
+                    || { echo "FAIL the Releasability runs of ${s:0:12} cannot be read"; exit 1; }
+                  rf+=("$tmp/mq-runs-$q.json")
+                done
+                # The base: a push or workflow_dispatch run on its branch;
+                # a run on another branch, at another commit or of another
+                # workflow file is never the base's scan.
+                out=$(jq -r -s --arg s "$s" --arg e "$e" --arg b "$branch" '[.[].workflow_runs[]? | select(.head_sha == $s and .path == ".github/workflows/releasability.yml" and (if $e == "push" then ((.event == "push" or .event == "workflow_dispatch") and .head_branch == $b) else .event == $e end))] | max_by(.id) | if . == null then "none 0 0 \($e)" else "\(if .status == "completed" then (.conclusion // "unknown") else (.status // "unknown") end) \(.id) \(.run_attempt // 0) \(.event)" end' "${rf[@]}") || out=unreadable
+                read -r st rid att ev <<<"$out"
                 case $st in
                   success)
                     [[ $rid =~ ^[1-9][0-9]*$ && $att =~ ^[1-9][0-9]*$ ]] \
                       || { echo "FAIL the Releasability run of ${names[$i]} ${s:0:12} names no run id and attempt"; exit 1; }
-                    rids[i]=$rid atts[i]=$att ;;
-                  none|queued|in_progress|pending|waiting|requested) waiting+=" ${names[$i]} ${s:0:12} ($e: '$st');" ;;
-                  *) echo "FAIL Releasability ($e): '$st' on ${names[$i]} ${s:0:12}"; exit 1 ;;
+                    rids[i]=$rid atts[i]=$att evr[i]=$ev ;;
+                  none|queued|in_progress|pending|waiting|requested) waiting+=" ${names[$i]} ${s:0:12} (${ev:-$e}: '$st');" ;;
+                  *) echo "FAIL Releasability (${ev:-$e}): '$st' on ${names[$i]} ${s:0:12}"; exit 1 ;;
                 esac
               done
               if [ -z "$waiting" ]; then
                 for i in "${!shas[@]}"; do
                   s=${shas[$i]}
                   dg[i]=$(scanof "${rids[$i]}" "${atts[$i]}") \
-                    || { echo "FAIL merge_group: the scan of ${names[$i]} ${s:0:12} (run ${rids[$i]}, attempt ${atts[$i]}) publishes no readable digest: it predates the digest, or the API failed. Scan that commit again with a new event (a re-run repeats the old workflow): push to or edit the pull request, or for main a new push; or land the entry another way (an owner bypass)"; exit 1; }
-                  echo "OK   Releasability (${evs[$i]}): success on ${names[$i]} ${s:0:12} (run ${rids[$i]}, attempt ${atts[$i]})"
+                    || { echo "FAIL merge_group: the scan of ${names[$i]} ${s:0:12} (run ${rids[$i]}, attempt ${atts[$i]}) publishes no readable digest: it predates the digest, or the API failed. Scan that commit again with a new event (a re-run repeats the old workflow): push to or edit the pull request, or for main dispatch releasability.yml on main while that commit is its tip; or land the entry another way (an owner bypass)"; exit 1; }
+                  echo "OK   Releasability (${evr[$i]}): success on ${names[$i]} ${s:0:12} (run ${rids[$i]}, attempt ${atts[$i]})"
                 done
                 read -r p0 c0 _ <<<"${dg[0]}"
                 for i in "${!shas[@]}"; do
