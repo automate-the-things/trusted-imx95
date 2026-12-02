@@ -104,7 +104,6 @@ want_pass=(
 	"git-pin recipes-security/xkmsd/xkmsd_git.bb"
 	"archive-checksum recipes-security/xkmsd/xkmsd_git.bb"
 	"licence recipes-security/xkmsd/xkmsd_git.bb"
-	"unused-file recipes-kernel/linux/files"
 	"unused-file recipes-security/optee/trusted-imx95-tee-nv"
 )
 bad=0
@@ -123,6 +122,17 @@ check "real layer: image licence is INFO (inherited)" 0 \
 	"INFO licence recipes-core/images/trusted-imx95-image-debug.bb: sets no SRC_URI and no LICENSE; inherited from recipes-core/images/core-image-minimal.bb" \
 	"INFO require recipes-core/images/trusted-imx95-image.bb: require recipes-core/images/core-image-minimal.bb (" \
 	"INFO expand recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: \${COREBASE} in LIC_FILES_CHKSUM"
+
+# linux/files also holds the case-open switch overlay source
+# (docs/hsm-self-defence/case-switch.md), which no SRC_URI names yet: INFO, so
+# that directory has no PASS line.
+check "real layer: the unapplied case-switch overlay is INFO" 0 \
+	"INFO unused-file recipes-kernel/linux/files/imx95-frdm-pro-case-switch.dtso: no SRC_URI in the layer names it"
+if [ "$(count "PASS unused-file recipes-kernel/linux/files: ")" -eq 0 ]; then
+	pass "real layer: no PASS unused-file line for linux/files"
+else
+	fail "real layer: PASS unused-file line for linux/files" "$OUT"
+fi
 
 # --- FAIL cases ------------------------------------------------------------
 
