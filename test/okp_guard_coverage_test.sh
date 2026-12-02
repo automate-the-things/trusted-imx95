@@ -148,8 +148,6 @@ check() {
 	local okp=$1 lc=$2 f n t rc=0
 	for f in "$okp"/*.md "$lc"/*.md; do
 		[ -f "$f" ] || continue
-		# Survey notes are not kept in the repository; a leftover one is not a document.
-		[[ $f == *-survey.md ]] && continue
 		while IFS=$'\t' read -r n t; do
 			if flagged "$t"; then continue; fi
 			if in_table "$t" SAFE; then continue; fi
@@ -231,6 +229,29 @@ if OUT=$(check "$S3/okp" "$S3/lc"); then
 	fail "a fenced command outside the table was not caught"
 else
 	pass "a fenced command outside the table fails"
+fi
+
+# Every document is scanned, a *-survey.md page included: a made-up verb appended to
+# one fails and names that page and line.
+S5=$SCRATCH/f5
+copy_docs "$S5"
+SURVEY=
+for f in "$S5"/okp/*-survey.md; do
+	[ -f "$f" ] && SURVEY=$f && break
+done
+if [ -z "$SURVEY" ]; then
+	SURVEY=$S5/okp/scratch-survey.md
+	: >"$SURVEY"
+fi
+printf '%s\n' "The station runs \`hsm_lc_zap\` to move on." >>"$SURVEY"
+SURVEY_LINE=0
+while IFS= read -r l || [ -n "$l" ]; do SURVEY_LINE=$((SURVEY_LINE + 1)); done <"$SURVEY"
+if OUT=$(check "$S5/okp" "$S5/lc"); then
+	fail "a made-up verb in a survey page was not caught"
+elif [[ $OUT == *"${SURVEY##*/}:$SURVEY_LINE: hsm_lc_zap"* ]]; then
+	pass "a made-up verb in a survey page fails and names the page and line"
+else
+	fail "a made-up verb in a survey page failed without naming page and line" "$OUT"
 fi
 
 # The guard without its hsm_lc_update patterns misses a document line that names it.
