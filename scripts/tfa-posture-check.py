@@ -72,9 +72,22 @@ READ_FIXED = {
 }
 PLAT_HELPERS = "make_helpers/plat_helpers.mk"
 
+# Group 1: the modifiers make reads before an assignment, in any order
+# (override, export, private); group 2 is kept empty so the groups below
+# keep their numbers.
+MODS = r"((?:(?:override|export|private)\s+)*)"
 ASSIGN = re.compile(
-    r"^(override\s+)?(export\s+)?([^\s:#=+?!]+|\S*\$[({]\S*?)\s*"
+    "^" + MODS + r"()([^\s:#=+?!]+|\S*\$[({]\S*?)\s*"
     r"(:::=|::=|:=|\?=|\+=|!=|=)\s?(.*)$")
+# define NAME [op] / undefine NAME, with the same modifiers. A define with
+# no operator is a recursive (=) assignment of its body.
+DEFINE = re.compile(
+    "^" + MODS + r"(define|undefine)\s+(.*?)\s*(:::=|::=|:=|\?=|\+=|!=|=)?$")
+
+
+def overrides(mods):
+    """True when the modifiers (group 1 of ASSIGN/DEFINE) carry override."""
+    return "override" in (mods or "").split()
 COND = re.compile(r"^(ifeq|ifneq|ifdef|ifndef)\b\s*(.*)$")
 INCLUDE = re.compile(r"^(-?include|sinclude)\s+(.+)$")
 
@@ -97,7 +110,6 @@ class Resolver:
     def __init__(self, tree, cmdline):
         self.tree = tree
         self.vars = {}
-        self.defines = {}
         self.files = []
         for name, value in cmdline:
             self.vars[name] = Var(value, "simple", "command line", "command line")
@@ -159,9 +171,6 @@ class Resolver:
 
     def value(self, name, depth=0):
         v = self.vars.get(name)
-        if v is None and name in self.defines:
-            # A define'd variable reads as its body: $(eval $(BODY)) runs it.
-            return self.expand("\n".join(self.defines[name]), depth + 1)
         if v is None:
             if self.wild:
                 raise Unknown(self.wild)
@@ -225,25 +234,71 @@ class Resolver:
             cur = self.vars.get(name)
             if cur is not None and cur.origin == "command line":
                 continue
+            if cur is not None and cur.unknown:
+                # Already UNKNOWN: keep the first cause, not a later line
+                # that is unknowable only because of it.
+                continue
             self.vars[name] = Var(None, "simple", "file", where, "%s: %s" % (where, why))
 
     # --- $(eval ...) and $(call ...) ---------------------------------------
+    def define(self, d):
+        """Apply a define at its endef. define sets a variable like an
+        assignment does, with the body as the value and the header's
+        operator (none is =): define X ?= sets X only when unset, += appends,
+        := and ::= expand the body now, != runs it in a shell (UNKNOWN), and
+        a later define replaces an earlier assignment and the reverse. Under
+        a condition not evaluated the variable is UNKNOWN; under a false one,
+        or with a name not knowable, nothing is set."""
+        if d["act"] is False or d["name"] is None:
+            return
+        self.assign(d["name"], d["op"], "\n".join(d["body"]), d["override"], d["where"], d["act"] is None)
+
+    def undefine(self, name, override, where, uncertain):
+        """undefine NAME: the variable is unset again, so ifdef is false and
+        it reads empty. A command-line or override variable is kept unless
+        the undefine carries override; under a condition not evaluated the
+        variable is UNKNOWN."""
+        cur = self.vars.get(name)
+        if cur is None:
+            return
+        if cur.origin in ("command line", "override") and not override:
+            return
+        if uncertain:
+            self.vars[name] = Var(None, "simple", "override" if override else "file", where,
+                                  where + ": undefined under a condition not evaluated")
+            return
+        del self.vars[name]
+
     def call_targets(self, fn, args, seen=frozenset()):
         """Names define fn's body assigns when called with args.
 
         args are the call's arguments, already expanded (None for one that
         cannot be expanded). A computed target such as $(1) := 1 is bound
-        to its argument and expanded. Returns the set of names, "skipped"
-        when fn is not defined in a file read here, or None when a target
-        cannot be known."""
+        to its argument and expanded; so is the name of a define or
+        undefine line. The body is fn's value as a variable: a define and
+        a plain assignment set the same variable, the later one wins.
+        Returns the set of names, "skipped" when fn is not set in a file
+        read here, or None when a target cannot be known."""
         if fn in seen:
             return set()
-        body = self.defines.get(fn)
-        if body is None:
+        var = self.vars.get(fn)
+        if var is None:
             return "skipped"
+        if var.unknown:
+            self.unknowable = "%s: %s" % (fn, var.unknown)
+            return None
+        body = var.value.split("\n")
         seen = seen | {fn}
         targets = set()
         for line in body:
+            md = DEFINE.match(line.strip())
+            if md:
+                name = self.bind(md.group(3), args)
+                if name is None or not name.strip():
+                    self.unknowable = "%s: %s %s" % (fn, md.group(2), md.group(3))
+                    return None
+                targets.update(name.split())
+                continue
             evals = [a.strip() for a in self.fn_args(line, "eval")]
             for a in evals:
                 # An $(eval TEXT) in the body sets what TEXT expands to: only
@@ -291,9 +346,10 @@ class Resolver:
         return targets
 
     def candidates(self, text):
-        """The defines a computed function name may name: every one whose
-        name fits text's literal parts ($(X)_RULE: every define ending in
-        _RULE). A name defined nowhere calls nothing."""
+        """The variables a computed function name may name: every one whose
+        name fits text's literal parts ($(X)_RULE: every variable ending in
+        _RULE, set by define or by assignment). A name set nowhere calls
+        nothing."""
         pat, i = "", 0
         while i < len(text):
             if text[i] == "$" and i + 1 < len(text) and text[i + 1] in "({":
@@ -309,7 +365,7 @@ class Resolver:
                 pat, i = pat + ".*", i + 2
             else:
                 pat, i = pat + re.escape(text[i]), i + 1
-        return sorted(d for d in self.defines if re.fullmatch(pat, d.strip()))
+        return sorted(d for d in self.vars if re.fullmatch(pat, d.strip()))
 
     def bind(self, text, args):
         """text with $(1)..$(9) bound to args, then expanded; None if not knowable."""
@@ -465,7 +521,7 @@ class Resolver:
                 name = self.expand(m.group(3)) if "$" in m.group(3) else m.group(3)
                 if not name.strip() or len(name.split()) != 1:
                     raise Unknown("$(eval ...) assigns a computed name %r" % name)
-                self.assign(name.strip(), m.group(4), m.group(5).strip(), bool(m.group(1)), where, uncertain)
+                self.assign(name.strip(), m.group(4), m.group(5).strip(), overrides(m.group(1)), where, uncertain)
                 continue
             if self.whole_reference(stripped):
                 fn = re.match(r"\$[({](\w+)", stripped)
@@ -506,10 +562,6 @@ class Resolver:
                 name = self.expand(rest.strip())
                 v = self.vars.get(name)
                 if (v is not None and v.unknown) or (v is None and self.wild):
-                    return None
-                if v is None and name in self.defines:
-                    # define creates a variable too; its state here is not
-                    # tracked through conditionals, so it is UNKNOWN.
                     return None
                 defined = v is not None and v.value != ""
                 return defined if kind == "ifdef" else not defined
@@ -591,10 +643,18 @@ class Resolver:
         for no, line in self.logical_lines(os.path.join(self.tree, rel)):
             where = "%s:%d" % (rel, no)
             if in_define is not None:
-                if re.match(r"^\s*endef\b", line):
-                    in_define = None
-                else:
-                    self.defines[in_define].append(line)
+                # As make reads a define body: a line not starting with a
+                # tab whose first word is define nests, endef closes one.
+                first = line.split(None, 1)[0] if line.strip() and not line.startswith("\t") else ""
+                if first == "define":
+                    in_define["depth"] += 1
+                elif first == "endef":
+                    in_define["depth"] -= 1
+                    if not in_define["depth"]:
+                        self.define(in_define)
+                        in_define = None
+                        continue
+                in_define["body"].append(line)
                 continue
             if in_rule and line.startswith("\t"):
                 continue
@@ -632,15 +692,28 @@ class Resolver:
                 stack.pop()
                 continue
             act = self.active(stack)
-            if word == "define" or (word in ("override", "export") and " define " in " " + stripped + " "):
-                name = stripped.split()[-1]
-                name = re.sub(r"\s*(=|:=|::=)$", "", name)
-                if stripped.split()[-1] in ("=", ":=", "::="):
-                    name = stripped.split()[-2]
-                in_define = name
-                self.defines[name] = []
-                if act is not False and name in {r[0] for r in ITEMS}:
-                    self.poison([name], where, "define")
+            md = DEFINE.match(stripped)
+            if md:
+                kind, raw, op = md.group(2), md.group(3), md.group(4)
+                if kind == "define":
+                    in_define = {"depth": 1, "body": [], "where": where, "act": act, "name": None,
+                                 "override": overrides(md.group(1)), "op": op or "="}
+                elif op:
+                    raw += op
+                if act is False:
+                    continue
+                try:
+                    name = self.expand(raw) if "$" in raw else raw
+                except Unknown as e:
+                    self.not_knowable(set(), where, "%s of a computed name (%s)" % (kind, e), kind + " " + raw)
+                    continue
+                if len(name.split()) != 1:
+                    self.not_knowable(set(), where, "%s of %r" % (kind, name), kind + " " + raw)
+                    continue
+                if kind == "define":
+                    in_define["name"] = name.strip()
+                else:
+                    self.undefine(name.strip(), overrides(md.group(1)), where, act is None)
                 continue
             if act is False:
                 continue
@@ -666,9 +739,11 @@ class Resolver:
                     try:
                         name = self.expand(name)
                     except Unknown as e:
-                        self.poison([r[0] for r in ITEMS], where, "computed name (%s)" % e)
+                        # The name it sets is not knowable: it may be a
+                        # helper a later condition reads, not only an item.
+                        self.not_knowable(set(), where, "computed name (%s)" % e, name)
                         continue
-                self.assign(name, m.group(4), m.group(5).strip(), bool(m.group(1)), where, act is None)
+                self.assign(name, m.group(4), m.group(5).strip(), overrides(m.group(1)), where, act is None)
                 continue
             if self.whole_reference(stripped):
                 fn = re.match(r"\$[({](\w+)", stripped)
@@ -680,6 +755,8 @@ class Resolver:
                 continue
             if ":" in stripped:
                 in_rule = True
+        if in_define is not None:
+            raise Fatal("missing endef for the define at " + in_define["where"])
         if len(stack) > base:
             raise Fatal("unterminated conditional in " + rel)
 

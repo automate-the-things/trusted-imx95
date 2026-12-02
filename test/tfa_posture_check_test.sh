@@ -291,6 +291,95 @@ chk
 check "computed function name: UNKNOWN" 0 \
 	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:8: assigned under a condition not evaluated; attack-surface-survey.md §4)"
 
+# 10h. define sets a variable as an assignment does (#377): ifdef on a
+# define'd name is true, so what it guards is read (#399 finding 3).
+fresh
+printf 'define FEATURE\n1\nendef\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "ifdef on a define'd name: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:9; attack-surface-survey.md §4)"
+chk --strict
+check "ifdef on a define'd name: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
+
+# 10i. A define under a false condition sets nothing; under a condition not
+# evaluated the name is UNKNOWN, and so is what it guards.
+fresh
+printf 'ifeq (a,b)\ndefine FEATURE\n1\nendef\nendif\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "define under a false condition: CLOSED" 0 "CLOSED SDEI_SUPPORT got=0"
+fresh
+printf 'SOC := $(shell cat rev)\nifeq (${SOC},b0)\ndefine FEATURE\n1\nendef\nendif\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "define under an unknown condition: UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:12: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+chk --strict
+check "define under an unknown condition: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
+
+# 10j. Every define operator sets the name before it, as make does.
+fresh
+printf 'define SDEI_SUPPORT ?=\n1\nendef\n' >>"$T/$PLATMK"
+chk
+check "define ?= on a set name: CLOSED" 0 "CLOSED SDEI_SUPPORT got=0"
+fresh
+printf 'undefine SDEI_SUPPORT\ndefine SDEI_SUPPORT ?=\n1\nendef\n' >>"$T/$PLATMK"
+chk
+check "define ?= after undefine: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:6; attack-surface-survey.md §4)"
+for op in = := ::= :::=; do
+	fresh
+	printf 'override define SDEI_SUPPORT %s\n1\nendef\n' "$op" >>"$T/$PLATMK"
+	chk
+	check "override define $op: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-surface-survey.md §4)"
+done
+fresh
+printf 'export define SDEI_SUPPORT+=\n1\nendef\n' >>"$T/$PLATMK"
+chk
+check "define += appends: not CLOSED" 0 "SDEI_SUPPORT got=0 1 want=0 ($PLATMK:5"
+chk --strict
+check "define += appends: --strict exits 1" 1 "SDEI_SUPPORT got=0 1"
+fresh
+printf 'define SDEI_SUPPORT !=\necho 1\nendef\n' >>"$T/$PLATMK"
+chk
+check "define != : UNKNOWN" 0 "UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:5: shell assignment"
+
+# 10k. A later define replaces a plain assignment, and the reverse.
+fresh
+printf 'FEATURE :=\ndefine FEATURE\n1\nendef\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "define after an empty assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:10; attack-surface-survey.md §4)"
+fresh
+printf 'define FEATURE\n1\nendef\nFEATURE :=\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "empty assignment after a define: CLOSED" 0 "CLOSED SDEI_SUPPORT got=0"
+
+# 10l. undefine unsets a name: ifndef on it is true again.
+fresh
+printf 'undefine SDEI_SUPPORT\nifndef SDEI_SUPPORT\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "undefine then ifndef: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:7; attack-surface-survey.md §4)"
+fresh
+printf 'SOC := $(shell cat rev)\nifeq (${SOC},b0)\nundefine SDEI_SUPPORT\nendif\n' >>"$T/$PLATMK"
+chk
+check "undefine under an unknown condition: UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: undefined under a condition not evaluated; attack-surface-survey.md §4)"
+
+# 10m. The private modifier, a define nested in a macro and a define of a
+# computed name are read too.
+fresh
+printf 'private SDEI_SUPPORT := 1\n' >>"$T/$PLATMK"
+chk
+check "private assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-surface-survey.md §4)"
+fresh
+printf 'define mk_on\ndefine $(1)\n1\nendef\nendef\n$(eval $(call mk_on,SDEI_SUPPORT))\n' >>"$T/$PLATMK"
+chk
+check "define inside a macro: UNKNOWN" 0 "UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:10: \$(eval/call ...)"
+fresh
+printf 'define $(shell echo FEATURE)\n1\nendef\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
+chk
+check "define of a computed name: UNKNOWN" 0 "UNKNOWN DEBUG got=? want=0 ($PLATMK:5: define of a computed name"
+check "define of a computed name: what it guards UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:9: assigned under a condition not evaluated"
+chk --strict
+check "define of a computed name: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
+
 # 11. SDEI enabled in the platform file: OPEN, citing the survey section.
 fresh
 printf 'SDEI_SUPPORT := 1\n' >>"$T/$PLATMK"
