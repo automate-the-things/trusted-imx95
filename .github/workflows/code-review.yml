@@ -2700,9 +2700,10 @@ jobs:
           # job (timeout-minutes 3 and 6): their 540 s are not the review's.
           [ "${FORGE:-}" != github ] || JOB_BUDGET=$(( JOB_BUDGET - 540 ))
           # THE VENDOR FETCH IS IN THE BUDGET (Codex round 4 on #273). VENDOR_S
-          # is the vendor fetch step's timeout-minutes in seconds; REVIEW_NEED
-          # is what the job uses after it: the largest codex pass with its kill
-          # grace (2700 + 30) and posting and cleanup (440). The vendor step
+          # is the vendor fetch's hard stop: the review step kills it VENDOR_S
+          # after it starts. REVIEW_NEED is what the job uses after it: the
+          # largest codex pass with its kill grace (2700 + 30) and posting and
+          # cleanup (440). The vendor fetch
           # starts no tree, and stops the one it fetches, once less than
           # REVIEW_NEED would be left: it takes only the slack, so the refresh's
           # lock wait reserves REVIEW_NEED and not VENDOR_S (Codex round 1 on
@@ -2724,13 +2725,13 @@ jobs:
           # THE FETCH STOPS SHORT OF THE REVIEW'S LOCK (Codex rounds 2, 3 and 5
           # on #373). The review's preparation (the chown, the check of the
           # modules, the GET of the pull request, the git calls and the
-          # prompt) runs in its own step before the vendor fetch, as long as
-          # it ran on main. The fetch's deadline is then VENDOR_MARGIN before
-          # the head's own need (codex_pass's lock_wait), so that lock_wait
+          # prompt) runs in the review step before the vendor fetch, as long
+          # as it ran on main, with no step boundary main did not have. The
+          # fetch's deadline is then VENDOR_MARGIN before the head's own need (codex_pass's lock_wait), so that lock_wait
           # still has time when it comes. VENDOR_MARGIN is the sum of what
           # runs from the deadline to that call, each part bounded where it
           # runs:
-          #   VENDOR_STOP_S, the fetch step past its deadline: the watchdog's
+          #   VENDOR_STOP_S, the fetch past its deadline: the watchdog's
           #     next look (one du, killed at VENDOR_DU_S), killtree (all of
           #     git's processes within VENDOR_KILL_S), the removal of the
           #     dropped tree and of the scratch directory (VENDOR_RM_S each,
@@ -2742,14 +2743,14 @@ jobs:
           #   VENDOR_CHECK_S, the review step's find over the vendor trees,
           #     killed then: a check that does not end drops the trees, never
           #     the review (Codex round 4 on #373);
-          #   REVIEW_REST_S, the rest of the review step before the lock: its
-          #     start, reading back what the preparation left, the checks of
-          #     its own runner files and of the separation (no network, no
-          #     walk of a tree), and the vendor part of the prompt;
+          #   REVIEW_REST_S, the rest of the review step before the lock: the
+          #     end of the wait for the fetch, the check of the separation (no
+          #     network, no walk of a tree), and the vendor part of the
+          #     prompt;
           #   LOCK_SLACK_S, lock_wait's own 1 s and 1 s for the clock's
           #     whole seconds.
           # The fetch is optional: the refresh reserves REVIEW_NEED alone, as
-          # main did, and a fetch step that starts at or past its deadline
+          # main did, and a fetch that starts at or past its deadline
           # fetches nothing.
           VENDOR_DU_S=10
           VENDOR_KILL_S=10
@@ -3944,29 +3945,41 @@ jobs:
           echo "Fetched $(wc -l < "$WORK/deps.ok") module(s) into $DEPS; $(wc -l < "$WORK/deps.missing") not fetched."
           cat "$WORK/deps.ok" "$WORK/deps.missing"
 
-      # ROOT, after the module fetch (which empties $DEPS) and before the
-      # review (trusted-imx95 #271; owner decision 2026-11-25 Q1, Tenant
-      # 2026-11-29 14:25Z and 16:55Z). Two steps. The first checks each
-      # VENDOR_TREES entry (a plain name, a github.com/nxp-imx https URL, a
-      # 40-hex pin): a bad entry is a configuration error and fails the job.
-      # The second fetches each checked tree anonymously at exactly its base
-      # pin: no token, no credential helper, no persisted credentials, no
-      # global or system git config, no hooks, no submodules, no LFS, https
-      # only, every object checked (fsckObjects), with a time and size limit
-      # per tree and one size limit for all trees together. A pin the PR
-      # moves is named in the prompt, never fetched. A tree that cannot be fetched, is too large, or
-      # whose HEAD is not its pin is dropped with an ::error line and fails
-      # that step only (continue-on-error): the review still runs, and the
-      # prompt says which vendor context was not available. A kept tree
-      # loses .git and its symbolic links and becomes read-only root files
-      # under $DEPS/vendor (the review step's checks on $DEPS cover it).
-      - name: Check the vendor trees
-        id: vendor_trees
+      # ROOT orchestrates; the git reads and codex run as uid 1000. The
+      # vendor trees (trusted-imx95 #271; owner decision 2026-11-25 Q1,
+      # Tenant 2026-11-29 14:25Z and 16:55Z) are fetched in this step, after
+      # the module fetch (which empties $DEPS) and the review's preparation,
+      # and before codex_pass: no step is added between the module fetch and
+      # the review, so the review keeps every second main gave it (#373).
+      # Each VENDOR_TREES entry is checked first (a plain name, a
+      # github.com/nxp-imx https URL, a 40-hex pin): a bad entry is a
+      # configuration error and fails the job. The fetch then takes each
+      # checked tree anonymously at exactly its base pin: no token, no
+      # credential helper, no persisted credentials, no global or system git
+      # config, no hooks, no submodules, no LFS, https only, every object
+      # checked (fsckObjects), with a time and size limit per tree and one
+      # size limit for all trees together. A pin the PR moves is named in
+      # the prompt, never fetched. A tree that cannot be fetched, is too
+      # large, or whose HEAD is not its pin is dropped with an ::error line;
+      # the fetch never stops the review, and the prompt says which vendor
+      # context was not available. A kept tree loses .git and its symbolic
+      # links and becomes read-only root files under $DEPS/vendor (the
+      # review's checks on $DEPS cover it).
+      - name: Review the head with codex as uid 1000
+        id: codex
         if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' && steps.guard.outputs.nocode != 'true'
+        env:
+          SRC: ${{ github.workspace }}/src
+          MODEL: ${{ steps.guard.outputs.codex_model }}
+          EFFORT: ${{ steps.guard.outputs.codex_effort }}
         run: |
           # shellcheck source=/dev/null
           . "$WORK/lib.sh"
 
+          [ -r "${REVIEW_PROMPT:-}" ] || die "the image has no review prompt (REVIEW_PROMPT='${REVIEW_PROMPT:-}')"
+          [ -r "${REVIEW_SCHEMA:-}" ] || die "the image has no findings schema (REVIEW_SCHEMA='${REVIEW_SCHEMA:-}')"
+
+          # The vendor trees to fetch (#271).
           # CUSTOMIZE vendor trees (per repository; keep everything below this block verbatim).
           # One line per tree: name, public https URL (github.com/nxp-imx only),
           # pinned 40-hex commit, and the file:key in this repository the pin is
@@ -3998,27 +4011,18 @@ jobs:
           echo "Vendor trees to fetch:"
           cat "$WORK/vendor.trees"
 
-      - name: Prepare the review as uid 1000
-        id: prep
-        if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' && steps.guard.outputs.nocode != 'true'
-        env:
-          SRC: ${{ github.workspace }}/src
-          EFFORT: ${{ steps.guard.outputs.codex_effort }}
-        run: |
-          # shellcheck source=/dev/null
-          . "$WORK/lib.sh"
-
-          [ -r "${REVIEW_PROMPT:-}" ] || die "the image has no review prompt (REVIEW_PROMPT='${REVIEW_PROMPT:-}')"
-          [ -r "${REVIEW_SCHEMA:-}" ] || die "the image has no findings schema (REVIEW_SCHEMA='${REVIEW_SCHEMA:-}')"
-
+          # The review's preparation.
           # THE PREPARATION COMES BEFORE THE VENDOR FETCH (Codex round 5 on
-          # #373). This step is the review step's preparation as main ran it:
-          # the chown, the check of the modules, the GET of the pull request,
-          # the git calls and the prompt. It runs before the vendor fetch, so
-          # the fetch takes only time left once it is done: the fetch's
+          # #373): the chown, the check of the modules, the GET of the pull
+          # request, the git calls and the prompt, as main's review step ran
+          # them. The fetch takes only time left once they are done: its
           # deadline is the head's own need ($WORK/need) and VENDOR_MARGIN
-          # before the job's end, and the review step after it does only the
-          # vendor trees' check and the checks of its own step's files.
+          # before the job's end, and after it come only the vendor trees'
+          # check and the vendor part of the prompt. ONE STEP, AS MAIN'S
+          # REVIEW (#373, the review's margin): the preparation, the fetch and
+          # the codex passes run in this step, so no step starts or ends
+          # between the module fetch and the review's lock that did not on
+          # main.
           # THE PREPARATION HAS THE JOB'S CLOCK (Codex round 4 on #373). Each
           # step of it that can take long runs under `bounded`, killed once it
           # has run so long that codex_pass's lock_wait for NEED could no
@@ -4103,8 +4107,8 @@ jobs:
           need=$(( limit + 30 + 440 ))
           printf '%s\n' "$EFFORT" > "$WORK/effort"
 
-          # The pull request's part of the prompt; the review step adds the
-          # vendor context after the fetch.
+          # The pull request's part of the prompt; the vendor context is added
+          # after the fetch.
           mark=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
           {
             cat "$REVIEW_PROMPT"
@@ -4151,96 +4155,20 @@ jobs:
               cat "$WORK/deps.missing"
             fi
           } > "$WORK/prompt.md"
-          # What the review step reads back: the head's limit and need, its
-          # changed files and the prompt's mark. $WORK is root's alone.
-          printf '%s\n' "$limit" > "$WORK/limit"
+          # The head's need, for the vendor fetch's deadline. $WORK is root's
+          # alone.
           printf '%s\n' "$need" > "$WORK/need"
-          printf '%s\n' "$files" > "$WORK/files"
-          printf '%s\n' "$mark" > "$WORK/mark"
-          # No process of uid 1000 outlives this step: the vendor fetch, as
-          # root, reads the head's pin files in the checkout uid 1000 owns.
+          # No process of uid 1000 outlives the preparation: the vendor fetch,
+          # as root, reads the head's pin files in the checkout uid 1000 owns.
           for _ in 1 2; do as_codex bash -c 'kill -KILL -1' 2>/dev/null || true; done
 
-      - name: Fetch the pinned vendor sources
-        id: vendor
-        if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' && steps.guard.outputs.nocode != 'true'
-        continue-on-error: true
-        # VENDOR_S in lib.sh, in minutes; the step stops VENDOR_MARGIN before
-        # the head's need, so no lock wait reserves it.
-        timeout-minutes: 10
-        run: |
-          # shellcheck source=/dev/null
-          . "$WORK/lib.sh"
-          # The trees are read by uid 1000: files 0644 and directories 0755 before
-          # they are made read-only.
-          umask 022
-
-          vendor="$DEPS/vendor"
-          rm -rf "$vendor"
-          install -d -m 0755 "$vendor"
-          : > "$WORK/vendor.md"
-          : > "$WORK/vendor.pins"
-          # Until this step ends, no vendor tree counts as available.
-          printf -- '- every vendor tree: the vendor fetch did not finish\n' > "$WORK/vendor.missing"
-          max_kib=$(( 1024 * 1024 ))   # 1 GiB a tree
-          total_kib=$(( 2 * 1024 * 1024 ))   # 2 GiB all trees together
-          used_kib=0
-          pinbad=""
-          # The step's time (VENDOR_S, lib.sh): it ends 60 s before its
-          # timeout-minutes, which holds its VENDOR_STOP_S, and early enough to
-          # leave the review the head's need of the job's JOB_BUDGET, and
-          # VENDOR_MARGIN (lib.sh) before it to stop, clean up and reach
-          # codex_pass's lock_wait.
-          job_start=$(cat "$WORK/job-start") || job_start=""
-          [[ $job_start =~ ^[0-9]+$ ]] || job_start=0
-          step_end=$(( $(date +%s) + VENDOR_S - 60 ))
-          # The head's need, as the preparation step found it; REVIEW_NEED
-          # (the largest) when it left none.
-          need=$REVIEW_NEED
-          n=$(cat "$WORK/need" 2>/dev/null) || n=""
-          case "$n" in "$(( 1500 + 30 + 440 ))" | "$(( 2700 + 30 + 440 ))") need=$n ;; esac
-          review_end=$(( job_start + JOB_BUDGET - need - VENDOR_MARGIN ))
-          [ "$review_end" -ge "$step_end" ] || step_end=$review_end
-          # The fetch is optional and takes only time the review does not
-          # need: when the step starts with less than 30 s of it left, it
-          # fetches nothing. It fails, as any tree not fetched fails it; the
-          # review runs without vendor context.
-          late=$(( step_end - $(date +%s) ))
-          if [ "$late" -lt 30 ]; then
-            echo "::warning title=Vendor context::the vendor fetch is skipped for time: $late s of it were left when the step started, under the 30 s a tree needs; the review runs without vendor trees"
-            printf -- "- every vendor tree: skipped for time: the vendor fetch started with %s s left before the review's %s s\n" \
-              "$late" "$(( need + VENDOR_MARGIN ))" > "$WORK/vendor.missing"
-            exit 1
-          fi
-          # The scratch directory sits beside $DEPS, on its file system and
-          # never under the runner's shared temporary directory; the cleanup
-          # step removes it with $DEPS, and whatever a removal here left.
-          scratch="$DEPS.vendor-scratch"
-          rm -rf "$scratch"
-          mkdir -m 0700 "$scratch"   # fails on anything left there, a link too
-          trap 'timeout -s KILL "$VENDOR_RM_S" rm -rf "$scratch" || true' EXIT
-          # git with no configuration but this, and nothing that can ask for
-          # or hand over a credential.
-          vgit() {
-            env -i PATH="$PATH" HOME="$scratch" LANG=C.UTF-8 \
-              GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-              GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false GIT_LFS_SKIP_SMUDGE=1 \
-              GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 \
-              ${HTTPS_PROXY:+HTTPS_PROXY=$HTTPS_PROXY} ${https_proxy:+https_proxy=$https_proxy} \
-              ${NO_PROXY:+NO_PROXY=$NO_PROXY} ${no_proxy:+no_proxy=$no_proxy} \
-              timeout -k 10 180 git -c credential.helper= -c core.askPass=/bin/false \
-                -c protocol.allow=never -c protocol.https.allow=always \
-                -c submodule.recurse=false -c fetch.recurseSubmodules=false \
-                -c core.hooksPath=/dev/null -c advice.detachedHead=false \
-                -c transfer.fsckObjects=true -c fetch.fsckObjects=true "$@"
-          }
-          # The budget is the whole tree, its object store (.git) with it, for as
-          # long as git writes to it (Codex round 2 on #273): ulimit -f bounds
-          # one file, so a commit of many small files, or of blobs that pack
-          # small and check out large, would pass it. A watchdog measures the
-          # tree every half second while git runs, and kills git and all it
-          # started once the tree passes max_kib; the tree is measured once
-          # more, .git still in it, when git ends.
+          # The vendor fetch (#271).
+          # It runs as root in the background, after the preparation (which
+          # ended every process of uid 1000), and never stops the review: the
+          # review waits for it, and whatever it fails, the review runs with
+          # the trees it kept. It stops itself at its deadline (step_end);
+          # VENDOR_S after it starts it is killed whatever it does (the hard
+          # stop a step's timeout-minutes was), its trees dropped.
           # pstate PID: its state letter (T stopped, Z exited), or "gone".
           pstate() {
             local l
@@ -4284,11 +4212,83 @@ jobs:
               done
             done
           }
+          vendor_fetch() {
+          cd "$GITHUB_WORKSPACE" || exit 1
+          # The trees are read by uid 1000: files 0644 and directories 0755 before
+          # they are made read-only.
+          umask 022
+
+          vendor="$DEPS/vendor"
+          rm -rf "$vendor"
+          install -d -m 0755 "$vendor"
+          : > "$WORK/vendor.md"
+          : > "$WORK/vendor.pins"
+          # Until the fetch ends, no vendor tree counts as available.
+          printf -- '- every vendor tree: the vendor fetch did not finish\n' > "$WORK/vendor.missing"
+          max_kib=$(( 1024 * 1024 ))   # 1 GiB a tree
+          total_kib=$(( 2 * 1024 * 1024 ))   # 2 GiB all trees together
+          used_kib=0
+          pinbad=""
+          # The fetch's time (VENDOR_S, lib.sh): it ends 60 s before its hard
+          # stop, which holds its VENDOR_STOP_S, and early enough to
+          # leave the review the head's need of the job's JOB_BUDGET, and
+          # VENDOR_MARGIN (lib.sh) before it to stop, clean up and reach
+          # codex_pass's lock_wait.
+          job_start=$(cat "$WORK/job-start") || job_start=""
+          [[ $job_start =~ ^[0-9]+$ ]] || job_start=0
+          step_end=$(( $(date +%s) + VENDOR_S - 60 ))
+          # The head's need, as the preparation found it; REVIEW_NEED
+          # (the largest) when it left none.
+          need=$REVIEW_NEED
+          n=$(cat "$WORK/need" 2>/dev/null) || n=""
+          case "$n" in "$(( 1500 + 30 + 440 ))" | "$(( 2700 + 30 + 440 ))") need=$n ;; esac
+          review_end=$(( job_start + JOB_BUDGET - need - VENDOR_MARGIN ))
+          [ "$review_end" -ge "$step_end" ] || step_end=$review_end
+          # The fetch is optional and takes only time the review does not
+          # need: when the fetch starts with less than 30 s of it left, it
+          # fetches nothing. It fails, as any tree not fetched fails it; the
+          # review runs without vendor context.
+          late=$(( step_end - $(date +%s) ))
+          if [ "$late" -lt 30 ]; then
+            echo "::warning title=Vendor context::the vendor fetch is skipped for time: $late s of it were left when the fetch started, under the 30 s a tree needs; the review runs without vendor trees"
+            printf -- "- every vendor tree: skipped for time: the vendor fetch started with %s s left before the review's %s s\n" \
+              "$late" "$(( need + VENDOR_MARGIN ))" > "$WORK/vendor.missing"
+            exit 1
+          fi
+          # The scratch directory sits beside $DEPS, on its file system and
+          # never under the runner's shared temporary directory; the cleanup
+          # step removes it with $DEPS, and whatever a removal here left.
+          scratch="$DEPS.vendor-scratch"
+          rm -rf "$scratch"
+          mkdir -m 0700 "$scratch"   # fails on anything left there, a link too
+          trap 'timeout -s KILL "$VENDOR_RM_S" rm -rf "$scratch" || true' EXIT
+          # git with no configuration but this, and nothing that can ask for
+          # or hand over a credential.
+          vgit() {
+            env -i PATH="$PATH" HOME="$scratch" LANG=C.UTF-8 \
+              GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+              GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false GIT_LFS_SKIP_SMUDGE=1 \
+              GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 \
+              ${HTTPS_PROXY:+HTTPS_PROXY=$HTTPS_PROXY} ${https_proxy:+https_proxy=$https_proxy} \
+              ${NO_PROXY:+NO_PROXY=$NO_PROXY} ${no_proxy:+no_proxy=$no_proxy} \
+              timeout -k 10 180 git -c credential.helper= -c core.askPass=/bin/false \
+                -c protocol.allow=never -c protocol.https.allow=always \
+                -c submodule.recurse=false -c fetch.recurseSubmodules=false \
+                -c core.hooksPath=/dev/null -c advice.detachedHead=false \
+                -c transfer.fsckObjects=true -c fetch.fsckObjects=true "$@"
+          }
+          # The budget is the whole tree, its object store (.git) with it, for as
+          # long as git writes to it (Codex round 2 on #273): ulimit -f bounds
+          # one file, so a commit of many small files, or of blobs that pack
+          # small and check out large, would pass it. A watchdog measures the
+          # tree every half second while git runs, and kills git and all it
+          # started once the tree passes max_kib; the tree is measured once
+          # more, .git still in it, when git ends.
           # fetch_bounded TREE URL PIN CAP: init TREE, fetch PIN from URL,
           # check it out and finish it: its HEAD the pin, measured with .git,
           # .git and links removed, measured again, root's and read-only (the
           # top directory stays writable for the move). All within 180 s a git
-          # command, max_kib a file, CAP KiB in all and the step's step_end;
+          # command, max_kib a file, CAP KiB in all and the fetch's step_end;
           # else sets why and returns 1. On success the tree's KiB are in
           # tree_kib. The finish runs under the watchdog too (Codex round 3
           # on #373): a tree not finished at the deadline is dropped, never
@@ -4360,7 +4360,7 @@ jobs:
             tree_kib=$kib
           }
           # A tree that fails is dropped whole, named in an ::error line and in
-          # the prompt, and fails this step only. Its removal is bounded too
+          # the prompt, and fails the fetch only. Its removal is bounded too
           # (VENDOR_RM_S, lib.sh); the cleanup step removes what is left.
           missing=()
           miss() {
@@ -4451,62 +4451,53 @@ jobs:
           fi
           echo "Vendor sources fetched:"
           cat "$WORK/vendor.md" "$WORK/vendor.missing" "$WORK/vendor.pins"
-          # A head pin that does not read as one pin fails the step too.
+          # A head pin that does not read as one pin fails the fetch too.
           [ "${#missing[@]}" -eq 0 ] && [ -z "$pinbad" ]
+          }
+          vrc=0
+          vendor_fetch &
+          vpid=$!
+          # The hard stop: a timer signals this shell VENDOR_S after the
+          # fetch starts; the wait for the fetch ends then, or when it does.
+          vstop=""
+          trap 'vstop=1' USR1
+          (
+            trap 'kill "$s" 2>/dev/null; exit 0' TERM
+            sleep "$VENDOR_S" &
+            s=$!
+            wait "$s"
+            kill -USR1 "$$"
+          ) &
+          vtimer=$!
+          wait "$vpid" || vrc=$?
+          kill "$vtimer" 2>/dev/null || true
+          wait "$vtimer" 2>/dev/null || true
+          trap - USR1
+          if [ -n "$vstop" ]; then
+            # The timer's signal ended the wait: a fetch that ended as it
+            # came keeps its result; one still running is killed.
+            case "$(pstate "$vpid")" in
+            Z | X | gone)
+              vrc=0
+              wait "$vpid" 2>/dev/null || vrc=$?
+              ;;
+            *)
+              killtree "$vpid"
+              wait "$vpid" 2>/dev/null || vrc=$?
+              echo "::error title=Vendor context::the vendor fetch did not end within $VENDOR_S s; it was killed and the review runs without vendor trees"
+              : > "$WORK/vendor.md"
+              printf -- '- every vendor tree: the vendor fetch did not end within %s s\n' "$VENDOR_S" > "$WORK/vendor.missing"
+              ;;
+            esac
+          fi
+          [ "$vrc" -eq 0 ] || echo "The vendor fetch ended $vrc; the review runs with the vendor trees it kept."
+          # End of vendor fetch.
 
-      # ROOT orchestrates; the git reads and codex run as uid 1000.
-      - name: Review the head with codex as uid 1000
-        id: codex
-        if: steps.guard.outputs.requested == 'true' && steps.guard.outputs.skip == '' && steps.guard.outputs.nocode != 'true'
-        env:
-          SRC: ${{ github.workspace }}/src
-          MODEL: ${{ steps.guard.outputs.codex_model }}
-          EFFORT: ${{ steps.guard.outputs.codex_effort }}
-        run: |
-          # shellcheck source=/dev/null
-          . "$WORK/lib.sh"
-
-          # The preparation ran in its own step, before the vendor fetch
-          # (Codex round 5 on #373); what it found is read back from $WORK.
-          limit=$(cat "$WORK/limit") || die "the review's preparation left no limit"
-          case "$limit" in 1500 | 2700) ;; *) die "the review's preparation left a bad limit ($limit)" ;; esac
-          need=$(( limit + 30 + 440 ))
-          files=$(cat "$WORK/files") || die "the review's preparation left no list of files"
-          [ -n "$files" ] || die "the review's preparation left an empty list of files"
-          mark=$(cat "$WORK/mark") || die "the review's preparation left no mark"
-          [[ $mark =~ ^[0-9a-f]{24}$ ]] || die "the review's preparation left a bad mark"
-          EFFORT=$(cat "$WORK/effort") || die "the review's preparation left no effort"
-          [[ $EFFORT =~ ^[a-z]+$ ]] || die "the review's preparation left a bad effort"
-          [ -s "$WORK/prompt.md" ] || die "the review's preparation left no prompt"
-
-
-          # Close what uid 1000 could use to reach a later root step: the files
-          # the runner reads back after this step (GITHUB_ENV can set BASH_ENV
-          # or LD_PRELOAD for every step after it).
-          runner_files=("$GITHUB_ENV" "$GITHUB_PATH" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY")
-          [ -z "${GITHUB_STATE:-}" ] || runner_files+=("$GITHUB_STATE")
-          runner_dirs=()
-          for f in "${runner_files[@]}"; do
-            [ -e "$f" ] || continue
-            chmod go-rwx "$f"
-            runner_dirs+=("$(dirname "$f")")
-          done
-          for d in "${runner_dirs[@]}"; do chmod go-w "$d"; done
-
-          # The separation is checked, not assumed.
-          for f in "$TOKEN_FILE" "$HDR" "$WORK/lib.sh" "$CODEX_MASTER/auth.json" "$CODEX_COPY"; do
-            ! as_codex test -r "$f" || die "uid 1000 can read $f; refusing to run codex beside it"
-          done
-          as_codex test -r "$CODEX_JOB_HOME/auth.json" || die "uid 1000 cannot read its per-job Codex login"
-          # The modules were checked in the preparation; nothing of uid 1000
-          # has run since (it ended them all), and the vendor fetch writes
-          # only $DEPS/vendor, checked below.
+          # The review.
+          # Nothing of uid 1000 has run since the preparation checked the
+          # separation (it ended them all); the fetch, as root, writes only
+          # $DEPS/vendor, checked below.
           [ ! -d "$DEPS" ] || ! as_codex test -w "$DEPS" || die "uid 1000 can write $DEPS; refusing to run codex"
-          for f in "${runner_files[@]}"; do
-            [ ! -e "$f" ] || ! as_codex test -w "$f" || die "uid 1000 can write $f; refusing to run codex"
-          done
-
-          cd "$SRC"
 
           # THE VENDOR TREES ARE CONTEXT, NEVER A REASON TO STOP THE REVIEW
           # (#271; Codex round 4 on #373). They are checked as the modules

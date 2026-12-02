@@ -83,9 +83,9 @@ def main():
     review = job(src, "review")
     lib = dedent(once(r"cat > \"\$WORK/lib\.sh\" <<'LIB'\n(.*?)\n          LIB\n", review, "lib.sh"))
     fok = once(r"\n(findings_ok\(\) \{\n.*?\n\})\n", lib, "findings_ok")
-    # The review's preparation (its prompt among it) runs in its own step
-    # before the vendor fetch (#373); the codex step is the rest.
-    codex = step(review, "Prepare the review as uid 1000") + "\n" + step(review, "Review the head with codex as uid 1000")
+    # The review's preparation (its prompt among it), the vendor fetch and
+    # the review run in the codex step, as on main (#373).
+    codex = step(review, "Review the head with codex as uid 1000")
     # The continuation block reads lib.sh's LOCK_SLACK_S (set -u): the
     # harness takes its value from lib.sh, not a copy.
     slack = int(once(r"\nLOCK_SLACK_S=(\d+)\n", "\n" + lib + "\n", "LOCK_SLACK_S in lib.sh"))
