@@ -72,5 +72,5 @@ For the owner, or for a later survey of the sources:
 ## 5. What this design does not do
 
 - It defines no protocol message, port number, timeout or size.
-- It edits neither SPEC.md nor ROADMAP.md; the row text is updated by another lane.
+- It edits neither SPEC.md nor ROADMAP.md; the row text there is maintained separately.
 - It builds nothing and touches no fuse, life-cycle or board step.

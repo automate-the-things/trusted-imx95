@@ -460,7 +460,7 @@ ok "wedged after the flood: probe after settle FAILs" has "$out" "FAIL flood: au
 ok "wedged after the flood: recorded children are gone" children_gone
 stop_fake
 
-# --- 3b. nothing proven is never a PASS (review of #320) -------------------------
+# --- 3b. nothing proven is never a PASS ------------------------------------------
 # a gRPC failure that is not an authentication refusal
 setup grpcbroken
 start_fake good
@@ -483,7 +483,7 @@ ok "inconclusive REST status: SUMMARY FAIL" has "$out" "SUMMARY netface: FAIL"
 stop_fake
 
 # an auth route that accepts the unauthenticated request, then closes or resets
-# with no answer and no TLS alert: no status, nothing proven (review of #303)
+# with no answer and no TLS alert: no status, nothing proven
 for mode in close reset; do
 	setup "$mode"
 	start_fake "$mode"
@@ -569,8 +569,7 @@ ok "probes after the flood: FAIL" has "$out" "FAIL flood: the during-flood probe
 stop_fake
 
 # during the flood the server fails only unauthenticated requests (a 500 or a
-# reset): neither is a refusal, so both flood paths are inconclusive (review
-# of #303, round 5)
+# reset): neither is a refusal, so both flood paths are inconclusive
 for mode in flood-500 flood-reset; do
 	setup "$mode"
 	start_fake "$mode"
@@ -586,7 +585,7 @@ for mode in flood-500 flood-reset; do
 done
 
 # an unauthenticated 200 to the handshake loop, its status line split across
-# two TLS records: a short first read is not a refusal (review of #303, round 5)
+# two TLS records: a short first read is not a refusal
 setup split200
 start_fake split-200
 CHILDREN_MIN=1 run_nf --phases flood
@@ -598,8 +597,7 @@ stop_fake
 
 # the key API open without a certificate only under load, with every default
 # phase: the REST phase picks /v1/barrier/status for the flood loop, yet the
-# during-flood and after-settle probes still reach /api/v1/keys (review of
-# #303, round 13)
+# during-flood and after-settle probes still reach /api/v1/keys
 setup keysopen
 start_fake keys-open-flood
 CHILDREN_MIN=1 run_nf
@@ -613,7 +611,7 @@ ok "key API open under load: SUMMARY FAIL" has "$out" "SUMMARY netface: FAIL"
 stop_fake
 
 # a --tls-ca that did not sign the server certificate: every unauthenticated
-# flood probe fails on this side, which proves nothing (review of #303, round 2)
+# flood probe fails on this side, which proves nothing
 setup wrongca
 start_fake good
 CHILDREN_MIN=1 run_nf --phases flood --tls-ca "$pki/other-ca.crt"
@@ -626,7 +624,7 @@ ok "flood with the wrong --tls-ca: no PASS for an unauthenticated probe" lacks "
 ok "flood with the wrong --tls-ca: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
 stop_fake
 
-# host curl configuration never weakens a probe (review of #303, round 17):
+# host curl configuration never weakens a probe:
 # a ~/.curlrc with `insecure` and a --tls-ca that did not sign the server
 # certificate: every REST probe fails on this side, none PASSes
 setup curlrc
@@ -666,7 +664,7 @@ stop_fake
 
 # flood connections the server dropped, or never let open, are not held: every
 # requested port needs all --flood-conns connections still open after the
-# during-flood probes (review of #303, rounds 6 and 7)
+# during-flood probes
 setup closeheld
 start_fake close-held
 CHILDREN_MIN=1 run_nf --phases flood
@@ -687,8 +685,7 @@ ok "gRPC port refusing the flood: the REST port held" has "$out" "PASS flood: po
 ok "gRPC port refusing the flood: the during-flood gRPC probe is no PASS" lacks "$out" "PASS flood: during the flood: grpc"
 stop_fake
 
-# the gRPC port serves an unauthenticated key list during the flood (re-check
-# of #303, round 8)
+# the gRPC port serves an unauthenticated key list during the flood
 setup grpcopenflood
 start_fake grpc-open-flood
 CHILDREN_MIN=1 run_nf --phases flood
@@ -699,8 +696,7 @@ ok "gRPC open during the flood: REST still refused" has "$out" "PASS flood: duri
 stop_fake
 
 # --addr with a host name that does not resolve: gRPC reaches --addr through
-# the relay, the name kept for SNI and the certificate check (review of #303,
-# round 8)
+# the relay, the name kept for SNI and the certificate check
 setup addr
 start_fake good
 CHILDREN_MIN=1 run_nf --phases grpc --server "https://xkms-netface.invalid:$REST" --addr 127.0.0.1
@@ -720,8 +716,7 @@ ok "--addr, relay bypassed: no gRPC PASS" lacks "$out" "PASS grpc"
 stop_fake
 
 # the flood's authenticated key list (before, during, after the settle) goes
-# to --addr as well, through the relay on the REST port (review of #303,
-# round 18): a --server name that does not resolve fails no healthy target
+# to --addr as well, through the relay on the REST port: a --server name that does not resolve fails no healthy target
 setup addrflood
 start_fake good
 CHILDREN_MIN=1 run_nf --phases flood --server "https://xkms-netface.invalid:$REST" --addr 127.0.0.1

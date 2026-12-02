@@ -268,8 +268,7 @@ start_fake hf401 good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf -
 P_HF401S="" P_HFSIL=""
 start_fake hf401slow good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf --no-tickets --status "401 Unauthorized" --answer-delay 3 && P_HF401S=$PORT
 start_fake hfsilent good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf --no-tickets --answer-delay 60 && P_HFSIL=$PORT
-# TLS 1.2-only servers that require a client certificate (review of #303,
-# round 13): the forbidden suites' handshake_failure is a refusal only once
+# TLS 1.2-only servers that require a client certificate: the forbidden suites' handshake_failure is a refusal only once
 # the certificate is shown accepted, here on TLS 1.2
 P_T12="" P_T12401=""
 start_fake t12 good --http --client-ca "$c/ca1.pem" --max 1.2 && P_T12=$PORT
@@ -689,7 +688,7 @@ ok "dead port: exits 1" [ "$rc" = 1 ]
 ok "dead port: FAIL reach, never a refused-protocol PASS" has "$tmp/dead.log" "FAIL rest reach: no TLS handshake"
 ok "dead port: no PASS line" lacks "$tmp/dead.log" "PASS "
 
-# a reset or a timeout is never a refusal (review of #303)
+# a reset or a timeout is never a refusal
 if [ -n "$P_RESET" ]; then
 	rc_of reset
 	rc=$?
@@ -819,12 +818,10 @@ if [ -n "$P_NCRENEG" ]; then
 	ok "ncrenegnocert: renegotiation inconclusive" has "$L" "FAIL rest renegotiation: not shown refused (the client never got to ask: the server's handshake failure alert"
 	ok "ncrenegnocert: no renegotiation SKIP or PASS" lacks "$L" "rest renegotiation: client-initiated renegotiation refused"
 	ok "ncrenegnocert: no renegotiation SKIP" lacks "$L" "SKIP rest:renegotiation"
-	# ncrenegcert guards the with-certificate path. Its result matches 3dfaebc
-	# by design: tlsposture.sh at 3dfaebc already sent the client certificate
-	# on its TLS 1.2 probes (lines 181 in tp_hs and 456 in the renegotiation
-	# probe of tp_tls12_extras), so it already caught this renegotiation. The
-	# regression r6 fixed, a SKIP where no certificate was given, is caught by
-	# ncrenegnocert above.
+	# ncrenegcert guards the with-certificate path: the TLS 1.2 probes (tp_hs
+	# and the renegotiation probe of tp_tls12_extras) send the client
+	# certificate, so a renegotiation the server allows is caught with it. A
+	# SKIP where no certificate was given is caught by ncrenegnocert above.
 	rc_of ncrenegcert
 	rc=$?
 	L=$tmp/ncrenegcert.log
@@ -836,7 +833,7 @@ fi
 for p in rest grpc; do
 	comp_off good "$tmp/good.log" "$p" " (the server chose none when offered compression)"
 done
-# compression is judged on a handshake that offers it (review of #303)
+# compression is judged on a handshake that offers it
 if [ -n "$P_COMP" ]; then
 	rc_of comp
 	rc=$?
