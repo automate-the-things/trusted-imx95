@@ -128,7 +128,7 @@ commit=$(printf 'c%.0s' $(seq 40))
 other=$(printf 'd%.0s' $(seq 40))
 version=v0.0.0-test-$(printf 'e%.0s' $(seq 12))
 tags="codec_cbor codec_json codec_msgpack pkcs8 frost ui"
-ldflags="-s -w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=2026-01-01T00:00:00Z"
+ldflags="-w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=2026-01-01T00:00:00Z"
 title="<title>xkms test console</title>"
 envline="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOAMD64=v1 GOARM64=v8.0 GOFLAGS= GOTOOLCHAIN=local"
 good_env="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true"
@@ -215,6 +215,26 @@ check "a good xkmsd and xkmsctl pass every check" 0 \
 	"OK manifest-env manifest got=$good_env want=$good_env" \
 	"SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info, 0 unbound"
 expect "the good case prints no FAIL line" test "${OUT/FAIL /}" = "$OUT"
+
+# The board build: the ldflags xkmsd-build.sh itself sets, with this test's
+# values put in. A -s among them strips the fixture as the linker would.
+board_ldflags=$(while IFS= read -r l; do
+	case $l in 'ldflags="'*) l=${l#ldflags=\"} && echo "${l%\"}" && break ;; esac
+done <"$BUILD")
+expect "xkmsd-build.sh sets its ldflags on one ldflags= line" test -n "$board_ldflags"
+board_ldflags=${board_ldflags//\$version/$version}
+board_ldflags=${board_ldflags//\$commit/$commit}
+board_ldflags=${board_ldflags//\$bdate/2026-01-01T00:00:00Z}
+board_strip=()
+case " $board_ldflags " in *" -s "*) board_strip=(--stripped) ;; esac
+case_dir board-flags "${board_strip[@]}"
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$board_ldflags'"
+run python3 "$CHK" "$D"
+check "a binary built with xkmsd-build.sh's ldflags binds its stamp and passes" 0 \
+	"OK buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=$version want=GitCommit=$commit,Version=$version" \
+	"SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info, 0 unbound"
+expect "xkmsd-build.sh's ldflags keep -w (no DWARF)" test "${board_ldflags#-w }" != "$board_ldflags"
+expect "xkmsd-build.sh's ldflags keep the symbol table (no -s)" test "${#board_strip[@]}" = 0
 
 case_dir ldflags-recorded --set="-ldflags=$ldflags"
 run python3 "$CHK" "$D"

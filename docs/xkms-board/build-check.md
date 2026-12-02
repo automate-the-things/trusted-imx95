@@ -83,7 +83,7 @@ in `src/cmd/link/internal/ld/data.go`, `go1.27.4`). The checker:
   reads `(absent)`, and `(ambiguous)`, `(empty)`, `(unmapped)`,
   `(not-a-string)`, `(bad-length)` or `(not-utf-8)` name the other ways a
   value cannot be read. Anything but an exact match of both is FAIL.
-- without one (the build passes `-s`, which drops the symbol table): no
+- without one (a build with `-s`, which drops the symbol table): no
   value can be bound to its variable. The checker looks for a necessary
   condition only, an 8-byte aligned header in a writable segment whose length
   is exactly the expected value's and whose pointer is an address of those
@@ -94,9 +94,9 @@ in `src/cmd/link/internal/ld/data.go`, `go1.27.4`). The checker:
   value would make the same header.
 
 UNBOUND counts in the `SUMMARY` line and makes the exit status 1, as a FAIL
-does; it is never a pass, and no option makes it one. `xkmsd-build.sh` builds
-with `-s -w`, so its binaries read UNBOUND and exit 1: proving their stamp
-needs a build that keeps the symbol table.
+does; it is never a pass, and no option makes it one. `xkmsd-build.sh` links
+with `-w` and without `-s`: DWARF is dropped, the symbol table is kept, so the
+stamps of its binaries are read through `symtab:` and bind.
 
 ## Formats read
 
@@ -185,23 +185,20 @@ repository names a go-xkms commit, so the build used the tip of go-xkms
 the build cache under `build/go-xkms/` was removed afterwards. Nothing was
 deployed or run.
 
-The checker's output, hashes shortened and the `want=` of the
-`buildinfo-ldflags` INFO lines (the manifest's `-ldflags`) left out. This
-read predates the stamp binding: its `buildinfo-stamp` line is the earlier
-byte search, which passed any binary holding the two values anywhere. The
-build passes `-s`, so the checker as it is now reports that line as
-`stripped:` and at best UNBOUND (exit 1), the `SUMMARY` line adds an
-`unbound` count, and a `manifest-env` line is added; that is the rule
-above, not a second read of these files.
+The build links with `-w` and no `-s` (above), so both binaries keep their
+symbol table. Exit status 0. The checker's output, hashes shortened and the
+`want=` of the `buildinfo-ldflags` INFO lines (the manifest's `-ldflags`)
+left out:
 
 ```text
-OK sha256 xkmsd got=3dceff8c…0a98c want=3dceff8c…0a98c
+OK manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true
+OK sha256 xkmsd got=dbe7d2ed…98904 want=dbe7d2ed…98904
 OK elf xkmsd got=class=2 data=1 machine=183 type=2 want=class=2 data=1 machine=183 type=2
 OK static xkmsd got=none want=none
 OK buildinfo-go xkmsd got=go1.27.4 want=go1.27.4
 OK buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui want=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui
 INFO buildinfo-ldflags xkmsd got=(not-recorded-under-trimpath)
-OK buildinfo-stamp xkmsd got=bytes:GitCommit=739da7b25db7fe9cc57945c134e8b801bd848d38,Version=sdk/go/v0.65.0-alpha-40-g739da7b25db7 want=GitCommit=739da7b25db7fe9cc57945c134e8b801bd848d38,Version=sdk/go/v0.65.0-alpha-40-g739da7b25db7
+OK buildinfo-stamp xkmsd got=symtab:GitCommit=739da7b25db7fe9cc57945c134e8b801bd848d38,Version=sdk/go/v0.65.0-alpha-40-g739da7b25db7 want=GitCommit=739da7b25db7fe9cc57945c134e8b801bd848d38,Version=sdk/go/v0.65.0-alpha-40-g739da7b25db7
 OK buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true
 OK buildinfo-vcs xkmsd got=none want=none
 INFO buildinfo-path xkmsd got=github.com/jeremyhahn/go-xkms/cmd/xkmsd want=-
@@ -209,10 +206,10 @@ INFO buildinfo-mod xkmsd got=github.com/jeremyhahn/go-xkms,(devel) want=-
 INFO buildinfo-deps xkmsd got=120 want=-
 INFO buildinfo-where xkmsd got=.go.buildinfo-section want=-
 OK ui xkmsd got=<title>xKMS Console</title> want=<title>xKMS Console</title>
-OK sha256 xkmsctl got=14d44912…1d79f want=14d44912…1d79f
-(xkmsctl: the same elf, static, buildinfo-* lines as xkmsd, path …/cmd/xkmsctl, 120 deps)
-OK sha256 host/xkmsctl got=639be535…d7da1 want=639be535…d7da1
-SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info
+OK sha256 xkmsctl got=fa9f0010…1e51e want=fa9f0010…1e51e
+(xkmsctl: the same elf, static, buildinfo-* lines as xkmsd, its stamp bound through symtab:, path …/cmd/xkmsctl, 120 deps)
+OK sha256 host/xkmsctl got=8372918c…45c9c want=8372918c…45c9c
+SUMMARY xkmsd-build-check: 19 ok, 0 failed, 10 info, 0 unbound
 ```
 
 Cross-check with `go version -m` (go1.27.4) on the same two files: both
