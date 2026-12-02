@@ -245,12 +245,31 @@ binding does not.
 **The counter flag is never reported acknowledged (fail closed, decided).** The library cannot show the counter
 acknowledgement, so the backend reports no operation rollback-protected; see
 [Fail-closed rule](#fail-closed-rule).
-**The counter split is read from the device, never taken from the caller.** In each generate or delete, the forked
-child calls `hsm_dev_mono_counter` right after the session opens and before the key store opens. The argument structure
-is zeroed by the backend (`read_split`), and nothing the caller passes reaches it. A generate is refused when the split
-is not configured, before any update (no key store, no generate call). A delete still runs and reports
-`split_configured` false. The split is configured only when the read returns `HSM_NO_ERROR` and gives the ELE HSM at
-least one fuse word; a failed read counts as not configured.
+**The counter split is read from the device, never taken from the caller (issue #230).** This is the client's side of
+the SPEC `secure-key-handling` requirement that a key update or deletion counts as rollback-protected only when the
+enclave acknowledges both the strict-operation flag and the monotonic-counter flag. Without a configured counter split
+the enclave applies no rollback protection, so the split is checked on every generate and delete.
+
+- The read. In each generate or delete, the forked child (`op_child`) calls `hsm_dev_mono_counter` right after the
+  session opens and before the key store opens: `if (rq->kind != OP_SIGN) split = read_split(sess);`. The argument
+  structure is zeroed by the backend (`memset(&a, 0, sizeof(a));` in `read_split`), and nothing the caller passes
+  reaches it. A sign makes no read.
+- The comparison. `read_split` returns `false` when `hsm_dev_mono_counter(sess, &a) != HSM_NO_ERROR`, and otherwise
+  `a.warning == 0 && a.ele_hsm_fuse_word != 0`. The split is configured only when the read returns `HSM_NO_ERROR`, the
+  reply carries no warning rating, and the ELE HSM has at least one fuse word. A failed read, a read that gives the ELE
+  HSM no fuse word, and a success-tagged reply with a warning rating (which the library returns as `HSM_NO_ERROR` with
+  the counts copied, see the trace below) all count as not configured (fail closed).
+- Generate, the failure condition. `if (rq->kind == OP_GEN && !split)` the child closes the session and returns before
+  the started marker (status -1, not started): no key store opens and no generate call is made. `ele_client` exits 1
+  with `ele_client: failed`, whatever `--split-confirmed` says.
+- Delete. The delete still runs; `fill_ack` records `ack->split_configured = split;` and, as for every update,
+  `ack->counter_acked = false;`. `ele_client` exits 1 with `ele_client: delete failed (committed-not-rollback-protected):
+  key <id> deleted but NOT rollback-protected: the old key-store state may be replayable; reconcile the key store;`
+  followed by the fail-closed reason.
+
+The backend test (`isolation`) drives each not-configured answer of the test double (no ELE HSM word, a failed read,
+a warning rating) and checks that a generate is refused with only `open_session`, `dev_mono_counter` and
+`close_session` called, and that a delete reports `split_configured` false.
 
 *Fuse safety: the zero-argument call is a read (vendor trace, pinned commit
 `463845060a79dd9a6d39db3b3d8dff60225b9dfd`, 1-based lines, citations only).* The trace below covers the library. The
@@ -273,7 +292,7 @@ firmware is not public, so the firmware side rests on the API's own documentatio
 - Response handler, `src/common/sab_msg/sab_dev_mono_counter.c:34-54`. On a failure status it returns without touching
   the counts (`:46-47`), so they stay 0 and the split reads as not configured. Otherwise it copies the three 8-bit
   counts from the reply (`:49-51`; reply layout `sab_dev_mono_counter.h:19-26`). The backend tests `ele_hsm_fuse_word`
-  for nonzero, which is the decoding the library gives.
+  for nonzero, which is the decoding the library gives, and `warning` for 0.
 - NXP's own read in the library's tests is the same zero structure (`test/common/test_dev_mono_counter.c:42-55`).
 
 **Read-only, as far as the public source shows.** Nothing in the library turns a zero-argument call into a

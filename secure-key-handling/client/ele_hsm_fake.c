@@ -194,7 +194,8 @@ hsm_err_t hsm_delete_key(hsm_hdl_t key_management_hdl, op_delete_key_args_t *arg
 
 /* The counter-split read. Mode (fake.split_mode, else ELE_FAKE_SPLIT): 0 the
  * device reports a split with ELE HSM words, 1 a split with none for the ELE
- * HSM, 2 the read fails. Any nonzero argument is recorded: the backend must
+ * HSM, 2 the read fails, 3 the read succeeds with ELE HSM words and a warning
+ * rating. Any nonzero argument is recorded: the backend must
  * only ever read (a nonzero count would write the fuses). */
 hsm_err_t hsm_dev_mono_counter(hsm_hdl_t sess_hdl, op_dev_mono_counter_args_t *args)
 {
@@ -214,6 +215,10 @@ hsm_err_t hsm_dev_mono_counter(hsm_hdl_t sess_hdl, op_dev_mono_counter_args_t *a
 	args->ele_hsm_fuse_word = mode == 1 ? 0 : 2;
 	args->v2x_hsm_fuse_word = mode == 1 ? 3 : 1;
 	args->v2x_she_fuse_word = 1;
+	/* Mode 3: a success-tagged reply with a warning rating, which the
+	 * library returns as HSM_NO_ERROR with the counts copied. */
+	if (mode == 3)
+		args->warning = 0x10;
 	return HSM_NO_ERROR;
 }
 
