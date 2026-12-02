@@ -123,8 +123,8 @@ Each line spells out one lettered option from the Rec. column above, or from the
 ## What is blocked on what
 
 
-- Blocked on go-trusted-platform: C1, C2 and F2 (enrollment and attestation API, issue #884), and E7 (a control-plane verb).
-- Blocked on go-xkms (#24 territory, itself blocked): B2 and B6 (endorse-01 checks), F2 (`hsm-device-protocol`).
+- Blocked on go-trusted-platform: C1, C2 and F2 (enrollment and attestation API, issue #884 (GitHub #886)), and E7 (a control-plane verb).
+- Blocked on go-xkms (#24 is in progress; the endorse-01 checks wait on go-xkms): B2 and B6 (endorse-01 checks), F2 (`hsm-device-protocol`).
 - Blocked on NXP answers: A2, A4 and C4 (root and EdgeLock 2GO support), A3 (silicon revision), B3 (nonce handling), E5 (what OEM locked does), E1 and E6 through E5's facts. C3 and B1 follow A2.
 - Decidable by the owner alone now: B4, B5, B7, B8, B9, B10, C5, E2, E3, E4, G1, and D2 as a scoping choice. D1 stays unresolved: no pick is supported yet.
 - Answered by the owner: A1 and F1 ([architecture.md](architecture.md#decision)).
