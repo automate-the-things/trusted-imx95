@@ -119,7 +119,7 @@ jobs:
             echo "::error::the private pattern secret holds no class<TAB>regex line"
             exit 1
           fi
-          # The scan's digest, for ci.yml's merge_group gate (#347), which reuses
+          # The scan's digest, for ci.yml's merge queue gate (#347), which reuses
           # this scan for a queue commit only when every parent's scan read the
           # same patterns, script and attributes: a PBKDF2-HMAC-SHA256 (600000
           # rounds, fixed salt) of the regexes, never the regexes; the sha256 of
