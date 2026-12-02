@@ -37,6 +37,7 @@ config line it cannot parse).
 |---|---|---|
 | `dt-smmu` | FAIL when no node is compatible with `arm,smmu-v3`, or when one is disabled (`status` other than `okay`/`ok` on it or a parent) | the SMMUv3 is probed |
 | `dt-master` | each enabled node of the master classes (below) carries an `iommus` or `iommu-map` whose phandle resolves to an enabled `arm,smmu-v3`; FAIL on neither property, a phandle to a disabled SMMU, to a node that is not an SMMUv3 or to no node (`iommu-map`), and on an `iommu-map` entry of length 0 | the master's stream IDs are translated |
+| `dt-master` (platform device) | a master that is not under a PCI bus node (an ancestor with `device_type = "pci"`), such as a USB controller, passes only by its own `iommus`; an `iommu-map` on it, or on a non-PCI ancestor, FAILS, since the kernel reads `iommu-map` only for PCI (and fsl-mc) devices | the device's stream ID is translated |
 | `dt-master` (PCI host) | a PCIe host controller or NETC bus passes only by an `iommu-map` that meets the row above; `iommus` alone on a host bridge FAILS, since it routes none of the requester IDs of the functions behind it (an `iommus` it also carries must still go to an enabled SMMUv3) | every requester ID behind the host is translated |
 | `dt-master` (PCI function) | an ENETC function under a PCI host is always checked through that host, and its own `iommus` does not count: its requester ID (from `reg`, with the host's `iommu-map-mask`) lies in one of the host's `iommu-map` entries, and that entry goes to an enabled SMMUv3 | the function's own requester ID is translated |
 | `dt-master` INFO | a master with `dma-ranges`, or a `memory-region` that is a `restricted-dma-pool`; a disabled master, which is not checked | |
@@ -50,7 +51,8 @@ functions (`pci1131,e10x`, `pci1131,ef00` and the LS1028A IDs) and USB controlle
 
 Without either, the script reads `/chosen/bootargs` from `--dt-dir` and says which source it used.
 Arguments are split as the kernel splits them (double quotes group, arguments after a bare `--` go to
-init and are not checked), and `-` and `_` in a name are the same, as in the kernel.
+init and are not checked). Names are matched as the kernel's `parameq` matches them: `-` and `_` are the
+same, and case counts, so `IOMMU.STRICT=1` is not `iommu.strict` and sets nothing (it is listed as INFO).
 
 | Argument | Verdict | Why |
 |---|---|---|
@@ -68,6 +70,7 @@ init and are not checked), and `-` and `_` in a name are the same, as in the ker
 | `CONFIG_ARM_SMMU_V3` not `y` (unset or `m`) | FAIL: the driver is not there from boot |
 | `CONFIG_IOMMU_DEFAULT_PASSTHROUGH=y` | FAIL |
 | `CONFIG_IOMMU_DEFAULT_DMA_STRICT`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY`, `CONFIG_DMA_RESTRICTED_POOL` | INFO |
+| `CONFIG_CMDLINE` (the built-in command line), when not empty | its arguments are checked as in 2.2. For `dma-strict` its `iommu.strict=` replaces the checked command line's under `CONFIG_CMDLINE_FORCE=y` and comes after it under `CONFIG_CMDLINE_EXTEND=y`; otherwise the kernel uses it only when the boot loader passes no command line, so only a false value counts (fail closed) |
 | Effective invalidation (`dma-strict`): the last `iommu.strict=` the kernel accepts on the checked command line, or, with none, `CONFIG_IOMMU_DEFAULT_DMA_STRICT=y` (the kernel's `iommu_dma_strict` starts from that symbol) | FAIL when lazy: `CONFIG_IOMMU_DEFAULT_DMA_LAZY=y` (or neither choice set) with no `iommu.strict=1` overriding it, also when no command line was checked |
 
 The input is a full `.config` (as the kernel build writes it). A defconfig leaves out symbols at their
