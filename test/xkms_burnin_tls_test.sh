@@ -486,6 +486,12 @@ if [ -n "$P_NCRENEG" ]; then
 	ok "ncrenegnocert: renegotiation inconclusive" has "$L" "FAIL rest renegotiation: not shown refused (the client never got to ask: the server's handshake failure alert"
 	ok "ncrenegnocert: no renegotiation SKIP or PASS" lacks "$L" "rest renegotiation: client-initiated renegotiation refused"
 	ok "ncrenegnocert: no renegotiation SKIP" lacks "$L" "SKIP rest:renegotiation"
+	# ncrenegcert guards the with-certificate path. Its result matches 3dfaebc
+	# by design: tlsposture.sh at 3dfaebc already sent the client certificate
+	# on its TLS 1.2 probes (lines 181 in tp_hs and 456 in the renegotiation
+	# probe of tp_tls12_extras), so it already caught this renegotiation. The
+	# regression r6 fixed, a SKIP where no certificate was given, is caught by
+	# ncrenegnocert above.
 	rc_of ncrenegcert
 	rc=$?
 	L=$tmp/ncrenegcert.log
