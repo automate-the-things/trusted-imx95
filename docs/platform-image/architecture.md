@@ -70,7 +70,7 @@ is written to each device and the update path are under [Missing](#missing).
 
 These are this project's design constraints for the platform image, not vendor statements. Where a constraint is not
 met yet, it says so; an unmet constraint is an open finding, never a waived one. The secure-world constraints on
-U-Boot SPL, debug and the second container are in [secure-world/architecture.md](../secure-world/architecture.md#security-constraints).
+U-Boot SPL, debug and the second container are in [secure-world/architecture.md](../secure-world/architecture.md#boundaries).
 
 ### Debug and production images
 
@@ -130,7 +130,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 
 - Committing a version floor (`ahab_commit`) happens only after the new image has booted and been marked good, never
   at install time, and never automatically or from a script without the owner's explicit approval
-  ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)).
+  ([secure-world/architecture.md](../secure-world/architecture.md#the-edgelock-secure-enclave)).
 - `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known (IMX95RM
   Rev. 7 §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered.
 - Life-cycle close is irreversible and is done only at the provisioning station with the owner's approval
