@@ -63,6 +63,10 @@ def reneg_asked(conn):
     return head == b"\x16"
 
 
+# --tls12-default alert modes: the TLS alert description each one sends
+ALERTS = {"alert-hf": 40, "alert-pv": 70}
+
+
 def default_tls12_hello(raw, any_suites=False):
     """True for a ClientHello that offers TLS 1.2 only with the default suites.
 
@@ -106,8 +110,19 @@ def default_tls12_hello(raw, any_suites=False):
 def serve_one(ctx, raw, args):
     try:
         raw.settimeout(10)
-        if args.tls12_default and default_tls12_hello(raw, args.tls12_default == "reset-any"):
-            if args.tls12_default == "stall":
+        if args.tls12_default and default_tls12_hello(raw, args.tls12_default != "stall" and args.tls12_default != "reset"):
+            if args.tls12_default in ALERTS:
+                # refuse before any ServerHello: a fatal alert, then drain
+                try:
+                    raw.recv(16384)
+                    raw.sendall(bytes([0x15, 3, 3, 0, 2, 2, ALERTS[args.tls12_default]]))
+                    raw.shutdown(socket.SHUT_WR)
+                    raw.settimeout(2)
+                    while raw.recv(4096):
+                        pass
+                except OSError:
+                    pass
+            elif args.tls12_default == "stall":
                 # never answer the default TLS 1.2 probe
                 time.sleep(30)
             else:
@@ -156,8 +171,10 @@ def main():
     p.add_argument("--on-reneg", default="", choices=["", "stall", "reset"])
     # stall or reset only the default-suite TLS 1.2 handshake (the baseline
     # TLS 1.2 probe); a probe that names one suite still negotiates.
-    # reset-any resets every TLS 1.2-only handshake.
-    p.add_argument("--tls12-default", default="", choices=["", "stall", "reset", "reset-any"])
+    # reset-any resets every TLS 1.2-only handshake; alert-hf and alert-pv
+    # answer every TLS 1.2-only ClientHello with a fatal handshake_failure or
+    # protocol_version alert, before any ServerHello.
+    p.add_argument("--tls12-default", default="", choices=["", "stall", "reset", "reset-any"] + sorted(ALERTS))
     p.add_argument("--log", default="")
     p.add_argument("--reset-after", type=int, default=0)
     p.add_argument("--port-file", required=True)

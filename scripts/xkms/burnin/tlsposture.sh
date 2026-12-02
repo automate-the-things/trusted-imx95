@@ -211,27 +211,66 @@ for s in $TP_OTHER; do if tp_offerable "$s"; then other+=("$s"); else cipher_off
 [ "${#cipher_off[@]}" -eq 0 ] || tp_skip cipher-unofferable "host openssl cannot offer it (${cipher_off[*]})"
 
 W=$BI_WORK
-# tp_outcome <out> <rc>: what one probe handshake (tp_hs, exit status rc)
-# shows. accepted: a cipher was agreed. local: this host's openssl could not
-# offer what was asked (a SKIP). refused: the server answered with a TLS
-# alert refusing the version or suite (protocol version, handshake failure,
-# insufficient security). inconclusive: anything else (a timeout, a reset, an
-# EOF, a local error): it proves nothing about the server.
+# tp_cc13 <port>: "ok" when the server is shown to accept this tool's client
+# certificate at TLS 1.3 (a session ticket or an HTTP answer after the
+# handshake, and no fatal alert); otherwise the reason it is not. Cached per
+# port. A TLS 1.3 server sends its verdict on the client certificate only
+# after the client's Finished, so the probe keeps the session open a moment.
+tp_cc13() {
+	local f=$W/cc13.$1 out=$W/cc13.$1.out rc a
+	if [ ! -e "$f" ]; then
+		if [ -z "$tls_cert" ]; then
+			echo "no client certificate was given (--tls-cert/--tls-key)" >"$f"
+		else
+			{
+				printf 'HEAD / HTTP/1.0\r\n\r\n'
+				sleep 1
+			} | timeout "$hs_timeout" "$ossl" s_client -connect "$(tp_hostport "$1")" -tls1_3 -msg \
+				-CAfile "$tls_ca" -cert "$tls_cert" -key "$tls_key" >"$out" 2>&1
+			rc=${PIPESTATUS[1]}
+			if a=$(tp_match "$out" '^<<< .*Alert \[[^]]*\], (fatal .*)$'); then
+				echo "the client certificate is refused at TLS 1.3 (the server's alert: $a)" >"$f"
+			elif tp_has "$out" '^<<< .*NewSessionTicket|^HTTP/[0-9.]+ [0-9]{3}'; then
+				echo ok >"$f"
+			else
+				echo "the client certificate is not shown accepted at TLS 1.3 (no session ticket or HTTP answer: $(tp_why "$out" "$rc"))" >"$f"
+			fi
+		fi
+	fi
+	cat "$f"
+}
+
+# tp_outcome <out> <rc> [<port>]: what one probe handshake (tp_hs, exit
+# status rc) shows. accepted: a cipher was agreed. local: this host's openssl
+# could not offer what was asked (a SKIP). refused: the server answered with
+# a TLS alert refusing the version or suite. protocol version and
+# insufficient security name the version or suite. A handshake failure
+# counts only when the server is shown to accept the client certificate the
+# probe presented (tp_cc13 on <port>), because a server that needs a client
+# certificate answers a probe without an accepted one the same way.
+# inconclusive: anything else (a timeout, a reset, an EOF, a local error, an
+# unexplained handshake failure): it proves nothing about the server.
 tp_outcome() {
 	if [ -n "$(tp_cipher "$1")" ]; then
 		echo accepted
 	elif tp_has "$1" 'no protocols available|no ciphers available|no cipher match'; then
 		echo local
-	elif [ "$2" != 124 ] && tp_has "$1" 'alert protocol version|alert handshake failure|alert insufficient security'; then
+	elif [ "$2" != 124 ] && tp_has "$1" 'alert protocol version|alert insufficient security'; then
+		echo refused
+	elif [ "$2" != 124 ] && tp_has "$1" 'alert handshake failure' && [ -n "${3:-}" ] && [ "$(tp_cc13 "$3")" = ok ]; then
 		echo refused
 	else
 		echo inconclusive
 	fi
 }
-# tp_why <out> <rc>: a short reason for an inconclusive probe
+
+# tp_why <out> <rc> [<port>]: a short reason for an inconclusive probe
 tp_why() {
 	if [ "$2" = 124 ]; then
 		printf 'no answer within %ss' "$hs_timeout"
+	elif tp_has "$1" 'alert handshake failure'; then
+		printf "the server's handshake failure alert may only mean the client certificate was missing or refused: %s; pass --tls-cert/--tls-key with a client certificate the server accepts" \
+			"$(if [ -n "${3:-}" ]; then tp_cc13 "$3"; elif [ -z "$tls_cert" ]; then echo 'no client certificate was given'; else echo 'the client certificate was not checked'; fi)"
 	else
 		printf 'exit %s, no refusal alert: %s' "$2" "$(tp_match "$1" '([^:]*errno=[0-9]+|[A-Za-z ]*(reset|eof|EOF|refused)[A-Za-z ]*)' || echo 'see the probe output')"
 	fi
@@ -253,7 +292,7 @@ tp_protocols() { # tp_protocols <label> <port>
 		# tp_tls12_extras judges compression and renegotiation on this outcome
 		[ "$v" != 1.2 ] || printf '%s\n' "$rc" >"$W/$l.proto-1.2.rc"
 		c=$(tp_cipher "$out")
-		res=$(tp_outcome "$out" "$rc")
+		res=$(tp_outcome "$out" "$rc" "$p")
 		if [ "$res" = local ]; then
 			tp_skip "$l:proto-tls$v" "host openssl cannot offer it"
 			continue
@@ -261,10 +300,10 @@ tp_protocols() { # tp_protocols <label> <port>
 		case $v:$res in
 		1.0:accepted | 1.1:accepted) bi_fail "$l proto-tls$v: the server accepted TLS $v ($c)" ;;
 		1.0:refused | 1.1:refused) tp_pass "$l proto-tls$v: refused (the server's alert)" ;;
-		1.0:* | 1.1:*) bi_fail "$l proto-tls$v: not shown refused ($(tp_why "$out" "$rc")): inconclusive" ;;
+		1.0:* | 1.1:*) bi_fail "$l proto-tls$v: not shown refused ($(tp_why "$out" "$rc" "$p")): inconclusive" ;;
 		*:accepted) tp_info "$l proto-tls$v: accepted ($c)" ;;
 		*:refused) tp_info "$l proto-tls$v: refused" ;;
-		*) tp_info "$l proto-tls$v: inconclusive ($(tp_why "$out" "$rc"))" ;;
+		*) tp_info "$l proto-tls$v: inconclusive ($(tp_why "$out" "$rc" "$p"))" ;;
 		esac
 	done
 }
@@ -292,7 +331,7 @@ tp_ciphers() { # tp_ciphers <label> <port>
 		rc=$?
 		c=$(tp_cipher "$out")
 		tp_keep12 "$l" "$out" "$c"
-		case $(tp_outcome "$out" "$rc") in
+		case $(tp_outcome "$out" "$rc" "$p") in
 		accepted)
 			if [ "$c" = "$s" ]; then
 				bi_fail "$l cipher-forbidden: the server accepted $s under TLS 1.2"
@@ -303,7 +342,7 @@ tp_ciphers() { # tp_ciphers <label> <port>
 			;;
 		refused) refused=$((refused + 1)) ;;
 		local) off+=("$s") ;;
-		*) unsure+=("$s ($(tp_why "$out" "$rc"))") ;;
+		*) unsure+=("$s ($(tp_why "$out" "$rc" "$p"))") ;;
 		esac
 	done
 	for s in "${other[@]}"; do
@@ -427,7 +466,7 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 		brc=${brc:-1}
 		[ -e "$out" ] || : >"$out"
 	else
-		base=$(tp_outcome "$out" "$brc")
+		base=$(tp_outcome "$out" "$brc" "$p")
 	fi
 	if [ "$base" != accepted ] && [ -s "$W/$l.tls12-alt.out" ]; then
 		# a cipher probe negotiated TLS 1.2: judge that handshake, and ask
@@ -445,8 +484,8 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 		tp_skip "$l:renegotiation" "host openssl cannot offer TLS 1.2"
 		return 0
 	elif [ "$base" != accepted ]; then
-		bi_fail "$l compression: not shown off (the TLS 1.2 probe: $(tp_why "$out" "$brc")): inconclusive"
-		bi_fail "$l renegotiation: not tried (the TLS 1.2 probe: $(tp_why "$out" "$brc")): inconclusive"
+		bi_fail "$l compression: not shown off (the TLS 1.2 probe: $(tp_why "$out" "$brc" "$p")): inconclusive"
+		bi_fail "$l renegotiation: not tried (the TLS 1.2 probe: $(tp_why "$out" "$brc" "$p")): inconclusive"
 		return 0
 	fi
 	comp=$(tp_match "$out" '^Compression: *(.*)$') || comp=""
@@ -474,11 +513,11 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 	# closing before the answer proves nothing
 	if [ "$again" = 1 ]; then
 		bi_fail "$l renegotiation: a client-initiated TLS 1.2 renegotiation succeeded"
-	elif [ "$seen" = 0 ] && [ -z "$tls_cert" ]; then
+	elif [ "$seen" = 0 ] && [ -z "$tls_cert" ] && ! tp_has "$rout" 'alert handshake failure'; then
 		# a server that requires a client certificate ends the session first
-		tp_skip "$l:renegotiation" "not tried: no client certificate (--tls-cert/--tls-key) and the connection ended before the request ($(tp_why "$rout" "$rc"))"
+		bi_fail "$l renegotiation: not shown refused (the client never got to ask: $(tp_why "$rout" "$rc" "$p"); no client certificate was given: pass --tls-cert/--tls-key with a client certificate the server accepts): inconclusive"
 	elif [ "$seen" = 0 ]; then
-		bi_fail "$l renegotiation: not shown refused (the client never got to ask: $(tp_why "$rout" "$rc")): inconclusive"
+		bi_fail "$l renegotiation: not shown refused (the client never got to ask: $(tp_why "$rout" "$rc" "$p")): inconclusive"
 	elif [ "$rc" != 124 ] && case $alert in *no_renegotiation | *handshake_failure | *unexpected_message) true ;; *) false ;; esac; then
 		tp_pass "$l renegotiation: client-initiated renegotiation refused (the server's alert: $alert)"
 	elif [ -n "$alert" ] && [ "$rc" != 124 ]; then

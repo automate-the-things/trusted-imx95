@@ -125,6 +125,14 @@ start_fake b12stall good --http --allow-reneg --tls12-default stall && P_B12STAL
 start_fake b12reset good --http --allow-reneg --tls12-default reset && P_B12RESET=$PORT
 # every TLS 1.2-only handshake is reset: TLS 1.2 is never shown either way
 start_fake b12none good --http --tls12-default reset-any && P_B12NONE=$PORT
+# a server that needs a client certificate and refuses every TLS 1.2
+# ClientHello with handshake_failure (or protocol_version) before ServerHello
+P_HF="" P_PV="" P_NCRENEG=""
+start_fake hf good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf && P_HF=$PORT
+start_fake pv good --http --client-ca "$c/ca1.pem" --tls12-default alert-pv && P_PV=$PORT
+# needs a client certificate; TLS 1.2 without one ends in handshake_failure,
+# with one it allows client-initiated renegotiation
+start_fake ncreneg good --http --client-ca "$c/ca1.pem" --allow-reneg && P_NCRENEG=$PORT
 # a port nothing listens on any more
 start_fake dead good --http || { echo "FAIL the dead-port fake did not start"; exit 1; }
 P_DEAD=$PORT
@@ -199,6 +207,16 @@ one dead "$P_DEAD" "${TLS[@]}"
 [ -z "$P_B12STALL" ] || XKMS_TLS_TIMEOUT=3 one b12stall "$P_B12STALL" "${TLS[@]}"
 [ -z "$P_B12RESET" ] || one b12reset "$P_B12RESET" "${TLS[@]}"
 [ -z "$P_B12NONE" ] || one b12none "$P_B12NONE" "${TLS[@]}"
+if [ -n "$P_HF" ]; then
+	one hfnocert "$P_HF" --tls-ca "$c/ca1.pem"
+	one hfbadcert "$P_HF" --tls-ca "$c/ca1.pem" --tls-cert "$c/otherca.pem" --tls-key "$c/otherca.key"
+	one hfcert "$P_HF" "${TLS[@]}"
+fi
+[ -z "$P_PV" ] || one pvnocert "$P_PV" --tls-ca "$c/ca1.pem"
+if [ -n "$P_NCRENEG" ]; then
+	one ncrenegnocert "$P_NCRENEG" --tls-ca "$c/ca1.pem"
+	one ncrenegcert "$P_NCRENEG" "${TLS[@]}"
+fi
 XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$stall"
 
 # --- usage and dry run (while the runs go) ------------------------------------
@@ -266,13 +284,15 @@ ok "good: the UI headers are never FAIL" lacks "$L" "FAIL rest ui-"
 rc_of nocert
 rc=$?
 L=$tmp/nocert.log
-ok "no client cert: exits 0" [ "$rc" = 0 ]
+ok "no client cert: exits 1 (renegotiation cannot be settled)" [ "$rc" = 1 ]
 ok "no client cert: TLS 1.2 still seen through a client-cert-requiring server" has "$L" "INFO rest proto-tls1.2: accepted"
 ok "no client cert: the UI check is a named SKIP" has "$L" "SKIP rest:ui-headers"
 ok "no client cert: the SUMMARY names that SKIP" has "$L" "rest:ui-headers"
 ok "no client cert: no UI PASS" lacks "$L" "PASS rest ui-"
-ok "no client cert: renegotiation not tried is a named SKIP" has "$L" "SKIP rest:renegotiation: not tried: no client certificate"
+ok "no client cert: renegotiation is inconclusive" has "$L" "FAIL rest renegotiation: not shown refused (the client never got to ask: the server's handshake failure alert may only mean the client certificate was missing or refused: no client certificate was given"
+ok "no client cert: ... and says what settles it" has "$L" "pass --tls-cert/--tls-key with a client certificate the server accepts): inconclusive"
 ok "no client cert: no renegotiation PASS" lacks "$L" "PASS rest renegotiation"
+ok "no client cert: no renegotiation SKIP" lacks "$L" "SKIP rest:renegotiation"
 
 rc_of skiplegacy
 rc=$?
@@ -415,6 +435,64 @@ if [ -n "$P_B12NONE" ]; then
 	ok "b12none: no compression PASS" lacks "$L" "PASS rest compression"
 else
 	ok "the b12none fake starts" false
+fi
+# a TLS 1.2 refusal counts only when a missing or refused client certificate
+# cannot explain it: protocol_version, or a client certificate the server
+# accepts at TLS 1.3
+if [ -n "$P_HF" ]; then
+	rc_of hfnocert
+	rc=$?
+	L=$tmp/hfnocert.log
+	ok "hfnocert: exits 1" [ "$rc" = 1 ]
+	ok "hfnocert: compression inconclusive" has "$L" "FAIL rest compression: not shown off (the TLS 1.2 probe: the server's handshake failure alert may only mean the client certificate was missing or refused: no client certificate was given (--tls-cert/--tls-key); pass --tls-cert/--tls-key with a client certificate the server accepts): inconclusive"
+	ok "hfnocert: renegotiation inconclusive" has "$L" "FAIL rest renegotiation: not tried (the TLS 1.2 probe: the server's handshake failure alert"
+	ok "hfnocert: forbidden suites inconclusive" has "$L" "FAIL rest cipher-forbidden:"
+	ok "hfnocert: no compression PASS" lacks "$L" "PASS rest compression"
+	ok "hfnocert: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+	rc_of hfbadcert
+	rc=$?
+	L=$tmp/hfbadcert.log
+	ok "hfbadcert: exits 1" [ "$rc" = 1 ]
+	ok "hfbadcert: compression inconclusive, the certificate refused at TLS 1.3" has "$L" "FAIL rest compression: not shown off (the TLS 1.2 probe: the server's handshake failure alert may only mean the client certificate was missing or refused: the client certificate is refused at TLS 1.3 (the server's alert: fatal unknown_ca)"
+	ok "hfbadcert: no compression PASS" lacks "$L" "PASS rest compression"
+	ok "hfbadcert: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+	rc_of hfcert
+	rc=$?
+	L=$tmp/hfcert.log
+	ok "hfcert: exits 0" [ "$rc" = 0 ]
+	ok "hfcert: compression off, TLS 1.2 refused" has "$L" "PASS rest compression: off (TLS 1.2 refused with the server's alert"
+	ok "hfcert: forbidden suites refused" has "$L" "PASS rest cipher-forbidden: none of"
+	ok "hfcert: no FAIL line" lacks "$L" "FAIL "
+else
+	ok "the hf fake starts" false
+fi
+if [ -n "$P_PV" ]; then
+	rc_of pvnocert
+	rc=$?
+	L=$tmp/pvnocert.log
+	ok "pvnocert: compression off, TLS 1.2 refused by protocol_version" has "$L" "PASS rest compression: off (TLS 1.2 refused with the server's alert"
+	ok "pvnocert: forbidden suites refused" has "$L" "PASS rest cipher-forbidden: none of"
+	ok "pvnocert: no compression or cipher FAIL" lacks "$L" "FAIL rest c"
+	ok "pvnocert: no renegotiation FAIL" lacks "$L" "FAIL rest renegotiation"
+	ok "pvnocert: exits 0" [ "$rc" = 0 ]
+else
+	ok "the pv fake starts" false
+fi
+if [ -n "$P_NCRENEG" ]; then
+	rc_of ncrenegnocert
+	rc=$?
+	L=$tmp/ncrenegnocert.log
+	ok "ncrenegnocert: exits 1" [ "$rc" = 1 ]
+	ok "ncrenegnocert: renegotiation inconclusive" has "$L" "FAIL rest renegotiation: not shown refused (the client never got to ask: the server's handshake failure alert"
+	ok "ncrenegnocert: no renegotiation SKIP or PASS" lacks "$L" "rest renegotiation: client-initiated renegotiation refused"
+	ok "ncrenegnocert: no renegotiation SKIP" lacks "$L" "SKIP rest:renegotiation"
+	rc_of ncrenegcert
+	rc=$?
+	L=$tmp/ncrenegcert.log
+	ok "ncrenegcert: exits 1" [ "$rc" = 1 ]
+	ok "ncrenegcert: FAIL a client-initiated renegotiation succeeded" has "$L" "FAIL rest renegotiation: a client-initiated TLS 1.2 renegotiation succeeded"
+else
+	ok "the ncreneg fake starts" false
 fi
 ok "good: the refusal names the server's alert" has "$tmp/good.log" "PASS rest renegotiation: client-initiated renegotiation refused (the server's alert: warning no_renegotiation)"
 
