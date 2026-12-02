@@ -190,6 +190,26 @@ chk
 check "unknown condition: UNKNOWN" 0 \
 	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: assigned under a condition not evaluated; attack-surface-survey.md §4)"
 
+# 9b. An include behind a condition on an unknown variable: what the included
+# file assigns is UNKNOWN, not the earlier default; --strict exits 1.
+fresh
+printf 'SDEI_SUPPORT := 1\n' >"$T/$(dirname "$PLATMK")/platform_defaults.mk"
+printf 'SOC_REV := $(shell cat rev)\nifeq (${SOC_REV},b0)\ninclude %s/platform_defaults.mk\nendif\n' \
+	"$(dirname "$PLATMK")" >>"$T/$PLATMK"
+chk
+check "include under an unknown condition: what it assigns is UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($(dirname "$PLATMK")/platform_defaults.mk:1: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+chk --strict
+check "include under an unknown condition: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
+
+# 9c. An include whose name does not expand, behind an unknown condition: every
+# posture item is UNKNOWN.
+fresh
+printf 'SOC_REV := $(shell cat rev)\nifeq (${SOC_REV},b0)\ninclude ${SOC_REV}.mk\nendif\n' >>"$T/$PLATMK"
+chk
+check "unresolvable include under an unknown condition: UNKNOWN" 0 \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: include \${SOC_REV}.mk not resolvable"
+
 # 10. An item assigned through $(eval $(call ...)): UNKNOWN.
 fresh
 printf '$(eval $(call set_one,ENABLE_RUNTIME_INSTRUMENTATION))\n' >>"$T/$PLATMK"
