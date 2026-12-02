@@ -635,14 +635,49 @@ def section_u(src, v, ev):
           f"U3 needs-owner removed on a fork head: the hosted scope job and gate run ({ran})")
     ran, folded, did, names = outcome("needs-owner", ready, server=v.GITEA)
     check(ran["scope"] and ran["review"] and ran["gate"], f"U3 needs-owner removed on Gitea: scope, review and gate run ({ran})")
-    for label in ("ci", "dept:software", "task:in-progress", "code-review", "needs-coordinator", "agent:opencode"):
+    # U4 (local change on v5.14.8): any removal, an unrelated label included,
+    # runs the job that carries the required name (the codex job for a head in
+    # this repository on GitHub, the gate otherwise) as Code Review (codex), so
+    # the head's newest suite is never without it; only `needs-owner` coming
+    # off starts a review (the guard step on GitHub, scope and review elsewhere).
+    for label in ("ci:full", "task:in-progress", "dept:software", "ci", "code-review", "needs-coordinator",
+                  "agent:opencode", "needs-owner"):
         for fork in (False, True):
             for server in (v.GH, v.GITEA):
                 ran, folded, did, names = outcome(label, ready, fork=fork, server=server)
-                idle = not any(ran[j] for j in ("supersede", "scope", "review", "review-opencode", "gate", "queue"))
-                check(idle and REQUIRED not in names.values(),
-                      f"U4 {label} removed ({'fork' if fork else 'same repository'}, {'GitHub' if server == v.GH else 'Gitea'}): "
-                      f"no job runs and no skipped job is named {REQUIRED} ({ran}, {names})")
+                where = f"{label} removed ({'fork' if fork else 'same repository'}, {'GitHub' if server == v.GH else 'Gitea'})"
+                carrier = "review" if server == v.GH and not fork else "gate"
+                check(ran[carrier] and names[carrier] == REQUIRED,
+                      f"U4 {where}: the {carrier} job runs as {REQUIRED} ({ran}, {names})")
+                check(not any(names[j] == REQUIRED for j in ran if not ran[j]),
+                      f"U4 {where}: no skipped job is named {REQUIRED} ({ran}, {names})")
+                if carrier == "review":
+                    starts = did and folded["review"]
+                else:
+                    starts = ran["scope"] or ran["review"] or ran["review-opencode"]
+                want = label == "needs-owner"
+                check(starts == want and not ran["supersede"] and not ran["queue"],
+                      f"U4 {where}: a review {'starts' if want else 'never starts'} ({ran}, {folded})")
+
+    # U7 (local change on v5.14.8): on GitHub an unrelated removal's codex job
+    # takes the gate-codex group, as an unrelated label does, so it never
+    # replaces a pending requested review in the review's group.
+    grp = once(r"\n    concurrency:\n      group: >-\n(.*?)\n      cancel-in-progress:", job(src, "review"),
+               "the codex job's concurrency group")
+    gexpr = " ".join(line.strip() for line in grp.splitlines())
+    sha = "a" * 40
+    gate_group, review_group = f"code-review-gate-codex-7-{sha}", f"code-review-7-{sha}"
+    for action, label, server, want in (("unlabeled", "ci:full", v.GH, gate_group),
+                                        ("unlabeled", "task:in-progress", v.GH, gate_group),
+                                        ("unlabeled", "dept:software", v.GH, gate_group),
+                                        ("unlabeled", "needs-owner", v.GH, review_group),
+                                        ("labeled", "ci:full", v.GH, gate_group),
+                                        ("labeled", "code-review", v.GH, review_group),
+                                        ("unlabeled", "ci:full", v.GITEA, review_group)):
+        ctx = v.context(action, False, ready, label=label, server=server)
+        ctx["github"]["event_name"] = "pull_request_target"
+        got = ev["evaluate"](gexpr, ctx)[0]
+        check(got == want, f"U7 {action} {label} ({'GitHub' if server == v.GH else 'Gitea'}): the codex job's group is {want} (got {got!r})")
 
     # U5: the guard reads the removal as a fresh request on the live head.
     guard = run_script(step(job(src, "review"), GUARD))

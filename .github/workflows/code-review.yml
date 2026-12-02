@@ -2172,7 +2172,6 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
       && (github.server_url == 'https://github.com'
       || (needs.scope.result == 'success'
-      && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
       && github.event.pull_request.draft != true
       && (github.event.action != 'labeled'
       || github.event.label.name == 'code-review'
@@ -2180,6 +2179,7 @@ jobs:
       || startsWith(github.event.label.name, 'agent:')
       || startsWith(github.event.label.name, 'model:')
       || startsWith(github.event.label.name, 'effort:'))
+      && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
       && github.event.pull_request.state == 'open'
       && github.event.pull_request.head.repo.full_name == github.repository
       && (github.event.action != 'labeled'
@@ -2216,13 +2216,16 @@ jobs:
     # requested review in the review's group (v5.9.4's hazard); every other
     # event keeps v5.12.2's group. Never cancel-in-progress: a codex job is
     # the head's required context.
+    # Local change on v5.14.8 (header): an `unlabeled` event whose label is
+    # not `needs-owner` runs the gate steps only, so it takes that group too.
     concurrency:
       group: >-
         ${{ format('code-review-{0}{1}-{2}',
-        github.server_url == 'https://github.com' && github.event.action == 'labeled'
+        github.server_url == 'https://github.com' && ((github.event.action == 'labeled'
         && github.event.label.name != 'code-review' && github.event.label.name != 'task:ready'
         && !startsWith(github.event.label.name, 'agent:') && !startsWith(github.event.label.name, 'model:')
-        && !startsWith(github.event.label.name, 'effort:') && 'gate-codex-' || '',
+        && !startsWith(github.event.label.name, 'effort:'))
+        || (github.event.action == 'unlabeled' && github.event.label.name != 'needs-owner')) && 'gate-codex-' || '',
         github.event.pull_request.number, github.event.pull_request.head.sha) }}
       cancel-in-progress: false
     # v5.13.0: the folded supersede, scope and gate steps' token. The gate
@@ -2843,6 +2846,9 @@ jobs:
         # shared condition), on this job's scope steps on GitHub and on the
         # scope job's outputs on Gitea. A skipped guard skips every review
         # step; on GitHub the gate steps still run.
+        # Local change on v5.14.8 (header): an `unlabeled` event requests a
+        # review only when `needs-owner` comes off (v5.14.7's restriction,
+        # moved here from the job's `if:`).
         if: >-
           github.event.pull_request.state == 'open'
           && (github.event.action != 'labeled'
@@ -2851,6 +2857,7 @@ jobs:
           || startsWith(github.event.label.name, 'agent:')
           || startsWith(github.event.label.name, 'model:')
           || startsWith(github.event.label.name, 'effort:'))
+          && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
           && (((steps.code.outputs.code || needs.scope.outputs.code) == 'false'
           && (steps.code.outputs.trusted || needs.scope.outputs.trusted) == 'true')
           || (steps.code.outputs.deps || needs.scope.outputs.deps) == 'true'
@@ -5568,6 +5575,8 @@ jobs:
     needs: review
     # Gitea only (v5.9.0): its token check and permission read are Gitea's.
     # v5.12.9: the shared condition too.
+    # Local change on v5.14.8 (header): an `unlabeled` event only when
+    # `needs-owner` comes off.
     if: >-
       github.event.pull_request.draft != true
       && (github.event.action != 'labeled'
@@ -5576,6 +5585,7 @@ jobs:
       || startsWith(github.event.label.name, 'agent:')
       || startsWith(github.event.label.name, 'model:')
       || startsWith(github.event.label.name, 'effort:'))
+      && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')
       && needs.review.outputs.agent == 'opencode' && github.server_url != 'https://github.com'
     runs-on: qwen  # CUSTOMIZE: the opencode review host's runner label # self-hosted: hardware: the GPU host that serves the model
     # 3300 s >= 1530 + 630 (the two runs, kill grace included) + 2 x 130 (the
