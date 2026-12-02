@@ -3350,11 +3350,12 @@ jobs:
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
-          # publishes it from main). A hit names TOOLCHAIN_IMAGE and the
-          # build step below does not run; a miss builds, as before.
+          # publishes it from main). On a hit the build step below runs only
+          # on a trusted run; a miss builds, as before. trusted-imx95 (#19):
+          # TOOLCHAIN_IMAGE comes from `make -s toolchain-ref` alone, never
+          # from the daemon's tag, so the template's export here is dropped.
           if scripts/ci-image-cache.sh pull; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
-            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
           else
             echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
           fi
@@ -3852,11 +3853,12 @@ jobs:
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
-          # publishes it from main). A hit names TOOLCHAIN_IMAGE and the
-          # build step below does not run; a miss builds, as before.
+          # publishes it from main). On a hit the build step below runs only
+          # on a trusted run; a miss builds, as before. trusted-imx95 (#19):
+          # TOOLCHAIN_IMAGE comes from `make -s toolchain-ref` alone, never
+          # from the daemon's tag, so the template's export here is dropped.
           if scripts/ci-image-cache.sh pull; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
-            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
           else
             echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
           fi
@@ -4132,11 +4134,12 @@ jobs:
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
         run: |
           # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
-          # publishes it from main). A hit names TOOLCHAIN_IMAGE and the
-          # build step below does not run; a miss builds, as before.
+          # publishes it from main). On a hit the build step below runs only
+          # on a trusted run; a miss builds, as before. trusted-imx95 (#19):
+          # TOOLCHAIN_IMAGE comes from `make -s toolchain-ref` alone, never
+          # from the daemon's tag, so the template's export here is dropped.
           if scripts/ci-image-cache.sh pull; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
-            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
           else
             echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
           fi

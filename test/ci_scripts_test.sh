@@ -702,6 +702,7 @@ cat >"$TMP_ROOT/creds.py" <<'EOF'
 import re, sys
 lines = open(sys.argv[1]).read().split("\n")
 cred = re.compile(r"GIT_CONFIG|TOKEN")
+GHCR = "GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read"
 bad = []
 for n, l in enumerate(lines):
     m = re.search(r"for v in ([^;]*); do", l)
@@ -712,6 +713,23 @@ for n, l in enumerate(lines):
     m = re.match(r"\s+(GIT_CONFIG_\w+):\s*(\S*)", l)
     if m and m.group(2) not in ('""', '"0"'):
         bad.append("%d: %s is set to %s" % (n + 1, m.group(1), m.group(2)))
+    if l.strip() == GHCR:
+        # ci-template v1.77: the job's own GITHUB_TOKEN pulls the toolchain
+        # image from ghcr.io, on a pull request too; only where the job grants
+        # no write permission.
+        start = max(i for i in range(n + 1) if re.match(r"  [a-z][\w-]*:\s*$", lines[i]))
+        end = next((i for i in range(n, len(lines)) if re.match(r"  [a-z][\w-]*:\s*$", lines[i])), len(lines))
+        job = lines[start:end]
+        p = next((i for i, x in enumerate(job) if re.match(r"    permissions:\s*(#.*)?$", x)), None)
+        perms = []
+        for x in job[p + 1:] if p is not None else []:
+            m = re.match(r"      \"?([a-z-]+)\"?:\s*(\w+)", x)
+            if not m:
+                break
+            perms.append(m.group(2))
+        if not perms or any(v != "read" for v in perms):
+            bad.append("%d: GITHUB_TOKEN reaches a job with no read-only permissions block" % (n + 1))
+        continue
     if re.search(r"secrets\.\w*TOKEN", l) and not re.search(r"github\.event_name == '(schedule|push)'", l):
         bad.append("%d: a *TOKEN secret reaches a pull_request run" % (n + 1))
 top, inside = {}, False
@@ -1249,9 +1267,10 @@ fi
 # ci.yml runs integration on the full tier only (ci-template v1.67): a pull
 # request only when labelled ci:full, never a docs-only one, and CI Gate reads
 # it as `full`. The dispatch term admits main alone (#159: no ci/deps-bump).
+# v1.76: and a pull request only when its diff touches INTEGRATION_PATTERN.
 it_if=$(awk '/^  integration:$/ { j = 1; next } j && /^    if:/ { sub(/^    if: /, ""); print; exit }' <<<"$ci")
 # shellcheck disable=SC2016 # the expression is ci.yml's literal text
-want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' }}'
+want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
 # shellcheck disable=SC2016
 if [ "$it_if" = "$want_if" ] && grep -qF '          check integration "${{ needs.integration.result }}" full' <<<"$ci"; then
 	pass "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full"
