@@ -378,6 +378,11 @@ def main():
             ("F8 pull_request_target with a red %s never cancels" % red_job, dict(event="pull_request_target", failed=(red_job,)), False),
             ("F9 pull_request with a red preflight cancels", dict(event="pull_request", failed=("preflight",)), True),
         ]
+        if "lint" in watched:
+            fcases += [
+                ("F11 pull_request with a red lint cancels", dict(event="pull_request", failed=("lint",)), True),
+                ("F12 push with a red lint never cancels", dict(event="push", failed=("lint",)), False),
+            ]
         for name, kw, want in fcases:
             got = runs(cexpr, **kw)
             ok = got == want
