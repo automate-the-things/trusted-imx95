@@ -13,14 +13,35 @@
 #     and imx-sm's DEV_SM_PD_* (devices/MIMX95/sm/dev_sm_power.h);
 #   - every PD_* the cfg or a *-grants.txt beside the map names is the sm_pd of
 #     exactly one row (UNMAPPED);
-#   - each owner is M7, AP-S, AP-NS or SM and agrees with the grants files
-#     beside the map (OWNER): <agent>-grants.txt is the agent's list (m7 is M7,
-#     ap-s is AP-S). A list "names" a slice when one of its lines starts with
-#     the slice's PD_x, or with x itself granted OWNER. A named slice must be
-#     owned by that list's agent; a slice owned by an agent that has a list
-#     must be named in it, and an M7 slice by a PD_x line with start=1 and
-#     stop=2 (the M7 LM powers its own domain up and down);
+#   - each owner is M7, AP-S, AP-NS or SM and is the agent the cfg itself
+#     gives the slice to (OWNER, see "Owners from the cfg" below);
+#   - each owner also agrees with the grants files beside the map (OWNER):
+#     <agent>-grants.txt is the agent's list (m7 is M7, ap-s is AP-S). A list
+#     "names" a slice when one of its lines starts with the slice's PD_x, or
+#     with x itself granted OWNER. A named slice must be owned by that list's
+#     agent; a slice owned by an agent that has a list must be named in it, and
+#     an M7 slice by a PD_x line with start=1 and stop=2 (the M7 LM powers its
+#     own domain up and down);
 #   - each row's cite is IMX95RM-r7:p<page>[,p<page>...] (CITE).
+# The resets and isolation columns are free text for the reader and are not
+# parsed; `unknown` there says the manual does not place a control in one
+# slice (docs/system-manager-config/power-domain-map.md).
+#
+# Owners from the cfg. The cfg is read the way configs/configtool.pl of the
+# pinned imx-sm reads it (load_file, do_substitutions, get_perms): `#` to the
+# end of a line is dropped, a trailing `\` joins the next line, commas are
+# blanks, `include <file>` is replaced by that file (path from the including
+# file's directory; a missing one stops the check), and a `NAME: text` line
+# defines NAME, expanded recursively in every later line (the device files
+# define the resources, e.g. `NETC0: PD_NETC, ...`; the always-on slices are
+# defined empty, so no line can grant them). Then:
+#   - a line of an SCMI_AGENT block (up to the next SCMI_AGENT or LM line)
+#     whose expansion holds pd=<p>, or else api=<p>, with <p> not none, gives
+#     that agent every PD_x of the expansion: the agent's SCMI power-domain
+#     rights;
+#   - a `PD_x ... start=/stop=` line of an LM block (the LM powers x when it
+#     starts or stops) gives x to the LM's first SCMI agent, if it has one;
+#   - a slice no agent gets is SM's, and a slice two agents get fails.
 # No grants file beside the map is an error: an owner checked against nothing
 # proves nothing. Host side only.
 set -euo pipefail
@@ -87,29 +108,148 @@ pds() {
 
 # names <grants file> <sm_pd>: the list names the slice (see the header).
 names() {
-	local l bare=${2#PD_} f
+	local l bare=${2#PD_} -
+	local -a w
+	set -f
 	while IFS= read -r l || [ -n "$l" ]; do
 		l=${l%%#*}
-		l=$(printf '%s' "$l" | tr -s '[:space:]' ' ')
-		l=${l# }
-		f=${l%% *}
-		[ "$f" != "$2" ] || return 0
-		if [ "$f" = "$bare" ] && [[ $l =~ ^[^\ ]+\ OWNER([ ,]|$) ]]; then return 0; fi
+		# shellcheck disable=SC2206 # split on blanks; globbing is off (set -f)
+		w=($l)
+		[ "${#w[@]}" -gt 0 ] || continue
+		[ "${w[0]}" != "$2" ] || return 0
+		if [ "${w[0]}" = "$bare" ] && [[ ${w[1]:-} == OWNER || ${w[1]:-} == OWNER,* ]]; then return 0; fi
 	done <"$1"
 	return 1
 }
 
 # m7_powers <grants file> <sm_pd>: a "<sm_pd> ... start=1 ... stop=2" line.
 m7_powers() {
-	local l
+	local l x start stop -
+	local -a w
+	set -f
 	while IFS= read -r l || [ -n "$l" ]; do
 		l=${l%%#*}
-		l=$(printf '%s' "$l" | tr -s '[:space:]' ' ')
-		l=${l# }
-		[ "${l%% *}" = "$2" ] || continue
-		if [[ $l =~ [\ ,]start=1([ ,]|$) ]] && [[ $l =~ [\ ,]stop=2([ ,]|$) ]]; then return 0; fi
+		# shellcheck disable=SC2206 # split on blanks and commas; globbing is off (set -f)
+		w=(${l//,/ })
+		[ "${w[0]:-}" = "$2" ] || continue
+		start=0 stop=0
+		for x in "${w[@]:1}"; do
+			[ "$x" != start=1 ] || start=1
+			[ "$x" != stop=2 ] || stop=1
+		done
+		[ "$start$stop" != 11 ] || return 0
 	done <"$1"
 	return 1
+}
+
+# cfg_lines <file> [depth]: the cfg's lines as configtool reads them (see the
+# header), includes replaced, one space between words, empty lines dropped.
+cfg_lines() {
+	local f=$1 depth=${2:-0} l line="" w -
+	set -f
+	[ "$depth" -le 8 ] || die "includes nested deeper than 8 at ${f##*/}"
+	[ -r "$f" ] && [ -f "$f" ] || die "cannot read ${f##*/} (included or given)"
+	while IFS= read -r l || [ -n "$l" ]; do
+		l=${l%%#*}
+		l=${l%$'\r'}
+		if [[ $l == *\\ ]]; then
+			line+="${l%\\} "
+			continue
+		fi
+		line+=$l
+		# shellcheck disable=SC2206 # split on blanks; globbing is off (set -f)
+		w=(${line//,/ })
+		line=""
+		[ "${#w[@]}" -gt 0 ] || continue
+		if [ "${w[0]}" = include ]; then
+			[ "${#w[@]}" -eq 2 ] || die "${f##*/}: include takes one file"
+			cfg_lines "$(dirname "$f")/${w[1]}" $((depth + 1))
+			continue
+		fi
+		printf '%s\n' "${w[*]}"
+	done <"$f"
+}
+
+# expand <word>: appends the word, or what its define expands to, to exp[].
+declare -A defs=() busy=()
+exp=()
+expand() {
+	local t=$1 w -
+	set -f
+	if [ -n "${defs[$t]+set}" ] && [ -z "${busy[$t]+set}" ]; then
+		busy[$t]=1
+		# shellcheck disable=SC2086 # split on blanks; globbing is off (set -f)
+		for w in ${defs[$t]}; do expand "$w"; done
+		unset 'busy[$t]'
+	else
+		exp+=("$t")
+	fi
+}
+
+# cfg_owners <cfg>: fills cfg_owner[PD_x] with the agents the cfg gives the
+# slice to (see the header), space separated.
+declare -A cfg_owner=()
+give() {
+	case " ${cfg_owner[$1]:-} " in
+	*" $2 "*) ;;
+	*) cfg_owner[$1]+="$2 " ;;
+	esac
+}
+cfg_owners() {
+	local lines lm="" agent="" first x p api
+	local -a w
+	local -A lm_first=() lm_pds=()
+	lines=$(cfg_lines "$1")
+	while read -ra w; do
+		first=${w[0]}
+		if [[ $first == *: ]]; then
+			defs[${first%:}]="${w[*]:1}"
+			continue
+		fi
+		if [[ $first =~ ^LM[0-9]*$ ]]; then
+			lm=$first agent=""
+			continue
+		fi
+		if [[ $first =~ ^SCMI_AGENT[0-9]*$ ]]; then
+			agent=$first
+			for x in "${w[@]:1}"; do
+				if [[ $x == name=* ]]; then
+					agent=${x#name=}
+					agent=${agent//\"/}
+				fi
+			done
+			[ -n "${lm_first[lm:$lm]+set}" ] || lm_first[lm:$lm]=$agent
+			continue
+		fi
+		if [[ $first == PD_* ]]; then
+			for x in "${w[@]:1}"; do
+				if [[ $x == start=* || $x == stop=* ]]; then
+					lm_pds[lm:$lm]+="$first "
+					break
+				fi
+			done
+		fi
+		[ -n "$agent" ] || continue
+		exp=()
+		for x in "${w[@]}"; do expand "$x"; done
+		p="" api=""
+		for x in "${exp[@]}"; do
+			case $x in
+			pd=*) p=${x#pd=} ;;
+			api=*) api=${x#api=} ;;
+			esac
+		done
+		[ -n "$p" ] || p=$api
+		[ -n "$p" ] && [ "$p" != none ] || continue
+		for x in "${exp[@]}"; do
+			[[ ! $x =~ ^PD_[A-Za-z0-9_]+$ ]] || give "$x" "$agent"
+		done
+	done <<<"$lines"
+	for x in "${!lm_pds[@]}"; do
+		[ -n "${lm_first[$x]+set}" ] || continue
+		read -ra w <<<"${lm_pds[$x]}"
+		for p in "${w[@]}"; do give "$p" "${lm_first[$x]}"; done
+	done
 }
 
 if [ "${1:-}" = "--print" ]; then
@@ -208,6 +348,24 @@ while IFS= read -r pd; do
 	[ -n "${pd_rows[$pd]+set}" ] || { echo "pd-map: UNMAPPED $pd (named in ${cfg##*/} or a grants file) has no row"; bad=1; }
 done < <({ pds "$cfg"; for g in "${grants[@]}"; do pds "$g"; done; } | LC_ALL=C sort -u)
 
+# The owners are the ones the cfg gives the slices to.
+cfg_owners "$cfg"
+mapfile -t mapped < <(printf '%s\n' "${!owner_of[@]}" | LC_ALL=C sort)
+for pd in "${mapped[@]}"; do
+	[ -n "$pd" ] || continue
+	owner=${owner_of[$pd]}
+	read -ra by <<<"${cfg_owner[$pd]:-}"
+	if [ "${#by[@]}" -gt 1 ]; then
+		echo "pd-map: OWNER $pd: ${cfg##*/} gives it to more than one agent (${by[*]})"
+		bad=1
+	elif [ "${#by[@]}" -eq 0 ]; then
+		[ "$owner" = SM ] || { echo "pd-map: OWNER $pd is $owner in the map, but ${cfg##*/} gives it to no agent (SM)"; bad=1; }
+	elif [ "$owner" != "${by[0]}" ]; then
+		echo "pd-map: OWNER $pd is $owner in the map, but ${cfg##*/} gives it to ${by[0]}"
+		bad=1
+	fi
+done
+
 # The owners agree with the grants files.
 for g in "${grants[@]}"; do
 	agent=$(agent_of "$g")
@@ -230,4 +388,4 @@ if [ "$bad" = 1 ]; then
 	echo "pd-map: FAILED"
 	exit 1
 fi
-echo "pd-map: OK (${#seen_idx[@]} slices, owners checked against ${#grants[@]} grants files)"
+echo "pd-map: OK (${#seen_idx[@]} slices, owners checked against ${cfg##*/} and ${#grants[@]} grants files)"
