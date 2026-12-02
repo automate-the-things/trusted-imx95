@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Offline check that the IMA policy parses under the pinned kernel's rule grammar.
 
-Issue #346, part of the hsm-self-defence row (#26), on the IMA log of #284.
+Issue #346, part of the ima-policy-check doc, on the IMA log of #284.
 It reads the policy file and the kernel config fragment only; it changes
-neither and loads nothing into a kernel. docs/hsm-self-defence/ima-policy-check.md
+neither and loads nothing into a kernel. the ima-policy-check doc
 gives the sources, the checks and the grammar entries left unsettled.
 
 The grammar below comes from linux-imx tag lf-6.18.37-2.1.0, commit
@@ -302,7 +302,7 @@ def check_value(r, n, key, op, val, rule):
     elif kind in ("unsettled", "lsm"):
         what = "LSM label" if kind == "lsm" else "value"
         r.out("INFO", "option", n, f"{tok}: the {what} is not checked offline "
-              "(unsettled, docs/hsm-self-defence/ima-policy-check.md)")
+              "(unsettled, the ima-policy-check doc)")
     return {flag} if flag else set()
 
 
