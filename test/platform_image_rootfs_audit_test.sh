@@ -9,7 +9,9 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 AUD="$ROOT/scripts/platform-image-rootfs-audit.py"
-UNIT="$ROOT/platform-image/recipes-security/xkmsd/files/xkmsd.service"
+UNIT_REL=platform-image/recipes-security/xkmsd/files/xkmsd.service
+UNIT="$ROOT/$UNIT_REL"
+RECIPE=platform-image/recipes-security/xkmsd/xkmsd_git.bb
 MK="$TMP_ROOT/mk.py"
 
 for tool in python3 openssl; do
@@ -67,7 +69,8 @@ f("bin/busybox", ELF, 0o755)
 ln("bin/sh", "busybox")
 f("usr/bin/xkmsd", ELF, 0o755)
 f("usr/lib/systemd/system/xkmsd.service", unit)
-ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
+ln("etc/systemd/system/multi-user.target.wants/tee-supplicant.service",
+   "/usr/lib/systemd/system/tee-supplicant.service")
 f("etc/xkms/xkmsd.yaml", b"log:\n  level: info\n", 0o640, 0, 999)
 # A binary that carries the OpenSSH header as a string, as ssh-keygen does.
 f("usr/lib/libfake.so", ELF + b"\n" + key_header("OPENSSH ") + b"\n", 0o755)
@@ -113,8 +116,8 @@ for mut in muts:
             f("etc/ssh/sshd_config.d/10-local.conf", b"PasswordAuthentication no\n")
             f("etc/ssh/sshd_config", b"Include sshd_config.d/*.conf\nPasswordAuthentication yes\n"
               b"KbdInteractiveAuthentication no\n")
-    elif name == "xkmsd-disabled":
-        del entries["etc/systemd/system/multi-user.target.wants/xkmsd.service"]
+    elif name == "xkmsd-enabled":
+        ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
     elif name == "unit-differs":
         f("usr/lib/systemd/system/xkmsd.service", unit + b"# changed\n")
     elif name == "dropin":
@@ -160,9 +163,10 @@ mk clean.tar
 audit --tar "$TMP_ROOT/clean.tar" --repo "$ROOT"
 check "a clean production rootfs passes every check, the unit identical to the repo's" 0 \
 	"PASS setuid:" "PASS accounts:" "PASS debug-tools:" "PASS private-keys:" "PASS world-writable:" \
-	"PASS ownership:" "PASS sshd: no OpenSSH server" "PASS units: xkmsd.service enabled" \
+	"PASS ownership:" "PASS sshd: no OpenSSH server" \
+	"PASS units: xkmsd.service installed, not enabled as $RECIPE sets SYSTEMD_AUTO_ENABLE \"disable\"" \
 	"identical to platform-image/recipes-security/xkmsd/files/xkmsd.service" "PASS xkmsd-perms:" \
-	"INFO units: enabled: multi-user.target.wants/xkmsd.service" "INFO accounts: login shell root: /bin/sh" \
+	"INFO units: enabled: multi-user.target.wants/tee-supplicant.service" "INFO accounts: login shell root: /bin/sh" \
 	"SUMMARY rootfs-audit: PASS"
 [[ $OUT == *"libfake.so"* ]] && fail "a binary holding the OpenSSH header string is not a key" "$OUT"
 
@@ -245,9 +249,36 @@ audit --tar "$TMP_ROOT/sshd-include.tar"
 check "an Include read first wins over a later line of sshd_config" 0 "PasswordAuthentication no" "PASS sshd:"
 
 # h. enabled units and the xkmsd unit.
-mk disabled.tar xkmsd-disabled
-audit --tar "$TMP_ROOT/disabled.tar"
-check "xkmsd.service not enabled fails" 1 "FAIL units: xkmsd.service is not enabled"
+# The image enables xkmsd.service exactly when the recipe's SYSTEMD_AUTO_ENABLE
+# says "enable": the repository's recipe says "disable"; a copy of the
+# repository whose recipe says "enable" proves the other direction.
+# shellcheck disable=SC2016 # ${PN} is BitBake's, matched literally
+[[ $(<"$ROOT/$RECIPE") == *'SYSTEMD_AUTO_ENABLE:${PN} = "disable"'* ]] ||
+	fail "the test assumes $RECIPE sets SYSTEMD_AUTO_ENABLE disable"
+repo_with() { # DIR VALUE: a repository copy holding the unit and a recipe set to VALUE
+	mkdir -p "$1/${UNIT_REL%/*}"
+	cp "$UNIT" "$1/$UNIT_REL"
+	python3 - "$ROOT/$RECIPE" "$1/$RECIPE" "$2" <<'PY'
+import re, sys
+src, dst, value = sys.argv[1:]
+body = open(src, encoding="utf-8").read()
+body, n = re.subn(r'^(SYSTEMD_AUTO_ENABLE:\$\{PN\} = )"disable"', r'\1"%s"' % value, body, flags=re.M)
+assert n == 1, n
+open(dst, "w", encoding="utf-8").write(body)
+PY
+}
+repo_with "$TMP_ROOT/repo-enable" enable
+mk enabled.tar xkmsd-enabled
+audit --tar "$TMP_ROOT/enabled.tar"
+check "xkmsd.service enabled while the recipe says disable fails" 1 \
+	"FAIL units: xkmsd.service is enabled (/etc/systemd/system/multi-user.target.wants/xkmsd.service); $RECIPE sets SYSTEMD_AUTO_ENABLE \"disable\""
+audit --tar "$TMP_ROOT/clean.tar" --repo "$TMP_ROOT/repo-enable"
+check "xkmsd.service not enabled while the recipe says enable fails" 1 \
+	"FAIL units: xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); $RECIPE sets SYSTEMD_AUTO_ENABLE \"enable\""
+audit --tar "$TMP_ROOT/enabled.tar" --repo "$TMP_ROOT/repo-enable"
+check "xkmsd.service enabled as the recipe says enable passes" 0 \
+	"PASS units: xkmsd.service enabled as $RECIPE sets SYSTEMD_AUTO_ENABLE \"enable\"" \
+	"INFO units: enabled: multi-user.target.wants/xkmsd.service"
 mk differs.tar unit-differs
 audit --tar "$TMP_ROOT/differs.tar"
 check "a changed unit is not compared without --repo" 0 "INFO units: /usr/lib/systemd/system/xkmsd.service not compared (no --repo)"
@@ -305,6 +336,14 @@ audit --tar "$TMP_ROOT/empty.tar"
 check "an archive with no member exits 2" 2 "the archive has no member"
 audit --tar "$TMP_ROOT/clean.tar" --repo "$TMP_ROOT/nobin"
 check "a --repo without the xkmsd unit exits 2" 2 "no platform-image/recipes-security/xkmsd/files/xkmsd.service"
+mkdir -p "$TMP_ROOT/repo-norecipe/${UNIT_REL%/*}"
+cp "$UNIT" "$TMP_ROOT/repo-norecipe/$UNIT_REL"
+audit --tar "$TMP_ROOT/clean.tar" --repo "$TMP_ROOT/repo-norecipe"
+check "a --repo without the xkmsd recipe exits 2" 2 "cannot read the xkmsd recipe"
+repo_with "$TMP_ROOT/repo-odd" maybe
+audit --tar "$TMP_ROOT/clean.tar" --repo "$TMP_ROOT/repo-odd"
+check "a recipe SYSTEMD_AUTO_ENABLE neither enable nor disable exits 2" 2 \
+	"SYSTEMD_AUTO_ENABLE \"maybe\" is neither enable nor disable"
 run python3 "$AUD" --help
 check "--help prints the usage" 0 "usage: platform-image-rootfs-audit.py"
 

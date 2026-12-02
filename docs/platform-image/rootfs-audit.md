@@ -61,7 +61,7 @@ characters escaped; file contents are never printed.
 | e. `world-writable` | a regular file is world-writable, or a directory is world-writable without the sticky bit | hardening-survey section 7 (read-only root); a writable file or directory lets any process replace what another runs |
 | f. `ownership` | a member's uid has no `/etc/passwd` entry or its gid no `/etc/group` entry, or either file is missing | the accounts the image defines (base-passwd, the `useradd` lines in xkmsd_git.bb) |
 | g. `sshd` | an OpenSSH `sshd` is present and its effective global configuration has `PasswordAuthentication yes`, `KbdInteractiveAuthentication yes` with `UsePAM yes`, or `PermitRootLogin yes` with either; its presence and settings are INFO | trusted-imx95-image.bb installs no ssh server |
-| h. `units` | `xkmsd.service` is not enabled (no link under `etc/systemd/system/*.wants/` or `*.requires/`) or is masked; no `xkmsd.service` unit file; with `--repo`, the unit differs from `platform-image/recipes-security/xkmsd/files/xkmsd.service` or a drop-in (`xkmsd.service.d/`) exists. Every enabled unit is INFO | docs/SPEC.md `platform-image` (the board runs xkmsd); hardening-survey section 8 (the sandbox the unit carries) |
+| h. `units` | the image does not match `SYSTEMD_AUTO_ENABLE` in `xkmsd_git.bb`: with `"disable"`, `xkmsd.service` is enabled (a link under `etc/systemd/system/*.wants/` or `*.requires/`); with `"enable"`, it is not; `xkmsd.service` is masked; no `xkmsd.service` unit file; with `--repo`, the unit differs from `platform-image/recipes-security/xkmsd/files/xkmsd.service` or a drop-in (`xkmsd.service.d/`) exists. The recipe is read from `--repo`, or from the checkout holding the script; a missing recipe or a value other than `enable`/`disable` exits 2. Every enabled unit is INFO | docs/SPEC.md `platform-image` (the board runs xkmsd); xkmsd_git.bb (`SYSTEMD_AUTO_ENABLE`); hardening-survey section 8 (the sandbox the unit carries) |
 | i. `xkmsd-perms` | `/usr/bin/xkmsd` or `/etc/xkms` is missing, or it or anything under `/etc/xkms` is owned by a uid other than 0, group-writable or world-writable | xkmsd_git.bb `do_install` (0755 binary, `/etc/xkms` 0750 root:xkmsd, `xkmsd.yaml` 0640) |
 
 The sshd configuration is read as `sshd` reads it: the first value of an
@@ -81,12 +81,15 @@ D-Bus launch helper, `unix_chkpwd`); each one then FAILs until the owner
 decides (#14), and an entry goes into `SETUID_ALLOW` in the script with its
 reason.
 
-## Known result on today's recipes
+## xkmsd installed but not enabled, on purpose
 
-`xkmsd_git.bb` sets `SYSTEMD_AUTO_ENABLE = "disable"`: the unit is installed
-disabled until the enclave backend exists. Check h therefore FAILs
-("xkmsd.service is not enabled") on an image built from today's recipes. That
-is the recipe's own choice, recorded here; this audit does not change it.
+`xkmsd_git.bb` sets `SYSTEMD_AUTO_ENABLE:${PN} = "disable"`: the daemon
+refuses to start until an enclave backend exists, so the unit is installed
+disabled (Tenant ruling 2026-11-29), and the image-build row flips that one
+line later. Check h follows the recipe rather than a fixed rule: today it
+passes when `xkmsd.service` is installed and not enabled, and fails if
+something enables it anyway; once the recipe says `"enable"`, it fails when
+the unit is not enabled.
 
 ## What it does not check
 
