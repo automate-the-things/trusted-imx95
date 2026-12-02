@@ -198,6 +198,24 @@ check "mode 0, a map with only the memory-map header: exit 2, not PASS" 2 "trunc
 run chk --mode 0 --map "$T/truncated.map"
 check "mode 0, a map cut off before any input section: exit 2, not PASS" 2 "truncated or empty map"
 
+# A zero-byte image holds no strings either way: exit 2, never a PASS.
+: >"$T/empty.bin"
+mkdir -p "$T/zero-tree/build/cfg"
+cp "$T/clean.map" "$T/zero-tree/build/cfg/m33_image.map"
+cp "$T/clean.elf" "$T/zero-tree/build/cfg/m33_image.elf"
+: >"$T/zero-tree/build/cfg/m33_image.bin"
+# no_pass <name>: fails the test if the last output holds a PASS line.
+no_pass() {
+	if [[ "$OUT" == *"PASS"* ]]; then fail "$1" "$OUT"; else pass "$1"; fi
+}
+run chk --mode 0 --bin "$T/empty.bin"
+check "mode 0, a zero-byte --bin: exit 2" 2 "empty.bin: empty file (0 bytes), not a build output"
+no_pass "mode 0, a zero-byte --bin: no PASS line"
+run chk --mode 0 --tree "$T/zero-tree" --config cfg
+check "mode 0, a zero-byte m33_image.bin under --tree: exit 2" 2 \
+	"m33_image.bin: empty file (0 bytes), not a build output"
+no_pass "mode 0, a zero-byte m33_image.bin under --tree: no PASS line"
+
 run chk --lock "$T/lock2" --tree "$T/empty-tree"
 check "--tree with none of the three files: exit 2" 2 "no m33_image.map, .elf or .bin"
 

@@ -275,12 +275,17 @@ def string_evidence(data):
 
 
 def read_file(path, binary):
+    """The file's content; a zero-byte file is an InputError, since it holds
+    no evidence either way and would read as an image without monitor code."""
     try:
         with open(path, "rb" if binary else "r",
                   **({} if binary else {"encoding": "utf-8", "errors": "replace"})) as fh:
-            return fh.read()
+            data = fh.read()
     except OSError as err:
         raise InputError(f"{path}: {err.strerror or err}") from err
+    if not data:
+        raise InputError(f"{path}: empty file (0 bytes), not a build output")
+    return data
 
 
 def ordered(found):

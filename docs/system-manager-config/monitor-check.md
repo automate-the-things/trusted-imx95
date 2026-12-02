@@ -35,6 +35,8 @@ What it does not prove:
 - That a mode 1 build differs from a mode 2 build. Both link the same monitor objects; the check cannot tell
   them apart, and reports the mode the lock or `--mode` names.
 - That a stripped ELF is clean: without `.symtab` the check stops with exit 2 rather than pass.
+- That an empty input is clean: a zero-byte map, ELF or image, named or found under `--tree`, stops the check
+  with exit 2 rather than pass.
 - The compile-line check of survey section 4.2 item 2 is **not done**. `scripts/sm-build.sh` does not pass `V=1`,
   so the build log has no compiler command lines to read. Items 3, 4 and 5 of that section are the three input
   checks here.
@@ -99,7 +101,7 @@ and covers: mode 2 with the monitor in all three inputs; a clean mode 0 build; m
 a monitor symbol only, a command string only and test objects only; the 20-name cap; mode 2 with no monitor; map and
 ELF disagreeing; objects that are only discarded, only `LOAD` lines or only in debug sections; the mode from a mode 0
 and a mode 2 lock; `--tree`; and exit 2 for a missing build directory, a truncated ELF, an ELF64 file, a missing file,
-a file that is not a map, a map cut off after its memory-map header (which at mode 0 would otherwise read as clean), an empty tree, `--tree` with `--elf`, no input, an unknown option and mode 3.
+a file that is not a map, a map cut off after its memory-map header (which at mode 0 would otherwise read as clean), a zero-byte image given with `--bin` or found under `--tree`, an empty tree, `--tree` with `--elf`, no input, an unknown option and mode 3.
 
 ## 5. The real read
 
