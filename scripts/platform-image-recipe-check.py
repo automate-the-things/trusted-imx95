@@ -1,0 +1,640 @@
+#!/usr/bin/env python3
+"""platform-image-recipe-check: the layer's own recipes fetch only what they
+name, pinned, with a licence (offline; docs/platform-image/recipe-check.md).
+
+Reads the .bb and .bbappend files the BBFILES globs of the layer's
+conf/layer.conf select, and the files they require or include from the layer,
+as text. It never runs bitbake, never fetches and sets no licence policy.
+
+Checks, one output line each, `PASS|FAIL|INFO <check> <file>: <detail>`:
+  local-file        every file:// entry is in the recipe's search path
+  unused-file       a file under a recipe's files/ or ${BPN}/ that no SRC_URI
+                    names (INFO only)
+  require           every require resolves (include: INFO when it does not)
+  git-pin           git:// entries: protocol=https, a 40-hex SRCREV, no AUTOREV
+  archive-checksum  no http://; every https:// archive has a sha256sum
+  licence           every .bb has LICENSE and, unless CLOSED, LIC_FILES_CHKSUM
+                    with md5= or sha256=; no bbappend changes LICENSE
+The last line is `SUMMARY platform-image-recipe-check: PASS|FAIL`.
+
+Exit status: 0 on PASS, 1 on any FAIL, 2 on a usage error or on input the
+check cannot read (inline python in a value a rule reads, an :remove of
+SRC_URI, a fetcher it does not know); the message names the file:line.
+"""
+
+import argparse
+import glob
+import os
+import re
+import sys
+
+TOOL = "platform-image-recipe-check"
+
+# require paths that are not in this layer and are known to come from another
+# layer of the build (OE-core here). A require of any other missing path fails.
+UPSTREAM_REQUIRES = ("recipes-core/images/core-image-minimal.bb",)
+
+# OE-core's FILESPATH bases next to the recipe, in order: meta/classes-global/
+# base.bbclass line 75 at the manifest.lock commit (see the doc). The override
+# subdirectories base_set_filespath adds are not searched.
+FILESPATH_BASES = ("${BP}", "${BPN}", "files")
+
+# OE-core's SPECIAL_PKGSUFFIX (bitbake.conf), pruned from PN to give BPN.
+SPECIAL_PKGSUFFIX = ("-native", "-cross", "-initial", "-intermediate",
+                     "-crosssdk", "-cross-canadian")
+
+# Variables a rule reads. A conditional override, an :remove or inline python
+# on the first group cannot be read; on the second it is reported as INFO.
+STRICT_VAR = re.compile(r"^(SRC_URI|SRCREV(_[A-Za-z0-9_-]+)?|FILESEXTRAPATHS)$")
+LICENCE_VAR = re.compile(r"^(LICENSE|LIC_FILES_CHKSUM)$")
+# A python block naming one of these could change what a rule reads.
+PY_WATCH = re.compile(r"SRC_URI|SRCREV|LICENSE|LIC_FILES_CHKSUM|FILESEXTRAPATHS|FILESPATH|AUTOREV")
+
+ASSIGN_RE = re.compile(
+    r"^(?:export\s+)?(?P<var>[A-Za-z0-9_${}/.+-]+?)"
+    r"(?P<ovr>(?::[A-Za-z0-9_${}-]+)*)"
+    r"(?:\[(?P<flag>[^\]]+)\])?"
+    r"\s*(?P<op>\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)\s*"
+    r"(?P<q>[\"'])(?P<val>.*)(?P=q)\s*$")
+FUNC_RE = re.compile(r"^(?P<kw>(?:(?:python|fakeroot)\s+)*)(?P<name>[A-Za-z0-9_${}.:+-]*)\s*\(\s*\)\s*\{\s*$")
+DEF_RE = re.compile(r"^def\s+\w+\s*\(")
+DIRECTIVE_RE = re.compile(
+    r"^(inherit|inherit_defer|addtask|deltask|addhandler|EXPORT_FUNCTIONS|export|addpylib)\b")
+REQUIRE_RE = re.compile(r"^(require|include|include_all)\s+(\S.*?)\s*$")
+UNSET_RE = re.compile(r"^unset\s+(\S+)\s*$")
+VAR_REF = re.compile(r"\$\{([A-Za-z0-9_+.:-]+)\}")
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+HEX32 = re.compile(r"^[0-9a-f]{32}$")
+KNOWN_SCHEMES = ("file", "git", "gitsm", "https", "http")
+
+
+class Unreadable(Exception):
+    """Input the check cannot read; exit 2 naming where."""
+
+    def __init__(self, where, why):
+        super().__init__(f"{where}: {why}")
+        self.where = where
+        self.why = why
+
+
+class Assign:
+    def __init__(self, var, overrides, flag, op, value, where):
+        self.var = var
+        self.overrides = overrides
+        self.flag = flag
+        self.op = op
+        self.value = value
+        self.where = where
+
+
+class Recipe:
+    def __init__(self, path, layer):
+        self.path = path
+        self.layer = layer
+        self.rel = os.path.relpath(path, layer)
+        self.is_append = path.endswith(".bbappend")
+        base = os.path.basename(path)
+        stem = base[:-len(".bbappend")] if self.is_append else base[:-len(".bb")]
+        parts = stem.split("_")
+        pn = parts[0]
+        # bitbake's vars_from_file: name_version; a bbappend's % matches any
+        # version, so its PV is unknown. bitbake.conf's PV default is 1.0.
+        pv = parts[1] if len(parts) > 1 else "1.0"
+        if "%" in pv:
+            pv = None
+        bpn = pn
+        if bpn.startswith("nativesdk-"):
+            bpn = bpn[len("nativesdk-"):]
+        for suffix in SPECIAL_PKGSUFFIX:
+            if bpn.endswith(suffix):
+                bpn = bpn[:-len(suffix)]
+                break
+        self.names = {"PN": pn, "PV": pv, "BPN": bpn}
+        self.assigns = []
+        self.requires = []  # (kind, path text, where, resolved path or None, from_dir)
+        self.upstream = []  # upstream requires (path text, where)
+        self.infos = []  # (check, detail)
+        self.parsed = []
+
+    def where(self, path, line):
+        return f"{os.path.relpath(path, self.layer)}:{line}"
+
+
+def logical_lines(text):
+    """Joins backslash continuations; yields (first line number, text)."""
+    out = []
+    buf = None
+    start = 0
+    for number, raw in enumerate(text.split("\n"), 1):
+        if buf is None:
+            buf = ""
+            start = number
+        if raw.endswith("\\"):
+            buf += raw[:-1]
+            continue
+        buf += raw
+        out.append((start, buf))
+        buf = None
+    if buf is not None:
+        out.append((start, buf))
+    return out
+
+
+def read_text(path, where):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise Unreadable(where, f"cannot read {path}: {exc}") from exc
+
+
+def simple_expand(recipe, text, thisdir):
+    """Parse-time expansion of the names bitbake knows while parsing a file."""
+    text = text.replace("${THISDIR}", thisdir).replace("${LAYERDIR}", recipe.layer)
+    return text
+
+
+def parse_file(recipe, path, seen):
+    real = os.path.realpath(path)
+    if real in seen:
+        return
+    seen.add(real)
+    recipe.parsed.append(path)
+    thisdir = os.path.dirname(os.path.abspath(path))
+    lines = logical_lines(read_text(path, recipe.where(path, 0)))
+    i = 0
+    while i < len(lines):
+        number, line = lines[i]
+        i += 1
+        where = recipe.where(path, number)
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        func = FUNC_RE.match(line)
+        if func:
+            body = []
+            while i < len(lines) and lines[i][1].rstrip() != "}":
+                body.append(lines[i][1])
+                i += 1
+            i += 1
+            if "python" in func.group("kw").split():
+                name = func.group("name") or "()"
+                hit = PY_WATCH.search("\n".join(body))
+                if hit:
+                    raise Unreadable(where, f"python function {name} names {hit.group(0)}; the check cannot read what it does")
+                recipe.infos.append(("parse", f"python function {name} at {where} not read (it names no variable a rule reads)"))
+            continue
+        if DEF_RE.match(line):
+            while i < len(lines) and (not lines[i][1].strip() or lines[i][1][0] in " \t"):
+                i += 1
+            recipe.infos.append(("parse", f"python def at {where} not read"))
+            continue
+        req = REQUIRE_RE.match(stripped)
+        if req:
+            kind, text = req.group(1), req.group(2)
+            if "${@" in text:
+                raise Unreadable(where, f"inline python in the {kind} path")
+            text = simple_expand(recipe, text, thisdir)
+            text = expand(recipe, text, where, "the " + kind + " path")
+            resolved = None
+            if "${" not in text:
+                for base in ([text] if os.path.isabs(text) else [os.path.join(thisdir, text), os.path.join(recipe.layer, text)]):
+                    if os.path.isfile(base):
+                        resolved = base
+                        break
+            recipe.requires.append((kind, text, where, resolved))
+            if resolved:
+                parse_file(recipe, resolved, seen)
+            continue
+        unset = UNSET_RE.match(stripped)
+        if unset:
+            if STRICT_VAR.match(unset.group(1)) or LICENCE_VAR.match(unset.group(1)):
+                raise Unreadable(where, f"unset {unset.group(1)}")
+            continue
+        m = ASSIGN_RE.match(stripped)
+        if m:
+            var = m.group("var")
+            overrides = [o for o in m.group("ovr").split(":") if o]
+            flag = m.group("flag")
+            value = m.group("val")
+            strict = STRICT_VAR.match(var)
+            if strict and flag is None and overrides not in ([], ["append"], ["prepend"]):
+                raise Unreadable(where, f"{var}:{':'.join(overrides)}: the check reads no override or :remove of {var}")
+            if (strict or LICENCE_VAR.match(var)) and "${@" in value:
+                raise Unreadable(where, f"inline python ${{@...}} in {var}")
+            if "${@" in value:
+                recipe.infos.append(("parse", f"${{@...}} in {var} at {where} not read (no rule reads {var})"))
+            if LICENCE_VAR.match(var) and overrides and not recipe.is_append:
+                recipe.infos.append(("licence", f"{var}:{':'.join(overrides)} at {where} not checked (an override)"))
+            recipe.assigns.append(Assign(var, overrides, flag, m.group("op"),
+                                         simple_expand(recipe, value, thisdir), where))
+            continue
+        if DIRECTIVE_RE.match(stripped):
+            continue
+        raise Unreadable(where, f"a line the check cannot read: {stripped[:80]}")
+
+
+def segments(recipe, var):
+    """The (text, Assign) pieces of var's value in this recipe, or None when
+    the recipe never sets it. Overrides other than append/prepend are left out."""
+    base = None
+    weak = None
+    pre = []
+    app = []
+    for a in recipe.assigns:
+        if a.var != var or a.flag is not None:
+            continue
+        if not a.overrides:
+            seg = (a.value, a)
+            if a.op in ("=", ":="):
+                base = [seg]
+            elif a.op == "?=":
+                if base is None:
+                    base = [seg]
+            elif a.op == "??=":
+                weak = [seg]
+            elif a.op in ("+=", ".="):
+                sep = " " if a.op == "+=" else ""
+                base = (base or weak or []) + [(sep + a.value, a)]
+            else:  # =+ and =.
+                sep = " " if a.op == "=+" else ""
+                base = [(a.value + sep, a)] + (base or weak or [])
+        elif a.overrides == ["append"]:
+            app.append((a.value, a))
+        elif a.overrides == ["prepend"]:
+            pre.insert(0, (a.value, a))
+    if base is None:
+        base = weak
+    if base is None and not pre and not app:
+        return None
+    return pre + (base or []) + app
+
+
+def plain_value(recipe, var):
+    segs = segments(recipe, var)
+    if segs is None:
+        return None
+    return "".join(t for t, _ in segs)
+
+
+def flag_value(recipe, var, flag):
+    value = None
+    for a in recipe.assigns:
+        if a.var == var and a.flag == flag and not a.overrides:
+            value = a
+    return value
+
+
+def expand(recipe, text, where, context, depth=0, unexpanded=None):
+    """Expands ${NAME} from the file name and the recipe's own plain values;
+    leaves any other reference and records an INFO line for it."""
+    if "${@" in text:
+        raise Unreadable(where, f"inline python ${{@...}} reaches {context}")
+    record = unexpanded is None
+    if record:
+        unexpanded = set()
+
+    def sub(match):
+        name = match.group(1)
+        value = None
+        if depth < 10 and not name.startswith("THISDIR"):
+            value = plain_value(recipe, name)
+            if value is None and name == "BP":
+                bpn = plain_value(recipe, "BPN") or recipe.names["BPN"]
+                pv = plain_value(recipe, "PV") or recipe.names["PV"]
+                value = f"{bpn}-{pv}" if pv is not None else None
+            if value is None:
+                value = recipe.names.get(name)
+        if value is None:
+            unexpanded.add(name)
+            return match.group(0)
+        return expand(recipe, value, where, context, depth + 1, unexpanded)
+
+    out = VAR_REF.sub(sub, text)
+    if record:
+        for name in sorted(unexpanded):
+            info = ("expand", f"${{{name}}} in {context} at {where} left unexpanded (not set in the recipe)")
+            if info not in recipe.infos:
+                recipe.infos.append(info)
+    return out
+
+
+def split_entry(entry):
+    url, _, rest = entry.partition(";")
+    params = {}
+    for p in rest.split(";") if rest else []:
+        k, _, v = p.partition("=")
+        params[k] = v
+    scheme, sep, body = url.partition("://")
+    if not sep:
+        scheme, body = "", url
+    return scheme, body, params
+
+
+def src_entries(recipe):
+    """[(entry, Assign)] of SRC_URI, expanded."""
+    out = []
+    for text, a in segments(recipe, "SRC_URI") or []:
+        for entry in expand(recipe, text, a.where, "SRC_URI").split():
+            out.append((entry, a))
+    return out
+
+
+class Checker:
+    def __init__(self, layer):
+        self.layer = layer
+        self.lines = []
+        self.failed = False
+        self.referenced = set()
+
+    def emit(self, status, check, rel, detail):
+        if status == "FAIL":
+            self.failed = True
+        self.lines.append(f"{status} {check} {rel}: {detail}")
+
+    def show(self, path):
+        return os.path.relpath(path, self.layer)
+
+    def search_dirs(self, recipe):
+        dirs = []
+        fep = segments(recipe, "FILESEXTRAPATHS")
+        for text, a in fep or []:
+            for d in expand(recipe, text, a.where, "FILESEXTRAPATHS").split(":"):
+                d = d.strip()
+                if d and d != "__default":
+                    dirs.append(os.path.normpath(d))
+        if not recipe.is_append:
+            here = os.path.dirname(recipe.path)
+            for b in FILESPATH_BASES:
+                d = expand(recipe, b, recipe.rel, "the FILESPATH base " + b)
+                dirs.append(os.path.normpath(os.path.join(here, d)))
+        return dirs
+
+    def check_local_file(self, recipe, entries):
+        files = [(e, a) for e, a in entries if split_entry(e)[0] == "file"]
+        if not files:
+            return
+        dirs = self.search_dirs(recipe)
+        shown = ", ".join(self.show(d) for d in dirs) or "(none)"
+        bad = 0
+        for entry, a in files:
+            _, name, _ = split_entry(entry)
+            found = None
+            candidates = [name] if os.path.isabs(name) else [os.path.join(d, name) for d in dirs if "${" not in d]
+            for c in candidates:
+                hits = glob.glob(c) if any(ch in name for ch in "*?[") else ([c] if os.path.exists(c) else [])
+                if hits:
+                    found = hits
+                    break
+            if found is None:
+                bad += 1
+                why = f" (${{...}} left unexpanded in {name})" if "${" in name else ""
+                self.emit("FAIL", "local-file", recipe.rel,
+                          f"file://{name} (SRC_URI, {a.where}) is in none of: {shown}{why}")
+                continue
+            for hit in found:
+                self.referenced.add(os.path.realpath(hit))
+        if not bad:
+            self.emit("PASS", "local-file", recipe.rel,
+                      f"{len(files)} file:// entr{'y' if len(files) == 1 else 'ies'} found in: {shown}")
+
+    def check_require(self, recipe):
+        if not recipe.requires:
+            return
+        bad = 0
+        for kind, text, where, resolved in recipe.requires:
+            if resolved:
+                continue
+            if text in UPSTREAM_REQUIRES:
+                recipe.upstream.append((text, where))
+                self.emit("INFO", "require", recipe.rel,
+                          f"{kind} {text} ({where}) is not in this layer; it is on the script's upstream list")
+            elif kind == "require":
+                bad += 1
+                self.emit("FAIL", "require", recipe.rel,
+                          f"require {text} ({where}) resolves neither next to the recipe nor from the layer root")
+            else:
+                self.emit("INFO", "require", recipe.rel,
+                          f"{kind} {text} ({where}) does not resolve; bitbake skips a missing include")
+        if not bad:
+            n = len(recipe.requires)
+            self.emit("PASS", "require", recipe.rel,
+                      f"{n} require/include line{'s' if n != 1 else ''} resolved or upstream")
+
+    def autorev(self, recipe):
+        return [a for a in recipe.assigns if "AUTOREV" in a.value or "AUTOREV" in a.var]
+
+    def check_git_pin(self, recipe, entries):
+        gits = [(e, a) for e, a in entries if split_entry(e)[0] in ("git", "gitsm")]
+        auto = self.autorev(recipe)
+        if not gits and not auto:
+            return
+        bad = 0
+        for a in auto:
+            bad += 1
+            self.emit("FAIL", "git-pin", recipe.rel, f"AUTOREV at {a.where} ({a.var}): an unpinned revision")
+        for entry, a in gits:
+            scheme, body, params = split_entry(entry)
+            url = f"{scheme}://{body}"
+            if params.get("protocol") != "https":
+                bad += 1
+                got = params.get("protocol")
+                self.emit("FAIL", "git-pin", recipe.rel,
+                          f"{url} ({a.where}) has {'protocol=' + got if got else 'no protocol='}, want protocol=https")
+            name = params.get("name")
+            var = f"SRCREV_{name}" if name else "SRCREV"
+            segs = segments(recipe, var)
+            if segs is None:
+                bad += 1
+                self.emit("FAIL", "git-pin", recipe.rel, f"{url} ({a.where}): {var} is not set in the recipe")
+            else:
+                last = segs[-1][1]
+                rev = expand(recipe, "".join(t for t, _ in segs), last.where, var).strip()
+                if not HEX40.match(rev):
+                    bad += 1
+                    self.emit("FAIL", "git-pin", recipe.rel,
+                              f"{url} ({a.where}): {var} = \"{rev}\" ({last.where}) is not 40 lowercase hex digits")
+            if params.get("nobranch") == "1" or "branch" in params:
+                which = "nobranch=1" if params.get("nobranch") == "1" else f"branch={params['branch']}"
+                self.emit("INFO", "git-pin", recipe.rel, f"{url} has {which}; the revision is {var}'s")
+        if not bad:
+            self.emit("PASS", "git-pin", recipe.rel,
+                      f"{len(gits)} git entr{'y' if len(gits) == 1 else 'ies'} with protocol=https and a 40-hex SRCREV")
+
+    def check_archive(self, recipe, entries):
+        nets = [(e, a) for e, a in entries if split_entry(e)[0] in ("http", "https")]
+        if not nets:
+            return
+        bad = 0
+        for entry, a in nets:
+            scheme, body, params = split_entry(entry)
+            url = f"{scheme}://{body}"
+            if scheme == "http":
+                bad += 1
+                self.emit("FAIL", "archive-checksum", recipe.rel, f"{url} ({a.where}) is http://, want https://")
+                continue
+            name = params.get("name")
+            flag = f"{name}.sha256sum" if name else "sha256sum"
+            fa = flag_value(recipe, "SRC_URI", flag)
+            if fa is None:
+                bad += 1
+                self.emit("FAIL", "archive-checksum", recipe.rel, f"{url} ({a.where}) has no SRC_URI[{flag}]")
+                continue
+            digest = expand(recipe, fa.value, fa.where, f"SRC_URI[{flag}]").strip()
+            if not HEX64.match(digest):
+                bad += 1
+                self.emit("FAIL", "archive-checksum", recipe.rel,
+                          f"SRC_URI[{flag}] ({fa.where}) is not 64 lowercase hex digits")
+        if not bad:
+            self.emit("PASS", "archive-checksum", recipe.rel,
+                      f"{len(nets)} https:// archive{'s' if len(nets) != 1 else ''} with a sha256sum")
+
+    def check_licence(self, recipe, entries):
+        if recipe.is_append:
+            changes = [a for a in recipe.assigns if a.var == "LICENSE"]
+            for a in changes:
+                self.emit("FAIL", "licence", recipe.rel, f"the bbappend changes LICENSE ({a.where})")
+            for a in recipe.assigns:
+                if a.var == "LIC_FILES_CHKSUM":
+                    self.emit("INFO", "licence", recipe.rel, f"the bbappend sets LIC_FILES_CHKSUM ({a.where})")
+            if not changes:
+                self.emit("PASS", "licence", recipe.rel, "leaves LICENSE to the recipe it appends")
+            return
+        has_src = segments(recipe, "SRC_URI") is not None
+        lic = plain_value(recipe, "LICENSE")
+        if not has_src and lic is None and recipe.upstream:
+            self.emit("INFO", "licence", recipe.rel,
+                      f"sets no SRC_URI and no LICENSE; inherited from {recipe.upstream[0][0]}")
+            return
+        if lic is None or not lic.strip():
+            self.emit("FAIL", "licence", recipe.rel, "no LICENSE")
+            return
+        lic_where = segments(recipe, "LICENSE")[-1][1].where
+        lic = expand(recipe, lic, lic_where, "LICENSE").strip()
+        if lic == "CLOSED":
+            self.emit("PASS", "licence", recipe.rel, "LICENSE = \"CLOSED\"")
+            return
+        segs = segments(recipe, "LIC_FILES_CHKSUM")
+        if segs is None:
+            self.emit("FAIL", "licence", recipe.rel, f"LICENSE = \"{lic}\" ({lic_where}) but no LIC_FILES_CHKSUM")
+            return
+        bad = 0
+        count = 0
+        for text, a in segs:
+            for entry in expand(recipe, text, a.where, "LIC_FILES_CHKSUM").split():
+                count += 1
+                _, body, params = split_entry(entry)
+                md5 = params.get("md5")
+                sha = params.get("sha256")
+                if not ((md5 and HEX32.match(md5)) or (sha and HEX64.match(sha))):
+                    bad += 1
+                    self.emit("FAIL", "licence", recipe.rel,
+                              f"LIC_FILES_CHKSUM entry {body} ({a.where}) has no md5= or sha256= checksum")
+        if not count:
+            bad += 1
+            self.emit("FAIL", "licence", recipe.rel, f"LICENSE = \"{lic}\" ({lic_where}) but LIC_FILES_CHKSUM is empty")
+        if not bad:
+            self.emit("PASS", "licence", recipe.rel,
+                      f"LICENSE = \"{lic}\", {count} LIC_FILES_CHKSUM entr{'y' if count == 1 else 'ies'} with a checksum")
+
+    def check_unused(self, recipes):
+        dirs = []
+        for r in recipes:
+            here = os.path.dirname(r.path)
+            for b in ("files", r.names["BPN"]):
+                d = os.path.realpath(os.path.join(here, b))
+                if os.path.isdir(d) and d not in dirs:
+                    dirs.append(d)
+        for d in sorted(dirs):
+            unused = []
+            total = 0
+            for root, _, names in os.walk(d):
+                for n in sorted(names):
+                    p = os.path.realpath(os.path.join(root, n))
+                    total += 1
+                    named = any(p == ref or p.startswith(ref + os.sep) for ref in self.referenced)
+                    if not named:
+                        unused.append(p)
+            for p in unused:
+                self.emit("INFO", "unused-file", self.show(p), "no SRC_URI in the layer names it")
+            if not unused:
+                self.emit("PASS", "unused-file", self.show(d), f"{total} file{'s' if total != 1 else ''}, each named by a SRC_URI")
+
+
+def layer_bbfiles(layer):
+    conf = os.path.join(layer, "conf", "layer.conf")
+    if not os.path.isfile(conf):
+        raise Unreadable(conf, "no conf/layer.conf in the layer")
+    holder = Recipe(os.path.join(layer, "conf", "layer.bb"), layer)
+    holder.names = {}
+    parse_file(holder, conf, set())
+    segs = segments(holder, "BBFILES")
+    if not segs:
+        raise Unreadable("conf/layer.conf", "sets no BBFILES")
+    patterns = []
+    for text, a in segs:
+        for p in text.split():
+            if "${" in p:
+                raise Unreadable(a.where, f"BBFILES glob {p} names a variable other than LAYERDIR")
+            patterns.append(p)
+    files = []
+    for p in patterns:
+        for f in sorted(glob.glob(p)):
+            if f.endswith((".bb", ".bbappend")) and f not in files:
+                files.append(f)
+    return sorted(files)
+
+
+def run(layer):
+    layer = os.path.abspath(layer)
+    if not os.path.isdir(layer):
+        raise Unreadable(layer, "not a directory")
+    recipes = []
+    for path in layer_bbfiles(layer):
+        r = Recipe(path, layer)
+        parse_file(r, path, set())
+        recipes.append(r)
+    if not recipes:
+        raise Unreadable("conf/layer.conf", "the BBFILES globs select no recipe")
+    chk = Checker(layer)
+    for r in sorted(recipes, key=lambda x: x.rel):
+        entries = src_entries(r)
+        for entry, a in entries:
+            scheme = split_entry(entry)[0]
+            if scheme not in KNOWN_SCHEMES:
+                raise Unreadable(a.where, f"SRC_URI entry {entry}: the check does not read the {scheme or 'scheme-less'} fetcher")
+        chk.check_local_file(r, entries)
+        chk.check_require(r)
+        chk.check_git_pin(r, entries)
+        chk.check_archive(r, entries)
+        chk.check_licence(r, entries)
+        for check, detail in r.infos:
+            chk.emit("INFO", check, r.rel, detail)
+    chk.check_unused(recipes)
+    return chk
+
+
+def main(argv=None):
+    default_layer = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "platform-image")
+    ap = argparse.ArgumentParser(
+        prog=TOOL,
+        description="Check offline that the layer's own recipes fetch only what they name, pinned, "
+                    "with a licence (docs/platform-image/recipe-check.md). Reads recipe text only; "
+                    "never runs bitbake. Exit 0 PASS, 1 FAIL, 2 usage error or unreadable input.")
+    ap.add_argument("--layer", default=default_layer,
+                    help="the layer directory (default: platform-image/ of this repository)")
+    args = ap.parse_args(argv)
+    try:
+        chk = run(args.layer)
+    except Unreadable as exc:
+        print(f"{TOOL}: cannot read {exc.where}: {exc.why}", file=sys.stderr)
+        return 2
+    for line in chk.lines:
+        print(line)
+    print(f"SUMMARY {TOOL}: {'FAIL' if chk.failed else 'PASS'}")
+    return 1 if chk.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
