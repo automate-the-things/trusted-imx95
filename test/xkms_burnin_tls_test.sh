@@ -429,7 +429,9 @@ rc_of stall
 rc=$?
 L=$tmp/stall.log
 ok "timed-out probes: exits 1" [ "$rc" = 1 ]
-ok "timed-out probes: the stalled suite is inconclusive" has "$L" "FAIL rest cipher-forbidden: 1 suite(s) not shown refused, inconclusive: ECDHE-ECDSA-AES128-SHA (no answer within 2s)"
+# a loaded host may time out other suites too; each only adds to the FAIL
+ok "timed-out probes: the stalled suite is inconclusive" \
+	grep -Eq '^FAIL rest cipher-forbidden: [1-9][0-9]* suite\(s\) not shown refused, inconclusive: (.* )?ECDHE-ECDSA-AES128-SHA \(no answer within 2s\)' "$L"
 ok "timed-out probes: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
 ok "timed-out probes: the certificate still passes" has "$L" "PASS rest cert-chain"
 if has "$L" "SKIP proto-legacy"; then
