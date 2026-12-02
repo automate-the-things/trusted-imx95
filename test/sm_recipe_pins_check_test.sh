@@ -145,7 +145,7 @@ check "--strict-delta on the repo fails on each patch" 1 \
 	"FAIL image-delta: system-manager/patches/0001-" \
 	"FAIL image-delta: system-manager/patches/0002-" \
 	"FAIL image-delta: system-manager/patches/0003-" \
-	"pending owner approval (#13)" "SUMMARY sm-recipe-pins: FAIL"
+	"applying it in the image is an open decision (#13)" "SUMMARY sm-recipe-pins: FAIL"
 
 # A byte-identical copy of 0003 under another name, added by a bbappend.
 fresh carry
@@ -169,6 +169,26 @@ if [[ "$OUT" == *"FAIL image-delta: system-manager/patches/0003-"* ]]; then
 else
 	pass "--strict-delta does not fail the carried 0003"
 fi
+
+# The same copy added by a bbappend for another recipe version is not carried.
+fresh carry-other
+p3=("$T"/repo/system-manager/patches/0003-*.patch)
+cp "${p3[0]}" "$T/repo/platform-image/recipes-bsp/imx-system-manager/files/0100-carried.patch"
+w "$T/repo/platform-image/recipes-bsp/imx-system-manager/imx-system-manager_2026q1.bbappend" \
+	'SRC_URI += "file://0100-carried.patch"'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "a patch added only for a version the image does not build is not carried" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"INFO image-delta: platform-image/recipes-bsp/imx-system-manager/imx-system-manager_2026q1.bbappend: the patches it adds are not counted as carried: it applies to no imx-system-manager recipe of version 2026q3"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "--tree-only cannot establish a versioned bbappend applies" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"imx-system-manager_2026q1.bbappend: the patches it adds are not counted as carried: the version of the recipe the image builds is not known"
+mv "$T/repo/platform-image/recipes-bsp/imx-system-manager/imx-system-manager_2026q1.bbappend" \
+	"$T/repo/platform-image/recipes-bsp/imx-system-manager/imx-system-manager_2026q3.bbappend"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale"
+check "a bbappend for the version the image builds carries its patch" 0 \
+	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route"
 
 # FAIL mutants.
 fresh srcrev-inc
@@ -198,6 +218,24 @@ w "$T/meta-imx/$rdir/$inc" 'SYSTEM_MANAGER_MONITOR_MODE ??= "1"'
 full
 check "SYSTEM_MANAGER_MONITOR_MODE ??= 1 fails" 1 \
 	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 1 (meta-imx:$rdir/$inc:1) is not sm_monitor_mode $mode"
+
+fresh mode-layer
+printf '%s\n' 'SYSTEM_MANAGER_MONITOR_MODE = "1"' >>"$T/meta-imx/meta-imx-bsp/conf/layer.conf"
+full
+check "SYSTEM_MANAGER_MONITOR_MODE = 1 in a layer.conf beats the recipe default and fails" 1 \
+	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 1 (meta-imx:meta-imx-bsp/conf/layer.conf:7) is not sm_monitor_mode $mode"
+
+fresh anon-bbappend
+printf '%s\n' 'python () {' "    d.setVar('SRCREV', '$other')" '}' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "anonymous python in the layer's bbappend fails" 1 \
+	"FAIL layer-override: $bba:9 anonymous python for imx-system-manager (python () {)"
+
+fresh anon-inc
+printf '%s\n' 'python __anonymous () {' "    d.setVar('SRCREV', '$other')" '}' >>"$T/meta-imx/$rdir/$inc"
+full
+check "anonymous python in the meta-imx include fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:9 runs when bitbake parses the recipe"
 
 fresh moved
 mkdir -p "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm"
