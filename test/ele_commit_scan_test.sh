@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# test/ele_commit_scan_test.sh: scripts/ele-commit-scan.py (#359) on small
+# synthetic U-Boot trees, environment files and repositories built at run time
+# in the shape of the pinned U-Boot (docs/boot-container/ele-commit-path.md).
+# No U-Boot source is committed; no network.
+set -uo pipefail
+
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+SCAN="$ROOT/scripts/ele-commit-scan.py"
+T="$TMP_ROOT"
+
+# put <file> <line...>: writes the lines to the file, making its directory.
+put() {
+	local f=$1
+	shift
+	mkdir -p "$(dirname "$f")"
+	printf '%s\n' "$@" >"$f"
+}
+
+scan() { run timeout 60 python3 "$SCAN" "$@"; }
+
+# An empty repository keeps the repository scan out of the U-Boot cases.
+EMPTY="$T/empty"
+mkdir -p "$EMPTY"
+git -C "$EMPTY" init -q
+
+# The base tree: the command handler is the only caller of ele_commit.
+base_tree() {
+	put "$1/arch/arm/include/asm/mach-imx/ele_api.h" \
+		'#define ELE_COMMIT_REQ 0xA8' \
+		'int ele_commit(u16 fuse_id, u32 *response, u32 *info_type);'
+	put "$1/drivers/misc/imx_ele/ele_api.c" \
+		'int ele_commit(u16 fuse_id, u32 *response, u32 *info_type)' \
+		'{' \
+		'	msg.command = ELE_COMMIT_REQ;' \
+		'	return 0;' \
+		'}'
+	put "$1/arch/arm/mach-imx/ele_ahab.c" \
+		'/* ahab_commit: ele_commit() runs from the handler only, {not here} */' \
+		'static int do_ahab_commit(struct cmd_tbl *cmdtp, int flag, int argc,' \
+		'			  char *const argv[])' \
+		'{' \
+		'	// ele_commit(index) burns fuses' \
+		'	ret = ele_commit(index, &resp, NULL);' \
+		'	return ret;' \
+		'}' \
+		'' \
+		'U_BOOT_CMD(ahab_commit, CONFIG_SYS_MAXARGS, 1, do_ahab_commit,' \
+		'	   "Commit into the fuses",' \
+		'	   "ahab_commit <index>\n");'
+}
+
+UB1="$T/ub1"
+base_tree "$UB1"
+scan --uboot "$UB1" --repo "$EMPTY"
+check "handler only caller: MANUAL" 0 \
+	"MANUAL ele_commit arch/arm/mach-imx/ele_ahab.c:6 in do_ahab_commit" \
+	"DEFINE ele_commit drivers/misc/imx_ele/ele_api.c:1" \
+	"DEFINE ELE_COMMIT_REQ drivers/misc/imx_ele/ele_api.c:3 in ele_commit" \
+	"DEFINE ELE_COMMIT_REQ arch/arm/include/asm/mach-imx/ele_api.h:1" \
+	"DEFINE ahab_commit arch/arm/mach-imx/ele_ahab.c:10" \
+	"DEFINE do_ahab_commit arch/arm/mach-imx/ele_ahab.c:2"
+# Lines 1 and 5 mention ele_commit in a /* */ and a // comment: no CALL.
+check "C comments are not calls (both forms)" 0 \
+	"SUMMARY ele-commit: 8 defines, 1 manual, 0 automatic, 0 unknown, 0 repo, 0 info"
+scan --uboot "$UB1" --repo "$EMPTY" --strict
+check "handler only caller: --strict exits 0" 0 "1 manual, 0 automatic"
+
+UB2="$T/ub2"
+base_tree "$UB2"
+put "$UB2/board/nxp/frdm/spl.c" \
+	'void spl_board_init(void)' \
+	'{' \
+	'	if (fuse_ok())' \
+	'		ele_commit(1, NULL, NULL);' \
+	'}' \
+	'static int other_send(void)' \
+	'{' \
+	'	return send_msg(ELE_COMMIT_REQ);' \
+	'}'
+scan --uboot "$UB2" --repo "$EMPTY"
+check "second C caller in board/SPL code: AUTO" 0 \
+	"AUTO ele_commit board/nxp/frdm/spl.c:4 in spl_board_init" \
+	"AUTO ELE_COMMIT_REQ board/nxp/frdm/spl.c:8 in other_send" \
+	"1 manual, 2 automatic, 0 unknown"
+scan --uboot "$UB2" --repo "$EMPTY" --strict
+check "second C caller: --strict exits 1" 1 "2 automatic"
+
+UB3="$T/ub3"
+base_tree "$UB3"
+put "$UB3/drivers/misc/commit_all.h" \
+	'#define COMMIT_ALL() \' \
+	'	ele_commit(0, NULL, NULL)' \
+	'static const struct ops ele_ops = {' \
+	'	.commit = ele_commit,' \
+	'};'
+scan --uboot "$UB3" --repo "$EMPTY"
+check "call in a macro body: UNKNOWN" 0 \
+	"UNKNOWN ele_commit drivers/misc/commit_all.h:2 in macro COMMIT_ALL" \
+	"UNKNOWN ele_commit drivers/misc/commit_all.h:4 outside a function" \
+	"0 automatic, 2 unknown"
+scan --uboot "$UB3" --repo "$EMPTY" --strict
+check "UNKNOWN: --strict exits 1" 1 "2 unknown"
+
+# Environment files.
+E="$T/env"
+put "$E/chain.env" \
+	'# the default environment' \
+	'bootcmd=echo boot; run a' \
+	'a=if test ${x} = y; then run b; fi' \
+	'b=ahab_commit 0x10' \
+	'c=ahab_commit 0x20'
+scan --env "$E/chain.env" --repo "$EMPTY"
+check "bootcmd reaches ahab_commit through run: AUTO with the chain" 0 \
+	"AUTO ahab_commit $E/chain.env:4 via bootcmd>a>b"
+check "ahab_commit in a variable nothing runs: MANUAL" 0 \
+	"MANUAL ahab_commit $E/chain.env:5 via c" "1 manual, 1 automatic, 0 unknown"
+
+put "$E/expand.env" \
+	'bootcmd=setenv step commit_it; run ${step}' \
+	'commit_it=echo now;' \
+	'	ahab_commit 0x10'
+scan --env "$E/expand.env" --repo "$EMPTY"
+check "run \${var} of a value setenv gives: AUTO" 0 \
+	"AUTO ahab_commit $E/expand.env:3 via bootcmd>commit_it"
+
+put "$E/unknown.env" \
+	'bootcmd=run ${unknown}' \
+	'manual=ahab_commit 1'
+scan --env "$E/unknown.env" --repo "$EMPTY"
+check "run \${unknown} on the path: UNKNOWN" 0 \
+	"UNKNOWN ahab_commit $E/unknown.env:1 via bootcmd>\${unknown}(value not known)" \
+	"MANUAL ahab_commit $E/unknown.env:2 via manual"
+
+put "$E/script.env" \
+	'bootcmd=bootflow scan -l; run loadscr' \
+	'loadscr=fatload mmc 0 ${scriptaddr} boot.scr; source ${scriptaddr}'
+scan --env "$E/script.env" --repo "$EMPTY"
+check "a boot script the environment does not hold: UNKNOWN" 0 \
+	"UNKNOWN ahab_commit $E/script.env:2 via bootcmd>loadscr>source(script not held)" \
+	"0 automatic, 1 unknown"
+
+put "$E/cont.env" \
+	'bootcmd=echo start; \' \
+	'run x' \
+	'x=ahab_commit 1'
+scan --env "$E/cont.env" --repo "$EMPTY"
+check "backslash-continued value read as one" 0 \
+	"AUTO ahab_commit $E/cont.env:3 via bootcmd>x"
+
+put "$E/loop.env" \
+	'bootcmd=run p' \
+	'p=run q' \
+	'q=run p'
+scan --env "$E/loop.env" --repo "$EMPTY"
+check "run loop between two variables ends" 0 \
+	"0 manual, 0 automatic, 0 unknown"
+
+lines=('bootcmd=run v0')
+for i in $(seq 0 39); do lines+=("v$i=run v$((i + 1))"); done
+lines+=('v40=ahab_commit 1')
+put "$E/deep.env" "${lines[@]}"
+scan --env "$E/deep.env" --repo "$EMPTY"
+check "a chain past the depth limit: UNKNOWN, not MANUAL" 0 "(depth limit)" \
+	"UNKNOWN ahab_commit $E/deep.env:42 via v40(not reached, depth limit hit)" \
+	"0 manual, 0 automatic, 2 unknown"
+
+UB4="$T/ub4"
+put "$UB4/include/env/common.env" 'z=ahab_commit 1'
+put "$UB4/board/x/x.env" '#include <env/common.env>' '#include <env/absent.env>'
+put "$UB4/configs/x_defconfig" 'CONFIG_BOOTCOMMAND="echo \"go\"; run z"'
+scan --uboot "$UB4" --env "$UB4/board/x/x.env" \
+	--defconfig "$UB4/configs/x_defconfig" --repo "$EMPTY"
+check "defconfig bootcmd and an include: AUTO" 0 \
+	"AUTO ahab_commit include/env/common.env:1 via bootcmd>z" \
+	"UNKNOWN ahab_commit board/x/x.env:2 via #include<env/absent.env>(not read)"
+
+put "$E/nobootcmd.env" 'other=echo hi'
+scan --env "$E/nobootcmd.env" --repo "$EMPTY"
+check "no bootcmd: UNKNOWN" 0 "UNKNOWN ahab_commit -:0 via bootcmd(not defined)"
+
+# A fixture repository.
+R="$T/repo"
+put "$R/scripts/fuse.sh" \
+	'#!/bin/sh' \
+	'# ahab_commit stays a manual step' \
+	'echo run ahab_commit 0x10 by hand'
+put "$R/secure-key-handling/client/c.h" 'enum ele_commit state; /* ele_commit */'
+put "$R/docs/notes.md" 'ahab_commit is documented here'
+put "$R/test/x_test.sh" 'ahab_commit 1'
+put "$R/other/x.sh" 'ahab_commit 1'
+git -C "$R" init -q
+git -C "$R" add -A
+scan --repo "$R"
+check "repository script: REPO, comment: INFO" 0 \
+	"REPO ahab_commit scripts/fuse.sh:3" \
+	"INFO ahab_commit scripts/fuse.sh:2" \
+	"REPO ele_commit secure-key-handling/client/c.h:1 as enum tag" \
+	"INFO ele_commit secure-key-handling/client/c.h:1" \
+	"0 automatic, 0 unknown, 2 repo, 2 info"
+expect "docs/, test/ and other dirs not scanned" \
+	bash -c '[[ "$1" != *docs/notes.md* && "$1" != *x_test.sh* && "$1" != *other/x.sh* ]]' _ "$OUT"
+scan --repo "$R" --strict
+check "REPO only: --strict exits 0" 0 "2 repo"
+
+# Usage errors.
+scan --uboot "$T/absent" --repo "$EMPTY"
+check "missing tree exits 2" 2 "no such directory"
+scan --env "$T/absent.env" --repo "$EMPTY"
+check "missing env file exits 2" 2 "no such file"
+scan --bogus
+check "unknown option exits 2" 2 "unrecognized arguments"
+scan --repo "$T/env"
+check "a repository that is not git exits 2" 2 "git ls-files failed"
+scan --help
+check "--help exits 0" 0 "usage: ele-commit-scan.py" "--strict"
+
+finish

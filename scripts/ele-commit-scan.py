@@ -1,0 +1,667 @@
+#!/usr/bin/env python3
+"""ele-commit-scan.py: find every path that sends the enclave's anti-rollback
+commit request, in a U-Boot source tree, in U-Boot default-environment files
+and in this repository, and say whether any of them runs without an operator.
+
+Report only (#359; docs/boot-container/ele-commit-path.md). The script reads
+files; it writes nothing and fetches nothing.
+
+Findings, one line each:
+  DEFINE   a definition, prototype or command entry of a name, or the message
+           id inside the function that sends it;
+  MANUAL   a send only an operator reaches: a call from the command handler, or
+           the command in an environment variable nothing automatic runs;
+  AUTO     a send on a path that runs without an operator: any other C caller,
+           or the command reached from bootcmd, preboot or altbootcmd;
+  UNKNOWN  a place the scanner cannot judge: a macro body, no enclosing
+           function, a variable whose value is not known, a boot script the
+           environment does not hold, an include not read, the depth limit;
+  REPO     a use in this repository's files: reported, not judged;
+  INFO     a mention in a comment of this repository's files.
+
+Exit 0 in report mode; with --strict, 1 when any finding is AUTO or UNKNOWN;
+2 on a usage error or a missing or unreadable input.
+"""
+
+import argparse
+import bisect
+import collections
+import os
+import re
+import subprocess
+import sys
+
+# The names, read in U-Boot at boot-container/inputs.lock's uboot_commit
+# (bb41975aeb4cbd153b49c9fd62da1d64cd65968d, archive SHA-256 checked) by this
+# scanner run on the tree; the library call in imx-secure-enclave at
+# secure-key-handling/ele-lib.lock's ELE_COMMIT (463845060a79dd9a6d39db3b3d8dff
+# 60225b9dfd). docs/boot-container/ele-commit-path.md has the full read.
+# Columns: name, kind, role, citation. Roles: command (the operator's command),
+# handler (its C handler: a call from it is MANUAL), sender (the C function that
+# builds and sends the message: the message id inside it is part of its
+# definition), message (the message id), library (the enclave user library).
+NAMES = (
+    ("ahab_commit", "command", "command",
+     "uboot-imx bb41975a arch/arm/mach-imx/ele_ahab.c:819 (U_BOOT_CMD)"),
+    ("do_ahab_commit", "C function", "handler",
+     "uboot-imx bb41975a arch/arm/mach-imx/ele_ahab.c:752"),
+    ("ele_commit", "C function", "sender",
+     "uboot-imx bb41975a drivers/misc/imx_ele/ele_api.c:703; prototype "
+     "arch/arm/include/asm/mach-imx/ele_api.h:198"),
+    ("ELE_COMMIT_REQ", "message id", "message",
+     "uboot-imx bb41975a arch/arm/include/asm/mach-imx/ele_api.h:36"),
+    ("hsm_commit", "library call", "library",
+     "imx-secure-enclave 46384506 include/hsm/internal/hsm_commit.h:47; "
+     "src/common/hsm_api/hsm_commit.c:16"),
+)
+ROLE = {row[0]: row[2] for row in NAMES}
+COMMAND = next(row[0] for row in NAMES if row[2] == "command")
+
+REPO_DIRS = ("scripts/", "platform-image/", "boot-container/",
+             "secure-key-handling/", "system-manager/", "secure-world/")
+REPO_FILES = ("Makefile",)
+SELF = "scripts/ele-commit-scan.py"
+ENV_ROOTS = ("bootcmd", "preboot", "altbootcmd")
+MAX_DEPTH = 32
+MAX_INCLUDE = 8
+C_EXT = (".c", ".h")
+C_LIKE = (".c", ".h", ".cc", ".cpp", ".go", ".rs")
+SCRIPT_LOADERS = ("source", "sysboot", "pxe")
+KEYWORDS = ("if", "then", "else", "elif", "fi", "do", "done", "while",
+            "until", "!")
+CONFIG_ENV = {"CONFIG_BOOTCOMMAND": "bootcmd", "CONFIG_PREBOOT": "preboot"}
+
+
+def word_re(names):
+    alt = "|".join(re.escape(n) for n in names)
+    return re.compile(r"(?<![A-Za-z0-9_])(" + alt + r")(?![A-Za-z0-9_])")
+
+
+NAME_RE = word_re([row[0] for row in NAMES])
+COMMAND_RE = word_re([COMMAND])
+DEFINE_RE = re.compile(r"#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)")
+IDENT_END_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*$")
+ATTR_END_RE = re.compile(r"\s(__[A-Za-z0-9_]*)\s*$")
+TAG_RE = re.compile(r"\b(enum|struct|union)\s+$")
+INCLUDE_RE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
+ASSIGN_RE = re.compile(r"([A-Za-z0-9_.:/@-]+)(\+?)=(.*)$")
+WORD_RE = re.compile(r'"(?:\\.|[^"\\])*"?|\'[^\']*\'?|[^\s"\']+(?:"(?:\\.|[^"\\])*"?)?')
+VAR_RE = re.compile(r"\$\{([A-Za-z0-9_.:@-]+)\}|\$([A-Za-z0-9_]+)")
+CONFIG_RE = re.compile(r'(CONFIG_[A-Z0-9_]+)="((?:\\.|[^"\\])*)"')
+
+
+class InputError(Exception):
+    """A missing or unreadable input: exit 2."""
+
+
+def read_text(path):
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError as err:
+        raise InputError(f"{path}: {err.strerror}") from err
+    return data.decode("utf-8", errors="replace")
+
+
+def blank(chars, start, end):
+    for k in range(start, end):
+        if chars[k] != "\n":
+            chars[k] = " "
+
+
+# ---------------------------------------------------------------- C sources
+
+def c_mask(text):
+    """Blank comments and the insides of string and character literals.
+
+    Returns (code, comments, strings): code keeps every offset and newline;
+    comments and strings are (start, end) spans in text.
+    """
+    chars = list(text)
+    comments, strings = [], []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            comments.append((i, j))
+            blank(chars, i, j)
+            i = j
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            comments.append((i, j))
+            blank(chars, i, j)
+            i = j
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            strings.append((i, j))
+            blank(chars, i + 1, max(i + 1, j - 1))
+            i = j
+        else:
+            i += 1
+    return "".join(chars), comments, strings
+
+
+def c_directives(code):
+    """Preprocessor directives: (start, end, #define match or None)."""
+    spans = []
+    end = -1
+    for m in re.finditer(r"(?m)^[ \t]*#", code):
+        if m.start() < end:
+            continue
+        j = m.start()
+        while True:
+            e = code.find("\n", j)
+            if e < 0:
+                e = len(code)
+                break
+            if code[e - 1:e] == "\\" or code[e - 2:e] == "\\\r":
+                j = e + 1
+                continue
+            break
+        spans.append((m.start(), e, DEFINE_RE.match(code, m.end() - 1)))
+        end = e
+    return spans
+
+
+def function_name(header):
+    """The name a top-level brace block defines, or None (an initializer,
+    a struct, an enum, a macro invocation with a body)."""
+    h = header.rstrip()
+    while True:
+        m = ATTR_END_RE.search(h)
+        if m and not h.endswith(")"):
+            h = h[:m.start()].rstrip()
+            continue
+        if not h.endswith(")"):
+            return None
+        depth = 0
+        k = len(h) - 1
+        while k >= 0:
+            if h[k] == ")":
+                depth += 1
+            elif h[k] == "(":
+                depth -= 1
+                if depth == 0:
+                    break
+            k -= 1
+        if k < 0:
+            return None
+        m = IDENT_END_RE.search(h[:k])
+        if not m:
+            return None
+        name = m.group(1)
+        if name.startswith("__"):
+            h = h[:m.start()].rstrip()
+            continue
+        if "=" in h[:m.start()]:
+            return None
+        return name
+
+
+def c_blocks(flat):
+    """Top-level brace blocks: (open, close, function name or None)."""
+    blocks = []
+    depth, head, start, func = 0, 0, 0, None
+    for m in re.finditer(r"[{};]", flat):
+        c, i = m.group(), m.start()
+        if c == "{":
+            if depth == 0:
+                func = function_name(flat[head:i])
+                start = i
+            depth += 1
+        elif c == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0:
+                    blocks.append((start, i, func))
+                    head = i + 1
+        elif depth == 0:
+            head = i + 1
+    if depth > 0:
+        blocks.append((start, len(flat), func))
+    return blocks
+
+
+def in_span(spans, starts, pos):
+    k = bisect.bisect_right(starts, pos) - 1
+    if k >= 0 and spans[k][0] <= pos < spans[k][1] + 1:
+        return spans[k]
+    return None
+
+
+def c_findings(rel, text, comment_kind=None, plain_kind=None):
+    """Findings of one C file. With plain_kind (the repository scan), every
+    use outside a comment is plain_kind; comment mentions are comment_kind
+    (None drops them)."""
+    code, comments, strings = c_mask(text)
+    hits = [(m.start(), m.group(1)) for m in NAME_RE.finditer(code)]
+    for s, e in strings:
+        hits += [(m.start(), COMMAND) for m in COMMAND_RE.finditer(text, s, e)]
+    out = []
+    if comment_kind:
+        for s, e in comments:
+            for m in NAME_RE.finditer(text, s, e):
+                out.append((comment_kind, m.group(1), rel,
+                            text.count("\n", 0, m.start()) + 1, ""))
+    if plain_kind:
+        for pos, name in hits:
+            tag = TAG_RE.search(code, max(0, pos - 16), pos)
+            out.append((plain_kind, name, rel, text.count("\n", 0, pos) + 1,
+                        f"as {tag.group(1)} tag" if tag else ""))
+        return out
+    directives = c_directives(code)
+    flat = list(code)
+    for s, e, _ in directives:
+        blank(flat, s, e)
+    blocks = c_blocks("".join(flat))
+    dstarts = [d[0] for d in directives]
+    bstarts = [b[0] for b in blocks]
+    for pos, name in sorted(hits):
+        line = text.count("\n", 0, pos) + 1
+        d = in_span(directives, dstarts, pos)
+        if d:
+            dm = d[2]
+            if dm and dm.start(1) == pos:
+                out.append(("DEFINE", name, rel, line, ""))
+            elif dm:
+                out.append(("UNKNOWN", name, rel, line, f"in macro {dm.group(1)}"))
+            continue
+        b = in_span(blocks, bstarts, pos)
+        if b is None or pos == b[1] + 1:
+            out.append(("DEFINE", name, rel, line, ""))
+            continue
+        func = b[2]
+        if func is None:
+            out.append(("UNKNOWN", name, rel, line, "outside a function"))
+        elif ROLE[name] == "message" and ROLE.get(func) == "sender":
+            out.append(("DEFINE", name, rel, line, f"in {func}"))
+        elif ROLE.get(func) == "handler":
+            out.append(("MANUAL", name, rel, line, f"in {func}"))
+        else:
+            out.append(("AUTO", name, rel, line, f"in {func}"))
+    return out
+
+
+def scan_uboot(root):
+    if not os.path.isdir(root):
+        raise InputError(f"{root}: no such directory")
+    out = []
+    for top, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        for f in sorted(files):
+            if not f.endswith(C_EXT):
+                continue
+            path = os.path.join(top, f)
+            text = read_text(path)
+            if NAME_RE.search(text):
+                out += c_findings(os.path.relpath(path, root), text)
+    return out
+
+
+# ------------------------------------------------------- environment files
+
+class Assign:
+    """One value of a variable, with the line of each part of it."""
+
+    def __init__(self, label, line, via=""):
+        self.label = label
+        self.parts = []
+        self.value = ""
+        self.via = via
+        self.first = line
+
+    def add(self, text, line, sep=""):
+        if self.value and sep:
+            self.value += sep
+        self.parts.append((len(self.value), line))
+        self.value += text
+
+    def loc(self, off):
+        line = self.first
+        for start, ln in self.parts:
+            if start <= off:
+                line = ln
+        return line
+
+
+def env_logical_lines(text):
+    """Join backslash-continued lines: yields (parts) of (text, line)."""
+    phys = text.split("\n")
+    i = 0
+    while i < len(phys):
+        parts = [(phys[i].rstrip("\r"), i + 1)]
+        while parts[-1][0].endswith("\\") and i + 1 < len(phys):
+            parts[-1] = (parts[-1][0][:-1], parts[-1][1])
+            i += 1
+            parts.append((phys[i].rstrip("\r"), i + 1))
+        i += 1
+        yield parts
+
+
+def label_of(path, uboot):
+    if uboot:
+        rel = os.path.relpath(path, uboot)
+        if not rel.startswith(".."):
+            return rel
+    return path
+
+
+def read_env(path, uboot, env, findings, depth=0):
+    """Add the assignments of one environment file (and its includes) to env.
+
+    Preprocessor conditionals are not evaluated: every branch is kept, so a
+    variable can hold more than one value and each is followed.
+    """
+    if not os.path.isfile(path):
+        raise InputError(f"{path}: no such file")
+    label = label_of(path, uboot)
+    cur = None
+    for parts in env_logical_lines(read_text(path)):
+        first, line = parts[0]
+        stripped = first.strip()
+        if not stripped and len(parts) == 1:
+            cur = None
+            continue
+        if stripped.startswith("#"):
+            m = INCLUDE_RE.match(stripped)
+            if m:
+                read_include(m.group(1), path, line, label, uboot, env,
+                             findings, depth)
+            continue
+        if first[:1] in (" ", "\t"):
+            if cur is not None:
+                cur.add(first.strip(), line, " ")
+                for text, ln in parts[1:]:
+                    cur.add(text, ln)
+            continue
+        m = ASSIGN_RE.match(first)
+        if not m:
+            cur = None
+            continue
+        name, plus, rest = m.groups()
+        if plus and env.get(name):
+            cur = env[name][-1]
+        else:
+            cur = Assign(label, line)
+            env.setdefault(name, []).append(cur)
+        cur.add(rest, line)
+        for text, ln in parts[1:]:
+            cur.add(text, ln)
+
+
+def read_include(name, path, line, label, uboot, env, findings, depth):
+    dirs = [os.path.dirname(path)]
+    if uboot:
+        dirs.append(os.path.join(uboot, "include"))
+    for d in dirs:
+        cand = os.path.join(d, name)
+        if os.path.isfile(cand) and depth < MAX_INCLUDE:
+            read_env(cand, uboot, env, findings, depth + 1)
+            return
+    why = "depth limit" if depth >= MAX_INCLUDE else "not read"
+    findings.append(("UNKNOWN", COMMAND, label, line, f"via #include<{name}>({why})"))
+
+
+def read_defconfig(path, uboot, env):
+    if not os.path.isfile(path):
+        raise InputError(f"{path}: no such file")
+    label = label_of(path, uboot)
+    for n, text in enumerate(read_text(path).split("\n"), 1):
+        m = CONFIG_RE.match(text.strip())
+        if m and m.group(1) in CONFIG_ENV:
+            value = re.sub(r"\\(.)", r"\1", m.group(2))
+            a = Assign(label, n)
+            a.add(value, n)
+            env.setdefault(CONFIG_ENV[m.group(1)], []).append(a)
+
+
+def split_commands(text):
+    """(offset, command) pieces of a value, split at ; && || outside quotes."""
+    out, start, i, q, n = [], 0, 0, None, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if q:
+            if c == q:
+                q = None
+        elif c in "\"'":
+            q = c
+        elif c == ";" or text.startswith("&&", i) or text.startswith("||", i):
+            out.append((start, text[start:i]))
+            i += 1 if c == ";" else 2
+            start = i
+            continue
+        i += 1
+    out.append((start, text[start:]))
+    return out
+
+
+def unquote(word):
+    return word.strip("\"'")
+
+
+def analyse(text):
+    """Events of one value: (event, name, offset).
+
+    hit: the command at a command position; run: a literal run target;
+    runx: a run target given as an expansion; cmdx: an expansion at a command
+    position; ref: any other expansion; loader: a command that runs a script
+    the environment does not hold; boot: boot or bootd (runs bootcmd).
+    """
+    ev = []
+    for base, cmd in split_commands(text):
+        words = [(base + m.start(), m.group()) for m in WORD_RE.finditer(cmd)]
+        while words and unquote(words[0][1]) in KEYWORDS:
+            words.pop(0)
+        for off, w in words:
+            for m in VAR_RE.finditer(w):
+                ev.append(("ref", m.group(1) or m.group(2), off))
+        if not words or unquote(words[0][1]) == "for":
+            continue
+        off0, w0 = words[0][0], unquote(words[0][1])
+        args = [unquote(w) for _, w in words[1:]]
+        if w0 == COMMAND:
+            ev.append(("hit", COMMAND, off0))
+        elif VAR_RE.fullmatch(w0):
+            m = VAR_RE.fullmatch(w0)
+            ev.append(("cmdx", m.group(1) or m.group(2), off0))
+        elif w0 == "run":
+            for off, w in words[1:]:
+                m = VAR_RE.fullmatch(unquote(w))
+                if m:
+                    ev.append(("runx", m.group(1) or m.group(2), off))
+                else:
+                    ev.append(("run", unquote(w), off))
+        elif w0 in ("boot", "bootd"):
+            ev.append(("boot", "bootcmd", off0))
+        elif w0 in SCRIPT_LOADERS:
+            ev.append(("loader", w0, off0))
+        elif w0 == "bootflow" and args and (
+                args[0] == "boot"
+                or any(a.startswith("-") and "b" in a for a in args[1:])):
+            ev.append(("loader", w0, off0))
+    return ev
+
+
+def setenv_values(env):
+    """Values a variable gets from setenv or env set inside another value."""
+    extra = []
+    for name, assigns in env.items():
+        for a in assigns:
+            for base, cmd in split_commands(a.value):
+                words = [(base + m.start(), m.group()) for m in WORD_RE.finditer(cmd)]
+                while words and unquote(words[0][1]) in KEYWORDS:
+                    words.pop(0)
+                w = [unquote(x) for _, x in words]
+                if w[:1] == ["env"] and w[1:2] == ["set"]:
+                    words, w = words[1:], w[1:]
+                if len(w) < 3 or w[0] not in ("setenv", "set"):
+                    continue
+                b = Assign(a.label, a.loc(words[2][0]), via=f"setenv in {name}")
+                b.add(" ".join(w[2:]), b.first)
+                extra.append((w[1], b))
+    for name, b in extra:
+        env.setdefault(name, []).append(b)
+
+
+def scan_env(env):
+    """AUTO / MANUAL / UNKNOWN findings of the default environment."""
+    out = []
+    setenv_values(env)
+    reached = {}
+    limited = False
+    queue = collections.deque((r, (r,)) for r in ENV_ROOTS if r in env)
+    if "bootcmd" not in env:
+        out.append(("UNKNOWN", COMMAND, "-", 0, "via bootcmd(not defined)"))
+    while queue:
+        var, chain = queue.popleft()
+        if var in reached:
+            continue
+        reached[var] = chain
+        path = ">".join(chain)
+        for a in env[var]:
+            if len(chain) > MAX_DEPTH:
+                out.append(("UNKNOWN", COMMAND, a.label, a.first,
+                            f"via {path}(depth limit)"))
+                limited = True
+                continue
+            for kind, name, off in analyse(a.value):
+                line = a.loc(off)
+                if kind == "hit":
+                    out.append(("AUTO", COMMAND, a.label, line, f"via {path}"))
+                elif kind == "loader":
+                    out.append(("UNKNOWN", COMMAND, a.label, line,
+                                f"via {path}>{name}(script not held)"))
+                elif kind in ("run", "cmdx", "boot", "ref", "runx"):
+                    targets = [name]
+                    if kind == "runx" and name in env:
+                        targets = [t for v in env[name] for t in v.value.split()]
+                        targets = [unquote(t) for t in targets] + [name]
+                    for t in targets:
+                        if t in env:
+                            if t not in reached:
+                                queue.append((t, chain + (t,)))
+                        elif kind != "ref":
+                            shown = t if kind in ("run", "boot") else "${" + t + "}"
+                            out.append(("UNKNOWN", COMMAND, a.label, line,
+                                        f"via {path}>{shown}(value not known)"))
+    for var, assigns in env.items():
+        if var in reached:
+            continue
+        for a in assigns:
+            for kind, _, off in analyse(a.value):
+                if kind == "hit" and limited:
+                    # Past the depth limit "not reached" is not "manual".
+                    out.append(("UNKNOWN", COMMAND, a.label, a.loc(off),
+                                f"via {var}(not reached, depth limit hit)"))
+                elif kind == "hit":
+                    out.append(("MANUAL", COMMAND, a.label, a.loc(off), f"via {var}"))
+    return out
+
+
+# ------------------------------------------------------ this repository
+
+def scan_repo(root):
+    if not os.path.isdir(root):
+        raise InputError(f"{root}: no such directory")
+    try:
+        res = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z", "--", *REPO_DIRS, *REPO_FILES],
+            capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise InputError(f"{root}: git ls-files failed: {err}") from err
+    out = []
+    for rel in sorted(res.stdout.decode("utf-8", "replace").split("\0")):
+        if not rel or rel == SELF or rel.startswith(("docs/", "test/")):
+            continue
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            continue
+        text = read_text(path)
+        if "\0" in text or not NAME_RE.search(text):
+            continue
+        if rel.endswith(C_LIKE):
+            out += c_findings(rel, text, comment_kind="INFO", plain_kind="REPO")
+            continue
+        for n, line in enumerate(text.split("\n"), 1):
+            hash_at = hash_comment(line)
+            for m in NAME_RE.finditer(line):
+                kind = "INFO" if 0 <= hash_at < m.start() else "REPO"
+                out.append((kind, m.group(1), rel, n, ""))
+    return out
+
+
+def hash_comment(line):
+    """Offset of a shell or Python comment's '#', or -1."""
+    q = None
+    for i, c in enumerate(line):
+        if q:
+            if c == q:
+                q = None
+        elif c in "\"'":
+            q = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t;"):
+            return i
+    return -1
+
+
+# ------------------------------------------------------------------ main
+
+def main(argv):
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ap = argparse.ArgumentParser(
+        prog="ele-commit-scan.py",
+        description="Find every path that sends the enclave's anti-rollback "
+        "commit (ELE_COMMIT_REQ) and say whether any runs without an "
+        "operator. Report only: reads files, writes and fetches nothing.",
+        epilog="Exit 0 in report mode; --strict exits 1 on any AUTO or "
+        "UNKNOWN; 2 on a usage error or a missing or unreadable input.")
+    ap.add_argument("--uboot", metavar="DIR", help="a U-Boot source tree")
+    ap.add_argument("--env", metavar="FILE", action="append", default=[],
+                    help="a U-Boot default-environment file (.env form); "
+                    "repeatable")
+    ap.add_argument("--defconfig", metavar="FILE",
+                    help="a U-Boot defconfig: its CONFIG_BOOTCOMMAND and "
+                    "CONFIG_PREBOOT give bootcmd and preboot")
+    ap.add_argument("--repo", metavar="DIR", default=here,
+                    help="the repository to scan (default: this one)")
+    ap.add_argument("--strict", action="store_true",
+                    help="exit 1 when any finding is AUTO or UNKNOWN")
+    args = ap.parse_args(argv[1:])
+    findings = []
+    try:
+        if args.uboot:
+            findings += scan_uboot(args.uboot)
+        if args.env or args.defconfig:
+            env = {}
+            env_findings = []
+            for f in args.env:
+                read_env(f, args.uboot, env, env_findings)
+            if args.defconfig:
+                read_defconfig(args.defconfig, args.uboot, env)
+            findings += env_findings + scan_env(env)
+        findings += scan_repo(args.repo)
+    except InputError as err:
+        print(f"ele-commit-scan: {err}", file=sys.stderr)
+        return 2
+    count = collections.Counter(f[0] for f in findings)
+    for kind, name, rel, line, extra in findings:
+        print(f"{kind} {name} {rel}:{line}" + (f" {extra}" if extra else ""))
+    print(f"SUMMARY ele-commit: {count['DEFINE']} defines, {count['MANUAL']} "
+          f"manual, {count['AUTO']} automatic, {count['UNKNOWN']} unknown, "
+          f"{count['REPO']} repo, {count['INFO']} info")
+    if args.strict and (count["AUTO"] or count["UNKNOWN"]):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
