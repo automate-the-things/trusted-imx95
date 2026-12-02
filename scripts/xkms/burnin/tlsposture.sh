@@ -21,8 +21,10 @@ For each port:
      (CBC, RSA key exchange, 3DES, RC4, NULL, EXPORT, anonymous) is FAIL;
      the accepted allowed ones (ECDHE with AES-GCM or ChaCha20-Poly1305) are INFO
   3. server certificate: chains to --tls-ca alone (this host's default CA
-     certificates are not trusted), EC >= 256 or RSA >= 2048 bits,
-     not signed with SHA-1 or MD5, valid for more than --min-days, a SAN
+     certificates are not trusted), EC >= 256 bits on P-256/P-384/P-521 or
+     RSA >= 2048 bits, signed with a known strong algorithm (RSA-PSS judged by
+     its hash and MGF1 hash; SHA-1, MD5 or an unreadable algorithm FAILs; so
+     does any intermediate the server sends), valid for more than --min-days, a SAN
      covering --addr (no CN fallback); TLS compression off; a client-initiated
      TLS 1.2 renegotiation that succeeds is FAIL, and so is one the server
      does not refuse with an alert (a timeout, reset or EOF is inconclusive;
@@ -114,7 +116,7 @@ if [ "$BI_DRY" = 1 ]; then
 	bi_plan "probe ${addr:-<host of --server>} on REST port $rest_port and gRPC port $grpc_port from this host with $ossl s_client and curl; no ssh, nothing written"
 	bi_plan "each port: TLS 1.0 and 1.1 must be refused (SKIP where this host cannot offer them), TLS 1.2/1.3 INFO"
 	bi_plan "each port: TLS 1.2 suites tried one by one; an accepted CBC, RSA-kx, 3DES, RC4, NULL, EXPORT or anonymous suite is FAIL"
-	bi_plan "each port: the server certificate chains to ${tls_ca:-<--tls-ca>}, EC>=256/RSA>=2048, no SHA-1/MD5 signature, more than $min_days days left, SAN covers the address; compression off; client renegotiation refused"
+	bi_plan "each port: the server certificate chains to ${tls_ca:-<--tls-ca>}, EC>=256 (P-256/384/521)/RSA>=2048, signed (leaf and intermediates; RSA-PSS by its hash and MGF1 hash) with no SHA-1/MD5 or unknown algorithm, more than $min_days days left, SAN covers the address; compression off; client renegotiation refused"
 	bi_plan "gRPC port: ALPN h2 (INFO); REST port: GET /ui/ security headers (INFO)"
 	exit 0
 fi
@@ -436,9 +438,137 @@ tp_dns_match() {
 	esac
 }
 
+# tp_md_class <digest name>: ok for SHA-2 (224 bits up) and SHA-3, weak for
+# SHA-1, MD2/4/5, MDC-2 and RIPEMD, bad for any other name (a numeric OID, an
+# unknown or undecodable digest), so only a known strong digest is "ok".
+tp_md_class() {
+	case ${1,,} in
+	sha224 | sha256 | sha384 | sha512 | sha512-224 | sha512-256 | sha3-224 | sha3-256 | sha3-384 | sha3-512) echo ok ;;
+	sha1 | sha-1 | sha | md2 | md4 | md5 | mdc2 | ripemd* | rmd160) echo weak ;;
+	*) echo bad ;;
+	esac
+}
+
+# tp_sig_class <signature algorithm name> (not rsassaPss): the same classes,
+# from an allowlist of RSA PKCS#1 v1.5, ECDSA and EdDSA names; a DSA, GOST,
+# numeric-OID or otherwise unknown name is "bad", never "ok".
+tp_sig_class() {
+	local n=${1,,}
+	case $n in
+	*md2* | *md4* | *md5* | *mdc2* | *ripemd* | *sha1* | sha-1* | shawithrsaencryption | dsawithsha | dsa-sha) echo weak ;;
+	sha224withrsaencryption | sha256withrsaencryption | sha384withrsaencryption | sha512withrsaencryption | \
+		sha512-224withrsaencryption | sha512-256withrsaencryption | \
+		ecdsa-with-sha224 | ecdsa-with-sha256 | ecdsa-with-sha384 | ecdsa-with-sha512 | \
+		rsa-sha3-224 | rsa-sha3-256 | rsa-sha3-384 | rsa-sha3-512 | \
+		ecdsa_with_sha3-224 | ecdsa_with_sha3-256 | ecdsa_with_sha3-384 | ecdsa_with_sha3-512 | \
+		id-ecdsa-with-sha3-224 | id-ecdsa-with-sha3-256 | id-ecdsa-with-sha3-384 | id-ecdsa-with-sha3-512 | \
+		id-rsassa-pkcs1-v1_5-with-sha3-224 | id-rsassa-pkcs1-v1_5-with-sha3-256 | \
+		id-rsassa-pkcs1-v1_5-with-sha3-384 | id-rsassa-pkcs1-v1_5-with-sha3-512 | \
+		ed25519 | ed448) echo ok ;;
+	*) echo bad ;;
+	esac
+}
+
+# tp_sigalg <pem>: the verdict on how the certificate is signed, one line:
+# "ok <algorithm>", "weak <algorithm>" or "bad <why>". Both copies of the
+# algorithm (the signed one in the TBS and the outer one) are read, and they
+# must agree. An RSA-PSS signature is judged by its parameters, not its name:
+# the Hash Algorithm and the MGF1 hash must both be known strong digests;
+# absent parameters mean SHA-1 (RFC 4055), and parameters openssl cannot
+# decode, or a block without a hash or mask line, are "bad" (inconclusive).
+# Only the signature fields are printed (-certopt), so no subject, issuer or
+# extension text can pose as a "Signature Algorithm:" line.
+tp_sigalg() {
+	local -a L
+	local i j line name rest hash mgf mh trail key val c d v=ok vd="" first="" n=0
+	"$ossl" x509 -in "$1" -noout -text \
+		-certopt no_header,no_version,no_serial,no_validity,no_subject,no_issuer,no_pubkey,no_extensions,no_aux \
+		>"$1.sig.txt" 2>&1 || : >"$1.sig.txt"
+	mapfile -t L <"$1.sig.txt"
+	for ((i = 0; i < ${#L[@]}; i++)); do
+		line=${L[i]%$'\r'}
+		[[ $line =~ ^\ *Signature\ Algorithm:\ *([^ ]*)\ *(.*)$ ]] || continue
+		name=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]} n=$((n + 1))
+		if [ "${name,,}" = rsassapss ]; then
+			hash="" mgf="" trail="" c=""
+			for ((j = i + 1; j < ${#L[@]}; j++)); do
+				line=${L[j]%$'\r'}
+				[[ $line =~ ^\ *(Signature\ Value|Hash\ Algorithm|Mask\ Algorithm|Salt\ Length|Trailer\ Field):\ *(.*)$ ]] || break
+				key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
+				val=${val%"${val##*[! ]}"}
+				val=${val% (default)}
+				case $key in
+				"Signature Value") rest+=" $val" ;;
+				"Hash Algorithm") if [ -n "$hash" ]; then c=bad; else hash=$val; fi ;;
+				"Mask Algorithm") if [ -n "$mgf" ]; then c=bad; else mgf=$val; fi ;;
+				"Trailer Field") trail=$val ;;
+				esac
+			done
+			if [[ $rest == *INVALID* ]]; then
+				c=bad d="rsassaPss with PSS parameters openssl cannot decode"
+			elif [ "$c" = bad ]; then
+				d="rsassaPss with a repeated PSS parameter"
+			elif [ -z "$hash" ] || [ -z "$mgf" ]; then
+				c=bad d="rsassaPss with no Hash Algorithm or Mask Algorithm in its PSS parameters"
+			elif ! [[ $mgf =~ ^mgf1\ with\ ([^ ]+)$ ]]; then
+				c=bad d="rsassaPss with mask '$mgf', not MGF1"
+			elif [ -n "$trail" ] && [ "$trail" != 0x01 ] && [ "$trail" != 0x1 ]; then
+				c=bad d="rsassaPss with trailer field $trail, not 1"
+			else
+				mh=${BASH_REMATCH[1]}
+				d="rsassaPss (hash $hash, mask $mgf)"
+				c=$(tp_md_class "$hash")
+				case $(tp_md_class "$mh") in
+				weak) c=weak ;;
+				bad) [ "$c" = weak ] || c=bad ;;
+				esac
+				[ "$c" != bad ] || d="$d: not a known strong digest"
+			fi
+		else
+			d=$name
+			c=$(tp_sig_class "$name")
+			[ "$c" != bad ] || d="'$name': not a known strong signature algorithm"
+		fi
+		if [ -z "$first" ]; then
+			first=$d
+		elif [ "$d" != "$first" ]; then
+			c=bad d="the signed algorithm ($first) and the outer one ($d) differ"
+		fi
+		case $v:$c in
+		weak:* | bad:ok | bad:bad | ok:ok) ;;
+		*) v=$c vd=$d ;;
+		esac
+		[ -n "$vd" ] || vd=$d
+	done
+	if [ "$n" = 0 ]; then
+		echo "bad no signature algorithm found"
+	elif [ "$n" != 2 ]; then
+		echo "bad $n signature algorithm fields where a certificate has 2"
+	else
+		echo "$v $vd"
+	fi
+}
+
+# tp_chain <transcript> <prefix>: split the certificates an s_client -showcerts
+# transcript holds into <prefix>.0.pem (the leaf), <prefix>.1.pem, ...; print
+# their number.
+tp_chain() {
+	local line n=0 on=0
+	rm -f "$2".*.pem
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		[ "$line" != "-----BEGIN CERTIFICATE-----" ] || on=1
+		[ "$on" = 0 ] || printf '%s\n' "$line" >>"$2.$n.pem"
+		if [ "$line" = "-----END CERTIFICATE-----" ] && [ "$on" = 1 ]; then
+			on=0 n=$((n + 1))
+		fi
+	done <"$1"
+	echo "$n"
+}
+
 tp_cert() { # tp_cert <label> <port>
 	local l=$1 p=$2
-	local out=$W/$l.cert.out leaf=$W/$l.leaf.pem code txt alg bits sig san e found=0
+	local out=$W/$l.cert.out leaf=$W/$l.leaf.pem code txt alg bits curve sig san e found=0 n i c subj iss
 	tp_hs "$out" "$p" -CAfile "$tls_ca" -verify_return_error -showcerts
 	code=$(tp_match "$out" '^ *Verify return code: (.*)$') || code=""
 	if [ "${#noca_off[@]}" -gt 0 ]; then
@@ -457,13 +587,24 @@ tp_cert() { # tp_cert <label> <port>
 		bi_fail "$l cert: no server certificate received"
 		return 0
 	fi
+	# the key fields alone, so no subject or extension text can pose as one
 	txt=$W/$l.leaf.txt
-	"$ossl" x509 -in "$leaf" -noout -text >"$txt" 2>&1
-	alg=$(tp_match "$txt" 'Public Key Algorithm: *([^ ]+)') || alg=""
-	bits=$(tp_match "$txt" 'Public-Key: *\(([0-9]+) bit\)') || bits=0
+	"$ossl" x509 -in "$leaf" -noout -text \
+		-certopt no_header,no_version,no_serial,no_validity,no_subject,no_issuer,no_extensions,no_aux,no_signame,no_sigdump \
+		>"$txt" 2>&1
+	alg=$(tp_match "$txt" '^ *Public Key Algorithm: *([^ ]+)') || alg=""
+	bits=$(tp_match "$txt" '^ *[A-Za-z0-9-]* ?Public-Key: *\(([0-9]+) bit\)') || bits=0
 	case $alg in
 	id-ecPublicKey)
-		if [ "$bits" -ge 256 ]; then tp_pass "$l cert-key: EC $bits bits"; else bi_fail "$l cert-key: EC key of $bits bits (fewer than 256)"; fi
+		# the key name says only "EC": the curve is its parameter
+		curve=$(tp_match "$txt" '^ *ASN1 OID: *([^ ]+)$') || curve=""
+		case $curve in
+		prime256v1 | secp384r1 | secp521r1)
+			if [ "$bits" -ge 256 ]; then tp_pass "$l cert-key: EC $bits bits ($curve)"; else bi_fail "$l cert-key: EC key of $bits bits (fewer than 256)"; fi
+			;;
+		'') bi_fail "$l cert-key: EC key with no named curve (explicit or unreadable curve parameters)" ;;
+		*) bi_fail "$l cert-key: EC key on $curve, not P-256, P-384 or P-521" ;;
+		esac
 		;;
 	rsaEncryption | rsassaPss)
 		if [ "$bits" -ge 2048 ]; then tp_pass "$l cert-key: RSA $bits bits"; else bi_fail "$l cert-key: RSA key of $bits bits (fewer than 2048)"; fi
@@ -471,12 +612,32 @@ tp_cert() { # tp_cert <label> <port>
 	ED25519 | ED448) tp_pass "$l cert-key: $alg" ;;
 	*) bi_fail "$l cert-key: key type '${alg:-unknown}' is neither EC nor RSA" ;;
 	esac
-	sig=$(tp_match "$txt" 'Signature Algorithm: *([^ ]+)') || sig=""
-	case ${sig,,} in
-	'' ) bi_fail "$l cert-signature: no signature algorithm found" ;;
-	*sha1* | *md5* | *md2*) bi_fail "$l cert-signature: signed with $sig" ;;
-	*) tp_pass "$l cert-signature: $sig" ;;
+	sig=$(tp_sigalg "$leaf")
+	case ${sig%% *} in
+	ok) tp_pass "$l cert-signature: ${sig#* }" ;;
+	weak) bi_fail "$l cert-signature: signed with ${sig#* }" ;;
+	*) bi_fail "$l cert-signature: ${sig#* }: inconclusive" ;;
 	esac
+	# every certificate the server sends past the leaf is judged the same way,
+	# but a self-issued one (a root sent along) is a trust anchor, not relied
+	# on for its own signature
+	n=$(tp_chain "$out" "$W/$l.chain")
+	for ((i = 1; i < n; i++)); do
+		c=$W/$l.chain.$i.pem
+		subj=$("$ossl" x509 -in "$c" -noout -subject -nameopt RFC2253 2>/dev/null) || subj=""
+		iss=$("$ossl" x509 -in "$c" -noout -issuer -nameopt RFC2253 2>/dev/null) || iss=""
+		subj=${subj#subject=} iss=${iss#issuer=}
+		if [ -n "$subj" ] && [ "$subj" = "$iss" ]; then
+			tp_info "$l chain-signature: certificate $i ($subj) is self-issued, not judged"
+			continue
+		fi
+		sig=$(tp_sigalg "$c")
+		case ${sig%% *} in
+		ok) tp_pass "$l chain-signature: certificate $i (${subj:-no subject}): ${sig#* }" ;;
+		weak) bi_fail "$l chain-signature: certificate $i (${subj:-no subject}) signed with ${sig#* }" ;;
+		*) bi_fail "$l chain-signature: certificate $i (${subj:-no subject}): ${sig#* }: inconclusive" ;;
+		esac
+	done
 	e=$("$ossl" x509 -in "$leaf" -noout -enddate 2>/dev/null) || e=""
 	if ! "$ossl" x509 -in "$leaf" -noout -checkend 0 >/dev/null 2>&1; then
 		bi_fail "$l cert-validity: expired (${e#notAfter=})"

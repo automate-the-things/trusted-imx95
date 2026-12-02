@@ -82,6 +82,54 @@ if openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out "$c/rsa1024
 fi
 have_sha1=0
 if mk_cert sha1 ca1 365 IP:127.0.0.1 "" sha1; then have_sha1=1; fi
+# RSA-PSS: the name is "rsassaPss" whatever the digest; the digest and the MGF1
+# digest are parameters of the signature algorithm
+# mk_pss <name> <RSA ca> <digest> <mgf1 digest> <subject> <extension lines>
+mk_pss() {
+	local n=$1 ca=$2
+	ec_key "$c/$n.key" &&
+		openssl req -new -key "$c/$n.key" -subj "$5" -out "$c/$n.csr" 2>/dev/null &&
+		printf '%b\n' "$6" >"$c/$n.ext" &&
+		openssl x509 -req -in "$c/$n.csr" -CA "$c/$ca.pem" -CAkey "$c/$ca.key" -CAcreateserial -days 365 "-$3" \
+			-sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:digest -sigopt "rsa_mgf1_md:$4" \
+			-extfile "$c/$n.ext" -out "$c/$n.pem" 2>/dev/null
+}
+# pss_patch <from> <to> <hex> <hex>: <from> with both copies (the signed and
+# the outer) of a byte string in its signature algorithm replaced
+pss_patch() {
+	python3 -I -c 'import ssl, sys
+d = ssl.PEM_cert_to_DER_cert(open(sys.argv[1]).read())
+f, r = bytes.fromhex(sys.argv[3]), bytes.fromhex(sys.argv[4])
+if d.count(f) != 2: sys.exit(1)
+open(sys.argv[2], "w").write(ssl.DER_cert_to_PEM_cert(d.replace(f, r)))' "$c/$1.pem" "$c/$2.pem" "$3" "$4" &&
+		cp "$c/$1.key" "$c/$2.key"
+}
+# chain_of <name> <leaf> <intermediate>: a server certificate file with the chain
+chain_of() { cat "$c/$2.pem" "$c/$3.pem" >"$c/$1.pem" && cp "$c/$2.key" "$c/$1.key"; }
+LEAFEXT='subjectAltName=IP:127.0.0.1'
+CAEXT='basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign'
+have_pss=0
+if openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$c/rsaca.key" 2>/dev/null &&
+	openssl req -x509 -new -key "$c/rsaca.key" -subj "/CN=test rsaca" -days 3650 -out "$c/rsaca.pem" 2>/dev/null &&
+	mk_pss pss256 rsaca sha256 sha256 /CN=127.0.0.1 "$LEAFEXT" &&
+	mk_pss pss1 rsaca sha1 sha1 /CN=127.0.0.1 "$LEAFEXT" &&
+	mk_pss pssmgf1 rsaca sha256 sha1 /CN=127.0.0.1 "$LEAFEXT" &&
+	# the saltLength [2] INTEGER made an OCTET STRING: openssl cannot decode the parameters
+	pss_patch pss256 pssbad a203020120 a203040120 &&
+	# the hash OID made one no digest has
+	pss_patch pss256 pssunk a00f300d0609608648016503040201 a00f300d060960864801650304027f &&
+	mk_pss int1 rsaca sha1 sha1 "/CN=test int1" "$CAEXT" && mk_cert chained1 int1 365 IP:127.0.0.1 &&
+	mk_pss int2 rsaca sha256 sha256 "/CN=test int2" "$CAEXT" && mk_cert chained2 int2 365 IP:127.0.0.1 &&
+	chain_of chain1 chained1 int1 && chain_of chain2 chained2 int2; then
+	have_pss=1
+fi
+# an EC key with explicit curve parameters: its algorithm name is the plain
+# id-ecPublicKey, its bits 256
+have_explicit=0
+if openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:explicit -out "$c/explicit.src.key" 2>/dev/null &&
+	mk_cert explicit ca1 365 IP:127.0.0.1 "$c/explicit.src.key"; then
+	have_explicit=1
+fi
 
 # --- fakes -------------------------------------------------------------------
 # start_fake <name> <cert> [fake options...]: sets PORT, or returns 1 when
@@ -113,6 +161,14 @@ start_fake otherca otherca --http && P_CA2=$PORT
 P_RSA="" P_SHA1="" P_LEGACY="" P_RENEG=""
 if [ "$have_rsa1024" = 1 ] && start_fake rsa1024 rsa1024 --http --ciphers "$GOODCIPHERS:@SECLEVEL=0"; then P_RSA=$PORT; fi
 if [ "$have_sha1" = 1 ] && start_fake sha1 sha1 --http --ciphers "$GOODCIPHERS:@SECLEVEL=0"; then P_SHA1=$PORT; fi
+# the RSA-PSS and chain fakes: P_<name>, empty when it did not start
+declare -A PP=()
+if [ "$have_pss" = 1 ]; then
+	for n in pss256 pss1 pssmgf1 pssbad pssunk chain1 chain2; do
+		if start_fake "$n" "$n" --http --ciphers "$GOODCIPHERS:@SECLEVEL=0"; then PP[$n]=$PORT; fi
+	done
+fi
+if [ "$have_explicit" = 1 ] && start_fake explicit explicit --http --ciphers "$GOODCIPHERS:@SECLEVEL=0"; then PP[explicit]=$PORT; fi
 start_fake legacy good --http --min 1.0 --ciphers "$GOODCIPHERS:ECDHE-ECDSA-AES128-SHA:@SECLEVEL=0" && P_LEGACY=$PORT
 start_fake reneg good --http --allow-reneg && P_RENEG=$PORT
 # interrupted probes: after the reach handshake every connection is reset
@@ -291,6 +347,11 @@ PATH=$tmp/nocapathcurl:$PATH run_bg nocaopts --addr 127.0.0.1 --rest-port "$P_RE
 [ -z "${P_CA2:-}" ] || PATH=$tmp/hostcurl:$PATH SSL_CERT_FILE="$c/ca2.pem" SSL_CERT_DIR=$hoststore one otherca "$P_CA2" "${TLS[@]}"
 [ -z "$P_RSA" ] || one rsa1024 "$P_RSA" "${TLS[@]}"
 [ -z "$P_SHA1" ] || one sha1 "$P_SHA1" "${TLS[@]}"
+PSS=(--tls-ca "$c/rsaca.pem" --tls-cert "$c/client.pem" --tls-key "$c/client.key")
+for n in pss256 pss1 pssmgf1 pssbad pssunk chain1 chain2; do
+	[ -z "${PP[$n]:-}" ] || one "$n" "${PP[$n]}" "${PSS[@]}"
+done
+[ -z "${PP[explicit]:-}" ] || one explicit "${PP[explicit]}" "${TLS[@]}"
 [ -z "$P_LEGACY" ] || one legacy "$P_LEGACY" "${TLS[@]}"
 [ -z "$P_RENEG" ] || one reneg "$P_RENEG" "${TLS[@]}"
 one dead "$P_DEAD" "${TLS[@]}"
@@ -467,6 +528,54 @@ else
 	ok "a SHA-1 fake stands in for RSA-1024" [ -n "$P_SHA1" ]
 fi
 if [ -n "$P_SHA1" ]; then mutant sha1 "cert-signature: signed with ecdsa-with-SHA1"; else note "this host's openssl cannot make or serve a SHA-1 signed certificate"; fi
+# RSA-PSS is judged by its parameters, never by the name "rsassaPss" alone
+ok "the RSA-PSS certificates are made" [ "$have_pss" = 1 ]
+for n in pss256 pss1 pssmgf1 pssbad pssunk chain1 chain2; do
+	ok "the $n fake starts" [ -n "${PP[$n]:-}" ]
+done
+if [ -n "${PP[pss256]:-}" ]; then
+	rc_of pss256
+	L=$tmp/pss256.log
+	ok "pss256: the chain to the RSA CA passes" has "$L" "PASS rest cert-chain: chains to $c/rsaca.pem"
+	ok "pss256: RSA-PSS with SHA-256 passes" has "$L" "PASS rest cert-signature: rsassaPss (hash sha256, mask mgf1 with sha256)"
+	ok "pss256: no certificate FAIL" lacks "$L" "FAIL rest cert-"
+fi
+if [ -n "${PP[pss1]:-}" ]; then
+	mutant pss1 "cert-signature: signed with rsassaPss (hash sha1, mask mgf1 with sha1)"
+	ok "pss1: no signature PASS" lacks "$tmp/pss1.log" "PASS rest cert-signature"
+fi
+if [ -n "${PP[pssmgf1]:-}" ]; then
+	mutant pssmgf1 "cert-signature: signed with rsassaPss (hash sha256, mask mgf1 with sha1)"
+	ok "pssmgf1: a SHA-1 MGF1 under a SHA-256 hash gets no PASS" lacks "$tmp/pssmgf1.log" "PASS rest cert-signature"
+fi
+if [ -n "${PP[pssbad]:-}" ]; then
+	mutant pssbad "cert-signature: rsassaPss with PSS parameters openssl cannot decode: inconclusive"
+	ok "pssbad: undecodable PSS parameters get no PASS" lacks "$tmp/pssbad.log" "PASS rest cert-signature"
+fi
+if [ -n "${PP[pssunk]:-}" ]; then
+	mutant pssunk "cert-signature: rsassaPss (hash 2.16.840.1.101.3.4.2.127, mask mgf1 with sha256): not a known strong digest: inconclusive"
+	ok "pssunk: an unknown PSS hash gets no PASS" lacks "$tmp/pssunk.log" "PASS rest cert-signature"
+fi
+# the intermediates the server sends are judged too
+if [ -n "${PP[chain1]:-}" ]; then
+	mutant chain1 "chain-signature: certificate 1 (CN=test int1) signed with rsassaPss (hash sha1, mask mgf1 with sha1)"
+	ok "chain1: the leaf itself passes" has "$tmp/chain1.log" "PASS rest cert-signature: ecdsa-with-SHA256"
+	ok "chain1: no chain-signature PASS" lacks "$tmp/chain1.log" "PASS rest chain-signature"
+fi
+if [ -n "${PP[chain2]:-}" ]; then
+	rc_of chain2
+	L=$tmp/chain2.log
+	ok "chain2: the chain passes" has "$L" "PASS rest cert-chain: chains to $c/rsaca.pem"
+	ok "chain2: the RSA-PSS SHA-256 intermediate passes" has "$L" "PASS rest chain-signature: certificate 1 (CN=test int2): rsassaPss (hash sha256, mask mgf1 with sha256)"
+	ok "chain2: no certificate FAIL" lacks "$L" "FAIL rest cert-"
+	ok "chain2: no chain FAIL" lacks "$L" "FAIL rest chain-"
+fi
+# the curve is the EC key's parameter: explicit parameters name none
+ok "the explicit-curve certificate is made and served" [ -n "${PP[explicit]:-}" ]
+if [ -n "${PP[explicit]:-}" ]; then
+	mutant explicit "cert-key: EC key with no named curve (explicit or unreadable curve parameters)"
+	ok "explicit: no key PASS" lacks "$tmp/explicit.log" "PASS rest cert-key"
+fi
 if [ -n "$P_LEGACY" ]; then
 	rc_of legacy
 	rc=$?
