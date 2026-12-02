@@ -175,7 +175,24 @@ check "a disabled master without iommu-map passes" 0 \
 tree usb-none '/soc/usb@4c200000;iommus=-'
 run python3 "$CHECK" --dt-dir "$T/usb-none"
 check "a USB controller without iommus fails" 1 \
-	"FAIL dt-master: /soc/usb@4c200000 (USB controller): no iommu-map or iommus"
+	"FAIL dt-master: /soc/usb@4c200000 (USB controller): no iommus: its DMA is not routed to the SMMU"
+
+# iommu-map is the PCI requester-ID map: on a platform USB controller it
+# routes none of its DMA, so iommus replaced by an iommu-map to the enabled
+# SMMU still fails.
+tree usb-map-only '/soc/usb@4c200000;iommus=-;iommu-map=c:0,1,0xf,0x10000'
+run python3 "$CHECK" --dt-dir "$T/usb-map-only"
+check "a platform USB controller with only an iommu-map fails" 1 \
+	"FAIL dt-master: /soc/usb@4c200000 (USB controller): no iommus: iommu-map maps the requester IDs of PCI functions" \
+	"SUMMARY dma-posture: FAIL"
+
+# A parent with an iommu-map but no device_type "pci" is no PCI bus: a USB
+# controller under it is a platform device and needs iommus of its own.
+tree usb-under-map '/soc/bus@4c000000;compatible=s:simple-bus;iommu-map=c:0,1,0xf,0x10000
+/soc/bus@4c000000/usb@4c210000;compatible=s:snps,dwc3;reg=c:0,0,0,0,0'
+run python3 "$CHECK" --dt-dir "$T/usb-under-map"
+check "a USB controller under a non-PCI node with an iommu-map fails" 1 \
+	"FAIL dt-master: /soc/bus@4c000000/usb@4c210000 (USB controller): no iommus: its DMA is not routed to the SMMU"
 
 tree map-dangling '/soc/pcie@4c300000;iommu-map=c:0,9,0x10,1'
 run python3 "$CHECK" --dt-dir "$T/map-dangling"
@@ -300,6 +317,40 @@ check "neither DMA_STRICT nor DMA_LAZY set is lazy and fails" 1 "FAIL dma-strict
 run python3 "$CHECK" --kconfig "$T/good.config"
 check "CONFIG_IOMMU_DEFAULT_DMA_STRICT=y is strict" 0 \
 	"PASS dma-strict: strict invalidation: CONFIG_IOMMU_DEFAULT_DMA_STRICT=y, CONFIG_IOMMU_DEFAULT_DMA_LAZY is not set, no command line checked"
+
+# Parameter names are case-sensitive in the kernel (parameq); only "-" and
+# "_" are equivalent. IOMMU.STRICT=1 sets nothing, so the lazy default stands.
+run python3 "$CHECK" --kconfig "$T/lazy.config" --cmdline-string 'IOMMU.STRICT=1'
+check "CONFIG_IOMMU_DEFAULT_DMA_LAZY=y with IOMMU.STRICT=1 fails" 1 \
+	"FAIL dma-strict: lazy invalidation is the effective default" "no iommu.strict on the command line"
+run python3 "$CHECK" --kconfig "$T/lazy.config" --cmdline-string 'iommu.strict=1'
+check "CONFIG_IOMMU_DEFAULT_DMA_LAZY=y with iommu.strict=1 passes" 0 \
+	"PASS dma-strict: strict invalidation: iommu.strict=1 on the command line" "SUMMARY dma-posture: PASS"
+run python3 "$CHECK" --cmdline-string 'IOMMU.PASSTHROUGH=1 Iommu.Strict=0 iommu=pt'
+check "upper-case parameter names are not the kernel's parameters" 1 \
+	"INFO cmdline: IOMMU.PASSTHROUGH=1" "INFO cmdline: Iommu.Strict=0" "FAIL cmdline: iommu=pt"
+kconf lazy-hyphen 'CONFIG_IOMMU_DEFAULT_DMA_STRICT=y' '# CONFIG_IOMMU_DEFAULT_DMA_STRICT is not set'
+run python3 "$CHECK" --kconfig "$T/lazy-hyphen.config" --cmdline-string 'arm-smmu-v3.disable-bypass=0 iommu.strict=1'
+check "hyphen and underscore are one in a parameter name" 1 \
+	"FAIL cmdline: arm-smmu-v3.disable-bypass=0" "PASS dma-strict: strict invalidation: iommu.strict=1 on the command line"
+
+# The built-in command line (CONFIG_CMDLINE) is part of the kernel's command line.
+printf '%s\n' 'CONFIG_CMDLINE="console=ttyLP0 iommu.strict=0"' >"$T/builtin-lazy.config"
+while IFS= read -r line; do printf '%s\n' "$line"; done <"$T/good.config" >>"$T/builtin-lazy.config"
+run python3 "$CHECK" --kconfig "$T/builtin-lazy.config" --cmdline-string 'iommu.strict=1'
+check "a built-in iommu.strict=0 fails" 1 \
+	"INFO cmdline-source: CONFIG_CMDLINE of --kconfig" "FAIL cmdline: iommu.strict=0" \
+	"FAIL dma-strict: lazy invalidation is the effective default: iommu.strict=0 on the command line"
+printf '%s\n' 'CONFIG_CMDLINE="iommu.strict=1"' 'CONFIG_CMDLINE_FROM_BOOTLOADER=y' >"$T/builtin-strict.config"
+while IFS= read -r line; do printf '%s\n' "$line"; done <"$T/lazy.config" >>"$T/builtin-strict.config"
+run python3 "$CHECK" --kconfig "$T/builtin-strict.config" --cmdline-string 'console=ttyLP0'
+check "a built-in iommu.strict=1 the boot loader's command line replaces fails" 1 \
+	"FAIL dma-strict: lazy invalidation is the effective default"
+printf '%s\n' 'CONFIG_CMDLINE="iommu.strict=1"' 'CONFIG_CMDLINE_FORCE=y' >"$T/builtin-force.config"
+while IFS= read -r line; do printf '%s\n' "$line"; done <"$T/lazy.config" >>"$T/builtin-force.config"
+run python3 "$CHECK" --kconfig "$T/builtin-force.config" --cmdline-string 'console=ttyLP0'
+check "a forced built-in iommu.strict=1 is strict" 0 \
+	"PASS dma-strict: strict invalidation: iommu.strict=1 on the command line"
 
 kconf garbled 'CONFIG_NR_CPUS=512' 'CONFIG_NR_CPUS 512'
 run python3 "$CHECK" --kconfig "$T/garbled.config"

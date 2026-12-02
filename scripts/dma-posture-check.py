@@ -241,9 +241,14 @@ def smmu_verdict(target):
 
 
 def pci_host_of(node):
+    """The nearest ancestor that is a PCI bus node (device_type "pci"), or None.
+
+    Only device_type marks a PCI bus: an ancestor that merely carries an
+    iommu-map is not one, and a device under it is a platform device that
+    needs iommus of its own."""
     parent = node.parent
     while parent is not None:
-        if parent.props.get("device_type", b"").rstrip(b"\0") == b"pci" or "iommu-map" in parent.props:
+        if parent.props.get("device_type", b"").rstrip(b"\0") == b"pci":
             return parent
         parent = parent.parent
     return None
@@ -342,17 +347,22 @@ def check_tree(root, report):
             faults.extend(check_function(node, host, phandles))
             via = f"its requester ID in {host.path} iommu-map"
         else:
+            # A platform (non-PCI) device is translated only by its own
+            # iommus: the kernel's of_iommu_configure reads iommu-map only
+            # for a PCI device (the host bridge's requester-ID map) or an
+            # fsl-mc device, so iommu-map on a platform device routes none
+            # of its DMA to the SMMU.
             if "iommus" in node.props:
                 for target, _ in parse_iommus(node, phandles):
                     why = smmu_verdict(target)
                     if why:
                         faults.append(f"iommus: {why}")
                 via = "iommus"
-            if "iommu-map" in node.props:
-                faults.extend(check_map(node, phandles))
-                via = "iommu-map" if via is None else via + " and iommu-map"
-            if via is None:
-                faults.append("no iommu-map or iommus: its DMA is not routed to the SMMU")
+            elif "iommu-map" in node.props:
+                faults.append("no iommus: iommu-map maps the requester IDs of PCI functions behind a host bridge "
+                              "and translates none of a platform device's DMA")
+            else:
+                faults.append("no iommus: its DMA is not routed to the SMMU")
         if faults:
             for fault in faults:
                 report.line("FAIL", "dt-master", f"{path} ({label}): {fault}")
@@ -398,7 +408,10 @@ def check_cmdline(text, source, report):
     strict = None
     for arg in split_cmdline(text):
         name, eq, value = arg.partition("=")
-        key = name.replace("-", "_").lower()
+        # The kernel's parameq: names are case-sensitive and only "-" and "_"
+        # are equivalent, so IOMMU.STRICT=1 is not iommu.strict and sets
+        # nothing (it goes to init).
+        key = name.replace("-", "_")
         val = value if eq else None
         if key == "iommu.strict" and kbool(val) is not None:
             strict = kbool(val)
@@ -408,7 +421,7 @@ def check_cmdline(text, source, report):
                 bad += 1
                 break
         else:
-            if any(word in key for word in ("iommu", "smmu", "swiotlb", "dma")):
+            if any(word in key.lower() for word in ("iommu", "smmu", "swiotlb", "dma")):
                 report.line("INFO", "cmdline", f"{arg}")
     if not bad:
         report.line("PASS", "cmdline", "no argument turns the SMMU off, into passthrough or into lazy invalidation")
@@ -442,6 +455,13 @@ def load_kconfig(path):
     return symbols
 
 
+def kconfig_string(value):
+    """The text of a quoted .config string value, or None when it is not one."""
+    if value is None or len(value) < 2 or not value.startswith('"'):
+        return None
+    return re.sub(r'\\(.)', r'\1', value[1:-1])
+
+
 def check_kconfig(path, report, strict_arg=None, cmdline_checked=False):
     """strict_arg: the command line's effective iommu.strict (None: unset)."""
     symbols = load_kconfig(path)
@@ -466,6 +486,18 @@ def check_kconfig(path, report, strict_arg=None, cmdline_checked=False):
     # (iommu_dma_strict in drivers/iommu/iommu.c); iommu.strict= on the command
     # line overrides that. Lazy invalidation leaves a device reaching unmapped
     # pages until the next flush, as iommu.strict=0 does (#309).
+    # The built-in command line is part of the kernel's command line too.
+    # CONFIG_CMDLINE_FORCE replaces the boot loader's with it; CONFIG_CMDLINE_EXTEND
+    # appends it, so its iommu.strict comes last; otherwise (CMDLINE_FROM_BOOTLOADER)
+    # it is used only when the boot loader passes none, which this check cannot
+    # see, so there only its lazy setting counts (fail closed).
+    builtin = kconfig_string(symbols.get("CMDLINE"))
+    if builtin:
+        builtin_strict = check_cmdline(builtin, "CONFIG_CMDLINE of --kconfig", report)
+        if symbols.get("CMDLINE_FORCE") == "y":
+            strict_arg, cmdline_checked = builtin_strict, True
+        elif builtin_strict is not None and (symbols.get("CMDLINE_EXTEND") == "y" or builtin_strict is False):
+            strict_arg, cmdline_checked = builtin_strict, True
     if strict_arg is not None:
         effective, why = strict_arg, f"iommu.strict={int(strict_arg)} on the command line"
     else:
