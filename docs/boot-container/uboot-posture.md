@@ -1,6 +1,6 @@
 # boot-container: the pinned U-Boot's closed-device posture (measured)
 
-Row: `boot-container` ([SPEC.md](../SPEC.md)). Issue #313.
+Row: `boot-container` ([SPEC.md](../SPEC.md)). Issues #313 and #376.
 
 Status: measured, report only. Nothing here changes U-Boot's configuration, patches
 or recipe, and nothing was run on a board. The owner's questions 2 (stored
@@ -25,8 +25,7 @@ survey lists in §5.1-5.3, and it does not choose them.
 | Parser generators | bison 3.8.2, flex 2.6.4 and m4 1.4.19, built from their release archives (see [Not confirmed](#not-confirmed)) |
 | Resolved `.config` SHA-256 | `37302c949c27fb53cbdff914b4a4990f2993e2f07acfa80c130f0d6570d95190` |
 
-How the defconfig was found, at the pinned commits (read with `git show` on
-blob-less clones):
+How the defconfig was found, at the pinned commits:
 
 - meta-imx `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf`: line 9
   requires `conf/machine/include/imx95-evk.inc`; line 28 sets the U-Boot config
@@ -39,7 +38,7 @@ blob-less clones):
   configuration fragment; `meta-imx-sdk/recipes-bsp/u-boot/u-boot-imx_%.bbappend`
   adds a build dependency only. This repository adds no U-Boot fragment either.
 
-The run, in a temporary directory outside the clone: `make O=<dir>
+The run, with an out-of-tree build directory: `make O=<dir>
 CROSS_COMPILE=<pinned toolchain prefix> imx95_19x19_frdm_pro_defconfig`, then
 
 ```sh
