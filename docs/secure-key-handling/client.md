@@ -69,7 +69,7 @@ rollback-protected ([below](#delete-is-never-rollback-protected-a-gap-for-the-ow
 **The call fails, and the command exits nonzero, whenever the update is not what was asked for:** a counter warning
 (`HSM_KEY_STORE_COUNTER`: accepted, counter not advanced, so the prior blob can still be replayed;
 [architecture.md](architecture.md#key-store-rollback-protection)), a missing strict acknowledgement, or a send of both
-flags that is not rollback-protected (counter not acknowledged, or the split not confirmed). The commit state is still
+flags that is not rollback-protected (counter not acknowledged, or the split not configured). The commit state is still
 returned and printed (`generate failed (...)` or `delete failed (...)`: the operation ran on the device), so the diagnostic is kept. **Strict mode fails closed (owner, Q2 option
 (c)):** a generate returns an error and releases no key handle unless the counter flag was sent and acknowledged; a
 strict-only generate, or one whose counter acknowledgement failed or is absent (always so through the shipped
@@ -77,7 +77,7 @@ library), returns key id 0 and the command prints `generate failed (...): a key 
 and no key handle is released without the counter acknowledgement: the key store may hold an unnamed key; reconcile the
 key store; <reason>`.
 The enclave may still hold the key, unnamed. Only when the counter was acknowledged but the update was refused (a
-counter warning, or the split not confirmed) is the identifier returned with the failure and printed
+counter warning, or the split not configured) is the identifier returned with the failure and printed
 (`generate failed (...): key N created but NOT rollback-protected: reconcile or delete it; <reason>`) so it can be reconciled or deleted, not presented as a protected
 key. A strict-only send (a delete) does **not** succeed:
 `ele_delete_key` returns failure unless the counter is acknowledged, which the binding never reports (the fail-closed rule). The
@@ -245,9 +245,17 @@ binding does not.
 **The counter flag is never reported acknowledged (fail closed, decided).** The library cannot show the counter
 acknowledgement, so the backend reports no operation rollback-protected; see
 [Fail-closed rule](#fail-closed-rule).
-The counter split cannot be read through these calls, so the backend reports it configured only when the caller sets
-`counter_split_confirmed` after confirming it on the device. It is false by default, so nothing is reported
-rollback-protected on an unconfirmed split.
+**The counter split is read from the device, never taken from the caller.** In each generate or delete, the forked
+child calls `hsm_dev_mono_counter` right after the session opens and before the key store opens, with every
+fuse-word count and `enforce_fuse` at 0. In the pinned library a nil configuration is a read of the partition
+already written in OTP, and the read fails when no partition exists
+(`include/hsm/internal/hsm_dev_mono_counter.h:47-49`). Without a partition a counter operation only warns and applies
+no rollback protection (`:39-40`). The message is supported on the ELE platform (`src/plat/ele/sab_msg.def:73`), and
+the reply carries the counts (`src/common/sab_msg/sab_dev_mono_counter.c:48-50`). The split is configured only when
+the read succeeds and gives the ELE HSM at least one fuse word. A failed read counts as not configured. On a split
+that is not configured, a generate is refused there, before any update (no key store, no generate call). A delete
+still runs and reports `split_configured` false. The arguments are never set: a nonzero count would write the fuses,
+and the test double records any nonzero argument (the backend test checks there is none).
 
 **The `ele_client` command** (`ele_client [--split-confirmed] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> |
 del <key-id>`) is the front end of this backend; it widens the row beyond the host stub, at the coordinator's resume brief
@@ -255,9 +263,11 @@ del <key-id>`) is the front end of this backend; it widens the row beyond the ho
 descriptor (`3<nonce-file`; a terminal is refused) and never from the arguments, where a process listing would show
 it. Every number (store id, descriptor, key id) is parsed strictly (decimal or `0x` hex, no sign, no space, no
 trailing character, at most `UINT32_MAX`) and the whole command line is checked before any HSM service is opened, so
-`del 4294967297` is refused rather than truncated to key 1. `--split-confirmed` is the caller's statement that the
-counter split is configured on the device; without it nothing is rollback-protected, and generate is refused before any
-HSM call is made (a test asserts zero generate calls on the double).
+`del 4294967297` is refused rather than truncated to key 1. `--split-confirmed` is the operator's assertion that the
+counter split is configured. It is recorded (`operator_split_asserted`) but never sets `split_configured`, which comes
+from the device read above. Without the flag, generate is refused before any HSM call is made (a test asserts zero
+generate calls on the double). With the flag and a device split that is not configured or cannot be read, generate
+still fails (tests over the success double and over the shipped backend).
 
 **The message to sign** comes from a file descriptor too (`sign <key-id> <msg-fd>`, e.g. `6<msg-file`), never from the
 arguments. The descriptor follows the nonce's rules: at most 1023, and it must differ from `<nonce-fd>`. A terminal
