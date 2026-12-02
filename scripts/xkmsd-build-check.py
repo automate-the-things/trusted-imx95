@@ -378,11 +378,19 @@ def read_manifest(path):
             key, sep, value = line.partition(": ")
             if not sep:
                 continue
+            # One line per key (one sha256 line per file): a second line, equal or
+            # contradicting, leaves no single value to check, so the manifest is unusable.
             if key == "sha256":
                 parts = value.split()
                 if len(parts) == 2:
+                    if parts[1] in shas:
+                        raise Unusable("%s: repeated manifest sha256 line for %s" % (path, parts[1]))
                     shas[parts[1]] = parts[0]
-            keys.setdefault(key, value)
+                keys.setdefault(key, value)
+                continue
+            if key in keys:
+                raise Unusable("%s: repeated manifest key %s" % (path, key))
+            keys[key] = value
     for k in REQUIRED_KEYS:
         if k not in keys:
             raise Unusable("%s: missing manifest key %s" % (path, k))
