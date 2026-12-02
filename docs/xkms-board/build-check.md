@@ -128,14 +128,58 @@ It does not prove:
 
 ## The real read
 
-REAL_READ_PLACEHOLDER
+Run on 2026-12-02 with `go version` exactly `go1.27.4` (`go_pin`) on a
+linux/amd64 build host. Neither the README's examples nor a manifest in this
+repository names a go-xkms commit, so the build used the tip of go-xkms
+`main` read with `git ls-remote`:
+`739da7b25db7fe9cc57945c134e8b801bd848d38`. Built with
+`XKMS_OUT=<temp dir> XKMSCTL_HOST=1 scripts/xkms/xkmsd-build.sh <commit>`;
+the build cache under `build/go-xkms/` was removed afterwards. Nothing was
+deployed or run.
+
+The checker's output, hashes shortened and the `want=` of the
+`buildinfo-ldflags` INFO lines (the manifest's `-ldflags`) left out:
+
+```text
+OK sha256 xkmsd got=3dceff8c…0a98c want=3dceff8c…0a98c
+OK elf xkmsd got=class=2 data=1 machine=183 type=2 want=class=2 data=1 machine=183 type=2
+OK static xkmsd got=none want=none
+OK buildinfo-go xkmsd got=go1.27.4 want=go1.27.4
+OK buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui want=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui
+INFO buildinfo-ldflags xkmsd got=(not-recorded-under-trimpath)
+OK buildinfo-stamp xkmsd got=bytes:GitCommit=739da7b25db7fe9cc57945c134e8b801bd848d38,Version=sdk/go/v0.65.0-alpha-40-g739da7b25db7 want=GitCommit=739da7b25db7fe9cc57945c134e8b801bd848d38,Version=sdk/go/v0.65.0-alpha-40-g739da7b25db7
+OK buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true
+OK buildinfo-vcs xkmsd got=none want=none
+INFO buildinfo-path xkmsd got=github.com/jeremyhahn/go-xkms/cmd/xkmsd want=-
+INFO buildinfo-mod xkmsd got=github.com/jeremyhahn/go-xkms,(devel) want=-
+INFO buildinfo-deps xkmsd got=120 want=-
+INFO buildinfo-where xkmsd got=.go.buildinfo-section want=-
+OK ui xkmsd got=<title>xKMS Console</title> want=<title>xKMS Console</title>
+OK sha256 xkmsctl got=14d44912…1d79f want=14d44912…1d79f
+(xkmsctl: the same elf, static, buildinfo-* lines as xkmsd, path …/cmd/xkmsctl, 120 deps)
+OK sha256 host/xkmsctl got=639be535…d7da1 want=639be535…d7da1
+SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info
+```
+
+Cross-check with `go version -m` (go1.27.4) on the same two files: both
+print `go1.27.4`, the same `path` and `mod` lines, 120 `dep` lines, and the
+build settings `-buildmode=exe`, `-compiler=gc`,
+`-tags=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui`,
+`-trimpath=true`, `CGO_ENABLED=0`, `GOARCH=arm64`, `GOOS=linux`,
+`GOARM64=v8.0`; no `-ldflags` and no `vcs` setting, as the checker found.
+The binaries also carry `=>` replacement lines (three each), which the
+checker parses and does not report.
 
 ## Not confirmed
 
 - That the Go linker writes `ET_EXEC` for every `-buildmode=exe` build on
   linux/arm64: read from the build mode recorded (`pkg.go` 2453-2461) and
-  from the real read above, not from the linker's source.
+  from the real read above (`type=2`), not from the linker's source.
 - That the `-tags` order in the build information always follows the
   command line: `pkg.go` 2493 joins `BuildContext.BuildTags` as parsed; the
-  parsing of `-tags` was not read.
+  parsing of `-tags` was not read. The real read kept the order.
+- That a second build of the same commit gives the same hashes: one build
+  was run.
+- A real binary without section headers: only the fixture exercises the
+  segment search.
 - Build information written by a Go release other than `go1.27.4`.
