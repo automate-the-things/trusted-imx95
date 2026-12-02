@@ -2640,12 +2640,13 @@ jobs:
           # CI_PREFLIGHT_RUNS_ON were), and the check below evaluates it in every
           # pool state. v1.66 (#347, handbook #172): the pin moves with the
           # template's preflight runs-on (ubuntu-latest for the main-only case,
-          # merge_group placed like a same-repository pull request).
+          # merge_group placed like a same-repository pull request). v1.76: preflight
+          # runs on ubuntu-latest, so the pin and its exemption are gone and that
+          # expression is refused on every job, preflight included.
           SELECT_OK = {
               "github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk'",
               "github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '\"ubuntu-latest\"') || 'ci-gate'",
           }
-          PRE_SELECT_SHA256 = "d85108b2638029ea2fcdeffd7733e1d00e6feaf5fa2d781a80ee40d9ae12ccfc"
           LITERAL_SELECT_OK = {
               "github.server_url == 'https://github.com' && 'ubuntu-latest' || 'bigdisk'",
           }
@@ -2720,10 +2721,6 @@ jobs:
               expr = inner(ro)
               if expr is not None and re.sub(r"\s+", " ", expr) in SELECT_OK and producer_ok(expr, path, job, doc):
                   return None
-              if (expr is not None and hashlib.sha256(re.sub(r"\s+", " ", expr).encode("utf-8")).hexdigest() == PRE_SELECT_SHA256
-                      and job == PRE_JOB
-                      and path.replace("\\", "/") == ".github/workflows/ci.yml"):
-                  return None  # v1.65 (#347): preflight's own runs-on, in ci.yml alone
               # CUSTOMIZE (#347, code-review v5.12.12 to v5.14.0): the review template's
               # hosted line, exactly. It reads no output and no variable, and its two
               # literal labels (ubuntu-latest on github.com, bigdisk elsewhere) are not
