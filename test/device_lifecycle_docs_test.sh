@@ -57,6 +57,33 @@ check_readme() {
 	for t in ../ftpm/README.md architecture.md evidence-bundle.md decommission-runbook.md; do
 		grep -qF "]($t" "$f" || echo "no link to $t"
 	done
+	check_options "$f"
+	return 0
+}
+
+# check_options FILE: every option letter "(x)" in a question row's Rec. cell is defined
+# in FILE by a list line "- **<label> (x)**: <text>", and FILE links to that list.
+OPTIONS_ANCHOR="#options-named-in-the-recommendations"
+check_options() {
+	local f=$1 line label rec rest opt seen=0
+	while IFS= read -r line || [ -n "$line" ]; do
+		[[ $line =~ ^\|\ ([A-Z][0-9]+)\ \| ]] || continue
+		label=${BASH_REMATCH[1]}
+		IFS='|' read -r _ _ _ _ rec _ <<<"$line"
+		rest=$rec
+		while [[ $rest =~ \(([a-z])\) ]]; do
+			opt=${BASH_REMATCH[1]}
+			rest=${rest#*"${BASH_REMATCH[0]}"}
+			seen=1
+			grep -qE "^- \*\*$label \($opt\)\*\*: [^ ]" "$f" || echo "undefined option: $label ($opt)"
+		done
+	done <"$f"
+	if [ "$seen" -eq 1 ] && ! grep -qF "]($OPTIONS_ANCHOR)" "$f"; then
+		echo "no link to the option definitions"
+	fi
+	if [ "$seen" -eq 1 ] && ! anchor_exists "$f" "${OPTIONS_ANCHOR#\#}"; then
+		echo "no option definitions heading"
+	fi
 	return 0
 }
 
@@ -85,6 +112,8 @@ neg "dead relative link" 's|\(evidence-bundle\.md\)|(no-such-file.md)|'
 neg "dead anchor" 's|#where-the-life-cycle-closes|#no-such-anchor|'
 neg "no architecture.md link" '/architecture\.md/d'
 neg "status line without #177" '/^> \*\*Status:/s/#177//g'
+neg "an option letter left undefined" '/^- \*\*B1 \(d\)\*\*:/d'
+neg "option definitions not linked" "s|\\]\\($OPTIONS_ANCHOR\\)|]|"
 
 # check_page FILE: architecture.md and evidence-bundle.md. Relative links resolve against
 # $DIR; a link with only an anchor resolves against FILE itself.
