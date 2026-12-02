@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# test/platform_image_recipe_check_test.sh: scripts/platform-image-recipe-check.py
+# (docs/platform-image/recipe-check.md) on the real layer and on mutated copies
+# of it in a temp dir. Offline; never runs bitbake. Each FAIL case checks the
+# FAIL line's text, not only the exit code.
+set -u
+# shellcheck source=test/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+CHECK=$ROOT/scripts/platform-image-recipe-check.py
+SUM=platform-image-recipe-check
+
+# fresh <name>: a copy of the layer (and of scripts/device-lifecycle, which the
+# collector recipe takes its script from) under $TMP_ROOT/<name>; prints the
+# layer's path.
+fresh() {
+	local d=$TMP_ROOT/$1
+	mkdir -p "$d/scripts"
+	cp -R "$ROOT/platform-image" "$d/"
+	cp -R "$ROOT/scripts/device-lifecycle" "$d/scripts/"
+	printf '%s\n' "$d/platform-image"
+}
+
+# edit <file> <from> <to>: replaces every <from> in <file>; fails the suite
+# when <from> is not there, so a mutation never silently does nothing.
+edit() {
+	local c
+	c=$(<"$1")
+	if [[ $c != *"$2"* ]]; then
+		fail "fixture: '$2' not in $1"
+		return 1
+	fi
+	printf '%s\n' "${c//"$2"/"$3"}" >"$1"
+}
+
+# drop_line <file> <prefix>: removes the lines that start with <prefix>.
+drop_line() {
+	local line out=() hit=0
+	while IFS= read -r line || [ -n "$line" ]; do
+		if [[ $line == "$2"* ]]; then hit=1; continue; fi
+		out+=("$line")
+	done <"$1"
+	if [ "$hit" -eq 0 ]; then
+		fail "fixture: no line starting '$2' in $1"
+		return 1
+	fi
+	printf '%s\n' "${out[@]}" >"$1"
+}
+
+# line_of <file> <prefix>: the number of the first line starting with <prefix>.
+line_of() {
+	local line n=0
+	while IFS= read -r line || [ -n "$line" ]; do
+		n=$((n + 1))
+		if [[ $line == "$2"* ]]; then echo "$n"; return 0; fi
+	done <"$1"
+	return 1
+}
+
+# count <substring>: how many lines of the last run's output hold it.
+count() {
+	local line n=0
+	while IFS= read -r line; do
+		[[ $line == *"$1"* ]] && n=$((n + 1))
+	done <<<"$OUT"
+	echo "$n"
+}
+
+checker() { run python3 "$CHECK" --layer "$1"; }
+
+# --- the real layer -----------------------------------------------------------
+
+run python3 "$CHECK"
+check "real layer passes (default --layer)" 0 "SUMMARY $SUM: PASS"
+if [ "$(count "FAIL ")" -eq 0 ]; then pass "real layer: no FAIL line"; else fail "real layer: FAIL lines" "$OUT"; fi
+case $OUT in *"SUMMARY $SUM: PASS") pass "real layer: SUMMARY is the last line" ;; *) fail "real layer: SUMMARY is not last" "$OUT" ;; esac
+
+# One PASS line per recipe and check that applies.
+want_pass=(
+	"local-file recipes-bsp/imx-oei/imx-oei_%.bbappend"
+	"licence recipes-bsp/imx-oei/imx-oei_%.bbappend"
+	"local-file recipes-bsp/imx-system-manager/imx-system-manager_%.bbappend"
+	"licence recipes-bsp/imx-system-manager/imx-system-manager_%.bbappend"
+	"local-file recipes-core/device-lifecycle/trusted-imx95-collect-evidence_1.0.bb"
+	"licence recipes-core/device-lifecycle/trusted-imx95-collect-evidence_1.0.bb"
+	"require recipes-core/images/trusted-imx95-image-debug.bb"
+	"require recipes-core/images/trusted-imx95-image.bb"
+	"licence recipes-core/systemd/systemd_%.bbappend"
+	"local-file recipes-kernel/linux/linux-imx_%.bbappend"
+	"licence recipes-kernel/linux/linux-imx_%.bbappend"
+	"local-file recipes-security/enclave-access/enclave-access.bb"
+	"licence recipes-security/enclave-access/enclave-access.bb"
+	"local-file recipes-security/ima/trusted-imx95-ima-policy_1.0.bb"
+	"licence recipes-security/ima/trusted-imx95-ima-policy_1.0.bb"
+	"git-pin recipes-security/optee/optee-ftpm_4.10.0.bb"
+	"licence recipes-security/optee/optee-ftpm_4.10.0.bb"
+	"require recipes-security/optee/optee-os-tadevkit_%.bbappend"
+	"licence recipes-security/optee/optee-os-tadevkit_%.bbappend"
+	"require recipes-security/optee/optee-os_%.bbappend"
+	"licence recipes-security/optee/optee-os_%.bbappend"
+	"local-file recipes-security/optee/trusted-imx95-tee-nv_1.0.bb"
+	"licence recipes-security/optee/trusted-imx95-tee-nv_1.0.bb"
+	"local-file recipes-security/xkmsd/xkmsd_git.bb"
+	"git-pin recipes-security/xkmsd/xkmsd_git.bb"
+	"archive-checksum recipes-security/xkmsd/xkmsd_git.bb"
+	"licence recipes-security/xkmsd/xkmsd_git.bb"
+	"unused-file recipes-kernel/linux/files"
+	"unused-file recipes-security/optee/trusted-imx95-tee-nv"
+)
+bad=0
+for w in "${want_pass[@]}"; do
+	n=$(count "PASS $w: ")
+	if [ "$n" -ne 1 ]; then
+		fail "real layer: PASS $w" "found $n times, want once"
+		bad=1
+	fi
+done
+[ "$bad" -eq 0 ] && pass "real layer: one PASS line per recipe and check (${#want_pass[@]} named)"
+
+# Image recipes that require OE-core's image recipe: INFO, inherited licence.
+check "real layer: image licence is INFO (inherited)" 0 \
+	"INFO licence recipes-core/images/trusted-imx95-image.bb: sets no SRC_URI and no LICENSE; inherited from recipes-core/images/core-image-minimal.bb" \
+	"INFO licence recipes-core/images/trusted-imx95-image-debug.bb: sets no SRC_URI and no LICENSE; inherited from recipes-core/images/core-image-minimal.bb" \
+	"INFO require recipes-core/images/trusted-imx95-image.bb: require recipes-core/images/core-image-minimal.bb (" \
+	"INFO expand recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: \${COREBASE} in LIC_FILES_CHKSUM"
+
+# --- FAIL cases ------------------------------------------------------------
+
+L=$(fresh no-ima-cfg)
+rm "$L/recipes-kernel/linux/files/ima.cfg"
+checker "$L"
+check "missing files/ima.cfg fails local-file" 1 \
+	"FAIL local-file recipes-kernel/linux/linux-imx_%.bbappend: file://ima.cfg (SRC_URI, recipes-kernel/linux/linux-imx_%.bbappend:" \
+	") is in none of: recipes-kernel/linux/files" "SUMMARY $SUM: FAIL"
+
+L=$(fresh renamed-bpn)
+mv "$L/recipes-security/optee/trusted-imx95-tee-nv" "$L/recipes-security/optee/trusted-imx95-tee-nv-renamed"
+checker "$L"
+check "renamed \${BPN}/ directory fails local-file" 1 \
+	"FAIL local-file recipes-security/optee/trusted-imx95-tee-nv_1.0.bb: file://tee-data-mount (SRC_URI, " \
+	"FAIL local-file recipes-security/optee/trusted-imx95-tee-nv_1.0.bb: file://trusted-imx95-tpm.target (SRC_URI, " \
+	"is in none of: recipes-security/optee/trusted-imx95-tee-nv-1.0, recipes-security/optee/trusted-imx95-tee-nv, recipes-security/optee/files" \
+	"SUMMARY $SUM: FAIL"
+
+L=$(fresh missing-inc)
+edit "$L/recipes-security/optee/optee-os_%.bbappend" \
+	"require recipes-security/optee/optee-ftpm-flags.inc" "require recipes-security/optee/optee-ftpm-missing.inc"
+checker "$L"
+check "require of a missing .inc fails" 1 \
+	"FAIL require recipes-security/optee/optee-os_%.bbappend: require recipes-security/optee/optee-ftpm-missing.inc (recipes-security/optee/optee-os_%.bbappend:" \
+	"resolves neither next to the recipe nor from the layer root" "SUMMARY $SUM: FAIL"
+
+L=$(fresh no-protocol)
+edit "$L/recipes-security/optee/optee-ftpm_4.10.0.bb" "optee_ftpm.git;protocol=https;" "optee_ftpm.git;"
+checker "$L"
+check "git entry without protocol=https fails git-pin" 1 \
+	"FAIL git-pin recipes-security/optee/optee-ftpm_4.10.0.bb: git://github.com/OP-TEE/optee_ftpm.git (recipes-security/optee/optee-ftpm_4.10.0.bb:" \
+	") has no protocol=, want protocol=https" "SUMMARY $SUM: FAIL"
+
+L=$(fresh autorev)
+f=$L/recipes-security/optee/optee-ftpm_4.10.0.bb
+c=$(<"$f")
+if [[ $c =~ SRCREV_ftpm\ =\ \"([0-9a-f]{40})\" ]]; then
+	edit "$f" "SRCREV_ftpm = \"${BASH_REMATCH[1]}\"" "SRCREV_ftpm = \"\${AUTOREV}\""
+	checker "$L"
+	check "SRCREV_ftpm = \${AUTOREV} fails git-pin" 1 \
+		"FAIL git-pin recipes-security/optee/optee-ftpm_4.10.0.bb: AUTOREV at recipes-security/optee/optee-ftpm_4.10.0.bb:$(line_of "$f" SRCREV_ftpm) (SRCREV_ftpm): an unpinned revision" \
+		": SRCREV_ftpm = \"\${AUTOREV}\" (" "is not 40 lowercase hex digits" "SUMMARY $SUM: FAIL"
+else
+	fail "fixture: no 40-hex SRCREV_ftpm in optee-ftpm_4.10.0.bb"
+fi
+
+L=$(fresh short-srcrev)
+f=$L/recipes-security/xkmsd/xkmsd_git.bb
+c=$(<"$f")
+if [[ $c =~ SRCREV\ =\ \"([0-9a-f]{40})\" ]]; then
+	rev=${BASH_REMATCH[1]}
+	edit "$f" "SRCREV = \"$rev\"" "SRCREV = \"${rev:0:39}\""
+	checker "$L"
+	check "39-digit xkmsd SRCREV fails git-pin" 1 \
+		"FAIL git-pin recipes-security/xkmsd/xkmsd_git.bb: git://github.com/jeremyhahn/go-xkms (recipes-security/xkmsd/xkmsd_git.bb:" \
+		"): SRCREV = \"${rev:0:39}\" (recipes-security/xkmsd/xkmsd_git.bb:$(line_of "$f" 'SRCREV =')) is not 40 lowercase hex digits" \
+		"SUMMARY $SUM: FAIL"
+else
+	fail "fixture: no 40-hex SRCREV in xkmsd_git.bb"
+fi
+
+L=$(fresh no-sha256)
+drop_line "$L/recipes-security/xkmsd/xkmsd_git.bb" "SRC_URI[go.sha256sum]"
+checker "$L"
+check "go archive without sha256sum fails archive-checksum" 1 \
+	"FAIL archive-checksum recipes-security/xkmsd/xkmsd_git.bb: https://go.dev/dl/go" \
+	") has no SRC_URI[go.sha256sum]" "SUMMARY $SUM: FAIL"
+
+L=$(fresh http)
+edit "$L/recipes-security/xkmsd/xkmsd_git.bb" "https://go.dev/dl/" "http://go.dev/dl/"
+checker "$L"
+check "http:// entry fails archive-checksum" 1 \
+	"FAIL archive-checksum recipes-security/xkmsd/xkmsd_git.bb: http://go.dev/dl/go" \
+	") is http://, want https://" "SUMMARY $SUM: FAIL"
+
+L=$(fresh no-lic-chksum)
+drop_line "$L/recipes-security/ima/trusted-imx95-ima-policy_1.0.bb" "LIC_FILES_CHKSUM"
+checker "$L"
+check "MIT recipe without LIC_FILES_CHKSUM fails licence" 1 \
+	"FAIL licence recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: LICENSE = \"MIT\" (recipes-security/ima/trusted-imx95-ima-policy_1.0.bb:" \
+	") but no LIC_FILES_CHKSUM" "SUMMARY $SUM: FAIL"
+
+L=$(fresh append-licence)
+printf 'LICENSE = "MIT"\n' >>"$L/recipes-core/systemd/systemd_%.bbappend"
+checker "$L"
+check "bbappend setting LICENSE fails licence" 1 \
+	"FAIL licence recipes-core/systemd/systemd_%.bbappend: the bbappend changes LICENSE (recipes-core/systemd/systemd_%.bbappend:" \
+	"SUMMARY $SUM: FAIL"
+
+# --- INFO, still PASS ------------------------------------------------------
+
+L=$(fresh unused)
+printf 'CONFIG_EXAMPLE=y\n' >"$L/recipes-kernel/linux/files/extra.cfg"
+checker "$L"
+check "unreferenced file in linux/files is INFO and still PASS" 0 \
+	"INFO unused-file recipes-kernel/linux/files/extra.cfg: no SRC_URI in the layer names it" \
+	"SUMMARY $SUM: PASS"
+if [ "$(count "PASS unused-file recipes-kernel/linux/files: ")" -eq 0 ]; then
+	pass "unused file: no PASS line for its directory"
+else
+	fail "unused file: PASS line for its directory" "$OUT"
+fi
+
+# --- input it cannot read: exit 2 ----------------------------------------------
+
+L=$(fresh inline-python)
+f=$L/recipes-security/ima/trusted-imx95-ima-policy_1.0.bb
+edit "$f" 'SRC_URI = "file://ima-policy"' "SRC_URI = \"file://\${@'ima-policy'}\""
+checker "$L"
+check "inline python in SRC_URI exits 2 naming the line" 2 \
+	"cannot read recipes-security/ima/trusted-imx95-ima-policy_1.0.bb:$(line_of "$f" 'SRC_URI =')" \
+	"inline python \${@...} in SRC_URI"
+if [[ $OUT != *SUMMARY* ]]; then pass "inline python: no SUMMARY line"; else fail "inline python: SUMMARY printed" "$OUT"; fi
+
+L=$(fresh src-uri-remove)
+f=$L/recipes-kernel/linux/linux-imx_%.bbappend
+printf 'SRC_URI:remove = "file://ftpm.cfg"\n' >>"$f"
+checker "$L"
+check "SRC_URI:remove exits 2 naming the line" 2 \
+	"cannot read recipes-kernel/linux/linux-imx_%.bbappend:$(line_of "$f" 'SRC_URI:remove')"
+
+L=$(fresh no-layer-conf)
+rm "$L/conf/layer.conf"
+checker "$L"
+check "layer without conf/layer.conf exits 2" 2 "no conf/layer.conf"
+
+# --- usage -----------------------------------------------------------------------
+
+run python3 "$CHECK" --help
+check "--help exits 0" 0 "usage:" "--layer"
+run python3 "$CHECK" --no-such-option
+check "unknown option exits 2" 2 "unrecognized arguments"
+
+finish
