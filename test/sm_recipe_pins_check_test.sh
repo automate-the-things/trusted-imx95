@@ -131,11 +131,12 @@ fi
 
 run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx"
 check "meta-imx alone: the machine's include is not read, so UNKNOWN" 0 \
-	"INFO recipe-selection: not run: needs --meta-freescale too" \
+	"UNKNOWN recipe-selection: not run: needs --meta-freescale too" \
 	"UNKNOWN parse: conf/machine/include/imx95-evk.inc (require at meta-imx:meta-imx-bsp/conf/machine/$machine.conf:3) is not read: not in the given trees" \
 	"SUMMARY sm-recipe-pins: UNKNOWN"
 run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --strict
-check "--strict: an UNKNOWN exits 1" 1 "SUMMARY sm-recipe-pins: UNKNOWN"
+check "--strict: an UNKNOWN exits 1, no --meta-freescale among them" 1 \
+	"UNKNOWN recipe-selection: not run: needs --meta-freescale too" "SUMMARY sm-recipe-pins: UNKNOWN"
 
 # The real repository, in-tree checks only: one image-delta INFO per patch.
 patches=("$ROOT"/system-manager/patches/*.patch)
@@ -215,6 +216,9 @@ run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
 check "a bbappend outside the layer's BBFILES carries nothing" 1 \
 	"FAIL image-delta: system-manager/patches/0003-" \
 	"unread/imx-system-manager_%.bbappend: the patches it adds are not counted as carried: BitBake never reads it: no BBFILES entry of platform-image/conf/layer.conf matches it"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a bbappend left out of the recipe is UNKNOWN" 1 \
+	"UNKNOWN parse: bbappend platform-image/recipes-bsp/imx-system-manager/unread/imx-system-manager_%.bbappend not applied: BitBake does not read it"
 
 # Nor one under BBMASK.
 fresh carry-masked
@@ -494,7 +498,8 @@ mkdir -p "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm"
 mv "$T/meta-imx/$rdir/imx-system-manager_2026q3.bb" "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm/"
 full
 check "a moved recipe fails" 1 \
-	"FAIL recipe-path: no imx-system-manager_*.bb in meta-imx:$rdir" "name a file that has moved"
+	"FAIL recipe-path: no imx-system-manager_*.bb in meta-imx:$rdir" "name a file that has moved" \
+	"UNKNOWN srcrev: not run: no single meta-imx recipe"
 
 fresh moved-machine
 rm "$T/meta-imx/meta-imx-bsp/conf/machine/$machine.conf"
@@ -547,14 +552,37 @@ w "$T/meta-freescale/recipes-bsp/imx-system-manager/imx-system-manager_2026q4.bb
 printf '%s\n' 'BBMASK += "meta-imx-bsp/recipes-bsp/imx-system-manager/imx-system-manager_2026q3.bb"' >>"$T/repo/platform-image/conf/distro/trusted-imx95.conf"
 full
 check "a BBMASK on the meta-imx recipe hands selection to meta-freescale and fails" 1 \
-	"INFO recipe-selection: meta-imx:$rdir/imx-system-manager_2026q3.bb is not parsed: BBMASK entry" \
+	"UNKNOWN recipe-selection: meta-imx:$rdir/imx-system-manager_2026q3.bb is left out as not parsed: BBMASK entry" \
 	"FAIL recipe-selection: bitbake selects meta-freescale:recipes-bsp/imx-system-manager/imx-system-manager_2026q4.bb"
 
 fresh unsettled
 printf '%s\n' 'BBFILE_PRIORITY_freescale-layer = "9"' >>"$T/meta-freescale/conf/layer.conf"
 full
 check "a dynamic recipe that wins only with its layer is not settled" 0 \
-	"INFO recipe-selection: selection not settled: it depends on collection arm-toolchain"
+	"UNKNOWN recipe-selection: selection not settled: it depends on collection arm-toolchain"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "an unsettled selection fails under --strict" 1 "SUMMARY sm-recipe-pins: UNKNOWN"
+
+# A recipe left out, or a priority the check cannot read, is UNKNOWN.
+fresh select-metadata
+printf '%s\n' 'BBFILE_PRIORITY_freescale-layer = "high"' >>"$T/meta-freescale/conf/layer.conf"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a priority that is not a number leaves the selection unsettled" 1 \
+	"UNKNOWN recipe-selection: selection not settled: BBFILE_PRIORITY_freescale-layer in meta-freescale:conf/layer.conf is not a plain number"
+fresh select-dynamic-absent
+# shellcheck disable=SC2016
+printf '%s\n' 'BBFILES_DYNAMIC += "!fsl-bsp-release:${LAYERDIR}/dynamic-layers/no-bsp/*/*/*.bb"' \
+	>>"$T/meta-freescale/conf/layer.conf"
+w "$T/meta-freescale/dynamic-layers/no-bsp/recipes-bsp/imx-system-manager/imx-system-manager_2026q4.bb" \
+	"SRCREV = \"$other\""
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a recipe its dynamic layer entry leaves out is UNKNOWN" 1 \
+	"UNKNOWN recipe-selection: meta-freescale:dynamic-layers/no-bsp/recipes-bsp/imx-system-manager/imx-system-manager_2026q4.bb is left out as not parsed (its BBFILES_DYNAMIC entry excludes it"
+fresh select-no-bbfiles
+w "$T/meta-freescale/extra/imx-system-manager_2026q4.bb" "SRCREV = \"$other\""
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a recipe no BBFILES entry matches is UNKNOWN" 1 \
+	"UNKNOWN recipe-selection: meta-freescale:extra/imx-system-manager_2026q4.bb matches no BBFILES entry of meta-freescale:conf/layer.conf"
 
 # Exit 2: input the check cannot parse, and usage errors.
 fresh python

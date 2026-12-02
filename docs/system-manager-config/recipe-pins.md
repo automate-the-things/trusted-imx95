@@ -71,7 +71,9 @@ BitBake reads a bbappend only when its own layer's `BBFILES` matches it, or a `B
 entry does whose collection a `layer.conf` read declares, and no `BBMASK` entry masks it. `BBMASK`
 is taken from the confs above (layer confs, machine conf, distro conf). Each entry is a regular
 expression searched in the file's path, as BitBake does, and it masks recipes and bbappends alike.
-A bbappend BitBake does not read is neither applied nor credited; the INFO line says why.
+A bbappend BitBake does not read is neither applied nor credited. It is UNKNOWN in the recipe store
+(`UNKNOWN parse`), since a configuration file the check does not read can change `BBFILES` or
+`BBMASK`, and INFO in image-delta, where leaving its patches uncredited can only fail.
 
 `SRC_URI:remove` is recorded from every file the recipe store reads, wherever it is: a layer
 conf, the machine or distro conf, the recipe or its includes, or any bbappend applied. With
@@ -142,7 +144,8 @@ Recipe checks (with `--meta-imx`):
   `imx-system-manager_*.bb` or more than one, or if `meta-imx-bsp/conf/machine/<machine>.conf` is
   missing. The FAIL says that `sm.lock`'s comment and `sm-build-survey.md` name a file that has
   moved.
-- **srcrev**: the resolved `SRCREV` equals `sm_commit`.
+- **srcrev**: the resolved `SRCREV` equals `sm_commit`. With no single meta-imx recipe it is
+  UNKNOWN (not run), beside the recipe-path FAIL.
 - **branch**: INFO only. It shows `SRCBRANCH` (or `SRC_URI`'s `branch=`) beside `sm_tag`, and
   does not compare them: a branch and a tag can name one commit.
 - **config**: the resolved `SYSTEM_MANAGER_CONFIG` equals `sm_config`.
@@ -152,8 +155,9 @@ Recipe checks (with `--meta-imx`):
   configuration inherit, or the bbappends applied to it. The values above cannot be vouched for past it.
 - **recipe-selection** (with `--meta-freescale` too):
   - It lists every `imx-system-manager_*.bb` in the trees and under `platform-image/`, with its
-    `PV` (from the file, else the file name). A recipe a `BBMASK` entry masks is left out, with an
-    INFO naming the entry.
+    `PV` (from the file, else the file name). A recipe a `BBMASK` entry masks, that no `BBFILES`
+    entry matches, or that its `BBFILES_DYNAMIC` entry excludes is left out, with an UNKNOWN
+    naming why: a configuration file the check does not read can change any of them.
   - For each, it gives the layer's collection and `BBFILE_PRIORITY_<collection>`, and whether
     `BBFILES` or `BBFILES_DYNAMIC` parses it.
   - It reads `PREFERRED_VERSION_imx-system-manager` from the machine and distro confs and the
@@ -163,7 +167,11 @@ Recipe checks (with `--meta-imx`):
   - A dynamic-layer recipe whose collection no given `layer.conf` declares may or may not be
     parsed. The check tries both cases. INFO names the selected recipe when all cases agree.
   - FAIL if the selected recipe is not the meta-imx one whose `SRCREV` the srcrev check read.
-  - INFO "selection not settled", naming what is missing, when the files do not decide it.
+  - UNKNOWN "selection not settled", naming what is missing, when the files do not decide it
+    (a priority that is not a plain number, a layer's collections that cannot be read, or a
+    winner that depends on a collection no given `layer.conf` declares).
+  - Without `--meta-freescale` the check does not run, and says so with an UNKNOWN: which recipe
+    BitBake selects is not established. With `--tree-only` the recipe checks are INFO "not run".
 
 ## Citations
 
