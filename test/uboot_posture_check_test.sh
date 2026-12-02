@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# scripts/uboot-posture-check.py: the closed-device posture of a U-Boot build
+# (docs/boot-container/uboot-auth-survey.md §5.1-5.3), reported from its
+# configuration and default environment. Every fixture is written here, into
+# the suite's temp dir; none is committed. U-Boot's ${var} references are
+# fixture text, kept unexpanded in single quotes.
+# shellcheck disable=SC2016
+set -uo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+CHK="$ROOT/scripts/uboot-posture-check.py"
+T=$TMP_ROOT
+
+# fx <name> <line...>: write the lines, one per line, to $T/<name>.
+fx() {
+	local name=$1
+	shift
+	printf '%s\n' "$@" >"$T/$name"
+}
+
+# An EVK-like resolved .config: stored environment in MMC, ENV_OVERWRITE,
+# default bootdelay, CMD_FUSE and fastboot on, bootflow scan in the boot command.
+fx evk.config \
+	'#' '# Automatically generated file; DO NOT EDIT.' '#' '' \
+	'CONFIG_ENV_IS_NOWHERE=y' 'CONFIG_ENV_IS_IN_MMC=y' 'CONFIG_ENV_OVERWRITE=y' \
+	'# CONFIG_ENV_APPEND is not set' 'CONFIG_CMDLINE=y' 'CONFIG_BOOTDELAY=2' \
+	'CONFIG_BOOTCOMMAND="bootflow scan -lb; run bsp_bootcmd"' \
+	'CONFIG_CMD_FUSE=y' 'CONFIG_CMD_FASTBOOT=y' 'CONFIG_BOOTMETH_EXTLINUX=y'
+
+# Every item at its closing value; absent bools are off in a resolved .config.
+fx closed.config \
+	'CONFIG_ENV_IS_NOWHERE=y' 'CONFIG_ENV_WRITEABLE_LIST=y' \
+	'CONFIG_ENV_FLAGS_LIST_STATIC="bootcount:dw"' 'CONFIG_ENV_APPEND=y' \
+	'CONFIG_ENV_ACCESS_IGNORE_FORCE=y' '# CONFIG_ENV_OVERWRITE is not set' \
+	'# CONFIG_CMDLINE is not set' 'CONFIG_BOOTDELAY=-2' 'CONFIG_AUTOBOOT_KEYED=y' \
+	'CONFIG_AUTOBOOT_ENCRYPTION=y' 'CONFIG_SILENT_CONSOLE=y' \
+	'CONFIG_BOOTCOMMAND="run bsp_bootcmd"' 'CONFIG_AHAB_BOOT=y'
+
+run python3 "$CHK" "$T/evk.config"
+check "EVK-like config: the open items are OPEN, report mode exits 0" 0 \
+	"OPEN ENV_IS_IN_* got=ENV_IS_IN_MMC want=none(ENV_IS_NOWHERE-only) (§5.1, owner Q2)" \
+	"OPEN ENV_OVERWRITE got=y want=n (§5.1, owner Q2)" \
+	"OPEN BOOTDELAY got=2 want=-2 (§5.2, owner Q3)" \
+	"OPEN CMD_FUSE got=y want=n (§5.3, owner Q4)" \
+	"OPEN CMD_FASTBOOT got=y want=n (§5.3, owner Q4)" \
+	'OPEN BOOTCOMMAND got="bootflow scan -lb; run bsp_bootcmd"' \
+	"OPEN BOOTMETH_EXTLINUX got=y" \
+	"CLOSED CMD_GO got=n want=n (§5.3, owner Q4)" \
+	"SUMMARY uboot-posture: "
+run python3 "$CHK" --strict "$T/evk.config"
+check "EVK-like config: --strict exits 1" 1 "SUMMARY uboot-posture: "
+
+run python3 "$CHK" "$T/closed.config"
+check "closing config: every item CLOSED" 0 \
+	"CLOSED ENV_IS_IN_* got=none" "CLOSED ENV_FLAGS_LIST_STATIC got=bootcount:dw" \
+	"CLOSED AUTOBOOT_KEYED+AUTOBOOT_ENCRYPTION got=y+y" \
+	"CLOSED SILENT_CONSOLE|DISABLE_CONSOLE got=y+n" \
+	"SUMMARY uboot-posture: 23 closed, 0 open, 0 unknown"
+run python3 "$CHK" --strict "$T/closed.config"
+check "closing config: --strict exits 0" 0 "SUMMARY uboot-posture: 23 closed, 0 open, 0 unknown"
+
+fx evk_defconfig 'CONFIG_ENV_IS_IN_MMC=y' 'CONFIG_CMD_FUSE=y' '# CONFIG_CMD_GO is not set'
+run python3 "$CHK" --defconfig "$T/evk_defconfig"
+check "--defconfig: WARN line, absent symbols UNKNOWN, explicit values kept" 0 \
+	"WARN unresolved: Kconfig defaults not applied" \
+	"UNKNOWN CMD_MEMORY got=absent want=n" "UNKNOWN BOOTDELAY got=unset" \
+	"UNKNOWN ENV_WRITEABLE_LIST got=absent" "OPEN CMD_FUSE got=y" \
+	"CLOSED CMD_GO got=n" "OPEN ENV_IS_IN_* got=ENV_IS_IN_MMC"
+fx empty_defconfig '# nothing set'
+run python3 "$CHK" --defconfig "$T/empty_defconfig"
+check "--defconfig: no ENV_IS_IN_* listed is UNKNOWN, not CLOSED" 0 \
+	"UNKNOWN ENV_IS_IN_* got=none" "SUMMARY uboot-posture: 0 closed, 0 open, 23 unknown"
+run python3 "$CHK" "$T/empty_defconfig"
+check "the same file as a resolved .config: absent bools are off" 0 \
+	"CLOSED CMDLINE got=n" "OPEN ENV_APPEND got=n" "UNKNOWN BOOTDELAY got=unset"
+
+# Default environments, with the sec_boot default under #ifdef CONFIG_AHAB_BOOT
+# as the NXP boards write it.
+fx bootflow_first.env \
+	'#ifdef CONFIG_AHAB_BOOT' 'sec_boot=yes' '#else' 'sec_boot=no' '#endif' \
+	'bootcmd=bootflow scan -lb; run bsp_bootcmd' \
+	'bsp_bootcmd=if test ${sec_boot} = yes; then' \
+	$'\tbooti ${cntr_addr};' $'\telse' $'\tbooti ${loadaddr} - ${fdt_addr};' $'\tfi'
+fx ahab_first.env \
+	'/* a comment */' '#ifdef CONFIG_AHAB_BOOT' 'sec_boot=yes' '#else' 'sec_boot=no' '#endif' \
+	'bootcmd=run bsp_bootcmd' \
+	'bsp_bootcmd=if test ${sec_boot} = yes; then' \
+	$'\trun auth_os;' $'\telse' $'\treset;' $'\tfi' 'auth_os=booti ${cntr_addr}'
+
+run python3 "$CHK" --env "$T/bootflow_first.env" "$T/evk.config"
+check "env: bootflow scan before bsp_bootcmd is OPEN; sec_boot=no without AHAB_BOOT" 0 \
+	"OPEN env:sec_boot got=no want=yes (§5.1, owner Q2)" \
+	"OPEN env:bootcmd-order got=bootflow-first(bootcmd) want=AHAB-path-first (§5.3, owner Q4)" \
+	"OPEN env:raw-boot got=bsp_bootcmd want=none (§5.3, owner Q4)"
+run python3 "$CHK" --env "$T/ahab_first.env" "$T/closed.config"
+check "env: AHAB path first, sec_boot=yes, no raw boot is CLOSED" 0 \
+	"CLOSED env:sec_boot got=yes" \
+	"CLOSED env:bootcmd-order got=ahab-first(bootcmd>bsp_bootcmd)" \
+	"CLOSED env:raw-boot got=none" \
+	"SUMMARY uboot-posture: 26 closed, 0 open, 0 unknown"
+
+# A script sourced before the sec_boot test is an unauthenticated path too.
+fx script_first.env 'sec_boot=yes' 'bsp_bootcmd=if run loadbootscript; then run bootscript; fi;' \
+	$'\tif test ${sec_boot} = yes; then run auth_os; fi' \
+	'loadbootscript=fatload mmc 0:1 ${loadaddr} ${script}' 'bootscript=echo Running; source' \
+	'auth_os=booti ${cntr_addr}'
+run python3 "$CHK" --env "$T/script_first.env" "$T/closed.config"
+check "env: bootcmd from CONFIG_BOOTCOMMAND, a sourced script first is OPEN" 0 \
+	"OPEN env:bootcmd-order got=source-first(CONFIG_BOOTCOMMAND>bsp_bootcmd>bootscript)"
+
+# #include read from --include-dir; without it, a WARN line.
+mkdir -p "$T/inc/env"
+fx inc/env/common.env 'kboot=booti' 'bootcmd_mfg=${kboot} ${loadaddr} - ${fdt_addr}'
+fx with_include.env '#include <env/common.env>' 'sec_boot=yes' 'bootcmd=run auth_os' \
+	'auth_os=booti ${cntr_addr}'
+run python3 "$CHK" --env "$T/with_include.env" --include-dir "$T/inc" "$T/closed.config"
+check "env: #include read from --include-dir, an aliased booti found" 0 \
+	"OPEN env:raw-boot got=bootcmd_mfg want=none"
+run python3 "$CHK" --env "$T/with_include.env" "$T/closed.config"
+check "env: #include without --include-dir is a WARN line" 0 \
+	"WARN env: $T/with_include.env:1: #include <env/common.env> not read" \
+	"CLOSED env:raw-boot got=none"
+
+# An unresolved #ifdef (a defconfig) leaves sec_boot UNKNOWN.
+run python3 "$CHK" --defconfig --env "$T/bootflow_first.env" "$T/evk_defconfig"
+check "env with --defconfig: #ifdef unresolved, sec_boot UNKNOWN" 0 \
+	"WARN env: $T/bootflow_first.env:1: '#ifdef CONFIG_AHAB_BOOT' unresolved, both branches read" \
+	"UNKNOWN env:sec_boot got=no"
+
+run python3 "$CHK" "$T/no-such.config"
+check "a missing file exits 2" 2 "uboot-posture-check: "
+fx bad.config 'CONFIG_A=y' 'this is not a config line'
+run python3 "$CHK" "$T/bad.config"
+check "a malformed line exits 2" 2 "bad.config:2: not a config line"
+run python3 "$CHK" --env "$T/no-such.env" "$T/closed.config"
+check "a missing env file exits 2" 2 "uboot-posture-check: "
+run python3 "$CHK"
+check "no config argument exits 2" 2 "usage:"
+run python3 "$CHK" --help
+check "--help exits 0" 0 "usage:" "--strict" "--defconfig" "--env"
+
+finish
