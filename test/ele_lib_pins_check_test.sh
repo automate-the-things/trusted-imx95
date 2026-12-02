@@ -271,6 +271,88 @@ printf 'PROVIDES += "imx-secure-enclave-tools"\nPREFERRED_PROVIDER_imx-secure-en
 chk --root "$C/root" --tree-only
 check "another recipe of the name's prefix, and providing it, passes" 0 "PASS layer-overrides"
 
+# --- configuration files ----------------------------------------------------------
+# A configuration file is read for every recipe: a pin set there with no
+# override, or under any override but another recipe's pn-<name>, reaches the
+# library (the distro's DISTROOVERRIDES = "fsl" makes SRCREV:fsl beat the
+# recipe's plain SRCREV).
+
+# conf_fail <case> <file under platform-image/> <text> <expected output>
+conf_fail() {
+	new_case "$1"
+	mkdir -p "$(dirname "$C/root/platform-image/$2")"
+	printf '%s\n' "$3" >>"$C/root/platform-image/$2"
+	chk --root "$C/root" --tree-only
+	only_fail "$1 FAILs layer-overrides" layer-overrides
+	check "$1 is named" 1 "$4"
+}
+
+D=conf/distro/trusted-imx95.conf
+M=conf/machine/imx95-fixture.conf
+conf_fail conf-distro-fsl "$D" "$(printf 'DISTROOVERRIDES = "fsl"\nSRCREV:fsl = "%s"' "$OLD")" \
+	"platform-image/$D:2: sets SRCREV:fsl in a configuration file"
+conf_fail conf-machine-bare "$M" "SRCREV = \"$OLD\"" "platform-image/$M:1: sets SRCREV in a configuration file"
+conf_fail conf-machine-pn "$M" "SRCREV:pn-imx-secure-enclave = \"$OLD\"" \
+	"platform-image/$M:1: sets SRCREV:pn-imx-secure-enclave"
+conf_fail conf-old-pn "$D" "SRCREV_pn-imx-secure-enclave = \"$OLD\"" "sets SRCREV_pn-imx-secure-enclave"
+conf_fail conf-named-srcrev "$D" "SRCREV_default = \"$OLD\"" "sets SRCREV_default"
+conf_fail conf-src-uri-append "$D" 'SRC_URI:append = " file://pin.patch"' "sets SRC_URI:append"
+conf_fail conf-pv-machine "$M" 'PV:mx95 = "9.9"' "sets PV:mx95"
+conf_fail conf-branch "$D" 'BRANCH = "lf-0.0.1_0.0.0"' "sets BRANCH in"
+conf_fail conf-srcbranch-recipe "$D" 'SRCBRANCH:imx-secure-enclave = "lf-0.0.1_0.0.0"' \
+	"sets SRCBRANCH:imx-secure-enclave"
+conf_fail conf-plat-class "$M" 'PLAT:class-target = "seco"' "sets PLAT:class-target"
+conf_fail conf-preferred-bare "$D" 'PREFERRED_VERSION = "1.0"' "sets PREFERRED_VERSION in"
+conf_fail conf-preferred-fsl "$D" 'PREFERRED_VERSION:fsl = "1.0"' "sets PREFERRED_VERSION:fsl"
+conf_fail conf-preferred-pn "$D" 'PREFERRED_VERSION_pn-imx-secure-enclave = "1.0"' \
+	"sets PREFERRED_VERSION_pn-imx-secure-enclave"
+conf_fail conf-preferred-providers "$D" 'PREFERRED_PROVIDERS += "imx-secure-enclave:demo"' \
+	"sets PREFERRED_PROVIDERS naming imx-secure-enclave"
+conf_fail conf-unset "$D" 'unset SRCREV:fsl' "unsets SRCREV:fsl"
+conf_fail conf-continued "$D" "$(printf 'SRCREV:fsl \\\n\t= "%s"' "$OLD")" "platform-image/$D:1: sets SRCREV:fsl"
+# shellcheck disable=SC2016 # configuration text, not a shell expansion
+conf_fail conf-expansion "$D" 'SRCREV:${FIXTURE_OVR} = "x"' "does not resolve"
+# shellcheck disable=SC2016
+conf_fail conf-expansion-preferred "$D" 'PREFERRED_VERSION_${FIXTURE_PN} = "1.0"' "does not resolve"
+# shellcheck disable=SC2016
+conf_fail conf-inline-setvar "$D" "FIXTURE = \"\${@d.setVar('SRCREV', 'x') or ''}\"" "setVar('SRCREV')"
+# shellcheck disable=SC2016
+conf_fail conf-include-unresolved "$D" 'require conf/distro/include/${FIXTURE}.inc' "is not resolved"
+conf_fail class-bare "classes/fixture.bbclass" 'SRC_URI += "file://x.patch"' \
+	"platform-image/classes/fixture.bbclass:1: sets SRC_URI"
+conf_fail class-setvar "classes/fixture.bbclass" "$(printf 'python () {\n    d.setVar("SRCREV", "x")\n}')" \
+	"classes/fixture.bbclass:2: setVar(\"SRCREV\")"
+conf_fail class-setvar-name "classes/fixture.bbclass" "$(printf 'python () {\n    for v in ("SRCREV",):\n        d.setVar(v, "x")\n}')" \
+	"setVar(v) in a configuration file"
+conf_fail class-setvar-concat "classes/fixture.bbclass" \
+	"$(printf 'python () {\n    d.setVar("PREFERRED_VERSION_" + d.getVar("X"), "1")\n}')" "setVar(\"PREFERRED_VERSION_\")"
+
+# A layer file a configuration file requires is read as configuration too.
+new_case conf-include
+mkdir -p "$C/root/platform-image/conf/distro"
+printf 'require files/pins.inc\n' >>"$C/root/platform-image/$D"
+mkdir -p "$C/root/platform-image/files"
+printf 'SRCREV:fsl = "%s"\n' "$OLD" >"$C/root/platform-image/files/pins.inc"
+chk --root "$C/root" --tree-only
+only_fail "a pin in a layer file a distro conf requires FAILs layer-overrides" layer-overrides
+check "the required file's line is named" 1 "platform-image/files/pins.inc:1: sets SRCREV:fsl"
+
+# Another recipe's pn-<name>, another recipe's preferred version and a
+# configuration file of another layer pass.
+new_case conf-other-recipes
+mkdir -p "$C/root/platform-image/conf/distro"
+# shellcheck disable=SC2016
+printf '%s\n' 'DISTROOVERRIDES = "fsl"' 'require conf/distro/poky.conf' \
+	"SRCREV:pn-linux-imx = \"$OLD\"" 'SRC_URI:append:pn-linux-imx = " file://x.patch"' \
+	"SRCREV_pn-linux-imx:fsl = \"$OLD\"" 'PREFERRED_VERSION_linux-imx = "6.6%"' \
+	'PREFERRED_VERSION:pn-linux-imx = "6.6%"' 'PREFERRED_PROVIDER_virtual/kernel = "linux-imx"' \
+	'BBFILES += "${LAYERDIR}/recipes-*/*/*.bb"' >"$C/root/platform-image/$D"
+mkdir -p "$C/root/platform-image/classes"
+printf 'python () {\n    d.setVar("FILES:" + d.getVar("PN"), "/x")\n    d.setVar("EXTRA", "1")\n}\n' \
+	>"$C/root/platform-image/classes/ok.bbclass"
+chk --root "$C/root" --tree-only
+check "configuration lines for other recipes pass" 0 "PASS layer-overrides"
+
 # --- recipe failures -------------------------------------------------------------
 
 new_case srcrev

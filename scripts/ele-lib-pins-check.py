@@ -71,6 +71,24 @@ DIRECTIVE = re.compile(r"^\s*(inherit|inherit_defer|addtask|deltask|addhandler|"
 VAR_REF = re.compile(r"\$\{([A-Za-z0-9_+./~-]+)\}")
 LHS = re.compile(r"^\s*(?:export\s+)?(\S+?)\s*(?:\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)")
 
+# A configuration file (a .conf, a class, anything under conf/ or classes*/,
+# and every layer file one of them includes) is read for every recipe, the
+# library's included. A pin variable set there with no override, under any
+# override but another recipe's pn-<name> (SRCREV:fsl, which the distro's
+# DISTROOVERRIDES enables, beats the recipe's plain SRCREV), or under a
+# suffix (SRCREV_<name> for a named fetcher, SRCREV_FORMAT) can move the pin.
+CONF_PIN_VARS = ("SRCREV", "SRCBRANCH", "BRANCH", "SRC_URI", "PV", "PLAT")
+CONF_PREFERRED = ("PREFERRED_VERSION", "PREFERRED_PROVIDER", "PREFERRED_RPROVIDER",
+                  "PREFERRED_PROVIDERS")
+CONF_EXTS = (".conf", ".bbclass")
+CONF_DIRS = ("conf", "classes", "classes-global", "classes-recipe")
+UNSET = re.compile(r"^\s*unset\s+(\S+)\s*$")
+# The datastore calls a class or an inline ${@...} can make: the first argument
+# is the variable (renameVar's second is too, so any renameVar is a hit).
+SETVAR = re.compile(r"\b(setVar|appendVar|prependVar|delVar|renameVar|setVarFlag|"
+                    r"setVarFlags|appendVarFlag|prependVarFlag|delVarFlag|delVarFlags)"
+                    r"\s*\(\s*(['\"]?)([^'\",)\s]*)(['\"]?)")
+
 
 class InputError(Exception):
     """Input the check cannot read without guessing: exit 2."""
@@ -187,22 +205,120 @@ def logical_lines(raw):
     return out
 
 
+def other_recipe(suffix):
+    """True when an override or suffix names another recipe's pn-<name>."""
+    return suffix.startswith("pn-") and suffix != "pn-" + RECIPE
+
+
+def conf_pin(lhs):
+    """Why a configuration-file assignment to <lhs> can move the library's
+    pin, or None when it cannot. A name the check cannot establish (an
+    expansion in it) is a hit: it fails closed."""
+    name = lhs.split("[", 1)[0]
+    if "$" in name or "%" in name or "{" in name:
+        head = re.split(r"[${%]", name, maxsplit=1)[0]
+        if any(v.startswith(head) or head.startswith(v)
+               for v in CONF_PIN_VARS + CONF_PREFERRED):
+            return "names a pin variable through an expansion the check does not resolve"
+        return None
+    base, *ovrs = name.split(":")
+    if any(other_recipe(o) for o in ovrs):
+        return None
+    for v in CONF_PIN_VARS:
+        if base == v or base.startswith(v + "_"):
+            return None if other_recipe(base[len(v) + 1:]) else "sets a pin variable"
+    if base == "PREFERRED_VERSION":
+        # BitBake reads it with pn-<pn> and <pn> in OVERRIDES: bare or under
+        # any override, it applies to the library.
+        return "sets PREFERRED_VERSION"
+    m = re.fullmatch(r"PREFERRED_(?:VERSION|R?PROVIDER)_(?:pn-)?(.+)", base)
+    if m and m.group(1) == RECIPE:
+        return "prefers a version or provider of the library"
+    return None
+
+
+def config_files(top, paths):
+    """The configuration files among <paths> (see CONF_EXTS, CONF_DIRS) and the
+    layer files they include, and a hit for each include path the check
+    cannot resolve."""
+    conf, hits = set(), []
+    for path in paths:
+        parts = os.path.relpath(path, top).split(os.sep)
+        if path.endswith(CONF_EXTS) or any(p in CONF_DIRS for p in parts[:-1]):
+            conf.add(path)
+    queue = sorted(conf)
+    while queue:
+        path = queue.pop(0)
+        rel = os.path.relpath(path, os.path.dirname(top))
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = logical_lines(f.read().split("\n"))
+        for n, line in lines:
+            m = INCLUDE.match(line)
+            if not m or line.lstrip().startswith("#"):
+                continue
+            for p in m.group(2).split():
+                if "$" in p:
+                    hits.append(f"{rel}:{n}: {m.group(1)} {p} is not resolved; "
+                                f"a configuration file it names can set the pin")
+                    continue
+                for cand in (p, os.path.join(top, p), os.path.join(os.path.dirname(path), p)):
+                    cand = os.path.normpath(cand)
+                    inside = cand.startswith(os.path.normpath(top) + os.sep)
+                    if inside and os.path.isfile(cand) and cand not in conf:
+                        conf.add(cand)
+                        queue.append(cand)
+    return conf, hits
+
+
+def conf_hits(rel, n, line):
+    """The hits on one logical line of a configuration file."""
+    out = []
+    m = LHS.match(line)
+    u = UNSET.match(line)
+    lhs = m.group(1) if m else (u.group(1) if u else None)
+    if lhs:
+        why = conf_pin(lhs)
+        if why:
+            out.append(f"{rel}:{n}: {'sets' if m else 'unsets'} {lhs} in a configuration "
+                       f"file ({why})")
+        elif m and lhs.split(":")[0] == "PREFERRED_PROVIDERS" and (
+                RECIPE_WORD.search(line[m.end():]) or "$" in line[m.end():]):
+            out.append(f"{rel}:{n}: sets {lhs} naming {RECIPE} in a configuration file")
+    for s in SETVAR.finditer(line):
+        call, q, name, q2 = s.groups()
+        if call == "renameVar":
+            why = "renames a variable"
+        elif not q or q != q2:
+            why = "on a name the check does not resolve"
+        elif not line[s.end():].lstrip().startswith((",", ")")):
+            # "SRCREV:" + o, "PREFERRED_VERSION_%s" % pn: only the head is known.
+            why = conf_pin(name + "${")
+        else:
+            why = conf_pin(name)
+        if why:
+            out.append(f"{rel}:{n}: {call}({q}{name}{q2}) in a configuration file ({why})")
+    return out
+
+
 def layer_overrides(root):
     """Every line under platform-image/ that sets an override variable for the
     recipe, every imx-secure-enclave*.bbappend there, every replacement
     recipe (imx-secure-enclave.bb or imx-secure-enclave_<version>.bb, which
-    the layer's priority puts ahead of meta-freescale's) and every line that
-    makes another recipe provide the library or prefers a provider for it."""
+    the layer's priority puts ahead of meta-freescale's), every line that
+    makes another recipe provide the library or prefers a provider for it,
+    and every pin assignment in a configuration file that can reach the
+    library (conf_pin, conf_hits)."""
     top = os.path.join(root, LAYER_TREE)
     if not os.path.isdir(top):
         raise InputError(f"{LAYER_TREE}/ is not a directory")
-    hits, count = [], 0
-    for path in walk(top):
-        count += 1
+    paths = list(walk(top))
+    conf, hits = config_files(top, paths)
+    for path in paths:
         rel = os.path.relpath(path, root)
         base = os.path.basename(path)
         is_append = base.startswith(RECIPE) and base.endswith(".bbappend")
         is_recipe = bool(REPLACEMENT_BB.fullmatch(base))
+        is_conf = path in conf
         if is_append:
             hits.append(f"{rel}: an {RECIPE} bbappend")
         if is_recipe:
@@ -211,8 +327,10 @@ def layer_overrides(root):
             for n, line in logical_lines(f.read().split("\n")):
                 if line.lstrip().startswith("#"):
                     continue
+                found = conf_hits(rel, n, line) if is_conf else []
+                hits.extend(found)
                 m = LHS.match(line)
-                if not m:
+                if found or not m:
                     continue
                 lhs = m.group(1)
                 var = next((v for v in OVERRIDE_VARS
@@ -225,7 +343,7 @@ def layer_overrides(root):
                     hits.append(f"{rel}:{n}: {lhs} names {RECIPE}")
                 elif PROVIDER_SUFFIX.match(lhs):
                     hits.append(f"{rel}:{n}: sets {lhs}")
-    return hits, count
+    return hits, len(paths)
 
 
 # --- the BitBake subset reader -----------------------------------------------
