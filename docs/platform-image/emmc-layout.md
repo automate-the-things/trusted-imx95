@@ -78,7 +78,10 @@ property (U1, `env/mmc.c` lines 157 to 160).
 To check a built image against this plan, without writing it: `python3 scripts/platform-image-wic-layout.py check
 --wic <image>.wic --wks platform-image/files/wic/trusted-imx95.wks.in --var IMX_BOOT_SEEK=32 --uboot-size <bytes>
 --env-offset 0x700000 --env-size 0x4000`. It compares the protective MBR, both GPT headers and their entries (GUID,
-name, start, size, within the header's usable LBAs) with the plan, and fails on every failure of the plan itself as
+name, start, size, within the header's usable LBAs) with the plan. Each header's entry array must be 128 entries of
+128 bytes, at LBA 2 for the primary and right before the backup header for the backup, and its usable LBAs must match
+the plan; the extent a header declares is also checked for overlap with `flash.bin`, the environment and every
+partition, so a CRC-valid header with a longer or moved array fails. It also fails on every failure of the plan itself as
 well (an overlap, `flash.bin` off `IMX_BOOT_SEEK`): an image whose GPT matches a plan with an overlap fails. A zero or
 negative `--uboot-size` or `--env-size`, or a negative `--env-offset`, is a usage error (exit 2). It has not been run on a
 built image yet.
