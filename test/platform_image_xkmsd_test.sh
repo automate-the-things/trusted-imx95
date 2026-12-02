@@ -58,7 +58,7 @@ recipe_ok() {
 	[[ $rev =~ ^[0-9a-f]{40}$ ]] || { echo "SRCREV '$rev' is not a full commit"; return 1; }
 	[ "$(val "$f" LICENSE)" = AGPL-3.0-only ] || { echo "LICENSE is not AGPL-3.0-only"; return 1; }
 	has "$f" 'git://github.com/jeremyhahn/go-xkms;' || { echo "SRC_URI is not go-xkms"; return 1; }
-	has "$f" 'nobranch=1;tag=${XKMS_TAG}' || { echo "SRC_URI does not pin the tag"; return 1; }
+	has "$f" "nobranch=1;tag=$tag;" || { echo "SRC_URI does not pin the tag XKMS_TAG names"; return 1; }
 	if has "$f" 'branch=' && ! has "$f" 'nobranch=1'; then echo "SRC_URI follows a branch"; return 1; fi
 	sha=$(val "$f" 'SRC_URI[go.sha256sum]') || { echo "no Go archive sha256"; return 1; }
 	[[ $sha =~ ^[0-9a-f]{64}$ ]] || { echo "Go archive sha256 '$sha' is malformed"; return 1; }
@@ -313,7 +313,8 @@ neg "negative: PV is not the tag" recipe_ok "$(rcopy 'PV = "0.64.2-alpha"' 'PV =
 neg "negative: short SRCREV" recipe_ok "$(rcopy 'SRCREV = "9f040cea0e06a2afd3233d0e669885249f49c4c2"' 'SRCREV = "9f040cea"' rev)"
 neg "negative: branch tag" recipe_ok "$(rcopy 'XKMS_TAG = "v0.64.2-alpha"' 'XKMS_TAG = "main"' tag)"
 neg "negative: other license" recipe_ok "$(rcopy 'LICENSE = "AGPL-3.0-only"' 'LICENSE = "MIT"' lic)"
-neg "negative: no tag in SRC_URI" recipe_ok "$(rcopy 'nobranch=1;tag=${XKMS_TAG}' 'branch=main' src)"
+neg "negative: no tag in SRC_URI" recipe_ok "$(rcopy 'nobranch=1;tag=v0.64.2-alpha' 'branch=main' src)"
+neg "negative: SRC_URI tag is not XKMS_TAG" recipe_ok "$(rcopy 'nobranch=1;tag=v0.64.2-alpha' 'nobranch=1;tag=v0.64.1' srctag)"
 neg "negative: malformed Go sha256" recipe_ok "$(rcopy '65efbc80' 'zz' sha)"
 neg "negative: any host" recipe_ok "$(rcopy 'COMPATIBLE_HOST = "aarch64.*-linux"' 'COMPATIBLE_HOST = ".*-linux"' host)"
 neg "negative: the recipe's go build command removed" recipe_ok "$(rcopy '    sh "${UNPACKDIR}/xkmsd-build.sh" "${S}" "${B}/xkmsd" "${PV}" "${SRCREV}"' '    true' nobuild)"
