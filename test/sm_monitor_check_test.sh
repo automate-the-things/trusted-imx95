@@ -85,6 +85,8 @@ many=()
 for i in $(seq 1 22); do many+=("wrap_obj$i.o"); done
 mkmap "$T/many.map" "${many[@]}"
 printf 'no map here\n' >"$T/notamap.map"
+printf 'Linker script and memory map\n' >"$T/headeronly.map"
+printf 'Linker script and memory map\n\nLOAD ././build/cfg/board.o\n\n.text           0x1ffc0800     0x2000\n *(.text*)\n' >"$T/truncated.map"
 
 mkelf "$T/mon.elf" 32 main MONITOR_Cmd MONITOR_Dispatch __wrap_LMM_CpuStart
 mkelf "$T/clean.elf" 32 main BRD_SM_Init LMM_Boot
@@ -189,6 +191,12 @@ check "missing file: exit 2" 2 "notthere.elf"
 
 run chk --mode 2 --map "$T/notamap.map"
 check "a map without the memory-map section: exit 2" 2 "not a GNU ld map"
+
+run chk --mode 0 --map "$T/headeronly.map"
+check "mode 0, a map with only the memory-map header: exit 2, not PASS" 2 "truncated or empty map"
+
+run chk --mode 0 --map "$T/truncated.map"
+check "mode 0, a map cut off before any input section: exit 2, not PASS" 2 "truncated or empty map"
 
 run chk --lock "$T/lock2" --tree "$T/empty-tree"
 check "--tree with none of the three files: exit 2" 2 "no m33_image.map, .elf or .bin"

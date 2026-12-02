@@ -12,7 +12,7 @@ build setting and touches no board. Python 3, standard library only.
 
 Each check prints `PASS`, `FAIL` or `INFO` lines, `<STATUS> <check>: <detail>`, and the run ends with
 `SUMMARY sm-monitor: PASS` or `SUMMARY sm-monitor: FAIL`. Exit 0 is a pass, 1 is any `FAIL`, 2 is a usage or input
-error (a missing or unreadable file, a map without its memory-map part, an ELF that is not ELF32 little-endian, is
+error (a missing or unreadable file, a map without its memory-map part or with no linked input section in it, an ELF that is not ELF32 little-endian, is
 truncated or has no `.symtab`). Long name lists stop at 20 names and then give a count.
 
 | Check | Input | What it counts | Mode 0 | Mode 1 or 2 |
@@ -74,7 +74,7 @@ the commit `sm.lock` pins. Line ranges are at that commit; no source is copied h
 
 `sm.lock` pins `sm_monitor_mode=2`, as NXP's BSP recipe passes it. With the lock's mode the check finds the
 monitor, so it passes and prints the `INFO` line. That pass records what the build is, not that it is fit for
-production. The owner's questions 1 (the monitor mode for the product image) and 2 (how the build proves the
+production. Questions 1 (the monitor mode for the product image) and 2 (how the build proves the
 monitor is gone) in [monitor-console-survey.md section 7](monitor-console-survey.md#7-questions-for-the-owner)
 stay open; this check is a tool for the answer to question 2, not the answer. With `--mode 0` the same build fails,
 which is what a release build with the monitor left in would show.
@@ -99,7 +99,7 @@ and covers: mode 2 with the monitor in all three inputs; a clean mode 0 build; m
 a monitor symbol only, a command string only and test objects only; the 20-name cap; mode 2 with no monitor; map and
 ELF disagreeing; objects that are only discarded, only `LOAD` lines or only in debug sections; the mode from a mode 0
 and a mode 2 lock; `--tree`; and exit 2 for a missing build directory, a truncated ELF, an ELF64 file, a missing file,
-a file that is not a map, an empty tree, `--tree` with `--elf`, no input, an unknown option and mode 3.
+a file that is not a map, a map cut off after its memory-map header (which at mode 0 would otherwise read as clean), an empty tree, `--tree` with `--elf`, no input, an unknown option and mode 3.
 
 ## 5. The real read
 
