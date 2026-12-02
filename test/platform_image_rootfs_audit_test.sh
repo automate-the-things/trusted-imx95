@@ -116,6 +116,46 @@ for mut in muts:
             f("etc/ssh/sshd_config.d/10-local.conf", b"PasswordAuthentication no\n")
             f("etc/ssh/sshd_config", b"Include sshd_config.d/*.conf\nPasswordAuthentication yes\n"
               b"KbdInteractiveAuthentication no\n")
+        elif arg == "quoted-yes":
+            f("etc/ssh/sshd_config", b'PasswordAuthentication "yes"\nKbdInteractiveAuthentication no\n')
+        elif arg == "quoted-no":
+            f("etc/ssh/sshd_config", b'passwordauthentication "no"\nChallengeResponseAuthentication=\'No\'\n'
+              b'PasswordAuthentication yes\n')
+        elif arg == "include-quoted":
+            d("etc/ssh/sshd_config.d")
+            f("etc/ssh/sshd_config.d/50-pw.conf", b"PasswordAuthentication yes\n")
+            f("etc/ssh/sshd_config", b'Include "/etc/ssh/sshd_config.d/*.conf"\n'
+              b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n")
+        elif arg == "include-subdir":
+            # glob(3)'s * stops at a /: sshd_config.d/0/no.conf is not read,
+            # so its "no" does not hide the drop-in's "yes".
+            d("etc/ssh/sshd_config.d")
+            d("etc/ssh/sshd_config.d/0")
+            f("etc/ssh/sshd_config.d/0/no.conf", b"PasswordAuthentication no\n")
+            f("etc/ssh/sshd_config.d/.hidden.conf", b"PasswordAuthentication no\n")
+            f("etc/ssh/sshd_config.d/50-pw.conf", b"PasswordAuthentication yes\n")
+            f("etc/ssh/sshd_config", b"Include sshd_config.d/*.conf\nKbdInteractiveAuthentication no\n")
+        elif arg == "include-linkdir":
+            # The drop-in directory is a link: glob follows it; the file
+            # behind it is outside /etc/ssh, so its contents were not kept.
+            d("usr/share")
+            d("usr/share/sshd.d")
+            f("usr/share/sshd.d/50-pw.conf", b"PasswordAuthentication yes\n")
+            ln("etc/ssh/sshd_config.d", "/usr/share/sshd.d")
+            f("etc/ssh/sshd_config", b"Include sshd_config.d/*.conf\nPasswordAuthentication no\n"
+              b"KbdInteractiveAuthentication no\n")
+        elif arg == "unknown":
+            f("etc/ssh/sshd_config", b"PasswordAuthentication maybe\nKbdInteractiveAuthentication no\n")
+        elif arg == "extra-arg":
+            f("etc/ssh/sshd_config", b"PasswordAuthentication no yes\nKbdInteractiveAuthentication no\n")
+        elif arg == "open-quote":
+            f("etc/ssh/sshd_config", b'PasswordAuthentication "no\nKbdInteractiveAuthentication no\n')
+        elif arg == "match":
+            f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+              b"Match User guest\n  PasswordAuthentication yes\n")
+        elif arg == "match-no":
+            f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+              b"Match User guest\n  PasswordAuthentication no\n  X11Forwarding no\n")
     elif name == "xkmsd-enabled":
         ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
     elif name == "unit-differs":
@@ -277,6 +317,44 @@ check "sshd with keys only passes, present as INFO" 0 "INFO sshd: /usr/sbin/sshd
 mk sshd-include.tar sshd=include
 audit --tar "$TMP_ROOT/sshd-include.tar"
 check "an Include read first wins over a later line of sshd_config" 0 "PasswordAuthentication no" "PASS sshd:"
+# OpenSSH's quoting, keyword case, = separator and first-match rule.
+mk sshd-quoted-yes.tar sshd=quoted-yes
+audit --tar "$TMP_ROOT/sshd-quoted-yes.tar"
+check "PasswordAuthentication \"yes\" fails" 1 "FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
+mk sshd-quoted-no.tar sshd=quoted-no
+audit --tar "$TMP_ROOT/sshd-quoted-no.tar"
+check "PasswordAuthentication \"no\" passes, the first value wins" 0 \
+	"PasswordAuthentication no, KbdInteractiveAuthentication no" "PASS sshd: sshd accepts no password"
+mk sshd-include-quoted.tar sshd=include-quoted
+audit --tar "$TMP_ROOT/sshd-include-quoted.tar"
+check "a quoted Include glob is expanded and its drop-in's yes fails" 1 \
+	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
+mk sshd-include-subdir.tar sshd=include-subdir
+audit --tar "$TMP_ROOT/sshd-include-subdir.tar"
+check "an Include * matches neither a subdirectory nor a dot file" 1 \
+	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
+mk sshd-include-linkdir.tar sshd=include-linkdir
+audit --tar "$TMP_ROOT/sshd-include-linkdir.tar"
+check "an Include through a linked directory outside /etc/ssh is found, not read, and fails" 1 \
+	"FAIL sshd: /etc/ssh/sshd_config.d/50-pw.conf: not read"
+mk sshd-unknown.tar sshd=unknown
+audit --tar "$TMP_ROOT/sshd-unknown.tar"
+check "a PasswordAuthentication value sshd does not support fails" 1 \
+	"FAIL sshd: PasswordAuthentication maybe (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, no)"
+mk sshd-extra-arg.tar sshd=extra-arg
+audit --tar "$TMP_ROOT/sshd-extra-arg.tar"
+check "a second argument fails" 1 "FAIL sshd: PasswordAuthentication no yes (/etc/ssh/sshd_config line 1): not a value"
+mk sshd-open-quote.tar sshd=open-quote
+audit --tar "$TMP_ROOT/sshd-open-quote.tar"
+check "an unclosed quote fails" 1 "FAIL sshd: /etc/ssh/sshd_config line 1: PasswordAuthentication: a quote is not closed"
+mk sshd-match.tar sshd=match
+audit --tar "$TMP_ROOT/sshd-match.tar"
+check "a Match block enabling passwords fails" 1 \
+	"FAIL sshd: /etc/ssh/sshd_config line 4: PasswordAuthentication yes in the Match block of /etc/ssh/sshd_config line 3"
+mk sshd-match-no.tar sshd=match-no
+audit --tar "$TMP_ROOT/sshd-match-no.tar"
+check "a Match block keeping passwords off passes" 0 "INFO sshd: /etc/ssh/sshd_config line 3: Match blocks are not evaluated" \
+	"PASS sshd: sshd accepts no password"
 
 # h. enabled units and the xkmsd unit.
 # The image enables xkmsd.service exactly when the recipe's SYSTEMD_AUTO_ENABLE
