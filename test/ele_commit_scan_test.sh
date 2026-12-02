@@ -185,6 +185,48 @@ scan --env "$E/cont.env" --repo "$EMPTY"
 check "backslash-continued value read as one" 0 \
 	"AUTO ahab_commit $E/cont.env:3 via bootcmd>x"
 
+# After an environment import every lookup is not known.
+put "$E/import.env" \
+	'bootcmd=env import -t ${loadaddr}; run next' \
+	'next=echo safe'
+scan --strict --env "$E/import.env" --repo "$EMPTY"
+check "env import then run: UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN ahab_commit $E/import.env:1 via bootcmd>env import(environment reloaded)" \
+	"UNKNOWN ahab_commit $E/import.env:1 via bootcmd>next(value not known after env import)"
+put "$E/import2.env" \
+	'bootcmd=run importbootenv; run next' \
+	'importbootenv=env import -t ${loadaddr} ${filesize}' \
+	'next=echo safe'
+scan --strict --env "$E/import2.env" --repo "$EMPTY"
+check "env import inside a called helper: UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN ahab_commit $E/import2.env:2 via bootcmd>importbootenv>env import(environment reloaded)" \
+	"UNKNOWN ahab_commit $E/import2.env:1 via bootcmd>next(value not known after env import)"
+for w in 'env default -a' 'env load' 'env select mmc' 'setenv -e next x' 'env set -e next x' 'setenv ${v} x'; do
+	put "$E/reload.env" "bootcmd=$w; run next" 'next=echo safe'
+	scan --strict --env "$E/reload.env" --repo "$EMPTY"
+	check "'$w' then run: UNKNOWN, --strict exits 1" 1 "(environment reloaded)" "(value not known after"
+done
+for w in 'setexpr next sub x y ${next}' 'setexpr.l next 1' 'askenv next' 'editenv next' \
+	'env ask next' 'fdt get value next /chosen cmd'; do
+	put "$E/setter.env" "bootcmd=$w; run next" 'next=echo safe'
+	scan --strict --env "$E/setter.env" --repo "$EMPTY"
+	check "'$w' then run next: UNKNOWN, --strict exits 1" 1 \
+		"UNKNOWN ahab_commit $E/setter.env:1 via bootcmd>next(value not followed)"
+done
+for w in 'ru x' 'r${a}n x' 'sourc ${loadaddr}'; do
+	put "$E/cmdq.env" "bootcmd=$w" 'x=echo safe'
+	scan --strict --env "$E/cmdq.env" --repo "$EMPTY"
+	check "'$w': command not known, --strict exits 1" 1 "(command not known)"
+done
+put "$E/local.env" 'bootcmd=next=commit_it; run ${next}' 'commit_it=ahab_commit 1'
+scan --env "$E/local.env" --repo "$EMPTY"
+check "hush local name=value gives a run target: AUTO" 0 \
+	"AUTO ahab_commit $E/local.env:2 via bootcmd>commit_it"
+put "$E/setf.env" 'bootcmd=setenv -f step commit_it; run ${step}' 'commit_it=ahab_commit 1'
+scan --env "$E/setf.env" --repo "$EMPTY"
+check "setenv -f value is followed: AUTO" 0 \
+	"AUTO ahab_commit $E/setf.env:2 via bootcmd>commit_it"
+
 put "$E/loop.env" \
 	'bootcmd=run p' \
 	'p=run q' \
