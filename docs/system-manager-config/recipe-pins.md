@@ -1,0 +1,200 @@
+# System Manager recipe pins check
+
+`scripts/sm-recipe-pins-check.py` checks, offline, that the platform image's System Manager recipe
+builds the firmware `system-manager/sm.lock` pins, and reports which of
+`system-manager/patches/` the image route does not carry. It reads recipe, conf and lock files as
+text. It never runs bitbake, fetches nothing and writes nothing.
+
+## Why the two routes have to agree
+
+The repository builds the Cortex-M33 System Manager two ways:
+
+- `make system-manager` runs `scripts/sm-build.sh`, which clones imx-sm at `sm.lock`'s
+  `sm_commit`, applies `system-manager/patches/` and builds the `sm_config` board config.
+- The platform image builds meta-imx's `imx-system-manager` recipe, at
+  `platform-image/manifest.lock`'s `layer_meta_imx_commit`, with the `platform-image/` layer on top.
+
+`sm.lock` says its values were read from meta-imx. If the recipe moved to another commit, config or
+monitor mode, the firmware on the board would differ from the firmware this repository reviews and
+tests, and nothing would say so. The check makes that drift a FAIL.
+
+| `sm.lock` field   | What it is compared with                                              |
+|-------------------|-----------------------------------------------------------------------|
+| `sm_commit`       | the recipe's resolved `SRCREV`                                        |
+| `sm_tag`          | `manifest.lock`'s `manifest_tag`; shown beside the recipe's `SRCBRANCH` |
+| `sm_config`       | the resolved `SYSTEM_MANAGER_CONFIG` (machine conf over the recipe's include) |
+| `sm_config_file`  | ends in `<sm_config>.cfg`                                             |
+| `sm_monitor_mode` | the resolved `SYSTEM_MANAGER_MONITOR_MODE`                            |
+
+## What it reads
+
+The parser covers the part of BitBake syntax these files use:
+
+- It joins backslash continuations and drops comments. It skips shell and python function bodies.
+- It reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.` in parse order. It also follows
+  `require` and `include` of files inside the given trees: first the including file's directory,
+  then every layer root (a directory holding `conf/layer.conf`).
+- It expands `${VAR}` for variables set plainly, and `${MACHINE}` from `manifest.lock`'s `machine`.
+- A `require` or `include` of a file outside the given trees (oe-core's tune files, poky's distro
+  conf) prints `INFO parse` and is not read.
+- Values are resolved lazily, as BitBake does. A later plain `=` replaces an earlier value the
+  check could not evaluate, so the machine conf's `SYSTEM_MANAGER_CONFIG` hides the inline python
+  default of the include it requires.
+- It never guesses. A value the check needs that holds inline python (`${@...}`), an
+  override-qualified assignment (`SRCREV:mx95`, `...:append`) or a variable no file read sets
+  stops it with exit 2, naming file:line.
+
+Conf files go in this order: the machine conf (`meta-imx-bsp/conf/machine/<machine>.conf`) and
+the files it requires, then the image's distro conf `platform-image/conf/distro/trusted-imx95.conf`.
+The recipe store is a copy of that, then the recipe, then every bbappend whose name matches the
+recipe's version, in the given trees and under `platform-image/`.
+
+## Checks
+
+Each check prints `PASS`, `FAIL` or `INFO <check>: <detail>`. The last line is
+`SUMMARY sm-recipe-pins: PASS|FAIL`.
+
+In-tree checks (always run):
+
+- **lock**: `sm.lock` and `manifest.lock` are `key=value` lines with no duplicate key, read as
+  `scripts/sm-build.sh` reads them (a duplicate is exit 2). FAIL if `sm_config_file` does not end
+  in `<sm_config>.cfg`, if `sm_tag` is not `manifest_tag`, or if `sm_commit` is not 40 hex.
+- **layer-override**: under `platform-image/` (`.bb`, `.bbappend`, `.inc`, `.bbclass`, `.conf`,
+  `.conf.template`), FAIL, naming file:line, on:
+  - any line, in any form, that sets `SYSTEM_MANAGER_CONFIG`, `SYSTEM_MANAGER_MONITOR_MODE`,
+    `IMX_SYSTEM_MANAGER_SRC`, `PREFERRED_VERSION_imx-system-manager` or a
+    `PREFERRED_PROVIDER` for it;
+  - in an `imx-system-manager` bbappend, or with a `pn-imx-system-manager` override anywhere: any
+    `SRCREV`, `SRCREV_<name>`, `SRCBRANCH` or `PV`; a `SRC_URI` set as a replacement (`=`, `:=`,
+    `?=`, `:remove`); a `SRC_URI` addition carrying anything other than local files (the `file` fetcher).
+
+  Every other line of an `imx-system-manager` file, or that names the recipe, is INFO.
+- **image-delta**: for each `system-manager/patches/*.patch`, PASS if a bbappend adds a patch with
+  the same SHA-256 (any name), else INFO. With `--strict-delta` it is a FAIL. A bbappend patch is
+  found through `FILESEXTRAPATHS` (with `${THISDIR}`), then `files/` and `imx-system-manager/`
+  beside it. A missing file is exit 2. Each image-only patch gets an INFO with a one-line reason
+  that cites the `scripts/sm-build.sh` lines the script finds when it runs.
+
+Recipe checks (with `--meta-imx`):
+
+- **recipe-path**: FAIL if `meta-imx-bsp/recipes-bsp/imx-system-manager/` holds no
+  `imx-system-manager_*.bb` or more than one, or if `meta-imx-bsp/conf/machine/<machine>.conf` is
+  missing. The FAIL says that `sm.lock`'s comment and `sm-build-survey.md` name a file that has
+  moved.
+- **srcrev**: the resolved `SRCREV` equals `sm_commit`.
+- **branch**: INFO only. It shows `SRCBRANCH` (or `SRC_URI`'s `branch=`) beside `sm_tag`, and
+  does not compare them: a branch and a tag can name one commit.
+- **config**: the resolved `SYSTEM_MANAGER_CONFIG` equals `sm_config`.
+- **monitor-mode**: the resolved `SYSTEM_MANAGER_MONITOR_MODE` equals `sm_monitor_mode`.
+- **recipe-selection** (with `--meta-freescale` too):
+  - It lists every `imx-system-manager_*.bb` in the trees and under `platform-image/`, with its
+    `PV` (from the file, else the file name).
+  - For each, it gives the layer's collection and `BBFILE_PRIORITY_<collection>`, and whether
+    `BBFILES` or `BBFILES_DYNAMIC` parses it.
+  - It reads `PREFERRED_VERSION_imx-system-manager` from the machine and distro confs and the
+    layer confs.
+  - Then it picks what BitBake would pick: the preferred version if one is set, else the highest
+    layer priority, then the highest version.
+  - A dynamic-layer recipe whose collection no given `layer.conf` declares may or may not be
+    parsed. The check tries both cases. INFO names the selected recipe when all cases agree.
+  - FAIL if the selected recipe is not the meta-imx one whose `SRCREV` the srcrev check read.
+  - INFO "selection not settled", naming what is missing, when the files do not decide it.
+
+## Citations
+
+meta-imx at `layer_meta_imx_commit` `2eb758f42cfb96042344815b7dd7755b06ba1e3b`
+(`rel_imx_6.18.37_2.1.0`):
+
+- `meta-imx-bsp/recipes-bsp/imx-system-manager/imx-system-manager_2026q3.bb`
+  - lines 14-15: `SRC_URI`, `IMX_SYSTEM_MANAGER_SRC`
+  - line 16: `SRCBRANCH`
+  - line 17: `SRCREV`
+  - line 19: `require` of the include
+- `meta-imx-bsp/recipes-bsp/imx-system-manager/imx-system-manager.inc`
+  - line 13: `SYSTEM_MANAGER_CONFIG` default
+  - lines 17-23: `EXTRA_OEMAKE`, passing the config and the monitor mode to make
+  - line 24: `SYSTEM_MANAGER_MONITOR_MODE` weak default
+- `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf`
+  - line 9: `require` of `imx95-evk.inc`
+  - line 29: `SYSTEM_MANAGER_CONFIG`
+- `meta-imx-bsp/conf/layer.conf`
+  - lines 5-6: `BBFILES`
+  - lines 8-10: collection `fsl-bsp-release`, priority 8
+
+meta-freescale at `layer_meta_freescale_commit` `ca31f33c5b5e433939c5f8442d2de56925d638bd`:
+
+- `conf/machine/include/imx95-evk.inc`
+  - lines 1-2: `require`s
+  - lines 34-39: `SYSTEM_MANAGER_CONFIG` as inline python, replaced by the machine conf's line 29
+- `conf/layer.conf`
+  - lines 8-10: collection `freescale-layer`, priority 5
+  - lines 42-81: `BBFILES_DYNAMIC`, the `arm-toolchain` entry at line 60
+- `dynamic-layers/arm-toolchain/recipes-bsp/imx-system-manager/imx-system-manager_2026q1.bb`
+  - lines 18-19: `SRCBRANCH`, `SRCREV` (another imx-sm commit)
+  - line 21: `require`
+  - line 23: monitor mode through `PACKAGECONFIG`, not `SYSTEM_MANAGER_MONITOR_MODE`
+
+`sm-build-survey.md` source S8 (line 20) read meta-freescale at branch `wrynose` (`2d08c05`). The
+image pins `ca31f33`, so the citations above are from `ca31f33`.
+
+In this repository:
+
+- `system-manager/sm.lock`: the pins.
+- `platform-image/manifest.lock`: `manifest_tag`, `machine` and the layer commits.
+- `platform-image/recipes-bsp/imx-system-manager/imx-system-manager_%.bbappend`
+  - line 7: `FILESEXTRAPATHS`
+  - line 8: the build-date patch added to `SRC_URI`
+- `docs/system-manager-config/sm-build-survey.md`
+  - section 5: the pinning facts
+  - section 8 item 3: the bbappend route
+
+## Findings
+
+Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the recipe checks pass:
+
+- `SRCREV` is `sm_commit` (`eec2328`).
+- `SYSTEM_MANAGER_CONFIG` resolves to `mx95frdm-pro` from the machine conf.
+- `SYSTEM_MANAGER_MONITOR_MODE` is 2, from the include's weak default.
+- The platform-image layer overrides none of them.
+
+**Recipe selection.** BitBake selects meta-imx's `imx-system-manager_2026q3.bb`:
+
+- Its layer, `fsl-bsp-release`, has priority 8.
+- meta-freescale's `imx-system-manager_2026q1.bb` sits in a layer of priority 5.
+- That meta-freescale recipe is only parsed when the `arm-toolchain` collection is in `BBLAYERS`
+  (the image's `bblayers.conf.template` lists `meta-arm-toolchain`).
+- Either way the meta-imx recipe wins. No conf read sets `PREFERRED_VERSION_imx-system-manager`.
+- The selection does not depend on the conf files the check does not read: `local.conf` and
+  poky's distro conf. A `PREFERRED_VERSION` set there would change it.
+
+**Image delta.** The image does not carry the three patches in `system-manager/patches/` (0001,
+0002, 0003). `make system-manager` applies them; the platform image's System Manager is built
+without them. Applying them in the image is pending owner approval (#13). Section 8 item 3 of
+`sm-build-survey.md` describes a bbappend route for the configuration. If that route sets
+`SYSTEM_MANAGER_CONFIG` in the layer, the layer-override check reports that line as a FAIL until
+the check and `sm.lock` change with it. This document proposes nothing.
+
+The one image-only patch, the build-date patch in the bbappend, fixes the firmware's build date
+for bitbake. `scripts/sm-build.sh` gets the same result another way, with a `date` shim; the INFO
+line cites its lines.
+
+## How to run it
+
+```sh
+# In-tree checks only (no layer trees needed):
+python3 scripts/sm-recipe-pins-check.py --tree-only
+
+# Fail on every system-manager patch the image does not carry:
+python3 scripts/sm-recipe-pins-check.py --tree-only --strict-delta
+
+# Recipe checks, with meta-imx and meta-freescale checked out at manifest.lock's commits
+# in a directory outside the clone:
+python3 scripts/sm-recipe-pins-check.py --meta-imx <meta-imx> --meta-freescale <meta-freescale>
+```
+
+`--root DIR` points at another checkout of this repository (default: the script's own). The check
+does not verify the layer trees' commits; check them out at `manifest.lock`'s commits first. Exit
+0 is a pass, 1 is any FAIL, 2 is a usage error or input it cannot parse.
+
+The tests are in `test/sm_recipe_pins_check_test.sh`. They build scratch trees at run time from
+`sm.lock`'s values.
