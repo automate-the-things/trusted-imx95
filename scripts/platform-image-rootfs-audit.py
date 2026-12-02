@@ -231,6 +231,40 @@ def resolve(members, path):
     return "/".join(out)
 
 
+def walk(members, path):
+    """Resolves path inside the archive as the kernel does, symbolic links
+    followed (relative and absolute targets, chains, at most 40 links).
+    Returns (final path, error, every member the walk went through: each
+    directory and link it entered, the final member last). A component that
+    is not in the archive, a non-directory in the middle or a loop is an
+    error, and the final path is None."""
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    out, seen, hops = [], [], 0
+    while parts:
+        p = parts.pop(0)
+        if p == "..":
+            if out:
+                out.pop()
+            continue
+        cur = "/".join(out + [p])
+        m = members.get(cur)
+        if m is None:
+            return None, f"{show(cur)} is not in the archive", seen
+        seen.append(cur)
+        if m.kind == "sym":
+            hops += 1
+            if hops > 40:
+                return None, f"{show(path)}: more than 40 symbolic links (a loop)", seen
+            if m.linkname.startswith("/"):
+                out = []
+            parts = [x for x in m.linkname.split("/") if x not in ("", ".")] + parts
+            continue
+        if parts and m.kind != "dir":
+            return None, f"{show(cur)} is not a directory", seen
+        out.append(p)
+    return "/".join(out), None, seen
+
+
 def lookup(members, path):
     """The regular file at path, symbolic links followed, or None."""
     real = resolve(members, path)
@@ -614,24 +648,53 @@ def check_xkmsd_perms(rep, members):
     # Check i. xkmsd_git.bb do_install: /usr/bin/xkmsd 0755 and /etc/xkms
     # 0750 root:xkmsd with xkmsd.yaml 0640 root:xkmsd. Whoever can write the
     # binary or its configuration runs code or changes policy as xkmsd.
+    # Whoever can write a directory on the way to them, or a link they are
+    # reached through, can swap them; so every path the daemon's open would
+    # go through is held to the same rule: the archive root, each parent
+    # directory, each symbolic link (followed inside the archive, chains and
+    # absolute targets included) and what it points to. Everything under
+    # /etc/xkms, and under any directory a link there points to, is checked
+    # the same way. A link whose target is not in the archive fails.
     c = "xkmsd-perms"
     rep.start()
-    targets = []
-    for p in ("usr/bin/xkmsd", "etc/xkms"):
-        real = resolve(members, p)
-        if real is None or real not in members:
-            rep.line("FAIL", c, f"{show(p)} is not in the archive")
-            continue
-        targets.append(real)
-        if members[real].kind == "dir":
-            targets += sorted(n for n in members if n.startswith(real + "/"))
-    for n in targets:
+    judged = {}
+
+    def judge(n):
+        if n in judged:
+            return
         m = members[n]
         why = writable_by_others(m) if m.kind != "sym" else (
             [f"owned by uid {m.uid}"] if m.uid != 0 else [])
+        judged[n] = why
         if why:
             rep.line("FAIL", c, f"{show(n)} writable by others than root: {', '.join(why)}")
-    rep.passed(c, f"{len(targets)} xkmsd paths writable by root only")
+
+    if "" not in members:
+        rep.line("FAIL", c, "the archive has no entry for its root directory: its owner and mode are unknown")
+    else:
+        judge("")
+    queue = ["usr/bin/xkmsd", "etc/xkms"]
+    done = set()
+    while queue:
+        p = queue.pop(0)
+        final, err, seen = walk(members, p)
+        for n in seen:
+            judge(n)
+        if err is not None:
+            rep.line("FAIL", c, err if err.startswith(show(p) + " ") else f"{show(p)}: {err}")
+            continue
+        if final in done:
+            continue
+        done.add(final)
+        m = members.get(final)
+        if m is None or m.kind != "dir":
+            continue
+        prefix = final + "/" if final else ""
+        for n in sorted(n for n in members if n and n.startswith(prefix)):
+            judge(n)
+            if members[n].kind == "sym":
+                queue.append(n)
+    rep.passed(c, f"{len(judged)} xkmsd paths writable by root only")
 
 
 def main(argv):

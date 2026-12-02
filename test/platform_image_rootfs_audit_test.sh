@@ -125,6 +125,36 @@ for mut in muts:
         f("etc/systemd/system/xkmsd.service.d/override.conf", b"[Service]\nUser=root\n")
     elif name == "xkmsd-writable":
         d("etc/xkms", 0o770, 0, 999)
+    elif name == "xkms-link":
+        yaml = b"log:\n  level: info\n"
+        del entries["etc/xkms/xkmsd.yaml"]
+        if arg == "daemon":
+            f("var/lib/xkms/config.yaml", yaml, 0o640, 999, 999)
+            ln("etc/xkms/xkmsd.yaml", "/var/lib/xkms/config.yaml")
+        elif arg == "dangling":
+            ln("etc/xkms/xkmsd.yaml", "/var/lib/xkms/gone.yaml")
+        elif arg == "root":
+            # A relative link to an absolute one: a chain, root-owned throughout.
+            d("usr/share")
+            d("usr/share/xkms")
+            f("usr/share/xkms/xkmsd.yaml", yaml)
+            ln("usr/share/xkms/current.yaml", "/usr/share/xkms/xkmsd.yaml")
+            ln("etc/xkms/xkmsd.yaml", "../../usr/share/xkms/current.yaml")
+        elif arg == "loop":
+            ln("etc/xkms/xkmsd.yaml", "loop.yaml")
+            ln("etc/xkms/loop.yaml", "./xkmsd.yaml")
+        elif arg == "dir":
+            # A root-owned directory reached through a link, holding a file
+            # the daemon owns.
+            f("etc/xkms/xkmsd.yaml", yaml, 0o640, 0, 999)
+            d("usr/share")
+            d("usr/share/xkms-conf")
+            f("usr/share/xkms-conf/policy.yaml", yaml, 0o644, 999, 999)
+            ln("etc/xkms/conf.d", "/usr/share/xkms-conf")
+        elif arg == "noroot":
+            del entries[""]
+        else:
+            sys.exit(f"mk.py: unknown xkms-link {arg}")
     elif name == "no-xkmsd":
         del entries["usr/bin/xkmsd"]
     else:
@@ -298,6 +328,31 @@ check "/etc/xkms writable by its group fails" 1 \
 mk no-xkmsd.tar no-xkmsd
 audit --tar "$TMP_ROOT/no-xkmsd.tar"
 check "no /usr/bin/xkmsd fails" 1 "FAIL xkmsd-perms: /usr/bin/xkmsd is not in the archive"
+# Links under /etc/xkms are followed inside the archive; the target and every
+# directory and link on the way are held to the same rule.
+mk xkms-daemon.tar xkms-link=daemon
+audit --tar "$TMP_ROOT/xkms-daemon.tar"
+check "an /etc/xkms link to a daemon-owned file fails" 1 \
+	"FAIL xkmsd-perms: /var/lib/xkms writable by others than root: owned by uid 999" \
+	"FAIL xkmsd-perms: /var/lib/xkms/config.yaml writable by others than root: owned by uid 999"
+mk xkms-dangling.tar xkms-link=dangling
+audit --tar "$TMP_ROOT/xkms-dangling.tar"
+check "a dangling /etc/xkms link fails" 1 \
+	"FAIL xkmsd-perms: /etc/xkms/xkmsd.yaml: /var/lib/xkms/gone.yaml is not in the archive"
+mk xkms-loop.tar xkms-link=loop
+audit --tar "$TMP_ROOT/xkms-loop.tar"
+check "an /etc/xkms link loop fails" 1 "more than 40 symbolic links (a loop)"
+mk xkms-dir.tar xkms-link=dir
+audit --tar "$TMP_ROOT/xkms-dir.tar"
+check "a file under a directory an /etc/xkms link points to is checked" 1 \
+	"FAIL xkmsd-perms: /usr/share/xkms-conf/policy.yaml writable by others than root: owned by uid 999"
+mk xkms-noroot.tar xkms-link=noroot
+audit --tar "$TMP_ROOT/xkms-noroot.tar"
+check "an archive without its root entry fails the xkmsd check" 1 \
+	"FAIL xkmsd-perms: the archive has no entry for its root directory"
+mk xkms-root.tar xkms-link=root
+audit --tar "$TMP_ROOT/xkms-root.tar"
+check "an /etc/xkms link chain to a root-owned 0644 file passes" 0 "PASS xkmsd-perms:" "SUMMARY rootfs-audit: PASS"
 
 # Compressed inputs.
 for z in gz xz bz2; do
