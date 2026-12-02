@@ -16,6 +16,10 @@ command -v python3 >/dev/null || { fail "python3 present"; finish; }
 # SBOM, LICENCE "-" gives it no hasDeclaredLicense relationship. The rootfs
 # package (purpose archive), its build (hasOutput) and the build's hasInput to
 # every package follow create_rootfs_spdx and collect_build_package_inputs.
+# NAME@K gives a second SBOM record of NAME its own element id; SBOM-VERSION
+# "~V" writes the package at version V but leaves it out of the build's
+# hasInput (present, not installed); NO_ROOTFS=1 omits the build's hasOutput
+# to the rootfs, so the SBOM has no rootfs build.
 pair() {
 	local dir=$1 stem=$2 ns=https://example.invalid/spdxdocs/$2 spec n mv sv lic inputs=
 	shift 2
@@ -27,16 +31,21 @@ pair() {
 		printf '{"spdxId":"%s/sbom","type":"software_Sbom","rootElement":["%s/rootfs"],"creationInfo":"_:C1"},' "$ns" "$ns"
 		printf '{"spdxId":"%s/rootfs","type":"software_Package","name":"img","software_primaryPurpose":"archive","creationInfo":"_:C1"},' "$ns"
 		printf '{"spdxId":"%s/build/rootfs","type":"build_Build","build_buildType":"https://example.invalid/bitbake/do_create_rootfs_spdx/rootfs","creationInfo":"_:C1"},' "$ns"
-		printf '{"spdxId":"%s/relationship/out","type":"LifecycleScopedRelationship","relationshipType":"hasOutput","scope":"build","from":"%s/build/rootfs","to":["%s/rootfs"],"creationInfo":"_:C1"},' "$ns" "$ns" "$ns"
+		[ -n "${NO_ROOTFS:-}" ] ||
+			printf '{"spdxId":"%s/relationship/out","type":"LifecycleScopedRelationship","relationshipType":"hasOutput","scope":"build","from":"%s/build/rootfs","to":["%s/rootfs"],"creationInfo":"_:C1"},' "$ns" "$ns" "$ns"
 		for spec in "$@"; do
-			IFS='|' read -r n mv sv lic <<<"$spec"
+			IFS='|' read -r id mv sv lic <<<"$spec"
+			n=${id%@*}
 			[ "$mv" = - ] || printf '%s aarch64 %s\n' "$n" "$mv" >>"$dir/$stem.manifest"
 			[ "$sv" != - ] || continue
-			inputs+="${inputs:+,}\"$ns/package/$n\""
-			printf '{"spdxId":"%s/package/%s","type":"software_Package","name":"%s","software_packageVersion":"%s","software_primaryPurpose":"install","creationInfo":"_:C1"},' "$ns" "$n" "$n" "$sv"
+			case $sv in
+			'~'*) sv=${sv#\~} ;;
+			*) inputs+="${inputs:+,}\"$ns/package/$id\"" ;;
+			esac
+			printf '{"spdxId":"%s/package/%s","type":"software_Package","name":"%s","software_packageVersion":"%s","software_primaryPurpose":"install","creationInfo":"_:C1"},' "$ns" "$id" "$n" "$sv"
 			[ "$lic" != - ] || continue
-			printf '{"spdxId":"%s/license/%s","type":"simplelicensing_LicenseExpression","simplelicensing_licenseExpression":"%s","creationInfo":"_:C1"},' "$ns" "$n" "$lic"
-			printf '{"spdxId":"%s/relationship/lic-%s","type":"Relationship","relationshipType":"hasDeclaredLicense","from":"%s/package/%s","to":["%s/license/%s"],"creationInfo":"_:C1"},' "$ns" "$n" "$ns" "$n" "$ns" "$n"
+			printf '{"spdxId":"%s/license/%s","type":"simplelicensing_LicenseExpression","simplelicensing_licenseExpression":"%s","creationInfo":"_:C1"},' "$ns" "$id" "$lic"
+			printf '{"spdxId":"%s/relationship/lic-%s","type":"Relationship","relationshipType":"hasDeclaredLicense","from":"%s/package/%s","to":["%s/license/%s"],"creationInfo":"_:C1"},' "$ns" "$id" "$ns" "$id" "$ns" "$id"
 		done
 		printf '{"spdxId":"%s/relationship/in","type":"LifecycleScopedRelationship","relationshipType":"hasInput","scope":"build","from":"%s/build/rootfs","to":[%s],"creationInfo":"_:C1"}]}\n' "$ns" "$ns" "$inputs"
 	} >"$dir/$stem.spdx.json"
@@ -99,6 +108,45 @@ mkdir -p "$T/nosbom"
 printf 'busybox aarch64 1.36.1-r0\n' >"$T/nosbom/img-c.rootfs-1.manifest"
 run python3 "$SC" --out "$T/nosbom"
 check ".manifest with no SBOM exits 2 naming it" 2 "img-c.rootfs-1.manifest has no img-c.rootfs-1.spdx.json"
+
+# A debug SBOM published without its manifest is a target too: never skipped.
+pair "$T/nomf" img-a.rootfs-1 'busybox|1.36.1-r0|1.36.1|MIT'
+pair "$T/nomf" img-a-debug.rootfs-1 'busybox|1.36.1-r0|1.36.1|MIT' 'strace|6.9-r0|6.9|LGPL-2.1-or-later'
+rm "$T/nomf/img-a-debug.rootfs-1.manifest"
+(cd "$T/nomf" && sha256sum -- img-* >SHA256SUMS)
+run python3 "$SC" --out "$T/nomf"
+check "SBOM with no manifest exits 2 naming the target" 2 "target img-a-debug.rootfs-1 has no img-a-debug.rootfs-1.manifest"
+
+# An image alone (no manifest, no SBOM) is a target too.
+pair "$T/imgonly" img-a.rootfs-1 'busybox|1.36.1-r0|1.36.1|MIT'
+printf 'x\n' >"$T/imgonly/img-a-debug.rootfs-1.tar.zst"
+run python3 "$SC" --out "$T/imgonly"
+check "image with no manifest exits 2 naming the target" 2 "target img-a-debug.rootfs-1 has no img-a-debug.rootfs-1.manifest"
+
+# --- the rootfs build's hasInput is what "installed" means -------------------
+
+pair "$T/notinput" "$S" 'busybox|1.36.1-r0|1.36.1|MIT' 'zlib|1.3-r0|~1.3|Zlib'
+one notinput
+check "package present but not an input of the rootfs build fails" 1 "FAIL manifest-in-sbom: zlib 1.3-r0 is in the SBOM but not an input of the rootfs build" "SUMMARY sbom: FAIL"
+
+pair "$T/unrelated" "$S" 'busybox|1.36.1-r0|1.36.1|MIT' 'gcc-source|-|~14.2|GPL-3.0-only' 'libfoo-dev|-|~2.0|-'
+one unrelated
+check "packages that are not rootfs inputs are ignored" 0 "PASS manifest-in-sbom: 1 manifest packages" "PASS sbom-in-manifest: 1 installed SBOM packages" "PASS declared-licence: 1 packages" "SUMMARY sbom: PASS"
+case $OUT in *gcc-source* | *libfoo-dev*) fail "unrelated packages are not named" "$OUT" ;; *) pass "unrelated packages are not named" ;; esac
+
+NO_ROOTFS=1 pair "$T/norootfs" "$S" 'busybox|1.36.1-r0|1.36.1|MIT'
+one norootfs
+check "SBOM with no rootfs build fails" 1 "FAIL sbom-in-manifest: no build_Build hasOutput a software_Package of purpose archive" "FAIL manifest-in-sbom: busybox 1.36.1-r0 is in the SBOM but not an input of the rootfs build" "SUMMARY sbom: FAIL"
+
+# --- one installed record per package name -----------------------------------
+
+pair "$T/dupver" "$S" 'busybox|1.36.1-r0|1.36.1|MIT' 'busybox@2|-|1.35.0|MIT'
+one dupver
+check "a matching record does not hide a conflicting one" 1 "FAIL manifest-in-sbom: busybox: 2 installed SBOM records (versions 1.35.0, 1.36.1), want one" "SUMMARY sbom: FAIL"
+
+pair "$T/duplic" "$S" 'busybox|1.36.1-r0|1.36.1|MIT' 'busybox@2|-|1.36.1|-'
+one duplic
+check "an unlicensed duplicate record fails the licence check" 1 "FAIL manifest-in-sbom: busybox: 2 installed SBOM records" "FAIL declared-licence: busybox has no declared licence"
 
 run python3 "$SC" --bogus
 check "unknown option exits 2" 2 "unrecognized arguments"

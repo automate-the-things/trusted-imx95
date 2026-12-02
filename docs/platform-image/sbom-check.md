@@ -22,9 +22,9 @@ any FAIL, and 2 on a usage error or unreadable input.
 
 | Check | Rule | What a PASS proves |
 | --- | --- | --- |
-| `manifest-in-sbom` | Every manifest package is an installed package of the SBOM (see below) with the same name and version. A miss, a package present in the SBOM but not installed, or a version mismatch FAILs, naming the package and both versions. | The SBOM records every package the image installs, at the version installed. |
+| `manifest-in-sbom` | Every manifest package is an installed package of the SBOM (see below) with the same name and version. A miss, a package present in the SBOM but not installed, or a version mismatch FAILs, naming the package and both versions. More than one installed record with the package's name FAILs too, listing their versions: the rootfs installs one package per name, so one matching record must not hide another. | The SBOM records every package the image installs, at the version installed. |
 | `sbom-in-manifest` | Every installed package of the SBOM is in the manifest. An extra one FAILs. An SBOM with no rootfs build FAILs. | The SBOM claims no package the image does not install. |
-| `declared-licence` | Every manifest package has a `hasDeclaredLicense` relationship to a licence expression that is neither empty nor `NOASSERTION`. | Every installed package names a declared licence. |
+| `declared-licence` | Every installed record of every manifest package has a `hasDeclaredLicense` relationship to a licence expression that is neither empty nor `NOASSERTION`. | Every installed package names a declared licence. |
 | `licence-summary` | INFO only: the count of packages per licence expression; every package whose expression holds a `GPL-3.0`, `LGPL-3.0` or `AGPL` identifier (`gpl3:`); every `CLOSED` or `NONE` package (`closed:`); every `LicenseRef-` package (`licenseref:`); the count of packages with a concluded licence. | Nothing: it reports facts for the owner. |
 | `json` | An SBOM that is not JSON, or has no `@graph` list, exits 2. A manifest line that is not `<package> <arch> <version>` exits 2 too. | The input is readable. |
 
@@ -70,8 +70,10 @@ relationship, not by the element type alone.
 
 ## Running it
 
-On a published output directory (read only; targets are paired by name, each
-`<stem>.manifest` with `<stem>.spdx.json`, from `SHA256SUMS` when present):
+On a published output directory (read only; the file names come from
+`SHA256SUMS` when present). Every stem that names a `.manifest`, a `.spdx.json`
+or an image file (`<image>-<machine>.rootfs[-<version>].<suffix>`) is a
+target, and each target needs both `<stem>.manifest` and `<stem>.spdx.json`:
 
 ```sh
 python3 scripts/platform-image-sbom-check.py --out .platform-image/out
@@ -83,15 +85,14 @@ On one pair:
 python3 scripts/platform-image-sbom-check.py --manifest IMAGE.manifest --sbom IMAGE.spdx.json
 ```
 
-With `--out` each target starts with a `TARGET <stem>` line. A `.manifest`
-with no matching SBOM exits 2, naming it.
+With `--out` each target starts with a `TARGET <stem>` line. A target missing
+its manifest or its SBOM (for example a debug image published with an SBOM but
+no manifest) exits 2, naming it; it is never skipped.
 
 The test, `test/platform_image_sbom_check_test.sh`, builds synthetic manifests
 and SPDX 3.0 graphs in this shape at run time; no real SBOM is committed.
 
 ## Real read
 
-2026-12-01: no platform-image output directory from an earlier build was
-available on the node that ran this slice, so the checker has not yet read a
-real SBOM. The first real read records its summary, its FAIL lines and the
+The checker has not yet read the SBOM of a real build. The first real read records its summary, its FAIL lines and the
 licence counts here.

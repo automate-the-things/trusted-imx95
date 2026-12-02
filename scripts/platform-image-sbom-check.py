@@ -49,6 +49,9 @@ import sys
 USAGE_RC = 2
 GPL3_PREFIXES = ("GPL-3.0", "LGPL-3.0")
 OPERATORS = {"AND", "OR", "WITH", "&", "|", "(", ")"}
+# A published image file's target stem: <image>-<machine>.rootfs[-<version>]
+# before the first suffix (IMAGE_NAME and IMAGE_NAME_SUFFIX in OE-core).
+ROOTFS_STEM = re.compile(r"^(.+?\.rootfs(?:-[^.]+)?)\.")
 
 
 class InputError(Exception):
@@ -221,6 +224,15 @@ def check_pair(manifest, sbom_path):
             else:
                 emit("FAIL", "manifest-in-sbom", "%s %s is not in the SBOM" % (name, ver))
             continue
+        if len(ids) > 1:
+            # The rootfs installs one package per name: several installed
+            # records are ambiguous, and one matching record must not hide a
+            # conflicting version or an unlicensed record.
+            bad += 1
+            got = ", ".join(sorted(str(installed[i].get("software_packageVersion")) for i in ids))
+            emit("FAIL", "manifest-in-sbom",
+                 "%s: %d installed SBOM records (versions %s), want one" % (name, len(ids), got))
+            continue
         hit = [i for i in ids if version_matches(ver, installed[i].get("software_packageVersion"))]
         if not hit:
             bad += 1
@@ -242,23 +254,19 @@ def check_pair(manifest, sbom_path):
     exprs = {}
     bad = 0
     for name in sorted(pkgs):
-        if name not in matched:
-            ids = by_name.get(name, [])
-            if not ids:
-                continue  # already a manifest-in-sbom FAIL
-            pid = ids[0]
-        else:
-            pid = matched[name]
-        found = sbom.licence(pid)
-        good = [e for e in found if e.strip() and "NOASSERTION" not in identifiers(e)]
-        if not found:
-            bad += 1
-            emit("FAIL", "declared-licence", "%s has no declared licence" % name)
-        elif not good:
-            bad += 1
-            emit("FAIL", "declared-licence", "%s declares %s" % (name, " / ".join(found) or "''"))
-        else:
-            exprs[name] = good[0]
+        # Every installed record of the name is checked, not only the matched
+        # one: an unlicensed duplicate fails here as well.
+        for pid in by_name.get(name, []):  # none: already a manifest-in-sbom FAIL
+            found = sbom.licence(pid)
+            good = [e for e in found if e.strip() and "NOASSERTION" not in identifiers(e)]
+            if not found:
+                bad += 1
+                emit("FAIL", "declared-licence", "%s has no declared licence" % name)
+            elif not good:
+                bad += 1
+                emit("FAIL", "declared-licence", "%s declares %s" % (name, " / ".join(found) or "''"))
+            elif pid == matched.get(name, pid) and name not in exprs:
+                exprs[name] = good[0]
     if not bad:
         emit("PASS", "declared-licence", "%d packages declare a licence" % len(exprs))
 
@@ -285,7 +293,12 @@ def check_pair(manifest, sbom_path):
 
 
 def pairs_in(out):
-    """[(stem, manifest, sbom)] for every .manifest in OUT, paired by name."""
+    """[(stem, manifest, sbom)] for every target in OUT, paired by name.
+
+    A target is any stem that names a .manifest, a .spdx.json or an image file
+    (OE-core names them <image>-<machine>.rootfs[-<version>].<suffix>); every
+    target must have both a .manifest and a .spdx.json, so a published SBOM or
+    image whose manifest is missing is never skipped."""
     if not os.path.isdir(out):
         raise InputError("out: %s is not a directory" % out)
     sums = os.path.join(out, "SHA256SUMS")
@@ -299,15 +312,25 @@ def pairs_in(out):
     else:
         names = [n for n in os.listdir(out)
                  if not os.path.islink(os.path.join(out, n))]
-    stems = sorted(n[: -len(".manifest")] for n in names if n.endswith(".manifest"))
+    stems = set()
+    for n in names:
+        for suffix in (".manifest", ".spdx.json"):
+            if n.endswith(suffix):
+                stems.add(n[: -len(suffix)])
+        m = ROOTFS_STEM.match(n)
+        if m:
+            stems.add(m.group(1))
     if not stems:
-        raise InputError("out: %s holds no .manifest" % out)
+        raise InputError("out: %s holds no .manifest, .spdx.json or image" % out)
     pairs = []
-    for s in stems:
+    for s in sorted(stems):
+        mf = os.path.join(out, s + ".manifest")
         sb = os.path.join(out, s + ".spdx.json")
+        if not os.path.isfile(mf):
+            raise InputError("out: target %s has no %s.manifest" % (s, s))
         if not os.path.isfile(sb):
             raise InputError("out: %s.manifest has no %s.spdx.json" % (s, s))
-        pairs.append((s, os.path.join(out, s + ".manifest"), sb))
+        pairs.append((s, mf, sb))
     return pairs
 
 
