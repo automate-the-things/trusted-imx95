@@ -159,6 +159,9 @@ class Resolver:
 
     def value(self, name, depth=0):
         v = self.vars.get(name)
+        if v is None and name in self.defines:
+            # A define'd variable reads as its body: $(eval $(BODY)) runs it.
+            return self.expand("\n".join(self.defines[name]), depth + 1)
         if v is None:
             if self.wild:
                 raise Unknown(self.wild)
@@ -241,7 +244,32 @@ class Resolver:
         seen = seen | {fn}
         targets = set()
         for line in body:
-            texts = [line.strip()] + [a.strip() for a in self.fn_args(line, "eval")]
+            evals = [a.strip() for a in self.fn_args(line, "eval")]
+            for a in evals:
+                # An $(eval TEXT) in the body sets what TEXT expands to: only
+                # an assignment or one $(call ...) is read here.
+                if ASSIGN.match(a) or "$" not in a:
+                    continue
+                if self.whole_reference(a) and re.match(r"\$[({]call\s", a):
+                    continue
+                self.unknowable = "%s: $(eval %s)" % (fn, a)
+                return None
+            bare = line.strip()
+            if re.fullmatch(r"\$[({][^\s,$(){}]+[)}]", bare):
+                # A body line that is one variable reference: its value
+                # becomes makefile text when the call is evaluated.
+                expanded = self.bind(bare, args)
+                if expanded is None:
+                    self.unknowable = "%s: %s" % (fn, bare)
+                    return None
+                for text in expanded.split("\n"):
+                    m = ASSIGN.match(text.strip())
+                    if m:
+                        if "$" in m.group(3):
+                            self.unknowable = "%s: %s" % (fn, bare)
+                            return None
+                        targets.add(m.group(3))
+            texts = [line.strip()] + evals
             for text in texts:
                 m = ASSIGN.match(text)
                 if m:
@@ -339,8 +367,17 @@ class Resolver:
             out.append((parts[0].strip(), parts[1:]))
         return out
 
-    def eval_line(self, text, where):
-        """A top-level $(eval ...)/$(call ...) line: poison what it may set.
+    def eval_line(self, text, where, uncertain=False, depth=0):
+        """A top-level $(eval ...)/$(call ...) line: apply or poison what it may set.
+
+        A line that is one $(eval TEXT), with no $(call ...) in TEXT, is
+        read as make reads it: TEXT is expanded and the result is read as
+        makefile lines, so POSTURE = SDEI_SUPPORT := 1 then
+        $(eval $(POSTURE)) assigns SDEI_SUPPORT. When TEXT cannot be
+        expanded, or expands to a line not read here, what it sets is not
+        knowable. Any other $(eval ...) whose argument is neither one
+        $(call ...) nor an assignment to a literal name is not knowable
+        either.
 
         A call's targets are bound to its arguments, so a helper variable
         set through a macro ($(eval $(call set_one,FEATURE))) is poisoned
@@ -349,6 +386,26 @@ class Resolver:
         and from here on an unset variable reads as UNKNOWN."""
         items = {row[0] for row in ITEMS}
         words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+        top = re.match(r"\$[({]eval\s", text)
+        if top and not self.fn_args(text, "call"):
+            arg = text[top.end():-1]
+            try:
+                if depth > 10:
+                    raise Unknown("$(eval ...) nested too deep")
+                self.eval_text(self.expand(arg), where, uncertain, depth)
+            except Unknown as e:
+                self.not_knowable(items | words, where,
+                                  "$(eval %s) not resolvable (%s)" % (arg.strip(), e), arg.strip())
+            return
+        for arg in self.fn_args(text, "eval"):
+            a = arg.strip()
+            m = ASSIGN.match(a)
+            if m and "$" not in m.group(3):
+                continue
+            if self.whole_reference(a) and re.match(r"\$[({]call\s", a):
+                continue
+            self.not_knowable(items | words, where, "$(eval %s) sets a name not knowable" % a, a)
+            return
         why = "$(eval/call ...)" if "eval" in text or "call" in text else "function line"
         hit = set()
         for m in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*(:::=|::=|:=|\?=|\+=|!=|=)", text):
@@ -369,9 +426,7 @@ class Resolver:
                 targets = self.call_targets(fn, args)
                 if targets is None:
                     why = "%s sets a name not knowable (%s)" % (why, self.unknowable)
-                    self.poison(sorted(items | words | set(self.vars)), where, why)
-                    self.files.append("not knowable %s (%s: %s)" % (raw_fn, where, self.unknowable))
-                    self.wild = self.wild or "%s: %s" % (where, why)
+                    self.not_knowable(items | words, where, why, "%s: %s" % (raw_fn, self.unknowable))
                     return
                 if targets == "skipped":
                     # Defined in a file not read here: its body is not known,
@@ -380,6 +435,47 @@ class Resolver:
                 else:
                     hit |= targets
         self.poison(sorted(hit), where, why)
+
+    def not_knowable(self, names, where, why, what):
+        """A line sets names not knowable: poison names, every item and every
+        variable set so far; from here on an unset variable reads UNKNOWN."""
+        items = {row[0] for row in ITEMS}
+        self.poison(sorted(set(names) | items | set(self.vars)), where, why)
+        self.files.append("not knowable %s (%s)" % (what, where))
+        self.wild = self.wild or "%s: %s" % (where, why)
+
+    def eval_text(self, body, where, uncertain, depth):
+        """Read the expansion of an $(eval ...) argument as makefile lines.
+
+        Assignments are applied; a nested $(eval ...) line is read the same
+        way; a rule and its recipe set nothing. A conditional, include,
+        define or any other line raises Unknown: what it sets is not read."""
+        for line in body.replace("\\\n", " ").split("\n"):
+            if line.startswith("\t"):
+                continue
+            stripped = re.sub(r"(?<!\\)#.*$", "", line).strip()
+            if not stripped:
+                continue
+            word = stripped.split(None, 1)[0]
+            if COND.match(stripped) or INCLUDE.match(stripped) or word in (
+                    "else", "endif", "define", "endef", "undefine", "unexport", "vpath"):
+                raise Unknown("$(eval ...) text has a %s line" % word)
+            m = ASSIGN.match(stripped)
+            if m:
+                name = self.expand(m.group(3)) if "$" in m.group(3) else m.group(3)
+                if not name.strip() or len(name.split()) != 1:
+                    raise Unknown("$(eval ...) assigns a computed name %r" % name)
+                self.assign(name.strip(), m.group(4), m.group(5).strip(), bool(m.group(1)), where, uncertain)
+                continue
+            if self.whole_reference(stripped):
+                fn = re.match(r"\$[({](\w+)", stripped)
+                if fn and fn.group(1) in ("info", "warning", "error"):
+                    continue
+                self.eval_line(stripped, where, uncertain, depth + 1)
+                continue
+            if ":" in stripped and "=" not in stripped:
+                continue
+            raise Unknown("$(eval ...) text %r is not read here" % stripped)
 
     # --- conditionals ------------------------------------------------------
     def split_args(self, rest):
@@ -574,7 +670,7 @@ class Resolver:
                 fn = re.match(r"\$[({](\w+)", stripped)
                 if fn and fn.group(1) in ("info", "warning", "error"):
                     continue
-                self.eval_line(stripped, where)
+                self.eval_line(stripped, where, act is None)
                 continue
             if re.match(r"^(export|unexport|vpath)\b", stripped):
                 continue
