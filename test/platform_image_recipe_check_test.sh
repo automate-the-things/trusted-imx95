@@ -209,6 +209,7 @@ SUM64=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 # := expands at once: a later FETCH_URL does not change SRC_URI.
 L=$(fresh immediate)
+# shellcheck disable=SC2016 # bitbake variables, literal
 printf '%s\n' 'FETCH_URL = "http://example.org/source.tar.gz"' 'SRC_URI := "${FETCH_URL}"' \
 	'FETCH_URL = "https://example.org/source.tar.gz"' "SRC_URI[sha256sum] = \"$SUM64\"" >>"$L/$IMA"
 checker "$L"
@@ -216,6 +217,7 @@ check "SRC_URI := keeps the value at assignment (http) and fails" 1 \
 	"FAIL archive-checksum $IMA: http://example.org/source.tar.gz (" ") is http://, want https://" "SUMMARY $SUM: FAIL"
 # = expands late: the same lines with = check the later https URL.
 L=$(fresh deferred)
+# shellcheck disable=SC2016 # bitbake variables, literal
 printf '%s\n' 'FETCH_URL = "http://example.org/source.tar.gz"' 'SRC_URI = "${FETCH_URL}"' \
 	'FETCH_URL = "https://example.org/source.tar.gz"' "SRC_URI[sha256sum] = \"$SUM64\"" >>"$L/$IMA"
 checker "$L"
@@ -231,6 +233,7 @@ check "SRC_URI:append with no leading space runs into the entry before it" 1 \
 
 # FILESEXTRAPATHS pieces likewise: a prepend with no ':' fuses two directories.
 L=$(fresh fep-no-colon)
+# shellcheck disable=SC2016 # bitbake variables, literal
 printf '%s\n' 'FILESEXTRAPATHS:prepend := "${THISDIR}/extra"' >>"$L/recipes-kernel/linux/linux-imx_%.bbappend"
 checker "$L"
 check "FILESEXTRAPATHS:prepend with no ':' loses the files directory" 1 \
