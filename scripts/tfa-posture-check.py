@@ -507,6 +507,10 @@ class Resolver:
                 v = self.vars.get(name)
                 if (v is not None and v.unknown) or (v is None and self.wild):
                     return None
+                if v is None and name in self.defines:
+                    # define creates a variable too; its state here is not
+                    # tracked through conditionals, so it is UNKNOWN.
+                    return None
                 defined = v is not None and v.value != ""
                 return defined if kind == "ifdef" else not defined
             a, b = self.split_args(rest)
