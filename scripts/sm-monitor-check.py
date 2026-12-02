@@ -199,6 +199,11 @@ def map_objects(text):
         kind = classify_object(name)
         if kind:
             found[kind].add(name)
+    if seen == 0:
+        # A truncated or interrupted map would otherwise read as "no
+        # monitor objects linked", which at mode 0 is a PASS.
+        raise InputError(f"no linked input sections after '{MAP_HEADER}': "
+                         "truncated or empty map")
     return found, seen
 
 
