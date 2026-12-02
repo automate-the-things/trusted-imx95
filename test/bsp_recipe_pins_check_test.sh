@@ -82,7 +82,7 @@ fresh() {
 	abbrev=${abbrev%.bin}
 	abbrev=${abbrev##*-}
 
-	# shellcheck disable=SC2016 # bitbake ${...} references, literal
+	# shellcheck disable=SC2016,SC1003 # bitbake ${...} references and a bitbake line continuation, literal
 	put "$ATF" '# scratch imx-atf' \
 		'SRC_URI = "git://example.invalid/atf.git;protocol=https;branch=${SRCBRANCH} \' \
 		'           file://local.patch"' \
