@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * The case-open switch of the FRDM-IMX95-PRO (issue #307, part of #26 and
+ * #283; docs/hsm-self-defence/case-switch.md).
+ *
+ * Source only: this file is not in any SRC_URI, and nothing builds or applies
+ * it. Applying it is a later slice.
+ *
+ * Written against the board device tree imx95-19x19-frdm-pro.dts of
+ * nxp-imx/linux-imx at tag lf-6.18.37-2.1.0 (platform-image/manifest.lock),
+ * which muxes no pad to this pin and claims no line of gpio2 but bit 8.
+ *
+ * Pad GPIO_IO24, J15 pin 18, GPIO2 bit 24, as a GPIO input with the internal
+ * pull-up. Wiring: a normally-closed switch between J15 pin 18 and the GND on
+ * J15 pin 20, on removable jumper wires; no soldering. Lid closed reads 0;
+ * lid open, a cut wire or no switch reads 1.
+ *
+ * The line stays free (no kernel consumer holds it) so that userspace reads
+ * it under the name "case-open".
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include "imx95-pinfunc.h"
+
+&scmi_iomuxc {
+	pinctrl_case_switch: caseswitchgrp {
+		fsl,pins = <
+			IMX95_PAD_GPIO_IO24__GPIO2_IO_BIT24		0x31e
+		>;
+	};
+};
+
+&gpio2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_case_switch>;
+	gpio-line-names = "", "", "", "", "", "", "", "",
+			  "", "", "", "", "", "", "", "",
+			  "", "", "", "", "", "", "", "",
+			  "case-open", "", "", "", "", "", "", "";
+};
