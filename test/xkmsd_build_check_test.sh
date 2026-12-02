@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# scripts/xkmsd-build-check.py: a build directory of scripts/xkms/xkmsd-build.sh
+# checked offline against its manifest.txt (docs/xkms-board/build-check.md).
+# The binaries are minimal ELF64 files written at run time by the generator
+# below, with a .go.buildinfo blob in the go1.27.4 inline format; no Go, no
+# network, nothing committed but this script.
+set -uo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+CHK="$ROOT/scripts/xkmsd-build-check.py"
+BUILD="$ROOT/scripts/xkms/xkmsd-build.sh"
+GEN="$TMP_ROOT/gen.py"
+
+cat >"$GEN" <<'EOF'
+"""Write a minimal ELF64 file with the headers xkmsd-build-check reads."""
+import argparse, struct
+
+ap = argparse.ArgumentParser()
+ap.add_argument("out")
+ap.add_argument("--machine", type=int, default=183)
+ap.add_argument("--etype", type=int, default=2)
+ap.add_argument("--interp", action="store_true")
+ap.add_argument("--dynamic", action="store_true")
+ap.add_argument("--no-section", action="store_true")
+ap.add_argument("--no-buildinfo", action="store_true")
+ap.add_argument("--old-format", action="store_true")
+ap.add_argument("--go", default="go1.27.4")
+ap.add_argument("--path", default="example.invalid/cmd/xkmsd")
+ap.add_argument("--set", action="append", default=[])
+ap.add_argument("--blob", action="append", default=[])
+a = ap.parse_args()
+
+def quote(v):
+    if not any(c in v for c in " \t\r\n\"`"):
+        return v
+    return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+mod = "path\t%s\nmod\texample.invalid\t(devel)\t\n" % a.path
+mod += "dep\texample.invalid/a\tv1.0.0\th1:x=\ndep\texample.invalid/b\tv1.0.0\th1:y=\n"
+for kv in a.set:
+    k, v = kv.split("=", 1)
+    mod += "build\t%s=%s\n" % (k, quote(v))
+frame = bytes(range(0x40, 0x50))
+modb = frame + mod.encode() + frame
+
+def uvarint(n):
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        out.append(b | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+magic = b"\xff Go buildinf:"
+flags = 0 if a.old_format else 2
+blob = magic + bytes([8, flags]) + bytes(16)
+if not a.old_format:
+    blob += uvarint(len(a.go)) + a.go.encode() + uvarint(len(modb)) + modb
+
+base = 0x400000
+text_off, data_off = 0x200, 0x1000
+text = b"/lib/ld-linux-aarch64.so.1\0" + b"\0".join(s.encode() for s in a.blob) + b"\0"
+# data: a misaligned decoy magic, then the blob at an aligned offset
+data = bytearray(b"\0" * 5 + magic + b"\0" * (0x20 - 5 - len(magic)))
+blob_rel = len(data)
+data += b"\0" * len(blob) if a.no_buildinfo else blob
+data += b"\0" * 16
+shstr = b"\0.go.buildinfo\0.shstrtab\0"
+shstr_off = data_off + len(data)
+sh_off = (shstr_off + len(shstr) + 7) & ~7
+
+phdrs = [(1, 5, 0, base, data_off), (1, 6, data_off, base + data_off, len(data))]
+if a.interp:
+    phdrs.append((3, 4, text_off, base + text_off, 27))
+if a.dynamic:
+    phdrs.append((2, 6, data_off, base + data_off, 16))
+nsec = 0 if a.no_section else 3
+eh = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
+eh += struct.pack("<HHIQQQIHHHHHH", a.etype, a.machine, 1, base, 64,
+                  sh_off if nsec else 0, 0, 64, 56, len(phdrs), 64, nsec, 2 if nsec else 0)
+f = bytearray(eh)
+for t, fl, off, va, sz in phdrs:
+    f += struct.pack("<IIQQQQQQ", t, fl, off, va, va, sz, sz, 0x1000)
+f += b"\0" * (text_off - len(f)) + text
+f += b"\0" * (data_off - len(f)) + data + shstr
+if nsec:
+    f += b"\0" * (sh_off - len(f))
+    f += bytes(64)
+    f += struct.pack("<IIQQQQIIQQ", 1, 1, 3, base + data_off + blob_rel, data_off + blob_rel, len(blob), 0, 0, 16, 0)
+    f += struct.pack("<IIQQQQIIQQ", 15, 3, 0, 0, shstr_off, len(shstr), 0, 0, 1, 0)
+open(a.out, "wb").write(bytes(f))
+EOF
+
+commit=$(printf 'c%.0s' $(seq 40))
+other=$(printf 'd%.0s' $(seq 40))
+version=v0.0.0-test-$(printf 'e%.0s' $(seq 12))
+tags="codec_cbor codec_json codec_msgpack pkcs8 frost ui"
+ldflags="-s -w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=2026-01-01T00:00:00Z"
+title="<title>xkms test console</title>"
+envline="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOAMD64=v1 GOARM64=v8.0 GOFLAGS= GOTOOLCHAIN=local"
+good_sets=(-buildmode=exe -compiler=gc "-tags=${tags// /,}" -trimpath=true CGO_ENABLED=0 GOARCH=arm64 GOARM64=v8.0 GOOS=linux)
+
+# gen <file> [generator options...]: a binary with the good settings and the
+# stamp and title bytes, unless the options add to or replace them (a later
+# --set wins). gen_blobs <file> <blob...>: the good settings, only these bytes.
+gen() {
+	local out=$1 s args=()
+	shift
+	for s in "${good_sets[@]}"; do args+=(--set="$s"); done
+	python3 "$GEN" "$out" "${args[@]}" --blob "$commit" --blob "$version" --blob "$title" "$@"
+}
+gen_blobs() {
+	local out=$1 s args=()
+	shift
+	for s in "${good_sets[@]}"; do args+=(--set="$s"); done
+	for s in "$@"; do args+=(--blob "$s"); done
+	python3 "$GEN" "$out" "${args[@]}"
+}
+
+# drop_line <file> <prefix> [replacement]: rewrite <file> without the lines
+# starting with <prefix>, or with <replacement> in their place.
+drop_line() {
+	local f=$1 p=$2 l
+	while IFS= read -r l; do
+		case $l in "$p"*) [ $# -lt 3 ] || echo "$3" ;; *) echo "$l" ;; esac
+	done <"$f" >"$f.new"
+	mv "$f.new" "$f"
+}
+
+# manifest <dir> [extra lines...]: manifest.txt with the hashes of the files in <dir>.
+manifest() {
+	local d=$1 f
+	shift
+	{
+		echo "go-xkms-commit: $commit"
+		echo "version: $version"
+		echo "build-date: 2026-01-01T00:00:00Z"
+		echo "go-pinned: go1.27.4"
+		echo "go-version: go version go1.27.4 linux/amd64"
+		echo "env: $envline "
+		echo "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$ldflags'"
+		printf '%s\n' "$@"
+		for f in xkmsd xkmsctl host/xkmsctl; do
+			[ -f "$d/$f" ] && echo "sha256: $(sha256sum "$d/$f" | cut -d' ' -f1)  $f"
+		done
+	} >"$d/manifest.txt"
+}
+
+# case_dir <name> <gen options for xkmsd...>: a build directory with a good xkmsctl.
+case_dir() {
+	local d="$TMP_ROOT/$1"
+	shift
+	mkdir -p "$d"
+	gen "$d/xkmsd" "$@"
+	gen "$d/xkmsctl" --path example.invalid/cmd/xkmsctl
+	manifest "$d" "ui: web/dist embedded in xkmsd ($title), served at /ui/"
+	D=$d
+}
+
+case_dir good
+run python3 "$CHK" "$D"
+check "a good xkmsd and xkmsctl pass every check" 0 \
+	"OK sha256 xkmsd got=" "OK elf xkmsd got=class=2 data=1 machine=183 type=2 want=class=2 data=1 machine=183 type=2" \
+	"OK static xkmsd got=none want=none" "OK buildinfo-go xkmsd got=go1.27.4 want=go1.27.4" \
+	"OK buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui" \
+	"INFO buildinfo-ldflags xkmsd got=(not-recorded-under-trimpath)" \
+	"OK buildinfo-stamp xkmsd got=bytes:GitCommit=$commit,Version=$version want=GitCommit=$commit,Version=$version" \
+	"OK buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true" \
+	"OK buildinfo-vcs xkmsd got=none want=none" "OK ui xkmsd got=$title" \
+	"INFO buildinfo-path xkmsd got=example.invalid/cmd/xkmsd" "INFO buildinfo-deps xkmsd got=2" \
+	"INFO buildinfo-where xkmsd got=.go.buildinfo-section" \
+	"OK buildinfo-env xkmsctl got=" "INFO buildinfo-path xkmsctl got=example.invalid/cmd/xkmsctl" \
+	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info"
+expect "the good case prints no FAIL line" test "${OUT/FAIL /}" = "$OUT"
+
+case_dir ldflags-recorded --set="-ldflags=$ldflags"
+run python3 "$CHK" "$D"
+check "a recorded -ldflags equal to the manifest's, quoting undone, passes" 0 \
+	"OK buildinfo-ldflags xkmsd got='$ldflags' want='$ldflags'" \
+	"OK buildinfo-stamp xkmsd got=ldflags:GitCommit=$commit,Version=$version"
+
+case_dir x86 --machine 62
+run python3 "$CHK" "$D"
+check "an x86-64 e_machine fails" 1 "FAIL elf xkmsd got=class=2 data=1 machine=62 type=2 want=class=2 data=1 machine=183 type=2"
+
+case_dir pie --etype 3
+run python3 "$CHK" "$D"
+check "an ET_DYN (PIE) e_type fails" 1 "FAIL elf xkmsd got=class=2 data=1 machine=183 type=3"
+
+case_dir interp --interp
+run python3 "$CHK" "$D"
+check "a PT_INTERP program header fails static" 1 "FAIL static xkmsd got=PT_INTERP want=none"
+
+case_dir dynamic --dynamic
+run python3 "$CHK" "$D"
+check "a PT_DYNAMIC program header fails static" 1 "FAIL static xkmsd got=PT_DYNAMIC want=none"
+
+case_dir cgo --set=CGO_ENABLED=1
+run python3 "$CHK" "$D"
+check "CGO_ENABLED=1 fails" 1 "FAIL buildinfo-env xkmsd got=CGO_ENABLED=1 GOOS=linux"
+
+case_dir goarm --set=GOARM64=v9.0
+run python3 "$CHK" "$D"
+check "a GOARM64 other than the build's fails" 1 "FAIL buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v9.0 -trimpath=true"
+
+case_dir tag --set="-tags=codec_cbor,codec_json,codec_msgpack,pkcs8,ui"
+run python3 "$CHK" "$D"
+check "one tag missing fails" 1 \
+	"FAIL buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,ui want=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui"
+
+case_dir gover --go go1.27.3
+run python3 "$CHK" "$D"
+check "a different go line fails" 1 "FAIL buildinfo-go xkmsd got=go1.27.3 want=go1.27.4"
+
+case_dir commit --set="-ldflags=${ldflags/$commit/$other}"
+run python3 "$CHK" "$D"
+check "a different commit in -X main.GitCommit fails" 1 \
+	"FAIL buildinfo-stamp xkmsd got=ldflags:GitCommit=$other,Version=$version" "FAIL buildinfo-ldflags xkmsd"
+
+d="$TMP_ROOT/nostamp"
+mkdir -p "$d"
+gen_blobs "$d/xkmsd" "$title"
+gen "$d/xkmsctl"
+manifest "$d"
+run python3 "$CHK" "$d"
+check "a -trimpath binary without the commit and version bytes fails the stamp" 1 \
+	"FAIL buildinfo-stamp xkmsd got=bytes:GitCommit=(absent),Version=(absent)" "INFO ui xkmsd got=(no-ui-line)"
+
+case_dir vcs --set="vcs.revision=$commit"
+run python3 "$CHK" "$D"
+check "a vcs.revision key fails, named" 1 "FAIL buildinfo-vcs xkmsd got=vcs.revision want=none"
+
+case_dir hash
+printf 'x' >>"$D/xkmsctl"
+run python3 "$CHK" "$D"
+check "a hash mismatch fails" 1 "FAIL sha256 xkmsctl got="
+
+case_dir notitle
+gen_blobs "$D/xkmsd" "$commit" "$version"
+manifest "$D" "ui: web/dist embedded in xkmsd ($title), served at /ui/"
+run python3 "$CHK" "$D"
+check "a ui line whose title is absent from xkmsd fails" 1 "FAIL ui xkmsd got=(absent) want=$title"
+
+case_dir nosection --no-section
+run python3 "$CHK" "$D"
+check "the blob is found by its aligned magic when the section header is absent" 0 \
+	"INFO buildinfo-where xkmsd got=first-writable-PT_LOAD" "OK buildinfo-go xkmsd got=go1.27.4"
+
+case_dir hostctl
+mkdir -p "$D/host"
+gen "$D/host/xkmsctl" --machine 62
+manifest "$D" "host-xkmsctl: GOOS/GOARCH linux/amd64, CGO_ENABLED=0, same flags and ldflags"
+run python3 "$CHK" "$D"
+check "a listed host/xkmsctl with its hash passes" 0 "OK sha256 host/xkmsctl got="
+printf 'x' >>"$D/host/xkmsctl"
+run python3 "$CHK" "$D"
+check "a listed host/xkmsctl with a wrong hash fails" 1 "FAIL sha256 host/xkmsctl got="
+
+case_dir scriptdefault
+manifest "$D"
+drop_line "$D/manifest.txt" "env:" "env: CGO_ENABLED=0 GOOS=linux GOARCH=arm64"
+printf '%s\n' 'GOARM64=v8.2' >"$TMP_ROOT/fake-build.sh"
+run python3 "$CHK" --script "$TMP_ROOT/fake-build.sh" "$D"
+check "GOARM64 comes from --script when the manifest's env lacks it" 1 \
+	"FAIL buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.2 -trimpath=true"
+
+# Inputs the checker cannot judge: exit 2, nothing on stdout.
+case_dir nocommit
+drop_line "$D/manifest.txt" "go-xkms-commit:"
+run python3 "$CHK" "$D"
+check "a manifest without go-xkms-commit exits 2, naming it" 2 "missing manifest key go-xkms-commit"
+
+case_dir notelf
+printf 'not an executable\n' >"$D/xkmsd"
+manifest "$D"
+run python3 "$CHK" "$D"
+check "a non-ELF xkmsd exits 2" 2 "is not an ELF file"
+
+case_dir nobuildinfo --no-buildinfo
+run python3 "$CHK" "$D"
+check "a binary with no build information exits 2" 2 "no build information in the .go.buildinfo section"
+
+case_dir oldformat --old-format
+run python3 "$CHK" "$D"
+check "the pre-Go 1.18 pointer format exits 2 as unsupported" 2 "unsupported build information format"
+
+run python3 "$CHK" "$TMP_ROOT/does-not-exist"
+check "a missing directory exits 2" 2 "is not a directory"
+
+run python3 "$CHK" --frobnicate "$TMP_ROOT/good"
+check "an unknown option exits 2" 2 "unrecognized arguments: --frobnicate"
+
+run python3 "$CHK" --help
+check "--help exits 0" 0 "usage: xkmsd-build-check" "--script"
+
+# The build script still writes what the checker reads (read-only grep).
+for key in go-xkms-commit version go-pinned go-version env flags sha256; do
+	expect "xkmsd-build.sh still writes the manifest key $key:" grep -qE "echo \"$key: " "$BUILD"
+done
+expect "xkmsd-build.sh still builds with -trimpath -buildvcs=false" \
+	grep -qF "cleango build -trimpath -buildvcs=false -tags \"\$tags\"" "$BUILD"
+expect "xkmsd-build.sh still records -trimpath -buildvcs=false in flags:" \
+	grep -qF "echo \"flags: -trimpath -buildvcs=false -tags '\$tags' -ldflags '\$ldflags'\"" "$BUILD"
+expect "xkmsd-build.sh still sets GOARM64 in buildenv" grep -qE '^[[:space:]]+GOAMD64=v1 GOARM64=' "$BUILD"
+
+finish
