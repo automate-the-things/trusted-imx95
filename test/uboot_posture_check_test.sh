@@ -229,6 +229,65 @@ fx alt_raw.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' \
 run python3 "$CHK" --env "$T/alt_raw.env" "$T/closed.config"
 check "env: a raw boot in either #if branch is listed" 0 "OPEN env:raw-boot got=os want=none"
 
+# Run-time assignments: a setenv or env set in the command string is followed,
+# so the ${var} command name it sets is walked with that value. A ${var}
+# command name nothing resolves may run anything: never CLOSED.
+fx runtime_set.env 'sec_boot=yes' \
+	'bootcmd=setenv next source; ${next} ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/runtime_set.env" "$T/closed.config"
+check "env: setenv next source, then \${next}, is source-first, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)" "SUMMARY uboot-posture: 25 closed, 1 open, 0 unknown"
+fx runtime_envset.env 'sec_boot=yes' 'next=auth_cntr' \
+	"bootcmd=env set -f next 'source'; \${next} \${loadaddr}; auth_cntr \${cntr_addr}"
+run python3 "$CHK" --strict --env "$T/runtime_envset.env" "$T/closed.config"
+check "env: env set -f overrides the default value, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx runtime_unset.env 'sec_boot=yes' 'bootcmd=${next} ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/runtime_unset.env" "$T/closed.config"
+check "env: a \${var} command name nothing sets is UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)" "SUMMARY uboot-posture: 25 closed, 0 open, 1 unknown"
+fx runtime_auth.env 'sec_boot=yes' 'bootcmd=setenv next auth_cntr; ${next} ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/runtime_auth.env" "$T/closed.config"
+check "env: setenv next auth_cntr, then \${next} \${cntr_addr}, is CLOSED" 0 \
+	"CLOSED env:bootcmd-order got=ahab-first(bootcmd)" "SUMMARY uboot-posture: 26 closed, 0 open, 0 unknown"
+fx runtime_delete.env 'sec_boot=yes' 'next=auth_cntr' \
+	'bootcmd=env delete next; ${next} ${cntr_addr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/runtime_delete.env" "$T/closed.config"
+check "env: \${var} after env delete is UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx runtime_cond.env 'sec_boot=yes' 'next=source' \
+	'bootcmd=test -e mmc 0:1 os.cntr && setenv next auth_cntr; ${next} ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/runtime_cond.env" "$T/closed.config"
+check "env: a setenv after && may be skipped, the default source is reached" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+for w in 'setexpr next sub x y ${next}' 'askenv next' 'env import -t ${loadaddr}' 'env default -a'; do
+	fx runtime_writer.env 'sec_boot=yes' \
+		"bootcmd=setenv next auth_cntr; $w; \${next} \${cntr_addr}"
+	run python3 "$CHK" --strict --env "$T/runtime_writer.env" "$T/closed.config"
+	check "env: after '$w' the \${var} value is not followed, UNKNOWN" 1 \
+		"UNKNOWN env:bootcmd-order got=" "SUMMARY uboot-posture: 25 closed, 0 open, 1 unknown"
+done
+fx runtime_runvar.env 'sec_boot=yes' 'target=auth_cntr ${cntr_addr}' \
+	'bootcmd=run ${target}; source ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/runtime_runvar.env" "$T/closed.config"
+check "env: run of an expanded name is not walked as that name, source reached" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+# A command after && or || may be skipped: the path continues past it.
+fx cond_auth.env 'sec_boot=yes' \
+	'bootcmd=test -e mmc 0:1 os.cntr && auth_cntr ${cntr_addr}; source ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/cond_auth.env" "$T/closed.config"
+check "env: auth_cntr after && may be skipped, the source after it is reached" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx cond_auth_end.env 'sec_boot=yes' 'bootcmd=test -e mmc 0:1 os.cntr && auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/cond_auth_end.env" "$T/closed.config"
+check "env: auth_cntr after && alone is UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx runtime_set.config "${CLOSED_LINES[@]}" \
+	'CONFIG_BOOTCOMMAND="setenv next source; ${next} ${loadaddr}; auth_cntr ${cntr_addr}"'
+run python3 "$CHK" --strict "$T/runtime_set.config"
+check "BOOTCOMMAND: setenv next source, then \${next}, is OPEN, --strict exits 1" 1 \
+	'OPEN BOOTCOMMAND got="setenv next source;'
+
 # #include read from --include-dir; without it, a WARN line.
 mkdir -p "$T/inc/env"
 fx inc/env/common.env 'kboot=booti' 'bootcmd_mfg=${kboot} ${loadaddr} - ${fdt_addr}'
