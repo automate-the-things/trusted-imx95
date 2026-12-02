@@ -711,6 +711,43 @@ cat > "$tmp/rf/bin/codex" <<'FAKE'
 echo "$*" > "$CODEX_HOME/refreshed"
 FAKE
 chmod +x "$tmp/rf/bin/codex"
+# The refresh takes the lock with util-linux's flock -w and -E, as the
+# runner has it. A host whose flock has neither (BusyBox's) gets one that
+# has, so the refresh is run and not the host's usage error.
+: > "$tmp/rf/probe.lock"
+if ! flock -w 1 -E 75 "$tmp/rf/probe.lock" true 2>/dev/null; then
+	cat > "$tmp/rf/bin/flock" <<'FAKE'
+#!/usr/bin/env bash
+# flock -w SECS -E CODE FILE COMMAND...
+w=0 e=1
+while :; do
+	case "$1" in
+	-w) w=$2; shift 2 ;;
+	-E) e=$2; shift 2 ;;
+	*) break ;;
+	esac
+done
+f=$1
+shift
+exec python3 -I -c '
+import fcntl, os, subprocess, sys, time
+w, e, f = float(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+fd = os.open(f, os.O_RDONLY | os.O_CREAT, 0o644)
+end = time.monotonic() + w
+while True:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= end:
+            sys.exit(e)
+        time.sleep(0.1)
+rc = subprocess.call(sys.argv[4:])
+sys.exit(rc if rc >= 0 else 128 - rc)
+' "$w" "$e" "$f" "$@"
+FAKE
+	chmod +x "$tmp/rf/bin/flock"
+fi
 {
 	printf '%s\n' 'set -euo pipefail' 'die() { echo "die: $*" >&2; exit 1; }' 'CODEX_MASTER=codex-master'
 	cat "$tmp/budget.sh"
@@ -776,7 +813,24 @@ if [ -n "${TL_CHOWN:-}" ] && [ "$1 $2" = "-R 1000:1000" ]; then
 	"$TL_BUMP" "$TL_CHOWN"
 fi
 FAKE
-chmod +x "$pp/bin/find" "$pp/bin/stat" "$pp/bin/chown"
+# install as the step has it, but owned by this user: handing a file to uid
+# 1000 needs root, or to be uid 1000. -o and -g are dropped, the mode is
+# kept, and each call is recorded as it was made.
+real_install=$(command -v install)
+cat > "$pp/bin/install" <<FAKE
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$pp/install-calls"
+args=()
+while [ "\$#" -gt 0 ]; do
+	case "\$1" in
+	-o | -g) shift 2 ;;
+	-o?* | -g?*) shift ;;
+	*) args+=("\$1"); shift ;;
+	esac
+done
+exec $real_install "\${args[@]}"
+FAKE
+chmod +x "$pp/bin/find" "$pp/bin/stat" "$pp/bin/chown" "$pp/bin/install"
 git -C "$pp/src" init -q
 git -C "$pp/src" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m base
 for i in $(seq 300); do echo "$i" > "$pp/src/f$i"; done
