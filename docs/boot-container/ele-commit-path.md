@@ -92,6 +92,29 @@ boots none, so it is not followed. `${get_cmd}` in `netboot` takes the values
 that `setenv get_cmd` gives elsewhere in the environment (`dhcp`, `tftp`,
 `fatload ...`). The `#ifdef` branches of the environment file are all kept.
 
+A variable's values are its default ones plus every value a `setenv`
+(with or without `-f`), `env set` or hush `name=value` elsewhere in the
+environment gives it. Where a value cannot be established, the scan reports
+UNKNOWN rather than following the default:
+
+- `env import`, `env default`, `env load`, `env select`, an `env` subcommand
+  the scanner does not model, `setenv -e` or `env set -e`, and a `setenv`
+  whose name is an expansion may replace any variable. Each one reached is
+  UNKNOWN, and so is every `run`, `${var}` command and `boot` lookup reached,
+  including one in a helper the import is called from.
+- `setexpr` (any size suffix), `askenv`, `editenv`, `env ask` and `env edit`
+  set their variable to a value the scan does not follow. So may any other
+  command not modelled, for its literal arguments (`fdt get value`, `part
+  uuid`) and for the variables loads set (`filesize`, `bootfile`, ...). A
+  `run`, `${var}` command or `boot` lookup of such a variable is UNKNOWN.
+- A command name that is part expansion (`r${a}n`), or an abbreviation that
+  U-Boot would run as `run`, `setenv`, `source` or another command the scan
+  follows, is UNKNOWN.
+
+These rules are not ordered: an import anywhere on a reached path makes
+every lookup reached UNKNOWN. For the board's environment they add no
+finding; the table above is the output under them.
+
 In C sources a name outside a function is DEFINE only as a prototype or
 definition (the name followed by `(`) or as an argument of a `U_BOOT_CMD` or
 `U_BOOT_SUBCMD` registration. A function name used without a call (a function

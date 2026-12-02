@@ -81,7 +81,7 @@ environment resolved against the `.config`, and the one `#include` was read.
 | `CMD_GO` | y | n | §5.3 | Q4 | OPEN |
 | `env:sec_boot` | no | yes | §5.1 | Q2 | OPEN |
 | `env:bootcmd-order` | `bootflow-first(CONFIG_BOOTCOMMAND)` | AHAB path first | §5.3 | Q4 | OPEN |
-| `env:raw-boot` | `boot_os`, `bootcmd_mfg`, `mmcboot`, `netboot`, `xenboot_common` | none | §5.3 | Q4 | OPEN |
+| `env:raw-boot` | `boot_os`, `bootcmd_mfg`, `fb_cmd`, `mmcboot`, `netboot`, `xenboot_common` | none | §5.3 | Q4 | OPEN |
 
 What the three environment items rest on:
 
@@ -98,7 +98,9 @@ What the three environment items rest on:
 - `env:raw-boot`: `boot_os` (line 89) is a `booti` of the plain kernel,
   `mmcboot` and `netboot` reach `bootm` when `boot_fit` is set (lines 90-104 and
   107-128), `xenboot_common` ends in a `booti` (lines 42-52), and `bootcmd_mfg`
-  (`imx_env.env` lines 29-38) reaches `bootm` or the `booti` alias. `auth_os`
+  (`imx_env.env` lines 29-38) reaches `bootm` or the `booti` alias. `fb_cmd`
+  (`imx_env.env` lines 14 and 16) is `fastboot`, which hands the board to the
+  host. `auth_os`
   (line 88, `booti` on `${cntr_addr}`) is not counted as a raw boot.
 
 ## Differences from the EVK defconfig
