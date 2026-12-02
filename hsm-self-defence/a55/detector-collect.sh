@@ -1,7 +1,7 @@
 #!/bin/sh
 # detector-collect.sh [OUTDIR]: snapshots the two inputs of the Cortex-A55
-# tamper detector that are command output, not files (issue #297, slice 3 of
-# #283, part of #26). See docs/hsm-self-defence/a55-detector.md, which wins
+# tamper detector that are command output, not files (issue #297, part of
+# #283 and #26). See docs/hsm-self-defence/a55-detector.md, which wins
 # over this file.
 #
 #   kernel-log      the current boot's kernel log (`dmesg`)

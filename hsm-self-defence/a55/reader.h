@@ -29,9 +29,9 @@
 #define HSD_READER_DEFAULT_LOCKDOWN "sys/kernel/security/lockdown"
 
 /* PLACEHOLDERS: the board paths of the ELE stats group and of the case-open
- * switch's GPIO value are not known yet (a55 F1; tamper stage 1 board
- * slice). These name a directory that does not exist on the platform image,
- * so the inputs read as absent until a board slice sets the real paths. */
+ * switch's GPIO value are not known yet (a55 F1; tamper stage 1 on
+ * the board). These name a directory that does not exist on the platform
+ * image, so the inputs read as absent until the real board paths are set. */
 #define HSD_READER_PLACEHOLDER_DIR "hsd-a55-placeholder"
 #define HSD_READER_DEFAULT_ELE_TIMEOUT_COUNT \
 	HSD_READER_PLACEHOLDER_DIR "/ele_stats/timeout_count"

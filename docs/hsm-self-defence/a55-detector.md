@@ -1,11 +1,11 @@
 # hsm-self-defence: the Cortex-A55 tamper detector
 
-Status: three slices of issue #283 (part of #26), host-tested only. Nothing here was run
-on a board. Slice 1 (#287) is the parser library `hsm-self-defence/a55/detector.{c,h}`,
-tested by `detector_test.c` through `test/hsd_a55_detector_test.sh`. Slice 2 (#291) adds
+Status: issue #283 (part of #26), host-tested only. Nothing here was run on a board.
+Issue #287 is the parser library `hsm-self-defence/a55/detector.{c,h}`,
+tested by `detector_test.c` through `test/hsd_a55_detector_test.sh`. Issue #291 adds
 the case-open switch input, the input bounds (record format version 2) and the input
 reader `hsm-self-defence/a55/reader.{c,h}`, tested by `reader_test.c` through
-`test/hsd_a55_reader_test.sh`. Slice 3 (#297) adds the command `hsd-a55-detect`
+`test/hsd_a55_reader_test.sh`. Issue #297 adds the command `hsd-a55-detect`
 (`detector_main.c`) that writes the record to a file, and the snapshot collector
 `detector-collect.sh`, tested by `test/hsd_a55_detect_test.sh` and
 `test/hsd_a55_collect_test.sh` (see [The command and the collector](#the-command-and-the-collector)).
@@ -19,7 +19,7 @@ rung of the design's response ladder is the owner's decision (design question 4)
 Findings are cited as in the design note: `a55 F1` is finding F1 of the
 [A55 signals survey](a55-signals-survey.md).
 
-## What the slices are, and what they are not
+## What the detector is, and what it is not
 
 - The detector is a portable C99 library with no device access: the caller passes in the
   text it read for each input (or nothing, for an input it could not read). No
@@ -31,8 +31,8 @@ Findings are cited as in the design note: `a55 F1` is finding F1 of the
 - The command runs the reader and the detector once and writes the record to one local
   file with one summary line on stderr: rung 1 of the design's response ladder ("log
   only"). The collector writes the two snapshot files the reader reads.
-- Not in these slices: a daemon, the systemd unit and the platform-image recipe that run
-  the collector and the command at boot (the next slice), and any channel to the M7 or
+- Not here yet: a daemon, the systemd unit and the platform-image recipe that run
+  the collector and the command at boot (see [Open items](#open-items)), and any channel to the M7 or
   go-xkms (design question 5 is open). There is no Makefile target yet; build files may
   name the detector's and the reader's sources but no other `hsm-self-defence` source
   (`make hsm-self-defence-check`).
@@ -122,8 +122,8 @@ GPIO of the board's expansion header, read by Linux on the A55. The input is the
 value as one ASCII `0` or `1`, optionally followed by one newline; anything else (`2`,
 an empty file, two lines, a carriage return, a space) is malformed. The record keeps the
 raw level only (`case_switch.level`). Which level means "case open" depends on the
-wiring (pull-up or pull-down, normally open or closed) and is decided by a later board
-slice, not here; nothing in the detector reads the level as open or closed.
+wiring (pull-up or pull-down, normally open or closed) and is decided on the board,
+not here; nothing in the detector reads the level as open or closed.
 
 ## The reader
 
@@ -143,8 +143,8 @@ receives a status per input. `HSD_READER_CONFIG_DEFAULT` is the default config:
 | Case-open switch | `hsd-a55-placeholder/case_switch/value` | **placeholder**: the board path is not known |
 
 The placeholders name a directory that is not on the platform image, so those inputs
-read as absent until a board slice sets the real paths. The reader runs no command: the
-kernel log and the `dmsetup status` output are files the collector writes (slice 3); until
+read as absent until the real board paths are set. The reader runs no command: the
+kernel log and the `dmsetup status` output are files the collector writes; until
 it runs they are absent too.
 
 Rules:
@@ -181,8 +181,8 @@ only the bound, must fail it.
     hsd-a55-detect [--root DIR] [--set INPUT=RELPATH]... [--out PATH]
 
 - `--root DIR` (default `/`): the reader's root.
-- `--set INPUT=RELPATH`, repeatable: replaces the default path of one input, so a board
-  slice can point the two placeholders (ELE counters, case switch) at real files without
+- `--set INPUT=RELPATH`, repeatable: replaces the default path of one input, so the board
+  configuration can point the two placeholders (ELE counters, case switch) at real files without
   a rebuild. `INPUT` is the reader's input name: `kernel-log`, `watchdog-bootstatus`,
   `ele-timeout-count`, `ele-recovery-count`, `ele-circuit-breaker-state`,
   `dmsetup-status`, `lockdown`, `case-switch` (`hsd_reader_input_name`). An unknown
@@ -324,14 +324,14 @@ kernel fork at tag `lf-6.18.37-2.1.0`
   its print format. The reset-reason line layout above (scope word, capitalisation,
   separators, the reason names), the ELE counters being plain decimals (in particular
   `circuit_breaker_state` as a number, not a word), and the lockdown and `dmsetup status`
-  layouts are this slice's grammar, written from general kernel knowledge. S4 and S5 were
+  layouts are the detector's grammar, written from general kernel knowledge. S4 and S5 were
   not read (a55 F7). If the board prints something else, the detector reports
   `malformed`, which is the intended failure.
 - **Not confirmed: the meaning.** Which watchdog the i.MX 95 uses, and so whether boot
   status is reported at all (a55 F4); the mapping from SM faults to reason names
   (a55 F4); whether the counters rise after a real ELE abort (a55 F1); dm-verity and
   lockdown behaviour on the board (a55 F7). IMA and audit (a55 F6, F7) are not inputs of
-  this slice.
+  the detector.
 
 ## Board validation still open
 
@@ -355,7 +355,7 @@ All from the design note's board validation list; none is done.
   file), and so the path that replaces the reader's placeholder. None of this changes
   the board permanently.
 - The real paths for the two `--set` placeholders (the ELE counters and the case
-  switch), given to `hsd-a55-detect` by the next slice's unit.
+  switch), given to `hsd-a55-detect` by the boot unit.
 - The kernel log's size on the board against `HSD_KERNEL_LOG_MAX`: the collector does not
   filter `dmesg`, so a boot log over 262144 bytes makes all four reset-reason slots
   malformed. Whether a long boot reaches that bound is a board item.
@@ -363,6 +363,6 @@ All from the design note's board validation list; none is done.
 ## Open items
 
 - The systemd unit and the platform-image recipe that run the collector and
-  `hsd-a55-detect` at boot are the next slice.
+  `hsd-a55-detect` at boot are not written yet.
 - Who consumes the record is design question 1 (open); the record stays a local file
   until it is answered, with no channel to the M7 or go-xkms (design question 5).

@@ -1,5 +1,5 @@
-/* hsd-a55-detect: runs the Cortex-A55 tamper detector once (issue #297, slice 3
- * of #283, part of #26). Reads every input with the reader, turns them into
+/* hsd-a55-detect: runs the Cortex-A55 tamper detector once (issue #297, part
+ * of #283 and #26). Reads every input with the reader, turns them into
  * the detector's record and writes the record text atomically to one file,
  * then prints one summary line on stderr. Rung 1 of the design's response
  * ladder ("log only"): no verdict, no key action, no channel to the M7 or
