@@ -1724,6 +1724,53 @@ check "releasability.yml: an unknown class fails" 1 "pattern line 1 has an unkno
 relpat=$relpat_keep
 run rel push 0123456789abcdef0123456789abcdef01234567
 check "releasability.yml: a head that cannot be read fails" 1 "cannot be read"
+# The scan's digest, for ci.yml's merge_group gate: patterns (a PBKDF2, never
+# the patterns), the script, and the checkout's .gitattributes files.
+reldg() { sed -n 's/^::notice title=releasability-scan:://p' <<<"$OUT"; }
+# attrsdigest < <ls-tree -r -z>: the sha256 of its .gitattributes entries,
+# each with its NUL, taken apart from the workflows' bash (and from any grep).
+attrsdigest() {
+	python3 -I -c 'import re, sys; sys.stdout.buffer.write(b"".join(r + b"\0" for r in sys.stdin.buffer.read().split(b"\0") if re.search(rb"[\t/]\.gitattributes\Z", r)))' |
+		sha256sum | cut -c1-64
+}
+relattrs() { git -C "$rr" ls-tree -r -z HEAD | attrsdigest; }
+run rel push "$RC0"
+reld1=$(reldg)
+expect "releasability.yml: the scan publishes its digest" \
+	grep -qxE "patterns=[0-9a-f]{64} code=[0-9a-f]{64} attrs=$(relattrs)" <<<"$reld1"
+novalue "releasability.yml: the digest holds no pattern"
+relsha=$(printf 'host-[0-9]+\\.corp\\.example\n' | sha256sum | cut -c1-64)
+if [[ "$reld1" == *"$relsha"* ]]; then fail "releasability.yml: the pattern digest is not a plain sha256" "$reld1"; else pass "releasability.yml: the pattern digest is not a plain sha256"; fi
+run rel pull_request_target "$RC0"
+expect "releasability.yml: one pattern set, script and checkout give one digest" test "$(reldg)" = "$reld1"
+relpat=$(printf 'lab-host\thost-[0-9]+\\.corp\\.example\nlab-host\tother\n')
+run rel push "$RC0"
+reld2=$(reldg)
+expect "releasability.yml: another pattern set gives another pattern digest, the same script digest" \
+	test "${reld2%% *}" != "${reld1%% *}" -a "${reld2#* }" = "${reld1#* }"
+relpat=$relpat_keep
+printf '*.txt -diff\n' >"$rr/.gitattributes"
+rg add -A && rg commit -qm attrs
+run rel push "$RC0"
+reld3=$(reldg)
+expect "releasability.yml: the checkout's .gitattributes files are in the digest" \
+	test "${reld3##* }" = "attrs=$(relattrs)" -a "${reld3##* }" != "${reld1##* }"
+# The devcontainer image's BusyBox has no -z for grep ("grep: unrecognized
+# option: z", exit 2). With a -z-refusing grep first on PATH, the scan
+# publishes the digest it publishes with GNU grep.
+nozgrep=$TMP_ROOT/nozgrep
+mkdir -p "$nozgrep"
+# shellcheck disable=SC2016 # the shim's text
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in --null-data | -z* | -[!-]*z*) echo "grep: unrecognized option: z" >&2; exit 2 ;; esac; done\nexec %q "$@"\n' \
+	"$(command -v grep)" >"$nozgrep/grep"
+chmod +x "$nozgrep/grep"
+nozgrepon() { PATH="$nozgrep:$PATH" "$@"; } # nozgrepon <cmd>...: <cmd> with that grep
+nozrefuses() { printf 'a\0' | nozgrepon grep -z a >/dev/null 2>&1; test $? -eq 2 && nozgrepon grep -q a <<<a; }
+expect "test shim: the -z-refusing grep exits 2 on -z, as BusyBox's does, and runs any other grep" nozrefuses
+run nozgrepon rel push "$RC0"
+reld4=$(reldg)
+expect "releasability.yml: a -z-refusing grep (BusyBox) changes no digest" test -n "$reld3" -a "$reld4" = "$reld3"
+rg checkout -q "$RBAD"
 
 # ci.yml's releasability job, against a stub forge API: it needs the scan's
 # own status, from pull_request_target, success and the newest of its context.
