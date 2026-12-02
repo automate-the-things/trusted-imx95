@@ -370,6 +370,14 @@ chmod +x "$tmp/hostcurl/curl" "$tmp/nocapathcurl/curl"
 timeout 10 "$REAL_OPENSSL" s_client -connect "127.0.0.1:$P_REST" -tls1_2 -comp \
 	-cipher "ECDHE-ECDSA-AES128-GCM-SHA256:@SECLEVEL=0" -msg -CAfile "$c/ca1.pem" \
 	</dev/null >"$tmp/hostcomp.out" 2>&1
+# the reader itself: an openssl that leaves out -comp sends a ClientHello it
+# reads (not 2) offering only null (1)
+timeout 10 "$nocomp" s_client -connect "127.0.0.1:$P_REST" -tls1_2 -comp \
+	-cipher "ECDHE-ECDSA-AES128-GCM-SHA256:@SECLEVEL=0" -msg -CAfile "$c/ca1.pem" \
+	</dev/null >"$tmp/nocompprobe.out" 2>&1
+offers_comp "$tmp/nocompprobe.out"
+rc=$?
+ok "offers_comp: a ClientHello without compression reads as only null" [ "$rc" = 1 ]
 if ! offers_comp "$tmp/hostcomp.out"; then
 	HOSTCOMP=0
 	echo "skip: this host's openssl does not offer TLS compression (no zlib): the compression cases expect the checker's inconclusive FAIL, not PASS"
