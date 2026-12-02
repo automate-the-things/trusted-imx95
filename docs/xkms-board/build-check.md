@@ -18,9 +18,10 @@ python3 scripts/xkmsd-build-check.py build/xkms/<commit>
 ```
 
 `--script FILE` names the build script to read as text (never run) for the
-expected `GOARM64` and tag list when the manifest's `env:` or `flags:` line
-lacks them; the default is `scripts/xkms/xkmsd-build.sh` of the checker's
-repository.
+`GOARM64` the board requires (the value its build environment sets); the
+default is `scripts/xkms/xkmsd-build.sh` of the checker's repository. A
+script that sets no `GOARM64` is an input the checker cannot judge (exit 2).
+The script never stands in for a value the manifest lacks.
 
 Each check prints one line, `OK|FAIL|INFO <check> <binary> got=<value>
 want=<value>`, then `SUMMARY xkmsd-build-check: <ok> ok, <f> failed, <i>
@@ -41,11 +42,20 @@ For `xkmsd` and for `xkmsctl`:
 | `elf` | `e_ident[EI_CLASS]` (offset 4) is `ELFCLASS64` (2), `e_ident[EI_DATA]` (offset 5) is `ELFDATA2LSB` (1), `e_machine` (offset 18) is `EM_AARCH64` (183), `e_type` (offset 16) is `ET_EXEC` (2) | `Elf64_Ehdr` in `/usr/include/elf.h`; `ET_EXEC` because the default build mode is `exe` (below) and the build passes no `-buildmode=pie` |
 | `static` | no program header of type `PT_INTERP` (3) or `PT_DYNAMIC` (2) | `Elf64_Phdr` in `/usr/include/elf.h`: `e_phoff` at 32, `e_phentsize` at 54, `e_phnum` at 56; `p_type` at 0 of each entry |
 | `buildinfo-go` | the Go version of the build information equals `go-pinned` | `readRawBuildInfo` (below) |
-| `buildinfo-tags` | the `-tags` build setting, split at commas, equals the `-tags` list of the manifest's `flags:` line, in order | `pkg.go` 2493 records the tags joined by commas |
+| `buildinfo-tags` | the `-tags` build setting, split at commas, equals the `-tags` list of the manifest's `flags:` line, in order; a `flags:` line without `-tags` FAILs (`want=(not-in-manifest)`) | `pkg.go` 2493 records the tags joined by commas |
 | `buildinfo-ldflags` | when recorded, the `-ldflags` build setting equals the manifest's `-ldflags` value; not recorded under `-trimpath` (INFO); missing without `-trimpath`: FAIL | `pkg.go` 2470-2481 (go.dev/issue/52372) |
 | `buildinfo-stamp` | the manifest's `-ldflags` carries `-X main.GitCommit=<go-xkms-commit>` and `-X main.Version=<version>`, and so does the binary, each value bound to its variable and compared exactly (no prefix or substring passes): through the `-ldflags` setting when recorded, otherwise through the symbol table; a stripped binary is INCONCLUSIVE at best (below) | `xkmsd-build.sh` `ldflags=`; `addstrdata` in `src/cmd/link/internal/ld/data.go` |
-| `buildinfo-env` | build settings `CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=arm64`, `GOARM64` equal to the manifest's `env:` value (else the build script's), `-trimpath=true` | `pkg.go` 2496 (`-trimpath`), 2505 (`CGO_ENABLED`), 2525-2526 (`GOOS`, the `GOARM64` architecture variable) |
+| `buildinfo-env` | build settings `CGO_ENABLED`, `GOOS`, `GOARCH` and `GOARM64` each equal to the manifest's `env:` value, and `-trimpath` to the manifest's `flags:` line (`-trimpath` is `true`); a value the manifest does not record reads `(not-in-manifest)` and FAILs | `pkg.go` 2496 (`-trimpath`), 2505 (`CGO_ENABLED`), 2525-2526 (`GOOS`, the `GOARM64` architecture variable) |
 | `buildinfo-vcs` | no `vcs` or `vcs.*` key; one present FAILs and is named (the build passes `-buildvcs=false`) | `pkg.go` 2626 and around it |
+
+Once, for the manifest, `manifest-env`: the manifest's `env:` values of
+`CGO_ENABLED`, `GOOS`, `GOARCH` and `GOARM64`, and `-trimpath` of its
+`flags:` line, equal the board's required settings, `CGO_ENABLED=0`,
+`GOOS=linux`, `GOARCH=arm64`, the build script's `GOARM64` and
+`-trimpath=true`; a value it does not record reads `(absent)` and FAILs. With
+`buildinfo-env`, this ties each binary to the board settings through the
+manifest: a manifest that records another setting fails here even when the
+binary matches it, and a binary that differs from its manifest fails there.
 
 For `xkmsd` only, `ui`: when the manifest has a `ui:` line, the
 `<title>…</title>` it names appears in the binary's bytes; without the line,
@@ -144,8 +154,9 @@ It proves, for one build directory, that the files hash as the manifest
 says; that both binaries are 64-bit little-endian AArch64 executables with no
 interpreter and no dynamic section (static); and that the Go build
 information inside each was written by the pinned Go with the manifest's
-tags, `CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=arm64`, the build's `GOARM64`,
-`-trimpath` and no VCS stamp, and, when the binary keeps its symbol table,
+tags and the manifest's `CGO_ENABLED`, `GOOS`, `GOARCH`, `GOARM64` and
+`-trimpath`, which are the board's (`CGO_ENABLED=0`, `GOOS=linux`,
+`GOARCH=arm64`, the build script's `GOARM64`, `-trimpath`), with no VCS stamp, and, when the binary keeps its symbol table,
 that `main.GitCommit` and `main.Version` hold exactly the go-xkms commit and
 version the manifest names.
 
