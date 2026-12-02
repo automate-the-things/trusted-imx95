@@ -89,9 +89,20 @@ In-tree checks (always run):
 
   Every other line of an `imx-system-manager` file, or that names the recipe, is INFO.
 - **image-delta**: for each `system-manager/patches/*.patch`, PASS if a bbappend adds a patch with
-  the same SHA-256 (any name), else INFO. With `--strict-delta` it is a FAIL. A bbappend patch is
-  found through `FILESEXTRAPATHS` (with `${THISDIR}`), then `files/` and `imx-system-manager/`
-  beside it. A missing file is exit 2. Only a bbappend that BitBake reads (`BBFILES`,
+  the same SHA-256 (any name), else INFO. With `--strict-delta` it is a FAIL. The copy of a
+  bbappend patch that counts is the one BitBake fetches: the first directory, in search order, of
+  the `FILESEXTRAPATHS` that the bbappends BitBake reads for the recipe leave (with `${THISDIR}`).
+  The check evaluates the value with BitBake's operator order: `=` and `:=` replace it, `.=`,
+  `=.`, `+=` and `=+` change it in place, and `:prepend` and `:append` (and the old `_prepend`
+  and `_append`) apply last, the last `:prepend` first. A patch is not counted as carried, with an
+  INFO giving the reason, when that copy is not established: no named directory holds it ahead
+  of the value the variable had before the bbappend (the recipe's and the configuration's, not
+  read); a `FILESEXTRAPATHS` that is override-qualified, a `:remove`, holds an unexpanded
+  `${...}` or is a `?=`/`??=` default; a different copy in a subdirectory of a search directory
+  (BitBake looks in `<dir>/<override>/` for each `FILESOVERRIDES` entry first); or different
+  copies in the directories of two bbappends that both set the variable, whose parse order the
+  check does not establish. A file that is in no directory the bbappends name, nor in `files/` or
+  `imx-system-manager/` beside the bbappend, is exit 2. Only a bbappend that BitBake reads (`BBFILES`,
   `BBFILES_DYNAMIC`, `BBMASK`, above) and that applies to the recipe the image builds counts:
   `imx-system-manager_%.bbappend`, or one whose version matches the meta-imx recipe's file
   name. Any other bbappend gets an INFO saying its patches are not counted as carried; with
