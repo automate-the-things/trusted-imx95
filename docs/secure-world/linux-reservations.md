@@ -25,13 +25,16 @@ reserved, `no-map`, and nothing in Linux allocates there.
 
 Each output line has the form `PASS|FAIL|WARN|INFO <check>: <node path> <range> <detail>`. Ranges are inclusive and
 printed as `0x%08X-0x%08X`. The last line is `SUMMARY dtb-secure-window: PASS` or `FAIL`. The exit code is 0 on PASS,
-1 on any FAIL, and 2 on a usage error or malformed input.
+1 on any FAIL, and 2 on a usage error or malformed input. A root without `#address-cells` or `#size-cells` is
+malformed input: Linux and the devicetree specification default them differently.
 
 | Check | Rule |
 | --- | --- |
 | `window` | INFO: the window and where it came from: the lock's `SM_SECURE_BASE`-`SM_SECURE_END`, or `--window`. |
-| `memory` | INFO: every `/memory` range. |
-| `usable` | INFO: `linux,usable-memory-range` in `/chosen`, if present. Linux maps only that range. |
+| `memory` | INFO: every `/memory` range, read from `linux,usable-memory` in place of `reg` when a node has it, as Linux does. |
+| `usable` | INFO: `linux,usable-memory-range` in `/chosen`, if present. As in Linux, the first range caps memory (a zero size caps nothing), the second is added to memory even outside `/memory`, and later ranges are ignored. |
+| `reserved-memory` | FAIL: Linux rejects the `/reserved-memory` node (the first root child named `reserved-memory` or `reserved-memory@<unit>`) because it lacks `ranges`, lacks `#address-cells` or `#size-cells`, or has cells unlike the root's. Every child is then listed as INFO `ignored` and covers nothing. |
+| `disabled` | INFO: a reservation whose `status` is not `okay` or `ok` (an empty status included); Linux ignores it. |
 | `memreserve` | INFO: every `/memreserve/` entry. |
 | `pool` | FAIL: a CMA or `reusable` pool overlaps the window. A dynamic pool without `alloc-ranges` counts as overlapping when any `/memory` range overlaps the window. PASS otherwise. |
 | `reservation` | FAIL: a static reservation in the window lacks `no-map`. PASS for one with `no-map`. |
