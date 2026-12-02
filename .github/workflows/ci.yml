@@ -2022,7 +2022,8 @@ jobs:
           # v1.76: integration_paths is false only on a ci:full PR whose
           # changed files all miss INTEGRATION_PATTERN; any doubt (the diff
           # unread or empty) runs Integration.
-          docs_only=false lint_gates=true integration_paths=true secure_world=true
+          secure_world=true   # trusted-imx95
+          docs_only=false lint_gates=true integration_paths=true
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then
             if files=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$files" ]; then
               printf '%s\n' "$files" | grep -qE "$INTEGRATION_PATTERN" || integration_paths=false
@@ -2684,7 +2685,7 @@ jobs:
           # v1.68-v1.69: it moves again with the queue label that replaces the
           # pool label on merge_group and needs-owner as the only hold label.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "b3aa617c1c167ebc6a7dadf7c5d88362975281306e7d263b55768fc712213e7c"
+          PRODUCER_SHA256 = "1d99f399c1acc3a540ea61f4e01002219ae6c064434a8f111ff2d3811905cb6d"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
