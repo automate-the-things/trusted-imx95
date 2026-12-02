@@ -138,13 +138,20 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    "`bootflow scan` reached before the AHAB path"; the source-first result above
    keeps the item OPEN either way.
 3. The environment items are a text reading of the hush scripts, not an
-   execution. Commands are split on `;`, newlines, `&&` and `||`, and a
-   command after `&&` or `||` is taken as reached. `if`/`elif`/`else` and
+   execution. Commands are split on `;`, newlines, `&&` and `||`; a command
+   after `&&` or `||` may run or be skipped, so the walk takes both. `if`/`elif`/`else` and
    `while`/`until` are parsed into a tree and every branch is walked: a path
    ends at its first AHAB or unauthenticated boot command, or at `reset` or
    `poweroff`; an `if` without `else` also continues past its last condition,
    and a loop continues past its condition. A `${var}` command name or a `run`
-   target is walked with every value an unresolved `#if` may give it. An
+   target is walked with every value an unresolved `#if` may give it, and
+   with the value a `setenv`, `env set` or `env delete` earlier on the path
+   gives it (an assignment that may be skipped keeps the old values too). A
+   value with a `$` expansion, or one set by `setexpr`, `askenv`,
+   `editenv`, `env ask` or `env edit`, is not followed, and after `env
+   import`, `env default`, `env load` or `env select` no variable is known.
+   A command name or `run` target that is an expansion nothing resolves may
+   run anything: the walk continues past it and the item is never CLOSED. An
    `#include` is read where it stands, so a `+=` in it appends to the value set
    before it, and under an unresolved `#if` everything it sets is uncertain.
    `env:bootcmd-order` is OPEN when any path reaches an unauthenticated command

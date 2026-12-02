@@ -223,13 +223,16 @@ def bootcommand_state(text):
     anything but ${cntr_addr}. UNKNOWN when it runs another variable (`run`,
     or a ${var} command name: the value is in the environment, judged by the
     --env items), or when a branch of it may end without reaching the AHAB
-    path. CLOSED only when every branch reaches the AHAB path."""
+    path. CLOSED only when every branch reaches the AHAB path. A setenv in
+    the command is followed: a ${var} command name it sets to an
+    unauthenticated command is OPEN."""
     cmds = [c.split() for c in split_commands(text)]
-    if unauth_in(text) or any(w[0] in RAW_BOOT_CMDS and not authenticates(w) for w in cmds):
+    hits, past, _env = first_path_text(text, {}, [], set())
+    if (unauth_in(text) or any(h[0] == "unauth" for h in hits)
+            or any(w[0] in RAW_BOOT_CMDS and not authenticates(w) for w in cmds)):
         return "OPEN"
-    if any(w[0] == "run" or w[0].startswith("$") for w in cmds):
+    if any(w[0] == "run" or "$" in w[0] for w in cmds):
         return "UNKNOWN"
-    hits, past = first_path_text(text, {}, [], set())
     return "CLOSED" if hits and past is None else "UNKNOWN"
 
 
@@ -237,8 +240,9 @@ def bootcommand_state(text):
 
 def split_raw(text):
     """Split a hush command string on ;, newlines, && and || outside quotes:
-    the stripped, non-empty pieces, keywords still attached."""
-    segs, cur, quote = [], [], None
+    [(piece, conditional)] for the stripped, non-empty pieces, keywords still
+    attached. A piece after && or || is conditional: it may be skipped."""
+    segs, cur, quote, cond = [], [], None, False
     i = 0
     while i < len(text):
         ch = text[i]
@@ -250,25 +254,27 @@ def split_raw(text):
             quote = ch
             cur.append(ch)
         elif ch in ";\n" or text[i:i + 2] in ("&&", "||"):
-            segs.append("".join(cur))
+            segs.append(("".join(cur), cond))
             cur = []
-            if ch in "&|":
+            cond = ch in "&|"
+            if cond:
                 i += 1
         else:
             cur.append(ch)
         i += 1
-    segs.append("".join(cur))
-    return [s.strip() for s in segs if s.strip()]
+    segs.append(("".join(cur), cond))
+    return [(s.strip(), c) for s, c in segs if s.strip()]
 
 
 KEYWORD_RE = re.compile(r"^(if|then|else|elif|fi|while|until|do|done)\b\s*(.*)$", re.S)
 
 
 def tokens(text):
-    """[('kw', keyword) | ('cmd', command)] in text order: each piece of
-    split_raw with the hush keywords that start it split off."""
+    """[('kw', keyword) | ('cmd', command) | ('ccmd', command)] in text
+    order: each piece of split_raw with the hush keywords that start it split
+    off. A 'ccmd' follows && or || and may be skipped."""
     out = []
-    for seg in split_raw(text):
+    for seg, cond in split_raw(text):
         while True:
             m = KEYWORD_RE.match(seg)
             if not m:
@@ -276,7 +282,7 @@ def tokens(text):
             out.append(("kw", m.group(1)))
             seg = m.group(2).strip()
         if seg:
-            out.append(("cmd", seg))
+            out.append(("ccmd" if cond else "cmd", seg))
     return out
 
 
@@ -284,11 +290,12 @@ def split_commands(text):
     """The commands of a hush command string in text order, keywords
     dropped. A command after && or || is taken as reached: which side runs
     depends on an exit status this script cannot know."""
-    return [v for k, v in tokens(text) if k == "cmd"]
+    return [v for k, v in tokens(text) if k in ("cmd", "ccmd")]
 
 
 def parse_hush(text):
-    """The command string as a tree: ('cmd', command), ('if', [(condition,
+    """The command string as a tree: ('cmd', command), ('cmd', command, True)
+    for one after && or || that may be skipped, ('if', [(condition,
     body)], else-body or None) with one (condition, body) for the if and each
     elif, and ('loop', condition, body) for while/until. A keyword out of
     place is dropped; its commands stay in text order."""
@@ -303,6 +310,8 @@ def parse_hush(text):
             i += 1
             if kind == "cmd":
                 items.append(("cmd", val))
+            elif kind == "ccmd":
+                items.append(("cmd", val, True))
             elif val == "if":
                 clauses, els = [], None
                 cond, i = block(i, {"then"})
@@ -504,11 +513,156 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
 def expand_head(seg, env, seen):
     """The segment with a ${var} command name replaced by each value the
     variable may hold: [(segment, certain, var or None)]. A variable in
-    `seen` is not expanded again."""
+    `seen` is not expanded again. A value not followed (None) leaves the
+    segment unexpanded and uncertain: its command name is unresolved."""
     m = re.match(r"^\$\{?(\w+)\}?(.*)$", seg, re.S)
-    if m and m.group(1) in env and m.group(1) not in seen:
-        return [(v.strip() + m.group(2), c, m.group(1)) for v, c in env[m.group(1)][2]]
-    return [(seg, True, None)]
+    alts = env_lookup(env, m.group(1)) if m and m.group(1) not in seen else None
+    if alts is None:
+        return [(seg, True, None)]
+    return [(seg, False, None) if v is None else (v.strip() + m.group(2), c, m.group(1))
+            for v, c in alts]
+
+
+# A key of the run-time environment: after a command that may replace the
+# whole environment (env import, env default, ...), every variable not set
+# since may hold a value this script does not follow.
+ANY_VAR = "*"
+# Commands that set the variable named by their first argument to a value
+# this script does not follow.
+UNFOLLOWED_SETTERS = ("setexpr", "askenv", "editenv")
+# env subcommands that may replace any variable.
+ENV_RELOADS = ("import", "default", "load", "select")
+
+
+def env_lookup(env, name):
+    """The (value, certain) alternatives a variable may hold at run time, a
+    value None being one not followed; None when it is unset."""
+    if name in env:
+        return env[name][2]
+    if ANY_VAR in env:
+        return [(None, False)]
+    return None
+
+
+def dedupe(alts):
+    out = []
+    for a in alts:
+        if a not in out:
+            out.append(a)
+    return out
+
+
+def env_assign(env, name, alts, certain):
+    """A copy of `env` with `name` set at run time to the alternatives
+    `alts` (None: unset). When the assignment is uncertain the variable may
+    also keep the values it held, and an unset one may hold anything."""
+    new = dict(env)
+    if certain:
+        if alts is None:
+            new.pop(name, None)
+        else:
+            new[name] = (alts[0][0] or "", all(c for _v, c in alts), alts)
+        return new
+    old = env_lookup(env, name) or [(None, False)]
+    alts = dedupe([(v, False) for v, _c in old + (alts or [(None, False)])])
+    new[name] = (alts[0][0] or "", False, alts)
+    return new
+
+
+def env_reload(env):
+    """A copy of `env` after a command that may replace any variable."""
+    new = {n: (v, False, dedupe([(a, False) for a, _c in alts] + [(None, False)]))
+           for n, (v, _c, alts) in env.items()}
+    new[ANY_VAR] = ("", False, [(None, False)])
+    return new
+
+
+def env_merge(a, b):
+    """The run-time environment after either of two paths (None: no path)."""
+    if a is None or a is b:
+        return b
+    if b is None:
+        return a
+    out = {}
+    for name in sorted(set(a) | set(b)):
+        if a.get(name) == b.get(name):
+            out[name] = a[name]
+            continue
+        alts = dedupe([(v, False) for v, _c in
+                       (env_lookup(a, name) or [(None, False)])
+                       + (env_lookup(b, name) or [(None, False)])])
+        out[name] = (alts[0][0] or "", False, alts)
+    return out
+
+
+def shell_words(seg):
+    """The words of one command with hush quoting removed: [(word,
+    dynamic)], dynamic when the word has a $ expansion outside single
+    quotes (its value is only known at run time)."""
+    words, cur, dyn, quote, started = [], [], False, None, False
+    i = 0
+    while i < len(seg):
+        ch = seg[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                dyn = dyn or (ch == "$" and quote == '"')
+                cur.append(ch)
+        elif ch in "\"'":
+            quote, started = ch, True
+        elif ch == "\\" and i + 1 < len(seg):
+            i += 1
+            cur.append(seg[i])
+            started = True
+        elif ch.isspace():
+            if started:
+                words.append(("".join(cur), dyn))
+            cur, dyn, started = [], False, False
+        else:
+            dyn = dyn or ch == "$"
+            cur.append(ch)
+            started = True
+        i += 1
+    if started:
+        words.append(("".join(cur), dyn))
+    return words
+
+
+def env_effect(words, env, certain):
+    """The run-time environment after one command of shell_words `words`.
+    setenv, env set and env delete are followed; a value with a $
+    expansion, and setexpr, askenv, env ask and env edit, give the variable
+    a value not followed; env import, default, load and select, or a name
+    that is itself an expansion, may change any variable."""
+    if not words:
+        return env
+    cmd, args = words[0][0], words[1:]
+    if cmd == "env" and args:
+        sub, args = args[0][0], args[1:]
+        if sub in ENV_RELOADS:
+            return env_reload(env)
+        cmd = {"set": "setenv", "delete": "delete", "ask": "askenv",
+               "edit": "editenv"}.get(sub, "")
+    cmd = cmd.split(".")[0]
+    if cmd not in ("setenv", "delete") + UNFOLLOWED_SETTERS:
+        return env
+    flags = [w for w, _d in args if w.startswith("-")]
+    args = [a for a in args if not a[0].startswith("-")]
+    if cmd == "setenv" and "-e" in flags:
+        return env  # a UEFI variable, not the U-Boot environment
+    names = args if cmd == "delete" else args[:1]
+    if not names or any(d for _w, d in names):
+        return env_reload(env) if names else env
+    for name, _d in names:
+        if cmd == "delete" or (cmd == "setenv" and len(args) == 1):
+            alts = None
+        elif cmd == "setenv" and not any(d for _w, d in args[1:]):
+            alts = [(" ".join(w for w, _d in args[1:]), True)]
+        else:
+            alts = [(None, False)]
+        env = env_assign(env, name, alts, certain)
+    return env
 
 
 def merge(a, b):
@@ -522,17 +676,24 @@ def merge(a, b):
 
 def first_path(name, env, chain, seen, certain=True):
     """Walk every value the variable may hold, in text order, and `run` into
-    others. Returns (hits, past): hits lists ('unauth'|'ahab', cmd, chain,
-    certain) for the first boot path each alternative reaches; past is None
-    when every alternative reaches one, else the certainty of running past."""
-    if name not in env or name in seen:
-        return [], certain
-    hits, past = [], None
-    for value, cert in env[name][2]:
-        h, p = first_path_text(value, env, chain + [name], seen | {name}, certain and cert)
-        hits += h
-        past = merge(past, p)
-    return hits, past
+    others. Returns (hits, past, env): hits lists ('unauth'|'ahab', cmd,
+    chain, certain) for the first boot path each alternative reaches; past
+    is None when every alternative reaches one, else the certainty of
+    running past; env is the run-time environment after it. A value not
+    followed may run anything: the walk runs past it, uncertain."""
+    alts = env_lookup(env, name)
+    if alts is None or name in seen:
+        return [], certain, env
+    hits, past, out = [], None, None
+    for value, cert in alts:
+        if value is None:
+            p, e = False, env
+        else:
+            h, p, e = first_path_text(value, env, chain + [name], seen | {name}, certain and cert)
+            hits += h
+        if p is not None:
+            past, out = merge(past, p), env_merge(out, e)
+    return hits, past, (env if out is None else out)
 
 
 def authenticates(words):
@@ -548,75 +709,96 @@ def authenticates(words):
 
 
 def first_path_text(text, env, chain, seen, certain=True):
-    """first_path for a command string: (hits, past). Each branch of an if
-    is walked; the walk runs past the if when any branch, or a missing
+    """first_path for a command string: (hits, past, env). Each branch of an
+    if is walked; the walk runs past the if when any branch, or a missing
     else, runs past it."""
     return walk_items(parse_hush(text), env, chain, seen, certain)
 
 
 def walk_items(items, env, chain, seen, past):
-    """first_path over a parse_hush tree, entered with `past`."""
+    """first_path over a parse_hush tree, entered with `past` and the
+    run-time environment `env`: (hits, past, env). A command after && or ||
+    may be skipped: the walk also runs past it with what held before it."""
     hits = []
     for item in items:
         if past is None:
             break
         if item[0] == "cmd":
-            h, past = walk_command(item[1], env, chain, seen, past)
+            h, p, e = walk_command(item[1], env, chain, seen, past)
             hits += h
+            if len(item) > 2:
+                e = env if p is None else env_merge(env, e)
+                p = merge(p, past)
+            past, env = p, e
         elif item[0] == "if":
-            p, out = past, None
+            p, pe, out, oute = past, env, None, None
             for cond, body in item[1]:
-                h, p = walk_items(cond, env, chain, seen, p)
+                h, p, pe = walk_items(cond, pe, chain, seen, p)
                 hits += h
                 if p is None:
                     break
-                h, b = walk_items(body, env, chain, seen, p)
+                h, b, be = walk_items(body, pe, chain, seen, p)
                 hits += h
-                out = merge(out, b)
+                if b is not None:
+                    out, oute = merge(out, b), env_merge(oute, be)
             else:
                 if item[2] is None:
-                    out = merge(out, p)
+                    out, oute = merge(out, p), env_merge(oute, pe)
                 else:
-                    h, e = walk_items(item[2], env, chain, seen, p)
+                    h, e, ee = walk_items(item[2], pe, chain, seen, p)
                     hits += h
-                    out = merge(out, e)
-            past = out
+                    if e is not None:
+                        out, oute = merge(out, e), env_merge(oute, ee)
+            past, env = out, (env if oute is None else oute)
         else:
-            h, p = walk_items(item[1], env, chain, seen, past)
+            h, p, ce = walk_items(item[1], env, chain, seen, past)
             hits += h
             if p is not None:
-                hits += walk_items(item[2], env, chain, seen, p)[0]
-            past = p
-    return hits, past
+                h, b, be = walk_items(item[2], ce, chain, seen, p)
+                hits += h
+                if b is not None:
+                    ce = env_merge(ce, be)
+            past, env = p, ce
+    return hits, past, env
 
 
 def walk_command(seg, env, chain, seen, past):
-    """first_path for one command reached with `past`: (hits, past)."""
-    hits, nxt = [], None
+    """first_path for one command reached with `past`: (hits, past, env).
+    A command name, or a `run` target, that is an expansion nothing
+    resolves may run anything: the walk runs past it, uncertain."""
+    hits, nxt, out = [], None, None
     for s, cert, alias in expand_head(seg, env, seen):
         cert = past and cert
-        words = s.split()
+        words = shell_words(s)
+        plain = [w for w, _d in words]
+        p, e = cert, env
         if alias:
-            h, p = first_path_text(s, env, chain, seen | {alias}, cert)
+            h, p, e = first_path_text(s, env, chain, seen | {alias}, cert)
             hits += h
-            nxt = merge(nxt, p)
-        elif authenticates(words):
+        elif authenticates(plain):
             hits.append(("ahab", s, chain, cert))
-        elif words and words[0] in UNAUTH_CMDS:
-            hits.append(("unauth", words[0], chain, cert))
-        elif words and words[0] in END_CMDS:
-            pass
-        elif words and words[0] == "run":
-            p = cert
-            for var in words[1:]:
+            p = None
+        elif plain and plain[0] in UNAUTH_CMDS:
+            hits.append(("unauth", plain[0], chain, cert))
+            p = None
+        elif plain and plain[0] in END_CMDS:
+            p = None
+        elif words and words[0][1]:
+            p = False
+        elif plain and plain[0] == "run":
+            for var, dyn in words[1:]:
                 if p is None:
                     break
-                h, p = first_path(var.strip("${}"), env, chain, seen, p)
+                if dyn:
+                    p = False
+                    continue
+                h, p, e = first_path(var, e, chain, seen, p)
                 hits += h
-            nxt = merge(nxt, p)
         else:
-            nxt = merge(nxt, cert)
-    return hits, nxt
+            e = env_effect(words, env, cert)
+        if p is not None:
+            nxt, out = merge(nxt, p), env_merge(out, e)
+    return hits, nxt, (env if out is None else out)
 
 
 def raw_boot_in(value, env):
@@ -662,11 +844,11 @@ def env_items_read(env, look):
         rows.append(("UNKNOWN", "env:sec_boot", "unset", "yes", "5.1", 2))
 
     if "bootcmd" in env:
-        hits, past = first_path("bootcmd", env, [], set())
+        hits, past, _env = first_path("bootcmd", env, [], set())
     else:
         cmd = look.value("BOOTCOMMAND")
-        hits, past = (first_path_text(cmd, env, ["CONFIG_BOOTCOMMAND"], set())
-                      if cmd not in (None, "n") else ([], False))
+        hits, past, _env = (first_path_text(cmd, env, ["CONFIG_BOOTCOMMAND"], set())
+                            if cmd not in (None, "n") else ([], False, env))
     # Any alternative that reaches an unauthenticated path first is OPEN; the
     # AHAB path is CLOSED only when every alternative reaches it and nothing
     # on the way was uncertain.
