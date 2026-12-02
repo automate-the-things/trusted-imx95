@@ -4,6 +4,10 @@ The Cortex-A55 tamper detector and the IMA log are built in this repository (own
 
 `make hsm-self-defence-check` refuses any build of the blocked parts.
 
+The case-open switch of tamper stage 1 (#307): its pin, wiring, polarity and device-tree overlay source are in [case-switch.md](case-switch.md).
+
+Where each A55 detector input lives on the image: [a55-input-paths.md](a55-input-paths.md).
+
 ## Security constraints
 
 These are this project's design constraints for the folder, not vendor statements.
