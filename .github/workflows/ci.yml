@@ -4466,9 +4466,13 @@ jobs:
             # and submodule entries are paths like any other. With (a), a
             # path equal to one side is skipped or read by git grep -I as
             # that side's scan did, so no binary test is needed.
+            # Both rules split git's NUL-terminated lists with bash alone:
+            # the devcontainer image's BusyBox has no -z for grep, and these
+            # need no -z from sort or uniq either.
+            attrsnul() { while IFS= read -r -d '' e; do case $e in *$'\t'.gitattributes | */.gitattributes) printf '%s\0' "$e" ;; esac; done; }
             attrsof() { # attrsof <commit>: the digest of its .gitattributes files, as releasability.yml publishes it
               git ls-tree -r -z "$1" > "$tmp/mq-lt" || return 1
-              { grep -z -E $'[\t/]\\.gitattributes$' "$tmp/mq-lt" || true; } | sha256sum | cut -c1-64
+              attrsnul < "$tmp/mq-lt" | sha256sum | cut -c1-64
             }
             ab=$(attrsof "$p") || { echo "FAIL the .gitattributes files of ${p:0:12} cannot be read"; exit 1; }
             for i in "${!acs[@]}"; do
@@ -4480,12 +4484,14 @@ jobs:
               read -r qc sp sh sn <<<"$st"
               # A path of qc differing from a parent (added, changed, or
               # changed in type or mode; not deleted) is listed once per
-              # parent: listed twice, it is in neither.
-              { git diff-tree -r -z --no-renames --diff-filter=d --name-only "$sp" "$qc" \
-                && git diff-tree -r -z --no-renames --diff-filter=d --name-only "$sh" "$qc"; } > "$tmp/mq-d" \
+              # parent: listed for both, it is in neither.
+              { git diff-tree -r -z --no-renames --diff-filter=d --name-only "$sp" "$qc" > "$tmp/mq-dp" \
+                && git diff-tree -r -z --no-renames --diff-filter=d --name-only "$sh" "$qc" > "$tmp/mq-dh"; } \
                 || { echo "FAIL the changes merged in ${qc:0:12} cannot be read"; exit 1; }
+              unset fromp && declare -A fromp=()
+              while IFS= read -r -d '' f; do fromp[$f]=1; done < "$tmp/mq-dp"
               bad=''
-              while IFS= read -r -d '' f; do bad+=$(printf ' %q' "$f"); done < <(LC_ALL=C sort -z "$tmp/mq-d" | uniq -z -d)
+              while IFS= read -r -d '' f; do [ -z "${fromp[$f]+x}" ] || bad+=$(printf ' %q' "$f"); done < "$tmp/mq-dh"
               [ -z "$bad" ] || { echo "FAIL merge_group: ${qc:0:12} holds paths whose blob and mode are in neither ${sp:0:12} nor $sn's head ${sh:0:12} at that path, so no scan read them:$bad. A merge of both sides' changes (a line merge, a rename or copy carrying the other side's change, a merge driver's output) is not reused: merge the base branch into $sn's branch, so its own scan reads the merged text, and queue it again"; exit 1; }
               echo "merge_group: every path of ${qc:0:12} is ${sp:0:12}'s or $sn's head's"
             done

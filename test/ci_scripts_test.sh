@@ -1744,7 +1744,13 @@ check "releasability.yml: a head that cannot be read fails" 1 "cannot be read"
 # The scan's digest, for ci.yml's merge_group gate: patterns (a PBKDF2, never
 # the patterns), the script, and the checkout's .gitattributes files.
 reldg() { sed -n 's/^::notice title=releasability-scan:://p' <<<"$OUT"; }
-relattrs() { git -C "$rr" ls-tree -r -z HEAD | { grep -z -E $'[\t/]\\.gitattributes$' || true; } | sha256sum | cut -c1-64; }
+# attrsdigest < <ls-tree -r -z>: the sha256 of its .gitattributes entries,
+# each with its NUL, taken apart from the workflows' bash (and from any grep).
+attrsdigest() {
+	python3 -I -c 'import re, sys; sys.stdout.buffer.write(b"".join(r + b"\0" for r in sys.stdin.buffer.read().split(b"\0") if re.search(rb"[\t/]\.gitattributes\Z", r)))' |
+		sha256sum | cut -c1-64
+}
+relattrs() { git -C "$rr" ls-tree -r -z HEAD | attrsdigest; }
 run rel push "$RC0"
 reld1=$(reldg)
 expect "releasability.yml: the scan publishes its digest" \
@@ -1766,6 +1772,21 @@ run rel push "$RC0"
 reld3=$(reldg)
 expect "releasability.yml: the checkout's .gitattributes files are in the digest" \
 	test "${reld3##* }" = "attrs=$(relattrs)" -a "${reld3##* }" != "${reld1##* }"
+# The devcontainer image's BusyBox has no -z for grep ("grep: unrecognized
+# option: z", exit 2). With a -z-refusing grep first on PATH, the scan
+# publishes the digest it publishes with GNU grep.
+nozgrep=$TMP_ROOT/nozgrep
+mkdir -p "$nozgrep"
+# shellcheck disable=SC2016 # the shim's text
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case $a in --null-data | -z* | -[!-]*z*) echo "grep: unrecognized option: z" >&2; exit 2 ;; esac; done\nexec %q "$@"\n' \
+	"$(command -v grep)" >"$nozgrep/grep"
+chmod +x "$nozgrep/grep"
+nozgrepon() { PATH="$nozgrep:$PATH" "$@"; } # nozgrepon <cmd>...: <cmd> with that grep
+nozrefuses() { printf 'a\0' | nozgrepon grep -z a >/dev/null 2>&1; test $? -eq 2 && nozgrepon grep -q a <<<a; }
+expect "test shim: the -z-refusing grep exits 2 on -z, as BusyBox's does, and runs any other grep" nozrefuses
+run nozgrepon rel push "$RC0"
+reld4=$(reldg)
+expect "releasability.yml: a -z-refusing grep (BusyBox) changes no digest" test -n "$reld3" -a "$reld4" = "$reld3"
 rg checkout -q "$RBAD"
 
 # ci.yml's releasability job, against a stub forge API: it needs the scan's
@@ -1975,7 +1996,7 @@ wr() { # wr <sha> <event> [<id> <status> <conclusion>]...: a runs reply, each ru
 ok() { wr "$1" "$2" 5 completed '"success"'; }
 # The scans' digests, read from the run attempt's one Releasability job (id
 # run * 10 + attempt) and that job's annotations.
-mqattrs() { git -C "$mq" ls-tree -r -z "$1" | { grep -z -E $'[\t/]\\.gitattributes$' || true; } | sha256sum | cut -c1-64; }
+mqattrs() { git -C "$mq" ls-tree -r -z "$1" | attrsdigest; }
 mqdg() { printf 'patterns=%064d code=%064d attrs=%s' "$1" "$2" "${3:-$(mqattrs "$MDB")}"; } # mqdg <p> <c> [attrs]
 scanroute() { # scanroute <run id> <attempt> <annotations reply> [job conclusion]
 	local j=$(($1 * 10 + $2))
@@ -2492,10 +2513,28 @@ route "runs-$MH12-pull_request_target" "$(ok "$MH12" pull_request_target)"
 fx r4-two-refs mqgate "$M12" 12
 check "ci.yml releasability: merge_group fails when two queue refs point at one commit" 1 \
 	"FAIL more than one queue ref points at ${M11:0:12}"
+# The gate's digest of the base's .gitattributes, with a -z-refusing grep
+# (BusyBox's): a base that publishes digests and holds a .gitattributes file.
+mg checkout -q main
+printf '*.bin -diff\n' >"$mq/.gitattributes"
+MZB=$(mqcommit vz-base "$MDB" 'attributes, with the digest')
+printf 'z\n' >"$mq/z.txt"
+MZH=$(mqcommit vz-head "$MZB" pr47)
+MZQ=$(sq "$MZB" "$MZH")
+mg checkout -q main
+mqone 47 "$MZB" "$MZH" "$MZQ"
+run mqgate "$MZQ" 47
+check "ci.yml releasability: merge_group passes scans that read the base's .gitattributes file" 0 \
+	"merge_group: all 2 scans read the same patterns, script and attributes" "OK   merge_group:"
+fx pass-no-grep-z nozgrepon mqgate "$MZQ" 47
+check "ci.yml releasability: merge_group computes the same attribute digest with a -z-refusing grep (BusyBox)" 0 \
+	"merge_group: all 2 scans read the same patterns, script and attributes" "OK   merge_group:"
 # shellcheck disable=SC2016 # the workflow's text
 relsame() { # the gate's attribute digest is the scan's, and releasability.yml publishes the digest the gate reads
-	local d=$'grep -z -E $\'[\\t/]\\\\.gitattributes$\''
+	local d='attrsnul() { while IFS= read -r -d '\'''\'' e; do case $e in *$'\''\t'\''.gitattributes | */.gitattributes) printf '\''%s\0'\'' "$e" ;; esac; done; }'
 	grep -qF "$d" "$rel" && grep -qF "$d" "$ROOT/.github/workflows/ci.yml" &&
+		grep -qF 'ad=$(git ls-tree -r -z HEAD | attrsnul | sha256sum | cut -c1-64)' "$rel" &&
+		grep -qF 'attrsnul < "$tmp/mq-lt" | sha256sum | cut -c1-64' "$ROOT/.github/workflows/ci.yml" &&
 		grep -qF 'echo "::notice title=releasability-scan::patterns=$pd code=$sd attrs=$ad"' "$rel"
 }
 expect "releasability.yml and ci.yml: one attribute digest, and the scan publishes the digest the gate reads" relsame
