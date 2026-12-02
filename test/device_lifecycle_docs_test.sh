@@ -65,8 +65,9 @@ check_readme() {
 # in FILE by a list line "- **<label> (x)**: <text>", and FILE links to that list.
 OPTIONS_ANCHOR="#options-named-in-the-recommendations"
 check_options() {
-	local f=$1 line label rec rest opt seen=0
-	while IFS= read -r line || [ -n "$line" ]; do
+	local f=$1 line label rec rest opt seen=0 lines
+	mapfile -t lines <"$f"
+	for line in "${lines[@]}"; do
 		[[ $line =~ ^\|\ ([A-Z][0-9]+)\ \| ]] || continue
 		label=${BASH_REMATCH[1]}
 		IFS='|' read -r _ _ _ _ rec _ <<<"$line"
@@ -77,7 +78,7 @@ check_options() {
 			seen=1
 			grep -qE "^- \*\*$label \($opt\)\*\*: [^ ]" "$f" || echo "undefined option: $label ($opt)"
 		done
-	done <"$f"
+	done
 	if [ "$seen" -eq 1 ] && ! grep -qF "]($OPTIONS_ANCHOR)" "$f"; then
 		echo "no link to the option definitions"
 	fi
