@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""Report the posture of a TF-A BL31 build from its resolved make variables.
+
+Reads an imx-atf (TF-A) source tree's makefiles, offline, and resolves the
+variables that decide the BL31 build's debug, logging, assertion, crash
+reporting, SDEI, instrumentation and hardening posture for the command line
+scripts/secure-world-build.sh passes. It writes nothing, runs no make and
+fetches nothing. Documented in docs/secure-world/tfa-posture.md (#352).
+
+Output: one line per item,
+  CLOSED|OPEN|UNKNOWN|INFO <item> got=<value> want=<value> (<file>:<line>[; <doc> <section>])
+then
+  SUMMARY tfa-posture: <c> closed, <o> open, <u> unknown, <i> info
+
+Exit 0 in report mode; with --strict, 1 when any item is OPEN or UNKNOWN.
+Exit 2 on usage errors, a missing tree or included makefile, or an
+unreadable file.
+"""
+
+import argparse
+import os
+import re
+import sys
+
+# The items. Each row: (item, closing value or None for INFO, reason, source).
+# The closing value comes only from a document that gives one; no document
+# gives one for the other rows, so they are INFO (value reported, no verdict).
+# Where the pinned tree sets each (imx-atf af9eb2c1748ee3abc0ead7dc76e462f50c573036,
+# read for #352; release build, the command line below):
+#   DEBUG                          make_helpers/defaults.mk:73 (:= 0)
+#   LOG_LEVEL                      Makefile:136-144 (40 when DEBUG is not 0, else 20)
+#   ENABLE_ASSERTIONS              Makefile:54 (:= ${DEBUG})
+#   CRASH_REPORTING                bl31/bl31.mk:218-220 (ifndef, := $(DEBUG))
+#   SDEI_SUPPORT                   make_helpers/defaults.mk:236 (:= 0)
+#   ENABLE_RUNTIME_INSTRUMENTATION make_helpers/defaults.mk:101 (:= 0)
+#   ENABLE_PMF                     defaults.mk:95, then Makefile:55 (:= ${ENABLE_RUNTIME_INSTRUMENTATION})
+#   ENABLE_STACK_PROTECTOR         defaults.mk:104 (:= 0), lib/stack_protector/stack_protector.mk:10-12 (0 -> none)
+#   BRANCH_PROTECTION              make_helpers/defaults.mk:49 (:= 0)
+#   SPD                            command line (opteed); services/spd/opteed/opteed.mk is included
+# No NXP i.MX 95 platform switch is added: plat/imx/imx9/imx95/platform.mk has
+# none that attack-surface-survey.md or debug-lockdown-survey.md ties to a
+# debug console, a SiP call or a test path (the M7, LMM and SiP sources are
+# listed unconditionally, platform.mk:19-47).
+ITEMS = [
+    ("DEBUG", "0",
+     "build.md and secure-world-build.sh call BL31 a release build",
+     "build.md bl31.bin row"),
+    ("LOG_LEVEL", None, "console log level; no document gives a value", ""),
+    ("ENABLE_ASSERTIONS", None, "no document gives a value", ""),
+    ("CRASH_REPORTING", None,
+     "register dump on the console; no document gives a value", ""),
+    ("SDEI_SUPPORT", "0",
+     "SDEI not known to be needed; leaving it out removes the TFV-11 class",
+     "attack-surface-survey.md §4"),
+    ("ENABLE_RUNTIME_INSTRUMENTATION", None, "no document gives a value", ""),
+    ("ENABLE_PMF", None, "no document gives a value", ""),
+    ("ENABLE_STACK_PROTECTOR", None, "no document gives a value", ""),
+    ("BRANCH_PROTECTION", None, "no document gives a value", ""),
+    ("SPD", None, "the secure payload dispatcher", ""),
+]
+
+# The files read, in the include order make follows from the top-level
+# Makefile (af9eb2c Makefile:25-27, 33, 40, 44, 255, 272, then the later
+# includes; make's MAKEFILE_LIST in docs/secure-world/tfa-posture.md). Every
+# other include is skipped and listed by --list-files.
+READ_FIXED = {
+    "Makefile",
+    "make_helpers/build_macros.mk",  # define bodies (add_define, assert_*)
+    "make_helpers/defaults.mk",
+    "lib/stack_protector/stack_protector.mk",
+    "bl31/bl31.mk",
+}
+PLAT_HELPERS = "make_helpers/plat_helpers.mk"
+
+ASSIGN = re.compile(
+    r"^(override\s+)?(export\s+)?([^\s:#=+?!]+|\S*\$[({]\S*?)\s*"
+    r"(:::=|::=|:=|\?=|\+=|!=|=)\s?(.*)$")
+COND = re.compile(r"^(ifeq|ifneq|ifdef|ifndef)\b\s*(.*)$")
+INCLUDE = re.compile(r"^(-?include|sinclude)\s+(.+)$")
+
+
+class Unknown(Exception):
+    """A value the resolver cannot know; carries the reason."""
+
+
+class Fatal(Exception):
+    """Exit 2."""
+
+
+class Var:
+    def __init__(self, value, flavor, origin, where, unknown=None):
+        self.value, self.flavor, self.origin = value, flavor, origin
+        self.where, self.unknown = where, unknown
+
+
+class Resolver:
+    def __init__(self, tree, cmdline):
+        self.tree = tree
+        self.vars = {}
+        self.defines = {}
+        self.files = []
+        for name, value in cmdline:
+            self.vars[name] = Var(value, "simple", "command line", "command line")
+        self.read = set(READ_FIXED)
+
+    # --- expansion ---------------------------------------------------------
+    def expand(self, text, depth=0):
+        if depth > 30:
+            raise Unknown("recursive expansion too deep")
+        out, i = [], 0
+        while i < len(text):
+            c = text[i]
+            if c != "$":
+                out.append(c)
+                i += 1
+                continue
+            if i + 1 >= len(text):
+                i += 1
+                continue
+            n = text[i + 1]
+            if n == "$":
+                out.append("$")
+                i += 2
+                continue
+            if n not in "({":
+                raise Unknown("automatic or one-letter variable $" + n)
+            close = ")" if n == "(" else "}"
+            j, level = i + 2, 1
+            while j < len(text) and level:
+                if text[j] == n:
+                    level += 1
+                elif text[j] == close:
+                    level -= 1
+                j += 1
+            if level:
+                raise Unknown("unbalanced reference")
+            inner = text[i + 2:j - 1]
+            if re.search(r"[\s,]", inner) and not re.fullmatch(r"[^\s,$]+", inner):
+                fn = inner.split(None, 1)[0].split(",", 1)[0]
+                if fn == "wildcard":
+                    out.append(self.wildcard(inner.split(None, 1)[1], depth))
+                    i = j
+                    continue
+                raise Unknown("$(%s ...)" % fn)
+            name = self.expand(inner, depth + 1) if "$" in inner else inner
+            out.append(self.value(name, depth + 1))
+            i = j
+        return "".join(out)
+
+    def wildcard(self, arg, depth):
+        """$(wildcard ...) of plain paths only: the ones that exist."""
+        words = self.expand(arg, depth + 1).split()
+        if any(c in w for w in words for c in "*?["):
+            raise Unknown("$(wildcard ...) with a pattern")
+        return " ".join(w for w in words if os.path.exists(os.path.join(self.tree, w)))
+
+    def value(self, name, depth=0):
+        v = self.vars.get(name)
+        if v is None:
+            return ""
+        if v.unknown:
+            raise Unknown(v.unknown)
+        if v.flavor == "recursive":
+            return self.expand(v.value, depth + 1)
+        return v.value
+
+    # --- assignments -------------------------------------------------------
+    def assign(self, name, op, text, override, where, uncertain):
+        cur = self.vars.get(name)
+        if cur is not None and cur.origin in ("command line", "override") and not override:
+            return
+        origin = "override" if override else "file"
+        if uncertain:
+            if op == "?=" and cur is not None and not cur.unknown:
+                return
+            self.vars[name] = Var(None, "simple", origin, where,
+                                  where + ": assigned under a condition not evaluated")
+            return
+        if op == "?=":
+            if cur is not None:
+                return
+            op = "="
+        if op == "+=":
+            if cur is None:
+                op = "="
+            elif cur.unknown:
+                return
+            elif cur.flavor == "simple":
+                try:
+                    add = self.expand(text)
+                except Unknown as e:
+                    self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, e))
+                    return
+                cur.value = (cur.value + " " + add) if cur.value else add
+                cur.where, cur.origin = where, origin
+                return
+            else:
+                cur.value = (cur.value + " " + text) if cur.value else text
+                cur.where, cur.origin = where, origin
+                return
+        if op == "!=":
+            self.vars[name] = Var(None, "simple", origin, where, where + ": shell assignment")
+            return
+        if op in (":=", "::=", ":::="):
+            try:
+                self.vars[name] = Var(self.expand(text), "simple", origin, where)
+            except Unknown as e:
+                self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, e))
+            return
+        self.vars[name] = Var(text, "recursive", origin, where)
+
+    def poison(self, names, where, why):
+        for name in names:
+            cur = self.vars.get(name)
+            if cur is not None and cur.origin == "command line":
+                continue
+            self.vars[name] = Var(None, "simple", "file", where, "%s: %s" % (where, why))
+
+    # --- $(eval ...) and $(call ...) ---------------------------------------
+    def call_targets(self, fn, seen=None):
+        """Assignment targets in define fn's body; None if not knowable."""
+        seen = seen or set()
+        if fn in seen:
+            return set()
+        seen.add(fn)
+        body = self.defines.get(fn)
+        if body is None:
+            return None
+        targets = set()
+        for line in body:
+            m = ASSIGN.match(line.strip())
+            if m:
+                targets.add(m.group(3))
+            for sub in re.findall(r"\$[({]call\s+([^,)}\s]+)", line):
+                more = self.call_targets(sub, seen)
+                if more is None:
+                    return None
+                targets |= more
+        return targets
+
+    def eval_line(self, text, where):
+        """A top-level $(eval ...)/$(call ...) line: poison what it may set."""
+        items = {row[0] for row in ITEMS}
+        words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text))
+        hit = set()
+        for m in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*(:::=|::=|:=|\?=|\+=|!=|=)", text):
+            hit.add(m.group(1))
+        for fn in re.findall(r"\$[({]call\s+([^,)}\s]+)", text):
+            targets = self.call_targets(fn)
+            if targets is None or any("$" in t for t in targets):
+                hit |= words & items
+            else:
+                hit |= targets
+        why = "$(eval/call ...)" if "eval" in text or "call" in text else "function line"
+        self.poison(sorted(hit), where, why)
+
+    # --- conditionals ------------------------------------------------------
+    def split_args(self, rest):
+        rest = rest.strip()
+        if rest.startswith("("):
+            body = rest[1:rest.rfind(")")] if ")" in rest else rest[1:]
+            depth, cut = 0, None
+            for k, c in enumerate(body):
+                if c in "({":
+                    depth += 1
+                elif c in ")}":
+                    depth -= 1
+                elif c == "," and depth == 0:
+                    cut = k
+                    break
+            if cut is None:
+                raise Fatal("bad conditional: " + rest)
+            return body[:cut].strip(), body[cut + 1:].strip()
+        parts = re.findall(r"\"[^\"]*\"|'[^']*'", rest)
+        if len(parts) != 2:
+            raise Fatal("bad conditional: " + rest)
+        return parts[0][1:-1], parts[1][1:-1]
+
+    def evaluate(self, kind, rest):
+        """True, False or None (unknown)."""
+        try:
+            if kind in ("ifdef", "ifndef"):
+                name = self.expand(rest.strip())
+                v = self.vars.get(name)
+                if v is not None and v.unknown:
+                    return None
+                defined = v is not None and v.value != ""
+                return defined if kind == "ifdef" else not defined
+            a, b = self.split_args(rest)
+            same = self.expand(a).strip() == self.expand(b).strip()
+            return same if kind == "ifeq" else not same
+        except Unknown:
+            return None
+
+    # --- files -------------------------------------------------------------
+    def logical_lines(self, path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                raw = fh.read().split("\n")
+        except OSError as e:
+            raise Fatal("cannot read %s: %s" % (path, e.strerror))
+        buf, start = "", None
+        for no, line in enumerate(raw, 1):
+            if start is None:
+                start = no
+            if line.endswith("\\") and not line.endswith("\\\\"):
+                buf += line[:-1].rstrip() + " "
+                continue
+            buf += line
+            yield start, buf
+            buf, start = "", None
+
+    def include(self, rel, where, optional):
+        path = os.path.join(self.tree, rel)
+        if not os.path.isfile(path):
+            if optional:
+                return
+            raise Fatal("included file missing: %s (%s)" % (rel, where))
+        if rel == PLAT_HELPERS:
+            self.files.append("mirrored " + rel)
+            self.plat_helpers(where)
+            return
+        if rel not in self.read:
+            self.files.append("skipped " + rel + " (" + where + ")")
+            return
+        self.parse(rel)
+
+    def plat_helpers(self, where):
+        # plat_helpers.mk:26,31-32 search plat/ for <PLAT>/platform.mk (and
+        # platform_defaults.mk) with $(call rwildcard); mirrored here.
+        plat = self.value("PLAT")
+        found = {"platform.mk": [], "platform_defaults.mk": []}
+        for root, _dirs, names in os.walk(os.path.join(self.tree, "plat")):
+            if os.path.basename(root) == plat:
+                for want, hits in found.items():
+                    if want in names:
+                        hits.append(os.path.relpath(os.path.join(root, want), self.tree))
+        if len(found["platform.mk"]) != 1:
+            raise Fatal("platform %r: %d platform.mk found (%s)"
+                        % (plat, len(found["platform.mk"]), where))
+        self.vars["PLAT_MAKEFILE_FULL"] = Var(found["platform.mk"][0], "simple", "file", where)
+        self.vars["PLAT_DEFAULTS_MAKEFILE_FULL"] = Var(
+            " ".join(sorted(found["platform_defaults.mk"])), "simple", "file", where)
+        self.read.add(found["platform.mk"][0])
+        self.read.update(found["platform_defaults.mk"])
+        spd = self.value("SPD")
+        if spd and spd != "none":
+            self.read.add("services/spd/%s/%s.mk" % (spd, spd))
+        self.read.add("lib/xlat_tables_v2/xlat_tables.mk")
+
+    def parse(self, rel):
+        self.files.append("read " + rel)
+        stack = []  # frames: [state, taken]; state True/False/None
+        in_define, in_rule = None, False
+        for no, line in self.logical_lines(os.path.join(self.tree, rel)):
+            where = "%s:%d" % (rel, no)
+            if in_define is not None:
+                if re.match(r"^\s*endef\b", line):
+                    in_define = None
+                else:
+                    self.defines[in_define].append(line)
+                continue
+            if in_rule and line.startswith("\t"):
+                continue
+            stripped = re.sub(r"(?<!\\)#.*$", "", line).strip()
+            if not stripped:
+                continue
+            in_rule = False
+            m = COND.match(stripped)
+            word = stripped.split(None, 1)[0]
+            if m:
+                parent = self.active(stack)
+                state = self.evaluate(m.group(1), m.group(2)) if parent is not False else False
+                stack.append([state, state])
+                continue
+            if word == "else":
+                if not stack:
+                    raise Fatal("else without if at " + where)
+                frame = stack[-1]
+                rest = stripped[4:].strip()
+                parent = self.active(stack[:-1])
+                if parent is False or frame[1] is True:
+                    state = False
+                else:
+                    m = COND.match(rest)
+                    state = self.evaluate(m.group(1), m.group(2)) if m else True
+                    if frame[1] is None and state is not False:
+                        state = None
+                frame[0] = state
+                frame[1] = True if (frame[1] is True or state is True) else (
+                    None if (frame[1] is None or state is None) else False)
+                continue
+            if word == "endif":
+                if not stack:
+                    raise Fatal("endif without if at " + where)
+                stack.pop()
+                continue
+            act = self.active(stack)
+            if word == "define" or (word in ("override", "export") and " define " in " " + stripped + " "):
+                name = stripped.split()[-1]
+                name = re.sub(r"\s*(=|:=|::=)$", "", name)
+                if stripped.split()[-1] in ("=", ":=", "::="):
+                    name = stripped.split()[-2]
+                in_define = name
+                self.defines[name] = []
+                if act is not False and name in {r[0] for r in ITEMS}:
+                    self.poison([name], where, "define")
+                continue
+            if act is False:
+                continue
+            m = INCLUDE.match(stripped)
+            if m:
+                if act is None:
+                    self.files.append("not evaluated include %s (%s)" % (m.group(2), where))
+                    continue
+                try:
+                    names = self.expand(m.group(2)).split()
+                except Unknown as e:
+                    self.files.append("not resolvable include %s (%s)" % (m.group(2), where))
+                    self.poison([r[0] for r in ITEMS], where,
+                                "include %s not resolvable (%s)" % (m.group(2), e))
+                    continue
+                for name in names:
+                    self.include(os.path.normpath(name), where, m.group(1) != "include")
+                continue
+            m = ASSIGN.match(stripped)
+            if m:
+                name = m.group(3)
+                if "$" in name:
+                    try:
+                        name = self.expand(name)
+                    except Unknown as e:
+                        self.poison([r[0] for r in ITEMS], where, "computed name (%s)" % e)
+                        continue
+                self.assign(name, m.group(4), m.group(5).strip(), bool(m.group(1)), where, act is None)
+                continue
+            if self.whole_reference(stripped):
+                fn = re.match(r"\$[({](\w+)", stripped)
+                if fn and fn.group(1) in ("info", "warning", "error"):
+                    continue
+                self.eval_line(stripped, where)
+                continue
+            if re.match(r"^(export|unexport|vpath)\b", stripped):
+                continue
+            if ":" in stripped:
+                in_rule = True
+        if stack:
+            raise Fatal("unterminated conditional in " + rel)
+
+    @staticmethod
+    def whole_reference(text):
+        """True when the line is one $(...) or ${...} and nothing else."""
+        if len(text) < 3 or text[0] != "$" or text[1] not in "({":
+            return False
+        level = 0
+        for k, c in enumerate(text[1:], 1):
+            if c in "({":
+                level += 1
+            elif c in ")}":
+                level -= 1
+                if level == 0:
+                    return k == len(text) - 1
+        return False
+
+    @staticmethod
+    def active(stack):
+        state = True
+        for frame in stack:
+            if frame[0] is False:
+                return False
+            if frame[0] is None:
+                state = None
+        return state
+
+
+def read_lock(path):
+    keys = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k in ("TFA_PLAT", "BL32_BASE", "BL32_SIZE"):
+                    keys[k] = v
+    except OSError as e:
+        raise Fatal("cannot read lock %s: %s" % (path, e.strerror))
+    missing = [k for k in ("TFA_PLAT", "BL32_BASE", "BL32_SIZE") if k not in keys]
+    if missing:
+        raise Fatal("lock %s lacks %s" % (path, " ".join(missing)))
+    return keys
+
+
+def main(argv):
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    p = argparse.ArgumentParser(
+        description="Report a TF-A BL31 build's posture from its resolved make "
+                    "variables (offline, read only).")
+    p.add_argument("--tree", required=True, help="an imx-atf source tree")
+    p.add_argument("--lock", default=os.path.join(here, "secure-world", "bsp.lock"),
+                   help="bsp.lock to read TFA_PLAT, BL32_BASE and BL32_SIZE from")
+    p.add_argument("--set", action="append", default=[], metavar="VAR=VALUE",
+                   help="an extra command-line variable (repeatable)")
+    p.add_argument("--strict", action="store_true",
+                   help="exit 1 when any item is OPEN or UNKNOWN")
+    p.add_argument("--list-files", action="store_true",
+                   help="also print the makefiles read, mirrored and skipped")
+    args = p.parse_args(argv)
+    try:
+        if not os.path.isfile(os.path.join(args.tree, "Makefile")):
+            raise Fatal("no Makefile in tree %s" % args.tree)
+        lock = read_lock(args.lock)
+        # The command line of scripts/secure-world-build.sh:470-471 (the bl31
+        # step): PLAT, SPD=opteed, BL32_BASE, BL32_SIZE; no DEBUG.
+        cmdline = [("PLAT", lock["TFA_PLAT"]), ("SPD", "opteed"),
+                   ("BL32_BASE", lock["BL32_BASE"]), ("BL32_SIZE", lock["BL32_SIZE"])]
+        for s in args.set:
+            if "=" not in s or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s.split("=", 1)[0]):
+                raise Fatal("--set wants VAR=VALUE, got %r" % s)
+            cmdline.append(tuple(s.split("=", 1)))
+        r = Resolver(args.tree, cmdline)
+        r.parse("Makefile")
+    except Fatal as e:
+        print("tfa-posture-check: %s" % e, file=sys.stderr)
+        return 2
+    if args.list_files:
+        for f in r.files:
+            print("FILE " + f)
+    counts = {"CLOSED": 0, "OPEN": 0, "UNKNOWN": 0, "INFO": 0}
+    for item, want, _reason, doc in ITEMS:
+        v = r.vars.get(item)
+        where = v.where if v else "undefined"
+        try:
+            got = r.value(item).strip()
+            verdict = "INFO" if want is None else ("CLOSED" if got == want else "OPEN")
+        except Unknown as e:
+            got, verdict, where = "?", "UNKNOWN", str(e)
+        counts[verdict] += 1
+        src = where + ("; " + doc if doc else "")
+        print("%s %s got=%s want=%s (%s)" % (verdict, item, got,
+                                              want if want is not None else "-", src))
+    print("SUMMARY tfa-posture: %d closed, %d open, %d unknown, %d info"
+          % (counts["CLOSED"], counts["OPEN"], counts["UNKNOWN"], counts["INFO"]))
+    if args.strict and (counts["OPEN"] or counts["UNKNOWN"]):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
