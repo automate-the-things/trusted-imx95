@@ -16,7 +16,7 @@
 - a local-socket front for a daemon (section 4);
 - a comparison table of the properties a later network protocol cares about (section 5).
 
-It does not repeat [ele-hsm-api-survey.md](../secure-key-handling/ele-hsm-api-survey.md) (which side calls the HSM API), [attestation-survey.md](../device-lifecycle/attestation-survey.md) (carrying evidence to a remote verifier), [memory-protection-survey.md](../secure-world/memory-protection-survey.md) (NETC ports and 10 GbE DMA), [cortex-m7-isolation-survey.md](../secure-world/cortex-m7-isolation-survey.md) or [m7-resource-map-survey.md](../system-manager-config/m7-resource-map-survey.md) (M7 resources).
+It does not repeat [ele-hsm-api-survey.md](../secure-key-handling/ele-hsm-api-survey.md) (which side calls the HSM API), [attestation-survey.md](../device-lifecycle/attestation-survey.md) (carrying evidence to a remote verifier), [memory-protection-survey.md](../secure-world/memory-protection-survey.md) (NETC ports and 10 GbE DMA), [cortex-m7-isolation-survey.md](../secure-world/cortex-m7-isolation-survey.md) or [m7-resource-map-survey.md](../system-manager-config/architecture.md) (M7 resources).
 
 **Limit of this reading.** The lane's read guard refused reading C sources and headers, so every claim here rests on Kconfig files, kernel documentation pages, directory listings and file names. Where a claim needs the code (ioctl set, concurrency, message limits of the enclave interface), it is marked **unconfirmed**.
 

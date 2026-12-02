@@ -75,8 +75,7 @@ The detection and reaction path is on the M33 System Manager and the M7, not on 
 
 - **Fault reactions.** The SM maps each fault to a reaction: LM reset, LM-group reset,
   system reset, FuSa notification, and the others listed in
-  [fault-recovery survey](../system-manager-config/fault-recovery-survey.md) section 5.2
-  and, per fault, section 5.3 (tamper F2). The hardware fault monitors the SM exposes
+  [system-manager-config architecture](../system-manager-config/architecture.md). The hardware fault monitors the SM exposes
   are in fault-sca F1. The delayed system reset backstop and its
   limit are in section 5.1 of the same survey.
 - **Watchdog routing.** Section 4 of that survey: the A55 watchdogs WDOG3 and WDOG4 are
