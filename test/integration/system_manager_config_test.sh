@@ -8,8 +8,8 @@
 #    with the grants check OK, and fails on a widened grant or a test grant.
 # 2. The committed allowlist gives the M7 its SCMI agent, channels and mailbox,
 #    its core and its power domain, and no test grant.
-# 3. The row's documents hold as SPEC.md writes the row: the approval after the
-#    survey of #167, the power domains and PHYs of hsm-self-defence, and the
+# 3. The row's documents hold as SPEC.md writes the row: the approval that
+#    follows #167, the power domains and PHYs of hsm-self-defence, and the
 #    System Manager documentation listed as missing, and IMX95RM Rev. 7 as held.
 #
 # Offline. The integration image has neither curl nor perl: the fake imx-sm
@@ -214,10 +214,10 @@ done
 
 expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
 	"NXP's System Manager runs on the Cortex-M33 and stays NXP's code"
-expect "architecture.md: approved after the survey of #167" holds "$ARCH" \
-	"approved after the survey of #167 (owner rulings 1243 and 1244) and follows that survey"
-expect "architecture.md: what the rulings leave open stays proposed" holds "$ARCH" \
-	"What rulings 1243 and 1244 do not decide stays proposed, pending owner approval"
+expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
+	"The configuration change is approved by the owner and follows the review of #167"
+expect "architecture.md: the M7 grant delta stays proposed" holds "$ARCH" \
+	"The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed, pending owner approval (#13)."
 expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
 	"its clocks, power and resources through SCMI"
 expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \
@@ -226,15 +226,15 @@ expect "architecture.md: the grants are the committed allowlist" holds "$ARCH" \
 	"[\`system-manager/m7-grants.txt\`](../../system-manager/m7-grants.txt)"
 expect "architecture.md: the System Manager documentation is missing" holds "$ARCH" \
 	"- The System Manager documentation:"
-expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM is now held as Rev. 7"
+expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM Rev. 7 ("
 expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
 expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation |"
 
 # Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
 body=$(<"$TMP_ROOT/arch.md")
-printf '%s\n' "${body//- IMX95RM is now held as Rev. 7/- (dropped)}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "- IMX95RM is now held as Rev. 7"
+printf '%s\n' "${body//- IMX95RM Rev. 7 (/- (dropped)}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "- IMX95RM Rev. 7 ("
 check "negative: an architecture.md without the IMX95RM Rev. 7 held entry fails the check" 1
 
 # Negative: the document check sees a dropped System Manager documentation Missing entry.
