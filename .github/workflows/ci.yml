@@ -4269,38 +4269,58 @@ jobs:
   # fails closed on any state but success, a missing status and an
   # unreadable API: a scan still running fails it, and re-running this job
   # once the scan is done reads it again. It needs lint so that it starts
-  # late: the scan builds nothing and has usually ended by then. On
-  # merge_group (releasability.yml scans the queue's commit too) a scan not
-  # yet posted or still running is waited for, up to REL_WAIT_SECONDS, and
-  # fails at the deadline; the base is the queue's base. CI Gate
+  # late: the scan builds nothing and has usually ended by then. CI Gate
   # requires it as `always`. A pull request can edit this file, so the
   # ruleset also requires the Releasability context itself. When the base
   # commit has no releasability.yml (the bootstrap: the pull request that
   # adds it), no status can exist and this job passes with a notice; the
   # file's presence is read at the base through the API.
+  # merge_group (#347: the queue ejected #366 on 'none'): no scan runs on a
+  # queue commit, and none may (the secret's environment admits main only,
+  # and a queue run would load the queued tree's releasability.yml). Each
+  # queue commit is instead proven, from objects in a full checkout, to be
+  # the clean merge of its parent and its pull request's head, and passes
+  # only when those were scanned: each head by its pull_request_target run,
+  # the queue's base by its push run on main. A queue commit whose parent is
+  # another queued entry is read the same way, down to the base. The scan
+  # matches a line's text, and a clean merge holds only lines of its two
+  # sides, so the merge holds no match that neither side holds.
   releasability:
     name: Releasability [the private-pattern scan's status]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # v1.48
     needs: [preflight, lint]
     if: ${{ always() && !github.event.pull_request.draft }}
-    # 15: a merge_group run waits up to REL_WAIT_SECONDS (10 min) for the scan.
+    # 15: a merge_group run waits up to REL_WAIT_SECONDS (10 min) for the scans.
     timeout-minutes: 15
     permissions:
       contents: read
       statuses: read
       checks: read
+      # merge_group: the queued pull requests and the scan runs are read.
+      pull-requests: read
+      actions: read
     steps:
+      # merge_group only: every branch's history, as objects, to merge each
+      # queued head onto its parent. Nothing in the tree is built or run.
+      - if: ${{ github.event_name == 'merge_group' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Read the head commit's Releasability status
         env:
           EVENT: ${{ github.event_name }}
           SERVER: ${{ github.server_url }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # merge_group: the queue's base (main), never the queued tree, decides
           # whether releasability.yml is required.
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
-          # merge_group only: the scan runs alongside this workflow on the
-          # queue's commit, so its check run is awaited, polled every
+          # merge_group only: the queue's ref (it names the pull request), its
+          # branch, and the deadline for scans still running, polled every
           # REL_POLL_SECONDS up to REL_WAIT_SECONDS. Other events read once.
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+          REPO: ${{ github.repository }}
           REL_WAIT_SECONDS: 600
           REL_POLL_SECONDS: 15
           REPO_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
@@ -4346,55 +4366,109 @@ jobs:
               echo "FAIL whether ${BASE_SHA:0:12} has releasability.yml cannot be read ('$code')"
               exit 1 ;;
           esac
-          if [ "$SERVER" = https://github.com ]; then
-            want=Releasability
-          fi
-          # read_status: sets st to the newest scan's state on HEAD_SHA, or
-          # 'none'; returns 1 when the forge cannot be read.
-          read_status() {
-            if [ "$SERVER" = https://github.com ]; then
-              get "$GH_API/commits/$HEAD_SHA/check-runs?check_name=Releasability&filter=latest" "$tmp/rel.json" \
-                || { echo "FAIL the check runs of ${HEAD_SHA:0:12} cannot be read"; return 1; }
-              st=$(jq -r '[.check_runs[]? | select(.name == "Releasability")] | max_by(.id) | if . == null then "none" else (.conclusion // .status // "none") end' "$tmp/rel.json") || st=unreadable
-            else
-              get "$REPO_API/commits/$HEAD_SHA/statuses?sort=recentupdate&limit=50" "$tmp/rel.json" \
-                || { echo "FAIL the commit statuses of ${HEAD_SHA:0:12} cannot be read"; return 1; }
-              st=$(jq -r --arg c "$want" '[.[]? | select(.context == $c)] | max_by(.id) | if . == null then "none" else (.status // .state // "none") end' "$tmp/rel.json") || st=unreadable
-            fi
-          }
-          # On merge_group the scan of the queue's commit starts with this
-          # workflow, so a scan not yet posted or not yet complete is waited
-          # for, up to a stated deadline (polls at a fixed interval); a
-          # completed scan decides at once. Every other event reads once.
-          tries=1 poll=0
           if [ "$EVENT" = merge_group ]; then
+            # The queue's commit is never scanned (see the job's note). It
+            # passes when each queue commit down to the base is the clean
+            # merge of its parent and its pull request's head, the head's
+            # pull_request_target scan passed, and the base's push scan on
+            # main passed. Anything that cannot be accounted for fails.
+            [ "$SERVER" = https://github.com ] || { echo "FAIL merge_group is read on github.com only"; exit 1; }
             wait_s=${REL_WAIT_SECONDS:-600} poll=${REL_POLL_SECONDS:-15}
             case "$wait_s$poll" in *[!0-9]*) echo "FAIL REL_WAIT_SECONDS and REL_POLL_SECONDS must be whole seconds"; exit 1 ;; esac
             [ "$poll" -ge 1 ] || { echo "FAIL REL_POLL_SECONDS must be at least 1"; exit 1; }
-            tries=$((wait_s / poll + 1))
-            echo "merge_group: waiting up to ${wait_s}s (every ${poll}s) for the $want scan of ${HEAD_SHA:0:12} to complete"
+            isrev() { [ -n "$1" ] && git cat-file -e "$1^{commit}" 2>/dev/null; }
+            # A queue ref is refs/heads/gh-readonly-queue/<branch>/pr-<number>-<sha>.
+            branch=${BASE_REF#refs/heads/}
+            qp="refs/heads/gh-readonly-queue/$branch/pr-"
+            prof() { # prof <ref>: prints the pull request a queue ref names
+              local r=${1#"$qp"}
+              [ -n "$branch" ] && [ "$r" != "$1" ] && [[ $r =~ ^([0-9]+)-[0-9a-f]{40}$ ]] || return 1
+              printf '%s' "${BASH_REMATCH[1]}"
+            }
+            pr=$(prof "$HEAD_REF") || { echo "FAIL the queue ref '$HEAD_REF' names no pull request"; exit 1; }
+            get "$GH_API/git/matching-refs/heads/gh-readonly-queue/$branch/" "$tmp/mq-refs.json" \
+              || { echo "FAIL the merge queue's refs cannot be read"; exit 1; }
+            # The chain: the queue's commit, then each parent that a queue ref
+            # points at (a pull request queued ahead), then the base. At most
+            # max entries, the ruleset's merge limit; more fails.
+            max=5 cur=$HEAD_SHA heads=() names=() p=''
+            while :; do
+              [ "${#heads[@]}" -lt "$max" ] || { echo "FAIL more than $max queued pull requests below ${HEAD_SHA:0:12}"; exit 1; }
+              get "$GH_API/pulls/$pr" "$tmp/mq-pr.json" || { echo "FAIL pull request #$pr cannot be read"; exit 1; }
+              h=$(jq -r '.head.sha // ""' "$tmp/mq-pr.json") || h=''
+              hr=$(jq -r '.head.repo.full_name // ""' "$tmp/mq-pr.json") || hr=''
+              [[ $h =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL pull request #$pr names no head commit"; exit 1; }
+              [ "$hr" = "$REPO" ] || { echo "FAIL pull request #$pr is from a fork, which the scan never passes"; exit 1; }
+              isrev "$cur" || { echo "FAIL the queue commit ${cur:0:12} is not in the checkout"; exit 1; }
+              isrev "$h" || git fetch -q --no-tags origin "$h" 2>/dev/null || true
+              isrev "$h" || { echo "FAIL the head ${h:0:12} of #$pr cannot be read"; exit 1; }
+              # A squash queue commit has one parent; a merge queue commit
+              # has two, the second the head. Any other shape fails.
+              read -r -a ps <<<"$(git rev-list --parents -n 1 "$cur")"
+              case ${#ps[@]} in
+                2) ;;
+                3) [ "${ps[2]}" = "$h" ] || { echo "FAIL the second parent of ${cur:0:12} is not #$pr's head ${h:0:12}"; exit 1; } ;;
+                *) echo "FAIL the queue commit ${cur:0:12} has $((${#ps[@]} - 1)) parents (one, or the base and the head, are read)"; exit 1 ;;
+              esac
+              p=${ps[1]}
+              t=$(git merge-tree --write-tree --no-messages "$p" "$h" 2>/dev/null) \
+                || { echo "FAIL #$pr's head ${h:0:12} does not merge cleanly onto ${p:0:12}"; exit 1; }
+              [ "${t%%$'\n'*}" = "$(git rev-parse "$cur^{tree}")" ] \
+                || { echo "FAIL the tree of ${cur:0:12} is not the clean merge of ${p:0:12} and #$pr's head ${h:0:12}"; exit 1; }
+              echo "merge_group: ${cur:0:12} is the clean merge of ${p:0:12} and #$pr's head ${h:0:12}"
+              heads+=("$h") names+=("#$pr's head")
+              q=$(jq -r --arg s "$p" '[.[]? | select(.object.sha == $s) | .ref] | first // ""' "$tmp/mq-refs.json") \
+                || { echo "FAIL the merge queue's refs cannot be read"; exit 1; }
+              [ -n "$q" ] || break
+              pr=$(prof "$q") || { echo "FAIL the queue ref '$q' names no pull request"; exit 1; }
+              cur=$p
+            done
+            # The scans, read as runs of releasability.yml by event (a pull
+            # request cannot add one: pull_request_target and push on main
+            # load the workflow from main); the newest run on a commit decides.
+            shas=("${heads[@]}" "$p") names+=("the base")
+            evs=() ok=()
+            for _ in "${heads[@]}"; do evs+=(pull_request_target); done
+            evs+=(push)
+            echo "merge_group: waiting up to ${wait_s}s (every ${poll}s) for the Releasability scans of ${#shas[@]} commits"
+            tries=$((wait_s / poll + 1)) n=0
+            while :; do
+              n=$((n + 1)) waiting=''
+              for i in "${!shas[@]}"; do
+                [ "${ok[$i]:-}" = 1 ] && continue
+                s=${shas[$i]} e=${evs[$i]}
+                get "$GH_API/actions/workflows/releasability.yml/runs?head_sha=$s&event=$e&per_page=100" "$tmp/mq-runs.json" \
+                  || { echo "FAIL the Releasability runs of ${s:0:12} cannot be read"; exit 1; }
+                st=$(jq -r --arg s "$s" --arg e "$e" '[.workflow_runs[]? | select(.head_sha == $s and .event == $e and .path == ".github/workflows/releasability.yml")] | max_by(.id) | if . == null then "none" else (.conclusion // .status // "none") end' "$tmp/mq-runs.json") || st=unreadable
+                case $st in
+                  success) ok[i]=1; echo "OK   Releasability ($e): success on ${names[$i]} ${s:0:12}" ;;
+                  none|queued|in_progress|pending|waiting|requested) waiting+=" ${names[$i]} ${s:0:12} ($e: '$st');" ;;
+                  *) echo "FAIL Releasability ($e): '$st' on ${names[$i]} ${s:0:12}"; exit 1 ;;
+                esac
+              done
+              if [ -z "$waiting" ]; then
+                echo "OK   merge_group: ${HEAD_SHA:0:12} is the clean merge of scanned commits"
+                exit 0
+              fi
+              [ "$n" -lt "$tries" ] || break
+              sleep "$poll"
+            done
+            echo "FAIL merge_group: after the ${wait_s}s deadline, not yet scanned:$waiting"
+            exit 1
           fi
-          n=0
-          while :; do
-            n=$((n + 1))
-            read_status || exit 1
-            case $st in
-              none|queued|in_progress|pending|waiting|requested) ;;
-              *) break ;;
-            esac
-            [ "$n" -lt "$tries" ] || break
-            sleep "$poll"
-          done
+          if [ "$SERVER" = https://github.com ]; then
+            want=Releasability
+            get "$GH_API/commits/$HEAD_SHA/check-runs?check_name=Releasability&filter=latest" "$tmp/rel.json" \
+              || { echo "FAIL the check runs of ${HEAD_SHA:0:12} cannot be read"; exit 1; }
+            st=$(jq -r '[.check_runs[]? | select(.name == "Releasability")] | max_by(.id) | if . == null then "none" else (.conclusion // .status // "none") end' "$tmp/rel.json") || st=unreadable
+          else
+            get "$REPO_API/commits/$HEAD_SHA/statuses?sort=recentupdate&limit=50" "$tmp/rel.json" \
+              || { echo "FAIL the commit statuses of ${HEAD_SHA:0:12} cannot be read"; exit 1; }
+            st=$(jq -r --arg c "$want" '[.[]? | select(.context == $c)] | max_by(.id) | if . == null then "none" else (.status // .state // "none") end' "$tmp/rel.json") || st=unreadable
+          fi
           if [ "$st" = success ]; then
             echo "OK   $want: success on ${HEAD_SHA:0:12}"
             exit 0
-          fi
-          if [ "$EVENT" = merge_group ]; then
-            case $st in
-              none|queued|in_progress|pending|waiting|requested)
-                echo "FAIL $want: '$st' on ${HEAD_SHA:0:12} after the ${wait_s}s deadline (the Releasability workflow must run on merge_group and pass on the queue's commit)"
-                exit 1 ;;
-            esac
           fi
           echo "FAIL $want: '$st' on ${HEAD_SHA:0:12} (the Releasability workflow must pass on this commit; if it was still running, re-run this job once it ends)"
           exit 1

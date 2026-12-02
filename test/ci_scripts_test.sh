@@ -1626,27 +1626,34 @@ check "releasability: the check fails a pull_request workflow that declares the 
 	"runs on pull_request and declares the releasability environment: prenv.yml"
 rel=$ROOT/.github/workflows/releasability.yml
 relon=$(sed -n '/^on:/,/^[^ o]/p' "$rel")
-relevents() { [[ "$relon" == *pull_request_target:* && "$relon" == *push:* && "$relon" == *merge_group:* && "$relon" != *" pull_request:"* ]]; }
-expect "releasability.yml: it runs on pull_request_target, push and merge_group only" relevents
-# The merge queue's commit is scanned (#366): ci.yml's job reads this check
-# run on merge_group too, so the queue must request it.
-relmq() { [[ "$relon" == *$'\n  merge_group:\n    types: [checks_requested]\n'* ]]; }
-expect "releasability.yml: it takes merge_group, types [checks_requested]" relmq
+relevents() { [[ "$relon" == *pull_request_target:* && "$relon" == *push:* && "$relon" != *" pull_request:"* ]]; }
+# #347: the secret is never handed to a merge-queue run; ci.yml reads the
+# scans of the queue commit's parents instead.
+relnomq() { [[ "$relon" != *merge_group* ]]; }
+expect "releasability.yml: it has no merge_group trigger" relnomq
+relmqsecret() { # no workflow that runs on merge_group names the secret
+	local f bad=0
+	for f in "$ROOT"/.github/workflows/*.yml; do
+		if grep -qE '^  merge_group:' "$f" && grep -q 'RELEASABILITY_PATTERNS' "$f"; then
+			echo "names the private pattern secret and runs on merge_group: ${f##*/}"
+			bad=1
+		fi
+	done
+	return "$bad"
+}
+expect "releasability: no workflow that runs on merge_group names the private pattern secret" relmqsecret
+cinosecret() { ! grep -q RELEASABILITY_PATTERNS "$ROOT/.github/workflows/ci.yml"; }
+expect "ci.yml: no job reads the private pattern secret" cinosecret
+expect "releasability.yml: it runs on pull_request_target and push only" relevents
 # shellcheck disable=SC2016 # workflow expressions, not shell ones
 {
 	relsecret='RELEASABILITY_PATTERNS: ${{ secrets.RELEASABILITY_PATTERNS }}'
-	relref='ref: ${{ (github.event_name == '"'push'"' || github.event_name == '"'merge_group'"') && github.sha || github.event.pull_request.base.ref }}'
-	relgroup='group: ${{ github.workflow }}-${{ github.event_name == '"'merge_group'"' && format('"'mq-{0}'"', github.event.merge_group.head_sha) || github.event.pull_request.number || github.sha }}'
-	relcancel='cancel-in-progress: ${{ github.event_name != '"'merge_group'"' }}'
-	relhead='HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}'
+	relref='ref: ${{ github.event_name == '"'push'"' && github.sha || github.event.pull_request.base.ref }}'
 	gateline='check releasability "${{ needs.releasability.result }}" always'
 }
 expect "releasability.yml: it holds the private pattern secret" grep -qF "$relsecret" "$rel"
 expect "releasability.yml: it has one checkout" test "$(grep -c 'uses: actions/checkout@' "$rel")" = 1
-expect "releasability.yml: the checkout is the base (or the pushed or merge-group commit)" grep -qF "$relref" "$rel"
-expect "releasability.yml: a queue run has its own concurrency group, per merge-group commit" grep -qF "$relgroup" "$rel"
-expect "releasability.yml: a queue run is never cancelled by its group" grep -qF "$relcancel" "$rel"
-expect "releasability.yml: merge_group scans the merge group's head commit" grep -qF "$relhead" "$rel"
+expect "releasability.yml: the checkout is the base (or main's pushed commit)" grep -qF "$relref" "$rel"
 expect "releasability.yml: the checkout does not persist its token" grep -qF 'persist-credentials: false' "$rel"
 relnohead() { ! grep -nE 'head_ref|ref: .*pull_request\.head|git (checkout|switch|worktree)|\bmake |\bgo (build|test|run)' "$rel"; }
 expect "releasability.yml: it never checks out, builds or runs the head" relnohead
@@ -1720,23 +1727,6 @@ check "releasability.yml: a waiver-shaped file name does not waive its contents"
 novalue "releasability.yml: a match under a waiver-shaped name is printed without its value"
 run rel pull_request_target "$RBAD" fork/r
 check "releasability.yml: a fork's pull request fails unscanned" 1 "a pull request from a fork is not scanned"
-# merge_group: no pull request fields at all (PR and HEAD_REPO unset); the
-# queue's commit is scanned with the same patterns and fail-closed rules.
-relmg() { # relmg <head>: the step on merge_group, as the event sets it
-	(cd "$rr" && env -u PR -u HEAD_REPO RELEASABILITY_PATTERNS="$relpat" EVENT=merge_group HEAD_SHA="$1" REPO=o/r \
-		bash "$TMP_ROOT/relstep.sh")
-}
-run relmg "$RBAD"
-check "releasability.yml: merge_group scans the queue's commit; a match fails" 1 "match: bad.txt:1"
-novalue "releasability.yml: a merge_group match is printed without its value"
-run relmg "$RC0"
-check "releasability.yml: merge_group with a clean commit passes, no pull request fields needed" 0 "1 private patterns, 0 matches, 0 waived"
-run relmg "$RWAIVED"
-check "releasability.yml: merge_group honours the waiver" 0 "0 matches, 1 waived"
-run relmg ""
-check "releasability.yml: merge_group without its head fails" 1 "a merge_group run without its head commit"
-run relmg 0123456789abcdef0123456789abcdef01234567
-check "releasability.yml: merge_group with a head that cannot be read fails" 1 "cannot be read"
 relpat_keep=$relpat
 relpat=
 run rel push "$RC0"
@@ -1775,28 +1765,15 @@ done
 case $url in
 */contents/*) printf '%s' "${REL_BASE_CODE:-200}"; exit 0 ;;
 esac
-# $REL_SEQ, when set: a file of replies, one per line, each read taking the
-# first; the last one stays (a poll that runs on sees it again).
-if [ -n "${REL_SEQ:-}" ]; then
-	REL_JSON=$(head -n 1 "$REL_SEQ")
-	if [ "$(wc -l <"$REL_SEQ")" -gt 1 ]; then
-		tail -n +2 "$REL_SEQ" >"$REL_SEQ.t" && mv "$REL_SEQ.t" "$REL_SEQ"
-	fi
-fi
 [ -z "$out" ] || printf '%s' "$REL_JSON" >"$out"
 printf '%s' "${REL_CODE:-200}"
 EOF
 chmod +x "$rstub/curl"
-# The poll's sleep, logged and not slept.
-# shellcheck disable=SC2016 # the stub's own expansions
-printf '#!/usr/bin/env bash\nprintf "sleep %%s\\n" "$*" >>"$REL_LOG"\n' >"$rstub/sleep"
-chmod +x "$rstub/sleep"
 H=0123456789abcdef0123456789abcdef01234567
 B=fedcba9876543210fedcba9876543210fedcba98
 relgate() { # relgate <event> <json> [code] [server]
 	: >"$TMP_ROOT/relgate.log"
 	env PATH="$rstub:$PATH" REL_JSON="$2" REL_CODE="${3:-200}" REL_BASE_CODE="${relbase:-200}" REL_LOG="$TMP_ROOT/relgate.log" EVENT="$1" \
-		REL_SEQ="${relseq:-}" REL_WAIT_SECONDS="${relwait:-}" REL_POLL_SECONDS="${relpoll:-}" \
 		SERVER="${4:-https://forge.example}" HEAD_SHA="$H" BASE_SHA="$B" REPO_API=https://forge.example/api/v1/repos/o/r \
 		GH_API=https://api.github.example/repos/o/r JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" \
 		bash "$TMP_ROOT/relgate.sh"
@@ -1852,65 +1829,294 @@ expect "ci.yml releasability: the github.com mirror asks its contents API" \
 	grep -qxF "url https://api.github.example/repos/o/r/contents/.github/workflows/releasability.yml?ref=$B" "$TMP_ROOT/relgate.log"
 relbase=
 
-# merge_group (#366: the queue ejected every entry on 'none'): the scan runs on
-# the queue's commit alongside CI, so its check run is waited for, polled at
-# a fixed interval up to the deadline; a completed scan decides at once.
-cr() { printf '{"check_runs":[{"id":%s,"name":"Releasability","status":"%s","conclusion":%s}]}' "$1" "$2" "$3"; }
-nsleeps() { grep -c '^sleep ' "$TMP_ROOT/relgate.log"; }
-nreads() { grep -c '^url .*/check-runs?check_name=Releasability&filter=latest$' "$TMP_ROOT/relgate.log"; }
-relwait=30 relpoll=10
-run relgate merge_group "$(cr 4 completed '"success"')" 200 https://github.com
-check "ci.yml releasability: merge_group passes on the queue commit's successful scan" 0 "OK   Releasability: success on ${H:0:12}" \
-	"waiting up to 30s (every 10s)"
-expect "ci.yml releasability: merge_group reads the queue commit's check runs" \
-	grep -qxF "url https://api.github.example/repos/o/r/commits/$H/check-runs?check_name=Releasability&filter=latest" "$TMP_ROOT/relgate.log"
-expect "ci.yml releasability: a merge_group scan already done is not waited for" test "$(nsleeps)" = 0
-run relgate merge_group '{"check_runs":[]}' 200 https://github.com
-check "ci.yml releasability: merge_group with no scan at the deadline fails" 1 "'none' on ${H:0:12} after the 30s deadline"
-expect "ci.yml releasability: the deadline is polled at the interval (4 reads, 3 waits of 10s)" \
-	test "$(nreads) $(nsleeps) $(grep -c '^sleep 10$' "$TMP_ROOT/relgate.log")" = "4 3 3"
-printf '%s\n' "$(cr 6 queued null)" "$(cr 6 in_progress null)" "$(cr 6 completed '"success"')" >"$TMP_ROOT/relseq"
-relseq=$TMP_ROOT/relseq
-run relgate merge_group "" 200 https://github.com
-check "ci.yml releasability: merge_group with the scan queued, then in progress, then successful passes" 0 "OK   Releasability: success"
-expect "ci.yml releasability: it stops polling once the scan completes" test "$(nreads) $(nsleeps)" = "3 2"
-printf '%s\n' "$(cr 6 in_progress null)" >"$TMP_ROOT/relseq"
-run relgate merge_group "" 200 https://github.com
-check "ci.yml releasability: merge_group with the scan still running at the deadline fails" 1 "'in_progress' on ${H:0:12} after the 30s deadline"
-printf '%s\n' "$(cr 6 in_progress null)" "$(cr 7 completed '"failure"')" >"$TMP_ROOT/relseq"
-run relgate merge_group "" 200 https://github.com
-check "ci.yml releasability: merge_group with a scan that fails after running fails" 1 "FAIL Releasability: 'failure'"
-relseq=
-run relgate merge_group "$(cr 4 completed '"failure"')" 200 https://github.com
-check "ci.yml releasability: merge_group with a failed scan fails" 1 "FAIL Releasability: 'failure' on ${H:0:12}"
-expect "ci.yml releasability: a failed merge_group scan fails at once, unwaited" test "$(nsleeps)" = 0
-run relgate merge_group "$(cr 4 completed '"cancelled"')" 200 https://github.com
-check "ci.yml releasability: merge_group with a cancelled scan fails" 1 "'cancelled'"
-run relgate merge_group '{}' 500 https://github.com
-check "ci.yml releasability: merge_group with an unreadable API fails closed" 1 "cannot be read"
-relwait=x
-run relgate merge_group "$(cr 4 completed '"success"')" 200 https://github.com
-check "ci.yml releasability: a deadline that is not whole seconds fails" 1 "must be whole seconds"
-relwait=30
-# pull_request and push read once, as before: a scan in progress fails.
-run relgate pull_request "$(cr 4 in_progress null)" 200 https://github.com
-check "ci.yml releasability: a pull request with the scan running fails, unwaited" 1 "FAIL Releasability: 'in_progress'"
-expect "ci.yml releasability: a pull request reads once, no wait" test "$(nreads) $(nsleeps)" = "1 0"
-run relgate push '{"check_runs":[]}' 200 https://github.com
-check "ci.yml releasability: a push with no scan fails, unwaited" 1 "FAIL Releasability: 'none'"
-expect "ci.yml releasability: a push reads once, no wait" test "$(nreads) $(nsleeps)" = "1 0"
-relwait='' relpoll=''
-run relgate merge_group "$(cr 4 completed '"success"')" 200 https://github.com
-check "ci.yml releasability: merge_group states its default deadline" 0 "waiting up to 600s (every 15s)"
-# shellcheck disable=SC2016 # workflow expressions, not shell ones
-{
-	mgbase='BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}'
-	mghead='HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}'
+# merge_group (#347: the queue ejected #366 on 'none'). No scan runs on a
+# queue commit; the job proves each queue commit, down to the base, is the
+# clean merge of its parent and its pull request's head, and needs the
+# head's pull_request_target scan and the base's push scan. The fixture:
+# real commits shaped as GitHub's queue makes them, and a stub API routed by
+# URL.
+mq=$TMP_ROOT/mqrepo
+mkdir -p "$mq"
+mg() { git -C "$mq" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+mg init -q -b main
+printf 'one\ntwo\nthree\n' >"$mq/a.txt"
+mg add -A && mg commit -qm root
+MR0=$(mg rev-parse HEAD)
+printf 'one\ntwo\nthree, on main\n' >"$mq/a.txt"
+mg commit -qam main
+MB=$(mg rev-parse HEAD)
+# #11 edits the same file as main, merged line by line.
+mg checkout -q -b pr11 "$MR0"
+printf 'one, on 11\ntwo\nthree\n' >"$mq/a.txt"
+mg commit -qam pr11
+MH11=$(mg rev-parse HEAD)
+# #12 is queued behind #11.
+mg checkout -q -b pr12 "$MB"
+printf 'twelve\n' >"$mq/b.txt"
+mg add -A && mg commit -qm pr12
+MH12=$(mg rev-parse HEAD)
+# #13 conflicts with main.
+mg checkout -q -b pr13 "$MR0"
+printf 'one\ntwo\nthree, on 13\n' >"$mq/a.txt"
+mg commit -qam pr13
+MH13=$(mg rev-parse HEAD)
+mt() { mg merge-tree --write-tree --no-messages "$1" "$2"; }
+sq() { mg commit-tree -m queue -p "$1" "$(mt "$1" "$2")"; } # sq <parent> <head>: a squash queue commit
+M11=$(sq "$MB" "$MH11")
+M12=$(sq "$M11" "$MH12")
+MMERGE=$(mg commit-tree -m queue -p "$MB" -p "$MH11" "$(mt "$MB" "$MH11")")
+MWRONG2=$(mg commit-tree -m queue -p "$MB" -p "$MH12" "$(mt "$MB" "$MH11")")
+MOCTO=$(mg commit-tree -m queue -p "$MB" -p "$MH11" -p "$MH12" "$(mt "$MB" "$MH11")")
+M13=$(mg commit-tree -m queue -p "$MB" "$(mg rev-parse "$MB^{tree}")")
+# A queue commit holding a file neither side has.
+mg checkout -q --detach "$M11"
+printf 'not in either side\n' >"$mq/extra.txt"
+mg add -A && mg commit -qm extra
+MEXTRA=$(mg commit-tree -m queue -p "$MB" "$(mg rev-parse 'HEAD^{tree}')")
+mg checkout -q main
+mqstub=$TMP_ROOT/mqstub
+mqr=$TMP_ROOT/mqroutes
+mkdir -p "$mqstub" "$mqr"
+cat >"$mqstub/curl" <<'EOF'
+#!/usr/bin/env bash
+# Replies by URL from $MQ_ROUTES/<route>, one "<code> <json>" per line, each
+# read taking the first; the last one stays. No route: 404. Logs the URL.
+out= url=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-o) out=$2; shift 2 ;;
+	-H) cat -- "${2#@}" >>"$REL_LOG" 2>/dev/null || printf '%s\n' "$2" >>"$REL_LOG"; shift 2 ;;
+	-w | --max-time) shift 2 ;;
+	-*) shift ;;
+	*) url=$1; printf 'url %s\n' "$1" >>"$REL_LOG"; shift ;;
+	esac
+done
+case $url in
+*/contents/*) printf '%s' "${REL_BASE_CODE:-200}"; exit 0 ;;
+*/git/matching-refs/heads/gh-readonly-queue/main/) r=refs ;;
+*/pulls/*) r=pull-${url##*/} ;;
+*/actions/workflows/releasability.yml/runs\?head_sha=*) q=${url#*head_sha=}; r=runs-${q%%&*}-${q#*event=}; r=${r%%&*} ;;
+*) r=none ;;
+esac
+f=$MQ_ROUTES/$r
+[ -f "$f" ] || { printf '404'; exit 0; }
+line=$(head -n 1 "$f")
+if [ "$(wc -l <"$f")" -gt 1 ]; then
+	tail -n +2 "$f" >"$f.t" && mv "$f.t" "$f"
+fi
+[ -z "$out" ] || printf '%s' "${line#* }" >"$out"
+printf '%s' "${line%% *}"
+EOF
+chmod +x "$mqstub/curl"
+# The poll's sleep, logged and not slept.
+# shellcheck disable=SC2016 # the stub's own expansions
+printf '#!/usr/bin/env bash\nprintf "sleep %%s\\n" "$*" >>"$REL_LOG"\n' >"$mqstub/sleep"
+chmod +x "$mqstub/sleep"
+route() { local f=$mqr/$1; shift; printf '%s\n' "$@" >"$f"; } # route <name> <reply>...
+pull() { printf '200 {"number":%s,"head":{"sha":"%s","repo":{"full_name":"%s"}}}' "$1" "$2" "${3:-o/r}"; }
+qref() { printf '{"ref":"refs/heads/gh-readonly-queue/main/pr-%s-%s","object":{"sha":"%s"}}' "$1" "$2" "$3"; }
+wr() { # wr <sha> <event> [<id> <status> <conclusion>]...: a runs reply
+	local s=$1 e=$2 sep='' runs=''
+	shift 2
+	while [ $# -ge 3 ]; do
+		runs+="$sep{\"id\":$1,\"head_sha\":\"$s\",\"event\":\"$e\",\"path\":\"${wrpath:-.github/workflows/releasability.yml}\",\"status\":\"$2\",\"conclusion\":$3}"
+		sep=, && shift 3
+	done
+	printf '200 {"workflow_runs":[%s]}' "$runs"
 }
+ok() { wr "$1" "$2" 5 completed '"success"'; }
+mqreset() { # #11 queued alone on main, both scans successful
+	rm -f "$mqr"/*
+	route refs "200 [$(qref 11 "$MB" "$M11")]"
+	route pull-11 "$(pull 11 "$MH11")"
+	route "runs-$MH11-pull_request_target" "$(ok "$MH11" pull_request_target)"
+	route "runs-$MB-push" "$(ok "$MB" push)"
+}
+mqgate() { # mqgate <queue commit> <pr> [server]: the job on merge_group, in the fixture's checkout
+	: >"$TMP_ROOT/mq.log"
+	(cd "$mq" && env PATH="$mqstub:$PATH" MQ_ROUTES="$mqr" REL_LOG="$TMP_ROOT/mq.log" EVENT=merge_group \
+		REL_BASE_CODE="${relbase:-200}" REL_WAIT_SECONDS="${relwait-30}" REL_POLL_SECONDS="${relpoll-10}" \
+		SERVER="${3:-https://github.com}" HEAD_SHA="$1" BASE_SHA="$MB" REPO=o/r \
+		HEAD_REF="refs/heads/gh-readonly-queue/main/pr-$2-$MB" BASE_REF=refs/heads/main \
+		REPO_API=https://forge.example/api/v1/repos/o/r GH_API=https://api.github.example/repos/o/r \
+		JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" bash "$TMP_ROOT/relgate.sh")
+}
+mqsleeps() { grep -c '^sleep ' "$TMP_ROOT/mq.log"; }
+mqreads() { grep -c "^url .*/actions/workflows/releasability.yml/runs?head_sha=$1&event=$2&per_page=100\$" "$TMP_ROOT/mq.log"; }
+
+mqreset
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group passes when the queue commit merges two scanned parents" 0 \
+	"${M11:0:12} is the clean merge of ${MB:0:12} and #11's head ${MH11:0:12}" \
+	"OK   Releasability (pull_request_target): success on #11's head ${MH11:0:12}" \
+	"OK   Releasability (push): success on the base ${MB:0:12}" "waiting up to 30s (every 10s)"
+expect "ci.yml releasability: merge_group reads each parent's scan once, unwaited" \
+	test "$(mqreads "$MH11" pull_request_target) $(mqreads "$MB" push) $(mqsleeps)" = "1 1 0"
+expect "ci.yml releasability: merge_group reads releasability.yml at the queue's base" \
+	grep -qxF "url https://api.github.example/repos/o/r/contents/.github/workflows/releasability.yml?ref=$MB" "$TMP_ROOT/mq.log"
+expect "ci.yml releasability: merge_group reads the pull request and the queue's refs" \
+	grep -qxF "url https://api.github.example/repos/o/r/pulls/11" "$TMP_ROOT/mq.log"
+expect "ci.yml releasability: merge_group sends the token as a header" grep -qxF "Authorization: token tok-not-printed" "$TMP_ROOT/mq.log"
+if [[ "$OUT" == *tok-not-printed* ]]; then fail "ci.yml releasability: merge_group prints no token" "$OUT"; else pass "ci.yml releasability: merge_group prints no token"; fi
+route "runs-$MH11-pull_request_target" '200 {"workflow_runs":[]}'
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with no scan of the head at the deadline fails" 1 \
+	"FAIL merge_group: after the 30s deadline, not yet scanned: #11's head ${MH11:0:12} (pull_request_target: 'none');"
+expect "ci.yml releasability: the deadline is polled at the interval (4 reads, 3 waits of 10s), the base read once" \
+	test "$(mqreads "$MH11" pull_request_target) $(mqsleeps) $(grep -c '^sleep 10$' "$TMP_ROOT/mq.log") $(mqreads "$MB" push)" = "4 3 3 1"
+route "runs-$MH11-pull_request_target" "$(wr "$MH11" pull_request_target 5 completed '"failure"')"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with a failed scan of the head fails at once" 1 \
+	"FAIL Releasability (pull_request_target): 'failure' on #11's head ${MH11:0:12}"
+expect "ci.yml releasability: a failed scan is not waited for" test "$(mqsleeps)" = 0
+route "runs-$MH11-pull_request_target" "$(wr "$MH11" pull_request_target 5 in_progress null)"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with the head's scan still running at the deadline fails" 1 \
+	"not yet scanned: #11's head ${MH11:0:12} (pull_request_target: 'in_progress');"
+route "runs-$MH11-pull_request_target" "$(wr "$MH11" pull_request_target 5 queued null)" \
+	"$(wr "$MH11" pull_request_target 5 in_progress null)" "$(ok "$MH11" pull_request_target)"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with the head's scan queued, running, then successful passes" 0 \
+	"OK   merge_group: ${M11:0:12} is the clean merge of scanned commits"
+expect "ci.yml releasability: it stops polling once the scans complete" \
+	test "$(mqreads "$MH11" pull_request_target) $(mqsleeps)" = "3 2"
+route "runs-$MH11-pull_request_target" "$(wr "$MH11" pull_request_target 5 completed '"success"' 9 completed '"failure"')"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group: the newest run decides" 1 "'failure' on #11's head"
+mqreset
+route "runs-$MB-push" '200 {"workflow_runs":[]}'
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with no push scan of the base fails" 1 \
+	"not yet scanned: the base ${MB:0:12} (push: 'none');"
+route "runs-$MB-push" "$(wr "$MB" push 3 in_progress null)" "$(ok "$MB" push)"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group waits for the base's push scan still running" 0 "OK   merge_group:"
+mqreset
+wrpath=.github/workflows/other.yml
+route "runs-$MH11-pull_request_target" "$(ok "$MH11" pull_request_target)"
+wrpath=
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group counts only runs of releasability.yml" 1 "(pull_request_target: 'none')"
+route "runs-$MH11-pull_request_target" "$(ok "$MH11" pull_request)"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group counts only the head's pull_request_target run" 1 "(pull_request_target: 'none')"
+mqreset
+route "runs-$MH11-pull_request_target" '500 {}'
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with unreadable scan runs fails closed" 1 "FAIL the Releasability runs of ${MH11:0:12} cannot be read"
+mqreset
+route pull-11 '500 {}'
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with an unreadable pull request fails closed" 1 "FAIL pull request #11 cannot be read"
+mqreset
+route refs '500 {}'
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with unreadable queue refs fails closed" 1 "FAIL the merge queue's refs cannot be read"
+mqreset
+route pull-11 "$(pull 11 "$MH11" fork/r)"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with a fork's pull request fails" 1 "FAIL pull request #11 is from a fork"
+mqreset
+route pull-11 "$(pull 11 0123456789abcdef0123456789abcdef01234567)"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group with a head that cannot be read fails" 1 "FAIL the head 0123456789ab of #11 cannot be read"
+# What the queue commit holds must be the merge, exactly.
+mqreset
+route pull-11 "$(pull 11 "$MH12")"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group fails when the pull request's head is not the one merged" 1 \
+	"FAIL the tree of ${M11:0:12} is not the clean merge of ${MB:0:12} and #11's head ${MH12:0:12}"
+mqreset
+run mqgate "$MEXTRA" 11
+check "ci.yml releasability: merge_group fails on a queue commit holding more than the merge" 1 \
+	"FAIL the tree of ${MEXTRA:0:12} is not the clean merge"
+mqreset
+route pull-13 "$(pull 13 "$MH13")"
+route "runs-$MH13-pull_request_target" "$(ok "$MH13" pull_request_target)"
+run mqgate "$M13" 13
+check "ci.yml releasability: merge_group fails on a head that does not merge cleanly" 1 \
+	"FAIL #13's head ${MH13:0:12} does not merge cleanly onto ${MB:0:12}"
+# Parent shapes: a merge queue's commit (the base and the head) is read too;
+# any other shape fails.
+mqreset
+run mqgate "$MMERGE" 11
+check "ci.yml releasability: merge_group passes a merge commit of the base and the scanned head" 0 "OK   merge_group:"
+run mqgate "$MWRONG2" 11
+check "ci.yml releasability: merge_group fails a merge commit whose second parent is not the head" 1 \
+	"FAIL the second parent of ${MWRONG2:0:12} is not #11's head"
+run mqgate "$MOCTO" 11
+check "ci.yml releasability: merge_group fails a queue commit with more parents than it reads" 1 \
+	"FAIL the queue commit ${MOCTO:0:12} has 3 parents"
+# A group of several pull requests: #12 queued behind #11 is read down the
+# chain of queue refs to the base, every head's scan needed.
+mqreset
+route refs "200 [$(qref 11 "$MB" "$M11"),$(qref 12 "$M11" "$M12")]"
+route pull-12 "$(pull 12 "$MH12")"
+route "runs-$MH12-pull_request_target" "$(ok "$MH12" pull_request_target)"
+run mqgate "$M12" 12
+check "ci.yml releasability: merge_group reads a group of two pull requests down to the base" 0 \
+	"${M12:0:12} is the clean merge of ${M11:0:12} and #12's head" \
+	"${M11:0:12} is the clean merge of ${MB:0:12} and #11's head" \
+	"scans of 3 commits" "OK   merge_group:"
+route "runs-$MH11-pull_request_target" "$(wr "$MH11" pull_request_target 5 completed '"failure"')"
+run mqgate "$M12" 12
+check "ci.yml releasability: merge_group fails a group when a pull request ahead has a failed scan" 1 \
+	"'failure' on #11's head ${MH11:0:12}"
+# #11 has landed: its queue ref is gone and its commit is main's, read as
+# the base by its push scan.
+mqreset
+route refs "200 [$(qref 12 "$M11" "$M12")]"
+route pull-12 "$(pull 12 "$MH12")"
+route "runs-$MH12-pull_request_target" "$(ok "$MH12" pull_request_target)"
+route "runs-$M11-push" "$(ok "$M11" push)"
+run mqgate "$M12" 12
+check "ci.yml releasability: merge_group reads a landed entry ahead as the base, by its push scan" 0 \
+	"OK   Releasability (push): success on the base ${M11:0:12}"
+# More queued entries than the ruleset's limit fail.
+mqreset
+mqcur=$M11 mqrefs=$(qref 11 "$MB" "$M11")
+for mqk in 21 22 23 24 25; do
+	mg checkout -q -b "pr$mqk" "$MB"
+	printf '%s\n' "$mqk" >"$mq/f$mqk.txt"
+	mg add -A && mg commit -qm "pr$mqk"
+	mqh=$(mg rev-parse HEAD)
+	mqn=$(sq "$mqcur" "$mqh")
+	mqrefs+=",$(qref "$mqk" "$mqcur" "$mqn")"
+	route "pull-$mqk" "$(pull "$mqk" "$mqh")"
+	route "runs-$mqh-pull_request_target" "$(ok "$mqh" pull_request_target)"
+	mqcur=$mqn
+done
+mg checkout -q main
+route refs "200 [$mqrefs]"
+run mqgate "$mqcur" 25
+check "ci.yml releasability: merge_group fails a chain of more queued entries than it reads" 1 \
+	"FAIL more than 5 queued pull requests below ${mqcur:0:12}"
+mqreset
+mqbadref() { (cd "$mq" && env PATH="$mqstub:$PATH" MQ_ROUTES="$mqr" REL_LOG="$TMP_ROOT/mq.log" EVENT=merge_group \
+	SERVER=https://github.com HEAD_SHA="$M11" BASE_SHA="$MB" REPO=o/r HEAD_REF=refs/heads/main BASE_REF=refs/heads/main \
+	REPO_API=https://forge.example/api/v1/repos/o/r GH_API=https://api.github.example/repos/o/r \
+	JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" bash "$TMP_ROOT/relgate.sh"); }
+run mqbadref
+check "ci.yml releasability: merge_group on a ref that is not a queue ref fails" 1 "FAIL the queue ref 'refs/heads/main' names no pull request"
+run mqgate "$M11" 11 https://forge.example
+check "ci.yml releasability: merge_group off github.com fails" 1 "FAIL merge_group is read on github.com only"
+relwait=x
+run mqgate "$M11" 11
+check "ci.yml releasability: a deadline that is not whole seconds fails" 1 "must be whole seconds"
+relwait='' relpoll=''
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group states its default deadline" 0 "waiting up to 600s (every 15s)"
+unset relwait relpoll
+relbase=404
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group on a base without releasability.yml is the bootstrap" 0 "OK   bootstrap: no releasability.yml at ${MB:0:12}"
+relbase=
+# The job, as written.
+# shellcheck disable=SC2016 # workflow expressions, not shell ones
+mgbase='BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}'
 expect "ci.yml releasability: merge_group reads releasability.yml at the queue's base, not its tree" \
 	grep -qF "$mgbase" "$ROOT/.github/workflows/ci.yml"
-expect "ci.yml releasability: merge_group reads the queue's head commit" grep -qF "$mghead" "$ROOT/.github/workflows/ci.yml"
-relgatewait() { # the stated deadline fits the job's timeout
+relgatejob() { # the job: the deadline fits its timeout; the checkout is merge_group only, its token unkept
 	python3 - "$ROOT/.github/workflows/ci.yml" <<'EOF'
 import re, sys
 t = open(sys.argv[1]).read()
@@ -1918,9 +2124,12 @@ j = re.search(r"\n  releasability:\n(.*?)\n  [a-z][-a-z_]*:\n", t, re.S).group(1
 to = int(re.search(r"\n    timeout-minutes: (\d+)\n", j).group(1))
 w = int(re.search(r"\n          REL_WAIT_SECONDS: (\d+)\n", j).group(1))
 p = int(re.search(r"\n          REL_POLL_SECONDS: (\d+)\n", j).group(1))
-sys.exit(0 if 1 <= p <= w and w + 120 <= to * 60 else 1)
+co = re.findall(r"\n      - if: \$\{\{ github.event_name == 'merge_group' \}\}\n        uses: actions/checkout@[0-9a-f]{40} # v\S+\n"
+                r"        with:\n          fetch-depth: 0\n          persist-credentials: false\n", j)
+ok = 1 <= p <= w and w + 120 <= to * 60 and len(co) == 1 and j.count("actions/checkout@") == 1
+sys.exit(0 if ok else 1)
 EOF
 }
-expect "ci.yml releasability: the merge_group deadline fits the job timeout, with room" relgatewait
+expect "ci.yml releasability: the deadline fits the job timeout; one checkout, merge_group only, no kept token" relgatejob
 
 finish
