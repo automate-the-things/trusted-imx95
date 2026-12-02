@@ -474,7 +474,7 @@ stop_fake
 # a flood client whose handshake loop made no request proves nothing
 setup noloop
 start_fake good
-echo 'held=3 open_failed=0 setup=1.0s flood=0.0s loops=0 refused=0 probed=1 unauth_ok=0' >"$ST/flood-stub"
+echo 'held=3 open_failed=0 setup=1.0s flood=0.0s loops=0 refused=0 inconclusive=0 probed=1 unauth_ok=0' >"$ST/flood-stub"
 run_nf --phases flood
 out=$tmp/$C/out
 ok "no handshake loop request: exit 1" [ "$RC" = 1 ]
@@ -485,11 +485,48 @@ stop_fake
 # a flood client that let go of its connections before the probes finished
 setup noprobe
 start_fake good
-echo 'held=3 open_failed=0 setup=0.1s flood=1.0s loops=5 refused=5 probed=0 unauth_ok=0' >"$ST/flood-stub"
+echo 'held=3 open_failed=0 setup=0.1s flood=1.0s loops=5 refused=5 inconclusive=0 probed=0 unauth_ok=0' >"$ST/flood-stub"
 run_nf --phases flood
 out=$tmp/$C/out
 ok "probes after the flood: exit 1" [ "$RC" = 1 ]
 ok "probes after the flood: FAIL" has "$out" "FAIL flood: the during-flood probes did not finish while the flood held its connections"
+stop_fake
+
+# during the flood the server fails only unauthenticated requests (a 500 or a
+# reset): neither is a refusal, so both flood paths are inconclusive (review
+# of #303, round 5)
+for mode in flood-500 flood-reset; do
+	setup "$mode"
+	start_fake "$mode"
+	CHILDREN_MIN=1 run_nf --phases flood
+	out=$tmp/$C/out
+	ok "$mode: exit 1" [ "$RC" = 1 ]
+	ok "$mode: the during-flood probe FAILs" has "$out" "FAIL flood: during the flood: unauthenticated GET /api/v1/keys"
+	ok "$mode: no PASS for the during-flood probe" lacks "$out" "PASS flood: during the flood"
+	ok "$mode: the handshake loop is inconclusive" has "$out" "handshake loop requests got neither a refusal (401/403 or a client-certificate alert) nor a 2xx: inconclusive"
+	ok "$mode: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
+	stop_fake
+done
+
+# an unauthenticated 200 to the handshake loop, its status line split across
+# two TLS records: a short first read is not a refusal (review of #303, round 5)
+setup split200
+start_fake split-200
+CHILDREN_MIN=1 run_nf --phases flood
+out=$tmp/$C/out
+ok "split 200: exit 1" [ "$RC" = 1 ]
+ok "split 200: the loop's successes FAIL" has "$out" "unauthenticated requests succeeded during the flood"
+ok "split 200: no PASS for the loop" lacks "$out" "PASS flood: no unauthenticated handshake loop"
+stop_fake
+
+# plain HTTP to the TLS port answered with no status at all: nothing proven
+setup plainclose
+start_fake plain-close
+run_nf --phases rest --routes "$(short_routes)"
+out=$tmp/$C/out
+ok "plain HTTP, no status: exit 1" [ "$RC" = 1 ]
+ok "plain HTTP, no status: FAIL" has "$out" "FAIL rest: plain HTTP to the TLS port $REST: no HTTP status"
+ok "plain HTTP, no status: no PASS" lacks "$out" "PASS rest: plain HTTP"
 stop_fake
 
 # a reused work dir: the throwaway keys were removed on exit, so they are made again

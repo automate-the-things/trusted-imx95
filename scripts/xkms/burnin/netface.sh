@@ -555,7 +555,9 @@ phase_rest() {
 	res=$(nf_curl http "$rest_port" GET "${NF_PROBE_PATH:-/}")
 	case ${res% *} in
 	2??) bi_fail "rest: plain HTTP to the TLS port $rest_port answered ${res% *}" ;;
-	000) case ${res#* } in 6 | 7 | 28) bi_fail "rest: plain HTTP to the TLS port $rest_port: no answer (curl rc ${res#* }); nothing proven" ;; *) nf_pass "rest: plain HTTP to the TLS port $rest_port got no 2xx (status 000, curl rc ${res#* })" ;; esac ;;
+	# a TLS server answers plain HTTP with a status (Go's: 400); no status
+	# (a reset, an empty reply, a timeout) is no answer: inconclusive
+	000) bi_fail "rest: plain HTTP to the TLS port $rest_port: no HTTP status (curl rc ${res#* }): inconclusive, nothing proven" ;;
 	*) nf_pass "rest: plain HTTP to the TLS port $rest_port got no 2xx (status ${res% *}, curl rc ${res#* })" ;;
 	esac
 }
@@ -607,7 +609,7 @@ phase_grpc() {
 
 nf_flood_py() {
 	cat <<'EOF'
-import os, resource, socket, ssl, sys, time
+import os, re, resource, socket, ssl, sys, time
 host, addr, ca, path, marker = sys.argv[1:6]
 secs, conns = float(sys.argv[6]), int(sys.argv[7])
 ports = [int(p) for p in sys.argv[8:]]
@@ -645,7 +647,47 @@ deadline = start + secs
 cap = deadline + secs + 60
 with open(marker, "w") as m:
     m.write("%d\n" % len(held))
-loops = refused = unauth_ok = 0
+# the same rule as nf_judge: refused only on 401/403 or the server's alert
+# about the client certificate; a 2xx is a success; anything else (another
+# status, a reset, EOF or a timeout before a full status line) is inconclusive
+REFUSAL_ALERTS = ("CERTIFICATE_REQUIRED", "BAD_CERTIFICATE", "UNKNOWN_CA",
+                  "CERTIFICATE_UNKNOWN", "ACCESS_DENIED")
+STATUS = re.compile(rb"HTTP/1\.[01] ([0-9]{3})[ \r]")
+
+
+def status_line(t):
+    # up to CRLF, at most 4 KiB and 5 s; None when there is no full line
+    buf, end = b"", time.monotonic() + 5
+    while b"\r\n" not in buf and len(buf) < 4096 and time.monotonic() < end:
+        chunk = t.recv(4096 - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return buf.split(b"\r\n", 1)[0] if b"\r\n" in buf else None
+
+
+def one_request():
+    try:
+        with socket.create_connection((addr, ports[0]), timeout=2) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host) as t:
+                t.sendall(req)
+                line = status_line(t)
+    except ssl.SSLError as e:
+        r = e.reason or ""
+        return "refused" if "ALERT" in r and any(a in r for a in REFUSAL_ALERTS) else "inconclusive"
+    except OSError:
+        return "inconclusive"
+    m = STATUS.match((line or b"") + b"\r")
+    if not m:
+        return "inconclusive"
+    code = m.group(1)
+    if code[:1] == b"2":
+        return "unauth_ok"
+    return "refused" if code in (b"401", b"403") else "inconclusive"
+
+
+counts = {"refused": 0, "inconclusive": 0, "unauth_ok": 0}
+loops = 0
 probed = False
 while True:
     now = time.monotonic()
@@ -653,23 +695,14 @@ while True:
     if now >= cap or (now >= deadline and probed):
         break
     loops += 1
-    try:
-        with socket.create_connection((addr, ports[0]), timeout=2) as raw:
-            with ctx.wrap_socket(raw, server_hostname=host) as t:
-                t.sendall(req)
-                head = t.recv(16)
-                if head[:7] == b"HTTP/1." and head[9:10] == b"2":
-                    unauth_ok += 1
-                else:
-                    refused += 1
-    except (OSError, ssl.SSLError):
-        refused += 1
+    counts[one_request()] += 1
     time.sleep(0.005)
+refused, inconclusive, unauth_ok = counts["refused"], counts["inconclusive"], counts["unauth_ok"]
 flood = time.monotonic() - start
 for s in held:
     s.close()
-print("held=%d open_failed=%d setup=%.1fs flood=%.1fs loops=%d refused=%d probed=%d unauth_ok=%d"
-      % (len(held), open_failed, setup, flood, loops, refused, int(probed), unauth_ok))
+print("held=%d open_failed=%d setup=%.1fs flood=%.1fs loops=%d refused=%d inconclusive=%d probed=%d unauth_ok=%d"
+      % (len(held), open_failed, setup, flood, loops, refused, inconclusive, int(probed), unauth_ok))
 EOF
 }
 
@@ -683,18 +716,18 @@ nf_fds() {
 }
 nf_state() { bi_board "systemctl show -p ActiveState --value $BI_UNIT" 2>/dev/null; }
 
-# nf_unauth_probe <label>: an unauthenticated REST call that must not get a 2xx
+# nf_unauth_probe <label>: an unauthenticated REST call on an auth route,
+# judged like the REST phase (nf_judge): only a 401/403 or the server's
+# client-certificate alert is a refusal; a 2xx FAILs, anything else (another
+# status, a reset, a timeout, a TLS problem on this side) is inconclusive: FAIL
 nf_unauth_probe() {
-	local res
-	res=$(nf_curl https "$rest_port" GET "${NF_PROBE_PATH:-/api/v1/keys}")
-	case ${res% *} in
-	2??) bi_fail "$1: an unauthenticated GET ${NF_PROBE_PATH:-/api/v1/keys} answered ${res% *}" ;;
-	*) nf_pass "$1: unauthenticated GET ${NF_PROBE_PATH:-/api/v1/keys} refused (status ${res% *}, curl rc ${res#* })" ;;
-	esac
+	local res pth=${NF_PROBE_PATH:-/api/v1/keys}
+	res=$(nf_probe https "$rest_port" GET "$pth")
+	nf_judge "$1: unauthenticated GET $pth" auth "${res% *}" "${res#* }"
 }
 
 phase_flood() {
-	local pid0 pid1 st1 fd0 fd1 fp t0 t1 t max ports=("$rest_port") out unauth held loops probed
+	local pid0 pid1 st1 fd0 fd1 fp t0 t1 t max ports=("$rest_port") out unauth held loops probed inconc
 	[ "$grpc_port" = "$rest_port" ] || ports+=("$grpc_port")
 	pid0=$(bi_mainpid 2>/dev/null) || pid0=""
 	case $pid0 in '' | 0 | *[!0-9]*) bi_fail "flood: $BI_UNIT is not running before the flood (MainPID '$pid0')"; return ;; esac
@@ -747,11 +780,12 @@ phase_flood() {
 	fi
 	# the handshake loop must have made requests, and the during-flood probes
 	# must have run while the connections were held; otherwise nothing is proven
-	loops="" probed="" unauth=""
+	loops="" probed="" unauth="" inconc=""
 	[[ $out =~ (^|\ )loops=([0-9]+) ]] && loops=${BASH_REMATCH[2]}
 	[[ $out =~ (^|\ )probed=([0-9]+) ]] && probed=${BASH_REMATCH[2]}
+	[[ $out =~ (^|\ )inconclusive=([0-9]+) ]] && inconc=${BASH_REMATCH[2]}
 	[[ $out =~ (^|\ )unauth_ok=([0-9]+) ]] && unauth=${BASH_REMATCH[2]}
-	if [ -z "$loops" ] || [ -z "$probed" ] || [ -z "$unauth" ]; then
+	if [ -z "$loops" ] || [ -z "$probed" ] || [ -z "$inconc" ] || [ -z "$unauth" ]; then
 		bi_fail "flood: the flood client gave no result: $(head -c 200 "$nf_dir/flood.err")"
 	else
 		if [ "$probed" != 1 ]; then
@@ -759,10 +793,12 @@ phase_flood() {
 		fi
 		if [ "$unauth" != 0 ]; then
 			bi_fail "flood: $unauth unauthenticated requests succeeded during the flood"
+		elif [ "$inconc" != 0 ]; then
+			bi_fail "flood: $inconc of $loops handshake loop requests got neither a refusal (401/403 or a client-certificate alert) nor a 2xx: inconclusive"
 		elif [ "$loops" -lt 1 ]; then
 			bi_fail "flood: the handshake loop made no request; the flood proves nothing"
 		else
-			nf_pass "flood: no unauthenticated handshake loop request succeeded ($loops requests)"
+			nf_pass "flood: no unauthenticated handshake loop request succeeded ($loops requests, every one refused)"
 		fi
 	fi
 	[ "$settle_secs" -eq 0 ] || nf_sleep "$settle_secs"

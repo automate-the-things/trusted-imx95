@@ -30,6 +30,20 @@ import ssl
 import struct
 import sys
 import threading
+import time
+
+
+def drain(s):
+    # half-close, then read until the client closes: a close with its data
+    # unread would be a TCP reset that drops what was sent from its buffer
+    try:
+        s.shutdown(socket.SHUT_WR)
+        s.settimeout(2)
+        while s.recv(4096):
+            pass
+    except OSError:
+        pass
+
 
 PUBLIC = {
     "/health",
@@ -41,7 +55,7 @@ PUBLIC = {
     "/v1/ca/bootstrap",
     "/ui/",
 }
-REASON = {200: "OK", 401: "Unauthorized", 404: "Not Found", 503: "Service Unavailable", 400: "Bad Request"}
+REASON = {200: "OK", 401: "Unauthorized", 404: "Not Found", 503: "Service Unavailable", 400: "Bad Request", 500: "Internal Server Error"}
 
 
 class Fake:
@@ -99,6 +113,16 @@ class Fake:
             self.flood_seen()
         try:
             raw.settimeout(5)
+            head1 = raw.recv(1, socket.MSG_PEEK)
+            if not head1:
+                return
+            if head1 != b"\x16":
+                # plain HTTP on the TLS port: Go's server answers 400;
+                # plain-close answers nothing
+                if self.args.mode != "plain-close":
+                    raw.sendall(b"HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n")
+                drain(raw)
+                return
             self.maybe_extra_ca()
             try:
                 conn = self.ctx.wrap_socket(raw, server_side=True, do_handshake_on_connect=False)
@@ -112,10 +136,7 @@ class Fake:
                 # reset that drops the alert from the client's receive buffer
                 try:
                     with socket.socket(fileno=os.dup(conn.fileno())) as d:
-                        d.shutdown(socket.SHUT_WR)
-                        d.settimeout(2)
-                        while d.recv(4096):
-                            pass
+                        drain(d)
                 except OSError:
                     pass
                 conn.close()
@@ -136,8 +157,21 @@ class Fake:
                         if self.args.mode == "reset":
                             conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
                         return
+                during = self.seen.is_set() and not has_cert and len(line) >= 2 and line[1].split("?", 1)[0] not in PUBLIC
+                if during and self.args.mode == "flood-reset":
+                    conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    return
+                if during and self.args.mode == "split-200" and b"\r\nuser-agent:" not in data.lower():
+                    # an unauthenticated 200 to the flood loop's client (no
+                    # User-Agent), its status line split across two TLS records
+                    conn.sendall(b"HTTP/1.")
+                    time.sleep(0.2)
+                    conn.sendall(b"1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\n{}\n")
+                    return
                 if len(line) < 2:
                     code = 400
+                elif during and self.args.mode == "flood-500":
+                    code = 500
                 else:
                     path = line[1].split("?", 1)[0]
                     code = self.status(path, conn.getpeercert(binary_form=True) is not None)
@@ -170,7 +204,7 @@ def main():
     p.add_argument("--cert", required=True)
     p.add_argument("--key", required=True)
     p.add_argument("--ready", required=True)
-    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd", "close", "reset"])
+    p.add_argument("--mode", default="good", choices=["good", "open-key", "any-cert", "restart", "leak", "wedge", "odd", "close", "reset", "flood-500", "flood-reset", "split-200", "plain-close"])
     p.add_argument("--flood-at", type=int, default=4)
     p.add_argument("--state", default=".")
     p.add_argument("--fd-dir", default="")
