@@ -64,7 +64,18 @@ INCLUDE = re.compile(r"^(require|include|include_all)\s+(\S+)\s*$")
 FUNC = re.compile(r"^(?:(?:python|fakeroot)\s+)*(?:[\w${}.:+-]+\s*)?\(\s*\)\s*\{\s*$")
 # Anonymous python: bitbake runs it while parsing the recipe, so it can set
 # any variable; the check never evaluates python.
-ANON_PY = re.compile(r"^(?:fakeroot\s+)?python\s+(?:__anonymous\s*)?\(\s*\)\s*\{\s*$")
+# BitBake's own function header form: python and fakeroot in any order,
+# python( with no space, an optional __anonymous name.
+ANON_PY = re.compile(r"^(?:fakeroot\s+)*python(?=[\s(])\s*(?:fakeroot\s+)*(?:__anonymous\s*)?"
+                     r"\(\s*\)\s*\{\s*$")
+INHERIT_STMT = re.compile(r"^(inherit|inherit_defer)\s+(.+?)\s*$")
+# addhandler registers a python event handler that runs while BitBake parses.
+ADDHANDLER = re.compile(r"^addhandler\s+(.+?)\s*$")
+# Statements that set no variable value BitBake reads at parse time.
+INERT = re.compile(r"^(?:(?:addtask|deltask|addpylib|EXPORT_FUNCTIONS)\s+\S.*|export\s+[\w.+-]+"
+                   r"|unset\s+[\w.+-]+\[[^\]]*\])$")
+# Variables that decide which copy of a file:// patch BitBake fetches.
+SEARCH_VARS = ("FILESEXTRAPATHS", "FILESPATH")
 VARREF = re.compile(r"\$\{([^${}@]+)\}")
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 FEP = "FILESEXTRAPATHS"
@@ -78,9 +89,18 @@ class InputError(Exception):
     """Input the script cannot parse or resolve: exit 2."""
 
 
+class Missing(str):
+    """Why a class is not read, when no given tree holds it."""
+
+
 class Report:
+    """FAIL: a check failed. UNKNOWN: a value the checks rely on is not
+    established (a file not read, a form not resolved); the run then does not
+    certify a PASS, and --strict makes it a failure."""
+
     def __init__(self):
         self.failed = False
+        self.unknown = False
         self.seen = set()
 
     def add(self, status, check, detail):
@@ -91,6 +111,11 @@ class Report:
         print(line)
         if status == "FAIL":
             self.failed = True
+        elif status == "UNKNOWN":
+            self.unknown = True
+
+    def summary(self):
+        return "FAIL" if self.failed else "UNKNOWN" if self.unknown else "PASS"
 
 
 class Trees:
@@ -206,6 +231,11 @@ class Store:
         self.qualified = {}
         self.removes = {}  # name -> [(override suffix, raw value, file:line)]
         self.anon = []  # file:line of each anonymous python function read
+        self.inherited = set()  # class files read (BitBake reads each once)
+        self.deferred = []  # (class name, file:line) for inherit_defer
+        self.deferring = False  # reading the deferred classes
+        self.late = []  # file:line of each SEARCH_VARS operation read while deferring
+        self.search = []  # file:line of each SEARCH_VARS operation read
 
     def copy(self):
         s = Store(self.const)
@@ -214,9 +244,25 @@ class Store:
         s.qualified = {k: list(v) for k, v in self.qualified.items()}
         s.removes = {k: list(v) for k, v in self.removes.items()}
         s.anon = list(self.anon)
+        s.inherited = set(self.inherited)
+        s.deferred = list(self.deferred)
+        s.late = list(self.late)
+        s.search = list(self.search)
         return s
 
+    def touch(self, name, where):
+        """Records an operation on name (any form) for the patch search."""
+        if name.partition(":")[0].partition("_prepend")[0].partition("_append")[0] \
+                in SEARCH_VARS:
+            self.search.append((name, where))
+            if self.deferring:
+                self.late.append((name, where))
+
     def assign(self, name, op, val, where):
+        self.touch(name, where)
+        if op == ":=" and "${@" in val:
+            # := expands at once: the inline python runs while BitBake parses.
+            self.anon.append("%s (inline python in a := assignment)" % where)
         base, _, suffix = name.partition(":")
         if suffix:
             self.qualified.setdefault(base, []).append((suffix, where))
@@ -302,26 +348,132 @@ class Store:
 
 
 class Parser:
-    """Parses files into a Store, following require/include inside the
-    given trees and recording the ones outside them."""
+    """Parses files into a Store, following require/include/include_all and
+    inherit/inherit_defer inside the given trees. A file it cannot find or
+    choose, and a statement it does not interpret, is an UNKNOWN: BitBake
+    may read text the check never sees."""
 
     def __init__(self, trees, report):
         self.trees = trees
         self.report = report
         self.roots = trees.layer_roots()
 
-    def resolve(self, target, here):
-        if os.path.isabs(target):
-            cands = [target]
-        else:
-            cands = [os.path.join(os.path.dirname(here), target)]
-            cands += [os.path.join(r, target) for r in self.roots]
-        for c in cands:
-            if os.path.isfile(c) and self.trees.inside(c):
-                return c
-        return None
+    def unknown(self, msg):
+        self.report.add("UNKNOWN", "parse", msg)
 
-    def parse(self, path, store, layerdir=None, depth=0):
+    def pick(self, cands, what):
+        """(path, None) for the one file BitBake reads among same-named files
+        in different layers, (None, why) when they differ (the BBPATH order
+        that picks one is not established), (None, None) when there is none."""
+        found = [c for c in cands if os.path.isfile(c) and self.trees.inside(c)]
+        if not found:
+            return None, None
+        if len({sha256(p) for p in found}) > 1:
+            return None, ("%s and %s are different copies of %s, and which one BitBake reads "
+                          "depends on the BBPATH order, which the check does not establish"
+                          % (self.trees.show(found[0]), self.trees.show(found[1]), what))
+        return found[0], None
+
+    def resolve(self, target, here, kind="include"):
+        """([files BitBake reads], None), or (None, why not established).
+        include and require look in the including file's directory, then
+        along BBPATH; include_all reads the file from every BBPATH entry."""
+        if os.path.isabs(target):
+            if os.path.isfile(target) and self.trees.inside(target):
+                return [target], None
+            return None, "not in the given trees"
+        cands = [os.path.join(r, target) for r in self.roots]
+        if kind == "include_all":
+            found = [c for c in cands if os.path.isfile(c)]
+            if len(found) > 1:
+                return None, ("include_all reads each of %s in the BBPATH order, which the check "
+                              "does not establish" % ", ".join(self.trees.show(f) for f in found))
+            return (found, None) if found else (None, "not in the given trees")
+        local = os.path.join(os.path.dirname(here), target)
+        if os.path.isfile(local) and self.trees.inside(local):
+            return [local], None
+        found, why = self.pick(cands, target)
+        if found:
+            return [found], None
+        return None, why or "not in the given trees"
+
+    def resolve_class(self, name, classtype):
+        """(class file BitBake reads, None) or (None, why): classes-<type>/
+        along BBPATH first, then classes/, as BitBake's inherit looks."""
+        if os.path.isabs(name):
+            if os.path.isfile(name) and self.trees.inside(name):
+                return name, None
+            return None, "not in the given trees"
+        rels = [name] if name.endswith(".bbclass") else [
+            os.path.join(d, name + ".bbclass") for d in ("classes-" + classtype, "classes")]
+        for rel in rels:
+            found, why = self.pick([os.path.join(r, rel) for r in self.roots], rel)
+            if found or why:
+                return found, why
+        return None, Missing("no %s in the given trees" % " or ".join(rels))
+
+    def inherit(self, names, where, store, depth, defer, classtype):
+        try:
+            names = store.expand(names, where, ("inherit",))
+        except InputError as e:
+            self.unknown("%s: the class list is not resolved (%s); its classes are not read and "
+                         "can set any variable" % (where, e))
+            return
+        try:
+            later, _ = store.get("BB_DEFER_BBCLASSES")
+        except InputError as e:
+            self.unknown("%s: BB_DEFER_BBCLASSES is not resolved (%s), so when BitBake reads %s "
+                         "is not established" % (where, e, names))
+            later = None
+        later = (later or "").split()
+        for name in names.split():
+            if defer or name in later:
+                store.deferred.append((name, where))
+            else:
+                self.load_class(name, where, store, depth, classtype)
+
+    def load_class(self, name, where, store, depth, classtype, optional=False):
+        found, why = self.resolve_class(name, classtype)
+        if found is None:
+            if not optional or not isinstance(why, Missing):
+                self.unknown("%s: inherit %s is not read: %s; the class can set any variable"
+                             % (where, name, why))
+            return
+        real = os.path.realpath(found)
+        if real in store.inherited:
+            return
+        store.inherited.add(real)
+        self.parse(found, store, None, depth + 1, classtype)
+
+    def global_inherits(self, store):
+        """The classes BitBake inherits into every recipe after the
+        configuration: base (oe-core's when no given tree has one), then
+        INHERIT."""
+        self.load_class("base", "the base class", store, 0, "global", optional=True)
+        try:
+            names, where = store.get("INHERIT")
+        except InputError as e:
+            self.unknown("INHERIT is not resolved (%s); the global classes it names are not read "
+                         "and can set any variable" % e)
+            return
+        for name in (names or "").split():
+            self.load_class(name, where, store, 0, "global")
+
+    def finalize(self, store):
+        """Reads the deferred classes, as BitBake does after the recipe and
+        every bbappend."""
+        store.deferring = True
+        for _ in range(64):
+            if not store.deferred:
+                break
+            pending, store.deferred = store.deferred, []
+            for name, where in pending:
+                self.load_class(name, where, store, 0, "recipe")
+        store.deferring = False
+        if store.deferred:
+            raise InputError("inherit_defer chain longer than 64 rounds")
+
+    def parse(self, path, store, layerdir=None, depth=0, classtype="recipe"):
         if depth > 20:
             raise InputError("%s: include depth over 20" % self.trees.show(path))
         for kind, n, text in logical_lines(path):
@@ -332,23 +484,45 @@ class Parser:
                 continue
             m = INCLUDE.match(text)
             if m:
+                found = None
                 try:
                     target = store.expand(m.group(2), where, ("include",))
-                except InputError:
-                    target = None
-                found = self.resolve(target, path) if target else None
+                    found, why = self.resolve(target, path, m.group(1))
+                except InputError as e:
+                    why = str(e)
                 if found:
-                    self.parse(found, store, layerdir, depth + 1)
+                    for f in found:
+                        self.parse(f, store, layerdir, depth + 1, classtype)
                 else:
-                    self.report.add("INFO", "parse", "%s (%s at %s) is not in the given "
-                                    "trees; not read" % (m.group(2), m.group(1), where))
+                    self.unknown("%s (%s at %s) is not read: %s; it can set any variable"
+                                 % (m.group(2), m.group(1), where, why))
                 continue
-            m = re.match(r"^unset\s+(\S+)$", text)
+            m = INHERIT_STMT.match(text)
             if m:
+                self.inherit(m.group(2), where, store, depth, m.group(1) == "inherit_defer",
+                             classtype)
+                continue
+            m = ADDHANDLER.match(text)
+            if m:
+                store.anon.append("%s (addhandler %s)" % (where, m.group(1)))
+                continue
+            m = re.match(r"^unset\s+([^\s\[\]]+)$", text)
+            if m:
+                store.touch(m.group(1), where)
                 store.ops.setdefault(m.group(1), []).append(("unset", "", where))
                 continue
+            if INERT.match(text):
+                continue
             m = ASSIGN.match(text)
-            if not m or m.group("flag"):
+            if not m:
+                self.unknown("%s: a statement the check does not interpret (%s); it may set a "
+                             "variable" % (where, text))
+                continue
+            if m.group("flag"):
+                continue
+            if "${" in m.group("name").partition(":")[0]:
+                self.unknown("%s: the variable name is an expansion BitBake resolves after "
+                             "parsing, which the check does not (%s)" % (where, text))
                 continue
             val, quoted = unquote(m.group("val"))
             if not quoted:
@@ -399,15 +573,104 @@ def check_lock(report, sm, manifest):
                    "%s ends in %s; sm_tag %s equals manifest_tag" % (sm["sm_config_file"], cfg, sm["sm_tag"]))
 
 
-def check_layer_override(report, trees, root):
+def own_recipe_file(path):
+    return is_sm_recipe_file(path) or os.path.basename(os.path.dirname(path)) == PN
+
+
+def layer_scope(report, trees, parser, conf, root):
+    """The real paths of every file BitBake reads into the recipe from the
+    layer: its recipe files, what they include and inherit, and the classes
+    a configuration file of the layer INHERITs (BitBake inherits those into
+    every recipe), followed through the given trees. A file that cannot be
+    found or chosen is an UNKNOWN."""
+    def unknown(msg):
+        report.add("UNKNOWN", "layer-override", msg)
+
+    todo = []
+    for path in layer_files(root):
+        if own_recipe_file(path):
+            todo.append((path, "recipe"))
+        elif path.endswith((".conf", ".conf.template")):
+            for kind, n, text in logical_lines(path):
+                m = ASSIGN.match(text) if kind == "stmt" else None
+                if not m or m.group("flag"):
+                    continue
+                base, _, suffix = m.group("name").partition(":")
+                if base != "INHERIT" or "remove" in suffix.split(":"):
+                    continue
+                where = "%s:%d" % (trees.show(path), n)
+                try:
+                    names = conf.expand(unquote(m.group("val"))[0], where, ("INHERIT",)).split()
+                except InputError as e:
+                    unknown("%s: INHERIT is not resolved (%s); BitBake inherits the classes it "
+                            "names into %s and the check does not read them" % (where, e, PN))
+                    continue
+                for name in names:
+                    found, why = parser.resolve_class(name, "global")
+                    if found:
+                        todo.append((found, "global"))
+                    else:
+                        unknown("%s: INHERIT %s is not read: %s; BitBake inherits it into %s"
+                                % (where, name, why, PN))
+    scope = set()
+    while todo:
+        path, ctype = todo.pop(0)
+        real = os.path.realpath(path)
+        if real in scope:
+            continue
+        scope.add(real)
+        for kind, n, text in logical_lines(path):
+            if kind != "stmt":
+                continue
+            where = "%s:%d" % (trees.show(path), n)
+            m = INCLUDE.match(text)
+            if m:
+                found = None
+                try:
+                    found, why = parser.resolve(conf.expand(m.group(2), where, ("include",)),
+                                                path, m.group(1))
+                except InputError as e:
+                    why = str(e)
+                for f in found or ():
+                    todo.append((f, ctype))
+                if not found:
+                    unknown("%s: %s %s is not read: %s; BitBake reads it into %s"
+                            % (where, m.group(1), m.group(2), why, PN))
+                continue
+            m = INHERIT_STMT.match(text)
+            if not m:
+                continue
+            try:
+                names = conf.expand(m.group(2), where, ("inherit",)).split()
+            except InputError as e:
+                unknown("%s: the class list is not resolved (%s); BitBake reads the classes "
+                        "into %s" % (where, e, PN))
+                continue
+            for name in names:
+                found, why = parser.resolve_class(name, ctype)
+                if found:
+                    todo.append((found, ctype))
+                else:
+                    unknown("%s: inherit %s is not read: %s; BitBake reads it into %s"
+                            % (where, name, why, PN))
+    return scope
+
+
+def check_layer_override(report, trees, root, parser, conf):
     """FAIL on any line of platform-image/ that pins the System Manager
-    differently; INFO every line that touches the recipe."""
+    differently, with every file the recipe reads from it (includes,
+    inherited classes, classes its configuration INHERITs) held to the
+    recipe's rules; INFO every line that touches the recipe."""
     bad = 0
     bbappends = []
-    for path in layer_files(root):
+    scope = layer_scope(report, trees, parser, conf, root)
+    files = layer_files(root)
+    listed = {os.path.realpath(p) for p in files}
+    files += sorted(p for p in scope if p not in listed)
+    for path in files:
         shown = trees.show(path)
-        recipe = is_sm_recipe_file(path) or os.path.basename(os.path.dirname(path)) == PN
-        if recipe and path.endswith(".bbappend"):
+        recipe = own_recipe_file(path) or os.path.realpath(path) in scope
+        if own_recipe_file(path) and path.endswith(".bbappend"):
             bbappends.append(path)
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (shown, n)
@@ -415,6 +678,14 @@ def check_layer_override(report, trees, root):
                 report.add("FAIL", "layer-override", "%s anonymous python for %s (%s); bitbake "
                            "runs it at parse time and it can set any pin, and the check does "
                            "not evaluate python" % (where, PN, text))
+                bad += 1
+                continue
+            im = ASSIGN.match(text) if kind == "stmt" else None
+            if kind == "stmt" and recipe and (ADDHANDLER.match(text) or (
+                    im and im.group("op") == ":=" and "${@" in im.group("val"))):
+                report.add("FAIL", "layer-override", "%s python that runs at parse time for %s "
+                           "(%s); it can set any pin, and the check does not evaluate python"
+                           % (where, PN, text))
                 bad += 1
                 continue
             m = ASSIGN.match(text) if kind == "stmt" else None
@@ -456,50 +727,122 @@ def check_layer_override(report, trees, root):
     if not bad:
         report.add("PASS", "layer-override", "no file under %s/ sets SRCREV, SRCBRANCH, a "
                    "replacement SRC_URI, PV, PREFERRED_VERSION_%s, SYSTEM_MANAGER_CONFIG or "
-                   "SYSTEM_MANAGER_MONITOR_MODE for %s, and no %s file of it holds anonymous python"
-                   % (LAYER_DIR, PN, PN, PN))
+                   "SYSTEM_MANAGER_MONITOR_MODE for %s, and no %s file of it, nor a file it "
+                   "includes or inherits or a class its configuration INHERITs, holds python "
+                   "that runs at parse time" % (LAYER_DIR, PN, PN, PN))
     return bbappends
 
 
-def fep_tokens(trees, path):
+def fep_tokens(trees, parser, store, path):
     """FILESEXTRAPATHS as the bbappend leaves it: (None, None) when it never
     sets it, (tokens, None) with the value split the way base_set_filespath
     splits it, PRIOR standing for the value it had before the bbappend (the
     recipe's, the configuration's and other bbappends'), or (None, why) for
     a form the check does not resolve. := and = replace, .= =. += =+ apply
     in place, :prepend and :append (and the old _prepend and _append) apply
-    after every other operation, the last :prepend first."""
+    after every other operation, the last :prepend first. The files the
+    bbappend includes are read in place, in parse order, with THISDIR their
+    own directory; a file it cannot read, a class that sets either variable,
+    FILESPATH itself and an unset leave the value unresolved."""
+    st = {"base": [MARK], "pre": [], "post": [], "touched": False}
+    why = fep_walk(trees, parser, store, path, st, 0)
+    if why is not None:
+        return None, why
+    if not st["touched"]:
+        return None, None
+    value = "".join(st["pre"] + st["base"] + st["post"]).replace("__default:", "")
+    return [PRIOR if MARK in t else t for t in value.split(":") if t != ""], None
+
+
+def search_var(name):
+    """(SEARCH_VARS member or None, override suffix) for a variable name;
+    the old _prepend and _append forms read as :prepend and :append."""
+    var, _, suffix = name.partition(":")
+    for sv in SEARCH_VARS:
+        if var == sv:
+            return sv, suffix
+        if var in (sv + "_prepend", sv + "_append"):
+            return sv, ":".join([var[len(sv) + 1:]] + ([suffix] if suffix else []))
+    return None, suffix
+
+
+def fep_walk(trees, parser, store, path, st, depth):
+    """Applies path's FILESEXTRAPATHS operations to st, following its
+    includes; None, or why the value is not resolved."""
+    if depth > 20:
+        return "%s: include depth over 20" % trees.show(path)
     here = os.path.dirname(path)
-    base, pre, post = [MARK], [], []
-    touched = False
     for kind, n, text in logical_lines(path):
+        if kind != "stmt":
+            continue
+        where = "%s:%d" % (trees.show(path), n)
+        m = INCLUDE.match(text)
+        if m:
+            found = None
+            try:
+                found, why = parser.resolve(store.expand(m.group(2), where, ("include",)), path,
+                                            m.group(1))
+            except InputError as e:
+                why = str(e)
+            if not found:
+                return ("%s: %s %s is not read (%s), and it can set FILESEXTRAPATHS or FILESPATH"
+                        % (where, m.group(1), m.group(2), why))
+            for f in found:
+                why = fep_walk(trees, parser, store, f, st, depth + 1)
+                if why is not None:
+                    return why
+            continue
+        m = INHERIT_STMT.match(text)
+        if m:
+            try:
+                names = store.expand(m.group(2), where, ("inherit",)).split()
+            except InputError as e:
+                return ("%s: the class list is not resolved (%s), and a class can set "
+                        "FILESEXTRAPATHS or FILESPATH" % (where, e))
+            for name in names:
+                found, why = parser.resolve_class(name, "recipe")
+                if not found:
+                    return ("%s: inherit %s is not read (%s), and it can set FILESEXTRAPATHS or "
+                            "FILESPATH" % (where, name, why))
+                scratch = {"base": [MARK], "pre": [], "post": [], "touched": False}
+                why = fep_walk(trees, parser, store, found, scratch, depth + 1)
+                if why is not None:
+                    return why
+                if scratch["touched"]:
+                    return ("%s: class %s sets FILESEXTRAPATHS; where its operations fall (once "
+                            "per recipe, deferred or not) is not resolved"
+                            % (where, trees.show(found)))
+            continue
+        m = re.match(r"^unset\s+([^\s\[\]]+)$", text)
+        if m and search_var(m.group(1))[0]:
+            return "%s: %s: an unset of the search path the check does not resolve" % (where, text)
         m = ASSIGN.match(text) if kind == "stmt" else None
         if not m or m.group("flag"):
             continue
         name = m.group("name")
-        for old in ("prepend", "append"):
-            if name == FEP + "_" + old:
-                name = FEP + ":" + old
-        var, _, suffix = name.partition(":")
-        if var != FEP:
+        var, suffix = search_var(name)
+        if var is None:
             continue
-        touched = True
-        where = "%s:%d" % (trees.show(path), n)
         op = m.group("op")
+        if var != FEP:
+            return ("%s: %s %s sets the search path itself, which the check does not resolve"
+                    % (where, name, op))
+        st["touched"] = True
         val, _ = unquote(m.group("val"))
         val = val.replace("${THISDIR}", here)
         if "${" in val:
-            return None, "%s: %s %s %s: the check does not expand it" % (where, name, op, val)
+            return "%s: %s %s %s: the check does not expand it" % (where, name, op, val)
+        base = st["base"]
         if suffix in ("prepend", "append") and op in ("=", ":="):
             if suffix == "prepend":
-                pre.insert(0, val)
+                st["pre"].insert(0, val)
             else:
-                post.append(val)
+                st["post"].append(val)
         elif suffix:
-            return None, ("%s: %s %s: an override-qualified, :remove or combined form the "
-                          "check does not resolve" % (where, name, op))
+            return ("%s: %s %s: an override-qualified, :remove or combined form the "
+                    "check does not resolve" % (where, name, op))
         elif op in ("=", ":="):
-            base = [val]
+            st["base"] = [val]
         elif op == ".=":
             base.append(val)
         elif op == "=.":
@@ -507,14 +850,11 @@ def fep_tokens(trees, path):
         elif op == "+=":
             base += [" ", val]
         elif op == "=+":
-            base = [val, " "] + base
+            st["base"] = [val, " "] + base
         elif MARK in base:
-            return None, ("%s: %s %s takes effect only if FILESEXTRAPATHS is not set before "
-                          "the bbappend, which the check does not establish" % (where, name, op))
-    if not touched:
-        return None, None
-    value = "".join(pre + base + post).replace("__default:", "")
-    return [PRIOR if MARK in t else t for t in value.split(":") if t != ""], None
+            return ("%s: %s %s takes effect only if FILESEXTRAPATHS is not set before "
+                    "the bbappend, which the check does not establish" % (where, name, op))
+    return None
 
 
 def override_copies(dirs, name):
@@ -634,7 +974,7 @@ def image_only_reason(root, path):
         ", ".join(targets) or "no file")
 
 
-def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed):
+def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed, parser, store):
     """pv: the version of the recipe the image builds (the meta-imx recipe's
     file name), or None when it is not known; a bbappend's patches count as
     carried only when BitBake reads the bbappend (gate: BBFILES,
@@ -644,6 +984,11 @@ def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed)
     gone, unknown = removed
     carried = {}
     read = []
+
+    def reads(bba):
+        stem = os.path.basename(bba)[:-len(".bbappend")]
+        return gate.why_not(bba) is None and (stem == PN + "_%" or (
+            pv is not None and applies(bba, pv)))
     for bba in bbappends:
         excluded = gate.why_not(bba)
         if excluded is not None:
@@ -659,11 +1004,21 @@ def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed)
                        "carried: %s" % (trees.show(bba), why))
             continue
         read.append(bba)
+    # Every bbappend BitBake reads for the recipe, in any tree, can move the
+    # search path, not only the layer's.
     contributors = []
-    for bba in read:
-        tokens, why = fep_tokens(trees, bba)
+    for bba in sorted(set(read) | {p for p in sm_bbappends(trees) if reads(p)}):
+        tokens, why = fep_tokens(trees, parser, store, bba)
         if tokens is not None or why is not None:
             contributors.append((bba, tokens, why))
+    fp = [w for name, w in store.search if search_var(name)[0] == "FILESPATH"]
+    if fp:
+        contributors.append((None, None, "FILESPATH is set at %s, which replaces the search "
+                             "path the check resolves" % fp[0]))
+    if store.late:
+        contributors.append((None, None, "%s sets %s after every bbappend (a deferred class), "
+                             "which the check does not resolve" % (store.late[0][1],
+                                                                    store.late[0][0])))
     for bba in read:
         for where, p, item, why in bbappend_patches(trees, bba, contributors):
             if why is not None:
@@ -717,6 +1072,7 @@ def glob_match(pattern, path):
 def recipe_pv(trees, path, parser):
     store = Store()
     parser.parse(path, store)
+    parser.finalize(store)
     pv, where = store.get("PV") if store.has("PV") else (None, None)
     if pv:
         return pv, where
@@ -992,6 +1348,7 @@ def read_confs(report, trees, parser, root, machine_conf):
         parser.parse(distro, conf)
     else:
         report.add("INFO", "parse", "no distro conf %s; not read" % DISTRO_CONF)
+    parser.global_inherits(conf)
     return conf
 
 
@@ -1040,6 +1397,7 @@ def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
             report.add("INFO", "parse", "bbappend %s applied after %s"
                        % (trees.show(p), trees.show(recipe)))
             parser.parse(p, store)
+        parser.finalize(store)
         srcrev, where = store.get("SRCREV")
         if srcrev == sm["sm_commit"]:
             report.add("PASS", "srcrev", "SRCREV %s (%s) equals sm_commit" % (srcrev, where))
@@ -1095,6 +1453,8 @@ def main(argv):
     ap.add_argument("--tree-only", action="store_true", help="the in-tree checks only")
     ap.add_argument("--strict-delta", action="store_true",
                     help="a system-manager patch the image does not carry is a FAIL")
+    ap.add_argument("--strict", action="store_true",
+                    help="an UNKNOWN (a file not read, a form not resolved) exits 1 too")
     args = ap.parse_args(argv)
     if args.tree_only == bool(args.meta_imx):
         ap.error("give --meta-imx DIR or --tree-only (one of them)")
@@ -1115,11 +1475,11 @@ def main(argv):
         sm = read_lock(os.path.join(root, SM_LOCK), LOCK_KEYS)
         manifest = read_lock(os.path.join(root, MANIFEST_LOCK), MANIFEST_KEYS)
         check_lock(report, sm, manifest)
-        bbappends = check_layer_override(report, trees, root)
         parser = Parser(trees, report)
         machine_conf = os.path.join(os.path.realpath(args.meta_imx), MACHINE_DIR,
                                     manifest["machine"] + ".conf") if args.meta_imx else None
         conf = read_confs(report, trees, parser, root, machine_conf)
+        bbappends = check_layer_override(report, trees, root, parser, conf)
         gate = ReadGate(trees, parser, conf)
         pv = store = None
         if args.meta_imx:
@@ -1137,13 +1497,14 @@ def main(argv):
             for p in sm_bbappends(trees):
                 if gate.why_not(p) is None:
                     parser.parse(p, store)
+            parser.finalize(store)
         check_image_delta(report, trees, root, bbappends, args.strict_delta, pv, gate,
-                          src_uri_removed(store))
+                          src_uri_removed(store), parser, store)
     except (InputError, OSError) as e:
         print("sm-recipe-pins: %s" % e, file=sys.stderr)
         return 2
-    print("SUMMARY sm-recipe-pins: %s" % ("FAIL" if report.failed else "PASS"))
-    return 1 if report.failed else 0
+    print("SUMMARY sm-recipe-pins: %s" % report.summary())
+    return 1 if report.failed or (report.unknown and args.strict) else 0
 
 
 if __name__ == "__main__":
