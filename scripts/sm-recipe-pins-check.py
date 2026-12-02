@@ -1112,7 +1112,11 @@ class ReadGate:
             try:
                 _, st = layer_info(trees, parser, self.cache, os.path.join(lr, "conf", "x"))
                 cols, _ = st.get("BBFILE_COLLECTIONS")
-            except InputError:
+            except InputError as e:
+                # Its collections are not known, so a BBFILES_DYNAMIC entry
+                # that names one cannot be decided either way.
+                self.parser.unknown("the collections of %s are not known: %s"
+                                    % (trees.show(os.path.join(lr, "conf", "layer.conf")), e))
                 continue
             self.collections.update((cols or "").split())
         val, where = conf.get("BBMASK")
@@ -1195,19 +1199,21 @@ def src_uri_removed(store):
 
 def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have_fsl, gate):
     if not have_fsl:
-        report.add("INFO", "recipe-selection", "not run: needs --meta-freescale too")
+        report.add("UNKNOWN", "recipe-selection", "not run: needs --meta-freescale too, so "
+                   "which recipe BitBake selects is not established")
         return
     cache = {}
     collections = set()
+    missing = []
     for lr in parser.roots:
         try:
             _, st = layer_info(trees, parser, cache, os.path.join(lr, "conf", "x"))
             cols, _ = st.get("BBFILE_COLLECTIONS")
             collections.update((cols or "").split())
-        except InputError:
-            continue
+        except InputError as e:
+            missing.append("the collections of %s are not known (%s)"
+                           % (trees.show(os.path.join(lr, "conf", "layer.conf")), e))
     cands = []
-    missing = []
     for label, troot in trees.trees:
         top = os.path.join(troot, LAYER_DIR) if label == "repo" else troot
         for dirpath, dirnames, filenames in os.walk(top):
@@ -1219,7 +1225,11 @@ def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have
     for c in cands:
         masked = gate.masked(c)
         if masked is not None:
-            report.add("INFO", "recipe-selection", "%s is not parsed: %s" % (trees.show(c), masked))
+            # A configuration file the check does not read can set BBMASK
+            # again, so a recipe left out is not certified absent.
+            report.add("UNKNOWN", "recipe-selection", "%s is left out as not parsed: %s; a "
+                       "configuration file the check does not read can change that"
+                       % (trees.show(c), masked))
             continue
         pv, pv_where = recipe_pv(trees, c, parser)
         lr, st = layer_info(trees, parser, cache, c)
@@ -1259,12 +1269,14 @@ def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have
                         cond = ("!" if neg else "") + col
                     break
         if cond is False:
-            report.add("INFO", "recipe-selection", "%s is not parsed (its dynamic layer's "
-                       "collection is absent)" % trees.show(c))
+            report.add("UNKNOWN", "recipe-selection", "%s is left out as not parsed (its "
+                       "BBFILES_DYNAMIC entry excludes it, %s); a configuration file the check "
+                       "does not read can change that" % (trees.show(c), dyn_where))
             continue
         if cond is None:
-            report.add("INFO", "recipe-selection", "%s matches no BBFILES entry of %s; "
-                       "not parsed" % (trees.show(c), conf))
+            report.add("UNKNOWN", "recipe-selection", "%s matches no BBFILES entry of %s and "
+                       "is left out as not parsed; a configuration file the check does not "
+                       "read can add one" % (trees.show(c), conf))
             continue
         how = "parsed" if cond is True else (
             "parsed only when collection %s is in BBLAYERS (BBFILES_DYNAMIC, %s); no "
@@ -1288,7 +1300,8 @@ def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have
     else:
         report.add("INFO", "recipe-selection", "%s = %s (%s)" % (var, pref, pref_where))
     if missing:
-        report.add("INFO", "recipe-selection", "selection not settled: %s" % "; ".join(missing))
+        report.add("UNKNOWN", "recipe-selection", "selection not settled: %s"
+                   % "; ".join(missing))
         return
     unknown = sorted({e[3] for e in entries if e[3] is not True})
     outcomes = {}
@@ -1305,7 +1318,7 @@ def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have
         ties = [e for e in active if (e[2], vkey(e[1])) == (best[2], vkey(best[1]))]
         outcomes.setdefault(best[0] if len(ties) == 1 else "tie", []).append(present)
     if len(outcomes) != 1 or None in outcomes or "tie" in outcomes:
-        report.add("INFO", "recipe-selection", "selection not settled: it depends on %s"
+        report.add("UNKNOWN", "recipe-selection", "selection not settled: it depends on %s"
                    % (", ".join("collection " + u.lstrip("!") for u in unknown)
                       or "recipes of equal priority and version"))
         return
@@ -1347,7 +1360,7 @@ def read_confs(report, trees, parser, root, machine_conf):
     if os.path.isfile(distro):
         parser.parse(distro, conf)
     else:
-        report.add("INFO", "parse", "no distro conf %s; not read" % DISTRO_CONF)
+        report.add("UNKNOWN", "parse", "no distro conf %s; not read" % DISTRO_CONF)
     parser.global_inherits(conf)
     return conf
 
@@ -1391,8 +1404,9 @@ def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
                 continue
             excluded = gate.why_not(p)
             if excluded is not None:
-                report.add("INFO", "parse", "bbappend %s not applied: BitBake never reads it: %s"
-                           % (trees.show(p), excluded))
+                report.add("UNKNOWN", "parse", "bbappend %s not applied: BitBake does not read "
+                           "it: %s; a configuration file the check does not read can change "
+                           "that" % (trees.show(p), excluded))
                 continue
             report.add("INFO", "parse", "bbappend %s applied after %s"
                        % (trees.show(p), trees.show(recipe)))
@@ -1425,7 +1439,8 @@ def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
                        "it cannot vouch for the values above" % where)
         cfg_store = store
     else:
-        report.add("INFO", "srcrev", "not run: no single meta-imx recipe")
+        report.add("UNKNOWN", "srcrev", "not run: no single meta-imx recipe, so SRCREV and "
+                   "SYSTEM_MANAGER_MONITOR_MODE are not checked")
         cfg_store = conf
     if os.path.isfile(machine_conf):
         cfg, cwhere = cfg_store.get("SYSTEM_MANAGER_CONFIG")
