@@ -52,7 +52,20 @@ read as if all were in `BBLAYERS` (BitBake reads them before the machine and dis
 plain `=` there beats a recipe's `?=` or `??=` default); then the machine conf (`meta-imx-bsp/conf/machine/<machine>.conf`) and
 the files it requires, then the image's distro conf `platform-image/conf/distro/trusted-imx95.conf`.
 The recipe store is a copy of that, then the recipe, then every bbappend whose name matches the
-recipe's version, in the given trees and under `platform-image/`.
+recipe's version, in the given trees and under `platform-image/`, and that BitBake reads.
+
+BitBake reads a bbappend only when its own layer's `BBFILES` matches it, or a `BBFILES_DYNAMIC`
+entry does whose collection a `layer.conf` read declares, and no `BBMASK` entry masks it. `BBMASK`
+is taken from the confs above (layer confs, machine conf, distro conf). Each entry is a regular
+expression searched in the file's path, as BitBake does, and it masks recipes and bbappends alike.
+A bbappend BitBake does not read is neither applied nor credited; the INFO line says why.
+
+`SRC_URI:remove` is recorded from every file the recipe store reads, wherever it is: a layer
+conf, the machine or distro conf, the recipe or its includes, or any bbappend applied. With
+`--tree-only` (no recipe), every `imx-system-manager` bbappend BitBake reads counts. A
+`:remove` scoped to another recipe (`pn-<other>`) is skipped. BitBake drops every word of the final
+`SRC_URI` equal to a removed word, so a patch whose `SRC_URI` item is removed is not credited. A
+`:remove` value the check cannot expand credits no patch at all.
 
 ## Checks
 
@@ -78,10 +91,12 @@ In-tree checks (always run):
 - **image-delta**: for each `system-manager/patches/*.patch`, PASS if a bbappend adds a patch with
   the same SHA-256 (any name), else INFO. With `--strict-delta` it is a FAIL. A bbappend patch is
   found through `FILESEXTRAPATHS` (with `${THISDIR}`), then `files/` and `imx-system-manager/`
-  beside it. A missing file is exit 2. Only a bbappend that applies to the recipe the image builds
-  counts: `imx-system-manager_%.bbappend`, or one whose version matches the meta-imx recipe's file
+  beside it. A missing file is exit 2. Only a bbappend that BitBake reads (`BBFILES`,
+  `BBFILES_DYNAMIC`, `BBMASK`, above) and that applies to the recipe the image builds counts:
+  `imx-system-manager_%.bbappend`, or one whose version matches the meta-imx recipe's file
   name. Any other bbappend gets an INFO saying its patches are not counted as carried; with
   `--tree-only` the recipe's version is not known, so a versioned bbappend never counts there.
+  A patch that a `SRC_URI:remove` takes out (above) is not counted either.
   Each image-only patch gets an INFO with a one-line reason
   that cites the `scripts/sm-build.sh` lines the script finds when it runs.
 
@@ -100,7 +115,8 @@ Recipe checks (with `--meta-imx`):
   requires or the bbappends applied to it. The values above cannot be vouched for past it.
 - **recipe-selection** (with `--meta-freescale` too):
   - It lists every `imx-system-manager_*.bb` in the trees and under `platform-image/`, with its
-    `PV` (from the file, else the file name).
+    `PV` (from the file, else the file name). A recipe a `BBMASK` entry masks is left out, with an
+    INFO naming the entry.
   - For each, it gives the layer's collection and `BBFILE_PRIORITY_<collection>`, and whether
     `BBFILES` or `BBFILES_DYNAMIC` parses it.
   - It reads `PREFERRED_VERSION_imx-system-manager` from the machine and distro confs and the
@@ -169,8 +185,9 @@ Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the recipe checks pass:
 - `SYSTEM_MANAGER_MONITOR_MODE` is 2, from the include's weak default.
 - The platform-image layer overrides none of them.
 
-That read predates three rules: the layer confs read first, the anonymous python FAIL and the
-bbappend version match. It has not been repeated with them.
+That read predates five rules: the layer confs read first, the anonymous python FAIL, the
+bbappend version match, the `BBFILES`/`BBMASK` gate on recipes and bbappends, and
+`SRC_URI:remove`. It has not been repeated with them.
 
 **Recipe selection.** BitBake selects meta-imx's `imx-system-manager_2026q3.bb`:
 

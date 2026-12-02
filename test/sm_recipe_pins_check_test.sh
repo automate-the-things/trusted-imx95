@@ -190,6 +190,44 @@ run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$
 check "a bbappend for the version the image builds carries its patch" 0 \
 	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route"
 
+# A bbappend BitBake never reads carries nothing: outside the layer's BBFILES.
+fresh carry-unread
+p3=("$T"/repo/system-manager/patches/0003-*.patch)
+d=$T/repo/platform-image/recipes-bsp/imx-system-manager/unread
+mkdir -p "$d/files"
+cp "${p3[0]}" "$d/files/0100-carried.patch"
+w "$d/imx-system-manager_%.bbappend" 'SRC_URI += "file://0100-carried.patch"'
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a bbappend outside the layer's BBFILES carries nothing" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"unread/imx-system-manager_%.bbappend: the patches it adds are not counted as carried: BitBake never reads it: no BBFILES entry of platform-image/conf/layer.conf matches it"
+
+# Nor one under BBMASK.
+fresh carry-masked
+p3=("$T"/repo/system-manager/patches/0003-*.patch)
+cp "${p3[0]}" "$T/repo/platform-image/recipes-bsp/imx-system-manager/files/0100-carried.patch"
+printf '%s\n' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+printf '%s\n' 'BBMASK += "/platform-image/recipes-bsp/imx-system-manager/"' >>"$T/repo/platform-image/conf/distro/trusted-imx95.conf"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a bbappend under BBMASK carries nothing" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"$bba: the patches it adds are not counted as carried: BitBake never reads it: BBMASK entry /platform-image/recipes-bsp/imx-system-manager/"
+
+# A SRC_URI:remove in another layer's bbappend takes the carried copy out.
+fresh carry-removed
+p3=("$T"/repo/system-manager/patches/0003-*.patch)
+cp "${p3[0]}" "$T/repo/platform-image/recipes-bsp/imx-system-manager/files/0100-carried.patch"
+printf '%s\n' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+w "$T/meta-imx/$rdir/imx-system-manager_%.bbappend" 'SRC_URI:remove = "file://0100-carried.patch"'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "a SRC_URI:remove in another layer uncredits the patch" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"is not counted as carried: SRC_URI:remove at meta-imx:$rdir/imx-system-manager_%.bbappend:1 takes file://0100-carried.patch out"
+w "$T/meta-imx/$rdir/imx-system-manager_%.bbappend" 'SRC_URI:remove:pn-imx-oei = "file://0100-carried.patch"'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale"
+check "a SRC_URI:remove scoped to another recipe leaves the patch carried" 0 \
+	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route"
+
 # FAIL mutants.
 fresh srcrev-inc
 printf '%s\n' "SRCREV = \"$other\"" >>"$T/meta-imx/$rdir/$inc"
@@ -288,6 +326,15 @@ full
 check "a higher-priority meta-freescale recipe fails" 1 \
 	"FAIL recipe-selection: bitbake selects meta-freescale:recipes-bsp/imx-system-manager/imx-system-manager_2026q4.bb" \
 	"not the meta-imx recipe meta-imx:$rdir/imx-system-manager_2026q3.bb"
+
+fresh select-masked
+w "$T/meta-freescale/recipes-bsp/imx-system-manager/imx-system-manager_2026q4.bb" \
+	"SRCREV = \"$other\""
+printf '%s\n' 'BBMASK += "meta-imx-bsp/recipes-bsp/imx-system-manager/imx-system-manager_2026q3.bb"' >>"$T/repo/platform-image/conf/distro/trusted-imx95.conf"
+full
+check "a BBMASK on the meta-imx recipe hands selection to meta-freescale and fails" 1 \
+	"INFO recipe-selection: meta-imx:$rdir/imx-system-manager_2026q3.bb is not parsed: BBMASK entry" \
+	"FAIL recipe-selection: bitbake selects meta-freescale:recipes-bsp/imx-system-manager/imx-system-manager_2026q4.bb"
 
 fresh unsettled
 printf '%s\n' 'BBFILE_PRIORITY_freescale-layer = "9"' >>"$T/meta-freescale/conf/layer.conf"
