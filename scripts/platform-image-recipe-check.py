@@ -235,18 +235,38 @@ def parse_file(recipe, path, seen):
         raise Unreadable(where, f"a line the check cannot read: {stripped[:80]}")
 
 
+class Prefix:
+    """The recipe as BitBake sees it at one assignment: only the assignments
+    before it, for := (immediate expansion)."""
+
+    def __init__(self, recipe, upto):
+        self.names = recipe.names
+        self.infos = recipe.infos
+        self.assigns = recipe.assigns[:upto]
+
+
+def immediate(recipe, idx, a, context):
+    """a.value expanded at assignment idx, as := does: from the values set
+    before it. A reference not set yet stays literal, as in BitBake, and is
+    expanded (and reported) later with the rest of the value."""
+    return expand(Prefix(recipe, idx), a.value, a.where, context, unexpanded=set())
+
+
 def segments(recipe, var):
     """The (text, Assign) pieces of var's value in this recipe, or None when
-    the recipe never sets it. Overrides other than append/prepend are left out."""
+    the recipe never sets it. Overrides other than append/prepend are left out.
+    A := piece is already expanded from the values set before it. The pieces
+    join with no added separator; += and =+ carry their own space."""
     base = None
     weak = None
     pre = []
     app = []
-    for a in recipe.assigns:
+    for idx, a in enumerate(recipe.assigns):
         if a.var != var or a.flag is not None:
             continue
+        value = immediate(recipe, idx, a, var) if a.op == ":=" else a.value
         if not a.overrides:
-            seg = (a.value, a)
+            seg = (value, a)
             if a.op in ("=", ":="):
                 base = [seg]
             elif a.op == "?=":
@@ -255,15 +275,16 @@ def segments(recipe, var):
             elif a.op == "??=":
                 weak = [seg]
             elif a.op in ("+=", ".="):
+                # BitBake reads the current value without the weak default.
                 sep = " " if a.op == "+=" else ""
-                base = (base or weak or []) + [(sep + a.value, a)]
+                base = (base or []) + [(sep + value, a)]
             else:  # =+ and =.
                 sep = " " if a.op == "=+" else ""
-                base = [(a.value + sep, a)] + (base or weak or [])
+                base = [(value + sep, a)] + (base or [])
         elif a.overrides == ["append"]:
-            app.append((a.value, a))
+            app.append((value, a))
         elif a.overrides == ["prepend"]:
-            pre.insert(0, (a.value, a))
+            pre.insert(0, (value, a))
     if base is None:
         base = weak
     if base is None and not pre and not app:
@@ -279,11 +300,36 @@ def plain_value(recipe, var):
 
 
 def flag_value(recipe, var, flag):
+    """var[flag]'s value after every assignment, as an Assign that carries the
+    last assignment's location; None when the recipe never sets it. Each
+    operator keeps BitBake's meaning (bitbake/lib/bb/parse/ast.py, DataNode):
+    ?= sets only an unset flag, := expands at once, += =+ .= =. join the
+    current value, and ??= on a flag is a plain set."""
     value = None
-    for a in recipe.assigns:
-        if a.var == var and a.flag == flag and not a.overrides:
-            value = a
-    return value
+    last = None
+    for idx, a in enumerate(recipe.assigns):
+        if a.var != var or a.flag != flag or a.overrides:
+            continue
+        if a.op == "?=":
+            if value is not None:
+                continue
+            value = a.value
+        elif a.op == ":=":
+            value = immediate(recipe, idx, a, f"{var}[{flag}]")
+        elif a.op == "+=":
+            value = f"{value or ''} {a.value}"
+        elif a.op == "=+":
+            value = f"{a.value} {value or ''}"
+        elif a.op == ".=":
+            value = f"{value or ''}{a.value}"
+        elif a.op == "=.":
+            value = f"{a.value}{value or ''}"
+        else:  # = and ??=
+            value = a.value
+        last = a
+    if last is None:
+        return None
+    return Assign(var, [], flag, "=", value, last.where)
 
 
 def expand(recipe, text, where, context, depth=0, unexpanded=None):
@@ -332,13 +378,28 @@ def split_entry(entry):
     return scheme, body, params
 
 
-def src_entries(recipe):
-    """[(entry, Assign)] of SRC_URI, expanded."""
+def joined(recipe, var, sep, expanded=True):
+    """[(item, Assign)] of var's value (expanded unless told not to) split on
+    sep (None: white space). The pieces are joined first, as BitBake joins
+    them, so a piece with no separator runs into its neighbour's item; each
+    item carries the assignment its first character came from."""
+    text = ""
+    spans = []  # (start, end, Assign)
+    for piece, a in segments(recipe, var) or []:
+        start = len(text)
+        text += expand(recipe, piece, a.where, var) if expanded else piece
+        spans.append((start, len(text), a))
     out = []
-    for text, a in segments(recipe, "SRC_URI") or []:
-        for entry in expand(recipe, text, a.where, "SRC_URI").split():
-            out.append((entry, a))
+    pattern = r"\S+" if sep is None else "[^" + re.escape(sep) + "]+"
+    for m in re.finditer(pattern, text):
+        owner = next(a for s, e, a in spans if s <= m.start() < e)
+        out.append((m.group(0), owner))
     return out
+
+
+def src_entries(recipe):
+    """[(entry, Assign)] of SRC_URI, expanded and joined before it is split."""
+    return joined(recipe, "SRC_URI", None)
 
 
 class Checker:
@@ -358,12 +419,10 @@ class Checker:
 
     def search_dirs(self, recipe):
         dirs = []
-        fep = segments(recipe, "FILESEXTRAPATHS")
-        for text, a in fep or []:
-            for d in expand(recipe, text, a.where, "FILESEXTRAPATHS").split(":"):
-                d = d.strip()
-                if d and d != "__default":
-                    dirs.append(os.path.normpath(d))
+        for d, _ in joined(recipe, "FILESEXTRAPATHS", ":"):
+            d = d.strip()
+            if d and d != "__default":
+                dirs.append(os.path.normpath(d))
         if not recipe.is_append:
             here = os.path.dirname(recipe.path)
             for b in FILESPATH_BASES:
@@ -521,16 +580,15 @@ class Checker:
             return
         bad = 0
         count = 0
-        for text, a in segs:
-            for entry in expand(recipe, text, a.where, "LIC_FILES_CHKSUM").split():
-                count += 1
-                _, body, params = split_entry(entry)
-                md5 = params.get("md5")
-                sha = params.get("sha256")
-                if not ((md5 and HEX32.match(md5)) or (sha and HEX64.match(sha))):
-                    bad += 1
-                    self.emit("FAIL", "licence", recipe.rel,
-                              f"LIC_FILES_CHKSUM entry {body} ({a.where}) has no md5= or sha256= checksum")
+        for entry, a in joined(recipe, "LIC_FILES_CHKSUM", None):
+            count += 1
+            _, body, params = split_entry(entry)
+            md5 = params.get("md5")
+            sha = params.get("sha256")
+            if not ((md5 and HEX32.match(md5)) or (sha and HEX64.match(sha))):
+                bad += 1
+                self.emit("FAIL", "licence", recipe.rel,
+                          f"LIC_FILES_CHKSUM entry {body} ({a.where}) has no md5= or sha256= checksum")
         if not count:
             bad += 1
             self.emit("FAIL", "licence", recipe.rel, f"LICENSE = \"{lic}\" ({lic_where}) but LIC_FILES_CHKSUM is empty")
@@ -573,11 +631,10 @@ def layer_bbfiles(layer):
     if not segs:
         raise Unreadable("conf/layer.conf", "sets no BBFILES")
     patterns = []
-    for text, a in segs:
-        for p in text.split():
-            if "${" in p:
-                raise Unreadable(a.where, f"BBFILES glob {p} names a variable other than LAYERDIR")
-            patterns.append(p)
+    for p, a in joined(holder, "BBFILES", None, expanded=False):
+        if "${" in p:
+            raise Unreadable(a.where, f"BBFILES glob {p} names a variable other than LAYERDIR")
+        patterns.append(p)
     files = []
     for p in patterns:
         for f in sorted(glob.glob(p)):
