@@ -1406,7 +1406,7 @@ XB_DRY "$tmp/xb-dry.log"
 ok "build dry-run: exits 0" [ "$RC" = 0 ]
 ok "build dry-run: the default tags include ui" out_has "$tmp/xb-dry.log" "-tags 'codec_cbor codec_json codec_msgpack pkcs8 frost ui'"
 ok "build dry-run: plans the web/dist embed check" out_has "$tmp/xb-dry.log" "plan: tags include ui:"
-ok "build dry-run: the plan line names the version ldflags" out_has "$tmp/xb-dry.log" "plan: -ldflags '-s -w -X main.Version=<git describe --tags --always --abbrev=12 of the commit> -X main.GitCommit=<full commit sha> -X main.BuildDate=<commit date, UTC, RFC 3339>' on both binaries"
+ok "build dry-run: the plan line names the version ldflags" out_has "$tmp/xb-dry.log" "plan: -ldflags '-w -X main.Version=<git describe --tags --always --abbrev=12 of the commit> -X main.GitCommit=<full commit sha> -X main.BuildDate=<commit date, UTC, RFC 3339>' on both binaries"
 ok "build dry-run: no host client unless asked" out_lacks "$tmp/xb-dry.log" "host/xkmsctl"
 XB_DRY "$tmp/xb-dry-host.log" XKMSCTL_HOST=1
 ok "build dry-run: XKMSCTL_HOST=1 plans the host client" out_has "$tmp/xb-dry-host.log" "$tmp/dry-out/<commit>/host/xkmsctl"
