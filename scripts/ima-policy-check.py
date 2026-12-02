@@ -154,14 +154,26 @@ NO_LSM_FUNCS = ("KEY_CHECK", "CRITICAL_DATA")
 # Config symbols an option or value needs: symbol -> (Kconfig cite, the symbols
 # it depends on, all of which have to be on). Every IMA symbol is inside
 # "if IMA" (Kconfig).
-SYMBOLS = {
-    "IMA_MEASURE_ASYMMETRIC_KEYS": ("Kconfig IMA_MEASURE_ASYMMETRIC_KEYS, default y",
-                                    ("ASYMMETRIC_PUBLIC_KEY_SUBTYPE",)),
-    "IMA_APPRAISE_MODSIG": ("Kconfig IMA_APPRAISE_MODSIG, default n",
-                            ("IMA_APPRAISE", "INTEGRITY_ASYMMETRIC_KEYS")),
+# The config symbols the policy needs, as security/integrity/ima/Kconfig defines
+# them: (has a prompt, default, dependencies). The IMA symbols sit inside
+# "if IMA". Dependencies are clauses that must all hold; a clause holds when
+# any one of its (symbol, needs exactly y) pairs is on. Kconfig gives a symbol
+# that the fragment leaves unset its default, and gives a symbol with no prompt
+# its default whatever the fragment says, once its dependencies hold. Symbols
+# outside this table come from the base config when the fragment leaves them
+# unset, so the check cannot settle them.
+KSYMS = {
+    "IMA": (True, "n", ()),
+    "IMA_APPRAISE": (True, "n", ((("IMA", False),),)),
+    "IMA_APPRAISE_MODSIG": (True, "n", ((("IMA", False),), (("IMA_APPRAISE", False),),
+                                        (("INTEGRITY_ASYMMETRIC_KEYS", False),))),
+    "IMA_MEASURE_ASYMMETRIC_KEYS": (False, "y", ((("IMA", False),),
+                                                 (("ASYMMETRIC_PUBLIC_KEY_SUBTYPE", True),))),
     # Without it ima_filter_rule_init is a stub that fails (ima.h), and the
     # first policy written refuses the rule (ima_lsm_rule_init, ima_policy.c).
-    "IMA_LSM_RULES": ("Kconfig IMA_LSM_RULES, default y", ("AUDIT",)),
+    "IMA_LSM_RULES": (False, "y", ((("IMA", False),), (("AUDIT", False),),
+                                   (("SECURITY_SELINUX", False), ("SECURITY_SMACK", False),
+                                    ("SECURITY_APPARMOR", False)))),
 }
 NEEDS_FUNC = {"KEY_CHECK": "IMA_MEASURE_ASYMMETRIC_KEYS"}
 NEEDS_OPTION = {"keyrings": "IMA_MEASURE_ASYMMETRIC_KEYS",
@@ -223,17 +235,40 @@ def read_kconfig(lines):
     return cfg
 
 
-def symbol_state(cfg, sym):
-    """("on"|"off"|"unset", the symbol that makes it so)."""
-    val = cfg.get(sym)
-    if val == "n":
-        return "off", sym
-    for dep in SYMBOLS.get(sym, ("", ()))[1]:
-        if cfg.get(dep) == "n":
-            return "off", dep
-    if val is None:
-        return "unset", sym
-    return "on", sym
+def kval(cfg, sym, exact=False):
+    """("y"|"n"|"?", why): the symbol in a kernel built with the fragment, "?"
+    when the base config decides. why says what turns it off or leaves it open.
+    exact: only =y counts (a "depends on X=y" line); otherwise m counts as on."""
+    v = cfg.get(sym)
+    if sym not in KSYMS:
+        if v is None:
+            return "?", f"the fragment does not set CONFIG_{sym}"
+        if v == "n":
+            return "n", f"the fragment turns CONFIG_{sym} off"
+        if exact and v != "y":
+            return "n", f"the fragment sets CONFIG_{sym}={v}, and only =y counts"
+        return "y", ""
+    prompt, default, deps = KSYMS[sym]
+    unknown = ""
+    for clause in deps:
+        got = [(d, kval(cfg, d, ex)) for d, ex in clause]
+        if any(s == "y" for _, (s, _) in got):
+            continue
+        names = ", ".join(f"CONFIG_{d}" for d, _ in got)
+        if all(s == "n" for _, (s, _) in got):
+            if len(got) == 1:
+                return "n", f"CONFIG_{sym} depends on CONFIG_{got[0][0]}: {got[0][1][1]}"
+            return "n", f"CONFIG_{sym} depends on one of {names}, and each is off"
+        if not unknown:
+            unknown = (f"the fragment turns none of {names} on" if len(got) > 1
+                       else got[0][1][1])
+    if prompt and v is not None:
+        own, why = ("n" if v == "n" else "y"), f"the fragment turns CONFIG_{sym} off"
+    else:
+        own, why = default, f"the fragment does not set CONFIG_{sym}, whose Kconfig default is n"
+    if own == "n":
+        return "n", why
+    return ("?", unknown) if unknown else ("y", "")
 
 
 def split_rule(line):
@@ -369,8 +404,9 @@ def check_value(r, n, key, op, val, rule):
                   "name nor a built-in format (lookup_template_desc, ima_template.c)")
             return None
     elif kind == "lsm":
-        r.out("INFO", "option", n, f"{tok}: the LSM label is not checked offline "
-              "(unsettled, the ima-policy-check doc)")
+        r.out("INFO", "option", n, f"{tok}: whether the running LSM knows the label is not checked "
+              "offline; on the first policy written an unknown label refuses the rule "
+              "(ima_lsm_rule_init, ima_policy.c)")
     return {flag} if flag else set()
 
 
@@ -439,13 +475,16 @@ def check_rule(r, n, toks, cfg):
 
 
 def check_symbol(r, n, cfg, sym, tok):
-    cite = SYMBOLS[sym][0]
-    state, why = symbol_state(cfg, sym)
-    if state == "off":
-        dep = "" if why == sym else f" (it depends on CONFIG_{why}, which is off)"
-        r.out("FAIL", "kconfig", n, f"{tok} needs CONFIG_{sym}, which the fragment turns off{dep} ({cite})")
-    elif state == "unset":
-        r.out("INFO", "kconfig", n, f"{tok} needs CONFIG_{sym}, which the fragment does not set ({cite})")
+    cite = f"Kconfig {sym}"
+    state, why = kval(cfg, sym)
+    if state == "n":
+        r.out("FAIL", "kconfig", n, f"{tok} needs CONFIG_{sym}, which is off: {why} ({cite})")
+    elif state == "?":
+        r.out("INFO", "kconfig", n, f"{tok} needs CONFIG_{sym}, which the base config decides: "
+              f"{why} ({cite})")
+    if not KSYMS[sym][0] and sym in cfg:
+        r.out("INFO", "kconfig", n, f"the fragment's CONFIG_{sym} line has no effect: the "
+              f"symbol has no prompt, so Kconfig sets it from its dependencies ({cite})")
 
 
 def check_action_options(r, n, rule, cfg):
@@ -497,11 +536,9 @@ def main(argv):
         print(f"ima-policy-check: cannot read {e.filename}: {e.strerror}", file=sys.stderr)
         return 2
     r = Report()
-    ima = cfg.get("IMA")
-    if ima == "n":
-        r.out("FAIL", "kconfig", 0, "the fragment turns CONFIG_IMA off: the kernel has no policy file (Kconfig IMA)")
-    elif ima is None:
-        r.out("INFO", "kconfig", 0, "the fragment does not set CONFIG_IMA (Kconfig IMA)")
+    state, why = kval(cfg, "IMA")
+    if state == "n":
+        r.out("FAIL", "kconfig", 0, f"{why}: the kernel has no policy file (Kconfig IMA)")
     rules = 0
     # One rule per "\n"-ended line (ima_read_policy, ima_fs.c; ima_parse_add_rule, ima_policy.c).
     for n, line in enumerate(text.split("\n"), 1):
