@@ -211,11 +211,16 @@ for s in $TP_OTHER; do if tp_offerable "$s"; then other+=("$s"); else cipher_off
 [ "${#cipher_off[@]}" -eq 0 ] || tp_skip cipher-unofferable "host openssl cannot offer it (${cipher_off[*]})"
 
 W=$BI_WORK
+# tp_cc13 results are cached for this run only: a result from an earlier run
+# with the same --work may be from another server or certificate
+rm -f "$W"/cc13.*
 # tp_cc13 <port>: "ok" when the server is shown to accept this tool's client
-# certificate at TLS 1.3 (a session ticket or an HTTP answer after the
-# handshake, and no fatal alert); otherwise the reason it is not. Cached per
-# port. A TLS 1.3 server sends its verdict on the client certificate only
-# after the client's Finished, so the probe keeps the session open a moment.
+# certificate at TLS 1.3 (a session ticket, or a 2xx HTTP answer, after the
+# handshake, and no fatal alert); otherwise the reason it is not. A 401 or 403
+# may be the server refusing that certificate, so it is no proof. Cached per
+# port for this run. A TLS 1.3 server sends its verdict on the client
+# certificate only after the client's Finished, so the probe keeps the session
+# open a moment.
 tp_cc13() {
 	local f=$W/cc13.$1 out=$W/cc13.$1.out rc a
 	if [ ! -e "$f" ]; then
@@ -230,10 +235,12 @@ tp_cc13() {
 			rc=${PIPESTATUS[1]}
 			if a=$(tp_match "$out" '^<<< .*Alert \[[^]]*\], (fatal .*)$'); then
 				echo "the client certificate is refused at TLS 1.3 (the server's alert: $a)" >"$f"
-			elif tp_has "$out" '^<<< .*NewSessionTicket|^HTTP/[0-9.]+ [0-9]{3}'; then
+			elif tp_has "$out" '^<<< .*NewSessionTicket|^HTTP/[0-9.]+ 2[0-9]{2}([^0-9]|$)'; then
 				echo ok >"$f"
+			elif a=$(tp_match "$out" '^(HTTP/[0-9.]+ [0-9]{3})'); then
+				echo "the client certificate is not shown accepted at TLS 1.3 (no session ticket, and the HTTP answer $a is not a 2xx)" >"$f"
 			else
-				echo "the client certificate is not shown accepted at TLS 1.3 (no session ticket or HTTP answer: $(tp_why "$out" "$rc"))" >"$f"
+				echo "the client certificate is not shown accepted at TLS 1.3 (no session ticket or 2xx HTTP answer: $(tp_why "$out" "$rc"))" >"$f"
 			fi
 		fi
 	fi
@@ -455,9 +462,74 @@ tp_cert() { # tp_cert <label> <port>
 	fi
 }
 
+# tp_hello_comp <transcript> <ClientHello|ServerHello>: the compression
+# methods (decimal, one per line) in the first such message of an s_client
+# -msg transcript: those the client offered, or the one the server chose.
+# Returns 1 when there is no such message or it is too short to hold them.
+tp_hello_comp() {
+	local line on=0 dir=">>> " b=() i n
+	[ "$2" = ClientHello ] || dir="<<< "
+	while IFS= read -r line || [ -n "$line" ]; do
+		if [ "$on" = 1 ]; then
+			# shellcheck disable=SC2206 # the hex bytes of the message
+			case $line in "    "[0-9a-f][0-9a-f]" "* | "    "[0-9a-f][0-9a-f]) b+=($line) && continue ;; esac
+			break
+		fi
+		case $line in "$dir"*", $2") on=1 ;; esac
+	done <"$1"
+	# the handshake header (4), the version (2) and the random (32), then
+	# the session id
+	i=38
+	[ "${#b[@]}" -gt "$i" ] || return 1
+	i=$((i + 1 + 16#${b[i]}))
+	if [ "$2" = ClientHello ]; then
+		# the cipher suites, then the compression methods
+		[ "${#b[@]}" -gt $((i + 1)) ] || return 1
+		i=$((i + 2 + 16#${b[i]} * 256 + 16#${b[i + 1]}))
+		[ "${#b[@]}" -gt "$i" ] || return 1
+		n=$((16#${b[i]}))
+		i=$((i + 1))
+	else
+		# the cipher suite, then the one compression method
+		i=$((i + 2))
+		n=1
+	fi
+	[ "$n" -ge 1 ] && [ "${#b[@]}" -ge $((i + n)) ] || return 1
+	for ((n = i + n; i < n; i++)); do echo $((16#${b[i]})); done
+}
+
+# tp_compression <label> <port> <cipher list>: a TLS 1.2 handshake that
+# offers compression (zlib and none) and the server's choice in its
+# ServerHello. OpenSSL offers compression only at security level 1 or lower.
+# A ClientHello without a compression method other than none (an openssl
+# built without zlib) proves nothing: FAIL, inconclusive.
+tp_compression() {
+	local l=$1 p=$2 out=$W/$1.comp.out rc offered chosen m res
+	tp_hs "$out" "$p" -tls1_2 -comp -cipher "$3:@SECLEVEL=0" -msg -CAfile "$tls_ca"
+	rc=$?
+	offered=$(tp_hello_comp "$out" ClientHello) || offered=""
+	chosen=$(tp_hello_comp "$out" ServerHello) || chosen=""
+	for m in $offered; do [ "$m" = 0 ] || break; done
+	if [ -z "$offered" ] || [ "${m:-0}" = 0 ]; then
+		offered=${offered//$'\n'/,}
+		bi_fail "$l compression: not shown off (this host's openssl did not offer TLS compression, the ClientHello methods: ${offered:-unreadable}; an openssl with zlib is needed): inconclusive"
+	elif [ -n "$chosen" ] && [ "$chosen" != 0 ]; then
+		bi_fail "$l compression: the server chose TLS compression (method $chosen) when the client offered it"
+	elif [ -n "$chosen" ]; then
+		tp_pass "$l compression: off (the server chose none when offered compression)"
+	else
+		res=$(tp_outcome "$out" "$rc" "$p")
+		if [ "$res" = refused ]; then
+			tp_pass "$l compression: off (the handshake offering compression was refused with the server's alert)"
+		else
+			bi_fail "$l compression: not shown off (the probe offering compression: $(tp_why "$out" "$rc" "$p")): inconclusive"
+		fi
+	fi
+}
+
 tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiation
 	local l=$1 p=$2
-	local out=$W/$l.proto-1.2.out comp reneg rout=$W/$l.reneg.out cc=() pick=() base brc alt
+	local out=$W/$l.proto-1.2.out reneg rout=$W/$l.reneg.out cc=() pick=() base brc alt
 	# the baseline TLS 1.2 probe: negotiated, refused with the server's alert,
 	# not offerable here, or inconclusive (a timeout, reset or EOF)
 	brc=$(cat "$W/$l.proto-1.2.rc" 2>/dev/null) || brc=""
@@ -488,8 +560,7 @@ tp_tls12_extras() { # tp_tls12_extras <label> <port>: compression and renegotiat
 		bi_fail "$l renegotiation: not tried (the TLS 1.2 probe: $(tp_why "$out" "$brc" "$p")): inconclusive"
 		return 0
 	fi
-	comp=$(tp_match "$out" '^Compression: *(.*)$') || comp=""
-	if [ "$comp" = NONE ]; then tp_pass "$l compression: off"; else bi_fail "$l compression: ${comp:-unknown}"; fi
+	tp_compression "$l" "$p" "${alt:-DEFAULT}"
 	reneg=$(tp_match "$out" '^(Secure Renegotiation IS.*)$') || reneg="no secure-renegotiation line"
 	tp_info "$l renegotiation: $reneg"
 	[ -z "$tls_cert" ] || cc=(-cert "$tls_cert" -key "$tls_key")

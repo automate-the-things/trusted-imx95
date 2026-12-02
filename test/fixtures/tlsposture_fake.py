@@ -24,7 +24,7 @@ VERSIONS = {
 }
 
 
-def answer(conn, headers):
+def answer(conn, headers, status="404 Not Found"):
     conn.settimeout(5)
     data = b""
     while b"\r\n\r\n" not in data and len(data) < 65536:
@@ -42,7 +42,7 @@ def answer(conn, headers):
             ]
         body = b"<html><head><title>fake</title></head></html>"
     else:
-        lines = ["HTTP/1.1 404 Not Found"]
+        lines = ["HTTP/1.1 " + status]
         body = b""
     lines += ["Content-Length: %d" % len(body), "Connection: close"]
     conn.sendall(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
@@ -139,7 +139,7 @@ def serve_one(ctx, raw, args):
                     conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
                 return
             if args.http:
-                answer(conn, args.headers)
+                answer(conn, args.headers, args.status)
             else:
                 # hold the connection open briefly so a client can finish
                 conn.settimeout(3)
@@ -175,14 +175,27 @@ def main():
     # answer every TLS 1.2-only ClientHello with a fatal handshake_failure or
     # protocol_version alert, before any ServerHello.
     p.add_argument("--tls12-default", default="", choices=["", "stall", "reset", "reset-any"] + sorted(ALERTS))
+    # the answer to any request but GET /ui/
+    p.add_argument("--status", default="404 Not Found")
+    # no TLS 1.3 session tickets: only an HTTP answer can follow the handshake
+    p.add_argument("--no-tickets", action="store_true")
+    # select TLS compression when the client offers it (OpenSSL allows it
+    # only at security level 1 or lower)
+    p.add_argument("--compression", action="store_true")
     p.add_argument("--log", default="")
     p.add_argument("--reset-after", type=int, default=0)
     p.add_argument("--port-file", required=True)
+    # listen on this port (0: a free one); a restarted fake keeps its port
+    p.add_argument("--port", type=int, default=0)
     args = p.parse_args()
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = VERSIONS[args.min]
-    ctx.set_ciphers(args.ciphers)
+    ctx.set_ciphers(args.ciphers + (":@SECLEVEL=0" if args.compression else ""))
+    if args.compression:
+        ctx.options &= ~ssl.OP_NO_COMPRESSION
+    if args.no_tickets:
+        ctx.num_tickets = 0
     ctx.load_cert_chain(args.cert, args.key)
     if args.client_ca:
         ctx.load_verify_locations(args.client_ca)
@@ -196,7 +209,7 @@ def main():
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", 0))
+    srv.bind(("127.0.0.1", args.port))
     srv.listen(32)
     tmp = args.port_file + ".tmp"
     with open(tmp, "w") as f:

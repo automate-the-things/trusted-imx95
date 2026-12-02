@@ -133,6 +133,19 @@ start_fake pv good --http --client-ca "$c/ca1.pem" --tls12-default alert-pv && P
 # needs a client certificate; TLS 1.2 without one ends in handshake_failure,
 # with one it allows client-initiated renegotiation
 start_fake ncreneg good --http --client-ca "$c/ca1.pem" --allow-reneg && P_NCRENEG=$PORT
+# a server that selects TLS compression when the client offers it
+P_COMP=""
+start_fake comp good --http --compression && P_COMP=$PORT
+# needs a client certificate, refuses every TLS 1.2 ClientHello with
+# handshake_failure, sends no TLS 1.3 session ticket and answers HTTP with
+# 401: nothing shows it accepts the client certificate
+P_HF401=""
+start_fake hf401 good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf --no-tickets --status "401 Unauthorized" && P_HF401=$PORT
+# the cached TLS 1.3 client certificate result: one --work, two runs, and a
+# different server on the same port for the second (started after the first)
+P_CACHE=""
+start_fake cacheA good --http --client-ca "$c/ca1.pem" --tls12-default alert-hf && P_CACHE=$PORT
+PID_cacheA=$LASTPID
 # a port nothing listens on any more
 start_fake dead good --http || { echo "FAIL the dead-port fake did not start"; exit 1; }
 P_DEAD=$PORT
@@ -166,6 +179,15 @@ fi
 exec "$REAL_OPENSSL" "$@"
 EOF
 chmod +x "$stall"
+# an openssl that never offers TLS compression (as one built without zlib)
+nocomp=$tmp/nocomp-openssl
+cat >"$nocomp" <<'EOF'
+#!/usr/bin/env bash
+a=()
+for x in "$@"; do [ "$x" = -comp ] || a+=("$x"); done
+exec "$REAL_OPENSSL" "${a[@]}"
+EOF
+chmod +x "$nocomp"
 export REAL_OPENSSL
 
 # --- runs, in parallel ------------------------------------------------------
@@ -202,7 +224,9 @@ run_bg skiplegacy --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "
 [ -z "$P_RENEG" ] || one reneg "$P_RENEG" "${TLS[@]}"
 one dead "$P_DEAD" "${TLS[@]}"
 [ -z "$P_RESET" ] || one reset "$P_RESET" "${TLS[@]}"
-[ -z "$P_RNSTALL" ] || one rnstall "$P_RNSTALL" "${TLS[@]}"
+# the stalled renegotiation runs to the probe timeout on each port; 6s still
+# covers the probe's own 3s of pauses
+[ -z "$P_RNSTALL" ] || XKMS_TLS_TIMEOUT=6 one rnstall "$P_RNSTALL" "${TLS[@]}"
 [ -z "$P_RNRESET" ] || one rnreset "$P_RNRESET" "${TLS[@]}"
 [ -z "$P_B12STALL" ] || XKMS_TLS_TIMEOUT=3 one b12stall "$P_B12STALL" "${TLS[@]}"
 [ -z "$P_B12RESET" ] || one b12reset "$P_B12RESET" "${TLS[@]}"
@@ -216,6 +240,16 @@ fi
 if [ -n "$P_NCRENEG" ]; then
 	one ncrenegnocert "$P_NCRENEG" --tls-ca "$c/ca1.pem"
 	one ncrenegcert "$P_NCRENEG" "${TLS[@]}"
+fi
+[ -z "$P_COMP" ] || one comp "$P_COMP" "${TLS[@]}"
+one nocomp "$P_REST" "${TLS[@]}" --openssl "$nocomp"
+[ -z "$P_HF401" ] || one hf401 "$P_HF401" "${TLS[@]}"
+if [ -n "$P_CACHE" ]; then
+	mkdir -p "$tmp/w.cache"
+	"$tp" --work "$tmp/w.cache" --addr 127.0.0.1 --rest-port "$P_CACHE" --grpc-port "$P_CACHE" "${TLS[@]}" \
+		>"$tmp/cache1.log" 2>&1 </dev/null &
+	eval "RUN_cache1=$!"
+	RUNS+=(cache1)
 fi
 XKMS_TLS_TIMEOUT=2 run_bg stall --addr 127.0.0.1 --rest-port "$P_REST" --grpc-port "$P_GRPC" "${TLS[@]}" --openssl "$stall"
 
@@ -247,6 +281,23 @@ ok "--dry-run prints a plan" has "$tmp/dry.log" "plan: "
 ok "--dry-run runs no openssl, curl or ssh" [ ! -e "$tmp/dry.calls" ]
 sleep 0.2
 ok "--dry-run opens no connection to the listener" [ ! -e "$tmp/dry.accepts" ]
+
+# the second cache run: the same --work and port, a server that no longer
+# shows it accepts the client certificate (no session ticket, no HTTP answer)
+P_CACHE2=""
+if [ -n "$P_CACHE" ]; then
+	rc_of cache1
+	RC_cache1=$?
+	kill "$PID_cacheA"
+	wait "$PID_cacheA" 2>/dev/null
+	if start_fake cacheB good --port "$P_CACHE" --client-ca "$c/ca1.pem" --tls12-default alert-hf --no-tickets; then
+		P_CACHE2=$PORT
+		"$tp" --work "$tmp/w.cache" --addr 127.0.0.1 --rest-port "$P_CACHE" --grpc-port "$P_CACHE" "${TLS[@]}" \
+			>"$tmp/cache2.log" 2>&1 </dev/null &
+		eval "RUN_cache2=$!"
+		RUNS+=(cache2)
+	fi
+fi
 
 # --- results ----------------------------------------------------------------
 rc_of good
@@ -500,9 +551,60 @@ if [ -n "$P_NCRENEG" ]; then
 else
 	ok "the ncreneg fake starts" false
 fi
+ok "good: compression offered and the server chose none" has "$tmp/good.log" "PASS rest compression: off (the server chose none when offered compression)"
+ok "good: ... on the gRPC port too" has "$tmp/good.log" "PASS grpc compression: off (the server chose none when offered compression)"
+# compression is judged on a handshake that offers it (review of #303)
+if [ -n "$P_COMP" ]; then
+	rc_of comp
+	rc=$?
+	L=$tmp/comp.log
+	ok "comp: exits 1" [ "$rc" = 1 ]
+	ok "comp: FAIL the server chose compression" has "$L" "FAIL rest compression: the server chose TLS compression (method 1) when the client offered it"
+	ok "comp: no compression PASS" lacks "$L" "PASS rest compression"
+else
+	ok "the compression fake starts" false
+fi
+rc_of nocomp
+rc=$?
+L=$tmp/nocomp.log
+ok "nocomp: exits 1" [ "$rc" = 1 ]
+ok "nocomp: compression inconclusive when this openssl cannot offer it" has "$L" "FAIL rest compression: not shown off (this host's openssl did not offer TLS compression, the ClientHello methods: 0; an openssl with zlib is needed): inconclusive"
+ok "nocomp: no compression PASS" lacks "$L" "PASS rest compression"
+# a 401 after the TLS 1.3 handshake does not show the client certificate is
+# accepted, so TLS 1.2 handshake_failure alerts stay inconclusive
+if [ -n "$P_HF401" ]; then
+	rc_of hf401
+	rc=$?
+	L=$tmp/hf401.log
+	ok "hf401: exits 1" [ "$rc" = 1 ]
+	ok "hf401: compression inconclusive, a 401 is no acceptance" has "$L" "FAIL rest compression: not shown off (the TLS 1.2 probe: the server's handshake failure alert may only mean the client certificate was missing or refused: the client certificate is not shown accepted at TLS 1.3 (no session ticket, and the HTTP answer HTTP/1.1 401 is not a 2xx)"
+	ok "hf401: no compression PASS" lacks "$L" "PASS rest compression"
+	ok "hf401: no cipher-forbidden PASS" lacks "$L" "PASS rest cipher-forbidden"
+else
+	ok "the hf401 fake starts" false
+fi
+# no TLS 1.3 client certificate result outlives its run
+if [ -n "$P_CACHE" ]; then
+	ok "cache1: exits 0 (the first server takes the certificate)" [ "$RC_cache1" = 0 ]
+	ok "cache1: compression off, TLS 1.2 refused" has "$tmp/cache1.log" "PASS rest compression: off (TLS 1.2 refused with the server's alert"
+	if [ -n "$P_CACHE2" ]; then
+		rc_of cache2
+		rc=$?
+		L=$tmp/cache2.log
+		ok "cache2: exits 1 (the second server is judged, not the first's cached result)" [ "$rc" = 1 ]
+		ok "cache2: compression inconclusive" has "$L" "FAIL rest compression: not shown off (the TLS 1.2 probe: the server's handshake failure alert may only mean the client certificate was missing or refused: the client certificate is not shown accepted at TLS 1.3"
+		ok "cache2: no compression PASS" lacks "$L" "PASS rest compression"
+	else
+		ok "the second cache fake starts on the same port" false
+	fi
+else
+	ok "the cache fake starts" false
+fi
 ok "good: the refusal names the server's alert" has "$tmp/good.log" "PASS rest renegotiation: client-initiated renegotiation refused (the server's alert: warning no_renegotiation)"
 
-ok "the runs took under a minute" [ $(($(date +%s) - start)) -lt 60 ]
+took=$(($(date +%s) - start))
+note "the runs took ${took}s"
+ok "the runs took under a minute" [ "$took" -lt 60 ]
 
 if [ "$FAILS" -ne 0 ]; then
 	for n in "${RUNS[@]}"; do
