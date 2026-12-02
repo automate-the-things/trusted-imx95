@@ -76,17 +76,88 @@ policy measure-sig
 check "appraise_type= on a measure rule fails" 1 \
 	"FAIL action-option 8: appraise_type=imasig is refused on a measure rule (appraise only)"
 
-# A func= value whose config symbol the fragment turns off.
+# Config symbols as security/integrity/ima/Kconfig computes them.
+# IMA_MEASURE_ASYMMETRIC_KEYS has no prompt: it follows
+# ASYMMETRIC_PUBLIC_KEY_SUBTYPE=y, which ima.cfg leaves to the base config.
 p=$(<"$TMP_ROOT/ima-policy")
 printf '%s\nmeasure func=KEY_CHECK\n' "$p" >"$TMP_ROOT/key-check"
 policy key-check
-check "func=KEY_CHECK with the symbol unset is INFO" 0 \
-	"INFO kconfig 17: func=KEY_CHECK needs CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS, which the fragment does not set"
-cp "$TMP_ROOT/ima.cfg" "$TMP_ROOT/no-keys.cfg"
-printf '# CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS is not set\n' >>"$TMP_ROOT/no-keys.cfg"
+check "func=KEY_CHECK with its dependency unset is INFO" 0 \
+	"INFO kconfig 17: func=KEY_CHECK needs CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS, which the base config decides: the fragment does not set CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE"
+# rules <file> <rule>...: a temp policy of the given rules, one per line.
+rules() {
+	local f=$1
+	shift
+	printf '%s\n' "$@" >"$TMP_ROOT/$f"
+}
+# kconfig <out> <line>...: ima.cfg with the given lines added.
+kconfig() {
+	local f=$1
+	shift
+	{ cat "$TMP_ROOT/ima.cfg"; printf '%s\n' "$@"; } >"$TMP_ROOT/$f"
+}
+# A fragment line cannot turn off a symbol with no prompt.
+kconfig keys-line.cfg '# CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS is not set' \
+	'CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE=y'
+policy key-check keys-line.cfg
+check "a fragment line for IMA_MEASURE_ASYMMETRIC_KEYS has no effect" 0 \
+	"INFO kconfig 17: the fragment's CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS line has no effect"
+expect "IMA_MEASURE_ASYMMETRIC_KEYS on through its dependency gives no FAIL" \
+	test "$(grep -c '^FAIL ' <<<"$OUT")" = 0
+# Its dependency off, or =m where it needs =y, turns it off.
+kconfig no-keys.cfg '# CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE is not set'
 policy key-check no-keys.cfg
-check "func=KEY_CHECK with the symbol off fails" 1 \
-	"FAIL kconfig 17: func=KEY_CHECK needs CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS, which the fragment turns off"
+check "func=KEY_CHECK with its dependency off fails" 1 \
+	"FAIL kconfig 17: func=KEY_CHECK needs CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS, which is off: CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS depends on CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE: the fragment turns CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE off"
+kconfig m-keys.cfg 'CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE=m'
+policy key-check m-keys.cfg
+check "func=KEY_CHECK with its dependency =m fails" 1 \
+	"FAIL kconfig 17: func=KEY_CHECK needs CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS, which is off: CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS depends on CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE: the fragment sets CONFIG_ASYMMETRIC_PUBLIC_KEY_SUBTYPE=m, and only =y counts"
+
+# IMA_APPRAISE_MODSIG defaults to n, so the fragment must set it.
+rules modsig 'appraise func=MODULE_CHECK appraise_type=imasig|modsig'
+policy modsig
+check "imasig|modsig with IMA_APPRAISE off fails" 1 \
+	"FAIL kconfig 1: appraise_type=imasig|modsig needs CONFIG_IMA_APPRAISE_MODSIG, which is off: CONFIG_IMA_APPRAISE_MODSIG depends on CONFIG_IMA_APPRAISE: the fragment turns CONFIG_IMA_APPRAISE off"
+sed 's/^# CONFIG_IMA_APPRAISE is not set$/CONFIG_IMA_APPRAISE=y/' "$TMP_ROOT/ima.cfg" >"$TMP_ROOT/appraise.cfg"
+printf 'CONFIG_INTEGRITY_ASYMMETRIC_KEYS=y\n' >>"$TMP_ROOT/appraise.cfg"
+policy modsig appraise.cfg
+check "imasig|modsig with IMA_APPRAISE_MODSIG unset fails" 1 \
+	"FAIL kconfig 1: appraise_type=imasig|modsig needs CONFIG_IMA_APPRAISE_MODSIG, which is off: the fragment does not set CONFIG_IMA_APPRAISE_MODSIG, whose Kconfig default is n"
+cp "$TMP_ROOT/appraise.cfg" "$TMP_ROOT/modsig.cfg"
+printf 'CONFIG_IMA_APPRAISE_MODSIG=y\n' >>"$TMP_ROOT/modsig.cfg"
+policy modsig modsig.cfg
+check "imasig|modsig with IMA_APPRAISE_MODSIG on passes" 0 "SUMMARY ima-policy-check: PASS"
+expect "imasig|modsig with IMA_APPRAISE_MODSIG on has no kconfig line" \
+	test "$(grep -c '^[A-Z]* kconfig ' <<<"$OUT")" = 0
+
+# IMA_LSM_RULES has no prompt: it needs AUDIT and one of SELinux, Smack and
+# AppArmor.
+rules lsm 'measure func=FILE_CHECK obj_type=foo_t'
+policy lsm
+check "an LSM option with AUDIT unset is INFO" 0 \
+	"INFO kconfig 1: obj_type=foo_t needs CONFIG_IMA_LSM_RULES, which the base config decides: the fragment does not set CONFIG_AUDIT" \
+	"INFO option 1: obj_type=foo_t: whether the running LSM knows the label is not checked offline"
+kconfig no-lsm.cfg 'CONFIG_AUDIT=y' '# CONFIG_SECURITY_SELINUX is not set' \
+	'# CONFIG_SECURITY_SMACK is not set' '# CONFIG_SECURITY_APPARMOR is not set'
+policy lsm no-lsm.cfg
+check "an LSM option with every LSM off fails" 1 \
+	"FAIL kconfig 1: obj_type=foo_t needs CONFIG_IMA_LSM_RULES, which is off: CONFIG_IMA_LSM_RULES depends on one of CONFIG_SECURITY_SELINUX, CONFIG_SECURITY_SMACK, CONFIG_SECURITY_APPARMOR, and each is off"
+kconfig selinux.cfg 'CONFIG_AUDIT=y' 'CONFIG_SECURITY_SELINUX=y' '# CONFIG_SECURITY_SMACK is not set'
+policy lsm selinux.cfg
+check "an LSM option with AUDIT and SELinux on passes" 0 "SUMMARY ima-policy-check: PASS"
+expect "an LSM option with IMA_LSM_RULES on has no kconfig line" \
+	test "$(grep -c '^[A-Z]* kconfig ' <<<"$OUT")" = 0
+
+# CONFIG_IMA has no default, so the fragment must turn it on.
+sed '/^CONFIG_IMA=y$/d' "$TMP_ROOT/ima.cfg" >"$TMP_ROOT/no-ima.cfg"
+policy ima-policy no-ima.cfg
+check "a fragment that does not set CONFIG_IMA fails" 1 \
+	"FAIL kconfig 0: the fragment does not set CONFIG_IMA, whose Kconfig default is n: the kernel has no policy file"
+kconfig ima-off.cfg '# CONFIG_IMA is not set'
+policy ima-policy ima-off.cfg
+check "a fragment that turns CONFIG_IMA off fails" 1 \
+	"FAIL kconfig 0: the fragment turns CONFIG_IMA off: the kernel has no policy file"
 
 # Forms the kernel takes: comment and blank lines, the ABI default-policy
 # fsmagic rule, a "^" mask, extra spaces and a tab between tokens, leading
@@ -112,13 +183,6 @@ check "accepted forms pass" 0 "SUMMARY ima-policy-check: PASS" \
 printf '# nothing\n\n' >"$TMP_ROOT/empty"
 policy empty
 check "empty policy fails" 1 "FAIL rules 0: no rules"
-
-# rules <file> <rule>...: a temp policy of the given rules, one per line.
-rules() {
-	local f=$1
-	shift
-	printf '%s\n' "$@" >"$TMP_ROOT/$f"
-}
 
 # pcr=: kstrtoint base 10 (one leading "+" or "-"), then INVALID_PCR
 # (ima_policy.c): 0 to 63 on arm64.
@@ -221,6 +285,17 @@ policy template-bad
 check "template= with an unknown name or format fails" 1 \
 	"FAIL option 1: template= value 'ima-foo' is neither a built-in template name nor a built-in format" \
 	"FAIL option 2: template= value 'd-ng|n-ng|bogus' is neither a built-in template name nor a built-in format"
+
+# The legacy ima template, by name and by format: Opt_template in
+# ima_parse_rule (ima_policy.c) refuses only a non-measure action, a name or
+# format lookup_template_desc (ima_template.c) does not find, and a second
+# template=; the "ima" refusals sit in ima_template_setup (the boot
+# parameter) and ima_restore_template_data, not in the policy parser.
+rules template-ima 'measure func=FILE_CHECK template=ima' 'measure func=FILE_CHECK template=d|n'
+policy template-ima
+check "template=ima and template=d|n pass" 0 "SUMMARY ima-policy-check: PASS" \
+	"INFO summary 1: measure func=FILE_CHECK template=ima" \
+	"INFO summary 2: measure func=FILE_CHECK template=d|n"
 
 # The values the kernel takes for those options: checked, so no "not checked
 # offline" line, and appraise_algos= notes the runtime crypto_has_alg test.
