@@ -326,6 +326,16 @@ conf_fail class-setvar-name "classes/fixture.bbclass" "$(printf 'python () {\n  
 	"setVar(v) in a configuration file"
 conf_fail class-setvar-concat "classes/fixture.bbclass" \
 	"$(printf 'python () {\n    d.setVar("PREFERRED_VERSION_" + d.getVar("X"), "1")\n}')" "setVar(\"PREFERRED_VERSION_\")"
+conf_fail class-setvar-alias "classes/fixture.bbclass" "$(printf '%s\n' 'python () {' '    sv = d.setVar' \
+	'    sv("SRC" "REV", "x")' '}')" "classes/fixture.bbclass:2: setVar (not called by name) in a configuration file"
+conf_fail class-setvar-escape "classes/fixture.bbclass" "$(printf '%s\n' 'python () {' \
+	'    d.setVar("SRC\x52EV", "x")' '}')" 'setVar("SRC\x52EV") in a configuration file'
+conf_fail class-getattr "classes/fixture.bbclass" "$(printf '%s\n' 'python () {' \
+	'    getattr(d, "set" + "Var")("SRC" + "REV", "x")' '}')" "classes/fixture.bbclass:2: getattr in configuration-file Python"
+conf_fail class-def-exec "classes/fixture.bbclass" "$(printf '%s\n' 'def fixture(d):' \
+	'    exec(d.getVar("FIXTURE"))')" "classes/fixture.bbclass:2: exec in configuration-file Python"
+conf_fail conf-inline-exec "$D" "FIXTURE = \"\${@exec(d.getVar('FIXTURE_CODE')) or ''}\"" \
+	"exec in configuration-file Python"
 
 # A layer file a configuration file requires is read as configuration too.
 new_case conf-include
@@ -350,6 +360,9 @@ printf '%s\n' 'DISTROOVERRIDES = "fsl"' 'require conf/distro/poky.conf' \
 mkdir -p "$C/root/platform-image/classes"
 printf 'python () {\n    d.setVar("FILES:" + d.getVar("PN"), "/x")\n    d.setVar("EXTRA", "1")\n}\n' \
 	>"$C/root/platform-image/classes/ok.bbclass"
+# A shell function's eval is not Python.
+# shellcheck disable=SC2016
+printf '%s\n' 'do_fixture() {' '	eval "$FIXTURE"' '}' >>"$C/root/platform-image/classes/ok.bbclass"
 chk --root "$C/root" --tree-only
 check "configuration lines for other recipes pass" 0 "PASS layer-overrides"
 
@@ -466,6 +479,62 @@ new_case other-override
 printf 'SRCREV:mx8ulp = "%s"\n' "$SR" >>"$C/mi/$APPEND"
 both
 check "another override exits 2" 2 "SRCREV:mx8ulp"
+
+# rec_refuse <case> <mi|mf> <text> <expected output>: recipe Python in the
+# bbappend (mi) or the base recipe (mf) that can write the pin under a name
+# the reader does not resolve exits 2 naming it; it is never a PASS.
+rec_refuse() {
+	new_case "$1"
+	case $2 in
+	mi) printf '%s\n' "$3" >>"$C/mi/$APPEND" ;;
+	*) printf '%s\n' "$3" >>"$C/mf/$RECIPE_BB" ;;
+	esac
+	both
+	check "$1 exits 2 naming it" 2 "$4"
+	[[ $OUT != *"PASS srcrev"* ]] || fail "$1 is not a srcrev PASS" "$OUT"
+}
+# pyfn <statement>: an anonymous Python function running it.
+pyfn() { printf 'python __anonymous () {\n    %s\n}' "$1"; }
+UNNAMED='in a Python function writes a variable whose name the check does not resolve'
+rec_refuse py-concat mi "$(pyfn "d.setVar(\"SRC\" + \"REV\", \"$OLD\")")" "setVar(\"SRC\") $UNNAMED"
+rec_refuse py-concat-base mf "$(pyfn "d.setVar(\"SRC\" + \"REV\", \"$OLD\")")" \
+	"meta-freescale:$RECIPE_BB:"
+rec_refuse py-name-var mi "$(printf 'python () {\n    v = "SRC" + "REV"\n    d.setVar(v, "%s")\n}' "$OLD")" \
+	"setVar(v) $UNNAMED"
+rec_refuse py-format mi "$(pyfn "d.setVar(\"%sREV\" % \"SRC\", \"$OLD\")")" "setVar(\"%sREV\") $UNNAMED"
+rec_refuse py-fstring mi "$(pyfn "d.setVar(f\"{'SRC'}REV\", \"$OLD\")")" "$UNNAMED"
+rec_refuse py-escape mi "$(pyfn 'd.setVar("SRC\x52EV", "x")')" 'setVar("SRC\x52EV")'
+rec_refuse py-suffix mi "$(pyfn "d.setVar(\"SRCREV_default\", \"$OLD\")")" \
+	'setVar("SRCREV_default") in a Python function sets SRCREV_default'
+rec_refuse py-alias mi "$(printf 'python () {\n    sv = d.setVar\n    sv("SRC" "REV", "%s")\n}' "$OLD")" \
+	"setVar (not called by name) $UNNAMED"
+rec_refuse py-getattr mi "$(pyfn 'getattr(d, "set" + "Var")("SRC" + "REV", "x")')" 'a Python function uses getattr'
+rec_refuse py-exec mi "$(pyfn "exec(\"d.set\" + \"Var('SRC' + 'REV', 'x')\")")" 'a Python function uses exec'
+rec_refuse py-def mi "$(printf 'def fixture_pin(d):\n    d.setVar("SRC" + "REV", "%s")\n' "$OLD")" \
+	'setVar("SRC") in a Python def'
+rec_refuse py-renamevar mi "$(pyfn 'd.renameVar("FIXTURE", "SRC" + "REV")')" 'renameVar("FIXTURE")'
+# shellcheck disable=SC2016 # recipe text, not shell expansions
+INL='in a ${@...} in'
+rec_refuse inline-immediate mi "FIXTURE := \"\${@d.setVar('SRC' + 'REV', '$OLD') or ''}\"" \
+	"setVar('SRC') $INL the value of FIXTURE"
+rec_refuse inline-literal mi "FIXTURE = \"\${@d.setVar('SRCREV', '$OLD') or ''}\"" \
+	"setVar('SRCREV') $INL the value of FIXTURE sets SRCREV"
+# shellcheck disable=SC2016
+rec_refuse inline-shell mf "$(printf 'do_compile() {\n\techo ${@d.setVar("SRC" + "REV", "x")}\n}')" \
+	"setVar(\"SRC\") $INL a shell function"
+# shellcheck disable=SC2016
+rec_refuse inline-inherit mf 'inherit ${@d.setVar("SRC" + "REV", "x") or ""}' \
+	"setVar(\"SRC\") $INL a directive"
+
+# Python that writes other variables by literal name, a ${@...} that only
+# reads, and a shell eval pass.
+new_case py-other-vars
+# shellcheck disable=SC2016
+printf '%s\n' 'python () {' '    d.setVar("FIXTURE_EXTRA", "1")' '    d.appendVar("DEPENDS", " fixture")' '}' \
+	"FIXTURE_FLAGS = \"\${@bb.utils.contains('DISTRO_FEATURES', 'x', 'a', '', d)}\"" \
+	'do_compile() {' '	eval "$FIXTURE"' '}' >>"$C/mi/$APPEND"
+both
+check "Python writing other variables by name passes" 0 "PASS srcrev" "SUMMARY ele-lib-pins: PASS"
 
 new_case outside-require
 printf 'require ../../../outside.inc\n' >>"$C/mi/$APPEND"

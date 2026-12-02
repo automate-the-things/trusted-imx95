@@ -65,6 +65,8 @@ ASSIGN = re.compile(
     r"""(?P<q>["'])(?P<val>.*)(?P=q)\s*$""")
 FUNC = re.compile(r"^\s*(?:fakeroot\s+)?(?:python\s+)?[\w.${}:-]*\s*\(\s*\)\s*\{\s*$")
 DEF = re.compile(r"^def\s+\w+\s*\(")
+# A FUNC line that opens a Python function (a shell function sets no variable).
+PYFUNC = re.compile(r"\s*(?:fakeroot\s+)?python(\s|\()")
 INCLUDE = re.compile(r"^\s*(require|include|include_all)\s+(\S.*?)\s*$")
 DIRECTIVE = re.compile(r"^\s*(inherit|inherit_defer|addtask|deltask|addhandler|"
                        r"EXPORT_FUNCTIONS|addpylib)(\s|$)")
@@ -88,6 +90,14 @@ UNSET = re.compile(r"^\s*unset\s+(\S+)\s*$")
 SETVAR = re.compile(r"\b(setVar|appendVar|prependVar|delVar|renameVar|setVarFlag|"
                     r"setVarFlags|appendVarFlag|prependVarFlag|delVarFlag|delVarFlags)"
                     r"\s*\(\s*(['\"]?)([^'\",)\s]*)(['\"]?)")
+WRITE_WORD = re.compile(r"\b(setVar|appendVar|prependVar|delVar|renameVar|setVarFlag|"
+                        r"setVarFlags|appendVarFlag|prependVarFlag|delVarFlag|delVarFlags)\b")
+# Python that reaches a method or code by a name the check cannot read:
+# getattr(d, "set" + "Var"), exec of a built string, an import by name, a
+# namespace dictionary.
+DYNAMIC = re.compile(r"\b(?:exec|eval|compile|getattr|setattr|delattr|globals|locals|vars|"
+                     r"__import__)\s*\(|\b(?:importlib|methodcaller|__dict__|__getattribute__|"
+                     r"__setattr__|__builtins__)\b")
 
 
 class InputError(Exception):
@@ -96,6 +106,60 @@ class InputError(Exception):
 
 def word(name):
     return re.compile(r"(?<![\w])" + re.escape(name) + r"(?![\w])")
+
+
+def inline_python(text):
+    """The Python of each ${@...} in <text>, which BitBake runs when it
+    expands the text; an unclosed one runs to the end of the text."""
+    out, i = [], text.find("${@")
+    while i >= 0:
+        depth, j = 0, i + 1
+        while j < len(text):
+            if text[j] == "{":
+                depth += 1
+            elif text[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        out.append(text[i + 3:j])
+        i = text.find("${@", j)
+    return out
+
+
+def datastore_writes(text):
+    """(call, shown, name, known) for each datastore write in Python <text>.
+    known is True when <name> is the whole target name; False when only its
+    head is (a concatenation, a % format, an escape or an expansion follows
+    it); None when nothing of it is (a name held in a variable, an f-string or
+    other prefixed literal, any renameVar, a write method taken without a
+    call by name, as in sv = d.setVar)."""
+    out = []
+    for w in WRITE_WORD.finditer(text):
+        call = w.group(1)
+        s = SETVAR.match(text, w.start())
+        if not s:
+            out.append((call, f"{call} (not called by name)", "", None))
+            continue
+        _, q, name, q2 = s.groups()
+        shown = f"{call}({q}{name}{q2})"
+        cut = re.search(r"[\\${}%]", name)
+        if call == "renameVar" or not q or q != q2:
+            out.append((call, shown, name, None))
+        elif cut:
+            out.append((call, shown, name[:cut.start()], False))
+        elif not text[s.end():].lstrip().startswith((",", ")")):
+            out.append((call, shown, name, False))
+        else:
+            out.append((call, shown, name, True))
+    return out
+
+
+def dynamic_code(text):
+    """The first construct in Python <text> that reaches a method or code by
+    a name the check cannot read (see DYNAMIC), or None."""
+    m = DYNAMIC.search(text)
+    return m.group(0).rstrip("( ") if m else None
 
 
 # --- in-tree files -----------------------------------------------------------
@@ -270,8 +334,9 @@ def config_files(top, paths):
     return conf, hits
 
 
-def conf_hits(rel, n, line):
-    """The hits on one logical line of a configuration file."""
+def conf_hits(rel, n, line, in_python=False):
+    """The hits on one logical line of a configuration file; <in_python> when
+    the line is in a Python function or def."""
     out = []
     m = LHS.match(line)
     u = UNSET.match(line)
@@ -284,19 +349,24 @@ def conf_hits(rel, n, line):
         elif m and lhs.split(":")[0] == "PREFERRED_PROVIDERS" and (
                 RECIPE_WORD.search(line[m.end():]) or "$" in line[m.end():]):
             out.append(f"{rel}:{n}: sets {lhs} naming {RECIPE} in a configuration file")
-    for s in SETVAR.finditer(line):
-        call, q, name, q2 = s.groups()
+    for call, shown, name, known in datastore_writes(line):
         if call == "renameVar":
             why = "renames a variable"
-        elif not q or q != q2:
+        elif known is None:
             why = "on a name the check does not resolve"
-        elif not line[s.end():].lstrip().startswith((",", ")")):
+        elif known is False:
             # "SRCREV:" + o, "PREFERRED_VERSION_%s" % pn: only the head is known.
             why = conf_pin(name + "${")
         else:
             why = conf_pin(name)
         if why:
-            out.append(f"{rel}:{n}: {call}({q}{name}{q2}) in a configuration file ({why})")
+            out.append(f"{rel}:{n}: {shown} in a configuration file ({why})")
+    for py in inline_python(line) + ([line] if in_python else []):
+        dyn = dynamic_code(py)
+        if dyn:
+            out.append(f"{rel}:{n}: {dyn} in configuration-file Python (it reaches a "
+                       f"method or code by a name the check does not resolve)")
+            break
     return out
 
 
@@ -324,10 +394,20 @@ def layer_overrides(root):
         if is_recipe:
             hits.append(f"{rel}: a replacement {RECIPE} recipe")
         with open(path, encoding="utf-8", errors="replace") as f:
+            py = None   # "func" or "def" inside a Python function
             for n, line in logical_lines(f.read().split("\n")):
+                if py == "def" and line != "" and line[:1] not in " \t":
+                    py = None
+                if py == "func" and line.rstrip() == "}":
+                    py = None
+                    continue
+                if py is None and DEF.match(line):
+                    py = "def"
+                elif py is None and FUNC.match(line) and PYFUNC.match(line):
+                    py = "func"
                 if line.lstrip().startswith("#"):
                     continue
-                found = conf_hits(rel, n, line) if is_conf else []
+                found = conf_hits(rel, n, line, py is not None) if is_conf else []
                 hits.extend(found)
                 m = LHS.match(line)
                 if found or not m:
@@ -384,16 +464,21 @@ class Recipe:
                     body.append(raw[i])
                     i += 1
                 i += 1
-                # A shell function sets no BitBake variable; a Python one can.
-                if re.match(r"\s*(?:fakeroot\s+)?python(\s|\()", line):
-                    self.opaque.append((where, "a Python function", "\n".join(body)))
+                # A shell function sets no BitBake variable; a Python one can,
+                # and so can a ${@...} BitBake expands in a shell function.
+                text = "\n".join(body)
+                if PYFUNC.match(line):
+                    self.opaque.append((where, "a Python function", text, [text]))
+                else:
+                    self._inline(where, "a shell function", text)
                 continue
             if DEF.match(line):
                 body = [line]
                 while i < len(raw) and (raw[i] == "" or raw[i][:1] in " \t"):
                     body.append(raw[i])
                     i += 1
-                self.opaque.append((where, "a Python def", "\n".join(body)))
+                text = "\n".join(body)
+                self.opaque.append((where, "a Python def", text, [text]))
                 continue
             m = INCLUDE.match(line)
             if m:
@@ -401,14 +486,27 @@ class Recipe:
                               label, where)
                 continue
             if DIRECTIVE.match(line):
+                # inherit ${@...} runs Python as the recipe is parsed.
+                self._inline(where, "a directive", line)
                 continue
             m = ASSIGN.match(line)
             if m:
                 ovr = tuple(x for x in m.group("ovr").split(":") if x)
                 self.stmts.append(Stmt(where, m.group("name"), ovr, m.group("flag"),
                                        m.group("op"), m.group("val")))
+                # Any variable's ${@...} can write the datastore when BitBake
+                # expands it (at once for :=).
+                self._inline(where, f"the value of {m.group('name')}", m.group("val"))
                 continue
-            self.opaque.append((where, "a line the reader does not parse", line))
+            self.opaque.append((where, "a line the reader does not parse", line,
+                                inline_python(line)))
+
+    def _inline(self, where, what, text):
+        """Records the ${@...} Python in <text> for _check_opaque's datastore
+        checks; the text itself is not opaque (it may mention a variable)."""
+        pys = inline_python(text)
+        if pys:
+            self.opaque.append((where, f"a ${{@...}} in {what}", None, pys))
 
     def _include(self, kind, arg, cur, layer_dir, layer_real, label, where):
         if kind == "include_all":
@@ -429,11 +527,31 @@ class Recipe:
                          f"the check reads no file outside DIR")
 
     def _check_opaque(self, name):
+        """Fails closed on recipe text the reader does not resolve that can
+        set <name>: a Python function, def or unparsed line naming it, and in
+        any Python the recipe runs (functions, defs, every ${@...}) a datastore
+        write on <name> (bare, under an override or suffixed <name>_...) or on
+        a target name the check cannot establish, and a method or code reached
+        by a name the check cannot read."""
         pat = word(name)
-        for where, what, text in self.opaque:
-            if pat.search(text):
+        for where, what, text, pys in self.opaque:
+            if text is not None and pat.search(text):
                 raise InputError(f"{where}: {name} appears in {what}; "
                                  f"the check resolves only =, ?= and :=")
+            for py in pys:
+                dyn = dynamic_code(py)
+                if dyn:
+                    raise InputError(f"{where}: {what} uses {dyn}, which reaches a method "
+                                     f"or code by a name the check does not resolve")
+                for _, shown, target, known in datastore_writes(py):
+                    if known is not True:
+                        raise InputError(f"{where}: {shown} in {what} writes a variable "
+                                         f"whose name the check does not resolve; it may "
+                                         f"be {name}, and the check does not guess")
+                    base = target.split(":", 1)[0]
+                    if base == name or base.startswith(name + "_"):
+                        raise InputError(f"{where}: {shown} in {what} sets {target}; "
+                                         f"the check resolves only =, ?= and :=")
 
     def raw(self, name, upto=None, overrides_ok=False):
         """(value, Stmt, override) before stmts[upto], or (None, None, None)."""
