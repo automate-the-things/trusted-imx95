@@ -228,6 +228,73 @@ run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$
 check "a SRC_URI:remove scoped to another recipe leaves the patch carried" 0 \
 	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route"
 
+# The copy of a patch name BitBake fetches is the one FILESEXTRAPATHS finds
+# first: := and = replace, the last :prepend goes first, a copy in an override
+# subdirectory or in another bbappend's directory can shadow it.
+# shellcheck disable=SC2016
+td='${THISDIR}'
+# same <file> / other <file>: a byte copy of 0003 / a copy that differs.
+same() { mkdir -p "$(dirname "$1")" && cp "${p3[0]}" "$1"; }
+other() { same "$1" && printf '%s\n' '# differs' >>"$1"; }
+shadow() {
+	fresh "$1"
+	p3=("$T"/repo/system-manager/patches/0003-*.patch)
+	sd=$T/repo/platform-image/recipes-bsp/imx-system-manager
+}
+shadow fep-replace
+same "$sd/a/0101-shadow.patch"
+other "$sd/b/0101-shadow.patch"
+printf '%s\n' "FILESEXTRAPATHS := \"$td/a:\"" "FILESEXTRAPATHS := \"$td/b:\"" \
+	'SRC_URI += "file://0101-shadow.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a second FILESEXTRAPATHS := shadows the first directory's copy" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"INFO image-delta: platform-image/recipes-bsp/imx-system-manager/b/0101-shadow.patch (added at $bba:"
+shadow fep-replace-credit
+other "$sd/a/0101-shadow.patch"
+same "$sd/b/0101-shadow.patch"
+printf '%s\n' "FILESEXTRAPATHS := \"$td/a:\"" "FILESEXTRAPATHS := \"$td/b:\"" \
+	'SRC_URI += "file://0101-shadow.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "the copy in the directory the last FILESEXTRAPATHS := names is credited" 0 \
+	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route as platform-image/recipes-bsp/imx-system-manager/b/0101-shadow.patch"
+shadow fep-prepend
+other "$sd/files/0101-shadow.patch"
+same "$sd/a/0101-shadow.patch"
+printf '%s\n' "FILESEXTRAPATHS:prepend := \"$td/a:\"" 'SRC_URI += "file://0101-shadow.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "the last FILESEXTRAPATHS:prepend is searched first" 0 \
+	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route as platform-image/recipes-bsp/imx-system-manager/a/0101-shadow.patch"
+shadow fep-override-dir
+same "$sd/files/0100-carried.patch"
+other "$sd/files/mx95/0100-carried.patch"
+printf '%s\n' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a different copy in an override subdirectory is not resolved" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"which one BitBake fetches depends on FILESOVERRIDES"
+shadow fep-qualified
+same "$sd/a/0101-shadow.patch"
+printf '%s\n' "FILESEXTRAPATHS:prepend:mx95 := \"$td/a:\"" 'SRC_URI += "file://0101-shadow.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "an override-qualified FILESEXTRAPATHS is not resolved" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"FILESEXTRAPATHS:prepend:mx95 :=: an override-qualified, :remove or combined form the check does not resolve"
+shadow fep-two-bbappends
+same "$sd/files/0100-carried.patch"
+printf '%s\n' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+w "$T/repo/platform-image/recipes-extra/imx-system-manager/imx-system-manager_%.bbappend" \
+	"FILESEXTRAPATHS:prepend := \"$td/files:\""
+other "$T/repo/platform-image/recipes-extra/imx-system-manager/files/0100-carried.patch"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "different copies in two bbappends' directories are not resolved" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"which one BitBake fetches depends on the order it parses the bbappends in"
+same "$T/repo/platform-image/recipes-extra/imx-system-manager/files/0100-carried.patch"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "identical copies in two bbappends' directories are credited" 1 \
+	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route as"
+
 # FAIL mutants.
 fresh srcrev-inc
 printf '%s\n' "SRCREV = \"$other\"" >>"$T/meta-imx/$rdir/$inc"

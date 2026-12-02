@@ -67,6 +67,11 @@ FUNC = re.compile(r"^(?:(?:python|fakeroot)\s+)*(?:[\w${}.:+-]+\s*)?\(\s*\)\s*\{
 ANON_PY = re.compile(r"^(?:fakeroot\s+)?python\s+(?:__anonymous\s*)?\(\s*\)\s*\{\s*$")
 VARREF = re.compile(r"\$\{([^${}@]+)\}")
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
+FEP = "FILESEXTRAPATHS"
+# The value FILESEXTRAPATHS had before a bbappend: MARK in the joined text,
+# PRIOR in the split search path.
+MARK = "\0"
+PRIOR = object()
 
 
 class InputError(Exception):
@@ -456,42 +461,149 @@ def check_layer_override(report, trees, root):
     return bbappends
 
 
-def bbappend_patches(trees, path):
-    """[(file:line, patch path, SRC_URI item)] for every file:// patch a
-    bbappend adds."""
+def fep_tokens(trees, path):
+    """FILESEXTRAPATHS as the bbappend leaves it: (None, None) when it never
+    sets it, (tokens, None) with the value split the way base_set_filespath
+    splits it, PRIOR standing for the value it had before the bbappend (the
+    recipe's, the configuration's and other bbappends'), or (None, why) for
+    a form the check does not resolve. := and = replace, .= =. += =+ apply
+    in place, :prepend and :append (and the old _prepend and _append) apply
+    after every other operation, the last :prepend first."""
     here = os.path.dirname(path)
-    dirs = []
-    adds = []
+    base, pre, post = [MARK], [], []
+    touched = False
     for kind, n, text in logical_lines(path):
         m = ASSIGN.match(text) if kind == "stmt" else None
-        if not m:
+        if not m or m.group("flag"):
             continue
-        base = m.group("name").partition(":")[0]
+        name = m.group("name")
+        for old in ("prepend", "append"):
+            if name == FEP + "_" + old:
+                name = FEP + ":" + old
+        var, _, suffix = name.partition(":")
+        if var != FEP:
+            continue
+        touched = True
+        where = "%s:%d" % (trees.show(path), n)
+        op = m.group("op")
+        val, _ = unquote(m.group("val"))
+        val = val.replace("${THISDIR}", here)
+        if "${" in val:
+            return None, "%s: %s %s %s: the check does not expand it" % (where, name, op, val)
+        if suffix in ("prepend", "append") and op in ("=", ":="):
+            if suffix == "prepend":
+                pre.insert(0, val)
+            else:
+                post.append(val)
+        elif suffix:
+            return None, ("%s: %s %s: an override-qualified, :remove or combined form the "
+                          "check does not resolve" % (where, name, op))
+        elif op in ("=", ":="):
+            base = [val]
+        elif op == ".=":
+            base.append(val)
+        elif op == "=.":
+            base.insert(0, val)
+        elif op == "+=":
+            base += [" ", val]
+        elif op == "=+":
+            base = [val, " "] + base
+        elif MARK in base:
+            return None, ("%s: %s %s takes effect only if FILESEXTRAPATHS is not set before "
+                          "the bbappend, which the check does not establish" % (where, name, op))
+    if not touched:
+        return None, None
+    value = "".join(pre + base + post).replace("__default:", "")
+    return [PRIOR if MARK in t else t for t in value.split(":") if t != ""], None
+
+
+def override_copies(dirs, name):
+    """Copies of name in a subdirectory of a search directory: BitBake looks
+    in <dir>/<override>/ for every FILESOVERRIDES entry before any <dir>/."""
+    out = []
+    for d in dirs:
+        out += sorted(glob.glob(os.path.join(glob.escape(d), "*", glob.escape(name))))
+    return [p for p in out if os.path.isfile(p)]
+
+
+def locate(trees, name, contributors):
+    """(path of the copy of file://name BitBake fetches, None), or (None, why
+    it is not established). contributors: [(bbappend, tokens, why)] for every
+    bbappend BitBake reads for the recipe that sets FILESEXTRAPATHS."""
+    bad = [why for _, _, why in contributors if why]
+    if bad:
+        return None, bad[0]
+    if not contributors:
+        return None, ("no bbappend BitBake reads sets FILESEXTRAPATHS, so BitBake looks for it "
+                      "in the recipe's directory, which the check does not read")
+    if len(contributors) == 1:
+        tokens = contributors[0][1]
+        known = []
+        found = None
+        for t in tokens:
+            if t is PRIOR:
+                break
+            known.append(t)
+            if os.path.isfile(os.path.join(t, name)):
+                found = os.path.join(t, name)
+                break
+        if found is None:
+            return None, ("no directory %s's FILESEXTRAPATHS names ahead of %s holds it"
+                          % (trees.show(contributors[0][0]),
+                             "the value it had before (the recipe's and the configuration's, "
+                             "which the check does not read)" if PRIOR in tokens
+                             else "the recipe's directory, which the check does not read"))
+        copies = [found] + override_copies([t for t in tokens if t is not PRIOR], name)
+    else:
+        for bba, tokens, _ in contributors:
+            if PRIOR in tokens[:-1] or tokens[-1:] != [PRIOR]:
+                return None, ("%s sets FILESEXTRAPATHS other than by :prepend while %d "
+                              "bbappends set it, and the order BitBake parses them in is not "
+                              "established" % (trees.show(bba), len(contributors)))
+        dirs = [t for _, tokens, _ in contributors for t in tokens if t is not PRIOR]
+        copies = [os.path.join(d, name) for d in dirs if os.path.isfile(os.path.join(d, name))]
+        if not copies:
+            return None, "no directory the FILESEXTRAPATHS of %s names holds it" % ", ".join(
+                trees.show(b) for b, _, _ in contributors)
+        copies += override_copies(dirs, name)
+    differ = [p for p in copies if sha256(p) != sha256(copies[0])]
+    if differ:
+        return None, ("%s and %s are different copies and which one BitBake fetches depends on "
+                      "%s" % (trees.show(copies[0]), trees.show(differ[0]),
+                              "FILESOVERRIDES" if len(contributors) == 1
+                              else "the order it parses the bbappends in"))
+    return copies[0], None
+
+
+def bbappend_patches(trees, path, contributors):
+    """[(file:line, patch path or None, SRC_URI item, None or why the copy
+    BitBake fetches is not established)] for every file:// patch a bbappend
+    adds; contributors as for locate."""
+    here = os.path.dirname(path)
+    out = []
+    for kind, n, text in logical_lines(path):
+        m = ASSIGN.match(text) if kind == "stmt" else None
+        if not m or m.group("name").partition(":")[0] != "SRC_URI":
+            continue
         val, _ = unquote(m.group("val"))
         where = "%s:%d" % (trees.show(path), n)
-        if base == "FILESEXTRAPATHS":
-            for d in val.split(":"):
-                d = d.replace("${THISDIR}", here)
-                if d and "${" not in d:
-                    dirs.append(d)
-        elif base == "SRC_URI":
-            for item in val.split():
-                if not item.startswith("file://"):
-                    continue
-                name, _, params = item[len("file://"):].partition(";")
-                if "apply=no" in params.split(";"):
-                    continue
-                if name.endswith((".patch", ".diff")) or "apply=yes" in params.split(";"):
-                    adds.append((where, name, item))
-    dirs += [os.path.join(here, "files"), os.path.join(here, PN)]
-    out = []
-    for where, name, item in adds:
-        found = next((os.path.join(d, name) for d in dirs
-                      if os.path.isfile(os.path.join(d, name))), None)
-        if not found:
-            raise InputError("%s: file://%s is not beside the bbappend (%s)"
-                             % (where, name, ", ".join(trees.show(d) for d in dirs)))
-        out.append((where, found, item))
+        for item in val.split():
+            if not item.startswith("file://"):
+                continue
+            name, _, params = item[len("file://"):].partition(";")
+            if "apply=no" in params.split(";"):
+                continue
+            if not (name.endswith((".patch", ".diff")) or "apply=yes" in params.split(";")):
+                continue
+            dirs = [d for _, tokens, _ in contributors for d in tokens or () if d is not PRIOR]
+            dirs += [os.path.join(here, "files"), os.path.join(here, PN)]
+            if all(why is None for _, _, why in contributors) \
+                    and not any(os.path.isfile(os.path.join(d, name)) for d in dirs) \
+                    and not override_copies(dirs, name):
+                raise InputError("%s: file://%s is in no directory the bbappends name (%s)"
+                                 % (where, name, ", ".join(trees.show(d) for d in dirs)))
+            found, why = locate(trees, name, contributors)
+            out.append((where, found, item, why))
     return out
 
 
@@ -531,6 +643,7 @@ def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed)
     file:line, None), or (None, why the removals are not known))."""
     gone, unknown = removed
     carried = {}
+    read = []
     for bba in bbappends:
         excluded = gate.why_not(bba)
         if excluded is not None:
@@ -545,7 +658,18 @@ def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed)
             report.add("INFO", "image-delta", "%s: the patches it adds are not counted as "
                        "carried: %s" % (trees.show(bba), why))
             continue
-        for where, p, item in bbappend_patches(trees, bba):
+        read.append(bba)
+    contributors = []
+    for bba in read:
+        tokens, why = fep_tokens(trees, bba)
+        if tokens is not None or why is not None:
+            contributors.append((bba, tokens, why))
+    for bba in read:
+        for where, p, item, why in bbappend_patches(trees, bba, contributors):
+            if why is not None:
+                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
+                           "the copy BitBake fetches is not established: %s" % (item, where, why))
+                continue
             if unknown is not None:
                 report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
                            "a SRC_URI:remove the check cannot resolve may take it out (%s)"
