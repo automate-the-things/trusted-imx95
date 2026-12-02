@@ -2264,10 +2264,15 @@ check "ci.yml releasability: merge_group fails when the merge base's .gitattribu
 # Binary on a side (a NUL in git's first 8000 bytes), text in the merge.
 # git's own merge never merges such a file (it conflicts), so these merges
 # take a merge driver that forces text, as another merge engine might; the
-# job merges with the same driver, through the environment.
+# job merges with the same driver, through the environment. The driver is
+# git merge-file on the files with each NUL as \001 (git merge-file takes a
+# NUL for binary and refuses the file), the NULs put back after: tr, mv and
+# git, which the devcontainer image has (it has no diff3).
+# shellcheck disable=SC2016 # the driver's text, for git's shell
+txmdriver='for f in %A %O %B; do tr "\000" "\001" <"$f" >"$f.t" && mv "$f.t" "$f" || exit 2; done; git merge-file -q %A %O %B && tr "\001" "\000" <%A >%A.t && mv %A.t %A'
 txm() {
 	GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=merge.default GIT_CONFIG_VALUE_0=txm \
-		GIT_CONFIG_KEY_1=merge.txm.driver GIT_CONFIG_VALUE_1='diff3 -m -a %A %O %B >%A.m && mv %A.m %A' "$@"
+		GIT_CONFIG_KEY_1=merge.txm.driver GIT_CONFIG_VALUE_1="$txmdriver" "$@"
 }
 mg checkout -q main
 printf '\0\nl1\nl2\nl3\nl4\n' >"$mq/d.dat"
