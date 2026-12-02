@@ -62,6 +62,9 @@ ASSIGN = re.compile(
     r"(?P<op>\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)\s*(?P<val>.*)$")
 INCLUDE = re.compile(r"^(require|include|include_all)\s+(\S+)\s*$")
 FUNC = re.compile(r"^(?:(?:python|fakeroot)\s+)*(?:[\w${}.:+-]+\s*)?\(\s*\)\s*\{\s*$")
+# Anonymous python: bitbake runs it while parsing the recipe, so it can set
+# any variable; the check never evaluates python.
+ANON_PY = re.compile(r"^(?:fakeroot\s+)?python\s+(?:__anonymous\s*)?\(\s*\)\s*\{\s*$")
 VARREF = re.compile(r"\$\{([^${}@]+)\}")
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 
@@ -195,12 +198,14 @@ class Store:
         self.ops = {}
         self.weak = {}
         self.qualified = {}
+        self.anon = []  # file:line of each anonymous python function read
 
     def copy(self):
         s = Store(self.const)
         s.ops = {k: list(v) for k, v in self.ops.items()}
         s.weak = dict(self.weak)
         s.qualified = {k: list(v) for k, v in self.qualified.items()}
+        s.anon = list(self.anon)
         return s
 
     def assign(self, name, op, val, where):
@@ -312,6 +317,8 @@ class Parser:
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (self.trees.show(path), n)
             if kind == "func":
+                if ANON_PY.match(text):
+                    store.anon.append(where)
                 continue
             m = INCLUDE.match(text)
             if m:
@@ -394,6 +401,12 @@ def check_layer_override(report, trees, root):
             bbappends.append(path)
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (shown, n)
+            if kind == "func" and recipe and ANON_PY.match(text):
+                report.add("FAIL", "layer-override", "%s anonymous python for %s (%s); bitbake "
+                           "runs it at parse time and it can set any pin, and the check does "
+                           "not evaluate python" % (where, PN, text))
+                bad += 1
+                continue
             m = ASSIGN.match(text) if kind == "stmt" else None
             if not m:
                 if recipe or PN in text:
@@ -433,7 +446,8 @@ def check_layer_override(report, trees, root):
     if not bad:
         report.add("PASS", "layer-override", "no file under %s/ sets SRCREV, SRCBRANCH, a "
                    "replacement SRC_URI, PV, PREFERRED_VERSION_%s, SYSTEM_MANAGER_CONFIG or "
-                   "SYSTEM_MANAGER_MONITOR_MODE for %s" % (LAYER_DIR, PN, PN))
+                   "SYSTEM_MANAGER_MONITOR_MODE for %s, and no %s file of it holds anonymous python"
+                   % (LAYER_DIR, PN, PN, PN))
     return bbappends
 
 
@@ -502,9 +516,20 @@ def image_only_reason(root, path):
         ", ".join(targets) or "no file")
 
 
-def check_image_delta(report, trees, root, bbappends, strict):
+def check_image_delta(report, trees, root, bbappends, strict, pv):
+    """pv: the version of the recipe the image builds (the meta-imx recipe's
+    file name), or None when it is not known; a bbappend's patches count as
+    carried only when the bbappend applies to that recipe."""
     carried = {}
     for bba in bbappends:
+        stem = os.path.basename(bba)[:-len(".bbappend")]
+        if stem != PN + "_%" and (pv is None or not applies(bba, pv)):
+            why = ("it applies to no %s recipe of version %s" % (PN, pv) if pv is not None else
+                   "the version of the recipe the image builds is not known (--tree-only, or "
+                   "no single meta-imx recipe), so whether it applies is not established")
+            report.add("INFO", "image-delta", "%s: the patches it adds are not counted as "
+                       "carried: %s" % (trees.show(bba), why))
+            continue
         for where, p in bbappend_patches(trees, bba):
             carried.setdefault(sha256(p), []).append((where, p))
     ours = sorted(glob.glob(os.path.join(root, SM_PATCHES, "*.patch")))
@@ -520,7 +545,7 @@ def check_image_delta(report, trees, root, bbappends, strict):
         else:
             report.add("FAIL" if strict else "INFO", "image-delta",
                        "%s is not carried by the image route: no patch the %s bbappend adds "
-                       "has its SHA-256 %s; PROPOSED, pending owner approval (#13)"
+                       "has its SHA-256 %s; applying it in the image is an open decision (#13)"
                        % (name, PN, h[:16]))
     for h, adds in sorted(carried.items()):
         if h in hashes:
@@ -729,6 +754,11 @@ def recipe_checks(report, trees, args, sm, manifest, root):
         report.add("PASS", "recipe-path", "%s and %s exist" % (
             trees.show(recipes[0]), trees.show(machine_conf)))
     conf = Store({"MACHINE": manifest["machine"]})
+    # bitbake reads every layer.conf of BBLAYERS before the machine and distro
+    # confs, so a plain assignment there beats a recipe's ?= or ??= default.
+    # Every layer.conf of the given trees is read, as if all were in BBLAYERS.
+    for lr in parser.roots:
+        parser.parse(os.path.join(lr, "conf", "layer.conf"), conf, layerdir=lr)
     if os.path.isfile(machine_conf):
         parser.parse(machine_conf, conf)
     distro = os.path.join(root, DISTRO_CONF)
@@ -771,6 +801,11 @@ def recipe_checks(report, trees, args, sm, manifest, root):
         else:
             report.add("FAIL", "monitor-mode", "SYSTEM_MANAGER_MONITOR_MODE %s (%s) is not "
                        "sm_monitor_mode %s" % (mode, mwhere, sm["sm_monitor_mode"]))
+        for where in store.anon:
+            report.add("FAIL", "parse", "anonymous python at %s runs when bitbake parses the "
+                       "recipe and can change SRCREV, SYSTEM_MANAGER_CONFIG or "
+                       "SYSTEM_MANAGER_MONITOR_MODE; the check does not evaluate python, so "
+                       "it cannot vouch for the values above" % where)
         cfg_store = store
     else:
         report.add("INFO", "srcrev", "not run: no single meta-imx recipe")
@@ -821,7 +856,12 @@ def main(argv):
         manifest = read_lock(os.path.join(root, MANIFEST_LOCK), MANIFEST_KEYS)
         check_lock(report, sm, manifest)
         bbappends = check_layer_override(report, trees, root)
-        check_image_delta(report, trees, root, bbappends, args.strict_delta)
+        pv = None
+        if args.meta_imx:
+            recipes = glob.glob(os.path.join(args.meta_imx, RECIPE_DIR, PN + "_*.bb"))
+            if len(recipes) == 1:
+                pv = os.path.basename(recipes[0])[len(PN) + 1:-3]
+        check_image_delta(report, trees, root, bbappends, args.strict_delta, pv)
         if args.meta_imx:
             recipe_checks(report, trees, args, sm, manifest, root)
         else:

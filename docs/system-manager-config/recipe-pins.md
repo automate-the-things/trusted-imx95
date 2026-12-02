@@ -31,6 +31,9 @@ tests, and nothing would say so. The check makes that drift a FAIL.
 The parser covers the part of BitBake syntax these files use:
 
 - It joins backslash continuations and drops comments. It skips shell and python function bodies.
+  Anonymous python (`python () {` or `python __anonymous () {`) is the exception: BitBake runs it
+  while parsing and it can set any variable, so the check, which never evaluates python, fails on
+  it (see layer-override and parse below).
 - It reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.` in parse order. It also follows
   `require` and `include` of files inside the given trees: first the including file's directory,
   then every layer root (a directory holding `conf/layer.conf`).
@@ -44,7 +47,9 @@ The parser covers the part of BitBake syntax these files use:
   override-qualified assignment (`SRCREV:mx95`, `...:append`) or a variable no file read sets
   stops it with exit 2, naming file:line.
 
-Conf files go in this order: the machine conf (`meta-imx-bsp/conf/machine/<machine>.conf`) and
+Conf files go in this order: every `conf/layer.conf` of the given trees and of `platform-image/`,
+read as if all were in `BBLAYERS` (BitBake reads them before the machine and distro confs, so a
+plain `=` there beats a recipe's `?=` or `??=` default); then the machine conf (`meta-imx-bsp/conf/machine/<machine>.conf`) and
 the files it requires, then the image's distro conf `platform-image/conf/distro/trusted-imx95.conf`.
 The recipe store is a copy of that, then the recipe, then every bbappend whose name matches the
 recipe's version, in the given trees and under `platform-image/`.
@@ -66,13 +71,18 @@ In-tree checks (always run):
     `PREFERRED_PROVIDER` for it;
   - in an `imx-system-manager` bbappend, or with a `pn-imx-system-manager` override anywhere: any
     `SRCREV`, `SRCREV_<name>`, `SRCBRANCH` or `PV`; a `SRC_URI` set as a replacement (`=`, `:=`,
-    `?=`, `:remove`); a `SRC_URI` addition carrying anything other than local files (the `file` fetcher).
+    `?=`, `:remove`); a `SRC_URI` addition carrying anything other than local files (the `file` fetcher);
+    an anonymous python function.
 
   Every other line of an `imx-system-manager` file, or that names the recipe, is INFO.
 - **image-delta**: for each `system-manager/patches/*.patch`, PASS if a bbappend adds a patch with
   the same SHA-256 (any name), else INFO. With `--strict-delta` it is a FAIL. A bbappend patch is
   found through `FILESEXTRAPATHS` (with `${THISDIR}`), then `files/` and `imx-system-manager/`
-  beside it. A missing file is exit 2. Each image-only patch gets an INFO with a one-line reason
+  beside it. A missing file is exit 2. Only a bbappend that applies to the recipe the image builds
+  counts: `imx-system-manager_%.bbappend`, or one whose version matches the meta-imx recipe's file
+  name. Any other bbappend gets an INFO saying its patches are not counted as carried; with
+  `--tree-only` the recipe's version is not known, so a versioned bbappend never counts there.
+  Each image-only patch gets an INFO with a one-line reason
   that cites the `scripts/sm-build.sh` lines the script finds when it runs.
 
 Recipe checks (with `--meta-imx`):
@@ -86,6 +96,8 @@ Recipe checks (with `--meta-imx`):
   does not compare them: a branch and a tag can name one commit.
 - **config**: the resolved `SYSTEM_MANAGER_CONFIG` equals `sm_config`.
 - **monitor-mode**: the resolved `SYSTEM_MANAGER_MONITOR_MODE` equals `sm_monitor_mode`.
+- **parse**: FAIL, naming file:line, for each anonymous python function in the recipe, the files it
+  requires or the bbappends applied to it. The values above cannot be vouched for past it.
 - **recipe-selection** (with `--meta-freescale` too):
   - It lists every `imx-system-manager_*.bb` in the trees and under `platform-image/`, with its
     `PV` (from the file, else the file name).
@@ -157,6 +169,9 @@ Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the recipe checks pass:
 - `SYSTEM_MANAGER_MONITOR_MODE` is 2, from the include's weak default.
 - The platform-image layer overrides none of them.
 
+That read predates three rules: the layer confs read first, the anonymous python FAIL and the
+bbappend version match. It has not been repeated with them.
+
 **Recipe selection.** BitBake selects meta-imx's `imx-system-manager_2026q3.bb`:
 
 - Its layer, `fsl-bsp-release`, has priority 8.
@@ -169,7 +184,7 @@ Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the recipe checks pass:
 
 **Image delta.** The image does not carry the three patches in `system-manager/patches/` (0001,
 0002, 0003). `make system-manager` applies them; the platform image's System Manager is built
-without them. Applying them in the image is pending owner approval (#13). Section 8 item 3 of
+without them. Applying them in the image is an open decision (#13). Section 8 item 3 of
 `sm-build-survey.md` describes a bbappend route for the configuration. If that route sets
 `SYSTEM_MANAGER_CONFIG` in the layer, the layer-override check reports that line as a FAIL until
 the check and `sm.lock` change with it. This document proposes nothing.
