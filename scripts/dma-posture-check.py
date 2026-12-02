@@ -320,22 +320,39 @@ def check_tree(root, report):
         check_info(node, phandles, report, label)
         faults = []
         via = None
-        if "iommus" in node.props:
-            for target, _ in parse_iommus(node, phandles):
-                why = smmu_verdict(target)
-                if why:
-                    faults.append(f"iommus: {why}")
-            via = "iommus"
-        if "iommu-map" in node.props:
-            faults.extend(check_map(node, phandles))
-            via = "iommu-map" if via is None else via + " and iommu-map"
-        if via is None and kind == "device":
-            host = pci_host_of(node)
-            if host is not None:
-                faults.extend(check_function(node, host, phandles))
-                via = f"its requester ID in {host.path} iommu-map"
-        if via is None:
-            faults.append("no iommu-map or iommus: its DMA is not routed to the SMMU")
+        host = pci_host_of(node) if kind == "device" else None
+        if kind == "host":
+            # A host bridge issues its functions' DMA with their requester
+            # IDs: only iommu-map routes those to the SMMU. iommus on the
+            # host node covers no function behind it.
+            if "iommu-map" in node.props:
+                faults.extend(check_map(node, phandles))
+                via = "iommu-map"
+            else:
+                faults.append("no iommu-map: the requester IDs of the functions behind this host bridge "
+                              "are not routed to the SMMU (iommus on a host bridge does not cover them)")
+            if "iommus" in node.props:
+                for target, _ in parse_iommus(node, phandles):
+                    why = smmu_verdict(target)
+                    if why:
+                        faults.append(f"iommus: {why}")
+        elif host is not None:
+            # A function behind a PCI host is translated by its requester ID
+            # in the host's iommu-map; its own iommus is not used for it.
+            faults.extend(check_function(node, host, phandles))
+            via = f"its requester ID in {host.path} iommu-map"
+        else:
+            if "iommus" in node.props:
+                for target, _ in parse_iommus(node, phandles):
+                    why = smmu_verdict(target)
+                    if why:
+                        faults.append(f"iommus: {why}")
+                via = "iommus"
+            if "iommu-map" in node.props:
+                faults.extend(check_map(node, phandles))
+                via = "iommu-map" if via is None else via + " and iommu-map"
+            if via is None:
+                faults.append("no iommu-map or iommus: its DMA is not routed to the SMMU")
         if faults:
             for fault in faults:
                 report.line("FAIL", "dt-master", f"{path} ({label}): {fault}")

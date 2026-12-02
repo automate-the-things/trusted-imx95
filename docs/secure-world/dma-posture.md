@@ -37,7 +37,8 @@ config line it cannot parse).
 |---|---|---|
 | `dt-smmu` | FAIL when no node is compatible with `arm,smmu-v3`, or when one is disabled (`status` other than `okay`/`ok` on it or a parent) | the SMMUv3 is probed |
 | `dt-master` | each enabled node of the master classes (below) carries an `iommus` or `iommu-map` whose phandle resolves to an enabled `arm,smmu-v3`; FAIL on neither property, a phandle to a disabled SMMU, to a node that is not an SMMUv3 or to no node (`iommu-map`), and on an `iommu-map` entry of length 0 | the master's stream IDs are translated |
-| `dt-master` (PCI function) | an ENETC function without its own `iommus` is checked through its PCI host: its requester ID (from `reg`, with the host's `iommu-map-mask`) lies in one of the host's `iommu-map` entries, and that entry goes to an enabled SMMUv3 | the function's own requester ID is translated |
+| `dt-master` (PCI host) | a PCIe host controller or NETC bus passes only by an `iommu-map` that meets the row above; `iommus` alone on a host bridge FAILS, since it routes none of the requester IDs of the functions behind it (an `iommus` it also carries must still go to an enabled SMMUv3) | every requester ID behind the host is translated |
+| `dt-master` (PCI function) | an ENETC function under a PCI host is always checked through that host, and its own `iommus` does not count: its requester ID (from `reg`, with the host's `iommu-map-mask`) lies in one of the host's `iommu-map` entries, and that entry goes to an enabled SMMUv3 | the function's own requester ID is translated |
 | `dt-master` INFO | a master with `dma-ranges`, or a `memory-region` that is a `restricted-dma-pool`; a disabled master, which is not checked | |
 
 The master classes are one table in the script (`--list-masters` prints it): PCIe host controllers
