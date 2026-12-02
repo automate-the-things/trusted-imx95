@@ -293,6 +293,10 @@ def budget(text, review):
     limits = re.findall(r"^\s*limit=(\d+)$", "\n".join(review), re.M)
     if limits:
         names["limit"] = max(int(v) for v in limits)
+    # codex_pass's fin is main's 440 s unless the vendor fetch ran, and the
+    # fetch runs only when limit + 30 + its fin fit (final_s, Codex round 10
+    # on #373).
+    names["fin"] = 440
     sums = []
     for expr in re.findall(r"lock_wait \$\(\( ([^()]*?) \)\)", text):
         total = 0
@@ -363,9 +367,198 @@ def time_parts(lines, review):
     # The continuation pass reads the clock after its prompt is written and
     # keeps LOCK_SLACK_S for codex_pass's lock_wait.
     rv = "\n".join(review)
-    more = 'more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - 440 - LOCK_SLACK_S ))'
+    more = 'more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - fin - LOCK_SLACK_S ))'
     if rv.count(more) != 1 or rv.find('} > "$WORK/prompt2.md"') > rv.find(more):
         errs.append("the continuation pass does not read the time left last and keep LOCK_SLACK_S")
+    # Once the vendor fetch ran, the continuation keeps the finalization's
+    # worst case the fetch reserved, not main's 440 s (Codex round 10 on
+    # #373), in its more= and in codex_pass's lock_wait.
+    for need in ("fin=440\n",
+                 'f=$(cat "$WORK/vendor.final" 2>/dev/null) || f=""\n',
+                 'if [[ $f =~ ^[0-9]{1,9}$ ]] && [ "$f" -gt 440 ]; then fin=$f; fi\n',
+                 'codex_pass "$WORK/prompt2.md" "$more" "$WORK/findings2.json" "$fin"\n',
+                 "local prompt=$1 limit=$2 dest=$3 fin=${4:-440} ",
+                 "wait_s=$(lock_wait $(( limit + 30 + fin )))\n"):
+        if need not in rv:
+            errs.append(f"the continuation pass lacks '{need.strip()}' (it spends the finalization's"
+                        " slack after a vendor fetch)")
+    errs.extend(final_parts(lines))
+    return errs
+
+
+SHRED_STEP = "- name: Shred codex's per-job login"
+API_DIR_STEP = "- name: Remove the API steps' directory"
+# The counts of reviews and comments final_parts checks final_s at.
+FINAL_COUNTS = ((0, 0), (1, 1), (100, 100), (101, 250), (150, 30), (1000, 1000), (12345, 678))
+
+
+def pages(n):
+    """The GETs api_all makes over N items: 100 a page, the empty page that
+    ends it, and one page for up to 100 items added while the review runs."""
+    return (n + 99) // 100 + 2
+
+
+def lib_start(lines):
+    return next((i for i, l in enumerate(lines) if l.strip() == "cat > \"$WORK/lib.sh\" <<'LIB'"), None)
+
+
+def final_calls(lines):
+    """Every call from codex's end to the end of the codex job, as written
+    (Codex round 10 on #373): the steps from the shred step through the API
+    steps' directory, and codex_pass's tail. Returns the counts and errors:
+    get (one GET each), get_r and get_c (an api_all over the reviews or the
+    comments each), write (a POST, PATCH, DELETE or PUT), rearm (a gh_call),
+    sleep (seconds), steps, rm (a removal bounded by VENDOR_RM_S), gate_s
+    (the gate steps' timeouts) and rearm_s (gh_call's worst)."""
+    errs = []
+    c = dict(get=0, get_r=0, get_c=0, write=0, rearm=0, sleep=0, steps=0, rm=0, gate_s=0, rearm_s=None)
+    lb = lib_start(lines)
+    if lb is None:
+        return c, ["the codex job has no lib.sh"]
+    # The lib.sh functions the steps call, each with the calls final_s
+    # counts for it.
+    want = {"my_verdicts() {": {'api_all "/pulls/$PR_NUM/reviews?"': 1},
+            "relabel() {": {"api GET ": 2, "api POST ": 1, "api DELETE ": 1},
+            "owner_hold() {": {"api GET ": 1}}
+    for head, calls in want.items():
+        body = shell_func(lines, head, lb)
+        if body is None:
+            errs.append(f"lib.sh has no {head[:-4]}")
+            continue
+        body = code(body.split("\n"))
+        for call, n in calls.items():
+            if body.count(call) != n:
+                errs.append(f"lib.sh's {head[:-4]} makes {body.count(call)} '{call.strip()}' calls, not {n}")
+        if len(re.findall(r"\bapi(?:_all)? ", body)) != sum(calls.values()) or "curl" in body:
+            errs.append(f"lib.sh's {head[:-4]} makes a call final_s does not count")
+    api_all = shell_func(lines, "api_all() {", lb) or ""
+    if '[ "$FORGE" != github ] || size=per_page=100' not in api_all:
+        errs.append("lib.sh's api_all does not read GitHub's lists 100 to a page")
+    cp = shell_func(lines, "codex_pass() {")
+    if cp is None:
+        errs.append("the review step has no codex_pass")
+    else:
+        tail = code(cp.split("\n")[next((i for i, l in enumerate(cp.split("\n")) if "|| rc=$?" in l), 0):])
+        for m in re.finditer(r"^(.*)\bsleep (\d+)", tail, re.M):
+            c["sleep"] += int(m.group(2)) * (2 if "for _ in 1 2; do" in m.group(1) else 1)
+        if re.search(r"\b(api|api_all|curl|gh_call|my_verdicts|relabel|owner_hold)\b", tail):
+            errs.append("codex_pass's tail makes a forge call final_s does not count")
+    b = [i for i, l in enumerate(lines) if l.strip() == SHRED_STEP]
+    e = [i for i, l in enumerate(lines) if l.strip() == API_DIR_STEP]
+    if len(b) != 1 or len(e) != 1 or b[0] > e[0]:
+        return c, errs + ["the codex job has no single shred step before the API steps' directory"]
+    starts = [i for i in range(b[0], e[0] + 1) if lines[i].strip().startswith("- name: ")]
+    for at in starts:
+        st = step_text(lines, at)
+        c["steps"] += 1
+        tm = [l for l in st if l.strip().startswith("timeout-minutes:")]
+        if tm:
+            # A gate: its own timeout bounds it, and the 540 s it has are
+            # outside JOB_BUDGET.
+            c["gate_s"] += int(tm[0].split(":")[1]) * 60
+        else:
+            body = (run_script(st) or "").split("\n")
+            gh = [i for i, l in enumerate(body) if l.strip().startswith("gh_call() {")]
+            if gh:
+                end = next(j for j in range(gh[0], len(body)) if body[j].strip() == "}")
+                args = re.findall(r"--?[a-z-]+ \S+", " ".join(body[gh[0]:end]))
+                c["rearm_s"] = curl_worst([w for a in args for w in a.split(" ", 1)])
+                body = body[:gh[0]] + body[end + 1:]
+            for line in code(body).split("\n"):
+                s = re.sub(r"'[^']*'", "''", line)
+                c["get"] += len(re.findall(r"\bapi GET\b", s))
+                c["write"] += len(re.findall(r"\bapi (?:POST|PATCH|DELETE|PUT)\b", s))
+                for path in re.findall(r'\bapi_all "([^"]*)"', s):
+                    if path == "/pulls/$PR_NUM/reviews?":
+                        c["get_r"] += 1
+                    elif path == "/issues/$PR_NUM/comments?":
+                        c["get_c"] += 1
+                    else:
+                        errs.append(f"the finalization pages '{path}', a list final_s does not count")
+                c["get_r"] += len(re.findall(r"\bmy_verdicts\b(?!\(\))", s))
+                for m in re.finditer(r"\brelabel((?: +(?:\"\"|[a-z][a-z-]*))+)", s):
+                    labels = m.group(1).split()
+                    c["get"] += 2
+                    c["write"] += sum(1 for l in labels[:2] if l != '""')
+                for m in re.finditer(r"\bowner_hold\b(?!\(\))( +\S+)?", s):
+                    c["get"] += 0 if m.group(1) else 1
+                c["rearm"] += len(re.findall(r"\bgh_call (?:GET|POST|PUT|PATCH|DELETE)\b", s))
+                for m in re.finditer(r"\bsleep (\d+)", s):
+                    c["sleep"] += int(m.group(1)) * (2 if "for _ in 1 2; do" in s else 1)
+                c["rm"] += len(re.findall(r'\btimeout -s KILL "\$rm_s" rm -rf ', s))
+                for bad in ("curl", "get_all", "label_id", "wget", "gh api", "gh pr"):
+                    if re.search(rf"(^|[\s$(]){re.escape(bad)}\b", s):
+                        errs.append(f"the finalization runs '{bad}', a call final_s does not count")
+    return c, errs
+
+
+def final_worst(c, names, r, n):
+    """The finalization at its worst for R reviews and N comments, from the
+    enumerated calls and lib.sh's bounds."""
+    return ((c["get"] + c["get_r"] * pages(r) + c["get_c"] * pages(n)) * names["API_GET_S"]
+            + c["write"] * names["API_TRY_S"] + c["rearm"] * (c["rearm_s"] or 0) + c["sleep"]
+            + c["steps"] * names["STEP_S"] + c["rm"] * names["VENDOR_RM_S"])
+
+
+def final_s_of(lib, forge, r, n):
+    """lib.sh's final_s R N run by bash with FORGE, or None when it fails."""
+    import subprocess
+    p = subprocess.run(["bash", "-c", lib + '\nfinal_s "$1" "$2"', "_", str(r), str(n)],
+                       env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "FORGE": forge},
+                       capture_output=True, text=True, timeout=30, check=False)
+    out = p.stdout.strip()
+    return int(out) if p.returncode == 0 and out.isdigit() else None
+
+
+def final_parts(lines):
+    """final_s (lib.sh) covers every call of the finalization at its worst,
+    at every count of reviews and comments in FINAL_COUNTS, and fails where
+    no bound is known (Codex round 10 on #373)."""
+    c, errs = final_calls(lines)
+    lib, err = lib_text(lines)
+    if lib is None:
+        return errs + [err]
+    names, _, nerrs = lib_names(lib)
+    errs.extend(nerrs)
+    for need in ("API_GET_S", "API_TRY_S", "STEP_S", "VENDOR_RM_S", "REARM_S", "FINAL_STEPS"):
+        if need not in names:
+            errs.append(f"lib.sh does not set {need}")
+    if errs:
+        return errs
+    if c["rearm_s"] is None or names["REARM_S"] < c["rearm_s"]:
+        errs.append(f"lib.sh's REARM_S is below the re-arm step's gh_call at its worst ({'unbounded' if c['rearm_s'] is None else c['rearm_s']})")
+    if names["STEP_S"] < 1 or names["FINAL_STEPS"] < c["steps"]:
+        errs.append(f"lib.sh's FINAL_STEPS ({names['FINAL_STEPS']}) is under the {c['steps']} steps"
+                    " from the shred step to the API steps' directory")
+    cut = re.findall(r'\|\| JOB_BUDGET=\$\(\( JOB_BUDGET - (\d+) \)\)', lib)
+    if len(cut) != 1 or int(cut[0]) < c["gate_s"]:
+        errs.append(f"the gates' {c['gate_s']} s are not all outside JOB_BUDGET")
+    for r, n in FINAL_COUNTS:
+        got = final_s_of(lib, "github", r, n)
+        worst = final_worst(c, names, r, n)
+        if got is None or got < worst:
+            errs.append(f"lib.sh's final_s {r} {n} is {got}, under the finalization's {worst} s at its worst")
+    for forge, r, n in (("gitea", 0, 0), ("", 0, 0), ("github", "", 0), ("github", 0, "x")):
+        if final_s_of(lib, forge, r, n) is not None:
+            errs.append(f"lib.sh's final_s gives a bound for FORGE='{forge}' and counts '{r}' '{n}'")
+    # The counts final_s reads: the guard's reviews, the preparation's PR.
+    text = "\n".join(lines)
+    for need in ("jq 'length' <<<\"$all\" > \"$WORK/reviews-n\" 2>/dev/null || true",
+                 "jq '.comments // empty' <<<\"$pr\" > \"$WORK/comments-n\" 2>/dev/null || true"):
+        if text.count(need) != 1:
+            errs.append(f"the workflow does not write '{need.split('> ')[1].split(' ')[0]}' once for final_s")
+    # The vendor trees are not main's: the cleanup removes them within
+    # VENDOR_RM_S (counted in final_s), the module step moves a leftover
+    # aside, never into main's removal of $DEPS.
+    aside = ('if [ -e "$DEPS/vendor" ] || [ -L "$DEPS/vendor" ]; then\n'
+             '            left=$(mktemp -d "$DEPS.vendor-left.XXXXXXXXXX") && mv -T "$DEPS/vendor" "$left/vendor" || true\n'
+             '          fi\n          rm -rf ')
+    if text.count(aside) != 2:
+        errs.append("the module step and the cleanup do not both move the vendor trees aside before"
+                    " removing $DEPS")
+    if 'timeout -s KILL "$rm_s" rm -rf "$DEPS.vendor-scratch" "$DEPS".vendor-left.* ||' not in text or \
+            re.search(r'^\s*rm -rf [^\n]*vendor', text, re.M):
+        errs.append("the cleanup removes the vendor trees with no bound")
     return errs
 
 
@@ -522,8 +715,12 @@ def check(wf, root):
     for need in ("step_end=$(( $(date +%s) + VENDOR_S - 60 ))",
                  'n=$(cat "$WORK/need" 2>/dev/null) || n=""',
                  'case "$n" in "$(( 1500 + 30 + 440 ))" | "$(( 2700 + 30 + 440 ))") need=$n ;; esac',
-                 "review_end=$(( job_start + JOB_BUDGET - need - VENDOR_MARGIN ))",
+                 'if ! fin=$(final_s "$(cat "$WORK/reviews-n" 2>/dev/null)" "$(cat "$WORK/comments-n" 2>/dev/null)"); then',
+                 '[ "$fin" -ge 440 ] || fin=440',
+                 "review_end=$(( job_start + JOB_BUDGET - (need - 440) - fin - VENDOR_MARGIN ))",
                  '[ "$review_end" -ge "$step_end" ] || step_end=$review_end',
+                 'exit 1\n          fi\n          echo "$fin" > "$WORK/vendor.final"\n',
+                 'timeout -s KILL "$VENDOR_RM_S" rm -rf "$vendor" || true',
                  'late=$(( step_end - $(date +%s) ))\n          if [ "$late" -lt 30 ]; then\n'
                  '            echo "::warning title=Vendor context::the vendor fetch is skipped for time',
                  'if [ "$(date +%s)" -ge "$step_end" ]; then\n                why="stopped for time',
@@ -696,13 +893,19 @@ def extract(wf, what, out):
             print("lib.sh has no api()")
             return 1
     elif what == "more":
-        # The continuation pass's time: its more= line and the cap after it.
+        # The continuation pass's time: its finalization reserve (fin=440
+        # and what the vendor fetch left), its more= line and the cap after
+        # it.
         review = step_text(lines, at[REVIEW_STEP])
         m = [i for i, l in enumerate(review) if l.strip().startswith("more=$((")]
         if len(m) != 1 or not review[m[0] + 1].strip().startswith('[ "$more" -le "$limit" ]'):
             print("the review step has no single more= line with its cap after it")
             return 1
-        text = "\n".join(l.strip() for l in review[m[0]:m[0] + 2]) + "\n"
+        f = [i for i, l in enumerate(review[:m[0]]) if l.strip() == "fin=440"]
+        if len(f) != 1 or m[0] - f[0] > 3:
+            print("the review step's more= line has no fin=440 just before it")
+            return 1
+        text = "\n".join(l.strip() for l in review[f[0]:m[0] + 2]) + "\n"
     elif what == "prep":
         # The review's preparation and the review up to codex_pass, in one
         # shell: the review step without its vendor trees and fetch.
@@ -752,6 +955,21 @@ if __name__ == "__main__":
         if berrs:
             print("\n".join(berrs))
         sys.exit(1 if berrs else 0)
+    if sys.argv[1] == "final":
+        # final WORKFLOW REVIEWS COMMENTS: the enumerated calls, then the
+        # finalization's worst case and lib.sh's final_s for those counts.
+        with open(sys.argv[2], encoding="utf-8") as fh:
+            wf_lines = fh.read().split("\n")
+        calls, ferrs = final_calls(wf_lines)
+        lib_s, lerr = lib_text(wf_lines)
+        if ferrs or lib_s is None:
+            print("\n".join(ferrs + ([lerr] if lib_s is None else [])))
+            sys.exit(1)
+        lib_v, _, _ = lib_names(lib_s)
+        print(" ".join(f"{k}={v}" for k, v in calls.items()))
+        rn, cn = int(sys.argv[3]), int(sys.argv[4])
+        print(f"worst {final_worst(calls, lib_v, rn, cn)} final_s {final_s_of(lib_s, 'github', rn, cn)}")
+        sys.exit(0)
     if sys.argv[1] == "worst":
         with open(sys.argv[2], encoding="utf-8") as fh:
             w = curl_worst(fh.read().split("\n"))

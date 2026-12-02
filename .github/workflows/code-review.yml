@@ -2761,6 +2761,44 @@ jobs:
           REVIEW_REST_S=5
           LOCK_SLACK_S=2
           VENDOR_MARGIN=$(( VENDOR_STOP_S + VENDOR_CHECK_S + REVIEW_REST_S + LOCK_SLACK_S ))
+          # THE FINALIZATION HAS A WORST CASE TOO (Codex round 10 on #373).
+          # The 440 s main leaves after codex for posting and cleanup is no
+          # bound of them: it is slack, and a fetch that spends it can take a
+          # review past the job's timeout where main's ended in time. So the
+          # fetch reserves final_s instead, every call from codex's end to the
+          # gates at its own bound, each counted where it is written (so a
+          # path that skips one only ends sooner):
+          #   the posting step: one GET of the PR, my_verdicts twice, the
+          #     POST of the review, relabel "" three times (a GET, a DELETE
+          #     and a GET each);
+          #   the confirm step: one GET, my_verdicts, owner_hold (a GET);
+          #   the re-arm step: five gh_call, REARM_S each (one try);
+          #   the hand-on step: one GET, relabel with both labels (a GET, a
+          #     POST, a DELETE and a GET);
+          #   the error report: the comments (api_all, or one GET on Gitea),
+          #     then a PATCH or a POST;
+          #   the four sleep 1 of codex_pass's and the shred step's kills,
+          #     STEP_S for each of FINAL_STEPS step changes (the seven steps
+          #     after the review, both gates and the API steps' directory),
+          #     and the cleanup's removal of the vendor trees (VENDOR_RM_S).
+          # A GET is API_GET_S, a write API_TRY_S. my_verdicts is api_all
+          # over the reviews, the report's api_all over the comments: a page
+          # of 100 per GET, the empty page that ends it, and one page more
+          # for up to 100 added while the review runs. The gates' own 540 s
+          # are outside JOB_BUDGET already.
+          # final_s REVIEWS COMMENTS: that sum for a PR with those counts; it
+          # fails on Gitea, whose label_id reads every label page (no bound
+          # known), and on a count it cannot read: then the fetch is skipped.
+          REARM_S=60
+          STEP_S=1
+          FINAL_STEPS=10
+          final_s() {
+            local r=${1:-} c=${2:-} pr pc
+            [ "${FORGE:-}" = github ] || return 1
+            [[ $r =~ ^[0-9]{1,9}$ ]] && [[ $c =~ ^[0-9]{1,9}$ ]] || return 1
+            pr=$(( (r + 99) / 100 + 2 )) pc=$(( (c + 99) / 100 + 2 ))
+            echo $(( (13 + 3 * pr + pc) * API_GET_S + 8 * API_TRY_S + 5 * REARM_S + 4 + FINAL_STEPS * STEP_S + VENDOR_RM_S ))
+          }
           # THE PREPARATION HAS THE JOB'S CLOCK (Codex round 4 on #373). Each
           # part of the review's preparation that can take long runs under
           # `bounded`, killed once it has run so long that codex_pass's
@@ -3237,6 +3275,8 @@ jobs:
           # id> after round=. A dismissed
           # verdict still counts as a round; it no longer stands.
           all=$(api_all "/pulls/$PR_NUM/reviews?")
+          # The count, for the vendor fetch's finalization bound (final_s).
+          jq 'length' <<<"$all" > "$WORK/reviews-n" 2>/dev/null || true
           hist=$(jq -c --arg u "$REVIEWER" '
               [ .[] | select(.user.login == $u)
                     | (if .state == "CHANGES_REQUESTED" then .state = "REQUEST_CHANGES" else . end)
@@ -3594,6 +3634,12 @@ jobs:
           # shellcheck source=/dev/null
           . "$WORK/lib.sh"
 
+          # Vendor trees a killed job left are moved aside (one rename), so
+          # main's removal of $DEPS takes no longer than on main; the cleanup
+          # step removes them within VENDOR_RM_S.
+          if [ -e "$DEPS/vendor" ] || [ -L "$DEPS/vendor" ]; then
+            left=$(mktemp -d "$DEPS.vendor-left.XXXXXXXXXX") && mv -T "$DEPS/vendor" "$left/vendor" || true
+          fi
           rm -rf "$DEPS"
           install -d -m 0755 "$DEPS"
           : > "$WORK/deps.ok"
@@ -4078,6 +4124,9 @@ jobs:
           # The PR as it is now, for the prompt: its title and body are the
           # author's text, so they are fenced as data with an unguessable mark.
           pr=$(api GET "/pulls/$PR_NUM")
+          # The PR's comment count, for the vendor fetch's finalization
+          # bound (final_s).
+          jq '.comments // empty' <<<"$pr" > "$WORK/comments-n" 2>/dev/null || true
           base_ref=$(jq -r '.base.ref // empty' <<<"$pr")
           [ -n "$base_ref" ] || die "could not read the base branch of PR $PR_NUM"
           # v5.10.7: the base the key was computed on, or no review.
@@ -4219,7 +4268,7 @@ jobs:
           umask 022
 
           vendor="$DEPS/vendor"
-          rm -rf "$vendor"
+          timeout -s KILL "$VENDOR_RM_S" rm -rf "$vendor" || true
           install -d -m 0755 "$vendor"
           : > "$WORK/vendor.md"
           : > "$WORK/vendor.pins"
@@ -4242,7 +4291,17 @@ jobs:
           need=$REVIEW_NEED
           n=$(cat "$WORK/need" 2>/dev/null) || n=""
           case "$n" in "$(( 1500 + 30 + 440 ))" | "$(( 2700 + 30 + 440 ))") need=$n ;; esac
-          review_end=$(( job_start + JOB_BUDGET - need - VENDOR_MARGIN ))
+          # The need holds main's 440 s for posting and cleanup; the fetch
+          # reserves final_s (lib.sh) in its place, the finalization at its
+          # worst, never less than the 440 s. With no bound known the fetch
+          # is skipped, as main never fetched.
+          if ! fin=$(final_s "$(cat "$WORK/reviews-n" 2>/dev/null)" "$(cat "$WORK/comments-n" 2>/dev/null)"); then
+            echo "::warning title=Vendor context::the vendor fetch is skipped: no bound of the review's posting and confirmation is known here; the review runs without vendor trees"
+            printf -- '- every vendor tree: skipped for time: no bound of the finalization is known\n' > "$WORK/vendor.missing"
+            exit 1
+          fi
+          [ "$fin" -ge 440 ] || fin=440
+          review_end=$(( job_start + JOB_BUDGET - (need - 440) - fin - VENDOR_MARGIN ))
           [ "$review_end" -ge "$step_end" ] || step_end=$review_end
           # The fetch is optional and takes only time the review does not
           # need: when the fetch starts with less than 30 s of it left, it
@@ -4251,15 +4310,19 @@ jobs:
           late=$(( step_end - $(date +%s) ))
           if [ "$late" -lt 30 ]; then
             echo "::warning title=Vendor context::the vendor fetch is skipped for time: $late s of it were left when the fetch started, under the 30 s a tree needs; the review runs without vendor trees"
-            printf -- "- every vendor tree: skipped for time: the vendor fetch started with %s s left before the review's %s s\n" \
-              "$late" "$(( need + VENDOR_MARGIN ))" > "$WORK/vendor.missing"
+            printf -- "- every vendor tree: skipped for time: the vendor fetch started with %s s left before the review's %s s and the finalization's %s s at their worst\n" \
+              "$late" "$(( need - 440 + VENDOR_MARGIN ))" "$fin" > "$WORK/vendor.missing"
             exit 1
           fi
+          # The fetch runs: a continuation pass keeps the same reserve.
+          echo "$fin" > "$WORK/vendor.final"
           # The scratch directory sits beside $DEPS, on its file system and
           # never under the runner's shared temporary directory; the cleanup
           # step removes it with $DEPS, and whatever a removal here left.
           scratch="$DEPS.vendor-scratch"
-          rm -rf "$scratch"
+          # A leftover goes within VENDOR_RM_S, inside the fetch's time; what
+          # is still there fails the mkdir and so the fetch.
+          timeout -s KILL "$VENDOR_RM_S" rm -rf "$scratch" || true
           mkdir -m 0700 "$scratch"   # fails on anything left there, a link too
           trap 'timeout -s KILL "$VENDOR_RM_S" rm -rf "$scratch" || true' EXIT
           # git with no configuration but this, and nothing that can ask for
@@ -4586,11 +4649,12 @@ jobs:
           # root-owned file only, and workflow commands stay stopped under a
           # random token until the codex process tree is gone.
           # The lock's wait (v5.12.5), before workflow commands stop: codex's
-          # limit, its kill grace, and posting and cleanup.
-          codex_pass() { # PROMPT LIMIT DEST
-          local prompt=$1 limit=$2 dest=$3 rc=0 wait_s stop
+          # limit, its kill grace, and posting and cleanup: main's 440 s, or
+          # FINAL (the fetch's final_s) when given.
+          codex_pass() { # PROMPT LIMIT DEST [FINAL]
+          local prompt=$1 limit=$2 dest=$3 fin=${4:-440} rc=0 wait_s stop
           rm -f "$OUT/findings.json"
-          wait_s=$(lock_wait $(( limit + 30 + 440 )))
+          wait_s=$(lock_wait $(( limit + 30 + fin )))
           stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
           echo "::stop-commands::$stop"
           flock -w "$wait_s" -E 75 "$CODEX_MASTER/.review.lock" \
@@ -4653,17 +4717,23 @@ jobs:
                 printf 'BEGIN-UNREAD-%s\n%s\nEND-UNREAD-%s\n' "$mark" "$unread" "$mark"
             } > "$WORK/prompt2.md"
             # Read last before codex_pass: the job's time left once the pass
-            # has its kill grace (30 s), posting and cleanup (440 s) and
+            # has its kill grace (30 s), posting and cleanup (fin) and
             # LOCK_SLACK_S (lib.sh), at most the first pass's limit.
             # codex_pass's lock_wait reads the clock again and needs 1 s
             # left, which 30 + 440 alone never left it (Codex round 3 on #373,
-            # the budget audit).
-            more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - 440 - LOCK_SLACK_S ))
+            # the budget audit). fin is main's 440 s, or the finalization at
+            # its worst (final_s) when the vendor fetch ran: the fetch took
+            # time main had, so this pass must not spend the slack too
+            # (Codex round 10 on #373).
+            fin=440
+            f=$(cat "$WORK/vendor.final" 2>/dev/null) || f=""
+            if [[ $f =~ ^[0-9]{1,9}$ ]] && [ "$f" -gt 440 ]; then fin=$f; fi
+            more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - fin - LOCK_SLACK_S ))
             [ "$more" -le "$limit" ] || more=$limit
             if [ "$more" -lt 600 ]; then
               echo "No time left for a continuation pass ($more s); $(grep -c . <<<"$unread") changed files stay unread."
             else
-              codex_pass "$WORK/prompt2.md" "$more" "$WORK/findings2.json"
+              codex_pass "$WORK/prompt2.md" "$more" "$WORK/findings2.json" "$fin"
               jq -s '(.[0].unread // []) as $u
                      | {summary: (.[0].summary + "\n\n" + .[1].summary),
                         findings: (.[0].findings + .[1].findings | unique),
@@ -5100,7 +5170,21 @@ jobs:
         if: always()
         run: |
           if [ -f "$WORK/codex-auth.json" ]; then shred -u "$WORK/codex-auth.json"; fi
-          rm -rf "$WORK" "$OUT" "$DEPS" "$DEPS.vendor-scratch"
+          # The vendor trees are not main's: they go aside (one rename) and
+          # then within VENDOR_RM_S, the time final_s (lib.sh) keeps for
+          # them; what is left then goes in a later job's cleanup.
+          rm_s=10
+          if [ -e "$WORK/lib.sh" ]; then
+            # shellcheck source=/dev/null
+            rm_s=$(. "$WORK/lib.sh" && echo "$VENDOR_RM_S") || rm_s=10
+          fi
+          [[ $rm_s =~ ^[1-9][0-9]{0,2}$ ]] || rm_s=10
+          if [ -e "$DEPS/vendor" ] || [ -L "$DEPS/vendor" ]; then
+            left=$(mktemp -d "$DEPS.vendor-left.XXXXXXXXXX") && mv -T "$DEPS/vendor" "$left/vendor" || true
+          fi
+          rm -rf "$WORK" "$OUT" "$DEPS"
+          timeout -s KILL "$rm_s" rm -rf "$DEPS.vendor-scratch" "$DEPS".vendor-left.* ||
+            echo "::warning::the vendor trees were not all removed in $rm_s s; a later job's cleanup removes the rest"
 
       # v5.13.0: THE GATE, AS THE LAST STEPS OF THE CODEX JOB (GitHub, a head
       # in this repository). The job carries the required name `Code Review
