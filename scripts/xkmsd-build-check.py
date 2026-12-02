@@ -15,8 +15,12 @@ Formats it relies on (cited, not copied):
   e_ident[EI_DATA] at 5, e_type at 16, e_machine at 18, e_phoff at 32,
   e_shoff at 40, e_phentsize at 54, e_phnum at 56, e_shentsize at 58,
   e_shnum at 60, e_shstrndx at 62), Elf64_Phdr (p_type at 0, p_flags at 4,
-  p_offset at 8, p_vaddr at 16, p_filesz at 32) and Elf64_Shdr (sh_name at 0,
-  sh_addr at 16, sh_offset at 24, sh_size at 32).
+  p_offset at 8, p_vaddr at 16, p_filesz at 32, p_memsz at 40), Elf64_Shdr
+  (sh_name at 0, sh_type at 4, sh_addr at 16, sh_offset at 24, sh_size at 32,
+  sh_link at 40, sh_entsize at 56; SHT_SYMTAB 2) and Elf64_Sym (st_name at 0,
+  st_value at 8, st_size at 16, 24 bytes).
+- Go -X stamps, go1.27.4: src/cmd/link/internal/ld/data.go addstrdata (the
+  variable's {pointer, length} header pointing at <name>.str).
 - Go build information, go1.27.4 (commit 7b2881024c95a11ddb86663a616340aa3a88b67f):
   src/debug/buildinfo/buildinfo.go lines 58-63 (buildInfoMagic,
   buildInfoAlign, buildInfoHeaderSize), 115-271 (readRawBuildInfo: header
@@ -47,6 +51,13 @@ ET_EXEC = 2
 EM_AARCH64 = 183
 PT_LOAD, PT_DYNAMIC, PT_INTERP = 1, 2, 3
 PF_W = 0x2
+SHT_SYMTAB = 2
+SYM_SIZE = 24  # Elf64_Sym: st_name at 0, st_value at 8, st_size at 16
+
+# A Go string variable: {pointer, length}, 8 bytes each on arm64 (addstrdata in
+# src/cmd/link/internal/ld/data.go sets it for -X). MAX_STAMP bounds a length read.
+STRING_HEADER = 16
+MAX_STAMP = 4096
 
 # src/debug/buildinfo/buildinfo.go, go1.27.4
 BUILDINFO_MAGIC = b"\xff Go buildinf:"
@@ -171,6 +182,7 @@ class Elf:
         self.e_type = self.e_machine = None
         self.phdrs = []
         self.sections = {}
+        self.symtab = None
         if self.ok64le:
             self._parse()
 
@@ -184,8 +196,8 @@ class Elf:
             if off + 56 > len(d):
                 raise Unusable("%s: program header %d past end of file" % (self.path, i))
             p_type, p_flags, p_offset, p_vaddr = struct.unpack_from("<IIQQ", d, off)
-            (p_filesz,) = struct.unpack_from("<Q", d, off + 32)
-            self.phdrs.append((p_type, p_flags, p_offset, p_vaddr, p_filesz))
+            p_filesz, p_memsz = struct.unpack_from("<QQ", d, off + 32)
+            self.phdrs.append((p_type, p_flags, p_offset, p_vaddr, p_filesz, p_memsz))
         if e_shoff == 0 or e_shnum == 0 or e_shstrndx >= e_shnum:
             return
         shdrs = []
@@ -193,15 +205,105 @@ class Elf:
             off = e_shoff + i * e_shentsize
             if off + 64 > len(d):
                 raise Unusable("%s: section header %d past end of file" % (self.path, i))
-            (sh_name,) = struct.unpack_from("<I", d, off)
+            sh_name, sh_type = struct.unpack_from("<II", d, off)
             sh_addr, sh_offset, sh_size = struct.unpack_from("<QQQ", d, off + 16)
-            shdrs.append((sh_name, sh_addr, sh_offset, sh_size))
-        str_off, str_size = shdrs[e_shstrndx][2], shdrs[e_shstrndx][3]
+            (sh_link,) = struct.unpack_from("<I", d, off + 40)
+            (sh_entsize,) = struct.unpack_from("<Q", d, off + 56)
+            shdrs.append((sh_name, sh_type, sh_addr, sh_offset, sh_size, sh_link, sh_entsize))
+        str_off, str_size = shdrs[e_shstrndx][3], shdrs[e_shstrndx][4]
         strtab = d[str_off : str_off + str_size]
-        for sh_name, sh_addr, sh_offset, sh_size in shdrs:
+        for sh_name, sh_type, sh_addr, sh_offset, sh_size, sh_link, sh_entsize in shdrs:
             end = strtab.find(b"\0", sh_name)
             name = strtab[sh_name : end if end >= 0 else len(strtab)].decode("ascii", "replace")
             self.sections.setdefault(name, (sh_addr, sh_offset, sh_size))
+            if sh_type == SHT_SYMTAB and self.symtab is None and sh_link < len(shdrs):
+                link = shdrs[sh_link]
+                self.symtab = (sh_offset, sh_size, sh_entsize or SYM_SIZE, link[3], link[4])
+
+    def symbols(self, name):
+        """(st_value, st_size) of every SHT_SYMTAB entry called name; None when the file
+        has no symbol table (stripped, -ldflags=-s)."""
+        if self.symtab is None:
+            return None
+        off, size, entsize, str_off, str_size = self.symtab
+        d, want, out = self.data, name.encode(), []
+        if entsize < SYM_SIZE or off + size > len(d) or str_off + str_size > len(d):
+            raise Unusable("%s: unsupported symbol table (bad section bounds)" % self.path)
+        for pos in range(off, off + size - SYM_SIZE + 1, entsize):
+            (st_name,) = struct.unpack_from("<I", d, pos)
+            if st_name >= str_size:
+                continue
+            start = str_off + st_name
+            end = d.find(b"\0", start, str_off + str_size)
+            if d[start : end if end >= 0 else str_off + str_size] == want:
+                out.append(struct.unpack_from("<QQ", d, pos + 8))
+        return out
+
+    def read_vaddr(self, vaddr, size):
+        """size bytes at a virtual address, zeros past p_filesz up to p_memsz; None unmapped."""
+        for p_type, _flags, p_offset, p_vaddr, p_filesz, p_memsz in self.phdrs:
+            if p_type != PT_LOAD or not p_vaddr <= vaddr or vaddr + size > p_vaddr + max(p_filesz, p_memsz):
+                continue
+            rel = vaddr - p_vaddr
+            want = max(0, min(rel + size, p_filesz) - rel)
+            got = self.data[p_offset + rel : p_offset + rel + want] if want else b""
+            if len(got) != want:
+                return None
+            return got + bytes(size - want)
+        return None
+
+    def go_string(self, name):
+        """The initial value of the Go string variable name, bound through the symbol table:
+        the linker's -X gives the variable a {pointer, length} header pointing at name.str
+        (addstrdata). A marker in parentheses when it is not a readable string."""
+        syms = self.symbols(name)
+        if not syms:
+            return "(absent)"
+        if len(syms) > 1:
+            return "(ambiguous)"
+        value, size = syms[0]
+        if size < STRING_HEADER:
+            return "(not-a-string)"
+        header = self.read_vaddr(value, STRING_HEADER)
+        if header is None:
+            return "(unmapped)"
+        ptr, length = struct.unpack("<QQ", header)
+        if length == 0:
+            return "(empty)"
+        if length > MAX_STAMP:
+            return "(bad-length)"
+        raw = self.read_vaddr(ptr, length)
+        if raw is None:
+            return "(unmapped)"
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return "(not-utf-8)"
+
+    def has_string_header(self, value):
+        """Whether a writable PT_LOAD holds an 8-byte aligned {pointer, length} header
+        pointing at exactly value's bytes (not a longer string that contains them)."""
+        vb = value.encode()
+        if not vb:
+            return False
+        needles = []
+        pos = self.data.find(vb)
+        while pos >= 0:
+            for p_type, _flags, p_offset, p_vaddr, p_filesz, _memsz in self.phdrs:
+                if p_type == PT_LOAD and p_offset <= pos < p_offset + p_filesz:
+                    needles.append(struct.pack("<QQ", p_vaddr + pos - p_offset, len(vb)))
+            pos = self.data.find(vb, pos + 1)
+        for p_type, p_flags, p_offset, p_vaddr, p_filesz, _memsz in self.phdrs:
+            if p_type != PT_LOAD or not p_flags & PF_W:
+                continue
+            seg = self.data[p_offset : p_offset + p_filesz]
+            for needle in needles:
+                hit = seg.find(needle)
+                while hit >= 0:
+                    if (p_vaddr + hit) % 8 == 0:
+                        return True
+                    hit = seg.find(needle, hit + 1)
+        return False
 
     def has(self, p_type):
         return any(p[0] == p_type for p in self.phdrs)
@@ -212,7 +314,7 @@ class Elf:
         if ".go.buildinfo" in self.sections:
             addr, off, size = self.sections[".go.buildinfo"]
             return ".go.buildinfo section", addr, off, size
-        for p_type, p_flags, p_offset, p_vaddr, p_filesz in self.phdrs:
+        for p_type, p_flags, p_offset, p_vaddr, p_filesz, _memsz in self.phdrs:
             if p_type == PT_LOAD and p_flags & PF_W:
                 return "first writable PT_LOAD", p_vaddr, p_offset, p_filesz
         return None
@@ -338,7 +440,7 @@ def stamp_of(ldflags):
 class Report:
     def __init__(self):
         self.lines = []
-        self.counts = {"OK": 0, "FAIL": 0, "INFO": 0}
+        self.counts = {"OK": 0, "FAIL": 0, "INFO": 0, "INCONCLUSIVE": 0}
 
     def add(self, status, check, binary, got, want):
         self.counts[status] += 1
@@ -381,18 +483,26 @@ def check_binary(rep, name, elf, info, exp):
         got = "ldflags:GitCommit=%s,Version=%s" % (stamp.get("main.GitCommit", "(absent)"), stamp.get("main.Version", "(absent)"))
     elif s.get("-trimpath") == "true":
         rep.add("INFO", "buildinfo-ldflags", name, "(not-recorded-under-trimpath)", repr(exp["ldflags"]))
-        # The -X values are string data in the binary: look for their bytes.
-        c = exp["commit"] if exp["commit"].encode() in elf.data else "(absent)"
-        v = exp["version"] if exp["version"].encode() in elf.data else "(absent)"
-        got = "bytes:GitCommit=%s,Version=%s" % (c, v)
+        got = None
     else:
         rep.add("FAIL", "buildinfo-ldflags", name, "(absent-without-trimpath)", repr(exp["ldflags"]))
         got = "(no-ldflags-setting)"
     want_stamp = "GitCommit=%s,Version=%s" % (exp["commit"], exp["version"])
     manifest_stamp = stamp_of(exp["ldflags"])
     manifest_ok = manifest_stamp.get("main.GitCommit") == exp["commit"] and manifest_stamp.get("main.Version") == exp["version"]
-    ok = got.split(":", 1)[-1] == want_stamp and manifest_ok
-    rep.add("OK" if ok else "FAIL", "buildinfo-stamp", name,
+    status = None
+    if got is None and elf.symtab is not None:
+        # Bound: the initial value of each variable, read through its symbol, compared exactly.
+        got = "symtab:GitCommit=%s,Version=%s" % (elf.go_string("main.GitCommit"), elf.go_string("main.Version"))
+    elif got is None:
+        # Stripped (-s): no symbol names, so a value cannot be bound to its variable. A
+        # string header of exactly the expected bytes is necessary for a match, not proof.
+        marks = ["exact-header" if elf.has_string_header(exp[k]) else "(no-exact-header)" for k in ("commit", "version")]
+        got = "stripped:GitCommit=%s,Version=%s" % tuple(marks)
+        status = "INCONCLUSIVE" if marks == ["exact-header"] * 2 and manifest_ok else "FAIL"
+    if status is None:
+        status = "OK" if got.split(":", 1)[-1] == want_stamp and manifest_ok else "FAIL"
+    rep.add(status, "buildinfo-stamp", name,
             got if manifest_ok else got + ";manifest-ldflags-lacks-stamp", want_stamp)
 
     env_keys = ("CGO_ENABLED", "GOOS", "GOARCH", "GOARM64", "-trimpath")
@@ -430,12 +540,17 @@ def main(argv=None):
         description="Check offline that a built xkmsd (build/xkms/<commit>) is what its manifest.txt says: "
         "SHA-256s, static linux/arm64 ELF, Go build information (toolchain, tags, ldflags, commit and "
         "version stamp, CGO_ENABLED=0, GOOS, GOARCH, GOARM64, -trimpath, no vcs.* key). "
-        "Exit 0 all OK, 1 a check failed, 2 usage error or an input it cannot judge.",
+        "Exit 0 all OK, 1 a check failed or is INCONCLUSIVE (unless accepted), 2 usage error or an "
+        "input it cannot judge.",
     )
     ap.add_argument("builddir", help="build directory holding xkmsd, xkmsctl and manifest.txt")
     ap.add_argument("--script", default=os.path.join(here, "scripts", "xkms", "xkmsd-build.sh"),
                     help="build script read as text (never run) for GOARM64 and the tag list when the "
                     "manifest lacks them (default: scripts/xkms/xkmsd-build.sh of this repository)")
+    ap.add_argument("--accept-unbound-stamp", action="store_true",
+                    help="exit 0 when the only non-OK check is an INCONCLUSIVE buildinfo-stamp: a stripped "
+                    "binary (-ldflags -s) whose commit and version cannot be bound to main.GitCommit and "
+                    "main.Version, though a string header of exactly each value exists")
     args = ap.parse_args(argv)
 
     try:
@@ -494,8 +609,10 @@ def main(argv=None):
     for line in rep.lines:
         print(line)
     c = rep.counts
-    print("SUMMARY %s: %d ok, %d failed, %d info" % (PROG, c["OK"], c["FAIL"], c["INFO"]))
-    return 1 if c["FAIL"] else 0
+    print("SUMMARY %s: %d ok, %d failed, %d info, %d inconclusive%s"
+          % (PROG, c["OK"], c["FAIL"], c["INFO"], c["INCONCLUSIVE"],
+             " (accepted)" if c["INCONCLUSIVE"] and args.accept_unbound_stamp else ""))
+    return 1 if c["FAIL"] or (c["INCONCLUSIVE"] and not args.accept_unbound_stamp) else 0
 
 
 if __name__ == "__main__":

@@ -29,7 +29,16 @@ ap.add_argument("--go", default="go1.27.4")
 ap.add_argument("--path", default="example.invalid/cmd/xkmsd")
 ap.add_argument("--set", action="append", default=[])
 ap.add_argument("--blob", action="append", default=[])
+ap.add_argument("--var", action="append", default=[])
+ap.add_argument("--drop-var", action="append", default=[])
+ap.add_argument("--stripped", action="store_true")
 a = ap.parse_args()
+# Go string variables as the linker writes them for -X: a {pointer, length}
+# header in the writable segment, the bytes in the read-only one, and (unless
+# stripped) a symbol naming the header. A later --var of a name wins.
+gvars = dict(kv.split("=", 1) for kv in a.var)
+for name in a.drop_var:
+    gvars.pop(name, None)
 
 def quote(v):
     if not any(c in v for c in " \t\r\n\"`"):
@@ -62,21 +71,37 @@ if not a.old_format:
 base = 0x400000
 text_off, data_off = 0x200, 0x1000
 text = b"/lib/ld-linux-aarch64.so.1\0" + b"\0".join(s.encode() for s in a.blob) + b"\0"
+var_addr = {}
+for name, value in gvars.items():
+    var_addr[name] = (base + text_off + len(text), len(value.encode()))
+    text += value.encode() + b"\0"
 # data: a misaligned decoy magic, then the blob at an aligned offset
 data = bytearray(b"\0" * 5 + magic + b"\0" * (0x20 - 5 - len(magic)))
 blob_rel = len(data)
 data += b"\0" * len(blob) if a.no_buildinfo else blob
 data += b"\0" * 16
-shstr = b"\0.go.buildinfo\0.shstrtab\0"
+data += b"\0" * (-len(data) % 8)
+syms = []
+for name, (addr, n) in var_addr.items():
+    syms.append((name, base + data_off + len(data)))
+    data += struct.pack("<QQ", addr, n)
+shstr = b"\0.go.buildinfo\0.shstrtab\0.symtab\0.strtab\0"
 shstr_off = data_off + len(data)
-sh_off = (shstr_off + len(shstr) + 7) & ~7
+strtab = bytearray(b"\0")
+symtab = bytearray(bytes(24))
+for name, value in syms:
+    symtab += struct.pack("<IBBHQQ", len(strtab), 0x11, 0, 1, value, 16)
+    strtab += name.encode() + b"\0"
+symtab_off = (shstr_off + len(shstr) + 7) & ~7
+strtab_off = symtab_off + len(symtab)
+sh_off = (strtab_off + len(strtab) + 7) & ~7
 
 phdrs = [(1, 5, 0, base, data_off), (1, 6, data_off, base + data_off, len(data))]
 if a.interp:
     phdrs.append((3, 4, text_off, base + text_off, 27))
 if a.dynamic:
     phdrs.append((2, 6, data_off, base + data_off, 16))
-nsec = 0 if a.no_section else 3
+nsec = 0 if a.no_section else 3 if a.stripped else 5
 eh = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
 eh += struct.pack("<HHIQQQIHHHHHH", a.etype, a.machine, 1, base, 64,
                   sh_off if nsec else 0, 0, 64, 56, len(phdrs), 64, nsec, 2 if nsec else 0)
@@ -84,12 +109,18 @@ f = bytearray(eh)
 for t, fl, off, va, sz in phdrs:
     f += struct.pack("<IIQQQQQQ", t, fl, off, va, va, sz, sz, 0x1000)
 f += b"\0" * (text_off - len(f)) + text
+assert len(f) <= data_off, "text past the data segment"
 f += b"\0" * (data_off - len(f)) + data + shstr
+if nsec == 5:
+    f += b"\0" * (symtab_off - len(f)) + symtab + strtab
 if nsec:
     f += b"\0" * (sh_off - len(f))
     f += bytes(64)
     f += struct.pack("<IIQQQQIIQQ", 1, 1, 3, base + data_off + blob_rel, data_off + blob_rel, len(blob), 0, 0, 16, 0)
     f += struct.pack("<IIQQQQIIQQ", 15, 3, 0, 0, shstr_off, len(shstr), 0, 0, 1, 0)
+if nsec == 5:
+    f += struct.pack("<IIQQQQIIQQ", 25, 2, 0, 0, symtab_off, len(symtab), 4, 1, 8, 24)
+    f += struct.pack("<IIQQQQIIQQ", 33, 3, 0, 0, strtab_off, len(strtab), 0, 0, 1, 0)
 open(a.out, "wb").write(bytes(f))
 EOF
 
@@ -102,14 +133,15 @@ title="<title>xkms test console</title>"
 envline="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOAMD64=v1 GOARM64=v8.0 GOFLAGS= GOTOOLCHAIN=local"
 good_sets=(-buildmode=exe -compiler=gc "-tags=${tags// /,}" -trimpath=true CGO_ENABLED=0 GOARCH=arm64 GOARM64=v8.0 GOOS=linux)
 
-# gen <file> [generator options...]: a binary with the good settings and the
-# stamp and title bytes, unless the options add to or replace them (a later
-# --set wins). gen_blobs <file> <blob...>: the good settings, only these bytes.
+# gen <file> [generator options...]: a binary with the good settings, the
+# main.GitCommit and main.Version variables and the title bytes, unless the
+# options add to or replace them (a later --set or --var wins). gen_blobs <file> <blob...>: the good settings, only these bytes.
 gen() {
 	local out=$1 s args=()
 	shift
 	for s in "${good_sets[@]}"; do args+=(--set="$s"); done
-	python3 "$GEN" "$out" "${args[@]}" --blob "$commit" --blob "$version" --blob "$title" "$@"
+	python3 "$GEN" "$out" "${args[@]}" --var "main.GitCommit=$commit" --var "main.Version=$version" \
+		--blob "$title" "$@"
 }
 gen_blobs() {
 	local out=$1 s args=()
@@ -159,6 +191,13 @@ case_dir() {
 	D=$d
 }
 
+# set_version <dir> <version>: the manifest of <dir> expects <version>.
+set_version() {
+	drop_line "$1/manifest.txt" "version:" "version: $2"
+	drop_line "$1/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '${ldflags/$version/$2}'"
+}
+abbrev=${commit:0:12}
+
 case_dir good
 run python3 "$CHK" "$D"
 check "a good xkmsd and xkmsctl pass every check" 0 \
@@ -166,13 +205,13 @@ check "a good xkmsd and xkmsctl pass every check" 0 \
 	"OK static xkmsd got=none want=none" "OK buildinfo-go xkmsd got=go1.27.4 want=go1.27.4" \
 	"OK buildinfo-tags xkmsd got=codec_cbor,codec_json,codec_msgpack,pkcs8,frost,ui" \
 	"INFO buildinfo-ldflags xkmsd got=(not-recorded-under-trimpath)" \
-	"OK buildinfo-stamp xkmsd got=bytes:GitCommit=$commit,Version=$version want=GitCommit=$commit,Version=$version" \
+	"OK buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=$version want=GitCommit=$commit,Version=$version" \
 	"OK buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true" \
 	"OK buildinfo-vcs xkmsd got=none want=none" "OK ui xkmsd got=$title" \
 	"INFO buildinfo-path xkmsd got=example.invalid/cmd/xkmsd" "INFO buildinfo-deps xkmsd got=2" \
 	"INFO buildinfo-where xkmsd got=.go.buildinfo-section" \
 	"OK buildinfo-env xkmsctl got=" "INFO buildinfo-path xkmsctl got=example.invalid/cmd/xkmsctl" \
-	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info"
+	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info, 0 inconclusive"
 expect "the good case prints no FAIL line" test "${OUT/FAIL /}" = "$OUT"
 
 case_dir ldflags-recorded --set="-ldflags=$ldflags"
@@ -226,7 +265,46 @@ gen "$d/xkmsctl"
 manifest "$d"
 run python3 "$CHK" "$d"
 check "a -trimpath binary without the commit and version bytes fails the stamp" 1 \
-	"FAIL buildinfo-stamp xkmsd got=bytes:GitCommit=(absent),Version=(absent)" "INFO ui xkmsd got=(no-ui-line)"
+	"FAIL buildinfo-stamp xkmsd got=symtab:GitCommit=(absent),Version=(absent)" "INFO ui xkmsd got=(no-ui-line)"
+
+# The stamp is bound to its variable: an expected value found only inside
+# another string, or as the prefix of the stamped one, does not pass.
+case_dir abbrev --drop-var main.Version
+set_version "$D" "$abbrev"
+run python3 "$CHK" "$D"
+check "main.Version absent while main.GitCommit contains the expected abbreviated version fails" 1 \
+	"FAIL buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=(absent) want=GitCommit=$commit,Version=$abbrev"
+
+case_dir prefix --var "main.Version=$version-dirty"
+run python3 "$CHK" "$D"
+check "an expected version that is only a prefix of main.Version fails" 1 \
+	"FAIL buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=$version-dirty want=GitCommit=$commit,Version=$version"
+
+case_dir wrongver --var main.Version=v9.9.9 --blob "$version"
+run python3 "$CHK" "$D"
+check "a wrong main.Version fails though the expected bytes are elsewhere and the commit is right" 1 \
+	"FAIL buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=v9.9.9 want=GitCommit=$commit,Version=$version"
+
+# Stripped (-s): no symbols to bind the values, so at best INCONCLUSIVE.
+case_dir stripped --stripped
+run python3 "$CHK" "$D"
+check "a stripped binary with exact string headers is INCONCLUSIVE and exits 1" 1 \
+	"INCONCLUSIVE buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=exact-header" \
+	"SUMMARY xkmsd-build-check: 16 ok, 0 failed, 10 info, 1 inconclusive"
+run python3 "$CHK" --accept-unbound-stamp "$D"
+check "--accept-unbound-stamp accepts the INCONCLUSIVE stamp" 0 \
+	"INCONCLUSIVE buildinfo-stamp xkmsd" "1 inconclusive (accepted)"
+
+case_dir stripped-abbrev --stripped --drop-var main.Version
+set_version "$D" "$abbrev"
+run python3 "$CHK" --accept-unbound-stamp "$D"
+check "a stripped binary with no exact header for the version fails, accepted or not" 1 \
+	"FAIL buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=(no-exact-header)"
+
+case_dir stripped-prefix --stripped --var "main.Version=$version-dirty"
+run python3 "$CHK" --accept-unbound-stamp "$D"
+check "a stripped binary whose version string only starts with the expected one fails" 1 \
+	"FAIL buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=(no-exact-header)"
 
 case_dir vcs --set="vcs.revision=$commit"
 run python3 "$CHK" "$D"
@@ -244,9 +322,10 @@ run python3 "$CHK" "$D"
 check "a ui line whose title is absent from xkmsd fails" 1 "FAIL ui xkmsd got=(absent) want=$title"
 
 case_dir nosection --no-section
-run python3 "$CHK" "$D"
+run python3 "$CHK" --accept-unbound-stamp "$D"
 check "the blob is found by its aligned magic when the section header is absent" 0 \
-	"INFO buildinfo-where xkmsd got=first-writable-PT_LOAD" "OK buildinfo-go xkmsd got=go1.27.4"
+	"INFO buildinfo-where xkmsd got=first-writable-PT_LOAD" "OK buildinfo-go xkmsd got=go1.27.4" \
+	"INCONCLUSIVE buildinfo-stamp xkmsd got=stripped:"
 
 case_dir hostctl
 mkdir -p "$D/host"
