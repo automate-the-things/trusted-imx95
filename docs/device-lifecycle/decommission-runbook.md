@@ -50,7 +50,7 @@ Step 6a (the rest of the storage):
 
 ## Control-plane steps
 
-Steps 1, 4, 5 and 7 are requests to go-trusted-platform (issue #884). Verb: none yet. The survey's question 7 recommends such a verb; which go-trusted-platform operation moves a record to revoked is open (survey section 7, item 7). Until it exists, each step is a request to the control-plane operator, who acts in the order 1, then 4 (CRL first, E4 (c)), then 5, then 7.
+Steps 1, 4, 5 and 7 are requests to go-trusted-platform (issue #884 (GitHub #886)). Verb: none yet. The survey's question 7 recommends such a verb; which go-trusted-platform operation moves a record to revoked is open (survey section 7, item 7). Until it exists, each step is a request to the control-plane operator, who acts in the order 1, then 4 (CRL first, E4 (c)), then 5, then 7.
 
 | # | Request | Verb |
 |---|---|---|

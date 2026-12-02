@@ -885,7 +885,7 @@ run_prep() {
 		GITHUB_ENV="$pp/runner/env" GITHUB_PATH="$pp/runner/env" GITHUB_OUTPUT="$pp/runner/env" \
 		GITHUB_STEP_SUMMARY="$pp/runner/env" GITHUB_REPOSITORY=o/r PR_NUM=1 BASE_REF=main \
 		BASE_SHA="$pp_base" EVENT_SHA="$pp_head" EFFORT=medium MODEL=m TOKEN_FILE="$pp/token" \
-		HDR="$pp/hdr" CODEX_COPY="$pp/copy" CODEX_JOB_HOME="$pp/job-home" PATH="$pp/bin:$PATH" \
+		REVIEW_LARGE_FILES=300 HDR="$pp/hdr" CODEX_COPY="$pp/copy" CODEX_JOB_HOME="$pp/job-home" PATH="$pp/bin:$PATH" \
 		timeout -s KILL "${3:-120}" bash -c '
 			. "$1"
 			echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' _ "$tmp/prep.sh" > "$pp/out" 2>&1 || prc=$?
@@ -1030,7 +1030,7 @@ timeline() {
 			GITHUB_ENV="$d/runner/env" GITHUB_PATH="$d/runner/env" GITHUB_OUTPUT="$d/runner/env" \
 			GITHUB_STEP_SUMMARY="$d/runner/env" GITHUB_REPOSITORY=o/r PR_NUM=1 BASE_REF=main \
 			BASE_SHA="$pp_base" EVENT_SHA="$pp_head" EFFORT=medium MODEL=m TOKEN_FILE="$pp/token" \
-			HDR="$pp/hdr" CODEX_COPY="$pp/copy" CODEX_JOB_HOME="$pp/job-home" \
+			REVIEW_LARGE_FILES=300 HDR="$pp/hdr" CODEX_COPY="$pp/copy" CODEX_JOB_HOME="$pp/job-home" \
 			TL_BUMP="$tl/bump" TL_GET=124 TL_CHOWN="$3" TL_FIND="$check_s"
 		# at WHAT: the job's elapsed time on the clock, in the log.
 		at() { echo "clock: $1 at $(( $("$tl/bin/date" +%s) - $(cat "$d/work/job-start") )) s" >> "$d/log"; }
