@@ -15,7 +15,7 @@ conf_rel=platform-image/recipes-security/xkmsd/files/xkmsd.yaml
 dev_rel=platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml
 build_rel=platform-image/recipes-security/xkmsd/files/xkmsd-build.sh
 mount_rel=platform-image/recipes-security/xkmsd/files/var-lib-xkms.mount
-wks_rel=platform-image/wic/trusted-imx95.wks.in
+wks_rel=platform-image/files/wic/trusted-imx95.wks.in
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch" "$TMP_ROOT"' EXIT

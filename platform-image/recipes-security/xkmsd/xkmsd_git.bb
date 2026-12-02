@@ -91,7 +91,7 @@ do_install() {
     install -m 0644 ${UNPACKDIR}/xkmsd.service ${D}${systemd_system_unitdir}/xkmsd.service
     # The state mount: the mount point is an empty directory in the read-only
     # root; the unit mounts the image's xkms-state partition on it
-    # (platform-image/wic/trusted-imx95.wks.in). xkmsd.service refuses to
+    # (platform-image/files/wic/trusted-imx95.wks.in). xkmsd.service refuses to
     # start unless that mount is there and writable.
     install -m 0644 ${UNPACKDIR}/var-lib-xkms.mount ${D}${systemd_system_unitdir}/var-lib-xkms.mount
     install -d -m 0750 ${D}${localstatedir}/lib/xkms
