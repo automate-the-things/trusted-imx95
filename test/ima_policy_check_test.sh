@@ -107,7 +107,7 @@ check "accepted forms pass" 0 "SUMMARY ima-policy-check: PASS" \
 	"INFO summary 7: measure func=FILE_MMAP mask=MAY_EXEC"
 
 # Empty policy: step 1 found that the kernel refuses a write with no rules
-# when the file is closed (ima_check_policy, ima_policy.c:1021-1026), so a
+# when the file is closed (ima_check_policy, ima_policy.c), so a
 # policy of comments only fails.
 printf '# nothing\n\n' >"$TMP_ROOT/empty"
 policy empty
@@ -120,7 +120,8 @@ rules() {
 	printf '%s\n' "$@" >"$TMP_ROOT/$f"
 }
 
-# pcr=: kstrtoint base 10, then INVALID_PCR (ima.h): 0 to 63 on arm64.
+# pcr=: kstrtoint base 10 (one leading "+" or "-"), then INVALID_PCR
+# (ima_policy.c): 0 to 63 on arm64.
 rules pcr-ok 'measure func=FILE_CHECK pcr=0' 'measure func=FILE_CHECK pcr=63' \
 	'measure func=FILE_CHECK pcr=+10'
 policy pcr-ok
@@ -185,6 +186,54 @@ check "func=SETXATTR_CHECK off its requirements fails" 1 \
 	"FAIL action-option 1: func=SETXATTR_CHECK is refused on a measure rule" \
 	"FAIL action-option 2: func=SETXATTR_CHECK needs appraise_algos=" \
 	"FAIL action-option 3: uid=0 is refused with func=SETXATTR_CHECK"
+
+# appraise_flag=: the kernel logs it and sets no flag (deprecated), so the
+# check refuses it on every action, stricter than the kernel.
+rules flag-bad 'measure func=FILE_CHECK appraise_flag=check_blacklist' \
+	'appraise func=BPRM_CHECK appraise_type=imasig appraise_flag=check_blacklist'
+policy flag-bad
+check "appraise_flag= fails on measure and appraise rules" 1 \
+	"FAIL option 1: appraise_flag=check_blacklist: appraise_flag= is deprecated and the kernel ignores it" \
+	"FAIL option 2: appraise_flag=check_blacklist: appraise_flag= is deprecated and the kernel ignores it"
+
+# keyrings= and label=: a "|" list with no empty item (ima_alloc_rule_opt_list).
+rules list-bad 'measure func=KEY_CHECK keyrings=.ima||.evm' \
+	'measure func=CRITICAL_DATA label=|selinux' 'measure func=CRITICAL_DATA label=selinux|'
+policy list-bad
+check "keyrings=/label= with an empty item fail" 1 \
+	"FAIL option 1: keyrings= value '.ima||.evm' has an empty item between '|'" \
+	"FAIL option 2: label= value '|selinux' has an empty item between '|'" \
+	"FAIL option 3: label= value 'selinux|' has an empty item between '|'"
+
+# appraise_algos=: a "," list of hash_algo_name entries, exact spelling.
+rules algos-bad 'appraise func=BPRM_CHECK appraise_algos=sha256,sha257' \
+	'appraise func=BPRM_CHECK appraise_algos=sha256,' 'appraise func=BPRM_CHECK appraise_algos=SHA256'
+policy algos-bad
+check "appraise_algos= with an unknown or empty name fails" 1 \
+	"FAIL option 1: appraise_algos= value 'sha256,sha257' has an item that is not a hash algorithm name: 'sha257'" \
+	"FAIL option 2: appraise_algos= value 'sha256,' has an item that is not a hash algorithm name: ''" \
+	"FAIL option 3: appraise_algos= value 'SHA256' has an item that is not a hash algorithm name: 'SHA256'"
+
+# template=: a built-in template name or format (lookup_template_desc).
+rules template-bad 'measure func=FILE_CHECK template=ima-foo' \
+	'measure func=FILE_CHECK template=d-ng|n-ng|bogus'
+policy template-bad
+check "template= with an unknown name or format fails" 1 \
+	"FAIL option 1: template= value 'ima-foo' is neither a built-in template name nor a built-in format" \
+	"FAIL option 2: template= value 'd-ng|n-ng|bogus' is neither a built-in template name nor a built-in format"
+
+# The values the kernel takes for those options: checked, so no "not checked
+# offline" line, and appraise_algos= notes the runtime crypto_has_alg test.
+rules options-ok 'measure func=FILE_CHECK template=ima-ng' \
+	'measure func=FILE_CHECK template=d-ng|n-ng|sig' \
+	'appraise func=BPRM_CHECK appraise_type=imasig appraise_algos=sha256,sha3-256' \
+	'measure func=KEY_CHECK keyrings=.ima|.builtin_trusted_keys' \
+	'measure func=CRITICAL_DATA label=selinux|kernel_info'
+policy options-ok
+check "built-in templates, known algorithms and '|' lists pass" 0 "SUMMARY ima-policy-check: PASS" \
+	"INFO option 3: appraise_algos=sha256,sha3-256: whether the running kernel has each algorithm (crypto_has_alg) is not checked offline"
+expect "checked option values print no 'not checked offline' line" \
+	test "$(grep -c 'not checked offline (unsettled' <<<"$OUT")" = 0
 
 # Usage and read errors.
 run python3 "$CHECK" --policy "$TMP_ROOT/missing" --kconfig "$TMP_ROOT/ima.cfg"
