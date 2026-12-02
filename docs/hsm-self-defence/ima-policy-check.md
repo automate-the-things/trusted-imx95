@@ -48,7 +48,7 @@ Kernel: linux-imx tag `lf-6.18.37-2.1.0`, commit
   - `ima_write_policy`: 332-375.
   - `ima_open_policy`: 438-454.
   - `ima_release_policy`: 463-495.
-- `security/integrity/ima/ima.h`: `measured_pcrs` at 192; the `ima_filter_rule_init` stub at 559-563.
+- `security/integrity/ima/ima.h`: `measured_pcrs` at 192, the width the `INVALID_PCR` macro bounds `pcr=` by; the `ima_filter_rule_init` stub at 559-563.
 - `security/integrity/ima/Kconfig`:
   - IMA: 4-31.
   - IMA_MEASURE_PCR_IDX: 47-54.
@@ -94,7 +94,7 @@ a usage error or a file it cannot read.
 | Check | Rule |
 |---|---|
 | `action` | Each rule has exactly one action from `measure`, `dont_measure`, `appraise`, `dont_appraise`, `audit`, `hash` or `dont_hash`. An unknown first word, a second action and a rule with no action each FAIL. |
-| `option` | The keyword is one the parser knows. The value is checked by kind: `func=` and `mask=` come from the parser's lists, and `mask=` may carry `^`. `fsuuid=` is 8-4-4-4-12 hex digits. `uid`/`euid`/`gid`/`egid`/`fowner`/`fgroup` with `=`, `<` or `>` take decimal 0 to 4294967294. `fsmagic=` is hex as `kstrtoul` reads it. `pcr=` is a decimal int. `digest_type=` is `verity`, and `appraise_type=` is `imasig`, `sigv3` or `imasig\|modsig`, in the order the parser needs. An unknown keyword or value FAILs, naming it. |
+| `option` | The keyword is one the parser knows. The value is checked by kind: `func=` and `mask=` come from the parser's lists, and `mask=` may carry `^`. `fsuuid=` is 8-4-4-4-12 hex digits. `uid`/`euid`/`gid`/`egid`/`fowner`/`fgroup` with `=`, `<` or `>` take decimal 0 to 4294967294. `fsmagic=` is hex as `kstrtoul` reads it. `pcr=` is a decimal PCR index from 0 to 63: `kstrtoint` base 10, then `INVALID_PCR` in `ima.h` refuses a negative index and one not below the bit width of `measured_pcrs`, an `unsigned long` (64 bits on arm64). `digest_type=` is `verity`, and `appraise_type=` is `imasig`, `sigv3` or `imasig\|modsig`, in the order the parser needs. An unknown keyword or value FAILs, naming it. |
 | `duplicate` | An option given twice FAILs where the parser refuses that. `uid` and `euid` share one slot, and `gid` and `egid` another. `fsname=`, `pcr=`, `digest_type=`, `appraise_type=` and `appraise_flag=` may repeat. |
 | `action-option` | The rule's options against its action and `func=`, as `ima_validate_rule` checks them. `pcr=` goes with `measure` only. `appraise_type=` and `appraise_algos=` go with `appraise` only. Each `func=` group has its own allowed set. `KEXEC_CMDLINE`, `KEY_CHECK` and `CRITICAL_DATA` go with `measure`/`dont_measure` only. `SETXATTR_CHECK` goes with `appraise` and needs `appraise_algos=`. `template=` goes after `measure` only. |
 | `kconfig` | `func=KEY_CHECK` and `keyrings=` need IMA_MEASURE_ASYMMETRIC_KEYS. `imasig\|modsig` needs IMA_APPRAISE_MODSIG, which depends on IMA_APPRAISE. LSM options need IMA_LSM_RULES. The check FAILs when the fragment turns a symbol (or one it depends on) off, and gives INFO when the fragment leaves it unset. CONFIG_IMA off FAILs. |
@@ -113,9 +113,6 @@ The check leaves these out, or reports them as INFO, because step 1 could not se
   not be read with the lane's tools. The keyword spellings come from the ABI
   grammar (20-79) and from the audit keys `ima_parse_rule` logs. The `<` and `>`
   forms come from `enum policy_opt` and `ima_log_string_op`.
-- **The upper bound of `pcr=`.** `INVALID_PCR` is an `ima.h` macro that was not
-  read. The check takes any decimal int and gives INFO with
-  CONFIG_IMA_MEASURE_PCR_IDX.
 - **`template=` names.** The built-in template table in `ima_template.c` was
   not read. Any name gives INFO.
 - **`appraise_algos=` values.** The hash-algorithm list was not read. Any value gives INFO.

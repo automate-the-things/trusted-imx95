@@ -144,6 +144,10 @@ NULL_UUID = "00000000-0000-0000-0000-000000000000"
 # (uid_valid / gid_valid tests in the uid, gid, fowner and fgroup cases, P:1409-1915).
 ID_MAX = 0xFFFFFFFE
 ULONG_MAX = 0xFFFFFFFFFFFFFFFF  # unsigned long on arm64, kstrtoul
+# pcr= is read by kstrtoint base 10, then refused when INVALID_PCR (ima.h) holds:
+# below 0, or not below the bit width of measured_pcrs, an unsigned long (H:192),
+# 64 bits on arm64. So the index is 0 to 63.
+PCR_MAX = 63
 
 
 def kstrtoul(text, base):
@@ -276,8 +280,9 @@ def check_value(r, n, key, op, val, rule):
             return None
     elif kind == "pcr":
         v = kstrtoint(val)
-        if v is None:
-            r.out("FAIL", "option", n, f"pcr= value '{val}' is not a decimal int kstrtoint takes")
+        if v is None or not 0 <= v <= PCR_MAX:
+            r.out("FAIL", "option", n, f"pcr= value '{val}' is not a decimal PCR index from 0 to "
+                  f"{PCR_MAX} (kstrtoint base 10, then INVALID_PCR, ima.h)")
             return None
         rule["pcr"] = v
     elif kind == "digest":
@@ -406,11 +411,6 @@ def check_action_options(r, n, rule, cfg):
             r.out("FAIL", "action-option", n, "func=SETXATTR_CHECK needs appraise_algos=")
     if action == "appraise" and "VERITY" in flags and "DIGSIG" not in flags:
         r.out("FAIL", "action-option", n, "an appraise rule with digest_type=verity needs appraise_type=sigv3")
-    if "PCR" in flags and "pcr" in rule:
-        idx = cfg.get("IMA_MEASURE_PCR_IDX")
-        tail = f"; CONFIG_IMA_MEASURE_PCR_IDX is {idx}" if idx else ""
-        r.out("INFO", "action-option", n, f"pcr={rule['pcr']}: the upper bound (INVALID_PCR, ima.h) "
-              f"is not checked offline{tail}")
 
 
 def main(argv):

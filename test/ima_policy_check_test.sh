@@ -113,6 +113,79 @@ printf '# nothing\n\n' >"$TMP_ROOT/empty"
 policy empty
 check "empty policy fails" 1 "FAIL rules 0: no rules"
 
+# rules <file> <rule>...: a temp policy of the given rules, one per line.
+rules() {
+	local f=$1
+	shift
+	printf '%s\n' "$@" >"$TMP_ROOT/$f"
+}
+
+# pcr=: kstrtoint base 10, then INVALID_PCR (ima.h): 0 to 63 on arm64.
+rules pcr-ok 'measure func=FILE_CHECK pcr=0' 'measure func=FILE_CHECK pcr=63' \
+	'measure func=FILE_CHECK pcr=+10'
+policy pcr-ok
+check "pcr= 0, 63 and +10 pass" 0 "SUMMARY ima-policy-check: PASS" \
+	"INFO summary 1: measure func=FILE_CHECK pcr=0" \
+	"INFO summary 2: measure func=FILE_CHECK pcr=63"
+rules pcr-bad 'measure func=FILE_CHECK pcr=64' 'measure func=FILE_CHECK pcr=-1' \
+	'measure func=FILE_CHECK pcr=2147483648' 'measure func=FILE_CHECK pcr=0x0a' \
+	'measure func=FILE_CHECK pcr=1e1' 'measure func=FILE_CHECK pcr=10.0'
+policy pcr-bad
+check "pcr= out of range or not decimal fails" 1 \
+	"FAIL option 1: pcr= value '64' is not a decimal PCR index from 0 to 63" \
+	"FAIL option 2: pcr= value '-1' is not a decimal PCR index from 0 to 63" \
+	"FAIL option 3: pcr= value '2147483648' is not a decimal PCR index" \
+	"FAIL option 4: pcr= value '0x0a' is not a decimal PCR index" \
+	"FAIL option 5: pcr= value '1e1' is not a decimal PCR index" \
+	"FAIL option 6: pcr= value '10.0' is not a decimal PCR index"
+
+# digest_type= and appraise_type=: sigv3 only after digest_type=verity,
+# imasig not after it, and digest_type= not after any appraise_type=.
+rules digest-ok 'appraise func=BPRM_CHECK digest_type=verity appraise_type=sigv3' \
+	'appraise func=BPRM_CHECK appraise_type=imasig'
+policy digest-ok
+check "digest_type=verity then appraise_type=sigv3 passes" 0 "SUMMARY ima-policy-check: PASS" \
+	"INFO summary 1: appraise func=BPRM_CHECK digest_type=verity appraise_type=sigv3"
+rules digest-bad 'appraise func=BPRM_CHECK appraise_type=sigv3 digest_type=verity' \
+	'appraise func=BPRM_CHECK appraise_type=imasig digest_type=verity' \
+	'appraise func=BPRM_CHECK digest_type=verity appraise_type=imasig' \
+	'appraise func=BPRM_CHECK digest_type=verity'
+policy digest-bad
+check "digest_type=/appraise_type= in the wrong order fails" 1 \
+	"FAIL option 1: appraise_type=sigv3 needs digest_type=verity before it" \
+	"FAIL option 2: digest_type= after appraise_type= is refused" \
+	"FAIL option 3: appraise_type=imasig after digest_type=verity is refused" \
+	"FAIL action-option 4: an appraise rule with digest_type=verity needs appraise_type=sigv3"
+
+# uid and euid share one slot, gid and egid another.
+rules ids-ok 'measure func=FILE_CHECK uid=0 gid=0' 'measure func=FILE_CHECK euid>0 egid<100' \
+	'measure func=FILE_CHECK uid=0 fowner=0 fgroup=0'
+policy ids-ok
+check "uid with gid, euid with egid pass" 0 "SUMMARY ima-policy-check: PASS"
+rules ids-bad 'measure func=FILE_CHECK uid=0 euid=0' 'measure func=FILE_CHECK euid>0 uid<5' \
+	'measure func=FILE_CHECK gid=0 egid=0' 'measure func=FILE_CHECK egid=0 gid>5' \
+	'measure func=FILE_CHECK uid=0 uid=1'
+policy ids-bad
+check "uid/euid and gid/egid in one slot fail" 1 \
+	"FAIL duplicate 1: euid= after uid= (one slot per rule)" \
+	"FAIL duplicate 2: uid< after euid= (one slot per rule)" \
+	"FAIL duplicate 3: egid= after gid= (one slot per rule)" \
+	"FAIL duplicate 4: gid> after egid= (one slot per rule)" \
+	"FAIL duplicate 5: uid= given twice"
+
+# func=SETXATTR_CHECK: appraise only, appraise_algos= required, nothing else.
+rules setxattr-ok 'appraise func=SETXATTR_CHECK appraise_algos=sha256'
+policy setxattr-ok
+check "appraise func=SETXATTR_CHECK appraise_algos= passes" 0 "SUMMARY ima-policy-check: PASS" \
+	"INFO summary 1: appraise func=SETXATTR_CHECK appraise_algos=sha256"
+rules setxattr-bad 'measure func=SETXATTR_CHECK' 'appraise func=SETXATTR_CHECK' \
+	'appraise func=SETXATTR_CHECK appraise_algos=sha256 uid=0'
+policy setxattr-bad
+check "func=SETXATTR_CHECK off its requirements fails" 1 \
+	"FAIL action-option 1: func=SETXATTR_CHECK is refused on a measure rule" \
+	"FAIL action-option 2: func=SETXATTR_CHECK needs appraise_algos=" \
+	"FAIL action-option 3: uid=0 is refused with func=SETXATTR_CHECK"
+
 # Usage and read errors.
 run python3 "$CHECK" --policy "$TMP_ROOT/missing" --kconfig "$TMP_ROOT/ima.cfg"
 check "missing policy exits 2" 2 "cannot read"
