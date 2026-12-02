@@ -440,6 +440,25 @@ drop_line "$D/manifest.txt" "go-xkms-commit:"
 run python3 "$CHK" "$D"
 check "a manifest without go-xkms-commit exits 2, naming it" 2 "missing manifest key go-xkms-commit"
 
+# A repeated key leaves no single value to check: exit 2, whichever line came first.
+case_dir dupenv
+drop_line "$D/manifest.txt" "env:" "env: $envline
+env: ${envline/CGO_ENABLED=0/CGO_ENABLED=1}"
+run python3 "$CHK" "$D"
+check "a second, contradicting env: line exits 2, naming the key" 2 "repeated manifest key env"
+expect "a repeated env: line prints no check or SUMMARY line" test "${OUT/SUMMARY /}" = "$OUT"
+
+case_dir dupversion
+drop_line "$D/manifest.txt" "version:" "version: $version
+version: $version"
+run python3 "$CHK" "$D"
+check "a repeated version: line, even with the same value, exits 2" 2 "repeated manifest key version"
+
+case_dir dupsha
+echo "sha256: $(printf 'f%.0s' $(seq 64))  xkmsd" >>"$D/manifest.txt"
+run python3 "$CHK" "$D"
+check "a repeated sha256 line for one file exits 2, naming the file" 2 "repeated manifest sha256 line for xkmsd"
+
 case_dir notelf
 printf 'not an executable\n' >"$D/xkmsd"
 manifest "$D"

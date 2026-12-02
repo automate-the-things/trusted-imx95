@@ -30,7 +30,8 @@ check failed or the stamp is UNBOUND (below); no option turns either into
 exit 0. Exit 2: a usage
 error, a missing directory, file or manifest key (`go-xkms-commit`, which is
 40 hex digits, `version`, `go-pinned`, `go-version`, `env`, `flags`,
-`sha256`), a file that is not ELF, or a binary with no build information or
+`sha256`), a manifest key on more than one line (or two `sha256` lines for
+one file), equal or not, a file that is not ELF, or a binary with no build information or
 with a format the checker does not read (it says "unsupported" and does not
 guess). On exit 2 it prints no check line.
 
