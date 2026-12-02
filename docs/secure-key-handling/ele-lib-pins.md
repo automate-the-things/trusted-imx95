@@ -1,0 +1,145 @@
+# secure-key-handling: the library pin against the image's BSP layers
+
+[`secure-key-handling/ele-lib.lock`](../../secure-key-handling/ele-lib.lock)
+pins NXP's public secure-enclave user library (ELE_REPO, ELE_BRANCH,
+ELE_COMMIT, ELE_ARCHIVE_SHA256, ELE_PLAT). `scripts/ele-lib-build.sh` builds
+that source, and the client in `secure-key-handling/client/` links against it
+([client.md](client.md#the-library-pinned)). The platform image builds the same
+library from its BSP layers, at the commits
+[`platform-image/manifest.lock`](../../platform-image/manifest.lock) pins:
+meta-imx's imx-secure-enclave bbappend sets the branch and commit, and
+meta-freescale's recipe sets the source URL and the platform.
+
+The lock's values were read by hand from those two layers (its header comment
+says where and when). `make ele-lib-check` checks only the lock's own form.
+[`scripts/ele-lib-pins-check.py`](../../scripts/ele-lib-pins-check.py) checks
+that the lock and the layers agree, offline, and changes no pin. This file
+describes it; it is provisional with the rest of the Linux client
+([architecture.md](architecture.md)).
+
+## Why the two have to agree
+
+The client is built and tested against the lock's library; the board runs the
+image's. If `manifest.lock` moves to a new meta-imx release and the lock does
+not, the client's tests pass against one library while the board loads
+another. A change of API or behaviour between the two (a return code, a
+structure layout, a key-store or nonce rule) then shows up on the board, not
+in the tests. The behaviour the client relies on, with file and line in the
+pinned tree, is the table in
+[client.md, "The library contract the backend relies on"](client.md#the-library-contract-the-backend-relies-on);
+that table only holds for the image if both name the same commit. Nothing
+fails today when they drift, and the lock's header comment goes stale quietly.
+
+## The checks
+
+Each check prints `PASS|FAIL|INFO <check>: <detail>`; the last line is
+`SUMMARY ele-lib-pins: PASS|FAIL`. Exit 0 on pass, 1 on any FAIL, 2 on a usage
+error or input the script cannot read without guessing.
+
+In-tree checks, always run (alone with `--tree-only`):
+
+| Check | Rule | What a PASS proves |
+|---|---|---|
+| `lock-form` | ele-lib.lock parses with `ele-lib-build.sh`'s `parse_lock` rules (NAME=value, each name once, no unknown name, no empty or `UNREAD` value) and `--check-lock`'s value shapes. A malformed lock exits 2. The script reads the file itself; it never sources or calls the shell script. | The lock is the file the build reads. |
+| `release` | ELE_BRANCH `lf-<ver>` and manifest.lock's `layer_meta_imx_ref` `refs/tags/rel_imx_<ver>` name the same `<ver>`. | The lock names the library branch of the BSP release the image pins. |
+| `header-meta-imx`, `header-meta-freescale` | In the lock's header comment, the first commit prefix (7 to 40 lower-case hex digits, at least one a decimal digit) after each mention of the word meta-imx (meta-freescale), before the next mention of either, is a prefix of manifest.lock's `layer_meta_imx_commit` (`layer_meta_freescale_commit`). A stale prefix FAILs naming both; none found is INFO. | The comment that says where the values were read still names the layer commits the image builds. |
+| `layer-overrides` | No file under `platform-image/` is an `imx-secure-enclave*.bbappend`, and no line there assigns SRCREV, SRCBRANCH, SRC_URI, PV, PLAT or PREFERRED_VERSION for `imx-secure-enclave` (for example `SRCREV:pn-imx-secure-enclave`). Each hit is a FAIL naming file and line. | The project's own layer does not move the library away from the BSP layers' pin. |
+
+Recipe checks, each enabled by its layer checkout:
+
+| Check | Needs | Rule |
+|---|---|---|
+| `bbappend-count` | `--meta-imx` | Exactly one bbappend in meta-imx applies to the library recipe, by BitBake's rule (same file name; a `%` matches any rest of the recipe's name). Zero or more than one FAILs, naming the files. bbappends of other recipes (`imx-secure-enclave-prime`) are listed as INFO. |
+| `srcrev` | `--meta-imx` | ELE_COMMIT is the SRCREV the bbappend sets. |
+| `srcbranch` | `--meta-imx` | ELE_BRANCH is the SRCBRANCH the bbappend sets. |
+| `repo` | `--meta-imx`, and `--meta-freescale` where the bbappend does not set SRC_URI | ELE_REPO and the recipe's one git URL in SRC_URI name the same host and path, once the scheme, user, `;` parameters (`;protocol=`, `;branch=`), a trailing `.git` and the host's case are removed. The organisation and path are compared exactly; a difference FAILs naming both. Without meta-freescale and with no SRC_URI in the bbappend, INFO. |
+| `plat` | `--meta-freescale` | ELE_PLAT is the PLAT the recipe sets for the i.MX 95 machine override the lock's comment names (`mx95` or `mx9-nxp-bsp`), or its plain PLAT when it sets none; the detail says which it used. |
+
+With both checkouts, the reader takes meta-freescale's recipe and its
+`require`d files, then applies meta-imx's bbappend on top, as BitBake does, so
+each value is the one the image's build resolves. With `--meta-imx` alone, a
+SRCREV or SRCBRANCH the bbappend sets with `?=` is flagged in the detail: the
+base recipe's value would win.
+
+### The recipe reader
+
+The script resolves only plain `=`, `?=` and `:=` assignments, `require` and
+`include` of files inside the given layer directory, and `${VAR}` expansion of
+variables set in the files it reads. Any other construct on a variable a check
+needs exits 2 and names it: `+=`, `.=`, `=+`, `=.`, `??=`, `${@...}`, an
+override other than the named machine override, a `require` outside the
+directory, a `${VAR}` no file read sets, or a Python function or a line it
+cannot parse that names the variable. It never guesses a value. Shell
+functions and `inherit` are skipped: a shell function sets no BitBake
+variable, and classes are not read.
+
+The reader is written in this script. `scripts/bsp-recipe-pins-check.py`
+(#324, another row) reads TF-A, OP-TEE, U-Boot and ELE firmware recipes by
+similar rules; the two could share one reader later.
+
+## How to run it
+
+Without the layers (what CI could run on every change, offline):
+
+```sh
+python3 scripts/ele-lib-pins-check.py            # the in-tree checks
+python3 scripts/ele-lib-pins-check.py --tree-only
+```
+
+With the layers: check out meta-imx and meta-freescale at manifest.lock's
+commits outside the clone (blob-filtered sparse checkouts are enough, a few
+megabytes), then give both:
+
+```sh
+t=$(mktemp -d)
+git -C "$t" init -q mi
+git -C "$t/mi" fetch -q --depth 1 --filter=blob:none \
+    https://github.com/nxp-imx/meta-imx <layer_meta_imx_commit>
+git -C "$t/mi" sparse-checkout set --no-cone meta-imx-bsp/recipes-bsp/imx-secure-enclave/
+git -C "$t/mi" checkout -q FETCH_HEAD
+git -C "$t" init -q mf
+git -C "$t/mf" fetch -q --depth 1 --filter=blob:none \
+    https://github.com/Freescale/meta-freescale <layer_meta_freescale_commit>
+git -C "$t/mf" sparse-checkout set --no-cone recipes-bsp/imx-secure-enclave/
+git -C "$t/mf" checkout -q FETCH_HEAD
+python3 scripts/ele-lib-pins-check.py --meta-imx "$t/mi" --meta-freescale "$t/mf"
+```
+
+`--root DIR` points the in-tree checks at another tree (the default is this
+repository). The tests are `bash test/ele_lib_pins_check_test.sh`: every
+fixture is built at run time, with invented commits.
+
+## The real read, 2026-12-01
+
+Layers at the commits manifest.lock pins, blob-filtered sparse checkouts:
+
+- meta-imx `2eb758f42cfb96042344815b7dd7755b06ba1e3b`:
+  `meta-imx-bsp/recipes-bsp/imx-secure-enclave/imx-secure-enclave%.bbappend`
+  lines 3-4 (SRCBRANCH `lf-6.18.37_2.1.0`, SRCREV
+  `463845060a79dd9a6d39db3b3d8dff60225b9dfd`). The same directory holds
+  `imx-secure-enclave-prime_git.bbappend`, which applies to another recipe.
+- meta-freescale `ca31f33c5b5e433939c5f8442d2de56925d638bd`:
+  `recipes-bsp/imx-secure-enclave/imx-secure-enclave_git.bb` line 1 (the
+  `require` of the `.inc`), line 8 (PLAT `ele`, a plain assignment; no i.MX 95
+  machine override), line 18 (COMPATIBLE_MACHINE, which includes
+  `mx9-nxp-bsp`); `imx-secure-enclave.inc` lines 17-18 (SRC_URI through
+  SECURE_ENCLAVE_LIB_SRC, `git://github.com/NXP/imx-secure-enclave.git` with
+  `protocol=https`), lines 19-20 (the base SRCBRANCH and SRCREV, an older
+  release, which the meta-imx bbappend replaces) and line 22 (PLAT's `?=`
+  default).
+
+Result: every check PASS (lock-form, release, header-meta-imx,
+header-meta-freescale, layer-overrides, bbappend-count, srcrev, srcbranch,
+repo, plat); `SUMMARY ele-lib-pins: PASS`. The lock and the layers agree; no
+pin was changed.
+
+Lines 19-20 of the `.inc` are why `srcrev` reads the bbappend and why
+`bbappend-count` matters: without meta-imx's bbappend the image would build
+the older library the base recipe names, and the lock would not describe it.
+
+## What is not changed here
+
+`make ele-lib-check`, `scripts/ele-lib-build.sh` and the Makefile are
+untouched. A `make` target for this check and a CI step running the in-tree
+checks follow as maintenance work, as does a link to this file from
+[client.md](client.md).
