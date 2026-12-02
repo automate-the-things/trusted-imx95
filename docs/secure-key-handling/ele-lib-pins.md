@@ -73,9 +73,8 @@ cannot parse that names the variable. It never guesses a value. Shell
 functions and `inherit` are skipped: a shell function sets no BitBake
 variable, and classes are not read.
 
-The reader is written in this script. `scripts/bsp-recipe-pins-check.py`
-(#324, another row) reads TF-A, OP-TEE, U-Boot and ELE firmware recipes by
-similar rules; the two could share one reader later.
+The reader is written in this script and reads only the library recipe, its
+`require`d files and the bbappend.
 
 ## How to run it
 
@@ -137,9 +136,8 @@ Lines 19-20 of the `.inc` are why `srcrev` reads the bbappend and why
 `bbappend-count` matters: without meta-imx's bbappend the image would build
 the older library the base recipe names, and the lock would not describe it.
 
-## What is not changed here
+## What it does not cover
 
-`make ele-lib-check`, `scripts/ele-lib-build.sh` and the Makefile are
-untouched. A `make` target for this check and a CI step running the in-tree
-checks follow as maintenance work, as does a link to this file from
-[client.md](client.md).
+`make ele-lib-check` and `scripts/ele-lib-build.sh` do not call this script,
+no `make` target or CI step runs it yet, and [client.md](client.md) does not
+link to this file.
