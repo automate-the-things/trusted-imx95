@@ -31,9 +31,25 @@ exit 0. Exit 2: a usage
 error, a missing directory, file or manifest key (`go-xkms-commit`, which is
 40 hex digits, `version`, `go-pinned`, `go-version`, `env`, `flags`,
 `sha256`), a manifest key on more than one line (or two `sha256` lines for
-one file), equal or not, a file that is not ELF, or a binary with no build information or
+one file), equal or not, a manifest line the checker would not verify (below),
+a checked file that resolves outside the build directory (`manifest.txt`,
+`xkmsd`, `xkmsctl` or `host/xkmsctl` through a symbolic link, of the file or
+of `host/`), a file that is not ELF, or a binary with no build information or
 with a format the checker does not read (it says "unsupported" and does not
 guess). On exit 2 it prints no check line.
+
+The manifest holds only the lines `xkmsd-build.sh` writes, so a line nothing
+checks cannot pass unseen. Each line is `key: value` with a known key
+(`build-date`, `source`, `ui` and `host-xkmsctl` besides the required ones),
+UTF-8, no control character but tab (so no CR). A `sha256:` line is exactly
+`sha256: <64 lower-case hex>  <file>` (two spaces, `sha256sum`'s form), and
+`<file>` is one of the files checked: `xkmsd`, `xkmsctl`, `host/xkmsctl`. A
+blank or malformed line, an unknown key, or a `sha256:` line for any other
+name (a misspelling, `./xkmsd`, `../xkmsd`, an absolute path) is exit 2. The
+`env:` line is `NAME=value` words, each name once; in the `flags:` line,
+`-tags`, `-ldflags` and `-trimpath` (also written `--tags` and so on, as the
+go command reads them) appear at most once each, and `-tags` and `-ldflags`
+carry a value; otherwise exit 2.
 
 ## What it checks
 

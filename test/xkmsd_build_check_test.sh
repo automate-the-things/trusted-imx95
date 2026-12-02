@@ -174,7 +174,7 @@ manifest() {
 		echo "go-version: go version go1.27.4 linux/amd64"
 		echo "env: $envline "
 		echo "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$ldflags'"
-		printf '%s\n' "$@"
+		[ $# -eq 0 ] || printf '%s\n' "$@"
 		for f in xkmsd xkmsctl host/xkmsctl; do
 			[ -f "$d/$f" ] && echo "sha256: $(sha256sum "$d/$f" | cut -d' ' -f1)  $f"
 		done
@@ -458,6 +458,111 @@ case_dir dupsha
 echo "sha256: $(printf 'f%.0s' $(seq 64))  xkmsd" >>"$D/manifest.txt"
 run python3 "$CHK" "$D"
 check "a repeated sha256 line for one file exits 2, naming the file" 2 "repeated manifest sha256 line for xkmsd"
+
+# Every manifest line is one the checker verifies; any other line would go unchecked,
+# so the manifest is unusable: exit 2, nothing on stdout.
+ff=$(printf 'f%.0s' $(seq 64))
+unusable() { # unusable <case> <manifest line> <description> <message>
+	case_dir "$1"
+	printf '%s\n' "$2" >>"$D/manifest.txt"
+	run python3 "$CHK" "$D"
+	check "$3 exits 2" 2 "$4"
+	expect "$3 prints no SUMMARY line" test "${OUT/SUMMARY /}" = "$OUT"
+}
+unusable shaextra "sha256: $ff  extra.bin" "a sha256 line for a file the checker does not verify" \
+	"unsupported manifest sha256 entry 'extra.bin'"
+unusable shahosttypo "sha256: $ff  host/xkmsct1" "a sha256 line for a misspelled host client" \
+	"unsupported manifest sha256 entry 'host/xkmsct1'"
+unusable shaup "sha256: $ff  ../xkmsd" "a sha256 line for a path above the build directory" \
+	"unsupported manifest sha256 entry '../xkmsd'"
+unusable shaabs "sha256: $ff  /bin/sh" "a sha256 line for an absolute path" \
+	"unsupported manifest sha256 entry '/bin/sh'"
+unusable shadot "sha256: $ff  ./xkmsd" "a sha256 line for ./xkmsd" \
+	"unsupported manifest sha256 entry './xkmsd'"
+unusable shashort "sha256: fff  xkmsctl" "a sha256 line with a short digest" "is not 'sha256: <64 hex>  <file>'"
+unusable shaupper "sha256: ${ff^^}  xkmsctl" "a sha256 line with an upper-case digest" "is not 'sha256: <64 hex>  <file>'"
+unusable shaonespace "sha256: $ff xkmsctl" "a sha256 line with one space before the name" "is not 'sha256: <64 hex>  <file>'"
+unusable shathree "sha256: $ff  xkmsctl extra" "a sha256 line with a third field" "is not 'sha256: <64 hex>  <file>'"
+unusable shanoname "sha256: $ff" "a sha256 line with no file name" "is not 'sha256: <64 hex>  <file>'"
+unusable nocolon "sha256 $ff  xkmsctl" "a line without ': '" "is not 'key: value'"
+unusable blank "" "a blank line" "is not 'key: value'"
+unusable nokey ": value" "a line with an empty key" "is not 'key: value'"
+unusable unknownkey "go-xkms-comit: $commit" "an unknown (misspelled) key" "unknown manifest key 'go-xkms-comit'"
+unusable indented " version: $version" "an indented key" "unknown manifest key ' version'"
+
+case_dir crlf
+drop_line "$D/manifest.txt" "version:" "version: $version"$'\r'
+run python3 "$CHK" "$D"
+check "a line ending in CR LF exits 2" 2 "holds a control character"
+
+case_dir notutf8
+printf 'source: \377\n' >>"$D/manifest.txt"
+run python3 "$CHK" "$D"
+check "a manifest that is not UTF-8 exits 2" 2 "not UTF-8 text"
+
+# The env: and flags: lines: every word is read, one value per name.
+case_dir envdup
+drop_line "$D/manifest.txt" "env:" "env: $envline CGO_ENABLED=1"
+run python3 "$CHK" "$D"
+check "an env: line naming CGO_ENABLED twice exits 2" 2 "manifest env: repeated CGO_ENABLED"
+
+case_dir envword
+drop_line "$D/manifest.txt" "env:" "env: $envline CGO_ENABLED"
+run python3 "$CHK" "$D"
+check "an env: word that is not NAME=value exits 2" 2 "manifest env: word 'CGO_ENABLED' is not NAME=value"
+
+case_dir flagsdup
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$ldflags' --ldflags='-s'"
+run python3 "$CHK" "$D"
+check "a flags: line with -ldflags and --ldflags exits 2" 2 "manifest flags: repeated -ldflags"
+
+case_dir flagstagsdup
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags=other -tags '$tags' -ldflags '$ldflags'"
+run python3 "$CHK" "$D"
+check "a flags: line with -tags twice exits 2" 2 "manifest flags: repeated -tags"
+
+case_dir flagstrimdup
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$ldflags' -trimpath=false"
+run python3 "$CHK" "$D"
+check "a flags: line with -trimpath twice exits 2" 2 "manifest flags: repeated -trimpath"
+
+case_dir flagsnovalue
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -ldflags '$ldflags' -tags"
+run python3 "$CHK" "$D"
+check "a flags: line ending in -tags with no value exits 2" 2 "manifest flags: -tags has no value"
+
+case_dir flagsdashdash
+drop_line "$D/manifest.txt" "flags:" "flags: --trimpath -buildvcs=false --tags '$tags' --ldflags='$ldflags'"
+run python3 "$CHK" "$D"
+check "a flags: line in the --name form is read as -name" 0 "SUMMARY"
+
+# Checked files resolve inside the build directory: a symbolic link out of it is
+# not the build output the manifest describes.
+mkdir -p "$TMP_ROOT/elsewhere"
+case_dir linkhost
+gen "$TMP_ROOT/elsewhere/xkmsctl" --machine 62
+ln -s "$TMP_ROOT/elsewhere" "$D/host"
+manifest "$D" "host-xkmsctl: GOOS/GOARCH linux/amd64, CGO_ENABLED=0, same flags and ldflags"
+run python3 "$CHK" "$D"
+check "a host/ directory linked out of the build directory exits 2" 2 "resolves outside the build directory"
+
+case_dir linkxkmsd
+mv "$D/xkmsd" "$TMP_ROOT/elsewhere/xkmsd"
+ln -s "$TMP_ROOT/elsewhere/xkmsd" "$D/xkmsd"
+run python3 "$CHK" "$D"
+check "an xkmsd linked out of the build directory exits 2" 2 "resolves outside the build directory"
+
+case_dir linkmanifest
+mv "$D/manifest.txt" "$TMP_ROOT/elsewhere/manifest.txt"
+ln -s "$TMP_ROOT/elsewhere/manifest.txt" "$D/manifest.txt"
+run python3 "$CHK" "$D"
+check "a manifest.txt linked out of the build directory exits 2" 2 "resolves outside the build directory"
+
+case_dir linkinside
+mv "$D/xkmsctl" "$D/xkmsctl.real"
+ln -s xkmsctl.real "$D/xkmsctl"
+run python3 "$CHK" "$D"
+check "an xkmsctl linked to a file inside the build directory is still checked" 0 "OK sha256 xkmsctl got="
 
 case_dir notelf
 printf 'not an executable\n' >"$D/xkmsd"
