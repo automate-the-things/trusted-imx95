@@ -14,11 +14,24 @@
 #   XKMS_SERVER     xkmsd URL                          (--server)
 #   XKMS_BOARD      ssh target of the board            (the one positional argument)
 #   XKMS_WORK       scratch directory (default: a new temp dir; never inside the repo)
+#   XKMS_UNSEAL_FILE  the barrier passphrase file, as xkmsd-deploy.sh's
+#                   --unseal-file (mode 600, yours)      (--unseal-file)
+#   XKMS_READY_WAIT seconds a restarted xkmsd has to answer (default 120)
+#   XKMS_DEPLOY     xkmsd-deploy.sh (default: the one beside this directory)
+#
+# Every xkmsd start re-seals the barrier, and a sealed node refuses every key
+# request. With an unseal file, each proven restart is followed by
+# `xkmsd-deploy.sh --unseal-only`, which sends the passphrase to the board on
+# the ssh session's stdin; this file never reads the passphrase.
 #
 # Nothing here prints key material: only key ids, hashes and verdicts.
 # shellcheck disable=SC2034
 
 BI_CTL=${XKMS_CTL:-xkmsctl}
+BI_UNSEAL=${XKMS_UNSEAL_FILE:-}
+BI_UNSEAL_CHECKED=""
+BI_READY_WAIT=${XKMS_READY_WAIT:-120}
+BI_DEPLOY=${XKMS_DEPLOY:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/xkmsd-deploy.sh}
 BI_SERVER=${XKMS_SERVER:-}
 BI_BOARD=${XKMS_BOARD:-}
 BI_WORK=${XKMS_WORK:-}
@@ -43,13 +56,14 @@ bi_common_opt() {
 	BI_N=0
 	case ${1:-} in
 	--dry-run) BI_DRY=1; BI_N=1 ;;
-	--server | --ctl | --ctl-args | --work)
+	--server | --ctl | --ctl-args | --work | --unseal-file)
 		[ $# -ge 2 ] || bi_die "$1 needs a value"
 		case $1 in
 		--server) BI_SERVER=$2 ;;
 		--ctl) BI_CTL=$2 ;;
 		--ctl-args) read -r -a BI_CTL_ARGS <<<"$2" ;;
 		--work) BI_WORK=$2 ;;
+		--unseal-file) BI_UNSEAL=$2; bi_unseal_check ;;
 		esac
 		BI_N=2
 		;;
@@ -66,6 +80,10 @@ Common options:
   --ctl <path>        the xkmsctl binary (or XKMS_CTL; default xkmsctl)
   --ctl-args "<..>"   extra xkmsctl arguments: transport, TLS files (XKMS_CTL_ARGS)
   --work <dir>        scratch directory (XKMS_WORK; default a new temp dir)
+  --unseal-file <f>   the barrier passphrase file (XKMS_UNSEAL_FILE; mode 600,
+                      yours, checked before any board contact): every xkmsd
+                      start re-seals the barrier, so each proven restart is
+                      followed by xkmsd-deploy.sh --unseal-only
   --dry-run           print the plan; touch neither the board nor the server
   --help              this text
 <board>              ssh target of the board, as root (or XKMS_BOARD)
@@ -105,8 +123,74 @@ bi_board() {
 	ssh -o BatchMode=yes -o ConnectTimeout=10 "$BI_BOARD" "$@"
 }
 
+# bi_unseal_check: the unseal file passes the deploy's own checks (a regular
+# file, not a symlink, mode 600, the caller's, a non-empty first line). The
+# deploy's --dry-run contacts nothing; the passphrase is never read here.
+bi_unseal_check() {
+	local err
+	[ "$BI_UNSEAL_CHECKED" != "$BI_UNSEAL" ] || return 0
+	err=$("$BI_DEPLOY" --dry-run --unseal-only --unseal-file "$BI_UNSEAL" "${BI_BOARD:-board}" 2>&1 >/dev/null) ||
+		bi_die "the unseal file is refused: ${err:-xkmsd-deploy.sh failed}"
+	BI_UNSEAL_CHECKED=$BI_UNSEAL
+}
+
+# bi_unseal: xkmsd-deploy.sh --unseal-only on the board. A daemon not yet
+# listening, or not yet answering the status, is waited for up to
+# BI_READY_WAIT seconds; any other failure (a wrong passphrase) fails at once.
+bi_unseal() {
+	# retries only while xkmsd is not up yet, until BI_READY_WAIT seconds have
+	# passed: one deadline for the whole unseal, not a count of attempts.
+	# Every attempt runs under timeout with the whole seconds left, so none
+	# runs past the deadline (a slow status loop on the board, a stalled
+	# ssh). No --foreground: timeout then signals the attempt's whole process
+	# group, its ssh too; with --foreground only the deploy script would die
+	# and its ssh would hold the output pipe, and this function, open. The
+	# board-side wait (XKMS_HEALTH_WAIT, an iteration count there) is cut to
+	# the time left as well. The passphrase stays in the file the deploy
+	# reads: timeout only wraps the same argv.
+	local out rc left hw deadline=$((SECONDS + BI_READY_WAIT))
+	local gave="the unseal gave up: xkmsd did not unseal within ${BI_READY_WAIT}s after the restart"
+	while :; do
+		left=$((deadline - SECONDS))
+		[ "$left" -gt 0 ] || left=1
+		hw=$left
+		[ "$hw" -lt "${XKMS_HEALTH_WAIT:-30}" ] || hw=${XKMS_HEALTH_WAIT:-30}
+		out=$(XKMS_HEALTH_WAIT=$hw timeout -k 2 "$left" "$BI_DEPLOY" --unseal-only --unseal-file "$BI_UNSEAL" "$BI_BOARD" 2>&1)
+		rc=$?
+		case $rc in
+		0)
+			[ "$SECONDS" -gt "$deadline" ] || { printf '%s\n' "$out"; return 0; }
+			out="${out:+$out$'\n'}$gave (its success came after the deadline and is rejected)"
+			break
+			;;
+		124 | 137)
+			out="${out:+$out$'\n'}$gave (the attempt was stopped at the deadline)"
+			break
+			;;
+		esac
+		case $out in *"no listener address"* | *"no barrier status"*) ;; *) break ;; esac
+		[ $((SECONDS + 1)) -lt "$deadline" ] || {
+			out="$out"$'\n'"$gave"
+			break
+		}
+		sleep 1
+	done
+	printf '%s\n' "$out"
+	return 1
+}
+
+# bi_sealed: the board answers that the barrier is sealed (the deploy's
+# --barrier-status, which sends nothing but the status request).
+bi_sealed() {
+	local out
+	out=$("$BI_DEPLOY" --barrier-status "$BI_BOARD" 2>/dev/null) || return 1
+	case $out in *"health: barrier sealed"*) return 0 ;; esac
+	return 1
+}
+
 bi_need() { # bi_need ctl|board|work
 	local what
+	[ -z "$BI_UNSEAL" ] || bi_unseal_check
 	for what in "$@"; do
 		case $what in
 		ctl) command -v "$BI_CTL" >/dev/null 2>&1 || bi_die "xkmsctl not found ($BI_CTL); see docs/xkms-board/burn-in.md" ;;
@@ -224,7 +308,17 @@ bi_restart() {
 		return 1
 		;;
 	esac
-	bi_ready 120 || { echo "xkmsd does not answer after the $1 restart"; return 1; }
+	# every start re-seals the barrier: unseal before asking for keys
+	if [ -n "$BI_UNSEAL" ]; then
+		bi_unseal || { echo "the unseal after the $1 restart failed"; return 1; }
+	fi
+	bi_ready "$BI_READY_WAIT" && return 0
+	if [ -z "$BI_UNSEAL" ] && bi_sealed; then
+		echo "xkmsd is sealed after the $1 restart: pass --unseal-file"
+		return 1
+	fi
+	echo "xkmsd does not answer after the $1 restart"
+	return 1
 }
 
 # --- the durability ledger: every acknowledged write is recorded, then re-checked ----------
