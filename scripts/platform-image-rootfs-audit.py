@@ -331,59 +331,84 @@ def parse_id(field):
     return value if value < 0xFFFFFFFF else None
 
 
-def field_class(field):
-    """The class of a passwd or shadow password field: empty (no password),
-    locked (starts with * or !) or usable. Only the class is returned."""
+def field_class(field, pointer=False):
+    """The class of a passwd, shadow or group password field, always one of
+    the literals "x" (with pointer: passwd's pointer to etc/shadow), "empty"
+    (no password), "locked" (starts with * or !) or "hash" (a usable
+    password hash). Nothing of the field itself is returned."""
+    if pointer and field == "x":
+        return "x"
     if field == "":
         return "empty"
     if field[0] in "*!":
         return "locked"
-    return "usable"
+    return "hash"
+
+
+def lines_of(content):
+    """(line number, line) for every line of content that is not blank."""
+    for n, line in enumerate((content or "").splitlines(), 1):
+        if line.strip():
+            yield n, line
+
+
+def split_entry(line, count=None, pointer=False):
+    """A colon-separated account line as (first field, class of the second
+    field, [the fields after it]). The second field, a password or hash, is
+    split off on its own and only its field_class literal is kept. count is
+    the number of fields after the second (None: any). None when the line
+    has fewer than two fields or not count after the second."""
+    first, sep, rest = line.partition(":")
+    if not sep:
+        return None
+    second, sep, rest = rest.partition(":")
+    login = field_class(second, pointer)
+    del second
+    after = rest.split(":") if sep else []
+    if count is not None and len(after) != count:
+        return None
+    return first, login, after
 
 
 class Accounts:
-    """etc/passwd, etc/shadow and etc/group, parsed. A password or hash field
-    is reduced to its class (empty, locked or usable) as it is read and kept
-    nowhere: nothing derived from one can reach the report."""
+    """etc/passwd, etc/shadow and etc/group, parsed. The second field of each
+    line (a password, a hash or the x that points to etc/shadow) is split off
+    on its own, reduced to one of the literals of field_class and dropped:
+    no attribute, list or message keeps it or anything derived from it. A
+    malformed line is reported by file and line number only."""
 
     def __init__(self, members):
-        self.passwd_text = text(members, "etc/passwd")
-        self.group_text = text(members, "etc/group")
-        shadow_text = text(members, "etc/shadow")
-        self.malformed = []  # "file line n", for the report
-        shadow = {}
-        for n, line in enumerate((shadow_text or "").splitlines(), 1):
-            if not line.strip():
+        users_text = text(members, "etc/passwd")
+        groups_text = text(members, "etc/group")
+        self.have_users = users_text is not None
+        self.have_groups = groups_text is not None
+        self.malformed = []  # (file, line number), for the report
+        logins = {}  # account name -> field_class literal, from etc/shadow
+        for n, line in lines_of(text(members, "etc/shadow")):
+            entry = split_entry(line)
+            if entry is None:
+                self.malformed.append(("/etc/shadow", n))
                 continue
-            f = line.split(":")
-            if len(f) < 2:
-                self.malformed.append(f"/etc/shadow line {n}")
-                continue
-            shadow.setdefault(f[0], field_class(f[1]))
-        self.users = []  # (name, uid, gid, login state, shell)
-        for n, line in enumerate((self.passwd_text or "").splitlines(), 1):
-            if not line.strip():
-                continue
-            f = line.split(":")
-            uid = parse_id(f[2]) if len(f) == 7 else None
-            gid = parse_id(f[3]) if len(f) == 7 else None
+            logins.setdefault(entry[0], entry[1])
+        self.users = []  # (name, uid, gid, login class, shell)
+        for n, line in lines_of(users_text):
+            entry = split_entry(line, 5, pointer=True)
+            uid = parse_id(entry[2][0]) if entry is not None else None
+            gid = parse_id(entry[2][1]) if entry is not None else None
             if uid is None or gid is None:
-                self.malformed.append(f"/etc/passwd line {n}")
+                self.malformed.append(("/etc/passwd", n))
                 continue
-            if f[1] == "x":
-                state = shadow.get(f[0], "locked")
-            else:
-                state = field_class(f[1])
-            self.users.append((f[0], uid, gid, state, f[6]))
+            name, login, rest = entry
+            if login == "x":
+                login = logins.get(name, "locked")
+            self.users.append((name, uid, gid, login, rest[4]))
         self.uids = {u[1] for u in self.users}
         self.gids = set()
-        for n, line in enumerate((self.group_text or "").splitlines(), 1):
-            if not line.strip():
-                continue
-            f = line.split(":")
-            gid = parse_id(f[2]) if len(f) == 4 else None
+        for n, line in lines_of(groups_text):
+            entry = split_entry(line, 2)
+            gid = parse_id(entry[2][0]) if entry is not None else None
             if gid is None:
-                self.malformed.append(f"/etc/group line {n}")
+                self.malformed.append(("/etc/group", n))
                 continue
             self.gids.add(gid)
 
@@ -413,27 +438,28 @@ def check_accounts(rep, acc, profile):
     # with no image feature that relaxes it (trusted-imx95-image.bb header),
     # and the debug image leaves debug-tweaks out (trusted-imx95-image-debug.bb).
     # A uid is compared as a number (00 is 0); a line whose uid or gid is
-    # not a decimal number is malformed. Only an account name and the class
-    # of its password field are reported, never the field.
+    # not a decimal number is malformed. Only an account name, a file and
+    # line number, and the literal class of a password field are reported,
+    # never the field (Accounts keeps nothing of it).
     c = "accounts"
     rep.start()
-    if acc.passwd_text is None:
+    if not acc.have_users:
         rep.line("FAIL", c, "no /etc/passwd in the archive")
         return
-    for where in acc.malformed:
-        rep.line("FAIL", c, f"{where} is malformed")
-    for name, uid, _gid, state, _shell in acc.users:
+    for where, n in acc.malformed:
+        rep.line("FAIL", c, f"{where} line {n} is malformed")
+    for name, uid, _gid, login, _shell in acc.users:
         who = show(name)[1:]
-        if state == "empty":
+        if login == "empty":
             rep.line("FAIL", c, f"{who} has an empty password field: it logs in with no password")
-        elif state == "usable" and name == "root":
+        elif login == "hash" and name == "root":
             rep.line("FAIL" if profile == "production" else "INFO", c,
                      f"root has a usable password hash ({profile} profile)")
-        elif state == "usable":
+        elif login == "hash":
             rep.line("INFO", c, f"{who} has a usable password hash")
         if uid == 0 and name != "root":
             rep.line("FAIL", c, f"{who} has uid 0: a second root account")
-    for name, _uid, _gid, _state, shell in acc.users:
+    for name, _uid, _gid, _login, shell in acc.users:
         if shell and shell not in NOLOGIN:
             rep.line("INFO", c, f"login shell {show(name)[1:]}: {show(shell)[1:]}")
     rep.passed(c, f"{len(acc.users)} accounts: no empty password, no second uid 0"
@@ -526,7 +552,7 @@ def check_ownership(rep, members, acc):
     # from base-passwd and the recipes' useradd lines (xkmsd_git.bb).
     c = "ownership"
     rep.start()
-    if acc.passwd_text is None or acc.group_text is None:
+    if not acc.have_users or not acc.have_groups:
         rep.line("FAIL", c, "no /etc/passwd or /etc/group to resolve owners against")
         return
     bad = []

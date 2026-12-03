@@ -104,6 +104,12 @@ for mut in muts:
         passwd.append("guest:" + arg + ":1000:1000::/home/guest:/sbin/nologin")
         passwd.append("broken:" + arg + ":x:0::/:/sbin/nologin")
         shadow.append(arg)
+        # A non-root account whose hash sits behind passwd's x, a group
+        # password field, and a malformed group line holding the marker.
+        passwd.append("shadowed:x:1002:1000::/:/sbin/nologin")
+        shadow.append("shadowed:$y$" + arg + ":20000:0:99999:7:::")
+        group.append("guests:" + arg + ":1000:")
+        group.append("odd:" + arg + ":")
     elif name == "tool":
         f(arg, ELF, 0o755)
     elif name == "key":
@@ -320,14 +326,18 @@ check "a uid or gid that is not a decimal number fails as malformed" 1 \
 # No password field, hash or anything derived from one is printed: a marker
 # built at run time sits in each and appears nowhere in the output.
 MARK="m${RANDOM}x$$"
+HALF=$MARK
 MARK="${MARK}q${MARK}"
 mk pw-marker.tar "pw-marker=$MARK"
 for prof in production debug; do
 	audit --tar "$TMP_ROOT/pw-marker.tar" --profile "$prof"
 	check "password fields are reported by class only ($prof)" 1 "root has a usable password hash ($prof profile)" \
 		"guest has a usable password hash" "FAIL accounts: /etc/passwd line 5 is malformed" \
-		"FAIL accounts: /etc/shadow line 4 is malformed"
-	[[ $OUT == *"$MARK"* ]] && fail "the audit printed a password field ($prof)" "$OUT"
+		"FAIL accounts: /etc/shadow line 4 is malformed" "INFO accounts: shadowed has a usable password hash" \
+		"FAIL accounts: /etc/group line 5 is malformed"
+	[[ $OUT != *"FAIL ownership"* ]] || fail "the group with a password field resolves gid 1000 ($prof)" "$OUT"
+	# Half the marker too: a slice of a field is as much a leak as the field.
+	[[ $OUT == *"$HALF"* ]] && fail "the audit printed a password field or part of one ($prof)" "$OUT"
 done
 
 # c. debug and admin tools.
