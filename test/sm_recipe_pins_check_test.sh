@@ -691,6 +691,18 @@ printf '%s\n' 'EXTRA_OEMAKE += "${SM_EXTRA_ARGS}"' 'SM_EXTRA_ARGS = "M=1"' >>"$T
 full
 check "an M= reached through a reference in EXTRA_OEMAKE fails" 1 \
 	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+# The fetcher takes a named item's revision from SRCREV_<name>.
+fresh srcrev-named
+printf '%s\n' 'SRC_URI = "${IMX_SYSTEM_MANAGER_SRC};branch=${SRCBRANCH};name=sm"' \
+	"SRCREV_sm = \"$other\"" >>"$T/meta-imx/$rdir/$inc"
+full
+check "SRCREV equal to sm_commit with a different SRCREV_sm fails" 1 \
+	"FAIL srcrev: SRCREV_sm $other (meta-imx:$rdir/$inc:10) is not sm_commit $commit"
+fresh srcrev-rev
+printf '%s\n' "SRC_URI = \"\${IMX_SYSTEM_MANAGER_SRC};branch=\${SRCBRANCH};rev=$other\"" >>"$T/meta-imx/$rdir/$inc"
+full
+check "a rev= on the git item that is not sm_commit fails" 1 \
+	"FAIL srcrev: the git item's rev= $other (SRC_URI) is not sm_commit $commit"
 fresh make-ref-value
 # shellcheck disable=SC2016 # BitBake text: the ${...} stays literal
 printf '%s\n' 'SM_ARGS = "unused M=1"' 'EXTRA_OEMAKE += "OTHER=${SM_ARGS}"' >>"$T/meta-imx/$rdir/$inc"

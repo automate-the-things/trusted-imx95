@@ -1947,6 +1947,41 @@ def read_confs(report, trees, parser, root, machine_conf):
     return conf
 
 
+def fetched_rev(store):
+    """(revision, file:line, what names it) BitBake fetches for the recipe's
+    one git SRC_URI item: its rev= parameter, else SRCREV_<name> when the
+    item has a name= other than default and that is set, else SRCREV, as the
+    fetcher looks them up. InputError when that is not established."""
+    words, why = final_src_uri(store, True)
+    if words is None:
+        raise InputError("the final SRC_URI is not established: %s" % why)
+    gits = []
+    for word in sorted(words):
+        for item in store.expand(word, "SRC_URI").split():
+            if re.match(r"^(?:git|gitsm)://", item):
+                gits.append(item)
+    if len(gits) != 1:
+        raise InputError("SRC_URI holds %d git items, not one" % len(gits))
+    params = {}
+    for p in gits[0].split(";")[1:]:
+        key, _, val = p.partition("=")
+        params[key] = val
+    if "rev" in params:
+        return params["rev"], "SRC_URI", "the git item's rev="
+    if "tag" in params:
+        raise InputError("the git item names tag=%s, which the check does not resolve to a "
+                         "commit" % params["tag"])
+    name = params.get("name", "default")
+    if name != "default":
+        if not re.match(r"^[\w.+-]+$", name):
+            raise InputError("the git item's name=%s is not one name" % name)
+        rev, where = store.get("SRCREV_" + name)
+        if rev is not None:
+            return rev, where, "SRCREV_" + name
+    rev, where = store.get("SRCREV")
+    return rev, where, "SRCREV"
+
+
 def report_anon(report, store):
     """FAIL each place the store's files run python while BitBake parses."""
     for where in store.anon:
@@ -2094,12 +2129,23 @@ def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
                        % (trees.show(p), trees.show(recipe)))
             parser.parse(p, store)
         parser.finalize(store)
+        # SRCREV itself must read (an InputError stops the check, exit 2);
+        # the item's own revision that cannot be resolved is UNKNOWN.
         srcrev, where = store.get("SRCREV")
-        if srcrev == sm["sm_commit"]:
-            report.add("PASS", "srcrev", "SRCREV %s (%s) equals sm_commit" % (srcrev, where))
+        what = "SRCREV"
+        try:
+            srcrev, where, what = fetched_rev(store)
+        except InputError as e:
+            what = None
+            report.add("UNKNOWN", "srcrev", "SRCREV %s (%s), but the revision BitBake fetches "
+                       "is not established: %s" % (srcrev, where, e))
+        if what is None:
+            pass
+        elif srcrev == sm["sm_commit"]:
+            report.add("PASS", "srcrev", "%s %s (%s) equals sm_commit" % (what, srcrev, where))
         else:
-            report.add("FAIL", "srcrev", "SRCREV %s (%s) is not sm_commit %s"
-                       % (srcrev, where, sm["sm_commit"]))
+            report.add("FAIL", "srcrev", "%s %s (%s) is not sm_commit %s"
+                       % (what, srcrev, where, sm["sm_commit"]))
         branch, bwhere = store.get("SRCBRANCH")
         if branch is None:
             uri, bwhere = store.get("SRC_URI")
