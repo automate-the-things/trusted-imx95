@@ -7,7 +7,7 @@
 # night from here. The job grants the union of the permissions scans.yml's
 # jobs request; a called workflow cannot raise them.
 # CUSTOMIZE (trusted-imx95): this repository had no nightly.yml; it takes the
-# template's `scans` job only. The template's trivy, fips and lint-sweep jobs
+# template's `scans` job only, named `security` (Security scans). The template's trivy, fips and lint-sweep jobs
 # are not taken (ci.yml keeps its own jobs, and its 04:00 schedule run of
 # the full tier, ruling 255). The scans job runs on GitHub-hosted runners
 # only, so this schedule adds no self-hosted run. scans.yml has no deps
@@ -28,11 +28,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The reusable scans.yml (the nightly security scan and its ONE `security`
-  # issue). A called workflow sees this run's event and ref, so its own
-  # main-only guards hold.
-  scans:
-    name: Scans
+  # v1.80: every security scan, nightly on main. The scans and the ONE
+  # `security` issue (a finding opens it, or comments on the open one) live
+  # in scans.yml; this schedule runs it. A called workflow sees this run's
+  # event and ref, so its own main-only guards hold.
+  security:
+    name: Security scans
     if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     permissions:
       contents: read        # the checkout

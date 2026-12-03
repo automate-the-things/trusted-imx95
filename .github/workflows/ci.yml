@@ -2873,8 +2873,9 @@ jobs:
           # v1.68-v1.69: it moves again with the queue label that replaces the
           # pool label on merge_group and needs-owner as the only hold label.
           # LOCAL CHANGE (#178): it moves with the github.com tree proof.
+          # v1.80: it moves with the template's v1.80 preflight.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "a5e6d9ef71b046cd0586b5c5cd6f9e8246617f8fdfeacea772b4ea53740d59df"
+          PRODUCER_SHA256 = "8dc65589751d42fe4cd6f22fd231902ea960e0a7fcd55b950237686ee14d561a"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
@@ -3980,7 +3981,7 @@ jobs:
     # on every event only on `run` (not `refused`, not `proven`), and never
     # on a docs-only PR.
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
-    if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',image,') }}
+    if: ${{ !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',image,') }}
     timeout-minutes: 90       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
     env:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
@@ -4243,7 +4244,7 @@ jobs:
     # As the image job: only on `run`, never on a docs-only PR.
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
     # (LOCAL: only with coverage-fan-in, which needs these shards, proven too.)
-    if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !(contains(needs.preflight.outputs.mq_skip, ',coverage,') && contains(needs.preflight.outputs.mq_skip, ',coverage-fan-in,')) }}
+    if: ${{ !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !(contains(needs.preflight.outputs.mq_skip, ',coverage,') && contains(needs.preflight.outputs.mq_skip, ',coverage-fan-in,')) }}
     timeout-minutes: 30       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
     strategy:
       # Every shard runs to its end, so one run reports every failing test.
@@ -4390,7 +4391,7 @@ jobs:
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
     needs: [preflight, coverage]
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
-    if: ${{ !cancelled() && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',coverage-fan-in,') }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',coverage-fan-in,') }}
     timeout-minutes: 10       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
     env:
       SHARD_COUNT: 6              # the coverage job's matrix length
@@ -4783,7 +4784,7 @@ jobs:
     # v1.29.3: on a schedule run, only on the schedule guard's `run`.
     needs: preflight   # v1.34
     # v1.30: a dispatch off main is refused, so soak runs only on `run`.
-    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.preflight.outputs.verdict == 'run' }}
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
     timeout-minutes: 90       # CUSTOMIZE: SOAK_MINUTES plus one iteration, at least ceil(1.5 x the 72-hour p95)
     env:
@@ -5533,25 +5534,45 @@ jobs:
   # persisted. CI Gate checks it as `diff`: required on pull_request and
   # merge_group, skipped on every other event.
   gitleaks:
+    if: ${{ !github.event.pull_request.draft }}   # a draft PR runs no CI
     name: Gitleaks [pull request diff]
+    runs-on: ubuntu-latest   # v1.80: the literal hosted label, no host split
     needs: [preflight]
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}   # v1.80: hosted, as template-harness
-    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && !contains(needs.preflight.outputs.mq_skip, ',gitleaks,') }}
     timeout-minutes: 10
     permissions:
       contents: read
     env:
+      # v1.80: the diff range by event. A pull request scans its own commits,
+      # a merge group the queue base to head; any other event scans nothing.
+      DIFF_EVENT: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       GITLEAKS_VERSION: '8.30.1'
       # sha256 of gitleaks_8.30.1_linux_x64.tar.gz, from the release's
       # checksums file and the release asset digest, which agree.
       GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1   # trusted-imx95: this repository's checkout pin
+        if: ${{ env.DIFF_EVENT == 'true' }}
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      # As in every job that runs curl: the forge credentials are masked
+      # before the first download. On a hosted runner it finds nothing.
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      - name: Not a pull request or merge group
+        if: ${{ env.DIFF_EVENT != 'true' }}
+        run: echo "gitleaks scans a pull request's or a merge group's diff; this ${GITHUB_EVENT_NAME} run has none, so nothing is scanned"
+
       - name: Install gitleaks (pinned, checksum checked)
+        if: ${{ env.DIFF_EVENT == 'true' }}
         run: |
           set -euo pipefail
           url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
@@ -5562,6 +5583,7 @@ jobs:
           "$RUNNER_TEMP/gitleaks/gitleaks" version
 
       - name: gitleaks (the diff only)
+        if: ${{ env.DIFF_EVENT == 'true' }}
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}

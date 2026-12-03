@@ -579,13 +579,16 @@ def ev(expr, ctx):
     return bool(eval(e, {"__builtins__": {}}, {}))
 
 gosec = (job_if("lint"), step_if("make gosec (PR tier)"))
-security = (job_if("image"), step_if("make security"))
+# v1.80: `make security` left the pull request pipeline (nightly scans.yml),
+# so the image job may have no such step; `make gosec` alone must then run.
+has_security = any(l.strip() == "- name: make security" for l in lines)
+security = (job_if("image"), step_if("make security")) if has_security else None
 bad = 0
 for docs in ("true", "false"):
     for full in ("true", ""):
         ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "env.CI_FULL_TIER": full,
                "needs.preflight.outputs.verdict": "run", "needs.preflight.outputs.docs_only": docs}
-        ran = all(ev(c, ctx) for c in gosec) or all(ev(c, ctx) for c in security)
+        ran = all(ev(c, ctx) for c in gosec) or (security is not None and all(ev(c, ctx) for c in security))
         tier = "full" if full else "PR"
         if ran:
             print("scan-selection: ok   %s tier, docs_only=%s: the tree secret scan runs" % (tier, docs))
