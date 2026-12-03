@@ -826,39 +826,92 @@ def sd_entry(members, path):
 
 
 def dropin_dir_names(unit):
-    """The drop-in directories systemd reads for unit, most specific first:
-    unit.d, then one per dash prefix (a-b-.service.d, a-.service.d), then
-    the type's own (service.d)."""
+    """The name-specific drop-in directories systemd reads for unit in one
+    unit directory, most specific first: unit.d, then one per dash prefix
+    (a-b-.service.d, a-.service.d). The type's own (service.d) is not one:
+    unit_dropins searches it after every name-specific directory."""
     stem, _, kind = unit.rpartition(".")
     names = [unit + ".d"]
     parts = stem.split("-")
     for i in range(len(parts) - 1, 0, -1):
         names.append("-".join(parts[:i]) + f"-.{kind}.d")
-    names.append(f"{kind}.d")
+    return names
+
+
+def unit_names(members, unit):
+    """Every name systemd knows unit by, each of which has drop-ins: unit,
+    each unit name its unit file's links pass through, and each link
+    directly in a unit directory that leads to one of those names (an alias,
+    as Alias= installs). Taken as a closure both ways, so an alias of an
+    alias counts; a name may be counted that systemd would not (its drop-ins
+    are audited too), none is missed."""
+    kind = "." + unit.rpartition(".")[2]
+    real_dirs = set()
+    for d in UNIT_DIRS:
+        real, err, _ = walk(members, d)
+        if err is None and members[real].kind == "dir":
+            real_dirs.add(real)
+    edges = []
+    for n, m in members.items():
+        base = posixpath.basename(n)
+        if m.kind != "sym" or posixpath.dirname(n) not in real_dirs or not base.endswith(kind):
+            continue
+        final, _, seen = walk(members, n)
+        ends = {posixpath.basename(members[s].linkname.rstrip("/")) for s in seen if members[s].kind == "sym"}
+        ends.add(posixpath.basename(m.linkname.rstrip("/")))
+        if final:
+            ends.add(posixpath.basename(final))
+        edges.append((base, {e for e in ends if e.endswith(kind) and e != base}))
+    names, grew = {unit}, True
+    while grew:
+        grew = False
+        for base, ends in edges:
+            if base in names and not ends <= names:
+                names |= ends
+                grew = True
+            elif base not in names and ends & names:
+                names.add(base)
+                grew = True
     return names
 
 
 def unit_dropins(members, unit):
     """The drop-ins systemd applies to unit, in the order it applies them:
     [(path, state, member or why)] with state file or bad. Directories are
-    taken in search-path order; a .conf name found first hides the same name
-    later, a link to /dev/null masks it; the survivors sort by name."""
-    found = {}
-    for d in UNIT_DIRS:
-        for name in dropin_dir_names(unit):
-            real, err, _ = walk(members, f"{d}/{name}")
-            if err is not None or members[real].kind != "dir":
+    taken in systemd's priority order: for each name of the unit
+    (unit_names), each unit directory in search-path order with the name's
+    own directories (dropin_dir_names); then, after every name-specific
+    one, the type's own (service.d) in search-path order. A .conf name
+    found first hides the same name later, so a name-specific drop-in hides
+    a type-wide one wherever each lies; a link to /dev/null or an empty
+    file masks it. Between two names of one unit systemd's order is not
+    fixed, so a same-named drop-in under another name is kept as well (both
+    are audited). The survivors sort by name."""
+    kind = unit.rpartition(".")[2]
+    names = unit_names(members, unit)
+    dirs = [(name, f"{d}/{x}") for name in [unit] + sorted(names - {unit})
+            for d in UNIT_DIRS for x in dropin_dir_names(name)]
+    dirs += [(None, f"{d}/{kind}.d") for d in UNIT_DIRS]
+    found, also = {}, []
+    for group, dpath in dirs:
+        real, err, _ = walk(members, dpath)
+        if err is not None or members[real].kind != "dir":
+            continue
+        prefix = real + "/"
+        for n in sorted(members):
+            if not n.startswith(prefix) or "/" in n[len(prefix):]:
                 continue
-            prefix = real + "/"
-            for n in sorted(members):
-                if not n.startswith(prefix) or "/" in n[len(prefix):]:
-                    continue
-                base = n[len(prefix):]
-                if not base.endswith(".conf") or base in found:
-                    continue
-                state, got = sd_entry(members, f"{d}/{name}/{base}")
-                found[base] = (f"{d}/{name}/{base}", state, got)
-    return [found[b] for b in sorted(found) if found[b][1] != "masked"]
+            base = n[len(prefix):]
+            if not base.endswith(".conf"):
+                continue
+            state, got = sd_entry(members, f"{dpath}/{base}")
+            entry = (f"{dpath}/{base}", state, got)
+            if base not in found:
+                found[base] = (group, entry)
+            elif group is not None and found[base][0] not in (None, group) and state != "masked":
+                also.append((base, entry))
+    kept = [(b, e) for b, (_, e) in found.items() if e[1] != "masked"] + also
+    return [e for _, e in sorted(kept, key=lambda x: (x[0], x[1][0]))]
 
 
 def unit_assignments(data):
@@ -900,8 +953,9 @@ def check_units(rep, members, repo, auto_enable):
     # is platform-image/recipes-security/xkmsd/files/xkmsd.service, which
     # carries the hardening-survey section 8 sandbox. The effective unit is
     # built as systemd builds it: the first unit file found on the unit
-    # search path, then every drop-in from xkmsd.service.d/ and the shared
-    # service.d/ in systemd's precedence order. The unit is the repository's
+    # search path, then every drop-in from xkmsd.service.d/ (and those of the
+    # unit's other names) and the shared service.d/ in systemd's precedence
+    # order (unit_dropins). The unit is the repository's
     # file unchanged (with --repo), no drop-in sets anything but a timeout or
     # a description, and the unit is enabled exactly when xkmsd_git.bb's
     # SYSTEMD_AUTO_ENABLE says "enable" (the recipe ships it "disable" until
