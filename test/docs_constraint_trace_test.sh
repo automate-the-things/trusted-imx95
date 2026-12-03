@@ -244,6 +244,34 @@ weakened "write amplification marked as known" secure-key-handling/architecture.
 	"the RPMB area are **unconfirmed**" "the RPMB area are known" \
 	"the endurance of the board's eMMC for the RPMB area are **unconfirmed**"
 
+# Audit recovery verifies from a trusted genesis or checkpoint through the protected
+# head; an incomplete frame at or before that head is tampering, and only one after
+# the verified committed head may be dropped as a torn append.
+has secure-key-handling/architecture.md "Security constraints" \
+	"the chain is verified from a trusted starting point through the protected head" \
+	"the genesis record, or a checkpoint kept in the same rollback-protected store as the head" \
+	"A checkpoint that Linux can write is not a trusted starting point." \
+	"The frame at the head's sequence number must hash to the head's value; matching only the last committed record is not enough." \
+	"A structurally incomplete frame at or before the protected head is tampering" \
+	"Only a structurally incomplete final frame after the verified committed head may be dropped as a torn append" \
+	"A tail longer than the configured batch size is tampering."
+skha=$(section "$DOCS/secure-key-handling/architecture.md" "Security constraints")
+expect "secure-key-handling does not drop an incomplete last frame without the head boundary" \
+	test "${skha/"a structurally incomplete last frame is dropped"/}" == "$skha"
+weakened "incomplete frame before the head treated as torn" secure-key-handling/architecture.md "Security constraints" \
+	"- A structurally incomplete frame at or before the protected head is tampering" \
+	"- A structurally incomplete frame is a torn append" \
+	"A structurally incomplete frame at or before the protected head is tampering"
+weakened "torn-frame disposal not tied to the committed head" secure-key-handling/architecture.md "Security constraints" \
+	"final frame after the verified committed head may be dropped" "final frame may be dropped" \
+	"Only a structurally incomplete final frame after the verified committed head may be dropped as a torn append"
+weakened "verification starts where Linux chooses" secure-key-handling/architecture.md "Security constraints" \
+	"verified from a trusted starting point through the protected head" "verified from the last record" \
+	"the chain is verified from a trusted starting point through the protected head"
+weakened "head comparison dropped" secure-key-handling/architecture.md "Security constraints" \
+	"The frame at the head's sequence number must hash to the head's value; matching" "Matching" \
+	"The frame at the head's sequence number must hash to the head's value"
+
 # auto= boots a machine on an event; it is not a low-power entry.
 sm=$(section "$DOCS/system-manager-config/architecture.md" "Security constraints")
 expect "system-manager-config does not call auto= a low-power entry" \
