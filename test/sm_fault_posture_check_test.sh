@@ -303,6 +303,26 @@ $AP_WDOGS"
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/lm-no-index.cfg"
 check "an LM line with no index leaves no target" 0 \
 	"UNKNOWN FAULT_WDOG3 got=unreadable(not in an LM section)"
+# a required fault at a closing reaction, but outside any LM section (before
+# LM0, or in a DOM section): configtool gives it no LM, so it is not CLOSED.
+cfg before-lm sys_reset '' yes 'FAULT_WDOG4         OWNER, reaction=lm_reset'
+{
+	head -n 2 "$TMP_ROOT/before-lm.cfg"
+	echo 'FAULT_WDOG3         OWNER, reaction=sys_reset'
+	tail -n +3 "$TMP_ROOT/before-lm.cfg"
+} >"$TMP_ROOT/before-lm-moved.cfg"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/before-lm-moved.cfg"
+check "a required fault before any LM section is unknown" 0 \
+	"UNKNOWN FAULT_WDOG3 got=unreadable(not in an LM section)" \
+	"10 closed, 0 open, 1 unknown"
+run python3 "$CHK" --strict --lock "$LOCK" "$TMP_ROOT/before-lm-moved.cfg"
+check "a required fault before any LM section --strict exits 1" 1 "1 unknown"
+cfg in-dom sys_reset '' yes 'FAULT_WDOG4         OWNER, reaction=lm_reset
+DOM1                did=5
+FAULT_WDOG3         OWNER, reaction=sys_reset'
+run python3 "$CHK" --strict --lock "$LOCK" "$TMP_ROOT/in-dom.cfg"
+check "a required fault in a DOM section --strict exits 1" 1 \
+	"UNKNOWN FAULT_WDOG3 got=unreadable(not in an LM section)" "1 unknown"
 # macros the checker cannot follow exactly stop the run.
 cfg macro-tag sys_reset 'line:               lm=1' yes "$AP_WDOGS"
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-tag.cfg"
