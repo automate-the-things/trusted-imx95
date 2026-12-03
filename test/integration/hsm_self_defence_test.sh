@@ -46,6 +46,16 @@ t=$(tree same)
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
 check "make hsm-self-defence-check: an unchanged copy passes" 0 "hsm-self-defence-check: OK"
 
+# The detector's command and snapshot collector (#297) are the detector's: in
+# the tree, and a build file may name them.
+t=$(tree slice3)
+expect "make hsm-self-defence-check: the copy holds the detector's command and collector" \
+	test -f "$t/hsm-self-defence/a55/detector_main.c" -a -f "$t/hsm-self-defence/a55/detector-collect.sh"
+printf '\nhsd-a55-detect:\n\tcc -o /tmp/d hsm-self-defence/a55/detector_main.c\n\tsh hsm-self-defence/a55/detector-collect.sh\n' >>"$t/Makefile"
+run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
+check "make hsm-self-defence-check: a build file naming the detector's command and collector passes" 0 \
+	"hsm-self-defence-check: OK"
+
 t=$(tree shipped)
 edit "$t/docs/SPEC.md" "| hsm-self-defence | in progress |" "| hsm-self-defence | shipped |"
 run make -s -C "$ROOT" hsm-self-defence-check HSD_ROOT="$t"
