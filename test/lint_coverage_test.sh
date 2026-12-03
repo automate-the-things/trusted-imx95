@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# test/lint_coverage_test.sh: make lint-files (the SH_SCRIPTS and PY_SCRIPTS
+# lists lint-shell and lint-python check) names every shell and Python script
+# git tracks, and no file git does not track. A shell script is a .sh file or a
+# file whose #! line names sh, bash or dash; a Python script is a .py file or a
+# file whose #! line names python. Offline; temp files only.
+set -euo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+# excluded <path>: the tracked file is left out on purpose. One case per entry,
+# each with its reason; nothing else is excluded.
+excluded() {
+	case $1 in
+	# Workflows and their config: make lint-workflows (actionlint, which shellchecks every run step) covers them.
+	.github/*) return 0 ;;
+	esac
+	return 1
+}
+
+# kind <file>: prints SH for a shell script, PY for a Python script, and
+# nothing for any other file.
+kind() {
+	local f=$1 line='' interp
+	local -a words
+	case $f in
+	*.sh) echo SH; return 0 ;;
+	*.py) echo PY; return 0 ;;
+	esac
+	[ -f "$f" ] || return 0
+	IFS= read -r line <"$f" || [ -n "$line" ] || return 0
+	case $line in
+	'#!'*) ;;
+	*) return 0 ;;
+	esac
+	read -r -a words <<<"${line#\#!}" || true
+	[ "${#words[@]}" -gt 0 ] || return 0
+	interp=${words[0]##*/}
+	if [ "$interp" = env ]; then
+		interp=
+		local w
+		for w in "${words[@]:1}"; do
+			case $w in
+			-* | *=*) continue ;;
+			esac
+			interp=${w##*/}
+			break
+		done
+	fi
+	case $interp in
+	sh | bash | dash) echo SH ;;
+	python | python[0-9] | python[0-9].*) echo PY ;;
+	esac
+	return 0
+}
+
+# tracked_scripts <repo>: "SH <path>" or "PY <path>" for each script git tracks
+# in <repo> that is not excluded, sorted.
+tracked_scripts() {
+	local repo=$1 f k
+	git -C "$repo" ls-files -z | while IFS= read -r -d '' f; do
+		if excluded "$f"; then continue; fi
+		k=$(kind "$repo/$f")
+		[ -z "$k" ] || printf '%s %s\n' "$k" "$f"
+	done | LC_ALL=C sort -u
+}
+
+# coverage_gaps <repo> <expected> <listed>: one line per tracked script that
+# <listed> lacks ("missing: SH <path>") and per listed path git does not track
+# in <repo> ("not tracked: <path>"). <expected> and <listed> are files of
+# "KIND <path>" lines.
+coverage_gaps() {
+	local repo=$1 expected=$2 listed=$3 l
+	LC_ALL=C sort -u "$listed" >"$listed.sorted"
+	LC_ALL=C comm -23 "$expected" "$listed.sorted" | while IFS= read -r l; do
+		echo "missing: $l"
+	done
+	git -C "$repo" ls-files | LC_ALL=C sort -u >"$listed.tracked"
+	while IFS= read -r l; do echo "${l#* }"; done <"$listed.sorted" | LC_ALL=C sort -u |
+		LC_ALL=C comm -23 - "$listed.tracked" | while IFS= read -r l; do
+		echo "not tracked: $l"
+	done
+}
+
+# --- the real tree -----------------------------------------------------------
+top=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || true)
+if [ -z "$top" ] || [ "$(cd "$top" && pwd -P)" != "$ROOT" ]; then
+	fail "the tree is a git work tree" "$ROOT is not the top of a git work tree: this test lists the tracked scripts with git ls-files, so it cannot run in an exported tree"
+	finish
+fi
+pass "the tree is a git work tree"
+
+expected=$TMP_ROOT/expected
+listed=$TMP_ROOT/listed
+tracked_scripts "$ROOT" >"$expected"
+if make -s --no-print-directory -C "$ROOT" lint-files >"$listed" 2>"$TMP_ROOT/make.err"; then
+	pass "make lint-files runs"
+else
+	fail "make lint-files runs" "$(<"$TMP_ROOT/make.err")"
+fi
+
+bad=
+while IFS= read -r l; do
+	case $l in
+	'SH '?* | 'PY '?*) ;;
+	*) bad+="'$l' " ;;
+	esac
+done <"$listed"
+if [ -z "$bad" ]; then pass "make lint-files prints only SH and PY lines"; else fail "make lint-files prints only SH and PY lines" "other lines: $bad"; fi
+
+gaps=$(coverage_gaps "$ROOT" "$expected" "$listed")
+if [ -z "$gaps" ]; then
+	pass "make lint-files names every tracked script, and only tracked files"
+else
+	fail "make lint-files names every tracked script, and only tracked files" "$(printf '%s\n' "$gaps" "(widen SH_SCRIPTS or PY_SCRIPTS in the Makefile, or add the file to excluded() here with its reason)")"
+fi
+
+# The scripts #342 found unlinted are listed.
+for want in 'SH platform-image/recipes-security/optee/trusted-imx95-tee-nv/tee-data-mount' \
+	'SH platform-image/recipes-security/xkmsd/files/xkmsd-build.sh' \
+	'SH scripts/device-lifecycle/collect-evidence.sh' \
+	'PY scripts/ahab/srk-hash.py' 'PY test/ci-proven-sim.py' \
+	'PY test/device_lifecycle/bundle_fixture.py' 'PY test/testdata/runner-select-tests.py'; do
+	found=
+	while IFS= read -r l; do [ "$l" != "$want" ] || found=1; done <"$listed"
+	if [ -n "$found" ]; then pass "listed: $want"; else fail "listed: $want"; fi
+done
+
+# --- the classifier on a scratch repository ----------------------------------
+s=$TMP_ROOT/scratch
+mkdir -p "$s/tools/new" "$s/bin" "$s/etc/default" "$s/.github/scripts" "$s/lib" "$s/py"
+printf 'echo new\n' >"$s/tools/new/thing.sh"
+printf '#!/bin/sh\necho rescue\n' >"$s/bin/rescue"
+printf '# tee-supplicant options\nOPTARGS="--fs-parent-path /data/tee"\n' >"$s/etc/default/tee-supplicant"
+printf '#!/bin/sh\necho excluded\n' >"$s/.github/scripts/helper.sh"
+printf '#!/usr/bin/env bash\necho run\n' >"$s/lib/run"
+printf '#!/bin/dash -e\necho dash\n' >"$s/lib/dashy"
+printf '#!/usr/bin/env -S python3 -I\nprint(1)\n' >"$s/py/tool"
+printf 'print(2)\n' >"$s/py/mod.py"
+printf '#!/usr/bin/perl\nprint 3;\n' >"$s/bin/perlish"
+printf '#!/bin/bashful\n' >"$s/bin/notbash"
+printf 'not a script\n' >"$s/README"
+printf '#!/bin/sh\necho untracked\n' >"$s/bin/untracked"
+git -C "$s" init -q
+git -C "$s" add tools bin/rescue bin/perlish bin/notbash etc .github lib py README
+
+tracked_scripts "$s" >"$TMP_ROOT/scratch.expected"
+printf '%s\n' 'PY py/mod.py' 'PY py/tool' 'SH bin/rescue' 'SH lib/dashy' 'SH lib/run' 'SH tools/new/thing.sh' |
+	LC_ALL=C sort >"$TMP_ROOT/scratch.want"
+if cmp -s "$TMP_ROOT/scratch.expected" "$TMP_ROOT/scratch.want"; then
+	pass "the classifier finds the scratch tree's scripts, and only them"
+else
+	fail "the classifier finds the scratch tree's scripts, and only them" "got: $(tr '\n' ',' <"$TMP_ROOT/scratch.expected")"
+fi
+
+# A list as the old Makefile globs would give it: lib/ and py/*.py only, plus a
+# path git does not track.
+printf '%s\n' 'SH lib/run' 'SH lib/dashy' 'PY py/mod.py' 'PY py/tool' 'SH bin/untracked' >"$TMP_ROOT/scratch.listed"
+gaps=$(coverage_gaps "$s" "$TMP_ROOT/scratch.expected" "$TMP_ROOT/scratch.listed")
+for want in 'missing: SH tools/new/thing.sh' 'missing: SH bin/rescue' 'not tracked: bin/untracked'; do
+	if [[ $'\n'"$gaps"$'\n' == *$'\n'"$want"$'\n'* ]]; then pass "reported: $want"; else fail "reported: $want" "gaps: $gaps"; fi
+done
+for unwanted in etc/default/tee-supplicant .github/scripts/helper.sh bin/perlish bin/notbash README lib/run; do
+	if [[ "$gaps" == *"$unwanted"* ]]; then fail "not reported: $unwanted" "gaps: $gaps"; else pass "not reported: $unwanted"; fi
+done
+count=0
+while IFS= read -r l; do [ -z "$l" ] || count=$((count + 1)); done <<<"$gaps"
+if [ "$count" -eq 3 ]; then pass "exactly three gaps in the scratch tree"; else fail "exactly three gaps in the scratch tree" "gaps: $gaps"; fi
+
+# A tree that is not a git work tree makes tracked_scripts fail, not pass empty.
+mkdir -p "$TMP_ROOT/export"
+if (tracked_scripts "$TMP_ROOT/export" >/dev/null 2>&1); then
+	fail "an exported tree is not read as empty"
+else
+	pass "an exported tree is not read as empty"
+fi
+
+finish
