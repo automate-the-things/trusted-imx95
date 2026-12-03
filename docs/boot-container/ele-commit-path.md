@@ -91,6 +91,9 @@ defconfig's `CONFIG_BOOTCOMMAND`. `bootflow scan -l` lists boot flows and
 boots none, so it is not followed. `${get_cmd}` in `netboot` takes the values
 that `setenv get_cmd` gives elsewhere in the environment (`dhcp`, `tftp`,
 `fatload ...`). The `#ifdef` branches of the environment file are all kept.
+A `+=` appends to every value the variable can hold. Under a conditional, the
+value without the append is kept as well. Past 64 values a conditional `+=` is
+UNKNOWN.
 
 A variable's values are its default ones plus every value a `setenv`
 (with or without `-f`), `env set` or hush `name=value` elsewhere in the
