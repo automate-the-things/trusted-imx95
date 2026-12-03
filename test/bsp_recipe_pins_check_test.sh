@@ -331,6 +331,20 @@ chk "a layer recipe providing optee-os fails" 1 "lets this recipe provide optee-
 fresh
 add repo/platform-image/recipes-bsp/fork/imx-atf_9.9.bb 'SUMMARY = "fork"'
 chk "a layer recipe named imx-atf fails" 1 "is a recipe named imx-atf"
+fresh
+add repo/platform-image/recipes-bsp/imx-atf/imx-atf_2.14.bb 'SUMMARY = "replacement"' "SRCREV = \"$other\""
+chk "a layer imx-atf_2.14.bb replacing meta-imx's recipe fails" 1 \
+	"imx-atf_2.14.bb" "is a recipe named imx-atf" "SUMMARY bsp-recipe-pins: FAIL"
+run python3 "$script" --root "$W/repo" --tree-only
+check "a layer imx-atf_2.14.bb replacing meta-imx's recipe fails --tree-only" 1 \
+	"is a recipe named imx-atf" "SUMMARY bsp-recipe-pins: FAIL"
+fresh
+add "$OPTEE_APPEND" 'python () {' "    d.setVar('SRCREV', '$other')" '}'
+chk "an optee-os bbappend setting SRCREV in a python () block fails" 1 "FAIL layer-overrides:" \
+	"optee-os_%.bbappend:" "Python code runs in the context of optee-os"
+run python3 "$script" --root "$W/repo" --tree-only
+check "an optee-os bbappend setting SRCREV in a python () block fails --tree-only" 1 "FAIL layer-overrides:" \
+	"Python code runs in the context of optee-os"
 # The fTPM revisions: code in an optee-ftpm bbappend or a conf file may set them.
 fresh
 add repo/platform-image/recipes-security/optee/optee-ftpm_%.bbappend 'python () {' "    d.setVar('SRCREV_' + 'ftpm', '$other')" '}'
