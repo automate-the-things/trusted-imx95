@@ -20,7 +20,8 @@ Board steps are named only to say what they do; nothing here runs, scripts or au
 | U | `uboot-imx` tag `lf-6.18.37-2.1.0`: `configs/imx95_19x19_frdm_pro_defconfig`, `drivers/fastboot/fb_fsl/fb_fsl_partitions.c`; U-Boot `doc/board/nxp/imx95_frdm.rst` (tag `v2027.01-rc1`) | The U-Boot environment, the `flash.bin` offset written by fastboot |
 | D | `mfgtools` (`uuu`) commit `450ef66`: `uuu/emmc_burn_loader.lst`, `uuu/emmc_burn_all.lst` | How `uuu` writes the boot partition and sets the boot-partition configuration |
 | F | [docs/ftpm/README.md](../ftpm/README.md) | RPMB and the REE file system as the fTPM's NV |
-| W | `platform-image/files/wic/trusted-imx95.wks.in` with the `tee-data` partition of #140 | The user-area partitions |
+| W | `platform-image/files/wic/trusted-imx95.wks.in` with the `tee-data` partition of #140 (PR #158, branch `row/140-ftpm-image`) | The user-area partitions |
+| O | Owner ruling 1234, as stated in the brief of this lane; not recorded in a document of this repository | Who writes the production RPMB NV |
 
 ## Regions
 
