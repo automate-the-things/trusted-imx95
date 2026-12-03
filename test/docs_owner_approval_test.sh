@@ -88,6 +88,7 @@ trap 'rm -rf "$scratch"' EXIT
 tr -s '[:space:]' ' ' <"$ROOT/docs/oem-key-provisioning/srk-hash-check.md" >"$scratch/srk.md"
 srk=$(<"$scratch/srk.md")
 printf '%s\n' "${srk/"is the owner's decision alone."/needs explicit, recorded approval.}" >"$scratch/srk.md"
+expect "negative: the SRK edit changed the copy" test "$(<"$scratch/srk.md")" != "$srk"
 expect "negative: an SRK rule with no approver is reported" test -n "$(unowned "$scratch/srk.md")"
 body=$(flat "$scratch/srk.md")
 expect "negative: the pinned SRK rule is missing from the copy" test "${body/"$srk_rule"/}" == "$body"
@@ -95,6 +96,7 @@ expect "negative: the pinned SRK rule is missing from the copy" test "${body/"$s
 tr -s '[:space:]' ' ' <"$ROOT/docs/oem-key-provisioning/architecture.md" >"$scratch/arch.md"
 arch=$(<"$scratch/arch.md")
 printf '%s\n' "${arch/"needs the owner's explicit, recorded approval"/needs explicit, recorded approval}" >"$scratch/arch.md"
+expect "negative: the fuse-write edit changed the copy" test "$(<"$scratch/arch.md")" != "$arch"
 expect "negative: a fuse-write rule with no approver is reported" test -n "$(unowned "$scratch/arch.md")"
 
 finish
