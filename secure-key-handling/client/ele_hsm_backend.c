@@ -125,7 +125,6 @@ struct op_req {
 	uint32_t key_id;
 	const uint8_t *msg;
 	size_t msg_len;
-	bool split;
 };
 
 struct op_res {
@@ -163,15 +162,12 @@ static int hsm_generate(void *p, uint32_t flags, uint32_t *key_id, struct ele_ac
 
 	if (!c->open)
 		return -1;
-	/* The split cannot be read through the API. Generating while it is
-	 * unconfirmed would update the store (and may spend a finite counter
-	 * step) and then be refused, leaving an untracked key: refuse first. */
-	if (!c->counter_split_confirmed)
-		return -1;
+	/* The counter split is not taken from the caller: the operation's child
+	 * reads it from the device (read_split) before the key store opens, and
+	 * refuses the generate there when it is not configured. */
 	memset(&rq, 0, sizeof(rq));
 	rq.kind = OP_GEN;
 	rq.flags = flags;
-	rq.split = c->counter_split_confirmed;
 	rc = run_op(c, &rq, &r);
 	if (rc != 0)
 		return rc == ELE_OP_UNKNOWN ? ELE_OP_UNKNOWN : -1;
@@ -227,7 +223,6 @@ static int hsm_del(void *p, uint32_t flags, uint32_t key_id, struct ele_ack *ack
 	rq.kind = OP_DEL;
 	rq.flags = flags;
 	rq.key_id = key_id;
-	rq.split = c->counter_split_confirmed;
 	rc = run_op(c, &rq, &r);
 	if (rc != 0)
 		return rc == ELE_OP_UNKNOWN ? ELE_OP_UNKNOWN : -1;
@@ -262,7 +257,28 @@ static void mark_started(int wfd)
 	child_started = true;
 }
 
-static void op_service(const struct op_req *rq, hsm_hdl_t store, struct op_res *res, int wfd)
+/* The counter split, read from the device. The pinned library's
+ * hsm_dev_mono_counter with a nil configuration (every fuse-word count 0) is a
+ * read of the partition already written in OTP; it fails when none exists
+ * (include/hsm/internal/hsm_dev_mono_counter.h at the commit in
+ * secure-key-handling/ele-lib.lock; client.md). Configured means the read
+ * succeeded with no warning rating and gave the ELE HSM at least one fuse
+ * word; anything else is not configured (fail closed). That includes a
+ * failed read, and a success-tagged reply whose rating the library stores in
+ * the warning field while still returning HSM_NO_ERROR with the counts
+ * copied. The arguments are zeroed and never set: a nonzero count would
+ * write the fuses. */
+static bool read_split(hsm_hdl_t sess)
+{
+	op_dev_mono_counter_args_t a;
+
+	memset(&a, 0, sizeof(a));
+	if (hsm_dev_mono_counter(sess, &a) != HSM_NO_ERROR)
+		return false;
+	return a.warning == 0 && a.ele_hsm_fuse_word != 0;
+}
+
+static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, struct op_res *res, int wfd)
 {
 	hsm_hdl_t svc = 0;
 	struct ele_ack ack;
@@ -320,7 +336,7 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, struct op_res *
 			err = hsm_generate_key(svc, &a);
 			/* A success reply that leaves the identifier at the zero
 			 * sentinel names no key: status stays -1 (unknown outcome). */
-			if (err == HSM_NO_ERROR && id != 0 && fill_ack(err, rq->flags, rq->split, &ack)) {
+			if (err == HSM_NO_ERROR && id != 0 && fill_ack(err, rq->flags, split, &ack)) {
 				res_ack(res, &ack);
 				res->key_id = id;
 				res->status = 0;
@@ -335,7 +351,7 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, struct op_res *
 				a.flags = HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION;
 			mark_started(wfd);
 			err = hsm_delete_key(svc, &a);
-			if (fill_ack(err, rq->flags & ELE_REQ_STRICT_OPERATION, rq->split, &ack)) {
+			if (fill_ack(err, rq->flags & ELE_REQ_STRICT_OPERATION, split, &ack)) {
 				res_ack(res, &ack);
 				res->status = 0;
 			}
@@ -359,6 +375,7 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 	const unsigned char *p = (const unsigned char *)&res;
 	hsm_hdl_t sess = 0, store = 0;
 	hsm_err_t err;
+	bool split = false;
 	uint32_t nonce = 0;
 	unsigned char *np = (unsigned char *)&nonce;
 	size_t nleft = sizeof(nonce);
@@ -400,6 +417,20 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 		scrub_stack();
 		goto out;
 	}
+	/* An update needs the counter split from the device, read before the
+	 * key store opens. A generate on a split that is not configured, or
+	 * that could not be read, would update the store without rollback
+	 * protection and then be refused, leaving an untracked key: it is
+	 * refused here, before any update (status -1, not started). A delete
+	 * runs and reports what was read. */
+	if (rq->kind != OP_SIGN)
+		split = read_split(sess);
+	if (rq->kind == OP_GEN && !split) {
+		ele_secure_zero(&nonce, sizeof(nonce));
+		scrub_stack();
+		(void)hsm_close_session(sess);
+		goto out;
+	}
 	memset(&ks, 0, sizeof(ks));
 	ks.key_store_identifier = rq->store_id;
 	ks.authentication_nonce = nonce;
@@ -416,7 +447,7 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 #endif
 	scrub_stack();
 	if (err == HSM_NO_ERROR) {
-		op_service(rq, store, &res, wfd);
+		op_service(rq, store, split, &res, wfd);
 		(void)hsm_close_key_store_service(store);
 	}
 	(void)hsm_close_session(sess);

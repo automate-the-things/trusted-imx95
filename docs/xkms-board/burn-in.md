@@ -154,7 +154,7 @@ None of the scripts touches fuses, the life cycle or RPMB.
 
 Written and linted; the scripts' own `--help` and `--dry-run` are tested.
 The unseal after each restart, `suite.sh` and its record are tested against a
-fake board that re-seals on every start (`test/xkms_board_tools_test.sh`).
+fake board that re-seals on every start (`test/xkms_board_tools_unseal_test.sh`).
 Only `functional.sh` has run, against a local embedded keystore; the suite run
 on the board is still to be done.
 `netface.sh` is tested against a local fake xkmsd
