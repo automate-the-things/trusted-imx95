@@ -214,6 +214,22 @@ chk --root "$C/root" --tree-only
 only_fail "a pn- override line FAILs layer-overrides" layer-overrides
 check "the override line is named" 1 "platform-image/local.conf:1: sets SRCREV:pn-imx-secure-enclave"
 
+new_case pi-preferred
+printf 'PREFERRED_VERSION_imx-secure-enclave = "1.2%%"\n' >"$C/root/platform-image/local.conf"
+chk --root "$C/root" --tree-only
+only_fail "a PREFERRED_VERSION_ line FAILs layer-overrides" layer-overrides
+check "the PREFERRED_VERSION_ line is named" 1 "platform-image/local.conf:1: sets PREFERRED_VERSION_imx-secure-enclave"
+
+new_case pi-preferred-colon
+printf 'PREFERRED_VERSION:pn-imx-secure-enclave ?= "1.2%%"\n' >"$C/root/platform-image/local.conf"
+chk --root "$C/root" --tree-only
+only_fail "a PREFERRED_VERSION:pn- line FAILs layer-overrides" layer-overrides
+
+new_case pi-preferred-other
+printf 'PREFERRED_VERSION_imx-secure-enclave-tools = "1.0"\nPREFERRED_VERSION_linux-imx = "6.6%%"\n' >"$C/root/platform-image/local.conf"
+chk --root "$C/root" --tree-only
+check "PREFERRED_VERSION_ for another recipe passes" 0 "PASS layer-overrides"
+
 # --- recipe failures -------------------------------------------------------------
 
 new_case srcrev
