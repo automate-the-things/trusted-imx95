@@ -530,4 +530,66 @@ check "no config argument exits 2" 2 "usage:"
 run python3 "$CHK" --help
 check "--help exits 0" 0 "usage:" "--strict" "--defconfig" "--env"
 
+# U-Boot looks a command name up to its first dot (go.l runs go): every name
+# is cut there before it is classified.
+for w in 'go.l 0x90000000; auth_cntr ${cntr_addr}' 'source.x ${loadaddr}; auth_cntr ${cntr_addr}' \
+	'booti.x ${loadaddr}; auth_cntr ${cntr_addr}' 'cpu.x 1 release.y 0x90000000; auth_cntr ${cntr_addr}' \
+	'cpu 1 rel 0x90000000; auth_cntr ${cntr_addr}' 'rproc sta.x 0; auth_cntr ${cntr_addr}' \
+	'run.x fb; auth_cntr ${cntr_addr}' 'setenv.x k go; ${k} 0x90000000; auth_cntr ${cntr_addr}'; do
+	fx dotcmd.env 'sec_boot=yes' 'fb=go 0x90000000' "bootcmd=$w"
+	run python3 "$CHK" --strict --env "$T/dotcmd.env" "$T/closed.config"
+	check "env: '$w' is an unauthenticated path first, OPEN" 1 "OPEN env:bootcmd-order"
+done
+fx dotauth.env 'sec_boot=yes' 'bootcmd=auth_cntr.x ${cntr_addr}'
+run python3 "$CHK" --env "$T/dotauth.env" "$T/closed.config"
+check "env: auth_cntr.x authenticates, CLOSED" 0 "CLOSED env:bootcmd-order got=ahab-first(bootcmd)"
+fx dotraw.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'kboot=go.l' 'x=${kboot} 0x90000000'
+run python3 "$CHK" --strict --env "$T/dotraw.env" "$T/closed.config"
+check "env: an alias to go.l is a raw boot, OPEN" 1 "OPEN env:raw-boot got=x"
+fx dotenvim.env 'sec_boot=yes' 'k=echo' 'bootcmd=env im.x ${loadaddr}; ${k}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/dotenvim.env" "$T/closed.config"
+check "env: env im.x (env import) may change any variable, UNKNOWN" 1 "UNKNOWN env:bootcmd-order"
+
+# preboot runs before bootcmd when CONFIG_USE_PREBOOT is on: it is walked
+# first and its environment carries into bootcmd.
+fx preboot.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="auth_cntr ${cntr_addr}"' 'CONFIG_USE_PREBOOT=y'
+fx preboot_src.env 'preboot=source ${loadaddr}' 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/preboot_src.env" "$T/preboot.config"
+check "env: preboot sources a script before authentication, OPEN" 1 \
+	"OPEN env:bootcmd-order got=source-first(preboot)" "UNKNOWN env:sec_boot" "UNKNOWN env:raw-boot"
+run python3 "$CHK" --env "$T/preboot_src.env" "$T/closed.config"
+check "env: preboot is not run without CONFIG_USE_PREBOOT" 0 \
+	"CLOSED env:bootcmd-order got=ahab-first(bootcmd)"
+fx preboot_go.env 'preboot=go.l 0x90000000' 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/preboot_go.env" "$T/preboot.config"
+check "env: preboot jumps before authentication, OPEN" 1 "OPEN env:bootcmd-order got=go-first(preboot)"
+fx preboot_cfg.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="auth_cntr ${cntr_addr}"' \
+	'CONFIG_USE_PREBOOT=y' 'CONFIG_PREBOOT="bootefi bootmgr"'
+fx preboot_cfg.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/preboot_cfg.env" "$T/preboot_cfg.config"
+check "env: CONFIG_PREBOOT boots before authentication, OPEN" 1 \
+	"OPEN env:bootcmd-order got=bootefi-first(CONFIG_PREBOOT)"
+fx preboot_set.env 'preboot=setenv sec_boot no; setenv bootcmd go 0x90000000' 'sec_boot=yes' \
+	'bootcmd=auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/preboot_set.env" "$T/preboot.config"
+check "env: preboot's setenv carries into bootcmd, OPEN" 1 \
+	"OPEN env:bootcmd-order got=go-first(bootcmd)" "UNKNOWN env:sec_boot"
+fx preboot_auth.env 'preboot=auth_cntr ${cntr_addr}' 'sec_boot=yes' 'bootcmd=go 0x90000000'
+run python3 "$CHK" --strict --env "$T/preboot_auth.env" "$T/preboot.config"
+check "env: a failed preboot authentication still runs bootcmd, OPEN" 1 \
+	"OPEN env:bootcmd-order got=go-first(bootcmd)"
+fx preboot_ok.env 'preboot=echo hello' 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}'
+run python3 "$CHK" --env "$T/preboot_ok.env" "$T/preboot.config"
+check "env: a preboot that boots nothing leaves bootcmd CLOSED" 0 \
+	"CLOSED env:bootcmd-order got=ahab-first(bootcmd)" "CLOSED env:sec_boot" "CLOSED env:raw-boot"
+fx preboot_def.env 'preboot=source ${loadaddr}' 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --defconfig --env "$T/preboot_def.env" "$T/closed.config"
+check "env with --defconfig: CONFIG_USE_PREBOOT unknown, preboot may run, OPEN" 1 \
+	"OPEN env:bootcmd-order got=source-first(preboot)"
+fx altboot.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="auth_cntr ${cntr_addr}"' 'CONFIG_BOOTCOUNT_LIMIT=y'
+fx altboot.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'altbootcmd=go 0x90000000'
+run python3 "$CHK" --strict --env "$T/altboot.env" "$T/altboot.config"
+check "env: altbootcmd runs in place of bootcmd past the boot limit, OPEN" 1 \
+	"OPEN env:bootcmd-order got=go-first(altbootcmd)"
+
 finish

@@ -163,7 +163,16 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    `bootz` or `bootm` not on `${cntr_addr}`, `go`, `bootelf`, `bootvx`,
    `zboot`, `boota`, `bootaux`, `fastboot`, `sdp`, `cpu ... release`, `rproc
    start`, and a network or disk load while `autostart` is set (when
-   `autostart` is not followed, the item is never CLOSED). `boot` and `bootd`
+   `autostart` is not followed, the item is never CLOSED). A command name
+   counts up to its first dot, as U-Boot looks it up (`go.l` is `go`), and a
+   `cpu`, `rproc` or `env` subcommand also by any prefix (`cpu 1 rel`,
+   `env im`). With `CONFIG_USE_PREBOOT` on (or, with `--defconfig`, not
+   known), `preboot` (or `CONFIG_PREBOOT`) is walked first and the variables
+   it sets carry into `bootcmd`; a failed authentication in it ends only
+   `preboot`. An unauthenticated command it reaches makes `env:bootcmd-order`
+   OPEN and leaves `env:sec_boot` and `env:raw-boot` at best UNKNOWN, and so
+   does a change it makes to `sec_boot`. With `CONFIG_BOOTCOUNT_LIMIT` not
+   off, `altbootcmd` is walked as another path in place of `bootcmd`. `boot` and `bootd`
    walk `bootcmd`; `bootmenu`, and a command name that is only an abbreviation
    U-Boot would expand, may run anything. A `${var}` command name or a `run`
    target is walked with every value an unresolved `#if` may give it, and
