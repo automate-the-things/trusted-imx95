@@ -1106,12 +1106,94 @@ def link_names(members, n):
     return names
 
 
+def sd_unescape(s):
+    """systemd-escape(1) --unescape: "-" is "/" and "\\xNN" the byte NN."""
+    raw, out, i = s.encode(), bytearray(), 0
+    while i < len(raw):
+        if raw[i:i + 2] == b"\\x" and re.fullmatch(rb"[0-9A-Fa-f]{2}", raw[i + 2:i + 4]):
+            out.append(int(raw[i + 2:i + 4], 16))
+            i += 4
+        else:
+            out.append(0x2F if raw[i] == 0x2D else raw[i])
+            i += 1
+    return out.decode("utf-8", "replace")
+
+
+def name_specifiers(unit):
+    """The systemd.unit(5) specifiers that a unit called unit expands from
+    its own name: %n %N %p %P %j %J, and %i %I %f unless unit is a template
+    (foo@.service), whose instance is any string. unit None (a drop-in of a
+    whole type or of a dash prefix, which applies to units of many names)
+    expands none of them."""
+    if unit is None:
+        return {}
+    stem = unit.rpartition(".")[0]
+    prefix, at, instance = stem.partition("@")
+    last = prefix.rpartition("-")[2]
+    spec = {"p": prefix, "P": sd_unescape(prefix), "j": last, "J": sd_unescape(last)}
+    if not (at and not instance):
+        spec.update(n=unit, N=stem, i=instance, I=sd_unescape(instance),
+                    f="/" + sd_unescape(instance or prefix))
+    return spec
+
+
+def specifier_word(word, unit):
+    """(regex, expanded) for one word of a dependency value read in the unit
+    called unit (see name_specifiers). A specifier this does not expand (one
+    of the host, the boot, the user or a directory, any name specifier when
+    the name is not known, or one systemd does not define) matches any
+    string in the regex, and expanded is then None."""
+    spec = name_specifiers(unit)
+    pattern, text, i = [], [], 0
+    while i < len(word):
+        ch, i = word[i], i + 1
+        if ch == "%":
+            key, i = word[i:i + 1], i + 1
+            if key == "%":
+                ch = "%"
+            elif key in spec:
+                ch = spec[key]
+            else:
+                pattern.append(".*")
+                text = None
+                continue
+        pattern.append(re.escape(ch))
+        if text is not None:
+            text.append(ch)
+    return "".join(pattern), None if text is None else "".join(text)
+
+
+def specifier_pulls(names, value, units):
+    """[why] for every word of value holding a specifier that names, or may
+    name, one of names when read in any of units."""
+    out = []
+    for word in value.split():
+        if "%" not in word:
+            continue
+        for unit in units:
+            pattern, expanded = specifier_word(word, unit)
+            if expanded is not None and expanded in names:
+                why = f"{word} names it ({expanded})"
+            elif expanded is None and any(re.fullmatch(pattern, nm, re.S) for nm in names):
+                why = f"{word} holds a specifier the audit does not expand: what it starts is unknown"
+            else:
+                continue
+            if why not in out:
+                out.append(why)
+    return out
+
+
 def unit_pulls(members, children, names):
     """[why] for every unit file or drop-in in a unit directory that can
     start or enable a unit of names: an assignment of UNIT_PULL_KEYS that
     names one, a trigger unit (UNIT_TRIGGERS) of the name of one, and a file
     whose contents are unknown. The files of names themselves are left out:
-    check h audits their drop-ins, and a unit does not start itself."""
+    check h audits their drop-ins, and a unit does not start itself. A word
+    holding a specifier is expanded in the unit the file belongs to (the
+    name it is listed under and the name of the unit file it links to; the
+    unit of a drop-in directory, none for a type or dash-prefix one), and
+    one that may name a unit of names through a specifier not expanded fails
+    closed (specifier_pulls)."""
     out, done = [], set()
     files = []
     for d in UNIT_DIRS:
@@ -1128,15 +1210,20 @@ def unit_pulls(members, children, names):
                 if "." + kind in UNIT_TRIGGERS and stem + ".service" in names:
                     if sd_entry(members, shown)[0] != "masked":
                         out.append(f"{show(shown)} activates the service of its name")
-                files.append(shown)
+                files.append((shown, base))
             elif base.endswith(".d") and base[:-2] not in names:
                 dropins = real_dir(members, sub)
                 if dropins is None:
                     continue
+                unit = base[:-2]
+                stem = unit.rpartition(".")[0]
+                if not stem or stem.endswith("-"):
+                    unit = None
                 for n in sorted(children.get(dropins, ())):
                     if n.endswith(".conf"):
-                        files.append(f"{shown}/{posixpath.basename(n)}")
-    for path in files:
+                        files.append((f"{shown}/{posixpath.basename(n)}", unit))
+    said = set()
+    for path, unit in files:
         state, got = sd_entry(members, path)
         if state in ("absent", "masked"):
             continue
@@ -1144,12 +1231,22 @@ def unit_pulls(members, children, names):
             out.append(f"{show(path)}: {got}: what it starts is unknown")
             continue
         final = walk(members, path)[0]
-        if final in done:
-            continue
+        first = final not in done
         done.add(final)
+        units = [unit]
+        target = posixpath.basename(final) if final else ""
+        if unit is not None and target != unit and target.endswith(UNIT_SUFFIXES) and path.rpartition("/")[2] == unit:
+            units.append(target)
         for n, section, key, value in unit_assignments(got.data, strict=False):
-            if (section, key) in UNIT_PULL_KEYS and names & set(value.split()):
-                out.append(f"{show(path)} line {n}: [{show(section)[1:]}] {key}= names it")
+            if (section, key) not in UNIT_PULL_KEYS:
+                continue
+            where = f"{show(path)} line {n}: [{show(section)[1:]}] {key}="
+            if first and names & set(value.split()):
+                out.append(f"{where} names it")
+            for why in specifier_pulls(names, value, units):
+                if (final, n, key, why) not in said:
+                    said.add((final, n, key, why))
+                    out.append(f"{where} {why}")
     return out
 
 
