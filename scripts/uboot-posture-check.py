@@ -17,7 +17,9 @@ symbol is UNKNOWN, never off.
 
 --env FILE reads a board default-environment file (board/<vendor>/<board>/
 <board>.env). Its `#ifdef`, `#ifndef`, `#if defined(...)`, `#else` and
-`#endif` lines are evaluated against <config>; an `#include <...>` is read
+`#endif` lines are evaluated against <config> when they test CONFIG_
+symbols the environment files neither #define nor #undef (any other
+condition is unresolved: both branches are read); an `#include <...>` is read
 from the first --include-dir that holds it (U-Boot's include/ directory),
 or reported with a WARN line; an active `#include` that is not read leaves
 the environment unexamined in part, so none of its items is CLOSED (each
@@ -478,6 +480,20 @@ def eval_cond(expr, look):
         return None
 
 
+def touched(sym, defines):
+    """True when an environment file #defines or #undefs `sym` (its value
+    there is not tracked)."""
+    return any(name == sym for name, _ in defines)
+
+
+def cond_value(expr, look, defines):
+    """eval_cond, but None when the expression names a symbol an environment
+    file #defines or #undefs."""
+    if any(touched(w, defines) for w in re.findall(r"[A-Za-z_]\w*", expr)):
+        return None
+    return eval_cond(expr, look)
+
+
 def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_certain=True,
              defines=None):
     """Return {name: (value, certain, alternatives)} from a .env file.
@@ -488,8 +504,10 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
     same `env` where it stands, so its assignments and += appends act on the
     values set before it, and under an unresolved #if (`base_certain`
     False) every assignment in it is uncertain. Each active #include that
-    is not read is appended to `unread`, and each active #define to
-    `defines` as (name, "path:line")."""
+    is not read is appended to `unread`, and each active #define or #undef
+    to `defines` as (name, "path:line"). An #ifdef or #ifndef on a symbol
+    other than CONFIG_, or a condition on a symbol in `defines`, is
+    unresolved: both branches are read, as uncertain."""
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -522,6 +540,8 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
         joinable = bool(s) and not s.startswith("#")
     if env is None:
         env = {}
+    if defines is None:
+        defines = []
     stack = []
     taking, certain = True, base_certain
     for n, line in lines:
@@ -531,10 +551,17 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
             directive, arg = (d.group(1), d.group(2).strip()) if d else ("", "")
             if directive in ("ifdef", "ifndef", "if"):
                 if directive == "if":
-                    val = eval_cond(arg, look)
+                    val = cond_value(arg, look, defines)
                 else:
-                    sym = arg[len("CONFIG_"):] if arg.startswith("CONFIG_") else None
-                    val = look.defined(sym) if sym else False
+                    # Only CONFIG_ symbols are known: any other may be
+                    # defined by a header the scan does not read, and one
+                    # the environment files #define or #undef is not
+                    # tracked, so both branches are read.
+                    sym = arg.split()[0] if arg.split() else ""
+                    if sym.startswith("CONFIG_") and not touched(sym, defines):
+                        val = look.defined(sym[len("CONFIG_"):])
+                    else:
+                        val = None
                     if directive == "ifndef" and val is not None:
                         val = not val
                 if val is None:
@@ -547,7 +574,7 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
                     raise UsageError(f"{path}:{n}: #{directive} without #if")
                 ptaking, pcertain, val = stack[-1]
                 if directive == "elif" and val is not True:
-                    nval = eval_cond(arg, look)
+                    nval = cond_value(arg, look, defines)
                     if val is None or nval is None:
                         stack[-1][2] = None
                         taking, certain = ptaking and nval is not False, False
@@ -573,7 +600,7 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
                 else:
                     warns.append(f"WARN env: {path}:{n}: #include <{name}> not read")
                     unread.append(f"{path}:{n}")
-            elif directive == "define" and taking and defines is not None:
+            elif directive in ("define", "undef") and taking:
                 d = re.match(r"[A-Za-z_]\w*", arg)
                 if d:
                     defines.append((d.group(0), f"{path}:{n}"))
