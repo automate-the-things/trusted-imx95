@@ -212,6 +212,11 @@ for mut in muts:
             f("etc/ssh/loop.conf", b"Include loop.conf\n")
             f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
               b"Include loop.conf\n")
+        elif arg == "include-cycle":
+            f("etc/ssh/a.conf", b"Include b.conf\n")
+            f("etc/ssh/b.conf", b"Include a.conf\n")
+            f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+              b"Include a.conf\n")
         elif arg == "include-tilde":
             f("etc/ssh/sshd_config", b"Include ~/pw.conf\nPasswordAuthentication no\n"
               b"KbdInteractiveAuthentication no\n")
@@ -576,6 +581,9 @@ check "a Match in an included file ends with that file" 1 \
 mk sshd-include-loop.tar sshd=include-loop
 audit --tar "$TMP_ROOT/sshd-include-loop.tar"
 check "a file that includes itself fails" 1 "FAIL sshd: /etc/ssh/loop.conf: includes itself (an Include loop)"
+mk sshd-include-cycle.tar sshd=include-cycle
+audit --tar "$TMP_ROOT/sshd-include-cycle.tar"
+check "two files that include each other fail" 1 "FAIL sshd: /etc/ssh/a.conf: includes itself (an Include loop)"
 mk sshd-include-tilde.tar sshd=include-tilde
 audit --tar "$TMP_ROOT/sshd-include-tilde.tar"
 check "an Include path starting with ~ fails" 1 \
