@@ -245,6 +245,13 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "del that commits with the strict acknowledgement exits 0" 0 "deleted "
 	run "$tmp/ele_cli_ok" 5 3 gen 3<"$tmp/nonce"
 	check "gen with the split unconfirmed still fails on the double" 1 "refused"
+	# The split comes from the device (here the double's ELE_FAKE_SPLIT): the
+	# operator flag alone does not make the update rollback-protected.
+	for sm in 1 2; do
+		ELE_FAKE_SPLIT=$sm run "$tmp/ele_cli_ok" --split-confirmed 5 3 gen 3<"$tmp/nonce"
+		check "gen with --split-confirmed but the device split not configured ($sm) is refused" 1 "NOT rollback-protected"
+		case $OUT in *"key 7 rollback-protected"*) fail "the operator flag alone marked the split configured" ;; esac
+	done
 	# The message to sign is read from a descriptor (here fd 6), never argv.
 	# Binary, with NUL bytes and a newline: a cut at a NUL or a newline shows.
 	printf 'm\000s\000\000g\n' >"$tmp/msg"
@@ -282,6 +289,18 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	no_hsm_call "gen with the split unconfirmed (no session, no service, no generate)"
 	cli 0 --split-confirmed 5 3 gen
 	check "gen with a confirmed split releases no key handle" 1 "no key handle"
+	# Over the shipped backend: the split is read from the device before the
+	# key store opens; not configured (1) or a failed read (2) refuses the
+	# generate before any update, whatever --split-confirmed says.
+	for sm in 1 2; do
+		ELE_FAKE_SPLIT=$sm cli 0 --split-confirmed 5 3 gen
+		[ "$RC" = 1 ] || fail "gen with the device split mode $sm: exit $RC, want 1"
+		grep -q '^dev_mono_counter' "$tmp/hsm.log" 2>/dev/null || fail "gen with the device split mode $sm: the split was not read"
+		if grep -q -e '^generate' -e '^key_store' "$tmp/hsm.log" 2>/dev/null; then
+			fail "gen with the device split mode $sm: the key store opened or a generate ran"
+		fi
+		pass "gen with --split-confirmed and the device split mode $sm: exit 1, split read, no key store, no generate"
+	done
 	grep -q '^open_session dumpable=0$' "$tmp/hsm.log" || fail "the CLI did not set PR_SET_DUMPABLE 0 before opening the HSM"
 	# sign prints the double's known signature bytes, byte i = (3i+1)&0xff.
 	want=
