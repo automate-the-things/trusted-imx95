@@ -615,30 +615,42 @@ def analyse(text):
 
 def setenv_values(env):
     """Values a variable gets from setenv, env set or a hush name=value
-    inside another value."""
-    extra = []
-    for name, assigns in env.items():
-        for a in assigns:
-            for base, cmd in split_commands(a.value):
-                words, local = command_words(base, cmd)
-                for off, var, value in local:
-                    b = Assign(a.label, a.loc(off), via=f"local in {name}")
-                    b.add(value, b.first)
-                    extra.append((var, b))
-                w = [unquote(x) for _, x in words]
-                if w[:1] == ["env"] and w[1:2] == ["set"]:
-                    words, w = words[1:], ["setenv"] + w[2:]
-                if w[:1] != ["setenv"] or "-e" in w:
-                    continue
-                while len(w) > 1 and w[1].startswith("-"):
-                    words, w = words[:1] + words[2:], w[:1] + w[2:]
-                if len(w) < 3 or "$" in w[1]:
-                    continue
-                b = Assign(a.label, a.loc(words[2][0]), via=f"setenv in {name}")
-                b.add(" ".join(w[2:]), b.first)
-                extra.append((w[1], b))
-    for name, b in extra:
-        env.setdefault(name, []).append(b)
+    inside another value. A value set this way may itself set variables
+    (setenv a 'setenv b ...'), so each new value is scanned too, until no
+    new value turns up. A command name is matched as U-Boot looks it up,
+    up to the first dot (setenv.x runs setenv)."""
+    work = collections.deque((name, a) for name, assigns in env.items()
+                             for a in assigns)
+    seen = {(name, a.value) for name, a in work}
+
+    def found(var, b):
+        if (var, b.value) in seen:
+            return
+        seen.add((var, b.value))
+        env.setdefault(var, []).append(b)
+        work.append((var, b))
+
+    while work:
+        name, a = work.popleft()
+        for base, cmd in split_commands(a.value):
+            words, local = command_words(base, cmd)
+            for off, var, value in local:
+                b = Assign(a.label, a.loc(off), via=f"local in {name}")
+                b.add(value, b.first)
+                found(var, b)
+            w = [unquote(x) for _, x in words]
+            head = w[0].split(".")[0] if w else ""
+            if head == "env" and w[1:2] == ["set"]:
+                words, w, head = words[1:], ["setenv"] + w[2:], "setenv"
+            if head != "setenv" or "-e" in w:
+                continue
+            while len(w) > 1 and w[1].startswith("-"):
+                words, w = words[:1] + words[2:], w[:1] + w[2:]
+            if len(w) < 3 or "$" in w[1]:
+                continue
+            b = Assign(a.label, a.loc(words[2][0]), via=f"setenv in {name}")
+            b.add(" ".join(w[2:]), b.first)
+            found(w[1], b)
 
 
 def scan_env(env):
