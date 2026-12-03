@@ -66,6 +66,9 @@ FUNC_RE = re.compile(r"^(?P<kw>(?:(?:python|fakeroot)\s+)*)(?P<name>[A-Za-z0-9_$
 DEF_RE = re.compile(r"^def\s+\w+\s*\(")
 DIRECTIVE_RE = re.compile(
     r"^(inherit|inherit_defer|addtask|deltask|addhandler|EXPORT_FUNCTIONS|export|addpylib)\b")
+# The most files one recipe may load through require/include: a chain that
+# includes each file twice grows as 2^depth, and the check stops (exit 2).
+MAX_LOADS = 512
 REQUIRE_RE = re.compile(r"^(require|include|include_all)\s+(\S.*?)\s*$")
 UNSET_RE = re.compile(r"^unset\s+(\S+)\s*$")
 # An unset operand: a variable, or one of its flags (bitbake/lib/bb/parse/
@@ -126,6 +129,7 @@ class Recipe:
         self.upstream = []  # upstream requires (path text, where)
         self.infos = []  # (check, detail)
         self.parsed = []
+        self.loads = 0
 
     def where(self, path, line):
         return f"{os.path.relpath(path, self.layer)}:{line}"
@@ -165,11 +169,21 @@ def simple_expand(recipe, text, thisdir):
     return text
 
 
-def parse_file(recipe, path, seen):
+def parse_file(recipe, path, active, where_from=None):
+    """Parses one file into the recipe. BitBake evaluates every require or
+    include where it stands, a file included twice twice: so does this.
+    active is the chain of files being parsed; a file in it again is an
+    inclusion loop, which BitBake cannot finish either, and stops the check,
+    as does a recipe that loads more than MAX_LOADS files in all."""
     real = os.path.realpath(path)
-    if real in seen:
-        return
-    seen.add(real)
+    if real in active:
+        raise Unreadable(where_from or recipe.where(path, 0),
+                         f"{os.path.relpath(path, recipe.layer)} includes itself (an include loop)")
+    recipe.loads += 1
+    if recipe.loads > MAX_LOADS:
+        raise Unreadable(where_from or recipe.where(path, 0),
+                         f"more than {MAX_LOADS} require/include loads in all; the check reads no more")
+    active = active + (real,)
     recipe.parsed.append(path)
     thisdir = os.path.dirname(os.path.abspath(path))
     lines = logical_lines(read_text(path, recipe.where(path, 0)))
@@ -215,7 +229,7 @@ def parse_file(recipe, path, seen):
                         break
             recipe.requires.append((kind, text, where, resolved))
             if resolved:
-                parse_file(recipe, resolved, seen)
+                parse_file(recipe, resolved, active, where)
             continue
         unset = UNSET_RE.match(stripped)
         if unset:
@@ -709,7 +723,7 @@ def layer_bbfiles(layer):
         raise Unreadable(conf, "no conf/layer.conf in the layer")
     holder = Recipe(os.path.join(layer, "conf", "layer.bb"), layer)
     holder.names = {}
-    parse_file(holder, conf, set())
+    parse_file(holder, conf, ())
     segs = segments(holder, "BBFILES")
     if not segs:
         raise Unreadable("conf/layer.conf", "sets no BBFILES")
@@ -733,7 +747,7 @@ def run(layer):
     recipes = []
     for path in layer_bbfiles(layer):
         r = Recipe(path, layer)
-        parse_file(r, path, set())
+        parse_file(r, path, ())
         recipes.append(r)
     if not recipes:
         raise Unreadable("conf/layer.conf", "the BBFILES globs select no recipe")

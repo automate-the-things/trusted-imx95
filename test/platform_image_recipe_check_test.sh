@@ -439,6 +439,44 @@ else
 	fail "fixture: no 40-hex SRCREV in xkmsd_git.bb"
 fi
 
+# Each require or include is evaluated where it stands, a repeated one again.
+HEXPIN=$(printf '%040d' 0 | tr 0 a)
+XKD=recipes-security/xkmsd
+L=$(fresh include-twice)
+printf '%s\n' 'SRCREV = "main"' >"$L/$XKD/xkmsd-moving.inc"
+printf '%s\n' 'require xkmsd-moving.inc' "SRCREV = \"$HEXPIN\"" 'require xkmsd-moving.inc' >>"$L/$XK"
+checker "$L"
+check "a require repeated after a pinned SRCREV is read again and its SRCREV = main fails git-pin" 1 \
+	"FAIL git-pin $XK: git://github.com/jeremyhahn/go-xkms ($XK:" \
+	"): SRCREV = \"main\" ($XKD/xkmsd-moving.inc:1) is not 40 lowercase hex digits" "SUMMARY $SUM: FAIL"
+L=$(fresh include-twice-pinned)
+printf '%s\n' "SRCREV = \"$HEXPIN\"" >"$L/$XKD/xkmsd-pinned.inc"
+printf '%s\n' 'SRCREV = "main"' 'include xkmsd-pinned.inc' 'include xkmsd-pinned.inc' >>"$L/$XK"
+checker "$L"
+check "an include repeated after SRCREV = main sets the pin again and passes" 0 "PASS git-pin $XK: " "SUMMARY $SUM: PASS"
+L=$(fresh include-self)
+printf '%s\n' 'require xkmsd-self.inc' >"$L/$XKD/xkmsd-self.inc"
+printf '%s\n' 'require xkmsd-self.inc' >>"$L/$XK"
+checker "$L"
+check "a file that requires itself exits 2" 2 \
+	"cannot read $XKD/xkmsd-self.inc:1: $XKD/xkmsd-self.inc includes itself (an include loop)"
+L=$(fresh include-cycle)
+printf '%s\n' 'include xkmsd-b.inc' >"$L/$XKD/xkmsd-a.inc"
+printf '%s\n' 'include xkmsd-a.inc' >"$L/$XKD/xkmsd-b.inc"
+printf '%s\n' 'include xkmsd-a.inc' >>"$L/$XK"
+checker "$L"
+check "two files that include each other exit 2" 2 \
+	"cannot read $XKD/xkmsd-b.inc:1: $XKD/xkmsd-a.inc includes itself (an include loop)"
+L=$(fresh include-many)
+for n in 0 1 2 3 4 5 6 7 8 9; do
+	printf 'include xkmsd-n%d.inc\ninclude xkmsd-n%d.inc\n' $((n + 1)) $((n + 1)) >"$L/$XKD/xkmsd-n$n.inc"
+done
+: >"$L/$XKD/xkmsd-n10.inc"
+printf '%s\n' 'include xkmsd-n0.inc' >>"$L/$XK"
+checker "$L"
+check "more require/include loads than the check reads exits 2" 2 \
+	"cannot read $XKD/" "more than 512 require/include loads in all; the check reads no more"
+
 # The same through SRC_URI: an override hides an http:// URL behind a helper.
 L=$(fresh helper-override-url)
 # shellcheck disable=SC2016 # bitbake variables, literal

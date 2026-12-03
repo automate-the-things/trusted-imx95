@@ -35,7 +35,9 @@ cannot read; that message names the file and line.
 - **Recipes.** The `.bb` and `.bbappend` files that the BBFILES globs in
   `conf/layer.conf` select. The globs are read from the file, not written
   into the script. A `require` or `include` that resolves inside the layer
-  is read as part of the recipe that names it, as bitbake does.
+  is read as part of the recipe that names it, where the line stands, as
+  bitbake does: a file required twice is read twice, and its second
+  reading overrides what came between.
 - **Syntax.** Backslash continuations are joined and comment lines dropped.
   The check reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.`
   assignments, `:append` and `:prepend`, and `VAR[flag]` flags. It skips
@@ -75,6 +77,9 @@ cannot read; that message names the file and line.
     of its parameters, a digest flag, a require path, or the `${BP}` and
     `${BPN}` search directories (PV and BPN included). BitBake applies the
     override when its condition holds, so the value cannot be read;
+  - a `require` or `include` loop (a file that reaches itself again through
+    its own inclusions), and a recipe that loads more than 512 files through
+    `require` and `include` in all;
   - a recipe that sets or unsets FILESPATH (the check builds the search path
     from OE-core's defaults);
   - `unset` of SRC_URI, a SRCREV, FILESEXTRAPATHS, FILESPATH, LICENSE or
