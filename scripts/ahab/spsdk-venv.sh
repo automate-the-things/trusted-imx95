@@ -30,7 +30,21 @@ if [ ! -x "$venv/bin/nxpimage" ]; then
 	pip=(python3 -m pip --python "$venv/bin/python" install --quiet --no-cache-dir
 		--disable-pip-version-check --require-hashes)
 	"${pip[@]}" -r "$breq" >&2
-	"${pip[@]}" --no-build-isolation -r "$req" >&2
+	# The lock is the whole closure, so pip installs it as listed (--no-deps)
+	# and does not resolve: SPSDK caps cryptography and filelock below the
+	# releases that fix known vulnerabilities, and the lock overrides those
+	# two caps (requirements.txt). pip check then proves the closure: its only
+	# finding may be SPSDK's cap on one of the overridden packages.
+	"${pip[@]}" --no-deps --no-build-isolation -r "$req" >&2
+	check=$(python3 -m pip --python "$venv/bin/python" check --disable-pip-version-check 2>&1 || true)
+	while IFS= read -r line; do
+		case "$line" in
+		"" | "No broken requirements found.") ;;
+		"spsdk $SPSDK_PIN has requirement cryptography"[\<\>=!]*", but you have cryptography "*) ;;
+		"spsdk $SPSDK_PIN has requirement filelock"[\<\>=!]*", but you have filelock "*) ;;
+		*) die "pip check on $venv: $line" ;;
+		esac
+	done <<<"$check"
 	trap - EXIT
 fi
 
