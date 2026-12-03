@@ -203,7 +203,10 @@ hsm_err_t hsm_dev_mono_counter(hsm_hdl_t sess_hdl, op_dev_mono_counter_args_t *a
 
 	(void)sess_hdl;
 	fake.mc_calls++;
-	if (args->ele_hsm_fuse_word || args->v2x_hsm_fuse_word || args->v2x_she_fuse_word || args->enforce_fuse)
+	/* The read form is the all-zero structure: any nonzero field (a fuse-word
+	 * count, enforce_fuse, even the output-only warning) is recorded. */
+	if (args->ele_hsm_fuse_word || args->v2x_hsm_fuse_word || args->v2x_she_fuse_word || args->enforce_fuse ||
+	    args->warning)
 		fake.mc_nonzero++;
 	note("dev_mono_counter mode=%u", (unsigned)mode);
 	if (mode == 2)

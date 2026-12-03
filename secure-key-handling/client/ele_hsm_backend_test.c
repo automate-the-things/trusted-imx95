@@ -573,6 +573,48 @@ static void fail_closed_default(void)
 	}
 }
 
+/* Fuse safety: whatever the caller passes (operation, request flags, the
+ * operator's assertion) and whatever the device reports, the only call that
+ * reaches hsm_dev_mono_counter is the all-zero read form, at most once per
+ * operation, never on a sign. A nonzero count would program OTP. */
+static void read_form_only(void)
+{
+	static const uint32_t flags[] = { 0, ELE_REQ_STRICT_OPERATION, ELE_REQ_MONOTONIC_COUNTER,
+					  ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER, 0xffffffffu };
+	static const uint32_t modes[] = { 0, 1, 2 };
+	size_t f, m, o, a;
+
+	for (f = 0; f < sizeof(flags) / sizeof(flags[0]); f++)
+		for (m = 0; m < sizeof(modes) / sizeof(modes[0]); m++)
+			for (a = 0; a < 2; a++)
+				for (o = 0; o < 3; o++) {
+					struct ele_hsm_ctx x;
+					struct ele_client c;
+					struct ele_ack ack;
+					uint32_t nonce, kid = 0;
+					uint8_t sig[64];
+					size_t n = sizeof(sig);
+					char msg[112];
+
+					begin(&x, &c, &nonce, true);
+					fake.split_mode = modes[m];
+					x.operator_split_asserted = a != 0;
+					memset(&ack, 0, sizeof(ack));
+					if (o == 0)
+						(void)ele_hsm_ops.generate(&x, flags[f], &kid, &ack);
+					else if (o == 1)
+						(void)ele_hsm_ops.del(&x, flags[f], 7, &ack);
+					else
+						(void)ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n);
+					snprintf(msg, sizeof(msg),
+						 "%s flags 0x%x split mode %u asserted %u: only the read form, %s",
+						 o == 0 ? "generate" : o == 1 ? "delete" : "sign", (unsigned)flags[f],
+						 (unsigned)modes[m], (unsigned)a, o == 2 ? "no call" : "one call");
+					CHECK(fake.mc_nonzero == 0 && fake.mc_calls == (o == 2 ? 0u : 1u), msg);
+					ele_hsm_close(&x);
+				}
+}
+
 int main(void)
 {
 	/* A unit test cannot count on its host's memory-lock limit: the real
@@ -587,6 +629,7 @@ int main(void)
 	lock_failures();
 	nonce_order();
 	fail_closed_default();
+	read_form_only();
 	reset();	/* checks the last test's split reads too */
 	if (fails)
 		return 1;
