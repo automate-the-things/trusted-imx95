@@ -303,6 +303,57 @@ def conf_pin(lhs):
     return None
 
 
+# Variables that decide which recipe and append files BitBake parses. A mask
+# can drop the library's bbappend (BitBake then builds meta-freescale's older
+# base values) or its recipe; BBFILES_DYNAMIC, and a BBFILES or BBPATH entry
+# outside the layer, reach files the check does not read; a BBFILES that
+# replaces or removes entries can drop another layer's bbappend.
+FILESET_VARS = ("BBMASK", "BBFILES_DYNAMIC", "BBFILES", "BBPATH")
+FILESET_ENTRY = {"BBFILES": re.compile(r"\$\{LAYERDIR\}/[^${}\s]*"),
+                 "BBPATH": re.compile(r"\$\{(?:LAYERDIR|TOPDIR)\}")}
+ASSIGN_OP = re.compile(r"\s*(\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)(.*)$")
+
+
+def conf_fileset(lhs, assign=None):
+    """Why a configuration-file write to <lhs> can change which recipe or
+    append files BitBake parses for the library, or None when it cannot.
+    <assign> is the line's text after <lhs> (the operator and the value);
+    None for an unset or a datastore call, whose value the check does not
+    read. What the check cannot establish is a hit: it fails closed."""
+    name = lhs.split("[", 1)[0]
+    if "$" in name or "%" in name or "{" in name:
+        head = re.split(r"[${%]", name, maxsplit=1)[0]
+        if any(v.startswith(head) or head.startswith(v) for v in FILESET_VARS):
+            return ("names a recipe-file variable (BBMASK, BBFILES, BBFILES_DYNAMIC, "
+                    "BBPATH) through an expansion the check does not resolve")
+        return None
+    base, *ovrs = name.split(":")
+    if base not in FILESET_VARS:
+        return None
+    if base == "BBMASK":
+        return ("a mask can drop the library's bbappend or recipe from the files "
+                "BitBake parses; the check does not resolve masks")
+    if base == "BBFILES_DYNAMIC":
+        return "adds recipe and append files from other layers, which the check does not read"
+    m = ASSIGN_OP.match(assign) if assign is not None and "[" not in lhs else None
+    v = m and re.fullmatch(r"\s*(?:\"([^\"]*)\"|'([^']*)')\s*", m.group(2))
+    if not v:
+        return f"sets {base} to a value the check does not read"
+    op, value = m.group(1), v.group(1) if v.group(1) is not None else v.group(2)
+    if base == "BBFILES":
+        adds = op in ("+=", "=+", ".=", "=.") and not ovrs or \
+            op == "=" and ovrs in (["append"], ["prepend"])
+        if not adds and not (op in ("?=", "??=") and not ovrs and not value.strip()):
+            return ("replaces or removes BBFILES entries, which can drop another layer's "
+                    "bbappend of the library")
+    for e in re.split(r"[\s:]+" if base == "BBPATH" else r"\s+", value):
+        if e and (not FILESET_ENTRY[base].fullmatch(e) or ".." in e.split("/")):
+            return (f"{base} entry {e} is not inside the layer (${{LAYERDIR}}"
+                    f"{' or ${TOPDIR}' if base == 'BBPATH' else '/...'}): BitBake reads "
+                    f"files there the check does not")
+    return None
+
+
 def config_files(top, paths):
     """The configuration files among <paths> (see CONF_EXTS, CONF_DIRS) and the
     layer files they include, and a hit for each include path the check
@@ -344,7 +395,7 @@ def conf_hits(rel, n, line, in_python=False):
     u = UNSET.match(line)
     lhs = m.group(1) if m else (u.group(1) if u else None)
     if lhs:
-        why = conf_pin(lhs)
+        why = conf_pin(lhs) or conf_fileset(lhs, line[m.end(1):] if m else None)
         if why:
             out.append(f"{rel}:{n}: {'sets' if m else 'unsets'} {lhs} in a configuration "
                        f"file ({why})")
@@ -358,9 +409,9 @@ def conf_hits(rel, n, line, in_python=False):
             why = "on a name the check does not resolve"
         elif known is False:
             # "SRCREV:" + o, "PREFERRED_VERSION_%s" % pn: only the head is known.
-            why = conf_pin(name + "${")
+            why = conf_pin(name + "${") or conf_fileset(name + "${")
         else:
-            why = conf_pin(name)
+            why = conf_pin(name) or conf_fileset(name)
         if why:
             out.append(f"{rel}:{n}: {shown} in a configuration file ({why})")
     for py in inline_python(line) + ([line] if in_python else []):
@@ -388,7 +439,7 @@ def layer_overrides(root):
     for path in paths:
         rel = os.path.relpath(path, root)
         base = os.path.basename(path)
-        is_append = base.startswith(RECIPE) and base.endswith(".bbappend")
+        is_append = may_append(base)
         is_recipe = bool(REPLACEMENT_BB.fullmatch(base))
         is_conf = path in conf
         if is_append:
@@ -423,6 +474,12 @@ def layer_overrides(root):
                 elif PROVIDES_LHS.match(lhs) and RECIPE in re.split(
                         r"[\s\"']+", line[m.end():]):
                     hits.append(f"{rel}:{n}: {lhs} names {RECIPE}")
+                elif lhs.split(":")[0] == "PN" and (RECIPE_WORD.search(line[m.end():])
+                                                     or "$" in line[m.end():]):
+                    # A recipe that names itself the library replaces it, whatever
+                    # its file name; a PN the check cannot expand fails closed.
+                    hits.append(f"{rel}:{n}: sets {lhs} to {RECIPE} or to a value the "
+                                f"check does not resolve")
                 elif PROVIDER_SUFFIX.match(lhs):
                     hits.append(f"{rel}:{n}: sets {lhs}")
     return hits, len(paths)
@@ -632,6 +689,15 @@ class Recipe:
         return self.expand_text(value, s.where, name), s, key
 
 
+def may_append(base):
+    """Whether a file named <base> is a bbappend that names the library or can
+    apply to a recipe of it: a % in the name matches any rest of the
+    recipe's name, so imx-%.bbappend and %.bbappend apply to it too."""
+    if not base.endswith(".bbappend"):
+        return False
+    return base.startswith(RECIPE) or ("%" in base and RECIPE.startswith(base[:base.index("%")]))
+
+
 def append_applies(append_base, recipe_base):
     """BitBake's rule: a bbappend applies to the recipe of the same file name; a
     % in the append's name matches any rest of the recipe's name."""
@@ -801,12 +867,25 @@ def recipe_checks(lock, header, meta_imx, meta_freescale, rep):
                                                        for p in recipes))
         base_files = recipes
         recipe_base = os.path.basename(recipes[0])
+        # BitBake applies every bbappend of the recipe, in any layer; the
+        # check reads meta-imx's only.
+        for p in walk(meta_freescale):
+            base = os.path.basename(p)
+            if base.endswith(".bbappend") and append_applies(base, recipe_base):
+                rep.add("FAIL", "bbappend-count", f"meta-freescale has a bbappend of "
+                        f"{recipe_base}, which the check does not read: "
+                        f"{os.path.relpath(p, meta_freescale)}")
 
     appends = []
     if meta_imx:
-        candidates = [p for p in walk(meta_imx)
-                      if os.path.basename(p).startswith(RECIPE)
-                      and p.endswith(".bbappend")]
+        # A recipe of the library in meta-imx (a higher-priority layer) can be
+        # built in place of meta-freescale's, which the check reads as the base.
+        replaced = [os.path.relpath(p, meta_imx) for p in walk(meta_imx)
+                    if REPLACEMENT_BB.fullmatch(os.path.basename(p))]
+        if replaced:
+            raise InputError(f"meta-imx has an {RECIPE} recipe the check does not read as "
+                             f"the base (it reads meta-freescale's): " + ", ".join(replaced))
+        candidates = [p for p in walk(meta_imx) if may_append(os.path.basename(p))]
         appends = [p for p in candidates if append_applies(os.path.basename(p), recipe_base)]
         names = ", ".join(os.path.relpath(p, meta_imx) for p in appends) or "none"
         for p in candidates:

@@ -337,6 +337,56 @@ conf_fail class-def-exec "classes/fixture.bbclass" "$(printf '%s\n' 'def fixture
 conf_fail conf-inline-exec "$D" "FIXTURE = \"\${@exec(d.getVar('FIXTURE_CODE')) or ''}\"" \
 	"exec in configuration-file Python"
 
+# Files BitBake parses: a mask can drop meta-imx's bbappend, so BitBake builds
+# meta-freescale's older base values while the check reads the bbappend.
+MASKED='a mask can drop the library'"'"'s bbappend or recipe'
+conf_fail mask-distro "$D" 'BBMASK += "meta-imx-bsp/recipes-bsp/imx-secure-enclave/"' \
+	"platform-image/$D:1: sets BBMASK in a configuration file ($MASKED"
+conf_fail mask-local-append conf/local.conf 'BBMASK:append = " imx-secure-enclave"' "sets BBMASK:append"
+conf_fail mask-machine-weak "$M" 'BBMASK ?= ".*"' "sets BBMASK in"
+conf_fail mask-unset "$M" 'unset BBMASK' "unsets BBMASK in"
+conf_fail mask-class "classes/fixture.bbclass" "$(printf 'python () {\n    %s\n}' 'd.appendVar("BBMASK", " imx-secure-enclave/")')" \
+	"classes/fixture.bbclass:2: appendVar(\"BBMASK\") in a configuration file ($MASKED"
+# shellcheck disable=SC2016
+conf_fail mask-inline "$D" "FIXTURE = \"\${@d.setVar('BBMASK', 'imx-secure') or ''}\"" "setVar('BBMASK')"
+# shellcheck disable=SC2016
+conf_fail mask-expansion "$D" 'BB${FIXTURE_PART} = "imx-secure-enclave/"' \
+	"names a recipe-file variable (BBMASK, BBFILES, BBFILES_DYNAMIC, BBPATH) through an expansion"
+# shellcheck disable=SC2016
+conf_fail files-dynamic conf/layer.conf 'BBFILES_DYNAMIC += "other:${LAYERDIR}/dynamic-layers/other/*/*/*.bbappend"' \
+	"sets BBFILES_DYNAMIC in a configuration file (adds recipe and append files from other layers"
+# shellcheck disable=SC2016
+conf_fail files-parent conf/layer.conf 'BBFILES += "${LAYERDIR}/../extra/*/*/*.bbappend"' \
+	'BBFILES entry ${LAYERDIR}/../extra/*/*/*.bbappend is not inside the layer'
+conf_fail files-absolute conf/layer.conf 'BBFILES += "/opt/extra/*.bbappend"' \
+	"BBFILES entry /opt/extra/*.bbappend is not inside the layer"
+# shellcheck disable=SC2016
+conf_fail files-other-var conf/layer.conf 'BBFILES += "${FIXTURE_DIR}/*.bbappend"' "is not inside the layer"
+# shellcheck disable=SC2016
+conf_fail files-replace conf/layer.conf 'BBFILES = "${LAYERDIR}/recipes-*/*/*.bb"' \
+	"replaces or removes BBFILES entries"
+conf_fail files-remove "$D" 'BBFILES:remove = "/opt/meta-imx/meta-imx-bsp/recipes-*/*/*.bbappend"' \
+	"sets BBFILES:remove in a configuration file (replaces or removes BBFILES entries"
+# shellcheck disable=SC2016
+conf_fail files-unquoted conf/layer.conf 'BBFILES += ${FIXTURE}' "sets BBFILES to a value the check does not read"
+conf_fail files-setvar "classes/fixture.bbclass" "$(printf 'python () {\n    %s\n}' 'd.appendVar("BBFILES", " /opt/x/*.bbappend")')" \
+	"appendVar(\"BBFILES\") in a configuration file (sets BBFILES to a value the check does not read"
+conf_fail path-other conf/layer.conf 'BBPATH =. "/opt/extra:"' "BBPATH entry /opt/extra is not inside the layer"
+# A recipe that names itself the library replaces it, whatever its file name;
+# so does a bbappend whose % matches the library's name.
+conf_fail pn-rename recipes-core/other/other_1.0.bb 'PN = "imx-secure-enclave"' \
+	"platform-image/recipes-core/other/other_1.0.bb:1: sets PN to imx-secure-enclave"
+# shellcheck disable=SC2016
+conf_fail pn-expansion recipes-core/demo/demo_1.0.bb 'PN = "${FIXTURE_PN}"' "sets PN to imx-secure-enclave or to a value"
+for name in imx-%.bbappend %.bbappend imx-secure-enclave%.bbappend; do
+	new_case "wild-append-$name"
+	mkdir -p "$C/root/platform-image/recipes-bsp/x"
+	printf '# fixture\n' >"$C/root/platform-image/recipes-bsp/x/$name"
+	chk --root "$C/root" --tree-only
+	only_fail "a $name bbappend FAILs layer-overrides" layer-overrides
+	check "the $name bbappend is named" 1 "recipes-bsp/x/$name: an imx-secure-enclave bbappend"
+done
+
 # A layer file a configuration file requires is read as configuration too.
 new_case conf-include
 mkdir -p "$C/root/platform-image/conf/distro"
@@ -356,7 +406,9 @@ printf '%s\n' 'DISTROOVERRIDES = "fsl"' 'require conf/distro/poky.conf' \
 	"SRCREV:pn-linux-imx = \"$OLD\"" 'SRC_URI:append:pn-linux-imx = " file://x.patch"' \
 	"SRCREV_pn-linux-imx:fsl = \"$OLD\"" 'PREFERRED_VERSION_linux-imx = "6.6%"' \
 	'PREFERRED_VERSION:pn-linux-imx = "6.6%"' 'PREFERRED_PROVIDER_virtual/kernel = "linux-imx"' \
-	'BBFILES += "${LAYERDIR}/recipes-*/*/*.bb"' >"$C/root/platform-image/$D"
+	'BBFILES += "${LAYERDIR}/recipes-*/*/*.bb"' 'BBFILES ?= ""' 'BBPATH = "${TOPDIR}"' \
+	'BBPATH .= ":${LAYERDIR}"' 'BBFILES:append = " ${LAYERDIR}/recipes-*/*/*.bbappend"' \
+	'PN = "demo-extra"' >"$C/root/platform-image/$D"
 mkdir -p "$C/root/platform-image/classes"
 printf 'python () {\n    d.setVar("FILES:" + d.getVar("PN"), "/x")\n    d.setVar("EXTRA", "1")\n}\n' \
 	>"$C/root/platform-image/classes/ok.bbclass"
@@ -460,6 +512,25 @@ cp "$C/mi/$APPEND" "$C/mi/meta-imx-bsp/recipes-bsp/imx-secure-enclave/imx-secure
 both
 check "two bbappends FAIL bbappend-count" 1 "FAIL bbappend-count: 2 bbappend(s)" \
 	"imx-secure-enclave_git.bbappend" "imx-secure-enclave%.bbappend"
+
+# BitBake applies a bbappend whose % matches the library's name, in meta-imx
+# or meta-freescale, and may build a meta-imx recipe of the library in place
+# of meta-freescale's: none is silently skipped.
+new_case wild-append-mi
+printf 'SRCREV = "%s"\n' "$OLD" >"$C/mi/meta-imx-bsp/recipes-bsp/imx-secure-enclave/imx-%.bbappend"
+both
+check "a meta-imx imx-%.bbappend is counted" 1 "FAIL bbappend-count: 2 bbappend(s)" "imx-%.bbappend"
+new_case append-mf
+printf 'SRCREV = "%s"\n' "$OLD" >"$C/mf/recipes-bsp/imx-secure-enclave/imx-secure-enclave_%.bbappend"
+both
+only_fail "a meta-freescale bbappend of the library FAILs bbappend-count" bbappend-count
+check "the meta-freescale bbappend is named" 1 \
+	"meta-freescale has a bbappend of imx-secure-enclave_git.bb, which the check does not read: recipes-bsp/imx-secure-enclave/imx-secure-enclave_%.bbappend"
+new_case recipe-mi
+printf 'PLAT = "seco"\n' >"$C/mi/meta-imx-bsp/recipes-bsp/imx-secure-enclave/imx-secure-enclave_2.0.bb"
+both
+check "a meta-imx recipe of the library exits 2 naming it" 2 \
+	"meta-imx has an imx-secure-enclave recipe the check does not read" "imx-secure-enclave_2.0.bb"
 
 # --- input the check does not resolve: exit 2 ----------------------------------
 
