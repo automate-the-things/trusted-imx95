@@ -194,8 +194,11 @@ secret-scan-history:
 tools: ## Install the pinned, digest-checked tools of scripts/tool-pins.sh into .tools/bin
 	@[ "$$(uname -s)-$$(uname -m)" = Linux-x86_64 ] || \
 		{ echo "tools: the pins are Linux x86_64 releases, this is $$(uname -s)-$$(uname -m)"; exit 1; }
+	@command -v go >/dev/null 2>&1 || \
+		{ echo "tools: $(SOURCE_TOOLS) are built from source and need Go $(GO_VERSION) on PATH (go not found)"; exit 1; }
 	@sh scripts/fetch-tools.sh scripts/tool-pins.sh $(TOOLS_DIR)
-	@echo "tools: OK ($(PINNED_TOOLS) in .tools/bin)"
+	@sh scripts/go-tools-build.sh scripts/tool-pins.sh $(TOOLS_DIR)
+	@echo "tools: OK ($(PINNED_TOOLS),$(SOURCE_TOOLS) in .tools/bin)"
 
 ## --- NXP's System Manager (docs/system-manager-config/build.md) ---
 

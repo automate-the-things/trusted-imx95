@@ -42,7 +42,7 @@ bad_reqs() {
 }
 
 run bash "$CHECK"
-check "real files pass" 0 "pins-check: OK (4 tools,"
+check "real files pass" 0 "pins-check: OK (2 tools, 2 source tools, 7 module sums,"
 run bash "$CHECK" "$PINS" "$REQS"
 check "explicit real files pass" 0 "workflow actions)"
 run bash "$CHECK" "$PINS" "$REQS" "$BUILD" "$WFDIR"
@@ -85,11 +85,44 @@ bad_pins "uv SHA256 short" "SW_UV_SHA256=d7f4" "SW_UV_SHA256=d7" "SW_UV_SHA256" 
 bad_pins "digest without sha256:" "ALPINE_DIGEST=sha256:" "ALPINE_DIGEST=" "ALPINE_DIGEST" "rule d"
 bad_pins "python digest short" "SW_PYTHON_DIGEST=sha256:a5a7" "SW_PYTHON_DIGEST=sha256:" "SW_PYTHON_DIGEST" "rule d"
 bad_pins "bad snapshot" "SW_DEBIAN_SNAPSHOT=20261122T000000Z" "SW_DEBIAN_SNAPSHOT=2026-11-22" "SW_DEBIAN_SNAPSHOT" "rule e"
-bad_pins "PINNED_TOOLS name with no URL" "PINNED_TOOLS=SHELLCHECK,ACTIONLINT,GITLEAKS,TRIVY" \
-	"PINNED_TOOLS=SHELLCHECK,ACTIONLINT,GITLEAKS,TRIVY,NOSUCH" "NOSUCH_URL" "rule a"
-bad_pins "tool with a URL missing from PINNED_TOOLS" "PINNED_TOOLS=SHELLCHECK,ACTIONLINT,GITLEAKS,TRIVY" \
-	"PINNED_TOOLS=SHELLCHECK,ACTIONLINT,GITLEAKS" "TRIVY_URL" "rule f"
+bad_pins "PINNED_TOOLS name with no URL" "PINNED_TOOLS=SHELLCHECK,TRIVY" \
+	"PINNED_TOOLS=SHELLCHECK,TRIVY,NOSUCH" "NOSUCH_URL" "rule a"
+bad_pins "tool with a URL missing from PINNED_TOOLS" "PINNED_TOOLS=SHELLCHECK,TRIVY" \
+	"PINNED_TOOLS=SHELLCHECK" "TRIVY_URL" "rule f"
 bad_pins "tool without HOLD" "TRIVY_HOLD=" "TRIVY_X=" "TRIVY_HOLD" "rule a"
+
+# The from-source tools (SOURCE_TOOLS): a malformed or missing module sum, for
+# each tool and each raised dependency, fails closed.
+for s in ACTIONLINT_SUM GITLEAKS_SUM GITLEAKS_COMPRESS_SUM GITLEAKS_XCRYPTO_SUM GITLEAKS_XTEXT_SUM; do
+	bad_pins "$s not an h1: sum" "$s=h1:" "$s=h2:" "$s" "rule l"
+	bad_pins "$s one character long" "$s=h1:" "$s=h1:x" "$s" "rule l"
+	bad_pins "$s empty" "$s=h1:" "$s=" "$s"
+done
+bad_pins "ACTIONLINT_SUM missing" "ACTIONLINT_SUM=" "ACTIONLINT_X=" "ACTIONLINT_SUM" "rule k"
+bad_pins "GITLEAKS_SUM missing" "GITLEAKS_SUM=" "GITLEAKS_X=" "GITLEAKS_SUM" "rule k"
+bad_pins "dependency sum without a version" "GITLEAKS_XTEXT_VERSION=" "GITLEAKS_XTEXT_V=" \
+	"GITLEAKS_XTEXT_VERSION" "rule l"
+bad_pins "dependency version without v" "GITLEAKS_COMPRESS_VERSION=v" "GITLEAKS_COMPRESS_VERSION=" \
+	"GITLEAKS_COMPRESS_VERSION" "rule l"
+bad_pins "source tool version with v" "ACTIONLINT_VERSION=1" "ACTIONLINT_VERSION=v1" "ACTIONLINT_VERSION" "rule k"
+bad_pins "source tool commit short" "GITLEAKS_COMMIT=83d9" "GITLEAKS_COMMIT=83d" "GITLEAKS_COMMIT" "rule k"
+bad_pins "source tool without COMMIT" "ACTIONLINT_COMMIT=" "ACTIONLINT_X=" "ACTIONLINT_COMMIT" "rule k"
+bad_pins "SOURCE_TOOLS name with no pins" "SOURCE_TOOLS=ACTIONLINT,GITLEAKS" \
+	"SOURCE_TOOLS=ACTIONLINT,GITLEAKS,NOSUCH" "NOSUCH_SUM" "rule k"
+
+# The Dockerfile builds the source tools in its go-tools stage from the pin
+# file, and the image takes actionlint and gitleaks from there only.
+DF_TEXT=$(<"$ROOT/build/docker/devcontainer/Dockerfile")
+# shellcheck disable=SC2016 # the Dockerfile's own ${GO_IMAGE}, not expanded here
+for want in 'FROM ${GO_IMAGE} AS go-tools' 'COPY scripts/tool-pins.sh scripts/go-tools-build.sh /pins/' \
+	'RUN sh /pins/go-tools-build.sh /pins/tool-pins.sh /out/bin' 'COPY --from=go-tools /out/bin/ /usr/local/bin/'; do
+	if [[ $'\n'"$DF_TEXT"$'\n' == *$'\n'"$want"$'\n'* ]]; then pass "Dockerfile: $want"; else fail "Dockerfile: $want" "line missing"; fi
+done
+if [[ "$DF_TEXT" == *actionlint_*.tar.gz* || "$DF_TEXT" == *gitleaks_*.tar.gz* ]]; then
+	fail "no release tarball of actionlint or gitleaks in the Dockerfile"
+else
+	pass "no release tarball of actionlint or gitleaks in the Dockerfile"
+fi
 
 first_hash=--hash=sha256:48b70ecd719054fcb0d7e6f25a1fecc13607aac61d446e83f47d211b4ead0d61
 bad_reqs "requirement without --hash" "argparse-addons==0.12.0 \\
@@ -199,8 +232,8 @@ doc_names() {
 	local w text missing=0 tools
 	[ -f "$1" ] || { echo "no such file: $1"; return 1; }
 	text=$(<"$1")
-	tools=$(bash -c '. "$1"; echo "$PINNED_TOOLS"' _ "$PINS")
-	IFS=',' read -r -a want <<<"$tools,scripts/tool-pins.sh,scripts/ahab/requirements.txt,scripts/ahab/build-requirements.txt,make pins-check,make deps-check"
+	tools=$(bash -c '. "$1"; echo "$PINNED_TOOLS,$SOURCE_TOOLS"' _ "$PINS")
+	IFS=',' read -r -a want <<<"$tools,scripts/tool-pins.sh,scripts/go-tools-build.sh,scripts/ahab/requirements.txt,scripts/ahab/build-requirements.txt,make pins-check,make deps-check"
 	for w in "${want[@]}"; do
 		[[ "$text" == *"$w"* ]] || { echo "the procedure does not name $w"; missing=1; }
 	done
