@@ -1,4 +1,18 @@
 #!/usr/bin/env bash
+# ci-image-cache.sh v5 (ci-template v1.77, 2026-12-02, owner order 21:45Z via
+# the Tenant Agent): on github.com the cache is ghcr.io, under the repository:
+# ghcr.io/<owner>/<repo>/toolchain:<hash>-main (lower case). publish runs only
+# in toolchain-image.yml, on a push to main, and logs in with the workflow's
+# GITHUB_TOKEN (packages: write), passed as GHCR_TOKEN; no other credential.
+# pull resolves the tag to its digest through the registry API with the job's
+# GITHUB_TOKEN (packages: read), pulls the image BY DIGEST and tags it as
+# `make -s toolchain-image`, so `make docker-build-toolchain` builds nothing.
+# A miss, an unreachable registry or no GHCR_TOKEN exits 1 and the job builds
+# the image itself (the first pull request that changes the toolchain inputs).
+# The token reaches docker and curl on stdin only, never a command line.
+# Local hardening kept on top of the template (#19, Codex security P1s): the
+# repository's own v3-v5 notes below predate the template's v3-v5 and hold
+# for the forge path and for a trusted run's pull on github.com.
 # ci-image-cache.sh v5 (2026-11-12, Codex security P1s on trusted-imx95 #19):
 # v4 still resolved the shared daemon's tags at two points. The trusted pull
 # read the registry digest from the RepoDigests of the tag it had just
@@ -73,19 +87,144 @@ set -euo pipefail
 
 die() { echo "ci-image-cache: $*" >&2; exit 1; }
 
-case ${GITHUB_SERVER_URL:-} in
-  '' | https://github.com) echo "ci-image-cache: no forge registry on this host; nothing to do"; exit 0 ;;
-esac
-host=${GITHUB_SERVER_URL#*://}
-host=${host%%/*}
-ns=${CI_IMAGE_NAMESPACE:-}
-[ -n "$ns" ] || die "CI_IMAGE_NAMESPACE is not set (the repository Actions variable)"
-
 # A trusted run is CI on any event but a pull request (v3, above).
 case ${GITHUB_EVENT_NAME:-} in
   '' | pull_request | pull_request_target) trusted=0 ;;
   *) trusted=1 ;;
 esac
+
+# v5: the github.com path, ghcr.io under the repository. It exits; the forge
+# path below never runs on github.com.
+ghcr() {
+  local local_tag repo path tag ref cfg tok digest
+  local_tag=$(make -s toolchain-image) || die "make -s toolchain-image failed"
+  case $local_tag in
+    *:*) ;;
+    *) die "make -s toolchain-image printed '$local_tag', not <name>:<tag>" ;;
+  esac
+  repo=${GITHUB_REPOSITORY:-}
+  [ -n "$repo" ] || die "GITHUB_REPOSITORY is not set"
+  path="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')/toolchain"
+  tag="${local_tag##*:}-main"
+  ref="ghcr.io/$path:$tag"
+  cfg=$(mktemp -d)
+  trap 'rm -f "$cfg/config.json"; rmdir "$cfg" 2>/dev/null || true' EXIT
+  case ${1:-} in
+    pull)
+      # Local hardening (v3, above): a trusted run never takes the daemon's
+      # tag, which a pull request's job on a shared daemon can set.
+      if [ "$trusted" = 0 ] && docker image inspect "$local_tag" >/dev/null 2>&1; then
+        echo "ci-image-cache: the daemon holds $local_tag; no pull"
+        exit 0
+      fi
+      if [ -z "${GHCR_TOKEN:-}" ]; then
+        echo "ci-image-cache: no GHCR_TOKEN (the job's GITHUB_TOKEN); the job builds $local_tag"
+        exit 1
+      fi
+      # The registry's pull token for this path, from the job token on stdin.
+      tok=$(printf 'user = "x-access-token:%s"\n' "$GHCR_TOKEN" \
+        | curl -fsS --max-time 20 -K - "https://ghcr.io/token?scope=repository:$path:pull" 2>/dev/null \
+        | sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p') || tok=''
+      if [ -z "$tok" ]; then
+        echo "ci-image-cache: ghcr.io gave no pull token for $path; the job builds $local_tag"
+        exit 1
+      fi
+      digest=$(printf 'header = "Authorization: Bearer %s"\n' "$tok" \
+        | curl -fsSI --max-time 20 -K - \
+            -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+            -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+            -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/$path/manifests/$tag" 2>/dev/null \
+        | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest:[[:space:]]*//p') || digest=''
+      unset tok
+      case $digest in
+        sha256:[0-9a-f]*) [ ${#digest} = 71 ] || digest='' ;;
+        *) digest='' ;;
+      esac
+      if [ -z "$digest" ]; then
+        echo "ci-image-cache: $ref is not in ghcr.io (or the lookup failed); the job builds $local_tag"
+        exit 1
+      fi
+      printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG=$cfg docker login ghcr.io -u x-access-token --password-stdin >/dev/null 2>&1 \
+        || { echo "ci-image-cache: the ghcr.io login failed; the job builds $local_tag"; exit 1; }
+      if ! DOCKER_CONFIG=$cfg docker pull -q "ghcr.io/$path@$digest" >/dev/null 2>&1; then
+        echo "ci-image-cache: the pull of ghcr.io/$path@$digest failed; the job builds $local_tag"
+        exit 1
+      fi
+      if [ "$trusted" = 1 ]; then
+        # Local hardening (v3, v4, above): the ID is the by-digest
+        # reference's, which no other job can retag. The job's build step
+        # still runs on a trusted run, and the Makefile's
+        # docker-build-toolchain records this ID for the job's containers
+        # without a build.
+        local id
+        id=$(docker image inspect --format '{{.Id}}' "ghcr.io/$path@$digest" 2>/dev/null) && [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] \
+          || { echo "ci-image-cache: ghcr.io/$path@$digest is not in the daemon after its pull; the job builds $local_tag"; exit 1; }
+        docker tag "ghcr.io/$path@$digest" "$local_tag" || true
+        if [ -n "${GITHUB_ENV:-}" ]; then echo "TOOLCHAIN_VERIFIED_ID=$id" >> "$GITHUB_ENV"; fi
+        echo "ci-image-cache: pulled ghcr.io/$path@$digest ($tag) as $id"
+        exit 0
+      fi
+      docker tag "ghcr.io/$path@$digest" "$local_tag"
+      docker image rm "ghcr.io/$path@$digest" >/dev/null 2>&1 || true   # untags only
+      echo "ci-image-cache: pulled ghcr.io/$path@$digest ($tag) as $local_tag"
+      exit 0
+      ;;
+    publish)
+      shift
+      [ "${GITHUB_EVENT_NAME:-}" = push ] || [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] \
+        || die "publish runs on a push to main or a dispatch on main only"
+      [ "${GITHUB_REF:-}" = refs/heads/main ] || die "publish runs on main only"
+      [ -n "${GHCR_TOKEN:-}" ] || die "GHCR_TOKEN is not set (toolchain-image.yml passes the workflow GITHUB_TOKEN)"
+      printf '%s' "$GHCR_TOKEN" | DOCKER_CONFIG=$cfg docker login ghcr.io -u x-access-token --password-stdin >/dev/null
+      if DOCKER_CONFIG=$cfg docker manifest inspect "$ref" >/dev/null 2>&1; then
+        echo "ci-image-cache: ghcr.io holds $ref; nothing to publish"
+        exit 0
+      fi
+      make docker-build-toolchain "$@"
+      # Local hardening (#178): publish runs on a push or a dispatch, a
+      # trusted run, so in-toolchain-image.sh starts its container by image ID
+      # only, and the daemon's tag is one a pull request's job can move. The
+      # image is the ID docker-build-toolchain recorded, read with `make -s
+      # toolchain-ref`, never the tag. The archive trivy scans, the history
+      # check and the pushed tag all name that ID.
+      local id
+      id=$(make -s toolchain-ref "$@") || die "make -s toolchain-ref failed; refusing the push"
+      [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] \
+        || die "make -s toolchain-ref printed '$id', not an image ID (sha256:<64 hex>); refusing the push"
+      local tar=toolchain-image.tar
+      docker save -o "$tar" "$id"
+      if ! scripts/in-toolchain-image.sh "$id" \
+          trivy image --input "$tar" --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1; then
+        rm -f "$tar"
+        die "trivy image found a fixed CRITICAL or HIGH vulnerability in $local_tag ($id); refusing the push"
+      fi
+      rm -f "$tar"
+      scripts/ci-image-history.sh "$id" \
+        || die "$local_tag ($id) carries a private address in its history or config; refusing the push"
+      docker tag "$id" "$ref"
+      DOCKER_CONFIG=$cfg docker push -q "$ref" >/dev/null
+      digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$ref" 2>/dev/null || echo unknown)
+      docker image rm "$ref" >/dev/null 2>&1 || true
+      echo "ci-image-cache: published $local_tag as $digest"
+      echo "::notice title=toolchain-image::$digest"
+      exit 0
+      ;;
+    *)
+      die "usage: ci-image-cache.sh pull | publish [make args]"
+      ;;
+  esac
+}
+
+case ${GITHUB_SERVER_URL:-} in
+  '') echo "ci-image-cache: no forge on this host; nothing to do"; exit 0 ;;
+  https://github.com) ghcr "$@" ;;
+esac
+host=${GITHUB_SERVER_URL#*://}
+host=${host%%/*}
+ns=${CI_IMAGE_NAMESPACE:-}
+[ -n "$ns" ] || die "CI_IMAGE_NAMESPACE is not set (the repository Actions variable)"
 
 local_tag=$(make -s toolchain-image) || die "make -s toolchain-image failed"
 case $local_tag in
