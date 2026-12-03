@@ -656,6 +656,41 @@ full
 check "SYSTEM_MANAGER_MONITOR_MODE ??= 1 fails" 1 \
 	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 1 (meta-imx:$rdir/$inc:1) is not sm_monitor_mode $mode"
 
+# make takes the last M= and CONFIG= on its command line.
+fresh make-args
+full
+check "make gets the locked M= and CONFIG= from EXTRA_OEMAKE" 0 \
+	"PASS monitor-mode: make gets M=$mode from EXTRA_OEMAKE, equal to sm_monitor_mode" \
+	"PASS config: make gets CONFIG=$config from EXTRA_OEMAKE, equal to sm_config"
+fresh make-m-append
+printf '%s\n' 'EXTRA_OEMAKE:append = " M=1"' >>"$T/repo/$bba"
+full
+check "an EXTRA_OEMAKE:append of M=1 with the locked mode fails" 1 \
+	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "an EXTRA_OEMAKE:append of M=1 fails layer-override under --tree-only" 1 \
+	"FAIL layer-override: $bba:9 passes M= or CONFIG= to make for imx-system-manager (EXTRA_OEMAKE:append = \" M=1\"); make takes them from the locked SYSTEM_MANAGER_* variables only"
+fresh make-config
+printf '%s\n' 'EXTRA_OEMAKE += "CONFIG=other"' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an EXTRA_OEMAKE += CONFIG=other in the meta-imx include fails" 1 \
+	"FAIL config: make gets CONFIG=other, the last of 2 CONFIG= in EXTRA_OEMAKE, not sm_config $config"
+fresh make-join
+printf '%s\n' 'EXTRA_OEMAKE .= "1"' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an EXTRA_OEMAKE .= joined onto M= fails" 1 \
+	"FAIL monitor-mode: make gets M=${mode}1, the last of 1 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+fresh make-remove
+printf '%s\n' 'EXTRA_OEMAKE:remove = "M=1"' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "an EXTRA_OEMAKE the check cannot resolve is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: the arguments EXTRA_OEMAKE passes to make are not established: EXTRA_OEMAKE:remove is not resolved"
+fresh make-ref
+printf '%s\n' 'EXTRA_OEMAKE += "${SM_EXTRA_ARGS}"' 'SM_EXTRA_ARGS = "M=1"' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an M= reached through a reference in EXTRA_OEMAKE fails" 1 \
+	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+
 fresh mode-layer
 printf '%s\n' 'SYSTEM_MANAGER_MONITOR_MODE = "1"' >>"$T/meta-imx/meta-imx-bsp/conf/layer.conf"
 full
