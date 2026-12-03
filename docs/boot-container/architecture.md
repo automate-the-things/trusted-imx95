@@ -134,6 +134,37 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   SRK hash is never compared with the vendor container's.
 - The silicon revision of the target is confirmed before the first signed image is made for it.
 
+#### Negative fixtures
+
+The three host stages are 2.1, signature verification against the SRK table carried in the image (no approved-root
+input); 2.2, the comparison of each container with the approved anchor of its role (OEM SRK hash, pinned vendor
+record, and the required image entries of the role: type, core, load address, approved digest); and 2.3, the
+revocation and version policy (`used_srk_id`, `srk_revoke_mask`, `fuse_version` against the approved record). A fixture
+passes only when the report shows the rejection coming from its named stage; a rejection by an earlier stage means
+the fixture did not reach the stage it tests. P1 and N6 are controls that every stage accepts. Fixtures N10 to N13 are
+built from P1, the complete `flash.bin` a release ships: the pinned vendor container followed by the OEM containers O1
+and O2, signed with an approved, unrevoked key at or above the floor.
+
+| Fixture | Defect | Rejecting stage |
+|---|---|---|
+| N1 | unsigned container | 2.1 |
+| N2 | correctly signed with a key outside the approved SRK set, carrying that key's own SRK table | 2.2 (2.1 accepts it) |
+| N3 | payload changed after signing, payload digest left as signed | 2.1 |
+| N4 | signature bits flipped; structure, payload digests and SRK table untouched | 2.1, as a signature failure |
+| N5 | payload changed and its header digest recomputed; signature unchanged | 2.1, as a signature failure |
+| N6 | none: approved, unrevoked key, `fuse_version` at or above the floor (control) | none, accepted by 2.1, 2.2 and 2.3 |
+| N7 | signed with an approved-table key that the policy marks revoked (`used_srk_id` names it) | 2.3 (2.1 and 2.2 accept it) |
+| N8 | approved, unrevoked key, `fuse_version` below the floor | 2.3 (2.1 and 2.2 accept it) |
+| N9 | as N6, with a `srk_revoke_mask` other than the one the policy sets for the release | 2.3 |
+| P1 | none: the complete release `flash.bin` (control) | none, every container accepted by 2.1, 2.2 and 2.3 |
+| N10 | as P1, with the vendor container replaced by a different NXP-signed enclave firmware than the pinned one | 2.2 (2.1 accepts it) |
+| N11 | as P1, with an OEM container added, removed or moved, so the image no longer matches the container manifest | 2.2 |
+| N12 | as P1, built with `flash_a55`: O1 carries OEI, SM and SPL and no Cortex-M7 image, correctly signed; container count unchanged | 2.2, as a missing M7 entry (2.1 and 2.3 accept it) |
+| N13 | as P1, with O1 and O2 swapped, both correctly signed; container count unchanged | 2.2, as entries not matching the role (2.1 and 2.3 accept them) |
+
+N4 and N5 are the only fixtures that isolate the cryptographic check: a stage-2.1 tool that does not reject both as
+signature failures is not a signature verifier.
+
 ### Commits, revocation and the version floor
 
 - `fuse_version` stays at 0 until the fuse word for the OEM floor is confirmed (IMX95RM Rev. 7 §13.5). It is a
