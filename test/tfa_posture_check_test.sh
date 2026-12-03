@@ -388,6 +388,46 @@ check "SDEI enabled: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-
 chk --strict
 check "SDEI enabled: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
 
+# 11b. override in what a macro sets beats the command line, as make reads it:
+# --set DEBUG=0 does not keep DEBUG closed. Each way a macro or a line it
+# cannot read may carry override makes DEBUG UNKNOWN, and --strict exits 1.
+OV_DEFINE='define pin_debug\n    override DEBUG := 1\nendef\n'
+ov_case() {
+	local name=$1 text=$2
+	fresh
+	printf '%b' "$text" >>"$T/$PLATMK"
+	chk --set DEBUG=0 --strict
+	check "$name: --set DEBUG=0 --strict exits 1" 1 "UNKNOWN DEBUG got=? want=0"
+}
+# shellcheck disable=SC2016 # make $(...) references, literal
+{
+	ov_case 'macro body override DEBUG := 1 via $(eval $(call))' "$OV_DEFINE"'$(eval $(call pin_debug))\n'
+	ov_case 'override carried in by a macro argument' '$(eval $(call set_one,override DEBUG))\n'
+	ov_case 'override undefine in a macro body' 'define pin_undef\n    override undefine DEBUG\nendef\n$(eval $(call pin_undef))\n'
+	ov_case 'override in a variable a macro body expands' 'PIN_TEXT := override DEBUG := 1\ndefine pin_text\n$(PIN_TEXT)\nendef\n$(eval $(call pin_text))\n'
+	ov_case 'override in a macro another macro calls' "$OV_DEFINE"'define pin_outer\n    $(eval $(call pin_debug))\nendef\n$(eval $(call pin_outer))\n'
+	ov_case 'override in an $(eval) inside a function line' '$(if x,$(eval override DEBUG := 1))\n'
+	ov_case 'a macro defined in a file not read' '$(eval $(call pin_unread,DEBUG))\n'
+	ov_case 'a macro target not knowable' '$(eval $(call set_one,$(shell echo DEBUG)))\n'
+	ov_case 'an include not resolvable' 'include $(shell echo pin.mk)\n'
+	# A later plain assignment does not make it known: make ignores it after
+	# an override, and after a line not knowable it may or may not apply.
+	fresh
+	printf '%b' "$OV_DEFINE"'$(eval $(call pin_debug))\nDEBUG := 0\n' >>"$T/$PLATMK"
+	chk --strict
+	check "a plain DEBUG := 0 after a macro's override: UNKNOWN" 1 "UNKNOWN DEBUG got=? want=0"
+	fresh
+	printf '$(eval $(call set_one,$(shell echo FEATURE)))\nSDEI_SUPPORT := 0\n' >>"$T/$PLATMK"
+	chk --strict
+	check "a plain SDEI_SUPPORT := 0 after a line not knowable: UNKNOWN" 1 \
+		"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:6: a plain assignment after $PLATMK:5, which may set SDEI_SUPPORT with override"
+	# Control: a macro without override keeps the command-line value.
+	fresh
+	printf '$(eval $(call set_one,DEBUG))\n' >>"$T/$PLATMK"
+	chk --set DEBUG=0 --strict
+	check "a macro without override: --set DEBUG=0 is kept" 0 "CLOSED DEBUG got=0 want=0 (command line"
+}
+
 # 12. --lock values reach BL32_BASE (the platform's ?= default does not).
 fresh
 printf 'ifeq (${BL32_BASE},0x9C000000)\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
