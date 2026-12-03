@@ -58,6 +58,8 @@ static int lock_fails(void)
 
 static void reset(void)
 {
+	/* Every test's split reads were reads only: checked before the state goes. */
+	CHECK(fake.mc_nonzero == 0, "no counter-split call carried a nonzero argument (a fuse write)");
 	memset(&fake, 0, sizeof(fake));
 	memset(ks_seen, 0, sizeof(*ks_seen));
 }
@@ -81,20 +83,22 @@ static bool one_child(const char *const *names, size_t n)
 	return fake.call_pid[0] != 0 && fake.call_pid[0] != (uint32_t)getpid();
 }
 
-static const char *const seq_gen[] = { "open_session", "key_store", "open_key_management", "generate",
+static const char *const seq_gen[] = { "open_session", "dev_mono_counter", "key_store", "open_key_management", "generate",
 				       "close_key_management", "close_key_store", "close_session" };
-static const char *const seq_del[] = { "open_session", "key_store", "open_key_management", "delete",
+static const char *const seq_del[] = { "open_session", "dev_mono_counter", "key_store", "open_key_management", "delete",
 				       "close_key_management", "close_key_store", "close_session" };
 static const char *const seq_sign[] = { "open_session", "key_store", "open_sign_gen", "sign",
 					"close_sign_gen", "close_key_store", "close_session" };
-#define NSEQ 7
+#define NSEQ(a) (sizeof(a) / sizeof((a)[0]))
 
 static void begin(struct ele_hsm_ctx *x, struct ele_client *c, uint32_t *nonce, bool split)
 {
 	reset();
 	*nonce = NONCE;
 	CHECK(ele_hsm_open(x, 5, nonce) == 0, "open");
-	x->counter_split_confirmed = split;
+	/* split: what the device reports through the fake's counter-split read.
+	 * The operator's assertion is left false: the backend never reads it. */
+	fake.split_mode = split ? 0 : 1;
 	ele_client_init(c, &ele_hsm_ops, x);
 }
 
@@ -127,7 +131,7 @@ static void isolation(void)
 		if (sig[i] != (uint8_t)(3 * i + 1))
 			same = 0;
 	CHECK(same, "the stub's signature bytes reach the parent unchanged");
-	CHECK(one_child(seq_sign, NSEQ), "sign: open session, open key store, sign, close, close in one child pid, none in the parent");
+	CHECK(one_child(seq_sign, NSEQ(seq_sign)), "sign: open session, open key store, sign, close, close in one child pid, none in the parent");
 	CHECK(nonce == 0, "the parent's nonce buffer is zero after sign");
 	CHECK(ks_seen->id == 5 && ks_seen->nonce == NONCE, "store id and nonce reached the library, in the child");
 	CHECK(ks_seen->flags == (HSM_SVC_KEY_STORE_FLAGS_LOAD | HSM_SVC_KEY_STORE_FLAGS_STRICT_OPERATION |
@@ -142,7 +146,7 @@ static void isolation(void)
 	begin(&x, &c, &nonce, true);
 	CHECK(ele_generate_key(&c, &id, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED && id == 0,
 	      "generate: not rollback-protected, refused, no key handle");
-	CHECK(one_child(seq_gen, NSEQ), "generate: all vendor calls in one child pid, none in the parent");
+	CHECK(one_child(seq_gen, NSEQ(seq_gen)), "generate: all vendor calls in one child pid, none in the parent");
 	CHECK(nonce == 0, "the parent's nonce buffer is zero after generate");
 	CHECK(fake.gen_flags == (HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION | HSM_OP_KEY_GENERATION_FLAGS_MONOTONIC_COUNTER),
 	      "generate sends STRICT_OPERATION and MONOTONIC_COUNTER only");
@@ -175,11 +179,77 @@ static void isolation(void)
 	unsetenv("ELE_FAKE_ID_ZERO");
 	ele_hsm_close(&x);
 
-	/* Split unconfirmed: refused before any fork, so before any library call. */
-	begin(&x, &c, &nonce, false);
-	id = 0;
-	CHECK(ele_generate_key(&c, &id, &st) != 0 && id == 0 && fake.calls == 0,
-	      "split unconfirmed: generate refused, zero library calls");
+	/* The split comes from the device, read in the child before the key
+	 * store opens. Not configured (no ELE HSM words), a failed read, or a
+	 * read whose reply carries a warning rating (HSM_NO_ERROR with words):
+	 * the generate is refused before any update; the session is closed. */
+	{
+		static const char *const seq_nosplit[] = { "open_session", "dev_mono_counter", "close_session" };
+		static const uint32_t modes[] = { 1, 2, 3 };
+		size_t k;
+
+		for (k = 0; k < sizeof(modes) / sizeof(modes[0]); k++) {
+			char msg[96];
+
+			begin(&x, &c, &nonce, true);
+			fake.split_mode = modes[k];
+			id = 0;
+			st = ELE_NOT_COMMITTED;
+			snprintf(msg, sizeof(msg), "split mode %u: generate refused, no key store, no generate",
+				 (unsigned)modes[k]);
+			CHECK(ele_generate_key(&c, &id, &st) != 0 && id == 0 && st == ELE_NOT_COMMITTED &&
+				      fake.gen_calls == 0 && ks_seen->calls == 0,
+			      msg);
+			snprintf(msg, sizeof(msg), "split mode %u: open session, split read, close session, one child",
+				 (unsigned)modes[k]);
+			CHECK(one_child(seq_nosplit, NSEQ(seq_nosplit)), msg);
+			CHECK(nonce == 0, "the parent's nonce buffer is zero after a refused generate");
+			ele_hsm_close(&x);
+		}
+	}
+	/* The operator's assertion alone cannot mark the split configured. */
+	{
+		struct ele_ack ack;
+		uint32_t kid = 0;
+
+		begin(&x, &c, &nonce, false);
+		x.operator_split_asserted = true;
+		CHECK(ele_hsm_ops.generate(&x, c.flags, &kid, &ack) != 0 && fake.gen_calls == 0 && kid == 0,
+		      "operator assertion alone, device not configured: generate refused, no generate call");
+		ele_hsm_close(&x);
+	}
+	/* Device configured: a delete reports split_configured from the read;
+	 * device not configured: the delete runs and reports it false. */
+	{
+		struct ele_ack ack;
+
+		begin(&x, &c, &nonce, true);
+		memset(&ack, 0, sizeof(ack));
+		CHECK(ele_hsm_ops.del(&x, c.flags, 7, &ack) == 0 && ack.split_configured && fake.mc_calls == 1,
+		      "device configured: delete reports split_configured");
+		ele_hsm_close(&x);
+		begin(&x, &c, &nonce, false);
+		x.operator_split_asserted = true;
+		memset(&ack, 0xff, sizeof(ack));
+		CHECK(ele_hsm_ops.del(&x, c.flags, 7, &ack) == 0 && !ack.split_configured && fake.del_calls == 1,
+		      "device not configured (operator asserted): delete reports split_configured false");
+		ele_hsm_close(&x);
+		begin(&x, &c, &nonce, true);
+		fake.split_mode = 2;
+		memset(&ack, 0xff, sizeof(ack));
+		CHECK(ele_hsm_ops.del(&x, c.flags, 7, &ack) == 0 && !ack.split_configured,
+		      "split read fails: delete reports split_configured false");
+		CHECK(fake.mc_nonzero == 0, "the split read carried no nonzero argument");
+		ele_hsm_close(&x);
+		begin(&x, &c, &nonce, true);
+		fake.split_mode = 3;
+		memset(&ack, 0xff, sizeof(ack));
+		CHECK(ele_hsm_ops.del(&x, c.flags, 7, &ack) == 0 && !ack.split_configured && fake.del_calls == 1,
+		      "split read with a warning rating: delete reports split_configured false");
+		ele_hsm_close(&x);
+	}
+	/* No operation ran: close erases the nonce. */
+	begin(&x, &c, &nonce, true);
 	ele_hsm_close(&x);
 	CHECK(nonce == 0, "the nonce is erased by close when no operation ran");
 
@@ -188,7 +258,7 @@ static void isolation(void)
 	st = ELE_NOT_COMMITTED;
 	CHECK(ele_delete_key(&c, 7, &st) != 0 && st == ELE_COMMITTED_UNPROTECTED,
 	      "delete: fails closed, never rollback-protected");
-	CHECK(one_child(seq_del, NSEQ), "delete: all vendor calls in one child pid, none in the parent");
+	CHECK(one_child(seq_del, NSEQ(seq_del)), "delete: all vendor calls in one child pid, none in the parent");
 	CHECK(fake.del_flags == HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION && fake.del_key == 7, "delete sends STRICT_OPERATION only");
 	CHECK(nonce == 0, "the parent's nonce buffer is zero after delete");
 	ele_hsm_close(&x);
@@ -510,6 +580,48 @@ static void fail_closed_default(void)
 	}
 }
 
+/* Fuse safety: whatever the caller passes (operation, request flags, the
+ * operator's assertion) and whatever the device reports, the only call that
+ * reaches hsm_dev_mono_counter is the all-zero read form, at most once per
+ * operation, never on a sign. A nonzero count would program OTP. */
+static void read_form_only(void)
+{
+	static const uint32_t flags[] = { 0, ELE_REQ_STRICT_OPERATION, ELE_REQ_MONOTONIC_COUNTER,
+					  ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER, 0xffffffffu };
+	static const uint32_t modes[] = { 0, 1, 2 };
+	size_t f, m, o, a;
+
+	for (f = 0; f < sizeof(flags) / sizeof(flags[0]); f++)
+		for (m = 0; m < sizeof(modes) / sizeof(modes[0]); m++)
+			for (a = 0; a < 2; a++)
+				for (o = 0; o < 3; o++) {
+					struct ele_hsm_ctx x;
+					struct ele_client c;
+					struct ele_ack ack;
+					uint32_t nonce, kid = 0;
+					uint8_t sig[64];
+					size_t n = sizeof(sig);
+					char msg[112];
+
+					begin(&x, &c, &nonce, true);
+					fake.split_mode = modes[m];
+					x.operator_split_asserted = a != 0;
+					memset(&ack, 0, sizeof(ack));
+					if (o == 0)
+						(void)ele_hsm_ops.generate(&x, flags[f], &kid, &ack);
+					else if (o == 1)
+						(void)ele_hsm_ops.del(&x, flags[f], 7, &ack);
+					else
+						(void)ele_sign(&c, 7, (const uint8_t *)"m", 1, sig, &n);
+					snprintf(msg, sizeof(msg),
+						 "%s flags 0x%x split mode %u asserted %u: only the read form, %s",
+						 o == 0 ? "generate" : o == 1 ? "delete" : "sign", (unsigned)flags[f],
+						 (unsigned)modes[m], (unsigned)a, o == 2 ? "no call" : "one call");
+					CHECK(fake.mc_nonzero == 0 && fake.mc_calls == (o == 2 ? 0u : 1u), msg);
+					ele_hsm_close(&x);
+				}
+}
+
 int main(void)
 {
 	/* A unit test cannot count on its host's memory-lock limit: the real
@@ -524,6 +636,8 @@ int main(void)
 	lock_failures();
 	nonce_order();
 	fail_closed_default();
+	read_form_only();
+	reset();	/* checks the last test's split reads too */
 	if (fails)
 		return 1;
 	printf("ele_hsm_backend_test: all passed\n");
