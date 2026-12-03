@@ -659,6 +659,21 @@ fx preboot_def.env 'preboot=source ${loadaddr}' 'sec_boot=yes' 'bootcmd=auth_cnt
 run python3 "$CHK" --strict --defconfig --env "$T/preboot_def.env" "$T/closed.config"
 check "env with --defconfig: CONFIG_USE_PREBOOT unknown, preboot may run, OPEN" 1 \
 	"OPEN env:bootcmd-order got=source-first(preboot)"
+# env import in preboot may set a bootcmd the .env file does not: the
+# CONFIG_BOOTCOMMAND default is then not the only value.
+fx preboot_imp.env 'preboot=env import -t ${loadaddr}' 'sec_boot=yes'
+run python3 "$CHK" --strict --env "$T/preboot_imp.env" "$T/preboot.config"
+check "env: preboot env import may replace the CONFIG_BOOTCOMMAND bootcmd, UNKNOWN" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(CONFIG_BOOTCOMMAND)"
+fx preboot_imp_src.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="source ${loadaddr}"' 'CONFIG_USE_PREBOOT=y'
+run python3 "$CHK" --strict --env "$T/preboot_imp.env" "$T/preboot_imp_src.config"
+check "env: preboot env import, a CONFIG_BOOTCOMMAND that sources a script, OPEN" 1 \
+	"OPEN env:bootcmd-order got=source-first(CONFIG_BOOTCOMMAND)"
+fx preboot_imp_alt.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="auth_cntr ${cntr_addr}"' \
+	'CONFIG_USE_PREBOOT=y' 'CONFIG_BOOTCOUNT_LIMIT=y'
+run python3 "$CHK" --strict --env "$T/preboot_imp.env" "$T/preboot_imp_alt.config"
+check "env: preboot env import with CONFIG_BOOTCOUNT_LIMIT may set altbootcmd, UNKNOWN" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(CONFIG_BOOTCOMMAND)"
 fx altboot.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="auth_cntr ${cntr_addr}"' 'CONFIG_BOOTCOUNT_LIMIT=y'
 fx altboot.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'altbootcmd=go 0x90000000'
 run python3 "$CHK" --strict --env "$T/altboot.env" "$T/altboot.config"
