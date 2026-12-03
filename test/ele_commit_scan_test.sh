@@ -442,6 +442,39 @@ put "$E/nobootcmd.env" 'other=echo hi'
 scan --env "$E/nobootcmd.env" --repo "$EMPTY"
 check "no bootcmd: UNKNOWN" 0 "UNKNOWN ahab_commit -:0 via bootcmd(not defined)"
 
+# += appends to every value a variable can hold, and a conditional += leaves
+# the value without the append possible too.
+put "$E/append_alt.env" 'bootcmd=run next' '#ifdef A' 'next=run' '#else' 'next=echo' '#endif' \
+	'next+= commit_it' 'commit_it=ahab_commit 1'
+scan --strict --env "$E/append_alt.env" --repo "$EMPTY"
+check "+= after conditional values appends to each: AUTO, --strict exits 1" 1 \
+	"AUTO ahab_commit $E/append_alt.env:8 via bootcmd>next>commit_it"
+put "$E/append_cond.env" 'bootcmd=run next' 'next=echo; ahab_commit' '#ifdef A' 'next+=_status' '#endif'
+scan --strict --env "$E/append_cond.env" --repo "$EMPTY"
+check "a conditional += keeps the value without it: AUTO, --strict exits 1" 1 \
+	"AUTO ahab_commit $E/append_cond.env:2 via bootcmd>next"
+put "$E/append_inc.h" 'next+=_status'
+put "$E/append_inc.env" 'bootcmd=run next' 'next=echo; ahab_commit' '#ifdef A' \
+	'#include "append_inc.h"' '#endif'
+scan --strict --env "$E/append_inc.env" --repo "$EMPTY"
+check "a += in a file included under a conditional keeps the value without it: AUTO" 1 \
+	"AUTO ahab_commit $E/append_inc.env:2 via bootcmd>next"
+put "$E/append_cont.env" 'bootcmd=run next' '#ifdef A' 'next=run' '#else' 'next=echo' '#endif' \
+	'next+= commit_it;' '  echo done' 'commit_it=ahab_commit 1'
+scan --strict --env "$E/append_cont.env" --repo "$EMPTY"
+check "a continued += line appends to each value: AUTO" 1 \
+	"AUTO ahab_commit $E/append_cont.env:9 via bootcmd>next>commit_it"
+put "$E/append_plain.env" 'bootcmd=run next' 'next=echo; ahab_commit' 'next+=_status'
+scan --strict --env "$E/append_plain.env" --repo "$EMPTY"
+check "an unconditional += replaces the value: no finding, --strict exits 0" 0 \
+	"0 manual, 0 automatic, 0 unknown"
+lines=('bootcmd=run v' 'v=echo')
+for i in $(seq 1 7); do lines+=('#ifdef A' "v+=$i" '#endif'); done
+put "$E/append_many.env" "${lines[@]}"
+scan --strict --env "$E/append_many.env" --repo "$EMPTY"
+check "conditional += past the value limit: UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN ahab_commit $E/append_many.env:22 via v(too many values)"
+
 # A fixture repository.
 R="$T/repo"
 put "$R/scripts/fuse.sh" \

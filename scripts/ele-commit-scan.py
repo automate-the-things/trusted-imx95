@@ -66,6 +66,8 @@ SELF = "scripts/ele-commit-scan.py"
 ENV_ROOTS = ("bootcmd", "preboot", "altbootcmd")
 MAX_DEPTH = 32
 MAX_INCLUDE = 8
+# Values one variable can hold before a conditional `+=` stops being followed.
+MAX_VALUES = 64
 # Readings of `${x} args...` (x's value followed by the args) per value.
 EXPAND_LIMIT = 256
 C_EXT = (".c", ".h")
@@ -114,6 +116,7 @@ IDENT_END_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*$")
 ATTR_END_RE = re.compile(r"\s(__[A-Za-z0-9_]*)\s*$")
 TAG_RE = re.compile(r"\b(enum|struct|union)\s+$")
 INCLUDE_RE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
+COND_RE = re.compile(r"#\s*(if|ifdef|ifndef|endif)\b")
 ASSIGN_RE = re.compile(r"([A-Za-z0-9_.:/@-]+)(\+?)=(.*)$")
 VAR_RE = re.compile(r"\$\{([A-Za-z0-9_.:@-]+)\}|\$([A-Za-z0-9_]+)")
 CONFIG_RE = re.compile(r'(CONFIG_[A-Z0-9_]+)="((?:\\.|[^"\\])*)"')
@@ -414,6 +417,12 @@ class Assign:
         self.parts.append((len(self.value), line))
         self.value += text
 
+    def copy(self):
+        c = Assign(self.label, self.first, self.via)
+        c.parts = list(self.parts)
+        c.value = self.value
+        return c
+
     def loc(self, off):
         line = self.first
         for start, ln in self.parts:
@@ -444,28 +453,34 @@ def label_of(path, uboot):
     return path
 
 
-def read_env(path, uboot, env, findings, depth=0, defines=None):
+def read_env(path, uboot, env, findings, depth=0, defines=None, cond=False):
     """Add the assignments of one environment file (and its includes) to env.
 
     Preprocessor conditionals are not evaluated: every branch is kept, so a
-    variable can hold more than one value and each is followed. Each name a
+    variable can hold more than one value and each is followed. A `+=`
+    appends to every value; under a conditional (or in a file included under
+    one, `cond`) each value without the append is kept as well. Each name a
     `#define` gives is appended to `defines` as (name, label, line).
     """
     if not os.path.isfile(path):
         raise InputError(f"{path}: no such file")
     label = label_of(path, uboot)
-    cur = None
+    cur = []
+    level = 0
     for parts in env_logical_lines(read_text(path)):
         first, line = parts[0]
         stripped = first.strip()
         if not stripped and len(parts) == 1:
-            cur = None
+            cur = []
             continue
         if stripped.startswith("#"):
+            c = COND_RE.match(stripped)
+            if c:
+                level = level + 1 if c.group(1) != "endif" else max(0, level - 1)
             m = INCLUDE_RE.match(stripped)
             if m:
                 read_include(m.group(1), path, line, label, uboot, env,
-                             findings, depth, defines)
+                             findings, depth, defines, cond or level > 0)
                 continue
             d = DEFINE_RE.match(stripped)
             if d and defines is not None:
@@ -476,37 +491,47 @@ def read_env(path, uboot, env, findings, depth=0, defines=None):
                                  "(in a preprocessor directive)"))
             continue
         if first[:1] in (" ", "\t"):
-            if cur is not None:
-                cur.add(first.strip(), line, " ")
+            for a in cur:
+                a.add(first.strip(), line, " ")
                 for text, ln in parts[1:]:
-                    cur.add(text, ln)
+                    a.add(text, ln)
             continue
         m = ASSIGN_RE.match(first)
         if not m:
-            cur = None
+            cur = []
             if any(COMMAND_RE.search(t) for t, _ in parts):
                 findings.append(("UNKNOWN", COMMAND, label, line,
                                  "(line not parsed)"))
             continue
         name, plus, rest = m.groups()
         if plus and env.get(name):
-            cur = env[name][-1]
+            cur = env[name]
+            if cond or level > 0:
+                if 2 * len(cur) > MAX_VALUES:
+                    findings.append(("UNKNOWN", COMMAND, label, line,
+                                     f"via {name}(too many values)"))
+                else:
+                    cur = [a.copy() for a in env[name]]
+                    env[name] += cur
+            cur = list(cur)
         else:
-            cur = Assign(label, line)
-            env.setdefault(name, []).append(cur)
-        cur.add(rest, line)
-        for text, ln in parts[1:]:
-            cur.add(text, ln)
+            cur = [Assign(label, line)]
+            env.setdefault(name, []).append(cur[0])
+        for a in cur:
+            a.add(rest, line)
+            for text, ln in parts[1:]:
+                a.add(text, ln)
 
 
-def read_include(name, path, line, label, uboot, env, findings, depth, defines=None):
+def read_include(name, path, line, label, uboot, env, findings, depth, defines=None,
+                 cond=False):
     dirs = [os.path.dirname(path)]
     if uboot:
         dirs.append(os.path.join(uboot, "include"))
     for d in dirs:
         cand = os.path.join(d, name)
         if os.path.isfile(cand) and depth < MAX_INCLUDE:
-            read_env(cand, uboot, env, findings, depth + 1, defines)
+            read_env(cand, uboot, env, findings, depth + 1, defines, cond)
             return
     why = "depth limit" if depth >= MAX_INCLUDE else "not read"
     findings.append(("UNKNOWN", COMMAND, label, line, f"via #include<{name}>({why})"))
