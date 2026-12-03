@@ -21,7 +21,9 @@ symbol is UNKNOWN, never off.
 from the first --include-dir that holds it (U-Boot's include/ directory),
 or reported with a WARN line; an active `#include` that is not read leaves
 the environment unexamined in part, so none of its items is CLOSED (each
-that would be is UNKNOWN). Three more items follow: the default of
+that would be is UNKNOWN), and so does a name `#define`d in it or a
+`CONFIG_` symbol used in a variable name or value, as the preprocessor
+replaces it with text not followed. Three more items follow: the default of
 `sec_boot`, whether `bootcmd` (from the environment, else CONFIG_BOOTCOMMAND)
 reaches an unauthenticated boot path (bootflow, source, sysboot, bootefi,
 pxe) before the AHAB path, and which variables boot with booti, bootz or
@@ -476,7 +478,8 @@ def eval_cond(expr, look):
         return None
 
 
-def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_certain=True):
+def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_certain=True,
+             defines=None):
     """Return {name: (value, certain, alternatives)} from a .env file.
     `value` and `certain` are those of the last assignment read; an
     assignment under an unresolved #if is uncertain. `alternatives` lists
@@ -485,7 +488,8 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
     same `env` where it stands, so its assignments and += appends act on the
     values set before it, and under an unresolved #if (`base_certain`
     False) every assignment in it is uncertain. Each active #include that
-    is not read is appended to `unread`."""
+    is not read is appended to `unread`, and each active #define to
+    `defines` as (name, "path:line")."""
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -564,10 +568,15 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
                 found = next((os.path.join(d, name) for d in include_dirs
                               if os.path.isfile(os.path.join(d, name))), None)
                 if found and depth < 8:
-                    read_env(found, look, include_dirs, warns, unread, depth + 1, env, certain)
+                    read_env(found, look, include_dirs, warns, unread, depth + 1, env, certain,
+                             defines)
                 else:
                     warns.append(f"WARN env: {path}:{n}: #include <{name}> not read")
                     unread.append(f"{path}:{n}")
+            elif directive == "define" and taking and defines is not None:
+                d = re.match(r"[A-Za-z_]\w*", arg)
+                if d:
+                    defines.append((d.group(0), f"{path}:{n}"))
             continue
         if not s:
             continue
@@ -591,6 +600,26 @@ def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_ce
     if stack:
         raise UsageError(f"{path}: #if without #endif")
     return env
+
+
+def macro_uses(env, defines, warns, unread):
+    """The .env file goes through the C preprocessor: a name #defined in it,
+    or a CONFIG_ symbol of config.h, is replaced wherever it stands as a
+    word of a variable name or value (`#define START source` makes
+    `bootcmd=START ${loadaddr}` source first). What it becomes is not
+    followed, so each such use leaves the environment unexamined in part
+    and is appended to `unread` (no env item is CLOSED)."""
+    where = dict(defines)
+    for var, (_, _, alts) in sorted(env.items()):
+        texts = [var] + [a for a, _ in alts]
+        for word in sorted({w for t in texts for w in re.findall(r"[A-Za-z_]\w*", t)}):
+            if word in where:
+                warns.append(f"WARN env: {where[word]}: macro {word} is used in "
+                             f"{var}, its expansion not followed")
+                unread.append(where[word])
+            elif word.startswith("CONFIG_"):
+                warns.append(f"WARN env: {word} is used in {var}, its expansion not followed")
+                unread.append(word)
 
 
 def expand_head(seg, env, seen):
@@ -1172,7 +1201,8 @@ def raw_boots(env):
 
 def env_items(env, look, incomplete=False):
     """The three --env items: (state, item, got, want, section, owner Q).
-    With `incomplete` (an active #include was not read) no item is CLOSED:
+    With `incomplete` (an active #include was not read, or a macro is used
+    in the environment) no item is CLOSED:
     the unread file may set sec_boot, change bootcmd or hold a raw boot."""
     rows = env_items_read(env, look)
     if incomplete:
@@ -1293,8 +1323,11 @@ def main(argv):
     try:
         config = read_config(args.config)
         look = Lookup(config, resolved=not args.defconfig)
-        warns, unread = [], []
-        env = read_env(args.env, look, args.include_dir, warns, unread) if args.env else None
+        warns, unread, defines = [], [], []
+        env = (read_env(args.env, look, args.include_dir, warns, unread, defines=defines)
+               if args.env else None)
+        if env is not None:
+            macro_uses(env, defines, warns, unread)
     except UsageError as err:
         print(f"{PROG}: {err}", file=sys.stderr)
         return 2

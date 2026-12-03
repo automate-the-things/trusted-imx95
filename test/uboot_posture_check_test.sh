@@ -499,6 +499,44 @@ check "env: #include without --include-dir is a WARN line, no env item CLOSED" 0
 	"SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
 run python3 "$CHK" --strict --env "$T/with_include.env" "$T/closed.config"
 check "env: an unread #include fails --strict" 1 "SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
+# The preprocessor replaces a #defined name in a value; the scan does not
+# follow it, so no env item is CLOSED.
+fx define.env '#define START source' 'sec_boot=yes' 'bootcmd=START ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/define.env" "$T/closed.config"
+check "env: a #defined name in bootcmd, no env item CLOSED, --strict exits 1" 1 \
+	"WARN env: $T/define.env:1: macro START is used in bootcmd, its expansion not followed" \
+	"UNKNOWN env:bootcmd-order" "SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
+fx define_fn.env '#define S(a) source a' 'sec_boot=yes' 'bootcmd=S(${loadaddr}); auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/define_fn.env" "$T/closed.config"
+check "env: a function-like macro in bootcmd, --strict exits 1" 1 \
+	"macro S is used in bootcmd" "SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
+fx define_name.env '#define NAME bootcmd' 'sec_boot=yes' 'NAME=source ${loadaddr}' 'bootcmd=auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/define_name.env" "$T/closed.config"
+check "env: a #defined variable name, --strict exits 1" 1 \
+	"macro NAME is used in NAME" "SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
+fx inc/env/macro.env '#define START source'
+fx define_inc.env '#include <env/macro.env>' 'sec_boot=yes' 'bootcmd=START ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/define_inc.env" --include-dir "$T/inc" "$T/closed.config"
+check "env: a name #defined in an included file, --strict exits 1" 1 \
+	"macro START is used in bootcmd" "SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
+fx define_cfg.env 'sec_boot=yes' 'bootcmd=CONFIG_BOOTCOMMAND; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/define_cfg.env" "$T/closed.config"
+check "env: a CONFIG_ symbol in a value, --strict exits 1" 1 \
+	"WARN env: CONFIG_BOOTCOMMAND is used in bootcmd" "SUMMARY uboot-posture: 23 closed, 0 open, 3 unknown"
+fx define_unused.env '#define START source' 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/define_unused.env" "$T/closed.config"
+check "env: a #define no value uses leaves the env items CLOSED" 0 \
+	"SUMMARY uboot-posture: 26 closed, 0 open, 0 unknown"
+fx define_off.env '#ifdef CONFIG_NOT_SET' '#define START source' '#endif' 'sec_boot=yes' \
+	'bootcmd=START ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/define_off.env" "$T/closed.config"
+check "env: a #define in an inactive #ifdef is not a macro" 0 \
+	"SUMMARY uboot-posture: 26 closed, 0 open, 0 unknown"
+# auth_cntr returns on failure: the else branch is reached after it.
+fx auth_reset.env 'sec_boot=yes' 'bootcmd=if auth_cntr ${cntr_addr}; then reset; else source ${loadaddr}; fi'
+run python3 "$CHK" --strict --env "$T/auth_reset.env" "$T/closed.config"
+check "env: if auth_cntr then reset else source: source-first, --strict exits 1" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
 # An included += appends to the value set before the #include.
 fx inc/env/append.env 'bootcmd+=auth_cntr ${cntr_addr}'
 fx include_append.env 'sec_boot=yes' 'bootcmd=source ${loadaddr};' '#include <env/append.env>'
