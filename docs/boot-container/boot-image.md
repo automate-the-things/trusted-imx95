@@ -1,8 +1,8 @@
 # Boot image on the test PKI (provisional)
 
-Status: **PROVISIONAL**, the assembly slice of issue #161 in the `boot-container` row of
-[docs/SPEC.md](../SPEC.md). Every value marked *default* below is a lane's choice, not the owner's,
-and is open to change. Signing tool: SPSDK 3.14.0, the owner's decision in
+Status: **PROVISIONAL**, the image-assembly part of issue #161 in the `boot-container` row of
+[docs/SPEC.md](../SPEC.md). Every value marked *default* below is a working default, not a settled
+decision, and is open to change. Signing tool: SPSDK 3.14.0, as decided in
 [signing-tool-options.md](signing-tool-options.md); chip: i.MX 95 B0 (SPSDK family `mimx9596`,
 revision `b0`).
 
@@ -98,7 +98,8 @@ An input with no file becomes a **STAND-IN** payload: a 4 KiB random blob whose 
 `STAND-IN <name>: not a real image`. It is signed like a real payload, so the container, signature and
 hash checks are real for it, but the image is not bootable. `inputs.txt` and the run's last lines say
 how many entries are stand-ins. The target uses `make system-manager` and `make secure-world` output
-when it is there; the M7 image is only ever one you pass in. The run recorded here (2026-11-23, lane #161) had three real inputs and three stand-ins:
+when it is there; the M7 image is only ever one you pass in. The run recorded here (2026-11-23, issue #161) had three real inputs and three
+stand-ins:
 
 | Input | State | SHA-256 |
 |---|---|---|
@@ -112,13 +113,13 @@ when it is there; the M7 image is only ever one you pass in. The run recorded he
 All six entries, real and stand-in, were signed, verified (3 of 3 containers) and tamper-rejected. The
 blockers of the two stand-ins:
 
-- **U-Boot**: the pinned source archive downloads and matches its SHA-256 (checked in the lane), and the
+- **U-Boot**: the pinned source archive downloads and matches its SHA-256 (checked on that run), and the
   pinned Arm aarch64 toolchain of `secure-world/bsp.lock` is there, but `make imx95_19x19_frdm_pro_defconfig`
-  stopped at `bison: not found`. The lane host has no bison, flex, bc, swig, setuptools or gnutls
+  stopped at `bison: not found`. The build host has no bison, flex, bc, swig, setuptools or gnutls
   headers, no Docker, and an empty apt index; installing host packages was out of scope. The platform
   image's Yocto build (#14) is the intended builder. Until then pass `BI_UBOOT=<file>` (not tied to its
   source, see above).
-- **ELE firmware**: the installer's SHA-256 matched when downloaded in the lane, but unpacking it needs a
+- **ELE firmware**: the installer's SHA-256 matched when downloaded on that run, but unpacking it needs a
   person to accept NXP's licence agreement, so the script never unpacks it. Pass `BI_ELE=<file>`. On a
   device this position is NXP's own container; here it is an OEM-signed `ele` entry (see "Containers").
 
@@ -126,11 +127,9 @@ blockers of the two stand-ins:
 
 The M7 image is trusted-firmware's `imx95` row's (`docs/SPEC.md`, the Cortex-M7 firmware bullet and the
 firmware-split rule). This repository does not build one. `boot-image-inputs.sh` takes the file given as
-`BI_M7=<file>` (`--m7`), and otherwise signs the labelled stand-in. An earlier slice of this lane added an
-in-repo idle image and a `make m7-image` target; they were removed again because the M7 firmware is outside
-this row. The lane also fetched NXP's `mcux-component` repository once while exploring a public M7 demo,
-before reading its click-through licence; it built nothing from it and deleted it, and nothing from it or
-from any other NXP-licensed repository is in this repository.
+`BI_M7=<file>` (`--m7`), and otherwise signs the labelled stand-in. There is no in-repo M7
+image or `make m7-image` target, because the M7 firmware is outside this row. Nothing from NXP's
+`mcux-component` repository or from any other NXP-licensed repository is in this repository.
 
 The address facts the entry relies on stay as before: load `0x00000000`, the M7's own view of its TCM, and
 entry `0x303C0000` (survey §3, §5). The TCM is 256 KB ITCM plus 256 KB DTCM by default, ITCM at `0x303C0000`
@@ -180,8 +179,8 @@ check on the written image against the committed profile and requires that a cop
 
 `scripts/ahab/rm-layout-check.py <image> --profile <file> --srk-hash <hex>` is a second checker of the
 built image, independent of SPSDK: it reads the bytes with the Python standard library (`python3 -I`) and
-checks them against the AHAB 2.0 container layout of IMX95RM Rev. 7 Ch. 13, as the facts below state it in
-our words. `boot-image.sh` runs it right after the policy check, with
+checks them against the AHAB 2.0 container layout of IMX95RM Rev. 7 Ch. 13, as the facts below restate
+it. `boot-image.sh` runs it right after the policy check, with
 `scripts/ahab/boot-image-rm-profile.txt` and the SRK table hash `scripts/ahab/srk-hash.py` prints for the
 same configuration, and stops on anything but `rm-layout: OK`. It prints one `ok <rule> <where>` or
 `FAIL <rule> <where>: <why>` line per check (`<where>` is `c<k>/-` for container k, `c<k>/e<i>` for its
@@ -245,7 +244,7 @@ those sit in the container the ROM does not load (`a55-own-container`).
 
 ## What step (c) on the board would check
 
-The brief's "step (c)" is read here as the on-board run of
+"Step (c)" here is the on-board run of
 [dev-boot-workflow-survey.md](dev-boot-workflow-survey.md) §8 step 3: the accepted image loaded in the
 OEM open life cycle, and the enclave's events and info read back afterwards. It would show only that this
 image starts on this board at its silicon revision; it says nothing about the signing root, because an
