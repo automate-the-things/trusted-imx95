@@ -26,7 +26,7 @@ verify anything but the nonce size. `check` verifies, offline:
     signed region (the field's position is not public, so none is assumed);
   - the signature is 96 bytes and valid as ECDSA P-384 r || s over the signed
     region with SHA-384 against --ele-pub. The algorithm is an inference
-    (attestation-survey.md section 1.1), not confirmed;
+    (an assumption), not confirmed;
   - ftpm_ek.public is a TPM2B_PUBLIC (2-byte big-endian size equal to the
     remaining length, type RSA 0x0001 or ECC 0x0023) and, when --ek-public
     is given, byte-equal to that file.

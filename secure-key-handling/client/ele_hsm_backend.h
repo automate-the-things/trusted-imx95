@@ -19,10 +19,10 @@ struct ele_hsm_ctx {
 	uint32_t store_id;
 	uint32_t *nonce;	/* the caller's slot; erased by the fork of the one operation */
 	bool open;		/* one operation per open */
-	/* The caller sets this only after confirming the counter split is
-	 * configured on the device (architecture.md). It stays false until then,
-	 * so no operation is reported rollback-protected on an unconfirmed split. */
-	bool counter_split_confirmed;
+	/* The operator's --split-confirmed assertion, recorded only. It never
+	 * sets split_configured: the split is read from the device by each
+	 * update's child (ele_hsm_backend.c, read_split; client.md). */
+	bool operator_split_asserted;
 };
 
 extern const struct ele_ops ele_hsm_ops;

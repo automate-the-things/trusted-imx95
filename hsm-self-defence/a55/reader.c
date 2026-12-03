@@ -176,3 +176,59 @@ const char *hsd_read_status_name(enum hsd_read_status s)
 	}
 	return "unknown";
 }
+
+const char *hsd_reader_input_name(enum hsd_reader_input i)
+{
+	switch (i) {
+	case HSD_IN_KERNEL_LOG:
+		return "kernel-log";
+	case HSD_IN_WATCHDOG_BOOTSTATUS:
+		return "watchdog-bootstatus";
+	case HSD_IN_ELE_TIMEOUT_COUNT:
+		return "ele-timeout-count";
+	case HSD_IN_ELE_RECOVERY_COUNT:
+		return "ele-recovery-count";
+	case HSD_IN_ELE_CIRCUIT_BREAKER_STATE:
+		return "ele-circuit-breaker-state";
+	case HSD_IN_DMSETUP_STATUS:
+		return "dmsetup-status";
+	case HSD_IN_LOCKDOWN:
+		return "lockdown";
+	case HSD_IN_CASE_SWITCH:
+		return "case-switch";
+	case HSD_IN_COUNT:
+		break;
+	}
+	return "unknown";
+}
+
+const char **hsd_reader_config_path(struct hsd_reader_config *cfg,
+				    enum hsd_reader_input i)
+{
+	switch (i) {
+	case HSD_IN_KERNEL_LOG:
+		return &cfg->kernel_log;
+	case HSD_IN_WATCHDOG_BOOTSTATUS:
+		return &cfg->watchdog_bootstatus;
+	case HSD_IN_ELE_TIMEOUT_COUNT:
+		return &cfg->ele_timeout_count;
+	case HSD_IN_ELE_RECOVERY_COUNT:
+		return &cfg->ele_recovery_count;
+	case HSD_IN_ELE_CIRCUIT_BREAKER_STATE:
+		return &cfg->ele_circuit_breaker_state;
+	case HSD_IN_DMSETUP_STATUS:
+		return &cfg->dmsetup_status;
+	case HSD_IN_LOCKDOWN:
+		return &cfg->lockdown;
+	case HSD_IN_CASE_SWITCH:
+		return &cfg->case_switch;
+	case HSD_IN_COUNT:
+		break;
+	}
+	return NULL;
+}
+
+int hsd_reader_path_ok(const char *p)
+{
+	return path_ok(p);
+}
