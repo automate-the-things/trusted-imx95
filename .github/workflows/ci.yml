@@ -1428,7 +1428,8 @@ jobs:
   # skips and CI Gate fails. `proven`: on a push to main, the newest of this
   # workflow's last 20 successful runs whose head commit has this commit's tree
   # and whose Integration job succeeded (a ci:full PR run, a dispatch on main,
-  # an earlier main run); the guard records its id as `proof`, every bigdisk
+  # an earlier main run; on github.com a merge_group run only, LOCAL CHANGE
+  # #178); the guard records its id as `proof`, every bigdisk
   # job skips and CI Gate reads the skips as passed. A proof it cannot read
   # leaves `run`: the full tier runs. A schedule run never gets `proven`,
   # because its security stages read fresh vulnerability databases. (v1.42:
@@ -1593,10 +1594,15 @@ jobs:
           # This workflow's own file: the route counts its runs only.
           RUNS_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/workflows/ci.yml/runs
           REPO_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          # LOCAL CHANGE (#178): the tree proof on github.com reads the REST
+          # API, and waits up to 10 polls this far apart for the queue run of
+          # this very commit to complete.
+          GH_API: ${{ github.api_url }}/repos/${{ github.repository }}
+          PROOF_POLL_SECONDS: 30
           JOB_TOKEN: ${{ github.token }}
           # v1.30: a push to main reads the tree proof with it as well.
           # v1.49: off github.com only. On github.com the guard never reads it
-          # (no schedule check, no tree proof there), so the secret no longer
+          # (no schedule check; its tree proof reads with the job token), so the secret no longer
           # reaches the step on the Dells' runner.
           BOT: ${{ github.server_url != 'https://github.com' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && secrets.AGENT_TOKEN || '' }}
         run: |
@@ -1633,25 +1639,54 @@ jobs:
           # commit's tree and whose Integration jobs all succeeded (at least
           # one). It returns 1 when a reply is not 200, and 0 with PROOF
           # empty when no run proves the tree.
+          # LOCAL CHANGE (#178): on github.com the same lookup reads the REST
+          # API and takes the merge queue's merge_group runs only (event and
+          # conclusion read from each run as well as asked of the API): the
+          # queue commit's tree is the tree its push to main lands, so its
+          # green full tier proves that push. A pull_request, push, schedule
+          # or dispatch run there is never proof. The queue merges on CI
+          # Gate's check, a moment before its run completes, so while a
+          # merge_group run of this very commit is not yet completed the
+          # lookup reads again, up to 10 times, PROOF_POLL_SECONDS apart.
           proof() {
-            local tree id sha t
+            local tree id sha t api runs jobs ev sel n=0
             PROOF=
-            get "$1" "$REPO_API/git/commits/$SHA" "$RUNNER_TEMP/c.json" || return 1
-            tree=$(jq -er '.commit.tree.sha' "$RUNNER_TEMP/c.json") || return 1
-            get "$1" "$RUNS_API?status=success&limit=20" "$RUNNER_TEMP/ok.json" || return 1
-            while read -r id sha; do
-              get "$1" "$REPO_API/git/commits/$sha" "$RUNNER_TEMP/c.json" || continue
-              t=$(jq -r '.commit.tree.sha' "$RUNNER_TEMP/c.json")
-              [ "$t" = "$tree" ] || continue
-              get "$1" "$REPO_API/actions/runs/$id/jobs?limit=100" "$RUNNER_TEMP/j.json" || continue
-              if jq -e '[.jobs[] | select(.name | startswith("Integration"))] | length > 0 and all(.conclusion == "success")' \
-                   "$RUNNER_TEMP/j.json" >/dev/null; then
-                PROOF=$id
-                echo "tree $tree: run $id (head $sha) has a green full tier"
-                return 0
+            if [ "$SERVER" = https://github.com ]; then
+              api=$GH_API ev=merge_group sel='.tree.sha' jobs='per_page=100'
+              runs="$GH_API/actions/workflows/ci.yml/runs?event=merge_group&status=success&per_page=20"
+            else
+              api=$REPO_API ev='' sel='.commit.tree.sha' jobs='limit=100'
+              runs="$RUNS_API?status=success&limit=20"
+            fi
+            get "$1" "$api/git/commits/$SHA" "$RUNNER_TEMP/c.json" || return 1
+            tree=$(jq -er "$sel" "$RUNNER_TEMP/c.json") || return 1
+            while :; do
+              get "$1" "$runs" "$RUNNER_TEMP/ok.json" || return 1
+              while read -r id sha; do
+                get "$1" "$api/git/commits/$sha" "$RUNNER_TEMP/c.json" || continue
+                t=$(jq -r "$sel" "$RUNNER_TEMP/c.json")
+                [ "$t" = "$tree" ] || continue
+                get "$1" "$api/actions/runs/$id/jobs?$jobs" "$RUNNER_TEMP/j.json" || continue
+                if jq -e '[.jobs[] | select(.name | startswith("Integration"))] | length > 0 and all(.conclusion == "success")' \
+                     "$RUNNER_TEMP/j.json" >/dev/null; then
+                  PROOF=$id
+                  echo "tree $tree: run $id (head $sha${ev:+, $ev}) has a green full tier"
+                  return 0
+                fi
+              done < <(jq -r --arg ev "$ev" '.workflow_runs[]? | select($ev == "" or (.event == $ev and .conclusion == "success")) | "\(.id) \(.head_sha)"' "$RUNNER_TEMP/ok.json")
+              if [ -z "$ev" ] || [ "$n" -ge 10 ]; then
+                break
               fi
-            done < <(jq -r '.workflow_runs[]? | "\(.id) \(.head_sha)"' "$RUNNER_TEMP/ok.json")
-            echo "tree $tree: no green full-tier run among the last 20 successful runs"
+              get "$1" "$api/actions/workflows/ci.yml/runs?event=$ev&head_sha=$SHA&per_page=1" "$RUNNER_TEMP/q.json" || break
+              if ! jq -e --arg sha "$SHA" '[.workflow_runs[]? | select(.head_sha == $sha and .status != "completed")] | length > 0' \
+                   "$RUNNER_TEMP/q.json" >/dev/null; then
+                break
+              fi
+              n=$((n + 1))
+              echo "the $ev run of $SHA has not completed: reading again in ${PROOF_POLL_SECONDS}s ($n/10)"
+              sleep "$PROOF_POLL_SECONDS"
+            done
+            echo "tree $tree: no green full-tier run among the last 20 successful${ev:+ $ev} runs"
           }
           verdict=run N=0 PROOF=
           # v1.30 (fixes 3 and 5): the refusals come first.
@@ -1691,8 +1726,9 @@ jobs:
             verdict=busy
             echo "::notice::$N push run(s) of this workflow on main in flight: this schedule run skips its bigdisk jobs, and CI Gate posts skipped"
           fi
-          # v1.30 (fix 2): the tree proof, on a push to main on the forge only.
-          if [ "$verdict" = run ] && [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] && [ "$SERVER" != https://github.com ]; then
+          # v1.30 (fix 2): the tree proof, on a push to main. LOCAL CHANGE
+          # (#178): on github.com too, from the merge queue's runs.
+          if [ "$verdict" = run ] && [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
             if { [ -n "$JOB_TOKEN" ] && proof "$JOB_TOKEN"; } || { [ -n "$BOT" ] && proof "$BOT"; }; then
               if [ -n "$PROOF" ]; then
                 verdict=proven
@@ -2684,8 +2720,9 @@ jobs:
           # CI_FULL_TIER's fast pull request tier.
           # v1.68-v1.69: it moves again with the queue label that replaces the
           # pool label on merge_group and needs-owner as the only hold label.
+          # LOCAL CHANGE (#178): it moves with the github.com tree proof.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "1d99f399c1acc3a540ea61f4e01002219ae6c064434a8f111ff2d3811905cb6d"
+          PRODUCER_SHA256 = "a5e6d9ef71b046cd0586b5c5cd6f9e8246617f8fdfeacea772b4ea53740d59df"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
@@ -4726,7 +4763,9 @@ jobs:
   # queue commit is instead proven, from objects in a full checkout, to be
   # the clean merge of its parent and its pull request's head, and passes
   # only when those were scanned: each head by its pull_request_target run,
-  # the queue's base by its push run on main. A queue commit whose parent is
+  # the queue's base by its push run on main, or by a run of releasability.yml
+  # dispatched by hand on main at that same commit (workflow_dispatch: a
+  # push that got no scan run is scanned again so). A queue commit whose parent is
   # another queued entry is read the same way, down to the base. Every path
   # of each queue commit must hold the blob and mode of the same path in one
   # of its two parents, so every blob of the merge is one a parent's scan
@@ -4966,8 +5005,12 @@ jobs:
             }
             # The scans, read as runs of releasability.yml by event (a pull
             # request cannot add one: pull_request_target and push on main
-            # load the workflow from main). The newest attempt of the newest
-            # run on a commit decides, read again on every poll: nothing is
+            # load the workflow from main). The base's scan is its push run
+            # or a workflow_dispatch run (#347: a push whose scan never ran
+            # is scanned again by hand); either must be on the base's branch
+            # and at the base's very commit, so it ran the base's own
+            # releasability.yml, and the newer of the two decides. The newest
+            # attempt of the newest run on a commit decides, read again on every poll: nothing is
             # kept from an earlier poll, so a re-run that fails, is cancelled
             # or still runs undoes an earlier success. The gate passes only on
             # a poll where every scan's newest attempt succeeded and their
@@ -4979,28 +5022,36 @@ jobs:
             echo "merge_group: waiting up to ${wait_s}s (every ${poll}s) for the Releasability scans of ${#shas[@]} commits"
             tries=$((wait_s / poll + 1)) n=0
             while :; do
-              n=$((n + 1)) waiting='' rids=() atts=() dg=()
+              n=$((n + 1)) waiting='' rids=() atts=() dg=() evr=()
               for i in "${!shas[@]}"; do
                 s=${shas[$i]} e=${evs[$i]}
-                get "$GH_API/actions/workflows/releasability.yml/runs?head_sha=$s&event=$e&per_page=100" "$tmp/mq-runs.json" \
-                  || { echo "FAIL the Releasability runs of ${s:0:12} cannot be read"; exit 1; }
-                out=$(jq -r --arg s "$s" --arg e "$e" '[.workflow_runs[]? | select(.head_sha == $s and .event == $e and .path == ".github/workflows/releasability.yml")] | max_by(.id) | if . == null then "none 0 0" else "\(if .status == "completed" then (.conclusion // "unknown") else (.status // "unknown") end) \(.id) \(.run_attempt // 0)" end' "$tmp/mq-runs.json") || out=unreadable
-                read -r st rid att <<<"$out"
+                if [ "$e" = push ]; then eq=(push workflow_dispatch); else eq=("$e"); fi
+                rf=()
+                for q in "${eq[@]}"; do
+                  get "$GH_API/actions/workflows/releasability.yml/runs?head_sha=$s&event=$q&per_page=100" "$tmp/mq-runs-$q.json" \
+                    || { echo "FAIL the Releasability runs of ${s:0:12} cannot be read"; exit 1; }
+                  rf+=("$tmp/mq-runs-$q.json")
+                done
+                # The base: a push or workflow_dispatch run on its branch;
+                # a run on another branch, at another commit or of another
+                # workflow file is never the base's scan.
+                out=$(jq -r -s --arg s "$s" --arg e "$e" --arg b "$branch" '[.[].workflow_runs[]? | select(.head_sha == $s and .path == ".github/workflows/releasability.yml" and (if $e == "push" then ((.event == "push" or .event == "workflow_dispatch") and .head_branch == $b) else .event == $e end))] | max_by(.id) | if . == null then "none 0 0 \($e)" else "\(if .status == "completed" then (.conclusion // "unknown") else (.status // "unknown") end) \(.id) \(.run_attempt // 0) \(.event)" end' "${rf[@]}") || out=unreadable
+                read -r st rid att ev <<<"$out"
                 case $st in
                   success)
                     [[ $rid =~ ^[1-9][0-9]*$ && $att =~ ^[1-9][0-9]*$ ]] \
                       || { echo "FAIL the Releasability run of ${names[$i]} ${s:0:12} names no run id and attempt"; exit 1; }
-                    rids[i]=$rid atts[i]=$att ;;
-                  none|queued|in_progress|pending|waiting|requested) waiting+=" ${names[$i]} ${s:0:12} ($e: '$st');" ;;
-                  *) echo "FAIL Releasability ($e): '$st' on ${names[$i]} ${s:0:12}"; exit 1 ;;
+                    rids[i]=$rid atts[i]=$att evr[i]=$ev ;;
+                  none|queued|in_progress|pending|waiting|requested) waiting+=" ${names[$i]} ${s:0:12} (${ev:-$e}: '$st');" ;;
+                  *) echo "FAIL Releasability (${ev:-$e}): '$st' on ${names[$i]} ${s:0:12}"; exit 1 ;;
                 esac
               done
               if [ -z "$waiting" ]; then
                 for i in "${!shas[@]}"; do
                   s=${shas[$i]}
                   dg[i]=$(scanof "${rids[$i]}" "${atts[$i]}") \
-                    || { echo "FAIL merge_group: the scan of ${names[$i]} ${s:0:12} (run ${rids[$i]}, attempt ${atts[$i]}) publishes no readable digest: it predates the digest, or the API failed. Scan that commit again with a new event (a re-run repeats the old workflow): push to or edit the pull request, or for main a new push; or land the entry another way (an owner bypass)"; exit 1; }
-                  echo "OK   Releasability (${evs[$i]}): success on ${names[$i]} ${s:0:12} (run ${rids[$i]}, attempt ${atts[$i]})"
+                    || { echo "FAIL merge_group: the scan of ${names[$i]} ${s:0:12} (run ${rids[$i]}, attempt ${atts[$i]}) publishes no readable digest: it predates the digest, or the API failed. Scan that commit again with a new event (a re-run repeats the old workflow): push to or edit the pull request, or for main dispatch releasability.yml on main while that commit is its tip; or land the entry another way (an owner bypass)"; exit 1; }
+                  echo "OK   Releasability (${evr[$i]}): success on ${names[$i]} ${s:0:12} (run ${rids[$i]}, attempt ${atts[$i]})"
                 done
                 read -r p0 c0 _ <<<"${dg[0]}"
                 for i in "${!shas[@]}"; do
