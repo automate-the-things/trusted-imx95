@@ -492,7 +492,13 @@ def recipe_checks(lock, header, meta_imx, meta_freescale, rep):
                         f"{value}{note}")
 
         value, s, _ = rec.get("SRC_URI")
-        if value is None:
+        if value is None and meta_freescale:
+            # Both layers were read and neither names the repository (a class
+            # or an unread include may set it): the pin is not established.
+            rep.add("FAIL", "repo", "SRC_URI is not set in the files read (the meta-imx "
+                    "bbappend and the meta-freescale recipe and its includes); the "
+                    "repository the image builds is not established")
+        elif value is None:
             rep.add("INFO", "repo", "SRC_URI is not set in the meta-imx bbappend; give "
                     "--meta-freescale to read the base recipe's")
         else:

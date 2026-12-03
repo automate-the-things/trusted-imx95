@@ -259,6 +259,13 @@ both
 only_fail "another organisation FAILs repo" repo
 check "repo names both" 1 "example.org/Org/libenclave" "example.org/Other/libenclave"
 
+new_case no-src-uri
+put "$C/mf/$RECIPE_INC" "${INC_T//SRC_URI = /DOC_URI = }"
+both
+only_fail "no SRC_URI with both layers FAILs repo" repo
+check "the missing SRC_URI is named, not left to INFO" 1 \
+	"FAIL repo: SRC_URI is not set in the files read" "SUMMARY ele-lib-pins: FAIL"
+
 new_case two-appends
 write_append "$C" "lf-$REL" "$SR"
 cp "$C/mi/$APPEND" "$C/mi/meta-imx-bsp/recipes-bsp/imx-secure-enclave/imx-secure-enclave_git.bbappend"
