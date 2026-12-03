@@ -317,6 +317,21 @@ put "$E/prefix_self.env" 'x=${x} a' 'bootcmd=${x} b'
 scan --strict --env "$E/prefix_self.env" --repo "$EMPTY"
 check "a value that expands into itself ends: UNKNOWN" 1 \
 	"UNKNOWN ahab_commit -:0 via setenv(expansion limit)" "(command not known)"
+# A for loop sets its variable to each listed word.
+put "$E/for_var.env" 'bootcmd=c=echo; for c in ahab_commit; do ${c} 1; done'
+scan --strict --env "$E/for_var.env" --repo "$EMPTY"
+check "'c=echo; for c in ahab_commit; do \${c} 1; done': UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN ahab_commit $E/for_var.env:1 via bootcmd>\${c}(value not followed)"
+put "$E/for_env.env" 'c=echo' 'bootcmd=for c in ahab_commit; do ${c} 1; done'
+scan --strict --env "$E/for_env.env" --repo "$EMPTY"
+check "a for variable over an environment variable: UNKNOWN" 1 \
+	"UNKNOWN ahab_commit $E/for_env.env:2 via bootcmd>\${c}(value not followed)"
+put "$E/for_run.env" 'c=echo' 'bootcmd=for c in ahab_commit; do run ${c}; done'
+scan --strict --env "$E/for_run.env" --repo "$EMPTY"
+check "a for variable as a run target: UNKNOWN" 1 "UNKNOWN ahab_commit $E/for_run.env:2"
+put "$E/for_echo.env" 'bootcmd=for c in a b; do echo ${c}; done'
+scan --strict --env "$E/for_echo.env" --repo "$EMPTY"
+check "a for variable only echoed: no finding" 0 "0 manual, 0 automatic, 0 unknown"
 
 # Shell forms the scan does not model are UNKNOWN, whatever else the
 # command holds: a { } group, a ( ) subshell, a function definition, a

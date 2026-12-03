@@ -754,7 +754,14 @@ def analyse(text, env=None, budget=None):
         for off, raw, _ in words:
             for m in VAR_RE.finditer(raw):
                 ev.append(("ref", m.group(1) or m.group(2), off))
-        if not words or words[0][2] == "for":
+        if not words:
+            continue
+        if words[0][2] == "for":
+            # The loop variable takes each listed word, values the scan
+            # does not follow: `c=echo; for c in ahab_commit; do ${c} 1;
+            # done` runs ahab_commit.
+            if len(words) > 1:
+                ev.append(("unset", words[1][2], words[1][0]))
             continue
         off0, w0 = words[0][0], words[0][2]
         if "$" not in w0:
