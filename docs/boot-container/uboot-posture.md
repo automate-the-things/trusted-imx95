@@ -141,11 +141,19 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    keeps the item OPEN either way.
 3. The environment items are a text reading of the hush scripts, not an
    execution. Commands are split on `;`, newlines, `&&` and `||`; a command
-   after `&&` or `||` may run or be skipped, so the walk takes both. `if`/`elif`/`else` and
-   `while`/`until` are parsed into a tree and every branch is walked: a path
+   after `&&` or `||` may run or be skipped, so the walk takes both. A
+   backslash quotes the next character, inside double quotes too. `!`, `{ }`
+   and `( )` groups run their commands in order. `if`/`elif`/`else`,
+   `while`/`until` and `for` are parsed into a tree and every branch is walked: a path
    ends at its first AHAB or unauthenticated boot command, or at `reset` or
    `poweroff`; an `if` without `else` also continues past its last condition,
-   and a loop continues past its condition. An unauthenticated boot command is
+   and a loop continues past each test of its condition (a `for` list may be
+   empty, so a `for` body may not run at all); a loop body is walked again
+   with the values its last pass set, the `for` variable holding each word
+   of its list. Syntax the walk does not follow (`case`, `select`, function
+   definitions, `break`, `continue`, `[[`, a single `|` or `&`, backtick
+   substitution) leaves every later hit uncertain and every variable
+   unknown, so the item is never CLOSED. An unauthenticated boot command is
    any hand-off to code no AHAB check covered: the commands above, a `booti`,
    `bootz` or `bootm` not on `${cntr_addr}`, `go`, `bootelf`, `bootvx`,
    `zboot`, `boota`, `bootaux`, `fastboot`, `sdp`, `cpu ... release`, `rproc

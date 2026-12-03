@@ -253,7 +253,7 @@ def bootcommand_state(text):
     if (unauth_in(text) or any(h[0] == "unauth" for h in hits)
             or any(w[0] in RAW_BOOT_CMDS and not authenticates(w) for w in cmds)):
         return "OPEN"
-    if any(w[0] == "run" or "$" in w[0] for w in cmds):
+    if any(w[0] == "run" or "$" in w[0] for w in cmds) or unsupported(text):
         return "UNKNOWN"
     return "CLOSED" if hits and past is None else "UNKNOWN"
 
@@ -261,51 +261,108 @@ def bootcommand_state(text):
 # ---- the default environment -------------------------------------------
 
 def split_raw(text):
-    """Split a hush command string on ;, newlines, && and || outside quotes:
-    [(piece, conditional)] for the stripped, non-empty pieces, keywords still
-    attached. A piece after && or || is conditional: it may be skipped."""
-    segs, cur, quote, cond = [], [], None, False
+    """Split a hush command string on ;, newlines, &&, ||, | and & outside
+    quotes: [(piece, conditional, unsupported)] for the stripped, non-empty
+    pieces, keywords still attached. A backslash quotes the next character,
+    in double quotes too (so \\" neither opens nor closes a string); single
+    quotes quote everything to the next single quote. A piece after && or ||
+    is conditional: it may be skipped. A piece on either side of a single |
+    or &, or with a backtick substitution, is unsupported: the walk does not
+    follow pipelines, background jobs or command substitution."""
+    segs, cur, quote, cond, odd = [], [], None, False, False
     i = 0
     while i < len(text):
         ch = text[i]
-        if quote:
+        if quote == "'":
             cur.append(ch)
             if ch == quote:
                 quote = None
+        elif ch == "\\" and i + 1 < len(text):
+            cur.append(text[i:i + 2])
+            i += 1
+        elif quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = None
+            elif ch == "`":
+                odd = True
         elif ch in "\"'":
             quote = ch
             cur.append(ch)
-        elif ch in ";\n" or text[i:i + 2] in ("&&", "||"):
-            segs.append(("".join(cur), cond))
-            cur = []
+        elif ch == "`":
+            odd = True
+            cur.append(ch)
+        elif ch in ";\n&|":
+            pair = text[i:i + 2] in ("&&", "||")
+            single = ch in "&|" and not pair
+            segs.append(("".join(cur), cond, odd or single))
+            cur, odd = [], single
             cond = ch in "&|"
-            if cond:
+            if pair:
                 i += 1
         else:
             cur.append(ch)
         i += 1
-    segs.append(("".join(cur), cond))
-    return [(s.strip(), c) for s, c in segs if s.strip()]
+    segs.append(("".join(cur), cond, odd))
+    return [(s.strip(), c, u) for s, c, u in segs if s.strip()]
 
 
-KEYWORD_RE = re.compile(r"^(if|then|else|elif|fi|while|until|do|done)\b\s*(.*)$", re.S)
+KEYWORD_RE = re.compile(r"^(if|then|else|elif|fi|for|while|until|do|done)\b\s*(.*)$", re.S)
+# A ! (exit status inverted), a { } group or a ( ) subshell: the commands in
+# it run in text order, so the marker is dropped like a keyword out of place.
+GROUP_RE = re.compile(r"^([!{}](?=\s|$)|[()])\s*(.*)$", re.S)
+# Syntax the walk does not follow: case, select, function definitions,
+# break and continue (a loop left part way), [[ ]] tests.
+UNSUPPORTED_RE = re.compile(r"^(?:(?:case|esac|select|function|break|continue)\b"
+                            r"|\[\[|[^\s\"'=();|&]+\s*\(\s*\))")
 
 
 def tokens(text):
-    """[('kw', keyword) | ('cmd', command) | ('ccmd', command)] in text
-    order: each piece of split_raw with the hush keywords that start it split
-    off. A 'ccmd' follows && or || and may be skipped."""
+    """[('kw', keyword) | ('for', header) | ('cmd', command) | ('ccmd',
+    command) | ('unsup', text)] in text order: each piece of split_raw with
+    the hush keywords and group markers that start it split off. A 'ccmd'
+    follows && or || and may be skipped. 'for' carries the `name in words`
+    of a for loop. 'unsup' marks syntax the walk does not follow
+    (UNSUPPORTED_RE, a pipeline, a background job, a backtick); the command
+    of a pipeline or backtick piece is kept after it."""
     out = []
-    for seg, cond in split_raw(text):
-        while True:
-            m = KEYWORD_RE.match(seg)
+    for seg, cond, odd in split_raw(text):
+        if odd:
+            out.append(("unsup", seg))
+        while seg:
+            m = KEYWORD_RE.match(seg) or GROUP_RE.match(seg)
             if not m:
                 break
-            out.append(("kw", m.group(1)))
             seg = m.group(2).strip()
-        if seg:
+            if m.group(1) == "for":
+                out.append(("for", seg))
+                seg = ""
+            else:
+                out.append(("kw", m.group(1)))
+        if seg and UNSUPPORTED_RE.match(seg):
+            out.append(("unsup", seg))
+        elif seg:
             out.append(("ccmd" if cond else "cmd", seg))
     return out
+
+
+def unsupported(text):
+    """True when a command string uses syntax the walk does not follow."""
+    return any(k == "unsup" for k, _v in tokens(text))
+
+
+def for_assign(header, env, certain):
+    """`env` with the variable of a for loop `header` (`name in words`) set
+    to one of its words. A word with a $ expansion, or no `in` list (the
+    positional parameters), may hold anything."""
+    words = shell_words(header)
+    if not words or not LOCAL_SET_RE.fullmatch(words[0][0] + "="):
+        return env_reload(env)
+    if len(words) > 1 and words[1][0] == "in" and not any(d for _w, d in words[2:]):
+        alts = [(w, True) for w, _d in words[2:]] or None
+    else:
+        alts = [(None, False)]
+    return env_assign(env, words[0][0], alts, certain)
 
 
 def split_commands(text):
@@ -319,8 +376,10 @@ def parse_hush(text):
     """The command string as a tree: ('cmd', command), ('cmd', command, True)
     for one after && or || that may be skipped, ('if', [(condition,
     body)], else-body or None) with one (condition, body) for the if and each
-    elif, and ('loop', condition, body) for while/until. A keyword out of
-    place is dropped; its commands stay in text order."""
+    elif, ('loop', condition, body, None) for while/until, ('loop',
+    commands before do (none), body, header) for a for loop, and ('unsup',
+    text) for syntax the walk does not follow. A keyword out of place is
+    dropped; its commands stay in text order."""
     toks = tokens(text)
 
     def block(i, stops):
@@ -347,10 +406,12 @@ def parse_hush(text):
                     els, i = block(i + 1, {"fi"})
                 items.append(("if", clauses, els))
                 i += 1
-            elif val in ("while", "until"):
+            elif kind == "unsup":
+                items.append(("unsup", val))
+            elif kind == "for" or val in ("while", "until"):
                 cond, i = block(i, {"do"})
                 body, i = block(i + 1, {"done"})
-                items.append(("loop", cond, body))
+                items.append(("loop", cond, body, val if kind == "for" else None))
                 i += 1
         return items, i
 
@@ -637,6 +698,9 @@ def shell_words(seg):
         if quote:
             if ch == quote:
                 quote = None
+            elif quote == '"' and ch == "\\" and seg[i + 1:i + 2] in ('"', "\\", "$", "`"):
+                i += 1
+                cur.append(seg[i])
             else:
                 dyn = dyn or (ch == "$" and quote == '"')
                 cur.append(ch)
@@ -847,16 +911,42 @@ def walk_items(items, env, chain, seen, past):
                     if e is not None:
                         out, oute = merge(out, e), env_merge(oute, ee)
             past, env = out, (env if oute is None else oute)
+        elif item[0] == "unsup":
+            past, env = False, env_reload(env)
         else:
-            h, p, ce = walk_items(item[1], env, chain, seen, past)
+            h, past, env = walk_loop(item, env, chain, seen, past)
             hits += h
-            if p is not None:
-                h, b, be = walk_items(item[2], ce, chain, seen, p)
-                hits += h
-                if b is not None:
-                    ce = env_merge(ce, be)
-            past, env = p, ce
     return hits, past, env
+
+
+def walk_loop(item, env, chain, seen, past):
+    """walk_items for a ('loop', condition, body, header) item: (hits,
+    past, env). The loop may end at every test of its condition (a for
+    loop: before each word, its list may be empty), so the walk runs past
+    the loop with what held there; the body runs again with what its last
+    pass left, until no new value or certainty appears. Eight passes
+    without that end may change anything."""
+    _kind, cond, body, header = item
+    hits, out, oute = [], None, None
+    for _round in range(8):
+        h, p, ce = walk_items(cond, env, chain, seen, past)
+        hits += h
+        if p is None:
+            break
+        out, oute = merge(out, p), env_merge(oute, ce)
+        if header is not None:
+            ce = for_assign(header, ce, True)
+        h, b, be = walk_items(body, ce, chain, seen, p)
+        hits += h
+        if b is None:
+            break
+        nxt, nenv = merge(past, b), env_merge(env, be)
+        if nxt == past and nenv == env:
+            break
+        past, env = nxt, nenv
+    else:
+        out, oute = (None if out is None else False), env_reload(oute)
+    return hits, out, (env if oute is None else oute)
 
 
 def walk_command(seg, env, chain, seen, past):
@@ -916,7 +1006,10 @@ def commands(value, env, seen=frozenset()):
     expanded with each value the variable may hold, through aliases:
     shell_words lists with leading hush assignments dropped, or None for a
     command whose name is an expansion not followed. An unset variable
-    expands to nothing: the next word is the command name."""
+    expands to nothing: the next word is the command name. A string with
+    syntax the walk does not follow (unsupported) also gives None."""
+    if unsupported(value):
+        yield None
     for seg in split_commands(value):
         words, _e = hush_locals(shell_words(seg), env, False)
         if not words:
@@ -969,8 +1062,11 @@ def wide_env(env):
         new = wide
         for name in sorted(wide):
             for v, _c in wide[name][2]:
-                for seg in split_commands(v or ""):
-                    _w, new = hush_locals(shell_words(seg), new, False)
+                for kind, seg in tokens(v or ""):
+                    if kind == "for":
+                        new = for_assign(seg, new, False)
+                    elif kind in ("cmd", "ccmd"):
+                        _w, new = hush_locals(shell_words(seg), new, False)
                 for words in commands(v or "", wide):
                     if words is None or words[0][1] or abbreviates(words[0][0]):
                         new = env_reload(new)
