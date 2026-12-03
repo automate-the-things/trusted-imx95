@@ -1,4 +1,4 @@
-# ci-template: v1.77 — canonical CI for all first-party Go repos.
+# ci-template: v1.78 — canonical CI for all first-party Go repos.
 # Local fix on top of the template since v1.54 (#159, verify 8; to send upstream): the runner-label
 # check's `# self-hosted: hardware|oversize` waiver no longer returns before the
 # fork checks; a waived job still fails when a fork head under pull_request or
@@ -10,6 +10,25 @@
 # Local fix 3 (verify 10; to send upstream): that inheritance is transitive over
 # nested local callees (a cycle or an uncalled callee counts as reachable), and
 # the status functions and the head test match case-insensitively.
+# v1.78 (2026-12-03, DS-11247, Tenant Agent order 04:47Z): the template's
+# harness scripts (testdata/*-tests.py, run through the repository's Go
+# wrappers) get a job of their own, `template-harness`, on a hosted
+# ubuntu-latest runner with python3. The toolchain image has no python3 and
+# gets none, so inside it every wrapper skipped and no CI run executed the
+# scripts. The job installs Go from go.mod with actions/setup-go and runs
+# `go test -count=1 -v` with the new CUSTOMIZE value TEMPLATE_HARNESS_TEST
+# (the wrapper package and -run pattern; `none` when the repository has no
+# wrapper; empty fails) and with CI_REQUIRE_PYTHON3=1. Under that flag a
+# wrapper that finds no python3 fails instead of skipping (t.Fatalf in place
+# of t.Skipf; README.md, "Template harness wrappers"). The job also fails
+# when python3 is missing on the runner, when the output still reports a
+# python3 skip (a wrapper that does not read the flag yet), and when the
+# pattern matched no test. It runs where the image job runs (verdict `run`,
+# not docs-only) and CI Gate checks it as `code`. The other jobs still run
+# the wrappers in the toolchain image, where they skip as before, so nothing
+# runs twice. testdata/template-harness-tests.py holds the cases. A
+# repository adopts v1.78 in one CI-file PR that sets TEMPLATE_HARNESS_TEST
+# and makes its wrappers read CI_REQUIRE_PYTHON3.
 # v1.77 (2026-12-02, owner order 21:45Z via the Tenant Agent at 21:51Z): the
 # toolchain image cache on github.com, with no new credential. The new
 # workflow toolchain-image.yml (v1, ships beside this file) runs on a push to
@@ -50,6 +69,19 @@
 # `workflows`), and on every other event as before; a diff that cannot be read
 # runs it. The handbook's Docs Gate also runs ci-gate-cancel-tests.py,
 # concurrency-group-tests.py and job-output-handoff-tests.py, which no CI ran.
+# v1.74 (2026-12-02, owner decision ruling 1744, Tenant Agent order 17:34Z
+# item 409): trivy and govulncheck stay off the PR run (v1.42 moved them to
+# scans.yml, which runs them nightly on main), with one exception: a
+# pull_request run whose diff changes a go.mod or go.sum runs govulncheck in
+# the lint job, step `govulncheck (go.mod or go.sum changed, v1.74)`, with
+# the network (IN_IMAGE_NETWORK=bridge) for the vulnerability database.
+# Preflight's diff step sets the new output `gomod`: true on such a PR, and
+# true on any PR whose diff cannot be read; false on every other event, which
+# the scheduled scans cover. On such a PR the gate reads the vulnerability
+# database, so it is not hermetic there (v1.42); every other PR stays
+# hermetic. CodeQL runs from codeql.yml (codeql-template v1.0, ships beside
+# this file) on a push to main and once a week, never on a pull request.
+# gitleaks and gosec stay on the PR.
 # v1.73 (2026-12-02, Tenant Agent order 17:34Z, item 408; ruling 1744):
 # under the merge queue (repository variable CI_MERGE_QUEUE `true`) CI Gate
 # skips a draft pull request's run instead of reporting it: the job's `if:`
@@ -64,6 +96,22 @@
 # needs no change: a draft's run has no `Report a held run (v1.70)` step, so
 # it is not restarted, and the run that marking it ready starts is the
 # head's own. testdata/ci-gate-cancel-tests.py G18-G21 hold the cases.
+# v1.72 (2026-12-02, ruling 1744 item 405, Tenant Agent order 17:34Z): a
+# push to main on github.com skips its test jobs when a green merge_group
+# run exists for the same commit. The schedule
+# guard's v1.30 tree proof was forge-only; on github.com it now reads this
+# workflow's successful merge_group runs on the push's SHA (the merge queue
+# moves main to the commit its run tested) and takes the newest whose CI
+# Gate and Integration jobs all succeeded. Verdict `proven` skips lint,
+# image, lint-gates, integration and soak, and CI Gate passes on the skips
+# as before. Any read that fails, or no such run, leaves `run`: the full
+# tier runs (fail open). The nightly full run is the existing schedule
+# (`0 4 * * *`), which is never proven, so main's full tier still runs
+# every night. testdata/main-proof-tests.py P1-P11 run the guard.
+# LOCAL CHANGE (#178): this repository keeps its own github.com tree proof
+# (proof() in the schedule guard, from the merge queue's merge_group runs,
+# polling the queue run of the pushed commit until it completes) in place of
+# the template's mgproof, so GH_RUNS_API, GH_REPO_API and mgproof are absent.
 # v1.70 (2026-12-01, the Codex review of go-xkms PR #2518, P1 on v1.67's
 # CI Gate): a held run passed CI Gate whatever CI_MERGE_QUEUE said, so where
 # main requires no merge queue an approved PR carrying a hold could merge
@@ -1389,6 +1437,15 @@ env:
   # host, device, address or account; the internal names are checked by the
   # `Releasability (private patterns)` step from the private pattern file.
   RELEASABILITY_TEST: ""
+  # v1.78 (DS-11247): the `go test` arguments of the repository's template
+  # harness wrappers, the Go tests that run testdata/*-tests.py with python3:
+  # the package and a -run pattern (for example
+  # `./test/buildgates -run 'TemplateScripts|RunnerLabels|RunnerSelect'`).
+  # The template-harness job runs them on a hosted runner with
+  # CI_REQUIRE_PYTHON3=1. CUSTOMIZE: `none` when the repository has no
+  # wrapper; empty fails the job, so an upgrade cannot drop the harness
+  # silently.
+  TEMPLATE_HARNESS_TEST: "none"   # CUSTOMIZE: no go.mod and no Go wrapper here; the template suites run through test/*_test.sh
   # v1.54 (ruling 1137): HOSTED_JOBS_PER_REPO and HOSTED_QUEUE_GRACE_SECONDS
   # (v1.48) are removed; the limits of `Balanced runner pool (ruling 1137)`
   # are the repository variables CI_HOSTED_SHARE, CI_SELF_HOSTED_BIGDISK and
@@ -1519,6 +1576,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
       lint_gates: ${{ steps.diff.outputs.lint_gates }}   # v1.30
+      gomod: ${{ steps.diff.outputs.gomod }}             # v1.74: the PR changes a go.mod or go.sum
       secure_world: ${{ steps.diff.outputs.secure_world }}   # trusted-imx95
       integration_paths: ${{ steps.diff.outputs.integration_paths }}   # v1.76
       verdict: ${{ steps.guard.outputs.verdict }}
@@ -1732,9 +1790,10 @@ jobs:
             if { [ -n "$JOB_TOKEN" ] && proof "$JOB_TOKEN"; } || { [ -n "$BOT" ] && proof "$BOT"; }; then
               if [ -n "$PROOF" ]; then
                 verdict=proven
-                echo "::notice::this tree already has a green full tier in run $PROOF: the bigdisk jobs skip, and CI Gate passes on it"
+                echo "::notice::this commit already has a green full tier in run $PROOF: the test jobs skip, and CI Gate passes on it"
               fi
             else
+              PROOF=
               echo "::warning::the tree proof could not be read: the full tier runs"
             fi
           fi
@@ -2059,11 +2118,20 @@ jobs:
           # changed files all miss INTEGRATION_PATTERN; any doubt (the diff
           # unread or empty) runs Integration.
           secure_world=true   # trusted-imx95
-          docs_only=false lint_gates=true integration_paths=true
+          docs_only=false lint_gates=true gomod=false integration_paths=true
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then
             if files=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$files" ]; then
               printf '%s\n' "$files" | grep -qE "$INTEGRATION_PATTERN" || integration_paths=false
               printf '%s\n' "$files"
+            fi
+          fi
+          # v1.74: gomod is true on a PR whose diff changes a go.mod or go.sum,
+          # ci:full or not, and on a PR whose diff cannot be read.
+          if [ "$EVENT" = pull_request ]; then
+            if ! names=$(git diff --name-only --no-renames "$BASE...$HEAD"); then
+              gomod=true
+            elif printf '%s\n' "$names" | grep -qE '(^|/)go\.(mod|sum)$'; then
+              gomod=true
             fi
           fi
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" != true ]; then
@@ -2084,10 +2152,11 @@ jobs:
           if [ "$EVENT" = pull_request ] && wf=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$wf" ]; then
             printf '%s\n' "$wf" | grep -q '^\.github/workflows/' || workflows=false
           fi
-          echo "docs only: $docs_only; lint-gates: $lint_gates; workflows changed: $workflows"
+          echo "docs only: $docs_only; lint-gates: $lint_gates; workflows changed: $workflows; go.mod or go.sum changed: $gomod"
           echo "integration paths: $integration_paths; secure-world: $secure_world"
           {
             echo "docs_only=$docs_only"
+            echo "gomod=$gomod"
             echo "integration_paths=$integration_paths"
             echo "lint_gates=$lint_gates"
             echo "secure_world=$secure_world"
@@ -2686,6 +2755,9 @@ jobs:
           }
           LITERAL_SELECT_OK = {
               "github.server_url == 'https://github.com' && 'ubuntu-latest' || 'bigdisk'",
+              # CUSTOMIZE (v1.78): the template-harness job's hosted line, exactly
+              # (ubuntu-latest on github.com, batch elsewhere; neither is `release`).
+              "github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch'",
           }
           COND_OK = {
               "github.event_name == 'push' && github.ref == 'refs/heads/main'",
@@ -2720,9 +2792,10 @@ jobs:
           # CI_FULL_TIER's fast pull request tier.
           # v1.68-v1.69: it moves again with the queue label that replaces the
           # pool label on merge_group and needs-owner as the only hold label.
-          # LOCAL CHANGE (#178): it moves with the github.com tree proof.
+          # LOCAL CHANGE (#178): it moves with the github.com tree proof, and
+          # with v1.74's `gomod` output and v1.78's TEMPLATE_HARNESS_TEST.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "a5e6d9ef71b046cd0586b5c5cd6f9e8246617f8fdfeacea772b4ea53740d59df"
+          PRODUCER_SHA256 = "2aded7b98e7c0083c3e2be27448c478b9adf3851ebde0c3016997ec4cc2bb1fb"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
@@ -3487,6 +3560,20 @@ jobs:
       - name: make gosec (PR tier)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make gosec GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+
+      # v1.74 (ruling 1744, item 409): govulncheck runs on a pull request
+      # only when its diff changes a go.mod or go.sum (preflight output
+      # `gomod`), so a requirement change is checked before it merges; the
+      # nightly scans.yml covers main. It reads the vulnerability database,
+      # so the stage gets the network. gosec and govulncheck read the tag
+      # list with commas (devops.md §8).
+      - name: govulncheck (go.mod or go.sum changed, v1.74)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' && needs.preflight.outputs.gomod == 'true' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        run: |
+          tags=$(printf '%s' "$GO_BUILD_TAGS" | tr -s ' ' ',')
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "govulncheck -tags '$tags' ./..."
 
       # v1.42 (ruling 742 (1)): `Base commit for deps-check (ruling 640)` and
       # `make deps-check` left this job. deps-check reads the module proxy and
@@ -4961,6 +5048,89 @@ jobs:
           sys.exit(1)
           PY
 
+  # v1.78 (DS-11247, Tenant Agent order 2026-12-03 04:47Z): the template's
+  # harness scripts, through the repository's Go wrappers, on a hosted
+  # ubuntu-latest runner, which has python3. The toolchain image has none
+  # and gets none, so the wrappers skip there; CI_REQUIRE_PYTHON3=1 turns
+  # that skip into a failure here. Off github.com it runs on `batch`. It
+  # runs where the image job runs and CI Gate checks it as `code`.
+  template-harness:
+    name: Template Harness [hosted, python3]
+    needs: [preflight]
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}   # v1.78: hosted on every event, python3 on the runner
+    if: ${{ needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' }}
+    timeout-minutes: 15       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
+    permissions:
+      contents: read
+    env:
+      CI_REQUIRE_PYTHON3: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # As in every job that builds: the forge credentials, then the LAN
+      # addresses, are masked before the first build step. On a hosted
+      # runner both find nothing to mask; off github.com the job is on a pool.
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      - name: Mask the LAN addresses
+        env:
+          # As in the other jobs (v1.53): the guarded secret, empty on a
+          # GitHub-hosted runner, so a pool host masks the registry name.
+          CI_IMAGE_REGISTRY: ${{ runner.environment != 'github-hosted' && secrets.CI_IMAGE_REGISTRY || '' }}
+        run: scripts/ci-mask-lan.sh
+
+      # CUSTOMIZE: this repository has no go.mod and no Go wrapper
+      # (TEMPLATE_HARNESS_TEST is none), so setup-go, which reads
+      # go-version-file: go.mod, runs only when a wrapper is named.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: ${{ runner.environment != 'self-hosted' }}
+        if: env.TEMPLATE_HARNESS_TEST != 'none'
+
+      - name: Template harness (python3 required)
+        run: |
+          set -u
+          if [ -z "${TEMPLATE_HARNESS_TEST}" ]; then
+            echo "::error::TEMPLATE_HARNESS_TEST is empty: set it to the template harness wrappers' go test arguments (package and -run pattern), or to none when the repository has no wrapper (ci-template v1.78)"
+            exit 1
+          fi
+          if [ "${TEMPLATE_HARNESS_TEST}" = none ]; then
+            echo "Template harness: none in this repository (TEMPLATE_HARNESS_TEST=none)"
+            exit 0
+          fi
+          if ! command -v python3 >/dev/null 2>&1; then
+            echo "::error::python3 is not on this runner; the template harness scripts need it and CI_REQUIRE_PYTHON3=1 allows no skip"
+            exit 1
+          fi
+          python3 --version
+          log="${RUNNER_TEMP:-/tmp}/template-harness.log"
+          set -o pipefail
+          rc=0
+          eval "go test -count=1 -v ${TEMPLATE_HARNESS_TEST}" 2>&1 | tee "$log" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::the template harness failed (go test exit $rc)"
+            exit 1
+          fi
+          if grep -qiE 'python3? (not found|missing|is not|absent)|no python3' "$log"; then
+            echo "::error::a template harness wrapper skipped for want of python3 although CI_REQUIRE_PYTHON3=1; make it read the flag (t.Fatalf in place of t.Skipf, ci-template v1.78)"
+            exit 1
+          fi
+          if grep -q 'no tests to run' "$log" || ! grep -q '^--- PASS' "$log"; then
+            echo "::error::TEMPLATE_HARNESS_TEST ran no test; its -run pattern matches no wrapper"
+            exit 1
+          fi
+          echo "Template harness: $(grep -c '^--- PASS' "$log") wrapper test(s) passed with python3"
+
   # v1.35.2 (Tenant Agent m2577): the commit signature gate is not a job of
   # this workflow. It is signatures.yml, on pull_request_target, so it runs
   # from the base branch and a pull request cannot edit the script that
@@ -5419,7 +5589,7 @@ jobs:
     # CUSTOMIZE: the repo's job list. Add every CUSTOMIZE job here AND as a
     # check line below; remove none of the template's jobs. v1.30: lint
     # joins; publish-images is the one job outside the gate (see its comment).
-    needs: [preflight, row, lint, history-scan, system-manager-build, secure-world-build, releasability, image, coverage, coverage-fan-in, lint-gates, integration, soak]   # v1.34; v1.35.2 signatures.yml; v1.55 row
+    needs: [preflight, row, lint, history-scan, system-manager-build, secure-world-build, releasability, image, coverage, coverage-fan-in, lint-gates, integration, soak, template-harness]   # v1.34; v1.35.2 signatures.yml; v1.55 row; v1.78 template-harness
     steps:
       # v1.70 (the Codex review of go-xkms #2518): a held pull request run (a
       # draft, a conflict with the base, or a hold label; only a pull_request
@@ -5537,4 +5707,5 @@ jobs:
           check lint-gates  "${{ needs.lint-gates.result }}" scoped
           check integration "${{ needs.integration.result }}" full   # v1.67: the full tier
           check soak        "${{ needs.soak.result }}" nightly
+          check template-harness "${{ needs.template-harness.result }}" code   # v1.78
           exit $BAD
