@@ -43,6 +43,7 @@ passwd = ["root:x:0:0:root:/root:/bin/sh",
 shadow = ["root:*:20000:0:99999:7:::", "daemon:*:20000:0:99999:7:::", "xkmsd:!:20000::::::"]
 group = ["root:x:0:", "daemon:x:1:", "xkmsd:x:999:"]
 entries = {}
+unread = None
 
 
 def d(p, mode=0o755, uid=0, gid=0):
@@ -339,12 +340,32 @@ for mut in muts:
             sys.exit(f"mk.py: unknown xkms-link {arg}")
     elif name == "no-xkmsd":
         del entries["usr/bin/xkmsd"]
+    elif name == "unread":
+        # arg: shadow-big, shadow-link or passwd-big. root's password field
+        # is empty in each: an account file the audit could not read must
+        # not read as "locked".
+        shadow[0] = "root::20000:0:99999:7:::"
+        if arg in ("shadow-big", "passwd-big"):
+            pad = ["pad%05d:*:20000:0:99999:7:::" % i for i in range(40000)]
+            if arg == "shadow-big":
+                shadow.extend(pad)
+            else:
+                passwd.extend(p.replace(":*:20000:0:99999:7:::", ":x:2000:2000::/:/sbin/nologin")
+                              for p in pad)
+        elif arg != "shadow-link":
+            sys.exit(f"mk.py: unknown unread {arg}")
+        unread = arg
     else:
         sys.exit(f"mk.py: unknown mutation {mut}")
 
 f("etc/passwd", ("\n".join(passwd) + "\n").encode())
 f("etc/shadow", ("\n".join(shadow) + "\n").encode(), 0o400)
 f("etc/group", ("\n".join(group) + "\n").encode())
+if unread == "shadow-link":
+    # etc/shadow links to a name the audit does not keep whole.
+    d("usr/share")
+    entries["usr/share/shadow-base"] = entries.pop("etc/shadow")
+    ln("etc/shadow", "../usr/share/shadow-base")
 
 mode = {"gz": "w:gz", "xz": "w:xz", "bz2": "w:bz2"}.get(out.rsplit(".", 1)[-1], "w")
 with tarfile.open(out, mode, format=tarfile.PAX_FORMAT) as tf:
@@ -412,6 +433,24 @@ audit --tar "$TMP_ROOT/bad-ids.tar"
 check "a uid or gid that is not a decimal number fails as malformed" 1 \
 	"FAIL accounts: /etc/passwd line 4 is malformed" "FAIL accounts: /etc/passwd line 5 is malformed" \
 	"FAIL accounts: /etc/passwd line 6 is malformed" "FAIL accounts: /etc/group line 4 is malformed"
+# An account file in the archive whose contents were not read is unknown, not
+# empty: root's empty password field behind it must not read as locked.
+mk shadow-big.tar unread=shadow-big
+audit --tar "$TMP_ROOT/shadow-big.tar"
+check "a shadow file larger than the audit reads fails, its password fields unknown" 1 \
+	"FAIL accounts: /etc/shadow: /etc/shadow not read (larger than 1048576 bytes" \
+	"the accounts and password fields it holds are unknown" "SUMMARY rootfs-audit: FAIL"
+[[ $OUT == *"root password locked"* ]] && fail "an unread shadow file reads as root locked" "$OUT"
+mk shadow-link.tar unread=shadow-link
+audit --tar "$TMP_ROOT/shadow-link.tar"
+check "a shadow file reached through a link to a name the audit does not keep fails" 1 \
+	"FAIL accounts: /etc/shadow: /usr/share/shadow-base not read" "SUMMARY rootfs-audit: FAIL"
+mk passwd-big.tar unread=passwd-big
+audit --tar "$TMP_ROOT/passwd-big.tar"
+check "a passwd file larger than the audit reads fails as unread, not as missing" 1 \
+	"FAIL accounts: /etc/passwd: /etc/passwd not read (larger than 1048576 bytes" \
+	"FAIL ownership: no /etc/passwd or /etc/group to resolve owners against"
+[[ $OUT == *"no /etc/passwd in the archive"* ]] && fail "an unread passwd file reads as missing" "$OUT"
 # No password field, hash or anything derived from one is printed: a marker
 # built at run time sits in each and appears nowhere in the output.
 MARK="m${RANDOM}x$$"

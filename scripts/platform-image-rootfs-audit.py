@@ -308,6 +308,27 @@ def text(members, path):
     return m.data.decode("utf-8", "replace")
 
 
+def file_text(members, path):
+    """The file at path as (text, None); (None, None) when nothing is at
+    path; (None, why) when something is there whose contents the audit does
+    not know: a link that resolves to nothing or loops, something that is not
+    a regular file, or a regular file whose bytes were not kept (larger than
+    SMALL_MAX, a hard link to a file not kept, or reached through a link to a
+    name want_whole() does not keep)."""
+    final, err, seen = walk(members, path)
+    if final is None:
+        if not any(members[s].kind == "sym" for s in seen):
+            return None, None
+        return None, err
+    m = members[final]
+    if m.kind != "reg":
+        return None, f"{show(final)} is not a regular file"
+    if m.data is None:
+        return None, (f"{show(final)} not read (larger than {SMALL_MAX} bytes, a hard link to a file "
+                      "not kept, or reached through a link to a name the audit does not keep)")
+    return m.data.decode("utf-8", "replace"), None
+
+
 class Report:
     def __init__(self):
         self.failed = False
@@ -394,13 +415,25 @@ class Accounts:
     malformed line is reported by file and line number only."""
 
     def __init__(self, members):
-        entry_text = text(members, "etc/passwd")
-        groups_text = text(members, "etc/group")
+        # unread: {shown path: why} for each of the three files that is in
+        # the archive but whose contents are not known (file_text). An
+        # unread etc/shadow leaves the class of every x entry unknown, never
+        # "locked".
+        self.unread = {}
+        entry_text, why = file_text(members, "etc/passwd")
+        if why is not None:
+            self.unread["/etc/passwd"] = why
+        groups_text, why = file_text(members, "etc/group")
+        if why is not None:
+            self.unread["/etc/group"] = why
+        shadow_text, why = file_text(members, "etc/shadow")
+        if why is not None:
+            self.unread["/etc/shadow"] = why
         self.have_entries = entry_text is not None
         self.have_groups = groups_text is not None
         self.malformed = []  # (file, line number), for the report
         shadow_kinds = {}  # account name -> field_class literal, from etc/shadow
-        for n, line in lines_of(text(members, "etc/shadow")):
+        for n, line in lines_of(shadow_text):
             entry = split_entry(line)
             if entry is None:
                 self.malformed.append(("/etc/shadow", n))
@@ -416,7 +449,7 @@ class Accounts:
                 continue
             name, kind, rest = entry
             if kind == "x":
-                kind = shadow_kinds.get(name, "locked")
+                kind = "unknown" if "/etc/shadow" in self.unread else shadow_kinds.get(name, "locked")
             self.entries.append((name, uid, gid, kind, rest[4]))
         self.uids = {u[1] for u in self.entries}
         self.gids = set()
@@ -459,8 +492,11 @@ def check_accounts(rep, acc, profile):
     # never the field (Accounts keeps nothing of it).
     c = "accounts"
     rep.start()
+    for where, why in sorted(acc.unread.items()):
+        rep.line("FAIL", c, f"{where}: {why}: the accounts and password fields it holds are unknown")
     if not acc.have_entries:
-        rep.line("FAIL", c, "no /etc/passwd in the archive")
+        if "/etc/passwd" not in acc.unread:
+            rep.line("FAIL", c, "no /etc/passwd in the archive")
         return
     for where, n in acc.malformed:
         rep.line("FAIL", c, f"{where} line {n} is malformed")
