@@ -399,6 +399,29 @@ while IFS= read -r line; do printf '%s\n' "$line"; done <"$T/lazy.config" >>"$T/
 run python3 "$CHECK" --kconfig "$T/builtin-force.config" --cmdline-string 'console=ttyLP0'
 check "a forced built-in iommu.strict=1 is strict" 0 \
 	"PASS dma-strict: strict invalidation: iommu.strict=1 on the command line"
+# CONFIG_CMDLINE_EXTEND appends the built-in line to the boot loader's: the joined line decides.
+printf '%s\n' 'CONFIG_CMDLINE="iommu.strict=1"' 'CONFIG_CMDLINE_EXTEND=y' >"$T/builtin-extend.config"
+while IFS= read -r line; do printf '%s\n' "$line"; done <"$T/lazy.config" >>"$T/builtin-extend.config"
+run python3 "$CHECK" --kconfig "$T/builtin-extend.config" --cmdline-string 'console=ttyLP0'
+check "an appended built-in iommu.strict=1 is strict" 0 \
+	"PASS dma-strict: strict invalidation: iommu.strict=1 on the command line"
+run python3 "$CHECK" --kconfig "$T/builtin-extend.config" --cmdline-string 'console=ttyLP0 -- iommu.strict=1'
+check "an appended built-in iommu.strict=1 after the boot loader's -- goes to init and fails" 1 \
+	"INFO cmdline-extend: CONFIG_CMDLINE's iommu.strict does not reach the kernel" \
+	"FAIL dma-strict: lazy invalidation is the effective default"
+run python3 "$CHECK" --kconfig "$T/builtin-extend.config" --cmdline-string 'console=ttyLP0 dyndbg="file'
+check "an appended built-in iommu.strict=1 after the boot loader's open quote exits 2" 2 \
+	"kernel command line: unterminated double quote"
+pad=
+while [ ${#pad} -lt 2040 ]; do pad=${pad}0123456789; done
+run python3 "$CHECK" --kconfig "$T/builtin-extend.config" --cmdline-string "console=ttyLP0 pad=$pad"
+check "an appended built-in iommu.strict=1 past the 2048-byte buffer fails" 1 \
+	"INFO cmdline-extend: CONFIG_CMDLINE's iommu.strict does not reach the kernel" \
+	"FAIL dma-strict: lazy invalidation is the effective default"
+run python3 "$CHECK" --kconfig "$T/builtin-extend.config"
+check "an appended built-in iommu.strict=1 with no boot loader line checked fails" 1 \
+	"INFO cmdline-extend: CONFIG_CMDLINE's iommu.strict is not counted" \
+	"FAIL dma-strict: lazy invalidation is the effective default"
 
 kconf garbled 'CONFIG_NR_CPUS=512' 'CONFIG_NR_CPUS 512'
 run python3 "$CHECK" --kconfig "$T/garbled.config"

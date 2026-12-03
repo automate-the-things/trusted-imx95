@@ -462,21 +462,28 @@ def split_cmdline(text):
     return args
 
 
-def check_cmdline(text, source, report):
-    """Check the command line; return its effective iommu.strict (the last one
-    the kernel accepts) as True or False, or None when it sets none."""
-    report.line("INFO", "cmdline-source", source)
-    bad = 0
+def cmdline_strict(text):
+    """The command line's effective iommu.strict (the last one the kernel
+    accepts) as True or False, or None when it sets none."""
     strict = None
     for arg in split_cmdline(text):
         name, eq, value = arg.partition("=")
         # The kernel's parameq: names are case-sensitive and only "-" and "_"
         # are equivalent, so IOMMU.STRICT=1 is not iommu.strict and sets
         # nothing (it goes to init).
+        if name.replace("-", "_") == "iommu.strict" and kbool(value if eq else None) is not None:
+            strict = kbool(value if eq else None)
+    return strict
+
+
+def check_cmdline(text, source, report):
+    """Check the command line; return cmdline_strict(text)."""
+    report.line("INFO", "cmdline-source", source)
+    bad = 0
+    for arg in split_cmdline(text):
+        name, eq, value = arg.partition("=")
         key = name.replace("-", "_")
         val = value if eq else None
-        if key == "iommu.strict" and kbool(val) is not None:
-            strict = kbool(val)
         for param, failing, why in CMDLINE_FAILS:
             if key == param.replace("-", "_") and failing(val):
                 report.line("FAIL", "cmdline", f"{arg}: {why}")
@@ -487,7 +494,7 @@ def check_cmdline(text, source, report):
                 report.line("INFO", "cmdline", f"{arg}")
     if not bad:
         report.line("PASS", "cmdline", "no argument turns the SMMU off, into passthrough or into lazy invalidation")
-    return strict
+    return cmdline_strict(text)
 
 
 # ------------------------------------------------------------- kernel config
@@ -524,8 +531,12 @@ def kconfig_string(value):
     return re.sub(r'\\(.)', r'\1', value[1:-1])
 
 
-def check_kconfig(path, report, strict_arg=None, cmdline_checked=False):
-    """strict_arg: the command line's effective iommu.strict (None: unset)."""
+COMMAND_LINE_SIZE = 2048  # arch/arm64/include/uapi/asm/setup.h
+
+
+def check_kconfig(path, report, strict_arg=None, cmdline_checked=False, loader=None):
+    """strict_arg: the command line's effective iommu.strict (None: unset).
+    loader: the boot loader's command line text, or None when not known."""
     symbols = load_kconfig(path)
 
     def shown(sym):
@@ -549,17 +560,33 @@ def check_kconfig(path, report, strict_arg=None, cmdline_checked=False):
     # line overrides that. Lazy invalidation leaves a device reaching unmapped
     # pages until the next flush, as iommu.strict=0 does (#309).
     # The built-in command line is part of the kernel's command line too.
-    # CONFIG_CMDLINE_FORCE replaces the boot loader's with it; CONFIG_CMDLINE_EXTEND
-    # appends it, so its iommu.strict comes last; otherwise (CMDLINE_FROM_BOOTLOADER)
-    # it is used only when the boot loader passes none, which this check cannot
-    # see, so there only its lazy setting counts (fail closed).
+    # CONFIG_CMDLINE_FORCE replaces the boot loader's with it. CONFIG_CMDLINE_EXTEND
+    # appends " " and it to the boot loader's line in a buffer of COMMAND_LINE_SIZE
+    # (early_init_dt_scan_chosen, drivers/of/fdt.c), so the joined line decides: a
+    # "--" in the boot loader's line hands the built-in arguments to init, and a
+    # boot loader's line that fills the buffer cuts them off. (An open quote is
+    # already an input error.) With
+    # the boot loader's line unknown, a built-in iommu.strict=1 is not counted.
+    # Otherwise (CMDLINE_FROM_BOOTLOADER) it is used only when the boot loader
+    # passes none, which this check cannot see, so there only its lazy setting
+    # counts (fail closed).
     builtin = kconfig_string(symbols.get("CMDLINE"))
     if builtin:
         builtin_strict = check_cmdline(builtin, "CONFIG_CMDLINE of --kconfig", report)
         if symbols.get("CMDLINE_FORCE") == "y":
             strict_arg, cmdline_checked = builtin_strict, True
-        elif builtin_strict is not None and (symbols.get("CMDLINE_EXTEND") == "y" or builtin_strict is False):
+        elif symbols.get("CMDLINE_EXTEND") == "y" and loader is not None:
+            joined = (loader + " " + builtin)[:COMMAND_LINE_SIZE - 1]
+            strict_arg, cmdline_checked = cmdline_strict(joined), True
+            if builtin_strict is not None and strict_arg is not builtin_strict:
+                report.line("INFO", "cmdline-extend",
+                            f"CONFIG_CMDLINE's iommu.strict does not reach the kernel: the boot loader's line "
+                            f"hands it to init after \"--\", or fills the {COMMAND_LINE_SIZE}-byte buffer")
+        elif builtin_strict is False:
             strict_arg, cmdline_checked = builtin_strict, True
+        elif builtin_strict and symbols.get("CMDLINE_EXTEND") == "y":
+            report.line("INFO", "cmdline-extend",
+                        "CONFIG_CMDLINE's iommu.strict is not counted: the boot loader's line it is appended to is not checked")
     if strict_arg is not None:
         effective, why = strict_arg, f"iommu.strict={int(strict_arg)} on the command line"
     else:
@@ -612,23 +639,26 @@ def main(argv):
     report = Report()
     try:
         nodes = check_tree(args.dt_dir, report) if args.dt_dir is not None else {}
-        strict_arg, cmdline_checked = None, True
+        strict_arg, cmdline_checked, loader = None, True, None
         if args.cmdline_string is not None:
-            strict_arg = check_cmdline(args.cmdline_string, "--cmdline-string", report)
+            loader = args.cmdline_string
+            strict_arg = check_cmdline(loader, "--cmdline-string", report)
         elif args.cmdline is not None:
             try:
                 with open(args.cmdline, encoding="utf-8") as f:
                     text = f.read()
             except (OSError, UnicodeDecodeError) as err:
                 raise InputError(f"--cmdline {args.cmdline}: {err}") from err
-            strict_arg = check_cmdline(text.rstrip("\0\n"), f"--cmdline {args.cmdline}", report)
+            loader = text.rstrip("\0\n")
+            strict_arg = check_cmdline(loader, f"--cmdline {args.cmdline}", report)
         elif "/chosen" in nodes and nodes["/chosen"].string("bootargs") is not None:
-            strict_arg = check_cmdline(nodes["/chosen"].string("bootargs"), "/chosen/bootargs of --dt-dir", report)
+            loader = nodes["/chosen"].string("bootargs")
+            strict_arg = check_cmdline(loader, "/chosen/bootargs of --dt-dir", report)
         else:
             cmdline_checked = False
             report.line("INFO", "cmdline-source", "none: no --cmdline, --cmdline-string or /chosen/bootargs; the command line is not checked")
         if args.kconfig is not None:
-            check_kconfig(args.kconfig, report, strict_arg, cmdline_checked)
+            check_kconfig(args.kconfig, report, strict_arg, cmdline_checked, loader)
     except InputError as err:
         print(f"dma-posture-check: {err}", file=sys.stderr)
         return 2
