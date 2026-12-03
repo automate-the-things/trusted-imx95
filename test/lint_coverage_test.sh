@@ -3,7 +3,10 @@
 # lists lint-shell and lint-python check) names every shell and Python script
 # git tracks, and no file git does not track. A shell script is a .sh file or a
 # file whose #! line names sh, bash or dash; a Python script is a .py file or a
-# file whose #! line names python. Offline; temp files only.
+# file whose #! line names python. On scratch repositories it also checks that
+# the Makefile's lists follow git ls-files, that a list dropping one tracked
+# script is reported, and that the lint targets fail without git. Offline; temp
+# files only.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -112,13 +115,13 @@ gaps=$(coverage_gaps "$ROOT" "$expected" "$listed")
 if [ -z "$gaps" ]; then
 	pass "make lint-files names every tracked script, and only tracked files"
 else
-	fail "make lint-files names every tracked script, and only tracked files" "$(printf '%s\n' "$gaps" "(widen SH_SCRIPTS or PY_SCRIPTS in the Makefile, or add the file to excluded() here with its reason)")"
+	fail "make lint-files names every tracked script, and only tracked files" "$(printf '%s\n' "$gaps" "(the Makefile's LINT_CLASSIFY and kind() here disagree: fix the one that is wrong, or add the file to excluded() here and to LINT_CLASSIFY with its reason)")"
 fi
 
 # The scripts #342 found unlinted are listed.
 for want in 'SH platform-image/recipes-security/optee/trusted-imx95-tee-nv/tee-data-mount' \
 	'SH platform-image/recipes-security/xkmsd/files/xkmsd-build.sh' \
-	'SH scripts/device-lifecycle/collect-evidence.sh' \
+	'SH scripts/device-lifecycle/collect-evidence.sh' 'SH hsm-self-defence/a55/detector-collect.sh' \
 	'PY scripts/ahab/srk-hash.py' 'PY test/ci-proven-sim.py' \
 	'PY test/device_lifecycle/bundle_fixture.py' 'PY test/testdata/runner-select-tests.py'; do
 	found=
@@ -166,6 +169,64 @@ done
 count=0
 while IFS= read -r l; do [ -z "$l" ] || count=$((count + 1)); done <<<"$gaps"
 if [ "$count" -eq 3 ]; then pass "exactly three gaps in the scratch tree"; else fail "exactly three gaps in the scratch tree" "gaps: $gaps"; fi
+
+# --- the Makefile's own lists on a scratch repository --------------------------
+# The same scratch scripts, with this Makefile and the pin file it includes:
+# make lint-files must name exactly what the classifier above finds, a new
+# directory and a #! script without a suffix included, with no list to edit.
+s2=$TMP_ROOT/scratch-make
+cp -R "$s" "$s2"
+rm -rf "$s2/.git"
+mkdir -p "$s2/scripts"
+cp "$ROOT/Makefile" "$s2/Makefile"
+cp "$ROOT/scripts/tool-pins.sh" "$s2/scripts/tool-pins.sh"
+git -C "$s2" init -q
+git -C "$s2" add Makefile scripts tools bin/rescue bin/perlish bin/notbash etc .github lib py README
+tracked_scripts "$s2" >"$TMP_ROOT/s2.expected"
+if make -s --no-print-directory -C "$s2" lint-files >"$TMP_ROOT/s2.listed" 2>"$TMP_ROOT/s2.err"; then
+	pass "make lint-files runs on the scratch repository"
+else
+	fail "make lint-files runs on the scratch repository" "$(<"$TMP_ROOT/s2.err")"
+fi
+LC_ALL=C sort "$TMP_ROOT/s2.listed" >"$TMP_ROOT/s2.listed.sorted"
+if cmp -s "$TMP_ROOT/s2.expected" "$TMP_ROOT/s2.listed.sorted"; then
+	pass "the Makefile lists the scratch repository's scripts, and only them"
+else
+	fail "the Makefile lists the scratch repository's scripts, and only them" "listed: $(tr '\n' ',' <"$TMP_ROOT/s2.listed.sorted") expected: $(tr '\n' ',' <"$TMP_ROOT/s2.expected")"
+fi
+for want in 'SH bin/rescue' 'SH tools/new/thing.sh' 'PY py/tool'; do
+	found=
+	while IFS= read -r l; do [ "$l" != "$want" ] || found=1; done <"$TMP_ROOT/s2.listed"
+	if [ -n "$found" ]; then pass "the Makefile lists: $want"; else fail "the Makefile lists: $want"; fi
+done
+
+# A list that drops one tracked script (lib/run, through a command-line
+# SH_SCRIPTS) is caught, and nothing else is reported.
+drop=
+while IFS= read -r l; do
+	case $l in 'SH lib/run') ;; 'SH '*) drop+="${l#SH } " ;; esac
+done <"$TMP_ROOT/s2.listed"
+make -s --no-print-directory -C "$s2" lint-files SH_SCRIPTS="$drop" >"$TMP_ROOT/s2.dropped" 2>&1 || true
+gaps=$(coverage_gaps "$s2" "$TMP_ROOT/s2.expected" "$TMP_ROOT/s2.dropped")
+if [ "$gaps" = 'missing: SH lib/run' ]; then
+	pass "a list that drops a tracked script is reported"
+else
+	fail "a list that drops a tracked script is reported" "gaps: $gaps"
+fi
+
+# Without git (an exported tree), the lint targets fail; they never lint nothing.
+s3=$TMP_ROOT/scratch-export
+cp -R "$s2" "$s3"
+rm -rf "$s3/.git"
+for t in lint-files lint-shell lint-python; do
+	if GIT_CEILING_DIRECTORIES=$TMP_ROOT make -s --no-print-directory -C "$s3" "$t" >"$TMP_ROOT/s3.out" 2>&1; then
+		fail "make $t fails in an exported tree" "$(<"$TMP_ROOT/s3.out")"
+	elif [[ "$(<"$TMP_ROOT/s3.out")" == *"git cannot list the tracked files"* ]]; then
+		pass "make $t fails in an exported tree"
+	else
+		fail "make $t fails in an exported tree" "other failure: $(<"$TMP_ROOT/s3.out")"
+	fi
+done
 
 # A tree that is not a git work tree makes tracked_scripts fail, not pass empty.
 mkdir -p "$TMP_ROOT/export"
