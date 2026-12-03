@@ -123,6 +123,10 @@ SSHD_OPTIONS = {
 }
 SSHD_BAD = "(unsupported)"
 SSHD_MAX_DEPTH = 16  # servconf.c SERVCONF_MAX_DEPTH
+# Inclusions read in all before the audit stops reading sshd's files and
+# fails: each Include is read wherever it stands, so files that include one
+# another more than once grow exponentially within SSHD_MAX_DEPTH.
+SSHD_MAX_LOADS = 4096
 
 
 class Usage(Exception):
@@ -647,27 +651,48 @@ def sshd_options(members, rep, c):
     them: keywords case-insensitive and ended by a space, a tab or one =,
     arguments split and unquoted as ssh_split(), the first value of a
     keyword wins, Include globs expanded in order where the Include stands.
-    Lines after a Match belong to its block: they set no global value, and
-    a block that sets a password option to anything but no fails. A line or
-    file sshd would refuse, and a file that was not read, fail.
+    Each Include is read again wherever it stands (sshd caches a file's
+    text, not its effect), in the context it stands in: a file included
+    inside a Match block belongs to that block. A Match ends at the end of
+    the file it stands in (sshd restores the includer's Match state).
+    Lines in a Match block set no global value, and a block that sets a
+    password option to anything but no fails. A line or file sshd would
+    refuse (an Include loop or nesting past SSHD_MAX_DEPTH among them), a
+    file that was not read, an Include path this audit cannot resolve, and
+    more than SSHD_MAX_LOADS inclusions in all, fail.
     Returns {internal name of SSHD_KEYWORDS: (arguments, where)}, with
     OpenSSH's default for an option no file sets."""
     opts = {}
-    seen = set()
-    match = []
+    stack = []
+    state = {"loads": 0, "noted": False}
 
-    def load(path, depth):
+    def load(path, depth, match):
+        # match: where the Match block enclosing this inclusion starts, or
+        # None when it stands in global context.
         if depth > SSHD_MAX_DEPTH:
             rep.line("FAIL", c, f"{show(path)}: Include nested deeper than {SSHD_MAX_DEPTH}; sshd refuses it")
             return
-        if path in seen:
+        if path in stack:
+            rep.line("FAIL", c, f"{show(path)}: includes itself (an Include loop); sshd refuses it")
             return
-        seen.add(path)
+        state["loads"] += 1
+        if state["loads"] > SSHD_MAX_LOADS:
+            if state["loads"] == SSHD_MAX_LOADS + 1:
+                rep.line("FAIL", c, f"{show(path)}: more than {SSHD_MAX_LOADS} inclusions in all; "
+                         "the options of the rest are unknown")
+            return
         body = text(members, path)
         if body is None:
             rep.line("FAIL", c, f"{show(path)}: not read (not a regular file in the archive, or a file "
                      f"outside /etc/ssh or larger than {SMALL_MAX} bytes): its options are unknown")
             return
+        stack.append(path)
+        try:
+            lines(path, body, depth, match)
+        finally:
+            stack.pop()
+
+    def lines(path, body, depth, match):
         for num, raw in enumerate(body.splitlines(), 1):
             where = f"{show(path)} line {num}"
             line = raw.rstrip(" \t\r\n\f")
@@ -690,15 +715,20 @@ def sshd_options(members, rep, c):
                 continue
             low = kw.lower()
             if low == "match":
-                if not match:
+                if not state["noted"]:
+                    state["noted"] = True
                     rep.line("INFO", c, f"{where}: Match blocks are not evaluated; "
                              "a password option set in one must be no")
-                match.append(where)
+                match = where
                 continue
             if low == "include":
                 for pat in args:
+                    if pat.startswith("~"):
+                        rep.line("FAIL", c, f"{where}: an Include path starting with ~ is not resolved: "
+                                 "the options it sets are unknown")
+                        continue
                     for inc in archive_glob(members, norm(pat if pat.startswith("/") else "etc/ssh/" + pat)):
-                        load(inc, depth + 1)
+                        load(inc, depth + 1, match)
                 continue
             k = SSHD_KEYWORDS.get(low)
             if k is None:
@@ -707,14 +737,14 @@ def sshd_options(members, rep, c):
                 shown = sshd_value(k, args)
                 if k in ("opt_typed", "opt_kbd") and shown != "no":
                     rep.line("FAIL", c, f"{where}: {SSHD_OPTIONS[k][0]} {shown} in the Match block of "
-                             f"{match[-1]}: password login may be permitted for the connections it matches")
+                             f"{match}: password login may be permitted for the connections it matches")
                 continue
             opts.setdefault(k, (args, where))
 
     if resolve(members, "etc/ssh/sshd_config") not in members:
         rep.line("INFO", c, "no /etc/ssh/sshd_config: OpenSSH's defaults apply")
     else:
-        load("etc/ssh/sshd_config", 0)
+        load("etc/ssh/sshd_config", 0, None)
     for k, (_label, default, _values) in SSHD_OPTIONS.items():
         opts.setdefault(k, ([default], "OpenSSH's default"))
     return opts
