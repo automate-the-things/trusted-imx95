@@ -1052,7 +1052,8 @@ def dependency_links(members, children):
             done.add(wants)
             for n in sorted(children.get(wants, ())):
                 m = members[n]
-                if m.kind == "sym" and m.linkname != "/dev/null":
+                target = posixpath.normpath(posixpath.join("/" + wants, m.linkname)) if m.kind == "sym" else ""
+                if m.kind == "sym" and target != "/dev/null":
                     out.append((f"{d}/{base}/{posixpath.basename(n)}", n))
     return out
 

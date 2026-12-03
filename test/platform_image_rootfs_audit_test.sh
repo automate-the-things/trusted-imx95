@@ -235,6 +235,8 @@ for mut in muts:
             ln("etc/systemd/system/graphical.target.wants", "/usr/share/wants")
         elif arg == "null-wants":
             ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/dev/null")
+            d("etc/systemd/system/default.target.wants")
+            ln("etc/systemd/system/default.target.wants/xkmsd.service", "../../../../dev/null")
         elif arg == "dropin-wants":
             d("etc/systemd/system/multi-user.target.d")
             f("etc/systemd/system/multi-user.target.d/pull.conf", b"[Unit]\nWants=xkmsd.service\n")
