@@ -801,6 +801,7 @@ cat >"$TMP_ROOT/creds.py" <<'EOF'
 import re, sys
 lines = open(sys.argv[1]).read().split("\n")
 cred = re.compile(r"GIT_CONFIG|TOKEN")
+GHCR = "GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read"
 bad = []
 for n, l in enumerate(lines):
     m = re.search(r"for v in ([^;]*); do", l)
@@ -811,6 +812,23 @@ for n, l in enumerate(lines):
     m = re.match(r"\s+(GIT_CONFIG_\w+):\s*(\S*)", l)
     if m and m.group(2) not in ('""', '"0"'):
         bad.append("%d: %s is set to %s" % (n + 1, m.group(1), m.group(2)))
+    if l.strip() == GHCR:
+        # ci-template v1.77: the job's own GITHUB_TOKEN pulls the toolchain
+        # image from ghcr.io, on a pull request too; only where the job grants
+        # no write permission.
+        start = max(i for i in range(n + 1) if re.match(r"  [a-z][\w-]*:\s*$", lines[i]))
+        end = next((i for i in range(n, len(lines)) if re.match(r"  [a-z][\w-]*:\s*$", lines[i])), len(lines))
+        job = lines[start:end]
+        p = next((i for i, x in enumerate(job) if re.match(r"    permissions:\s*(#.*)?$", x)), None)
+        perms = []
+        for x in job[p + 1:] if p is not None else []:
+            m = re.match(r"      \"?([a-z-]+)\"?:\s*(\w+)", x)
+            if not m:
+                break
+            perms.append(m.group(2))
+        if not perms or any(v != "read" for v in perms):
+            bad.append("%d: GITHUB_TOKEN reaches a job with no read-only permissions block" % (n + 1))
+        continue
     if re.search(r"secrets\.\w*TOKEN", l) and not re.search(r"github\.event_name == '(schedule|push)'", l):
         bad.append("%d: a *TOKEN secret reaches a pull_request run" % (n + 1))
 top, inside = {}, False
@@ -1345,12 +1363,113 @@ else
 	fail "ci.yml: every job exports the toolchain-ref reference and runs the integration image by its leased ID" "toolchain-ref $n_ref, tag $n_tag, IT_IMAGE_ID $n_it"
 fi
 
+# #178 (Codex P1 on #408): a job whose steps run only when
+# env.TOOLCHAIN_IMAGE != '' sets TOOLCHAIN_IMAGE in exactly one step, after
+# its pull and every build step and before the first such step, read from
+# `make -s toolchain-ref` and failing the job when that names no image. That
+# step runs whenever the guarded steps can: no cache-hit skip (a pull
+# request's hit skips the build step, and an export there left every gate
+# skipped and the job green). Mutants of ci.yml (the hit skip on the export,
+# the export back in the conditional build step, a dropped export, an export
+# that cannot fail) must each be caught.
+tcexp=$(python3 -I - "$ROOT/.github/workflows/ci.yml" <<'EOF'
+import re, sys
+
+GUARD = "env.TOOLCHAIN_IMAGE != ''"
+
+
+def jobs(text):
+    body = text[text.index("\njobs:\n"):]
+    parts = re.split(r"^  ([a-z0-9_-]+):\n", body, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def steps(job):
+    s = job.split("\n    steps:\n", 1)
+    out = []
+    for blk in re.split(r"^      - ", s[1], flags=re.M)[1:] if len(s) == 2 else []:
+        m = re.search(r"(?:^|\n        )if: \$\{\{ (.*) \}\}", blk)
+        out.append((m.group(1).strip() if m else "", blk))
+    return out
+
+
+def problems(text):
+    probs, seen = [], []
+    for name, job in jobs(text).items():
+        st = steps(job)
+        guarded = [i for i, (c, _) in enumerate(st) if GUARD in c]
+        if not guarded:
+            continue
+        seen.append(name)
+        first = guarded[0]
+        pulls = [i for i, (_, b) in enumerate(st) if "ci-image-cache.sh pull" in b]
+        # The steps that build the toolchain image (the image job's builds it
+        # with the devcontainer images); the integration image's lease is not one.
+        builds = [i for i, (_, b) in enumerate(st[:first])
+                  if re.match(r"name: Build the (?:toolchain|devcontainer) images?\n", b)]
+        exports = [i for i, (_, b) in enumerate(st) if re.search(r'TOOLCHAIN_IMAGE=[^\n]*>> *"?\$GITHUB_ENV', b)]
+        if len(exports) != 1:
+            probs.append(f"{name}: {len(exports)} steps set TOOLCHAIN_IMAGE, not one")
+            continue
+        e = exports[0]
+        cond, blk = st[e]
+        # The export may share the build step (an unconditional one), never
+        # precede the pull or a build.
+        if not e < first or any(e <= i for i in pulls if i < first) or any(e < i for i in builds):
+            probs.append(f"{name}: TOOLCHAIN_IMAGE is not set after the pull and the build and before the steps that need it")
+        if "make -s toolchain-ref" not in blk or "make -s toolchain-image" in blk:
+            probs.append(f"{name}: TOOLCHAIN_IMAGE does not come from make -s toolchain-ref alone")
+        # Failing closed: an explicit exit 1, or the bare assignment, which
+        # fails the step under the runner's bash -e.
+        closed = "exit 1" in blk or "\n          ref=$(make -s toolchain-ref)\n" in blk
+        if not closed or "|| true" in blk:
+            probs.append(f"{name}: the TOOLCHAIN_IMAGE step does not fail the job when it names no image")
+        if "steps.tcache" in cond or (cond and not all(cond in st[i][0] for i in guarded)):
+            probs.append(f"{name}: the TOOLCHAIN_IMAGE step can skip ({cond}) while the steps that need it run")
+    for want in ("lint", "coverage", "lint-gates"):
+        if want not in seen:
+            probs.append(f"{want}: no step needs TOOLCHAIN_IMAGE (the check found {seen})")
+    return probs
+
+
+text = open(sys.argv[1]).read()
+NAME = "      - name: Name the toolchain image\n"
+STEP = NAME + r"(?:        if: [^\n]*\n)?        run: \|\n(?:          [^\n]*\n)+"
+mutants = {
+    "the hit skip on the export": text.replace(
+        NAME, NAME + "        if: ${{ steps.tcache.outputs.hit != 'true' || !startsWith(github.event_name, 'pull_request') }}\n", 1),
+    "the export back in the conditional build step": re.sub(
+        r'(          rm -f "\$RUNNER_TEMP/gomodauth\.env"\n)\n(?:      #[^\n]*\n)+' + STEP,
+        r'\1          ref=$(make -s toolchain-ref)\n          echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"\n\n', text, count=1),
+    "a dropped export": re.sub(STEP, "", text, count=1),
+    "an export that cannot fail": text.replace("'${ref:-}'\"\n            exit 1\n", "'${ref:-}'\"\n            true\n", 1),
+}
+bad = problems(text)
+for p in bad:
+    print("real:", p)
+for name, m in mutants.items():
+    if m == text:
+        bad.append(name)
+        print(f"mutant {name}: did not apply")
+    elif not problems(m):
+        bad.append(name)
+        print(f"mutant {name}: not caught")
+print("ok" if not bad else "bad")
+EOF
+)
+if [ "$(tail -n1 <<<"$tcexp")" = ok ]; then
+	pass "ci.yml: every job gated on TOOLCHAIN_IMAGE sets it once after its pull and build, from toolchain-ref, failing closed, with no cache-hit skip"
+else
+	fail "ci.yml: every job gated on TOOLCHAIN_IMAGE sets it once after its pull and build, from toolchain-ref, failing closed, with no cache-hit skip" "$tcexp"
+fi
+
 # ci.yml runs integration on the full tier only (ci-template v1.67): a pull
 # request only when labelled ci:full, never a docs-only one, and CI Gate reads
 # it as `full`. The dispatch term admits main alone (#159: no ci/deps-bump).
+# v1.76: and a pull request only when its diff touches INTEGRATION_PATTERN.
 it_if=$(awk '/^  integration:$/ { j = 1; next } j && /^    if:/ { sub(/^    if: /, ""); print; exit }' <<<"$ci")
 # shellcheck disable=SC2016 # the expression is ci.yml's literal text
-want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' }}'
+want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
 # shellcheck disable=SC2016
 if [ "$it_if" = "$want_if" ] && grep -qF '          check integration "${{ needs.integration.result }}" full' <<<"$ci"; then
 	pass "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full"

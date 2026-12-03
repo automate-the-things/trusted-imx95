@@ -15,6 +15,9 @@ ARG ALPINE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e08478660210859
 # The secure-world stage's glibc base (below). Must equal scripts/tool-pins.sh's
 # SW_PYTHON_VERSION@SW_PYTHON_DIGEST, which `make build` checks.
 ARG SW_IMAGE=python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72
+# The gosec stage's Go toolchain (below). Must equal scripts/tool-pins.sh's
+# GO_VERSION-alpine<ALPINE_VERSION major.minor>@GO_DIGEST, which `make build` checks.
+ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
 
 FROM ${ALPINE_IMAGE} AS base
 # coreutils: the scripts and tests use GNU date -d. safe.directory: the
@@ -34,6 +37,27 @@ FROM base AS fetch
 RUN apk add --no-cache curl
 COPY scripts/tool-pins.sh scripts/fetch-tools.sh /pins/
 RUN sh /pins/fetch-tools.sh /pins/tool-pins.sh /out/bin
+
+# Build-only: gosec from source at the pinned GOSEC_VERSION, with golang.org/x/net
+# raised to GOSEC_XNET_VERSION (scripts/tool-pins.sh). The go.sum lines must
+# carry the pinned module sums and the built binary must record both versions,
+# or the build fails. Only the gosec binary leaves it: no Go toolchain reaches
+# the toolchain stage. The ARG defaults must equal the pins (`make build` checks).
+FROM ${GO_IMAGE} AS gosec
+ARG GOSEC_VERSION=2.30.0
+ARG GOSEC_SUM=h1:67aF6LHa7SAL6QEc4es857GrXTT50gUqmrl0XPhtDx0=
+ARG GOSEC_XNET_VERSION=v0.63.0
+ARG GOSEC_XNET_SUM=h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
+ENV GOFLAGS=-trimpath CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out
+WORKDIR /gosec-build
+RUN go mod init gosec-build \
+ && go get "github.com/securego/gosec/v2/cmd/gosec@v${GOSEC_VERSION}" "golang.org/x/net@${GOSEC_XNET_VERSION}" \
+ && grep -qxF "github.com/securego/gosec/v2 v${GOSEC_VERSION} ${GOSEC_SUM}" go.sum \
+ && grep -qxF "golang.org/x/net ${GOSEC_XNET_VERSION} ${GOSEC_XNET_SUM}" go.sum \
+ && go install github.com/securego/gosec/v2/cmd/gosec \
+ && go version -m /out/gosec | tr '\t' ' ' >/tmp/gosec-version.txt \
+ && grep -qxF " mod github.com/securego/gosec/v2 v${GOSEC_VERSION} ${GOSEC_SUM}" /tmp/gosec-version.txt \
+ && grep -qxF " dep golang.org/x/net ${GOSEC_XNET_VERSION} ${GOSEC_XNET_SUM}" /tmp/gosec-version.txt
 
 # Build-only: the pinned imx-secure-enclave source, fetched by the commit in
 # secure-key-handling/ele-lib.lock and checked against its archive SHA-256
@@ -62,6 +86,7 @@ FROM base AS toolchain
 # serves it with openssl s_server for the sealed-window TLS tests.
 RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl
 COPY --from=fetch /out/bin/ /usr/local/bin/
+COPY --from=gosec /out/gosec /usr/local/bin/gosec
 # The verified pinned secure-enclave source, for the backend tests (ELE_SRC).
 COPY --from=ele-src /ele-src /opt/ele-src
 ENV ELE_SRC=/opt/ele-src

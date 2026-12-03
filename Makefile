@@ -79,7 +79,10 @@ build: ## Build stage: every script parses, the Dockerfile base matches the pin 
 	while IFS= read -r line; do [ "$$line" != "$$want" ] || found=1; done < $(DOCKERFILE); \
 	[ "$$found" = 1 ] || { echo "build: $(DOCKERFILE) lacks '$$want' (scripts/tool-pins.sh)"; exit 1; }
 	@for want in 'ARG SW_IMAGE=python:$(SW_PYTHON_VERSION)-slim-bookworm@$(SW_PYTHON_DIGEST)' \
-		'ARG SW_DEBIAN_SNAPSHOT=$(SW_DEBIAN_SNAPSHOT)' 'ARG SW_UV_VERSION=$(SW_UV_VERSION)' 'ARG SW_UV_SHA256=$(SW_UV_SHA256)'; do \
+		'ARG SW_DEBIAN_SNAPSHOT=$(SW_DEBIAN_SNAPSHOT)' 'ARG SW_UV_VERSION=$(SW_UV_VERSION)' 'ARG SW_UV_SHA256=$(SW_UV_SHA256)' \
+		'ARG GO_IMAGE=golang:$(GO_VERSION)-alpine$(basename $(ALPINE_VERSION))@$(GO_DIGEST)' \
+		'ARG GOSEC_VERSION=$(GOSEC_VERSION)' 'ARG GOSEC_SUM=$(GOSEC_SUM)' \
+		'ARG GOSEC_XNET_VERSION=$(GOSEC_XNET_VERSION)' 'ARG GOSEC_XNET_SUM=$(GOSEC_XNET_SUM)'; do \
 		found=0; while IFS= read -r line; do [ "$$line" != "$$want" ] || found=1; done < $(DOCKERFILE); \
 		[ "$$found" = 1 ] || { echo "build: $(DOCKERFILE) lacks '$$want' (scripts/tool-pins.sh)"; exit 1; }; done
 	@scripts/pins-check.sh scripts/tool-pins.sh scripts/ahab/requirements.txt
