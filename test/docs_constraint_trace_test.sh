@@ -91,9 +91,9 @@ has boot-container/architecture.md "Security constraints" \
 	"| N3 | payload changed after signing, payload digest left as signed | 2.1 |" \
 	"| N4 | bits flipped in the signature only; structure, digests and SRK table untouched | 2.1, as a signature failure |" \
 	"| N5 | payload changed and its digest in the header recomputed to match; signature unchanged | 2.1, as a signature failure |" \
-	"| N6 | a valid OEM container, approved unrevoked key, \`fuse_version\` at or above the floor (control) | accepted by 2.1, 2.2 and 2.3 |" \
+	"| N6 | a valid OEM container, unrevoked key the owner approved, \`fuse_version\` at or above the floor (control) | accepted by 2.1, 2.2 and 2.3 |" \
 	"| N7 | correctly signed with an approved key whose index the policy marks revoked; 2.1 and 2.2 must accept it | 2.3 |" \
-	"| N8 | correctly signed, approved unrevoked key, \`fuse_version\` below the floor; 2.1 and 2.2 must accept it | 2.3 |" \
+	"| N8 | correctly signed, unrevoked key the owner approved, \`fuse_version\` below the floor; 2.1 and 2.2 must accept it | 2.3 |" \
 	"| N9 | as N6, with a \`srk_revoke_mask\` other than the one the policy sets | 2.3 |" \
 	"(control) | accepted by 2.1, 2.2 and 2.3 for every container |" \
 	"| N10 | as P1, the vendor container replaced by a different vendor-signed firmware that is not the pinned package; 2.1 must accept it | 2.2 |" \
