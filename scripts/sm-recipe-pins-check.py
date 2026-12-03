@@ -84,6 +84,51 @@ PATCH_FUNC = re.compile(r"^(?:(?:python|fakeroot)\s+)*do_patch(?:[:_][\w${}.:+-]
 # do_patch flags that skip the task (any non-empty string is true to
 # BitBake, "0" too) or run functions before it.
 PATCH_FLAGS = ("noexec", "prefuncs")
+# The task that runs make and the functions it runs make through: a body,
+# an :append or :prepend of one decides make's command line (oe_runmake
+# passes its own arguments after EXTRA_OEMAKE, and make takes the last).
+MAKE_TASKS = ("do_compile", "oe_runmake", "oe_runmake_call")
+MAKE_FUNC = re.compile(r"^(?:(?:python|fakeroot)\s+)*(do_compile|oe_runmake|oe_runmake_call)"
+                       r"(?:[:_][\w${}.:+-]*)?\s*\(\s*\)\s*\{\s*$")
+# Variables that reach make through its environment: make reads its flags
+# and command-line assignments from these, and M or CONFIG from the
+# environment under -e.
+MAKE_ENV_FLAGS = ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEOVERRIDES")
+MAKE_ENV_VARS = MAKE_ENV_FLAGS + ("M", "CONFIG")
+
+
+def make_route(kind, text):
+    """Why a line changes how make is run for the recipe outside
+    EXTRA_OEMAKE, or None: a body or flag of the make task, a deltask or
+    EXPORT_FUNCTIONS of it, a MAKEFLAGS of any kind, an export of M or
+    CONFIG."""
+    if kind == "func":
+        m = MAKE_FUNC.match(text)
+        return "defines or extends %s, which decides make's command line" % m.group(1) if m else None
+    m = re.match(r"^(deltask|EXPORT_FUNCTIONS)\s+(.+?)\s*$", text)
+    if m:
+        tasks = [t if t.startswith("do_") or m.group(1) == "EXPORT_FUNCTIONS" else "do_" + t
+                 for t in m.group(2).split()]
+        hit = [t for t in tasks if t in MAKE_TASKS or "${" in t]
+        return "%s %s, which decides whether and how make runs" % (m.group(1), hit[0]) if hit else None
+    m = re.match(r"^unset\s+([^\s\[\]]+)", text)
+    if m and m.group(1).partition(":")[0] in MAKE_TASKS + MAKE_ENV_VARS:
+        return "unsets %s" % m.group(1)
+    m = re.match(r"^export\s+([\w.+-]+)\s*$", text)
+    if m and m.group(1) in MAKE_ENV_VARS:
+        return "exports %s to make's environment" % m.group(1)
+    m = ASSIGN.match(text)
+    if not m:
+        return None
+    base = m.group("name").partition(":")[0]
+    flag = (m.group("flag") or "")[1:-1].strip()
+    if base in MAKE_TASKS and flag:
+        return "sets %s[%s], which decides whether and how make runs" % (base, flag)
+    if base in MAKE_ENV_FLAGS:
+        return "sets %s, which make reads from its environment" % base
+    if base in MAKE_ENV_VARS and (text.startswith("export") or flag == "export"):
+        return "exports %s to make's environment" % base
+    return None
 # A reference whose name is itself an expansion: ${${X}}, ${A${B}}.
 COMPUTED_REF = re.compile(r"\$\{[^}]*\$\{")
 # Variables that decide which copy of a file:// patch BitBake fetches.
@@ -349,6 +394,9 @@ class Store:
         # (file:line, why) for each statement that deletes, skips or
         # replaces do_patch, the task that applies the SRC_URI patches.
         self.patchtask = []
+        # "file:line why (text)" for each line that gives make arguments
+        # outside EXTRA_OEMAKE (make_route).
+        self.makeroute = []
 
     def copy(self):
         s = Store(self.const)
@@ -367,6 +415,7 @@ class Store:
         s.srcuri = list(self.srcuri)
         s.raws = {k: list(v) for k, v in self.raws.items()}
         s.patchtask = list(self.patchtask)
+        s.makeroute = list(self.makeroute)
         return s
 
     def keep_raw(self, name, op, val):
@@ -648,6 +697,14 @@ class Parser:
             store.tops.append(path)
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (self.trees.show(path), n)
+            # A bbappend's make task, or any MAKEFLAGS or exported M or
+            # CONFIG, can give make arguments EXTRA_OEMAKE does not show.
+            route = make_route(kind, text)
+            if route and (where.rpartition(":")[0].endswith(".bbappend")
+                          or not route.startswith(("defines", "sets do_", "sets oe_", "deltask",
+                                                   "EXPORT_FUNCTIONS", "unsets do_",
+                                                   "unsets oe_"))):
+                store.makeroute.append("%s %s (%s)" % (where, route, text))
             # Before any form is skipped (flags, functions, statements read
             # as inert): python BitBake runs as it parses can set anything.
             why = parse_time_python(kind, text)
@@ -1970,6 +2027,12 @@ def report_make_args(report, store, sm):
         elif vals[-1][0] != sm[key]:
             report.add("FAIL", check, "make gets %s=%s, the last of %d %s= in EXTRA_OEMAKE, "
                        "not %s %s" % (var, vals[-1][0], len(vals), var, key, sm[key]))
+        elif store.makeroute:
+            # make can take M= or CONFIG= from a route EXTRA_OEMAKE does
+            # not show: never a PASS.
+            report.add("UNKNOWN", check, "make gets %s=%s from EXTRA_OEMAKE, but %s, so the %s= "
+                       "make builds with is not established" % (var, vals[-1][0],
+                                                               store.makeroute[0], var))
         else:
             report.add("PASS", check, "make gets %s=%s from EXTRA_OEMAKE, equal to %s"
                        % (var, vals[-1][0], key))
