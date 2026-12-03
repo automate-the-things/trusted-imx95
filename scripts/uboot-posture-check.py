@@ -55,6 +55,8 @@ PROG = "uboot-posture-check"
 UNAUTH_CMDS = ("bootflow", "source", "sysboot", "bootefi", "pxe")
 AUTH_CMDS = ("auth_cntr",)
 RAW_BOOT_CMDS = ("booti", "bootz", "bootm")
+# Nothing after these runs: the board restarts or stops, booting nothing.
+END_CMDS = ("reset", "poweroff")
 CNTR_ADDR_RE = re.compile(r"\$\{?cntr_addr\}?")
 
 # One row per item of uboot-auth-survey.md §5.1-5.3:
@@ -211,17 +213,31 @@ def judge(item, look):
         got = look.value(syms[0])
         if got is None or got == "n":
             return "UNKNOWN", "unset"
-        return ("OPEN" if unauth_in(got) else "CLOSED"), got
+        return bootcommand_state(got), got
     raise ValueError(kind)
+
+
+def bootcommand_state(text):
+    """The boot command read from the configuration alone. OPEN when it names
+    an unauthenticated boot command or boots with booti/bootz/bootm off
+    anything but ${cntr_addr}. UNKNOWN when it runs another variable (`run`,
+    or a ${var} command name: the value is in the environment, judged by the
+    --env items), or when a branch of it may end without reaching the AHAB
+    path. CLOSED only when every branch reaches the AHAB path."""
+    cmds = [c.split() for c in split_commands(text)]
+    if unauth_in(text) or any(w[0] in RAW_BOOT_CMDS and not authenticates(w) for w in cmds):
+        return "OPEN"
+    if any(w[0] == "run" or w[0].startswith("$") for w in cmds):
+        return "UNKNOWN"
+    hits, past = first_path_text(text, {}, [], set())
+    return "CLOSED" if hits and past is None else "UNKNOWN"
 
 
 # ---- the default environment -------------------------------------------
 
-def split_commands(text):
-    """Split a hush command string on ;, newlines, && and || outside quotes,
-    and drop the if/then/else/elif/while/do keywords that start a segment.
-    A command after && or || is taken as reached: which side runs depends on
-    an exit status this script cannot know."""
+def split_raw(text):
+    """Split a hush command string on ;, newlines, && and || outside quotes:
+    the stripped, non-empty pieces, keywords still attached."""
     segs, cur, quote = [], [], None
     i = 0
     while i < len(text):
@@ -242,17 +258,72 @@ def split_commands(text):
             cur.append(ch)
         i += 1
     segs.append("".join(cur))
+    return [s.strip() for s in segs if s.strip()]
+
+
+KEYWORD_RE = re.compile(r"^(if|then|else|elif|fi|while|until|do|done)\b\s*(.*)$", re.S)
+
+
+def tokens(text):
+    """[('kw', keyword) | ('cmd', command)] in text order: each piece of
+    split_raw with the hush keywords that start it split off."""
     out = []
-    for seg in segs:
-        seg = seg.strip()
+    for seg in split_raw(text):
         while True:
-            m = re.match(r"^(if|then|else|elif|while|until|do)\b\s*(.*)$", seg)
+            m = KEYWORD_RE.match(seg)
             if not m:
                 break
-            seg = m.group(2)
-        if seg and seg not in ("fi", "done"):
-            out.append(seg)
+            out.append(("kw", m.group(1)))
+            seg = m.group(2).strip()
+        if seg:
+            out.append(("cmd", seg))
     return out
+
+
+def split_commands(text):
+    """The commands of a hush command string in text order, keywords
+    dropped. A command after && or || is taken as reached: which side runs
+    depends on an exit status this script cannot know."""
+    return [v for k, v in tokens(text) if k == "cmd"]
+
+
+def parse_hush(text):
+    """The command string as a tree: ('cmd', command), ('if', [(condition,
+    body)], else-body or None) with one (condition, body) for the if and each
+    elif, and ('loop', condition, body) for while/until. A keyword out of
+    place is dropped; its commands stay in text order."""
+    toks = tokens(text)
+
+    def block(i, stops):
+        items = []
+        while i < len(toks):
+            kind, val = toks[i]
+            if kind == "kw" and val in stops:
+                return items, i
+            i += 1
+            if kind == "cmd":
+                items.append(("cmd", val))
+            elif val == "if":
+                clauses, els = [], None
+                cond, i = block(i, {"then"})
+                body, i = block(i + 1, {"elif", "else", "fi"})
+                clauses.append((cond, body))
+                while i < len(toks) and toks[i] == ("kw", "elif"):
+                    cond, i = block(i + 1, {"then"})
+                    body, i = block(i + 1, {"elif", "else", "fi"})
+                    clauses.append((cond, body))
+                if i < len(toks) and toks[i] == ("kw", "else"):
+                    els, i = block(i + 1, {"fi"})
+                items.append(("if", clauses, els))
+                i += 1
+            elif val in ("while", "until"):
+                cond, i = block(i, {"do"})
+                body, i = block(i + 1, {"done"})
+                items.append(("loop", cond, body))
+                i += 1
+        return items, i
+
+    return block(0, set())[0]
 
 
 def eval_cond(expr, look):
@@ -313,13 +384,16 @@ def eval_cond(expr, look):
         return None
 
 
-def read_env(path, look, include_dirs, warns, unread, depth=0):
+def read_env(path, look, include_dirs, warns, unread, depth=0, env=None, base_certain=True):
     """Return {name: (value, certain, alternatives)} from a .env file.
     `value` and `certain` are those of the last assignment read; an
     assignment under an unresolved #if is uncertain. `alternatives` lists
     every (value, certain) the variable may hold: an uncertain assignment
-    adds one, a certain one replaces them all. Each active #include that is
-    not read is appended to `unread`."""
+    adds one, a certain one replaces them all. An #include is read into the
+    same `env` where it stands, so its assignments and += appends act on the
+    values set before it, and under an unresolved #if (`base_certain`
+    False) every assignment in it is uncertain. Each active #include that
+    is not read is appended to `unread`."""
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -350,9 +424,10 @@ def read_env(path, look, include_dirs, warns, unread, depth=0):
             continue
         lines.append((n, line))
         joinable = bool(s) and not s.startswith("#")
-    env = {}
+    if env is None:
+        env = {}
     stack = []
-    taking, certain = True, True
+    taking, certain = True, base_certain
     for n, line in lines:
         s = line.strip()
         if s.startswith("#"):
@@ -397,13 +472,7 @@ def read_env(path, look, include_dirs, warns, unread, depth=0):
                 found = next((os.path.join(d, name) for d in include_dirs
                               if os.path.isfile(os.path.join(d, name))), None)
                 if found and depth < 8:
-                    for k, v in read_env(found, look, include_dirs, warns, unread,
-                                         depth + 1).items():
-                        if certain:
-                            env[k] = v
-                        else:
-                            alts = env[k][2] if k in env else []
-                            env[k] = (v[0], False, alts + [(a, False) for a, _ in v[2]])
+                    read_env(found, look, include_dirs, warns, unread, depth + 1, env, certain)
                 else:
                     warns.append(f"WARN env: {path}:{n}: #include <{name}> not read")
                     unread.append(f"{path}:{n}")
@@ -479,35 +548,75 @@ def authenticates(words):
 
 
 def first_path_text(text, env, chain, seen, certain=True):
-    """first_path for a command string: (hits, past)."""
-    hits, past = [], certain
-    for seg in split_commands(text):
+    """first_path for a command string: (hits, past). Each branch of an if
+    is walked; the walk runs past the if when any branch, or a missing
+    else, runs past it."""
+    return walk_items(parse_hush(text), env, chain, seen, certain)
+
+
+def walk_items(items, env, chain, seen, past):
+    """first_path over a parse_hush tree, entered with `past`."""
+    hits = []
+    for item in items:
         if past is None:
             break
-        nxt = None
-        for s, cert, alias in expand_head(seg, env, seen):
-            cert = past and cert
-            words = s.split()
-            if alias:
-                h, p = first_path_text(s, env, chain, seen | {alias}, cert)
+        if item[0] == "cmd":
+            h, past = walk_command(item[1], env, chain, seen, past)
+            hits += h
+        elif item[0] == "if":
+            p, out = past, None
+            for cond, body in item[1]:
+                h, p = walk_items(cond, env, chain, seen, p)
                 hits += h
-                nxt = merge(nxt, p)
-            elif authenticates(words):
-                hits.append(("ahab", s, chain, cert))
-            elif words and words[0] in UNAUTH_CMDS:
-                hits.append(("unauth", words[0], chain, cert))
-            elif words and words[0] == "run":
-                p = cert
-                for var in words[1:]:
-                    if p is None:
-                        break
-                    h, p = first_path(var.strip("${}"), env, chain, seen, p)
-                    hits += h
-                nxt = merge(nxt, p)
+                if p is None:
+                    break
+                h, b = walk_items(body, env, chain, seen, p)
+                hits += h
+                out = merge(out, b)
             else:
-                nxt = merge(nxt, cert)
-        past = nxt
+                if item[2] is None:
+                    out = merge(out, p)
+                else:
+                    h, e = walk_items(item[2], env, chain, seen, p)
+                    hits += h
+                    out = merge(out, e)
+            past = out
+        else:
+            h, p = walk_items(item[1], env, chain, seen, past)
+            hits += h
+            if p is not None:
+                hits += walk_items(item[2], env, chain, seen, p)[0]
+            past = p
     return hits, past
+
+
+def walk_command(seg, env, chain, seen, past):
+    """first_path for one command reached with `past`: (hits, past)."""
+    hits, nxt = [], None
+    for s, cert, alias in expand_head(seg, env, seen):
+        cert = past and cert
+        words = s.split()
+        if alias:
+            h, p = first_path_text(s, env, chain, seen | {alias}, cert)
+            hits += h
+            nxt = merge(nxt, p)
+        elif authenticates(words):
+            hits.append(("ahab", s, chain, cert))
+        elif words and words[0] in UNAUTH_CMDS:
+            hits.append(("unauth", words[0], chain, cert))
+        elif words and words[0] in END_CMDS:
+            pass
+        elif words and words[0] == "run":
+            p = cert
+            for var in words[1:]:
+                if p is None:
+                    break
+                h, p = first_path(var.strip("${}"), env, chain, seen, p)
+                hits += h
+            nxt = merge(nxt, p)
+        else:
+            nxt = merge(nxt, cert)
+    return hits, nxt
 
 
 def raw_boot_in(value, env):
