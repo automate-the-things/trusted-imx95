@@ -1263,8 +1263,9 @@ def preboot_path(env, look):
 def boot_path(env, look):
     """first_path of what autoboot runs: preboot, then bootcmd (or
     CONFIG_BOOTCOMMAND) in the environment preboot leaves, and altbootcmd in
-    its place when CONFIG_BOOTCOUNT_LIMIT may be on. (hits, past, preboot
-    hits)."""
+    its place when CONFIG_BOOTCOUNT_LIMIT may be on. After a command that
+    may replace any variable (env import), bootcmd and altbootcmd may hold
+    a value not followed. (hits, past, preboot hits)."""
     pre_hits, start, env = preboot_path(env, look)
     if start is None:
         return pre_hits, None, pre_hits
@@ -1272,9 +1273,13 @@ def boot_path(env, look):
         hits, past, _env = first_path("bootcmd", env, [], set(), start)
     else:
         cmd = look.value("BOOTCOMMAND")
-        hits, past, _env = (first_path_text(cmd, env, ["CONFIG_BOOTCOMMAND"], set(), start)
+        reloaded = env_lookup(env, "bootcmd") is not None
+        hits, past, _env = (first_path_text(cmd, env, ["CONFIG_BOOTCOMMAND"], set(),
+                                            holds(start, not reloaded))
                             if cmd not in (None, "n") else ([], False, env))
-    if look.bool("BOOTCOUNT_LIMIT") != "n" and "altbootcmd" in env:
+        if reloaded:
+            past = merge(past, False)
+    if look.bool("BOOTCOUNT_LIMIT") != "n" and env_lookup(env, "altbootcmd") is not None:
         alt_hits, alt_past, _env = first_path("altbootcmd", env, [], set(), start)
         hits, past = hits + alt_hits, merge(past, alt_past)
     return pre_hits + hits, past, pre_hits
