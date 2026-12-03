@@ -135,7 +135,7 @@ Two routes carry OP-TEE's RPMB frames to the eMMC on the Linux side:
   file system. This holds only for code that runs after OP-TEE has started.
 - **NXP's SPL rollback index is different.** NXP's U-Boot fork has SPL read
   and raise a bootloader rollback index in RPMB in its Android/Trusty build
-  ([firmware-update-survey.md](../secure-world/firmware-update-survey.md)
+  (the firmware update survey
   §5.2). SPL runs before BL31 and BL32, so it cannot use OP-TEE's AVB trusted
   application or file system; it is a raw RPMB user, with the conflicts of
   §7.2.
@@ -247,7 +247,7 @@ stays for the life of that chip [S1].
 | The enclave's NVM storage daemon (`nvm_daemon`) | No | Plain files under `/etc/ele/` on the root file system | [S13] |
 | U-Boot's AVB rollback indexes and lock state | Only through OP-TEE | Files in OP-TEE's RPMB file system, written by the AVB trusted application | [S15, S16] |
 | U-Boot `mmc rpmb` and mmc-utils `rpmb` | Raw block access, given the key | Direct authenticated reads and writes, and key programming | [S7, S8] |
-| NXP SPL bootloader rollback index (Android/Trusty build) | Yes, raw, before OP-TEE runs | SPL reads and raises its own index in RPMB | [firmware-update-survey.md](../secure-world/firmware-update-survey.md) §5.2 |
+| NXP SPL bootloader rollback index (Android/Trusty build) | Yes, raw, before OP-TEE runs | SPL reads and raises its own index in RPMB | the firmware update survey §5.2 |
 
 ### 7.2 Conflicts when more than one user wants RPMB
 
@@ -291,7 +291,7 @@ file-based storage [S13]. Nothing else writes raw RPMB blocks, and no raw key
 programming takes place outside the flow chosen in question 2 of §10. That
 rules out NXP's SPL rollback index (§4.3), which writes RPMB before OP-TEE
 runs; with OP-TEE as owner, container anti-rollback rests on the ELE fuse
-version instead ([firmware-update-survey.md](../secure-world/firmware-update-survey.md)
+version instead (the firmware update survey
 §5.1, question 5). If the owner chooses the SPL index, SPL is the only owner
 and OP-TEE does not use RPMB. The
 sources support this: U-Boot's AVB guide describes RPMB as managed by OP-TEE
@@ -458,5 +458,5 @@ answered, no RPMB key is written on the project's board.
    - Recommendation: (a). U-Boot's AVB guide already puts RPMB under OP-TEE
      [S16], OP-TEE's guidance keeps the key inside OP-TEE [S1], and OP-TEE's
      file system leaves no room for a second user [S1]. Under (a), the SPL
-     rollback index of [firmware-update-survey.md](../secure-world/firmware-update-survey.md)
+     rollback index of the firmware update survey
      §5.2 is not used. If question 1 is answered (a), then (c).

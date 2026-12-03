@@ -192,6 +192,36 @@ hsm_err_t hsm_delete_key(hsm_hdl_t key_management_hdl, op_delete_key_args_t *arg
 	return env_err();
 }
 
+/* The counter-split read. Mode (fake.split_mode, else ELE_FAKE_SPLIT): 0 the
+ * device reports a split with ELE HSM words, 1 a split with none for the ELE
+ * HSM, 2 the read fails, 3 the read succeeds with ELE HSM words and a warning
+ * rating. Any nonzero argument is recorded: the backend must
+ * only ever read (a nonzero count would write the fuses). */
+hsm_err_t hsm_dev_mono_counter(hsm_hdl_t sess_hdl, op_dev_mono_counter_args_t *args)
+{
+	const char *e = getenv("ELE_FAKE_SPLIT");
+	uint32_t mode = fake.split_mode ? fake.split_mode : (uint32_t)(e ? strtoul(e, NULL, 0) : 0);
+
+	(void)sess_hdl;
+	fake.mc_calls++;
+	/* The read form is the all-zero structure: any nonzero field (a fuse-word
+	 * count, enforce_fuse, even the output-only warning) is recorded. */
+	if (args->ele_hsm_fuse_word || args->v2x_hsm_fuse_word || args->v2x_she_fuse_word || args->enforce_fuse ||
+	    args->warning)
+		fake.mc_nonzero++;
+	note("dev_mono_counter mode=%u", (unsigned)mode);
+	if (mode == 2)
+		return HSM_GENERAL_ERROR;
+	args->ele_hsm_fuse_word = mode == 1 ? 0 : 2;
+	args->v2x_hsm_fuse_word = mode == 1 ? 3 : 1;
+	args->v2x_she_fuse_word = 1;
+	/* Mode 3: a success-tagged reply with a warning rating, which the
+	 * library returns as HSM_NO_ERROR with the counts copied. */
+	if (mode == 3)
+		args->warning = 0x10;
+	return HSM_NO_ERROR;
+}
+
 hsm_err_t hsm_generate_signature(hsm_hdl_t signature_gen_hdl, op_generate_sign_args_t *args)
 {
 	uint32_t i;
