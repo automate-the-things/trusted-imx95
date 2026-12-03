@@ -248,10 +248,10 @@ incval() {
 }
 hard=$(incval TRUSTED_IMX95_OPTEE_HARDENING || true)
 gate=$(incval TRUSTED_IMX95_OPTEE_CONF_REQUIRED || true)
-for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y; do
+for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y; do
 	expect "the shared hardening set carries $w" has_in " $hard " " $w "
 done
-for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n; do
+for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n; do
 	expect "the shared conf.mk gate requires $w" has_in " $gate " " $w "
 done
 expect "the shared flags pass the hardening set to make" nc "$flags" '^EXTRA_OEMAKE \+= "\$\{TRUSTED_IMX95_OPTEE_HARDENING\}"$'
@@ -308,7 +308,7 @@ mkconf() { # mkconf NAME LINE...: a conf.mk fixture in $ck/NAME
 }
 reefs_conf="CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
 rpmb_conf="CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
-gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_WITH_SOFTWARE_PRNG=y"
+gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
 # shellcheck disable=SC2086
 {
 	mkconf ok $reefs_conf $gate_ok

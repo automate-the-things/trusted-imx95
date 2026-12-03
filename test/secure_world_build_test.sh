@@ -594,7 +594,7 @@ expect "a make log without CFG_CORE_ASLR=y fails the hardening check" not_harden
 expect "a make log with CFG_ENABLE_EMBEDDED_TESTS=y fails the hardening check" not_hardened \
 	"${mlog//CFG_ENABLE_EMBEDDED_TESTS=n/CFG_ENABLE_EMBEDDED_TESTS=y}"
 expect "build-info records the OP-TEE hardening" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
-	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
+	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
 # CFG_INSECURE follows the NV selection: without RPMB the pinned OP-TEE's REE
 # FS has no rollback counter (core/kernel/nv_counter.c) and opens or commits
 # no object unless CFG_INSECURE=y (core/tee/tee_ree_fs.c), so the default
@@ -622,14 +622,14 @@ expect "a reefs make log with CFG_INSECURE=n fails the reefs check" not_insecure
 # storage flags (reefs: CFG_INSECURE=y, no RPMB integrity), and the build says
 # it checked them.
 check "the build checks the generated OP-TEE conf.mk" 0 \
-	"secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
+	"secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
 conf_has() { local c=$1 f; shift; for f in "$@"; do file_has "$c" "$f" || return 1; done; }
 for c in optee optee-devkit; do
 	expect "the passing $c conf.mk fixture is production with the reefs storage" conf_has "$TMP_ROOT/ok/work/build-1/build/$c/conf.mk" \
-		CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y
+		CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y
 done
 # Failing: a conf.mk in which a platform default turned one back on.
-for c in CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y; do
+for c in CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y CFG_TA_MBEDTLS_SELF_TEST=y; do
 	n=conf-${c%%=*}
 	fullrun "$n" "$oklock" STUB_CONF_SET="$c"
 	check "a conf.mk with $c fails the build" nonzero "$c, a production OP-TEE needs ${c%=y}=n" "nothing published"
@@ -675,15 +675,15 @@ inc_run() {
 	fullrun "$n" "$oklock" "${@:4}"
 	sw=$swsave
 }
-hend='CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y"'
+hend='CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"'
 inc_run inc-extra "$hend" "${hend%\"} CFG_CORE_PAUTH=y\""
 check "a flag added to the inc's hardening set builds and publishes" 0 "secure-world-build: OK"
 inc_log=
 [ ! -f "$TMP_ROOT/inc-extra/make.log" ] || inc_log=$(<"$TMP_ROOT/inc-extra/make.log")
 inc_os=$(printf '%s\n' "$inc_log" | while IFS= read -r l; do [[ "$l" == *"/optee "* && "$l" == *" all"* ]] && echo "$l"; done | head -n 1 || true)
 inc_kit=$(printf '%s\n' "$inc_log" | while IFS= read -r l; do [[ "$l" == *ta_dev_kit* ]] && echo "$l"; done | head -n 1 || true)
-expect "OP-TEE OS takes the inc's hardening set" has "$inc_os" " CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y "
-expect "the TA dev kit takes the inc's hardening set" has "$inc_kit" " CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y "
+expect "OP-TEE OS takes the inc's hardening set" has "$inc_os" " CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y "
+expect "the TA dev kit takes the inc's hardening set" has "$inc_kit" " CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y "
 inc_info=
 [ ! -f "$TMP_ROOT/inc-extra/out/build-info.txt" ] || inc_info=$(<"$TMP_ROOT/inc-extra/out/build-info.txt")
 expect "build-info records the inc's hardening set" has "$inc_info" \
@@ -697,7 +697,7 @@ for v in n y; do
 		"TRUSTED_IMX95_OPTEE_HARDENING must not carry CFG_INSECURE"
 	expect "an inc hardening set carrying CFG_INSECURE=$v publishes nothing" nothing_published "inc-insecure-$v"
 done
-inc_run inc-gate-insecure 'CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"' 'CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_INSECURE=n"'
+inc_run inc-gate-insecure 'CFG_TA_MBEDTLS_SELF_TEST=n"' 'CFG_TA_MBEDTLS_SELF_TEST=n CFG_INSECURE=n"'
 check "an inc gate carrying CFG_INSECURE fails the build" nonzero \
 	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must not carry CFG_INSECURE"
 expect "an inc gate carrying CFG_INSECURE publishes nothing" nothing_published inc-gate-insecure
@@ -713,10 +713,19 @@ inc_run inc-reefs-conf 'CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"' 'CFG_REE_FS
 check "a reefs conf.mk set that disagrees with its flag set fails the build" nonzero \
 	"TRUSTED_IMX95_FTPM_NV_CONF[reefs] must require CFG_INSECURE=y"
 expect "a reefs conf.mk set that disagrees with its flag set publishes nothing" nothing_published inc-reefs-conf
-inc_run inc-tests "$hend" 'CFG_ENABLE_EMBEDDED_TESTS=y CFG_WITH_SOFTWARE_PRNG=y"'
+inc_run inc-tests "$hend" 'CFG_ENABLE_EMBEDDED_TESTS=y CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"'
 check "an inc hardening set with embedded tests fails the build" nonzero \
 	"TRUSTED_IMX95_OPTEE_HARDENING must carry CFG_ENABLE_EMBEDDED_TESTS=n"
-inc_run inc-gate 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"' 'CFG_ENABLE_EMBEDDED_TESTS=n"'
+# The mbedTLS self-test (#315) is off in both sets as well.
+inc_run inc-selftest "$hend" 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=y CFG_WITH_SOFTWARE_PRNG=y"'
+check "an inc hardening set with the mbedTLS self-test fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_HARDENING must carry CFG_TA_MBEDTLS_SELF_TEST=n"
+expect "an inc hardening set with the mbedTLS self-test publishes nothing" nothing_published inc-selftest
+inc_run inc-gate-selftest 'CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"' 'CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"'
+check "an inc gate without CFG_TA_MBEDTLS_SELF_TEST=n fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must carry CFG_TA_MBEDTLS_SELF_TEST=n"
+expect "an inc gate without CFG_TA_MBEDTLS_SELF_TEST=n publishes nothing" nothing_published inc-gate-selftest
+inc_run inc-gate 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"' 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"'
 check "an inc gate without CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n fails the build" nonzero \
 	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must carry CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"
 expect "an inc gate without CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n publishes nothing" nothing_published inc-gate
@@ -789,7 +798,7 @@ for nv in reefs rpmb; do
 	expect "$nv: every OP-TEE make call ends with CFG_INSECURE=$nv_ins" optee_insecure "$nv_log" "$nv_ins"
 	nv_conf=$(flag_value "$nv_inc" TRUSTED_IMX95_FTPM_NV_CONF "$nv" || true)
 	expect "optee-ftpm-flags.inc has a $nv conf.mk set" test -n "$nv_conf"
-	check "$nv: the build checks the conf.mk set of the selection" 0 "secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n $nv_conf"
+	check "$nv: the build checks the conf.mk set of the selection" 0 "secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n $nv_conf"
 done
 fullrun nv-bad "$oklock" TRUSTED_IMX95_FTPM_NV=emmc
 check "an unknown TRUSTED_IMX95_FTPM_NV is refused" nonzero "TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not emmc"
