@@ -111,7 +111,9 @@ be established, the scan reports UNKNOWN rather than following the default:
   UNKNOWN, and so is every `run`, `${var}` command and `boot` lookup reached,
   including one in a helper the import is called from.
 - `setexpr` (any size suffix), `askenv`, `editenv`, `env ask` and `env edit`
-  set their variable to a value the scan does not follow. So may any other
+  set their variable to a value the scan does not follow, and so does a `for`
+  loop (`c=echo; for c in ahab_commit; do ${c} 1; done` runs
+  `ahab_commit`). So may any other
   command not modelled, for its literal arguments (`fdt get value`, `part
   uuid`) and for the variables loads set (`filesize`, `bootfile`, ...). A
   `run`, `${var}` command or `boot` lookup of such a variable is UNKNOWN.
