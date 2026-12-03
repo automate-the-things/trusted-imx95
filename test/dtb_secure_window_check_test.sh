@@ -37,7 +37,7 @@ def tree(case):
     base = case[:-4] if case.endswith("-ac1") else case
 
     # Cells the /reserved-memory node declares: the root's, except in the rm-* cases.
-    mac, msc = {"rm-cells": (2, 2), "rm-sc": (2, 1)}.get(base, (ac, sc))
+    mac, msc = {"rm-cells": (2, 2), "rm-sc": (2, 1), "rm-ac": (1, 2)}.get(base, (ac, sc))
 
     def pair(addr, size):
         return cells(ac, (addr, mac), (size, msc))
@@ -241,9 +241,13 @@ check "a status = \"okay\" window reservation still covers the window" 0 \
 
 dtb memreserve
 run python3 "$CHK" --dtb "$D" --stage live
-check "a /memreserve/ entry over the window counts as covered" 0 \
-	"INFO memreserve: /memreserve/[0] 0x8A000000-0x8DFFFFFF" "PASS coverage:" \
-	"INFO v2x: /memreserve/[0]" "SUMMARY dtb-secure-window: PASS"
+check "a /memreserve/ entry over the window does not keep Linux's mapping off it" 1 \
+	"INFO memreserve: /memreserve/[0] 0x8A000000-0x8DFFFFFF" \
+	"INFO allocation: /memreserve/[0] 0x8A000000-0x8DFFFFFF kept from Linux's allocator only" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "INFO v2x: /memreserve/[0]" "SUMMARY dtb-secure-window: FAIL"
+run python3 "$CHK" --dtb "$D" --stage built
+check "a /memreserve/ entry over the window: --stage built warns" 0 \
+	"INFO allocation: /memreserve/[0]" "WARN coverage: - 0x8A000000-0x8DFFFFFF no no-map node covers"
 
 dtb usable
 run python3 "$CHK" --dtb "$D" --stage live
@@ -272,6 +276,12 @@ dtb rm-sc
 run python3 "$CHK" --dtb "$D" --stage live
 check "a /reserved-memory #size-cells unlike the root's covers nothing" 1 \
 	"FAIL reserved-memory: /reserved-memory - Linux rejects this node (its #size-cells is 1, the root's is 2)" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb rm-ac
+run python3 "$CHK" --dtb "$D" --stage live
+check "a /reserved-memory #address-cells unlike the root's covers nothing" 1 \
+	"FAIL reserved-memory: /reserved-memory - Linux rejects this node (its #address-cells is 1, the root's is 2)" \
 	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
 
 dtb rm-nocells

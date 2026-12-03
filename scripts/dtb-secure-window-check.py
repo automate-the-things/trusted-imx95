@@ -541,7 +541,6 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
         emit("INFO", "memreserve", f"/memreserve/[{i}]", fmt_all(span), "FDT header reservation")
     if from_dir:
         emit("INFO", "memreserve", "-", "-", "a --dt-dir capture carries no /memreserve/ block (see /sys/firmware/fdt)")
-    rsv_spans = merge(to_spans(memreserve, "/memreserve/"))
 
     reservations = []
     ignored = set()
@@ -626,9 +625,17 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
             else:
                 fail("device", n.path, where, detail + f": a device buffer in the window at {fmt_all(hit)}")
 
-    # coverage: is every byte of the window Linux maps kept out by no-map or /memreserve/?
+    # coverage: is every byte of the window Linux would map kept out of its linear
+    # map by a static no-map node? A /memreserve/ entry (memblock_reserve) only keeps
+    # the allocator off its range: the range stays in the linear map, so it is
+    # reported as an allocation reservation and covers none of the window.
     in_window = overlap(mapped, wlo, whi)
-    covered = merge(rsv_spans + [s for r in reservations if r.no_map and not r.dynamic and not r.pool for s in r.static])
+    covered = merge([s for r in reservations if r.no_map and not r.dynamic and not r.pool for s in r.static])
+    for i, span in enumerate(memreserve):
+        held = overlap(to_spans([span], "/memreserve/"), wlo, whi)
+        if held:
+            emit("INFO", "allocation", f"/memreserve/[{i}]", fmt_all(held),
+                 "kept from Linux's allocator only: still in its linear map, so it covers none of the window")
     if not mapped:
         emit("WARN", "coverage", "-", fmt(wlo, whi), "no /memory range to check; coverage is decided by the tree the boot loader passes")
     elif not in_window:
@@ -636,11 +643,11 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
     else:
         gaps = merge(subtract(in_window, covered))
         if not gaps:
-            emit("PASS", "coverage", "-", fmt(wlo, whi), "every mapped byte of the window is under no-map or /memreserve/")
+            emit("PASS", "coverage", "-", fmt(wlo, whi), "every mapped byte of the window is under a no-map node")
         elif stage == "live":
-            fail("coverage", "-", fmt_all(gaps), "Linux maps these parts of the window and no no-map node or /memreserve/ entry covers them")
+            fail("coverage", "-", fmt_all(gaps), "Linux maps these parts of the window and no no-map node covers them")
         else:
-            emit("WARN", "coverage", "-", fmt_all(gaps), "no no-map node or /memreserve/ entry covers these parts of the window; "
+            emit("WARN", "coverage", "-", fmt_all(gaps), "no no-map node covers these parts of the window; "
                  "the reservation is expected from a boot-time fixup (check the live tree with --stage live)")
 
     # INFO: the V2X window, BL31 and BL32, OP-TEE, and every reservation outside the window.

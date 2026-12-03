@@ -39,19 +39,21 @@ malformed input: Linux and the devicetree specification default them differently
 | `pool` | FAIL: a CMA or `reusable` pool overlaps the window. A dynamic pool without `alloc-ranges` counts as overlapping when any `/memory` range overlaps the window. PASS otherwise. |
 | `reservation` | FAIL: a static reservation in the window lacks `no-map`. PASS for one with `no-map`. |
 | `device` | FAIL: a device's `memory-region` points into the window, naming the device, unless the device is OP-TEE (INFO). A target outside `/reserved-memory` is read by its own `reg`, without translation. |
-| `coverage` | Covered means a static `no-map` reservation that is not a pool, or a `/memreserve/` entry. Gap means part of the window that Linux maps but nothing covers. With `--stage built`, a gap is a WARN, because the reservation is expected to be added at boot. With `--stage live`, a gap is a FAIL. |
+| `allocation` | INFO: the part of the window a `/memreserve/` entry holds. Linux keeps it from its allocator but still maps it, so it covers nothing. |
+| `coverage` | Covered means a static `no-map` reservation that is not a pool. A `/memreserve/` entry does not cover. Gap means part of the window that Linux maps but nothing covers. With `--stage built`, a gap is a WARN, because the reservation is expected to be added at boot. With `--stage live`, a gap is a FAIL. |
 | `v2x` | INFO: what lies over `0x8B000000`-`0x8BFFFFFF`, the V2X range asked about in the bring-up checklist. |
 | `bl31`, `bl32` | INFO: whether the lock's BL31 and BL32 ranges are covered. |
 | `optee` | INFO: whether `/firmware/optee` is present. |
 | `outside` | INFO: every reservation outside the window. |
 
-Two limits to keep in mind:
+Two notes on what counts:
 
 - The `pool` FAIL is conservative. The kernel places a dynamic pool outside memblock-reserved memory, so a `no-map`
   reservation added at boot would keep CMA out of the window. The check still fails, because the built tree does not
   show that the reservation exists.
-- A `/memreserve/` entry counts as covered, but Linux only marks it reserved in memblock and keeps it in the linear
-  map. A `no-map` node is the stronger form.
+- A `/memreserve/` entry does not count as covered. Linux only marks it reserved in memblock and keeps it in the
+  linear map, so a stray or speculative access from Linux can still reach the window. Only a `no-map` node, or a
+  `/memory` layout that leaves the window out, keeps the window out of Linux's mapping.
 
 The parser functions (`parse_fdt`, `load_dt_dir`, `Node`, `reg_ranges`, `phandle_map`) are importable, so other
 offline checks can reuse them.
