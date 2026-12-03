@@ -187,7 +187,7 @@ In-tree checks (always run):
   among other tasks or through a variable; a `deltask` list that does not expand counts too),
   sets `do_patch[noexec]` (any value: BitBake reads any non-empty string, `"0"` among them, as
   true) or `do_patch[prefuncs]`, defines `do_patch` or an `:append`, `:prepend` or override of
-  it, or unsets it.
+  it, exports a class's `do_patch` with `EXPORT_FUNCTIONS`, or unsets it.
   Each image-only patch gets an INFO with a one-line reason
   that cites the `scripts/sm-build.sh` lines the script finds when it runs.
 

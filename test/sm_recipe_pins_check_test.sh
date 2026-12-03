@@ -607,6 +607,11 @@ carry patch-prefuncs 'SRC_URI += "file://0100-carried.patch"' 'do_patch[prefuncs
 notcarried "do_patch[prefuncs] carries nothing" "$bba:10: do_patch[prefuncs] is set"
 carry patch-unset 'SRC_URI += "file://0100-carried.patch"' 'unset do_patch'
 notcarried "an unset of do_patch carries nothing" "$bba:10: unset do_patch"
+carry patch-export 'SRC_URI += "file://0100-carried.patch"' 'inherit sm-noapply'
+w "$T/repo/platform-image/classes/sm-noapply.bbclass" 'sm_noapply_do_patch() {' '    :' '}' \
+	'EXPORT_FUNCTIONS do_configure do_patch'
+notcarried "a class that exports its do_patch carries nothing" \
+	"platform-image/classes/sm-noapply.bbclass:4: EXPORT_FUNCTIONS exports do_patch"
 carry patch-doc 'SRC_URI += "file://0100-carried.patch"' 'do_patch[doc] = "patches"'
 carried "a do_patch[doc] still carries the patch" "$bba:9"
 carry patch-inc-deltask 'SRC_URI += "file://0100-carried.patch"'
