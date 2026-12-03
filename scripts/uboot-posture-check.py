@@ -833,7 +833,7 @@ def handoff(plain, env):
 
 def cmd_name(word):
     """A command word as U-Boot looks it up: the part before the first dot
-    (go.l runs go, ahab_commit.x runs ahab_commit)."""
+    (go.l runs go, auth_cntr.x runs auth_cntr)."""
     return word.split(".", 1)[0]
 
 
