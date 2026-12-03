@@ -207,7 +207,10 @@ Recipe checks (with `--meta-imx`):
   `:prepend` and references followed): the last `CONFIG=` and `M=` there must equal `sm_config`
   and `sm_monitor_mode`, a missing one fails, and a value the check cannot resolve (`:remove`,
   another override, inline python, an unset reference) is UNKNOWN. A layer bbappend whose
-  `EXTRA_OEMAKE` passes `M=`, `CONFIG=` or a reference fails layer-override.
+  `EXTRA_OEMAKE` passes `M=`, `CONFIG=` or a reference fails layer-override. make can also get
+  arguments outside `EXTRA_OEMAKE`: a bbappend that defines, extends, deletes or flags `do_compile`
+  or `oe_runmake`, or any `MAKEFLAGS`, `MFLAGS`, `GNUMAKEFLAGS` or exported `M` or `CONFIG`, makes
+  both verdicts UNKNOWN, and fails layer-override in this layer's System Manager files.
 - **parse**: FAIL, naming file:line, for each anonymous python function, event handler, `:=`
   inline python or other python that runs at parse time (listed above) in the recipe, the files it requires, the classes it, its bbappends or the
   configuration inherit, or the bbappends applied to it. The values above cannot be vouched for past it.
