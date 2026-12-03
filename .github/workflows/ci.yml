@@ -29,6 +29,9 @@
 # runs twice. testdata/template-harness-tests.py holds the cases. A
 # repository adopts v1.78 in one CI-file PR that sets TEMPLATE_HARNESS_TEST
 # and makes its wrappers read CI_REQUIRE_PYTHON3.
+# LOCAL CHANGE (#178): the job pins actions/setup-go at v7.1.0, not the
+# template's v6.5.0: make deps-check fails an action pin behind the newest
+# release. v7 keeps the go-version-file and cache inputs the step passes.
 # v1.77 (2026-12-02, owner order 21:45Z via the Tenant Agent at 21:51Z): the
 # toolchain image cache on github.com, with no new credential. The new
 # workflow toolchain-image.yml (v1, ships beside this file) runs on a push to
@@ -5091,7 +5094,8 @@ jobs:
       # CUSTOMIZE: this repository has no go.mod and no Go wrapper
       # (TEMPLATE_HARNESS_TEST is none), so setup-go, which reads
       # go-version-file: go.mod, runs only when a wrapper is named.
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      # LOCAL CHANGE (#178): v7.1.0, not the template's v6.5.0 (see the header).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: ${{ runner.environment != 'self-hosted' }}
