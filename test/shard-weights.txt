@@ -22,6 +22,7 @@
 37 test/xkms_board_tools_suite_test.sh
 29 test/xkms_board_tools_build_test.sh
 20 test/xkms_board_tools_unseal_test.sh
+18 test/boot_container_fixtures_test.sh
 17 test/xkms_board_tools_deploy_probe_test.sh
 4 test/ahab_hsm_test.sh spsdk
 4 test/board_rescue_test.sh
