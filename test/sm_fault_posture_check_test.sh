@@ -269,6 +269,16 @@ FAULT_WDOG4         OWNER, reaction=lm_reset'
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/reaction-twice.cfg"
 check "reaction= given twice is unknown" 0 \
 	"UNKNOWN FAULT_WDOG3 got=unreadable(reaction= given more than once)"
+# A macro after the fault's own reaction= supplies the reaction configtool
+# keeps: never CLOSED on the fault's own value, and --strict fails.
+cfg macro-after 'sys_reset, LOCAL_RESET' '' yes "$AP_WDOGS"
+{
+	echo 'LOCAL_RESET:        reaction=lm_reset'
+	cat "$TMP_ROOT/macro-after.cfg"
+} >"$TMP_ROOT/macro-after-def.cfg"
+run python3 "$CHK" --strict --lock "$LOCK" "$TMP_ROOT/macro-after-def.cfg"
+check "a macro's reaction= after the fault's own is not CLOSED" 1 \
+	"UNKNOWN FAULT_M7_LOCKUP got=unreadable(reaction= given more than once)"
 # lm= inside another word, which param() reads: unknown.
 cfg lm-in-word sys_reset '' yes 'FAULT_WDOG3         OWNER, reaction=lm_reset, x=lm=1
 FAULT_WDOG4         OWNER, reaction=lm_reset'
