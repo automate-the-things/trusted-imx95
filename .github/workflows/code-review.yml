@@ -944,7 +944,7 @@
 # (REVIEWER `review-codex[bot]`, or the repo variable CODEX_REVIEWER), and
 # /run/reviewer/token holds that App's installation token (`ghs_`), sent as a
 # Bearer header and read again before each posting step, since an
-# installation token lives one hour and the job up to 75 minutes. An
+# installation token lives one hour and the job up to 110 minutes. An
 # installation token cannot read /user, so the guard proves the identity by
 # filing a PENDING review (visible to its author only), reading its login and
 # deleting it, before any verdict. GitHub's review event is APPROVE and its
@@ -1172,7 +1172,7 @@
 # blanked (the CLI requires the field; an empty value withholds the
 # credential, so an expired token fails the review rather than refreshing),
 # and codex runs with CODEX_HOME pointing at it. Before that, the guard
-# reads the access token's JWT `exp` and, if it expires within the 75-minute
+# reads the access token's JWT `exp` and, if it expires within the 110-minute
 # job, has root refresh the master under the review lock; a token it cannot
 # make last the job fails the job, never runs codex. An always() step shreds
 # the copy. The posting step refuses a body that carries the access token, the
@@ -2247,16 +2247,16 @@ jobs:
       effort: ${{ steps.guard.outputs.effort }}
       # v5.14.5: the guard's skip= reason, for the hosted gate's message.
       skip: ${{ steps.guard.outputs.skip }}
-    # One budget inside 75 minutes (JOB_BUDGET in lib.sh; v5.12.5: each lock
+    # One budget inside 110 minutes (JOB_BUDGET in lib.sh; v5.12.5: each lock
     # waits for what that budget has left, not a fixed 300 s and 600 s): the
     # refresh runs at most 130 s, codex runs at most
-    # 2730 s (a large head, v5.6; 1530 s otherwise), the module fetch at most
-    # 300 s; the guard, checkout, retried API calls and posting keep the
-    # remaining 440 s (less the 20 s twin settle on GitHub, v5.10.9), so the
-    # error comment always gets out before Gitea kills the job.
+    # 2730 s (a large head, v5.6; 1530 s otherwise), and every call of the
+    # posting, confirm, re-arm and error steps after it at its bound keeps
+    # FINAL_S (lib.sh), so the verdict or the error comment always gets out
+    # before the job is killed.
     # v5.13.0: on GitHub the clock starts with the job (the clock step), and
-    # the gate steps after the review keep 540 s of the 75 minutes.
-    timeout-minutes: 75
+    # the gate steps after the review keep 540 s of the 110 minutes.
+    timeout-minutes: 110
     steps:
       # v5.13.0 (header, Tenant Agent order 21:20Z): ON GITHUB, A HEAD IN
       # THIS REPOSITORY TAKES NO HOSTED RUNNER. The supersede job's step, the
@@ -2971,10 +2971,15 @@ jobs:
           }
           # Every page of a list endpoint ($1 ends in `?...`), as one array.
           # GitHub pages with per_page (100 at most), Gitea with limit.
+          # A step that sets API_PAGES (the finalization's, FINAL_PAGES) reads
+          # no more than that many pages: past it, it dies (FINAL_S).
           api_all() {
-            local page=1 all='[]' got n size=limit=50
-            [ "$FORGE" != github ] || size=per_page=100
+            local page=1 all='[]' got n size=limit=$API_PAGE_SIZE
+            [ "$FORGE" != github ] || size=per_page=$API_PAGE_SIZE
             while :; do
+              if [ -n "${API_PAGES:-}" ] && [ "$page" -gt "$API_PAGES" ]; then
+                die "GET $1 has more than $(( API_PAGES - 1 )) pages; the review's finalization has time for $API_PAGES requests of it (FINAL_PAGES)"
+              fi
               got=$(api GET "$1&$size&page=$page") || exit 1
               n=$(jq 'if type == "array" then length else error("not a list") end' <<<"$got") ||
                 die "GET $1 did not answer a list"
@@ -3117,20 +3122,19 @@ jobs:
           # lock_wait NEED prints the seconds a flock on the review lock may
           # wait: the budget left since $WORK/job-start, less the NEED seconds
           # the job still uses once it holds the lock. No time left: die.
-          JOB_BUDGET=$(( 75 * 60 ))
+          JOB_BUDGET=$(( 110 * 60 ))
           # v5.13.0: on GitHub the gate steps run after the review in this
           # job (timeout-minutes 3 and 6): their 540 s are not the review's.
           [ "${FORGE:-}" != github ] || JOB_BUDGET=$(( JOB_BUDGET - 540 ))
           # THE VENDOR FETCH IS IN THE BUDGET (Codex round 4 on #273). VENDOR_S
           # is the vendor fetch step's timeout-minutes in seconds; REVIEW_NEED
           # is what the job uses after it: the largest codex pass with its kill
-          # grace (2700 + 30) and posting and cleanup (440). The vendor step
+          # grace (2700 + 30) and the finalization's FINAL_S (below). The vendor step
           # starts no tree, and stops the one it fetches, once less than
           # REVIEW_NEED would be left: it takes only the slack, so the refresh's
           # lock wait reserves REVIEW_NEED and not VENDOR_S (Codex round 1 on
           # #373: with VENDOR_S, 4260 s passed GitHub's 3960 s JOB_BUDGET).
           VENDOR_S=600
-          REVIEW_NEED=$(( 2700 + 30 + 440 ))
           # EVERY REQUEST HAS A WORST CASE (Codex round 3 on #373). api() runs
           # curl with --max-time API_TRY_S. A GET also retries, at most
           # API_RETRIES times after curl's backoff of 1, 2, 4 s, and starts no
@@ -3143,6 +3147,45 @@ jobs:
           API_RETRIES=3
           API_RETRY_S=60
           API_GET_S=$(( API_RETRY_S + (1 << (API_RETRIES - 1)) + API_TRY_S ))
+          # THE FINALIZATION HAS ITS WORST CASE TOO (Codex rounds 10 to 15 on
+          # #373). After codex ends, the job posts the verdict, confirms it,
+          # re-arms auto-merge and removes its files; only then the gate steps
+          # (their 540 s, cut from JOB_BUDGET above). FINAL_S is that work at
+          # the bound of every call it makes on a codex review, and every
+          # deadline after the preparation keeps it: codex_pass's and the
+          # refresh's lock waits, the continuation pass and the vendor fetch.
+          # A list read in it (api_all) makes at most FINAL_PAGES requests,
+          # its terminating empty page among them: the posting and confirm
+          # steps set API_PAGES, and api_all dies past it. The preparation
+          # refuses a PR whose reviews would not leave FINAL_GROWTH more on
+          # those pages, before codex runs.
+          #   POST_S: the live PR (GET), my_verdicts (FINAL_PAGES GETs), the
+          #     POST of the review, relabel's GET, Gitea's label_id
+          #     (FINAL_PAGES GETs), DELETE and GET;
+          #   CONFIRM_S: the live PR, my_verdicts and owner_hold's GET;
+          #   ARM_S: the re-arm step's gh_call, every one of its ARM_CALLS
+          #     calls (no path makes them all; each is counted);
+          #   REPORT_S: the error report after a failed step, its comment
+          #     list (FINAL_PAGES GETs) and one PATCH or POST. The re-arm
+          #     runs only after a passed confirm and the report only after
+          #     a failure, so one of them runs; both are kept;
+          #   FINAL_LOCAL_S: the timeout-minutes of each of the three
+          #     cleanup steps (codex's login, the review files, the API
+          #     steps' directory);
+          #   FINAL_STEP_S: each API step's own work around its calls.
+          API_PAGE_SIZE=50
+          [ "${FORGE:-}" != github ] || API_PAGE_SIZE=100
+          FINAL_PAGES=2
+          FINAL_GROWTH=10
+          FINAL_STEP_S=10
+          FINAL_LOCAL_S=60
+          ARM_CALLS=5
+          POST_S=$(( (3 + 2 * FINAL_PAGES) * API_GET_S + 2 * API_TRY_S + FINAL_STEP_S ))
+          CONFIRM_S=$(( (2 + FINAL_PAGES) * API_GET_S + FINAL_STEP_S ))
+          ARM_S=$(( ARM_CALLS * API_TRY_S + FINAL_STEP_S ))
+          REPORT_S=$(( FINAL_PAGES * API_GET_S + API_TRY_S + FINAL_STEP_S ))
+          FINAL_S=$(( POST_S + CONFIRM_S + ARM_S + REPORT_S + 3 * FINAL_LOCAL_S ))
+          REVIEW_NEED=$(( 2700 + 30 + FINAL_S ))
           # THE FETCH STOPS SHORT OF THE REVIEW'S LOCK (Codex rounds 2, 3 and 5
           # on #373). The review's preparation (the chown, the check of the
           # modules, the GET of the pull request, the git calls and the
@@ -3717,6 +3760,9 @@ jobs:
           # id> after round=. A dismissed
           # verdict still counts as a round; it no longer stands.
           all=$(api_all "/pulls/$PR_NUM/reviews?")
+          # How many reviews the PR has: the preparation refuses a review its
+          # finalization could not read in FINAL_PAGES pages (FINAL_S).
+          jq length <<<"$all" > "$WORK/reviews-n"
           hist=$(jq -c --arg u "$REVIEWER" '
               [ .[] | select(.user.login == $u)
                     | (if .state == "CHANGES_REQUESTED" then .state = "REQUEST_CHANGES" else . end)
@@ -3995,11 +4041,11 @@ jobs:
           # under the per-host review lock, never inside the codex run. If the
           # refresh path does not renew it, fail closed: never run codex with
           # an expiring token.
-          need=$(( $(date +%s) + 75 * 60 ))
+          need=$(( $(date +%s) + 110 * 60 ))
           copy_login
           exp=$(token_exp "$CODEX_COPY") || exp=""
           if ! [[ $exp =~ ^[0-9]+$ ]] || [ "$exp" -le "$need" ]; then
-            echo "The Codex access token expires within the 75-minute job; refreshing the master login as root."
+            echo "The Codex access token expires within the 110-minute job; refreshing the master login as root."
             # `codex login status` renews nothing (v5.4); one minimal model
             # call does, run in an empty directory so it reads no checkout.
             refresh_dir=$(mktemp -d) || die "cannot create a directory for the Codex refresh call"
@@ -4025,7 +4071,7 @@ jobs:
             exp=$(token_exp "$CODEX_COPY") || exp=""
             [[ $exp =~ ^[0-9]+$ ]] || exp=0
             [ "$exp" -gt "$need" ] ||
-              die "the Codex access token expires within the 75-minute job and the Codex refresh call (\`codex exec\`, exit $rc) did not renew it; not running codex with an expiring token"
+              die "the Codex access token expires within the 110-minute job and the Codex refresh call (\`codex exec\`, exit $rc) did not renew it; not running codex with an expiring token"
           fi
           install -d -m 0700 -o 1000 -g 1000 "$CODEX_JOB_HOME"
           install -m 0600 -o 1000 -g 1000 "$CODEX_COPY" "$CODEX_JOB_HOME/auth.json"
@@ -4477,6 +4523,17 @@ jobs:
           [ -r "${REVIEW_PROMPT:-}" ] || die "the image has no review prompt (REVIEW_PROMPT='${REVIEW_PROMPT:-}')"
           [ -r "${REVIEW_SCHEMA:-}" ] || die "the image has no findings schema (REVIEW_SCHEMA='${REVIEW_SCHEMA:-}')"
 
+          # THE FINALIZATION'S LISTS FIT ITS TIME (Codex round 15 on #373).
+          # After codex, the posting and confirm steps read the PR's reviews
+          # in FINAL_PAGES requests at most, the last an empty page (FINAL_S).
+          # A PR whose reviews, with FINAL_GROWTH more posted meanwhile, would
+          # not fit is refused now, before codex runs, and so is one whose
+          # count the guard did not leave.
+          reviews=$(cat "$WORK/reviews-n" 2>/dev/null) || reviews=""
+          [[ $reviews =~ ^[0-9]+$ ]] || die "the guard left no count of PR $PR_NUM's reviews"
+          [ "$reviews" -le $(( (FINAL_PAGES - 1) * API_PAGE_SIZE - FINAL_GROWTH )) ] ||
+            die "PR $PR_NUM has $reviews reviews; the review's posting reads at most $(( (FINAL_PAGES - 1) * API_PAGE_SIZE - FINAL_GROWTH )) in its time (FINAL_S), so open a new pull request for this change"
+
           # THE PREPARATION COMES BEFORE THE VENDOR FETCH (Codex round 5 on
           # #373). This step is the review step's preparation as main ran it:
           # the chown, the check of the modules, the GET of the pull request,
@@ -4491,7 +4548,7 @@ jobs:
           # longer find its 1 s: then main's review died too, so no bound
           # stops a review main would have run. NEED is the small pass's until
           # the head's size is known, then the head's own.
-          need=$(( 1500 + 30 + 440 ))
+          need=$(( 1500 + 30 + FINAL_S ))
           # Hand the checkout to uid 1000, and give it one directory for the
           # result. Nothing root runs later reads either except through
           # as_codex: a root git in a tree uid 1000 controls runs its config.
@@ -4567,7 +4624,7 @@ jobs:
             case "$EFFORT" in low|medium) EFFORT=high ;; esac
             echo "Large head: $nfiles changed files (>= $large); codex runs at $EFFORT effort for up to $limit s."
           fi
-          need=$(( limit + 30 + 440 ))
+          need=$(( limit + 30 + FINAL_S ))
           printf '%s\n' "$EFFORT" > "$WORK/effort"
 
           # The pull request's part of the prompt; the review step adds the
@@ -4665,7 +4722,7 @@ jobs:
           # (the largest) when it left none.
           need=$REVIEW_NEED
           n=$(cat "$WORK/need" 2>/dev/null) || n=""
-          case "$n" in "$(( 1500 + 30 + 440 ))" | "$(( 2700 + 30 + 440 ))") need=$n ;; esac
+          case "$n" in "$(( 1500 + 30 + FINAL_S ))" | "$(( 2700 + 30 + FINAL_S ))") need=$n ;; esac
           review_end=$(( job_start + JOB_BUDGET - need - VENDOR_MARGIN ))
           [ "$review_end" -ge "$step_end" ] || step_end=$review_end
           # The fetch is optional and takes only time the review does not
@@ -4939,7 +4996,7 @@ jobs:
           case "$limit" in 1500 | 2700) ;; *) die "the review's preparation left a bad limit ($limit)" ;; esac
           # lib.sh's prep_t reads need (the vendor check's time below).
           # shellcheck disable=SC2034
-          need=$(( limit + 30 + 440 ))
+          need=$(( limit + 30 + FINAL_S ))
           files=$(cat "$WORK/files") || die "the review's preparation left no list of files"
           [ -n "$files" ] || die "the review's preparation left an empty list of files"
           mark=$(cat "$WORK/mark") || die "the review's preparation left no mark"
@@ -5068,7 +5125,7 @@ jobs:
           codex_pass() { # PROMPT LIMIT DEST
           local prompt=$1 limit=$2 dest=$3 rc=0 wait_s stop
           rm -f "$OUT/findings.json"
-          wait_s=$(lock_wait $(( limit + 30 + 440 )))
+          wait_s=$(lock_wait $(( limit + 30 + FINAL_S )))
           stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
           echo "::stop-commands::$stop"
           flock -w "$wait_s" -E 75 "$CODEX_MASTER/.review.lock" \
@@ -5136,7 +5193,7 @@ jobs:
             # codex_pass's lock_wait reads the clock again and needs 1 s
             # left, which 30 + 440 alone never left it (Codex round 3 on #373,
             # the budget audit).
-            more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - 440 - LOCK_SLACK_S ))
+            more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - FINAL_S - LOCK_SLACK_S ))
             [ "$more" -le "$limit" ] || more=$limit
             if [ "$more" -lt 600 ]; then
               echo "No time left for a continuation pass ($more s); $(grep -c . <<<"$unread") changed files stay unread."
@@ -5159,6 +5216,8 @@ jobs:
       # the file for a link while it is shredded; a link is never followed.
       - name: Shred codex's per-job login
         if: always()
+        # FINAL_LOCAL_S (lib.sh), in minutes.
+        timeout-minutes: 1
         run: |
           [ -e "$WORK/lib.sh" ] || exit 0
           # shellcheck source=/dev/null
@@ -5194,6 +5253,9 @@ jobs:
           # shellcheck source=/dev/null
           . "$WORK/lib.sh"
           [ "$FORGE" != github ] || load_token
+          # After a codex review (the preparation wrote need), every list read
+          # here keeps to FINAL_PAGES requests (FINAL_S, lib.sh).
+          [ ! -e "$WORK/need" ] || API_PAGES=$FINAL_PAGES
 
           if [ "$NOCODE" = true ]; then
             event=APPROVED
@@ -5348,6 +5410,8 @@ jobs:
           # shellcheck source=/dev/null
           . "$WORK/lib.sh"
           [ "$FORGE" != github ] || load_token
+          # After a codex review, FINAL_PAGES requests per list (FINAL_S).
+          [ ! -e "$WORK/need" ] || API_PAGES=$FINAL_PAGES
 
           pr=$(api GET "/pulls/$PR_NUM")
           if [ "$(jq -r '.state // empty' <<<"$pr")" != "open" ] ||
@@ -5402,7 +5466,7 @@ jobs:
           # One GitHub call that never dies: the body on stdout, 1 unless 2xx.
           gh_call() { # method url [json-file]
             local code
-            code=$(curl -sS --proto '=https' --max-time 60 -o "$WORK/arm.json" -w '%{http_code}' \
+            code=$(curl -sS --proto '=https' --max-time "$API_TRY_S" -o "$WORK/arm.json" -w '%{http_code}' \
                      -X "$1" -H @"$HDR" -H 'Content-Type: application/json' \
                      -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
                      ${3:+--data-binary "@$3"} "$2") || return 1
@@ -5515,9 +5579,12 @@ jobs:
             > "$WORK/comment.json"
           # Gitea's issue-comments endpoint has no page/limit parameters and
           # returns every comment in one response, so api_all would never see
-          # an empty page: one GET. GitHub's pages (30 by default): api_all.
+          # an empty page: one GET. GitHub's pages: api_all. After a codex
+          # review it reads FINAL_PAGES pages at most (REPORT_S, lib.sh); a
+          # longer list gets a new comment rather than the old one updated.
           if [ "$FORGE" = github ]; then
-            comments=$(api_all "/issues/$PR_NUM/comments?")
+            [ ! -e "$WORK/need" ] || API_PAGES=$FINAL_PAGES
+            comments=$(api_all "/issues/$PR_NUM/comments?") || comments='[]'
           else
             comments=$(api GET "/issues/$PR_NUM/comments")
           fi
@@ -5533,6 +5600,8 @@ jobs:
       # so does what uid 1000 wrote.
       - name: Remove the credential header and the review files
         if: always()
+        # FINAL_LOCAL_S (lib.sh), in minutes.
+        timeout-minutes: 1
         run: |
           if [ -f "$WORK/codex-auth.json" ]; then shred -u "$WORK/codex-auth.json"; fi
           rm -rf "$WORK" "$OUT" "$DEPS" "$DEPS.vendor-scratch"
@@ -6146,6 +6215,8 @@ jobs:
       # the codex runner is long-lived, so it goes with the job.
       - name: Remove the API steps' directory
         if: always() && steps.clock.outputs.dir != ''
+        # FINAL_LOCAL_S (lib.sh), in minutes.
+        timeout-minutes: 1
         env:
           API_DIR: ${{ steps.clock.outputs.dir }}
         run: |

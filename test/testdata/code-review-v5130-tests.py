@@ -386,7 +386,7 @@ def main():
     c["env"] = {"FORGE": "gitea"}
     check(ev["truthy"](ev["evaluate"](gif, c)[0]) is False, "F10 on Gitea the guard's if reads the scope job's skip")
     lib = guard.split("cat > \"$WORK/lib.sh\" <<'LIB'", 1)[-1]
-    check("JOB_BUDGET=$(( 75 * 60 ))\n" in lib and '[ "${FORGE:-}" != github ] || JOB_BUDGET=$(( JOB_BUDGET - 540 ))' in lib,
+    check("JOB_BUDGET=$(( 110 * 60 ))\n" in lib and '[ "${FORGE:-}" != github ] || JOB_BUDGET=$(( JOB_BUDGET - 540 ))' in lib,
           "F11 on GitHub the review's budget leaves 540 s for the gate steps (3 + 6 minutes)")
     check(int(re.search(r"timeout-minutes: (\d+)", step_text(review, GATE_STEP)).group(1))
           + int(re.search(r"timeout-minutes: (\d+)", step_text(review, HANDOFF_STEP)).group(1)) == 9,

@@ -105,7 +105,7 @@ def steps(lines):
 
 def lib_text(lines):
     """lib.sh's budget block, JOB_BUDGET through lock_wait, dedented."""
-    b = [i for i, l in enumerate(lines) if l.strip() == "JOB_BUDGET=$(( 75 * 60 ))"]
+    b = [i for i, l in enumerate(lines) if re.fullmatch(r"JOB_BUDGET=\$\(\( \d+ \* 60 \)\)", l.strip())]
     e = [i for i, l in enumerate(lines) if l.strip() == "lock_wait() {"]
     if len(b) != 1 or len(e) != 1 or b[0] > e[0]:
         return None, "lib.sh has no single JOB_BUDGET line before lock_wait"
@@ -307,9 +307,125 @@ def time_parts(lines, review):
     # The continuation pass reads the clock after its prompt is written and
     # keeps LOCK_SLACK_S for codex_pass's lock_wait.
     rv = "\n".join(review)
-    more = 'more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - 440 - LOCK_SLACK_S ))'
+    more = 'more=$(( $(cat "$WORK/job-start") + JOB_BUDGET - $(date +%s) - 30 - FINAL_S - LOCK_SLACK_S ))'
     if rv.count(more) != 1 or rv.find('} > "$WORK/prompt2.md"') > rv.find(more):
         errs.append("the continuation pass does not read the time left last and keep LOCK_SLACK_S")
+    return errs
+
+
+POST_STEP = "- name: Post the verdict"
+CONFIRM_STEP = "- name: Confirm a codex verdict stands on this head"
+ARM_STEP = "- name: Re-arm auto-merge on the approved head"
+REPORT_STEP = "- name: Report a pipeline error on the pull request"
+CLEAN_STEPS = ("- name: Shred codex's per-job login",
+               "- name: Remove the credential header and the review files",
+               "- name: Remove the API steps' directory")
+PAGE_CAP = '[ ! -e "$WORK/need" ] || API_PAGES=$FINAL_PAGES'
+WRITES = r"\bapi (?:POST|PUT|PATCH|DELETE) "
+
+
+def one_step(lines, name):
+    hits = [i for i, l in enumerate(lines) if l.strip() == name]
+    return step_text(lines, hits[0]) if len(hits) == 1 else None
+
+
+def finalization(lines, at, text):
+    """The work after codex, at the bound of each call it makes (Codex rounds
+    10 to 15 on #373): every call of the posting, confirm, re-arm and error
+    report steps is counted here, and lib.sh's POST_S, CONFIRM_S, ARM_S and
+    REPORT_S must hold them; FINAL_S sums those with the three cleanup steps'
+    timeout-minutes, and every list read in them keeps to FINAL_PAGES."""
+    errs = []
+    lib, err = lib_text(lines)
+    if lib is None:
+        return [err]
+    names, exprs, _ = lib_names(lib)
+    need = ("API_GET_S", "API_TRY_S", "FINAL_PAGES", "FINAL_STEP_S", "FINAL_LOCAL_S", "ARM_CALLS",
+            "POST_S", "CONFIRM_S", "ARM_S", "REPORT_S", "FINAL_S", "FINAL_GROWTH", "API_PAGE_SIZE")
+    miss = [n for n in need if n not in names]
+    if miss:
+        return [f"lib.sh does not set {', '.join(miss)} (the finalization's time)"]
+    get, tri, pages, own = names["API_GET_S"], names["API_TRY_S"], names["FINAL_PAGES"], names["FINAL_STEP_S"]
+    if exprs["FINAL_S"].replace(" ", "") != "POST_S+CONFIRM_S+ARM_S+REPORT_S+3*FINAL_LOCAL_S":
+        errs.append("lib.sh's FINAL_S is not POST_S + CONFIRM_S + ARM_S + REPORT_S + 3 * FINAL_LOCAL_S")
+    if pages < 2:
+        errs.append("lib.sh's FINAL_PAGES leaves no page for a list and its empty last page")
+    # api_all stops past API_PAGES pages, when a step sets it.
+    allf = shell_func(lines, "api_all() {")
+    if not allf or not re.search(r'if \[ -n "\$\{API_PAGES:-\}" \] && \[ "\$page" -gt "\$API_PAGES" \]; then\n'
+                                 r'\s*die ', allf) or "$API_PAGE_SIZE" not in allf:
+        errs.append("lib.sh's api_all does not die past API_PAGES pages of API_PAGE_SIZE")
+    bodies = {}
+    for name in (POST_STEP, CONFIRM_STEP, ARM_STEP, REPORT_STEP) + CLEAN_STEPS:
+        st = one_step(lines, name)
+        if st is None:
+            errs.append(f"step '{name}' does not appear once")
+            return errs
+        bodies[name] = st
+    # The posting step on a codex review: from the live PR's read on (the
+    # no-code branch before it runs only when codex did not).
+    post = code(bodies[POST_STEP])
+    cut = post.find('pr=$(api GET "/pulls/$PR_NUM")')
+    if cut < 0:
+        errs.append("the posting step does not read the live PR")
+        cut = 0
+    after = post[cut:]
+    relabels = re.findall(r"^\s*relabel (.*)$", after, re.M)
+    if any(not r.startswith('"" ') for r in relabels):
+        errs.append("the posting step's relabel adds a label: its calls are not counted (POST_S)")
+    gets = len(re.findall(r"\bapi GET ", after)) + len(re.findall(r"^\s*owner_hold$", after, re.M))
+    lists = len(re.findall(r"\bmy_verdicts\b|\bapi_all\b", after))
+    writes = len(re.findall(WRITES, after))
+    want = ((gets + 2 * len(relabels)) * get + (lists + len(relabels)) * pages * get
+            + (writes + len(relabels)) * tri + own)
+    if names["POST_S"] < want:
+        errs.append(f"lib.sh's POST_S is {names['POST_S']} s; the posting step's calls take up to {want} s")
+    conf = code(bodies[CONFIRM_STEP])
+    gets = len(re.findall(r"\bapi GET ", conf)) + len(re.findall(r"^\s*owner_hold$", conf, re.M))
+    lists = len(re.findall(r"\bmy_verdicts\b|\bapi_all\b", conf))
+    want = gets * get + lists * pages * get + len(re.findall(WRITES, conf)) * tri + own
+    if names["CONFIRM_S"] < want:
+        errs.append(f"lib.sh's CONFIRM_S is {names['CONFIRM_S']} s; the confirm step's calls take up to {want} s")
+    arm = code(bodies[ARM_STEP])
+    calls = len(re.findall(r"\$\(gh_call ", arm))
+    gh = shell_func(bodies[ARM_STEP], "gh_call() {") or ""
+    if '--max-time "$API_TRY_S"' not in gh or "--retry" in gh or gh.count("curl ") != 1:
+        errs.append("the re-arm step's gh_call is not one curl bounded by API_TRY_S without retries")
+    if calls > names["ARM_CALLS"] or names["ARM_S"] < calls * tri + own:
+        errs.append(f"the re-arm step makes {calls} calls; lib.sh's ARM_CALLS and ARM_S do not hold them")
+    rep = code(bodies[REPORT_STEP])
+    if "comments=$(api_all \"/issues/$PR_NUM/comments?\") || comments='[]'" not in rep:
+        errs.append("the error report does not post a new comment when its comment list passes its pages")
+    if names["REPORT_S"] < pages * get + tri + own or len(re.findall(r"\bapi_all\b", rep)) != 1:
+        errs.append("lib.sh's REPORT_S does not hold the error report's list and its one write")
+    for name, body in ((POST_STEP, post), (CONFIRM_STEP, conf), (REPORT_STEP, rep)):
+        cap = body.find(PAGE_CAP)
+        first = min([i for i in (body.find("my_verdicts"), body.find("api_all"), body.find("relabel"))
+                     if i >= 0] or [len(body)])
+        if cap < 0 or cap > first:
+            errs.append(f"step '{name[8:]}' reads a list before it keeps to FINAL_PAGES ({PAGE_CAP})")
+    for name in CLEAN_STEPS:
+        mins = [l.strip()[len("timeout-minutes:"):].strip() for l in bodies[name]
+                if l.strip().startswith("timeout-minutes:")]
+        if len(mins) != 1 or not mins[0].isdigit() or int(mins[0]) * 60 != names["FINAL_LOCAL_S"]:
+            errs.append(f"step '{name[8:]}' has no timeout-minutes of FINAL_LOCAL_S")
+    # The job's timeout-minutes, lib.sh's JOB_BUDGET and the login's life
+    # are one number.
+    job = [l.strip()[len("timeout-minutes:"):].strip() for l in lines[:at[REVIEW_STEP]]
+           if re.fullmatch(r"    timeout-minutes: \d+", l)]
+    base = re.findall(r"^\s*JOB_BUDGET=\$\(\( (\d+) \* 60 \)\)$", text, re.M)
+    life = re.findall(r"need=\$\(\( \$\(date \+%s\) \+ (\d+) \* 60 \)\)", text)
+    if not job or len(base) != 1 or len(life) != 1 or not job[-1] == base[0] == life[0]:
+        errs.append("the review job's timeout-minutes, lib.sh's JOB_BUDGET and the login's life differ")
+    # A PR whose reviews the finalization could not read is refused before
+    # codex runs, on the count the guard leaves.
+    pbody = "\n".join(step_text(lines, at[PREP_STEP]))
+    refuse = ('[ "$reviews" -le $(( (FINAL_PAGES - 1) * API_PAGE_SIZE - FINAL_GROWTH )) ] ||')
+    if refuse not in pbody or "[[ $reviews =~ ^[0-9]+$ ]] || die " not in pbody or \
+            pbody.find(refuse) > pbody.find("need=$(( 1500 + 30 + FINAL_S ))"):
+        errs.append("the preparation does not refuse, before codex, a PR whose reviews pass FINAL_PAGES")
+    if text.count('jq length <<<"$all" > "$WORK/reviews-n"') != 1:
+        errs.append("the guard does not leave the PR's review count")
     return errs
 
 
@@ -437,8 +553,10 @@ def check(wf, root):
             if l.strip().startswith("timeout-minutes:")]
     if len(vs) != 1 or len(mins) != 1 or not mins[0].isdigit() or int(mins[0]) * 60 != int(vs[0]):
         errs.append("the vendor fetch step's timeout-minutes is not VENDOR_S (lib.sh) in minutes")
-    if len(re.findall(r"^\s*REVIEW_NEED=\$\(\( 2700 \+ 30 \+ 440 \)\)$", text, re.M)) != 1:
-        errs.append("lib.sh does not set REVIEW_NEED to the largest codex pass, its kill grace and posting")
+    if len(re.findall(r"^\s*REVIEW_NEED=\$\(\( 2700 \+ 30 \+ FINAL_S \)\)$", text, re.M)) != 1:
+        errs.append("lib.sh does not set REVIEW_NEED to the largest codex pass, its kill grace and the"
+                    " finalization (FINAL_S)")
+    errs.extend(finalization(lines, at, text))
     # The vendor fetch is optional and ends VENDOR_MARGIN before the
     # review's REVIEW_NEED, so the refresh reserves what main reserved: the
     # review alone, no vendor time (Codex rounds 1 and 4 on #373), and every
@@ -452,7 +570,7 @@ def check(wf, root):
     errs.extend(berrs)
     for need in ("step_end=$(( $(date +%s) + VENDOR_S - 60 ))",
                  'n=$(cat "$WORK/need" 2>/dev/null) || n=""',
-                 'case "$n" in "$(( 1500 + 30 + 440 ))" | "$(( 2700 + 30 + 440 ))") need=$n ;; esac',
+                 'case "$n" in "$(( 1500 + 30 + FINAL_S ))" | "$(( 2700 + 30 + FINAL_S ))") need=$n ;; esac',
                  "review_end=$(( job_start + JOB_BUDGET - need - VENDOR_MARGIN ))",
                  '[ "$review_end" -ge "$step_end" ] || step_end=$review_end',
                  'late=$(( step_end - $(date +%s) ))\n          if [ "$late" -lt 30 ]; then\n'
@@ -475,14 +593,14 @@ def check(wf, root):
                  "bounded as_codex git cat-file -e ",
                  "base=$(bounded as_codex git merge-base ",
                  "files=$(bounded as_codex git diff --name-only ",
-                 "need=$(( limit + 30 + 440 ))",
+                 "need=$(( limit + 30 + FINAL_S ))",
                  'printf \'%s\\n\' "$need" > "$WORK/need"',
                  '} > "$WORK/prompt.md"',
                  "for _ in 1 2; do as_codex bash -c 'kill -KILL -1' 2>/dev/null || true; done"):
         if need not in pbody:
             errs.append(f"the review's preparation step lacks '{need.strip()}' (its preparation is not"
                         " bounded by the job's time, or leaves the fetch no need)")
-    for need in ("need=$(( limit + 30 + 440 ))",
+    for need in ("need=$(( limit + 30 + FINAL_S ))",
                  'case "$limit" in 1500 | 2700) ;; *) die ',
                  't=$(( t - REVIEW_REST_S - LOCK_SLACK_S ))',
                  '[ "$t" -le "$VENDOR_CHECK_S" ] || t=$VENDOR_CHECK_S',

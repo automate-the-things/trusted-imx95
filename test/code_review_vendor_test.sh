@@ -130,7 +130,7 @@ refused "a vendor step that starts its fetch past its deadline" \
 refused "a vendor deadline with no margin before the review's lock" \
 	's.replace("- need - VENDOR_MARGIN ))", "- need ))", 1)'
 refused "a vendor deadline that ignores the head's need" \
-	's.replace("          case \"$n\" in \"$(( 1500 + 30 + 440 ))\" | \"$(( 2700 + 30 + 440 ))\") need=$n ;; esac\n", "", 1)'
+	's.replace("          case \"$n\" in \"$(( 1500 + 30 + FINAL_S ))\" | \"$(( 2700 + 30 + FINAL_S ))\") need=$n ;; esac\n", "", 1)'
 refused "a preparation that leaves uid 1000 running into the vendor fetch" \
 	's.replace("          for _ in 1 2; do as_codex bash -c '"'"'kill -KILL -1'"'"' 2>/dev/null || true; done\n", "", 1)'
 refused "a review step that asks the forge again after the vendor fetch" \
@@ -147,7 +147,35 @@ fi
 refused "a vendor step allowance that is not its timeout-minutes" \
 	's.replace("          VENDOR_S=600\n", "          VENDOR_S=300\n", 1)'
 refused "a review need short of the largest codex pass" \
-	's.replace("REVIEW_NEED=$(( 2700 + 30 + 440 ))", "REVIEW_NEED=$(( 1500 + 30 + 440 ))", 1)'
+	's.replace("REVIEW_NEED=$(( 2700 + 30 + FINAL_S ))", "REVIEW_NEED=$(( 1500 + 30 + FINAL_S ))", 1)'
+# The finalization's worst case (Codex rounds 10 to 15 on #373): every call
+# after codex at its bound is in FINAL_S, and each deadline keeps it.
+refused "a review need that keeps main's 440 s for the finalization" \
+	's.replace("REVIEW_NEED=$(( 2700 + 30 + FINAL_S ))", "REVIEW_NEED=$(( 2700 + 30 + 440 ))", 1)'
+refused "a FINAL_S without the error report's calls" \
+	's.replace("ARM_S + REPORT_S + 3 * FINAL_LOCAL_S", "ARM_S + 3 * FINAL_LOCAL_S", 1)'
+refused "a POST_S short of the posting step's GETs" \
+	's.replace("POST_S=$(( (3 + 2 * FINAL_PAGES)", "POST_S=$(( (2 + 2 * FINAL_PAGES)", 1)'
+refused "a posting step with one more list read than POST_S counts" \
+	's.replace("          mine=$(my_verdicts)\n          if [ \"$event\" = APPROVED ] &&", "          mine=$(my_verdicts)\n          mine=$(my_verdicts)\n          if [ \"$event\" = APPROVED ] &&", 1)'
+refused "an api_all that reads past API_PAGES pages" \
+	's.replace("if [ -n \"${API_PAGES:-}\" ] && [ \"$page\" -gt \"$API_PAGES\" ]; then", "if false; then", 1)'
+refused "a posting step that reads its lists with no page cap" \
+	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          if [ \"$NOCODE\" = true ]; then", "\n          if [ \"$NOCODE\" = true ]; then", 1)'
+refused "a confirm step that reads its lists with no page cap" \
+	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          pr=$(api GET", "\n          pr=$(api GET", 1)'
+refused "an error report that stops on a comment list past its pages" \
+	's.replace(" || comments=\x27[]\x27", "", 1)'
+refused "a re-arm call bounded by 60 s, not API_TRY_S" \
+	's.replace("--max-time \"$API_TRY_S\" -o \"$WORK/arm.json\"", "--max-time 60 -o \"$WORK/arm.json\"", 1)'
+refused "a cleanup step with no timeout" \
+	's.replace("      - name: Shred codex\x27s per-job login\n        if: always()\n        # FINAL_LOCAL_S (lib.sh), in minutes.\n        timeout-minutes: 1\n", "      - name: Shred codex\x27s per-job login\n        if: always()\n", 1)'
+refused "a review job whose timeout-minutes is not JOB_BUDGET's" \
+	's.replace("    timeout-minutes: 110\n", "    timeout-minutes: 75\n", 1)'
+refused "a preparation that takes a PR with more reviews than the finalization reads" \
+	's.replace("[ \"$reviews\" -le $((", "[ 0 -le $((", 1)'
+refused "a guard that leaves no review count" \
+	's.replace("jq length <<<\"$all\" > \"$WORK/reviews-n\"", "true", 1)'
 refused "a vendor step that ignores the job's budget" \
 	's.replace("          [ \"$review_end\" -ge \"$step_end\" ] || step_end=$review_end\n", "", 1)'
 refused "no time stop while git runs" \
@@ -181,7 +209,7 @@ refused "an unbounded removal of a dropped tree" \
 refused "a killtree that waits by count" \
 	's.replace("              while [ \"$(date +%s)\" -lt \"$by\" ]; do\n                case \"$(pstate \"$p\")\" in T", "              for _ in $(seq 50); do\n                case \"$(pstate \"$p\")\" in T", 1)'
 refused "a continuation pass with no slack for its lock wait" \
-	's.replace(" - 30 - 440 - LOCK_SLACK_S ))", " - 30 - 440 ))", 1)'
+	's.replace(" - 30 - FINAL_S - LOCK_SLACK_S ))", " - 30 - FINAL_S ))", 1)'
 refused "a review gated on the vendor fetch" \
 	's.replace("        id: codex\n        if: steps.guard.outputs.requested", "        id: codex\n        if: steps.vendor.outcome == '"'"'success'"'"' && steps.guard.outputs.requested", 1)'
 # The review's preparation has the job's clock, and the vendor trees'
@@ -199,7 +227,7 @@ refused "a vendor check that spends the time after it" \
 refused "a vendor margin without the vendor check" \
 	's.replace("VENDOR_STOP_S + VENDOR_CHECK_S + ", "VENDOR_STOP_S + ", 1)'
 refused "a preparation bound on the small pass after the head's size is known" \
-	's.replace("          fi\n          need=$(( limit + 30 + 440 ))\n", "          fi\n", 1)'
+	's.replace("          fi\n          need=$(( limit + 30 + FINAL_S ))\n", "          fi\n", 1)'
 
 # --- 3. the fetch step and the prompt block, run ----------------------------
 python3 -I "$check" extract "$wf" fetch "$tmp/fetch.sh" || bad "extract the fetch step"
@@ -217,9 +245,9 @@ python3 -I "$check" extract "$wf" prompt "$tmp/prompt.sh" || bad "extract the pr
 python3 -I "$check" extract "$wf" lib "$tmp/budget.sh" || bad "extract lib.sh's budget"
 # GitHub's numbers: the job's budget, the review's need and the vendor
 # step's margin (0 where the workflow has none).
-gh_budget=0 review_need=0 margin=0
-read -r gh_budget review_need margin < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
-	echo "$JOB_BUDGET $REVIEW_NEED ${VENDOR_MARGIN:-0}"' _ "$tmp/budget.sh") ||
+gh_budget=0 review_need=0 margin=0 final_s=0
+read -r gh_budget review_need margin final_s < <(FORGE=github bash -c 'set -euo pipefail; . "$1"
+	echo "$JOB_BUDGET $REVIEW_NEED ${VENDOR_MARGIN:-0} ${FINAL_S:-440}"' _ "$tmp/budget.sh") ||
 	bad "read lib.sh's budget"
 # The time lib.sh reserves for a GET and for any other request (Codex round
 # 3 on #373), and the fetch step's stop work past its deadline.
@@ -448,6 +476,7 @@ VENDOR_S=${T_VENDOR_S:-$VENDOR_S}
 LIB
 	# The job started T_AGO seconds ago (default: now).
 	echo $(( $(date +%s) - ${T_AGO:-0} )) > "$tmp/run/work/job-start"
+	echo "${REVIEWS_N-0}" > "$tmp/run/work/reviews-n"
 	# The base lists ${ntrees:-1} trees: tree, tree2, tree3 ...
 	local i t
 	: > "$tmp/run/work/vendor.trees"
@@ -575,12 +604,12 @@ fi
 # (VENDOR_CHECK_S, $check_s s) and its rest (REVIEW_REST_S, $rest_s s).
 # The job's start moves that far back. Then lock_wait, lib.sh's own, must
 # leave at least 1 s for a small head (1500 s) and for one of 300 or more
-# files (2700 s), each with its 30 s kill grace and 440 s of posting.
+# files (2700 s), each with its 30 s kill grace and the finalization (FINAL_S).
 walk_lock() {
 	local need left walk
 	walk=$(( check_s + rest_s + $(date +%s) - $2 ))
 	echo $(( $(cat "$tmp/run/work/job-start") - walk )) > "$tmp/run/work/job-start"
-	for need in $(( 1500 + 30 + 440 )) $(( 2700 + 30 + 440 )); do
+	for need in $(( 1500 + 30 + final_s )) $(( 2700 + 30 + final_s )); do
 		if left=$(WORK="$tmp/run/work" FORGE=github bash -c '. "$WORK/lib.sh"; lock_wait "$1"' _ "$need" 2>&1); then
 			pass "$1: $walk s on (vendor check $check_s s, the review step's rest $rest_s s) codex_pass's lock_wait for $need s still has $left s"
 		else
@@ -686,14 +715,14 @@ walk_lock "a fetch step that ends VENDOR_STOP_S ($stop_s s) past its deadline" "
 
 # The continuation pass (the budget audit of Codex round 3 on #373): with
 # less time left than the first pass's limit, more= takes what is left, and
-# codex_pass's lock_wait for more + 30 + 440 s, a moment later, must still
+# codex_pass's lock_wait for more + 30 + FINAL_S s, a moment later, must still
 # leave 1 s (main's more= left 0 s and the lock wait always died).
 python3 -I "$check" extract "$wf" more "$tmp/more.sh" || bad "extract the continuation's more= lines"
-echo $(( $(date +%s) - (gh_budget - 30 - 440 - 1000) )) > "$tmp/run/work/job-start"
+echo $(( $(date +%s) - (gh_budget - 30 - final_s - 1000) )) > "$tmp/run/work/job-start"
 if left=$(WORK="$tmp/run/work" FORGE=github bash -c 'set -euo pipefail; . "$WORK/lib.sh"; limit=2700
 	. "$1"
 	[ "$more" -lt "$limit" ] || { echo "more= was capped at $limit, not the time left"; exit 1; }
-	lock_wait $(( more + 30 + 440 ))' _ "$tmp/more.sh" 2>&1); then
+	lock_wait $(( more + 30 + FINAL_S ))' _ "$tmp/more.sh" 2>&1); then
 	pass "a continuation pass given the job's last time: its lock_wait still has $left s"
 else
 	bad "a continuation pass given the job's last time: its lock_wait dies ($left)"
@@ -879,6 +908,7 @@ run_prep() {
 	: > "$pp/work/vendor.pins"
 	: > "$pp/runner/env"
 	echo $(( $(date +%s) - $2 )) > "$pp/work/job-start"
+	echo "${REVIEWS_N-0}" > "$pp/work/reviews-n"
 	prc=0
 	PREP_SLOW=$1 WORK="$pp/work" DEPS="$pp/deps" SRC="$pp/src" OUT="$pp/out-dir" FORGE=github \
 		REVIEW_PROMPT="$pp/review-prompt.md" REVIEW_SCHEMA="$pp/schema.json" \
@@ -888,7 +918,7 @@ run_prep() {
 		REVIEW_LARGE_FILES=300 HDR="$pp/hdr" CODEX_COPY="$pp/copy" CODEX_JOB_HOME="$pp/job-home" PATH="$pp/bin:$PATH" \
 		timeout -s KILL "${3:-120}" bash -c '
 			. "$1"
-			echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' _ "$tmp/prep.sh" > "$pp/out" 2>&1 || prc=$?
+			echo "lock_wait has $(lock_wait $(( limit + 30 + FINAL_S ))) s"' _ "$tmp/prep.sh" > "$pp/out" 2>&1 || prc=$?
 }
 # The whole way at its worst for a large head: the preparation (here at
 # once) and then the review step's part when the fetch step ended
@@ -923,7 +953,7 @@ fi
 # the trees are dropped at once and codex_pass's lock_wait still has its
 # 1 s; a check given those 5 s left the review none.
 t0=$(date +%s)
-run_prep find $(( gh_budget - (2700 + 30 + 440) - 5 )) 40
+run_prep find $(( gh_budget - (2700 + 30 + final_s) - 5 )) 40
 took=$(( $(date +%s) - t0 ))
 if [ "$prc" -eq 0 ] && grep -Eq '^lock_wait has [1-9][0-9]* s$' "$pp/out" && [ "$took" -lt 5 ] &&
 	has "$pp/out" "::warning title=Vendor context::the vendor trees were dropped" &&
@@ -943,12 +973,35 @@ fi
 # no longer start (5 s on here), with the reason; it never runs on to the
 # job's timeout.
 t0=$(date +%s)
-run_prep chown $(( gh_budget - (1500 + 30 + 440) - 5 )) 40
+run_prep chown $(( gh_budget - (1500 + 30 + final_s) - 5 )) 40
 took=$(( $(date +%s) - t0 ))
 if [ "$prc" -ne 0 ] && [ "$prc" -ne 137 ] && [ "$took" -le 10 ] && has "$pp/work/error" "cannot hand $pp/src to uid 1000"; then
 	pass "a chown of the checkout that does not end is stopped in ${took} s, when the review could no longer start"
 else
 	bad "a chown that does not end: rc=$prc took=$took $(tr '\n' ' ' < "$pp/out")"
+fi
+# The finalization reads the PR's reviews in FINAL_PAGES requests (Codex
+# round 15 on #373): a PR with more reviews than those pages hold, less
+# FINAL_GROWTH, is refused before codex runs; one at the bound is reviewed,
+# and one whose count the guard did not leave is refused too.
+rmax=$(FORGE=github bash -c '. "$1"; echo $(( (FINAL_PAGES - 1) * API_PAGE_SIZE - FINAL_GROWTH ))' _ "$tmp/budget.sh")
+REVIEWS_N=$(( rmax + 1 )) run_prep none 0
+if [ "$prc" -ne 0 ] && has "$pp/work/error" "PR 1 has $(( rmax + 1 )) reviews" && ! has "$pp/out" "lock_wait has"; then
+	pass "a PR with $(( rmax + 1 )) reviews is refused before codex runs: its finalization could not read them in time"
+else
+	bad "a PR with $(( rmax + 1 )) reviews: rc=$prc $(tr '\n' ' ' < "$pp/out")"
+fi
+REVIEWS_N=$rmax run_prep none 0
+if [ "$prc" -eq 0 ] && grep -Eq '^lock_wait has [1-9][0-9]* s$' "$pp/out"; then
+	pass "a PR with $rmax reviews is prepared for codex"
+else
+	bad "a PR with $rmax reviews: rc=$prc $(tr '\n' ' ' < "$pp/out")"
+fi
+REVIEWS_N="" run_prep none 0
+if [ "$prc" -ne 0 ] && has "$pp/work/error" "the guard left no count of PR 1's reviews"; then
+	pass "a preparation with no review count from the guard is refused"
+else
+	bad "no review count: rc=$prc $(tr '\n' ' ' < "$pp/out")"
 fi
 chmod -R u+w "$pp/deps" 2>/dev/null || true
 
@@ -1024,6 +1077,7 @@ timeline() {
 	echo 0 > "$tl/off"
 	rm -f "$tl/look"
 	echo $(( $(date +%s) - 30 )) > "$d/work/job-start"
+	echo "${REVIEWS_N-0}" > "$d/work/reviews-n"
 	(
 		export WORK="$d/work" DEPS="$d/deps" SRC="$d/ws/src" GITHUB_WORKSPACE="$d/ws" OUT="$d/out" FORGE=github \
 			REVIEW_PROMPT="$pp/review-prompt.md" REVIEW_SCHEMA="$pp/schema.json" \
@@ -1050,7 +1104,7 @@ timeline() {
 		"$tl/bump" 1
 		PATH="$tl/bin:$pp/bin:$PATH" bash -c '. "$1"
 			echo "clock: the lock wait at $(( $(date +%s) - $(cat "$WORK/job-start") )) s"
-			echo "lock_wait has $(lock_wait $(( limit + 30 + 440 ))) s"' _ "$d/chain/review.sh" >> "$d/log" 2>&1 || true
+			echo "lock_wait has $(lock_wait $(( limit + 30 + FINAL_S ))) s"' _ "$d/chain/review.sh" >> "$d/log" 2>&1 || true
 	) || true
 	if has "$d/log" "stopped for time"; then
 		tl_fetch="ran to its deadline"
