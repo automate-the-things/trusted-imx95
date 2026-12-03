@@ -691,6 +691,12 @@ printf '%s\n' 'EXTRA_OEMAKE += "${SM_EXTRA_ARGS}"' 'SM_EXTRA_ARGS = "M=1"' >>"$T
 full
 check "an M= reached through a reference in EXTRA_OEMAKE fails" 1 \
 	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+fresh make-ref-value
+# shellcheck disable=SC2016 # BitBake text: the ${...} stays literal
+printf '%s\n' 'SM_ARGS = "unused M=1"' 'EXTRA_OEMAKE += "OTHER=${SM_ARGS}"' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an M= a reference adds inside another assignment's value fails" 1 \
+	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
 # make can get arguments outside EXTRA_OEMAKE: a bbappend's do_compile, or
 # MAKEFLAGS in its environment.
 fresh make-task

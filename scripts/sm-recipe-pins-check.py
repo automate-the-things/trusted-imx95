@@ -27,6 +27,7 @@ import glob
 import hashlib
 import os
 import re
+import shlex
 import sys
 import urllib.parse
 
@@ -1999,20 +2000,21 @@ def make_args(store):
             raise InputError("EXTRA_OEMAKE:%s is not resolved" % suffix)
     if "${@" in val:
         raise InputError("EXTRA_OEMAKE holds inline python")
+    # BitBake writes the expanded value into the task's shell script, so
+    # expand all of it first (a reference can hold more than one argument)
+    # and split it as the shell does.
+    text = store.expand(val, where)
+    if "$" in text or "`" in text:
+        raise InputError("EXTRA_OEMAKE holds shell expansion after BitBake's: %s" % text)
+    try:
+        words = shlex.split(text)
+    except ValueError as e:
+        raise InputError("EXTRA_OEMAKE does not split as shell words (%s): %s" % (e, text))
     got = {}
-    for tok in val.split():
-        m = MAKE_ARG.match(tok)
-        if not m:
-            if "${" not in tok:
-                continue
-            # A reference can expand to an assignment of its own.
-            for sub in store.expand(tok, where).split():
-                sm_ = MAKE_ARG.match(sub)
-                if sm_ and sm_.group(1) in ("M", "CONFIG"):
-                    got.setdefault(sm_.group(1), []).append((sm_.group(2), where))
-            continue
-        if m.group(1) in ("M", "CONFIG"):
-            got.setdefault(m.group(1), []).append((store.expand(m.group(2), where), where))
+    for word in words:
+        m = MAKE_ARG.match(word)
+        if m and m.group(1) in ("M", "CONFIG"):
+            got.setdefault(m.group(1), []).append((m.group(2), where))
     return got
 
 
