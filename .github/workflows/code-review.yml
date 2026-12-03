@@ -5255,6 +5255,7 @@ jobs:
           [ "$FORGE" != github ] || load_token
           # After a codex review (the preparation wrote need), every list read
           # here keeps to FINAL_PAGES requests (FINAL_S, lib.sh).
+          # shellcheck disable=SC2034 # api_all (lib.sh) reads API_PAGES.
           [ ! -e "$WORK/need" ] || API_PAGES=$FINAL_PAGES
 
           if [ "$NOCODE" = true ]; then
@@ -5411,6 +5412,7 @@ jobs:
           . "$WORK/lib.sh"
           [ "$FORGE" != github ] || load_token
           # After a codex review, FINAL_PAGES requests per list (FINAL_S).
+          # shellcheck disable=SC2034 # api_all (lib.sh) reads API_PAGES.
           [ ! -e "$WORK/need" ] || API_PAGES=$FINAL_PAGES
 
           pr=$(api GET "/pulls/$PR_NUM")
@@ -5583,6 +5585,7 @@ jobs:
           # review it reads FINAL_PAGES pages at most (REPORT_S, lib.sh); a
           # longer list gets a new comment rather than the old one updated.
           if [ "$FORGE" = github ]; then
+            # shellcheck disable=SC2034 # api_all (lib.sh) reads API_PAGES.
             [ ! -e "$WORK/need" ] || API_PAGES=$FINAL_PAGES
             comments=$(api_all "/issues/$PR_NUM/comments?") || comments='[]'
           else
