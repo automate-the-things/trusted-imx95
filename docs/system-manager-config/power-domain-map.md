@@ -147,7 +147,9 @@ Who can switch it: in the patched configuration the slice belongs to AP-NS. The 
   an agent through an included file or a define, is mapped exactly once.
 - Every owner is M7, AP-S, AP-NS or SM, and equals the owner the patched configuration gives the slice. The check
   reads that file the way imx-sm's configuration tool does: it follows `include` lines, drops comments, joins
-  continued lines and expands the `NAME:` defines in order. Then:
+  continued lines and expands the `NAME:` defines in order, wherever a name stands as a whole word, inside
+  `key=value` tokens too (`pd=NO_PD`). A `pd=` or `api=` value that is still not a permission after that, or a
+  define that never stops expanding, stops the check. Then:
   - an agent holds a slice when one of its lines grants rights on something that expands to that slice: the
     last `pd=` or `api=` on the line, in token order, is the slice's permission, and `none` there revokes an
     earlier grant to that agent;
