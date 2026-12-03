@@ -166,13 +166,14 @@ secure-world-build: reproducible, two clean builds identical, <out>:
 
 `test/secure_world_build_test.sh` covers a match and a difference with stubbed builds (no network). The table
 below is filled from a `make secure-world` run with the toolchain and network access, or from the `secure-world-build`
-CI job; until then the two-build check has not run against the real sources. The BSP stays provisional as `bsp.lock`
+CI job. The values below are from a `make secure-world` run on 2026-11-30 (#299, main at `7fac1f4`, default
+selection `reefs`, exit 0, `reproducible, two clean builds identical`). The BSP stays provisional as `bsp.lock`
 says (release `lf-6.18.37-2.1.0`, #14 Q2).
 
 | Build | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
 |---|---|---|
-| 1 | not yet recorded | not yet recorded |
-| 2 | not yet recorded | not yet recorded |
+| 1 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `591692f9f08c37a5b10c0a201a8e47c4024067f8ec480f8adab7671d23bb0d4d` |
+| 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `591692f9f08c37a5b10c0a201a8e47c4024067f8ec480f8adab7671d23bb0d4d` |
 
 The hashes belong to one build configuration, pinned by a digest that `test/secure_world_build_test.sh` recomputes:
 every non-comment, non-blank line of `secure-world/bsp.lock` but `TFA_TAG` (it names `TFA_COMMIT`, is checked at
@@ -181,7 +182,9 @@ array, the `vmake` environment allow-list and every `vmake` build step (`bl31`, 
 and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines of
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (owner ruling 1234; the boot container's `tee.bin` and the image's OP-TEE select the same
-storage). The hashes above are for the default selection, `reefs`.
+storage). The hashes above are for the default selection, `reefs`. The production selection, `rpmb`, was built the
+same way and is reproducible too, with the same `bl31.bin` and another `tee.bin`
+([ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built), with its effective RPMB flags).
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
@@ -247,5 +250,6 @@ document does not edit.
 - `secure-world` (a): pinned in `secure-world/bsp.lock`, release `lf-6.18.37-2.1.0` provisional (#14 Q2).
 - `secure-world` (b): `make secure-world` builds both artefacts with a SHA-256 manifest; builds twice in clean directories and fails unless both
   artefacts are byte-identical ([Reproducibility](#reproducibility)). The `secure-world-build` CI job runs `make secure-world` in the devcontainer Dockerfile's digest-pinned glibc `secure-world` stage, when secure-world inputs change, and is in the CI Gate. Nothing has run on the board.
-- `ftpm` (a): OP-TEE side built: `optee_ftpm` 4.10.0 on the pinned `ms-tpm-20-ref`, an early TA, NV in REE FS. The
+- `ftpm` (a): OP-TEE side built: `optee_ftpm` 4.10.0 on the pinned `ms-tpm-20-ref`, an early TA, NV in REE FS by default; the
+  production `rpmb` selection (NV in RPMB, no RPMB key programming) builds reproducibly too, unrun on a board. The
   kernel's `CONFIG_TCG_FTPM_TEE` remains, with the image build.

@@ -12,7 +12,9 @@ scripts/secret-scan.sh history on <repo-dir>, through a full-depth clone
 when the job's checkout has fetch-depth 0 and a depth-1 clone otherwise;
 its job's result is success or failure by the scan. Every other running job
 succeeds. Prints `job <name> <result>` per job and `scan <job> <result>` per
-job that scanned, then writes CI Gate's run script to <gate-script-out>, its
+job that scanned, then writes the run script of CI Gate's `Fail closed on any non-success`
+step (since ci-template v1.70 the job's first step is `Report a held run
+(v1.70)`, which skips on a push) to <gate-script-out>, its
 `${{ needs.<job>.result }}` set from shell variables R_<job> assigned at the
 top. The gate's own env (SCHEDULE_GUARD, PROOF, ...) is the caller's.
 
@@ -185,12 +187,12 @@ def parse(path):
             continue
         m = re.match(r"^      - (.*)$", line)
         if m:
-            step = {"if": None, "run": "", "uses": "", "depth": None}
+            step = {"name": "", "if": None, "run": "", "uses": "", "depth": None}
             job["steps"].append(step)
             line = "        " + m.group(1)
         if step is None:
             continue
-        m = re.match(r"^        (if|run|uses): ?(.*)$", line)
+        m = re.match(r"^        (name|if|run|uses): ?(.*)$", line)
         if m:
             if m.group(1) == "run" and m.group(2).strip() in ("|", ">"):
                 run_indent = 10
@@ -284,7 +286,11 @@ def main():
     if gate is None or not gate["steps"]:
         print("ci-gate: no job", file=sys.stderr)
         return 1
-    script = gate["steps"][0]["run"]
+    fail_closed = [s for s in gate["steps"] if s["name"] == "Fail closed on any non-success"]
+    if len(fail_closed) != 1:
+        print("ci-gate: no single `Fail closed on any non-success` step", file=sys.stderr)
+        return 1
+    script = fail_closed[0]["run"]
     head = "".join(f"R_{n.replace('-', '_')}={results.get(n, '')}\n" for n in gate["needs"])
     script = re.sub(r"\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.result\s*\}\}",
                     lambda m: "${R_" + m.group(1).replace("-", "_") + "}", script)
