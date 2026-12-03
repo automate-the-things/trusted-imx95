@@ -698,10 +698,11 @@ class Parser:
             store.tops.append(path)
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (self.trees.show(path), n)
-            # A bbappend's make task, or any MAKEFLAGS or exported M or
-            # CONFIG, can give make arguments EXTRA_OEMAKE does not show.
+            # A make task a bbappend sets, itself or through a file it
+            # requires, includes or inherits, or any MAKEFLAGS or exported M
+            # or CONFIG, can give make arguments EXTRA_OEMAKE does not show.
             route = make_route(kind, text)
-            if route and (where.rpartition(":")[0].endswith(".bbappend")
+            if route and (store.top.endswith(".bbappend")
                           or not route.startswith(("defines", "sets do_", "sets oe_", "deltask",
                                                    "EXPORT_FUNCTIONS", "unsets do_",
                                                    "unsets oe_"))):

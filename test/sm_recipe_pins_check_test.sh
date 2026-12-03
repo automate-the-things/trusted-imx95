@@ -704,6 +704,18 @@ w "$T/meta-imx/$rdir/imx-system-manager_2026q3.bbappend" 'do_compile() {' '    o
 run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
 check "a bbappend's do_compile is UNKNOWN, not PASS" 1 \
 	"UNKNOWN monitor-mode: make gets M=$mode from EXTRA_OEMAKE, but meta-imx:$rdir/imx-system-manager_2026q3.bbappend:1 defines or extends do_compile"
+fresh make-task-inc
+w "$T/meta-imx/$rdir/imx-system-manager_2026q3.bbappend" 'require sm-compile.inc'
+w "$T/meta-imx/$rdir/sm-compile.inc" 'do_compile() {' '    oe_runmake M=1' '}'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a do_compile in an include a bbappend requires is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: make gets M=$mode from EXTRA_OEMAKE, but meta-imx:$rdir/sm-compile.inc:1 defines or extends do_compile"
+fresh make-task-class
+w "$T/meta-imx/$rdir/imx-system-manager_2026q3.bbappend" 'inherit sm-compile'
+w "$T/meta-imx/meta-imx-bsp/classes/sm-compile.bbclass" 'do_compile() {' '    oe_runmake M=1' '}'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a do_compile in a class a bbappend inherits is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: make gets M=$mode from EXTRA_OEMAKE, but meta-imx:meta-imx-bsp/classes/sm-compile.bbclass:1 defines or extends do_compile"
 fresh make-env
 printf '%s\n' 'export MAKEFLAGS = "M=1"' >>"$T/meta-imx/$rdir/$inc"
 run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
