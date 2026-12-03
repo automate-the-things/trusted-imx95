@@ -283,6 +283,17 @@ side_case 'an escaped eval in an eval'\''d := value' '$(eval IGNORED := $$(eval 
 side_case 'a macro holding an eval called in a := value' 'define set_sdei\n$(eval SDEI_SUPPORT := 1)\nendef\nIGNORED := $(call set_sdei)\n' "UNKNOWN SDEI_SUPPORT"
 side_case 'an eval held by a variable set under a condition not evaluated' 'ifeq ($(shell echo x),x)\nHOOK = $(eval SDEI_SUPPORT := 1)\nendif\nIGNORED := $(HOOK)\n' "UNKNOWN SDEI_SUPPORT"
 side_case 'a variable a macro not read sets, expanded in a := value' '$(eval $(call not_read_macro,HOOK))\nIGNORED := $(HOOK)\n' "UNKNOWN SDEI_SUPPORT"
+# Side effects run in make's expansion order: left to right, a variable's
+# references again on every reference, and what an earlier eval defines is
+# what a later reference expands.
+HOOKS='RESET_HOOK = $(eval SDEI_SUPPORT := 0)\nENABLE_HOOK = $(eval SDEI_SUPPORT := 1)\n'
+side_case 'sibling hooks run left to right' "${HOOKS}"'IGNORED := $(RESET_HOOK)$(ENABLE_HOOK)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'sibling hooks inside a recursive variable run left to right' "${HOOKS}"'BOTH = $(RESET_HOOK)$(ENABLE_HOOK)\nIGNORED := $(BOTH)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a repeated hook runs again' 'NEXT := 0\nSTEP = $(eval SDEI_SUPPORT := $(NEXT))$(eval NEXT := 1)\nIGNORED := $(STEP)$(STEP)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'an eval after a hook runs after it' "${HOOKS}"'IGNORED := $(RESET_HOOK)$(eval SDEI_SUPPORT := 1)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a one-letter hook after a hook runs after it' "${HOOKS}"'E = $(eval SDEI_SUPPORT := 1)\nIGNORED := $(RESET_HOOK)$E\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a hook an earlier eval defines' 'IGNORED := $(eval LATE = $$(eval SDEI_SUPPORT := 1))$(LATE)\n' "OPEN SDEI_SUPPORT got=1"
+side_case 'a one-letter hook inside a function argument' 'SDEI_SUPPORT := 1\nR = $(eval SDEI_SUPPORT := 0)\nIGNORED := $(if $(shell true),$R)\n' "UNKNOWN SDEI_SUPPORT"
 side_case 'a computed function name in a := value' 'F := $(shell echo eval)\nIGNORED := $($(F) SDEI_SUPPORT := 1)\n' "UNKNOWN SDEI_SUPPORT"
 
 # 10a. An include under a condition not evaluated is read with every

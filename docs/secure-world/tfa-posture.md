@@ -51,8 +51,10 @@ name (one that expands to a literal assignment makes that name UNKNOWN). Text ma
 immediate value, including the command of `!=` and a `+=` onto a simple variable, even when the command line overrides
 the assignment; a condition; an include, `export` or `vpath` line; a rule's targets and prerequisites; an `$(info ...)`
 line; a line of references; a recipe, when it runs) runs every `$(eval ...)` and `$(call ...)` it reaches, written in
-it or held by a recursive variable it references, so `IGNORED := $(eval SDEI_SUPPORT := 1)` sets `SDEI_SUPPORT`. What
-they set is applied when they surely run, and UNKNOWN when they may not (inside another function, under a condition it
+it or held by a recursive variable it references, so `IGNORED := $(eval SDEI_SUPPORT := 1)` sets `SDEI_SUPPORT`. They run
+in make's order: left to right, a reference's arguments before it, a variable's text again on every reference, and a
+variable an earlier one defines is expanded by a later reference; more references than the checker follows make the
+line not knowable. What they set is applied when they surely run, and UNKNOWN when they may not (inside another function, under a condition it
 cannot evaluate, in a recipe or a target-specific value); a computed function name, or a variable whose text is not
 known, makes the line not knowable. When a line may set
 a name the checker cannot know, every item and every variable set so far outside the command line is UNKNOWN, and

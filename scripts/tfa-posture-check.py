@@ -633,7 +633,8 @@ class Resolver:
         """Text make expands as it reads the line: an immediate value, a
         condition, an include, a rule's targets and prerequisites, an
         export, vpath or $(info ...) line, a recipe (when it runs). Every
-        $(eval ...) and $(call ...) it reaches runs then, written in it or
+        $(eval ...) and $(call ...) it reaches runs then, in make's order
+        (see reach), written in it or
         held by a recursive variable it references: each is read as
         eval_line reads a line, so what it sets is applied, or UNKNOWN when
         it is not certain to run (uncertain, or inside another function).
@@ -650,76 +651,87 @@ class Resolver:
         if self.reading > 20:
             self.not_knowable(words, where, "expansion side effects nested too deep", text.strip())
             return
-        pieces, why = self.reach(text, own)
-        if why:
-            self.not_knowable(words, where, why, text.strip())
-            return
         self.reading += 1
         try:
-            for piece, sure in pieces:
-                self.eval_line(piece, where, uncertain or not sure)
+            why = self.reach(text, own, lambda piece, sure: self.eval_line(piece, where, uncertain or not sure))
         finally:
             self.reading -= 1
+        if why:
+            self.not_knowable(words, where, why, text.strip())
 
-    def reach(self, text, own=True):
-        """The $(eval ...) and $(call ...) references expanding text runs,
-        as (reference, sure) pairs; sure when it runs whenever text is
-        expanded (not inside another function's arguments, not in the body
-        of an UNKNOWN variable). Returns (pairs, None), or (None, why) when
-        expanding text may run text not knowable: a computed function name,
-        or an UNKNOWN variable whose body is not known."""
-        pieces, seen = [], set()
-        todo = [(text, True, False, own)]
+    def reach(self, text, own, run):
+        """Walk text as make expands it and call run(reference, sure) for
+        each $(eval ...) and $(call ...) reference the expansion runs, in the
+        order make runs them; sure when it runs whenever text is expanded
+        (not inside another function's arguments, not in the body of an
+        UNKNOWN variable). A reference is run as it is reached, so what an
+        earlier one sets is what a later reference reads.
 
-        def follow(name, sure):
+        make expands left to right, and a reference's own arguments or
+        computed name before the reference: references are visited in the
+        order they end. A variable is expanded every time it is referenced,
+        so a repeated reference runs its side effects again. Returns None,
+        or why when expanding text may run text not knowable: a computed
+        function name, an UNKNOWN variable whose body is not known, or more
+        references than are followed here."""
+        budget = [5000]
+
+        def follow(name, sure, active):
             v = self.vars.get(name)
-            if v is None or name in seen:
+            if v is None or name in active:
                 return None
-            seen.add(name)
             if v.unknown:
                 if v.body is None:
                     return "$(%s) may expand text not knowable (%s)" % (name, v.unknown)
-                todo.append((v.body, False, True, True))
-            elif v.flavor == "recursive":
-                todo.append((v.value, sure, False, True))
+                return walk(v.body, False, True, True, active | {name})
+            if v.flavor == "recursive":
+                return walk(v.value, sure, False, True, active | {name})
             return None
 
-        while todo:
-            t, sure, loose, keep = todo.pop()
+        def walk(t, sure, loose, keep, active):
             if loose:
                 # Text that may be read with one $ level removed: any $$
                 # may be a $ by then.
                 while "$$" in t:
                     t = t.replace("$$", "$")
             masked = t.replace("$$", "\0\0")
-            for start, end, depth in self.refs(masked):
-                inner = masked[start + 2:end - 1]
-                here = sure and depth == 0
-                why = None
-                if re.search(r"[\s,]", inner) and not re.fullmatch(r"[^\s,$]+", inner):
-                    fn = re.split(r"[\s,]", inner, maxsplit=1)[0]
-                    if "$" in fn or "\0" in fn:
-                        return None, "a computed function name in %s" % t[start:end]
-                    if fn in ("eval", "call") and keep:
-                        pieces.append((t[start:end], here))
-                    continue
-                name = inner.replace("\0", "$")
-                if "$" in name:
-                    try:
-                        names = [self.expand(name)]
-                    except Unknown:
-                        names = self.candidates(name)
-                else:
-                    names = [name]
-                for n in names:
-                    why = why or follow(n, here)
-                if why:
-                    return None, why
+            spans = self.refs(masked)
+            order = [(end, start, depth, True) for start, end, depth in spans]
             for m in re.finditer(r"\$([^({$\0])", masked):
-                why = follow(m.group(1), sure)
-                if why:
-                    return None, why
-        return pieces, None
+                depth = sum(1 for s, e, _ in spans if s < m.start() and m.end() <= e)
+                order.append((m.end(), m.start(), depth, False))
+            order.sort()
+            for end, start, depth, paren in order:
+                budget[0] -= 1
+                if budget[0] < 0:
+                    return "expansion side effects too many to follow"
+                here = sure and depth == 0
+                if not paren:
+                    names = [masked[start + 1]]
+                else:
+                    inner = masked[start + 2:end - 1]
+                    if re.search(r"[\s,]", inner) and not re.fullmatch(r"[^\s,$]+", inner):
+                        fn = re.split(r"[\s,]", inner, maxsplit=1)[0]
+                        if "$" in fn or "\0" in fn:
+                            return "a computed function name in %s" % t[start:end]
+                        if fn in ("eval", "call") and keep:
+                            run(t[start:end], here)
+                        continue
+                    name = inner.replace("\0", "$")
+                    if "$" in name:
+                        try:
+                            names = [self.expand(name)]
+                        except Unknown:
+                            names = self.candidates(name)
+                    else:
+                        names = [name]
+                for n in names:
+                    why = follow(n, here, active)
+                    if why:
+                        return why
+            return None
+
+        return walk(text, True, False, own, frozenset())
 
     @staticmethod
     def refs(text):
