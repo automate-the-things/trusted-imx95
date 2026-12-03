@@ -20,7 +20,8 @@ bad() {
 
 # The stand-in python3: pip --version, venv, pip install (logged; the lock's
 # install leaves an nxpimage reporting the pin) and pip check (prints
-# $FAKE_CHECK, exits 1 when it holds anything).
+# $FAKE_CHECK, exits 1 when it holds anything, or exits $FAKE_CHECK_RC when
+# set). The nxpimage it leaves exits $FAKE_NXP_RC.
 bin="$work/bin"
 mkdir -p "$bin"
 cat >"$bin/python3" <<'EOF'
@@ -39,12 +40,16 @@ install)
 	echo "${*:5}" >>"$FAKE_LOG"
 	case "${!#}" in
 	*/requirements.txt)
-		printf '#!/bin/sh\necho "nxpimage, version %s"\n' "$FAKE_PIN" >"$venv/bin/nxpimage"
+		printf '#!/bin/sh\necho "nxpimage, version %s"\nexit %s\n' "$FAKE_PIN" "$FAKE_NXP_RC" >"$venv/bin/nxpimage"
 		chmod +x "$venv/bin/nxpimage"
 		;;
 	esac
 	;;
 check)
+	if [ -n "$FAKE_CHECK_RC" ]; then
+		[ -z "$FAKE_CHECK" ] || printf '%s\n' "$FAKE_CHECK"
+		exit "$FAKE_CHECK_RC"
+	fi
 	[ -n "$FAKE_CHECK" ] || { echo "No broken requirements found."; exit 0; }
 	printf '%s\n' "$FAKE_CHECK"
 	exit 1
@@ -54,12 +59,12 @@ esac
 EOF
 chmod +x "$bin/python3"
 
-run() { # run NAME CHECK-OUTPUT: build a venv named NAME with pip check printing CHECK-OUTPUT
+run() { # run NAME CHECK-OUTPUT [CHECK-STATUS [NXPIMAGE-STATUS]]: build a venv named NAME with pip check printing CHECK-OUTPUT
 	venv="$work/venv-$1"
 	log="$work/$1.log"
 	: >"$log"
 	out=$(PATH="$bin:$PATH" SPSDK_VENV="$venv" FAKE_LOG="$log" FAKE_PIN="$pin" FAKE_CHECK="$2" \
-		bash "$script" 2>&1)
+		FAKE_CHECK_RC="${3:-}" FAKE_NXP_RC="${4:-0}" bash "$script" 2>&1)
 	rc=$?
 }
 expect_ok() {
@@ -112,6 +117,29 @@ expect_fail "a cap another package sets on cryptography fails" "bincopy"
 
 run otherpin "spsdk 3.15.0 has requirement filelock<4,>=3, but you have filelock 4.2.12."
 expect_fail "a cap from another SPSDK version fails" "spsdk 3.15.0"
+
+# pip check's own status: 0 is clean, 1 lists broken requirements; anything
+# else, or a 1 naming nothing, means pip check did not finish.
+run killed "" 137
+expect_fail "pip check killed before it reports fails" "exited 137: no output"
+
+run silent "" 1
+expect_fail "pip check exiting 1 with no output fails" "without naming a broken requirement"
+
+run status2 "$cap_crypto" 2
+expect_fail "an allowed finding under an unexpected status fails" "exited 2"
+
+run mixed "$cap_filelock"$'\n'"spsdk $pin has requirement click<9, but you have click 9.1.0." 1
+expect_fail "an allowed finding plus a disallowed line under status 1 fails" "click"
+
+run cleanone "No broken requirements found." 1
+expect_fail "a clean report under status 1 fails" "exited 1: No broken requirements found."
+
+run capsone "$cap_crypto" 1
+expect_ok "an allowed finding under status 1 keeps the venv"
+
+run nxpfail "" "" 3
+expect_fail "nxpimage --version exiting nonzero fails and removes the fresh venv" "exited 3"
 
 [ "$fails" -eq 0 ] || {
 	echo "$fails failure(s)"
