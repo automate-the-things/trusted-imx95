@@ -45,8 +45,8 @@ check("github.ref == 'refs/heads/main'" in pub, "T3 the job runs on refs/heads/m
 check(re.search(r"\npermissions:\n  contents: read\n\n", WF) is not None, "T4 the workflow-level permissions are contents: read alone")
 check(re.search(r"    permissions:\n      contents: read\n      packages: write ", pub) is not None, "T5 packages: write is on the publish job")
 check(code(WF).count("packages: write") == 1, "T6 packages: write appears once")
-secrets = sorted(set(re.findall(r"secrets\.([A-Za-z_]+)", WF)))
-check(secrets == ["GITHUB_TOKEN"], f"T7 the only secret is GITHUB_TOKEN: {secrets}")
+ctx_names = sorted(set(re.findall(r"secrets\.([A-Za-z_]+)", WF)))
+check(ctx_names == ["GITHUB_TOKEN"], "T7 the only secret is GITHUB_TOKEN")
 check("release" not in re.findall(r"runs-on: (.*)", WF)[0], "T8 the job never takes the release label")
 check("scripts/ci-image-cache.sh publish" in WF, "T9 the job publishes through ci-image-cache.sh")
 

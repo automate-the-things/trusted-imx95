@@ -4106,6 +4106,9 @@ jobs:
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
       SHARD: ${{ matrix.shard }}
       SHARD_COUNT: 6              # the matrix's length; coverage-fan-in's too
+    permissions:            # v1.77: packages: read pulls the toolchain image from ghcr.io
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -4139,9 +4142,25 @@ jobs:
       # v1.30 (fix 1): the registry cache first, then the toolchain image
       # alone (`make docker-build-toolchain`), as in lint-gates.
       - name: Pull the toolchain image from the registry cache
-        run: scripts/ci-image-cache.sh pull || true
+        id: tcache
+        env:
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
+        run: |
+          # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
+          # publishes it from main). On a hit the build step below runs only
+          # on a trusted run; a miss builds, as before. trusted-imx95 (#19):
+          # TOOLCHAIN_IMAGE comes from `make -s toolchain-ref` alone, never
+          # from the daemon's tag, so the template's export here is dropped.
+          if scripts/ci-image-cache.sh pull; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
+          fi
 
+      # trusted-imx95 (local fix 4): a trusted run builds nothing here on a
+      # hit and records the verified ID (see the lint job).
       - name: Build the toolchain image
+        if: ${{ steps.tcache.outputs.hit != 'true' || !startsWith(github.event_name, 'pull_request') }}   # v1.77
         run: |
           ( umask 077; : > "$RUNNER_TEMP/gomodauth.env"
             for v in GOPRIVATE; do

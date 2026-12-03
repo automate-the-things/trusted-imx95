@@ -123,6 +123,75 @@ bad_wf "action without a tag comment" signatures.yml "$co # $tag" "$co" "rule i"
 bad_wf "two workflows, two checkout commits" releasability.yml "$co" \
 	"actions/checkout@0000000000000000000000000000000000000001" "rule i" "actions/checkout" "is pinned to"
 
+# gosec_pins <pins> <dockerfile>: gosec is pinned at 2.30.0 and golang.org/x/net
+# at v0.62.0 or later, every gosec source pin is well formed, and the
+# Dockerfile's gosec stage takes its ARG defaults from the pins and is the only
+# source of the image's gosec binary. Each problem is printed.
+DOCKERFILE=$ROOT/build/docker/devcontainer/Dockerfile
+gosec_pins() {
+	local bad=0 line want found df
+	local -A p=()
+	# Split at the first '=' by hand: read with IFS='=' drops an h1: sum's final '='.
+	while IFS= read -r line; do
+		[[ "${line%%=*}" =~ ^(ALPINE_VERSION|GO_VERSION|GO_DIGEST|GOSEC_[A-Z_]+)$ ]] && p[${line%%=*}]=${line#*=}
+	done <"$1"
+	[ "${p[GOSEC_VERSION]:-}" = 2.30.0 ] || { echo "GOSEC_VERSION is '${p[GOSEC_VERSION]:-}', not 2.30.0"; bad=1; }
+	if [[ "${p[GOSEC_XNET_VERSION]:-}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+		local maj=${BASH_REMATCH[1]} min=${BASH_REMATCH[2]}
+		((10#$maj > 0 || 10#$min >= 62)) || { echo "GOSEC_XNET_VERSION ${p[GOSEC_XNET_VERSION]} is below v0.62.0"; bad=1; }
+	else
+		echo "GOSEC_XNET_VERSION '${p[GOSEC_XNET_VERSION]:-}' is not vMAJOR.MINOR.PATCH"; bad=1
+	fi
+	[[ "${p[GO_DIGEST]:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "GO_DIGEST is not sha256:<64 hex>"; bad=1; }
+	[[ "${p[GOSEC_COMMIT]:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "GOSEC_COMMIT is not 40 hex"; bad=1; }
+	[ "${p[GOSEC_REPO]:-}" = securego/gosec ] || { echo "GOSEC_REPO is not securego/gosec"; bad=1; }
+	local s
+	for s in GOSEC_SUM GOSEC_XNET_SUM; do
+		[[ "${p[$s]:-}" =~ ^h1:[A-Za-z0-9+/]{43}=$ ]] || { echo "$s is not an h1: module sum"; bad=1; }
+	done
+	df=$(<"$2")
+	for want in "ARG GO_IMAGE=golang:${p[GO_VERSION]:-}-alpine${p[ALPINE_VERSION]%.*}@${p[GO_DIGEST]:-}" \
+		"FROM \${GO_IMAGE} AS gosec" "ARG GOSEC_VERSION=${p[GOSEC_VERSION]:-}" "ARG GOSEC_SUM=${p[GOSEC_SUM]:-}" \
+		"ARG GOSEC_XNET_VERSION=${p[GOSEC_XNET_VERSION]:-}" "ARG GOSEC_XNET_SUM=${p[GOSEC_XNET_SUM]:-}" \
+		"COPY --from=gosec /out/gosec /usr/local/bin/gosec"; do
+		found=0
+		while IFS= read -r line; do [ "$line" != "$want" ] || found=1; done <<<"$df"
+		[ "$found" = 1 ] || { echo "the Dockerfile lacks '$want'"; bad=1; }
+	done
+	return "$bad"
+}
+# gosec_bad <name> <from> <to> <substring...>: gosec_pins on a pin-file copy.
+gosec_bad() {
+	local name=$1 from=$2 to=$3 f
+	shift 3
+	N=$((N + 1))
+	f=$TMP_ROOT/gosec-pins.$N
+	[[ "$PINS_TEXT" == *"$from"* ]] || { fail "$name" "fixture text '$from' not in the pin file"; return; }
+	printf '%s\n' "${PINS_TEXT/"$from"/"$to"}" >"$f"
+	run gosec_pins "$f" "$DOCKERFILE"
+	check "$name" 1 "$@"
+}
+run gosec_pins "$PINS" "$DOCKERFILE"
+check "gosec 2.30.0, x/net >= v0.62.0, Dockerfile stage matches the pins" 0
+gosec_bad "x/net below the floor" "GOSEC_XNET_VERSION=v0.62.0" "GOSEC_XNET_VERSION=v0.61.0" "below v0.62.0"
+gosec_bad "gosec 2.29.0" "GOSEC_VERSION=2.30.0" "GOSEC_VERSION=2.29.0" "not 2.30.0"
+gosec_bad "gosec 2.31.0" "GOSEC_VERSION=2.30.0" "GOSEC_VERSION=2.31.0" "not 2.30.0"
+gosec_bad "x/net without v" "GOSEC_XNET_VERSION=v0.62.0" "GOSEC_XNET_VERSION=0.62.0" "not vMAJOR.MINOR.PATCH"
+gosec_bad "Go image digest short" "GO_DIGEST=sha256:70bd" "GO_DIGEST=sha256:" "GO_DIGEST"
+gosec_bad "gosec sum not h1" "GOSEC_SUM=h1:" "GOSEC_SUM=h2:" "GOSEC_SUM is not"
+gosec_bad "pin moved without the Dockerfile" "GOSEC_XNET_SUM=h1:18EL" "GOSEC_XNET_SUM=h1:28EL" \
+	"lacks 'ARG GOSEC_XNET_SUM="
+N=$((N + 1))
+printf '%s\n' "${PINS_TEXT/GOSEC_XNET_VERSION=v0.62.0/GOSEC_XNET_VERSION=v0.100.0}" >"$TMP_ROOT/gosec-pins.$N"
+run gosec_pins "$TMP_ROOT/gosec-pins.$N" "$DOCKERFILE"
+# Only the Dockerfile mismatch is reported: the floor compares numbers, not text.
+check "x/net v0.100.0 is above the floor" 1 "lacks 'ARG GOSEC_XNET_VERSION=v0.100.0'"
+if [[ "$OUT" == *"below v0.62.0"* ]]; then
+	fail "x/net v0.100.0 is not below the floor" "output: $OUT"
+else
+	pass "x/net v0.100.0 is not below the floor"
+fi
+
 # doc_names <file>: the update procedure names every PINNED_TOOLS tool and the
 # files and targets an update touches; each missing one is printed.
 DOC=$ROOT/docs/maintenance/dependency-updates.md

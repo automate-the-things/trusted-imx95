@@ -19,7 +19,7 @@ cp "$ROOT/test/testdata/toolchain-image-tests.py" "$lay/testdata/"
 run python3 -I -B "$lay/testdata/toolchain-image-tests.py"
 check "toolchain-image: the v1.77 toolchain image cache passes the template's tests" 0
 
-# The build steps' conditions (lint, lint-gates; local fix 4) per event: a
+# The build steps' conditions (lint, coverage, lint-gates; local fix 4) per event: a
 # cache hit skips the build on a pull request only. On a push, merge_group,
 # schedule or dispatch run the step runs and records the pulled ID.
 run python3 -I - "$ROOT/.github/workflows/ci.yml" <<'PY'
@@ -42,9 +42,9 @@ for c in conds:
             if "probe" in c and ev(c, event, hit, "false"):
                 bad.append(f"{c}: {event} hit={hit!r} without the target")
 print(f"conds={len(conds)} bad={bad}")
-sys.exit(0 if len(conds) == 2 and not bad else 1)
+sys.exit(0 if len(conds) == 3 and not bad else 1)
 PY
-check "toolchain-image: both build steps run on push, merge_group, schedule and dispatch, hit or not, and skip on a pull request's hit only" 0 "conds=2 bad=[]"
+check "toolchain-image: the three build steps run on push, merge_group, schedule and dispatch, hit or not, and skip on a pull request's hit only" 0 "conds=3 bad=[]"
 
 # scripts/ci-image-cache.sh pull on github.com, against stub make, curl and
 # docker: a trusted run (push, merge_group) never takes the daemon's tag; it
