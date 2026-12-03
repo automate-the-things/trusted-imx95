@@ -26,6 +26,8 @@ test/okp_policy_check_test.sh\ttest data for the trace reader: trace records tha
 test/integration/oem_key_provisioning_test.sh\ttest data for the trace reader through make: trace records that name the lifecycle_close step; run no close
 test/oem_key_provisioning_docs_test.sh\tdoc-consistency check: its expected phrases quote the SPEC row text on OEM open to OEM closed; reads two files
 test/device_lifecycle_docs_test.sh\tthe docs check: it greps architecture.md and the README for the heading and anchor "where the life cycle closes", and runs nothing
+scripts/ele-commit-scan.py\tstatic source scanner: names the ahab_commit command and its handler to find them in source and environment files, opens files read-only, runs only git ls-files, issues no command and opens no device
+test/ele_commit_scan_test.sh\ttest data for the source scanner: fixture sources and environments that name ahab_commit; writes them to a temporary tree and runs only the scanner
 test/no_lifecycle_close_test.sh\tthis guard: it holds the patterns it searches for'
 
 # Commands that change the life cycle or write a fuse. Matched per line, case
