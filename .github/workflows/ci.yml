@@ -3417,7 +3417,17 @@ jobs:
           fi
           make docker-build-toolchain ${bp:+"$bp"} MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
           rm -f "$RUNNER_TEMP/gomodauth.env"
-          ref=$(make -s toolchain-ref)
+
+      # trusted-imx95 (#178): TOOLCHAIN_IMAGE is named in a step of its own,
+      # after the pull and the build step, whether or not the build step ran.
+      # On a pull request's cache hit the build step is skipped and `make -s
+      # toolchain-ref` prints the tag the pull set; on a trusted run it prints
+      # the ID the build step recorded. The image must be in the daemon, or
+      # the job fails here instead of skipping every step that needs it.
+      - name: Name the toolchain image
+        run: |
+          ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1 \
+            || { echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"; exit 1; }
           echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
 
       # Ruling 901: the images the job built or pulled carry no private address in their history or
@@ -4173,7 +4183,17 @@ jobs:
           fi
           make docker-build-toolchain ${bp:+"$bp"} MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
           rm -f "$RUNNER_TEMP/gomodauth.env"
-          ref=$(make -s toolchain-ref)
+
+      # trusted-imx95 (#178): TOOLCHAIN_IMAGE is named in a step of its own,
+      # after the pull and the build step, whether or not the build step ran.
+      # On a pull request's cache hit the build step is skipped and `make -s
+      # toolchain-ref` prints the tag the pull set; on a trusted run it prints
+      # the ID the build step recorded. The image must be in the daemon, or
+      # the job fails here instead of skipping every step that needs it.
+      - name: Name the toolchain image
+        run: |
+          ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1 \
+            || { echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"; exit 1; }
           echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
 
       # Ruling 901: the images the job built or pulled carry no private address in their history or
@@ -4385,7 +4405,18 @@ jobs:
           fi
           make docker-build-toolchain ${bp:+"$bp"} MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
           rm -f "$RUNNER_TEMP/gomodauth.env"
-          ref=$(make -s toolchain-ref)
+
+      # trusted-imx95 (#178): TOOLCHAIN_IMAGE is named in a step of its own,
+      # after the pull and the build step, whether or not the build step ran.
+      # On a pull request's cache hit the build step is skipped and `make -s
+      # toolchain-ref` prints the tag the pull set; on a trusted run it prints
+      # the ID the build step recorded. The image must be in the daemon, or
+      # the job fails here instead of skipping every step that needs it.
+      - name: Name the toolchain image
+        if: ${{ steps.probe.outputs.has_target == 'true' }}
+        run: |
+          ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1 \
+            || { echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"; exit 1; }
           echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
 
       # Ruling 901: the images the job built or pulled carry no private address in their history or

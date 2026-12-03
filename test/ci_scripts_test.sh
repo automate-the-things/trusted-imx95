@@ -1363,6 +1363,106 @@ else
 	fail "ci.yml: every job exports the toolchain-ref reference and runs the integration image by its leased ID" "toolchain-ref $n_ref, tag $n_tag, IT_IMAGE_ID $n_it"
 fi
 
+# #178 (Codex P1 on #408): a job whose steps run only when
+# env.TOOLCHAIN_IMAGE != '' sets TOOLCHAIN_IMAGE in exactly one step, after
+# its pull and every build step and before the first such step, read from
+# `make -s toolchain-ref` and failing the job when that names no image. That
+# step runs whenever the guarded steps can: no cache-hit skip (a pull
+# request's hit skips the build step, and an export there left every gate
+# skipped and the job green). Mutants of ci.yml (the hit skip on the export,
+# the export back in the conditional build step, a dropped export, an export
+# that cannot fail) must each be caught.
+tcexp=$(python3 -I - "$ROOT/.github/workflows/ci.yml" <<'EOF'
+import re, sys
+
+GUARD = "env.TOOLCHAIN_IMAGE != ''"
+
+
+def jobs(text):
+    body = text[text.index("\njobs:\n"):]
+    parts = re.split(r"^  ([a-z0-9_-]+):\n", body, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def steps(job):
+    s = job.split("\n    steps:\n", 1)
+    out = []
+    for blk in re.split(r"^      - ", s[1], flags=re.M)[1:] if len(s) == 2 else []:
+        m = re.search(r"(?:^|\n        )if: \$\{\{ (.*) \}\}", blk)
+        out.append((m.group(1).strip() if m else "", blk))
+    return out
+
+
+def problems(text):
+    probs, seen = [], []
+    for name, job in jobs(text).items():
+        st = steps(job)
+        guarded = [i for i, (c, _) in enumerate(st) if GUARD in c]
+        if not guarded:
+            continue
+        seen.append(name)
+        first = guarded[0]
+        pulls = [i for i, (_, b) in enumerate(st) if "ci-image-cache.sh pull" in b]
+        # The steps that build the toolchain image (the image job's builds it
+        # with the devcontainer images); the integration image's lease is not one.
+        builds = [i for i, (_, b) in enumerate(st[:first])
+                  if re.match(r"name: Build the (?:toolchain|devcontainer) images?\n", b)]
+        exports = [i for i, (_, b) in enumerate(st) if re.search(r'TOOLCHAIN_IMAGE=[^\n]*>> *"?\$GITHUB_ENV', b)]
+        if len(exports) != 1:
+            probs.append(f"{name}: {len(exports)} steps set TOOLCHAIN_IMAGE, not one")
+            continue
+        e = exports[0]
+        cond, blk = st[e]
+        # The export may share the build step (an unconditional one), never
+        # precede the pull or a build.
+        if not e < first or any(e <= i for i in pulls if i < first) or any(e < i for i in builds):
+            probs.append(f"{name}: TOOLCHAIN_IMAGE is not set after the pull and the build and before the steps that need it")
+        if "make -s toolchain-ref" not in blk or "make -s toolchain-image" in blk:
+            probs.append(f"{name}: TOOLCHAIN_IMAGE does not come from make -s toolchain-ref alone")
+        # Failing closed: an explicit exit 1, or the bare assignment, which
+        # fails the step under the runner's bash -e.
+        closed = "exit 1" in blk or "\n          ref=$(make -s toolchain-ref)\n" in blk
+        if not closed or "|| true" in blk:
+            probs.append(f"{name}: the TOOLCHAIN_IMAGE step does not fail the job when it names no image")
+        if "steps.tcache" in cond or (cond and not all(cond in st[i][0] for i in guarded)):
+            probs.append(f"{name}: the TOOLCHAIN_IMAGE step can skip ({cond}) while the steps that need it run")
+    for want in ("lint", "coverage", "lint-gates"):
+        if want not in seen:
+            probs.append(f"{want}: no step needs TOOLCHAIN_IMAGE (the check found {seen})")
+    return probs
+
+
+text = open(sys.argv[1]).read()
+NAME = "      - name: Name the toolchain image\n"
+STEP = NAME + r"(?:        if: [^\n]*\n)?        run: \|\n[^\n]*\n[^\n]*\n[^\n]*\n"
+mutants = {
+    "the hit skip on the export": text.replace(
+        NAME, NAME + "        if: ${{ steps.tcache.outputs.hit != 'true' || !startsWith(github.event_name, 'pull_request') }}\n", 1),
+    "the export back in the conditional build step": re.sub(
+        r'(          rm -f "\$RUNNER_TEMP/gomodauth\.env"\n)\n(?:      #[^\n]*\n)+' + STEP,
+        r'\1          ref=$(make -s toolchain-ref)\n          echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"\n\n', text, count=1),
+    "a dropped export": re.sub(STEP, "", text, count=1),
+    "an export that cannot fail": text.replace("'${ref:-}'\"; exit 1; }", "'${ref:-}'\"; true; }", 1),
+}
+bad = problems(text)
+for p in bad:
+    print("real:", p)
+for name, m in mutants.items():
+    if m == text:
+        bad.append(name)
+        print(f"mutant {name}: did not apply")
+    elif not problems(m):
+        bad.append(name)
+        print(f"mutant {name}: not caught")
+print("ok" if not bad else "bad")
+EOF
+)
+if [ "$(tail -n1 <<<"$tcexp")" = ok ]; then
+	pass "ci.yml: every job gated on TOOLCHAIN_IMAGE sets it once after its pull and build, from toolchain-ref, failing closed, with no cache-hit skip"
+else
+	fail "ci.yml: every job gated on TOOLCHAIN_IMAGE sets it once after its pull and build, from toolchain-ref, failing closed, with no cache-hit skip" "$tcexp"
+fi
+
 # ci.yml runs integration on the full tier only (ci-template v1.67): a pull
 # request only when labelled ci:full, never a docs-only one, and CI Gate reads
 # it as `full`. The dispatch term admits main alone (#159: no ci/deps-bump).
