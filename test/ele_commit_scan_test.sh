@@ -226,6 +226,23 @@ put "$E/setf.env" 'bootcmd=setenv -f step commit_it; run ${step}' 'commit_it=aha
 scan --env "$E/setf.env" --repo "$EMPTY"
 check "setenv -f value is followed: AUTO" 0 \
 	"AUTO ahab_commit $E/setf.env:2 via bootcmd>commit_it"
+put "$E/nested.env" 'bootcmd=run setup; run next; run final' \
+	"setup=setenv next 'setenv final ahab_commit 1'" 'next=echo safe' 'final=echo safe'
+scan --strict --env "$E/nested.env" --repo "$EMPTY"
+check "a setenv inside a value setenv gives is followed: AUTO, --strict exits 1" 1 \
+	"AUTO ahab_commit $E/nested.env:2 via bootcmd>final"
+put "$E/nested3.env" 'bootcmd=run setup; run a; run b; run c' \
+	"setup=setenv a \"setenv b 'c=ahab_commit; env set c ahab_commit 2'\"" \
+	'a=echo safe' 'b=echo safe' 'c=echo safe'
+scan --strict --env "$E/nested3.env" --repo "$EMPTY"
+check "setenv, hush local and env set nested three deep: AUTO" 1 \
+	"AUTO ahab_commit $E/nested3.env:2 via bootcmd>c"
+for w in 'setenv.x' 'env.x set'; do
+	put "$E/dotset.env" "bootcmd=$w next ahab_commit 1; run next" 'next=echo safe'
+	scan --strict --env "$E/dotset.env" --repo "$EMPTY"
+	check "'$w' sets a value that is followed: AUTO" 1 \
+		"AUTO ahab_commit $E/dotset.env:1 via bootcmd>next"
+done
 
 put "$E/loop.env" \
 	'bootcmd=run p' \
