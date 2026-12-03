@@ -82,6 +82,107 @@ has oem-key-provisioning/architecture.md "Open questions" \
 	"Which life-cycle attribute an imported production key carries" \
 	"Who is present at a ceremony that uses the SRK keys or the import master key"
 
+# Release acceptance: every fixture and the stage that must reject it; N4 and N5
+# isolate the signature check and must fail as signature failures at 2.1.
+has boot-container/architecture.md "Security constraints" \
+	"A fixture passes only when the run's report shows the rejection coming from the stage the table names." \
+	"| N1 | an unsigned container | 2.1 |" \
+	"| N2 | correctly signed with a key outside the approved SRK set, carrying that key's own SRK table; 2.1 must accept it | 2.2 |" \
+	"| N3 | payload changed after signing, payload digest left as signed | 2.1 |" \
+	"| N4 | bits flipped in the signature only; structure, digests and SRK table untouched | 2.1, as a signature failure |" \
+	"| N5 | payload changed and its digest in the header recomputed to match; signature unchanged | 2.1, as a signature failure |" \
+	"| N6 | a valid OEM container, approved unrevoked key, \`fuse_version\` at or above the floor (control) | accepted by 2.1, 2.2 and 2.3 |" \
+	"| N7 | correctly signed with an approved key whose index the policy marks revoked; 2.1 and 2.2 must accept it | 2.3 |" \
+	"| N8 | correctly signed, approved unrevoked key, \`fuse_version\` below the floor; 2.1 and 2.2 must accept it | 2.3 |" \
+	"| N9 | as N6, with a \`srk_revoke_mask\` other than the one the policy sets | 2.3 |" \
+	"(control) | accepted by 2.1, 2.2 and 2.3 for every container |" \
+	"| N10 | as P1, the vendor container replaced by a different vendor-signed firmware that is not the pinned package; 2.1 must accept it | 2.2 |" \
+	"| N11 | as P1, an OEM container added, removed or moved so the image no longer matches the manifest | 2.2 |" \
+	"| N12 | as P1, O1 built without the Cortex-M7 image, correctly signed; 2.1 and 2.3 must accept it | 2.2, as a missing M7 entry |" \
+	"| N13 | as P1, O1 and O2 swapped, both correctly signed; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |" \
+	"A verifier that does not reject both N4 and N5 as signature failures is not a signature verifier for this procedure" \
+	"A rejection reported only as \"verify failed\" does not meet N4 or N5."
+has boot-container/signing-pipeline.md "Tamper matrix" \
+	"so these cases do not show that verify checks the signature cryptographically." \
+	"Release acceptance needs fixtures N4 and N5 rejected as signature failures at stage 2.1"
+
+# The enclave's key-agreement public key is authenticated apart from the station,
+# and the missing vendor way to do so stays a production blocker.
+has oem-key-provisioning/key-import-tlv.md "Production prerequisites" \
+	"**The peer key is authenticated independently of the station.**"
+has oem-key-provisioning/key-import-tlv.md "Open" \
+	"**Production blocker:** no held vendor document shows a way to authenticate the enclave's key-agreement public key independently of the station on the i.MX 95."
+
+# A wrapped blob is custody-controlled as a possibly reusable credential; ECC fuse
+# words are written once.
+has oem-key-provisioning/architecture.md "Station safety rules" \
+	"the station treats every wrapped blob as a **possibly reusable provisioning credential**, not as harmless ciphertext" \
+	"only the provisioning account can read a blob;" \
+	"a blob is kept only for the wrap-to-import window of the one device it was made for. It is then deleted, along with every temporary file and every other copy;" \
+	"a blob goes to no destination other than that device;" \
+	"the station record keeps a hash of each blob, never the blob" \
+	"An ECC-protected fuse word is programmed in one operation and never written again; only a redundant word can be built up over several writes." \
+	"a retry or recovery never writes an ECC-protected word a second time."
+
+# The fTPM's NV and identity keys are the stated exceptions to the OP-TEE storage rule.
+has secure-world/architecture.md "Security constraints" \
+	"This does not forbid the fTPM's persistent NV on development boards, which stay OEM open" \
+	"The fTPM's own keys are not board keys: its endorsement key and any attestation key are the device's TPM identity"
+
+# No key operation assumes the enclave's RNG started.
+has secure-key-handling/architecture.md "Security constraints" \
+	"No key operation assumes that the enclave's RNG was started" \
+	"whether the enclave's key generation then waits for the RNG or fails safely is **unconfirmed** until a vendor document or a board test shows it." \
+	"a failed or unknown state is a refusal."
+
+# EK portability depends on chip-bound storage encryption; it is never asserted.
+has device-lifecycle/architecture.md "Security constraints" \
+	"Whether a copy of that storage carries the EK to another board depends on its encryption" \
+	"whether the i.MX 95 port derives it from the enclave is **unconfirmed**" \
+	"Copying the encrypted files is not the same as obtaining the decrypted seed"
+dl=$(section "$DOCS/device-lifecycle/architecture.md" "Security constraints")
+expect "device-lifecycle does not assert that a storage copy carries the EK" \
+	test "${dl/"a copy of it carries the same EK to another board"/}" == "$dl"
+
+# Negatives: each pin fails when its statement is dropped or weakened (scratch copies).
+weakened() { # name, docs file, heading, old text, new text, pinned text
+	local copy body
+	copy=$(mktemp "$SCRATCH/doc.XXXXXX")
+	python3 -I -c '
+import sys
+src, dst, old, new = sys.argv[1:5]
+s = open(src, encoding="utf-8").read()
+if old not in s:
+    sys.exit("weakened: %r is not in %s" % (old, src))
+open(dst, "w", encoding="utf-8").write(s.replace(old, new))
+' "$DOCS/$2" "$copy" "$4" "$5" || { fail "negative: $1: the edit changed nothing"; return; }
+	body=$(section "$copy" "$3")
+	if [ "${body/"$6"/}" == "$body" ]; then pass "negative: $1 is caught"; else fail "negative: $1 is not caught"; fi
+}
+SCRATCH=$(mktemp -d)
+trap 'rm -rf "$SCRATCH"' EXIT
+weakened "N4 no longer a signature failure" boot-container/architecture.md "Security constraints" \
+	"untouched | 2.1, as a signature failure |" "untouched | 2.1 |" \
+	"| N4 | bits flipped in the signature only; structure, digests and SRK table untouched | 2.1, as a signature failure |"
+weakened "N13 row dropped" boot-container/architecture.md "Security constraints" \
+	"| N13 |" "| N14 |" "| N13 | as P1, O1 and O2 swapped, both correctly signed; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |"
+weakened "peer-key authentication dropped" oem-key-provisioning/key-import-tlv.md "Production prerequisites" \
+	"independently of the station.**" "by the station.**" "**The peer key is authenticated independently of the station.**"
+weakened "blob custody relaxed" oem-key-provisioning/architecture.md "Station safety rules" \
+	"only the provisioning account can read a blob;" "any account can read a blob;" "only the provisioning account can read a blob;"
+weakened "ECC one-write rule dropped" oem-key-provisioning/architecture.md "Station safety rules" \
+	"An ECC-protected fuse word is programmed in one" "A fuse word is programmed in one" \
+	"An ECC-protected fuse word is programmed in one operation and never written again;"
+weakened "fTPM NV exception dropped" secure-world/architecture.md "Security constraints" \
+	"This does not forbid the fTPM's persistent NV" "This forbids the fTPM's persistent NV" \
+	"This does not forbid the fTPM's persistent NV on development boards, which stay OEM open"
+weakened "RNG readiness assumed" secure-key-handling/architecture.md "Security constraints" \
+	"No key operation assumes that the enclave's RNG was started" "Every key operation assumes that the enclave's RNG was started" \
+	"No key operation assumes that the enclave's RNG was started"
+weakened "EK portability made unconditional" device-lifecycle/architecture.md "Security constraints" \
+	"board depends on its encryption" "board whatever its encryption" \
+	"Whether a copy of that storage carries the EK to another board depends on its encryption"
+
 # auto= boots a machine on an event; it is not a low-power entry.
 sm=$(section "$DOCS/system-manager-config/architecture.md" "Security constraints")
 expect "system-manager-config does not call auto= a low-power entry" \

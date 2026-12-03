@@ -191,7 +191,9 @@ policy.
 | SRK table | one byte of the SRK table | rejected |
 
 Not detected by verify: none observed in these cases. A rejection says only that verify failed, not
-which check caught it. Verify checks the container against its own SRK table, so it does not stand in
+which check caught it, so these cases do not show that verify checks the signature cryptographically.
+Release acceptance needs fixtures N4 and N5 rejected as signature failures at stage 2.1
+([architecture.md](architecture.md#release-acceptance)). Verify checks the container against its own SRK table, so it does not stand in
 for the fuse and policy checks (`scripts/ahab/policy-check.sh`).
 
 ## MISSING
