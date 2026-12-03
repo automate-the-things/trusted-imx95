@@ -19,6 +19,14 @@ fail() {
 mkdir -p "$tmp/tc/bin"
 printf '#!/bin/sh\necho 15.2.1\n' >"$tmp/tc/bin/aarch64-none-linux-gnu-gcc"
 chmod +x "$tmp/tc/bin/aarch64-none-linux-gnu-gcc"
+# Stub host tools: the script checks gcc, flex and bison are on PATH; the stub
+# kernel never runs them.
+mkdir -p "$tmp/hostbin"
+for t in gcc flex bison; do
+	printf '#!/bin/sh\nexit 0\n' >"$tmp/hostbin/$t"
+	chmod +x "$tmp/hostbin/$t"
+done
+export PATH="$tmp/hostbin:$PATH"
 
 # The stub kernel tree: each step records itself in $(O)/steps.
 k=$tmp/kernel
@@ -129,6 +137,16 @@ rm -rf "$tmp/work" && mkdir -p "$tmp/work" && : >"$tmp/work/keep"
 cp "$tmp/good.lock" "$tmp/manifest.lock"
 if stub foreign; then fail "foreign: exit 0 on a foreign work directory"; fi
 [ -e "$tmp/work/keep" ] || fail "foreign: the foreign work directory was removed"
+
+# 9. A missing host tool (bison) is refused before any fetch.
+rm -rf "$tmp/work"
+mkdir -p "$tmp/nobison"
+for t in bash git make tar sha256sum gcc flex dirname cat; do
+	p=$(command -v "$t") && ln -s "$p" "$tmp/nobison/$t"
+done
+if PATH=$tmp/nobison stub nobison; then fail "nobison: exit 0 without bison"; fi
+has nobison 'bison is not on PATH' || fail "nobison: no message: $(tail -n 3 "$tmp/nobison.out")"
+[ ! -e "$tmp/work/linux" ] || fail "nobison: the kernel was fetched"
 
 [ "$fails" -eq 0 ] || {
 	echo "platform_image_kernel_resolve_test: $fails failure(s)" >&2

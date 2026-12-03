@@ -119,7 +119,9 @@ done
 
 # --- The host --------------------------------------------------------------------
 
-for tool in git make tar sha256sum; do
+# Kconfig's host programs (conf, the lexer and the parser) are built with the
+# host compiler, flex and bison; a missing one fails here, before any fetch.
+for tool in git make tar sha256sum gcc flex bison; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH"
 done
 if [ -z "$toolchain" ]; then
@@ -211,11 +213,12 @@ echo "platform-image-kernel-resolve: kernel $kernel_ref at $kernel_commit, $defc
 
 # kmake <args...>: the kernel's make with only these variables in the
 # environment, so nothing from the caller's (CFLAGS, MAKEFLAGS, KCONFIG_*, ...)
-# changes the result.
+# changes the result. PATH is the caller's, so host tools installed outside
+# /usr/bin (flex and bison unpacked under a cache directory) are found.
 out=$work/build
 mkdir -p "$out" "$work/home"
 make_bin=$(command -v make)
-kenv=(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$work/home" LC_ALL=C TZ=UTC ARCH=arm64 CROSS_COMPILE="$cross")
+kenv=(env -i PATH="$PATH" HOME="$work/home" LC_ALL=C TZ=UTC ARCH=arm64 CROSS_COMPILE="$cross")
 kmake() {
 	"${kenv[@]}" "$make_bin" -C "$src" O="$out" ARCH=arm64 CROSS_COMPILE="$cross" "$@"
 }
