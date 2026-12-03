@@ -1434,7 +1434,7 @@ def problems(text):
 
 text = open(sys.argv[1]).read()
 NAME = "      - name: Name the toolchain image\n"
-STEP = NAME + r"(?:        if: [^\n]*\n)?        run: \|\n[^\n]*\n[^\n]*\n[^\n]*\n"
+STEP = NAME + r"(?:        if: [^\n]*\n)?        run: \|\n(?:          [^\n]*\n)+"
 mutants = {
     "the hit skip on the export": text.replace(
         NAME, NAME + "        if: ${{ steps.tcache.outputs.hit != 'true' || !startsWith(github.event_name, 'pull_request') }}\n", 1),
@@ -1442,7 +1442,7 @@ mutants = {
         r'(          rm -f "\$RUNNER_TEMP/gomodauth\.env"\n)\n(?:      #[^\n]*\n)+' + STEP,
         r'\1          ref=$(make -s toolchain-ref)\n          echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"\n\n', text, count=1),
     "a dropped export": re.sub(STEP, "", text, count=1),
-    "an export that cannot fail": text.replace("'${ref:-}'\"; exit 1; }", "'${ref:-}'\"; true; }", 1),
+    "an export that cannot fail": text.replace("'${ref:-}'\"\n            exit 1\n", "'${ref:-}'\"\n            true\n", 1),
 }
 bad = problems(text)
 for p in bad:

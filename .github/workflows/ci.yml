@@ -3426,9 +3426,12 @@ jobs:
       # the job fails here instead of skipping every step that needs it.
       - name: Name the toolchain image
         run: |
-          ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1 \
-            || { echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"; exit 1; }
-          echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
+          if ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1; then
+            echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
+          else
+            echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"
+            exit 1
+          fi
 
       # Ruling 901: the images the job built or pulled carry no private address in their history or
       # config, checked after the build and before any use, on a pool runner.
@@ -4192,9 +4195,12 @@ jobs:
       # the job fails here instead of skipping every step that needs it.
       - name: Name the toolchain image
         run: |
-          ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1 \
-            || { echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"; exit 1; }
-          echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
+          if ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1; then
+            echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
+          else
+            echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"
+            exit 1
+          fi
 
       # Ruling 901: the images the job built or pulled carry no private address in their history or
       # config, checked after the build and before any use, on a pool runner.
@@ -4415,9 +4421,12 @@ jobs:
       - name: Name the toolchain image
         if: ${{ steps.probe.outputs.has_target == 'true' }}
         run: |
-          ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1 \
-            || { echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"; exit 1; }
-          echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
+          if ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1; then
+            echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
+          else
+            echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"
+            exit 1
+          fi
 
       # Ruling 901: the images the job built or pulled carry no private address in their history or
       # config, checked after the build and before any use, on a pool runner.
