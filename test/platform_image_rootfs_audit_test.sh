@@ -71,6 +71,9 @@ f("usr/bin/xkmsd", ELF, 0o755)
 f("usr/lib/systemd/system/xkmsd.service", unit)
 ln("etc/systemd/system/multi-user.target.wants/tee-supplicant.service",
    "/usr/lib/systemd/system/tee-supplicant.service")
+# systemd's own fallback preset: a unit no other preset names stays disabled.
+d("usr/lib/systemd/system-preset")
+f("usr/lib/systemd/system-preset/99-default.preset", b"disable *\n")
 f("etc/xkms/xkmsd.yaml", b"log:\n  level: info\n", 0o640, 0, 999)
 # A binary that carries the OpenSSH header as a string, as ssh-keygen does.
 f("usr/lib/libfake.so", ELF + b"\n" + key_header("OPENSSH ") + b"\n", 0o755)
@@ -220,6 +223,32 @@ for mut in muts:
               b"Include n0.conf\n")
     elif name == "xkmsd-enabled":
         ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
+    elif name == "enable-path":
+        # Each starts or enables xkmsd.service without a link of its name.
+        if arg == "alias":
+            ln("etc/systemd/system/xkms.service", "/usr/lib/systemd/system/xkmsd.service")
+            ln("etc/systemd/system/multi-user.target.wants/xkms.service", "../xkms.service")
+        elif arg == "linked-wants":
+            d("usr/share")
+            d("usr/share/wants")
+            ln("usr/share/wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
+            ln("etc/systemd/system/graphical.target.wants", "/usr/share/wants")
+        elif arg == "null-wants":
+            ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/dev/null")
+        elif arg == "dropin-wants":
+            d("etc/systemd/system/multi-user.target.d")
+            f("etc/systemd/system/multi-user.target.d/pull.conf", b"[Unit]\nWants=xkmsd.service\n")
+        elif arg == "unit-onfailure":
+            f("etc/systemd/system/helper.service", b"[Unit]\nDescription=helper\n"
+              b"OnFailure=rescue.service \\\n  xkmsd.service\n[Service]\nExecStart=/bin/true\n")
+        elif arg == "trigger":
+            f("usr/lib/systemd/system/xkmsd.socket", b"[Socket]\nListenStream=/run/xkms.sock\n")
+        elif arg == "preset-enable":
+            d("etc/systemd/system-preset")
+            f("etc/systemd/system-preset/50-local.preset", b"# local\nenable xkms*\n")
+        elif arg == "preset-masked":
+            d("etc/systemd/system-preset")
+            ln("etc/systemd/system-preset/99-default.preset", "/dev/null")
     elif name == "unit-differs":
         f("usr/lib/systemd/system/xkmsd.service", unit + b"# changed\n")
     elif name == "dropin":
@@ -558,6 +587,41 @@ audit --tar "$TMP_ROOT/enabled.tar" --repo "$TMP_ROOT/repo-enable"
 check "xkmsd.service enabled as the recipe says enable passes" 0 \
 	"PASS units: xkmsd.service enabled as $RECIPE sets SYSTEMD_AUTO_ENABLE \"enable\"" \
 	"INFO units: enabled: multi-user.target.wants/xkmsd.service"
+# Every other way xkmsd.service is started or enabled at boot fails while the
+# recipe says disable.
+DIS="; $RECIPE sets SYSTEMD_AUTO_ENABLE \"disable\""
+mk enable-alias.tar enable-path=alias
+audit --tar "$TMP_ROOT/enable-alias.tar"
+check "xkmsd.service enabled through an alias fails" 1 \
+	"FAIL units: xkmsd.service is enabled (/etc/systemd/system/multi-user.target.wants/xkms.service)$DIS"
+mk enable-linked-wants.tar enable-path=linked-wants
+audit --tar "$TMP_ROOT/enable-linked-wants.tar"
+check "xkmsd.service enabled in a .wants directory that is a link fails" 1 \
+	"FAIL units: xkmsd.service is enabled (/etc/systemd/system/graphical.target.wants/xkmsd.service)$DIS"
+mk enable-null-wants.tar enable-path=null-wants
+audit --tar "$TMP_ROOT/enable-null-wants.tar" --repo "$TMP_ROOT/repo-enable"
+check "a .wants link to /dev/null does not enable xkmsd.service" 1 \
+	"FAIL units: xkmsd.service is not enabled"
+mk enable-dropin-wants.tar enable-path=dropin-wants
+audit --tar "$TMP_ROOT/enable-dropin-wants.tar"
+check "a drop-in of another unit that wants xkmsd.service fails" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/multi-user.target.d/pull.conf line 2: [Unit] Wants= names it$DIS"
+mk enable-unit-onfailure.tar enable-path=unit-onfailure
+audit --tar "$TMP_ROOT/enable-unit-onfailure.tar"
+check "a unit whose continued OnFailure= names xkmsd.service fails" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/helper.service line 3: [Unit] OnFailure= names it$DIS"
+mk enable-trigger.tar enable-path=trigger
+audit --tar "$TMP_ROOT/enable-trigger.tar"
+check "a socket unit of xkmsd.service's name fails" 1 \
+	"FAIL units: xkmsd.service may be started: /usr/lib/systemd/system/xkmsd.socket activates the service of its name$DIS"
+mk enable-preset.tar enable-path=preset-enable
+audit --tar "$TMP_ROOT/enable-preset.tar"
+check "a preset enabling xkmsd.service fails" 1 \
+	"FAIL units: xkmsd.service may be enabled at first boot: /etc/systemd/system-preset/50-local.preset line 2: enable xkms* matches xkmsd.service$DIS"
+mk enable-preset-masked.tar enable-path=preset-masked
+audit --tar "$TMP_ROOT/enable-preset-masked.tar"
+check "no preset rule for xkmsd.service fails" 1 \
+	"FAIL units: xkmsd.service may be enabled at first boot: no preset rule matches xkmsd.service, which systemd then enables$DIS"
 mk differs.tar unit-differs
 audit --tar "$TMP_ROOT/differs.tar"
 check "a changed unit is not compared without --repo" 0 "INFO units: /usr/lib/systemd/system/xkmsd.service not compared (no --repo)"
