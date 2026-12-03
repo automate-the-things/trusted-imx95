@@ -162,8 +162,8 @@ Sources: S1, S3, S4, S8 (`recipes-bsp/imx-mkimage/imx-boot_1.0.bb`).
    responder (docs/SPEC.md, `hsm-self-defence`) while still passing any signature check. This
    project's release image must use a target that includes the M7 image (for SD/eMMC, `flash_all`),
    and host acceptance rejects an OEM boot container without it
-   ([dev-boot-workflow-survey.md](../boot-container/architecture.md#release-acceptance), "Container
-   roles", fixture N12).
+   ([boot-container/architecture.md](../boot-container/architecture.md#negative-fixtures),
+   fixture N12).
 5. So a changed SM configuration goes into flash only by rebuilding `m33_image.bin` and then
    rebuilding the whole boot container. There is no separate SM configuration blob: the
    configuration is compiled into the SM (S1: the `.cfg` becomes C headers).
