@@ -444,11 +444,12 @@ def label_of(path, uboot):
     return path
 
 
-def read_env(path, uboot, env, findings, depth=0):
+def read_env(path, uboot, env, findings, depth=0, defines=None):
     """Add the assignments of one environment file (and its includes) to env.
 
     Preprocessor conditionals are not evaluated: every branch is kept, so a
-    variable can hold more than one value and each is followed.
+    variable can hold more than one value and each is followed. Each name a
+    `#define` gives is appended to `defines` as (name, label, line).
     """
     if not os.path.isfile(path):
         raise InputError(f"{path}: no such file")
@@ -464,8 +465,12 @@ def read_env(path, uboot, env, findings, depth=0):
             m = INCLUDE_RE.match(stripped)
             if m:
                 read_include(m.group(1), path, line, label, uboot, env,
-                             findings, depth)
-            elif any(COMMAND_RE.search(t) for t, _ in parts):
+                             findings, depth, defines)
+                continue
+            d = DEFINE_RE.match(stripped)
+            if d and defines is not None:
+                defines.append((d.group(1), label, line))
+            if any(COMMAND_RE.search(t) for t, _ in parts):
                 # A macro the preprocessor can expand into any value.
                 findings.append(("UNKNOWN", COMMAND, label, line,
                                  "(in a preprocessor directive)"))
@@ -494,17 +499,39 @@ def read_env(path, uboot, env, findings, depth=0):
             cur.add(text, ln)
 
 
-def read_include(name, path, line, label, uboot, env, findings, depth):
+def read_include(name, path, line, label, uboot, env, findings, depth, defines=None):
     dirs = [os.path.dirname(path)]
     if uboot:
         dirs.append(os.path.join(uboot, "include"))
     for d in dirs:
         cand = os.path.join(d, name)
         if os.path.isfile(cand) and depth < MAX_INCLUDE:
-            read_env(cand, uboot, env, findings, depth + 1)
+            read_env(cand, uboot, env, findings, depth + 1, defines)
             return
     why = "depth limit" if depth >= MAX_INCLUDE else "not read"
     findings.append(("UNKNOWN", COMMAND, label, line, f"via #include<{name}>({why})"))
+
+
+def macro_findings(env, defines):
+    """UNKNOWN for each word of a variable name or value that the
+    preprocessor replaces: a name #defined in an environment file, or a
+    CONFIG_ symbol. What it becomes (`#define R run` makes `bootcmd=R next`
+    run next) is not followed."""
+    where = {}
+    for name, label, line in defines:
+        where.setdefault(name, (label, line))
+    out = []
+    for var, assigns in env.items():
+        for a in assigns:
+            for word in sorted(set(re.findall(r"[A-Za-z_]\w*", f"{var} {a.value}"))):
+                if word in where:
+                    label, line = where[word]
+                    out.append(("UNKNOWN", COMMAND, label, line,
+                                f"via {var}(macro {word} not followed)"))
+                elif word.startswith("CONFIG_"):
+                    out.append(("UNKNOWN", COMMAND, a.label, a.first,
+                                f"via {var}(macro {word} not followed)"))
+    return out
 
 
 def read_defconfig(path, uboot, env, findings):
@@ -1013,11 +1040,12 @@ def main(argv):
         if args.env or args.defconfig:
             env = {}
             env_findings = []
+            defines = []
             for f in args.env:
-                read_env(f, args.uboot, env, env_findings)
+                read_env(f, args.uboot, env, env_findings, defines=defines)
             if args.defconfig:
                 read_defconfig(args.defconfig, args.uboot, env, env_findings)
-            findings += env_findings + scan_env(env)
+            findings += env_findings + macro_findings(env, defines) + scan_env(env)
         findings += scan_repo(args.repo)
     except InputError as err:
         print(f"ele-commit-scan: {err}", file=sys.stderr)
