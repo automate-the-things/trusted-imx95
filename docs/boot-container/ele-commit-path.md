@@ -97,12 +97,17 @@ A variable's values are its default ones plus every value a `setenv`
 environment gives it, including one inside a value set this way (`setenv a
 'setenv b ...'`), to any depth. A command name, and an `env` or `bootflow`
 subcommand, counts up to its first dot, as U-Boot looks it up (`setenv.x` is
-`setenv`, `ahab_commit.x` is `ahab_commit`, `bootflow boot.x` boots). Where a value cannot be established, the scan reports
-UNKNOWN rather than following the default:
+`setenv`, `ahab_commit.x` is `ahab_commit`, `bootflow boot.x` boots). A
+`setenv` with no value and an `env delete` give the variable an empty value.
+A command whose name is a whole expansion (`${prefix} ahab_commit 1`) is
+read as each value of the variable followed by the command's other words, so
+an empty `prefix` leaves `ahab_commit` as the command; a value that keeps
+expanding into itself stops at a limit and is UNKNOWN. Where a value cannot
+be established, the scan reports UNKNOWN rather than following the default:
 
 - `env import`, `env default`, `env load`, `env select`, an `env` subcommand
-  the scanner does not model, `setenv -e` or `env set -e`, and a `setenv`
-  whose name is an expansion may replace any variable. Each one reached is
+  the scanner does not model, `setenv -e` or `env set -e`, and a `setenv` or
+  `env delete` whose name is an expansion may replace any variable. Each one reached is
   UNKNOWN, and so is every `run`, `${var}` command and `boot` lookup reached,
   including one in a helper the import is called from.
 - `setexpr` (any size suffix), `askenv`, `editenv`, `env ask` and `env edit`

@@ -141,30 +141,30 @@ check "function pointer: --strict exits 1" 1 "3 unknown"
 
 # A file-scope alias of the message id, sent by a boot function that never
 # names it: the use outside a function is not a definition.
-UB6="$T/ub6"
-base_tree "$UB6"
-put "$UB6/board/nxp/frdm/req.c" \
+UB8="$T/ub8"
+base_tree "$UB8"
+put "$UB8/board/nxp/frdm/req.c" \
 	'static const unsigned boot_request = ELE_COMMIT_REQ;' \
 	'void board_late_init(void)' \
 	'{' \
 	'	send_msg(boot_request);' \
 	'}'
-scan --uboot "$UB6" --repo "$EMPTY" --strict
+scan --uboot "$UB8" --repo "$EMPTY" --strict
 check "file-scope alias of ELE_COMMIT_REQ: UNKNOWN, --strict exits 1" 1 \
 	"UNKNOWN ELE_COMMIT_REQ board/nxp/frdm/req.c:1 outside a function" \
 	"0 automatic, 1 unknown"
 # The same class: a file-scope string holding the command, run later by
 # name; a declaration of the name itself stays DEFINE.
-UB7="$T/ub7"
-base_tree "$UB7"
-put "$UB7/board/nxp/frdm/req.c" \
+UB9="$T/ub9"
+base_tree "$UB9"
+put "$UB9/board/nxp/frdm/req.c" \
 	'extern const u8 ELE_COMMIT_REQ;' \
 	'static const char boot_cmd[] = "ahab_commit 1";' \
 	'void board_late_init(void)' \
 	'{' \
 	'	run_command(boot_cmd, 0);' \
 	'}'
-scan --uboot "$UB7" --repo "$EMPTY" --strict
+scan --uboot "$UB9" --repo "$EMPTY" --strict
 check "file-scope command string: UNKNOWN; a declaration of the name: DEFINE" 1 \
 	"UNKNOWN ahab_commit board/nxp/frdm/req.c:2 outside a function" \
 	"DEFINE ELE_COMMIT_REQ board/nxp/frdm/req.c:1" \
@@ -289,6 +289,34 @@ for w in 'setenv.x' 'env.x set'; do
 	check "'$w' sets a value that is followed: AUTO" 1 \
 		"AUTO ahab_commit $E/dotset.env:1 via bootcmd>next"
 done
+# A command named by a whole expansion runs the expanded words followed by
+# the rest of the command: an empty prefix leaves ahab_commit as the name.
+put "$E/prefix.env" 'prefix=' 'bootcmd=${prefix} ahab_commit 1'
+scan --strict --env "$E/prefix.env" --repo "$EMPTY"
+check "'\${prefix} ahab_commit 1' with prefix empty: AUTO, --strict exits 1" 1 \
+	"AUTO ahab_commit $E/prefix.env:2 via bootcmd"
+put "$E/prefix_safe.env" 'prefix=echo' 'bootcmd=${prefix} ahab_commit 1'
+scan --strict --env "$E/prefix_safe.env" --repo "$EMPTY"
+check "'\${prefix} ahab_commit 1' with prefix=echo: no finding" 0 \
+	"0 manual, 0 automatic, 0 unknown"
+for w in 'prefix=|${prefix} run next|next=ahab_commit 1' \
+	'prefix=|${prefix} setenv next ahab_commit 1; run next|next=echo safe' \
+	'prefix=echo|setenv prefix; ${prefix} run next|next=ahab_commit 1' \
+	'prefix=echo|env delete -f prefix; ${prefix} run next|next=ahab_commit 1'; do
+	IFS='|' read -r v1 v2 v3 <<<"$w"
+	put "$E/prefix_run.env" "$v1" "bootcmd=$v2" "$v3"
+	scan --strict --env "$E/prefix_run.env" --repo "$EMPTY"
+	check "'$v2' ($v1): the words after the expansion are followed, AUTO" 1 \
+		"AUTO ahab_commit $E/prefix_run.env:"
+done
+put "$E/prefix_del.env" 'prefix=echo' 'bootcmd=env delete ${v}; ${prefix} ahab_commit 1'
+scan --strict --env "$E/prefix_del.env" --repo "$EMPTY"
+check "env delete of a variable the scan cannot name: UNKNOWN" 1 \
+	"(environment reloaded)"
+put "$E/prefix_self.env" 'x=${x} a' 'bootcmd=${x} b'
+scan --strict --env "$E/prefix_self.env" --repo "$EMPTY"
+check "a value that expands into itself ends: UNKNOWN" 1 \
+	"UNKNOWN ahab_commit -:0 via setenv(expansion limit)" "(command not known)"
 
 # Shell forms the scan does not model are UNKNOWN, whatever else the
 # command holds: a { } group, a ( ) subshell, a function definition, a
