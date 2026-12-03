@@ -45,6 +45,31 @@ expect "the identical artefact is not named" test "${OUT##*img-m.rootfs.tar.zst*
 run bash "$script" --allow img-m.wic.zst "$a" "$b"
 check "--allow is an unknown option" 2 "unknown option --allow"
 
+# The plain rootfs .tar (the image recipe's IMAGE_FSTYPES "tar") alongside the .tar.zst.
+for x in "$a" "$b"; do
+	mk "$x"
+	echo plaintar >"$x/img-m.rootfs.tar"
+	rehash "$x"
+done
+run bash "$script" "$a" "$b"
+check "a plain .tar alongside the .tar.zst: identical" 0 "platform-image-repro: OK, 3 artefacts identical"
+echo other >"$b/img-m.rootfs.tar"
+rehash "$b"
+ha=$(sum "$a/img-m.rootfs.tar")
+hb=$(sum "$b/img-m.rootfs.tar")
+run bash "$script" "$a" "$b"
+check "the plain .tar alone differs" 1 "img-m.rootfs.tar differs" "$ha" "$hb"
+expect "the plain .tar differs: the identical .tar.zst is not named" test "${OUT##*img-m.rootfs.tar.zst*}" = "$OUT"
+# A plain .tar is an image of its own for the target.
+for x in "$a" "$b"; do
+	mk "$x"
+	rm "$x/img-m.wic.zst" "$x/img-m.rootfs.tar.zst"
+	echo plaintar >"$x/img-m.rootfs.tar"
+	rehash "$x"
+done
+run bash "$script" "$a" "$b"
+check "a plain .tar as the only image" 0 "platform-image-repro: OK, 1 artefacts identical"
+
 mk "$a"
 mk "$b"
 echo more >"$b/img-m.extra.zst"

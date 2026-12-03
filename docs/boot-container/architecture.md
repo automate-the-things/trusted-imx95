@@ -49,6 +49,8 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
   "The Code Signing Tool in the build").
 - The test-PKI boot image, its containers, inputs, pins and stand-ins are in
   [boot-image.md](boot-image.md) (provisional).
+- The pinned U-Boot's closed-device posture, measured from its resolved configuration and board environment
+  against the survey's closing values, is in [uboot-posture.md](uboot-posture.md) (report only).
 - The custody model is tested before any real HSM: `make ahab-hsm-test` signs the Cortex-M7 container
   through SPSDK's `proxy` signature provider with a test HSM that holds the private key and receives
   only a SHA-384 digest, never the container; the build holds public keys only
