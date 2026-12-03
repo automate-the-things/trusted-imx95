@@ -167,6 +167,20 @@ def walk(top):
             yield os.path.join(d, f)
 
 
+def logical_lines(raw):
+    """(first line number, text) for each logical line: a line ending in a
+    backslash continues on the next, as BitBake reads it."""
+    out, i = [], 0
+    while i < len(raw):
+        start, line = i + 1, raw[i]
+        while line.endswith("\\") and i + 1 < len(raw):
+            i += 1
+            line = line[:-1] + raw[i]
+        i += 1
+        out.append((start, line))
+    return out
+
+
 def layer_overrides(root):
     """Every line under platform-image/ that sets an override variable for the
     recipe, and every imx-secure-enclave*.bbappend there."""
@@ -182,7 +196,7 @@ def layer_overrides(root):
         if is_append:
             hits.append(f"{rel}: an {RECIPE} bbappend")
         with open(path, encoding="utf-8", errors="replace") as f:
-            for n, line in enumerate(f.read().split("\n"), 1):
+            for n, line in logical_lines(f.read().split("\n")):
                 if line.lstrip().startswith("#"):
                     continue
                 m = LHS.match(line)
@@ -491,6 +505,13 @@ def recipe_checks(lock, header, meta_imx, meta_freescale, rep):
                 rep.add("FAIL", check, f"{pin} is {lock[pin]}, {var} at {s.where} is "
                         f"{value}{note}")
 
+        # BitBake takes a fetcher's revision from SRCREV_<name> (name "default"
+        # when SRC_URI gives none) before SRCREV; the check resolves SRCREV only.
+        for s in rec.stmts:
+            if s.name.startswith("SRCREV_"):
+                rep.add("FAIL", "srcrev", f"{s.name} at {s.where} may select the revision "
+                        f"BitBake fetches; the check compares SRCREV only")
+
         value, s, _ = rec.get("SRC_URI")
         if value is None and meta_freescale:
             # Both layers were read and neither names the repository (a class
@@ -504,6 +525,12 @@ def recipe_checks(lock, header, meta_imx, meta_freescale, rep):
         else:
             gits = [u for u in value.split() if re.match(r"(git|gitsm)://", u)]
             want = normalise_repo(lock["ELE_REPO"])
+            names = [p[len("name="):] for g in gits for p in g.split(";")[1:]
+                     if p.startswith("name=")]
+            if names:
+                rep.add("FAIL", "srcrev", f"SRC_URI at {s.where} names its fetcher "
+                        f"({', '.join(names)}): BitBake takes the revision from "
+                        f"SRCREV_<name>; the check compares SRCREV only")
             if len(gits) != 1:
                 rep.add("FAIL", "repo", f"SRC_URI at {s.where} has {len(gits)} git URLs, "
                         f"not one: {' '.join(gits) or 'none'}")

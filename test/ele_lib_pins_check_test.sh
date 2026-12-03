@@ -230,12 +230,32 @@ printf 'PREFERRED_VERSION_imx-secure-enclave-tools = "1.0"\nPREFERRED_VERSION_li
 chk --root "$C/root" --tree-only
 check "PREFERRED_VERSION_ for another recipe passes" 0 "PASS layer-overrides"
 
+new_case pi-preferred-continued
+printf '# a continued assignment\nPREFERRED_VERSION_imx-secure-enclave \\\n\t= "1.2%%"\n' >"$C/root/platform-image/local.conf"
+chk --root "$C/root" --tree-only
+only_fail "a PREFERRED_VERSION_ line continued with a backslash FAILs layer-overrides" layer-overrides
+check "the continued line is named at its first line" 1 "platform-image/local.conf:2: sets PREFERRED_VERSION_imx-secure-enclave"
+
 # --- recipe failures -------------------------------------------------------------
 
 new_case srcrev
 write_append "$C" "lf-$REL" "$OLD"
 both
 only_fail "SRCREV differing FAILs srcrev alone" srcrev
+
+new_case srcrev-named-var
+printf 'SRCREV_default = "%s"\n' "$OLD" >>"$C/mi/$APPEND"
+both
+only_fail "an SRCREV_<name> beside a matching SRCREV FAILs srcrev" srcrev
+check "the SRCREV_<name> line is named" 1 "FAIL srcrev: SRCREV_default at meta-imx:"
+
+new_case srcrev-named-uri
+put "$C/mf/$RECIPE_INC" "${INC_T//;branch=/;name=lib;branch=}"
+printf 'SRCREV_lib = "%s"\n' "$OLD" >>"$C/mi/$APPEND"
+both
+only_fail "a named fetcher with SRCREV_<name> FAILs srcrev" srcrev
+check "the fetcher name and the SRCREV_<name> line are named" 1 \
+	"names its fetcher (lib)" "FAIL srcrev: SRCREV_lib at meta-imx:"
 
 new_case srcbranch
 write_append "$C" "lf-0.0.1_0.0.0" "$SR"
