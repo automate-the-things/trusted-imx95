@@ -101,8 +101,12 @@ In-tree checks (always run):
     `PREFERRED_PROVIDER` for it;
   - in an `imx-system-manager` bbappend, or with a `pn-imx-system-manager` override anywhere: any
     `SRCREV`, `SRCREV_<name>`, `SRCBRANCH` or `PV`; a `SRC_URI` set as a replacement (`=`, `:=`,
-    `?=`, `:remove`); a `SRC_URI` addition carrying anything other than local files (the `file` fetcher);
-    an anonymous python function.
+    `?=`, `:remove`, an override such as `SRC_URI:<machine>`) or through an override variable
+    (`SRC_URI:pn-imx-system-manager:append`); a `SRC_URI` addition that joins onto an existing
+    item (an `:append` or `.=` whose value does not start with a space, a `:prepend` or `=.`
+    whose value does not end with one); a `SRC_URI` addition carrying anything other than local
+    files (the `file` fetcher); an `unset` of any of these variables; the old override syntax
+    (`SRC_URI_append`, `SRCREV_append`) on any of them; an anonymous python function.
 
   The same rules hold for the files the layer's `imx-system-manager` files include or inherit,
   and for the classes a layer `.conf` or `.conf.template` adds to `INHERIT`, followed transitively
@@ -135,6 +139,23 @@ In-tree checks (always run):
   name. Any other bbappend gets an INFO saying its patches are not counted as carried; with
   `--tree-only` the recipe's version is not known, so a versioned bbappend never counts there.
   A patch that a `SRC_URI:remove` takes out (above) is not counted either.
+  A patch counts only when its `SRC_URI` item is a word of the final `SRC_URI`, resolved from
+  every operation the recipe store reads in parse order: `=`, `?=`, `??=`, `+=`, `=+`, `.=`,
+  `=.` and `unset`, then every `:prepend` and `:append` (BitBake adds no space, so one that does
+  not start or end with a space joins onto the neighbouring word), then every `:remove`. With
+  `--tree-only` the recipe's own value stands as one word no patch item equals. A later
+  assignment or `unset` in the same file, or a `.=` or `:append` that joins onto the item, leaves
+  the patch not carried. The final `SRC_URI` is not established, and no patch counts, when any
+  file the recipe store reads holds python that runs at parse time; when an include, class or
+  statement in the recipe, a bbappend or a deferred class cannot be read; or when it has a
+  `SRC_URI :=`, the old `_append` syntax, an operator other than `=`, `+=` or `=+` on an
+  `:append` or `:prepend`, or an override-qualified `SRC_URI` other than `:append`, `:prepend`,
+  `:remove` and `:pn-imx-system-manager` (`SRC_URI:pn-imx-system-manager = ...` replaces the
+  value through `OVERRIDES`, and `SRC_URI:pn-imx-system-manager:append` sets that override).
+  A patch is not established either when another bbappend replaces `SRC_URI` (any operator but
+  `+=` and `=+`) or joins text onto a neighbouring word, since whether that happens before or
+  after the patch's bbappend depends on the bbappend parse order, which the check does not
+  establish.
   Each image-only patch gets an INFO with a one-line reason
   that cites the `scripts/sm-build.sh` lines the script finds when it runs.
 

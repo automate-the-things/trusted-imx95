@@ -76,6 +76,15 @@ INERT = re.compile(r"^(?:(?:addtask|deltask|addpylib|EXPORT_FUNCTIONS)\s+\S.*|ex
                    r"|unset\s+[\w.+-]+\[[^\]]*\])$")
 # Variables that decide which copy of a file:// patch BitBake fetches.
 SEARCH_VARS = ("FILESEXTRAPATHS", "FILESPATH")
+# The old override syntax for SRC_URI (SRC_URI_append and the like), and
+# for any variable (group 1).
+OLD_SRC_URI = re.compile(r"^SRC_URI_(?:append|prepend|remove)(?:_|$)")
+OLD_OVERRIDE = re.compile(r"^([A-Za-z0-9_]+?)_(?:append|prepend|remove)(?:_.*)?$")
+
+
+def pin_var(base):
+    """True for a variable that pins the System Manager source."""
+    return base in PIN_VARS or base.startswith("SRCREV_")
 VARREF = re.compile(r"\$\{([^${}@]+)\}")
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 FEP = "FILESEXTRAPATHS"
@@ -236,6 +245,11 @@ class Store:
         self.deferring = False  # reading the deferred classes
         self.late = []  # file:line of each SEARCH_VARS operation read while deferring
         self.search = []  # file:line of each SEARCH_VARS operation read
+        self.top = None  # the file the caller handed the parser (recipe, bbappend, conf)
+        self.blind = []  # (why, top, deferring) for each text the parser could not read
+        # (name, raw op, raw value, file:line, top, deferring) for every
+        # operation on SRC_URI, in any form, in parse order.
+        self.srcuri = []
 
     def copy(self):
         s = Store(self.const)
@@ -248,7 +262,18 @@ class Store:
         s.deferred = list(self.deferred)
         s.late = list(self.late)
         s.search = list(self.search)
+        s.top = self.top
+        s.blind = list(self.blind)
+        s.srcuri = list(self.srcuri)
         return s
+
+    def record(self, name, op, val, where):
+        """Keeps every operation on SRC_URI (plain, override-qualified,
+        unset, and the old _append/_prepend/_remove names) for
+        final_src_uri."""
+        base = name.partition(":")[0]
+        if base == "SRC_URI" or OLD_SRC_URI.match(base):
+            self.srcuri.append((name, op, val, where, self.top, self.deferring))
 
     def touch(self, name, where):
         """Records an operation on name (any form) for the patch search."""
@@ -260,6 +285,7 @@ class Store:
 
     def assign(self, name, op, val, where):
         self.touch(name, where)
+        self.record(name, op, val, where)
         if op == ":=" and "${@" in val:
             # := expands at once: the inline python runs while BitBake parses.
             self.anon.append("%s (inline python in a := assignment)" % where)
@@ -358,8 +384,10 @@ class Parser:
         self.report = report
         self.roots = trees.layer_roots()
 
-    def unknown(self, msg):
+    def unknown(self, msg, store=None):
         self.report.add("UNKNOWN", "parse", msg)
+        if store is not None:
+            store.blind.append((msg, store.top, store.deferring))
 
     def pick(self, cands, what):
         """(path, None) for the one file BitBake reads among same-named files
@@ -417,13 +445,13 @@ class Parser:
             names = store.expand(names, where, ("inherit",))
         except InputError as e:
             self.unknown("%s: the class list is not resolved (%s); its classes are not read and "
-                         "can set any variable" % (where, e))
+                         "can set any variable" % (where, e), store)
             return
         try:
             later, _ = store.get("BB_DEFER_BBCLASSES")
         except InputError as e:
             self.unknown("%s: BB_DEFER_BBCLASSES is not resolved (%s), so when BitBake reads %s "
-                         "is not established" % (where, e, names))
+                         "is not established" % (where, e, names), store)
             later = None
         later = (later or "").split()
         for name in names.split():
@@ -437,7 +465,7 @@ class Parser:
         if found is None:
             if not optional or not isinstance(why, Missing):
                 self.unknown("%s: inherit %s is not read: %s; the class can set any variable"
-                             % (where, name, why))
+                             % (where, name, why), store)
             return
         real = os.path.realpath(found)
         if real in store.inherited:
@@ -454,7 +482,7 @@ class Parser:
             names, where = store.get("INHERIT")
         except InputError as e:
             self.unknown("INHERIT is not resolved (%s); the global classes it names are not read "
-                         "and can set any variable" % e)
+                         "and can set any variable" % e, store)
             return
         for name in (names or "").split():
             self.load_class(name, where, store, 0, "global")
@@ -476,6 +504,8 @@ class Parser:
     def parse(self, path, store, layerdir=None, depth=0, classtype="recipe"):
         if depth > 20:
             raise InputError("%s: include depth over 20" % self.trees.show(path))
+        if depth == 0:
+            store.top = path
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (self.trees.show(path), n)
             if kind == "func":
@@ -495,7 +525,7 @@ class Parser:
                         self.parse(f, store, layerdir, depth + 1, classtype)
                 else:
                     self.unknown("%s (%s at %s) is not read: %s; it can set any variable"
-                                 % (m.group(2), m.group(1), where, why))
+                                 % (m.group(2), m.group(1), where, why), store)
                 continue
             m = INHERIT_STMT.match(text)
             if m:
@@ -509,6 +539,7 @@ class Parser:
             m = re.match(r"^unset\s+([^\s\[\]]+)$", text)
             if m:
                 store.touch(m.group(1), where)
+                store.record(m.group(1), "unset", "", where)
                 store.ops.setdefault(m.group(1), []).append(("unset", "", where))
                 continue
             if INERT.match(text):
@@ -516,16 +547,18 @@ class Parser:
             m = ASSIGN.match(text)
             if not m:
                 self.unknown("%s: a statement the check does not interpret (%s); it may set a "
-                             "variable" % (where, text))
+                             "variable" % (where, text), store)
                 continue
             if m.group("flag"):
                 continue
             if "${" in m.group("name").partition(":")[0]:
                 self.unknown("%s: the variable name is an expansion BitBake resolves after "
-                             "parsing, which the check does not (%s)" % (where, text))
+                             "parsing, which the check does not (%s)" % (where, text), store)
                 continue
             val, quoted = unquote(m.group("val"))
             if not quoted:
+                store.record(m.group("name"), "err", "%s: unquoted value: %s" % (where, text),
+                             where)
                 store.ops.setdefault(m.group("name"), []).append(
                     ("err", "%s: unquoted value: %s" % (where, text), where))
                 continue
@@ -689,6 +722,21 @@ def check_layer_override(report, trees, root, parser, conf):
                 bad += 1
                 continue
             m = ASSIGN.match(text) if kind == "stmt" else None
+            um = re.match(r"^unset\s+([^\s\[\]]+)$", text) if kind == "stmt" else None
+            ubase = um.group(1).partition(":")[0] if um else None
+            if ubase and (ubase in GLOBAL_SM_VARS or ((recipe or "pn-" + PN in um.group(1))
+                                                      and pin_var(ubase))):
+                report.add("FAIL", "layer-override", "%s unsets %s for %s (%s); the image "
+                           "would not build sm.lock's pins" % (where, ubase, PN, text))
+                bad += 1
+                continue
+            om = OLD_OVERRIDE.match(m.group("name").partition(":")[0]) if m else None
+            if om and (recipe or PN in text) and (pin_var(om.group(1))
+                                                  or om.group(1) in GLOBAL_SM_VARS):
+                report.add("FAIL", "layer-override", "%s uses the old override syntax on a pin "
+                           "for %s (%s); the check does not resolve it" % (where, PN, text))
+                bad += 1
+                continue
             if not m:
                 if recipe or PN in text:
                     report.add("INFO", "layer-override", "%s touches %s: %s" % (where, PN, text))
@@ -711,8 +759,19 @@ def check_layer_override(report, trees, root, parser, conf):
                     items = val.split()
                     additive = op in ("+=", "=+", ".=", "=.") or (
                         op == "=" and ops in (["append"], ["prepend"]))
+                    # An :append, .= or =+ on an :append runs into the last
+                    # item; a :prepend, =. or += on a :prepend into the first.
+                    joined = False
+                    if val and (op == ".=" or (op in ("=", "=+") and ops == ["append"])):
+                        joined = not val[0].isspace()
+                    elif val and (op == "=." or (op in ("=", "+=") and ops == ["prepend"])):
+                        joined = not val[-1].isspace()
                     if not additive or (ops and ops not in (["append"], ["prepend"])):
                         verdict = "sets SRC_URI as a replacement"
+                    elif ops and quals[0] != ops[0]:
+                        verdict = "sets SRC_URI through an override variable"
+                    elif joined:
+                        verdict = "joins text onto an existing SRC_URI item"
                     elif any(not i.startswith("file://") for i in items):
                         verdict = "adds a SRC_URI item that is not file://"
                 else:
@@ -974,14 +1033,19 @@ def image_only_reason(root, path):
         ", ".join(targets) or "no file")
 
 
-def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed, parser, store):
+def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed, parser, store,
+                      final):
     """pv: the version of the recipe the image builds (the meta-imx recipe's
     file name), or None when it is not known; a bbappend's patches count as
     carried only when BitBake reads the bbappend (gate: BBFILES,
     BBFILES_DYNAMIC, BBMASK), it applies to that recipe, and no SRC_URI:remove
     BitBake applies to the recipe takes the patch out (removed: (item ->
-    file:line, None), or (None, why the removals are not known))."""
+    file:line, None), or (None, why the removals are not known)), and the patch
+    is a word of the final SRC_URI whatever order BitBake parses the
+    bbappends in (final: (words, None) or (None, why not established), as
+    final_src_uri returns)."""
     gone, unknown = removed
+    words, final_why = final
     carried = {}
     read = []
 
@@ -1030,10 +1094,33 @@ def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed,
                            "a SRC_URI:remove the check cannot resolve may take it out (%s)"
                            % (trees.show(p), where, unknown))
                 continue
-            if item in gone:
+            try:
+                word = store.expand(item, where, ("SRC_URI",))
+            except InputError as e:
+                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
+                           "the SRC_URI item does not expand: %s" % (trees.show(p), where, e))
+                continue
+            if word in gone:
                 report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
                            "SRC_URI:remove at %s takes %s out" % (trees.show(p), where,
-                                                                 gone[item], item))
+                                                                 gone[word], word))
+                continue
+            if words is None:
+                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
+                           "whether it is in the final SRC_URI is not established: %s"
+                           % (trees.show(p), where, final_why))
+                continue
+            if word not in words:
+                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
+                           "%s is not in the final SRC_URI (a later assignment or unset "
+                           "replaces it, or an :append or .= joins onto it)"
+                           % (trees.show(p), where, word))
+                continue
+            order = src_uri_order(store, bba)
+            if order is not None:
+                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
+                           "whether it is in the final SRC_URI is not established: %s"
+                           % (trees.show(p), where, order))
                 continue
             carried.setdefault(sha256(p), []).append((where, p))
     ours = sorted(glob.glob(os.path.join(root, SM_PATCHES, "*.patch")))
@@ -1195,6 +1282,159 @@ def src_uri_removed(store):
         for w in words:
             gone.setdefault(w, where)
     return gone, None
+
+
+# The recipe's own SRC_URI when the check did not read the recipe
+# (--tree-only): one opaque word no file:// item can equal.
+RECIPE_WORD = "\x00recipe-src-uri\x00"
+
+
+def is_top_bbappend(top):
+    return (top or "").endswith(".bbappend")
+
+
+def qualified_text(kind, op, raw):
+    """The text an :append or :prepend operation adds, or None for an
+    operator the check does not resolve on it. BitBake joins an :append to
+    the value with no space, and a :prepend likewise."""
+    if op == "=":
+        return raw
+    if op == "+=":
+        return " " + raw
+    if op == "=+":
+        return raw + " "
+    return None
+
+
+def joins(kind, text):
+    """True when an :append or :prepend text runs into the neighbouring
+    word instead of adding words of its own."""
+    if not text:
+        return False
+    return not (text[0].isspace() if kind == "append" else text[-1].isspace())
+
+
+def final_src_uri(store, recipe_read):
+    """(set of the words of the recipe's final SRC_URI, None), or (None, why
+    it is not established). The final SRC_URI is the plain operations in
+    parse order (a ??= default stands when nothing else is set), then every
+    :prepend and :append (scoped to this recipe or to none), then every
+    :remove (any :remove that can apply counts). recipe_read: the recipe
+    itself is in the store; when it is not, operations read before it are
+    replaced by it and its value is an opaque word. Python that runs at parse
+    time, text the parser could not read in the recipe, a bbappend or a
+    deferred class, an override-qualified form other than :append, :prepend,
+    :remove and pn-<recipe>, an :=, the old _append syntax, and a value that
+    does not expand all leave it not established."""
+    if store.anon:
+        return None, ("python that runs at parse time (%s) can set SRC_URI, and the check does "
+                      "not evaluate python" % store.anon[0])
+    for why, top, late in store.blind:
+        if late or is_top_bbappend(top) or (top or "").endswith(".bb"):
+            return None, "text the check does not read can set SRC_URI: %s" % why
+    val = None if recipe_read else RECIPE_WORD
+    weak = None
+    quals_ops = []  # (append or prepend, text) in parse order
+    removes = []  # (raw value, file:line)
+    for name, op, raw, where, top, late in store.srcuri:
+        base, _, suffix = name.partition(":")
+        if base != "SRC_URI":
+            return None, ("%s: %s uses the old override syntax, which the check does not "
+                          "resolve" % (where, name))
+        if op == "err":
+            return None, raw
+        quals = suffix.split(":") if suffix else []
+        if any(q.startswith("pn-") and q != "pn-" + PN for q in quals):
+            continue
+        scoped = quals
+        quals = [q for q in quals if q != "pn-" + PN]
+        if "remove" in quals:
+            if op == "unset":
+                return None, "%s: unset %s, which the check does not resolve" % (where, name)
+            removes.append((raw, where))
+            continue
+        if scoped and not quals:
+            return None, ("%s: %s replaces SRC_URI for the recipe through OVERRIDES, which the "
+                          "check does not resolve" % (where, name))
+        if quals in (["append"], ["prepend"]) and scoped[0] != quals[0]:
+            # SRC_URI:pn-<recipe>:append sets the override variable itself.
+            return None, ("%s: %s appends to an override variable that then replaces "
+                          "SRC_URI, which the check does not resolve" % (where, name))
+        if quals in (["append"], ["prepend"]):
+            text = qualified_text(quals[0], op, raw)
+            if text is None:
+                return None, ("%s: %s %s, an operator on an :%s the check does not resolve"
+                              % (where, name, op, quals[0]))
+            quals_ops.append((quals[0], text))
+            continue
+        if quals:
+            return None, ("%s: %s is an override-qualified form whose effect depends on "
+                          "OVERRIDES, which the check does not resolve" % (where, name))
+        if not recipe_read and not late and not is_top_bbappend(top):
+            continue  # read before the recipe, whose SRC_URI replaces it
+        prev = val if val is not None else weak
+        if op == "unset":
+            val, weak = None, None
+        elif op == "=":
+            val = raw
+        elif op == ":=":
+            return None, ("%s: SRC_URI := expands at once, which the check does not resolve"
+                          % where)
+        elif op == "?=":
+            if prev is None:
+                val = raw
+        elif op == "??=":
+            weak = raw
+        elif op == "+=":
+            val = (prev or "") + " " + raw
+        elif op == ".=":
+            val = (prev or "") + raw
+        elif op == "=+":
+            val = raw + " " + (prev or "")
+        elif op == "=.":
+            val = raw + (prev or "")
+        else:
+            return None, "%s: SRC_URI %s, which the check does not resolve" % (where, op)
+    if val is None:
+        val = weak or ""
+    for kind, text in quals_ops:
+        val = val + text if kind == "append" else text + val
+    try:
+        words = store.expand(val, "the final SRC_URI", ("SRC_URI",)).split()
+        gone = set()
+        for raw, where in removes:
+            gone.update(store.expand(raw, where, ("SRC_URI",)).split())
+    except InputError as e:
+        return None, "it does not expand: %s" % e
+    return {w for w in words if w not in gone}, None
+
+
+def src_uri_order(store, bba):
+    """None, or why whether the SRC_URI words bba adds survive depends on
+    the order BitBake parses the bbappends in, which the check does not
+    establish: another bbappend replaces SRC_URI, or joins text onto a
+    neighbouring word, instead of adding words of its own."""
+    me = os.path.realpath(bba)
+    for name, op, raw, where, top, late in store.srcuri:
+        if late or not is_top_bbappend(top) or os.path.realpath(top) == me:
+            continue
+        base, _, suffix = name.partition(":")
+        quals = [q for q in suffix.split(":") if q != "pn-" + PN] if suffix else []
+        if base != "SRC_URI" or any(q.startswith("pn-") for q in quals) or "remove" in quals:
+            continue
+        if not quals:
+            if op in ("+=", "=+"):
+                continue
+            return ("%s: SRC_URI %s in another bbappend replaces or joins onto SRC_URI, and "
+                    "whether it comes before or after %s depends on the bbappend order"
+                    % (where, op, os.path.basename(bba)))
+        if quals in (["append"], ["prepend"]):
+            text = qualified_text(quals[0], op, raw)
+            if text is not None and not joins(quals[0], text):
+                continue
+            return ("%s: %s %s in another bbappend joins onto the neighbouring SRC_URI word, "
+                    "and which word that is depends on the bbappend order" % (where, name, op))
+    return None
 
 
 def check_selection(report, trees, parser, conf_store, root, srcrev_recipe, have_fsl, gate):
@@ -1505,6 +1745,7 @@ def main(argv):
         else:
             report.add("INFO", "recipe", "srcrev, branch, config, monitor-mode, recipe-path and "
                        "recipe-selection not run (--tree-only)")
+        recipe_read = store is not None
         if store is None:
             # The recipe is not known: every bbappend BitBake reads may apply,
             # so each one's SRC_URI:remove counts.
@@ -1514,7 +1755,8 @@ def main(argv):
                     parser.parse(p, store)
             parser.finalize(store)
         check_image_delta(report, trees, root, bbappends, args.strict_delta, pv, gate,
-                          src_uri_removed(store), parser, store)
+                          src_uri_removed(store), parser, store,
+                          final_src_uri(store, recipe_read))
     except (InputError, OSError) as e:
         print("sm-recipe-pins: %s" % e, file=sys.stderr)
         return 2
