@@ -252,15 +252,15 @@ below comes from two `make secure-world` runs on 2026-12-03, one per fTPM NV sel
 (`TRUSTED_IMX95_FTPM_NV=reefs` and `=rpmb`), with work and output directories outside the checkout. Each run printed
 `reproducible, two clean builds identical`, so builds 1 and 2 of a run share the hashes below. The generated
 `conf.mk` of both OP-TEE builds (`<work dir>/build-{1,2}/build/optee/conf.mk` and `optee-devkit/conf.mk`) reads
-`CFG_ENABLE_EMBEDDED_TESTS=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with
+`CFG_ENABLE_EMBEDDED_TESTS=n`, `CFG_TA_MBEDTLS_SELF_TEST=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with
 `CFG_REE_FS_INTEGRITY_RPMB=n` for `reefs`, `CFG_INSECURE=n` with `CFG_REE_FS_INTEGRITY_RPMB=y` for `rpmb`
 ([Production configuration](#production-configuration-306)). The BSP stays provisional as `bsp.lock` says (release
 `lf-6.18.37-2.1.0`).
 
 | fTPM NV | Builds | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
 |---|---|---|---|
-| `reefs` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `bad2b4ad8f7e15ffca5cfcdb3959ba783d6bdf3709bc3267ea297c6a357de17e` |
-| `rpmb` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `c9f5fe9e839de3344e44a294d43036afdb61d46710b8c832829eddaf821e0e84` |
+| `reefs` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `7999153665af6f6c045309ecf02d2746009e7548faaead0543bfe4ec28801a05` |
+| `rpmb` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `cf89c43453efc19483762336cdec88cf2152973bf48a7cd999eb63aee78d1406` |
 
 `bl31.bin` does not depend on the OP-TEE flags or the NV selection, so it is the same in both rows.
 
@@ -272,15 +272,15 @@ and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (the boot container's `tee.bin` and the image's OP-TEE select the same
 storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands. The table has
-one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_INSECURE` moved from the
-hardening set to the NV selections, with the runs above: the `reefs` `tee.bin` changed (`CFG_INSECURE=y`), and the
-`rpmb` one did not (the same flag values; only the order of the make arguments moved). The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
+one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_TA_MBEDTLS_SELF_TEST=n`
+joined the hardening set (#315), with the runs above: both `tee.bin` hashes changed, as the TA library no longer
+carries mbedTLS's self-test functions, and `bl31.bin` did not. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
 production flags (#299), are in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `621f0bd7170ddd08356da812e9462b66094ff08db1c3c9ed8a61907556ffb783`
+Build configuration digest: `9ec212d31ce69654922ed785dbdd46302962facb447dbc83925fcbecec65bbe1`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 
