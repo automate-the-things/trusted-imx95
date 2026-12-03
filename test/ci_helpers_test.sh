@@ -51,7 +51,7 @@ exec "$real_py" "\$@"
 SH
 chmod +x "$noyaml/python3"
 history_case() { # <CI_REQUIRE_PYTHON3 value>; runs in run's subshell
-  PATH="$noyaml:$PATH" CI= GITHUB_ACTIONS= CI_REQUIRE_PYTHON3=$1 FAILS=0
+  PATH="$noyaml:$PATH" CI="" GITHUB_ACTIONS="" CI_REQUIRE_PYTHON3=$1 FAILS=0
   history_suite
   echo "fails=$FAILS"
 }
