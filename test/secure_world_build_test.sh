@@ -443,6 +443,28 @@ envnames=$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u | tr '
 . "${0%/*}/make.env"
 echo "$*" >>"$STUB_LOG"
 echo "$envnames" >>"$STUB_LOG.env"
+args=("$@")
+# conf_mk <O dir>: the conf.mk fixture OP-TEE generates: every CFG_ argument
+# (the last wins), CFG_TEE_CORE_EMBED_INTERNAL_TESTS following
+# CFG_ENABLE_EMBEDDED_TESTS as mk/config.mk does, then STUB_CONF_SET
+# (NAME=value ...), which stands for a platform default that overrides them.
+conf_mk() {
+	local a emb= rpmb=n
+	mkdir -p "$1"
+	{
+		echo "# auto-generated TEE configuration file"
+		for a in "${args[@]}"; do
+			[[ "$a" == CFG_*=* ]] || continue
+			echo "$a"
+			[[ "$a" == CFG_ENABLE_EMBEDDED_TESTS=* ]] && emb=${a#*=}
+			[[ "$a" == CFG_RPMB_FS=* ]] && rpmb=${a#*=}
+		done
+		[ -z "$emb" ] || echo "CFG_TEE_CORE_EMBED_INTERNAL_TESTS=$emb"
+		# mk/config.mk: CFG_REE_FS_INTEGRITY_RPMB ?= $(CFG_RPMB_FS)
+		echo "CFG_REE_FS_INTEGRITY_RPMB=$rpmb"
+		for a in ${STUB_CONF_SET:-}; do echo "$a"; done
+	} >"$1/conf.mk"
+}
 dir= o= bb= plat= target=
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -461,7 +483,8 @@ key=${dir##*/}
 case "$key" in
 tfa) mkdir -p "$bb/$plat/release" && echo bl31 >"$bb/$plat/release/bl31.bin" ;;
 ftpm) mkdir -p "$o" && echo ta >"$o/bc50d971-d4c9-42c4-82cb-343fb7f37896.stripped.elf" ;;
-optee) mkdir -p "$o/core" && echo "tee${STUB_DIFF_TEE:+$([[ "$o" == */build-2/* ]] && echo -2)}" >"$o/core/tee-raw.bin" ;;
+optee-devkit) conf_mk "$o" ;;
+optee) conf_mk "$o" && mkdir -p "$o/core" && echo "tee${STUB_DIFF_TEE:+$([[ "$o" == */build-2/* ]] && echo -2)}" >"$o/core/tee-raw.bin" ;;
 esac
 EOF
 cat >"$fs/cp" <<'EOF'
@@ -497,7 +520,7 @@ fullrun() {
 		printf 'STUB_LOG=%q\n' "$TMP_ROOT/$n/make.log"
 		local a
 		for a in "$@"; do
-			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
+			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=* | STUB_CONF_SET=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
 		done
 	} >"$fs/make.env"
 	run env PATH="$fp" STUB_TARBALL="$TMP_ROOT/fix/toolchain.tar.xz" STUB_LOG="$TMP_ROOT/$n/make.log" \
@@ -556,18 +579,147 @@ all_optee_hardened() {
 	while IFS= read -r l; do
 		[[ "$l" == *"/optee "* ]] || continue
 		n=$((n + 1))
-		for f in CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y; do
+		for f in CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y \
+			CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y; do
 			[[ " $l " == *" $f "* ]] || return 1
 		done
 		[[ "$l" != *CFG_TEE_CORE_DEBUG=y* && "$l" != *CFG_CORE_ASLR=n* ]] || return 1
+		[[ "$l" != *CFG_ENABLE_EMBEDDED_TESTS=y* ]] || return 1
 	done <<<"$1"
 	[ "$n" -ge 4 ]
 }
 expect "every OP-TEE make call sets debug off, ASLR and the stack protector" all_optee_hardened "$mlog"
 not_hardened() { ! all_optee_hardened "$1"; }
 expect "a make log without CFG_CORE_ASLR=y fails the hardening check" not_hardened "${mlog//CFG_CORE_ASLR=y/}"
+expect "a make log with CFG_ENABLE_EMBEDDED_TESTS=y fails the hardening check" not_hardened \
+	"${mlog//CFG_ENABLE_EMBEDDED_TESTS=n/CFG_ENABLE_EMBEDDED_TESTS=y}"
 expect "build-info records the OP-TEE hardening" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
-	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y"
+	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
+# CFG_INSECURE follows the NV selection: without RPMB the pinned OP-TEE's REE
+# FS has no rollback counter (core/kernel/nv_counter.c) and opens or commits
+# no object unless CFG_INSECURE=y (core/tee/tee_ree_fs.c), so the default
+# reefs build is y; rpmb is n.
+# optee_insecure <make log> <y|n>: every OP-TEE make call's last CFG_INSECURE
+# word, the one make keeps, is the value.
+optee_insecure() {
+	local l w got n=0
+	while IFS= read -r l; do
+		[[ "$l" == *"/optee "* ]] || continue
+		n=$((n + 1))
+		got=
+		for w in $l; do [[ "$w" == CFG_INSECURE=* ]] && got=${w#*=}; done
+		[ "$got" = "$2" ] || return 1
+	done <<<"$1"
+	[ "$n" -ge 4 ]
+}
+expect "reefs: every OP-TEE make call ends with CFG_INSECURE=y, so the REE FS opens and commits objects" \
+	optee_insecure "$mlog" y
+not_insecure() { ! optee_insecure "$1" y; }
+expect "a reefs make log with CFG_INSECURE=n fails the reefs check" not_insecure "${mlog//CFG_INSECURE=y/CFG_INSECURE=n}"
+
+# (f) the production gate (#306) reads the conf.mk OP-TEE generated. Passing:
+# the fixtures of a good build show no test code and the NV selection's
+# storage flags (reefs: CFG_INSECURE=y, no RPMB integrity), and the build says
+# it checked them.
+check "the build checks the generated OP-TEE conf.mk" 0 \
+	"secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
+conf_has() { local c=$1 f; shift; for f in "$@"; do file_has "$c" "$f" || return 1; done; }
+for c in optee optee-devkit; do
+	expect "the passing $c conf.mk fixture is production with the reefs storage" conf_has "$TMP_ROOT/ok/work/build-1/build/$c/conf.mk" \
+		CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y
+done
+# Failing: a conf.mk in which a platform default turned one back on.
+for c in CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y; do
+	n=conf-${c%%=*}
+	fullrun "$n" "$oklock" STUB_CONF_SET="$c"
+	check "a conf.mk with $c fails the build" nonzero "$c, a production OP-TEE needs ${c%=y}=n" "nothing published"
+	expect "a conf.mk with $c publishes nothing" nothing_published "$n"
+done
+# conf_refused <name> <selection> <conf.mk words> <message>: refused, nothing published.
+conf_refused() {
+	fullrun "$1" "$oklock" TRUSTED_IMX95_FTPM_NV="$2" STUB_CONF_SET="$3"
+	check "$2: a conf.mk with $3 fails the build" nonzero "$4" "nothing published"
+	expect "$2: a conf.mk with $3 publishes nothing" nothing_published "$1"
+}
+conf_refused conf-reefs-secure reefs CFG_INSECURE=n \
+	"CFG_INSECURE=n, the reefs NV storage needs CFG_INSECURE=y"
+conf_refused conf-reefs-rpmbint reefs CFG_REE_FS_INTEGRITY_RPMB=y \
+	"CFG_REE_FS_INTEGRITY_RPMB=y, the reefs NV storage needs CFG_REE_FS_INTEGRITY_RPMB=n"
+conf_refused conf-unset reefs CFG_INSECURE= \
+	"CFG_INSECURE=<unset>, the reefs NV storage needs CFG_INSECURE=y"
+conf_refused conf-rpmb-insecure rpmb CFG_INSECURE=y \
+	"CFG_INSECURE=y, the rpmb NV storage needs CFG_INSECURE=n"
+conf_refused conf-rpmb-noint rpmb CFG_REE_FS_INTEGRITY_RPMB=n \
+	"CFG_REE_FS_INTEGRITY_RPMB=n, the rpmb NV storage needs CFG_REE_FS_INTEGRITY_RPMB=y"
+
+# The hardening set and the gate's flags are the platform image's
+# (TRUSTED_IMX95_OPTEE_HARDENING and TRUSTED_IMX95_OPTEE_CONF_REQUIRED of
+# optee-ftpm-flags.inc, which optee-os and optee-os-tadevkit require), not a
+# copy in the script: the build runs from a copy of the repository whose inc is
+# edited, and follows it.
+# inc_run <name> <from> <to> [VAR=value...]: fullrun of a repository copy with
+# from -> to in the inc.
+inc_run() {
+	local n=$1 r=$TMP_ROOT/$1.repo l swsave=$sw inc
+	mkdir -p "$r"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$r/"
+	inc=$r/platform-image/recipes-security/optee/optee-ftpm-flags.inc
+	: >"$inc.new"
+	while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "${l//"$2"/"$3"}" >>"$inc.new"; done <"$inc"
+	if cmp -s "$inc" "$inc.new"; then
+		RC=99 OUT="inc_run: '$2' is not in optee-ftpm-flags.inc"
+		return 0
+	fi
+	mv "$inc.new" "$inc"
+	sw=$r/scripts/secure-world-build.sh
+	fullrun "$n" "$oklock" "${@:4}"
+	sw=$swsave
+}
+hend='CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y"'
+inc_run inc-extra "$hend" "${hend%\"} CFG_CORE_PAUTH=y\""
+check "a flag added to the inc's hardening set builds and publishes" 0 "secure-world-build: OK"
+inc_log=
+[ ! -f "$TMP_ROOT/inc-extra/make.log" ] || inc_log=$(<"$TMP_ROOT/inc-extra/make.log")
+inc_os=$(printf '%s\n' "$inc_log" | while IFS= read -r l; do [[ "$l" == *"/optee "* && "$l" == *" all"* ]] && echo "$l"; done | head -n 1 || true)
+inc_kit=$(printf '%s\n' "$inc_log" | while IFS= read -r l; do [[ "$l" == *ta_dev_kit* ]] && echo "$l"; done | head -n 1 || true)
+expect "OP-TEE OS takes the inc's hardening set" has "$inc_os" " CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y "
+expect "the TA dev kit takes the inc's hardening set" has "$inc_kit" " CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y "
+inc_info=
+[ ! -f "$TMP_ROOT/inc-extra/out/build-info.txt" ] || inc_info=$(<"$TMP_ROOT/inc-extra/out/build-info.txt")
+expect "build-info records the inc's hardening set" has "$inc_info" \
+	"CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y (ELE-seeded)"
+# CFG_INSECURE is the NV selection's, never the shared sets': a hardening set or
+# gate that carries it, or a selection whose flag set or conf.mk set has the
+# wrong value, stops the build.
+for v in n y; do
+	inc_run "inc-insecure-$v" "$hend" "${hend%\"} CFG_INSECURE=$v\""
+	check "an inc hardening set carrying CFG_INSECURE=$v fails the build" nonzero \
+		"TRUSTED_IMX95_OPTEE_HARDENING must not carry CFG_INSECURE"
+	expect "an inc hardening set carrying CFG_INSECURE=$v publishes nothing" nothing_published "inc-insecure-$v"
+done
+inc_run inc-gate-insecure 'CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"' 'CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_INSECURE=n"'
+check "an inc gate carrying CFG_INSECURE fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must not carry CFG_INSECURE"
+expect "an inc gate carrying CFG_INSECURE publishes nothing" nothing_published inc-gate-insecure
+inc_run inc-reefs-secure 'CFG_RPMB_FS=n CFG_INSECURE=y"' 'CFG_RPMB_FS=n CFG_INSECURE=n"'
+check "a reefs flag set with CFG_INSECURE=n, whose REE FS refuses every object, fails the build" nonzero \
+	"the reefs flag set must carry CFG_INSECURE=y"
+expect "a reefs flag set with CFG_INSECURE=n publishes nothing" nothing_published inc-reefs-secure
+inc_run inc-rpmb-insecure 'CFG_RPMB_TESTKEY=n CFG_INSECURE=n"' 'CFG_RPMB_TESTKEY=n CFG_INSECURE=y"' TRUSTED_IMX95_FTPM_NV=rpmb
+check "an rpmb flag set with CFG_INSECURE=y fails the build" nonzero \
+	"the rpmb flag set must carry CFG_INSECURE=n"
+expect "an rpmb flag set with CFG_INSECURE=y publishes nothing" nothing_published inc-rpmb-insecure
+inc_run inc-reefs-conf 'CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"' 'CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=n"'
+check "a reefs conf.mk set that disagrees with its flag set fails the build" nonzero \
+	"TRUSTED_IMX95_FTPM_NV_CONF[reefs] must require CFG_INSECURE=y"
+expect "a reefs conf.mk set that disagrees with its flag set publishes nothing" nothing_published inc-reefs-conf
+inc_run inc-tests "$hend" 'CFG_ENABLE_EMBEDDED_TESTS=y CFG_WITH_SOFTWARE_PRNG=y"'
+check "an inc hardening set with embedded tests fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_HARDENING must carry CFG_ENABLE_EMBEDDED_TESTS=n"
+inc_run inc-gate 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"' 'CFG_ENABLE_EMBEDDED_TESTS=n"'
+check "an inc gate without CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must carry CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"
+expect "an inc gate without CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n publishes nothing" nothing_published inc-gate
 expect "build-info records the vendor make environment" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
 	"vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 
@@ -632,6 +784,12 @@ for nv in reefs rpmb; do
 	expect "$nv: the TA dev kit carries the inc's flag set" carries_set "$nv_kit" "$nv_set"
 	expect "$nv: the fTPM TA's storage ID is the recipe's ($nv_sid)" has "$nv_ta" " CFG_FTPM_TA_TEE_STORAGE_ID=$nv_sid"
 	expect "$nv: build-info.txt names the NV selection" has "$(<"$TMP_ROOT/nv-$nv/out/build-info.txt")" "ftpm-nv: $nv"
+	nv_ins=y
+	[ "$nv" = reefs ] || nv_ins=n
+	expect "$nv: every OP-TEE make call ends with CFG_INSECURE=$nv_ins" optee_insecure "$nv_log" "$nv_ins"
+	nv_conf=$(flag_value "$nv_inc" TRUSTED_IMX95_FTPM_NV_CONF "$nv" || true)
+	expect "optee-ftpm-flags.inc has a $nv conf.mk set" test -n "$nv_conf"
+	check "$nv: the build checks the conf.mk set of the selection" 0 "secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n $nv_conf"
 done
 fullrun nv-bad "$oklock" TRUSTED_IMX95_FTPM_NV=emmc
 check "an unknown TRUSTED_IMX95_FTPM_NV is refused" nonzero "TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not emmc"
@@ -917,12 +1075,13 @@ expect "a wrong artefact hash publishes nothing" nothing_published badhash
 # files, so a changed pin or flag cannot leave old hashes standing.
 # The NV storage selection is part of it: the TRUSTED_IMX95_FTPM_NV lines of
 # optee-ftpm-flags.inc and the FTPM_TA_STORAGE_ID lines of the fTPM recipe,
-# which the script reads its OP-TEE storage flags and TA storage ID from.
+# which the script reads its OP-TEE storage flags and TA storage ID from, and
+# the inc's TRUSTED_IMX95_OPTEE_HARDENING line, its hardening set.
 # optee_config_digest [lock [script [inc [recipe]]]]: defaults to the committed files.
 optee_config_digest() {
 	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} l on=0 acc=
 	while IFS= read -r l || [ -n "$l" ]; do
-		[[ "$l" == TRUSTED_IMX95_FTPM_NV* ]] && acc+="${l//[[:space:]]/ }"$'\n'
+		[[ "$l" == TRUSTED_IMX95_FTPM_NV* || "$l" == "TRUSTED_IMX95_OPTEE_HARDENING "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
 	done <"$inc"
 	while IFS= read -r l || [ -n "$l" ]; do
 		[[ "$l" == "FTPM_TA_STORAGE_ID["* || "$l" == "TRUSTED_IMX95_FTPM_NV ?="* ]] && acc+="${l//[[:space:]]/ }"$'\n'
@@ -988,8 +1147,12 @@ edited_copy() {
 }
 ftpm_script=$(edited_copy ftpm-script.sh "$sw" CFG_PKCS11_TA=y CFG_PKCS11_TA=n)
 expect "a changed OP-TEE flag in the script fails the digest guard" not_tied_with "$good" "$ftpm_script"
-dg_inc=$(edited_copy flags.inc "$nv_inc" '[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n"' '[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y"')
+dg_inc=$(edited_copy flags.inc "$nv_inc" 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
+dg_conf=$(edited_copy conf.inc "$nv_inc" 'NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
+expect "a changed conf.mk set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_conf"
 expect "a changed NV flag set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_inc"
+dg_hard=$(edited_copy hard.inc "$nv_inc" 'CFG_CORE_ASLR=y CFG_CORE_STACK' 'CFG_CORE_ASLR=n CFG_CORE_STACK')
+expect "a changed hardening set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_hard"
 dg_bb=$(edited_copy ftpm.bb "$nv_bb" '[reefs] = "TEE_STORAGE_PRIVATE_REE"' '[reefs] = "TEE_STORAGE_PRIVATE_RPMB"')
 expect "a changed fTPM storage ID in the recipe fails the digest guard" not_tied_with "$good" "$sw" "$nv_inc" "$dg_bb"
 
