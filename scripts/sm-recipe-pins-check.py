@@ -994,7 +994,7 @@ def check_layer_override(report, trees, root, parser, conf):
                 bad += 1
                 continue
             if base == "EXTRA_OEMAKE" and (recipe or pn_scoped) and re.search(
-                    r"(?:^|[\s\"'])(?:M|CONFIG)=|\$\{", m.group("val")):
+                    r"(?:^|[\s\"'])(?:M|CONFIG)\s*(?::{1,3}|[?+!])?=|\$\{", m.group("val")):
                 report.add("FAIL", "layer-override", "%s passes M= or CONFIG= to make for %s (%s); "
                            "make takes them from the locked SYSTEM_MANAGER_* variables only"
                            % (where, PN, text))
@@ -1996,12 +1996,16 @@ def report_anon(report, store):
 # configuration, whatever SYSTEM_MANAGER_MONITOR_MODE and
 # SYSTEM_MANAGER_CONFIG say.
 MAKE_ARGS = (("M", "monitor-mode", "sm_monitor_mode"), ("CONFIG", "config", "sm_config"))
-MAKE_ARG = re.compile(r"^([A-Za-z0-9_.-]+)=(.*)$")
+# A make command-line argument is a variable definition when it parses as a
+# makefile assignment: a name (no whitespace, ':', '#' or '='), then one of
+# make's assignment operators, then the value (leading whitespace dropped).
+MAKE_ARG = re.compile(r"^\s*([^\s:#=]+?)\s*(:::=|::=|:=|\?=|\+=|!=|=)\s*(.*)$", re.S)
 
 
 def make_args(store):
     """{make variable: [(value, where)]} for M and CONFIG in EXTRA_OEMAKE, in
-    the order make reads them. InputError when the value is not established."""
+    the order make reads them, each the value after that assignment. InputError
+    when the value, or an argument make reads it from, is not established."""
     name = "EXTRA_OEMAKE"
     val, where = None, None
     if store.ops.get(name):
@@ -2048,9 +2052,28 @@ def make_args(store):
         raise InputError("EXTRA_OEMAKE does not split as shell words (%s): %s" % (e, text))
     got = {}
     for word in words:
+        if word.startswith("--eval") or (word.startswith("-") and not word.startswith("--")
+                                         and "E" in word[1:]):
+            raise InputError("EXTRA_OEMAKE passes make text to evaluate: %s" % word)
+        if word.startswith("-") or "=" not in word:
+            continue
         m = MAKE_ARG.match(word)
-        if m and m.group(1) in ("M", "CONFIG"):
-            got.setdefault(m.group(1), []).append((m.group(2), where))
+        if not m:
+            raise InputError("EXTRA_OEMAKE passes make an argument the check does not "
+                             "parse: %s" % word)
+        var, op, value = m.groups()
+        if var not in ("M", "CONFIG"):
+            continue
+        vals = got.setdefault(var, [])
+        if op == "!=":
+            raise InputError("EXTRA_OEMAKE sets %s from a shell command: %s" % (var, word))
+        if op in ("+=", "?=") and not vals:
+            raise InputError("EXTRA_OEMAKE passes %s, which takes %s from make's environment "
+                             "when it is set there" % (word, var))
+        if op == "+=":
+            vals.append((vals[-1][0] + " " + value, where))
+        elif op != "?=":
+            vals.append((value, where))
     return got
 
 
