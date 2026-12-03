@@ -956,6 +956,12 @@ def check_layer_override(report, trees, root, parser, conf):
                            "python" % (where, PN, why, text))
                 bad += 1
                 continue
+            route = make_route(kind, text)
+            if route and (recipe or "pn-" + PN in text):
+                report.add("FAIL", "layer-override", "%s %s for %s (%s); make takes its "
+                           "arguments from the recipe's EXTRA_OEMAKE only" % (where, route, PN, text))
+                bad += 1
+                continue
             m = ASSIGN.match(text) if kind == "stmt" else None
             um = re.match(r"^unset\s+([^\s\[\]]+)$", text) if kind == "stmt" else None
             ubase = um.group(1).partition(":")[0] if um else None

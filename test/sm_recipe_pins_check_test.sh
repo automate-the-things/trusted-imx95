@@ -691,6 +691,23 @@ printf '%s\n' 'EXTRA_OEMAKE += "${SM_EXTRA_ARGS}"' 'SM_EXTRA_ARGS = "M=1"' >>"$T
 full
 check "an M= reached through a reference in EXTRA_OEMAKE fails" 1 \
 	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+# make can get arguments outside EXTRA_OEMAKE: a bbappend's do_compile, or
+# MAKEFLAGS in its environment.
+fresh make-task
+w "$T/meta-imx/$rdir/imx-system-manager_2026q3.bbappend" 'do_compile() {' '    oe_runmake M=1' '}'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a bbappend's do_compile is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: make gets M=$mode from EXTRA_OEMAKE, but meta-imx:$rdir/imx-system-manager_2026q3.bbappend:1 defines or extends do_compile"
+fresh make-env
+printf '%s\n' 'export MAKEFLAGS = "M=1"' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "an export MAKEFLAGS is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: make gets M=$mode from EXTRA_OEMAKE, but meta-imx:$rdir/$inc:9 sets MAKEFLAGS, which make reads from its environment"
+fresh make-task-layer
+printf '%s\n' 'do_compile:append() {' '    oe_runmake M=1' '}' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "a do_compile in the layer's bbappend fails layer-override" 1 \
+	"FAIL layer-override: $bba:9 defines or extends do_compile, which decides make's command line for imx-system-manager (do_compile:append() {); make takes its arguments from the recipe's EXTRA_OEMAKE only"
 
 fresh mode-layer
 printf '%s\n' 'SYSTEM_MANAGER_MONITOR_MODE = "1"' >>"$T/meta-imx/meta-imx-bsp/conf/layer.conf"
