@@ -39,8 +39,15 @@ The parser covers the part of BitBake syntax these files use:
   `inherit`, `addtask`, `deltask`, `addpylib` and the like expand their arguments as they are
   read), a `def` whose header holds code (a default other than a literal, an annotation other
   than a name), a decorator, and an assignment to one of BitBake's internal `__` variables (it
-  reads `__BBANONFUNCS` and `__BBHANDLERS` as python to run). The check fails on each, before
-  it skips any form (see layer-override and parse below).
+  reads `__BBANONFUNCS` and `__BBHANDLERS` as python to run). Python reached through a
+  variable counts the same: when one of those immediate expansions (a `:=` value on a variable,
+  flag or override-qualified name, a statement's arguments, a variable name holding `${...}`)
+  refers, at any depth, to a variable one of whose values in force holds `${@...}` (a plain `=`
+  value a later `=` replaced does not count; an `:append`, `??=` or override-qualified value
+  does), as with `HOOK = "${@...}"` then `X := "${HOOK}"`. A reference whose name is itself an
+  expansion (`${${NAME}}`) counts when any variable holds python. The check fails on each, before
+  it skips any form (see layer-override and parse below); with `--tree-only` the bbappends' are
+  `FAIL parse` too.
 - It reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.` in parse order. It also follows
   `require` and `include` (first the including file's directory, then every layer root, a
   directory holding `conf/layer.conf`) and `include_all`.
@@ -175,6 +182,12 @@ In-tree checks (always run):
   `+=` and `=+`) or joins text onto a neighbouring word, since whether that happens before or
   after the patch's bbappend depends on the bbappend parse order, which the check does not
   establish.
+  BitBake applies the patches in `do_patch`, so none counts, with an INFO naming the line, when
+  any file the recipe store reads deletes that task (`deltask do_patch` or `deltask patch`,
+  among other tasks or through a variable; a `deltask` list that does not expand counts too),
+  sets `do_patch[noexec]` (any value: BitBake reads any non-empty string, `"0"` among them, as
+  true) or `do_patch[prefuncs]`, defines `do_patch` or an `:append`, `:prepend` or override of
+  it, or unsets it.
   Each image-only patch gets an INFO with a one-line reason
   that cites the `scripts/sm-build.sh` lines the script finds when it runs.
 
