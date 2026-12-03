@@ -203,8 +203,8 @@ It walks the containers from the image offset in 16 KB steps for as long as a co
   `entry-overlap` (no payload overlaps a header or another payload).
 - **Signature block** (Table 52, pp. 293-294; Table 56, p. 298): `sigblk-tag`, `sigblk-version`,
   `sigblk-length` (the signature block's offset plus its length is the container length),
-  `sigblk-parts`, `sigblk-order`, `sigblk-align` (8-byte boundaries), `sigblk-padding` (zero),
-  `sigblk-bounds`, `signature-tag`, `signature-length` (ECDSA as r then s, for the selected SRK's curve).
+  `sigblk-parts`, `sigblk-order`, `sigblk-align` (8-byte boundaries), `sigblk-overlap` (each part
+  starts at or after the previous part's end), `sigblk-padding` (zero), `sigblk-bounds`, `signature-tag`, `signature-length` (ECDSA as r then s, for the selected SRK's curve).
 - **SRK** (pp. 294-295, p. 298): `srk-array-tag`, `srk-table-tag`, `srk-record-tag`, `srk-record-alg`,
   `srk-record-curve`, `srk-record-flags`, `srk-table-length`, `srk-data-tag`, `srk-data` (the SRK data
   names the selected key), `srk-array-length`, and `srk-hash`: its own SHA-512 over the SRK table alone,
@@ -212,7 +212,8 @@ It walks the containers from the image offset in 16 KB steps for as long as a co
 - **Profile** (the boot device, its page size, the known deviations): `boot-offset` (Table 49, p. 291,
   including the second image set); `set-order`, `one-per-kind`, `oem-present`, `oem-m33` and `srk-set`
   (§13.5, pp. 286-287; a container whose entries are all ELE firmware is the ELE container, all V2X
-  dummy the V2X container, any other the OEM container); `header-size` and `oem-align` (p. 287);
+  dummy the V2X container, any other the OEM container); `header-size` and `oem-align` (p. 287,
+  on every container: the `a55-own-container` deviation lifts only `one-per-kind`);
   `m7-tcm` (the M7 entry point in the M33-view ITCM, its load range in the M33-view ITCM or DTCM;
   §3.2, Table 13, pp. 63-64; Table 14, p. 77); `profile`, `deviation` and `deviation-unused`.
 
