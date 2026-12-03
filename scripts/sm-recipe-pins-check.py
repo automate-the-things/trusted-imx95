@@ -711,6 +711,11 @@ class Parser:
                     store.patchtask.append("%s: deltask deletes do_patch, the task that applies "
                                            "the patches" % where)
                 continue
+            m = re.match(r"^EXPORT_FUNCTIONS\s+(.+?)\s*$", text)
+            if m and "do_patch" in m.group(1).split():
+                store.patchtask.append("%s: EXPORT_FUNCTIONS exports do_patch, so the class's "
+                                       "function replaces the task's body" % where)
+                continue
             if INERT.match(text):
                 continue
             m = ASSIGN.match(text)
