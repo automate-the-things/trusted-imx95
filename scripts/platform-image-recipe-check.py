@@ -657,14 +657,35 @@ class Checker:
             if not found:
                 bad += 1
                 self.emit("FAIL", "git-pin", recipe.rel, f"{url} ({a.where}): {names[-1]} is not set in the recipe")
+            pins = []
             for var, segs in found:
                 last = segs[-1][1]
                 rev = expand(recipe, "".join(t for t, _ in segs), last.where, var).strip()
+                pins.append((var, rev, last.where))
                 if not HEX40.match(rev):
                     bad += 1
                     self.emit("FAIL", "git-pin", recipe.rel,
                               f"{url} ({a.where}): {var} = \"{rev}\" ({last.where}) is not 40 lowercase hex digits")
             var = names[-1]
+            # The fetcher takes a rev= parameter in place of SRCREV (and,
+            # depending on the BitBake release, refuses one that differs from
+            # it). Only a rev= that is 40 hex digits and the same as every
+            # SRCREV it would stand for is known not to move.
+            if "rev" in params:
+                got = params["rev"]
+                if not HEX40.match(got):
+                    bad += 1
+                    self.emit("FAIL", "git-pin", recipe.rel,
+                              f"{url} ({a.where}) has rev={got}, which the fetcher takes in place of {var}: "
+                              f"not 40 lowercase hex digits")
+                for pvar, prev, pwhere in pins:
+                    if HEX40.match(got) and prev != got:
+                        bad += 1
+                        self.emit("FAIL", "git-pin", recipe.rel,
+                                  f"{url} ({a.where}) has rev={got}, which differs from {pvar} = \"{prev}\" ({pwhere})")
+            if "tag" in params:
+                self.emit("INFO", "git-pin", recipe.rel,
+                          f"{url} has tag={params['tag']}; a tag can move, so the revision is {var}'s, which must pin")
             if params.get("nobranch") == "1" or "branch" in params:
                 which = "nobranch=1" if params.get("nobranch") == "1" else f"branch={params['branch']}"
                 self.emit("INFO", "git-pin", recipe.rel, f"{url} has {which}; the revision is {var}'s")

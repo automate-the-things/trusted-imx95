@@ -195,6 +195,46 @@ else
 	fail "fixture: no 40-hex SRCREV in xkmsd_git.bb"
 fi
 
+# The fetcher takes a rev= URL parameter in place of SRCREV: a pinned SRCREV
+# beside ;rev=master would fetch a moving branch.
+FT=recipes-security/optee/optee-ftpm_4.10.0.bb
+L=$(fresh rev-master)
+edit "$L/$FT" "optee_ftpm.git;protocol=https;" "optee_ftpm.git;protocol=https;rev=master;"
+checker "$L"
+check "a pinned SRCREV_ftpm with ;rev=master in the fTPM git entry fails git-pin" 1 \
+	"FAIL git-pin $FT: git://github.com/OP-TEE/optee_ftpm.git ($FT:" \
+	") has rev=master, which the fetcher takes in place of SRCREV_ftpm: not 40 lowercase hex digits" \
+	"SUMMARY $SUM: FAIL"
+[[ $OUT == *"PASS git-pin $FT"* ]] && fail "rev=master: git-pin passed" "$OUT"
+
+c=$(<"$L/$FT")
+if [[ $c =~ SRCREV_ftpm\ =\ \"([0-9a-f]{40})\" ]]; then
+	ftrev=${BASH_REMATCH[1]}
+	otherrev=$(printf '%040d' 0 | tr 0 b)
+	L=$(fresh rev-other)
+	edit "$L/$FT" "optee_ftpm.git;protocol=https;" "optee_ftpm.git;protocol=https;rev=$otherrev;"
+	checker "$L"
+	check "a 40-hex ;rev= that differs from SRCREV_ftpm fails git-pin" 1 \
+		"FAIL git-pin $FT: git://github.com/OP-TEE/optee_ftpm.git ($FT:" \
+		") has rev=$otherrev, which differs from SRCREV_ftpm = \"$ftrev\" ($FT:$(line_of "$L/$FT" SRCREV_ftpm))" \
+		"SUMMARY $SUM: FAIL"
+
+	L=$(fresh rev-same)
+	edit "$L/$FT" "optee_ftpm.git;protocol=https;" "optee_ftpm.git;protocol=https;rev=$ftrev;"
+	checker "$L"
+	check "a ;rev= equal to the pinned SRCREV_ftpm passes git-pin" 0 "PASS git-pin $FT: " "SUMMARY $SUM: PASS"
+
+	L=$(fresh tag-no-srcrev)
+	edit "$L/$FT" "optee_ftpm.git;protocol=https;" "optee_ftpm.git;protocol=https;tag=v1;"
+	edit "$L/$FT" "SRCREV_ftpm = \"$ftrev\"" "# no pin"
+	checker "$L"
+	check "a ;tag= with no SRCREV_ftpm fails git-pin" 1 \
+		"FAIL git-pin $FT: git://github.com/OP-TEE/optee_ftpm.git ($FT:" \
+		"): SRCREV_ftpm is not set in the recipe" "SUMMARY $SUM: FAIL"
+else
+	fail "fixture: no 40-hex SRCREV_ftpm in optee-ftpm_4.10.0.bb"
+fi
+
 L=$(fresh no-sha256)
 drop_line "$L/recipes-security/xkmsd/xkmsd_git.bb" "SRC_URI[go.sha256sum]"
 checker "$L"
