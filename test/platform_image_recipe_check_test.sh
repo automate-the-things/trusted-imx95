@@ -258,6 +258,37 @@ checker "$L"
 check "SRC_URI[go.sha256sum] ?= after a set digest changes nothing" 0 \
 	"PASS archive-checksum $XK: " "SUMMARY $SUM: PASS"
 
+# unset is applied as BitBake applies it: a removed flag or variable is gone.
+L=$(fresh flag-unset)
+printf '%s\n' 'unset SRC_URI[go.sha256sum]' >>"$L/$XK"
+checker "$L"
+check "unset SRC_URI[go.sha256sum] removes the digest and fails" 1 \
+	"FAIL archive-checksum $XK: https://go.dev/dl/go" ") has no SRC_URI[go.sha256sum]" "SUMMARY $SUM: FAIL"
+L=$(fresh flag-unset-reset)
+printf '%s\n' 'unset SRC_URI[go.sha256sum]' "SRC_URI[go.sha256sum] = \"$SUM64\"" >>"$L/$XK"
+checker "$L"
+check "a digest set again after its unset passes" 0 "PASS archive-checksum $XK: " "SUMMARY $SUM: PASS"
+L=$(fresh var-unset)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' "GO_SUM = \"$SUM64\"" 'SRC_URI[go.sha256sum] = "${GO_SUM}"' 'unset GO_SUM' >>"$L/$XK"
+checker "$L"
+check "unset of a variable the digest expands leaves it unexpanded and fails" 1 \
+	"FAIL archive-checksum $XK: SRC_URI[go.sha256sum] ($XK:" ") is not 64 lowercase hex digits" "SUMMARY $SUM: FAIL"
+# The file-name defaults (PV here, through BP) go with an unset too.
+L=$(fresh bp-dir)
+mkdir "$L/recipes-security/ima/trusted-imx95-ima-policy-1.0"
+printf 'x\n' >"$L/recipes-security/ima/trusted-imx95-ima-policy-1.0/bp-only"
+printf '%s\n' 'SRC_URI += "file://bp-only"' >>"$L/$IMA"
+checker "$L"
+check "a file:// entry in the \${BP} directory is found" 0 "PASS local-file $IMA: 2 file:// entries" "SUMMARY $SUM: PASS"
+L=$(fresh bp-unset-pv)
+mkdir "$L/recipes-security/ima/trusted-imx95-ima-policy-1.0"
+printf 'x\n' >"$L/recipes-security/ima/trusted-imx95-ima-policy-1.0/bp-only"
+printf '%s\n' 'SRC_URI += "file://bp-only"' 'unset PV' >>"$L/$IMA"
+checker "$L"
+check "unset PV drops the file-name default: the \${BP} directory is not searched" 1 \
+	"FAIL local-file $IMA: file://bp-only (SRC_URI, $IMA:" "SUMMARY $SUM: FAIL"
+
 L=$(fresh http)
 edit "$L/recipes-security/xkmsd/xkmsd_git.bb" "https://go.dev/dl/" "http://go.dev/dl/"
 checker "$L"
@@ -310,6 +341,30 @@ printf 'SRC_URI:remove = "file://ftpm.cfg"\n' >>"$f"
 checker "$L"
 check "SRC_URI:remove exits 2 naming the line" 2 \
 	"cannot read recipes-kernel/linux/linux-imx_%.bbappend:$(line_of "$f" 'SRC_URI:remove')"
+
+L=$(fresh unset-override)
+printf '%s\n' 'unset SRCREV:pn-xkmsd' >>"$L/$XK"
+checker "$L"
+check "unset of an override exits 2 naming the line" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'unset SRCREV'): unset SRCREV:pn-xkmsd: the check cannot tell what it removes"
+L=$(fresh unset-indirect)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' 'unset ${SUMVAR}' >>"$L/$XK"
+checker "$L"
+check "unset of a \${...} name exits 2" 2 "cannot read $XK:" "the check cannot tell what it removes"
+L=$(fresh unset-strict)
+printf '%s\n' 'unset SRCREV' >>"$L/$XK"
+checker "$L"
+check "unset of a variable a rule reads exits 2" 2 "cannot read $XK:" "unset SRCREV"
+L=$(fresh flag-override)
+printf '%s\n' 'SRC_URI:pn-xkmsd[go.sha256sum] = ""' >>"$L/$XK"
+checker "$L"
+check "a SRC_URI flag set on an override exits 2" 2 "cannot read $XK:" "the check reads no flag of an override"
+L=$(fresh indirect-name)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' 'SUMVAR = "SRC_URI"' '${SUMVAR}[go.sha256sum] = ""' >>"$L/$XK"
+checker "$L"
+check "an assignment to a \${...} name exits 2" 2 "cannot read $XK:" "the check cannot tell which variable"
 
 L=$(fresh no-layer-conf)
 rm "$L/conf/layer.conf"
