@@ -89,6 +89,7 @@
 4 test/sm_cites_test.sh
 4 test/spec_roadmap_check_test.sh
 4 test/srk_hash_check_test.sh spsdk
+4 test/template_harness_test.sh
 4 test/xkms_burnin_ctl_test.sh
 4 test/xkms_burnin_netface_test.sh
 4 test/xkms_burnin_tls_test.sh
