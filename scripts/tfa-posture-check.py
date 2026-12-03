@@ -85,6 +85,11 @@ DEFINE = re.compile(
     "^" + MODS + r"(define|undefine)\s+(.*?)\s*(:::=|::=|:=|\?=|\+=|!=|=)?$")
 
 
+# The origin of a variable a line not knowable may have set with override:
+# a later plain assignment may or may not take effect, so it reads UNKNOWN.
+MAYBE_OVERRIDE = "maybe override"
+
+
 def overrides(mods):
     """True when the modifiers (group 1 of ASSIGN/DEFINE) carry override."""
     return "override" in (mods or "").split()
@@ -187,6 +192,11 @@ class Resolver:
         if cur is not None and cur.origin in ("command line", "override") and not override:
             return
         origin = "override" if override else "file"
+        if cur is not None and cur.origin == MAYBE_OVERRIDE and not override:
+            origin = MAYBE_OVERRIDE
+            if not uncertain:
+                self.vars[name] = Var(None, "simple", origin, where, self.after_override(where, cur, name))
+                return
         if cur is None and self.wild and op in ("?=", "+="):
             self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, self.wild))
             return
@@ -229,16 +239,32 @@ class Resolver:
             return
         self.vars[name] = Var(text, "recursive", origin, where)
 
-    def poison(self, names, where, why):
+    def poison(self, names, where, why, force=()):
+        """Make names UNKNOWN. A command-line variable is kept unless the
+        line may set it with override: force is the set of names the line
+        sets with override, or True when what it sets cannot be known (any
+        name, with or without override). A name in the set takes the
+        override origin, as make gives it; with True, a command-line or
+        override variable takes the override origin and any other
+        MAYBE_OVERRIDE, so a later plain assignment or undefine leaves it
+        UNKNOWN instead of known again."""
         for name in names:
             cur = self.vars.get(name)
-            if cur is not None and cur.origin == "command line":
+            keeps = cur is not None and cur.origin in ("command line", "override")
+            if name in (force if force is not True else ()) or (force is True and keeps):
+                origin = "override"
+            elif force is True or (cur is not None and cur.origin == MAYBE_OVERRIDE):
+                origin = MAYBE_OVERRIDE
+            elif cur is not None and cur.origin == "command line":
                 continue
+            else:
+                origin = cur.origin if keeps else "file"
             if cur is not None and cur.unknown:
                 # Already UNKNOWN: keep the first cause, not a later line
                 # that is unknowable only because of it.
+                cur.origin = origin
                 continue
-            self.vars[name] = Var(None, "simple", "file", where, "%s: %s" % (where, why))
+            self.vars[name] = Var(None, "simple", origin, where, "%s: %s" % (where, why))
 
     # --- $(eval ...) and $(call ...) ---------------------------------------
     def define(self, d):
@@ -256,18 +282,27 @@ class Resolver:
     def undefine(self, name, override, where, uncertain):
         """undefine NAME: the variable is unset again, so ifdef is false and
         it reads empty. A command-line or override variable is kept unless
-        the undefine carries override; under a condition not evaluated the
-        variable is UNKNOWN."""
+        the undefine carries override; under a condition not evaluated, or
+        after a line that may have set it with override, the variable is
+        UNKNOWN."""
         cur = self.vars.get(name)
         if cur is None:
             return
         if cur.origin in ("command line", "override") and not override:
             return
+        if cur.origin == MAYBE_OVERRIDE and not override and not uncertain:
+            self.vars[name] = Var(None, "simple", MAYBE_OVERRIDE, where, self.after_override(where, cur, name))
+            return
         if uncertain:
-            self.vars[name] = Var(None, "simple", "override" if override else "file", where,
+            origin = "override" if override else (MAYBE_OVERRIDE if cur.origin == MAYBE_OVERRIDE else "file")
+            self.vars[name] = Var(None, "simple", origin, where,
                                   where + ": undefined under a condition not evaluated")
             return
         del self.vars[name]
+
+    @staticmethod
+    def after_override(where, cur, name):
+        return "%s: a plain assignment after %s, which may set %s with override" % (where, cur.where, name)
 
     def call_targets(self, fn, args, seen=frozenset()):
         """Names define fn's body assigns when called with args.
@@ -278,7 +313,9 @@ class Resolver:
         undefine line. The body is fn's value as a variable: a define and
         a plain assignment set the same variable, the later one wins.
         Returns the set of names, "skipped" when fn is not set in a file
-        read here, or None when a target cannot be known."""
+        read here, or None when a target cannot be known. A name assigned
+        with override (written in the body or carried in by an argument) is
+        added to self.call_override too: it replaces a command-line value."""
         if fn in seen:
             return set()
         var = self.vars.get(fn)
@@ -297,7 +334,7 @@ class Resolver:
                 if name is None or not name.strip():
                     self.unknowable = "%s: %s %s" % (fn, md.group(2), md.group(3))
                     return None
-                targets.update(name.split())
+                targets.update(self.bound_targets(name, md.group(1)))
                 continue
             evals = [a.strip() for a in self.fn_args(line, "eval")]
             for a in evals:
@@ -323,7 +360,7 @@ class Resolver:
                         if "$" in m.group(3):
                             self.unknowable = "%s: %s" % (fn, bare)
                             return None
-                        targets.add(m.group(3))
+                        targets.update(self.bound_targets(m.group(3), m.group(1)))
             texts = [line.strip()] + evals
             for text in texts:
                 m = ASSIGN.match(text)
@@ -332,7 +369,7 @@ class Resolver:
                     if name is None or not name.strip():
                         self.unknowable = "%s: %s" % (fn, m.group(3))
                         return None
-                    targets.update(name.split())
+                    targets.update(self.bound_targets(name, m.group(1)))
             for sub, raw in self.calls(line):
                 name = self.bind(sub, args)
                 subargs = [self.bind(a, args) for a in raw]
@@ -344,6 +381,17 @@ class Resolver:
                     if more != "skipped":
                         targets |= more
         return targets
+
+    def bound_targets(self, name, mods):
+        """The variable names of a bound assignment or define target. A
+        modifier word in the bound name ($(1) := 1 called with override X)
+        is a modifier, as make reads it; a name set with override goes to
+        self.call_override."""
+        words = name.split()
+        names = [w for w in words if w not in ("override", "export", "private")]
+        if overrides(mods) or "override" in words:
+            self.call_override.update(names)
+        return names
 
     def candidates(self, text):
         """The variables a computed function name may name: every one whose
@@ -464,8 +512,11 @@ class Resolver:
             return
         why = "$(eval/call ...)" if "eval" in text or "call" in text else "function line"
         hit = set()
-        for m in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*(:::=|::=|:=|\?=|\+=|!=|=)", text):
-            hit.add(m.group(1))
+        self.call_override = set()
+        for m in re.finditer(MODS + r"([A-Za-z_][A-Za-z0-9_]*)\s*(:::=|::=|:=|\?=|\+=|!=|=)", text):
+            hit.add(m.group(2))
+            if overrides(m.group(1)):
+                self.call_override.add(m.group(2))
         for raw_fn, raw in self.calls(text):
             args = []
             for a in raw:
@@ -486,17 +537,20 @@ class Resolver:
                     return
                 if targets == "skipped":
                     # Defined in a file not read here: its body is not known,
-                    # but a name it sets from an argument is on this line.
+                    # but a name it sets from an argument is on this line,
+                    # and the body may set it with override.
                     hit |= words
+                    self.call_override |= words
                 else:
                     hit |= targets
-        self.poison(sorted(hit), where, why)
+        self.poison(sorted(hit), where, why, self.call_override)
 
     def not_knowable(self, names, where, why, what):
         """A line sets names not knowable: poison names, every item and every
-        variable set so far; from here on an unset variable reads UNKNOWN."""
+        variable set so far, command-line ones included (what it sets may
+        carry override); from here on an unset variable reads UNKNOWN."""
         items = {row[0] for row in ITEMS}
-        self.poison(sorted(set(names) | items | set(self.vars)), where, why)
+        self.poison(sorted(set(names) | items | set(self.vars)), where, why, True)
         self.files.append("not knowable %s (%s)" % (what, where))
         self.wild = self.wild or "%s: %s" % (where, why)
 
@@ -727,7 +781,7 @@ class Resolver:
                 except Unknown as e:
                     self.files.append("not resolvable include %s (%s)" % (m.group(2), where))
                     self.poison([r[0] for r in ITEMS], where,
-                                "include %s not resolvable (%s)" % (m.group(2), e))
+                                "include %s not resolvable (%s)" % (m.group(2), e), True)
                     continue
                 for name in names:
                     self.include(os.path.normpath(name), where, m.group(1) != "include", act is None)
