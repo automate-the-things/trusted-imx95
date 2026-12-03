@@ -1,24 +1,16 @@
 # hsm-self-defence: the A55 HSM service's tamper response (design note)
 
-Status: **proposed, pending owner approval** (issue #26). Documentation only, and
-**provisional**. Nothing here was run on a board. No key, fuse or zeroisation procedure is
-described. The message contract is a proposal for the owner to approve, and
-for `26-hsd-a55-2` to implement a parser against; nothing in it is built.
+Status: design note, **proposed, pending owner approval** (issue #26). Documentation only, and **provisional**.
+Nothing here was run on a board. No key, fuse or zeroisation procedure is described. The
+message contract is **proposed**, not decided, and is for the owner to approve; the A55 parser implements it as proposed. A
+fact not yet confirmed is marked **unconfirmed**.
 
 Scope: what the Cortex-A55 Linux side does when the Cortex-M7 runs its tamper response.
-Findings are cited by survey and id (`a55 F1`, `tamper F3`, `fault-sca F1`; see the
-[A55 signals survey](a55-signals-survey.md), the [tamper survey](tamper-survey.md) and the
-[fault and SCA survey](fault-sca-survey.md)) or by section of the
-[system-manager-config architecture](../system-manager-config/architecture.md). A fact that
-no survey confirms is marked **unconfirmed**. All text is a summary in my own words; vendor
-text is not quoted.
 
-## Scope and ruling 1234
+## Scope
 
-Owner ruling 1234 makes the Cortex-A55 Linux side the caller of the enclave's key (HSM)
-API, and the Cortex-M7 not a caller (the `secure-key-handling` row, as worded on PR #169,
-proposed, pending owner approval there). So the A55 HSM service holds the key-store
-sessions with the EdgeLock secure enclave. The earlier
+The Cortex-A55 Linux side is the caller of the enclave's key (HSM) API (the owner's decision), and the Cortex-M7 is not a caller (the `secure-key-handling` row). So the A55 HSM service holds the key-store
+sessions with the EdgeLock secure enclave. The
 [design note](a55-self-defence-design.md) treats the A55 as a witness only. This note adds
 one duty and keeps the principle:
 
@@ -35,28 +27,26 @@ service is built.
 
 | Party | Does | Does not |
 |-------|------|----------|
-| Cortex-M7 | Detects tamper, decides, acts through the SM (stop the A55 LM, shut down or reset the system) and the enclave (tamper F3, tamper F4, tamper F5; fault-recovery §8) | Call the HSM API in the normal path (ruling 1234) |
-| System Manager | Applies the configured reaction; relays notifications (fault-recovery §5.1, §5.2) | Decide that a tamper happened |
-| Enclave | Deletes keys or aborts on request (tamper F4, tamper F5) | Tell the A55 about tamper (a55 F1) |
+| Cortex-M7 | Detects tamper, decides, acts through the SM (stop the A55 LM, shut down or reset the system) and the enclave | Call the HSM API in the normal path |
+| System Manager | Applies the configured reaction; relays notifications | Decide that a tamper happened |
+| Enclave | Deletes keys or aborts on request | Tell the A55 about tamper |
 | A55 HSM service | Reacts to the M7's event: refuses new key operations, ends its key-store sessions, logs, waits for the LM reset | Decide deletion, retry after quarantine, ask the M7 to stand down |
 
-Tension to settle (question 6): tamper F5 leaves **unconfirmed** whether the M7 can use the
-HSM services over its own enclave messaging unit, and ruling 1234 says it is not a caller.
-How the M7's zeroisation request reaches the enclave is therefore open, and so is who
-persists a strict delete (tamper survey question 3: the writer named in the sources is a
-daemon on the A55 side).
+Open (question 6): whether the M7 can use the HSM services over its own enclave messaging
+unit is **unconfirmed**, and the M7 is not a caller of the HSM API. How the M7's
+zeroisation request reaches the enclave is therefore open, and so is who persists a strict
+delete (the writer is a daemon on the A55 side).
 
 ## Candidate channels from the M7, through the SM, to the A55
 
-No document confirms any channel that carries an M7 tamper event to Linux
-(fault-recovery §6 and §8). The candidates:
+No channel that carries an M7 tamper event to Linux is confirmed. The candidates:
 
-| Channel | What the surveys confirm | What is unconfirmed | Carries a record? |
-|---------|--------------------------|---------------------|-------------------|
-| A. SCMI notification of the M7 LM's state or of the system power state, to the non-secure A55 agent | A reference file grants that agent notify rights on the M7 LM and on the system protocol (fault-recovery §8; scmi-permissions §2.4, §3.4); the LMM protocol has an LM event notification (fault-recovery §6) | The PRO file's grants; which message fires when the M7 LM is stopped; the delay before the A55 LM is stopped | No: it carries a state change, so the adapter of the contract below makes the record (source `0x02`) |
-| B. FuSa notification relayed by the SM | The SM sends FuSa notifications on every fault set or cleared, to the safety environment, which is the M7 (fault-recovery §5.2, §7) | Any route from there to Linux | No |
-| C. SCMI Misc protocol event or reset-reason read | The Misc protocol has a system reset reason query (fault-recovery §6) | Any event; the reset reason is read after the fact | No |
-| D. A direct M7-to-A55 message path (a messaging unit with shared memory, for example RPMsg) | Only that the non-secure A55 agent has read and write access to a DDR window inside the M7's range, likely the RPMsg area (scmi-permissions §4, not confirmed) | That it exists, who owns it, and that trusted-firmware's M7 image uses it | Yes: the record of the contract below, in full |
+| Channel | What is known | What is unconfirmed | Carries a record? |
+|---------|---------------|---------------------|-------------------|
+| A. SCMI notification of the M7 LM's state or of the system power state, to the non-secure A55 agent | A reference SM configuration grants that agent notify rights on the M7 LM and on the system protocol; the LMM protocol has an LM event notification | The board's grants; which message fires when the M7 LM is stopped; the delay before the A55 LM is stopped | No: it carries a state change, so the adapter of the contract below makes the record (source `0x02`) |
+| B. FuSa notification relayed by the SM | The SM sends FuSa notifications on every fault set or cleared, to the safety environment, which is the M7 | Any route from there to Linux | No |
+| C. SCMI Misc protocol event or reset-reason read | The Misc protocol has a system reset reason query | Any event; the reset reason is read after the fact | No |
+| D. A direct M7-to-A55 message path (a messaging unit with shared memory, for example RPMsg) | Only that the non-secure A55 agent has access to a DDR window inside the M7's range, likely the RPMsg area (not confirmed) | That it exists, who owns it, and that trusted-firmware's M7 image uses it | Yes: the record of the contract below, in full |
 
 Provisional default, pending owner (question 1): **A as the always-on trigger, D for the
 full record if it exists**. A is the only channel whose permission is partly sourced and
@@ -91,7 +81,7 @@ for D). Delivery to the service must be through a node that only the kernel and 
 write, so that an unprivileged A55 process cannot inject a record. For an adapter record
 (source `0x02`) the adapter in the service computes the CRC itself, so it protects nothing
 on that path. Whether the AP channels check integrity at all is **unconfirmed**; the
-reference M7 channel does and the AP channels do not (scmi-permissions §2.4).
+reference M7 channel does and the AP channels do not.
 
 ### Event codes
 
@@ -110,7 +100,7 @@ Codes `0x0005` to `0x00fe` and every code of `0x0100` and above are unassigned.
 The service applies these checks in this order and stops at the first that fails. A
 rejected record changes nothing except a log line and a counter; it never moves the state
 machine and never updates the last sequence number. The reject names are stable (the
-parser of `26-hsd-a55-2` returns them).
+A55 parser returns them).
 
 | Order | Reject | Condition |
 |-------|--------|-----------|
@@ -201,13 +191,13 @@ Rules:
 - No event moves a state back. Only an LM reset (a service restart) leaves quarantined or
   terminal. A later "all clear" is not defined and a record claiming one is an unknown code.
 - After quarantine, an error from the enclave (a failed session end, a timeout, a
-  circuit-breaker state, a55 F1) is logged once and is **not retried**. Retrying keeps an
+  circuit-breaker state is logged once and is **not retried**. Retrying keeps an
   attacker's process talking to the enclave in the window the M7 is closing.
 - The service never issues a key delete or any state-changing enclave command because of
   an event. Ending a session is not a deletion. One consequence is **unconfirmed** and is
   question 5: ending a key-store service drops any change not yet written to
-  non-volatile storage (tamper F5), so the session end must not stop a persistence
-  writer the M7's zeroisation relies on (tamper survey question 3).
+  non-volatile storage, so the session end must not stop a persistence
+  writer the M7's zeroisation relies on.
 - Test events do not change the state in normal; in quarantined and terminal the state is
   already stronger and stays.
 - If the service starts after the event (the record was sent while it was not
@@ -217,24 +207,23 @@ Rules:
 ## What a compromised A55 can and cannot do to this path
 
 - It **can** ignore the event: keep sessions open, kill the service, never subscribe. The
-  M7's response does not depend on the A55 (tamper F3): the M7 stops the A55 LM through
+  M7's response does not depend on the A55: the M7 stops the A55 LM through
   the SM and asks the enclave to delete. This note adds no path where the A55 helps the M7
-  and no path where the M7 waits for the A55. (The unresolved SM-never-acknowledges case
-  stays open in fault-recovery §10, question 3.)
+  and no path where the M7 waits for the A55. The case where the SM never acknowledges
+  stays open.
 - It **can** forge a record to itself. The effect is its own quarantine, the safe
   direction: it harms only the service it controls. It cannot forge a record into the M7.
 - It **cannot** make the M7 stand down by any message defined here: there is no
   acknowledgement and no all-clear in the contract (question 2).
 - It **can** use keys until the M7 stops the A55 LM. That window is the M7's to close, not
   this note's; the A55 side quarantine is a tidy shutdown, not a defence against a
-  compromised A55 (a55 F7).
-- It **cannot**, on the evidence read, observe an ELE tamper event as such (a55 F1), so the
+  compromised A55.
+- It **cannot**, on the evidence read, observe an ELE tamper event as such, so the
   event is the only sign it gets.
 
 ## Code
 
-Status: **proposed, pending owner approval**. Portable C99, host-tested, no enclave call
-and no device (issue #26):
+Status: **proposed, pending owner approval**. Portable C99, host-tested, no enclave call and no device (issue #26):
 
 - `hsm-self-defence/a55/tamper_event.c` and `.h`: the parser. It returns the reject names
   of checks 1 to 10; an unknown event code passes it; the replay check (11) needs the last
@@ -253,19 +242,18 @@ Every item is to be validated on the board.
 - Which channel of the table above reaches Linux when the M7 LM is stopped, and its
   latency against the A55 LM stop.
 - The PRO file's notify grants on the M7 LM and the system protocol for the non-secure A55
-  agent (fault-recovery §8).
+  agent.
 - Whether a D-style shared region exists, who owns it, and that Linux cannot write to the
   M7's side of it.
 - That an unprivileged process cannot write to the service's delivery node.
 - That ending a key-store session after an event leaves a strict delete issued by the M7
-  (or by its writer) durable, and what a restored pre-deletion blob does (tamper F5).
+  (or by its writer) durable, and what a restored pre-deletion blob does.
 - That the enclave's errors after session end are all logged once and none is retried.
 - The CRC-32 vectors above against the first parser implementation.
 
-## Questions for the owner
+## Open questions
 
-All proposed, pending owner approval. Earlier questions are in the
-[earlier design note](a55-self-defence-design.md).
+These are the owner's to answer. All proposed; none is answered here. Earlier questions are in the [earlier design note](a55-self-defence-design.md).
 
 1. **Which channel carries the event?**
    - (a) A (SCMI notification, adapter record) as the trigger, D for the full record if it exists.
@@ -302,21 +290,13 @@ All proposed, pending owner approval. Earlier questions are in the
    - (b) End everything the service owns.
 
    Recommendation: (a), until the zeroisation path that makes a strict delete durable
-   is named (tamper survey question 3).
+   is named.
 
-6. **How does the M7's zeroisation request reach the enclave under ruling 1234?**
-   - (a) The M7 uses the enclave through its own messaging unit (tamper F5 unconfirmed).
+6. **How does the M7's zeroisation request reach the enclave?**
+   - (a) The M7 uses the enclave through its own messaging unit (not yet confirmed).
    - (b) The M7 asks the A55 HSM service to delete, which breaks the witness principle and
      is rejected here.
    - (c) The M7 uses an abort or a system reaction and no delete.
 
-   Recommendation: none from the sources; (b) is rejected, and (a) against (c) needs
-   IMX95RM Rev. 7, held since 2026-11-30 but not yet extracted for this question, and the
-   i.MX 95 Security Reference Manual, which is still missing.
-
-## Proposed SPEC changes (proposed, pending owner approval)
-
-The `hsm-self-defence` row of `docs/SPEC.md` names this note and says that the A55 Linux
-side, as the caller of the enclave's HSM API (ruling 1234), quarantines its key-store
-sessions on the M7's tamper event; the A55 detector, the NPU model and the IMA log stay an
-open question. The wording is in the row; it changes no other row.
+   Recommendation: none yet; (b) is rejected, and (a) against (c) needs the i.MX 95
+   reference manual and the i.MX 95 Security Reference Manual.
