@@ -15,7 +15,7 @@ lay="$TMP_ROOT/ci-helpers"
 mkdir -p "$lay/testdata"
 cp "$ROOT/.github/workflows/ci.yml" "$lay/ci.yml"
 cp "$ROOT/scripts/ci-mask-lan.sh" "$ROOT/scripts/ci-image-history.sh" \
-  "$ROOT/scripts/ci-image-cache.sh" "$lay/"
+  "$ROOT/scripts/ci-image-cache.sh" "$ROOT/scripts/in-toolchain-image.sh" "$lay/"
 cp "$ROOT/test/testdata/ci-mask-lan-tests.py" \
   "$ROOT/test/testdata/ci-image-history-tests.py" "$lay/testdata/"
 

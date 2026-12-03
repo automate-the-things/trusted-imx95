@@ -155,23 +155,32 @@ def wiring_cases():
 # in to ghcr.io with GHCR_TOKEN, stops when ghcr.io holds the tag, runs `make
 # docker-build-toolchain` and `docker save`, gates the saved archive with the
 # template's `trivy image` invocation, runs ci-image-history.sh, and only then
-# makes its one `docker tag` and `docker push`. These fixtures run that path:
-# make prints the toolchain tag and logs any other call; docker logs each call
+# makes its one `docker tag` and `docker push`. Local hardening (#178): a push
+# or dispatch is a trusted run, where scripts/in-toolchain-image.sh starts
+# containers by image ID only, so publish reads the ID the build recorded
+# (`make -s toolchain-ref`) and saves, scans, checks and tags that ID, never
+# the daemon's tag. These fixtures run that path: make prints the toolchain
+# tag, prints $TOOLCHAIN_REF (default IMAGE_ID) for toolchain-ref and logs
+# both that call and any other; docker logs each call
 # to $STUB_DIR/log, answers `docker manifest inspect` with a miss unless
 # $STUB_DIR/held exists, and writes the archive `docker save` names; the trivy
-# (in-toolchain-image.sh) and history stubs log their arguments and exit with
+# (in-toolchain-image.sh) stub keeps the real script's rule (a trusted run's
+# image that is not sha256:<64 hex> exits 2 and logs "trivy-in-image-refused"),
+# and it and the history stub log their arguments and exit with
 # $TRIVY_RC and $HIST_RC. The forge path keeps #159's order (history, trivy,
 # the crane upload, the promotion by digest, no daemon tag or push); its
 # behaviour is test/ci_publish_test.sh's, and publish_cases reads its order.
 GHCR_REF = "ghcr.io/owner/repo/toolchain:abc-main"
+IMAGE_ID = "sha256:" + "d" * 64
 TRIVY_FLAGS = "--ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1"
-TRIVY_GATE = "trivy-in-image repo-toolchain:abc trivy image --input toolchain-image.tar " + TRIVY_FLAGS
+TRIVY_GATE = f"trivy-in-image {IMAGE_ID} trivy image --input toolchain-image.tar " + TRIVY_FLAGS
 CACHE_MAKE = """#!/bin/sh
 case "$*" in
+*toolchain-ref*) echo "make $*" >> "$STUB_DIR/log"; echo "${TOOLCHAIN_REF-@ID@}"; exit "${REF_RC:-0}" ;;
 *toolchain-image*) echo repo-toolchain:abc; exit 0 ;;
 esac
 echo "make $*" >> "$STUB_DIR/log"
-"""
+""".replace("@ID@", IMAGE_ID)
 CACHE_DOCKER = """#!/bin/sh
 echo "docker $*" >> "$STUB_DIR/log"
 case "$1 $2" in
@@ -184,7 +193,21 @@ save) while [ $# -gt 1 ]; do [ "$1" = -o ] && : > "$2"; shift; done ;;
 esac
 exit 0
 """.replace("@DIGEST@", "c" * 64)
+# scripts/in-toolchain-image.sh's rule: a trusted run (any event but a pull
+# request, set) names its image as sha256:<64 lower-case hex>, or exits 2.
 CACHE_TRIVY = """#!/bin/sh
+case ${GITHUB_EVENT_NAME:-} in
+'' | pull_request | pull_request_target) ;;
+*)
+  hex=${1#sha256:}
+  case $1 in sha256:*) ;; *) hex=bad ;; esac
+  case $hex in *[!0-9a-f]* | '') hex=bad ;; esac
+  if [ "$hex" = bad ] || [ ${#hex} -ne 64 ]; then
+    echo "trivy-in-image-refused $1" >> "$STUB_DIR/log"
+    echo "in-toolchain-image: a trusted run ($GITHUB_EVENT_NAME) starts containers by image ID (sha256:...), never by a tag: $1" >&2
+    exit 2
+  fi ;;
+esac
 echo "trivy-in-image $*" >> "$STUB_DIR/log"
 exit "${TRIVY_RC:-0}"
 """
@@ -227,23 +250,53 @@ def publish_run(held=False, **extra):
 def publish_steps(log):
     """The publish steps in the order they ran, one name each."""
     names = [("login", "docker login ghcr.io "), ("probe", "docker manifest inspect " + GHCR_REF),
-             ("build", "make docker-build-toolchain"), ("save", "docker save "), ("trivy", "trivy-in-image "),
-             ("history", "history "), ("tag", "docker tag "), ("push", "docker push ")]
+             ("build", "make docker-build-toolchain"), ("ref", "make -s toolchain-ref"), ("save", "docker save "),
+             ("trivy", "trivy-in-image "), ("history", "history "), ("tag", "docker tag "), ("push", "docker push ")]
     return [name for line in log for name, prefix in names if line.startswith(prefix)]
 
 
+def stub_rule_cases():
+    """The in-toolchain-image stub keeps the real script's image-ID rule."""
+    real = open(os.path.join(os.path.dirname(HERE), "in-toolchain-image.sh")).read()
+    check("^sha256:[0-9a-f]{64}$" in real and "exit 2" in real,
+          "scripts/in-toolchain-image.sh no longer refuses a trusted run's non-ID image with exit 2; update CACHE_TRIVY")
+    with tempfile.TemporaryDirectory() as d:
+        stub = os.path.join(d, "in-toolchain-image.sh")
+        with open(stub, "w") as f:
+            f.write(CACHE_TRIVY)
+        os.chmod(stub, 0o755)
+        for event, image, want in [("push", "repo-toolchain:abc", 2), ("workflow_dispatch", "repo-toolchain:abc", 2),
+                                   ("push", "sha256:" + "d" * 63, 2), ("push", "sha256:" + "D" * 64, 2),
+                                   ("push", IMAGE_ID, 0), ("pull_request", "repo-toolchain:abc", 0)]:
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "STUB_DIR": d, "GITHUB_EVENT_NAME": event}
+            rc = subprocess.run([stub, image, "true"], env=env, capture_output=True).returncode
+            check(rc == want, f"the in-toolchain-image stub gives {rc}, not {want}, for {image} on {event}")
+
+
 def publish_cases():
+    stub_rule_cases()
     # v5 on github.com: main only, and the trivy image gate before any tag or push.
     rc, log, out, leaked = publish_run()
     check(rc == 0 and "published" in out, f"publish of a clean image fails ({rc}): {out}")
-    check(publish_steps(log) == ["login", "probe", "build", "save", "trivy", "history", "tag", "push"],
-          f"publish does not run login, probe, build, save, trivy, history, then tag and push in order: {log}")
-    check(TRIVY_GATE in log, f"publish does not gate the saved archive with the template's trivy image invocation: {log}")
+    check(publish_steps(log) == ["login", "probe", "build", "ref", "save", "trivy", "history", "tag", "push"],
+          f"publish does not run login, probe, build, the image ID, save, trivy, history, then tag and push in order: {log}")
+    check(TRIVY_GATE in log, f"publish does not gate the saved archive of {IMAGE_ID} with the template's trivy image invocation: {log}")
+    check(not any(l.startswith("trivy-in-image-refused") for l in log), f"publish passes in-toolchain-image.sh a tag: {log}")
     check(TRIVY_FLAGS in open(CI).read(), "ci.yml's trivy image gate does not take the publish gate's flags")
-    check(f"docker tag repo-toolchain:abc {GHCR_REF}" in log and f"docker push -q {GHCR_REF}" in log,
-          f"publish does not tag and push {GHCR_REF}: {log}")
-    check(not any("type=registry" in l or "--push" in l for l in log), f"publish builds with type=registry or --push: {log}")
+    check(f"docker save -o toolchain-image.tar {IMAGE_ID}" in log and f"history {IMAGE_ID}" in log,
+          f"publish does not save and history-check the image ID {IMAGE_ID}: {log}")
+    check(f"docker tag {IMAGE_ID} {GHCR_REF}" in log and f"docker push -q {GHCR_REF}" in log,
+          f"publish does not tag {IMAGE_ID} as {GHCR_REF} and push it: {log}")
     check(not leaked, "publish prints or logs GHCR_TOKEN")
+    # The image is the recorded ID or nothing: a tag, a short or empty ID, or a
+    # failed toolchain-ref stops publish before the save, the scan and any push.
+    for name, extra in [("toolchain-ref printing a tag", {"TOOLCHAIN_REF": "repo-toolchain:abc"}),
+                        ("toolchain-ref printing a short ID", {"TOOLCHAIN_REF": "sha256:" + "d" * 63}),
+                        ("toolchain-ref printing nothing", {"TOOLCHAIN_REF": ""}),
+                        ("a failed toolchain-ref", {"REF_RC": "1"})]:
+        rc, log, out, _ = publish_run(**extra)
+        check(rc != 0 and "refusing the push" in out, f"{name}: publish does not refuse ({rc}): {out}")
+        check(publish_steps(log) == ["login", "probe", "build", "ref"], f"{name}: publish saves, scans or pushes: {log}")
     for name, extra, want in [("a trivy finding", {"TRIVY_RC": "1"}, "trivy image found"),
                               ("a history finding", {"HIST_RC": "1"}, "private address")]:
         rc, log, out, _ = publish_run(**extra)

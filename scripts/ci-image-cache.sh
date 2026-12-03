@@ -183,17 +183,27 @@ ghcr() {
         exit 0
       fi
       make docker-build-toolchain "$@"
+      # Local hardening (#178): publish runs on a push or a dispatch, a
+      # trusted run, so in-toolchain-image.sh starts its container by image ID
+      # only, and the daemon's tag is one a pull request's job can move. The
+      # image is the ID docker-build-toolchain recorded, read with `make -s
+      # toolchain-ref`, never the tag. The archive trivy scans, the history
+      # check and the pushed tag all name that ID.
+      local id
+      id=$(make -s toolchain-ref "$@") || die "make -s toolchain-ref failed; refusing the push"
+      [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] \
+        || die "make -s toolchain-ref printed '$id', not an image ID (sha256:<64 hex>); refusing the push"
       local tar=toolchain-image.tar
-      docker save -o "$tar" "$local_tag"
-      if ! scripts/in-toolchain-image.sh "$local_tag" \
+      docker save -o "$tar" "$id"
+      if ! scripts/in-toolchain-image.sh "$id" \
           trivy image --input "$tar" --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1; then
         rm -f "$tar"
-        die "trivy image found a fixed CRITICAL or HIGH vulnerability in $local_tag; refusing the push"
+        die "trivy image found a fixed CRITICAL or HIGH vulnerability in $local_tag ($id); refusing the push"
       fi
       rm -f "$tar"
-      scripts/ci-image-history.sh "$local_tag" \
-        || die "$local_tag carries a private address in its history or config; refusing the push"
-      docker tag "$local_tag" "$ref"
+      scripts/ci-image-history.sh "$id" \
+        || die "$local_tag ($id) carries a private address in its history or config; refusing the push"
+      docker tag "$id" "$ref"
       DOCKER_CONFIG=$cfg docker push -q "$ref" >/dev/null
       digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$ref" 2>/dev/null || echo unknown)
       docker image rm "$ref" >/dev/null 2>&1 || true
