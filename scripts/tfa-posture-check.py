@@ -23,13 +23,21 @@ import re
 import sys
 
 # The items. Each row: (item, closing value or None for INFO, reason, source).
-# The closing value comes only from a document that gives one; no document
-# gives one for the other rows, so they are INFO (value reported, no verdict).
+# A closing value is a literal the resolved value must equal, or "<=N": the
+# value must be one decimal number no greater than N. The closing values come
+# from the documents that give one: build.md's bl31.bin row (a release build),
+# architecture.md's TF-A release settings (DEBUG=0, LOG_LEVEL 20 or lower,
+# ENABLE_ASSERTIONS=1, HARDEN_SLS=1, SEPARATE_CODE_AND_RODATA=1, SDEI off, and
+# ENABLE_STACK_PROTECTOR=strong, an open finding until the port supplies a
+# canary source) and tfa-posture.md §4 (SDEI). No document gives one for the
+# other rows, so they are INFO (value reported, no verdict).
 # Where the pinned tree sets each (imx-atf af9eb2c1748ee3abc0ead7dc76e462f50c573036,
 # read for #352; release build, the command line below):
 #   DEBUG                          make_helpers/defaults.mk:73 (:= 0)
 #   LOG_LEVEL                      Makefile:136-144 (40 when DEBUG is not 0, else 20)
 #   ENABLE_ASSERTIONS              Makefile:54 (:= ${DEBUG})
+#   HARDEN_SLS                     make_helpers/defaults.mk:177 (:= 0)
+#   SEPARATE_CODE_AND_RODATA       make_helpers/defaults.mk:255 (:= 0)
 #   CRASH_REPORTING                bl31/bl31.mk:218-220 (ifndef, := $(DEBUG))
 #   SDEI_SUPPORT                   make_helpers/defaults.mk:236 (:= 0)
 #   ENABLE_RUNTIME_INSTRUMENTATION make_helpers/defaults.mk:101 (:= 0)
@@ -41,12 +49,16 @@ import sys
 # none tied to a
 # debug console, a SiP call or a test path (the M7, LMM and SiP sources are
 # listed unconditionally, platform.mk:19-47).
+RELEASE = "architecture.md TF-A release settings"
 ITEMS = [
     ("DEBUG", "0",
      "build.md and secure-world-build.sh call BL31 a release build",
      "build.md bl31.bin row"),
-    ("LOG_LEVEL", None, "console log level; no document gives a value", ""),
-    ("ENABLE_ASSERTIONS", None, "no document gives a value", ""),
+    ("LOG_LEVEL", "<=20", "console log level", RELEASE),
+    ("ENABLE_ASSERTIONS", "1", "runtime assertions in the release build", RELEASE),
+    ("HARDEN_SLS", "1", "straight-line speculation hardening", RELEASE),
+    ("SEPARATE_CODE_AND_RODATA", "1", "code and read-only data in separate pages",
+     RELEASE),
     ("CRASH_REPORTING", None,
      "register dump on the console; no document gives a value", ""),
     ("SDEI_SUPPORT", "0",
@@ -54,10 +66,21 @@ ITEMS = [
      "tfa-posture.md §4"),
     ("ENABLE_RUNTIME_INSTRUMENTATION", None, "no document gives a value", ""),
     ("ENABLE_PMF", None, "no document gives a value", ""),
-    ("ENABLE_STACK_PROTECTOR", None, "no document gives a value", ""),
+    ("ENABLE_STACK_PROTECTOR", "strong",
+     "open until the i.MX 95 port supplies a canary source", RELEASE),
     ("BRANCH_PROTECTION", None, "no document gives a value", ""),
     ("SPD", None, "the secure payload dispatcher", ""),
 ]
+
+
+def meets(got, want):
+    """Whether a resolved value meets its closing value. "<=N" wants one
+    decimal number no greater than N; anything else (an empty, a list, a
+    non-number) does not meet it."""
+    if want.startswith("<="):
+        return re.fullmatch(r"[0-9]+", got) is not None and int(got) <= int(want[2:])
+    return got == want
+
 
 # The files read, in the include order make follows from the top-level
 # Makefile (af9eb2c Makefile:25-27, 33, 40, 44, 255, 272, then the later
@@ -1133,7 +1156,7 @@ def main(argv):
         where = v.where if v else "undefined"
         try:
             got = r.value(item).strip()
-            verdict = "INFO" if want is None else ("CLOSED" if got == want else "OPEN")
+            verdict = "INFO" if want is None else ("CLOSED" if meets(got, want) else "OPEN")
         except Unknown as e:
             got, verdict, where = "?", "UNKNOWN", str(e)
         counts[verdict] += 1

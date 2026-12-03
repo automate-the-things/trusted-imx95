@@ -97,25 +97,69 @@ fresh() {
 	T="$TMP_ROOT/t$n"
 	mk_tree "$T"
 }
-chk() { run python3 "$CHECK" --tree "$T" --lock "$LOCK" "$@"; }
+# The release settings architecture.md asks for that the synthetic tree, like
+# the pinned one, does not set: chk passes them on the command line, so a
+# case's own change is what moves a verdict; chk_pinned runs the pinned
+# command line alone.
+REL=(--set ENABLE_ASSERTIONS=1 --set HARDEN_SLS=1 --set SEPARATE_CODE_AND_RODATA=1
+	--set ENABLE_STACK_PROTECTOR=strong)
+chk() { run python3 "$CHECK" --tree "$T" --lock "$LOCK" "${REL[@]}" "$@"; }
+chk_pinned() { run python3 "$CHECK" --tree "$T" --lock "$LOCK" "$@"; }
+RELDOC="architecture.md TF-A release settings"
 
-# 1. Release defaults: every item with a closing value CLOSED, the rest INFO.
+# 1. The pinned command line: what the tree defaults to. DEBUG, LOG_LEVEL and
+# SDEI meet their closing values; ENABLE_ASSERTIONS (:= ${DEBUG}, so 0),
+# HARDEN_SLS and SEPARATE_CODE_AND_RODATA (unset) and the stack protector
+# (none) do not, so --strict fails.
 fresh
-chk
-check "release defaults: report" 0 \
+chk_pinned
+check "pinned command line: report" 0 \
 	"CLOSED DEBUG got=0 want=0 (make_helpers/defaults.mk:2; build.md bl31.bin row)" \
-	"INFO LOG_LEVEL got=20 want=- (Makefile:9)" \
-	"INFO ENABLE_ASSERTIONS got=0 want=- (Makefile:6)" \
+	"CLOSED LOG_LEVEL got=20 want=<=20 (Makefile:9; $RELDOC)" \
+	"OPEN ENABLE_ASSERTIONS got=0 want=1 (Makefile:6; $RELDOC)" \
+	"OPEN HARDEN_SLS got= want=1 (undefined; $RELDOC)" \
+	"OPEN SEPARATE_CODE_AND_RODATA got= want=1 (undefined; $RELDOC)" \
 	"INFO CRASH_REPORTING got=0 want=- (bl31/bl31.mk:2)" \
 	"CLOSED SDEI_SUPPORT got=0 want=0 (make_helpers/defaults.mk:6; tfa-posture.md §4)" \
 	"INFO ENABLE_RUNTIME_INSTRUMENTATION got=0 want=- (make_helpers/defaults.mk:4)" \
 	"INFO ENABLE_PMF got=0 want=- (Makefile:7)" \
-	"INFO ENABLE_STACK_PROTECTOR got=none want=- (lib/stack_protector/stack_protector.mk:2)" \
+	"OPEN ENABLE_STACK_PROTECTOR got=none want=strong (lib/stack_protector/stack_protector.mk:2; $RELDOC)" \
 	"INFO BRANCH_PROTECTION got=0 want=- (make_helpers/defaults.mk:1)" \
 	"INFO SPD got=opteed want=- (command line)" \
-	"SUMMARY tfa-posture: 2 closed, 0 open, 0 unknown, 8 info"
+	"SUMMARY tfa-posture: 3 closed, 4 open, 0 unknown, 5 info"
+chk_pinned --strict
+check "pinned command line: ENABLE_ASSERTIONS=0 fails --strict" 1 "OPEN ENABLE_ASSERTIONS got=0 want=1"
+# Each release setting on its own: the other three met, this one not.
+rel_case() {
+	local item=$1 got=$2
+	shift 2
+	chk_pinned "$@" --strict
+	check "release setting $item=$got: OPEN, --strict exits 1" 1 "OPEN $item got=$got want=" \
+		"SUMMARY tfa-posture: 6 closed, 1 open, 0 unknown, 5 info"
+}
+rel_case ENABLE_ASSERTIONS 0 --set HARDEN_SLS=1 --set SEPARATE_CODE_AND_RODATA=1 --set ENABLE_STACK_PROTECTOR=strong
+rel_case HARDEN_SLS 0 --set HARDEN_SLS=0 --set ENABLE_ASSERTIONS=1 --set SEPARATE_CODE_AND_RODATA=1 --set ENABLE_STACK_PROTECTOR=strong
+rel_case SEPARATE_CODE_AND_RODATA 0 --set SEPARATE_CODE_AND_RODATA=0 --set ENABLE_ASSERTIONS=1 --set HARDEN_SLS=1 --set ENABLE_STACK_PROTECTOR=strong
+rel_case ENABLE_STACK_PROTECTOR none --set ENABLE_ASSERTIONS=1 --set HARDEN_SLS=1 --set SEPARATE_CODE_AND_RODATA=1
+rel_case LOG_LEVEL 30 --set LOG_LEVEL=30 "${REL[@]}"
+rel_case LOG_LEVEL 020x --set LOG_LEVEL=020x "${REL[@]}"
+chk_pinned --set LOG_LEVEL=10 "${REL[@]}" --strict
+check "release setting LOG_LEVEL=10: CLOSED" 0 "CLOSED LOG_LEVEL got=10 want=<=20 (command line; $RELDOC)"
+
+# 1b. With the release settings on the command line: every item with a
+# closing value CLOSED, the rest INFO.
+fresh
+chk
+check "release defaults: report" 0 \
+	"CLOSED DEBUG got=0 want=0 (make_helpers/defaults.mk:2; build.md bl31.bin row)" \
+	"CLOSED LOG_LEVEL got=20 want=<=20 (Makefile:9; $RELDOC)" \
+	"CLOSED ENABLE_ASSERTIONS got=1 want=1 (command line; $RELDOC)" \
+	"CLOSED HARDEN_SLS got=1 want=1 (command line; $RELDOC)" \
+	"CLOSED SEPARATE_CODE_AND_RODATA got=1 want=1 (command line; $RELDOC)" \
+	"CLOSED ENABLE_STACK_PROTECTOR got=strong want=strong (command line; $RELDOC)" \
+	"SUMMARY tfa-posture: 7 closed, 0 open, 0 unknown, 5 info"
 chk --strict
-check "release defaults: --strict exits 0" 0 "SUMMARY tfa-posture: 2 closed, 0 open, 0 unknown, 8 info"
+check "release defaults: --strict exits 0" 0 "SUMMARY tfa-posture: 7 closed, 0 open, 0 unknown, 5 info"
 # The recipe line passes SDEI_SUPPORT=1 to a sub-make; it is not an assignment.
 chk
 check "recipe lines are not read as assignments" 0 "CLOSED SDEI_SUPPORT got=0"
@@ -125,8 +169,8 @@ fresh
 printf 'DEBUG := 1\n' >>"$T/make_helpers/defaults.mk"
 chk
 check "DEBUG := 1: OPEN" 0 "OPEN DEBUG got=1 want=0 (make_helpers/defaults.mk:7; build.md bl31.bin row)" \
-	"INFO LOG_LEVEL got=40 want=- (Makefile:11)" "INFO ENABLE_ASSERTIONS got=1" \
-	"INFO CRASH_REPORTING got=1" "SUMMARY tfa-posture: 1 closed, 1 open, 0 unknown, 8 info"
+	"OPEN LOG_LEVEL got=40 want=<=20 (Makefile:11; $RELDOC)" "CLOSED ENABLE_ASSERTIONS got=1" \
+	"INFO CRASH_REPORTING got=1" "SUMMARY tfa-posture: 5 closed, 2 open, 0 unknown, 5 info"
 chk --strict
 check "DEBUG := 1: --strict exits 1" 1 "OPEN DEBUG got=1"
 
@@ -137,8 +181,8 @@ chk
 check "?= default applies" 0 "INFO CRASH_REPORTING got=1 want=- (make_helpers/defaults.mk:7)"
 chk --set CRASH_REPORTING=0
 check "--set beats ?=" 0 "INFO CRASH_REPORTING got=0 want=- (command line)"
-chk --set ENABLE_STACK_PROTECTOR=strong
-check "--set beats := and the later :=" 0 "INFO ENABLE_STACK_PROTECTOR got=strong want=- (command line)"
+chk_pinned --set ENABLE_STACK_PROTECTOR=strong
+check "--set beats := and the later :=" 0 "CLOSED ENABLE_STACK_PROTECTOR got=strong want=strong (command line; $RELDOC)"
 
 # 4. override beats the command line.
 fresh
@@ -150,7 +194,9 @@ check "override beats --set" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; tfa-p
 fresh
 printf 'LOG_LEVEL += 50\n' >>"$T/$PLATMK"
 chk
-check "+= appends" 0 "INFO LOG_LEVEL got=20 50 want=- ($PLATMK:5)"
+check "+= appends" 0 "OPEN LOG_LEVEL got=20 50 want=<=20 ($PLATMK:5; $RELDOC)"
+chk --strict
+check "+= appends: a list is not a log level, --strict exits 1" 1 "OPEN LOG_LEVEL got=20 50"
 
 # 6. ifeq (${PLAT},imx95) taken and not taken.
 fresh
@@ -166,7 +212,7 @@ chk
 check "nested: inner ifeq taken" 0 "INFO BRANCH_PROTECTION got=4 want=- ($PLATMK:7)"
 chk --set DEBUG=1
 check "nested: else ifeq taken" 0 "INFO BRANCH_PROTECTION got=5 want=- ($PLATMK:9)" \
-	"OPEN DEBUG got=1 want=0 (command line; build.md bl31.bin row)" "INFO LOG_LEVEL got=40"
+	"OPEN DEBUG got=1 want=0 (command line; build.md bl31.bin row)" "OPEN LOG_LEVEL got=40"
 chk --set DEBUG=2
 check "nested: else taken" 0 "INFO BRANCH_PROTECTION got=3 want=- ($PLATMK:11)"
 chk --set SPD=none
@@ -179,7 +225,7 @@ printf 'DEBUG := $(shell echo 0)\n' >>"$T/$PLATMK"
 chk
 check "\$(shell) item: UNKNOWN" 0 "UNKNOWN DEBUG got=? want=0 ($PLATMK:5: \$(shell ...); build.md bl31.bin row)" \
 	"UNKNOWN CRASH_REPORTING got=? want=- (bl31/bl31.mk:2: $PLATMK:5: \$(shell ...))" \
-	"SUMMARY tfa-posture: 1 closed, 0 open, 2 unknown, 7 info"
+	"SUMMARY tfa-posture: 6 closed, 0 open, 2 unknown, 4 info"
 chk --strict
 check "\$(shell) item: --strict exits 1" 1 "UNKNOWN DEBUG"
 

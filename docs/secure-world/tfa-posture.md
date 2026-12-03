@@ -64,27 +64,40 @@ any OPEN or UNKNOWN item; usage errors, a missing tree or included makefile and 
 
 ## 2. Result
 
-Checker output on the tree above (`SUMMARY tfa-posture: 2 closed, 0 open, 0 unknown, 8 info`). Paths are in the
-`imx-atf` tree at `af9eb2c`; lines are 1-based.
+Each item with a closing value is held to it: `DEBUG=0` ([build.md](build.md) `bl31.bin` row, "release build"),
+`SDEI_SUPPORT=0` ([section 4](#4-sdei)), and the TF-A release settings of
+[architecture.md](architecture.md#tf-a-release-settings): `LOG_LEVEL` one decimal number no greater than 20,
+`ENABLE_ASSERTIONS=1`, `HARDEN_SLS=1`, `SEPARATE_CODE_AND_RODATA=1`, and `ENABLE_STACK_PROTECTOR=strong` (an open
+finding until the i.MX 95 port supplies a canary source). A value that does not meet its closing value, including an
+empty or unset one, a list or a non-number where a number is wanted, is OPEN. The other items are INFO: the value is
+reported and no policy is set here.
+
+**Checker output on the tree above:** `SUMMARY tfa-posture: 0 closed, 0 open, 12 unknown, 0 info`; `--strict`
+exits 1. Every item is UNKNOWN at `Makefile:971`, `$(eval $(call MAKE_LIB,c))`: the `MAKE_LIB_OBJS` macro it calls
+runs `$(eval $(foreach obj,$(C_OBJS),$(call MAKE_C_LIB,...)))`, which the checker cannot bind to a known set of
+names, and the macro bodies it reaches `-include` generated dependency files. The checker fails closed there rather
+than assume what those lines set.
+
+**The values, from make's database** (section 3). Paths are in the `imx-atf` tree at `af9eb2c`; lines are 1-based.
 
 | Verdict | Item | Got | Closing value | Source (file:line) | Document |
 | --- | --- | --- | --- | --- | --- |
-| CLOSED | `DEBUG` | `0` | `0` | `make_helpers/defaults.mk:73` | [build.md](build.md) `bl31.bin` row ("release build") |
-| INFO | `LOG_LEVEL` | `20` (NOTICE) | none given | `Makefile:143` (the `DEBUG=0` branch of `Makefile:136-144`; 40 when `DEBUG` is not 0) | none |
-| INFO | `ENABLE_ASSERTIONS` | `0` | none given | `Makefile:54` (`:= ${DEBUG}`) | none |
+| meets | `DEBUG` | `0` | `0` | `make_helpers/defaults.mk:73` | [build.md](build.md) `bl31.bin` row |
+| meets | `LOG_LEVEL` | `20` (NOTICE) | 20 or lower | `Makefile:143` (the `DEBUG=0` branch of `Makefile:136-144`; 40 when `DEBUG` is not 0) | architecture.md |
+| does not meet | `ENABLE_ASSERTIONS` | `0` | `1` | `Makefile:54` (`:= ${DEBUG}`) | architecture.md |
+| does not meet | `HARDEN_SLS` | `0` | `1` | `make_helpers/defaults.mk:177` | architecture.md |
+| does not meet | `SEPARATE_CODE_AND_RODATA` | `0` | `1` | `make_helpers/defaults.mk:255` | architecture.md |
 | INFO | `CRASH_REPORTING` | `0` | none given | `bl31/bl31.mk:219` (`:= $(DEBUG)` under `ifndef`, lines 218-220) | none |
-| CLOSED | `SDEI_SUPPORT` | `0` | `0` | `make_helpers/defaults.mk:236` | [Section 4](#4-sdei) |
+| meets | `SDEI_SUPPORT` | `0` | `0` | `make_helpers/defaults.mk:236` | [Section 4](#4-sdei) |
 | INFO | `ENABLE_RUNTIME_INSTRUMENTATION` | `0` | none given | `make_helpers/defaults.mk:101` | none |
 | INFO | `ENABLE_PMF` | `0` | none given | `Makefile:55` (`:= ${ENABLE_RUNTIME_INSTRUMENTATION}`; the default at `defaults.mk:95` is overwritten) | none |
-| INFO | `ENABLE_STACK_PROTECTOR` | `none` | none given | `lib/stack_protector/stack_protector.mk:11` (the `defaults.mk:104` value 0 becomes `none`, so the build passes `-fno-stack-protector`, lines 14-15) | none |
+| does not meet | `ENABLE_STACK_PROTECTOR` | `none` | `strong` | `lib/stack_protector/stack_protector.mk:11` (the `defaults.mk:104` value 0 becomes `none`, so the build passes `-fno-stack-protector`, lines 14-15) | architecture.md |
 | INFO | `BRANCH_PROTECTION` | `0` | none given | `make_helpers/defaults.mk:49` (0 selects `BP_OPTION := none`, `Makefile:284-286`: no PAC, no BTI) | none |
 | INFO | `SPD` | `opteed` | none given | command line (`services/spd/opteed/opteed.mk` is included, `Makefile:255`) | none |
 
-- **OPEN:** none. **UNKNOWN:** none.
-- **Closing values.** Two items have one: `DEBUG=0` (build.md and `scripts/secure-world-build.sh` line 468
-  call BL31 a release build) and `SDEI_SUPPORT=0` (SDEI stays disabled, section 4). The other
-  rows are INFO: the value is reported and no policy is set here. The release build leaves stack protection and
-  branch protection off; whether to turn them on is a build-flag change, outside this report.
+- **Does not meet:** `ENABLE_ASSERTIONS`, `HARDEN_SLS`, `SEPARATE_CODE_AND_RODATA` and `ENABLE_STACK_PROTECTOR`:
+  the build command line sets none of them, so the tree's defaults apply. Were the checker to resolve the tree, these
+  four would be OPEN; setting them is a build-flag change, outside this report.
 - **Platform switches added:** none. `plat/imx/imx9/imx95/platform.mk` has one optional switch,
   `SYS_PWR_FULL_CTRL ?= 0` (line 60), which is not tied to a debug console, a SiP call or a test path. The
   M7, logical-machine and SiP handler sources are listed without a switch (`platform.mk:30-31`, `42-43`), so
@@ -94,14 +107,17 @@ Checker output on the tree above (`SUMMARY tfa-posture: 2 closed, 0 open, 0 unkn
 
 `make -C <tree> PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000
 CROSS_COMPILE=aarch64-none-linux-gnu- BUILD_BASE=<tmp> -p -n bl31`, with the pinned toolchain on `PATH` and a clean
-environment, exited 0. The real `bl31` build was not run. For every item, make's database gives the same value and
-the same origin as the checker:
+environment, exited 0. The real `bl31` build was not run. For every item, make's database gives the value and origin
+below (the source column of section 2); `HARDEN_SLS` and `SEPARATE_CODE_AND_RODATA` were read from the same command
+with the host's make and no cross toolchain, which stops at `Makefile:971` after both are set:
 
 | Item | make value | make origin |
 | --- | --- | --- |
 | `DEBUG` | `0` | `make_helpers/defaults.mk`, line 73 |
 | `LOG_LEVEL` | `20` | `Makefile`, line 143 |
 | `ENABLE_ASSERTIONS` | `0` | `Makefile`, line 54 |
+| `HARDEN_SLS` | `0` | `make_helpers/defaults.mk`, line 177 |
+| `SEPARATE_CODE_AND_RODATA` | `0` | `make_helpers/defaults.mk`, line 255 |
 | `CRASH_REPORTING` | `0` | `bl31/bl31.mk`, line 219 |
 | `SDEI_SUPPORT` | `0` | `make_helpers/defaults.mk`, line 236 |
 | `ENABLE_RUNTIME_INSTRUMENTATION` | `0` | `make_helpers/defaults.mk`, line 101 |
@@ -110,7 +126,7 @@ the same origin as the checker:
 | `BRANCH_PROTECTION` | `0` | `make_helpers/defaults.mk`, line 49 |
 | `SPD` | `opteed` | command line |
 
-Differences: none. The database also gives `ENABLE_PAUTH 0` and `ENABLE_BTI 0` (`arch_features.mk` lines 157 and
+The database also gives `ENABLE_PAUTH 0` and `ENABLE_BTI 0` (`arch_features.mk` lines 157 and
 192) and `BP_OPTION none`, consistent with `BRANCH_PROTECTION 0`.
 
 ## 4. SDEI
