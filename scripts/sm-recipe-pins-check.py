@@ -28,6 +28,7 @@ import hashlib
 import os
 import re
 import sys
+import urllib.parse
 
 PN = "imx-system-manager"
 # Paths at meta-imx rel_imx_6.18.37_2.1.0 (2eb758f), as sm-build-survey.md
@@ -92,6 +93,17 @@ FEP = "FILESEXTRAPATHS"
 # PRIOR in the split search path.
 MARK = "\0"
 PRIOR = object()
+# The apply= values OE's oe.types.boolean reads as yes and as no (any other
+# value is an error).
+APPLY_TRUE = ("yes", "y", "true", "t", "1")
+APPLY_FALSE = ("no", "n", "false", "f", "0")
+# SRC_URI parameters with which OE's patch step skips a patch by date,
+# revision or version, or applies it in another directory or at another
+# strip level.
+PATCH_CONDS = ("mindate", "maxdate", "minrev", "maxrev", "rev", "notrev", "minver", "maxver",
+               "patchdir", "striplevel", "pnum")
+# The extensions OE's patch step decompresses a patch from.
+COMPRESSED = (".gz", ".bz2", ".xz", ".Z")
 
 
 class InputError(Exception):
@@ -246,6 +258,7 @@ class Store:
         self.late = []  # file:line of each SEARCH_VARS operation read while deferring
         self.search = []  # file:line of each SEARCH_VARS operation read
         self.top = None  # the file the caller handed the parser (recipe, bbappend, conf)
+        self.tops = []  # every file the caller handed the parser, in parse order
         self.blind = []  # (why, top, deferring) for each text the parser could not read
         # (name, raw op, raw value, file:line, top, deferring) for every
         # operation on SRC_URI, in any form, in parse order.
@@ -263,6 +276,7 @@ class Store:
         s.late = list(self.late)
         s.search = list(self.search)
         s.top = self.top
+        s.tops = list(self.tops)
         s.blind = list(self.blind)
         s.srcuri = list(self.srcuri)
         return s
@@ -506,6 +520,7 @@ class Parser:
             raise InputError("%s: include depth over 20" % self.trees.show(path))
         if depth == 0:
             store.top = path
+            store.tops.append(path)
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (self.trees.show(path), n)
             if kind == "func":
@@ -774,6 +789,12 @@ def check_layer_override(report, trees, root, parser, conf):
                         verdict = "joins text onto an existing SRC_URI item"
                     elif any(not i.startswith("file://") for i in items):
                         verdict = "adds a SRC_URI item that is not file://"
+                    elif any("${" in i for i in items):
+                        # file://${X} can expand to several items, one of
+                        # them not file://.
+                        verdict = ("adds a SRC_URI item that holds an expansion, which the "
+                                   "check does not resolve here and which can add an item "
+                                   "that is not file://")
                 else:
                     verdict = "sets %s" % base
                 if verdict:
@@ -974,25 +995,98 @@ def locate(trees, name, contributors):
     return copies[0], None
 
 
-def bbappend_patches(trees, path, contributors):
-    """[(file:line, patch path or None, SRC_URI item, None or why the copy
-    BitBake fetches is not established)] for every file:// patch a bbappend
-    adds; contributors as for locate."""
-    here = os.path.dirname(path)
-    out = []
-    for kind, n, text in logical_lines(path):
-        m = ASSIGN.match(text) if kind == "stmt" else None
-        if not m or m.group("name").partition(":")[0] != "SRC_URI":
+def url_parts(item):
+    """(scheme, path, {parameter: value}) of a SRC_URI word as BitBake's
+    decodeurl splits it (scheme None for a word that is no URL; the last of
+    a repeated parameter wins). Raises InputError for a parameter with no
+    value, which BitBake rejects."""
+    scheme, sep, rest = item.partition("://")
+    if not sep:
+        return None, item, {}
+    path, _, params = rest.partition(";")
+    parm = {}
+    for p in params.split(";"):
+        if not p:
             continue
-        val, _ = unquote(m.group("val"))
-        where = "%s:%d" % (trees.show(path), n)
-        for item in val.split():
-            if not item.startswith("file://"):
+        if "=" not in p:
+            raise InputError("its parameter %s has no value, which BitBake rejects" % p)
+        key, _, value = p.partition("=")
+        parm[key] = value
+    return scheme, urllib.parse.unquote(path), parm
+
+
+def patch_applies(path, parm):
+    """(True, None) when OE's patch step applies the fetched file as a
+    patch unchanged, (False, None) when it does not apply it, or (None, why)
+    when the check cannot tell or cannot compare what it applies: an apply=
+    value that is not a boolean, a parameter that makes the patch step skip
+    it by date, revision or version or apply it in another directory or at
+    another strip level, and a compressed patch."""
+    base, ext = os.path.splitext(path)
+    packed = ext in COMPRESSED
+    if packed:
+        ext = os.path.splitext(base)[1]
+    if "apply" in parm:
+        value = parm["apply"].lower()
+        if value in APPLY_FALSE:
+            return False, None
+        if value not in APPLY_TRUE:
+            return None, ("apply=%s is not a value BitBake reads as yes or no" % parm["apply"])
+    elif ext not in (".patch", ".diff"):
+        return False, None
+    conds = [k for k in PATCH_CONDS if k in parm
+             and not (k in ("striplevel", "pnum") and parm[k] == "1")]
+    if conds:
+        return None, ("its %s parameter decides whether or how BitBake applies it, which the "
+                      "check does not evaluate" % ", ".join(k + "=" for k in conds))
+    if packed:
+        return None, ("BitBake applies it decompressed, and the check compares only the bytes "
+                      "of an uncompressed patch")
+    return True, None
+
+
+def bbappend_patches(trees, path, contributors, store):
+    """[(file:line, patch path or None, SRC_URI word, None or why it is not
+    counted)] for every patch BitBake applies that a bbappend adds, in its
+    own text or in a file it requires, includes or inherits (the SRC_URI
+    operations the parser recorded with the bbappend as their top file).
+    Each value is expanded before its words and their parameters are read,
+    as BitBake does; contributors as for locate."""
+    here = os.path.dirname(path)
+    real = os.path.realpath(path)
+    if not any(os.path.realpath(t) == real for t in store.tops):
+        return [(trees.show(path), None, "SRC_URI", "the check did not parse the bbappend "
+                 "for the recipe, so the patches it adds are not known")]
+    out = []
+    for name, op, raw, where, top, late in store.srcuri:
+        if late or top is None or os.path.realpath(top) != real:
+            continue
+        base, _, suffix = name.partition(":")
+        if base != "SRC_URI" or op in ("err", "unset") or "remove" in suffix.split(":"):
+            continue
+        try:
+            words = store.expand(raw, where, ("SRC_URI",)).split()
+        except InputError as e:
+            out.append((where, None, raw.strip(), "the SRC_URI value does not expand, so the "
+                        "patches it adds are not known: %s" % e))
+            continue
+        for item in words:
+            try:
+                scheme, name, parm = url_parts(item)
+            except InputError as e:
+                out.append((where, None, item, str(e)))
                 continue
-            name, _, params = item[len("file://"):].partition(";")
-            if "apply=no" in params.split(";"):
+            if scheme is None:
                 continue
-            if not (name.endswith((".patch", ".diff")) or "apply=yes" in params.split(";")):
+            applies, why = patch_applies(name, parm)
+            if why is not None:
+                out.append((where, None, item, why))
+                continue
+            if not applies:
+                continue
+            if scheme != "file":
+                out.append((where, None, item, "BitBake fetches it over %s://, not from a file "
+                            "the check can hash" % scheme))
                 continue
             dirs = [d for _, tokens, _ in contributors for d in tokens or () if d is not PRIOR]
             dirs += [os.path.join(here, "files"), os.path.join(here, PN)]
@@ -1002,7 +1096,8 @@ def bbappend_patches(trees, path, contributors):
                 raise InputError("%s: file://%s is in no directory the bbappends name (%s)"
                                  % (where, name, ", ".join(trees.show(d) for d in dirs)))
             found, why = locate(trees, name, contributors)
-            out.append((where, found, item, why))
+            out.append((where, found, item, None if why is None else
+                        "the copy BitBake fetches is not established: %s" % why))
     return out
 
 
@@ -1084,21 +1179,15 @@ def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed,
                              "which the check does not resolve" % (store.late[0][1],
                                                                     store.late[0][0])))
     for bba in read:
-        for where, p, item, why in bbappend_patches(trees, bba, contributors):
+        for where, p, word, why in bbappend_patches(trees, bba, contributors, store):
             if why is not None:
                 report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
-                           "the copy BitBake fetches is not established: %s" % (item, where, why))
+                           "%s" % (word, where, why))
                 continue
             if unknown is not None:
                 report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
                            "a SRC_URI:remove the check cannot resolve may take it out (%s)"
                            % (trees.show(p), where, unknown))
-                continue
-            try:
-                word = store.expand(item, where, ("SRC_URI",))
-            except InputError as e:
-                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
-                           "the SRC_URI item does not expand: %s" % (trees.show(p), where, e))
                 continue
             if word in gone:
                 report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "

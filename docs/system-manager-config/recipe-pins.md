@@ -105,7 +105,8 @@ In-tree checks (always run):
     (`SRC_URI:pn-imx-system-manager:append`); a `SRC_URI` addition that joins onto an existing
     item (an `:append` or `.=` whose value does not start with a space, a `:prepend` or `=.`
     whose value does not end with one); a `SRC_URI` addition carrying anything other than local
-    files (the `file` fetcher); an `unset` of any of these variables; the old override syntax
+    files (the `file` fetcher), or an item holding a `${...}` the check does not expand there
+    (a `file` item whose path is `${X}` can expand to several items); an `unset` of any of these variables; the old override syntax
     (`SRC_URI_append`, `SRCREV_append`) on any of them; an anonymous python function.
 
   The same rules hold for the files the layer's `imx-system-manager` files include or inherit,
@@ -139,6 +140,15 @@ In-tree checks (always run):
   name. Any other bbappend gets an INFO saying its patches are not counted as carried; with
   `--tree-only` the recipe's version is not known, so a versioned bbappend never counts there.
   A patch that a `SRC_URI:remove` takes out (above) is not counted either.
+  The patches a bbappend adds are its `SRC_URI` additions and those of every file it requires,
+  includes or inherits, as the recipe store parsed them; a deferred class's additions do not
+  count. Each value is expanded before its words and their parameters are read, as BitBake reads
+  them. A word is a patch when OE's patch step applies it: `apply=` read as a boolean (`yes`,
+  `y`, `true`, `t`, `1`; `no`, `n`, `false`, `f`, `0`; any case), else a `.patch` or `.diff`
+  name. A patch is not counted, with an INFO, when its value does not expand, its `apply=` is
+  not a boolean, a parameter has no value, it has a `mindate`, `maxdate`, `minrev`, `maxrev`,
+  `rev`, `notrev`, `minver`, `maxver` or `patchdir` parameter or a strip level other than 1,
+  it is compressed, or a fetcher other than `file` fetches it.
   A patch counts only when its `SRC_URI` item is a word of the final `SRC_URI`, resolved from
   every operation the recipe store reads in parse order: `=`, `?=`, `??=`, `+=`, `=+`, `.=`,
   `=.` and `unset`, then every `:prepend` and `:append` (BitBake adds no space, so one that does
