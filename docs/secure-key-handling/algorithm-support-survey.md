@@ -160,7 +160,7 @@ This section is input to #97 (key hierarchy). It recommends; the owner decides (
 | Avoid | RSA (large keys, and i.MX 95 support *not confirmed in public sources*), SM2/SM3/SM4 (no project need), HMAC (not supported on the i.MX 95, S2) | S1, S2 |
 
 **What go-xkms decides, and what this project decides.** go-xkms defines the
-xkmsd-to-device wire protocol (`hsm-device-protocol`, go-xkms #1521, still open), and with
+xkmsd-to-device wire protocol (`hsm-device-protocol`, go-xkms #1521 (GitHub #1573), still open), and with
 it the set of algorithms the device must expose to xkmsd (S9). go-xkms also leaves the
 algorithm of a signing key to configuration, never hard-coding it (S9 `transparency-log`
 row). Which algorithms the enclave holds, and so which keys stay in hardware, is decided in

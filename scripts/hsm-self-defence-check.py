@@ -30,7 +30,7 @@ FOLDER = "[hsm-self-defence/](hsm-self-defence/README.md)"
 # What the row says, phrase by phrase (docs/SPEC.md, Features).
 PHRASES = [
     "The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` "
-    "stay blocked until those rows land (owner rulings 1243 and 1244, #26), and "
+    "stay blocked until those rows land (owner rulings 1243 and 1244, #26; #284, #297, #307, #311, #362), and "
     "`make hsm-self-defence-check` refuses any build of them.",
     "The HSM device side of the tamper response",
     "trusted-firmware's `hsm-self-defence` row enforces on the Cortex-M7",

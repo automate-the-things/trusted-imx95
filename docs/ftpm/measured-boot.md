@@ -1,0 +1,189 @@
+# ftpm — measured boot at the pinned sources
+
+> **Status: PROPOSED** · Scope: which boot stage of the FRDM-IMX95-PRO image can put a measurement into the fTPM's PCRs, read at the pinned public sources · Last verified: 2026-11-30
+
+This page answers the "unconfirmed" cells of the [README's measured-boot table](README.md#measured-boot)
+from source. It reads code only: nothing here was run on the board, no flag
+was changed and no gap is closed. A finding that only the board can settle is
+marked **unconfirmed (board)**. Each "what closing this gap would take" is an
+option for [owner question 6](README.md#open-questions-for-the-owner), not a
+decision. `CFG_TA_MEASURED_BOOT` stays off ([build.md](build.md#measured-boot-gaps)).
+
+## Sources
+
+Read from shallow fetches of the pinned commits (not copied; cited only as
+repository, commit and file:line).
+
+| Component | Repository | Commit | Pinned by |
+|-----------|------------|--------|-----------|
+| Machine and recipes | nxp-imx/meta-imx | `2eb758f` | `secure-world/bsp.lock` `META_IMX_COMMIT` |
+| Machine include | Freescale/meta-freescale | `ca31f33` | `platform-image/manifest.lock` |
+| U-Boot (SPL and proper) | nxp-imx/uboot-imx | `bb41975` | meta-imx `meta-imx-bsp/recipes-bsp/u-boot/u-boot-imx-common_2026.04.inc:8-11` |
+| Boot container | nxp-imx/imx-mkimage | `b1f801d` | meta-imx `meta-imx-bsp/recipes-bsp/imx-mkimage/imx-mkimage_git.inc:8-10` |
+| TF-A BL31 | nxp-imx/imx-atf | `af9eb2c` | `secure-world/bsp.lock` `TFA_COMMIT` |
+| OP-TEE OS | nxp-imx/imx-optee-os | `99f4089` | `secure-world/bsp.lock` `OPTEE_COMMIT` |
+| fTPM TA | OP-TEE/optee_ftpm | `a09269b` | `secure-world/bsp.lock` `FTPM_COMMIT` |
+| Linux | nxp-imx/linux-imx | `6e694ed` | meta-imx `meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:22,24` |
+| System Manager | nxp-imx/imx-sm | `eec2328` | `system-manager/sm.lock` |
+
+## Boot flow
+
+The machine is `imx95-19x19-lpddr5-frdm-pro` (meta-imx
+`conf/machine/imx95-19x19-lpddr5-frdm-pro.conf:9` requires meta-freescale's
+`imx95-evk.inc`; `:28` sets `UBOOT_CONFIG_BASENAME`, `:30-35`
+`IMXBOOT_TARGETS`). meta-freescale `conf/machine/include/imx95-evk.inc:18` sets
+`SPL_BINARY` to `spl/u-boot-spl.bin`, and `:42-47` make the SD targets
+`flash_all flash_a55`. meta-imx `recipes-bsp/imx-mkimage/imx-boot_1.0.bb:474-485`
+makes the first target the deployed `imx-boot`, so the image boots `flash_all`.
+
+imx-mkimage `iMX95/soc.mak:441-446` builds `flash_all` as two containers. The
+first holds the enclave firmware (AHAB), OEI, the System Manager (`-m33`), the
+Cortex-M7 image (`-m7`) and U-Boot SPL on the A55 (`-ap`, `:50`). The second
+(`u-boot-atf-container.img`, `:287-311`) holds `bl31.bin`, U-Boot and `tee.bin`
+(`:63`). uboot-imx `configs/imx95_19x19_frdm_pro_defconfig:32` sets `CONFIG_SPL=y`
+and `:50` `CONFIG_SPL_LOAD_IMX_CONTAINER=y`.
+
+**Answer:** U-Boot SPL runs before BL31 and loads BL31, OP-TEE and U-Boot
+from the second container. There is no TF-A BL2 on this board. The README's
+stage 3 is confirmed from source; that the deployed binary is this build is
+**unconfirmed (board)** (the boot banner shows it).
+
+## Boot ROM and enclave
+
+**Finding:** no public source. The ROM and the enclave authenticate the first
+container (RM00284 §3.12, as the README cites); they write no TCG event log
+that any later stage reads.
+
+**Closing it:** nothing in this tree can. Whether the enclave exposes image
+hashes a later stage could log is a vendor question, **unconfirmed (board)**.
+
+## System Manager
+
+**Finding:** imx-sm `eec2328` has no event log, PCR or measured-boot code in
+`sm/`, `boards/` or `configs/` (its "TPM" names are the timer/PWM block). It
+measures nothing and nothing measures it.
+
+**Closing it:** a later stage would have to log the SM image hash; the only
+stage that sees the container is the ROM and enclave flow above. Vendor work,
+**unconfirmed (board)**.
+
+## Cortex-M7 image
+
+**Finding:** the M7 image sits in `flash_all`'s first container
+(`iMX95/soc.mak:441-445`), loaded by the ROM and enclave flow, not by any stage
+that measures. No stage logs it.
+
+**Closing it:** as for the System Manager; or drop the M7 from the boot image
+(`flash_a55`, `soc.mak:391-395`), a separate owner decision.
+
+## U-Boot SPL
+
+**Finding:** the defconfig has no TPM, TEE, `MEASURED_BOOT` or hash-log option;
+SPL loads BL31, OP-TEE and U-Boot and records nothing about them.
+
+**Closing it:** SPL would need a measuring loader that writes an event log and
+a `tpm_event_log` node into the device tree it hands OP-TEE. U-Boot has no
+such SPL feature for this container format: port work in the vendor tree.
+
+## TF-A BL31
+
+**Finding:** imx-atf `af9eb2c` builds no measured boot for i.MX 95.
+`make_helpers/defaults.mk:199` sets `MEASURED_BOOT := 0` and `plat/imx/imx9`
+has no event-log or measurement code. TF-A measures in its loaders (BL1/BL2);
+the i.MX 8M port does so in BL2 only (`plat/imx/imx8m/imx8m_measured_boot.c:37`,
+`:53-55`; `imx8m_dyn_cfg_helpers.c:64-79` adds the `arm,tpm_event_log` node).
+BL31 here loads nothing: `plat/imx/imx9/common/imx9_bl31_setup.c:62` and `:70`
+jump to fixed addresses, and `:82-84` zero the device-tree overlay area at
+`BL32_FDT_OVERLAY_ADDR` and pass it to OP-TEE, which
+`services/spd/opteed/opteed_main.c:228-232` hands over as OP-TEE's DT. No event
+log is placed there.
+
+**Closing it:** either port a BL2 with measured boot (the imx8m pattern) so it
+measures BL31, OP-TEE and U-Boot and writes the log and its node; or put the
+same measurement into SPL (above). Both are port work on vendor code and an
+owner decision on boot-chain changes.
+
+## OP-TEE OS and early TAs
+
+**Finding:** imx-optee-os `99f4089` can only forward a log, and does not here.
+`mk/config.mk:829` sets `CFG_CORE_TPM_EVENT_LOG ?= n` and nothing in `plat-imx`
+sets it; `core/kernel/sub.mk:33` builds `tpm.c` only with it. When on,
+`core/kernel/tpm.c:27-82` reads `tpm_event_log_addr` and `tpm_event_log_size`
+from an `arm,tpm_event_log` node, `core/arch/arm/kernel/boot.c:1017-1022` maps
+it from the external DT, and `core/pta/system.c:313` serves it as
+`PTA_SYSTEM_GET_TPM_EVENT_LOG`. OP-TEE measures neither itself nor its early
+TAs: no PCR or measurement code in `core/kernel`, `core/pta`, `core/tee` or
+`core/arch/arm/kernel`.
+
+**Closing it:** `CFG_CORE_TPM_EVENT_LOG=y` in the OP-TEE flags, useful only once
+a stage before it (SPL or a BL2) writes the log and the node. A measurement of
+OP-TEE itself has to come from that earlier stage.
+
+## fTPM TA
+
+**Finding:** optee_ftpm `a09269b` replays a log only with
+`CFG_TA_MEASURED_BOOT=y` (`sub.mk:101-107`). Then `fTPM.c:233-246` asks the
+system PTA for the log (`:99-120`) and `platform/fTPM_event_log.c:168-207`
+extends each event into the PCR it names, once per boot (`:24`). Off, as here,
+every PCR starts at its reset value.
+
+**Closing it:** set `CFG_TA_MEASURED_BOOT=y` after OP-TEE forwards a log; on
+its own it replays nothing. The flag is owner question 6.
+
+## U-Boot proper
+
+**Finding:** uboot-imx `bb41975`'s `imx95_19x19_frdm_pro_defconfig` sets no
+TPM, TEE, OP-TEE, RPMB, EFI loader, `MEASURED_BOOT` or TCG2 option, and the
+i.MX 9 Kconfig selects none. The fTPM driver needs `TEE`, `OPTEE` and `TPM_V2`
+(`drivers/tpm/Kconfig:179-181`) and a `microsoft,ftpm` node
+(`drivers/tpm/tpm2_ftpm_tee.c:241`); no i.MX device tree in this U-Boot has
+one. U-Boot's OP-TEE supplicant serves no REE FS
+(`drivers/tee/optee/supplicant.c:85-86`), only RPMB (`:89`, built with
+`SUPPORT_EMMC_RPMB`, `drivers/tee/optee/Makefile:6`). With the NV on REE FS the
+TA's NV setup fails and the TA panics at creation (optee_ftpm
+`fTPM.c:167-168`), so U-Boot cannot open the fTPM. This answers the README's
+stage 6: the BSP does not build the driver.
+
+**Closing it:** a U-Boot defconfig fragment (`TEE`, `OPTEE`, `TPM_V2`,
+`TPM2_FTPM_TEE`, `MEASURED_BOOT` or `EFI_TCG2_PROTOCOL`, `SUPPORT_EMMC_RPMB`),
+the `microsoft,ftpm` node, and the NV on RPMB (`rpmb`, owner ruling 1234),
+which needs the RPMB key programmed: a permanent hardware change that needs
+explicit owner approval. Under `reefs` this gap cannot close.
+
+## Linux kernel and initramfs
+
+**Finding:** linux-imx `6e694ed` reads a firmware event log from ACPI, EFI or a
+DT property (`drivers/char/tpm/eventlog/common.c:76-95`): `of.c:64` wants
+`linux,sml-base` on the TPM's DT node, `efi.c:32` an EFI TCG2 log table. Only
+with one does `common.c:115-137` create `binary_bios_measurements`. Neither is
+produced here (no EFI TCG2 in U-Boot, no fTPM DT node). The kernel and
+initramfs are measured by no stage. Whether the fTPM's TEE-bus device carries
+a DT node at all is **unconfirmed (board)**: `ls /sys/kernel/security/tpm0/`.
+
+**Closing it:** U-Boot measures the kernel and initramfs and hands the log on
+(EFI TCG2, or `linux,sml-base` in the DT), which needs the U-Boot item above.
+
+## Linux user space (IMA)
+
+**Finding:** IMA runs in TPM-bypass and never extends PCR 10; traced in
+[ima.md](../hsm-self-defence/ima.md#init-order-ima-starts-before-the-firmware-tpm-exists).
+
+**Closing it:** that page's options (a) to (d). Not repeated here.
+
+## Summary
+
+| Stage | Extends fTPM PCRs at the pins? | What closing it would take | Owner decision |
+|-------|-------------------------------|----------------------------|----------------|
+| Boot ROM, enclave | No log; **unconfirmed (board)** | Vendor question | Vendor |
+| System Manager | No | A later stage logs it; vendor work | Vendor |
+| Cortex-M7 image | No | As SM, or drop M7 (`flash_a55`) | Yes |
+| U-Boot SPL | No | Measuring loader + event log + DT node; port work | Yes |
+| TF-A BL31 | No (`MEASURED_BOOT := 0`, no BL2) | BL2 port or SPL measurement | Yes |
+| OP-TEE OS, early TAs | No; forwarding off | `CFG_CORE_TPM_EVENT_LOG=y` after a producer exists | Q6 |
+| fTPM TA | Replay off | `CFG_TA_MEASURED_BOOT=y` after the above | Q6 |
+| U-Boot proper | No driver; impossible under `reefs` | Defconfig fragment, DT node, RPMB NV | Yes (RPMB key is permanent) |
+| Linux kernel, initramfs | No log | U-Boot measures and hands on a log | Follows U-Boot |
+| Linux user space (IMA) | No (TPM-bypass) | [ima.md](../hsm-self-defence/ima.md) options | Yes |
+
+Board-only: that the deployed boot image is this build, what the enclave
+records, and whether the fTPM device carries a DT node.

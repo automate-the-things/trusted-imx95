@@ -19,7 +19,6 @@ nothing here runs, scripts or authorises one.
 |----|--------|----------|
 | S-rows | [boot-media-survey.md](boot-media-survey.md), section 1 (S1 to S11) and the sections cited per row | `flash.bin` offsets, the U-Boot environment, `uuu` behaviour |
 | F | [docs/ftpm/README.md](../ftpm/README.md) | RPMB and the REE file system as the fTPM's NV |
-| R | [rpmb-survey.md](../secure-key-handling/rpmb-survey.md) | The RPMB key: one-time, irreversible |
 | W | `platform-image/files/wic/trusted-imx95.wks.in` on main: part lines 48 to 52, `bootloader` line 54 | The user-area partitions: order, alignment, size, GPT name and identifiers |
 | P | `scripts/platform-image-wic-layout.py plan`: the W parts placed with the rules of wic 5974ade (the standalone wic OE-core 5d1aa5c pins in `meta/recipes-support/wic/wic_0.3.0.bb` line 7); the script's header cites the file and lines of each rule (W1 to W8) | Computed starts and ends in the user area, and the overlap result |
 | M1 | meta-freescale ca31f33 `conf/machine/include/imx95-evk.inc` line 56, which meta-imx 2eb758f `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf` line 9 requires | `IMX_BOOT_SEEK` = 32 (KiB), the `--align` of the wks `u-boot` part |

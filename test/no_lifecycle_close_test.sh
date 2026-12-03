@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The repository never closes the device life cycle (owner ruling 1234: the life
-# cycle closes only at the provisioning station, never on a development board).
+# The repository never closes the device life cycle (the life cycle closes only at
+# the provisioning station, never on a development board).
 # This test fails if any script, make target or workflow runs an OEM-close or
 # life-cycle-change command, the enclave's forward-life-cycle message, or a fuse
 # write. It reads files only; it runs none of them and touches no device.
@@ -38,8 +38,7 @@ PATTERNS=(
   'ahab_close'
   'close[-_ ]?life[-_ ]?cycle'
   'lc[-_ ]?(close|forward|change|transition)'
-  # The enclave library's life-cycle-changing call and its types, as named in the
-  # decommission and failure surveys: hsm_lc_update, hsm_lc_update.h, HsmLcUpdate,
+  # The enclave library's life-cycle-changing call and its types: hsm_lc_update, hsm_lc_update.h, HsmLcUpdate,
   # hsm_lc_new_state_t, and a wrapper's lc_update (not "calc update").
   'hsm[-_ ]?lc[-_ ]?(update|new[-_ ]?state|change)'
   '(^|[^[:alpha:]])lc[-_ ]?update'
@@ -58,15 +57,13 @@ PATTERNS=(
   'ahab_lock'
   'ahab_return_lifecycle'
   'oem[-_ ]?lock'
-  # Found by test/okp_guard_coverage_test.sh (slice 176-okp-s6): the enclave's
-  # write-fuse service (fuse-map-survey.md), the signed field-return request
-  # (public-flow-survey.md) and U-Boot's ele_message console command, which sends
-  # any enclave message (public-flow-survey.md).
+  # Found by test/okp_guard_coverage_test.sh: the enclave's write-fuse service
+  # (RM00284), the signed field-return request and U-Boot's ele_message console
+  # command, which sends any enclave message.
   '(^|[^[:alpha:]])fuse_prog'
   'return[-_ ]?life[-_ ]?cycle'
   "(^|[[:space:];&|(])ele_message([[:space:]]|\$)"
-  # SPSDK nxpfuses programs a whole fuse configuration (fuse-map-survey.md, sources
-  # table: whole-configuration fuse programming); the survey shows no read-only
+  # SPSDK nxpfuses programs a whole fuse configuration and has no read-only
   # subcommand that cannot write, so any use is flagged (sudo, path, env prefix,
   # python -m spsdk.apps.nxpfuses, continuations all contain the word).
   'nxpfuses'
@@ -333,7 +330,7 @@ for fx in \
   else bad "benign fixture was flagged: $name"; fi
 done
 
-# Slice 176-okp-s5 fixtures: the enclave library's life-cycle-changing call in its
+# Enclave library fixtures: the enclave library's life-cycle-changing call in its
 # documented spellings, each alone in its own scratch tree, command on line 2.
 i=0
 for fx in \
@@ -368,7 +365,7 @@ for fx in \
   else bad "benign enclave fixture was flagged: $name"; fi
 done
 
-# Slice 176-okp-s6 fixtures: spellings the survey-to-guard coverage check found.
+# Coverage fixtures: spellings the document-to-guard coverage check found.
 i=0
 for fx in \
   'fuse_prog call|err = fuse_prog(bank, word, val);' \
