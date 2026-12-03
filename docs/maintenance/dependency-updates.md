@@ -55,7 +55,8 @@ To raise a dependency of a source tool (as `GITLEAKS_COMPRESS`, `GITLEAKS_XCRYPT
 2. Keep a name that appears in both files at one version and one hash set; `make pins-check` fails (rule h) when they differ.
 3. Every requirement has at least one hash and no name repeats within a file (rule g).
 4. Upgrading SPSDK itself is a reviewed PR, as the header of `requirements.txt` says: re-resolve, re-hash, and run the `ahab_*` tests, which install the closure into the venv cache with `--require-hashes`.
-5. Run `make pins-check`, `make build`, `make lint`, `make test`.
+5. A pin may override an SPSDK cap only when the capped releases have a fixed vulnerability and no SPSDK release allows the fix; the header of `requirements.txt` names each override (now `cryptography` and `filelock`). `scripts/ahab/spsdk-venv.sh` installs the lock with `--no-deps` and fails unless `pip check` reports nothing but SPSDK's cap on an overridden package, so add the name there too. Remove both when SPSDK allows the fixed version.
+6. Run `make pins-check`, `make build`, `make lint`, `make test`.
 
 ## A workflow action
 

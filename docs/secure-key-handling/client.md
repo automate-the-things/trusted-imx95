@@ -69,7 +69,7 @@ rollback-protected ([below](#delete-is-never-rollback-protected-a-gap-for-the-ow
 **The call fails, and the command exits nonzero, whenever the update is not what was asked for:** a counter warning
 (`HSM_KEY_STORE_COUNTER`: accepted, counter not advanced, so the prior blob can still be replayed;
 [architecture.md](architecture.md#key-store-rollback-protection)), a missing strict acknowledgement, or a send of both
-flags that is not rollback-protected (counter not acknowledged, or the split not confirmed). The commit state is still
+flags that is not rollback-protected (counter not acknowledged, or the split not configured). The commit state is still
 returned and printed (`generate failed (...)` or `delete failed (...)`: the operation ran on the device), so the diagnostic is kept. **Strict mode fails closed (owner, Q2 option
 (c)):** a generate returns an error and releases no key handle unless the counter flag was sent and acknowledged; a
 strict-only generate, or one whose counter acknowledgement failed or is absent (always so through the shipped
@@ -77,7 +77,7 @@ library), returns key id 0 and the command prints `generate failed (...): a key 
 and no key handle is released without the counter acknowledgement: the key store may hold an unnamed key; reconcile the
 key store; <reason>`.
 The enclave may still hold the key, unnamed. Only when the counter was acknowledged but the update was refused (a
-counter warning, or the split not confirmed) is the identifier returned with the failure and printed
+counter warning, or the split not configured) is the identifier returned with the failure and printed
 (`generate failed (...): key N created but NOT rollback-protected: reconcile or delete it; <reason>`) so it can be reconciled or deleted, not presented as a protected
 key. A strict-only send (a delete) does **not** succeed:
 `ele_delete_key` returns failure unless the counter is acknowledged, which the binding never reports (the fail-closed rule). The
@@ -124,7 +124,7 @@ normal child exit) is anything but unknown. `ELE_NOT_COMMITTED` stays for failur
 the message in `src/common/sab_msg/sab_key_generate.c` and `src/common/sab_msg/sab_delete_key.c` and send it through
 `src/common/sab_msg/sab_process_msg.c:process_sab_msg`; the sign runs through `src/common/hsm_api/hsm_sign_gen.c`.
 
-*What a dispatched message whose reply is lost, short or malformed returns* (traced by lane 162-skh-next2 on the
+*What a dispatched message whose reply is lost, short or malformed returns* (traced on the
 fetched tree, SHA-256 matching `ele-lib.lock`; paths relative to `src/common/` unless given in full). Key generate,
 delete and signature generate are not in the v2 error-handling list (`sab_msg/sab_process_msg.c:105-157`), so they take
 the legacy path:
@@ -175,8 +175,8 @@ section is the one statement of it, and the other sections link here.
 **What the pinned library cannot show.** At the pinned commit, a success-tagged reply that carries a warning rating is
 mapped to `HSM_NO_ERROR`: `hsm_api/hsm_utils.c:24-48` logs the rating (counter-warning rating 0x10 included) and
 `:223-224` takes that branch for a success-tagged reply, so `:228` returns `HSM_NO_ERROR` (the ELE map,
-`src/plat/ele/include/plat_err_def.h:289`, names success rating 0x10 `HSM_KEY_STORE_COUNTER`; second reading,
-lane 162-skh-next2). No reply field exposes the counter acknowledgement, and the library's delete
+`src/plat/ele/include/plat_err_def.h:289`, names success rating 0x10 `HSM_KEY_STORE_COUNTER`; read
+twice). No reply field exposes the counter acknowledgement, and the library's delete
 has no counter flag. So `fill_ack` (`ele_hsm_backend.c`) never sets `counter_acked`, and `HSM_NO_ERROR` is not taken as
 the acknowledgement.
 
@@ -245,19 +245,74 @@ binding does not.
 **The counter flag is never reported acknowledged (fail closed, decided).** The library cannot show the counter
 acknowledgement, so the backend reports no operation rollback-protected; see
 [Fail-closed rule](#fail-closed-rule).
-The counter split cannot be read through these calls, so the backend reports it configured only when the caller sets
-`counter_split_confirmed` after confirming it on the device. It is false by default, so nothing is reported
-rollback-protected on an unconfirmed split.
+**The counter split is read from the device, never taken from the caller (issue #230).** This is the client's side of
+the SPEC `secure-key-handling` requirement that a key update or deletion counts as rollback-protected only when the
+enclave acknowledges both the strict-operation flag and the monotonic-counter flag. Without a configured counter split
+the enclave applies no rollback protection, so the split is checked on every generate and delete.
+
+- The read. In each generate or delete, the forked child (`op_child`) calls `hsm_dev_mono_counter` right after the
+  session opens and before the key store opens: `if (rq->kind != OP_SIGN) split = read_split(sess);`. The argument
+  structure is zeroed by the backend (`memset(&a, 0, sizeof(a));` in `read_split`), and nothing the caller passes
+  reaches it. A sign makes no read.
+- The comparison. `read_split` returns `false` when `hsm_dev_mono_counter(sess, &a) != HSM_NO_ERROR`, and otherwise
+  `a.warning == 0 && a.ele_hsm_fuse_word != 0`. The split is configured only when the read returns `HSM_NO_ERROR`, the
+  reply carries no warning rating, and the ELE HSM has at least one fuse word. A failed read, a read that gives the ELE
+  HSM no fuse word, and a success-tagged reply with a warning rating (which the library returns as `HSM_NO_ERROR` with
+  the counts copied, see the trace below) all count as not configured (fail closed).
+- Generate, the failure condition. `if (rq->kind == OP_GEN && !split)` the child closes the session and returns before
+  the started marker (status -1, not started): no key store opens and no generate call is made. `ele_client` exits 1
+  with `ele_client: failed`, whatever `--split-confirmed` says.
+- Delete. The delete still runs; `fill_ack` records `ack->split_configured = split;` and, as for every update,
+  `ack->counter_acked = false;`. `ele_client` exits 1 with `ele_client: delete failed (committed-not-rollback-protected):
+  key <id> deleted but NOT rollback-protected: the old key-store state may be replayable; reconcile the key store;`
+  followed by the fail-closed reason.
+
+The backend test (`isolation`) drives each not-configured answer of the test double (no ELE HSM word, a failed read,
+a warning rating) and checks that a generate is refused with only `open_session`, `dev_mono_counter` and
+`close_session` called, and that a delete reports `split_configured` false.
+
+*Fuse safety: the zero-argument call is a read (vendor trace, pinned commit
+`463845060a79dd9a6d39db3b3d8dff60225b9dfd`, 1-based lines, citations only).* The trace below covers the library. The
+firmware is not public, so the firmware side rests on the API's own documentation.
+
+- API, `src/common/hsm_api/hsm_dev_mono_counter.c:15-71`. A nonzero count sum with any count at 0 and no `enforce_fuse`
+  is refused in the library (`:38-50`); an all-zero structure passes that check. The call sends
+  `ROM_DEV_MONO_COUNTER_REQ` (`:52-57`; 0xC9 in `src/common/include/sab_msg_def.h:135`). It stores the reply rating in
+  `warning` (`:59`) and returns an error for a library failure or an error rating (`:60-66`). The header documents the
+  call as partitioning the counter fuse words, issued once per device (`include/hsm/internal/hsm_dev_mono_counter.h:37-39`).
+  It documents a nil configuration (all counts 0) as a read that succeeds on a provisioned device and fails when no
+  configuration exists (`:48-50`). Without a configuration, counter operations warn and apply no rollback protection
+  (`:40-41`).
+- Request builder, `src/common/sab_msg/sab_dev_mono_counter.c:16-32`. It copies exactly the three 8-bit counts into
+  the message (`:24-26`). `enforce_fuse` is never sent, and the message holds only the three counts and a reserved
+  byte (`src/common/sab_msg/include/sab_dev_mono_counter.h:11-17`). The command buffer is zeroed before the builder
+  runs (`src/common/sab_msg/sab_process_msg.c:174`), so a zero-argument call sends a message whose every count is 0.
+  The handler is registered for `ROM_DEV_MONO_COUNTER_REQ` (`src/common/sab_msg/sab_init_proc_msg.c:323-328`), and
+  the message exists on the ELE platform only (`src/plat/ele/sab_msg.def:74`).
+- Response handler, `src/common/sab_msg/sab_dev_mono_counter.c:34-54`. On a failure status it returns without touching
+  the counts (`:46-47`), so they stay 0 and the split reads as not configured. Otherwise it copies the three 8-bit
+  counts from the reply (`:49-51`; reply layout `sab_dev_mono_counter.h:19-26`). The backend tests `ele_hsm_fuse_word`
+  for nonzero, which is the decoding the library gives, and `warning` for 0.
+- NXP's own read in the library's tests is the same zero structure (`test/common/test_dev_mono_counter.c:42-55`).
+
+**Read-only, as far as the public source shows.** Nothing in the library turns a zero-argument call into a
+configuration, and the only documented meaning of an all-zero request is a read. Whether the ROM ever programs fuses
+on an all-zero request is firmware behaviour, and the public tree says only that it does not. The backend never sets
+an argument. The test double counts any nonzero field, `warning` included. The backend test drives generate, delete
+and sign across every request-flag set, the operator assertion and every device answer, and checks that only the
+all-zero form reaches the call, once per generate or delete and never on a sign (`read_form_only`). Every test checks
+that no call carried a nonzero field. Nothing here is run on a board.
 
 **The `ele_client` command** (`ele_client [--split-confirmed] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> |
-del <key-id>`) is the front end of this backend; it widens the row beyond the host stub, at the coordinator's resume brief
-2. The nonce is an access credential for the key store, so it is read from a file
+del <key-id>`) is the front end of this backend; it widens the row beyond the host stub. The nonce is an access credential for the key store, so it is read from a file
 descriptor (`3<nonce-file`; a terminal is refused) and never from the arguments, where a process listing would show
 it. Every number (store id, descriptor, key id) is parsed strictly (decimal or `0x` hex, no sign, no space, no
 trailing character, at most `UINT32_MAX`) and the whole command line is checked before any HSM service is opened, so
-`del 4294967297` is refused rather than truncated to key 1. `--split-confirmed` is the caller's statement that the
-counter split is configured on the device; without it nothing is rollback-protected, and generate is refused before any
-HSM call is made (a test asserts zero generate calls on the double).
+`del 4294967297` is refused rather than truncated to key 1. `--split-confirmed` is the operator's assertion that the
+counter split is configured. It is recorded (`operator_split_asserted`) but never sets `split_configured`, which comes
+from the device read above. Without the flag, generate is refused before any HSM call is made (a test asserts zero
+generate calls on the double). With the flag and a device split that is not configured or cannot be read, generate
+still fails (tests over the success double and over the shipped backend).
 
 **The message to sign** comes from a file descriptor too (`sign <key-id> <msg-fd>`, e.g. `6<msg-file`), never from the
 arguments. The descriptor follows the nonce's rules: at most 1023, and it must differ from `<nonce-fd>`. A terminal
@@ -384,18 +439,15 @@ against it.
 outside the checkout) and runs the backend tests with `REQUIRE_ELE_SRC=1`, so a missing source fails and is not
 skipped. It needs network and is not in CI; `make test` still skips the backend test when `ELE_SRC` is unset.
 
-A lane whose read tools only open paths inside the worktree cannot use `--work` for that, because the script refuses a
-work dir inside the checkout. The method that worked there is the same fetch done by hand into the git-ignored
-`out/ele162/src`: `git init` a scratch directory outside the clone, `git fetch --depth 1` the upstream URL for the
-commit above, check that `git rev-parse FETCH_HEAD` prints that commit, pipe `git archive --format=tar FETCH_HEAD`
-through `sha256sum` and stop unless it prints the digest above, then `tar -xf` it into `out/ele162/src`. Nothing under
-`out/` is committed. That tree passes `ELE_SRC=out/ele162/src REQUIRE_ELE_SRC=1 bash test/ele_client_test.sh`. To read
-it there, `Read` and `find_symbol` refuse it; `search_for_pattern` with `skip_ignored_files` false and
-`relative_path` set to the file works, with context lines.
+To keep the source inside the checkout, where `--work` is refused, the same fetch can be done by hand into the
+git-ignored `out/ele-src`: `git init` a scratch directory outside the clone, `git fetch --depth 1` the upstream URL for
+the commit above, check that `git rev-parse FETCH_HEAD` prints that commit, pipe `git archive --format=tar FETCH_HEAD`
+through `sha256sum` and stop unless it prints the digest above, then `tar -xf` it into `out/ele-src`. Nothing under
+`out/` is committed. That tree passes `ELE_SRC=out/ele-src REQUIRE_ELE_SRC=1 bash test/ele_client_test.sh`.
 
-**Third reading (lane 162-skh-fix-r4).** In the tree above (digest matched), the three items were read again; line
-numbers are 1-based at the pinned commit, paths as in the table below. "Twice" means two separate searches of the
-lines in this lane.
+**Third reading.** In a tree fetched as above (digest matched), the three items were read again; line numbers are
+1-based at the pinned commit, paths as in the table below. "Twice" means two separate searches of the lines in this
+reading.
 
 - *PSA argument semantics.* The PSA build accepts a null `key_identifier` and checks only that `args` is set
   (`hsm_api/hsm_key_generate.c:32-34`). The request copies `flags`, `key_type` and `key_group`
@@ -415,8 +467,8 @@ lines in this lane.
   zeroes it before use (`:174`), has the message builder fill it (`:216`; the key-store builder copies the nonce at
   `sab_msg/sab_key_store.c:32`), and sends it (`:268`). A search for `memset` in the file finds no wipe after the
   send; the function returns at `:368`, so the stack copy is left to be overwritten. Each line was read once in
-  this lane; the earlier "read twice" mark on the table row stands from lane 162-skh-next2. The backend therefore runs each call in a child process and
-  erases its own nonce (the table row below).
+  this reading; the "read twice" mark on the table row stands from the second reading. The backend therefore runs each
+  call in a child process and erases its own nonce (the table row below).
 
 Nothing in these three readings contradicts a row of the table below.
 
@@ -424,7 +476,7 @@ Nothing in these three readings contradicts a row of the table below.
 
 Paths are in the pinned tree (`ele-lib.lock`), under `src/common/` unless stated; line numbers are 1-based and were
 re-checked against the fetched source. Nothing here is copied from it. "Provisional" means the source does not settle it
-and only the board can. "Read twice" means a second reader (lane 162-skh-next2) re-read the row in a tree fetched by
+and only the board can. "Read twice" means a second, separate reading re-read the row in a tree fetched by
 `scripts/ele-lib-build.sh --src-only`, whose archive SHA-256 matched `ELE_ARCHIVE_SHA256` in `ele-lib.lock`.
 
 | Behaviour the backend assumes | Where in the pinned source | Status |
@@ -433,7 +485,7 @@ and only the board can. "Read twice" means a second reader (lane 162-skh-next2) 
 | A success-tagged response with a warning rating maps to `HSM_NO_ERROR` (the warning is only logged), so a counter warning on a success-tagged reply is invisible to the caller | `hsm_api/hsm_utils.c:223-224`, `:24-48` (the map lookup at `:26`; every case falls through to `HSM_NO_ERROR` at `:48`); success rating 0x10 is `HSM_KEY_STORE_COUNTER` in `src/plat/ele/include/plat_err_def.h:289` | read twice |
 | `HSM_KEY_STORE_COUNTER` reaches the caller only from an error-tagged response | `hsm_api/hsm_utils.c:226` (error path, through the error map at `:54`), `:118` (the error case); the result is returned at `:228` | read twice |
 | No per-flag acknowledgement is exposed; "both flags acknowledged" is inferred from `HSM_NO_ERROR` | no field in the argument structures; see the two rows above and the next row | **provisional** (the inference itself; the absence of a field is read twice, next row) |
-| No reply field, accessor or delete flag carries the counter acknowledgement for one operation | searched `include/hsm/`, `src/common/hsm_api/`, `src/common/sab_msg/` and `include/common/` for monotonic, counter, rollback and acknowledge: `include/hsm/internal/hsm_delete_key.h:29-34` (key id and flags; the only flag, strict, at `:54`); `include/hsm/internal/hsm_key_generate.h:28-30` (the counter flag is a request, documented as completing only when the counter is updated); `include/hsm/internal/hsm_utils.h:68-70` (the `HSM_KEY_STORE_COUNTER` code). Two indicators that are not a per-operation acknowledgement: `hsm_get_info` returns the device-wide `chip_monotonic_counter` (`include/common/get_info.h:25`, filled at `src/common/sab_msg/sab_get_info.c:57`), a value, not a per-call result; `hsm_dev_mono_counter` (`include/hsm/internal/hsm_dev_mono_counter.h:17-57`) partitions counter fuse words, a provisioning step, never run here. The counter-exhausted warning is documented as returned on each key-store export to the NVM (`include/hsm/mainpage.h:71`, `:148`); the export status is handled on the NVM manager's path (`src/common/sab_msg/sab_storage_export_finish.c:43-52`), not in the client's reply | read twice; for the owner (see "What is left open") |
+| No reply field, accessor or delete flag carries the counter acknowledgement for one operation | searched `include/hsm/`, `src/common/hsm_api/`, `src/common/sab_msg/` and `include/common/` for monotonic, counter, rollback and acknowledge: `include/hsm/internal/hsm_delete_key.h:29-34` (key id and flags; the only flag, strict, at `:54`); `include/hsm/internal/hsm_key_generate.h:28-30` (the counter flag is a request, documented as completing only when the counter is updated); `include/hsm/internal/hsm_utils.h:68-70` (the `HSM_KEY_STORE_COUNTER` code). Two indicators that are not a per-operation acknowledgement: `hsm_get_info` returns the device-wide `chip_monotonic_counter` (`include/common/get_info.h:25`, filled at `src/common/sab_msg/sab_get_info.c:57`), a value, not a per-call result; `hsm_dev_mono_counter` (`include/hsm/internal/hsm_dev_mono_counter.h:17-57`) partitions counter fuse words, a provisioning step; the backend calls it only in its all-zero read form, to read the split (see [What is bound](#what-is-bound)), never to configure it. The counter-exhausted warning is documented as returned on each key-store export to the NVM (`include/hsm/mainpage.h:71`, `:148`); the export status is handled on the NVM manager's path (`src/common/sab_msg/sab_storage_export_finish.c:43-52`), not in the client's reply | read twice; for the owner (see "What is left open") |
 | Generate writes the key id into the caller's variable whatever the rating | `sab_msg/sab_key_generate.c:94-95` (the handler does not check the rating); the response handler runs at `sab_msg/sab_process_msg.c:333` | read twice |
 | A successful sign does not update `signature_size`; the PSA build stores the response size in `exp_signature_size` instead | `sab_msg/sab_sign_gen.c:178` | read twice |
 | The signature is 64 bytes (P-256 `r\|\|s`) | not stated at the call; the reply carries a 16-bit `signature_size` (`sab_msg/include/sab_sign_gen.h:75-82`) and the backend refuses any size but 64 | **provisional** (size not fixed by the library; board) |
