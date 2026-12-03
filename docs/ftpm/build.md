@@ -173,7 +173,7 @@ empty, and the Yocto image under `rpmb` (never parsed or built).
 ROADMAP `ftpm` (b) asks for a byte-for-byte rebuild check.
 
 **The image with the fTPM was built twice and is identical.** The
-[ninth `--repro` run](../platform-image/build.md#ninth---repro-run-across-containers-at-the-same-inputs-the-whole-wic-is-identical)
+[ninth `--repro` run](../platform-image/build.md#reproducibility-status)
 (#285, 2026-11-30) built `trusted-imx95-image` twice from clean, on two build stamps and separate sstate caches, on a
 main that already carried the fTPM (#158) under the default `reefs` selection. `make platform-image ARGS=--repro`'s
 compare printed `platform-image-repro: OK, 6 artefacts identical`, and the decompressed wic, hashed whole and region by
@@ -196,7 +196,7 @@ fTPM's parts, read from the wks (`platform-image/files/wic/trusted-imx95.wks.in`
   `tee-data` partition is identical too.
 
 **The tenth run repeats it with the IMA inputs.** The
-[tenth `--repro` run](../platform-image/build.md#tenth---repro-run-the-ima-inputs-284-the-two-builds-identical-every-change-tied-to-an-ima-input)
+[tenth `--repro` run](../platform-image/build.md#reproducibility-status)
 (#284, 2026-11-30, main `b02909d`) built the image twice again on two build stamps and separate sstate caches, and its
 compare printed `platform-image-repro: OK, 6 artefacts identical`. Against the ninth run's inputs, rebuilt in the same
 container, the region before partition 1 (GPT and `imx-boot`, which carries `tee.bin`), partition 3 `xkms-state` and
