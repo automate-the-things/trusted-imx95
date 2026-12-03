@@ -18,7 +18,8 @@ make docker-run CMD='make ahab-sign-test'
 
 On a host with `python3` and `pip`, `make ahab-sign-test` runs the same steps. The first run
 installs the pinned closure (`scripts/ahab/requirements.txt` and `build-requirements.txt`, every
-file checked against its SHA-256 with `pip install --require-hashes`) into a venv under
+file checked against its SHA-256 with `pip install --require-hashes`, as listed with
+`--no-deps`, then `pip check`) into a venv under
 `${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/`; set `SPSDK_VENV` to use another directory
 outside the clone. The run fails, naming the pin, if the venv's `nxpimage` is not 3.14.0.
 

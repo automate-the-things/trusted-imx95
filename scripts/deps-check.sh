@@ -216,8 +216,8 @@ judge() {
 	fi
 }
 
-IFS=, read -r -a tools <<<"${PINNED_TOOLS:-}"
-if [ "${#tools[@]}" -eq 0 ]; then
+IFS=, read -r -a tools <<<"${PINNED_TOOLS:-}${SOURCE_TOOLS:+,$SOURCE_TOOLS}"
+if [ -z "${PINNED_TOOLS:-}" ]; then
 	echo "deps-check: FAIL   PINNED_TOOLS is empty in $pins"
 	exit 1
 fi
