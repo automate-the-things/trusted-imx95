@@ -321,11 +321,11 @@ if [[ "$OUT" == *"has no"* ]]; then fail "deps-check: the real pin file is compl
 
 src="$TMP_ROOT/fetch-src"
 mkdir -p "$src/shellcheck-v9.9.9"
-for b in shellcheck-v9.9.9/shellcheck actionlint gitleaks trivy; do printf '#!/bin/sh\n' >"$src/$b"; done
+for b in shellcheck-v9.9.9/shellcheck trivy; do printf '#!/bin/sh\n' >"$src/$b"; done
 fpins="$TMP_ROOT/fetch-pins.sh"
 : >"$fpins"
 printf 'SHELLCHECK_VERSION=9.9.9\n' >>"$fpins"
-for t in SHELLCHECK:shellcheck-v9.9.9/shellcheck ACTIONLINT:actionlint GITLEAKS:gitleaks TRIVY:trivy; do
+for t in SHELLCHECK:shellcheck-v9.9.9/shellcheck TRIVY:trivy; do
 	name=${t%%:*} path=${t#*:}
 	tar -C "$src" -czf "$TMP_ROOT/$name.tgz" "$path"
 	url="https://downloads.example/$name.tgz"
@@ -335,7 +335,7 @@ for t in SHELLCHECK:shellcheck-v9.9.9/shellcheck ACTIONLINT:actionlint GITLEAKS:
 done
 run env PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$fpins" "$TMP_ROOT/bin"
 check "fetch-tools: every pinned archive is checked and installed" 0
-for b in shellcheck actionlint gitleaks trivy; do
+for b in shellcheck trivy; do
 	[ -x "$TMP_ROOT/bin/$b" ] || fail "fetch-tools: $b installed"
 done
 
@@ -355,7 +355,7 @@ expect "image-tag: the toolchain tag is stable" [ "$OUT" = "$first" ]
 # included (a changed ELE pin must not reuse an image holding the old source).
 tc="$TMP_ROOT/tctag"
 mkdir -p "$tc/scripts/ahab" "$tc/build/docker/devcontainer" "$tc/secure-key-handling" "$tc/secure-world"
-for f in build/docker/devcontainer/Dockerfile scripts/tool-pins.sh scripts/fetch-tools.sh \
+for f in build/docker/devcontainer/Dockerfile scripts/tool-pins.sh scripts/fetch-tools.sh scripts/go-tools-build.sh \
 	scripts/ahab/spsdk-venv.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt \
 	scripts/ele-lib-build.sh secure-key-handling/ele-lib.lock secure-world/bsp.lock scripts/image-tag.sh; do
 	cp "$ROOT/$f" "$tc/$f"

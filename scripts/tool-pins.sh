@@ -1,6 +1,6 @@
 # shellcheck shell=sh disable=SC2034
-# The one pin file, read by fetch-tools.sh, the Makefile and deps-check.sh: plain NAME=value lines.
-# Per tool: <TOOL>_VERSION, _REPO, _URL (linux amd64 asset), _SHA256, and optional single-quoted _HOLD reason for a pin held behind the latest release.
+# The one pin file, read by fetch-tools.sh, go-tools-build.sh, the Makefile and deps-check.sh: plain NAME=value lines.
+# Per release-binary tool (PINNED_TOOLS): <TOOL>_VERSION, _REPO, _URL (linux amd64 asset), _SHA256, and optional single-quoted _HOLD reason for a pin held behind the latest release.
 
 ALPINE_VERSION=3.24.4
 ALPINE_DIGEST=sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
@@ -19,18 +19,6 @@ SHELLCHECK_REPO=koalaman/shellcheck
 SHELLCHECK_URL=https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
 SHELLCHECK_SHA256=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
 SHELLCHECK_HOLD=
-
-ACTIONLINT_VERSION=1.7.12
-ACTIONLINT_REPO=rhysd/actionlint
-ACTIONLINT_URL=https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-ACTIONLINT_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-ACTIONLINT_HOLD=
-
-GITLEAKS_VERSION=8.30.1
-GITLEAKS_REPO=gitleaks/gitleaks
-GITLEAKS_URL=https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-GITLEAKS_HOLD=
 
 TRIVY_VERSION=0.77.0
 TRIVY_REPO=aquasecurity/trivy
@@ -55,5 +43,37 @@ GOSEC_SUM=h1:67aF6LHa7SAL6QEc4es857GrXTT50gUqmrl0XPhtDx0=
 GOSEC_XNET_VERSION=v0.63.0
 GOSEC_XNET_SUM=h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
 
-# The tools deps-check compares with their latest release, comma separated.
-PINNED_TOOLS=SHELLCHECK,ACTIONLINT,GITLEAKS,TRIVY
+# actionlint and gitleaks have no release binary here either: their release
+# binaries carry a Go standard library with fixed CVEs, which the toolchain
+# image's trivy scan refuses. scripts/go-tools-build.sh builds them from source
+# on the same Go (the Dockerfile's go-tools stage; `make tools` with the Go on
+# PATH). Per tool: <TOOL>_VERSION (the tag without its v), _REPO, _COMMIT (the
+# commit the tag names), _SUM (the sum.golang.org h1: sum of the tool's module)
+# and _HOLD as above. A dependency raised over the tool's go.mod, to a version
+# that fixes a HIGH or CRITICAL CVE, is <TOOL>_<DEP>_VERSION and _SUM; the
+# module path is in go-tools-build.sh. gitleaks's module is
+# github.com/zricethezav/gitleaks/v8, released from GITLEAKS_REPO.
+ACTIONLINT_VERSION=1.7.12
+ACTIONLINT_REPO=rhysd/actionlint
+ACTIONLINT_COMMIT=914e7df21a07ef503a81201c76d2b11c789d3fca
+ACTIONLINT_SUM=h1:vQ4GeJN86C0QH+gTUQcs8McmK62OLT3kmakPMtEWYnY=
+ACTIONLINT_HOLD=
+
+GITLEAKS_VERSION=8.30.1
+GITLEAKS_REPO=gitleaks/gitleaks
+GITLEAKS_COMMIT=83d9cd684c87d95d656c1458ef04895a7f1cbd8e
+GITLEAKS_SUM=h1:PmEvCfVI7ti9dV3s5aMZUY7sS2GxRvG3yzih7E+cS3w=
+GITLEAKS_HOLD=
+# 8.30.1's go.mod names compress v1.17.11, x/crypto v0.35.0 and x/text v0.22.0.
+GITLEAKS_COMPRESS_VERSION=v1.18.7
+GITLEAKS_COMPRESS_SUM=h1:aUyZsS4kH3QTKurYhAOwAHxllVPnOthb3vPfnF1Ehjw=
+GITLEAKS_XCRYPTO_VERSION=v0.55.0
+GITLEAKS_XCRYPTO_SUM=h1:+KWHjbgOaAQ66dh/YlkZKHlz9ZUlq61AFirAR9ntP8M=
+GITLEAKS_XTEXT_VERSION=v0.41.0
+GITLEAKS_XTEXT_SUM=h1:vz/seA0lnX87Othu2f/0L24RcgrXD9/YFTSuGjj3rH8=
+
+# The tools deps-check compares with their latest release, comma separated:
+# PINNED_TOOLS (release binaries, fetch-tools.sh) and SOURCE_TOOLS (built from
+# source, go-tools-build.sh).
+PINNED_TOOLS=SHELLCHECK,TRIVY
+SOURCE_TOOLS=ACTIONLINT,GITLEAKS
