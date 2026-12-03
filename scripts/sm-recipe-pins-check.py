@@ -233,6 +233,56 @@ def logical_lines(path):
     return out
 
 
+# A def header BitBake can compile without running python: a name and plain
+# parameters, each with at most a literal default or a dotted-name
+# annotation. Defaults, annotations and decorators run when BitBake parses
+# the file (it executes each def statement), so any other header runs python.
+_LITERAL = r"(?:None|True|False|-?\d+(?:\.\d+)?|'[^'\\]*'|\"[^\"\\]*\")"
+_PARAM = (r"\s*(?:/|\*|\*{0,2}\s*\w+\s*(?::\s*[\w.]+\s*)?(?:=\s*%s\s*)?)\s*" % _LITERAL)
+PLAIN_DEF = re.compile(r"^def\s+\w+\s*\((?:%s(?:,%s)*,?)?\s*\)\s*(?:->\s*[\w.]+\s*)?:"
+                       % (_PARAM, _PARAM))
+# Variables BitBake itself reads as lists of python functions to run while it
+# parses (anonymous functions, event handlers): any assignment to one can
+# make it run python, so a name of this form is held to the same rule.
+BB_INTERNAL = re.compile(r"^__")
+
+
+def parse_time_python(kind, text):
+    """Why BitBake runs python while it parses this logical line (kind and
+    text as logical_lines gives them), or None. The check never evaluates
+    python, so each of these can set any variable unseen: an anonymous
+    python function, a def whose header holds code, a decorator, addhandler,
+    inline python (${@...}) in a := value (flags too: X[f] := expands at
+    once), in a variable or flag name, or in any statement other than an
+    assignment (include, inherit, addtask, deltask, addpylib and the like
+    expand their arguments as they are read), and an assignment to one of
+    BitBake's internal __ variables."""
+    if kind == "func":
+        if ANON_PY.match(text):
+            return "anonymous python"
+        if text.startswith("def ") and not PLAIN_DEF.match(text):
+            return "a def whose header holds python BitBake runs as it reads the def"
+        return None
+    if text.startswith("@"):
+        return "a python decorator, which BitBake runs as it reads the def"
+    m = ADDHANDLER.match(text)
+    if m:
+        return "addhandler %s" % m.group(1)
+    am = ASSIGN.match(text)
+    if am and BB_INTERNAL.match(am.group("name")):
+        return "an assignment to BitBake's internal %s, which names python it runs" \
+            % am.group("name").partition(":")[0]
+    if "${@" not in text:
+        return None
+    if not am:
+        return "inline python in a statement BitBake expands as it reads it"
+    if am.group("op") == ":=":
+        return "inline python in a := assignment"
+    if "${@" in am.group("name") + (am.group("flag") or ""):
+        return "inline python in a variable or flag name"
+    return None
+
+
 def unquote(val):
     val = val.strip()
     if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
@@ -300,9 +350,8 @@ class Store:
     def assign(self, name, op, val, where):
         self.touch(name, where)
         self.record(name, op, val, where)
-        if op == ":=" and "${@" in val:
-            # := expands at once: the inline python runs while BitBake parses.
-            self.anon.append("%s (inline python in a := assignment)" % where)
+        # The parser records python that runs at parse time (a := value
+        # holding ${@...} among it) before it calls this.
         base, _, suffix = name.partition(":")
         if suffix:
             self.qualified.setdefault(base, []).append((suffix, where))
@@ -523,9 +572,13 @@ class Parser:
             store.tops.append(path)
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (self.trees.show(path), n)
+            # Before any form is skipped (flags, functions, statements read
+            # as inert): python BitBake runs as it parses can set anything.
+            why = parse_time_python(kind, text)
+            if why:
+                store.anon.append(where if kind == "func" and ANON_PY.match(text)
+                                  else "%s (%s)" % (where, why))
             if kind == "func":
-                if ANON_PY.match(text):
-                    store.anon.append(where)
                 continue
             m = INCLUDE.match(text)
             if m:
@@ -547,9 +600,7 @@ class Parser:
                 self.inherit(m.group(2), where, store, depth, m.group(1) == "inherit_defer",
                              classtype)
                 continue
-            m = ADDHANDLER.match(text)
-            if m:
-                store.anon.append("%s (addhandler %s)" % (where, m.group(1)))
+            if ADDHANDLER.match(text) or text.startswith("@"):
                 continue
             m = re.match(r"^unset\s+([^\s\[\]]+)$", text)
             if m:
@@ -722,18 +773,17 @@ def check_layer_override(report, trees, root, parser, conf):
             bbappends.append(path)
         for kind, n, text in logical_lines(path):
             where = "%s:%d" % (shown, n)
-            if kind == "func" and recipe and ANON_PY.match(text):
+            why = parse_time_python(kind, text) if recipe else None
+            if why and kind == "func" and ANON_PY.match(text):
                 report.add("FAIL", "layer-override", "%s anonymous python for %s (%s); bitbake "
                            "runs it at parse time and it can set any pin, and the check does "
                            "not evaluate python" % (where, PN, text))
                 bad += 1
                 continue
-            im = ASSIGN.match(text) if kind == "stmt" else None
-            if kind == "stmt" and recipe and (ADDHANDLER.match(text) or (
-                    im and im.group("op") == ":=" and "${@" in im.group("val"))):
+            if why:
                 report.add("FAIL", "layer-override", "%s python that runs at parse time for %s "
-                           "(%s); it can set any pin, and the check does not evaluate python"
-                           % (where, PN, text))
+                           "(%s: %s); it can set any pin, and the check does not evaluate "
+                           "python" % (where, PN, why, text))
                 bad += 1
                 continue
             m = ASSIGN.match(text) if kind == "stmt" else None
@@ -909,7 +959,21 @@ def fep_walk(trees, parser, store, path, st, depth):
                     % (where, name, op))
         st["touched"] = True
         val, _ = unquote(m.group("val"))
-        val = val.replace("${THISDIR}", here)
+        if "${THISDIR}" in val:
+            # THISDIR is the directory of the file BitBake is reading (FILE)
+            # only while that file is read: := expands it there, every other
+            # operator keeps the reference and BitBake expands it later, when
+            # FILE names another file (the recipe), so this file's directory
+            # is not the one searched.
+            if op != ":=":
+                return ("%s: %s %s %s: ${THISDIR} in a deferred assignment expands when "
+                        "BitBake reads the value, not in this file, and the check does not "
+                        "establish the directory it names then" % (where, name, op, val))
+            moved = [v for v in ("THISDIR", "FILE") if store.has(v)]
+            if moved:
+                return ("%s: %s is set in the files read, so ${THISDIR} is not established "
+                        "as this file's directory" % (where, moved[0]))
+            val = val.replace("${THISDIR}", here)
         if "${" in val:
             return "%s: %s %s %s: the check does not expand it" % (where, name, op, val)
         base = st["base"]
