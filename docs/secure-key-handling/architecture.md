@@ -145,6 +145,10 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
   enclave's TRNG driver is built into the kernel, not loaded as a module.
 - While Linux uses the enclave's RNG, OP-TEE keeps its own software generator, and its seeding is confirmed before
   OP-TEE generates any key. **Unconfirmed** today.
+- No key operation assumes that the enclave's RNG was started: the boot loader carries on after a failed start, and
+  whether the enclave's key generation then waits for the RNG or fails safely is **unconfirmed** until a vendor
+  document or a board test shows it. Until then, the RNG's state is checked before the first key is generated, and a
+  failed or unknown state is a refusal.
 
 ### RPMB
 

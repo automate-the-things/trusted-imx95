@@ -114,6 +114,39 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   approved trust anchor, and the revocation and version policy. Passing one or two of them never accepts it. The
   procedure accepts no container for a real device until every negative fixture has been rejected at its named stage,
   with the pinned tool versions.
+- The three host stages are: 2.1, the signature verifier (structure, payload digests and signature against the SRK
+  table inside the image; it has no approved-root input); 2.2, the trust-anchor check (each container against the
+  approved anchor of its role, and each OEM container's image entries against the entries its role requires; it
+  checks no signature); 2.3, the revocation and version policy check (`used_srk_id`, `srk_revoke_mask` and
+  `fuse_version` against the approved record of the role).
+- A fixture passes only when the run's report shows the rejection coming from the stage the table names. If an earlier
+  stage rejects it, the fixture has not tested its stage: that stage is run on the fixture alone, or the fixture is
+  rebuilt. Each run records the tool version, the exact command, the stage that rejected and the output that shows it.
+
+  | Fixture | Input (everything not named is valid) | Must be rejected at |
+  |---|---|---|
+  | N1 | an unsigned container | 2.1 |
+  | N2 | correctly signed with a key outside the approved SRK set, carrying that key's own SRK table; 2.1 must accept it | 2.2 |
+  | N3 | payload changed after signing, payload digest left as signed | 2.1 |
+  | N4 | bits flipped in the signature only; structure, digests and SRK table untouched | 2.1, as a signature failure |
+  | N5 | payload changed and its digest in the header recomputed to match; signature unchanged | 2.1, as a signature failure |
+  | N6 | a valid OEM container, approved unrevoked key, `fuse_version` at or above the floor (control) | accepted by 2.1, 2.2 and 2.3 |
+  | N7 | correctly signed with an approved key whose index the policy marks revoked; 2.1 and 2.2 must accept it | 2.3 |
+  | N8 | correctly signed, approved unrevoked key, `fuse_version` below the floor; 2.1 and 2.2 must accept it | 2.3 |
+  | N9 | as N6, with a `srk_revoke_mask` other than the one the policy sets | 2.3 |
+  | P1 | a complete `flash.bin` as released: the vendor container identical to the pinned package, then O1 and O2 signed with an approved unrevoked key at or above the floor (control) | accepted by 2.1, 2.2 and 2.3 for every container |
+  | N10 | as P1, the vendor container replaced by a different vendor-signed firmware that is not the pinned package; 2.1 must accept it | 2.2 |
+  | N11 | as P1, an OEM container added, removed or moved so the image no longer matches the manifest | 2.2 |
+  | N12 | as P1, O1 built without the Cortex-M7 image, correctly signed; 2.1 and 2.3 must accept it | 2.2, as a missing M7 entry |
+  | N13 | as P1, O1 and O2 swapped, both correctly signed; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |
+
+- N4 and N5 are the only fixtures that isolate the cryptographic check: N1 can fail on a missing signature and N3 on
+  a digest mismatch alone. A verifier that does not reject both N4 and N5 as signature failures is not a signature
+  verifier for this procedure, and an independent check replaces it at 2.1 and is put through N1 and N3 to N6. A
+  rejection reported only as "verify failed" does not meet N4 or N5. P1 catches an implementation that applies the
+  OEM hash to every container. N7, N8 and N9 are made by signing, not by editing: N7 needs an approved SRK table with
+  more than one key and a policy record marking one index revoked, N8 a recorded floor above the lowest version the
+  build can set.
 - The host checks C2 to C4 (wrong SRK table, revoked key, lower version) are policy checks only; a board does not
   confirm them until it is closed.
 - A board run while OEM open is diagnostic only, never evidence of the signing root
