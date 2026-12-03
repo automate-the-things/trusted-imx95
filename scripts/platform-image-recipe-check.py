@@ -47,6 +47,12 @@ SPECIAL_PKGSUFFIX = ("-native", "-cross", "-initial", "-intermediate",
 # on the first group cannot be read; on the second it is reported as INFO.
 STRICT_VAR = re.compile(r"^(SRC_URI|SRCREV(_[A-Za-z0-9_-]+)?|FILESEXTRAPATHS)$")
 LICENCE_VAR = re.compile(r"^(LICENSE|LIC_FILES_CHKSUM)$")
+# The search path local-file builds itself from OE-core's defaults: a recipe
+# that sets or unsets it searches elsewhere, which the check does not follow.
+FILESPATH_VAR = ("FILESPATH",)
+# The directories a layer holds its classes in. A class held in this layer
+# is the layer's own text, which the check does not read.
+CLASS_DIRS = ("classes-recipe", "classes-global", "classes")
 # A python block naming one of these could change what a rule reads.
 PY_WATCH = re.compile(r"SRC_URI|SRCREV|LICENSE|LIC_FILES_CHKSUM|FILESEXTRAPATHS|FILESPATH|AUTOREV")
 
@@ -221,7 +227,7 @@ def parse_file(recipe, path, seen):
             if target is None:
                 raise Unreadable(where, f"unset {unset.group(1)}: the check cannot tell what it removes")
             var, flag = target.group("var"), target.group("flag")
-            if flag is None and (STRICT_VAR.match(var) or LICENCE_VAR.match(var)):
+            if flag is None and (STRICT_VAR.match(var) or LICENCE_VAR.match(var) or var in FILESPATH_VAR):
                 raise Unreadable(where, f"unset {var}")
             recipe.assigns.append(Assign(var, [], flag, "unset", "", where))
             continue
@@ -244,14 +250,33 @@ def parse_file(recipe, path, seen):
                 raise Unreadable(where, f"inline python ${{@...}} in {var}")
             if "${@" in value:
                 recipe.infos.append(("parse", f"${{@...}} in {var} at {where} not read (no rule reads {var})"))
-            if LICENCE_VAR.match(var) and overrides and not recipe.is_append:
-                recipe.infos.append(("licence", f"{var}:{':'.join(overrides)} at {where} not checked (an override)"))
+            if LICENCE_VAR.match(var) and overrides not in ([], ["append"], ["prepend"]) and not recipe.is_append:
+                # A conditional LICENSE (or LIC_FILES_CHKSUM) replaces the
+                # value the licence rule reads whenever its condition holds.
+                raise Unreadable(where, f"{var}:{':'.join(overrides)}: the check reads no override or :remove of {var}")
+            if var in FILESPATH_VAR and flag is None:
+                raise Unreadable(where, f"{var}: the check searches OE-core's default bases and reads no {var} a recipe sets")
             recipe.assigns.append(Assign(var, overrides, flag, m.group("op"),
                                          simple_expand(recipe, value, thisdir), where))
             continue
-        if DIRECTIVE_RE.match(stripped):
+        directive = DIRECTIVE_RE.match(stripped)
+        if directive:
+            if directive.group(1) in ("inherit", "inherit_defer"):
+                check_inherit(recipe, stripped.split()[1:], where)
             continue
         raise Unreadable(where, f"a line the check cannot read: {stripped[:80]}")
+
+
+def check_inherit(recipe, classes, where):
+    """Stops the check on an inherit it cannot follow: a class name holding
+    ${...} (it may name any class) or a class held in this layer, whose
+    SRC_URI, SRCREV or LICENSE the check would not read."""
+    for name in classes:
+        if "${" in name:
+            raise Unreadable(where, f"inherit {name}: the check cannot tell which class a ${{...}} name inherits")
+        for d in CLASS_DIRS:
+            if os.path.isfile(os.path.join(recipe.layer, d, name + ".bbclass")):
+                raise Unreadable(where, f"inherit {name}: {d}/{name}.bbclass is in this layer and the check reads no class")
 
 
 class Prefix:
@@ -373,6 +398,18 @@ def flag_value(recipe, var, flag):
     return Assign(var, [], flag, "=", value, last.where)
 
 
+def reject_override(recipe, var, where, context):
+    """Stops the check when var, reached while expanding a value a rule reads,
+    carries an override other than :append or :prepend (a conditional
+    override, an :remove, or an :append or :prepend under a condition).
+    BitBake applies it when its condition holds; the check would read the
+    plain value instead, so whatever the value expands to cannot be read."""
+    for a in recipe.assigns:
+        if a.var == var and a.flag is None and a.op != "unset" and a.overrides not in ([], ["append"], ["prepend"]):
+            raise Unreadable(a.where, f"{var}:{':'.join(a.overrides)}: {var} reaches {context} (at {where}) "
+                                      f"and the check reads no override or :remove of it")
+
+
 def expand(recipe, text, where, context, depth=0, unexpanded=None):
     """Expands ${NAME} from the file name and the recipe's own plain values;
     leaves any other reference and records an INFO line for it."""
@@ -386,8 +423,11 @@ def expand(recipe, text, where, context, depth=0, unexpanded=None):
         name = match.group(1)
         value = None
         if depth < 10 and not name.startswith("THISDIR"):
+            reject_override(recipe, name, where, context)
             value = known_value(recipe, name)
             if value is None and name == "BP" and not was_unset(recipe, name):
+                reject_override(recipe, "BPN", where, context)
+                reject_override(recipe, "PV", where, context)
                 bpn = known_value(recipe, "BPN")
                 pv = known_value(recipe, "PV")
                 value = f"{bpn}-{pv}" if bpn is not None and pv is not None else None
@@ -541,18 +581,22 @@ class Checker:
                 self.emit("FAIL", "git-pin", recipe.rel,
                           f"{url} ({a.where}) has {'protocol=' + got if got else 'no protocol='}, want protocol=https")
             name = params.get("name")
-            var = f"SRCREV_{name}" if name else "SRCREV"
-            segs = segments(recipe, var)
-            if segs is None:
+            # An entry without name= is named "default", and BitBake reads
+            # SRCREV_default before SRCREV for it: both, when set, must pin.
+            names = [f"SRCREV_{name}"] if name else ["SRCREV_default", "SRCREV"]
+            found = [(v, segments(recipe, v)) for v in names]
+            found = [(v, s) for v, s in found if s is not None]
+            if not found:
                 bad += 1
-                self.emit("FAIL", "git-pin", recipe.rel, f"{url} ({a.where}): {var} is not set in the recipe")
-            else:
+                self.emit("FAIL", "git-pin", recipe.rel, f"{url} ({a.where}): {names[-1]} is not set in the recipe")
+            for var, segs in found:
                 last = segs[-1][1]
                 rev = expand(recipe, "".join(t for t, _ in segs), last.where, var).strip()
                 if not HEX40.match(rev):
                     bad += 1
                     self.emit("FAIL", "git-pin", recipe.rel,
                               f"{url} ({a.where}): {var} = \"{rev}\" ({last.where}) is not 40 lowercase hex digits")
+            var = names[-1]
             if params.get("nobranch") == "1" or "branch" in params:
                 which = "nobranch=1" if params.get("nobranch") == "1" else f"branch={params['branch']}"
                 self.emit("INFO", "git-pin", recipe.rel, f"{url} has {which}; the revision is {var}'s")

@@ -366,6 +366,160 @@ printf '%s\n' 'SUMVAR = "SRC_URI"' '${SUMVAR}[go.sha256sum] = ""' >>"$L/$XK"
 checker "$L"
 check "an assignment to a \${...} name exits 2" 2 "cannot read $XK:" "the check cannot tell which variable"
 
+# An override of a variable that a checked value expands: BitBake applies it,
+# so the check cannot read the value and exits 2 naming the override's line.
+c=$(<"$ROOT/platform-image/$XK")
+if [[ $c =~ SRCREV\ =\ \"([0-9a-f]{40})\" ]]; then
+	rev=${BASH_REMATCH[1]}
+	# The plain helper is read: a pin behind ${PIN} passes.
+	L=$(fresh helper-plain)
+	edit "$L/$XK" "SRCREV = \"$rev\"" "PIN = \"$rev\"
+SRCREV = \"\${PIN}\""
+	checker "$L"
+	check "SRCREV through a plain helper variable passes git-pin" 0 "PASS git-pin $XK: " "SUMMARY $SUM: PASS"
+	# :append without a condition is read too.
+	L=$(fresh helper-append)
+	edit "$L/$XK" "SRCREV = \"$rev\"" "PIN = \"${rev:0:39}\"
+PIN:append = \"${rev:39}\"
+SRCREV = \"\${PIN}\""
+	checker "$L"
+	check "a helper variable's plain :append is joined and passes git-pin" 0 "PASS git-pin $XK: " "SUMMARY $SUM: PASS"
+	# The reviewed case: a conditional override moves xkmsd to the main branch.
+	L=$(fresh helper-override-srcrev)
+	edit "$L/$XK" "SRCREV = \"$rev\"" "PIN = \"$rev\"
+PIN:pn-xkmsd = \"main\"
+SRCREV = \"\${PIN}\""
+	checker "$L"
+	check "an override of a helper variable that SRCREV expands exits 2" 2 \
+		"cannot read $XK:$(line_of "$L/$XK" 'PIN:pn-xkmsd'): PIN:pn-xkmsd: PIN reaches SRCREV (at $XK:" \
+		"the check reads no override or :remove of it"
+	if [[ $OUT != *"PASS git-pin"* && $OUT != *SUMMARY* ]]; then
+		pass "helper override: no PASS and no SUMMARY line"
+	else
+		fail "helper override: PASS or SUMMARY printed" "$OUT"
+	fi
+	# Two helpers deep.
+	L=$(fresh helper-override-nested)
+	edit "$L/$XK" "SRCREV = \"$rev\"" "PIN_BASE = \"$rev\"
+PIN_BASE:pn-xkmsd = \"main\"
+PIN = \"\${PIN_BASE}\"
+SRCREV = \"\${PIN}\""
+	checker "$L"
+	check "an override two helpers below SRCREV exits 2" 2 \
+		"cannot read $XK:$(line_of "$L/$XK" 'PIN_BASE:pn-xkmsd'): PIN_BASE:pn-xkmsd: PIN_BASE reaches SRCREV"
+	# := expands the helper at once, with its override applied.
+	L=$(fresh helper-override-immediate)
+	edit "$L/$XK" "SRCREV = \"$rev\"" "PIN = \"$rev\"
+PIN:pn-xkmsd = \"main\"
+SRCREV := \"\${PIN}\""
+	checker "$L"
+	check "SRCREV := of a helper with an override exits 2" 2 \
+		"cannot read $XK:$(line_of "$L/$XK" 'PIN:pn-xkmsd'): PIN:pn-xkmsd: PIN reaches SRCREV"
+	# An :append under a condition is a conditional override as well.
+	L=$(fresh helper-conditional-append)
+	edit "$L/$XK" "SRCREV = \"$rev\"" "PIN = \"$rev\"
+PIN:append:pn-xkmsd = \"0\"
+SRCREV = \"\${PIN}\""
+	checker "$L"
+	check "a conditional :append of a helper that SRCREV expands exits 2" 2 \
+		"cannot read $XK:$(line_of "$L/$XK" 'PIN:append:pn-xkmsd'): PIN:append:pn-xkmsd: PIN reaches SRCREV"
+	# BitBake reads SRCREV_default before SRCREV for an entry without name=.
+	L=$(fresh srcrev-default)
+	printf '%s\n' 'SRCREV_default = "main"' >>"$L/$XK"
+	checker "$L"
+	check "SRCREV_default = main beside a pinned SRCREV fails git-pin" 1 \
+		"FAIL git-pin $XK: git://github.com/jeremyhahn/go-xkms ($XK:" \
+		"): SRCREV_default = \"main\" ($XK:$(line_of "$L/$XK" 'SRCREV_default')) is not 40 lowercase hex digits" \
+		"SUMMARY $SUM: FAIL"
+	L=$(fresh srcrev-default-pinned)
+	printf '%s\n' "SRCREV_default = \"$rev\"" >>"$L/$XK"
+	checker "$L"
+	check "SRCREV_default pinned beside a pinned SRCREV passes git-pin" 0 "PASS git-pin $XK: " "SUMMARY $SUM: PASS"
+else
+	fail "fixture: no 40-hex SRCREV in xkmsd_git.bb"
+fi
+
+# The same through SRC_URI: an override hides an http:// URL behind a helper.
+L=$(fresh helper-override-url)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' 'FETCH_URL = "https://example.org/source.tar.gz"' \
+	'FETCH_URL:pn-trusted-imx95-ima-policy = "http://example.org/source.tar.gz"' \
+	'SRC_URI = "${FETCH_URL}"' "SRC_URI[sha256sum] = \"$SUM64\"" >>"$L/$IMA"
+checker "$L"
+check "an override of a helper variable that SRC_URI expands exits 2" 2 \
+	"cannot read $IMA:$(line_of "$L/$IMA" 'FETCH_URL:pn-'): FETCH_URL:pn-trusted-imx95-ima-policy: FETCH_URL reaches SRC_URI"
+# ... and a protocol= parameter behind a helper.
+L=$(fresh helper-override-protocol)
+edit "$L/$XK" "protocol=https" "protocol=\${GIT_PROTO}"
+printf '%s\n' 'GIT_PROTO = "https"' 'GIT_PROTO:pn-xkmsd = "http"' >>"$L/$XK"
+checker "$L"
+check "an override of a helper in a git protocol= parameter exits 2" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'GIT_PROTO:pn-xkmsd'): GIT_PROTO:pn-xkmsd: GIT_PROTO reaches SRC_URI"
+# ... and an archive digest behind a helper with an :remove.
+L=$(fresh helper-remove-digest)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' "GO_SUM = \"$SUM64\"" "GO_SUM:remove = \"$SUM64\"" 'SRC_URI[go.sha256sum] = "${GO_SUM}"' >>"$L/$XK"
+checker "$L"
+check "an :remove of a helper that a digest expands exits 2" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'GO_SUM:remove'): GO_SUM:remove: GO_SUM reaches SRC_URI[go.sha256sum]"
+# ... and the file-name defaults, here PV reached through \${BP}.
+L=$(fresh helper-override-pv)
+mkdir "$L/recipes-security/ima/trusted-imx95-ima-policy-1.0"
+printf 'x\n' >"$L/recipes-security/ima/trusted-imx95-ima-policy-1.0/bp-only"
+printf '%s\n' 'SRC_URI += "file://bp-only"' 'PV:pn-trusted-imx95-ima-policy = "2.0"' >>"$L/$IMA"
+checker "$L"
+check "an override of PV, which the \${BP} search directory expands, exits 2" 2 \
+	"cannot read $IMA:$(line_of "$L/$IMA" 'PV:pn-'): PV:pn-trusted-imx95-ima-policy: PV reaches the FILESPATH base \${BP}"
+# ... and a require path behind a helper.
+L=$(fresh helper-override-require)
+f=$L/recipes-security/optee/optee-os_%.bbappend
+edit "$f" "require recipes-security/optee/optee-ftpm-flags.inc" "FLAGS_INC = \"recipes-security/optee/optee-ftpm-flags.inc\"
+FLAGS_INC:pn-optee-os = \"recipes-security/optee/elsewhere.inc\"
+require \${FLAGS_INC}"
+checker "$L"
+check "an override of a helper in a require path exits 2" 2 \
+	"cannot read recipes-security/optee/optee-os_%.bbappend:$(line_of "$f" 'FLAGS_INC:pn-optee-os'): FLAGS_INC:pn-optee-os: FLAGS_INC reaches the require path"
+
+# A conditional LICENSE or LIC_FILES_CHKSUM replaces the value the licence
+# rule reads: exit 2, not an INFO line.
+L=$(fresh licence-override)
+printf '%s\n' 'LICENSE:class-target = "CLOSED"' >>"$L/$IMA"
+checker "$L"
+check "a conditional override of LICENSE exits 2" 2 \
+	"cannot read $IMA:$(line_of "$L/$IMA" 'LICENSE:class-target'): LICENSE:class-target: the check reads no override or :remove of LICENSE"
+L=$(fresh licence-chksum-remove)
+printf '%s\n' 'LIC_FILES_CHKSUM:remove = "x"' >>"$L/$IMA"
+checker "$L"
+check "an :remove of LIC_FILES_CHKSUM exits 2" 2 \
+	"cannot read $IMA:$(line_of "$L/$IMA" 'LIC_FILES_CHKSUM:remove'): LIC_FILES_CHKSUM:remove: the check reads no override"
+
+# A recipe's own FILESPATH: bitbake searches it, the check would not.
+L=$(fresh filespath-set)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' 'FILESPATH = "${THISDIR}/elsewhere"' >>"$L/$IMA"
+checker "$L"
+check "a recipe that sets FILESPATH exits 2" 2 \
+	"cannot read $IMA:$(line_of "$L/$IMA" 'FILESPATH'): FILESPATH: the check searches OE-core's default bases"
+L=$(fresh filespath-unset)
+printf '%s\n' 'unset FILESPATH' >>"$L/$IMA"
+checker "$L"
+check "a recipe that unsets FILESPATH exits 2" 2 "cannot read $IMA:$(line_of "$L/$IMA" 'unset FILESPATH'): unset FILESPATH"
+
+# A class held in this layer, or one named by \${...}: the check reads no class.
+L=$(fresh inherit-layer-class)
+mkdir "$L/classes"
+printf '%s\n' 'SRC_URI += "http://example.org/x.tar.gz"' >"$L/classes/fetch-more.bbclass"
+printf '%s\n' 'inherit fetch-more' >>"$L/$IMA"
+checker "$L"
+check "inherit of a class held in this layer exits 2" 2 \
+	"cannot read $IMA:$(line_of "$L/$IMA" 'inherit fetch-more'): inherit fetch-more: classes/fetch-more.bbclass is in this layer"
+L=$(fresh inherit-indirect)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' 'inherit_defer ${EXTRA_CLASS}' >>"$L/$IMA"
+checker "$L"
+check "inherit of a \${...} class name exits 2" 2 \
+	"cannot read $IMA:$(line_of "$L/$IMA" 'inherit_defer'): inherit \${EXTRA_CLASS}: the check cannot tell which class"
+
 L=$(fresh no-layer-conf)
 rm "$L/conf/layer.conf"
 checker "$L"

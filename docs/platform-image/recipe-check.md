@@ -55,7 +55,9 @@ cannot read; that message names the file and line.
   bitbake derives them from the file name. A name like `name_version.bb`
   gives PN and PV. A recipe without a version gets bitbake.conf's PV default,
   1.0. A bbappend's `%` leaves PV unknown. A variable that the recipe sets
-  without an override is expanded to its value. Any other `${...}` that a rule
+  without an override (or with a plain `:append` or `:prepend`) is expanded
+  to its value; one that also carries any other override exits 2 (below).
+  Any other `${...}` that a rule
   reads stays as it is and gets an INFO line (`INFO expand`). A rule fails
   only when it needs that value.
 - **What exits 2.** These constructs exit 2 and name the file:line; the check
@@ -64,11 +66,23 @@ cannot read; that message names the file and line.
     LIC_FILES_CHKSUM, FILESEXTRAPATHS or a require path;
   - a python function whose body names one of those variables, or AUTOREV
     or FILESPATH;
-  - an `:remove` or any other conditional override of SRC_URI, a SRCREV or
-    FILESEXTRAPATHS, or a flag set on such an override;
-  - `unset` of SRC_URI, a SRCREV, FILESEXTRAPATHS, LICENSE or
+  - an `:remove` or any other conditional override of SRC_URI, a SRCREV,
+    FILESEXTRAPATHS, LICENSE or LIC_FILES_CHKSUM (in a `.bb`), or a flag set
+    on such an override of the first three; an `:append` or `:prepend` under
+    a condition (`:append:<override>`) counts as a conditional override;
+  - the same on any variable that a checked value reaches when it is
+    expanded, however deep: a helper behind a SRCREV, a SRC_URI entry or one
+    of its parameters, a digest flag, a require path, or the `${BP}` and
+    `${BPN}` search directories (PV and BPN included). BitBake applies the
+    override when its condition holds, so the value cannot be read;
+  - a recipe that sets or unsets FILESPATH (the check builds the search path
+    from OE-core's defaults);
+  - `unset` of SRC_URI, a SRCREV, FILESEXTRAPATHS, FILESPATH, LICENSE or
     LIC_FILES_CHKSUM, and an `unset` whose operand holds `${...}` or an
     override;
+  - an `inherit` or `inherit_defer` of a class held in this layer
+    (`classes/`, `classes-recipe/` or `classes-global/`), or of a class
+    name that holds `${...}`;
   - an assignment to a name holding `${...}` (bitbake renames it when it
     finalizes the data, so it may set any variable);
   - a SRC_URI scheme other than `file`, `git`, `gitsm`, `https` and
@@ -88,7 +102,7 @@ A SRC_URI entry is named here by its scheme: a `file` entry is one with the
 | `local-file` | Every `file` entry resolves in the recipe's search path (below). An entry that names a directory resolves to a directory; a glob needs one match. | A missing file is FAIL. |
 | `unused-file` | A file under a recipe's `files/` or `${BPN}/` directory that no SRC_URI in the layer names. | INFO, never FAIL: open work adds files ahead of the SRC_URI line that names them. |
 | `require` | Every `require` and `include` resolves, first next to the file that names it and then from the layer root. | An unresolved `require` is FAIL. An unresolved `include` is INFO, as bitbake treats it. A path that is not in the layer and is on the script's upstream list (`UPSTREAM_REQUIRES`; today `recipes-core/images/core-image-minimal.bb`) is INFO. |
-| `git-pin` | Every `git` and `gitsm` entry has `protocol=https`. Its SRCREV is set in the recipe to 40 lowercase hex digits: `SRCREV_<name>` for a `name=<name>` entry, otherwise `SRCREV`. AUTOREV anywhere in the recipe is FAIL. | `nobranch=1` or `branch=` is INFO. A bbappend that adds no git entry is skipped. |
+| `git-pin` | Every `git` and `gitsm` entry has `protocol=https`. Its SRCREV is set in the recipe to 40 lowercase hex digits: `SRCREV_<name>` for a `name=<name>` entry, otherwise `SRCREV`; an entry without `name=` is named `default`, so a `SRCREV_default` the recipe sets, which bitbake reads first, must be pinned too. AUTOREV anywhere in the recipe is FAIL. | `nobranch=1` or `branch=` is INFO. A bbappend that adds no git entry is skipped. |
 | `archive-checksum` | Every `http` entry is FAIL. Every `https` entry needs `SRC_URI[<name>.sha256sum]`, or `SRC_URI[sha256sum]` when it has no `name=`, as 64 hex digits. | An md5sum alone does not pass. |
 | `licence` | Every `.bb` has LICENSE. Unless LICENSE is `CLOSED`, it needs LIC_FILES_CHKSUM, and each entry carries `md5=` (32 hex digits) or `sha256=` (64). | An image recipe that sets no SRC_URI and no LICENSE and requires an upstream image recipe is INFO (inherited). A bbappend that sets LICENSE is FAIL; one that sets LIC_FILES_CHKSUM is INFO. |
 
@@ -126,8 +140,10 @@ FILESEXTRAPATHS only.
   file found only under such a subdirectory is reported missing.
 - **Full variable expansion.** It does not do bitbake's full expansion. It
   reads no class (`inherit`), no configuration file and no other layer's
-  recipe, so it cannot see a SRC_URI or LICENSE that comes from one. It runs
-  no python, and it ignores overrides other than `:append` and `:prepend`.
+  recipe, so it cannot see a SRC_URI or LICENSE that comes from one; a class
+  held in this layer exits 2. It runs no python. It reads no override other
+  than `:append` and `:prepend`: on a variable a rule reads, or one a checked
+  value expands, any other override exits 2.
 - **Network fetches.** It fetches nothing. It does not check that a URL
   exists, that a SRCREV is on the remote or that a checksum matches the
   archive.
