@@ -2,7 +2,7 @@
 
 > **Status: DESIGN, per owner rulings 1243 and 1244 (the HSM is an xkmsd node) and 1234 (the A55 calls the enclave key API); each requirement below is proposed, pending owner approval, unless a ruling decides it** · Row: hsm-device-protocol · Issue: #24 · Written: 2026-11-24
 
-Sources are the repository documents linked in each item, the [survey](on-device-transport-survey.md) sections written **[Sn §k]** (survey section k), the rulings, and the [enclave interface trace](enclave-interface-trace.md) (facts read from NXP's driver and library sources). Where the sources show nothing, the item says **unconfirmed**. This document names no wire-protocol detail: go-xkms owns the protocol (go-xkms #1521). It runs or scripts no fuse, life-cycle or provisioning step.
+Sources are the repository documents linked in each item, the [survey](on-device-transport-survey.md) sections written **[Sn §k]** (survey section k), the rulings, and the [enclave interface trace](enclave-interface-trace.md) (facts read from NXP's driver and library sources). Where the sources show nothing, the item says **unconfirmed**. This document names no wire-protocol detail: go-xkms owns the protocol (go-xkms #1521 (GitHub #1573)). It runs or scripts no fuse, life-cycle or provisioning step.
 
 ## 1. What runs where
 
@@ -49,15 +49,16 @@ Each item is proposed, pending owner approval, unless the text says a ruling dec
 | R12 | The device identity stays in the fTPM and is never the same key as a board key | proposed, pending owner approval | SPEC rows `ftpm`, `secure-key-handling` |
 
 R6 to R11 carry no number or protocol detail on purpose: sizes, message formats and timeouts belong to go-xkms.
+R10 is measured by `scripts/xkms/burnin/netface.sh` (see `docs/xkms-board/burn-in.md`); its thresholds are script options, and the measurement makes nothing a requirement: R10 stays proposed.
 
 ## 4. Open questions
 
 For go-xkms, which has to define them first (go-xkms #1521, owner-queue item 160):
 
-1. The wire protocol and the network transport security the device has to offer.
+1. The wire protocol and the network transport security the device has to offer. Owner ruling 1243 answers the transport security part: the existing go-xkms service API over mutual TLS, with no new protocol for this device. The direct-attach transport stays go-xkms's (go-xkms #1521, GitHub #1573, row PR #2382 not yet merged).
 2. Whether xkmsd is one process or two (a network listener and a key holder); the [local seam trace](local-seam-trace.md) summarises what public man pages say about a Unix socket between the two.
 3. How xkmsd asks for device attestation, and which evidence it expects beyond the fTPM's `tpm` format (SPEC row `device-lifecycle`).
-4. The tagged release the image pins, and the Go toolchain and build inputs that release needs.
+4. The tagged release the image pins, and the Go toolchain and build inputs that release needs. The board today runs xkmsd built from a go-xkms commit by the xkms-board row ([docs/xkms-board/README.md](../xkms-board/README.md), owner order to run the latest go-xkms), while section 2's tagged-release proposal is for the image recipe and stays proposed, pending owner approval.
 
 For the owner, or for a later survey of the sources:
 
@@ -71,5 +72,5 @@ For the owner, or for a later survey of the sources:
 ## 5. What this design does not do
 
 - It defines no protocol message, port number, timeout or size.
-- It edits neither SPEC.md nor ROADMAP.md; the row text is updated by another lane.
+- It edits neither SPEC.md nor ROADMAP.md; the row text there is maintained separately.
 - It builds nothing and touches no fuse, life-cycle or board step.
