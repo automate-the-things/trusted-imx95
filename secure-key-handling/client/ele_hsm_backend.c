@@ -262,9 +262,12 @@ static void mark_started(int wfd)
  * read of the partition already written in OTP; it fails when none exists
  * (include/hsm/internal/hsm_dev_mono_counter.h at the commit in
  * secure-key-handling/ele-lib.lock; client.md). Configured means the read
- * succeeded and gave the ELE HSM at least one fuse word; anything else, a
- * failed read included, is not configured (fail closed). The arguments are
- * zeroed and never set: a nonzero count would write the fuses. */
+ * succeeded with no warning rating and gave the ELE HSM at least one fuse
+ * word; anything else is not configured (fail closed). That includes a
+ * failed read, and a success-tagged reply whose rating the library stores in
+ * the warning field while still returning HSM_NO_ERROR with the counts
+ * copied. The arguments are zeroed and never set: a nonzero count would
+ * write the fuses. */
 static bool read_split(hsm_hdl_t sess)
 {
 	op_dev_mono_counter_args_t a;
@@ -272,7 +275,7 @@ static bool read_split(hsm_hdl_t sess)
 	memset(&a, 0, sizeof(a));
 	if (hsm_dev_mono_counter(sess, &a) != HSM_NO_ERROR)
 		return false;
-	return a.ele_hsm_fuse_word != 0;
+	return a.warning == 0 && a.ele_hsm_fuse_word != 0;
 }
 
 static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, struct op_res *res, int wfd)

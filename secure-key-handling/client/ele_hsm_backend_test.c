@@ -180,14 +180,15 @@ static void isolation(void)
 	ele_hsm_close(&x);
 
 	/* The split comes from the device, read in the child before the key
-	 * store opens. Not configured (no ELE HSM words), or a failed read:
+	 * store opens. Not configured (no ELE HSM words), a failed read, or a
+	 * read whose reply carries a warning rating (HSM_NO_ERROR with words):
 	 * the generate is refused before any update; the session is closed. */
 	{
 		static const char *const seq_nosplit[] = { "open_session", "dev_mono_counter", "close_session" };
-		static const uint32_t modes[] = { 1, 2 };
+		static const uint32_t modes[] = { 1, 2, 3 };
 		size_t k;
 
-		for (k = 0; k < 2; k++) {
+		for (k = 0; k < sizeof(modes) / sizeof(modes[0]); k++) {
 			char msg[96];
 
 			begin(&x, &c, &nonce, true);
@@ -239,6 +240,12 @@ static void isolation(void)
 		CHECK(ele_hsm_ops.del(&x, c.flags, 7, &ack) == 0 && !ack.split_configured,
 		      "split read fails: delete reports split_configured false");
 		CHECK(fake.mc_nonzero == 0, "the split read carried no nonzero argument");
+		ele_hsm_close(&x);
+		begin(&x, &c, &nonce, true);
+		fake.split_mode = 3;
+		memset(&ack, 0xff, sizeof(ack));
+		CHECK(ele_hsm_ops.del(&x, c.flags, 7, &ack) == 0 && !ack.split_configured && fake.del_calls == 1,
+		      "split read with a warning rating: delete reports split_configured false");
 		ele_hsm_close(&x);
 	}
 	/* No operation ran: close erases the nonce. */
