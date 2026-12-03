@@ -10,8 +10,13 @@ enclave UID is the key, with the board serial alongside; only a hash of each wra
 never the blob; the SRK lock state and the life-cycle state before and after are mandatory. They sit
 in one table at the top of the test-only checker `test/okp/record-check.py`, so another owner answer is a one-line edit.
 
-The signature envelope is not chosen. The checker reads the plain JSON payload; the signature
-envelope is go-trusted-platform's.
+## Station signature
+
+The station signs each record with a station key held in an HSM; that signature is the minimum protection of a
+record and covers the whole record, every field below, not only any device evidence it carries
+([architecture.md](architecture.md#the-station-record)). A record without a valid station signature is not a
+provisioning record. The signature envelope is not chosen: it is go-trusted-platform's. The checker reads the
+plain JSON payload and does not check the signature.
 
 ## Fields
 
