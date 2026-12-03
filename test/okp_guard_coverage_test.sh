@@ -35,6 +35,8 @@ SAFE=(
 	'hsm_get_key_attr|read-only key attribute query'
 	'hsm_dev_getinfo|read-only device information query'
 	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle'
+	'hsm_dev_attest|device attestation report, no fuse or life-cycle effect'
+	'hsm_pub_key_attest|public key attestation, no fuse or life-cycle effect'
 )
 
 # Tokens skipped as not a command. glob|reason, matched like SAFE.
@@ -56,6 +58,9 @@ IGNORE=(
 	'blhost|a bare tool name with no subcommand'
 	'sdphost|a bare tool name with no subcommand'
 	'el2go|a bare tool name with no subcommand'
+	'el2go-agent|a repository name, not a command'
+	'*.\[ch\]|a source and header file pair'
+	'clockInfo|a TPM quote field name'
 	'ahab_\*|a family glob; each member is checked where it is named'
 	'counter_fuse_config|a step name in a provisioning trace, read by scripts/okp-policy-check.py'
 	'counter_fuse_evidence|a read-only record name in a provisioning trace'
@@ -65,6 +70,17 @@ IGNORE=(
 	'ahab_events|a station record field name'
 	'ele_attestation.[a-z]*|an evidence-bundle field name'
 	'make integration-test-device-lifecycle|a host-side test target'
+)
+
+# Documents removed from docs/oem-key-provisioning (#365). Only these exact names are
+# skipped; every document still in either directory is scanned, whatever its name.
+REMOVED=(
+	fuse-map-survey.md
+	key-ceremony-survey.md
+	provisioning-failure-survey.md
+	provisioning-host-survey.md
+	provisioning-records-survey.md
+	public-flow-survey.md
 )
 
 KW='fuse|lifecycle|life-cycle|life_cycle|lc_|close|lock|commit|forward|signed-message|flash|erase|efuse'
@@ -148,8 +164,8 @@ check() {
 	local okp=$1 lc=$2 f n t rc=0
 	for f in "$okp"/*.md "$lc"/*.md; do
 		[ -f "$f" ] || continue
-		# Survey notes are not kept in the repository; a leftover one is not a document.
-		[[ $f == *-survey.md ]] && continue
+		# A leftover copy of a removed document is not a document; every other file is scanned.
+		if in_table "${f##*/}" REMOVED; then continue; fi
 		while IFS=$'\t' read -r n t; do
 			if flagged "$t"; then continue; fi
 			if in_table "$t" SAFE; then continue; fi
@@ -231,6 +247,29 @@ if OUT=$(check "$S3/okp" "$S3/lc"); then
 	fail "a fenced command outside the table was not caught"
 else
 	pass "a fenced command outside the table fails"
+fi
+
+# A retained document whose name ends in -survey.md is scanned: a new destructive
+# spelling added to decommission-survey.md fails and is named.
+S5=$SCRATCH/f5
+copy_docs "$S5"
+printf '%s\n' "Close it with \`hsm_lc_quux_close\`." >>"$S5/lc/decommission-survey.md"
+if OUT=$(check "$S5/okp" "$S5/lc"); then
+	fail "a new destructive spelling in decommission-survey.md was not caught"
+elif [[ $OUT == *"decommission-survey.md:"*": hsm_lc_quux_close"* ]]; then
+	pass "a new destructive spelling in decommission-survey.md fails and is named"
+else
+	fail "a new spelling in decommission-survey.md failed without naming it" "$OUT"
+fi
+
+# Only the removed names are skipped: a leftover copy of one is not scanned.
+S6=$SCRATCH/f6
+copy_docs "$S6"
+printf '%s\n' "Close it with \`hsm_lc_quux_close\`." >>"$S6/okp/${REMOVED[0]}"
+if OUT=$(check "$S6/okp" "$S6/lc"); then
+	pass "a leftover copy of a removed document is not scanned"
+else
+	fail "a leftover copy of a removed document was scanned" "$OUT"
 fi
 
 # The guard without its hsm_lc_update patterns misses a document line that names it.
