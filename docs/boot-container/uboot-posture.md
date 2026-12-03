@@ -189,6 +189,12 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    makes applied, and is UNKNOWN when a command name in it is not followed. An
    `#include` is read where it stands, so a `+=` in it appends to the value set
    before it, and under an unresolved `#if` everything it sets is uncertain.
+   The `.env` file goes through the C preprocessor, so a name `#define`d in it
+   or a `CONFIG_` symbol is replaced wherever it stands as a word of a
+   variable name or value (`#define START source` makes `bootcmd=START
+   ${loadaddr}` source first); what it becomes is not followed, so a WARN line
+   names each such use and no env item is CLOSED. Macros from the board
+   header that `config.h` pulls in are not read.
    `env:bootcmd-order` is OPEN when any path reaches an unauthenticated command
    first, including after an authentication failed, and CLOSED only when the
    AHAB path is reached, every path ends at it, after its failure with no
