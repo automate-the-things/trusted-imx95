@@ -928,6 +928,13 @@ def check_layer_override(report, trees, root, parser, conf):
                            "sets it" % (where, base, PN, text))
                 bad += 1
                 continue
+            if base == "EXTRA_OEMAKE" and (recipe or pn_scoped) and re.search(
+                    r"(?:^|[\s\"'])(?:M|CONFIG)=|\$\{", m.group("val")):
+                report.add("FAIL", "layer-override", "%s passes M= or CONFIG= to make for %s (%s); "
+                           "make takes them from the locked SYSTEM_MANAGER_* variables only"
+                           % (where, PN, text))
+                bad += 1
+                continue
             pin = base in PIN_VARS or base.startswith("SRCREV_")
             if pin and (recipe or pn_scoped):
                 verdict = None
@@ -1884,6 +1891,90 @@ def report_anon(report, store):
                    "it cannot vouch for the values above" % where)
 
 
+# make takes the last command-line assignment of a variable, so the M= and
+# CONFIG= that reach make in EXTRA_OEMAKE decide the monitor mode and the
+# configuration, whatever SYSTEM_MANAGER_MONITOR_MODE and
+# SYSTEM_MANAGER_CONFIG say.
+MAKE_ARGS = (("M", "monitor-mode", "sm_monitor_mode"), ("CONFIG", "config", "sm_config"))
+MAKE_ARG = re.compile(r"^([A-Za-z0-9_.-]+)=(.*)$")
+
+
+def make_args(store):
+    """{make variable: [(value, where)]} for M and CONFIG in EXTRA_OEMAKE, in
+    the order make reads them. InputError when the value is not established."""
+    name = "EXTRA_OEMAKE"
+    val, where = None, None
+    if store.ops.get(name):
+        for op, raw, w in store.ops[name]:
+            if op == "err":
+                raise InputError(raw)
+            if op == "unset":
+                val = None
+            elif op == "=":
+                val = raw
+            elif op == "+=":
+                val = (val or "") + " " + raw
+            elif op == "=+":
+                val = raw + " " + (val or "")
+            elif op == ".=":
+                val = (val or "") + raw
+            elif op == "=.":
+                val = raw + (val or "")
+            where = w
+    elif name in store.weak:
+        val, where = store.weak[name]
+    if val is None:
+        raise InputError("EXTRA_OEMAKE is not set in the files read")
+    for suffix, raw in store.raws.get(name, []):
+        if not suffix:
+            continue
+        if suffix == "append":
+            val += raw
+        elif suffix == "prepend":
+            val = raw + val
+        else:
+            raise InputError("EXTRA_OEMAKE:%s is not resolved" % suffix)
+    if "${@" in val:
+        raise InputError("EXTRA_OEMAKE holds inline python")
+    got = {}
+    for tok in val.split():
+        m = MAKE_ARG.match(tok)
+        if not m:
+            if "${" not in tok:
+                continue
+            # A reference can expand to an assignment of its own.
+            for sub in store.expand(tok, where).split():
+                sm_ = MAKE_ARG.match(sub)
+                if sm_ and sm_.group(1) in ("M", "CONFIG"):
+                    got.setdefault(sm_.group(1), []).append((sm_.group(2), where))
+            continue
+        if m.group(1) in ("M", "CONFIG"):
+            got.setdefault(m.group(1), []).append((store.expand(m.group(2), where), where))
+    return got
+
+
+def report_make_args(report, store, sm):
+    """The M= and CONFIG= make gets equal the lock's, or the verdict is not PASS."""
+    try:
+        got = make_args(store)
+    except InputError as e:
+        for _, check, _ in MAKE_ARGS:
+            report.add("UNKNOWN", check, "the arguments EXTRA_OEMAKE passes to make are not "
+                       "established: %s" % e)
+        return
+    for var, check, key in MAKE_ARGS:
+        vals = got.get(var)
+        if not vals:
+            report.add("FAIL", check, "EXTRA_OEMAKE passes make no %s=, so make does not "
+                       "build %s %s" % (var, key, sm[key]))
+        elif vals[-1][0] != sm[key]:
+            report.add("FAIL", check, "make gets %s=%s, the last of %d %s= in EXTRA_OEMAKE, "
+                       "not %s %s" % (var, vals[-1][0], len(vals), var, key, sm[key]))
+        else:
+            report.add("PASS", check, "make gets %s=%s from EXTRA_OEMAKE, equal to %s"
+                       % (var, vals[-1][0], key))
+
+
 def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
     """Returns the recipe's store (conf, the recipe, the bbappends BitBake
     applies to it), or None when there is no single meta-imx recipe."""
@@ -1951,6 +2042,7 @@ def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
         else:
             report.add("FAIL", "monitor-mode", "SYSTEM_MANAGER_MONITOR_MODE %s (%s) is not "
                        "sm_monitor_mode %s" % (mode, mwhere, sm["sm_monitor_mode"]))
+        report_make_args(report, store, sm)
         report_anon(report, store)
         cfg_store = store
     else:
