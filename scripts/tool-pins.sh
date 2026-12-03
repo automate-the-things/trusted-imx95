@@ -32,10 +32,10 @@ GITLEAKS_URL=https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitl
 GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 GITLEAKS_HOLD=
 
-TRIVY_VERSION=0.76.2
+TRIVY_VERSION=0.77.0
 TRIVY_REPO=aquasecurity/trivy
-TRIVY_URL=https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
-TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+TRIVY_URL=https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 TRIVY_HOLD=
 
 # The tools deps-check compares with their latest release, comma separated.

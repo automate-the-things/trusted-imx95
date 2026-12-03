@@ -76,10 +76,10 @@ bad_wf() {
 	check "$name" 1 "$@"
 }
 
-bad_pins "URL on the old version" "download/v0.76.2/" "download/v0.76.1/" "TRIVY_URL" "rule b"
+bad_pins "URL on the old version" "download/v0.77.0/" "download/v0.76.1/" "TRIVY_URL" "rule b"
 bad_pins "URL repo mismatch" "TRIVY_REPO=aquasecurity/trivy" "TRIVY_REPO=other/trivy" "TRIVY_URL" "rule b"
-bad_pins "63-hex SHA256" "TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdb" \
-	"TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fd" "TRIVY_SHA256" "rule c"
+bad_pins "63-hex SHA256" "TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a" \
+	"TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9" "TRIVY_SHA256" "rule c"
 bad_pins "uppercase hex SHA256" "SHELLCHECK_SHA256=b7af" "SHELLCHECK_SHA256=B7AF" "SHELLCHECK_SHA256" "rule c"
 bad_pins "uv SHA256 short" "SW_UV_SHA256=d7f4" "SW_UV_SHA256=d7" "SW_UV_SHA256" "rule c"
 bad_pins "digest without sha256:" "ALPINE_DIGEST=sha256:" "ALPINE_DIGEST=" "ALPINE_DIGEST" "rule d"
