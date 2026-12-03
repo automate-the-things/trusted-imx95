@@ -163,7 +163,7 @@ path `/ui/`. You log in with mTLS: import the
 admin client certificate (the owner's admin `.p12`) into the browser. A sealed
 daemon can also be unsealed from the UI.
 
-`bash test/xkms_board_tools_test.sh` runs the deploy against a fake board
+`bash test/xkms_board_tools_deploy_test.sh` (and the other `test/xkms_board_tools_*_test.sh` files) runs the deploy against a fake board
 (stub ssh, systemctl, df, curl for the barrier and `/ui/` and, per case, ss,
 netstat or /proc/net/tcp), the
 burn-in ledger, restart proofs and `concurrency.sh` against a stub xkmsctl,
