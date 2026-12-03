@@ -536,7 +536,7 @@ def setter_events(w0, words, off0):
              if not unquote(w).startswith("-")]
     head = w0.split(".")[0]
     if head == "env":
-        sub = args[0] if args else ""
+        sub = args[0].split(".", 1)[0] if args else ""
         if sub == "set":
             head, args, names = "setenv", args[1:], names[1:]
         elif sub in ENV_READS:
@@ -585,6 +585,10 @@ def analyse(text):
         if not words or unquote(words[0][1]) == "for":
             continue
         off0, w0 = words[0][0], unquote(words[0][1])
+        if "$" not in w0:
+            # U-Boot looks a command name up to its first dot
+            # (ahab_commit.x runs ahab_commit).
+            w0 = w0.split(".", 1)[0]
         args = [unquote(w) for _, w in words[1:]]
         if w0 == COMMAND:
             ev.append(("hit", COMMAND, off0))
@@ -605,7 +609,7 @@ def analyse(text):
         elif w0 in SCRIPT_LOADERS:
             ev.append(("loader", w0, off0))
         elif w0 == "bootflow" and args and (
-                args[0] == "boot"
+                "boot".startswith(args[0].split(".", 1)[0] or "-")
                 or any(a.startswith("-") and "b" in a for a in args[1:])):
             ev.append(("loader", w0, off0))
         else:
@@ -640,7 +644,7 @@ def setenv_values(env):
                 found(var, b)
             w = [unquote(x) for _, x in words]
             head = w[0].split(".")[0] if w else ""
-            if head == "env" and w[1:2] == ["set"]:
+            if head == "env" and [x.split(".", 1)[0] for x in w[1:2]] == ["set"]:
                 words, w, head = words[1:], ["setenv"] + w[2:], "setenv"
             if head != "setenv" or "-e" in w:
                 continue
