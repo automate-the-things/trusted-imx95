@@ -366,6 +366,90 @@ check "a meta-imx bbappend's directory with another copy is not resolved" 1 \
 	"FAIL image-delta: system-manager/patches/0003-" \
 	"which one BitBake fetches depends on the order it parses the bbappends in"
 
+# A patch counts as carried only when it is a word of the final SRC_URI
+# BitBake fetches, whatever order the bbappends are parsed in.
+carry() {
+	shadow "$1"
+	shift
+	xa=$T/repo/platform-image/recipes-a/imx-system-manager/imx-system-manager_%.bbappend
+	same "$sd/files/0100-carried.patch"
+	printf '%s\n' "$@" >>"$T/repo/$bba"
+}
+notcarried() {
+	run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+	check "$1" 1 "FAIL image-delta: system-manager/patches/0003-" \
+		"0100-carried.patch (added at $bba:" "is not counted as carried: " "$2"
+}
+carry src-unset 'SRC_URI += "file://0100-carried.patch"' 'unset SRC_URI'
+notcarried "a patch an unset in the same bbappend drops is not carried" \
+	"file://0100-carried.patch is not in the final SRC_URI"
+check "an unset of SRC_URI fails layer-override" 1 \
+	"FAIL layer-override: $bba:10 unsets SRC_URI for imx-system-manager (unset SRC_URI)"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "the unset drops the patch with the meta-imx trees too" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"file://0100-carried.patch is not in the final SRC_URI"
+carry src-replace-later 'SRC_URI += "file://0100-carried.patch"' \
+	'SRC_URI = "git://example.invalid/sm.git;protocol=https"'
+notcarried "a later replacement in the same bbappend drops the patch" \
+	"file://0100-carried.patch is not in the final SRC_URI"
+carry src-replace-other 'SRC_URI += "file://0100-carried.patch"'
+w "$xa" 'SRC_URI = "git://example.invalid/sm.git;protocol=https"'
+notcarried "a replacement in another bbappend leaves the patch unestablished" \
+	"whether it is in the final SRC_URI is not established: platform-image/recipes-a/imx-system-manager/imx-system-manager_%.bbappend:1: SRC_URI = in another bbappend replaces or joins onto SRC_URI, and whether it comes before or after imx-system-manager_%.bbappend depends on the bbappend order"
+carry src-replace-meta-imx 'SRC_URI += "file://0100-carried.patch"'
+w "$T/meta-imx/$rdir/imx-system-manager_%.bbappend" \
+	'SRC_URI = "git://example.invalid/sm.git;protocol=https"'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "a replacement in a meta-imx bbappend leaves the patch not carried" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"0100-carried.patch (added at $bba:" "SRC_URI = in another bbappend replaces"
+carry src-append-joins 'SRC_URI:append = "file://0100-carried.patch"'
+notcarried "an :append with no leading space joins onto the last item" \
+	"file://0100-carried.patch is not in the final SRC_URI"
+check "an :append that joins fails layer-override" 1 \
+	"joins text onto an existing SRC_URI item for imx-system-manager"
+carry src-append-spaced 'SRC_URI:append = " file://0100-carried.patch"'
+run python3 "$chk" --root "$T/repo" --tree-only
+check "an :append with a leading space carries the patch" 0 \
+	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route as platform-image/recipes-bsp/imx-system-manager/files/0100-carried.patch"
+carry src-dot-join 'SRC_URI += "file://0100-carried.patch"' 'SRC_URI .= ";apply=no"'
+notcarried "a .= joined onto the patch item drops it" \
+	"file://0100-carried.patch is not in the final SRC_URI"
+carry src-other-join 'SRC_URI:append = " file://0100-carried.patch"'
+w "$xa" 'SRC_URI:append = ";apply=no"'
+notcarried "an :append in another bbappend that joins onto a word is order-dependent" \
+	"SRC_URI:append = in another bbappend joins onto the neighbouring SRC_URI word"
+carry src-override 'SRC_URI += "file://0100-carried.patch"' \
+	'SRC_URI:mx95 = "git://example.invalid/sm.git;protocol=https"'
+notcarried "an override-qualified SRC_URI leaves the patch unestablished" \
+	"SRC_URI:mx95 is an override-qualified form whose effect depends on OVERRIDES"
+carry src-pn-conf 'SRC_URI += "file://0100-carried.patch"'
+printf '%s\n' 'SRC_URI:pn-imx-system-manager = "git://example.invalid/sm.git;protocol=https"' \
+	>>"$T/repo/platform-image/conf/distro/trusted-imx95.conf"
+notcarried "a pn- scoped replacement in the distro conf leaves the patch unestablished" \
+	"SRC_URI:pn-imx-system-manager replaces SRC_URI for the recipe through OVERRIDES"
+carry src-pn-append 'SRC_URI:pn-imx-system-manager:append = " file://0100-carried.patch"'
+notcarried "an :append to the pn- override variable leaves the patch unestablished" \
+	"appends to an override variable that then replaces SRC_URI"
+check "an :append to the pn- override variable fails layer-override" 1 \
+	"sets SRC_URI through an override variable for imx-system-manager"
+carry src-old-syntax 'SRC_URI += "file://0100-carried.patch"' \
+	'SRC_URI_append = " file://0100-carried.patch"'
+notcarried "the old _append syntax leaves the patch unestablished" \
+	"SRC_URI_append uses the old override syntax"
+check "the old _append syntax on SRC_URI fails layer-override" 1 \
+	"uses the old override syntax on a pin for imx-system-manager"
+carry src-immediate 'SRC_URI := "${SRC_URI} file://0100-carried.patch"'
+notcarried "SRC_URI := leaves the patch unestablished" "SRC_URI := expands at once"
+carry src-anon 'SRC_URI += "file://0100-carried.patch"' 'python __anonymous () {' \
+	'    d.setVar("SRC_URI", "")' '}'
+notcarried "anonymous python leaves the patch unestablished" \
+	"python that runs at parse time"
+carry src-blind 'SRC_URI += "file://0100-carried.patch"' 'frobnicate SRC_URI'
+notcarried "a statement the parser cannot read leaves the patch unestablished" \
+	"text the check does not read can set SRC_URI"
+
 # FAIL mutants.
 fresh srcrev-inc
 printf '%s\n' "SRCREV = \"$other\"" >>"$T/meta-imx/$rdir/$inc"
