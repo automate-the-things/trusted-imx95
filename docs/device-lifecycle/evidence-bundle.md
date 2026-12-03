@@ -2,7 +2,7 @@
 
 > **Status: PROPOSED, pending owner approval, go-xkms and go-trusted-platform** · Row: device-lifecycle · Issue: #177
 
-This page proposes the one evidence bundle the Cortex-A55 hands to go-xkms for endorse-01. go-xkms's endorse-01 verifier and go-trusted-platform #884 own the real wire format and the verification; this is the device side's input to them, a proposal for go-xkms and go-trusted-platform, not an interface of this repository. This repository ships no verifier: a test-only fixture helper (`test/device_lifecycle/bundle_fixture.py`) builds and checks synthetic bundles for its own tests and is not a command for users or for the provisioning station. Everything below beyond the order and the caller is proposed, pending owner approval.
+This page proposes the one evidence bundle the Cortex-A55 hands to go-xkms for endorse-01. go-xkms's endorse-01 verifier and go-trusted-platform #884 (GitHub #886) own the real wire format and the verification; this is the device side's input to them, a proposal for go-xkms and go-trusted-platform, not an interface of this repository. This repository ships no verifier: a test-only fixture helper (`test/device_lifecycle/bundle_fixture.py`) builds and checks synthetic bundles for its own tests and is not a command for users or for the provisioning station. Everything below beyond the order and the caller is proposed, pending owner approval.
 
 ## Decision basis
 
@@ -85,6 +85,6 @@ The fixture helper's `vectors` subcommand writes labelled synthetic cases for th
 | The root the attestation chains to (A2) | go-xkms endorse-01 verifier; no issue exists yet |
 | How the attestation binds the EK (B1, B3) | go-xkms endorse-01; no issue exists yet |
 | The EK template (B5) | go-xkms endorse-01, with the fTPM row ([ftpm](../ftpm/README.md)) |
-| The wire encoding and its carriage (C2, F2) | go-trusted-platform #884; go-xkms #1521 (`hsm-device-protocol`) |
+| The wire encoding and its carriage (C2, F2) | go-trusted-platform #884; go-xkms #1521 (GitHub #1573) (`hsm-device-protocol`) |
 
 NXP documents (RM00284 section 3.12 and the surveys' sources) are cited by label only, never copied.

@@ -142,7 +142,7 @@ Any other code returns an invalid-argument error (`se_ctrl.c:2352-2357`). Beside
   manager, not the driver (a; R6); one command in flight per interface (c; R8); no reset handling found in the driver
   (e; R11); no upper bound seen on the ioctl buffer lengths (d); blob files under a root-owned directory (f). Each is
   proposed input, pending owner approval.
-- It names no wire-protocol detail; go-xkms owns it (go-xkms #1521, ruling 1243).
+- It names no wire-protocol detail; go-xkms owns it (go-xkms #1521 (GitHub #1573), ruling 1243).
 
 ## Open vendor checks
 
