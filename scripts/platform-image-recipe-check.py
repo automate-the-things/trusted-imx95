@@ -62,6 +62,10 @@ DIRECTIVE_RE = re.compile(
     r"^(inherit|inherit_defer|addtask|deltask|addhandler|EXPORT_FUNCTIONS|export|addpylib)\b")
 REQUIRE_RE = re.compile(r"^(require|include|include_all)\s+(\S.*?)\s*$")
 UNSET_RE = re.compile(r"^unset\s+(\S+)\s*$")
+# An unset operand: a variable, or one of its flags (bitbake/lib/bb/parse/
+# parse_py/ConfHandler.py, __unset_regexp__ and __unset_flag_regexp__). A
+# name holding ${...} or an override does not match: it cannot be read.
+UNSET_TARGET_RE = re.compile(r"^(?P<var>[A-Za-z0-9_/.+~-]+)(?:\[(?P<flag>[A-Za-z0-9_.+-]+)\])?$")
 VAR_REF = re.compile(r"\$\{([A-Za-z0-9_+.:-]+)\}")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -209,8 +213,17 @@ def parse_file(recipe, path, seen):
             continue
         unset = UNSET_RE.match(stripped)
         if unset:
-            if STRICT_VAR.match(unset.group(1)) or LICENCE_VAR.match(unset.group(1)):
-                raise Unreadable(where, f"unset {unset.group(1)}")
+            # Applied, as BitBake applies it: unset VAR drops the value and
+            # every flag, unset VAR[flag] that flag. What cannot be read
+            # (a ${...} name, an override) or would drop a variable a rule
+            # reads stops the check.
+            target = UNSET_TARGET_RE.match(unset.group(1))
+            if target is None:
+                raise Unreadable(where, f"unset {unset.group(1)}: the check cannot tell what it removes")
+            var, flag = target.group("var"), target.group("flag")
+            if flag is None and (STRICT_VAR.match(var) or LICENCE_VAR.match(var)):
+                raise Unreadable(where, f"unset {var}")
+            recipe.assigns.append(Assign(var, [], flag, "unset", "", where))
             continue
         m = ASSIGN_RE.match(stripped)
         if m:
@@ -218,9 +231,15 @@ def parse_file(recipe, path, seen):
             overrides = [o for o in m.group("ovr").split(":") if o]
             flag = m.group("flag")
             value = m.group("val")
+            if "${" in var:
+                # BitBake renames such a key when it finalizes the data, so
+                # it may set any variable, one a rule reads included.
+                raise Unreadable(where, f"{var}: the check cannot tell which variable a ${{...}} name sets")
             strict = STRICT_VAR.match(var)
             if strict and flag is None and overrides not in ([], ["append"], ["prepend"]):
                 raise Unreadable(where, f"{var}:{':'.join(overrides)}: the check reads no override or :remove of {var}")
+            if strict and flag is not None and overrides:
+                raise Unreadable(where, f"{var}:{':'.join(overrides)}[{flag}]: the check reads no flag of an override")
             if (strict or LICENCE_VAR.match(var)) and "${@" in value:
                 raise Unreadable(where, f"inline python ${{@...}} in {var}")
             if "${@" in value:
@@ -264,6 +283,9 @@ def segments(recipe, var):
     for idx, a in enumerate(recipe.assigns):
         if a.var != var or a.flag is not None:
             continue
+        if a.op == "unset":
+            base, weak, pre, app = None, None, [], []
+            continue
         value = immediate(recipe, idx, a, var) if a.op == ":=" else a.value
         if not a.overrides:
             seg = (value, a)
@@ -299,6 +321,21 @@ def plain_value(recipe, var):
     return "".join(t for t, _ in segs)
 
 
+def was_unset(recipe, var):
+    """Whether the recipe unsets var itself (not only a flag of it)."""
+    return any(a.var == var and a.op == "unset" and a.flag is None for a in recipe.assigns)
+
+
+def known_value(recipe, var):
+    """var's value: the recipe's own, else the default bitbake.conf derives
+    from the file name (PN, PV, BPN), unless the recipe unset var, which
+    drops that default too."""
+    value = plain_value(recipe, var)
+    if value is None and not was_unset(recipe, var):
+        value = recipe.names.get(var)
+    return value
+
+
 def flag_value(recipe, var, flag):
     """var[flag]'s value after every assignment, as an Assign that carries the
     last assignment's location; None when the recipe never sets it. Each
@@ -308,6 +345,10 @@ def flag_value(recipe, var, flag):
     value = None
     last = None
     for idx, a in enumerate(recipe.assigns):
+        if a.var == var and a.op == "unset" and a.flag in (None, flag):
+            # unset VAR drops every flag of VAR; unset VAR[flag] this one.
+            value, last = None, None
+            continue
         if a.var != var or a.flag != flag or a.overrides:
             continue
         if a.op == "?=":
@@ -345,13 +386,11 @@ def expand(recipe, text, where, context, depth=0, unexpanded=None):
         name = match.group(1)
         value = None
         if depth < 10 and not name.startswith("THISDIR"):
-            value = plain_value(recipe, name)
-            if value is None and name == "BP":
-                bpn = plain_value(recipe, "BPN") or recipe.names["BPN"]
-                pv = plain_value(recipe, "PV") or recipe.names["PV"]
-                value = f"{bpn}-{pv}" if pv is not None else None
-            if value is None:
-                value = recipe.names.get(name)
+            value = known_value(recipe, name)
+            if value is None and name == "BP" and not was_unset(recipe, name):
+                bpn = known_value(recipe, "BPN")
+                pv = known_value(recipe, "PV")
+                value = f"{bpn}-{pv}" if bpn is not None and pv is not None else None
         if value is None:
             unexpanded.add(name)
             return match.group(0)

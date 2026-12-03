@@ -47,6 +47,9 @@ cannot read; that message names the file and line.
   assignments, `:append`) are joined before SRC_URI, LIC_FILES_CHKSUM and
   BBFILES are split on white space and FILESEXTRAPATHS on `:`, so a piece
   with no separator runs into its neighbour, as it does for bitbake.
+  `unset VAR[flag]` removes that flag and `unset VAR` the variable with every
+  flag, as bitbake does: a removed `SRC_URI[sha256sum]` is missing, and a
+  removed variable (one a digest expands, or PV) is no longer expanded.
 - **Variables.** `${THISDIR}` (the directory of the file being read),
   `${LAYERDIR}`, `${PN}`, `${PV}`, `${BPN}` and `${BP}` are expanded as
   bitbake derives them from the file name. A name like `name_version.bb`
@@ -62,7 +65,12 @@ cannot read; that message names the file and line.
   - a python function whose body names one of those variables, or AUTOREV
     or FILESPATH;
   - an `:remove` or any other conditional override of SRC_URI, a SRCREV or
-    FILESEXTRAPATHS;
+    FILESEXTRAPATHS, or a flag set on such an override;
+  - `unset` of SRC_URI, a SRCREV, FILESEXTRAPATHS, LICENSE or
+    LIC_FILES_CHKSUM, and an `unset` whose operand holds `${...}` or an
+    override;
+  - an assignment to a name holding `${...}` (bitbake renames it when it
+    finalizes the data, so it may set any variable);
   - a SRC_URI scheme other than `file`, `git`, `gitsm`, `https` and
     `http`;
   - any line that is none of the forms above.
