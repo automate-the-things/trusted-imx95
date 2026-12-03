@@ -127,6 +127,105 @@ else
 	check "tree proof: CI Gate fails a skipped history scan on a proven tree" 1 "FAIL history-scan (skipped"
 fi
 
+# The tree proof on github.com: a push to main is proven by a successful
+# merge_group run of the same tree whose Integration jobs succeeded, and by
+# nothing else. ci.yml's guard step runs as written, its REST reads answered
+# by test/testdata/fake-actions-curl.py from the JSON files of each case.
+tp="$TMP_ROOT/tree-proof-gh"
+mkdir -p "$tp/bin"
+python3 -I -c '
+import runpy, sys, textwrap
+sim = runpy.run_path(sys.argv[1], run_name="ci_proven_sim")
+jobs = sim["parse"](sys.argv[2])[1]
+steps = [s for s in jobs["preflight"]["steps"] if s["name"].startswith("Is a main push run")]
+sys.stdout.write(textwrap.dedent(steps[0]["run"]) if len(steps) == 1 else "")
+' "$ROOT/test/ci-proven-sim.py" "$ROOT/.github/workflows/ci.yml" >"$tp/guard.sh"
+expect "tree proof (github.com): the preflight guard step is read from ci.yml" test -s "$tp/guard.sh"
+printf '#!/bin/sh\nexec python3 -I %s "$@"\n' "$ROOT/test/testdata/fake-actions-curl.py" >"$tp/bin/curl"
+chmod +x "$tp/bin/curl"
+tp_main=$(printf '%040d' 1)
+tp_queue=$(printf '%040d' 2)
+tp_other=$(printf '%040d' 3)
+# tp_case <name>: a fresh case directory holding the three commits (main's and
+# the queue commit's tree are the same, the other commit's differs).
+tp_case() {
+	tpd="$tp/$1"
+	mkdir -p "$tpd"
+	printf '{"sha":"%s","tree":{"sha":"%s"}}\n' "$tp_main" "$(printf '%040d' 7)" >"$tpd/commit-$tp_main.json"
+	printf '{"sha":"%s","tree":{"sha":"%s"}}\n' "$tp_queue" "$(printf '%040d' 7)" >"$tpd/commit-$tp_queue.json"
+	printf '{"sha":"%s","tree":{"sha":"%s"}}\n' "$tp_other" "$(printf '%040d' 8)" >"$tpd/commit-$tp_other.json"
+}
+# tp_run <id> <head> <event> <conclusion>: one workflow run object.
+tp_run() {
+	printf '{"id":%s,"head_sha":"%s","event":"%s","status":"completed","conclusion":"%s"}' "$1" "$2" "$3" "$4"
+}
+# tp_jobs <id> <integration conclusion>: the run's jobs.
+tp_jobs() {
+	printf '{"jobs":[{"name":"Integration [integration image]","conclusion":"%s"},{"name":"CI Gate","conclusion":"success"}]}\n' "$2" >"$tpd/jobs-$1.json"
+}
+# tp_guard: the guard step on a push to main of tp_main on github.com.
+tp_guard() {
+	: >"$tpd/out"
+	run env PATH="$tp/bin:$PATH" FAKE_API_DIR="$tpd" RUNNER_TEMP="$tpd" GITHUB_OUTPUT="$tpd/out" \
+		EVENT=push SERVER=https://github.com REF=refs/heads/main HEAD_REF= HOLD= SHA="$tp_main" \
+		RUNS_API=http://127.0.0.1:9/unused REPO_API=http://127.0.0.1:9/unused \
+		GH_API=https://api.example.invalid/repos/o/r PROOF_POLL_SECONDS=0 \
+		JOB_TOKEN="job-$$-$RANDOM" BOT= bash -e "$tp/guard.sh"
+}
+
+tp_case queue-green
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 11 "$tp_queue" merge_group success)" >"$tpd/runs.json"
+tp_jobs 11 success
+tp_guard
+check "tree proof (github.com): a green merge_group run of the same tree proves the push" 0 "run 11 (head $tp_queue, merge_group) has a green full tier" "verdict: proven (proof: run 11)"
+expect "tree proof (github.com): the proven verdict and its run reach the step outputs" grep -qx 'proof=11' "$tpd/out"
+expect "tree proof (github.com): only merge_group runs are asked for" grep -q 'ci.yml/runs?event=merge_group&status=success' "$tpd/log"
+
+tp_case other-tree
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 12 "$tp_other" merge_group success)" >"$tpd/runs.json"
+tp_jobs 12 success
+tp_guard
+check "tree proof (github.com): a green merge_group run of another tree is no proof" 0 "no green full-tier run" "verdict: run"
+expect "tree proof (github.com): another tree's run has no proof output" grep -qx 'verdict=run' "$tpd/out"
+
+tp_case queue-failed
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 13 "$tp_queue" merge_group failure)" >"$tpd/runs.json"
+tp_jobs 13 success
+tp_guard
+check "tree proof (github.com): a failed merge_group run of the same tree is no proof" 0 "no green full-tier run" "verdict: run"
+
+tp_case integration-red
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 14 "$tp_queue" merge_group success)" >"$tpd/runs.json"
+tp_jobs 14 failure
+tp_guard
+check "tree proof (github.com): a merge_group run whose Integration failed is no proof" 0 "no green full-tier run" "verdict: run"
+
+tp_case push-run
+printf '{"workflow_runs":[%s,%s]}\n' "$(tp_run 15 "$tp_queue" push success)" "$(tp_run 16 "$tp_queue" pull_request success)" >"$tpd/runs.json"
+tp_jobs 15 success
+tp_jobs 16 success
+tp_guard
+check "tree proof (github.com): a push or pull_request run of the same tree is no proof" 0 "no green full-tier run" "verdict: run"
+
+tp_case queue-finishing
+printf '{"workflow_runs":[]}\n' >"$tpd/runs.0.json"
+printf '{"workflow_runs":[%s]}\n' "$(tp_run 17 "$tp_main" merge_group success)" >"$tpd/runs.json"
+printf '{"workflow_runs":[{"id":17,"head_sha":"%s","event":"merge_group","status":"in_progress","conclusion":null}]}\n' "$tp_main" >"$tpd/pending.json"
+tp_jobs 17 success
+tp_guard
+check "tree proof (github.com): the push waits for its own merge_group run to complete" 0 "has not completed: reading again in 0s (1/10)" "verdict: proven (proof: run 17)"
+
+tp_case queue-stuck
+printf '{"workflow_runs":[]}\n' >"$tpd/runs.json"
+printf '{"workflow_runs":[{"id":18,"head_sha":"%s","event":"merge_group","status":"in_progress","conclusion":null}]}\n' "$tp_main" >"$tpd/pending.json"
+tp_guard
+check "tree proof (github.com): the wait for a queue run stops after 10 reads and the full tier runs" 0 "(10/10)" "verdict: run"
+
+tp_case api-down
+rm -f "$tpd/commit-$tp_main.json"
+tp_guard
+check "tree proof (github.com): an unreadable proof leaves the full tier" 0 "the tree proof could not be read" "verdict: run"
+
 # --- a stub curl for deps-check and fetch-tools ----------------------------
 
 stub="$TMP_ROOT/stub"
@@ -222,11 +321,11 @@ if [[ "$OUT" == *"has no"* ]]; then fail "deps-check: the real pin file is compl
 
 src="$TMP_ROOT/fetch-src"
 mkdir -p "$src/shellcheck-v9.9.9"
-for b in shellcheck-v9.9.9/shellcheck actionlint gitleaks trivy; do printf '#!/bin/sh\n' >"$src/$b"; done
+for b in shellcheck-v9.9.9/shellcheck trivy; do printf '#!/bin/sh\n' >"$src/$b"; done
 fpins="$TMP_ROOT/fetch-pins.sh"
 : >"$fpins"
 printf 'SHELLCHECK_VERSION=9.9.9\n' >>"$fpins"
-for t in SHELLCHECK:shellcheck-v9.9.9/shellcheck ACTIONLINT:actionlint GITLEAKS:gitleaks TRIVY:trivy; do
+for t in SHELLCHECK:shellcheck-v9.9.9/shellcheck TRIVY:trivy; do
 	name=${t%%:*} path=${t#*:}
 	tar -C "$src" -czf "$TMP_ROOT/$name.tgz" "$path"
 	url="https://downloads.example/$name.tgz"
@@ -236,7 +335,7 @@ for t in SHELLCHECK:shellcheck-v9.9.9/shellcheck ACTIONLINT:actionlint GITLEAKS:
 done
 run env PATH="$stub:$PATH" sh "$ROOT/scripts/fetch-tools.sh" "$fpins" "$TMP_ROOT/bin"
 check "fetch-tools: every pinned archive is checked and installed" 0
-for b in shellcheck actionlint gitleaks trivy; do
+for b in shellcheck trivy; do
 	[ -x "$TMP_ROOT/bin/$b" ] || fail "fetch-tools: $b installed"
 done
 
@@ -256,7 +355,7 @@ expect "image-tag: the toolchain tag is stable" [ "$OUT" = "$first" ]
 # included (a changed ELE pin must not reuse an image holding the old source).
 tc="$TMP_ROOT/tctag"
 mkdir -p "$tc/scripts/ahab" "$tc/build/docker/devcontainer" "$tc/secure-key-handling" "$tc/secure-world"
-for f in build/docker/devcontainer/Dockerfile scripts/tool-pins.sh scripts/fetch-tools.sh \
+for f in build/docker/devcontainer/Dockerfile scripts/tool-pins.sh scripts/fetch-tools.sh scripts/go-tools-build.sh \
 	scripts/ahab/spsdk-venv.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt \
 	scripts/ele-lib-build.sh secure-key-handling/ele-lib.lock secure-world/bsp.lock scripts/image-tag.sh; do
 	cp "$ROOT/$f" "$tc/$f"
@@ -702,6 +801,7 @@ cat >"$TMP_ROOT/creds.py" <<'EOF'
 import re, sys
 lines = open(sys.argv[1]).read().split("\n")
 cred = re.compile(r"GIT_CONFIG|TOKEN")
+GHCR = "GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read"
 bad = []
 for n, l in enumerate(lines):
     m = re.search(r"for v in ([^;]*); do", l)
@@ -712,6 +812,23 @@ for n, l in enumerate(lines):
     m = re.match(r"\s+(GIT_CONFIG_\w+):\s*(\S*)", l)
     if m and m.group(2) not in ('""', '"0"'):
         bad.append("%d: %s is set to %s" % (n + 1, m.group(1), m.group(2)))
+    if l.strip() == GHCR:
+        # ci-template v1.77: the job's own GITHUB_TOKEN pulls the toolchain
+        # image from ghcr.io, on a pull request too; only where the job grants
+        # no write permission.
+        start = max(i for i in range(n + 1) if re.match(r"  [a-z][\w-]*:\s*$", lines[i]))
+        end = next((i for i in range(n, len(lines)) if re.match(r"  [a-z][\w-]*:\s*$", lines[i])), len(lines))
+        job = lines[start:end]
+        p = next((i for i, x in enumerate(job) if re.match(r"    permissions:\s*(#.*)?$", x)), None)
+        perms = []
+        for x in job[p + 1:] if p is not None else []:
+            m = re.match(r"      \"?([a-z-]+)\"?:\s*(\w+)", x)
+            if not m:
+                break
+            perms.append(m.group(2))
+        if not perms or any(v != "read" for v in perms):
+            bad.append("%d: GITHUB_TOKEN reaches a job with no read-only permissions block" % (n + 1))
+        continue
     if re.search(r"secrets\.\w*TOKEN", l) and not re.search(r"github\.event_name == '(schedule|push)'", l):
         bad.append("%d: a *TOKEN secret reaches a pull_request run" % (n + 1))
 top, inside = {}, False
@@ -1240,22 +1357,124 @@ if [ "$imgco" = full ] && grep -q 'make security' <<<"$ci"; then
 else
 	fail "ci.yml: the image job checks out the full history for make security" "checkout: $imgco"
 fi
-if [ "$n_ref" = 5 ] && [ "$n_tag" = 0 ] && [ "$n_it" = 2 ]; then
+if [ "$n_ref" = 6 ] && [ "$n_tag" = 0 ] && [ "$n_it" = 2 ]; then
 	pass "ci.yml: every job exports the toolchain-ref reference and runs the integration image by its leased ID"
 else
 	fail "ci.yml: every job exports the toolchain-ref reference and runs the integration image by its leased ID" "toolchain-ref $n_ref, tag $n_tag, IT_IMAGE_ID $n_it"
 fi
 
-# ci.yml runs integration on every pull request but a docs-only one, ci:full
-# or not, and CI Gate accepts its skip only on a docs-only pull request.
+# #178 (Codex P1 on #408): a job whose steps run only when
+# env.TOOLCHAIN_IMAGE != '' sets TOOLCHAIN_IMAGE in exactly one step, after
+# its pull and every build step and before the first such step, read from
+# `make -s toolchain-ref` and failing the job when that names no image. That
+# step runs whenever the guarded steps can: no cache-hit skip (a pull
+# request's hit skips the build step, and an export there left every gate
+# skipped and the job green). Mutants of ci.yml (the hit skip on the export,
+# the export back in the conditional build step, a dropped export, an export
+# that cannot fail) must each be caught.
+tcexp=$(python3 -I - "$ROOT/.github/workflows/ci.yml" <<'EOF'
+import re, sys
+
+GUARD = "env.TOOLCHAIN_IMAGE != ''"
+
+
+def jobs(text):
+    body = text[text.index("\njobs:\n"):]
+    parts = re.split(r"^  ([a-z0-9_-]+):\n", body, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def steps(job):
+    s = job.split("\n    steps:\n", 1)
+    out = []
+    for blk in re.split(r"^      - ", s[1], flags=re.M)[1:] if len(s) == 2 else []:
+        m = re.search(r"(?:^|\n        )if: \$\{\{ (.*) \}\}", blk)
+        out.append((m.group(1).strip() if m else "", blk))
+    return out
+
+
+def problems(text):
+    probs, seen = [], []
+    for name, job in jobs(text).items():
+        st = steps(job)
+        guarded = [i for i, (c, _) in enumerate(st) if GUARD in c]
+        if not guarded:
+            continue
+        seen.append(name)
+        first = guarded[0]
+        pulls = [i for i, (_, b) in enumerate(st) if "ci-image-cache.sh pull" in b]
+        # The steps that build the toolchain image (the image job's builds it
+        # with the devcontainer images); the integration image's lease is not one.
+        builds = [i for i, (_, b) in enumerate(st[:first])
+                  if re.match(r"name: Build the (?:toolchain|devcontainer) images?\n", b)]
+        exports = [i for i, (_, b) in enumerate(st) if re.search(r'TOOLCHAIN_IMAGE=[^\n]*>> *"?\$GITHUB_ENV', b)]
+        if len(exports) != 1:
+            probs.append(f"{name}: {len(exports)} steps set TOOLCHAIN_IMAGE, not one")
+            continue
+        e = exports[0]
+        cond, blk = st[e]
+        # The export may share the build step (an unconditional one), never
+        # precede the pull or a build.
+        if not e < first or any(e <= i for i in pulls if i < first) or any(e < i for i in builds):
+            probs.append(f"{name}: TOOLCHAIN_IMAGE is not set after the pull and the build and before the steps that need it")
+        if "make -s toolchain-ref" not in blk or "make -s toolchain-image" in blk:
+            probs.append(f"{name}: TOOLCHAIN_IMAGE does not come from make -s toolchain-ref alone")
+        # Failing closed: an explicit exit 1, or the bare assignment, which
+        # fails the step under the runner's bash -e.
+        closed = "exit 1" in blk or "\n          ref=$(make -s toolchain-ref)\n" in blk
+        if not closed or "|| true" in blk:
+            probs.append(f"{name}: the TOOLCHAIN_IMAGE step does not fail the job when it names no image")
+        if "steps.tcache" in cond or (cond and not all(cond in st[i][0] for i in guarded)):
+            probs.append(f"{name}: the TOOLCHAIN_IMAGE step can skip ({cond}) while the steps that need it run")
+    for want in ("lint", "coverage", "lint-gates"):
+        if want not in seen:
+            probs.append(f"{want}: no step needs TOOLCHAIN_IMAGE (the check found {seen})")
+    return probs
+
+
+text = open(sys.argv[1]).read()
+NAME = "      - name: Name the toolchain image\n"
+STEP = NAME + r"(?:        if: [^\n]*\n)?        run: \|\n(?:          [^\n]*\n)+"
+mutants = {
+    "the hit skip on the export": text.replace(
+        NAME, NAME + "        if: ${{ steps.tcache.outputs.hit != 'true' || !startsWith(github.event_name, 'pull_request') }}\n", 1),
+    "the export back in the conditional build step": re.sub(
+        r'(          rm -f "\$RUNNER_TEMP/gomodauth\.env"\n)\n(?:      #[^\n]*\n)+' + STEP,
+        r'\1          ref=$(make -s toolchain-ref)\n          echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"\n\n', text, count=1),
+    "a dropped export": re.sub(STEP, "", text, count=1),
+    "an export that cannot fail": text.replace("'${ref:-}'\"\n            exit 1\n", "'${ref:-}'\"\n            true\n", 1),
+}
+bad = problems(text)
+for p in bad:
+    print("real:", p)
+for name, m in mutants.items():
+    if m == text:
+        bad.append(name)
+        print(f"mutant {name}: did not apply")
+    elif not problems(m):
+        bad.append(name)
+        print(f"mutant {name}: not caught")
+print("ok" if not bad else "bad")
+EOF
+)
+if [ "$(tail -n1 <<<"$tcexp")" = ok ]; then
+	pass "ci.yml: every job gated on TOOLCHAIN_IMAGE sets it once after its pull and build, from toolchain-ref, failing closed, with no cache-hit skip"
+else
+	fail "ci.yml: every job gated on TOOLCHAIN_IMAGE sets it once after its pull and build, from toolchain-ref, failing closed, with no cache-hit skip" "$tcexp"
+fi
+
+# ci.yml runs integration on the full tier only (ci-template v1.67): a pull
+# request only when labelled ci:full, never a docs-only one, and CI Gate reads
+# it as `full`. The dispatch term admits main alone (#159: no ci/deps-bump).
+# v1.76: and a pull request only when its diff touches INTEGRATION_PATTERN.
 it_if=$(awk '/^  integration:$/ { j = 1; next } j && /^    if:/ { sub(/^    if: /, ""); print; exit }' <<<"$ci")
 # shellcheck disable=SC2016 # the expression is ci.yml's literal text
-want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' }}'
+want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
 # shellcheck disable=SC2016
-if [ "$it_if" = "$want_if" ] && grep -qxF '          check integration "${{ needs.integration.result }}" code' <<<"$ci"; then
-	pass "ci.yml: integration runs on every pull request but a docs-only one, checked as code"
+if [ "$it_if" = "$want_if" ] && grep -qF '          check integration "${{ needs.integration.result }}" full' <<<"$ci"; then
+	pass "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full"
 else
-	fail "ci.yml: integration runs on every pull request but a docs-only one, checked as code" "if: $it_if"
+	fail "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full" "if: $it_if"
 fi
 
 # --- reap-stale-ci-stacks.sh v6: the dangling images a rebuild leaves --------
@@ -1626,7 +1845,7 @@ check "releasability: the check fails a pull_request workflow that declares the 
 	"runs on pull_request and declares the releasability environment: prenv.yml"
 rel=$ROOT/.github/workflows/releasability.yml
 relon=$(sed -n '/^on:/,/^[^ o]/p' "$rel")
-relevents() { [[ "$relon" == *pull_request_target:* && "$relon" == *push:* && "$relon" != *" pull_request:"* ]]; }
+relevents() { [[ "$relon" == *pull_request_target:* && "$relon" == *push:* && "$relon" == *"  workflow_dispatch:"* && "$relon" != *" pull_request:"* ]]; }
 # #347: the secret is never handed to a merge-queue run; ci.yml reads the
 # scans of the queue commit's parents instead.
 relnomq() { [[ "$relon" != *merge_group* ]]; }
@@ -1644,16 +1863,20 @@ relmqsecret() { # no workflow that runs on merge_group names the secret
 expect "releasability: no workflow that runs on merge_group names the private pattern secret" relmqsecret
 cinosecret() { ! grep -q RELEASABILITY_PATTERNS "$ROOT/.github/workflows/ci.yml"; }
 expect "ci.yml: no job reads the private pattern secret" cinosecret
-expect "releasability.yml: it runs on pull_request_target and push only" relevents
+expect "releasability.yml: it runs on pull_request_target, push and workflow_dispatch only" relevents
 # shellcheck disable=SC2016 # workflow expressions, not shell ones
 {
 	relsecret='RELEASABILITY_PATTERNS: ${{ secrets.RELEASABILITY_PATTERNS }}'
-	relref='ref: ${{ github.event_name == '"'push'"' && github.sha || github.event.pull_request.base.ref }}'
+	relref='ref: ${{ (github.event_name == '"'push'"' || github.event_name == '"'workflow_dispatch'"') && github.sha || github.event.pull_request.base.ref }}'
+	relgroup='group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}'
+	relrefenv='REF: ${{ github.ref }}'
 	gateline='check releasability "${{ needs.releasability.result }}" always'
 }
 expect "releasability.yml: it holds the private pattern secret" grep -qF "$relsecret" "$rel"
 expect "releasability.yml: it has one checkout" test "$(grep -c 'uses: actions/checkout@' "$rel")" = 1
-expect "releasability.yml: the checkout is the base (or main's pushed commit)" grep -qF "$relref" "$rel"
+expect "releasability.yml: the checkout is the base (or the pushed or dispatched commit of main)" grep -qF "$relref" "$rel"
+expect "releasability.yml: a dispatched scan and a push scan of one commit never cancel each other" grep -qF "$relgroup" "$rel"
+expect "releasability.yml: the step reads the run's ref" grep -qF "$relrefenv" "$rel"
 expect "releasability.yml: the checkout does not persist its token" grep -qF 'persist-credentials: false' "$rel"
 relnohead() { ! grep -nE 'head_ref|ref: .*pull_request\.head|git (checkout|switch|worktree)|\bmake |\bgo (build|test|run)' "$rel"; }
 expect "releasability.yml: it never checks out, builds or runs the head" relnohead
@@ -1706,7 +1929,7 @@ RNAMED=$(rg rev-parse HEAD)
 rg checkout -q "$RBAD"
 relpat=$(printf '# fixture\nlab-host\thost-[0-9]+\\.corp\\.example\n')
 rel() { # rel <event> <head> [head repo]: the step in the fixture, the pattern secret from $relpat
-	(cd "$rr" && env RELEASABILITY_PATTERNS="$relpat" EVENT="$1" PR=7 HEAD_SHA="$2" HEAD_REPO="${3:-o/r}" REPO=o/r \
+	(cd "$rr" && env RELEASABILITY_PATTERNS="$relpat" EVENT="$1" PR=7 HEAD_SHA="$2" HEAD_REPO="${3:-o/r}" REPO=o/r REF="${relrefv-refs/heads/main}" \
 		bash "$TMP_ROOT/relstep.sh")
 }
 novalue() { # novalue <name>: the last output holds no matched value
@@ -1741,6 +1964,24 @@ check "releasability.yml: an unknown class fails" 1 "pattern line 1 has an unkno
 relpat=$relpat_keep
 run rel push 0123456789abcdef0123456789abcdef01234567
 check "releasability.yml: a head that cannot be read fails" 1 "cannot be read"
+# workflow_dispatch (#347): a scan of main run by hand scans its own commit as
+# push does; on any other ref it fails before reading the patterns.
+run rel workflow_dispatch "$RBAD"
+check "releasability.yml: a dispatched scan of main fails on a match, as push does" 1 "match: bad.txt:1"
+novalue "releasability.yml: a dispatched scan prints a match without its value"
+relunscanned() { [[ "$OUT" != *"private patterns, "* && "$OUT" != *releasability-scan* ]]; }
+for relrefv in refs/heads/topic refs/tags/main refs/pull/7/merge ''; do
+	run rel workflow_dispatch "$RC0"
+	check "releasability.yml: a dispatched scan on '$relrefv' (not main) fails" 1 "a dispatched scan runs on main only, not on '$relrefv'"
+	expect "releasability.yml: a dispatched scan on '$relrefv' scans nothing and publishes no digest" relunscanned
+done
+unset relrefv
+relpat_keep=$relpat
+relpat=
+run rel workflow_dispatch "$RC0"
+check "releasability.yml: an absent secret fails, on a dispatched scan" 1 "the private pattern secret is not set"
+expect "releasability.yml: a dispatched scan without the secret publishes no digest" relunscanned
+relpat=$relpat_keep
 # The scan's digest, for ci.yml's merge_group gate: patterns (a PBKDF2, never
 # the patterns), the script, and the checkout's .gitattributes files.
 reldg() { sed -n 's/^::notice title=releasability-scan:://p' <<<"$OUT"; }
@@ -1760,6 +2001,9 @@ relsha=$(printf 'host-[0-9]+\\.corp\\.example\n' | sha256sum | cut -c1-64)
 if [[ "$reld1" == *"$relsha"* ]]; then fail "releasability.yml: the pattern digest is not a plain sha256" "$reld1"; else pass "releasability.yml: the pattern digest is not a plain sha256"; fi
 run rel pull_request_target "$RC0"
 expect "releasability.yml: one pattern set, script and checkout give one digest" test "$(reldg)" = "$reld1"
+run rel workflow_dispatch "$RC0"
+check "releasability.yml: a dispatched scan of main passes a clean commit" 0 "1 private patterns, 0 matches, 0 waived"
+expect "releasability.yml: a dispatched scan publishes the push scan's digest" test "$(reldg)" = "$reld1"
 relpat=$(printf 'lab-host\thost-[0-9]+\\.corp\\.example\nlab-host\tother\n')
 run rel push "$RC0"
 reld2=$(reldg)
@@ -1962,6 +2206,8 @@ case $url in
 *) r=none ;;
 esac
 f=$MQ_ROUTES/$r
+# No dispatched scan of main unless a case routes one.
+case $r in runs-*-workflow_dispatch) [ -f "$f" ] || printf '200 {"workflow_runs":[]}\n' >"$f" ;; esac
 [ -f "$f" ] || { printf '404'; exit 0; }
 line=$(head -n 1 "$f")
 if [ "$(wc -l <"$f")" -gt 1 ]; then
@@ -1984,11 +2230,11 @@ chmod +x "$mqstub/sleep"
 route() { local f=$mqr/$1; shift; printf '%s\n' "$@" >"$f"; } # route <name> <reply>...
 pull() { printf '200 {"number":%s,"head":{"sha":"%s","repo":{"full_name":"%s"}}}' "$1" "$2" "${3:-o/r}"; }
 qref() { printf '{"ref":"refs/heads/gh-readonly-queue/main/pr-%s-%s","object":{"sha":"%s"}}' "$1" "$2" "$3"; }
-wr() { # wr <sha> <event> [<id> <status> <conclusion>]...: a runs reply, each run at attempt $wratt (1)
+wr() { # wr <sha> <event> [<id> <status> <conclusion>]...: a runs reply, each run at attempt $wratt (1), on branch $wrbranch (main)
 	local s=$1 e=$2 sep='' runs=''
 	shift 2
 	while [ $# -ge 3 ]; do
-		runs+="$sep{\"id\":$1,\"run_attempt\":${wratt:-1},\"head_sha\":\"$s\",\"event\":\"$e\",\"path\":\"${wrpath:-.github/workflows/releasability.yml}\",\"status\":\"$2\",\"conclusion\":$3}"
+		runs+="$sep{\"id\":$1,\"run_attempt\":${wratt:-1},\"head_sha\":\"$s\",\"head_branch\":\"${wrbranch:-main}\",\"event\":\"$e\",\"path\":\"${wrpath:-.github/workflows/releasability.yml}\",\"status\":\"$2\",\"conclusion\":$3}"
 		sep=, && shift 3
 	done
 	printf '200 {"workflow_runs":[%s]}' "$runs"
@@ -2071,6 +2317,72 @@ check "ci.yml releasability: merge_group with no push scan of the base fails" 1 
 route "runs-$MB-push" "$(wr "$MB" push 3 in_progress null)" "$(ok "$MB" push)"
 run mqgate "$M11" 11
 check "ci.yml releasability: merge_group waits for the base's push scan still running" 0 "OK   merge_group:"
+# The base's scan dispatched by hand (#347: main's commit that landed in an
+# Actions outage got no push run): a workflow_dispatch run of releasability.yml
+# on main at the base's commit counts as its push run, the newer deciding.
+# Anything else stays refused.
+mqreset
+run mqgate "$M11" 11
+expect "ci.yml releasability: merge_group reads the base's push and dispatched scans once each" \
+	test "$(mqreads "$MB" push) $(mqreads "$MB" workflow_dispatch) $(mqreads "$MH11" workflow_dispatch)" = "1 1 0"
+mqbasedispatch() { # mqbasedispatch <push reply> <dispatch reply>
+	mqreset
+	route "runs-$MB-push" "$1"
+	route "runs-$MB-workflow_dispatch" "$2"
+}
+mqbasedispatch '200 {"workflow_runs":[]}' "$(ok "$MB" workflow_dispatch)"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group takes a dispatched scan of main at the base's commit for its push scan" 0 \
+	"OK   Releasability (workflow_dispatch): success on the base ${MB:0:12} (run 5, attempt 1)" \
+	"OK   Releasability (pull_request_target): success on #11's head" "OK   merge_group: ${M11:0:12} is the clean merge of scanned commits"
+mqbasedispatch "$(wr "$MB" push 3 completed '"failure"')" "$(ok "$MB" workflow_dispatch)"
+run mqgate "$M11" 11
+check "ci.yml releasability: a dispatched scan newer than a failed push scan decides" 0 \
+	"OK   Releasability (workflow_dispatch): success on the base ${MB:0:12}"
+mqbasedispatch "$(ok "$MB" push)" "$(wr "$MB" workflow_dispatch 9 completed '"failure"')"
+run mqgate "$M11" 11
+check "ci.yml releasability: a failed dispatched scan newer than the push scan is refused" 1 \
+	"FAIL Releasability (workflow_dispatch): 'failure' on the base ${MB:0:12}"
+mqbasedispatch '200 {"workflow_runs":[]}' "$(wr "$MB" workflow_dispatch 5 completed '"failure"')"
+run mqgate "$M11" 11
+check "ci.yml releasability: a failed dispatched scan is refused" 1 \
+	"FAIL Releasability (workflow_dispatch): 'failure' on the base ${MB:0:12}"
+expect "ci.yml releasability: a failed dispatched scan is not waited for" test "$(mqsleeps)" = 0
+mqbasedispatch '200 {"workflow_runs":[]}' "$(wr "$MB" workflow_dispatch 5 completed '"cancelled"')"
+run mqgate "$M11" 11
+check "ci.yml releasability: a cancelled dispatched scan is refused" 1 \
+	"FAIL Releasability (workflow_dispatch): 'cancelled' on the base ${MB:0:12}"
+mqbasedispatch '200 {"workflow_runs":[]}' "$(ok "$MR0" workflow_dispatch)"
+run mqgate "$M11" 11
+check "ci.yml releasability: a dispatched scan at another commit is refused" 1 \
+	"FAIL merge_group: after the 30s deadline, not yet scanned: the base ${MB:0:12} (push: 'none');"
+wrbranch=topic
+mqbasedispatch '200 {"workflow_runs":[]}' "$(ok "$MB" workflow_dispatch)"
+run mqgate "$M11" 11
+check "ci.yml releasability: a dispatched scan on a branch other than main is refused" 1 \
+	"not yet scanned: the base ${MB:0:12} (push: 'none');"
+mqbasedispatch "$(ok "$MB" push)" '200 {"workflow_runs":[]}'
+run mqgate "$M11" 11
+check "ci.yml releasability: a push run off main is refused too" 1 \
+	"not yet scanned: the base ${MB:0:12} (push: 'none');"
+wrbranch=
+mqbasedispatch '200 {"workflow_runs":[]}' "$(wrpath=.github/workflows/other.yml ok "$MB" workflow_dispatch)"
+run mqgate "$M11" 11
+check "ci.yml releasability: a dispatched run of another workflow file is refused" 1 \
+	"not yet scanned: the base ${MB:0:12} (push: 'none');"
+mqbasedispatch '200 {"workflow_runs":[]}' '200 {"workflow_runs":[]}'
+route "runs-$MB-workflow_dispatch" "$(wr "$MB" workflow_dispatch 5 in_progress null)" "$(ok "$MB" workflow_dispatch)"
+run mqgate "$M11" 11
+check "ci.yml releasability: merge_group waits for a dispatched scan still running" 0 "OK   merge_group:"
+mqbasedispatch '200 {"workflow_runs":[]}' "$(ok "$MB" workflow_dispatch)"
+route "runs-$MB-workflow_dispatch" '500 {}'
+run mqgate "$M11" 11
+check "ci.yml releasability: unreadable dispatched runs of the base fail" 1 \
+	"FAIL the Releasability runs of ${MB:0:12} cannot be read"
+mqbasedispatch '200 {"workflow_runs":[]}' "$(wr "$MB" workflow_dispatch 7 completed '"success"')"
+run mqgate "$M11" 11
+check "ci.yml releasability: a dispatched scan without a readable digest is refused" 1 \
+	"FAIL merge_group: the scan of the base ${MB:0:12} (run 7, attempt 1) publishes no readable digest"
 mqreset
 wrpath=.github/workflows/other.yml
 route "runs-$MH11-pull_request_target" "$(ok "$MH11" pull_request_target)"

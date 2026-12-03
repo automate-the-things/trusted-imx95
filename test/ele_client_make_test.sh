@@ -152,6 +152,11 @@ hsm_err_t hsm_close_signature_generation_service(hsm_hdl_t signature_hdl);
 hsm_err_t hsm_generate_key(hsm_hdl_t key_management_hdl, op_generate_key_args_t *args);
 hsm_err_t hsm_delete_key(hsm_hdl_t key_management_hdl, op_delete_key_args_t *args);
 hsm_err_t hsm_generate_signature(hsm_hdl_t signature_hdl, op_generate_sign_args_t *args);
+typedef struct {
+	uint8_t ele_hsm_fuse_word; uint8_t v2x_hsm_fuse_word; uint8_t v2x_she_fuse_word;
+	uint8_t enforce_fuse; uint8_t warning;
+} op_dev_mono_counter_args_t;
+hsm_err_t hsm_dev_mono_counter(hsm_hdl_t sess_hdl, op_dev_mono_counter_args_t *args);
 EOF
 	hcflags=(-std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -I"$cdir" -I"$decl")
 	for f in ele_cli_args.c ele_client.c ele_client_cli.c ele_hsm_backend.c; do

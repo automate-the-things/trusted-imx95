@@ -92,7 +92,7 @@ Sources: [S4] OP-TEE `optee_os` at tag `4.8.0`; [S5] the JEDEC eMMC standard (JE
 
 ## 4. Which protocols need replay protection
 
-The protocols are the ones [SPEC.md](../SPEC.md) names for this board. None of them has a wire format yet; the device side of `hsm-device-protocol` waits on go-xkms #1521. This section says what each one would need. It doesn't set requirements.
+The protocols are the ones [SPEC.md](../SPEC.md) names for this board. None of them has a wire format yet; the device side of `hsm-device-protocol` waits on go-xkms #1521 (GitHub #1573). This section says what each one would need. It doesn't set requirements.
 
 | What is protected | Threat | Counter that fits | Why |
 |---|---|---|---|
