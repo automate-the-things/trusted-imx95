@@ -123,6 +123,15 @@ for mut in muts:
         f("usr/lib/notes.txt", b"notes\n", 0o666)
     elif name == "orphan":
         f("usr/lib/orphan", b"x\n", 0o644, 1234, 0)
+    elif name == "sshd-marker":
+        # arg is built at run time: option values sshd refuses, globally and
+        # in a Match block; the report names each by a literal only.
+        f("usr/sbin/sshd", ELF, 0o755)
+        d("etc/ssh")
+        f("etc/ssh/sshd_config", ("PermitRootLogin " + arg + "\nPasswordAuthentication no " + arg
+                                  + "\nKbdInteractiveAuthentication no\nUsePAM " + arg
+                                  + "\nMatch User guest\n  PasswordAuthentication " + arg
+                                  + "\n  KbdInteractiveAuthentication no " + arg + "\n").encode())
     elif name == "sshd":
         f("usr/sbin/sshd", ELF, 0o755)
         d("etc/ssh")
@@ -423,7 +432,9 @@ check "a PasswordAuthentication value sshd does not support fails" 1 \
 	"FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, no)"
 mk sshd-extra-arg.tar sshd=extra-arg
 audit --tar "$TMP_ROOT/sshd-extra-arg.tar"
-check "a second argument fails" 1 "FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value"
+check "a second argument fails" 1 "FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value" \
+	"FAIL sshd: PasswordAuthentication (unsupported): password authentication is permitted" \
+	"INFO sshd: PermitRootLogin prohibit-password, PasswordAuthentication (unsupported), KbdInteractiveAuthentication no, UsePAM no"
 mk sshd-open-quote.tar sshd=open-quote
 audit --tar "$TMP_ROOT/sshd-open-quote.tar"
 check "an unclosed quote fails" 1 "FAIL sshd: /etc/ssh/sshd_config line 1: PasswordAuthentication: a quote is not closed"
@@ -435,6 +446,19 @@ mk sshd-match-no.tar sshd=match-no
 audit --tar "$TMP_ROOT/sshd-match-no.tar"
 check "a Match block keeping passwords off passes" 0 "INFO sshd: /etc/ssh/sshd_config line 3: Match blocks are not evaluated" \
 	"PASS sshd: sshd accepts no password"
+# Option values sshd refuses are named by the literal (unsupported) only,
+# globally and in a Match block: the run-time marker MARK is never printed.
+mk sshd-marker.tar "sshd-marker=$MARK"
+audit --tar "$TMP_ROOT/sshd-marker.tar"
+check "sshd option values are reported by literal only" 1 \
+	"FAIL sshd: PermitRootLogin (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, prohibit-password, without-password, forced-commands-only, no)" \
+	"FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 2): not a value sshd supports (yes, no)" \
+	"FAIL sshd: UsePAM (/etc/ssh/sshd_config line 4): not a value sshd supports (yes, no)" \
+	"FAIL sshd: /etc/ssh/sshd_config line 6: PasswordAuthentication (unsupported) in the Match block of /etc/ssh/sshd_config line 5: password login may be permitted" \
+	"FAIL sshd: /etc/ssh/sshd_config line 7: KbdInteractiveAuthentication (unsupported) in the Match block of /etc/ssh/sshd_config line 5" \
+	"FAIL sshd: PasswordAuthentication (unsupported): password authentication is permitted" \
+	"INFO sshd: PermitRootLogin (unsupported), PasswordAuthentication (unsupported), KbdInteractiveAuthentication no, UsePAM (unsupported)"
+[[ $OUT == *"$HALF"* ]] && fail "the sshd check printed an option value read from the image" "$OUT"
 
 # h. enabled units and the xkmsd unit.
 # The image enables xkmsd.service exactly when the recipe's SYSTEMD_AUTO_ENABLE

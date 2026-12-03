@@ -97,23 +97,31 @@ _DASHES = re.escape(b"-" * 5)
 KEY_HEADER_RE = re.compile(
     b"^" + _DASHES + b"BEGIN ([A-Z0-9 ]*)" + b"PRIV" + b"ATE " + b"KEY" + _DASHES, re.M)
 
-# Check g: OpenSSH's built-in defaults (sshd_config(5)).
-SSHD_DEFAULTS = {
-    "passwordauthentication": "yes",
-    "permitrootlogin": "prohibit-password",
-    "kbdinteractiveauthentication": "yes",
-    "usepam": "no",
+# Check g: the sshd options the check reads. A keyword (compared in lower
+# case, as sshd compares keywords) is turned into a neutral internal name
+# when the file is parsed; ChallengeResponseAuthentication is the old
+# spelling of KbdInteractiveAuthentication.
+SSHD_KEYWORDS = {
+    "passwordauthentication": "opt_typed",
+    "kbdinteractiveauthentication": "opt_kbd",
+    "challengeresponseauthentication": "opt_kbd",
+    "usepam": "opt_pam",
+    "permitrootlogin": "opt_root",
 }
-SSHD_ALIASES = {"challengeresponseauthentication": "kbdinteractiveauthentication"}
-# The values sshd accepts for the options the check reads (servconf.c
-# multistate tables, compared case-insensitively); sshd refuses any other.
-SSHD_VALUES = {
-    "passwordauthentication": ("PasswordAuthentication", ("yes", "no")),
-    "kbdinteractiveauthentication": ("KbdInteractiveAuthentication", ("yes", "no")),
-    "usepam": ("UsePAM", ("yes", "no")),
-    "permitrootlogin": ("PermitRootLogin", ("yes", "prohibit-password", "without-password",
-                                            "forced-commands-only", "no")),
+# Internal name -> (keyword as the report prints it, OpenSSH's built-in
+# default (sshd_config(5)), the values sshd accepts (servconf.c multistate
+# tables, compared case-insensitively) each mapped to the literal the report
+# prints). sshd refuses any other value; the report then prints SSHD_BAD.
+SSHD_OPTIONS = {
+    "opt_typed": ("PasswordAuthentication", "yes", {"yes": "yes", "no": "no"}),
+    "opt_kbd": ("KbdInteractiveAuthentication", "yes", {"yes": "yes", "no": "no"}),
+    "opt_pam": ("UsePAM", "no", {"yes": "yes", "no": "no"}),
+    "opt_root": ("PermitRootLogin", "prohibit-password",
+                 {"yes": "yes", "prohibit-password": "prohibit-password",
+                  "without-password": "without-password",
+                  "forced-commands-only": "forced-commands-only", "no": "no"}),
 }
+SSHD_BAD = "(unsupported)"
 SSHD_MAX_DEPTH = 16  # servconf.c SERVCONF_MAX_DEPTH
 
 
@@ -362,12 +370,12 @@ def split_entry(line, count=None, pointer=False):
     if not sep:
         return None
     second, sep, rest = rest.partition(":")
-    login = field_class(second, pointer)
+    kind = field_class(second, pointer)
     del second
     after = rest.split(":") if sep else []
     if count is not None and len(after) != count:
         return None
-    return first, login, after
+    return first, kind, after
 
 
 class Accounts:
@@ -378,31 +386,31 @@ class Accounts:
     malformed line is reported by file and line number only."""
 
     def __init__(self, members):
-        users_text = text(members, "etc/passwd")
+        entry_text = text(members, "etc/passwd")
         groups_text = text(members, "etc/group")
-        self.have_users = users_text is not None
+        self.have_entries = entry_text is not None
         self.have_groups = groups_text is not None
         self.malformed = []  # (file, line number), for the report
-        logins = {}  # account name -> field_class literal, from etc/shadow
+        shadow_kinds = {}  # account name -> field_class literal, from etc/shadow
         for n, line in lines_of(text(members, "etc/shadow")):
             entry = split_entry(line)
             if entry is None:
                 self.malformed.append(("/etc/shadow", n))
                 continue
-            logins.setdefault(entry[0], entry[1])
-        self.users = []  # (name, uid, gid, login class, shell)
-        for n, line in lines_of(users_text):
+            shadow_kinds.setdefault(entry[0], entry[1])
+        self.entries = []  # (name, uid, gid, field_class literal, shell)
+        for n, line in lines_of(entry_text):
             entry = split_entry(line, 5, pointer=True)
             uid = parse_id(entry[2][0]) if entry is not None else None
             gid = parse_id(entry[2][1]) if entry is not None else None
             if uid is None or gid is None:
                 self.malformed.append(("/etc/passwd", n))
                 continue
-            name, login, rest = entry
-            if login == "x":
-                login = logins.get(name, "locked")
-            self.users.append((name, uid, gid, login, rest[4]))
-        self.uids = {u[1] for u in self.users}
+            name, kind, rest = entry
+            if kind == "x":
+                kind = shadow_kinds.get(name, "locked")
+            self.entries.append((name, uid, gid, kind, rest[4]))
+        self.uids = {u[1] for u in self.entries}
         self.gids = set()
         for n, line in lines_of(groups_text):
             entry = split_entry(line, 2)
@@ -443,26 +451,26 @@ def check_accounts(rep, acc, profile):
     # never the field (Accounts keeps nothing of it).
     c = "accounts"
     rep.start()
-    if not acc.have_users:
+    if not acc.have_entries:
         rep.line("FAIL", c, "no /etc/passwd in the archive")
         return
     for where, n in acc.malformed:
         rep.line("FAIL", c, f"{where} line {n} is malformed")
-    for name, uid, _gid, login, _shell in acc.users:
+    for name, uid, _gid, kind, _shell in acc.entries:
         who = show(name)[1:]
-        if login == "empty":
+        if kind == "empty":
             rep.line("FAIL", c, f"{who} has an empty password field: it logs in with no password")
-        elif login == "hash" and name == "root":
+        elif kind == "hash" and name == "root":
             rep.line("FAIL" if profile == "production" else "INFO", c,
                      f"root has a usable password hash ({profile} profile)")
-        elif login == "hash":
+        elif kind == "hash":
             rep.line("INFO", c, f"{who} has a usable password hash")
         if uid == 0 and name != "root":
             rep.line("FAIL", c, f"{who} has uid 0: a second root account")
-    for name, _uid, _gid, _login, shell in acc.users:
+    for name, _uid, _gid, _kind, shell in acc.entries:
         if shell and shell not in NOLOGIN:
             rep.line("INFO", c, f"login shell {show(name)[1:]}: {show(shell)[1:]}")
-    rep.passed(c, f"{len(acc.users)} accounts: no empty password, no second uid 0"
+    rep.passed(c, f"{len(acc.entries)} accounts: no empty password, no second uid 0"
                + (", root password locked" if profile == "production" else ""))
 
 
@@ -552,7 +560,7 @@ def check_ownership(rep, members, acc):
     # from base-passwd and the recipes' useradd lines (xkmsd_git.bb).
     c = "ownership"
     rep.start()
-    if not acc.have_users or not acc.have_groups:
+    if not acc.have_entries or not acc.have_groups:
         rep.line("FAIL", c, "no /etc/passwd or /etc/group to resolve owners against")
         return
     bad = []
@@ -625,6 +633,15 @@ def archive_glob(members, pattern):
     return sorted(p for p in paths if walk(members, p)[1] is None)
 
 
+def sshd_value(k, args):
+    """The literal the report prints for the arguments of the option with
+    internal name k: one of the values of SSHD_OPTIONS[k], or SSHD_BAD for
+    anything sshd refuses. Nothing read from the file is returned."""
+    if len(args) != 1:
+        return SSHD_BAD
+    return SSHD_OPTIONS[k][2].get(args[0].lower(), SSHD_BAD)
+
+
 def sshd_options(members, rep, c):
     """Effective global sshd options, read as OpenSSH's servconf.c reads
     them: keywords case-insensitive and ended by a space, a tab or one =,
@@ -633,7 +650,8 @@ def sshd_options(members, rep, c):
     Lines after a Match belong to its block: they set no global value, and
     a block that sets a password option to anything but no fails. A line or
     file sshd would refuse, and a file that was not read, fail.
-    Returns {keyword: (arguments, where)}."""
+    Returns {internal name of SSHD_KEYWORDS: (arguments, where)}, with
+    OpenSSH's default for an option no file sets."""
     opts = {}
     seen = set()
     match = []
@@ -654,10 +672,10 @@ def sshd_options(members, rep, c):
             where = f"{show(path)} line {num}"
             line = raw.rstrip(" \t\r\n\f")
             km = re.match(r"[ \t]*([^ \t\"=]*)", line)
-            key, rest = km.group(1), line[km.end():]
-            if key.startswith("#") or not line.strip(" \t"):
+            kw, rest = km.group(1), line[km.end():]
+            if kw.startswith("#") or not line.strip(" \t"):
                 continue
-            if not key or rest.startswith('"'):
+            if not kw or rest.startswith('"'):
                 rep.line("FAIL", c, f"{where}: a keyword sshd does not read this way: {line.strip()!r}")
                 continue
             rest = rest.lstrip(" \t")
@@ -665,28 +683,31 @@ def sshd_options(members, rep, c):
                 rest = rest[1:].lstrip(" \t")
             args = ssh_split(rest)
             if args is None:
-                rep.line("FAIL", c, f"{where}: {key}: a quote is not closed; sshd refuses the file")
+                rep.line("FAIL", c, f"{where}: {kw}: a quote is not closed; sshd refuses the file")
                 continue
             if not args:
-                rep.line("FAIL", c, f"{where}: {key} without an argument; sshd refuses the file")
+                rep.line("FAIL", c, f"{where}: {kw} without an argument; sshd refuses the file")
                 continue
-            k = SSHD_ALIASES.get(key.lower(), key.lower())
-            if k == "match":
+            low = kw.lower()
+            if low == "match":
                 if not match:
                     rep.line("INFO", c, f"{where}: Match blocks are not evaluated; "
                              "a password option set in one must be no")
                 match.append(where)
                 continue
-            if k == "include":
+            if low == "include":
                 for pat in args:
                     for inc in archive_glob(members, norm(pat if pat.startswith("/") else "etc/ssh/" + pat)):
                         load(inc, depth + 1)
                 continue
+            k = SSHD_KEYWORDS.get(low)
+            if k is None:
+                continue
             if match:
-                if k in ("passwordauthentication", "kbdinteractiveauthentication") \
-                        and [a.lower() for a in args] != ["no"]:
-                    rep.line("FAIL", c, f"{where}: {key} {' '.join(args)} in the Match block of {match[-1]}: "
-                             "password login may be permitted for the connections it matches")
+                shown = sshd_value(k, args)
+                if k in ("opt_typed", "opt_kbd") and shown != "no":
+                    rep.line("FAIL", c, f"{where}: {SSHD_OPTIONS[k][0]} {shown} in the Match block of "
+                             f"{match[-1]}: password login may be permitted for the connections it matches")
                 continue
             opts.setdefault(k, (args, where))
 
@@ -694,8 +715,8 @@ def sshd_options(members, rep, c):
         rep.line("INFO", c, "no /etc/ssh/sshd_config: OpenSSH's defaults apply")
     else:
         load("etc/ssh/sshd_config", 0)
-    for k, v in SSHD_DEFAULTS.items():
-        opts.setdefault(k, ([v], "OpenSSH's default"))
+    for k, (_label, default, _values) in SSHD_OPTIONS.items():
+        opts.setdefault(k, ([default], "OpenSSH's default"))
     return opts
 
 
@@ -704,6 +725,8 @@ def check_sshd(rep, members):
     # (trusted-imx95-image.bb IMAGE_INSTALL); if one is there, it does not
     # accept passwords, and root does not log in with one. Only an explicit
     # no turns a password option off; a value sshd does not support fails.
+    # Every option value the report prints is a literal of SSHD_OPTIONS or
+    # SSHD_BAD chosen by sshd_value(), never text read from the image.
     c = "sshd"
     rep.start()
     sshd = [d + "/sshd" for d in BIN_DIRS if lookup(members, d + "/sshd") is not None]
@@ -717,29 +740,24 @@ def check_sshd(rep, members):
     rep.line("INFO", c, f"{show(sshd[0])} present")
     o = sshd_options(members, rep, c)
     v = {}
-    for k, (name, allowed) in SSHD_VALUES.items():
+    for k, (label, _default, values) in SSHD_OPTIONS.items():
         args, where = o[k]
-        # The value printed is the script's own constant, never the text
-        # read from the image.
-        word = args[0].lower() if len(args) == 1 else None
-        if word in allowed:
-            v[k] = allowed[allowed.index(word)]
-        else:
-            v[k] = "(unsupported)"
-            rep.line("FAIL", c, f"{name} ({where}): not a value sshd supports "
-                     f"({', '.join(allowed)})")
-    password = v["passwordauthentication"] != "no"
-    pam_kbd = v["kbdinteractiveauthentication"] != "no" and v["usepam"] != "no"
-    if password:
-        rep.line("FAIL", c, f"PasswordAuthentication {v['passwordauthentication']}: password authentication is permitted")
+        v[k] = sshd_value(k, args)
+        if v[k] == SSHD_BAD:
+            rep.line("FAIL", c, f"{label} ({where}): not a value sshd supports "
+                     f"({', '.join(values)})")
+    typed = v["opt_typed"] != "no"
+    pam_kbd = v["opt_kbd"] != "no" and v["opt_pam"] != "no"
+    if typed:
+        rep.line("FAIL", c, f"PasswordAuthentication {v['opt_typed']}: password authentication is permitted")
     if pam_kbd:
-        rep.line("FAIL", c, f"KbdInteractiveAuthentication {v['kbdinteractiveauthentication']} with UsePAM "
-                 f"{v['usepam']}: password login through PAM is permitted")
-    if v["permitrootlogin"] == "yes" and (password or pam_kbd):
+        rep.line("FAIL", c, f"KbdInteractiveAuthentication {v['opt_kbd']} with UsePAM "
+                 f"{v['opt_pam']}: password login through PAM is permitted")
+    if v["opt_root"] == "yes" and (typed or pam_kbd):
         rep.line("FAIL", c, "PermitRootLogin yes: root logs in with a password")
-    rep.line("INFO", c, f"PermitRootLogin {v['permitrootlogin']}, PasswordAuthentication "
-             f"{v['passwordauthentication']}, KbdInteractiveAuthentication "
-             f"{v['kbdinteractiveauthentication']}, UsePAM {v['usepam']}")
+    rep.line("INFO", c, f"PermitRootLogin {v['opt_root']}, PasswordAuthentication "
+             f"{v['opt_typed']}, KbdInteractiveAuthentication "
+             f"{v['opt_kbd']}, UsePAM {v['opt_pam']}")
     rep.passed(c, "sshd accepts no password")
 
 
