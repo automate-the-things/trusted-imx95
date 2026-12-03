@@ -51,6 +51,7 @@
 4 test/ima_policy_check_test.sh
 4 test/key_exchange_test.sh spsdk
 4 test/key_import_test.sh spsdk
+1 test/okp_import_kat_test.sh spsdk
 4 test/merge_queue_test.sh
 4 test/oem_key_provisioning_docs_test.sh
 4 test/okp_docs_test.sh
