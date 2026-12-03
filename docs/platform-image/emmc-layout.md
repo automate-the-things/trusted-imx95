@@ -10,7 +10,7 @@
 The four regions of the eMMC device (the two hardware boot partitions, the RPMB partition and the user area): what
 sits in each, at what offset, and who writes it. Not covered: the update and rollback path (still
 [Missing](architecture.md#missing)), the production boot medium decision (the owner's), and any procedure for
-writing the device. Board steps are named only to say what they do; they are **board steps outside this lane**, and
+writing the device. Board steps are named only to say what they do; they are **board steps outside this document**, and
 nothing here runs, scripts or authorises one.
 
 ## Sources
@@ -19,8 +19,11 @@ nothing here runs, scripts or authorises one.
 |----|--------|----------|
 | S-rows | [boot-media-survey.md](boot-media-survey.md), section 1 (S1 to S11) and the sections cited per row | `flash.bin` offsets, the U-Boot environment, `uuu` behaviour |
 | F | [docs/ftpm/README.md](../ftpm/README.md) | RPMB and the REE file system as the fTPM's NV |
-| W | `platform-image/files/wic/trusted-imx95.wks.in` with the `tee-data` partition of #140 (PR #158, branch `row/140-ftpm-image`) | The user-area partitions |
-| O | Owner ruling 1234, as stated in the brief of this lane; not recorded in a document of this repository | Who writes the production RPMB NV |
+| W | `platform-image/files/wic/trusted-imx95.wks.in` on main: part lines 48 to 52, `bootloader` line 54 | The user-area partitions: order, alignment, size, GPT name and identifiers |
+| P | `scripts/platform-image-wic-layout.py plan`: the W parts placed with the rules of wic 5974ade (the standalone wic OE-core 5d1aa5c pins in `meta/recipes-support/wic/wic_0.3.0.bb` line 7); the script's header cites the file and lines of each rule (W1 to W8) | Computed starts and ends in the user area, and the overlap result |
+| M1 | meta-freescale ca31f33 `conf/machine/include/imx95-evk.inc` line 56, which meta-imx 2eb758f `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf` line 9 requires | `IMX_BOOT_SEEK` = 32 (KiB), the `--align` of the wks `u-boot` part |
+| U1 | U-Boot bb41975: `configs/imx95_19x19_frdm_pro_defconfig` lines 12, 13 and 111; `env/Kconfig` lines 730 to 733; `env/mmc.c` lines 157 to 160 and 251 to 254; `arch/arm/mach-imx/imx9/soc.c` lines 77 to 101 | The environment's offset, size, device and hardware partition |
+| O | The owner's decision; not yet recorded in a document of this repository | Who writes the production RPMB NV |
 
 ## Regions
 
@@ -44,29 +47,48 @@ Columns: what sits there, where, who writes it, source. "Unconfirmed" is the ans
 
 | What | Offset | Written by | Source |
 |------|--------|------------|--------|
-| The fTPM's NV, only if RPMB is chosen over the REE file system | addressed by RPMB block, not by byte offset; layout unconfirmed | OP-TEE through `tee-supplicant`; the production NV is written after OEM close by the provisioning station (owner ruling 1234) | F (storage table), O |
+| The fTPM's NV, only if RPMB is chosen over the REE file system | addressed by RPMB block, not by byte offset; layout unconfirmed | OP-TEE through `tee-supplicant`; the production NV is written after OEM close by the provisioning station | F (storage table), O |
 | The RPMB authentication key | the device's key register | Nothing in this repository writes it. Programming it is one-time and irreversible, and is the owner's decision | F §open questions, R §5, O |
 
 ### User area
 
 | What | Offset | Written by | Source |
 |------|--------|------------|--------|
-| The U-Boot environment (16 KiB) | 7 MiB (`0x700000`) | U-Boot at run time; **unconfirmed:** which MMC device and hardware partition it uses | boot-media-survey §2.3 (S7) |
-| `flash.bin`, when the user area is the boot medium instead of boot0 | 32 KiB (`0x8000`) | the boot-container flow, a board step | boot-media-survey §3.5 (S4, S5, S6) |
-| Partition table | GPT, from the start of the device | wic, when the image is built | W |
-| `/boot` (vfat, label `boot`, 256 MiB, aligned to 8192 KiB) | first partition; start offset unconfirmed | wic | W |
-| `/` (ext4, label `root`, 1024 MiB fixed, 4096-byte blocks) | second partition; start offset unconfirmed | wic | W |
-| `tee-data` (ext4, 64 MiB, the fTPM NV under REE FS storage) | third partition; start offset unconfirmed | wic; recreated empty by every full-image flash | W, F (REE FS row) |
+| Primary GPT: protective MBR, header and 128 entries (34 sectors) | bytes 0 to 17408 | wic, when the image is built | W line 54, P (W2) |
+| `flash.bin`: wks line 48, part `u-boot` (`imx-boot.tagged`, no GPT entry), when the user area is the boot medium instead of boot0 | from 32 KiB (`0x8000`, byte 32768); its size is known only after a build, and up to 7307264 bytes it ends before the environment | wic writes it into the image; on the board, the boot-container flow (a board step) | boot-media-survey §3.5 (S4, S5, S6), M1, P (W3) |
+| The U-Boot environment (16 KiB) | 7 MiB (`0x700000`, byte 7340032) to byte 7356416 | U-Boot at run time, in the user area (hardware partition 0) of the device the boot ROM booted from; **unconfirmed:** how the ROM's device instance maps to U-Boot's MMC index | boot-media-survey §2.3 (S7), U1 |
+| p1 `/boot` (vfat, label and GPT name `boot`, 256 MiB fixed, aligned to 8192 KiB) | 8 MiB (byte 8388608) to 264 MiB (byte 276824064) | wic | W line 49, P (W3, W6, W8) |
+| p2 `/` (ext4, label and GPT name `root`, 1024 MiB fixed, 4096-byte blocks) | 264 MiB (byte 276824064) to 1288 MiB (byte 1350565888) | wic | W line 50, P (W3, W6) |
+| p3 `xkms-state` (ext4, label and GPT name `xkms-state`, 256 MiB fixed, aligned to 8192 KiB; xkmsd's state on `/var/lib/xkms`) | 1288 MiB (byte 1350565888) to 1544 MiB (byte 1619001344) | wic; xkmsd at run time | W line 51, P (W3, W6) |
+| p4 `tee-data` (ext4, GPT name `tee-data`, 64 MiB, no alignment; the fTPM NV under REE FS storage) | 1544 MiB (byte 1619001344) to 1608 MiB (byte 1686110208) | wic; recreated empty by every full-image flash | W line 52, P (W5, W6), F (REE FS row) |
+| Backup GPT: 128 entries and header (33 sectors), after one free sector | byte 1686110720 to the end of the image, byte 1686127616 | wic | P (W7) |
 
-The user-area partition rows are the layout **as proposed in #140 (PR #158), not on this branch**. The `/boot` start
-and the two sizes the wks file marks as provisional (the root and `tee-data` sizes are "MISSING: no survey sizes
-it" there) are not decided. The `flash.bin` at 32 KiB and the first partition must not overlap: whether the
-alignment keeps them apart is **unconfirmed** (the partition start offsets are not given by any source).
+Rows p1 to p4 are the GPT partitions in wks order. Offsets are bytes from the start of the user area, start
+included and end excluded, as P prints them from the wks on main with `IMX_BOOT_SEEK=32` (M1) and the environment at
+`0x700000`, `0x4000` bytes (U1). The wks marks the `tee-data` size as provisional; no survey sizes it.
+
+Overlap result (P): no region overlaps another. `flash.bin` starts at 32 KiB, after the primary GPT, and has 7307264
+bytes before the environment; `/boot` starts at 8 MiB, after the environment. A larger `imx-boot.tagged` runs into the
+environment first, and wic then also moves `/boot` past it. Two inputs stay **unconfirmed**: the size of the built
+`imx-boot.tagged` (until a build; `plan --uboot-size` takes it), and the environment's device, since the ROM instance
+to MMC index mapping is not sourced and only the U-Boot `-u-boot.dtsi` of the board was checked for an offset
+property (U1, `env/mmc.c` lines 157 to 160).
+
+To check a built image against this plan, without writing it: `python3 scripts/platform-image-wic-layout.py check
+--wic <image>.wic --wks platform-image/files/wic/trusted-imx95.wks.in --var IMX_BOOT_SEEK=32 --uboot-size <bytes>
+--env-offset 0x700000 --env-size 0x4000`. It compares the protective MBR, both GPT headers and their entries (GUID,
+name, start, size, within the header's usable LBAs) with the plan. Each header's entry array must be 128 entries of
+128 bytes, at LBA 2 for the primary and right before the backup header for the backup, and its usable LBAs must match
+the plan; the extent a header declares is also checked for overlap with `flash.bin`, the environment and every
+partition, so a CRC-valid header with a longer or moved array fails. It also fails on every failure of the plan itself as
+well (an overlap, `flash.bin` off `IMX_BOOT_SEEK`): an image whose GPT matches a plan with an overlap fails. A zero or
+negative `--uboot-size` or `--env-size`, or a negative `--env-offset`, is a usage error (exit 2). It has not been run on a
+built image yet.
 
 ## What is still missing
 
 - The update and rollback path, and how the image is written to each boot device (architecture.md, Missing).
-- Offsets of the user-area partitions, and whether any partition sits in front of `/boot`.
+- The size of a built `imx-boot.tagged`, and a `check` run on a built `.wic` (User area).
 - boot1's use, the boot ROM's fallback behaviour, and the RPMB block layout of the fTPM's NV.
 - The SW4 switch positions and the UM12527 sections (boot-media-survey §2.2; UM12527 was not reachable).
 
@@ -77,8 +99,8 @@ alignment keeps them apart is **unconfirmed** (the partition start offsets are n
 2. Whether boot1 holds anything, and whether the user-area layout of #140 is accepted: both wait on question 1 and on
    PR #158.
 
-## Board steps outside this lane
+## Board steps outside this document
 
 `uuu` (serial download of `flash.bin`, writing the eMMC boot partition and the user area) and `mmc partconf` (the
-boot-partition setting) are described in boot-media-survey §4 only. This lane runs neither, programs no RPMB key,
+boot-partition setting) are described in boot-media-survey §4 only. The layout check runs neither, programs no RPMB key,
 touches no fuse and no life-cycle state, and flashes nothing.
