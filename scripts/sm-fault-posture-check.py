@@ -366,7 +366,10 @@ def parse(lines):
 
 def read_fault(name, ln, section):
     """One fault: every word of its expanded line must be a plain word or
-    key=value, reaction= a known reaction, lm= an LM index."""
+    key=value, reaction= a known reaction, lm= an LM index, and the line in
+    an LM section (configtool reads faults there only)."""
+    if section is None:
+        return Fault(name, ln.loc, section, error="not in an LM section")
     if any(not (WORD_RE.match(w) or KV_RE.match(w)) for w in ln.text.split(" ")):
         return Fault(name, ln.loc, section, error="unreadable line")
     try:

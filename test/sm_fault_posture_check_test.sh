@@ -302,7 +302,7 @@ cfg lm-no-index sys_reset '' yes "LM                  name=\"AP\"
 $AP_WDOGS"
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/lm-no-index.cfg"
 check "an LM line with no index leaves no target" 0 \
-	"UNKNOWN FAULT_WDOG3 got=lm_reset->no-LM(from section)"
+	"UNKNOWN FAULT_WDOG3 got=unreadable(not in an LM section)"
 # macros the checker cannot follow exactly stop the run.
 cfg macro-tag sys_reset 'line:               lm=1' yes "$AP_WDOGS"
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-tag.cfg"
