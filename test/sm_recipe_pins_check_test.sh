@@ -452,6 +452,91 @@ carry src-blind 'SRC_URI += "file://0100-carried.patch"' 'frobnicate SRC_URI'
 notcarried "a statement the parser cannot read leaves the patch unestablished" \
 	"text the check does not read can set SRC_URI"
 
+# carried <name> <file:line> [rc [text...]]: the patch is credited, added at
+# file:line; the check exits rc (0 by default) and prints each text.
+carried() {
+	local name=$1 at=$2 rc=${3:-0}
+	shift 2
+	[ $# -eq 0 ] || shift
+	run python3 "$chk" --root "$T/repo" --tree-only
+	check "$name" "$rc" "PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route as platform-image/recipes-bsp/imx-system-manager/files/0100-carried.patch (added at $at, same SHA-256)" "$@"
+}
+# dropped <name> [text...]: the patch is not credited; --strict-delta fails.
+dropped() {
+	local name=$1
+	shift
+	run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+	check "$name" 1 "FAIL image-delta: system-manager/patches/0003-" "$@"
+}
+# Patch parameters are read from the expanded word, as BitBake reads them.
+# shellcheck disable=SC2016
+carry apply-expanded 'SM_APPLY = "no"' 'SRC_URI += "file://0100-carried.patch;apply=${SM_APPLY}"'
+dropped "an apply= that expands to no carries nothing"
+for v in false No 0 n f; do
+	carry "apply-$v" "SRC_URI += \"file://0100-carried.patch;apply=$v\""
+	dropped "apply=$v carries nothing"
+done
+carry apply-bad 'SRC_URI += "file://0100-carried.patch;apply=maybe"'
+dropped "an apply= that is not a boolean leaves the patch unestablished" \
+	"file://0100-carried.patch;apply=maybe (added at $bba:" "apply=maybe is not a value BitBake reads as yes or no"
+carry apply-novalue 'SRC_URI += "file://0100-carried.patch;apply"'
+dropped "a parameter with no value leaves the patch unestablished" \
+	"its parameter apply has no value, which BitBake rejects"
+# shellcheck disable=SC2016
+carry apply-unset 'SRC_URI += "file://0100-carried.patch;apply=${SM_NOT_SET}"'
+dropped "an apply= that does not expand leaves the patch unestablished" \
+	"the SRC_URI value does not expand"
+for p in mindate=20260101 maxdate=20260101 minrev=0 maxrev=f rev=0 notrev=0 minver=1 maxver=1 \
+	patchdir=other striplevel=0 pnum=2; do
+	carry "cond-${p%%=*}" "SRC_URI += \"file://0100-carried.patch;$p\""
+	dropped "a $p parameter leaves the patch unestablished" \
+		"its ${p%%=*}= parameter decides whether or how BitBake applies it"
+done
+carry cond-strip1 'SRC_URI += "file://0100-carried.patch;striplevel=1"'
+carried "striplevel=1 carries the patch" "$bba:9"
+carry packed 'SRC_URI += "file://0100-carried.patch.gz"'
+dropped "a compressed patch is not compared" \
+	"file://0100-carried.patch.gz (added at $bba:" "BitBake applies it decompressed"
+carry apply-true 'SRC_URI += "file://0100-carried.txt;apply=true"'
+same "$sd/files/0100-carried.txt"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "apply=true carries a file whatever its name" 0 \
+	"PASS image-delta: ${p3[0]#"$T/repo/"} is carried by the image route as platform-image/recipes-bsp/imx-system-manager/files/0100-carried.txt"
+# shellcheck disable=SC2016
+carry name-expanded 'SM_P = "0100-carried.patch"' 'SRC_URI += "file://${SM_P}"'
+carried "a patch name that is an expansion carries the patch" "$bba:10" 1 \
+	"FAIL layer-override: $bba:10 adds a SRC_URI item that holds an expansion"
+# shellcheck disable=SC2016
+carry list-expanded 'SM_EXTRA = "file://0100-carried.patch"' 'SRC_URI += "${SM_EXTRA}"'
+carried "a variable that expands to the patch item carries the patch" "$bba:10" 1 \
+	"FAIL layer-override: $bba:10 adds a SRC_URI item that is not file://"
+# shellcheck disable=SC2016
+carry name-many 'SM_P = "0100-carried.patch git://example.invalid/other.git;protocol=https"' \
+	'SRC_URI += "file://${SM_P}"'
+run python3 "$chk" --root "$T/repo" --tree-only
+check "a file:// item whose expansion adds another item fails layer-override" 1 \
+	"FAIL layer-override: $bba:10 adds a SRC_URI item that holds an expansion"
+carry name-quoted 'SRC_URI += "file://0100%2Dcarried.patch"'
+carried "a URL-quoted patch name carries the patch" "$bba:9"
+carry other-scheme 'SRC_URI += "https://example.invalid/0100-carried.patch"'
+dropped "a patch fetched over https is not compared" \
+	"over https://, not from a file the check can hash"
+# Patches added in a file the bbappend requires, includes or inherits count.
+for k in require include; do
+	carry "inc-$k" "$k sm-patches.inc"
+	w "$sd/sm-patches.inc" 'SRC_URI += "file://0100-carried.patch"'
+	carried "a patch added in a file the bbappend reads with $k carries the patch" \
+		"platform-image/recipes-bsp/imx-system-manager/sm-patches.inc:1"
+done
+carry inc-class 'inherit sm-patches'
+w "$T/repo/platform-image/classes/sm-patches.bbclass" 'SRC_URI += "file://0100-carried.patch"'
+carried "a patch added in a class the bbappend inherits carries the patch" \
+	"platform-image/classes/sm-patches.bbclass:1"
+carry inc-apply-no 'require sm-patches.inc'
+# shellcheck disable=SC2016
+w "$sd/sm-patches.inc" 'SM_APPLY = "no"' 'SRC_URI += "file://0100-carried.patch;apply=${SM_APPLY}"'
+dropped "an expanded apply=no in a required file carries nothing"
+
 # FAIL mutants.
 fresh srcrev-inc
 printf '%s\n' "SRCREV = \"$other\"" >>"$T/meta-imx/$rdir/$inc"
