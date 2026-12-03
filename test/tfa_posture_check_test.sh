@@ -107,7 +107,7 @@ check "release defaults: report" 0 \
 	"INFO LOG_LEVEL got=20 want=- (Makefile:9)" \
 	"INFO ENABLE_ASSERTIONS got=0 want=- (Makefile:6)" \
 	"INFO CRASH_REPORTING got=0 want=- (bl31/bl31.mk:2)" \
-	"CLOSED SDEI_SUPPORT got=0 want=0 (make_helpers/defaults.mk:6; attack-surface-survey.md §4)" \
+	"CLOSED SDEI_SUPPORT got=0 want=0 (make_helpers/defaults.mk:6; tfa-posture.md §4)" \
 	"INFO ENABLE_RUNTIME_INSTRUMENTATION got=0 want=- (make_helpers/defaults.mk:4)" \
 	"INFO ENABLE_PMF got=0 want=- (Makefile:7)" \
 	"INFO ENABLE_STACK_PROTECTOR got=none want=- (lib/stack_protector/stack_protector.mk:2)" \
@@ -144,7 +144,7 @@ check "--set beats := and the later :=" 0 "INFO ENABLE_STACK_PROTECTOR got=stron
 fresh
 printf 'override SDEI_SUPPORT := 1\n' >>"$T/$PLATMK"
 chk --set SDEI_SUPPORT=0
-check "override beats --set" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-surface-survey.md §4)"
+check "override beats --set" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; tfa-posture.md §4)"
 
 # 5. += appends.
 fresh
@@ -188,7 +188,7 @@ fresh
 printf 'SOC_REV := $(shell cat rev)\nifeq (${SOC_REV},b0)\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
 chk
 check "unknown condition: UNKNOWN" 0 \
-	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: assigned under a condition not evaluated; tfa-posture.md §4)"
 
 # 9b. An include behind a condition on an unknown variable: what the included
 # file assigns is UNKNOWN, not the earlier default; --strict exits 1.
@@ -198,7 +198,7 @@ printf 'SOC_REV := $(shell cat rev)\nifeq (${SOC_REV},b0)\ninclude %s/platform_d
 	"$(dirname "$PLATMK")" >>"$T/$PLATMK"
 chk
 check "include under an unknown condition: what it assigns is UNKNOWN" 0 \
-	"UNKNOWN SDEI_SUPPORT got=? want=0 ($(dirname "$PLATMK")/platform_defaults.mk:1: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($(dirname "$PLATMK")/platform_defaults.mk:1: assigned under a condition not evaluated; tfa-posture.md §4)"
 chk --strict
 check "include under an unknown condition: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
 
@@ -221,7 +221,7 @@ check "\$(eval \$(call)) item: UNKNOWN" 0 "UNKNOWN ENABLE_RUNTIME_INSTRUMENTATIO
 fresh
 printf 'POSTURE = SDEI_SUPPORT := 1\n$(eval $(POSTURE))\n' >>"$T/$PLATMK"
 chk
-check "\$(eval \$(VAR)) assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:6; attack-surface-survey.md §4)"
+check "\$(eval \$(VAR)) assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:6; tfa-posture.md §4)"
 chk --strict
 check "\$(eval \$(VAR)) assignment: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
 
@@ -229,7 +229,7 @@ check "\$(eval \$(VAR)) assignment: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
 fresh
 printf 'define POSTURE_BODY\nSDEI_SUPPORT := 1\nendef\nINNER = $$(eval $$(POSTURE_BODY))\n$(eval $(INNER))\n' >>"$T/$PLATMK"
 chk
-check "define'd body through a nested \$(eval): OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:9; attack-surface-survey.md §4)"
+check "define'd body through a nested \$(eval): OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:9; tfa-posture.md §4)"
 
 # 10e. An eval of a variable that cannot be resolved: UNKNOWN, not CLOSED.
 fresh
@@ -304,7 +304,7 @@ printf 'SDEI_SUPPORT := 1\n' >"$T/lib/xlat_tables_v2/xlat_tables.mk"
 printf 'SOC_REV := $(shell cat rev)\nifeq (${SOC_REV},b0)\ninclude lib/xlat_tables_v2/xlat_tables.mk\nendif\n' >>"$T/$PLATMK"
 chk
 check "include under an unknown condition: UNKNOWN" 0 \
-	"UNKNOWN SDEI_SUPPORT got=? want=0 (lib/xlat_tables_v2/xlat_tables.mk:1: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+	"UNKNOWN SDEI_SUPPORT got=? want=0 (lib/xlat_tables_v2/xlat_tables.mk:1: assigned under a condition not evaluated; tfa-posture.md §4)"
 chk --strict
 check "include under an unknown condition: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
 
@@ -314,7 +314,7 @@ fresh
 printf '$(eval $(call set_one,FEATURE))\nifeq (${FEATURE},1)\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
 chk
 check "macro-set helper guards SDEI: UNKNOWN" 0 \
-	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: assigned under a condition not evaluated; tfa-posture.md §4)"
 chk --strict
 check "macro-set helper guards SDEI: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
 
@@ -324,7 +324,7 @@ fresh
 printf '$(eval $(call set_one,$(shell echo FEATURE)))\nifndef NEVER_SET\nBRANCH_PROTECTION := 9\nendif\n' >>"$T/$PLATMK"
 chk
 check "macro target not knowable: UNKNOWN" 0 \
-	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:5: \$(eval/call ...) sets a name not knowable (set_one: \$(1)); attack-surface-survey.md §4)" \
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:5: \$(eval/call ...) sets a name not knowable (set_one: \$(1)); tfa-posture.md §4)" \
 	"UNKNOWN BRANCH_PROTECTION got=? want=- ($PLATMK:7: assigned under a condition not evaluated)"
 
 # 10d. A computed function name is bound to every define it can name: here
@@ -334,14 +334,14 @@ printf 'define pick_RULE\n    $(1) := 1\nendef\n' >>"$T/make_helpers/build_macro
 printf 'FILTER := $(shell echo pick)\n$(eval $(call $(FILTER)_RULE,FEATURE))\nifeq (${FEATURE},1)\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
 chk
 check "computed function name: UNKNOWN" 0 \
-	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:8: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:8: assigned under a condition not evaluated; tfa-posture.md §4)"
 
 # 10h. define sets a variable as an assignment does (#377): ifdef on a
 # define'd name is true, so what it guards is read (#399 finding 3).
 fresh
 printf 'define FEATURE\n1\nendef\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
 chk
-check "ifdef on a define'd name: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:9; attack-surface-survey.md §4)"
+check "ifdef on a define'd name: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:9; tfa-posture.md §4)"
 chk --strict
 check "ifdef on a define'd name: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
 
@@ -355,7 +355,7 @@ fresh
 printf 'SOC := $(shell cat rev)\nifeq (${SOC},b0)\ndefine FEATURE\n1\nendef\nendif\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
 chk
 check "define under an unknown condition: UNKNOWN" 0 \
-	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:12: assigned under a condition not evaluated; attack-surface-survey.md §4)"
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:12: assigned under a condition not evaluated; tfa-posture.md §4)"
 chk --strict
 check "define under an unknown condition: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
 
@@ -367,12 +367,12 @@ check "define ?= on a set name: CLOSED" 0 "CLOSED SDEI_SUPPORT got=0"
 fresh
 printf 'undefine SDEI_SUPPORT\ndefine SDEI_SUPPORT ?=\n1\nendef\n' >>"$T/$PLATMK"
 chk
-check "define ?= after undefine: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:6; attack-surface-survey.md §4)"
+check "define ?= after undefine: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:6; tfa-posture.md §4)"
 for op in = := ::= :::=; do
 	fresh
 	printf 'override define SDEI_SUPPORT %s\n1\nendef\n' "$op" >>"$T/$PLATMK"
 	chk
-	check "override define $op: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-surface-survey.md §4)"
+	check "override define $op: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; tfa-posture.md §4)"
 done
 fresh
 printf 'export define SDEI_SUPPORT+=\n1\nendef\n' >>"$T/$PLATMK"
@@ -389,7 +389,7 @@ check "define != : UNKNOWN" 0 "UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:5: she
 fresh
 printf 'FEATURE :=\ndefine FEATURE\n1\nendef\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
 chk
-check "define after an empty assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:10; attack-surface-survey.md §4)"
+check "define after an empty assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:10; tfa-posture.md §4)"
 fresh
 printf 'define FEATURE\n1\nendef\nFEATURE :=\nifdef FEATURE\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
 chk
@@ -399,19 +399,19 @@ check "empty assignment after a define: CLOSED" 0 "CLOSED SDEI_SUPPORT got=0"
 fresh
 printf 'undefine SDEI_SUPPORT\nifndef SDEI_SUPPORT\nSDEI_SUPPORT := 1\nendif\n' >>"$T/$PLATMK"
 chk
-check "undefine then ifndef: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:7; attack-surface-survey.md §4)"
+check "undefine then ifndef: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:7; tfa-posture.md §4)"
 fresh
 printf 'SOC := $(shell cat rev)\nifeq (${SOC},b0)\nundefine SDEI_SUPPORT\nendif\n' >>"$T/$PLATMK"
 chk
 check "undefine under an unknown condition: UNKNOWN" 0 \
-	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: undefined under a condition not evaluated; attack-surface-survey.md §4)"
+	"UNKNOWN SDEI_SUPPORT got=? want=0 ($PLATMK:7: undefined under a condition not evaluated; tfa-posture.md §4)"
 
 # 10m. The private modifier, a define nested in a macro and a define of a
 # computed name are read too.
 fresh
 printf 'private SDEI_SUPPORT := 1\n' >>"$T/$PLATMK"
 chk
-check "private assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-surface-survey.md §4)"
+check "private assignment: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; tfa-posture.md §4)"
 fresh
 printf 'define mk_on\ndefine $(1)\n1\nendef\nendef\n$(eval $(call mk_on,SDEI_SUPPORT))\n' >>"$T/$PLATMK"
 chk
@@ -429,7 +429,7 @@ check "define of a computed name: --strict exits 1" 1 "UNKNOWN SDEI_SUPPORT"
 fresh
 printf 'SDEI_SUPPORT := 1\n' >>"$T/$PLATMK"
 chk
-check "SDEI enabled: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; attack-surface-survey.md §4)"
+check "SDEI enabled: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; tfa-posture.md §4)"
 chk --strict
 check "SDEI enabled: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
 

@@ -38,7 +38,7 @@ import sys
 #   BRANCH_PROTECTION              make_helpers/defaults.mk:49 (:= 0)
 #   SPD                            command line (opteed); services/spd/opteed/opteed.mk is included
 # No NXP i.MX 95 platform switch is added: plat/imx/imx9/imx95/platform.mk has
-# none that attack-surface-survey.md or debug-lockdown-survey.md ties to a
+# none tied to a
 # debug console, a SiP call or a test path (the M7, LMM and SiP sources are
 # listed unconditionally, platform.mk:19-47).
 ITEMS = [
@@ -51,7 +51,7 @@ ITEMS = [
      "register dump on the console; no document gives a value", ""),
     ("SDEI_SUPPORT", "0",
      "SDEI not known to be needed; leaving it out removes the TFV-11 class",
-     "attack-surface-survey.md §4"),
+     "tfa-posture.md §4"),
     ("ENABLE_RUNTIME_INSTRUMENTATION", None, "no document gives a value", ""),
     ("ENABLE_PMF", None, "no document gives a value", ""),
     ("ENABLE_STACK_PROTECTOR", None, "no document gives a value", ""),
