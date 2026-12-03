@@ -151,7 +151,8 @@ Who can switch it: in the patched configuration the slice belongs to AP-NS. The 
   `key=value` tokens too (`pd=NO_PD`). A `pd=` or `api=` value that is still not a permission after that, or a
   define that never stops expanding, stops the check. Then:
   - an agent holds a slice when one of its lines grants rights on something that expands to that slice: the
-    last `pd=` or `api=` on the line, in token order, is the slice's permission, and `none` there revokes an
+    first `pd=` or `api=` on the line, in token order, is the slice's permission (configtool expands `api=` in
+    place and reads the first `pd=`), and `none` there revokes an
     earlier grant to that agent;
   - an LM that switches a slice on or off at start or stop (`start=`, `stop=`) gives it to the LM's first agent;
   - a slice no agent holds is the System Manager's (SM), and a slice two agents hold fails the check.

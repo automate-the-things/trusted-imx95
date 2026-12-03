@@ -259,11 +259,17 @@ cfg_owners() {
 		[ -n "$agent" ] || continue
 		expand_line "${w[@]}"
 		# api= sets every protocol's permission, pd= the power domain one;
-		# configtool expands them in token order and the later one wins.
+		# configtool expands api= into the protocol permissions in token
+		# order and reads the first pd= of the line, so the first pd= or api=
+		# decides (a trailing comma is a separator, not part of the value).
 		p=""
 		for x in "${exp[@]}"; do
 			case $x in
-			pd=* | api=*) p=${x#*=} ;;
+			pd=* | api=*)
+				p=${x#*=}
+				p=${p%,}
+				break
+				;;
 			esac
 		done
 		# A value that is not a permission (an undefined name, a define that
