@@ -230,15 +230,19 @@ check "owner: a trailing PD_NETC pd=none revokes the AP-NS grant and fails" 1 "p
 cfg_edit '$a\PD_NETC pd=none\nNETC0 OWNER'
 pdc
 check "owner: a revocation followed by a later grant to the same agent passes" 0 "pd-map: OK"
-# api= and pd= on one line: the later one wins, in token order.
+# api= and pd= on one line: configtool reads the first, in token order.
 # shellcheck disable=SC2016 # the $ is sed's last-line address
 cfg_edit '$a\PD_NETC pd=all, api=none'
 pdc
-check "owner: pd=all then api=none revokes the AP-NS grant and fails" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+check "owner: pd=all then api=none keeps the AP-NS grant and passes" 0 "pd-map: OK"
 # shellcheck disable=SC2016 # the $ is sed's last-line address
 cfg_edit '$a\PD_NETC api=none, pd=all'
 pdc
-check "owner: api=none then pd=all keeps the AP-NS grant and passes" 0 "pd-map: OK"
+check "owner: api=none then pd=all revokes the AP-NS grant and fails" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\PD_DDR pd=all, api=none'
+pdc
+check "owner: PD_DDR pd=all, api=none grants DDR to AP-NS and fails" 1 "pd-map: OWNER PD_DDR"
 # A define is expanded inside a key=value token, as configtool does.
 # shellcheck disable=SC2016 # the $ is sed's last-line address
 cfg_edit '$a\NO_PD: none\nPD_NETC pd=NO_PD'
