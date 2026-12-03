@@ -8,15 +8,21 @@
 # A test missing here weighs the script's DEFAULT_WEIGHT and still runs.
 # Refresh the seconds from a CI run's per-test times when they drift.
 244 test/ahab_policy_test.sh spsdk
-240 test/xkms_board_tools_test.sh
 133 test/boot_image_test.sh spsdk
 100 test/no_lifecycle?close_test.sh
 93 test/sm_build_test.sh
 71 test/code_review_workflow_test.sh
+53 test/xkms_board_tools_deploy_test.sh
 52 test/ahab_tamper_test.sh spsdk
 45 test/runner_labels_test.sh
+42 test/xkms_board_tools_burnin_test.sh
+42 test/xkms_board_tools_deploy_rollback_test.sh
 39 test/ahab_sign_test.sh spsdk
 37 test/platform_image_xkmsd_test.sh
+37 test/xkms_board_tools_suite_test.sh
+29 test/xkms_board_tools_build_test.sh
+20 test/xkms_board_tools_unseal_test.sh
+17 test/xkms_board_tools_deploy_probe_test.sh
 4 test/ahab_hsm_test.sh spsdk
 4 test/board_rescue_test.sh
 4 test/check_script_tests_test.sh
