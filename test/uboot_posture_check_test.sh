@@ -163,6 +163,68 @@ fx loop_auth.env 'sec_boot=yes' \
 run python3 "$CHK" --strict --env "$T/loop_auth.env" "$T/closed.config"
 check "env: auth_cntr in a loop body may not run, the source after it is reached" 1 \
 	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx for_auth.env 'sec_boot=yes' \
+	'bootcmd=for target in ${boot_targets}; do auth_cntr ${cntr_addr}; done; source ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/for_auth.env" "$T/closed.config"
+check "env: a for list may be empty, the source after an auth_cntr in its body is reached" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx for_var.env 'sec_boot=yes' \
+	'bootcmd=for c in echo source; do ${c} ${loadaddr}; done; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/for_var.env" "$T/closed.config"
+check "env: a for variable takes each word of its list as a command name" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx loop_unsure.env 'sec_boot=yes' \
+	'bootcmd=while test ${n} -lt 3; do run ${next}; done; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/loop_unsure.env" "$T/closed.config"
+check "env: a command a loop body may not follow makes the walk past the loop uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx loop_again.env 'sec_boot=yes' 'step=echo' \
+	'bootcmd=while test ${n} -lt 3; do run step; setenv step source 0x90000000; done; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/loop_again.env" "$T/closed.config"
+check "env: a loop body runs again with the values its last pass set" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd>step)"
+fx group.env 'sec_boot=yes' 'bootcmd={ source ${loadaddr}; }; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/group.env" "$T/closed.config"
+check "env: a command in a { } group runs" 1 "OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx subshell.env 'sec_boot=yes' 'bootcmd=(source ${loadaddr}); auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/subshell.env" "$T/closed.config"
+check "env: a command in a ( ) group runs" 1 "OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx negated.env 'sec_boot=yes' 'bootcmd=! source ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/negated.env" "$T/closed.config"
+check "env: a command after ! runs" 1 "OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx esc_quote.env 'sec_boot=yes' 'bootcmd=echo \"; source ${loadaddr}; echo \"; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/esc_quote.env" "$T/closed.config"
+check "env: a backslash-escaped quote opens no quoted string" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx esc_dquote.env 'sec_boot=yes' \
+	'bootcmd=echo "x\""; source ${loadaddr}; echo "y\""; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/esc_dquote.env" "$T/closed.config"
+check "env: a backslash-escaped quote in a quoted string does not close it" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx pipe.env 'sec_boot=yes' 'bootcmd=echo x | source ${loadaddr}; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/pipe.env" "$T/closed.config"
+check "env: a command after | runs" 1 "OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx background.env 'sec_boot=yes' 'bootcmd=echo x & auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/background.env" "$T/closed.config"
+check "env: a single & is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx case.env 'sec_boot=yes' 'bootcmd=case ${t} in a) source ${loadaddr};; esac; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/case.env" "$T/closed.config"
+check "env: case is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx func.env 'sec_boot=yes' 'bootcmd=f() { source ${loadaddr}; }; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/func.env" "$T/closed.config"
+check "env: a function definition is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx backtick.env 'sec_boot=yes' 'bootcmd=echo `source ${loadaddr}`; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/backtick.env" "$T/closed.config"
+check "env: a backtick substitution is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx break.env 'sec_boot=yes' \
+	'bootcmd=for t in a; do setenv next source 0x90000000; break; setenv next echo; done; run next; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/break.env" "$T/closed.config"
+check "env: break is not followed, a value set before it is kept and reached" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd>next)"
 
 # && and || separate commands too: a command after either is reached.
 fx and_first.env 'sec_boot=yes' 'bootcmd=echo ready && source ${loadaddr}; auth_cntr ${cntr_addr}'
