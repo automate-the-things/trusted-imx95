@@ -66,6 +66,8 @@ SELF = "scripts/ele-commit-scan.py"
 ENV_ROOTS = ("bootcmd", "preboot", "altbootcmd")
 MAX_DEPTH = 32
 MAX_INCLUDE = 8
+# Readings of `${x} args...` (x's value followed by the args) per value.
+EXPAND_LIMIT = 256
 C_EXT = (".c", ".h")
 C_LIKE = (".c", ".h", ".cc", ".cpp", ".go", ".rs")
 SCRIPT_LOADERS = ("source", "sysboot", "pxe")
@@ -661,6 +663,9 @@ def setter_events(w0, words, off0):
         sub = args[0].split(".", 1)[0] if args else ""
         if sub == "set":
             head, args, names = "setenv", args[1:], names[1:]
+        elif sub == "delete" and any("$" in n for _, n in names[1:]):
+            # Deletes variables the scan cannot name.
+            return [("reload", "env delete ${...}", off0)]
         elif sub in ENV_READS:
             return []
         elif sub in ENV_UNFOLLOWED:
@@ -687,8 +692,19 @@ def setter_events(w0, words, off0):
                  if "$" not in n and CMD_NAME_RE.fullmatch(n)]
 
 
-def analyse(text):
-    """Events of one value: (event, name, offset).
+def expansions(env, var, rest):
+    """The command texts `${var} rest...` runs: each value of var followed
+    by the raw words of rest."""
+    tail = " ".join(raw for _, raw, _ in rest)
+    return [f"{v.value} {tail}" for v in env.get(var, ())]
+
+
+def analyse(text, env=None, budget=None):
+    """Events of one value: (event, name, offset). With env, a command whose
+    name is a whole expansion (${x} args...) is also read as each value of x
+    followed by its arguments; its events take the command's offset. budget
+    caps those readings (a value can expand into itself); past it the
+    command is cmdq.
 
     hit: the command at a command position; run: a literal run target;
     runx: a run target given as an expansion; cmdx: an expansion at a command
@@ -700,6 +716,8 @@ def analyse(text):
     syntax: a shell form the scan does not model (one per command).
     """
     ev = []
+    if budget is None:
+        budget = [EXPAND_LIMIT]
     for words, syntax in lex(text):
         words, _ = command_words(words)
         if not syntax and words and words[0][2] in RESERVED:
@@ -721,7 +739,18 @@ def analyse(text):
             ev.append(("hit", COMMAND, off0))
         elif VAR_RE.fullmatch(w0):
             m = VAR_RE.fullmatch(w0)
-            ev.append(("cmdx", m.group(1) or m.group(2), off0))
+            var = m.group(1) or m.group(2)
+            ev.append(("cmdx", var, off0))
+            if env is not None and len(words) > 1:
+                # hush runs the expanded words followed by the rest of the
+                # command: an empty ${prefix} in `${prefix} ahab_commit 1`
+                # leaves ahab_commit as the command name.
+                for text in expansions(env, var, words[1:]):
+                    if budget[0] <= 0:
+                        ev.append(("cmdq", w0, off0))
+                        break
+                    budget[0] -= 1
+                    ev += [(k, n, off0) for k, n, _ in analyse(text, env, budget)]
         elif "$" in w0 or abbreviates(w0):
             ev.append(("cmdq", w0, off0))
         elif w0 == "run":
@@ -749,10 +778,26 @@ def setenv_values(env):
     inside another value. A value set this way may itself set variables
     (setenv a 'setenv b ...'), so each new value is scanned too, until no
     new value turns up. A command name is matched as U-Boot looks it up,
-    up to the first dot (setenv.x runs setenv)."""
+    up to the first dot (setenv.x runs setenv). A command named by a whole
+    expansion (${x} setenv ...) is read as each value of x, known now or
+    found later, followed by its arguments. False when those readings hit
+    EXPAND_LIMIT (a value may expand into itself without end)."""
     work = collections.deque((name, a) for name, assigns in env.items()
                              for a in assigns)
     seen = {(name, a.value) for name, a in work}
+    heads = collections.defaultdict(list)
+    budget = [EXPAND_LIMIT]
+
+    def expand(name, a, off, rest, v):
+        b = Assign(a.label, a.loc(off), via=f"expansion in {name}")
+        b.add(f"{v.value} {rest}", b.first)
+        if ("\0" + name, b.value) in seen:
+            return
+        budget[0] -= 1
+        if budget[0] < 0:
+            return
+        seen.add(("\0" + name, b.value))
+        work.append((name, b))
 
     def found(var, b):
         if (var, b.value) in seen:
@@ -760,6 +805,8 @@ def setenv_values(env):
         seen.add((var, b.value))
         env.setdefault(var, []).append(b)
         work.append((var, b))
+        for head in list(heads[var]):
+            expand(*head, b)
 
     while work:
         name, a = work.popleft()
@@ -769,25 +816,49 @@ def setenv_values(env):
                 b = Assign(a.label, a.loc(off), via=f"local in {name}")
                 b.add(value, b.first)
                 found(var, b)
+            m = VAR_RE.fullmatch(words[0][2]) if len(words) > 1 else None
+            if m:
+                var = m.group(1) or m.group(2)
+                site = (name, a, words[0][0], " ".join(r for _, r, _ in words[1:]))
+                heads[var].append(site)
+                for v in list(env.get(var, ())):
+                    expand(*site, v)
+                continue
             w = [t for _, _, t in words]
             head = w[0].split(".")[0] if w else ""
-            if head == "env" and [x.split(".", 1)[0] for x in w[1:2]] == ["set"]:
+            sub = [x.split(".", 1)[0] for x in w[1:2]]
+            if head == "env" and sub == ["delete"]:
+                # A deleted variable expands to nothing.
+                for off, _, t in words[2:]:
+                    if not t.startswith("-") and "$" not in t:
+                        b = Assign(a.label, a.loc(off), via=f"env delete in {name}")
+                        found(t, b)
+                continue
+            if head == "env" and sub == ["set"]:
                 words, w, head = words[1:], ["setenv"] + w[2:], "setenv"
             if head != "setenv" or "-e" in w:
                 continue
             while len(w) > 1 and w[1].startswith("-"):
                 words, w = words[:1] + words[2:], w[:1] + w[2:]
+            if len(w) == 2 and "$" not in w[1]:
+                # setenv with no value deletes the variable: it expands to
+                # nothing.
+                found(w[1], Assign(a.label, a.loc(words[1][0]),
+                                   via=f"setenv in {name}"))
+                continue
             if len(w) < 3 or "$" in w[1]:
                 continue
             b = Assign(a.label, a.loc(words[2][0]), via=f"setenv in {name}")
             b.add(" ".join(w[2:]), b.first)
             found(w[1], b)
+    return budget[0] >= 0
 
 
 def scan_env(env):
     """AUTO / MANUAL / UNKNOWN findings of the default environment."""
     out = []
-    setenv_values(env)
+    if not setenv_values(env):
+        out.append(("UNKNOWN", COMMAND, "-", 0, "via setenv(expansion limit)"))
     reached = {}
     limited = False
     lookups = []
@@ -808,7 +879,7 @@ def scan_env(env):
                             f"via {path}(depth limit)"))
                 limited = True
                 continue
-            for kind, name, off in analyse(a.value):
+            for kind, name, off in analyse(a.value, env):
                 line = a.loc(off)
                 if kind == "hit":
                     out.append(("AUTO", COMMAND, a.label, line, f"via {path}"))
@@ -856,7 +927,7 @@ def scan_env(env):
         if var in reached:
             continue
         for a in assigns:
-            for kind, _, off in analyse(a.value):
+            for kind, _, off in analyse(a.value, env):
                 if kind == "hit" and limited:
                     # Past the depth limit "not reached" is not "manual".
                     out.append(("UNKNOWN", COMMAND, a.label, a.loc(off),
