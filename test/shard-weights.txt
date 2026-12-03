@@ -37,6 +37,11 @@
 4 test/device_lifecycle_collect_test.sh spsdk
 4 test/device_lifecycle_docs_test.sh
 4 test/device_lifecycle_vectors_test.sh spsdk
+4 test/doc_hygiene_check_test.sh
+4 test/docs_constraint_trace_test.sh
+4 test/docs_owner_approval_test.sh
+4 test/docs_owner_wording_test.sh
+4 test/docs_status_marks_test.sh
 4 test/ele_client_make_test.sh
 4 test/ele_client_test.sh
 4 test/hdp_boundary_check_test.sh
