@@ -138,11 +138,24 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    "`bootflow scan` reached before the AHAB path"; the source-first result above
    keeps the item OPEN either way.
 3. The environment items are a text reading of the hush scripts, not an
-   execution: commands are walked in text order (split on `;`, newlines, `&&`
-   and `||`, a command after `&&` or `||` taken as reached), both branches of
-   every `if` are read, and a `${var}` command name or a `run` target is walked
-   with every value an unresolved `#if` may give it; any uncertain value on the
-   way keeps `env:bootcmd-order` from CLOSED.
+   execution. Commands are split on `;`, newlines, `&&` and `||`, and a
+   command after `&&` or `||` is taken as reached. `if`/`elif`/`else` and
+   `while`/`until` are parsed into a tree and every branch is walked: a path
+   ends at its first AHAB or unauthenticated boot command, or at `reset` or
+   `poweroff`; an `if` without `else` also continues past its last condition,
+   and a loop continues past its condition. A `${var}` command name or a `run`
+   target is walked with every value an unresolved `#if` may give it. An
+   `#include` is read where it stands, so a `+=` in it appends to the value set
+   before it, and under an unresolved `#if` everything it sets is uncertain.
+   `env:bootcmd-order` is OPEN when any path reaches an unauthenticated command
+   first, and CLOSED only when the AHAB path is reached, every path ends at it
+   or at `reset` or `poweroff`, and nothing on the way was uncertain.
+   `BOOTCOMMAND` read from the `.config` alone is OPEN when it names an
+   unauthenticated command or a `booti`, `bootz` or `bootm` not on
+   `${cntr_addr}`; UNKNOWN when it has a `run` target or a `${var}` command
+   (their values are in the environment) or a branch of it may skip the AHAB
+   path; and CLOSED only when the AHAB path is reached and every branch ends at
+   it or at `reset` or `poweroff`.
 4. Kconfig was resolved with bison, flex and m4 built from their release
    archives (bison-3.8.2.tar.xz SHA-256
    `9bba0214ccf7f1079c5d59210045227bcf619519840ebfa80cd3849cff5a5bf2`,
