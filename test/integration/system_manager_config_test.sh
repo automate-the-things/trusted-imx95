@@ -274,8 +274,8 @@ for s in "**18 NETC**, \`PD_NETC\`, off." \
 	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail rather than from a gated mix
     (Fig. 40, p. 398)" \
 	"Its individual reset, IRST_0, belongs to the NETC slice (Table 97, p. 615)" \
-	"owner question 1 of
-[m7-resource-map-survey.md](m7-resource-map-survey.md), section 9, and is not decided here"; do
+	"is an open owner question
+and is not decided here"; do
 	expect "power-domain-map.md says: ${s:0:60}" holds "$PDMAP" "$s"
 done
 # Negative: a page that drops the VDD_ETH fact fails the check.

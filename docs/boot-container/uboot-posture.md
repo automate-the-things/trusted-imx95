@@ -3,11 +3,10 @@
 Row: `boot-container` ([SPEC.md](../SPEC.md)). Issues #313 and #376.
 
 Status: measured, report only. Nothing here changes U-Boot's configuration, patches
-or recipe, and nothing was run on a board. The owner's questions 2 (stored
-environment) and 3 (U-Boot prompt) of
-[uboot-auth-survey.md](uboot-auth-survey.md#8-questions-for-the-owner) stay open;
-this page measures where the pinned build stands against the closing values that
-survey lists in §5.1-5.3, and it does not choose them.
+or recipe, and nothing was run on a board. The owner's questions on the stored
+environment and the U-Boot prompt stay open; this page measures where the
+pinned build stands against the closing values `scripts/uboot-posture-check.py`
+lists, and it does not choose them.
 
 ## What was read
 
@@ -131,8 +130,7 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
 ## Not confirmed
 
 1. Whether `booti` on an AHAB OS container address authenticates it in NXP's
-   fork ([uboot-auth-survey.md](uboot-auth-survey.md#7-not-confirmed) §7
-   item 1). `env:raw-boot` leaves `auth_os` out on that assumption.
+   fork (not confirmed). `env:raw-boot` leaves `auth_os` out on that assumption.
 2. Whether `bootflow scan -l` without `-b` boots anything. U-Boot's
    `doc/usage/cmd/bootflow.rst` at the pinned commit (lines 31-33 and 53-68)
    describes `-b` as the flag that boots and `-l` as listing, with

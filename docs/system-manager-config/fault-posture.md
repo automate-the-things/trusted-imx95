@@ -4,8 +4,8 @@ Row: `system-manager-config` ([SPEC](../SPEC.md)). Issue #358.
 
 Status: measured, report only. This page reads the System Manager (SM)
 board configuration this repository builds and sets each fault reaction,
-watchdog owner and safety type beside the values
-[fault-recovery-survey.md](fault-recovery-survey.md) section 7 reads as the
+watchdog owner and safety type beside the closing values
+that `scripts/sm-fault-posture-check.py` holds as the
 secure setting. It changes no reaction and no patch, and it decides none of
 the owner's questions (survey section 10 stays the owner's). Nothing was
 built, flashed or run on a board.
@@ -152,9 +152,8 @@ delayed reaction signals stay unconfirmed (section 6).
 
 ## 5. Survey cells this answers
 
-These are cells of [fault-recovery-survey.md](fault-recovery-survey.md)
-marked **unconfirmed** or **absent** for the PRO file (S12). The survey is
-not edited here.
+These are facts that were marked **unconfirmed** or **absent** for the PRO
+file (S12) before this check.
 
 - **Section 5.3, "PRO file (S12)" column (survey lines 193-203):**
   - `FAULT_M7_LOCKUP`, `FAULT_M7_RESET`, `FAULT_WDOG5`: listed under LM1,
