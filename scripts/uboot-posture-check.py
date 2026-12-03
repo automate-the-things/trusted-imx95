@@ -190,7 +190,7 @@ class Lookup:
 def unauth_in(text):
     """The first unauthenticated boot command named in a command string."""
     for seg in split_commands(text):
-        word = seg.split()[0] if seg.split() else ""
+        word = cmd_name(seg.split()[0]) if seg.split() else ""
         if word in UNAUTH_CMDS:
             return word
     return None
@@ -248,7 +248,7 @@ def bootcommand_state(text):
     path. CLOSED only when every branch reaches the AHAB path. A setenv in
     the command is followed: a ${var} command name it sets to an
     unauthenticated command is OPEN."""
-    cmds = [c.split() for c in split_commands(text)]
+    cmds = [[cmd_name(w[0])] + w[1:] for w in (c.split() for c in split_commands(text)) if w]
     hits, past, _env = first_path_text(text, {}, [], set())
     if (unauth_in(text) or any(h[0] == "unauth" for h in hits)
             or any(w[0] in RAW_BOOT_CMDS and not authenticates(w) for w in cmds)):
@@ -735,9 +735,9 @@ def env_effect(words, env, certain):
     values are not followed after it."""
     if not words:
         return env
-    cmd, args = words[0][0], words[1:]
+    cmd, args = cmd_name(words[0][0]), words[1:]
     if cmd == "env" and args:
-        sub, args = args[0][0], args[1:]
+        sub, args = cmd_name(args[0][0]), args[1:]
         if sub in ENV_RELOADS:
             return env_reload(env)
         if sub in ENV_READS:
@@ -745,7 +745,9 @@ def env_effect(words, env, certain):
         cmd = {"set": "setenv", "delete": "delete", "ask": "askenv",
                "edit": "editenv"}.get(sub, "")
         if not cmd:
-            return env_unknown(args, env)
+            # A subcommand not modelled, or an abbreviation (env im runs
+            # env import): any variable may change.
+            return env_reload(env)
     cmd = cmd.split(".")[0]
     if cmd in NO_ENV_WRITE:
         return env
@@ -811,19 +813,35 @@ def autostarts(env):
 
 def handoff(plain, env):
     """For a command's words: True when it starts code with no AHAB check,
-    None when it may (its `autostart` is not followed), False otherwise."""
-    cmd = plain[0]
+    None when it may (its `autostart` is not followed), False otherwise.
+    Names are matched as U-Boot looks them up: up to the first dot, and a
+    subcommand by any prefix of its name (cpu 1 rel, rproc sta.x)."""
+    cmd = cmd_name(plain[0])
+    subs = [cmd_name(w) for w in plain[1:]]
     if cmd in UNAUTH_CMDS + JUMP_CMDS:
         return True
     if cmd in RAW_BOOT_CMDS:
         return not authenticates(plain)
-    if cmd == "cpu" and "release" in plain[1:]:
+    if cmd == "cpu" and any(s and "release".startswith(s) for s in subs):
         return True
-    if cmd == "rproc" and plain[1:2] == ["start"]:
+    if cmd == "rproc" and subs[:1] and subs[0] and "start".startswith(subs[0]):
         return True
     if cmd in AUTOSTART_CMDS:
         return autostarts(env)
     return False
+
+
+def cmd_name(word):
+    """A command word as U-Boot looks it up: the part before the first dot
+    (go.l runs go, ahab_commit.x runs ahab_commit)."""
+    return word.split(".", 1)[0]
+
+
+def named(words):
+    """shell_words with a literal command name cut at its first dot."""
+    if not words or words[0][1]:
+        return words
+    return [(cmd_name(words[0][0]), False)] + list(words[1:])
 
 
 class Failed:
@@ -911,9 +929,10 @@ def authenticates(words):
     ${cntr_addr} (a test, a setenv, a load) authenticates nothing."""
     if not words:
         return False
-    if words[0] in AUTH_CMDS:
+    cmd = cmd_name(words[0])
+    if cmd in AUTH_CMDS:
         return True
-    return (words[0] in RAW_BOOT_CMDS and len(words) > 1
+    return (cmd in RAW_BOOT_CMDS and len(words) > 1
             and CNTR_ADDR_RE.fullmatch(words[1]) is not None)
 
 
@@ -1014,6 +1033,7 @@ def walk_command(seg, env, chain, seen, past):
     for s, cert, alias in expand_head(seg, env, seen):
         cert = past and cert
         words, e = hush_locals(shell_words(s), env, cert)
+        words = named(words)
         plain = [w for w, _d in words]
         p = cert
         if alias:
@@ -1070,7 +1090,7 @@ def commands(value, env, seen=frozenset()):
             continue
         m = HEAD_RE.fullmatch(words[0][0]) if words[0][1] else None
         if m is None:
-            yield words
+            yield named(words)
             continue
         name, glued = m.groups()
         if name in seen:
@@ -1142,7 +1162,7 @@ def raw_boots(env):
     raw, unknown = [], []
     for name in sorted(n for n in wide if n not in (ANY_VAR, UNSET_EMPTY)):
         states = {raw_boot_in(v, wide) for v, _c in wide[name][2]
-                  if v is not None and v.strip() not in RAW_BOOT_CMDS + JUMP_CMDS}
+                  if v is not None and cmd_name(v.strip()) not in RAW_BOOT_CMDS + JUMP_CMDS}
         if "raw" in states:
             raw.append(name)
         elif "unknown" in states:
@@ -1160,22 +1180,67 @@ def env_items(env, look, incomplete=False):
     return rows
 
 
+def preboot_path(env, look):
+    """first_path of the preboot command (CONFIG_USE_PREBOOT), which U-Boot
+    runs before the boot command: (hits, past, env). past is the state the
+    boot command starts in: an authentication that failed in preboot only
+    ends preboot, the boot command still runs. When CONFIG_USE_PREBOOT is
+    not known, preboot may or may not run: both are merged."""
+    use = look.bool("USE_PREBOOT")
+    if use == "n":
+        return [], True, env
+    if "preboot" in env:
+        hits, past, out = first_path("preboot", env, [], set())
+    else:
+        cmd = look.value("PREBOOT")
+        if cmd in (None, "n", ""):
+            return [], True, env
+        hits, past, out = first_path_text(cmd, env, ["CONFIG_PREBOOT"], set())
+    if isinstance(past, Failed):
+        past = past.cert
+    if use is None:
+        past, out = merge(True, past), env_merge(env, out)
+    return hits, past, out
+
+
+def boot_path(env, look):
+    """first_path of what autoboot runs: preboot, then bootcmd (or
+    CONFIG_BOOTCOMMAND) in the environment preboot leaves, and altbootcmd in
+    its place when CONFIG_BOOTCOUNT_LIMIT may be on. (hits, past, preboot
+    hits)."""
+    pre_hits, start, env = preboot_path(env, look)
+    if start is None:
+        return pre_hits, None, pre_hits
+    if "bootcmd" in env:
+        hits, past, _env = first_path("bootcmd", env, [], set(), start)
+    else:
+        cmd = look.value("BOOTCOMMAND")
+        hits, past, _env = (first_path_text(cmd, env, ["CONFIG_BOOTCOMMAND"], set(), start)
+                            if cmd not in (None, "n") else ([], False, env))
+    if look.bool("BOOTCOUNT_LIMIT") != "n" and "altbootcmd" in env:
+        alt_hits, alt_past, _env = first_path("altbootcmd", env, [], set(), start)
+        hits, past = hits + alt_hits, merge(past, alt_past)
+    return pre_hits + hits, past, pre_hits
+
+
 def env_items_read(env, look):
-    """The three --env items from the environment as read."""
+    """The three --env items from the environment as read. A preboot that
+    reaches an unauthenticated path, or changes sec_boot, leaves the
+    sec_boot and raw-boot items UNKNOWN rather than CLOSED: what it runs
+    may change either."""
+    hits, past, pre_hits = boot_path(env, look)
+    pre_open = any(h[0] == "unauth" for h in pre_hits)
+    _h, _p, pre_env = preboot_path(env, look)
     rows = []
     if "sec_boot" in env:
         value, cert = env["sec_boot"][:2]
         state = "UNKNOWN" if not cert else ("CLOSED" if value == "yes" else "OPEN")
+        if state == "CLOSED" and (pre_open or pre_env.get("sec_boot") != env["sec_boot"]):
+            state, value = "UNKNOWN", value + "(preboot)"
         rows.append((state, "env:sec_boot", value, "yes", "5.1", 2))
     else:
         rows.append(("UNKNOWN", "env:sec_boot", "unset", "yes", "5.1", 2))
 
-    if "bootcmd" in env:
-        hits, past, _env = first_path("bootcmd", env, [], set())
-    else:
-        cmd = look.value("BOOTCOMMAND")
-        hits, past, _env = (first_path_text(cmd, env, ["CONFIG_BOOTCOMMAND"], set())
-                            if cmd not in (None, "n") else ([], False, env))
     # Any alternative that reaches an unauthenticated path first is OPEN; the
     # AHAB path is CLOSED only when every alternative reaches it and nothing
     # on the way was uncertain.
@@ -1197,6 +1262,9 @@ def env_items_read(env, look):
     raw, unknown = raw_boots(env)
     if raw:
         rows.append(("OPEN", "env:raw-boot", ",".join(raw), "none", "5.3", 4))
+    elif pre_open:
+        rows.append(("UNKNOWN", "env:raw-boot", "preboot-runs-unauthenticated",
+                     "none", "5.3", 4))
     else:
         rows.append(("UNKNOWN" if unknown else "CLOSED", "env:raw-boot",
                      ",".join(unknown) if unknown else "none", "none", "5.3", 4))
