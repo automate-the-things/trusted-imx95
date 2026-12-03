@@ -440,6 +440,8 @@ notcarried "the old _append syntax leaves the patch unestablished" \
 	"SRC_URI_append uses the old override syntax"
 check "the old _append syntax on SRC_URI fails layer-override" 1 \
 	"uses the old override syntax on a pin for imx-system-manager"
+# ${SRC_URI} is BitBake text and stays literal.
+# shellcheck disable=SC2016
 carry src-immediate 'SRC_URI := "${SRC_URI} file://0100-carried.patch"'
 notcarried "SRC_URI := leaves the patch unestablished" "SRC_URI := expands at once"
 carry src-anon 'SRC_URI += "file://0100-carried.patch"' 'python __anonymous () {' \
