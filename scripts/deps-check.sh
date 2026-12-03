@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others; --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
+# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup refused with the token is asked once more without it; one still refused or unavailable, HTTP 403, 429, 5xx or no reply, fails as "could not check"); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
 set -euo pipefail
 
 fetch=
@@ -19,25 +19,61 @@ bad=0
 caps=
 trap '[ -z "$caps" ] || rm -f "$caps"' EXIT
 
-# latest_github <owner/repo> prints "<tag> <published_at>"; a token goes to curl on stdin, never on its command line.
-latest_github() {
-	local body code rc=0 xt=
-	body=$(mktemp)
-	case $- in *x*) xt=1 && set +x ;; esac
-	if [ -n "${GITHUB_TOKEN:-${GH_TOKEN:-}}" ]; then
-		code=$(printf 'header = "Authorization: Bearer %s"\n' "${GITHUB_TOKEN:-${GH_TOKEN:-}}" |
+# gh_release_get <owner/repo> <body-file> <1|0>: prints the HTTP code of the latest-release request, with the
+# token (1) or without it (0), and returns curl's exit status. The token goes to curl on stdin, never on its
+# command line.
+gh_release_get() {
+	local rc=0 url="https://api.github.com/repos/$1/releases/latest"
+	if [ "$3" = 1 ]; then
+		printf 'header = "Authorization: Bearer %s"\n' "${GITHUB_TOKEN:-${GH_TOKEN:-}}" |
 			curl -fsSL --retry 2 --config - -H 'Accept: application/vnd.github+json' \
-				-o "$body" --write-out '%{http_code}' \
-				"https://api.github.com/repos/$1/releases/latest") || rc=$?
+				-o "$2" --write-out '%{http_code}' "$url" || rc=$?
 	else
-		code=$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' \
-			-o "$body" --write-out '%{http_code}' \
-			"https://api.github.com/repos/$1/releases/latest") || rc=$?
+		curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' \
+			-o "$2" --write-out '%{http_code}' "$url" || rc=$?
+	fi
+	return "$rc"
+}
+
+# unchecked <name> <repo> <reason>: a release lookup that still cannot be read after the retry without the token
+# fails the check (fail closed): a pin nobody could compare is not known to be current.
+unchecked() {
+	echo "deps-check: FAIL   could not check $1 ($3): the latest release of $2 cannot be read"
+	bad=1
+}
+
+# latest_github <owner/repo> prints "<tag> <published_at>". On failure it prints the reason and returns 2 when
+# the release could not be checked (HTTP 403, 429 or 5xx after the retry without the token, or no HTTP reply),
+# 1 otherwise (a 404, a reply with no release). Both fail; the first as "could not check".
+latest_github() {
+	local body code rc=0 xt='' tok=0
+	body=$(mktemp)
+	# Tracing stops before any expansion of GITHUB_TOKEN or GH_TOKEN: bash -x would print its value.
+	case $- in *x*) xt=1 && set +x ;; esac
+	[ -z "${GITHUB_TOKEN:-${GH_TOKEN:-}}" ] || tok=1
+	code=$(gh_release_get "$1" "$body" "$tok") || rc=$?
+	# An organization policy can refuse the job token on a repository outside the organization (#372):
+	# a 401 or 403 with the token is asked once more without it.
+	if [ "$rc" -ne 0 ] && [ "$tok" = 1 ] && { [ "$code" = 401 ] || [ "$code" = 403 ]; }; then
+		rc=0
+		code=$(gh_release_get "$1" "$body" 0) || rc=$?
 	fi
 	[ -z "$xt" ] || set -x
 	if [ "$rc" -ne 0 ]; then
 		rm -f "$body"
-		if [ -n "$code" ] && [ "$code" != 000 ]; then echo "HTTP $code"; else echo "curl exit $rc"; fi
+		case $code in
+		403 | 429 | 5[0-9][0-9])
+			echo "HTTP $code"
+			return 2
+			;;
+		'' | 000)
+			echo "curl exit $rc"
+			# Exit 22 is curl -f's HTTP error; with no status to read it is not a transient failure.
+			if [ "$rc" -eq 22 ]; then return 1; fi
+			return 2
+			;;
+		esac
+		echo "HTTP $code"
 		return 1
 	fi
 	if ! python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["tag_name"], d["published_at"])' \
@@ -180,8 +216,8 @@ judge() {
 	fi
 }
 
-IFS=, read -r -a tools <<<"${PINNED_TOOLS:-}"
-if [ "${#tools[@]}" -eq 0 ]; then
+IFS=, read -r -a tools <<<"${PINNED_TOOLS:-}${SOURCE_TOOLS:+,$SOURCE_TOOLS}"
+if [ -z "${PINNED_TOOLS:-}" ]; then
 	echo "deps-check: FAIL   PINNED_TOOLS is empty in $pins"
 	exit 1
 fi
@@ -193,17 +229,31 @@ for tool in "${tools[@]}"; do
 		bad=1
 		continue
 	fi
-	tag='' when='' got=''
+	tag='' when='' got='' lrc=0
 	if [ -n "${DEPS_RELEASES_DIR:-}" ] && [ -z "$fetch" ]; then
-		if ! read -r tag when 2>/dev/null <"$DEPS_RELEASES_DIR/$tool" || ! valid_release "$tag" "$when"; then
+		if ! read -r tag when 2>/dev/null <"$DEPS_RELEASES_DIR/$tool"; then tag='' when=''; fi
+		if [ "$tag" = UNCHECKED ]; then
+			unchecked "$tool" "$repo" "$when"
+			continue
+		fi
+		if ! valid_release "$tag" "$when"; then
 			echo "deps-check: FAIL   $tool: $DEPS_RELEASES_DIR/$tool holds no release tag and date"
 			bad=1
 			continue
 		fi
-	elif ! got=$(latest_github "$repo") || ! read -r tag when <<<"$got" || ! valid_release "$tag" "$when"; then
-		echo "deps-check: FAIL   $tool: the latest release of $repo cannot be read (${got:-no reply})"
-		bad=1
-		continue
+	else
+		got=$(latest_github "$repo") || lrc=$?
+		if [ "$lrc" -eq 2 ]; then
+			# --fetch records the miss, so the check that reads the file fails on it too.
+			[ -z "$fetch" ] || printf 'UNCHECKED %s\n' "$got" >"$fetch/$tool"
+			unchecked "$tool" "$repo" "$got"
+			continue
+		fi
+		if [ "$lrc" -ne 0 ] || ! read -r tag when <<<"$got" || ! valid_release "$tag" "$when"; then
+			echo "deps-check: FAIL   $tool: the latest release of $repo cannot be read (${got:-no reply})"
+			bad=1
+			continue
+		fi
 	fi
 	if [ -n "$fetch" ]; then
 		printf '%s %s\n' "$tag" "$when" >"$fetch/$tool"
@@ -252,10 +302,14 @@ if [ -n "$fetch" ]; then
 	while read -r repo version; do
 		[ -z "${fetched[$repo]:-}" ] || continue
 		fetched[$repo]=1
-		tag='' when='' got=''
-		if got=$(latest_github "$repo") && read -r tag when <<<"$got" && valid_release "$tag" "$when"; then
+		tag='' when='' got='' lrc=0
+		got=$(latest_github "$repo") || lrc=$?
+		if [ "$lrc" -eq 0 ] && read -r tag when <<<"$got" && valid_release "$tag" "$when"; then
 			printf '%s %s\n' "$tag" "$when" >"$fetch/$(action_file "$repo")"
 			echo "deps-check: FETCH  ACTION:$repo $tag ($when)"
+		elif [ "$lrc" -eq 2 ]; then
+			printf 'UNCHECKED %s\n' "$got" >"$fetch/$(action_file "$repo")"
+			unchecked "ACTION:$repo" "$repo" "$got"
 		else
 			echo "deps-check: FAIL   ACTION:$repo: the latest release of $repo cannot be read (${got:-no reply})"
 			bad=1
@@ -318,18 +372,30 @@ if [ -n "${DEPS_WORKFLOWS:-}" ]; then
 		declare -A act_latest=()
 		while read -r repo version; do
 			if [ -z "${act_latest[$repo]:-}" ]; then
-				tag='' when='' got=''
+				tag='' when='' got='' lrc=0
 				if [ -n "${DEPS_RELEASES_DIR:-}" ]; then
-					if read -r tag when 2>/dev/null <"$DEPS_RELEASES_DIR/$(action_file "$repo")" && valid_release "$tag" "$when"; then
+					if ! read -r tag when 2>/dev/null <"$DEPS_RELEASES_DIR/$(action_file "$repo")"; then tag='' when=''; fi
+					if [ "$tag" = UNCHECKED ]; then
+						act_latest[$repo]="UNCHECKED $when"
+					elif valid_release "$tag" "$when"; then
 						act_latest[$repo]="$tag $when"
 					else
 						act_latest[$repo]="FAIL $DEPS_RELEASES_DIR/$(action_file "$repo") holds no release tag and date"
 					fi
-				elif got=$(latest_github "$repo") && read -r tag when <<<"$got" && valid_release "$tag" "$when"; then
-					act_latest[$repo]="$tag $when"
 				else
-					act_latest[$repo]="FAIL ${got:-no reply}"
+					got=$(latest_github "$repo") || lrc=$?
+					if [ "$lrc" -eq 2 ]; then
+						act_latest[$repo]="UNCHECKED $got"
+					elif [ "$lrc" -eq 0 ] && read -r tag when <<<"$got" && valid_release "$tag" "$when"; then
+						act_latest[$repo]="$tag $when"
+					else
+						act_latest[$repo]="FAIL ${got:-no reply}"
+					fi
 				fi
+			fi
+			if [ "${act_latest[$repo]%% *}" = UNCHECKED ]; then
+				unchecked "ACTION:$repo" "$repo" "${act_latest[$repo]#UNCHECKED }"
+				continue
 			fi
 			if [ "${act_latest[$repo]%% *}" = FAIL ]; then
 				echo "deps-check: FAIL   ACTION:$repo: the latest release of $repo cannot be read (${act_latest[$repo]#FAIL })"

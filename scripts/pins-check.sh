@@ -12,6 +12,11 @@
 #   d  ALPINE_DIGEST and SW_PYTHON_DIGEST are sha256: plus 64 hex
 #   e  SW_DEBIAN_SNAPSHOT is YYYYMMDDTHHMMSSZ
 #   f  every <T>_URL in the file has <T> in PINNED_TOOLS
+#   k  every SOURCE_TOOLS tool (built from source by go-tools-build.sh) defines
+#      <T>_VERSION (no v), _REPO, _COMMIT (40 lowercase hex), _SUM, _HOLD
+#   l  every <X>_SUM in the file is a Go module sum (h1: plus 43 base64 and =)
+#      with an <X>_VERSION beside it; a raised dependency's version (<T>_<DEP>
+#      with a <T>_SUM) is v<major>.<minor>.<patch>
 # Requirements files (default scripts/ahab/requirements.txt and
 # scripts/ahab/build-requirements.txt), each failure naming file and line:
 #   g  each requirement is name==version plus at least one
@@ -44,7 +49,7 @@ hex64='^[0-9a-f]{64}$'
 dig='^sha256:[0-9a-f]{64}$'
 snap='^[0-9]{8}T[0-9]{6}Z$'
 
-unset PINNED_TOOLS
+unset PINNED_TOOLS SOURCE_TOOLS
 # shellcheck disable=SC1090
 . "$pins"
 tool_list=${PINNED_TOOLS:-}
@@ -90,6 +95,46 @@ while IFS= read -r line || [ -n "$line" ]; do
 		name=${BASH_REMATCH[1]}
 		[ -n "${listed[$name]:-}" ] ||
 			bad "${name}_URL" "rule f: $name has a URL but is missing from PINNED_TOOLS"
+	fi
+done <"$pins"
+
+# Rule k: the from-source tools.
+h1='^h1:[A-Za-z0-9+/]{43}=$'
+semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+nsrc=0
+IFS=',' read -r -a srctools <<<"${SOURCE_TOOLS:-}"
+for t in "${srctools[@]}"; do
+	[ -n "$t" ] || continue
+	nsrc=$((nsrc + 1))
+	missing=0
+	for f in VERSION REPO COMMIT SUM HOLD; do
+		v="${t}_$f"
+		if [ -z "${!v+x}" ]; then
+			bad "$v" "rule k: tool $t is in SOURCE_TOOLS but $v is not defined"
+			missing=1
+		elif [ "$f" != HOLD ] && [ -z "${!v}" ]; then
+			bad "$v" "rule k: $v is empty (only ${t}_HOLD may be empty)"
+			missing=1
+		fi
+	done
+	[ "$missing" = 0 ] || continue
+	ver="${t}_VERSION" commit="${t}_COMMIT"
+	[[ "${!ver}" =~ $semver ]] || bad "$ver" "rule k: not <major>.<minor>.<patch> without a v"
+	[[ "${!commit}" =~ ^[0-9a-f]{40}$ ]] || bad "$commit" "rule k: not exactly 40 lowercase hex"
+done
+
+# Rule l: every module sum has its version; a sum is h1: plus 43 base64 and =.
+nsums=0
+while IFS= read -r line || [ -n "$line" ]; do
+	[[ "$line" =~ ^([A-Z0-9_]+)_SUM= ]] || continue
+	name=${BASH_REMATCH[1]}
+	s="${name}_SUM" v="${name}_VERSION"
+	nsums=$((nsums + 1))
+	[[ "${!s:-}" =~ $h1 ]] || bad "$s" "rule l: not a Go module sum (h1: plus 43 base64 and =)"
+	if [ -z "${!v:-}" ]; then
+		bad "$v" "rule l: $s has no $v"
+	elif [[ "$name" == *_* ]] && p="${name%_*}_SUM" && [ -n "${!p:-}" ] && [[ ! "${!v}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+		bad "$v" "rule l: a dependency version is v<major>.<minor>.<patch>"
 	fi
 done <"$pins"
 
@@ -201,4 +246,4 @@ if [ "$errors" -ne 0 ]; then
 	echo "pins-check: FAILED ($errors problems)" >&2
 	exit 1
 fi
-echo "pins-check: OK ($ntools tools, $nreq requirements, $nuses workflow actions)"
+echo "pins-check: OK ($ntools tools, $nsrc source tools, $nsums module sums, $nreq requirements, $nuses workflow actions)"

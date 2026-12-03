@@ -26,7 +26,7 @@ This folder is the device side of go-trusted-platform's `hsm-device-lifecycle` r
 
 ## Open questions for the owner
 
-Thirty-one questions, each the owner's to decide; each stays open until the owner answers it. Where a question also stands in a linked document, that document's text wins. "Rec." is the recommendation or provisional default, not a decision; "Overlap" names the questions that touch the same ground.
+Thirty-one questions, each the owner's to decide; each stays open until the owner answers it. Where a question also stands in a linked document, that document's text wins. "Rec." is the recommendation or provisional default, not a decision; "Overlap" names the questions that touch the same ground. Each lettered option a recommendation names is spelled out under [Options named in the recommendations](#options-named-in-the-recommendations).
 
 The NXP root is the one answer that matters most. A2 (attestation Q2), C3 (enrollment Q3, first-request authority) and B1 (evidence-binding Q1) all turn on whether the enclave evidence chains to a root that go-trusted-platform will trust. A2 is the single answer that unblocks the others: C3 says it depends on it, and B1 says to re-examine (b) once it is known.
 
@@ -96,11 +96,35 @@ The NXP root is the one answer that matters most. A2 (attestation Q2), C3 (enrol
 |---|---|---|---|---|
 | G1 | Should the provisioning station's checklist record the enclave attestation as a precondition for closing the life cycle? | [architecture.md](architecture.md#where-the-life-cycle-closes) | default: no; a verifier's concern (A2); proposed, pending owner approval | A2 |
 
+### Options named in the recommendations
+
+Each line spells out one lettered option from the Rec. column above, or from the paragraph on the NXP root; the letter belongs to that question only.
+
+- **A3 (a)**: accept enclave responses of version 2 and version 3, and make every request carry a fresh 16-byte nonce that the verifier chooses.
+- **A4 (c)**: make no EdgeLock 2GO choice until NXP confirms that the service supports the i.MX 95.
+- **B1 (a)**: the factory records the TPM's endorsement key (EK) next to the chip's unique ID, and the verifier trusts that record the first time the device enrolls.
+- **B1 (b)**: as (a), and the enclave response also covers the name of the TPM's attestation key, through a hash of the verifier's nonce and that name.
+- **B1 (d)**: the device sends two independent pieces of evidence together, the enclave's signed statement and the TPM's own evidence, tied to each other only by arriving in the same session.
+- **B2 (b)**: after an NV wipe, endorse-01 issues a new EK certificate against a fresh enclave statement.
+- **B3 (b)**: the enclave's nonce field carries only the verifier's nonce, never a value the device chose, so the TPM is bound through B1 (d) instead.
+- **B4 (a)**: accept TPM seeds that are random rather than derived from the chip, and rely on the EK the factory records under B1 (a).
+- **C1 (a)**: the board enrolls over ACME with the `device-attest-01` challenge.
+- **C2 (b)**: the enclave evidence travels inside a RATS conceptual message wrapper (CMW), so one encoding serves both an ACME challenge and a certificate request.
+- **C4 (a)**: no NXP cloud service; enrollment talks only to go-trusted-platform.
+- **C5 (a)**: the SE051 takes no part in enrollment; the enclave key is the device's identity.
+- **E1 (a)**: a board at end of life is scrapped, and no part goes back to NXP.
+- **E2 (a)**: the key store is always wiped before a board leaves the owner's custody.
+- **E3 (a)**: no key ever leaves the enclave, so decommissioning destroys every key.
+- **E4 (c)**: both the CA's revocation-list entry and the device record's revoked state count, the revocation-list entry first.
+- **E6 (b)**: a field-return message is signed in a separate ceremony under two-person control.
+- **E6 (c)**: nobody signs one, because policy disables field return.
+- **E7 (c)**: both a runbook in this repository and a go-trusted-platform control-plane verb.
+
 ## What is blocked on what
 
 
-- Blocked on go-trusted-platform: C1, C2 and F2 (enrollment and attestation API, issue #884), and E7 (a control-plane verb).
-- Blocked on go-xkms (#24 territory, itself blocked): B2 and B6 (endorse-01 checks), F2 (`hsm-device-protocol`).
+- Blocked on go-trusted-platform: C1, C2 and F2 (enrollment and attestation API, issue #884 (GitHub #886)), and E7 (a control-plane verb).
+- Blocked on go-xkms (#24 is in progress; the endorse-01 checks wait on go-xkms): B2 and B6 (endorse-01 checks), F2 (`hsm-device-protocol`).
 - Blocked on NXP answers: A2, A4 and C4 (root and EdgeLock 2GO support), A3 (silicon revision), B3 (nonce handling), E5 (what OEM locked does), E1 and E6 through E5's facts. C3 and B1 follow A2.
 - Decidable by the owner alone now: B4, B5, B7, B8, B9, B10, C5, E2, E3, E4, G1, and D2 as a scoping choice. D1 stays unresolved: no pick is supported yet.
 - Answered by the owner: A1 and F1 ([architecture.md](architecture.md#decision)).

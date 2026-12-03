@@ -2,7 +2,7 @@
 
 > **Status: DESIGN; the HSM is an xkmsd node and the A55 calls the enclave key API (decided); each other requirement below is proposed, pending owner approval, unless marked decided** · Row: hsm-device-protocol · Issue: #24 · Written: 2026-11-24
 
-Sources are the repository documents linked in each item and NXP's public driver and library sources. Where the sources show nothing, the item says **unconfirmed**. This document names no wire-protocol detail: go-xkms owns the protocol (go-xkms #1521). It runs or scripts no fuse, life-cycle or provisioning step.
+Sources are the repository documents linked in each item and NXP's public driver and library sources. Where the sources show nothing, the item says **unconfirmed**. This document names no wire-protocol detail: go-xkms owns the protocol (go-xkms #1521 (GitHub #1573)). It runs or scripts no fuse, life-cycle or provisioning step.
 
 ## 1. What runs where
 
@@ -49,15 +49,16 @@ Each item is proposed, pending owner approval, unless its status says decided.
 | R12 | The device identity stays in the fTPM and is never the same key as a board key | proposed, pending owner approval | SPEC rows `ftpm`, `secure-key-handling` |
 
 R6 to R11 carry no number or protocol detail on purpose: sizes, message formats and timeouts belong to go-xkms.
+R10 is measured by `scripts/xkms/burnin/netface.sh` (see `docs/xkms-board/burn-in.md`); its thresholds are script options, and the measurement makes nothing a requirement: R10 stays proposed.
 
 ## 4. Open questions
 
 For go-xkms, which has to define them first (go-xkms #1521):
 
-1. The wire protocol and the network transport security the device has to offer.
+1. The wire protocol and the network transport security the device has to offer. The owner's decision answers the transport security part: the existing go-xkms service API over mutual TLS, with no new protocol for this device. The direct-attach transport stays go-xkms's (go-xkms #1521, GitHub #1573, row PR #2382 not yet merged).
 2. Whether xkmsd is one process or two (a network listener and a key holder), and so whether R8's local socket is needed.
 3. How xkmsd asks for device attestation, and which evidence it expects beyond the fTPM's `tpm` format (SPEC row `device-lifecycle`).
-4. The tagged release the image pins, and the Go toolchain and build inputs that release needs.
+4. The tagged release the image pins, and the Go toolchain and build inputs that release needs. The board today runs xkmsd built from a go-xkms commit by the xkms-board row ([docs/xkms-board/README.md](../xkms-board/README.md), owner order to run the latest go-xkms), while section 2's tagged-release proposal is for the image recipe and stays proposed, pending owner approval.
 
 For the owner, or for this repository: 5. Whether the enclave interface allows several processes at once, its message size limit and its behaviour after an enclave reset. NXP's driver gives each open descriptor its own context but allows one command in flight per interface, and shows no reset handling beyond a timeout. The image's udev rule for the node (the enclave-access recipe, the proposed default for R6, pending owner approval) sets its group and mode. Still **unconfirmed**: the message size limit, and what a descriptor sees after an enclave reset.
 6. Whether the enclave driver works on the FRDM-IMX95-PRO: **unconfirmed**.
