@@ -4579,7 +4579,8 @@ jobs:
           # The vendor trees under them are checked on their own, below.
           if [ -d "$DEPS" ]; then
             rc=0
-            found=$(bounded find "$DEPS" -path "$DEPS/vendor" -prune -o \( ! -uid 0 -o \( ! -type l -perm /022 \) \) -print -quit) || rc=$?
+            # -user with an id, not -uid: BusyBox's find (the test image) has no -uid.
+            found=$(bounded find "$DEPS" -path "$DEPS/vendor" -prune -o \( ! -user 0 -o \( ! -type l -perm /022 \) \) -print -quit) || rc=$?
             case $rc in
             124 | 137) die "the check of $DEPS did not end before the job's time for the review ran out" ;;
             esac
@@ -5057,7 +5058,8 @@ jobs:
               rc=124
               if [ "$t" -ge 1 ]; then
                 rc=0
-                found=$(timeout -s KILL "$t" find "$vendor" \( ! -uid 0 -o \( ! -type l -perm /022 \) \) -print -quit) || rc=$?
+                # -user with an id, not -uid: BusyBox's find (the test image) has no -uid.
+                found=$(timeout -s KILL "$t" find "$vendor" \( ! -user 0 -o \( ! -type l -perm /022 \) \) -print -quit) || rc=$?
               fi
             fi
             [ "$rc" != 0 ] || [ -z "$found" ] ||

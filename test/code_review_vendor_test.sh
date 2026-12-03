@@ -542,7 +542,7 @@ for mode in many store slow; do
 		has "$tmp/run/prompt" "## Vendor context not available"; then
 		pass "$mode: over the total budget with .git counted, the tree is dropped ($(grep -o 'vendor tree tree: [^;]*' "$tmp/run/out"))"
 	else
-		bad "$mode: rc=$rc written=$written in $(( SECONDS - start )) s, vendor: $(find "$tmp/run/deps/vendor" -mindepth 1 -maxdepth 1 -printf '%f ') $(tr '\n' ' ' < "$tmp/run/out")"
+		bad "$mode: rc=$rc written=$written in $(( SECONDS - start )) s, vendor: $(cd "$tmp/run/deps/vendor" 2>/dev/null && printf '%s ' *) $(tr '\n' ' ' < "$tmp/run/out")"
 	fi
 done
 
@@ -811,7 +811,7 @@ cat > "$pp/bin/find" <<FAKE
 #!/usr/bin/env bash
 args=() prune=0
 for a in "\$@"; do
-	[ "\$a" != 0 ] || [ "\${args[-1]:-}" != -uid ] || a=$me
+	[ "\$a" != 0 ] || [ "\${args[-1]:-}" != -user ] || a=$me
 	[ "\$a" != -prune ] || prune=1
 	args+=("\$a")
 done
