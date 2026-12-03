@@ -201,6 +201,22 @@ if [ "$RC" = 0 ] && [ ! -s "$work/warm-count" ]; then pass "warm-up: none in a s
 CHECK_SCRIPT_TESTS_SPSDK_VENV=false run bash "$CST" --shard 1/1
 check "warm-up: a failing venv fails the shard" 1 "the SPSDK venv (false) failed"
 
+# A weight's key may be a shell pattern naming one test; a pattern naming two,
+# or a test weighed twice, is refused; a key naming no test is unused.
+cp "$t/test/shard-weights.txt" "$work/weights.keep"
+printf '%s\n' '50 test/t0?_test.sh' >"$t/test/shard-weights.txt"
+run bash "$CST" --plan 2
+check "weights: a pattern naming two tests is refused" 1 "'test/t0?_test.sh' names 9 tests, not one"
+printf '%s\n' '50 test/t01_test.sh' '40 test/t0[1]_test.sh' >"$t/test/shard-weights.txt"
+run bash "$CST" --plan 2
+check "weights: a test weighed twice is refused" 1 "test/t01_test.sh is weighed twice"
+printf '%s\n' '77 test/zz?new_test.sh spsdk' '5 test/gone_test.sh' >"$t/test/shard-weights.txt"
+run bash "$CST" --plan 2
+check "weights: a pattern naming one test weighs it, a key naming none is unused" 0 " 77 test/zz_new_test.sh"
+run bash "$CST" --shard 1/1
+check "weights: a pattern's spsdk tag warms the venv" 0 "the SPSDK venv, once before the shard's tests"
+cp "$work/weights.keep" "$t/test/shard-weights.txt"
+
 # Selectors.
 for bad in 0/6 7/6 1/0 x/6 1/6/2 6; do
 	run bash "$CST" --shard "$bad"
@@ -222,6 +238,18 @@ for n in 1 2 3 4 5 6 7 8; do
 	bash "$ROOT/scripts/check-script-tests.sh" --plan "$n" >"$work/repo-plan" 2>"$work/repo-load"
 	if why=$(partition "$work/repo-plan" "$n" "${repo[@]}"); then pass "repository plan $n: complete and disjoint"; else fail "repository plan $n: $why"; fi
 done
+# Every key of the repository's table names exactly one of its tests.
+stale=
+while read -r w key _; do
+	case $w in '' | '#'*) continue ;; esac
+	n=0
+	for x in "${repo[@]}"; do
+		# shellcheck disable=SC2053 # $key is a pattern on purpose
+		if [[ $x == $key ]]; then n=$((n + 1)); fi
+	done
+	[ "$n" = 1 ] || stale="$stale $key ($n)"
+done <"$ROOT/test/shard-weights.txt"
+if [ -z "$stale" ]; then pass "repository weights: every key names one test"; else fail "repository weights: keys not naming one test:$stale"; fi
 bash "$ROOT/scripts/check-script-tests.sh" --plan 6 >/dev/null 2>"$work/repo-load"
 longest=0
 while read -r _ _ _ secs _; do

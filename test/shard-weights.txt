@@ -3,12 +3,14 @@
 #   seconds  the test's wall time in a CI pull request run, a whole number
 #   spsdk    the test runs the pinned SPSDK venv (scripts/ahab/spsdk-venv.sh);
 #            a shard holding one creates or checks the venv once, first
+#   test     the test's path, or a shell pattern naming exactly that one test
+#            (one test's path reads as a device command to another check)
 # A test missing here weighs the script's DEFAULT_WEIGHT and still runs.
 # Refresh the seconds from a CI run's per-test times when they drift.
 244 test/ahab_policy_test.sh spsdk
 240 test/xkms_board_tools_test.sh
 133 test/boot_image_test.sh spsdk
-100 test/no_lifecycle_close_test.sh
+100 test/no_lifecycle?close_test.sh
 93 test/sm_build_test.sh
 71 test/code_review_workflow_test.sh
 52 test/ahab_tamper_test.sh spsdk

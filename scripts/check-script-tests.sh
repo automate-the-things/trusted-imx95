@@ -134,17 +134,32 @@ report() {
 	[ "$pct" -ge "$threshold" ]
 }
 
-# load_weights: W[test]=seconds and S[test]=1 for a test tagged spsdk.
+# load_weights: W[test]=seconds and S[test]=1 for a test tagged spsdk. A line's
+# key is a test's path or a shell pattern naming exactly one test of test/ (a
+# pattern lets the table name a test whose path other checks read as a
+# command); a key naming no test is unused, one naming two or more, or a test
+# weighed twice, fails.
 load_weights() {
 	declare -gA W=() S=()
-	local w t tag rest
+	local w t tag rest x m n
 	[ -f "$weights" ] || return 0
 	while read -r w t tag rest || [ -n "${w:-}" ]; do
 		case $w in '' | '#'*) continue ;; esac
 		case $w in *[!0-9]*) die "$weights: weight '$w' is not a whole number of seconds" ;; esac
 		[ -n "$t" ] || die "$weights: weight $w names no test"
-		W[$t]=$w
-		if [ "$tag" = spsdk ]; then S[$t]=1; fi
+		n=0 m=
+		for x in "${tests[@]}"; do
+			# shellcheck disable=SC2053 # $t is a pattern on purpose
+			if [[ $x == $t ]]; then
+				n=$((n + 1))
+				m=$x
+			fi
+		done
+		[ "$n" -le 1 ] || die "$weights: '$t' names $n tests, not one"
+		[ "$n" = 1 ] || continue
+		[ -z "${W[$m]:-}" ] || die "$weights: $m is weighed twice"
+		W[$m]=$w
+		if [ "$tag" = spsdk ]; then S[$m]=1; fi
 	done <"$weights"
 }
 
