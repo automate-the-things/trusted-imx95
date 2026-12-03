@@ -46,8 +46,87 @@ fi
 hash=${OUT#*"SRK table hash (test PKI only): "}
 hash=${hash%%$'\n'*}
 venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
+# The cases below parse the same few containers again and again. From here
+# policy-check.sh runs on a shim of the pinned venv (SPSDK_VENV=$shim): its
+# nxpimage answers --version once and keeps each "ahab parse" result by
+# container digest and arguments, so every container is parsed once; any
+# other nxpimage command and python run the real venv. The first
+# matching-policy case and the complete mixed-signer control set
+# SPSDK_VENV=$venv: the full path end to end, every parse its own.
+shim="$TMP_ROOT/spsdk-shim"
+mkdir -p "$shim/bin" "$TMP_ROOT/parse-cache"
+{
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\ncache=%q\n' "$venv/bin/nxpimage" "$TMP_ROOT/parse-cache"
+	cat <<'EOF'
+if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+	[ -s "$cache/version" ] || "$real" --version >"$cache/version" 2>/dev/null
+	cat "$cache/version"
+	exit 0
+fi
+{ [ "${1:-}" = ahab ] && [ "${2:-}" = parse ]; } || exec "$real" "$@"
+a=("$@") i=0 bin= out= key=
+while [ "$i" -lt "${#a[@]}" ]; do
+	case "${a[i]}" in
+	-b) bin=${a[i + 1]:-} i=$((i + 2)) ;;
+	-o) out=${a[i + 1]:-} i=$((i + 2)) ;;
+	*) key="$key ${a[i]}" i=$((i + 1)) ;;
+	esac
+done
+{ [ -n "$bin" ] && [ -n "$out" ] && [ -f "$bin" ]; } || exec "$real" "$@"
+d=$(sha256sum <"$bin")
+c=$(printf '%s%s' "${d%% *}" "$key" | sha256sum)
+c="$cache/${c%% *}"
+if [ ! -d "$c" ]; then
+	rc=0
+	"$real" "$@" >"$c.log" 2>&1 || rc=$?
+	mkdir "$c.new"
+	[ ! -d "$out" ] || cp -R "$out/." "$c.new/"
+	echo "$rc" >"$c.rc"
+	mv "$c.new" "$c"
+fi
+mkdir -p "$out"
+cp -R "$c/." "$out/"
+cat "$c.log"
+exit "$(cat "$c.rc")"
+EOF
+} >"$shim/bin/nxpimage"
+{
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\ncache=%q\n' "$venv/bin/python" "$TMP_ROOT/parse-cache"
+	cat <<'EOF'
+# Only policy-check.sh's inspection (python -I -c <script> <args>) is kept: by
+# the script, every argument (a file or directory by its content) and the
+# environment, so the same inputs give the answer the first run gave.
+{ [ "${1:-}" = -I ] && [ "${2:-}" = -c ]; } || exec "$real" "$@"
+key=$(
+	for a in "$@"; do
+		if [ -f "$a" ]; then
+			printf 'f %s\n' "$(sha256sum <"$a")"
+		elif [ -d "$a" ]; then
+			(cd "$a" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf 'd %s %s\n' "$f" "$(sha256sum <"$f")"; done)
+		else
+			printf 'a %s\n' "$a"
+		fi
+	done
+	env | LC_ALL=C sort | while IFS= read -r v; do
+		case "$v" in _=* | PWD=* | OLDPWD=* | SHLVL=*) ;; *) printf 'e %s\n' "$v" ;; esac
+	done
+)
+c=$(printf '%s' "$key" | sha256sum)
+c="$cache/py-${c%% *}"
+if [ ! -e "$c.rc" ]; then
+	rc=0
+	"$real" "$@" >"$c.out" 2>"$c.err" || rc=$?
+	echo "$rc" >"$c.rc"
+fi
+cat "$c.out"
+cat "$c.err" >&2
+exit "$(cat "$c.rc")"
+EOF
+} >"$shim/bin/python"
+chmod +x "$shim/bin/nxpimage" "$shim/bin/python"
+export SPSDK_VENV="$shim"
 mkdir "$TMP_ROOT/parsed"
-(cd "$TMP_ROOT" && "$venv/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$bin" -o parsed) >"$TMP_ROOT/parse.log" 2>&1 ||
+(cd "$TMP_ROOT" && "$shim/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$bin" -o parsed) >"$TMP_ROOT/parse.log" 2>&1 ||
 	{ tail -n 5 "$TMP_ROOT/parse.log"; fail "nxpimage ahab parse failed"; }
 cfg_val() {
 	local l
@@ -111,7 +190,7 @@ mkpol() {
 
 good="$TMP_ROOT/good.policy"
 mkpol "$good" "$hash" "$id" "$mask" "$fuse"
-run "$POLICY" "$bin" "$good"
+run env SPSDK_VENV="$venv" "$POLICY" "$bin" "$good"
 check "a container with a matching policy passes" 0 \
 	"policy: srk_table_hash OK" "policy: used_srk_id OK" "policy: srk_revoke_mask OK" "policy: fuse_version OK" "policy: OK"
 
@@ -237,9 +316,15 @@ fi
 # nothing committed): a nonzero fuse_version, and several containers.
 pki="$TMP_ROOT/pki"
 mkdir "$pki"
+# The eight keys are independent: generate them side by side.
+keygen_pids=()
 for i in 0 1 2 3 4 5 6 7; do
-	"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$pki/srk$i.pem" >/dev/null 2>"$pki/keygen.log" ||
-		{ tail -n 3 "$pki/keygen.log"; fail "nxpcrypto key generate failed for srk$i"; finish; exit 1; }
+	"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$pki/srk$i.pem" >/dev/null 2>"$pki/keygen$i.log" &
+	keygen_pids+=("$!")
+done
+for i in 0 1 2 3 4 5 6 7; do
+	wait "${keygen_pids[i]}" ||
+		{ tail -n 3 "$pki/keygen$i.log"; fail "nxpcrypto key generate failed for srk$i"; finish; exit 1; }
 done
 head -c 4096 /dev/urandom >"$pki/payload.bin"
 head -c 4096 /dev/urandom >"$pki/payload2.bin"
@@ -280,7 +365,9 @@ ymlc() {
 }
 # mkbin <name> <container spec>...: builds $pki/<name>.bin, one
 # "<fuse>:<srk base>[:<srk_set>[:<m7|a55>[:<payload file>[:<load address>]]]]" per container; the first container's SRK table hash goes to $pki/<name>.hash.
-mkbin() {
+# mkbin_export <name> <container spec>...: the nxpimage export itself, into
+# $pki/<name>.d (its log in $pki/<name>.log).
+mkbin_export() {
 	local name=$1 spec sf sb ss sk sp sl
 	shift
 	mkdir "$pki/$name.d"
@@ -297,7 +384,26 @@ mkbin() {
 			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}"
 		done
 	} >"$pki/$name.d/c.yaml"
-	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1 ||
+	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1
+}
+# mkbin_start <name> <container spec>...: runs that export in the
+# background; mkbin with the same arguments waits for it and checks it.
+declare -A mkbin_job=()
+mkbin_start() {
+	mkbin_export "$@" >/dev/null 2>&1 &
+	mkbin_job[$1]="$! $*"
+}
+mkbin() {
+	local name=$1 job rc=0
+	job=${mkbin_job[$name]:-}
+	if [ -n "$job" ]; then
+		[ "${job#* }" = "$*" ] || { fail "mkbin $name: arguments differ from its mkbin_start"; return 1; }
+		wait "${job%% *}" || rc=$?
+		unset 'mkbin_job[$name]'
+	else
+		mkbin_export "$@" || rc=$?
+	fi
+	[ "$rc" -eq 0 ] ||
 		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export failed for $name"; return 1; }
 	cp "$pki/$name.d/$name.bin" "$pki/$name.bin"
 	local hf found=0
@@ -309,6 +415,21 @@ mkbin() {
 	done
 	[ "$found" -eq 1 ] || { fail "nxpimage ahab export wrote no ahab_*_hash.txt for $name"; return 1; }
 }
+
+# Every image below is exported up front, side by side; each mkbin call then
+# waits for its own export (mkbin refuses arguments that differ from these).
+mkbin_start f3 3:0
+mkbin_start two-ok 3:0 3:0
+mkbin_start two-srk 3:0 3:4
+mkbin_start two-fuse 3:0 1:0
+mkbin_start oem-none 0:0 0:0:none
+mkbin_start full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55
+mkbin_start subst 0:4:nxp:a55 0:0:oem:m7:payload2.bin 0:0:oem:a55
+mkbin_start moved 0:4:nxp:a55 0:0:oem:m7:payload.bin:0x00001000 0:0:oem:a55
+mkbin_start fullf 2:4:nxp:a55 0:0:oem:m7 0:0:oem:a55
+mkbin_start nom7 0:4:nxp:a55 0:0:oem:a55 0:0:oem:a55
+mkbin_start swapped 0:4:nxp:a55 0:0:oem:a55 0:0:oem:m7
+mkbin_start distinct 0:4:nxp:a55 0:0:oem:m7 0:4:oem:a55
 
 # Above the floor: a container with fuse_version 3 is accepted at floors 1 and
 # 3 and rejected at floor 4 (a -ge turned into -eq fails the floor-1 case).
@@ -361,7 +482,7 @@ nxpdigest() {
 	local d="$pki/$1.parsed" s
 	DG=
 	mkdir -p "$d"
-	if ! "$venv/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$pki/$1.bin" -o "$d" >"$pki/$1.plog" 2>&1; then
+	if ! "$shim/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$pki/$1.bin" -o "$d" >"$pki/$1.plog" 2>&1; then
 		tail -n 5 "$pki/$1.plog"
 		fail "nxpimage ahab parse failed for $1"
 		return 1
@@ -400,7 +521,7 @@ if mkbin full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55 && nxpdigest full && dg=$DG; th
 	MIXED_RAN=1
 	h=$(<"$pki/full.hash")
 	mixpol "$pki/full.policy" "$h" "$dg" full
-	run "$REAL" "$pki/full.bin" "$pki/full.policy" "$pki/mix.yaml"
+	run env SPSDK_VENV="$venv" "$REAL" "$pki/full.bin" "$pki/full.policy" "$pki/mix.yaml"
 	check "a complete mixed-signer image (nxp, OEM M7, OEM A55) passes" 0 \
 		"policy: position 0 nxp container sha256 OK" "policy: position 1 oem image entries OK" "policy: position 2 oem image entries OK" \
 		"policy: 3 container(s) to check" "policy: srk_table_hash [container 2] OK" "policy: OK"
@@ -623,6 +744,9 @@ expect "the mixed-signer block fullf ran" test "$RAN_fullf" -eq 1
 expect "the mixed-signer block nom7 ran" test "$RAN_nom7" -eq 1
 expect "the mixed-signer block swapped ran" test "$RAN_swapped" -eq 1
 expect "the mixed-signer block distinct ran" test "$RAN_distinct" -eq 1
+
+# An export no check waited for (its case was skipped) ends before cleanup.
+for job in "${mkbin_job[@]}"; do wait "${job%% *}" || true; done
 
 # The checks leave nothing in the clone.
 expect "the clone is clean after the checks" test -z "$(git -C "$ROOT" status --porcelain)"

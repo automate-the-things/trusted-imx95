@@ -7,11 +7,22 @@
  * delete never succeeds through it; this double answers every update as
  * committed with both flags acknowledged, so the command line's success path,
  * and the checks of its stdout writes, can be run. No library, no nonce kept. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "ele_client.h"
 #include "ele_hsm_backend.h"
 #include "ele_secure.h"
+
+/* The split the device would report, as the shipped backend's fake does:
+ * ELE_FAKE_SPLIT unset or 0 configured, anything else not. The operator's
+ * --split-confirmed (ctx->operator_split_asserted) never sets it. */
+static bool device_split(void)
+{
+	const char *e = getenv("ELE_FAKE_SPLIT");
+
+	return !e || strcmp(e, "0") == 0;
+}
 
 static void ack_all(uint32_t flags, bool split, struct ele_ack *ack)
 {
@@ -25,7 +36,8 @@ static int dbl_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_
 {
 	struct ele_hsm_ctx *x = ctx;
 
-	ack_all(flags, x->counter_split_confirmed, ack);
+	(void)x;
+	ack_all(flags, device_split(), ack);
 	*key_id = 7;
 	return 0;
 }
@@ -46,7 +58,8 @@ static int dbl_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *a
 	struct ele_hsm_ctx *x = ctx;
 
 	(void)key_id;
-	ack_all(flags, x->counter_split_confirmed, ack);
+	(void)x;
+	ack_all(flags, device_split(), ack);
 	/* A delete sends the strict flag only; ele_delete_key still needs the
 	 * counter acknowledgement, which only a library exposing it could give. */
 	ack->counter_acked = true;

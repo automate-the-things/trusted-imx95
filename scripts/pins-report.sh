@@ -7,7 +7,8 @@
 # judges). Exit 1 only when a named file or directory is missing.
 #
 # Sections: each PINNED_TOOLS tool (version, repo, release tag taken from its
-# URL, HOLD reason or -); the Alpine, Python, uv and Debian snapshot pins; the
+# URL, HOLD reason or -), then each SOURCE_TOOLS tool (tag v<VERSION> (src),
+# built from source); the Alpine, Python, uv and Debian snapshot pins; the
 # requirement count of each requirements file; for each workflow, every
 # remote `uses:` as owner/repo@<first 12 hex> # <tag>.
 set -euo pipefail
@@ -23,7 +24,7 @@ for f in "$pins" "$reqs" "$buildreqs"; do
 done
 [ -d "$wfdir" ] || { echo "pins-report: $wfdir: no such directory" >&2; exit 1; }
 
-unset PINNED_TOOLS
+unset PINNED_TOOLS SOURCE_TOOLS
 # shellcheck disable=SC1090
 . "$pins"
 
@@ -39,6 +40,14 @@ for t in "${tools[@]}"; do
 		tag=${url#*/releases/download/}
 		tag=${tag%%/*}
 	fi
+	printf '%-12s %-10s %-24s %-10s %s\n' "$t" "${!v:--}" "${!r:--}" "$tag" "${!h:--}"
+done
+IFS=',' read -r -a srctools <<<"${SOURCE_TOOLS:-}"
+for t in "${srctools[@]}"; do
+	[ -n "$t" ] || continue
+	v="${t}_VERSION" r="${t}_REPO" h="${t}_HOLD"
+	tag=-
+	[ -z "${!v:-}" ] || tag="v${!v} (src)"
 	printf '%-12s %-10s %-24s %-10s %s\n' "$t" "${!v:--}" "${!r:--}" "$tag" "${!h:--}"
 done
 
