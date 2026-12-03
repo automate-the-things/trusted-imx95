@@ -532,6 +532,41 @@ fx define_off.env '#ifdef CONFIG_NOT_SET' '#define START source' '#endif' 'sec_b
 run python3 "$CHK" --strict --env "$T/define_off.env" "$T/closed.config"
 check "env: a #define in an inactive #ifdef is not a macro" 0 \
 	"SUMMARY uboot-posture: 26 closed, 0 open, 0 unknown"
+# A condition on a symbol other than CONFIG_, or on one the environment
+# #defines, is not resolved: both branches are read.
+fx ifdef_local.env '#define UNSAFE 1' 'sec_boot=yes' '#ifdef UNSAFE' 'bootcmd=source ${loadaddr}' \
+	'#else' 'bootcmd=auth_cntr ${cntr_addr}' '#endif'
+run python3 "$CHK" --strict --env "$T/ifdef_local.env" "$T/closed.config"
+check "env: #ifdef on a symbol the env #defines reads both branches, source-first, --strict exits 1" 1 \
+	"WARN env: $T/ifdef_local.env:3: '#ifdef UNSAFE' unresolved, both branches read" \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx ifdef_header.env 'sec_boot=yes' '#ifdef UNSAFE' 'bootcmd=source ${loadaddr}' \
+	'#else' 'bootcmd=auth_cntr ${cntr_addr}' '#endif'
+run python3 "$CHK" --strict --env "$T/ifdef_header.env" "$T/closed.config"
+check "env: #ifdef on a non-CONFIG symbol a header may define reads both branches, --strict exits 1" 1 \
+	"'#ifdef UNSAFE' unresolved, both branches read" "OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx ifndef_header.env 'sec_boot=yes' '#ifndef SAFE' 'bootcmd=source ${loadaddr}' \
+	'#else' 'bootcmd=auth_cntr ${cntr_addr}' '#endif'
+run python3 "$CHK" --strict --env "$T/ifndef_header.env" "$T/closed.config"
+check "env: #ifndef on a non-CONFIG symbol reads both branches, --strict exits 1" 1 \
+	"'#ifndef SAFE' unresolved, both branches read" "OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx if_local_cfg.env '#define CONFIG_UNSAFE 1' 'sec_boot=yes' '#if defined(CONFIG_UNSAFE)' \
+	'bootcmd=source ${loadaddr}' '#else' 'bootcmd=auth_cntr ${cntr_addr}' '#endif'
+run python3 "$CHK" --strict --env "$T/if_local_cfg.env" "$T/closed.config"
+check "env: #if on a CONFIG_ symbol the env #defines reads both branches, --strict exits 1" 1 \
+	"'#if defined(CONFIG_UNSAFE)' unresolved, both branches read" \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx ifdef_local_cfg.env '#undef CONFIG_AHAB_BOOT' 'sec_boot=yes' '#ifdef CONFIG_AHAB_BOOT' \
+	'bootcmd=auth_cntr ${cntr_addr}' '#else' 'bootcmd=source ${loadaddr}' '#endif'
+run python3 "$CHK" --strict --env "$T/ifdef_local_cfg.env" "$T/closed.config"
+check "env: #ifdef on a CONFIG_ symbol the env #undefs reads both branches, --strict exits 1" 1 \
+	"'#ifdef CONFIG_AHAB_BOOT' unresolved, both branches read" \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx ifdef_cfg_off.env 'sec_boot=yes' '#ifdef CONFIG_NOT_SET' 'bootcmd=source ${loadaddr}' \
+	'#else' 'bootcmd=auth_cntr ${cntr_addr}' '#endif'
+run python3 "$CHK" --strict --env "$T/ifdef_cfg_off.env" "$T/closed.config"
+check "env: #ifdef on a CONFIG_ symbol the config leaves unset is resolved, CLOSED" 0 \
+	"SUMMARY uboot-posture: 26 closed, 0 open, 0 unknown"
 # auth_cntr returns on failure: the else branch is reached after it.
 fx auth_reset.env 'sec_boot=yes' 'bootcmd=if auth_cntr ${cntr_addr}; then reset; else source ${loadaddr}; fi'
 run python3 "$CHK" --strict --env "$T/auth_reset.env" "$T/closed.config"

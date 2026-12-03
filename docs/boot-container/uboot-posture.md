@@ -189,6 +189,10 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    makes applied, and is UNKNOWN when a command name in it is not followed. An
    `#include` is read where it stands, so a `+=` in it appends to the value set
    before it, and under an unresolved `#if` everything it sets is uncertain.
+   Only `CONFIG_` symbols are resolved: an `#ifdef` or `#ifndef` on any other
+   symbol (a header the checker does not read may define it), or a condition
+   on a symbol the environment files `#define` or `#undef`, is unresolved, so
+   both branches are read and a WARN line names it.
    The `.env` file goes through the C preprocessor, so a name `#define`d in it
    or a `CONFIG_` symbol is replaced wherever it stands as a word of a
    variable name or value (`#define START source` makes `bootcmd=START
