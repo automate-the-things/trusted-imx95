@@ -138,9 +138,11 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    "`bootflow scan` reached before the AHAB path"; the source-first result above
    keeps the item OPEN either way.
 3. The environment items are a text reading of the hush scripts, not an
-   execution: commands are walked in text order, both branches of every `if`
-   are read, and a `${var}` command name is expanded only when the variable is a
-   single word.
+   execution: commands are walked in text order (split on `;`, newlines, `&&`
+   and `||`, a command after `&&` or `||` taken as reached), both branches of
+   every `if` are read, and a `${var}` command name or a `run` target is walked
+   with every value an unresolved `#if` may give it; any uncertain value on the
+   way keeps `env:bootcmd-order` from CLOSED.
 4. Kconfig was resolved with bison, flex and m4 built from their release
    archives (bison-3.8.2.tar.xz SHA-256
    `9bba0214ccf7f1079c5d59210045227bcf619519840ebfa80cd3849cff5a5bf2`,

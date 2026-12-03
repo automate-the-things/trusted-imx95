@@ -19,12 +19,21 @@ symbol is UNKNOWN, never off.
 <board>.env). Its `#ifdef`, `#ifndef`, `#if defined(...)`, `#else` and
 `#endif` lines are evaluated against <config>; an `#include <...>` is read
 from the first --include-dir that holds it (U-Boot's include/ directory),
-or reported with a WARN line. Three more items follow: the default of
+or reported with a WARN line; an active `#include` that is not read leaves
+the environment unexamined in part, so none of its items is CLOSED (each
+that would be is UNKNOWN). Three more items follow: the default of
 `sec_boot`, whether `bootcmd` (from the environment, else CONFIG_BOOTCOMMAND)
 reaches an unauthenticated boot path (bootflow, source, sysboot, bootefi,
-pxe) before the AHAB path (a command naming sec_boot, auth_cntr or
-${cntr_addr}), and which variables boot with booti, bootz or bootm on
-anything but ${cntr_addr}.
+pxe) before the AHAB path, and which variables boot with booti, bootz or
+bootm on anything but ${cntr_addr}. The AHAB path is a command that
+authenticates: `auth_cntr`, or booti, bootz or bootm on ${cntr_addr}. A
+condition or assignment that only names sec_boot or ${cntr_addr} (such as
+`test ${sec_boot} = yes`) authenticates nothing and is walked past.
+Commands are split on `;`, newlines, `&&` and `||`; a command after `&&` or
+`||` is taken as reached. A variable assigned under an unresolved #if keeps
+every value it may hold: `run` and a ${var} command name walk each of them,
+any one reaching an unauthenticated path first is OPEN, and the AHAB path is
+CLOSED only when every value reaches it and nothing on the way is uncertain.
 
 Exit 0 in report mode; with --strict, 1 when any item is OPEN or UNKNOWN.
 Exit 2 on a usage error, a file that cannot be read, or a config line that is
@@ -44,8 +53,9 @@ PROG = "uboot-posture-check"
 # Markers of a boot path that does not go through the AHAB container check,
 # and of the AHAB path itself (uboot-auth-survey.md §5.3, [S3]).
 UNAUTH_CMDS = ("bootflow", "source", "sysboot", "bootefi", "pxe")
-AHAB_RE = re.compile(r"\bsec_boot\b|\bauth_cntr\b|\$\{?cntr_addr\}?")
+AUTH_CMDS = ("auth_cntr",)
 RAW_BOOT_CMDS = ("booti", "bootz", "bootm")
+CNTR_ADDR_RE = re.compile(r"\$\{?cntr_addr\}?")
 
 # One row per item of uboot-auth-survey.md §5.1-5.3:
 # (item, kind, symbols, want, display, section, owner question or None).
@@ -208,10 +218,14 @@ def judge(item, look):
 # ---- the default environment -------------------------------------------
 
 def split_commands(text):
-    """Split a hush command string on ; and newlines outside quotes, and
-    drop the if/then/else/elif/while/do keywords that start a segment."""
+    """Split a hush command string on ;, newlines, && and || outside quotes,
+    and drop the if/then/else/elif/while/do keywords that start a segment.
+    A command after && or || is taken as reached: which side runs depends on
+    an exit status this script cannot know."""
     segs, cur, quote = [], [], None
-    for ch in text:
+    i = 0
+    while i < len(text):
+        ch = text[i]
         if quote:
             cur.append(ch)
             if ch == quote:
@@ -219,11 +233,14 @@ def split_commands(text):
         elif ch in "\"'":
             quote = ch
             cur.append(ch)
-        elif ch in ";\n":
+        elif ch in ";\n" or text[i:i + 2] in ("&&", "||"):
             segs.append("".join(cur))
             cur = []
+            if ch in "&|":
+                i += 1
         else:
             cur.append(ch)
+        i += 1
     segs.append("".join(cur))
     out = []
     for seg in segs:
@@ -296,8 +313,13 @@ def eval_cond(expr, look):
         return None
 
 
-def read_env(path, look, include_dirs, warns, depth=0):
-    """Return {name: (value, certain)} from a .env file."""
+def read_env(path, look, include_dirs, warns, unread, depth=0):
+    """Return {name: (value, certain, alternatives)} from a .env file.
+    `value` and `certain` are those of the last assignment read; an
+    assignment under an unresolved #if is uncertain. `alternatives` lists
+    every (value, certain) the variable may hold: an uncertain assignment
+    adds one, a certain one replaces them all. Each active #include that is
+    not read is appended to `unread`."""
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -306,22 +328,31 @@ def read_env(path, look, include_dirs, warns, depth=0):
     # Drop /* */ comments, keeping their newlines so line numbers hold.
     text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
     # Join backslash continuations; each joined line keeps its first number.
-    lines, buf, start = [], "", None
+    raw, buf, start = [], "", None
     for n, line in enumerate(text.splitlines(), 1):
         if start is None:
             start = n
         if line.endswith("\\"):
             buf += line[:-1] + " "
             continue
-        lines.append((start, buf + line))
+        raw.append((start, buf + line))
         buf, start = "", None
     if buf:
-        lines.append((start, buf))
+        raw.append((start, buf))
+    # Join an indented line onto the assignment it continues; one that follows
+    # a directive or a blank line continues nothing and is dropped.
+    lines, joinable = [], False
+    for n, line in raw:
+        s = line.strip()
+        if line[:1] in (" ", "\t") and s and not s.startswith("#"):
+            if joinable:
+                lines[-1] = (lines[-1][0], lines[-1][1].rstrip() + " " + s)
+            continue
+        lines.append((n, line))
+        joinable = bool(s) and not s.startswith("#")
     env = {}
-    # Each frame: [taking, certain, any_branch_taken, parent_taking, parent_certain].
     stack = []
     taking, certain = True, True
-    last = None
     for n, line in lines:
         s = line.strip()
         if s.startswith("#"):
@@ -366,116 +397,182 @@ def read_env(path, look, include_dirs, warns, depth=0):
                 found = next((os.path.join(d, name) for d in include_dirs
                               if os.path.isfile(os.path.join(d, name))), None)
                 if found and depth < 8:
-                    for k, v in read_env(found, look, include_dirs, warns, depth + 1).items():
-                        env[k] = (v[0], v[1] and certain)
+                    for k, v in read_env(found, look, include_dirs, warns, unread,
+                                         depth + 1).items():
+                        if certain:
+                            env[k] = v
+                        else:
+                            alts = env[k][2] if k in env else []
+                            env[k] = (v[0], False, alts + [(a, False) for a, _ in v[2]])
                 else:
                     warns.append(f"WARN env: {path}:{n}: #include <{name}> not read")
-            last = None
+                    unread.append(f"{path}:{n}")
             continue
         if not s:
-            last = None
-            continue
-        if line[:1] in (" ", "\t"):
-            if last and taking:
-                value, cert = env[last]
-                env[last] = (value + " " + s, cert)
             continue
         m = re.match(r"^([A-Za-z0-9_.\-]+)(\+?=)(.*)$", s)
         if not m:
             raise UsageError(f"{path}:{n}: not an environment line: {s[:60]}")
         if not taking:
-            last = None
             continue
         name, op, value = m.groups()
         if op == "+=" and name in env:
-            value = env[name][0] + value
-        env[name] = (value, certain)
-        last = name
+            old, ocert, alts = env[name]
+            if certain:
+                # Appended to whichever value the variable holds.
+                env[name] = (old + value, ocert, [(a + value, c) for a, c in alts])
+            else:
+                env[name] = (old + value, False, alts + [(a + value, False) for a, _ in alts])
+        elif certain or name not in env:
+            env[name] = (value, certain, [(value, certain)])
+        else:
+            env[name] = (value, False, env[name][2] + [(value, False)])
     if stack:
         raise UsageError(f"{path}: #if without #endif")
     return env
 
 
-def expand_head(seg, env):
-    """Replace a ${var} command name by the variable's one-word default."""
-    m = re.match(r"^\$\{?(\w+)\}?(.*)$", seg)
-    if m and m.group(1) in env:
-        value = env[m.group(1)][0].strip()
-        if value and len(value.split()) == 1:
-            return value + m.group(2)
-    return seg
+def expand_head(seg, env, seen):
+    """The segment with a ${var} command name replaced by each value the
+    variable may hold: [(segment, certain, var or None)]. A variable in
+    `seen` is not expanded again."""
+    m = re.match(r"^\$\{?(\w+)\}?(.*)$", seg, re.S)
+    if m and m.group(1) in env and m.group(1) not in seen:
+        return [(v.strip() + m.group(2), c, m.group(1)) for v, c in env[m.group(1)][2]]
+    return [(seg, True, None)]
 
 
-def first_path(name, env, chain, seen):
-    """Walk the variable's commands in text order and `run` into others.
-    Returns ('unauth', cmd, chain), ('ahab', cmd, chain) or None."""
+def merge(a, b):
+    """Two run-past states: None (no alternative runs past) or the certainty."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return a and b
+
+
+def first_path(name, env, chain, seen, certain=True):
+    """Walk every value the variable may hold, in text order, and `run` into
+    others. Returns (hits, past): hits lists ('unauth'|'ahab', cmd, chain,
+    certain) for the first boot path each alternative reaches; past is None
+    when every alternative reaches one, else the certainty of running past."""
     if name not in env or name in seen:
-        return None
-    seen = seen | {name}
-    chain = chain + [name]
-    return first_path_text(env[name][0], env, chain, seen)
+        return [], certain
+    hits, past = [], None
+    for value, cert in env[name][2]:
+        h, p = first_path_text(value, env, chain + [name], seen | {name}, certain and cert)
+        hits += h
+        past = merge(past, p)
+    return hits, past
 
 
-def first_path_text(text, env, chain, seen):
+def authenticates(words):
+    """True when the command authenticates a container: auth_cntr, or a
+    booti/bootz/bootm of ${cntr_addr}. A command that only names sec_boot or
+    ${cntr_addr} (a test, a setenv, a load) authenticates nothing."""
+    if not words:
+        return False
+    if words[0] in AUTH_CMDS:
+        return True
+    return (words[0] in RAW_BOOT_CMDS and len(words) > 1
+            and CNTR_ADDR_RE.fullmatch(words[1]) is not None)
+
+
+def first_path_text(text, env, chain, seen, certain=True):
+    """first_path for a command string: (hits, past)."""
+    hits, past = [], certain
     for seg in split_commands(text):
-        seg = expand_head(seg, env)
-        words = seg.split()
-        if AHAB_RE.search(seg):
-            return ("ahab", seg, chain)
-        if words and words[0] in UNAUTH_CMDS:
-            return ("unauth", words[0], chain)
-        if words and words[0] == "run":
-            for var in words[1:]:
-                hit = first_path(var.strip("${}"), env, chain, seen)
-                if hit:
-                    return hit
-    return None
+        if past is None:
+            break
+        nxt = None
+        for s, cert, alias in expand_head(seg, env, seen):
+            cert = past and cert
+            words = s.split()
+            if alias:
+                h, p = first_path_text(s, env, chain, seen | {alias}, cert)
+                hits += h
+                nxt = merge(nxt, p)
+            elif authenticates(words):
+                hits.append(("ahab", s, chain, cert))
+            elif words and words[0] in UNAUTH_CMDS:
+                hits.append(("unauth", words[0], chain, cert))
+            elif words and words[0] == "run":
+                p = cert
+                for var in words[1:]:
+                    if p is None:
+                        break
+                    h, p = first_path(var.strip("${}"), env, chain, seen, p)
+                    hits += h
+                nxt = merge(nxt, p)
+            else:
+                nxt = merge(nxt, cert)
+        past = nxt
+    return hits, past
+
+
+def raw_boot_in(value, env):
+    """True when a command string boots with booti/bootz/bootm off ${cntr_addr},
+    directly or through a ${var} alias of any value."""
+    for seg in split_commands(value):
+        for s, _cert, _alias in expand_head(seg, env, set()):
+            words = s.split()
+            if words and words[0] in RAW_BOOT_CMDS:
+                if not CNTR_ADDR_RE.fullmatch(words[1] if len(words) > 1 else ""):
+                    return True
+    return False
 
 
 def raw_boots(env):
-    """Variables that boot an image with booti/bootz/bootm off ${cntr_addr}.
-    A variable whose whole value is the bare command (an alias such as
-    kboot=booti) boots nothing itself; the variables that use it are listed."""
-    out = []
-    for name in sorted(env):
-        if env[name][0].strip() in RAW_BOOT_CMDS:
-            continue
-        for seg in split_commands(env[name][0]):
-            words = expand_head(seg, env).split()
-            if words and words[0] in RAW_BOOT_CMDS:
-                target = words[1] if len(words) > 1 else ""
-                if not re.fullmatch(r"\$\{?cntr_addr\}?", target):
-                    out.append(name)
-                    break
-    return out
+    """Variables that, in any value they may hold, boot an image with
+    booti/bootz/bootm off ${cntr_addr}. A value that is the bare command (an
+    alias such as kboot=booti) boots nothing itself; the variables that use
+    it are listed."""
+    return [name for name in sorted(env)
+            if any(v.strip() not in RAW_BOOT_CMDS and raw_boot_in(v, env)
+                   for v, _c in env[name][2])]
 
 
-def env_items(env, look):
-    """The three --env items: (state, item, got, want, section, owner Q)."""
+def env_items(env, look, incomplete=False):
+    """The three --env items: (state, item, got, want, section, owner Q).
+    With `incomplete` (an active #include was not read) no item is CLOSED:
+    the unread file may set sec_boot, change bootcmd or hold a raw boot."""
+    rows = env_items_read(env, look)
+    if incomplete:
+        rows = [("UNKNOWN" if r[0] == "CLOSED" else r[0],) + r[1:] for r in rows]
+    return rows
+
+
+def env_items_read(env, look):
+    """The three --env items from the environment as read."""
     rows = []
     if "sec_boot" in env:
-        value, cert = env["sec_boot"]
+        value, cert = env["sec_boot"][:2]
         state = "UNKNOWN" if not cert else ("CLOSED" if value == "yes" else "OPEN")
         rows.append((state, "env:sec_boot", value, "yes", "5.1", 2))
     else:
         rows.append(("UNKNOWN", "env:sec_boot", "unset", "yes", "5.1", 2))
 
     if "bootcmd" in env:
-        hit = first_path("bootcmd", env, [], set())
-        uncertain = not env["bootcmd"][1]
+        hits, past = first_path("bootcmd", env, [], set())
     else:
         cmd = look.value("BOOTCOMMAND")
-        hit = (first_path_text(cmd, env, ["CONFIG_BOOTCOMMAND"], set())
-               if cmd not in (None, "n") else None)
-        uncertain = cmd in (None, "n")
-    if hit is None:
+        hits, past = (first_path_text(cmd, env, ["CONFIG_BOOTCOMMAND"], set())
+                      if cmd not in (None, "n") else ([], False))
+    # Any alternative that reaches an unauthenticated path first is OPEN; the
+    # AHAB path is CLOSED only when every alternative reaches it and nothing
+    # on the way was uncertain.
+    unauth = [h for h in hits if h[0] == "unauth"]
+    if not hits:
         rows.append(("UNKNOWN", "env:bootcmd-order", "no-boot-path-found",
                      "AHAB-path-first", "5.3", 4))
     else:
-        kind, cmd, chain = hit
+        kind, cmd, chain, _cert = unauth[0] if unauth else hits[0]
         got = ("ahab-first" if kind == "ahab" else cmd + "-first") + "(" + ">".join(chain) + ")"
-        state = "CLOSED" if kind == "ahab" else "OPEN"
-        if uncertain and state == "CLOSED":
+        if unauth:
+            state = "OPEN"
+        elif past is None and all(h[3] for h in hits):
+            state = "CLOSED"
+        else:
             state = "UNKNOWN"
         rows.append((state, "env:bootcmd-order", got, "AHAB-path-first", "5.3", 4))
 
@@ -507,8 +604,8 @@ def main(argv):
     try:
         config = read_config(args.config)
         look = Lookup(config, resolved=not args.defconfig)
-        warns = []
-        env = read_env(args.env, look, args.include_dir, warns) if args.env else None
+        warns, unread = [], []
+        env = read_env(args.env, look, args.include_dir, warns, unread) if args.env else None
     except UsageError as err:
         print(f"{PROG}: {err}", file=sys.stderr)
         return 2
@@ -522,7 +619,7 @@ def main(argv):
         state, got = judge(item, look)
         rows.append((state, item[0], got, item[4], item[5], item[6]))
     if env is not None:
-        rows.extend(env_items(env, look))
+        rows.extend(env_items(env, look, incomplete=bool(unread)))
     counts = {"CLOSED": 0, "OPEN": 0, "UNKNOWN": 0}
     for row in rows:
         counts[row[0]] += 1
