@@ -12,6 +12,8 @@ address. A stub docker on PATH stands in for the daemon.
   python3 -I software/templates/github-actions/testdata/ci-image-history-tests.py
 """
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -147,85 +149,137 @@ def wiring_cases():
     check(late != text and wiring_problems(late), "an image check after the first use passes the template check")
 
 
-# Adapted by this repository (#159); the rest of this file is the template's,
-# unchanged. The template's publish fixtures stub its older publish path
-# (docker save, a manifest probe, a history check before the push). The
-# retained ci-image-cache.sh v5 publishes with `docker buildx build --output
-# type=registry`, reads the registry's digest through `docker buildx imagetools
-# inspect`, takes the Dockerfile's path from `make`, and runs no history check
-# of its own, so these fixtures stub that path: make prints the toolchain tag
-# and a Dockerfile path; docker logs each call to $STUB_DIR/log, answers a
-# digest probe with a miss until the build has run, and writes the build's
-# metadata file; $REG_DIGEST_AFTER is the digest the registry then reports.
+# Adapted by this repository (#159, #178); the rest of this file is the
+# template's, unchanged. ci-image-cache.sh v5 (ci-template v1.77) publishes on
+# github.com as the template does: on a push or dispatch on main only, it logs
+# in to ghcr.io with GHCR_TOKEN, stops when ghcr.io holds the tag, runs `make
+# docker-build-toolchain` and `docker save`, gates the saved archive with the
+# template's `trivy image` invocation, runs ci-image-history.sh, and only then
+# makes its one `docker tag` and `docker push`. These fixtures run that path:
+# make prints the toolchain tag and logs any other call; docker logs each call
+# to $STUB_DIR/log, answers `docker manifest inspect` with a miss unless
+# $STUB_DIR/held exists, and writes the archive `docker save` names; the trivy
+# (in-toolchain-image.sh) and history stubs log their arguments and exit with
+# $TRIVY_RC and $HIST_RC. The forge path keeps #159's order (history, trivy,
+# the crane upload, the promotion by digest, no daemon tag or push); its
+# behaviour is test/ci_publish_test.sh's, and publish_cases reads its order.
+GHCR_REF = "ghcr.io/owner/repo/toolchain:abc-main"
+TRIVY_FLAGS = "--ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1"
+TRIVY_GATE = "trivy-in-image repo-toolchain:abc trivy image --input toolchain-image.tar " + TRIVY_FLAGS
 CACHE_MAKE = """#!/bin/sh
 case "$*" in
-*ci-image-cache-dockerfile*) echo Dockerfile; exit 0 ;;
 *toolchain-image*) echo repo-toolchain:abc; exit 0 ;;
 esac
 echo "make $*" >> "$STUB_DIR/log"
 """
-GOOD = "sha256:" + "a" * 64
-OTHER = "sha256:" + "b" * 64
 CACHE_DOCKER = """#!/bin/sh
 echo "docker $*" >> "$STUB_DIR/log"
-if [ "$1 $2 $3" = "buildx imagetools inspect" ]; then
-  [ -f "$STUB_DIR/built" ] || [ -f "$STUB_DIR/held" ] || exit 1
-  printf '{"digest":"%s"}\\n' "$REG_DIGEST_AFTER"
-  exit 0
-fi
+case "$1 $2" in
+"manifest inspect") [ -f "$STUB_DIR/held" ]; exit $? ;;
+"image inspect") echo "ghcr.io/owner/repo/toolchain@sha256:@DIGEST@"; exit 0 ;;
+esac
 case $1 in
 login) cat >/dev/null ;;
-buildx)
-  if [ "$2" = build ]; then
-    while [ $# -gt 1 ]; do
-      [ "$1" = --metadata-file ] && printf '{"containerimage.digest":"%s"}\\n' "$BUILT_DIGEST" > "$2"
-      shift
-    done
-    : > "$STUB_DIR/built"
-  fi ;;
+save) while [ $# -gt 1 ]; do [ "$1" = -o ] && : > "$2"; shift; done ;;
 esac
 exit 0
+""".replace("@DIGEST@", "c" * 64)
+CACHE_TRIVY = """#!/bin/sh
+echo "trivy-in-image $*" >> "$STUB_DIR/log"
+exit "${TRIVY_RC:-0}"
+"""
+CACHE_HISTORY = """#!/bin/sh
+echo "history $*" >> "$STUB_DIR/log"
+exit "${HIST_RC:-0}"
 """
 
 
-def publish_run(held=False, registry_after=GOOD):
+def publish_run(held=False, **extra):
+    """One v5 github.com publish on stubs: (rc, log lines, output, token seen)."""
     with tempfile.TemporaryDirectory() as d:
-        os.makedirs(os.path.join(d, "repo", "scripts"))
+        repo = os.path.join(d, "repo")
+        scripts = os.path.join(repo, "scripts")
+        os.makedirs(scripts)
         os.makedirs(os.path.join(d, "bin"))
-        shutil.copy(CACHE, os.path.join(d, "repo", "scripts", "ci-image-cache.sh"))
-        with open(os.path.join(d, "repo", "Dockerfile"), "w") as f:
-            f.write("FROM scratch\n")
+        shutil.copy(CACHE, os.path.join(scripts, "ci-image-cache.sh"))
         if held:
             open(os.path.join(d, "held"), "w").close()
         for path, body in [
             (os.path.join(d, "bin", "make"), CACHE_MAKE),
             (os.path.join(d, "bin", "docker"), CACHE_DOCKER),
+            (os.path.join(scripts, "in-toolchain-image.sh"), CACHE_TRIVY),
+            (os.path.join(scripts, "ci-image-history.sh"), CACHE_HISTORY),
         ]:
             with open(path, "w") as f:
                 f.write(body)
             os.chmod(path, 0o755)
+        token = secrets.token_hex(16)  # made at run time; no token is written here
         env = {"PATH": os.path.join(d, "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"), "STUB_DIR": d,
-               "BUILT_DIGEST": GOOD, "REG_DIGEST_AFTER": registry_after, "GITHUB_SERVER_URL": "https://forge.example",
-               "CI_IMAGE_NAMESPACE": "ns", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main",
-               "RELEASE_REGISTRY_USER": "u", "RELEASE_REGISTRY_TOKEN": "t", "HOME": d}
-        out = subprocess.run(["bash", "scripts/ci-image-cache.sh", "publish"], cwd=os.path.join(d, "repo"), env=env, capture_output=True, text=True)
+               "HOME": d, "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "Owner/Repo",
+               "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GHCR_TOKEN": token}
+        env.update(extra)
+        out = subprocess.run(["bash", "scripts/ci-image-cache.sh", "publish"], cwd=repo, env=env, capture_output=True, text=True)
         log = open(os.path.join(d, "log")).read().splitlines() if os.path.exists(os.path.join(d, "log")) else []
-        return out.returncode, log, out.stderr + out.stdout
+        text = out.stderr + out.stdout
+        return out.returncode, log, text, token in text or any(token in l for l in log)
+
+
+def publish_steps(log):
+    """The publish steps in the order they ran, one name each."""
+    names = [("login", "docker login ghcr.io "), ("probe", "docker manifest inspect " + GHCR_REF),
+             ("build", "make docker-build-toolchain"), ("save", "docker save "), ("trivy", "trivy-in-image "),
+             ("history", "history "), ("tag", "docker tag "), ("push", "docker push ")]
+    return [name for line in log for name, prefix in names if line.startswith(prefix)]
 
 
 def publish_cases():
-    # #159 (verify 16): publish loads, checks, then pushes; the behaviour is
-    # held by test/ci_publish_test.sh with stubs. Here: the script's order.
+    # v5 on github.com: main only, and the trivy image gate before any tag or push.
+    rc, log, out, leaked = publish_run()
+    check(rc == 0 and "published" in out, f"publish of a clean image fails ({rc}): {out}")
+    check(publish_steps(log) == ["login", "probe", "build", "save", "trivy", "history", "tag", "push"],
+          f"publish does not run login, probe, build, save, trivy, history, then tag and push in order: {log}")
+    check(TRIVY_GATE in log, f"publish does not gate the saved archive with the template's trivy image invocation: {log}")
+    check(TRIVY_FLAGS in open(CI).read(), "ci.yml's trivy image gate does not take the publish gate's flags")
+    check(f"docker tag repo-toolchain:abc {GHCR_REF}" in log and f"docker push -q {GHCR_REF}" in log,
+          f"publish does not tag and push {GHCR_REF}: {log}")
+    check(not any("type=registry" in l or "--push" in l for l in log), f"publish builds with type=registry or --push: {log}")
+    check(not leaked, "publish prints or logs GHCR_TOKEN")
+    for name, extra, want in [("a trivy finding", {"TRIVY_RC": "1"}, "trivy image found"),
+                              ("a history finding", {"HIST_RC": "1"}, "private address")]:
+        rc, log, out, _ = publish_run(**extra)
+        check(rc != 0 and want in out and "refusing the push" in out, f"{name}: publish does not refuse the push ({rc}): {out}")
+        check(not any(l.startswith(("docker tag ", "docker push ")) for l in log), f"{name}: publish tags or pushes: {log}")
+    rc, log, out, _ = publish_run(TRIVY_RC="1")
+    check("history" not in publish_steps(log), f"a trivy finding still runs the history check: {log}")
+    for name, extra in [("a pull request", {"GITHUB_EVENT_NAME": "pull_request"}),
+                        ("a push to another branch", {"GITHUB_REF": "refs/heads/feature"}),
+                        ("a dispatch on another branch", {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/feature"}),
+                        ("no GHCR_TOKEN", {"GHCR_TOKEN": ""})]:
+        rc, log, out, _ = publish_run(**extra)
+        check(rc != 0 and not log, f"{name}: publish runs ({rc}) or calls docker or make: {log} {out}")
+    rc, log, out, _ = publish_run(GITHUB_EVENT_NAME="workflow_dispatch")
+    check(rc == 0 and "push" in publish_steps(log), f"a dispatch on main does not publish ({rc}): {out}")
+    rc, log, out, _ = publish_run(held=True)
+    check(rc == 0 and "nothing to publish" in out and publish_steps(log) == ["login", "probe"],
+          f"a tag ghcr.io holds is rebuilt or pushed ({rc}): {log}")
     src = open(CACHE).read()
-    body = src.split("  publish)", 1)[1]
+    gh = re.search(r"^    publish\)\n(.*?)^    \*\)", src, re.S | re.M)
+    check(gh is not None and "type=registry" not in gh.group(1) and "--push" not in gh.group(1),
+          "the github.com publish builds with type=registry or --push")
+    # #159 (verify 16): the forge publish loads, checks, then uploads and
+    # promotes by digest; its behaviour is held by test/ci_publish_test.sh.
+    # Here: that path's order.
+    forge = re.search(r"^  publish\)\n(.*?)^  \*\)", src, re.S | re.M)
+    check(forge is not None, "ci-image-cache.sh has no forge publish branch")
+    body = forge.group(1) if forge else ""
     code = "\n".join(l for l in body.split("\n") if not l.lstrip().startswith("#"))
-    check("type=registry" not in code and "--push" not in code, "publish builds with type=registry or --push")
+    check("type=registry" not in code and "--push" not in code, "the forge publish builds with type=registry or --push")
     check("docker push" not in code and "docker tag" not in code,
-          "publish calls docker push or docker tag (a daemon tag can be retagged)")
+          "the forge publish calls docker push or docker tag (a daemon tag can be retagged)")
     hist, trivy = code.find("ci-image-history.sh"), code.find("trivy image")
     upload, promote = code.find('"$crane" push'), code.find("imagetools create")
     check(0 < hist < trivy < upload < promote,
-          "publish does not run history, trivy, the crane upload, then the digest promotion in order")
+          "the forge publish does not run history, trivy, the crane upload, then the digest promotion in order")
 
 
 def main():

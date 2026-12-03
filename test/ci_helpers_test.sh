@@ -3,7 +3,10 @@
 # template's own tests, copied unchanged to test/testdata/. The tests find the
 # scripts and ci.yml beside their own testdata/ directory, so they run on a
 # copy laid out that way. ci-image-history-tests.py is the template's except
-# its publish fixtures, adapted to the retained ci-image-cache.sh (#159).
+# its publish fixtures and cases (#159, #178): they run ci-image-cache.sh v5's
+# github.com publish on stubs (main only, the trivy image gate on the saved
+# archive and the history check before its one docker tag and push) and read
+# the order of the forge publish, whose behaviour test/ci_publish_test.sh holds.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
