@@ -39,6 +39,9 @@ REPO_UNIT = "platform-image/recipes-security/xkmsd/files/xkmsd.service"
 # (check h). Read from --repo, or from the checkout this script lives in.
 REPO_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
 SCRIPT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# systemd unit types (systemd.unit(5)); the archive keeps these files whole.
+UNIT_SUFFIXES = (".service", ".socket", ".target", ".path", ".timer", ".mount", ".automount",
+                 ".swap", ".slice", ".scope", ".device")
 # SYSTEMD_AUTO_ENABLE (bare, :${PN} or :xkmsd) with any plain assignment
 # operator; poky's systemd.bbclass default is "enable" when the recipe sets none.
 AUTO_ENABLE_RE = re.compile(
@@ -164,10 +167,11 @@ def want_whole(name):
         return True
     if name.startswith("etc/ssh/"):
         return True
-    # The xkmsd unit, and every .conf file: a systemd drop-in, in a unit's
-    # own directory or a shared one, or the file such a drop-in links to.
+    # Every unit file (check h reads what each starts), every .conf file: a
+    # systemd drop-in, in a unit's own directory or a shared one, or the
+    # file such a drop-in links to, and every systemd preset file.
     base = posixpath.basename(name)
-    return base == "xkmsd.service" or base.endswith(".conf")
+    return base.endswith(UNIT_SUFFIXES + (".conf", ".preset"))
 
 
 def open_archive(path):
@@ -826,6 +830,23 @@ UNIT_DROPIN_SAFE = {
     ("Service", "TimeoutAbortSec"), ("Service", "TimeoutStopFailureMode"), ("Service", "RestartSec"),
 }
 UNIT_KEY_RE = re.compile(r"[A-Za-z0-9_-]+\Z")
+# The directories of systemd's dependency links (systemd.unit(5)).
+UNIT_LINK_DIR_RE = re.compile(r"\.(?:wants|requires|upholds)\Z")
+# What makes one unit start or enable another: the [Unit] dependencies that
+# start the units they name (systemd.unit(5): Wants=, Requires=, BindsTo=,
+# Upholds=, OnFailure=, OnSuccess=), the unit a trigger unit activates
+# (systemd.socket(5) Service=, systemd.path(5) and systemd.timer(5) Unit=),
+# and [Install] Also=, which enabling the unit (a preset at first boot
+# among the ways) enables too.
+UNIT_PULL_KEYS = {("Unit", k) for k in ("Wants", "Requires", "BindsTo", "Upholds", "OnFailure", "OnSuccess")} | {
+    ("Socket", "Service"), ("Path", "Unit"), ("Timer", "Unit"), ("Install", "Also")}
+# Trigger units: one activates the service of its own name unless it names
+# another (systemd.socket(5), systemd.path(5), systemd.timer(5)).
+UNIT_TRIGGERS = (".socket", ".path", ".timer")
+# systemd.preset(5) directories, in precedence order.
+PRESET_DIRS = ("etc/systemd/system-preset", "run/systemd/system-preset",
+               "usr/local/lib/systemd/system-preset", "usr/lib/systemd/system-preset",
+               "lib/systemd/system-preset")
 
 
 def sd_entry(members, path):
@@ -944,37 +965,191 @@ def unit_dropins(members, unit):
     return [e for _, e in sorted(kept, key=lambda x: (x[0], x[1][0]))]
 
 
-def unit_assignments(data):
-    """[(line number, section, key)] for every assignment in a unit file, as
-    systemd parses it: # and ; start a comment, a trailing backslash
-    continues the value on the next line. Raises ValueError naming the line
-    for what systemd would not take as a section or an assignment."""
+def unit_assignments(data, strict=True):
+    """[(line number, section, key, value)] for every assignment in a unit
+    file, as systemd parses it: # and ; start a comment, a trailing
+    backslash continues the value on the next line (joined with a space).
+    Raises ValueError naming the line for what systemd would not take as a
+    section or an assignment. With strict false, such a line is skipped as
+    systemd skips it (it logs one and reads on), and bytes that are not
+    UTF-8 are replaced."""
     try:
         lines = data.decode("utf-8").splitlines()
     except UnicodeDecodeError as err:
-        raise ValueError("not UTF-8") from err
-    out, section, cont = [], None, False
+        if strict:
+            raise ValueError("not UTF-8") from err
+        lines = data.decode("utf-8", "replace").splitlines()
+    out, section, cur = [], None, None
     for n, raw in enumerate(lines, 1):
         s = raw.strip()
-        if cont:
-            if s[:1] not in ("#", ";"):
-                cont = s.endswith("\\")
+        if cur is not None:
+            if s[:1] in ("#", ";"):
+                continue
+            more = s.endswith("\\")
+            cur[3] += " " + (s[:-1] if more else s)
+            if not more:
+                cur = None
             continue
         if not s or s[0] in "#;":
             continue
         if s[0] == "[":
             if len(s) < 3 or s[-1] != "]":
-                raise ValueError(f"line {n}: a section header that is not closed")
+                if strict:
+                    raise ValueError(f"line {n}: a section header that is not closed")
+                continue
             section = s[1:-1]
             continue
-        key, eq, _ = s.partition("=")
+        key, eq, value = s.partition("=")
         key = key.strip()
+        more = s.endswith("\\")
+        entry = [n, section, key, value[:-1] if more else value]
+        why = None
         if not eq or not UNIT_KEY_RE.match(key):
-            raise ValueError(f"line {n}: neither a section nor an assignment")
-        if section is None:
-            raise ValueError(f"line {n}: an assignment before any section")
-        out.append((n, section, key))
-        cont = s.endswith("\\")
+            why = f"line {n}: neither a section nor an assignment"
+        elif section is None:
+            why = f"line {n}: an assignment before any section"
+        if why is None:
+            out.append(entry)
+        elif strict:
+            raise ValueError(why)
+        cur = entry if more else None
+    return [(n, section, key, value.strip()) for n, section, key, value in out]
+
+
+def dir_children(members):
+    """{directory: [member directly in it]} over the archive."""
+    out = {}
+    for n in members:
+        if n:
+            out.setdefault(posixpath.dirname(n), []).append(n)
+    return out
+
+
+def real_dir(members, path):
+    """path resolved inside the archive when it is a directory, else None."""
+    real, err, _ = walk(members, path)
+    if err is not None or members[real].kind != "dir":
+        return None
+    return real
+
+
+def dependency_links(members, children):
+    """[(path through its unit directory, member)] for every dependency link
+    systemd reads at boot: a symbolic link directly in a *.wants/,
+    *.requires/ or *.upholds/ directory directly in a unit directory, each
+    directory followed when it is a link (a directory reached twice is read
+    once). systemd ignores a link to /dev/null, and so does this."""
+    out, done = [], set()
+    for d in UNIT_DIRS:
+        real = real_dir(members, d)
+        if real is None:
+            continue
+        for sub in sorted(children.get(real, ())):
+            base = posixpath.basename(sub)
+            wants = real_dir(members, sub) if UNIT_LINK_DIR_RE.search(base) else None
+            if wants is None or wants in done:
+                continue
+            done.add(wants)
+            for n in sorted(children.get(wants, ())):
+                m = members[n]
+                if m.kind == "sym" and m.linkname != "/dev/null":
+                    out.append((f"{d}/{base}/{posixpath.basename(n)}", n))
+    return out
+
+
+def link_names(members, n):
+    """Every unit name the dependency link n can stand for: its own name
+    (the one systemd starts), the name of each link it passes through and
+    the name it ends at."""
+    final, _, seen = walk(members, n)
+    names = {posixpath.basename(n)}
+    names |= {posixpath.basename(members[s].linkname.rstrip("/")) for s in seen if members[s].kind == "sym"}
+    if final:
+        names.add(posixpath.basename(final))
+    return names
+
+
+def unit_pulls(members, children, names):
+    """[why] for every unit file or drop-in in a unit directory that can
+    start or enable a unit of names: an assignment of UNIT_PULL_KEYS that
+    names one, a trigger unit (UNIT_TRIGGERS) of the name of one, and a file
+    whose contents are unknown. The files of names themselves are left out:
+    check h audits their drop-ins, and a unit does not start itself."""
+    out, done = [], set()
+    files = []
+    for d in UNIT_DIRS:
+        real = real_dir(members, d)
+        if real is None:
+            continue
+        for sub in sorted(children.get(real, ())):
+            base = posixpath.basename(sub)
+            shown = f"{d}/{base}"
+            if base.endswith(UNIT_SUFFIXES):
+                if base in names:
+                    continue
+                stem, _, kind = base.rpartition(".")
+                if "." + kind in UNIT_TRIGGERS and stem + ".service" in names:
+                    if sd_entry(members, shown)[0] != "masked":
+                        out.append(f"{show(shown)} activates the service of its name")
+                files.append(shown)
+            elif base.endswith(".d") and base[:-2] not in names:
+                dropins = real_dir(members, sub)
+                if dropins is None:
+                    continue
+                for n in sorted(children.get(dropins, ())):
+                    if n.endswith(".conf"):
+                        files.append(f"{shown}/{posixpath.basename(n)}")
+    for path in files:
+        state, got = sd_entry(members, path)
+        if state in ("absent", "masked"):
+            continue
+        if state == "bad":
+            out.append(f"{show(path)}: {got}: what it starts is unknown")
+            continue
+        final = walk(members, path)[0]
+        if final in done:
+            continue
+        done.add(final)
+        for n, section, key, value in unit_assignments(got.data, strict=False):
+            if (section, key) in UNIT_PULL_KEYS and names & set(value.split()):
+                out.append(f"{show(path)} line {n}: [{show(section)[1:]}] {key}= names it")
+    return out
+
+
+def preset_enables(members, children, names):
+    """[why] for each unit of names systemd's first-boot preset would enable
+    (systemd.preset(5)): the *.preset files of PRESET_DIRS, a same-named
+    file in an earlier directory hiding a later one, a /dev/null link or an
+    empty file masking it, are read in file-name order; the first enable,
+    disable or ignore line whose glob matches the name decides, and systemd
+    enables a name no line matches. A preset file that was not read fails."""
+    files, out, rules = {}, [], []
+    for d in PRESET_DIRS:
+        real = real_dir(members, d)
+        if real is None:
+            continue
+        for n in children.get(real, ()):
+            base = posixpath.basename(n)
+            if base.endswith(".preset"):
+                files.setdefault(base, f"{d}/{base}")
+    for base in sorted(files):
+        path = files[base]
+        state, got = sd_entry(members, path)
+        if state == "bad":
+            out.append(f"{show(path)}: {got}: its rules are unknown")
+            continue
+        if state != "file":
+            continue
+        for num, raw in enumerate(got.data.decode("utf-8", "replace").splitlines(), 1):
+            words = raw.split()
+            if len(words) >= 2 and words[0] in ("enable", "disable", "ignore"):
+                rules.append((words[0], words[1], f"{show(path)} line {num}"))
+    for name in sorted(names):
+        rule = next((r for r in rules if fnmatch.fnmatchcase(name, r[1])), None)
+        if rule is None:
+            out.append(f"no preset rule matches {name}, which systemd then enables")
+        elif rule[0] == "enable":
+            out.append(f"{rule[2]}: enable {rule[1]} matches {name}")
     return out
 
 
@@ -990,22 +1165,30 @@ def check_units(rep, members, repo, auto_enable):
     # a description, and the unit is enabled exactly when xkmsd_git.bb's
     # SYSTEMD_AUTO_ENABLE says "enable" (the recipe ships it "disable" until
     # an enclave backend exists: the daemon refuses to start without one).
+    # Enabled means a dependency link (dependency_links) whose name, or a
+    # name it passes through, is one of the unit's names (unit_names, its
+    # aliases among them). With "disable", whatever else can start or
+    # enable it at boot fails too: another unit or drop-in that pulls it in
+    # (unit_pulls) and a first-boot preset that enables it (preset_enables).
     c = "units"
     rep.start()
-    dirs = "|".join(re.escape(d) for d in UNIT_DIRS)
-    wants = re.compile(rf"^(?:{dirs})/[^/]+\.(?:wants|requires|upholds)/[^/]+$")
-    enabled = sorted(n for n, m in members.items() if m.kind == "sym" and wants.match(n))
-    for n in enabled:
-        shown = n[len("etc/systemd/system/"):] if n.startswith("etc/systemd/system/") else show(n)
+    children = dir_children(members)
+    names = unit_names(members, "xkmsd.service")
+    enabled = dependency_links(members, children)
+    for shown, n in enabled:
+        shown = shown[len("etc/systemd/system/"):] if shown.startswith("etc/systemd/system/") else show(shown)
         rep.line("INFO", c, f"enabled: {shown} -> {show(members[n].linkname)[1:]}")
-    links = [n for n in enabled if "xkmsd.service" in
-             (posixpath.basename(n), posixpath.basename(members[n].linkname))]
+    links = [shown for shown, n in enabled if link_names(members, n) & names]
     recipe = f'{REPO_RECIPE} sets SYSTEMD_AUTO_ENABLE "{auto_enable}"'
     if auto_enable == "enable" and not links:
         rep.line("FAIL", c, f"xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); {recipe}")
     if auto_enable == "disable":
-        for n in links:
-            rep.line("FAIL", c, f"xkmsd.service is enabled ({show(n)}); {recipe}")
+        for shown in links:
+            rep.line("FAIL", c, f"xkmsd.service is enabled ({show(shown)}); {recipe}")
+        for why in unit_pulls(members, children, names):
+            rep.line("FAIL", c, f"xkmsd.service may be started: {why}; {recipe}")
+        for why in preset_enables(members, children, names):
+            rep.line("FAIL", c, f"xkmsd.service may be enabled at first boot: {why}; {recipe}")
     unit_path, unit = None, None
     for d in UNIT_DIRS:
         state, got = sd_entry(members, f"{d}/xkmsd.service")
@@ -1038,7 +1221,7 @@ def check_units(rep, members, repo, auto_enable):
         except ValueError as err:
             rep.line("FAIL", c, f"{show(path)}: {err}; a drop-in xkmsd.service would read")
             continue
-        for n, section, key in sets:
+        for n, section, key, _value in sets:
             where = f"{show(path)} line {n}: [{show(section)[1:]}] {key}="
             if (section, key) in UNIT_DROPIN_SAFE:
                 rep.line("INFO", c, f"{where} applies to xkmsd.service")
