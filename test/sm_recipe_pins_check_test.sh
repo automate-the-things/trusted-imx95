@@ -693,6 +693,7 @@ check "an M= reached through a reference in EXTRA_OEMAKE fails" 1 \
 	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
 # The fetcher takes a named item's revision from SRCREV_<name>.
 fresh srcrev-named
+# shellcheck disable=SC2016 # BitBake text: the ${...} stays literal
 printf '%s\n' 'SRC_URI = "${IMX_SYSTEM_MANAGER_SRC};branch=${SRCBRANCH};name=sm"' \
 	"SRCREV_sm = \"$other\"" >>"$T/meta-imx/$rdir/$inc"
 full
