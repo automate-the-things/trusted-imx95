@@ -505,9 +505,9 @@ the commit differs) and open the cited line.
 generated PRO `config_scmi.h` gives the M7 agent ALL on `PERF_M7`, and no
 other agent holds it. `scripts/sm-perf-check.sh` (expected value at line
 21, checks at lines 72-79) reads the file that `make cfg` writes in each of
-the two build trees, and `scripts/sm-build.sh` (lines 189-190) fails the
+the two build trees, and `scripts/sm-build.sh` (lines 211-212) fails the
 build when it does not hold. It prints `sm-perf-check: M7 PERF_M7=ALL, no
-other agent` and the manifest gets the line `m7_perf_m7=ALL` (line 208).
+other agent` and the manifest gets the line `m7_perf_m7=ALL` (line 230).
 The CI job "System Manager build with the pinned Arm toolchain"
 (`system-manager-build` in `.github/workflows/ci.yml`) runs it through
 `scripts/sm-toolchain-check.sh`, the script behind `make sm-toolchain-check`,
@@ -672,7 +672,7 @@ under the cite-only rule (the placement outcome of item 7 is checked by
    the only line naming `PERF_M7` in the file, so no other agent holds
    it. This is checked by this repository on every build:
    `scripts/sm-perf-check.sh` (lines 21 and 72-79), called from
-   `scripts/sm-build.sh` (lines 189-190), fails unless the M7 record
+   `scripts/sm-build.sh` (lines 211-212), fails unless the M7 record
    holds the one line at ALL; the CI job named in 8.0 runs it when the PR is
    not a draft (no CI run of it is claimed here; a lane run on the pinned
    source passed it); the manifest line is `m7_perf_m7=ALL`. The rest of this item is
@@ -756,7 +756,7 @@ under the cite-only rule (the placement outcome of item 7 is checked by
   refused by item 3 unless it holds `PERF_M7` at PRIV or above, and this
   `.cfg` gives the domain only to the M7's LM; the build fails if any other
   agent holds it (`scripts/sm-perf-check.sh:72-79`, cited by
-  `scripts/sm-build.sh:209-210`). SM-internal callers of `LMM_PerfLevelSet`
+  `scripts/sm-build.sh:211-212`). SM-internal callers of `LMM_PerfLevelSet`
   (cited only, listed in 8.0): the LM start and stop lists
   (`sm/lmm/lmm_sys.c:1161`, `:1272`) and the monitor write command
   (`sm/utilities/monitor/monitor_cmds.c:1809`). The PRO `.cfg` carries
