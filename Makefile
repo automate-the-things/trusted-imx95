@@ -45,7 +45,7 @@ UNIT_TESTS := $(sort $(wildcard test/*_test.sh))
 IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
-.PHONY: help build test coverage integration-test integration-test-local security gosec \
+.PHONY: help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
 	deps-check pins-check pins-report lint lint-shell lint-python lint-workflows lint-docs docs-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
@@ -97,6 +97,16 @@ test: check-tracked-cst ## Unit tests: the CST guard first, then every test/*_te
 # prerequisite would run the suite a second time.
 coverage: check-tracked-cst ## Unit tests, once, and the share of project scripts a test runs (COVERAGE_THRESHOLD)
 	@scripts/check-script-tests.sh $(COVERAGE_THRESHOLD)
+
+# CI runs make coverage as shards (ci.yml's Unit tests matrix): each shard runs
+# its share of the suite, planned longest first over test/shard-weights.txt,
+# and prints its trace block last; the fan-in reads every shard's log, fails
+# unless each test ran in exactly one shard, and applies COVERAGE_THRESHOLD.
+coverage-shard: check-tracked-cst ## One shard of make coverage's suite (SHARD=<i>/<N>), its trace block printed last
+	@scripts/check-script-tests.sh --shard "$(SHARD)"
+
+coverage-fan-in: ## make coverage's threshold over the shard logs (SHARD_COUNT=<N> SHARD_LOGS="<log>..."), every test run once
+	@scripts/check-script-tests.sh --fan-in "$(COVERAGE_THRESHOLD)" "$(SHARD_COUNT)" $(SHARD_LOGS)
 
 integration-test: ## Integration tests in the integration image (IT_IMAGE_ID if set, else IT_IMAGE), hardened, no network
 	@if command -v docker >/dev/null 2>&1; then \
@@ -310,7 +320,7 @@ integration-test-boot-container: ## The boot-container row end to end: ahab-sign
 	@echo "integration-test-boot-container: OK"
 
 integration-test-xkms-board: ## The xkms-board row, host side: the deploy against a fake board, the upgrade check, the rescue protocol (stubs and plain files; no board, no network)
-	@for t in xkms_board_tools_test xkms_upgrade_test board_rescue_test; do \
+	@for t in xkms_board_tools_deploy_test xkms_board_tools_deploy_probe_test xkms_board_tools_deploy_rollback_test xkms_board_tools_burnin_test xkms_board_tools_build_test xkms_board_tools_unseal_test xkms_board_tools_suite_test xkms_upgrade_test board_rescue_test; do \
 		echo "--- bash test/$$t.sh"; \
 		bash "test/$$t.sh" || { echo "integration-test-xkms-board: FAIL $$t"; exit 1; }; \
 	done

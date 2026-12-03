@@ -58,7 +58,7 @@ FROM base AS toolchain
 # build-base: a native C compiler (cc), musl-dev's libc headers and binutils, which
 # test/hsd_a55_test.sh compiles the A55 host tests with (it fails without cc).
 # Also for test/ele_client_test.sh (the secure-key-handling client's unit and backend tests are built on the host).
-# openssl: test/xkms_board_tools_test.sh makes a throwaway bootstrap cert and
+# openssl: test/xkms_board_tools_deploy_test.sh makes a throwaway bootstrap cert and
 # serves it with openssl s_server for the sealed-window TLS tests.
 RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl
 COPY --from=fetch /out/bin/ /usr/local/bin/
