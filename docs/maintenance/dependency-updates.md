@@ -7,7 +7,7 @@ How a pin moves on `row/178-maintenance` (the standing maintenance row). It appl
 - `make pins-check` (`scripts/pins-check.sh`, also run by `make build`) says whether a pin is **well formed**: the tool entries of `scripts/tool-pins.sh`, the two requirements files, and the workflow action pins. It needs no network and no pip.
 - `make deps-check` (`scripts/deps-check.sh`) says whether a pin is **behind** the latest release. It needs the network, so it is not part of `make build` or `make test`. A pin with a `<TOOL>_HOLD` reason is reported, not failed.
 
-Read `make pins-report` (`scripts/pins-report.sh`) before the network `make deps-check`: it prints, from the files in the tree only, every tool with its version, repo, release tag and `_HOLD` reason, the Alpine, Python, uv and Debian snapshot pins, the requirement count of each requirements file, and every workflow action as `owner/repo@<12 hex> # <tag>`. It reports and does not judge; it exits 1 only when a file is missing.
+Read `make pins-report` (`scripts/pins-report.sh`) before the network `make deps-check`: it prints, from the files in the tree only, every tool with its version, repo, release tag (`v<VERSION> (src)` for a tool built from source) and `_HOLD` reason, the Alpine, Python, uv and Debian snapshot pins, the requirement count of each requirements file, and every workflow action as `owner/repo@<12 hex> # <tag>`. It reports and does not judge; it exits 1 only when a file is missing.
 
 `make build` and `make pins-check` also run `scripts/pins-drift-check.sh` (rule j): every `python:<ver>-slim` and `alpine:<ver>` restated in `docs/**/*.md`, `scripts/` and `test/` must agree with `SW_PYTHON_VERSION` and `ALPINE_VERSION` (a dotted prefix such as `alpine:3.24` agrees). It fails naming file, line and the pin, so after moving one of those two pins, fix the prose it names. The script lists its few excluded files by name.
 
@@ -15,7 +15,10 @@ A bump is done when `make pins-check` passes and `make deps-check` no longer lis
 
 ## A tool in `scripts/tool-pins.sh`
 
-The tools are those named in `PINNED_TOOLS`: SHELLCHECK, ACTIONLINT, GITLEAKS and TRIVY.
+The pin file names two kinds of tool:
+
+- `PINNED_TOOLS`, the release binaries `scripts/fetch-tools.sh` downloads and checks by SHA-256: SHELLCHECK and TRIVY. Steps 1 to 4 below.
+- `SOURCE_TOOLS`, the Go tools `scripts/go-tools-build.sh` builds from source with the pinned Go (`GO_VERSION`, `GO_DIGEST`): ACTIONLINT and GITLEAKS. See [A tool built from source](#a-tool-built-from-source). Their release binaries are linked with older Go releases and dependencies that the toolchain image scan reports.
 
 1. Set `<TOOL>_VERSION` to the new release.
 2. Set `<TOOL>_URL` to the linux amd64 release asset of that version. It keeps the `/<TOOL>_REPO/releases/download/` form and carries the release tag of `<TOOL>_VERSION` (with or without a leading `v`).
@@ -25,6 +28,24 @@ The tools are those named in `PINNED_TOOLS`: SHELLCHECK, ACTIONLINT, GITLEAKS an
 6. Run, in order: `make pins-check`, `make build`, `make lint`, `make test`.
 
 A new tool also needs its name in `PINNED_TOOLS`, or `make pins-check` fails (rule f) because the tool has a `_URL` that `make deps-check` would never compare.
+
+## A tool built from source
+
+ACTIONLINT and GITLEAKS (`SOURCE_TOOLS`) are built in the Dockerfile's `go-tools` stage, on the same Go image as gosec, by `scripts/go-tools-build.sh`; `make tools` runs the same script on the host (it needs Go). Each tool is built in a throwaway module with `GOTOOLCHAIN=local`, `CGO_ENABLED=0` and `-trimpath`. The build fails unless `go.sum` holds every pinned module sum and the built binary records every pinned module at its version and sum (`go version -m`).
+
+1. Set `<TOOL>_VERSION` to the new release, without a leading `v`, and `<TOOL>_COMMIT` to the commit its tag names in `<TOOL>_REPO` (40 lowercase hex).
+2. Set `<TOOL>_SUM` to the module's `h1:` sum: the line for `<module> v<TOOL>_VERSION` in the `go.sum` that `go get <module>@v<TOOL>_VERSION` writes in an empty module, checked against the public Go checksum database.
+3. Build the binary and scan it as the toolchain image scan does (`trivy rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed` on a directory holding it). For each module with a fixed HIGH or CRITICAL finding, raise it as a dependency pin, below.
+4. `<TOOL>_HOLD` works as for a release binary.
+5. Run, in order: `make pins-check`, `make tools`, `make build`, `make lint`, `make test`.
+
+To raise a dependency of a source tool (as `GITLEAKS_COMPRESS`, `GITLEAKS_XCRYPTO` and `GITLEAKS_XTEXT` do):
+
+1. Add `<TOOL>_<DEP>_VERSION` (with the leading `v`, as the module version) and `<TOOL>_<DEP>_SUM` (its `h1:` sum) to `scripts/tool-pins.sh`.
+2. Add `<TOOL>_<DEP>=<module path>` to the tool's `build` line in `scripts/go-tools-build.sh`; the build then fails closed unless the binary links that module at that version and sum.
+3. Drop a dependency pin once the tool's own `go.mod` requires that version or later.
+
+`make pins-check` fails (rules k and l) when a `SOURCE_TOOLS` tool lacks `_VERSION`, `_REPO`, `_COMMIT`, `_SUM` or `_HOLD`, when a `_SUM` is not an `h1:` sum or has no `_VERSION`, or when a dependency version lacks its `v`.
 
 ## The Python closure
 
