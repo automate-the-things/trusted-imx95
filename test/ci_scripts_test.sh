@@ -1339,7 +1339,7 @@ if [ "$imgco" = full ] && grep -q 'make security' <<<"$ci"; then
 else
 	fail "ci.yml: the image job checks out the full history for make security" "checkout: $imgco"
 fi
-if [ "$n_ref" = 5 ] && [ "$n_tag" = 0 ] && [ "$n_it" = 2 ]; then
+if [ "$n_ref" = 6 ] && [ "$n_tag" = 0 ] && [ "$n_it" = 2 ]; then
 	pass "ci.yml: every job exports the toolchain-ref reference and runs the integration image by its leased ID"
 else
 	fail "ci.yml: every job exports the toolchain-ref reference and runs the integration image by its leased ID" "toolchain-ref $n_ref, tag $n_tag, IT_IMAGE_ID $n_it"
