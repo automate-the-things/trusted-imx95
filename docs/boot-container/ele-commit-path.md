@@ -135,8 +135,11 @@ the shell-form rule add no finding; the table above is the output under
 them. The shell-form, word and unparsed-line rules came later (section 6).
 
 In C sources a name outside a function is DEFINE only as a prototype or
-definition (the name followed by `(`) or as an argument of a `U_BOOT_CMD` or
-`U_BOOT_SUBCMD` registration. A function name used without a call (a function
+definition (the name followed by `(`), as an argument of a `U_BOOT_CMD` or
+`U_BOOT_SUBCMD` registration, or as the name a declaration declares
+(`extern const u8 ELE_COMMIT_REQ;`). Any other file-scope use, such as an
+alias `static const unsigned req = ELE_COMMIT_REQ;` or a string holding the
+command, is UNKNOWN: the code that reads it is not followed. A function name used without a call (a function
 pointer's initialiser or assignment, `&name`, an argument), at file scope or
 inside a function, is UNKNOWN: the pointer can be called from code that does
 not name the function. Every DEFINE in the table above is a prototype, a

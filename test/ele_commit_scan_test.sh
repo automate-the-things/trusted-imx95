@@ -139,6 +139,37 @@ check "prototype, definition and U_BOOT_CMD registration stay DEFINE" 0 \
 scan --uboot "$UB5" --repo "$EMPTY" --strict
 check "function pointer: --strict exits 1" 1 "3 unknown"
 
+# A file-scope alias of the message id, sent by a boot function that never
+# names it: the use outside a function is not a definition.
+UB6="$T/ub6"
+base_tree "$UB6"
+put "$UB6/board/nxp/frdm/req.c" \
+	'static const unsigned boot_request = ELE_COMMIT_REQ;' \
+	'void board_late_init(void)' \
+	'{' \
+	'	send_msg(boot_request);' \
+	'}'
+scan --uboot "$UB6" --repo "$EMPTY" --strict
+check "file-scope alias of ELE_COMMIT_REQ: UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN ELE_COMMIT_REQ board/nxp/frdm/req.c:1 outside a function" \
+	"0 automatic, 1 unknown"
+# The same class: a file-scope string holding the command, run later by
+# name; a declaration of the name itself stays DEFINE.
+UB7="$T/ub7"
+base_tree "$UB7"
+put "$UB7/board/nxp/frdm/req.c" \
+	'extern const u8 ELE_COMMIT_REQ;' \
+	'static const char boot_cmd[] = "ahab_commit 1";' \
+	'void board_late_init(void)' \
+	'{' \
+	'	run_command(boot_cmd, 0);' \
+	'}'
+scan --uboot "$UB7" --repo "$EMPTY" --strict
+check "file-scope command string: UNKNOWN; a declaration of the name: DEFINE" 1 \
+	"UNKNOWN ahab_commit board/nxp/frdm/req.c:2 outside a function" \
+	"DEFINE ELE_COMMIT_REQ board/nxp/frdm/req.c:1" \
+	"0 automatic, 1 unknown"
+
 # Environment files.
 E="$T/env"
 put "$E/chain.env" \

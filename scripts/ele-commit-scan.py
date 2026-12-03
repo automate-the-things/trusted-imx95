@@ -269,6 +269,21 @@ def called(code, end):
     return rest.startswith("(")
 
 
+def declares(flat, pos, end):
+    """True when the name at flat[pos:end] is the name a file-scope
+    declaration declares (`extern const u8 NAME;`, `int NAME = 1;`): a type
+    word or '*' right before it, no '=' earlier in its statement, and '=',
+    ';' or '[' right after it."""
+    start = max(flat.rfind(c, 0, pos) for c in ";{}") + 1
+    before = flat[start:pos]
+    if "=" in before:
+        return False
+    before = before.rstrip()
+    if not before or not (before[-1].isalnum() or before[-1] in "_*"):
+        return False
+    return flat[end:end + 256].lstrip()[:1] in ("=", ";", "[")
+
+
 def registration(flat, pos):
     """True when pos is an argument of a U-Boot command registration macro
     (U_BOOT_CMD..., U_BOOT_SUBCMD...): the innermost open '(' before pos in
@@ -341,7 +356,15 @@ def c_findings(rel, text, comment_kind=None, plain_kind=None):
             out.append(("UNKNOWN", name, rel, line, f"address taken {where}"))
             continue
         if outside:
-            out.append(("DEFINE", name, rel, line, ""))
+            # A prototype or a definition of a function, or the declaration
+            # of the name itself, defines it. Any other file-scope use (an
+            # alias such as `x = ELE_COMMIT_REQ;`, an initialiser, a string)
+            # feeds code the scan does not follow: UNKNOWN.
+            if (ROLE[name] in FUNCTION_ROLES
+                    or declares(flat, pos, pos + len(name))):
+                out.append(("DEFINE", name, rel, line, ""))
+            else:
+                out.append(("UNKNOWN", name, rel, line, "outside a function"))
             continue
         func = b[2]
         if func is None:
