@@ -75,6 +75,17 @@ ADDHANDLER = re.compile(r"^addhandler\s+(.+?)\s*$")
 # Statements that set no variable value BitBake reads at parse time.
 INERT = re.compile(r"^(?:(?:addtask|deltask|addpylib|EXPORT_FUNCTIONS)\s+\S.*|export\s+[\w.+-]+"
                    r"|unset\s+[\w.+-]+\[[^\]]*\])$")
+# The task statements; BitBake expands their arguments as it reads them.
+TASK_STMT = re.compile(r"^(addtask|deltask|addpylib)\s+(.+?)\s*$")
+# A function header for do_patch in any form (its body, an :append or
+# :prepend, an override, the old _append syntax): BitBake applies the
+# SRC_URI patches in do_patch, so any of them changes what it applies.
+PATCH_FUNC = re.compile(r"^(?:(?:python|fakeroot)\s+)*do_patch(?:[:_][\w${}.:+-]*)?\s*\(\s*\)\s*\{\s*$")
+# do_patch flags that skip the task (any non-empty string is true to
+# BitBake, "0" too) or run functions before it.
+PATCH_FLAGS = ("noexec", "prefuncs")
+# A reference whose name is itself an expansion: ${${X}}, ${A${B}}.
+COMPUTED_REF = re.compile(r"\$\{[^}]*\$\{")
 # Variables that decide which copy of a file:// patch BitBake fetches.
 SEARCH_VARS = ("FILESEXTRAPATHS", "FILESPATH")
 # The old override syntax for SRC_URI (SRC_URI_append and the like), and
@@ -283,6 +294,24 @@ def parse_time_python(kind, text):
     return None
 
 
+def immediate_text(text):
+    """The text of a statement line (as logical_lines gives it) BitBake
+    expands while it reads the line, so inline python a variable it refers
+    to holds runs then: the arguments of include, require, inherit and the
+    task statements, a := value (on a flag or an override-qualified name
+    too), and a variable name that holds an expansion. "" for the rest."""
+    m = INCLUDE.match(text) or INHERIT_STMT.match(text) or TASK_STMT.match(text)
+    if m:
+        return m.group(2)
+    am = ASSIGN.match(text)
+    if not am:
+        return ""
+    got = am.group("name") if "${" in am.group("name") else ""
+    if am.group("op") == ":=":
+        got += " " + am.group("val")
+    return got
+
+
 def unquote(val):
     val = val.strip()
     if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
@@ -313,6 +342,13 @@ class Store:
         # (name, raw op, raw value, file:line, top, deferring) for every
         # operation on SRC_URI, in any form, in parse order.
         self.srcuri = []
+        # name -> every value an assignment in force gives it, in any form
+        # (override-qualified, ??=, :append too): what expanding ${name}
+        # can reach, for python_source.
+        self.raws = {}
+        # (file:line, why) for each statement that deletes, skips or
+        # replaces do_patch, the task that applies the SRC_URI patches.
+        self.patchtask = []
 
     def copy(self):
         s = Store(self.const)
@@ -329,7 +365,46 @@ class Store:
         s.tops = list(self.tops)
         s.blind = list(self.blind)
         s.srcuri = list(self.srcuri)
+        s.raws = {k: list(v) for k, v in self.raws.items()}
+        s.patchtask = list(self.patchtask)
         return s
+
+    def keep_raw(self, name, op, val):
+        """Records val as a value expanding ${name} can reach: a plain = or
+        := replaces the values of the plain forms before it (the
+        override-qualified ones stay), ?= counts only when nothing is set,
+        and an unset (Parser.parse) drops every value."""
+        base, _, suffix = name.partition(":")
+        vals = self.raws.setdefault(base, [])
+        if not suffix and op in ("=", ":="):
+            vals[:] = [qv for qv in vals if qv[0]]
+        if not suffix and op == "?=" and self.ops.get(base):
+            return
+        vals.append((suffix, val))
+
+    def python_source(self, text):
+        """The variable through which expanding text now runs inline python
+        (${@...}): a variable text refers to, at any depth, one of whose
+        values holds it. A reference whose name is itself an expansion can
+        name any variable, so then any variable holding python counts. None
+        when no python is reached."""
+        todo, done, computed = [text], set(), False
+        while todo:
+            t = todo.pop()
+            computed = computed or bool(COMPUTED_REF.search(t))
+            for ref in VARREF.findall(t):
+                if ref in done:
+                    continue
+                done.add(ref)
+                for _, v in self.raws.get(ref, ()):
+                    if "${@" in v:
+                        return ref
+                    todo.append(v)
+        if computed:
+            for name in sorted(self.raws):
+                if any("${@" in v for _, v in self.raws[name]):
+                    return name
+        return None
 
     def record(self, name, op, val, where):
         """Keeps every operation on SRC_URI (plain, override-qualified,
@@ -350,6 +425,7 @@ class Store:
     def assign(self, name, op, val, where):
         self.touch(name, where)
         self.record(name, op, val, where)
+        self.keep_raw(name, op, val)
         # The parser records python that runs at parse time (a := value
         # holding ${@...} among it) before it calls this.
         base, _, suffix = name.partition(":")
@@ -575,10 +651,18 @@ class Parser:
             # Before any form is skipped (flags, functions, statements read
             # as inert): python BitBake runs as it parses can set anything.
             why = parse_time_python(kind, text)
+            if not why and kind != "func":
+                via = store.python_source(immediate_text(text))
+                if via:
+                    why = ("inline python reached through ${%s}, which BitBake expands as it "
+                           "reads the line" % via)
             if why:
                 store.anon.append(where if kind == "func" and ANON_PY.match(text)
                                   else "%s (%s)" % (where, why))
             if kind == "func":
+                if PATCH_FUNC.match(text):
+                    store.patchtask.append("%s: %s defines do_patch or runs code in it, so what "
+                                           "the task applies is not established" % (where, text))
                 continue
             m = INCLUDE.match(text)
             if m:
@@ -607,6 +691,25 @@ class Parser:
                 store.touch(m.group(1), where)
                 store.record(m.group(1), "unset", "", where)
                 store.ops.setdefault(m.group(1), []).append(("unset", "", where))
+                if ":" not in m.group(1):
+                    store.raws.pop(m.group(1), None)
+                if m.group(1).partition(":")[0] == "do_patch":
+                    store.patchtask.append("%s: unset do_patch removes the task's function"
+                                           % where)
+                continue
+            m = TASK_STMT.match(text)
+            if m and m.group(1) == "deltask":
+                try:
+                    tasks = store.expand(m.group(2), where, ("deltask",)).split()
+                except InputError as e:
+                    store.patchtask.append("%s: the task list of deltask is not resolved (%s), "
+                                           "so whether it deletes do_patch is not established"
+                                           % (where, e))
+                    continue
+                # BitBake names a task given without do_ as do_<name>.
+                if any((t if t.startswith("do_") else "do_" + t) == "do_patch" for t in tasks):
+                    store.patchtask.append("%s: deltask deletes do_patch, the task that applies "
+                                           "the patches" % where)
                 continue
             if INERT.match(text):
                 continue
@@ -615,11 +718,16 @@ class Parser:
                 self.unknown("%s: a statement the check does not interpret (%s); it may set a "
                              "variable" % (where, text), store)
                 continue
-            if m.group("flag"):
-                continue
             if "${" in m.group("name").partition(":")[0]:
                 self.unknown("%s: the variable name is an expansion BitBake resolves after "
                              "parsing, which the check does not (%s)" % (where, text), store)
+                continue
+            if m.group("flag"):
+                flag = m.group("flag")[1:-1].strip()
+                if m.group("name").partition(":")[0] == "do_patch" and flag in PATCH_FLAGS:
+                    store.patchtask.append("%s: do_patch[%s] is set (%s), so whether BitBake "
+                                           "runs do_patch as the task that applies the "
+                                           "patches is not established" % (where, flag, text))
                 continue
             val, quoted = unquote(m.group("val"))
             if not quoted:
@@ -1248,6 +1356,10 @@ def check_image_delta(report, trees, root, bbappends, strict, pv, gate, removed,
                 report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
                            "%s" % (word, where, why))
                 continue
+            if store.patchtask:
+                report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
+                           "%s" % (trees.show(p), where, store.patchtask[0]))
+                continue
             if unknown is not None:
                 report.add("INFO", "image-delta", "%s (added at %s) is not counted as carried: "
                            "a SRC_URI:remove the check cannot resolve may take it out (%s)"
@@ -1758,6 +1870,15 @@ def read_confs(report, trees, parser, root, machine_conf):
     return conf
 
 
+def report_anon(report, store):
+    """FAIL each place the store's files run python while BitBake parses."""
+    for where in store.anon:
+        report.add("FAIL", "parse", "anonymous python at %s runs when bitbake parses the "
+                   "recipe and can change SRCREV, SYSTEM_MANAGER_CONFIG or "
+                   "SYSTEM_MANAGER_MONITOR_MODE; the check does not evaluate python, so "
+                   "it cannot vouch for the values above" % where)
+
+
 def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
     """Returns the recipe's store (conf, the recipe, the bbappends BitBake
     applies to it), or None when there is no single meta-imx recipe."""
@@ -1825,11 +1946,7 @@ def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
         else:
             report.add("FAIL", "monitor-mode", "SYSTEM_MANAGER_MONITOR_MODE %s (%s) is not "
                        "sm_monitor_mode %s" % (mode, mwhere, sm["sm_monitor_mode"]))
-        for where in store.anon:
-            report.add("FAIL", "parse", "anonymous python at %s runs when bitbake parses the "
-                       "recipe and can change SRCREV, SYSTEM_MANAGER_CONFIG or "
-                       "SYSTEM_MANAGER_MONITOR_MODE; the check does not evaluate python, so "
-                       "it cannot vouch for the values above" % where)
+        report_anon(report, store)
         cfg_store = store
     else:
         report.add("UNKNOWN", "srcrev", "not run: no single meta-imx recipe, so SRCREV and "
@@ -1907,6 +2024,7 @@ def main(argv):
                 if gate.why_not(p) is None:
                     parser.parse(p, store)
             parser.finalize(store)
+            report_anon(report, store)
         check_image_delta(report, trees, root, bbappends, args.strict_delta, pv, gate,
                           src_uri_removed(store), parser, store,
                           final_src_uri(store, recipe_read))

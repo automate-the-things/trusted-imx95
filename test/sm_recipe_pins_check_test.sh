@@ -570,6 +570,57 @@ carry inc-apply-no 'require sm-patches.inc'
 # shellcheck disable=SC2016
 w "$sd/sm-patches.inc" 'SM_APPLY = "no"' 'SRC_URI += "file://0100-carried.patch;apply=${SM_APPLY}"'
 dropped "an expanded apply=no in a required file carries nothing"
+# A deferred class an external layer's recipe inherits reads after every
+# bbappend; its SRC_URI = drops the patch.
+carry defer-class-src 'SRC_URI += "file://0100-carried.patch"'
+w "$T/meta-imx/meta-imx-bsp/classes/sm-late.bbclass" 'SRC_URI = "git://example.invalid/sm.git;protocol=https"'
+printf '%s\n' 'inherit_defer sm-late' >>"$T/meta-imx/$rdir/imx-system-manager_2026q3.bb"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "a deferred class's SRC_URI = after the bbappends drops the patch" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"0100-carried.patch (added at $bba:9) is not counted as carried: "
+
+# BitBake applies the patches in do_patch: a recipe that deletes the task,
+# skips it or gives it another body applies none of them.
+carry patch-deltask 'SRC_URI += "file://0100-carried.patch"' 'deltask do_patch'
+notcarried "a bbappend that deletes do_patch carries nothing" "$bba:10: deltask deletes do_patch"
+carry patch-noexec 'SRC_URI += "file://0100-carried.patch"' 'do_patch[noexec] = "1"'
+notcarried "do_patch[noexec] carries nothing" "$bba:10: do_patch[noexec] is set"
+carry patch-noexec-zero 'SRC_URI += "file://0100-carried.patch"' 'do_patch[noexec] ?= "0"'
+notcarried "do_patch[noexec] = 0, a true string to BitBake, carries nothing" \
+	"$bba:10: do_patch[noexec] is set"
+carry patch-deltask-bare 'SRC_URI += "file://0100-carried.patch"' 'deltask do_fetch patch'
+notcarried "deltask of patch, without do_, carries nothing" "$bba:10: deltask deletes do_patch"
+# shellcheck disable=SC2016
+carry patch-deltask-var 'SRC_URI += "file://0100-carried.patch"' 'GONE = "do_patch"' 'deltask ${GONE}'
+notcarried "a deltask whose list expands to do_patch carries nothing" "$bba:11: deltask deletes do_patch"
+# shellcheck disable=SC2016
+carry patch-deltask-unset 'SRC_URI += "file://0100-carried.patch"' 'deltask ${NOT_SET}'
+notcarried "a deltask list the check cannot expand carries nothing" \
+	"$bba:10: the task list of deltask is not resolved"
+carry patch-body 'SRC_URI += "file://0100-carried.patch"' 'do_patch() {' '    :' '}'
+notcarried "a bbappend that gives do_patch a body carries nothing" "$bba:10: do_patch() { defines do_patch"
+carry patch-prepend 'SRC_URI += "file://0100-carried.patch"' 'python do_patch:prepend() {' \
+	"    d.setVar('SRC_URI', '')" '}'
+notcarried "a python do_patch:prepend carries nothing" "$bba:10: python do_patch:prepend() { defines do_patch"
+carry patch-prefuncs 'SRC_URI += "file://0100-carried.patch"' 'do_patch[prefuncs] += "sm_drop"'
+notcarried "do_patch[prefuncs] carries nothing" "$bba:10: do_patch[prefuncs] is set"
+carry patch-unset 'SRC_URI += "file://0100-carried.patch"' 'unset do_patch'
+notcarried "an unset of do_patch carries nothing" "$bba:10: unset do_patch"
+carry patch-doc 'SRC_URI += "file://0100-carried.patch"' 'do_patch[doc] = "patches"'
+carried "a do_patch[doc] still carries the patch" "$bba:9"
+carry patch-inc-deltask 'SRC_URI += "file://0100-carried.patch"'
+printf '%s\n' 'deltask do_patch' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "a deltask do_patch in the meta-imx include carries nothing" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"is not counted as carried: meta-imx:$rdir/$inc:9: deltask deletes do_patch"
+carry patch-conf-noexec 'SRC_URI += "file://0100-carried.patch"'
+printf '%s\n' 'do_patch[noexec] = "1"' >>"$T/meta-imx/meta-imx-bsp/conf/machine/$machine.conf"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict-delta
+check "a do_patch[noexec] in the machine conf carries nothing" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"is not counted as carried: meta-imx:meta-imx-bsp/conf/machine/$machine.conf:5: do_patch[noexec] is set"
 
 # FAIL mutants.
 fresh srcrev-inc
@@ -718,6 +769,72 @@ full
 check "inline python in deltask and addtask arguments fails" 1 \
 	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:9 (inline python in a statement BitBake expands" \
 	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:10 (inline python in a statement BitBake expands"
+# Python a variable holds runs as well when BitBake expands the variable
+# at once: := (flags and override-qualified names too), include, inherit
+# and the task statements, through any chain of references.
+zero=$(printf '%040d' 0)
+# indirect <name> <line...>: HOOK holds python that sets SRCREV; the lines
+# go after it in the meta-imx include, from line 10 on.
+indirect() {
+	local name=$1
+	shift
+	fresh "$name"
+	printf '%s\n' "HOOK = \"\${@d.setVar('SRCREV', '$zero') or ''}\"" "$@" \
+		>>"$T/meta-imx/$rdir/$inc"
+}
+# shellcheck disable=SC2016
+indirect indirect-python 'UNUSED := "${HOOK}"'
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "python a := reaches through a variable fails under --strict" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:10 (inline python reached through \${HOOK}"
+# shellcheck disable=SC2016
+indirect indirect-chain 'HOOK2 = "x${HOOK}"' 'UNUSED := "${HOOK2}"'
+full
+check "python two references away from a := fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:11 (inline python reached through \${HOOK}"
+# shellcheck disable=SC2016
+indirect indirect-flag 'X[doc] := "${HOOK}"'
+full
+check "python a flag's := reaches through a variable fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:10 (inline python reached through"
+# shellcheck disable=SC2016
+indirect indirect-qualified 'X:append := "${HOOK}"'
+full
+check "python an override-qualified := reaches fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:10 (inline python reached through"
+# shellcheck disable=SC2016
+indirect indirect-append 'HOOK2 = ""' "HOOK2:append = \"\${@d.setVar('SRCREV', '$zero') or ''}\"" \
+	'UNUSED := "${HOOK2}"'
+full
+check "python in a referenced variable's :append fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:12 (inline python reached through \${HOOK2}"
+# shellcheck disable=SC2016
+indirect indirect-computed 'NAME = "HOOK"' 'UNUSED := "${${NAME}}"'
+full
+check "a reference whose name is an expansion counts any python" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:11 (inline python reached through"
+# shellcheck disable=SC2016
+indirect indirect-stmt 'include ${HOOK}x.inc' 'inherit ${HOOK}' 'deltask ${HOOK}do_none'
+full
+check "python include, inherit and deltask reach through a variable fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:10 (inline python reached through" \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:11 (inline python reached through" \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:12 (inline python reached through"
+# shellcheck disable=SC2016
+indirect indirect-name '${HOOK}X[doc] = "x"'
+full
+check "a flag on a variable name that reaches python fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:10 (inline python reached through"
+# shellcheck disable=SC2016
+indirect indirect-replaced 'HOOK = "plain"' 'UNUSED := "${HOOK}"'
+full
+check "python a later = replaced does not run" 0 "PASS srcrev:"
+fresh indirect-tree-only
+# shellcheck disable=SC2016
+printf '%s\n' "HOOK = \"\${@d.setVar('SRCREV', '$zero') or ''}\"" 'UNUSED := "${HOOK}"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "python the layer's bbappend reaches fails under --tree-only" 1 \
+	"FAIL parse: anonymous python at $bba:10 (inline python reached through \${HOOK}"
 fresh flag-name-python
 printf '%s\n' "X[\${@d.setVar('SYSTEM_MANAGER_MONITOR_MODE', '1') or 'doc'}] = \"x\"" \
 	>>"$T/meta-imx/$rdir/$inc"
