@@ -66,8 +66,17 @@ cannot read; that message names the file and line.
   never guesses past them:
   - inline python (`${@...}`) in SRC_URI, a SRCREV, LICENSE,
     LIC_FILES_CHKSUM, FILESEXTRAPATHS or a require path;
-  - a python function whose body names one of those variables, or AUTOREV
-    or FILESPATH;
+  - a python function, a python `def` helper or inline python whose body
+    names one of those variables, or AUTOREV or FILESPATH. A `def` is read
+    like a function: any python in the recipe may call it;
+  - python (a function, a `def` or inline python) that changes a variable a
+    checked value reaches when it is expanded (`d.setVar('PIN', ...)` with
+    `SRCREV = "${PIN}"`); that changes the data through a name other than one
+    plain string literal (`d.setVar('SRC' + 'REV', ...)`), or through
+    `renameVar` or `expandVarref`; that reaches the data or other code by a
+    name built at run time (`getattr`, `setattr`, `exec`, `eval`, `__...__`
+    names and the like); or that imports a module from the layer's `lib/`.
+    An `addpylib` line exits 2 too: the check reads no python library;
   - an `:remove` or any other conditional override of SRC_URI, a SRCREV,
     FILESEXTRAPATHS, LICENSE or LIC_FILES_CHKSUM (in a `.bb`), or a flag set
     on such an override of the first three; an `:append` or `:prepend` under
@@ -95,7 +104,8 @@ cannot read; that message names the file and line.
   - any line that is none of the forms above.
 
   Inline python in a variable that no rule reads (EXTRA_OEMAKE in the fTPM
-  recipes), and the debug image's anonymous python, get an INFO line only.
+  recipes), and the debug image's anonymous python, get an INFO line only
+  once they pass the python checks above.
 
 ## The rules
 

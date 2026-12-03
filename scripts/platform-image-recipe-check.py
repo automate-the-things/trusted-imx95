@@ -63,7 +63,18 @@ ASSIGN_RE = re.compile(
     r"\s*(?P<op>\?\?=|\?=|:=|\+=|=\+|\.=|=\.|=)\s*"
     r"(?P<q>[\"'])(?P<val>.*)(?P=q)\s*$")
 FUNC_RE = re.compile(r"^(?P<kw>(?:(?:python|fakeroot)\s+)*)(?P<name>[A-Za-z0-9_${}.:+-]*)\s*\(\s*\)\s*\{\s*$")
-DEF_RE = re.compile(r"^def\s+\w+\s*\(")
+DEF_RE = re.compile(r"^def\s+(?P<name>\w+)\s*\(")
+# DataSmart calls that change the recipe's data. In python a rule cannot read
+# (a function, a def, inline ${@...}) each one must name its variable as one
+# plain string literal, recorded in Recipe.py_writes; any other form (a
+# computed name, an alias of the method) stops the check.
+PY_WRITE = re.compile(r"\b(setVar|setVarFlag|setVarFlags|appendVar|appendVarFlag|prependVar|"
+                      r"prependVarFlag|delVar|delVarFlag|delVarFlags|renameVar|expandVarref)\b")
+PY_WRITE_LITERAL = re.compile(r"\s*\(\s*(?P<q>[\"'])(?P<var>[A-Za-z0-9_-]+)(?::[A-Za-z0-9_:-]+)?(?P=q)\s*[,)]")
+# Python that reaches the data, or other code, by a name built at run time.
+PY_DYNAMIC = re.compile(r"\b(getattr|setattr|delattr|exec|eval|compile|__import__|importlib|globals|locals|"
+                        r"vars|exec_flat_python_func|better_exec|better_eval)\b|\b__\w+__\b|\.dict\b")
+PY_IMPORT = re.compile(r"^\s*(?:from\s+(?P<from>[\w.]+)\s+import\b|import\s+(?P<names>[\w., \t]+))", re.M)
 DIRECTIVE_RE = re.compile(
     r"^(inherit|inherit_defer|addtask|deltask|addhandler|EXPORT_FUNCTIONS|export|addpylib)\b")
 # The most files one recipe may load through require/include: a chain that
@@ -130,6 +141,7 @@ class Recipe:
         self.infos = []  # (check, detail)
         self.parsed = []
         self.loads = 0
+        self.py_writes = []  # (variable, where, what): literal names python writes
 
     def where(self, path, line):
         return f"{os.path.relpath(path, self.layer)}:{line}"
@@ -204,15 +216,19 @@ def parse_file(recipe, path, active, where_from=None):
             i += 1
             if "python" in func.group("kw").split():
                 name = func.group("name") or "()"
-                hit = PY_WATCH.search("\n".join(body))
-                if hit:
-                    raise Unreadable(where, f"python function {name} names {hit.group(0)}; the check cannot read what it does")
+                check_python(recipe, "\n".join(body), where, f"python function {name}")
                 recipe.infos.append(("parse", f"python function {name} at {where} not read (it names no variable a rule reads)"))
             continue
         if DEF_RE.match(line):
+            # A def is a helper any python in the recipe may call: its body
+            # gets the same checks as a python function's.
+            body = [line]
             while i < len(lines) and (not lines[i][1].strip() or lines[i][1][0] in " \t"):
+                body.append(lines[i][1])
                 i += 1
-            recipe.infos.append(("parse", f"python def at {where} not read"))
+            name = DEF_RE.match(line).group("name")
+            check_python(recipe, "\n".join(body), where, f"python def {name}")
+            recipe.infos.append(("parse", f"python def {name} at {where} not read (it names no variable a rule reads)"))
             continue
         req = REQUIRE_RE.match(stripped)
         if req:
@@ -263,6 +279,7 @@ def parse_file(recipe, path, active, where_from=None):
             if (strict or LICENCE_VAR.match(var)) and "${@" in value:
                 raise Unreadable(where, f"inline python ${{@...}} in {var}")
             if "${@" in value:
+                check_python(recipe, value, where, f"inline python in {var}")
                 recipe.infos.append(("parse", f"${{@...}} in {var} at {where} not read (no rule reads {var})"))
             if LICENCE_VAR.match(var) and overrides not in ([], ["append"], ["prepend"]) and not recipe.is_append:
                 # A conditional LICENSE (or LIC_FILES_CHKSUM) replaces the
@@ -277,6 +294,8 @@ def parse_file(recipe, path, active, where_from=None):
         if directive:
             if directive.group(1) in ("inherit", "inherit_defer"):
                 check_inherit(recipe, stripped.split()[1:], where)
+            if directive.group(1) == "addpylib":
+                raise Unreadable(where, "addpylib: the check reads no python library")
             continue
         raise Unreadable(where, f"a line the check cannot read: {stripped[:80]}")
 
@@ -293,6 +312,35 @@ def check_inherit(recipe, classes, where):
                 raise Unreadable(where, f"inherit {name}: {d}/{name}.bbclass is in this layer and the check reads no class")
 
 
+def check_python(recipe, text, where, what):
+    """Stops the check on python whose effect on what a rule reads it cannot
+    establish: python that names a variable a rule reads (PY_WATCH), changes
+    the data through a name other than one plain string literal, reaches the
+    data or other code by a name built at run time (PY_DYNAMIC), or imports a
+    module from this layer's lib/ (OE-core puts every layer's lib/ on the
+    python path), which the check does not read. The literal names it writes
+    are recorded: one a checked value reaches stops the check later
+    (reject_override)."""
+    hit = PY_WATCH.search(text)
+    if hit:
+        raise Unreadable(where, f"{what} names {hit.group(0)}; the check cannot read what it does")
+    hit = PY_DYNAMIC.search(text)
+    if hit:
+        raise Unreadable(where, f"{what} uses {hit.group(0)}; the check cannot tell what it reaches")
+    for call in PY_WRITE.finditer(text):
+        lit = PY_WRITE_LITERAL.match(text, call.end())
+        if call.group(1) in ("renameVar", "expandVarref") or not lit:
+            raise Unreadable(where, f"{what} calls {call.group(1)} on a variable the check cannot name")
+        recipe.py_writes.append((lit.group("var"), where, what))
+    for imp in PY_IMPORT.finditer(text):
+        names = [imp.group("from")] if imp.group("from") else imp.group("names").split(",")
+        for name in names:
+            top = name.strip().split()[0].split(".")[0] if name.strip() else ""
+            lib = os.path.join(recipe.layer, "lib", top)
+            if top and (os.path.isdir(lib) or os.path.isfile(lib + ".py")):
+                raise Unreadable(where, f"{what} imports {top} from the layer's lib/; the check reads no python library")
+
+
 class Prefix:
     """The recipe as BitBake sees it at one assignment: only the assignments
     before it, for := (immediate expansion)."""
@@ -301,6 +349,8 @@ class Prefix:
         self.names = recipe.names
         self.infos = recipe.infos
         self.assigns = recipe.assigns[:upto]
+        # Python runs after the parse; a write it makes anywhere is kept.
+        self.py_writes = recipe.py_writes
 
 
 def immediate(recipe, idx, a, context):
@@ -422,6 +472,10 @@ def reject_override(recipe, var, where, context):
         if a.var == var and a.flag is None and a.op != "unset" and a.overrides not in ([], ["append"], ["prepend"]):
             raise Unreadable(a.where, f"{var}:{':'.join(a.overrides)}: {var} reaches {context} (at {where}) "
                                       f"and the check reads no override or :remove of it")
+    for name, at, what in recipe.py_writes:
+        if name == var:
+            raise Unreadable(at, f"{what} changes {var}, which reaches {context} (at {where}); "
+                                 f"the check runs no python")
 
 
 def expand(recipe, text, where, context, depth=0, unexpanded=None):

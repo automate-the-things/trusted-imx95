@@ -477,6 +477,63 @@ checker "$L"
 check "more require/include loads than the check reads exits 2" 2 \
 	"cannot read $XKD/" "more than 512 require/include loads in all; the check reads no more"
 
+# Python helpers: a def any python in the recipe may call gets the checks a
+# python function gets; python whose effect cannot be established stops the
+# check, never passes.
+L=$(fresh py-def-srcrev)
+printf '%s\n' "SRCREV = \"$HEXPIN\"" 'def select_revision(d):' "    d.setVar('SRCREV', 'main')" '' \
+	'python () {' '    select_revision(d)' '}' >>"$L/$XK"
+checker "$L"
+check "a def that sets SRCREV = main, called from anonymous python after a pinned SRCREV, exits 2: git-pin never passes" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'def select_revision'): python def select_revision names SRCREV; the check cannot read what it does"
+[[ $OUT == *"PASS git-pin"* ]] && fail "a def that sets SRCREV: git-pin passed" "$OUT"
+L=$(fresh py-def-helper-var)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' "PIN = \"$HEXPIN\"" 'SRCREV = "${PIN}"' 'def pick(d):' "    d.setVar('PIN', 'main')" '' \
+	'python () {' '    pick(d)' '}' >>"$L/$XK"
+checker "$L"
+check "a def that sets a helper variable SRCREV expands exits 2" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'def pick'): python def pick changes PIN, which reaches SRCREV (at $XK:" \
+	"the check runs no python"
+L=$(fresh py-anon-helper-var)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' "PIN = \"$HEXPIN\"" 'SRCREV = "${PIN}"' 'python () {' "    d.setVar('PIN', 'main')" '}' >>"$L/$XK"
+checker "$L"
+check "anonymous python that sets a helper variable SRCREV expands exits 2" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'python () {'): python function () changes PIN, which reaches SRCREV"
+L=$(fresh py-def-computed-name)
+printf '%s\n' 'def pick(d):' "    d.setVar('SRC' + 'REV', 'main')" '' 'python () {' '    pick(d)' '}' >>"$L/$XK"
+checker "$L"
+check "a def that sets a variable by a computed name exits 2" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'def pick'): python def pick calls setVar on a variable the check cannot name"
+L=$(fresh py-def-getattr)
+printf '%s\n' 'def pick(d):' "    getattr(d, 'set' + 'Var')('SRC' + 'REV', 'main')" '' 'python () {' '    pick(d)' '}' >>"$L/$XK"
+checker "$L"
+check "a def that reaches the data through getattr exits 2" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'def pick'): python def pick uses getattr; the check cannot tell what it reaches"
+L=$(fresh py-layer-lib)
+mkdir -p "$L/lib"
+: >"$L/lib/revpick.py"
+printf '%s\n' 'python () {' '    import revpick' '    revpick.pick(d)' '}' >>"$L/$XK"
+checker "$L"
+check "anonymous python importing a module from the layer's lib/ exits 2" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'python () {'): python function () imports revpick from the layer's lib/"
+L=$(fresh py-addpylib)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' 'addpylib ${LAYERDIR}/lib revpick' >>"$L/conf/layer.conf"
+checker "$L"
+check "addpylib in layer.conf exits 2" 2 "cannot read conf/layer.conf:" "addpylib: the check reads no python library"
+L=$(fresh py-inline-helper-var)
+# shellcheck disable=SC2016 # bitbake variables, literal
+printf '%s\n' "PIN = \"$HEXPIN\"" 'SRCREV = "${PIN}"' "EXTRA_X = \"\${@d.setVar('PIN', 'main') or ''}\"" >>"$L/$XK"
+checker "$L"
+check "inline python in an unread variable that sets a helper SRCREV expands exits 2" 2 \
+	"cannot read $XK:$(line_of "$L/$XK" 'EXTRA_X'): inline python in EXTRA_X changes PIN, which reaches SRCREV"
+L=$(fresh py-def-unrelated)
+printf '%s\n' 'def add_dep(d):' "    d.appendVar('DEPENDS', ' zlib')" '' 'python () {' '    add_dep(d)' '}' >>"$L/$XK"
+checker "$L"
+check "a def that appends to a variable no checked value reaches still passes" 0 "PASS git-pin $XK: " "SUMMARY $SUM: PASS"
+
 # The same through SRC_URI: an override hides an http:// URL behind a helper.
 L=$(fresh helper-override-url)
 # shellcheck disable=SC2016 # bitbake variables, literal
