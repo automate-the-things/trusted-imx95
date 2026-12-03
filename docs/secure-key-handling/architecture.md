@@ -181,8 +181,18 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
   enrolled from a compromised Linux side belongs to the attacker.
 - The enclave counter does not anchor the audit chain unless the chain head is committed atomically with the key-store
   update.
-- Each record is written and flushed before the chain head moves. After a power cut, a structurally incomplete last
-  frame is dropped and logged, not reported as tampering; every complete frame must pass its tag and chain checks.
+- Each record is written and flushed before the chain head moves. On recovery, before anything is appended,
+  the chain is verified from a trusted starting point through the protected head. The trusted starting point is
+  the genesis record, or a checkpoint kept in the same rollback-protected store as the head. A checkpoint that Linux
+  can write is not a trusted starting point. Every frame up to the head has its tag, sequence number and link to the
+  frame before checked. The frame at the head's sequence number must hash to the head's value; matching only the
+  last committed record is not enough.
+- A structurally incomplete frame at or before the protected head is tampering, and so is a frame that fails its
+  tag, a broken link or sequence, a hash that does not match the head, or a log that ends before the head.
+- Only a structurally incomplete final frame after the verified committed head may be dropped as a torn append, and
+  only if its bytes are shorter than one maximum-size frame; it is logged, not reported as tampering. Every complete
+  frame after the head must still pass its tag and chain checks. A tail longer than the configured batch size is
+  tampering.
 - If the trail cannot be written, the device refuses to sign.
 - IMA measurement is not attested on this board, and the trail makes no claim from it.
 
