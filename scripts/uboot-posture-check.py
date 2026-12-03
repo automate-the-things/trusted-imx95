@@ -255,7 +255,7 @@ def bootcommand_state(text):
         return "OPEN"
     if any(w[0] == "run" or "$" in w[0] for w in cmds) or unsupported(text):
         return "UNKNOWN"
-    return "CLOSED" if hits and past is None else "UNKNOWN"
+    return "CLOSED" if hits and ends(past) else "UNKNOWN"
 
 
 # ---- the default environment -------------------------------------------
@@ -826,13 +826,60 @@ def handoff(plain, env):
     return False
 
 
+class Failed:
+    """The run-past state after an authentication (auth_cntr, or a
+    booti/bootz/bootm of ${cntr_addr}): only its failure runs past it, and
+    what runs there is walked like any other command. `cert` is the
+    certainty of running past, as for a plain state."""
+
+    __slots__ = ("cert",)
+
+    def __init__(self, cert):
+        self.cert = bool(cert)
+
+    def __eq__(self, other):
+        return isinstance(other, Failed) and other.cert == self.cert
+
+    def __hash__(self):
+        return hash(("Failed", self.cert))
+
+    def __repr__(self):
+        return f"Failed({self.cert})"
+
+
+def certainty(p):
+    """The certainty of a run-past state that is not None."""
+    return p.cert if isinstance(p, Failed) else p
+
+
+def holds(p, cert):
+    """State `p` with certainty `cert` added; a Failed state stays one."""
+    if isinstance(p, Failed):
+        return Failed(p.cert and cert)
+    return p and cert
+
+
+def after_failure(p):
+    """State `p` reached only after an authentication failed."""
+    return p if p is None else Failed(certainty(p))
+
+
+def ends(past):
+    """True when no alternative runs past the boot command, but after an
+    authentication failed (U-Boot then stops at its prompt)."""
+    return past is None or (isinstance(past, Failed) and past.cert)
+
+
 def merge(a, b):
-    """Two run-past states: None (no alternative runs past) or the certainty."""
+    """Two run-past states: None (no alternative runs past), Failed (only
+    after an authentication failed), or the certainty."""
     if a is None:
         return b
     if b is None:
         return a
-    return a and b
+    if isinstance(a, Failed) and isinstance(b, Failed):
+        return Failed(a.cert and b.cert)
+    return certainty(a) and certainty(b)
 
 
 def first_path(name, env, chain, seen, certain=True):
@@ -850,7 +897,8 @@ def first_path(name, env, chain, seen, certain=True):
         if value is None:
             p, e = False, env
         else:
-            h, p, e = first_path_text(value, env, chain + [name], seen | {name}, certain and cert)
+            h, p, e = first_path_text(value, env, chain + [name], seen | {name},
+                                      holds(certain, cert))
             hits += h
         if p is not None:
             past, out = merge(past, p), env_merge(out, e)
@@ -955,7 +1003,13 @@ def walk_command(seg, env, chain, seen, past):
     a `run` target, that is an expansion nothing resolves, an abbreviation
     of a hand-off, run or setter, or a menu may run anything: the walk runs
     past it, uncertain, and no variable is known after it. boot and bootd
-    run bootcmd."""
+    run bootcmd. An authentication is no hand-off: it may fail and return,
+    so the walk runs past it in a Failed state, and a fallback after it
+    (||, ;, an else, the next run target) is walked; past a Failed state
+    every command stays in one."""
+    if isinstance(past, Failed):
+        hits, p, e = walk_command(seg, env, chain, seen, past.cert)
+        return hits, after_failure(p), e
     hits, nxt, out = [], None, None
     for s, cert, alias in expand_head(seg, env, seen):
         cert = past and cert
@@ -969,7 +1023,7 @@ def walk_command(seg, env, chain, seen, past):
             pass
         elif authenticates(plain):
             hits.append(("ahab", s, chain, cert))
-            p = None
+            p = Failed(cert)
         elif handoff(plain, e):
             hits.append(("unauth", plain[0], chain, cert))
             p = None
@@ -1134,7 +1188,7 @@ def env_items_read(env, look):
         got = ("ahab-first" if kind == "ahab" else cmd + "-first") + "(" + ">".join(chain) + ")"
         if unauth:
             state = "OPEN"
-        elif past is None and all(h[3] for h in hits):
+        elif ends(past) and all(h[3] for h in hits):
             state = "CLOSED"
         else:
             state = "UNKNOWN"
