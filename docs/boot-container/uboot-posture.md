@@ -145,12 +145,17 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    backslash quotes the next character, inside double quotes too. `!`, `{ }`
    and `( )` groups run their commands in order. `if`/`elif`/`else`,
    `while`/`until` and `for` are parsed into a tree and every branch is walked: a path
-   ends at its first AHAB or unauthenticated boot command, or at `reset` or
+   ends at its first unauthenticated boot command, or at `reset` or
    `poweroff`; an `if` without `else` also continues past its last condition,
    and a loop continues past each test of its condition (a `for` list may be
    empty, so a `for` body may not run at all); a loop body is walked again
    with the values its last pass set, the `for` variable holding each word
-   of its list. Syntax the walk does not follow (`case`, `select`, function
+   of its list. An authentication (`auth_cntr`, or `booti`, `bootz` or
+   `bootm` of `${cntr_addr}`) may fail and return, so the path also goes on
+   past it: whatever its failure reaches (after `||` or `;`, an `else`, a
+   loop, the next `run` target or the command after `run`) is walked, and an
+   unauthenticated boot there makes the item OPEN; a path that ends after a
+   failed authentication boots nothing. Syntax the walk does not follow (`case`, `select`, function
    definitions, `break`, `continue`, `[[`, a single `|` or `&`, backtick
    substitution) leaves every later hit uncertain and every variable
    unknown, so the item is never CLOSED. An unauthenticated boot command is
@@ -176,8 +181,10 @@ FRDM Pro one in 115 symbols; the two defconfigs differ in 46 lines.
    `#include` is read where it stands, so a `+=` in it appends to the value set
    before it, and under an unresolved `#if` everything it sets is uncertain.
    `env:bootcmd-order` is OPEN when any path reaches an unauthenticated command
-   first, and CLOSED only when the AHAB path is reached, every path ends at it
-   or at `reset` or `poweroff`, and nothing on the way was uncertain.
+   first, including after an authentication failed, and CLOSED only when the
+   AHAB path is reached, every path ends at it, after its failure with no
+   unauthenticated boot, or at `reset` or `poweroff`, and nothing on the way
+   was uncertain.
    `BOOTCOMMAND` read from the `.config` alone is OPEN when it names an
    unauthenticated command or a `booti`, `bootz` or `bootm` not on
    `${cntr_addr}`; UNKNOWN when it has a `run` target or a `${var}` command

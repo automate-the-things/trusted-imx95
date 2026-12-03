@@ -409,6 +409,44 @@ for w in 'sourc ${loadaddr}' 'bootmenu' 'boot' 'fdt get value next /chosen cmd; 
 	check "env: '$w' may run anything, never CLOSED, --strict exits 1" 1 \
 		"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
 done
+# An authentication may fail and return: what runs after its failure is
+# walked, so a fallback to an unauthenticated boot is OPEN.
+for w in 'auth_cntr ${cntr_addr} || source ${loadaddr}' \
+	'auth_cntr ${cntr_addr}; source ${loadaddr}' \
+	'auth_cntr ${cntr_addr} && booti ${cntr_addr} || source ${loadaddr}' \
+	'booti ${cntr_addr} || source ${loadaddr}' \
+	'bootm ${cntr_addr}; source ${loadaddr}' \
+	'if auth_cntr ${cntr_addr}; then echo ok; else source ${loadaddr}; fi' \
+	'if auth_cntr ${cntr_addr}; then echo ok; fi; source ${loadaddr}' \
+	'until auth_cntr ${cntr_addr}; do source ${loadaddr}; done' \
+	'while auth_cntr ${cntr_addr}; do echo ok; done; source ${loadaddr}' \
+	'run a; source ${loadaddr}' 'run a fb' 'run a; run fb'; do
+	fx authfail.env 'sec_boot=yes' 'a=auth_cntr ${cntr_addr}' 'fb=source ${loadaddr}' \
+		"bootcmd=$w"
+	run python3 "$CHK" --strict --env "$T/authfail.env" "$T/closed.config"
+	check "env: '$w' falls back past a failed authentication, OPEN" 1 \
+		"OPEN env:bootcmd-order got=source-first(bootcmd"
+done
+fx authfail_raw.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr} || booti ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/authfail_raw.env" "$T/closed.config"
+check "env: a raw booti after a failed auth_cntr is OPEN" 1 \
+	"OPEN env:bootcmd-order got=booti-first(bootcmd)" "OPEN env:raw-boot got=bootcmd want=none"
+fx authfail_unsure.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr} || run ${x}'
+run python3 "$CHK" --strict --env "$T/authfail_unsure.env" "$T/closed.config"
+check "env: a value not followed after a failed auth_cntr is UNKNOWN" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+for w in 'auth_cntr ${cntr_addr} || echo failed' 'auth_cntr ${cntr_addr} && booti ${cntr_addr}' \
+	'run a b' 'if auth_cntr ${cntr_addr}; then booti ${cntr_addr}; else echo failed; fi'; do
+	fx authfail_safe.env 'sec_boot=yes' 'a=auth_cntr ${cntr_addr}' 'b=echo failed' "bootcmd=$w"
+	run python3 "$CHK" --strict --env "$T/authfail_safe.env" "$T/closed.config"
+	check "env: '$w' boots nothing unauthenticated after a failed auth, CLOSED" 0 \
+		"CLOSED env:bootcmd-order got=ahab-first(bootcmd"
+done
+fx authfail.config "${CLOSED_LINES[@]}" 'CONFIG_BOOTCOMMAND="auth_cntr ${cntr_addr} || run fb"'
+fx authfail_cfg.env 'sec_boot=yes' 'fb=source ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/authfail_cfg.env" "$T/authfail.config"
+check "env: CONFIG_BOOTCOMMAND falling back to a run of source after auth_cntr is OPEN" 1 \
+	"OPEN env:bootcmd-order got=source-first(CONFIG_BOOTCOMMAND>fb)"
 # env:raw-boot reads every value with each run-time assignment any variable
 # makes; a command name whose value is not followed is UNKNOWN.
 fx raw_runtime.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'kboot=booti' \
