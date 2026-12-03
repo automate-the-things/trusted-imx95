@@ -239,6 +239,27 @@ check "owner: pd=all then api=none revokes the AP-NS grant and fails" 1 "pd-map:
 cfg_edit '$a\PD_NETC api=none, pd=all'
 pdc
 check "owner: api=none then pd=all keeps the AP-NS grant and passes" 0 "pd-map: OK"
+# A define is expanded inside a key=value token, as configtool does.
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\NO_PD: none\nPD_NETC pd=NO_PD'
+pdc
+check "owner: pd=NO_PD with NO_PD: none revokes the AP-NS grant and fails" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\NO_PD: X_PD\nX_PD: none\nPD_NETC pd=NO_PD'
+pdc
+check "owner: a define inside a value expands again and revokes the grant" 1 "pd-map: OWNER PD_NETC is AP-NS in the map, but fake.cfg gives it to no agent (SM)"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\GRANT: all\nPD_NETC pd=GRANT'
+pdc
+check "owner: pd= a define that expands to all keeps the grant and passes" 0 "pd-map: OK"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\PD_NETC pd=NO_PD'
+pdc
+check "owner: a pd= value that is no permission is not read as a grant" 1 "'NO_PD' as a pd= or api= value is not a permission"
+# shellcheck disable=SC2016 # the $ is sed's last-line address
+cfg_edit '$a\LOOP: pd=LOOP\nPD_NETC LOOP'
+pdc
+check "owner: a define that never stops expanding is not read" 1 "never stops expanding"
 # A slice an included file gives an agent needs a row too.
 printf 'PD_FOO OWNER\n' >"$t/cfg/extra.cfg"
 # shellcheck disable=SC2016 # the $ is sed's last-line address

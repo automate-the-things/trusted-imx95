@@ -39,7 +39,9 @@
 #   - a line of an SCMI_AGENT block (up to the next SCMI_AGENT or LM line)
 #     whose expansion holds pd=<p>, or else api=<p>, with <p> not none, gives
 #     that agent every PD_x of the expansion: the agent's SCMI power-domain
-#     rights;
+#     rights. A define is replaced wherever its name stands as a whole word,
+#     inside key=value tokens too (pd=NO_PD), and a pd=/api= value that is
+#     not a permission after that stops the check;
 #   - a `PD_x ... start=/stop=` line of an LM block (the LM powers x when it
 #     starts or stops) gives x to the LM's first SCMI agent, if it has one;
 #   - a slice no agent gets is SM's, and a slice two agents get fails.
@@ -172,20 +174,34 @@ cfg_lines() {
 	done <"$f"
 }
 
-# expand <word>: appends the word, or what its define expands to, to exp[].
-declare -A defs=() busy=()
+# expand_line <words...>: sets exp[] to the words with every define replaced
+# wherever its name stands as a whole word, inside key=value tokens too
+# (pd=NO_PD), again and again until nothing changes: configtool's
+# do_substitutions. A define that never stops expanding stops the check.
+declare -A defs=()
 exp=()
-expand() {
-	local t=$1 w -
+expand_line() {
+	local s=" $* " out rest name changed n=0 -
 	set -f
-	if [ -n "${defs[$t]+set}" ] && [ -z "${busy[$t]+set}" ]; then
-		busy[$t]=1
-		# shellcheck disable=SC2086 # split on blanks; globbing is off (set -f)
-		for w in ${defs[$t]}; do expand "$w"; done
-		unset 'busy[$t]'
-	else
-		exp+=("$t")
-	fi
+	while :; do
+		out="" rest=$s changed=0
+		while [[ $rest =~ ^([^A-Za-z0-9_]*)([A-Za-z0-9_]+)(.*)$ ]]; do
+			out+=${BASH_REMATCH[1]}
+			name=${BASH_REMATCH[2]}
+			rest=${BASH_REMATCH[3]}
+			if [ -n "${defs[$name]+set}" ]; then
+				out+=${defs[$name]}
+				changed=1
+			else
+				out+=$name
+			fi
+		done
+		s=$out$rest
+		[ "$changed" = 1 ] || break
+		n=$((n + 1))
+		[ "$n" -le 32 ] || die "a define in '$*' never stops expanding: the owners are not established"
+	done
+	read -ra exp <<<"$s"
 }
 
 # cfg_owners <cfg>: fills cfg_owner[PD_x] with the agents the cfg gives the
@@ -241,8 +257,7 @@ cfg_owners() {
 			done
 		fi
 		[ -n "$agent" ] || continue
-		exp=()
-		for x in "${w[@]}"; do expand "$x"; done
+		expand_line "${w[@]}"
 		# api= sets every protocol's permission, pd= the power domain one;
 		# configtool expands them in token order and the later one wins.
 		p=""
@@ -251,6 +266,12 @@ cfg_owners() {
 			pd=* | api=*) p=${x#*=} ;;
 			esac
 		done
+		# A value that is not a permission (an undefined name, a define that
+		# expands to something else) is not read as a grant or a revocation.
+		case $p in
+		"" | none | notify | get | set | priv | all) ;;
+		*) die "${1##*/}: '$p' as a pd= or api= value is not a permission: the owners are not established" ;;
+		esac
 		# A later none revokes an earlier grant (later assignment wins).
 		if [ -n "$p" ] && [ "$p" = none ]; then
 			for x in "${exp[@]}"; do
