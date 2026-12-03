@@ -1208,17 +1208,33 @@ def wide_env(env):
     return env_reload(wide)
 
 
+def bare_alias(value):
+    """True when a value is one literal command word naming a raw boot or
+    jump command (kboot=booti, kboot=go.l): an alias that boots nothing
+    itself. A value with any argument (booti.x ${loadaddr}), more than one
+    command, or syntax the walk does not follow is not an alias."""
+    if unsupported(value):
+        return False
+    segs = split_commands(value)
+    if len(segs) != 1:
+        return False
+    words = shell_words(segs[0])
+    return (len(words) == 1 and not words[0][1]
+            and cmd_name(words[0][0]) in RAW_BOOT_CMDS + JUMP_CMDS)
+
+
 def raw_boots(env):
     """(raw, unknown): the variables that, in any value they may hold at run
     time (wide_env), start code with no AHAB check, and the others with a
     command name whose value is not followed. A value that is the bare
-    command (an alias such as kboot=booti) boots nothing itself; the
-    variables that use it are listed."""
+    command (an alias such as kboot=booti or kboot=go.l, bare_alias) boots
+    nothing itself; the variables that use it are listed. A value with
+    arguments (rescue=booti.x ${loadaddr}) is read as any other."""
     wide = wide_env(env)
     raw, unknown = [], []
     for name in sorted(n for n in wide if n not in (ANY_VAR, UNSET_EMPTY)):
         states = {raw_boot_in(v, wide) for v, _c in wide[name][2]
-                  if v is not None and cmd_name(v.strip()) not in RAW_BOOT_CMDS + JUMP_CMDS}
+                  if v is not None and not bare_alias(v)}
         if "raw" in states:
             raw.append(name)
         elif "unknown" in states:
