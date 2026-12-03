@@ -191,6 +191,33 @@ for mut in muts:
         elif arg == "match-no":
             f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
               b"Match User guest\n  PasswordAuthentication no\n  X11Forwarding no\n")
+        elif arg == "include-twice":
+            # The first inclusion cannot override the global no; the second,
+            # inside a Match block, enables passwords for guest.
+            f("etc/ssh/allow.conf", b"PasswordAuthentication yes\n")
+            f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+              b"Include allow.conf\nMatch User guest\n  Include allow.conf\n")
+        elif arg == "include-match-scope":
+            # A Match in an included file ends with that file: the UsePAM
+            # after the Include is global.
+            d("etc/ssh/sshd_config.d")
+            f("etc/ssh/sshd_config.d/10-m.conf", b"Match User guest\n  PasswordAuthentication no\n")
+            f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication yes\n"
+              b"Include sshd_config.d/*.conf\nUsePAM yes\n")
+        elif arg == "include-loop":
+            f("etc/ssh/loop.conf", b"Include loop.conf\n")
+            f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+              b"Include loop.conf\n")
+        elif arg == "include-tilde":
+            f("etc/ssh/sshd_config", b"Include ~/pw.conf\nPasswordAuthentication no\n"
+              b"KbdInteractiveAuthentication no\n")
+        elif arg == "include-many":
+            # Each file includes the next twice: 2^13 inclusions in all.
+            for i in range(13):
+                f(f"etc/ssh/n{i}.conf", f"Include n{i + 1}.conf\nInclude n{i + 1}.conf\n".encode())
+            f("etc/ssh/n13.conf", b"# end\n")
+            f("etc/ssh/sshd_config", b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+              b"Include n0.conf\n")
     elif name == "xkmsd-enabled":
         ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
     elif name == "unit-differs":
@@ -468,6 +495,24 @@ mk sshd-match-no.tar sshd=match-no
 audit --tar "$TMP_ROOT/sshd-match-no.tar"
 check "a Match block keeping passwords off passes" 0 "INFO sshd: /etc/ssh/sshd_config line 3: Match blocks are not evaluated" \
 	"PASS sshd: sshd accepts no password"
+mk sshd-include-twice.tar sshd=include-twice
+audit --tar "$TMP_ROOT/sshd-include-twice.tar"
+check "a file included again inside a Match block is read again there and its yes fails" 1 \
+	"FAIL sshd: /etc/ssh/allow.conf line 1: PasswordAuthentication yes in the Match block of /etc/ssh/sshd_config line 4"
+mk sshd-include-match-scope.tar sshd=include-match-scope
+audit --tar "$TMP_ROOT/sshd-include-match-scope.tar"
+check "a Match in an included file ends with that file" 1 \
+	"FAIL sshd: KbdInteractiveAuthentication yes with UsePAM yes: password login through PAM is permitted"
+mk sshd-include-loop.tar sshd=include-loop
+audit --tar "$TMP_ROOT/sshd-include-loop.tar"
+check "a file that includes itself fails" 1 "FAIL sshd: /etc/ssh/loop.conf: includes itself (an Include loop)"
+mk sshd-include-tilde.tar sshd=include-tilde
+audit --tar "$TMP_ROOT/sshd-include-tilde.tar"
+check "an Include path starting with ~ fails" 1 \
+	"FAIL sshd: /etc/ssh/sshd_config line 1: an Include path starting with ~ is not resolved"
+mk sshd-include-many.tar sshd=include-many
+audit --tar "$TMP_ROOT/sshd-include-many.tar"
+check "more inclusions than the audit reads fails" 1 "inclusions in all; the options of the rest are unknown"
 # Option values sshd refuses are named by the literal (unsupported) only,
 # globally and in a Match block: the run-time marker MARK is never printed.
 mk sshd-marker.tar "sshd-marker=$MARK"

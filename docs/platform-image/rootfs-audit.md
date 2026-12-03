@@ -72,7 +72,11 @@ space, a tab or one `=`; arguments are split on spaces and tabs with `''` and
 where it stands, quoted or not (relative paths under `/etc/ssh`), as glob(3)
 expands it: one directory per component, links followed, a wildcard never
 matching a `/` or a leading dot, matches in sorted order, nesting at most
-16 deep. Only files under `/etc/ssh`, and `.conf` files elsewhere, of at most
+16 deep. A file is read again at every `Include` that names it, in the
+context of that `Include`: one inside a `Match` block belongs to the block,
+and a `Match` ends with the file it stands in. A file that includes itself,
+an `Include` path starting with `~`, and more than 4096 inclusions in all
+fail. Only files under `/etc/ssh`, and `.conf` files elsewhere, of at most
 1 MiB are read: any other included file, or a larger one, fails. An option not set takes OpenSSH's default
 (`PasswordAuthentication yes`, `PermitRootLogin prohibit-password`,
 `KbdInteractiveAuthentication yes`, `UsePAM no`). Only an explicit `no`
