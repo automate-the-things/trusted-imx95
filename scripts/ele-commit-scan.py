@@ -71,6 +71,14 @@ C_LIKE = (".c", ".h", ".cc", ".cpp", ".go", ".rs")
 SCRIPT_LOADERS = ("source", "sysboot", "pxe")
 KEYWORDS = ("if", "then", "else", "elif", "fi", "do", "done", "while",
             "until", "!")
+# Shell forms the scan does not model: reserved words at a command's start,
+# and characters that open a group, a subshell or a function body.
+RESERVED = ("case", "esac", "function", "select", "in")
+GROUP = "{}()"
+GROUP_WORDS = tuple(GROUP)
+BLANKS = " \t"
+# Characters a backslash escapes inside double quotes.
+DQ_ESCAPES = "$\"\\`"
 # env subcommands that replace variables wholesale, that only read, and that
 # set one named variable to a value the scan does not follow.
 ENV_RELOADS = ("import", "default", "load", "select")
@@ -105,7 +113,6 @@ ATTR_END_RE = re.compile(r"\s(__[A-Za-z0-9_]*)\s*$")
 TAG_RE = re.compile(r"\b(enum|struct|union)\s+$")
 INCLUDE_RE = re.compile(r'#\s*include\s*[<"]([^>"]+)[>"]')
 ASSIGN_RE = re.compile(r"([A-Za-z0-9_.:/@-]+)(\+?)=(.*)$")
-WORD_RE = re.compile(r'"(?:\\.|[^"\\])*"?|\'[^\']*\'?|[^\s"\']+(?:"(?:\\.|[^"\\])*"?)?')
 VAR_RE = re.compile(r"\$\{([A-Za-z0-9_.:@-]+)\}|\$([A-Za-z0-9_]+)")
 CONFIG_RE = re.compile(r'(CONFIG_[A-Z0-9_]+)="((?:\\.|[^"\\])*)"')
 
@@ -433,6 +440,10 @@ def read_env(path, uboot, env, findings, depth=0):
             if m:
                 read_include(m.group(1), path, line, label, uboot, env,
                              findings, depth)
+            elif any(COMMAND_RE.search(t) for t, _ in parts):
+                # A macro the preprocessor can expand into any value.
+                findings.append(("UNKNOWN", COMMAND, label, line,
+                                 "(in a preprocessor directive)"))
             continue
         if first[:1] in (" ", "\t"):
             if cur is not None:
@@ -443,6 +454,9 @@ def read_env(path, uboot, env, findings, depth=0):
         m = ASSIGN_RE.match(first)
         if not m:
             cur = None
+            if any(COMMAND_RE.search(t) for t, _ in parts):
+                findings.append(("UNKNOWN", COMMAND, label, line,
+                                 "(line not parsed)"))
             continue
         name, plus, rest = m.groups()
         if plus and env.get(name):
@@ -468,56 +482,142 @@ def read_include(name, path, line, label, uboot, env, findings, depth):
     findings.append(("UNKNOWN", COMMAND, label, line, f"via #include<{name}>({why})"))
 
 
-def read_defconfig(path, uboot, env):
+def read_defconfig(path, uboot, env, findings):
+    """bootcmd and preboot from a defconfig's CONFIG_BOOTCOMMAND and
+    CONFIG_PREBOOT. Kconfig drops each backslash of a string value and keeps
+    the character after it. A line naming one of them whose value is not a
+    quoted string is UNKNOWN."""
     if not os.path.isfile(path):
         raise InputError(f"{path}: no such file")
     label = label_of(path, uboot)
     for n, text in enumerate(read_text(path).split("\n"), 1):
-        m = CONFIG_RE.match(text.strip())
+        line = text.strip()
+        m = CONFIG_RE.match(line)
         if m and m.group(1) in CONFIG_ENV:
-            value = re.sub(r"\\(.)", r"\1", m.group(2))
             a = Assign(label, n)
-            a.add(value, n)
+            a.add(re.sub(r"\\(.)", r"\1", m.group(2)), n)
             env.setdefault(CONFIG_ENV[m.group(1)], []).append(a)
+            continue
+        name = line.split("=", 1)[0]
+        if name in CONFIG_ENV and "=" in line:
+            findings.append(("UNKNOWN", COMMAND, label, n,
+                             f"via {CONFIG_ENV[name]}(value not parsed)"))
 
 
-def split_commands(text):
-    """(offset, command) pieces of a value, split at ; && || outside quotes."""
-    out, start, i, q, n = [], 0, 0, None, len(text)
+
+def lex(text):
+    """The commands of a value as hush reads them: a list of (words, syntax).
+
+    A command ends at ; && || or a newline outside quotes; a single | or &
+    (a pipe, a background job) ends one too. words are (offset, raw, text):
+    text is the word with quotes and backslashes removed as hush removes
+    them (ahab_\\commit and ahab_"commit" are ahab_commit). syntax is the
+    (offset, form) of each shell form the scan does not model: { } ( )
+    outside ${...} (a group, a subshell, a function definition), $(...) or
+    `...` (a command substitution), a pipe and a background job.
+    """
+    cmds, words, syntax = [], [], []
+    start, buf = None, []
+    i, n = 0, len(text)
+
+    def end_word(end):
+        nonlocal start, buf
+        if start is not None:
+            words.append((start, text[start:end], "".join(buf)))
+        start, buf = None, []
+
+    def end_command():
+        nonlocal words, syntax
+        cmds.append((words, syntax))
+        words, syntax = [], []
+
+    def dollar(k):
+        """Copy the expansion at text[k] ('$') into buf; the next offset."""
+        if text.startswith("${", k):
+            j = text.find("}", k + 2)
+            if j < 0:
+                syntax.append((k, "${"))
+                j = n - 1
+            buf.append(text[k:j + 1])
+            return j + 1
+        if text.startswith("$(", k):
+            syntax.append((k, "$("))
+        buf.append("$")
+        return k + 1
+
     while i < n:
         c = text[i]
-        if c == "\\":
-            i += 2
+        if c in BLANKS:
+            end_word(i)
+            i += 1
             continue
-        if q:
-            if c == q:
-                q = None
-        elif c in "\"'":
-            q = c
-        elif c == ";" or text.startswith("&&", i) or text.startswith("||", i):
-            out.append((start, text[start:i]))
-            i += 1 if c == ";" else 2
+        if c in "\n;" or text.startswith(("&&", "||"), i):
+            end_word(i)
+            end_command()
+            i += 1 if c in "\n;" else 2
+            continue
+        if c in "|&":
+            end_word(i)
+            syntax.append((i, c))
+            end_command()
+            i += 1
+            continue
+        if start is None:
             start = i
-            continue
-        i += 1
-    out.append((start, text[start:]))
-    return out
+        if c == "\\":
+            # An escaped newline joins lines; any other escaped character
+            # stands for itself.
+            if i + 1 < n and text[i + 1] != "\n":
+                buf.append(text[i + 1])
+            i += 2
+        elif c == "'":
+            j = text.find("'", i + 1)
+            j = n if j < 0 else j
+            buf.append(text[i + 1:j])
+            i = j + 1
+        elif c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                d = text[i]
+                if d == "\\" and i + 1 < n:
+                    e = text[i + 1]
+                    if e in DQ_ESCAPES:
+                        buf.append(e)
+                    elif e != "\n":
+                        buf.append(d + e)
+                    i += 2
+                    continue
+                if d == "$":
+                    i = dollar(i)
+                    continue
+                if d == "`":
+                    syntax.append((i, d))
+                buf.append(d)
+                i += 1
+            i += 1
+        elif c == "$":
+            i = dollar(i)
+        else:
+            if c in GROUP or c == "`":
+                syntax.append((i, c))
+            buf.append(c)
+            i += 1
+    end_word(n)
+    end_command()
+    return cmds
 
 
-def unquote(word):
-    return word.strip("\"'")
-
-
-def command_words(base, cmd):
-    """(offset, word) of one command, without leading keywords and hush
-    name=value local assignments; and the locals as (offset, name, value)."""
-    words = [(base + m.start(), m.group()) for m in WORD_RE.finditer(cmd)]
-    while words and unquote(words[0][1]) in KEYWORDS:
+def command_words(words):
+    """The words of one command from its name on, without leading keywords,
+    group words ({ } ( ) alone) and hush name=value local assignments; and
+    the locals as (offset, name, value)."""
+    words = list(words)
+    while words and (words[0][2] in KEYWORDS or words[0][2] in GROUP_WORDS):
         words.pop(0)
     local = []
-    while words and LOCAL_RE.fullmatch(words[0][1]):
-        m = LOCAL_RE.fullmatch(words[0][1])
-        local.append((words[0][0], m.group(1), unquote(m.group(2))))
+    while words and LOCAL_RE.fullmatch(words[0][2]):
+        m = LOCAL_RE.fullmatch(words[0][2])
+        local.append((words[0][0], m.group(1), m.group(2)))
         words.pop(0)
     return words, local
 
@@ -531,9 +631,8 @@ def abbreviates(name):
 
 def setter_events(w0, words, off0):
     """reload / unset events of one command that may write variables."""
-    args = [unquote(w) for _, w in words[1:]]
-    names = [(off, unquote(w)) for off, w in words[1:]
-             if not unquote(w).startswith("-")]
+    args = [t for _, _, t in words[1:]]
+    names = [(off, t) for off, _, t in words[1:] if not t.startswith("-")]
     head = w0.split(".")[0]
     if head == "env":
         sub = args[0].split(".", 1)[0] if args else ""
@@ -574,22 +673,27 @@ def analyse(text):
     the environment does not hold; boot: boot or bootd (runs bootcmd);
     cmdq: a command name the scan cannot establish (part expansion, or an
     abbreviation); reload: a command after which no variable is known (env
-    import and the like); unset: a variable set to a value not followed.
+    import and the like); unset: a variable set to a value not followed;
+    syntax: a shell form the scan does not model (one per command).
     """
     ev = []
-    for base, cmd in split_commands(text):
-        words, _ = command_words(base, cmd)
-        for off, w in words:
-            for m in VAR_RE.finditer(w):
+    for words, syntax in lex(text):
+        words, _ = command_words(words)
+        if not syntax and words and words[0][2] in RESERVED:
+            syntax = [(words[0][0], words[0][2])]
+        if syntax:
+            ev.append(("syntax", syntax[0][1], syntax[0][0]))
+        for off, raw, _ in words:
+            for m in VAR_RE.finditer(raw):
                 ev.append(("ref", m.group(1) or m.group(2), off))
-        if not words or unquote(words[0][1]) == "for":
+        if not words or words[0][2] == "for":
             continue
-        off0, w0 = words[0][0], unquote(words[0][1])
+        off0, w0 = words[0][0], words[0][2]
         if "$" not in w0:
             # U-Boot looks a command name up to its first dot
             # (ahab_commit.x runs ahab_commit).
             w0 = w0.split(".", 1)[0]
-        args = [unquote(w) for _, w in words[1:]]
+        args = [t for _, _, t in words[1:]]
         if w0 == COMMAND:
             ev.append(("hit", COMMAND, off0))
         elif VAR_RE.fullmatch(w0):
@@ -598,12 +702,12 @@ def analyse(text):
         elif "$" in w0 or abbreviates(w0):
             ev.append(("cmdq", w0, off0))
         elif w0 == "run":
-            for off, w in words[1:]:
-                m = VAR_RE.fullmatch(unquote(w))
+            for off, _, w in words[1:]:
+                m = VAR_RE.fullmatch(w)
                 if m:
                     ev.append(("runx", m.group(1) or m.group(2), off))
                 else:
-                    ev.append(("run", unquote(w), off))
+                    ev.append(("run", w, off))
         elif w0 in ("boot", "bootd"):
             ev.append(("boot", "bootcmd", off0))
         elif w0 in SCRIPT_LOADERS:
@@ -636,13 +740,13 @@ def setenv_values(env):
 
     while work:
         name, a = work.popleft()
-        for base, cmd in split_commands(a.value):
-            words, local = command_words(base, cmd)
+        for words, _ in lex(a.value):
+            words, local = command_words(words)
             for off, var, value in local:
                 b = Assign(a.label, a.loc(off), via=f"local in {name}")
                 b.add(value, b.first)
                 found(var, b)
-            w = [unquote(x) for _, x in words]
+            w = [t for _, _, t in words]
             head = w[0].split(".")[0] if w else ""
             if head == "env" and [x.split(".", 1)[0] for x in w[1:2]] == ["set"]:
                 words, w, head = words[1:], ["setenv"] + w[2:], "setenv"
@@ -691,6 +795,9 @@ def scan_env(env):
                 elif kind == "cmdq":
                     out.append(("UNKNOWN", COMMAND, a.label, line,
                                 f"via {path}>{name}(command not known)"))
+                elif kind == "syntax":
+                    out.append(("UNKNOWN", COMMAND, a.label, line,
+                                f"via {path}>{name}(shell syntax not modelled)"))
                 elif kind == "reload":
                     # Every variable may hold anything after this; the
                     # autoboot roots are looked up after it too.
@@ -702,8 +809,9 @@ def scan_env(env):
                 elif kind in ("run", "cmdx", "boot", "ref", "runx"):
                     targets = [name]
                     if kind == "runx" and name in env:
-                        targets = [t for v in env[name] for t in v.value.split()]
-                        targets = [unquote(t) for t in targets] + [name]
+                        targets = [t for v in env[name]
+                                   for words, _ in lex(v.value)
+                                   for _, _, t in words] + [name]
                     for t in targets:
                         shown = t if kind in ("run", "boot") else "${" + t + "}"
                         if t in env:
@@ -814,7 +922,7 @@ def main(argv):
             for f in args.env:
                 read_env(f, args.uboot, env, env_findings)
             if args.defconfig:
-                read_defconfig(args.defconfig, args.uboot, env)
+                read_defconfig(args.defconfig, args.uboot, env, env_findings)
             findings += env_findings + scan_env(env)
         findings += scan_repo(args.repo)
     except InputError as err:

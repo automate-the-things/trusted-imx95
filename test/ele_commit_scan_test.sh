@@ -259,6 +259,63 @@ for w in 'setenv.x' 'env.x set'; do
 		"AUTO ahab_commit $E/dotset.env:1 via bootcmd>next"
 done
 
+# Shell forms the scan does not model are UNKNOWN, whatever else the
+# command holds: a { } group, a ( ) subshell, a function definition, a
+# command substitution, a pipe, a background job, a case statement.
+for w in '{ ahab_commit 1; }' '{ahab_commit 1;}' '( ahab_commit 1 )' \
+	'f() { ahab_commit 1; }; f' 'f () { ahab_commit 1; }; f' \
+	'echo $(ahab_commit 1)' 'echo "$(ahab_commit 1)"' 'echo `ahab_commit 1`' \
+	'echo "`ahab_commit 1`"' 'echo x | ahab_commit 1' 'ahab_commit 1 &' \
+	'case x in x) ahab_commit 1;; esac' 'case x in' 'function f' 'echo ${x'; do
+	put "$E/syntax.env" "bootcmd=$w"
+	scan --strict --env "$E/syntax.env" --repo "$EMPTY"
+	check "'$w': shell syntax not modelled, --strict exits 1" 1 \
+		"(shell syntax not modelled)"
+done
+put "$E/group.env" 'bootcmd=run next' 'next={ ahab_commit 1; }'
+scan --strict --env "$E/group.env" --repo "$EMPTY"
+check "a { } group reached through run: UNKNOWN and the command inside: AUTO" 1 \
+	"UNKNOWN ahab_commit $E/group.env:2 via bootcmd>next>{(shell syntax not modelled)" \
+	"AUTO ahab_commit $E/group.env:2 via bootcmd>next"
+# Quotes and backslashes in a command name are removed as hush removes them,
+# and a backslash inside single quotes is not an escape.
+for w in 'ahab_\commit 1' '\ahab_commit 1' 'ahab_"commit" 1' '"ahab"_commit 1' \
+	"'ahab'_commit 1" "ahab_'c'ommit.x 1" 'ahab_c""ommit 1' "if true; \"then\" ahab_commit 1; fi" \
+	"echo 'a\\'; ahab_commit 1" 'echo "a\\"; ahab_commit 1'; do
+	put "$E/escape.env" "bootcmd=$w"
+	scan --strict --env "$E/escape.env" --repo "$EMPTY"
+	check "'$w': AUTO, --strict exits 1" 1 "AUTO ahab_commit $E/escape.env:1 via bootcmd"
+done
+for w in 'ru\n next' 'r"u"n next' "'run' next" 'run "next"' 'run ne\xt' \
+	"s'etenv' nx ahab_commit 1; run nx" 'env s\et nx ahab_commit 1; run nx' \
+	'setenv nx "ahab_"commit; run nx' 'nx=ahab\_commit; run ${nx}'; do
+	put "$E/escrun.env" "bootcmd=$w" 'next=ahab_commit 1'
+	scan --strict --env "$E/escrun.env" --repo "$EMPTY"
+	check "'$w': quoted or escaped names followed, --strict exits 1" 1 \
+		"AUTO ahab_commit $E/escrun.env:"
+done
+for w in 'ahab_\c 1' 'r\u 1'; do
+	put "$E/escabbr.env" "bootcmd=$w"
+	scan --strict --env "$E/escabbr.env" --repo "$EMPTY"
+	check "'$w': an escaped abbreviation is not known, --strict exits 1" 1 "(command not known)"
+done
+put "$E/plain.env" 'bootcmd=echo "a (b) {c}" '"'d | e & f'"'; run next' 'next=echo safe'
+scan --strict --env "$E/plain.env" --repo "$EMPTY"
+check "quoted ( ) { } | & are text: no finding, --strict exits 0" 0 \
+	"0 manual, 0 automatic, 0 unknown"
+put "$E/macro.env" '#define COMMIT ahab_commit 1' 'bootcmd=COMMIT' 'bootcmd ahab_commit 1'
+scan --strict --env "$E/macro.env" --repo "$EMPTY"
+check "an environment line the reader cannot parse names the command: UNKNOWN" 1 \
+	"UNKNOWN ahab_commit $E/macro.env:1 (in a preprocessor directive)" \
+	"UNKNOWN ahab_commit $E/macro.env:3 (line not parsed)"
+UB6="$T/ub6"
+put "$UB6/configs/x_defconfig" 'CONFIG_BOOTCOMMAND=run z' 'CONFIG_PREBOOT="run z'
+put "$UB6/x.env" 'bootcmd=echo safe'
+scan --strict --uboot "$UB6" --env "$UB6/x.env" --defconfig "$UB6/configs/x_defconfig" --repo "$EMPTY"
+check "a defconfig bootcmd or preboot that is not a quoted string: UNKNOWN" 1 \
+	"UNKNOWN ahab_commit configs/x_defconfig:1 via bootcmd(value not parsed)" \
+	"UNKNOWN ahab_commit configs/x_defconfig:2 via preboot(value not parsed)"
+
 put "$E/loop.env" \
 	'bootcmd=run p' \
 	'p=run q' \

@@ -113,10 +113,26 @@ UNKNOWN rather than following the default:
 - A command name that is part expansion (`r${a}n`), or an abbreviation that
   U-Boot would run as `run`, `setenv`, `source` or another command the scan
   follows, is UNKNOWN.
+- A shell form the scan does not model is UNKNOWN: an unquoted `{`, `}`,
+  `(` or `)` outside `${...}` (a group, a subshell, a function definition),
+  a `$(...)` or backquoted command substitution, a pipe (`|`), a background
+  job (`&`), an unterminated `${`, and a command that starts with `case`,
+  `esac`, `function`, `select` or `in`. The commands inside a group are
+  still read, so `{ ahab_commit 1; }` is AUTO as well.
+
+Words are read as hush reads them: quotes and backslashes are removed before
+a command name is matched (`ahab_\commit`, `ahab_"commit"` and
+`"ahab"_commit` are `ahab_commit`), a backslash inside single quotes is text,
+and a newline ends a command as `;` does. A line of an environment file that
+names `ahab_commit` but is neither a variable nor an `#include` (a `#define`
+the preprocessor can expand into a value, a line the reader does not parse)
+is UNKNOWN, and so is a `CONFIG_BOOTCOMMAND` or `CONFIG_PREBOOT` line whose
+value is not a quoted string.
 
 These rules are not ordered: an import anywhere on a reached path makes
-every lookup reached UNKNOWN. For the board's environment they add no
-finding; the table above is the output under them.
+every lookup reached UNKNOWN. For the board's environment the rules before
+the shell-form rule add no finding; the table above is the output under
+them. The shell-form, word and unparsed-line rules came later (section 6).
 
 In C sources a name outside a function is DEFINE only as a prototype or
 definition (the name followed by `(`) or as an argument of a `U_BOOT_CMD` or
@@ -173,6 +189,9 @@ what this read found. The decision stays the owner's.
   (for example a raw message id number). The scanner matches names.
 - Environment `#ifdef` branches are not evaluated; all are kept, which can only
   add findings.
+- The board's environment has not been scanned again under the shell-form,
+  word and unparsed-line rules of section 3; the table there was measured
+  before them.
 
 ## 7. Link from the boot container architecture
 
