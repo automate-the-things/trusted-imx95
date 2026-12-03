@@ -216,6 +216,28 @@ for mut in muts:
             f("etc/systemd/system/service.d/override.conf", bodies["comment"])
         elif arg == "vendor":
             f("usr/lib/systemd/system/service.d/50-x.conf", bodies["root"])
+        elif arg == "specific":
+            # A name-specific drop-in hides a type-wide one of its name
+            # wherever each lies: the /usr/lib one is applied, not hidden.
+            d("usr/lib/systemd/system/xkmsd.service.d")
+            f("usr/lib/systemd/system/xkmsd.service.d/override.conf", bodies["root"])
+            f("etc/systemd/system/service.d/override.conf", bodies["comment"])
+        elif arg in ("alias", "alias-collision"):
+            # An alias of xkmsd.service: its drop-ins apply to xkmsd.service.
+            ln("etc/systemd/system/xkms.service", "/usr/lib/systemd/system/xkmsd.service")
+            d("etc/systemd/system/xkms.service.d")
+            f("etc/systemd/system/xkms.service.d/override.conf", bodies["root"])
+            if arg == "alias-collision":
+                # Between two names of a unit systemd's order is not fixed.
+                d("etc/systemd/system/xkmsd.service.d")
+                f("etc/systemd/system/xkmsd.service.d/override.conf", bodies["comment"])
+        elif arg == "fragment-link":
+            # xkmsd.service is a link to another unit file: that name's
+            # drop-ins (and its dash prefix's) apply too.
+            ln("etc/systemd/system/xkmsd.service", "/usr/lib/systemd/system/xkmsd-real.service")
+            f("usr/lib/systemd/system/xkmsd-real.service", unit)
+            d("usr/lib/systemd/system/xkmsd-.service.d")
+            f("usr/lib/systemd/system/xkmsd-.service.d/override.conf", bodies["root"])
         else:
             f("etc/systemd/system/service.d/override.conf", bodies[arg])
     elif name == "run-unit":
@@ -528,6 +550,23 @@ check "a drop-in masked by a /dev/null link of its name is not applied" 0 "PASS 
 mk shared-hidden.tar shared-dropin=hidden
 audit --tar "$TMP_ROOT/shared-hidden.tar"
 check "a drop-in hidden by a same-named one in /etc is not applied" 0 "PASS units:" "1 drop-ins"
+mk shared-specific.tar shared-dropin=specific
+audit --tar "$TMP_ROOT/shared-specific.tar"
+check "a name-specific drop-in under /usr/lib is not hidden by a type-wide one of its name in /etc" 1 \
+	"FAIL units: /usr/lib/systemd/system/xkmsd.service.d/override.conf line 2: [Service] User=: a drop-in changes" \
+	"FAIL units: /usr/lib/systemd/system/xkmsd.service.d/override.conf line 3: [Service] NoNewPrivileges=: a drop-in changes"
+mk alias-dropin.tar shared-dropin=alias
+audit --tar "$TMP_ROOT/alias-dropin.tar"
+check "a drop-in for an alias of xkmsd.service fails" 1 \
+	"FAIL units: /etc/systemd/system/xkms.service.d/override.conf line 2: [Service] User=: a drop-in changes"
+mk alias-collision.tar shared-dropin=alias-collision
+audit --tar "$TMP_ROOT/alias-collision.tar"
+check "a same-named drop-in under another name of the unit is audited too" 1 \
+	"FAIL units: /etc/systemd/system/xkms.service.d/override.conf line 2: [Service] User=: a drop-in changes"
+mk fragment-link.tar shared-dropin=fragment-link
+audit --tar "$TMP_ROOT/fragment-link.tar"
+check "drop-ins of the name the unit file links to apply" 1 \
+	"FAIL units: /usr/lib/systemd/system/xkmsd-.service.d/override.conf line 2: [Service] User=: a drop-in changes"
 mk run-unit.tar run-unit
 audit --tar "$TMP_ROOT/run-unit.tar" --repo "$ROOT"
 check "a unit in /run/systemd/system takes precedence and is compared" 1 \
