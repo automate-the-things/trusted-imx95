@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# Tests of scripts/xkms/burnin/ against the fake board and xkmsctl of
+# test/xkms_board_tools_lib.sh: lib.sh, bi_restart, concurrency.sh, the
+# writers' drain, diskfull.sh, and every script's --help and --dry-run.
+# shellcheck source=test/xkms_board_tools_lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/xkms_board_tools_lib.sh"
+
+# --- burn-in lib against the fake xkmsctl --------------------------------------
+# generate is acknowledged, every follow-up call fails, and refused writes are
+# notes only (BI_WRITE_FAIL_OK=1): the ids must still be owed
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+ackset='BI_WRITE_FAIL_OK=1; export FAKE_CTL_FAIL="encrypt sign get"; bi_write_set s 2 bi-x; unset FAKE_CTL_FAIL; cat "$(bi_ledger s)"'
+LB "$tmp/l1.log" "$ackset; bi_verify_set s; bi_summary t"
+ok "acknowledged create, failed follow-up: the id is in the ledger" out_has "$tmp/l1.log" "ack|bi-x-0|"
+ok "acknowledged create, failed follow-up: so is the signing key" out_has "$tmp/l1.log" "ack|bi-x-1|"
+ok "acknowledged create, failed follow-up: verify passes while the keys exist" [ "$RC" = 0 ]
+LB "$tmp/l2.log" "$ackset; rm -f \"\$FAKE_KMS/bi-x-0\"; bi_verify_set s; bi_summary t"
+ok "acknowledged key missing: verify FAILs" [ "$RC" != 0 ]
+ok "acknowledged key missing: CRITICAL names it" out_has "$tmp/l2.log" "CRITICAL: acknowledged key bi-x-0 does not exist"
+
+# --- bi_restart proves the restart happened ------------------------------------
+R=$tmp/boardR
+mkboard "$R"
+echo 100 >"$R/run/pid"
+mkdir -p "$R/proc/sys/kernel/random"
+echo boot-0001 >"$R/proc/sys/kernel/random/boot_id"
+export XKMS_FAKE_ROOT=$R XKMS_KILL_WAIT=0 XKMS_REBOOT_WAIT=0
+RS() { # RS <log> <mode> [<fake-board flag>]: one bi_restart, RC from bi_summary
+	rm -f "$R/run/restartfail" "$R/run/killfail" "$R/run/samepid"
+	[ -z "${3:-}" ] || touch "$R/run/$3"
+	echo active >"$R/run/state"
+	LB "$1" "bi_check restart bi_restart $2; bi_summary t"
+}
+for mode in graceful kill9; do
+	RS "$tmp/r-$mode.log" "$mode"
+	ok "$mode restart with a new MainPID passes" [ "$RC" = 0 ]
+	RS "$tmp/r-$mode-same.log" "$mode" samepid
+	ok "$mode restart with an unchanged MainPID FAILs" [ "$RC" != 0 ]
+	ok "$mode restart with an unchanged MainPID says so" out_has "$tmp/r-$mode-same.log" "MainPID is still"
+done
+RS "$tmp/r-gfail.log" graceful restartfail
+ok "a failed systemctl restart FAILs" [ "$RC" != 0 ]
+ok "a failed systemctl restart says so" out_has "$tmp/r-gfail.log" "systemctl restart xkmsd failed"
+RS "$tmp/r-kfail.log" kill9 killfail
+ok "a failed systemctl kill FAILs" [ "$RC" != 0 ]
+# the fake board never reboots: sysrq writes land in the temp root, and the
+# boot_id stays the same
+# boot_id stays the same. Never run it against a lib.sh that would write the
+# host's own /proc/sysrq-trigger.
+if [ -n "$XKMS_FAKE_ROOT" ] && grep -q 'BI_ROOT/proc/sysrq-trigger' "$lib"; then
+	RS "$tmp/r-hard.log" hard
+	ok "a hard reboot with an unchanged boot_id FAILs" [ "$RC" != 0 ]
+	ok "a hard reboot with an unchanged boot_id says so" out_has "$tmp/r-hard.log" "boot_id is still boot-0001"
+	ok "the sysrq trigger went to the fake root" [ "$(cat "$R/proc/sysrq-trigger")" = b ]
+else
+	fail "hard reboot" "lib.sh does not keep sysrq inside XKMS_FAKE_ROOT; not run"
+fi
+unset XKMS_KILL_WAIT XKMS_REBOOT_WAIT
+
+# --- concurrency.sh counts failed signs ----------------------------------------
+CC() { # CC <log> [<FAKE_CTL_FAIL>]: concurrency.sh, 3 clients, 1 round; set RC
+	rm -rf "$tmp/kms" "$tmp/bi"
+	mkdir -p "$tmp/kms" "$tmp/bi"
+	echo active >"$R/run/state"
+	set +e
+	FAKE_CTL_FAIL=${2:-} FAKE_KMS=$tmp/kms XKMS_CTL=xkmsctl XKMS_WORK=$tmp/bi \
+		"$here/scripts/xkms/burnin/concurrency.sh" --clients 3 --rounds 1 board.invalid >"$1" 2>&1
+	RC=$?
+	set -e
+}
+CC "$tmp/cc-ok.log"
+ok "concurrency: all signs verify, PASS" [ "$RC" = 0 ]
+CC "$tmp/cc-fail.log" sign
+ok "concurrency: every sign request fails, FAIL" [ "$RC" != 0 ]
+ok "concurrency: the failed signs are counted" out_has "$tmp/cc-fail.log" "(3 failed)"
+CC "$tmp/cc-bad.log" badsig
+ok "concurrency: answers without a signature, FAIL" [ "$RC" != 0 ]
+ok "concurrency: no client verified" out_has "$tmp/cc-bad.log" "(0 of 3)"
+# the delete check needs xkmsctl's own not-found answer: an error is no proof
+gone_check_failed() { # the delete check of a log has a FAIL line (its "acknowledged)" is followed by a colon)
+	case $(cat "$1") in *"FAIL round 1: bi-cc-"*"gone after concurrent deletes ("*" acknowledged): "*) return 0 ;; *) return 1 ;; esac
+}
+ok "concurrency: a real not-found passes the delete check" out_has "$tmp/cc-ok.log" "gone after concurrent deletes ("
+gone_check_not_failed() { ! gone_check_failed "$1"; }
+ok "concurrency: the not-found delete check does not fail" gone_check_not_failed "$tmp/cc-ok.log"
+FAKE_CTL_MISSING_ERR="dial tcp 192.0.2.1:8443: connect: connection refused" CC "$tmp/cc-conn.log"
+ok "concurrency: a connection error on the delete read, FAIL" [ "$RC" != 0 ]
+ok "concurrency: the delete check is the one that fails" gone_check_failed "$tmp/cc-conn.log"
+ok "concurrency: the connection error text is reported" out_has "$tmp/cc-conn.log" "connection refused"
+FAKE_CTL_KEEP=1 CC "$tmp/cc-keep.log"
+ok "concurrency: a key still present after the deletes, FAIL" [ "$RC" != 0 ]
+ok "concurrency: the still-present key is named" out_has "$tmp/cc-keep.log" "still exists"
+# every acknowledged unique create is recorded with a key-bound proof, and a
+# key replaced by another one with the same metadata is found by the verify
+ledger_ids() { # <ledger> <kind>: the ids of the ledger's lines of that kind
+	local k id
+	while IFS='|' read -r k id _; do [ "$k" != "$2" ] || echo "$id"; done <"$1"
+}
+VS() { # VS <log> <ledger>: bi_verify_set on the ledger and keys a run left behind; set RC
+	set +e
+	FAKE_KMS=$tmp/kms XKMS_CTL=xkmsctl XKMS_WORK=$tmp/bi XKMS_BOARD=board.invalid BI_WRITE_CERT=0 \
+		bash -c 'source "$1"; bi_verify_set "$2"; bi_summary t' _ "$lib" "$2" >"$1" 2>&1
+	RC=$?
+	set -e
+}
+CC "$tmp/cc-proof.log"
+ok "concurrency proof: the run passes" [ "$RC" = 0 ]
+ok "concurrency proof: every acked unique key has a proof line" [ "$(ledger_ids "$tmp/bi/ledger.uniq" sym | wc -l)" = "$(ledger_ids "$tmp/bi/ledger.uniq" ack | wc -l)" ]
+ok "concurrency proof: there are acked unique keys" [ "$(ledger_ids "$tmp/bi/ledger.uniq" ack | wc -l)" -gt 0 ]
+VS "$tmp/cc-vs-ok.log" uniq
+ok "concurrency proof: the unchanged keys verify" [ "$RC" = 0 ]
+mapfile -t acked_ids < <(ledger_ids "$tmp/bi/ledger.uniq" ack)
+swapped=${acked_ids[0]:-}
+[ -z "$swapped" ] || echo "mat-replaced" >"$tmp/kms/$swapped"
+VS "$tmp/cc-vs-swap.log" uniq
+ok "concurrency proof: replaced key material with the same metadata, FAIL" [ "$RC" != 0 ]
+ok "concurrency proof: the replaced key is named CRITICAL" out_has "$tmp/cc-vs-swap.log" "CRITICAL"
+ok "concurrency proof: and named by id" out_has "$tmp/cc-vs-swap.log" "key $swapped: acknowledged ciphertext no longer decrypts"
+CC "$tmp/cc-noproof.log" encrypt
+ok "concurrency proof: acked creates whose proof cannot be made, FAIL" [ "$RC" != 0 ]
+ok "concurrency proof: the missing proofs are counted" out_has "$tmp/cc-noproof.log" "has a key-bound proof (3 without)"
+
+# --- burn-in writers drain at a stop -------------------------------------------
+# Every create takes FAKE_CTL_SLOW seconds to be answered after it succeeded,
+# and restart-load.sh stops its writers about 2s in: each is mid-request then.
+# A writer killed there would leave an answered create out of its ledger.
+RL() { # RL <log> [<VAR=value>...]: restart-load.sh, 2 writers, 1 restart; set RC
+	rm -rf "$tmp/kms" "$tmp/bi"
+	mkdir -p "$tmp/kms" "$tmp/bi"
+	: >"$tmp/ctl-acked"
+	echo active >"$R/run/state"
+	set +e
+	env "${@:2}" FAKE_KMS="$tmp/kms" FAKE_CTL_ACKED="$tmp/ctl-acked" XKMS_CTL=xkmsctl XKMS_WORK="$tmp/bi" XKMS_KILL_WAIT=0 \
+		"$here/scripts/xkms/burnin/restart-load.sh" --writers 2 --cycles 1 --gap-secs 1 board.invalid >"$1" 2>&1
+	RC=$?
+	set -e
+	sleep 4 # a killed writer's xkmsctl would answer now, into no ledger
+}
+all_answered_in_ledger() { # every create xkmsctl answered is acknowledged in a ledger
+	local id n=0
+	while read -r id; do
+		n=$((n + 1))
+		grep -qxF "ack|$id||||" "$tmp"/bi/ledger.w* || { echo "answered but not in a ledger: $id"; return 1; }
+	done <"$tmp/ctl-acked"
+	[ "$n" -gt 0 ]
+}
+RL "$tmp/rl-drain.log" FAKE_CTL_SLOW=3
+ok "drain: restart-load passes with a slow xkmsctl" [ "$RC" = 0 ]
+ok "drain: every answered create is in a ledger" all_answered_in_ledger
+ok "drain: no writer had to be killed" out_lacks "$tmp/rl-drain.log" "killing its process group"
+# a writer stuck past the bounded wait is killed with its process group; its
+# request is unknown, not lost
+: >"$tmp/ctl-pids"
+export FAKE_CTL_PIDS=$tmp/ctl-pids
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+LB "$tmp/hk.log" 'bi_write_set w1 1 bi-pre; export FAKE_CTL_SLOW=30; bi_spawn_writer w1 bi-hk; sleep 1; bi_stop_writers 1; bi_verify_set w1; bi_summary t'
+unset FAKE_CTL_PIDS
+pid_dead() { # <pid>: gone, or a zombie (killed, not yet reaped by init: kill -0 still answers)
+	local s
+	[ -r "/proc/$1/stat" ] || return 0
+	{ read -r s <"/proc/$1/stat"; } 2>/dev/null || return 0
+	s=${s##*) }
+	case ${s%% *} in Z | X) return 0 ;; *) return 1 ;; esac
+}
+ctl_gone() { # every stub xkmsctl recorded in ctl-pids is dead, within a bounded wait
+	local p t=0 alive
+	[ -s "$tmp/ctl-pids" ] || return 1
+	# The group kill is signalled before bi_stop_writers returns, but the
+	# processes die and are reaped asynchronously: wait for the condition,
+	# at most 10s, not for a fixed time.
+	while [ "$t" -lt 100 ]; do
+		alive=0
+		while read -r p; do pid_dead "$p" || alive=1; done <"$tmp/ctl-pids"
+		[ "$alive" = 0 ] && return 0
+		t=$((t + 1))
+		sleep 0.1
+	done
+	return 1
+}
+ok "hard kill: the stuck xkmsctl went with its writer's process group" ctl_gone
+ok "hard kill: the writer is killed after the bounded wait" out_has "$tmp/hk.log" "killing its process group"
+ok "hard kill: the in-flight create is unknown" out_has "$tmp/hk.log" "1 create(s) never acknowledged"
+ok "hard kill: nothing is reported lost" out_lacks "$tmp/hk.log" CRITICAL
+ok "hard kill: verify passes" [ "$RC" = 0 ]
+
+# --- diskfull.sh must see the disk full ----------------------------------------
+# The fake board's filesystem has 1000 KiB free; the filler goes in its
+# state directory, and the stub xkmsctl reports no space after N creates
+# (and has no certificates: BI_WRITE_CERT=0).
+DF() { # DF <log> [<VAR=value>...]: diskfull.sh on the fake board; set RC
+	rm -rf "$tmp/kms" "$tmp/bi"
+	mkdir -p "$tmp/kms" "$tmp/bi"
+	echo active >"$R/run/state"
+	set +e
+	env FAKE_DF_FREE=1000 "${@:2}" FAKE_KMS="$tmp/kms" XKMS_CTL=xkmsctl XKMS_WORK="$tmp/bi" BI_WRITE_CERT=0 \
+		"$here/scripts/xkms/burnin/diskfull.sh" --keys 2 --max-writes 30 --attempts 2 board.invalid >"$1" 2>&1
+	RC=$?
+	set -e
+}
+DF "$tmp/df-ok.log" FAKE_CTL_NOSPACE_AFTER=4
+ok "diskfull: no space after 4 writes passes" [ "$RC" = 0 ]
+ok "diskfull: the no-space write is named" out_has "$tmp/df-ok.log" "xkmsd reported no space at write 5"
+ok "diskfull: the writes before it are verified" out_has "$tmp/df-ok.log" "PASS verify full: 12 ledger entries intact"
+ok "diskfull: writes work again" out_has "$tmp/df-ok.log" "PASS writes work again once space is free (5 of 5)"
+ok "diskfull: the filler is gone" [ ! -e "$R/var/lib/xkms/.burnin-filler" ]
+DF "$tmp/df-never.log"
+ok "diskfull: a daemon never out of space FAILs" [ "$RC" != 0 ]
+ok "diskfull: says the disk was never full" out_has "$tmp/df-never.log" "the disk was never full: 30 writes went by"
+ok "diskfull: the filler is gone after a FAIL" [ ! -e "$R/var/lib/xkms/.burnin-filler" ]
+DF "$tmp/df-root.log" FAKE_CTL_NOSPACE_AFTER=1 FAKE_DF_RESERVED=500 FAKE_UNIT_USER=root
+ok "diskfull: a root xkmsd gets the reserved blocks filled too" out_has "$tmp/df-root.log" "(1244 KiB, 256 KiB left to xkmsd)"
+ok "diskfull: the reserved blocks are reported" out_has "$tmp/df-root.log" "it can use the 500 KiB reserved for root"
+DF "$tmp/df-user.log" FAKE_CTL_NOSPACE_AFTER=1 FAKE_DF_RESERVED=500 FAKE_UNIT_USER=xkms
+ok "diskfull: a non-root xkmsd leaves the reserved blocks" out_has "$tmp/df-user.log" "(744 KiB, 256 KiB left to xkmsd)"
+ok "diskfull: and says so" out_has "$tmp/df-user.log" "the 500 KiB reserved for root are not its to use"
+# A create that succeeds but answers after 26 s (under the 30 s timeout) is
+# owed like any other: it must be acked in the ledger and verified, and is
+# reported as SLOW, not as hung or lost.
+DF "$tmp/df-slow.log" FAKE_CTL_NOSPACE_AFTER=4 FAKE_CTL_SLOW=26 'FAKE_CTL_SLOW_MATCH=*-full-1'
+slow_id=$(cd "$tmp/kms" && echo bi-df-*-full-1)
+ok "diskfull slow: passes" [ "$RC" = 0 ]
+ok "diskfull slow: the slow create is acked in the ledger" out_has "$tmp/bi/ledger.full" "ack|$slow_id|"
+ok "diskfull slow: reported as SLOW" out_has "$tmp/df-slow.log" "SLOW: create $slow_id took"
+ok "diskfull slow: not counted as hung" out_has "$tmp/df-slow.log" "0 hung, 1 slow"
+ok "diskfull slow: every acked write verified" out_has "$tmp/df-slow.log" "PASS verify full: 12 ledger entries intact"
+# key material replaced by another key that keeps the metadata (the stub's
+# key get answers from the id alone): the proof recorded at the ack must fail
+ok "diskfull proof: the ledger has one proof per ack" [ "$(ledger_ids "$tmp/bi/ledger.full" sym | wc -l)" = "$(ledger_ids "$tmp/bi/ledger.full" ack | wc -l)" ]
+VS "$tmp/df-vs-ok.log" full
+ok "diskfull proof: the unchanged keys verify" [ "$RC" = 0 ]
+mapfile -t acked_ids < <(ledger_ids "$tmp/bi/ledger.full" ack)
+swapped=${acked_ids[0]:-}
+[ -z "$swapped" ] || echo "mat-replaced" >"$tmp/kms/$swapped"
+VS "$tmp/df-vs-swap.log" full
+ok "diskfull proof: replaced key material with the same metadata, FAIL" [ "$RC" != 0 ]
+ok "diskfull proof: the replaced key is named CRITICAL" out_has "$tmp/df-vs-swap.log" "CRITICAL"
+ok "diskfull proof: and named by id" out_has "$tmp/df-vs-swap.log" "key $swapped: acknowledged ciphertext no longer decrypts"
+DF "$tmp/df-noproof.log" FAKE_CTL_NOSPACE_AFTER=4 FAKE_CTL_FAIL=encrypt
+ok "diskfull proof: acked creates whose proof cannot be made, FAIL" [ "$RC" != 0 ]
+ok "diskfull proof: says the durability cannot be checked" out_has "$tmp/df-noproof.log" "no key-bound proof could be made"
+
+# --- burn-in scripts: --help and --dry-run ------------------------------------
+for s in "$here"/scripts/xkms/burnin/*.sh; do
+	[ -e "$s" ] || continue
+	n=$(basename "$s")
+	# board-ctl.sh is the --ctl stand-in, tested in xkms_burnin_ctl_test.sh
+	[ "$n" != board-ctl.sh ] || continue
+	[ "$n" = lib.sh ] && continue
+	set +e
+	"$s" --help >"$tmp/h.log" 2>&1
+	rc=$?
+	set -e
+	ok "burn-in $n --help exits 0" [ "$rc" = 0 ]
+	ok "burn-in $n --help prints usage" out_has "$tmp/h.log" "usage:"
+	: >"$FAKE_SSH_LOG"
+	set +e
+	"$s" --dry-run board.invalid >"$tmp/dr.log" 2>&1
+	rc=$?
+	set -e
+	ok "burn-in $n --dry-run exits 0" [ "$rc" = 0 ]
+	ok "burn-in $n --dry-run prints a plan" out_has "$tmp/dr.log" "plan:"
+	ok "burn-in $n --dry-run never calls ssh" [ ! -s "$FAKE_SSH_LOG" ]
+done
+
+xbt_finish

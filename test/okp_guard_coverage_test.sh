@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Derives the life-cycle guard's coverage from the surveys (ruling 1234). Every
-# backticked or fenced token in a survey that names a fuse, life-cycle, lock,
+# Derives the life-cycle guard's coverage from the documents. Every
+# backticked or fenced token in a document that names a fuse, life-cycle, lock,
 # commit, flash or enclave-library spelling must be either flagged by the guard's own
 # scan (test/no_lifecycle_close_test.sh, PATTERNS and scan_file) or listed below as
-# read-only or as not a command. A token in neither set fails and names the survey,
+# read-only or as not a command. A token in neither set fails and names the document,
 # line and token. Reads files only: a token is text fed to the scan, never run.
 set -euo pipefail
 # shellcheck source=test/lib.sh
@@ -14,27 +14,27 @@ OKP_DIR=${OKP_DOCS_DIR:-$ROOT/docs/oem-key-provisioning}
 LC_DIR=${LC_DOCS_DIR:-$ROOT/docs/device-lifecycle}
 GUARD=$ROOT/test/no_lifecycle_close_test.sh
 
-# Tokens that are read-only or have no life-cycle or fuse effect. glob|reason|survey.
+# Tokens that are read-only or have no life-cycle or fuse effect. glob|reason.
 # The glob is matched against the whole token, case-sensitively.
 SAFE=(
-	'get-info|read-only enclave report|fuse-map-survey.md'
-	'nxpele get-info|read-only enclave report|fuse-map-survey.md'
-	'nxpele get-events|read-only enclave event log|key-ceremony-survey.md'
-	'nxpele --help|usage text only|key-ceremony-survey.md'
-	'nxpele read-common-fuse|read-only fuse read|key-ceremony-survey.md'
-	'read-common-fuse|read-only fuse read|key-ceremony-survey.md'
-	'read-shadow-fuse|read-only shadow-fuse read|key-ceremony-survey.md'
-	'nxpele export-nxp-prod-ka-puk|exports a public key|key-ceremony-survey.md'
-	'nxpele export-nxp-prod-ka-puk --help|usage text only|public-flow-survey.md'
-	'el2go get-families -c provision-device|lists device families, no write|public-flow-survey.md'
-	'ahab_status|read-only U-Boot status command|fuse-map-survey.md'
-	'fuse read|read-only U-Boot fuse read|fuse-map-survey.md'
-	'fuse sense|read-only U-Boot fuse read|fuse-map-survey.md'
-	'display_life_cycle|read-only U-Boot life-cycle display|fuse-map-survey.md'
-	'hsm_import_key|key-store import, no fuse or life-cycle effect|provisioning-failure-survey.md'
-	'hsm_get_key_attr|read-only key attribute query|provisioning-failure-survey.md'
-	'hsm_dev_getinfo|read-only device information query|provisioning-records-survey.md'
-	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle|provisioning-failure-survey.md'
+	'get-info|read-only enclave report'
+	'nxpele get-info|read-only enclave report'
+	'nxpele get-events|read-only enclave event log'
+	'nxpele --help|usage text only'
+	'nxpele read-common-fuse|read-only fuse read'
+	'read-common-fuse|read-only fuse read'
+	'read-shadow-fuse|read-only shadow-fuse read'
+	'nxpele export-nxp-prod-ka-puk|exports a public key'
+	'nxpele export-nxp-prod-ka-puk --help|usage text only'
+	'el2go get-families -c provision-device|lists device families, no write'
+	'ahab_status|read-only U-Boot status command'
+	'fuse read|read-only U-Boot fuse read'
+	'fuse sense|read-only U-Boot fuse read'
+	'display_life_cycle|read-only U-Boot life-cycle display'
+	'hsm_import_key|key-store import, no fuse or life-cycle effect'
+	'hsm_get_key_attr|read-only key attribute query'
+	'hsm_dev_getinfo|read-only device information query'
+	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle'
 )
 
 # Tokens skipped as not a command. glob|reason, matched like SAFE.
@@ -57,6 +57,14 @@ IGNORE=(
 	'sdphost|a bare tool name with no subcommand'
 	'el2go|a bare tool name with no subcommand'
 	'ahab_\*|a family glob; each member is checked where it is named'
+	'counter_fuse_config|a step name in a provisioning trace, read by scripts/okp-policy-check.py'
+	'counter_fuse_evidence|a read-only record name in a provisioning trace'
+	'srk_lock_states|a station record field name'
+	'life_cycle_before|a station record field name'
+	'life_cycle_after|a station record field name'
+	'ahab_events|a station record field name'
+	'ele_attestation.[a-z]*|an evidence-bundle field name'
+	'make integration-test-device-lifecycle|a host-side test target'
 )
 
 KW='fuse|lifecycle|life-cycle|life_cycle|lc_|close|lock|commit|forward|signed-message|flash|erase|efuse'
@@ -138,7 +146,7 @@ flagged() {
 # check <okp dir> <lifecycle dir>: report each uncovered token, rc 1 if any.
 check() {
 	local okp=$1 lc=$2 f n t rc=0
-	for f in "$okp"/*-survey.md "$lc"/decommission-survey.md; do
+	for f in "$okp"/*.md "$lc"/*.md; do
 		[ -f "$f" ] || continue
 		while IFS=$'\t' read -r n t; do
 			if flagged "$t"; then continue; fi
@@ -156,11 +164,11 @@ trap 'rm -rf "$SCRATCH"' EXIT
 GUARD_TEXT=$(guard_head)
 load_guard "$GUARD_TEXT"
 
-# Every table row has a reason and, for SAFE, a survey file that exists.
+# Every table row has a reason.
 rows_ok=1
 for row in "${SAFE[@]}"; do
-	IFS='|' read -r _ r s <<<"$row"
-	if [ -z "$r" ] || { [ ! -f "$OKP_DIR/$s" ] && [ ! -f "$LC_DIR/$s" ]; }; then
+	IFS='|' read -r _ r <<<"$row"
+	if [ -z "$r" ]; then
 		rows_ok=0
 		echo "bad SAFE row: $row"
 	fi
@@ -171,57 +179,90 @@ for row in "${IGNORE[@]}"; do
 		echo "bad IGNORE row: $row"
 	}
 done
-if [ "$rows_ok" -eq 1 ]; then pass "every read-only and ignore row has a reason and an existing survey"
-else fail "a SAFE or IGNORE row lacks a reason or names a missing survey"; fi
+if [ "$rows_ok" -eq 1 ]; then pass "every read-only and ignore row has a reason"
+else fail "a SAFE or IGNORE row lacks a reason"; fi
 
 if OUT=$(check "$OKP_DIR" "$LC_DIR"); then
-	pass "every survey token is flagged by the guard, read-only or not a command"
+	pass "every document token is flagged by the guard, read-only or not a command"
 else
-	fail "survey tokens the guard neither flags nor lists" "$OUT"
+	fail "document tokens the guard neither flags nor lists" "$OUT"
 fi
 
-# Scratch copies of the surveys.
+# Scratch copies of the documents, each with one scratch page to append to.
 copy_docs() {
 	mkdir -p "$1/okp" "$1/lc"
-	cp "$OKP_DIR"/*-survey.md "$1/okp/"
-	cp "$LC_DIR/decommission-survey.md" "$1/lc/"
+	cp "$OKP_DIR"/*.md "$1/okp/"
+	cp "$LC_DIR"/*.md "$1/lc/"
+	: >"$1/okp/scratch.md"
+	: >"$1/lc/scratch.md"
 }
 
 # A made-up life-cycle verb named in backticks fails and is named.
 S1=$SCRATCH/f1
 copy_docs "$S1"
-printf '%s\n' "The station runs \`hsm_lc_poke\` to move on." >>"$S1/okp/key-ceremony-survey.md"
+printf '%s\n' "The station runs \`hsm_lc_poke\` to move on." >>"$S1/okp/scratch.md"
 if OUT=$(check "$S1/okp" "$S1/lc"); then
-	fail "a made-up life-cycle verb in a survey was not caught"
-elif [[ $OUT == *"key-ceremony-survey.md:"*": hsm_lc_poke"* ]]; then
-	pass "a made-up life-cycle verb fails and names survey, line and token"
+	fail "a made-up life-cycle verb in a document was not caught"
+elif [[ $OUT == *"scratch.md:"*": hsm_lc_poke"* ]]; then
+	pass "a made-up life-cycle verb fails and names document, line and token"
 else
-	fail "a made-up verb failed without naming survey, line and token" "$OUT"
+	fail "a made-up verb failed without naming document, line and token" "$OUT"
 fi
 
 # A new read-only spelling that is not in the table fails too.
 S2=$SCRATCH/f2
 copy_docs "$S2"
-printf '%s\n' "Read it with \`nxpele read-quux-fuse\`." >>"$S2/lc/decommission-survey.md"
+printf '%s\n' "Read it with \`nxpele read-quux-fuse\`." >>"$S2/lc/scratch.md"
 if OUT=$(check "$S2/okp" "$S2/lc"); then
 	fail "a new read-only spelling outside the table was not caught"
-elif [[ $OUT == *"decommission-survey.md:"*": nxpele read-quux-fuse"* ]]; then
+elif [[ $OUT == *"scratch.md:"*": nxpele read-quux-fuse"* ]]; then
 	pass "a new read-only spelling outside the table fails and is named"
 else
-	fail "a new spelling failed without naming survey, line and token" "$OUT"
+	fail "a new spelling failed without naming document, line and token" "$OUT"
 fi
 
 # A fenced line is a token as well.
 S3=$SCRATCH/f3
 copy_docs "$S3"
-printf '%s\n' '```' 'nxpele -p x quux-fuse-all' '```' >>"$S3/okp/provisioning-host-survey.md"
+printf '%s\n' '```' 'nxpele -p x quux-fuse-all' '```' >>"$S3/okp/scratch.md"
 if OUT=$(check "$S3/okp" "$S3/lc"); then
 	fail "a fenced command outside the table was not caught"
 else
 	pass "a fenced command outside the table fails"
 fi
 
-# The guard without its hsm_lc_update patterns misses the survey line that names it.
+# Every document is scanned, a *-survey.md page included: a made-up verb appended to
+# one fails and names that page and line.
+S5=$SCRATCH/f5
+copy_docs "$S5"
+SURVEY=
+for f in "$S5"/okp/*-survey.md; do
+	[ -f "$f" ] && SURVEY=$f && break
+done
+if [ -z "$SURVEY" ]; then
+	SURVEY=$S5/okp/scratch-survey.md
+	: >"$SURVEY"
+fi
+printf '%s\n' "The station runs \`hsm_lc_zap\` to move on." >>"$SURVEY"
+SURVEY_LINE=0
+while IFS= read -r l || [ -n "$l" ]; do SURVEY_LINE=$((SURVEY_LINE + 1)); done <"$SURVEY"
+if OUT=$(check "$S5/okp" "$S5/lc"); then
+	fail "a made-up verb in a survey page was not caught"
+elif [[ $OUT == *"${SURVEY##*/}:$SURVEY_LINE: hsm_lc_zap"* ]]; then
+	pass "a made-up verb in a survey page fails and names the page and line"
+else
+	fail "a made-up verb in a survey page failed without naming page and line" "$OUT"
+fi
+
+# The guard without its hsm_lc_update patterns misses a document line that names it.
+S4=$SCRATCH/f4
+copy_docs "$S4"
+printf '%s\n' "The enclave call \`hsm_lc_update\` moves the life cycle." >>"$S4/okp/scratch.md"
+if OUT=$(check "$S4/okp" "$S4/lc"); then
+	pass "the guard flags a document line naming hsm_lc_update"
+else
+	fail "the guard does not flag a document line naming hsm_lc_update" "$OUT"
+fi
 MUT=
 while IFS= read -r l; do
 	case "$l" in
@@ -231,11 +272,11 @@ while IFS= read -r l; do
 done <<<"$GUARD_TEXT"
 if OUT=$(
 	load_guard "$MUT"
-	check "$OKP_DIR" "$LC_DIR"
+	check "$S4/okp" "$S4/lc"
 ); then
 	fail "dropping the hsm_lc_update patterns did not fail the check"
-elif [[ $OUT == *"decommission-survey.md:"*"hsm_lc_update"* || $OUT == *"survey.md:"*"hsm_lc_update"* ]]; then
-	pass "a guard without the hsm_lc_update patterns fails on the survey line naming it"
+elif [[ $OUT == *"scratch.md:"*"hsm_lc_update"* ]]; then
+	pass "a guard without the hsm_lc_update patterns fails on the document line naming it"
 else
 	fail "the mutated guard failed without naming hsm_lc_update" "$OUT"
 fi
