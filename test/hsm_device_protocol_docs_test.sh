@@ -65,11 +65,16 @@ for c in "${CHECKERS[@]}"; do
 done
 
 # negative <name> <checker> <sed-expr>: the checker must report a problem on an
-# edited copy.
+# edited copy. An edit that leaves the copy unchanged fails the case: it would
+# pass only on whatever the checker already reports on the page.
 negative() {
 	local tmp out
 	tmp=$(mktemp "$TMP_ROOT/node.XXXXXX")
 	sed -E "$3" "$NODE" >"$tmp"
+	if cmp -s "$NODE" "$tmp"; then
+		fail "negative: $1: the edit changed nothing"
+		return
+	fi
 	out=$("$2" "$tmp")
 	if [ -n "$out" ]; then pass "negative: $1"; else fail "negative: $1 was not caught"; fi
 }
@@ -87,5 +92,14 @@ negative "empty source" c_reqs '/^\| R5 \|/s/\| [^|]+ \|$/|  |/'
 negative "proposal relabelled decided" c_reqs '/^\| R5 \|/s/\| proposed, pending owner approval \|/| decided |/'
 negative "decided row without its decision" c_reqs '/^\| R1 \|/s/owner decision \(#24\); //'
 negative "no header" c_reqs '/^\| # \| Requirement/d'
+
+# The guard itself: an edit whose pattern is not in the page (the old bare
+# "| proposed |" label) must fail as a no-op, not pass on the original page.
+probe=$(negative "no-op probe" c_reqs '/^\| R4 \|/s/\| proposed \|/| maybe |/')
+if [[ $probe == *"FAIL negative: no-op probe: the edit changed nothing"* ]]; then
+	pass "negative: an edit that changes nothing fails"
+else
+	fail "negative: an edit that changes nothing fails" "$probe"
+fi
 
 finish

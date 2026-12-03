@@ -57,6 +57,10 @@ sed 's/ and that mapping is \*\*not confirmed\*\*//' \
 	"$ROOT/docs/hsm-self-defence/a55-self-defence-design.md" >"$scratch/docs/n.md"
 body=$(tr -s '[:space:]' ' ' <"$scratch/docs/n.md")
 want="and that mapping is **not confirmed**"
+# The edit must have removed something: a copy equal to the page would pass the
+# next line only because the mark was already missing.
+expect "negative: the edit changed the copy" \
+	test "$(tr -s '[:space:]' ' ' <"$ROOT/docs/hsm-self-defence/a55-self-defence-design.md")" != "$body"
 expect "negative: a dropped 'not confirmed' mark is noticed" test "${body/"$want"/}" == "$body"
 
 finish
