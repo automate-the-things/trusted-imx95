@@ -367,6 +367,27 @@ scan --strict --env "$E/macro.env" --repo "$EMPTY"
 check "an environment line the reader cannot parse names the command: UNKNOWN" 1 \
 	"UNKNOWN ahab_commit $E/macro.env:1 (in a preprocessor directive)" \
 	"UNKNOWN ahab_commit $E/macro.env:3 (line not parsed)"
+# A #defined name used in a value is replaced by the preprocessor.
+put "$E/macro_run.env" '#define R run' 'bootcmd=R next' 'next=ahab_commit 1'
+scan --strict --env "$E/macro_run.env" --repo "$EMPTY"
+check "a #defined name in a value: UNKNOWN, --strict exits 1" 1 \
+	"UNKNOWN ahab_commit $E/macro_run.env:1 via bootcmd(macro R not followed)"
+put "$E/macro_inc.h" '#define R run'
+put "$E/macro_inc.env" '#include "macro_inc.h"' 'bootcmd=R next' 'next=ahab_commit 1'
+scan --strict --env "$E/macro_inc.env" --repo "$EMPTY"
+check "a name #defined in an included file: UNKNOWN" 1 \
+	"UNKNOWN ahab_commit $E/macro_inc.h:1 via bootcmd(macro R not followed)"
+put "$E/macro_name.env" '#define B bootcmd' 'B=run next' 'next=ahab_commit 1'
+scan --strict --env "$E/macro_name.env" --repo "$EMPTY"
+check "a #defined variable name: UNKNOWN" 1 \
+	"UNKNOWN ahab_commit $E/macro_name.env:1 via B(macro B not followed)"
+put "$E/macro_cfg.env" 'bootcmd=CONFIG_X next' 'next=ahab_commit 1'
+scan --strict --env "$E/macro_cfg.env" --repo "$EMPTY"
+check "a CONFIG_ symbol in a value: UNKNOWN" 1 \
+	"UNKNOWN ahab_commit $E/macro_cfg.env:1 via bootcmd(macro CONFIG_X not followed)"
+put "$E/macro_unused.env" '#define R run' 'bootcmd=echo safe' 'next=ahab_commit 1'
+scan --strict --env "$E/macro_unused.env" --repo "$EMPTY"
+check "a #define no value uses: no UNKNOWN" 0 "1 manual, 0 automatic, 0 unknown"
 UB6="$T/ub6"
 put "$UB6/configs/x_defconfig" 'CONFIG_BOOTCOMMAND=run z' 'CONFIG_PREBOOT="run z'
 put "$UB6/x.env" 'bootcmd=echo safe'

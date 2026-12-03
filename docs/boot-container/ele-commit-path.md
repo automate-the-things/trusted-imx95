@@ -132,7 +132,11 @@ and a newline ends a command as `;` does. A line of an environment file that
 names `ahab_commit` but is neither a variable nor an `#include` (a `#define`
 the preprocessor can expand into a value, a line the reader does not parse)
 is UNKNOWN, and so is a `CONFIG_BOOTCOMMAND` or `CONFIG_PREBOOT` line whose
-value is not a quoted string.
+value is not a quoted string. A name `#define`d in an environment file (or a
+file it includes), or a `CONFIG_` symbol, used as a word of a variable name or
+value is UNKNOWN: the preprocessor replaces it (`#define R run` makes
+`bootcmd=R next` run `next`) and what it becomes is not followed. Macros from
+the board header that `config.h` pulls in are not read.
 
 These rules are not ordered: an import anywhere on a reached path makes
 every lookup reached UNKNOWN. For the board's environment the rules before
