@@ -342,6 +342,40 @@ run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
 check "an include the check cannot read leaves the patch unestablished" 1 \
 	"FAIL image-delta: system-manager/patches/0003-" \
 	"it can set FILESEXTRAPATHS or FILESPATH"
+# ${THISDIR} names the file being read only for :=. Every other operator keeps
+# the reference and BitBake expands it later, for another file, so the copy
+# beside the file that sets it is not the one searched.
+shadow fep-include-lazy
+other "$sd/files/0100-carried.patch"
+same "$sd/inc/shadow/0100-carried.patch"
+w "$sd/inc/shadow.inc" "FILESEXTRAPATHS:prepend = \"$td/shadow:\""
+printf '%s\n' 'require inc/shadow.inc' 'SRC_URI += "file://0100-carried.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a deferred THISDIR in an include does not credit the include's copy" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" \
+	"inc/shadow.inc:1: FILESEXTRAPATHS:prepend = $td/shadow:: $td in a deferred assignment"
+shadow fep-lazy-bbappend
+same "$sd/a/0101-shadow.patch"
+printf '%s\n' "FILESEXTRAPATHS:prepend = \"$td/a:\"" 'SRC_URI += "file://0101-shadow.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a deferred THISDIR in the bbappend does not credit its copy" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" "$td in a deferred assignment"
+shadow fep-lazy-op
+same "$sd/a/0101-shadow.patch"
+printf '%s\n' "FILESEXTRAPATHS =. \"$td/a:\"" 'SRC_URI += "file://0101-shadow.patch"' >>"$T/repo/$bba"
+run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+check "a THISDIR under =. is deferred too" 1 \
+	"FAIL image-delta: system-manager/patches/0003-" "$td in a deferred assignment"
+for v in THISDIR FILE; do
+	shadow "fep-set-$v"
+	same "$sd/a/0101-shadow.patch"
+	printf '%s\n' "$v = \"/elsewhere\"" "FILESEXTRAPATHS:prepend := \"$td/a:\"" \
+		'SRC_URI += "file://0101-shadow.patch"' >>"$T/repo/$bba"
+	run python3 "$chk" --root "$T/repo" --tree-only --strict-delta
+	check "an assignment to $v leaves THISDIR not established" 1 \
+		"FAIL image-delta: system-manager/patches/0003-" \
+		"$v is set in the files read, so $td is not established"
+done
 shadow fep-class
 same "$sd/files/0100-carried.patch"
 w "$T/repo/platform-image/classes/sm-fep.bbclass" 'FILESEXTRAPATHS:prepend := "/elsewhere:"'
@@ -663,6 +697,57 @@ full
 check "inline python in a := assignment runs at parse time and fails" 1 \
 	"FAIL layer-override: $bba:9 python that runs at parse time" \
 	"FAIL parse: anonymous python at $bba:9 (inline python in a := assignment) runs"
+# A flag's := expands at once too, so the python runs while BitBake parses.
+fresh flag-python-inc
+printf '%s\n' "X[doc] := \"\${@d.setVar('SYSTEM_MANAGER_MONITOR_MODE', '1') or ''}\"" \
+	>>"$T/meta-imx/$rdir/$inc"
+full
+check "inline python in a flag's := in the meta-imx include fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:9 (inline python in a := assignment) runs"
+fresh flag-python-bbappend
+printf '%s\n' "X[doc] := \"\${@d.setVar('SRCREV', '$other') or ''}\"" >>"$T/repo/$bba"
+full
+check "inline python in a flag's := in the layer's bbappend fails" 1 \
+	"FAIL layer-override: $bba:9 python that runs at parse time" \
+	"FAIL parse: anonymous python at $bba:9 (inline python in a := assignment) runs"
+# Statements expand their arguments as BitBake reads them.
+fresh stmt-python
+printf '%s\n' "deltask \${@d.setVar('SYSTEM_MANAGER_MONITOR_MODE', '1') or 'do_none'}" \
+	"addtask \${@d.setVar('SRCREV', '$other') or 'do_none'}" >>"$T/meta-imx/$rdir/$inc"
+full
+check "inline python in deltask and addtask arguments fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:9 (inline python in a statement BitBake expands" \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:10 (inline python in a statement BitBake expands"
+fresh flag-name-python
+printf '%s\n' "X[\${@d.setVar('SYSTEM_MANAGER_MONITOR_MODE', '1') or 'doc'}] = \"x\"" \
+	>>"$T/meta-imx/$rdir/$inc"
+full
+check "inline python in a flag name fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:9 (inline python in a variable or flag name)"
+# BitBake runs each def statement: defaults, annotations and decorators run.
+fresh def-python
+printf '%s\n' "def sm_pick(v=bb.utils.which('', 'x')):" '    return v' >>"$T/meta-imx/$rdir/$inc"
+full
+check "a def whose default is a call fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:9 (a def whose header holds python"
+fresh def-plain
+printf '%s\n' 'def sm_plain(d, v=None, *args, n=-1, s="x", **kw) -> str:' '    return v' \
+	>>"$T/meta-imx/$rdir/$inc"
+full
+check "a def with literal defaults runs no python at parse time" 0 \
+	"PASS monitor-mode: SYSTEM_MANAGER_MONITOR_MODE $mode"
+fresh decorator
+printf '%s\n' '@sm_deco' 'def sm_dec(d):' '    return 1' >>"$T/repo/$bba"
+full
+check "a decorator fails" 1 \
+	"FAIL layer-override: $bba:9 python that runs at parse time for imx-system-manager (a python decorator" \
+	"FAIL parse: anonymous python at $bba:9 (a python decorator"
+fresh bb-internal
+printf '%s\n' '__BBANONFUNCS += "sm_late"' 'python sm_late() {' \
+	"    d.setVar('SYSTEM_MANAGER_MONITOR_MODE', '1')" '}' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an assignment to BitBake's __BBANONFUNCS fails" 1 \
+	"FAIL parse: anonymous python at meta-imx:$rdir/$inc:9 (an assignment to BitBake's internal __BBANONFUNCS"
 
 fresh moved
 mkdir -p "$T/meta-imx/meta-imx-bsp/recipes-bsp/imx-sm"

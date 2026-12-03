@@ -34,8 +34,13 @@ The parser covers the part of BitBake syntax these files use:
   Python that BitBake runs while parsing is the exception, because it can set any variable and
   the check never evaluates python: anonymous python in any header form (`python () {`,
   `python(){`, `python __anonymous () {`, with or without `fakeroot`), an event handler named by
-  `addhandler`, and inline python (`${@...}`) in a `:=` assignment. The check fails on each (see
-  layer-override and parse below).
+  `addhandler`, inline python (`${@...}`) in a `:=` assignment (a variable flag's `X[f] :=`
+  too), in a variable or flag name, or in any statement other than an assignment (`include`,
+  `inherit`, `addtask`, `deltask`, `addpylib` and the like expand their arguments as they are
+  read), a `def` whose header holds code (a default other than a literal, an annotation other
+  than a name), a decorator, and an assignment to one of BitBake's internal `__` variables (it
+  reads `__BBANONFUNCS` and `__BBHANDLERS` as python to run). The check fails on each, before
+  it skips any form (see layer-override and parse below).
 - It reads `=`, `?=`, `??=`, `:=`, `+=`, `=+`, `.=` and `=.` in parse order. It also follows
   `require` and `include` (first the including file's directory, then every layer root, a
   directory holding `conf/layer.conf`) and `include_all`.
@@ -111,8 +116,8 @@ In-tree checks (always run):
 
   The same rules hold for the files the layer's `imx-system-manager` files include or inherit,
   and for the classes a layer `.conf` or `.conf.template` adds to `INHERIT`, followed transitively
-  wherever they sit, since BitBake reads them into the recipe. In those files an event handler
-  (`addhandler`) or inline python in a `:=` assignment is a FAIL too. A file in that chain the
+  wherever they sit, since BitBake reads them into the recipe. In those files every other form of
+  python that runs at parse time (listed above) is a FAIL too. A file in that chain the
   check cannot resolve is `UNKNOWN layer-override`.
   Every other line of an `imx-system-manager` file, or that names the recipe, is INFO.
 - **image-delta**: for each `system-manager/patches/*.patch`, PASS if a bbappend adds a patch with
@@ -129,7 +134,11 @@ In-tree checks (always run):
   (BitBake looks in `<dir>/<override>/` for each `FILESOVERRIDES` entry first); or different
   copies in the directories of two bbappends that both set the variable, whose parse order the
   check does not establish. The operations in a file a bbappend includes count where the include
-  sits, with `${THISDIR}` the included file's directory, as BitBake parses it. The copy is not
+  sits, with `${THISDIR}` the included file's directory, as BitBake parses it. That holds for
+  `:=` only, which expands `${THISDIR}` while the file is read: any other operator keeps the
+  reference, which BitBake expands later for another file, so a `${THISDIR}` in a deferred
+  assignment leaves the copy not established, as does an assignment to `THISDIR` or `FILE` in
+  any file read. The copy is not
   established either when an include in the bbappend cannot be read, when a class it inherits
   sets `FILESEXTRAPATHS`, when any file the recipe store reads sets `FILESPATH` or unsets either
   variable, or when a deferred class sets `FILESEXTRAPATHS` after every bbappend. The bbappends
@@ -181,8 +190,8 @@ Recipe checks (with `--meta-imx`):
   does not compare them: a branch and a tag can name one commit.
 - **config**: the resolved `SYSTEM_MANAGER_CONFIG` equals `sm_config`.
 - **monitor-mode**: the resolved `SYSTEM_MANAGER_MONITOR_MODE` equals `sm_monitor_mode`.
-- **parse**: FAIL, naming file:line, for each anonymous python function, event handler or `:=`
-  inline python in the recipe, the files it requires, the classes it, its bbappends or the
+- **parse**: FAIL, naming file:line, for each anonymous python function, event handler, `:=`
+  inline python or other python that runs at parse time (listed above) in the recipe, the files it requires, the classes it, its bbappends or the
   configuration inherit, or the bbappends applied to it. The values above cannot be vouched for past it.
 - **recipe-selection** (with `--meta-freescale` too):
   - It lists every `imx-system-manager_*.bb` in the trees and under `platform-image/`, with its
