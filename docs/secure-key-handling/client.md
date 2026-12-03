@@ -124,7 +124,7 @@ normal child exit) is anything but unknown. `ELE_NOT_COMMITTED` stays for failur
 the message in `src/common/sab_msg/sab_key_generate.c` and `src/common/sab_msg/sab_delete_key.c` and send it through
 `src/common/sab_msg/sab_process_msg.c:process_sab_msg`; the sign runs through `src/common/hsm_api/hsm_sign_gen.c`.
 
-*What a dispatched message whose reply is lost, short or malformed returns* (traced by lane 162-skh-next2 on the
+*What a dispatched message whose reply is lost, short or malformed returns* (traced on the
 fetched tree, SHA-256 matching `ele-lib.lock`; paths relative to `src/common/` unless given in full). Key generate,
 delete and signature generate are not in the v2 error-handling list (`sab_msg/sab_process_msg.c:105-157`), so they take
 the legacy path:
@@ -175,8 +175,8 @@ section is the one statement of it, and the other sections link here.
 **What the pinned library cannot show.** At the pinned commit, a success-tagged reply that carries a warning rating is
 mapped to `HSM_NO_ERROR`: `hsm_api/hsm_utils.c:24-48` logs the rating (counter-warning rating 0x10 included) and
 `:223-224` takes that branch for a success-tagged reply, so `:228` returns `HSM_NO_ERROR` (the ELE map,
-`src/plat/ele/include/plat_err_def.h:289`, names success rating 0x10 `HSM_KEY_STORE_COUNTER`; second reading,
-lane 162-skh-next2). No reply field exposes the counter acknowledgement, and the library's delete
+`src/plat/ele/include/plat_err_def.h:289`, names success rating 0x10 `HSM_KEY_STORE_COUNTER`; read
+twice). No reply field exposes the counter acknowledgement, and the library's delete
 has no counter flag. So `fill_ack` (`ele_hsm_backend.c`) never sets `counter_acked`, and `HSM_NO_ERROR` is not taken as
 the acknowledgement.
 
@@ -285,8 +285,7 @@ all-zero form reaches the call, once per generate or delete and never on a sign 
 that no call carried a nonzero field. Nothing here is run on a board.
 
 **The `ele_client` command** (`ele_client [--split-confirmed] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> |
-del <key-id>`) is the front end of this backend; it widens the row beyond the host stub, at the coordinator's resume brief
-2. The nonce is an access credential for the key store, so it is read from a file
+del <key-id>`) is the front end of this backend; it widens the row beyond the host stub. The nonce is an access credential for the key store, so it is read from a file
 descriptor (`3<nonce-file`; a terminal is refused) and never from the arguments, where a process listing would show
 it. Every number (store id, descriptor, key id) is parsed strictly (decimal or `0x` hex, no sign, no space, no
 trailing character, at most `UINT32_MAX`) and the whole command line is checked before any HSM service is opened, so
@@ -421,18 +420,15 @@ against it.
 outside the checkout) and runs the backend tests with `REQUIRE_ELE_SRC=1`, so a missing source fails and is not
 skipped. It needs network and is not in CI; `make test` still skips the backend test when `ELE_SRC` is unset.
 
-A lane whose read tools only open paths inside the worktree cannot use `--work` for that, because the script refuses a
-work dir inside the checkout. The method that worked there is the same fetch done by hand into the git-ignored
-`out/ele162/src`: `git init` a scratch directory outside the clone, `git fetch --depth 1` the upstream URL for the
-commit above, check that `git rev-parse FETCH_HEAD` prints that commit, pipe `git archive --format=tar FETCH_HEAD`
-through `sha256sum` and stop unless it prints the digest above, then `tar -xf` it into `out/ele162/src`. Nothing under
-`out/` is committed. That tree passes `ELE_SRC=out/ele162/src REQUIRE_ELE_SRC=1 bash test/ele_client_test.sh`. To read
-it there, `Read` and `find_symbol` refuse it; `search_for_pattern` with `skip_ignored_files` false and
-`relative_path` set to the file works, with context lines.
+To keep the source inside the checkout, where `--work` is refused, the same fetch can be done by hand into the
+git-ignored `out/ele-src`: `git init` a scratch directory outside the clone, `git fetch --depth 1` the upstream URL for
+the commit above, check that `git rev-parse FETCH_HEAD` prints that commit, pipe `git archive --format=tar FETCH_HEAD`
+through `sha256sum` and stop unless it prints the digest above, then `tar -xf` it into `out/ele-src`. Nothing under
+`out/` is committed. That tree passes `ELE_SRC=out/ele-src REQUIRE_ELE_SRC=1 bash test/ele_client_test.sh`.
 
-**Third reading (lane 162-skh-fix-r4).** In the tree above (digest matched), the three items were read again; line
-numbers are 1-based at the pinned commit, paths as in the table below. "Twice" means two separate searches of the
-lines in this lane.
+**Third reading.** In a tree fetched as above (digest matched), the three items were read again; line numbers are
+1-based at the pinned commit, paths as in the table below. "Twice" means two separate searches of the lines in this
+reading.
 
 - *PSA argument semantics.* The PSA build accepts a null `key_identifier` and checks only that `args` is set
   (`hsm_api/hsm_key_generate.c:32-34`). The request copies `flags`, `key_type` and `key_group`
@@ -452,8 +448,8 @@ lines in this lane.
   zeroes it before use (`:174`), has the message builder fill it (`:216`; the key-store builder copies the nonce at
   `sab_msg/sab_key_store.c:32`), and sends it (`:268`). A search for `memset` in the file finds no wipe after the
   send; the function returns at `:368`, so the stack copy is left to be overwritten. Each line was read once in
-  this lane; the earlier "read twice" mark on the table row stands from lane 162-skh-next2. The backend therefore runs each call in a child process and
-  erases its own nonce (the table row below).
+  this reading; the "read twice" mark on the table row stands from the second reading. The backend therefore runs each
+  call in a child process and erases its own nonce (the table row below).
 
 Nothing in these three readings contradicts a row of the table below.
 
@@ -461,7 +457,7 @@ Nothing in these three readings contradicts a row of the table below.
 
 Paths are in the pinned tree (`ele-lib.lock`), under `src/common/` unless stated; line numbers are 1-based and were
 re-checked against the fetched source. Nothing here is copied from it. "Provisional" means the source does not settle it
-and only the board can. "Read twice" means a second reader (lane 162-skh-next2) re-read the row in a tree fetched by
+and only the board can. "Read twice" means a second, separate reading re-read the row in a tree fetched by
 `scripts/ele-lib-build.sh --src-only`, whose archive SHA-256 matched `ELE_ARCHIVE_SHA256` in `ele-lib.lock`.
 
 | Behaviour the backend assumes | Where in the pinned source | Status |
