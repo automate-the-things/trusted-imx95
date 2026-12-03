@@ -6,8 +6,7 @@ exposes, and needs no board. Issue #328; the `secure-world` row.
 
 ## 1. Why it matters
 
-[memory-protection-survey.md section 9](memory-protection-survey.md#9-dma-protection-for-the-pcie-and-ethernet-devices)
-gives two layers of DMA protection on the i.MX 95. The first, the TRDC, keeps a non-secure master out of
+There are two layers of DMA protection on the i.MX 95. The first, the TRDC, keeps a non-secure master out of
 the secure window at `0x8A00_0000`. The second, the SMMUv3 at `0x490D_0000`, keeps each PCIe, NETC
 Ethernet or USB master inside the pages its own driver mapped for it.
 
@@ -19,9 +18,8 @@ those addresses resolve only to the buffers the driver mapped; behind a passthro
 are physical addresses and reach all of the normal world's DRAM. One such write rewrites xkmsd or the
 kernel, and from there every key operation the HSM performs is the attacker's.
 
-[Section 11](memory-protection-survey.md#11-what-could-not-be-confirmed) of the survey lists what was not
-checked: that no kernel argument, kernel configuration or device-tree overlay undoes the SMMU. Each of
-these needs no code change at all, which is why the checker exists.
+A build can lose the second layer without a code change: a kernel argument, kernel configuration or device-tree overlay can
+undo the SMMU, which is why the checker exists.
 
 ## 2. The checks
 
@@ -127,8 +125,8 @@ below are under `arch/arm64/boot/dts/freescale/` unless named.
 | `usb2` | 710-714 | 2779-2787: `iommus` stream `0xf` |
 | `usb3` glue and `usb3_dwc3` | 789-790, 803-812 | glue 2729-2742 has `dma-ranges` (INFO) and no `iommus`; `usb3_dwc3` 2744-2756 has `iommus` stream `0xe` |
 
-The board file sets no `iommu-map`, `iommus` or SMMU property: the SoC file's routing applies, as
-survey section 9 said. `netc_bus1` (3127 on, the EMDIO bus) has no `iommu-map` and carries no ENETC
+The board file sets no `iommu-map`, `iommus` or SMMU property: the SoC file's routing applies.
+`netc_bus1` (3127 on, the EMDIO bus) has no `iommu-map` and carries no ENETC
 function, so the checker does not treat it as the NETC bus. Other SoC masters routed by `iommus`
 (`edma3` stream `0x0` at 839, `usdhc1`-`usdhc3` streams `0x1`-`0x3` at 1318, 1336 and 1354, `neutron`
 stream `0xd` at 3266) are outside the master classes.
@@ -138,8 +136,8 @@ stream `0xd` at 3266) are outside the master classes.
 
 - `imx95-19x19-frdm-pro-aqr113c.dtso:54-60` enables `enetc_port2` with a `10gbase-r` PHY: the 10 GbE
   path through the SoC's own NETC. It sets no IOMMU property; `enetc_port2` (`imx95.dtsi:3107-3113`, rid
-  `0x80`) is routed by `netc_bus0`'s entry to stream `0x24`. This answers survey section 11's 10 GbE
-  question for this overlay: its DMA is the NETC's.
+  `0x80`) is routed by `netc_bus0`'s entry to stream `0x24`. So for this
+  overlay the 10 GbE path's DMA is the NETC's.
 - `imx95-19x19-frdm-pro-root.dtb` is `imx95-19x19-frdm-pro.dtb` with `imx95-jailhouse-root.dtbo`
   (`Makefile:1310-1311`), and meta-imx builds it for this machine (`.conf:24`).
   `imx95-jailhouse-root.dtso:14-16` sets `&smmu` `status = "disabled"`. A board booted with that device

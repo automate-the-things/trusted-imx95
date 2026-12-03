@@ -7,7 +7,7 @@
 # with the OP-TEE dispatcher, and OP-TEE OS with the fTPM TA and the PKCS#11
 # TA linked in as early TAs, secure storage as TRUSTED_IMX95_FTPM_NV selects
 # (reefs by default; the flag sets are the platform image's
-# optee-ftpm-flags.inc, owner ruling 1234). It writes
+# optee-ftpm-flags.inc, the owner's decision). It writes
 # bl31.bin, tee.bin, SHA256SUMS and build-info.txt to the output directory.
 #
 # The build runs twice, each in its own clean directory under the work
@@ -113,8 +113,7 @@ done
 [ "${#wheels[@]}" -gt 0 ] || die "$lock: no PYWHEEL line"
 
 # The secure DRAM window of BL31 and OP-TEE is one pair, passed to both builds.
-# Each value is a hand-kept pin (docs/secure-world/memory-protection-survey.md,
-# section 5): size nonzero, both 2 MiB aligned, base+size within 64 bits.
+# Each value is a hand-kept pin (secure-world/bsp.lock): size nonzero, both 2 MiB aligned, base+size within 64 bits.
 bl32_base=$((pin[BL32_BASE]))
 bl32_size=$((pin[BL32_SIZE]))
 [ "$bl32_size" -gt 0 ] || die "$lock: BL32_SIZE must be nonzero, not ${pin[BL32_SIZE]}"
@@ -153,7 +152,7 @@ ddr_base_s=${BASH_REMATCH[1]} ddr_end_s=${BASH_REMATCH[2]}
 [ "$sm_base" -le "$bl32_base" ] && [ $((bl32_base + bl32_size - 1)) -le "$sm_end" ] ||
 	die "$lock: BL32 window (BL32_BASE ${pin[BL32_BASE]}, BL32_SIZE ${pin[BL32_SIZE]}) is not inside the SM secure window (SM_SECURE_BASE ${pin[SM_SECURE_BASE]} to SM_SECURE_END ${pin[SM_SECURE_END]})"
 
-# BL31's own window (pinned from survey section 5) must be sane and inside the
+# BL31's own window (a hand-kept pin) must be sane and inside the
 # SM window, and the BL32 window must not intersect it: OP-TEE's secure memory
 # may not cover resident EL3 firmware. Half-open ranges [base, base+size).
 bl31_base=$((pin[BL31_BASE]))
@@ -212,8 +211,7 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 { [ "$((tee_load))" -eq "$bl32_base" ] && [ "$((tee_entry))" -eq "$bl32_base" ]; } ||
 	die "$lock: BL32_BASE ${pin[BL32_BASE]} differs from the boot container's tee.bin (load_address $tee_load, entry_point $tee_entry in ${container#"$root"/}): BL31 would enter an address where OP-TEE was not loaded"
 
-# Owner ruling 1234 (superseding the part of ruling 771 that excluded imx-atf):
-# BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
+# By the owner's decision, BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
 # only BL31 source; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
 # else. The build fetches the tag and requires it to peel to TFA_COMMIT.
 case "${pin[TFA_REPO]}" in
@@ -230,7 +228,7 @@ esac
 	die "$lock: OPTEE_REPO ${pin[OPTEE_REPO]} is not NXP's BSP OP-TEE, https://github.com/nxp-imx/imx-optee-os.git (owner ruling 771)"
 
 # --- The fTPM NV storage -------------------------------------------------------
-# One selector for the platform image and this build (owner ruling 1234):
+# One selector for the platform image and this build (the owner's decision):
 # TRUSTED_IMX95_FTPM_NV, reefs or rpmb, its default the platform image's. The
 # OP-TEE flag set of each value is read from optee-ftpm-flags.inc and the fTPM
 # TA's storage ID from the optee-ftpm recipe, so the tee.bin the boot container

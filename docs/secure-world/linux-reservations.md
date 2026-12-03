@@ -112,7 +112,7 @@ booted with) with `--dtb` as well.
 
 Verdict:
 
-- Section 7 of the [memory protection survey](memory-protection-survey.md) is confirmed. No node covers
+- The secure window is not reserved for Linux. No node covers
   `0x8A000000`-`0x8DFFFFFF`. The default CMA pool may land anywhere in `0x80000000`-`0xFEFFFFFF`, which includes the
   window, so the check FAILs the `pool` rule on this tree and WARNs the `coverage` rule in the built stage.
 - `0x8B000000`: nothing in the tree reserves or references it. There is no V2X or ISP buffer there. The ISP

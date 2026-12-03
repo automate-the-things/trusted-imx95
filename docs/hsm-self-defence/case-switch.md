@@ -6,7 +6,7 @@ Nothing here was tried on a board. The overlay source
 is not built or applied, and the detector's reader still reads its placeholder path
 (see [the A55 detector](a55-detector.md#the-reader)).
 
-The owner chose tamper stage 1 on 2026-11-30 ([tamper survey](tamper-survey.md#owner-decision-2026-11-30)):
+The owner chose tamper stage 1 on 2026-11-30:
 a cover switch on a free SoC GPIO of the J15 expansion header, read by Linux on the
 A55. This note picks the pin, the wiring and the polarity, and gives the device-tree
 overlay that names the line.

@@ -39,8 +39,8 @@ The pinned trees are read at the lock's commits: `imx-atf` at `TFA_COMMIT`, `imx
 | `xtest` | The OP-TEE test suite's summary (INFO, never PASS; `SKIP xtest: not captured` when absent) | `<n> subtests of which <m> failed`, `<n> test cases of which <m> failed` |
 
 The script keeps only the short tokens above; it copies no source text. The `imx-atf` and `meta-imx` lines above
-were read at the pinned commits. The OP-TEE and Linux line numbers are not given: this lane's tooling refused to
-read vendor C source, so those patterns follow the upstream symbols named and are confirmed only when the board
+were read at the pinned commits. The OP-TEE and Linux line numbers are not given: the vendor C source was not
+read, so those patterns follow the upstream symbols named and are confirmed only when the board
 run passes. A reader with the trees adds the lines.
 
 ## The capture (read only)

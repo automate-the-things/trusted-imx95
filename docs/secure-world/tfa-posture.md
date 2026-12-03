@@ -71,7 +71,7 @@ Checker output on the tree above (`SUMMARY tfa-posture: 2 closed, 0 open, 0 unkn
 | INFO | `LOG_LEVEL` | `20` (NOTICE) | none given | `Makefile:143` (the `DEBUG=0` branch of `Makefile:136-144`; 40 when `DEBUG` is not 0) | none |
 | INFO | `ENABLE_ASSERTIONS` | `0` | none given | `Makefile:54` (`:= ${DEBUG}`) | none |
 | INFO | `CRASH_REPORTING` | `0` | none given | `bl31/bl31.mk:219` (`:= $(DEBUG)` under `ifndef`, lines 218-220) | none |
-| CLOSED | `SDEI_SUPPORT` | `0` | `0` | `make_helpers/defaults.mk:236` | [attack-surface-survey.md](attack-surface-survey.md) section 4 |
+| CLOSED | `SDEI_SUPPORT` | `0` | `0` | `make_helpers/defaults.mk:236` | [Section 4](#4-sdei) |
 | INFO | `ENABLE_RUNTIME_INSTRUMENTATION` | `0` | none given | `make_helpers/defaults.mk:101` | none |
 | INFO | `ENABLE_PMF` | `0` | none given | `Makefile:55` (`:= ${ENABLE_RUNTIME_INSTRUMENTATION}`; the default at `defaults.mk:95` is overwritten) | none |
 | INFO | `ENABLE_STACK_PROTECTOR` | `none` | none given | `lib/stack_protector/stack_protector.mk:11` (the `defaults.mk:104` value 0 becomes `none`, so the build passes `-fno-stack-protector`, lines 14-15) | none |
@@ -79,15 +79,14 @@ Checker output on the tree above (`SUMMARY tfa-posture: 2 closed, 0 open, 0 unkn
 | INFO | `SPD` | `opteed` | none given | command line (`services/spd/opteed/opteed.mk` is included, `Makefile:255`) | none |
 
 - **OPEN:** none. **UNKNOWN:** none.
-- **Closing values.** Only two documents give one: `DEBUG=0` (build.md and `scripts/secure-world-build.sh` line 468
-  call BL31 a release build) and `SDEI_SUPPORT=0` (attack-surface-survey.md section 4: "Leave disabled"). The other
+- **Closing values.** Two items have one: `DEBUG=0` (build.md and `scripts/secure-world-build.sh` line 468
+  call BL31 a release build) and `SDEI_SUPPORT=0` (SDEI stays disabled, section 4). The other
   rows are INFO: the value is reported and no policy is set here. The release build leaves stack protection and
   branch protection off; whether to turn them on is a build-flag change, outside this report.
 - **Platform switches added:** none. `plat/imx/imx9/imx95/platform.mk` has one optional switch,
-  `SYS_PWR_FULL_CTRL ?= 0` (line 60), which neither survey ties to a debug console, a SiP call or a test path. The
+  `SYS_PWR_FULL_CTRL ?= 0` (line 60), which is not tied to a debug console, a SiP call or a test path. The
   M7, logical-machine and SiP handler sources are listed without a switch (`platform.mk:30-31`, `42-43`), so
-  attack-surface-survey.md section 4's open line "whether the i.MX 95 build has a switch for this" is answered at
-  the make level: there is none; leaving the M7 SiP calls out would need a source change.
+  the i.MX 95 build has no make-level switch for them; leaving the M7 SiP calls out would need a source change.
 
 ## 3. Cross-check against make's database
 
@@ -116,9 +115,8 @@ Differences: none. The database also gives `ENABLE_PAUTH 0` and `ENABLE_BTI 0` (
 
 SDEI is **not enabled** in the pinned i.MX 95 BL31 build: `SDEI_SUPPORT` is 0 (`make_helpers/defaults.mk:236`),
 no file the build reads sets it, the command line does not set it, and make's database agrees (section 3). The
-database's `BL31_SOURCES` names no SDEI source. This answers the SDEI part of the open line in
-[attack-surface-survey.md](attack-surface-survey.md) section 6 ("whether SDEI is enabled") and the condition of
-the TFV-11 row in section 5.1: the TFV-11 class is not built in. That page is not edited here.
+database's `BL31_SOURCES` names no SDEI source. The class of TF-A security advisory TFV-11 (SDEI) is
+therefore not built in.
 
 ## 5. Not confirmed
 
@@ -131,8 +129,7 @@ the TFV-11 row in section 5.1: the TFV-11 class is not built in. That page is no
 
 ## 6. Links that follow
 
-Not linked from [architecture.md](architecture.md) or [build.md](build.md) here (#325, #309 and the #299 lane
-change those files). The lines to add later:
+Not yet linked from [architecture.md](architecture.md) or [build.md](build.md). The lines to add:
 
 - build.md, the TF-A build-arguments paragraph: "The posture these arguments resolve to (debug, log level,
   assertions, crash reporting, SDEI, instrumentation, stack and branch protection) is measured in

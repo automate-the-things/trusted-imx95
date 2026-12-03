@@ -16,6 +16,10 @@ struct ele_fake {
 	bool sign_exp_set;	/* ... when set; otherwise 64 */
 	uint32_t calls;
 	uint32_t session_err, ks_err;	/* nonzero: open_session / open_key_store fail with it */
+	/* The counter-split read (hsm_dev_mono_counter): mode 0 configured, 1 no
+	 * ELE HSM words, 2 the read fails (else ELE_FAKE_SPLIT); its calls, and
+	 * the calls that carried any nonzero argument (must stay 0). */
+	uint32_t split_mode, mc_calls, mc_nonzero;
 	/* One entry per library call, in order: the pid it ran in and the first
 	 * 15 characters of its format string (open_session, key_store, ...). */
 	uint32_t call_pid[32];
