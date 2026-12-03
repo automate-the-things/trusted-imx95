@@ -686,6 +686,7 @@ run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$
 check "an EXTRA_OEMAKE the check cannot resolve is UNKNOWN, not PASS" 1 \
 	"UNKNOWN monitor-mode: the arguments EXTRA_OEMAKE passes to make are not established: EXTRA_OEMAKE:remove is not resolved"
 fresh make-ref
+# shellcheck disable=SC2016 # BitBake text: the ${...} stays literal
 printf '%s\n' 'EXTRA_OEMAKE += "${SM_EXTRA_ARGS}"' 'SM_EXTRA_ARGS = "M=1"' >>"$T/meta-imx/$rdir/$inc"
 full
 check "an M= reached through a reference in EXTRA_OEMAKE fails" 1 \
