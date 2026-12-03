@@ -11,10 +11,19 @@ reads as the secure setting:
 
   CLOSED|OPEN|UNKNOWN|INFO <item> got=<value> want=<value> (<file>:<line>; fault-recovery-survey §<n>)
 
-then a SUMMARY line. Report only: it writes nothing, fetches nothing and
-does not follow `include` lines. Exit 0 in report mode; with --strict, exit 1
-when any item is OPEN or UNKNOWN. Exit 2 on a usage error, a missing or
-unreadable file, or a file with no LMn line.
+then a SUMMARY line. Report only: it writes nothing and fetches nothing.
+It reads the file the way the configtool does (configs/configtool.pl
+load_file, do_substitutions, param and the generate_lmm fault list): it
+follows `include` lines, cuts every line at `#`, expands `NAME:` macros in
+line order, takes the first FAULT_ word of any line as a fault of the
+current LM, and reads reaction=, lm=, name= and safe= as param() does. A
+setting it cannot pin down (given twice, inside another word, from an LM
+line that is unreadable or defined twice, a second fault on one line) is
+UNKNOWN. Exit 0 in report mode; with --strict, exit 1 when any item is OPEN
+or UNKNOWN. Exit 2 on a usage error, a missing or unreadable file or
+include, a macro that would rewrite the configtool's filename=/line= tag or
+is not a plain word, macros still expanding after ten passes, or a file
+with no LMn line.
 
 Syntax read from nxp-imx/imx-sm at eec232878ab7dd460f5a8f3767d39dc7e9412efa
 (system-manager/sm.lock sm_commit), cited by line, no text copied:
@@ -103,15 +112,25 @@ LM_RE = re.compile(r"^LM([0-9]+)(?:\s+(.*))?$")
 DOM_RE = re.compile(r"^DOM([0-9]+)\b")
 KV_RE = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|[^\s"]+)$')
 WORD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# The configtool's own forms (configs/configtool.pl at sm_commit): an LM line
+# is `^LM(\d*)\b`, a fault is any `DEV_SM_FAULT_<x>` word once FAULT_ words
+# are prefixed, param() reads `key=[\w\-./"|]+`, macro substitution stops
+# with an error on its tenth pass.
+LM_LINE_RE = re.compile(r"^LM(\d*)\b", re.A)
+FAULT_WORD_RE = re.compile(r"\bDEV_SM_FAULT_(\w*)\b", re.A)
+PARAM_VALUE = r'[\w\-./"|]+'
+MAX_PASSES = 10
+MAX_INCLUDE_DEPTH = 16
 
 
 class Lm:
-    def __init__(self, index, name, safe, safe_given, line):
+    def __init__(self, index, name, safe, safe_given, line, error=None):
         self.index = index
         self.name = name
         self.safe = safe
         self.safe_given = safe_given
         self.line = line
+        self.error = error
 
     def label(self):
         return f"LM{self.index}:{self.name or '?'}"
@@ -137,38 +156,144 @@ class Wdog:
         self.error = error
 
 
-def strip_comment(text):
-    """Drop a # comment, leaving # inside double quotes alone."""
-    quoted = False
-    for i, ch in enumerate(text):
-        if ch == '"':
-            quoted = not quoted
-        elif ch == "#" and not quoted:
-            return text[:i]
-    return text
+class ConfigError(Exception):
+    """The file cannot be read the way the configtool reads it."""
 
 
-def logical_lines(raw):
-    """Yield (first line number, text): comments dropped, backslash
-    continuations joined, blank lines skipped."""
-    buf = []
-    start = 0
-    for n, line in enumerate(raw.splitlines(), 1):
-        text = strip_comment(line).rstrip()
-        if not buf:
-            start = n
-        if text.endswith("\\"):
-            buf.append(text[:-1])
+class LineError(Exception):
+    """One line gives a setting in a form the checker cannot pin down."""
+
+
+class Line:
+    """One configtool line: text (with the filename=/line= tag the configtool
+    appends), the tag itself, the text before macro expansion, and where it
+    came from (a line number, or 'include <path>:<n>' for an included file)."""
+
+    def __init__(self, text, tag, loc, alt):
+        self.text = text
+        self.tag = tag
+        self.alt = alt
+        self.raw = text[:-len(tag)] if text.endswith(tag) else text
+        self.loc = loc
+
+
+def normalize(text):
+    """The configtool's per-line clean-up after loading: commas and tabs to
+    spaces, outer spaces stripped, runs of spaces made one."""
+    return re.sub(r"\s+", " ", text.replace(",", " ").replace("\t", " ")).strip()
+
+
+def load(path, top, depth=0):
+    """Read a configuration as the configtool's load_file does: a `#` cuts
+    the rest of the line (inside quotes too), a line ending in a backslash
+    continues on the next, and an `include <file>` line (relative to the
+    including file) is read in its place. Raises ConfigError for a file that
+    cannot be read, which stops the configtool too."""
+    if depth > MAX_INCLUDE_DEPTH:
+        raise ConfigError(f"{path}: includes nested deeper than {MAX_INCLUDE_DEPTH}")
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            physical = fh.read().split("\n")
+    except (OSError, UnicodeDecodeError) as err:
+        raise ConfigError(str(err)) from err
+    if physical and physical[-1] == "":
+        physical.pop()
+    lines = []
+    buf = ""
+    start = None
+    for n, line in enumerate(physical, 1):
+        line = re.sub(r"#.*", "", line.replace("\r", "", 1))
+        if line.endswith("\\"):
+            start = n if start is None else start
+            buf += line[:-1] + " "
             continue
-        buf.append(text)
-        joined = " ".join(part.strip() for part in buf).strip()
-        buf = []
-        if joined:
-            yield start, joined
-    if buf:
-        joined = " ".join(part.strip() for part in buf).strip()
-        if joined:
-            yield start, joined
+        if line.startswith("include"):
+            parts = line.split(" ", 1)
+            if len(parts) < 2 or not parts[1]:
+                raise ConfigError(f"{path}:{n}: include names no file")
+            lines.extend(load((os.path.dirname(path) or ".") + "/" + parts[1], top, depth + 1))
+            continue
+        first = start if start is not None else n
+        tag = " " + normalize(f" filename={path} line={n}")
+        text = normalize(buf + line + tag)
+        buf = ""
+        start = None
+        if not text or text.startswith("filename="):
+            continue
+        loc = str(first) if path == top else f"include {path}:{first}"
+        lines.append(Line(text, tag, loc,
+                          normalize(f"filename={os.path.abspath(path)} line={n}")))
+    return lines
+
+
+def expand(lines):
+    """Apply the configtool's macro substitution (do_substitutions): a line
+    whose first word ends in ':' defines a macro; every later line that is
+    not a MIX line has each earlier macro name (whole word, latest
+    definition first) replaced by its text, pass after pass until a pass
+    replaces nothing (an error after MAX_PASSES). Returns the lines that are
+    not macro definitions, their tags removed."""
+    # A macro named after any word of a tag (the path as given or absolute,
+    # filename, line, a line number) would rewrite the tag on every line
+    # that holds it; which path the build passes is not known here.
+    tag_words = set(re.findall(r"\w+", " ".join(f"{ln.tag} {ln.alt}" for ln in lines), re.A))
+    for k in range(1, MAX_PASSES + 1):
+        subs = 0
+        macros = []
+        for ln in lines:
+            if re.match(r"MIX\b", ln.text, re.A):
+                continue
+            first = ln.text.split(" ", 1)[0]
+            if first.endswith(":"):
+                body = re.sub(r" filename=.+$", "", ln.text)
+                name, _, rest = body.partition(" ")
+                name = name[:-1]
+                if not re.fullmatch(r"\w+", name, re.A):
+                    raise ConfigError(f"line {ln.loc}: macro name {name!r} is not a plain word")
+                if name in tag_words:
+                    raise ConfigError(f"line {ln.loc}: macro {name} would rewrite the "
+                                      f"configtool's filename=/line= tag")
+                rx = re.compile(rf"\b{name}\b", re.A)
+                macros.insert(0, (rx, rest))
+                continue
+            for rx, rest in macros:
+                if rx.search(ln.text):
+                    subs += 1
+                ln.text = rx.sub(lambda _m, r=rest: r, ln.text)
+        if subs == 0:
+            break
+        if k == MAX_PASSES:
+            raise ConfigError(f"macros still expanding after {MAX_PASSES} passes")
+    kept = []
+    for ln in lines:
+        if re.match(r"\w+:", ln.text, re.A):
+            continue  # a macro definition, dropped by the configtool
+        if not ln.text.endswith(ln.tag):
+            raise ConfigError(f"line {ln.loc}: a macro rewrote the configtool's filename=/line= tag")
+        words = ln.text[:-len(ln.tag)].split()
+        seen = set()
+        words = [w for w in words if not (w in seen or seen.add(w))]
+        ln.text = re.sub(r"\b(FAULT_\w+)\b", r"DEV_SM_\1", " ".join(words), flags=re.A)
+        kept.append(ln)
+    return kept
+
+
+def param(text, key):
+    """The configtool's param(): the value of the first key= in the line,
+    or None. Raises LineError when key= is given more than once, inside
+    another word, or with a value the configtool would not read whole."""
+    hits = list(re.finditer(rf"\b{key}=", text, re.A))
+    if not hits:
+        return None
+    if len(hits) > 1:
+        raise LineError(f"{key}= given more than once")
+    at = hits[0].start()
+    if at and text[at - 1] != " ":
+        raise LineError(f"{key}= inside another word")
+    m = re.compile(rf"{key}=({PARAM_VALUE})(?: |$)", re.A).match(text, at)
+    if not m:
+        raise LineError(f"{key}= has no value the configtool reads")
+    return m.group(1)
 
 
 def split_fields(rest):
@@ -190,62 +315,73 @@ def split_fields(rest):
     return words, pairs
 
 
-def parse(raw):
-    """Return (lms by index, faults, wdogs)."""
+def parse(lines):
+    """Return (lms by index, faults, wdogs) from expanded lines, read as the
+    configtool's generate_lmm reads them: an LMn line opens an LM section,
+    the first FAULT_ word of any line is a fault of the current LM, with
+    reaction= and lm= read by param()."""
     lms = {}
     faults = []
     wdogs = []
     section = None  # the current Lm, or None before any LMn / in a DOMn
-    for n, text in logical_lines(raw):
-        head = text.split(None, 1)[0]
-        if head.endswith(":"):
-            continue  # a macro definition, not a resource line
-        m = LM_RE.match(text)
-        if m:
-            fields = split_fields(m.group(2))
-            words, pairs = fields if fields else ([], {})
-            safe = pairs.get("safe")
-            lm = Lm(int(m.group(1)), pairs.get("name"),
-                    (safe or DEFAULT_SAFE).lower(), safe is not None, n)
-            lms[lm.index] = lm
-            section = lm
-            continue
-        if DOM_RE.match(text):
-            section = None
-            continue
-        if head.startswith("FAULT_"):
-            m = FAULT_RE.match(text)
-            fields = split_fields(m.group(2)) if m else None
-            if not m or fields is None:
-                faults.append(Fault(head, n, section, error="unreadable line"))
-                continue
-            words, pairs = fields
-            reaction = pairs.get("reaction")
-            lm = pairs.get("lm")
+    for ln in lines:
+        text = ln.text
+        m = LM_LINE_RE.match(text)
+        if m and not m.group(1):
+            section = None  # `LM` with no index: the configtool's LM handle is empty
+        elif m:
+            index = int(m.group(1))
             error = None
-            if reaction is None:
-                error = "no reaction="
-            elif reaction.lower() not in REACTIONS:
-                error = f"reaction={reaction} is not a known reaction"
-            elif lm is not None and not lm.isdigit():
-                error = f"lm={lm} is not an LM index"
-            elif set(pairs) - {"reaction", "lm"}:
-                error = "unexpected key " + ",".join(sorted(set(pairs) - {"reaction", "lm"}))
-            faults.append(Fault(m.group(1), n, section,
-                                reaction.lower() if reaction else None,
-                                int(lm) if lm is not None and lm.isdigit() else None,
-                                error))
-            continue
+            try:
+                name, safe = param(text, "name"), param(text, "safe")
+            except LineError as err:
+                name, safe, error = None, None, str(err)
+            if index in lms:
+                error = lms[index].error = f"LM{index} defined twice"
+            lm = Lm(index, name.strip('"') if name else None,
+                    (safe or DEFAULT_SAFE).lower(), safe is not None, ln.loc, error)
+            lms[index] = lm
+            section = lm
+        elif DOM_RE.match(text):
+            section = None
+        found = list(FAULT_WORD_RE.finditer(text))
+        for later in found[1:]:
+            faults.append(Fault("FAULT_" + later.group(1), ln.loc, section,
+                                error=f"after FAULT_{found[0].group(1)} on one line; "
+                                "the configtool reads only the first"))
+        if found:
+            faults.append(read_fault("FAULT_" + found[0].group(1), ln, section))
+        head = ln.raw.split(" ", 1)[0]
         if head.startswith("WDOG"):
-            m = WDOG_RE.match(text)
+            m = WDOG_RE.match(ln.raw)
             fields = split_fields(m.group(2)) if m else None
             if not m or fields is None or not fields[0]:
-                wdogs.append(Wdog(head, n, section, error="unreadable line"))
+                wdogs.append(Wdog(head, ln.loc, section, error="unreadable line"))
             elif section is None:
-                wdogs.append(Wdog(head, n, section, error="not in an LM section"))
+                wdogs.append(Wdog(head, ln.loc, section, error="not in an LM section"))
             else:
-                wdogs.append(Wdog(head, n, section))
+                wdogs.append(Wdog(head, ln.loc, section))
     return lms, faults, wdogs
+
+
+def read_fault(name, ln, section):
+    """One fault: every word of its expanded line must be a plain word or
+    key=value, reaction= a known reaction, lm= an LM index."""
+    if any(not (WORD_RE.match(w) or KV_RE.match(w)) for w in ln.text.split(" ")):
+        return Fault(name, ln.loc, section, error="unreadable line")
+    try:
+        reaction, lm = param(ln.text, "reaction"), param(ln.text, "lm")
+    except LineError as err:
+        return Fault(name, ln.loc, section, error=str(err))
+    error = None
+    if reaction is None:
+        error = "no reaction="
+    elif reaction.lower() not in REACTIONS:
+        error = f"reaction={reaction} is not a known reaction"
+    elif lm is not None and not lm.isdigit():
+        error = f"lm={lm} is not an LM index"
+    return Fault(name, ln.loc, section, reaction.lower() if reaction else None,
+                 int(lm) if lm is not None and lm.isdigit() else None, error)
 
 
 def read_lock(path):
@@ -275,10 +411,14 @@ class Report:
 
 def target_of(fault, lms):
     """Resolve the LM an LM-level reaction acts on. Returns (Lm or None,
-    source text)."""
+    source text); None also when that LM's line is not readable."""
     if fault.lm is not None:
-        return lms.get(fault.lm), f"lm={fault.lm}"
-    return fault.section, "section"
+        lm, source = lms.get(fault.lm), f"lm={fault.lm}"
+    else:
+        lm, source = fault.section, "section"
+    if lm is not None and lm.error:
+        return None, f"{source}, LM{lm.index} unreadable: {lm.error}"
+    return lm, source
 
 
 def describe(fault, lms):
@@ -338,7 +478,12 @@ def evaluate(path, lms, faults, wdogs):
     seenv = [lm for lm in sorted(lms.values(), key=lambda x: x.index) if lm.safe == SEENV]
     got = ",".join(lm.label() for lm in seenv) or "none"
     want = f"one-LM:{M7_LM_NAME}"
-    if len(seenv) == 1 and seenv[0].name == M7_LM_NAME:
+    unreadable = [lm for lm in sorted(lms.values(), key=lambda x: x.index) if lm.error]
+    if unreadable:
+        verdict = "UNKNOWN"
+        got = "unreadable(" + ";".join(f"LM{lm.index}: {lm.error}" for lm in unreadable) + ")"
+        seenv = unreadable
+    elif len(seenv) == 1 and seenv[0].name == M7_LM_NAME:
         verdict = "CLOSED"
     else:
         verdict = "OPEN"
@@ -413,12 +558,10 @@ def main(argv):
             print(f"sm-fault-posture: {err}", file=sys.stderr)
             return 2
     try:
-        with open(args.config, encoding="utf-8") as fh:
-            raw = fh.read()
-    except (OSError, UnicodeDecodeError) as err:
-        print(f"sm-fault-posture: {err}", file=sys.stderr)
+        lms, faults, wdogs = parse(expand(load(args.config, args.config)))
+    except ConfigError as err:
+        print(f"sm-fault-posture: {args.config}: {err}", file=sys.stderr)
         return 2
-    lms, faults, wdogs = parse(raw)
     if not lms:
         print(f"sm-fault-posture: {args.config}: no LMn line", file=sys.stderr)
         return 2

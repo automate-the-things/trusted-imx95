@@ -46,16 +46,29 @@ offline); its tests are `test/sm_fault_posture_check_test.sh`.
   faults 0-11 (22-33), the Main, Mega and Central NoC mission faults
   (58-60) and the parity faults; line 157 says these are the faults the
   non-FuSa SM enables by default. The configtool's own list of accepted
-  `FAULT_` names (`configs/configtool.pl` and the device headers) was
-  **not** read (section 6).
+  `FAULT_` names (the device headers) was **not** read (section 6).
 - **Board files.** `configs/other/mx95frdm-pro.cfg` (fetched and patched),
   which includes only `devices/MIMX95/configtool/device.cfg` (line 38), and,
   to compare, the 15x15 reference `configs/mx95frdm.cfg`. The PRO file's
   `MAKE` line (35) names `soc=MIMX95, board=mcimx95evk`.
-- **Included device files.** The checker does not follow `include`. Each of
-  the 17 files under `devices/MIMX95/configtool/` was run through it on its
-  own: none holds a `FAULT_` or `WDOG` resource line (their `WDOGn:` lines
-  are macro definitions), so the board file's own lines are the whole list.
+- **How the file is read.** The checker reads the file as
+  `configs/configtool.pl` at that commit does (`load_file`,
+  `do_substitutions`, `param` and the fault list of `generate_lmm`): it
+  follows `include` lines, cuts each line at the first `#` (inside quotes
+  too), expands `NAME:` macros in line order over repeated passes, takes
+  the first `FAULT_` word of any line (also one a macro supplies) as a
+  fault of the current LM, and reads `reaction=`, `lm=`, `name=` and
+  `safe=` the way `param` does. A setting it cannot pin down (a key given
+  twice or inside another word, a second fault on one line, an LM line
+  that is unreadable or whose index is defined twice, an `LM` with no
+  index) is UNKNOWN; a missing include, a macro name that is not a plain
+  word or that would rewrite the configtool's `filename=`/`line=` tag, and
+  macros still expanding after ten passes stop the run (exit 2).
+- **Included device files.** The PRO file's include,
+  `devices/MIMX95/configtool/device.cfg`, and the files it includes are
+  read with it: none holds a `FAULT_` or `WDOG` resource line (their
+  `WDOGn:` lines are macro definitions), and the table below is the same
+  with or without them.
 
 ## 2. The patched PRO file
 
@@ -169,7 +182,8 @@ not edited here.
 - **`eMcem_Cfg.c`**: the per-fault enable bits and the immediate and
   delayed reaction sets were not read (section 4).
 - **`sm/lmm/lmm_sys.h`** and the configtool's accepted `FAULT_` names
-  (`configs/configtool.pl`, the i.MX 95 device headers): not read. Reaction names come from config.md 412-428 and 809; fault
+  (the i.MX 95 device headers): not read. `configs/configtool.pl` was read
+  only for how it loads, expands and reads fault and LM lines (section 1). Reaction names come from config.md 412-428 and 809; fault
   numbers from debug.md 109-160. The mapping of each `FAULT_` name to an
   FCCU fault number is therefore not confirmed here.
 - **What the SM does with a NoC mission fault that has no `FAULT_` line**

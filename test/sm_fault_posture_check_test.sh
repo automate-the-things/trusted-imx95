@@ -197,4 +197,112 @@ for f in FAULT_M7_LOCKUP FAULT_M7_RESET FAULT_SW1 FAULT_WDOG5; do
 		grep -Eq "^\+${f}[[:space:]]+OWNER, reaction=sys_reset\$" "$PATCH"
 done
 
+# 13. the file is read as the configtool reads it: macros, includes,
+# comments, any FAULT_ word, param() keys.
+# subst <file> <old> <new>: replace the first <old> in <file> with <new>.
+subst() {
+	python3 - "$@" <<'EOF'
+import sys
+p, old, new = sys.argv[1:4]
+t = open(p, encoding="utf-8").read()
+if old not in t:
+    sys.exit(f"subst: {old!r} not in {p}")
+open(p, "w", encoding="utf-8").write(t.replace(old, new, 1))
+EOF
+}
+# a macro supplies lm= on an AP watchdog fault: the M7 is the target.
+cfg macro-lm sys_reset 'M7_TARGET:          lm=1' yes 'FAULT_WDOG3         OWNER, reaction=lm_reset, M7_TARGET
+FAULT_WDOG4         OWNER, reaction=lm_reset'
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-lm.cfg"
+check "a macro-supplied lm= is the target" 0 \
+	"OPEN FAULT_WDOG3 got=lm_reset->LM1:M7(from lm=1) want=lm_reset->AP|sys_reset|sys_shutdown ($TMP_ROOT/macro-lm.cfg:24;" \
+	"CLOSED FAULT_WDOG4 got=lm_reset->LM2:AP(from section)"
+run python3 "$CHK" --strict --lock "$LOCK" "$TMP_ROOT/macro-lm.cfg"
+check "a macro-supplied lm= --strict exits 1" 1 "1 open"
+# a macro used before its definition is not expanded (configtool order).
+cfg macro-late sys_reset '' yes 'FAULT_WDOG3         OWNER, reaction=lm_reset, M7_TARGET
+FAULT_WDOG4         OWNER, reaction=lm_reset
+M7_TARGET:          lm=1'
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-late.cfg"
+check "a macro defined after its use is not expanded" 0 \
+	"CLOSED FAULT_WDOG3 got=lm_reset->LM2:AP(from section)"
+# a macro defined in an included file reaches the board file.
+mkdir -p "$TMP_ROOT/inc"
+printf '%s\n' 'M7_TARGET:          lm=1' >"$TMP_ROOT/inc/target.cfg"
+cfg include-lm sys_reset 'include inc/target.cfg' yes 'FAULT_WDOG3         OWNER, reaction=lm_reset, M7_TARGET
+FAULT_WDOG4         OWNER, reaction=lm_reset'
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/include-lm.cfg"
+check "an included macro is expanded" 0 \
+	"OPEN FAULT_WDOG3 got=lm_reset->LM1:M7(from lm=1) want=lm_reset->AP|sys_reset|sys_shutdown ($TMP_ROOT/include-lm.cfg:24;"
+cfg include-missing sys_reset 'include inc/missing.cfg' yes "$AP_WDOGS"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/include-missing.cfg"
+check "a missing include exits 2" 2 "inc/missing.cfg"
+# a macro whose head is a fault name hides a second FAULT_WDOG3 line.
+cfg macro-head sys_reset '' yes "$AP_WDOGS
+APWD:               FAULT_WDOG3
+APWD                OWNER, reaction=lm_shutdown"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-head.cfg"
+check "a fault behind a macro head is read" 0 \
+	"CLOSED FAULT_WDOG3[1/2] got=lm_reset->LM2:AP(from section)" \
+	"OPEN FAULT_WDOG3[2/2] got=lm_shutdown->LM2:AP(from section) want=lm_reset->AP|sys_reset|sys_shutdown ($TMP_ROOT/macro-head.cfg:26;"
+# a FAULT_ word that is not first on its line is still a fault.
+cfg fault-word sys_reset 'PD_M7               FAULT_M7_RESET OWNER, reaction=lm_reset' yes "$AP_WDOGS"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/fault-word.cfg"
+check "a FAULT_ word anywhere on a line is a fault" 0 \
+	"OPEN FAULT_M7_RESET[2/2] got=lm_reset->LM1:M7(from section) want=sys_reset|sys_shutdown ($TMP_ROOT/fault-word.cfg:19;"
+# a second FAULT_ word on one line is not configured: unknown.
+cfg two-faults sys_reset 'FAULT_SW9           FAULT_M7_LOCKUP OWNER, reaction=sys_reset' yes "$AP_WDOGS"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/two-faults.cfg"
+check "a second fault on one line is unknown" 0 \
+	"UNKNOWN FAULT_M7_LOCKUP[2/2] got=unreadable(after FAULT_SW9 on one line; the configtool reads only the first)"
+# a macro named after a reaction rewrites every reaction= of that value.
+cfg macro-value sys_reset '' yes "$AP_WDOGS"
+subst "$TMP_ROOT/macro-value.cfg" 'OWNER:              perm=sec_rw, api=all' 'OWNER:              perm=sec_rw, api=all
+sys_reset:          lm_reset'
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-value.cfg"
+check "a macro rewriting a reaction value is read" 0 \
+	"OPEN FAULT_M7_RESET got=lm_reset->LM1:M7(from section)" \
+	"OPEN FAULT_DRAM got=lm_reset->LM0:SM(from section)"
+# reaction= given twice (one from a macro): unknown.
+cfg reaction-twice sys_reset 'RX:                 reaction=lm_reset, lm=1' yes 'FAULT_WDOG3         OWNER, RX, reaction=sys_reset
+FAULT_WDOG4         OWNER, reaction=lm_reset'
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/reaction-twice.cfg"
+check "reaction= given twice is unknown" 0 \
+	"UNKNOWN FAULT_WDOG3 got=unreadable(reaction= given more than once)"
+# lm= inside another word, which param() reads: unknown.
+cfg lm-in-word sys_reset '' yes 'FAULT_WDOG3         OWNER, reaction=lm_reset, x=lm=1
+FAULT_WDOG4         OWNER, reaction=lm_reset'
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/lm-in-word.cfg"
+check "lm= inside another word is unknown" 0 \
+	"UNKNOWN FAULT_WDOG3 got=unreadable(lm= inside another word)"
+# a # inside quotes still starts a comment, so safe= after it is lost.
+cfg quoted-hash sys_reset '' yes "$AP_WDOGS"
+subst "$TMP_ROOT/quoted-hash.cfg" 'did=4, safe=seenv' 'did=4, note="#", safe=seenv'
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/quoted-hash.cfg"
+check "a quoted # cuts the line" 0 \
+	"OPEN S-EENV got=none want=one-LM:M7" "INFO LM1:M7.safe got=nseenv(default)"
+# an LM index defined twice, and an LM line with no index: unknown target.
+cfg lm-twice sys_reset '' yes "LM2                 name=\"AP\", did=3
+$AP_WDOGS"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/lm-twice.cfg"
+check "an LM defined twice is unknown" 0 \
+	"UNKNOWN S-EENV got=unreadable(LM2: LM2 defined twice)" \
+	"UNKNOWN FAULT_WDOG3 got=lm_reset->no-LM(from section, LM2 unreadable: LM2 defined twice)"
+cfg lm-no-index sys_reset '' yes "LM                  name=\"AP\"
+$AP_WDOGS"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/lm-no-index.cfg"
+check "an LM line with no index leaves no target" 0 \
+	"UNKNOWN FAULT_WDOG3 got=lm_reset->no-LM(from section)"
+# macros the checker cannot follow exactly stop the run.
+cfg macro-tag sys_reset 'line:               lm=1' yes "$AP_WDOGS"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-tag.cfg"
+check "a macro rewriting the line tag exits 2" 2 "would rewrite the configtool's filename=/line= tag"
+cfg macro-name sys_reset 'A.B:                lm=1' yes "$AP_WDOGS"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-name.cfg"
+check "a macro name that is not a word exits 2" 2 "is not a plain word"
+cfg macro-loop sys_reset 'LOOP:               LOOP x' yes "$AP_WDOGS
+LOOP"
+run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/macro-loop.cfg"
+check "a macro that never stops expanding exits 2" 2 "still expanding after 10 passes"
+
 finish
