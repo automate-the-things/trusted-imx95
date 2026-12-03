@@ -95,8 +95,9 @@ that `setenv get_cmd` gives elsewhere in the environment (`dhcp`, `tftp`,
 A variable's values are its default ones plus every value a `setenv`
 (with or without `-f`), `env set` or hush `name=value` elsewhere in the
 environment gives it, including one inside a value set this way (`setenv a
-'setenv b ...'`), to any depth. A command name counts up to its first dot, as
-U-Boot looks it up (`setenv.x` is `setenv`). Where a value cannot be established, the scan reports
+'setenv b ...'`), to any depth. A command name, and an `env` or `bootflow`
+subcommand, counts up to its first dot, as U-Boot looks it up (`setenv.x` is
+`setenv`, `ahab_commit.x` is `ahab_commit`, `bootflow boot.x` boots). Where a value cannot be established, the scan reports
 UNKNOWN rather than following the default:
 
 - `env import`, `env default`, `env load`, `env select`, an `env` subcommand

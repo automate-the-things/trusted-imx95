@@ -218,6 +218,21 @@ for w in 'ru x' 'r${a}n x' 'sourc ${loadaddr}'; do
 	scan --strict --env "$E/cmdq.env" --repo "$EMPTY"
 	check "'$w': command not known, --strict exits 1" 1 "(command not known)"
 done
+# U-Boot looks a command name up to its first dot: ahab_commit.x runs
+# ahab_commit, run.x runs run, and so on for every name the scan follows.
+put "$E/dotcmd.env" 'bootcmd=ahab_commit.x 1'
+scan --strict --env "$E/dotcmd.env" --repo "$EMPTY"
+check "'ahab_commit.x 1': AUTO, --strict exits 1" 1 "AUTO ahab_commit $E/dotcmd.env:1 via bootcmd"
+for w in 'run.x next' 'r.x next' 'ahab_com.x 1' 'env.x set.y next ahab_commit 1; run next'; do
+	put "$E/dotrun.env" "bootcmd=$w" 'next=ahab_commit 1'
+	scan --strict --env "$E/dotrun.env" --repo "$EMPTY"
+	check "'$w': a dot-suffixed name is followed, --strict exits 1" 1 "ahab_commit $E/dotrun.env"
+done
+for w in 'source.x ${loadaddr}' 'bootflow.x boot' 'bootflow boot.x' 'bootflow b'; do
+	put "$E/dotload.env" "bootcmd=$w"
+	scan --strict --env "$E/dotload.env" --repo "$EMPTY"
+	check "'$w': a script loader, --strict exits 1" 1 "(script not held)"
+done
 put "$E/local.env" 'bootcmd=next=commit_it; run ${next}' 'commit_it=ahab_commit 1'
 scan --env "$E/local.env" --repo "$EMPTY"
 check "hush local name=value gives a run target: AUTO" 0 \
