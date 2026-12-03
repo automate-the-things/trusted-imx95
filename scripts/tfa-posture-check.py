@@ -801,19 +801,20 @@ class Resolver:
                 # A recipe is expanded when it runs, if it runs.
                 self.immediate(line.strip(), where, True)
                 continue
-            stripped = re.sub(r"(?<!\\)#.*$", "", line).strip()
+            kept = re.sub(r"(?<!\\)#.*$", "", line).lstrip()
+            stripped = kept.rstrip()
             if not stripped:
                 continue
             word = stripped.split(None, 1)[0]
             if COND.match(stripped) or INCLUDE.match(stripped) or word in (
                     "else", "endif", "define", "endef", "undefine", "unexport", "vpath"):
                 raise Unknown("$(eval ...) text has a %s line" % word)
-            m = ASSIGN.match(stripped)
+            m = ASSIGN.match(kept)
             if m:
                 name = self.expand(m.group(3)) if "$" in m.group(3) else m.group(3)
                 if not name.strip() or len(name.split()) != 1:
                     raise Unknown("$(eval ...) assigns a computed name %r" % name)
-                self.assign(name.strip(), m.group(4), m.group(5).strip(), overrides(m.group(1)), where, uncertain)
+                self.assign(name.strip(), m.group(4), m.group(5).lstrip(), overrides(m.group(1)), where, uncertain)
                 continue
             if self.whole_reference(stripped):
                 fn = re.match(r"\$[({](\w+)", stripped)
@@ -831,38 +832,75 @@ class Resolver:
 
     # --- conditionals ------------------------------------------------------
     def split_args(self, rest):
-        rest = rest.strip()
-        if rest.startswith("("):
-            body = rest[1:rest.rfind(")")] if ")" in rest else rest[1:]
-            depth, cut = 0, None
-            for k, c in enumerate(body):
-                if c in "({":
-                    depth += 1
-                elif c in ")}":
-                    depth -= 1
-                elif c == "," and depth == 0:
-                    cut = k
-                    break
-            if cut is None:
-                raise Fatal("bad conditional: " + rest)
-            return body[:cut].strip(), body[cut + 1:].strip()
-        parts = re.findall(r"\"[^\"]*\"|'[^']*'", rest)
-        if len(parts) != 2:
+        """The two operands of ifeq/ifneq, cut as GNU make 4.4 cuts them
+        (src/read.c conditional_line). In (A,B) the blanks before the comma
+        and after it are dropped, but A keeps its leading blanks and B its
+        trailing ones: ifeq ( 0,0) and ifeq (0,0 ) are false. A quoted
+        operand keeps everything between its quotes: ifneq "0" "0 " is
+        true. Only parentheses nest, as in make. Text after the closing
+        paren or quote is ignored (make only warns of it); a missing
+        delimiter is the error make stops on."""
+        if not rest or rest[0] not in "(\"'":
             raise Fatal("bad conditional: " + rest)
-        return parts[0][1:-1], parts[1][1:-1]
+        quote = None if rest[0] == "(" else rest[0]
+        i, count = 1, 0
+        while i < len(rest):
+            c = rest[i]
+            if quote is not None:
+                if c == quote:
+                    break
+            elif c == "(":
+                count += 1
+            elif c == ")":
+                count -= 1
+            elif c == "," and count <= 0:
+                break
+            i += 1
+        if i >= len(rest):
+            raise Fatal("bad conditional: " + rest)
+        first = rest[1:i] if quote is not None else rest[1:i].rstrip(" \t")
+        i += 1
+        while i < len(rest) and rest[i] in " \t":
+            i += 1
+        if quote is not None:
+            if i >= len(rest) or rest[i] not in "\"'":
+                raise Fatal("bad conditional: " + rest)
+            quote = rest[i]
+            i += 1
+        start, count = i, 0
+        while i < len(rest):
+            c = rest[i]
+            if quote is not None:
+                if c == quote:
+                    break
+            elif c == "(":
+                count += 1
+            elif c == ")":
+                if count <= 0:
+                    break
+                count -= 1
+            i += 1
+        if i >= len(rest):
+            raise Fatal("bad conditional: " + rest)
+        return first, rest[start:i]
 
     def evaluate(self, kind, rest):
-        """True, False or None (unknown)."""
+        """True, False or None (unknown). The operands are compared exactly
+        as they expand, whitespace included, as make compares them."""
         try:
             if kind in ("ifdef", "ifndef"):
-                name = self.expand(rest.strip())
-                v = self.vars.get(name)
+                # make reads the expanded name as one word; more is the
+                # syntax error it stops on, so nothing after it is known.
+                words = self.expand(rest.strip()).split()
+                if len(words) > 1:
+                    raise Unknown("%s names more than one word" % kind)
+                v = self.vars.get(words[0]) if words else None
                 if (v is not None and v.unknown) or (v is None and self.wild):
                     return None
                 defined = v is not None and v.value != ""
                 return defined if kind == "ifdef" else not defined
             a, b = self.split_args(rest)
-            same = self.expand(a).strip() == self.expand(b).strip()
+            same = self.expand(a) == self.expand(b)
             return same if kind == "ifeq" else not same
         except Unknown:
             return None
@@ -878,10 +916,13 @@ class Resolver:
         for no, line in enumerate(raw, 1):
             if start is None:
                 start = no
-            if line.endswith("\\") and not line.endswith("\\\\"):
-                buf += line[:-1].rstrip() + " "
+            # make folds a backslash-newline and the blanks on both sides
+            # of it into one space: "0 \" then "    1" reads as "0 1".
+            part = line.lstrip() if buf else line
+            if part.endswith("\\") and not part.endswith("\\\\"):
+                buf += part[:-1].rstrip() + " "
                 continue
-            buf += line
+            buf += part
             yield start, buf
             buf, start = "", None
 
@@ -957,7 +998,8 @@ class Resolver:
                 if self.active(stack) is not False:
                     self.immediate(line.strip(), where, True)
                 continue
-            stripped = re.sub(r"(?<!\\)#.*$", "", line).strip()
+            kept = re.sub(r"(?<!\\)#.*$", "", line).lstrip()
+            stripped = kept.rstrip()
             if not stripped:
                 continue
             in_rule = False
@@ -1036,7 +1078,7 @@ class Resolver:
                 for name in names:
                     self.include(os.path.normpath(name), where, m.group(1) != "include", act is None)
                 continue
-            m = ASSIGN.match(stripped)
+            m = ASSIGN.match(kept)
             if m:
                 name = m.group(3)
                 if "$" in name:
@@ -1047,7 +1089,7 @@ class Resolver:
                         # helper a later condition reads, not only an item.
                         self.not_knowable(set(), where, "computed name (%s)" % e, name)
                         continue
-                self.assign(name, m.group(4), m.group(5).strip(), overrides(m.group(1)), where, act is None)
+                self.assign(name, m.group(4), m.group(5).lstrip(), overrides(m.group(1)), where, act is None)
                 continue
             if self.whole_reference(stripped):
                 fn = re.match(r"\$[({](\w+)", stripped)

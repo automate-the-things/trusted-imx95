@@ -479,6 +479,46 @@ check "SDEI enabled: OPEN" 0 "OPEN SDEI_SUPPORT got=1 want=0 ($PLATMK:5; tfa-pos
 chk --strict
 check "SDEI enabled: --strict exits 1" 1 "OPEN SDEI_SUPPORT"
 
+# 11a. Whitespace in a conditional operand counts, as in GNU make
+# (src/read.c conditional_line): a quoted operand keeps all of it; in (A,B)
+# A keeps its leading and B its trailing blanks. Each case enables SDEI over
+# the defaults.mk SDEI_SUPPORT := 0 only when make sees the operands differ.
+ws_case() {
+	local name=$1 text=$2 verdict=$3 rc=$4
+	fresh
+	printf '%b' "$text" >>"$T/$PLATMK"
+	chk --strict
+	check "$name: $verdict" "$rc" "$verdict SDEI_SUPPORT got="
+}
+# shellcheck disable=SC2016 # make $(...) references, literal
+{
+	ws_case 'ifneq "0" "0 " then SDEI_SUPPORT := 1' 'ifneq "0" "0 "\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case "ifneq '0 ' '0'" "ifneq '0 ' '0'\nSDEI_SUPPORT := 1\nendif\n" OPEN 1
+	ws_case 'ifneq (0,0 ): the second operand keeps its trailing blank' 'ifneq (0,0 )\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'ifneq ( 0,0): the first operand keeps its leading blank' 'ifneq ( 0,0)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'ifneq (0 , 0): blanks around the comma are dropped' 'ifneq (0 , 0)\nSDEI_SUPPORT := 1\nendif\n' CLOSED 0
+	ws_case 'ifeq "0" "0 " else SDEI_SUPPORT := 1' 'ifeq "0" "0 "\nelse\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'else ifneq "0" "0 "' 'ifeq (a,b)\nelse ifneq "0" "0 "\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	# A value keeps its trailing blanks, before a comment too, and through
+	# $(eval); a continuation folds to one space.
+	ws_case 'a value with a trailing blank' 'FEATURE := 0 \nifneq ($(FEATURE),0)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'a value with a blank before its comment' 'FEATURE := 0 # off\nifneq ($(FEATURE),0)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'a value with a trailing blank set by $(eval)' '$(eval FEATURE := 0 )\nifneq ($(FEATURE),0)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'a += value with a trailing blank' 'FEATURE := 0\nFEATURE += 1 \nifneq ($(FEATURE),0 1)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'a continuation folds to one space' 'FEATURE := 0 \\\n     1\nifneq ($(FEATURE),0      1)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'a value without a trailing blank' 'FEATURE := 0\nifneq ($(FEATURE),0)\nSDEI_SUPPORT := 1\nendif\n' CLOSED 0
+	# ifdef reads its expanded name as one word; two words are UNKNOWN.
+	ws_case 'ifdef on a name with a trailing blank' 'NAME := FEATURE \nFEATURE := 1\nifdef $(NAME)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'ifdef on two words' 'NAME := FEATURE OTHER\nFEATURE := 1\nifdef $(NAME)\nSDEI_SUPPORT := 1\nendif\n' UNKNOWN 1
+	# A delimiter make cannot find is the error it stops on.
+	for bad in "ifeq \"0\" x'0'" 'ifeq (0,(0)' 'ifeq "0" "0' 'ifeq (0)'; do
+		fresh
+		printf '%s\nSDEI_SUPPORT := 1\nendif\n' "$bad" >>"$T/$PLATMK"
+		chk
+		check "malformed $bad exits 2" 2 "bad conditional: "
+	done
+}
+
 # 11b. override in what a macro sets beats the command line, as make reads it:
 # --set DEBUG=0 does not keep DEBUG closed. Each way a macro or a line it
 # cannot read may carry override makes DEBUG UNKNOWN, and --strict exits 1.

@@ -36,7 +36,11 @@ is not `override`). A `define` is an assignment of its body under its header's o
 sees it, a later `define` replaces an earlier assignment and the reverse, and `define X ?=` sets `X` only when unset;
 `undefine` unsets a name again. A `define` or `undefine` under a false condition does nothing, one under a condition
 it cannot evaluate makes the name UNKNOWN, and one of a name it cannot expand is not knowable (below). It expands `$(VAR)` and `${VAR}`, and evaluates `ifeq`, `ifneq`, `ifdef` and
-`ifndef` when every operand is known. A value behind `$(shell ...)`, a `$(call ...)` or `$(eval ...)` that may assign
+`ifndef` when every operand is known. Whitespace counts as GNU make 4.4 counts it (`src/read.c`,
+`conditional_line`): a quoted operand keeps all of it, so `ifneq "0" "0 "` is true; in `(A,B)` the blanks around the
+comma are dropped but `A` keeps its leading and `B` its trailing blanks; a value keeps its trailing blanks, those
+before a `#` comment and through `$(eval ...)` included, and a continuation folds to one space. `ifdef` on more than
+one word is UNKNOWN, and a conditional without its closing paren or quote exits 2. A value behind `$(shell ...)`, a `$(call ...)` or `$(eval ...)` that may assign
 it, or a condition it cannot evaluate is UNKNOWN with the file and line. A makefile included under a condition it
 cannot evaluate is still read, with every assignment in it UNKNOWN. A macro's computed target (`$(1) := 1`) is bound
 to the call's arguments, so a helper variable it sets is UNKNOWN too, and a computed function name (`$(X)_RULE`) is
