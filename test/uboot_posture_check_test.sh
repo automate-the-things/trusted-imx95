@@ -225,6 +225,36 @@ fx break.env 'sec_boot=yes' \
 run python3 "$CHK" --strict --env "$T/break.env" "$T/closed.config"
 check "env: break is not followed, a value set before it is kept and reached" 1 \
 	"OPEN env:bootcmd-order got=source-first(bootcmd>next)"
+fx until_auth.env 'sec_boot=yes' \
+	'bootcmd=until test -e mmc 0 /ok; do auth_cntr ${cntr_addr}; done; source ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/until_auth.env" "$T/closed.config"
+check "env: an until body may not run, the source after it is reached" 1 \
+	"OPEN env:bootcmd-order got=source-first(bootcmd)"
+fx select.env 'sec_boot=yes' 'bootcmd=select t in a b; do echo ${t}; done; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/select.env" "$T/closed.config"
+check "env: select is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx continue.env 'sec_boot=yes' 'bootcmd=for t in a; do continue; done; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/continue.env" "$T/closed.config"
+check "env: continue is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx dbracket.env 'sec_boot=yes' 'bootcmd=[[ -n ${t} ]]; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/dbracket.env" "$T/closed.config"
+check "env: [[ is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx function.env 'sec_boot=yes' 'bootcmd=function f { source ${loadaddr}; }; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/function.env" "$T/closed.config"
+check "env: the function keyword is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx esac.env 'sec_boot=yes' 'bootcmd=esac; auth_cntr ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/esac.env" "$T/closed.config"
+check "env: a lone esac is not followed, the walk past it is uncertain" 1 \
+	"UNKNOWN env:bootcmd-order got=ahab-first(bootcmd)"
+fx raw_unsup.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' \
+	'other=case ${t} in a) echo;; esac'
+run python3 "$CHK" --strict --env "$T/raw_unsup.env" "$T/closed.config"
+check "env: a value with syntax not followed is UNKNOWN for env:raw-boot" 1 \
+	"UNKNOWN env:raw-boot got=other want=none" "CLOSED env:bootcmd-order"
 
 # && and || separate commands too: a command after either is reached.
 fx and_first.env 'sec_boot=yes' 'bootcmd=echo ready && source ${loadaddr}; auth_cntr ${cntr_addr}'
