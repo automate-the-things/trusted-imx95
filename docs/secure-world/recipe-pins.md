@@ -38,14 +38,33 @@ it cannot read with certainty (see [Limits](#limits)).
 | `tfa-tag` | `TFA_TAG`, `LF_RELEASE` (bsp.lock) | The TF-A tag is the release tag |
 | `ftpm-srcrev` | `FTPM_COMMIT` (bsp.lock), the effective `SRCREV_ftpm` of `platform-image/recipes-security/optee/optee-ftpm_*.bb` (its last plain assignment, through the files it requires; an override, `+=` or an unread include FAILs), and no optee-ftpm bbappend or other layer file setting it | The image's fTPM TA is the pinned one |
 | `mstpm-srcrev` | `MSTPM_COMMIT` (bsp.lock), the effective `SRCREV_mstpm` of the same recipe, by the same rule | The image's TPM reference code is the pinned one |
-| `layer-overrides` | every `.bb`, `.bbappend`, `.inc`, `.conf`, `.bbclass` and `.template` file under `platform-image/` | No file of this layer moves the source or version of `imx-atf`, `optee-os`, `optee-os-tadevkit`, `u-boot-imx` or `firmware-ele-imx` |
+| `layer-overrides` | every `.bb`, `.bbappend`, `.inc`, `.conf`, `.bbclass`, `.template` and `.sample` file under `platform-image/` | No file of this layer moves the source or version of `imx-atf`, `optee-os`, `optee-os-tadevkit`, `u-boot-imx` or `firmware-ele-imx` |
 
-`layer-overrides` fails on an assignment to `SRCREV`, `SRCREV_<name>`, `SRCBRANCH`, `PV` or `PREFERRED_VERSION*` that
-reaches one of those recipes (in a bbappend of the recipe, in a file it requires, or through a `:pn-<recipe>` override
-or a `PREFERRED_VERSION_<recipe>` line anywhere), and on a `SRC_URI` that is replaced, has an entry removed, has a flag
-set, or gains an entry outside the `file:` scheme (a local patch or file of this layer). Every other line of such a bbappend, and of the
-files it requires, is listed as `INFO`, so a reader sees what the layer does change (the fTPM early-TA flags today)
-without the check judging it.
+`layer-overrides` fails on an assignment to `SRCREV`, `SRCREV_<name>`, `SRCBRANCH`, `PV`, `SRCPV`, `S`, `UNPACKDIR`,
+`EXTERNALSRC`, `EXTERNALSRC_BUILD` or `PREFERRED_VERSION*` that reaches one of those recipes, and on a `SRC_URI` that is
+replaced, has an entry removed, has a flag set, or gains an entry outside the `file:` scheme (a local patch or file of
+this layer). An assignment reaches a recipe when it is in a bbappend of the recipe (a `%` in the bbappend name matches
+the rest of the recipe file name, as in BitBake), in a file that bbappend requires or a layer class it inherits, in a
+`.conf`, `.bbclass`, `.template` or `.sample` file (these apply to every recipe unless a `:pn-<other>` override narrows
+them), or anywhere through a `:pn-<recipe>` override or a `PREFERRED_VERSION_<recipe>` line.
+
+In those same files, this check fails closed on what it does not read:
+
+- Python code (`python`, `def`) and `addhandler`;
+- a `${@...}` expression that calls anything but datastore reads, messages, the `bb.utils`/`oe.utils` selectors and
+  string methods, reads a private attribute, does not parse, or does not close;
+- `unset` of one of the variables above;
+- a variable name, class name or `require` path built from `${...}`.
+
+It also fails on another recipe put in a family recipe's place: a `PREFERRED_PROVIDER_<recipe>` or
+`PREFERRED_PROVIDER_virtual/*` line whose value is not one of those recipes, a `PROVIDES` or `RPROVIDES` naming one, or a
+layer `.bb` with one of their names. Every other line of a family bbappend, and of the files it requires, is listed as
+`INFO`, so a reader sees what the layer does change (the fTPM early-TA flags today) without the check judging it. Shell
+task code is not read: a task that edits the fetched tree is listed as `INFO` only.
+
+`ftpm-srcrev` and `mstpm-srcrev` count, in an optee-ftpm bbappend (wildcards included) or a configuration file or class,
+Python code, a `${@...}` expression that may write, an `unset` of `SRCREV*` and a variable name built from `${...}` as
+lines that may set the revision.
 
 ### Against a meta-imx tree (`--meta-imx DIR`)
 
@@ -74,7 +93,9 @@ here.
 
 - The script exits 2, and proves nothing, when a value it needs depends on anything outside that subset: an override
   (`SRCREV:append`, `SRCREV:mx95`), another operator (`+=`, `.=`, `??=`), inline Python (`${@...}`), `unset`, or a
-  `?=` that follows a `require` of a file outside the tree. It never guesses.
+  `?=` that follows a `require` of a file outside the tree. Python code or a `${@...}` expression anywhere in the files
+  read stops the script the same way when it names the variable, or when it writes a variable whose name is not a
+  string literal, calls `exec`, `eval`, `getattr` or the like, or does not parse. It never guesses.
 - It assumes no class (`inherit`) sets the pinned variables, and it does not read meta-imx's own bbappends of these
   recipes in other meta-imx layers. On 2026-12-01 those bbappends at `2eb758f` were read by hand; none sets `SRCREV`,
   `SRCBRANCH`, `PV`, `SRC_URI` or a preferred version.
