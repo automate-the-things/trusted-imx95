@@ -44,7 +44,7 @@ TRIVY_HOLD=
 # raises golang.org/x/net to GOSEC_XNET_VERSION (v2.30.0's go.mod names v0.61.0).
 # The _SUM values are the sum.golang.org h1: module sums go.sum must hold;
 # GOSEC_COMMIT is the commit the GOSEC_VERSION tag names. test/pins_check_test.sh
-# holds gosec at 2.30.0 and x/net at v0.62.0 or later. Changing one means
+# holds gosec at 2.30.0 and x/net at v0.63.0 or later. Changing one means
 # changing the Dockerfile's ARG defaults to match (`make build` checks).
 GO_VERSION=1.27.4
 GO_DIGEST=sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
@@ -52,8 +52,8 @@ GOSEC_VERSION=2.30.0
 GOSEC_REPO=securego/gosec
 GOSEC_COMMIT=5eb1d104ef85ff2c905c877eb600e8c1dee33a22
 GOSEC_SUM=h1:67aF6LHa7SAL6QEc4es857GrXTT50gUqmrl0XPhtDx0=
-GOSEC_XNET_VERSION=v0.62.0
-GOSEC_XNET_SUM=h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=
+GOSEC_XNET_VERSION=v0.63.0
+GOSEC_XNET_SUM=h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
 
 # The tools deps-check compares with their latest release, comma separated.
 PINNED_TOOLS=SHELLCHECK,ACTIONLINT,GITLEAKS,TRIVY

@@ -124,7 +124,7 @@ bad_wf "two workflows, two checkout commits" releasability.yml "$co" \
 	"actions/checkout@0000000000000000000000000000000000000001" "rule i" "actions/checkout" "is pinned to"
 
 # gosec_pins <pins> <dockerfile>: gosec is pinned at 2.30.0 and golang.org/x/net
-# at v0.62.0 or later, every gosec source pin is well formed, and the
+# at v0.63.0 or later, every gosec source pin is well formed, and the
 # Dockerfile's gosec stage takes its ARG defaults from the pins and is the only
 # source of the image's gosec binary. Each problem is printed.
 DOCKERFILE=$ROOT/build/docker/devcontainer/Dockerfile
@@ -138,7 +138,7 @@ gosec_pins() {
 	[ "${p[GOSEC_VERSION]:-}" = 2.30.0 ] || { echo "GOSEC_VERSION is '${p[GOSEC_VERSION]:-}', not 2.30.0"; bad=1; }
 	if [[ "${p[GOSEC_XNET_VERSION]:-}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
 		local maj=${BASH_REMATCH[1]} min=${BASH_REMATCH[2]}
-		((10#$maj > 0 || 10#$min >= 62)) || { echo "GOSEC_XNET_VERSION ${p[GOSEC_XNET_VERSION]} is below v0.62.0"; bad=1; }
+		((10#$maj > 0 || 10#$min >= 63)) || { echo "GOSEC_XNET_VERSION ${p[GOSEC_XNET_VERSION]} is below v0.63.0"; bad=1; }
 	else
 		echo "GOSEC_XNET_VERSION '${p[GOSEC_XNET_VERSION]:-}' is not vMAJOR.MINOR.PATCH"; bad=1
 	fi
@@ -172,21 +172,21 @@ gosec_bad() {
 	check "$name" 1 "$@"
 }
 run gosec_pins "$PINS" "$DOCKERFILE"
-check "gosec 2.30.0, x/net >= v0.62.0, Dockerfile stage matches the pins" 0
-gosec_bad "x/net below the floor" "GOSEC_XNET_VERSION=v0.62.0" "GOSEC_XNET_VERSION=v0.61.0" "below v0.62.0"
+check "gosec 2.30.0, x/net >= v0.63.0, Dockerfile stage matches the pins" 0
+gosec_bad "x/net below the floor" "GOSEC_XNET_VERSION=v0.63.0" "GOSEC_XNET_VERSION=v0.62.0" "below v0.63.0"
 gosec_bad "gosec 2.29.0" "GOSEC_VERSION=2.30.0" "GOSEC_VERSION=2.29.0" "not 2.30.0"
 gosec_bad "gosec 2.31.0" "GOSEC_VERSION=2.30.0" "GOSEC_VERSION=2.31.0" "not 2.30.0"
-gosec_bad "x/net without v" "GOSEC_XNET_VERSION=v0.62.0" "GOSEC_XNET_VERSION=0.62.0" "not vMAJOR.MINOR.PATCH"
+gosec_bad "x/net without v" "GOSEC_XNET_VERSION=v0.63.0" "GOSEC_XNET_VERSION=0.63.0" "not vMAJOR.MINOR.PATCH"
 gosec_bad "Go image digest short" "GO_DIGEST=sha256:70bd" "GO_DIGEST=sha256:" "GO_DIGEST"
 gosec_bad "gosec sum not h1" "GOSEC_SUM=h1:" "GOSEC_SUM=h2:" "GOSEC_SUM is not"
-gosec_bad "pin moved without the Dockerfile" "GOSEC_XNET_SUM=h1:18EL" "GOSEC_XNET_SUM=h1:28EL" \
+gosec_bad "pin moved without the Dockerfile" "GOSEC_XNET_SUM=h1:HCoT" "GOSEC_XNET_SUM=h1:XCoT" \
 	"lacks 'ARG GOSEC_XNET_SUM="
 N=$((N + 1))
-printf '%s\n' "${PINS_TEXT/GOSEC_XNET_VERSION=v0.62.0/GOSEC_XNET_VERSION=v0.100.0}" >"$TMP_ROOT/gosec-pins.$N"
+printf '%s\n' "${PINS_TEXT/GOSEC_XNET_VERSION=v0.63.0/GOSEC_XNET_VERSION=v0.100.0}" >"$TMP_ROOT/gosec-pins.$N"
 run gosec_pins "$TMP_ROOT/gosec-pins.$N" "$DOCKERFILE"
 # Only the Dockerfile mismatch is reported: the floor compares numbers, not text.
 check "x/net v0.100.0 is above the floor" 1 "lacks 'ARG GOSEC_XNET_VERSION=v0.100.0'"
-if [[ "$OUT" == *"below v0.62.0"* ]]; then
+if [[ "$OUT" == *"below v0.63.0"* ]]; then
 	fail "x/net v0.100.0 is not below the floor" "output: $OUT"
 else
 	pass "x/net v0.100.0 is not below the floor"
