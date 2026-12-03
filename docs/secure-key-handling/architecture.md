@@ -160,6 +160,17 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 - U-Boot never writes RPMB directly. RPMB is not shared between OP-TEE and any other writer, such as a boot-time
   rollback index, until a shared layout is validated.
 - No RPMB key is written on a development board.
+- RPMB writes have a budget. The eMMC's RPMB write counter is 32 bits; once it is exhausted the device refuses
+  every further authenticated write, and nothing in RPMB can be updated again. One update of an RPMB-backed object
+  can take several authenticated writes: the data, the file-system metadata and, where it is kept in RPMB, the
+  REE file-system root hash.
+- The budget counts, over the product's service life, the peak and average rate of RPMB object updates (audit-chain
+  head updates, counters, the time floor and any other RPMB object) times the authenticated writes per object
+  update, and the total stays well below the counter's limit, with margin. Audit-head updates are therefore bounded
+  in rate or batched, never one per audit record at signing rates.
+- The authenticated writes per object update on the board's OP-TEE (its write amplification), the audit rate, the
+  batch size, the product's service life and the endurance of the board's eMMC for the RPMB area are **unconfirmed**
+  (see [Missing](#missing)). Until they are known, whether the counter lasts the product's life is **unconfirmed**.
 
 ### Audit trail
 
@@ -203,6 +214,8 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 - **The System Manager documentation**: which resources it grants the Cortex-M7, including any route to the enclave.
 - **The Linux driver and library for the enclave's HSM API on the Cortex-A55**: no document in
   [references/](../references/README.md) names them.
+- **The RPMB write budget's inputs**: the authenticated writes per object update on the board's OP-TEE, the board's
+  eMMC part and its RPMB endurance, the audit rate and batch size, and the product's service life.
 - **The number of keys, key types and key store size** the board needs: the cited sections give no figures for the
   board's use.
 

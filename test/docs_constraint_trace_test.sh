@@ -183,6 +183,67 @@ weakened "EK portability made unconditional" device-lifecycle/architecture.md "S
 	"board depends on its encryption" "board whatever its encryption" \
 	"Whether a copy of that storage carries the EK to another board depends on its encryption"
 
+# Each provisioning record carries a station signature by an HSM-held key over the
+# whole record, the stated minimum; the envelope is go-trusted-platform's.
+has oem-key-provisioning/architecture.md "Station safety rules" \
+	"### The station record" \
+	"The station signs each provisioning record with a station key held in an HSM. This signature is the minimum protection of a record." \
+	"It covers the whole record: the station identity, the operator role, the outcome, the step times and every other field, not only any device evidence the record carries." \
+	"A record without a valid station signature is not a provisioning record." \
+	"The envelope format of the signature is go-trusted-platform's choice" \
+	"Device-signed evidence, a trusted time-stamp and an append-only log can be added on top of it; none of them replaces it."
+has oem-key-provisioning/record-format.md "Station signature" \
+	"The station signs each record with a station key held in an HSM; that signature is the minimum protection of a record and covers the whole record" \
+	"A record without a valid station signature is not a provisioning record." \
+	"The signature envelope is not chosen: it is go-trusted-platform's."
+weakened "station signature dropped" oem-key-provisioning/architecture.md "Station safety rules" \
+	"- The station signs each provisioning record with a station key held in an HSM. This signature is the minimum" \
+	"- This signature is the minimum" \
+	"The station signs each provisioning record with a station key held in an HSM."
+weakened "station key no longer in an HSM" oem-key-provisioning/architecture.md "Station safety rules" \
+	"with a station key held in an HSM. This" "with a station key. This" \
+	"The station signs each provisioning record with a station key held in an HSM."
+weakened "station signature narrowed to the device evidence" oem-key-provisioning/architecture.md "Station safety rules" \
+	"It covers the whole record: the station identity" "It covers the device evidence, not the station identity" \
+	"It covers the whole record: the station identity, the operator role, the outcome"
+weakened "station signature made optional" oem-key-provisioning/architecture.md "Station safety rules" \
+	"A record without a valid" "A record with or without a valid" \
+	"A record without a valid station signature is not a provisioning record."
+weakened "record format drops the station signature" oem-key-provisioning/record-format.md "Station signature" \
+	"The station signs each record with a station key held in an HSM; that" "That" \
+	"The station signs each record with a station key held in an HSM"
+
+# RPMB writes have a budget: the 32-bit write counter ends authenticated writes when
+# exhausted, so audit-head updates are bounded or batched, counting the writes per
+# object update over the product's service life.
+has secure-key-handling/architecture.md "Security constraints" \
+	"RPMB writes have a budget." \
+	"The eMMC's RPMB write counter is 32 bits; once it is exhausted the device refuses every further authenticated write, and nothing in RPMB can be updated again." \
+	"One update of an RPMB-backed object can take several authenticated writes" \
+	"The budget counts, over the product's service life, the peak and average rate of RPMB object updates" \
+	"times the authenticated writes per object update, and the total stays well below the counter's limit, with margin." \
+	"Audit-head updates are therefore bounded in rate or batched, never one per audit record at signing rates." \
+	"(its write amplification), the audit rate, the batch size, the product's service life and the endurance of the board's eMMC for the RPMB area are **unconfirmed**"
+has secure-key-handling/architecture.md "Missing" \
+	"**The RPMB write budget's inputs**"
+weakened "RPMB budget dropped" secure-key-handling/architecture.md "Security constraints" \
+	"- RPMB writes have a budget. The" "- The" "RPMB writes have a budget."
+weakened "per-record audit-head updates allowed" secure-key-handling/architecture.md "Security constraints" \
+	"in rate or batched, never one per audit record at signing rates." "once per audit record." \
+	"Audit-head updates are therefore bounded in rate or batched, never one per audit record at signing rates."
+weakened "writes per object update not counted" secure-key-handling/architecture.md "Security constraints" \
+	") times the authenticated writes per object" ") per object" \
+	"times the authenticated writes per object update"
+weakened "service life left out of the budget" secure-key-handling/architecture.md "Security constraints" \
+	"- The budget counts, over the product's service life, the" "- The budget counts, per day, the" \
+	"The budget counts, over the product's service life"
+weakened "exhausted counter treated as harmless" secure-key-handling/architecture.md "Security constraints" \
+	"once it is exhausted the device refuses" "once it is exhausted the device wraps it and accepts" \
+	"once it is exhausted the device refuses every further authenticated write"
+weakened "write amplification marked as known" secure-key-handling/architecture.md "Security constraints" \
+	"the RPMB area are **unconfirmed**" "the RPMB area are known" \
+	"the endurance of the board's eMMC for the RPMB area are **unconfirmed**"
+
 # auto= boots a machine on an event; it is not a low-power entry.
 sm=$(section "$DOCS/system-manager-config/architecture.md" "Security constraints")
 expect "system-manager-config does not call auto= a low-power entry" \

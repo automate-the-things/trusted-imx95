@@ -155,6 +155,16 @@ station treats every wrapped blob as a **possibly reusable provisioning credenti
 
 This custody does not rely on a blob being useless on another device.
 
+### The station record
+
+- The station signs each provisioning record with a station key held in an HSM. This signature is the minimum
+  protection of a record. It covers the whole record: the station identity, the operator role, the outcome, the
+  step times and every other field, not only any device evidence the record carries. A record without a valid
+  station signature is not a provisioning record.
+- The envelope format of the signature is go-trusted-platform's choice ([record-format.md](record-format.md)).
+- The station signature shows which station wrote a record, not that no record was withheld. Device-signed
+  evidence, a trusted time-stamp and an append-only log can be added on top of it; none of them replaces it.
+
 ### Fuse writes and the SRK hash
 
 - Every fuse write needs the owner's explicit, recorded approval and runs only at the provisioning station. This covers the SRK
