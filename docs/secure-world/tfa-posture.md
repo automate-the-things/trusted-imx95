@@ -47,7 +47,14 @@ it: TEXT is expanded (a `define`d variable reads as its body) and the result is 
 expanded, expands to a conditional, include or `define`, or assigns a computed name inside another function is not
 knowable; so is a macro body line that is an `$(eval ...)` of anything but an assignment or a `$(call ...)`, and a
 macro body line that is one variable reference it cannot expand or that expands to an assignment with a computed
-name (one that expands to a literal assignment makes that name UNKNOWN). When a line may set
+name (one that expands to a literal assignment makes that name UNKNOWN). Text make expands as it reads a line (an
+immediate value, including the command of `!=` and a `+=` onto a simple variable, even when the command line overrides
+the assignment; a condition; an include, `export` or `vpath` line; a rule's targets and prerequisites; an `$(info ...)`
+line; a line of references; a recipe, when it runs) runs every `$(eval ...)` and `$(call ...)` it reaches, written in
+it or held by a recursive variable it references, so `IGNORED := $(eval SDEI_SUPPORT := 1)` sets `SDEI_SUPPORT`. What
+they set is applied when they surely run, and UNKNOWN when they may not (inside another function, under a condition it
+cannot evaluate, in a recipe or a target-specific value); a computed function name, or a variable whose text is not
+known, makes the line not knowable. When a line may set
 a name the checker cannot know, every item and every variable set so far outside the command line is UNKNOWN, and
 from then on so is a variable never set. Report mode exits 0; `--strict` exits 1 on
 any OPEN or UNKNOWN item; usage errors, a missing tree or included makefile and an unreadable file exit 2. Its test is
