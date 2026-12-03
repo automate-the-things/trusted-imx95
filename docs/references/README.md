@@ -200,8 +200,7 @@ give as needing it.
 - **Access.** Both need an NXP account login.
 - **Held.** The owner obtained the design files, board 95794 rev B1 (schematic, netlist, BOM), on 2026-11-30;
   UM12527 Rev. 1.0 is held too (first table above). They answer the header: J6 carries I2C4 and two ADC inputs as
-  shipped, and reaches the tamper pads only after a resistor rework. The wiring is in the
-  [tamper survey](../hsm-self-defence/tamper-survey.md#the-frdm-imx95-pro-tamper-wiring).
+  shipped, and reaches the tamper pads only after a resistor rework.
 
 ### The CST executable under CST_PATH
 
