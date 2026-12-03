@@ -102,7 +102,7 @@ int main(int argc, char **argv)
 	rc = 1;
 	/* The slot stays until the operation's fork erases the nonce; it is
 	 * freed (and wiped) at done. */
-	ctx.counter_split_confirmed = cmd.split_confirmed;
+	ctx.operator_split_asserted = cmd.split_confirmed;
 	ele_client_init(&cl, &ele_hsm_ops, &ctx);
 	switch (cmd.op) {
 	case ELE_CLI_GEN:

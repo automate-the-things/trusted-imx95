@@ -103,7 +103,7 @@ Together, the two calls could give:
   - the relying party is go-xkms or the fleet policy.
 
   Raw enclave evidence could be carried as-is, or wrapped in an Entity Attestation Token. The EAT specification (RFC 9711) and the PSA token RFC were **not read in this survey**, so how well they fit is unconfirmed.
-- **Verifier side [S8].** go-trusted-platform (v0.1.0-alpha) lists `hsm-device-lifecycle` as a future feature that has not started (its issue #884). Its public specification shows no verifier for ELE evidence.
+- **Verifier side [S8].** go-trusted-platform (v0.1.0-alpha) lists `hsm-device-lifecycle` as a future feature that has not started (its issue #884 (GitHub #886)). Its public specification shows no verifier for ELE evidence.
 
 ## Sources
 
@@ -174,4 +174,4 @@ Together, the two calls could give:
    - (a) go-xkms's `hsm-device-protocol`.
    - (b) go-trusted-platform's enrollment and attestation API.
 
-   *Recommendation:* none here. Both sides belong to other repositories (go-xkms #1521; go-trusted-platform #884 [S8]), and this repository writes no requirement before they decide.
+   *Recommendation:* none here. Both sides belong to other repositories (go-xkms #1521 (GitHub #1573); go-trusted-platform #884 [S8]), and this repository writes no requirement before they decide.
