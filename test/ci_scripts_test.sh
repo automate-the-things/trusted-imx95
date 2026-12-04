@@ -427,7 +427,7 @@ check "check-script-tests: a failing test fails the count" 1 "test/mini_test.sh 
 # and docs-check targets run. Its one test counts its runs.
 mk2="$TMP_ROOT/mk2"
 mkdir -p "$mk2/scripts" "$mk2/test" "$mk2/docs"
-for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py doc-hygiene-check.py; do
+for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py doc-hygiene-check.py references-check.py; do
 	cp "$ROOT/scripts/$s" "$mk2/scripts/"
 done
 cp "$ROOT/Makefile" "$mk2/"
@@ -440,6 +440,9 @@ EOF
 printf '# Readme\n\nSee [the roadmap](ROADMAP.md#roadmap) and [a doc](docs/a.md).\n' >"$mk2/README.md"
 printf '# Roadmap\n\nRM00284 §3.2.6.3; an example host at 192.0.2.10.\n' >"$mk2/ROADMAP.md"
 printf '# A\n\n## Part one\n\nBack to [the readme](../README.md) and [part one](#part-one).\n' >"$mk2/docs/a.md"
+# docs-check runs references-check first: the ROADMAP's RM00284 needs an index row.
+mkdir -p "$mk2/docs/references"
+printf '# References\n\n| Document |\n|---|\n| NXP RM00284, Rev. 4.5 |\n' >"$mk2/docs/references/README.md"
 git -C "$mk2" init -q && git -C "$mk2" add -A
 export COUNT_FILE="$TMP_ROOT/count"
 : >"$COUNT_FILE"
@@ -452,7 +455,7 @@ check "make coverage: a failing test fails it" nonzero "FAIL test/count_test.sh"
 expect "make coverage: a failing suite also runs once" test "$(grep -c . "$COUNT_FILE")" = 1
 
 run make --no-print-directory -C "$mk2" docs-check
-check "make docs-check: links, anchors, a § section and an RFC 5737 address pass" 0 "docs-check: OK (3 Markdown files"
+check "make docs-check: links, anchors, a § section and an RFC 5737 address pass" 0 "references-check: PASS" "docs-check: OK (4 Markdown files"
 printf 'A [broken link](docs/none.md).\n' >>"$mk2/README.md"
 run make --no-print-directory -C "$mk2" docs-check
 check "make docs-check: a broken relative link fails it" nonzero "README.md:4: link target does not exist"
@@ -571,21 +574,33 @@ def job_if(job):
                     return m.split("if:", 1)[1].strip()
     return cond(None, "job " + job)
 
+def contains(hay, needle):
+    if isinstance(hay, list):
+        return any(str(h).lower() == str(needle).lower() for h in hay)
+    return str(needle).lower() in str(hay).lower()
+
 def ev(expr, ctx):
+    # A trailing YAML comment follows the closing braces: drop it.
+    expr = expr.strip()
+    if expr.startswith("${{") and "}}" in expr:
+        expr = expr[:expr.rindex("}}") + 2]
     e = expr[3:-2] if expr.startswith("${{") and expr.endswith("}}") else sys.exit("scan-selection: not an expression: " + expr)
     e = e.replace("!cancelled()", "True").replace("!=", " NE ").replace("!", " not ").replace(" NE ", " != ")
     e = e.replace("&&", " and ").replace("||", " or ")
     e = re.sub(r"\b(?:env|needs|github)\.[A-Za-z_.]+", lambda m: repr(ctx.get(m.group(0), "")), e)
-    return bool(eval(e, {"__builtins__": {}}, {}))
+    return bool(eval(e, {"__builtins__": {}}, {"contains": contains}))
 
 gosec = (job_if("lint"), step_if("make gosec (PR tier)"))
-security = (job_if("image"), step_if("make security"))
+# v1.80: `make security` left the pull request pipeline (nightly scans.yml),
+# so the image job may have no such step; `make gosec` alone must then run.
+has_security = any(l.strip() == "- name: make security" for l in lines)
+security = (job_if("image"), step_if("make security")) if has_security else None
 bad = 0
 for docs in ("true", "false"):
     for full in ("true", ""):
         ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "env.CI_FULL_TIER": full,
                "needs.preflight.outputs.verdict": "run", "needs.preflight.outputs.docs_only": docs}
-        ran = all(ev(c, ctx) for c in gosec) or all(ev(c, ctx) for c in security)
+        ran = all(ev(c, ctx) for c in gosec) or (security is not None and all(ev(c, ctx) for c in security))
         tier = "full" if full else "PR"
         if ran:
             print("scan-selection: ok   %s tier, docs_only=%s: the tree secret scan runs" % (tier, docs))

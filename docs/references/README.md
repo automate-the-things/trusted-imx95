@@ -202,6 +202,21 @@ give as needing it.
   UM12527 Rev. 1.0 is held too (first table above). They answer the header: J6 carries I2C4 and two ADC inputs as
   shipped, and reaches the tamper pads only after a resistor rework.
 
+### Cited, not held
+
+The surveys cite these NXP documents; the project does not hold them. The titles are the ones the citing surveys
+give and are not confirmed; for AN13994 and AN14533 no survey records a title. `make references-check` fails on a
+document ID cited under `docs/` or in `README.md` that this file does not name.
+
+| Document | Access |
+|---|---|
+| NXP AN12312, Secure Boot on i.MX 8 and i.MX 8X Families using AHAB | Cited, not held |
+| NXP AN13994, title not recorded | Cited, not held |
+| NXP AN14533, an anti-rollback application note (title not recorded) | Cited, not held |
+| NXP AN14544, EdgeLock 2GO provisioning methods | Cited, not held |
+| NXP AN14586, EdgeLock 2GO introduction | Cited, not held |
+| NXP UG10192, EdgeLock Secure Enclave user guide for the RT1180 | Cited, not held |
+
 ### The CST executable under CST_PATH
 
 `CST_PATH` is the directory that contains the extracted `release/` directory, as `scripts/cst-check.sh` checks it
