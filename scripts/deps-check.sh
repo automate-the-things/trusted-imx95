@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup answered 401 with the token is asked once more without it; a 403 keeps the token; a 403, 429, 5xx or no reply is retried, 3 tries with growing waits that honour Retry-After, under 60 s of waiting per run; one still unanswered is "could not check", which warns on a pull_request or pull_request_target event (GITHUB_EVENT_NAME) and fails on every other event, schedule, push or none); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
+# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup answered 401 with the token, or 403 with no rate-limit header, is asked once more without it; a 403 with x-ratelimit-remaining 0 or a Retry-After keeps the token; a 403, 429, 5xx or no reply is retried, 3 tries with growing waits that honour Retry-After, under 60 s of waiting per run; one still unanswered is "could not check", which warns on a pull_request or pull_request_target event (GITHUB_EVENT_NAME) and fails on every other event, schedule, push or none); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
 set -euo pipefail
 
 fetch=
@@ -53,6 +53,20 @@ gh_retry_after() {
 	[ -n "$v" ] && printf '%s\n' "$v"
 }
 
+# gh_rate_limited <header-file>: true when the last response names the rate limit: x-ratelimit-remaining 0, or a
+# Retry-After header.
+gh_rate_limited() {
+	local line hit=1
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		case $line in HTTP/*) hit=1 ;; esac
+		if [[ ${line,,} =~ ^x-ratelimit-remaining:[[:space:]]*0+[[:space:]]*$ ]] || [[ ${line,,} =~ ^retry-after: ]]; then
+			hit=0
+		fi
+	done <"$1"
+	return "$hit"
+}
+
 # gh_wait <owner/repo> <try> <code> <header-file>: sleeps before the next try, GH_BACKOFF doubled per try or the
 # Retry-After when longer; fails, with no sleep, when that wait would take the run past GH_WAIT_MAX.
 gh_wait() {
@@ -96,10 +110,11 @@ latest_github() {
 		: >"$hdr"
 		code=$(gh_release_get "$1" "$body" "$tok" "$hdr") || rc=$?
 		[[ $code =~ ^[1-9][0-9]{2}$ ]] || code=000
-		# An organization policy can refuse the job token on a repository outside the organization (#372): a 401
-		# with the token is asked once more without it. A 403 keeps the token: it is the rate limit, and the
-		# anonymous limit is lower.
-		if [ "$code" = 401 ] && [ "$tok" = 1 ]; then
+		# An organization policy can refuse the job token on a repository outside the organization (#372, #178): a
+		# 401 with the token, or a 403 whose headers do not name the rate limit, is asked once more without it. A
+		# 403 with x-ratelimit-remaining 0 or a Retry-After is the rate limit and keeps the token: the anonymous
+		# limit is lower.
+		if [ "$tok" = 1 ] && { [ "$code" = 401 ] || { [ "$code" = 403 ] && ! gh_rate_limited "$hdr"; }; }; then
 			tok=0
 			continue
 		fi
