@@ -163,7 +163,7 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   never runs while the M7 is stopped or not yet started.
 - Loading the M7 from Linux (remoteproc) or from a U-Boot command is rejected; the M7 is updated only by replacing the
   boot image. Linux holds no more than notification rights over the M7's logical machine
-  ([system-manager-config/architecture.md](../system-manager-config/architecture.md#security-constraints)).
+  ([system-manager-config/architecture.md](../system-manager-config/architecture.md#m7-grant-delta-patch-0002)).
 - **Blocked:** an older signed M7 image with the same `fuse_version` still loads, so no rollback claim is made for the
   M7 image until a floor that covers it exists.
 
