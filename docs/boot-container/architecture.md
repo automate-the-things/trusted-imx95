@@ -178,28 +178,6 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 | N12 | as P1, built with `flash_a55`: O1 carries OEI, SM and SPL and no Cortex-M7 image, correctly signed; container count unchanged; 2.1 and 2.3 must accept it | 2.2, as a missing M7 entry |
 | N13 | as P1, O1 and O2 swapped, both correctly signed; container count unchanged; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |
 
-#### Negative fixtures
-
-Every input a row does not name is valid. P1 and N6 are controls that every stage accepts; N10 to N13 are built from
-P1. The stages are those of [Release acceptance](#release-acceptance).
-
-| Fixture | Input (everything not named is valid) | Must be rejected at |
-|---|---|---|
-| N1 | an unsigned container | 2.1 |
-| N2 | correctly signed with a key outside the approved SRK set, carrying that key's own SRK table; 2.1 must accept it | 2.2 |
-| N3 | payload changed after signing, payload digest left as signed | 2.1 |
-| N4 | bits flipped in the signature only; structure, digests and SRK table untouched | 2.1, as a signature failure |
-| N5 | payload changed and its digest in the header recomputed to match; signature unchanged | 2.1, as a signature failure |
-| N6 | none: a valid OEM container, unrevoked key the owner approved, `fuse_version` at or above the floor (control) | none, accepted by 2.1, 2.2 and 2.3 |
-| N7 | correctly signed with an approved key whose index the policy marks revoked (`used_srk_id` names it); 2.1 and 2.2 must accept it | 2.3 |
-| N8 | correctly signed, unrevoked key the owner approved, `fuse_version` below the floor; 2.1 and 2.2 must accept it | 2.3 |
-| N9 | as N6, with a `srk_revoke_mask` other than the one the policy sets | 2.3 |
-| P1 | none: a complete `flash.bin` as released: the vendor container identical to the pinned package, then O1 and O2 signed with an unrevoked key the owner approved at or above the floor (control) | none, accepted by 2.1, 2.2 and 2.3 for every container |
-| N10 | as P1, the vendor container replaced by a different vendor-signed firmware that is not the pinned package; 2.1 must accept it | 2.2 |
-| N11 | as P1, an OEM container added, removed or moved so the image no longer matches the manifest | 2.2 |
-| N12 | as P1, built with `flash_a55`: O1 carries OEI, SM and SPL and no Cortex-M7 image, correctly signed; container count unchanged; 2.1 and 2.3 must accept it | 2.2, as a missing M7 entry |
-| N13 | as P1, O1 and O2 swapped, both correctly signed; container count unchanged; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |
-
 ### Commits, revocation and the version floor
 
 - `fuse_version` stays at 0 until the fuse word for the OEM floor is confirmed (IMX95RM Rev. 7 §13.5). Proposed,
