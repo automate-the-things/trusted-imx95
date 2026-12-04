@@ -95,10 +95,13 @@ def read(root, rel):
 
 
 def table_rows(lines, name):
+    # The first cell is the name itself, or the name followed by ", Rev. <n>" (the references
+    # index writes each document with its revision in one cell); any other trailing text is no match.
+    rev = re.compile(re.escape(name) + r", Rev\. [0-9][0-9A-Za-z.]*")
     out = []
     for line in lines:
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if line.lstrip().startswith("|") and cells and cells[0] == name:
+        if line.lstrip().startswith("|") and cells and (cells[0] == name or rev.fullmatch(cells[0])):
             out.append(cells)
     return out
 
