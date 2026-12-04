@@ -997,8 +997,9 @@ number. Vendor documents are cited by document, revision and section only
      item 3. Status: open.
 200. **Which key life-cycle mask do production keys carry?** Options: (a)
      closed only; (b) open and closed; (c) closed-locked only.
-     Recommendation: (a), with separate open-mask development keys.
-     Source: `docs/secure-key-handling/key-hierarchy-survey.md` §7 item 4.
+     Recommendation: (a), with separate open-mask development keys. How
+     the mask meets the pre-close check is question 303. Source:
+     `docs/secure-key-handling/key-hierarchy-survey.md` §7 item 4.
      Status: open.
 201. **How are key groups and strict commits laid out?** Options: (a) one
      group per role with batched strict commits; (b) one group for
@@ -1526,3 +1527,19 @@ number. Vendor documents are cited by document, revision and section only
      Options: (a) yes, keep a grant; (b) no, drop it. No recommendation.
      Source: `docs/system-manager-config/scmi-permissions-survey.md` §8.5
      follow-up 3. Status: open.
+
+## Across features
+
+303. **How does a production key's life-cycle mask meet the pre-close
+     check?** Before the close the device is in OEM open, so a key whose
+     mask allows only the closed states cannot run an operation there.
+     Options: (a) production keys also allow OEM open, and each key answers a
+     test operation before the close; (b) production keys allow only the
+     closed states, the pre-close gate checks each key's presence and
+     attributes without using it, and each key answers a test operation
+     after the close, before the device is accepted; (c) keys are imported
+     after the close (question 96). No recommendation; it follows question
+     200. Source: the key custody rules of
+     `docs/secure-key-handling/architecture.md` §Key custody and use and the
+     import rules of `docs/oem-key-provisioning/architecture.md` §Key import.
+     Status: open.
