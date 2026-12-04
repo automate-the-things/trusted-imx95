@@ -427,7 +427,7 @@ check "check-script-tests: a failing test fails the count" 1 "test/mini_test.sh 
 # and docs-check targets run. Its one test counts its runs.
 mk2="$TMP_ROOT/mk2"
 mkdir -p "$mk2/scripts" "$mk2/test" "$mk2/docs"
-for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py; do
+for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py references-check.py; do
 	cp "$ROOT/scripts/$s" "$mk2/scripts/"
 done
 cp "$ROOT/Makefile" "$mk2/"
@@ -440,6 +440,9 @@ EOF
 printf '# Readme\n\nSee [the roadmap](ROADMAP.md#roadmap) and [a doc](docs/a.md).\n' >"$mk2/README.md"
 printf '# Roadmap\n\nRM00284 §3.2.6.3; an example host at 192.0.2.10.\n' >"$mk2/ROADMAP.md"
 printf '# A\n\n## Part one\n\nBack to [the readme](../README.md) and [part one](#part-one).\n' >"$mk2/docs/a.md"
+# docs-check runs references-check first: the ROADMAP's RM00284 needs an index row.
+mkdir -p "$mk2/docs/references"
+printf '# References\n\n| Document |\n|---|\n| NXP RM00284, Rev. 4.5 |\n' >"$mk2/docs/references/README.md"
 git -C "$mk2" init -q && git -C "$mk2" add -A
 export COUNT_FILE="$TMP_ROOT/count"
 : >"$COUNT_FILE"
@@ -452,7 +455,7 @@ check "make coverage: a failing test fails it" nonzero "FAIL test/count_test.sh"
 expect "make coverage: a failing suite also runs once" test "$(grep -c . "$COUNT_FILE")" = 1
 
 run make --no-print-directory -C "$mk2" docs-check
-check "make docs-check: links, anchors, a § section and an RFC 5737 address pass" 0 "docs-check: OK (3 Markdown files"
+check "make docs-check: links, anchors, a § section and an RFC 5737 address pass" 0 "references-check: PASS" "docs-check: OK (4 Markdown files"
 printf 'A [broken link](docs/none.md).\n' >>"$mk2/README.md"
 run make --no-print-directory -C "$mk2" docs-check
 check "make docs-check: a broken relative link fails it" nonzero "README.md:4: link target does not exist"
