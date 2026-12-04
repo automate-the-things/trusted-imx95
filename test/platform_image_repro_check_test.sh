@@ -103,6 +103,32 @@ expect "missing artefact: named" has "$wt/out" "tee.bin: missing in B"
 run "$wt/b" "$wt/a"
 expect "missing artefact on side A: named" has "$wt/out" "tee.bin: missing in A"
 
+# A real deploy directory holds each .dtb as a dated copy (the build's DATETIME at the end of its
+# name, so the name differs between builds) and an undated name that links to it.
+# dated DIR STAMP: move DIR's .dtb to its dated name and link the undated name to it
+dated() { mv "$1/imx95-19x19-frdm-pro.dtb" "$1/imx95-19x19-frdm-pro--6.18-r0-m-$2.dtb" && ln -s "imx95-19x19-frdm-pro--6.18-r0-m-$2.dtb" "$1/imx95-19x19-frdm-pro.dtb"; }
+mk "$wt/a"
+mk "$wt/b"
+dated "$wt/a" 20250101000000
+dated "$wt/b" 20380119031407
+run "$wt/a" "$wt/b"
+expect "dated dtb copies behind undated links: exit 0" test "$rc" -eq 0
+expect "dated dtb copies behind undated links: compared by the undated name" has "$wt/out" "OK    imx95-19x19-frdm-pro.dtb"
+expect "dated dtb copies behind undated links: no dated name reported" test "$(grep -c -- '-r0-m-' "$wt/out")" -eq 0
+mk "$wt/b" DTB=other
+dated "$wt/b" 20380119031407
+run "$wt/a" "$wt/b"
+expect "dated dtb copies that differ: exit nonzero" test "$rc" -ne 0
+expect "dated dtb copies that differ: the undated name is named" has "$wt/out" "DIFF  imx95-19x19-frdm-pro.dtb: A="
+mk "$wt/b"
+dated "$wt/b" 20380119031407
+printf 'x' >"$wt/b/imx95-19x19-frdm-pro--6.18-r0-m-20380119031408.dtb"
+run "$wt/a" "$wt/b"
+expect "a dated dtb copy no undated name links to: exit nonzero" test "$rc" -ne 0
+expect "a dated dtb copy no undated name links to: named" has "$wt/out" "imx95-19x19-frdm-pro--6.18-r0-m-20380119031408.dtb: a dated copy no undated .dtb name links to"
+mk "$wt/a"
+mk "$wt/b"
+
 # a corrupt compressed archive: the gzip trailer CRC is wrong
 mk "$wt/b"
 f=$wt/b/img.rootfs-20250101.tar.gz
