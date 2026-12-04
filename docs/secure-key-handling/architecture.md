@@ -101,12 +101,13 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 - Each key carries one usage set and one permitted algorithm, the narrowest its role needs. A usage flag limits what a
   key does, not which process may ask for it: who may call is the job of the device-node access control
   ([hsm-device-protocol/xkmsd-node.md](../hsm-device-protocol/xkmsd-node.md), R6).
-- Production keys and development keys carry separate life-cycle masks. Which life-cycle states each mask allows is
+- Production keys and development keys carry separate life-cycle masks (proposed, pending owner question 200). Which life-cycle states each mask allows is
   open, owner question 200, and how a production key's mask meets the provisioning pre-close check is open, owner
   question 303 (both in [owner-questions.md](../owner-questions.md)).
 - The permanent key attribute cannot be undone. It is set only on a key that must never be rotated or deleted.
 - Transient and persistent keys never share a key group. Updates are committed per group, and a group counts as
-  committed only under [Key store rollback protection](#key-store-rollback-protection).
+  committed only under [Key store rollback protection](#key-store-rollback-protection) (proposed, pending owner
+  question 201).
 - Running a private key in Linux memory, even one sealed at rest, does not meet the row and is refused unless a
   SPEC change approved by the owner allows it.
 - An attestation signature shows which device made the evidence, not when; freshness comes only from a nonce the
@@ -114,12 +115,13 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 ### Rollback and counters
 
-- The counter split is written once, with every word allocated, during OEM provisioning. A board without it has no
+- The counter split is written once, with every word allocated, during OEM provisioning (proposed, pending owner question 214). A board without it has no
   rollback protection, and the caller treats every update on it as uncommitted.
 - The counter is backed by fuses and is finite: updates are batched and the cap is respected, and past the cap the
-  caller fails closed on the `HSM_KEY_STORE_COUNTER` warning rather than carry on unprotected.
+  caller fails closed on the `HSM_KEY_STORE_COUNTER` warning rather than carry on unprotected (batching proposed,
+  pending owner question 215).
 - The enclave counter protects the key store only. Other data, such as the audit trail, is not tied to it; it uses
-  OP-TEE storage or RPMB.
+  OP-TEE storage or RPMB (proposed, pending owner question 217).
 - Replay protection for requests to the device uses a nonce or a sequence number held in RAM for the session, never a
   persistent counter.
 
@@ -127,9 +129,11 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 - Until sealing of the key-store blob to this chip is confirmed on the board's firmware, every copy of the blob is
   treated as key material: access-controlled, encrypted at rest, and destroyed on zeroisation.
-- A stale key-store blob is never restored. A snapshot, if one is kept, is retaken after each committed update.
+- A stale key-store blob is never restored. A snapshot, if one is kept, is retaken after each committed update
+  (proposed, pending owner questions 204 and 210).
 - Device identity keys cannot be recovered by design. A lost or replaced board gets new keys and is enrolled again,
-  and its old identity is revoked ([device-lifecycle/architecture.md](../device-lifecycle/architecture.md)).
+  and its old identity is revoked ([device-lifecycle/architecture.md](../device-lifecycle/architecture.md))
+  (proposed, pending owner questions 207, 212 and 219).
 - A wrapped re-import of a key is allowed only once an import service is confirmed on the i.MX 95 and an off-board
   wrapping key exists under custody. A replacement board is attested before any key is imported into it.
 - Zeroisation ends only the board's copy of an importable key; after a tamper event, custody revokes or rotates that
@@ -141,11 +145,11 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 - The board's long-term keys are generated inside the enclave from its own randomness. None is imported from Linux or
   from the SE051. The fTPM's identity keys are not board keys and are generated in OP-TEE (row `ftpm` of
-  [SPEC.md](../SPEC.md)).
+  [SPEC.md](../SPEC.md)) (proposed, pending owner question 221).
 - Randomness on the Linux side comes only from blocking `getrandom(2)`, never from reading `/dev/hwrng` directly. The
-  enclave's TRNG driver is built into the kernel, not loaded as a module.
+  enclave's TRNG driver is built into the kernel, not loaded as a module (proposed, pending owner question 222).
 - While Linux uses the enclave's RNG, OP-TEE keeps its own software generator, and its seeding is confirmed before
-  OP-TEE generates any key. **Unconfirmed** today.
+  OP-TEE generates any key (proposed, pending owner question 224). **Unconfirmed** today.
 - No key operation assumes that the enclave's RNG was started: the boot loader carries on after a failed start, and
   whether the enclave's key generation then waits for the RNG or fails safely is **unconfirmed** until a vendor
   document or a board test shows it. Until then, the RNG's state is checked before the first key is generated, and a
@@ -155,11 +159,11 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 - The RPMB key is written once per eMMC and cannot be undone. It is written only with the owner's approval, and only
   once the device is in its final security state: the platform hook that refuses key programming earlier stays in
-  place.
+  place (proposed, pending owner questions 229 and 230).
 - The hardware unique key the RPMB key derives from must be secret and stable; nothing that feeds the derivation
   changes after the key is written.
 - U-Boot never writes RPMB directly. RPMB is not shared between OP-TEE and any other writer, such as a boot-time
-  rollback index, until a shared layout is validated.
+  rollback index, until a shared layout is validated (proposed, pending owner questions 232 and 235).
 - No RPMB key is written on a development board.
 - RPMB writes have a budget. The eMMC's RPMB write counter is 32 bits; once it is exhausted the device refuses
   every further authenticated write, and nothing in RPMB can be updated again. One update of an RPMB-backed object
@@ -177,7 +181,7 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 
 - The audit trail is tamper-evident, not tamper-proof. With the logger running on Linux, the only claim is that
   history already committed to an independent verifier cannot be rewritten unnoticed.
-- The audit key is used for the audit trail only. The verifier accepts its public half only when it is authenticated
+- The audit key is used for the audit trail only (proposed, pending owner question 187). The verifier accepts its public half only when it is authenticated
   independently of Linux, by enclave evidence that binds it; until key attestation is confirmed, an audit key
   enrolled from a compromised Linux side belongs to the attacker.
 - The enclave counter does not anchor the audit chain unless the chain head is committed atomically with the key-store
@@ -194,26 +198,28 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
   only if its bytes are shorter than one maximum-size frame; it is logged, not reported as tampering. Every complete
   frame after the head must still pass its tag and chain checks. A tail longer than the configured batch size is
   tampering.
-- If the trail cannot be written, the device refuses to sign.
+- If the trail cannot be written, the device refuses to sign (proposed, pending owner question 186).
 - IMA measurement is not attested on this board, and the trail makes no claim from it.
 
 ### SE051
 
 - The SE051 never holds a copy or backup of an enclave key.
-- If it is unused, it still has its default SCP03 keys, so it is confirmed disabled and holds no project key.
+- If it is unused, it still has its default SCP03 keys, so it is confirmed disabled and holds no project key
+  (proposed, pending owner questions 236 and 238).
 - If it is used, Linux never holds its SCP03 keys: OP-TEE does, and SCP03 is on before OP-TEE leaves the secure world.
   Rotating the SCP03 keys is a one-time NVM change that needs the owner's approval, and more than one user reaches the part only
-  through NXP's middleware.
+  through NXP's middleware (proposed, pending owner questions 237 and 239).
 
 ### Algorithms
 
 - A constant in the library header does not show that the firmware accepts an algorithm. An algorithm counts as
   supported only once it is confirmed on the board's firmware and silicon revision; SM2 and ML-DSA are not assumed
   on revisions up to B0, and the opaque-key signature check is not assumed on A1.
-- The device offers no key agreement or KEM until an ML-KEM in the enclave is confirmed.
+- The device offers no key agreement or KEM until an ML-KEM in the enclave is confirmed (proposed, pending owner
+  question 178).
 - OP-TEE's upstream ECC path works on keys in the clear and does not meet the row.
 - Fuse and life-cycle commands of the HSM API belong to the boot-time path; this feature never calls or scripts them.
-- No certification claim is made for the device.
+- No certification claim is made for the device (proposed, pending owner question 181).
 
 ## Missing
 
