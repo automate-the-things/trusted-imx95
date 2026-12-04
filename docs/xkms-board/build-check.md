@@ -258,8 +258,19 @@ commit twice, each time in its own fresh checkout (a different directory)
 with its own empty `GOCACHE`, into `repro-1/<commit>/` and `repro-2/<commit>/`
 under the output root, and exits 1 unless `xkmsd`, `xkmsctl` and, with
 `XKMSCTL_HOST=1`, `host/xkmsctl` are byte-identical between the two (`cmp`,
-and both SHA-256 values printed). The manifests differ in the `GOCACHE` of
-their `env:` line and are not compared.
+and both SHA-256 values printed).
+
+`python3 scripts/xkmsd-build-check.py --repro <output root>` then checks
+that output root offline. Each of `repro-1/` and `repro-2/` must hold exactly
+one build directory (`repro-build`; a missing one, or two, FAILs, named). The
+two manifests must be equal line for line, except that each build's `env:`
+line names its own `GOCACHE` (`repro-manifest`; any other difference FAILs,
+naming the keys, `env` for another `env:` word). The two `GOCACHE` values must
+be present and distinct (`repro-gocache`). `xkmsd`, `xkmsctl` and any
+`host/xkmsctl` in either build must have the same SHA-256 in both
+(`repro-sha256`; a file missing from one build FAILs). Exit 0 only when every
+line is OK. A manifest it cannot parse is exit 2, as for one build. The
+binaries themselves are judged by the plain check of one build directory.
 
 Run on 2026-12-04 with `go version` exactly `go1.27.4` on a linux/amd64
 build host, the same commit as the real read above,
