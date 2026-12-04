@@ -36,14 +36,49 @@ not touch a board.
 and checks that the selector is in the passed-through variables. `test/platform_image_ftpm_test.sh` checks this
 document. Both run offline.
 
-## Still open
+## The `rpmb` parse on a build host
 
-The Yocto parse with `rpmb` on a build host is not recorded here; [build.md](build.md) still says no Yocto build parsed
-or built the image with `rpmb`. The command is:
+Run 2026-12-04 (#378), on branch `row/378-ftpm-rpmb-parse` at `c4533749` (base main `456b8f81`), clone clean, the
+fetched tree, the build directory and the host tools outside the clone. Host tools from
+`make platform-image-hosttools`, then:
 
 ```
 TRUSTED_IMX95_FTPM_NV=rpmb make platform-image-parse
 ```
 
-Its result, with the date and the pinned manifest it ran against, goes in this file when it has run. Runtime RPMB access
-stays unconfirmed (no board ran it, no RPMB key is programmed).
+Exit status 0. The fetch checked out the `platform-image/manifest.lock` pins (NXP manifest `imx-6.18.37-2.1.0.xml`),
+among them:
+
+| Layer | Commit |
+|---|---|
+| `bitbake` | `acfe02fa38b5da9e6a36c6cedcf91d4fcbefbfbd` |
+| `openembedded-core` | `5d1aa5c806c061a2994f4decb59016610f093213` |
+| `meta-freescale` | `ca31f33c5b5e433939c5f8442d2de56925d638bd` |
+| `meta-imx` | `2eb758f42cfb96042344815b7dd7755b06ba1e3b` |
+| `meta-security` | `c0d1d6200e7a84c39fb940cb1f22aad4b0b3d808` |
+
+The output after the fetch (`platform-image-fetch: OK (19 layers ...)`), with the one BitBake warning (the shared sstate
+directory of the host tools) left out:
+
+```
+Parsing of 3636 .bb files complete (0 cached, 3636 parsed). 6124 targets, 652 skipped, 1 masked, 0 errors.
+platform-image-parse: fTPM NV backend rpmb (TRUSTED_IMX95_FTPM_NV, the environment)
+platform-image-parse: trusted-imx95-image MACHINE=imx95-19x19-lpddr5-frdm-pro DISTRO=trusted-imx95 INIT_MANAGER=systemd
+platform-image-parse: trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb (development boards only)
+platform-image-parse: OK
+```
+
+In the same build directory and environment, `bitbake -e trusted-imx95-image-debug` exits nonzero with
+`Nothing PROVIDES 'trusted-imx95-image-debug'` and the recipe's reason:
+
+```
+trusted-imx95-image-debug was skipped: the debug image is for development boards only: TRUSTED_IMX95_FTPM_NV = "rpmb" (production) is refused
+```
+
+So under `rpmb` the production image parses with the expected `MACHINE`, `DISTRO` and `INIT_MANAGER`, and the debug
+image is skipped by its own recipe.
+
+## Still open
+
+The image was not built with `rpmb`: this was a parse only. Runtime RPMB access stays unconfirmed (no board ran it, no
+RPMB key is programmed).

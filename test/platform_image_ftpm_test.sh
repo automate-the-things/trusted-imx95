@@ -388,7 +388,11 @@ expect "docs/ftpm/rpmb-parse.md says PROPOSED" has "$pdoc" '**Status: PROPOSED**
 expect "docs/ftpm/rpmb-parse.md names the NV selector" has "$pdoc" "$sel"
 expect "docs/ftpm/rpmb-parse.md links build.md" has "$pdoc" '(build.md)'
 expect "docs/ftpm/rpmb-parse.md names no /home path" none '/home/' "$pdoc"
-expect "docs/ftpm/rpmb-parse.md says the Yocto parse with rpmb is not recorded" has "$pdoc" 'is not recorded here'
+expect "docs/ftpm/rpmb-parse.md records the Yocto parse with rpmb" has "$pdoc" 'TRUSTED_IMX95_FTPM_NV=rpmb make platform-image-parse'
+expect "docs/ftpm/rpmb-parse.md quotes the parse's OK line" has "$pdoc" 'platform-image-parse: OK'
+expect "docs/ftpm/rpmb-parse.md quotes the debug image skipped" has "$pdoc" 'trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb'
+# shellcheck disable=SC2016 # markdown backticks, literal
+expect "docs/ftpm/rpmb-parse.md says the image was not built with rpmb" has "$pdoc" 'The image was not built with `rpmb`'
 expect "the parse script passes the selector through to bitbake" ncstr "$pscript" "BB_NUMBER_THREADS PARALLEL_MAKE $sel\""
 expect "the parse script reads the selector from the fTPM recipe" ncstr "$pscript" "bitbake -e optee-ftpm"
 # shellcheck disable=SC2016 # a shell test, literal
