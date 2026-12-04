@@ -85,37 +85,38 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   ([Signing](#signing)); a build host holds public keys only
   ([signing-pipeline.md](signing-pipeline.md#hsm-custody-test)).
 - All four SRKs are generated and in custody before their hash is fused. The spare SRKs do not share custody with the
-  active one, and at least one is kept offline.
+  active one, and at least one is kept offline (proposed, pending owner question 36).
 - The SRK keys only certify subordinate signing keys and are otherwise kept offline; images are signed with a
-  subordinate key under the active SRK.
+  subordinate key under the active SRK (proposed, pending owner questions 37 and 57).
 - No SRK hash is fused before the i.MX 95 Security Reference Manual has been read for the fuse words concerned (see
-  [Missing](#missing)).
+  [Missing](#missing)) (proposed, pending owner question 41).
 
 ### Test PKI separation
 
 - No test private key is ever committed; test keys are generated per run and deleted with the run's work directory
-  ([signing-pipeline.md](signing-pipeline.md#how-to-run)). The fuse scripts the signing tool writes are deleted unread
-  and never run.
+  ([signing-pipeline.md](signing-pipeline.md#how-to-run)) (proposed, pending owner question 50). The fuse scripts the
+  signing tool writes are deleted unread and never run (proposed, pending owner question 12).
 - Test keys and their files carry a test-only marker in their names. A test-only SRK hash is never a value for a
   device's fuses.
 - The build recomputes the SRK table hash from the image it signed. A production build fails if that hash is on the
   deny-list of known test and example SRK hashes, or if it differs from the recorded production hash; a test build
   fails unless the hash is on the test list. The vendor container is checked against its own pinned record, never
   against the OEM values ([signing-pipeline.md](signing-pipeline.md#policy-check)). The deny-list and the build-time
-  recompute are **not implemented yet**.
+  recompute are **not implemented yet**; the deny-list and the recorded production hash are proposed, pending owner
+  questions 60 and 61.
 - The test PKI mirrors the production structure (certificate-authority flags, subordinate keys), so that a test pass
-  says something about the production layout.
+  says something about the production layout (proposed, pending owner question 37).
 
 ### Release acceptance
 
 - A container is accepted on host checks against an SRK hash and policy record the owner approved independently of the build and
   kept outside it. The build's own output is never the reference, and a missing record is a rejection
   ([signing-pipeline.md](signing-pipeline.md#policy-check)). The reference values state explicitly that no SRK is
-  revoked and what the current floor is.
+  revoked and what the current floor is (proposed, pending owner questions 13 and 51).
 - A container is accepted only when all three host stages pass: signature verification, the comparison with the
   approved trust anchor, and the revocation and version policy. Passing one or two of them never accepts it. The
   procedure accepts no container for a real device until every negative fixture has been rejected at its named stage,
-  with the pinned tool versions.
+  with the pinned tool versions (proposed, pending owner question 13).
 - The three host stages are: 2.1, the signature verifier (structure, payload digests and signature against the SRK
   table inside the image; it has no approved-root input); 2.2, the trust-anchor check (each container against the
   anchor the owner approved for its role, and each OEM container's image entries against the entries its role requires; it
@@ -136,21 +137,24 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   confirm them until it is closed.
 - A board run while OEM open is diagnostic only, never evidence of the signing root
   ([boot-image.md](boot-image.md#what-step-c-on-the-board-would-check)). Before close, the SRK hash is fused while
-  open and a signed image must boot with an empty enclave event log (IMX95RM Rev. 7 §13.17). Any board run is the
+  open and a signed image must boot with an empty enclave event log (IMX95RM Rev. 7 §13.17) (proposed, pending owner
+  questions 17 and 18). Any board run is the
   owner's call. The enclave event expected from a board run before the fuses are written is recorded from that board,
   never assumed.
 - An event-log decoder reports an unknown event code raw, never drops it, and a pass/fail verdict fails on any unknown
-  code. The decoder uses the i.MX 95 life-cycle decode, not another chip's.
+  code (proposed, pending owner question 19). The decoder uses the i.MX 95 life-cycle decode, not another chip's.
 - Writing a container to a board's boot media writes only the known-good file that has booted, identified by its
   SHA-256. A known-good container is kept beside every candidate. Board tooling runs with fuse scripts disabled, and
-  enclave tooling runs only read commands (information, events, fuse reads).
+  enclave tooling runs only read commands (information, events, fuse reads) (proposed, pending owner question 12).
 - A write is bound to the booted file only by the same SHA-256 and the same ROM-download session, or a fresh one
   whose log shows the ROM stage loading that file. A fastboot target that is already running proves nothing about
   what has booted, and a write through it alone is refused.
 - On a device, the first OEM container carries the OEI, the System Manager, the Cortex-M7 image and the SPL; the test
   layout of [boot-image.md](boot-image.md#containers-and-order-default) is a default that does not do so yet. The OEM
-  SRK hash is never compared with the vendor container's.
-- The silicon revision of the target is confirmed before the first signed image is made for it.
+  SRK hash is never compared with the vendor container's. Which agent loads the Cortex-M7 image is proposed, pending
+  owner question 43.
+- The silicon revision of the target is confirmed before the first signed image is made for it (proposed, pending
+  owner question 24).
 
 #### Negative fixtures
 
@@ -176,33 +180,37 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 
 ### Commits, revocation and the version floor
 
-- `fuse_version` stays at 0 until the fuse word for the OEM floor is confirmed (IMX95RM Rev. 7 §13.5). It is a
-  security epoch: it is raised only for a security fix, never per release. The build sets `fuse_version` and
-  `sw_version` explicitly in every container, never by default.
+- `fuse_version` stays at 0 until the fuse word for the OEM floor is confirmed (IMX95RM Rev. 7 §13.5). Proposed,
+  pending owner questions 1 and 3: it is a security epoch, raised only for a security fix, never per release. The build
+  sets `fuse_version` and `sw_version` explicitly in every container, never by default (proposed, pending owner
+  question 4).
 - A floor is committed only after the recovery image is at or above the new floor, and only after the new image has
-  booted and been marked good ([platform-image/architecture.md](../platform-image/architecture.md#irreversible-steps)).
+  booted and been marked good ([platform-image/architecture.md](../platform-image/architecture.md#irreversible-steps))
+  (proposed, pending owner question 2).
 - An SRK is revoked only on a confirmed or suspected compromise, since the number of revocations is small and each is
-  permanent; a planned retirement switches the subordinate key instead. The revoking image is signed by a surviving
-  SRK and has booted on every board before the commit.
-- A commit names only the bits it intends, chosen and reviewed per release bit by bit, never a broad mask. The
-  enclave-firmware bit is committed only with a pinned, tested firmware package. Commits come from an owner-approved
-  release step, are never scripted or automatic, and are never made on development boards.
+  permanent; a planned retirement switches the subordinate key instead (proposed, pending owner question 38). The
+  revoking image is signed by a surviving SRK and has booted on every board before the commit.
+- A commit names only the bits it intends, chosen and reviewed per release bit by bit, never a broad mask (proposed,
+  pending owner question 39). The enclave-firmware bit is committed only with a pinned, tested firmware package.
+  Proposed, pending owner questions 2, 25 and 39: commits come from an owner-approved release step, are never
+  scripted or automatic, and are never made on development boards.
 - A revocation also changes which keys can authenticate debug; that is reviewed with the revocation.
-- Each release records the enclave firmware package it shipped with alongside its `fuse_version`.
+- Each release records the enclave firmware package it shipped with alongside its `fuse_version` (proposed, pending
+  owner question 26).
 - Fuses that disable serial download or fix the boot mode are written only with the owner's approval.
 
 ### Vendor firmware
 
 - The enclave firmware binary is never committed and never released on its own. It is fetched only after explicit
   acceptance of its licence and is pinned by SHA-256 ([boot-image.md](boot-image.md#inputs-and-their-pins)); the build
-  never unpacks it by itself.
+  never unpacks it by itself (proposed, pending owner questions 21 and 22).
 
 ### Cortex-M7 load path
 
 - The Cortex-M7 image is loaded from the signed boot container and started before any Cortex-A55 code runs; the A55
-  never runs while the M7 is stopped or not yet started.
-- Loading the M7 from Linux (remoteproc) or from a U-Boot command is rejected; the M7 is updated only by replacing the
-  boot image. Linux holds no more than notification rights over the M7's logical machine
+  never runs while the M7 is stopped or not yet started (proposed, pending owner question 43).
+- Proposed, pending owner question 44: loading the M7 from Linux (remoteproc) or from a U-Boot command is rejected,
+  and the M7 is updated only by replacing the boot image; Linux holds no more than notification rights over the M7's logical machine
   ([system-manager-config/architecture.md](../system-manager-config/architecture.md#security-constraints)).
 - **Blocked:** an older signed M7 image with the same `fuse_version` still loads, so no rollback claim is made for the
   M7 image until a floor that covers it exists.
@@ -214,15 +222,22 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
   commands it keeps are open, owner question 72; the kernel authentication method is open, owner question 69.
   [uboot-posture.md](uboot-posture.md) measures the pinned build against candidate closing values without choosing
   them.
-- Appending boot arguments is off in the pinned build; the kernel command line comes only from authenticated data.
-- Every authentication failure ends in a halt or a reset, never a shell. The tamper cases are run against the closed
+- Proposed, pending owner question 70: the closed build has no stored or writable environment, and a writable
+  environment that can change the boot command is not a production setting.
+- Proposed, pending owner question 72: the closed build carries no fuse, life-cycle close, serial-download, USB
+  mass-storage or DFU command.
+- Appending boot arguments is off in the pinned build; the kernel command line comes only from authenticated data
+  (proposed, pending owner question 69).
+- Every authentication failure ends in a halt or a reset, never a shell (proposed, pending owner question 71). The tamper cases are run against the closed
   build before release.
 - Until a device-side floor exists for the kernel stage, its rollback floor and revocation are checked on the host.
 
 ### Encryption
 
-- The first release signs and does not encrypt. Boot images therefore carry no secret and no non-public code.
-- If encrypted boot is adopted later: the data-encryption key blobs are made at factory provisioning, the clear key is
+- Proposed, pending owner questions 27 and 28: the first release signs and does not encrypt, and boot images
+  therefore carry no secret and no non-public code.
+- If encrypted boot is adopted later: the data-encryption key blobs are made at factory provisioning (proposed,
+  pending owner question 33), the clear key is
   never on a field device or in an image, and life-cycle close is a prerequisite; that choice is the owner's.
   Encryption gives no rollback protection, and a boot-time measurement stays a release gate either way.
 
