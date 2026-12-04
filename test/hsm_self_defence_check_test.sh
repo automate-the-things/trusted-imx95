@@ -28,7 +28,7 @@ printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual | hsm-
 printf 'build:\n\t@true\n' >"$t/Makefile"
 # The A55 service files #183 and #283 put in hsm-self-defence/: the checker wants exactly these.
 mkdir -p "$t/hsm-self-defence/a55"
-for f in detector.c detector.h detector_test.c quarantine.c quarantine.h quarantine_test.c reader.c reader.h reader_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
+for f in detector.c detector.h detector_test.c detector_main.c detector-collect.sh quarantine.c quarantine.h quarantine_test.c reader.c reader.h reader_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
 	: >"$t/hsm-self-defence/a55/$f"
 done
 # The IMA log (#284): a measurement-only fragment and policy.
