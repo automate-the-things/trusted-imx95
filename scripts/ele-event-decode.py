@@ -300,10 +300,13 @@ def main(argv):
         print(f"ele-event-decode: {err}", file=sys.stderr)
         return 2
 
+    drift = None
     pinned = read_lock_commit(args.lock)
     if pinned is None:
         print(f"WARN tables: cannot read uboot_commit from {args.lock}")
     elif pinned != TABLE_SOURCE["commit"]:
+        drift = (f"tables taken from U-Boot {TABLE_SOURCE['commit'][:12]}, "
+                 f"the lock pins {pinned[:12]}")
         print(f"WARN tables: taken from U-Boot {TABLE_SOURCE['commit'][:12]}, "
               f"the lock pins {pinned[:12]}; check the tables against it")
 
@@ -351,6 +354,8 @@ def main(argv):
         return 2
     if args.expect_none and last["events"]:
         failures.append(f"{len(last['events'])} event(s) where none were expected")
+    if args.strict and drift:
+        failures.append(drift)
     if args.strict and unknown_all:
         failures.append("unknown codes: " + ", ".join(unknown_all))
 

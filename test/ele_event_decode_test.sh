@@ -164,6 +164,12 @@ python3 "$DEC" --lock "$TMP/other.lock" --log "$TMP/empty.log" >"$OUT" 2>&1 || R
 expect_rc 0 other-lock
 expect_line 'WARN tables: taken from U-Boot bb41975aeb4c, the lock pins 000000000000' other-lock
 
+# Under --strict the same drift is a failure naming both commits.
+RC=0
+python3 "$DEC" --strict --lock "$TMP/other.lock" --log "$TMP/empty.log" >"$OUT" 2>&1 || RC=$?
+expect_rc 1 other-lock-strict
+expect_line 'tables taken from U-Boot bb41975aeb4c, the lock pins 000000000000' other-lock-strict
+
 if [ "$FAILS" -ne 0 ]; then
 	echo "ele_event_decode_test: $FAILS failure(s)"
 	exit 1
