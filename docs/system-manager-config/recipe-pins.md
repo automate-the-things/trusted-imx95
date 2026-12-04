@@ -206,8 +206,12 @@ Recipe checks (with `--meta-imx`):
 - **config** and **monitor-mode** also read `EXTRA_OEMAKE` as make gets it (`+=`, `.=`, `:append`,
   `:prepend` and references followed): the last `CONFIG=` and `M=` there must equal `sm_config`
   and `sm_monitor_mode`, a missing one fails, and a value the check cannot resolve (`:remove`,
-  another override, inline python, an unset reference) is UNKNOWN. A layer bbappend whose
-  `EXTRA_OEMAKE` passes `M=`, `CONFIG=` or a reference fails layer-override. make can also get
+  another override, inline python, an unset reference) is UNKNOWN. make takes every assignment
+  operator on its command line: `=`, `:=`, `::=` and `:::=` set the value, `+=` appends to an
+  earlier one and `?=` after an earlier one keeps it; `!=`, `+=` or `?=` with no earlier value,
+  `--eval` or `-E`, and an argument holding `=` that does not parse as an assignment are UNKNOWN. A layer
+  bbappend whose `EXTRA_OEMAKE` passes `M` or `CONFIG` with any assignment operator, or a
+  reference, fails layer-override. make can also get
   arguments outside `EXTRA_OEMAKE`: a bbappend that defines, extends, deletes or flags `do_compile`
   or `oe_runmake`, or any `MAKEFLAGS`, `MFLAGS`, `GNUMAKEFLAGS` or exported `M` or `CONFIG`, makes
   both verdicts UNKNOWN, and fails layer-override in this layer's System Manager files.

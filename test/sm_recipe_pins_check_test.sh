@@ -710,6 +710,45 @@ printf '%s\n' 'SM_ARGS = "unused M=1"' 'EXTRA_OEMAKE += "OTHER=${SM_ARGS}"' >>"$
 full
 check "an M= a reference adds inside another assignment's value fails" 1 \
 	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+# make takes every assignment operator on its command line, not only =.
+fresh make-colon
+printf '%s\n' 'EXTRA_OEMAKE:append = " M:=1"' >>"$T/repo/$bba"
+full
+check "an EXTRA_OEMAKE:append of M:=1 with the locked mode fails" 1 \
+	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "an EXTRA_OEMAKE:append of M:=1 fails layer-override under --tree-only" 1 \
+	"FAIL layer-override: $bba:9 passes M= or CONFIG= to make for imx-system-manager (EXTRA_OEMAKE:append = \" M:=1\"); make takes them from the locked SYSTEM_MANAGER_* variables only"
+fresh make-config-assign
+printf '%s\n' "EXTRA_OEMAKE += \"'CONFIG ::= other'\"" >>"$T/meta-imx/$rdir/$inc"
+full
+check "an EXTRA_OEMAKE += 'CONFIG ::= other' fails" 1 \
+	"FAIL config: make gets CONFIG=other, the last of 2 CONFIG= in EXTRA_OEMAKE, not sm_config $config"
+fresh make-plus
+printf '%s\n' 'EXTRA_OEMAKE += "M+=1"' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an M+=1 after the locked M= fails" 1 \
+	"FAIL monitor-mode: make gets M=$mode 1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+fresh make-cond
+printf '%s\n' 'EXTRA_OEMAKE += "M?=1"' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an M?=1 after the locked M= leaves the locked mode" 0 \
+	"PASS monitor-mode: make gets M=$mode from EXTRA_OEMAKE, equal to sm_monitor_mode"
+fresh make-shell
+printf '%s\n' 'EXTRA_OEMAKE += "M!=true"' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "an M!= from a shell command is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: the arguments EXTRA_OEMAKE passes to make are not established: EXTRA_OEMAKE sets M from a shell command: M!=true"
+fresh make-eval
+printf '%s\n' 'EXTRA_OEMAKE += "--eval=M=1"' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a make --eval is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: the arguments EXTRA_OEMAKE passes to make are not established: EXTRA_OEMAKE passes make text to evaluate: --eval=M=1"
+fresh make-unparsed
+printf '%s\n' 'EXTRA_OEMAKE += "M:x=1"' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "an argument with = the check does not parse is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: the arguments EXTRA_OEMAKE passes to make are not established: EXTRA_OEMAKE passes make an argument the check does not parse: M:x=1"
 # make can get arguments outside EXTRA_OEMAKE: a bbappend's do_compile, or
 # MAKEFLAGS in its environment.
 fresh make-task
