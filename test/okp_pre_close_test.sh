@@ -93,6 +93,8 @@ the whole SRK hash range matches=srk_hash
 the boot reports zero enclave events=ahab_events
 each imported key persists=public_keys
 the counter state agrees with the key store=monotonic_counter
+the one-time fuse decisions are made=-: owner decisions the station takes as input before any fuse write; one per product, not a per-device field of the record
+the signed boot image digest is recorded=-: one digest per release, kept in the station record beside the per-device records, not a per-device field
 '
 # One missing-field case per field of the record-format.md table: "field rc", the default-mode rc of a
 # record without it (1 for a required field, 0 for an optional one).

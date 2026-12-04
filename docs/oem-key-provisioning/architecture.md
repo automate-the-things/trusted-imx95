@@ -211,7 +211,10 @@ This custody does not rely on a blob being useless on another device.
   2. the whole SRK hash range matches the expected hash;
   3. the boot reports zero enclave events;
   4. each imported key persists with its expected attributes;
-  5. the counter state agrees with the key store.
+  5. the counter state agrees with the key store;
+  6. the one-time fuse decisions are made, and every fuse already written agrees with them (the fuse questions in
+     [owner-questions.md](../owner-questions.md) stay open until the owner decides them);
+  7. the signed boot image digest is recorded, and it is the digest of the image this boot loaded.
 
   Each result goes into the station record.
 - Any failure, reset or power event stops the close, and the gate runs again from a fresh boot. The close runs only
