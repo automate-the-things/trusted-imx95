@@ -441,9 +441,8 @@ the commit above, check that `git rev-parse FETCH_HEAD` prints that commit, pipe
 through `sha256sum` and stop unless it prints the digest above, then `tar -xf` it into `out/ele-src`. Nothing under
 `out/` is committed. That tree passes `ELE_SRC=out/ele-src REQUIRE_ELE_SRC=1 bash test/ele_client_test.sh`.
 
-**Third reading.** In a tree fetched as above (digest matched), the three items were read again; line numbers are
-1-based at the pinned commit, paths as in the table below. "Twice" means two separate searches of the lines in this
-reading.
+**A further reading.** In a tree fetched as above (digest matched), three items were read again; line numbers are
+1-based at the pinned commit, paths as in the table below. "Twice" means two separate searches of the lines.
 
 - *PSA argument semantics.* The PSA build accepts a null `key_identifier` and checks only that `args` is set
   (`hsm_api/hsm_key_generate.c:32-34`). The request copies `flags`, `key_type` and `key_group`
@@ -463,8 +462,8 @@ reading.
   zeroes it before use (`:174`), has the message builder fill it (`:216`; the key-store builder copies the nonce at
   `sab_msg/sab_key_store.c:32`), and sends it (`:268`). A search for `memset` in the file finds no wipe after the
   send; the function returns at `:368`, so the stack copy is left to be overwritten. Each line was read once in
-  this reading; the "read twice" mark on the table row stands from the second reading. The backend therefore runs each
-  call in a child process and erases its own nonce (the table row below).
+  this reading; the "read twice" mark on the table row comes from the earlier second reading. The backend therefore runs each call in a child process and
+  erases its own nonce (the table row below).
 
 Nothing in these three readings contradicts a row of the table below.
 

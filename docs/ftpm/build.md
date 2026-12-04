@@ -27,7 +27,7 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
    objects; the TA's storage ID is `TEE_STORAGE_PRIVATE_RPMB`). Any other value stops the parse, and the debug image
    skips itself under `rpmb` (`bb.parse.SkipRecipe`, so every other recipe, the production image included, still parses). In neither set does an option let OP-TEE program the RPMB key: `CFG_RPMB_WRITE_KEY=n` and
    `CFG_RPMB_TESTKEY=n` are set explicitly in the `rpmb` set, so RPMB writes fail until the provisioning station has
-   programmed the key after OEM close. That step is
+   programmed the key after OEM close ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md#rpmb)). That step is
    outside this repository. **The secure world was built with `rpmb`, and no Yocto build parsed or built the image with `rpmb`** ([the run](#the-rpmb-selection-built)): `tee.bin` builds reproducibly with the `rpmb` flags, while runtime RPMB access is unconfirmed (no board ran it, no RPMB key is programmed). Under `reefs` the limits
    are: **no rollback protection** (root on Linux can restore an older copy of the files). The NV is kept on the
    `tee-data` partition when the root partition is rewritten; a full `.wic` flash is the reprovisioning path: it
