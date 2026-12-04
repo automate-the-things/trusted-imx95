@@ -34,8 +34,9 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The per-core debug UARTs are described in UM12527 §2.19.
 - The processor data sheet gives electrical, pin and package facts and refers to IMX95RM for the programming
   model (IMX95CEC; [references/README.md](../references/README.md), "NXP documents"). The clocks, power domains
-  and resources the System Manager controls are not given there; IMX95RM Rev. 7 covers them in Ch. 17-20 (see
-  [Missing](#missing)).
+  and resources the System Manager controls are not given there; IMX95RM Rev. 7, held since 2026-11-30, covers
+  them in Ch. 17-20. Its power domains are extracted in [power-domain-map.md](power-domain-map.md); the rest is not
+  (see [Missing](#missing)).
 
 ## What the Cortex-M7 needs from it
 
@@ -54,7 +55,8 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   missing ([SPEC.md](../SPEC.md), `hsm-device-protocol` row).
 - The `hsm-self-defence` response acts through the System Manager on power domains and PHYs, and through the
   enclave on key zeroisation and shutdown ([SPEC.md](../SPEC.md), `hsm-self-defence` row). Which power domain
-  feeds which PHY or block, and how the System Manager switches it off, are not given (see [Missing](#missing)).
+  feeds which PHY or block, who holds it and what switching it off cuts are in
+  [power-domain-map.md](power-domain-map.md).
 
 ## Security constraints
 
@@ -213,8 +215,9 @@ If the owner rejects this delta is rejected: drop patch 0002, its entry in `sm.l
 
 - The System Manager documentation: its configuration format, its SCMI protocols, agents and channels, and how a
   resource is assigned to the Cortex-M7 ([SPEC.md](../SPEC.md), `system-manager-config` row).
-- IMX95RM Rev. 7 ([references/README.md](../references/README.md)): the clock tree, the power domains and which
-  domain feeds each PHY and block are in its CCM, GPC and SRC chapters (Ch. 17-20), not yet cited here.
+- IMX95RM Rev. 7: held ([references/README.md](../references/README.md)). Its power domains, which slice powers each
+  block and PHY, and each slice's resets and isolation are now extracted into
+  [power-domain-map.md](power-domain-map.md). The clock tree in its CCM chapter is still not extracted.
 - The NXP Linux BSP documentation: how the Cortex-A55 side shares System Manager resources with the Cortex-M7.
 - The EdgeLock tamper pins ([SPEC.md](../SPEC.md), `hsm-self-defence` row).
 - The 10 GbE expansion card documentation ([SPEC.md](../SPEC.md), `hsm-device-protocol` row).
