@@ -16,7 +16,7 @@ check_doc() {
 	local f=$1 h l in_regions=0 cells last
 	for h in "## Scope" "## Sources" "## Regions" "### boot0 (hardware boot partition 1)" \
 		"### boot1 (hardware boot partition 2)" "### RPMB" "### User area" \
-		"## What is still missing" "## Questions for the owner" "## Board steps outside this lane"; do
+		"## What is still missing" "## Questions for the owner" "## Board steps outside this document"; do
 		grep -qxF "$h" "$f" || echo "missing heading $h"
 	done
 	grep -qi 'proposed, pending owner approval' "$f" || echo "missing status 'proposed, pending owner approval'"
