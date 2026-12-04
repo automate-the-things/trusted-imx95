@@ -3184,7 +3184,18 @@ jobs:
           CONFIRM_S=$(( (2 + FINAL_PAGES) * API_GET_S + FINAL_STEP_S ))
           ARM_S=$(( ARM_CALLS * API_TRY_S + FINAL_STEP_S ))
           REPORT_S=$(( FINAL_PAGES * API_GET_S + API_TRY_S + FINAL_STEP_S ))
-          FINAL_S=$(( POST_S + CONFIRM_S + ARM_S + REPORT_S + 3 * FINAL_LOCAL_S ))
+          # THE RUNNER'S TIME BETWEEN STEPS IS IN THE BUDGET TOO. No step's
+          # clock sees the runner end one step and start the next, and the
+          # job's timeout-minutes counts from the job's start, before the clock
+          # step. STEP_GAP_S is one boundary's allowance; JOB_STEPS counts the
+          # review job's steps with the runner's own: its set-up, the post step
+          # of each `uses:` step and its completion. A job of JOB_STEPS steps
+          # has JOB_STEPS + 1 boundaries from its start to its end, and FINAL_S
+          # keeps them all, so every deadline does.
+          STEP_GAP_S=1
+          JOB_STEPS=23
+          STEP_GAPS_S=$(( (JOB_STEPS + 1) * STEP_GAP_S ))
+          FINAL_S=$(( POST_S + CONFIRM_S + ARM_S + REPORT_S + 3 * FINAL_LOCAL_S + STEP_GAPS_S ))
           REVIEW_NEED=$(( 2700 + 30 + FINAL_S ))
           # THE FETCH STOPS SHORT OF THE REVIEW'S LOCK (Codex rounds 2, 3 and 5
           # on #373). The review's preparation (the chown, the check of the
