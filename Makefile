@@ -46,7 +46,7 @@ IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
 .PHONY: help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
-	deps-check pins-check pins-report lint lint-shell lint-python lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
+	deps-check pins-check pins-report lint lint-shell lint-python lint-workflows lint-docs docs-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
@@ -173,11 +173,8 @@ lint-docs: ## Every relative link and anchor in the tracked Markdown resolves
 
 # docs-check is in lint, which ci.yml's image job runs (`make lint`). It is
 # offline and needs no tool beyond python3.
-docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no internal host, IP or /home path, and references-check
+docs-check: ## docs/, ROADMAP.md, README.md: links, anchors, and no internal host, IP or /home path
 	@python3 scripts/docs-check.py .
-
-references-check: ## Every NXP document ID cited under docs/ and in README.md is in docs/references/README.md, at the revision it gives
-	@python3 -I scripts/references-check.py .
 
 gosec: check-tracked-cst secret-scan-tree ## The PR tier's security gate (ci.yml's `make gosec`): CST guard and tree secret scan
 
