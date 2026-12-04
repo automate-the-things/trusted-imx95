@@ -60,7 +60,7 @@ expect "a record that is not in the open state is refused" 1 "life_cycle_before"
 mkrec events 'rec["ahab_events"] = ["fake-event"]'
 chk "$scripts" --pre-close "$work/events.json"
 expect "a non-empty ahab_events is refused" 1 "ahab_events"
-for f in srk_hash enclave_fw_version srk_lock_states spsdk_version public_keys soc_revision; do
+for f in srk_hash enclave_fw_version srk_lock_states spsdk_version public_keys soc_revision boot_image_digest; do
   mkrec "no_$f" "del rec[\"$f\"]"
   chk "$scripts" --pre-close "$work/no_$f.json"
   expect "a record missing $f is refused" 1 "$f"
@@ -86,7 +86,9 @@ else bad "scratch checker still refuses the closed record: rc=$rc $out"; fi
 
 # Doc coverage. The pre-close gate's numbered items (architecture.md, "Pre-close gate and the close")
 # each map to the record field that holds the result, or to "-:" and the reason no record field does.
-# One "phrase=target" per line; the phrase is a substring of exactly one item.
+# One "phrase=target" per line; the phrase is a substring of exactly one item. Item 7's per-device
+# digest is the required boot_image_digest field; the per-release expected digest and the comparison
+# are where record-format.md, "Boot image digest", puts them.
 checklist_map='
 the life cycle reads OEM open=life_cycle_before
 the whole SRK hash range matches=srk_hash
@@ -109,7 +111,7 @@ srk_lock_states 1
 life_cycle_before 1
 life_cycle_after 1
 ahab_events 1
-boot_image_digest 0
+boot_image_digest 1
 enclave_fw_version 1
 spsdk_version 1
 enclave_lib_version 0
