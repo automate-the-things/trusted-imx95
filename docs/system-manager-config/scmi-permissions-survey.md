@@ -447,7 +447,7 @@ states it.
    question on which side calls the HSM API (docs/SPEC.md). Before (b),
    confirm that no non-secure boot stage uses `MU_ELE3/4`: U-Boot proper
    asks the ELE to authenticate the kernel container
-   ([uboot-auth-survey.md](../boot-container/uboot-auth-survey.md)), and
+   ([uboot-auth-survey.md](../boot-container/architecture.md#product-u-boot)), and
    which MU it uses is **unconfirmed**. A MU a boot stage needs is kept
    whichever side calls the HSM API (resource-isolation-survey.md
    item 25).

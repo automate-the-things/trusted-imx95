@@ -231,7 +231,7 @@ port [SM-PRO], so it reads as an EVK configuration adapted for the FRDM PRO.
     MUs must be kept apart:
     - **Boot authentication.** The SM programs the TRDC before the A55 SPL
       runs, and SPL then asks the ELE to authenticate the next container
-      (TF-A, U-Boot; [uboot-auth-survey.md](../boot-container/uboot-auth-survey.md)
+      (TF-A, U-Boot; [uboot-auth-survey.md](../boot-container/architecture.md#product-u-boot)
       chain-of-trust table, link 2), as U-Boot does for the kernel container. The
       A55 secure agent's ELE MUs (MU 1 and 2) are therefore kept whichever
       core is the HSM caller, as
