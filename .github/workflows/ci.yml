@@ -2941,8 +2941,9 @@ jobs:
           # pool label on merge_group and needs-owner as the only hold label.
           # LOCAL CHANGE (#178): it moves with the github.com tree proof.
           # v1.80: it moves with the template's v1.80 preflight.
+          # v1.81: it moves with the template's v1.81 preflight (the gomod output).
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "8dc65589751d42fe4cd6f22fd231902ea960e0a7fcd55b950237686ee14d561a"
+          PRODUCER_SHA256 = "131115ff62b10bd2c09955d4d8071d7d4fc3785f10c6c6ba97812420755da8ae"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
