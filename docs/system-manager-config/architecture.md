@@ -138,12 +138,12 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 
 ### Production build
 
-- Production images build the System Manager with the debug monitor off, `M=0` set explicitly; the Makefile and
-  BSP defaults both enable it. `T` stays unset, `GCOV=0`, `DEBUG` unset, and TRDC programming stays on (`R=1`).
+- The debug monitor mode of production images (`M=0` or not) is open, owner question 260 in
+  [owner-questions.md](../owner-questions.md); the Makefile and BSP defaults both enable the monitor. `T` stays unset, `GCOV=0`, `DEBUG` unset, and TRDC programming stays on (`R=1`).
   The pinned build passes `M=2` ([build.md](build.md) §1): its image is a development image and never ships or holds
   production keys.
-- A release is accepted only with evidence of those settings kept beside it (build flags, map, symbols and strings
-  showing no monitor); not yet automated.
+- How a release build proves which monitor it carries is open, owner question 261; [monitor-check.md](monitor-check.md)
+  is a tool for it, not the answer.
 - No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked
   `nodbg`.
 - No `test` keys or test-only APIs for any agent in a production configuration. The build checks the M7 block

@@ -75,8 +75,9 @@ the commit `sm.lock` pins. Line ranges are at that commit; no source is copied h
 
 `sm.lock` pins `sm_monitor_mode=2`, as NXP's BSP recipe passes it. With the lock's mode the check finds the
 monitor, so it passes and prints the `INFO` line. That pass records what the build is, not that it is fit for
-production. The owner's questions on the monitor mode for the product image and on how the build proves the
-monitor is gone stay open; this check is a tool for answering the second, not the answer. With `--mode 0` the same build fails,
+production. The monitor mode of the product image (`M=0` or not) is open, owner question 260, and how the build
+proves the monitor is gone is open, owner question 261 ([owner-questions.md](../owner-questions.md)); this check is a tool for answering the second,
+not the answer. With `--mode 0` the same build fails,
 which is what a release build with the monitor left in would show.
 
 ## 4. How to run it
