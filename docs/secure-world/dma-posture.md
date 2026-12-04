@@ -1,0 +1,170 @@
+# DMA posture: the SMMUv3 in front of the PCIe, Ethernet and USB masters
+
+`scripts/dma-posture-check.py` answers one question offline: does the SoC's Arm SMMUv3 still sit between
+the board's DMA masters and DRAM? It reads what a platform-image build produces, and what a booted image
+exposes, and needs no board. Issue #328; the `secure-world` row.
+
+## 1. Why it matters
+
+There are two layers of DMA protection on the i.MX 95. The first, the TRDC, keeps a non-secure master out of
+the secure window at `0x8A00_0000`. The second, the SMMUv3 at `0x490D_0000`, keeps each PCIe, NETC
+Ethernet or USB master inside the pages its own driver mapped for it.
+
+The second layer is what protects the normal world: xkmsd's process memory, its unsealed key material
+while in use, the kernel and its page tables. The two 1 GbE ports carry xkmsd's network faces, and the
+two M.2 slots and the 10 GbE path accept plug-in hardware. A network controller with a firmware or
+descriptor bug, or a hostile PCIe card, issues DMA with addresses it chooses. Behind a translating SMMU
+those addresses resolve only to the buffers the driver mapped; behind a passthrough SMMU, or none, they
+are physical addresses and reach all of the normal world's DRAM. One such write rewrites xkmsd or the
+kernel, and from there every key operation the HSM performs is the attacker's.
+
+A build can lose the second layer without a code change: a kernel argument, kernel configuration or device-tree overlay can
+undo the SMMU, which is why the checker exists.
+
+## 2. The checks
+
+Each line the script prints is `PASS|FAIL|INFO <check>: <detail>`, naming the node path, argument or
+symbol; the last line is `SUMMARY dma-posture: PASS|FAIL`. Exit 0 on pass, 1 on any FAIL, 2 on a usage
+error or an input it cannot read (a missing file, a property whose length is not a whole number of
+cells, a dangling `iommus` phandle, a target without `#iommu-cells`, a malformed `iommu-map` or a kernel
+config line it cannot parse).
+
+### 2.1 Device tree (`--dt-dir`)
+
+| Check | Rule | What a PASS proves |
+|---|---|---|
+| `dt-smmu` | FAIL when no node is compatible with `arm,smmu-v3`, or when one is disabled (`status` other than `okay`/`ok` on it or a parent) | the SMMUv3 is probed |
+| `dt-master` | each enabled node of the master classes (below) carries an `iommus` or `iommu-map` whose phandle resolves to an enabled `arm,smmu-v3`; FAIL on neither property, a phandle to a disabled SMMU, to a node that is not an SMMUv3 or to no node (`iommu-map`), and on an `iommu-map` entry of length 0 | the master's stream IDs are translated |
+| `dt-master` (platform device) | a master that is not under a PCI bus node (an ancestor with `device_type = "pci"`), such as a USB controller, passes only by its own `iommus`; an `iommu-map` on it, or on a non-PCI ancestor, FAILS, since the kernel reads `iommu-map` only for PCI (and fsl-mc) devices | the device's stream ID is translated |
+| `dt-master` (PCI host) | a PCIe host controller or NETC bus passes only by an `iommu-map` that meets the row above; `iommus` alone on a host bridge FAILS, since it routes none of the requester IDs of the functions behind it (an `iommus` it also carries must still go to an enabled SMMUv3). The map must also cover, after `iommu-map-mask`, the requester IDs the board puts behind the host: for a PCIe host controller its root port (device 0 function 0 on the first bus of `bus-range`, default 0-0xff) and function 0 of the device on the root port's link (device 0 on the next bus); for any host, each enabled function the tree lists under it (a child with a unit address) outside the master classes. One in no entry FAILS; a listed function without `reg` FAILS; a malformed `bus-range` exits 2. An INFO line names the requester IDs the map covers | the root port, the endpoint's function 0 and every listed function are translated. Which other functions the board enumerates (more functions of a multi-function card, devices behind a switch) is not known offline: one at a requester ID outside the INFO line's list is not translated |
+| `dt-master` (PCI function) | an ENETC function under a PCI host is always checked through that host, and its own `iommus` does not count: its requester ID (from `reg`, with the host's `iommu-map-mask`) lies in one of the host's `iommu-map` entries, and that entry goes to an enabled SMMUv3 | the function's own requester ID is translated |
+| `dt-master` INFO | a master with `dma-ranges`, or a `memory-region` that is a `restricted-dma-pool`; a disabled master, which is not checked | |
+
+The master classes are one table in the script (`--list-masters` prints it): PCIe host controllers
+(`fsl,imx*-pcie`), the NETC bus (a `pci-host-ecam-generic` node with an ENETC function under it), ENETC
+functions (`pci1131,e10x`, `pci1131,ef00` and the LS1028A IDs) and USB controllers (`snps,dwc3`,
+`fsl,imx*-usb`, `chipidea,usb2`). A node is enabled only when it and every parent are.
+
+### 2.2 Kernel command line (`--cmdline FILE`, `--cmdline-string S`)
+
+Without either, the script reads `/chosen/bootargs` from `--dt-dir` and says which source it used.
+Arguments are split as the kernel splits them (double quotes group, arguments after a bare `--` go to
+init and are not checked). Names are matched as the kernel's `parameq` matches them: `-` and `_` are the
+same, and case counts, so `IOMMU.STRICT=1` is not `iommu.strict` and sets nothing (it is listed as INFO).
+
+| Argument | Verdict | Why |
+|---|---|---|
+| `iommu.passthrough=1` (`on`, `y`, any value the kernel reads as true) | FAIL | the default domain becomes passthrough |
+| `iommu=pt`, `iommu=off` | FAIL | passthrough or no IOMMU |
+| `iommu.strict=0` (any false value) | FAIL | lazy invalidation: a device keeps reaching unmapped pages until the next flush |
+| `arm-smmu-v3.disable_bypass=0`, `arm_smmu_v3.disable_bypass=0` (any false value, either spelling) | FAIL | the SMMU lets unconfigured stream IDs bypass translation |
+| any other argument naming `iommu`, `smmu`, `swiotlb` or `dma` | INFO | |
+
+### 2.3 Kernel configuration (`--kconfig FILE`)
+
+| Symbol | Verdict |
+|---|---|
+| `CONFIG_IOMMU_SUPPORT` not `y` | FAIL |
+| `CONFIG_ARM_SMMU_V3` not `y` (unset or `m`) | FAIL: the driver is not there from boot |
+| `CONFIG_IOMMU_DEFAULT_PASSTHROUGH=y` | FAIL |
+| `CONFIG_IOMMU_DEFAULT_DMA_STRICT`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY`, `CONFIG_DMA_RESTRICTED_POOL` | INFO |
+| `CONFIG_CMDLINE` (the built-in command line), when not empty | its arguments are checked as in 2.2. For `dma-strict` its `iommu.strict=` replaces the checked command line's under `CONFIG_CMDLINE_FORCE=y`. Under `CONFIG_CMDLINE_EXTEND=y` the kernel appends it to the boot loader's line in a 2048-byte buffer, and the check reads the joined line: a `--` in the boot loader's line hands the built-in arguments to init, and a boot loader's line that fills the buffer cuts them off. With no boot loader's line checked, a built-in true value is not counted (fail closed). Otherwise the kernel uses it only when the boot loader passes no command line, so only a false value counts (fail closed) |
+| Effective invalidation (`dma-strict`): the last `iommu.strict=` the kernel accepts on the checked command line, or, with none, `CONFIG_IOMMU_DEFAULT_DMA_STRICT=y` (the kernel's `iommu_dma_strict` starts from that symbol) | FAIL when lazy: `CONFIG_IOMMU_DEFAULT_DMA_LAZY=y` (or neither choice set) with no `iommu.strict=1` overriding it, also when no command line was checked |
+
+The input is a full `.config` (as the kernel build writes it). A defconfig leaves out symbols at their
+default, so `CONFIG_IOMMU_SUPPORT` reads as unset there.
+
+## 3. Running it
+
+On a build's kernel configuration (the kernel's build directory in the platform-image work tree):
+
+```sh
+scripts/dma-posture-check.py --kconfig <kernel-build-dir>/.config
+```
+
+On a live tree captured from a booted image (a read only; copy these off the board, then run the script
+on the host):
+
+```sh
+# on the board
+tar -C /sys/firmware/devicetree -czf dt.tgz base
+cat /proc/cmdline > cmdline
+zcat /proc/config.gz > kernel.config   # when the kernel has CONFIG_IKCONFIG_PROC
+# on the host
+mkdir dt && tar -C dt -xzf dt.tgz
+scripts/dma-posture-check.py --dt-dir dt/base --cmdline cmdline --kconfig kernel.config
+```
+
+`/proc/cmdline` is the command line the kernel used; `/chosen/bootargs` in the captured tree is the same
+string as the boot loader passed it. No board step runs in this slice.
+
+A flattened `.dtb` is not read yet. `--dtb` follows after the `dtb-secure-window` row lands, reusing that
+row's standard-library FDT parser rather than a second one.
+
+## 4. The real read, 2026-12-01
+
+Sources: meta-imx at `META_IMX_COMMIT` of `secure-world/bsp.lock`
+(`2eb758f42cfb96042344815b7dd7755b06ba1e3b`), whose
+`meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:22-24` pins linux-imx branch `lf-6.18.y` at
+`6e694eda40aabd6671fca82b5416dbd76beeebb9`. A sparse checkout of that linux-imx commit held
+`arch/arm64/boot/dts/freescale/imx95*`, its `Makefile` and `arch/arm64/configs/imx_v8_defconfig`. Paths
+below are under `arch/arm64/boot/dts/freescale/` unless named.
+
+**The SMMU.** `imx95.dtsi:1839-1848`: `smmu: iommu@490d0000`, `arm,smmu-v3`, `#iommu-cells = <1>`, no
+`status`.
+
+**The masters the FRDM-IMX95-PRO board file enables, and their routing.**
+
+| Master | Enabled in `imx95-19x19-frdm-pro.dts` | Routing in `imx95.dtsi` |
+|---|---|---|
+| `pcie0` (M.2 slot 1) | 1155-1160 | 2802-2850: `iommu-map` rid `0x000` to stream `0x10`, rid `0x100`-`0x106` to `0x11`-`0x17`, mask `0x1ff` (2846-2848) |
+| `pcie1` (M.2 slot 2) | 1163-1168 | 2882-2930: `iommu-map` rid `0x000` to `0x18`, rid `0x100`-`0x106` to `0x19`-`0x1F`, mask `0x1ff` (2928-2930) |
+| `netc_blk_ctrl` and `netc_bus0` | 612-613 (the parent; `netc_blk_ctrl` is disabled at `imx95.dtsi:3049`) | 3051-3074: `netc_bus0`, `pci-host-ecam-generic`, `iommu-map` of eight single-ID entries, rids `0x0`-`0xc0` to streams `0x20`-`0x27` (3067-3074) |
+| `enetc_port0`, `enetc_port1` (the two 1 GbE ports) | 670-683 | 3087-3105, under `netc_bus0`: rids `0x0` and `0x40`, streams `0x20` and `0x23` |
+| `netc_timer` | 686-687 | 3115-3119, rid `0xc0`, stream `0x27` |
+| `usb2` | 710-714 | 2779-2787: `iommus` stream `0xf` |
+| `usb3` glue and `usb3_dwc3` | 789-790, 803-812 | glue 2729-2742 has `dma-ranges` (INFO) and no `iommus`; `usb3_dwc3` 2744-2756 has `iommus` stream `0xe` |
+
+The board file sets no `iommu-map`, `iommus` or SMMU property: the SoC file's routing applies.
+`netc_bus1` (3127 on, the EMDIO bus) has no `iommu-map` and carries no ENETC
+function, so the checker does not treat it as the NETC bus. Other SoC masters routed by `iommus`
+(`edma3` stream `0x0` at 839, `usdhc1`-`usdhc3` streams `0x1`-`0x3` at 1318, 1336 and 1354, `neutron`
+stream `0xd` at 3266) are outside the master classes.
+
+**Overlays for the PRO board** (the `-dtbs` lines of `Makefile:1300-1342` and `1420-1422`, and the
+`KERNEL_DEVICETREE` list of meta-imx `meta-imx-bsp/conf/machine/imx95-19x19-lpddr5-frdm-pro.conf:13-25`):
+
+- `imx95-19x19-frdm-pro-aqr113c.dtso:54-60` enables `enetc_port2` with a `10gbase-r` PHY: the 10 GbE
+  path through the SoC's own NETC. It sets no IOMMU property; `enetc_port2` (`imx95.dtsi:3107-3113`, rid
+  `0x80`) is routed by `netc_bus0`'s entry to stream `0x24`. So for this
+  overlay the 10 GbE path's DMA is the NETC's.
+- `imx95-19x19-frdm-pro-root.dtb` is `imx95-19x19-frdm-pro.dtb` with `imx95-jailhouse-root.dtbo`
+  (`Makefile:1310-1311`), and meta-imx builds it for this machine (`.conf:24`).
+  `imx95-jailhouse-root.dtso:14-16` sets `&smmu` `status = "disabled"`. A board booted with that device
+  tree has no SMMU translation for any master: the checker FAILs `dt-smmu` and every master on it. The
+  repository's image selects no device tree of its own (nothing under `platform-image/` names one), so
+  the boot loader's default applies; that the default is not the `-root` variant is to be confirmed on a
+  captured live tree.
+- No other `imx95*` overlay in the directory sets `smmu`, `iommu-map` or `iommus`, except
+  `imx95-19x19-evk-pcie1-ep.dtso`, which only EVK device trees use (`Makefile:1023-1024`).
+
+**The defconfig.** `arch/arm64/configs/imx_v8_defconfig:934-936` sets
+`CONFIG_IOMMU_IO_PGTABLE_ARMV7S=y`, `CONFIG_ARM_SMMU=y` and `CONFIG_ARM_SMMU_V3=y`; 1009 sets
+`CONFIG_ARM_SMMU_V3_PMU=m`; 1120 sets `CONFIG_SWIOTLB_DYNAMIC=y`. It names none of
+`CONFIG_IOMMU_DEFAULT_PASSTHROUGH`, `CONFIG_IOMMU_DEFAULT_DMA_STRICT`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY` or
+`CONFIG_DMA_RESTRICTED_POOL`, so the kernel's defaults apply (translated, strict on arm64).
+
+**Kernel arguments from meta-imx.** The machine file, `meta-imx-bsp/conf/machine/include/imx95-evk.inc`
+which it requires, `meta-imx-bsp/recipes-bsp/u-boot/` and `meta-imx-sdk/recipes-bsp/u-boot/` add no
+kernel argument (no `APPEND`, `bootargs` or IOMMU setting). The command line then comes from U-Boot's
+board environment in uboot-imx, which was not read; a captured `/proc/cmdline` answers it.
+
+**A built `.config`.** None was available on the node this read ran on; the checker has not yet run on
+a real kernel configuration.
+
+## 5. Not covered here
+
+- `--dtb`, after the `dtb-secure-window` row.
+- The board step: capturing `/sys/firmware/devicetree/base`, `/proc/cmdline` and the kernel config
+  from a booted image and running the checker on them.
+- Layer 1 (the TRDC) and the System Manager's grants, which `scripts/sm-grants-check.sh` covers.

@@ -49,7 +49,7 @@ fail() {
 # The image suffixes (the same list as platform-image-verify.sh; a test keeps
 # them equal). Metadata (.testdata.json, .manifest, .spdx.json, .wic.bmap) is
 # never an image.
-IMAGE_SUFFIXES=".wic .wic.zst .wic.gz .wic.xz .wic.bz2 .ext4 .tar.zst .tar.gz .tar.xz .tar.bz2"
+IMAGE_SUFFIXES=".wic .wic.zst .wic.gz .wic.xz .wic.bz2 .ext4 .tar .tar.zst .tar.gz .tar.xz .tar.bz2"
 is_image() {
 	local s
 	for s in $IMAGE_SUFFIXES; do
