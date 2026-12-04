@@ -249,8 +249,8 @@ expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM Rev. 7
 expect "architecture.md: Missing points at the power-domain map" holds "$ARCH" \
 	"are now extracted into
   [power-domain-map.md](power-domain-map.md)"
-expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
-expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation |"
+expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual, Rev. 7 |"
+expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation, built from the pinned"
 
 # Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
