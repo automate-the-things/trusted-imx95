@@ -224,8 +224,8 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
   them.
 - Proposed, pending owner question 70: the closed build has no stored or writable environment, and a writable
   environment that can change the boot command is not a production setting.
-- Proposed, pending owner question 72: the closed build carries no fuse, life-cycle close, serial-download, USB
-  mass-storage or DFU command.
+- Proposed, pending owner question 72: the product U-Boot carries no fastboot, serial-download, fuse or storage-write
+  commands, and the closed build carries no life-cycle close, USB mass-storage or DFU command either.
 - Appending boot arguments is off in the pinned build; the kernel command line comes only from authenticated data
   (proposed, pending owner question 69).
 - Every authentication failure ends in a halt or a reset, never a shell (proposed, pending owner question 71). The tamper cases are run against the closed
