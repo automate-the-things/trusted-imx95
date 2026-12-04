@@ -121,6 +121,7 @@ payload_hashes 0
 secure_object_ids 0
 '
 # doccheck MODE DATA: MODE is checklist, fields or postclose; prints one line per finding.
+# shellcheck disable=SC2016 # Python source: its backticks match Markdown code spans, not a shell expansion.
 docchk='
 import re, sys
 mode, arch, fmt, data = sys.argv[1:5]
