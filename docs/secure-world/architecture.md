@@ -146,6 +146,10 @@ step that breaks one stops; none of them is waived for a test.
 
 ### TF-A release settings
 
+BL31's build posture: [tfa-posture.md](tfa-posture.md). The offline checks of the Linux side of the secure window and
+of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservations.md) and
+[dma-posture.md](dma-posture.md).
+
 - BL31 for a release is built with `DEBUG=0`, `LOG_LEVEL` 20 or lower, `ENABLE_ASSERTIONS=1`, `HARDEN_SLS=1` and
   `SEPARATE_CODE_AND_RODATA=1`, and SDEI stays off.
 - BL31 is built with `ENABLE_STACK_PROTECTOR=strong` once the i.MX 95 port supplies a canary source; until then the

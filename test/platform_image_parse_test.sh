@@ -39,6 +39,7 @@ case $1 in
 -m) echo kill >>"$BB_KILL_LOG" ;;
 -p)
 	echo "$BB_NUMBER_THREADS|$PARALLEL_MAKE" >"$BB_KILL_LOG.env"
+	echo "$BB_ENV_PASSTHROUGH_ADDITIONS" >"$BB_KILL_LOG.pass"
 	exit "${BB_P_RC:-0}"
 	;;
 -e)
@@ -47,6 +48,9 @@ case $1 in
 	echo "DISTRO=\"${BB_DISTRO-trusted-imx95}\""
 	echo "INIT_MANAGER=\"${BB_INIT-systemd}\""
 	echo "IMAGE_FEATURES=\"${BB_FEATURES-read-only-rootfs tools-debug package-management}\""
+	# What bitbake holds for the selector: the environment's value (it is passed
+	# through) or the recipe default; BB_NV overrides both.
+	echo "TRUSTED_IMX95_FTPM_NV=\"${BB_NV-${TRUSTED_IMX95_FTPM_NV:-reefs}}\""
 	;;
 esac
 EOF
@@ -70,8 +74,44 @@ expect "no bitbake: it says bitbake is not on PATH" test "${out##*bitbake is not
 run "$tmp/stub:$tools" "$want"
 expect "matching MACHINE: the script passes" test "$rc" -eq 0
 expect "matching MACHINE: it reports OK" test "${out##*parse: OK*}" != "$out"
-expect "both image targets were queried" test "$(cat "$tmp/log")" = "trusted-imx95-image
+expect "the fTPM recipe and both image targets were queried" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-image
 trusted-imx95-image-debug"
+expect "the default NV backend is reefs and the run says so" test "${out##*fTPM NV backend reefs (TRUSTED_IMX95_FTPM_NV, the recipe default*}" != "$out"
+expect "the selector is passed through to bitbake" test "$(cat "$tmp/kill.pass")" = " BB_NUMBER_THREADS PARALLEL_MAKE TRUSTED_IMX95_FTPM_NV"
+
+# TRUSTED_IMX95_FTPM_NV=rpmb (production): the production image parses, the debug image skips itself.
+TRUSTED_IMX95_FTPM_NV=rpmb run "$tmp/stub:$tools" "$want"
+expect "rpmb: the parse passes" test "$rc" -eq 0
+expect "rpmb: it reports OK" test "${out##*parse: OK*}" != "$out"
+expect "rpmb: the run says the backend is rpmb, from the environment" test "${out##*fTPM NV backend rpmb (TRUSTED_IMX95_FTPM_NV, the environment)*}" != "$out"
+expect "rpmb: the production image was checked, the debug image was not" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-image"
+expect "rpmb: the production image line is printed" test "${out##*trusted-imx95-image MACHINE=*}" != "$out"
+expect "rpmb: the debug image is reported skipped" test "${out##*trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb*}" != "$out"
+expect "rpmb: the debug image has no MACHINE line" test "${out##*trusted-imx95-image-debug MACHINE=*}" = "$out"
+
+# reefs set explicitly parses both images, as the default does.
+TRUSTED_IMX95_FTPM_NV=reefs run "$tmp/stub:$tools" "$want"
+expect "reefs: the parse passes and queries both images" test "$rc" -eq 0 -a "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-image
+trusted-imx95-image-debug"
+
+# A value that is neither backend stops the parse, before any image is queried.
+BB_NV=flash run "$tmp/stub:$tools" "$want"
+expect "a bad backend: the script fails" test "$rc" -ne 0
+msg="TRUSTED_IMX95_FTPM_NV is 'flash', not reefs or rpmb"
+expect "a bad backend: it names the value" test "${out##*"$msg"*}" != "$out"
+expect "a bad backend: no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm"
+
+# The environment and bitbake must agree.
+TRUSTED_IMX95_FTPM_NV=rpmb BB_NV=reefs run "$tmp/stub:$tools" "$want"
+expect "disagreeing backends: the script fails" test "$rc" -ne 0
+expect "disagreeing backends: it says they disagree" test "${out##*the fTPM NV backends disagree*}" != "$out"
+
+# The same the other way round.
+TRUSTED_IMX95_FTPM_NV=reefs BB_NV=rpmb run "$tmp/stub:$tools" "$want"
+expect "environment reefs, bitbake rpmb: the script fails" test "$rc" -ne 0
 expect "the build conf was written from the templates" test -f "$tmp/d/build/conf/bblayers.conf" -a -f "$tmp/d/build/conf/local.conf"
 
 run "$tmp/stub:$tools" other-machine
