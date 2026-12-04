@@ -14,9 +14,54 @@
 # debug image refuses rpmb. The TA recipe takes its storage ID from the same
 # selector. Nothing was parsed or built with rpmb.
 TRUSTED_IMX95_FTPM_NV ?= "reefs"
-TRUSTED_IMX95_FTPM_NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n"
-TRUSTED_IMX95_FTPM_NV_FLAGS[rpmb] = "CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n"
+#
+# CFG_INSECURE follows the selection, not the hardening set below. Without RPMB
+# the REE FS has no rollback counter: at OPTEE_COMMIT the i.MX tree has only
+# the weak nv_counter_get_ree_fs/nv_counter_incr_ree_fs_to, which return
+# TEE_ERROR_NOT_IMPLEMENTED (core/kernel/nv_counter.c:8-16), and open_dirh and
+# commit_dirh_writes go on past that only with CFG_INSECURE=y
+# (core/tee/tee_ree_fs.c:626-632, :665-675). With n every REE FS object open
+# and commit fails, so reefs is a development configuration: CFG_INSECURE=y.
+# rpmb keeps the REE FS counter in the RPMB (CFG_REE_FS_INTEGRITY_RPMB, the
+# default when the RPMB FS is on, mk/config.mk:173) and is built CFG_INSECURE=n.
+# TRUSTED_IMX95_FTPM_NV_CONF is what the generated conf.mk must show for each.
+TRUSTED_IMX95_FTPM_NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n CFG_INSECURE=y"
+TRUSTED_IMX95_FTPM_NV_FLAGS[rpmb] = "CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n CFG_INSECURE=n"
+TRUSTED_IMX95_FTPM_NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
+TRUSTED_IMX95_FTPM_NV_CONF[rpmb] = "CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
 EXTRA_OEMAKE += "${@d.getVarFlag('TRUSTED_IMX95_FTPM_NV_FLAGS', d.getVar('TRUSTED_IMX95_FTPM_NV')) or bb.fatal('TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not %s' % d.getVar('TRUSTED_IMX95_FTPM_NV'))}"
+TRUSTED_IMX95_OPTEE_NV_CONF = "${@d.getVarFlag('TRUSTED_IMX95_FTPM_NV_CONF', d.getVar('TRUSTED_IMX95_FTPM_NV')) or bb.fatal('TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not %s' % d.getVar('TRUSTED_IMX95_FTPM_NV'))}"
 # No TA is loaded from the file system; the PTA that installs TAs into REE FS
 # storage would not link without REE FS TA support.
 EXTRA_OEMAKE += "CFG_REE_FS_TA=n CFG_SECSTOR_TA_MGMT_PTA=n"
+
+# A production OP-TEE, not a developer one (#306, #315; docs/secure-world/build.md,
+# "Production configuration"): no embedded test code (CFG_ENABLE_EMBEDDED_TESTS
+# for the core, CFG_TA_MBEDTLS_SELF_TEST for the mbedTLS self-test functions
+# in the TA library, default y in mk/config.mk and tied to no other flag), no
+# core debug, ASLR and stack protection on, the ELE-seeded software PRNG
+# stated. CFG_INSECURE is not in it: the NV selection above sets it, and
+# nothing here may. scripts/secure-world-build.sh reads both lines below from
+# here, so the boot container's tee.bin and the image's OP-TEE take one set.
+TRUSTED_IMX95_OPTEE_HARDENING = "CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
+EXTRA_OEMAKE += "${TRUSTED_IMX95_OPTEE_HARDENING}"
+# The production gate: the conf.mk OP-TEE generated in ${B}, after its platform
+# and upstream defaults, must show each of these and each word of the NV
+# selection's TRUSTED_IMX95_OPTEE_NV_CONF, or the build stops. A pin or
+# platform default that turns one back on cannot reach the image.
+TRUSTED_IMX95_OPTEE_CONF_REQUIRED = "CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
+trusted_imx95_optee_conf_check() {
+	conf="${B}/conf.mk"
+	[ -f "$conf" ] || bbfatal "$conf: OP-TEE wrote no conf.mk"
+	for want in ${TRUSTED_IMX95_OPTEE_CONF_REQUIRED}; do
+		name="${want%%=*}"
+		v=$(sed -n "s/^$name=//p" "$conf" | tail -n 1)
+		[ "$name=$v" = "$want" ] || bbfatal "$conf: $name=${v:-<unset>}, a production OP-TEE needs $want"
+	done
+	for want in ${TRUSTED_IMX95_OPTEE_NV_CONF}; do
+		name="${want%%=*}"
+		v=$(sed -n "s/^$name=//p" "$conf" | tail -n 1)
+		[ "$name=$v" = "$want" ] || bbfatal "$conf: $name=${v:-<unset>}, the ${TRUSTED_IMX95_FTPM_NV} NV storage needs $want"
+	done
+}
+do_compile[postfuncs] += "trusted_imx95_optee_conf_check"

@@ -1,0 +1,63 @@
+{
+  "comment": "Published known-answer vectors (public test data) for scripts/ahab/key-import-check.py kat. Hex in 32-bit word groups as the RFCs print them, parsed at run time; each vector names its RFC and section.",
+  "vectors": [
+    {
+      "name": "hkdf-sha256-basic",
+      "source": "RFC 5869 Appendix A.1",
+      "primitive": "hkdf-sha256",
+      "ikm": "0b0b0b0b 0b0b0b0b 0b0b0b0b 0b0b0b0b 0b0b0b0b 0b0b",
+      "salt": "00010203 04050607 08090a0b 0c",
+      "info": "f0f1f2f3 f4f5f6f7 f8f9",
+      "length": 42,
+      "okm": "3cb25f25 faacd57a 90434f64 d0362f2a 2d2d0a90 cf1a5a4c 5db02d56 ecc4c5bf 34007208 d5b88718 5865"
+    },
+    {
+      "name": "aes-key-unwrap-128-kek-128-data",
+      "source": "RFC 3394 section 4.1",
+      "primitive": "aes-key-unwrap",
+      "kek": "00010203 04050607 08090a0b 0c0d0e0f",
+      "wrapped": "1fa68b0a 8112b447 aef34bd8 fb5a7b82 9d3e8623 71d2cfe5",
+      "key_data": "00112233 44556677 8899aabb ccddeeff"
+    },
+    {
+      "name": "aes-key-unwrap-256-kek-256-data",
+      "source": "RFC 3394 section 4.6",
+      "primitive": "aes-key-unwrap",
+      "kek": "00010203 04050607 08090a0b 0c0d0e0f 10111213 14151617 18191a1b 1c1d1e1f",
+      "wrapped": "28c9f404 c4b810f4 cbccb35c fb87f826 3f5786e2 d80ed326 cbc7f0e7 1a99f43b fb988b9b 7a02dd21",
+      "key_data": "00112233 44556677 8899aabb ccddeeff 00010203 04050607 08090a0b 0c0d0e0f"
+    },
+    {
+      "name": "aes-cmac-example-1-empty",
+      "source": "RFC 4493 section 4",
+      "primitive": "aes-cmac",
+      "key": "2b7e1516 28aed2a6 abf71588 09cf4f3c",
+      "message": "",
+      "tag": "bb1d6929 e9593728 7fa37d12 9b756746"
+    },
+    {
+      "name": "aes-cmac-example-2-16-bytes",
+      "source": "RFC 4493 section 4",
+      "primitive": "aes-cmac",
+      "key": "2b7e1516 28aed2a6 abf71588 09cf4f3c",
+      "message": "6bc1bee2 2e409f96 e93d7e11 7393172a",
+      "tag": "070a16b4 6b4d4144 f79bdd9d d04a287c"
+    },
+    {
+      "name": "aes-cmac-example-3-40-bytes",
+      "source": "RFC 4493 section 4",
+      "primitive": "aes-cmac",
+      "key": "2b7e1516 28aed2a6 abf71588 09cf4f3c",
+      "message": "6bc1bee2 2e409f96 e93d7e11 7393172a ae2d8a57 1e03ac9c 9eb76fac 45af8e51 30c81c46 a35ce411",
+      "tag": "dfa66747 de9ae630 30ca3261 1497c827"
+    },
+    {
+      "name": "aes-cmac-example-4-64-bytes",
+      "source": "RFC 4493 section 4",
+      "primitive": "aes-cmac",
+      "key": "2b7e1516 28aed2a6 abf71588 09cf4f3c",
+      "message": "6bc1bee2 2e409f96 e93d7e11 7393172a ae2d8a57 1e03ac9c 9eb76fac 45af8e51 30c81c46 a35ce411 e5fbc119 1a0a52ef f69f2445 df4f9b17 ad2b417b e66c3710",
+      "tag": "51f0bebf 7e3b9d92 fc497417 79363cfe"
+    }
+  ]
+}
