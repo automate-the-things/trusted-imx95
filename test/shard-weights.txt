@@ -8,22 +8,38 @@
 # A test missing here weighs the script's DEFAULT_WEIGHT and still runs.
 # Refresh the seconds from a CI run's per-test times when they drift.
 244 test/ahab_policy_test.sh spsdk
+234 test/code_review_vendor_test.sh
 133 test/boot_image_test.sh spsdk
+131 test/sm_recipe_pins_check_test.sh
 100 test/no_lifecycle?close_test.sh
 93 test/sm_build_test.sh
 71 test/code_review_workflow_test.sh
+65 test/tfa_posture_check_test.sh
 53 test/xkms_board_tools_deploy_test.sh
 52 test/ahab_tamper_test.sh spsdk
 45 test/runner_labels_test.sh
+45 test/xkmsd_build_check_test.sh
 42 test/xkms_board_tools_burnin_test.sh
 42 test/xkms_board_tools_deploy_rollback_test.sh
 39 test/ahab_sign_test.sh spsdk
 37 test/platform_image_xkmsd_test.sh
 37 test/xkms_board_tools_suite_test.sh
 29 test/xkms_board_tools_build_test.sh
+28 test/uboot_posture_check_test.sh
 20 test/xkms_board_tools_unseal_test.sh
+18 test/ele_lib_pins_check_test.sh
+18 test/sm_pd_map_test.sh
 17 test/xkms_board_tools_deploy_probe_test.sh
+16 test/bsp_recipe_pins_check_test.sh
+15 test/platform_image_rootfs_audit_test.sh
+14 test/ele_commit_scan_test.sh
+10 test/platform_image_recipe_check_test.sh
+7 test/dma_posture_check_test.sh
+7 test/hsd_a55_detect_test.sh
+5 test/dtb_secure_window_check_test.sh
+5 test/spsdk_venv_check_test.sh
 4 test/ahab_hsm_test.sh spsdk
+4 test/ahab_rm_layout_test.sh
 4 test/board_rescue_test.sh
 4 test/check_script_tests_test.sh
 4 test/ci_gate_cancel_test.sh
@@ -39,8 +55,11 @@
 4 test/device_lifecycle_vectors_test.sh spsdk
 4 test/ele_client_make_test.sh
 4 test/ele_client_test.sh
+4 test/ftpm_capture_check_test.sh
+4 test/go_tools_build_test.sh
 4 test/hdp_boundary_check_test.sh
 4 test/hold_test.sh
+4 test/hsd_a55_collect_test.sh
 4 test/hsd_a55_detector_test.sh
 4 test/hsd_a55_reader_test.sh
 4 test/hsd_a55_test.sh
@@ -81,17 +100,26 @@
 4 test/platform_image_parse_test.sh
 4 test/platform_image_repro_check_test.sh
 4 test/platform_image_repro_test.sh
+4 test/platform_image_sbom_check_test.sh
 4 test/platform_image_test.sh
 4 test/platform_image_verify_test.sh
+4 test/platform_image_wic_layout_test.sh
 4 test/platform_image_xkmsd_target_check_test.sh
+4 test/references_check_test.sh
 4 test/roadmap_rows_test.sh
 4 test/runner_select_test.sh
 4 test/secure_key_handling_docs_test.sh
+4 test/secure_world_bootlog_test.sh
 4 test/secure_world_build_test.sh
+4 test/secure_world_docs_test.sh
 4 test/skh_policy_check_test.sh
 4 test/sm_cites_test.sh
+4 test/sm_fault_posture_check_test.sh
+4 test/sm_monitor_check_test.sh
 4 test/spec_roadmap_check_test.sh
 4 test/srk_hash_check_test.sh spsdk
+4 test/tamper_event_vectors_check_test.sh
+4 test/toolchain_image_test.sh
 4 test/xkms_burnin_ctl_test.sh
 4 test/xkms_burnin_netface_test.sh
 4 test/xkms_burnin_tls_test.sh
