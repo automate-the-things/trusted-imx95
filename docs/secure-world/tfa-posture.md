@@ -35,7 +35,9 @@ and `private` modifiers in any order, by GNU make's precedence (command-line var
 is not `override`). A `define` is an assignment of its body under its header's operator (none is `=`), so `ifdef`
 sees it, a later `define` replaces an earlier assignment and the reverse, and `define X ?=` sets `X` only when unset;
 `undefine` unsets a name again. A `define` or `undefine` under a false condition does nothing, one under a condition
-it cannot evaluate makes the name UNKNOWN, and one of a name it cannot expand is not knowable (below). It expands `$(VAR)` and `${VAR}`, and evaluates `ifeq`, `ifneq`, `ifdef` and
+it cannot evaluate makes the name UNKNOWN, and one of a name it cannot expand is not knowable (below). It expands `$(VAR)` and `${VAR}`, and
+the substitution references `$(VAR:A=B)` and `$(VAR:%A=%B)` as `$(patsubst %A,%B,$(VAR))` (GNU make 4.4
+`src/expand.c`, `variable_expand_string`; one with a backslash in A or B is UNKNOWN), and evaluates `ifeq`, `ifneq`, `ifdef` and
 `ifndef` when every operand is known. Whitespace counts as GNU make 4.4 counts it (`src/read.c`,
 `conditional_line`): a quoted operand keeps all of it, so `ifneq "0" "0 "` is true; in `(A,B)` the blanks around the
 comma are dropped but `A` keeps its leading and `B` its trailing blanks; a value keeps its trailing blanks, those
