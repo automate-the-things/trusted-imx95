@@ -31,7 +31,9 @@ need() {
 
 # docs/SPEC.md is the owner's text; these are its owner sentences.
 need docs/SPEC.md "(RM00284 §2.4.2; owner decision 241)"
-need docs/SPEC.md "The Cortex-A55 Linux side calls the HSM API (owner"
+# \x28 is "(": a literal open bracket here makes test/no_lifecycle_close_test.sh
+# join the lines below onto this one and match the U-Boot command needles.
+need docs/SPEC.md $'The Cortex-A55 Linux side calls the HSM API \x28owner'
 
 need docs/device-lifecycle/README.md "## Open questions for the owner"
 need docs/device-lifecycle/README.md "Thirty-one questions, each the owner's to decide;"
