@@ -53,7 +53,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
-	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board \
+	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-layer-check platform-image-hosttools platform-image-verify \
 	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
@@ -408,6 +408,13 @@ okp-policy-check: ## Check the trace of a provisioning run against the oem-key-p
 
 integration-test-oem-key-provisioning: ## Integration test of the oem-key-provisioning row: make okp-policy-check end to end on provisioning runs that keep and break the row
 	@bash test/integration/oem_key_provisioning_test.sh
+
+# FTPM_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+export FTPM_CAPTURE
+
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): the pinned fTPM TA answers, its firmware version, a SHA-256 PCR bank, the same EK after a reboot; host-side, no TPM
+	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh
