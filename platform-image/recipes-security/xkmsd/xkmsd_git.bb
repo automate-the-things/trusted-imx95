@@ -61,7 +61,7 @@ USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system xkmsd"
 USERADD_PARAM:${PN} = "--system --gid xkmsd --home-dir /var/lib/xkms --no-create-home --shell /sbin/nologin xkmsd"
 
-# The unit is installed but DISABLED (Tenant ruling, 2026-11-29): on the
+# The unit is installed but DISABLED (fail-safe): on the
 # production configuration the daemon refuses to start until an enclave
 # backend exists, so an enabled unit would only restart and fail at boot. The
 # image-build row enables it, with this one line, once that backend exists;

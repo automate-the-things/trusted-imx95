@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Offline checks of the kernel hardening fragment (proposed, pending owner
-# approval, issue #14; hardening-survey section 10, Q1 (c) and Q5 (b)).
+# Offline checks of the kernel hardening fragment (issue #14).
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -8,10 +7,10 @@ set -euo pipefail
 kdir=$ROOT/platform-image/recipes-kernel/linux
 bbappend=$kdir/linux-imx_%.bbappend
 frag=$kdir/files/hardening.cfg
-survey=$ROOT/docs/platform-image/hardening-survey.md
 layer=$ROOT/platform-image/conf/layer.conf
 
-# Symbols the fragment must not name (survey sections 3, 4, 6, 9, Q2 to Q4).
+# Symbols the fragment must not name: modules, module signing, lockdown,
+# compat, toolchain-dependent and removed options.
 out_re='^(MODULES|MODULE_SIG[A-Z0-9_]*|SECURITY_LOCKDOWN_LSM[A-Z0-9_]*|LOCK_DOWN_KERNEL_FORCE_[A-Z0-9_]*|COMPAT|SHADOW_CALL_STACK|CFI_CLANG|ARM64_BTI_KERNEL|ARM64_MTE|KASAN_HW_TAGS|UNWIND_PATCH_PAC_INTO_SCS|DEBUG_RODATA|DEBUG_CREDENTIALS|REFCOUNT_FULL|RANDOM_TRUST_CPU|RANDOM_TRUST_BOOTLOADER|DEBUG_SET_MODULE_RONX|PAGE_POISONING_ZERO)$'
 val_re='^(y|n|-?[0-9]+|0x[0-9a-fA-F]+)$'
 
@@ -74,7 +73,7 @@ checker() {
 		n=$((n + 1))
 		if [ -n "${seen[$s]+x}" ]; then echo "duplicate symbol: $s"; rc=1; fi
 		seen[$s]=$v
-		if ! named "$s"; then echo "not named in the survey: $s"; rc=1; fi
+		if ! named "$s"; then echo "not on the reviewed list: $s"; rc=1; fi
 		if [[ $s =~ $out_re ]]; then echo "out-of-scope symbol: $s"; rc=1; fi
 	done < <(symbols "$f")
 	[ "$n" -gt 0 ] || { echo "no symbols"; rc=1; }
@@ -86,9 +85,24 @@ checker() {
 	return "$rc"
 }
 
-survey_text=$(<"$survey")
-# named SYM: the survey names SYM (without the CONFIG_ prefix).
-named() { [[ $survey_text == *"$1"* ]]; }
+# The reviewed hardening symbols (without the CONFIG_ prefix). A symbol added
+# to the fragment must be added here too, so every change gets a review.
+REVIEWED=(
+	HARDENED_USERCOPY SLAB_FREELIST_RANDOM SLAB_FREELIST_HARDENED SLAB_BUCKETS
+	RANDOM_KMALLOC_CACHES SLAB_MERGE_DEFAULT SHUFFLE_PAGE_ALLOCATOR LIST_HARDENED
+	BUG_ON_DATA_CORRUPTION SCHED_STACK_END_CHECK FORTIFY_SOURCE
+	SECURITY_DMESG_RESTRICT RANDOMIZE_KSTACK_OFFSET_DEFAULT INIT_ON_ALLOC_DEFAULT_ON
+	SYN_COOKIES LDISC_AUTOLOAD LEGACY_PTYS LEGACY_TIOCSTI PROC_MEM_NO_FORCE
+	DEBUG_WX DEFAULT_MMAP_MIN_ADDR ARM64_SW_TTBR0_PAN ZERO_CALL_USED_REGS DEVMEM
+	DEVPORT KEXEC KEXEC_FILE CRASH_DUMP PANIC_ON_OOPS PANIC_TIMEOUT
+	MAGIC_SYSRQ_DEFAULT_ENABLE
+)
+# named SYM: SYM is on the reviewed list (exact match).
+named() {
+	local r
+	for r in "${REVIEWED[@]}"; do [ "$r" = "$1" ] && return 0; done
+	return 1
+}
 
 # live FILE ERE: true when a non-comment line matches.
 live() {
@@ -138,7 +152,7 @@ unnamed=
 while read -r s _; do
 	[ "$s" = BAD ] || named "$s" || unnamed="$unnamed $s"
 done < <(symbols "$frag")
-expect "every symbol is named in the survey" test -z "$unnamed"
+expect "every symbol is on the reviewed list" test -z "$unnamed"
 
 banned=
 while read -r s _; do
@@ -168,6 +182,10 @@ cp "$frag" "$tmp/bad.cfg"
 echo 'CONFIG_MODULE_SIG_FORCE=y' >>"$tmp/bad.cfg"
 run checker "$tmp/bad.cfg"
 check "negative: checker rejects an added out-of-scope symbol" nonzero "out-of-scope symbol: MODULE_SIG_FORCE"
+cp "$frag" "$tmp/unreviewed.cfg"
+echo 'CONFIG_KEXEC_SIG=y' >>"$tmp/unreviewed.cfg"
+run checker "$tmp/unreviewed.cfg"
+check "negative: checker rejects a symbol not on the reviewed list (no prefix match)" nonzero "not on the reviewed list: KEXEC_SIG"
 
 # Each case edits a copy: a missing, flipped or wrong-base value must fail.
 run checker "$frag"
