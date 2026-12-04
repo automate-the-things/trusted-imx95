@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup answered 401 with the token is asked once more without it; a 403 keeps the token; a 403, 429, 5xx or no reply is retried, 3 tries with growing waits that honour Retry-After, under 60 s of waiting per run; one still unanswered is "could not check", which warns on a pull_request or pull_request_target event (GITHUB_EVENT_NAME) and fails on every other event, schedule, push or none); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
+# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup answered 401 with the token is asked once more without it; a 403 keeps the token; a 403, 429, 5xx or no reply is retried, 3 tries with growing waits that honour Retry-After, under 60 s of waiting per run; one still unanswered is "could not check", which warns on a pull_request, pull_request_target or merge_group event (GITHUB_EVENT_NAME) and fails on every other event, schedule, push or none); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
 set -euo pipefail
 
 fetch=
@@ -67,11 +67,13 @@ gh_wait() {
 }
 
 # unchecked <name> <repo> <reason>: a release lookup that still cannot be read after its retries fails the check
-# (fail closed): a pin nobody could compare is not known to be current. On a pull_request or pull_request_target
-# event it warns instead: the API's refusal says nothing of the change, and the schedule and push runs still fail.
+# (fail closed): a pin nobody could compare is not known to be current. On a pull_request, pull_request_target or
+# merge_group event it warns instead: the API's refusal says nothing of the change, and the schedule and push runs
+# still fail. merge_group (Tenant Agent order 2026-12-04 20:10Z): a 403 there failed Lint, the queue dropped the
+# entry and cancelled every group behind it (9 queue runs in an hour on #444).
 unchecked() {
 	case ${GITHUB_EVENT_NAME:-} in
-	pull_request | pull_request_target)
+	pull_request | pull_request_target | merge_group)
 		echo "deps-check: WARN   could not check $1 ($3): the latest release of $2 cannot be read (a $GITHUB_EVENT_NAME run warns; every other event fails)"
 		;;
 	*)
