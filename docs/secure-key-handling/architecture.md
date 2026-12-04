@@ -18,6 +18,10 @@ key in the clear, and what crosses the boundary is a request through the HSM API
 §3.2). This is what trusted-firmware's `imx95` row requires of the key tier ([SPEC.md](../SPEC.md), row
 `secure-key-handling`).
 
+The board's long-term keys are generated inside the enclave from its own randomness. None is imported from Linux or
+from the SE051. The fTPM's identity keys are not board keys and are generated in OP-TEE (row `ftpm` of
+[SPEC.md](../SPEC.md)).
+
 ## Key store rollback protection
 
 A key update or a key deletion counts as rollback-protected only when the enclave acknowledges both the

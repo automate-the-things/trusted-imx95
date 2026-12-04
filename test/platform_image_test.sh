@@ -305,15 +305,15 @@ for f in "$ROOT"/platform-image/conf/layer.conf "$ROOT"/platform-image/conf/dist
 done
 expect "no platform-image file overrides the epoch, the rootfs timestamp or create-spdx" test "$ovr" -eq 0
 
-# Every assignment is preceded by a comment citing docs/platform-image/build.md or another design note
-# (a path ending .md) or saying MISSING.
+# Every assignment is preceded by a comment citing a source (a survey, a docs/
+# path or a SPEC row) or saying MISSING.
 assign_re='^[A-Za-z_][A-Za-z0-9_.:-]*[[:space:]]*[?:+.]*='
-for f in "$img" "$dbg" "$distro"; do
-	cited=0 uncited=0 prev=
+uncited_count() { # file: how many assignments lack a citing comment above them
+	local l cited=0 uncited=0 prev=
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in
 		'#'*)
-			[[ $l == *.md* || $l == *MISSING* ]] && cited=1
+			[[ $l == *survey* || $l == *MISSING* || $l == *docs/* || $l == *SPEC.md* || $l == *"SPEC row"* ]] && cited=1
 			prev=c
 			continue
 			;;
@@ -323,9 +323,18 @@ for f in "$img" "$dbg" "$distro"; do
 			{ [ "$prev" = c ] && [ "$cited" -eq 1 ]; } || uncited=$((uncited + 1))
 		fi
 		cited=0 prev=
-	done <"$f"
-	expect "every assignment in ${f##*/} cites a design note or MISSING" test "$uncited" -eq 0
+	done <"$1"
+	echo "$uncited"
+}
+for f in "$img" "$dbg" "$distro"; do
+	expect "every assignment in ${f##*/} cites a source or MISSING" test "$(uncited_count "$f")" -eq 0
 done
+uf=$(mktemp)
+printf '# a comment that cites nothing\nFOO = "bar"\n' >"$uf"
+neg "an assignment whose comment cites nothing is refused" test "$(uncited_count "$uf")" -eq 0
+printf '# docs/platform-image/build.md: the reason\nFOO = "bar"\n' >"$uf"
+expect "an assignment whose comment cites a docs/ path is accepted" test "$(uncited_count "$uf")" -eq 0
+rm -f "$uf"
 
 # scripts/platform-image-fetch.sh against a local file:// stub, no network.
 tmp=$(mktemp -d)
