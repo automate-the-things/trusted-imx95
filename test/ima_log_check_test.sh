@@ -223,6 +223,24 @@ run python3 "$CHK" check --log "$T/k.txt" --manifest "$T/k2.manifest"
 check "two manifest paths that the kernel writes alike fail" 1 \
 	"fail: entry 3: /etc/a_b: more than one manifest path reads so (a space is written as _)"
 
+# A violation as the kernel stores it: no template hash (a zero digest in
+# the list), a d-ng field of the algorithm prefix and zeros, and all-0xff
+# extended into PCR 10 in its place.
+vdata=28000000"7368613235363a00$Z32"09000000"2f6574632f615f6200"
+expect "violation fixture: template data length 57 is the data's" [ $((${#vdata} / 2)) = 57 ]
+hexbin "${KBIN}0a000000$(printf '00%.0s' {1..20})06000000696d612d6e6739000000$vdata" >"$T/kv.bin"
+{
+	cat "$T/k.txt"
+	printf '10 %s ima-ng sha256:%s /etc/a_b\n' "$(printf '00%.0s' {1..20})" "$Z32"
+} >"$T/kv.txt"
+vpcr=$(sha1hex "$kpcr$(printf 'ff%.0s' {1..20})")
+for f in kv.bin kv.txt; do
+	run python3 "$CHK" check --log "$T/$f" --pcr10 "$vpcr"
+	check "kernel-format violation $f: parsed, failed as a violation, 0xff in the replay" 1 \
+		"fail: entry 4: violation (zero template digest) for /etc/a_b" \
+		"note: the replay equals PCR 10" "ima-log-check: FAIL (1 failed, 4 entries, replay $vpcr)"
+done
+
 # --- tampering ---
 printf 'xkmsd binary, changed\n' >"$T/xkmsd.changed"
 gen "$T/fh.txt" "$T/fh.bin" boot_aggregate "/usr/bin/xkmsd=$T/xkmsd.changed" "/etc/xkms/xkmsd.yaml=$R/etc/xkms/xkmsd.yaml"
