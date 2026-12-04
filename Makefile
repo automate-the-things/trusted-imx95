@@ -66,16 +66,16 @@ IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
 .PHONY: help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
-	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check check-tracked-cst cst-check \
+	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
-	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board \
+	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
-	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-layer-check platform-image-hosttools platform-image-verify \
+	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
 	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check
 
@@ -201,8 +201,11 @@ lint-docs: ## Every relative link and anchor in the tracked Markdown resolves
 
 # docs-check is in lint, which ci.yml's image job runs (`make lint`). It is
 # offline and needs no tool beyond python3.
-docs-check: ## docs/, ROADMAP.md, README.md: links, anchors, and no internal host, IP or /home path
+docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no internal host, IP or /home path, and references-check
 	@python3 scripts/docs-check.py .
+
+references-check: ## Every NXP document ID cited under docs/ and in README.md is in docs/references/README.md, at the revision it gives
+	@python3 -I scripts/references-check.py .
 
 gosec: check-tracked-cst secret-scan-tree ## The PR tier's security gate (ci.yml's `make gosec`): CST guard and tree secret scan
 
@@ -309,6 +312,9 @@ platform-image-parse: ## Metadata check on a build host: fetch the pins, bitbake
 
 platform-image-kernel-config: ## Kernel config check on a build host: bitbake linux-imx -c configure, then the generated .config against platform-image/kernel-required.txt (run platform-image-parse first; needs bitbake; not in CI)
 	@scripts/platform-image-kernel-config.sh
+
+platform-image-kernel-resolve: ## Resolve the kernel fragments with Kconfig at the manifest.lock kernel pin and the bsp.lock toolchain, no bitbake; one kept/dropped line per symbol, fails on any drop (needs network, host gcc, flex, bison; not in CI)
+	@scripts/platform-image-kernel-resolve.sh
 
 platform-image-layer-check: ## Layer check on a fetched tree: every BBLAYERS layer has a conf/layer.conf, its LAYERDEPENDS are provided and its LAYERSERIES_COMPAT has the oe-core series (needs a fetched tree, no bitbake; not in CI)
 	@scripts/platform-image-layer-check.sh
@@ -436,6 +442,13 @@ okp-policy-check: ## Check the trace of a provisioning run against the oem-key-p
 
 integration-test-oem-key-provisioning: ## Integration test of the oem-key-provisioning row: make okp-policy-check end to end on provisioning runs that keep and break the row
 	@bash test/integration/oem_key_provisioning_test.sh
+
+# FTPM_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+export FTPM_CAPTURE
+
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): the pinned fTPM TA answers, its firmware version, a SHA-256 PCR bank, the same EK after a reboot; host-side, no TPM
+	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh

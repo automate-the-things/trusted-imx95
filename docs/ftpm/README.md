@@ -144,6 +144,37 @@ The per-stage reading at the pinned sources, with what closing each gap would ta
 [measured-boot.md](measured-boot.md). What source cannot settle is marked **unconfirmed (board)** there.
 The depth device-attest-01 needs is [question 6](#open-questions-for-the-owner).
 
+## Checking a capture
+
+`make ftpm-capture-check FTPM_CAPTURE=<dir>` (`scripts/ftpm-capture-check.py`) checks, on the host, text and files
+captured on the board from read-only tpm2-tools commands. It talks to no TPM and no board. `<dir>` holds:
+
+| File | Command on the board |
+|---|---|
+| `properties-fixed.txt` | `tpm2_getcap properties-fixed > properties-fixed.txt` |
+| `pcrs.txt` | `tpm2_getcap pcrs > pcrs.txt` |
+| `ek-before.pub` | `tpm2_readpublic -c <EK handle> -f tss -o ek-before.pub` |
+| `ek-after.pub` | the same command after a reboot, `-o ek-after.pub` |
+
+The EK handle has no default: it follows the EK template ([question 3](#open-questions-for-the-owner)). The capture
+uses only `tpm2_getcap` and `tpm2_readpublic`; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
+any command that writes NV.
+
+The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all four pass:
+
+- `tpm-identity`: the manufacturer and vendor strings are those the pinned `optee_ftpm` reports, so the TPM that
+  answers is the fTPM TA and not another TPM;
+- `firmware-version`: `TPM2_PT_FIRMWARE_VERSION_1` and `_2` are those of the pinned `optee_ftpm`;
+- `sha256-bank`: a SHA-256 PCR bank is allocated;
+- `ek-stable`: the EK public area is byte-for-byte the same after the reboot.
+
+A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`. The pin is read from the
+`optee-ftpm` recipe (its version and `SRCREV_ftpm`). The pinned `optee_ftpm` 4.10.0 force-includes its own
+`reference/include/VendorString.h` (its `sub.mk`), which sets the manufacturer, the vendor strings and the
+firmware version; that firmware version is a date constant of the header, not the release number. A recipe that
+moves to another revision fails both pinned checks until that revision's values are read and recorded in the
+checker. The fixtures under `test/fixtures/ftpm-capture/` are synthetic.
+
 ## Later steps, not this design
 
 The image configuration is in [build.md](build.md) (provisional). The board test ([ROADMAP.md](../../ROADMAP.md), `ftpm`) comes after the owner approves this row. The redeploy goes together with the xkmsd web-console build and the barrier re-init. The boot media

@@ -1,0 +1,49 @@
+# The i.MX 95 power-domain (mix) slices mapped to System Manager power domains and their owners in the patched
+# mx95frdm-pro.cfg (system-manager/sm.lock, patches 0001 to 0003). Checked by scripts/sm-pd-map-check.sh in every
+# scripts/sm-build.sh build; prose and sources in docs/system-manager-config/power-domain-map.md. Any change is a reviewed diff.
+#
+# Columns (whitespace separated, one token each; a list is comma separated; `-` is none recorded):
+#   rm_index   the slice index of IMX95RM Rev. 7 §19.3.1 Table 100 (23 slices, 0-22; the 21 memory slices of
+#              Table 101 are not mapped here)
+#   rm_name    the slice's name in that table
+#   sm_pd      the imx-sm name: DEV_SM_PD_<x> in devices/MIMX95/sm/dev_sm_power.h at the pinned commit, which
+#              equals PWR_MIX_SLICE_IDX_<x> of devices/MIMX95/drivers/fsl_power.h and so the RM index
+#   default    on or off when the Cortex-M33 boots (Table 106)
+#   blocks     what the slice powers: the devices the pinned devices/MIMX95/configtool/*.cfg put in it (the
+#              bookkeeping blocks, such as TRDC, TCU and CMU, left out)
+#   resets     R<n>:<what> a reset region (Table 96), IR<n>:<what> an individual reset (Table 97), IR:<what> one
+#              whose index is not recorded here
+#   isolation  what the slice's isolation control cuts off (Table 98)
+#              In both columns `unknown` means the manual names controls that may sit in this slice without
+#              placing them in one slice: the four HSIO PHY individual resets (Table 97, p. 615) and the HSIO
+#              USB, PLL and PCIe isolation (Table 98, p. 616) are on HSIO_TOP or HSIO_WAON, which one is not
+#              established (power-domain-map.md)
+#   owner      the agent the patched configuration gives the slice to: M7 (LM "M7"), AP-S or AP-NS (agents of
+#              LM "AP"), SM (the System Manager, LM0, or no agent at all); scripts/sm-pd-map-check.sh derives
+#              it from the configuration and fails on a difference
+#   cite       IMX95RM-r7:p<page>[,p<page>...]
+#
+# rm_index rm_name sm_pd default blocks resets isolation owner cite
+0 ANA PD_ANA on ANATOP,ADC - - SM IMX95RM-r7:p619,p624
+1 AON PD_AON on M33,ELE,MU_ELE0-5,FSB,GPIO1,EDMA1,CAN_FD1,LPIT1 R0:func,ELE,M33 - SM IMX95RM-r7:p614,p619,p624
+2 BBSM PD_BBSM on BBNSM R0:func - SM IMX95RM-r7:p614,p619,p624
+3 CAMERA PD_CAMERA off ISP,CAMERA1-8,ISI1-8,MIPI_CSI0-1,MIPI_DSI,MIPI_PHY R0:func - AP-NS IMX95RM-r7:p614,p619,p624
+4 CCMSRCGPC PD_CCMSRCGPC on CCM,SRC,GPC R0:func - SM IMX95RM-r7:p614,p619,p624
+5 A55C0 PD_A55C0 off A55-core0 R0:func - AP-S IMX95RM-r7:p614,p619,p624
+6 A55C1 PD_A55C1 off A55-core1 R0:func - AP-S IMX95RM-r7:p614,p619,p624
+7 A55C2 PD_A55C2 off A55-core2 R0:func - AP-S IMX95RM-r7:p614,p619,p624
+8 A55C3 PD_A55C3 off A55-core3 R0:func - AP-S IMX95RM-r7:p614,p619,p624
+9 A55C4 PD_A55C4 off A55-core4 R0:func - AP-S IMX95RM-r7:p614,p619,p624
+10 A55C5 PD_A55C5 off A55-core5 R0:func - AP-S IMX95RM-r7:p614,p619,p624
+11 A55P PD_A55P off A55-cluster,TEMP_A55 R0:func - AP-S IMX95RM-r7:p614,p619,p624
+12 DRAM PD_DDR on DDR_CTRL,DDR_PHY R0:func,IR:ddr-phy - SM IMX95RM-r7:p614,p615,p619,p624
+13 DISPLAY PD_DISPLAY off DC,DC0-1,LVDS R0:func,IR:lvds-display - AP-NS IMX95RM-r7:p614,p615,p619,p624
+14 GPU PD_GPU off GPU R0:func - AP-NS IMX95RM-r7:p614,p619,p624
+15 HSIO_TOP PD_HSIO_TOP on USB1,USB2,PCIE1,PCIE2 R0:func,unknown unknown AP-NS IMX95RM-r7:p614,p615,p616,p619,p624
+16 HSIO_WAON PD_HSIO_WAON on - unknown unknown SM IMX95RM-r7:p619,p624
+17 M7 PD_M7 off M7P R0:func - M7 IMX95RM-r7:p614,p619,p624,p627
+18 NETC PD_NETC off NETC0-2,NETC_EMDIO0,NETC_TIMER0,NETC_IERB,SAI2 R0:func,IR0:eth-phy-pcs ethernet AP-NS IMX95RM-r7:p398,p614,p615,p616,p619,p624
+19 NOC PD_NOC on GIC,SMMU,OCRAM R0:func - SM IMX95RM-r7:p614,p619,p624
+20 NPU PD_NPU on NPU R0:func - AP-NS IMX95RM-r7:p614,p619,p624
+21 VPU PD_VPU off VPU,VPU1-4,JPEG_DEC,MJPEG_DEC1-4,MJPEG_ENC R0:func - AP-NS IMX95RM-r7:p614,p619,p624
+22 WAKEUP PD_WAKEUP on EDMA2,CAN_FD2-5,LPUART3,LPUART7,WDOG3-5,DAP,EARC,M7MIX-memory R0:func,R1:jtag-por,R2:wdog3-4,R3:wdog5 earc SM IMX95RM-r7:p614,p616,p619,p624

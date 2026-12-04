@@ -51,6 +51,7 @@
 4 test/ima_policy_check_test.sh
 4 test/key_exchange_test.sh spsdk
 4 test/key_import_test.sh spsdk
+1 test/okp_import_kat_test.sh spsdk
 4 test/merge_queue_test.sh
 4 test/oem_key_provisioning_docs_test.sh
 4 test/okp_docs_test.sh
@@ -73,8 +74,10 @@
 4 test/platform_image_ftpm_test.sh
 4 test/platform_image_hosttools_test.sh
 4 test/platform_image_kernel_config_test.sh
+1 test/platform_image_kernel_resolve_test.sh
 4 test/platform_image_kernel_test.sh
 4 test/platform_image_layer_check_test.sh
+4 test/platform_image_optee_flags_test.sh
 4 test/platform_image_parse_test.sh
 4 test/platform_image_repro_check_test.sh
 4 test/platform_image_repro_test.sh

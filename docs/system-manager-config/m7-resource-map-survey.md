@@ -298,9 +298,12 @@ In S1 (reference; S10 **unconfirmed**), the A55 non-secure agent (`AP-NS`) owns 
    Recommendation: **(a), with (d) as the fallback**. (a) needs no new grant: S10 gives the M7 `LMM_2` with full
    rights. (d) needs no new grant only if S10 gives the M7 `SYS` as S1 does, which is **unconfirmed**; if it does
    not, (d) is a grant to add and review in #107. (b) does not achieve "off" on its own. Confirm (a)'s effect on
-   `PD_NETC`, and that `AP-NS` owns it in S10, against S10. Not in these documents: IMX95RM Rev. 7 gives NETC
-   its own TRDC instance (§11.2, p. 258), but its power-domain membership was not confirmed in a light pass; the
-   GPC and SRC chapters are where to look.
+   `PD_NETC`, and that `AP-NS` owns it in S10, against S10. IMX95RM Rev. 7 gives NETC its own TRDC
+   instance (§11.2, p. 258). NETC's power domain is now recorded in
+   [power-domain-map.md](power-domain-map.md): slice 18 (`PD_NETC`), off at Cortex-M33 boot and held by `AP-NS` in
+   the patched configuration. Switching it off gates the NETC controller, its MDIO master and the Ethernet PHY/PCS
+   logic, but not the SerDes PHY's VDD_ETH supply or the board's external PHYs (IMX95RM Rev. 7 Fig. 40, p. 398;
+   Table 97, p. 615; Table 98, p. 616). These facts leave this question open.
 2. **How are the PHYs themselves silenced?**
    - (a) Leave them powered; rely on `PD_NETC` off (MAC side down).
    - (b) Give the M7 the PHY reset or enable GPIOs in the SM configuration.

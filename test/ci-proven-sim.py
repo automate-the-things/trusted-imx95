@@ -33,8 +33,19 @@ STATUS = re.compile(r"\b(always|cancelled|failure|success)\(")
 SCANS = re.compile(r"secret-scan-history|secret-scan\.sh history|make security\b")
 
 
+def uncomment(expr):
+    """Drop a trailing YAML comment: ` #...` outside a quoted string."""
+    quoted = False
+    for i, c in enumerate(expr):
+        if c == "'":
+            quoted = not quoted
+        elif c == "#" and not quoted and (i == 0 or expr[i - 1].isspace()):
+            return expr[:i]
+    return expr
+
+
 def tokens(expr):
-    expr = expr.strip()
+    expr = uncomment(expr).strip()
     if expr.startswith("${{") and expr.endswith("}}"):
         expr = expr[3:-2]
     out, pos = [], 0

@@ -320,6 +320,10 @@ REPORT_STEP = "- name: Report a pipeline error on the pull request"
 CLEAN_STEPS = ("- name: Shred codex's per-job login",
                "- name: Remove the credential header and the review files",
                "- name: Remove the API steps' directory")
+# The gate steps after the review, on GitHub: lib.sh takes their
+# timeout-minutes off JOB_BUDGET.
+GATE_STEPS = ("- name: Require a Codex approval of the head, or a no-review change",
+              "- name: Re-run a newer twin's failed gate on this head")
 PAGE_CAP = '[ ! -e "$WORK/need" ] || API_PAGES=$FINAL_PAGES'
 WRITES = r"\bapi (?:POST|PUT|PATCH|DELETE) "
 
@@ -327,6 +331,21 @@ WRITES = r"\bapi (?:POST|PUT|PATCH|DELETE) "
 def one_step(lines, name):
     hits = [i for i, l in enumerate(lines) if l.strip() == name]
     return step_text(lines, hits[0]) if len(hits) == 1 else None
+
+
+def job_steps(lines):
+    """The review job's steps as the runner runs them: its set-up, each step
+    of the job, a post step for each `uses:` step and its completion."""
+    try:
+        first = lines.index("  review:")
+    except ValueError:
+        return 0
+    end = next((i for i in range(first + 1, len(lines)) if re.fullmatch(r"  [a-z][a-z0-9_-]*:", lines[i])),
+               len(lines))
+    job = lines[first:end]
+    steps = sum(1 for l in job if re.match(r"      - (name|uses|run|id|if):", l))
+    uses = sum(1 for l in job if re.match(r"      (- |  )uses: ", l))
+    return steps + uses + 2
 
 
 def finalization(lines, at, text):
@@ -346,8 +365,17 @@ def finalization(lines, at, text):
     if miss:
         return [f"lib.sh does not set {', '.join(miss)} (the finalization's time)"]
     get, tri, pages, own = names["API_GET_S"], names["API_TRY_S"], names["FINAL_PAGES"], names["FINAL_STEP_S"]
-    if exprs["FINAL_S"].replace(" ", "") != "POST_S+CONFIRM_S+ARM_S+REPORT_S+3*FINAL_LOCAL_S":
-        errs.append("lib.sh's FINAL_S is not POST_S + CONFIRM_S + ARM_S + REPORT_S + 3 * FINAL_LOCAL_S")
+    if exprs["FINAL_S"].replace(" ", "") != "POST_S+CONFIRM_S+ARM_S+REPORT_S+3*FINAL_LOCAL_S+STEP_GAPS_S":
+        errs.append("lib.sh's FINAL_S is not POST_S + CONFIRM_S + ARM_S + REPORT_S + 3 * FINAL_LOCAL_S"
+                    " + STEP_GAPS_S")
+    # Every step boundary from the job's start to its end has its second.
+    steps_n = job_steps(lines)
+    if any(n not in names for n in ("STEP_GAP_S", "JOB_STEPS", "STEP_GAPS_S")):
+        errs.append("lib.sh does not set STEP_GAP_S, JOB_STEPS and STEP_GAPS_S (the steps' boundaries)")
+    elif (names["STEP_GAP_S"] < 1 or names["JOB_STEPS"] < steps_n
+          or exprs["STEP_GAPS_S"].replace(" ", "") != "(JOB_STEPS+1)*STEP_GAP_S"):
+        errs.append(f"lib.sh's JOB_STEPS is {names['JOB_STEPS']} and STEP_GAP_S {names['STEP_GAP_S']} s;"
+                    f" the review job runs {steps_n} steps, each boundary at 1 s or more")
     if pages < 2:
         errs.append("lib.sh's FINAL_PAGES leaves no page for a list and its empty last page")
     # api_all stops past API_PAGES pages, when a step sets it.
@@ -784,6 +812,32 @@ if __name__ == "__main__":
         if berrs:
             print("\n".join(berrs))
         sys.exit(1 if berrs else 0)
+    if sys.argv[1] == "jobsteps":
+        # The review job's runner steps, its timeout-minutes, the runner steps
+        # after codex's (their post steps and the completion among them) and
+        # the gate steps' timeout-minutes in seconds.
+        with open(sys.argv[2], encoding="utf-8") as fh:
+            wf_lines = fh.read().split("\n")
+        codex = [i for i, l in enumerate(wf_lines) if l.strip() == REVIEW_STEP]
+        if len(codex) != 1:
+            sys.exit("the codex step does not appear once")
+        job = [l.strip()[len("timeout-minutes:"):].strip() for l in wf_lines[:codex[0]]
+               if re.fullmatch(r"    timeout-minutes: \d+", l)]
+        # Every step up to codex's and the set-up run before it; the post
+        # steps run at the job's end.
+        first = wf_lines.index("  review:") if "  review:" in wf_lines else 0
+        upto = sum(1 for l in wf_lines[first:codex[0] + 1] if re.match(r"      - (name|uses|run|id|if):", l))
+        after = job_steps(wf_lines) - upto - 1
+        gate = 0
+        for name in GATE_STEPS:
+            # The review job's copy; the hosted gate job has the same steps.
+            hits = [i for i in range(codex[0], len(wf_lines)) if wf_lines[i].strip() == name]
+            body = step_text(wf_lines, hits[0]) if hits else []
+            mins = [l.strip()[len("timeout-minutes:"):].strip() for l in body
+                    if l.strip().startswith("timeout-minutes:")]
+            gate += int(mins[0]) * 60 if len(mins) == 1 and mins[0].isdigit() else 0
+        print(job_steps(wf_lines), job[-1] if job else 0, after, gate)
+        sys.exit(0)
     if sys.argv[1] == "worst":
         with open(sys.argv[2], encoding="utf-8") as fh:
             w = curl_worst(fh.read().split("\n"))

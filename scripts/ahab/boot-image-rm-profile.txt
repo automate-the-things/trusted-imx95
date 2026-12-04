@@ -1,0 +1,34 @@
+# The profile scripts/ahab/rm-layout-check.py checks the test boot image of
+# scripts/ahab/boot-image.yaml against (docs/boot-container/boot-image.md, "Layout check").
+# PROVISIONAL: lane defaults, not the owner's.
+#
+# Where the image goes: the eMMC user area at 32 KB (IMX95RM Rev. 7 Table 49, p. 291),
+# with a 512-byte page, so the OEM container is aligned to 1 KB.
+boot_device=emmc-user
+boot_offset=0x8000
+page_size=512
+#
+# Known deviations: deviation=<name> <class> <cite>. Each name lifts one rule for one
+# shape only (rm-layout-check.py, DEVIATIONS). A deviation the image shows that is not
+# listed here fails, and so does a listed one the image does not show.
+#   simplification  a test-image choice; a device image would not have it.
+#   unconfirmed     the tool's or NXP's usual output, which departs from the RM facts as
+#                   the lane holds them; a board run or the Security Reference Manual decides.
+#
+# The ELE container carries the ELE firmware but is signed with the OEM test SRK set: on a
+# device it is NXP's own container, which is not in this repository.
+deviation=ele-oem-srk simplification IMX95RM Rev. 7 §13.5, pp. 286-287
+# The ELE firmware entry names core 0x6 (SPSDK's ele core); the core values the lane holds
+# are M33, A55 and M7 only.
+deviation=ele-core-6 unconfirmed IMX95RM Rev. 7 §13.5, Table 51, pp. 292-293
+# BL31, U-Boot and tee sit in a third container after the OEM container. The ROM loads one
+# container per kind, so it does not load this one; the A55 images belong in the OEM container
+# or in a container a later loader reads.
+deviation=a55-own-container simplification IMX95RM Rev. 7 §13.5, pp. 286-287
+# The M7 entry loads at 0x0, the M7's own view of its ITCM, with its entry at 0x303C0000 in the
+# M33 view; NXP's mkimage TCM target does the same (m7-load-path-survey.md §3). Which view the
+# M33 ROM expects for the load address is not in the facts held.
+deviation=m7-load-m7-view unconfirmed IMX95RM Rev. 7 §3.2, Table 13, pp. 63-64; Table 14, p. 77; §13.5, p. 287
+# SPSDK 3.14.0 writes the signature right after the SRK table array, at a 4-byte boundary of the
+# signature block; the RM puts each part on an 8-byte boundary.
+deviation=sig-align-4 unconfirmed IMX95RM Rev. 7 §13.5, Table 52, pp. 293-294

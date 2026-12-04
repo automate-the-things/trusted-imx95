@@ -7,6 +7,8 @@ Every statement below cites a document and section listed in [references/README.
 A fact the documents do not give is under [Missing](#missing); a choice the owner has not yet made is under
 [Open questions](#open-questions).
 
+The host-side check of a captured board boot against the pinned build (step (c)) is [board-check.md](board-check.md).
+
 ## Scope
 
 The owner's decision of 2026-11-17, recorded in [SPEC.md](../SPEC.md) (Boundaries, `secure-world` row, Release criteria) and approved by the owner on 2026-11-21 (PR #138), settles the secure world's scope:
