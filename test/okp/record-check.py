@@ -43,7 +43,7 @@ FIELDS = (
     ("life_cycle_before", str, Q4, "life-cycle state before"),
     ("life_cycle_after", str, Q4, "life-cycle state after"),
     ("ahab_events", list, True, "AHAB event status (expected empty)"),
-    ("boot_image_digest", str, False, "digest of the boot image loaded at the pre-close gate"),
+    ("boot_image_digest", str, True, "digest of the boot image loaded at the pre-close gate"),
     ("enclave_fw_version", str, True, "enclave firmware version"),
     ("spsdk_version", str, True, "station software versions"),
     ("enclave_lib_version", str, False, "library version (get-info set unconfirmed, section 7)"),
