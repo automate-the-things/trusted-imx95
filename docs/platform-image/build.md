@@ -171,9 +171,39 @@ removed; and every toolchain-dependent option (`SHADOW_CALL_STACK`,
 `CFI_CLANG`, `ARM64_BTI_KERNEL`, `ARM64_MTE`, `KASAN_HW_TAGS`,
 `UNWIND_PATCH_PAC_INTO_SCS`), which need a real cross build.
 
-Not verified on a board: that the BSP drivers work with these options.
-Kconfig reads `MAGIC_SYSRQ_DEFAULT_ENABLE` as hex, so the fragment writes
-`0xb0` (sync 0x10, remount read-only 0x20, reboot 0x80).
+Resolved in 6.18 (2026-12-03, `make platform-image-kernel-resolve`): the
+kernel pin in `platform-image/manifest.lock` (`nxp-imx/linux-imx` tag
+`lf-6.18.37-2.1.0`, commit `6e694eda40aabd6671fca82b5416dbd76beeebb9`; its
+`KBUILD_DEFCONFIG:mx9-generic-bsp`, `imx_v8_defconfig`, read from
+`linux-imx_6.18.bb` at the pinned meta-imx commit), the Arm GNU Toolchain
+`15.2.rel1` of `secure-world/bsp.lock` (SHA-256 checked), then
+`make imx_v8_defconfig`, `merge_config.sh -m` with `hardening.cfg`, `ftpm.cfg`
+and `ima.cfg` in SRC_URI order, and `make olddefconfig`. Result: 89 kept,
+0 dropped. That is every assignment of the three fragments (31 in
+`hardening.cfg`, 2 in `ftpm.cfg`, 12 in `ima.cfg`) and every line of
+`kernel-required.txt` (44). `olddefconfig` printed no warning.
+
+| Dropped symbol | Fragment | Reason Kconfig gives |
+|---|---|---|
+| none | | |
+
+To repeat it: `make platform-image-kernel-resolve` on an x86_64 Linux host
+with network access, git, make, curl, gcc, flex and bison on PATH (the
+script checks for them before it fetches anything). It fetches the pinned tag,
+refuses it unless it peels to `kernel_commit`, and reuses the secure-world
+toolchain cache. It prints one `kept` or `dropped` line per symbol, keeps
+the step logs and the resolved `.config` under
+`$XDG_CACHE_HOME/trusted-imx95/kernel-resolve/work`, and exits 1 on any drop.
+A host without root can unpack Debian's `flex`, `bison` and `m4` packages
+(`apt-get download`, then `dpkg-deb -x`) and put them on PATH through
+wrappers that set `M4` and `BISON_PKGDATADIR`, as
+`scripts/platform-image-hosttools.sh` does for its tools.
+`test/platform_image_kernel_resolve_test.sh` checks the script offline
+against a stub kernel tree.
+
+Not verified: no kernel build; no check on a board that the BSP drivers work
+with these options. Kconfig reads `MAGIC_SYSRQ_DEFAULT_ENABLE` as hex, so the
+fragment writes `0xb0` (sync 0x10, remount read-only 0x20, reboot 0x80).
 
 ## Verified and not verified
 
