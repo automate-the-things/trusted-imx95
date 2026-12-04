@@ -5,11 +5,23 @@ decodes the EdgeLock enclave (ELE) event words in a captured U-Boot
 `ahab_status` console log. It reads a file only: it never talks to a board,
 and it runs no fuse, life-cycle or provisioning step.
 
-It follows the [event log survey](ele-event-log-survey.md): the log is read
-from U-Boot's `ahab_status` output (survey §8 question 1, option (a)), and the
-code tables are U-Boot's, kept as data with the commit they were taken from
-(question 3, option (c)), to be checked against NXP's ELE API reference when
-it is obtained.
+It follows the [event log survey](ele-event-log-survey.md). Its choices are
+proposals, pending owner approval, and none is settled:
+
+- The log is read from U-Boot's `ahab_status` output: proposed, pending owner
+  approval (survey §8 Q1).
+- The code tables are U-Boot's, kept as data with the commit they were taken
+  from: proposed, pending owner approval (survey §8 Q3). They are checked
+  against the pinned U-Boot source; the check against RM00284 Rev. 4.5
+  (indexed in [docs/references/README.md](../references/README.md)) is still
+  to be done, because that document is not in this repository.
+
+## Capture
+
+The capture must be the `ahab_status` output from its command line up to the
+next U-Boot prompt. Other U-Boot commands also print a `Lifecycle:` line, and
+bare `0x%08x` lines from other output would read as event words, so a capture
+that runs past the prompt, or starts after the command line, can be misread.
 
 ## Use
 
@@ -21,8 +33,8 @@ scripts/ele-event-decode.py --log <console capture> [--expect-none] [--strict]
 |---|---|
 | `--log` | the console capture; serial noise, CR line ends and ANSI codes are ignored |
 | `--lock` | the lock whose `uboot_commit` the tables must match (default `boot-container/inputs.lock`) |
-| `--expect-none` | fail unless the last run reports no events: the pass criterion of survey §5 |
-| `--strict` | fail on any code the tables do not know (survey §8 question 6, option (a)) |
+| `--expect-none` | fail unless the last run reports no events; whether this is the pass criterion is proposed, pending owner approval (survey §8 Q4, Q5) |
+| `--strict` | fail on any code the tables do not know, and on a lock that pins another U-Boot commit than the tables; proposed, pending owner approval (survey §8 Q6) |
 
 Exit status: `0` decoded (and the checks asked for passed); `1` a check
 failed, or U-Boot reported a get-events error; `2` the file is missing or
@@ -71,8 +83,9 @@ The tables are module-level data in the script (`TABLE_SOURCE`, `MU`,
 commit `bb41975aeb4cbd153b49c9fd62da1d64cd65968d` (`uboot_commit` in
 `boot-container/inputs.lock`): the string tables used by `display_event`,
 and the i.MX 95 branch of `display_life_cycle`. When the lock pins another
-commit, the decoder prints `WARN tables` and the test fails, so a U-Boot bump
-re-reads the file and updates the tables with it.
+commit, the decoder prints `WARN tables` and the test fails; under `--strict`
+the run also fails, with a line naming both commits. A U-Boot bump re-reads
+the file and updates the tables with it.
 
 ## Tests
 
@@ -85,6 +98,12 @@ and the input errors.
 
 - The decoder reads U-Boot's console output only; the Linux path
   (`hsm_get_event()`, survey §4) is not covered.
-- The tables are U-Boot's, not NXP's API reference (survey §7).
+- The tables are checked against the pinned U-Boot source; the check against
+  RM00284 Rev. 4.5 (indexed in `docs/references/README.md`) is still to be
+  done, because that document is not in this repository (survey §7).
+- Owner questions still open in survey §8: Q1 (log source), Q3 (table
+  source), Q4 and Q5 (pass criterion, and when `--expect-none` applies, after
+  the hash is fused), Q6 (`--strict`). The page describes the proposals, not
+  answers.
 - The events a board with no SRK hash fused reports for a signed image are
-  not known yet (survey §5); `--expect-none` applies after the hash is fused.
+  not known yet (survey §5).
