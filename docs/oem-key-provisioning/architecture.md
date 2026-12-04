@@ -204,11 +204,12 @@ This custody does not rely on a blob being useless on another device.
 - The gate runs after the last reset or power cycle that provisioning needs. No fuse write, import or other image
   boot may come after that reset. The station boots the signed image to be shipped and re-checks, read-only and
   from freshly loaded values, that:
-  - the life cycle reads OEM open;
-  - the whole SRK hash range matches the expected hash;
-  - the boot reports zero enclave events;
-  - each imported key persists with its expected attributes;
-  - the counter state agrees with the key store.
+
+  1. the life cycle reads OEM open;
+  2. the whole SRK hash range matches the expected hash;
+  3. the boot reports zero enclave events;
+  4. each imported key persists with its expected attributes;
+  5. the counter state agrees with the key store.
 
   Each result goes into the station record.
 - Any failure, reset or power event stops the close, and the gate runs again from a fresh boot. The close runs only
@@ -216,7 +217,13 @@ This custody does not rely on a blob being useless on another device.
 - After any negative test, for example a downgrade test after a version commit, no irreversible step follows until
   the release image is selected again on every boot slot and a boot with zero enclave events is checked.
 - After the close, the station power-cycles the board, reads OEM closed and requires zero enclave events on the
-  signed image.
+  signed image. Then, before it accepts the device or takes any further irreversible step, it checks, in this order:
+
+  1. an unsigned image is refused;
+  2. if a version floor was committed before the close, an OEM container below that floor is refused;
+  3. the release image is restored on every boot slot and boots with zero enclave events.
+
+  A failure of any of these checks stops the station, and the device is not accepted.
 
 ## Station tooling
 
