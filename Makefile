@@ -55,7 +55,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
-	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-layer-check platform-image-hosttools platform-image-verify \
+	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
 	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check
 
@@ -284,6 +284,9 @@ platform-image-parse: ## Metadata check on a build host: fetch the pins, bitbake
 
 platform-image-kernel-config: ## Kernel config check on a build host: bitbake linux-imx -c configure, then the generated .config against platform-image/kernel-required.txt (run platform-image-parse first; needs bitbake; not in CI)
 	@scripts/platform-image-kernel-config.sh
+
+platform-image-kernel-resolve: ## Resolve the kernel fragments with Kconfig at the manifest.lock kernel pin and the bsp.lock toolchain, no bitbake; one kept/dropped line per symbol, fails on any drop (needs network, host gcc, flex, bison; not in CI)
+	@scripts/platform-image-kernel-resolve.sh
 
 platform-image-layer-check: ## Layer check on a fetched tree: every BBLAYERS layer has a conf/layer.conf, its LAYERDEPENDS are provided and its LAYERSERIES_COMPAT has the oe-core series (needs a fetched tree, no bitbake; not in CI)
 	@scripts/platform-image-layer-check.sh
