@@ -40,7 +40,7 @@ file=$STUB_DIR/answers/$(printf '%s' "$url" | tr -c 'A-Za-z0-9.' '_')
 # <file>.code-token answers a request that sends the token (--config -), <file>.code any request, with that
 # HTTP error and curl -f's exit 22; 000 is no HTTP reply at all (curl exit 28, a timeout).
 # <file>.seq answers one call per line, first line first, before them (200 serves the file); <file>.retry-after
-# is the Retry-After header of every error answer. With no -f an HTTP error exits 0, as curl does.
+# is the Retry-After header of every error answer, <file>.ratelimit adds x-ratelimit-remaining: 0 to it. With no -f an HTTP error exits 0, as curl does.
 if [ "$cfg" -eq 1 ] && [ -f "$file.code-token" ]; then code=$(<"$file.code-token"); elif [ -f "$file.code" ]; then code=$(<"$file.code"); fi
 if [ -s "$file.seq" ]; then
 	{ IFS= read -r code; cat >"$file.seq.next"; } <"$file.seq"
@@ -53,6 +53,7 @@ if [ -n "$code" ]; then
 	if [ -n "$hdr" ]; then
 		printf 'HTTP/2 %s\r\n' "$code" >"$hdr"
 		[ ! -f "$file.retry-after" ] || printf 'retry-after: %s\r\n' "$(<"$file.retry-after")" >>"$hdr"
+		[ ! -f "$file.ratelimit" ] || printf 'x-ratelimit-remaining: 0\r\n' >>"$hdr"
 	fi
 	if [ "$f" -eq 1 ]; then exit 22; fi
 	exit 0
@@ -269,8 +270,8 @@ check "a stale pin no requirement caps still fails beside capped ones" 1 \
 	"FAIL   PYPI:extra-pkg 1.0.0 is behind 1.2.0" \
 	"FAIL   PYPI:stale-pkg 1.0.0 is behind 1.2.0"
 
-# A 401 with the token is asked once more without it, and the anonymous answer is judged (#372); a 403 keeps the
-# token. A 403, 429, 5xx or no reply is retried: 3 tries, waits from 5 s doubling (the Retry-After when longer), and
+# A 401 with the token, or a 403 with no rate-limit header, is asked once more without it, and the anonymous answer
+# is judged (#372, #178); a 403 with x-ratelimit-remaining 0 or a Retry-After keeps the token. A 403, 429, 5xx or no reply is retried: 3 tries, waits from 5 s doubling (the Retry-After when longer), and
 # under 60 s of waiting in the whole run. A lookup still unanswered is "could not check": it fails (fail closed) in a
 # live check, in --fetch and in the DEPS_RELEASES_DIR check on every event but pull_request and
 # pull_request_target, where it warns. A readable stale release still fails, and so does a 404.
@@ -281,6 +282,8 @@ refuse() { printf '%s' "$2" >"$STUB_DIR/answers/$(printf 'https://api.github.com
 answer_seq() { printf '%s\n' "${@:2}" >"$STUB_DIR/answers/$(printf 'https://api.github.com/repos/%s/releases/latest' "$1" | tr -c 'A-Za-z0-9.' '_').seq"; }
 # retry_after <owner/repo> <seconds>: every error answer for the repo carries that Retry-After.
 retry_after() { printf '%s' "$2" >"$STUB_DIR/answers/$(printf 'https://api.github.com/repos/%s/releases/latest' "$1" | tr -c 'A-Za-z0-9.' '_').retry-after"; }
+# ratelimit <owner/repo>: every error answer for the repo carries x-ratelimit-remaining: 0.
+ratelimit() { : >"$STUB_DIR/answers/$(printf 'https://api.github.com/repos/%s/releases/latest' "$1" | tr -c 'A-Za-z0-9.' '_').ratelimit"; }
 # calls <owner/repo>: the stub's calls for the repo's latest release, one argument line each.
 calls() { local l; while IFS= read -r l; do [[ $l != *"repos/$1/releases/latest"* ]] || printf '%s\n' "$l"; done <"$STUB_DIR/args.log"; }
 # with_token <owner/repo> <n>: the repo was asked <n> times, every time with the token (--config -).
@@ -315,9 +318,27 @@ else
 	fail "the 401 is asked once more, without the token and with no wait" "$pol / waits: $(waits)"
 fi
 
-# A 403, then the answer: the retry keeps the token and passes.
+# A 403 with no rate-limit header (a policy refusing the token), then an anonymous answer: passes, and the second
+# request carries no token and comes with no wait (#178).
+gh example/policy403 v1.0.0 "${old}Z"
+refuse example/policy403 403 token
+tool_pins P43:policy403 >"$pins"
+printf 'PINNED_TOOLS=P43\n' >>"$pins"
+fresh_logs
+run dc "$CHECK" "$pins"
+check "a 403 with no rate-limit header, then an answer without the token, passes" 0 "OK     P43 1.0.0 (latest)"
+pol=$(calls example/policy403)
+if [ "$(printf '%s\n' "$pol" | wc -l)" = 2 ] && [[ $(printf '%s\n' "$pol" | head -n 1) == *"--config"* ]] &&
+	[[ $(printf '%s\n' "$pol" | tail -n 1) != *"--config"* ]] && [ -z "$(waits)" ]; then
+	pass "a 403 with no rate-limit header is asked once more, without the token and with no wait"
+else
+	fail "a 403 with no rate-limit header is asked once more, without the token and with no wait" "$pol / waits: $(waits)"
+fi
+
+# A 403 with x-ratelimit-remaining 0, then the answer: the retry keeps the token and passes.
 gh example/flaky v1.0.0 "${old}Z"
 answer_seq example/flaky 403 200
+ratelimit example/flaky
 tool_pins FLK:flaky >"$pins"
 printf 'PINNED_TOOLS=FLK\n' >>"$pins"
 fresh_logs
@@ -329,6 +350,21 @@ else
 	fail "a 403 is asked again with the token, after one wait" "$(calls example/flaky | wc -l) calls, waits: $(waits)"
 fi
 if [[ "$OUT" == *"$TOKEN"* ]]; then fail "no token in the output of a 403 retry"; else pass "no token in the output of a 403 retry"; fi
+
+# A 403 with a Retry-After, then the answer: the rate limit too, the retry keeps the token.
+gh example/later v1.0.0 "${old}Z"
+answer_seq example/later 403 200
+retry_after example/later 3
+tool_pins LAT:later >"$pins"
+printf 'PINNED_TOOLS=LAT\n' >>"$pins"
+fresh_logs
+run dc "$CHECK" "$pins"
+check "a 403 with a Retry-After, then an answer, passes" 0 "OK     LAT 1.0.0 (latest)" "RETRY  example/later: HTTP 403, try 2 of 3 in 5s"
+if with_token example/later 2 && [ "$(waits)" = "5 " ]; then
+	pass "a 403 with a Retry-After is asked again with the token"
+else
+	fail "a 403 with a Retry-After is asked again with the token" "$(calls example/later | wc -l) calls, waits: $(waits)"
+fi
 
 # Two 429s with a Retry-After of 7 s, then the answer: the waits grow and honour the header when it is longer.
 gh example/patient v1.0.0 "${old}Z"
@@ -383,10 +419,12 @@ check "a 403, a 429, a 503 and no reply on every try fail as could not check" 1 
 	"FAIL   could not check LIM (HTTP 429)" \
 	"FAIL   could not check DOWN (HTTP 503)" \
 	"FAIL   could not check SLOW (curl exit 28)"
-if with_token example/refused 3; then
-	pass "a 403 keeps the token on every try"
+ref=$(calls example/refused)
+if [ "$(printf '%s\n' "$ref" | wc -l)" = 4 ] && [[ $(printf '%s\n' "$ref" | head -n 1) == *"--config"* ]] &&
+	[[ $(printf '%s\n' "$ref" | tail -n 3) != *"--config"* ]]; then
+	pass "a 403 with no rate-limit header goes on without the token, its retries unchanged"
 else
-	fail "a 403 keeps the token on every try" "$(calls example/refused)"
+	fail "a 403 with no rate-limit header goes on without the token, its retries unchanged" "$ref"
 fi
 total=0
 while IFS= read -r l; do total=$((total + l)); done <"$STUB_DIR/sleep.log"
@@ -395,6 +433,10 @@ if [ "$total" -gt 0 ] && [ "$total" -lt 60 ]; then
 else
 	fail "the run waits under 60 s in all" "waits: $(waits)"
 fi
+run dc env GITHUB_EVENT_NAME=push "$CHECK" "$pins"
+check "a 403 refused with and without the token fails on push" 1 "FAIL   could not check REF (HTTP 403)"
+run dc env GITHUB_EVENT_NAME=pull_request "$CHECK" "$pins"
+check "a 403 refused with and without the token warns on pull_request" 0 "WARN   could not check REF (HTTP 403)"
 run dc env GITHUB_TOKEN= "$CHECK" "$pins"
 check "with no token a 403 fails too" 1 "FAIL   could not check REF (HTTP 403)"
 tool_pins REF:refused LIM:limited BBB:bbb CCC:ccc >"$pins"
