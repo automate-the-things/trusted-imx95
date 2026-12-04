@@ -18,7 +18,7 @@ cd "$root"
 
 case "$family" in
 toolchain)
-	hash=$(cat build/docker/devcontainer/Dockerfile scripts/tool-pins.sh scripts/fetch-tools.sh \
+	hash=$(cat build/docker/devcontainer/Dockerfile scripts/tool-pins.sh scripts/fetch-tools.sh scripts/go-tools-build.sh \
 		scripts/ahab/spsdk-venv.sh scripts/ahab/requirements.txt scripts/ahab/build-requirements.txt \
 		scripts/ele-lib-build.sh secure-key-handling/ele-lib.lock secure-world/bsp.lock | sha256sum)
 	echo "${name}-toolchain:${hash:0:16}"
