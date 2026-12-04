@@ -327,7 +327,7 @@ call) until the writer closes it; the caller must close the write end once the m
 compares the output with the double's known signature bytes exactly.
 
 **The `attest` command** (`ele_client [--raw] attest <challenge-hex>`) asks the enclave for its device attestation
-through the library's `hsm_dev_attest` (RM00284 Rev. 1, section 3.12). It opens a session only: no key store, no
+through the library's `hsm_dev_attest` (RM00284 Rev. 4.5, section 3.12). It opens a session only: no key store, no
 nonce descriptor, no credential, no counter-split read.
 
 - Arguments. Exactly one, the challenge, as hex digits (upper or lower case, no `0x`, no space). The challenge is
