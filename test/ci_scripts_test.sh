@@ -571,21 +571,33 @@ def job_if(job):
                     return m.split("if:", 1)[1].strip()
     return cond(None, "job " + job)
 
+def contains(hay, needle):
+    if isinstance(hay, list):
+        return any(str(h).lower() == str(needle).lower() for h in hay)
+    return str(needle).lower() in str(hay).lower()
+
 def ev(expr, ctx):
+    # A trailing YAML comment follows the closing braces: drop it.
+    expr = expr.strip()
+    if expr.startswith("${{") and "}}" in expr:
+        expr = expr[:expr.rindex("}}") + 2]
     e = expr[3:-2] if expr.startswith("${{") and expr.endswith("}}") else sys.exit("scan-selection: not an expression: " + expr)
     e = e.replace("!cancelled()", "True").replace("!=", " NE ").replace("!", " not ").replace(" NE ", " != ")
     e = e.replace("&&", " and ").replace("||", " or ")
     e = re.sub(r"\b(?:env|needs|github)\.[A-Za-z_.]+", lambda m: repr(ctx.get(m.group(0), "")), e)
-    return bool(eval(e, {"__builtins__": {}}, {}))
+    return bool(eval(e, {"__builtins__": {}}, {"contains": contains}))
 
 gosec = (job_if("lint"), step_if("make gosec (PR tier)"))
-security = (job_if("image"), step_if("make security"))
+# v1.80: `make security` left the pull request pipeline (nightly scans.yml),
+# so the image job may have no such step; `make gosec` alone must then run.
+has_security = any(l.strip() == "- name: make security" for l in lines)
+security = (job_if("image"), step_if("make security")) if has_security else None
 bad = 0
 for docs in ("true", "false"):
     for full in ("true", ""):
         ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "env.CI_FULL_TIER": full,
                "needs.preflight.outputs.verdict": "run", "needs.preflight.outputs.docs_only": docs}
-        ran = all(ev(c, ctx) for c in gosec) or all(ev(c, ctx) for c in security)
+        ran = all(ev(c, ctx) for c in gosec) or (security is not None and all(ev(c, ctx) for c in security))
         tier = "full" if full else "PR"
         if ran:
             print("scan-selection: ok   %s tier, docs_only=%s: the tree secret scan runs" % (tier, docs))

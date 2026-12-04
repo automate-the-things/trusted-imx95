@@ -14,6 +14,7 @@ set -uo pipefail
 lay="$TMP_ROOT/ci-helpers"
 mkdir -p "$lay/testdata"
 cp "$ROOT/.github/workflows/ci.yml" "$lay/ci.yml"
+cp "$ROOT/.github/workflows/scans.yml" "$lay/scans.yml"
 cp "$ROOT/scripts/ci-mask-lan.sh" "$ROOT/scripts/ci-image-history.sh" \
   "$ROOT/scripts/ci-image-cache.sh" "$ROOT/scripts/in-toolchain-image.sh" "$lay/"
 cp "$ROOT/test/testdata/ci-mask-lan-tests.py" \
