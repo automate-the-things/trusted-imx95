@@ -58,4 +58,19 @@ expect "secure-key-handling architecture.md scopes generation to the board's key
 expect "hsm-self-defence README.md scopes the rule to the board's keys" \
 	test "${hsd/"The board's long-term keys stay in the enclave"/}" != "$hsd"
 
+# The posture pages are linked from architecture.md and record the real run's inputs.
+for want in "(tfa-posture.md)" "(linux-reservations.md)" "(dma-posture.md)"; do
+	expect "secure-world architecture.md links $want" test "${sw/"$want"/}" != "$sw"
+done
+dma=$(flat "$ROOT/docs/secure-world/dma-posture.md")
+lr=$(flat "$ROOT/docs/secure-world/linux-reservations.md")
+for want in \
+	"681d911eb66a53bf58e00971d2cab1a17233e5d6a924fb5fb1018674211da4fa" \
+	"38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982" \
+	"a1df1eebebc3c65d4e1f4415405bcc7f23da54f6ccbe7afed6c397e52dbacf00"; do
+	expect "dma-posture.md records $want" test "${dma/"$want"/}" != "$dma"
+done
+expect "linux-reservations.md records the base blob's hash" \
+	test "${lr/"38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982"/}" != "$lr"
+
 finish
