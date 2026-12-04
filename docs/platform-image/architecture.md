@@ -115,7 +115,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   authentication failure and only records it (IMX95RM Rev. 7 §13.17). Verification of a signed image on an open board
   requires an empty enclave event log.
 - The enclave's glitch, voltage, clock and temperature detector settings are signed into the boot container. Their
-  values are chosen together with the `hsm-self-defence` row and are never left at a default by omission.
+  values are chosen together with the `hsm-self-defence` row and are never left at a default by omission (proposed,
+  pending owner question 173).
 
 ### Updates and rollback
 
@@ -142,7 +143,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   owner questions 2 and 160).
 - `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known (IMX95RM
   Rev. 7 §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered (proposed, pending owner
-  questions 1 and 6).
+  questions 1, 6 and 172).
 - Life-cycle close is irreversible and is done only at the provisioning station with the owner's approval
   ([oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md#life-cycle-close)). Nothing in this row writes a fuse,
   the life-cycle state or an RPMB key ([emmc-layout.md](emmc-layout.md#board-steps)).
