@@ -80,6 +80,9 @@ def image(history, config):
 
 CI = os.path.join(os.path.dirname(HERE), "ci.yml")
 CACHE = os.path.join(os.path.dirname(HERE), "ci-image-cache.sh")
+# v1.80: the scheduled `trivy image` gate moved out of ci.yml into scans.yml,
+# which nightly.yml's `security` job calls.
+SCANS = os.path.join(os.path.dirname(HERE), "scans.yml")
 CHECK = "scripts/ci-image-history.sh"
 POOL_ONLY = "runner.environment != 'github-hosted'"
 # The images each job uses: the toolchain image the build step exports, the
@@ -282,7 +285,8 @@ def publish_cases():
           f"publish does not run login, probe, build, the image ID, save, trivy, history, then tag and push in order: {log}")
     check(TRIVY_GATE in log, f"publish does not gate the saved archive of {IMAGE_ID} with the template's trivy image invocation: {log}")
     check(not any(l.startswith("trivy-in-image-refused") for l in log), f"publish passes in-toolchain-image.sh a tag: {log}")
-    check(TRIVY_FLAGS in open(CI).read(), "ci.yml's trivy image gate does not take the publish gate's flags")
+    check(any("trivy image " in l and TRIVY_FLAGS in l for l in open(SCANS).read().splitlines()),
+          "scans.yml's trivy image gate does not take the publish gate's flags")
     check(f"docker save -o toolchain-image.tar {IMAGE_ID}" in log and f"history {IMAGE_ID}" in log,
           f"publish does not save and history-check the image ID {IMAGE_ID}: {log}")
     check(f"docker tag {IMAGE_ID} {GHCR_REF}" in log and f"docker push -q {GHCR_REF}" in log,
