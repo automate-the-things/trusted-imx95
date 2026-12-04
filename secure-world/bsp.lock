@@ -12,8 +12,8 @@
 # none is invented. A value that could not be read would be the word
 # UNREAD, which the script refuses.
 
-# The NXP Linux BSP release. PROVISIONAL: build-system-options.md (#137)
-# recommends it, the owner has not chosen the BSP baseline yet (#14 Q2).
+# The NXP Linux BSP release. PROVISIONAL: the platform image's baseline
+# (docs/platform-image/build.md, #14); the owner has not chosen the BSP baseline yet (#14 Q2).
 # The tag lf-6.18.37-2.1.0 of github.com/nxp-imx/imx-manifest, peeled.
 LF_RELEASE=lf-6.18.37-2.1.0
 MANIFEST_REPO=https://github.com/nxp-imx/imx-manifest.git
@@ -23,9 +23,8 @@ MANIFEST_COMMIT=0c44ab18abe471b4326037b61893f4e69b6fc182
 META_IMX_REPO=https://github.com/nxp-imx/meta-imx.git
 META_IMX_COMMIT=2eb758f42cfb96042344815b7dd7755b06ba1e3b
 
-# TF-A BL31: NXP's imx-atf at the commit the BSP release's recipe names
-# (owner ruling 1234, which supersedes the part of ruling 771 that excluded
-# imx-atf). meta-imx-bsp/recipes-bsp/imx-atf/imx-atf_2.14.bb at the meta-imx
+# TF-A BL31: NXP's imx-atf at the commit the BSP release's recipe names (the owner's decision).
+# meta-imx-bsp/recipes-bsp/imx-atf/imx-atf_2.14.bb at the meta-imx
 # commit above sets SRCBRANCH=lf_v2.14 and SRCREV to the commit below; the pin
 # is the commit, not the branch. Its tree has plat/imx/imx9/imx95, so the
 # platform name is imx95.
@@ -66,8 +65,7 @@ BL31_BASE=0x8A200000
 BL31_SIZE=0x00040000
 
 # The SM's secure window for the A55 (SM_SECURE_BASE, SM_SECURE_END inclusive):
-# the BL32 and BL31 windows above must lie inside it. From
-# docs/secure-world/memory-protection-survey.md sections 4 and 6. PROPOSED,
+# the BL32 and BL31 windows above must lie inside it. PROPOSED,
 # PENDING OWNER APPROVAL. The script requires it to equal the DDR EXEC grant
 # of system-manager/ap-s-grants.txt, and every scripts/sm-build.sh build
 # refuses a configuration in which a DDR grant of any agent but AP-S
