@@ -230,8 +230,8 @@ check() {
 	return $rc
 }
 
-SCRATCH=$(mktemp -d)
-trap 'rm -rf "$SCRATCH"' EXIT
+# lib.sh's EXIT trap removes TMP_ROOT.
+SCRATCH=$TMP_ROOT
 GUARD_TEXT=$(guard_head)
 load_guard "$GUARD_TEXT"
 
