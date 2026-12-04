@@ -75,6 +75,7 @@
 4 test/platform_image_kernel_config_test.sh
 4 test/platform_image_kernel_test.sh
 4 test/platform_image_layer_check_test.sh
+4 test/platform_image_optee_flags_test.sh
 4 test/platform_image_parse_test.sh
 4 test/platform_image_repro_check_test.sh
 4 test/platform_image_repro_test.sh

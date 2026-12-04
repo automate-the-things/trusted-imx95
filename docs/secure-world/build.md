@@ -115,6 +115,7 @@ OP-TEE, set on each OP-TEE make:
 | `CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y` | `-fstack-protector-strong` for the core and the TAs (`mk/config.mk:363`, `:369`); the fTPM TA gets the TA setting through the dev kit. `plat-imx/conf.mk` sets none of these four. `build-info.txt` records them (`optee-hardening:`) and the unit test checks every OP-TEE make call carries them |
 | `CFG_INSECURE`, from the NV selection | `n` for `rpmb`, a production configuration, not a developer one (#306); `y` for the default `reefs`, whose REE FS needs it. Not in the shared hardening set. Defaulted `y` twice in the pinned tree: `core/arch/arm/plat-imx/conf.mk:8` and `mk/config.mk:1026` (comment at `:1007-1016`: products override it once the stubs are replaced). What it changes is in [Production configuration](#production-configuration-306) |
 | `CFG_ENABLE_EMBEDDED_TESTS=n` | No test code in the core (#306). `core/arch/arm/plat-imx/conf.mk:743-744` sets it `y` for every i.MX ("Enable embedded tests by default"); upstream's default is `n` (`mk/config.mk:586`). It drives `CFG_TEE_CORE_EMBED_INTERNAL_TESTS` (`mk/config.mk:589`: the core's test PTAs, `core/sub.mk:7`, `core/pta/sub.mk:1`) and `CFG_TA_BGET_TEST` (`mk/config.mk:595`) |
+| `CFG_TA_MBEDTLS_SELF_TEST=n` | No mbedTLS self-test functions in the TA library (#315). `mk/config.mk:774` defaults it to `y`, and `CFG_ENABLE_EMBEDDED_TESTS` does not turn it off |
 | `CFG_WITH_SOFTWARE_PRNG=y` | Kept, stated (#306): the i.MX 95's ELE driver default (`core/drivers/crypto/ele/crypto.mk:26`), seeded from the ELE TRNG at boot. The ELE runtime RNG does not build with `CFG_INSECURE=n` at this pin; an open item, see [Production configuration](#production-configuration-306) |
 | `CFG_EARLY_TA=y` | Early TAs, linked into `tee.bin` |
 | `EARLY_TA_PATHS=<fTPM TA's stripped ELF>` | The fTPM TA, UUID `bc50d971-d4c9-42c4-82cb-343fb7f37896`, as an early TA |
@@ -172,8 +173,9 @@ as before (see **TA signing key** above: early TAs only, `CFG_REE_FS_TA=n`). No 
 change. The ELE derives the hardware unique key on the board; that it does so is part of step (c).
 
 **`CFG_ENABLE_EMBEDDED_TESTS=n`.** Removes the core's internal test PTAs and the TA heap allocator test (the table
-above). `CFG_TA_MBEDTLS_SELF_TEST` (`mk/config.mk:774`, default `y`, not tied to this flag) still compiles mbedTLS's
-self-test functions into the TA library; nothing calls them at run time. Not changed here.
+above). `CFG_TA_MBEDTLS_SELF_TEST` (`mk/config.mk:774`, default `y`, not tied to this flag) compiled mbedTLS's
+self-test functions into the TA library, though nothing called them at run time. It is set to `n` with the hardening
+flags (#315), and the generated `conf.mk` shows `CFG_TA_MBEDTLS_SELF_TEST=n`.
 
 **`CFG_WITH_SOFTWARE_PRNG=y`, an open item.** The pinned tree has a hardware RNG driver for the i.MX 95: the ELE
 driver's `hw_get_random_bytes`, compiled when `CFG_WITH_SOFTWARE_PRNG=n`. It is not used, for two reasons:
@@ -192,25 +194,26 @@ fail-closed, but no reseeding from the ELE afterwards. Switching to the ELE runt
 for the `n` case (an OP-TEE patch or a later pin) and the Linux ELE driver's RNG use settled on the board.
 
 **The gate.** After the dev kit and the OP-TEE image are built, `scripts/secure-world-build.sh` reads each generated
-`conf.mk` and publishes nothing unless it shows `CFG_ENABLE_EMBEDDED_TESTS=n` and
-`CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`, and the NV selection's storage set, `TRUSTED_IMX95_FTPM_NV_CONF` of the inc:
+`conf.mk` and publishes nothing unless it shows `CFG_ENABLE_EMBEDDED_TESTS=n`,
+`CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n` and `CFG_TA_MBEDTLS_SELF_TEST=n`, and the NV selection's storage set, `TRUSTED_IMX95_FTPM_NV_CONF` of the inc:
 `CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y` for `reefs`,
 `CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n` for `rpmb`. A pin or platform default that
 changes one stops the build. For `reefs` it prints
-`secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y`;
+`secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y`;
 `build-info.txt` lists the hardening flags on its `optee-hardening:` line and the selection's flags on its `ftpm-nv:`
 line. `test/secure_world_build_test.sh` covers a passing `conf.mk` fixture per selection and fixtures with a test flag
 set to `y`, `CFG_INSECURE` or `CFG_REE_FS_INTEGRITY_RPMB` of the other selection, or `CFG_INSECURE` empty.
 
 **The platform image takes the same set.** The hardening flags (`CFG_TEE_CORE_DEBUG=n` to `CFG_WITH_SOFTWARE_PRNG=y` in
-the table above) and the gate's two flags are `TRUSTED_IMX95_OPTEE_HARDENING` and
+the table above) and the gate's three flags are `TRUSTED_IMX95_OPTEE_HARDENING` and
 `TRUSTED_IMX95_OPTEE_CONF_REQUIRED` in `platform-image/recipes-security/optee/optee-ftpm-flags.inc`, which the
 `optee-os` and `optee-os-tadevkit` bbappends require. The inc adds the first to `EXTRA_OEMAKE` and runs the gate on
 `${B}/conf.mk` after `do_compile`, so the image's OP-TEE stops on the same values. `scripts/secure-world-build.sh`
-reads both lines from the inc and stops if either lacks `CFG_ENABLE_EMBEDDED_TESTS=n` (the gate also
-`CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`) or carries `CFG_INSECURE`. The inc's gate also checks the selection's
+reads both lines from the inc and stops if either lacks `CFG_ENABLE_EMBEDDED_TESTS=n` or
+`CFG_TA_MBEDTLS_SELF_TEST=n` (the gate also `CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n`) or carries `CFG_INSECURE`. The inc's gate also checks the selection's
 `TRUSTED_IMX95_FTPM_NV_CONF` set, and the script stops if that set's `CFG_INSECURE` differs from its flag set's. `test/secure_world_build_test.sh` builds from a repository copy whose inc
-is edited; `test/platform_image_ftpm_test.sh` runs the inc's check on `conf.mk` fixtures. No bitbake parse or build
+is edited; `test/platform_image_ftpm_test.sh` and `test/platform_image_optee_flags_test.sh` run the inc's check on `conf.mk`
+fixtures. No bitbake parse or build
 has run with the inc.
 
 ## Reproducibility
@@ -249,15 +252,15 @@ below comes from two `make secure-world` runs on 2026-12-03, one per fTPM NV sel
 (`TRUSTED_IMX95_FTPM_NV=reefs` and `=rpmb`), with work and output directories outside the checkout. Each run printed
 `reproducible, two clean builds identical`, so builds 1 and 2 of a run share the hashes below. The generated
 `conf.mk` of both OP-TEE builds (`<work dir>/build-{1,2}/build/optee/conf.mk` and `optee-devkit/conf.mk`) reads
-`CFG_ENABLE_EMBEDDED_TESTS=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with
+`CFG_ENABLE_EMBEDDED_TESTS=n`, `CFG_TA_MBEDTLS_SELF_TEST=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with
 `CFG_REE_FS_INTEGRITY_RPMB=n` for `reefs`, `CFG_INSECURE=n` with `CFG_REE_FS_INTEGRITY_RPMB=y` for `rpmb`
 ([Production configuration](#production-configuration-306)). The BSP stays provisional as `bsp.lock` says (release
 `lf-6.18.37-2.1.0`).
 
 | fTPM NV | Builds | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
 |---|---|---|---|
-| `reefs` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `bad2b4ad8f7e15ffca5cfcdb3959ba783d6bdf3709bc3267ea297c6a357de17e` |
-| `rpmb` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `c9f5fe9e839de3344e44a294d43036afdb61d46710b8c832829eddaf821e0e84` |
+| `reefs` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `7999153665af6f6c045309ecf02d2746009e7548faaead0543bfe4ec28801a05` |
+| `rpmb` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `cf89c43453efc19483762336cdec88cf2152973bf48a7cd999eb63aee78d1406` |
 
 `bl31.bin` does not depend on the OP-TEE flags or the NV selection, so it is the same in both rows.
 
@@ -269,15 +272,15 @@ and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (the boot container's `tee.bin` and the image's OP-TEE select the same
 storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands. The table has
-one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_INSECURE` moved from the
-hardening set to the NV selections, with the runs above: the `reefs` `tee.bin` changed (`CFG_INSECURE=y`), and the
-`rpmb` one did not (the same flag values; only the order of the make arguments moved). The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
+one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_TA_MBEDTLS_SELF_TEST=n`
+joined the hardening set (#315), with the runs above: both `tee.bin` hashes changed, as the TA library no longer
+carries mbedTLS's self-test functions, and `bl31.bin` did not. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
 production flags (#299), are in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `621f0bd7170ddd08356da812e9462b66094ff08db1c3c9ed8a61907556ffb783`
+Build configuration digest: `9ec212d31ce69654922ed785dbdd46302962facb447dbc83925fcbecec65bbe1`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 
