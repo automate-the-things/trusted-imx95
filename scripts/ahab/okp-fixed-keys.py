@@ -5,7 +5,7 @@ Usage: python -I okp-fixed-keys.py <output directory>
 Writes, from fixed public labels only (nothing secret, nothing random):
   srk0.pem .. srk3.pem   P-384 test SRK private keys (PEM, unencrypted)
   srk0.pub .. srk3.pub   their public keys (PEM)
-  raw.bin                the 32-byte test key that key_import.bin wraps
+  raw.bin                the 32-byte test key that key_import.tlv wraps
   mksk.hex               the 32-byte test OEM_IMPORT_MK_SK, 64 hex digits
 
 Each value is HKDF-SHA256 (RFC 5869, zero 32-byte salt) of the public input
