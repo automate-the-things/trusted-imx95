@@ -30,6 +30,8 @@ pair() {
 		printf '{"@id":"_:C1","type":"CreationInfo","created":"2026-01-01T00:00:00Z"},'
 		printf '{"spdxId":"%s/sbom","type":"software_Sbom","rootElement":["%s/rootfs"],"creationInfo":"_:C1"},' "$ns" "$ns"
 		printf '{"spdxId":"%s/rootfs","type":"software_Package","name":"img","software_primaryPurpose":"archive","creationInfo":"_:C1"},' "$ns"
+		[ -z "${SRC_LOC:-}" ] ||
+			printf '{"spdxId":"%s/source/1","type":"software_Package","name":"src","software_downloadLocation":"%s","software_primaryPurpose":"source","creationInfo":"_:C1"},' "$ns" "$SRC_LOC"
 		printf '{"spdxId":"%s/build/rootfs","type":"build_Build","build_buildType":"https://example.invalid/bitbake/do_create_rootfs_spdx/rootfs","creationInfo":"_:C1"},' "$ns"
 		[ -n "${NO_ROOTFS:-}" ] ||
 			printf '{"spdxId":"%s/relationship/out","type":"LifecycleScopedRelationship","relationshipType":"hasOutput","scope":"build","from":"%s/build/rootfs","to":["%s/rootfs"],"creationInfo":"_:C1"},' "$ns" "$ns" "$ns"
@@ -66,6 +68,30 @@ check "manifest package missing from the SBOM fails" 1 "FAIL manifest-in-sbom: z
 pair "$T/ver" "$S" 'busybox|1.36.1-r0|1.35.0|MIT'
 one ver
 check "version mismatch fails with both versions" 1 "FAIL manifest-in-sbom: busybox: manifest version 1.36.1-r0, SBOM version 1.35.0"
+
+# A git recipe's PKGV is PV plus bitbake's revision string (AUTOINC as 0, the
+# first 10 characters of each SRCREV); the SBOM keeps PV and records the
+# commit in the source's download location (a real build's glibc).
+REV=e9517114acc77c0b8af9da6700107df16882b701
+SRC_LOC="git+https://example.invalid/glibc.git@$REV" pair "$T/gitpv" "$S" 'libc6|2.43+git0+e9517114ac-r1|2.43+git|LGPL-2.1-or-later'
+one gitpv
+check "PKGV with the revision of a recorded git commit passes" 0 "PASS manifest-in-sbom: 1 manifest packages" "SUMMARY sbom: PASS"
+
+SRC_LOC="git+https://example.invalid/glibc.git@$REV" pair "$T/gitpv2" "$S" 'libc6|2:2.43+git3+e9517114ac_e9517114ac-r1|2.43+git|LGPL-2.1-or-later'
+one gitpv2
+check "epoch, a PR-server count and two revisions pass" 0 "PASS manifest-in-sbom: 1 manifest packages" "SUMMARY sbom: PASS"
+
+SRC_LOC="git+https://example.invalid/glibc.git@$REV" pair "$T/gitbad" "$S" 'libc6|2.43+git0+0123456789-r1|2.43+git|LGPL-2.1-or-later'
+one gitbad
+check "a revision no recorded git commit starts with fails" 1 "FAIL manifest-in-sbom: libc6: manifest version 2.43+git0+0123456789-r1, SBOM version 2.43+git" "SUMMARY sbom: FAIL"
+
+pair "$T/gitnosrc" "$S" 'libc6|2.43+git0+e9517114ac-r1|2.43+git|LGPL-2.1-or-later'
+one gitnosrc
+check "a revision with no git source in the SBOM fails" 1 "FAIL manifest-in-sbom: libc6: manifest version 2.43+git0+e9517114ac-r1" "SUMMARY sbom: FAIL"
+
+SRC_LOC="git+https://example.invalid/glibc.git@$REV" pair "$T/gitnoplus" "$S" 'zlib|1.3e9517114ac-r1|1.3|Zlib' 'libc6|2.44+git0+e9517114ac-r1|2.43+git|LGPL-2.1-or-later'
+one gitnoplus
+check "a PV with no + takes no suffix, and another PV fails" 1 "FAIL manifest-in-sbom: libc6: manifest version 2.44+git0+e9517114ac-r1" "FAIL manifest-in-sbom: zlib: manifest version 1.3e9517114ac-r1" "SUMMARY sbom: FAIL"
 
 pair "$T/extra" "$S" 'busybox|1.36.1-r0|1.36.1|MIT' 'strace|-|6.9|LGPL-2.1-or-later'
 one extra

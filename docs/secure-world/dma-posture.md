@@ -29,7 +29,7 @@ error or an input it cannot read (a missing file, a property whose length is not
 cells, a dangling `iommus` phandle, a target without `#iommu-cells`, a malformed `iommu-map` or a kernel
 config line it cannot parse).
 
-### 2.1 Device tree (`--dt-dir`)
+### 2.1 Device tree (`--dt-dir` or `--dtb`)
 
 | Check | Rule | What a PASS proves |
 |---|---|---|
@@ -98,8 +98,13 @@ scripts/dma-posture-check.py --dt-dir dt/base --cmdline cmdline --kconfig kernel
 `/proc/cmdline` is the command line the kernel used; `/chosen/bootargs` in the captured tree is the same
 string as the boot loader passed it. No board step runs in this slice.
 
-A flattened `.dtb` is not read yet. `--dtb` follows after the `dtb-secure-window` row lands, reusing that
-row's standard-library FDT parser rather than a second one.
+A flattened `.dtb` (FDT version 17) is read with `--dtb FILE` in place of `--dt-dir`, through the FDT parser of
+`scripts/dtb-secure-window-check.py`. A blob carries `/chosen/bootargs` only when the device tree source sets it;
+without it, and without `--cmdline`, the command line is not checked.
+
+```sh
+scripts/dma-posture-check.py --dtb <board>.dtb --kconfig <kernel-build-dir>/.config
+```
 
 ## 4. The real read, 2026-12-01
 
@@ -159,12 +164,65 @@ which it requires, `meta-imx-bsp/recipes-bsp/u-boot/` and `meta-imx-sdk/recipes-
 kernel argument (no `APPEND`, `bootargs` or IOMMU setting). The command line then comes from U-Boot's
 board environment in uboot-imx, which was not read; a captured `/proc/cmdline` answers it.
 
-**A built `.config`.** None was available on the node this read ran on; the checker has not yet run on
-a real kernel configuration.
+### 4.1 The first run on a resolved `.config` and built blobs, 2026-12-04
+
+**Inputs.** `make platform-image-kernel-resolve` resolved the image's kernel fragments on the `kernel_defconfig` of
+`platform-image/manifest.lock` at linux-imx `6e694eda40aabd6671fca82b5416dbd76beeebb9` (the commit above) with the
+toolchain of `secure-world/bsp.lock`: 89 symbols kept, none dropped. The resolved `.config` has SHA-256
+`681d911eb66a53bf58e00971d2cab1a17233e5d6a924fb5fb1018674211da4fa`. The blobs were built from the same tree and the
+same resolved `.config`'s build directory, with the kernel's own dtc (DTC 1.7.2-g52f07dcc, built from
+`scripts/dtc` of that tree) and the host compiler's preprocessor:
+
+```sh
+make platform-image-kernel-resolve
+make -C <work>/linux ARCH=arm64 CROSS_COMPILE=aarch64-none-linux-gnu- O=<work>/build freescale/imx95-19x19-frdm-pro.dtb
+scripts/dma-posture-check.py --dtb <work>/build/arch/arm64/boot/dts/freescale/imx95-19x19-frdm-pro.dtb --kconfig <work>/build/.config
+```
+
+`<work>` is `$XDG_CACHE_HOME/trusted-imx95/kernel-resolve/work` (`~/.cache` when unset). Every `imx95-19x19-frdm-pro*.dtb`
+that `Makefile` lists was built the same way (the target name is the blob's name under `freescale/`) and checked with
+this script and with `scripts/dtb-secure-window-check.py --dtb` (results in
+[linux-reservations.md](linux-reservations.md#real-run-on-the-built-blobs-2026-12-04)). Rebuilding the base blob gave
+the same hash.
+
+**Kernel configuration, alone and with every blob: PASS.** `CONFIG_IOMMU_SUPPORT=y`, `CONFIG_ARM_SMMU_V3=y`,
+`CONFIG_IOMMU_DEFAULT_PASSTHROUGH` not set, `CONFIG_IOMMU_DEFAULT_DMA_STRICT=y`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY` and
+`CONFIG_DMA_RESTRICTED_POOL` not set; `dma-strict` holds on the config default. This confirms the defconfig read of
+this section. No blob sets `/chosen/bootargs`, so the command line is still not checked; U-Boot's environment
+supplies it.
+
+**Device tree, `imx95-19x19-frdm-pro.dtb`** (SHA-256 `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982`):
+the SMMU, both PCIe hosts, the NETC bus, `ethernet@0,0` and `ethernet@8,0` (the two 1 GbE ports) and both USB
+controllers PASS, as read from the sources above. One FAIL, `dt-master` on the NETC bus: requester ID `0x8` of
+`rcec@1,0` is in no `iommu-map` entry. The node is a root complex event collector (`reg = <0x800 ...>`, no
+`compatible`, one interrupt) that the SoC file lists under `netc_bus0`; the map's eight entries cover device 0, 2, 4, 8,
+16, 18, 20 and 24, function 0, and not device 1. The checker's rule fails any enabled listed function outside the
+master classes whose requester ID the map misses; the rule is not relaxed here. Whether an event collector issues
+any DMA is not read, so the FAIL is an open finding for the SoC's device tree, not a confirmed gap.
+
+| Blob | SHA-256 | `dma-posture-check.py` |
+|---|---|---|
+| `imx95-19x19-frdm-pro` | `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982` | FAIL: the event collector only |
+| `-adv7535` | `dd9384d49c48e5f140bb81899da163a73fa67c1f892e482f5bf1d70bc3edb877` | same one FAIL |
+| `-aqr113c` | `e860a67739fa141783ed116bf23f3f3d98fd0689ce10f574e5a997f93b39dc24` | same one FAIL; `enetc_port2` is routed by the NETC bus's map, no IOMMU property of its own |
+| `-aud-hat` | `386428e83444fb06f45dafad8b25f874d4b8f86aae799c85545537721cc73d05` | same one FAIL |
+| `-dual-os08a20-isp` | `b6a03946408ed26d91dff5c6e0d2b7baa17472937edfdd70ae8f57294f52f60b` | same one FAIL |
+| `-expio` | `65157651c20ed348860dd8c56a8fa2cb3356fe888892ace8178b66b4cce9fbda` | same one FAIL |
+| `-inmate` | `df17f914cbdb5a368f372a9fa42b7a763ec830873e41c140b45d67ebee8ff38f` | FAIL `dt-smmu`: no SMMU node (a Jailhouse guest cell's tree) |
+| `-lt9611uxc` | `c15eac1748d1beae7d5049e223254307d2e6f3bfb3a6eb85dfb9ece5bc717473` | same one FAIL |
+| `-neutron` | `edaf69c7ab1701543d7a0832eae8e206e1f2ea3faea3d92a63ed5c625bf742c8` | same one FAIL |
+| `-os08a20-combo-isp` | `d12211dbc1c9dc93c6fc58661b10aee70cbb30a4e5b5f816f907d449a898c3a5` | same one FAIL |
+| `-os08a20-isp` | `c8b38a6b1be8849b400b0e1eba7e1086b3dc7fd2ef435b73cc8d467ed90aa642` | same one FAIL |
+| `-ox03c10-dual` | `5316f03379f3b5c70fd2ad1e9235fa6e989386d94061824e98b2c16976e9f126` | same one FAIL |
+| `-ox03c10-isp` | `f1e973794756867ec7add2f1c93d1c9f47f9f2e29439176b7a8bdbf860e3fef6` | same one FAIL |
+| `-root` | `a1df1eebebc3c65d4e1f4415405bcc7f23da54f6ccbe7afed6c397e52dbacf00` | FAIL `dt-smmu` (disabled) and every master behind it: 18 FAIL lines |
+| `-waveshare-7inch-c-panel` | `94cd1741e8958f80ae2f683b9884a6112524ae848f0c530db7694de35af62a8c` | same one FAIL |
+
+The `-root` result confirms the overlay read above: `imx95-jailhouse-root.dtso` disables the SMMU in the built
+blob. Which blob the board boots is still to be confirmed on a captured live tree.
 
 ## 5. Not covered here
 
-- `--dtb`, after the `dtb-secure-window` row.
 - The board step: capturing `/sys/firmware/devicetree/base`, `/proc/cmdline` and the kernel config
   from a booted image and running the checker on them.
 - Layer 1 (the TRDC) and the System Manager's grants, which `scripts/sm-grants-check.sh` covers.

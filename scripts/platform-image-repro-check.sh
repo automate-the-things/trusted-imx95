@@ -128,10 +128,26 @@ for rel in "optee-ftpm/$TA_UUID.stripped.elf" tee.bin Image; do
 	cmp_file "$rel" "$A/$rel" "$B/$rel"
 done
 
-# The board's .dtb files: the names found on either side.
+# The board's .dtb files: the names found on either side. A name that ends in a 14-digit date
+# ("...-<YYYYMMDDhhmmss>.dtb") is that build's dated copy (OE-core kernel-artifact-names.bbclass:
+# IMAGE_VERSION_SUFFIX, "-${DATETIME}"), so it never names the same file in both builds; it is
+# compared through the undated names that link to it, and a dated copy that no undated name in its
+# own directory resolves to fails.
 shopt -s nullglob
 dtbs=()
-for f in "$A"/imx95-19x19-frdm-pro*.dtb "$B"/imx95-19x19-frdm-pro*.dtb; do dtbs+=("${f##*/}"); done
+dated=()
+for f in "$A"/imx95-19x19-frdm-pro*.dtb "$B"/imx95-19x19-frdm-pro*.dtb; do
+	if [[ ${f##*/} =~ -[0-9]{14}\.dtb$ ]]; then dated+=("$f"); else dtbs+=("${f##*/}"); fi
+done
+for f in "${dated[@]}"; do
+	r=$(readlink -f "$f")
+	linked=0
+	for g in "${f%/*}"/imx95-19x19-frdm-pro*.dtb; do
+		[[ ${g##*/} =~ -[0-9]{14}\.dtb$ ]] && continue
+		if [ "$(readlink -f "$g")" = "$r" ]; then linked=1; break; fi
+	done
+	[ "$linked" -eq 1 ] || bad "${f##*/}: a dated copy no undated .dtb name links to ($f)"
+done
 if [ "${#dtbs[@]}" -eq 0 ]; then
 	bad "imx95-19x19-frdm-pro*.dtb: none on either side"
 else
