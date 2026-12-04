@@ -378,7 +378,7 @@ expect "docs/ftpm/build.md names the reefs value" has "$doc" '`reefs`'
 expect "docs/ftpm/build.md names the rpmb value" has "$doc" '`rpmb`'
 expect "docs/ftpm/build.md ties the selector to the design's question 1" has "$doc" '[question 1](README.md#open-questions-for-the-owner)'
 # shellcheck disable=SC2016 # markdown backticks, literal
-expect "docs/ftpm/build.md says no Yocto build used rpmb" has "$doc" 'no Yocto build parsed or built the image with `rpmb`'
+expect "docs/ftpm/build.md says the Yocto parse took rpmb and no Yocto build used it" has "$doc" 'the Yocto parse took `rpmb`, but no Yocto build built the image with `rpmb`'
 # The image parse takes the selector (issue #378): the script passes it through,
 # checks the recipe's value, and the parse under rpmb skips the debug image.
 pdoc=$ROOT/docs/ftpm/rpmb-parse.md
