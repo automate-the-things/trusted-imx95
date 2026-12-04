@@ -119,7 +119,28 @@ Verdict:
   window, so the check FAILs the `pool` rule on this tree and WARNs the `coverage` rule in the built stage.
 - `0x8B000000`: nothing in the tree reserves or references it. There is no V2X or ISP buffer there. The ISP
   firmware region is on-chip RAM at `0x4AF80000`.
-- No `dtc` and no built `imx95-19x19-frdm-pro*.dtb` were available, so the checker has not run on the real blob.
+- The checker's run on the built blobs is in the next section.
 - Restricting the CMA `alloc-ranges` to above the window (for example from `0x8E000000`), or adding a `no-map`
   window node, is a device tree change for a separate reviewed row. This read changed no lock and no System Manager
   patch.
+
+## Real run on the built blobs, 2026-12-04
+
+The blobs are the `imx95-19x19-frdm-pro*.dtb` that linux-imx `6e694eda40aabd6671fca82b5416dbd76beeebb9` builds with
+its own dtc (DTC 1.7.2-g52f07dcc) in the build directory of `make platform-image-kernel-resolve`; the commands and
+every blob's SHA-256 are in [dma-posture.md](dma-posture.md#41-the-first-run-on-a-resolved-config-and-built-blobs-2026-12-04).
+The check ran as `scripts/dtb-secure-window-check.py --dtb <blob>`, stage `built`, lock `secure-world/bsp.lock`.
+
+- `imx95-19x19-frdm-pro.dtb` (SHA-256 `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982`): exit 1,
+  `SUMMARY dtb-secure-window: FAIL`. The `pool` rule FAILs on `/reserved-memory/linux,cma`
+  (`0x80000000`-`0xFEFFFFFF`, dynamic, mapped: it may be placed in the window); the `coverage` rule WARNs that no
+  `no-map` node covers `0x8A000000`-`0x8DFFFFFF`. Every `device` line PASSes: the M7 vring and buffer regions
+  (`0x88000000`-`0x8811FFFF`, `0x88220000`), the enclave region (`0xA4120000`) and the ISP's on-chip RAM
+  (`0x4AF80000`) lie outside the window. An INFO line notes the CMA pool may also reach the V2X window
+  `0x8B000000`-`0x8BFFFFFF`. This is the verdict the source read above predicted.
+- The 12 other blobs of the board's overlay list, except `-root` and `-inmate`, give the same two lines and the
+  same verdict.
+- `-root` gives the same two lines, with the CMA `alloc-ranges` ending at `0xEFFFFFFF`.
+- `-inmate` has no `/memory` node and no CMA pool; exit 0, with WARNs for the missing memory and the uncovered window.
+
+The checker needed no change to read these blobs. Restricting the CMA `alloc-ranges` stays a separate device tree row.
