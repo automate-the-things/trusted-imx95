@@ -3670,7 +3670,9 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: bridge
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check DEPS_RELEASES_DIR=.deps-releases
+        # The image inherits no runner variable: the event goes on make's command line, so a "could not check"
+        # warns on a pull request as the fetch step above does (#178). No token enters the image.
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check DEPS_RELEASES_DIR=.deps-releases GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}"
 
       - name: Tear down
         if: always()
