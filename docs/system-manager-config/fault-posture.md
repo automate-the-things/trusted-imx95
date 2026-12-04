@@ -7,7 +7,7 @@ board configuration this repository builds and sets each fault reaction,
 watchdog owner and safety type beside the closing values
 that `scripts/sm-fault-posture-check.py` holds as the
 secure setting. It changes no reaction and no patch, and it decides none of
-the owner's questions (survey section 10 stays the owner's). Nothing was
+the owner questions: questions 241 to 247 in [owner-questions.md](../owner-questions.md) stay open. Nothing was
 built, flashed or run on a board.
 
 The checker is `scripts/sm-fault-posture-check.py` (python3, stdlib only,
@@ -78,10 +78,10 @@ secure setting; INFO rows have none. Line numbers are of the patched file.
 
 | Verdict | Item | Got | Closing value | Source | Survey |
 |---------|------|-----|---------------|--------|--------|
-| CLOSED | `FAULT_M7_LOCKUP` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:430 | §7, §10 Q1 |
-| CLOSED | `FAULT_M7_RESET` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:431 | §7, §10 Q1 |
-| CLOSED | `FAULT_WDOG5` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:434 | §7, §10 Q1 |
-| CLOSED | `FAULT_SW1` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:433 | §7, §10 Q1 |
+| CLOSED | `FAULT_M7_LOCKUP` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:430 | §7, question 241 |
+| CLOSED | `FAULT_M7_RESET` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:431 | §7, question 241 |
+| CLOSED | `FAULT_WDOG5` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:434 | §7, question 241 |
+| CLOSED | `FAULT_SW1` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:433 | §7, question 241 |
 | CLOSED | `FAULT_DRAM` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:334 | §5.3, §7 |
 | OPEN | `FAULT_MAIN_NOC` | absent | `sys_reset` | no line | §5.3, §7 |
 | OPEN | `FAULT_MEGA_NOC` | absent | `sys_reset` | no line | §5.3, §7 |
@@ -90,8 +90,8 @@ secure setting; INFO rows have none. Line numbers are of the patched file.
 | INFO | LM0 "SM" safety type | `feenv` | none | mx95frdm-pro.cfg:115 | §3, §7 |
 | INFO | LM1 "M7" safety type | `seenv` | none | mx95frdm-pro.cfg:340 | §3, §7 |
 | INFO | LM2 "AP" safety type | `nseenv` (no `safe=`, the default) | none | mx95frdm-pro.cfg:440 | §3, §7 |
-| CLOSED | `FAULT_WDOG3` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:542 | §7, §10 Q2 |
-| CLOSED | `FAULT_WDOG4` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:543 | §7, §10 Q2 |
+| CLOSED | `FAULT_WDOG3` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:542 | §7, question 242 |
+| CLOSED | `FAULT_WDOG4` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:543 | §7, question 242 |
 | INFO | WDOG1 owner | LM0 "SM" | none | mx95frdm-pro.cfg:281 | §4 |
 | INFO | WDOG2 owner | LM0 "SM" | none | mx95frdm-pro.cfg:282 | §4 |
 | INFO | WDOG3 owner | LM2 "AP" | none | mx95frdm-pro.cfg:887 | §4 |

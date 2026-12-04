@@ -96,12 +96,12 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   ([build.md](build.md#build-system-choices)). A container built without the enclave firmware (the `_no_ahabfw`
   targets) is for development only.
 - The Cortex-M7 image sits inside the signed boot container, so that AHAB checks it before it runs.
-- The product U-Boot verifies what it loads: AHAB container checks and FIT signature checks are built in, and its
-  environment is either fixed at build time or signed. A writable environment that can change the boot command is
-  not a production setting. A check that an environment variable can switch off is not trusted.
-- The product U-Boot carries no fastboot, serial-download, fuse or storage-write commands. `uuu` and fastboot are
-  factory and development paths only.
-- The kernel image, device tree and initramfs are signed as a FIT configuration, not as single images. The dm-verity
+- The product U-Boot verifies what it loads with AHAB container checks. Its stored U-Boot environment is open, owner
+  question 70 (see also 129); its U-Boot command prompt is open, owner question 71; the boot paths and commands it
+  keeps are open, owner question 72 (see also 169); all in [owner-questions.md](../owner-questions.md). Whatever is chosen, a check that
+  an environment variable can switch off is not trusted.
+- The kernel authentication method is open, owner question 69. The candidate here signs the kernel image, device
+  tree and initramfs as a FIT configuration, not as single images. The dm-verity
   root hash for the root file system comes from that signed configuration. Both are **unresolved** today (see
   [Trust boundaries](#trust-boundaries)).
 - A board that boots while OEM open is not proof that its signatures are correct: an OEM-open boot continues past an

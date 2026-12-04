@@ -204,11 +204,12 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 
 ### Product U-Boot
 
-- The closed build has no stored or writable environment, no command line, and a boot command that runs only the
-  authenticated path, with no scan of arbitrary media. Legacy image formats are off, FIT signature checks are on and
-  FIT configurations are signed, with the FIT key held in an HSM.
-- The closed build carries no fuse, life-cycle close, serial-download, USB mass-storage or DFU command. Appending
-  boot arguments is a debug-build setting only; the kernel command line comes only from authenticated data.
+- The closed build's U-Boot settings are open owner questions in [owner-questions.md](../owner-questions.md): the stored U-Boot
+  environment is open, owner question 70; the U-Boot command prompt is open, owner question 71; the boot paths and
+  commands it keeps are open, owner question 72; the kernel authentication method is open, owner question 69.
+  [uboot-posture.md](uboot-posture.md) measures the pinned build against candidate closing values without choosing
+  them.
+- Appending boot arguments is off in the pinned build; the kernel command line comes only from authenticated data.
 - Every authentication failure ends in a halt or a reset, never a shell. The tamper cases are run against the closed
   build before release.
 - Until a device-side floor exists for the kernel stage, its rollback floor and revocation are checked on the host.

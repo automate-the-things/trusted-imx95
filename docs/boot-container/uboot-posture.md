@@ -3,8 +3,9 @@
 Row: `boot-container` ([SPEC.md](../SPEC.md)). Issues #313 and #376.
 
 Status: measured, report only. Nothing here changes U-Boot's configuration, patches
-or recipe, and nothing was run on a board. The owner's questions on the stored
-environment and the U-Boot prompt stay open; this page measures where the
+or recipe, and nothing was run on a board. The stored U-Boot environment is
+open, owner question 70, and the U-Boot prompt is open, owner question 71
+([owner-questions.md](../owner-questions.md)); this page measures where the
 pinned build stands against the closing values `scripts/uboot-posture-check.py`
 lists, and it does not choose them.
 
@@ -53,34 +54,34 @@ U-Boot itself was not built.
 1 with `--strict`). The checker printed no WARN line: every `#ifdef` in the
 environment resolved against the `.config`, and the one `#include` was read.
 
-| Item | Got | Closing value | Section | Owner Q | State |
+| Item | Got | Closing value | Section | Owner question | State |
 | --- | --- | --- | --- | --- | --- |
-| `ENV_IS_IN_*` | `ENV_IS_IN_MMC` | none (`ENV_IS_NOWHERE` only) | §5.1 | Q2 | OPEN |
-| `ENV_WRITEABLE_LIST` | n | y | §5.1 | Q2 | OPEN |
-| `ENV_FLAGS_LIST_STATIC` | unset | non-empty | §5.1 | Q2 | OPEN |
-| `ENV_APPEND` | n | y | §5.1 | Q2 | OPEN |
-| `ENV_ACCESS_IGNORE_FORCE` | n | y | §5.1 | Q2 | OPEN |
-| `ENV_OVERWRITE` | y | n | §5.1 | Q2 | OPEN |
-| `APPEND_BOOTARGS` | n | n | §5.1 | Q1 | CLOSED |
-| `CMDLINE` | y | n | §5.2 | Q3 | OPEN |
-| `BOOTDELAY` | 2 | -2 | §5.2 | Q3 | OPEN |
-| `AUTOBOOT_KEYED` + `AUTOBOOT_ENCRYPTION` | n+n | y+y | §5.2 | Q3 | OPEN |
-| `SILENT_CONSOLE` or `DISABLE_CONSOLE` | n+n | one y | §5.2 | Q3 | OPEN |
-| `BOOTCOMMAND` | `"bootflow scan -l; run bsp_bootcmd"` | authenticated path only | §5.3 | Q4 | OPEN |
-| `BOOTMETH_EXTLINUX` | y | n | §5.3 | Q4 | OPEN |
-| `BOOTMETH_EFILOADER` | y | n | §5.3 | Q4 | OPEN |
-| `BOOTMETH_SCRIPT` | y | n | §5.3 | Q4 | OPEN |
-| `LEGACY_IMAGE_FORMAT` | y | n | §5.3 | Q4 | OPEN |
-| `CMD_FASTBOOT` | y | n | §5.3 | Q4 | OPEN |
-| `CMD_USB_SDP` | y | n | §5.3 | Q4 | OPEN |
-| `CMD_USB_MASS_STORAGE` | y | n | §5.3 | Q4 | OPEN |
-| `CMD_DFU` | y | n | §5.3 | Q4 | OPEN |
-| `CMD_FUSE` | y | n | §5.3 | Q4 | OPEN |
-| `CMD_MEMORY` | y | n | §5.3 | Q4 | OPEN |
-| `CMD_GO` | y | n | §5.3 | Q4 | OPEN |
-| `env:sec_boot` | no | yes | §5.1 | Q2 | OPEN |
-| `env:bootcmd-order` | `bootflow-first(CONFIG_BOOTCOMMAND)` | AHAB path first | §5.3 | Q4 | OPEN |
-| `env:raw-boot` | `boot_os`, `bootcmd_mfg`, `fb_cmd`, `mmcboot`, `netboot`, `xenboot_common` | none | §5.3 | Q4 | OPEN |
+| `ENV_IS_IN_*` | `ENV_IS_IN_MMC` | none (`ENV_IS_NOWHERE` only) | §5.1 | 70 | OPEN |
+| `ENV_WRITEABLE_LIST` | n | y | §5.1 | 70 | OPEN |
+| `ENV_FLAGS_LIST_STATIC` | unset | non-empty | §5.1 | 70 | OPEN |
+| `ENV_APPEND` | n | y | §5.1 | 70 | OPEN |
+| `ENV_ACCESS_IGNORE_FORCE` | n | y | §5.1 | 70 | OPEN |
+| `ENV_OVERWRITE` | y | n | §5.1 | 70 | OPEN |
+| `APPEND_BOOTARGS` | n | n | §5.1 | 69 | CLOSED |
+| `CMDLINE` | y | n | §5.2 | 71 | OPEN |
+| `BOOTDELAY` | 2 | -2 | §5.2 | 71 | OPEN |
+| `AUTOBOOT_KEYED` + `AUTOBOOT_ENCRYPTION` | n+n | y+y | §5.2 | 71 | OPEN |
+| `SILENT_CONSOLE` or `DISABLE_CONSOLE` | n+n | one y | §5.2 | 71 | OPEN |
+| `BOOTCOMMAND` | `"bootflow scan -l; run bsp_bootcmd"` | authenticated path only | §5.3 | 72 | OPEN |
+| `BOOTMETH_EXTLINUX` | y | n | §5.3 | 72 | OPEN |
+| `BOOTMETH_EFILOADER` | y | n | §5.3 | 72 | OPEN |
+| `BOOTMETH_SCRIPT` | y | n | §5.3 | 72 | OPEN |
+| `LEGACY_IMAGE_FORMAT` | y | n | §5.3 | 72 | OPEN |
+| `CMD_FASTBOOT` | y | n | §5.3 | 72 | OPEN |
+| `CMD_USB_SDP` | y | n | §5.3 | 72 | OPEN |
+| `CMD_USB_MASS_STORAGE` | y | n | §5.3 | 72 | OPEN |
+| `CMD_DFU` | y | n | §5.3 | 72 | OPEN |
+| `CMD_FUSE` | y | n | §5.3 | 72 | OPEN |
+| `CMD_MEMORY` | y | n | §5.3 | 72 | OPEN |
+| `CMD_GO` | y | n | §5.3 | 72 | OPEN |
+| `env:sec_boot` | no | yes | §5.1 | 70 | OPEN |
+| `env:bootcmd-order` | `bootflow-first(CONFIG_BOOTCOMMAND)` | AHAB path first | §5.3 | 72 | OPEN |
+| `env:raw-boot` | `boot_os`, `bootcmd_mfg`, `fb_cmd`, `mmcboot`, `netboot`, `xenboot_common` | none | §5.3 | 72 | OPEN |
 
 What the three environment items rest on:
 
