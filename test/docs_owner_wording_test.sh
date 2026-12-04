@@ -53,6 +53,18 @@ need docs/secure-world/build.md "the owner has not chosen the BSP baseline (#14)
 need docs/system-manager-config/architecture.md "stays proposed, pending owner approval (#13)."
 need docs/threat-model.md "owner decision 241, approved)."
 
+# docs/owner-questions.md: "no page treats an option below as settled". A
+# Security constraints line that states an open question's recommendation
+# keeps its mark; dropping one turns the recommendation into a decision.
+need docs/boot-container/architecture.md "Proposed, pending owner questions 27 and 28: the first release signs and does not encrypt"
+need docs/boot-container/architecture.md "Proposed, pending owner questions 1 and 3: it is a security epoch, raised only for a security fix"
+need docs/boot-container/architecture.md "Proposed, pending owner question 44: loading the M7 from Linux (remoteproc) or from a U-Boot command is rejected"
+need docs/boot-container/architecture.md "Proposed, pending owner questions 2, 25 and 39: commits come from an owner-approved release step, are never scripted or automatic"
+need docs/secure-key-handling/architecture.md "Reprovisioning a board is a wipe, not a migration (proposed, pending owner question 219)."
+need docs/secure-key-handling/architecture.md "nothing that feeds the derivation changes after the key is written (proposed, pending owner question 231)."
+need docs/system-manager-config/architecture.md "stopped, suspended or not yet started (proposed, pending owner question 43)."
+need docs/system-manager-config/architecture.md "No power-down of a mix whose enclave behaviour across it is unconfirmed (proposed, pending owner question 249)."
+
 # Comments that carry an owner approval or decision.
 need platform-image/conf/local.conf.template "# The owner accepted NXP's EULA for this project's builds on 2026-11-24 (#14)."
 need platform-image/recipes-security/enclave-access/enclave-access.bb "for the xkmsd group (proposed, pending owner approval)\""

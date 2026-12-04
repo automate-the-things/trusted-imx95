@@ -139,7 +139,7 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 - Zeroisation ends only the board's copy of an importable key; after a tamper event, custody revokes or rotates that
   key as well.
 - Data whose loss is not acceptable is never sealed only to a key bound to one device.
-- Reprovisioning a board is a wipe, not a migration.
+- Reprovisioning a board is a wipe, not a migration (proposed, pending owner question 219).
 
 ### Randomness
 
@@ -161,7 +161,7 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
   once the device is in its final security state: the platform hook that refuses key programming earlier stays in
   place (proposed, pending owner questions 229 and 230).
 - The hardware unique key the RPMB key derives from must be secret and stable; nothing that feeds the derivation
-  changes after the key is written.
+  changes after the key is written (proposed, pending owner question 231).
 - U-Boot never writes RPMB directly. RPMB is not shared between OP-TEE and any other writer, such as a boot-time
   rollback index, until a shared layout is validated (proposed, pending owner questions 232 and 235).
 - No RPMB key is written on a development board.
