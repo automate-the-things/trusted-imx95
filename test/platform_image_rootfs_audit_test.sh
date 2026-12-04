@@ -251,6 +251,29 @@ for mut in muts:
               b"OnFailure=rescue.service \\\n  xkmsd.service\n[Service]\nExecStart=/bin/true\n")
         elif arg == "trigger":
             f("usr/lib/systemd/system/xkmsd.socket", b"[Socket]\nListenStream=/run/xkms.sock\n")
+        elif arg == "spec-prefix":
+            f("etc/systemd/system/xkmsd.target", b"[Unit]\nDescription=x\nWants=%p.service\n")
+        elif arg == "spec-dropin":
+            d("etc/systemd/system/xkmsd.path.d")
+            f("etc/systemd/system/xkmsd.path.d/unit.conf", b"[Path]\nUnit=%N.service\n")
+        elif arg == "spec-alias":
+            f("usr/lib/systemd/system/helper.target", b"[Unit]\nRequires=%Nd.service\n")
+            ln("etc/systemd/system/xkms.target", "/usr/lib/systemd/system/helper.target")
+        elif arg == "spec-template":
+            f("usr/lib/systemd/system/pull@.service", b"[Unit]\nRequires=%i.service\n"
+              b"[Service]\nExecStart=/bin/true\n")
+        elif arg == "spec-host":
+            f("etc/systemd/system/helper.service", b"[Unit]\nWants=xkms%H.service\n"
+              b"[Service]\nExecStart=/bin/true\n")
+        elif arg == "spec-shared":
+            d("etc/systemd/system/target.d")
+            f("etc/systemd/system/target.d/pull.conf", b"[Unit]\nWants=%p.service\n")
+        elif arg == "spec-benign":
+            f("usr/lib/systemd/system/check@.service", b"[Unit]\nBindsTo=%i.device\nAfter=%i.device\n"
+              b"[Service]\nExecStart=/bin/true\n")
+            f("etc/systemd/system/other.target", b"[Unit]\nWants=%p-helper.service xkmsd%%.service %j.socket\n")
+            d("etc/systemd/system/xkmsd-.service.d")
+            f("etc/systemd/system/xkmsd-.service.d/10-x.conf", b"[Unit]\nWants=%H.timer\n")
         elif arg == "preset-enable":
             d("etc/systemd/system-preset")
             f("etc/systemd/system-preset/50-local.preset", b"# local\nenable xkms*\n")
@@ -663,6 +686,33 @@ mk enable-trigger.tar enable-path=trigger
 audit --tar "$TMP_ROOT/enable-trigger.tar"
 check "a socket unit of xkmsd.service's name fails" 1 \
 	"FAIL units: xkmsd.service may be started: /usr/lib/systemd/system/xkmsd.socket activates the service of its name$DIS"
+mk enable-spec-prefix.tar enable-path=spec-prefix
+audit --tar "$TMP_ROOT/enable-spec-prefix.tar"
+check "a unit whose Wants=%p.service expands to xkmsd.service fails" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/xkmsd.target line 3: [Unit] Wants= %p.service names it (xkmsd.service)$DIS"
+mk enable-spec-dropin.tar enable-path=spec-dropin
+audit --tar "$TMP_ROOT/enable-spec-dropin.tar"
+check "a drop-in whose Unit=%N.service expands in its directory's unit fails" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/xkmsd.path.d/unit.conf line 2: [Path] Unit= %N.service names it (xkmsd.service)$DIS"
+mk enable-spec-alias.tar enable-path=spec-alias
+audit --tar "$TMP_ROOT/enable-spec-alias.tar"
+check "a specifier expands under the alias name a unit file is linked as" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/xkms.target line 2: [Unit] Requires= %Nd.service names it (xkmsd.service)$DIS"
+mk enable-spec-template.tar enable-path=spec-template
+audit --tar "$TMP_ROOT/enable-spec-template.tar"
+check "a template's Requires=%i.service is unknown and fails closed" 1 \
+	"FAIL units: xkmsd.service may be started: /usr/lib/systemd/system/pull@.service line 2: [Unit] Requires= %i.service holds a specifier the audit does not expand: what it starts is unknown$DIS"
+mk enable-spec-host.tar enable-path=spec-host
+audit --tar "$TMP_ROOT/enable-spec-host.tar"
+check "a host specifier that may complete xkmsd.service fails closed" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/helper.service line 2: [Unit] Wants= xkms%H.service holds a specifier the audit does not expand: what it starts is unknown$DIS"
+mk enable-spec-shared.tar enable-path=spec-shared
+audit --tar "$TMP_ROOT/enable-spec-shared.tar"
+check "a name specifier in a type-wide drop-in fails closed" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/target.d/pull.conf line 2: [Unit] Wants= %p.service holds a specifier the audit does not expand"
+mk enable-spec-benign.tar enable-path=spec-benign
+audit --tar "$TMP_ROOT/enable-spec-benign.tar" --repo "$ROOT"
+check "specifiers that cannot name xkmsd.service pass" 0 "PASS units:" "SUMMARY rootfs-audit: PASS"
 mk enable-preset.tar enable-path=preset-enable
 audit --tar "$TMP_ROOT/enable-preset.tar"
 check "a preset enabling xkmsd.service fails" 1 \
