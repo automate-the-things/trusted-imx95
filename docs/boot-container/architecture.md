@@ -75,7 +75,7 @@ These are this project's design constraints for the boot container, not vendor s
 met yet, it says so; an unmet constraint is an open finding, never a waived one. The platform image's boot-chain,
 update and irreversible-step constraints are in
 [platform-image/architecture.md](../platform-image/architecture.md#security-constraints); the secure world's debug and
-rollback constraints are in [secure-world/architecture.md](../secure-world/architecture.md#security-constraints).
+rollback constraints are in [secure-world/architecture.md](../secure-world/architecture.md#the-edgelock-secure-enclave).
 
 ### Keys and custody
 

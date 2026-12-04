@@ -92,7 +92,7 @@ Files read in each tree:
   (S3 `core/drivers/crypto/ele/`), but at the same `4.11.0` release that ECC path is limited by its commit message to
   the i.MX 91 and i.MX 93 and does not build for the i.MX 95. It also returns the private key to caller memory in
   plain text, and no upstream use of the enclave's opaque key store on the i.MX 95 was found
-  ([ele-hsm-api-survey.md](../secure-key-handling/ele-hsm-api-survey.md) §5.1). Upstream OP-TEE therefore does
+  ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md#enclave-services-the-board-uses)). Upstream OP-TEE therefore does
   **not** by itself give the enclave-held signing that [SPEC.md](../SPEC.md)'s `secure-key-handling` row requires.
   Enabling the plain-text path would break that row's rule that keys never leave the enclave in the clear.
   Opaque-key (enclave key store) integration in OP-TEE for the i.MX 95 is required work, not existing support.
@@ -191,7 +191,7 @@ surveyed.
    - (c) Trusty, which NXP's TF-A supports with `SPD=trusty` for its Android builds (S2).
 
    *Recommendation: (b).* NXP's container build places an OP-TEE image beside BL31 (S8). Upstream OP-TEE takes the HUK
-   and random numbers from the ELE on the i.MX 95 ([ele-hsm-api-survey.md](../secure-key-handling/ele-hsm-api-survey.md)
+   and random numbers from the ELE on the i.MX 95 ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md#enclave-services-the-board-uses)
    §5.1). It does not provide enclave-held key management or signing
    there: its ELE ECC path is limited to the i.MX 91/93 and returns plain-text private keys (see the OP-TEE section
    above). NXP's fork adds ELE-backed RSA and a key-store source whose key handling is unconfirmed (S4). The SM gives

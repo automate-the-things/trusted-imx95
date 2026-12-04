@@ -97,7 +97,7 @@ What the NXP history shows for the i.MX 9 family [S3]:
   NXP's fork. Upstream's ELE ECC path is limited to the i.MX 91/93 and
   returns plain-text private keys, so neither is shown to keep i.MX 95 keys
   inside the enclave
-  ([ele-hsm-api-survey.md](../secure-key-handling/ele-hsm-api-survey.md)
+  ([secure-key-handling/architecture.md](../secure-key-handling/architecture.md#enclave-services-the-board-uses)
   §5.1; [upstream-survey.md](upstream-survey.md)).
 - Fuse reads through OP-TEE are refused once the life cycle is closed.
   This rests on a commit message in the history only; the code was not
