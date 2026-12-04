@@ -379,6 +379,21 @@ expect "docs/ftpm/build.md names the rpmb value" has "$doc" '`rpmb`'
 expect "docs/ftpm/build.md ties the selector to the design's question 1" has "$doc" '[question 1](README.md#open-questions-for-the-owner)'
 # shellcheck disable=SC2016 # markdown backticks, literal
 expect "docs/ftpm/build.md says no Yocto build used rpmb" has "$doc" 'no Yocto build parsed or built the image with `rpmb`'
+# The image parse takes the selector (issue #378): the script passes it through,
+# checks the recipe's value, and the parse under rpmb skips the debug image.
+pdoc=$ROOT/docs/ftpm/rpmb-parse.md
+pscript=$ROOT/scripts/platform-image-parse.sh
+expect "docs/ftpm/rpmb-parse.md exists" test -s "$pdoc"
+expect "docs/ftpm/rpmb-parse.md says PROPOSED" has "$pdoc" '**Status: PROPOSED**'
+expect "docs/ftpm/rpmb-parse.md names the NV selector" has "$pdoc" "$sel"
+expect "docs/ftpm/rpmb-parse.md links build.md" has "$pdoc" '(build.md)'
+expect "docs/ftpm/rpmb-parse.md names no /home path" none '/home/' "$pdoc"
+expect "docs/ftpm/rpmb-parse.md says the Yocto parse with rpmb is not recorded" has "$pdoc" 'is not recorded here'
+expect "the parse script passes the selector through to bitbake" ncstr "$pscript" "BB_NUMBER_THREADS PARALLEL_MAKE $sel\""
+expect "the parse script reads the selector from the fTPM recipe" ncstr "$pscript" "bitbake -e optee-ftpm"
+# shellcheck disable=SC2016 # a shell test, literal
+expect "the parse script skips the debug image under rpmb" ncstr "$pscript" '[ "$effective_nv" = rpmb ]'
+expect "the parse script resolves the selection with the shared helper" ncstr "$pscript" 'scripts/ftpm-nv-select.sh'
 expect "docs/ftpm/README.md names the NV selector" has "$ROOT/docs/ftpm/README.md" "$sel"
 expect "docs/ftpm/README.md marks the RPMB frame route unconfirmed" has "$ROOT/docs/ftpm/README.md" 'Open, all **unconfirmed**'
 
