@@ -69,7 +69,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 ### Boot and supervision
 
 - The A55 never runs unsupervised: not while the Cortex-M7 logical machine (LM1) is stopped, suspended or not yet
-  started. LM1 must not carry `skip=1`, and a missing or rejected M7 image is a boot error, never a reason to start
+  started (proposed, pending owner question 43). LM1 must not carry `skip=1`, and a missing or rejected M7 image is a boot error, never a reason to start
   the A55 alone. The pinned file carries `skip=1` on LM1 ([build.md](build.md) §5): an open finding, not yet changed.
 - The release boot container carries the M7 image; a container without it fails acceptance
   ([signing-pipeline.md](../boot-container/signing-pipeline.md)) (proposed, pending owner questions 43 and 300).
@@ -130,7 +130,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 
 - Only the A55 machine suspends itself; no agent but the M7 suspends the M7 machine. Resume order is the M7, then the
   A55. A low-power mode that breaks either rule is blocked (proposed, pending owner question 249).
-- No power-down of a mix whose enclave behaviour across it is unconfirmed.
+- No power-down of a mix whose enclave behaviour across it is unconfirmed (proposed, pending owner question 249).
 - A TRDC loses its rules when its power domain turns off (IMX95RM Rev. 7 §11.2). A low-power mode that powers one
   down is enabled only once the rules are shown to be applied again before any agent runs on resume.
 - Wake sources are only those the product needs; no debug or removable-media wake (proposed, pending owner question
