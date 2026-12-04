@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup refused with the token is asked once more without it; one still refused or unavailable, HTTP 403, 429, 5xx or no reply, fails as "could not check"); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
+# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup answered 401 with the token, or 403 with no rate-limit header, is asked once more without it; a 403 with x-ratelimit-remaining 0 or a Retry-After keeps the token; a 403, 429, 5xx or no reply is retried, 3 tries with growing waits that honour Retry-After, under 60 s of waiting per run; one still unanswered is "could not check", which warns on a pull_request or pull_request_target event (GITHUB_EVENT_NAME) and fails on every other event, schedule, push or none); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
 set -euo pipefail
 
 fetch=
@@ -17,59 +17,122 @@ readonly WEEK=$((7 * 24 * 3600))
 now=$(date -u +%s)
 bad=0
 caps=
-trap '[ -z "$caps" ] || rm -f "$caps"' EXIT
+# GitHub release lookups retry a 403, 429, 5xx or no reply: GH_TRIES tries each, waits of GH_BACKOFF seconds doubling
+# per try (or the reply's Retry-After when longer), and at most GH_WAIT_MAX seconds of waiting in the whole run,
+# counted in waitf because each lookup runs in a command substitution.
+readonly GH_TRIES=3 GH_BACKOFF=5 GH_WAIT_MAX=55
+waitf=$(mktemp)
+echo 0 >"$waitf"
+trap 'rm -f "$waitf"; [ -z "$caps" ] || rm -f "$caps"' EXIT
 
-# gh_release_get <owner/repo> <body-file> <1|0>: prints the HTTP code of the latest-release request, with the
-# token (1) or without it (0), and returns curl's exit status. The token goes to curl on stdin, never on its
+# gh_release_get <owner/repo> <body-file> <1|0> <header-file>: prints the HTTP code of the latest-release request,
+# with the token (1) or without it (0), and returns curl's exit status. The token goes to curl on stdin, never on its
 # command line.
 gh_release_get() {
 	local rc=0 url="https://api.github.com/repos/$1/releases/latest"
+	# No -f: an HTTP error still writes its headers (Retry-After) to <header-file>; the caller reads the status.
 	if [ "$3" = 1 ]; then
 		printf 'header = "Authorization: Bearer %s"\n' "${GITHUB_TOKEN:-${GH_TOKEN:-}}" |
-			curl -fsSL --retry 2 --config - -H 'Accept: application/vnd.github+json' \
-				-o "$2" --write-out '%{http_code}' "$url" || rc=$?
+			curl -sSL --config - -H 'Accept: application/vnd.github+json' \
+				-D "$4" -o "$2" --write-out '%{http_code}' "$url" || rc=$?
 	else
-		curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' \
-			-o "$2" --write-out '%{http_code}' "$url" || rc=$?
+		curl -sSL -H 'Accept: application/vnd.github+json' \
+			-D "$4" -o "$2" --write-out '%{http_code}' "$url" || rc=$?
 	fi
 	return "$rc"
 }
 
-# unchecked <name> <repo> <reason>: a release lookup that still cannot be read after the retry without the token
-# fails the check (fail closed): a pin nobody could compare is not known to be current.
+# gh_retry_after <header-file>: prints the Retry-After of the last response in seconds, when it is a number.
+gh_retry_after() {
+	local line v=''
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		case $line in HTTP/*) v='' ;; esac
+		if [[ ${line,,} =~ ^retry-after:[[:space:]]*([0-9]{1,6})[[:space:]]*$ ]]; then v=$((10#${BASH_REMATCH[1]})); fi
+	done <"$1"
+	[ -n "$v" ] && printf '%s\n' "$v"
+}
+
+# gh_rate_limited <header-file>: true when the last response names the rate limit: x-ratelimit-remaining 0, or a
+# Retry-After header.
+gh_rate_limited() {
+	local line hit=1
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		case $line in HTTP/*) hit=1 ;; esac
+		if [[ ${line,,} =~ ^x-ratelimit-remaining:[[:space:]]*0+[[:space:]]*$ ]] || [[ ${line,,} =~ ^retry-after: ]]; then
+			hit=0
+		fi
+	done <"$1"
+	return "$hit"
+}
+
+# gh_wait <owner/repo> <try> <code> <header-file>: sleeps before the next try, GH_BACKOFF doubled per try or the
+# Retry-After when longer; fails, with no sleep, when that wait would take the run past GH_WAIT_MAX.
+gh_wait() {
+	local wait ra waited
+	wait=$((GH_BACKOFF << ($2 - 1)))
+	if ra=$(gh_retry_after "$4") && [ "$ra" -gt "$wait" ]; then wait=$ra; fi
+	waited=$(<"$waitf")
+	[ $((waited + wait)) -le "$GH_WAIT_MAX" ] || return 1
+	echo $((waited + wait)) >"$waitf"
+	echo "deps-check: RETRY  $1: HTTP $3, try $(($2 + 1)) of $GH_TRIES in ${wait}s" >&2
+	sleep "$wait"
+}
+
+# unchecked <name> <repo> <reason>: a release lookup that still cannot be read after its retries fails the check
+# (fail closed): a pin nobody could compare is not known to be current. On a pull_request or pull_request_target
+# event it warns instead: the API's refusal says nothing of the change, and the schedule and push runs still fail.
 unchecked() {
-	echo "deps-check: FAIL   could not check $1 ($3): the latest release of $2 cannot be read"
-	bad=1
+	case ${GITHUB_EVENT_NAME:-} in
+	pull_request | pull_request_target)
+		echo "deps-check: WARN   could not check $1 ($3): the latest release of $2 cannot be read (a $GITHUB_EVENT_NAME run warns; every other event fails)"
+		;;
+	*)
+		echo "deps-check: FAIL   could not check $1 ($3): the latest release of $2 cannot be read"
+		bad=1
+		;;
+	esac
 }
 
 # latest_github <owner/repo> prints "<tag> <published_at>". On failure it prints the reason and returns 2 when
-# the release could not be checked (HTTP 403, 429 or 5xx after the retry without the token, or no HTTP reply),
-# 1 otherwise (a 404, a reply with no release). Both fail; the first as "could not check".
+# the release could not be checked (HTTP 403, 429 or 5xx, or no HTTP reply, after the retries), 1 otherwise (a 404,
+# a reply with no release). The first is "could not check" (unchecked); the second fails.
 latest_github() {
-	local body code rc=0 xt='' tok=0
+	local body hdr code rc xt='' tok=0 try=1
 	body=$(mktemp)
+	hdr=$(mktemp)
 	# Tracing stops before any expansion of GITHUB_TOKEN or GH_TOKEN: bash -x would print its value.
 	case $- in *x*) xt=1 && set +x ;; esac
 	[ -z "${GITHUB_TOKEN:-${GH_TOKEN:-}}" ] || tok=1
-	code=$(gh_release_get "$1" "$body" "$tok") || rc=$?
-	# An organization policy can refuse the job token on a repository outside the organization (#372):
-	# a 401 or 403 with the token is asked once more without it.
-	if [ "$rc" -ne 0 ] && [ "$tok" = 1 ] && { [ "$code" = 401 ] || [ "$code" = 403 ]; }; then
+	while :; do
 		rc=0
-		code=$(gh_release_get "$1" "$body" 0) || rc=$?
-	fi
+		: >"$hdr"
+		code=$(gh_release_get "$1" "$body" "$tok" "$hdr") || rc=$?
+		[[ $code =~ ^[1-9][0-9]{2}$ ]] || code=000
+		# An organization policy can refuse the job token on a repository outside the organization (#372, #178): a
+		# 401 with the token, or a 403 whose headers do not name the rate limit, is asked once more without it. A
+		# 403 with x-ratelimit-remaining 0 or a Retry-After is the rate limit and keeps the token: the anonymous
+		# limit is lower.
+		if [ "$tok" = 1 ] && { [ "$code" = 401 ] || { [ "$code" = 403 ] && ! gh_rate_limited "$hdr"; }; }; then
+			tok=0
+			continue
+		fi
+		case $code in 403 | 429 | 5[0-9][0-9] | 000) ;; *) break ;; esac
+		if [ "$try" -ge "$GH_TRIES" ] || ! gh_wait "$1" "$try" "$code" "$hdr"; then break; fi
+		try=$((try + 1))
+	done
 	[ -z "$xt" ] || set -x
-	if [ "$rc" -ne 0 ]; then
+	rm -f "$hdr"
+	if [ "$code" != 200 ]; then
 		rm -f "$body"
 		case $code in
 		403 | 429 | 5[0-9][0-9])
 			echo "HTTP $code"
 			return 2
 			;;
-		'' | 000)
+		000)
 			echo "curl exit $rc"
-			# Exit 22 is curl -f's HTTP error; with no status to read it is not a transient failure.
-			if [ "$rc" -eq 22 ]; then return 1; fi
 			return 2
 			;;
 		esac
