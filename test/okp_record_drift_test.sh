@@ -65,6 +65,7 @@ ROW_FIELDS = {
     # one row, two fields: the state read back before and after
     "Life-cycle state before and after": ["life_cycle_before", "life_cycle_after"],
     "AHAB event status at provisioning": ["ahab_events"],
+    "Boot image loaded at the pre-close gate": ["boot_image_digest"],
     "Enclave firmware version": ["enclave_fw_version"],
     # one row, two fields: the library version (optional) and the station software
     "Enclave library and station software versions": ["enclave_lib_version", "spsdk_version"],

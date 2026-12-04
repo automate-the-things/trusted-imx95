@@ -214,7 +214,8 @@ This custody does not rely on a blob being useless on another device.
   5. the counter state agrees with the key store;
   6. the one-time fuse decisions are made, and every fuse already written agrees with them (the fuse questions in
      [owner-questions.md](../owner-questions.md) stay open until the owner decides them);
-  7. the signed boot image digest is recorded, and it is the digest of the image this boot loaded.
+  7. the digest of the boot image this boot loaded is recorded in the device's record (`boot_image_digest`,
+     [record-format.md](record-format.md#fields)), and it equals the digest of the signed image to be shipped.
 
   Each result goes into the station record.
 - Any failure, reset or power event stops the close, and the gate runs again from a fresh boot. The close runs only

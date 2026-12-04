@@ -33,6 +33,7 @@ JSON object. "Optional" marks a field the station may not be able to read back o
 | `srk_lock_states` | non-empty object, lock name to boolean (true locked) | yes |
 | `life_cycle_before`, `life_cycle_after` | string | yes |
 | `ahab_events` | list, expected empty | yes |
+| `boot_image_digest` | lowercase hex string, 64 or 128 characters: the digest of the signed boot image this device loaded at the pre-close gate | optional |
 | `enclave_fw_version` | string | yes |
 | `spsdk_version` | string | yes |
 | `enclave_lib_version` | string | optional |
