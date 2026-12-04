@@ -2292,7 +2292,7 @@ mqgate() { # mqgate <queue commit> <pr> [server]: the job on merge_group, in the
 	: >"$TMP_ROOT/mq.log"
 	(cd "$mq" && env PATH="$mqstub:$PATH" MQ_ROUTES="$mqr" REL_LOG="$TMP_ROOT/mq.log" EVENT=merge_group \
 		REL_BASE_CODE="${relbase:-200}" REL_WAIT_SECONDS="${relwait-30}" REL_POLL_SECONDS="${relpoll-10}" \
-		SERVER="${3:-https://github.com}" HEAD_SHA="$1" BASE_SHA="$MB" REPO=o/r \
+		REL_QUEUE_MAX="${mqmax-}" SERVER="${3:-https://github.com}" HEAD_SHA="$1" BASE_SHA="$MB" REPO=o/r \
 		HEAD_REF="refs/heads/gh-readonly-queue/main/pr-$2-$MB" BASE_REF=refs/heads/main \
 		REPO_API=https://forge.example/api/v1/repos/o/r GH_API=https://api.github.example/repos/o/r \
 		JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" bash "$TMP_ROOT/relgate.sh")
@@ -2510,9 +2510,22 @@ for mqk in 21 22 23 24 25; do
 done
 mg checkout -q main
 route refs "200 [$mqrefs]"
+mqmax=5
 run mqgate "$mqcur" 25
+mqmax=
 check "ci.yml releasability: merge_group fails a chain of more queued entries than it reads" 1 \
 	"FAIL more than 5 queued pull requests below ${mqcur:0:12}"
+run mqgate "$mqcur" 25
+if [[ "$OUT" != *"queued pull requests below"* ]]; then
+	pass "ci.yml releasability: by default a chain of 6 queued entries is under the ruleset's 20"
+else
+	fail "ci.yml releasability: by default a chain of 6 queued entries is under the ruleset's 20" "$OUT"
+fi
+if grep -qF 'max=${REL_QUEUE_MAX:-20} ' "$ROOT/.github/workflows/ci.yml"; then
+	pass "ci.yml releasability: the queue chain limit is the ruleset's 20 entries"
+else
+	fail "ci.yml releasability: the queue chain limit is the ruleset's 20 entries" "max is not \${REL_QUEUE_MAX:-20}"
+fi
 mqreset
 mqbadref() { (cd "$mq" && env PATH="$mqstub:$PATH" MQ_ROUTES="$mqr" REL_LOG="$TMP_ROOT/mq.log" EVENT=merge_group \
 	SERVER=https://github.com HEAD_SHA="$M11" BASE_SHA="$MB" REPO=o/r HEAD_REF=refs/heads/main BASE_REF=refs/heads/main \
