@@ -9,7 +9,7 @@ decides nothing the owner has not decided; the open choices are under [Open ques
 ## Sources
 
 The sources are RM00284 (EdgeLock Enclave Hardware Security Module API, Rev. 4.5) and UM12527 (FRDM-IMX95-PRO
-Board User Manual, Rev. 1.0), indexed in [references/README.md](../references/README.md#nxp-documents-and-the-code-signing-tool-private-context-repository).
+Board User Manual, Rev. 1.0), indexed in [references/README.md](../references/README.md).
 The vendor repository could not be read when this file was written. Every fact below is therefore given as the
 SPEC row cites it, and each is listed under [Missing](#missing) as not yet checked against the document.
 
@@ -88,7 +88,7 @@ under [Missing](#missing).
 - It does not define the protocol between xkmsd and the board: that is the `hsm-device-protocol` row, which go-xkms
   defines ([SPEC.md](../SPEC.md), row `hsm-device-protocol`).
 - It does not hold the container signing keys: their custody in an HSM is go-xkms's (AN14471, as indexed in
-  [references/README.md](../references/README.md#nxp-documents-and-the-code-signing-tool-private-context-repository)).
+  [references/README.md](../references/README.md)).
 
 ## Missing
 
