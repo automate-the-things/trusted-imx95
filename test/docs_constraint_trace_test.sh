@@ -91,15 +91,15 @@ has boot-container/architecture.md "Security constraints" \
 	"| N3 | payload changed after signing, payload digest left as signed | 2.1 |" \
 	"| N4 | bits flipped in the signature only; structure, digests and SRK table untouched | 2.1, as a signature failure |" \
 	"| N5 | payload changed and its digest in the header recomputed to match; signature unchanged | 2.1, as a signature failure |" \
-	"| N6 | a valid OEM container, unrevoked key the owner approved, \`fuse_version\` at or above the floor (control) | accepted by 2.1, 2.2 and 2.3 |" \
-	"| N7 | correctly signed with an approved key whose index the policy marks revoked; 2.1 and 2.2 must accept it | 2.3 |" \
+	"| N6 | none: a valid OEM container, unrevoked key the owner approved, \`fuse_version\` at or above the floor (control) | none, accepted by 2.1, 2.2 and 2.3 |" \
+	"| N7 | correctly signed with an approved key whose index the policy marks revoked (\`used_srk_id\` names it); 2.1 and 2.2 must accept it | 2.3 |" \
 	"| N8 | correctly signed, unrevoked key the owner approved, \`fuse_version\` below the floor; 2.1 and 2.2 must accept it | 2.3 |" \
 	"| N9 | as N6, with a \`srk_revoke_mask\` other than the one the policy sets | 2.3 |" \
-	"(control) | accepted by 2.1, 2.2 and 2.3 for every container |" \
+	"(control) | none, accepted by 2.1, 2.2 and 2.3 for every container |" \
 	"| N10 | as P1, the vendor container replaced by a different vendor-signed firmware that is not the pinned package; 2.1 must accept it | 2.2 |" \
 	"| N11 | as P1, an OEM container added, removed or moved so the image no longer matches the manifest | 2.2 |" \
-	"| N12 | as P1, O1 built without the Cortex-M7 image, correctly signed; 2.1 and 2.3 must accept it | 2.2, as a missing M7 entry |" \
-	"| N13 | as P1, O1 and O2 swapped, both correctly signed; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |" \
+	"| N12 | as P1, built with \`flash_a55\`: O1 carries OEI, SM and SPL and no Cortex-M7 image, correctly signed; container count unchanged; 2.1 and 2.3 must accept it | 2.2, as a missing M7 entry |" \
+	"| N13 | as P1, O1 and O2 swapped, both correctly signed; container count unchanged; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |" \
 	"A verifier that does not reject both N4 and N5 as signature failures is not a signature verifier for this procedure" \
 	"A rejection reported only as \"verify failed\" does not meet N4 or N5."
 has boot-container/signing-pipeline.md "Tamper matrix" \
@@ -165,7 +165,7 @@ weakened "N4 no longer a signature failure" boot-container/architecture.md "Secu
 	"untouched | 2.1, as a signature failure |" "untouched | 2.1 |" \
 	"| N4 | bits flipped in the signature only; structure, digests and SRK table untouched | 2.1, as a signature failure |"
 weakened "N13 row dropped" boot-container/architecture.md "Security constraints" \
-	"| N13 |" "| N14 |" "| N13 | as P1, O1 and O2 swapped, both correctly signed; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |"
+	"| N13 |" "| N14 |" "| N13 | as P1, O1 and O2 swapped, both correctly signed; container count unchanged; 2.1 and 2.3 must accept them | 2.2, as entries not matching the role |"
 weakened "peer-key authentication dropped" oem-key-provisioning/key-import-tlv.md "Production prerequisites" \
 	"independently of the station.**" "by the station.**" "**The peer key is authenticated independently of the station.**"
 weakened "blob custody relaxed" oem-key-provisioning/architecture.md "Station safety rules" \
