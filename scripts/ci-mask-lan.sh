@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/ci-mask-lan.sh: mask the LAN addresses a pool runner's environment
-# names (Tenant Agent ruling 887: internal addresses stay out of public
+# names (internal addresses stay out of public
 # repositories, and their CI logs count). The pool sets the DEVCACHE_*
 # package caches, GOPROXY's LAN module proxy and the LAN CI registry; on a
 # forge, the release registry (RELEASE_REGISTRY) and the forge's own host
@@ -9,12 +9,12 @@
 # Run before any step that builds: for each entry of those variables whose
 # host is internal, it prints ::add-mask:: for the entry, its host:port and
 # its host, so the runner masks the address in every later line. A host is
-# internal when it is a private IPv4 address, or (ci-template v1.53, Tenant
-# Agent on trusted-firmware #821) a host name: a single label with no dot
+# internal when it is a private IPv4 address, or (ci-template v1.53) a
+# host name: a single label with no dot
 # (a LAN host name) or a name under .internal, .lan, .local, .localdomain,
 # .home.arpa, .corp or .intranet (the list of scripts/docs-check.py). Public
 # hosts and keywords (proxy.golang.org, direct, off) are left.
-# v1.53 (Tenant Agent on go-quicbaas #2667): every variable whose name ends
+# v1.53: every variable whose name ends
 # in _REGISTRY is scanned (CI_REGISTRY, CI_IMAGE_REGISTRY, RELEASE_REGISTRY,
 # a copy's IT_REGISTRY). The template's mask step sets CI_IMAGE_REGISTRY from
 # the Actions secret of that name, which the runner already masks whole; this

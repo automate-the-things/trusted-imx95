@@ -160,8 +160,9 @@ lint-docs: ## Every relative link and anchor in the tracked Markdown resolves
 
 # docs-check is in lint, which ci.yml's image job runs (`make lint`). It is
 # offline and needs no tool beyond python3.
-docs-check: ## docs/, ROADMAP.md, README.md: links, anchors, and no internal host, IP or /home path
+docs-check: ## docs/, ROADMAP.md, README.md: links, anchors, and no internal host, IP or /home path; docs/: no survey note or process wording
 	@python3 scripts/docs-check.py .
+	@python3 scripts/doc-hygiene-check.py .
 
 gosec: check-tracked-cst secret-scan-tree ## The PR tier's security gate (ci.yml's `make gosec`): CST guard and tree secret scan
 
