@@ -43,6 +43,7 @@
 4 test/ci_publish_test.sh
 4 test/ci_scripts_test.sh
 4 test/ci_secure_world_select_test.sh
+1 test/ci_trigger_gate_name_test.sh
 4 test/cst_guard_test.sh
 4 test/deps_check_test.sh
 4 test/device_lifecycle_bundle_test.sh spsdk
