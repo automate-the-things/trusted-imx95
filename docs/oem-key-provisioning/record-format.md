@@ -33,7 +33,7 @@ JSON object. "Optional" marks a field the station may not be able to read back o
 | `srk_lock_states` | non-empty object, lock name to boolean (true locked) | yes |
 | `life_cycle_before`, `life_cycle_after` | string | yes |
 | `ahab_events` | list, expected empty | yes |
-| `boot_image_digest` | lowercase hex string, 64 or 128 characters: the digest of the signed boot image this device loaded at the pre-close gate | optional |
+| `boot_image_digest` | lowercase hex string, 64 or 128 characters: the digest of the signed boot image this device loaded at the pre-close gate ([Boot image digest](#boot-image-digest)) | yes |
 | `enclave_fw_version` | string | yes |
 | `spsdk_version` | string | yes |
 | `enclave_lib_version` | string | optional |
@@ -48,6 +48,22 @@ JSON object. "Optional" marks a field the station may not be able to read back o
 
 Public keys are carried as a key ID and a hash, not as key material. A device ID that looks like
 hex or base64 of 32 bytes or more is refused, so write the UID in its reported text form.
+
+## Boot image digest
+
+Pre-close gate item 7 ([architecture.md](architecture.md#pre-close-gate-and-the-close)) writes to these places:
+
+- **Per device, in this record:** `boot_image_digest` holds the digest of the signed boot image this device
+  loaded at the pre-close gate, read back from that boot. It is SHA-256 (64 characters) or SHA-512 (128
+  characters) of the image as shipped, lowercase hex, like the other hash fields; the checker refuses any
+  other width. A record without it is refused, in pre-close mode too.
+- **Per release, outside the record:** the expected digest is one value per release, computed with the same
+  algorithm over the signed image to be shipped. It is a station input that comes with the release image,
+  not a per-device fact, so no record field holds it.
+- **The comparison:** the station compares the two before the close. A mismatch stops the close, the gate
+  runs again from a fresh boot, and the record's `outcome` names the failure. A record whose `outcome` is
+  success states that its `boot_image_digest` equalled the release's expected digest. Anyone holding the
+  release digest can repeat the comparison from the record alone.
 
 ## What the checker refuses
 
@@ -87,7 +103,7 @@ such evidence, a record is only as trustworthy as the station that wrote it.
 > `test/okp_pre_close_test.sh`, reads one JSON file and runs nothing against a device. It checks a
 > record written before the irreversible step: `life_cycle_before` is OEM open (case and spacing
 > ignored), `ahab_events` is an empty list, and `srk_hash`, `srk_lock_states`, `enclave_fw_version`,
-> `spsdk_version`, `public_keys` and `soc_revision` are present. `life_cycle_after`, `outcome` and
+> `spsdk_version`, `public_keys`, `soc_revision` and `boot_image_digest` are present. `life_cycle_after`, `outcome` and
 > `step_times` are not required, since such a record cannot hold them. The ordinary field, hash-width and
 > secret checks still run.
 
