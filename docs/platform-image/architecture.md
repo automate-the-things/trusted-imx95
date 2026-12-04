@@ -75,18 +75,20 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 ### Debug and production images
 
 - The debug image (shells, debug tools, a package manager) is separate from the production image and never holds
-  production keys ([build.md](build.md#the-image-recipes)). A debug image is never shipped as a product image.
-- The production image is built from pinned inputs only, and its root file system is mounted read-only.
+  production keys ([build.md](build.md#the-image-recipes)) (proposed, pending owner question 146). A debug image is
+  never shipped as a product image.
+- The production image is built from pinned inputs only, and its root file system is mounted read-only (proposed,
+  pending owner question 168).
 
 ### Kernel and userspace hardening
 
 - Root, and any compromised service, must not be able to read kernel memory, load unsigned kernel code or replace the
   running kernel. The kernel is therefore built without `/dev/mem`, `/dev/port` and kexec
   ([build.md](build.md#kernel-hardening-fragment)), and a release also needs kernel lockdown enabled early in
-  confidentiality mode and module signatures enforced. Lockdown and enforced module signatures are not set yet: until
+  confidentiality mode and module signatures enforced (proposed, pending owner questions 141 and 143). Lockdown and enforced module signatures are not set yet: until
   they are, no release may claim that root cannot change the running kernel.
 - The module signing key is held offline (in the HSM), never on a build host; the release's public certificate is a
-  pinned build input. A signing key generated per build is not used.
+  pinned build input. A signing key generated per build is not used (proposed, pending owner question 142).
 - xkmsd runs confined by its systemd sandbox, as an unprivileged user, with an empty capability set
   ([xkmsd.md](xkmsd.md#the-on-target-check)).
 
@@ -94,12 +96,17 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 
 - The boot containers are signed in a separate step after the build, with keys held in the HSM, never on a build host
   ([build.md](build.md#build-system-choices)). A container built without the enclave firmware (the `_no_ahabfw`
-  targets) is for development only.
-- The Cortex-M7 image sits inside the signed boot container, so that AHAB checks it before it runs.
+  targets) is for development only. Signing as a separate step is proposed, pending owner question 134.
+- The Cortex-M7 image sits inside the signed boot container, so that AHAB checks it before it runs (proposed, pending
+  owner question 43).
 - The product U-Boot verifies what it loads with AHAB container checks. Its stored U-Boot environment is open, owner
   question 70 (see also 129); its U-Boot command prompt is open, owner question 71; the boot paths and commands it
   keeps are open, owner question 72 (see also 169); all in [owner-questions.md](../owner-questions.md). Whatever is chosen, a check that
   an environment variable can switch off is not trusted.
+- Proposed, pending owner question 70: a writable environment that can change the boot command is not a production
+  setting.
+- Proposed, pending owner question 72: the product U-Boot carries no fastboot, serial-download, fuse or storage-write
+  commands; `uuu` and fastboot are factory and development paths only.
 - The kernel authentication method is open, owner question 69. The candidate here signs the kernel image, device
   tree and initramfs as a FIT configuration, not as single images. The dm-verity
   root hash for the root file system comes from that signed configuration. Both are **unresolved** today (see
@@ -113,26 +120,29 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 ### Updates and rollback
 
 - An update's signature is verified before anything is written to the device. The update signing key is held in the
-  HSM and is separate from the SRK keys.
+  HSM and is separate from the SRK keys (proposed, pending owner question 161).
 - One update signature covers the whole release as a single unit, so parts signed separately cannot be combined into a
   release that was never built.
 - An update never leaves the device without a bootable image: the previous good image stays bootable until the new one
   has booted and been marked good.
 - Downgrades are refused. AHAB's version check covers the boot containers only, so the kernel and root file system need
-  their own rollback rule: a boot-time floor kept in rollback-resistant storage, not only a check in the install step.
+  their own rollback rule. Proposed, pending owner question 163: a boot-time floor kept in rollback-resistant storage,
+  not only a check in the install step.
 - The boot script and environment may only choose among images that have been verified; they never select an image
   that skipped verification.
 - The boot container is not updated in the field until a field-update design for it is approved. The boot ROM's
   fallback to a secondary container set (IMX95RM Rev. 7 §13.3.2, §13.12.2, §13.13.10) is part of that design, not
-  an assumed recovery path.
+  an assumed recovery path. Whether and how the boot container is updated in the field is open, owner question 159.
 
 ### Irreversible steps
 
 - Committing a version floor (`ahab_commit`) happens only after the new image has booted and been marked good, never
   at install time, and never automatically or from a script without the owner's explicit approval
-  ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)).
+  ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)) (proposed, pending
+  owner questions 2 and 160).
 - `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known (IMX95RM
-  Rev. 7 §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered.
+  Rev. 7 §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered (proposed, pending owner
+  questions 1 and 6).
 - Life-cycle close is irreversible and is done only at the provisioning station with the owner's approval
   ([oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md#life-cycle-close)). Nothing in this row writes a fuse,
   the life-cycle state or an RPMB key ([emmc-layout.md](emmc-layout.md#board-steps)).
@@ -140,12 +150,12 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 ### Build inputs and outputs
 
 - Every input is pinned by commit hash, not by tag, and checked against the lock before a build
-  ([build.md](build.md#what-is-in-the-tree)). A prebuilt binary input that cannot be rebuilt is pinned by digest and
+  ([build.md](build.md#what-is-in-the-tree)) (proposed, pending owner question 151). A prebuilt binary input that cannot be rebuilt is pinned by digest and
   listed in the SBOM.
 - The reproducibility check compares unsigned artefacts; a signature is checked on its own, since a signature need not
   be byte-identical across signings.
 - The image carries vendor firmware that may not be redistributed, so built images and build caches stay private.
-- Each released image's SBOM is kept with it and tied to the image digest.
+- Each released image's SBOM is kept with it and tied to the image digest (proposed, pending owner question 155).
 
 ## What this row does not do
 

@@ -169,7 +169,7 @@ This custody does not rely on a blob being useless on another device.
 
 - Every fuse write needs the owner's explicit, recorded approval and runs only at the provisioning station. This covers the SRK
   hash, any post-quantum SRK hash, debug, boot configuration, lock fields, the monotonic counter and firmware
-  version commits. So does every life-cycle move, to OEM closed or to OEM locked; OEM locked is not planned. Fuses
+  version commits. So does every life-cycle move, to OEM closed or to OEM locked; OEM locked is not planned (proposed, pending owner question 82). Fuses
   are one-time programmable (IMX95RM Rev. 7 §5.1.1, §5.3). An ECC-protected fuse word is programmed in one operation
   and never written again; only a redundant word can be built up over several writes. The station knows which kind
   each word it writes is before the write, and a retry or recovery never writes an ECC-protected word a second time.
@@ -177,7 +177,8 @@ This custody does not rely on a blob being useless on another device.
   word range; the width differs between silicon revisions. If the revision cannot be identified,
   it stops.
 - It writes only when the life cycle reads OEM open and every word in the range reads either zero or its expected
-  value. Any other value makes the part an engineering sample: it is physically marked as one and never closed.
+  value. Any other value makes the part an engineering sample: it is physically marked as one and never closed
+  (proposed, pending owner question 97).
 - The expected hash is computed from the SRK table in the signed image to be shipped. It is compared with a second
   computation made independently from the SRK public keys ([srk-hash-check.md](srk-hash-check.md)), and with the
   words to be written, in the order the device reads them.
