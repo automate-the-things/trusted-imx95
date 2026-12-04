@@ -8,6 +8,7 @@
   "life_cycle_before": "fake-state-before",
   "life_cycle_after": "fake-state-after",
   "ahab_events": [],
+  "boot_image_digest": "2222222222222222222222222222222222222222222222222222222222222222",
   "enclave_fw_version": "fake-fw-0",
   "spsdk_version": "3.14.0",
   "enclave_lib_version": "fake-lib-0",
