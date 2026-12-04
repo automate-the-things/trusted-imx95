@@ -303,7 +303,7 @@ for hv in HARDENING CONF_REQUIRED; do
 		die "$nv_inc: no TRUSTED_IMX95_OPTEE_$hv line, the production OP-TEE set (#306)"
 	[[ "$hs" =~ ^[A-Z0-9_]+=[a-z0-9]+(\ [A-Z0-9_]+=[a-z0-9]+)*$ ]] ||
 		die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv is not NAME=value words: $hs"
-	hfloor="CFG_ENABLE_EMBEDDED_TESTS=n"
+	hfloor="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
 	if [ "$hv" = HARDENING ]; then
 		read -ra optee_hardening <<<"$hs"
 	else
@@ -534,7 +534,9 @@ step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cr
 # selection's (above; n for rpmb, y for reefs, whose REE FS needs it) and
 # CFG_ENABLE_EMBEDDED_TESTS=n (plat-imx/conf.mk:744 sets it y; it
 # turns on the core's internal test PTAs and the TA bget test,
-# mk/config.mk:589,595). CFG_WITH_SOFTWARE_PRNG=y is the ELE driver's default
+# mk/config.mk:589,595) and CFG_TA_MBEDTLS_SELF_TEST=n (#315; its default y
+# in mk/config.mk compiles mbedTLS's self-test functions into the TA library,
+# and CFG_ENABLE_EMBEDDED_TESTS does not turn it off). CFG_WITH_SOFTWARE_PRNG=y is the ELE driver's default
 # (core/drivers/crypto/ele/crypto.mk:26), stated: its seed comes from the ELE
 # TRNG. The ELE runtime RNG (=n) does not link with CFG_INSECURE=n at this pin
 # and NXP warns it clashes with the Linux ELE driver (docs/secure-world/build.md).
@@ -560,7 +562,8 @@ step optee vmake -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
 	CFG_IN_TREE_EARLY_TAS="pkcs11/$pkcs11_uuid" all
 
 # The production gate (#306): the conf.mk OP-TEE generated, after its platform
-# and upstream defaults, must show no test code built in and the NV
+# and upstream defaults, must show no test code built in (the mbedTLS
+# self-test included, #315) and the NV
 # selection's storage set (its CFG_INSECURE included), for the dev kit the TAs
 # build against and for tee.bin. A pin or platform that forces another value
 # stops the build here.

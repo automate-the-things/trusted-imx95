@@ -101,3 +101,13 @@ layer_meta_nxp_demo_experience_repo=https://github.com/nxp-imx-support/meta-nxp-
 layer_meta_nxp_demo_experience_path=sources/meta-nxp-demo-experience
 layer_meta_nxp_demo_experience_ref=refs/tags/rel_imx_6.18.37_2.1.0
 layer_meta_nxp_demo_experience_commit=dd4e742a339c51f90dec8ea59c62add1f7f157fa
+
+# The image kernel's source, for scripts/platform-image-kernel-resolve.sh (no
+# bitbake). Read on 2026-12-03 from meta-imx at layer_meta_imx_commit,
+# meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb: SRCREV (line 24) is
+# kernel_commit, and git ls-remote of kernel_repo peels kernel_ref to it;
+# KBUILD_DEFCONFIG:mx9-generic-bsp (line 40) is kernel_defconfig.
+kernel_repo=https://github.com/nxp-imx/linux-imx
+kernel_ref=refs/tags/lf-6.18.37-2.1.0
+kernel_commit=6e694eda40aabd6671fca82b5416dbd76beeebb9
+kernel_defconfig=imx_v8_defconfig

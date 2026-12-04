@@ -23,24 +23,24 @@ CompuLab's, outside this repository.
 
 ## NXP documents
 
-| Document | SPEC rows that use it | Revision | Where to get it |
-|---|---|---|---|
-| UM12527, FRDM-IMX95-PRO Board User Manual | all hardware rows | Rev. 1.0 | FRDM-IMX95-PRO board page, NXP account |
-| IMX95CEC, i.MX 95 Applications Processors Data Sheet for Commercial Products | platform-image, hsm-self-defence | Rev. 8 | i.MX 95 product page |
-| IMX95RM, i.MX 95 Applications Processor Reference Manual | boot-container, system-manager-config, oem-key-provisioning, secure-world, hsm-self-defence | Rev. 7 | i.MX 95 product page, NXP account |
-| UG10210, i.MX 95 Hardware Design Guide | hsm-self-defence | Rev. 2.0 | i.MX 95 product page, NXP account |
-| AN14579, Secure Debug on ELE-AP based i.MX SoCs | secure-world, boot-container | Rev. 1.0 | NXP website, NXP account |
-| FRDM-IMX95-PRO design files (schematic, netlist, BOM) | hsm-self-defence | board revision B1 | FRDM-IMX95-PRO board page, NXP account |
-| RM00284, EdgeLock Enclave Hardware Security Module API | secure-key-handling, oem-key-provisioning, device-lifecycle, hsm-device-protocol | Rev. 4.5 | NXP secure download service |
-| AN14861, Secure OEM Key Provisioning with EdgeLock Secure Enclave | oem-key-provisioning | Rev. 1.0 | NXP website, NXP account |
-| AN14471, Using Hardware Security Module for Code Signing | boot-container | Rev. 1.0 | NXP website |
-| HSM Code-Signing Journey (NXP presentation) | boot-container | 7 Jun 2024 | NXP website |
-| System Manager documentation | system-manager-config, hsm-self-defence, boot-container | built from the pinned `nxp-imx/imx-sm` release; which release tag the platform image uses is the owner's, not decided | https://github.com/nxp-imx/imx-sm (doxygen build); configuration tool https://github.com/nxp-imx/imx-smct |
-| UG10163, i.MX Linux User's Guide | platform-image, device-lifecycle | the release matching the pinned BSP | https://nxp.com/docs/en/user-guide/UG10163.pdf |
-| UG10164, i.MX Yocto Project User's Guide | platform-image | the release matching the pinned BSP | https://nxp.com/docs/en/user-guide/UG10164.pdf |
-| SE051 data sheet, Plug & Trust Secure Element | secure-key-handling (whether the SE051 holds any key: open, owner), device-lifecycle (whether it takes part in attestation: open, owner) | latest | https://www.nxp.com/products/SE051 |
-| AN12973, SE051 configurations | secure-key-handling | latest | https://www.nxp.com/products/SE051 |
-| AN13030, Plug & Trust Middleware Documentation, and AN13254, Secure attestation with EdgeLock SE05x | secure-key-handling, device-lifecycle | latest | https://www.nxp.com/products/SE051, NXP secure download service |
+| Document and revision | SPEC rows that use it | Where to get it |
+|---|---|---|
+| UM12527, FRDM-IMX95-PRO Board User Manual, Rev. 1.0 | all hardware rows | FRDM-IMX95-PRO board page, NXP account |
+| IMX95CEC, i.MX 95 Applications Processors Data Sheet for Commercial Products, Rev. 8 | platform-image, hsm-self-defence | i.MX 95 product page |
+| IMX95RM, i.MX 95 Applications Processor Reference Manual, Rev. 7 | boot-container, system-manager-config, oem-key-provisioning, secure-world, hsm-self-defence | i.MX 95 product page, NXP account |
+| UG10210, i.MX 95 Hardware Design Guide, Rev. 2.0 | hsm-self-defence | i.MX 95 product page, NXP account |
+| AN14579, Secure Debug on ELE-AP based i.MX SoCs, Rev. 1.0 | secure-world, boot-container | NXP website, NXP account |
+| FRDM-IMX95-PRO design files (schematic, netlist, BOM), board revision B1 | hsm-self-defence | FRDM-IMX95-PRO board page, NXP account |
+| RM00284, EdgeLock Enclave Hardware Security Module API, Rev. 4.5 | secure-key-handling, oem-key-provisioning, device-lifecycle, hsm-device-protocol | NXP secure download service |
+| AN14861, Secure OEM Key Provisioning with EdgeLock Secure Enclave, Rev. 1.0 | oem-key-provisioning | NXP website, NXP account |
+| AN14471, Using Hardware Security Module for Code Signing, Rev. 1.0 | boot-container | NXP website |
+| HSM Code-Signing Journey (NXP presentation), 7 Jun 2024 | boot-container | NXP website |
+| System Manager documentation, built from the pinned `nxp-imx/imx-sm` release; which release tag the platform image uses is the owner's, not decided | system-manager-config, hsm-self-defence, boot-container | https://github.com/nxp-imx/imx-sm (doxygen build); configuration tool https://github.com/nxp-imx/imx-smct |
+| UG10163, i.MX Linux User's Guide, the release matching the pinned BSP | platform-image, device-lifecycle | https://nxp.com/docs/en/user-guide/UG10163.pdf |
+| UG10164, i.MX Yocto Project User's Guide, the release matching the pinned BSP | platform-image | https://nxp.com/docs/en/user-guide/UG10164.pdf |
+| SE051 data sheet, Plug & Trust Secure Element, latest | secure-key-handling (whether the SE051 holds any key: open, owner), device-lifecycle (whether it takes part in attestation: open, owner) | https://www.nxp.com/products/SE051 |
+| AN12973, SE051 configurations, latest | secure-key-handling | https://www.nxp.com/products/SE051 |
+| AN13030, Plug & Trust Middleware Documentation, and AN13254, Secure attestation with EdgeLock SE05x, both latest | secure-key-handling, device-lifecycle | https://www.nxp.com/products/SE051, NXP secure download service |
 
 ## Other public documentation
 

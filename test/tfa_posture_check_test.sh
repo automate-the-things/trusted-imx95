@@ -510,6 +510,22 @@ ws_case() {
 	# ifdef reads its expanded name as one word; two words are UNKNOWN.
 	ws_case 'ifdef on a name with a trailing blank' 'NAME := FEATURE \nFEATURE := 1\nifdef $(NAME)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
 	ws_case 'ifdef on two words' 'NAME := FEATURE OTHER\nFEATURE := 1\nifdef $(NAME)\nSDEI_SUPPORT := 1\nendif\n' UNKNOWN 1
+	# A substitution reference $(VAR:A=B) is $(patsubst %A,%B,$(VAR)), not
+	# a variable named VAR:A=B (which would read empty).
+	ws_case 'substitution reference in ifeq' 'MODE := off\nifeq ($(MODE:off=on),on)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference in braces' 'MODE := off\nifeq (${MODE:off=on},on)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference, no match' 'MODE := off\nifeq ($(MODE:on=off),on)\nSDEI_SUPPORT := 1\nendif\n' CLOSED 0
+	ws_case 'substitution reference replaces a suffix' 'MODE := soff a_off\nifeq ($(MODE:off=on),son a_on)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference with a pattern' 'MODE := off\nifeq ($(MODE:%=x%),xoff)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference, pattern without % in the replacement' 'MODE := a_off\nifeq ($(MODE:%_off=on),on)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference to an empty word keeps its blank' 'MODE := off on\nifeq ($(MODE:on=),off )\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference of a recursive variable' 'MODE = $(BASE)\nBASE := off\nifeq ($(MODE:off=on),on)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference with a computed name' 'NAME := MODE\nMODE := off\nifeq ($($(NAME):off=on),on)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference of an unset variable' 'ifeq ($(MODE:off=on),)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference of an UNKNOWN variable' 'MODE := $(shell cat rev)\nifeq ($(MODE:off=on),on)\nSDEI_SUPPORT := 1\nendif\n' UNKNOWN 1
+	ws_case 'substitution reference with a backslash' 'MODE := off\nifeq ($(MODE:o\\%=on),on)\nSDEI_SUPPORT := 1\nendif\n' UNKNOWN 1
+	ws_case 'a colon without = is a variable name' 'MODE := off\nifeq ($(MODE:off),)\nSDEI_SUPPORT := 1\nendif\n' OPEN 1
+	ws_case 'substitution reference runs an eval its variable holds' 'HOOK = $(eval SDEI_SUPPORT := 1)\nX := $(HOOK:a=b)\n' OPEN 1
 	# A delimiter make cannot find is the error it stops on.
 	for bad in "ifeq \"0\" x'0'" 'ifeq (0,(0)' 'ifeq "0" "0' 'ifeq (0)'; do
 		fresh

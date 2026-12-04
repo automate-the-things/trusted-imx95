@@ -203,9 +203,63 @@ class Resolver:
                     continue
                 raise Unknown("$(%s ...)" % fn)
             name = self.expand(inner, depth + 1) if "$" in inner else inner
-            out.append(self.value(name, depth + 1))
+            out.append(self.reference(name, depth + 1))
             i = j
         return "".join(out)
+
+    @staticmethod
+    def subst_ref(name):
+        """(variable, pattern, replacement) when name, already expanded, is
+        a substitution reference VAR:A=B, as make reads it (src/expand.c
+        variable_expand_string): the variable is the text before the first
+        colon, A runs to the first = after it, B is the rest. A colon with
+        no = after it is part of a plain variable name: None."""
+        colon = name.find(":")
+        if colon < 0:
+            return None
+        eq = name.find("=", colon + 1)
+        if eq < 0:
+            return None
+        return name[:colon], name[colon + 1:eq], name[eq + 1:]
+
+    def reference(self, name, depth=0):
+        """The expansion of $(name): a variable, or a substitution reference
+        $(VAR:A=B) / $(VAR:%A=%B), which make expands as
+        $(patsubst %A,%B,$(VAR)) (A without a % matches a word's suffix)."""
+        sub = self.subst_ref(name)
+        if sub is None:
+            return self.value(name, depth)
+        var, pat, rep = sub
+        if "\\" in pat or "\\" in rep:
+            # make reads \% as a literal %: not modelled here.
+            raise Unknown("substitution reference with a backslash $(%s)" % name)
+        return self.patsubst(self.value(var, depth), pat, rep)
+
+    @staticmethod
+    def patsubst(value, pat, rep):
+        """make's patsubst_expand_pat (src/function.c) on the words of
+        value. Only the first % of the pattern and of the replacement is a
+        wildcard; a pattern without one gets a leading % on both, so it
+        matches a suffix. A word that does not match is kept. Each word is
+        followed by one space, except a matched word whose replacement has
+        no % and is empty, which leaves nothing; the last space is cut."""
+        if "%" not in pat:
+            pat, rep = "%" + pat, "%" + rep
+        pre, _, post = pat.partition("%")
+        has_pct = "%" in rep
+        rpre, _, rpost = rep.partition("%")
+        out, spaced = "", False
+        for word in value.split():
+            if len(word) >= len(pre) + len(post) and word.startswith(pre) and word.endswith(post):
+                stem = word[len(pre):len(word) - len(post)]
+                out += rpre + stem + rpost if has_pct else rep
+                if not has_pct and not rep:
+                    continue
+            else:
+                out += word
+            out += " "
+            spaced = True
+        return out[:-1] if spaced else out
 
     def wildcard(self, arg, depth):
         """$(wildcard ...) of plain paths only: the ones that exist."""
@@ -745,9 +799,14 @@ class Resolver:
                         try:
                             names = [self.expand(name)]
                         except Unknown:
+                            if any(c == ":" and not any(s <= k < e for s, e, _ in self.refs(inner))
+                                   for k, c in enumerate(inner)):
+                                return "a computed substitution reference in %s" % t[start:end]
                             names = self.candidates(name)
                     else:
                         names = [name]
+                    # $(VAR:A=B) expands VAR.
+                    names = [self.subst_ref(n)[0] if self.subst_ref(n) else n for n in names]
                 for n in names:
                     why = follow(n, here, active)
                     if why:
