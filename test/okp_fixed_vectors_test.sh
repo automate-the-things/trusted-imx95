@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # okp_fixed_vectors_test.sh: the committed key_exchange_req signed message and
-# key_import TLV blob in test/fixtures/okp-msg (built once by the pinned SPSDK,
+# key_import TLV blob in test/fixtures/okp-msg (key_exchange_req.msg and
+# key_import.tlv: SPSDK's binary output, not named *.bin because no *.bin is
+# tracked; built once by the pinned SPSDK,
 # scripts/ahab/okp-fixed-vectors-regen.sh) parse and verify offline, and one
 # flipped byte in each (signature, wrapped key, CMAC, a length field) fails.
 #
@@ -42,11 +44,11 @@ if cmp -s "$keys/srk0.pub" "$fx/srk0.pub"; then pass "committed srk0.pub is the 
 sigcheck() { run "$py" -I "$ahab/msg-sig-check.py" "$1" "$fx/srk0.pub"; }
 impcheck() { run "$py" -I "$ahab/key-import-check.py" check "$1" "$keys/mksk.hex" "$keys/raw.bin"; }
 
-sigcheck "$fx/key_exchange_req.bin"
+sigcheck "$fx/key_exchange_req.msg"
 check "key_exchange_req signature verifies" 0 "msg-sig-check: valid"
-run "$py" -I "$ahab/msg-sig-check.py" "$fx/key_exchange_req.bin" "$keys/srk1.pub"
+run "$py" -I "$ahab/msg-sig-check.py" "$fx/key_exchange_req.msg" "$keys/srk1.pub"
 check "key_exchange_req does not verify under SRK 1" 1 "invalid signature"
-impcheck "$fx/key_import.bin"
+impcheck "$fx/key_import.tlv"
 check "key_import CMAC valid and the wrapped key unwraps" 0 "CMAC valid, wrapped key unwraps to the raw key"
 
 # u8 <file> <offset> / u16 <file> <offset>: unsigned byte, little-endian 16-bit.
@@ -60,7 +62,7 @@ flip() {
 
 # key_exchange_req: offsets from its own headers (container header byte 12 is
 # the signature block; block +8 is the signature, an 8-byte header then r || s).
-msg="$fx/key_exchange_req.bin"
+msg="$fx/key_exchange_req.msg"
 msize=$(wc -c <"$msg")
 block=$(u16 "$msg" 12)
 sig=$((block + $(u16 "$msg" $((block + 8)))))
@@ -87,7 +89,7 @@ check "key_exchange_req: flipped signature block offset fails" nonzero
 
 # key_import: the wrapped-key TLV (40-byte value for a 32-byte key, RFC 3394)
 # is followed by the signature TLV (2-byte tag and length, 16-byte CMAC).
-blob="$fx/key_import.bin"
+blob="$fx/key_import.tlv"
 bsize=$(wc -c <"$blob")
 wrapped=$((bsize - 18 - 40))
 if [ "$(u8 "$blob" $((wrapped - 1)))" -eq 40 ] && [ "$(u8 "$blob" $((bsize - 17)))" -eq 16 ]; then
