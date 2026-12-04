@@ -196,8 +196,10 @@ This custody does not rely on a blob being useless on another device.
   may report only as a warning while the life cycle is OEM open.
 - When the monotonic counter is used up, the station stops provisioning that device. It does not accept key store
   updates that are no longer rollback-protected.
-- Each imported key's life-cycle attribute must allow use in OEM closed, and each key is checked to answer before
-  the close.
+- Each imported key's life-cycle attribute must allow use in OEM closed. Before the close, the gate checks that each
+  key persists with its expected attributes, which needs no operation with the key. Whether each key must also answer
+  a test operation before the close (a mask that allows OEM open) or after it, before the device is accepted, is open,
+  owner question 303 in [owner-questions.md](../owner-questions.md).
 
 ### Pre-close gate and the close
 

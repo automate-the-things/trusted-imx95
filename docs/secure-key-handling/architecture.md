@@ -101,8 +101,9 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 - Each key carries one usage set and one permitted algorithm, the narrowest its role needs. A usage flag limits what a
   key does, not which process may ask for it: who may call is the job of the device-node access control
   ([hsm-device-protocol/xkmsd-node.md](../hsm-device-protocol/xkmsd-node.md), R6).
-- Production keys carry a life-cycle mask that allows only the closed states, and development keys one that allows
-  only the open states, so that neither works in the other's state.
+- Production keys and development keys carry separate life-cycle masks. Which life-cycle states each mask allows is
+  open, owner question 200, and how a production key's mask meets the provisioning pre-close check is open, owner
+  question 303 (both in [owner-questions.md](../owner-questions.md)).
 - The permanent key attribute cannot be undone. It is set only on a key that must never be rotated or deleted.
 - Transient and persistent keys never share a key group. Updates are committed per group, and a group counts as
   committed only under [Key store rollback protection](#key-store-rollback-protection).
