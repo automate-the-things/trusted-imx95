@@ -135,7 +135,8 @@ first=$(table_cves "$TABLE" | sort -u | head -n 1)
 while IFS= read -r l; do
 	[[ "$l" == "$first "* ]] || printf '%s\n' "$l"
 done <"$TABLE" >"$S"
-expect "the set check fails with one table line removed" eval '! same_set "$S"'
+differs() { ! same_set "$1"; }
+expect "the set check fails with one table line removed" differs "$S"
 chk --tree "$TMP_ROOT/fixed" --table "$TABLE"
 check "committed table is well formed (exit 0)" 0 "SUMMARY optee-cves: "
 
