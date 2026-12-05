@@ -4,7 +4,9 @@
 > The detail of the `ftpm` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
 By the owner's decision (2026-11-18) the board has a firmware TPM 2.0, so that it is provisioned like any other system through go-xkms's existing TPM 2.0
-workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #140. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138). Documentation only: nothing here is run, scripted or provisioned. In particular, no RPMB key is programmed and no
+workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #378. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138). On main are the image configuration
+([build.md](build.md)), the NV storage selector `TRUSTED_IMX95_FTPM_NV` and the host-side checkers
+([Checking a capture](#checking-a-capture)); nothing has run on the board, and nothing provisions it. In particular, no RPMB key is programmed and no
 fuse is touched; the RPMB key is a provisioning-station step after OEM close, a one-time, irreversible step that is the
 owner's decision alone.
 
