@@ -44,6 +44,14 @@ case $1 in
 	;;
 -e)
 	echo "$2" >>"$BB_LOG"
+	# BB_DBG_MODE: how the debug image answers under rpmb (skip is the real recipe).
+	if [ "$2" = trusted-imx95-image-debug ] && [ "${TRUSTED_IMX95_FTPM_NV:-}" = rpmb ] && [ "${BB_DBG_MODE-skip}" != ok ]; then
+		case ${BB_DBG_MODE-skip} in
+		skip) echo "ERROR: trusted-imx95-image-debug was skipped: the debug image is for development boards only: TRUSTED_IMX95_FTPM_NV = \"rpmb\" (production) is refused" >&2 ;;
+		*) echo "ERROR: ParseError in trusted-imx95-image-debug: syntax error" >&2 ;;
+		esac
+		exit 1
+	fi
 	echo "MACHINE=\"$BB_MACHINE\""
 	echo "DISTRO=\"${BB_DISTRO-trusted-imx95}\""
 	echo "INIT_MANAGER=\"${BB_INIT-systemd}\""
@@ -85,11 +93,22 @@ TRUSTED_IMX95_FTPM_NV=rpmb run "$tmp/stub:$tools" "$want"
 expect "rpmb: the parse passes" test "$rc" -eq 0
 expect "rpmb: it reports OK" test "${out##*parse: OK*}" != "$out"
 expect "rpmb: the run says the backend is rpmb, from the environment" test "${out##*fTPM NV backend rpmb (TRUSTED_IMX95_FTPM_NV, the environment)*}" != "$out"
-expect "rpmb: the production image was checked, the debug image was not" test "$(cat "$tmp/log")" = "optee-ftpm
-trusted-imx95-image"
+expect "rpmb: the production image was checked, the debug image was only probed for its skip" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-image
+trusted-imx95-image-debug"
 expect "rpmb: the production image line is printed" test "${out##*trusted-imx95-image MACHINE=*}" != "$out"
 expect "rpmb: the debug image is reported skipped" test "${out##*trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb*}" != "$out"
 expect "rpmb: the debug image has no MACHINE line" test "${out##*trusted-imx95-image-debug MACHINE=*}" = "$out"
+
+# The skip is proved: a debug image that parses under rpmb, or fails for another reason, fails the parse.
+TRUSTED_IMX95_FTPM_NV=rpmb BB_DBG_MODE=ok run "$tmp/stub:$tools" "$want"
+expect "rpmb: a debug image that no longer skips fails the parse" test "$rc" -ne 0
+expect "rpmb: the regression is named" test "${out##*the recipe no longer skips itself*}" != "$out"
+expect "rpmb: no OK line on the regression" test "${out##*parse: OK*}" = "$out"
+TRUSTED_IMX95_FTPM_NV=rpmb BB_DBG_MODE=other run "$tmp/stub:$tools" "$want"
+expect "rpmb: a debug image failing for another reason fails the parse" test "$rc" -ne 0
+msg="but not with the recipe's 'was skipped' reason"
+expect "rpmb: the missing skip reason is named" test "${out##*"$msg"*}" != "$out"
 
 # reefs set explicitly parses both images, as the default does.
 TRUSTED_IMX95_FTPM_NV=reefs run "$tmp/stub:$tools" "$want"

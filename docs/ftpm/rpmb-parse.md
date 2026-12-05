@@ -38,7 +38,7 @@ document. Both run offline.
 
 ## The `rpmb` parse on a build host
 
-Run 2026-12-04 (#378), on branch `row/378-ftpm-rpmb-parse` at `c4533749` (base main `456b8f81`), clone clean, the
+Run (#378), on branch `row/378-ftpm-rpmb-parse` at `c4533749` (base main `456b8f81`), clone clean, the
 fetched tree, the build directory and the host tools outside the clone. Host tools from
 `make platform-image-hosttools`, then:
 
