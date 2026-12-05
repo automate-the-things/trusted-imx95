@@ -41,6 +41,8 @@ the words form one run; with no words, the log is empty.
 |---|---|
 | `--log` | the console capture; serial noise, CR line ends and ANSI codes are ignored |
 | `--lock` | the lock whose `uboot_commit` the tables must match (default `boot-container/inputs.lock`) |
+| `--codes` | the code-table file (default `scripts/ele-event-codes.txt`) |
+| `--check-source` | compare the code tables with U-Boot's `ele_ahab.c` instead of decoding (see below) |
 | `--expect-none` | fail unless the last run reports no events; whether this is the pass criterion is proposed, pending owner approval (survey §8 Q4, Q5) |
 | `--lifecycle` | the life-cycle value; the event words follow as arguments, `-` among them reads words from standard input, and `--lifecycle -` reads the value then the words from standard input |
 | `--strict` | fail on any event in the last run, on any code the tables do not know, and on a lock that pins another U-Boot commit than the tables; proposed, pending owner approval (survey §8 Q6) |
@@ -91,15 +93,42 @@ as `0x00000000`; the decoder adds a note when it sees a printed zero.
 
 ## Table source
 
-The tables are module-level data in the script (`TABLE_SOURCE`, `MU`,
-`COMMANDS`, `INDICATIONS`, `STATUS`, `LIFECYCLES`), from
-`arch/arm/mach-imx/ele_ahab.c` in NXP's U-Boot fork, branch `lf_v2026.04`,
-commit `bb41975aeb4cbd153b49c9fd62da1d64cd65968d` (`uboot_commit` in
-`boot-container/inputs.lock`): the string tables used by `display_event`,
-and the i.MX 95 branch of `display_life_cycle`. When the lock pins another
-commit, the decoder prints `WARN tables` and the test fails; under `--strict`
-the run also fails, with a line naming both commits. A U-Boot bump re-reads
-the file and updates the tables with it.
+The code tables are data, in `scripts/ele-event-codes.txt`: one row per code
+(`<table> <code> <name>`, the tables `ipc`, `status`, `cmd`, `ind` and
+`lifecycle`), in the order of the source. Its `source` lines name where they
+come from: `arch/arm/mach-imx/ele_ahab.c` in NXP's U-Boot fork, branch
+`lf_v2026.04`, commit `bb41975aeb4cbd153b49c9fd62da1d64cd65968d`
+(`uboot_commit` in `boot-container/inputs.lock`), that is the string tables
+used by `display_event` and the i.MX 95 branch of `display_life_cycle`. The
+stage names and the indication groups are this project's own (survey §6) and
+stay in the script. The decoder fails with exit `2` on a table file it cannot
+read: an unknown table, a bad or repeated code, a missing `source` line or an
+empty table. When the lock pins another commit than the `source commit` line,
+the decoder prints `WARN tables` and the test fails; under `--strict` the run
+also fails, with a line naming both commits.
+
+## Checking the tables against U-Boot
+
+```
+make ele-event-codes-check
+scripts/ele-event-decode.py --check-source <ele_ahab.c | U-Boot tree | archive.tar.gz>
+```
+
+`--check-source` reads the four string arrays and the i.MX 95
+`display_life_cycle` cases out of `ele_ahab.c` and compares them, row by row,
+with the table file. Any difference prints as `DIFF` lines; a `source commit`
+other than the lock's `uboot_commit` also fails. An archive is read only when
+its SHA-256 is the lock's `uboot_archive_sha256`. Exit status: `0` equal, `1`
+different, `2` the source or the table file cannot be read or parsed.
+
+`make ele-event-codes-check` downloads the archive the lock pins
+(`uboot_archive_url`) once, outside the checkout (`ELE_UBOOT_ARCHIVE`,
+default under `~/.cache/trusted-imx95`; a path inside the checkout is
+refused), then runs `--check-source` on it. `ELE_CODES=<file>` checks another
+table file. `make integration-test-boot-container` runs it last. It needs the
+network the first time, so CI stages, which have none, do not run it. When
+the pin moves, the `source` lines and the rows move with it in one change, and
+this check shows the rows that differ.
 
 ## Tests
 
@@ -109,7 +138,11 @@ and a `0x400` life cycle, the empty log, several runs, a get-events error,
 and the input errors. The direct form is checked against the log form word
 for word, then covers one word of each indication group, an unknown
 indication, an unknown command, the empty log, each life-cycle value and a
-value outside U-Boot's `0x3ff` mask, each also under `--strict`.
+value outside U-Boot's `0x3ff` mask, each also under `--strict`. It checks
+that the table file names the commit the lock pins, and runs `--check-source`
+on a made-up `ele_ahab.c` as a file, a tree and an archive: a match passes;
+one changed entry, an extra code and another commit fail; a wrong archive
+digest and a source it cannot parse exit `2`.
 
 ## Open
 
