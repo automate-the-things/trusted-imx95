@@ -1,0 +1,52 @@
+#!/bin/sh
+# ftpm-ek-create HANDLE ALG: create the fTPM endorsement key at the persistent HANDLE on
+# first boot, once (docs/plans/378.md, slice 2). Run by trusted-imx95-ftpm-ek.service
+# after trusted-imx95-tpm.target; the recipe substitutes both values and has no default.
+#
+# HANDLE is a persistent handle, 0x81000000 to 0x81FFFFFF; ALG is rsa2048 or ecc256.
+# Both are checked before any TPM command. The TPM device (/dev/tpmrm0) must exist.
+# If HANDLE already holds a key (tpm2_readpublic succeeds), nothing is written and the
+# exit status is 0. Otherwise tpm2_createek runs once, and the handle is read back.
+# tpm2_createek makes the key persistent with EvictControl into an empty handle only, so
+# an existing key is never replaced. This script runs no clear, no change of auth, no
+# eviction of a persistent key and no NV command.
+# FTPM_EK_DEV exists for the test (test/platform_image_ftpm_ek_test.sh).
+set -eu
+
+dev=${FTPM_EK_DEV:-/dev/tpmrm0}
+
+die() {
+	echo "ftpm-ek-create: $*" >&2
+	exit 1
+}
+
+[ "$#" -eq 2 ] || die "usage: ftpm-ek-create HANDLE ALG"
+handle=$1
+alg=$2
+
+case $handle in
+0x81[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+*) die "handle '$handle' is not a persistent handle 0x81000000 to 0x81FFFFFF" ;;
+esac
+case $alg in
+rsa2048 | ecc256) ;;
+*) die "algorithm '$alg' is not rsa2048 or ecc256" ;;
+esac
+
+[ -e "$dev" ] || die "no TPM device $dev"
+# The tools talk to the device checked above unless the caller names another TCTI.
+TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-device:$dev}
+export TPM2TOOLS_TCTI
+
+if tpm2_readpublic -c "$handle" >/dev/null 2>&1; then
+	echo "ftpm-ek-create: a key is at $handle; nothing created"
+	exit 0
+fi
+
+pub=$(mktemp) || die "cannot create a temporary file"
+trap 'rm -f "$pub"' EXIT
+tpm2_createek -c "$handle" -G "$alg" -u "$pub" >/dev/null ||
+	die "tpm2_createek failed at $handle ($alg)"
+tpm2_readpublic -c "$handle" >/dev/null 2>&1 ||
+	die "no key at $handle after tpm2_createek"
+echo "ftpm-ek-create: created the $alg endorsement key at $handle"
