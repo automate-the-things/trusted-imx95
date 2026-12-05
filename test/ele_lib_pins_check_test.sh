@@ -182,6 +182,30 @@ check "the repository passes --tree-only" 0 "SUMMARY ele-lib-pins: PASS"
 chk --help
 check "--help" 0 "--meta-freescale"
 
+# --- make ele-lib-check -------------------------------------------------------
+# The target runs the lock check, then --tree-only, on a scratch copy of the
+# files they read; one layer pin that disagrees with the lock fails it.
+MK=$TMP_ROOT/make
+mkdir -p "$MK"
+cp -R "$ROOT/Makefile" "$ROOT/scripts" "$ROOT/secure-key-handling" "$ROOT/secure-world" \
+	"$ROOT/platform-image" "$MK/"
+run make -s -C "$MK" ele-lib-check
+check "make ele-lib-check passes on a copy of the tree" 0 "ele-lib-build: lock OK" "PASS release" \
+	"SUMMARY ele-lib-pins: PASS"
+
+mf=$MK/platform-image/manifest.lock
+manifest=$(<"$mf")
+: >"$mf"
+while IFS= read -r line; do
+	case $line in
+	layer_meta_imx_ref=*) line=layer_meta_imx_ref=refs/tags/rel_imx_9.9.9_9.0.0 ;;
+	esac
+	printf '%s\n' "$line" >>"$mf"
+done <<<"$manifest"
+run make -s -C "$MK" ele-lib-check
+check "make ele-lib-check fails when the meta-imx release disagrees with the lock" 2 \
+	"FAIL release" "9.9.9_9.0.0" "SUMMARY ele-lib-pins: FAIL"
+
 # --- in-tree failures ------------------------------------------------------------
 
 new_case release
