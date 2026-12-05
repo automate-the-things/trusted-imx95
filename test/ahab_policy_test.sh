@@ -423,6 +423,8 @@ mkbin_start f3 3:0
 mkbin_start two-ok 3:0 3:0
 mkbin_start two-srk 3:0 3:4
 mkbin_start two-fuse 3:0 1:0
+mkbin_start sw5 0:0:oem:a55:::5
+mkbin_start two-sw 0:0:oem:a55:::5 0:0:oem:a55:::2
 mkbin_start oem-none 0:0 0:0:none
 mkbin_start full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55
 mkbin_start subst 0:4:nxp:a55 0:0:oem:m7:payload2.bin 0:0:oem:a55
@@ -469,6 +471,37 @@ if mkbin two-fuse 3:0 1:0; then
 	run env PC_MANIFEST="$pki/two.yaml" "$POLICY" "$pki/two-fuse.bin" "$pki/two-fuse.policy"
 	check "a compliant first container and a second with fuse_version below the floor fails" 1 \
 		"policy: fuse_version [container 1] MISMATCH (container 1, policy >= 3)" "policy: FAILED"
+fi
+# SW_VERSION_MIN: a floor on the AHAB sw_version of every OEM container.
+if mkbin sw5 0:0:oem:a55:::5; then
+	h=$(<"$pki/sw5.hash")
+	mkpol "$pki/sw5-6.policy" "$h" 0 0 0 6
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-6.policy"
+	check "a container with sw_version 5 is rejected at SW_VERSION_MIN 6" 1 "policy: sw_version MISMATCH (container 5, policy >= 6)" "policy: FAILED"
+	mkpol "$pki/sw5-5.policy" "$h" 0 0 0 5
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-5.policy"
+	check "a container with sw_version 5 is accepted at SW_VERSION_MIN 5" 0 "policy: fuse_version OK" "policy: sw_version OK" "policy: OK"
+	mkpol "$pki/sw5-1.policy" "$h" 0 0 0 1
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-1.policy"
+	check "a container with sw_version 5 is accepted at SW_VERSION_MIN 1" 0 "policy: sw_version OK" "policy: OK"
+	while IFS= read -r l; do
+		case "$l" in SW_VERSION_MIN=*) ;; *) printf '%s\n' "$l" ;; esac
+	done <"$pki/sw5-5.policy" >"$pki/sw5-none.policy"
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-none.policy"
+	check "a policy without SW_VERSION_MIN fails" 1 "missing policy key: SW_VERSION_MIN" "policy: FAILED"
+	mkpol "$pki/sw5-big.policy" "$h" 0 0 0 65536
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-big.policy"
+	check "SW_VERSION_MIN=65536 is a policy error" 1 "policy-check: SW_VERSION_MIN is not an integer in 0..65535" "policy: FAILED"
+	mkpol "$pki/sw5-max.policy" "$h" 0 0 0 65535
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-max.policy"
+	check "SW_VERSION_MIN=65535 is accepted and compared" 1 "policy: sw_version MISMATCH (container 5, policy >= 65535)" "policy: FAILED"
+fi
+if mkbin two-sw 0:0:oem:a55:::5 0:0:oem:a55:::2; then
+	h=$(<"$pki/two-sw.hash")
+	mkpol "$pki/two-sw.policy" "$h" 0 0 0 5
+	run env PC_MANIFEST="$pki/two.yaml" "$POLICY" "$pki/two-sw.bin" "$pki/two-sw.policy"
+	check "a compliant first container and a second with sw_version below the floor fails" 1 \
+		"policy: sw_version [container 0] OK" "policy: sw_version [container 1] MISMATCH (container 2, policy >= 5)" "policy: FAILED"
 fi
 # An unsigned container (srk_set none) fails.
 if mkbin oem-none 0:0 0:0:none; then
@@ -537,9 +570,14 @@ if mkbin full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55 && nxpdigest full && dg=$DG; th
 	run "$REAL" "$pki/full.bin" "$pki/full-vid.policy" "$pki/mix.yaml"
 	check "a vendor record is compared against the nxp container only" 1 "policy: nxp_used_srk_id [container 0] MISMATCH" "policy: FAILED"
 	run "$REAL" "$pki/full.bin" "$pki/full.policy" "$pki/mix.yaml"
-	check "a complete matching vendor record passes" 0 "policy: nxp_srk_table_hash [container 0] OK" "policy: nxp_used_srk_id [container 0] OK" "policy: nxp_srk_revoke_mask [container 0] OK" "policy: nxp_fuse_version [container 0] OK" "policy: OK"
+	check "a complete matching vendor record passes" 0 "policy: nxp_srk_table_hash [container 0] OK" "policy: nxp_used_srk_id [container 0] OK" "policy: nxp_srk_revoke_mask [container 0] OK" "policy: nxp_fuse_version [container 0] OK" "policy: nxp_sw_version [container 0] OK" "policy: sw_version [container 2] OK" "policy: OK"
+	# NXP_SW_VERSION is an exact match, not a floor: 1 against a vendor sw_version of 0 fails.
+	dropkey "$pki/full.policy" "$pki/full-sw1.policy" NXP_SW_VERSION
+	echo "NXP_SW_VERSION=1" >>"$pki/full-sw1.policy"
+	run "$REAL" "$pki/full.bin" "$pki/full-sw1.policy" "$pki/mix.yaml"
+	check "a vendor sw version of 0 against a pin of 1 fails" 1 "policy: nxp_sw_version [container 0] MISMATCH (container 0, policy 1)" "policy: FAILED"
 	# Each vendor key is mandatory: absent fails closed, naming the key.
-	for k in NXP_SRK_TABLE_HASH NXP_USED_SRK_ID NXP_SRK_REVOKE_MASK NXP_FUSE_VERSION; do
+	for k in NXP_SRK_TABLE_HASH NXP_USED_SRK_ID NXP_SRK_REVOKE_MASK NXP_FUSE_VERSION NXP_SW_VERSION; do
 		dropkey "$pki/full.policy" "$pki/full-no-$k.policy" "$k"
 		run "$REAL" "$pki/full.bin" "$pki/full-no-$k.policy" "$pki/mix.yaml"
 		check "a policy file without $k fails" 1 "missing policy key: $k" "policy: FAILED"
@@ -549,7 +587,7 @@ if mkbin full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55 && nxpdigest full && dg=$DG; th
 	run "$REAL" "$pki/full.bin" "$pki/full-min.policy" "$pki/mix.yaml"
 	check "NXP_FUSE_VERSION_MIN is an unknown key" 1 "unknown policy key: NXP_FUSE_VERSION_MIN" "policy: FAILED"
 	# Malformed vendor values fail.
-	for kv in NXP_SRK_TABLE_HASH=zz NXP_USED_SRK_ID=4 NXP_SRK_REVOKE_MASK=0x10 NXP_FUSE_VERSION=256; do
+	for kv in NXP_SRK_TABLE_HASH=zz NXP_USED_SRK_ID=4 NXP_SRK_REVOKE_MASK=0x10 NXP_FUSE_VERSION=256 NXP_SW_VERSION=65536; do
 		dropkey "$pki/full.policy" "$pki/full-bad.policy" "${kv%%=*}"
 		echo "$kv" >>"$pki/full-bad.policy"
 		run "$REAL" "$pki/full.bin" "$pki/full-bad.policy" "$pki/mix.yaml"
