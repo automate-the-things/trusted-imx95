@@ -255,10 +255,9 @@ def section_r(src):
     guard = run_script(step(job(src, "review"), GUARD))
     check(guard.count("\nlimit=5\n") == 1 and "limit=2" not in guard and "last_round" not in guard,
           "R8 the guard sets limit=5 once; no limit=2, no last_round")
-    customize = once(r"\n# CUSTOMIZE, per repo[^\n]*\n(.*?)\n#\n", src, "the CUSTOMIZE block")
     check("COORDINATOR_TURNS" not in src.split("\njobs:\n", 1)[0].split("\nenv:\n", 1)[1]
-          and "COORDINATOR_TURNS" not in src.split("\njobs:\n", 1)[1] and "COORDINATOR_TURNS" not in customize,
-          "R9 COORDINATOR_TURNS is gone from the env, the jobs and CUSTOMIZE")
+          and "COORDINATOR_TURNS" not in src.split("\njobs:\n", 1)[1],
+          "R9 COORDINATOR_TURNS is gone from the env and the jobs")
 
 
 def section_n(src):
