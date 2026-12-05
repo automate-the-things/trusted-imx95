@@ -22,6 +22,7 @@ Passes only when the record
     line when a manifest (xkmsd-build.sh's) is given
   - holds no IPv4 or IPv6 address, no user@host or dotted host name, no PEM
     header and no long hex or base64 run (the commit aside)
+--dry-run prints the checks it would make and reads no file.
 One line per check, then "SUMMARY record-check: PASS|FAIL".
 Exit 0 on PASS, 1 when a check fails, 2 on a usage error.
 EOF
@@ -33,10 +34,18 @@ uerr() {
 }
 
 soak_hours=1
+dry=0
 args=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	-h | --help) usage; exit 0 ;;
+	--dry-run) dry=1; shift ;;
+	# the burn-in scripts' client options, taken so the family plans alike;
+	# the checker reads files on the host and never runs a client
+	--ctl | --ctl-args)
+		[ $# -ge 2 ] || uerr "$1 needs a value"
+		shift 2
+		;;
 	--soak-hours)
 		[ $# -ge 2 ] || uerr "--soak-hours needs a value"
 		soak_hours=$2
@@ -51,6 +60,17 @@ case $soak_hours in '' | *[!0-9]*) uerr "--soak-hours takes whole hours, got '$s
 [ "${#args[@]}" -ge 1 ] && [ "${#args[@]}" -le 2 ] || uerr "one record and at most one manifest expected"
 record=${args[0]}
 manifest=${args[1]:-}
+if [ "$dry" = 1 ]; then
+	echo "plan: check the record $record: whole, verdict PASS, every script of the suite passed, diskfull and powerloss included"
+	echo "plan: the record's start-to-end span is at least ${soak_hours}h"
+	if [ -n "$manifest" ]; then
+		echo "plan: its go-xkms-commit is 40-hex and equals the go-xkms-commit of $manifest"
+	else
+		echo "plan: its go-xkms-commit is 40-hex (no manifest given)"
+	fi
+	echo "plan: no line holds an address, a host name or key material"
+	exit 0
+fi
 [ -f "$record" ] && [ -r "$record" ] || uerr "cannot read the record $record"
 [ -z "$manifest" ] || { [ -f "$manifest" ] && [ -r "$manifest" ]; } || uerr "cannot read the manifest $manifest"
 

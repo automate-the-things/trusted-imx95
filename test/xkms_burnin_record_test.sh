@@ -150,6 +150,11 @@ RC "$tmp/u4.log" "$tmp/full.txt" "$tmp/man-same.txt" "$tmp/full.txt"
 ok "usage: three files exit 2" [ "$RC" = 2 ]
 RC "$tmp/u5.log" --bogus "$tmp/full.txt"
 ok "usage: an unknown option exits 2" [ "$RC" = 2 ]
+RC "$tmp/dry.log" --dry-run "$tmp/no-such-record.txt"
+ok "--dry-run: exits 0 without reading the record" [ "$RC" = 0 ]
+ok "--dry-run: prints the plan" out_has "$tmp/dry.log" "plan: check the record"
+RC "$tmp/dry2.log" --dry-run --soak-hours 8 "$tmp/no-such-record.txt"
+ok "--dry-run: names the soak hours asked" out_has "$tmp/dry2.log" "plan: the record's start-to-end span is at least 8h"
 
 # --- the checker's order is suite.sh's ----------------------------------------
 suite=$here/scripts/xkms/burnin/suite.sh
