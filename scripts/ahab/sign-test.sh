@@ -72,6 +72,13 @@ else
 	head -c 4096 /dev/urandom >"$work/payload.bin"
 fi
 
+# Before anything is signed: no key of the SRK table and not the table hash may
+# be a public test SRK (scripts/ahab/srk-denylist.txt, the keys
+# okp-fixed-keys.py derives from a public label). There is no override.
+srk_hash=$(cd "$work" && "$venv/bin/python" -I "$here/srk-hash.py" "$cfg") || die "srk-hash.py failed"
+"$venv/bin/python" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||
+	{ cat "$work/denylist.log" >&2; die "the SRK table holds a deny-listed public test SRK: nothing signed"; }
+
 (cd "$work" && "$nxpimage" ahab export -c "$cfg") >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage ahab export failed"; }
 # The fuse script is for a real device's fuses: delete it, never run it.
