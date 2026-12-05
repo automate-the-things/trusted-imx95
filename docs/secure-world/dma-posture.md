@@ -106,7 +106,7 @@ without it, and without `--cmdline`, the command line is not checked.
 scripts/dma-posture-check.py --dtb <board>.dtb --kconfig <kernel-build-dir>/.config
 ```
 
-## 4. The real read, 2026-12-01
+## 4. The real read of linux-imx `6e694eda`
 
 Sources: meta-imx at `META_IMX_COMMIT` of `secure-world/bsp.lock`
 (`2eb758f42cfb96042344815b7dd7755b06ba1e3b`), whose
@@ -164,7 +164,7 @@ which it requires, `meta-imx-bsp/recipes-bsp/u-boot/` and `meta-imx-sdk/recipes-
 kernel argument (no `APPEND`, `bootargs` or IOMMU setting). The command line then comes from U-Boot's
 board environment in uboot-imx, which was not read; a captured `/proc/cmdline` answers it.
 
-### 4.1 The first run on a resolved `.config` and built blobs, 2026-12-04
+### 4.1 The first run on a resolved `.config` and built blobs
 
 **Inputs.** `make platform-image-kernel-resolve` resolved the image's kernel fragments on the `kernel_defconfig` of
 `platform-image/manifest.lock` at linux-imx `6e694eda40aabd6671fca82b5416dbd76beeebb9` (the commit above) with the
@@ -182,7 +182,7 @@ scripts/dma-posture-check.py --dtb <work>/build/arch/arm64/boot/dts/freescale/im
 `<work>` is `$XDG_CACHE_HOME/trusted-imx95/kernel-resolve/work` (`~/.cache` when unset). Every `imx95-19x19-frdm-pro*.dtb`
 that `Makefile` lists was built the same way (the target name is the blob's name under `freescale/`) and checked with
 this script and with `scripts/dtb-secure-window-check.py --dtb` (results in
-[linux-reservations.md](linux-reservations.md#real-run-on-the-built-blobs-2026-12-04)). Rebuilding the base blob gave
+[linux-reservations.md](linux-reservations.md#real-run-on-the-built-blobs)). Rebuilding the base blob gave
 the same hash.
 
 **Kernel configuration, alone and with every blob: PASS.** `CONFIG_IOMMU_SUPPORT=y`, `CONFIG_ARM_SMMU_V3=y`,

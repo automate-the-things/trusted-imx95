@@ -36,7 +36,7 @@ int ele_hsm_open(struct ele_hsm_ctx *ctx, uint32_t key_store_id, uint32_t *nonce
 /* The nonce is a credential: *nonce is erased on every path, and so is the
  * library argument structure holding its copy. */
 
-/* Device attestation (RM00284 Rev. 1, section 3.12), through the library's
+/* Device attestation (RM00284 Rev. 4.5, section 3.12), through the library's
  * hsm_dev_attest. The challenge is 4 bytes on attestation API version 1 and
  * 16 bytes on versions 2 and 3 (i.MX 95); the library refuses a length that
  * does not match the device. The answer is the raw response: the signed

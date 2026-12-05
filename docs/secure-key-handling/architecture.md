@@ -16,8 +16,8 @@ SPEC row cites it, and each is listed under [Missing](#missing) as not yet check
 ## Where the keys live
 
 The board's keys are generated and held in the key store of the EdgeLock secure enclave, and never leave it in
-the clear (RM00284 §2.4, §3.2). The enclave is the trust boundary: no core, operating system or file system holds a
-key in the clear, and what crosses the boundary is a request through the HSM API and its result (RM00284 §2.4,
+the clear (RM00284 Rev. 4.5 §2.4, §3.2). The enclave is the trust boundary: no core, operating system or file system holds a
+key in the clear, and what crosses the boundary is a request through the HSM API and its result (RM00284 Rev. 4.5 §2.4,
 §3.2). This is what trusted-firmware's `imx95` row requires of the key tier ([SPEC.md](../SPEC.md), row
 `secure-key-handling`).
 
@@ -29,7 +29,7 @@ from the SE051. The fTPM's identity keys are not board keys and are generated in
 
 A key update or a key deletion counts as rollback-protected only when the enclave acknowledges both the
 strict-operation flag and the monotonic-counter flag for that operation; an operation acknowledged with only one of
-them is not rollback-protected (RM00284 §2.4.2; owner decision 241). An update made without both flags, or not yet
+them is not rollback-protected (RM00284 Rev. 4.5 §2.4.2; owner decision 241). An update made without both flags, or not yet
 acknowledged for both, is not a committed update.
 
 The acknowledgement alone does not show that the monotonic counter advanced. The public library's sources show that
@@ -45,19 +45,19 @@ Whether these checks are enough on the i.MX 95 is **unconfirmed** until tested o
 ([monotonic-counter-survey.md](monotonic-counter-survey.md) §6).
 
 The monotonic counter fuses are configured once, during provisioning; that belongs to the `oem-key-provisioning`
-row (RM00284 §3.24, as cited by that row in [SPEC.md](../SPEC.md)).
+row (RM00284 Rev. 4.5 §3.24, as cited by that row in [SPEC.md](../SPEC.md)).
 
 ## Enclave services the board uses
 
 | Need | HSM API service | Source |
 |---|---|---|
-| Sign with a key held in the enclave | Signing | RM00284 §3.4 |
-| Store data under the enclave's protection | Data storage | RM00284 §3.8 |
-| Prove the device's state to a verifier | Attestation | RM00284 §3.12 |
-| Key store and key management | Key store, key management | RM00284 §3.2 |
+| Sign with a key held in the enclave | Signing | RM00284 Rev. 4.5 §3.4 |
+| Store data under the enclave's protection | Data storage | RM00284 Rev. 4.5 §3.8 |
+| Prove the device's state to a verifier | Attestation | RM00284 Rev. 4.5 §3.12 |
+| Key store and key management | Key store, key management | RM00284 Rev. 4.5 §3.2 |
 
 The Generic Crypto APIs are not available on the i.MX 95; nothing in this feature may depend on them
-(RM00284 §3.45).
+(RM00284 Rev. 4.5 §3.45).
 
 ## The calling side
 
@@ -69,13 +69,13 @@ The candidates were the Cortex-A55 Linux side and the Cortex-M7 ([SPEC.md](../SP
 
 | Choice | What it needs from the references | Where the references stand |
 |---|---|---|
-| Cortex-A55, Linux | The enclave's HSM API (RM00284 §3.2, §3.4, §3.8, §3.12); a path from Linux to the enclave; the TrustZone configuration that decides whether the caller runs in the secure or the normal world | The HSM API is in RM00284. The A55 path to the enclave and the TrustZone configuration are under [Missing](#missing); the latter is the `secure-world` row's open question ([SPEC.md](../SPEC.md)) |
-| Cortex-M7 | The same HSM API (RM00284 §3.2, §3.4, §3.8, §3.12); a path from the M7 to the enclave; the resources the System Manager grants the M7 ([SPEC.md](../SPEC.md), row `system-manager-config`) | The HSM API is in RM00284. The M7 path to the enclave and the System Manager's resource grants are under [Missing](#missing) |
+| Cortex-A55, Linux | The enclave's HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from Linux to the enclave; the TrustZone configuration that decides whether the caller runs in the secure or the normal world | The HSM API is in RM00284. The A55 path to the enclave and the TrustZone configuration are under [Missing](#missing); the latter is the `secure-world` row's open question ([SPEC.md](../SPEC.md)) |
+| Cortex-M7 | The same HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from the M7 to the enclave; the resources the System Manager grants the M7 ([SPEC.md](../SPEC.md), row `system-manager-config`) | The HSM API is in RM00284. The M7 path to the enclave and the System Manager's resource grants are under [Missing](#missing) |
 
 The chosen side's client (Linux, Cortex-A55) is in [client.md](client.md).
 
-The keys stay in the enclave's key store (RM00284 §2.4, §3.2), and the rollback rule applies
-(RM00284 §2.4.2) under the caller's fail-closed checks above.
+The keys stay in the enclave's key store (RM00284 Rev. 4.5 §2.4, §3.2), and the rollback rule applies
+(RM00284 Rev. 4.5 §2.4.2) under the caller's fail-closed checks above.
 
 ## The SE051 secure element
 
@@ -87,7 +87,7 @@ under [Missing](#missing).
 ## What this feature does not do
 
 - It does not provision OEM keys, close the life cycle or configure the counter fuses: that is the
-  `oem-key-provisioning` row (AN14861 §2, §5.2, §5.3; RM00284 §3.20, §3.23, §3.24, as cited by that row in
+  `oem-key-provisioning` row (AN14861 §2, §5.2, §5.3; RM00284 Rev. 4.5 §3.20, §3.23, §3.24, as cited by that row in
   [SPEC.md](../SPEC.md)).
 - It does not define the protocol between xkmsd and the board: that is the `hsm-device-protocol` row, which go-xkms
   defines ([SPEC.md](../SPEC.md), row `hsm-device-protocol`).
@@ -97,9 +97,9 @@ under [Missing](#missing).
 ## Missing
 
 - **Not checked against the documents.** The vendor repository could not be read, so none of these was checked:
-  RM00284 §2.4 and §3.2 (keys generated and held in the enclave, never in the clear); RM00284 §2.4.2
-  (strict-operation flag, acknowledgement, monotonic counter); RM00284 §3.4, §3.8, §3.12 (signing, data storage,
-  attestation); RM00284 §3.45 (no Generic Crypto APIs on the i.MX 95); UM12527 §1.1, §1.5 Table 3, §2.5 Table 9
+  RM00284 Rev. 4.5 §2.4 and §3.2 (keys generated and held in the enclave, never in the clear); RM00284 §2.4.2
+  (strict-operation flag, acknowledgement, monotonic counter); RM00284 Rev. 4.5 §3.4, §3.8, §3.12 (signing, data storage,
+  attestation); RM00284 Rev. 4.5 §3.45 (no Generic Crypto APIs on the i.MX 95); UM12527 §1.1, §1.5 Table 3, §2.5 Table 9
   (SE051, U28, I2C2, 0x48, J4). Each needs a reader with access to confirm the section numbers and the facts.
 - **IMX95RM**, the i.MX 95 Applications Processor Reference Manual, now held as Rev. 7: six enclave messaging units
   (0-5), IRQs 21-26 routed the same way to the M33, A55 and M7, enclave window `0x4750_0000`-`0x4757_FFFF` mapped for
@@ -118,14 +118,14 @@ under [Missing](#missing).
 
 `scripts/skh-policy-check.py` states this row as a fail-closed check of a trace of enclave operations, one JSON
 object per line (`make skh-policy-check SKH_TRACE=<file>`). It does not talk to an enclave: it decides whether a
-recorded run of the caller kept the row. A record fails when it uses an API other than the HSM API (RM00284 §3.45),
+recorded run of the caller kept the row. A record fails when it uses an API other than the HSM API (RM00284 Rev. 4.5 §3.45),
 an operation other than the services in the table above, carries a key in the clear or generates a key outside the
-enclave (RM00284 §2.4, §3.2). A key update or deletion passes only with both flags sent and acknowledged, no warning
-and the counter split configured (RM00284 §2.4.2; owner decision 241). Whichever side the owner picks to call the HSM
+enclave (RM00284 Rev. 4.5 §2.4, §3.2). A key update or deletion passes only with both flags sent and acknowledged, no warning
+and the counter split configured (RM00284 Rev. 4.5 §2.4.2; owner decision 241). Whichever side the owner picks to call the HSM
 API records the trace; the record's fields are the check's, until that caller exists.
 
 `test/skh_policy_check_test.sh` holds one vector per rule, and `make integration-test-secure-key-handling` drives the
-check through make end to end. What the trace cannot show, that the enclave on the board behaves as RM00284 says, is
+check through make end to end. What the trace cannot show, that the enclave on the board behaves as RM00284 Rev. 4.5 says, is
 unconfirmed until the caller runs on the board.
 
 ## Owner decision 241

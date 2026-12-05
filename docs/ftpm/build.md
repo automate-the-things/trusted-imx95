@@ -165,7 +165,7 @@ key. No fix was needed in `optee-ftpm-flags.inc` or the build script.
 
 Not shown by this run: that OP-TEE reaches the board's RPMB at runtime (no board ran this `tee.bin`, and no RPMB key is
 programmed), what `CFG_REE_FS_INTEGRITY_RPMB=y` does to the REE FS objects when a full-image flash recreates `tee-data`
-empty, and the Yocto image under `rpmb` (never built; the parse with `rpmb` ran on 2026-12-04, [rpmb-parse.md](rpmb-parse.md)).
+empty, and the Yocto image under `rpmb` (never built; the parse with `rpmb` ran at `c4533749`, [rpmb-parse.md](rpmb-parse.md)).
 
 ### Reproducible build
 
