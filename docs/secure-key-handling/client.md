@@ -522,6 +522,19 @@ after the call and accepts only 64 (this binding supports P-256 only): any other
 is zeroed and nothing is printed; on a success it reports 64. The CLI's signature buffer starts zeroed. A generate that fails still returns the key id it was given. The test
 double (`ele_hsm_fake.c`) follows the same source: a sign leaves `signature_size` alone.
 
+## The image recipe
+
+`platform-image/recipes-security/secure-key-handling/trusted-imx95-ele-client_1.0.bb` builds `ele_client` from this
+directory's sources (a local file source, no fetch) against the image's own `imx-secure-enclave`, compiles
+`ele_hsm_consts_check.c` before the link so that a library whose constants differ fails the build, and installs the
+binary to `${sbindir}` only: no unit, no access rule, no storage directory, and no variable of the library's recipe.
+Its source list is the client link line of `scripts/ele-lib-build.sh`. It is opt-in: no image recipe names it, and a
+builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. Installing it by default waits on owner
+question Q8 ([plan](../plans/380.md)). The sysroot's header paths and the daemon's package name are marked `MISSING` in
+the recipe. CI builds nothing from it: `test/platform_image_ele_client_test.sh` reads it statically, and only
+`make platform-image-parse` and an image build on a build host would show that it parses and builds, which has not
+happened, so the recipe is not counted as tested.
+
 ## What is left open
 
 - **Owner:** the delete gap (above); the SE051's role. The calling side is decided (owner ruling 1234), and so is Q2 (fail closed, option (c), 2026-11-24).
