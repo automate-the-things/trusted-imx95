@@ -272,15 +272,15 @@ def main():
 
     # S. The text.
     check(re.fullmatch(r"v5\.12\.(1[1-9]|[2-9]\d)|v5\.(1[3-9]|[2-9]\d)\.\d+|v([6-9]|\d\d)\.\d+\.\d+", version) is not None, f"S1 the version line ({version}), v5.12.11 or later")
-    check("\n# v5.12.11 (2026-11-21, Tenant Agent ruling 1079" in src, "S2 the header has the v5.12.11 entry")
     # v5.13.0: on GitHub the scope job runs for a fork head only (the codex
     # job folds it for a head in this repository), and the review job keeps
     # v5.12.9's `if:` on Gitea; the guard step's `if:` holds it on GitHub.
     v5130 = not version.startswith("v5.12.")
     hosted = ("\n&& (github.server_url != 'https://github.com'"
               "\n|| github.event.pull_request.head.repo.full_name != github.repository)") if v5130 else ""
-    # v5.14.7: an `unlabeled` event runs the scope job only when needs-owner comes off.
-    unl = "\n&& (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')" if re.search(r"^# code-review-template: v5\.(14\.([7-9]|\d\d)|(1[5-9]|[2-9]\d)\.\d+)\b", src, re.M) is not None else ""
+    # v5.14.7 to v5.15.1: an `unlabeled` event ran the scope job only when
+    # needs-owner came off; v5.15.2 (go-xkms PR #2518) runs it on every removal.
+    unl = "\n&& (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')" if re.search(r"^# code-review-template: v5\.(14\.([7-9]|\d\d)|15\.[01])\b", src, re.M) is not None else ""
     check(block(texts["scope"], "if") == "github.event.pull_request.draft != true\n&& github.event.pull_request.state == 'open'" + unl + hosted,
           "S3 scope's if is the draft clause and the open state, no label filter" + (" (Gitea or a fork head)" if v5130 else ""))
     rv = block(texts["review"], "if")

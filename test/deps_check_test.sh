@@ -512,18 +512,64 @@ run dc env DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
 check "a live action lookup refused on every try fails" 1 "FAIL   could not check ACTION:example/refused (HTTP 403)"
 if [[ "$OUT" == *"$TOKEN"* ]]; then fail "no token in the output after a retry"; else pass "no token in the output after a retry"; fi
 
-# CI's make deps-check step runs in the toolchain image, which inherits no runner variable: the step passes the event
-# on make's command line (and no token), and make exports a command-line variable to the recipe's deps-check.sh.
+# scans.yml's make deps-check step runs in the toolchain image, which inherits no runner variable: the step passes the
+# event on make's command line (and no token), and make exports a command-line variable to the recipe's deps-check.sh.
 step=''
 # shellcheck disable=SC2016 # the workflow's text, matched literally
 while IFS= read -r l; do
 	[[ $l != *'in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check'* ]] || step=$l
-done <"$ROOT/.github/workflows/ci.yml"
+done <"$ROOT/.github/workflows/scans.yml"
 # shellcheck disable=SC2016 # the workflow's text, matched literally
 if [[ $step == *' GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}"'* ]] && [[ $step != *TOKEN* ]]; then
 	pass "the make deps-check step passes GITHUB_EVENT_NAME into the toolchain image, and no token"
 else
 	fail "the make deps-check step passes GITHUB_EVENT_NAME into the toolchain image, and no token" "${step:-no such step}"
+fi
+
+# #460 (ruling 742 (1)): deps-check reads upstream releases and the GitHub API, so it never runs in ci.yml (a PR or
+# merge-queue gate); scans.yml's deps-check job runs it, on main and on a schedule or dispatch event only.
+# wf_steps <file>: print the file's step names and run lines that fetch releases or run make deps-check.
+wf_steps() {
+	local l
+	while IFS= read -r l; do
+		case $l in
+		*"- name: Fetch the tools' latest releases"* | *"- name: make deps-check"* | *"deps-check.sh --fetch"* | *"make deps-check"*) printf '%s\n' "$l" ;;
+		esac
+	done <"$1"
+}
+# Comment lines (the history of the move) are not steps.
+ci_hits=$(wf_steps "$ROOT/.github/workflows/ci.yml" | while IFS= read -r l; do
+	t=${l#"${l%%[![:space:]]*}"}
+	case $t in '#'*) ;; *) printf '%s\n' "$l" ;; esac
+done)
+if [ -z "$ci_hits" ]; then
+	pass "ci.yml has no release fetch and no make deps-check step (#460)"
+else
+	fail "ci.yml has no release fetch and no make deps-check step (#460)" "$ci_hits"
+fi
+scans_hits=$(wf_steps "$ROOT/.github/workflows/scans.yml")
+case $scans_hits in
+*"- name: Fetch the tools' latest releases"*"deps-check.sh --fetch"*"- name: make deps-check"*"make deps-check"*)
+	pass "scans.yml fetches the tools' latest releases, then runs make deps-check (#460)"
+	;;
+*) fail "scans.yml fetches the tools' latest releases, then runs make deps-check (#460)" "${scans_hits:-no such steps}" ;;
+esac
+# The scans.yml job's if: runs it on main, on a schedule or a dispatch, and never on a pull request, merge group or push.
+job_if=''
+in_job=0
+while IFS= read -r l; do
+	case $l in
+	'  deps-check:') in_job=1 ;;
+	'  '[a-z]*:) in_job=0 ;;
+	'    if: '*) [ "$in_job" = 1 ] && job_if=$l ;;
+	esac
+done <"$ROOT/.github/workflows/scans.yml"
+# shellcheck disable=SC2016 # the workflow's text, matched literally
+want_if="    if: \${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+if [ "$job_if" = "$want_if" ]; then
+	pass "scans.yml's deps-check job runs on main on a schedule or dispatch only (#460)"
+else
+	fail "scans.yml's deps-check job runs on main on a schedule or dispatch only (#460)" "${job_if:-no deps-check job}"
 fi
 # shellcheck disable=SC2016 # make's $$ reaches the recipe's shell
 printf 'x:\n\t@printf "%%s\\n" "$$GITHUB_EVENT_NAME"\n' >"$TMP_ROOT/export.mk"

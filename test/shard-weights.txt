@@ -31,6 +31,7 @@
 10 test/xkmsd_build_check_test.sh
 8 test/bsp_recipe_pins_check_test.sh
 8 test/ele_commit_scan_test.sh
+2 test/ele_event_decode_test.sh
 8 test/ele_lib_pins_check_test.sh
 6 test/platform_image_recipe_check_test.sh
 6 test/sm_pd_map_test.sh
@@ -92,6 +93,7 @@
 4 test/platform_image_collector_test.sh
 4 test/platform_image_docs_test.sh
 4 test/platform_image_enclave_access_test.sh
+4 test/platform_image_xkmsd_network_test.sh
 4 test/platform_image_ftpm_test.sh
 4 test/platform_image_hosttools_test.sh
 4 test/platform_image_kernel_config_test.sh
@@ -121,6 +123,7 @@
 4 test/spec_roadmap_check_test.sh
 2 test/spsdk_venv_check_test.sh
 4 test/srk_hash_check_test.sh spsdk
+30 test/srk_denylist_test.sh spsdk
 2 test/tamper_event_vectors_check_test.sh
 2 test/toolchain_image_test.sh
 4 test/xkms_burnin_ctl_test.sh
