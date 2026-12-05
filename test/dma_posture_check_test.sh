@@ -503,6 +503,26 @@ check "a missing blob exits 2" 2 "--dtb $T/missing.dtb:"
 run python3 "$CHECK" --dtb "$T/good.dtb" --dt-dir "$T/good"
 check "--dtb with --dt-dir exits 2" 2 "not allowed with argument"
 
+# The FDT parser is loaded from next to the script. A copy of the script in a scratch
+# directory finds no parser, or one that raises: both are an input error, not a traceback.
+one_line_no_traceback() {
+	[[ $1 != *Traceback* && $1 != *$'\n'* ]]
+}
+mkdir -p "$T/noparser" "$T/badparser"
+cp "$CHECK" "$T/noparser/dma-posture-check.py"
+cp "$CHECK" "$T/badparser/dma-posture-check.py"
+printf 'raise RuntimeError("parser broke on load")\n' >"$T/badparser/dtb-secure-window-check.py"
+
+run python3 "$T/noparser/dma-posture-check.py" --dtb "$T/good.dtb"
+check "an unreadable FDT parser exits 2 naming the parser" 2 \
+	"cannot load the FDT parser $T/noparser/dtb-secure-window-check.py"
+expect "an unreadable FDT parser prints no traceback" one_line_no_traceback "$OUT"
+
+run python3 "$T/badparser/dma-posture-check.py" --dtb "$T/good.dtb"
+check "an FDT parser that raises on load exits 2 naming the parser" 2 \
+	"cannot load the FDT parser $T/badparser/dtb-secure-window-check.py: parser broke on load"
+expect "an FDT parser that raises prints no traceback" one_line_no_traceback "$OUT"
+
 # --- usage
 run python3 "$CHECK"
 check "no input exits 2" 2 "give at least one of"

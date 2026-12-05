@@ -181,10 +181,15 @@ def load_dtb(path):
     next to this script rather than copied.
     """
     here = os.path.dirname(os.path.abspath(__file__))
-    spec = importlib.util.spec_from_file_location("dtb_secure_window_check", os.path.join(here, "dtb-secure-window-check.py"))
-    module = importlib.util.module_from_spec(spec)
+    parser_path = os.path.join(here, "dtb-secure-window-check.py")
     try:
+        spec = importlib.util.spec_from_file_location("dtb_secure_window_check", parser_path)
+        module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+    except Exception as err:
+        detail = err.strerror if isinstance(err, OSError) and err.strerror else err
+        raise InputError(f"cannot load the FDT parser {parser_path}: {detail}") from err
+    try:
         with open(path, "rb") as f:
             data = f.read()
         root, _ = module.parse_fdt(data)
