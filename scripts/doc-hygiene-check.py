@@ -5,7 +5,8 @@ Usage: doc-hygiene-check.py <root>
 
 Fails, naming file and line, on:
   - any file under docs/ whose name ends in -survey.md;
-  - process wording in docs/**/*.md (docs/SPEC.md excepted): the words
+  - process wording in docs/**/*.md (docs/SPEC.md and docs/plans/ excepted,
+    the row plans being written under the plan-before-lane process): the words
     "ruling", "Tenant", "lane " and "owner item";
   - an internal host, an IP literal outside the documentation ranges, or a
     /home/ path in docs/**/*.md (the rules of scripts/docs-check.py).
@@ -33,6 +34,14 @@ PROCESS_WORDS = [
 ]
 # The owner's text: its words are not this check's to change.
 WORD_EXEMPT = {os.path.join("docs", "SPEC.md")}
+# Row plans are written under the plan-before-lane process; the vendor-text
+# and link checks still apply to them.
+WORD_EXEMPT_DIRS = (os.path.join("docs", "plans") + os.sep,)
+
+
+def word_exempt(rel):
+    """True when <rel> is exempt from the process-wording check."""
+    return rel in WORD_EXEMPT or rel.startswith(WORD_EXEMPT_DIRS)
 
 
 def doc_files(root):
@@ -56,7 +65,7 @@ def findings(root):
         with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
         for i, line in enumerate(lines, 1):
-            if rel not in WORD_EXEMPT:
+            if not word_exempt(rel):
                 for rx, rule in PROCESS_WORDS:
                     if rx.search(line):
                         found.append((rel, i, rule))
