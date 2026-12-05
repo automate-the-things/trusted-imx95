@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The recipe text holds a literal ${PN} and ${systemd_unitdir}; the single quotes are meant.
 # shellcheck disable=SC2016
-# Static check of the xkmsd-network recipe (R7, proposed, pending owner approval;
+# Static check of the gbe-network recipe (R7, proposed, pending owner approval;
 # docs/plans/24.md slice S3): the two systemd-networkd files, the recipe that
 # installs only them, and that no image recipe installs it. No bitbake.
 set -u
@@ -9,8 +9,8 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 FAILS=0
 
-dir_rel=platform-image/recipes-security/xkmsd-network
-recipe_rel=$dir_rel/xkmsd-network.bb
+dir_rel=platform-image/recipes-security/gbe-network
+recipe_rel=$dir_rel/gbe-network.bb
 port0_rel=$dir_rel/files/10-xkmsd-port0.network
 port1_rel=$dir_rel/files/10-xkmsd-port1.network
 
@@ -231,15 +231,15 @@ recipe_ok() {
 	return 0
 }
 
-# image_ok FILE...: no image recipe installs xkmsd-network (R7 is pending owner
+# image_ok FILE...: no image recipe installs gbe-network (R7 is pending owner
 # approval; the recipe is a proposal and stays out of the image).
 image_ok() {
 	local f l
 	for f in "$@"; do
 		while IFS= read -r l; do
 			case $l in '#'*) continue ;; esac
-			case $l in *xkmsd-network*)
-				echo "$f installs xkmsd-network"
+			case $l in *gbe-network*)
+				echo "$f installs gbe-network"
 				return 1
 				;;
 			esac
@@ -268,7 +268,7 @@ for p in "$port0_rel" "$port1_rel"; do
 done
 t "the two Path= values differ" differ_ok "$ROOT/$port0_rel" "$ROOT/$port1_rel"
 t "recipe: allarch, the two files only" recipe_ok "$ROOT/$recipe_rel"
-t "image recipes do not install xkmsd-network" image_ok "$ROOT"/platform-image/recipes-core/images/*.bb
+t "image recipes do not install gbe-network" image_ok "$ROOT"/platform-image/recipes-core/images/*.bb
 
 # negative cases on scratch copies
 p0=$(<"$ROOT/$port0_rel")
@@ -333,7 +333,7 @@ neg "negative: recipe adds a unit" recipe_ok "$scratch/unit.bb"
 printf '%s\n' "$t0" 'FILES:${PN} += "${sysconfdir}"' >"$scratch/files.bb"
 neg "negative: FILES packages more" recipe_ok "$scratch/files.bb"
 
-printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot xkmsd-network"' >"$scratch/image.bb"
-neg "negative: image installs xkmsd-network" image_ok "$scratch/image.bb"
+printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot gbe-network"' >"$scratch/image.bb"
+neg "negative: image installs gbe-network" image_ok "$scratch/image.bb"
 
 finish
