@@ -45,6 +45,12 @@ committed key_import, the counter fuses configured (counter_fuse_config or
 counter_fuse_evidence) and the lifecycle_close; a trace that stops short, a
 key_exchange alone included, fails.
 
+Any record may carry the SRK table hash the run fuses or signs with
+("srk_hash", hex). A hash on the deny-list of public test SRKs
+(scripts/ahab/srk-denylist.txt: the keys scripts/ahab/okp-fixed-keys.py derives
+from a public label) is refused, with no override, and so is an "srk_hash" that
+is not a string; a deny-list that cannot be read stops the check (exit 2).
+
 No record carries a key in the clear ("plaintext_key"). Any other step fails:
 the check knows no other step, so it fails closed. The relative order of the
 fuse write, the import and the close is not given by the row's citations, so
@@ -56,8 +62,20 @@ Prints one line per record and a summary. Exit status: 0 when every record
 holds, 1 when one does not, 2 when the trace cannot be read.
 """
 
+import importlib.util
 import json
+import os
 import sys
+
+DENYLIST_TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ahab", "srk-denylist.py")
+
+
+def load_denylist():
+    """The public test SRK deny-list (scripts/ahab/srk-denylist.py reads it)."""
+    spec = importlib.util.spec_from_file_location("srk_denylist", DENYLIST_TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, module.load()
 
 STEPS = {
     "key_exchange": "AN14861 §2, §5.2; RM00284 §3.20",
@@ -110,7 +128,9 @@ def approved(rec):
 class Run:
     """The state of one provisioning run, record by record."""
 
-    def __init__(self):
+    def __init__(self, denylist_tool=None, denylist=None):
+        self.denylist_tool = denylist_tool
+        self.denylist = denylist
         self.exchanged = False
         self.done = set()
         # Outcomes that completed without a fault; finish() needs them.
@@ -141,6 +161,15 @@ class Run:
             return [f"step {step!r} is not a step of the vendor's flow"], f"{step}: refused"
         if "plaintext_key" in rec:
             faults.append("key material in the clear (RM00284 §2.4, §3.2)")
+        if "srk_hash" in rec:
+            srk_hash = rec["srk_hash"]
+            if not isinstance(srk_hash, str):
+                faults.append("srk_hash must be a hex string")
+            elif self.denylist is not None:
+                note = self.denylist_tool.denied_hash(srk_hash, self.denylist)
+                if note is not None:
+                    faults.append(f"srk_hash is a deny-listed public test SRK table ({note}): "
+                                  "its private keys are public; never fuse it (scripts/ahab/srk-denylist.txt)")
         verdict = "ok"
         if step == "key_exchange":
             if rec.get("status") != "ok":
@@ -213,7 +242,12 @@ def main(argv):
     except OSError as err:
         print(f"okp-policy-check: {err}", file=sys.stderr)
         return 2
-    run = Run()
+    try:
+        tool, denylist = load_denylist()
+    except (OSError, ValueError) as err:
+        print(f"okp-policy-check: cannot read the SRK deny-list: {err}", file=sys.stderr)
+        return 2
+    run = Run(tool, denylist)
     records = 0
     failed = 0
     for n, line in enumerate(lines, 1):
