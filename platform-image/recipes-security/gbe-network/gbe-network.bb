@@ -7,6 +7,9 @@
 #
 # Needs systemd built with networkd: OE-core's systemd recipe at the pin
 # (platform-image/manifest.lock) lists networkd in its default PACKAGECONFIG.
+#
+# The name carries no "xkmsd": scripts/hdp-boundary-check.py check B5 takes
+# every xkmsd* or go-xkms* recipe for one that fetches go-xkms.
 SUMMARY = "systemd-networkd configuration for the two 1 GbE ports (proposed, pending owner approval)"
 # MISSING: no license is chosen for image configuration; documentation only.
 LICENSE = "CLOSED"
