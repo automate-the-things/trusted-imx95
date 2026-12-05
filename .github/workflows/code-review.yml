@@ -2994,6 +2994,143 @@ jobs:
           DEPS: ${{ steps.code.outputs.deps || needs.scope.outputs.deps }}
           # v5.13.0: the job's start (the clock step), on GitHub.
           JOB_START: ${{ steps.clock.outputs.start }}
+        # NOTES for the script below, moved out of it (the script keeps a one-line
+        # pointer where each was). actionlint 1.7.12 never ends on a run: script
+        # over 64 KiB (its shellcheck pipe), and this one passed that limit with
+        # the v5.15.2 carry; YAML comments are not script, so the step is unchanged.
+          # THE FINALIZATION HAS ITS WORST CASE TOO (Codex rounds 10 to 15 on
+          # #373). After codex ends, the job posts the verdict, confirms it,
+          # re-arms auto-merge and removes its files; only then the gate steps
+          # (their 540 s, cut from JOB_BUDGET above). FINAL_S is that work at
+          # the bound of every call it makes on a codex review, and every
+          # deadline after the preparation keeps it: codex_pass's and the
+          # refresh's lock waits, the continuation pass and the vendor fetch.
+          # A list read in it (api_all) makes at most FINAL_PAGES requests,
+          # its terminating empty page among them: the posting and confirm
+          # steps set API_PAGES, and api_all dies past it. The preparation
+          # refuses a PR whose reviews would not leave FINAL_GROWTH more on
+          # those pages, before codex runs.
+          #   POST_S: the live PR (GET), my_verdicts (FINAL_PAGES GETs), the
+          #     POST of the review, relabel's GET, Gitea's label_id
+          #     (FINAL_PAGES GETs), DELETE and GET;
+          #   CONFIRM_S: the live PR, my_verdicts and owner_hold's GET;
+          #   ARM_S: the re-arm step's gh_call, every one of its ARM_CALLS
+          #     calls (no path makes them all; each is counted);
+          #   REPORT_S: the error report after a failed step, its comment
+          #     list (FINAL_PAGES GETs) and one PATCH or POST. The re-arm
+          #     runs only after a passed confirm and the report only after
+          #     a failure, so one of them runs; both are kept;
+          #   FINAL_LOCAL_S: the timeout-minutes of each of the three
+          #     cleanup steps (codex's login, the review files, the API
+          #     steps' directory);
+          #   FINAL_STEP_S: each API step's own work around its calls.
+          # THE FETCH STOPS SHORT OF THE REVIEW'S LOCK (Codex rounds 2, 3 and 5
+          # on #373). The review's preparation (the chown, the check of the
+          # modules, the GET of the pull request, the git calls and the
+          # prompt) runs in its own step before the vendor fetch, as long as
+          # it ran on main. The fetch's deadline is then VENDOR_MARGIN before
+          # the head's own need (codex_pass's lock_wait), so that lock_wait
+          # still has time when it comes. VENDOR_MARGIN is the sum of what
+          # runs from the deadline to that call, each part bounded where it
+          # runs:
+          #   VENDOR_STOP_S, the fetch step past its deadline: the watchdog's
+          #     next look (one du, killed at VENDOR_DU_S), killtree (all of
+          #     git's processes within VENDOR_KILL_S), the removal of the
+          #     dropped tree and of the scratch directory (VENDOR_RM_S each,
+          #     then killed: the cleanup step removes what is left) and
+          #     VENDOR_REST_S for the rest (the trees left are skipped, the
+          #     lists written). A tree is finished (HEAD checked, .git and
+          #     links removed, measured, made root's and read-only) under the
+          #     watchdog, so a tree not finished at the deadline is dropped;
+          #   VENDOR_CHECK_S, the review step's find over the vendor trees,
+          #     killed then: a check that does not end drops the trees, never
+          #     the review (Codex round 4 on #373);
+          #   REVIEW_REST_S, the rest of the review step before the lock: its
+          #     start, reading back what the preparation left, the checks of
+          #     its own runner files and of the separation (no network, no
+          #     walk of a tree), and the vendor part of the prompt;
+          #   LOCK_SLACK_S, lock_wait's own 1 s and 1 s for the clock's
+          #     whole seconds.
+          # The fetch is optional: the refresh reserves REVIEW_NEED alone, as
+          # main did, and a fetch step that starts at or past its deadline
+          # fetches nothing.
+          # TWIN WAIT (v5.9.7, GitHub; ahead of the identity probe since v5.10.1):
+          # every twin of a head runs, so one
+          # whose older twin's codex job is still reviewing this head waits
+          # for that verdict and then reads it below. Only an in-progress codex
+          # job is waited for: a queued one may be waiting for this runner.
+          # v5.10.9 (Tenant Agent m2355 (1), ruling 418; Codex's P1 at
+          # go-luks2 #436): "older" is not the lower run id, which let a
+          # lower-id twin whose job started later review beside a higher-id
+          # one. The twins are ordered by the key (codex job started_at, run
+          # id), the same for every twin that reads it: a run waits for any
+          # other run on $EVENT_SHA whose codex job is in progress with a key
+          # before its own. A run that finds none reads the runs once more
+          # after TWIN_SETTLE seconds, so a twin whose start the API showed
+          # late is still ordered, before this run takes the review.
+          # v5.10.10 (Tenant Agent m2369, ruling 422; Codex's P1 at go-luks2
+          # #436): a twin is a run of THIS pull request on $EVENT_SHA: its
+          # display_title (the workflow's run-name: PR, base, head) is this
+          # run's. Two PRs from one branch into different bases share the
+          # head sha, and the later one waited for the other's verdict, then
+          # read its own PR's and died with no verdict. The runs'
+          # pull_requests list is not read: it is not reliable for
+          # pull_request_target on a shared head.
+          # THE REVIEW KEY (v5.9.8, Tenant Agent m2179 (1)): the patch-id of
+          # the PR's change, merge base to head (`git patch-id --verbatim`, v5.10.1). A
+          # head that only merged main in (ruling 107) keeps it, so codex does
+          # not review the same change twice. No diff from the forge (GitHub
+          # refuses one over its size limit) leaves it empty: the head is the
+          # key, as before v5.9.8.
+          # v5.10.2 (Tenant Agent m2286 (3)): the patch-id leaves out the
+          # whole `@@` line, so the same edit moved elsewhere keeps it.
+          # hunk_ctx is the second half of the key: the sha1 of one
+          # "<path><TAB><@@ line>" line per hunk, in diff order. v5.10.4: the
+          # whole `@@` line, its line numbers with the function context, so
+          # an edit moved within a function, or in a file with no function
+          # context, changes it. Merging main in keeps it while the PR's
+          # lines stay where they were; a merge that moves them reviews again.
+          # v5.10.6 (Tenant Agent m2331 (2), ruling 410): pr_diff reads the
+          # change pinned to $EVENT_SHA (merge base to $EVENT_SHA), never the
+          # PR's live head, so the key is the reviewed commit's even when the
+          # head moves while this run waits; on Gitea the head is the key.
+          # v5.10.10 (Tenant Agent m2369, ruling 422; Codex's P1 at go-qrdb
+          # #1436): A LEFTOVER OWNER-RESUME IS NOT EVIDENCE. A restarted
+          # round whose verdict was filed but whose label did not come off
+          # (a failed delete, a cancelled job) left it on, and a later cycle
+          # at the owner limit restarted the count on it. On every run that
+          # reaches here with `owner-resume` on, the guard dates the label's
+          # LATEST addition in the issue timeline (GitHub: a `labeled` event;
+          # Gitea: a `label` entry with body "1", an addition; body "" is a
+          # removal). The label is fresh only when that addition is after
+          # the latest verdict (any addition, with no verdict yet; both
+          # times are read as seconds since the epoch, Z or offset) and no
+          # verdict marker records its timeline id as resume=. A label that
+          # is not fresh, or one with an addition the timeline does not date,
+          # is a leftover: the guard takes it off, says so, and counts as if
+          # it were absent. A fresh label is never taken off here (v5.10.9):
+          # the posting step takes it off once the round's verdict is filed.
+          # v5.10.7: THE OWNER RESUMES. A count at the round limit starts
+          # over on the owner's evidence, as re-adding `code-review` does
+          # (which anyone with label rights can do already).
+          # v5.10.8 (Tenant Agent m2349 (2), ruling 416; Codex's P1 on
+          # v5.10.7 at go-qrdb #1436): ONLY ON EVIDENCE. A relabel can lose a
+          # label, so `needs-owner` absent is not the owner. The count starts
+          # over on an `owner-resume` label, taken off once used (v5.10.9:
+          # after the post), or, on GitHub, when the issue timeline records
+          # `needs-owner` taken off after the latest verdict by a person: not
+          # a bot, not the reviewer, not an agent principal (a login that starts `agent-`). Otherwise
+          # the count stands (v5.14.4: and no label is set).
+          # v5.10.9 (Tenant Agent m2355 (1), ruling 418; Codex's P1 at go-qrdb
+          # #1436): the guard only READS `owner-resume`. It stays on until the
+          # posting step has filed the restarted round's verdict (its marker
+          # round=1 records the resume) and then takes it off, so a run that
+          # fails before that (the checkout, the login, codex, the post)
+          # leaves the evidence for the next run. v5.10.10: only a fresh
+          # label is evidence (above), and its marker records resume=.
+          # v5.14.5 (owner decision 12-01): the resume is read at the round
+          # limit (five rounds); no label but `needs-owner` and
+          # `owner-resume` takes part in it.
         run: |
           set -euo pipefail
           # v5.9.1: the reviewer is named by the repo, never defaulted.
@@ -3312,32 +3449,7 @@ jobs:
           API_RETRIES=3
           API_RETRY_S=60
           API_GET_S=$(( API_RETRY_S + (1 << (API_RETRIES - 1)) + API_TRY_S ))
-          # THE FINALIZATION HAS ITS WORST CASE TOO (Codex rounds 10 to 15 on
-          # #373). After codex ends, the job posts the verdict, confirms it,
-          # re-arms auto-merge and removes its files; only then the gate steps
-          # (their 540 s, cut from JOB_BUDGET above). FINAL_S is that work at
-          # the bound of every call it makes on a codex review, and every
-          # deadline after the preparation keeps it: codex_pass's and the
-          # refresh's lock waits, the continuation pass and the vendor fetch.
-          # A list read in it (api_all) makes at most FINAL_PAGES requests,
-          # its terminating empty page among them: the posting and confirm
-          # steps set API_PAGES, and api_all dies past it. The preparation
-          # refuses a PR whose reviews would not leave FINAL_GROWTH more on
-          # those pages, before codex runs.
-          #   POST_S: the live PR (GET), my_verdicts (FINAL_PAGES GETs), the
-          #     POST of the review, relabel's GET, Gitea's label_id
-          #     (FINAL_PAGES GETs), DELETE and GET;
-          #   CONFIRM_S: the live PR, my_verdicts and owner_hold's GET;
-          #   ARM_S: the re-arm step's gh_call, every one of its ARM_CALLS
-          #     calls (no path makes them all; each is counted);
-          #   REPORT_S: the error report after a failed step, its comment
-          #     list (FINAL_PAGES GETs) and one PATCH or POST. The re-arm
-          #     runs only after a passed confirm and the report only after
-          #     a failure, so one of them runs; both are kept;
-          #   FINAL_LOCAL_S: the timeout-minutes of each of the three
-          #     cleanup steps (codex's login, the review files, the API
-          #     steps' directory);
-          #   FINAL_STEP_S: each API step's own work around its calls.
+          # THE FINALIZATION HAS ITS WORST CASE TOO: see NOTES above this step's run: key.
           API_PAGE_SIZE=50
           [ "${FORGE:-}" != github ] || API_PAGE_SIZE=100
           FINAL_PAGES=2
@@ -3362,36 +3474,7 @@ jobs:
           STEP_GAPS_S=$(( (JOB_STEPS + 1) * STEP_GAP_S ))
           FINAL_S=$(( POST_S + CONFIRM_S + ARM_S + REPORT_S + 3 * FINAL_LOCAL_S + STEP_GAPS_S ))
           REVIEW_NEED=$(( 2700 + 30 + FINAL_S ))
-          # THE FETCH STOPS SHORT OF THE REVIEW'S LOCK (Codex rounds 2, 3 and 5
-          # on #373). The review's preparation (the chown, the check of the
-          # modules, the GET of the pull request, the git calls and the
-          # prompt) runs in its own step before the vendor fetch, as long as
-          # it ran on main. The fetch's deadline is then VENDOR_MARGIN before
-          # the head's own need (codex_pass's lock_wait), so that lock_wait
-          # still has time when it comes. VENDOR_MARGIN is the sum of what
-          # runs from the deadline to that call, each part bounded where it
-          # runs:
-          #   VENDOR_STOP_S, the fetch step past its deadline: the watchdog's
-          #     next look (one du, killed at VENDOR_DU_S), killtree (all of
-          #     git's processes within VENDOR_KILL_S), the removal of the
-          #     dropped tree and of the scratch directory (VENDOR_RM_S each,
-          #     then killed: the cleanup step removes what is left) and
-          #     VENDOR_REST_S for the rest (the trees left are skipped, the
-          #     lists written). A tree is finished (HEAD checked, .git and
-          #     links removed, measured, made root's and read-only) under the
-          #     watchdog, so a tree not finished at the deadline is dropped;
-          #   VENDOR_CHECK_S, the review step's find over the vendor trees,
-          #     killed then: a check that does not end drops the trees, never
-          #     the review (Codex round 4 on #373);
-          #   REVIEW_REST_S, the rest of the review step before the lock: its
-          #     start, reading back what the preparation left, the checks of
-          #     its own runner files and of the separation (no network, no
-          #     walk of a tree), and the vendor part of the prompt;
-          #   LOCK_SLACK_S, lock_wait's own 1 s and 1 s for the clock's
-          #     whole seconds.
-          # The fetch is optional: the refresh reserves REVIEW_NEED alone, as
-          # main did, and a fetch step that starts at or past its deadline
-          # fetches nothing.
+          # THE FETCH STOPS SHORT OF THE REVIEW'S LOCK: see NOTES above this step's run: key.
           VENDOR_DU_S=10
           VENDOR_KILL_S=10
           VENDOR_RM_S=10
@@ -3532,28 +3615,7 @@ jobs:
           fi
           echo "requested=true" >> "$GITHUB_OUTPUT"
 
-          # TWIN WAIT (v5.9.7, GitHub; ahead of the identity probe since v5.10.1):
-          # every twin of a head runs, so one
-          # whose older twin's codex job is still reviewing this head waits
-          # for that verdict and then reads it below. Only an in-progress codex
-          # job is waited for: a queued one may be waiting for this runner.
-          # v5.10.9 (Tenant Agent m2355 (1), ruling 418; Codex's P1 at
-          # go-luks2 #436): "older" is not the lower run id, which let a
-          # lower-id twin whose job started later review beside a higher-id
-          # one. The twins are ordered by the key (codex job started_at, run
-          # id), the same for every twin that reads it: a run waits for any
-          # other run on $EVENT_SHA whose codex job is in progress with a key
-          # before its own. A run that finds none reads the runs once more
-          # after TWIN_SETTLE seconds, so a twin whose start the API showed
-          # late is still ordered, before this run takes the review.
-          # v5.10.10 (Tenant Agent m2369, ruling 422; Codex's P1 at go-luks2
-          # #436): a twin is a run of THIS pull request on $EVENT_SHA: its
-          # display_title (the workflow's run-name: PR, base, head) is this
-          # run's. Two PRs from one branch into different bases share the
-          # head sha, and the later one waited for the other's verdict, then
-          # read its own PR's and died with no verdict. The runs'
-          # pull_requests list is not read: it is not reliable for
-          # pull_request_target on a shared head.
+          # TWIN WAIT: see NOTES above this step's run: key.
           twin_waited=0
           if [ "$FORGE" = github ]; then
             printf 'Authorization: Bearer %s\n' "$ACTIONS_TOKEN" > "$WORK/gha.hdr"
@@ -3905,24 +3967,7 @@ jobs:
               fi ;;
           esac
 
-          # THE REVIEW KEY (v5.9.8, Tenant Agent m2179 (1)): the patch-id of
-          # the PR's change, merge base to head (`git patch-id --verbatim`, v5.10.1). A
-          # head that only merged main in (ruling 107) keeps it, so codex does
-          # not review the same change twice. No diff from the forge (GitHub
-          # refuses one over its size limit) leaves it empty: the head is the
-          # key, as before v5.9.8.
-          # v5.10.2 (Tenant Agent m2286 (3)): the patch-id leaves out the
-          # whole `@@` line, so the same edit moved elsewhere keeps it.
-          # hunk_ctx is the second half of the key: the sha1 of one
-          # "<path><TAB><@@ line>" line per hunk, in diff order. v5.10.4: the
-          # whole `@@` line, its line numbers with the function context, so
-          # an edit moved within a function, or in a file with no function
-          # context, changes it. Merging main in keeps it while the PR's
-          # lines stay where they were; a merge that moves them reviews again.
-          # v5.10.6 (Tenant Agent m2331 (2), ruling 410): pr_diff reads the
-          # change pinned to $EVENT_SHA (merge base to $EVENT_SHA), never the
-          # PR's live head, so the key is the reviewed commit's even when the
-          # head moves while this run waits; on Gitea the head is the key.
+          # THE REVIEW KEY: see NOTES above this step's run: key.
           patch_id=""
           hunk_ctx=""
           if pr_diff "$WORK/pr.diff"; then
@@ -4078,22 +4123,7 @@ jobs:
           last_head=$(jq -r 'if length == 0 then "" else (last | .head // "") end' <<<"$hist")
           head_moved=0
           if [ -n "$last_head" ] && [ "$last_head" != "$EVENT_SHA" ]; then head_moved=1; fi
-          # v5.10.10 (Tenant Agent m2369, ruling 422; Codex's P1 at go-qrdb
-          # #1436): A LEFTOVER OWNER-RESUME IS NOT EVIDENCE. A restarted
-          # round whose verdict was filed but whose label did not come off
-          # (a failed delete, a cancelled job) left it on, and a later cycle
-          # at the owner limit restarted the count on it. On every run that
-          # reaches here with `owner-resume` on, the guard dates the label's
-          # LATEST addition in the issue timeline (GitHub: a `labeled` event;
-          # Gitea: a `label` entry with body "1", an addition; body "" is a
-          # removal). The label is fresh only when that addition is after
-          # the latest verdict (any addition, with no verdict yet; both
-          # times are read as seconds since the epoch, Z or offset) and no
-          # verdict marker records its timeline id as resume=. A label that
-          # is not fresh, or one with an addition the timeline does not date,
-          # is a leftover: the guard takes it off, says so, and counts as if
-          # it were absent. A fresh label is never taken off here (v5.10.9):
-          # the posting step takes it off once the round's verdict is filed.
+          # A LEFTOVER OWNER-RESUME IS NOT EVIDENCE (v5.10.10): see NOTES above this step's run: key.
           resume_id=""
           if jq -e 'index("owner-resume") != null' <<<"$labels" >/dev/null; then
             timeline=$(api_all "/issues/$PR_NUM/timeline?")
@@ -4142,27 +4172,7 @@ jobs:
               *) die "could not decide whether the owner-resume label on PR $PR_NUM is fresh" ;;
             esac
           fi
-          # v5.10.7: THE OWNER RESUMES. A count at the round limit starts
-          # over on the owner's evidence, as re-adding `code-review` does
-          # (which anyone with label rights can do already).
-          # v5.10.8 (Tenant Agent m2349 (2), ruling 416; Codex's P1 on
-          # v5.10.7 at go-qrdb #1436): ONLY ON EVIDENCE. A relabel can lose a
-          # label, so `needs-owner` absent is not the owner. The count starts
-          # over on an `owner-resume` label, taken off once used (v5.10.9:
-          # after the post), or, on GitHub, when the issue timeline records
-          # `needs-owner` taken off after the latest verdict by a person: not
-          # a bot, not the reviewer, not an agent principal (a login that starts `agent-`). Otherwise
-          # the count stands (v5.14.4: and no label is set).
-          # v5.10.9 (Tenant Agent m2355 (1), ruling 418; Codex's P1 at go-qrdb
-          # #1436): the guard only READS `owner-resume`. It stays on until the
-          # posting step has filed the restarted round's verdict (its marker
-          # round=1 records the resume) and then takes it off, so a run that
-          # fails before that (the checkout, the login, codex, the post)
-          # leaves the evidence for the next run. v5.10.10: only a fresh
-          # label is evidence (above), and its marker records resume=.
-          # v5.14.5 (owner decision 12-01): the resume is read at the round
-          # limit (five rounds); no label but `needs-owner` and
-          # `owner-resume` takes part in it.
+          # THE OWNER RESUMES (v5.10.7 to v5.14.5): see NOTES above this step's run: key.
           if [ "$done_rounds" -ge "$limit" ] && [ "$latest" != APPROVED ]; then
             resumed=""
             # v5.10.10: only a fresh label (above); its addition's id goes
