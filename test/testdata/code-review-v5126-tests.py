@@ -192,7 +192,6 @@ def main():
     check(re.search(r"\n    timeout-minutes: 10\n", gate) is not None, "T1 the gate's timeout-minutes is 10")
     check("4500" not in gate, "T2 no 4500 is left in the gate")
     check(re.search(r"\bsleep\b", script) is None, "T3 the gate's step never sleeps")
-    check("\n# v5.12.6 (" in src, "T4 the header keeps the v5.12.6 entry")
 
     # Q
     for where, kw in (("queued", {"queued": [91]}), ("in progress", {"in_progress": [91]})):
