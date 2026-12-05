@@ -28,7 +28,7 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
    skips itself under `rpmb` (`bb.parse.SkipRecipe`, so every other recipe, the production image included, still parses). In neither set does an option let OP-TEE program the RPMB key: `CFG_RPMB_WRITE_KEY=n` and
    `CFG_RPMB_TESTKEY=n` are set explicitly in the `rpmb` set, so RPMB writes fail until the provisioning station has
    programmed the key after OEM close ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §5 and §10). That step is
-   outside this repository. **The secure world was built with `rpmb`, and no Yocto build parsed or built the image with `rpmb`** ([the run](#the-rpmb-selection-built)): `tee.bin` builds reproducibly with the `rpmb` flags, while runtime RPMB access is unconfirmed (no board ran it, no RPMB key is programmed). Under `reefs` the limits
+   outside this repository. **The secure world was built with `rpmb`, and the Yocto parse took `rpmb`, but no Yocto build built the image with `rpmb`** ([the run](#the-rpmb-selection-built), [the parse](rpmb-parse.md)): `tee.bin` builds reproducibly with the `rpmb` flags, while runtime RPMB access is unconfirmed (no board ran it, no RPMB key is programmed). Under `reefs` the limits
    are: **no rollback protection** (root on Linux can restore an older copy of the files). The NV is kept on the
    `tee-data` partition when the root partition is rewritten; a full `.wic` flash is the reprovisioning path: it
    recreates `tee-data` empty and so erases the fTPM NV and all OP-TEE REE-FS storage, which destroys the TPM's seeds
@@ -165,7 +165,7 @@ key. No fix was needed in `optee-ftpm-flags.inc` or the build script.
 
 Not shown by this run: that OP-TEE reaches the board's RPMB at runtime (no board ran this `tee.bin`, and no RPMB key is
 programmed), what `CFG_REE_FS_INTEGRITY_RPMB=y` does to the REE FS objects when a full-image flash recreates `tee-data`
-empty, and the Yocto image under `rpmb` (never parsed or built).
+empty, and the Yocto image under `rpmb` (never built; the parse with `rpmb` ran at `c4533749`, [rpmb-parse.md](rpmb-parse.md)).
 
 ### Reproducible build
 
@@ -214,7 +214,7 @@ Still open:
   ACLs and capabilities (`IMAGE_CMD_TAR` with `--format=posix --xattrs --xattrs-include='*' --acls`) are unconfirmed.
 - The debug image, `trusted-imx95-image-debug` (tpm2-tools): no run built it twice.
 - The image under `rpmb`: the runs above used `reefs`; no Yocto build used `rpmb` (the secure world alone was built
-  with it, [below](#the-rpmb-selection-built)).
+  with it, [below](#the-rpmb-selection-built); the Yocto parse took it, [rpmb-parse.md](rpmb-parse.md)).
 - The board check ([secure-world/build.md](../secure-world/build.md#step-c-on-the-board)).
 
 

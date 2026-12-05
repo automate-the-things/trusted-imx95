@@ -430,6 +430,99 @@ check "a garbled kconfig line exits 2" 2 "garbled.config:5: not a kernel config 
 run python3 "$CHECK" --kconfig "$T/nonexistent.config"
 check "an unreadable --kconfig exits 2" 2 "--kconfig"
 
+# --- flattened device tree (--dtb)
+# mkdtb.py <dir> <out>: writes the tree under <dir> as an FDT version 17 blob.
+cat >"$T/mkdtb.py" <<'EOF'
+import os
+import struct
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+strings = bytearray()
+offsets = {}
+
+
+def name_off(name):
+    if name not in offsets:
+        offsets[name] = len(strings)
+        strings.extend(name.encode() + b"\0")
+    return offsets[name]
+
+
+def pad(b):
+    return b + b"\0" * (-len(b) % 4)
+
+
+def node(path, name):
+    body = struct.pack(">I", 1) + pad(name.encode() + b"\0")
+    entries = sorted(os.listdir(path))
+    for e in entries:
+        full = os.path.join(path, e)
+        if os.path.isfile(full):
+            data = open(full, "rb").read()
+            body += struct.pack(">III", 3, len(data), name_off(e)) + pad(data)
+    for e in entries:
+        full = os.path.join(path, e)
+        if os.path.isdir(full):
+            body += node(full, e)
+    return body + struct.pack(">I", 2)
+
+
+struct_block = node(src, "") + struct.pack(">I", 9)
+rsv = b"\0" * 16
+off_rsv = 40
+off_struct = off_rsv + len(rsv)
+off_strings = off_struct + len(struct_block)
+total = off_strings + len(strings)
+header = struct.pack(">10I", 0xD00DFEED, total, off_struct, off_strings, off_rsv, 17, 16, 0, len(strings), len(struct_block))
+with open(out, "wb") as f:
+    f.write(header + rsv + struct_block + bytes(strings))
+EOF
+
+python3 -I "$T/mkdtb.py" "$T/good" "$T/good.dtb"
+run python3 "$CHECK" --dtb "$T/good.dtb" --kconfig "$T/good.config"
+check "a good blob and config pass as the same tree does as a directory" 0 \
+	"PASS dt-smmu: /soc/iommu@490d0000 (arm,smmu-v3) is enabled" \
+	"PASS dt-master: /soc/pcie@4c300000 (PCIe host controller)" \
+	"PASS dt-master: /soc/netc/pcie@4ca00000/ethernet@8,0 (ENETC function): behind an enabled arm,smmu-v3 by its requester ID" \
+	"PASS dt-master: /soc/usb@4c200000 (USB controller): behind an enabled arm,smmu-v3 by iommus" \
+	"INFO cmdline-source: /chosen/bootargs of --dtb" "SUMMARY dma-posture: PASS"
+
+python3 -I "$T/mkdtb.py" "$T/smmu-off" "$T/smmu-off.dtb"
+run python3 "$CHECK" --dtb "$T/smmu-off.dtb"
+check "a blob with the SMMU disabled fails the same checks" 1 \
+	"FAIL dt-smmu: /soc/iommu@490d0000 (arm,smmu-v3) is disabled" "SUMMARY dma-posture: FAIL"
+
+printf 'not a device tree blob, only text that is long enough to hold an FDT header\n' >"$T/bad.dtb"
+run python3 "$CHECK" --dtb "$T/bad.dtb"
+check "a file that is not a blob exits 2" 2 "--dtb $T/bad.dtb: bad magic"
+
+run python3 "$CHECK" --dtb "$T/missing.dtb"
+check "a missing blob exits 2" 2 "--dtb $T/missing.dtb:"
+
+run python3 "$CHECK" --dtb "$T/good.dtb" --dt-dir "$T/good"
+check "--dtb with --dt-dir exits 2" 2 "not allowed with argument"
+
+# The FDT parser is loaded from next to the script. A copy of the script in a scratch
+# directory finds no parser, or one that raises: both are an input error, not a traceback.
+one_line_no_traceback() {
+	[[ $1 != *Traceback* && $1 != *$'\n'* ]]
+}
+mkdir -p "$T/noparser" "$T/badparser"
+cp "$CHECK" "$T/noparser/dma-posture-check.py"
+cp "$CHECK" "$T/badparser/dma-posture-check.py"
+printf 'raise RuntimeError("parser broke on load")\n' >"$T/badparser/dtb-secure-window-check.py"
+
+run python3 "$T/noparser/dma-posture-check.py" --dtb "$T/good.dtb"
+check "an unreadable FDT parser exits 2 naming the parser" 2 \
+	"cannot load the FDT parser $T/noparser/dtb-secure-window-check.py"
+expect "an unreadable FDT parser prints no traceback" one_line_no_traceback "$OUT"
+
+run python3 "$T/badparser/dma-posture-check.py" --dtb "$T/good.dtb"
+check "an FDT parser that raises on load exits 2 naming the parser" 2 \
+	"cannot load the FDT parser $T/badparser/dtb-secure-window-check.py: parser broke on load"
+expect "an FDT parser that raises prints no traceback" one_line_no_traceback "$OUT"
+
 # --- usage
 run python3 "$CHECK"
 check "no input exits 2" 2 "give at least one of"
@@ -445,6 +538,6 @@ check "--list-masters prints the master table" 0 "PCIe host controller [host]" "
 	"ENETC function [device]" "USB controller [device]"
 
 run python3 "$CHECK" --help
-check "--help prints usage" 0 "--dt-dir DIR" "--kconfig FILE"
+check "--help prints usage" 0 "--dt-dir DIR" "--dtb FILE" "--kconfig FILE"
 
 finish

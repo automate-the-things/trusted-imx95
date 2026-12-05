@@ -610,4 +610,77 @@ expect "xkmsd-build.sh still records -trimpath -buildvcs=false in flags:" \
 	grep -qF "echo \"flags: -trimpath -buildvcs=false -tags '\$tags' -ldflags '\$ldflags'\"" "$BUILD"
 expect "xkmsd-build.sh still sets GOARM64 in buildenv" grep -qE '^[[:space:]]+GOAMD64=v1 GOARM64=' "$BUILD"
 
+# --repro: the output root of xkmsd-build.sh --repro, repro-1/<commit> and
+# repro-2/<commit>, each a build directory whose env: line names its own GOCACHE.
+# repro_root <name>: two identical good builds; R is the root.
+repro_root() {
+	local n
+	R="$TMP_ROOT/$1"
+	case_dir "$1-src"
+	for n in 1 2; do
+		mkdir -p "$R/repro-$n"
+		cp -R "$D" "$R/repro-$n/$commit"
+		drop_line "$R/repro-$n/$commit/manifest.txt" "env:" "env: $envline GOCACHE=build/go-xkms/gocache-repro-$n"
+	done
+}
+repro_root repro-good
+run python3 "$CHK" --repro "$R"
+check "repro: two identical builds, GOCACHE apart, pass" 0 \
+	"OK repro-build repro-1 got=repro-1/$commit want=one build directory" \
+	"OK repro-build repro-2 got=repro-2/$commit" \
+	"OK repro-manifest manifest got=identical-but-GOCACHE want=identical-but-GOCACHE" \
+	"OK repro-gocache manifest got=build/go-xkms/gocache-repro-1,build/go-xkms/gocache-repro-2 want=two-distinct-values" \
+	"OK repro-sha256 xkmsd got=" "OK repro-sha256 xkmsctl got=" \
+	"SUMMARY xkmsd-build-check: 6 ok, 0 failed, 0 info, 0 unbound"
+expect "repro: the good pair prints no FAIL line" test "${OUT/FAIL /}" = "$OUT"
+
+repro_root repro-hash
+printf 'x' >>"$R/repro-2/$commit/xkmsctl"
+manifest "$R/repro-2/$commit" "ui: web/dist embedded in xkmsd ($title), served at /ui/"
+drop_line "$R/repro-2/$commit/manifest.txt" "env:" "env: $envline GOCACHE=build/go-xkms/gocache-repro-2"
+run python3 "$CHK" --repro "$R"
+check "repro: a binary whose hash differs fails, named" 1 \
+	"FAIL repro-sha256 xkmsctl got=$(sha256sum "$R/repro-2/$commit/xkmsctl" | cut -d' ' -f1) want=$(sha256sum "$R/repro-1/$commit/xkmsctl" | cut -d' ' -f1)" \
+	"OK repro-sha256 xkmsd got=" "FAIL repro-manifest manifest got=differs:sha256"
+
+repro_root repro-env
+drop_line "$R/repro-2/$commit/manifest.txt" "env:" "env: ${envline/GOFLAGS=/GOFLAGS=-mod=mod} GOCACHE=build/go-xkms/gocache-repro-2"
+run python3 "$CHK" --repro "$R"
+check "repro: an env: value other than GOCACHE that differs fails" 1 \
+	"FAIL repro-manifest manifest got=differs:env want=identical-but-GOCACHE" "OK repro-sha256 xkmsd got="
+
+repro_root repro-other
+drop_line "$R/repro-2/$commit/manifest.txt" "build-date:" "build-date: 2026-02-02T00:00:00Z"
+run python3 "$CHK" --repro "$R"
+check "repro: any other manifest line that differs fails, named" 1 "FAIL repro-manifest manifest got=differs:build-date"
+
+repro_root repro-samecache
+drop_line "$R/repro-2/$commit/manifest.txt" "env:" "env: $envline GOCACHE=build/go-xkms/gocache-repro-1"
+run python3 "$CHK" --repro "$R"
+check "repro: two builds that shared one GOCACHE fail" 1 \
+	"FAIL repro-gocache manifest got=build/go-xkms/gocache-repro-1,build/go-xkms/gocache-repro-1 want=two-distinct-values"
+
+repro_root repro-missing
+rm -rf "$R/repro-2"
+run python3 "$CHK" --repro "$R"
+check "repro: a missing repro-2 fails, named" 1 \
+	"OK repro-build repro-1 got=repro-1/$commit" "FAIL repro-build repro-2 got=(missing) want=one build directory" \
+	"SUMMARY xkmsd-build-check: 1 ok, 1 failed, 0 info, 0 unbound"
+
+repro_root repro-two
+cp -R "$R/repro-2/$commit" "$R/repro-2/$other"
+run python3 "$CHK" --repro "$R"
+check "repro: a repro-2 with two build directories fails" 1 "FAIL repro-build repro-2 got=(2 build directories)"
+
+repro_root repro-hostonly
+mkdir -p "$R/repro-1/$commit/host"
+gen "$R/repro-1/$commit/host/xkmsctl" --machine 62
+run python3 "$CHK" --repro "$R"
+check "repro: a host client in one build only fails" 1 "FAIL repro-sha256 host/xkmsctl got=(missing) want="
+
+repro_root repro-nomanifest
+rm "$R/repro-2/$commit/manifest.txt"
+run python3 "$CHK" --repro "$R"
+check "repro: a build without its manifest exits 2" 2 "missing manifest.txt in"
+
 finish

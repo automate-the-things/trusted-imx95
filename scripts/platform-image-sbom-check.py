@@ -52,6 +52,14 @@ OPERATORS = {"AND", "OR", "WITH", "&", "|", "(", ")"}
 # A published image file's target stem: <image>-<machine>.rootfs[-<version>]
 # before the first suffix (IMAGE_NAME and IMAGE_NAME_SUFFIX in OE-core).
 ROOTFS_STEM = re.compile(r"^(.+?\.rootfs(?:-[^.]+)?)\.")
+# What package_setup_pkgv appends to a PKGV holding a "+" (see
+# version_matches): the AUTOINC count and "+", then 10-character revisions
+# joined as SRCREV_FORMAT joins its names ("_" by OE-core convention).
+SRCPV_SUFFIX = re.compile(r"[0-9]+\+([0-9a-f]{10}(?:_[0-9a-f]{10})*)")
+# A git source's software_downloadLocation: "git+<url>@<commit>"
+# (meta/lib/oe/spdx30_tasks.py add_download_files, line 541, through
+# meta/lib/oe/spdx_common.py fetch_data_to_uri, line 246, at the manifest.lock pin).
+GIT_LOCATION = re.compile(r"^git\+.+@([0-9a-f]{40}|[0-9a-f]{64})$")
 
 
 class InputError(Exception):
@@ -169,17 +177,68 @@ class Sbom:
                 exprs.append(e)
         return exprs
 
+    def git_revisions(self, pkg_id):
+        """Every git commit named by a software_downloadLocation of the
+        package's own source: the elements reachable from the package through
+        hasInput/hasOutput/generates relationships (its recipe's build and the
+        sources that build takes), never through the rootfs build, which links
+        every installed package."""
+        rootfs = set(self.rootfs_builds())
+        links = {}
+        for r in self.rels:
+            if r.get("relationshipType") not in ("hasInput", "hasOutput", "generates"):
+                continue
+            src = r.get("from")
+            for t in as_list(r.get("to")):
+                if isinstance(t, str) and isinstance(src, str):
+                    links.setdefault(src, set()).add(t)
+                    links.setdefault(t, set()).add(src)
+        seen = {pkg_id}
+        todo = [pkg_id]
+        revs = set()
+        while todo:
+            cur = todo.pop()
+            loc = self.by_id.get(cur, {}).get("software_downloadLocation")
+            m = GIT_LOCATION.match(loc) if isinstance(loc, str) else None
+            if m:
+                revs.add(m.group(1))
+            for n in links.get(cur, ()):
+                if n in seen or n in rootfs:
+                    continue
+                seen.add(n)
+                todo.append(n)
+        return frozenset(revs)
 
-def version_matches(manifest_ver, sbom_ver):
+
+def version_matches(manifest_ver, sbom_ver, git_revs=frozenset()):
     """The manifest holds the package manager's [epoch:]PKGV-PKGR; the SBOM
     holds SPDX_PACKAGE_VERSION (PV by default). Equal, or equal once the epoch
-    and the last -release are dropped from the manifest's version."""
+    and the last -release are dropped from the manifest's version, or (a PV
+    with a "+") that PKGV is PV followed by bitbake's source revision string:
+    package.bbclass package_setup_pkgv appends get_pkgv_string() to a PKGV
+    holding a "+" (OE-core meta/classes-global/package.bbclass lines 319-330
+    at the manifest.lock pin), which is "AUTOINC+" and the SRCREV_FORMAT with
+    each name replaced by the first 10 characters of its revision (bitbake
+    lib/bb/fetch2/__init__.py lines 849-868), AUTOINC then becoming the PR
+    server's count, or 0 without one (package.bbclass line 271). That suffix
+    is accepted only when every revision in it is the start of a git commit
+    that package's own source records (git_revs, from
+    Sbom.git_revisions of the package), so it cannot hide a different version
+    and another package's commit does not count."""
     if not isinstance(sbom_ver, str) or not sbom_ver:
         return False
     if manifest_ver == sbom_ver:
         return True
     v = re.sub(r"^[0-9]+:", "", manifest_ver)
-    return v == sbom_ver or v.rsplit("-", 1)[0] == sbom_ver
+    pkgv = v.rsplit("-", 1)[0]
+    if v == sbom_ver or pkgv == sbom_ver:
+        return True
+    if "+" not in sbom_ver or not pkgv.startswith(sbom_ver):
+        return False
+    m = SRCPV_SUFFIX.fullmatch(pkgv[len(sbom_ver):])
+    if not m:
+        return False
+    return all(any(r.startswith(rev) for r in git_revs) for rev in m.group(1).split("_"))
 
 
 def identifiers(expr):
@@ -233,7 +292,8 @@ def check_pair(manifest, sbom_path):
             emit("FAIL", "manifest-in-sbom",
                  "%s: %d installed SBOM records (versions %s), want one" % (name, len(ids), got))
             continue
-        hit = [i for i in ids if version_matches(ver, installed[i].get("software_packageVersion"))]
+        hit = [i for i in ids if version_matches(ver, installed[i].get("software_packageVersion"),
+                                                 sbom.git_revisions(i))]
         if not hit:
             bad += 1
             got = ", ".join(sorted(str(installed[i].get("software_packageVersion")) for i in ids))

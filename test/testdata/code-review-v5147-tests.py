@@ -71,7 +71,7 @@ REPO = "o/r"
 GATE = "Require a Codex approval of the head, or a no-review change"
 GUARD = "Check the container, the request, the head and any standing verdict"
 CODE_STEP = "Does the change touch code, and is it a SPEC row PR?"
-QUEUE_STEP = "Require a Codex approval of the queued PR's head"
+QUEUE_STEP = "Require an allowlisted approval of the queued PR's head"
 REQUIRED = "Code Review (codex)"
 UNL = "(github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')"
 READER = re.compile(r"\n( *)# v5\.14\.7 \(ruling 443\): THE CONFIG-ONLY READER,.*?\n\1# End of the config-only reader\.\n", re.S)
@@ -651,11 +651,15 @@ def section_u(src, v, ev):
                       f"U4 {where}: the {carrier} job runs as {REQUIRED} ({ran}, {names})")
                 check(not any(names[j] == REQUIRED for j in ran if not ran[j]),
                       f"U4 {where}: no skipped job is named {REQUIRED} ({ran}, {names})")
+                # v5.15.2 (go-xkms PR #2518) takes this local change upstream:
+                # off GitHub's same-repository path the scope job now runs on
+                # every removal as the gate's input, so a review starts only
+                # when the review job runs; a fork head is never reviewed.
                 if carrier == "review":
                     starts = did and folded["review"]
                 else:
-                    starts = ran["scope"] or ran["review"] or ran["review-opencode"]
-                want = label == "needs-owner"
+                    starts = ran["review"] or ran["review-opencode"]
+                want = label == "needs-owner" and not fork
                 check(starts == want and not ran["supersede"] and not ran["queue"],
                       f"U4 {where}: a review {'starts' if want else 'never starts'} ({ran}, {folded})")
 

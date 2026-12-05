@@ -23,6 +23,10 @@ build)
 	while [ \$# -gt 0 ]; do case \$1 in -o)
 		printf 'stub binary\n' >"\$2"
 		[ "\$ui" = 0 ] || cat web/dist/index.html >>"\$2"
+		# the nondet file makes the stub's output depend on its build cache, as a
+		# nondeterministic toolchain's would
+		[ ! -e "$gobin/nondet" ] || printf '%s\n' "\$GOCACHE" >>"\$2"
+		pwd >>"$gobin/build.pwd"
 		shift ;; esac; shift; done
 	;;
 env) printf 'linux\namd64\n' ;;
@@ -182,4 +186,69 @@ ok "build: the manifest has the host client's sha256" out_has "$tmp/bld-6/$gxc/m
 ok "build: that sha256 is the file's" out_has "$tmp/bld-6/$gxc/manifest.txt" "sha256: $(sha256sum "$tmp/bld-6/$gxc/host/xkmsctl" | cut -d' ' -f1)  host/xkmsctl"
 ok "build: the manifest still holds no host path" out_lacks "$tmp/bld-6/$gxc/manifest.txt" "$here"
 
+# --- --repro: two builds of one commit, each in its own checkout and its own
+# empty GOCACHE, and every binary compared byte for byte ----------------------
+RP() { # RP <log> <outdir> <go release> [VAR=value...]: the --repro build of the fake commit; set RC
+	local log=$1 out=$2
+	echo "$3" >"$gobin/release"
+	shift 3
+	: >"$gobin/build.env"
+	: >"$gobin/build.args"
+	: >"$gobin/build.pwd"
+	set +e
+	env "$@" PATH="$gobin:$PATH" XKMS_REPO="$gx" XKMS_SRC="$tmp/gosrc" XKMS_OUT="$out" \
+		"$here/scripts/xkms/xkmsd-build.sh" --repro "$gxc" >"$log" 2>&1
+	RC=$?
+	set -e
+}
+two_checkouts() { # four builds (two binaries, two runs) in exactly two different directories
+	test "$(wc -l <"$gobin/build.pwd")" = 4 -a "$(LC_ALL=C sort -u "$gobin/build.pwd" | wc -l)" = 2
+}
+RP "$tmp/rp-wrong.log" "$tmp/rp-wrong" go1.0.1
+ok "repro: a go that is not the pinned release is refused" [ "$RC" != 0 ]
+ok "repro: refused before any build ran" [ ! -s "$gobin/build.env" ]
+RP "$tmp/rp-1.log" "$tmp/rp-1" "$pin"
+ok "repro: two identical builds pass" [ "$RC" = 0 ]
+ok "repro: the verdict says OK" out_has "$tmp/rp-1.log" "repro: OK: the two builds of $gxc are byte-identical"
+ok "repro: two builds of two binaries ran" [ "$(wc -l <"$gobin/build.args")" = 4 ]
+ok "repro: the builds ran in two different checkouts" two_checkouts
+ok "repro: the first build has its own GOCACHE" out_has "$gobin/build.env" "GOCACHE=$here/build/go-xkms/gocache-repro-1"
+ok "repro: the second build has its own GOCACHE" out_has "$gobin/build.env" "GOCACHE=$here/build/go-xkms/gocache-repro-2"
+ok "repro: neither used the shared GOCACHE" out_lacks "$gobin/build.env" $'/go-xkms/gocache\n'
+ok "repro: both runs wrote their binaries" test -s "$tmp/rp-1/repro-1/$gxc/xkmsd" -a -s "$tmp/rp-1/repro-2/$gxc/xkmsctl"
+ok "repro: nothing was written to the plain output" [ ! -e "$tmp/rp-1/$gxc" ]
+ok "repro: the build caches are removed" test ! -e "$here/build/go-xkms/gocache-repro-1" -a ! -e "$here/build/go-xkms/gocache-repro-2"
+rpsha=$(sha256sum "$tmp/rp-1/repro-1/$gxc/xkmsd" | cut -d' ' -f1)
+ok "repro: the log carries both SHA-256 values of xkmsd" out_has "$tmp/rp-1.log" "repro: xkmsd identical sha256 $rpsha $rpsha"
+ok "repro: no host client unless asked" out_lacks "$tmp/rp-1.log" "host/xkmsctl"
+touch "$gobin/nondet"
+RP "$tmp/rp-2.log" "$tmp/rp-2" "$pin" XKMSCTL_HOST=1
+rm -f "$gobin/nondet"
+ok "repro: builds that differ fail the run" [ "$RC" = 1 ]
+ok "repro: xkmsd is named as differing" out_has "$tmp/rp-2.log" "repro: xkmsd DIFFERS sha256 "
+ok "repro: xkmsctl is named as differing" out_has "$tmp/rp-2.log" "repro: xkmsctl DIFFERS sha256 "
+ok "repro: the host client is compared too" out_has "$tmp/rp-2.log" "repro: host/xkmsctl DIFFERS sha256 "
+ok "repro: the verdict says FAIL" out_has "$tmp/rp-2.log" "repro: FAIL: the two builds of $gxc are not byte-identical"
+RP "$tmp/rp-3.log" "$tmp/rp-3" "$pin" XKMSCTL_HOST=1
+ok "repro: identical builds with the host client pass" [ "$RC" = 0 ]
+ok "repro: the host client's two SHA-256 values are printed" out_has "$tmp/rp-3.log" "repro: host/xkmsctl identical sha256 "
+# a run that left a binary behind from an earlier (differing) run starts clean
+echo stale >"$tmp/rp-3/repro-1/$gxc/stale-file"
+RP "$tmp/rp-4.log" "$tmp/rp-3" "$pin"
+ok "repro: an earlier run's output is removed before the builds" test "$RC" = 0 -a ! -e "$tmp/rp-3/repro-1/$gxc/stale-file" -a ! -e "$tmp/rp-3/repro-1/$gxc/host"
+set +e
+env PATH="$gobin:$PATH" XKMS_REPO="$gx" XKMS_SRC="$tmp/gosrc" XKMS_OUT="$tmp/rp-dry" \
+	"$here/scripts/xkms/xkmsd-build.sh" --repro --dry-run "$gxc" >"$tmp/rp-dry.log" 2>&1
+RC=$?
+set -e
+ok "repro dry-run: exits 0" [ "$RC" = 0 ]
+ok "repro dry-run: plans two builds and the byte comparison" out_has "$tmp/rp-dry.log" "plan: --repro: build the commit twice"
+ok "repro dry-run: wrote nothing" [ ! -e "$tmp/rp-dry" ]
+set +e
+env XKMS_REPRO_RUN=3 PATH="$gobin:$PATH" XKMS_REPO="$gx" XKMS_SRC="$tmp/gosrc" XKMS_OUT="$tmp/rp-bad" \
+	"$here/scripts/xkms/xkmsd-build.sh" "$gxc" >"$tmp/rp-bad.log" 2>&1
+RC=$?
+set -e
+ok "repro: XKMS_REPRO_RUN other than 1 or 2 is refused" [ "$RC" = 2 ]
+ok "repro: a plain build has no repro build cache" [ ! -e "$here/build/go-xkms/gocache-repro-3" ]
 xbt_finish

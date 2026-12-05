@@ -233,20 +233,35 @@ mkdir -p "$stub"
 # shellcheck disable=SC2016 # the stub's own variables expand when it runs
 cat >"$stub/curl" <<'EOF'
 #!/usr/bin/env bash
-# Answers from $STUB_DIR: the last argument is the URL; -o <file> writes it.
-out= url=
+# Answers from $STUB_DIR as real curl does: the last argument is the URL; -o <file> writes the body, -D <file>
+# the status line, --write-out/-w prints the status for %{http_code}. A URL with no answer is a 404: with -f
+# (or -sSf...) it exits 22, as curl does; without -f it is a 404 reply, exit 0, which the caller reads.
+out= url= hdr= wo= fail=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-o) out=$2; shift 2 ;;
+	-D) hdr=$2; shift 2 ;;
+	-w | --write-out) wo=$2; shift 2 ;;
 	-H) shift 2 ;;
 	--config) if [ "$2" = - ]; then cat >"$STUB_DIR/.config"; fi; shift 2 ;;
+	--*) shift ;;
+	-*f*) fail=1; shift ;;
 	-*) shift ;;
 	*) url=$1; shift ;;
 	esac
 done
 key=$(printf '%s' "$url" | tr -c 'A-Za-z0-9.\n' '_')
-[ -f "$STUB_DIR/$key" ] || { echo "stub curl: no answer for $url" >&2; exit 22; }
-if [ -n "$out" ]; then cp "$STUB_DIR/$key" "$out"; else cat "$STUB_DIR/$key"; fi
+code=200
+[ -f "$STUB_DIR/$key" ] || code=404
+if [ "$code" = 404 ] && [ -n "$fail" ]; then
+	echo "stub curl: no answer for $url" >&2
+	exit 22
+fi
+[ -z "$hdr" ] || printf 'HTTP/1.1 %s\r\n\r\n' "$code" >"$hdr"
+src="$STUB_DIR/$key"
+if [ "$code" = 404 ]; then src="$STUB_DIR/.notfound" && printf '{"message":"Not Found"}' >"$src"; fi
+if [ -n "$out" ]; then cp "$src" "$out"; else cat "$src"; fi
+[ -z "$wo" ] || printf '%s' "${wo//%\{http_code\}/$code}"
 EOF
 chmod +x "$stub/curl"
 export STUB_DIR="$TMP_ROOT/answers"
@@ -2277,7 +2292,7 @@ mqgate() { # mqgate <queue commit> <pr> [server]: the job on merge_group, in the
 	: >"$TMP_ROOT/mq.log"
 	(cd "$mq" && env PATH="$mqstub:$PATH" MQ_ROUTES="$mqr" REL_LOG="$TMP_ROOT/mq.log" EVENT=merge_group \
 		REL_BASE_CODE="${relbase:-200}" REL_WAIT_SECONDS="${relwait-30}" REL_POLL_SECONDS="${relpoll-10}" \
-		SERVER="${3:-https://github.com}" HEAD_SHA="$1" BASE_SHA="$MB" REPO=o/r \
+		REL_QUEUE_MAX="${mqmax-}" SERVER="${3:-https://github.com}" HEAD_SHA="$1" BASE_SHA="$MB" REPO=o/r \
 		HEAD_REF="refs/heads/gh-readonly-queue/main/pr-$2-$MB" BASE_REF=refs/heads/main \
 		REPO_API=https://forge.example/api/v1/repos/o/r GH_API=https://api.github.example/repos/o/r \
 		JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" bash "$TMP_ROOT/relgate.sh")
@@ -2495,9 +2510,22 @@ for mqk in 21 22 23 24 25; do
 done
 mg checkout -q main
 route refs "200 [$mqrefs]"
+mqmax=5
 run mqgate "$mqcur" 25
+mqmax=
 check "ci.yml releasability: merge_group fails a chain of more queued entries than it reads" 1 \
 	"FAIL more than 5 queued pull requests below ${mqcur:0:12}"
+run mqgate "$mqcur" 25
+if [[ "$OUT" != *"queued pull requests below"* ]]; then
+	pass "ci.yml releasability: by default a chain of 6 queued entries is under the ruleset's 20"
+else
+	fail "ci.yml releasability: by default a chain of 6 queued entries is under the ruleset's 20" "$OUT"
+fi
+if grep -qF "max=\${REL_QUEUE_MAX:-20} " "$ROOT/.github/workflows/ci.yml"; then
+	pass "ci.yml releasability: the queue chain limit is the ruleset's 20 entries"
+else
+	fail "ci.yml releasability: the queue chain limit is the ruleset's 20 entries" "max is not \${REL_QUEUE_MAX:-20}"
+fi
 mqreset
 mqbadref() { (cd "$mq" && env PATH="$mqstub:$PATH" MQ_ROUTES="$mqr" REL_LOG="$TMP_ROOT/mq.log" EVENT=merge_group \
 	SERVER=https://github.com HEAD_SHA="$M11" BASE_SHA="$MB" REPO=o/r HEAD_REF=refs/heads/main BASE_REF=refs/heads/main \
