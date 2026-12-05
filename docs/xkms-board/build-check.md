@@ -249,13 +249,18 @@ checker parses and does not report.
   parsing of `-tags` was not read. The real read kept the order.
 - That every go-xkms commit and every build host give the same hashes. One
   `--repro` run (below) built one commit twice on one linux/amd64 host and
-  the bytes matched; it did not vary the host, the CPU count, the user or the
-  module download cache (shared between the two builds, verified against
-  `go.sum`).
+  the bytes matched; it did not vary the host, the CPU count or the user.
+  That run predates the per-run `GOPATH` and Go home: its two builds shared
+  the module download cache (verified against `go.sum`). The script now gives
+  each build its own empty `GOCACHE`, `GOPATH` and Go home, and the checker
+  requires two distinct `GOPATH` values (`repro-gopath`); no `--repro` run
+  with separate module download caches is recorded here yet.
 
 `scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one resolved
 commit twice, each time in its own fresh checkout (a different directory)
-with its own empty `GOCACHE`, into `repro-1/<commit>/` and `repro-2/<commit>/`
+with its own empty `GOCACHE`, its own empty `GOPATH` (so its own module
+download cache) and its own Go home, all three removed before and after the
+build, into `repro-1/<commit>/` and `repro-2/<commit>/`
 under the output root, and exits 1 unless `xkmsd`, `xkmsctl` and, with
 `XKMSCTL_HOST=1`, `host/xkmsctl` are byte-identical between the two (`cmp`,
 and both SHA-256 values printed).
@@ -264,9 +269,10 @@ and both SHA-256 values printed).
 that output root offline. Each of `repro-1/` and `repro-2/` must hold exactly
 one build directory (`repro-build`; a missing one, or two, FAILs, named). The
 two manifests must be equal line for line, except that each build's `env:`
-line names its own `GOCACHE` (`repro-manifest`; any other difference FAILs,
-naming the keys, `env` for another `env:` word). The two `GOCACHE` values must
-be present and distinct (`repro-gocache`). `xkmsd`, `xkmsctl` and any
+line names its own `GOCACHE` and `GOPATH` (`repro-manifest`; any other
+difference FAILs, naming the keys, `env` for another `env:` word). The two
+`GOCACHE` values must be present and distinct (`repro-gocache`), and so must
+the two `GOPATH` values (`repro-gopath`). `xkmsd`, `xkmsctl` and any
 `host/xkmsctl` in either build must have the same SHA-256 in both
 (`repro-sha256`; a file missing from one build FAILs). Exit 0 only when every
 line is OK. A manifest it cannot parse is exit 2, as for one build. The
