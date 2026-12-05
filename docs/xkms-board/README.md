@@ -45,6 +45,18 @@ commit, the pinned and the actual Go version, the exact environment, the flags
 (with the `-X` version stamp: `git describe` of the commit, the full sha, the
 commit's own date) and the hashes.
 
+`scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one commit twice,
+into `repro-1/<commit>/` and `repro-2/<commit>/` under the output root. Each
+build has its own fresh checkout, its own empty `GOCACHE`, its own empty
+`GOPATH` (so its own module download cache) and its own Go home, all under
+`build/go-xkms/` as `gocache-repro-<n>`, `gopath-repro-<n>` and
+`home-repro-<n>`; the script removes all three before and after each build,
+also when a build fails. It exits 1 unless `xkmsd`, `xkmsctl` and, with
+`XKMSCTL_HOST=1`, `host/xkmsctl` are byte-identical between the two builds.
+`python3 scripts/xkmsd-build-check.py --repro <output root>` then checks the
+pair offline; see [build-check.md](build-check.md). A plain build keeps the
+shared `GOPATH` and `GOCACHE` above.
+
 ## Deploy
 
 Preflight, upload and hash check, stop, back up `/usr/local/bin/xkmsd`,
