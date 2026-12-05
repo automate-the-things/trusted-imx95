@@ -317,6 +317,32 @@ that host is not the image. The authoritative check is in the `secure-world` sta
 `pip debug --verbose` in the image and fails the image build if any of the three tags is missing, on every image
 build.
 
+## Board fit of the `mx95evk` flavour
+
+The pinned OP-TEE has no FRDM-IMX95-PRO flavour (`bsp.lock`), so `tee.bin` is built for `mx95evk`. The build writes
+what that flavour gives to one `optee-board:` line of `build-info.txt`: the DDR size, the console UART base and the
+non-secure shared memory, read from the generated `conf.mk`. A sum such as `CFG_SHMEM_START`'s is worked out; a UART
+base that names a register is read from the flavour's register header in the fetched tree. A value in any other form
+is written as `unread`. The line gates nothing. For the pinned sources it reads:
+
+```text
+optee-board: PLATFORM=imx-mx95evk ddr-size=0x80000000 console-uart=0x44380000 nsec-shm=0x8E000000-0x8E1FFFFF (console-uart from UART1_BASE in core/arch/arm/plat-imx/registers/imx95.h)
+```
+
+The values compared with the board's device tree at linux-imx `6e694eda40aabd6671fca82b5416dbd76beeebb9` (the kernel
+the platform image pins, [linux-reservations.md](linux-reservations.md#real-read-of-linux-imx-6e694eda)). OP-TEE
+lines are in imx-optee-os `OPTEE_COMMIT` (`99f40897`), device tree lines under `arch/arm64/boot/dts/freescale/`:
+
+| Value | OP-TEE (`mx95evk`) | Board device tree | Verdict |
+| --- | --- | --- | --- |
+| DDR size | `0x80000000`, `core/arch/arm/plat-imx/conf.mk:625` | `/memory`: `0x80000000` bytes at `0x80000000`, `imx95-19x19-frdm-pro.dts:55-58` | match |
+| Console UART | `UART1_BASE` (`conf.mk:626`), `0x44380000` (`core/arch/arm/plat-imx/registers/imx95.h:11`) | `stdout-path = &lpuart1` (`imx95-19x19-frdm-pro.dts:38`), enabled as the console at `:576-581`; `lpuart1` is `serial@44380000`, `reg` `0x44380000` (`imx95.dtsi:1574,1577`) | match |
+| Non-secure shared memory | `0x8E000000`-`0x8E1FFFFF`: `CFG_SHMEM_SIZE` and `CFG_SHMEM_START` (TZDRAM end plus size), `conf.mk:740-741` | not named: no node reserves it; it lies inside `/memory` and inside the default CMA pool's `alloc-ranges` (`imx95-19x19-frdm-pro.dts:65-71`) | open: Linux may hand these pages out. Whether the kernel's OP-TEE driver uses this static range at all is checked in step (c) |
+| Second non-secure DDR bank | `CFG_NSEC_DDR_1_BASE` `0x100000000`, `CFG_NSEC_DDR_1_SIZE` `0x380000000` (`conf.mk:627-628`) | no `/memory` range there; the board's DDR is the one 2 GiB range above | differs: OP-TEE's map names DDR the board does not have; whether that matters is checked in step (c) |
+
+Not read here: the live device tree after firmware fixups, and whether OP-TEE adds a `reserved-memory` or
+`/firmware/optee` node at boot. Those are step (c) item 6.
+
 ## Step (c) on the board
 
 Step (c) is not done here. It needs the boot container to carry these images (`boot-container` row). It runs on the
@@ -330,7 +356,8 @@ lab's board host, and any boot-media change is announced first. It will check:
    `tee-supplicant` starts, and a TPM2 `GetRandom` or `GetCapability` succeeds.
 5. The TPM's NV and the PKCS#11 tokens survive a reboot in REE FS storage, which is the supplicant's storage
    directory on the root file system.
-6. Whether the `mx95evk` flavour's memory map and console suit the FRDM-IMX95-PRO.
+6. The live tree against the `optee-board:` line ([Board fit](#board-fit-of-the-mx95evk-flavour)): the `/memory`
+   size and the `stdout-path` console, and the two open rows there, the shared memory range and the second DDR bank.
 7. `xtest`, if the image ships it.
 
 ## ROADMAP state
