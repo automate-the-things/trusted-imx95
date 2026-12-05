@@ -93,6 +93,7 @@
 4 test/platform_image_collector_test.sh
 4 test/platform_image_docs_test.sh
 4 test/platform_image_enclave_access_test.sh
+4 test/platform_image_xkmsd_network_test.sh
 4 test/platform_image_ftpm_test.sh
 4 test/platform_image_hosttools_test.sh
 4 test/platform_image_kernel_config_test.sh
