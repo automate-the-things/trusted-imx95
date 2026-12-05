@@ -1,0 +1,16 @@
+# OP-TEE CVEs docs/secure-world/architecture.md names, checked against the
+# pinned imx-optee-os tree by scripts/optee-cve-check.py
+# (report: docs/secure-world/optee-cves.md).
+#
+# One line per CVE, four whitespace-separated fields:
+#   cve      the identifier, CVE-<yyyy>-<n>
+#   commit   the upstream OP-TEE/optee_os commit that adds the pattern
+#            (40 hex digits), matched to the advisory's patch
+#   path     the file that commit changes, relative to the tree
+#   pattern  a fixed string with no whitespace, matched against the file's
+#            text with every whitespace character removed (it may span lines)
+# A value not read from the advisory is the word UNREAD (reported FAIL unread).
+CVE-2026-33317 16926d5a46934c46e6656246b4fc18385a246900 ta/pkcs11/src/object.c ADD_OVERFLOW((uintptr_t)cur,
+CVE-2026-41434 eb3145160d20a6a8b5673b461f0b1a1c0478cf36 ta/pkcs11/src/sanitize_object.c if(depth>=PKCS11_MAX_INDIRECT_DEPTH)returnPKCS11_CKR_TEMPLATE_INCONSISTENT;
+CVE-2026-42546 51d99cd247ec46fd72f8d9e25a7cbe28366af6ca core/tee/entry_std.c num_params);n++){switch(saved_attr[n]&OPTEE_MSG_ATTR_TYPE_MASK){
+CVE-2026-53763 72139c5556772cf9049c6b5ea45860c1618a54e6 core/crypto/aes-gcm.c ADD_OVERFLOW(state->payload_bytes,
