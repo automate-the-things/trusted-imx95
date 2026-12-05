@@ -69,8 +69,8 @@ The candidates were the Cortex-A55 Linux side and the Cortex-M7 ([SPEC.md](../SP
 
 | Choice | What it needs from the references | Where the references stand |
 |---|---|---|
-| Cortex-A55, Linux | The enclave's HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from Linux to the enclave; the TrustZone configuration that decides whether the caller runs in the secure or the normal world | The HSM API is in RM00284. The A55 path to the enclave and the TrustZone configuration are under [Missing](#missing); the latter is the `secure-world` row's open question ([SPEC.md](../SPEC.md)) |
-| Cortex-M7 | The same HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from the M7 to the enclave; the resources the System Manager grants the M7 ([SPEC.md](../SPEC.md), row `system-manager-config`) | The HSM API is in RM00284. The M7 path to the enclave and the System Manager's resource grants are under [Missing](#missing) |
+| Cortex-A55, Linux | The enclave's HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from Linux to the enclave; the TrustZone configuration that decides whether the caller runs in the secure or the normal world | The HSM API is in RM00284 Rev. 4.5. The A55 path to the enclave and the TrustZone configuration are under [Missing](#missing); the latter is the `secure-world` row's open question ([SPEC.md](../SPEC.md)) |
+| Cortex-M7 | The same HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from the M7 to the enclave; the resources the System Manager grants the M7 ([SPEC.md](../SPEC.md), row `system-manager-config`) | The HSM API is in RM00284 Rev. 4.5. The M7 path to the enclave and the System Manager's resource grants are under [Missing](#missing) |
 
 The chosen side's client (Linux, Cortex-A55) is in [client.md](client.md).
 
@@ -97,7 +97,7 @@ under [Missing](#missing).
 ## Missing
 
 - **Not checked against the documents.** The vendor repository could not be read, so none of these was checked:
-  RM00284 Rev. 4.5 §2.4 and §3.2 (keys generated and held in the enclave, never in the clear); RM00284 §2.4.2
+  RM00284 Rev. 4.5 §2.4 and §3.2 (keys generated and held in the enclave, never in the clear); RM00284 Rev. 4.5 §2.4.2
   (strict-operation flag, acknowledgement, monotonic counter); RM00284 Rev. 4.5 §3.4, §3.8, §3.12 (signing, data storage,
   attestation); RM00284 Rev. 4.5 §3.45 (no Generic Crypto APIs on the i.MX 95); UM12527 §1.1, §1.5 Table 3, §2.5 Table 9
   (SE051, U28, I2C2, 0x48, J4). Each needs a reader with access to confirm the section numbers and the facts.
