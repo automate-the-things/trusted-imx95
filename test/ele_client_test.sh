@@ -612,8 +612,9 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	fi
 	(cd "$tmp/af" && rm -f info.bin sig.bin && "$tmp/ele_cli_ok" attest "$ch" info.bin sig.bin) >"$tmp/af.out" 2>&1 ||
 		fail "attest with two relative paths failed: $(cat "$tmp/af.out")"
-	cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" && cmp -s "$tmp/af/sig.bin" "$tmp/att_sig.bin" ||
+	if ! cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" || ! cmp -s "$tmp/af/sig.bin" "$tmp/att_sig.bin"; then
 		fail "attest with two relative paths did not write both files"
+	fi
 
 	# A failed attestation: exit 1, neither file created, an existing target
 	# byte for byte as it was, no temporary file.
