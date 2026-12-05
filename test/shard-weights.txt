@@ -128,5 +128,6 @@
 2 test/toolchain_image_test.sh
 4 test/xkms_burnin_ctl_test.sh
 4 test/xkms_burnin_netface_test.sh
+4 test/xkms_burnin_record_test.sh
 4 test/xkms_burnin_tls_test.sh
 4 test/xkms_upgrade_test.sh
