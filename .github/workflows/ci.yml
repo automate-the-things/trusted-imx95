@@ -2980,7 +2980,7 @@ jobs:
           # v1.80: it moves with the template's v1.80 preflight.
           # v1.81: it moves with the template's v1.81 preflight (the gomod output).
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "131115ff62b10bd2c09955d4d8071d7d4fc3785f10c6c6ba97812420755da8ae"
+          PRODUCER_SHA256 = "87da01300b9b16fa29454b6f00e4b3484044a41781ee08fdf08940489e0b32d9"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
