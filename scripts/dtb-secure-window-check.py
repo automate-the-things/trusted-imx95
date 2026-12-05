@@ -491,7 +491,7 @@ def is_optee(node):
     return node.path == "/firmware/optee" or "linaro,optee-tz" in strings(node, "compatible")
 
 
-def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
+def check(root, memreserve, window, window_src, lock, stage, from_dir, emit, require_coverage=False):
     """Run every check, calling emit(level, check, path, range, detail). Returns
     True when nothing failed."""
     wlo, whi = window[0], window[1] + 1
@@ -636,7 +636,14 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
         if held:
             emit("INFO", "allocation", f"/memreserve/[{i}]", fmt_all(held),
                  "kept from Linux's allocator only: still in its linear map, so it covers none of the window")
-    if not mapped:
+    # --require-coverage (the image gate, scripts/platform-image-dt-check.sh) makes
+    # both built-stage WARN coverage lines below a FAIL, the "no /memory range to
+    # check" one included: the gate has no boot-time fixup or boot loader tree to
+    # wait for. It changes nothing for --stage live.
+    strict = require_coverage and stage == "built"
+    if not mapped and strict:
+        fail("coverage", "-", fmt(wlo, whi), "no /memory range to check, and --require-coverage wants the window covered in this tree")
+    elif not mapped:
         emit("WARN", "coverage", "-", fmt(wlo, whi), "no /memory range to check; coverage is decided by the tree the boot loader passes")
     elif not in_window:
         emit("PASS", "coverage", "-", fmt(wlo, whi), "Linux's memory layout does not map the window")
@@ -646,6 +653,9 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit):
             emit("PASS", "coverage", "-", fmt(wlo, whi), "every mapped byte of the window is under a no-map node")
         elif stage == "live":
             fail("coverage", "-", fmt_all(gaps), "Linux maps these parts of the window and no no-map node covers them")
+        elif strict:
+            fail("coverage", "-", fmt_all(gaps), "no no-map node covers these parts of the window, "
+                 "and --require-coverage wants them covered in this tree")
         else:
             emit("WARN", "coverage", "-", fmt_all(gaps), "no no-map node covers these parts of the window; "
                  "the reservation is expected from a boot-time fixup (check the live tree with --stage live)")
@@ -697,6 +707,9 @@ def main(argv=None):
     ap.add_argument("--window", metavar="BASE-END", help="the window, END inclusive, instead of the lock's SM_SECURE_BASE-SM_SECURE_END")
     ap.add_argument("--stage", choices=("built", "live"), default="built",
                     help="built (default): an uncovered window is WARN; live: it is FAIL")
+    ap.add_argument("--require-coverage", action="store_true",
+                    help="in the built stage an uncovered window, or a tree with no /memory range, is FAIL "
+                    "(the image gate); no effect with --stage live")
     args = ap.parse_args(argv)
 
     def emit(level, name, path, rng, detail):
@@ -722,7 +735,7 @@ def main(argv=None):
             root, memreserve = load_dt_dir(args.dt_dir), []
         lines = []
         ok = check(root, memreserve, window, window_src, lock, args.stage, args.dtb is None,
-                   lambda *a: lines.append(a))
+                   lambda *a: lines.append(a), args.require_coverage)
     except DtError as e:
         print(f"{PROG}: error: {e}", file=sys.stderr)
         return 2
