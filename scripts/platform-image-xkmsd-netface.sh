@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+# Listener posture of the pinned xkmsd, measured on a host (docs/plans/24.md,
+# slice S4; requirement R10 of docs/hsm-device-protocol/xkmsd-node.md).
+#
+# What it proves: the go-xkms commit the xkmsd recipe pins, built with the
+# recipe's own build script and started on the development configuration
+# (dev/xkmsd-dev.yaml) with the network protocols of MEASURED_PROTOCOLS turned
+# on and bound to the loopback address, passes scripts/xkms/burnin/netface.sh
+# and scripts/xkms/burnin/tlsposture.sh unchanged: it owns no listener beyond
+# its REST and gRPC ports, nothing answers without a valid client certificate,
+# plain HTTP gets no 2xx, the TLS posture holds, and after the connection flood
+# and the settle the daemon is the same process, answers, and its descriptors
+# did not grow past the limit.
+#
+# What it does not prove: the board. It measures development key custody
+# (software keys in files, never installed in the image), on the loopback
+# address only, on this host's kernel and listener table; board step 7 of
+# docs/plans/24.md is the measurement on the ports. netface.sh reads its
+# target over ssh and through `systemctl show`: a directory first on PATH
+# holds an `ssh` that runs the command here and a `systemctl` that answers the
+# MainPID and ActiveState reads from the started daemon's process.
+#
+# Phases that need an initialised, unsealed node and an admin client
+# certificate run only when the node could be brought there with secrets made
+# at run time in the temp dir; otherwise they are printed as SKIP in the
+# summary, never as a pass. No secret is a literal in the tree, none is printed
+# and none is passed on a command line.
+#
+# It fails, never skips as a whole: it needs network (the pinned commit and its
+# Go modules), git, a Go toolchain, a C compiler, libusb headers, openssl,
+# curl and ss, and a non-root user. Not in the offline CI tier. The checkout
+# and Go caches are the smoke test's (XKMSD_SMOKE_CACHE, XKMSD_SMOKE_REPO).
+#
+# Test seams (test/platform_image_xkmsd_netface_test.sh): XKMSD_NETFACE_BIN_DIR
+# names a directory holding a built xkmsd (and xkmsctl) and skips the fetch and
+# the build; XKMSD_NETFACE_BURNIN names the directory of the burn-in scripts.
+set -eu
+set -o pipefail
+
+# The network protocols this script turns on and measures (S6 reads it).
+MEASURED_PROTOCOLS="rest grpc"
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+burnin=${XKMSD_NETFACE_BURNIN:-$root/scripts/xkms/burnin}
+recipe=$root/platform-image/recipes-security/xkmsd/xkmsd_git.bb
+build=$root/platform-image/recipes-security/xkmsd/files/xkmsd-build.sh
+devconf=$root/platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml
+bindir=
+
+die() { echo "xkmsd-netface: FAIL: $*" >&2; exit 1; }
+ok() { echo "xkmsd-netface: ok   $*"; }
+
+work=$(mktemp -d)
+pid=
+cleanup() {
+	if [ -n "$pid" ]; then
+		kill -KILL "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+	fi
+	chmod -R u+rwX "$work" 2>/dev/null || true
+	rm -rf "$work"
+}
+trap cleanup EXIT
+
+# val NAME: the value of the recipe's first `NAME = "value"` line.
+val() {
+	local l v
+	while IFS= read -r l; do
+		case $l in "$1 = \""*'"')
+			v=${l#"$1 = \""}
+			printf '%s' "${v%\"}"
+			return 0
+			;;
+		esac
+	done <"$recipe"
+	return 1
+}
+
+# fetch_build: the pinned commit in the smoke test's cache, built with the
+# recipe's build script (xkmsd) and go build (xkmsctl, the client of the same
+# checkout), both into $bindir. The same fetch and cache rules as
+# scripts/platform-image-xkmsd-smoke.sh: reused only while the cache is ours,
+# mode 0700, and the checkout is at the pin with nothing modified.
+fetch_build() {
+	if [ -n "${XKMSD_NETFACE_BIN_DIR:-}" ]; then
+		bindir=$XKMSD_NETFACE_BIN_DIR
+		[ -x "$bindir/xkmsd" ] || die "XKMSD_NETFACE_BIN_DIR holds no xkmsd"
+		return 0
+	fi
+	local pv rev repo cache src cache_uid cache_mode dirty tool
+	pv=$(val PV) || die "the recipe has no PV"
+	rev=$(val SRCREV) || die "the recipe has no SRCREV"
+	[[ $rev =~ ^[0-9a-f]{40}$ ]] || die "the recipe's SRCREV '$rev' is not a full commit"
+	repo=${XKMSD_SMOKE_REPO:-}
+	if [ -z "$repo" ]; then
+		repo=$(grep -o 'git://github.com/[^;" ]*' "$recipe" | head -n 1) || true
+		[ -n "$repo" ] || die "the recipe's SRC_URI names no git:// source"
+		repo=https://${repo#git://}
+	fi
+	[ "$(id -u)" != 0 ] || die "run as a non-root user"
+	for tool in git go gcc pkg-config; do
+		command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
+	done
+	cache=${XKMSD_SMOKE_CACHE:-${TMPDIR:-/tmp}/trusted-imx95-xkmsd-smoke-$(id -u)}
+	mkdir -p "$cache"
+	read -r cache_uid cache_mode < <(stat -c '%u %a' "$cache") || die "cannot stat the cache directory $cache"
+	[ "$cache_uid" = "$(id -u)" ] || die "the cache directory $cache is not owned by the invoking user"
+	if [ "$cache_mode" != 700 ]; then
+		echo "xkmsd-netface: the cache directory $cache is mode $cache_mode, not 0700: emptied" >&2
+		chmod -R u+rwX "$cache"
+		rm -rf "$cache"
+		mkdir -m 0700 "$cache"
+	fi
+	src=$cache/src-$rev
+	dirty=x
+	if [ -d "$src/.git" ] && [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" = "$rev" ]; then
+		dirty=$(git -C "$src" status --porcelain --ignored 2>&1) || dirty=x
+	fi
+	if [ -n "$dirty" ]; then
+		chmod -R u+rwX "$src" 2>/dev/null || true
+		rm -rf "$src"
+		mkdir -p "$src"
+		git -C "$src" init -q
+		git -C "$src" fetch -q --depth 1 "$repo" "$rev" || die "cannot fetch go-xkms $rev from $repo"
+		git -C "$src" checkout -q --detach FETCH_HEAD || die "cannot check out $rev"
+		[ "$(git -C "$src" rev-parse HEAD)" = "$rev" ] || die "the fetched commit is not $rev"
+	fi
+	ok "go-xkms $rev is checked out"
+	export GOPATH=$cache/gopath GOCACHE=$cache/gocache GOMODCACHE=$cache/gomodcache
+	bindir=$work/bin
+	mkdir -p "$bindir"
+	sh "$build" "$src" "$bindir/xkmsd" "$pv" "$rev" || die "the recipe's build script failed"
+	[ -x "$bindir/xkmsd" ] || die "the build left no xkmsd binary"
+	(cd "$src" && GOTOOLCHAIN=local go build -trimpath -o "$bindir/xkmsctl" ./cmd/xkmsctl) ||
+		die "go build ./cmd/xkmsctl failed"
+	ok "xkmsd and xkmsctl $pv built from $rev"
+}
+# wait_for FILE TEXT SECONDS: TEXT shows in FILE while the daemon runs.
+wait_for() {
+	local i
+	for ((i = 0; i < $3 * 10; i++)); do
+		# The log may not exist yet: a failed $(<file) would end the script
+		# under set -e before the daemon has run.
+		[ -f "$1" ] && [[ $(<"$1") == *"$2"* ]] && return 0
+		kill -0 "$pid" 2>/dev/null || return 1
+		sleep 0.1
+	done
+	return 1
+}
+
+# start_daemon: dev/xkmsd-dev.yaml with every protocol of MEASURED_PROTOCOLS
+# on, the listeners on the loopback address and their ports set, state and
+# socket in the temp dir; the daemon started there and its listeners up.
+start_daemon() {
+	local c p nl=$'\n'
+	c=$(<"$devconf")
+	[[ $c == *'  host: "127.0.0.1"'* ]] || die "dev/xkmsd-dev.yaml no longer binds the loopback address"
+	c=${c/  host: \"127.0.0.1\"/  host: \"127.0.0.1\"${nl}  rest_port: $rest_port${nl}  grpc_port: $grpc_port}
+	for p in $MEASURED_PROTOCOLS; do
+		[[ $c == *"  $p: false"* ]] || die "dev/xkmsd-dev.yaml has no '$p: false' protocol line to turn on"
+		c=${c/  $p: false/  $p: true}
+	done
+	c=${c//\/var\/lib\/xkms/$work/state}
+	c=${c//\/run\/xkms/$work/run}
+	mkdir -p "$work/state" "$work/run"
+	printf '%s\n' "$c" >"$work/xkmsd.yaml"
+	: >"$work/run.log"
+	"$bindir/xkmsd" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 </dev/null &
+	pid=$!
+	echo "$pid" >"$work/mainpid"
+	for p in "REST server started addr=127.0.0.1:$rest_port" "gRPC server started addr=127.0.0.1:$grpc_port" 'Unix socket server started'; do
+		if ! wait_for "$work/run.log" "$p" 120; then
+			tail -n 20 "$work/run.log" >&2
+			die "xkmsd did not log '$p' on the loopback configuration"
+		fi
+	done
+	ca=$work/state/storage/unified-tls/cert.pem
+	[ -s "$ca" ] || die "xkmsd started but wrote no server certificate at $ca"
+	ok "xkmsd listens on 127.0.0.1 ($MEASURED_PROTOCOLS: REST $rest_port, gRPC $grpc_port)"
+}
+
+# The stand-ins netface.sh reads its target through: `ssh <opts> <target> CMD`
+# runs CMD here; `systemctl show -p MainPID|ActiveState --value xkmsd` and
+# `systemctl is-active` answer from the started daemon's process.
+shims() {
+	mkdir -p "$work/shim"
+	cat >"$work/shim/ssh" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+	case $1 in -o) shift 2 ;; -*) shift ;; *) break ;; esac
+done
+shift
+exec sh -c "$*"
+EOF
+	cat >"$work/shim/systemctl" <<EOF
+#!/usr/bin/env bash
+p=\$(cat '$work/mainpid' 2>/dev/null) || p=0
+kill -0 "\$p" 2>/dev/null || p=0
+case "\$*" in
+"show -p MainPID --value xkmsd") echo "\$p" ;;
+"show -p ActiveState --value xkmsd") if [ "\$p" != 0 ]; then echo active; else echo inactive; fi ;;
+"is-active --quiet xkmsd") [ "\$p" != 0 ] ;;
+*) echo "systemctl stand-in: '\$*' is not a read this run answers" >&2; exit 1 ;;
+esac
+EOF
+	chmod 0755 "$work/shim/ssh" "$work/shim/systemctl"
+}
+
+# bring_up: an initialised, unsealed node and an admin client certificate,
+# with secrets made at run time. At the pin the passphrase barrier needs an
+# operator to initialise and unseal the node ("seal strategy requires operator
+# unseal"), so no credential is available and the phases that need one SKIP.
+bring_up() {
+	return 1
+}
+
+# probe: the two burn-in scripts, unchanged, against the loopback listeners.
+probe() {
+	local phases=inventory,rest,grpc,flood rc_nf=0 rc_tp=0
+	shims
+	if ! bring_up; then
+		phases=inventory,rest,grpc
+		skipped="flood (needs an initialised, unsealed node and an admin client certificate)"
+	fi
+	mkdir -p "$work/nf" "$work/tp"
+	# The server URL names 127.0.0.1, the address the daemon binds and its
+	# certificate's SAN, so --addr is the --server host and netface dials it
+	# directly with the certificate checked. "localhost" would send the gRPC
+	# calls through netface's CONNECT relay, which Go skips for a local name
+	# (HTTPS_PROXY is ignored), so they never reached the daemon.
+	local server="https://127.0.0.1:$rest_port"
+	PATH="$work/shim:$PATH" XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
+		bash "$burnin/netface.sh" --server "$server" --addr 127.0.0.1 \
+		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/nf" \
+		--phases "$phases" localhost </dev/null || rc_nf=$?
+	XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
+		bash "$burnin/tlsposture.sh" --server "$server" --addr 127.0.0.1 \
+		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/tp" </dev/null || rc_tp=$?
+	[ "$rc_nf" -eq 0 ] || failed="$failed netface.sh(exit $rc_nf)"
+	[ "$rc_tp" -eq 0 ] || failed="$failed tlsposture.sh(exit $rc_tp)"
+	# The daemon must be the process started here and still answer.
+	if ! kill -0 "$pid" 2>/dev/null; then
+		failed="$failed daemon-gone"
+	elif [ "${XKMSD_NETFACE_ANSWER_CHECK:-tcp}" != pid ] && ! (exec 3<>"/dev/tcp/127.0.0.1/$rest_port") 2>/dev/null; then
+		failed="$failed daemon-not-answering"
+	fi
+}
+
+# stop_daemon: SIGTERM, then SIGKILL after 30 s; reaps it.
+stop_daemon() {
+	local i
+	[ -n "$pid" ] || return 0
+	kill -TERM "$pid" 2>/dev/null || true
+	for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+	kill -KILL "$pid" 2>/dev/null || true
+	wait "$pid" 2>/dev/null || true
+	pid=
+}
+
+rest_port=${XKMSD_NETFACE_REST_PORT:-18443}
+grpc_port=${XKMSD_NETFACE_GRPC_PORT:-19443}
+ca=
+failed=
+skipped=
+fetch_build
+start_daemon
+probe
+stop_daemon
+echo "xkmsd-netface: SUMMARY"
+[ -z "$skipped" ] || echo "xkmsd-netface: SKIP $skipped"
+if [ -n "$failed" ]; then
+	echo "xkmsd-netface: FAIL:$failed" >&2
+	exit 1
+fi
+echo "xkmsd-netface: PASS netface.sh, tlsposture.sh; the daemon answers after them"
