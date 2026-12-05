@@ -12,7 +12,7 @@ T=$TMP_ROOT
 
 rnd() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
 sha() { python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
-zeros() { local i s=; for ((i = 0; i < $1; i++)); do s+=0; done; printf '%s\n' "$s"; }
+zeros() { local i s=''; for ((i = 0; i < $1; i++)); do s="${s}0"; done; printf '%s\n' "$s"; }
 
 # The built root file system and its manifest.
 R=$T/rootfs
@@ -99,7 +99,7 @@ verdicts() {
 }
 # only <token>...: every check passes but the tokens given (e.g. F3).
 only() {
-	local n t v= tok
+	local n t v='' tok
 	for n in 1 2 3 4 5 6 7; do
 		tok=P$n
 		for t in "$@"; do [ "${t:1}" = "$n" ] && tok=$t; done
