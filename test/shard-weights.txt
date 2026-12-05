@@ -129,3 +129,4 @@
 4 test/xkms_burnin_netface_test.sh
 4 test/xkms_burnin_tls_test.sh
 4 test/xkms_upgrade_test.sh
+7 test/optee_cve_check_test.sh
