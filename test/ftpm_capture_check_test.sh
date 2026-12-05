@@ -47,6 +47,8 @@ copy_set() {
 # --- The fixture sets: the good one passes, each bad one fails its own check.
 run "${CHECK[@]}" "$FIX/good"
 verdicts "good set: every check PASS" 0 PASS PASS PASS PASS
+run "${CHECK[@]}" "$FIX/good"
+check "good set: device-node PASS" 0 "PASS device-node:"
 run "${CHECK[@]}" "$FIX/other-manufacturer"
 verdicts "other manufacturer: tpm-identity FAIL" 1 FAIL PASS PASS PASS
 run "${CHECK[@]}" "$FIX/wrong-firmware"
