@@ -18,11 +18,13 @@ vec() {
 }
 
 both='"status":"ok","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true'
-kx='{"step":"key_exchange","status":"ok"}'
+# Every device step carries "warnings", the list the enclave returned; a clean
+# step's list is empty. counter_fuse_evidence is a read-only record and has none.
+kx='{"step":"key_exchange","status":"ok","warnings":[]}'
 imp="{\"step\":\"key_import\",\"wrapped\":true,$both}"
-fuse='{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false}'
+fuse='{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[]}'
 evid='{"step":"counter_fuse_evidence","configured":true,"evidence":"OD-test-readout"}'
-close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test"}'
+close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[]}'
 
 vec good "$kx" "$imp" "$fuse" "$close"
 run python3 "$CHK" "$TMP_ROOT/good.jsonl"
@@ -156,6 +158,39 @@ run python3 "$CHK" "$TMP_ROOT/kx-warning-then-import.jsonl"
 check "an exchange with a warning does not admit a committed import" 1 \
 	"FAIL 1 key_exchange: refused" "enclave warning HSM_KEY_STORE_COUNTER" \
 	"FAIL 2 key_import" "no successful key exchange before the import" "FAIL end of trace"
+
+vec kx-warning '{"step":"key_exchange","status":"ok","warnings":["HSM_KEY_STORE_COUNTER"]}'
+run python3 "$CHK" "$TMP_ROOT/kx-warning.jsonl"
+check "an exchange with a warning is refused" 1 \
+	"FAIL 1 key_exchange: refused" "enclave warning HSM_KEY_STORE_COUNTER"
+
+# A trace that passed before this check, with no "warnings" on its exchange, now fails.
+for w in absent null string; do
+	case $w in
+	absent) field= ;;
+	null) field=',"warnings":null' ;;
+	string) field=',"warnings":"none"' ;;
+	esac
+	vec "kx-warnings-$w" "{\"step\":\"key_exchange\",\"status\":\"ok\"$field}" "$imp" "$fuse" "$close"
+	run python3 "$CHK" "$TMP_ROOT/kx-warnings-$w.jsonl"
+	check "an exchange with warnings $w is refused and admits no import" 1 \
+		"FAIL 1 key_exchange: refused" "warnings absent or not a list" \
+		"FAIL 2 key_import" "no successful key exchange before the import"
+done
+
+vec fuse-warning "$kx" "$imp" \
+	'{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":["HSM_FUSE_WARN"]}' "$close"
+run python3 "$CHK" "$TMP_ROOT/fuse-warning.jsonl"
+check "a fuse write with a warning does not complete the run" 1 \
+	"FAIL 3 counter_fuse_config: refused" "enclave warning HSM_FUSE_WARN" \
+	"FAIL end of trace: the counter fuses are not shown configured"
+
+vec close-warning "$kx" "$imp" "$fuse" \
+	'{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":["HSM_CLOSE_WARN"]}'
+run python3 "$CHK" "$TMP_ROOT/close-warning.jsonl"
+check "a close with a warning does not complete the run" 1 \
+	"FAIL 4 lifecycle_close: refused" "enclave warning HSM_CLOSE_WARN" \
+	"FAIL end of trace: no life-cycle close"
 
 vec unwrapped "$kx" "{\"step\":\"key_import\",\"wrapped\":false,$both}"
 run python3 "$CHK" "$TMP_ROOT/unwrapped.jsonl"
