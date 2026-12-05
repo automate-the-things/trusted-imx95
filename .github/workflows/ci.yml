@@ -5264,8 +5264,11 @@ jobs:
               || { echo "FAIL the merge queue's refs cannot be read"; exit 1; }
             # The chain: the queue's commit, then each parent that a queue ref
             # points at (a pull request queued ahead), then the base. At most
-            # max entries, the ruleset's merge limit; more fails.
-            max=5 cur=$HEAD_SHA heads=() names=() p='' steps=() acs=() alab=()
+            # max entries, the ruleset's merge limit; more fails. The
+            # ruleset builds and merges up to 20 entries (max_entries_to_build
+            # and max_entries_to_merge); 5 failed every entry from the sixth
+            # down (Tenant Agent order 2026-12-04 20:10Z, queue pass rate).
+            max=${REL_QUEUE_MAX:-20} cur=$HEAD_SHA heads=() names=() p='' steps=() acs=() alab=()
             while :; do
               [ "${#heads[@]}" -lt "$max" ] || { echo "FAIL more than $max queued pull requests below ${HEAD_SHA:0:12}"; exit 1; }
               get "$GH_API/pulls/$pr" "$tmp/mq-pr.json" || { echo "FAIL pull request #$pr cannot be read"; exit 1; }
