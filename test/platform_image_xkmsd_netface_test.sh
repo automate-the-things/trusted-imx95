@@ -4,7 +4,8 @@
 # stub xkmsd), and the burn-in scripts are stubs in XKMSD_NETFACE_BURNIN that
 # record how they were called and exit as the case asks (STUB_NF, STUB_TP).
 set -u
-. "$(dirname "$0")/lib.sh"
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sut=$ROOT/scripts/platform-image-xkmsd-netface.sh
 
 mkdir -p "$TMP_ROOT/bin" "$TMP_ROOT/burnin"
@@ -80,19 +81,25 @@ clean() {
 	pass "$1: temp dir removed, no child left"
 }
 
+# Predicates on what the stubs recorded for the case in $C.
+nf_args_ok() { [[ $(cat "$C/netface.args") == *"--addr 127.0.0.1 --rest-port 0 --grpc-port 1 "*"--phases inventory,rest,grpc localhost" ]]; }
+tp_args_ok() { [[ $(cat "$C/tlsposture.args") == *"--addr 127.0.0.1 --rest-port 0 --grpc-port 1 "* ]]; }
+config_ok() { [[ $(cat "$C/config.yaml") == *'host: "127.0.0.1"'*"rest: true"*"grpc: true"* ]]; }
+skip_line_ok() { [[ $OUT == *"xkmsd-netface: SKIP flood"* && $OUT != *"PASS"*flood* ]]; }
+
 case_run pass
 check "pass: exits 0" 0 "PASS netface.sh, tlsposture.sh" "SKIP flood"
 clean pass
 expect "pass: netface.sh runs the credential-free phases on the loopback ports" \
-	eval '[[ $(cat "$C/netface.args") == *"--addr 127.0.0.1 --rest-port 0 --grpc-port 1 "*"--phases inventory,rest,grpc localhost" ]]'
+	nf_args_ok
 expect "pass: the ssh and systemctl stand-ins answer from the daemon" \
 	test "$(cat "$C/netface.reads")" = "via-ssh
 $(cat "$C/daemon.pid")
 active"
 expect "pass: tlsposture.sh probes the loopback ports" \
-	eval '[[ $(cat "$C/tlsposture.args") == *"--addr 127.0.0.1 --rest-port 0 --grpc-port 1 "* ]]'
+	tp_args_ok
 expect "pass: the config turns on every protocol of MEASURED_PROTOCOLS on 127.0.0.1" \
-	eval '[[ $(cat "$C/config.yaml") == *"host: \"127.0.0.1\""*"rest: true"*"grpc: true"* ]]'
+	config_ok
 
 # MEASURED_PROTOCOLS is one variable a test (and S6) can read.
 mp=$(bash -c 'eval "$(while IFS= read -r l; do case $l in MEASURED_PROTOCOLS=*) echo "$l";; esac; done <"$1")"; echo "$MEASURED_PROTOCOLS"' _ "$sut")
@@ -112,6 +119,6 @@ clean daemon-dead
 
 case_run skip
 expect "a skipped phase is a SKIP line, never in the PASS line" \
-	eval '[[ $OUT == *"xkmsd-netface: SKIP flood"* && $OUT != *"PASS"*flood* ]]'
+	skip_line_ok
 clean skip
 finish
