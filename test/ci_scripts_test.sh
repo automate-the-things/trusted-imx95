@@ -233,20 +233,35 @@ mkdir -p "$stub"
 # shellcheck disable=SC2016 # the stub's own variables expand when it runs
 cat >"$stub/curl" <<'EOF'
 #!/usr/bin/env bash
-# Answers from $STUB_DIR: the last argument is the URL; -o <file> writes it.
-out= url=
+# Answers from $STUB_DIR as real curl does: the last argument is the URL; -o <file> writes the body, -D <file>
+# the status line, --write-out/-w prints the status for %{http_code}. A URL with no answer is a 404: with -f
+# (or -sSf...) it exits 22, as curl does; without -f it is a 404 reply, exit 0, which the caller reads.
+out= url= hdr= wo= fail=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-o) out=$2; shift 2 ;;
+	-D) hdr=$2; shift 2 ;;
+	-w | --write-out) wo=$2; shift 2 ;;
 	-H) shift 2 ;;
 	--config) if [ "$2" = - ]; then cat >"$STUB_DIR/.config"; fi; shift 2 ;;
+	--*) shift ;;
+	-*f*) fail=1; shift ;;
 	-*) shift ;;
 	*) url=$1; shift ;;
 	esac
 done
 key=$(printf '%s' "$url" | tr -c 'A-Za-z0-9.\n' '_')
-[ -f "$STUB_DIR/$key" ] || { echo "stub curl: no answer for $url" >&2; exit 22; }
-if [ -n "$out" ]; then cp "$STUB_DIR/$key" "$out"; else cat "$STUB_DIR/$key"; fi
+code=200
+[ -f "$STUB_DIR/$key" ] || code=404
+if [ "$code" = 404 ] && [ -n "$fail" ]; then
+	echo "stub curl: no answer for $url" >&2
+	exit 22
+fi
+[ -z "$hdr" ] || printf 'HTTP/1.1 %s\r\n\r\n' "$code" >"$hdr"
+src="$STUB_DIR/$key"
+if [ "$code" = 404 ]; then src="$STUB_DIR/.notfound" && printf '{"message":"Not Found"}' >"$src"; fi
+if [ -n "$out" ]; then cp "$src" "$out"; else cat "$src"; fi
+[ -z "$wo" ] || printf '%s' "${wo//%\{http_code\}/$code}"
 EOF
 chmod +x "$stub/curl"
 export STUB_DIR="$TMP_ROOT/answers"

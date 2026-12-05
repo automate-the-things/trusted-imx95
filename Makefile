@@ -38,15 +38,35 @@ TOOLS_DIR := $(CURDIR)/.tools/bin
 export PATH := $(TOOLS_DIR):$(PATH)
 NEED_TOOL = command -v $(1) >/dev/null 2>&1 || { echo "$@: $(1) is not on PATH or in .tools/bin; run make tools (or make docker-run CMD='make $@')"; exit 1; }
 
-# Every shell script git tracks, and every Python script under scripts/.
-SH_SCRIPTS := $(sort $(wildcard scripts/*.sh scripts/ahab/*.sh scripts/xkms/*.sh scripts/xkms/burnin/*.sh scripts/board-rescue/*.sh scripts/board-rescue/init scripts/board-rescue/udhcpc.script test/*.sh test/integration/*.sh))
-PY_SCRIPTS := $(sort $(wildcard scripts/*.py test/okp/*.py))
+# Every shell and Python script git tracks, from git ls-files: a .sh or .py
+# file, or a file whose #! line names sh, bash or dash (shell) or python
+# (Python), directly or through env. .github/ is left out: it holds no script,
+# and make lint-workflows checks the workflows' run steps. A script is linted
+# the day it is tracked, with no list to update; test/lint_coverage_test.sh
+# checks these lists against its own classifier (make lint-files prints them).
+# LINT_SCRIPTS holds SH:<path> and PY:<path> words, or LINT_NO_GIT when git
+# cannot list the tree (an exported tree): the targets that use it then fail,
+# never lint nothing. It runs once, and only in a target that uses it.
+LINT_CLASSIFY = files=$$(git -c core.quotepath=off ls-files 2>/dev/null) && [ -n "$$files" ] \
+	|| { echo LINT_NO_GIT; exit 0; }; \
+	while IFS= read -r f; do \
+		case $$f in .github/*) continue ;; *.sh) echo "SH:$$f"; continue ;; *.py) echo "PY:$$f"; continue ;; esac; \
+		[ -f "$$f" ] || continue; l=; IFS= read -r l <"$$f" || [ -n "$$l" ] || continue; \
+		[[ $$l == $$'\x23!'* ]] || continue; w=(); read -r -a w <<<"$${l:2}" || true; i=$${w[0]-}; i=$${i\#\#*/}; \
+		if [ "$$i" = env ]; then i=; for x in "$${w[@]:1}"; do \
+			case $$x in -* | *=*) continue ;; esac; i=$${x\#\#*/}; break; done; fi; \
+		case $$i in sh | bash | dash) echo "SH:$$f" ;; python | python[0-9] | python[0-9].*) echo "PY:$$f" ;; esac; \
+	done <<<"$$files"
+LINT_SCRIPTS = $(eval LINT_SCRIPTS := $$(shell $$(LINT_CLASSIFY)))$(LINT_SCRIPTS)
+SH_SCRIPTS = $(sort $(patsubst SH:%,%,$(filter SH:%,$(LINT_SCRIPTS))))
+PY_SCRIPTS = $(sort $(patsubst PY:%,%,$(filter PY:%,$(LINT_SCRIPTS))))
+LINT_NEED_GIT = $(if $(filter LINT_NO_GIT,$(LINT_SCRIPTS)),{ echo "$@: git cannot list the tracked files here (not a git work tree?); the script lists come from git ls-files" >&2; exit 1; },:)
 UNIT_TESTS := $(sort $(wildcard test/*_test.sh))
 IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
 .PHONY: help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
-	deps-check pins-check pins-report lint lint-shell lint-python lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
+	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
@@ -70,6 +90,7 @@ help: ## List the targets
 ## --- The five CI stages (ci-standard.md §1) ---
 
 build: ## Build stage: every script parses, the Dockerfile base matches the pin file
+	@$(LINT_NEED_GIT)
 	@[ -n "$(SH_SCRIPTS)" ] || { echo "build: no shell script found"; exit 1; }
 	@for f in $(SH_SCRIPTS); do bash -n "$$f" || { echo "build: $$f does not parse"; exit 1; }; done
 	@for f in $(PY_SCRIPTS); do \
@@ -149,19 +170,26 @@ deps-check: ## Latest-version check: scripts/tool-pins.sh, Alpine, scripts/ahab/
 
 lint: lint-shell lint-python lint-workflows lint-docs docs-check ## shellcheck, the Python parse check, actionlint, the Markdown link check and docs-check
 
-lint-shell: ## shellcheck every shell script
+lint-shell: ## shellcheck every shell script git tracks
+	@$(LINT_NEED_GIT)
 	@$(call NEED_TOOL,shellcheck)
 	@shellcheck -x $(SH_SCRIPTS)
 	@echo "lint-shell: OK ($(words $(SH_SCRIPTS)) scripts)"
 
-# PY_SCRIPTS includes the test-only helpers under test/okp/. ast.parse writes
+# PY_SCRIPTS includes the test-only helpers under test/. ast.parse writes
 # no __pycache__ into the clone.
 lint-python: ## Every Python script and test helper parses (python3 only)
+	@$(LINT_NEED_GIT)
 	@[ -n "$(PY_SCRIPTS)" ] || { echo "lint-python: no Python script found"; exit 1; }
 	@for f in $(PY_SCRIPTS); do \
 		python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$$f" \
 		|| { echo "lint-python: $$f does not parse"; exit 1; }; done
 	@echo "lint-python: OK ($(words $(PY_SCRIPTS)) scripts: $(PY_SCRIPTS))"
+
+lint-files: ## Print the files lint-shell and lint-python check, one SH <path> or PY <path> per line
+	@$(LINT_NEED_GIT)
+	@for f in $(SH_SCRIPTS); do echo "SH $$f"; done
+	@for f in $(PY_SCRIPTS); do echo "PY $$f"; done
 
 lint-workflows: ## actionlint every workflow (with shellcheck of their run steps)
 	@$(call NEED_TOOL,actionlint)
@@ -279,7 +307,7 @@ platform-image-fetch: ## Check out the layers platform-image/manifest.lock pins,
 platform-image-hosttools: ## Set up a non-root build host: Yocto buildtools-extended (sha256-checked) and apt-fetched tools in a cache dir (HOSTTOOLS_DIR); then source its env.sh (needs network; not in CI)
 	@scripts/platform-image-hosttools.sh $(HOSTTOOLS_DIR)
 
-platform-image-parse: ## Metadata check on a build host: fetch the pins, bitbake -p, bitbake -e for trusted-imx95-image and trusted-imx95-image-debug (needs bitbake and network; not in CI)
+platform-image-parse: ## Metadata check on a build host: fetch the pins, bitbake -p, the fTPM NV backend (TRUSTED_IMX95_FTPM_NV, reefs or rpmb) checked, bitbake -e for trusted-imx95-image and trusted-imx95-image-debug (the debug image skipped under rpmb) (needs bitbake and network; not in CI)
 	@scripts/platform-image-parse.sh
 
 platform-image-kernel-config: ## Kernel config check on a build host: bitbake linux-imx -c configure, then the generated .config against platform-image/kernel-required.txt (run platform-image-parse first; needs bitbake; not in CI)

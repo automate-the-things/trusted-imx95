@@ -540,6 +540,86 @@ def sha256_of(path):
     return h.hexdigest()
 
 
+def repro_builds(root):
+    """{n: build directory or None} for repro-1 and repro-2 of a `xkmsd-build.sh --repro`
+    output root. Each repro-<n> holds exactly one <commit> directory (the build script
+    empties it before its build); none, or more than one, is no build to compare."""
+    out = {}
+    for n in ("repro-1", "repro-2"):
+        d = os.path.join(root, n)
+        found = []
+        if os.path.isdir(d) and not os.path.islink(d):
+            found = sorted(e for e in os.listdir(d)
+                           if os.path.isdir(os.path.join(d, e)) and not os.path.islink(os.path.join(d, e)))
+        out[n] = (os.path.join(d, found[0]), "%s/%s" % (n, found[0])) if len(found) == 1 else \
+            (None, "(missing)" if not found else "(%d build directories)" % len(found))
+    return out
+
+
+def env_without_gocache(env):
+    """The env: line's words in order with the GOCACHE word left out, and the GOCACHE
+    value (None when the line has none)."""
+    env_values(env)  # the same parse rules as a single build: unusable stays unusable
+    words, gocache = [], None
+    for w in shlex.split(env):
+        if w.startswith("GOCACHE="):
+            gocache = w[len("GOCACHE="):]
+        else:
+            words.append(w)
+    return words, gocache
+
+
+def check_repro(root):
+    """Compare the two builds of `xkmsd-build.sh --repro`: both present, manifests equal
+    line for line except the GOCACHE value of env: (each build had its own, so the two
+    must differ), every binary byte-identical across the two. Exit code as main."""
+    rep = Report()
+    builds = repro_builds(root)
+    for n, (d, label) in builds.items():
+        rep.add("OK" if d else "FAIL", "repro-build", n, label, "one build directory")
+    if all(d for d, _ in builds.values()):
+        (d1, _), (d2, _) = builds["repro-1"], builds["repro-2"]
+        try:
+            files = []
+            for d in (d1, d2):
+                for f in ("manifest.txt", "xkmsd", "xkmsctl"):
+                    if not os.path.isfile(inside(d, f)):
+                        raise Unusable("missing %s in %s" % (f, d))
+            (k1, s1), (k2, s2) = read_manifest(inside(d1, "manifest.txt")), read_manifest(inside(d2, "manifest.txt"))
+            w1, c1 = env_without_gocache(k1["env"])
+            w2, c2 = env_without_gocache(k2["env"])
+            for f in SHA_FILES:
+                listed = f in s1 or f in s2
+                if listed or os.path.exists(os.path.join(d1, f)) or os.path.exists(os.path.join(d2, f)):
+                    p1, p2 = os.path.join(d1, f), os.path.join(d2, f)
+                    h1 = sha256_of(inside(d1, f)) if os.path.isfile(p1) else "(missing)"
+                    h2 = sha256_of(inside(d2, f)) if os.path.isfile(p2) else "(missing)"
+                    files.append((f, h1, h2))
+        except Unusable as exc:
+            print("%s: error: %s" % (PROG, exc), file=sys.stderr)
+            return 2
+        except OSError as exc:
+            print("%s: error: %s: %s" % (PROG, exc.filename, exc.strerror), file=sys.stderr)
+            return 2
+        diff = [k for k in sorted(set(k1) | set(k2)) if k not in ("env", "sha256") and k1.get(k) != k2.get(k)]
+        if w1 != w2:
+            diff.append("env")
+        if s1 != s2:
+            diff.append("sha256")
+        rep.add("OK" if not diff else "FAIL", "repro-manifest", "manifest",
+                "identical-but-GOCACHE" if not diff else "differs:" + ",".join(diff), "identical-but-GOCACHE")
+        rep.add("OK" if c1 and c2 and c1 != c2 else "FAIL", "repro-gocache", "manifest",
+                "%s,%s" % (c1 or "(absent)", c2 or "(absent)"), "two-distinct-values")
+        for f, h1, h2 in files:
+            rep.add("OK" if h1 == h2 and h1 != "(missing)" else "FAIL", "repro-sha256", f, h2, h1)
+    for line in rep.lines:
+        print(line)
+    c = rep.counts
+    print("SUMMARY %s: %d ok, %d failed, %d info, %d unbound"
+          % (PROG, c["OK"], c["FAIL"], c["INFO"], c["UNBOUND"]))
+    return 1 if c["FAIL"] else 0
+
+
 def check_binary(rep, name, elf, info, exp):
     rep.cmp("sha256", name, sha256_of(elf.path), exp["shas"].get(name, "(no sha256 line)"))
     got_elf = "class=%d data=%d machine=%s type=%s" % (elf.ei_class, elf.ei_data, elf.e_machine, elf.e_type)
@@ -628,8 +708,17 @@ def main(argv=None):
         "Exit 0 all OK, 1 a check failed or the stamp is UNBOUND (a stripped binary), 2 usage error or an "
         "input it cannot judge.",
     )
-    ap.add_argument("builddir", help="build directory holding xkmsd, xkmsctl and manifest.txt")
+    ap.add_argument("--repro", action="store_true",
+                    help="builddir is the output root of xkmsd-build.sh --repro: compare its repro-1 and "
+                    "repro-2 builds (manifests equal but for each build's GOCACHE, binaries byte-identical)")
+    ap.add_argument("builddir", help="build directory holding xkmsd, xkmsctl and manifest.txt "
+                    "(with --repro, the output root holding repro-1/<commit> and repro-2/<commit>)")
     args = ap.parse_args(argv)
+    if args.repro:
+        if not os.path.isdir(args.builddir):
+            print("%s: error: %s is not a directory" % (PROG, args.builddir), file=sys.stderr)
+            return 2
+        return check_repro(args.builddir)
     # The board's GOARM64 is the one this repository's build script sets; no option replaces it.
     script = os.path.join(here, "scripts", "xkms", "xkmsd-build.sh")
 

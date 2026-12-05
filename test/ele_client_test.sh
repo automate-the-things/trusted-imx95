@@ -523,6 +523,59 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	cli 0 --split-confirmed 5 3 import "$tmp/blob.bin"
 	check "import is not a command: usage error" 2 "usage"
 	no_hsm_call "the removed import verb"
+
+	# attest <challenge-hex>: the device attestation over the shipped backend
+	# and the library's double. A session only: no key store, no nonce read.
+	ch=00112233445566778899aabbccddeeff
+	want_info=$(for i in $(seq 0 255); do printf '%02x' $(((5 * i + 2) & 255)); done)$ch
+	want_sig=$(for i in $(seq 0 95); do printf '%02x' $(((7 * i + 3) & 255)); done)
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" attest "$ch" 3<&- 6<&-
+	check "attest prints the information and the signature" 0 "info $want_info"
+	[ "$OUT" = "info $want_info
+sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
+	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "attest did not reach hsm_dev_attest with the 16-byte challenge"
+	if grep -Eq 'key_store|open_key|sign|generate|delete|mono_counter' "$tmp/hsm.log"; then
+		fail "attest made a key-store, key or counter call"
+	fi
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" attest 0a0b0c0d 3<&- 6<&-
+	check "attest with a 4-byte challenge" 0 "0a0b0c0d"
+	grep -q 'dev_attest len=4' "$tmp/hsm.log" || fail "attest did not pass the 4-byte challenge"
+	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw attest "$ch" 3<&- 6<&- >"$tmp/att.out"
+	{
+		for i in $(seq 0 255); do printf '%b' "\\x$(printf '%02x' $(((5 * i + 2) & 255)))"; done
+		for i in $(seq 0 15); do printf '%b' "\\x$(printf '%02x' $((0x11 * i)))"; done
+		for i in $(seq 0 95); do printf '%b' "\\x$(printf '%02x' $(((7 * i + 3) & 255)))"; done
+	} >"$tmp/att.bin"
+	cmp -s "$tmp/att.out" "$tmp/att.bin" || fail "attest --raw is not exactly the information then the signature bytes"
+	for bad in '' 0 001122 0011223344 001122334455667788 0011223344556677889900aabbccddeeff00 00112233445566778899aabbccddeeffzz \
+		0g112233 '00 11 22 33'; do
+		rm -f "$tmp/hsm.log"
+		cli 0 attest "$bad"
+		check "attest with challenge '$bad' is a usage error" 2 "usage"
+		no_hsm_call "attest with challenge '$bad'"
+	done
+	cli 0 attest
+	check "attest without a challenge is a usage error" 2 "usage"
+	cli 0 --split-confirmed attest "$ch"
+	check "--split-confirmed on attest refused" 2 "usage"
+	no_hsm_call "--split-confirmed on attest"
+	cli 0 attest "$ch" extra
+	check "attest with an extra argument is a usage error" 2 "usage"
+	run "$tmp/ele_cli_ok" attest "$ch"
+	check "attest over the CLI double" 0 "sig $want_sig"
+	ELE_FAKE_ATTEST=1 run "$tmp/ele_cli_ok" attest "$ch"
+	check "a failed attest exits 1" 1 "attest failed"
+	case $OUT in *"info "* | *"sig "*) fail "a failed attest printed a response" ;; esac
+	if [ -w /dev/full ]; then
+		rc=0
+		"$tmp/ele_cli_ok" attest "$ch" >/dev/full 2>"$tmp/full.err" || rc=$?
+		[ "$rc" = 1 ] || fail "attest with a full stdout: exit $rc, want 1"
+		rc=0
+		"$tmp/ele_cli_ok" --raw attest "$ch" >/dev/full 2>"$tmp/full.err" || rc=$?
+		[ "$rc" = 1 ] || fail "raw attest with a full stdout: exit $rc, want 1"
+	fi
 elif [ "${REQUIRE_ELE_SRC:-}" = 1 ]; then
 	# The toolchain image sets REQUIRE_ELE_SRC=1 beside ELE_SRC, the verified
 	# pinned source. There, not finding it is a failure, not a skip.
