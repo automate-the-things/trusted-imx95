@@ -21,7 +21,7 @@ hosttools="gcc g++ make git python3 tar xz bzip2 patch perl unzip wget diffstat 
 tools=$tmp/tools
 stub=$tmp/stub
 mkdir -p "$tools" "$stub"
-for t in env sed cp mkdir dirname basename cat rm git date sha256sum ln; do
+for t in env sed cp mkdir dirname basename cat rm rmdir git date sha256sum ln; do
 	ln -s "$(command -v "$t")" "$tools/$t"
 done
 for t in $hosttools; do
@@ -140,7 +140,7 @@ brun() {
 	shift
 	rm -f "$tmp/log"
 	RC=0
-	OUT=$(PATH=$p PLATFORM_IMAGE_FETCH=$tmp/fetch BB_LOG=$tmp/log BB_MACHINE=$want \
+	OUT=$(PATH=$p PLATFORM_IMAGE_FETCH=${FETCH:-$tmp/fetch} FETCH_ST_LOG=$tmp/st.log BB_LOG=$tmp/log BB_MACHINE=$want \
 		PLATFORM_IMAGE_OUT=$tmp/out "$real_bash" "$script" "$@" "$tmp/d" 2>&1) || RC=$?
 }
 bbtargets() { sed -n 's/^bitbake //p' "$tmp/log"; }
@@ -621,6 +621,58 @@ brun "$stub:$tools" --repro --check
 check "--repro --check: passes" 0 "check: --repro:" "check: OK, nothing fetched or built"
 expect "--repro --check: no bitbake, no fetch" test ! -e "$tmp/log"
 expect "--repro --check: no directories" test ! -e "$tmp/d.repro-a" -a ! -e "$tmp/out"
+
+# Python byte-code caches in the fetched layer checkouts: a file under a __pycache__
+# directory is removed before the fetch only when git reports it as ignored and
+# untracked; a tracked or not-ignored one fails closed and nothing is removed.
+cat >"$tmp/fetch-st" <<'EOF'
+#!/bin/sh
+# Records what platform-image-fetch.sh would see, then lays out the stub layers.
+for l in bitbake openembedded-core; do
+	git -C "$2/sources/$l" status --porcelain --untracked-files=all --ignored
+done >"$FETCH_ST_LOG" 2>&1
+exec "${0%-st}" "$@"
+EOF
+chmod +x "$tmp/fetch-st"
+pyc_bb=$tmp/d/sources/bitbake/lib/bb/__pycache__/a.cpython-312.pyc
+pyc_oe=$tmp/d/sources/openembedded-core/meta/lib/oe/__pycache__/b.cpython-312.pyc
+mklayers() { # bitbake and openembedded-core checkouts whose __pycache__ files are git-ignored
+	rm -rf "$tmp/d" "$tmp/out" "$tmp/st.log"
+	for l in bitbake openembedded-core; do
+		git init -q "$tmp/d/sources/$l"
+		printf '__pycache__/\n*.pyc\n' >"$tmp/d/sources/$l/.git/info/exclude"
+	done
+	mkdir -p "${pyc_bb%/*}" "${pyc_oe%/*}"
+	printf 'bb\n' >"$pyc_bb"
+	printf 'oe\n' >"$pyc_oe"
+}
+mklayers
+FETCH=$tmp/fetch-st brun "$stub:$tools"
+check "ignored __pycache__ files: build ok" 0 "OK, 7 artefacts"
+expect "ignored __pycache__ files: bitbake's is removed" test ! -e "$pyc_bb"
+expect "ignored __pycache__ files: openembedded-core's is removed" test ! -e "$pyc_oe"
+expect "ignored __pycache__ files: the emptied __pycache__ directories are removed" test ! -e "${pyc_bb%/*}" -a ! -e "${pyc_oe%/*}"
+expect "ignored __pycache__ files: they are gone before the fetcher is called" test -e "$tmp/st.log" -a ! -s "$tmp/st.log"
+mklayers
+printf 'stray\n' >"$tmp/d/sources/bitbake/lib/bb/stray.pyc"
+FETCH=$tmp/fetch-st brun "$stub:$tools"
+check "an ignored file outside __pycache__: build ok" 0 "OK, 7 artefacts"
+expect "an ignored file outside __pycache__: it is kept" test "$(cat "$tmp/d/sources/bitbake/lib/bb/stray.pyc")" = stray
+expect "an ignored file outside __pycache__: the __pycache__ file beside it is removed" test ! -e "$pyc_bb"
+mklayers
+git -C "$tmp/d/sources/openembedded-core" add -f meta/lib/oe/__pycache__/b.cpython-312.pyc
+FETCH=$tmp/fetch-st brun "$stub:$tools"
+check "a tracked __pycache__ file: fails closed and names it" nonzero "not removing it" "meta/lib/oe/__pycache__/b.cpython-312.pyc"
+expect "a tracked __pycache__ file: it is kept" test "$(cat "$pyc_oe")" = oe
+expect "a tracked __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
+expect "a tracked __pycache__ file: nothing fetched or built" test ! -e "$tmp/st.log" -a ! -e "$tmp/log"
+mklayers
+printf '*.pyc\n!b.cpython-312.pyc\n' >"$tmp/d/sources/openembedded-core/.git/info/exclude"
+FETCH=$tmp/fetch-st brun "$stub:$tools"
+check "an untracked, not ignored __pycache__ file: fails closed and names it" nonzero "not removing it" "meta/lib/oe/__pycache__/b.cpython-312.pyc"
+expect "an untracked, not ignored __pycache__ file: it is kept" test "$(cat "$pyc_oe")" = oe
+expect "an untracked, not ignored __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
+rm -rf "$tmp/d" "$tmp/out"
 
 # Options.
 brun "$stub:$tools" --bogus
