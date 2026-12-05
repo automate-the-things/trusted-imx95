@@ -329,6 +329,8 @@ cmp_role() {
 	else
 		[ "${r_fuse[$i]}" -ge "$pmin" ] && r=0 || r=1
 		report "${pre}fuse_version$sfx" "$r" "${r_fuse[$i]}" ">= $pmin"
+	fi
+	if [ "$pre" = nxp_ ]; then
 		[ "${r_sw[$i]}" -eq "$psw" ] && r=0 || r=1
 		report "${pre}sw_version$sfx" "$r" "${r_sw[$i]}" "$psw"
 	else
