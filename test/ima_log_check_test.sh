@@ -140,16 +140,19 @@ for f in "b256.txt" "b256.bin --bank sha256"; do
 done
 
 # --- an independent fixture in the kernel's format ---
-# Static bytes, written field by field from the kernel's description of the
-# format, not from the checker or gen.py above: Documentation/security/
-# IMA-templates.rst (ima-ng is d-ng|n-ng, ima-sig is d-ng|n-ng|sig; in the
-# binary list every field is a u32 length then the bytes) and the
-# ima_template_lib field layout (d-ng: "<algo>:" NUL then the digest; n-ng:
-# the path then NUL, a space written as "_"; sig: the signature, empty when
-# the file has none). Per entry binary_runtime_measurements holds the PCR, the
-# template digest (sha1 in this legacy file), the template name length and
-# name, the template data length and data; integers little-endian, as on the
-# board. The template digests and PCR 10 are worked out here with sha1sum.
+# Static bytes, written field by field from the record that the pinned
+# linux-imx (lf-6.18.37-2.1.0, the kernel_commit of
+# platform-image/manifest.lock) writes, as docs/hsm-self-defence/
+# ima-log-layout.md records it; not from the checker or gen.py above.
+# ima_measurements_show (security/integrity/ima/ima_fs.c) writes per entry
+# the PCR (u32), the template digest in the file's bank (sha1 for
+# binary_runtime_measurements), the template name length (u32) and name, the
+# template data length (u32) and data; every u32 little-endian on arm64. The
+# template data is each field as a u32 length then its bytes
+# (ima_template_lib.c): ima-ng is d-ng|n-ng, ima-sig d-ng|n-ng|sig; d-ng is
+# "<algo>:" NUL then the digest; n-ng the path then NUL, a space written as
+# "_"; sig the signature, empty when the file has none. The template digests
+# and PCR 10 are worked out here with sha1sum.
 hexbin() { local h=$1 i; for ((i = 0; i < ${#h}; i += 2)); do printf '%b' "\\x${h:i:2}"; done; }
 sha1hex() { hexbin "$1" | sha1sum | cut -c1-40; }
 le32() { printf '%02x%02x%02x%02x' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255)); }
@@ -218,6 +221,18 @@ for m in "${KMUT[@]}"; do
 	run python3 "$CHK" check --log "$T/km.bin" --format binary --manifest "$T/k.manifest" --pcr10 "$kpcr"
 	check "kernel-format fixture, one byte changed in ${m#* }: rejected" 1 "fail: "
 done
+# Entry 1's template name length starts after the PCR (4 bytes) and the sha1
+# template digest (20 bytes): hex offset 48. Written big-endian, or as a u16,
+# it is not the kernel's record and the list must not parse.
+expect "fixture: entry 1's template name length is at byte 24" [ "${KBIN:48:8}" = 06000000 ]
+hexbin "${KBIN:0:48}00000006${KBIN:56}" >"$T/kbe.bin"
+run python3 "$CHK" check --log "$T/kbe.bin" --format binary
+check "kernel-format fixture, template name length big-endian: rejected" 1 \
+	"fail: parse: entry 1: short record: template name of 100663296 bytes"
+hexbin "${KBIN:0:48}0600${KBIN:56}" >"$T/k16.bin"
+run python3 "$CHK" check --log "$T/k16.bin" --format binary
+check "kernel-format fixture, template name length as a u16: rejected" 1 \
+	"fail: parse: entry 1: short record: template name of"
 printf 'sha256:%s %s\n' "$NIL" "/etc/a b" "$NIL" /etc/a_b "$ABC" /usr/bin/xkmsd >"$T/k2.manifest"
 run python3 "$CHK" check --log "$T/k.txt" --manifest "$T/k2.manifest"
 check "two manifest paths that the kernel writes alike fail" 1 \
