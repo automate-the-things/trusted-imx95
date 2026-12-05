@@ -211,6 +211,44 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 { [ "$((tee_load))" -eq "$bl32_base" ] && [ "$((tee_entry))" -eq "$bl32_base" ]; } ||
 	die "$lock: BL32_BASE ${pin[BL32_BASE]} differs from the boot container's tee.bin (load_address $tee_load, entry_point $tee_entry in ${container#"$root"/}): BL31 would enter an address where OP-TEE was not loaded"
 
+# BL31_BASE must be where the boot container loads and enters bl31.bin (#377
+# slice 3). The container takes one of two forms for it:
+#   - the SPSDK shorthand "- atf: bl31.bin", which carries no address: SPSDK
+#     3.14.0 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
+#     address) places it at its atf default, spsdk_atf_default below. That is
+#     SPSDK's value, not a window value: the lock's BL31_BASE is compared with
+#     it, so a lock that moves BL31 is refused until the container names the
+#     address itself;
+#   - an explicit "- image_path: bl31.bin" entry whose load_address and
+#     entry_point both equal BL31_BASE.
+# Any other atf or bl31.bin form, none, or more than one, is refused (fail
+# closed): the script cannot know where SPSDK would put it.
+spsdk_atf_default=0x8A200000
+atf_load='' atf_entry='' atf_n=0 in_atf=0 atf_odd=''
+while IFS= read -r line || [ -n "$line" ]; do
+	if [[ "$line" =~ ^[[:space:]]*-[[:space:]]+atf:[[:space:]]*[\'\"]?bl31\.bin[\'\"]?[[:space:]]*$ ]]; then
+		atf_n=$((atf_n + 1)) in_atf=0
+		atf_load=$spsdk_atf_default atf_entry=$spsdk_atf_default
+	elif [[ "$line" =~ ^[[:space:]]*-[[:space:]]+image_path:[[:space:]]*[\'\"]?bl31\.bin[\'\"]?[[:space:]]*$ ]]; then
+		atf_n=$((atf_n + 1)) in_atf=1
+	elif [[ "$line" =~ ^[[:space:]]*-?[[:space:]]*atf: || "$line" =~ ^[^#]*bl31\.bin ]]; then
+		# Recorded, not died on: the loop's stderr goes to /dev/null.
+		[ -n "$atf_odd" ] || atf_odd=$line
+	elif [[ "$line" =~ ^[[:space:]]*-[[:space:]] ]]; then
+		in_atf=0
+	elif [ "$in_atf" = 1 ] && [[ "$line" =~ ^[[:space:]]*load_address:[[:space:]]*[\'\"]?(0x[0-9A-Fa-f]{1,16})[\'\"]?[[:space:]]*$ ]]; then
+		atf_load=${BASH_REMATCH[1]}
+	elif [ "$in_atf" = 1 ] && [[ "$line" =~ ^[[:space:]]*entry_point:[[:space:]]*[\'\"]?(0x[0-9A-Fa-f]{1,16})[\'\"]?[[:space:]]*$ ]]; then
+		atf_entry=${BASH_REMATCH[1]}
+	fi
+done <"$container" 2>/dev/null || die "$container: cannot read the boot container description"
+[ -z "$atf_odd" ] ||
+	die "$container: an atf or bl31.bin entry in a form this script does not read ($atf_odd): want '- atf: bl31.bin' or '- image_path: bl31.bin' with load_address and entry_point"
+[ "$atf_n" -eq 1 ] || die "$container: $atf_n atf (bl31.bin) entries, want one"
+{ [ -n "$atf_load" ] && [ -n "$atf_entry" ]; } || die "$container: the bl31.bin entry has no load_address or entry_point"
+{ [ "$((atf_load))" -eq "$bl31_base" ] && [ "$((atf_entry))" -eq "$bl31_base" ]; } ||
+	die "$lock: BL31_BASE ${pin[BL31_BASE]} differs from the boot container's bl31.bin (load_address $atf_load, entry_point $atf_entry in ${container#"$root"/}): the boot ROM chain would enter an address where BL31 was not loaded"
+
 # By the owner's decision, BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
 # only BL31 source; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
 # else. The build fetches the tag and requires it to peel to TFA_COMMIT.
@@ -588,6 +626,38 @@ optee_conf_check() {
 		[ "$name=$v" = "$want" ] ||
 			die "${conf#"$bld"/}: $name=${v:-<unset>}, the $nv NV storage needs $want; nothing published"
 	done
+	# OP-TEE's effective window (#377 slice 3): the TZDRAM the generated
+	# conf.mk gives, after every platform default, must be the lock's BL32
+	# window, compared as numbers (conf.mk may write hex or decimal).
+	local key num lockv
+	for key in CFG_TZDRAM_START:BL32_BASE CFG_TZDRAM_SIZE:BL32_SIZE; do
+		name=${key%%:*} lockv=${pin[${key#*:}]}
+		v=$(conf_value "$conf" "$name")
+		num=$(conf_num "$v") ||
+			die "${conf#"$bld"/}: $name=${v:-<unset>} is not a number; nothing published"
+		[ "$num" -eq "$((lockv))" ] ||
+			die "${conf#"$bld"/}: $name=$v differs from the lock's ${key#*:} $lockv; nothing published"
+	done
+}
+# conf_value <conf.mk> <NAME>: the value of NAME (the last assignment wins), or
+# nothing.
+conf_value() {
+	local l v=
+	while IFS= read -r l || [ -n "$l" ]; do
+		[[ "$l" == "$2="* ]] && v=${l#*=}
+	done <"$1"
+	printf '%s\n' "$v"
+}
+# conf_num <value>: a conf.mk number (0x hex or decimal) printed in decimal;
+# fails on anything else.
+conf_num() {
+	if [[ "$1" =~ ^0[xX][0-9A-Fa-f]{1,16}$ ]]; then
+		echo $(($1))
+	elif [[ "$1" =~ ^[0-9]{1,19}$ ]]; then
+		echo $((10#$1))
+	else
+		return 1
+	fi
 }
 optee_conf_check "$bld/optee-devkit"
 optee_conf_check "$bld/optee"

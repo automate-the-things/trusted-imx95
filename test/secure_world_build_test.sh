@@ -307,6 +307,42 @@ check "a container with no tee.bin entry is refused" nonzero "0 tee.bin entries"
 run bash "$sw" --lock "$good" --container "$TMP_ROOT/no-such-container.yaml" --check-lock
 check "a missing container description is refused" nonzero "cannot read the boot container description"
 
+# The atf entry (#377 slice 3): the SPSDK shorthand at SPSDK's default, or an
+# explicit bl31.bin entry whose load_address and entry_point equal BL31_BASE.
+# atf_ctr <name> <load> <entry>: a copy of $ctr whose atf shorthand is an
+# explicit entry at <load>/<entry>.
+atf_ctr() {
+	local o=$TMP_ROOT/ctr-atf-$1.yaml e
+	e="- image_path: bl31.bin
+          load_address: '$2'
+          entry_point: '$3'
+          image_type: executable
+          core_id: cortex-a55"
+	printf '%s\n' "${ctr_t/- atf: bl31.bin/$e}" >"$o"
+	echo "$o"
+}
+bl31_lock=$(sed -n 's/^BL31_BASE=//p' "$good")
+bl31_off=$(printf '0x%08X' $((bl31_lock + 0x1000)))
+atfmsg="differs from the boot container's bl31.bin"
+run bash "$sw" --lock "$good" --container "$(atf_ctr same "$bl31_lock" "$bl31_lock")" --check-lock
+check "a container with an explicit bl31.bin entry at BL31_BASE passes" 0 "OK"
+run bash "$sw" --lock "$good" --container "$(atf_ctr load "$bl31_off" "$bl31_lock")" --check-lock
+check "a container whose bl31.bin load address differs from BL31_BASE is refused, naming both" nonzero \
+	"$atfmsg" "BL31_BASE $bl31_lock" "load_address $bl31_off"
+run bash "$sw" --lock "$good" --container "$(atf_ctr entry "$bl31_lock" "$bl31_off")" --check-lock
+check "a container whose bl31.bin entry point alone differs from BL31_BASE is refused" nonzero \
+	"$atfmsg" "entry_point $bl31_off"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/}" >"$TMP_ROOT/ctr-noatf.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-noatf.yaml" --check-lock
+check "a container with no atf entry is refused" nonzero "0 atf (bl31.bin) entries"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/- atf: bl31.bin
+        - atf: bl31.bin}" >"$TMP_ROOT/ctr-twoatf.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-twoatf.yaml" --check-lock
+check "a container with two atf entries is refused" nonzero "2 atf (bl31.bin) entries"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/- atf: other.bin}" >"$TMP_ROOT/ctr-atfother.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-atfother.yaml" --check-lock
+check "an atf entry in a form the script does not read is refused" nonzero "in a form this script does not read"
+
 sm_grants=$ROOT/system-manager/ap-s-grants.txt
 f=$(lockcopy grantend edit_grantend)
 run bash "$sw" --lock "$f" --check-lock
@@ -651,6 +687,23 @@ conf_refused conf-rpmb-insecure rpmb CFG_INSECURE=y \
 	"CFG_INSECURE=y, the rpmb NV storage needs CFG_INSECURE=n"
 conf_refused conf-rpmb-noint rpmb CFG_REE_FS_INTEGRITY_RPMB=n \
 	"CFG_REE_FS_INTEGRITY_RPMB=n, the rpmb NV storage needs CFG_REE_FS_INTEGRITY_RPMB=y"
+
+# OP-TEE's effective window (#377 slice 3): conf.mk's TZDRAM is the lock's BL32
+# window, as numbers. The values come from the lock at run time.
+tz_base=$(sed -n 's/^BL32_BASE=//p' "$oklock")
+tz_size=$(sed -n 's/^BL32_SIZE=//p' "$oklock")
+tz_base_off=$(printf '0x%08X' $((tz_base + 0x200000)))
+tz_size_off=$(printf '0x%08X' $((tz_size - 0x200000)))
+conf_refused conf-tz-start reefs "CFG_TZDRAM_START=$tz_base_off" \
+	"CFG_TZDRAM_START=$tz_base_off differs from the lock's BL32_BASE $tz_base"
+conf_refused conf-tz-size reefs "CFG_TZDRAM_SIZE=$tz_size_off" \
+	"CFG_TZDRAM_SIZE=$tz_size_off differs from the lock's BL32_SIZE $tz_size"
+conf_refused conf-tz-unset reefs "CFG_TZDRAM_START=" \
+	"CFG_TZDRAM_START=<unset> is not a number"
+conf_refused conf-tz-word reefs "CFG_TZDRAM_SIZE=SZ_32M" \
+	"CFG_TZDRAM_SIZE=SZ_32M is not a number"
+fullrun conf-tz-dec "$oklock" STUB_CONF_SET="CFG_TZDRAM_START=$((tz_base)) CFG_TZDRAM_SIZE=$((tz_size))"
+check "a conf.mk giving the lock's window in decimal builds and publishes" 0 "secure-world-build: OK"
 
 # The hardening set and the gate's flags are the platform image's
 # (TRUSTED_IMX95_OPTEE_HARDENING and TRUSTED_IMX95_OPTEE_CONF_REQUIRED of
