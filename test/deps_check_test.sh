@@ -273,8 +273,8 @@ check "a stale pin no requirement caps still fails beside capped ones" 1 \
 # A 401 with the token, or a 403 with no rate-limit header, is asked once more without it, and the anonymous answer
 # is judged (#372, #178); a 403 with x-ratelimit-remaining 0 or a Retry-After keeps the token. A 403, 429, 5xx or no reply is retried: 3 tries, waits from 5 s doubling (the Retry-After when longer), and
 # under 60 s of waiting in the whole run. A lookup still unanswered is "could not check": it fails (fail closed) in a
-# live check, in --fetch and in the DEPS_RELEASES_DIR check on every event but pull_request and
-# pull_request_target, where it warns. A readable stale release still fails, and so does a 404.
+# live check, in --fetch and in the DEPS_RELEASES_DIR check on every event but pull_request,
+# pull_request_target and merge_group, where it warns. A readable stale release still fails, and so does a 404.
 # refuse <owner/repo> <status> [token]: the stub answers the repo's latest release with an HTTP error, only to a
 # request with the token when "token" is given.
 refuse() { printf '%s' "$2" >"$STUB_DIR/answers/$(printf 'https://api.github.com/repos/%s/releases/latest' "$1" | tr -c 'A-Za-z0-9.' '_').code${3:+-$3}"; }
@@ -389,7 +389,7 @@ check "a Retry-After past the wait budget is not waited for" 1 "FAIL   could not
 if [ -z "$(waits)" ]; then pass "no wait past the budget"; else fail "no wait past the budget" "waits: $(waits)"; fi
 rm -f "$STUB_DIR/answers/"*patient*.retry-after
 
-# A 429 on every try: "could not check" warns on a pull request's run and fails on every other event.
+# A 429 on every try: "could not check" warns on a pull request's run and a merge queue run, and fails on every other event.
 tool_pins LIM:limited >"$pins"
 printf 'PINNED_TOOLS=LIM\n' >>"$pins"
 fresh_logs
@@ -403,12 +403,28 @@ else
 fi
 run dc env GITHUB_EVENT_NAME=pull_request_target "$CHECK" "$pins"
 check "a 429 on every try warns on pull_request_target" 0 "WARN   could not check LIM (HTTP 429)"
+run dc env GITHUB_EVENT_NAME=merge_group "$CHECK" "$pins"
+check "a 429 on every try warns on merge_group" 0 \
+	"WARN   could not check LIM (HTTP 429): the latest release of example/limited cannot be read (a merge_group run warns"
 run dc env GITHUB_EVENT_NAME=schedule "$CHECK" "$pins"
 check "a 429 on every try fails on schedule" 1 "FAIL   could not check LIM (HTTP 429)"
 run dc env GITHUB_EVENT_NAME=push "$CHECK" "$pins"
 check "a 429 on every try fails on push" 1 "FAIL   could not check LIM (HTTP 429)"
 run dc env -u GITHUB_EVENT_NAME "$CHECK" "$pins"
 check "a 429 on every try fails with GITHUB_EVENT_NAME unset" 1 "FAIL   could not check LIM (HTTP 429)"
+
+# A 403 on every try, asked again without the token (no rate-limit header) and refused again: the merge queue's
+# run warns and passes, as a pull request's does; schedule and push still fail.
+tool_pins REF:refused >"$pins"
+printf 'PINNED_TOOLS=REF\n' >>"$pins"
+fresh_logs
+run dc env GITHUB_EVENT_NAME=merge_group "$CHECK" "$pins"
+check "a 403 on every try warns and passes on merge_group" 0 \
+	"WARN   could not check REF (HTTP 403): the latest release of example/refused cannot be read (a merge_group run warns"
+run dc env GITHUB_EVENT_NAME=schedule "$CHECK" "$pins"
+check "a 403 on every try fails on schedule" 1 "FAIL   could not check REF (HTTP 403)"
+run dc env GITHUB_EVENT_NAME=push "$CHECK" "$pins"
+check "a 403 on every try fails on push" 1 "FAIL   could not check REF (HTTP 403)"
 
 tool_pins REF:refused LIM:limited DOWN:down SLOW:timeout >"$pins"
 printf 'PINNED_TOOLS=REF,LIM,DOWN,SLOW\n' >>"$pins"
@@ -449,6 +465,11 @@ check "a readable stale release and a 404 still fail beside unchecked ones" 1 \
 	"FAIL   CCC: the latest release of example/ccc cannot be read (HTTP 404)"
 run dc env GITHUB_EVENT_NAME=pull_request "$CHECK" "$pins"
 check "on pull_request a stale release and a 404 still fail beside warned ones" 1 \
+	"WARN   could not check REF (HTTP 403)" \
+	"FAIL   BBB 1.0.0 is behind 2.1.0" \
+	"FAIL   CCC: the latest release of example/ccc cannot be read (HTTP 404)"
+run dc env GITHUB_EVENT_NAME=merge_group "$CHECK" "$pins"
+check "on merge_group a 403 warns and a stale release and a 404 still fail" 1 \
 	"WARN   could not check REF (HTTP 403)" \
 	"FAIL   BBB 1.0.0 is behind 2.1.0" \
 	"FAIL   CCC: the latest release of example/ccc cannot be read (HTTP 404)"
