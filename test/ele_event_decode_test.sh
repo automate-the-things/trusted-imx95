@@ -36,9 +36,11 @@ expect_no_line() {
 	if grep -F -q -- "$1" "$OUT"; then fail "$2: unexpected '$1'"; fi
 }
 
-# The tables must name the commit boot-container/inputs.lock pins.
+# The code tables (scripts/ele-event-codes.txt) must name the commit
+# boot-container/inputs.lock pins; make ele-event-codes-check diffs them with
+# ele_ahab.c at that commit.
 pinned=$(grep '^uboot_commit=' "$LOCK" | cut -d= -f2)
-if ! grep -F -q "\"commit\": \"$pinned\"" "$DEC"; then
+if ! grep -F -x -q "source commit $pinned" "$ROOT/scripts/ele-event-codes.txt"; then
 	echo "FAIL: tables do not name the pinned U-Boot commit $pinned"
 	FAILS=$((FAILS + 1))
 fi
@@ -104,12 +106,8 @@ run --log "$TMP/unknown.log" --strict
 expect_rc 1 unknown-strict
 expect_line 'unknown codes: run 1 lifecycle=0x003, run 1 #1 mu=0x7F' unknown-strict
 
-# The 0x400 (bricked) value decodes; U-Boot's 0x3ff mask would drop it.
-printf '%s\n' 'Lifecycle: 0x00000400, Unknown' $'\tNo Events Found!' >"$TMP/bricked.log"
-run --log "$TMP/bricked.log"
-expect_rc 0 bricked
-expect_line 'value=0x400 BRICKED' bricked
-
+# U-Boot masks with 0x3ff before it prints, so no capture shows 0x400
+# (BRICKED); the --lifecycle form below decodes 0x400.
 # A printed 0 gets the masking note.
 printf '%s\n' 'Lifecycle: 0x00000000, Unknown' $'\tNo Events Found!' >"$TMP/zero.log"
 run --log "$TMP/zero.log"
@@ -273,6 +271,143 @@ expect_rc 2 log-with-words
 RC=0
 python3 "$DEC" --lock "$LOCK" --lifecycle - </dev/null >"$OUT" 2>&1 || RC=$?
 expect_rc 2 stdin-empty
+
+# --check-source: diff a code-table file with a made-up ele_ahab.c in U-Boot's
+# layout. A match passes; one changed entry, a wrong commit or a wrong archive
+# digest fails.
+SRC="$TMP/uboot/arch/arm/mach-imx"
+mkdir -p "$SRC"
+printf '%s\n' \
+	'static char *ele_ipc_str[] = {' \
+	'	"IPC = MU RTD (0x1)\n",' \
+	'	"IPC = MU APD (0x2)\n",' \
+	'	"IPC = INVALID\n",' \
+	'	NULL' \
+	'};' \
+	'' \
+	'static char *ele_status_str[] = {' \
+	'	"STA = ELE_SUCCESS_IND (0xD6)\n",' \
+	'	"STA = ELE_FAILURE_IND (0x29)\n",' \
+	'	"STA = INVALID\n",' \
+	'	NULL' \
+	'};' \
+	'' \
+	'static char *ele_cmd_str[] = {' \
+	'	"CMD = ELE_FW_AUTH_REQ (0x02)\n",' \
+	'	"CMD = ELE_OEM_CNTN_AUTH_REQ (0x87)\n",' \
+	'	"CMD = INVALID\n",' \
+	'	NULL' \
+	'};' \
+	'' \
+	'static char *ele_ind_str[] = {' \
+	'	"IND = ELE_BAD_SIGNATURE_FAILURE_IND (0xF0)\n",' \
+	'	"IND = ELE_BAD_HASH_FAILURE_IND (0xF1)\n",' \
+	'	"IND = INVALID\n",' \
+	'	NULL' \
+	'};' \
+	'' \
+	'#if IS_ENABLED(CONFIG_IMX95)' \
+	'static void display_life_cycle(u32 lc)' \
+	'{' \
+	'	printf("Lifecycle: 0x%08X, ", lc);' \
+	'	switch (lc) {' \
+	'	case 0x1:' \
+	'		printf("BLANK\n\n");' \
+	'		break;' \
+	'	case 0x400:' \
+	'		printf("BRICKED\n\n");' \
+	'		break;' \
+	'	default:' \
+	'		printf("Unknown\n\n");' \
+	'	}' \
+	'}' \
+	'#else' \
+	'static void display_life_cycle(u32 lc)' \
+	'{' \
+	'}' \
+	'#endif' >"$SRC/ele_ahab.c"
+commit=0123456789abcdef0123456789abcdef01234567
+printf '%s\n' '# made-up tables' \
+	'source repo https://example.invalid/uboot' 'source branch test' \
+	"source commit $commit" 'source file arch/arm/mach-imx/ele_ahab.c' \
+	'ipc 0x01 MU RTD' 'ipc 0x02 MU APD' \
+	'status 0xD6 ELE_SUCCESS_IND' 'status 0x29 ELE_FAILURE_IND' \
+	'cmd 0x02 ELE_FW_AUTH_REQ' 'cmd 0x87 ELE_OEM_CNTN_AUTH_REQ' \
+	'ind 0xF0 ELE_BAD_SIGNATURE_FAILURE_IND' 'ind 0xF1 ELE_BAD_HASH_FAILURE_IND' \
+	'lifecycle 0x001 BLANK' 'lifecycle 0x400 BRICKED' >"$TMP/codes.txt"
+tar -C "$TMP" -czf "$TMP/uboot.tar.gz" uboot
+digest=$(sha256sum "$TMP/uboot.tar.gz" | cut -d' ' -f1)
+printf '%s\n' "uboot_commit=$commit" "uboot_archive_sha256=$digest" >"$TMP/src.lock"
+printf '%s\n' "uboot_commit=$commit" \
+	"uboot_archive_sha256=$(printf '%064d' 0)" >"$TMP/bad-digest.lock"
+printf '%s\n' "uboot_commit=$(printf '%040d' 0)" \
+	"uboot_archive_sha256=$digest" >"$TMP/other-commit.lock"
+
+check() {
+	RC=0
+	python3 "$DEC" --lock "$1" --codes "$2" --check-source "$3" >"$OUT" 2>&1 || RC=$?
+}
+
+check "$TMP/src.lock" "$TMP/codes.txt" "$SRC/ele_ahab.c"
+expect_rc 0 check-file
+expect_line 'SUMMARY ele-event-codes: OK; 10 codes equal arch/arm/mach-imx/ele_ahab.c at 0123456789ab' check-file
+check "$TMP/src.lock" "$TMP/codes.txt" "$TMP/uboot"
+expect_rc 0 check-tree
+check "$TMP/src.lock" "$TMP/codes.txt" "$TMP/uboot.tar.gz"
+expect_rc 0 check-archive
+
+# One changed entry fails and the diff names it.
+python3 -c 'import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[2], "w", encoding="utf-8").write(
+    text.replace("ind 0xF1 ELE_BAD_HASH_FAILURE_IND", "ind 0xF1 ELE_BAD_HASH_IND"))' \
+	"$TMP/codes.txt" "$TMP/changed.txt"
+check "$TMP/src.lock" "$TMP/changed.txt" "$SRC/ele_ahab.c"
+expect_rc 1 check-changed
+expect_line 'DIFF -ind 0xF1 ELE_BAD_HASH_FAILURE_IND' check-changed
+expect_line 'DIFF +ind 0xF1 ELE_BAD_HASH_IND' check-changed
+expect_line 'SUMMARY ele-event-codes: FAIL' check-changed
+check "$TMP/src.lock" "$TMP/changed.txt" "$TMP/uboot.tar.gz"
+expect_rc 1 check-changed-archive
+
+# A code the source lacks, and a life cycle the source lacks, fail too.
+printf '%s\n' 'ind 0xF2 ELE_INVALID_LIFECYCLE_IND' 'lifecycle 0x002 FAB Default' \
+	| cat "$TMP/codes.txt" - >"$TMP/extra.txt"
+check "$TMP/src.lock" "$TMP/extra.txt" "$SRC/ele_ahab.c"
+expect_rc 1 check-extra
+expect_line 'DIFF +lifecycle 0x2 FAB Default' check-extra
+
+# The data file must name the commit the lock pins.
+check "$TMP/other-commit.lock" "$TMP/codes.txt" "$SRC/ele_ahab.c"
+expect_rc 1 check-other-commit
+expect_line 'is not the lock' check-other-commit
+
+# An archive whose SHA-256 is not the pinned one is not read.
+check "$TMP/bad-digest.lock" "$TMP/codes.txt" "$TMP/uboot.tar.gz"
+expect_rc 2 check-bad-digest
+expect_line 'is not the pinned' check-bad-digest
+check "$LOCK" "$TMP/codes.txt" "$TMP/uboot.tar.gz"
+expect_rc 2 check-lock-digest
+
+# A source the parser does not understand fails closed.
+printf '%s\n' 'int main(void) { return 0; }' >"$TMP/empty.c"
+check "$TMP/src.lock" "$TMP/codes.txt" "$TMP/empty.c"
+expect_rc 2 check-no-arrays
+expect_line 'no ele_ipc_str array' check-no-arrays
+check "$TMP/src.lock" "$TMP/codes.txt" "$TMP/missing.c"
+expect_rc 2 check-missing
+run --check-source "$SRC/ele_ahab.c" --lifecycle 0x10
+expect_rc 2 check-with-lifecycle
+
+# A broken code-table file fails closed in decoding too.
+printf '%s\n' 'source commit x' 'ipc 0x01 MU RTD' >"$TMP/short.txt"
+run --codes "$TMP/short.txt" --lifecycle 0x10
+expect_rc 2 codes-short
+expect_line 'missing' codes-short
+printf '%s\n' 'bogus 0x01 X' >"$TMP/bogus.txt"
+run --codes "$TMP/bogus.txt" --lifecycle 0x10
+expect_rc 2 codes-bogus
+expect_line "unknown table 'bogus'" codes-bogus
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "ele_event_decode_test: $FAILS failure(s)"

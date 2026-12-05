@@ -30,6 +30,7 @@ test/device_lifecycle_docs_test.sh\tthe docs check: it greps architecture.md and
 scripts/ele-commit-scan.py\tstatic source scanner: names the ahab_commit command and its handler to find them in source and environment files, opens files read-only, runs only git ls-files, issues no command and opens no device
 test/ele_commit_scan_test.sh\ttest data for the source scanner: fixture sources and environments that name ahab_commit; writes them to a temporary tree and runs only the scanner
 scripts/ele-event-decode.py\thost-side console-log reader: its code tables name the ELE_WRITE_FUSE_REQ command and the OEM closed and OEM Locked life-cycle states to decode captured ahab_status text, reads one log file and the lock, talks to no enclave and runs no close or fuse write
+scripts/ele-event-codes.txt\tdata only, the code tables of the decoder copied from ele_ahab.c in U-Boot: names the ELE_WRITE_FUSE_REQ command and the OEM closed and OEM Locked life-cycle states so captured ahab_status text decodes, holds no command and is run by nothing
 test/ele_event_decode_test.sh\ttest data for the ELE event decoder: captured ahab_status text that names the OEM closed life-cycle state; writes it to a temporary directory and runs only the decoder, no close
 test/no_lifecycle_close_test.sh\tthis guard: it holds the patterns it searches for'
 
