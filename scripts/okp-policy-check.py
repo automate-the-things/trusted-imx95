@@ -54,9 +54,10 @@ is not a string; a deny-list that cannot be read stops the check (exit 2).
 No record carries a key in the clear ("plaintext_key"). Any other step fails:
 the check knows no other step, so it fails closed. The relative order of the
 fuse write, the import and the close is not given by the row's citations, so
-it is not checked. When the life cycle closes and where provisioning runs are
-decided by owner ruling 1234 (docs/SPEC.md, oem-key-provisioning row); this
-tool only reads a trace and runs no step.
+it is not checked. By the owner's decision the life cycle closes, and
+provisioning runs, only at the provisioning station (docs/SPEC.md,
+oem-key-provisioning row); this tool only
+reads a trace and runs no step.
 
 Prints one line per record and a summary. Exit status: 0 when every record
 holds, 1 when one does not, 2 when the trace cannot be read.

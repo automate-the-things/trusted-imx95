@@ -55,7 +55,7 @@ R10 is measured by `scripts/xkms/burnin/netface.sh` (see `docs/xkms-board/burn-i
 
 For go-xkms, which has to define them first (go-xkms #1521):
 
-1. The wire protocol and the network transport security the device has to offer. Owner ruling 1243 answers the transport security part: the existing go-xkms service API over mutual TLS, with no new protocol for this device. The direct-attach transport stays go-xkms's (go-xkms #1521, GitHub #1573, row PR #2382 not yet merged).
+1. The wire protocol and the network transport security the device has to offer. The owner's decision answers the transport security part: the existing go-xkms service API over mutual TLS, with no new protocol for this device. The direct-attach transport stays go-xkms's (go-xkms #1521, GitHub #1573, row PR #2382 not yet merged).
 2. Whether xkmsd is one process or two (a network listener and a key holder), and so whether R8's local socket is needed.
 3. How xkmsd asks for device attestation, and which evidence it expects beyond the fTPM's `tpm` format (SPEC row `device-lifecycle`).
 4. The tagged release the image pins, and the Go toolchain and build inputs that release needs. The board today runs xkmsd built from a go-xkms commit by the xkms-board row ([docs/xkms-board/README.md](../xkms-board/README.md), owner order to run the latest go-xkms), while section 2's tagged-release proposal is for the image recipe and stays proposed, pending owner approval.

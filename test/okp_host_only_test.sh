@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The oem-key-provisioning row's host-side tools talk to no device (issue #176,
-# owner ruling 1234: key exchange, key import, counter fuses and the life-cycle
-# close run only at the provisioning station). This test reads, and never runs,
+# The oem-key-provisioning row's host-side tools talk to no device (issue #176:
+# key exchange, key import, counter fuses and the life-cycle close run only at
+# the provisioning station). This test reads, and never runs,
 # a fixed list of files and fails on any device-transport use:
 #   - nxpele, blhost, sdphost, sdpshost, nxpuuu, uuu, fastboot, nxpdevhsm, el2go-host
 #     as a command (also after sudo/env/VAR=, after a shell keyword such as if,

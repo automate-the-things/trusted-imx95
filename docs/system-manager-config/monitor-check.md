@@ -1,7 +1,6 @@
 # System Manager debug monitor: the offline build check
 
-Row: `system-manager-config` ([SPEC.md](../SPEC.md)). Issue #353. Builds on
-[monitor-console-survey.md](monitor-console-survey.md) section 4.2.
+Row: `system-manager-config` ([SPEC.md](../SPEC.md)). Issue #353.
 
 [`scripts/sm-monitor-check.py`](../../scripts/sm-monitor-check.py) reads the output of a System Manager (SM) build
 and says whether it carries the debug monitor that `sm_monitor_mode` in
@@ -76,9 +75,9 @@ the commit `sm.lock` pins. Line ranges are at that commit; no source is copied h
 
 `sm.lock` pins `sm_monitor_mode=2`, as NXP's BSP recipe passes it. With the lock's mode the check finds the
 monitor, so it passes and prints the `INFO` line. That pass records what the build is, not that it is fit for
-production. Questions 1 (the monitor mode for the product image) and 2 (how the build proves the
-monitor is gone) in [monitor-console-survey.md section 7](monitor-console-survey.md#7-questions-for-the-owner)
-stay open; this check is a tool for the answer to question 2, not the answer. With `--mode 0` the same build fails,
+production. The monitor mode of the product image (`M=0` or not) is open, owner question 260, and how the build
+proves the monitor is gone is open, owner question 261 ([owner-questions.md](../owner-questions.md)); this check is a tool for answering the second,
+not the answer. With `--mode 0` the same build fails,
 which is what a release build with the monitor left in would show.
 
 ## 4. How to run it

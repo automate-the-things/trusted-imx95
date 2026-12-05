@@ -2,7 +2,7 @@
 """Check one proposed station record (JSON) for required fields and for secrets.
 
 Proposed, pending owner approval: see docs/oem-key-provisioning/record-format.md.
-Internal and test-only (owner default, ASK 5): it lives under test/, nothing installs
+Internal and test-only (owner default): it lives under test/, nothing installs
 it, no Makefile target runs it, and no SPEC row names it. Only the okp tests under
 test/ call it; it is not a command of this repository.
 Reads the one file named on the command line and nothing else: no network, no
@@ -19,7 +19,7 @@ import json
 import re
 import sys
 
-# --- owner answers: begin (survey section 8; the survey's own recommendations, pending the owner)
+# --- owner answers: begin (the record's open choices, each with its current default, pending the owner)
 OWNER_ANSWERS = {
     "Q1_board_serial_required": True,  # Q1 (a): enclave UID is the key, board serial alongside
     "Q3_blob_hash_only": True,  # Q3 (a): only a hash of each wrapped blob, never the blob
@@ -31,7 +31,7 @@ Q1 = OWNER_ANSWERS["Q1_board_serial_required"]
 Q4 = OWNER_ANSWERS["Q4_lock_and_lifecycle_required"]
 
 # --- required fields: begin
-# (JSON name, type, required, survey section 3 row)
+# (JSON name, type, required, record item)
 FIELDS = (
     ("device_uid", str, True, "device identifier"),
     ("board_serial", str, Q1, "board identifier"),
@@ -43,6 +43,7 @@ FIELDS = (
     ("life_cycle_before", str, Q4, "life-cycle state before"),
     ("life_cycle_after", str, Q4, "life-cycle state after"),
     ("ahab_events", list, True, "AHAB event status (expected empty)"),
+    ("boot_image_digest", str, True, "digest of the boot image loaded at the pre-close gate"),
     ("enclave_fw_version", str, True, "enclave firmware version"),
     ("spsdk_version", str, True, "station software versions"),
     ("enclave_lib_version", str, False, "library version (get-info set unconfirmed, section 7)"),
@@ -62,7 +63,7 @@ ITEM_FIELDS = {
 }
 # --- required fields: end
 
-# Hash width in hex characters. SRK hash by silicon revision (survey section 3: 256-bit on
+# Hash width in hex characters. SRK hash by silicon revision (256-bit on
 # A0/A1, 512-bit on B0); the other hashes take either width. An unknown revision fails.
 # Pre-close mode (proposed, test-only, used by test/okp_pre_close_test.sh): the state a record must show before the step, and the fields it cannot yet hold.
 PRE_CLOSE_STATE = "oem open"
@@ -76,7 +77,7 @@ DENY_KEY_TERMS = (
     "secureobjectcontent", "securedobjectcontent",
     # a field named for a station credential
     "credential", "stationkey", "signingkey", "hsmpin", "bearer", "authkey",
-    # a field named for an operator's personal data (survey section 4); a value cannot be judged
+    # a field named for an operator's personal data; a value cannot be judged
     "operatorname", "fullname", "email", "phone",
 )
 if OWNER_ANSWERS["Q3_blob_hash_only"]:
@@ -216,6 +217,8 @@ def hash_slots(rec):
             for i, item in enumerate(rec[name]):
                 if isinstance(item, dict) and isinstance(item.get(sub), str):
                     yield "$.%s[%d].%s" % (name, i, sub), item[sub], OTHER_HASH_WIDTHS
+    if isinstance(rec.get("boot_image_digest"), str):
+        yield "$.boot_image_digest", rec["boot_image_digest"], OTHER_HASH_WIDTHS
     if isinstance(rec.get("payload_hashes"), list):
         for i, v in enumerate(rec["payload_hashes"]):
             if isinstance(v, str):
@@ -277,7 +280,7 @@ def secret_errors(rec):
 
 
 def pre_close_errors(rec):
-    """Survey section 6 items a record can hold, before the irreversible step (proposed)."""
+    """Pre-close items a record can hold, before the irreversible step (proposed)."""
     if not isinstance(rec, dict):
         return []
     errs = []

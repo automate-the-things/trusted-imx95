@@ -751,7 +751,7 @@ no_leaked_args() { [[ "$(<"$1")" != *"/leaked-by-caller/"* ]]; }
 expect "no make command line carries the caller's CC or CROSS_COMPILE" no_leaked_args "$TMP_ROOT/leak/make.log"
 
 # The OP-TEE the boot container ships takes its NV storage from the selector
-# the platform image uses (optee-ftpm-flags.inc, owner ruling 1234): for each
+# the platform image uses (optee-ftpm-flags.inc, the owner's decision): for each
 # value, the same OP-TEE flag set on the dev kit and OS builds, and the fTPM
 # TA's storage ID from optee-ftpm_*.bb. A script that hard-codes one set, or
 # ignores the selector, fails here.
@@ -804,7 +804,7 @@ fullrun nv-bad "$oklock" TRUSTED_IMX95_FTPM_NV=emmc
 check "an unknown TRUSTED_IMX95_FTPM_NV is refused" nonzero "TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not emmc"
 expect "nothing is published for an unknown NV selection" nothing_published nv-bad
 
-# One selection for both builds (owner ruling 1234): the image build's own
+# One selection for both builds (the owner's decision): the image build's own
 # configuration, the conf/*.conf of its build directory, selects the NV backend
 # of this build when the environment does not, and a disagreement with the
 # environment or between two files fails closed before anything is built.

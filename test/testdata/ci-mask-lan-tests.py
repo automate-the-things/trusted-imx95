@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for ci-template v1.44 (Tenant Agent ruling 887): the LAN mask.
+"""Tests for ci-template v1.44: the LAN mask.
 
 Internal addresses stay out of public repositories, and their CI logs count.
 A pool runner's environment names LAN addresses (the DEVCACHE_* package
@@ -91,7 +91,7 @@ def script_cases():
                              capture_output=True, text=True).stdout.split()
         check(any(host in l.lower() for l in got if l.startswith("::add-mask::")),
               f"the script does not mask the .intranet host in {val}: {got}")
-    # v1.53 (Tenant Agent on go-quicbaas #2667): every *_REGISTRY variable,
+    # v1.53: every *_REGISTRY variable,
     # a secret's copy in the mask step's env included.
     regs = dict(PATH=env["PATH"], LAN_REGISTRY="registry.lan:5005", IT_REGISTRY="10.4.4.4:5000",  # lab-string-ok: synthetic private address the masking test needs
                 CI_IMAGE_REGISTRY="build-node-3:5000", CI_REGISTRY_OWNER="someowner", CI_IMAGE_NAMESPACE="ghcr.io/someowner")

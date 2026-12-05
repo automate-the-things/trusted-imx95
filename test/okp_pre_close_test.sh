@@ -1,63 +1,20 @@
 #!/usr/bin/env bash
-# The record checker's --pre-close mode (proposed, pending owner approval) is tied to the survey
-# section 6 checklist. Reads text and JSON only: no device, no network, no fuse, no life-cycle step.
+# The record checker's --pre-close mode (docs/oem-key-provisioning/record-format.md, "Pre-close
+# mode"), a missing-field case for every field of the record table, and the doc coverage of the
+# pre-close gate and the post-close checks (architecture.md, "Pre-close gate and the close").
+# Reads JSON and Markdown only: no device, no network, no fuse, no life-cycle step.
 #
-# Overrides: OKP_DOCS_DIR (key-ceremony-survey.md), OKP_SCRIPTS_DIR (record-check.py).
+# Overrides: OKP_SCRIPTS_DIR (record-check.py), OKP_ARCH_DOC (architecture.md), OKP_FORMAT_DOC
+# (record-format.md).
 # Rerun: bash test/okp_pre_close_test.sh (scratch copies are built in a temp dir each run).
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-docs=${OKP_DOCS_DIR:-$here/docs/oem-key-provisioning}
 scripts=${OKP_SCRIPTS_DIR:-$here/test/okp}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fails=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fails=$((fails + 1)); }
-
-# shellcheck disable=SC2016  # the Python program is meant to be unexpanded
-PY='
-import re, sys
-
-survey = sys.argv[1]
-# Section 6 item (first words of the item) -> the record field it checks, or "not a record field: why".
-ITEMS = {
-    "Life cycle is OEM open": "life_cycle_before",
-    "The SRK hash is fused and correct": "srk_hash",
-    "A fully signed image boots with no enclave events": "ahab_events",
-    "The image\x27s SRK table is the fused one": "not a record field: the image configuration names the SRK set; the record holds the hash and the lock states",
-    "Imported keys work after the step": "public_keys",
-    "One-time fuse decisions are made": "not a record field: section 6 itself marks whether these fuses can be written later not confirmed",
-    "Versions are recorded": "enclave_fw_version",
-    "The step itself": "not a record field: named for the record only; nothing here runs it",
-}
-errs, seen, inside = [], set(), False
-for n, text in enumerate(open(survey, encoding="utf-8").read().split("\n"), 1):
-    if text.startswith("## "):
-        inside = text.startswith("## 6.")
-        continue
-    m = re.match(r"(\d+)\. \*\*(.+?)\.?\*\*", text)
-    if inside and m:
-        title = m.group(2).rstrip(".")
-        seen.add(title)
-        if title not in ITEMS:
-            errs.append("%s:%d: %s: survey section 6 item has no entry in the pre-close table" % (survey, n, title))
-if not seen:
-    errs.append("%s:1: section 6: no numbered items found" % survey)
-for title in ITEMS:
-    if seen and title not in seen:
-        errs.append("%s:1: %s: table entry names no survey section 6 item" % (survey, title))
-for e in errs:
-    print(e)
-# the fields the table names are the ones the mode requires (printed for the shell to check)
-if not errs:
-    print("fields " + " ".join(sorted(v for v in ITEMS.values() if not v.startswith("not a record field"))))
-sys.exit(1 if errs else 0)
-'
-items() { out=$(python3 -I -c "$PY" "$1" 2>&1); rc=$?; }
-
-items "$docs/key-ceremony-survey.md"
-if [ "$rc" = 0 ]; then ok "every survey section 6 item has a table entry"
-else bad "section 6 table:"; echo "$out"; fi
 
 # mkrec NAME 'python on rec': a record in the temp dir, built from the valid fixture
 mkrec() {
@@ -103,7 +60,7 @@ expect "a record that is not in the open state is refused" 1 "life_cycle_before"
 mkrec events 'rec["ahab_events"] = ["fake-event"]'
 chk "$scripts" --pre-close "$work/events.json"
 expect "a non-empty ahab_events is refused" 1 "ahab_events"
-for f in srk_hash enclave_fw_version srk_lock_states spsdk_version public_keys soc_revision; do
+for f in srk_hash enclave_fw_version srk_lock_states spsdk_version public_keys soc_revision boot_image_digest; do
   mkrec "no_$f" "del rec[\"$f\"]"
   chk "$scripts" --pre-close "$work/no_$f.json"
   expect "a record missing $f is refused" 1 "$f"
@@ -111,28 +68,9 @@ done
 chk "$scripts" --pre-close "$work/good.json" extra
 expect "an extra argument is a usage error" 2
 
-# the table names the fields the mode requires: each is refused when missing (checked above)
-items "$docs/key-ceremony-survey.md"
-for f in $(echo "$out" | tail -n 1 | cut -d' ' -f2-); do
-  [ -e "$work/no_$f.json" ] || [ "$f" = life_cycle_before ] || [ "$f" = ahab_events ] || bad "table field $f has no missing-field case"
-done
-
-# scratch copies, never in the tree
-mkdir -p "$work/s/docs" "$work/s/scripts"
-cp "$docs/key-ceremony-survey.md" "$work/s/docs/"
+# scratch copy of the checker, never in the tree
+mkdir -p "$work/s/scripts"
 cp "$scripts/record-check.py" "$work/s/scripts/"
-python3 -I -c '
-import sys
-p = sys.argv[1]
-s = open(p).read()
-t = s.replace("8. **The step itself.**", "8. **A fresh scratch item.** Text.\n9. **The step itself.**", 1)
-assert t != s
-open(p, "w").write(t)
-' "$work/s/docs/key-ceremony-survey.md"
-items "$work/s/docs/key-ceremony-survey.md"
-if [ "$rc" = 1 ] && [[ $out == *"A fresh scratch item"* && $out == *"key-ceremony-survey.md:"* ]]; then
-  ok "a new section 6 item without a table entry fails and is named"
-else bad "new item: rc=$rc $out"; fi
 
 python3 -I -c '
 import sys
@@ -145,6 +83,159 @@ open(p, "w").write(t)
 chk "$work/s/scripts" --pre-close "$work/closed.json"
 if [ "$rc" = 0 ]; then ok "without the OEM-open comparison the closed record passes (so the case bites)"
 else bad "scratch checker still refuses the closed record: rc=$rc $out"; fi
+
+# Doc coverage. The pre-close gate's numbered items (architecture.md, "Pre-close gate and the close")
+# each map to the record field that holds the result, or to "-:" and the reason no record field does.
+# One "phrase=target" per line; the phrase is a substring of exactly one item. Item 7's per-device
+# digest is the required boot_image_digest field; the per-release expected digest and the comparison
+# are where record-format.md, "Boot image digest", puts them.
+checklist_map='
+the life cycle reads OEM open=life_cycle_before
+the whole SRK hash range matches=srk_hash
+the boot reports zero enclave events=ahab_events
+each imported key persists=public_keys
+the counter state agrees with the key store=monotonic_counter
+the one-time fuse decisions are made=-: owner decisions the station takes as input before any fuse write; one per product, not a per-device field of the record
+the digest of the boot image this boot loaded=boot_image_digest
+'
+# One missing-field case per field of the record-format.md table: "field rc", the default-mode rc of a
+# record without it (1 for a required field, 0 for an optional one).
+missing_cases='
+device_uid 1
+board_serial 1
+soc_revision 1
+srk_hash_algorithm 1
+srk_hash 1
+pqc_srk_hash 0
+srk_lock_states 1
+life_cycle_before 1
+life_cycle_after 1
+ahab_events 1
+boot_image_digest 1
+enclave_fw_version 1
+spsdk_version 1
+enclave_lib_version 0
+public_keys 1
+key_policy 0
+monotonic_counter 1
+step_times 1
+station_id 1
+operator_role 1
+outcome 1
+payload_hashes 0
+secure_object_ids 0
+'
+# doccheck MODE DATA: MODE is checklist, fields or postclose; prints one line per finding.
+# shellcheck disable=SC2016 # Python source: its backticks match Markdown code spans, not a shell expansion.
+docchk='
+import re, sys
+mode, arch, fmt, data = sys.argv[1:5]
+def section(path, head):
+    out, on = [], False
+    for line in open(path, encoding="utf-8"):
+        if line.startswith("#"):
+            if on:
+                break
+            on = line.strip() == head
+            continue
+        if on:
+            out.append(line.rstrip("\n"))
+    return out
+def table_fields():
+    req = {}
+    for line in section(fmt, "## Fields"):
+        if not line.startswith("| `"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        for name in re.findall(r"`([a-z_]+)`", cells[0]):
+            req[name] = cells[-1].startswith("yes")
+    return req
+gate = section(arch, "### Pre-close gate and the close")
+fails = []
+if mode == "checklist":
+    items = []
+    for line in gate:
+        if line.startswith("- After the close"):
+            break
+        m = re.match(r"\s+\d+\. (.*)", line)
+        if m:
+            items.append(m.group(1))
+    fields = table_fields()
+    pairs = [l.split("=", 1) for l in data.splitlines() if l.strip()]
+    if not items:
+        fails.append("no numbered pre-close checklist item found")
+    for item in items:
+        hits = [t for p, t in pairs if p in item]
+        if len(hits) != 1:
+            fails.append("checklist item %r has %d mappings, want 1" % (item, len(hits)))
+        elif hits[0].startswith("-:"):
+            if not hits[0][2:].strip():
+                fails.append("checklist item %r: not a record field, but no reason given" % item)
+        elif hits[0] not in fields:
+            fails.append("checklist item %r maps to %s, which is not in the record table" % (item, hits[0]))
+    for p, _t in pairs:
+        if not any(p in item for item in items):
+            fails.append("mapping %r matches no checklist item" % p)
+elif mode == "fields":
+    fields = table_fields()
+    cases = dict(l.split() for l in data.splitlines() if l.strip())
+    if not fields:
+        fails.append("no field found in the record-format.md table")
+    for f, required in sorted(fields.items()):
+        if f not in cases:
+            fails.append("record field %s has no missing-field case" % f)
+        elif cases[f] != ("1" if required else "0"):
+            fails.append("missing-field case %s expects rc %s; the table says required=%s" % (f, cases[f], required))
+    for f in sorted(cases):
+        if f not in fields:
+            fails.append("missing-field case %s is not a field of the record table" % f)
+elif mode == "postclose":
+    text, on = [], False
+    for line in gate:
+        if line.startswith("- After the close"):
+            on = True
+        elif on and line.startswith("- "):
+            break
+        if on:
+            text.append(line.strip())
+    t = " ".join(" ".join(text).split())
+    want = ["before it accepts the device", "an unsigned image is refused",
+            "an OEM container below that floor is refused", "the release image is restored"]
+    pos = []
+    for w in want:
+        pos.append(t.find(w))
+        if pos[-1] < 0:
+            fails.append("the post-close section does not name: %s" % w)
+    if not fails and pos != sorted(pos):
+        fails.append("the post-close checks are not in the order: %s" % "; ".join(want))
+else:
+    fails.append("unknown mode %s" % mode)
+for f in fails:
+    print(f)
+sys.exit(1 if fails else 0)
+'
+arch=${OKP_ARCH_DOC:-$here/docs/oem-key-provisioning/architecture.md}
+fmt=${OKP_FORMAT_DOC:-$here/docs/oem-key-provisioning/record-format.md}
+doccheck() {
+  out=$(python3 -I -c "$docchk" "$1" "$arch" "$fmt" "$2" 2>&1)
+  rc=$?
+}
+doccheck checklist "$checklist_map"
+expect "every pre-close checklist item maps to a record field or a stated reason" 0
+doccheck fields "$missing_cases"
+expect "every field of the record table has a missing-field case" 0
+doccheck postclose ""
+expect "after the close: unsigned image refused, below-floor container refused, release image restored, in order" 0
+while read -r f want; do
+  [ -n "$f" ] || continue
+  mkrec "miss_$f" "rec.pop(\"$f\", None)"
+  chk "$scripts" "$work/miss_$f.json"
+  if [ "$want" = 1 ]; then
+    expect "a record missing $f is refused in default mode" 1 "$f"
+  else
+    expect "a record without the optional $f passes in default mode" 0
+  fi
+done <<< "$missing_cases"
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"

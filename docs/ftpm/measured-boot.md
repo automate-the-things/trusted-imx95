@@ -146,7 +146,7 @@ stage 6: the BSP does not build the driver.
 
 **Closing it:** a U-Boot defconfig fragment (`TEE`, `OPTEE`, `TPM_V2`,
 `TPM2_FTPM_TEE`, `MEASURED_BOOT` or `EFI_TCG2_PROTOCOL`, `SUPPORT_EMMC_RPMB`),
-the `microsoft,ftpm` node, and the NV on RPMB (`rpmb`, owner ruling 1234),
+the `microsoft,ftpm` node, and the NV on RPMB (`rpmb`, the owner's decision),
 which needs the RPMB key programmed: a permanent hardware change that needs
 explicit owner approval. Under `reefs` this gap cannot close.
 

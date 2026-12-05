@@ -4,9 +4,8 @@ Status: measured, report only (#359). This page changes no U-Boot setting and
 answers no owner question. It records which code paths send the EdgeLock
 Enclave commit request (`ELE_COMMIT_REQ`, the request that raises the fused
 anti-rollback floor), and whether any of them runs without an operator. That
-fact is the input to
-[anti-rollback-survey.md, section 5, question 2](anti-rollback-survey.md#5-questions-for-the-owner).
-The survey and its questions stay as they are; they are the owner's.
+fact is an input to the owner's open anti-rollback questions; this page
+answers none of them.
 
 The scanner is `scripts/ele-commit-scan.py`; its test is
 `test/ele_commit_scan_test.sh`.

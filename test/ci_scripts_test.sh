@@ -442,7 +442,7 @@ check "check-script-tests: a failing test fails the count" 1 "test/mini_test.sh 
 # and docs-check targets run. Its one test counts its runs.
 mk2="$TMP_ROOT/mk2"
 mkdir -p "$mk2/scripts" "$mk2/test" "$mk2/docs"
-for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py references-check.py; do
+for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py doc-hygiene-check.py references-check.py; do
 	cp "$ROOT/scripts/$s" "$mk2/scripts/"
 done
 cp "$ROOT/Makefile" "$mk2/"
@@ -538,7 +538,7 @@ check "docs-check: this repository's docs/, ROADMAP.md and README.md pass" 0 "do
 expect "make lint runs docs-check (so ci.yml's make lint enforces it)" \
 	grep -qE '^lint:.* docs-check( |$)' "$ROOT/Makefile"
 
-# --- ci.yml: marking a draft ready starts the Gate (handbook v1.35.3, DS-8551)
+# --- ci.yml: marking a draft ready starts the Gate (handbook v1.35.3)
 run python3 - "$ROOT/.github/workflows/ci.yml" <<'EOF'
 import re, sys
 lines = open(sys.argv[1]).read().split("\n")

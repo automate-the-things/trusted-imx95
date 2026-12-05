@@ -7,8 +7,7 @@ A host-side exercise of the message format. `make okp-keyexchange-test` builds a
 `nxpimage signed-msg verify`.
 
 **This exercises the message format only. It sends nothing to a device, proves nothing about a real enclave, and this
-file documents no command to send a message to a board.** `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Whether and when a key exchange is run on a device is the
-owner's decision ([architecture.md](architecture.md#provisioning-flow)). The message holds no ECDH key: the template's
+file documents no command to send a message to a board.** `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Whether and when a key exchange is run on a device is the owner's decision, and it runs only at the provisioning station ([architecture.md](architecture.md#provisioning-flow)). The message holds no ECDH key: the template's
 optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out, and the digests and key IDs are zero test values.
 
 ## What the test does
@@ -53,6 +52,13 @@ Each is the owner's to change.
 
 ## Open
 
-- Which fields a real key-exchange message carries, and the UUID restriction: the owner's, with the vendor documents
-  cited in [key-ceremony-survey.md](key-ceremony-survey.md) and [public-flow-survey.md](public-flow-survey.md).
+- Which fields a real key-exchange message carries, and the UUID restriction: the owner's, not decided (AN14861 §5.2;
+  RM00284 §3.20).
 - Whether the enclave rejects a message signed by a key outside its SRK table: not tested, needs a device.
+- **Production blocker: the enclave's key-agreement public key.** Signing this request authenticates the OEM to
+  the enclave. It does not authenticate the enclave's key-agreement public key to the HSM side, and that key reaches
+  the HSM side only through the station. Before any production wrap, the HSM or go-xkms side must authenticate that
+  key independently of the station. It can check the key against an NXP key-agreement public key it trusts from an
+  authenticated NXP source, or against device-bound evidence that it checks against an NXP root it trusts. No held
+  vendor document shows either for the i.MX 95, so production import stays blocked until one is confirmed
+  ([key-import-tlv.md](key-import-tlv.md#production-prerequisites)).
