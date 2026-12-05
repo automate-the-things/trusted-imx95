@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Tests for scripts/optee-cve-check.py: the OP-TEE CVE state of an
+# imx-optee-os tree against a CVE table. Fixture trees and tables are written
+# at run time under $TMP_ROOT; no vendor tree is committed. Also checks that
+# secure-world/optee-cves.txt lists exactly the CVEs
+# docs/secure-world/architecture.md names.
+set -euo pipefail
+
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+CHECK="$ROOT/scripts/optee-cve-check.py"
+TABLE="$ROOT/secure-world/optee-cves.txt"
+ARCH="$ROOT/docs/secure-world/architecture.md"
+# A well-formed fix commit made at run time (40 hex digits).
+C=$(printf '%040d' 0)
+
+# mk_table <file> <line...>: a table with the comment header and the lines.
+mk_table() {
+	local f=$1
+	shift
+	printf '# cve commit path pattern\n' >"$f"
+	printf '%s\n' "$@" >>"$f"
+}
+
+# mk_tree <dir>: a tree holding both fixture files with their fix patterns.
+mk_tree() {
+	mkdir -p "$1/core/kernel" "$1/core/tee"
+	printf 'static int f(void)\n{\n\tif (len > MAX_LEN)\n\t\treturn -1;\n}\n' >"$1/core/kernel/a.c"
+	printf 'res = check_bounds(buf, sz);\n' >"$1/core/tee/b.c"
+}
+
+chk() { run python3 "$CHECK" "$@"; }
+
+T="$TMP_ROOT/fixed"
+mk_tree "$T"
+TAB="$TMP_ROOT/table.txt"
+mk_table "$TAB" \
+	"CVE-2001-0001 $C core/kernel/a.c if(len>MAX_LEN)return-1;" \
+	"CVE-2001-0002   $C	core/tee/b.c   check_bounds(buf,"
+
+# 1. A tree holding every fixed file and pattern.
+chk --tree "$T" --table "$TAB"
+check "fixed tree: every CVE PASS fixed, exit 0" 0 \
+	"PASS fixed: CVE-2001-0002 core/tee/b.c contains the fix pattern (fix $C)" \
+	"PASS fixed: CVE-2001-0001 core/kernel/a.c contains the fix pattern (fix $C)" \
+	"SUMMARY optee-cves: fixed=2 open=0 unread=0"
+chk --tree "$T" --table "$TAB" --strict
+check "fixed tree: --strict exits 0" 0 "SUMMARY optee-cves: fixed=2 open=0 unread=0"
+
+# 2. A tree lacking one pattern, then lacking one file: FAIL open naming the
+# CVE and the file; exit 0, and 1 under --strict.
+O="$TMP_ROOT/open"
+mk_tree "$O"
+printf 'res = 0;\n' >"$O/core/tee/b.c"
+chk --tree "$O" --table "$TAB"
+check "open tree: FAIL open, exit 0" 0 \
+	"PASS fixed: CVE-2001-0001 core/kernel/a.c contains the fix pattern" \
+	"FAIL open: CVE-2001-0002 core/tee/b.c lacks the fix pattern (fix $C)" \
+	"SUMMARY optee-cves: fixed=1 open=1 unread=0"
+chk --tree "$O" --table "$TAB" --strict
+check "open tree: --strict exits 1" 1 "FAIL open: CVE-2001-0002 core/tee/b.c"
+rm "$O/core/tee/b.c"
+chk --tree "$O" --table "$TAB" --strict
+check "absent file: FAIL open, --strict exits 1" 1 \
+	"FAIL open: CVE-2001-0002 core/tee/b.c is absent from the tree (fix $C)"
+# The match ignores whitespace but not other characters.
+printf 'if (len >= MAX_LEN)\n\treturn -1;\n' >"$O/core/kernel/a.c"
+chk --tree "$O" --table "$TAB"
+check "a near-miss pattern is open" 0 "FAIL open: CVE-2001-0001 core/kernel/a.c lacks the fix pattern" \
+	"SUMMARY optee-cves: fixed=0 open=2 unread=0"
+
+# 3. UNREAD fields: FAIL unread naming the CVE and what was not read.
+U="$TMP_ROOT/unread.txt"
+mk_table "$U" \
+	"CVE-2001-0001 $C core/kernel/a.c if(len>MAX_LEN)return-1;" \
+	"CVE-2001-0003 UNREAD UNREAD UNREAD" \
+	"CVE-2001-0004 $C core/tee/b.c UNREAD"
+chk --tree "$T" --table "$U"
+check "UNREAD: FAIL unread, exit 0" 0 \
+	"FAIL unread: CVE-2001-0003 UNREAD: commit path pattern not read from the advisory" \
+	"FAIL unread: CVE-2001-0004 core/tee/b.c: pattern not read from the advisory" \
+	"SUMMARY optee-cves: fixed=1 open=0 unread=2"
+chk --tree "$T" --table "$U" --strict
+check "UNREAD: --strict exits 1" 1 "SUMMARY optee-cves: fixed=1 open=0 unread=2"
+
+# 4. Malformed tables and a bad --tree: exit 2 with a message.
+bad() {
+	local name=$1 want=$2
+	shift 2
+	mk_table "$TMP_ROOT/bad.txt" "$@"
+	chk --tree "$T" --table "$TMP_ROOT/bad.txt"
+	check "malformed: $name exits 2" 2 "optee-cve-check: " "$want"
+}
+bad "three fields" "want 4 fields" "CVE-2001-0001 $C core/kernel/a.c"
+bad "five fields" "want 4 fields" "CVE-2001-0001 $C core/kernel/a.c a b"
+bad "not a CVE identifier" "is not a CVE-<yyyy>-<n> identifier" "CVE-01-1 $C core/kernel/a.c x"
+bad "duplicate identifier" "duplicate CVE-2001-0001 (first at line 2)" \
+	"CVE-2001-0001 $C core/kernel/a.c x" "CVE-2001-0001 UNREAD UNREAD UNREAD"
+bad "short commit" "is neither 40 lower-case hex digits nor UNREAD" "CVE-2001-0001 abc123 core/kernel/a.c x"
+bad "absolute path" "is not relative to the tree" "CVE-2001-0001 $C /etc/passwd x"
+bad "path leaving the tree" "is not relative to the tree" "CVE-2001-0001 $C core/../../x x"
+bad "no CVE line" "lists no CVE" "# only a comment"
+chk --tree "$T" --table "$TMP_ROOT/missing.txt"
+check "malformed: missing table exits 2" 2 "optee-cve-check: cannot read table"
+chk --tree "$TMP_ROOT/no-such-tree" --table "$TAB"
+check "a --tree that is not a directory exits 2" 2 "optee-cve-check: --tree"
+chk --tree "$T/core/tee/b.c" --table "$TAB"
+check "a --tree that is a file exits 2" 2 "is not a directory"
+
+# 5. The committed table: well formed, and its identifiers are the CVEs the
+# OP-TEE line of architecture.md names (read here at run time).
+arch_cves() {
+	local line w
+	while IFS= read -r line; do
+		[[ "$line" == *"OP-TEE is at "*"carries the fixes for "* ]] || continue
+		for w in ${line//[,;]/ }; do
+			[[ "$w" =~ ^CVE-[0-9]{4}-[0-9]+$ ]] && printf '%s\n' "$w"
+		done
+	done <"$ARCH"
+}
+table_cves() {
+	local id rest
+	while read -r id rest; do
+		[[ -z "$id" || "$id" == \#* ]] && continue
+		printf '%s\n' "$id"
+	done <"$1"
+}
+same_set() { [ "$(arch_cves | sort -u)" = "$(table_cves "$1" | sort -u)" ]; }
+want=$(arch_cves | sort -u)
+expect "architecture.md names OP-TEE CVEs" test -n "$want"
+expect "table lists exactly the CVEs architecture.md names" same_set "$TABLE"
+S="$TMP_ROOT/scratch.txt"
+first=$(table_cves "$TABLE" | sort -u | head -n 1)
+while IFS= read -r l; do
+	[[ "$l" == "$first "* ]] || printf '%s\n' "$l"
+done <"$TABLE" >"$S"
+differs() { ! same_set "$1"; }
+expect "the set check fails with one table line removed" differs "$S"
+chk --tree "$TMP_ROOT/fixed" --table "$TABLE"
+check "committed table is well formed (exit 0)" 0 "SUMMARY optee-cves: "
+
+finish

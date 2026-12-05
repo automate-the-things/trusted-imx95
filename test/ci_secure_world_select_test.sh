@@ -110,6 +110,7 @@ want_sw "select: a README plus a watched file selects it" true pull_request fals
 # Every watched input path, named. Keep in step with SECURE_WORLD_PATTERN.
 for p in \
 	secure-world/bsp.lock \
+	secure-world/optee-cves.txt \
 	secure-world/sub/dir/file \
 	scripts/secure-world-build.sh \
 	scripts/ftpm-nv-select.sh \
