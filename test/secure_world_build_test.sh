@@ -1123,7 +1123,7 @@ tfa_inc_run tfa-inc-plat 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 SPD=none"'
 check "a TF-A set that names SPD, which the lock and script set, fails the build" nonzero \
 	"TRUSTED_IMX95_TFA_RELEASE must not carry SPD"
 expect "a TF-A set that names SPD publishes nothing" nothing_published tfa-inc-plat
-tfa_inc_run tfa-inc-shape 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 $(id)"'
+tfa_inc_run tfa-inc-shape 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 X=a;b"'
 check "a TF-A set that is not NAME=value words fails the build" nonzero \
 	"TRUSTED_IMX95_TFA_RELEASE is not NAME=value words"
 expect "a malformed TF-A set publishes nothing" nothing_published tfa-inc-shape
