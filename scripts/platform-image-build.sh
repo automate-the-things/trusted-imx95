@@ -218,6 +218,40 @@ if [ -e "$bb/$pysh" ] || [ -L "$bb/$pysh" ]; then
 		die "$bb/$pysh is not an ignored, untracked generated file of the bitbake checkout; not removing it"
 	rm -f "$bb/$pysh"
 fi
+# The Python byte-code caches bitbake writes into the layer checkouts would fail
+# the next fetch too: in every layer checkout the lock names, a file whose path
+# has a __pycache__ component is removed only when git reports exactly that path
+# as ignored and untracked. One that git tracks, or does not ignore, stops the
+# run with its name before anything is removed; other ignored files are kept.
+pycache_clean() { # LOCK
+	local lp d st line p bad=() rmv=()
+	while IFS= read -r lp; do
+		[[ $lp =~ ^sources/[A-Za-z0-9._-]+$ ]] || die "unexpected layer path $lp in $1"
+		d=$phys/$lp
+		[ -d "$d" ] || continue
+		[ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null || true)" = "$d" ] || continue
+		st=$(git -C "$d" status --porcelain --ignored --untracked-files=all) || die "cannot read the status of $d"
+		while IFS= read -r line; do
+			p=${line:3}
+			[[ /$p/ == */__pycache__/* ]] || continue
+			if [[ ${line:0:3} == '!! ' && $p != \"* && $p != */ ]]; then rmv+=("$d/$p"); else bad+=("$d/$p"); fi
+		done <<<"$st"
+		st=$(git -C "$d" ls-files -- ':(glob)**/__pycache__/**') || die "cannot list the files of $d"
+		while IFS= read -r p; do
+			[ -z "$p" ] || bad+=("$d/$p")
+		done <<<"$st"
+	done < <(sed -n 's/^layer_[A-Za-z0-9_]*_path=//p' "$1")
+	[ "${#bad[@]}" -eq 0 ] ||
+		die "not an ignored, untracked __pycache__ file of its layer checkout; not removing it: ${bad[*]}"
+	for p in ${rmv[@]+"${rmv[@]}"}; do
+		rm -f -- "$p"
+		p=${p%/*}
+		while [[ /${p#"$phys"/}/ == */__pycache__/* ]] && rmdir -- "$p" 2>/dev/null; do
+			p=${p%/*}
+		done
+	done
+}
+pycache_clean "$lock"
 "${PLATFORM_IMAGE_FETCH:-$root/scripts/platform-image-fetch.sh}" "$lock" "$dir"
 dir=$(cd "$dir" && pwd -P)
 build=$dir/build
