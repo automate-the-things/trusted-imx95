@@ -45,7 +45,10 @@ check "deleted .sh/.py skipped, 'a b.sh' one path" "$tmp/real"
 # Revert both fixes in a copy: no -f test before the extension branches, no
 # space encoding.
 mk=$(<"$here/Makefile")
+# The patterns are Makefile text, not shell expansions.
+# shellcheck disable=SC2016
 mk=${mk//'[ -f "$$f" ] || continue; e='/'e='}
+# shellcheck disable=SC2016
 mk=${mk//'e=${f// /@SP@}'/'e=$f'}
 printf '%s\n' "$mk" >"$tmp/reverted.mk"
 mkrepo "$tmp/rev" "$tmp/reverted.mk"
