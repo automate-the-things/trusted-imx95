@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # sign-test.sh [verify <bin>]: builds, signs and verifies an i.MX 95 B0 AHAB container on a throwaway P-384 test PKI; AHAB_OUT_DIR receives container.bin. No real key, HSM or fuse.
+# Before the export, the four SRKs and the SRK table hash are checked against
+# scripts/ahab/srk-denylist.txt (the public test SRKs of okp-fixed-keys.py): a
+# deny-listed one stops the run with nothing signed, with no override.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -71,6 +74,13 @@ else
 	# The default M7 stand-in is a 4 KiB random blob, not an ELF.
 	head -c 4096 /dev/urandom >"$work/payload.bin"
 fi
+
+# Before anything is signed: no key of the SRK table and not the table hash may
+# be a public test SRK (scripts/ahab/srk-denylist.txt, the keys
+# okp-fixed-keys.py derives from a public label). There is no override.
+srk_hash=$(cd "$work" && "$venv/bin/python" -I "$here/srk-hash.py" "$cfg") || die "srk-hash.py failed"
+"$venv/bin/python" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||
+	{ cat "$work/denylist.log" >&2; die "the SRK table holds a deny-listed public test SRK: nothing signed"; }
 
 (cd "$work" && "$nxpimage" ahab export -c "$cfg") >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage ahab export failed"; }

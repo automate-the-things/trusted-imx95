@@ -12,8 +12,8 @@
 # the status functions and the head test match case-insensitively.
 # LOCAL (v1.80, kept at v1.81, firmware): the lint job keeps `make gosec`, which
 # in this repository is the CST guard and tree secret scan, not the gosec
-# scanner (no Go module here), and keeps its name and its deps-check (#144
-# carry, a latest-version check, not a vulnerability scan). The template's
+# scanner (no Go module here), and keeps its name. Its deps-check (the #144
+# carry) moved to scans.yml's `deps-check` job (#460), as v1.42 placed it. The template's
 # template-harness key is dropped (no such job); coverage (the `Unit tests [`
 # shards) and coverage-fan-in (`Coverage [`) are CUSTOMIZE mq_skip keys, and the
 # shards skip only when the fan-in, which needs them, is proven too.
@@ -3771,28 +3771,14 @@ jobs:
       # (ruling 640) reads only the tree but runs inside deps-check, so it
       # runs on the schedule too until depscheck offers it alone (follow-up).
 
-      # CUSTOMIZE (carry, #144): scans.yml does not exist in this repository,
-      # so deps-check stays in the lint job as v1.35.2 ran it (v1.42 moved it to scans.yml).
-      # Fails when a library, first-party or third-party, is behind its latest
-      # release without devops.md §9's documented reason (ci-standard.md §1).
-      # v1.28: a lint-class gate of seconds on the PR tier, every event, a
-      # docs-only PR included (ruling 219(3)); it was full tier only from v1.23.
-      # The tools' latest releases are fetched here, on the runner, with the
-      # job's read-only token (the unauthenticated API answers 403 once rate
-      # limited); no token enters the toolchain image, which reads the tags as data.
-      - name: Fetch the tools' latest releases
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: scripts/deps-check.sh --fetch .deps-releases scripts/tool-pins.sh
-
-      - name: make deps-check
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        env:
-          IN_IMAGE_NETWORK: bridge
-        # The image inherits no runner variable: the event goes on make's command line, so a "could not check"
-        # warns on a pull request as the fetch step above does (#178). No token enters the image.
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check DEPS_RELEASES_DIR=.deps-releases GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}"
+      # trusted-imx95 (#460, ruling 742 (1)): the #144 carry ended. The lint
+      # job ran `Fetch the tools' latest releases` and `make deps-check` on
+      # every event, and their answer follows upstream releases and the
+      # GitHub API, not the tree: in the merge queue they failed 59 runs on
+      # HTTP 403 and curl exit 35. Both steps now run in scans.yml's
+      # `deps-check` job, nightly (nightly.yml's call) and on
+      # workflow_dispatch on main only, with the same toolchain image and
+      # the same read-only token use; no PR or queue run fetches a release.
 
       - name: Tear down
         if: always()
@@ -5386,8 +5372,8 @@ jobs:
             # points at (a pull request queued ahead), then the base. At most
             # max entries, the ruleset's merge limit; more fails. The
             # ruleset builds and merges up to 20 entries (max_entries_to_build
-            # and max_entries_to_merge); 5 failed every entry from the sixth
-            # down (Tenant Agent order 2026-12-04 20:10Z, queue pass rate).
+            # and max_entries_to_merge); a lower limit fails every entry
+            # queued past it, though the ruleset would merge it.
             max=${REL_QUEUE_MAX:-20} cur=$HEAD_SHA heads=() names=() p='' steps=() acs=() alab=()
             while :; do
               [ "${#heads[@]}" -lt "$max" ] || { echo "FAIL more than $max queued pull requests below ${HEAD_SHA:0:12}"; exit 1; }
@@ -5591,8 +5577,12 @@ jobs:
   # trusted-imx95 (#178): fail fast. A red gating job (Preflight, Row, Lint,
   # Releasability) cancels the rest of its run, so a one-second check that
   # fails reports in minutes instead of after the coverage job. Only on a
-  # pull_request or merge_group run on github.com (Gitea has no cancel
-  # route); a push to main, a schedule or a dispatch run is never cancelled.
+  # pull_request run on github.com (Gitea has no cancel route); a push to
+  # main, a schedule or a dispatch run is never cancelled. #460: a
+  # merge_group run is never cancelled either. There the cancel turned
+  # every unit shard and Coverage into `cancelled` (62 queue runs since
+  # 12-04), so the run read as cancelled and hid the red job; in the queue
+  # the remaining jobs finish and the run reports the red job as failure.
   # A cancelled run never passes: CI Gate runs on always() when a gating job
   # failed and fails on that job, and fails on any cancelled job. Row is its
   # own job, so its failure does not wait for Lint. Neither job checks out
@@ -5604,7 +5594,7 @@ jobs:
     name: Cancel the run on a red Preflight, Lint or Releasability
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # CI Gate's runner
     needs: [preflight, lint, releasability]
-    if: ${{ failure() && github.server_url == 'https://github.com' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    if: ${{ failure() && github.server_url == 'https://github.com' && github.event_name == 'pull_request' }}
     timeout-minutes: 5
     permissions:
       actions: write
@@ -5626,7 +5616,7 @@ jobs:
     name: Cancel the run on a red Row
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # CI Gate's runner
     needs: [preflight, row]
-    if: ${{ failure() && github.server_url == 'https://github.com' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    if: ${{ failure() && github.server_url == 'https://github.com' && github.event_name == 'pull_request' }}
     timeout-minutes: 5
     permissions:
       actions: write
@@ -5765,8 +5755,8 @@ jobs:
     # of its own (`ready_for_review`). With no merge queue a draft still
     # fails CI Gate (v1.70): a skipped required check counts as passed.
     # trusted-imx95 (#178): a red gating job (preflight, row, lint,
-    # releasability) cancels the rest of a pull_request or merge_group run
-    # (the cancel-on-red jobs below), so the gate also runs on always() when
+    # releasability) cancels the rest of a pull_request run, never a
+    # merge_group run (#460) (the cancel-on-red jobs below), so the gate also runs on always() when
     # one of them failed: a run cancelled that way posts a failing gate on
     # every event, a queued repository's pull request included, never a skip.
     if: ${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || (needs.preflight.result == 'failure' || needs.row.result == 'failure' || needs.lint.result == 'failure' || needs.releasability.result == 'failure') && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') && !(github.event_name == 'pull_request' && vars.CI_MERGE_QUEUE == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.verdict == 'held' && startsWith(needs.preflight.outputs.hold, 'draft')) }}
