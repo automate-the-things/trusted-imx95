@@ -84,6 +84,35 @@ check "UNREAD: FAIL unread, exit 0" 0 \
 chk --tree "$T" --table "$U" --strict
 check "UNREAD: --strict exits 1" 1 "SUMMARY optee-cves: fixed=1 open=0 unread=2"
 
+# 3b. A CVE fixed by a series of three commits: fixed only with all three
+# components; a partial backport (one or two of three) stays open, names the
+# missing ones, and fails --strict.
+C1=$(printf '1%039d' 0)
+C2=$(printf '2%039d' 0)
+C3=$(printf '3%039d' 0)
+M="$TMP_ROOT/multi.txt"
+mk_table "$M" \
+	"CVE-2001-0005 $C1 core/kernel/a.c if(len>MAX_LEN)return-1;" \
+	"CVE-2001-0005 $C2 core/tee/b.c check_bounds(buf," \
+	"CVE-2001-0005 $C3 core/tee/c.c third_part();"
+P="$TMP_ROOT/partial"
+mk_tree "$P"
+chk --tree "$P" --table "$M" --strict
+check "partial backport, 2 of 3: open, --strict exits 1" 1 \
+	"FAIL open: CVE-2001-0005 1 of 3 fix components missing: core/tee/c.c is absent from the tree (fix $C3)" \
+	"SUMMARY optee-cves: fixed=0 open=1 unread=0"
+printf 'res = 0;\n' >"$P/core/tee/b.c"
+chk --tree "$P" --table "$M" --strict
+check "partial backport, 1 of 3: open, --strict exits 1" 1 \
+	"FAIL open: CVE-2001-0005 2 of 3 fix components missing: core/tee/b.c lacks the fix pattern (fix $C2); core/tee/c.c is absent" \
+	"SUMMARY optee-cves: fixed=0 open=1 unread=0"
+mk_tree "$P"
+printf 'x = third_part();\n' >"$P/core/tee/c.c"
+chk --tree "$P" --table "$M" --strict
+check "all 3 components: PASS fixed, --strict exits 0" 0 \
+	"PASS fixed: CVE-2001-0005 all 3 fix components present: core/kernel/a.c contains the fix pattern (fix $C1)" \
+	"SUMMARY optee-cves: fixed=1 open=0 unread=0"
+
 # 4. Malformed tables and a bad --tree: exit 2 with a message.
 bad() {
 	local name=$1 want=$2
@@ -95,8 +124,8 @@ bad() {
 bad "three fields" "want 4 fields" "CVE-2001-0001 $C core/kernel/a.c"
 bad "five fields" "want 4 fields" "CVE-2001-0001 $C core/kernel/a.c a b"
 bad "not a CVE identifier" "is not a CVE-<yyyy>-<n> identifier" "CVE-01-1 $C core/kernel/a.c x"
-bad "duplicate identifier" "duplicate CVE-2001-0001 (first at line 2)" \
-	"CVE-2001-0001 $C core/kernel/a.c x" "CVE-2001-0001 UNREAD UNREAD UNREAD"
+bad "duplicate component" "duplicate CVE-2001-0001 core/kernel/a.c component (first at line 2)" \
+	"CVE-2001-0001 $C core/kernel/a.c x" "CVE-2001-0001 UNREAD core/kernel/a.c x"
 bad "short commit" "is neither 40 lower-case hex digits nor UNREAD" "CVE-2001-0001 abc123 core/kernel/a.c x"
 bad "absolute path" "is not relative to the tree" "CVE-2001-0001 $C /etc/passwd x"
 bad "path leaving the tree" "is not relative to the tree" "CVE-2001-0001 $C core/../../x x"
