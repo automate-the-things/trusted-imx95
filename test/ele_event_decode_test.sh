@@ -36,9 +36,11 @@ expect_no_line() {
 	if grep -F -q -- "$1" "$OUT"; then fail "$2: unexpected '$1'"; fi
 }
 
-# The tables must name the commit boot-container/inputs.lock pins.
+# The code tables (scripts/ele-event-codes.txt) must name the commit
+# boot-container/inputs.lock pins; make ele-event-codes-check diffs them with
+# ele_ahab.c at that commit.
 pinned=$(grep '^uboot_commit=' "$LOCK" | cut -d= -f2)
-if ! grep -F -q "\"commit\": \"$pinned\"" "$DEC"; then
+if ! grep -F -x -q "source commit $pinned" "$ROOT/scripts/ele-event-codes.txt"; then
 	echo "FAIL: tables do not name the pinned U-Boot commit $pinned"
 	FAILS=$((FAILS + 1))
 fi
@@ -104,12 +106,8 @@ run --log "$TMP/unknown.log" --strict
 expect_rc 1 unknown-strict
 expect_line 'unknown codes: run 1 lifecycle=0x003, run 1 #1 mu=0x7F' unknown-strict
 
-# The 0x400 (bricked) value decodes; U-Boot's 0x3ff mask would drop it.
-printf '%s\n' 'Lifecycle: 0x00000400, Unknown' $'\tNo Events Found!' >"$TMP/bricked.log"
-run --log "$TMP/bricked.log"
-expect_rc 0 bricked
-expect_line 'value=0x400 BRICKED' bricked
-
+# U-Boot masks with 0x3ff before it prints, so no capture shows 0x400
+# (BRICKED); the --lifecycle form below decodes 0x400.
 # A printed 0 gets the masking note.
 printf '%s\n' 'Lifecycle: 0x00000000, Unknown' $'\tNo Events Found!' >"$TMP/zero.log"
 run --log "$TMP/zero.log"

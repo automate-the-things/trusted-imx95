@@ -3,70 +3,41 @@
 `ahab_status` console log.
 
 Offline and read only: the tool reads a console capture, it never talks to a
-board. See docs/boot-container/ele-event-decode.md.
+board. See docs/boot-container/ele-events.md.
 
 Exit status: 0 decoded; 1 a check asked for with --expect-none or --strict
 failed, or U-Boot reported a get-events error; 2 the input could not be read
 or holds no complete `ahab_status` output.
+
+--check-source compares the code tables (scripts/ele-event-codes.txt) with
+U-Boot's ele_ahab.c at the pinned commit: 0 equal, 1 different, 2 unreadable.
 """
 
 import argparse
+import difflib
+import hashlib
 import os
+import tarfile
 import re
 import sys
 
-# The code tables below are data, taken from NXP's U-Boot fork at the commit
-# boot-container/inputs.lock pins (uboot_commit), file
-# arch/arm/mach-imx/ele_ahab.c: ele_ipc_str, ele_cmd_str, ele_ind_str,
-# ele_status_str, and the CONFIG_IMX95 branch of display_life_cycle.
-TABLE_SOURCE = {
-    "repo": "https://github.com/nxp-imx/uboot-imx",
-    "branch": "lf_v2026.04",
-    "commit": "bb41975aeb4cbd153b49c9fd62da1d64cd65968d",
-    "file": "arch/arm/mach-imx/ele_ahab.c",
-}
+# The code tables are data, in scripts/ele-event-codes.txt, copied from NXP's
+# U-Boot fork at the commit boot-container/inputs.lock pins (uboot_commit);
+# its "source" lines name the commit. load_codes() fills the dicts below from
+# it; --check-source diffs it with ele_ahab.c at the pin (make
+# ele-event-codes-check). The stage names and the groups below are this
+# project's reading (the event log survey), not U-Boot's, so they stay here.
+CODES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "ele-event-codes.txt")
+CODE_TABLES = ("ipc", "status", "cmd", "ind", "lifecycle")
+SOURCE_KEYS = ("repo", "branch", "commit", "file")
+TABLE_SOURCE = {}
 
-# Bits 31..24: the messaging unit the request came through.
-MU = {
-    0x01: "MU RTD",
-    0x02: "MU APD",
-}
+# Bits 31..24: the messaging unit the request came through (table ipc).
+MU = {}
 
-# Bits 23..16: the command that produced the event.
-COMMANDS = {
-    0x01: "ELE_PING_REQ",
-    0x02: "ELE_FW_AUTH_REQ",
-    0x04: "ELE_RESTART_RST_TIMER_REQ",
-    0x21: "ELE_DUMP_DEBUG_BUFFER_REQ",
-    0x87: "ELE_OEM_CNTN_AUTH_REQ",
-    0x88: "ELE_VERIFY_IMAGE_REQ",
-    0x89: "ELE_RELEASE_CONTAINER_REQ",
-    0x91: "ELE_WRITE_SECURE_FUSE_REQ",
-    0x95: "ELE_FWD_LIFECYCLE_UP_REQ",
-    0x97: "ELE_READ_FUSE_REQ",
-    0x9D: "ELE_GET_FW_VERSION_REQ",
-    0xA0: "ELE_RET_LIFECYCLE_UP_REQ",
-    0xA2: "ELE_GET_EVENTS_REQ",
-    0xC3: "ELE_ENABLE_PATCH_REQ",
-    0xC4: "ELE_RELEASE_RDC_REQ",
-    0xC5: "ELE_GET_FW_STATUS_REQ",
-    0xC6: "ELE_ENABLE_OTFAD_REQ",
-    0xC7: "ELE_RESET_REQ",
-    0xD0: "ELE_UPDATE_OTP_CLKDIV_REQ",
-    0xD1: "ELE_POWER_DOWN_REQ",
-    0xD2: "ELE_ENABLE_APC_REQ",
-    0xD3: "ELE_ENABLE_RTC_REQ",
-    0xD4: "ELE_DEEP_POWER_DOWN_REQ",
-    0xD5: "ELE_STOP_RST_TIMER_REQ",
-    0xD6: "ELE_WRITE_FUSE_REQ",
-    0xD7: "ELE_RELEASE_CAAM_REQ",
-    0xD8: "ELE_RESET_A35_CTX_REQ",
-    0xD9: "ELE_MOVE_TO_UNSECURED_REQ",
-    0xDA: "ELE_GET_INFO_REQ",
-    0xDB: "ELE_ATTEST_REQ",
-    0xDC: "ELE_RELEASE_PATCH_REQ",
-    0xDD: "ELE_OTP_SEQ_SWITH_REQ",
-}
+# Bits 23..16: the command that produced the event (table cmd).
+COMMANDS = {}
 
 # The boot stage a command stands for (survey §6 item 4).
 STAGES = {
@@ -76,64 +47,8 @@ STAGES = {
     0x89: "release",
 }
 
-# Bits 15..8: the indication, why the command failed.
-INDICATIONS = {
-    0x0A: "ELE_ROM_PING_FAILURE_IND",
-    0x1A: "ELE_FW_PING_FAILURE_IND",
-    0xF0: "ELE_BAD_SIGNATURE_FAILURE_IND",
-    0xF1: "ELE_BAD_HASH_FAILURE_IND",
-    0xF2: "ELE_INVALID_LIFECYCLE_IND",
-    0xF3: "ELE_PERMISSION_DENIED_FAILURE_IND",
-    0xF4: "ELE_INVALID_MESSAGE_FAILURE_IND",
-    0xF5: "ELE_BAD_VALUE_FAILURE_IND",
-    0xF6: "ELE_BAD_FUSE_ID_FAILURE_IND",
-    0xF7: "ELE_BAD_CONTAINER_FAILURE_IND",
-    0xF8: "ELE_BAD_VERSION_FAILURE_IND",
-    0xF9: "ELE_INVALID_KEY_FAILURE_IND",
-    0xFA: "ELE_BAD_KEY_HASH_FAILURE_IND",
-    0xFB: "ELE_NO_VALID_CONTAINER_FAILURE_IND",
-    0xFC: "ELE_BAD_CERTIFICATE_FAILURE_IND",
-    0xFD: "ELE_BAD_UID_FAILURE_IND",
-    0xFE: "ELE_BAD_MONOTONIC_COUNTER_FAILURE_IND",
-    0xE0: "ELE_MUST_SIGNED_FAILURE_IND",
-    0xEE: "ELE_NO_AUTHENTICATION_FAILURE_IND",
-    0xEF: "ELE_BAD_SRK_SET_FAILURE_IND",
-    0xA6: "ELE_UNALIGNED_PAYLOAD_FAILURE_IND",
-    0xA7: "ELE_WRONG_SIZE_FAILURE_IND",
-    0xA8: "ELE_ENCRYPTION_FAILURE_IND",
-    0xA9: "ELE_DECRYPTION_FAILURE_IND",
-    0xAA: "ELE_OTP_PROGFAIL_FAILURE_IND",
-    0xAB: "ELE_OTP_LOCKED_FAILURE_IND",
-    0xAD: "ELE_OTP_INVALID_IDX_FAILURE_IND",
-    0xB0: "ELE_TIME_OUT_FAILURE_IND",
-    0xB1: "ELE_BAD_PAYLOAD_FAILURE_IND",
-    0xB4: "ELE_WRONG_ADDRESS_FAILURE_IND",
-    0xB5: "ELE_DMA_FAILURE_IND",
-    0xB6: "ELE_DISABLED_FEATURE_FAILURE_IND",
-    0xB7: "ELE_MUST_ATTEST_FAILURE_IND",
-    0xB8: "ELE_RNG_NOT_STARTED_FAILURE_IND",
-    0xB9: "ELE_CRC_ERROR_IND",
-    0xBB: "ELE_AUTH_SKIPPED_OR_FAILED_FAILURE_IND",
-    0xBC: "ELE_INCONSISTENT_PAR_FAILURE_IND",
-    0xBD: "ELE_RNG_INST_FAILURE_FAILURE_IND",
-    0xBE: "ELE_LOCKED_REG_FAILURE_IND",
-    0xBF: "ELE_BAD_ID_FAILURE_IND",
-    0xC0: "ELE_INVALID_OPERATION_FAILURE_IND",
-    0xC1: "ELE_NON_SECURE_STATE_FAILURE_IND",
-    0xC2: "ELE_MSG_TRUNCATED_IND",
-    0xC3: "ELE_BAD_IMAGE_NUM_FAILURE_IND",
-    0xC4: "ELE_BAD_IMAGE_ADDR_FAILURE_IND",
-    0xC5: "ELE_BAD_IMAGE_PARAM_FAILURE_IND",
-    0xC6: "ELE_BAD_IMAGE_TYPE_FAILURE_IND",
-    0xD0: "ELE_CORRUPTED_SRK_FAILURE_IND",
-    0xD1: "ELE_OUT_OF_MEMORY_IND",
-    0xCF: "ELE_CSTM_FAILURE_IND",
-    0xCE: "ELE_OLD_VERSION_FAILURE_IND",
-    0xCD: "ELE_WRONG_BOOT_MODE_FAILURE_IND",
-    0xCB: "ELE_APC_ALREADY_ENABLED_FAILURE_IND",
-    0xCC: "ELE_RTC_ALREADY_ENABLED_FAILURE_IND",
-    0xFF: "ELE_ABORT_IND",
-}
+# Bits 15..8: the indication, why the command failed (table ind).
+INDICATIONS = {}
 
 # Secure boot groups of the indications (survey §6 item 3). A known code in
 # none of these groups is "other".
@@ -144,30 +59,18 @@ GROUPS = {
     "policy": (0xF2, 0xF3, 0xFD, 0xCD, 0xEE, 0xBB),
 }
 
-# Bits 7..0: the status.
-STATUS = {
-    0xD6: "ELE_SUCCESS_IND",
-    0x29: "ELE_FAILURE_IND",
-}
+# Bits 7..0: the status (table status).
+STATUS = {}
 
 # The i.MX 95 life-cycle encoding (the CONFIG_IMX95 branch of
 # display_life_cycle). U-Boot masks the fuse word with 0x3ff before printing,
 # which hides 0x400 (bricked); this tool masks with 0x7ff so that a value
 # carrying bit 10 is still decoded.
 LIFECYCLE_MASK = 0x7FF
-LIFECYCLES = {
-    0x001: "BLANK",
-    0x002: "FAB Default",
-    0x004: "FAB",
-    0x008: "NXP Provisioned",
-    0x010: "OEM Open",
-    0x020: "OEM secure world closed",
-    0x040: "OEM closed",
-    0x080: "OEM Locked",
-    0x100: "Field Return OEM",
-    0x200: "Field Return NXP",
-    0x400: "BRICKED",
-}
+LIFECYCLES = {}
+
+TABLE_DICTS = {"ipc": MU, "status": STATUS, "cmd": COMMANDS, "ind": INDICATIONS,
+               "lifecycle": LIFECYCLES}
 
 # U-Boot asks the enclave for at most this many events (AHAB_MAX_EVENTS).
 MAX_EVENTS = 8
@@ -231,15 +134,181 @@ def read_words(lifecycle, words, stdin):
             "source": "no event words given"}
 
 
-def read_lock_commit(path):
+def read_lock_value(path, key):
     try:
         with open(path, encoding="utf-8") as fh:
             for line in fh:
-                if line.startswith("uboot_commit="):
+                if line.startswith(key + "="):
                     return line.split("=", 1)[1].strip()
     except OSError:
         return None
     return None
+
+
+def read_lock_commit(path):
+    return read_lock_value(path, "uboot_commit")
+
+
+def parse_codes(path):
+    """Read a code-table file: (source dict, [(table, code, name), ...]).
+
+    Fails closed (InputError) on an unknown table, a bad code, a repeated
+    code in a table, a missing source key or a table with no rows.
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as err:
+        raise InputError(f"codes: {err}") from err
+    source, rows, seen = {}, [], set()
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 2)
+        if len(parts) < 3:
+            raise InputError(f"codes: {path}:{number}: expected 3 fields")
+        kind, first, rest = parts
+        if kind == "source":
+            if first not in SOURCE_KEYS or first in source:
+                raise InputError(f"codes: {path}:{number}: bad source key '{first}'")
+            source[first] = rest
+            continue
+        if kind not in CODE_TABLES:
+            raise InputError(f"codes: {path}:{number}: unknown table '{kind}'")
+        if not re.fullmatch(r"0x[0-9A-Fa-f]{1,8}", first):
+            raise InputError(f"codes: {path}:{number}: '{first}' is not a hex code")
+        code = int(first, 16)
+        if (kind, code) in seen:
+            raise InputError(f"codes: {path}:{number}: {kind} {first} repeated")
+        seen.add((kind, code))
+        rows.append((kind, code, rest))
+    missing = [k for k in SOURCE_KEYS if k not in source]
+    if missing:
+        raise InputError(f"codes: {path}: source {', '.join(missing)} missing")
+    empty = [t for t in CODE_TABLES if not any(r[0] == t for r in rows)]
+    if empty:
+        raise InputError(f"codes: {path}: no rows for {', '.join(empty)}")
+    return source, rows
+
+
+def load_codes(path):
+    """Fill TABLE_SOURCE and the code dicts from a code-table file."""
+    source, rows = parse_codes(path)
+    TABLE_SOURCE.clear()
+    TABLE_SOURCE.update(source)
+    for table in TABLE_DICTS.values():
+        table.clear()
+    for kind, code, name in rows:
+        TABLE_DICTS[kind][code] = name
+    return source, rows
+
+
+STR_ARRAY_RE = re.compile(r"static\s+char\s*\*\s*ele_(ipc|status|cmd|ind)_str\[\]\s*=\s*\{(.*?)\};",
+                          re.S)
+STR_ENTRY_RE = re.compile(r'"(?:IPC|STA|CMD|IND) = (.+?) \((0x[0-9A-Fa-f]+)\)\\n"')
+STR_INVALID_RE = re.compile(r'"(?:IPC|STA|CMD|IND) = INVALID\\n"')
+LC_CASE_RE = re.compile(r'case\s+(0x[0-9A-Fa-f]+)\s*:\s*printf\("(.*?)\\n\\n"\);')
+
+
+def parse_uboot_tables(text):
+    """Parse the code tables out of U-Boot's ele_ahab.c text, in source order.
+
+    Fails closed (InputError) when an array or the CONFIG_IMX95 branch of
+    display_life_cycle is missing, or an entry is not in the expected form.
+    """
+    rows = []
+    arrays = {m.group(1): m.group(2) for m in STR_ARRAY_RE.finditer(text)}
+    for kind in ("ipc", "status", "cmd", "ind"):
+        if kind not in arrays:
+            raise InputError(f"source: no ele_{kind}_str array")
+        for item in re.findall(r'"[^"]*"|NULL', arrays[kind]):
+            if item == "NULL" or STR_INVALID_RE.fullmatch(item):
+                continue
+            m = STR_ENTRY_RE.fullmatch(item)
+            if not m:
+                raise InputError(f"source: ele_{kind}_str entry {item} not understood")
+            rows.append((kind, int(m.group(2), 16), m.group(1)))
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines)
+                  if l.startswith("#if") and "CONFIG_IMX95" in l), None)
+    if start is None:
+        raise InputError("source: no #if ... CONFIG_IMX95 branch")
+    func = next((i for i in range(start, len(lines))
+                 if re.match(r"static void display_life_cycle\(", lines[i])), None)
+    if func is None:
+        raise InputError("source: no display_life_cycle after the CONFIG_IMX95 #if")
+    end = next((i for i in range(func + 1, len(lines)) if lines[i] == "}"), None)
+    if end is None or any(lines[i].startswith(("#else", "#elif", "#endif"))
+                          for i in range(start + 1, func)):
+        raise InputError("source: the CONFIG_IMX95 display_life_cycle is not where expected")
+    body = "\n".join(lines[func:end])
+    cases = LC_CASE_RE.findall(body)
+    if not cases or len(cases) != len(re.findall(r"\bcase\b", body)):
+        raise InputError("source: display_life_cycle cases not understood")
+    rows.extend(("lifecycle", int(code, 16), name) for code, name in cases)
+    return rows
+
+
+def read_uboot_source(path, member, lock):
+    """ele_ahab.c text from a file, a U-Boot tree or the pinned .tar.gz.
+
+    An archive must have the SHA-256 the lock pins (uboot_archive_sha256).
+    """
+    if os.path.isdir(path):
+        path = os.path.join(path, member)
+    elif path.endswith((".tar.gz", ".tgz")):
+        want = read_lock_value(lock, "uboot_archive_sha256")
+        if not want:
+            raise InputError(f"source: no uboot_archive_sha256 in {lock}")
+        digest = hashlib.sha256()
+        try:
+            with open(path, "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(block)
+        except OSError as err:
+            raise InputError(f"source: {err}") from err
+        if digest.hexdigest() != want:
+            raise InputError(f"source: {path} SHA-256 {digest.hexdigest()} is not "
+                             f"the pinned {want}")
+        try:
+            with tarfile.open(path, "r:gz") as tar:
+                for info in tar:
+                    if info.isfile() and info.name.split("/", 1)[-1] == member:
+                        return tar.extractfile(info).read().decode("utf-8", "replace")
+        except (OSError, tarfile.TarError) as err:
+            raise InputError(f"source: {path}: {err}") from err
+        raise InputError(f"source: {path} holds no {member}")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError as err:
+        raise InputError(f"source: {err}") from err
+
+
+def check_source(codes_path, source_path, lock):
+    """Diff the code-table file with ele_ahab.c; 0 equal, 1 different."""
+    source, rows = parse_codes(codes_path)
+    pinned = read_lock_commit(lock)
+    problems = []
+    if pinned != source["commit"]:
+        problems.append(f"source commit {source['commit']} is not the lock's "
+                        f"uboot_commit {pinned}")
+    found = parse_uboot_tables(read_uboot_source(source_path, source["file"], lock))
+    have = [f"{k} 0x{c:X} {n}" for k, c, n in rows]
+    want = [f"{k} 0x{c:X} {n}" for k, c, n in found]
+    diff = list(difflib.unified_diff(want, have, "ele_ahab.c", codes_path, lineterm="", n=0))
+    for line in diff:
+        print(f"DIFF {line}")
+    if diff:
+        problems.append(f"{codes_path} differs from {source['file']} "
+                        f"({sum(1 for d in diff if d[:1] in '+-' and d[:3] not in ('+++', '---'))} lines)")
+    if problems:
+        print("SUMMARY ele-event-codes: FAIL; " + "; ".join(problems))
+        return 1
+    print(f"SUMMARY ele-event-codes: OK; {len(rows)} codes equal {source['file']} "
+          f"at {source['commit'][:12]}")
+    return 0
 
 
 def parse_runs(lines):
@@ -331,11 +400,33 @@ def main(argv):
                         default=os.path.join(here, "..", "boot-container", "inputs.lock"),
                         help="lock file whose uboot_commit the tables must match "
                         "(default: boot-container/inputs.lock)")
+    parser.add_argument("--codes", default=CODES_FILE,
+                        help="the code-table file (default: scripts/ele-event-codes.txt)")
+    parser.add_argument("--check-source", metavar="PATH",
+                        help="diff the code tables with U-Boot's ele_ahab.c: the "
+                        "file, a U-Boot tree, or the pinned .tar.gz (SHA-256 "
+                        "checked against --lock); no decoding")
     parser.add_argument("--expect-none", action="store_true",
                         help="fail unless the last run reports no events")
     parser.add_argument("--strict", action="store_true",
                         help="fail on any event and on any code the tables do not know")
     args = parser.parse_args(argv)
+
+    if args.check_source is not None:
+        if args.log is not None or args.lifecycle is not None or args.words:
+            print("ele-event-decode: --check-source takes no log, life cycle or words",
+                  file=sys.stderr)
+            return 2
+        try:
+            return check_source(args.codes, args.check_source, args.lock)
+        except InputError as err:
+            print(f"ele-event-decode: {err}", file=sys.stderr)
+            return 2
+    try:
+        load_codes(args.codes)
+    except InputError as err:
+        print(f"ele-event-decode: {err}", file=sys.stderr)
+        return 2
 
     if (args.log is None) == (args.lifecycle is None):
         print("ele-event-decode: give either --log or --lifecycle", file=sys.stderr)
