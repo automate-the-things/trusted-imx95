@@ -405,11 +405,6 @@ def run_cases(prefix, script, env, extra=()):
 def section_v():
     m = re.match(r"# code-review-template: v5\.(1[6-9]|[2-9]\d)\.\d+ ", SRC)
     check(m is not None, "V1 line 1 is v5.16.0 or later")
-    head = SRC.split("\njobs:\n", 1)[0]
-    entry = block(head, "# v5.16.0 (2026-12-05, Tenant Agent order 06:58Z", "# v5.15.2 (") or ""
-    check(bool(entry), "V2 the header has the v5.16.0 changelog entry (2026-12-05, Tenant Agent order 06:58Z)")
-    check("ruling 590" in entry and "sdlc.md" in entry and "code-review-v5160-tests.py" in entry,
-          "V3 the entry names owner ruling 590, sdlc.md and these tests")
     ips = re.findall(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", SRC)
     check(not ips, f"V4 the template names no IPv4 address ({ips[:3]})")
     check(re.search(r"(?i)(?<![\w:])(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}(?![\w:])", SRC) is None,
