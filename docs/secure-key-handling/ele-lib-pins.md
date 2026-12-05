@@ -11,9 +11,11 @@ meta-imx's imx-secure-enclave bbappend sets the branch and commit, and
 meta-freescale's recipe sets the source URL and the platform.
 
 The lock's values were read by hand from those two layers (its header comment
-says where and when). `make ele-lib-check` checks only the lock's own form.
+says where and when).
 [`scripts/ele-lib-pins-check.py`](../../scripts/ele-lib-pins-check.py) checks
-that the lock and the layers agree, offline, and changes no pin. This file
+that the lock and the layers agree, offline, and changes no pin.
+`make ele-lib-check` checks the lock's own form, then runs this script with
+`--tree-only`, and fails when either fails. This file
 describes it; it is provisional with the rest of the Linux client
 ([architecture.md](architecture.md)).
 
@@ -154,6 +156,6 @@ the check reads no `BBMASK`, `BBFILES` or `BBFILES_DYNAMIC` that meta-imx's
 or meta-freescale's own configuration sets: those layers are pinned by
 manifest.lock, and a change to their commits is read again as above.
 
-`make ele-lib-check` and `scripts/ele-lib-build.sh` do not call this script,
-no `make` target or CI step runs it yet, and [client.md](client.md) does not
-link to this file.
+`make ele-lib-check` runs the in-tree checks (`--tree-only`);
+`scripts/ele-lib-build.sh` does not call this script, and no CI step runs it
+yet.
