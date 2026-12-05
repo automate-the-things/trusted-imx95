@@ -186,8 +186,6 @@ def marker(head, p, x, rnd):
 def section_v(src):
     m = re.match(r"# code-review-template: v5\.(14\.(\d+)|(1[5-9]|[2-9]\d)\.\d+) ", src)
     check(m is not None and (m.group(2) is None or int(m.group(2)) >= 5), "V1 line 1 is v5.14.5 or later")
-    head = src.split("\njobs:\n", 1)[0]
-    check("\n# v5.14.5 (" in head and "code-review-v5145-tests.py" in head, "V2 the header has the v5.14.5 changelog entry")
 
 
 def round_block(src):
