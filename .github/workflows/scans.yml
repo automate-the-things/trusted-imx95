@@ -1,4 +1,7 @@
 # scans-template: v1.1.0 (customized) — the nightly security scan on main.
+# v1.1.1 (2026-12-04, ci-template v1.81): the reusable workflow's output
+# `issue` is the `security` issue this run opened or commented on (empty
+# when it wrote none); nightly.yml passes it to failure-issue.yml.
 # v1.1.0 (2026-12-03, Tenant Agent order 15:33Z; ci-template v1.80): every
 # security scan is off the pull request pipeline. This repository had no
 # scans.yml (ci.yml's image job carried `make security` and `trivy image`
@@ -33,6 +36,11 @@ name: Scheduled Scans
 
 on:
   workflow_call:
+    # v1.1.1: the issue this run wrote, for failure-issue.yml.
+    outputs:
+      issue:
+        description: 'the security issue number this run wrote, empty when it wrote none'
+        value: ${{ jobs.security-issue.outputs.issue }}
   workflow_dispatch:
 
 permissions:
@@ -164,6 +172,8 @@ jobs:
   security-issue:
     name: Nightly security issue
     needs: [security]
+    outputs:
+      issue: ${{ steps.security-issue.outputs.number }}   # v1.1.1
     if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -179,6 +189,7 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Open or comment on the security issue
+        id: security-issue
         run: |
           set -euo pipefail
           if [ "$RESULT" = success ] && [ -z "$FIRED" ]; then
@@ -207,3 +218,4 @@ jobs:
             jq -n --arg b "$body" '{body: $b}' | gh api "repos/$REPO/issues/$issue/comments" --input - >/dev/null
             echo "commented on #$issue"
           fi
+          echo "number=$issue" >> "$GITHUB_OUTPUT"   # v1.1.1

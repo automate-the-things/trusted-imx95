@@ -180,8 +180,9 @@ version the manifest names.
 
 It does not prove:
 
-- reproducibility: two builds of the same commit still need comparing byte
-  for byte;
+- reproducibility: it reads one build directory. Comparing two builds of
+  one commit byte for byte is `xkmsd-build.sh --repro` (under "Not
+  confirmed" below);
 - that the source was the commit: the build information carries no VCS
   data (`-buildvcs=false`), and the stamp is whatever `-X` was given;
 - the `-ldflags` of a `-trimpath` build: Go does not record them, so only
@@ -193,7 +194,7 @@ It does not prove:
 
 ## The real read
 
-Run on 2026-12-02 with `go version` exactly `go1.27.4` (`go_pin`) on a
+Run with `go version` exactly `go1.27.4` (`go_pin`) on a
 linux/amd64 build host. Neither the README's examples nor a manifest in this
 repository names a go-xkms commit, so the build used the tip of go-xkms
 `main` read with `git ls-remote`:
@@ -246,8 +247,46 @@ checker parses and does not report.
 - That the `-tags` order in the build information always follows the
   command line: `pkg.go` 2493 joins `BuildContext.BuildTags` as parsed; the
   parsing of `-tags` was not read. The real read kept the order.
-- That a second build of the same commit gives the same hashes: one build
-  was run.
+- That every go-xkms commit and every build host give the same hashes. One
+  `--repro` run (below) built one commit twice on one linux/amd64 host and
+  the bytes matched; it did not vary the host, the CPU count, the user or the
+  module download cache (shared between the two builds, verified against
+  `go.sum`).
+
+`scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one resolved
+commit twice, each time in its own fresh checkout (a different directory)
+with its own empty `GOCACHE`, into `repro-1/<commit>/` and `repro-2/<commit>/`
+under the output root, and exits 1 unless `xkmsd`, `xkmsctl` and, with
+`XKMSCTL_HOST=1`, `host/xkmsctl` are byte-identical between the two (`cmp`,
+and both SHA-256 values printed).
+
+`python3 scripts/xkmsd-build-check.py --repro <output root>` then checks
+that output root offline. Each of `repro-1/` and `repro-2/` must hold exactly
+one build directory (`repro-build`; a missing one, or two, FAILs, named). The
+two manifests must be equal line for line, except that each build's `env:`
+line names its own `GOCACHE` (`repro-manifest`; any other difference FAILs,
+naming the keys, `env` for another `env:` word). The two `GOCACHE` values must
+be present and distinct (`repro-gocache`). `xkmsd`, `xkmsctl` and any
+`host/xkmsctl` in either build must have the same SHA-256 in both
+(`repro-sha256`; a file missing from one build FAILs). Exit 0 only when every
+line is OK. A manifest it cannot parse is exit 2, as for one build. The
+binaries themselves are judged by the plain check of one build directory.
+
+Run with `go version` exactly `go1.27.4` on a linux/amd64
+build host, the same commit as the real read above,
+`739da7b25db7fe9cc57945c134e8b801bd848d38`, as
+`XKMS_OUT=<temp dir> XKMSCTL_HOST=1 scripts/xkms/xkmsd-build.sh --repro 739da7b25db7fe9cc57945c134e8b801bd848d38`
+(exit 0):
+
+| File | Build 1 SHA-256 | Build 2 SHA-256 |
+|---|---|---|
+| `xkmsd` | `dbe7d2ed846c1f2428df1e3c9674777fee4f0bd09da11455502b0429ce198904` | `dbe7d2ed846c1f2428df1e3c9674777fee4f0bd09da11455502b0429ce198904` |
+| `xkmsctl` | `fa9f00106cf27644646f4823713dd46a32d3dea25a75c1f0276486c6be51e51e` | `fa9f00106cf27644646f4823713dd46a32d3dea25a75c1f0276486c6be51e51e` |
+| `host/xkmsctl` | `8372918cd0cca770e383ec7d2d15c04b2471c5d750e6dd0010bbf10794745c9c` | `8372918cd0cca770e383ec7d2d15c04b2471c5d750e6dd0010bbf10794745c9c` |
+
+The three hashes are also those of the single build of the same commit and
+toolchain above, made in a separate run. The checker, run on the second build's directory, printed `19
+ok, 0 failed, 10 info, 0 unbound`. Nothing was deployed or run.
 - A real binary without section headers: only the fixture exercises the
   segment search.
 - Build information written by a Go release other than `go1.27.4`.
