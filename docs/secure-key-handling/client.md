@@ -22,6 +22,7 @@ The revision is the one the BSP's recipe uses: the `imx-secure-enclave%.bbappend
 [platform-image/manifest.lock](../../platform-image/manifest.lock) names, sets `SRCREV`, and meta-freescale's
 `imx-secure-enclave_git.bb` builds it with `PLAT = "ele"` for the i.MX 9 machines. The toolchain is the Arm GNU
 Toolchain pin of [secure-world/bsp.lock](../../secure-world/bsp.lock), read by name from that file.
+[ele-lib-pins.md](ele-lib-pins.md) describes the check that the lock and those layers agree.
 
 **Reproduce the vendor read.** The tree every file:line citation here refers to is the public repository
 `https://github.com/NXP/imx-secure-enclave.git` at commit `463845060a79dd9a6d39db3b3d8dff60225b9dfd` (`ELE_COMMIT` in

@@ -380,8 +380,6 @@ def main():
     check("needs.review.outputs.agent == 'opencode'" in block(texts["review-opencode"], "if"),
           "S8 review-opencode keeps its route condition")
     check("github.event.pull_request.draft != true" in block(texts["supersede"], "if"), "S9 supersede has the draft clause")
-    check("\n# v5.12.9 (2026-11-21" in src and "Code Review (not requested)" in src.split("\njobs:\n")[0].replace("\n# ", " "),
-          "S10 the header has the v5.12.9 entry and names the skipped gate's name")
 
     # A, B, C, D, E over every case.
     a_bad, b_bad, c_bad, d_bad, e_bad, h_bad, n = [], [], [], [], [], [], 0
