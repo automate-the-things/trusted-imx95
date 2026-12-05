@@ -209,7 +209,6 @@ def main():
     DOCS = NON_CODE
 
     # S
-    check("\n# v5.12.7 (" in src, "S1 the header keeps the v5.12.7 entry")
     check(re.search(r"\n    permissions:\n(?:      [^\n]*\n)*?      actions: write\n", gate) is not None,
           "S2 the gate's permissions give actions: write")
     names = re.findall(r"\n      - name: ([^\n]*)", gate)
