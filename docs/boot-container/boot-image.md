@@ -150,7 +150,7 @@ ECC initialisation before it is written stays **unconfirmed** (not in the facts 
    `scripts/ahab/rm-layout-check.py` reads the same image without SPSDK and must print `rm-layout: OK`
    (see [Layout check](#layout-check)). `boot-image.sh` writes the policy file
    in its work directory: the test-PKI SRK table hash, `USED_SRK_ID` 0, `SRK_REVOKE_MASK` 0,
-   `FUSE_VERSION_MIN` 0, each payload's sha256 as parsed (SPSDK pads it, so it is not the `inputs.txt`
+   `FUSE_VERSION_MIN` 0, `SW_VERSION_MIN` 0 (and the placeholder vendor record with `NXP_SW_VERSION` 0), each payload's sha256 as parsed (SPSDK pads it, so it is not the `inputs.txt`
    digest), and the addresses (the ELE, M7 and tee ones from `boot-image.yaml`; the System Manager, BL31
    and U-Boot entries are SPSDK shorthands with no address there, so theirs are read from the parse).
    The checker also requires that every non-zero byte lies in a container header, a signature block or a

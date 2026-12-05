@@ -262,6 +262,25 @@ fi
 # --no-tamper is not an option: the tamper checks cannot be skipped
 run "$BI" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/img-nt" --no-tamper
 check "image: --no-tamper is rejected as an unknown option" nonzero "usage: boot-image.sh"
+# A container block of boot-image.yaml without fuse_version or sw_version is
+# refused before anything is signed (nxpimage would take 0 for it).
+for vkey in sw_version fuse_version; do
+	bifx=$TMP_ROOT/bifx-$vkey/scripts/ahab
+	mkdir -p "$bifx"
+	for f in "$ROOT/scripts/ahab"/*; do [ ! -f "$f" ] || cp -p "$f" "$bifx/"; done
+	seen=0
+	while IFS= read -r l; do
+		if [[ "$l" =~ ^[[:space:]]+$vkey: ]]; then
+			seen=$((seen + 1))
+			[ "$seen" -ne 2 ] || continue
+		fi
+		printf '%s\n' "$l"
+	done <"$ROOT/scripts/ahab/boot-image.yaml" >"$bifx/boot-image.yaml"
+	run "$bifx/boot-image.sh" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/bifx-$vkey/out"
+	check "image: a configuration whose container block 1 has no $vkey is refused before signing" nonzero \
+		"container block 1 of boot-image.yaml has no $vkey" "lacks a version key, nothing signed"
+	expect "image: no image is written for a configuration without $vkey" [ ! -e "$TMP_ROOT/bifx-$vkey/out/boot-image.bin" ]
+done
 expect "image: --no-tamper wrote no image" [ ! -e "$TMP_ROOT/img-nt/boot-image.bin" ]
 
 # a payload changed after collection, inputs.txt left alone: refused, nothing written
