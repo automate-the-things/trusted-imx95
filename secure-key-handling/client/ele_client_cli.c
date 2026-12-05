@@ -24,9 +24,51 @@
 static int usage(void)
 {
 	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>\n"
+			"       ele_client [--raw] attest <challenge-hex>\n"
 			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
-			"       sign reads the message from <msg-fd> to EOF (e.g. 6<msg-file; another fd, at most 65536 bytes), never from arguments\n");
+			"       sign reads the message from <msg-fd> to EOF (e.g. 6<msg-file; another fd, at most 65536 bytes), never from arguments\n"
+			"       attest takes a 4- or 16-byte challenge (8 or 32 hex digits; 16 on i.MX 95) and prints the raw response:\n"
+			"       \"info <hex>\" and \"sig <hex>\" lines, or with --raw the information bytes then the 96 signature bytes\n");
 	return 2;
+}
+
+/* The enclave's attestation response, as returned: one "info <hex>" line
+ * (the signed information buffer) and one "sig <hex>" line, lowercase hex;
+ * --raw writes the information bytes then the signature bytes. Nothing is
+ * verified here. */
+static int attest(const struct ele_cli_cmd *cmd)
+{
+	static struct ele_attest_resp r;
+	size_t i;
+	int rc = 0;
+
+	if (ele_hsm_attest(cmd->challenge, cmd->challenge_len, &r) != 0) {
+		fprintf(stderr, "ele_client: attest failed\n");
+		return 1;
+	}
+	if (cmd->raw) {
+		if (fwrite(r.info, 1, r.info_len, stdout) != r.info_len ||
+		    fwrite(r.sig, 1, r.sig_len, stdout) != r.sig_len)
+			rc = 1;
+	} else {
+		if (fputs("info ", stdout) == EOF)
+			rc = 1;
+		for (i = 0; i < r.info_len && rc == 0; i++)
+			if (printf("%02x", r.info[i]) < 0)
+				rc = 1;
+		if (rc == 0 && fputs("\nsig ", stdout) == EOF)
+			rc = 1;
+		for (i = 0; i < r.sig_len && rc == 0; i++)
+			if (printf("%02x", r.sig[i]) < 0)
+				rc = 1;
+		if (rc == 0 && putchar('\n') == EOF)
+			rc = 1;
+	}
+	if (rc == 0 && (fflush(stdout) != 0 || ferror(stdout)))
+		rc = 1;
+	if (rc != 0)
+		fprintf(stderr, "ele_client: cannot write the attestation response to stdout\n");
+	return rc;
 }
 
 int main(int argc, char **argv)
@@ -66,6 +108,9 @@ int main(int argc, char **argv)
 	/* Everything is validated before any HSM service is opened. */
 	if (ele_cli_parse(argc, argv, &cmd) != 0)
 		return usage();
+	/* Attestation opens no key store and reads no credential. */
+	if (cmd.op == ELE_CLI_ATTEST)
+		return attest(&cmd);
 	/* A generate on an unconfirmed counter split is refused here, before the
 	 * credential is read and before any HSM call. */
 	if (cmd.op == ELE_CLI_GEN && !cmd.split_confirmed) {
@@ -144,6 +189,8 @@ int main(int argc, char **argv)
 			rc = 1;
 			goto done;
 		}
+		break;
+	case ELE_CLI_ATTEST:	/* answered before the nonce was read */
 		break;
 	}
 	/* A lost result after the update call started: the key store may have

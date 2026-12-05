@@ -307,7 +307,7 @@ platform-image-fetch: ## Check out the layers platform-image/manifest.lock pins,
 platform-image-hosttools: ## Set up a non-root build host: Yocto buildtools-extended (sha256-checked) and apt-fetched tools in a cache dir (HOSTTOOLS_DIR); then source its env.sh (needs network; not in CI)
 	@scripts/platform-image-hosttools.sh $(HOSTTOOLS_DIR)
 
-platform-image-parse: ## Metadata check on a build host: fetch the pins, bitbake -p, bitbake -e for trusted-imx95-image and trusted-imx95-image-debug (needs bitbake and network; not in CI)
+platform-image-parse: ## Metadata check on a build host: fetch the pins, bitbake -p, the fTPM NV backend (TRUSTED_IMX95_FTPM_NV, reefs or rpmb) checked, bitbake -e for trusted-imx95-image and trusted-imx95-image-debug (the debug image skipped under rpmb) (needs bitbake and network; not in CI)
 	@scripts/platform-image-parse.sh
 
 platform-image-kernel-config: ## Kernel config check on a build host: bitbake linux-imx -c configure, then the generated .config against platform-image/kernel-required.txt (run platform-image-parse first; needs bitbake; not in CI)
