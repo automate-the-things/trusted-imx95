@@ -32,11 +32,11 @@ arch=$(<"$ARCH")
 arch=${arch//$'\n'/ } # the file wraps its lines; a phrase may span two
 for want in \
 	"acknowledges both the strict-operation flag and the monotonic-counter flag for that operation" \
-	"only one of them is not rollback-protected (RM00284 §2.4.2; owner decision 241)" \
+	"only one of them is not rollback-protected (RM00284 Rev. 4.5 §2.4.2; owner decision 241)" \
 	"scripts/skh-policy-check.py" "make integration-test-secure-key-handling" \
 	"1. Closed: the Cortex-A55 Linux side calls the HSM API (owner ruling 1234)." \
 	"2. Does the SE051 hold any key, and what is its role beside the enclave?" \
-	"(RM00284 §3.45)"; do
+	"(RM00284 Rev. 4.5 §3.45)"; do
 	expect "architecture.md states: $want" test "${arch/"$want"/}" != "$arch"
 done
 expect "architecture.md no longer proposes decision 241 as pending" \
