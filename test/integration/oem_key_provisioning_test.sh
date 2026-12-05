@@ -11,10 +11,10 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 both='"status":"ok","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true'
-kx='{"step":"key_exchange","status":"ok"}'
+kx='{"step":"key_exchange","status":"ok","warnings":[]}'
 imp="{\"step\":\"key_import\",\"wrapped\":true,$both}"
-fuse='{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false}'
-close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test"}'
+fuse='{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[]}'
+close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[]}'
 
 good="$TMP_ROOT/good.jsonl"
 printf '%s\n' "$kx" "$imp" "$fuse" "$close" >"$good"
@@ -33,6 +33,22 @@ printf '%s\n' "$imp" "$kx" >"$t"
 run make -s -C "$ROOT" okp-policy-check OKP_TRACE="$t"
 check "make okp-policy-check: the import before the key exchange fails" nonzero \
 	"no successful key exchange before the import"
+
+# Every device step's enclave warnings are checked: an exchange with a warning
+# admits no import, and a close with a warning does not complete the run.
+t="$TMP_ROOT/kx-warning.jsonl"
+printf '%s\n' '{"step":"key_exchange","status":"ok","warnings":["HSM_KEY_STORE_COUNTER"]}' "$imp" "$fuse" "$close" >"$t"
+run make -s -C "$ROOT" okp-policy-check OKP_TRACE="$t"
+check "make okp-policy-check: an exchange with a warning admits no import" nonzero \
+	"FAIL 1 key_exchange: refused" "enclave warning HSM_KEY_STORE_COUNTER" \
+	"FAIL 2 key_import" "no successful key exchange before the import"
+
+t="$TMP_ROOT/close-warning.jsonl"
+printf '%s\n' "$kx" "$imp" "$fuse" \
+	'{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":["HSM_CLOSE_WARN"]}' >"$t"
+run make -s -C "$ROOT" okp-policy-check OKP_TRACE="$t"
+check "make okp-policy-check: a close with a warning does not complete the run" nonzero \
+	"FAIL 4 lifecycle_close: refused" "enclave warning HSM_CLOSE_WARN" "FAIL end of trace: no life-cycle close"
 
 for flag in strict monotonic; do
 	t="$TMP_ROOT/import-$flag.jsonl"
