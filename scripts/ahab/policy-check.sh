@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # policy-check.sh <container.bin> <policy file> [<manifest>]: checks a signed AHAB image against the manifest and the KEY=VALUE policy file; any difference, missing field or unaccounted non-zero byte fails.
-# Policy keys: SRK_TABLE_HASH, USED_SRK_ID, SRK_REVOKE_MASK, FUSE_VERSION_MIN, NXP_CONTAINER_SHA256, NXP_SRK_TABLE_HASH, NXP_USED_SRK_ID, NXP_SRK_REVOKE_MASK, NXP_FUSE_VERSION, <NAME>_IMAGE_SHA256, <NAME>_LOAD_ADDRESS, <NAME>_ENTRY_POINT.
+# Policy keys: SRK_TABLE_HASH, USED_SRK_ID, SRK_REVOKE_MASK, FUSE_VERSION_MIN, SW_VERSION_MIN, NXP_CONTAINER_SHA256, NXP_SRK_TABLE_HASH, NXP_USED_SRK_ID, NXP_SRK_REVOKE_MASK, NXP_FUSE_VERSION, NXP_SW_VERSION, <NAME>_IMAGE_SHA256, <NAME>_LOAD_ADDRESS, <NAME>_ENTRY_POINT.
 # Never touches a board, fuse or key; exit 0 "policy: OK" or 1 "policy: FAILED".
 set -euo pipefail
 
@@ -28,8 +28,8 @@ bin=$(realpath "$bin")
 num() { # <text> <max>
 	local d
 	# Bash arithmetic is signed 64-bit, so range is settled on the string
-	# first: leading zeros are stripped and anything longer than 4 digits
-	# (far above every field maximum) is rejected before any $(( )).
+	# first: leading zeros are stripped and anything longer than 4 hex or
+	# 5 decimal digits (above every field maximum) is rejected before any $(( )).
 	if [[ "$1" =~ ^0[xX]([0-9a-fA-F]+)$ ]]; then
 		d=${BASH_REMATCH[1]}
 		d=${d#"${d%%[!0]*}"}
@@ -38,7 +38,7 @@ num() { # <text> <max>
 	elif [[ "$1" =~ ^[0-9]+$ ]]; then
 		d=$1
 		d=${d#"${d%%[!0]*}"}
-		[ ${#d} -le 4 ] || return 1
+		[ ${#d} -le 5 ] || return 1
 		d=$((10#${d:-0}))
 	else
 		return 1
@@ -47,10 +47,11 @@ num() { # <text> <max>
 	echo "$d"
 }
 
-# Field ranges: used_srk_id 0..3, srk_revoke_mask 0..0xF, fuse_version 0..255.
+# Field ranges: used_srk_id 0..3, srk_revoke_mask 0..0xF, fuse_version 0..255, sw_version 0..65535 (16-bit field).
 MAX_ID=3
 MAX_MASK=15
 MAX_FUSE=255
+MAX_SW=65535
 
 # trim <text>: prints <text> without leading and trailing whitespace.
 trim() {
@@ -69,8 +70,8 @@ while IFS= read -r line || [ -n "$line" ]; do
 	k=$(trim "${line%%=*}")
 	v=$(trim "${line#*=}")
 	case "$k" in
-	SRK_TABLE_HASH | USED_SRK_ID | SRK_REVOKE_MASK | FUSE_VERSION_MIN) ;;
-	NXP_CONTAINER_SHA256 | NXP_SRK_TABLE_HASH | NXP_USED_SRK_ID | NXP_SRK_REVOKE_MASK | NXP_FUSE_VERSION) ;;
+	SRK_TABLE_HASH | USED_SRK_ID | SRK_REVOKE_MASK | FUSE_VERSION_MIN | SW_VERSION_MIN) ;;
+	NXP_CONTAINER_SHA256 | NXP_SRK_TABLE_HASH | NXP_USED_SRK_ID | NXP_SRK_REVOKE_MASK | NXP_FUSE_VERSION | NXP_SW_VERSION) ;;
 	[A-Z0-9_]*_IMAGE_SHA256 | [A-Z0-9_]*_LOAD_ADDRESS | [A-Z0-9_]*_ENTRY_POINT) ;;
 	*) fail "unknown policy key: $k" ;;
 	esac
@@ -78,21 +79,23 @@ while IFS= read -r line || [ -n "$line" ]; do
 	[ -n "$v" ] || fail "empty value for policy key: $k"
 	pol[$k]=$v
 done <"$policy"
-for k in SRK_TABLE_HASH USED_SRK_ID SRK_REVOKE_MASK FUSE_VERSION_MIN; do
+for k in SRK_TABLE_HASH USED_SRK_ID SRK_REVOKE_MASK FUSE_VERSION_MIN SW_VERSION_MIN; do
 	[ -n "${pol[$k]+x}" ] || fail "missing policy key: $k"
 done
 [[ "${pol[SRK_TABLE_HASH]}" =~ ^[0-9a-fA-F]+$ ]] || fail "SRK_TABLE_HASH is not hex"
 num "${pol[USED_SRK_ID]}" "$MAX_ID" >/dev/null || fail "USED_SRK_ID is not an integer in 0..$MAX_ID"
 num "${pol[SRK_REVOKE_MASK]}" "$MAX_MASK" >/dev/null || fail "SRK_REVOKE_MASK is not hex or an integer in 0..$MAX_MASK (0xF)"
 num "${pol[FUSE_VERSION_MIN]}" "$MAX_FUSE" >/dev/null || fail "FUSE_VERSION_MIN is not an integer in 0..$MAX_FUSE"
+num "${pol[SW_VERSION_MIN]}" "$MAX_SW" >/dev/null || fail "SW_VERSION_MIN is not an integer in 0..$MAX_SW"
 # The vendor record for the nxp container: mandatory and compared exactly.
-for k in NXP_SRK_TABLE_HASH NXP_USED_SRK_ID NXP_SRK_REVOKE_MASK NXP_FUSE_VERSION; do
+for k in NXP_SRK_TABLE_HASH NXP_USED_SRK_ID NXP_SRK_REVOKE_MASK NXP_FUSE_VERSION NXP_SW_VERSION; do
 	[ -n "${pol[$k]+x}" ] || fail "missing policy key: $k"
 done
 [[ "${pol[NXP_SRK_TABLE_HASH]}" =~ ^[0-9a-fA-F]+$ ]] || fail "NXP_SRK_TABLE_HASH is not hex"
 num "${pol[NXP_USED_SRK_ID]}" "$MAX_ID" >/dev/null || fail "NXP_USED_SRK_ID is not an integer in 0..$MAX_ID"
 num "${pol[NXP_SRK_REVOKE_MASK]}" "$MAX_MASK" >/dev/null || fail "NXP_SRK_REVOKE_MASK is not hex or an integer in 0..$MAX_MASK (0xF)"
 num "${pol[NXP_FUSE_VERSION]}" "$MAX_FUSE" >/dev/null || fail "NXP_FUSE_VERSION is not an integer in 0..$MAX_FUSE"
+num "${pol[NXP_SW_VERSION]}" "$MAX_SW" >/dev/null || fail "NXP_SW_VERSION is not an integer in 0..$MAX_SW"
 nxp_pin=${pol[NXP_CONTAINER_SHA256]:-${NXP_CONTAINER_SHA256:-}}
 
 # --- The container, through the pinned SPSDK.
@@ -113,7 +116,7 @@ for k in "${!pol[@]}"; do
 	case "$k" in *_IMAGE_SHA256 | *_LOAD_ADDRESS | *_ENTRY_POINT) printf '%s=%s\n' "$k" "${pol[$k]}" >>"$work/extras" ;; esac
 done
 
-# Account for every container against the manifest; output "I <text>" lines and one "R <index> <role> <used_srk_id> <revoke mask> <fuse_version> <srk table hash>" record per container.
+# Account for every container against the manifest; output "I <text>" lines and one "R <index> <role> <used_srk_id> <revoke mask> <fuse_version> <sw_version> <srk table hash>" record per container.
 pcfg=$work/parsed/parsed_config.yaml
 [ -f "$pcfg" ] || fail "nxpimage ahab parse wrote no parsed_config.yaml"
 records=$("$venv/bin/python" -I -c '
@@ -257,18 +260,19 @@ for pos, ((role, members), w) in enumerate(zip(groups, want)):
         print("I position %d oem image entries OK" % pos)
     for k, c in members:
         h = c.signature_block.srk_assets.compute_srk_hash().hex().upper()
-        print("R %d %s %d %d %d %s" % (k, role, int(str(c.flag_used_srk_id), 0), int(str(c.flag_srk_revoke_mask), 0), int(str(c.fuse_version), 0), h))
+        print("R %d %s %d %d %d %d %s" % (k, role, int(str(c.flag_used_srk_id), 0), int(str(c.flag_srk_revoke_mask), 0), int(str(c.fuse_version), 0), int(str(c.sw_version), 0), h))
 ' "$FAMILY" "$REVISION" "$bin" "$manifest" "$work/parsed" "$nxp_pin" "$work/extras" 2>"$work/inspect.log") ||
 	{ tail -n 3 "$work/inspect.log" >&2; fail "the image does not satisfy the container manifest $manifest"; }
 
-declare -a r_role=() r_id=() r_mask=() r_fuse=() r_hash=()
+declare -a r_role=() r_id=() r_mask=() r_fuse=() r_sw=() r_hash=()
 count=0
 n_oem=0
-while IFS=' ' read -r t a b c d e f; do
+while IFS=' ' read -r t rest; do
 	case "$t" in
-	I) echo "policy: $a $b $c $d $e $f" ;;
+	I) echo "policy: $rest" ;;
 	R)
-		r_role[a]=$b r_id[a]=$c r_mask[a]=$d r_fuse[a]=$e r_hash[a]=$f
+		IFS=' ' read -r a b c d e g f <<<"$rest"
+		r_role[a]=$b r_id[a]=$c r_mask[a]=$d r_fuse[a]=$e r_sw[a]=$g r_hash[a]=$f
 		count=$((count + 1))
 		[ "$b" != oem ] || n_oem=$((n_oem + 1))
 		;;
@@ -308,7 +312,7 @@ report() { # <label> <ok 0|1> <container> <policy>
 echo "policy: $count container(s) to check"
 # cmp_role <index> <suffix> <hash> <id> <mask> <min> <label prefix>: the four values.
 cmp_role() {
-	local i=$1 sfx=$2 ph=${3^^} pid pmask pmin pre=$7 r
+	local i=$1 sfx=$2 ph=${3^^} pid pmask pmin psw pre=$8 r
 	[ "${r_hash[$i]}" = "$ph" ] && r=0 || r=1
 	report "${pre}srk_table_hash$sfx" "$r" "${r_hash[$i]}" "$ph"
 	pid=$(num "$4" "$MAX_ID")
@@ -318,20 +322,28 @@ cmp_role() {
 	[ "${r_mask[$i]}" -eq "$pmask" ] && r=0 || r=1
 	report "${pre}srk_revoke_mask$sfx" "$r" "${r_mask[$i]}" "$pmask"
 	pmin=$(num "$6" "$MAX_FUSE")
-	if [ "$7" = nxp_ ]; then
+	psw=$(num "$7" "$MAX_SW")
+	if [ "$pre" = nxp_ ]; then
 		[ "${r_fuse[$i]}" -eq "$pmin" ] && r=0 || r=1
 		report "${pre}fuse_version$sfx" "$r" "${r_fuse[$i]}" "$pmin"
 	else
 		[ "${r_fuse[$i]}" -ge "$pmin" ] && r=0 || r=1
 		report "${pre}fuse_version$sfx" "$r" "${r_fuse[$i]}" ">= $pmin"
 	fi
+	if [ "$pre" = nxp_ ]; then
+		[ "${r_sw[$i]}" -eq "$psw" ] && r=0 || r=1
+		report "${pre}sw_version$sfx" "$r" "${r_sw[$i]}" "$psw"
+	else
+		[ "${r_sw[$i]}" -ge "$psw" ] && r=0 || r=1
+		report "${pre}sw_version$sfx" "$r" "${r_sw[$i]}" ">= $psw"
+	fi
 }
 for ((i = 0; i < count; i++)); do
 	[ "$count" -eq 1 ] && sfx= || sfx=" [container $i]"
 	if [ "${r_role[$i]}" = oem ]; then
-		cmp_role "$i" "$sfx" "${pol[SRK_TABLE_HASH]}" "${pol[USED_SRK_ID]}" "${pol[SRK_REVOKE_MASK]}" "${pol[FUSE_VERSION_MIN]}" ""
+		cmp_role "$i" "$sfx" "${pol[SRK_TABLE_HASH]}" "${pol[USED_SRK_ID]}" "${pol[SRK_REVOKE_MASK]}" "${pol[FUSE_VERSION_MIN]}" "${pol[SW_VERSION_MIN]}" ""
 	else
-		cmp_role "$i" "$sfx" "${pol[NXP_SRK_TABLE_HASH]}" "${pol[NXP_USED_SRK_ID]}" "${pol[NXP_SRK_REVOKE_MASK]}" "${pol[NXP_FUSE_VERSION]}" "nxp_"
+		cmp_role "$i" "$sfx" "${pol[NXP_SRK_TABLE_HASH]}" "${pol[NXP_USED_SRK_ID]}" "${pol[NXP_SRK_REVOKE_MASK]}" "${pol[NXP_FUSE_VERSION]}" "${pol[NXP_SW_VERSION]}" "nxp_"
 	fi
 done
 
