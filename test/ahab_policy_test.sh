@@ -167,7 +167,7 @@ from spsdk.utils.family import FamilyRevision
 d = open(sys.argv[1], "rb").read()
 o = AHABImage.find_offset_of_ahab(d, True)
 c = AHABImage.parse(d[o:], FamilyRevision("mimx9596", "b0")).ahab_containers[0]
-print(c.signature_block.srk_assets.compute_srk_hash().hex().upper(), int(str(c.flag_used_srk_id), 0), int(str(c.flag_srk_revoke_mask), 0), int(str(c.fuse_version), 0))
+print(c.signature_block.srk_assets.compute_srk_hash().hex().upper(), int(str(c.flag_used_srk_id), 0), int(str(c.flag_srk_revoke_mask), 0), int(str(c.fuse_version), 0), int(str(c.sw_version), 0))
 ' "$1"
 }
 read -r A55_SHA A55_LOAD _ <<<"$(imgrec "$bin")"
@@ -175,7 +175,7 @@ M7_SHA=$A55_SHA M7_LOAD=0x00000000 M7_ENTRY=0x303C0000
 mkman "$TMP_ROOT/single.yaml" a55
 
 # mkpol <file> <hash> <id> <mask> <min>: a complete policy file with a placeholder vendor record unless a test sets it.
-VREC=(NXP_SRK_TABLE_HASH=00 NXP_USED_SRK_ID=0 NXP_SRK_REVOKE_MASK=0 NXP_FUSE_VERSION=0)
+VREC=(NXP_SRK_TABLE_HASH=00 NXP_USED_SRK_ID=0 NXP_SRK_REVOKE_MASK=0 NXP_FUSE_VERSION=0 NXP_SW_VERSION=0)
 mkpol() {
 	{
 		echo "# test policy, written from the container's own values"
@@ -184,6 +184,7 @@ mkpol() {
 		echo "USED_SRK_ID=$3"
 		echo "SRK_REVOKE_MASK=$4"
 		echo "FUSE_VERSION_MIN=$5"
+		echo "SW_VERSION_MIN=${6:-0}"
 		printf '%s\n' "${VREC[@]}"
 	} >"$1"
 }
@@ -347,7 +348,7 @@ ymlc() {
 	echo "      used_srk_id: 0"
 	echo "      srk_revoke_mask: '0x00'"
 	echo "      fuse_version: $1"
-	echo "      sw_version: 0"
+	echo "      sw_version: ${7:-0}"
 	echo "      signer: type=file;file_path=srk$2.pem"
 	echo "      images:"
 	echo "        - image_path: ${5:-payload.bin}"
@@ -368,7 +369,7 @@ ymlc() {
 # mkbin_export <name> <container spec>...: the nxpimage export itself, into
 # $pki/<name>.d (its log in $pki/<name>.log).
 mkbin_export() {
-	local name=$1 spec sf sb ss sk sp sl
+	local name=$1 spec sf sb ss sk sp sl sv
 	shift
 	mkdir "$pki/$name.d"
 	cp "$pki"/*.pem "$pki"/payload.bin "$pki"/payload2.bin "$pki/$name.d/"
@@ -380,8 +381,8 @@ mkbin_export() {
 		echo "output: $name.bin"
 		echo "containers:"
 		for spec in "$@"; do
-			IFS=: read -r sf sb ss sk sp sl <<<"$spec"
-			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}"
+			IFS=: read -r sf sb ss sk sp sl sv <<<"$spec"
+			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}" "${sv:-0}"
 		done
 	} >"$pki/$name.d/c.yaml"
 	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1
@@ -503,11 +504,11 @@ mixpol() {
 	local rec
 	if [ -n "${4:-}" ]; then
 		read -r -a rec <<<"$(nxprec "$pki/$4.bin")"
-		VREC=("NXP_SRK_TABLE_HASH=${rec[0]}" "NXP_USED_SRK_ID=${rec[1]}" "NXP_SRK_REVOKE_MASK=${rec[2]}" "NXP_FUSE_VERSION=${rec[3]}")
+		VREC=("NXP_SRK_TABLE_HASH=${rec[0]}" "NXP_USED_SRK_ID=${rec[1]}" "NXP_SRK_REVOKE_MASK=${rec[2]}" "NXP_FUSE_VERSION=${rec[3]}" "NXP_SW_VERSION=${rec[4]}")
 	fi
 	mkpol "$1" "$2" 0 0 0
 	echo "NXP_CONTAINER_SHA256=$3" >>"$1"
-	VREC=(NXP_SRK_TABLE_HASH=00 NXP_USED_SRK_ID=0 NXP_SRK_REVOKE_MASK=0 NXP_FUSE_VERSION=0)
+	VREC=(NXP_SRK_TABLE_HASH=00 NXP_USED_SRK_ID=0 NXP_SRK_REVOKE_MASK=0 NXP_FUSE_VERSION=0 NXP_SW_VERSION=0)
 }
 # dropkey <src> <dst> <KEY>: <src> without the line for KEY.
 dropkey() {
