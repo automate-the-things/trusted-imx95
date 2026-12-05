@@ -524,7 +524,7 @@ double (`ele_hsm_fake.c`) follows the same source: a sign leaves `signature_size
 ## The image recipe
 
 `platform-image/recipes-security/secure-key-handling/trusted-imx95-ele-client_1.0.bb` builds `ele_client` from this
-directory's sources (a `file://` source, no fetch) against the image's own `imx-secure-enclave`, compiles
+directory's sources (a local file source, no fetch) against the image's own `imx-secure-enclave`, compiles
 `ele_hsm_consts_check.c` before the link so that a library whose constants differ fails the build, and installs the
 binary to `${sbindir}` only: no unit, no access rule, no storage directory, and no variable of the library's recipe.
 Its source list is the client link line of `scripts/ele-lib-build.sh`. It is opt-in: no image recipe names it, and a
