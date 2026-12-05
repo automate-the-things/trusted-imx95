@@ -15,7 +15,7 @@ This survey answers three questions for the row:
    and which of those choices belong to go-xkms rather than to this repository?
 
 Only public sources were used: NXP's public GitHub repository named in §2. The NXP documents that
-[SPEC.md](../SPEC.md) cites from the private reference set (RM00284, AN14861) were not used for this
+[SPEC.md](../SPEC.md) cites from the private reference set (RM00284 Rev. 4.5, AN14861) were not used for this
 survey, and the ones SPEC.md listed as missing at survey time (IMX95RM, the i.MX 95 Security Reference
 Manual) were not sought. IMX95RM Rev. 7 has since been held (2026-11-30); the Security Reference Manual is
 still missing. Where SPEC.md relies on them, this file says so and does not restate them. Every statement is a summary in our own words, cited as
@@ -79,7 +79,7 @@ still missing. Where SPEC.md relies on them, this file says so and does not rest
   operation acknowledged with only one flag is not rollback-protected. A counter read is a
   diagnostic only and is never evidence of a commit.
 - This agrees with the row's statement in [SPEC.md](../SPEC.md) (`secure-key-handling`), which cites
-  RM00284 §2.4.2.
+  RM00284 Rev. 4.5 §2.4.2.
 
 ### 3.4 How a key store is bound to its caller
 

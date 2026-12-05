@@ -7,7 +7,7 @@
 
 [SPEC.md](../SPEC.md)'s `secure-key-handling` row says the board's keys are generated and kept in the EdgeLock secure enclave (ELE), and are used through the enclave's HSM API. It leaves open which side calls that API: the Cortex-A55 Linux side or the Cortex-M7.
 This survey covers what public sources say about that API on the i.MX 95: the software that calls it, where each piece runs, and what each choice brings with it. It ends with questions for the owner.
-It does not replace RM00284 (the ELE API reference SPEC.md cites). It runs no fuse, life-cycle or provisioning step, and it scripts none.
+It does not replace RM00284 Rev. 4.5 (the ELE API reference SPEC.md cites). It runs no fuse, life-cycle or provisioning step, and it scripts none.
 
 ## 2. Sources surveyed
 
@@ -28,7 +28,7 @@ What could not be read:
 - S1's PDF API references (`doc/ele_hsm_api_document.pdf`, `doc/hsm_api_document.pdf`) could not be rendered: the survey has no PDF tool.
 - Issue #51 could not be read: the survey's `gh` is not authenticated. This survey works from the survey brief and SPEC.md.
 - lore.kernel.org answered HTTP 403, so the status of any ELE driver series posted to the Linux mailing lists is unknown.
-- RM00284 and the other NXP documents SPEC.md cites are in the private reference set, not public. This survey cites them only through SPEC.md.
+- RM00284 Rev. 4.5 and the other NXP documents SPEC.md cites are in the private reference set, not public. This survey cites them only through SPEC.md.
 
 ## 3. The user-space library: imx-secure-enclave
 
@@ -61,7 +61,7 @@ Surveyed at tag `lf-6.18.37-2.1.0` [S1]. The library's own version file gives li
   - blobs and root-KEK export;
   - a "generic crypto" set (`hsm_gc_*`).
 - What each file does on the i.MX 95, and which messages the i.MX 95 firmware accepts, was **not confirmed** from the code. The survey may not read code outside the repository, and the PDF API reference (`doc/ele_hsm_api_document.pdf`) could not be rendered in the survey.
-- The `hsm_gc_*` files are present in the library. SPEC.md records that the Generic Crypto APIs are not available on the i.MX 95 (RM00284 §3.45). The library therefore builds calls that the i.MX 95 firmware is expected to reject; check this before relying on them.
+- The `hsm_gc_*` files are present in the library. SPEC.md records that the Generic Crypto APIs are not available on the i.MX 95 (RM00284 Rev. 4.5 §3.45). The library therefore builds calls that the i.MX 95 firmware is expected to reject; check this before relying on them.
 - The library ships a test program (`test/hsm/hsm_test.c`) and a performance test (`test/hsm/hsm_perf_test.c`) [S1 directory listing].
 
 ### 3.3 Persistent key storage: the NVM manager
@@ -71,7 +71,7 @@ Surveyed at tag `lf-6.18.37-2.1.0` [S1]. The library's own version file gives li
 - The shipped systemd unit starts `nvm_daemon` as root, early, ordered before the initrd root filesystem targets [S1 `src/common/nvm/nvm_daemon.service`].
 - What this means for this row:
   - the key store's persistence depends on the Linux root filesystem and on a root daemon there. Whoever writes or rolls back `/etc/ele/` can delete the key store or replay an old one;
-  - SPEC.md records that the monotonic counter, advanced by strict operations, is the enclave's defence against replay (RM00284 §2.4.2). That defence holds only if the caller fails closed: past the store's update cap, or with no counter split written, the enclave accepts strict operations with a warning and no counter advance, so the caller must reject counter warnings and require the enclave's acknowledgement of both the strict-operation flag and the monotonic-counter flag for the same operation; a counter check is only a diagnostic ([monotonic-counter-survey.md](monotonic-counter-survey.md) §3.1, §4). This survey did not confirm how the daemon and the counter interact;
+  - SPEC.md records that the monotonic counter, advanced by strict operations, is the enclave's defence against replay (RM00284 Rev. 4.5 §2.4.2). That defence holds only if the caller fails closed: past the store's update cap, or with no counter split written, the enclave accepts strict operations with a warning and no counter advance, so the caller must reject counter warnings and require the enclave's acknowledgement of both the strict-operation flag and the monotonic-counter flag for the same operation; a counter check is only a diagnostic ([monotonic-counter-survey.md](monotonic-counter-survey.md) §3.1, §4). This survey did not confirm how the daemon and the counter interact;
   - if the blobs are lost, the keys in them are likely lost too. This is an inference: the sources read do not say whether the enclave can rebuild a key store.
 
 ### 3.4 Silicon revision matters
@@ -141,7 +141,7 @@ The M7 side may give better isolation from Linux, which the `hsm-self-defence` r
 ## 7. Unconfirmed
 
 1. The ioctl interface and device nodes of S2's driver (`se_ioctl.h` was not read).
-2. Which S1 operations the i.MX 95 firmware accepts, per revision. The PDF API reference could not be rendered; RM00284 §3.45 (via SPEC.md) excludes the Generic Crypto APIs.
+2. Which S1 operations the i.MX 95 firmware accepts, per revision. The PDF API reference could not be rendered; RM00284 Rev. 4.5 §3.45 (via SPEC.md) excludes the Generic Crypto APIs.
 3. The i.MX 95 revision on the FRDM-IMX95-PRO (A1, B1 or later), and so whether opaque-key signature verification works on it (§3.4).
 4. Whether the Cortex-M7 can reach the enclave's messaging unit, and through which unit.
 5. How the NVM daemon's blob storage and the enclave's monotonic counter work together against a rolled-back `/etc/ele/`.
@@ -170,10 +170,10 @@ The M7 side may give better isolation from Linux, which the `hsm-self-defence` r
    *Recommendation:* (a), pinned by tag and commit, with an update procedure for later.
 4. **Where does the key-store blob storage live, and how is rollback handled?**
    - (a) The default, `/etc/ele/` on the root filesystem.
-   - (b) A dedicated partition, with every key-store update made as a strict operation, meant to advance the monotonic counter (RM00284 §2.4.2, via SPEC.md); whether it did must be checked, as the recommendation below says.
-   - (c) Something else that RM00284 recommends.
+   - (b) A dedicated partition, with every key-store update made as a strict operation, meant to advance the monotonic counter (RM00284 Rev. 4.5 §2.4.2, via SPEC.md); whether it did must be checked, as the recommendation below says.
+   - (c) Something else that RM00284 Rev. 4.5 recommends.
 
-   *Recommendation:* (b) as the starting design, on a fail-closed condition. The strict flag alone does not guarantee that the counter advanced. Past the store's update cap, or with no counter split written, the enclave accepts updates with only a warning ([monotonic-counter-survey.md](monotonic-counter-survey.md) §3.1). The caller must reject every counter warning and require the enclave's acknowledgement of both the strict-operation flag and the monotonic-counter flag for the same update before it treats an update as committed. The rollback interaction is unconfirmed (§7 item 5) and needs RM00284 to settle.
+   *Recommendation:* (b) as the starting design, on a fail-closed condition. The strict flag alone does not guarantee that the counter advanced. Past the store's update cap, or with no counter split written, the enclave accepts updates with only a warning ([monotonic-counter-survey.md](monotonic-counter-survey.md) §3.1). The caller must reject every counter warning and require the enclave's acknowledgement of both the strict-operation flag and the monotonic-counter flag for the same update before it treats an update as committed. The rollback interaction is unconfirmed (§7 item 5) and needs RM00284 Rev. 4.5 to settle.
 5. **Which i.MX 95 silicon revision is the target?**
    - (a) Confirm the board's revision and support only that one.
    - (b) Support A1 and B1.
@@ -183,13 +183,13 @@ The M7 side may give better isolation from Linux, which the `hsm-self-defence` r
    - (a) No, they are excluded.
    - (b) Yes.
 
-   *Recommendation:* (a). RM00284 §3.45 (via SPEC.md) says they are not available on the i.MX 95.
+   *Recommendation:* (a). RM00284 Rev. 4.5 §3.45 (via SPEC.md) says they are not available on the i.MX 95.
 7. **Does OP-TEE keep using the enclave for its HUK and RNG beside the Linux-side caller?**
    - (a) Yes.
    - (b) No, OP-TEE takes them elsewhere.
    - (c) Defer until the secure-world row is decided.
 
    *Recommendation:* (c). The sources read do not show whether the two can share the enclave safely (§7 item 6).
-8. **May the survey obtain the missing documents?** The i.MX 95 edition or section of RM00284 that lists the HSM API messages per revision, the i.MX 95 Security Reference Manual for the messaging-unit assignment (IMX95RM Rev. 7 is now held), and a rendered copy of S1's API reference.
+8. **May the survey obtain the missing documents?** The i.MX 95 edition or section of RM00284 Rev. 4.5 that lists the HSM API messages per revision, the i.MX 95 Security Reference Manual for the messaging-unit assignment (IMX95RM Rev. 7 is now held), and a rendered copy of S1's API reference.
 
    *Recommendation:* yes. Items 1–5 of §7 depend on them.

@@ -19,9 +19,9 @@ not show that the i.MX 95 enclave firmware accepts the request.** This survey ma
 difference wherever it matters. The library's own test suite (S6) is a stronger hint, because
 it chooses which tests to run on each SoC and silicon revision. It is still not a datasheet.
 
-The enclave reference manual that docs/SPEC.md cites (RM00284) and the i.MX 95 Security
+The enclave reference manual that docs/SPEC.md cites (RM00284 Rev. 4.5) and the i.MX 95 Security
 Reference Manual are not public, and this survey did not read them. Claims that would need
-them are marked *not confirmed in public sources*. Since 2026-11-30 the owner holds RM00284
+them are marked *not confirmed in public sources*. Since 2026-11-30 the owner holds RM00284 Rev. 4.5
 Rev. 4.5 and IMX95RM Rev. 7; the Security Reference Manual is still missing.
 
 ## 2. Sources surveyed
@@ -88,7 +88,7 @@ held in the enclave (an "opaque key") instead of passing the public key in (S6).
 S1 offers SHA-224, SHA-256, SHA-384, SHA-512 and SM3. It has no stand-alone SHA-3 hash.
 SHA3-256, SHA3-512 and SHAKE256 appear only as pre-hash choices inside the ML-DSA schemes
 (section 5). docs/SPEC.md records that the Generic Crypto APIs are not available on the
-i.MX 95 (RM00284 §3.45, not public). Whether the stand-alone hash service is available on
+i.MX 95 (RM00284 Rev. 4.5 §3.45, not public). Whether the stand-alone hash service is available on
 the i.MX 95: *not confirmed in public sources*.
 
 ### 3.5 Random numbers
@@ -182,7 +182,7 @@ needs Go Cryptographic Module v1.26.0 or later (S9). If device-side ML-KEM is ev
 5. The DRBG construction and entropy rating of the enclave's random-number service.
 6. Any certification of the i.MX 95 enclave (FIPS 140-3, Common Criteria, SESIP, PSA). None
    was found in S7 or S8.
-7. RM00284 and the i.MX 95 Security Reference Manual are not public. The SPEC claims that
+7. RM00284 Rev. 4.5 and the i.MX 95 Security Reference Manual are not public. The SPEC claims that
    cite them were not checked against this survey. RM00284 Rev. 4.5 and IMX95RM Rev. 7 have
    been held since 2026-11-30 and can be used for that check; the Security Reference Manual
    is still missing.
@@ -228,7 +228,7 @@ needs Go Cryptographic Module v1.26.0 or later (S9). If device-side ML-KEM is ev
 7. **Key import versus the oem-key-provisioning row.** The README says the HSM Key Import
    API is not supported on the i.MX 95 (S2). The oem-key-provisioning row in docs/SPEC.md
    plans an import of a wrapped key.
-   Options: (a) the owner confirms from RM00284 that the OEM import path is a different
+   Options: (a) the owner confirms from RM00284 Rev. 4.5 that the OEM import path is a different
    enclave service; (b) the row is revised to generate keys in the enclave only.
    Recommendation: no recommendation. Public sources cannot settle it.
 8. **Certification.** No FIPS 140-3 or Common Criteria certificate was found for the
