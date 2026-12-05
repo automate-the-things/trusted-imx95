@@ -75,6 +75,7 @@ if revert a "$pat_a" 'e='; then
 fi
 
 # B: no space-safe handling.
+# shellcheck disable=SC2016
 if revert b "$pat_b" 'e=$$f'; then
 	mkrepo "$tmp/rev_b" "$tmp/b.mk"
 	out=$(out_of "$tmp/rev_b")
