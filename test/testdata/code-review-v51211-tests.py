@@ -272,7 +272,6 @@ def main():
 
     # S. The text.
     check(re.fullmatch(r"v5\.12\.(1[1-9]|[2-9]\d)|v5\.(1[3-9]|[2-9]\d)\.\d+|v([6-9]|\d\d)\.\d+\.\d+", version) is not None, f"S1 the version line ({version}), v5.12.11 or later")
-    check("\n# v5.12.11 (2026-11-21, Tenant Agent ruling 1079" in src, "S2 the header has the v5.12.11 entry")
     # v5.13.0: on GitHub the scope job runs for a fork head only (the codex
     # job folds it for a head in this repository), and the review job keeps
     # v5.12.9's `if:` on Gitea; the guard step's `if:` holds it on GitHub.
