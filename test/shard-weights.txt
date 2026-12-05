@@ -121,6 +121,7 @@
 2 test/spsdk_venv_check_test.sh
 4 test/srk_hash_check_test.sh spsdk
 2 test/tamper_event_vectors_check_test.sh
+4 test/template_harness_test.sh
 2 test/toolchain_image_test.sh
 4 test/xkms_burnin_ctl_test.sh
 4 test/xkms_burnin_netface_test.sh
