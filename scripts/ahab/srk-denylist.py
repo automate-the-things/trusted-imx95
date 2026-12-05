@@ -50,11 +50,32 @@ def load(path=LIST):
     return out
 
 
-def denied_hash(value, denylist):
-    """The note of a deny-listed SRK table hash, or None."""
+def normalise_hash(value):
+    """An SRK table hash as 128 upper-case hex digits.
+
+    Leading and trailing whitespace and one optional 0x/0X prefix are removed;
+    anything else that is not exactly 128 hex digits (a ':'-split fuse-word
+    form, inner spaces, a short or long value, a non-string) raises ValueError,
+    so a malformed hash is refused rather than looked up and passed.
+    """
     if not isinstance(value, str):
-        return None
-    return denylist["srk-table-hash"].get("".join(value.split()).upper())
+        raise ValueError("an SRK table hash must be a string of 128 hex digits")
+    text = value.strip()
+    if text[:2] in ("0x", "0X"):
+        text = text[2:]
+    want = KINDS["srk-table-hash"]
+    if len(text) != want or any(c not in "0123456789abcdefABCDEF" for c in text):
+        raise ValueError(f"an SRK table hash must be exactly {want} hex digits (an optional 0x prefix aside)")
+    return text.upper()
+
+
+def denied_hash(value, denylist):
+    """The note of a deny-listed SRK table hash, or None.
+
+    Raises ValueError when value is not exactly 128 hex digits (normalise_hash):
+    callers refuse it.
+    """
+    return denylist["srk-table-hash"].get(normalise_hash(value))
 
 
 def spki_sha256(pem):
@@ -89,9 +110,13 @@ def check(argv):
         return 2
     refused = []
     if srk_hash is not None:
-        note = denied_hash(srk_hash, denylist)
-        if note is not None:
-            refused.append(f"SRK table hash {srk_hash} is deny-listed ({note})")
+        try:
+            note = denied_hash(srk_hash, denylist)
+        except ValueError as err:
+            refused.append(f"SRK table hash {srk_hash!r} is malformed: {err}")
+        else:
+            if note is not None:
+                refused.append(f"SRK table hash {srk_hash} is deny-listed ({note})")
     for path in argv:
         try:
             with open(path, "rb") as fh:
