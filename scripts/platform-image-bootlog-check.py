@@ -269,6 +269,9 @@ def check(lines, route, release, release_from, legit, root_names, fsuuid, tolera
                 if e.group(3) == "r/w":
                     fails.append(f"stage root: {root_dev} is mounted r/w")
                 break
+        if root_dev is None:
+            stages.append("NOTE stage root: no ext4 mount line in the 20 lines before 'VFS: Mounted root'; "
+                          "the root filesystem UUID and r/w cross-check is skipped")
         for k in range(j + 1, len(boot)):
             e = EXT4_REMOUNT_RE.search(boot[k])
             if e and (root_dev is None or e.group(1) == root_dev) and re.search(r"\br/w\b|\brw\b", e.group(2)):

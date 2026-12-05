@@ -28,7 +28,12 @@ boot that stops early names the last stage it reached:
    partition label, filesystem label, partition UUID or filesystem UUID).
 3. **root**: on the media route, the kernel mounts the root read-only, the ext4
    mount just before it is the root partition's filesystem (when the kernel
-   prints its UUID) and nothing re-mounts it read-write. On the RAM route the
+   prints its UUID) and nothing re-mounts it read-write. The ext4 mount line is
+   looked for in the 20 lines before `VFS: Mounted root`; when there is none,
+   the check prints `NOTE stage root: no ext4 mount line ...` and skips the
+   filesystem UUID and r/w cross-check, with no change to the pass or fail.
+   When the log holds more than one boot, a `NOTE <n> kernel starts` line says
+   that only the last is checked. On the RAM route the
    kernel runs `/init` from the initramfs and mounts no block root.
 4. **systemd**: systemd starts in system mode.
 5. **multi-user**: systemd reaches the multi-user target.

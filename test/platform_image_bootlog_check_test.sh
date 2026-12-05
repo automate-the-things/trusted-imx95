@@ -120,6 +120,20 @@ other_uuid=$(printf '%s' "$fsuuid" | tr 0-7 1-8)
 run_chk --log "$T/other-fs.log" --out "$T/out" --route media
 check other-filesystem 1 "the root filesystem $other_uuid on mmcblk1p2 is not the root partition's"
 
+# With no ext4 mount line in the 20 lines before 'VFS: Mounted root', the
+# root's UUID and r/w cross-check is skipped with a NOTE; the boot still passes.
+{
+	part_kernel
+	part_cmdline
+	printf '%s\r\n' '[    2.401000] VFS: Mounted root (ext4 filesystem) readonly on device 179:98.' \
+		'[    2.410000] Run /sbin/init as init process'
+	part_systemd
+	part_multiuser
+} >"$T/no-ext4.log"
+run_chk --log "$T/no-ext4.log" --out "$T/out" --route media
+check no-ext4-mount-note 0 "NOTE stage root: no ext4 mount line in the 20 lines before 'VFS: Mounted root'" \
+	'STAGE root: ext4 readonly' 'PASS (route media)'
+
 # 5. A kernel release other than the build's fails.
 { part_kernel "6.6.52-other"; part_cmdline; part_root; part_systemd; part_multiuser; } >"$T/rel.log"
 run_chk --log "$T/rel.log" --out "$T/out" --route media
@@ -214,6 +228,12 @@ run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/media.log" OUT="$T/o
 check make-pass 0 'PASS (route media)'
 run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/rel.log" OUT="$T/out" ROUTE=media
 check make-fail nonzero 'FAIL stage kernel'
+# With no ROUTE the target checks the media route (ROUTE ?= media): a media
+# log passes on it, and a RAM log fails on the media root stage.
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/media.log" OUT="$T/out"
+check make-default-route-media 0 'STAGE root: ext4 readonly on mmcblk1p2' 'PASS (route media)'
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/ram.log" OUT="$T/out"
+check make-default-route-ram-log nonzero "FAIL stage root: no 'VFS: Mounted root' line" 'FAIL (route media)'
 run make -s -C "$ROOT" platform-image-bootlog-check OUT="$T/out"
 check make-no-log nonzero 'set LOG='
 
