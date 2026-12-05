@@ -167,7 +167,7 @@ refused "a posting step with one more list read than POST_S counts" \
 refused "an api_all that reads past API_PAGES pages" \
 	's.replace("if [ -n \"${API_PAGES:-}\" ] && [ \"$page\" -gt \"$API_PAGES\" ]; then", "if false; then", 1)'
 refused "a posting step that reads its lists with no page cap" \
-	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          if [ \"$NOCODE\" = true ]; then", "\n          if [ \"$NOCODE\" = true ]; then", 1)'
+	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          # v5.15.0 (owner ruling: Codex reviews every PR)", "\n          # v5.15.0 (owner ruling: Codex reviews every PR)", 1)'
 refused "a confirm step that reads its lists with no page cap" \
 	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          pr=$(api GET", "\n          pr=$(api GET", 1)'
 refused "an error report that stops on a comment list past its pages" \
@@ -175,7 +175,7 @@ refused "an error report that stops on a comment list past its pages" \
 refused "a re-arm call bounded by 60 s, not API_TRY_S" \
 	's.replace("--max-time \"$API_TRY_S\" -o \"$WORK/arm.json\"", "--max-time 60 -o \"$WORK/arm.json\"", 1)'
 refused "a cleanup step with no timeout" \
-	's.replace("      - name: Shred codex\x27s per-job login\n        if: always()\n        # FINAL_LOCAL_S (lib.sh), in minutes.\n        timeout-minutes: 1\n", "      - name: Shred codex\x27s per-job login\n        if: always()\n", 1)'
+	's.replace("      - name: Shred codex\x27s per-job login\n        if: always()\n        timeout-minutes: 1\n", "      - name: Shred codex\x27s per-job login\n        if: always()\n", 1)'
 refused "a review job whose timeout-minutes is not JOB_BUDGET's" \
 	's.replace("    timeout-minutes: 110\n", "    timeout-minutes: 75\n", 1)'
 refused "a preparation that takes a PR with more reviews than the finalization reads" \

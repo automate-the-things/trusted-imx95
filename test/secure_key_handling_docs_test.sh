@@ -42,4 +42,21 @@ done
 expect "architecture.md no longer proposes decision 241 as pending" \
 	test "${arch/"Proposed SPEC change, pending owner approval"/}" == "$arch"
 
+# Every cite of RM00284 in the detail docs and the client sources names its
+# revision: "RM00284 Rev. 4.5". A bare "RM00284 §", "RM00284," or "RM00284. "
+# is a cite without it.
+bare_cites() {
+	local f n=0 line
+	for f in "$ROOT"/docs/secure-key-handling/*.md "$ROOT"/secure-key-handling/client/*.[ch]; do
+		while IFS= read -r line; do
+			if [[ "$line" =~ RM00284(\ §|,|\.(\ |$)) ]]; then
+				echo "$f: $line"
+				n=$((n + 1))
+			fi
+		done <"$f"
+	done
+	return $((n > 0))
+}
+expect "every RM00284 cite in secure-key-handling names Rev. 4.5" bare_cites
+
 finish

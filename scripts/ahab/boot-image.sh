@@ -18,7 +18,9 @@
 #       "verify: FAILED" and exit 1.
 #
 # The build generates four ECDSA P-384 test SRKs in a mktemp -d directory
-# outside the clone, signs three OEM containers (boot-image.yaml), runs
+# outside the clone, refuses to sign when a key of the SRK table or its hash is
+# on scripts/ahab/srk-denylist.txt (the public test SRKs of okp-fixed-keys.py;
+# no override), signs three OEM containers (boot-image.yaml), runs
 # nxpimage ahab verify on the image and checks that each of the three
 # containers authenticates, that the payloads nxpimage ahab parse extracts are
 # the inputs byte for byte, runs scripts/ahab/policy-check.sh on the whole image
@@ -144,6 +146,12 @@ for i in 0 1 2 3; do
 		{ cat "$work/keygen.log" >&2; die "nxpcrypto key generate failed for srk$i"; }
 	[ -s "$work/srk$i.pub" ] || die "nxpcrypto wrote no srk$i.pub"
 done
+# Before anything is signed: no key of the SRK table and not the table hash may
+# be a public test SRK (scripts/ahab/srk-denylist.txt, the keys
+# okp-fixed-keys.py derives from a public label). There is no override.
+srk_hash=$(cd "$work" && "$py" -I "$here/srk-hash.py" boot-image.yaml) || die "srk-hash.py failed"
+"$py" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||
+	{ cat "$work/denylist.log" >&2; die "the SRK table holds a deny-listed public test SRK: nothing signed"; }
 
 (cd "$work" && "$nxpimage" ahab export -c boot-image.yaml) >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage ahab export failed"; }
@@ -255,8 +263,8 @@ fi
 # 2c. The same image read byte by byte, without SPSDK, against the IMX95RM Rev. 7
 # container layout and the profile's named known deviations (rm-layout-check.py,
 # boot-image-rm-profile.txt; docs/boot-container/boot-image.md "Layout check"). The
-# expected SRK table hash is what srk-hash.py prints for this configuration.
-srk_hash=$(cd "$work" && "$py" -I "$here/srk-hash.py" boot-image.yaml) || die "srk-hash.py failed"
+# expected SRK table hash is what srk-hash.py printed for this configuration
+# before signing (the deny-list step).
 if ! python3 -I "$here/rm-layout-check.py" "$image" --profile "$here/boot-image-rm-profile.txt" \
 	--srk-hash "$srk_hash" >"$work/rm-layout.log" 2>&1; then
 	while IFS= read -r l; do [[ "$l" != FAIL* ]] || echo "$l" >&2; done <"$work/rm-layout.log"
