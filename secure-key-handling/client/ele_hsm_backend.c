@@ -6,6 +6,7 @@
  * at the pinned commit; ele_hsm_consts_check.c asserts their values.
  */
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -116,7 +117,7 @@ static bool fill_ack(hsm_err_t err, uint32_t sent, bool split, struct ele_ack *a
  * session, open the key store with the nonce, do the operation, close
  * everything, write this fixed-size result to the parent, _exit. The parent
  * holds no session or key-store handle and calls the vendor library never. */
-enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL };
+enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL, OP_ATTEST };
 
 struct op_req {
 	enum op_kind kind;
@@ -125,6 +126,8 @@ struct op_req {
 	uint32_t key_id;
 	const uint8_t *msg;
 	size_t msg_len;
+	uint8_t challenge[ELE_ATTEST_CHALLENGE_V2];	/* attest */
+	uint16_t challenge_len;
 };
 
 struct op_res {
@@ -133,6 +136,9 @@ struct op_res {
 	uint32_t sig_len;	/* sign: the length the library reported */
 	uint8_t strict_acked, counter_warning, counter_acked, split_configured;
 	uint8_t sig[ELE_SIG_LEN];
+	uint16_t att_info_len, att_sig_len;	/* attest */
+	uint8_t att_info[ELE_ATTEST_INFO_MAX];
+	uint8_t att_sig[ELE_ATTEST_SIG_LEN];
 };
 
 static int run_op(struct ele_hsm_ctx *c, const struct op_req *rq, struct op_res *out);
@@ -360,6 +366,42 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, str
 	}
 }
 
+/* The attestation call, in the operation's child, on an open session. The
+ * library allocates every output buffer of a successful call; they are copied
+ * (the information buffer and the signature only) and freed here. After an
+ * error the library may have freed some of them already without clearing the
+ * pointers, so nothing is freed: the child exits right after. */
+static void op_attest(hsm_hdl_t sess, const struct op_req *rq, struct op_res *res)
+{
+	op_dev_attest_args_t a;
+	uint8_t ch[ELE_ATTEST_CHALLENGE_V2];
+
+	if (rq->challenge_len != ELE_ATTEST_CHALLENGE_V1 && rq->challenge_len != ELE_ATTEST_CHALLENGE_V2)
+		return;
+	memset(&a, 0, sizeof(a));
+	memcpy(ch, rq->challenge, rq->challenge_len);
+	a.nounce = ch;
+	a.nounce_sz = rq->challenge_len;
+	if (hsm_dev_attest(sess, &a) != HSM_NO_ERROR)
+		return;
+	if (a.info_buf && a.signature && a.info_buf_sz > 0 && a.info_buf_sz <= ELE_ATTEST_INFO_MAX &&
+	    a.sign_sz == ELE_ATTEST_SIG_LEN) {
+		memcpy(res->att_info, a.info_buf, a.info_buf_sz);
+		memcpy(res->att_sig, a.signature, ELE_ATTEST_SIG_LEN);
+		res->att_info_len = a.info_buf_sz;
+		res->att_sig_len = ELE_ATTEST_SIG_LEN;
+		res->status = 0;
+	}
+	free(a.uid);
+	free(a.sha_rom_patch);
+	free(a.sha_fw);
+	free(a.rsp_nounce);
+	free(a.info_buf);
+	free(a.signature);
+	free(a.oem_srkh);
+	free(a.oem_pqc_srkh);
+}
+
 /* The whole operation, in the child: session, key store, service, operation,
  * close all, then the fixed-size result to the parent and _exit(). The child
  * owns the only live copy of the credential after the fork: it is
@@ -415,6 +457,15 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 	if (hsm_open_session(&sa, &sess) != HSM_NO_ERROR) {
 		ele_secure_zero(&nonce, sizeof(nonce));
 		scrub_stack();
+		goto out;
+	}
+	/* An attestation needs the session only: the key-store nonce it was sent
+	 * (zero, see ele_hsm_attest) is dropped and no store is opened. */
+	if (rq->kind == OP_ATTEST) {
+		ele_secure_zero(&nonce, sizeof(nonce));
+		scrub_stack();
+		op_attest(sess, rq, &res);
+		(void)hsm_close_session(sess);
 		goto out;
 	}
 	/* An update needs the counter split from the device, read before the
@@ -650,4 +701,40 @@ void ele_hsm_close(struct ele_hsm_ctx *c)
 	if (c->nonce)
 		ele_secure_zero(c->nonce, sizeof(*c->nonce));
 	memset(c, 0, sizeof(*c));
+}
+
+int ele_hsm_attest(const uint8_t *challenge, size_t challenge_len, struct ele_attest_resp *out)
+{
+	struct ele_hsm_ctx c;
+	struct op_req rq;
+	struct op_res r;
+	uint32_t none = 0;	/* no credential: the child drops it unused */
+	int rc;
+
+	if (!out)
+		return -1;
+	memset(out, 0, sizeof(*out));
+	if (!challenge || (challenge_len != ELE_ATTEST_CHALLENGE_V1 && challenge_len != ELE_ATTEST_CHALLENGE_V2))
+		return -1;
+	memset(&c, 0, sizeof(c));
+	c.nonce = &none;
+	c.open = true;
+	memset(&rq, 0, sizeof(rq));
+	rq.kind = OP_ATTEST;
+	memcpy(rq.challenge, challenge, challenge_len);
+	rq.challenge_len = (uint16_t)challenge_len;
+	memset(&r, 0, sizeof(r));
+	rc = run_op(&c, &rq, &r);
+	/* The parent checks the child's lengths again before it copies. */
+	if (rc != 0 || r.att_info_len == 0 || r.att_info_len > ELE_ATTEST_INFO_MAX ||
+	    r.att_sig_len != ELE_ATTEST_SIG_LEN) {
+		ele_secure_zero(&r, sizeof(r));
+		return -1;
+	}
+	memcpy(out->info, r.att_info, r.att_info_len);
+	memcpy(out->sig, r.att_sig, ELE_ATTEST_SIG_LEN);
+	out->info_len = r.att_info_len;
+	out->sig_len = ELE_ATTEST_SIG_LEN;
+	ele_secure_zero(&r, sizeof(r));
+	return 0;
 }

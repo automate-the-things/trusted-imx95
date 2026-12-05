@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL };
+enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL, ELE_CLI_ATTEST };
 
 struct ele_cli_cmd {
 	bool split_confirmed;	/* --split-confirmed: the caller confirmed the counter split on the device */
@@ -21,6 +21,10 @@ struct ele_cli_cmd {
 	enum ele_cli_op op;
 	uint32_t key_id;
 	int msg_fd; /* sign: the message is read from this descriptor */
+	/* attest (no store, no nonce): the challenge, 4 or 16 bytes, given as
+	 * 8 or 32 hex digits; it is public, so it may come from argv. */
+	uint8_t challenge[16];
+	size_t challenge_len;
 };
 
 /* Decimal digits, or 0x and hex digits. No sign, no space, no trailing
