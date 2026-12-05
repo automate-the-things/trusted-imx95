@@ -54,3 +54,12 @@ IMA_WRITE_POLICY=n
 IMA_APPRAISE=n
 IMA_ARCH_POLICY=n
 EVM=n
+# xkmsd node (issue #24), set by xkmsd-node.cfg.
+# The enclave driver that registers hsm0_ch0 and the drivers of the two 1 GbE
+# ports, built in (docs/plans/24.md S1). The offline test checks the lines
+# between this comment and the end marker against xkmsd-node.cfg, both ways.
+IMX_SEC_ENCLAVE=y
+NXP_ENETC4=y
+NXP_NETC_BLK_CTRL=y
+FSL_ENETC_MDIO=y
+# End of the xkmsd node section.
