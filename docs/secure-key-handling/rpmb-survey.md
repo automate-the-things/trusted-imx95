@@ -228,7 +228,7 @@ stays for the life of that chip [S1].
   under `/etc/ele/`. Its Linux storage layer opens and syncs plain files; it
   has no RPMB or MMC code [S13]. The SPEC row records that
   the enclave protects its key store from rollback with its own monotonic
-  counter (RM00284 §2.4.2, a non-public NXP document). If that holds, RPMB
+  counter (RM00284 Rev. 4.5 §2.4.2, a non-public NXP document). If that holds, RPMB
   adds nothing to the key store's rollback protection, and the key store does
   not need it. This could not be confirmed from a public source (§8).
 - **Where RPMB would still help.** State that lives in OP-TEE, not in the
@@ -315,7 +315,7 @@ rate is not set here, so the budget is **not confirmed**.
    closed life cycles. OP-TEE says secure SoCs generally do this [S1]; no
    public NXP source read here says so for the i.MX 95 enclave.
 4. The enclave's own anti-rollback mechanism for its key store: from the SPEC
-   row (RM00284), not from a public source.
+   row (RM00284 Rev. 4.5), not from a public source.
 5. NXP's Yocto recipes (`meta-imx`) and U-Boot fork (`uboot-imx`,
    `lf_v2026.04`): not read, so NXP's shipped defaults for `CFG_RPMB_FS`,
    `CONFIG_SUPPORT_EMMC_RPMB` and tee-supplicant on the i.MX 95 are

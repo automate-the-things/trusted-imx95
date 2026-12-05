@@ -25,7 +25,7 @@ Only public sources were used: NXP's GitHub repositories and upstream project so
 | S5 | JEDEC JESD84-B51, Embedded MultiMediaCard (e•MMC) Electrical Standard 5.1 | 5.1 | https://www.jedec.org/standards-documents/docs/jesd84-b51 (**not reached**: the page needs a login) |
 | S6 | NXP `imx-optee-os` (`core/arch/arm/plat-imx/conf.mk`, `core/drivers/crypto/ele/ele.c`) | tag `lf-6.18.37-2.1.0` | https://github.com/nxp-imx/imx-optee-os |
 
-`lf-6.18.37-2.1.0` was the newest NXP Linux BSP release tag in these repositories when this survey was written. The repository's private references (RM00284, AN14861, AN14471) were not used as sources. Where [SPEC.md](../SPEC.md) already cites them, this survey only points to SPEC.md.
+`lf-6.18.37-2.1.0` was the newest NXP Linux BSP release tag in these repositories when this survey was written. The repository's private references (RM00284 Rev. 4.5, AN14861, AN14471) were not used as sources. Where [SPEC.md](../SPEC.md) already cites them, this survey only points to SPEC.md.
 
 ## 3. Counters available on the i.MX 95
 
@@ -46,7 +46,7 @@ Source: [S1] `imx-secure-enclave` at tag `lf-6.18.37-2.1.0`.
 | `hsm_dev_mono_counter()` | Splits the counter fuse words between the ELE HSM, the V2X HSM and V2X SHE. The split can be written **once per device**, and all the words must be allocated. If no split is written, counter operations return a warning and give **no rollback protection**. An all-zero request reads the stored split back. | `include/hsm/internal/hsm_dev_mono_counter.h` |
 | `get_info` → `chip_monotonic_counter` | Reads back a 16-bit chip counter value | `include/common/get_info.h` |
 
-The ELE platform's message map sends the mono-counter request to the enclave ROM (`MT_SAB_DEV_MONO_COUNTER := ${ROM}` in `src/plat/ele/sab_msg.def`). The SECO and "prime" platforms mark it as not supported. So on ELE parts the call goes to ROM firmware. The i.MX 95 is an ELE part: [S6] builds its ELE driver for `mx95`. In the repository's private references, RM00284 §3.24 covers this command; it was not used here.
+The ELE platform's message map sends the mono-counter request to the enclave ROM (`MT_SAB_DEV_MONO_COUNTER := ${ROM}` in `src/plat/ele/sab_msg.def`). The SECO and "prime" platforms mark it as not supported. So on ELE parts the call goes to ROM firmware. The i.MX 95 is an ELE part: [S6] builds its ELE driver for `mx95`. In the repository's private references, RM00284 Rev. 4.5 §3.24 covers this command; it was not used here.
 
 **Wear limit.** The counter is limited by the number of fuse bits. The library says this plainly and tells callers to batch several updates under one strict operation. The only number it gives is about 1620 updates for the i.MX 8QXP B0 ([S1] `mainpage.h`). **No public figure for the i.MX 95** was found: neither the number of counter fuse words nor the bits per word. The library's test (`test/common/test_dev_mono_counter.c`) uses splits that add up to two different totals, so the total can't be worked out from it either.
 
