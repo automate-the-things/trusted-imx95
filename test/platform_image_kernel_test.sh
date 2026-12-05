@@ -24,10 +24,26 @@ FTPM_REQ=()
 ftpmfrag=$kdir/files/ftpm.cfg
 IMA_REQ=()
 imafrag=$kdir/files/ima.cfg
+# The xkmsd node's section (issue #24): every line between its two marker
+# comments belongs to xkmsd-node.cfg.
+XKMSD_REQ=()
+xkmsdfrag=$kdir/files/xkmsd-node.cfg
+xkmsd_begin='# xkmsd node (issue #24), set by xkmsd-node.cfg.'
+xkmsd_end='# End of the xkmsd node section.'
+xsec=0 xbegins=0 xends=0
 while IFS= read -r l || [ -n "$l" ]; do
+	case $l in
+	"$xkmsd_begin") xsec=1 xbegins=$((xbegins + 1)) && continue ;;
+	"$xkmsd_end") xsec=0 xends=$((xends + 1)) && continue ;;
+	esac
 	case $l in '' | '#'*) continue ;; esac
+	if [ "$xsec" -eq 1 ]; then
+		XKMSD_REQ+=("$l")
+		continue
+	fi
 	# The firmware TPM symbols belong to ftpm.cfg, the IMA ones (issue #284) to
-	# ima.cfg, the rest to hardening.cfg.
+	# ima.cfg, the xkmsd node's (issue #24) to xkmsd-node.cfg, the rest to
+	# hardening.cfg.
 	case $l in
 	TCG_TPM=* | TCG_FTPM_TEE=*) FTPM_REQ+=("$l") ;;
 	INTEGRITY=* | IMA=* | IMA_*=* | EVM=* | CRYPTO_SHA256=*) IMA_REQ+=("$l") ;;
@@ -239,5 +255,49 @@ while IFS= read -r -d '' f; do
 	live "$f" 'ima_appraise' && { appraise_arg=1; echo "ima_appraise in $f"; }
 done < <(find "$ROOT/platform-image" -type f -print0)
 expect "no ima_appraise boot argument in the image layer" test "$appraise_arg" -eq 0
+
+# The xkmsd node (issue #24, docs/plans/24.md S1): xkmsd-node.cfg builds in the
+# driver that registers hsm0_ch0 and the drivers the two 1 GbE ports need. Its
+# section of the required table and the fragment must agree both ways, and
+# every symbol is built in (=y): module support is off (hardening.cfg).
+expect "the required table has one xkmsd node section" test "$xbegins" -eq 1 -a "$xends" -eq 1 -a "$xsec" -eq 0
+expect "the xkmsd node section names the enclave and the port symbols" test "${#XKMSD_REQ[@]}" -ge 4
+xkmsdcheck() {
+	local f=$1 kv s v rc=0 n=0
+	local -A want=()
+	[ -f "$f" ] || { echo "missing: $f"; return 1; }
+	for kv in "${XKMSD_REQ[@]}"; do
+		want[${kv%%=*}]=${kv#*=}
+		[ "${kv#*=}" = y ] || { echo "not built in: $kv"; rc=1; }
+		v=$(value_of "$f" "${kv%%=*}" || echo missing)
+		[ "$v" = "${kv#*=}" ] || { echo "required ${kv%%=*}: want ${kv#*=}, got $v"; rc=1; }
+	done
+	while read -r s v; do
+		[ "$s" = BAD ] && { echo "malformed: $v"; rc=1; continue; }
+		n=$((n + 1))
+		[ -n "${want[$s]+x}" ] || { echo "not in the xkmsd node section: $s=$v"; rc=1; }
+	done < <(symbols "$f")
+	[ "$n" -eq "${#XKMSD_REQ[@]}" ] || { echo "symbol count: fragment $n, section ${#XKMSD_REQ[@]}"; rc=1; }
+	return "$rc"
+}
+expect "xkmsd-node.cfg exists" test -f "$xkmsdfrag"
+expect "the bbappend names xkmsd-node.cfg" live "$bbappend" 'SRC_URI[[:space:]]*\+=.*file://xkmsd-node\.cfg'
+run xkmsdcheck "$xkmsdfrag"
+check "positive: xkmsd-node.cfg agrees with the xkmsd node section" 0
+if [ -f "$xkmsdfrag" ]; then
+	cp "$xkmsdfrag" "$tmp/xkmsd-extra.cfg"
+	echo 'CONFIG_XKMSD_TEST_EXTRA=y' >>"$tmp/xkmsd-extra.cfg"
+	run xkmsdcheck "$tmp/xkmsd-extra.cfg"
+	check "negative: a symbol not in the xkmsd node section fails" nonzero "not in the xkmsd node section: XKMSD_TEST_EXTRA=y"
+	# One negative per symbol: a copy of the fragment without it fails.
+	for kv in "${XKMSD_REQ[@]}"; do
+		s=${kv%%=*}
+		while IFS= read -r l || [ -n "$l" ]; do
+			[ "$l" = "CONFIG_$s=y" ] || printf '%s\n' "$l"
+		done <"$xkmsdfrag" >"$tmp/xkmsd-no-$s.cfg"
+		run xkmsdcheck "$tmp/xkmsd-no-$s.cfg"
+		check "negative: xkmsd-node.cfg without $s fails" nonzero "required $s: want y, got missing"
+	done
+fi
 
 finish
