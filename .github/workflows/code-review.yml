@@ -1,4 +1,17 @@
-# code-review-template: v5.16.0 -- the code review in Gitea or GitHub CI for a pull request
+# code-review-template: v5.16.1 -- the code review in Gitea or GitHub CI for a pull request
+# v5.16.1 (2026-12-05, Tenant Agent order 13:34Z): THE FALLBACK FITS THE
+# MODEL SERVER'S CONTEXT. Every fallback review refused that day was refused
+# for size: the limits were written for a 64k-token context, and each of the
+# server's 8 slots now has 262144 tokens. FALLBACK_MAX_DIFF_BYTES is 196608
+# and FALLBACK_MAX_FILES_BYTES 16384; the refusal names the slot's context,
+# not 64k. A change over the limits still fails closed. The model-server
+# check is tried SERVE_TRIES (3) times, SERVE_WAIT (20) s apart, so a server
+# restart does not fail a running job. Changelog entries v1 to v5.12.18 that
+# no suite reads moved to README.md, keeping the file under GitHub's
+# workflow size limit (testdata/workflow-size-tests.py, ceiling 480,000
+# bytes). A copy takes the version line, the two limits, SERVE_TRIES and
+# SERVE_WAIT, fallback_fits' two messages and the server check. Tests:
+# testdata/code-review-v5161-tests.py.
 name: Code Review
 run-name: "Code Review: PR #${{ github.event.pull_request.number }} into ${{ github.event.pull_request.base.ref }} at ${{ github.event.pull_request.head.sha }}"
 
@@ -4898,8 +4911,21 @@ jobs:
       group: ${{ format('code-review-opencode-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) }}
       cancel-in-progress: false
     env:
-      FALLBACK_MAX_DIFF_BYTES: 81920
-      FALLBACK_MAX_FILES_BYTES: 8192
+      # v5.15.0 (security review of #210): THE FALLBACK READS THE WHOLE
+      # CHANGE OR REFUSES. v5.16.1 (Tenant Agent order 13:34Z 2026-12-05):
+      # each of the model server's 8 slots has a 262144-token context (a
+      # shared 524288). The prompt (rules, up to 32 KiB of PR title and
+      # body, the review prompt) and the review it writes need about 24k
+      # tokens; at a conservative 3 bytes a token for code, 192 KiB of diff
+      # and 16 KiB of path list take about 71k, which leaves room for the
+      # files the model opens. A larger change, or one with a binary file,
+      # fails the fallback closed: nothing is posted, no approval.
+      FALLBACK_MAX_DIFF_BYTES: 196608
+      FALLBACK_MAX_FILES_BYTES: 16384
+      # v5.16.1: the model-server check's bounded retry (three tries, 20 s
+      # apart), so a llama-server restart does not fail the job.
+      SERVE_TRIES: 3
+      SERVE_WAIT: 20
       REVIEWER: ${{ github.server_url != 'https://github.com' && 'opencode' || vars.CODEX_REVIEWER }}
       MODE: ${{ needs.review.result == 'failure' && needs.review.outputs.codex_unavailable == 'true' && github.server_url == 'https://github.com' && 'fallback' || 'prereview' }}
       CODEX_ROUND: ${{ needs.review.outputs.round }}
@@ -5130,9 +5156,9 @@ jobs:
               die "FALLBACK_MAX_DIFF_BYTES and FALLBACK_MAX_FILES_BYTES must be positive byte counts; failing closed, nothing is posted (v5.15.0)"
             d=$(stat -c %s "$1") && f=$(stat -c %s "$2") || die "cannot size the change for the fallback"
             [ "$d" -le "$FALLBACK_MAX_DIFF_BYTES" ] ||
-              die "the change is $d bytes of diff, over FALLBACK_MAX_DIFF_BYTES ($FALLBACK_MAX_DIFF_BYTES), more than the local model's 64k-token context reads whole; failing closed, nothing is posted (v5.15.0)"
+              die "the change is $d bytes of diff, over FALLBACK_MAX_DIFF_BYTES ($FALLBACK_MAX_DIFF_BYTES), the most one model slot's context reads whole with the prompt; failing closed, nothing is posted (v5.16.1)"
             [ "$f" -le "$FALLBACK_MAX_FILES_BYTES" ] ||
-              die "the change's path list is $f bytes, over FALLBACK_MAX_FILES_BYTES ($FALLBACK_MAX_FILES_BYTES); failing closed, nothing is posted (v5.15.0)"
+              die "the change's path list is $f bytes, over FALLBACK_MAX_FILES_BYTES ($FALLBACK_MAX_FILES_BYTES), the most one model slot's context reads whole with the prompt; failing closed, nothing is posted (v5.16.1)"
             ! grep -Eq '^(Binary files .* differ|GIT binary patch)$' "$1" ||
               die "the change has a binary file the diff does not show (a 'Binary files ... differ' line); the local model cannot read it whole, so failing closed, nothing is posted (v5.15.0)"
           }
@@ -5242,16 +5268,27 @@ jobs:
           # v5.15.0: Ollama lists its models at /api/tags; an OpenAI-compatible
           # server (llama-server, Infrastructure 12:46Z) at /v1/models, by the
           # alias it serves. Either one naming the model is enough.
-          served=""
-          if curl -sS --max-time 30 "${OLLAMA_URL%/}/api/tags" -o "$WORK/tags.json" 2>/dev/null &&
-            jq -e --arg m "$ROUTED_MODEL" 'any(.models[]?; .name == $m or .name == ($m + ":latest"))' "$WORK/tags.json" >/dev/null 2>&1; then
-            served=tags
-          elif curl -sS --max-time 30 "${OLLAMA_URL%/}/v1/models" -o "$WORK/models.json" 2>/dev/null &&
-            jq -e --arg m "$ROUTED_MODEL" 'any(.data[]?; .id == $m or .id == ($m + ":latest"))' "$WORK/models.json" >/dev/null 2>&1; then
-            served=v1
-          fi
+          # v5.16.1 (Tenant Agent order 13:34Z 2026-12-05): a llama-server
+          # restart must not fail a running job, so the check is tried
+          # SERVE_TRIES times, SERVE_WAIT seconds apart, and fails closed
+          # after the last try.
+          model_served() {
+            if curl -sS --max-time 30 "${OLLAMA_URL%/}/api/tags" -o "$WORK/tags.json" 2>/dev/null &&
+              jq -e --arg m "$ROUTED_MODEL" 'any(.models[]?; .name == $m or .name == ($m + ":latest"))' "$WORK/tags.json" >/dev/null 2>&1; then
+              served=tags
+            elif curl -sS --max-time 30 "${OLLAMA_URL%/}/v1/models" -o "$WORK/models.json" 2>/dev/null &&
+              jq -e --arg m "$ROUTED_MODEL" 'any(.data[]?; .id == $m or .id == ($m + ":latest"))' "$WORK/models.json" >/dev/null 2>&1; then
+              served=v1
+            fi
+          }
+          served="" try=1
+          while model_served; [ -z "$served" ] && [ "$try" -lt "$SERVE_TRIES" ]; do
+            echo "The model server does not serve $ROUTED_MODEL yet (try $try of $SERVE_TRIES); trying again in $SERVE_WAIT s."
+            sleep "$SERVE_WAIT"
+            try=$((try + 1))
+          done
           [ -n "$served" ] ||
-            die "the model server (OLLAMA_URL) does not answer or does not serve $ROUTED_MODEL at /api/tags or /v1/models: no $MODE review of $EVENT_SHA"
+            die "the model server (OLLAMA_URL) does not answer or does not serve $ROUTED_MODEL at /api/tags or /v1/models after $SERVE_TRIES tries $SERVE_WAIT s apart: no $MODE review of $EVENT_SHA (v5.16.1)"
           echo "draft=$(jq -r '.draft // false' <<<"$pr")" >> "$GITHUB_OUTPUT"
           echo "Reviewing $EVENT_SHA as $REVIEWER with $MODEL ($(opencode --version))."
 
