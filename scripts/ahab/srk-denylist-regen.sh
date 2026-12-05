@@ -22,7 +22,7 @@ die() {
 	exit 1
 }
 
-mode=write
+mode="write"
 case "${1:-}" in
 "") ;;
 --check) mode=check ;;
