@@ -668,6 +668,26 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	cli 0 attest "$ch" "$tmp/af/o" "$tmp/af/o"
 	check "attest with two equal paths is a usage error" 2 "usage"
 	no_hsm_call "attest with two equal paths"
+	# Two spellings of one file: a and ./a, a dot-dot path, a symlinked
+	# directory. Each is a usage error before any HSM call.
+	mkdir -p "$tmp/af/sub"
+	ln -sfn "$tmp/af" "$tmp/afl"
+	for pair in "$tmp/af/o $tmp/af/./o" "$tmp/af/o $tmp/af/sub/../o" "$tmp/af/o $tmp/afl/o" "$tmp/afl/o $tmp/af/o"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with two spellings of one file ($pair) is a usage error" 2 "same file" "usage"
+		no_hsm_call "attest with two spellings of one file ($pair)"
+	done
+	rm -f "$tmp/hsm.log"
+	rc=0
+	(cd "$tmp/af" && ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" attest "$ch" a ./a 3<&- 6<&-) >"$tmp/af.out" 2>&1 || rc=$?
+	[ "$rc" = 2 ] || fail "attest a ./a: exit $rc, want 2"
+	no_hsm_call "attest a ./a"
+	[ ! -e "$tmp/af/a" ] || fail "attest a ./a wrote a file"
+	# Distinct entries in one directory, one through the symlink, still work.
+	run "$tmp/ele_cli_ok" attest "$ch" "$tmp/afl/i2" "$tmp/af/s2"
+	check "attest with distinct paths through a symlinked directory" 0
+	rm -f "$tmp/af/i2" "$tmp/af/s2" "$tmp/afl"
 	cli 0 --raw attest "$ch" "$tmp/af/i" "$tmp/af/s"
 	check "--raw attest with paths is a usage error" 2 "usage"
 	no_hsm_call "--raw attest with paths"

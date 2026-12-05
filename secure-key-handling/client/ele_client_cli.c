@@ -9,6 +9,10 @@
  *   ele_client <store-id> <nonce-fd> del <key-id>
  * The nonce is a credential: read from the descriptor, never from argv.
  */
+/* realpath (XSI): the output-path check in attest. */
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
@@ -48,6 +52,42 @@ static int usage(void)
  * exclusively with mode 0600; on success tmp names it. Every write, the
  * fsync and the close are checked; on failure the temporary file is removed
  * and tmp is left empty. */
+/* Resolves path's directory entry: the real path of its parent directory
+ * and its last component. Returns -1 when the parent does not resolve. */
+static int resolve_entry(const char *path, char dir[PATH_MAX], const char **base)
+{
+	char parent[PATH_MAX];
+	const char *slash = strrchr(path, '/');
+	size_t n;
+
+	if (!slash) {
+		strcpy(parent, ".");
+		*base = path;
+	} else {
+		n = slash == path ? 1 : (size_t)(slash - path);
+		if (n >= sizeof(parent))
+			return -1;
+		memcpy(parent, path, n);
+		parent[n] = '\0';
+		*base = slash + 1;
+	}
+	return realpath(parent, dir) ? 0 : -1;
+}
+
+/* Whether two output paths name the same directory entry (out and ./out,
+ * or two paths through a symlinked directory): the second rename would
+ * replace the first file of the pair. Paths whose parent does not resolve
+ * are not compared here; writing to them fails later. */
+static int same_entry(const char *a, const char *b)
+{
+	char da[PATH_MAX], db[PATH_MAX];
+	const char *ba, *bb;
+
+	if (resolve_entry(a, da, &ba) != 0 || resolve_entry(b, db, &bb) != 0)
+		return 0;
+	return !strcmp(da, db) && !strcmp(ba, bb);
+}
+
 static int write_tmp(const char *target, const uint8_t *buf, size_t len, char tmp[PATH_MAX])
 {
 	const char *slash = strrchr(target, '/');
@@ -209,8 +249,15 @@ int main(int argc, char **argv)
 	if (ele_cli_parse(argc, argv, &cmd) != 0)
 		return usage();
 	/* Attestation opens no key store and reads no credential. */
-	if (cmd.op == ELE_CLI_ATTEST)
+	if (cmd.op == ELE_CLI_ATTEST) {
+		/* Two spellings of one file are equal paths: refused before
+		 * any HSM call, like two equal strings. */
+		if (cmd.info_out && same_entry(cmd.info_out, cmd.sig_out)) {
+			fprintf(stderr, "ele_client: <info-out> and <sig-out> name the same file\n");
+			return usage();
+		}
 		return attest(&cmd);
+	}
 	/* A generate on an unconfirmed counter split is refused here, before the
 	 * credential is read and before any HSM call. */
 	if (cmd.op == ELE_CLI_GEN && !cmd.split_confirmed) {
