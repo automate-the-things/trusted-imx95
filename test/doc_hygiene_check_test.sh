@@ -53,8 +53,11 @@ expect "a clean tree passes" 0 "doc-hygiene-check: OK" "$(fixture clean docs/a.m
 expect "a design note passes" 0 "OK" "$(fixture s-pass docs/sub/options.md 'Options compared.')"
 expect "a survey note fails" 1 "a survey note" "$(fixture s-fail "docs/sub/boot$survey" 'Notes.')"
 
-# Rule 2: process wording, outside docs/SPEC.md.
+# Rule 2: process wording, outside docs/SPEC.md and docs/plans/.
 expect "process wording in SPEC.md passes" 0 "OK" "$(fixture w-spec docs/SPEC.md "Decided by $ruling 1.")"
+expect "process wording in docs/plans/ passes" 0 "OK" "$(fixture w-plan docs/plans/365.md "This $lane wrote it.")"
+expect "the same word outside docs/plans/ fails" 1 "process wording: lane" "$(fixture w-noplan docs/planning.md "This $lane wrote it.")"
+expect "docs/plans/ still gets the host check" 1 "an IP address" "$(fixture w-plan-ip docs/plans/365.md "Connect to $net_ip.")"
 expect "a near word passes (plane, lanes)" 0 "OK" "$(fixture w-pass docs/b.md "The data plane and two PCIe ${lane}s.")"
 expect "the word ruling fails" 1 "process wording: ruling" "$(fixture w-ruling docs/b.md "Per $ruling 12.")"
 expect "a capitalised Ruling fails" 1 "process wording: ruling" "$(fixture w-ruling2 docs/b.md "R${ruling:1} 12 applies.")"
