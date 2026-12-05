@@ -88,12 +88,18 @@ def section_v(src):
           "V1 line 1 is v5.15.2 or later")
     head = src.split("\njobs:\n")[0]
     a, b = head.find("\n# v5.15.2 ("), head.find("\n# v5.15.1 (")
-    check(0 <= a < b, "V2 the v5.15.2 changelog entry comes before v5.15.1's")
-    entry = head[a:b]
-    check("#2518" in entry and "go-luks2 #548" in entry and "code-review-v5152-tests.py" in entry,
-          "V3 the entry names go-xkms #2518, go-luks2 #548 and this test file")
+    later = m is not None and tuple(int(x) for x in m.groups()) > (5, 15, 2)
+    if later and a < 0:
+        # A later template that no longer carries the v5.15.2 changelog
+        # entry in its header: the entry checks belong to v5.15.2 itself.
+        print("skip V2 V3 V5: a later template without the v5.15.2 entry")
+    else:
+        check(0 <= a < b, "V2 the v5.15.2 changelog entry comes before v5.15.1's")
+        entry = head[a:b]
+        check("#2518" in entry and "go-luks2 #548" in entry and "code-review-v5152-tests.py" in entry,
+              "V3 the entry names go-xkms #2518, go-luks2 #548 and this test file")
+        check(re.search(r"\bCA\b", entry) is None, "V5 the entry says Tenant Agent, never the abbreviation")
     check(re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", src) is None, "V4 the workflow holds no IP address")
-    check(re.search(r"\bCA\b", entry) is None, "V5 the entry says Tenant Agent, never the abbreviation")
 
 
 def section_j(src, v, ev):
