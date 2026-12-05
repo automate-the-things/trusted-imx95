@@ -122,7 +122,16 @@ echo "platform-image-parse: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV
 for t in $targets; do
 	# The debug image skips itself under rpmb (bb.parse.SkipRecipe): the production
 	# image is the one that parses, and bitbake has no datastore for the other.
+	# The skip is proved, not assumed: bitbake -e must fail with the recipe's own
+	# reason, so a recipe that stopped refusing rpmb fails the parse.
 	if [ "$t" = trusted-imx95-image-debug ] && [ "$effective_nv" = rpmb ]; then
+		if skip_out=$(bitbake -e "$t" 2>&1); then
+			die "$t parsed under TRUSTED_IMX95_FTPM_NV=rpmb: the recipe no longer skips itself (SkipRecipe regressed)"
+		fi
+		case $skip_out in
+		*"was skipped: the debug image is for development boards only"*) ;;
+		*) die "$t: bitbake -e failed under TRUSTED_IMX95_FTPM_NV=rpmb, but not with the recipe's 'was skipped' reason" ;;
+		esac
 		echo "platform-image-parse: $t skipped under TRUSTED_IMX95_FTPM_NV=rpmb (development boards only)"
 		continue
 	fi
