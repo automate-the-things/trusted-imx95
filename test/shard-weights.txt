@@ -70,6 +70,7 @@
 4 test/key_exchange_test.sh spsdk
 4 test/key_import_test.sh spsdk
 4 test/lint_coverage_test.sh
+2 test/lint_list_paths_test.sh
 1 test/okp_import_kat_test.sh spsdk
 1 test/okp_fixed_vectors_test.sh spsdk
 4 test/merge_queue_test.sh
