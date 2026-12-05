@@ -1508,9 +1508,9 @@ env:
   # extended regex: every file the build reads, that is the lock and its
   # directory, the script, the make target, the Dockerfile and pin file the
   # image comes from, the unit test, the fTPM NV selector the script reads
-  # (optee-ftpm-flags.inc and the fTPM TA recipe), and this workflow. Any
-  # doubt runs it.
-  SECURE_WORLD_PATTERN: '^(secure-world/|scripts/secure-world-build\.sh$|scripts/ftpm-nv-select\.sh$|scripts/tool-pins\.sh$|scripts/in-toolchain-image\.sh$|scripts/image-tag\.sh$|build/docker/devcontainer/Dockerfile$|test/secure_world_build_test\.sh$|platform-image/recipes-security/optee/optee-ftpm-flags\.inc$|platform-image/recipes-security/optee/optee-ftpm_4\.10\.0\.bb$|platform-image/conf/local\.conf\.template$|Makefile$|\.github/workflows/ci\.yml$)'
+  # (optee-ftpm-flags.inc and the fTPM TA recipe), the TF-A release set
+  # (imx-atf-flags.inc, #377), and this workflow. Any doubt runs it.
+  SECURE_WORLD_PATTERN: '^(secure-world/|scripts/secure-world-build\.sh$|scripts/ftpm-nv-select\.sh$|scripts/tool-pins\.sh$|scripts/in-toolchain-image\.sh$|scripts/image-tag\.sh$|build/docker/devcontainer/Dockerfile$|test/secure_world_build_test\.sh$|platform-image/recipes-security/optee/optee-ftpm-flags\.inc$|platform-image/recipes-security/optee/optee-ftpm_4\.10\.0\.bb$|platform-image/recipes-bsp/imx-atf/imx-atf-flags\.inc$|platform-image/conf/local\.conf\.template$|Makefile$|\.github/workflows/ci\.yml$)'
   # v1.26.1 (Tenant Agent m1128 (9)): the repository's releasability test, which
   # a docs-only PR still runs because make coverage skips on it. CUSTOMIZE: the
   # `go test` arguments, package and -run pattern (for example
