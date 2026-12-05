@@ -119,6 +119,21 @@ done
 
 "$nxpimage" --version 2>/dev/null
 cp "$here/boot-image.yaml" "$work/"
+# Before anything is signed: every container block sets fuse_version and
+# sw_version itself. nxpimage takes 0 for a missing one, which would put an
+# unintended anti-rollback version into a signed container.
+"$py" -I - "$work/boot-image.yaml" <<'PY' || die "boot-image.yaml: a container block lacks a version key, nothing signed"
+import sys, yaml
+conf = yaml.safe_load(open(sys.argv[1]))
+bad = 0
+for n, block in enumerate(conf.get("containers") or []):
+    c = (block or {}).get("container") or {}
+    for key in ("fuse_version", "sw_version"):
+        if key not in c:
+            print("boot-image.sh: container block %d of boot-image.yaml has no %s" % (n, key), file=sys.stderr)
+            bad = 1
+sys.exit(bad)
+PY
 for f in $PAYLOADS; do cp "$inputs/$f" "$work/$f"; done
 
 # Before anything is signed: every payload copied for signing must be the one
@@ -227,6 +242,7 @@ lines = [
     "USED_SRK_ID=0",
     "SRK_REVOKE_MASK=0",
     "FUSE_VERSION_MIN=0",
+    "SW_VERSION_MIN=0",
 ]
 for name, k, j, src in entries:
     c = img.ahab_containers[k]
@@ -242,7 +258,7 @@ for name, k, j, src in entries:
     lines.append("%s_ENTRY_POINT=0x%x" % (name, entry))
 # policy-check.sh needs the vendor record too: the image has no nxp container,
 # so these keys are inert placeholders of the right shape, not a value for any device.
-lines += ["NXP_SRK_TABLE_HASH=00", "NXP_USED_SRK_ID=0", "NXP_SRK_REVOKE_MASK=0", "NXP_FUSE_VERSION=0"]
+lines += ["NXP_SRK_TABLE_HASH=00", "NXP_USED_SRK_ID=0", "NXP_SRK_REVOKE_MASK=0", "NXP_FUSE_VERSION=0", "NXP_SW_VERSION=0"]
 open(policy, "w").write("\n".join(lines) + "\n")
 out = []
 for k, c in enumerate(img.ahab_containers):
