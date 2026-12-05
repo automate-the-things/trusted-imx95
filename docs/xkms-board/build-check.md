@@ -194,7 +194,7 @@ It does not prove:
 
 ## The real read
 
-Run on 2026-12-02 with `go version` exactly `go1.27.4` (`go_pin`) on a
+Run with `go version` exactly `go1.27.4` (`go_pin`) on a
 linux/amd64 build host. Neither the README's examples nor a manifest in this
 repository names a go-xkms commit, so the build used the tip of go-xkms
 `main` read with `git ls-remote`:
@@ -272,7 +272,7 @@ be present and distinct (`repro-gocache`). `xkmsd`, `xkmsctl` and any
 line is OK. A manifest it cannot parse is exit 2, as for one build. The
 binaries themselves are judged by the plain check of one build directory.
 
-Run on 2026-12-04 with `go version` exactly `go1.27.4` on a linux/amd64
+Run with `go version` exactly `go1.27.4` on a linux/amd64
 build host, the same commit as the real read above,
 `739da7b25db7fe9cc57945c134e8b801bd848d38`, as
 `XKMS_OUT=<temp dir> XKMSCTL_HOST=1 scripts/xkms/xkmsd-build.sh --repro 739da7b25db7fe9cc57945c134e8b801bd848d38`
@@ -284,8 +284,8 @@ build host, the same commit as the real read above,
 | `xkmsctl` | `fa9f00106cf27644646f4823713dd46a32d3dea25a75c1f0276486c6be51e51e` | `fa9f00106cf27644646f4823713dd46a32d3dea25a75c1f0276486c6be51e51e` |
 | `host/xkmsctl` | `8372918cd0cca770e383ec7d2d15c04b2471c5d750e6dd0010bbf10794745c9c` | `8372918cd0cca770e383ec7d2d15c04b2471c5d750e6dd0010bbf10794745c9c` |
 
-The three hashes are also those of the 2026-12-02 build above, taken on
-another day. The checker, run on the second build's directory, printed `19
+The three hashes are also those of the single build of the same commit and
+toolchain above, made in a separate run. The checker, run on the second build's directory, printed `19
 ok, 0 failed, 10 info, 0 unbound`. Nothing was deployed or run.
 - A real binary without section headers: only the fixture exercises the
   segment search.

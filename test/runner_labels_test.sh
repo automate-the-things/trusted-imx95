@@ -39,6 +39,12 @@ stepcmd() {
 	if [ ! -f "$work/.github/workflows/ci.yml" ] && [ -z "${NOSEED:-}" ]; then
 		cp "$ROOT/.github/workflows/ci.yml" "$work/.github/workflows/ci.yml"
 	fi
+	# ci-template v1.81: ci.yml calls the reusable failure-issue.yml, and the step
+	# refuses a caller whose callee is not in the checkout, so the callee goes beside it.
+	if [ -f "$work/.github/workflows/ci.yml" ] && [ -z "${NOSEED:-}" ] &&
+		[ ! -f "$work/.github/workflows/failure-issue.yml" ]; then
+		cp "$ROOT/.github/workflows/failure-issue.yml" "$work/.github/workflows/failure-issue.yml"
+	fi
 	run bash -c "cd '$work' && python3 -I step.py"
 }
 

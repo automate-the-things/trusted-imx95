@@ -43,7 +43,7 @@ git checkout --detach FETCH_HEAD
   library's tests and tools need OpenSSL and mbedTLS for the target and are not built). It fails closed on a
   mismatch and checks the output is AArch64. It needs the network and is not in CI.
 
-Vendor documentation is not copied here; the library's public headers are the interface, and RM00284 is cited by
+Vendor documentation is not copied here; the library's public headers are the interface, and RM00284 Rev. 4.5 is cited by
 section only.
 
 ## The client and its policy

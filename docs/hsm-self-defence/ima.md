@@ -183,16 +183,17 @@ that the list is what ran. A compromised kernel can still report a made-up
 list with the right hashes, and nothing anchors it (see
 [What IMA cannot show](#what-ima-cannot-show)).
 
-Source of the binary layout: the pinned linux-imx tree was not available to
-the lane that wrote the checker, so the layout is upstream's: the `ima-ng`
-and `ima-sig` fields from the kernel's IMA templates documentation
-(`Documentation/security/IMA-templates.rst`: `d-ng` is `<algo>:` then the
-digest, `n-ng` the path, `sig` the file signature) and the record framing of upstream
-`security/integrity/ima/ima_fs.c` (`ima_measurements_show`: PCR index, template
-digest, name length and name, data length and data; each field a length then
-its bytes; little-endian on the board). It has not been checked at the pinned
-revision: the first board run confirms it when the ASCII and binary copies
-give the same replay. The test
+Source of the binary layout: the pinned linux-imx tree, revision
+6e694eda40aabd6671fca82b5416dbd76beeebb9 (tag lf-6.18.37-2.1.0, the
+`kernel_commit` of `platform-image/manifest.lock`), checked file by file in
+[ima-log-layout.md](ima-log-layout.md): `ima_measurements_show` in
+`security/integrity/ima/ima_fs.c` writes the PCR index, the template digest
+in the file's bank (`sha1` for `binary_runtime_measurements`), the name
+length and name, the data length and data, each u32 little-endian on arm64;
+the `ima-ng` and `ima-sig` fields come from `ima_template_lib.c` (`d-ng` is
+`<algo>:` and a NUL then the digest, `n-ng` the path and a NUL, `sig` the
+file signature), each a u32 length then its bytes. The checker matches that
+layout. The test
 [`test/ima_log_check_test.sh`](../../test/ima_log_check_test.sh) holds a
 fixture written byte by byte from that description, with its template
 digests and PCR 10 value worked out by `sha1sum`, not by the checker.
