@@ -18,7 +18,9 @@
 #       "verify: FAILED" and exit 1.
 #
 # The build generates four ECDSA P-384 test SRKs in a mktemp -d directory
-# outside the clone, signs three OEM containers (boot-image.yaml), runs
+# outside the clone, refuses to sign when a key of the SRK table or its hash is
+# on scripts/ahab/srk-denylist.txt (the public test SRKs of okp-fixed-keys.py;
+# no override), signs three OEM containers (boot-image.yaml), runs
 # nxpimage ahab verify on the image and checks that each of the three
 # containers authenticates, that the payloads nxpimage ahab parse extracts are
 # the inputs byte for byte, runs scripts/ahab/policy-check.sh on the whole image
