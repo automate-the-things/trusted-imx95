@@ -132,3 +132,4 @@
 4 test/xkms_burnin_netface_test.sh
 4 test/xkms_burnin_tls_test.sh
 4 test/xkms_upgrade_test.sh
+2 test/ftpm_nv_select_test.sh
