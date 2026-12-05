@@ -177,14 +177,36 @@ class Sbom:
                 exprs.append(e)
         return exprs
 
-    def git_revisions(self):
-        """Every git commit a software_downloadLocation names."""
+    def git_revisions(self, pkg_id):
+        """Every git commit named by a software_downloadLocation of the
+        package's own source: the elements reachable from the package through
+        hasInput/hasOutput/generates relationships (its recipe's build and the
+        sources that build takes), never through the rootfs build, which links
+        every installed package."""
+        rootfs = set(self.rootfs_builds())
+        links = {}
+        for r in self.rels:
+            if r.get("relationshipType") not in ("hasInput", "hasOutput", "generates"):
+                continue
+            src = r.get("from")
+            for t in as_list(r.get("to")):
+                if isinstance(t, str) and isinstance(src, str):
+                    links.setdefault(src, set()).add(t)
+                    links.setdefault(t, set()).add(src)
+        seen = {pkg_id}
+        todo = [pkg_id]
         revs = set()
-        for o in self.by_id.values():
-            loc = o.get("software_downloadLocation")
+        while todo:
+            cur = todo.pop()
+            loc = self.by_id.get(cur, {}).get("software_downloadLocation")
             m = GIT_LOCATION.match(loc) if isinstance(loc, str) else None
             if m:
                 revs.add(m.group(1))
+            for n in links.get(cur, ()):
+                if n in seen or n in rootfs:
+                    continue
+                seen.add(n)
+                todo.append(n)
         return frozenset(revs)
 
 
@@ -200,7 +222,9 @@ def version_matches(manifest_ver, sbom_ver, git_revs=frozenset()):
     lib/bb/fetch2/__init__.py lines 849-868), AUTOINC then becoming the PR
     server's count, or 0 without one (package.bbclass line 271). That suffix
     is accepted only when every revision in it is the start of a git commit
-    the SBOM records (git_revs), so it cannot hide a different version."""
+    that package's own source records (git_revs, from
+    Sbom.git_revisions of the package), so it cannot hide a different version
+    and another package's commit does not count."""
     if not isinstance(sbom_ver, str) or not sbom_ver:
         return False
     if manifest_ver == sbom_ver:
@@ -240,7 +264,6 @@ def check_pair(manifest, sbom_path):
     for i, o in installed.items():
         by_name.setdefault(o.get("name"), []).append(i)
     any_name = {o.get("name") for o in sbom.of_type("software_Package")}
-    git_revs = sbom.git_revisions()
 
     if not sbom.rootfs_builds():
         emit("FAIL", "sbom-in-manifest",
@@ -269,7 +292,8 @@ def check_pair(manifest, sbom_path):
             emit("FAIL", "manifest-in-sbom",
                  "%s: %d installed SBOM records (versions %s), want one" % (name, len(ids), got))
             continue
-        hit = [i for i in ids if version_matches(ver, installed[i].get("software_packageVersion"), git_revs)]
+        hit = [i for i in ids if version_matches(ver, installed[i].get("software_packageVersion"),
+                                                 sbom.git_revisions(i))]
         if not hit:
             bad += 1
             got = ", ".join(sorted(str(installed[i].get("software_packageVersion")) for i in ids))

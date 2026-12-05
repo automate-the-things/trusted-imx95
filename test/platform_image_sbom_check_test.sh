@@ -21,7 +21,7 @@ command -v python3 >/dev/null || { fail "python3 present"; finish; }
 # hasInput (present, not installed); NO_ROOTFS=1 omits the build's hasOutput
 # to the rootfs, so the SBOM has no rootfs build.
 pair() {
-	local dir=$1 stem=$2 ns=https://example.invalid/spdxdocs/$2 spec n mv sv lic inputs=
+	local dir=$1 stem=$2 ns=https://example.invalid/spdxdocs/$2 spec n mv sv lic src inputs=
 	shift 2
 	mkdir -p "$dir"
 	: >"$dir/$stem.manifest"
@@ -30,14 +30,22 @@ pair() {
 		printf '{"@id":"_:C1","type":"CreationInfo","created":"2026-01-01T00:00:00Z"},'
 		printf '{"spdxId":"%s/sbom","type":"software_Sbom","rootElement":["%s/rootfs"],"creationInfo":"_:C1"},' "$ns" "$ns"
 		printf '{"spdxId":"%s/rootfs","type":"software_Package","name":"img","software_primaryPurpose":"archive","creationInfo":"_:C1"},' "$ns"
-		[ -z "${SRC_LOC:-}" ] ||
-			printf '{"spdxId":"%s/source/1","type":"software_Package","name":"src","software_downloadLocation":"%s","software_primaryPurpose":"source","creationInfo":"_:C1"},' "$ns" "$SRC_LOC"
 		printf '{"spdxId":"%s/build/rootfs","type":"build_Build","build_buildType":"https://example.invalid/bitbake/do_create_rootfs_spdx/rootfs","creationInfo":"_:C1"},' "$ns"
 		[ -n "${NO_ROOTFS:-}" ] ||
 			printf '{"spdxId":"%s/relationship/out","type":"LifecycleScopedRelationship","relationshipType":"hasOutput","scope":"build","from":"%s/build/rootfs","to":["%s/rootfs"],"creationInfo":"_:C1"},' "$ns" "$ns" "$ns"
 		for spec in "$@"; do
-			IFS='|' read -r id mv sv lic <<<"$spec"
+			src=
+			IFS='|' read -r id mv sv lic src <<<"$spec"
 			n=${id%@*}
+			# The package's own recipe build takes its source: the fifth field,
+			# else SRC_LOC for every package. Another package's source is not it.
+			src=${src:-${SRC_LOC:-}}
+			if [ -n "$src" ] && [ "$sv" != - ]; then
+				printf '{"spdxId":"%s/source/%s","type":"software_Package","name":"src","software_downloadLocation":"%s","software_primaryPurpose":"source","creationInfo":"_:C1"},' "$ns" "$id" "$src"
+				printf '{"spdxId":"%s/build/%s","type":"build_Build","build_buildType":"https://example.invalid/bitbake/do_create_spdx/%s","creationInfo":"_:C1"},' "$ns" "$id" "$n"
+				printf '{"spdxId":"%s/relationship/src-%s","type":"LifecycleScopedRelationship","relationshipType":"hasInput","scope":"build","from":"%s/build/%s","to":["%s/source/%s"],"creationInfo":"_:C1"},' "$ns" "$id" "$ns" "$id" "$ns" "$id"
+				printf '{"spdxId":"%s/relationship/pout-%s","type":"LifecycleScopedRelationship","relationshipType":"hasOutput","scope":"build","from":"%s/build/%s","to":["%s/package/%s"],"creationInfo":"_:C1"},' "$ns" "$id" "$ns" "$id" "$ns" "$id"
+			fi
 			[ "$mv" = - ] || printf '%s aarch64 %s\n' "$n" "$mv" >>"$dir/$stem.manifest"
 			[ "$sv" != - ] || continue
 			case $sv in
@@ -88,6 +96,16 @@ check "a revision no recorded git commit starts with fails" 1 "FAIL manifest-in-
 pair "$T/gitnosrc" "$S" 'libc6|2.43+git0+e9517114ac-r1|2.43+git|LGPL-2.1-or-later'
 one gitnosrc
 check "a revision with no git source in the SBOM fails" 1 "FAIL manifest-in-sbom: libc6: manifest version 2.43+git0+e9517114ac-r1" "SUMMARY sbom: FAIL"
+
+# The revision must be in the package's own source, not any recipe's.
+PEER=0123456789abcdef0123456789abcdef01234567
+pair "$T/revown" "$S" "libc6|2.43+git0+e9517114ac-r1|2.43+git|LGPL-2.1-or-later|git+https://example.invalid/glibc.git@$REV" "zlib|1.3.1+git0+0123456789-r0|1.3.1+git|Zlib|git+https://example.invalid/zlib.git@$PEER"
+one revown
+check "each package with its own source revision passes" 0 "PASS manifest-in-sbom: 2 manifest packages" "SUMMARY sbom: PASS"
+
+pair "$T/revpeer" "$S" "libc6|2.43+git0+0123456789-r1|2.43+git|LGPL-2.1-or-later|git+https://example.invalid/glibc.git@$REV" "zlib|1.3.1+git0+0123456789-r0|1.3.1+git|Zlib|git+https://example.invalid/zlib.git@$PEER"
+one revpeer
+check "a revision only another package's source has fails naming the package" 1 "FAIL manifest-in-sbom: libc6: manifest version 2.43+git0+0123456789-r1, SBOM version 2.43+git" "SUMMARY sbom: FAIL"
 
 SRC_LOC="git+https://example.invalid/glibc.git@$REV" pair "$T/gitnoplus" "$S" 'zlib|1.3e9517114ac-r1|1.3|Zlib' 'libc6|2.44+git0+e9517114ac-r1|2.43+git|LGPL-2.1-or-later'
 one gitnoplus
