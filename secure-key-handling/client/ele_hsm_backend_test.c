@@ -622,6 +622,104 @@ static void read_form_only(void)
 				}
 }
 
+/* Device attestation: the session only (no key store, no credential), in one
+ * child; the signed information and the 96-byte signature reach the parent;
+ * any other length, an error or a bad challenge fails closed. */
+static void attest(void)
+{
+	static const char *const seq_att[] = { "open_session", "dev_attest", "close_session" };
+	static const size_t lens[] = { ELE_ATTEST_CHALLENGE_V1, ELE_ATTEST_CHALLENGE_V2 };
+	struct ele_attest_resp r;
+	uint8_t ch[ELE_ATTEST_CHALLENGE_V2 + 1];
+	size_t k, i;
+
+	for (i = 0; i < sizeof(ch); i++)
+		ch[i] = (uint8_t)(0x40 + i);
+
+	for (k = 0; k < sizeof(lens) / sizeof(lens[0]); k++) {
+		size_t len = lens[k];
+		int same = 1;
+
+		reset();
+		memset(&r, 0xaa, sizeof(r));
+		CHECK(ele_hsm_attest(ch, len, &r) == 0, "attest succeeds");
+		CHECK(r.info_len == 272 && r.sig_len == ELE_ATTEST_SIG_LEN, "attest reports 272 info bytes and 96 signature bytes");
+		for (i = 0; i + len < r.info_len; i++)
+			if (r.info[i] != (uint8_t)(5 * i + 2))
+				same = 0;
+		CHECK(same && memcmp(r.info + r.info_len - len, ch, len) == 0,
+		      "the fake's information bytes and the challenge reach the parent unchanged");
+		same = 1;
+		for (i = 0; i < ELE_ATTEST_SIG_LEN; i++)
+			if (r.sig[i] != (uint8_t)(7 * i + 3))
+				same = 0;
+		CHECK(same, "the fake's signature bytes reach the parent unchanged");
+		CHECK(fake.attest_calls == 1 && fake.attest_ch_len == len && memcmp(fake.attest_ch, ch, len) == 0,
+		      "one attest call carrying the challenge and its length");
+		CHECK(one_child(seq_att, NSEQ(seq_att)), "attest: open session, attest, close session in one child pid");
+		CHECK(ks_seen->calls == 0 && ks_seen->nonce == 0, "attest opens no key store and passes no credential");
+		CHECK(fake.mc_calls == 0, "attest reads no counter split");
+	}
+
+	/* A challenge of another length is refused before any fork. */
+	{
+		static const size_t bad[] = { 0, 3, 5, 8, 15, 17 };
+
+		for (k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+			reset();
+			memset(&r, 0xaa, sizeof(r));
+			CHECK(ele_hsm_attest(ch, bad[k], &r) != 0 && fake.calls == 0 && r.info_len == 0 && r.sig_len == 0,
+			      "a challenge length other than 4 or 16 is refused before any library call");
+		}
+		reset();
+		CHECK(ele_hsm_attest(NULL, 16, &r) != 0 && fake.calls == 0, "no challenge is refused");
+		CHECK(ele_hsm_attest(ch, 16, NULL) != 0 && fake.calls == 0, "no response buffer is refused");
+	}
+
+	/* An error, a signature of another length, oversize or empty information. */
+	{
+		static const struct {
+			uint32_t mode;
+			const char *what;
+		} cases[] = {
+			{ 1, "a library error" },
+			{ 2, "a 64-byte signature" },
+			{ 3, "600 bytes of information" },
+			{ 4, "empty information" },
+		};
+
+		for (k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+			char msg[96];
+			int clean = 1;
+
+			reset();
+			fake.attest_mode = cases[k].mode;
+			memset(&r, 0xaa, sizeof(r));
+			snprintf(msg, sizeof(msg), "attest fails closed on %s", cases[k].what);
+			CHECK(ele_hsm_attest(ch, 16, &r) != 0 && fake.attest_calls == 1, msg);
+			for (i = 0; i < sizeof(r); i++)
+				if (((const uint8_t *)&r)[i] != 0)
+					clean = 0;
+			snprintf(msg, sizeof(msg), "no response bytes are left after %s", cases[k].what);
+			CHECK(clean, msg);
+			snprintf(msg, sizeof(msg), "%s: the session is closed in the child", cases[k].what);
+			CHECK(one_child(seq_att, NSEQ(seq_att)), msg);
+		}
+	}
+
+	/* The session does not open: no attest call. */
+	reset();
+	fake.session_err = OTHER_ERR;
+	CHECK(ele_hsm_attest(ch, 16, &r) != 0 && fake.attest_calls == 0, "no attest call without a session");
+
+	/* A child that cannot lock its memory fails before any library call. */
+	reset();
+	ele_hsm_lockall_override = lock_fails;
+	CHECK(ele_hsm_attest(ch, 16, &r) != 0 && fake.calls == 0, "attest fails closed when the child cannot lock");
+	ele_hsm_lockall_override = lock_ok;
+	reset();
+}
+
 int main(void)
 {
 	/* A unit test cannot count on its host's memory-lock limit: the real
@@ -637,6 +735,7 @@ int main(void)
 	nonce_order();
 	fail_closed_default();
 	read_form_only();
+	attest();
 	reset();	/* checks the last test's split reads too */
 	if (fails)
 		return 1;
