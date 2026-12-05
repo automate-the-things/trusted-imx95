@@ -250,8 +250,8 @@ same files. Every other wic region is unchanged.
 5. `tpm2_pcrread sha256:10` (after tee-supplicant) gives the reset value.
 6. xkmsd starts and serves as before; the boot time and the list length after
    an hour of service are recorded.
-7. No file is refused: an edited copy of a binary on a writable partition still
-   runs (measurement only).
+7. No file is refused: an edited copy of a binary on a tmpfs (RAM) still runs
+   (measurement only).
 
 ## Checking a capture
 
@@ -304,3 +304,43 @@ never `PASS`. The exit status is 0 only when every item passes, 1 otherwise,
 and 2 on a usage error. Captures are never committed: the test
 [`test/ima_capture_check_test.sh`](../../test/ima_capture_check_test.sh)
 builds synthetic ones at run time.
+
+## Capturing on a board
+
+[`scripts/ima-capture.sh`](../../scripts/ima-capture.sh) writes that directory
+from a booted image over ssh, as root:
+
+`make ima-capture IMA_TARGET_HOST=<host> IMA_CAPTURE=<dir>`
+
+`IMA_TARGET_HOST` is required and has no default; it is refused, before any
+ssh runs, when empty, starting with `-` or holding white space.
+`IMA_TARGET_SSH_OPTS` adds ssh options (for example `-i <key> -p <port>`).
+`IMA_CAPTURE` must be new or empty, so a capture is never mixed with an older
+one. Then judge it with `make ima-capture-check`.
+
+Each file is one ssh call running POSIX `sh -s` fed on standard input (the
+image has no bash). The board side only reads: `gzip -dc /proc/config.gz`,
+`dmesg`, `journalctl -b _PID=1`, `systemd-analyze time`, the securityfs files
+of the table, `/proc/uptime`, and PCR 10 of both banks from the TPM's sysfs PCR
+files (`/sys/class/tpm/tpm0/pcr-<bank>/10`) where the kernel has them, else from
+`tpm2_pcrread` where the image has it (the debug image). PCR values are stored
+as one line of lowercase hex. With neither source the PCR file is left out and
+the check reports `UNKNOWN`; a missing sha1 bank leaves out `pcr10-sha1` only.
+
+One step writes, in RAM only. It looks in `/proc/mounts` for a tmpfs that is
+neither `noexec` nor read-only, makes a fresh directory on it, copies `true`
+from the root there, appends one byte, runs it, records the copy's path, its
+sha256 and the exit status in `edited-run`, and removes the directory. With no
+such tmpfs it writes no `edited-run`, and item 7 is `UNKNOWN`. Nothing is
+written to eMMC, RPMB or any persistent store, nothing is remounted, and no
+service is restarted.
+
+The lists are read after that step, so they hold the edited run: `count`, the
+ASCII list, the binary list, then `count` again, up to five times until the two
+counts agree. The binary list is copied byte for byte.
+
+A remote step that fails, or prints nothing, leaves its file out; the script
+names every file left out and exits 1, and exits 2 on a usage error. The test
+[`test/ima_capture_test.sh`](../../test/ima_capture_test.sh) runs it against a
+fake ssh that answers from synthetic files and keeps every remote script, and
+checks that each is one of the allowed reads or the tmpfs step.
