@@ -640,6 +640,28 @@ ok "a manifest naming another device is refused" has "$OUT" "does not write"
 run_restore board
 ok "missing arguments exit 2" test "$RC" -eq 2
 
+# --- rehearsal (row 382, slice 4) -------------------------------------------
+# The listener above is an eMMC system: its device files stand in for the real
+# eMMC. A rehearsal command line (trailing token "rehearsal", inside the MAC)
+# must be refused there, and nothing written.
+rehearsal_emmc_refuses_token() {
+	local out before beforeb
+	reset_devs
+	before=$(sha "$dev/mmcblk0")
+	beforeb=$(sha "$dev/mmcblk0boot0")
+	out=$(rq "mode")
+	ok "rehearsal: an eMMC system answers mode with emmc" test "$out" = emmc
+	out=$(rq "write mmcblk0 $size0 $(sha "$dump0") rehearsal" "$dump0")
+	ok "rehearsal: an eMMC system refuses a rehearsal write" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	out=$(rq "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
+	ok "rehearsal: an eMMC system refuses a rehearsal boot write" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	out=$(rq "hash mmcblk0 100000 rehearsal")
+	ok "rehearsal: an eMMC system refuses a rehearsal hash" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	ok "rehearsal: the refused rehearsal commands wrote nothing" test "$(sha "$dev/mmcblk0")$(sha "$dev/mmcblk0boot0")" = "$before$beforeb"
+	ok "rehearsal: force_ro stayed 1 on the eMMC system" test "$(<"$sys/block/mmcblk0boot0/force_ro")$(<"$sys/block/mmcblk0boot1/force_ro")" = 11
+}
+rehearsal_emmc_refuses_token
+
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"
 	exit 1
