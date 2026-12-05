@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # sign-test.sh [verify <bin>]: builds, signs and verifies an i.MX 95 B0 AHAB container on a throwaway P-384 test PKI; AHAB_OUT_DIR receives container.bin. No real key, HSM or fuse.
+# Before the export, the four SRKs and the SRK table hash are checked against
+# scripts/ahab/srk-denylist.txt (the public test SRKs of okp-fixed-keys.py): a
+# deny-listed one stops the run with nothing signed, with no override.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
