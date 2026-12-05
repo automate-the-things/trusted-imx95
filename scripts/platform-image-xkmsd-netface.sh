@@ -53,7 +53,12 @@ ok() { echo "xkmsd-netface: ok   $*"; }
 work=$(mktemp -d)
 pid=
 cleanup() {
-	:
+	if [ -n "$pid" ]; then
+		kill -KILL "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+	fi
+	chmod -R u+rwX "$work" 2>/dev/null || true
+	rm -rf "$work"
 }
 trap cleanup EXIT
 
@@ -130,11 +135,132 @@ fetch_build() {
 		die "go build ./cmd/xkmsctl failed"
 	ok "xkmsd and xkmsctl $pv built from $rev"
 }
-start_daemon() { :; }
-probe() { :; }
-stop_daemon() { :; }
+# wait_for FILE TEXT SECONDS: TEXT shows in FILE while the daemon runs.
+wait_for() {
+	local i
+	for ((i = 0; i < $3 * 10; i++)); do
+		[[ $(<"$1") == *"$2"* ]] 2>/dev/null && return 0
+		kill -0 "$pid" 2>/dev/null || return 1
+		sleep 0.1
+	done
+	return 1
+}
 
+# start_daemon: dev/xkmsd-dev.yaml with every protocol of MEASURED_PROTOCOLS
+# on, the listeners on the loopback address and their ports set, state and
+# socket in the temp dir; the daemon started there and its listeners up.
+start_daemon() {
+	local c p nl=$'\n'
+	c=$(<"$devconf")
+	[[ $c == *'  host: "127.0.0.1"'* ]] || die "dev/xkmsd-dev.yaml no longer binds the loopback address"
+	c=${c/  host: \"127.0.0.1\"/  host: \"127.0.0.1\"${nl}  rest_port: $rest_port${nl}  grpc_port: $grpc_port}
+	for p in $MEASURED_PROTOCOLS; do
+		[[ $c == *"  $p: false"* ]] || die "dev/xkmsd-dev.yaml has no '$p: false' protocol line to turn on"
+		c=${c/  $p: false/  $p: true}
+	done
+	c=${c//\/var\/lib\/xkms/$work/state}
+	c=${c//\/run\/xkms/$work/run}
+	mkdir -p "$work/state" "$work/run"
+	printf '%s\n' "$c" >"$work/xkmsd.yaml"
+	"$bindir/xkmsd" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 </dev/null &
+	pid=$!
+	echo "$pid" >"$work/mainpid"
+	for p in "REST server started addr=127.0.0.1:$rest_port" "gRPC server started addr=127.0.0.1:$grpc_port" 'Unix socket server started'; do
+		if ! wait_for "$work/run.log" "$p" 120; then
+			tail -n 20 "$work/run.log" >&2
+			die "xkmsd did not log '$p' on the loopback configuration"
+		fi
+	done
+	ca=$work/state/storage/unified-tls/cert.pem
+	[ -s "$ca" ] || die "xkmsd started but wrote no server certificate at $ca"
+	ok "xkmsd listens on 127.0.0.1 ($MEASURED_PROTOCOLS: REST $rest_port, gRPC $grpc_port)"
+}
+
+# The stand-ins netface.sh reads its target through: `ssh <opts> <target> CMD`
+# runs CMD here; `systemctl show -p MainPID|ActiveState --value xkmsd` and
+# `systemctl is-active` answer from the started daemon's process.
+shims() {
+	mkdir -p "$work/shim"
+	cat >"$work/shim/ssh" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+	case $1 in -o) shift 2 ;; -*) shift ;; *) break ;; esac
+done
+shift
+exec sh -c "$*"
+EOF
+	cat >"$work/shim/systemctl" <<EOF
+#!/usr/bin/env bash
+p=\$(cat '$work/mainpid' 2>/dev/null) || p=0
+kill -0 "\$p" 2>/dev/null || p=0
+case "\$*" in
+"show -p MainPID --value xkmsd") echo "\$p" ;;
+"show -p ActiveState --value xkmsd") if [ "\$p" != 0 ]; then echo active; else echo inactive; fi ;;
+"is-active --quiet xkmsd") [ "\$p" != 0 ] ;;
+*) echo "systemctl stand-in: '\$*' is not a read this run answers" >&2; exit 1 ;;
+esac
+EOF
+	chmod 0755 "$work/shim/ssh" "$work/shim/systemctl"
+}
+
+# bring_up: an initialised, unsealed node and an admin client certificate,
+# with secrets made at run time. At the pin the passphrase barrier needs an
+# operator to initialise and unseal the node ("seal strategy requires operator
+# unseal"), so no credential is available and the phases that need one SKIP.
+bring_up() {
+	return 1
+}
+
+# probe: the two burn-in scripts, unchanged, against the loopback listeners.
+probe() {
+	local phases=inventory,rest,grpc,flood rc_nf=0 rc_tp=0
+	shims
+	if ! bring_up; then
+		phases=inventory,rest,grpc
+		skipped="flood (needs an initialised, unsealed node and an admin client certificate)"
+	fi
+	mkdir -p "$work/nf" "$work/tp"
+	PATH="$work/shim:$PATH" XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
+		bash "$burnin/netface.sh" --server "https://localhost:$rest_port" --addr 127.0.0.1 \
+		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/nf" \
+		--phases "$phases" localhost </dev/null || rc_nf=$?
+	XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
+		bash "$burnin/tlsposture.sh" --server "https://localhost:$rest_port" --addr 127.0.0.1 \
+		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/tp" </dev/null || rc_tp=$?
+	[ "$rc_nf" -eq 0 ] || failed="$failed netface.sh(exit $rc_nf)"
+	[ "$rc_tp" -eq 0 ] || failed="$failed tlsposture.sh(exit $rc_tp)"
+	# The daemon must be the process started here and still answer.
+	if ! kill -0 "$pid" 2>/dev/null; then
+		failed="$failed daemon-gone"
+	elif [ "${XKMSD_NETFACE_ANSWER_CHECK:-tcp}" != pid ] && ! (exec 3<>"/dev/tcp/127.0.0.1/$rest_port") 2>/dev/null; then
+		failed="$failed daemon-not-answering"
+	fi
+}
+
+# stop_daemon: SIGTERM, then SIGKILL after 30 s; reaps it.
+stop_daemon() {
+	local i
+	[ -n "$pid" ] || return 0
+	kill -TERM "$pid" 2>/dev/null || true
+	for ((i = 0; i < 300; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+	kill -KILL "$pid" 2>/dev/null || true
+	wait "$pid" 2>/dev/null || true
+	pid=
+}
+
+rest_port=${XKMSD_NETFACE_REST_PORT:-18443}
+grpc_port=${XKMSD_NETFACE_GRPC_PORT:-19443}
+ca=
+failed=
+skipped=
 fetch_build
 start_daemon
 probe
 stop_daemon
+echo "xkmsd-netface: SUMMARY"
+[ -z "$skipped" ] || echo "xkmsd-netface: SKIP $skipped"
+if [ -n "$failed" ]; then
+	echo "xkmsd-netface: FAIL:$failed" >&2
+	exit 1
+fi
+echo "xkmsd-netface: PASS netface.sh, tlsposture.sh; the daemon answers after them"
