@@ -1,0 +1,30 @@
+# 1 GbE port 0 (enetc_port0, ethernet@0,0 on the NETC bus; see
+# docs/secure-world/dma-posture.md section 4.1). Proposed default for R7
+# (docs/plans/24.md, slice S3); no image recipe installs it.
+#
+# Provisional device path, derived from imx95.dtsi at the kernel pin
+# (platform-image/manifest.lock kernel_commit): netc_bus0 is pcie@4ca00000
+# with linux,pci-domain 2 and bus 0, and this port's reg is device 0,
+# function 0. Board step 3 of the plan (udevadm info on the interface)
+# confirms or corrects it.
+[Match]
+Path=platform-4ca00000.pcie-pci-0002:00:00.0
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=ipv4
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+LLMNR=no
+MulticastDNS=no
+LLDP=no
+EmitLLDP=no
+IPv4Forwarding=no
+IPv6Forwarding=no
+
+[DHCPv4]
+SendHostname=no
+UseHostname=no
+UseDomains=no

@@ -11,13 +11,15 @@ CHECK=$ROOT/scripts/platform-image-recipe-check.py
 SUM=platform-image-recipe-check
 
 # fresh <name>: a copy of the layer (and of scripts/device-lifecycle, which the
-# collector recipe takes its script from) under $TMP_ROOT/<name>; prints the
-# layer's path.
+# collector recipe takes its script from, and of secure-key-handling/client,
+# which the ele_client recipe takes its sources from) under $TMP_ROOT/<name>;
+# prints the layer's path.
 fresh() {
 	local d=$TMP_ROOT/$1
-	mkdir -p "$d/scripts"
+	mkdir -p "$d/scripts" "$d/secure-key-handling"
 	cp -R "$ROOT/platform-image" "$d/"
 	cp -R "$ROOT/scripts/device-lifecycle" "$d/scripts/"
+	cp -R "$ROOT/secure-key-handling/client" "$d/secure-key-handling/"
 	printf '%s\n' "$d/platform-image"
 }
 
@@ -92,6 +94,8 @@ want_pass=(
 	"licence recipes-security/enclave-access/enclave-access.bb"
 	"local-file recipes-security/ima/trusted-imx95-ima-policy_1.0.bb"
 	"licence recipes-security/ima/trusted-imx95-ima-policy_1.0.bb"
+	"local-file recipes-security/secure-key-handling/trusted-imx95-ele-client_1.0.bb"
+	"licence recipes-security/secure-key-handling/trusted-imx95-ele-client_1.0.bb"
 	"git-pin recipes-security/optee/optee-ftpm_4.10.0.bb"
 	"licence recipes-security/optee/optee-ftpm_4.10.0.bb"
 	"require recipes-security/optee/optee-os-tadevkit_%.bbappend"
