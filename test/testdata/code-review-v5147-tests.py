@@ -651,11 +651,15 @@ def section_u(src, v, ev):
                       f"U4 {where}: the {carrier} job runs as {REQUIRED} ({ran}, {names})")
                 check(not any(names[j] == REQUIRED for j in ran if not ran[j]),
                       f"U4 {where}: no skipped job is named {REQUIRED} ({ran}, {names})")
+                # v5.15.2 (go-xkms PR #2518) takes this local change upstream:
+                # off GitHub's same-repository path the scope job now runs on
+                # every removal as the gate's input, so a review starts only
+                # when the review job runs; a fork head is never reviewed.
                 if carrier == "review":
                     starts = did and folded["review"]
                 else:
-                    starts = ran["scope"] or ran["review"] or ran["review-opencode"]
-                want = label == "needs-owner"
+                    starts = ran["review"] or ran["review-opencode"]
+                want = label == "needs-owner" and not fork
                 check(starts == want and not ran["supersede"] and not ran["queue"],
                       f"U4 {where}: a review {'starts' if want else 'never starts'} ({ran}, {folded})")
 
