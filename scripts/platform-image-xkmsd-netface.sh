@@ -139,7 +139,9 @@ fetch_build() {
 wait_for() {
 	local i
 	for ((i = 0; i < $3 * 10; i++)); do
-		[[ $(<"$1") == *"$2"* ]] 2>/dev/null && return 0
+		# The log may not exist yet: a failed $(<file) would end the script
+		# under set -e before the daemon has run.
+		[ -f "$1" ] && [[ $(<"$1") == *"$2"* ]] && return 0
 		kill -0 "$pid" 2>/dev/null || return 1
 		sleep 0.1
 	done
@@ -162,6 +164,7 @@ start_daemon() {
 	c=${c//\/run\/xkms/$work/run}
 	mkdir -p "$work/state" "$work/run"
 	printf '%s\n' "$c" >"$work/xkmsd.yaml"
+	: >"$work/run.log"
 	"$bindir/xkmsd" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 </dev/null &
 	pid=$!
 	echo "$pid" >"$work/mainpid"
