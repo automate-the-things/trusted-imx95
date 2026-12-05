@@ -149,6 +149,14 @@ run python3 "$CHK" "$TMP_ROOT/failed-kx.jsonl"
 check "a failed key exchange does not admit the import" 1 \
 	"FAIL 1 key_exchange: refused" "FAIL 2 key_import" "no successful key exchange"
 
+# An exchange that carried a warning does not admit the import that follows it,
+# however well that import is committed.
+vec kx-warning-then-import '{"step":"key_exchange","status":"ok","warnings":["HSM_KEY_STORE_COUNTER"]}' "$imp"
+run python3 "$CHK" "$TMP_ROOT/kx-warning-then-import.jsonl"
+check "an exchange with a warning does not admit a committed import" 1 \
+	"FAIL 1 key_exchange: refused" "enclave warning HSM_KEY_STORE_COUNTER" \
+	"FAIL 2 key_import" "no successful key exchange before the import" "FAIL end of trace"
+
 vec unwrapped "$kx" "{\"step\":\"key_import\",\"wrapped\":false,$both}"
 run python3 "$CHK" "$TMP_ROOT/unwrapped.jsonl"
 check "an import of a key that is not wrapped fails" 1 "the imported key is not wrapped"
