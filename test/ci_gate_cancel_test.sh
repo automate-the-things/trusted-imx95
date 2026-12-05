@@ -45,6 +45,8 @@ for job in cancel-on-red cancel-on-red-row; do
 		expect "ci-gate: case F$n ran and passed for $job" has_ok "$job: F$n "
 	done
 	expect "ci-gate: case F10 ran and passed: a run $job cancels runs the gate" has_ok "F10 $job: "
+	expect "ci-gate: case F13 ran and passed: $job's if: names no merge_group (#460)" has_ok "F13 $job's if: names no merge_group"
+	expect "ci-gate: case M5 ran and passed: the pre-#460 $job condition fails F2" has_ok "M5 $job: "
 done
 expect "ci-gate: case F11 ran and passed: a red lint cancels a pull request run" has_ok "cancel-on-red: F11 pull_request with a red lint cancels"
 expect "ci-gate: case F12 ran and passed: a push with a red lint is never cancelled" has_ok "cancel-on-red: F12 push with a red lint never cancels"
