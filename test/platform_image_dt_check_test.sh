@@ -143,5 +143,83 @@ check "a covered tree with the SMMU on and a good configuration passes" 0 \
 	"  PASS coverage:" "  PASS dt-smmu: /soc/iommu@490d0000 (arm,smmu-v3) is enabled" \
 	"PASS gate: $TMP_ROOT/good.config dma-posture" \
 	"SUMMARY platform-image-dt: PASS (1 dtb, 3 checker runs, 0 failed, 0 unreadable)"
+run bash "$GATE" "$TMP_ROOT/clean"
+check "the configuration is optional" 0 "SUMMARY platform-image-dt: PASS (1 dtb, 2 checker runs"
+
+blob pool pool imx95-board
+run bash "$GATE" "$TMP_ROOT/pool"
+check "a default CMA pool whose alloc-ranges span the window fails" 1 \
+	"  FAIL pool: /reserved-memory/linux,cma" \
+	"FAIL gate: $TMP_ROOT/pool/imx95-board.dtb dtb-secure-window (checker exit 1)" \
+	"SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 1 failed, 0 unreadable)"
+
+blob nowin nowin imx95-board
+run bash "$GATE" "$TMP_ROOT/nowin"
+check "an uncovered window fails: the gate passes --require-coverage" 1 \
+	"  FAIL coverage: -" "SUMMARY platform-image-dt: FAIL"
+
+blob twoblobs clean imx95-board
+blob twoblobs smmu-off imx95-board-root
+run bash "$GATE" "$TMP_ROOT/twoblobs"
+check "a second blob with the SMMU disabled fails and is named" 1 \
+	"PASS gate: $TMP_ROOT/twoblobs/imx95-board.dtb dma-posture" \
+	"INFO file: $TMP_ROOT/twoblobs/imx95-board-root.dtb dma-posture" "  FAIL dt-smmu:" \
+	"FAIL gate: $TMP_ROOT/twoblobs/imx95-board-root.dtb dma-posture (checker exit 1)" \
+	"SUMMARY platform-image-dt: FAIL (2 dtb, 4 checker runs, 1 failed, 0 unreadable)"
+
+blob rid rid imx95-board
+run bash "$GATE" "$TMP_ROOT/rid"
+check "a listed PCI function whose requester ID no iommu-map entry holds fails, named" 1 \
+	"  FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@8,0" \
+	"FAIL gate: $TMP_ROOT/rid/imx95-board.dtb dma-posture (checker exit 1)" "SUMMARY platform-image-dt: FAIL"
+
+mkdir -p "$TMP_ROOT/empty"
+: >"$TMP_ROOT/empty/Image"
+run bash "$GATE" --kconfig "$TMP_ROOT/good.config" "$TMP_ROOT/empty"
+check "a deploy directory with no .dtb fails" 1 "FAIL gate: no *.dtb in $TMP_ROOT/empty" \
+	"PASS gate: $TMP_ROOT/good.config dma-posture" "SUMMARY platform-image-dt: FAIL (0 dtb, 1 checker runs"
+
+blob trunc clean imx95-board
+blob trunc clean imx95-board-short --truncate
+blob trunc pool imx95-board-pool
+run bash "$GATE" "$TMP_ROOT/trunc"
+check "a truncated blob exits 2, and every other blob is still checked" 2 \
+	"FAIL gate: $TMP_ROOT/trunc/imx95-board-short.dtb dtb-secure-window (checker exit 2: input it cannot read)" \
+	"FAIL gate: $TMP_ROOT/trunc/imx95-board-short.dtb dma-posture (checker exit 2" \
+	"  FAIL pool: /reserved-memory/linux,cma" \
+	"SUMMARY platform-image-dt: FAIL (3 dtb, 6 checker runs, 1 failed, 2 unreadable)"
+
+printf '%s\n' 'CONFIG_IOMMU_SUPPORT=y' '# CONFIG_ARM_SMMU_V3 is not set' 'CONFIG_IOMMU_DEFAULT_DMA_STRICT=y' \
+	>"$TMP_ROOT/nosmmu.config"
+run bash "$GATE" --kconfig "$TMP_ROOT/nosmmu.config" "$TMP_ROOT/clean"
+check "a configuration without the SMMUv3 driver fails" 1 \
+	"  FAIL kconfig: CONFIG_ARM_SMMU_V3 is not set" \
+	"FAIL gate: $TMP_ROOT/nosmmu.config dma-posture (checker exit 1)" "SUMMARY platform-image-dt: FAIL"
+run bash "$GATE" --kconfig-only "$TMP_ROOT/nosmmu.config"
+check "--kconfig-only checks the configuration alone" 1 \
+	"FAIL gate: $TMP_ROOT/nosmmu.config dma-posture" "SUMMARY platform-image-dt: FAIL (0 dtb, 1 checker runs"
+run bash "$GATE" --kconfig-only "$TMP_ROOT/good.config"
+check "--kconfig-only passes a good configuration" 0 "SUMMARY platform-image-dt: PASS (0 dtb, 1 checker runs"
+run bash "$GATE" --kconfig-only "$TMP_ROOT/absent.config"
+check "an unreadable configuration exits 2" 2 "absent.config" "SUMMARY platform-image-dt: FAIL"
+
+# A checker exit other than 0, 1 or 2 is the gate's exit 2.
+mkdir -p "$TMP_ROOT/odd/scripts"
+cp "$GATE" "$TMP_ROOT/odd/scripts/"
+printf '%s\n' 'import sys' 'sys.exit(3)' >"$TMP_ROOT/odd/scripts/dtb-secure-window-check.py"
+cp "$ROOT/scripts/dma-posture-check.py" "$TMP_ROOT/odd/scripts/"
+run bash "$TMP_ROOT/odd/scripts/platform-image-dt-check.sh" "$TMP_ROOT/clean"
+check "a checker exit 3 is the gate's exit 2" 2 "(checker exit 3, not 0, 1 or 2)"
+
+run bash "$GATE"
+check "no deploy directory is a usage error" 2 "give a deploy directory" "usage: platform-image-dt-check.sh"
+run bash "$GATE" "$TMP_ROOT/absent"
+check "a missing deploy directory is a usage error" 2 "is not a directory"
+run bash "$GATE" --kconfig-only "$TMP_ROOT/good.config" "$TMP_ROOT/clean"
+check "--kconfig-only with a deploy directory is a usage error" 2 "takes no deploy directory"
+run bash "$GATE" --bogus "$TMP_ROOT/clean"
+check "an unknown option is a usage error" 2 "unknown option --bogus"
+run bash "$GATE" --help
+check "--help prints the usage" 0 "usage: platform-image-dt-check.sh"
 
 finish
