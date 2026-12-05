@@ -195,6 +195,42 @@ def read_text(path):
     return [ANSI.sub("", line).rstrip("\r") for line in text.splitlines()]
 
 
+def parse_hex(token, what):
+    try:
+        value = int(token, 16)
+    except ValueError:
+        raise InputError(f"{what}: '{token}' is not a hex number") from None
+    if not 0 <= value <= 0xFFFFFFFF:
+        raise InputError(f"{what}: '{token}' is not a 32-bit value")
+    return value
+
+
+def read_words(lifecycle, words, stdin):
+    """Build one run from a life-cycle value and event words given directly.
+
+    A word '-' reads whitespace-separated words from standard input. A
+    life cycle '-' reads everything from standard input: the first token is
+    the life-cycle value, the rest are event words.
+    """
+    if lifecycle == "-" and "-" in words:
+        raise InputError("standard input given twice")
+    tokens = []
+    if lifecycle == "-":
+        tokens = stdin.read().split()
+        if not tokens:
+            raise InputError("life cycle: standard input is empty")
+        lifecycle = tokens.pop(0)
+    for word in words:
+        if word == "-":
+            tokens.extend(stdin.read().split())
+        else:
+            tokens.append(word)
+    events = [parse_hex(token, "event word") for token in tokens]
+    return {"lifecycle": parse_hex(lifecycle, "life cycle"), "events": events,
+            "empty": not events, "error": None, "closed": True,
+            "source": "no event words given"}
+
+
 def read_lock_commit(path):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -280,10 +316,17 @@ def main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     parser = argparse.ArgumentParser(
         prog="ele-event-decode.py",
-        description="Decode the EdgeLock enclave event words in a captured "
-        "U-Boot 'ahab_status' console log. Offline and read only.")
-    parser.add_argument("--log", required=True,
+        description="Decode EdgeLock enclave event words and a life-cycle value: "
+        "from a captured U-Boot 'ahab_status' console log (--log), or given as "
+        "arguments or on standard input (--lifecycle). Offline and read only.")
+    parser.add_argument("--log",
                         help="a console capture holding 'ahab_status' output")
+    parser.add_argument("--lifecycle", metavar="VALUE",
+                        help="the life-cycle value (hex); the event words follow as "
+                        "arguments, or '-' reads them from standard input")
+    parser.add_argument("words", nargs="*", metavar="WORD",
+                        help="event words (hex), with --lifecycle; '-' reads "
+                        "whitespace-separated words from standard input")
     parser.add_argument("--lock",
                         default=os.path.join(here, "..", "boot-container", "inputs.lock"),
                         help="lock file whose uboot_commit the tables must match "
@@ -291,14 +334,30 @@ def main(argv):
     parser.add_argument("--expect-none", action="store_true",
                         help="fail unless the last run reports no events")
     parser.add_argument("--strict", action="store_true",
-                        help="fail on any code the tables do not know")
+                        help="fail on any event and on any code the tables do not know")
     args = parser.parse_args(argv)
 
-    try:
-        lines = read_text(args.log)
-    except InputError as err:
-        print(f"ele-event-decode: {err}", file=sys.stderr)
+    if (args.log is None) == (args.lifecycle is None):
+        print("ele-event-decode: give either --log or --lifecycle", file=sys.stderr)
         return 2
+    if args.log is not None and args.words:
+        print("ele-event-decode: event words go with --lifecycle, not --log",
+              file=sys.stderr)
+        return 2
+
+    lines = None
+    if args.log is not None:
+        try:
+            lines = read_text(args.log)
+        except InputError as err:
+            print(f"ele-event-decode: {err}", file=sys.stderr)
+            return 2
+    else:
+        try:
+            given = read_words(args.lifecycle, args.words, sys.stdin)
+        except InputError as err:
+            print(f"ele-event-decode: {err}", file=sys.stderr)
+            return 2
 
     drift = None
     pinned = read_lock_commit(args.lock)
@@ -310,7 +369,7 @@ def main(argv):
         print(f"WARN tables: taken from U-Boot {TABLE_SOURCE['commit'][:12]}, "
               f"the lock pins {pinned[:12]}; check the tables against it")
 
-    runs = parse_runs(lines)
+    runs = parse_runs(lines) if lines is not None else [given]
     if not runs:
         print("ele-event-decode: no 'ahab_status' output (no Lifecycle line) in the log",
               file=sys.stderr)
@@ -330,7 +389,9 @@ def main(argv):
         if run["error"] is not None:
             print(f"ERROR run {number}: U-Boot reported get-events error {run['error']}")
         elif run["empty"] and not run["events"]:
-            print(f"EVENTS run {number}: none (U-Boot printed 'No Events Found!')")
+            why = (run["source"] if "source" in run
+                   else "U-Boot printed 'No Events Found!'")
+            print(f"EVENTS run {number}: none ({why})")
         elif run["events"]:
             for index, word in enumerate(run["events"], 1):
                 text, _, unknown = decode_event(word)
@@ -354,6 +415,8 @@ def main(argv):
         return 2
     if args.expect_none and last["events"]:
         failures.append(f"{len(last['events'])} event(s) where none were expected")
+    if args.strict and last["events"]:
+        failures.append(f"{len(last['events'])} event(s) under --strict")
     if args.strict and drift:
         failures.append(drift)
     if args.strict and unknown_all:

@@ -1,8 +1,9 @@
 # EdgeLock enclave event decoder
 
 Row: `boot-container` ([SPEC.md](../SPEC.md)). `scripts/ele-event-decode.py`
-decodes the EdgeLock enclave (ELE) event words in a captured U-Boot
-`ahab_status` console log. It reads a file only: it never talks to a board,
+decodes EdgeLock enclave (ELE) event words and a life-cycle value: from a
+captured U-Boot `ahab_status` console log, or given as arguments or on
+standard input. It reads its input only: it never talks to a board,
 and it runs no fuse, life-cycle or provisioning step.
 
 It follows the [event log survey](ele-event-log-survey.md). Its choices are
@@ -27,18 +28,28 @@ that runs past the prompt, or starts after the command line, can be misread.
 
 ```
 scripts/ele-event-decode.py --log <console capture> [--expect-none] [--strict]
+scripts/ele-event-decode.py --lifecycle <value> [<word> ...] [--expect-none] [--strict]
+scripts/ele-event-decode.py --lifecycle <value> - [--strict] < words
+scripts/ele-event-decode.py --lifecycle - [--strict] < "value word ..."
 ```
+
+Values and words are hexadecimal, with or without `0x`, up to 32 bits. A
+word decodes the same in every form: only the input differs. Given directly,
+the words form one run; with no words, the log is empty.
 
 | Option | Effect |
 |---|---|
 | `--log` | the console capture; serial noise, CR line ends and ANSI codes are ignored |
 | `--lock` | the lock whose `uboot_commit` the tables must match (default `boot-container/inputs.lock`) |
 | `--expect-none` | fail unless the last run reports no events; whether this is the pass criterion is proposed, pending owner approval (survey §8 Q4, Q5) |
-| `--strict` | fail on any code the tables do not know, and on a lock that pins another U-Boot commit than the tables; proposed, pending owner approval (survey §8 Q6) |
+| `--lifecycle` | the life-cycle value; the event words follow as arguments, `-` among them reads words from standard input, and `--lifecycle -` reads the value then the words from standard input |
+| `--strict` | fail on any event in the last run, on any code the tables do not know, and on a lock that pins another U-Boot commit than the tables; proposed, pending owner approval (survey §8 Q6) |
 
 Exit status: `0` decoded (and the checks asked for passed); `1` a check
 failed, or U-Boot reported a get-events error; `2` the file is missing or
-empty, holds no `ahab_status` output, or its last run has no events section.
+empty, holds no `ahab_status` output, or its last run has no events section;
+`--log` and `--lifecycle` both or neither given; a value or word that is not
+a 32-bit hexadecimal number.
 
 ## Output
 
@@ -53,15 +64,18 @@ SUMMARY ele-event-decode: OK; runs=1; lifecycle=OEM Open; events=1; unknown=0
 - **Event word.** Printed raw, then split as survey §3 describes: messaging
   unit (bits 31..24), command (23..16), indication (15..8), status (7..0).
 - **Command.** Named from the table; `0x02`, `0x87`, `0x88` and `0x89` also
-  carry the stage (enclave firmware, container header, image, release).
+  carry the stage (enclave firmware, container header, image, release). The
+  meaning of the ELE commands is in RM00284 Rev. 4.5 §3.30 and §3.23; the
+  names here are U-Boot's.
 - **Indication group.** `signature-key`, `content`, `rollback` or `policy`
   as survey §6 item 3 groups them; `other` for a code U-Boot names outside
   those groups; `unknown` for a code it does not name.
 - **Unknown codes.** Any field or life-cycle value the tables do not hold is
   printed as `UNKNOWN(0x..)` with its raw value, never dropped, and counted
   in the summary.
-- **Empty log.** U-Boot's `No Events Found!` is reported as
-  `EVENTS run N: none`, and the summary says `events=none`.
+- **Empty log.** U-Boot's `No Events Found!`, or no words given directly,
+  is reported as `EVENTS run N: none (...)`, and the summary says
+  `events=none`.
 - **Several runs.** Each `Lifecycle:` line starts a run; a U-Boot prompt
   ends it. The enclave keeps its events since the last power cycle, so the
   verdict is taken from the last run.
@@ -92,12 +106,18 @@ the file and updates the tables with it.
 `test/ele_event_decode_test.sh` runs the decoder on fixture captures: known
 events in every group and stage, unknown codes in every field, an unknown
 and a `0x400` life cycle, the empty log, several runs, a get-events error,
-and the input errors.
+and the input errors. The direct form is checked against the log form word
+for word, then covers one word of each indication group, an unknown
+indication, an unknown command, the empty log, each life-cycle value and a
+value outside U-Boot's `0x3ff` mask, each also under `--strict`.
 
 ## Open
 
-- The decoder reads U-Boot's console output only; the Linux path
-  (`hsm_get_event()`, survey §4) is not covered.
+- The decoder reads U-Boot's console output or words given directly; it
+  does not fetch events itself, and the Linux path (`hsm_get_event()`,
+  survey §4) is not covered.
+- That `--strict` fails on any event, not only on unknown codes, follows the
+  plan for row #376; it is proposed, pending owner approval (survey §8 Q6).
 - The tables are checked against the pinned U-Boot source; the check against
   RM00284 Rev. 4.5 (indexed in `docs/references/README.md`) is still to be
   done, because that document is not in this repository (survey §7).

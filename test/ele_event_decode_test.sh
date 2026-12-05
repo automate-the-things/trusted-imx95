@@ -78,7 +78,8 @@ expect_line 'SUMMARY ele-event-decode: FAIL' known-expect-none
 expect_line '2 event(s) where none were expected' known-expect-none
 
 run --log "$TMP/known.log" --strict
-expect_rc 0 known-strict
+expect_rc 1 known-strict
+expect_line '2 event(s) under --strict' known-strict
 
 # Groups and stages: rollback, policy, other, firmware and release stages.
 printf '%s\n' 'Lifecycle: 0x00000040, OEM closed' \
@@ -169,6 +170,109 @@ RC=0
 python3 "$DEC" --strict --lock "$TMP/other.lock" --log "$TMP/empty.log" >"$OUT" 2>&1 || RC=$?
 expect_rc 1 other-lock-strict
 expect_line 'tables taken from U-Boot bb41975aeb4c, the lock pins 000000000000' other-lock-strict
+
+# 4. Words and a life cycle given directly, as arguments or on standard input,
+#    decode each word exactly as the console-log form does.
+run --log "$TMP/known.log"
+grep -e '^EVENT ' -e '^LIFECYCLE ' "$OUT" >"$TMP/from-log"
+run --lifecycle 0x00000010 0x0187f029 0x0288f129
+expect_rc 0 args
+grep -e '^EVENT ' -e '^LIFECYCLE ' "$OUT" >"$TMP/from-args"
+if ! cmp -s "$TMP/from-log" "$TMP/from-args"; then fail "args: decode differs from --log"; fi
+RC=0
+printf '0x0187f029\n0x0288f129\n' |
+	python3 "$DEC" --lock "$LOCK" --lifecycle 0x10 - >"$OUT" 2>&1 || RC=$?
+expect_rc 0 stdin-words
+grep -e '^EVENT ' -e '^LIFECYCLE ' "$OUT" >"$TMP/from-stdin"
+if ! cmp -s "$TMP/from-log" "$TMP/from-stdin"; then fail "stdin-words: decode differs from --log"; fi
+RC=0
+printf '0x10 0x0187f029 0x0288f129\n' |
+	python3 "$DEC" --lock "$LOCK" --lifecycle - >"$OUT" 2>&1 || RC=$?
+expect_rc 0 stdin-all
+grep -e '^EVENT ' -e '^LIFECYCLE ' "$OUT" >"$TMP/from-stdin-all"
+if ! cmp -s "$TMP/from-log" "$TMP/from-stdin-all"; then fail "stdin-all: decode differs from --log"; fi
+
+# One word of each indication group; each fails --strict as an event.
+for case in \
+	'0x0187f029 signature-key' \
+	'0x0288f129 content' \
+	'0x0102ce29 rollback' \
+	'0x0189f229 policy' \
+	'0x0187b029 other'; do
+	# shellcheck disable=SC2086 # split the case into its two fields
+	set -- $case
+	run --lifecycle 0x10 "$1"
+	expect_rc 0 "group-$2"
+	expect_line "[$2]" "group-$2"
+	expect_line 'events=1; unknown=0' "group-$2"
+	run --lifecycle 0x10 "$1" --strict
+	expect_rc 1 "group-$2-strict"
+	expect_line '1 event(s) under --strict' "group-$2-strict"
+done
+
+# An unknown indication and an unknown command print raw, and fail --strict.
+run --lifecycle 0x10 0x01871229
+expect_rc 0 unknown-ind
+expect_line 'ind=0x12 UNKNOWN(0x12) [unknown]' unknown-ind
+expect_line 'unknown=1' unknown-ind
+run --lifecycle 0x10 0x013cf029 --strict
+expect_rc 1 unknown-cmd-strict
+expect_line 'cmd=0x3C UNKNOWN(0x3C) | ind=0xF0' unknown-cmd-strict
+expect_line 'unknown codes: run 1 #1 cmd=0x3C' unknown-cmd-strict
+run --lifecycle 0x10 0x01871229 --strict
+expect_rc 1 unknown-ind-strict
+expect_line 'unknown codes: run 1 #1 ind=0x12' unknown-ind-strict
+
+# The empty log, given directly: said explicitly, and passes --strict.
+run --lifecycle 0x10
+expect_rc 0 args-empty
+expect_line 'EVENTS run 1: none (no event words given)' args-empty
+expect_line 'events=none; unknown=0' args-empty
+run --lifecycle 0x10 --strict
+expect_rc 0 args-empty-strict
+
+# Each life-cycle value, plain and under --strict (no events: passes).
+for case in \
+	'0x001 BLANK' '0x002 FAB_Default' '0x004 FAB' '0x008 NXP_Provisioned' \
+	'0x010 OEM_Open' '0x020 OEM_secure_world_closed' '0x040 OEM_closed' \
+	'0x080 OEM_Locked' '0x100 Field_Return_OEM' '0x200 Field_Return_NXP' \
+	'0x400 BRICKED'; do
+	# shellcheck disable=SC2086 # split the case into its two fields
+	set -- $case
+	name=$(printf '%s' "$2" | tr _ ' ')
+	run --lifecycle "$1"
+	expect_rc 0 "lifecycle-$1"
+	expect_line "value=$1 $name" "lifecycle-$1"
+	run --lifecycle "$1" --strict
+	expect_rc 0 "lifecycle-$1-strict"
+done
+
+# 0x400 lies outside U-Boot's narrow 0x3ff mask: the wide mask keeps it; a
+# bit outside the wide mask is dropped.
+run --lifecycle 0x400
+expect_line 'raw=0x00000400 value=0x400 BRICKED' outside-narrow-mask
+run --lifecycle 0x810
+expect_line 'raw=0x00000810 value=0x010 OEM Open' outside-wide-mask
+# An unknown life cycle fails --strict.
+run --lifecycle 0x003 --strict
+expect_rc 1 lifecycle-unknown-strict
+expect_line 'unknown codes: run 1 lifecycle=0x003' lifecycle-unknown-strict
+
+# Input errors in the direct form.
+run --lifecycle 0x10 0xzz
+expect_rc 2 bad-word
+expect_line "'0xzz' is not a hex number" bad-word
+run --lifecycle 0x10 0x100000000
+expect_rc 2 wide-word
+run
+expect_rc 2 no-input
+run --log "$TMP/known.log" --lifecycle 0x10
+expect_rc 2 both-inputs
+run --log "$TMP/known.log" 0x0187f029
+expect_rc 2 log-with-words
+RC=0
+python3 "$DEC" --lock "$LOCK" --lifecycle - </dev/null >"$OUT" 2>&1 || RC=$?
+expect_rc 2 stdin-empty
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "ele_event_decode_test: $FAILS failure(s)"
