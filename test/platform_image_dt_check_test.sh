@@ -219,6 +219,13 @@ run bash "$GATE" --kconfig-only "$TMP_ROOT/good.config" "$TMP_ROOT/clean"
 check "--kconfig-only with a deploy directory is a usage error" 2 "takes no deploy directory"
 run bash "$GATE" --bogus "$TMP_ROOT/clean"
 check "an unknown option is a usage error" 2 "unknown option --bogus"
+run make -s -C "$ROOT" platform-image-dt-check DEPLOY="$TMP_ROOT/clean" KCONFIG="$TMP_ROOT/good.config"
+check "make platform-image-dt-check runs the gate" 0 "SUMMARY platform-image-dt: PASS (1 dtb, 3 checker runs"
+run make -s -C "$ROOT" platform-image-dt-check DEPLOY="$TMP_ROOT/pool"
+check "make platform-image-dt-check fails when the gate fails" nonzero "SUMMARY platform-image-dt: FAIL"
+run make -s -C "$ROOT" platform-image-dt-check
+check "make platform-image-dt-check without DEPLOY says so" nonzero "set DEPLOY=<deploy directory>"
+
 run bash "$GATE" --help
 check "--help prints the usage" 0 "usage: platform-image-dt-check.sh"
 
