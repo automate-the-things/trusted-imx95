@@ -249,9 +249,12 @@ checker parses and does not report.
   parsing of `-tags` was not read. The real read kept the order.
 - That every go-xkms commit and every build host give the same hashes. One
   `--repro` run (below) built one commit twice on one linux/amd64 host and
-  the bytes matched; it did not vary the host, the CPU count, the user or the
-  module download cache (shared between the two builds, verified against
-  `go.sum`).
+  the bytes matched; it did not vary the host, the CPU count or the user.
+  That run predates the per-run `GOPATH` and Go home: its two builds shared
+  the module download cache (verified against `go.sum`). The script now gives
+  each build its own empty `GOCACHE`, `GOPATH` and Go home, and the checker
+  requires two distinct `GOPATH` values (`repro-gopath`); no `--repro` run
+  with separate module download caches is recorded here yet.
 
 `scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one resolved
 commit twice, each time in its own fresh checkout (a different directory)
