@@ -126,11 +126,13 @@ file system is compared from the rootfs archive); the two `.wic` files are byte-
    `lib/bb/fetch2/__init__.py` (`get_pkgv_string`). The SBOM check now accepts exactly that suffix, and only when each
    revision starts a commit the SBOM records in a `git+<url>@<commit>` download location; every other version
    difference still fails.
-3. **A fetch that fails part-way leaves the second build without a resume (open).** Build B's `linux-imx` clone failed
+3. **A fetch that fails part-way leaves the second build without a resume (closed).** Build B's `linux-imx` clone failed
    (`early EOF`). Re-running build B alone was refused by the fetch step because Python left `__pycache__` directories
    in the `bitbake` and `openembedded-core` checkouts; the refusal names the fix (remove the layer directories and fetch
    again), which worked. Build B's download cache was seeded with build A's completed `linux-imx` clone; the fetcher
-   checks it against the pinned revision.
+   checks it against the pinned revision. `scripts/platform-image-build.sh` and `scripts/platform-image-parse.sh` now
+   remove, before the fetch, every file under a `__pycache__` directory of a layer checkout that git reports as ignored
+   and untracked, and fail closed on any other.
 4. **`sfdisk` is not in the host tools (open).** `make platform-image-repro-check` refuses to run without `sfdisk`, and
    `make platform-image-hosttools` does not provide it (see [Reproducibility check](#reproducibility-check)).
 5. **Dated device-tree copies (fixed).** A deploy directory holds each device tree under two undated names that link
