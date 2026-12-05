@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# Tests scripts/platform-image-bootlog-check.py (row #204, slice 13) on
+# synthetic console logs the test writes: no board, no serial, MAC or other
+# board identifier. Each log is assembled from per-stage parts, so a log cut
+# at a stage is the complete log without the parts from there on.
+set -euo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+CHK="$ROOT/scripts/platform-image-bootlog-check.py"
+WKS="$ROOT/platform-image/files/wic/trusted-imx95.wks.in"
+T="$TMP_ROOT"
+
+# The root partition's UUIDs, read from the wks the image is built from.
+partuuid=''
+fsuuid=''
+while IFS= read -r line; do
+	case "$line" in "part / "*) ;; *) continue ;; esac
+	# shellcheck disable=SC2086 # split the wks line into its fields
+	set -- $line
+	while [ $# -gt 1 ]; do
+		case "$1" in --uuid) partuuid=$2 ;; --fsuuid) fsuuid=$2 ;; esac
+		shift
+	done
+done <"$WKS"
+[ -n "$partuuid" ] && [ -n "$fsuuid" ] || { echo "FAIL the wks has no root partition UUIDs"; exit 1; }
+
+rel="6.18.37-lf-$(date +%Y%m%d)"
+esc=$'\e'
+
+# The build output: build-info.txt (no kernel_release, as the build writes it
+# today) and a package manifest naming the kernel package.
+mkdir -p "$T/out"
+printf '%s\n' '# platform-image build-info' 'machine=imx95-19x19-lpddr5-frdm-pro' >"$T/out/build-info.txt"
+printf '%s\n' 'base-files cortexa55 3.0.14' "kernel-$rel imx95 $rel" 'systemd cortexa55 257' \
+	>"$T/out/trusted-imx95-image.rootfs.manifest"
+
+# Parts of a media boot, one file per stage.
+part_uboot() {
+	printf '%s\r\n' 'U-Boot SPL 2026.04' 'Normal Boot' 'U-Boot 2026.04' 'Hit any key to stop autoboot:  0' \
+		'Starting kernel ...'
+}
+part_kernel() {
+	printf '%s\r\n' "[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x412fd050]" \
+		"[    0.000000] Linux version ${1:-$rel} (oe-user@oe-host) (aarch64-poky-linux-gcc) #1 SMP PREEMPT"
+}
+part_cmdline() {
+	printf '%s\r\n' "[    0.000000] Kernel command line: console=ttyLP0,115200 ${1:-root=PARTUUID=$partuuid} rootwait ${2:-ro}"
+}
+part_root() {
+	printf '%s\r\n' '[    2.100000] mmc1: new ultra high speed SDR104 SDHC card at address aaaa' \
+		"[    2.400000] EXT4-fs (mmcblk1p2): mounted filesystem ${1:-$fsuuid} ro with ordered data mode. Quota mode: none." \
+		"[    2.401000] VFS: Mounted root (ext4 filesystem) ${2-readonly} on device 179:98." \
+		'[    2.410000] Run /sbin/init as init process'
+}
+part_systemd() {
+	printf '%s\r\n' '[    2.600000] systemd[1]: systemd 257.1 running in system mode (+PAM +AUDIT +SELINUX)' \
+		"[  ${esc}[0;32m  OK  ${esc}[0m] Started systemd-journald.service - Journal Service." \
+		'[    3.000000] imx-drm: interleaved kernel line'
+}
+part_multiuser() {
+	printf '%s\r\n' "[  ${esc}[0;32m  OK  ${esc}[0m] Reached target multi-user.target - Multi-User System." \
+		'trusted-imx95 login: '
+}
+media_log() { part_uboot; part_kernel; part_cmdline; part_root; part_systemd; part_multiuser; }
+
+run_chk() { run python3 "$CHK" "$@"; }
+
+# 1. A complete media boot passes and names every stage.
+media_log >"$T/media.log"
+run_chk --log "$T/media.log" --out "$T/out" --route media
+check complete-media 0 "STAGE kernel: Linux $rel" "STAGE cmdline: root=PARTUUID=$partuuid ro" \
+	'STAGE root: ext4 readonly on mmcblk1p2' 'STAGE systemd' 'STAGE multi-user: reached' \
+	'STAGE units: no failed unit' 'SUMMARY platform-image-bootlog-check: PASS (route media)'
+
+# The root named by partition label, filesystem label or UUID passes too.
+for r in PARTLABEL=root LABEL=root "UUID=$fsuuid" /dev/disk/by-partlabel/root; do
+	{ part_kernel; part_cmdline "root=$r"; part_root; part_systemd; part_multiuser; } >"$T/name.log"
+	run_chk --log "$T/name.log" --out "$T/out" --route media
+	check "root-name-$r" 0 'PASS'
+done
+
+# 2. A log cut at each stage fails, naming the last stage reached.
+{ part_uboot; } >"$T/cut-kernel.log"
+run_chk --log "$T/cut-kernel.log" --out "$T/out" --route media
+check cut-at-kernel 1 "FAIL stage kernel: no 'Linux version' line"
+{ part_uboot; part_kernel; } >"$T/cut-cmdline.log"
+run_chk --log "$T/cut-cmdline.log" --out "$T/out" --route media
+check cut-at-cmdline 1 'STAGE kernel' "FAIL stage cmdline: no 'Kernel command line' line"
+{ part_kernel; part_cmdline; } >"$T/cut-root.log"
+run_chk --log "$T/cut-root.log" --out "$T/out" --route media
+check cut-at-root 1 'STAGE cmdline' "FAIL stage root: no 'VFS: Mounted root' line"
+{ part_kernel; part_cmdline; part_root; } >"$T/cut-systemd.log"
+run_chk --log "$T/cut-systemd.log" --out "$T/out" --route media
+check cut-at-systemd 1 'STAGE root' 'FAIL stage systemd: systemd never starts'
+{ part_kernel; part_cmdline; part_root; part_systemd; } >"$T/cut-mu.log"
+run_chk --log "$T/cut-mu.log" --out "$T/out" --route media
+check cut-at-multi-user 1 'STAGE systemd' 'FAIL stage multi-user'
+
+# 3. A read-write root fails: mounted rw, rw on the command line, re-mounted r/w.
+{ part_kernel; part_cmdline; part_root "$fsuuid" ""; part_systemd; part_multiuser; } >"$T/rw.log"
+run_chk --log "$T/rw.log" --out "$T/out" --route media
+check rw-root 1 'FAIL stage root: the root is mounted read-write'
+{ part_kernel; part_cmdline "" rw; part_root; part_systemd; part_multiuser; } >"$T/rw-cmd.log"
+run_chk --log "$T/rw-cmd.log" --out "$T/out" --route media
+check rw-cmdline 1 'does not mount the root read-only'
+{
+	media_log
+	printf '%s\n' "[    5.000000] EXT4-fs (mmcblk1p2): re-mounted $fsuuid r/w. Quota mode: none."
+} >"$T/remount.log"
+run_chk --log "$T/remount.log" --out "$T/out" --route media
+check rw-remount 1 'FAIL stage root: mmcblk1p2 is re-mounted read-write'
+
+# 4. A root from another partition fails: by root= and by filesystem UUID.
+{ part_kernel; part_cmdline root=PARTLABEL=tee-data; part_root; part_systemd; part_multiuser; } >"$T/other.log"
+run_chk --log "$T/other.log" --out "$T/out" --route media
+check other-partition 1 'FAIL stage cmdline: root=PARTLABEL=tee-data is not the partition labelled root'
+other_uuid=$(printf '%s' "$fsuuid" | tr 0-7 1-8)
+{ part_kernel; part_cmdline; part_root "$other_uuid"; part_systemd; part_multiuser; } >"$T/other-fs.log"
+run_chk --log "$T/other-fs.log" --out "$T/out" --route media
+check other-filesystem 1 "the root filesystem $other_uuid on mmcblk1p2 is not the root partition's"
+
+# With no ext4 mount line in the 20 lines before 'VFS: Mounted root', the
+# root's UUID and r/w cross-check is skipped with a NOTE; the boot still passes.
+{
+	part_kernel
+	part_cmdline
+	printf '%s\r\n' '[    2.401000] VFS: Mounted root (ext4 filesystem) readonly on device 179:98.' \
+		'[    2.410000] Run /sbin/init as init process'
+	part_systemd
+	part_multiuser
+} >"$T/no-ext4.log"
+run_chk --log "$T/no-ext4.log" --out "$T/out" --route media
+check no-ext4-mount-note 0 "NOTE stage root: no ext4 mount line in the 20 lines before 'VFS: Mounted root'" \
+	'STAGE root: ext4 readonly' 'PASS (route media)'
+
+# 5. A kernel release other than the build's fails.
+{ part_kernel "6.6.52-other"; part_cmdline; part_root; part_systemd; part_multiuser; } >"$T/rel.log"
+run_chk --log "$T/rel.log" --out "$T/out" --route media
+check other-release 1 "FAIL stage kernel: release 6.6.52-other, the build's is $rel"
+
+# An OUT that records no kernel release fails closed; build-info.txt's wins.
+mkdir -p "$T/norel"
+cp "$T/out/build-info.txt" "$T/norel/"
+run_chk --log "$T/media.log" --out "$T/norel" --route media
+check no-release 1 'FAIL stage kernel: OUT records no kernel release'
+mkdir -p "$T/bi"
+printf '%s\n' "kernel_release=$rel" >"$T/bi/build-info.txt"
+run_chk --log "$T/media.log" --out "$T/bi" --route media
+check build-info-release 0 'from build-info.txt kernel_release' PASS
+cp "$T/out/trusted-imx95-image.rootfs.manifest" "$T/norel/a.manifest"
+printf '%s\n' 'kernel-6.6.52-other imx95 6.6.52' >"$T/norel/b.manifest"
+run_chk --log "$T/media.log" --out "$T/norel" --route media
+check two-releases 1 'the package manifests name more than one kernel'
+
+# 6. A failed unit outside the route's list fails; one the list holds passes.
+{
+	media_log
+	printf '%s\r\n' "[${esc}[0;1;31mFAILED${esc}[0m] Failed to start demo-x.service - Demo X."
+} >"$T/unit.log"
+run_chk --log "$T/unit.log" --out "$T/out" --route media
+check failed-unit 1 'UNIT failed: demo-x.service' 'failed outside the route' "demo-x.service"
+while IFS= read -r line; do
+	printf '%s\n' "$line"
+	[ "$line" != '### Tolerated failed units, route media' ] || printf '\n- %sdemo-x.service%s: test entry.\n' '`' '`'
+done <"$ROOT/docs/platform-image/board-boot.md" >"$T/board-boot.md"
+run_chk --log "$T/unit.log" --out "$T/out" --route media --board-boot "$T/board-boot.md"
+check failed-unit-tolerated 0 'UNIT failed: demo-x.service (tolerated on route media)' PASS
+run_chk --log "$T/unit.log" --out "$T/out" --route ram --board-boot "$T/board-boot.md"
+check failed-unit-other-route 1 'FAIL'
+{ media_log; printf '%s\n' '[    6.0] systemd[1]: demo-y.service: Failed with result '"'"'exit-code'"'"'.'; } >"$T/unit2.log"
+run_chk --log "$T/unit2.log" --out "$T/out" --route media
+check failed-result 1 'demo-y.service'
+{ media_log; printf '%s\n' '[FAILED] Failed to start Some Daemon.'; } >"$T/unit3.log"
+run_chk --log "$T/unit3.log" --out "$T/out" --route media
+check failed-unnamed 1 'unnamed: Some Daemon'
+
+# 7. The RAM route: init from the initramfs, no block root.
+ram_root() {
+	printf '%s\n' '[    0.900000] Unpacking initramfs...' '[    1.500000] Freeing initrd memory: 40960K' \
+		'[    1.900000] Run /init as init process'
+}
+{ part_kernel; part_cmdline "rdinit=/init" ""; ram_root; part_systemd; part_multiuser; } >"$T/ram.log"
+run_chk --log "$T/ram.log" --out "$T/out" --route ram
+check complete-ram 0 'STAGE root: in RAM, init /init' 'STAGE multi-user' 'PASS (route ram)'
+run_chk --log "$T/ram.log" --out "$T/out" --route media
+check ram-log-on-media 1 'FAIL'
+run_chk --log "$T/media.log" --out "$T/out" --route ram
+check media-log-on-ram 1 'FAIL stage root'
+{ part_kernel; part_cmdline; ram_root; part_root; part_systemd; part_multiuser; } >"$T/ram-block.log"
+run_chk --log "$T/ram-block.log" --out "$T/out" --route ram
+check ram-block-root 1 'a block root is mounted on --route ram'
+{ part_kernel; part_cmdline; ram_root; } >"$T/ram-cut.log"
+run_chk --log "$T/ram-cut.log" --out "$T/out" --route ram
+check ram-cut 1 'STAGE root: in RAM' 'FAIL stage systemd'
+
+# 8. Noise alone never passes; only the last boot counts.
+{ for _ in 1 2 3; do printf '%s\r\n' "${esc}[0;32m  OK  ${esc}[0m" 'random console noise' "${esc}[2J"; done; } >"$T/noise.log"
+run_chk --log "$T/noise.log" --out "$T/out" --route media
+check noise-only 1 'FAIL stage kernel'
+{ media_log; part_kernel; part_cmdline; } >"$T/two.log"
+run_chk --log "$T/two.log" --out "$T/out" --route media
+check last-boot-cut 1 'NOTE 2 kernel starts' "FAIL stage root: no 'VFS: Mounted root' line"
+{ part_kernel 6.6.52-other; part_cmdline; media_log; } >"$T/two-ok.log"
+run_chk --log "$T/two-ok.log" --out "$T/out" --route media
+check last-boot-good 0 PASS
+
+# 9. Usage errors and unreadable inputs exit 2.
+run_chk
+check usage-none 2
+run_chk --log "$T/media.log" --out "$T/out"
+check usage-no-route 2
+run_chk --log "$T/media.log" --out "$T/out" --route emmc
+check usage-bad-route 2
+run_chk --log "$T/missing.log" --out "$T/out" --route media
+check missing-log 2 'ERROR log:'
+: >"$T/empty.log"
+run_chk --log "$T/empty.log" --out "$T/out" --route media
+check empty-log 2 'is empty'
+run_chk --log "$T/media.log" --out "$T/missing" --route media
+check missing-out 2 'is not a directory'
+printf '%s\n' '# no tolerated headings' >"$T/no-list.md"
+run_chk --log "$T/media.log" --out "$T/out" --route media --board-boot "$T/no-list.md"
+check no-tolerated-list 2 "no 'Tolerated failed units, route media' heading"
+
+# 10. The make target passes its arguments through, and wants LOG and OUT.
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/media.log" OUT="$T/out" ROUTE=media
+check make-pass 0 'PASS (route media)'
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/rel.log" OUT="$T/out" ROUTE=media
+check make-fail nonzero 'FAIL stage kernel'
+# With no ROUTE the target checks the media route (ROUTE ?= media): a media
+# log passes on it, and a RAM log fails on the media root stage.
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/media.log" OUT="$T/out"
+check make-default-route-media 0 'STAGE root: ext4 readonly on mmcblk1p2' 'PASS (route media)'
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/ram.log" OUT="$T/out"
+check make-default-route-ram-log nonzero "FAIL stage root: no 'VFS: Mounted root' line" 'FAIL (route media)'
+run make -s -C "$ROOT" platform-image-bootlog-check OUT="$T/out"
+check make-no-log nonzero 'set LOG='
+
+finish

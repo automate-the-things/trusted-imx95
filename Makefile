@@ -78,7 +78,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
 	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
-	ele-lib ele-lib-check ele-client-test platform-image-repro-check
+	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check
 
 help: ## List the targets
 	@echo "Targets:"
@@ -329,6 +329,12 @@ platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 acce
 platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A=<dir> REPRO_B=<dir> are the deploy directories of two clean builds; compares firmware, kernel, boot and tee-data partitions and the rootfs archive (needs no network; not in CI)
 	@test -n "$(REPRO_A)" -a -n "$(REPRO_B)" || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
 	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
+
+ROUTE ?= media
+
+platform-image-bootlog-check: ## Check a captured serial console log of one boot (LOG=<file>) against the build output (OUT=<dir>), ROUTE=media (default) or ram: kernel release, read-only root from the root partition, multi-user target, failed units (docs/platform-image/board-boot.md; needs a real log, not in CI)
+	@[ -n "$(LOG)" ] && [ -n "$(OUT)" ] || { echo "usage: make platform-image-bootlog-check LOG=<console log> OUT=<build output> [ROUTE=media|ram]; set LOG= and OUT=" >&2; exit 2; }
+	@python3 -I scripts/platform-image-bootlog-check.py --log "$(LOG)" --out "$(OUT)" --route "$(ROUTE)"
 
 ## --- AHAB container signing (docs/boot-container/signing-pipeline.md) ---
 
