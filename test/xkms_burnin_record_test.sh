@@ -7,7 +7,7 @@
 chk=$here/scripts/xkms/burnin/record-check.sh
 
 # a 40-hex commit, built at run time
-hex40() { local c=$1 s="" i; for i in 1 2 3 4 5 6 7 8 9 10; do s=$s$c$c$c$c; done; printf '%s' "$s"; }
+hex40() { local c=$1 s="" _; for _ in 1 2 3 4 5 6 7 8 9 10; do s=$s$c$c$c$c; done; printf '%s' "$s"; }
 C1=$(hex40 a)
 
 # mkrec <file>: a full passing destructive record; R_* change it
