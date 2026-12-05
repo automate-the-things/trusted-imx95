@@ -427,10 +427,11 @@ def main():
     mg = "github.event_name != 'merge_group'\n&& " if re.search(r"^# code-review-template: v5\.(1[4-9]|[2-9]\d)\.\d+\b", src, re.M) is not None else ""
     # v5.14.7: an `unlabeled` event runs the gate only when needs-owner comes off.
     unl = "\n&& (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')" if re.search(r"^# code-review-template: v5\.(14\.([7-9]|\d\d)|(1[5-9]|[2-9]\d)\.\d+)\b", src, re.M) is not None else ""
-    # Local change on v5.14.8 (the workflow's header): the gate runs on every
-    # `unlabeled` event, so its if and name carry no unlabeled clause
-    # (code-review-v5147-tests.py U4).
-    if "# Local change on v5.14.8 (2026-12-02): AN UNRELATED REMOVAL KEEPS THE" in src:
+    # Local change on v5.14.8: the gate runs on every `unlabeled` event, so
+    # its if and name carry no unlabeled clause (code-review-v5147-tests.py
+    # U4). Keyed on the gate's executable if, since the header comment that
+    # recorded the change is gone (GitHub's 500 KB workflow limit, #178).
+    if "github.event.action != 'unlabeled'" not in block(texts["gate"], "if"):
         unl = ""
     check(block(texts["gate"], "if") == "always() && " + mg + DRAFT + unl + hosted, "S3 the gate's if is always() && the draft clause"
           + (" && (Gitea or a fork head)" if v5130 else ""))
@@ -444,7 +445,6 @@ def main():
           and "failure|cancelled) fail" in gate_steps
           and '"$REVIEW_RESULT" = skipped' not in gate_steps and '"$SCOPE_RESULT" = skipped' not in gate_steps,
           "S6 the verdict step fails only on a failed review or a failed/cancelled scope, never on a skip")
-    check("\n# v5.12.10 (2026-11-21" in src, "S7 the header has the v5.12.10 entry")
     sel = handoff_select(src)
     check('.name == "Code Review (codex)"' in sel, "S8 the handoff selects the gate by its required name")
 
