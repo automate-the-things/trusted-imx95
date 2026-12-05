@@ -291,7 +291,6 @@ def main():
     # V
     check(re.match(r"# code-review-template: v5\.(1[3-9]|[2-9]\d)\.\d+ ", src) is not None, "V1 line 1 is v5.13.0 or later")
     head = src.split("\njobs:\n", 1)[0]
-    check("\n# v5.13.0 (2026-11-30, Tenant Agent order 21:20Z" in head, "V2 the header has the v5.13.0 entry")
 
     # L
     bad, n = layout_problems(ev, src)

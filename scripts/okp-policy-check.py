@@ -49,7 +49,10 @@ Any record may carry the SRK table hash the run fuses or signs with
 ("srk_hash", hex). A hash on the deny-list of public test SRKs
 (scripts/ahab/srk-denylist.txt: the keys scripts/ahab/okp-fixed-keys.py derives
 from a public label) is refused, with no override, and so is an "srk_hash" that
-is not a string; a deny-list that cannot be read stops the check (exit 2).
+is not a string or not exactly 128 hex digits (an optional 0x prefix aside; a
+':'-split fuse-word form is refused). A step of SRK_FUSE_STEPS (a step that
+fuses the SRK table hash) must carry "srk_hash". A deny-list tool or list that
+cannot be loaded, for any reason, stops the check (exit 2).
 
 No record carries a key in the clear ("plaintext_key"). Any other step fails:
 the check knows no other step, so it fails closed. The relative order of the
@@ -84,6 +87,22 @@ STEPS = {
     "lifecycle_close": "RM00284 §3.23",
     "counter_fuse_evidence": "RM00284 §3.24",
 }
+
+# The steps of STEPS that write the SRK table hash to fuses. A record of such a
+# step must carry "srk_hash" (a missing one is a fault), so the deny-list check
+# can never be skipped by leaving the field out. None of the vendor's steps
+# above writes the SRK hash today; a step that does is added to both STEPS and
+# this set. main() refuses to run (exit 2) when a step of STEPS whose name
+# mentions "srk" is not in this set.
+SRK_FUSE_STEPS = set()
+
+
+def step_table_faults():
+    """Faults of the STEPS / SRK_FUSE_STEPS tables themselves."""
+    faults = [f"SRK_FUSE_STEPS names {s!r}, which is not in STEPS" for s in sorted(SRK_FUSE_STEPS - set(STEPS))]
+    faults += [f"step {s!r} looks like an SRK step but is not in SRK_FUSE_STEPS" for s in sorted(STEPS)
+               if "srk" in s.lower() and s not in SRK_FUSE_STEPS]
+    return faults
 IRREVERSIBLE = ("counter_fuse_config", "lifecycle_close")
 ROLLBACK_FLAGS = ("strict", "monotonic")
 
@@ -161,12 +180,21 @@ class Run:
             return [f"step {step!r} is not a step of the vendor's flow"], f"{step}: refused"
         if "plaintext_key" in rec:
             faults.append("key material in the clear (RM00284 §2.4, §3.2)")
+        if step in SRK_FUSE_STEPS and "srk_hash" not in rec:
+            faults.append(f"{step} fuses the SRK table hash: the record must carry \"srk_hash\" "
+                          "so the deny-list check runs (scripts/ahab/srk-denylist.txt)")
         if "srk_hash" in rec:
             srk_hash = rec["srk_hash"]
             if not isinstance(srk_hash, str):
                 faults.append("srk_hash must be a hex string")
-            elif self.denylist is not None:
-                note = self.denylist_tool.denied_hash(srk_hash, self.denylist)
+            elif self.denylist is None:
+                faults.append("srk_hash cannot be checked: no SRK deny-list loaded")
+            else:
+                try:
+                    note = self.denylist_tool.denied_hash(srk_hash, self.denylist)
+                except ValueError as err:
+                    note = None
+                    faults.append(f"srk_hash {srk_hash!r} is malformed: {err}")
                 if note is not None:
                     faults.append(f"srk_hash is a deny-listed public test SRK table ({note}): "
                                   "its private keys are public; never fuse it (scripts/ahab/srk-denylist.txt)")
@@ -242,10 +270,13 @@ def main(argv):
     except OSError as err:
         print(f"okp-policy-check: {err}", file=sys.stderr)
         return 2
+    for fault in step_table_faults():
+        print(f"okp-policy-check: {fault}", file=sys.stderr)
+        return 2
     try:
         tool, denylist = load_denylist()
-    except (OSError, ValueError) as err:
-        print(f"okp-policy-check: cannot read the SRK deny-list: {err}", file=sys.stderr)
+    except (Exception, SystemExit) as err:  # any failure of the deny-list tool stops the check with 2
+        print(f"okp-policy-check: cannot read the SRK deny-list: {type(err).__name__}: {err}", file=sys.stderr)
         return 2
     run = Run(tool, denylist)
     records = 0
