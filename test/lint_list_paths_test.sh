@@ -42,24 +42,48 @@ check() { # check <label> <dir>; prints PASS/FAIL, bumps fails on FAIL
 mkrepo "$tmp/real" "$here/Makefile"
 check "deleted .sh/.py skipped, 'a b.sh' one path" "$tmp/real"
 
-# Revert both fixes in a copy: no -f test before the extension branches, no
-# space encoding.
+# Revert each fix on its own, in a copy of the Makefile. The patterns are
+# Makefile text (doubled $$), not shell expansions; a pattern that matches
+# nothing fails the test, so a Makefile edit cannot silently void a revert.
 mk=$(<"$here/Makefile")
-# The patterns are Makefile text, not shell expansions.
 # shellcheck disable=SC2016
-mk=${mk//'[ -f "$$f" ] || continue; e='/'e='}
+pat_a='[ -f "$$f" ] || continue; e='
 # shellcheck disable=SC2016
-mk=${mk//'e=${f// /@SP@}'/'e=$f'}
-printf '%s\n' "$mk" >"$tmp/reverted.mk"
-mkrepo "$tmp/rev" "$tmp/reverted.mk"
-rev_fails=$fails
-check "reverted" "$tmp/rev" >/dev/null || true
-if [ "$fails" = "$rev_fails" ]; then
-	echo "FAIL: the test passes with the fix reverted"
-	fails=$((fails + 1))
-else
-	fails=$rev_fails
-	echo "PASS: fails with the fix reverted"
+pat_b='e=$${f// /@SP@}'
+
+revert() { # revert <name> <pattern> <replacement>; writes $tmp/<name>.mk
+	local m=${mk//"$2"/"$3"}
+	if [ "$m" = "$mk" ]; then
+		echo "FAIL: revert $1 matched nothing in the Makefile"
+		fails=$((fails + 1))
+		return 1
+	fi
+	printf '%s\n' "$m" >"$tmp/$1.mk"
+}
+
+out_of() { (cd "$1" && make --no-print-directory lint-files 2>&1) || true; }
+
+# A: no -f test before the extension branches.
+if revert a "$pat_a" 'e='; then
+	mkrepo "$tmp/rev_a" "$tmp/a.mk"
+	out=$(out_of "$tmp/rev_a")
+	echo "revert A output: $(printf '%s' "$out" | tr '\n' '|')"
+	case $'\n'$out$'\n' in
+	*$'\nSH gone.sh\n'*$'\nPY gone.py\n'*) echo "PASS: revert A lists gone.sh and gone.py again" ;;
+	*) echo "FAIL: revert A does not list the deleted files"; fails=$((fails + 1)) ;;
+	esac
+fi
+
+# B: no space-safe handling.
+if revert b "$pat_b" 'e=$$f'; then
+	mkrepo "$tmp/rev_b" "$tmp/b.mk"
+	out=$(out_of "$tmp/rev_b")
+	echo "revert B output: $(printf '%s' "$out" | tr '\n' '|')"
+	case $'\n'$out$'\n' in
+	*$'\nSH a b.sh\n'*) echo "FAIL: revert B still lists 'a b.sh' as one path"; fails=$((fails + 1)) ;;
+	*$'\nSH a\n'*) echo "PASS: revert B splits 'a b.sh' into 'SH a'" ;;
+	*) echo "FAIL: revert B output unexpected"; fails=$((fails + 1)) ;;
+	esac
 fi
 
 [ "$fails" = 0 ] || exit 1
