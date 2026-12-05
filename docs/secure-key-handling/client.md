@@ -323,8 +323,33 @@ message is read to EOF, a FIFO or pipe whose writer never closes its end blocks 
 call) until the writer closes it; the caller must close the write end once the message is written.
 
 **`sign` output.** `sign` writes the signature bytes to stdout as one line of lowercase hex, or as raw bytes with
-`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg-fd>`; `--raw` is refused on any other command). A test
+`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg-fd>`; `--raw` applies to `sign` and `attest` only). A test
 compares the output with the double's known signature bytes exactly.
+
+**The `attest` command** (`ele_client [--raw] attest <challenge-hex>`) asks the enclave for its device attestation
+through the library's `hsm_dev_attest` (RM00284 Rev. 4.5, section 3.12). It opens a session only: no key store, no
+nonce descriptor, no credential, no counter-split read.
+
+- Arguments. Exactly one, the challenge, as hex digits (upper or lower case, no `0x`, no space). The challenge is
+  public, so it is taken from the arguments. `--split-confirmed`, a store id, a nonce descriptor or any argument after
+  the challenge is a usage error.
+- Challenge size. 8 or 32 hex digits: a 4-byte challenge (attestation API version 1) or a 16-byte one (versions 2
+  and 3; i.MX 95). Any other length, an odd digit count or a non-hex character is refused before any HSM call. The
+  client does not check which size the device expects; the library refuses one that does not match it.
+- Output. Without `--raw`, two lines of lowercase hex: `info <hex>`, the signed information buffer as the enclave
+  returned it, then `sig <hex>`, the 96-byte signature. With `--raw`, the information bytes then the 96 signature bytes,
+  nothing else. Nothing is parsed or verified: the verifier holds the enclave's public key.
+- Fail closed. The call runs in one forked, memory-locked child like the other operations. A library error, a session
+  that does not open, a child that cannot lock its memory, a signature other than 96 bytes, or an information buffer
+  that is empty or over 512 bytes fails the command, and nothing is printed on stdout.
+- Exit codes: 0 success; 1 the attestation failed (`ele_client: attest failed`) or the response could not be written
+  to stdout (`ele_client: cannot write the attestation response to stdout`); 2 usage or setup. Attestation is not a
+  key-store update, so it never exits 3.
+
+Tests: `ele_cli_args_test.c` (the argument rules), `ele_hsm_backend_test.c` (`attest`: the call sequence, both
+challenge sizes, every fail-closed case) and `test/ele_client_test.sh` (the CLI over the shipped backend and the fake,
+hex and `--raw` output, usage errors with no HSM call, a failed attest, stdout on `/dev/full`). **Checked against the
+fake only; no board run yet**, so the information buffer's size and layout on the i.MX 95 are unconfirmed.
 
 **Nonce handling.** The command first sets the process non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`) and `RLIMIT_CORE` to
 0. The nonce is held in one slot, an anonymous mapping of its own, locked with `mlock` for its whole life: when the lock

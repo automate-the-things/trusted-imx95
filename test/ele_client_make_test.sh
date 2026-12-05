@@ -157,6 +157,13 @@ typedef struct {
 	uint8_t enforce_fuse; uint8_t warning;
 } op_dev_mono_counter_args_t;
 hsm_err_t hsm_dev_mono_counter(hsm_hdl_t sess_hdl, op_dev_mono_counter_args_t *args);
+typedef struct {
+	uint8_t *uid; uint8_t *sha_rom_patch; uint8_t *sha_fw;
+	uint16_t nounce_sz; uint8_t *nounce; uint8_t *rsp_nounce;
+	uint8_t *oem_srkh; uint8_t *oem_pqc_srkh;
+	uint16_t info_buf_sz; uint8_t *info_buf; uint16_t sign_sz; uint8_t *signature;
+} op_dev_attest_args_t;
+hsm_err_t hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
 EOF
 	hcflags=(-std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -I"$cdir" -I"$decl")
 	for f in ele_cli_args.c ele_client.c ele_client_cli.c ele_hsm_backend.c; do
