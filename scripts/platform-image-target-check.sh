@@ -1,0 +1,405 @@
+#!/usr/bin/env bash
+# On-target check of a booted platform image (row #204, docs/plans/204.md slice
+# 12). It runs over ssh against a board that runs the image; the destination
+# is PI_TARGET_HOST (required, no default) and the ssh user must be root.
+# Nothing here boots, builds, flashes or reboots anything.
+#
+# Usage:
+#   PI_TARGET_HOST=DEST make platform-image-target-check [ARGS="OPTIONS"]
+#   PI_TARGET_HOST=DEST scripts/platform-image-target-check.sh [--bounded-restart] [--persist write|verify]
+#
+# It fails closed. Each property below must hold, or the script prints a FAIL
+# line; a missing or unreadable ssh answer is a FAIL, never a skip.
+#   1. The root file system is the partition labelled `root` (the wks layout,
+#      platform-image/files/wic/trusted-imx95.wks.in), mounted read-only:
+#      nothing the image runs can change the system it booted.
+#   2. The writable mounts backed by a block device are exactly /var/lib/xkms
+#      (label xkms-state) and /data (GPT name tee-data): xkmsd's state and the
+#      secure world's storage are the only persistent writable places. The
+#      device the root lies on (the boot medium) is printed as INFO.
+#   3. xkmsd.service matches SYSTEMD_AUTO_ENABLE in
+#      platform-image/recipes-security/xkmsd/xkmsd_git.bb, read at run time:
+#      with `disable` the unit is installed, not enabled and not active (the
+#      image does not start the daemon behind the recipe's back); with
+#      `enable` it is enabled and scripts/platform-image-xkmsd-target-check.sh
+#      runs against the same host and its result is this check's result.
+# Options (each runs only when 1 to 3 passed, except the read-back and removal
+# of --persist verify, which always runs so the marker never stays):
+#   --bounded-restart  needs the unit disabled. One start of xkmsd.service must
+#      end in the `failed` state by its start limit (Result=start-limit-hit)
+#      within StartLimitIntervalSec of the recipe's xkmsd.service (300 s): a
+#      daemon that fails closed cannot restart for ever. The failed state is
+#      then reset. This step starts the unit; it runs only on a disabled unit.
+#   --persist write    writes a marker made at run time under /var/lib/xkms and
+#      one in /tmp (volatile), records them and the boot id on this host
+#      (PI_TARGET_PERSIST_FILE, default under XDG_CACHE_HOME), and prints the
+#      one command the operator runs before the second phase (a reboot). It
+#      runs nothing of that command itself.
+#   --persist verify   after that reboot: the boot id changed, the
+#      /var/lib/xkms marker reads back unchanged, the /tmp marker is gone; both
+#      are removed from the board and the record from this host.
+#
+# The script writes nothing persistent on the board except the --persist
+# marker, which verify removes. It never writes a boot partition or an RPMB
+# node and touches no fuse, life cycle or zone. It prints no secret.
+#
+# PI_TARGET_SSH_OPTS: extra ssh options (for example "-i key -p 2222"); they
+# are passed on to the xkmsd check as XKMSD_TARGET_SSH_OPTS.
+# Exit: 0 pass, 1 fail, 2 usage error. Last line on 0 and 1:
+# `SUMMARY platform-image-target-check: PASS|FAIL`.
+set -u
+
+me=platform-image-target-check
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+recipe=${PI_TARGET_RECIPE:-$root/platform-image/recipes-security/xkmsd/xkmsd_git.bb}
+unitfile=${recipe%/*}/files/xkmsd.service
+xkmsd_check=$root/scripts/platform-image-xkmsd-target-check.sh
+
+usage() {
+	echo "$me: $*" >&2
+	echo "usage: PI_TARGET_HOST=DEST $0 [--bounded-restart] [--persist write|verify]" >&2
+	exit 2
+}
+
+bounded=0
+persist=
+while [ "$#" -gt 0 ]; do
+	case $1 in
+	--bounded-restart) bounded=1 ;;
+	--persist)
+		[ "$#" -ge 2 ] || usage "--persist takes write or verify"
+		case $2 in write | verify) persist=$2 ;; *) usage "--persist takes write or verify, not '$2'" ;; esac
+		shift
+		;;
+	*) usage "unknown argument '$1'" ;;
+	esac
+	shift
+done
+
+host=${PI_TARGET_HOST:-}
+case $host in
+'' | -* | *[[:space:]]*)
+	echo "$me: set PI_TARGET_HOST to the ssh destination of a booted image (not an option, no spaces)" >&2
+	exit 2
+	;;
+esac
+sshopts=()
+if [ -n "${PI_TARGET_SSH_OPTS:-}" ]; then read -r -a sshopts <<<"$PI_TARGET_SSH_OPTS"; fi
+
+nfail=0
+ok() { printf 'ok   %s\n' "$*"; }
+info() { printf 'INFO %s\n' "$*"; }
+bad() {
+	printf 'FAIL: %s\n' "$*"
+	nfail=$((nfail + 1))
+}
+summary() {
+	if [ "$nfail" -ne 0 ]; then
+		echo "SUMMARY $me: FAIL"
+		exit 1
+	fi
+	echo "SUMMARY $me: PASS"
+	exit 0
+}
+shown() { if [ -n "$1" ]; then printf '%s' "$1"; else printf "''"; fi; }
+
+# rssh SCRIPT: run SCRIPT in `sh -s` on the target; prints its output, returns
+# its status (255 when ssh itself fails).
+rssh() {
+	printf '%s\n' "$1" | ssh -o BatchMode=yes -o ConnectTimeout=15 ${sshopts[@]+"${sshopts[@]}"} -- "$host" sh -s
+}
+# answer WHAT SCRIPT: rssh into ANS; a failed or empty answer is a FAIL.
+ANS=
+answer() {
+	local rc
+	ANS=$(rssh "$2")
+	rc=$?
+	if [ "$rc" -ne 0 ] || [ -z "$ANS" ]; then
+		bad "cannot read $1 over ssh (status $rc)"
+		ANS=
+		return 1
+	fi
+}
+
+declare -A P=()
+# load TEXT: the KEY=VALUE lines of TEXT in P (the first of a repeated key wins).
+load() {
+	local l
+	P=()
+	while IFS= read -r l; do
+		case $l in
+		*=*) [ -n "${P[${l%%=*}]+x}" ] || P[${l%%=*}]=${l#*=} ;;
+		esac
+	done <<<"$1"
+}
+is() { [ -n "${P[$1]+x}" ] && [ "${P[$1]}" = "$2" ]; }
+# field LINE NAME: the value of NAME="..." in a findmnt -P line.
+field() {
+	if [[ " $1" =~ \ $2=\"([^\"]*)\" ]]; then printf '%s' "${BASH_REMATCH[1]}"; fi
+}
+hasopt() { case ",$1," in *,"$2",*) return 0 ;; esac; return 1; }
+
+# --- The recipe's switch and the unit's start limit, from the repository -----
+want_enable=
+n=0
+if [ -r "$recipe" ]; then
+	while IFS= read -r l; do
+		if [[ $l =~ ^SYSTEMD_AUTO_ENABLE(:\$\{PN\}|:xkmsd)?[[:space:]]*[?]{0,2}=[[:space:]]*\"([^\"]*)\" ]]; then
+			want_enable=${BASH_REMATCH[2]}
+			n=$((n + 1))
+		fi
+	done <"$recipe"
+fi
+if [ "$n" != 1 ] || { [ "$want_enable" != enable ] && [ "$want_enable" != disable ]; }; then
+	bad "${recipe#"$root"/} does not set SYSTEMD_AUTO_ENABLE once to enable or disable ($n assignments, value $(shown "$want_enable"))"
+	want_enable=
+fi
+limit=
+if [ -r "$unitfile" ]; then
+	while IFS= read -r l; do
+		[[ $l =~ ^StartLimitIntervalSec=([0-9]+)$ ]] && limit=${BASH_REMATCH[1]}
+	done <"$unitfile"
+fi
+
+# --- 1. The root is the root partition, read-only ----------------------------
+if answer "the mount table" "findmnt -n -P -o TARGET,SOURCE,FSTYPE,LABEL,PARTLABEL,OPTIONS"; then
+	mounts=$ANS
+	rootline=
+	while IFS= read -r l; do
+		if [ "$(field "$l" TARGET)" = / ]; then rootline=$l; fi
+	done <<<"$mounts"
+	if [ -z "$rootline" ]; then
+		bad "the mount table has no / entry"
+	else
+		rsrc=$(field "$rootline" SOURCE)
+		rlabel=$(field "$rootline" LABEL)
+		ropts=$(field "$rootline" OPTIONS)
+		r_bad=0
+		if [ "$rlabel" != root ]; then
+			bad "/ is $(shown "$rsrc") labelled $(shown "$rlabel"), not the partition labelled root"
+			r_bad=1
+		fi
+		if ! hasopt "$ropts" ro; then
+			bad "/ is mounted read-write (options $(shown "$ropts"))"
+			r_bad=1
+		fi
+		[ "$r_bad" = 1 ] || ok "/ is the partition labelled root, mounted read-only ($rsrc)"
+		# The boot medium, for the record.
+		if [[ $rsrc =~ ^/dev/[A-Za-z0-9._-]+$ ]] && answer "the root's disk" "pk=\$(lsblk -dn -o PKNAME $rsrc); echo \"PKNAME=\$pk\"; echo \"TYPE=\$(cat /sys/block/\$pk/device/type 2>/dev/null)\"; echo \"REMOVABLE=\$(cat /sys/block/\$pk/removable 2>/dev/null)\""; then
+			load "$ANS"
+			info "the root lies on $rsrc, disk $(shown "${P[PKNAME]:-}") (device type $(shown "${P[TYPE]:-}"), removable $(shown "${P[REMOVABLE]:-}"))"
+		else
+			info "the root lies on $(shown "$rsrc") (disk unknown)"
+		fi
+	fi
+
+	# --- 2. The writable block mounts are exactly xkms-state and tee-data ----
+	w_bad=0 seen_state=0 seen_data=0
+	while IFS= read -r l; do
+		[ -n "$l" ] || continue
+		t=$(field "$l" TARGET) s=$(field "$l" SOURCE) o=$(field "$l" OPTIONS)
+		case $s in /dev/*) ;; *) continue ;; esac
+		hasopt "$o" rw || continue
+		case $t in
+		/var/lib/xkms)
+			if [ "$(field "$l" LABEL)" = xkms-state ]; then seen_state=1; else
+				bad "/var/lib/xkms is $s labelled $(shown "$(field "$l" LABEL)"), not xkms-state"
+				w_bad=1
+			fi
+			;;
+		/data)
+			if [ "$(field "$l" PARTLABEL)" = tee-data ]; then seen_data=1; else
+				bad "/data is $s with GPT name $(shown "$(field "$l" PARTLABEL)"), not tee-data"
+				w_bad=1
+			fi
+			;;
+		*)
+			bad "a writable block mount outside the layout: $t on $s (options $o)"
+			w_bad=1
+			;;
+		esac
+	done <<<"$mounts"
+	if [ "$seen_state" != 1 ]; then
+		bad "no writable mount of xkms-state on /var/lib/xkms"
+		w_bad=1
+	fi
+	if [ "$seen_data" != 1 ]; then
+		bad "no writable mount of tee-data on /data"
+		w_bad=1
+	fi
+	[ "$w_bad" = 1 ] || ok "the writable block mounts are exactly /var/lib/xkms (xkms-state) and /data (tee-data)"
+fi
+
+# --- 3. xkmsd.service as the recipe says --------------------------------------
+if [ -n "$want_enable" ] && answer "the state of xkmsd.service" "systemctl show xkmsd.service -p LoadState -p UnitFileState -p ActiveState"; then
+	load "$ANS"
+	u_bad=0
+	if ! is LoadState loaded; then
+		bad "xkmsd.service is not installed (LoadState $(shown "${P[LoadState]:-}"))"
+		u_bad=1
+	fi
+	if [ "$want_enable" = disable ]; then
+		if ! is UnitFileState disabled; then
+			bad "xkmsd.service is $(shown "${P[UnitFileState]:-}"), but the recipe says disable"
+			u_bad=1
+		fi
+		if ! is ActiveState inactive; then
+			bad "xkmsd.service is $(shown "${P[ActiveState]:-}"), not inactive, but the recipe says disable"
+			u_bad=1
+		fi
+		[ "$u_bad" = 1 ] || ok "xkmsd.service is installed, not enabled and not active, as the recipe says (disable)"
+	else
+		if ! is UnitFileState enabled; then
+			bad "xkmsd.service is $(shown "${P[UnitFileState]:-}"), but the recipe says enable"
+			u_bad=1
+		fi
+		if [ "$u_bad" = 0 ]; then
+			echo "--- scripts/platform-image-xkmsd-target-check.sh"
+			XKMSD_TARGET_HOST=$host XKMSD_TARGET_SSH_OPTS=${PI_TARGET_SSH_OPTS:-} bash "$xkmsd_check"
+			xrc=$?
+			if [ "$xrc" = 0 ]; then
+				ok "xkmsd.service is enabled, as the recipe says (enable), and the xkmsd target check passed"
+			else
+				bad "the xkmsd target check failed (status $xrc)"
+			fi
+		fi
+	fi
+fi
+gate=$nfail
+
+# --- 4. A failing start ends at the start limit -------------------------------
+if [ "$bounded" = 1 ]; then
+	if [ "$gate" -ne 0 ]; then
+		bad "the bounded-restart check did not run: an earlier check failed"
+	elif [ "$want_enable" != disable ]; then
+		bad "the bounded-restart check needs the unit disabled (the recipe says $want_enable)"
+	elif ! [[ $limit =~ ^[1-9][0-9]*$ ]]; then
+		bad "${unitfile#"$root"/} has no StartLimitIntervalSec"
+	elif answer "the bounded-restart run" "u=xkmsd.service
+systemctl reset-failed \$u 2>/dev/null
+systemctl start --no-block \$u && echo START=ok || echo START=fail
+t=0 s=
+while [ \$t -lt $limit ]; do
+	s=\$(systemctl show -p ActiveState --value \$u)
+	[ \"\$s\" = failed ] && break
+	sleep 1
+	t=\$((t + 1))
+done
+echo \"FINAL_STATE=\$s\"
+echo \"RESULT=\$(systemctl show -p Result --value \$u)\"
+echo \"ELAPSED=\$t\"
+[ \"\$s\" = failed ] || { systemctl stop \$u && echo STOPPED=ok || echo STOPPED=fail; }
+systemctl reset-failed \$u && echo RESET=ok || echo RESET=fail
+echo \"AFTER_STATE=\$(systemctl show -p ActiveState --value \$u)\""; then
+		load "$ANS"
+		b_bad=0
+		if ! is START ok; then
+			bad "xkmsd.service could not be started for the bounded-restart check"
+			b_bad=1
+		elif ! is FINAL_STATE failed; then
+			bad "xkmsd.service did not reach failed within ${limit} s (state $(shown "${P[FINAL_STATE]:-}")): its restarts are not bounded"
+			b_bad=1
+		elif ! is RESULT start-limit-hit; then
+			bad "xkmsd.service failed with Result $(shown "${P[RESULT]:-}"), not start-limit-hit"
+			b_bad=1
+		fi
+		if is STOPPED fail; then
+			bad "xkmsd.service did not stop after the bounded-restart check: stop it by hand on the board"
+			b_bad=1
+		fi
+		if ! is RESET ok || ! is AFTER_STATE inactive; then
+			bad "the failed state of xkmsd.service was not reset (state $(shown "${P[AFTER_STATE]:-}"))"
+			b_bad=1
+		fi
+		[ "$b_bad" = 1 ] || ok "one start of xkmsd.service ends failed at its start limit (${P[ELAPSED]:-?} s of ${limit} s), and the failed state was reset"
+	fi
+fi
+
+# --- 5. Persistent state survives a reboot, volatile state does not -----------
+pfile=${PI_TARGET_PERSIST_FILE:-${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/platform-image-target-check.persist}
+paths='P=/var/lib/xkms/.platform-image-target-check
+V=/tmp/.platform-image-target-check
+B=/proc/sys/kernel/random/boot_id'
+randhex() {
+	local v
+	v=$(od -An -tx1 -N16 /dev/urandom) || return 1
+	v=${v//[[:space:]]/}
+	[[ $v =~ ^[0-9a-f]{32}$ ]] || return 1
+	printf '%s' "$v"
+}
+if [ "$persist" = write ]; then
+	if [ "$gate" -ne 0 ]; then
+		bad "the persist write did not run: an earlier check failed"
+	elif ! pv=$(randhex) || ! vv=$(randhex); then
+		bad "cannot make a marker value from /dev/urandom"
+	elif answer "the persist write" "$paths
+echo PERSIST_PHASE=write
+echo \"BOOT_ID=\$(cat \"\$B\")\"
+( umask 077; printf '%s\n' $pv >\"\$P\" ) && wp=ok || wp=fail
+( umask 077; printf '%s\n' $vv >\"\$V\" ) && wv=ok || wv=fail
+sync
+echo \"WRITE_PERSIST=\$wp\"
+echo \"WRITE_VOLATILE=\$wv\"
+echo \"READ_PERSIST=\$(cat \"\$P\" 2>/dev/null)\"
+[ \"\$wp\$wv\" = okok ] || rm -f \"\$P\" \"\$V\""; then
+		load "$ANS"
+		bid=${P[BOOT_ID]:-}
+		if ! is WRITE_PERSIST ok || ! is WRITE_VOLATILE ok || ! is READ_PERSIST "$pv"; then
+			bad "the markers could not be written and read back (persistent $(shown "${P[WRITE_PERSIST]:-}"), volatile $(shown "${P[WRITE_VOLATILE]:-}"))"
+		elif ! [[ $bid =~ ^[0-9a-f-]+$ ]]; then
+			bad "cannot read the boot id of the board"
+		elif ! mkdir -p "${pfile%/*}" || ! (umask 077 && printf 'host=%s\nboot=%s\npersist=%s\nvolatile=%s\n' "$host" "$bid" "$pv" "$vv" >"$pfile"); then
+			bad "cannot record the markers in $pfile"
+		else
+			ok "markers written under /var/lib/xkms and /tmp; recorded in $pfile"
+			echo "NEXT: reboot the board; this script does not. Run:"
+			printf '  ssh %s-- %s reboot\n' "${PI_TARGET_SSH_OPTS:+$PI_TARGET_SSH_OPTS }" "$host"
+			echo "then, once it is up again: PI_TARGET_HOST=$host make platform-image-target-check ARGS='--persist verify'"
+		fi
+	fi
+elif [ "$persist" = verify ]; then
+	declare -A R=()
+	if [ -r "$pfile" ]; then
+		while IFS= read -r l; do
+			case $l in *=*) R[${l%%=*}]=${l#*=} ;; esac
+		done <"$pfile"
+	fi
+	if answer "the persist read-back" "$paths
+echo PERSIST_PHASE=verify
+echo \"BOOT_ID=\$(cat \"\$B\")\"
+if [ -f \"\$P\" ]; then echo \"READ_PERSIST=\$(cat \"\$P\")\"; else echo READ_PERSIST_MISSING=1; fi
+if [ -e \"\$V\" ]; then echo VOLATILE_PRESENT=1; else echo VOLATILE_PRESENT=0; fi
+rm -f \"\$P\" \"\$V\"
+if [ -e \"\$P\" ] || [ -e \"\$V\" ]; then echo REMOVED=fail; else echo REMOVED=ok; fi"; then
+		load "$ANS"
+		p_bad=0
+		if [ -z "${R[persist]:-}" ] || [ "${R[host]:-}" != "$host" ]; then
+			bad "no persist write for $host is recorded in $pfile: run --persist write first"
+			p_bad=1
+		else
+			if ! [[ ${P[BOOT_ID]:-} =~ ^[0-9a-f-]+$ ]] || is BOOT_ID "${R[boot]:-}"; then
+				bad "the board did not reboot since the persist write (boot id $(shown "${P[BOOT_ID]:-}"))"
+				p_bad=1
+			fi
+			if is READ_PERSIST_MISSING 1; then
+				bad "the marker under /var/lib/xkms is lost after the reboot"
+				p_bad=1
+			elif ! is READ_PERSIST "${R[persist]}"; then
+				bad "the marker under /var/lib/xkms changed across the reboot"
+				p_bad=1
+			fi
+			if ! is VOLATILE_PRESENT 0; then
+				bad "the marker in /tmp survived the reboot: /tmp is not volatile"
+				p_bad=1
+			fi
+		fi
+		if ! is REMOVED ok; then
+			bad "the markers were not removed from the board: remove /var/lib/xkms/.platform-image-target-check by hand"
+			p_bad=1
+		fi
+		[ "$p_bad" = 1 ] || ok "the /var/lib/xkms marker read back unchanged after a reboot, the /tmp marker is gone; both removed"
+	fi
+	rm -f "$pfile"
+fi
+
+summary

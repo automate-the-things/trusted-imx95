@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# The on-target check of a booted image (scripts/platform-image-target-check.sh),
+# run with a stand-in ssh first on PATH: each remote command is answered from a
+# fixture directory, keyed on the command. The persist steps run their remote
+# script with sh on a fake board under the temp dir (paths rewritten), so the
+# marker values the script makes at run time travel for real. One passing set
+# per SYSTEMD_AUTO_ENABLE value; each failing fixture changes one thing and
+# must fail the script, never skip. No board, no network, no bitbake.
+set -u
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch" "$TMP_ROOT"' EXIT
+
+script=$ROOT/scripts/platform-image-target-check.sh
+recipe=$ROOT/platform-image/recipes-security/xkmsd/xkmsd_git.bb
+bin=$scratch/bin
+mkdir -p "$bin"
+cat >"$bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+# Stand-in ssh: logs its arguments, reads the remote script from stdin and
+# answers from the files of $FAKE_FIX (the persist scripts run on $FAKE_BOARD).
+printf 'ssh %s\n' "$*" >>"$FAKE_SSH_LOG"
+if [ "${FAKE_SSH_DOWN:-}" = 1 ]; then
+	echo "ssh: connect to host: Connection refused" >&2
+	exit 255
+fi
+s=$(cat)
+f=$FAKE_FIX
+ans() { # NAME: the fixture file NAME, logged
+	echo "REMOTE $1" >>"$FAKE_SSH_LOG"
+	cat "$f/$1"
+}
+case $s in
+*PERSIST_PHASE=*)
+	echo "REMOTE persist" >>"$FAKE_SSH_LOG"
+	from='P=/var/lib/xkms/' to="P=$FAKE_BOARD/state/"
+	s=${s//"$from"/"$to"}
+	from='V=/tmp/' to="V=$FAKE_BOARD/tmp/"
+	s=${s//"$from"/"$to"}
+	from='B=/proc/sys/kernel/random/boot_id' to="B=$FAKE_BOARD/boot_id"
+	s=${s//"$from"/"$to"}
+	printf '%s\n' "$s" | sh -s
+	;;
+*"start --no-block"*) ans bounded ;;
+*"-p LoadState"*) ans unitstate ;;
+*"findmnt -n -P -o TARGET,SOURCE"*) ans mounts ;;
+*PKNAME*) ans disk ;;
+# The xkmsd target check's commands (enable).
+*"remount,ro"*) ans x-rotest ;;
+*"systemctl show xkmsd.service"*) ans x-show ;;
+*"systemctl show var-lib-xkms.mount"*) ans x-mountunit ;;
+*"/status"*) ans x-status ;;
+*"id -u xkmsd"*) ans x-ids ;;
+*findmnt*) ans x-mount ;;
+*"stat -c"*) ans x-stat ;;
+*)
+	echo "fake ssh: unexpected remote command: $s" >&2
+	exit 99
+	;;
+esac
+EOF
+chmod +x "$bin/ssh"
+
+# The good fixture (disable): the root partition read-only, the two writable
+# layout mounts, xkmsd.service installed but disabled and inactive, a start
+# that ends at the start limit.
+good=$scratch/good
+mkdir -p "$good"
+cat >"$good/mounts" <<'EOF'
+TARGET="/" SOURCE="/dev/mmcblk1p3" FSTYPE="ext4" LABEL="root" PARTLABEL="root" OPTIONS="ro,relatime"
+TARGET="/dev" SOURCE="devtmpfs" FSTYPE="devtmpfs" LABEL="" PARTLABEL="" OPTIONS="rw,relatime"
+TARGET="/boot" SOURCE="/dev/mmcblk1p1" FSTYPE="vfat" LABEL="boot" PARTLABEL="" OPTIONS="ro,relatime"
+TARGET="/var/volatile" SOURCE="tmpfs" FSTYPE="tmpfs" LABEL="" PARTLABEL="" OPTIONS="rw,relatime"
+TARGET="/var/lib/xkms" SOURCE="/dev/mmcblk1p4" FSTYPE="ext4" LABEL="xkms-state" PARTLABEL="" OPTIONS="rw,nosuid,nodev,noexec,noatime"
+TARGET="/data" SOURCE="/dev/mmcblk1p5" FSTYPE="ext4" LABEL="tee-data" PARTLABEL="tee-data" OPTIONS="rw,nosuid,nodev,noexec"
+EOF
+printf 'PKNAME=mmcblk1\nTYPE=SD\nREMOVABLE=0\n' >"$good/disk"
+printf 'LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n' >"$good/unitstate"
+cat >"$good/bounded" <<'EOF'
+START=ok
+FINAL_STATE=failed
+RESULT=start-limit-hit
+ELAPSED=27
+RESET=ok
+AFTER_STATE=inactive
+EOF
+# What scripts/platform-image-xkmsd-target-check.sh reads on a healthy unit.
+cat >"$good/x-show" <<'EOF'
+ActiveState=active
+SubState=running
+MainPID=412
+User=xkmsd
+Group=xkmsd
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+EOF
+printf '995\n994\n' >"$good/x-ids"
+printf 'Name:\txkmsd\nUid:\t995\t995\t995\t995\nGid:\t994\t994\t994\t994\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapBnd:\t0000000000000000\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n' >"$good/x-status"
+printf 'TARGET="/var/lib/xkms" FSTYPE="ext4" LABEL="xkms-state" OPTIONS="rw,nosuid,nodev,noexec,noatime"\n' >"$good/x-mount"
+printf 'ActiveState=active\nWhere=/var/lib/xkms\nWhat=/dev/disk/by-label/xkms-state\n' >"$good/x-mountunit"
+printf '995 994 750\n' >"$good/x-stat"
+printf 'STOP=ok\nREMOUNT_RO=ok\nRO_OPTS=ro,nosuid,nodev,noexec\nSTART_RC=1\nSTART_STATE=inactive\nRESTORE_RW=ok\nRESTORE_START=ok\n' >"$good/x-rotest"
+
+# variant NAME FILE FROM TO: a copy of FIX (default the good fixture) whose
+# FILE has FROM replaced by TO (the whole file when FROM is empty).
+variant() {
+	local d=$scratch/v-$1 c
+	rm -rf "$d"
+	cp -R "${FIX:-$good}" "$d"
+	if [ -z "$3" ]; then
+		printf '%s' "$4" >"$d/$2"
+	else
+		c=$(<"$d/$2")
+		printf '%s\n' "${c//"$3"/"$4"}" >"$d/$2"
+	fi
+	printf '%s' "$d"
+}
+
+# The enable fixture and a copy of the recipe that says enable.
+FIX=
+enable=$(variant enable unitstate 'UnitFileState=disabled
+ActiveState=inactive' 'UnitFileState=enabled
+ActiveState=active')
+mkdir -p "$scratch/recipe-enable/files"
+c=$(<"$recipe")
+# shellcheck disable=SC2016 # the recipe's literal ${PN}
+from='SYSTEMD_AUTO_ENABLE:${PN} = "disable"'
+printf '%s\n' "${c//"$from"/"${from/disable/enable}"}" >"$scratch/recipe-enable/xkmsd_git.bb"
+cp "${recipe%/*}/files/xkmsd.service" "$scratch/recipe-enable/files/"
+mkdir -p "$scratch/recipe-none/files"
+printf '%s\n' 'SUMMARY = "no switch"' >"$scratch/recipe-none/xkmsd_git.bb"
+
+board=$scratch/board
+pfile=$scratch/host/persist
+tc() { # FIXTURE_DIR [VAR=value...] [-- ARGS...]: the script against a fixture
+	local fix=$1 envs=()
+	shift
+	while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+		envs+=("$1")
+		shift
+	done
+	[ "$#" -eq 0 ] || shift
+	: >"$scratch/ssh.log"
+	run env PATH="$bin:$PATH" PI_TARGET_HOST=board.invalid FAKE_FIX="$fix" FAKE_BOARD="$board" \
+		FAKE_SSH_LOG="$scratch/ssh.log" PI_TARGET_PERSIST_FILE="$pfile" ${envs[@]+"${envs[@]}"} bash "$script" "$@"
+}
+logged() { # PATTERN: the ssh log holds PATTERN
+	local l
+	while IFS= read -r l; do case $l in *"$1"*) return 0 ;; esac; done <"$scratch/ssh.log"
+	return 1
+}
+not_logged() { ! logged "$1"; }
+log_check() { # NAME CMD...: pass when the command succeeds
+	local name=$1
+	shift
+	if "$@"; then pass "$name"; else fail "$name" "ssh log: $(<"$scratch/ssh.log")"; fi
+}
+last_line() { # NAME WANT: the last line of the output is WANT
+	if [ "${OUT##*$'\n'}" = "$2" ]; then pass "$1"; else fail "$1" "last line '${OUT##*$'\n'}', want '$2'"; fi
+}
+new_board() { # a fresh fake board: the state and /tmp directories, a boot id
+	rm -rf "$board"
+	mkdir -p "$board/state" "$board/tmp"
+	od -An -tx1 -N8 /dev/urandom | tr -d ' \n' >"$board/boot_id"
+}
+reboot_board() { # KEEP_TMP: a new boot id; /tmp emptied unless KEEP_TMP=1
+	od -An -tx1 -N8 /dev/urandom | tr -d ' \n' >"$board/boot_id"
+	[ "${1:-0}" = 1 ] || rm -f "$board/tmp/".??* "$board/tmp/"*
+}
+new_board
+
+# --- The passing sets ---------------------------------------------------------
+tc "$good"
+check "pass (disable): a healthy booted image passes" 0 \
+	"ok   / is the partition labelled root, mounted read-only (/dev/mmcblk1p3)" \
+	"INFO the root lies on /dev/mmcblk1p3, disk mmcblk1 (device type SD, removable 0)" \
+	"ok   the writable block mounts are exactly /var/lib/xkms (xkms-state) and /data (tee-data)" \
+	"ok   xkmsd.service is installed, not enabled and not active, as the recipe says (disable)"
+last_line "pass (disable): the last line is the PASS summary" "SUMMARY platform-image-target-check: PASS"
+log_check "pass (disable): the xkmsd target check did not run" not_logged "REMOTE x-show"
+log_check "pass (disable): no start without --bounded-restart" not_logged "REMOTE bounded"
+
+tc "$enable" PI_TARGET_RECIPE="$scratch/recipe-enable/xkmsd_git.bb"
+check "pass (enable): an enabled unit runs the xkmsd target check and takes its pass" 0 \
+	"xkmsd-target-check: all passed" "ok   xkmsd.service is enabled, as the recipe says (enable), and the xkmsd target check passed"
+last_line "pass (enable): the last line is the PASS summary" "SUMMARY platform-image-target-check: PASS"
+log_check "pass (enable): the xkmsd check ran over the same host" logged "REMOTE x-rotest"
+
+tc "$good" -- --bounded-restart
+check "pass: --bounded-restart, the start ends at the start limit and is reset" 0 \
+	"ok   one start of xkmsd.service ends failed at its start limit (27 s of 300 s), and the failed state was reset"
+log_check "pass: the bounded-restart run waits at most the unit's 300 s" logged "REMOTE bounded"
+
+new_board
+tc "$good" -- --persist write
+check "pass: --persist write writes the markers and prints the reboot command" 0 \
+	"ok   markers written under /var/lib/xkms and /tmp" "  ssh -- board.invalid reboot" "ARGS='--persist verify'"
+pv=$(cat "$board/state/.platform-image-target-check" 2>/dev/null)
+if [[ $pv =~ ^[0-9a-f]{32}$ ]] && [ -f "$board/tmp/.platform-image-target-check" ]; then pass "pass: the persist write left a run-time marker on the fake board"; else fail "pass: the persist write left a run-time marker on the fake board" "marker '$pv'"; fi
+log_check "pass: --persist write rebooted nothing" not_logged "reboot"
+first=$pv
+tc "$good" -- --persist write
+pv=$(cat "$board/state/.platform-image-target-check" 2>/dev/null)
+if [ "$pv" != "$first" ]; then pass "pass: each write makes a new marker value"; else fail "pass: each write makes a new marker value" "same value twice"; fi
+reboot_board
+tc "$good" -- --persist verify
+check "pass: --persist verify after a reboot reads the marker back and removes it" 0 \
+	"ok   the /var/lib/xkms marker read back unchanged after a reboot, the /tmp marker is gone; both removed"
+if [ ! -e "$board/state/.platform-image-target-check" ] && [ ! -e "$pfile" ]; then pass "pass: the marker and the host record are removed"; else fail "pass: the marker and the host record are removed"; fi
+
+# --- Usage --------------------------------------------------------------------
+: >"$scratch/ssh.log"
+run env -u PI_TARGET_HOST PATH="$bin:$PATH" FAKE_FIX="$good" FAKE_SSH_LOG="$scratch/ssh.log" bash "$script"
+check "usage: no destination exits 2" 2 "PI_TARGET_HOST"
+log_check "usage: without a destination nothing was run over ssh" not_logged "ssh "
+tc "$good" PI_TARGET_HOST=-oProxyCommand=x
+check "usage: a destination that looks like an ssh option exits 2" 2 "PI_TARGET_HOST"
+tc "$good" -- --persist later
+check "usage: an unknown --persist phase exits 2" 2 "--persist takes write or verify"
+tc "$good" -- --reboot
+check "usage: an unknown option exits 2" 2 "unknown argument"
+
+# --- Failing fixtures, one per property ---------------------------------------
+tc "$good" FAKE_SSH_DOWN=1
+check "fail: an unreachable board fails, never skips" 1 "FAIL: cannot read the mount table over ssh"
+last_line "fail: the last line is the FAIL summary" "SUMMARY platform-image-target-check: FAIL"
+tc "$(variant emptymounts mounts '' '')"
+check "fail: an empty mount table answer fails" 1 "FAIL: cannot read the mount table over ssh"
+tc "$(variant emptyunit unitstate '' '')"
+check "fail: an empty unit answer fails" 1 "FAIL: cannot read the state of xkmsd.service over ssh"
+
+# 1. The root.
+tc "$(variant rootrw mounts 'OPTIONS="ro,relatime"' 'OPTIONS="rw,relatime"')"
+check "fail: a root mounted read-write" 1 "FAIL: / is mounted read-write"
+tc "$(variant rootother mounts 'SOURCE="/dev/mmcblk1p3" FSTYPE="ext4" LABEL="root"' 'SOURCE="/dev/sda1" FSTYPE="ext4" LABEL="rescue"')"
+check "fail: a root from another partition" 1 "FAIL: / is /dev/sda1 labelled rescue, not the partition labelled root"
+
+# 2. The writable block mounts.
+tc "$(variant extra mounts 'TARGET="/data"' 'TARGET="/home" SOURCE="/dev/mmcblk1p6" FSTYPE="ext4" LABEL="home" PARTLABEL="" OPTIONS="rw"
+TARGET="/data"')"
+check "fail: a second writable block mount" 1 "FAIL: a writable block mount outside the layout: /home on /dev/mmcblk1p6"
+tc "$(variant nodata mounts 'TARGET="/data" SOURCE="/dev/mmcblk1p5" FSTYPE="ext4" LABEL="tee-data" PARTLABEL="tee-data" OPTIONS="rw,nosuid,nodev,noexec"' '')"
+check "fail: no /data mount" 1 "FAIL: no writable mount of tee-data on /data"
+tc "$(variant nostate mounts 'TARGET="/var/lib/xkms" SOURCE="/dev/mmcblk1p4" FSTYPE="ext4" LABEL="xkms-state" PARTLABEL="" OPTIONS="rw,nosuid,nodev,noexec,noatime"' '')"
+check "fail: no /var/lib/xkms mount" 1 "FAIL: no writable mount of xkms-state on /var/lib/xkms"
+tc "$(variant statelabel mounts 'LABEL="xkms-state"' 'LABEL="other"')"
+check "fail: /var/lib/xkms from another partition" 1 "FAIL: /var/lib/xkms is /dev/mmcblk1p4 labelled other, not xkms-state"
+tc "$(variant datapart mounts 'PARTLABEL="tee-data"' 'PARTLABEL="other"')"
+check "fail: /data from another GPT partition" 1 "FAIL: /data is /dev/mmcblk1p5 with GPT name other, not tee-data"
+
+# 3. The unit against the recipe.
+tc "$(variant enabled unitstate 'UnitFileState=disabled' 'UnitFileState=enabled')"
+check "fail: a unit enabled against the recipe (disable)" 1 "FAIL: xkmsd.service is enabled, but the recipe says disable"
+tc "$(variant active unitstate 'ActiveState=inactive' 'ActiveState=active')"
+check "fail: a unit active when the recipe says disable" 1 "FAIL: xkmsd.service is active, not inactive, but the recipe says disable"
+tc "$(variant notloaded unitstate 'LoadState=loaded' 'LoadState=not-found')"
+check "fail: a unit that is not installed" 1 "FAIL: xkmsd.service is not installed"
+tc "$good" PI_TARGET_RECIPE="$scratch/recipe-enable/xkmsd_git.bb"
+check "fail: a disabled unit when the recipe says enable" 1 "FAIL: xkmsd.service is disabled, but the recipe says enable"
+FIX=$enable
+tc "$(variant xbad x-show 'User=xkmsd' 'User=root')" PI_TARGET_RECIPE="$scratch/recipe-enable/xkmsd_git.bb"
+FIX=
+check "fail: enable takes the xkmsd target check's failure" 1 "FAIL: xkmsd.service User is 'root'" "FAIL: the xkmsd target check failed"
+tc "$good" PI_TARGET_RECIPE="$scratch/recipe-none/xkmsd_git.bb"
+check "fail: a recipe without SYSTEMD_AUTO_ENABLE" 1 "does not set SYSTEMD_AUTO_ENABLE once"
+
+# 4. The bounded restart.
+tc "$(variant loop bounded 'FINAL_STATE=failed
+RESULT=start-limit-hit' 'FINAL_STATE=activating
+RESULT=success
+STOPPED=ok')" -- --bounded-restart
+check "fail: a restart loop that never reaches failed" 1 "FAIL: xkmsd.service did not reach failed within 300 s"
+tc "$(variant result bounded 'RESULT=start-limit-hit' 'RESULT=exit-code')" -- --bounded-restart
+check "fail: a failure that is not the start limit" 1 "FAIL: xkmsd.service failed with Result exit-code, not start-limit-hit"
+tc "$(variant noreset bounded 'RESET=ok' 'RESET=fail')" -- --bounded-restart
+check "fail: a failed state that is not reset" 1 "FAIL: the failed state of xkmsd.service was not reset"
+tc "$(variant gate unitstate 'ActiveState=inactive' 'ActiveState=active')" -- --bounded-restart
+check "fail: --bounded-restart does not run after a failed check" 1 "FAIL: the bounded-restart check did not run"
+log_check "fail: no start was sent after a failed check" not_logged "REMOTE bounded"
+tc "$enable" PI_TARGET_RECIPE="$scratch/recipe-enable/xkmsd_git.bb" -- --bounded-restart
+check "fail: --bounded-restart on an enabled unit" 1 "FAIL: the bounded-restart check needs the unit disabled"
+
+# 5. The persist markers.
+new_board
+tc "$good" -- --persist write
+reboot_board
+rm -f "$board/state/.platform-image-target-check"
+tc "$good" -- --persist verify
+check "fail: a lost marker" 1 "FAIL: the marker under /var/lib/xkms is lost after the reboot"
+new_board
+tc "$good" -- --persist write
+reboot_board
+od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$board/state/.platform-image-target-check"
+tc "$good" -- --persist verify
+check "fail: a changed marker" 1 "FAIL: the marker under /var/lib/xkms changed across the reboot"
+new_board
+tc "$good" -- --persist write
+reboot_board 1
+tc "$good" -- --persist verify
+check "fail: a volatile marker that survives the reboot" 1 "FAIL: the marker in /tmp survived the reboot"
+if [ ! -e "$board/tmp/.platform-image-target-check" ] && [ ! -e "$board/state/.platform-image-target-check" ]; then pass "fail: the markers are removed even when verify fails"; else fail "fail: the markers are removed even when verify fails"; fi
+new_board
+tc "$good" -- --persist write
+tc "$good" -- --persist verify
+check "fail: verify without a reboot" 1 "FAIL: the board did not reboot since the persist write"
+tc "$good" -- --persist verify
+check "fail: verify without a recorded write" 1 "FAIL: no persist write for board.invalid is recorded"
+tc "$(variant pgate mounts 'OPTIONS="ro,relatime"' 'OPTIONS="rw,relatime"')" -- --persist write
+check "fail: --persist write does not run after a failed check" 1 "FAIL: the persist write did not run"
+log_check "fail: no marker was written after a failed check" not_logged "REMOTE persist"
+
+# --- The make target ----------------------------------------------------------
+: >"$scratch/ssh.log"
+run env -u PI_TARGET_HOST -u MAKEFLAGS -u MAKELEVEL PATH="$bin:$PATH" FAKE_FIX="$good" FAKE_SSH_LOG="$scratch/ssh.log" \
+	make -C "$ROOT" --no-print-directory platform-image-target-check
+check "make: platform-image-target-check refuses without PI_TARGET_HOST" 2 "PI_TARGET_HOST"
+log_check "make: the refused target ran nothing over ssh" not_logged "ssh "
+run env -u MAKEFLAGS -u MAKELEVEL PATH="$bin:$PATH" PI_TARGET_HOST=board.invalid FAKE_FIX="$good" FAKE_BOARD="$board" \
+	FAKE_SSH_LOG="$scratch/ssh.log" make -C "$ROOT" --no-print-directory platform-image-target-check ARGS=--bounded-restart
+check "make: platform-image-target-check runs the script with ARGS" 0 "SUMMARY platform-image-target-check: PASS" "ends failed at its start limit"
+
+# ssh runs non-interactively, to the destination, with the extra options.
+tc "$good" PI_TARGET_SSH_OPTS="-p 2222"
+log_check "ssh: BatchMode" logged "BatchMode=yes"
+log_check "ssh: PI_TARGET_SSH_OPTS and the destination" logged "-p 2222 -- board.invalid sh -s"
+
+finish
