@@ -122,6 +122,7 @@
 4 test/spec_roadmap_check_test.sh
 2 test/spsdk_venv_check_test.sh
 4 test/srk_hash_check_test.sh spsdk
+30 test/srk_denylist_test.sh spsdk
 2 test/tamper_event_vectors_check_test.sh
 2 test/toolchain_image_test.sh
 4 test/xkms_burnin_ctl_test.sh
