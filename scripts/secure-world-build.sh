@@ -663,6 +663,59 @@ optee_conf_check "$bld/optee-devkit"
 optee_conf_check "$bld/optee"
 echo "secure-world-build: optee conf.mk: ${optee_conf_required[*]} ${optee_nv_conf[*]}"
 
+# The board tee.bin was built for (#377 slice 3): the DDR size, the console
+# UART base and the non-secure shared memory, as tee.bin's generated conf.mk
+# gives them. CFG_SHMEM_START is a sum there ("(A + B)"), worked out here; a
+# CFG_UART_BASE that names a register (UART1_BASE) is read from the flavour's
+# register header in the fetched tree. A value in any other form is written
+# as unread. build.md compares the line with the board's device tree; nothing
+# gates on it.
+optee_reg_header=core/arch/arm/plat-imx/registers/imx95.h
+# conf_expr <value>: a conf.mk number, or a sum of two in parentheses, printed
+# as 0x%08X; fails on anything else.
+conf_expr() {
+	local v=${1//[[:space:]]/} a b
+	if [[ "$v" =~ ^\(([^+()]+)\+([^+()]+)\)$ ]]; then
+		b=${BASH_REMATCH[2]}
+		a=$(conf_num "${BASH_REMATCH[1]}") && b=$(conf_num "$b") || return 1
+	else
+		a=$(conf_num "$v") || return 1
+		b=0
+	fi
+	[ "$a" -ge 0 ] && [ "$b" -ge 0 ] && [ $((a + b)) -ge 0 ] || return 1
+	printf '0x%08X\n' $((a + b))
+}
+# header_define <header> <NAME>: the number `#define NAME <number>` gives in
+# header (the last wins); fails when there is none.
+header_define() {
+	local l v=
+	[[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -f "$1" ] || return 1
+	while IFS= read -r l || [ -n "$l" ]; do
+		[[ "$l" =~ ^#[[:space:]]*define[[:space:]]+$2[[:space:]]+([^[:space:]]+)[[:space:]]*$ ]] && v=${BASH_REMATCH[1]}
+	done <"$1"
+	conf_expr "$v"
+}
+optee_board() {
+	local conf=$bld/optee/conf.mk ddr uart uname shm start size
+	ddr=$(conf_expr "$(conf_value "$conf" CFG_DDR_SIZE)") || ddr=unread
+	uname=$(conf_value "$conf" CFG_UART_BASE)
+	if uart=$(conf_expr "$uname"); then
+		uname="conf.mk"
+	elif uart=$(header_define "$src/optee/$optee_reg_header" "$uname"); then
+		uname="$uname in $optee_reg_header"
+	else
+		uart=unread uname="${uname:-<unset>}"
+	fi
+	if start=$(conf_expr "$(conf_value "$conf" CFG_SHMEM_START)") &&
+		size=$(conf_expr "$(conf_value "$conf" CFG_SHMEM_SIZE)") && [ $((size)) -gt 0 ]; then
+		shm=$(printf '0x%08X-0x%08X' $((start)) $((start + size - 1)))
+	else
+		shm=unread
+	fi
+	echo "optee-board: PLATFORM=${pin[OPTEE_PLATFORM]} ddr-size=$ddr console-uart=$uart nsec-shm=$shm (console-uart from $uname)"
+}
+optee_board_line=$(optee_board)
+
 # --- The artefacts -----------------------------------------------------------
 
 # Staged and checked first: nothing reaches $out unless every copy hashes the
@@ -688,6 +741,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
 	echo "optee-hardening: ${optee_hardening[*]} (ELE-seeded)"
+	echo "$optee_board_line"
 	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"
