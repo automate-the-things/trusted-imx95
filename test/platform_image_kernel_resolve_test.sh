@@ -116,11 +116,11 @@ has notpin "peels to $(git -C "$k" rev-parse HEAD), pinned kernel_commit $pinned
 # 6. The repository's own fragments (the bbappend's SRC_URI) and required
 # table: a .config holding exactly the fragments keeps every symbol.
 frags=$root/platform-image/recipes-kernel/linux/files
-kernel "$(cat "$frags/hardening.cfg" "$frags/ftpm.cfg" "$frags/ima.cfg")"
+kernel "$(cat "$frags/hardening.cfg" "$frags/ftpm.cfg" "$frags/ima.cfg" "$frags/xkmsd-node.cfg")"
 run repo || fail "repo: the repository's fragments did not all resolve kept: $(tail -n 3 "$tmp/repo.out")"
 has repo ' 0 dropped' || fail "repo: a symbol dropped"
 { read -r _ && read -r l; } <"$tmp/work/build/steps"
-[ "$l" = 'merge hardening.cfg ftpm.cfg ima.cfg' ] || fail "repo: fragments not merged in SRC_URI order: $l"
+[ "$l" = 'merge hardening.cfg ftpm.cfg ima.cfg xkmsd-node.cfg' ] || fail "repo: fragments not merged in SRC_URI order: $l"
 
 # 7. Lock checks: a kernel_repo off github.com and a missing key are refused.
 kernel 'CONFIG_A=y'
