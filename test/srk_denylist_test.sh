@@ -120,6 +120,39 @@ else
 	pass "boot-image.sh passes the deny-list check with fresh random test SRKs"
 fi
 
+# --- 3b. The other signing entry points refuse them before they sign too. ---
+# sign-test.sh (both containers) and hsm-sign-test.sh (with and without the
+# test HSM) run nxpimage ahab export as well; on the same shim, with the
+# derived keys, none of them may reach it.
+for args in "sign-test.sh" "sign-test.sh m7" "hsm-sign-test.sh" "hsm-sign-test.sh --no-hsm"; do
+	rm -f "$TMP_ROOT/export-reached"
+	# shellcheck disable=SC2086 # args is a script name and its arguments
+	run env SPSDK_VENV="$shim" SHIM_KEYS="$keys" AHAB_OUT_DIR="$TMP_ROOT/out-signers" "$AHAB"/$args
+	check "$args refuses the derived test SRKs before signing" nonzero \
+		"srk-denylist: REFUSED" "deny-listed public test SRK: nothing signed"
+	if [[ "$OUT" != *"REFUSED SRK table hash"* ]]; then
+		fail "$args did not check the SRK table hash"
+	else
+		pass "$args checks the SRK table hash"
+	fi
+	if [ -e "$TMP_ROOT/export-reached" ]; then
+		fail "$args reached the signing step with the derived test SRKs"
+	else
+		pass "$args never reached the signing step with the derived test SRKs"
+	fi
+done
+
+# srk-denylist.py check: a hash in another form is checked or refused, never passed.
+oxhash=0x$derived_hash
+splithash=
+for ((o = 0; o < 128; o += 8)); do splithash+=${splithash:+:}${derived_hash:o:8}; done
+shorthash=${derived_hash:1}
+badhash=${derived_hash:1}G
+for form in "$oxhash" "$splithash" "$shorthash" "$badhash" "$derived_hash:"; do
+	run "$venv/bin/python" -I "$AHAB/srk-denylist.py" check --srk-hash "$form"
+	check "srk-denylist.py refuses the SRK table hash form ${form:0:12}... (${#form} chars)" 1 "srk-denylist: REFUSED SRK table hash"
+done
+
 # --- 4. The provisioning check refuses the derived SRK table hash. ---
 CHK=$ROOT/scripts/okp-policy-check.py
 both='"status":"ok","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true'
@@ -165,5 +198,48 @@ cp "$CHK" "$okfx/"
 cp "$AHAB/srk-denylist.py" "$okfx/ahab/"
 run python3 "$okfx/okp-policy-check.py" "$TMP_ROOT/denied.jsonl"
 check "okp-policy-check: a missing deny-list stops the check" 2 "cannot read the SRK deny-list"
+# A deny-list tool that does not load (a syntax error, a failed import) stops
+# the check with 2 too, never a traceback and 1.
+cp "$AHAB/srk-denylist.txt" "$okfx/ahab/"
+for broken in 'def broken(:' 'import srk_denylist_no_such_module'; do
+	printf '%s\n' "$broken" >"$okfx/ahab/srk-denylist.py"
+	run python3 "$okfx/okp-policy-check.py" "$TMP_ROOT/denied.jsonl"
+	check "okp-policy-check: a deny-list tool that fails to load ($broken) stops the check" 2 "cannot read the SRK deny-list"
+done
+
+# A 0x prefix is stripped and the hash still checked; a ':'-split, short,
+# non-hex or trailing-junk srk_hash is refused, not looked up and passed.
+printf '%s\n' "$kx" "$imp" "$(fuse "\"$oxhash\"")" "$close" >"$TMP_ROOT/ox.jsonl"
+run python3 "$CHK" "$TMP_ROOT/ox.jsonl"
+check "okp-policy-check: a 0x-prefixed derived SRK table hash is refused" 1 "srk_hash is a deny-listed public test SRK table"
+printf '%s\n' "$kx" "$imp" "$(fuse "\"0x$random_hash\"")" "$close" >"$TMP_ROOT/oxgood.jsonl"
+run python3 "$CHK" "$TMP_ROOT/oxgood.jsonl"
+check "okp-policy-check: a 0x-prefixed fresh SRK table hash passes" 0 "okp-policy-check: OK (4 records"
+for form in "$splithash" "$shorthash" "$badhash" "$derived_hash:" "$random_hash:"; do
+	printf '%s\n' "$kx" "$imp" "$(fuse "\"$form\"")" "$close" >"$TMP_ROOT/malformed.jsonl"
+	run python3 "$CHK" "$TMP_ROOT/malformed.jsonl"
+	check "okp-policy-check: the srk_hash form ${form:0:12}... (${#form} chars) is refused" 1 \
+		"FAIL 3 counter_fuse_config: refused" "is malformed"
+done
+
+# An SRK-fuse step must carry srk_hash: a step added to STEPS and
+# SRK_FUSE_STEPS refuses a record without it, and a step named for the SRK
+# but left out of SRK_FUSE_STEPS makes the tables themselves faulty.
+run python3 -I - "$CHK" <<'EOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("okp_policy_check", sys.argv[1])
+okp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(okp)
+tool, denylist = okp.load_denylist()
+okp.STEPS["srk_fuse"] = "test step"
+print("table:", okp.step_table_faults())
+okp.SRK_FUSE_STEPS.add("srk_fuse")
+print("table after:", okp.step_table_faults())
+faults, verdict = okp.Run(tool, denylist).check({"step": "srk_fuse", "status": "ok", "owner_approval": "OD-test"})
+print("record:", verdict, faults)
+EOF
+check "okp-policy-check: an SRK-fuse step without srk_hash is refused" 0 \
+	"table: [\"step 'srk_fuse' looks like an SRK step but is not in SRK_FUSE_STEPS\"]" "table after: []" \
+	"record: srk_fuse: refused" "the record must carry \"srk_hash\""
 
 finish
