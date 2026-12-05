@@ -222,6 +222,45 @@ hsm_err_t hsm_dev_mono_counter(hsm_hdl_t sess_hdl, op_dev_mono_counter_args_t *a
 	return HSM_NO_ERROR;
 }
 
+/* Known bytes: information byte i is (5*i + 2) & 0xff, then the challenge;
+ * signature byte i is (7*i + 3) & 0xff. Every output buffer is allocated,
+ * as the pinned library does, for the caller to free. */
+hsm_err_t hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args)
+{
+	uint16_t info = fake.attest_mode == 3 ? 600 : fake.attest_mode == 4 ? 0 : 272;
+	uint16_t sig = fake.attest_mode == 2 ? 64 : 96;
+	uint16_t i;
+
+	(void)sess_hdl;
+	fake.attest_calls++;
+	fake.attest_ch_len = args->nounce_sz;
+	if (args->nounce && args->nounce_sz <= sizeof(fake.attest_ch))
+		memcpy(fake.attest_ch, args->nounce, args->nounce_sz);
+	note("dev_attest len=%u", (unsigned)args->nounce_sz);
+	if (fake.attest_mode == 1 || !args->nounce || (args->nounce_sz != 4 && args->nounce_sz != 16))
+		return HSM_GENERAL_ERROR;
+	args->uid = malloc(16);
+	args->sha_rom_patch = malloc(32);
+	args->sha_fw = malloc(32);
+	args->rsp_nounce = malloc(16);
+	args->oem_srkh = malloc(64);
+	args->oem_pqc_srkh = malloc(64);
+	args->info_buf = malloc(info ? info : 1);
+	args->signature = malloc(sig);
+	if (!args->uid || !args->sha_rom_patch || !args->sha_fw || !args->rsp_nounce || !args->oem_srkh ||
+	    !args->oem_pqc_srkh || !args->info_buf || !args->signature)
+		abort();
+	for (i = 0; i < info; i++)
+		args->info_buf[i] = (uint8_t)(5 * i + 2);
+	if (info >= args->nounce_sz)
+		memcpy(args->info_buf + info - args->nounce_sz, args->nounce, args->nounce_sz);
+	for (i = 0; i < sig; i++)
+		args->signature[i] = (uint8_t)(7 * i + 3);
+	args->info_buf_sz = info;
+	args->sign_sz = sig;
+	return HSM_NO_ERROR;
+}
+
 hsm_err_t hsm_generate_signature(hsm_hdl_t signature_gen_hdl, op_generate_sign_args_t *args)
 {
 	uint32_t i;

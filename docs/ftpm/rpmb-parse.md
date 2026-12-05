@@ -1,6 +1,6 @@
 # ftpm — the image parse under `rpmb`
 
-> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, `make platform-image-parse` (metadata only) · Last verified: 2026-12-04
+> **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, `make platform-image-parse` (metadata only) · Last verified: 2026-12-05
 > How the image parse takes the NV selector. The configuration is [build.md](build.md); the design is
 > [README.md](README.md). Issue #378. Nothing here builds an image, programs a key, a fuse, a life-cycle state or the
 > RPMB key.
@@ -38,8 +38,8 @@ document. Both run offline.
 
 ## The `rpmb` parse on a build host
 
-Run 2026-12-04 (#378), on branch `row/378-ftpm-rpmb-parse` at `c4533749` (base main `456b8f81`), clone clean, the
-fetched tree, the build directory and the host tools outside the clone. Host tools from
+The run for #378, on branch `row/378-rpmb-run` at main `112d6dba` (the script as merged, with the debug-recipe skip
+probe of #462), clone clean, the fetched tree, the build directory and the host tools outside the clone. Host tools from
 `make platform-image-hosttools`, then:
 
 ```
@@ -68,8 +68,9 @@ platform-image-parse: trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM
 platform-image-parse: OK
 ```
 
-In the same build directory and environment, `bitbake -e trusted-imx95-image-debug` exits nonzero with
-`Nothing PROVIDES 'trusted-imx95-image-debug'` and the recipe's reason:
+The script prints the skip line only after `bitbake -e trusted-imx95-image-debug` failed with the recipe's own reason.
+Run by hand in the same build directory and environment, `bitbake -e trusted-imx95-image-debug` exits nonzero with
+`Nothing PROVIDES 'trusted-imx95-image-debug'` and that reason:
 
 ```
 trusted-imx95-image-debug was skipped: the debug image is for development boards only: TRUSTED_IMX95_FTPM_NV = "rpmb" (production) is refused

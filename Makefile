@@ -50,12 +50,13 @@ NEED_TOOL = command -v $(1) >/dev/null 2>&1 || { echo "$@: $(1) is not on PATH o
 LINT_CLASSIFY = files=$$(git -c core.quotepath=off ls-files 2>/dev/null) && [ -n "$$files" ] \
 	|| { echo LINT_NO_GIT; exit 0; }; \
 	while IFS= read -r f; do \
-		case $$f in .github/*) continue ;; *.sh) echo "SH:$$f"; continue ;; *.py) echo "PY:$$f"; continue ;; esac; \
-		[ -f "$$f" ] || continue; l=; IFS= read -r l <"$$f" || [ -n "$$l" ] || continue; \
+		case $$f in .github/*) continue ;; esac; [ -f "$$f" ] || continue; e=$${f// /@SP@}; \
+		case $$f in *.sh) echo "SH:$$e"; continue ;; *.py) echo "PY:$$e"; continue ;; esac; \
+		l=; IFS= read -r l <"$$f" || [ -n "$$l" ] || continue; \
 		[[ $$l == $$'\x23!'* ]] || continue; w=(); read -r -a w <<<"$${l:2}" || true; i=$${w[0]-}; i=$${i\#\#*/}; \
 		if [ "$$i" = env ]; then i=; for x in "$${w[@]:1}"; do \
 			case $$x in -* | *=*) continue ;; esac; i=$${x\#\#*/}; break; done; fi; \
-		case $$i in sh | bash | dash) echo "SH:$$f" ;; python | python[0-9] | python[0-9].*) echo "PY:$$f" ;; esac; \
+		case $$i in sh | bash | dash) echo "SH:$$e" ;; python | python[0-9] | python[0-9].*) echo "PY:$$e" ;; esac; \
 	done <<<"$$files"
 LINT_SCRIPTS = $(eval LINT_SCRIPTS := $$(shell $$(LINT_CLASSIFY)))$(LINT_SCRIPTS)
 SH_SCRIPTS = $(sort $(patsubst SH:%,%,$(filter SH:%,$(LINT_SCRIPTS))))
@@ -92,8 +93,8 @@ help: ## List the targets
 build: ## Build stage: every script parses, the Dockerfile base matches the pin file
 	@$(LINT_NEED_GIT)
 	@[ -n "$(SH_SCRIPTS)" ] || { echo "build: no shell script found"; exit 1; }
-	@for f in $(SH_SCRIPTS); do bash -n "$$f" || { echo "build: $$f does not parse"; exit 1; }; done
-	@for f in $(PY_SCRIPTS); do \
+	@for f in $(SH_SCRIPTS); do f=$${f//@SP@/ }; bash -n "$$f" || { echo "build: $$f does not parse"; exit 1; }; done
+	@for f in $(PY_SCRIPTS); do f=$${f//@SP@/ }; \
 		python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$$f" \
 		|| { echo "build: $$f does not parse"; exit 1; }; done
 	@want='ARG ALPINE_IMAGE=alpine:$(ALPINE_VERSION)@$(ALPINE_DIGEST)'; found=0; \
@@ -173,7 +174,7 @@ lint: lint-shell lint-python lint-workflows lint-docs docs-check ## shellcheck, 
 lint-shell: ## shellcheck every shell script git tracks
 	@$(LINT_NEED_GIT)
 	@$(call NEED_TOOL,shellcheck)
-	@shellcheck -x $(SH_SCRIPTS)
+	@set --; for f in $(SH_SCRIPTS); do set -- "$$@" "$${f//@SP@/ }"; done; shellcheck -x "$$@"
 	@echo "lint-shell: OK ($(words $(SH_SCRIPTS)) scripts)"
 
 # PY_SCRIPTS includes the test-only helpers under test/. ast.parse writes
@@ -181,15 +182,15 @@ lint-shell: ## shellcheck every shell script git tracks
 lint-python: ## Every Python script and test helper parses (python3 only)
 	@$(LINT_NEED_GIT)
 	@[ -n "$(PY_SCRIPTS)" ] || { echo "lint-python: no Python script found"; exit 1; }
-	@for f in $(PY_SCRIPTS); do \
+	@for f in $(PY_SCRIPTS); do f=$${f//@SP@/ }; \
 		python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$$f" \
 		|| { echo "lint-python: $$f does not parse"; exit 1; }; done
 	@echo "lint-python: OK ($(words $(PY_SCRIPTS)) scripts: $(PY_SCRIPTS))"
 
 lint-files: ## Print the files lint-shell and lint-python check, one SH <path> or PY <path> per line
 	@$(LINT_NEED_GIT)
-	@for f in $(SH_SCRIPTS); do echo "SH $$f"; done
-	@for f in $(PY_SCRIPTS); do echo "PY $$f"; done
+	@for f in $(SH_SCRIPTS); do echo "SH $${f//@SP@/ }"; done
+	@for f in $(PY_SCRIPTS); do echo "PY $${f//@SP@/ }"; done
 
 lint-workflows: ## actionlint every workflow (with shellcheck of their run steps)
 	@$(call NEED_TOOL,actionlint)

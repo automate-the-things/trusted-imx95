@@ -14,6 +14,7 @@
 | `SOURCE_DATE_EPOCH` | `1302044400` |
 | Build stamps | A: the build date (`20261204181056`); B: `PLATFORM_IMAGE_REPRO_STAMP=20380119031407` |
 | Work removal | `rm_work`, passed through the environment (below); no change to the build configuration |
+| Fetch | Not independent for `linux-imx`: build B's download cache was seeded with build A's completed `linux-imx` clone (finding 3 below); the fetcher checks it against the pinned revision. |
 | Build time | A: 5928 s; B: 1304 s (see [Build B](#build-b)) |
 
 Command (on a build host set up with `make platform-image-hosttools` and its `env.sh` sourced, `<w>` a work directory

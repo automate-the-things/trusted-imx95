@@ -167,7 +167,7 @@ refused "a posting step with one more list read than POST_S counts" \
 refused "an api_all that reads past API_PAGES pages" \
 	's.replace("if [ -n \"${API_PAGES:-}\" ] && [ \"$page\" -gt \"$API_PAGES\" ]; then", "if false; then", 1)'
 refused "a posting step that reads its lists with no page cap" \
-	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          if [ \"$NOCODE\" = true ]; then", "\n          if [ \"$NOCODE\" = true ]; then", 1)'
+	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          # v5.15.0 (owner ruling: Codex reviews every PR)", "\n          # v5.15.0 (owner ruling: Codex reviews every PR)", 1)'
 refused "a confirm step that reads its lists with no page cap" \
 	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          pr=$(api GET", "\n          pr=$(api GET", 1)'
 refused "an error report that stops on a comment list past its pages" \

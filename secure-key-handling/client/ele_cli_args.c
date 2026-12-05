@@ -52,12 +52,44 @@ int ele_parse_u32(const char *s, uint32_t *out)
 	return 0;
 }
 
+/* Hex digits, two per byte, no prefix, no separators, at most cap bytes. */
+static int ele_parse_hex(const char *s, uint8_t *out, size_t cap, size_t *len)
+{
+	size_t n = 0;
+	int hi = -1, d;
+
+	if (!s || !*s)
+		return -1;
+	for (; *s; s++) {
+		if (*s >= '0' && *s <= '9')
+			d = *s - '0';
+		else if (*s >= 'a' && *s <= 'f')
+			d = *s - 'a' + 10;
+		else if (*s >= 'A' && *s <= 'F')
+			d = *s - 'A' + 10;
+		else
+			return -1;
+		if (hi < 0) {
+			hi = d;
+			continue;
+		}
+		if (n == cap)
+			return -1;
+		out[n++] = (uint8_t)(hi << 4 | d);
+		hi = -1;
+	}
+	if (hi >= 0)
+		return -1;
+	*len = n;
+	return 0;
+}
+
 int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 {
 	uint32_t fd;
 	bool split = false, raw = false;
 
-	if (argc < 4 || !argv || !cmd)
+	if (argc < 3 || !argv || !cmd)
 		return -1;
 	while (argc > 1 && !strncmp(argv[1], "--", 2)) {
 		if (!strcmp(argv[1], "--split-confirmed"))
@@ -68,6 +100,19 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 			return -1;
 		argc--;
 		argv++;
+	}
+	/* attest <challenge-hex>: no key store and no credential, so no
+	 * store id and no nonce descriptor; --split-confirmed does not apply. */
+	if (argc == 3 && !strcmp(argv[1], "attest")) {
+		if (split)
+			return -1;
+		memset(cmd, 0, sizeof(*cmd));
+		cmd->op = ELE_CLI_ATTEST;
+		cmd->raw = raw;
+		cmd->nonce_fd = -1;
+		cmd->msg_fd = -1;
+		return ele_parse_hex(argv[2], cmd->challenge, sizeof(cmd->challenge), &cmd->challenge_len) != 0 ||
+		       (cmd->challenge_len != 4 && cmd->challenge_len != 16) ? -1 : 0;
 	}
 	if (argc < 4)
 		return -1;
