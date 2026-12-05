@@ -457,6 +457,10 @@ fetch)
 			mkdir -p "$p/include"
 			{ for i in $(seq 62); do echo "# $i"; done; printf 'BL32_BASE\t\t?=\t0x8C000000\nBL32_SIZE ?= %s\n$(eval $(call add_define,BL32_BASE))\n' "${STUB_CITE_SIZE:-0x02000000}"; } >"$p/platform.mk"
 			{ for i in $(seq $((32 - ${STUB_CITE_SHIFT:-0}))); do echo "/* $i */"; done; printf '#define BL31_BASE\t\t\tU(0x8A200000)\n#define BL31_LIMIT\t\t\tU(0x8A240000)\n'; } >"$p/include/platform_def.h"
+		elif [ "${dir##*/}" = optee ]; then
+			# The flavour's register header the optee-board line reads.
+			mkdir -p "$dir/core/arch/arm/plat-imx/registers"
+			printf '#define UART1_BASE\t\t0x44380000\n' >"$dir/core/arch/arm/plat-imx/registers/imx95.h"
 		fi ;;
 	esac ;;
 checkout) ;;
@@ -485,7 +489,7 @@ args=("$@")
 # CFG_ENABLE_EMBEDDED_TESTS as mk/config.mk does, then STUB_CONF_SET
 # (NAME=value ...), which stands for a platform default that overrides them.
 conf_mk() {
-	local a emb= rpmb=n
+	local a emb= rpmb=n tzs= tzz=
 	mkdir -p "$1"
 	{
 		echo "# auto-generated TEE configuration file"
@@ -498,6 +502,16 @@ conf_mk() {
 		[ -z "$emb" ] || echo "CFG_TEE_CORE_EMBED_INTERNAL_TESTS=$emb"
 		# mk/config.mk: CFG_REE_FS_INTEGRITY_RPMB ?= $(CFG_RPMB_FS)
 		echo "CFG_REE_FS_INTEGRITY_RPMB=$rpmb"
+		# The mx95evk board values, the shared memory right after the TZDRAM
+		# window as plat-imx/conf.mk derives it, written as a sum.
+		echo "CFG_DDR_SIZE=0x80000000"
+		echo "CFG_UART_BASE=UART1_BASE"
+		for a in "${args[@]}"; do
+			[[ "$a" == CFG_TZDRAM_START=* ]] && tzs=${a#*=}
+			[[ "$a" == CFG_TZDRAM_SIZE=* ]] && tzz=${a#*=}
+		done
+		echo "CFG_SHMEM_START=($tzs + $tzz)"
+		echo "CFG_SHMEM_SIZE=0x00200000"
 		for a in ${STUB_CONF_SET:-}; do echo "$a"; done
 	} >"$1/conf.mk"
 }
@@ -704,6 +718,23 @@ conf_refused conf-tz-word reefs "CFG_TZDRAM_SIZE=SZ_32M" \
 	"CFG_TZDRAM_SIZE=SZ_32M is not a number"
 fullrun conf-tz-dec "$oklock" STUB_CONF_SET="CFG_TZDRAM_START=$((tz_base)) CFG_TZDRAM_SIZE=$((tz_size))"
 check "a conf.mk giving the lock's window in decimal builds and publishes" 0 "secure-world-build: OK"
+
+# The optee-board line (#377 slice 3): conf.mk's DDR size, the console UART
+# base from the register header and the shared memory worked out from the sum.
+oplat=$(sed -n 's/^OPTEE_PLATFORM=//p' "$oklock")
+shm_end=$(printf '0x%08X-0x%08X' $((tz_base + tz_size)) $((tz_base + tz_size + 0x00200000 - 1)))
+board_line() { local l; while IFS= read -r l; do [[ "$l" == "optee-board: "* ]] && echo "$l"; done <"$1"; }
+expect "build-info records the board tee.bin was built for" [ "$(board_line "$TMP_ROOT/ok/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=0x80000000 console-uart=0x44380000 nsec-shm=$shm_end (console-uart from UART1_BASE in core/arch/arm/plat-imx/registers/imx95.h)" ]
+expect "build-info keeps the lock line check_sw_build reads" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" "lock: "
+fullrun board-num "$oklock" STUB_CONF_SET="CFG_UART_BASE=0x44380000 CFG_SHMEM_START=$((tz_base + tz_size))"
+check "a conf.mk giving the board values as plain numbers builds" 0 "secure-world-build: OK"
+expect "plain numbers: the line names conf.mk as the UART's source" [ "$(board_line "$TMP_ROOT/board-num/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=0x80000000 console-uart=0x44380000 nsec-shm=$shm_end (console-uart from conf.mk)" ]
+fullrun board-unread "$oklock" STUB_CONF_SET="CFG_DDR_SIZE= CFG_UART_BASE=UART9_BASE CFG_SHMEM_SIZE=SZ_2M"
+check "board values this script cannot read do not stop the build" 0 "secure-world-build: OK"
+expect "values this script cannot read are written as unread" [ "$(board_line "$TMP_ROOT/board-unread/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=unread console-uart=unread nsec-shm=unread (console-uart from UART9_BASE)" ]
 
 # The hardening set and the gate's flags are the platform image's
 # (TRUSTED_IMX95_OPTEE_HARDENING and TRUSTED_IMX95_OPTEE_CONF_REQUIRED of
