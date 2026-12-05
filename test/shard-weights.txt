@@ -66,6 +66,7 @@
 4 test/hsm_device_protocol_docs_test.sh
 4 test/hsm_docs_test.sh
 4 test/hsm_self_defence_check_test.sh
+4 test/ima_capture_check_test.sh
 4 test/ima_log_check_test.sh
 4 test/ima_policy_check_test.sh
 4 test/key_exchange_test.sh spsdk

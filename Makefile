@@ -451,6 +451,13 @@ ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 
+# IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
+export IMA_CAPTURE IMA_MANIFEST
+
+ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run; host-side, no board
+	@[ -n "$$IMA_CAPTURE" ] && [ -n "$$IMA_MANIFEST" ] || { echo "ima-capture-check: set IMA_CAPTURE=<dir> and IMA_MANIFEST=<manifest.txt>"; exit 2; }
+	@python3 -I scripts/ima-capture-check.py
+
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh
 
