@@ -88,6 +88,7 @@
 4 test/pins_check_test.sh
 4 test/pins_drift_check_test.sh
 4 test/pins_report_test.sh
+2 test/platform_image_bootlog_check_test.sh
 4 test/platform_image_build_test.sh
 4 test/platform_image_case_switch_test.sh
 4 test/platform_image_collector_test.sh
