@@ -85,6 +85,13 @@ clean() {
 nf_args_ok() { [[ $(cat "$C/netface.args") == *"--addr 127.0.0.1 --rest-port 0 --grpc-port 1 "*"--phases inventory,rest,grpc localhost" ]]; }
 tp_args_ok() { [[ $(cat "$C/tlsposture.args") == *"--addr 127.0.0.1 --rest-port 0 --grpc-port 1 "* ]]; }
 config_ok() { [[ $(cat "$C/config.yaml") == *'host: "127.0.0.1"'*"rest: true"*"grpc: true"* ]]; }
+server_is_addr() {
+	local f
+	for f in "$C/netface.args" "$C/tlsposture.args"; do
+		[[ $(cat "$f") == *"--server https://127.0.0.1:0 --addr 127.0.0.1 "* ]] || return 1
+		[[ $(cat "$f") != *"//localhost"* ]] || return 1
+	done
+}
 skip_line_ok() { [[ $OUT == *"xkmsd-netface: SKIP flood"* && $OUT != *"PASS"*flood* ]]; }
 
 case_run pass
@@ -92,6 +99,11 @@ check "pass: exits 0" 0 "PASS netface.sh, tlsposture.sh" "SKIP flood"
 clean pass
 expect "pass: netface.sh runs the credential-free phases on the loopback ports" \
 	nf_args_ok
+# Regression: with a --server host other than --addr (e.g. localhost) netface
+# sends gRPC through its CONNECT relay, which Go bypasses for a local name, so
+# the probes never reach the daemon. The server must be the address itself.
+expect "pass: netface.sh and tlsposture.sh name https://127.0.0.1, never localhost, as --server" \
+	server_is_addr
 expect "pass: the ssh and systemctl stand-ins answer from the daemon" \
 	test "$(cat "$C/netface.reads")" = "via-ssh
 $(cat "$C/daemon.pid")

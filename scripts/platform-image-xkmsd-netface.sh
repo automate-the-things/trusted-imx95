@@ -223,12 +223,18 @@ probe() {
 		skipped="flood (needs an initialised, unsealed node and an admin client certificate)"
 	fi
 	mkdir -p "$work/nf" "$work/tp"
+	# The server URL names 127.0.0.1, the address the daemon binds and its
+	# certificate's SAN, so --addr is the --server host and netface dials it
+	# directly with the certificate checked. "localhost" would send the gRPC
+	# calls through netface's CONNECT relay, which Go skips for a local name
+	# (HTTPS_PROXY is ignored), so they never reached the daemon.
+	local server="https://127.0.0.1:$rest_port"
 	PATH="$work/shim:$PATH" XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
-		bash "$burnin/netface.sh" --server "https://localhost:$rest_port" --addr 127.0.0.1 \
+		bash "$burnin/netface.sh" --server "$server" --addr 127.0.0.1 \
 		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/nf" \
 		--phases "$phases" localhost </dev/null || rc_nf=$?
 	XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
-		bash "$burnin/tlsposture.sh" --server "https://localhost:$rest_port" --addr 127.0.0.1 \
+		bash "$burnin/tlsposture.sh" --server "$server" --addr 127.0.0.1 \
 		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/tp" </dev/null || rc_tp=$?
 	[ "$rc_nf" -eq 0 ] || failed="$failed netface.sh(exit $rc_nf)"
 	[ "$rc_tp" -eq 0 ] || failed="$failed tlsposture.sh(exit $rc_tp)"
