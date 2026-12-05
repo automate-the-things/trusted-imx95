@@ -369,7 +369,9 @@ def main():
         red_job = watched[-1]
         fcases = [
             ("F1 pull_request with a red %s cancels" % red_job, dict(event="pull_request", failed=(red_job,)), True),
-            ("F2 merge_group with a red %s cancels" % red_job, dict(event="merge_group", failed=(red_job,)), True),
+            # #460: a queue run is never cancelled; its jobs finish and
+            # the run reports the red job as failure.
+            ("F2 merge_group with a red %s never cancels" % red_job, dict(event="merge_group", failed=(red_job,)), False),
             ("F3 push with a red %s never cancels" % red_job, dict(event="push", failed=(red_job,)), False),
             ("F4 schedule with a red %s never cancels" % red_job, dict(event="schedule", verdict="run", failed=(red_job,)), False),
             ("F5 workflow_dispatch with a red %s never cancels" % red_job, dict(event="workflow_dispatch", failed=(red_job,)), False),
@@ -383,6 +385,16 @@ def main():
                 ("F11 pull_request with a red lint cancels", dict(event="pull_request", failed=("lint",)), True),
                 ("F12 push with a red lint never cancels", dict(event="push", failed=("lint",)), False),
             ]
+        # F13 (#460): the job's if: names no merge_group, and the condition
+        # before #460, which also cancelled a queue run, fails F2.
+        ok = "merge_group" not in cexpr
+        bad += not ok
+        print(("ok   " if ok else "FAIL ") + f"F13 {job}'s if: names no merge_group" + ("" if ok else f" (got {cexpr})"))
+        old = ("failure() && github.server_url == 'https://github.com' && "
+               "(github.event_name == 'pull_request' || github.event_name == 'merge_group')")
+        ok = runs(old, event="merge_group", failed=(red_job,)) is True
+        bad += not ok
+        print(("ok   " if ok else "FAIL ") + f"M5 {job}: the pre-#460 condition cancels a merge group (F2 catches it)")
         for name, kw, want in fcases:
             got = runs(cexpr, **kw)
             ok = got == want
