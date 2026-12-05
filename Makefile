@@ -71,7 +71,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
-	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container srk-hash-check okp-keyexchange-test okp-import-tlv-test \
+	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
@@ -353,12 +353,31 @@ ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with
 # the policy and anti-rollback floor, tampering, the assembled boot image.
 # It needs the pinned SPSDK (SPSDK_VENV, as in the toolchain image, or the
 # network to install it), so it is not in the integration image's suite.
-integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, boot-image-test (pinned SPSDK; test PKI, no board, no fuse)
-	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test; do \
+integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
+	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test ele-event-codes-check; do \
 		echo "--- make $$t"; \
 		$(MAKE) --no-print-directory "$$t" || { echo "integration-test-boot-container: FAIL $$t"; exit 1; }; \
 	done
 	@echo "integration-test-boot-container: OK"
+
+# ELE_UBOOT_ARCHIVE and ELE_CODES reach the recipe through the environment.
+export ELE_UBOOT_ARCHIVE ELE_CODES
+
+ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt, or ELE_CODES=<file>) with ele_ahab.c at the U-Boot commit boot-container/inputs.lock pins: the pinned archive, SHA-256 checked, fetched once outside the checkout (ELE_UBOOT_ARCHIVE=<file>, default under ~/.cache/trusted-imx95); no board
+	@lock=boot-container/inputs.lock; \
+	commit=$$(sed -n 's/^uboot_commit=//p' "$$lock"); \
+	url=$$(sed -n 's/^uboot_archive_url=//p' "$$lock"); \
+	[ -n "$$commit" ] && [ -n "$$url" ] || { echo "ele-event-codes-check: no uboot_commit or uboot_archive_url in $$lock"; exit 2; }; \
+	archive=$${ELE_UBOOT_ARCHIVE:-$${XDG_CACHE_HOME:-$$HOME/.cache}/trusted-imx95/uboot-imx-$$commit.tar.gz}; \
+	dir=$$(dirname "$$archive"); \
+	mkdir -p "$$dir" && real=$$(cd "$$dir" && pwd -P) && repo=$$(pwd -P) || exit 2; \
+	case "$$real/" in "$$repo"/*) echo "ele-event-codes-check: $$archive is inside this checkout; keep the U-Boot archive outside it"; exit 2;; esac; \
+	if [ ! -s "$$archive" ]; then \
+		echo "ele-event-codes-check: fetching $$url"; \
+		curl -fsSL --proto '=https' -o "$$archive.part" "$$url" || { rm -f "$$archive.part"; echo "ele-event-codes-check: cannot fetch $$url"; exit 2; }; \
+		mv "$$archive.part" "$$archive"; \
+	fi; \
+	python3 -I scripts/ele-event-decode.py --lock "$$lock" --codes "$${ELE_CODES:-scripts/ele-event-codes.txt}" --check-source "$$archive"
 
 integration-test-xkms-board: ## The xkms-board row, host side: the deploy against a fake board, the upgrade check, the rescue protocol (stubs and plain files; no board, no network)
 	@for t in xkms_board_tools_deploy_test xkms_board_tools_deploy_probe_test xkms_board_tools_deploy_rollback_test xkms_board_tools_burnin_test xkms_board_tools_build_test xkms_board_tools_unseal_test xkms_board_tools_suite_test xkms_upgrade_test board_rescue_test; do \
