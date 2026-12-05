@@ -83,3 +83,27 @@ void ele_hsm_close(struct ele_hsm_ctx *ctx)
 {
 	memset(ctx, 0, sizeof(*ctx));
 }
+
+/* Attestation: the same known bytes as the backend's fake (information byte
+ * i is (5*i + 2) & 0xff over 272 bytes, ending in the challenge; signature
+ * byte i is (7*i + 3) & 0xff); ELE_FAKE_ATTEST=1 fails it. */
+int ele_hsm_attest(const uint8_t *challenge, size_t challenge_len, struct ele_attest_resp *out)
+{
+	const char *e = getenv("ELE_FAKE_ATTEST");
+	uint16_t i;
+
+	if (!out)
+		return -1;
+	memset(out, 0, sizeof(*out));
+	if (!challenge || (challenge_len != ELE_ATTEST_CHALLENGE_V1 && challenge_len != ELE_ATTEST_CHALLENGE_V2) ||
+	    (e && !strcmp(e, "1")))
+		return -1;
+	out->info_len = 272;
+	for (i = 0; i < out->info_len; i++)
+		out->info[i] = (uint8_t)(5 * i + 2);
+	memcpy(out->info + out->info_len - challenge_len, challenge, challenge_len);
+	out->sig_len = ELE_ATTEST_SIG_LEN;
+	for (i = 0; i < ELE_ATTEST_SIG_LEN; i++)
+		out->sig[i] = (uint8_t)(7 * i + 3);
+	return 0;
+}

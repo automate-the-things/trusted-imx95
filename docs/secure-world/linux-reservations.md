@@ -94,7 +94,7 @@ booted with) with `--dtb` as well.
 
 `--window BASE-END` replaces the lock's window (the lock is still read for BL31 and BL32), for example `--window 0x8A000000-0x8DFFFFFF`.
 
-## Real read, 2026-12-01
+## Real read of linux-imx `6e694eda`
 
 - Source: meta-imx `2eb758f4`, `meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:22,24` pins linux-imx branch
   `lf-6.18.y` at `6e694eda40aabd6671fca82b5416dbd76beeebb9`. All the line ranges below are in that commit, under
@@ -124,11 +124,11 @@ Verdict:
   window node, is a device tree change for a separate reviewed row. This read changed no lock and no System Manager
   patch.
 
-## Real run on the built blobs, 2026-12-04
+## Real run on the built blobs
 
 The blobs are the `imx95-19x19-frdm-pro*.dtb` that linux-imx `6e694eda40aabd6671fca82b5416dbd76beeebb9` builds with
 its own dtc (DTC 1.7.2-g52f07dcc) in the build directory of `make platform-image-kernel-resolve`; the commands and
-every blob's SHA-256 are in [dma-posture.md](dma-posture.md#41-the-first-run-on-a-resolved-config-and-built-blobs-2026-12-04).
+every blob's SHA-256 are in [dma-posture.md](dma-posture.md#41-the-first-run-on-a-resolved-config-and-built-blobs).
 The check ran as `scripts/dtb-secure-window-check.py --dtb <blob>`, stage `built`, lock `secure-world/bsp.lock`.
 
 - `imx95-19x19-frdm-pro.dtb` (SHA-256 `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982`): exit 1,

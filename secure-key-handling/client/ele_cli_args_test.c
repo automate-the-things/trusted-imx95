@@ -28,6 +28,52 @@ static int parse(const char *a, const char *b, const char *c, const char *d, con
 	return ele_cli_parse(argc, argv, &cmd);
 }
 
+/* attest <challenge-hex>: 8 or 32 hex digits, nothing after, no
+ * --split-confirmed, and no credential or message descriptors. */
+static void attest_args(void)
+{
+	static const char *const bad[] = { "", "0", "001122", "0011223344", "001122334455667788",
+					   "00112233445566778899aabbccddeeff00", "0g112233", "0x112233",
+					   " 0112233", "0011223 ", "-0112233" };
+	struct ele_cli_cmd cmd;
+	size_t k;
+
+	{
+		char *argv[] = { (char *)"ele_client", (char *)"attest", (char *)"0a0B0c0D", NULL };
+
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(3, argv, &cmd) == 0 && cmd.op == ELE_CLI_ATTEST && cmd.challenge_len == 4 &&
+			      cmd.challenge[0] == 0x0a && cmd.challenge[1] == 0x0b && cmd.challenge[2] == 0x0c &&
+			      cmd.challenge[3] == 0x0d && !cmd.raw && cmd.nonce_fd == -1 && cmd.msg_fd == -1,
+		      "attest with 8 hex digits: a 4-byte challenge, no descriptors");
+	}
+	{
+		char *argv[] = { (char *)"ele_client", (char *)"--raw", (char *)"attest",
+				 (char *)"00112233445566778899aabbccddeeff", NULL };
+
+		memset(&cmd, 0, sizeof(cmd));
+		CHECK(ele_cli_parse(4, argv, &cmd) == 0 && cmd.op == ELE_CLI_ATTEST && cmd.raw && cmd.challenge_len == 16 &&
+			      cmd.challenge[15] == 0xff && cmd.challenge[8] == 0x88,
+		      "--raw attest with 32 hex digits: a 16-byte challenge");
+	}
+	for (k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+		char *argv[] = { (char *)"ele_client", (char *)"attest", (char *)bad[k], NULL };
+
+		CHECK(ele_cli_parse(3, argv, &cmd) != 0, "a challenge that is not 8 or 32 hex digits is refused");
+	}
+	{
+		char *a1[] = { (char *)"ele_client", (char *)"attest", NULL };
+		char *a2[] = { (char *)"ele_client", (char *)"attest", (char *)"00112233", (char *)"x", NULL };
+		char *a3[] = { (char *)"ele_client", (char *)"--split-confirmed", (char *)"attest", (char *)"00112233", NULL };
+		char *a4[] = { (char *)"ele_client", (char *)"5", (char *)"attest", NULL };
+
+		CHECK(ele_cli_parse(2, a1, &cmd) != 0, "attest without a challenge is refused");
+		CHECK(ele_cli_parse(4, a2, &cmd) != 0, "attest with an extra argument is refused");
+		CHECK(ele_cli_parse(4, a3, &cmd) != 0, "--split-confirmed attest is refused");
+		CHECK(ele_cli_parse(3, a4, &cmd) != 0, "a two-argument form that is not attest is refused");
+	}
+}
+
 static int nonce_from(const char *text, uint32_t *v)
 {
 	int p[2];
@@ -76,6 +122,7 @@ int main(void)
 {
 	uint32_t v = 0;
 
+	attest_args();
 	CHECK(ele_parse_u32("4294967295", &v) == 0 && v == 4294967295u, "UINT32_MAX accepted");
 	CHECK(ele_parse_u32("0x10", &v) == 0 && v == 16, "hex accepted");
 	CHECK(ele_parse_u32("4294967297", &v) != 0, "2^32+1 refused");
