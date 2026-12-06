@@ -77,7 +77,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
-	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
+	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check
 
 help: ## List the targets
@@ -296,6 +296,9 @@ integration-test-platform-image: ## The platform-image row's checks: every test/
 platform-image-xkmsd-smoke: ## Fetch the go-xkms commit the xkmsd recipe pins, build it with the recipe's build script, start it on the development config dev/xkmsd-dev.yaml (temp dir), check ready and a clean stop, and check it fails closed on a read-only state dir (needs network, Go, gcc, libusb headers; XKMSD_SMOKE_CACHE keeps the checkout and Go caches)
 	@scripts/platform-image-xkmsd-smoke.sh
 
+platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; phases needing an unsealed node print SKIP (needs network, Go, gcc, libusb headers; not in integration-test-platform-image: red at the pinned commit, whose sealed node answers 503/Unimplemented where netface wants 401/403)
+	@scripts/platform-image-xkmsd-netface.sh
+
 platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_HOST=<ssh destination>, required, root): xkmsd.service active as xkmsd under its sandbox, state on the xkms-state mount, no start on a read-only state mount (stops the unit and remounts for a moment; not in CI, no default host)
 	@[ -n "$${XKMSD_TARGET_HOST:-}" ] || { echo "platform-image-xkmsd-target-check: set XKMSD_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
 	@scripts/platform-image-xkmsd-target-check.sh
@@ -331,10 +334,29 @@ platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A
 	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
 
 ROUTE ?= media
+# LOG, OUT and ROUTE reach the boot-log check through the environment, never expanded
+# into its shell source (the HSD_ROOT pattern): a command-line value holding a dollar
+# sign is refused before anything runs, an environment value is passed on as it is.
+ifeq ($(origin LOG),command line)
+ifneq ($(findstring $$,$(value LOG)),)
+$(error platform-image-bootlog-check: a command-line LOG holding a dollar sign is refused, Make would expand it; set it in the environment instead: LOG='<file>' make platform-image-bootlog-check)
+endif
+endif
+ifeq ($(origin OUT),command line)
+ifneq ($(findstring $$,$(value OUT)),)
+$(error platform-image-bootlog-check: a command-line OUT holding a dollar sign is refused, Make would expand it; set it in the environment instead: OUT='<dir>' make platform-image-bootlog-check)
+endif
+endif
+ifeq ($(origin ROUTE),command line)
+ifneq ($(findstring $$,$(value ROUTE)),)
+$(error platform-image-bootlog-check: a command-line ROUTE holding a dollar sign is refused, Make would expand it; set it in the environment instead)
+endif
+endif
+export LOG OUT ROUTE
 
 platform-image-bootlog-check: ## Check a captured serial console log of one boot (LOG=<file>) against the build output (OUT=<dir>), ROUTE=media (default) or ram: kernel release, read-only root from the root partition, multi-user target, failed units (docs/platform-image/board-boot.md; needs a real log, not in CI)
-	@[ -n "$(LOG)" ] && [ -n "$(OUT)" ] || { echo "usage: make platform-image-bootlog-check LOG=<console log> OUT=<build output> [ROUTE=media|ram]; set LOG= and OUT=" >&2; exit 2; }
-	@python3 -I scripts/platform-image-bootlog-check.py --log "$(LOG)" --out "$(OUT)" --route "$(ROUTE)"
+	@[ -n "$$LOG" ] && [ -n "$$OUT" ] || { echo "usage: make platform-image-bootlog-check LOG=<console log> OUT=<build output> [ROUTE=media|ram]; set LOG= and OUT=" >&2; exit 2; }
+	@python3 -I scripts/platform-image-bootlog-check.py --log "$$LOG" --out "$$OUT" --route "$$ROUTE"
 
 ## --- AHAB container signing (docs/boot-container/signing-pipeline.md) ---
 
