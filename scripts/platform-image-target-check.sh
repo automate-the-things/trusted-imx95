@@ -42,7 +42,12 @@
 #   --persist verify   after that reboot, at the recorded names only: the boot
 #      id changed, the /var/lib/xkms marker is a regular file (a symlink is
 #      refused, not read) and reads back unchanged, the /tmp marker is gone;
-#      both are removed from the board and the record from this host.
+#      both are removed from the board. The record is created exclusively
+#      before any marker: while one is pending, a new write is refused (run
+#      --persist verify first). It is removed only once the board confirms
+#      both markers are gone; on an ssh failure, another destination, no
+#      reboot (the markers are then left in place) or a failed removal it is
+#      kept, so --persist verify can run again.
 #
 # The script writes nothing persistent on the board except the --persist
 # marker, which verify removes. It never writes a boot partition or an RPMB
@@ -332,12 +337,25 @@ randhex() {
 	[[ $v =~ ^[0-9a-f]{32}$ ]] || return 1
 	printf '%s' "$v"
 }
+record() { # BOOT: the host record of this write (BOOT empty until the board answers)
+	printf 'host=%s\nboot=%s\npersist=%s\nvolatile=%s\npersist_name=%s\nvolatile_name=%s\n' "$host" "$1" "$pv" "$vv" "$pn" "$vn"
+}
 if [ "$persist" = write ]; then
 	if [ "$gate" -ne 0 ]; then
 		bad "the persist write did not run: an earlier check failed"
 	elif ! pv=$(randhex) || ! vv=$(randhex) || ! pn=$(randhex) || ! vn=$(randhex); then
 		bad "cannot make a marker value from /dev/urandom"
-	elif answer "the persist write" "$(marker_paths "$pn" "$vn")
+	elif ! mkdir -p "${pfile%/*}"; then
+		bad "cannot make the directory of $pfile: no marker written"
+	elif ! (umask 077 && set -C && record "" >"$pfile") 2>/dev/null; then
+		# The record is reserved, new, before any marker exists on the board:
+		# a pending record is never overwritten, so its markers stay named.
+		if [ -e "$pfile" ] || [ -L "$pfile" ]; then
+			bad "a persist write is already recorded in $pfile: run --persist verify first; no new marker was written"
+		else
+			bad "cannot record the markers in $pfile: no marker written"
+		fi
+	elif ! answer "the persist write" "$(marker_paths "$pn" "$vn")
 echo PERSIST_PHASE=write
 echo \"BOOT_ID=\$(cat \"\$B\")\"
 ( umask 077; set -C; printf '%s\n' $pv >\"\$P\" ) 2>/dev/null && wp=ok || wp=fail
@@ -350,14 +368,22 @@ if [ \"\$wp\$wv\" != okok ]; then
 	if [ \"\$wp\" = ok ]; then rm -f \"\$P\"; fi
 	if [ \"\$wv\" = ok ]; then rm -f \"\$V\"; fi
 fi"; then
+		# Whether a marker was made is unknown: the record keeps their names.
+		echo "  the record in $pfile is kept: it names the markers this write may have made; run --persist verify to remove them"
+	else
 		load "$ANS"
 		bid=${P[BOOT_ID]:-}
-		if ! is WRITE_PERSIST ok || ! is WRITE_VOLATILE ok || ! is READ_PERSIST "$pv"; then
+		if ! is WRITE_PERSIST ok || ! is WRITE_VOLATILE ok; then
+			# The board removed what it made: nothing is left to clean up.
+			rm -f "$pfile"
 			bad "the markers could not be created new and read back (persistent $(shown "${P[WRITE_PERSIST]:-}"), volatile $(shown "${P[WRITE_VOLATILE]:-}")): an existing entry is refused, never written through"
+		elif ! is READ_PERSIST "$pv"; then
+			[[ $bid =~ ^[0-9a-f-]+$ ]] && (umask 077 && record "$bid" >|"$pfile")
+			bad "the marker under /var/lib/xkms did not read back as written; the record in $pfile is kept: run --persist verify to remove the markers"
 		elif ! [[ $bid =~ ^[0-9a-f-]+$ ]]; then
-			bad "cannot read the boot id of the board"
-		elif ! mkdir -p "${pfile%/*}" || ! (umask 077 && printf 'host=%s\nboot=%s\npersist=%s\nvolatile=%s\npersist_name=%s\nvolatile_name=%s\n' "$host" "$bid" "$pv" "$vv" "$pn" "$vn" >"$pfile"); then
-			bad "cannot record the markers in $pfile"
+			bad "cannot read the boot id of the board; the record in $pfile is kept: run --persist verify to remove the markers"
+		elif ! (umask 077 && record "$bid" >|"$pfile"); then
+			bad "cannot record the boot id in $pfile; it still names the markers: run --persist verify to remove them"
 		else
 			ok "markers written under /var/lib/xkms and /tmp; recorded in $pfile"
 			echo "NEXT: reboot the board; this script does not. Run:"
@@ -372,42 +398,59 @@ elif [ "$persist" = verify ]; then
 			case $l in *=*) R[${l%%=*}]=${l#*=} ;; esac
 		done <"$pfile"
 	fi
-	if ! [[ ${R[persist]:-} =~ ^[0-9a-f]{32}$ && ${R[persist_name]:-} =~ ^[0-9a-f]{32}$ && ${R[volatile_name]:-} =~ ^[0-9a-f]{32}$ ]] || [ "${R[host]:-}" != "$host" ]; then
+	# The record goes only once the board confirms both markers are gone; on
+	# any other outcome it stays, so a later --persist verify can retry.
+	kept="the record in $pfile is kept: run --persist verify again"
+	if ! [[ ${R[persist]:-} =~ ^[0-9a-f]{32}$ && ${R[persist_name]:-} =~ ^[0-9a-f]{32}$ && ${R[volatile_name]:-} =~ ^[0-9a-f]{32}$ && ${R[boot]:-} =~ ^[0-9a-f-]*$ ]]; then
 		bad "no persist write for $host is recorded in $pfile: run --persist write first"
-	elif answer "the persist read-back" "$(marker_paths "${R[persist_name]}" "${R[volatile_name]}")
+	elif [ "${R[host]:-}" != "$host" ]; then
+		bad "the persist write recorded in $pfile is for $(shown "${R[host]:-}"), not $host: the record is kept; run --persist verify with that destination"
+	elif ! answer "the persist read-back" "$(marker_paths "${R[persist_name]}" "${R[volatile_name]}")
 echo PERSIST_PHASE=verify
-echo \"BOOT_ID=\$(cat \"\$B\")\"
+b=\$(cat \"\$B\")
+echo \"BOOT_ID=\$b\"
+if [ -n \"${R[boot]}\" ] && [ \"\$b\" = \"${R[boot]}\" ]; then echo REMOVED=kept; exit 0; fi
 if [ -L \"\$P\" ]; then echo READ_PERSIST_SYMLINK=1; elif [ -f \"\$P\" ]; then echo \"READ_PERSIST=\$(cat \"\$P\")\"; else echo READ_PERSIST_MISSING=1; fi
 if [ -e \"\$V\" ] || [ -L \"\$V\" ]; then echo VOLATILE_PRESENT=1; else echo VOLATILE_PRESENT=0; fi
 rm -f \"\$P\" \"\$V\"
 if [ -e \"\$P\" ] || [ -L \"\$P\" ] || [ -e \"\$V\" ] || [ -L \"\$V\" ]; then echo REMOVED=fail; else echo REMOVED=ok; fi"; then
+		echo "  $kept"
+	else
 		load "$ANS"
 		p_bad=0
-		if ! [[ ${P[BOOT_ID]:-} =~ ^[0-9a-f-]+$ ]] || is BOOT_ID "${R[boot]:-}"; then
-			bad "the board did not reboot since the persist write (boot id $(shown "${P[BOOT_ID]:-}"))"
-			p_bad=1
+		if is REMOVED kept; then
+			# Not rebooted: the markers stay on the board for the retry.
+			bad "the board did not reboot since the persist write (boot id $(shown "${P[BOOT_ID]:-}")); the markers are left in place and $kept after a reboot"
+		else
+			if ! [[ ${P[BOOT_ID]:-} =~ ^[0-9a-f-]+$ ]]; then
+				bad "cannot read the boot id of the board: a reboot cannot be confirmed"
+				p_bad=1
+			elif [ -z "${R[boot]:-}" ]; then
+				bad "the boot id at the persist write was not recorded: a reboot cannot be confirmed"
+				p_bad=1
+			fi
+			if is READ_PERSIST_SYMLINK 1; then
+				bad "the marker under /var/lib/xkms is a symlink: refused, not read"
+				p_bad=1
+			elif is READ_PERSIST_MISSING 1; then
+				bad "the marker under /var/lib/xkms is lost after the reboot"
+				p_bad=1
+			elif ! is READ_PERSIST "${R[persist]}"; then
+				bad "the marker under /var/lib/xkms changed across the reboot"
+				p_bad=1
+			fi
+			if ! is VOLATILE_PRESENT 0; then
+				bad "the marker in /tmp survived the reboot: /tmp is not volatile"
+				p_bad=1
+			fi
+			if is REMOVED ok; then
+				rm -f "$pfile"
+				[ "$p_bad" = 1 ] || ok "the /var/lib/xkms marker read back unchanged after a reboot, the /tmp marker is gone; both removed"
+			else
+				bad "the markers were not removed from the board (/var/lib/xkms/.platform-image-target-check.${R[persist_name]}); $kept"
+			fi
 		fi
-		if is READ_PERSIST_SYMLINK 1; then
-			bad "the marker under /var/lib/xkms is a symlink: refused, not read"
-			p_bad=1
-		elif is READ_PERSIST_MISSING 1; then
-			bad "the marker under /var/lib/xkms is lost after the reboot"
-			p_bad=1
-		elif ! is READ_PERSIST "${R[persist]}"; then
-			bad "the marker under /var/lib/xkms changed across the reboot"
-			p_bad=1
-		fi
-		if ! is VOLATILE_PRESENT 0; then
-			bad "the marker in /tmp survived the reboot: /tmp is not volatile"
-			p_bad=1
-		fi
-		if ! is REMOVED ok; then
-			bad "the markers were not removed from the board: remove /var/lib/xkms/.platform-image-target-check.${R[persist_name]} by hand"
-			p_bad=1
-		fi
-		[ "$p_bad" = 1 ] || ok "the /var/lib/xkms marker read back unchanged after a reboot, the /tmp marker is gone; both removed"
 	fi
-	rm -f "$pfile"
 fi
 
 summary
