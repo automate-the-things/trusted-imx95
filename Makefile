@@ -46,11 +46,15 @@ NEED_TOOL = command -v $(1) >/dev/null 2>&1 || { echo "$@: $(1) is not on PATH o
 # checks these lists against its own classifier (make lint-files prints them).
 # LINT_SCRIPTS holds SH:<path> and PY:<path> words, or LINT_NO_GIT when git
 # cannot list the tree (an exported tree): the targets that use it then fail,
-# never lint nothing. It runs once, and only in a target that uses it.
+# never lint nothing. A tracked path git quotes (a leading '"': a tab,
+# newline, '"' or backslash in the name) or that holds @SP@ (the space
+# encoding) adds LINT_BAD_PATH: those targets then fail and name it, never
+# drop it from lint. It runs once, and only in a target that uses it.
 LINT_CLASSIFY = files=$$(git -c core.quotepath=off ls-files 2>/dev/null) && [ -n "$$files" ] \
 	|| { echo LINT_NO_GIT; exit 0; }; \
 	while IFS= read -r f; do \
-		case $$f in .github/*) continue ;; esac; [ -f "$$f" ] || continue; e=$${f// /@SP@}; \
+		case $$f in .github/*) continue ;; '"'* | *@SP@*) echo LINT_BAD_PATH; continue ;; esac; \
+		[ -f "$$f" ] || continue; e=$${f// /@SP@}; \
 		case $$f in *.sh) echo "SH:$$e"; continue ;; *.py) echo "PY:$$e"; continue ;; esac; \
 		l=; IFS= read -r l <"$$f" || [ -n "$$l" ] || continue; \
 		[[ $$l == $$'\x23!'* ]] || continue; w=(); read -r -a w <<<"$${l:2}" || true; i=$${w[0]-}; i=$${i\#\#*/}; \
@@ -61,7 +65,10 @@ LINT_CLASSIFY = files=$$(git -c core.quotepath=off ls-files 2>/dev/null) && [ -n
 LINT_SCRIPTS = $(eval LINT_SCRIPTS := $$(shell $$(LINT_CLASSIFY)))$(LINT_SCRIPTS)
 SH_SCRIPTS = $(sort $(patsubst SH:%,%,$(filter SH:%,$(LINT_SCRIPTS))))
 PY_SCRIPTS = $(sort $(patsubst PY:%,%,$(filter PY:%,$(LINT_SCRIPTS))))
-LINT_NEED_GIT = $(if $(filter LINT_NO_GIT,$(LINT_SCRIPTS)),{ echo "$@: git cannot list the tracked files here (not a git work tree?); the script lists come from git ls-files" >&2; exit 1; },:)
+LINT_NEED_GIT = $(if $(filter LINT_NO_GIT,$(LINT_SCRIPTS)),{ echo "$@: git cannot list the tracked files here (not a git work tree?); the script lists come from git ls-files" >&2; exit 1; },$(if $(filter LINT_BAD_PATH,$(LINT_SCRIPTS)),$(LINT_BAD_PATHS),:))
+LINT_BAD_PATHS = { echo "$@: tracked paths the lint lists cannot carry (git quotes a name with a tab or newline or '\"' or a backslash; @SP@ is reserved); rename them:" >&2; \
+	git -c core.quotepath=off ls-files | while IFS= read -r f; do \
+		case $$f in .github/*) ;; '"'* | *@SP@*) printf '  %s\n' "$$f" >&2 ;; esac; done; exit 1; }
 UNIT_TESTS := $(sort $(wildcard test/*_test.sh))
 IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
@@ -77,7 +84,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
-	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
+	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check
 
 help: ## List the targets
@@ -185,7 +192,7 @@ lint-python: ## Every Python script and test helper parses (python3 only)
 	@for f in $(PY_SCRIPTS); do f=$${f//@SP@/ }; \
 		python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$$f" \
 		|| { echo "lint-python: $$f does not parse"; exit 1; }; done
-	@echo "lint-python: OK ($(words $(PY_SCRIPTS)) scripts: $(PY_SCRIPTS))"
+	@echo "lint-python: OK ($(words $(PY_SCRIPTS)) scripts: $(subst @SP@, ,$(PY_SCRIPTS)))"
 
 lint-files: ## Print the files lint-shell and lint-python check, one SH <path> or PY <path> per line
 	@$(LINT_NEED_GIT)
@@ -295,6 +302,9 @@ integration-test-platform-image: ## The platform-image row's checks: every test/
 
 platform-image-xkmsd-smoke: ## Fetch the go-xkms commit the xkmsd recipe pins, build it with the recipe's build script, start it on the development config dev/xkmsd-dev.yaml (temp dir), check ready and a clean stop, and check it fails closed on a read-only state dir (needs network, Go, gcc, libusb headers; XKMSD_SMOKE_CACHE keeps the checkout and Go caches)
 	@scripts/platform-image-xkmsd-smoke.sh
+
+platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; phases needing an unsealed node print SKIP (needs network, Go, gcc, libusb headers; not in integration-test-platform-image: red at the pinned commit, whose sealed node answers 503/Unimplemented where netface wants 401/403)
+	@scripts/platform-image-xkmsd-netface.sh
 
 platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_HOST=<ssh destination>, required, root): xkmsd.service active as xkmsd under its sandbox, state on the xkms-state mount, no start on a read-only state mount (stops the unit and remounts for a moment; not in CI, no default host)
 	@[ -n "$${XKMSD_TARGET_HOST:-}" ] || { echo "platform-image-xkmsd-target-check: set XKMSD_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
