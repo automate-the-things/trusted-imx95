@@ -121,6 +121,7 @@ for p in \
 	test/secure_world_build_test.sh \
 	platform-image/recipes-security/optee/optee-ftpm-flags.inc \
 	platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb \
+	platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc \
 	platform-image/conf/local.conf.template \
 	Makefile \
 	.github/workflows/ci.yml; do
