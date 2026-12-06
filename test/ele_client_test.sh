@@ -642,6 +642,7 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	# SIGTERM between the two renames: it waits for the second rename, so
 	# the pair is the old one or the new one, never one file of each.
 	rc=0
+	# shellcheck disable=SC2016 # $PPID expands in the seam's shell
 	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES='kill -TERM $PPID' \
 		"$tmp/ele_cli_hook" attest "$ch_b" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" >/dev/null 2>&1 || rc=$?
 	[ "$rc" = 143 ] || fail "SIGTERM between the renames: exit $rc, want 143 (the signal acts after the pair)"
@@ -656,6 +657,7 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	# A's output (captured) stays open in B's subshell until B is done.
 	rm -f "$tmp/ap.fifo" && mkfifo "$tmp/ap.fifo"
 	# B runs without the seam command, so it starts no writer of its own.
+	# shellcheck disable=SC2016 # the hook script's own arguments
 	printf '%s\n' 'unset ELE_TEST_BETWEEN_RENAMES' 'exec 9<>"$1"' \
 		'( ELE_FAKE_ATTEST=bind "$4" attest "$2" "$3/info.bin" "$3/sig.bin" >/dev/null 2>&1; echo "B rc=$?"; echo done >&9 ) &' \
 		'IFS= read -r -t 2 line <&9' 'exit 0' >"$tmp/ap_hook.sh"
