@@ -119,6 +119,15 @@ R_EXTRA="xkmsd-version: built by $(printf '%s' ro ot)@$(printf '%s' bo ard)" mkr
 NEG "record with a user@host name" "FAIL line 5 holds a user@host name" "$tmp/user.txt"
 R_EXTRA="xkmsd-version: built on $(printf '%s' board . example)" mkrec "$tmp/host.txt"
 NEG "record with a dotted host name" "FAIL line 5 holds a host name" "$tmp/host.txt"
+# a host name whose first label has no letter: only the last label must be letters
+hn=$(printf '%s' 123 . example)
+R_EXTRA="xkmsd-version: built on $hn" mkrec "$tmp/host-num.txt"
+NEG "record with a numeric first-label host name" "FAIL line 5 holds a host name" "$tmp/host-num.txt"
+ok "record with a numeric first-label host name: the name is not in the output" out_lacks "$NEGLOG" "$hn"
+hn=$(printf '%s' 10 -0 -0 -1 . lan)
+R_EXTRA="xkmsd-version: built on $hn" mkrec "$tmp/host-dash.txt"
+NEG "record with a dashed-numeric first-label host name" "FAIL line 5 holds a host name" "$tmp/host-dash.txt"
+ok "record with a dashed-numeric first-label host name: the name is not in the output" out_lacks "$NEGLOG" "$hn"
 dash5=$(printf -- '-%.0s' 1 2 3 4 5)
 R_EXTRA="${dash5}BEGIN $(printf '%s' PRIV ATE) KEY$dash5" mkrec "$tmp/pem.txt"
 NEG "record with a PEM header" "FAIL line 5 holds a PEM header" "$tmp/pem.txt"
