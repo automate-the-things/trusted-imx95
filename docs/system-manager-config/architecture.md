@@ -60,8 +60,8 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The `hsm-self-defence` shutdown path is proposed until owner questions Q4 and Q5 of
   [docs/plans/379.md](../plans/379.md) are answered: the M7 shuts the AP LM down through LMM (`LMM_2 ALL`), with a
   system shutdown (`SYS ALL`) as the fallback, and holds no grant on the network's power domain (`PD_NETC` stays
-  with `AP-NS`) or on a PHY ([m7-resource-map-survey.md](m7-resource-map-survey.md), section 9, questions 1
-  and 2).
+  with `AP-NS`) or on a PHY (owner questions 255 and 256 in
+  [owner-questions.md](../owner-questions.md)).
 
 ## Security constraints
 

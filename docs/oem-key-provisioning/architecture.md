@@ -87,7 +87,7 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
 - every device step (`key_exchange`, `key_import`, `counter_fuse_config`, `lifecycle_close`) carries `warnings`,
   the list of warnings the enclave returned with it, and the list must be empty: the enclave can accept a step and
   answer it with only a warning (the counter warnings above; an exchange accepted with a signature warning in OEM
-  open, [provisioning-failure-survey.md](provisioning-failure-survey.md) §3.2, §5 step 5), so a step that
+  open), so a step that
   returned a warning is a failed step, and an absent, null or non-list `warnings`, or a list holding a non-string,
   gives no proof the enclave returned none and fails too; `counter_fuse_evidence` is a read-only record and
   carries none;
