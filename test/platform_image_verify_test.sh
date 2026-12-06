@@ -280,6 +280,26 @@ sed -i "s/^targets=.*/targets=$t trusted-imx95-image-debug/" "$info"
 run bash "$script" "$d"
 check "debug package in the debug target's manifest" 0 "OK, 6 artefacts"
 
+# The boot files the build publishes under their undated names are covered by
+# SHA256SUMS like the images.
+mk "$d"
+echo boot >"$d/imx-boot.tagged"
+echo kernel >"$d/Image"
+echo dtb >"$d/imx95-19x19-frdm-pro.dtb"
+rehash
+run bash "$script" "$d"
+check "an output directory with the three boot files" 0 "OK, 6 artefacts"
+for bf in imx-boot.tagged Image imx95-19x19-frdm-pro.dtb; do
+	mk "$d"
+	echo boot >"$d/imx-boot.tagged"
+	echo kernel >"$d/Image"
+	echo dtb >"$d/imx95-19x19-frdm-pro.dtb"
+	rehash
+	echo changed >"$d/$bf"
+	run bash "$script" "$d"
+	check "boot file $bf no longer matches SHA256SUMS" 1 "$bf" "does not match"
+done
+
 # A package manager in the production manifest fails; the name is matched whole.
 mk "$d"
 printf 'busybox cortexa55 1.36\nopkg cortexa55 0.7\n' >"$mf"
