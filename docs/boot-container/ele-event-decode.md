@@ -6,7 +6,7 @@ captured U-Boot `ahab_status` console log, or given as arguments or on
 standard input. It reads its input only: it never talks to a board,
 and it runs no fuse, life-cycle or provisioning step.
 
-It follows the [event log survey](ele-event-log-survey.md). Its choices are
+It follows the event log survey, ele-event-log-survey.md. Its choices are
 proposals, pending owner approval, and none is settled:
 
 - The log is read from U-Boot's `ahab_status` output: proposed, pending owner

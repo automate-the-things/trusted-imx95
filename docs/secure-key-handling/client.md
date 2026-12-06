@@ -51,7 +51,7 @@ section only.
 sign and delete. No key material crosses its interface: a key is a numeric id and sign returns only a signature.
 
 An update or delete reports **rollback-protected** only when both the strict-operation flag and the
-monotonic-counter flag were sent and acknowledged for that same operation, with no counter warning and the counter split configured (owner decision 241; RM00284 §2.4.2; [architecture.md](architecture.md#key-store-rollback-protection)).
+monotonic-counter flag were sent and acknowledged for that same operation, with no counter warning and the counter split configured (owner decision 241; RM00284 Rev. 4.5 §2.4.2; [architecture.md](architecture.md#key-store-rollback-protection)).
 
 | Flags sent and acknowledged | No counter warning, split configured | Result |
 |---|---|---|
