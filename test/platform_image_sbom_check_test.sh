@@ -33,6 +33,10 @@ pair() {
 		printf '{"spdxId":"%s/build/rootfs","type":"build_Build","build_buildType":"https://example.invalid/bitbake/do_create_rootfs_spdx/rootfs","creationInfo":"_:C1"},' "$ns"
 		[ -n "${NO_ROOTFS:-}" ] ||
 			printf '{"spdxId":"%s/relationship/out","type":"LifecycleScopedRelationship","relationshipType":"hasOutput","scope":"build","from":"%s/build/rootfs","to":["%s/rootfs"],"creationInfo":"_:C1"},' "$ns" "$ns" "$ns"
+		# SHARED_IN=1: every recipe build also takes one shared input element
+		# (a download or patch two recipes both use).
+		[ -z "${SHARED_IN:-}" ] ||
+			printf '{"spdxId":"%s/file/shared","type":"software_File","name":"shared.patch","creationInfo":"_:C1"},' "$ns"
 		for spec in "$@"; do
 			src=
 			IFS='|' read -r id mv sv lic src <<<"$spec"
@@ -45,6 +49,8 @@ pair() {
 				printf '{"spdxId":"%s/build/%s","type":"build_Build","build_buildType":"https://example.invalid/bitbake/do_create_spdx/%s","creationInfo":"_:C1"},' "$ns" "$id" "$n"
 				printf '{"spdxId":"%s/relationship/src-%s","type":"LifecycleScopedRelationship","relationshipType":"hasInput","scope":"build","from":"%s/build/%s","to":["%s/source/%s"],"creationInfo":"_:C1"},' "$ns" "$id" "$ns" "$id" "$ns" "$id"
 				printf '{"spdxId":"%s/relationship/pout-%s","type":"LifecycleScopedRelationship","relationshipType":"hasOutput","scope":"build","from":"%s/build/%s","to":["%s/package/%s"],"creationInfo":"_:C1"},' "$ns" "$id" "$ns" "$id" "$ns" "$id"
+				[ -z "${SHARED_IN:-}" ] ||
+					printf '{"spdxId":"%s/relationship/shared-%s","type":"LifecycleScopedRelationship","relationshipType":"hasInput","scope":"build","from":"%s/build/%s","to":["%s/file/shared"],"creationInfo":"_:C1"},' "$ns" "$id" "$ns" "$id" "$ns"
 			fi
 			[ "$mv" = - ] || printf '%s aarch64 %s\n' "$n" "$mv" >>"$dir/$stem.manifest"
 			[ "$sv" != - ] || continue
@@ -106,6 +112,16 @@ check "each package with its own source revision passes" 0 "PASS manifest-in-sbo
 pair "$T/revpeer" "$S" "libc6|2.43+git0+0123456789-r1|2.43+git|LGPL-2.1-or-later|git+https://example.invalid/glibc.git@$REV" "zlib|1.3.1+git0+0123456789-r0|1.3.1+git|Zlib|git+https://example.invalid/zlib.git@$PEER"
 one revpeer
 check "a revision only another package's source has fails naming the package" 1 "FAIL manifest-in-sbom: libc6: manifest version 2.43+git0+0123456789-r1, SBOM version 2.43+git" "SUMMARY sbom: FAIL"
+
+# Two recipe builds that share an input element: the walk stops at each
+# build's own inputs, so libc6 does not take zlib's revision through it.
+SHARED_IN=1 pair "$T/revshared" "$S" "libc6|2.43+git0+0123456789-r1|2.43+git|LGPL-2.1-or-later|git+https://example.invalid/glibc.git@$REV" "zlib|1.3.1+git0+0123456789-r0|1.3.1+git|Zlib|git+https://example.invalid/zlib.git@$PEER"
+one revshared
+check "a revision reached only through a shared build input fails" 1 "FAIL manifest-in-sbom: libc6: manifest version 2.43+git0+0123456789-r1, SBOM version 2.43+git" "SUMMARY sbom: FAIL"
+
+SHARED_IN=1 pair "$T/revsharedok" "$S" "libc6|2.43+git0+e9517114ac-r1|2.43+git|LGPL-2.1-or-later|git+https://example.invalid/glibc.git@$REV" "zlib|1.3.1+git0+0123456789-r0|1.3.1+git|Zlib|git+https://example.invalid/zlib.git@$PEER"
+one revsharedok
+check "each package keeps its own revision beside a shared build input" 0 "PASS manifest-in-sbom: 2 manifest packages" "SUMMARY sbom: PASS"
 
 SRC_LOC="git+https://example.invalid/glibc.git@$REV" pair "$T/gitnoplus" "$S" 'zlib|1.3e9517114ac-r1|1.3|Zlib' 'libc6|2.44+git0+e9517114ac-r1|2.43+git|LGPL-2.1-or-later'
 one gitnoplus
