@@ -298,9 +298,10 @@ v4_re='(^|[^0-9.])[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}($|[^0-9.])'
 v6c_re='[0-9A-Fa-f]{0,4}::[0-9A-Fa-f]{0,4}'
 v6f_re='[0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){7}'
 user_re='[A-Za-z0-9._-]+@[A-Za-z0-9-]+'
-# a dotted name ending in a label of letters: board.example, a.lan; a version
-# such as go1.22.3 ends in digits and is not one
-host_re='(^|[^A-Za-z0-9.-])[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}($|[^A-Za-z0-9.-])'
+# a dotted name ending in a label of letters: board.example, a.lan, 123.example,
+# 10-0-0-1.lan (the leading labels may be any shape); a version such as
+# go1.22.3 ends in digits and is not one
+host_re='(^|[^A-Za-z0-9.-])[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}($|[^A-Za-z0-9.-])'
 pem_re='-----BEGIN|-----END'
 hexrun_re='[0-9A-Fa-f]{32,}'
 # a 16-byte key is 22 base64 characters unpadded, 24 padded; the standard
