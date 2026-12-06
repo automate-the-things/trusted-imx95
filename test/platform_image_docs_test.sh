@@ -88,4 +88,51 @@ done <"$ROOT/ROADMAP.md"
 run check_roadmap "$roadmap_copy"
 expect "a ROADMAP copy with the pointer put back to no issue yet is reported" test "${OUT##*platform-image entry says no issue yet*}" != "$OUT"
 
+# check_results FILE: prints one line per problem with the real-build results a
+# feature document carries. A document that still says its checker has not
+# read a real build fails, and so does one that does not link the record of
+# the results, real-build-checks.md.
+check_results() {
+	local f=$1
+	if grep -Eqi 'not (been )?run on (a real build|a built image|real artefacts)|not yet read the sbom of a real build|size of a built .imx-boot\.tagged' "$f"; then
+		echo "says the checker has not read a real build"
+	fi
+	grep -qF 'real-build-checks.md' "$f" || echo "no link to real-build-checks.md"
+}
+
+# without_link FILE OUT: OUT is FILE without the lines that name real-build-checks.md.
+without_link() {
+	local l
+	rm -f "$2"
+	: >"$2"
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in *real-build-checks.md*) ;; *) printf '%s\n' "$l" >>"$2" ;; esac
+	done <"$1"
+}
+
+stale_rootfs='**Not run on a real build yet.** It is proven against fixture archives only.'
+stale_sbom='The checker has not yet read the SBOM of a real build.'
+stale_build='The rootfs contents: [rootfs-audit.md](rootfs-audit.md) (#318), an offline audit not run on a real build yet.'
+stale_emmc='- The size of a built `imx-boot.tagged`, and a `check` run on a built `.wic` (User area).'
+stale_verify='# It has not been run on real artefacts: the EULA (#14) blocks the build.'
+for entry in "rootfs-audit.md|$stale_rootfs" "sbom-check.md|$stale_sbom" "build.md|$stale_build" \
+	"emmc-layout.md|$stale_emmc" "../../scripts/platform-image-verify.sh|$stale_verify"; do
+	f=$ROOT/docs/platform-image/${entry%%|*}
+	run check_results "$f"
+	expect "${entry%%|*} states the real-build results with a link" test -z "$OUT"
+	scratch=$TMP_ROOT/results-${f##*/}
+	cp "$f" "$scratch"
+	printf '%s\n' "${entry#*|}" >>"$scratch"
+	run check_results "$scratch"
+	expect "a copy of ${entry%%|*} that says the checker has not read a real build is reported" \
+		test "${OUT##*says the checker has not read a real build*}" != "$OUT"
+	without_link "$f" "$scratch.nolink"
+	run check_results "$scratch.nolink"
+	expect "a copy of ${entry%%|*} without the real-build-checks.md link is reported" \
+		test "${OUT##*no link to real-build-checks.md*}" != "$OUT"
+done
+
+# The eMMC layout states the measured size of imx-boot.tagged, as recorded.
+expect "emmc-layout.md states the measured imx-boot.tagged size" grep -qF '3197992' "$ROOT/docs/platform-image/emmc-layout.md"
+
 finish
