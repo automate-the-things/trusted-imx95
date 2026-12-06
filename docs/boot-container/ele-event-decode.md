@@ -6,13 +6,14 @@ captured U-Boot `ahab_status` console log, or given as arguments or on
 standard input. It reads its input only: it never talks to a board,
 and it runs no fuse, life-cycle or provisioning step.
 
-It follows the event log survey, ele-event-log-survey.md. Its choices are
+It follows owner questions 14 to 20 in
+[owner-questions.md](../owner-questions.md). Its choices are
 proposals, pending owner approval, and none is settled:
 
 - The log is read from U-Boot's `ahab_status` output: proposed, pending owner
-  approval (survey §8 Q1).
+  approval (owner question 14).
 - The code tables are U-Boot's, kept as data with the commit they were taken
-  from: proposed, pending owner approval (survey §8 Q3). They are checked
+  from: proposed, pending owner approval (owner question 16). They are checked
   against the pinned U-Boot source; the check against RM00284 Rev. 4.5
   (indexed in [docs/references/README.md](../references/README.md)) is still
   to be done, because that document is not in this repository.
@@ -41,9 +42,9 @@ the words form one run; with no words, the log is empty.
 |---|---|
 | `--log` | the console capture; serial noise, CR line ends and ANSI codes are ignored |
 | `--lock` | the lock whose `uboot_commit` the tables must match (default `boot-container/inputs.lock`) |
-| `--expect-none` | fail unless the last run reports no events; whether this is the pass criterion is proposed, pending owner approval (survey §8 Q4, Q5) |
+| `--expect-none` | fail unless the last run reports no events; whether this is the pass criterion is proposed, pending owner approval (owner questions 17 and 18) |
 | `--lifecycle` | the life-cycle value; the event words follow as arguments, `-` among them reads words from standard input, and `--lifecycle -` reads the value then the words from standard input |
-| `--strict` | fail on any event in the last run, on any code the tables do not know, and on a lock that pins another U-Boot commit than the tables; proposed, pending owner approval (survey §8 Q6) |
+| `--strict` | fail on any event in the last run, on any code the tables do not know, and on a lock that pins another U-Boot commit than the tables; proposed, pending owner approval (owner question 19) |
 
 Exit status: `0` decoded (and the checks asked for passed); `1` a check
 failed, or U-Boot reported a get-events error; `2` the file is missing or
@@ -61,14 +62,14 @@ EVENT run 1 #1: 0x0187F029 mu=0x01 MU RTD | cmd=0x87 ELE_OEM_CNTN_AUTH_REQ (cont
 SUMMARY ele-event-decode: OK; runs=1; lifecycle=OEM Open; events=1; unknown=0
 ```
 
-- **Event word.** Printed raw, then split as survey §3 describes: messaging
+- **Event word.** Printed raw, then split into four fields: messaging
   unit (bits 31..24), command (23..16), indication (15..8), status (7..0).
 - **Command.** Named from the table; `0x02`, `0x87`, `0x88` and `0x89` also
   carry the stage (enclave firmware, container header, image, release). The
   meaning of the ELE commands is in RM00284 Rev. 4.5 §3.30 and §3.23; the
   names here are U-Boot's.
 - **Indication group.** `signature-key`, `content`, `rollback` or `policy`
-  as survey §6 item 3 groups them; `other` for a code U-Boot names outside
+  as the decoder's tables group them; `other` for a code U-Boot names outside
   those groups; `unknown` for a code it does not name.
 - **Unknown codes.** Any field or life-cycle value the tables do not hold is
   printed as `UNKNOWN(0x..)` with its raw value, never dropped, and counted
@@ -85,7 +86,7 @@ SUMMARY ele-event-decode: OK; runs=1; lifecycle=OEM Open; events=1; unknown=0
 The i.MX 95 encoding is used: `0x10` OEM Open, `0x20` OEM secure world
 closed, `0x40` OEM closed, `0x80` OEM Locked, `0x100` and `0x200` field
 return, `0x400` BRICKED, and the pre-OEM states below `0x10`. The value is
-masked with `0x7ff`, wide enough for `0x400` (survey §6 item 2). U-Boot itself
+masked with `0x7ff`, wide enough for `0x400`. U-Boot itself
 masks the fuse word with `0x3ff` before printing it, so a bricked part prints
 as `0x00000000`; the decoder adds a note when it sees a printed zero.
 
@@ -115,15 +116,14 @@ value outside U-Boot's `0x3ff` mask, each also under `--strict`.
 
 - The decoder reads U-Boot's console output or words given directly; it
   does not fetch events itself, and the Linux path (`hsm_get_event()`,
-  survey §4) is not covered.
+  owner question 14 (b)) is not covered.
 - That `--strict` fails on any event, not only on unknown codes, follows the
-  plan for row #376; it is proposed, pending owner approval (survey §8 Q6).
+  plan for row #376; it is proposed, pending owner approval (owner question 19).
 - The tables are checked against the pinned U-Boot source; the check against
   RM00284 Rev. 4.5 (indexed in `docs/references/README.md`) is still to be
-  done, because that document is not in this repository (survey §7).
-- Owner questions still open in survey §8: Q1 (log source), Q3 (table
-  source), Q4 and Q5 (pass criterion, and when `--expect-none` applies, after
-  the hash is fused), Q6 (`--strict`). The page describes the proposals, not
-  answers.
+  done, because that document is not in this repository (owner question 20).
+- Owner questions still open: 14 (log source), 16 (table source), 17 and
+  18 (pass criterion, and when `--expect-none` applies, after the hash is
+  fused), 19 (`--strict`). The page describes the proposals, not answers.
 - The events a board with no SRK hash fused reports for a signed image are
-  not known yet (survey §5).
+  not known yet (owner question 17).
