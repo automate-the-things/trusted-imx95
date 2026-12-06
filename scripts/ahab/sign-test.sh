@@ -82,10 +82,13 @@ srk_hash=$(cd "$work" && "$venv/bin/python" -I "$here/srk-hash.py" "$cfg") || di
 "$venv/bin/python" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||
 	{ cat "$work/denylist.log" >&2; die "the SRK table holds a deny-listed public test SRK: nothing signed"; }
 
-(cd "$work" && "$nxpimage" ahab export -c "$cfg") >"$work/export.log" 2>&1 ||
+(cd "$work" && "$nxpimage" ahab export -c "$cfg" --no-fuse-scripts) >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage ahab export failed"; }
-# The fuse script is for a real device's fuses: delete it, never run it.
-rm -f "$work"/*.bcf
+# A fuse script is for a real device's fuses: the export writes none
+# (--no-fuse-scripts), and one found anyway fails the run. It is never run.
+for f in "$work"/*.bcf; do
+	[ ! -e "$f" ] || die "nxpimage ahab export left a fuse script ($(basename "$f")) despite --no-fuse-scripts: nothing handed back"
+done
 [ -s "$work/$out" ] || die "nxpimage ahab export wrote no $out"
 
 verify "$work/$out"
@@ -110,9 +113,9 @@ if [ "$mode" = m7 ]; then
 	done
 fi
 
-hash_file=$work/ahab_oem0_srk0_hash.txt
-[ -s "$hash_file" ] || die "nxpimage ahab export wrote no $(basename "$hash_file")"
-echo "SRK table hash (test PKI only): $(tr -d '[:space:]' <"$hash_file")"
+# The export writes no hash file with --no-fuse-scripts: the hash is the one
+# srk-hash.py computed from the same configuration before signing.
+echo "SRK table hash (test PKI only): $srk_hash"
 echo "  This hash belongs to a throwaway test PKI. It is not a value for any device's fuses."
 
 if [ -n "${AHAB_OUT_DIR:-}" ]; then

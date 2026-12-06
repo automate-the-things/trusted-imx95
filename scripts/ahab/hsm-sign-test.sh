@@ -22,7 +22,8 @@
 # (used_srk_id 0); --no-hsm starts no HSM. Both must fail: there is no
 # fallback to a key file. AHAB_OUT_DIR, if set, receives m7-container.bin.
 # The SPSDK venv comes from spsdk-venv.sh (pinned 3.14.0). No real key, no real
-# HSM, no fuse: the .bcf fuse script nxpimage writes is deleted unread.
+# HSM, no fuse: the export writes no .bcf fuse script (--no-fuse-scripts), and
+# one found after it fails the run.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -138,11 +139,15 @@ srk_hash=$(cd "$work" && "$venv/bin/python" -I "$here/srk-hash.py" srk-hash.yaml
 rm -f "$work/srk-hash.yaml"
 "$venv/bin/python" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||
 	{ cat "$work/denylist.log" >&2; die "the SRK table holds a deny-listed public test SRK: nothing signed"; }
-if ! (cd "$work" && "$nxpimage" ahab export -c m7-container.yaml) >"$work/export.log" 2>&1; then
+if ! (cd "$work" && "$nxpimage" ahab export -c m7-container.yaml --no-fuse-scripts) >"$work/export.log" 2>&1; then
 	tail -n 3 "$work/export.log" >&2
 	die "nxpimage ahab export failed: the container was not signed through the HSM"
 fi
-rm -f "$work"/*.bcf
+# A fuse script is for a real device's fuses: the export writes none
+# (--no-fuse-scripts), and one found anyway fails the run. It is never run.
+for f in "$work"/*.bcf; do
+	[ ! -e "$f" ] || die "nxpimage ahab export left a fuse script ($(basename "$f")) despite --no-fuse-scripts: nothing handed back"
+done
 [ -s "$work/m7-container.bin" ] || die "nxpimage ahab export wrote no m7-container.bin"
 no_private_key "$work" "after export"
 if [ ! -s "$hsm/hsm.log" ] || ! grep -q '^sign sha384 [0-9a-f]\{96\}$' "$hsm/hsm.log"; then
