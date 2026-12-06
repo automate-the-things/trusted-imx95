@@ -16,13 +16,16 @@ Passes only when the record
     of the suite's order, in that order (functional concurrency durability
     restart-load soak diskfull powerloss): diskfull and powerloss are the
     destructive run and must have run, not "not run"
-  - spans at least --soak-hours hours (default 1, suite.sh's own default)
-    from start: to end:
+  - holds the soak's own soak-start: and soak-end: UTC stamps (soak.sh's,
+    copied by suite.sh), one of each, inside the run's start: to end:, and
+    they span at least --soak-hours hours (default 1, suite.sh's own
+    default); the suite's total length never stands in for the soak's
   - names a 40-hex go-xkms-commit:, equal to the manifest's go-xkms-commit
     line when a manifest (xkmsd-build.sh's) is given
   - holds no IPv4 or IPv6 address, no user@host or dotted host name, no PEM
     header and no long hex or base64 run (the commit aside)
 --dry-run prints the checks it would make and reads no file.
+A failing check names the field and the line number, never the line's value.
 One line per check, then "SUMMARY record-check: PASS|FAIL".
 Exit 0 on PASS, 1 when a check fails, 2 on a usage error.
 EOF
@@ -62,7 +65,7 @@ record=${args[0]}
 manifest=${args[1]:-}
 if [ "$dry" = 1 ]; then
 	echo "plan: check the record $record: whole, verdict PASS, every script of the suite passed, diskfull and powerloss included"
-	echo "plan: the record's start-to-end span is at least ${soak_hours}h"
+	echo "plan: the soak's own soak-start: to soak-end: span is at least ${soak_hours}h"
 	if [ -n "$manifest" ]; then
 		echo "plan: its go-xkms-commit is 40-hex and equals the go-xkms-commit of $manifest"
 	else
@@ -90,14 +93,21 @@ lines=()
 while IFS= read -r l || [ -n "$l" ]; do lines+=("$l"); done <"$record"
 
 # --- whole: one start:, end: and verdict: line ---------------------------
-start="" end="" verdict="" commit=""
-nstart=0 nend=0 nverdict=0 ncommit=0
+# every failure below names a field and a line number, never a value: a
+# record that holds key material must not copy it into the checker's output
+start="" end="" verdict="" commit="" sstart="" send=""
+nstart=0 nend=0 nverdict=0 ncommit=0 nsstart=0 nsend=0
+lstart=0 lend=0 lverdict=0 lcommit=0 lsstart=0 lsend=0
+i=0
 for l in "${lines[@]}"; do
+	i=$((i + 1))
 	case $l in
-	"start: "*) start=${l#start: }; nstart=$((nstart + 1)) ;;
-	"end: "*) end=${l#end: }; nend=$((nend + 1)) ;;
-	"verdict: "*) verdict=${l#verdict: }; nverdict=$((nverdict + 1)) ;;
-	"go-xkms-commit: "*) commit=${l#go-xkms-commit: }; ncommit=$((ncommit + 1)) ;;
+	"start: "*) start=${l#start: } nstart=$((nstart + 1)) lstart=$i ;;
+	"end: "*) end=${l#end: } nend=$((nend + 1)) lend=$i ;;
+	"verdict: "*) verdict=${l#verdict: } nverdict=$((nverdict + 1)) lverdict=$i ;;
+	"go-xkms-commit: "*) commit=${l#go-xkms-commit: } ncommit=$((ncommit + 1)) lcommit=$i ;;
+	"soak-start: "*) sstart=${l#soak-start: } nsstart=$((nsstart + 1)) lsstart=$i ;;
+	"soak-end: "*) send=${l#soak-end: } nsend=$((nsend + 1)) lsend=$i ;;
 	esac
 done
 whole=1
@@ -120,30 +130,32 @@ done
 # --- the verdict ------------------------------------------------------------
 if [ "$verdict" = PASS ]; then
 	pass "verdict: PASS"
+elif [ "$nverdict" = 0 ]; then
+	fail "there is no verdict: line, so no PASS"
 else
-	fail "the verdict is '${verdict:-none}', not PASS"
+	fail "the verdict: line (line $lverdict) is not PASS"
 fi
 
 # --- every script of the order passed, in order -----------------------------
 last=-1
 inorder=1
 for s in "${order[@]}"; do
-	found="" at=-1 i=0 other=""
+	found=0 at=-1 i=0 other=0
 	for l in "${lines[@]}"; do
-		case $l in
-		"$s: exit 0; SUMMARY $s: PASS "*) [ -n "$found" ] || { found=$l; at=$i; } ;;
-		"$s: "*) [ -n "$other" ] || other=$l ;;
-		esac
 		i=$((i + 1))
+		case $l in
+		"$s: exit 0; SUMMARY $s: PASS "*) [ "$found" != 0 ] || { found=$i; at=$i; } ;;
+		"$s: "*) [ "$other" != 0 ] || other=$i ;;
+		esac
 	done
-	if [ -n "$found" ] && [ -z "$other" ]; then
+	if [ "$found" != 0 ] && [ "$other" = 0 ]; then
 		pass "$s passed"
 		if [ "$at" -lt "$last" ]; then inorder=0; fi
 		last=$at
-	elif [ -n "$found" ]; then
-		fail "$s: a second line contradicts its pass: $other"
-	elif [ -n "$other" ]; then
-		fail "$s did not pass: $other"
+	elif [ "$found" != 0 ]; then
+		fail "$s: line $other contradicts its pass (line $found)"
+	elif [ "$other" != 0 ]; then
+		fail "$s did not pass: its line is line $other"
 	else
 		fail "$s has no line in the record"
 	fi
@@ -167,7 +179,9 @@ else
 	fail "the destructive run is missing: diskfull and powerloss must both pass (suite.sh --destructive)"
 fi
 
-# --- the soak length: end - start >= the hours asked --------------------------
+# --- the soak length: soak-end - soak-start >= the hours asked --------------
+# only the soak's own stamps (soak.sh's, copied by suite.sh) certify its
+# length: the run's start: and end: surround every script, not the soak
 # epoch seconds of a UTC stamp YYYY-MM-DDTHH:MM:SSZ, in shell arithmetic
 # (days from the civil date; BusyBox date -d does not read every ISO form)
 stamp_re='^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z$'
@@ -184,16 +198,30 @@ epoch() {
 	local doe=$((yoe * 365 + yoe / 4 - yoe / 100 + doy))
 	echo $(((era * 146097 + doe - 719468) * 86400 + hh * 3600 + mm * 60 + ss))
 }
-if t0=$(epoch "$start") && t1=$(epoch "$end"); then
-	span=$((t1 - t0))
-	want=$((soak_hours * 3600))
-	if [ "$span" -ge "$want" ]; then
-		pass "the run spans ${span}s, at least the soak of ${soak_hours}h"
-	else
-		fail "the run spans ${span}s, shorter than the soak of ${soak_hours}h asked (${want}s)"
-	fi
+want=$((soak_hours * 3600))
+if [ "$nsstart" = 0 ] || [ "$nsend" = 0 ]; then
+	fail "the record has no soak-start: or soak-end: line: the soak's length cannot be certified (the suite's length is not the soak's)"
+elif [ "$nsstart" -gt 1 ] || [ "$nsend" -gt 1 ]; then
+	fail "the record has $nsstart soak-start: and $nsend soak-end: lines: one of each expected"
+elif ! s0=$(epoch "$sstart"); then
+	fail "soak-start: (line $lsstart) is not a UTC stamp YYYY-MM-DDTHH:MM:SSZ"
+elif ! s1=$(epoch "$send"); then
+	fail "soak-end: (line $lsend) is not a UTC stamp YYYY-MM-DDTHH:MM:SSZ"
 else
-	fail "the soak length cannot be read: start '${start}' and end '${end}' must be UTC stamps YYYY-MM-DDTHH:MM:SSZ"
+	span=$((s1 - s0))
+	inrun=1
+	if t0=$(epoch "$start") && t1=$(epoch "$end"); then
+		[ "$s0" -ge "$t0" ] && [ "$s1" -le "$t1" ] || inrun=0
+	else
+		fail "start: (line $lstart) and end: (line $lend) must be UTC stamps YYYY-MM-DDTHH:MM:SSZ"
+	fi
+	if [ "$inrun" = 0 ]; then
+		fail "soak-start: (line $lsstart) to soak-end: (line $lsend) lies outside the run's start: to end:"
+	elif [ "$span" -ge "$want" ]; then
+		pass "the soak spans ${span}s, at least the ${soak_hours}h asked"
+	else
+		fail "the soak spans ${span}s, shorter than the ${soak_hours}h asked (${want}s)"
+	fi
 fi
 
 # --- the go-xkms commit -----------------------------------------------------
@@ -201,21 +229,22 @@ hex40_re='^[0-9a-f]{40}$'
 if [ "$ncommit" != 1 ]; then
 	fail "the record has $ncommit go-xkms-commit: lines: one expected"
 elif ! [[ $commit =~ $hex40_re ]]; then
-	fail "go-xkms-commit '$commit' is not a 40-hex commit"
+	fail "go-xkms-commit: (line $lcommit) is not a 40-hex commit"
 else
 	pass "go-xkms-commit is a 40-hex commit"
 fi
 if [ -n "$manifest" ]; then
-	mcommit="" mn=0
+	mcommit="" mn=0 ml=0 i=0
 	while IFS= read -r l || [ -n "$l" ]; do
-		case $l in "go-xkms-commit: "*) mcommit=${l#go-xkms-commit: }; mn=$((mn + 1)) ;; esac
+		i=$((i + 1))
+		case $l in "go-xkms-commit: "*) mcommit=${l#go-xkms-commit: } mn=$((mn + 1)) ml=$i ;; esac
 	done <"$manifest"
 	if [ "$mn" != 1 ]; then
 		fail "the manifest has $mn go-xkms-commit: lines: one expected"
 	elif [ "$mcommit" = "$commit" ]; then
 		pass "go-xkms-commit equals the manifest's"
 	else
-		fail "go-xkms-commit '$commit' differs from the manifest's '$mcommit'"
+		fail "go-xkms-commit: (record line $lcommit) differs from the manifest's (manifest line $ml)"
 	fi
 fi
 
