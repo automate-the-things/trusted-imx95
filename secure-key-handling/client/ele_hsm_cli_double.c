@@ -105,5 +105,10 @@ int ele_hsm_attest(const uint8_t *challenge, size_t challenge_len, struct ele_at
 	out->sig_len = ELE_ATTEST_SIG_LEN;
 	for (i = 0; i < ELE_ATTEST_SIG_LEN; i++)
 		out->sig[i] = (uint8_t)(7 * i + 3);
+	/* ELE_FAKE_ATTEST=bind: the signature ends with the challenge too, so
+	 * a test can tell whether an information file and a signature file
+	 * come from one response. */
+	if (e && !strcmp(e, "bind"))
+		memcpy(out->sig + out->sig_len - challenge_len, challenge, challenge_len);
 	return 0;
 }
