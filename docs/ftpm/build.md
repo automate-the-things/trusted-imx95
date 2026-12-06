@@ -2,7 +2,7 @@
 
 > **Status: PROPOSED** · Scope: trusted-imx95 `ftpm`, the image build (configuration only) · Last verified: 2026-11-22
 > How the firmware TPM is configured into the platform image. The design is [README.md](README.md); conflicts with it
-> are defects in this file. Issue #140. Everything below is a **provisional default**: the owner has not answered the
+> are defects in this file. Issue #378. Everything below is a **provisional default**: the owner has not answered the
 > [open questions](README.md#open-questions-for-the-owner), and they stay open.
 
 The recipes have been parsed, the TA and OP-TEE with the early TA compiled and the kernel `.config` checked under bitbake ([below](#what-the-build-host-showed)); the image build result is recorded there too. Nothing here programs a key, a fuse, a life-cycle

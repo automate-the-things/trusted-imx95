@@ -25,6 +25,11 @@ struct ele_cli_cmd {
 	 * 8 or 32 hex digits; it is public, so it may come from argv. */
 	uint8_t challenge[16];
 	size_t challenge_len;
+	/* attest <challenge-hex> <info-out> <sig-out>: the two output paths
+	 * (pointers into argv, non-empty and distinct), or both NULL for the
+	 * one-argument form, which prints the response on stdout. */
+	const char *info_out;
+	const char *sig_out;
 };
 
 /* Decimal digits, or 0x and hex digits. No sign, no space, no trailing
