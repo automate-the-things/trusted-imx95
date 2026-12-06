@@ -271,8 +271,9 @@ integration-test-secure-world: ## The secure-world integration test (test/integr
 ELE_BASE ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/trusted-imx95/ele-lib
 ELE_OUT  ?= $(CURDIR)/.ele-lib/out
 
-ele-lib-check: ## Check secure-key-handling/ele-lib.lock and the toolchain pin it reads (offline)
+ele-lib-check: ## Check secure-key-handling/ele-lib.lock, the toolchain pin it reads, and that it agrees with the layer pins (offline)
 	@scripts/ele-lib-build.sh --check-lock
+	@python3 scripts/ele-lib-pins-check.py --tree-only
 
 ele-lib: ## Fetch NXP's secure-enclave library at the pinned commit and SHA-256, cross-build it for aarch64 into ELE_OUT (needs network; not in CI)
 	@scripts/ele-lib-build.sh --work "$(ELE_BASE)/work" --out "$(ELE_OUT)" --cache "$(ELE_BASE)/cache"

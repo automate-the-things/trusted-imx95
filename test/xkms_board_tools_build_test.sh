@@ -26,6 +26,15 @@ build)
 		# the nondet file makes the stub's output depend on its build cache, as a
 		# nondeterministic toolchain's would
 		[ ! -e "$gobin/nondet" ] || printf '%s\n' "\$GOCACHE" >>"\$2"
+		# the gopathdet file makes it depend on its GOPATH instead
+		[ ! -e "$gobin/gopathdet" ] || printf '%s\n' "\$GOPATH" >>"\$2"
+		# a repro build fills its GOPATH as go's module download does: read-only
+		case \$GOPATH in *-repro-[12])
+			mkdir -p "\$GOPATH/pkg/mod/example.invalid/m@v1" "\$HOME/.config"
+			chmod 0555 "\$GOPATH/pkg/mod/example.invalid/m@v1" "\$GOPATH/pkg/mod/example.invalid"
+			;; esac
+		# the fail2 file fails the second repro build
+		case "\$GOCACHE" in *-repro-2) [ ! -e "$gobin/fail2" ] || exit 1 ;; esac
 		pwd >>"$gobin/build.pwd"
 		shift ;; esac; shift; done
 	;;
@@ -218,6 +227,38 @@ ok "repro: neither used the shared GOCACHE" out_lacks "$gobin/build.env" $'/go-x
 ok "repro: both runs wrote their binaries" test -s "$tmp/rp-1/repro-1/$gxc/xkmsd" -a -s "$tmp/rp-1/repro-2/$gxc/xkmsctl"
 ok "repro: nothing was written to the plain output" [ ! -e "$tmp/rp-1/$gxc" ]
 ok "repro: the build caches are removed" test ! -e "$here/build/go-xkms/gocache-repro-1" -a ! -e "$here/build/go-xkms/gocache-repro-2"
+ok "repro: the first build has its own GOPATH" out_has "$gobin/build.env" $'\nGOPATH='"$here/build/go-xkms/gopath-repro-1"$'\n'
+ok "repro: the second build has its own GOPATH" out_has "$gobin/build.env" $'\nGOPATH='"$here/build/go-xkms/gopath-repro-2"$'\n'
+ok "repro: neither used the shared GOPATH" out_lacks "$gobin/build.env" $'/go-xkms/gopath\n'
+ok "repro: the first build has its own Go home" out_has "$gobin/build.env" $'\nHOME='"$here/build/go-xkms/home-repro-1"$'\n'
+ok "repro: the second build has its own Go home" out_has "$gobin/build.env" $'\nHOME='"$here/build/go-xkms/home-repro-2"$'\n'
+ok "repro: neither used the shared Go home" out_lacks "$gobin/build.env" $'/go-xkms/home\n'
+no_repro_dirs() { # none of the six per-run directories is left
+	local d n
+	for n in 1 2; do
+		for d in gocache gopath home; do
+			[ ! -e "$here/build/go-xkms/$d-repro-$n" ] || { echo "left: $d-repro-$n"; return 1; }
+		done
+	done
+}
+ok "repro: every per-run GOCACHE, GOPATH and home is removed, read-only module cache included" no_repro_dirs
+# a stale per-run GOPATH from an interrupted run is removed before the build
+mkdir -p "$here/build/go-xkms/gopath-repro-1/pkg/mod/stale"
+chmod 0555 "$here/build/go-xkms/gopath-repro-1/pkg/mod/stale"
+touch "$gobin/gopathdet"
+RP "$tmp/rp-gp.log" "$tmp/rp-gp" "$pin"
+rm -f "$gobin/gopathdet"
+ok "repro: a build that depends on its GOPATH fails the run" [ "$RC" = 1 ]
+ok "repro: and xkmsd is named as differing" out_has "$tmp/rp-gp.log" "repro: xkmsd DIFFERS sha256 "
+ok "repro: and no OK verdict" out_lacks "$tmp/rp-gp.log" "repro: OK"
+ok "repro: the per-run directories are removed after a differing run" no_repro_dirs
+touch "$gobin/fail2"
+RP "$tmp/rp-f2.log" "$tmp/rp-f2" "$pin"
+rm -f "$gobin/fail2"
+ok "repro: a failing second build fails the run" [ "$RC" = 1 ]
+ok "repro: and says build 2 failed" out_has "$tmp/rp-f2.log" "repro: build 2 failed"
+ok "repro: and no OK verdict" out_lacks "$tmp/rp-f2.log" "repro: OK"
+ok "repro: the per-run directories are removed after a failed build" no_repro_dirs
 rpsha=$(sha256sum "$tmp/rp-1/repro-1/$gxc/xkmsd" | cut -d' ' -f1)
 ok "repro: the log carries both SHA-256 values of xkmsd" out_has "$tmp/rp-1.log" "repro: xkmsd identical sha256 $rpsha $rpsha"
 ok "repro: no host client unless asked" out_lacks "$tmp/rp-1.log" "host/xkmsctl"
@@ -251,4 +292,7 @@ RC=$?
 set -e
 ok "repro: XKMS_REPRO_RUN other than 1 or 2 is refused" [ "$RC" = 2 ]
 ok "repro: a plain build has no repro build cache" [ ! -e "$here/build/go-xkms/gocache-repro-3" ]
+BLD "$tmp/bld-plain.log" "$tmp/bld-plain" "$pin"
+ok "repro: a plain build still uses the shared GOPATH" out_has "$gobin/build.env" $'\nGOPATH='"$here/build/go-xkms/gopath"$'\n'
+ok "repro: a plain build still uses the shared Go home" out_has "$gobin/build.env" $'\nHOME='"$here/build/go-xkms/home"$'\n'
 xbt_finish

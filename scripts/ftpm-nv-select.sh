@@ -113,3 +113,17 @@ ftpm_nv_select() {
 		ftpm_nv_src="the recipe default ($inc)"
 	fi
 }
+
+# Run directly (test/ftpm_nv_select_test.sh), not sourced:
+#   bash scripts/ftpm-nv-select.sh <root> <build conf dir>
+# prints the selected backend and its source on two lines, or exits 1 after the
+# refusal on stderr. Sourced, this block does nothing.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+	if [ $# -ne 2 ]; then
+		echo "usage: ftpm-nv-select.sh <root> <build conf dir>" >&2
+		exit 2
+	fi
+	ftpm_nv_who=ftpm-nv-select.sh
+	ftpm_nv_select "$1" "$2" || exit 1
+	printf '%s\n%s\n' "$ftpm_nv" "$ftpm_nv_src"
+fi

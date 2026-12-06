@@ -211,6 +211,44 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 { [ "$((tee_load))" -eq "$bl32_base" ] && [ "$((tee_entry))" -eq "$bl32_base" ]; } ||
 	die "$lock: BL32_BASE ${pin[BL32_BASE]} differs from the boot container's tee.bin (load_address $tee_load, entry_point $tee_entry in ${container#"$root"/}): BL31 would enter an address where OP-TEE was not loaded"
 
+# BL31_BASE must be where the boot container loads and enters bl31.bin (#377
+# slice 3). The container takes one of two forms for it:
+#   - the SPSDK shorthand "- atf: bl31.bin", which carries no address: SPSDK
+#     3.14.0 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
+#     address) places it at its atf default, spsdk_atf_default below. That is
+#     SPSDK's value, not a window value: the lock's BL31_BASE is compared with
+#     it, so a lock that moves BL31 is refused until the container names the
+#     address itself;
+#   - an explicit "- image_path: bl31.bin" entry whose load_address and
+#     entry_point both equal BL31_BASE.
+# Any other atf or bl31.bin form, none, or more than one, is refused (fail
+# closed): the script cannot know where SPSDK would put it.
+spsdk_atf_default=0x8A200000
+atf_load='' atf_entry='' atf_n=0 in_atf=0 atf_odd=''
+while IFS= read -r line || [ -n "$line" ]; do
+	if [[ "$line" =~ ^[[:space:]]*-[[:space:]]+atf:[[:space:]]*[\'\"]?bl31\.bin[\'\"]?[[:space:]]*$ ]]; then
+		atf_n=$((atf_n + 1)) in_atf=0
+		atf_load=$spsdk_atf_default atf_entry=$spsdk_atf_default
+	elif [[ "$line" =~ ^[[:space:]]*-[[:space:]]+image_path:[[:space:]]*[\'\"]?bl31\.bin[\'\"]?[[:space:]]*$ ]]; then
+		atf_n=$((atf_n + 1)) in_atf=1
+	elif [[ "$line" =~ ^[[:space:]]*-?[[:space:]]*atf: || "$line" =~ ^[^#]*bl31\.bin ]]; then
+		# Recorded, not died on: the loop's stderr goes to /dev/null.
+		[ -n "$atf_odd" ] || atf_odd=$line
+	elif [[ "$line" =~ ^[[:space:]]*-[[:space:]] ]]; then
+		in_atf=0
+	elif [ "$in_atf" = 1 ] && [[ "$line" =~ ^[[:space:]]*load_address:[[:space:]]*[\'\"]?(0x[0-9A-Fa-f]{1,16})[\'\"]?[[:space:]]*$ ]]; then
+		atf_load=${BASH_REMATCH[1]}
+	elif [ "$in_atf" = 1 ] && [[ "$line" =~ ^[[:space:]]*entry_point:[[:space:]]*[\'\"]?(0x[0-9A-Fa-f]{1,16})[\'\"]?[[:space:]]*$ ]]; then
+		atf_entry=${BASH_REMATCH[1]}
+	fi
+done <"$container" 2>/dev/null || die "$container: cannot read the boot container description"
+[ -z "$atf_odd" ] ||
+	die "$container: an atf or bl31.bin entry in a form this script does not read ($atf_odd): want '- atf: bl31.bin' or '- image_path: bl31.bin' with load_address and entry_point"
+[ "$atf_n" -eq 1 ] || die "$container: $atf_n atf (bl31.bin) entries, want one"
+{ [ -n "$atf_load" ] && [ -n "$atf_entry" ]; } || die "$container: the bl31.bin entry has no load_address or entry_point"
+{ [ "$((atf_load))" -eq "$bl31_base" ] && [ "$((atf_entry))" -eq "$bl31_base" ]; } ||
+	die "$lock: BL31_BASE ${pin[BL31_BASE]} differs from the boot container's bl31.bin (load_address $atf_load, entry_point $atf_entry in ${container#"$root"/}): the boot ROM chain would enter an address where BL31 was not loaded"
+
 # By the owner's decision, BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
 # only BL31 source; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
 # else. The build fetches the tag and requires it to peel to TFA_COMMIT.
@@ -588,10 +626,95 @@ optee_conf_check() {
 		[ "$name=$v" = "$want" ] ||
 			die "${conf#"$bld"/}: $name=${v:-<unset>}, the $nv NV storage needs $want; nothing published"
 	done
+	# OP-TEE's effective window (#377 slice 3): the TZDRAM the generated
+	# conf.mk gives, after every platform default, must be the lock's BL32
+	# window, compared as numbers (conf.mk may write hex or decimal).
+	local key num lockv
+	for key in CFG_TZDRAM_START:BL32_BASE CFG_TZDRAM_SIZE:BL32_SIZE; do
+		name=${key%%:*} lockv=${pin[${key#*:}]}
+		v=$(conf_value "$conf" "$name")
+		num=$(conf_num "$v") ||
+			die "${conf#"$bld"/}: $name=${v:-<unset>} is not a number; nothing published"
+		[ "$num" -eq "$((lockv))" ] ||
+			die "${conf#"$bld"/}: $name=$v differs from the lock's ${key#*:} $lockv; nothing published"
+	done
+}
+# conf_value <conf.mk> <NAME>: the value of NAME (the last assignment wins), or
+# nothing.
+conf_value() {
+	local l v=
+	while IFS= read -r l || [ -n "$l" ]; do
+		[[ "$l" == "$2="* ]] && v=${l#*=}
+	done <"$1"
+	printf '%s\n' "$v"
+}
+# conf_num <value>: a conf.mk number (0x hex or decimal) printed in decimal;
+# fails on anything else.
+conf_num() {
+	if [[ "$1" =~ ^0[xX][0-9A-Fa-f]{1,16}$ ]]; then
+		echo $(($1))
+	elif [[ "$1" =~ ^[0-9]{1,19}$ ]]; then
+		echo $((10#$1))
+	else
+		return 1
+	fi
 }
 optee_conf_check "$bld/optee-devkit"
 optee_conf_check "$bld/optee"
 echo "secure-world-build: optee conf.mk: ${optee_conf_required[*]} ${optee_nv_conf[*]}"
+
+# The board tee.bin was built for (#377 slice 3): the DDR size, the console
+# UART base and the non-secure shared memory, as tee.bin's generated conf.mk
+# gives them. CFG_SHMEM_START is a sum there ("(A + B)"), worked out here; a
+# CFG_UART_BASE that names a register (UART1_BASE) is read from the flavour's
+# register header in the fetched tree. A value in any other form is written
+# as unread. build.md compares the line with the board's device tree; nothing
+# gates on it.
+optee_reg_header=core/arch/arm/plat-imx/registers/imx95.h
+# conf_expr <value>: a conf.mk number, or a sum of two in parentheses, printed
+# as 0x%08X; fails on anything else.
+conf_expr() {
+	local v=${1//[[:space:]]/} a b
+	if [[ "$v" =~ ^\(([^+()]+)\+([^+()]+)\)$ ]]; then
+		b=${BASH_REMATCH[2]}
+		a=$(conf_num "${BASH_REMATCH[1]}") && b=$(conf_num "$b") || return 1
+	else
+		a=$(conf_num "$v") || return 1
+		b=0
+	fi
+	[ "$a" -ge 0 ] && [ "$b" -ge 0 ] && [ $((a + b)) -ge 0 ] || return 1
+	printf '0x%08X\n' $((a + b))
+}
+# header_define <header> <NAME>: the number `#define NAME <number>` gives in
+# header (the last wins); fails when there is none.
+header_define() {
+	local l v=
+	[[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -f "$1" ] || return 1
+	while IFS= read -r l || [ -n "$l" ]; do
+		[[ "$l" =~ ^#[[:space:]]*define[[:space:]]+$2[[:space:]]+([^[:space:]]+)[[:space:]]*$ ]] && v=${BASH_REMATCH[1]}
+	done <"$1"
+	conf_expr "$v"
+}
+optee_board() {
+	local conf=$bld/optee/conf.mk ddr uart uname shm start size
+	ddr=$(conf_expr "$(conf_value "$conf" CFG_DDR_SIZE)") || ddr=unread
+	uname=$(conf_value "$conf" CFG_UART_BASE)
+	if uart=$(conf_expr "$uname"); then
+		uname="conf.mk"
+	elif uart=$(header_define "$src/optee/$optee_reg_header" "$uname"); then
+		uname="$uname in $optee_reg_header"
+	else
+		uart=unread uname="${uname:-<unset>}"
+	fi
+	if start=$(conf_expr "$(conf_value "$conf" CFG_SHMEM_START)") &&
+		size=$(conf_expr "$(conf_value "$conf" CFG_SHMEM_SIZE)") && [ $((size)) -gt 0 ]; then
+		shm=$(printf '0x%08X-0x%08X' $((start)) $((start + size - 1)))
+	else
+		shm=unread
+	fi
+	echo "optee-board: PLATFORM=${pin[OPTEE_PLATFORM]} ddr-size=$ddr console-uart=$uart nsec-shm=$shm (console-uart from $uname)"
+}
+optee_board_line=$(optee_board)
 
 # --- The artefacts -----------------------------------------------------------
 
@@ -618,6 +741,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
 	echo "optee-hardening: ${optee_hardening[*]} (ELE-seeded)"
+	echo "$optee_board_line"
 	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"

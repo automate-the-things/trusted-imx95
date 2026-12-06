@@ -83,8 +83,8 @@ gh_wait() {
 # unchecked <name> <repo> <reason>: a release lookup that still cannot be read after its retries fails the check
 # (fail closed): a pin nobody could compare is not known to be current. On a pull_request, pull_request_target or
 # merge_group event it warns instead: the API's refusal says nothing of the change, and the schedule and push runs
-# still fail. merge_group (Tenant Agent order 2026-12-04 20:10Z): a 403 there failed Lint, the queue dropped the
-# entry and cancelled every group behind it (9 queue runs in an hour on #444).
+# still fail. On merge_group a failed Lint drops the entry from the queue and cancels every group behind it, so
+# an API refusal would cost the whole queue for a fault outside the change.
 unchecked() {
 	case ${GITHUB_EVENT_NAME:-} in
 	pull_request | pull_request_target | merge_group)
