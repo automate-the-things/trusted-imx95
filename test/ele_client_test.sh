@@ -615,6 +615,58 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	if ! cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" || ! cmp -s "$tmp/af/sig.bin" "$tmp/att_sig.bin"; then
 		fail "attest with two relative paths did not write both files"
 	fi
+	[ "$(stat -c %a "$tmp/af/info.bin.lock")" = 600 ] || fail "the pair's lock file is not mode 0600"
+
+	# Publication of the pair, through a build with the test-only seam
+	# between the two renames (ELE_CLI_PUBLISH_HOOK; no shipped build has it).
+	# ELE_FAKE_ATTEST=bind ends both files with the challenge.
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_CLI_PUBLISH_HOOK -Wall -Wextra -Werror "${inc[@]}" \
+		-o "$tmp/ele_cli_hook" "$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
+	check "ele_client command line compiles with the publication seam" 0
+	if nm "$tmp/ele_cli" | grep -qw between_renames || nm "$tmp/ele_cli_ok" | grep -qw between_renames; then
+		fail "a build without ELE_CLI_PUBLISH_HOOK has the publication seam"
+	fi
+	ch_a=a1a2a3a4a5a6a7a8a9aaabacadaeafa0
+	ch_b=b1b2b3b4b5b6b7b8b9babbbcbdbebfb0
+	# pair_of DIR: the challenge both files of DIR end with, or "mixed".
+	pair_of() {
+		local i s
+		i=$(tail -c 16 "$1/info.bin" | od -An -tx1 | tr -d ' \n')
+		s=$(tail -c 16 "$1/sig.bin" | od -An -tx1 | tr -d ' \n')
+		if [ -n "$i" ] && [ "$i" = "$s" ]; then printf '%s' "$i"; else printf 'mixed'; fi
+	}
+	rm -rf "$tmp/ap" && mkdir "$tmp/ap"
+	ELE_FAKE_ATTEST=bind "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" ||
+		fail "the seam build could not write the first pair"
+	[ "$(pair_of "$tmp/ap")" = "$ch_a" ] || fail "the bound pair does not carry its challenge in both files"
+	# SIGTERM between the two renames: it waits for the second rename, so
+	# the pair is the old one or the new one, never one file of each.
+	rc=0
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES='kill -TERM $PPID' \
+		"$tmp/ele_cli_hook" attest "$ch_b" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" >/dev/null 2>&1 || rc=$?
+	[ "$rc" = 143 ] || fail "SIGTERM between the renames: exit $rc, want 143 (the signal acts after the pair)"
+	case $(pair_of "$tmp/ap") in
+	"$ch_a" | "$ch_b") pass "SIGTERM between the two renames leaves a matching pair" ;;
+	*) fail "SIGTERM between the two renames left the information and the signature of different attestations" ;;
+	esac
+	no_tmp "$tmp/ap" "SIGTERM between the two renames"
+	# Two writers of one pair: writer A, between its renames, starts writer
+	# B and waits up to 2 s for it. Unserialized, B publishes its whole pair
+	# inside A's window and A's signature then lands on B's information.
+	# A's output (captured) stays open in B's subshell until B is done.
+	rm -f "$tmp/ap.fifo" && mkfifo "$tmp/ap.fifo"
+	# B runs without the seam command, so it starts no writer of its own.
+	printf '%s\n' 'unset ELE_TEST_BETWEEN_RENAMES' 'exec 9<>"$1"' \
+		'( ELE_FAKE_ATTEST=bind "$4" attest "$2" "$3/info.bin" "$3/sig.bin" >/dev/null 2>&1; echo "B rc=$?"; echo done >&9 ) &' \
+		'IFS= read -r -t 2 line <&9' 'exit 0' >"$tmp/ap_hook.sh"
+	out=$(ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="bash $tmp/ap_hook.sh $tmp/ap.fifo $ch_b $tmp/ap $tmp/ele_cli_hook" \
+		"$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" 2>&1; echo "A rc=$?")
+	case $out in *"B rc=0"*"A rc=0"* | *"A rc=0"*"B rc=0"*) ;; *) fail "two writers of one pair: $out" ;; esac
+	case $(pair_of "$tmp/ap") in
+	"$ch_b") pass "two writers of one pair: the second waits, the final pair matches" ;;
+	*) fail "two writers of one pair left the information and the signature of different attestations" ;;
+	esac
+	no_tmp "$tmp/ap" "two writers of one pair"
 
 	# A failed attestation: exit 1, neither file created, an existing target
 	# byte for byte as it was, no temporary file.

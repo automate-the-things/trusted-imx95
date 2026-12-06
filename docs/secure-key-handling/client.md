@@ -348,6 +348,16 @@ nonce descriptor, no credential, no counter-split read.
   written in full. On any failure the temporary files are removed and an existing target is left as it was; if the
   second rename fails, the first target is removed. A failure never leaves one file of a pair. Nothing is parsed or
   verified: the verifier holds the enclave's public key.
+- One writer per pair. The two-path form takes an exclusive `flock` on `<info-out>.lock` (created mode 0600, a
+  symlink refused, left in place afterwards) before it writes either temporary file and holds it until both renames
+  are done, so a second `ele_client attest` to the same `<info-out>` waits for the first to finish. A writer that
+  names the same `<sig-out>` with a different `<info-out>` takes a different lock and is not serialized.
+- Interruption. SIGINT, SIGTERM, SIGHUP and SIGQUIT are blocked from just before the first rename until the second
+  rename is done (or rolled back); a signal that arrives in that window acts once the pair is complete. A stop that
+  cannot be blocked (SIGKILL, a power loss) between the two renames can leave the new information file beside the
+  old signature file, or the new information file with no signature file; such a pair fails verification, since the
+  signature does not cover that information (fail closed). A stop before the first rename can leave a temporary file
+  (`.<name>.XXXXXX`) beside a target; the targets are unchanged.
 - Binding. The three-argument form is the binding of the evidence collector's contract
   ([evidence-bundle.md](../device-lifecycle/evidence-bundle.md)): `ELE_ATTEST_CMD="<path>/ele_client attest"`.
   `test/ele_client_test.sh` runs `scripts/device-lifecycle/collect-evidence.sh` with it over the fake; it is untested
