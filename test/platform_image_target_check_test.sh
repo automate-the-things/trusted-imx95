@@ -41,6 +41,13 @@ case $s in
 	s=${s//"$from"/"$to"}
 	from='B=/proc/sys/kernel/random/boot_id' to="B=$FAKE_BOARD/boot_id"
 	s=${s//"$from"/"$to"}
+	# FAKE_PLANT_SYMLINK=TARGET: the daemon's account has guessed the
+	# persistent marker's name and planted a symlink to TARGET there.
+	if [ -n "${FAKE_PLANT_SYMLINK:-}" ]; then
+		while IFS= read -r l; do
+			case $l in P=*) ln -s "$FAKE_PLANT_SYMLINK" "${l#P=}" ;; esac
+		done <<<"$s"
+	fi
 	printf '%s\n' "$s" | sh -s
 	;;
 *"start --no-block"*) ans bounded ;;
@@ -179,6 +186,13 @@ new_board() { # a fresh fake board: the state and /tmp directories, a boot id
 	mkdir -p "$board/state" "$board/tmp"
 	od -An -tx1 -N8 /dev/urandom | tr -d ' \n' >"$board/boot_id"
 }
+marker() { # KEY DIR: the fake board path of the marker the host record names as KEY
+	local l n=
+	if [ -r "$pfile" ]; then
+		while IFS= read -r l; do case $l in "$1="*) n=${l#*=} ;; esac; done <"$pfile"
+	fi
+	printf '%s/.platform-image-target-check.%s' "$board/$2" "$n"
+}
 reboot_board() { # KEEP_TMP: a new boot id; /tmp emptied unless KEEP_TMP=1
 	od -An -tx1 -N8 /dev/urandom | tr -d ' \n' >"$board/boot_id"
 	[ "${1:-0}" = 1 ] || rm -f "$board/tmp/".??* "$board/tmp/"*
@@ -211,18 +225,21 @@ new_board
 tc "$good" -- --persist write
 check "pass: --persist write writes the markers and prints the reboot command" 0 \
 	"ok   markers written under /var/lib/xkms and /tmp" "  ssh -- board.invalid reboot" "ARGS='--persist verify'"
-pv=$(cat "$board/state/.platform-image-target-check" 2>/dev/null)
-if [[ $pv =~ ^[0-9a-f]{32}$ ]] && [ -f "$board/tmp/.platform-image-target-check" ]; then pass "pass: the persist write left a run-time marker on the fake board"; else fail "pass: the persist write left a run-time marker on the fake board" "marker '$pv'"; fi
+pv=$(cat "$(marker persist_name state)" 2>/dev/null)
+if [[ $pv =~ ^[0-9a-f]{32}$ ]] && [ -f "$(marker volatile_name tmp)" ]; then pass "pass: the persist write left a run-time marker on the fake board"; else fail "pass: the persist write left a run-time marker on the fake board" "marker '$pv'"; fi
 log_check "pass: --persist write rebooted nothing" not_logged "reboot"
 first=$pv
+first_name=$(marker persist_name state)
 tc "$good" -- --persist write
-pv=$(cat "$board/state/.platform-image-target-check" 2>/dev/null)
+pv=$(cat "$(marker persist_name state)" 2>/dev/null)
 if [ "$pv" != "$first" ]; then pass "pass: each write makes a new marker value"; else fail "pass: each write makes a new marker value" "same value twice"; fi
+if [ "$(marker persist_name state)" != "$first_name" ]; then pass "pass: each write makes a new marker name"; else fail "pass: each write makes a new marker name" "same name twice"; fi
 reboot_board
+pm=$(marker persist_name state)
 tc "$good" -- --persist verify
 check "pass: --persist verify after a reboot reads the marker back and removes it" 0 \
 	"ok   the /var/lib/xkms marker read back unchanged after a reboot, the /tmp marker is gone; both removed"
-if [ ! -e "$board/state/.platform-image-target-check" ] && [ ! -e "$pfile" ]; then pass "pass: the marker and the host record are removed"; else fail "pass: the marker and the host record are removed"; fi
+if [ ! -e "$pm" ] && [ ! -e "$pfile" ]; then pass "pass: the marker and the host record are removed"; else fail "pass: the marker and the host record are removed"; fi
 
 # --- Usage --------------------------------------------------------------------
 : >"$scratch/ssh.log"
@@ -300,21 +317,22 @@ check "fail: --bounded-restart on an enabled unit" 1 "FAIL: the bounded-restart 
 new_board
 tc "$good" -- --persist write
 reboot_board
-rm -f "$board/state/.platform-image-target-check"
+rm -f "$(marker persist_name state)"
 tc "$good" -- --persist verify
 check "fail: a lost marker" 1 "FAIL: the marker under /var/lib/xkms is lost after the reboot"
 new_board
 tc "$good" -- --persist write
 reboot_board
-od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$board/state/.platform-image-target-check"
+od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$(marker persist_name state)"
 tc "$good" -- --persist verify
 check "fail: a changed marker" 1 "FAIL: the marker under /var/lib/xkms changed across the reboot"
 new_board
 tc "$good" -- --persist write
 reboot_board 1
+pm=$(marker persist_name state) vm=$(marker volatile_name tmp)
 tc "$good" -- --persist verify
 check "fail: a volatile marker that survives the reboot" 1 "FAIL: the marker in /tmp survived the reboot"
-if [ ! -e "$board/tmp/.platform-image-target-check" ] && [ ! -e "$board/state/.platform-image-target-check" ]; then pass "fail: the markers are removed even when verify fails"; else fail "fail: the markers are removed even when verify fails"; fi
+if [ ! -e "$vm" ] && [ ! -e "$pm" ]; then pass "fail: the markers are removed even when verify fails"; else fail "fail: the markers are removed even when verify fails"; fi
 new_board
 tc "$good" -- --persist write
 tc "$good" -- --persist verify
@@ -324,6 +342,25 @@ check "fail: verify without a recorded write" 1 "FAIL: no persist write for boar
 tc "$(variant pgate mounts 'OPTIONS="ro,relatime"' 'OPTIONS="rw,relatime"')" -- --persist write
 check "fail: --persist write does not run after a failed check" 1 "FAIL: the persist write did not run"
 log_check "fail: no marker was written after a failed check" not_logged "REMOTE persist"
+# A symlink the daemon's account planted at the marker name is never written
+# through: the write fails and the symlink's target keeps its content.
+new_board
+rm -f "$pfile"
+printf 'secure-world-storage\n' >"$scratch/victim"
+tc "$good" FAKE_PLANT_SYMLINK="$scratch/victim" -- --persist write
+check "fail: a symlink at the marker name makes the write fail" 1 "FAIL: the markers could not be created new"
+if [ "$(cat "$scratch/victim")" = secure-world-storage ]; then pass "fail: the symlink's target is unchanged by the write"; else fail "fail: the symlink's target is unchanged by the write" "target now '$(cat "$scratch/victim")'"; fi
+if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/tmp")" ]; then pass "fail: the refused write records nothing and leaves no /tmp marker"; else fail "fail: the refused write records nothing and leaves no /tmp marker"; fi
+# A marker replaced by a symlink after the write is refused at verify, not read.
+new_board
+tc "$good" -- --persist write
+reboot_board
+pm=$(marker persist_name state)
+rm -f "$pm"
+ln -s "$scratch/victim" "$pm"
+tc "$good" -- --persist verify
+check "fail: a symlink at the recorded marker name is refused at verify" 1 "FAIL: the marker under /var/lib/xkms is a symlink"
+if [ ! -L "$pm" ] && [ "$(cat "$scratch/victim")" = secure-world-storage ]; then pass "fail: verify removes the symlink and leaves its target"; else fail "fail: verify removes the symlink and leaves its target"; fi
 
 # --- The make target ----------------------------------------------------------
 : >"$scratch/ssh.log"

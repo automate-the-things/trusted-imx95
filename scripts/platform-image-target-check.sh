@@ -24,20 +24,25 @@
 #      `enable` it is enabled and scripts/platform-image-xkmsd-target-check.sh
 #      runs against the same host and its result is this check's result.
 # Options (each runs only when 1 to 3 passed, except the read-back and removal
-# of --persist verify, which always runs so the marker never stays):
+# of --persist verify, which always runs when a write is recorded so the
+# marker never stays):
 #   --bounded-restart  needs the unit disabled. One start of xkmsd.service must
 #      end in the `failed` state by its start limit (Result=start-limit-hit)
 #      within StartLimitIntervalSec of the recipe's xkmsd.service (300 s): a
 #      daemon that fails closed cannot restart for ever. The failed state is
 #      then reset. This step starts the unit; it runs only on a disabled unit.
 #   --persist write    writes a marker made at run time under /var/lib/xkms and
-#      one in /tmp (volatile), records them and the boot id on this host
+#      one in /tmp (volatile). Each is a new file under a random name made on
+#      this host, created exclusively (noclobber: an existing entry, such as a
+#      symlink the daemon's account planted, is refused and never written
+#      through). It records the names, values and the boot id on this host
 #      (PI_TARGET_PERSIST_FILE, default under XDG_CACHE_HOME), and prints the
 #      one command the operator runs before the second phase (a reboot). It
 #      runs nothing of that command itself.
-#   --persist verify   after that reboot: the boot id changed, the
-#      /var/lib/xkms marker reads back unchanged, the /tmp marker is gone; both
-#      are removed from the board and the record from this host.
+#   --persist verify   after that reboot, at the recorded names only: the boot
+#      id changed, the /var/lib/xkms marker is a regular file (a symlink is
+#      refused, not read) and reads back unchanged, the /tmp marker is gone;
+#      both are removed from the board and the record from this host.
 #
 # The script writes nothing persistent on the board except the --persist
 # marker, which verify removes. It never writes a boot partition or an RPMB
@@ -317,9 +322,9 @@ fi
 
 # --- 5. Persistent state survives a reboot, volatile state does not -----------
 pfile=${PI_TARGET_PERSIST_FILE:-${XDG_CACHE_HOME:-$HOME/.cache}/trusted-imx95/platform-image-target-check.persist}
-paths='P=/var/lib/xkms/.platform-image-target-check
-V=/tmp/.platform-image-target-check
-B=/proc/sys/kernel/random/boot_id'
+marker_paths() { # PNAME VNAME: the remote paths of the two markers (hex names)
+	printf 'P=/var/lib/xkms/.platform-image-target-check.%s\nV=/tmp/.platform-image-target-check.%s\nB=/proc/sys/kernel/random/boot_id' "$1" "$2"
+}
 randhex() {
 	local v
 	v=$(od -An -tx1 -N16 /dev/urandom) || return 1
@@ -330,25 +335,28 @@ randhex() {
 if [ "$persist" = write ]; then
 	if [ "$gate" -ne 0 ]; then
 		bad "the persist write did not run: an earlier check failed"
-	elif ! pv=$(randhex) || ! vv=$(randhex); then
+	elif ! pv=$(randhex) || ! vv=$(randhex) || ! pn=$(randhex) || ! vn=$(randhex); then
 		bad "cannot make a marker value from /dev/urandom"
-	elif answer "the persist write" "$paths
+	elif answer "the persist write" "$(marker_paths "$pn" "$vn")
 echo PERSIST_PHASE=write
 echo \"BOOT_ID=\$(cat \"\$B\")\"
-( umask 077; printf '%s\n' $pv >\"\$P\" ) && wp=ok || wp=fail
-( umask 077; printf '%s\n' $vv >\"\$V\" ) && wv=ok || wv=fail
+( umask 077; set -C; printf '%s\n' $pv >\"\$P\" ) 2>/dev/null && wp=ok || wp=fail
+( umask 077; set -C; printf '%s\n' $vv >\"\$V\" ) 2>/dev/null && wv=ok || wv=fail
 sync
 echo \"WRITE_PERSIST=\$wp\"
 echo \"WRITE_VOLATILE=\$wv\"
-echo \"READ_PERSIST=\$(cat \"\$P\" 2>/dev/null)\"
-[ \"\$wp\$wv\" = okok ] || rm -f \"\$P\" \"\$V\""; then
+if [ -L \"\$P\" ] || [ ! -f \"\$P\" ]; then echo READ_PERSIST_REFUSED=1; else echo \"READ_PERSIST=\$(cat \"\$P\")\"; fi
+if [ \"\$wp\$wv\" != okok ]; then
+	if [ \"\$wp\" = ok ]; then rm -f \"\$P\"; fi
+	if [ \"\$wv\" = ok ]; then rm -f \"\$V\"; fi
+fi"; then
 		load "$ANS"
 		bid=${P[BOOT_ID]:-}
 		if ! is WRITE_PERSIST ok || ! is WRITE_VOLATILE ok || ! is READ_PERSIST "$pv"; then
-			bad "the markers could not be written and read back (persistent $(shown "${P[WRITE_PERSIST]:-}"), volatile $(shown "${P[WRITE_VOLATILE]:-}"))"
+			bad "the markers could not be created new and read back (persistent $(shown "${P[WRITE_PERSIST]:-}"), volatile $(shown "${P[WRITE_VOLATILE]:-}")): an existing entry is refused, never written through"
 		elif ! [[ $bid =~ ^[0-9a-f-]+$ ]]; then
 			bad "cannot read the boot id of the board"
-		elif ! mkdir -p "${pfile%/*}" || ! (umask 077 && printf 'host=%s\nboot=%s\npersist=%s\nvolatile=%s\n' "$host" "$bid" "$pv" "$vv" >"$pfile"); then
+		elif ! mkdir -p "${pfile%/*}" || ! (umask 077 && printf 'host=%s\nboot=%s\npersist=%s\nvolatile=%s\npersist_name=%s\nvolatile_name=%s\n' "$host" "$bid" "$pv" "$vv" "$pn" "$vn" >"$pfile"); then
 			bad "cannot record the markers in $pfile"
 		else
 			ok "markers written under /var/lib/xkms and /tmp; recorded in $pfile"
@@ -364,37 +372,37 @@ elif [ "$persist" = verify ]; then
 			case $l in *=*) R[${l%%=*}]=${l#*=} ;; esac
 		done <"$pfile"
 	fi
-	if answer "the persist read-back" "$paths
+	if ! [[ ${R[persist]:-} =~ ^[0-9a-f]{32}$ && ${R[persist_name]:-} =~ ^[0-9a-f]{32}$ && ${R[volatile_name]:-} =~ ^[0-9a-f]{32}$ ]] || [ "${R[host]:-}" != "$host" ]; then
+		bad "no persist write for $host is recorded in $pfile: run --persist write first"
+	elif answer "the persist read-back" "$(marker_paths "${R[persist_name]}" "${R[volatile_name]}")
 echo PERSIST_PHASE=verify
 echo \"BOOT_ID=\$(cat \"\$B\")\"
-if [ -f \"\$P\" ]; then echo \"READ_PERSIST=\$(cat \"\$P\")\"; else echo READ_PERSIST_MISSING=1; fi
-if [ -e \"\$V\" ]; then echo VOLATILE_PRESENT=1; else echo VOLATILE_PRESENT=0; fi
+if [ -L \"\$P\" ]; then echo READ_PERSIST_SYMLINK=1; elif [ -f \"\$P\" ]; then echo \"READ_PERSIST=\$(cat \"\$P\")\"; else echo READ_PERSIST_MISSING=1; fi
+if [ -e \"\$V\" ] || [ -L \"\$V\" ]; then echo VOLATILE_PRESENT=1; else echo VOLATILE_PRESENT=0; fi
 rm -f \"\$P\" \"\$V\"
-if [ -e \"\$P\" ] || [ -e \"\$V\" ]; then echo REMOVED=fail; else echo REMOVED=ok; fi"; then
+if [ -e \"\$P\" ] || [ -L \"\$P\" ] || [ -e \"\$V\" ] || [ -L \"\$V\" ]; then echo REMOVED=fail; else echo REMOVED=ok; fi"; then
 		load "$ANS"
 		p_bad=0
-		if [ -z "${R[persist]:-}" ] || [ "${R[host]:-}" != "$host" ]; then
-			bad "no persist write for $host is recorded in $pfile: run --persist write first"
+		if ! [[ ${P[BOOT_ID]:-} =~ ^[0-9a-f-]+$ ]] || is BOOT_ID "${R[boot]:-}"; then
+			bad "the board did not reboot since the persist write (boot id $(shown "${P[BOOT_ID]:-}"))"
 			p_bad=1
-		else
-			if ! [[ ${P[BOOT_ID]:-} =~ ^[0-9a-f-]+$ ]] || is BOOT_ID "${R[boot]:-}"; then
-				bad "the board did not reboot since the persist write (boot id $(shown "${P[BOOT_ID]:-}"))"
-				p_bad=1
-			fi
-			if is READ_PERSIST_MISSING 1; then
-				bad "the marker under /var/lib/xkms is lost after the reboot"
-				p_bad=1
-			elif ! is READ_PERSIST "${R[persist]}"; then
-				bad "the marker under /var/lib/xkms changed across the reboot"
-				p_bad=1
-			fi
-			if ! is VOLATILE_PRESENT 0; then
-				bad "the marker in /tmp survived the reboot: /tmp is not volatile"
-				p_bad=1
-			fi
+		fi
+		if is READ_PERSIST_SYMLINK 1; then
+			bad "the marker under /var/lib/xkms is a symlink: refused, not read"
+			p_bad=1
+		elif is READ_PERSIST_MISSING 1; then
+			bad "the marker under /var/lib/xkms is lost after the reboot"
+			p_bad=1
+		elif ! is READ_PERSIST "${R[persist]}"; then
+			bad "the marker under /var/lib/xkms changed across the reboot"
+			p_bad=1
+		fi
+		if ! is VOLATILE_PRESENT 0; then
+			bad "the marker in /tmp survived the reboot: /tmp is not volatile"
+			p_bad=1
 		fi
 		if ! is REMOVED ok; then
-			bad "the markers were not removed from the board: remove /var/lib/xkms/.platform-image-target-check by hand"
+			bad "the markers were not removed from the board: remove /var/lib/xkms/.platform-image-target-check.${R[persist_name]} by hand"
 			p_bad=1
 		fi
 		[ "$p_bad" = 1 ] || ok "the /var/lib/xkms marker read back unchanged after a reboot, the /tmp marker is gone; both removed"
