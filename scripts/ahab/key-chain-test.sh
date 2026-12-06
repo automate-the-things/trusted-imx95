@@ -203,7 +203,8 @@ block=$(u16 "$work/msg.bin" 12)
 body_off=$((16 + (block - 16) / 2))
 cp "$work/msg.bin" "$work/flipped.bin"
 cur=$(od -An -tu1 -j "$body_off" -N 1 "$work/msg.bin" | tr -d ' ')
-printf "\\$(printf '%03o' $((cur ^ 1)))" | dd of="$work/flipped.bin" bs=1 seek="$body_off" conv=notrunc 2>/dev/null
+if [ "$cur" = 255 ]; then new='\000'; else new='\377'; fi
+printf '%b' "$new" | dd of="$work/flipped.bin" bs=1 seek="$body_off" conv=notrunc 2>/dev/null
 if sigcheck "$work/flipped.bin"; then bad "flipped signed byte accepted at step 3"; else ok "flipped signed byte refused at step 3"; fi
 
 [ "$fails" -eq 0 ] || die "$fails FAILED"
