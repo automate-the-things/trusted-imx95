@@ -84,8 +84,15 @@ JSONL trace of one provisioning run, one JSON record per step in the order the s
 talks to no enclave, writes no fuse and closes no life cycle. It decides, failing closed, whether a recorded run
 kept this row, and refuses (exit 1) when it did not; a trace it cannot read or parse stops it with exit 2:
 
-- a `key_import` counts only after a `key_exchange` that succeeded earlier in the same run, the vendor's order
-  (AN14861 §2, §5.2, §5.3; RM00284 §3.20, §3.2.6.3), and only of a wrapped key;
+- every device step (`key_exchange`, `key_import`, `counter_fuse_config`, `lifecycle_close`) carries `warnings`,
+  the list of warnings the enclave returned with it, and the list must be empty: the enclave can accept a step and
+  answer it with only a warning (the counter warnings above; an exchange accepted with a signature warning in OEM
+  open, [provisioning-failure-survey.md](provisioning-failure-survey.md) §3.2, §5 step 5), so a step that
+  returned a warning is a failed step, and an absent, null or non-list `warnings`, or a list holding a non-string,
+  gives no proof the enclave returned none and fails too; `counter_fuse_evidence` is a read-only record and
+  carries none;
+- a `key_import` counts only after a `key_exchange` that succeeded earlier in the same run, with `"status": "ok"`
+  and no warning, the vendor's order (AN14861 §2, §5.2, §5.3; RM00284 §3.20, §3.2.6.3), and only of a wrapped key;
 - the import is committed only with the outcome `"status": "ok"` (an absent, null, error or other status is not
   committed) and when the enclave acknowledged both the strict-operation flag and the
   monotonic-counter flag, returned no warning and the counter split is configured (RM00284 §2.4.2; owner
@@ -94,8 +101,9 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
   not committed;
 - `counter_fuse_config` (RM00284 §3.24) and `lifecycle_close` from OEM open to OEM closed through the enclave
   (RM00284 §3.23) each carry a recorded owner approval and run at most once (the approval reference is the trace
-  field `owner_approval`), and complete the run only with the outcome
-  `"status": "ok"` (an absent, null, error, unknown or non-string status fails and completes nothing); a fuse write is accepted only when
+  field `owner_approval`), and complete the run only with the outcome `"status": "ok"` and no warning (an absent,
+  null, error, unknown or non-string status, or a warning, fails and completes nothing); a fuse write is accepted
+  only when
   `already_configured` is present and the JSON boolean false, so fuses already configured, or a prior state that
   is absent, null or not a boolean, are not written;
 - a `counter_fuse_evidence` record (`configured: true` and a non-empty `evidence` reference) is read-only and

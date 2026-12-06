@@ -116,6 +116,24 @@ def flag_list(rec, field):
     return value
 
 
+def warning_faults(rec):
+    """The faults of a device step's enclave warnings; empty if it carries an empty list.
+
+    Every device step (key_exchange, key_import, counter_fuse_config,
+    lifecycle_close) records the warnings the enclave returned with it. A
+    missing, null or non-list value, or a list holding a non-string, gives no
+    proof the enclave returned none; each listed warning is a fault of its own.
+    """
+    faults = []
+    warnings = rec.get("warnings")
+    if not isinstance(warnings, list) or not all(isinstance(w, str) for w in warnings):
+        faults.append("warnings absent or not a list of strings: no proof the enclave returned none")
+    else:
+        for warning in warnings:
+            faults.append(f"enclave warning {warning}")
+    return faults
+
+
 def commit_faults(rec):
     """Why a key_import is not committed; empty if it is."""
     faults = []
@@ -129,12 +147,7 @@ def commit_faults(rec):
             faults.append(f"{flag} flag not sent")
         elif flag not in acked:
             faults.append(f"{flag} flag not acknowledged")
-    warnings = rec.get("warnings")
-    if not isinstance(warnings, list) or not all(isinstance(w, str) for w in warnings):
-        faults.append("warnings absent or not a list of strings: no proof the enclave returned none")
-    else:
-        for warning in warnings:
-            faults.append(f"enclave warning {warning}")
+    faults.extend(warning_faults(rec))
     if rec.get("counter_split") is not True:
         faults.append("counter split not configured")
     return faults
@@ -203,7 +216,9 @@ class Run:
         if step == "key_exchange":
             if rec.get("status") != "ok":
                 faults.append(f"key exchange status {rec.get('status')!r}, not ok")
-            else:
+            faults.extend(warning_faults(rec))
+            # Only an exchange with no fault at all admits the import.
+            if not faults:
                 self.exchanged = True
         elif step == "key_import":
             if not self.exchanged:
@@ -229,6 +244,7 @@ class Run:
             if rec.get("status") != "ok":
                 faults.append(f"{step} outcome: status {rec.get('status')!r}, not the string 'ok': "
                               "a step that did not succeed does not complete the run")
+            faults.extend(warning_faults(rec))
             if not approved(rec):
                 faults.append(f"irreversible ({STEPS[step]}): no owner_approval recorded")
             if step in self.done:

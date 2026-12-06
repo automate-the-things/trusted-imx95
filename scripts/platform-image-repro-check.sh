@@ -28,7 +28,8 @@ for d in "$A" "$B"; do
 	[ -d "$d" ] || { echo "platform-image-repro-check: $d is not a directory" >&2; exit 2; }
 done
 command -v python3 >/dev/null 2>&1 || { echo "platform-image-repro-check: python3 is required" >&2; exit 2; }
-command -v sfdisk >/dev/null 2>&1 || { echo "platform-image-repro-check: sfdisk is required" >&2; exit 2; }
+# The GPT is read by the repository's own reader, from the same tree: no sfdisk.
+wiclayout=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/platform-image-wic-layout.py
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -53,13 +54,7 @@ def sha(f, off=0, size=None):
     return h.hexdigest()
 
 cmd = sys.argv[1]
-if cmd == "gpt":      # gpt DUMP.json -> name start size sectorsize
-    t = json.load(open(sys.argv[2]))["partitiontable"]
-    if t.get("label") != "gpt":
-        sys.exit("not a GPT")
-    for p in t["partitions"]:
-        print(p.get("name", ""), p["start"], p["size"], t.get("sectorsize", 512))
-elif cmd == "range":  # range IMG START SIZE SECTORSIZE -> sha256
+if cmd == "range":  # range IMG START SIZE SECTORSIZE -> sha256
     with open(sys.argv[2], "rb") as f:
         print(sha(f, int(sys.argv[3]) * int(sys.argv[5]), int(sys.argv[4]) * int(sys.argv[5])))
 elif cmd == "firstdiff":  # firstdiff A.members B.members -> first member name whose line differs
@@ -210,8 +205,12 @@ if [ "$wic_ok" -eq 1 ]; then
 	for s in a b; do
 		img=$pa
 		[ "$s" = b ] && img=$pb
-		sfdisk --json "$img" >"$tmp/$s.json" 2>/dev/null || { bad "wic: sfdisk cannot read the partition table of $s"; wic_ok=0; break; }
-		python3 -I "$tmp/h.py" gpt "$tmp/$s.json" >"$tmp/$s.gpt" || { bad "wic: $s has no usable GPT"; wic_ok=0; break; }
+		python3 -I -B "$wiclayout" entries --wic "$img" >"$tmp/$s.gpt" 2>"$tmp/$s.gpterr" || {
+			bad "wic: $s has no usable GPT"
+			while IFS= read -r r; do echo "NOTE  wic $s: $r"; done <"$tmp/$s.gpterr"
+			wic_ok=0
+			break
+		}
 	done
 fi
 if [ "$wic_ok" -eq 1 ]; then

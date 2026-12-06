@@ -1,34 +1,69 @@
 #!/usr/bin/env bash
 # Offline tests of scripts/platform-image-repro-check.sh and its make target, on synthetic deploy
-# directories (no bitbake, no board). sfdisk is a stand-in that prints a fixed GPT as JSON.
+# directories (no bitbake, no board). Each .wic carries a real GPT, written at run time; the check
+# reads it with platform-image-wic-layout.py entries, and no sfdisk is called.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 chk=$ROOT/scripts/platform-image-repro-check.sh
 wt=$(mktemp -d)
-trap 'rm -rf "$wt"' EXIT
+trap 'rm -rf "$wt" "$TMP_ROOT"' EXIT
 mkdir -p "$wt/bin"
-# 512-byte sectors: boot 2048+2048, root 4096+2048, tee-data 6144+2048
-cat >"$wt/geom.json" <<'JSON'
-{"partitiontable": {"label": "gpt", "id": "X", "device": "x", "unit": "sectors", "sectorsize": 512,
- "partitions": [
-  {"node": "x1", "start": 2048, "size": 2048, "type": "T", "uuid": "U1", "name": "boot"},
-  {"node": "x2", "start": 4096, "size": 2048, "type": "T", "uuid": "U2", "name": "root"},
-  {"node": "x3", "start": 6144, "size": 2048, "type": "T", "uuid": "U3", "name": "tee-data"}]}}
-JSON
+# A poisoned sfdisk first on PATH: any call leaves a mark the cases below look for.
 # shellcheck disable=SC2016 # the stand-in's own $ words
-printf '#!/bin/sh\n[ "$1" = --json ] && [ -f "$2" ] && cat "%s"\n' "$wt/geom.json" >"$wt/bin/sfdisk"
+printf '#!/bin/sh\n: >"%s"\nexit 97\n' "$wt/sfdisk-called" >"$wt/bin/sfdisk"
 chmod +x "$wt/bin/sfdisk"
+
+# mkgpt.py IMAGE NAME:START:SECTORS...: write a protective MBR and primary and backup GPT headers
+# and entry arrays (128 x 128 bytes, 512-byte sectors) into IMAGE in place, as the builder in
+# test/platform_image_wic_layout_test.sh does.
+cat >"$wt/mkgpt.py" <<'PY'
+import os, struct, sys, uuid, zlib
+
+out, parts = sys.argv[1], [p.split(":") for p in sys.argv[2:]]
+S, N = 512, 128
+total = os.path.getsize(out) // S
+last = total - 1
+linux = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le
+disk = uuid.UUID("3f6c1d52-0a1b-4c2d-8e3f-000000000000").bytes_le
+ents = bytearray(N * 128)
+for i, (name, start, sectors) in enumerate(parts):
+    s, c = int(start), int(sectors)
+    struct.pack_into("<16s16sQQQ72s", ents, i * 128, linux, uuid.UUID(int=i + 1).bytes_le,
+                     s, s + c - 1, 0, name.encode("utf-16-le"))
+ecrc = zlib.crc32(ents)
+
+
+def header(my, alt, at):
+    h = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0,
+                              my, alt, 34, total - 34, disk, at, N, 128, ecrc))
+    struct.pack_into("<I", h, 16, zlib.crc32(bytes(h)))
+    return h
+
+
+mbr = bytearray(S)
+mbr[446 + 4] = 0xEE
+struct.pack_into("<II", mbr, 446 + 8, 1, total - 1)
+mbr[510:512] = b"\x55\xaa"
+barr = last - N // 4
+with open(out, "r+b") as f:
+    for at, data in ((0, mbr), (S, header(1, last, 2)), (2 * S, ents), (barr * S, ents),
+                     (last * S, header(last, 1, barr))):
+        f.seek(at)
+        f.write(data)
+PY
 
 has() { grep -qF -- "$2" "$1"; }
 
 # mk DIR [VAR=value ...]: one synthetic deploy directory. Knobs: TEE TA IMG DTB BOOT DATA MEMBER MODE ETC ROOT
-# (the content of each; ROOT, the wic root partition, is the allowed difference), WICZ=gz|plain, NOTEE=1 (omit tee.bin).
+# (the content of each; ROOT, the wic root partition, is the allowed difference), WICZ=gz|plain, NOTEE=1 (omit tee.bin),
+# GPT (the entries, NAME:START:SECTORS in 512-byte sectors).
 mk() {
 	local d=$1 k v
 	shift
 	local TEE=tee TA=ta IMG=img DTB=dtb BOOT=boot DATA=data MEMBER=hello MODE=644 ETC=etc-A ROOT=root-A WICZ=plain TARZ=gz NOTEE=0
+	local GPT="boot:2048:2048 root:4096:2048 tee-data:6144:2048"
 	for kv in "$@"; do k=${kv%%=*}; v=${kv#*=}; printf -v "$k" '%s' "$v"; done
 	rm -rf "$d"
 	mkdir -p "$d/optee-ftpm" "$wt/stage"
@@ -38,7 +73,8 @@ mk() {
 	printf '%s' "$DTB" >"$d/imx95-19x19-frdm-pro.dtb"
 	local w=$d/img.rootfs-20250101.wic
 	truncate -s 5M "$w"
-	printf 'EFI PART' | dd of="$w" bs=1 seek=512 conv=notrunc 2>/dev/null
+	# shellcheck disable=SC2086 # GPT is a word list of NAME:START:SECTORS
+	python3 -I -B "$wt/mkgpt.py" "$w" $GPT
 	printf '%s' "$BOOT" | dd of="$w" bs=1 seek=$((2048 * 512)) conv=notrunc 2>/dev/null
 	printf '%s' "$ROOT" | dd of="$w" bs=1 seek=$((4096 * 512)) conv=notrunc 2>/dev/null
 	printf '%s' "$DATA" | dd of="$w" bs=1 seek=$((6144 * 512)) conv=notrunc 2>/dev/null
@@ -73,6 +109,41 @@ expect "an /etc member differs: names the member" has "$wt/out" "first differing
 mk "$wt/b" WICZ=gz
 run "$wt/a" "$wt/b"
 expect "a compressed wic on one side still matches" test "$rc" -eq 0
+
+# The GPT entries, read from each image's own table.
+expect "equal GPTs: the entries line" has "$wt/out" "OK    wic GPT entries (names, starts, sizes)"
+# gptcase NAME GPT NEEDLE...: B's GPT differs from A's; must fail and print each NEEDLE.
+gptcase() {
+	local name=$1 n
+	mk "$wt/b" "GPT=$2"
+	shift 2
+	run "$wt/a" "$wt/b"
+	expect "$name: exit nonzero" test "$rc" -ne 0
+	for n in "$@"; do expect "$name: prints '$n'" has "$wt/out" "$n"; done
+}
+gptcase "moved partition" "boot:2048:2048 root:4096:2048 tee-data:6400:2048" \
+	"DIFF  wic GPT entries differ" "tee-data 6400 2048 512"
+gptcase "resized partition" "boot:2048:2048 root:4096:2048 tee-data:6144:1024" \
+	"DIFF  wic GPT entries differ" "tee-data 6144 1024 512"
+gptcase "renamed partition" "boot:2048:2048 root:4096:2048 tee-store:6144:2048" \
+	"DIFF  wic GPT entries differ" "tee-store 6144 2048 512" "DIFF  wic partition tee-data: not in the GPT of both images"
+mk "$wt/b"
+printf 'X' | dd of="$wt/b/img.rootfs-20250101.wic" bs=1 seek=$((512 + 16)) conv=notrunc 2>/dev/null
+run "$wt/a" "$wt/b"
+expect "corrupt GPT header: exit nonzero" test "$rc" -ne 0
+expect "corrupt GPT header: named" has "$wt/out" "DIFF  wic: b has no usable GPT"
+expect "corrupt GPT header: the reader's reason" has "$wt/out" "NOTE  wic b: FAIL primary GPT header: header CRC mismatch"
+expect "the poisoned sfdisk was never called" test ! -e "$wt/sfdisk-called"
+# With no sfdisk anywhere on PATH: every PATH directory holding one is left out.
+nosf=
+IFS=: read -ra pdirs <<<"$PATH"
+for d in "${pdirs[@]}"; do [ -x "$d/sfdisk" ] || nosf=${nosf:+$nosf:}$d; done
+mk "$wt/b"
+rc=0
+PATH=$nosf bash "$chk" "$wt/a" "$wt/b" >"$wt/out" 2>&1 || rc=$?
+expect "no sfdisk on PATH: the test PATH has none" test -z "$(PATH=$nosf command -v sfdisk || true)"
+expect "no sfdisk on PATH: identical inputs exit 0" test "$rc" -eq 0
+expect "no sfdisk on PATH: the GPT entries compared" has "$wt/out" "OK    wic GPT entries (names, starts, sizes)"
 
 # diffcase NAME VAR=value NEEDLE: B differs from A in one knob; must fail and name NEEDLE with both digests.
 diffcase() {
