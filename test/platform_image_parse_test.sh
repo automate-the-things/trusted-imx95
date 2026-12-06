@@ -292,9 +292,9 @@ expect "an untracked, not ignored __pycache__ file: nothing is removed" test "$(
 
 # One implementation: the build and parse scripts source the layer clean-up
 # helper and define neither function themselves.
+defines_no_clean() { ! grep -Eq '^[[:space:]]*(pycache_clean|pyshtables_clean)[[:space:]]*\(\)' "$1"; }
 for f in platform-image-build.sh platform-image-parse.sh; do
-	expect "$f: defines no pycache_clean or pyshtables_clean of its own" \
-		sh -c '! grep -Eq "^[[:space:]]*(pycache_clean|pyshtables_clean)[[:space:]]*\(\)" "$1"' _ "$ROOT/scripts/$f"
+	expect "$f: defines no pycache_clean or pyshtables_clean of its own" defines_no_clean "$ROOT/scripts/$f"
 	expect "$f: sources platform-image-layers.sh" grep -q 'scripts/platform-image-layers\.sh"$' "$ROOT/scripts/$f"
 done
 expect "platform-image-layers.sh: defines pycache_clean" grep -q '^pycache_clean() {' "$ROOT/scripts/platform-image-layers.sh"
