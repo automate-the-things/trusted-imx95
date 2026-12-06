@@ -285,13 +285,15 @@ table has
 one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_TA_MBEDTLS_SELF_TEST=n`
 joined the hardening set (#315), with the runs above: both `tee.bin` hashes changed, as the TA library no longer
 carries mbedTLS's self-test functions, and `bl31.bin` did not. It was recomputed again when the TF-A release set
-joined (#377): `bl31.bin` changed and `tee.bin` did not. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
+joined (#377): `bl31.bin` changed and `tee.bin` did not. It was recomputed once more when the `bl31` step's
+arguments moved into the one `bl31_args` list its posture gate also uses (#377); the make line is the same word for
+word, so no hash changed. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
 production flags (#299), are in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `4cf56d2398325b17edcb11077402c768bb9074e3da2e0f4d557a0b1089603306`
+Build configuration digest: `ded8c46a7d156ff4692cc216c275a12cb8073e9eb3ede802e8aacfcc5a89dac2`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 

@@ -578,20 +578,20 @@ vmake() {
 
 # TF-A BL31, release build, with the OP-TEE dispatcher (SPD=opteed), as the
 # NXP imx-atf platform imx95 (plat/imx/imx9/imx95) builds it with OP-TEE.
-step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
-	PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" \
-	"${tfa_release[@]}" bl31
+# One argument list for the BL31 make line and its posture gate below, so the
+# gate judges exactly the line that builds bl31.bin.
+bl31_args=(BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" PLAT="${pin[TFA_PLAT]}" SPD=opteed
+	BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" "${tfa_release[@]}" bl31)
+step bl31 vmake -C "$src/tfa" -j"$jobs" "${bl31_args[@]}"
 
 # The BL31 posture gate (#377 slice 2): make's own database of the BL31 make
-# line above (the same arguments, -p -n in place of -j), judged by
+# line above (bl31_args, -p -n in place of -j), judged by
 # tfa-posture-check.py --make-db against the release settings of
 # docs/secure-world/tfa-posture.md. ENABLE_STACK_PROTECTOR is the one setting
 # accepted as open, by name (the platform has no canary source yet); any other
 # setting not met stops the build before anything is published.
 tfa_make_db() {
-	vmake -C "$src/tfa" -p -n BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
-		PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" \
-		"${tfa_release[@]}" bl31
+	vmake -C "$src/tfa" -p -n "${bl31_args[@]}"
 }
 step bl31-db tfa_make_db
 tfa_posture=$(python3 "$root/scripts/tfa-posture-check.py" --make-db "$logs/bl31-db.log" \

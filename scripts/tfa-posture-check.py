@@ -1222,8 +1222,13 @@ def read_lock(path):
 # ("# makefile (from 'x.mk', line N)", "# command line", "# default", ...).
 # A simple variable is printed as `NAME := value`, its value already expanded;
 # a recursive one as `NAME = text`, its text unexpanded. The section ends at
-# the next heading. Target-specific values and recipes come later in the
-# database and are not read.
+# the next heading. The first "# Variables" line is GNU make 4.x's global
+# variable set; the sections after it hold pattern-specific values
+# ("%.o :" then "# NAME := value") and, under "# Files", target-specific
+# ones ("bl31: NAME := value"). Those values are not judged: an assignment
+# there to a judged name makes that item not met (read_make_db returns them),
+# so the gate never reports OK for a value it did not see. Recipe lines
+# (a leading tab) are not assignments and are skipped.
 DB_HEADER = "# Make data base, printed on "
 DB_VARIABLES = "# Variables"
 DB_END = ("# Pattern-specific Variable Values", "# Directories", "# Implicit Rules",
@@ -1232,12 +1237,18 @@ DB_ASSIGN = re.compile(r"(?:(?:override|export|unexport|private)\s+)*"
                        r"([A-Za-z_][A-Za-z0-9_]*)\s*(::=|:::=|:=|=)\s?(.*)")
 DB_DEFINE = re.compile(r"(?:(?:override|export|unexport|private)\s+)*define\s+"
                        r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|:=|::=)?\s*")
+DB_SCOPED = re.compile(r"(?:#\s*)?(?:[^\s:#=][^:=]*?\s*:\s*)?"
+                       r"(?:(?:override|export|unexport|private)\s+)*"
+                       r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+=|\?=|!=|:::=|::=|:=|=)")
+DB_FINISHED = "# finished make data base"
 DB_REF = re.compile(r"\$(?:\(([A-Za-z_][A-Za-z0-9_]*)\)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
 
 
 def read_make_db(path):
-    """{name: (recursive, text, origin)} of the Variables section of a make
-    database. Raises Fatal when the file cannot be read or is not one."""
+    """({name: (recursive, text, origin)} of the Variables section of a make
+    database, {name: [line, ...]} of the pattern-specific and target-specific
+    assignments printed after it). Raises Fatal when the file cannot be read
+    or is not one."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
@@ -1268,7 +1279,14 @@ def read_make_db(path):
         m = DB_ASSIGN.fullmatch(line)
         if m:
             db[m.group(1)] = (m.group(2) == "=", m.group(3), origin)
-    return db
+    scoped = {}
+    for n, line in enumerate(lines[i:], i + 1):
+        if line.startswith(DB_FINISHED):
+            break
+        m = None if line.startswith("\t") else DB_SCOPED.match(line)
+        if m:
+            scoped.setdefault(m.group(1), []).append("line %d: %s" % (n, line.strip()))
+    return db, scoped
 
 
 def db_value(db, name, depth=0):
@@ -1304,7 +1322,7 @@ def db_value(db, name, depth=0):
 def judge_make_db(path, open_names):
     """Print every item of ITEMS judged on a make database; return the exit
     code: 0 every item met or open, 1 an item not met."""
-    db = read_make_db(path)
+    db, scoped = read_make_db(path)
     counts = {"met": 0, "open": 0, "not met": 0, "info": 0}
     posture = []
     for item, want, _reason, doc in ITEMS:
@@ -1317,8 +1335,13 @@ def judge_make_db(path, open_names):
                 got = db_value(db, item).strip()
             except Unknown as e:
                 got, known, origin = "?", False, "%s; %s" % (origin, e)
+        if item in scoped:
+            origin = "target-specific value not judged: %s; %s" % (
+                "; ".join(scoped[item]), origin)
         if want is None:
             verdict, key = "INFO", "info"
+        elif item in scoped:
+            verdict, key = "FAIL", "not met"
         elif known and meets(got, want):
             verdict, key = "OK", "met"
         elif item in open_names:

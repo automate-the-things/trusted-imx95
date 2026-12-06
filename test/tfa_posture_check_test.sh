@@ -735,22 +735,27 @@ check "neither --tree nor --make-db exits 2" 2 "--tree or --make-db"
 
 # 14. The build line the checker mirrors: scripts/secure-world-build.sh passes
 # exactly PLAT=, SPD=opteed, BL32_BASE= and BL32_SIZE= (plus BUILD_BASE and
-# CROSS_COMPILE, which set no posture) and no DEBUG=. Read only.
+# CROSS_COMPILE, which set no posture) and no DEBUG=, in the one bl31_args
+# list that both the bl31 step and its make database use. Read only.
 build="$ROOT/scripts/secure-world-build.sh"
 line=
 joined=0
+steps=0
 while IFS= read -r l; do
 	if [ "$joined" = 1 ]; then
 		line+=" $l"
-		[[ "$l" == *\\ ]] || break
-	elif [[ "$l" == "step bl31 "* ]]; then
+		[[ "$l" == *")" ]] && joined=2
+	elif [ "$joined" = 0 ] && [[ "$l" == "bl31_args=("* ]]; then
 		line=$l
 		joined=1
-		[[ "$l" == *\\ ]] || break
+		[[ "$l" == *")" ]] && joined=2
 	fi
+	[[ "$l" != 'step bl31 vmake -C "$src/tfa" -j"$jobs" "${bl31_args[@]}"' ]] || steps=$((steps + 1))
+	[[ "$l" != *'vmake -C "$src/tfa" -p -n "${bl31_args[@]}"' ]] || steps=$((steps + 1))
 done <"$build"
-vars=$(printf '%s\n' "$line" | grep -oE '(^|[[:space:]])[A-Z_0-9]+=' | tr -d ' \t' | sort | tr '\n' ' ')
-if [ "$vars" = "BL32_BASE= BL32_SIZE= BUILD_BASE= CROSS_COMPILE= PLAT= SPD= " ] &&
+[ "$steps" = 2 ] || line="(the bl31 step and its database do not both use bl31_args) $line"
+vars=$(printf '%s\n' "$line" | grep -oE '(^|[[:space:](])[A-Z_0-9]+=' | tr -d ' \t(' | sort | tr '\n' ' ')
+if [ "$steps" = 2 ] && [ "$vars" = "BL32_BASE= BL32_SIZE= BUILD_BASE= CROSS_COMPILE= PLAT= SPD= " ] &&
 	[[ "$line" == *'PLAT="${pin[TFA_PLAT]}"'* ]] && [[ "$line" == *" SPD=opteed "* ]] &&
 	[[ "$line" == *'BL32_BASE="${pin[BL32_BASE]}"'* ]] &&
 	[[ "$line" == *'BL32_SIZE="${pin[BL32_SIZE]}"'* ]] && [[ "$line" != *DEBUG=* ]]; then
