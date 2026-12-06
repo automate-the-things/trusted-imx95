@@ -14,11 +14,13 @@
 #define _XOPEN_SOURCE 700
 #endif
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -136,42 +138,103 @@ fail_closed:
 	return -1;
 }
 
+/* Test seam, compiled only into a test build with ELE_CLI_PUBLISH_HOOK
+ * (never the shipped binary): runs the shell command in
+ * ELE_TEST_BETWEEN_RENAMES after the first rename, before the second. */
+#ifdef ELE_CLI_PUBLISH_HOOK
+static void between_renames(void)
+{
+	const char *c = getenv("ELE_TEST_BETWEEN_RENAMES");
+	int r;
+
+	if (c && *c) {
+		r = system(c);
+		(void)r;
+	}
+}
+#else
+#define between_renames() ((void)0)
+#endif
+
 /* attest <challenge-hex> <info-out> <sig-out>: the information buffer and
  * the signature, raw, each in a temporary file beside its target; both are
  * renamed onto their targets only after the call and both writes
  * succeeded. A failure leaves neither target changed, except when the second
  * rename fails: the first target is then removed, so no failure leaves one
- * file of a pair. */
+ * file of a pair. Writers of one pair are serialized by an exclusive flock
+ * on <info-out>.lock (left in place: removing it would let two writers lock
+ * different files), and SIGINT, SIGTERM, SIGHUP and SIGQUIT are blocked
+ * over the two renames. */
 static int attest_files(const struct ele_cli_cmd *cmd, const struct ele_attest_resp *r)
 {
-	char tinfo[PATH_MAX], tsig[PATH_MAX];
+	char tinfo[PATH_MAX], tsig[PATH_MAX], lpath[PATH_MAX];
+	sigset_t stop, old;
+	int lfd, n, rc = 1;
 
+	/* One writer per pair: an exclusive lock on <info-out>.lock, held from
+	 * the first temporary to the second rename. */
+	n = snprintf(lpath, sizeof(lpath), "%s.lock", cmd->info_out);
+	if (n < 0 || n >= (int)sizeof(lpath)) {
+		fprintf(stderr, "ele_client: the lock path for %s is too long; nothing was written\n", cmd->info_out);
+		return 1;
+	}
+	lfd = open(lpath, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (lfd < 0) {
+		fprintf(stderr, "ele_client: cannot open the lock file %s; nothing was written\n", lpath);
+		return 1;
+	}
+	while ((n = flock(lfd, LOCK_EX)) != 0 && errno == EINTR)
+		;
+	if (n != 0) {
+		close(lfd);
+		fprintf(stderr, "ele_client: cannot lock %s; nothing was written\n", lpath);
+		return 1;
+	}
 	if (write_tmp(cmd->info_out, r->info, r->info_len, tinfo) != 0) {
 		fprintf(stderr, "ele_client: cannot write the attestation information to a temporary file beside %s; nothing was written\n",
 			cmd->info_out);
-		return 1;
+		goto out;
 	}
 	if (write_tmp(cmd->sig_out, r->sig, r->sig_len, tsig) != 0) {
 		unlink(tinfo);
 		fprintf(stderr, "ele_client: cannot write the attestation signature to a temporary file beside %s; nothing was written\n",
 			cmd->sig_out);
-		return 1;
+		goto out;
+	}
+	/* SIGINT, SIGTERM, SIGHUP and SIGQUIT wait until both renames are done
+	 * or rolled back; a pending one then acts on a complete pair. */
+	sigemptyset(&stop);
+	sigaddset(&stop, SIGINT);
+	sigaddset(&stop, SIGTERM);
+	sigaddset(&stop, SIGHUP);
+	sigaddset(&stop, SIGQUIT);
+	if (sigprocmask(SIG_BLOCK, &stop, &old) != 0) {
+		unlink(tinfo);
+		unlink(tsig);
+		fprintf(stderr, "ele_client: cannot defer signals over the publication; nothing was written\n");
+		goto out;
 	}
 	if (rename(tinfo, cmd->info_out) != 0) {
 		unlink(tinfo);
 		unlink(tsig);
 		fprintf(stderr, "ele_client: cannot rename the attestation information onto %s; nothing was written\n",
 			cmd->info_out);
-		return 1;
+		goto restore;
 	}
+	between_renames();
 	if (rename(tsig, cmd->sig_out) != 0) {
 		unlink(tsig);
 		unlink(cmd->info_out);
 		fprintf(stderr, "ele_client: cannot rename the attestation signature onto %s; %s was removed\n",
 			cmd->sig_out, cmd->info_out);
-		return 1;
+		goto restore;
 	}
-	return 0;
+	rc = 0;
+restore:
+	sigprocmask(SIG_SETMASK, &old, NULL);
+out:
+	close(lfd);
+	return rc;
 }
 
 static int attest(const struct ele_cli_cmd *cmd)
