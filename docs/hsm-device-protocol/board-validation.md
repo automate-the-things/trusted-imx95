@@ -1,0 +1,23 @@
+# hsm-device-protocol: board validation of the xkmsd node
+
+> **Status: DESIGN; a list of board checks, none of them run by CI** · Row: hsm-device-protocol · Issue: #24
+
+These checks confirm on the FRDM-IMX95-PRO what [xkmsd-node.md](xkmsd-node.md) and the image files it cites state offline. go-xkms owns xkmsd and its protocol (go-xkms #1521); these checks only read what the daemon and the image expose.
+
+Every check is a read, or a trial that lives in RAM and is gone after a reboot. None sends a command to the enclave, none needs a reflash, and none touches a fuse, the life cycle, the RPMB key or tamper. `<ssh destination>` is the board's ssh destination and `<port address>` the address one 1 GbE port has; neither is written down here.
+
+## The checks
+
+1. **Kernel configuration.** On the board, `zcat /proc/config.gz`; copy the output to the host and look up every symbol of the xkmsd node section of [kernel-required.txt](../../platform-image/kernel-required.txt) (the symbols [xkmsd-node.cfg](../../platform-image/recipes-kernel/linux/files/xkmsd-node.cfg) sets). Reads the running kernel's configuration; writes nothing on the board.
+2. **Enclave node.** On the board, `ls -l /dev/hsm0_ch0` and `udevadm info /dev/hsm0_ch0`. Reads the node and its udev properties; writes nothing. Its presence answers open question 6 of [xkmsd-node.md](xkmsd-node.md) as far as the driver probing goes.
+3. **Port device paths.** On the board, `udevadm info` on each 1 GbE interface; compare its `ID_PATH` with the `Path=` value of the matching file under [gbe-network](../../platform-image/recipes-security/gbe-network/gbe-network.bb)'s `files/`. Reads udev properties; writes nothing. A difference is a one-line fix to that file.
+4. **DMA posture of the ports.** Capture the live device tree, the kernel command line and the kernel configuration as section 3 of [dma-posture.md](../secure-world/dma-posture.md) describes, and run `scripts/dma-posture-check.py` on the host. Reads `/proc` and `/sys`; writes nothing on the board. Both ports must sit behind the SMMU (their two lines PASS). Section 4.1 of that document records one `dt-master` FAIL on the NETC bus, for an event collector whose requester ID no `iommu-map` entry covers, on every built board blob; the script can therefore exit non-zero on the live tree for that line alone. This check reports that FAIL as it stands and does not waive it: it belongs to the `secure-world` row.
+5. **Access rule, in RAM.** Copy [90-enclave-access.rules](../../platform-image/recipes-security/enclave-access/files/90-enclave-access.rules) under `/run/udev/rules.d/` and run `udevadm test` on the node, which prints the result and changes nothing. Where the `xkmsd` group exists, `udevadm control --reload` and `udevadm trigger` on the node, then read its group and mode with `ls -l`. Only `/run`, a RAM file system, is written: removing the copy and triggering the node again, or a reboot, undoes the trial.
+6. **Device drop-in, in RAM.** Copy [10-enclave.conf](../../platform-image/recipes-security/enclave-access/files/10-enclave.conf) under `/run/systemd/system/xkmsd.service.d/`, `systemctl daemon-reload`, restart xkmsd, and read `systemctl show xkmsd` for `DevicePolicy`, `DeviceAllow` and `BindsTo`. Only `/run` is written. The restart leaves xkmsd sealed until it is unsealed again; removing the copy, `systemctl daemon-reload` and a restart, or a reboot, undoes the trial.
+7. **Listener posture on each port.** From a host on each 1 GbE port in turn, run `scripts/xkms/burnin/netface.sh` and `scripts/xkms/burnin/tlsposture.sh` with `--addr <port address>` (see [burn-in.md](../xkms-board/burn-in.md)). `netface.sh` reads the board's listener table and unit state over ssh and writes nothing there; its flood is bounded by `--flood-conns` and `--flood-secs`. [platform-image-xkmsd-netface.sh](../../scripts/platform-image-xkmsd-netface.sh) runs the same two scripts on a host, on loopback only, and does not replace this check.
+8. **Image target check.** On a booted image built from this repository, `make platform-image-xkmsd-target-check XKMSD_TARGET_HOST=<ssh destination>` (the `platform-image` row's check). It reads the unit's state, user and sandbox and the state mount; it stops the unit and remounts the state partition for a moment, to see that xkmsd does not start on a read-only state mount. It writes nothing persistent.
+
+## What these checks do not do
+
+- They change no Status cell of [xkmsd-node.md](xkmsd-node.md): a requirement stays proposed, pending owner approval, until the owner decides it.
+- They install nothing in the image and enable no unit.

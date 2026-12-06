@@ -114,7 +114,7 @@ def tree(case):
         root_props = root_props[1:]
     root = node("", root_props, [
         node("chosen", chosen),
-        node("memory@80000000", mem),
+    ] + ([] if base == "nomem" else [node("memory@80000000", mem)]) + [
         node("reserved-memory@0" if base == "rm-unit" else "reserved-memory", rm_props, rsv),
         node("firmware", [], [node("optee", [("compatible", s("linaro,optee-tz")), ("method", s("smc"))])]),
     ] + devices)
@@ -223,6 +223,31 @@ check "no window reservation: --stage built passes with WARN naming the gap" 0 \
 	"INFO bl31: - 0x8A200000-0x8A23FFFF lock window covered by no single no-map node" "SUMMARY dtb-secure-window: PASS"
 run python3 "$CHK" --dtb "$D" --stage live
 check "no window reservation: --stage live fails" 1 "FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+run python3 "$CHK" --dtb "$D" --require-coverage
+check "no window reservation: --require-coverage fails the built stage" 1 \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF no no-map node covers these parts of the window, and --require-coverage" \
+	"SUMMARY dtb-secure-window: FAIL"
+run python3 "$CHK" --dtb "$D" --stage live --require-coverage
+check "no window reservation: --require-coverage leaves --stage live as it was" 1 \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF Linux maps these parts of the window" "SUMMARY dtb-secure-window: FAIL"
+python3 -I "$W" nowin "$TMP_ROOT/nowin-dir" --dir || fail "writer: nowin --dir"
+run python3 "$CHK" --dt-dir "$TMP_ROOT/nowin-dir" --require-coverage
+check "--require-coverage applies to a --dt-dir tree in the built stage" 1 \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb good
+run python3 "$CHK" --dtb "$D" --require-coverage
+check "a covered window passes --require-coverage" 0 \
+	"PASS coverage: - 0x8A000000-0x8DFFFFFF every mapped byte" "SUMMARY dtb-secure-window: PASS"
+
+dtb nomem
+run python3 "$CHK" --dtb "$D"
+check "no /memory node: --stage built warns" 0 "WARN coverage: - 0x8A000000-0x8DFFFFFF no /memory range to check"
+run python3 "$CHK" --dtb "$D" --require-coverage
+check "no /memory node: --require-coverage fails" 1 \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF no /memory range to check, and --require-coverage" \
+	"SUMMARY dtb-secure-window: FAIL"
 
 dtb nowin-ac1
 run python3 "$CHK" --dtb "$D" --stage live

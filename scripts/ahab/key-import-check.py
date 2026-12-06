@@ -19,9 +19,10 @@ is a production derivation.
 
   key-import-check.py kat <vectors JSON>
       Run the three primitives `check` uses (HKDF-SHA256, AES key unwrap,
-      AES-CMAC) on published known-answer vectors (test/fixtures/okp-kat:
-      RFC 5869 Appendix A.1, RFC 3394 section 4, RFC 4493 section 4) and print
-      one ok/FAIL line per vector.
+      AES-CMAC) and the P-256 ECDH the key chain's enclave double uses on
+      published known-answer vectors (test/fixtures/okp-kat: RFC 5869
+      Appendix A.1, RFC 3394 section 4, RFC 4493 section 4, RFC 5903 section
+      8.1) and print one ok/FAIL line per vector.
 
 Exit codes of `check`: 0 valid, 1 CMAC or key mismatch, 2 blob or input unusable.
 Exit codes of `kat`: 0 every vector matches, 1 a vector differs, 2 file unusable.
@@ -133,6 +134,31 @@ def check(blob_path, mksk_path, raw_path):
     return 0
 
 
+def p256_point(x, y):
+    """The P-256 public key at (x, y); raises ValueError off the curve."""
+    return ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"), int.from_bytes(y, "big"), ec.SECP256R1()).public_key()
+
+
+def ecdh_p256_ok(v):
+    """ECDH on P-256 (RFC 5903 section 8.1 layout): each private key gives its
+    public point and both sides agree on the shared x coordinate."""
+    h = bytes.fromhex
+    try:
+        i = ec.derive_private_key(int.from_bytes(h(v["i"]), "big"), ec.SECP256R1())
+        r = ec.derive_private_key(int.from_bytes(h(v["r"]), "big"), ec.SECP256R1())
+        gi = p256_point(h(v["gix"]), h(v["giy"]))
+        gr = p256_point(h(v["grx"]), h(v["gry"]))
+    except ValueError:
+        return False
+    want = h(v["girx"])
+    return (
+        i.public_key().public_numbers() == gi.public_numbers()
+        and r.public_key().public_numbers() == gr.public_numbers()
+        and i.exchange(ec.ECDH(), gr) == want
+        and r.exchange(ec.ECDH(), gi) == want
+    )
+
+
 def kat_one(v):
     """Run one known-answer vector; True when the primitive gives the expected bytes."""
     h = bytes.fromhex
@@ -147,6 +173,8 @@ def kat_one(v):
     if kind == "aes-cmac":
         tag = h(v["tag"])
         return cmac_tag(h(v["key"]), h(v["message"])) == tag and cmac_ok(h(v["key"]), h(v["message"]), tag)
+    if kind == "ecdh-p256":
+        return ecdh_p256_ok(v)
     raise ValueError(f"unknown primitive {kind!r}")
 
 
