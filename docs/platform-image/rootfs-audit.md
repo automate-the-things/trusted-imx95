@@ -14,8 +14,11 @@ already writes (`IMAGE_FSTYPES += "tar"` in
 is in it. It changes no recipe and decides no policy: where a check needs a
 policy, it takes the recommendation of the owner question it cites or the recipe's own setting, and says so.
 
-**Not run on a real build yet.** It is proven against fixture archives only
-(`test/platform_image_rootfs_audit_test.sh`).
+**Run on a real build.** On the rootfs archives of two real `--repro` builds,
+the production audit FAILs on setuid files only: seven mode-4755 files, the
+same in both builds
+([real-build-checks.md](real-build-checks.md#checks-on-each-build), finding 1).
+Its fixture tests are `test/platform_image_rootfs_audit_test.sh`.
 
 ## Running it
 
