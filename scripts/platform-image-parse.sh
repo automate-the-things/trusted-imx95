@@ -37,50 +37,11 @@ done
 phys=$(cd "$anc" && pwd -P)$rest
 case "$phys/" in "$root"/*) die "$dir is inside this clone; use a directory outside it" ;; esac
 
-# Remove bitbake's generated ignored file only when git reports exactly that path as ignored and untracked; anything else fails closed.
-bb=$phys/sources/bitbake
-pysh=lib/bb/pysh/pyshtables.py
-if [ -e "$bb/$pysh" ] || [ -L "$bb/$pysh" ]; then
-	top=$(git -C "$bb" rev-parse --show-toplevel 2>/dev/null || true)
-	st=$(git -C "$bb" status --porcelain --ignored --untracked-files=all -- "$pysh" 2>/dev/null || true)
-	{ [ "$top" = "$bb" ] && [ "$st" = "!! $pysh" ]; } ||
-		die "$bb/$pysh is not an ignored, untracked generated file of the bitbake checkout; not removing it: remove it yourself or the directory $phys"
-	rm -f "$bb/$pysh"
-fi
-# The Python byte-code caches bitbake writes into the layer checkouts would fail
-# the next fetch too: in every layer checkout the lock names, a file whose path
-# has a __pycache__ component is removed only when git reports exactly that path
-# as ignored and untracked. One that git tracks, or does not ignore, stops the
-# run with its name before anything is removed; other ignored files are kept.
-pycache_clean() { # LOCK
-	local lp d st line p bad=() rmv=()
-	while IFS= read -r lp; do
-		[[ $lp =~ ^sources/[A-Za-z0-9._-]+$ ]] || die "unexpected layer path $lp in $1"
-		d=$phys/$lp
-		[ -d "$d" ] || continue
-		[ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null || true)" = "$d" ] || continue
-		st=$(git -C "$d" status --porcelain --ignored --untracked-files=all) || die "cannot read the status of $d"
-		while IFS= read -r line; do
-			p=${line:3}
-			[[ /$p/ == */__pycache__/* ]] || continue
-			if [[ ${line:0:3} == '!! ' && $p != \"* && $p != */ ]]; then rmv+=("$d/$p"); else bad+=("$d/$p"); fi
-		done <<<"$st"
-		st=$(git -C "$d" ls-files -- ':(glob)**/__pycache__/**') || die "cannot list the files of $d"
-		while IFS= read -r p; do
-			[ -z "$p" ] || bad+=("$d/$p")
-		done <<<"$st"
-	done < <(sed -n 's/^layer_[A-Za-z0-9_]*_path=//p' "$1")
-	[ "${#bad[@]}" -eq 0 ] ||
-		die "not an ignored, untracked __pycache__ file of its layer checkout; not removing it: ${bad[*]}: remove it yourself or the directory $phys"
-	for p in ${rmv[@]+"${rmv[@]}"}; do
-		rm -f -- "$p"
-		p=${p%/*}
-		while [[ /${p#"$phys"/}/ == */__pycache__/* ]] && rmdir -- "$p" 2>/dev/null; do
-			p=${p%/*}
-		done
-	done
-}
-pycache_clean "$root/platform-image/manifest.lock"
+# Remove the files bitbake generates into the layer checkouts (the next fetch
+# refuses a layer with ignored files); anything else fails closed.
+. "$root/scripts/platform-image-layers.sh"
+pyshtables_clean ": remove it yourself or the directory $phys"
+pycache_clean "$root/platform-image/manifest.lock" ": remove it yourself or the directory $phys"
 "${PLATFORM_IMAGE_FETCH:-$root/scripts/platform-image-fetch.sh}" "$root/platform-image/manifest.lock" "$dir"
 dir=$(cd "$dir" && pwd -P)
 build=$dir/build
