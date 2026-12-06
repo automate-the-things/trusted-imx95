@@ -83,22 +83,29 @@ fresh() {
 # so the stand-in blockdev notes its arguments and succeeds, and the stand-in
 # dd notes iflag=direct, drops it and runs the real dd. PI_SD_TEST_LOG, when
 # set, receives the notes.
-real_dd=$(command -v dd)
+PI_SD_TEST_DD=$(command -v dd)
+export PI_SD_TEST_DD
 okbin=$TMP_ROOT/okbin
 mkdir -p "$okbin"
-printf '%s\n' '#!/bin/sh' \
-	'[ -z "${PI_SD_TEST_LOG:-}" ] || echo "blockdev $*" >>"$PI_SD_TEST_LOG"' \
-	'exit 0' >"$okbin/blockdev"
-printf '%s\n' '#!/bin/sh' \
-	'for a; do' \
-	'	shift' \
-	'	case $a in' \
-	'	iflag=direct) [ -z "${PI_SD_TEST_LOG:-}" ] || echo "dd iflag=direct" >>"$PI_SD_TEST_LOG" ;;' \
-	'	*) set -- "$@" "$a" ;;' \
-	'	esac' \
-	'done' \
-	"exec '$real_dd' \"\$@\"" >"$okbin/dd"
+cat >"$okbin/blockdev" <<'EOF'
+#!/bin/sh
+[ -z "${PI_SD_TEST_LOG:-}" ] || echo "blockdev $*" >>"$PI_SD_TEST_LOG"
+exit 0
+EOF
+cat >"$okbin/dd" <<'EOF'
+#!/bin/sh
+for a; do
+	shift
+	case $a in
+	iflag=direct) [ -z "${PI_SD_TEST_LOG:-}" ] || echo "dd iflag=direct" >>"$PI_SD_TEST_LOG" ;;
+	*) set -- "$@" "$a" ;;
+	esac
+done
+exec "$PI_SD_TEST_DD" "$@"
+EOF
 chmod +x "$okbin/blockdev" "$okbin/dd"
+PI_SD_TEST_OKDD=$okbin/dd
+export PI_SD_TEST_OKDD
 
 if [ -f "$script" ]; then pass "the writer script exists"; else fail "the writer script exists" "missing $script"; fi
 
@@ -280,7 +287,11 @@ expect "the read-back uses dd iflag=direct" [ "${logged#*dd iflag=direct}" != "$
 fresh
 failbin=$TMP_ROOT/failbin
 mkdir -p "$failbin"
-printf '%s\n' '#!/bin/sh' 'echo "flush refused" >&2' 'exit 1' >"$failbin/blockdev"
+cat >"$failbin/blockdev" <<'EOF'
+#!/bin/sh
+echo "flush refused" >&2
+exit 1
+EOF
 chmod +x "$failbin/blockdev"
 run env PATH="$failbin:$okbin:$PATH" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
 check "a failed flush fails" 1 "blockdev --flushbufs $d failed: flush refused" "SUMMARY platform-image-write-sd: FAIL"
@@ -303,11 +314,17 @@ nopass "a missing blockdev fails"
 fresh
 rdbin=$TMP_ROOT/rdbin
 mkdir -p "$rdbin"
-printf '%s\n' '#!/bin/sh' \
-	'case " $* " in' \
-	"*' iflag=direct '*) '$okbin/dd' \"\$@\"; echo 'dd: read error' >&2; exit 1 ;;" \
-	'esac' \
-	"exec '$okbin/dd' \"\$@\"" >"$rdbin/dd"
+cat >"$rdbin/dd" <<'EOF'
+#!/bin/sh
+case " $* " in
+*" iflag=direct "*)
+	"$PI_SD_TEST_OKDD" "$@"
+	echo "dd: read error" >&2
+	exit 1
+	;;
+esac
+exec "$PI_SD_TEST_OKDD" "$@"
+EOF
 chmod +x "$rdbin/dd"
 run env PATH="$rdbin:$okbin:$PATH" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
 check "a failed read-back dd fails" 1 "read-back of $d with direct I/O failed" "SUMMARY platform-image-write-sd: FAIL"
