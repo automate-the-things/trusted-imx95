@@ -23,9 +23,12 @@
 #      sysfs `removable` is 1, or DEV is an mmcblk device whose device/type is
 #      SD. Anything else, an unreadable attribute included, is refused;
 #   6. DEV is read-only (sysfs `ro` is 1);
-#   7. DEV or any partition of it is mounted (mountinfo, by major:minor and by
-#      source path);
-#   8. DEV is smaller than the image (sysfs `size`, 512-byte sectors).
+#   7. DEV or any partition of it has a holder (an entry in its sysfs
+#      holders/ directory: a dm-crypt, LVM, md or other stacked device), or is
+#      mounted (mountinfo, by major:minor and by source path);
+#   8. DEV is smaller than the image (sysfs `size`, 512-byte sectors). An
+#      image given as a symlink is resolved once; its target is sized, hashed
+#      and written.
 # This tool never writes the eMMC: owner questions 1 to 3 of docs/plans/204.md
 # cover any eMMC write, and none is scripted here.
 #
@@ -92,7 +95,10 @@ else
 	*) usage "more than one image in $out (${found[*]}): name one with --image" ;;
 	esac
 fi
-img=$out/$image
+# The image is resolved once: a symlink is followed here, and the size, the
+# hash and the write all read the same resolved file, never the link itself.
+img=$(readlink -f -- "$out/$image") || refuse "cannot resolve $image"
+[ -f "$img" ] || refuse "image $image does not resolve to a regular file"
 len=$(stat -c %s -- "$img") || refuse "cannot read the size of $image"
 
 # Refusal 1: the image hash is the one SHA256SUMS lists.
@@ -178,15 +184,27 @@ fi
 [ "$(attr "$sys/ro")" = 0 ] || refuse "$name is read-only (or ro is unreadable)"
 ok "$name is writable"
 
-# Refusal 7: DEV or a partition of it is mounted.
+# Refusal 7: DEV or a partition of it has a holder, or is mounted. A holder
+# (dm-crypt, LVM, md or any other stacked device) means the disk is in use:
+# a mount of the holder names the holder, not DEV, in mountinfo, so any
+# holder at all is refused before mountinfo is read.
 mms=" $(attr "$sys/dev") "
 srcs=" $dev $rdev /dev/$name "
+parts=("$sys")
 for p in "$sys"/*/; do
 	p=${p%/}
 	[ -e "$p/partition" ] || continue
+	parts+=("$p")
 	mms="$mms$(attr "$p/dev") "
 	srcs="$srcs/dev/${p##*/} "
 done
+for p in "${parts[@]}"; do
+	for hd in "$p"/holders/*; do
+		[ -e "$hd" ] || [ -L "$hd" ] || continue
+		refuse "${p##*/} is held by ${hd##*/} (a stacked device such as dm-crypt, LVM or md uses it)"
+	done
+done
+ok "neither $name nor a partition of it has a holder"
 [ "$mms" != "  " ] || refuse "no major:minor for $name in sysfs"
 [ -r "$mountinfo" ] || refuse "cannot read $mountinfo"
 while IFS= read -r line; do

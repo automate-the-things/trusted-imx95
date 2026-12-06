@@ -190,11 +190,43 @@ rm "$fx/proc/self/mountinfo"
 write "$fx" "$d"
 refused "refusal 7: mountinfo unreadable" 1 "$d" "cannot read"
 
+fresh
+mkdir -p "$fx/sys/class/block/sdz/sdz1/holders" "$fx/sys/class/block/dm-0"
+ln -s ../../../dm-0 "$fx/sys/class/block/sdz/sdz1/holders/dm-0"
+echo '30 21 253:0 / /media/crypt rw,relatime - ext4 /dev/mapper/card rw' >>"$fx/proc/self/mountinfo"
+write "$fx" "$d"
+refused "refusal 7: a partition held by a mounted dm volume" 1 "$d" "sdz1 is held by dm-0"
+
+fresh
+mkdir -p "$fx/sys/class/block/sdz/holders"
+ln -s ../../dm-1 "$fx/sys/class/block/sdz/holders/dm-1"
+write "$fx" "$d"
+refused "refusal 7: a disk with a holder and no mount" 1 "$d" "sdz is held by dm-1"
+
 # --- Refusal 8: too small ------------------------------------------------------------
 fresh
 echo 100 >"$fx/sys/class/block/sdz/size"
 write "$fx" "$d"
 refused "refusal 8: a device smaller than the image" 1 "$d" "is smaller than $img_name"
+
+# An image given as a symlink: the target is sized, hashed and written.
+fresh
+mkdir -p "$fx/store"
+mv "$fx/out/$img_name" "$fx/store/$img_name"
+ln -s "../store/$img_name" "$fx/out/$img_name"
+echo 100 >"$fx/sys/class/block/sdz/size"
+write "$fx" "$d"
+refused "refusal 8: a symlinked image larger than the device" 1 "$d" "is smaller than $img_name ($len bytes)"
+
+fresh
+mkdir -p "$fx/store"
+mv "$fx/out/$img_name" "$fx/store/$img_name"
+ln -s "../store/$img_name" "$fx/out/$img_name"
+write "$fx" "$d"
+check "a symlinked image is written and read back in full" 0 "$img_name matches SHA256SUMS ($len bytes)" "read-back of $d matches SHA256SUMS"
+got=
+read -r got _ < <(head -c "$len" "$d" | sha256sum)
+expect "the device starts with the symlink target's bytes" [ "$got" = "$(hash "$fx/store/$img_name")" ]
 
 # --- Read-back mismatch ----------------------------------------------------------
 fresh
