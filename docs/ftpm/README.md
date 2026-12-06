@@ -4,7 +4,9 @@
 > The detail of the `ftpm` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
 By the owner's decision (2026-11-18) the board has a firmware TPM 2.0, so that it is provisioned like any other system through go-xkms's existing TPM 2.0
-workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #140. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138). Documentation only: nothing here is run, scripted or provisioned. In particular, no RPMB key is programmed and no
+workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #378. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138). On main are the image configuration
+([build.md](build.md)), the NV storage selector `TRUSTED_IMX95_FTPM_NV` and the host-side checkers
+([Checking a capture](#checking-a-capture)); nothing has run on the board, and nothing provisions it. In particular, no RPMB key is programmed and no
 fuse is touched; the RPMB key is a provisioning-station step after OEM close, a one-time, irreversible step that is the
 owner's decision alone.
 
@@ -78,8 +80,9 @@ provisioning-station step after OEM close and stays out of this repository: noth
 The build selects the location with `TRUSTED_IMX95_FTPM_NV`: `reefs` (default, development boards) or `rpmb`
 (production). Neither lets OP-TEE program the RPMB key, so RPMB writes fail until the provisioning station has
 programmed it after OEM close. The secure world (`bl31.bin`, `tee.bin`) was built with `rpmb`, twice and
-byte-identical, with `CFG_RPMB_WRITE_KEY=n` and `CFG_RPMB_TESTKEY=n` in its effective configuration; no Yocto build
-parsed or built the image with `rpmb` ([build.md](build.md#the-rpmb-selection-built)). The pinned OP-TEE 4.10 has
+byte-identical, with `CFG_RPMB_WRITE_KEY=n` and `CFG_RPMB_TESTKEY=n` in its effective configuration. The Yocto parse
+took `rpmb` ([rpmb-parse.md](rpmb-parse.md)), but no Yocto build built the image with it
+([build.md](build.md#what-the-build-host-showed), [the `rpmb` selection](build.md#the-rpmb-selection-built)). The pinned OP-TEE 4.10 has
 `CFG_REE_FS_INTEGRITY_RPMB`, and the `rpmb` build turns it on (it follows `CFG_RPMB_FS`).
 Open, all **unconfirmed**: how OP-TEE's RPMB frames reach the eMMC (`tee-supplicant`, or the kernel's in-kernel RPMB
 routing and `CONFIG_RPMB`); what `CFG_REE_FS_INTEGRITY_RPMB` means for the RPMB objects when a full-image flash
@@ -185,8 +188,13 @@ checker. The fixtures under `test/fixtures/ftpm-capture/` are synthetic.
 
 ## Later steps, not this design
 
-The image configuration is in [build.md](build.md) (provisional). The board test ([ROADMAP.md](../../ROADMAP.md), `ftpm`) comes after the owner approves this row. The redeploy goes together with the xkmsd web-console build and the barrier re-init. The boot media
-does not change.
+On main: the image configuration ([build.md](build.md), provisional), its parse under both NV selections
+([rpmb-parse.md](rpmb-parse.md)) and the capture checker ([Checking a capture](#checking-a-capture)). Left to
+issue #378's plan: a first-boot EK, opt-in until the owner answers [question 3](#open-questions-for-the-owner); a
+`make integration-test-ftpm` that drives it with the evidence collector on a TPM double; and the board test
+([ROADMAP.md](../../ROADMAP.md), `ftpm` step (c)), whose capture the checker reads. Provisioning through go-xkms and
+measured boot (steps (d) and (e)) wait on other rows and on the owner. The redeploy goes together with the xkmsd
+web-console build and the barrier re-init. The boot media does not change.
 
 ## Open questions for the owner
 

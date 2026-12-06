@@ -44,8 +44,9 @@ static void attest_args(void)
 		memset(&cmd, 0xaa, sizeof(cmd));
 		CHECK(ele_cli_parse(3, argv, &cmd) == 0 && cmd.op == ELE_CLI_ATTEST && cmd.challenge_len == 4 &&
 			      cmd.challenge[0] == 0x0a && cmd.challenge[1] == 0x0b && cmd.challenge[2] == 0x0c &&
-			      cmd.challenge[3] == 0x0d && !cmd.raw && cmd.nonce_fd == -1 && cmd.msg_fd == -1,
-		      "attest with 8 hex digits: a 4-byte challenge, no descriptors");
+			      cmd.challenge[3] == 0x0d && !cmd.raw && cmd.nonce_fd == -1 && cmd.msg_fd == -1 &&
+			      !cmd.info_out && !cmd.sig_out,
+		      "attest with 8 hex digits: a 4-byte challenge, no descriptors, no output paths");
 	}
 	{
 		char *argv[] = { (char *)"ele_client", (char *)"--raw", (char *)"attest",
@@ -71,6 +72,55 @@ static void attest_args(void)
 		CHECK(ele_cli_parse(4, a2, &cmd) != 0, "attest with an extra argument is refused");
 		CHECK(ele_cli_parse(4, a3, &cmd) != 0, "--split-confirmed attest is refused");
 		CHECK(ele_cli_parse(3, a4, &cmd) != 0, "a two-argument form that is not attest is refused");
+	}
+}
+
+/* attest <challenge-hex> <info-out> <sig-out>: exactly one or exactly three
+ * arguments after attest; the paths are non-empty and distinct, and --raw
+ * and --split-confirmed do not combine with them. */
+static void attest_files_args(void)
+{
+	static const char ch[] = "00112233445566778899aabbccddeeff";
+	struct ele_cli_cmd cmd;
+
+	{
+		char *argv[] = { (char *)"ele_client", (char *)"attest", (char *)ch, (char *)"out/info.bin",
+				 (char *)"out/sig.bin", NULL };
+
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(5, argv, &cmd) == 0 && cmd.op == ELE_CLI_ATTEST && cmd.challenge_len == 16 &&
+			      !cmd.raw && cmd.nonce_fd == -1 && cmd.msg_fd == -1 && cmd.info_out == argv[3] &&
+			      cmd.sig_out == argv[4],
+		      "attest with two paths: the paths point into argv");
+	}
+	{
+		char *argv[] = { (char *)"ele_client", (char *)"attest", (char *)"0a0b0c0d", (char *)"i", (char *)"s", NULL };
+
+		CHECK(ele_cli_parse(5, argv, &cmd) == 0 && cmd.challenge_len == 4 && cmd.info_out == argv[3] &&
+			      cmd.sig_out == argv[4],
+		      "attest with a 4-byte challenge and two paths");
+	}
+	{
+		char *two[] = { (char *)"ele_client", (char *)"attest", (char *)ch, (char *)"i", NULL };
+		char *four[] = { (char *)"ele_client", (char *)"attest", (char *)ch, (char *)"i", (char *)"s",
+				 (char *)"t", NULL };
+		char *e1[] = { (char *)"ele_client", (char *)"attest", (char *)ch, (char *)"", (char *)"s", NULL };
+		char *e2[] = { (char *)"ele_client", (char *)"attest", (char *)ch, (char *)"i", (char *)"", NULL };
+		char *same[] = { (char *)"ele_client", (char *)"attest", (char *)ch, (char *)"o", (char *)"o", NULL };
+		char *raw[] = { (char *)"ele_client", (char *)"--raw", (char *)"attest", (char *)ch, (char *)"i",
+				(char *)"s", NULL };
+		char *split[] = { (char *)"ele_client", (char *)"--split-confirmed", (char *)"attest", (char *)ch,
+				  (char *)"i", (char *)"s", NULL };
+		char *badch[] = { (char *)"ele_client", (char *)"attest", (char *)"001122", (char *)"i", (char *)"s", NULL };
+
+		CHECK(ele_cli_parse(4, two, &cmd) != 0, "attest with two arguments is refused");
+		CHECK(ele_cli_parse(6, four, &cmd) != 0, "attest with four arguments is refused");
+		CHECK(ele_cli_parse(5, e1, &cmd) != 0, "attest with an empty information path is refused");
+		CHECK(ele_cli_parse(5, e2, &cmd) != 0, "attest with an empty signature path is refused");
+		CHECK(ele_cli_parse(5, same, &cmd) != 0, "attest with two equal paths is refused");
+		CHECK(ele_cli_parse(6, raw, &cmd) != 0, "--raw attest with paths is refused");
+		CHECK(ele_cli_parse(6, split, &cmd) != 0, "--split-confirmed attest with paths is refused");
+		CHECK(ele_cli_parse(5, badch, &cmd) != 0, "attest with paths and a bad challenge is refused");
 	}
 }
 
@@ -123,6 +173,7 @@ int main(void)
 	uint32_t v = 0;
 
 	attest_args();
+	attest_files_args();
 	CHECK(ele_parse_u32("4294967295", &v) == 0 && v == 4294967295u, "UINT32_MAX accepted");
 	CHECK(ele_parse_u32("0x10", &v) == 0 && v == 16, "hex accepted");
 	CHECK(ele_parse_u32("4294967297", &v) != 0, "2^32+1 refused");

@@ -144,3 +144,24 @@ The check ran as `scripts/dtb-secure-window-check.py --dtb <blob>`, stage `built
 - `-inmate` has no `/memory` node and no CMA pool; exit 0, with WARNs for the missing memory and the uncovered window.
 
 The checker needed no change to read these blobs. Restricting the CMA `alloc-ranges` stays a separate device tree row.
+
+## Image gate verdict on the recorded run
+
+`--require-coverage` makes both built-stage `coverage` WARNs a FAIL: a window that no `no-map` node covers, and a
+tree with no `/memory` range to check. It changes nothing for `--stage live`. The image gate,
+`scripts/platform-image-dt-check.sh` (`make platform-image-dt-check DEPLOY=<dir>`), runs the checker with it on every
+`*.dtb` of a deploy directory, beside `scripts/dma-posture-check.py`; its rules are in
+[dma-posture.md](dma-posture.md#42-image-gate-verdict-on-the-recorded-inputs).
+
+Computed from the lines recorded above, not from a new build, the gate's secure-window verdict is:
+
+- `imx95-19x19-frdm-pro.dtb`, the 12 other blobs and `-root`: FAIL, `pool` on `/reserved-memory/linux,cma` and
+  `coverage` on `0x8A000000`-`0x8DFFFFFF`.
+- `-inmate`: FAIL, `coverage` (no `/memory` range to check); it has no CMA pool, so no `pool` line.
+
+Every blob fails the gate. With the DMA posture lines of
+[dma-posture.md](dma-posture.md#41-the-first-run-on-a-resolved-config-and-built-blobs), `-root` and `-inmate` also
+fail `dt-smmu`, every other blob fails `dt-master` on `rcec@1,0`, and the kernel configuration passes. The device
+tree of row 377 slice 6 is expected to pass both reservation checks (`pool`, `coverage`) and to keep the one
+`dt-master` FAIL on `rcec@1,0` until slice 7b. A run on a real deploy directory needs the Yocto build host; its
+result is recorded here when one exists.

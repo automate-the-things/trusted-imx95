@@ -35,7 +35,7 @@
 # and tee-data (below; neither is in the fstab) carries --use-uuid or
 # --use-label; test/platform_image_xkmsd_test.sh checks it.
 #
-# The fTPM NV (SPEC row ftpm, #140, provisional): the root file system stays
+# The fTPM NV (SPEC row ftpm, #378, provisional): the root file system stays
 # read-only, so OP-TEE's REE-FS storage lives on its own writable partition,
 # GPT name tee-data, after the root and xkms-state. tee-data-mount
 # (recipes-security/optee/trusted-imx95-tee-nv) mounts it on /data before
