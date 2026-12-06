@@ -44,6 +44,8 @@
 4 test/ci_publish_test.sh
 4 test/ci_scripts_test.sh
 4 test/ci_secure_world_select_test.sh
+1 test/ci_trigger_gate_name_test.sh
+2 test/ci_v181_test.sh
 4 test/cst_guard_test.sh
 4 test/deps_check_test.sh
 4 test/device_lifecycle_bundle_test.sh spsdk
@@ -111,6 +113,7 @@
 4 test/platform_image_test.sh
 4 test/platform_image_verify_test.sh
 2 test/platform_image_wic_layout_test.sh
+2 test/platform_image_xkmsd_netface_test.sh
 4 test/platform_image_xkmsd_target_check_test.sh
 2 test/references_check_test.sh
 4 test/roadmap_rows_test.sh
@@ -133,4 +136,5 @@
 4 test/xkms_burnin_netface_test.sh
 4 test/xkms_burnin_tls_test.sh
 4 test/xkms_upgrade_test.sh
+8 test/xkms_board_scope_test.sh
 2 test/ftpm_nv_select_test.sh
