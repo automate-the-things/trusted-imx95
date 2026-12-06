@@ -1046,6 +1046,87 @@ bl32_size=$(lock_value "$good" BL32_SIZE)
 tfa_log_ok() { tfa_call_ok "$mlog" "$TMP_ROOT/ok/work" "$tfa_plat"; }
 tfa_log_ok_with() { tfa_call_ok "$1" "$TMP_ROOT/ok/work" "$tfa_plat"; }
 tfa_log_bad() { ! tfa_log_ok_with "$1"; }
+
+# The TF-A release set (#377 slice 1) is TRUSTED_IMX95_TFA_RELEASE of
+# imx-atf-flags.inc, which the image's imx-atf bbappend requires as well: one
+# set, two readers. The script passes it on the BL31 make line, names it on the
+# build-info tfa: line, and stops when the inc is missing or a name repeats.
+tfa_inc=$ROOT/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
+# tfa_set_of <inc>: the quoted value of the TRUSTED_IMX95_TFA_RELEASE line.
+tfa_set_of() {
+	local l
+	[ -f "$1" ] || return 1
+	while IFS= read -r l || [ -n "$l" ]; do
+		if [[ "$l" == 'TRUSTED_IMX95_TFA_RELEASE = "'*'"' ]]; then
+			l=${l#*\"}
+			printf '%s\n' "${l%\"}"
+			return 0
+		fi
+	done <"$1"
+	return 1
+}
+tfa_set=$(tfa_set_of "$tfa_inc" || true)
+expect "imx-atf-flags.inc has a TF-A release set" test -n "$tfa_set"
+expect "the TF-A release set is the plan's" test "$tfa_set" = \
+	"DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0"
+# bl31_carries <log> <set>: every BL31 call carries the set, in order, once.
+bl31_carries() {
+	local l c=0
+	while IFS= read -r l; do
+		[[ "$l" == *"/src/tfa "* ]] || continue
+		c=$((c + 1))
+		[[ " $l " == *" $2 "* ]] || return 1
+		[[ "$l" != *" DEBUG="*" DEBUG="* ]] || return 1
+	done <<<"$1"
+	[ "$c" -eq 2 ]
+}
+expect "the BL31 make line carries the inc's TF-A release set" bl31_carries "$mlog" "$tfa_set"
+expect "build-info names the TF-A release set" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" "release: $tfa_set"
+# tfa_inc_run <name> <from> <to>: fullrun of a repository copy with from -> to
+# in imx-atf-flags.inc; an empty <from> removes the inc.
+tfa_inc_run() {
+	local n=$1 r=$TMP_ROOT/$1.repo l swsave=$sw inc
+	mkdir -p "$r"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$r/"
+	inc=$r/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
+	if [ -z "$2" ]; then
+		rm -f "$inc"
+	else
+		if [ ! -f "$inc" ]; then
+			RC=99 OUT="tfa_inc_run: no imx-atf-flags.inc"
+			return 0
+		fi
+		: >"$inc.new"
+		while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "${l//"$2"/"$3"}" >>"$inc.new"; done <"$inc"
+		if cmp -s "$inc" "$inc.new"; then
+			RC=99 OUT="tfa_inc_run: '$2' is not in imx-atf-flags.inc"
+			return 0
+		fi
+		mv "$inc.new" "$inc"
+	fi
+	sw=$r/scripts/secure-world-build.sh
+	fullrun "$n" "$oklock"
+	sw=$swsave
+}
+tfa_inc_run tfa-inc-missing '' ''
+check "the build dies when the TF-A inc is missing" nonzero "imx-atf-flags.inc: no such file"
+expect "a missing TF-A inc publishes nothing" nothing_published tfa-inc-missing
+tfa_inc_run tfa-inc-twice 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 LOG_LEVEL=40"'
+check "the build dies when a name appears twice in TRUSTED_IMX95_TFA_RELEASE" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE sets LOG_LEVEL twice"
+expect "a TF-A set with a repeated name publishes nothing" nothing_published tfa-inc-twice
+tfa_inc_run tfa-inc-debug 'DEBUG=0 ' 'DEBUG=1 '
+check "a TF-A set without DEBUG=0 fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE must carry DEBUG=0"
+expect "a TF-A set without DEBUG=0 publishes nothing" nothing_published tfa-inc-debug
+tfa_inc_run tfa-inc-plat 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 SPD=none"'
+check "a TF-A set that names SPD, which the lock and script set, fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE must not carry SPD"
+expect "a TF-A set that names SPD publishes nothing" nothing_published tfa-inc-plat
+tfa_inc_run tfa-inc-shape 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 X=a;b"'
+check "a TF-A set that is not NAME=value words fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE is not NAME=value words"
+expect "a malformed TF-A set publishes nothing" nothing_published tfa-inc-shape
 expect "the BL31 build is one make call per clean build: PLAT=$tfa_plat (from bsp.lock) SPD=opteed bl31, output under the build dir" tfa_log_ok
 bl31_line="-C $TMP_ROOT/ok/work/build-1/src/tfa -j1 BUILD_BASE=$TMP_ROOT/ok/work/build-1/build/tfa PLAT=$tfa_plat SPD=opteed BL32_BASE=$bl32_base BL32_SIZE=$bl32_size bl31"
 bl31_line2=${bl31_line//build-1/build-2}
@@ -1170,9 +1251,16 @@ expect "a wrong artefact hash publishes nothing" nothing_published badhash
 # optee-ftpm-flags.inc and the FTPM_TA_STORAGE_ID lines of the fTPM recipe,
 # which the script reads its OP-TEE storage flags and TA storage ID from, and
 # the inc's TRUSTED_IMX95_OPTEE_HARDENING line, its hardening set.
-# optee_config_digest [lock [script [inc [recipe]]]]: defaults to the committed files.
+# The TF-A release set (TRUSTED_IMX95_TFA_RELEASE of imx-atf-flags.inc, #377)
+# is part of it as well: the BL31 make line takes it.
+# optee_config_digest [lock [script [inc [recipe [tfa-inc]]]]]: defaults to the committed files.
 optee_config_digest() {
-	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} l on=0 acc=
+	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} ti=${5:-$tfa_inc} l on=0 acc=
+	if [ -f "$ti" ]; then
+		while IFS= read -r l || [ -n "$l" ]; do
+			[[ "$l" == "TRUSTED_IMX95_TFA_RELEASE "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
+		done <"$ti"
+	fi
 	while IFS= read -r l || [ -n "$l" ]; do
 		[[ "$l" == TRUSTED_IMX95_FTPM_NV* || "$l" == "TRUSTED_IMX95_OPTEE_HARDENING "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
 	done <"$inc"
@@ -1248,6 +1336,9 @@ dg_hard=$(edited_copy hard.inc "$nv_inc" 'CFG_CORE_ASLR=y CFG_CORE_STACK' 'CFG_C
 expect "a changed hardening set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_hard"
 dg_bb=$(edited_copy ftpm.bb "$nv_bb" '[reefs] = "TEE_STORAGE_PRIVATE_REE"' '[reefs] = "TEE_STORAGE_PRIVATE_RPMB"')
 expect "a changed fTPM storage ID in the recipe fails the digest guard" not_tied_with "$good" "$sw" "$nv_inc" "$dg_bb"
+dg_tfa=$(edited_copy tfa.inc "$tfa_inc" 'LOG_LEVEL=20' 'LOG_LEVEL=40' || true)
+expect "a changed TF-A release set in imx-atf-flags.inc fails the digest guard" \
+	not_tied_with "$good" "$sw" "$nv_inc" "$nv_bb" "${dg_tfa:-$tfa_inc}"
 
 # --- build.md's pin rows follow bsp.lock ----------------------------------------
 # The pin table of build.md states each source's repository and commit as prose.
