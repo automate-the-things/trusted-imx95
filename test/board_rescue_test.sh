@@ -817,12 +817,9 @@ rehearsal_reboots() {
 	printf '#!/bin/sh\necho "reboot $*" >>"$REBOOT_STUB_LOG"\n' >"$tmp/rbbin/reboot"
 	chmod +x "$tmp/rbbin/reboot"
 	rm -f "$tmp/rbport" "$tmp/reboot.called"
-	(
-		unset RESCUE_TEST_HOST
-		export PATH="$tmp/rbbin:$PATH" REBOOT_STUB_LOG=$tmp/reboot.called
-		export RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR=$rehearse/dev RESCUE_SYS_DIR=$rehearse/sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram
-		exec python3 -I "$tmp/listener.py" "$init" "$tmp/rbport" 2>"$tmp/rblistener.err"
-	) &
+	env -u RESCUE_TEST_HOST PATH="$tmp/rbbin:$PATH" REBOOT_STUB_LOG="$tmp/reboot.called" \
+		RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR="$rehearse/dev" RESCUE_SYS_DIR="$rehearse/sys" \
+		RESCUE_KEY_FILE="$bkey" RESCUE_TMP_DIR="$tmp/ram" python3 -I "$tmp/listener.py" "$init" "$tmp/rbport" 2>"$tmp/rblistener.err" &
 	pid=$!
 	p=$(wait_portfile "$tmp/rbport") || { kill "$pid" 2>/dev/null; fail "rehearsal: the no-switch listener did not start"; return; }
 	out=$(rqp "$p" reboot)
