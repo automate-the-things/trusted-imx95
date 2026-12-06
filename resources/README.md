@@ -1,8 +1,8 @@
 # Resources
 
 These are the CompuLab UCM-iMX95 and SB-UCMIMX95 carrier artifacts, reference material for another i.MX 95 board.
-Our device is the NXP FRDM-IMX95-PRO (see docs/references/). CompuLab's terms do not allow redistribution, so they
-are not in this repository. Download them from CompuLab's UCM-iMX95 product page (https://www.compulab.com) and keep
+Our device is the NXP FRDM-IMX95-PRO (see docs/references/). There is no recorded permission to redistribute
+them, so they are not in this repository. Download them from CompuLab's UCM-iMX95 product page (https://www.compulab.com) and keep
 them in your own local documentation project, outside this repository.
 
 | Download | What |

@@ -52,14 +52,14 @@ AUTO_ENABLE_RE = re.compile(
 # reason. Empty on purpose: booting the production image (systemd from
 # packagegroup-core-boot, xkmsd, tee-supplicant) needs no setuid or setgid
 # program, and xkmsd's unit sets NoNewPrivileges=yes and RestrictSUIDSGID=yes
-# (hardening-survey section 8), so none of them could raise xkmsd's
+# (owner question 147), so none of them could raise xkmsd's
 # privileges anyway. An entry needs the owner's decision (#14) and a reason.
 SETUID_ALLOW = {}
 
 # Directories searched for tool names (checks c and g).
 BIN_DIRS = ("bin", "sbin", "usr/bin", "usr/sbin", "usr/local/bin", "usr/local/sbin")
 
-# Check c. hardening-survey section 7: "no gdb, no strace, no imx-test, no
+# Check c. owner question 146: "no gdb, no strace, no imx-test, no
 # package manager" in the production image; trusted-imx95-image-debug.bb adds
 # gdb, strace, imx-test and tpm2-tools to the debug image only (its
 # IMAGE_INSTALL:append lines and IMAGE_FEATURES "tools-debug
@@ -87,7 +87,7 @@ DEBUG_TOOLS = {
 }
 # gcc, g++, clang, clang++, with a target prefix or a version suffix.
 COMPILER_RE = re.compile(r"^(?:[\w.]+-)*(?:gcc|g\+\+|clang|clang\+\+)(?:-[0-9.]+)?$")
-# Shells present are reported (hardening-survey section 7: "no bash" in the
+# Shells present are reported (owner question 146: "no bash" in the
 # production image); which shell boot needs is the owner's call (#14).
 SHELLS = ("sh", "ash", "bash", "dash", "zsh", "ksh", "mksh", "busybox")
 # Shells that do not log in (check b).
@@ -463,7 +463,7 @@ class Accounts:
 
 
 def check_setuid(rep, members):
-    # Check a. hardening-survey section 8: xkmsd's sandbox sets
+    # Check a. owner question 147: xkmsd's sandbox sets
     # NoNewPrivileges=yes and RestrictSUIDSGID=yes; section 7: nothing beyond
     # what boot needs. Any setuid or setgid file is a way to root for every
     # other process, so each one is listed and only SETUID_ALLOW passes.
@@ -519,7 +519,7 @@ def check_accounts(rep, acc, profile):
 
 
 def check_debug_tools(rep, members, profile):
-    # Check c. hardening-survey section 7: no debug tools and no package
+    # Check c. owner question 146: no debug tools and no package
     # manager in the production image; they belong to the debug image
     # (trusted-imx95-image-debug.bb), which never holds production keys.
     c = "debug-tools"
@@ -581,7 +581,7 @@ def check_private_keys(rep, members):
 
 
 def check_world_writable(rep, members):
-    # Check e. hardening-survey section 7 mounts the root read-only, but the
+    # Check e. owner question 146: the root is read-only, but the
     # same tree is the source of any overlay or copy; a world-writable file
     # or a world-writable directory without the sticky bit lets any process
     # replace what another runs or reads.
@@ -1290,7 +1290,7 @@ def preset_enables(members, children, names):
 def check_units(rep, members, repo, auto_enable):
     # Check h. docs/SPEC.md, `platform-image`: the board runs xkmsd; its unit
     # is platform-image/recipes-security/xkmsd/files/xkmsd.service, which
-    # carries the hardening-survey section 8 sandbox. The effective unit is
+    # carries the owner question 147 sandbox. The effective unit is
     # built as systemd builds it: the first unit file found on the unit
     # search path, then every drop-in from xkmsd.service.d/ (and those of the
     # unit's other names) and the shared service.d/ in systemd's precedence

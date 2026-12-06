@@ -89,8 +89,8 @@ UNLOADED_OUTPUT = (".debug", ".comment", ".ARM.attributes", ".stab", "/DISCARD/"
 MAP_HEADER = "Linker script and memory map"
 LIST_MAX = 20
 BOUNDARY = b"\0 \t\n\r\v\f"
-SURVEY_INFO = ("monitor-console-survey.md section 4.1 counts only M=0 as a "
-               "production setting")
+SURVEY_INFO = ("architecture.md leaves M=0 for production open, owner "
+               "question 260")
 KINDS = ("monitor", "gcov", "test")
 
 
