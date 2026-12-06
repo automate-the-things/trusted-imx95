@@ -119,6 +119,9 @@ worker() {
 }
 
 pid0=$(bi_board "systemctl show -p MainPID --value $BI_UNIT" 2>/dev/null)
+# the soak's own UTC start and end: suite.sh copies them into its run record,
+# and record-check.sh certifies the soak length from them alone
+echo "soak-start: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 end=$((SECONDS + secs))
 for ((w = 1; w <= workers; w++)); do worker "$w" "$end" & done
 
@@ -128,6 +131,7 @@ while [ "$SECONDS" -lt "$end" ]; do
 	sleep "$sample"
 done
 wait
+echo "soak-end: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 pid1=$(bi_board "systemctl show -p MainPID --value $BI_UNIT" 2>/dev/null)
 bi_check "xkmsd did not restart during the soak (pid $pid0 -> $pid1)" [ "$pid0" = "$pid1" ]

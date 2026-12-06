@@ -31,7 +31,12 @@
 #   hash <dev> <bytes>               -> <sha256 of the first <bytes> of the device>
 #   write <dev> <bytes> <sha256>     -> OK | MISMATCH <sha256 read back> | ERR <why>
 #   reboot                           -> OK, then sync and reboot -f
+#   mode                             -> emmc | rehearsal
 #
+# In a rehearsal (rescue.rehearse=<user MiB>,<boot MiB> on the kernel command
+# line, README.md) the devices are plain files in RAM, and every hash and
+# write line ends in the token "rehearsal" (inside the command MAC): a
+# rehearsal system refuses a line without it, an eMMC system a line with it.
 # <dev> is mmcblk0, mmcblk0boot0 or mmcblk0boot1; anything else is refused.
 # The payload of `write` follows the auth line on the same connection, in
 # RESCUE_CHUNK-byte chunks (the last one shorter). The board reads a chunk
@@ -44,13 +49,30 @@
 #
 # `init --handle` runs one connection from stdin to stdout. The server loop
 # uses it, and the tests run it with RESCUE_DEV_DIR, RESCUE_SYS_DIR,
-# RESCUE_KEY_FILE and RESCUE_TMP_DIR pointing at plain files. The real boot never sets them.
+# RESCUE_KEY_FILE and RESCUE_TMP_DIR pointing at plain files, and with
+# RESCUE_TEST_HOST=1, the test switch: no reboot and no page-cache drop on the
+# test host. A tool the handler runs is looked up on the caller's PATH first,
+# so the tests can stub it. The real boot sets none of them: main resets
+# them, and PATH, before the listener starts, so no kernel command-line word
+# (the kernel hands NAME=value words to init as its environment) reaches a
+# handler.
 
 RESCUE_DEV_DIR=${RESCUE_DEV_DIR:-/dev}
 RESCUE_SYS_DIR=${RESCUE_SYS_DIR:-/sys}
 RESCUE_KEY_FILE=${RESCUE_KEY_FILE:-/rescue.key}
 # Where a chunk waits in RAM for its MAC check (/tmp is in the initramfs).
 RESCUE_TMP_DIR=${RESCUE_TMP_DIR:-/tmp}
+# The handler's mode (select_mode sets it at boot; README.md, "Rehearsal").
+RESCUE_MODE=${RESCUE_MODE:-emmc}
+# The rehearsal's inputs; the tests point them at plain files.
+RESCUE_CMDLINE=${RESCUE_CMDLINE:-/proc/cmdline}
+RESCUE_MEMINFO=${RESCUE_MEMINFO:-/proc/meminfo}
+RESCUE_REHEARSE_DIR=${RESCUE_REHEARSE_DIR:-/rehearse}
+# Fixed caps of the rehearsal's RAM devices, and the RAM left over for the
+# rescue system itself (a write's chunk, the tools).
+REHEARSE_MAX_USER_MIB=1024
+REHEARSE_MAX_BOOT_MIB=64
+REHEARSE_HEADROOM_MIB=128
 # The chunk size is part of the protocol: restore.sh uses the same.
 RESCUE_CHUNK=1048576
 # There is one listener, so one client can shut every other one out: a
@@ -60,7 +82,7 @@ RESCUE_CHUNK=1048576
 # both, because the shell builtin read has no deadline in every sh.
 RESCUE_AUTH_SECS=${RESCUE_AUTH_SECS:-30}
 RESCUE_LIFE_SECS=${RESCUE_LIFE_SECS:-21600}
-PATH=/bin:/sbin:/usr/bin:/usr/sbin:$PATH
+PATH=${PATH:+$PATH:}/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 
 log() { echo "rescue: $*" >&2; }
@@ -96,8 +118,8 @@ hash_dev() {
 }
 
 drop_caches() {
-	# Read back from the medium, not the page cache (never on the test files).
-	[ "$RESCUE_DEV_DIR" = /dev ] || return 0
+	# Read back from the medium, not the page cache (never on a test host).
+	[ "${RESCUE_TEST_HOST:-}" != 1 ] || return 0
 	sync
 	echo 3 >/proc/sys/vm/drop_caches 2>/dev/null || true
 }
@@ -200,7 +222,9 @@ cmd_write() {
 
 cmd_reboot() {
 	say OK
-	if [ "$RESCUE_DEV_DIR" != /dev ]; then
+	# Only the test switch skips the reboot: a rehearsal reboots like eMMC
+	# mode, so the board comes back to its own system.
+	if [ "${RESCUE_TEST_HOST:-}" = 1 ]; then
 		log "reboot (test: not rebooting)"
 		return 0
 	fi
@@ -285,19 +309,65 @@ disarm() {
 	dog=""
 }
 
+# system_mode: prints emmc or rehearsal, or fails: a rehearsal whose device
+# or sys directory is the real one, or any other RESCUE_MODE, is no mode at
+# all, and every command is refused (a failed rehearsal setup lands here).
+system_mode() {
+	case ${RESCUE_MODE:-emmc} in
+	emmc) echo emmc ;;
+	rehearsal)
+		case $RESCUE_DEV_DIR in /dev | /dev/* | //* | '') return 1 ;; esac
+		case $RESCUE_SYS_DIR in /sys | /sys/* | //* | '') return 1 ;; esac
+		echo rehearsal
+		;;
+	*) return 1 ;;
+	esac
+}
+
+# check_token <mode> <token>: a rehearsal system takes only commands that
+# carry the token, an eMMC system only commands that do not.
+check_token() {
+	if [ "$1" = rehearsal ] && [ "$2" != rehearsal ]; then
+		log "command without the rehearsal token: refused"
+		say "ERR refused: no rehearsal token on a rehearsal system"
+		return 1
+	fi
+	if [ "$1" != rehearsal ] && [ -n "$2" ]; then
+		log "rehearsal token on an eMMC system: refused"
+		say "ERR refused: rehearsal token on an eMMC system"
+		return 1
+	fi
+}
+
 handle() {
 	arm "$RESCUE_AUTH_SECS" "no auth line"
 	authenticate || return 0
 	arm "$RESCUE_LIFE_SECS" "command still running"
-	read -r cmd a1 a2 a3 extra <<EOF
+	if ! mode=$(system_mode); then
+		log "no usable mode (RESCUE_MODE ${RESCUE_MODE:-}): refused"
+		say "ERR refused: no usable mode"
+		return 0
+	fi
+	read -r cmd a1 a2 a3 a4 extra <<EOF
 $line
 EOF
 	[ -z "$extra" ] || { say "ERR too many arguments"; return 0; }
+	# The token is the last word of a hash or write line; the line, token
+	# included, is what the command MAC covers.
+	tok=""
 	case $cmd in
-	hash) [ -n "$a2" ] && [ -z "$a3" ] || { say "ERR usage: hash <dev> <bytes>"; return 0; }
+	hash) if [ "$a3" = rehearsal ] && [ -z "$a4" ]; then tok=$a3 a3=""; fi ;;
+	write) if [ "$a4" = rehearsal ]; then tok=$a4 a4=""; fi ;;
+	esac
+	case $cmd in
+	hash) [ -n "$a2" ] && [ -z "$a3" ] && [ -z "$a4" ] || { say "ERR usage: hash <dev> <bytes> [rehearsal]"; return 0; }
+		check_token "$mode" "$tok" || return 0
 		cmd_hash "$a1" "$a2" ;;
-	write) [ -n "$a3" ] || { say "ERR usage: write <dev> <bytes> <sha256>"; return 0; }
+	write) [ -n "$a3" ] && [ -z "$a4" ] || { say "ERR usage: write <dev> <bytes> <sha256> [rehearsal]"; return 0; }
+		check_token "$mode" "$tok" || return 0
 		cmd_write "$a1" "$a2" "$a3" ;;
+	mode) [ -z "$a1" ] || { say "ERR usage: mode"; return 0; }
+		say "$mode" ;;
 	reboot) cmd_reboot ;;
 	*) say "ERR unknown command" ;;
 	esac
@@ -305,11 +375,89 @@ EOF
 
 cmdline_get() {
 	# cmdline_get <key> <default>
-	read -r cl </proc/cmdline
+	read -r cl <"$RESCUE_CMDLINE"
 	for w in $cl; do
 		case $w in "$1="*) echo "${w#*=}"; return 0 ;; esac
 	done
 	echo "$2"
+}
+
+# cmdline_has <key>: the key is on the command line, with a value or without.
+cmdline_has() {
+	read -r cl <"$RESCUE_CMDLINE"
+	for w in $cl; do
+		case $w in "$1" | "$1="*) return 0 ;; esac
+	done
+	return 1
+}
+
+# mib_ok <n> <cap>: a decimal MiB count from 1 to <cap>, no leading zero.
+mib_ok() {
+	case $1 in '' | 0* | *[!0-9]*) return 1 ;; esac
+	[ "${#1}" -le 6 ] && [ "$1" -le "$2" ]
+}
+
+# mem_avail_kib: MemAvailable (else MemFree) from RESCUE_MEMINFO, in KiB.
+mem_avail_kib() {
+	_free=""
+	while read -r _k _v _; do
+		case $_k in
+		MemAvailable:) echo "$_v"; return 0 ;;
+		MemFree:) _free=$_v ;;
+		esac
+	done <"$RESCUE_MEMINFO"
+	[ -n "$_free" ] || return 1
+	echo "$_free"
+}
+
+# rehearse_setup <user MiB>,<boot MiB>: creates the rehearsal's stand-in
+# devices in RAM under RESCUE_REHEARSE_DIR, zero-filled plain files:
+#   dev/mmcblk0, dev/mmcblk0boot0, dev/mmcblk0boot1 and
+#   sys/block/mmcblk0boot0/force_ro, sys/block/mmcblk0boot1/force_ro (1)
+# and no RPMB stand-in. It refuses a malformed value, a size above the fixed
+# caps, a total above the free memory less a headroom, and a directory that
+# exists already or is not absolute or lies under /dev or /sys. It opens no
+# path under /dev but /dev/zero.
+rehearse_setup() {
+	_r=$RESCUE_REHEARSE_DIR
+	case $1 in *,*) ;; *) log "rehearse: bad value '$1' (want <user MiB>,<boot MiB>)"; return 1 ;; esac
+	_um=${1%%,*} _bm=${1#*,}
+	mib_ok "$_um" "$REHEARSE_MAX_USER_MIB" || { log "rehearse: user size '$_um' MiB is not 1 to $REHEARSE_MAX_USER_MIB"; return 1; }
+	mib_ok "$_bm" "$REHEARSE_MAX_BOOT_MIB" || { log "rehearse: boot size '$_bm' MiB is not 1 to $REHEARSE_MAX_BOOT_MIB"; return 1; }
+	_avail=$(mem_avail_kib) || { log "rehearse: cannot read the free memory"; return 1; }
+	is_num "$_avail" || { log "rehearse: cannot read the free memory"; return 1; }
+	_need=$(((_um + 2 * _bm + REHEARSE_HEADROOM_MIB) * 1024))
+	[ "$_need" -le "$_avail" ] || { log "rehearse: needs $_need KiB, $_avail KiB free"; return 1; }
+	case $_r in /dev | /dev/* | /sys | /sys/* | //* | /proc | /proc/*) log "rehearse: refused directory $_r"; return 1 ;; /*) ;; *) log "rehearse: refused directory $_r"; return 1 ;; esac
+	{ [ ! -e "$_r" ] && [ ! -L "$_r" ]; } || { log "rehearse: $_r exists already"; return 1; }
+	mkdir -p "$_r/dev" "$_r/sys/block/mmcblk0boot0" "$_r/sys/block/mmcblk0boot1" || return 1
+	for _d in mmcblk0:$_um mmcblk0boot0:$_bm mmcblk0boot1:$_bm; do
+		dd if=/dev/zero of="$_r/dev/${_d%%:*}" bs=1048576 count="${_d#*:}" 2>/dev/null || { log "rehearse: cannot create ${_d%%:*}"; return 1; }
+		[ "$(($(wc -c <"$_r/dev/${_d%%:*}")))" -eq $((${_d#*:} * 1048576)) ] || { log "rehearse: ${_d%%:*} has the wrong size"; return 1; }
+	done
+	echo 1 >"$_r/sys/block/mmcblk0boot0/force_ro" || return 1
+	echo 1 >"$_r/sys/block/mmcblk0boot1/force_ro" || return 1
+	log "rehearse: RAM devices mmcblk0 $_um MiB, mmcblk0boot0 and mmcblk0boot1 $_bm MiB under $_r"
+}
+
+# select_mode: sets RESCUE_MODE, RESCUE_DEV_DIR and RESCUE_SYS_DIR from the
+# command line. Without rescue.rehearse: emmc on /dev and /sys. With it: the
+# RAM devices of rehearse_setup, or, when the setup fails, mode "refused", in
+# which the handler refuses every command. The flag only takes capability
+# away: no value of it reaches the real eMMC.
+select_mode() {
+	# The test switch never comes from the boot (boot_env removes it too).
+	unset RESCUE_TEST_HOST
+	RESCUE_MODE=emmc RESCUE_DEV_DIR=/dev RESCUE_SYS_DIR=/sys
+	cmdline_has rescue.rehearse || return 0
+	RESCUE_MODE=refused RESCUE_DEV_DIR=/nonexistent RESCUE_SYS_DIR=/nonexistent
+	if ! rehearse_setup "$(cmdline_get rescue.rehearse "")"; then
+		log "rehearse: setup failed: every command is refused"
+		return 0
+	fi
+	RESCUE_MODE=rehearsal
+	RESCUE_DEV_DIR=$RESCUE_REHEARSE_DIR/dev
+	RESCUE_SYS_DIR=$RESCUE_REHEARSE_DIR/sys
 }
 
 net_up() {
@@ -356,18 +504,39 @@ serve() {
 	done
 }
 
+# boot_env: the real boot's environment. The kernel passes every NAME=value
+# word of its command line to init as an environment variable, so none of the
+# test seams may keep a value from there: each is reset to its boot default,
+# the test switch is removed, and PATH is the initramfs's own.
+boot_env() {
+	unset RESCUE_TEST_HOST
+	PATH=/bin:/sbin:/usr/bin:/usr/sbin
+	RESCUE_KEY_FILE=/rescue.key RESCUE_TMP_DIR=/tmp
+	RESCUE_AUTH_SECS=30 RESCUE_LIFE_SECS=21600
+	RESCUE_CMDLINE=/proc/cmdline RESCUE_MEMINFO=/proc/meminfo RESCUE_REHEARSE_DIR=/rehearse
+	export PATH RESCUE_KEY_FILE RESCUE_TMP_DIR RESCUE_AUTH_SECS RESCUE_LIFE_SECS
+}
+
 main() {
+	boot_env
 	mount -t proc proc /proc
 	mount -t sysfs sysfs /sys
 	mount -t devtmpfs devtmpfs /dev
 	exec >/dev/console 2>&1 </dev/console
 	log "start"
-	n=0
-	while [ ! -e /dev/mmcblk0 ] && [ "$n" -lt 30 ]; do
-		sleep 1
-		n=$((n + 1))
-	done
-	if [ -e /dev/mmcblk0 ]; then log "mmcblk0 present"; else log "mmcblk0 absent"; fi
+	# The mode and the device directories are fixed here, before the
+	# listener starts, and every handler inherits them.
+	select_mode
+	export RESCUE_MODE RESCUE_DEV_DIR RESCUE_SYS_DIR
+	log "mode $RESCUE_MODE"
+	if [ "$RESCUE_MODE" = emmc ]; then
+		n=0
+		while [ ! -e /dev/mmcblk0 ] && [ "$n" -lt 30 ]; do
+			sleep 1
+			n=$((n + 1))
+		done
+		if [ -e /dev/mmcblk0 ]; then log "mmcblk0 present"; else log "mmcblk0 absent"; fi
+	fi
 	until net_up; do
 		log "network not up, retry"
 		sleep 5
@@ -384,6 +553,13 @@ case ${1:-} in
 --watchdog)
 	shift
 	watchdog "$@"
+	exit 0
+	;;
+--select-mode)
+	# The tests: main's mode step on RESCUE_CMDLINE, RESCUE_MEMINFO and
+	# RESCUE_REHEARSE_DIR, printing what main would export.
+	select_mode
+	echo "mode=$RESCUE_MODE dev=$RESCUE_DEV_DIR sys=$RESCUE_SYS_DIR"
 	exit 0
 	;;
 esac

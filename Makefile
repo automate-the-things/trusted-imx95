@@ -317,6 +317,11 @@ platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_H
 	@[ -n "$${XKMSD_TARGET_HOST:-}" ] || { echo "platform-image-xkmsd-target-check: set XKMSD_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
 	@scripts/platform-image-xkmsd-target-check.sh
 
+.PHONY: platform-image-target-check
+platform-image-target-check: ## On a booted image over ssh (PI_TARGET_HOST=<ssh destination>, required, root): / is the root partition read-only, the only writable block mounts are xkms-state and tee-data, xkmsd.service as SYSTEMD_AUTO_ENABLE in xkmsd_git.bb says (enable runs platform-image-xkmsd-target-check); ARGS=--bounded-restart (a start ends at the start limit), ARGS="--persist write" then reboot then ARGS="--persist verify" (state survives, /tmp does not); not in CI, no default host
+	@[ -n "$${PI_TARGET_HOST:-}" ] || { echo "platform-image-target-check: set PI_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
+	@scripts/platform-image-target-check.sh $(ARGS)
+
 platform-image: ## Build trusted-imx95-image (PI_DEBUG=1 adds the debug image) from the pinned layers; artefacts, SHA256SUMS, build-info.txt in .platform-image/out (needs bitbake, network, hours; not in CI; ARGS=--check builds nothing; ARGS=--repro builds twice in separate directories and publishes only if the two outputs are identical)
 	@scripts/platform-image-build.sh $(ARGS)
 

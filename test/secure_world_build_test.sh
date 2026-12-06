@@ -481,6 +481,22 @@ cat >"$fs/make" <<'EOF'
 envnames=$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u | tr '\n' ' ')
 # shellcheck disable=SC1091
 . "${0%/*}/make.env"
+# make -p -n (the BL31 posture gate, #377 slice 2): logged apart from the build
+# calls; prints a make database whose Variables section holds every NAME=value
+# argument as a command-line variable, the pinned tree's stack protector default
+# (none), then STUB_TFA_DB_SET (NAME=value ...), which replaces a value.
+if [[ " $* " == *" -p -n "* ]]; then
+	echo "$*" >>"$STUB_LOG.db"
+	echo "$envnames" >>"$STUB_LOG.env"
+	declare -A dbv=([ENABLE_STACK_PROTECTOR]=none)
+	for a in "$@" ${STUB_TFA_DB_SET:-}; do
+		[[ "$a" =~ ^[A-Z_][A-Z0-9_]*= ]] && dbv[${a%%=*}]=${a#*=}
+	done
+	printf '# GNU Make 4.3\n\n# Make data base, printed on Thu Jan  1 00:00:00 1970\n\n# Variables\n\n'
+	for a in "${!dbv[@]}"; do printf '# command line\n%s = %s\n' "$a" "${dbv[$a]}"; done
+	printf '\n# Files\n\n# finished make data base\n'
+	exit 0
+fi
 echo "$*" >>"$STUB_LOG"
 echo "$envnames" >>"$STUB_LOG.env"
 args=("$@")
@@ -565,12 +581,13 @@ fullrun() {
 	mkdir -p "$TMP_ROOT/$n"
 	: >"$TMP_ROOT/$n/make.log"
 	: >"$TMP_ROOT/$n/make.log.env"
+	: >"$TMP_ROOT/$n/make.log.db"
 	: >"$TMP_ROOT/$n/bash.log"
 	{
 		printf 'STUB_LOG=%q\n' "$TMP_ROOT/$n/make.log"
 		local a
 		for a in "$@"; do
-			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=* | STUB_CONF_SET=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
+			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=* | STUB_CONF_SET=* | STUB_TFA_DB_SET=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
 		done
 	} >"$fs/make.env"
 	run env PATH="$fp" STUB_TARBALL="$TMP_ROOT/fix/toolchain.tar.xz" STUB_LOG="$TMP_ROOT/$n/make.log" \
@@ -1082,6 +1099,41 @@ bl31_carries() {
 }
 expect "the BL31 make line carries the inc's TF-A release set" bl31_carries "$mlog" "$tfa_set"
 expect "build-info names the TF-A release set" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" "release: $tfa_set"
+# The BL31 posture gate (#377 slice 2): each build writes make's own database
+# of the BL31 make line (its arguments, -p -n in place of -j), judges it with
+# tfa-posture-check.py --make-db, the stack protector open by name, and stops
+# before publishing on a FAIL.
+# db_calls_ok <build log> <db log> <work>: one database call per build, with the
+# BL31 build call's arguments.
+db_calls_ok() {
+	local n l b d c
+	for n in 1 2; do
+		b='' d='' c=0
+		while IFS= read -r l; do [[ "$l" == *"-C $3/build-$n/src/tfa "* ]] && b=$l; done <<<"$1"
+		while IFS= read -r l; do
+			[[ "$l" == *"-C $3/build-$n/src/tfa "* ]] || continue
+			d=$l
+			c=$((c + 1))
+		done <<<"$2"
+		[ "$c" -eq 1 ] && [ -n "$b" ] || return 1
+		[[ "$b" =~ ^(.*)\ -j[0-9]+(\ .*)$ ]] || return 1
+		b=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
+		[ "${d/ -p -n / }" = "$b" ] || return 1
+	done
+}
+expect "each build dumps make's database of the BL31 make line, -p -n in place of -j" \
+	db_calls_ok "$mlog" "$(<"$TMP_ROOT/ok/make.log.db")" "$TMP_ROOT/ok/work"
+db_calls_bad() { ! db_calls_ok "$@"; }
+dblog=$(<"$TMP_ROOT/ok/make.log.db")
+expect "a database call with another argument is refused by the check" db_calls_bad "$mlog" \
+	"${dblog// SPD=opteed / SPD=tspd }" "$TMP_ROOT/ok/work"
+expect "build-info carries the judged BL31 posture, the stack protector open" has \
+	"$(<"$TMP_ROOT/ok/out/build-info.txt")" \
+	"tfa-posture: DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 ENABLE_STACK_PROTECTOR=none(open)"
+fullrun tfadb-fail "$oklock" STUB_TFA_DB_SET=ENABLE_ASSERTIONS=0
+check "a BL31 setting make's database does not meet stops the build" nonzero \
+	"FAIL ENABLE_ASSERTIONS got=0 want=1" "BL31 posture"
+expect "a BL31 posture FAIL publishes nothing" nothing_published tfadb-fail
 # tfa_inc_run <name> <from> <to>: fullrun of a repository copy with from -> to
 # in imx-atf-flags.inc; an empty <from> removes the inc.
 tfa_inc_run() {
