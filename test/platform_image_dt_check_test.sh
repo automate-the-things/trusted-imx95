@@ -178,6 +178,9 @@ mkdir -p "$TMP_ROOT/empty"
 run bash "$GATE" --kconfig "$TMP_ROOT/good.config" "$TMP_ROOT/empty"
 check "a deploy directory with no .dtb fails" 1 "FAIL gate: no *.dtb in $TMP_ROOT/empty" \
 	"PASS gate: $TMP_ROOT/good.config dma-posture" "SUMMARY platform-image-dt: FAIL (0 dtb, 1 checker runs"
+run bash "$GATE" "$TMP_ROOT/empty"
+check "a deploy directory with no .dtb and no configuration fails as documented (exit 1)" 1 \
+	"FAIL gate: no *.dtb in $TMP_ROOT/empty" "SUMMARY platform-image-dt: FAIL (0 dtb, 0 checker runs"
 
 blob trunc clean imx95-board
 blob trunc clean imx95-board-short --truncate
@@ -217,6 +220,28 @@ run bash "$GATE" "$TMP_ROOT/absent"
 check "a missing deploy directory is a usage error" 2 "is not a directory"
 run bash "$GATE" --kconfig-only "$TMP_ROOT/good.config" "$TMP_ROOT/clean"
 check "--kconfig-only with a deploy directory is a usage error" 2 "takes no deploy directory"
+# An empty option argument (an unset path expanded by automation) is a usage
+# error, never a run that examines nothing and passes.
+run bash "$GATE" --kconfig-only ""
+check "--kconfig-only with an empty argument is a usage error" 2 "--kconfig-only needs a file, not an empty argument"
+run bash "$GATE" --kconfig "" "$TMP_ROOT/clean"
+check "--kconfig with an empty argument is a usage error" 2 "--kconfig needs a file, not an empty argument"
+run bash "$GATE" ""
+check "an empty deploy directory argument is a usage error" 2 "the deploy directory is an empty argument"
+run bash "$GATE" --kconfig "$TMP_ROOT/good.config" ""
+check "an empty deploy directory argument after --kconfig is a usage error" 2 "the deploy directory is an empty argument"
+
+# A dangling board.dtb symlink next to a passing blob is an unreadable input:
+# it goes to the checkers and the gate exits 2, naming the broken path.
+blob dangling clean imx95-board
+ln -s "$TMP_ROOT/dangling/absent-target.dtb" "$TMP_ROOT/dangling/board.dtb"
+run bash "$GATE" "$TMP_ROOT/dangling"
+check "a dangling .dtb symlink beside a passing blob exits 2 and is named" 2 \
+	"PASS gate: $TMP_ROOT/dangling/imx95-board.dtb dma-posture" \
+	"FAIL gate: $TMP_ROOT/dangling/board.dtb dtb-secure-window (checker exit 2: input it cannot read)" \
+	"FAIL gate: $TMP_ROOT/dangling/board.dtb dma-posture (checker exit 2" \
+	"SUMMARY platform-image-dt: FAIL (2 dtb, 4 checker runs, 0 failed, 2 unreadable)"
+
 run bash "$GATE" --bogus "$TMP_ROOT/clean"
 check "an unknown option is a usage error" 2 "unknown option --bogus"
 run make -s -C "$ROOT" platform-image-dt-check DEPLOY="$TMP_ROOT/clean" KCONFIG="$TMP_ROOT/good.config"
