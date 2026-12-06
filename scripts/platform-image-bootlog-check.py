@@ -36,8 +36,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-DEFAULT_WKS = os.path.join(REPO, "platform-image", "files", "wic", "trusted-imx95.wks.in")
-DEFAULT_BOARD_BOOT = os.path.join(REPO, "docs", "platform-image", "board-boot.md")
+# The policy is fixed: the image's own wks and the tolerated units listed in
+# board-boot.md, at their repository paths; no option replaces either.
+WKS = os.path.join(REPO, "platform-image", "files", "wic", "trusted-imx95.wks.in")
+BOARD_BOOT = os.path.join(REPO, "docs", "platform-image", "board-boot.md")
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Za-z0-9]")
 LINUX_RE = re.compile(r"Linux version (\S+)")
@@ -370,9 +372,6 @@ def main(argv):
     ap.add_argument("--out", required=True, help="the build's output directory (make platform-image)")
     ap.add_argument("--route", required=True, choices=ROUTES,
                     help="ram: root in RAM (board step B1); media: the root partition (B3)")
-    ap.add_argument("--wks", default=DEFAULT_WKS, help="the wks naming the root partition")
-    ap.add_argument("--board-boot", default=DEFAULT_BOARD_BOOT,
-                    help="the document listing the tolerated failed units per route")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
@@ -380,8 +379,8 @@ def main(argv):
     try:
         lines = read_log(args.log)
         release, release_from, legit = build_release(args.out)
-        root_names, fsuuid = root_identity(args.wks)
-        tolerated = tolerated_units(args.board_boot, args.route)
+        root_names, fsuuid = root_identity(WKS)
+        tolerated = tolerated_units(BOARD_BOOT, args.route)
     except InputError as e:
         print(f"ERROR {e}", file=sys.stderr)
         return 2

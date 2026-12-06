@@ -65,6 +65,34 @@ part_multiuser() {
 media_log() { part_uboot; part_kernel; part_cmdline; part_root; part_systemd; part_multiuser; }
 
 run_chk() { run python3 "$CHK" "$@"; }
+# run_inproc units <board-boot> <route> | check <log> <out> <route> <board-boot>:
+# the checker's own functions, imported, on a board-boot file the CLI cannot name.
+inproc_py='
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("bootlog_check", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+try:
+    if sys.argv[2] == "units":
+        print(" ".join(sorted(m.tolerated_units(sys.argv[3], sys.argv[4]))) or "no units")
+        sys.exit(0)
+    log, out, route, board_boot = sys.argv[3:7]
+    lines = m.read_log(log)
+    release, release_from, legit = m.build_release(out)
+    names, fsuuid = m.root_identity(m.WKS)
+    tolerated = m.tolerated_units(board_boot, route)
+except m.InputError as e:
+    print(f"ERROR {e}")
+    sys.exit(2)
+stages, fails = m.check(lines, route, release, release_from, legit, names, fsuuid, tolerated)
+for s in stages:
+    print(s)
+for f in fails:
+    print(f"FAIL {f}")
+print("FAIL" if fails else "PASS")
+sys.exit(1 if fails else 0)
+'
+run_inproc() { run python3 -I -c "$inproc_py" "$CHK" "$@"; }
 
 # 1. A complete media boot passes and names every stage.
 media_log >"$T/media.log"
@@ -164,9 +192,11 @@ while IFS= read -r line; do
 	printf '%s\n' "$line"
 	[ "$line" != '### Tolerated failed units, route media' ] || printf '\n- %sdemo-x.service%s: test entry.\n' '`' '`'
 done <"$ROOT/docs/platform-image/board-boot.md" >"$T/board-boot.md"
-run_chk --log "$T/unit.log" --out "$T/out" --route media --board-boot "$T/board-boot.md"
+# The CLI takes no other list (see 12.); the tolerated-unit path is driven
+# in-process, the parser reading this copy of board-boot.md with one entry more.
+run_inproc check "$T/unit.log" "$T/out" media "$T/board-boot.md"
 check failed-unit-tolerated 0 'UNIT failed: demo-x.service (tolerated on route media)' PASS
-run_chk --log "$T/unit.log" --out "$T/out" --route ram --board-boot "$T/board-boot.md"
+run_inproc check "$T/unit.log" "$T/out" ram "$T/board-boot.md"
 check failed-unit-other-route 1 'FAIL'
 { media_log; printf '%s\n' '[    6.0] systemd[1]: demo-y.service: Failed with result '"'"'exit-code'"'"'.'; } >"$T/unit2.log"
 run_chk --log "$T/unit2.log" --out "$T/out" --route media
@@ -266,8 +296,22 @@ check empty-log 2 'is empty'
 run_chk --log "$T/media.log" --out "$T/missing" --route media
 check missing-out 2 'is not a directory'
 printf '%s\n' '# no tolerated headings' >"$T/no-list.md"
-run_chk --log "$T/media.log" --out "$T/out" --route media --board-boot "$T/no-list.md"
+run_inproc units "$T/no-list.md" media
 check no-tolerated-list 2 "no 'Tolerated failed units, route media' heading"
+
+# 12. The policy is fixed: the image's wks and board-boot.md at their
+# repository paths. No option replaces either; each is a usage error, and a
+# list that would tolerate the failed unit is never read.
+run_chk --log "$T/unit.log" --out "$T/out" --route media --board-boot "$T/board-boot.md"
+check no-board-boot-option 2 'unrecognized arguments: --board-boot'
+run_chk --log "$T/media.log" --out "$T/out" --route media --wks "$WKS"
+check no-wks-option 2 'unrecognized arguments: --wks'
+run_chk --help
+check help-names-no-policy-option 0 '--route'
+case "$OUT" in
+*--wks* | *--board-boot*) fail help-names-no-policy-option-text "--help still names a policy option: $OUT" ;;
+*) pass help-names-no-policy-option-text ;;
+esac
 
 # 10. The make target passes its arguments through, and wants LOG and OUT.
 run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/media.log" OUT="$T/out" ROUTE=media
