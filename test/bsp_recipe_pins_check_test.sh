@@ -131,6 +131,11 @@ check "--tree-only passes on this repository" 0 \
 	"PASS mstpm-srcrev:" "PASS layer-overrides:" "SUMMARY bsp-recipe-pins: PASS"
 check "--tree-only lists the optee-os bbappend's lines as INFO" 0 \
 	"INFO layer-overrides: platform-image/recipes-security/optee/optee-os_%.bbappend:"
+check "--tree-only lists the imx-atf bbappend's lines as INFO, the TF-A release set (#377)" 0 \
+	"INFO layer-overrides: platform-image/recipes-bsp/imx-atf/imx-atf_%.bbappend:5 (imx-atf): require recipes-bsp/imx-atf/imx-atf-flags.inc" \
+	"INFO layer-overrides: platform-image/recipes-bsp/imx-atf/imx-atf_%.bbappend:7 (imx-atf):" \
+	"INFO layer-overrides: platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc:" \
+	"SUMMARY bsp-recipe-pins: PASS"
 
 # --- the good scratch tree.
 fresh
