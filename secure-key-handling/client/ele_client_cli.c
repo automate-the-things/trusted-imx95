@@ -50,10 +50,7 @@ static int usage(void)
  * (the signed information buffer) and one "sig <hex>" line, lowercase hex;
  * --raw writes the information bytes then the signature bytes. Nothing is
  * verified here. */
-/* Writes buf to a new temporary file in target's directory, created
- * exclusively with mode 0600; on success tmp names it. Every write, the
- * fsync and the close are checked; on failure the temporary file is removed
- * and tmp is left empty. */
+
 /* Resolves path's directory entry: the real path of its parent directory
  * and its last component. Returns -1 when the parent does not resolve. */
 static int resolve_entry(const char *path, char dir[PATH_MAX], const char **base)
@@ -90,6 +87,24 @@ static int same_entry(const char *a, const char *b)
 	return !strcmp(da, db) && !strcmp(ba, bb);
 }
 
+/* Whether path names the same directory entry as <other>.lock, the lock
+ * file of the pair whose information file is other: a rename onto it
+ * would replace the locked inode and let a second writer lock a new one.
+ * A lock path too long to build is refused later, before any write. */
+static int names_lock_of(const char *path, const char *other)
+{
+	char lpath[PATH_MAX];
+	int n = snprintf(lpath, sizeof(lpath), "%s.lock", other);
+
+	if (n < 0 || n >= (int)sizeof(lpath))
+		return 0;
+	return same_entry(path, lpath);
+}
+
+/* Writes buf to a new temporary file in target's directory, created
+ * exclusively with mode 0600; on success tmp names it. Every write, the
+ * fsync and the close are checked; on failure the temporary file is removed
+ * and tmp is left empty. */
 static int write_tmp(const char *target, const uint8_t *buf, size_t len, char tmp[PATH_MAX])
 {
 	const char *slash = strrchr(target, '/');
@@ -160,8 +175,9 @@ static void between_renames(void)
  * the signature, raw, each in a temporary file beside its target; both are
  * renamed onto their targets only after the call and both writes
  * succeeded. A failure leaves neither target changed, except when the second
- * rename fails: the first target is then removed, so no failure leaves one
- * file of a pair. Writers of one pair are serialized by an exclusive flock
+ * rename fails: the new first target and any previous second target are
+ * then removed, so no failure leaves one file of a pair. Neither target may
+ * name the other's lock file (checked before any HSM call). Writers of one pair are serialized by an exclusive flock
  * on <info-out>.lock (left in place: removing it would let two writers lock
  * different files), and SIGINT, SIGTERM, SIGHUP and SIGQUIT are blocked
  * over the two renames. */
@@ -223,10 +239,16 @@ static int attest_files(const struct ele_cli_cmd *cmd, const struct ele_attest_r
 	}
 	between_renames();
 	if (rename(tsig, cmd->sig_out) != 0) {
+		/* No file of a pair may remain: the new information and any
+		 * previous signature both go. */
 		unlink(tsig);
 		unlink(cmd->info_out);
-		fprintf(stderr, "ele_client: cannot rename the attestation signature onto %s; %s was removed\n",
-			cmd->sig_out, cmd->info_out);
+		if (unlink(cmd->sig_out) == 0 || errno == ENOENT)
+			fprintf(stderr, "ele_client: cannot rename the attestation signature onto %s; %s and %s were removed\n",
+				cmd->sig_out, cmd->info_out, cmd->sig_out);
+		else
+			fprintf(stderr, "ele_client: cannot rename the attestation signature onto %s; %s was removed, %s could not be removed\n",
+				cmd->sig_out, cmd->info_out, cmd->sig_out);
 		goto restore;
 	}
 	rc = 0;
@@ -317,6 +339,13 @@ int main(int argc, char **argv)
 		 * any HSM call, like two equal strings. */
 		if (cmd.info_out && same_entry(cmd.info_out, cmd.sig_out)) {
 			fprintf(stderr, "ele_client: <info-out> and <sig-out> name the same file\n");
+			return usage();
+		}
+		/* Neither target may be the other's lock file, <info-out>.lock
+		 * or <sig-out>.lock, in any spelling: refused before any HSM call. */
+		if (cmd.info_out && (names_lock_of(cmd.sig_out, cmd.info_out) ||
+				     names_lock_of(cmd.info_out, cmd.sig_out))) {
+			fprintf(stderr, "ele_client: <info-out> or <sig-out> names the other's lock file\n");
 			return usage();
 		}
 		return attest(&cmd);

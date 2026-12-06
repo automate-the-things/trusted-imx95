@@ -336,7 +336,8 @@ nonce descriptor, no credential, no counter-split read.
   the challenge, then the information file and the signature file. The challenge is public, so it is taken from the
   arguments. `--split-confirmed`, a store id, a nonce descriptor, two or more than three arguments after `attest`,
   an empty path, two paths that name the same file (equal strings, or `a` and `./a`, or two paths through a symlinked
-  directory) and `--raw` together with paths are usage errors, refused before any HSM call.
+  directory), a path that names the other path's lock file (`<info-out>.lock` or `<sig-out>.lock`, in any of those
+  spellings) and `--raw` together with paths are usage errors, refused before any HSM call.
 - Challenge size. 8 or 32 hex digits: a 4-byte challenge (attestation API version 1) or a 16-byte one (versions 2
   and 3; i.MX 95). Any other length, an odd digit count or a non-hex character is refused before any HSM call. The
   client does not check which size the device expects; the library refuses one that does not match it.
@@ -346,7 +347,7 @@ nonce descriptor, no credential, no counter-split read.
   `<sig-out>`, raw, and nothing goes to stdout. Each is written to a new temporary file in its target's directory
   (created exclusively, mode 0600); both are renamed onto their targets only after the call succeeded and both were
   written in full. On any failure the temporary files are removed and an existing target is left as it was; if the
-  second rename fails, the first target is removed. A failure never leaves one file of a pair. Nothing is parsed or
+  second rename fails, the new first target and any previous second target are both removed. A failure never leaves one file of a pair. Nothing is parsed or
   verified: the verifier holds the enclave's public key.
 - One writer per pair. The two-path form takes an exclusive `flock` on `<info-out>.lock` (created mode 0600, a
   symlink refused, left in place afterwards) before it writes either temporary file and holds it until both renames
