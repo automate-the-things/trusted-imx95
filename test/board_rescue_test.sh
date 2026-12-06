@@ -36,6 +36,9 @@ sha() { local h; h=$(sha256sum "$1") && echo "${h%% *}"; }
 shabytes() { local h; h=$(head -c "$2" "$1" | sha256sum) && echo "${h%% *}"; }
 
 # --- fixtures ---------------------------------------------------------------
+# init's test switch: on a test host the handler never reboots and never drops
+# the page cache. Only rehearsal_reboots runs a handler without it.
+export RESCUE_TEST_HOST=1
 dev=$tmp/dev
 sys=$tmp/sys
 mkdir -p "$dev" "$sys/block/mmcblk0boot0" "$sys/block/mmcblk0boot1" "$tmp/bk" "$tmp/fakebin"
@@ -802,6 +805,34 @@ rehearsal_listener_needs_token() {
 	ok "rehearsal: the stand-in real devices are untouched" test "$(devsums "$dev")" = "$before"
 }
 rehearsal_listener_needs_token
+
+# A rehearsal reboots like an eMMC system: only the test switch
+# (RESCUE_TEST_HOST, which this harness exports) skips the reboot, never the
+# device directory. A rehearsal listener without the switch, with a reboot
+# stub first on PATH, must run "reboot -f" after its OK.
+rehearsal_reboots() {
+	local out p pid
+	mkdir -p "$tmp/rbbin"
+	# shellcheck disable=SC2016 # the stub's own $*
+	printf '#!/bin/sh\necho "reboot $*" >>"$REBOOT_STUB_LOG"\n' >"$tmp/rbbin/reboot"
+	chmod +x "$tmp/rbbin/reboot"
+	rm -f "$tmp/rbport" "$tmp/reboot.called"
+	(
+		unset RESCUE_TEST_HOST
+		export PATH="$tmp/rbbin:$PATH" REBOOT_STUB_LOG=$tmp/reboot.called
+		export RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR=$rehearse/dev RESCUE_SYS_DIR=$rehearse/sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram
+		exec python3 -I "$tmp/listener.py" "$init" "$tmp/rbport" 2>"$tmp/rblistener.err"
+	) &
+	pid=$!
+	p=$(wait_portfile "$tmp/rbport") || { kill "$pid" 2>/dev/null; fail "rehearsal: the no-switch listener did not start"; return; }
+	out=$(rqp "$p" reboot)
+	kill "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	ok "rehearsal: reboot answers OK" test "$out" = OK
+	ok "rehearsal: a rehearsal system runs reboot -f" test "$(cat "$tmp/reboot.called" 2>/dev/null)" = "reboot -f"
+	ok "rehearsal: a rehearsal system does not take the test path" lacks "$(<"$tmp/rblistener.err")" "test: not rebooting"
+}
+rehearsal_reboots
 
 rehearsal_backup_maker() {
 	local m out
