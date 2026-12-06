@@ -87,5 +87,59 @@ if revert b "$pat_b" 'e=$$f'; then
 	esac
 fi
 
+# A tracked name git quotes (here a '"') or one holding @SP@ fails the lint
+# targets with a message naming it; it is never dropped from lint.
+mkbad() { # mkbad <dir> <makefile> <file name>
+	mkrepo "$1" "$2"
+	(
+		cd "$1"
+		printf '#!/bin/sh\ntrue\n' >"$3"
+		git add -- "$3"
+		git commit -q -m bad
+	)
+}
+expect_fail() { # expect_fail <label> <dir> <target> <text the error names>
+	local out ok=1
+	out=$(cd "$2" && make --no-print-directory "$3" 2>&1) && ok=0
+	case $out in *"$4"*) ;; *) ok=0 ;; esac
+	if [ "$ok" = 1 ]; then echo "PASS: $1"; else
+		echo "FAIL: $1: $(printf '%s' "$out" | tr '\n' '|')"
+		fails=$((fails + 1))
+	fi
+}
+mkbad "$tmp/quoted" "$here/Makefile" 'q"x.sh'
+expect_fail "quoted name fails lint-files" "$tmp/quoted" lint-files '"q\"x.sh"'
+expect_fail "quoted name fails lint-shell" "$tmp/quoted" lint-shell '"q\"x.sh"'
+mkbad "$tmp/sp" "$here/Makefile" 'x@SP@y.sh'
+expect_fail "@SP@ name fails lint-files" "$tmp/sp" lint-files '  x@SP@y.sh'
+expect_fail "@SP@ name fails lint-python" "$tmp/sp" lint-python '  x@SP@y.sh'
+
+# C: without the refusal, the quoted name is silently dropped (lint-files OK).
+# shellcheck disable=SC2016
+if revert c "'\"'* | *@SP@*) echo LINT_BAD_PATH; continue ;; " ''; then
+	mkbad "$tmp/rev_c" "$tmp/c.mk" 'q"x.sh'
+	if out=$(cd "$tmp/rev_c" && make --no-print-directory lint-files 2>&1) && [ "$out" = $'SH a b.sh\nSH keep.sh' ]; then
+		echo "PASS: revert C drops the quoted name silently"
+	else
+		echo "FAIL: revert C output unexpected: $(printf '%s' "$out" | tr '\n' '|')"
+		fails=$((fails + 1))
+	fi
+fi
+
+# The lint-python OK line names a spaced script decoded.
+mkrepo "$tmp/py" "$here/Makefile"
+(
+	cd "$tmp/py"
+	printf 'x = 1\n' >"s p.py"
+	git add -- "s p.py"
+	git commit -q -m py
+)
+if out=$(cd "$tmp/py" && make --no-print-directory lint-python 2>&1) && [ "$out" = "lint-python: OK (1 scripts: s p.py)" ]; then
+	echo "PASS: lint-python OK line decodes 's p.py'"
+else
+	echo "FAIL: lint-python OK line: $(printf '%s' "$out" | tr '\n' '|')"
+	fails=$((fails + 1))
+fi
+
 [ "$fails" = 0 ] || exit 1
 echo "lint_list_paths_test: OK"
