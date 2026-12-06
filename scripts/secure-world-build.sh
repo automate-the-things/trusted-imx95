@@ -359,6 +359,31 @@ for hv in HARDENING CONF_REQUIRED; do
 	done
 done
 
+# --- The TF-A release set --------------------------------------------------------
+# One set for both builds (#377): TRUSTED_IMX95_TFA_RELEASE of imx-atf-flags.inc,
+# which the image's imx-atf bbappend requires as well, goes on the BL31 make
+# line. A missing inc, a repeated name (make keeps the last word, so the set
+# would not say what is built), a set without DEBUG=0 (bl31.bin is published
+# from release/) or one naming what the lock or this script sets stops here.
+tfa_inc=$root/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
+[ -f "$tfa_inc" ] || die "$tfa_inc: no such file; it holds the TF-A release set (#377)"
+tfa_set=$(nv_value "$tfa_inc" TRUSTED_IMX95_TFA_RELEASE) ||
+	die "$tfa_inc: no TRUSTED_IMX95_TFA_RELEASE line, the TF-A release set (#377)"
+[[ "$tfa_set" =~ ^[A-Z0-9_]+=[A-Za-z0-9]+(\ [A-Z0-9_]+=[A-Za-z0-9]+)*$ ]] ||
+	die "$tfa_inc: TRUSTED_IMX95_TFA_RELEASE is not NAME=value words: $tfa_set"
+read -ra tfa_release <<<"$tfa_set"
+declare -A tfa_seen=()
+for tw in "${tfa_release[@]}"; do
+	tn=${tw%%=*}
+	[ -z "${tfa_seen[$tn]+set}" ] || die "$tfa_inc: TRUSTED_IMX95_TFA_RELEASE sets $tn twice: $tfa_set"
+	tfa_seen[$tn]=1
+	case "$tn" in PLAT | SPD | BL32_BASE | BL32_SIZE | CROSS_COMPILE | BUILD_BASE)
+		die "$tfa_inc: TRUSTED_IMX95_TFA_RELEASE must not carry $tn, the lock or this script sets it: $tfa_set" ;;
+	esac
+done
+[ "$(nv_last DEBUG "$tfa_set")" = DEBUG=0 ] ||
+	die "$tfa_inc: TRUSTED_IMX95_TFA_RELEASE must carry DEBUG=0, a release BL31: $tfa_set"
+
 if [ "$check_only" = 1 ]; then
 	echo "secure-world-build: $lock OK (${pin[LF_RELEASE]}, TF-A ${pin[TFA_TAG]} ${pin[TFA_COMMIT]:0:12}, OP-TEE ${pin[OPTEE_COMMIT]:0:12}, fTPM ${pin[FTPM_COMMIT]:0:12}, toolchain ${pin[TOOLCHAIN_VERSION]})"
 	exit 0
@@ -554,7 +579,8 @@ vmake() {
 # TF-A BL31, release build, with the OP-TEE dispatcher (SPD=opteed), as the
 # NXP imx-atf platform imx95 (plat/imx/imx9/imx95) builds it with OP-TEE.
 step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
-	PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" bl31
+	PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" \
+	"${tfa_release[@]}" bl31
 
 # OP-TEE's flags: the release recipe's log levels, the secure storage of the
 # TRUSTED_IMX95_FTPM_NV selection (above), the PKCS#11 TA, and both TAs early. Both
@@ -734,7 +760,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 {
 	echo "lock: $(sha256sum "$lock" | cut -d' ' -f1)"
 	echo "release: ${pin[LF_RELEASE]} (provisional, #14 Q2)"
-	echo "tfa: ${pin[TFA_COMMIT]} tag ${pin[TFA_TAG]} PLAT=${pin[TFA_PLAT]} SPD=opteed BL32_BASE=${pin[BL32_BASE]} BL32_SIZE=${pin[BL32_SIZE]}"
+	echo "tfa: ${pin[TFA_COMMIT]} tag ${pin[TFA_TAG]} PLAT=${pin[TFA_PLAT]} SPD=opteed BL32_BASE=${pin[BL32_BASE]} BL32_SIZE=${pin[BL32_SIZE]} release: ${tfa_release[*]}"
 	echo "optee: ${pin[OPTEE_COMMIT]} ${optee_flags[*]//CROSS_COMPILE*=*/} CFG_EARLY_TA=y early TAs $ftpm_uuid (fTPM) $pkcs11_uuid (PKCS#11)"
 	echo "ftpm: ${pin[FTPM_COMMIT]} ms-tpm-20-ref ${pin[MSTPM_COMMIT]} storage $nv_sid"
 	echo "ftpm-nv: $nv (TRUSTED_IMX95_FTPM_NV; ${nv_flags[*]})"
