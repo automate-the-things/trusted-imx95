@@ -1,6 +1,7 @@
 SUMMARY = "OP-TEE firmware TPM 2.0 TA (optee_ftpm 4.10.0 on ms-tpm-20-ref), built as an early TA"
-# SPEC row ftpm, issue #140. Provisional, pending the owner's answers in
-# docs/ftpm/README.md. Parsed and fetched by bitbake (docs/ftpm/build.md); not built.
+# SPEC row ftpm, issue #378. Provisional, pending the owner's answers in
+# docs/ftpm/README.md. Parsed, fetched and built (the stripped ELF) by bitbake
+# (docs/ftpm/build.md).
 #
 # Both pins are those of docs/secure-world/build.md (and secure-world/bsp.lock):
 # optee_ftpm at its tag 4.10.0, peeled, and the ms-tpm-20-ref commit its README
