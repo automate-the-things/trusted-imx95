@@ -5,6 +5,7 @@
 # files is refused). The caller sets phys (the physical checkout directory)
 # and defines die. Each function takes HINT, text the caller appends to its
 # refusal message (empty for none).
+: "${phys:?platform-image-layers.sh: the caller sets phys}"
 
 # pyshtables_clean HINT: bitbake's generated, git-ignored pyshtables.py is
 # removed only when git reports exactly that path as an ignored, untracked file
