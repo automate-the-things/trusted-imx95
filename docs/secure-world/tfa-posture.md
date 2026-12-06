@@ -1,16 +1,21 @@
 # TF-A BL31 build posture (imx-atf, i.MX 95)
 
-> Status: measured, report only (#352). This page changes no build flag and decides no owner question. It reads the
-> pinned TF-A tree's makefiles and reports what the BL31 build that `make secure-world` runs resolves to.
+> Status: measured (#352), remeasured with the TF-A release set (#377, slice 1). This page decides no owner question.
+> It reads the pinned TF-A tree's makefiles and reports what the BL31 build that `make secure-world` runs resolves
+> to. The release set lives in
+> [imx-atf-flags.inc](../../platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc), which the image's imx-atf
+> bbappend and the build script both read.
 
 ## 1. What was read
 
 - **Tree:** NXP `imx-atf` at `TFA_COMMIT` `af9eb2c1748ee3abc0ead7dc76e462f50c573036` (branch `lf_v2.14`), the
   commit [secure-world/bsp.lock](../../secure-world/bsp.lock) pins, cloned into a temporary directory outside this
   repository; `git rev-parse HEAD` equalled the pin.
-- **Command line:** the one `scripts/secure-world-build.sh` lines 470-471 passes to the `bl31` step:
-  `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000` (from the lock), plus `BUILD_BASE` and
-  `CROSS_COMPILE`, which set no posture. There is no `DEBUG=` on it, so every item below takes the tree's default.
+- **Command line:** the one `scripts/secure-world-build.sh` lines 580-582 passes to the `bl31` step:
+  `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000` (from the lock), the TF-A release set
+  `DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0` (from
+  `imx-atf-flags.inc`), plus `BUILD_BASE` and `CROSS_COMPILE`, which set no posture. Items the set does not name
+  take the tree's default.
 - **Makefiles, in make's include order** (top-level `Makefile` lines 25-27, 33, 37, 40, 51, 172, 211, 255, 272, then
   the later includes): the checker reads `Makefile`, `make_helpers/build_macros.mk` (its `define` bodies, to see what
   each `$(call ...)` assigns), `make_helpers/defaults.mk`, `services/spd/opteed/opteed.mk`,
@@ -78,8 +83,8 @@ finding until the i.MX 95 port supplies a canary source). A value that does not 
 empty or unset one, a list or a non-number where a number is wanted, is OPEN. The other items are INFO: the value is
 reported and no policy is set here.
 
-**Checker output on the tree above:** `SUMMARY tfa-posture: 0 closed, 0 open, 12 unknown, 0 info`; `--strict`
-exits 1. Every item is UNKNOWN at `Makefile:971`, `$(eval $(call MAKE_LIB,c))`: the `MAKE_LIB_OBJS` macro it calls
+**Checker output on the tree above:** `SUMMARY tfa-posture: 0 closed, 0 open, 12 unknown, 0 info`, with and
+without the release set and the lock's values as `--set` arguments; `--strict` exits 1. Every item is UNKNOWN at `Makefile:971`, `$(eval $(call MAKE_LIB,c))`: the `MAKE_LIB_OBJS` macro it calls
 runs `$(eval $(foreach obj,$(C_OBJS),$(call MAKE_C_LIB,...)))`, which the checker cannot bind to a known set of
 names, and the macro bodies it reaches `-include` generated dependency files. The checker fails closed there rather
 than assume what those lines set.
@@ -88,22 +93,29 @@ than assume what those lines set.
 
 | Verdict | Item | Got | Closing value | Source (file:line) | Document |
 | --- | --- | --- | --- | --- | --- |
-| meets | `DEBUG` | `0` | `0` | `make_helpers/defaults.mk:73` | [build.md](build.md) `bl31.bin` row |
-| meets | `LOG_LEVEL` | `20` (NOTICE) | 20 or lower | `Makefile:143` (the `DEBUG=0` branch of `Makefile:136-144`; 40 when `DEBUG` is not 0) | architecture.md |
-| does not meet | `ENABLE_ASSERTIONS` | `0` | `1` | `Makefile:54` (`:= ${DEBUG}`) | architecture.md |
-| does not meet | `HARDEN_SLS` | `0` | `1` | `make_helpers/defaults.mk:177` | architecture.md |
-| does not meet | `SEPARATE_CODE_AND_RODATA` | `0` | `1` | `make_helpers/defaults.mk:255` | architecture.md |
+| meets | `DEBUG` | `0` | `0` | command line (`imx-atf-flags.inc`; the tree's default, `make_helpers/defaults.mk:73`, is also 0) | [build.md](build.md) `bl31.bin` row |
+| meets | `LOG_LEVEL` | `20` (NOTICE) | 20 or lower | command line (`imx-atf-flags.inc`; without it, `Makefile:143` gives 20 when `DEBUG` is 0) | architecture.md |
+| meets | `ENABLE_ASSERTIONS` | `1` | `1` | command line (`imx-atf-flags.inc`; the tree's `Makefile:54` would give `${DEBUG}`, 0) | architecture.md |
+| meets | `HARDEN_SLS` | `1` | `1` | command line (`imx-atf-flags.inc`; default 0, `make_helpers/defaults.mk:177`) | architecture.md |
+| meets | `SEPARATE_CODE_AND_RODATA` | `1` | `1` | command line (`imx-atf-flags.inc`; default 0, `make_helpers/defaults.mk:255`) | architecture.md |
 | INFO | `CRASH_REPORTING` | `0` | none given | `bl31/bl31.mk:219` (`:= $(DEBUG)` under `ifndef`, lines 218-220) | none |
-| meets | `SDEI_SUPPORT` | `0` | `0` | `make_helpers/defaults.mk:236` | [Section 4](#4-sdei) |
+| meets | `SDEI_SUPPORT` | `0` | `0` | command line (`imx-atf-flags.inc`; default 0, `make_helpers/defaults.mk:236`) | [Section 4](#4-sdei) |
 | INFO | `ENABLE_RUNTIME_INSTRUMENTATION` | `0` | none given | `make_helpers/defaults.mk:101` | none |
 | INFO | `ENABLE_PMF` | `0` | none given | `Makefile:55` (`:= ${ENABLE_RUNTIME_INSTRUMENTATION}`; the default at `defaults.mk:95` is overwritten) | none |
 | does not meet | `ENABLE_STACK_PROTECTOR` | `none` | `strong` | `lib/stack_protector/stack_protector.mk:11` (the `defaults.mk:104` value 0 becomes `none`, so the build passes `-fno-stack-protector`, lines 14-15) | architecture.md |
 | INFO | `BRANCH_PROTECTION` | `0` | none given | `make_helpers/defaults.mk:49` (0 selects `BP_OPTION := none`, `Makefile:284-286`: no PAC, no BTI) | none |
 | INFO | `SPD` | `opteed` | none given | command line (`services/spd/opteed/opteed.mk` is included, `Makefile:255`) | none |
 
-- **Does not meet:** `ENABLE_ASSERTIONS`, `HARDEN_SLS`, `SEPARATE_CODE_AND_RODATA` and `ENABLE_STACK_PROTECTOR`:
-  the build command line sets none of them, so the tree's defaults apply. Were the checker to resolve the tree, these
-  four would be OPEN; setting them is a build-flag change, outside this report.
+- **Does not meet:** `ENABLE_STACK_PROTECTOR` only, an open finding: the release set does not carry it, and it stays
+  open until the i.MX 95 port supplies a canary source (the closing value above; not slice 1 of
+  docs/plans/377.md). `ENABLE_ASSERTIONS`, `HARDEN_SLS` and `SEPARATE_CODE_AND_RODATA`, which did not meet before #377,
+  now come from the release set on the command line.
+- **The built binary** (`make secure-world`, 2026-12-05, two clean builds byte-identical): `bl31.bin` is 50373
+  bytes, SHA-256 `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba`. In `bl31.elf`, `__BL31_END__`
+  is `0x8A225000`, below the `BL31_BASE` + `BL31_SIZE` limit `0x8A240000` (110592 bytes to spare), and
+  `__TEXT_END__` (`0x8A20B000`) and `__RW_START__` (`0x8A20C000`) fall on page boundaries, as
+  `SEPARATE_CODE_AND_RODATA=1` lays them out. Every setting of the set built; none is left open for a build failure
+  or a `BL31_SIZE` overflow.
 - **Platform switches added:** none. `plat/imx/imx9/imx95/platform.mk` has one optional switch,
   `SYS_PWR_FULL_CTRL ?= 0` (line 60), which is not tied to a debug console, a SiP call or a test path. The
   M7, logical-machine and SiP handler sources are listed without a switch (`platform.mk:30-31`, `42-43`), so
@@ -111,26 +123,29 @@ than assume what those lines set.
 
 ## 3. Cross-check against make's database
 
-`make -C <tree> PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000
-CROSS_COMPILE=aarch64-none-linux-gnu- BUILD_BASE=<tmp> -p -n bl31`, with the pinned toolchain on `PATH` and a clean
-environment, exited 0. The real `bl31` build was not run. For every item, make's database gives the value and origin
-below (the source column of section 2); `HARDEN_SLS` and `SEPARATE_CODE_AND_RODATA` were read from the same command
-with the host's make and no cross toolchain, which stops at `Makefile:971` after both are set:
+`make -C <tree> PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 DEBUG=0 LOG_LEVEL=20
+ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 CROSS_COMPILE=aarch64-none-linux-gnu-
+BUILD_BASE=<tmp> -p -n bl31`, with the pinned toolchain on `PATH` and a clean environment, exited 0 (2026-12-05,
+#377). For every item, make's database gives the value and origin below (the source column of section 2):
 
 | Item | make value | make origin |
 | --- | --- | --- |
-| `DEBUG` | `0` | `make_helpers/defaults.mk`, line 73 |
-| `LOG_LEVEL` | `20` | `Makefile`, line 143 |
-| `ENABLE_ASSERTIONS` | `0` | `Makefile`, line 54 |
-| `HARDEN_SLS` | `0` | `make_helpers/defaults.mk`, line 177 |
-| `SEPARATE_CODE_AND_RODATA` | `0` | `make_helpers/defaults.mk`, line 255 |
+| `DEBUG` | `0` | command line |
+| `LOG_LEVEL` | `20` | command line |
+| `ENABLE_ASSERTIONS` | `1` | command line |
+| `HARDEN_SLS` | `1` | command line |
+| `SEPARATE_CODE_AND_RODATA` | `1` | command line |
 | `CRASH_REPORTING` | `0` | `bl31/bl31.mk`, line 219 |
-| `SDEI_SUPPORT` | `0` | `make_helpers/defaults.mk`, line 236 |
+| `SDEI_SUPPORT` | `0` | command line |
 | `ENABLE_RUNTIME_INSTRUMENTATION` | `0` | `make_helpers/defaults.mk`, line 101 |
 | `ENABLE_PMF` | `0` | `Makefile`, line 55 |
 | `ENABLE_STACK_PROTECTOR` | `none` | `lib/stack_protector/stack_protector.mk`, line 11 |
 | `BRANCH_PROTECTION` | `0` | `make_helpers/defaults.mk`, line 49 |
 | `SPD` | `opteed` | command line |
+
+Before #377 the same command without the release set gave `ENABLE_ASSERTIONS`, `HARDEN_SLS` and
+`SEPARATE_CODE_AND_RODATA` 0 from `Makefile:54`, `defaults.mk:177` and `defaults.mk:255`, and `DEBUG`, `LOG_LEVEL`
+and `SDEI_SUPPORT` the same values from the tree's defaults.
 
 The database also gives `ENABLE_PAUTH 0` and `ENABLE_BTI 0` (`arch_features.mk` lines 157 and
 192) and `BP_OPTION none`, consistent with `BRANCH_PROTECTION 0`.
@@ -138,7 +153,7 @@ The database also gives `ENABLE_PAUTH 0` and `ENABLE_BTI 0` (`arch_features.mk` 
 ## 4. SDEI
 
 SDEI is **not enabled** in the pinned i.MX 95 BL31 build: `SDEI_SUPPORT` is 0 (`make_helpers/defaults.mk:236`),
-no file the build reads sets it, the command line does not set it, and make's database agrees (section 3). The
+the release set on the command line sets it to 0 (`imx-atf-flags.inc`), and make's database agrees (section 3). The
 database's `BL31_SOURCES` names no SDEI source. The class of TF-A security advisory TFV-11 (SDEI) is
 therefore not built in.
 
@@ -148,8 +163,10 @@ therefore not built in.
   `LOG_LEVEL` 20 still prints on the console, or what the SiP handler compiles in) is not read.
 - The skipped makefiles are not read by the checker; that they set no item rests on the section 3 cross-check at
   this commit. A later commit could move an item into one of them; the cross-check would then differ.
-- The binary: no `bl31.bin` was built or inspected; the values are the build's inputs, not a measurement of the
-  output.
+- The binary: `bl31.bin` was built and its size and section bounds read (section 2); its code was not
+  disassembled, so `HARDEN_SLS` and `ENABLE_ASSERTIONS` are confirmed as build inputs, not in the instructions.
+- The image: the imx-atf bbappend was not parsed or built by bitbake here; that the image's `bl31.bin` takes the
+  same set rests on the bbappend requiring the same `imx-atf-flags.inc`.
 
 ## 6. Links that follow
 
