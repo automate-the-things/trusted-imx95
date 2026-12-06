@@ -64,3 +64,9 @@ done <"$req"
 [ "$n" -gt 0 ] || { echo "platform-image-kernel-config: no required symbols in $req" >&2; exit 1; }
 [ "$rc" -eq 0 ] || exit 1
 echo "platform-image-kernel-config: OK ($n symbols in $cfg)"
+
+# The kernel-configuration half of the image gate (row 377, slice 7): the
+# SMMUv3 driver, IOMMU support and strict invalidation, checked by
+# dma-posture-check.py --kconfig. Its exit (1 a FAIL, 2 unreadable) is ours.
+"$BASH" "$root/scripts/platform-image-dt-check.sh" --kconfig-only "$cfg" || rc=$?
+[ "$rc" -eq 0 ] || { echo "platform-image-kernel-config: the image gate failed on $cfg" >&2; exit "$rc"; }
