@@ -124,6 +124,7 @@
 4 test/runner_select_test.sh
 4 test/secure_key_handling_docs_test.sh
 2 test/secure_world_bootlog_test.sh
+4 test/secure_world_board_check_test.sh
 4 test/secure_world_build_test.sh
 2 test/secure_world_docs_test.sh
 4 test/skh_policy_check_test.sh
