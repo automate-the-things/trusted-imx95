@@ -107,13 +107,17 @@ def section(path, heading_re):
 
 
 def versions(path, heading_re, label, name_re, want):
-    first, text = section(path, heading_re)
-    if not first:
-        err(path, 1, label, "section not found")
-        return
+    """heading_re None: the whole page."""
+    if heading_re is None:
+        first, text = 0, open(path, encoding="utf-8").read()
+    else:
+        first, text = section(path, heading_re)
+        if not first:
+            err(path, 1, label, "section not found")
+            return
     found = list(re.finditer(name_re, text))
     if not found:
-        err(path, first, label, "the section names no %s version" % label)
+        err(path, first or 1, label, "the section names no %s version" % label)
     for m in found:
         line = first + text.count("\n", 0, m.start()) + 1
         if want is not None and m.group(1) != want:
@@ -126,6 +130,9 @@ SP = r"SPSDK[,\s]+(?:pinned at\s+)?v?(\d+\.\d+\.\d+)"
 versions(ARCH, r"## Open questions", "SPSDK", SP, want_spsdk)
 versions(HOST, r"## 6\.", "SPSDK", SP, want_spsdk)
 versions(HOST, r"## 6\.", "libuuu", r"libuuu`?\s+(\d+\.\d+\.\d+)", want_uuu)
+# the two exercise pages state findings at the pin: every SPSDK version on them equals the spsdk pin of the lock file
+for page in ("key-exchange-msg.md", "key-import-tlv.md"):
+    versions(docs + "/" + page, None, "SPSDK", SP, want_spsdk)
 
 for e in errs:
     print(e)
@@ -153,7 +160,8 @@ scratch() { # scratch NAME 'python statements on s' [FILE]: a changed copy of th
   local file=${3:-req}
   mkdir -p "$work/$1/docs"
   cp "$req" "$work/$1/req.txt"
-  cp "$docs/architecture.md" "$docs/provisioning-host-survey.md" "$work/$1/docs/"
+  cp "$docs/architecture.md" "$docs/provisioning-host-survey.md" "$docs/key-exchange-msg.md" "$docs/key-import-tlv.md" \
+    "$work/$1/docs/"
   local target="$work/$1/req.txt"
   [ "$file" = req ] || target="$work/$1/docs/$file"
   python3 -I -c '
@@ -192,6 +200,12 @@ expect_fail "a document with another SPSDK version fails and names document and 
 scratch archver 's = s.replace("pinned at 3.14.0", "pinned at 3.15.0", 1)' architecture.md
 run_scratch archver
 expect_fail "architecture.md with another SPSDK version fails and names it" "architecture.md" "3.14.0"
+
+for page in key-exchange-msg.md key-import-tlv.md; do
+  scratch "page-$page" 's = s.replace("SPSDK 3.14.0", "SPSDK 3.12.9", 1)' "$page"
+  run_scratch "page-$page"
+  expect_fail "$page with another SPSDK version fails and names the page" "$page" "3.12.9" "3.14.0"
+done
 
 scratch nouuu 'import re
 s = re.sub(r"libuuu==1\.5\.243 \\\n(    --hash=\S+ \\\n)*    --hash=\S+\n", "", s, count=1)'
