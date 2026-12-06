@@ -556,23 +556,24 @@ def repro_builds(root):
     return out
 
 
-def env_without_gocache(env):
-    """The env: line's words in order with the GOCACHE word left out, and the GOCACHE
-    value (None when the line has none)."""
+def env_without_caches(env):
+    """The env: line's words in order with the GOCACHE and GOPATH words left out, and
+    the GOCACHE and GOPATH values (None when the line has none)."""
     env_values(env)  # the same parse rules as a single build: unusable stays unusable
-    words, gocache = [], None
+    words, vals = [], {"GOCACHE": None, "GOPATH": None}
     for w in shlex.split(env):
-        if w.startswith("GOCACHE="):
-            gocache = w[len("GOCACHE="):]
+        name = w.split("=", 1)[0]
+        if name in vals and "=" in w:
+            vals[name] = w[len(name) + 1:]
         else:
             words.append(w)
-    return words, gocache
+    return words, vals["GOCACHE"], vals["GOPATH"]
 
 
 def check_repro(root):
     """Compare the two builds of `xkmsd-build.sh --repro`: both present, manifests equal
-    line for line except the GOCACHE value of env: (each build had its own, so the two
-    must differ), every binary byte-identical across the two. Exit code as main."""
+    line for line except the GOCACHE and GOPATH values of env: (each build had its own,
+    so the two values of each must differ), every binary byte-identical across the two. Exit code as main."""
     rep = Report()
     builds = repro_builds(root)
     for n, (d, label) in builds.items():
@@ -586,8 +587,8 @@ def check_repro(root):
                     if not os.path.isfile(inside(d, f)):
                         raise Unusable("missing %s in %s" % (f, d))
             (k1, s1), (k2, s2) = read_manifest(inside(d1, "manifest.txt")), read_manifest(inside(d2, "manifest.txt"))
-            w1, c1 = env_without_gocache(k1["env"])
-            w2, c2 = env_without_gocache(k2["env"])
+            w1, c1, g1 = env_without_caches(k1["env"])
+            w2, c2, g2 = env_without_caches(k2["env"])
             for f in SHA_FILES:
                 listed = f in s1 or f in s2
                 if listed or os.path.exists(os.path.join(d1, f)) or os.path.exists(os.path.join(d2, f)):
@@ -607,9 +608,12 @@ def check_repro(root):
         if s1 != s2:
             diff.append("sha256")
         rep.add("OK" if not diff else "FAIL", "repro-manifest", "manifest",
-                "identical-but-GOCACHE" if not diff else "differs:" + ",".join(diff), "identical-but-GOCACHE")
+                "identical-but-GOCACHE-GOPATH" if not diff else "differs:" + ",".join(diff),
+                "identical-but-GOCACHE-GOPATH")
         rep.add("OK" if c1 and c2 and c1 != c2 else "FAIL", "repro-gocache", "manifest",
                 "%s,%s" % (c1 or "(absent)", c2 or "(absent)"), "two-distinct-values")
+        rep.add("OK" if g1 and g2 and g1 != g2 else "FAIL", "repro-gopath", "manifest",
+                "%s,%s" % (g1 or "(absent)", g2 or "(absent)"), "two-distinct-values")
         for f, h1, h2 in files:
             rep.add("OK" if h1 == h2 and h1 != "(missing)" else "FAIL", "repro-sha256", f, h2, h1)
     for line in rep.lines:
@@ -710,7 +714,7 @@ def main(argv=None):
     )
     ap.add_argument("--repro", action="store_true",
                     help="builddir is the output root of xkmsd-build.sh --repro: compare its repro-1 and "
-                    "repro-2 builds (manifests equal but for each build's GOCACHE, binaries byte-identical)")
+                    "repro-2 builds (manifests equal but for each build's GOCACHE and GOPATH, binaries byte-identical)")
     ap.add_argument("builddir", help="build directory holding xkmsd, xkmsctl and manifest.txt "
                     "(with --repro, the output root holding repro-1/<commit> and repro-2/<commit>)")
     args = ap.parse_args(argv)
