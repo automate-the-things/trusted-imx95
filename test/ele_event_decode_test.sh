@@ -343,9 +343,23 @@ printf '%s\n' "uboot_commit=$commit" \
 printf '%s\n' "uboot_commit=$(printf '%040d' 0)" \
 	"uboot_archive_sha256=$digest" >"$TMP/other-commit.lock"
 
+# The decoder reads only the table beside it, so a fixture table is tested
+# through a copy of the script with the fixture saved as ele-event-codes.txt.
+copy_dec() {
+	COPY=$(mktemp -d "$TMP/dec.XXXXXX")
+	cp "$DEC" "$COPY/ele-event-decode.py"
+	cp "$1" "$COPY/ele-event-codes.txt"
+}
 check() {
 	RC=0
-	python3 "$DEC" --lock "$1" --codes "$2" --check-source "$3" >"$OUT" 2>&1 || RC=$?
+	copy_dec "$2"
+	python3 "$COPY/ele-event-decode.py" --lock "$1" --check-source "$3" >"$OUT" 2>&1 || RC=$?
+}
+run_codes() {
+	RC=0
+	copy_dec "$1"
+	shift
+	python3 "$COPY/ele-event-decode.py" --lock "$LOCK" "$@" >"$OUT" 2>&1 || RC=$?
 }
 
 check "$TMP/src.lock" "$TMP/codes.txt" "$SRC/ele_ahab.c"
@@ -401,11 +415,11 @@ expect_rc 2 check-with-lifecycle
 
 # A broken code-table file fails closed in decoding too.
 printf '%s\n' 'source commit x' 'ipc 0x01 MU RTD' >"$TMP/short.txt"
-run --codes "$TMP/short.txt" --lifecycle 0x10
+run_codes "$TMP/short.txt" --lifecycle 0x10
 expect_rc 2 codes-short
 expect_line 'missing' codes-short
 printf '%s\n' 'bogus 0x01 X' >"$TMP/bogus.txt"
-run --codes "$TMP/bogus.txt" --lifecycle 0x10
+run_codes "$TMP/bogus.txt" --lifecycle 0x10
 expect_rc 2 codes-bogus
 expect_line "unknown table 'bogus'" codes-bogus
 

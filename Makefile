@@ -361,10 +361,10 @@ integration-test-boot-container: ## The boot-container row end to end: ahab-sign
 	done
 	@echo "integration-test-boot-container: OK"
 
-# ELE_UBOOT_ARCHIVE and ELE_CODES reach the recipe through the environment.
-export ELE_UBOOT_ARCHIVE ELE_CODES
+# ELE_UBOOT_ARCHIVE reaches the recipe through the environment.
+export ELE_UBOOT_ARCHIVE
 
-ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt, or ELE_CODES=<file>) with ele_ahab.c at the U-Boot commit boot-container/inputs.lock pins: the pinned archive, SHA-256 checked, fetched once outside the checkout (ELE_UBOOT_ARCHIVE=<file>, default under ~/.cache/trusted-imx95); no board
+ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt) with ele_ahab.c at the U-Boot commit boot-container/inputs.lock pins: the pinned archive, SHA-256 checked, fetched once outside the checkout (ELE_UBOOT_ARCHIVE=<file>, default under ~/.cache/trusted-imx95); no board
 	@lock=boot-container/inputs.lock; \
 	commit=$$(sed -n 's/^uboot_commit=//p' "$$lock"); \
 	url=$$(sed -n 's/^uboot_archive_url=//p' "$$lock"); \
@@ -378,7 +378,7 @@ ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt,
 		curl -fsSL --proto '=https' -o "$$archive.part" "$$url" || { rm -f "$$archive.part"; echo "ele-event-codes-check: cannot fetch $$url"; exit 2; }; \
 		mv "$$archive.part" "$$archive"; \
 	fi; \
-	python3 -I scripts/ele-event-decode.py --lock "$$lock" --codes "$${ELE_CODES:-scripts/ele-event-codes.txt}" --check-source "$$archive"
+	python3 -I scripts/ele-event-decode.py --lock "$$lock" --check-source "$$archive"
 
 XKMS_BOARD_TESTS = $(sort $(wildcard test/xkms_*_test.sh test/xkmsd_*_test.sh test/board_rescue*_test.sh))
 

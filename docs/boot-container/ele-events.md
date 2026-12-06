@@ -41,7 +41,6 @@ the words form one run; with no words, the log is empty.
 |---|---|
 | `--log` | the console capture; serial noise, CR line ends and ANSI codes are ignored |
 | `--lock` | the lock whose `uboot_commit` the tables must match (default `boot-container/inputs.lock`) |
-| `--codes` | the code-table file (default `scripts/ele-event-codes.txt`) |
 | `--check-source` | compare the code tables with U-Boot's `ele_ahab.c` instead of decoding (see below) |
 | `--expect-none` | fail unless the last run reports no events; whether this is the pass criterion is proposed, pending owner approval (survey §8 Q4, Q5) |
 | `--lifecycle` | the life-cycle value; the event words follow as arguments, `-` among them reads words from standard input, and `--lifecycle -` reads the value then the words from standard input |
@@ -124,8 +123,8 @@ different, `2` the source or the table file cannot be read or parsed.
 `make ele-event-codes-check` downloads the archive the lock pins
 (`uboot_archive_url`) once, outside the checkout (`ELE_UBOOT_ARCHIVE`,
 default under `~/.cache/trusted-imx95`; a path inside the checkout is
-refused), then runs `--check-source` on it. `ELE_CODES=<file>` checks another
-table file. `make integration-test-boot-container` runs it last. It needs the
+refused), then runs `--check-source` on it against `scripts/ele-event-codes.txt`.
+`make integration-test-boot-container` runs it last. It needs the
 network the first time, so CI stages, which have none, do not run it. When
 the pin moves, the `source` lines and the rows move with it in one change, and
 this check shows the rows that differ.

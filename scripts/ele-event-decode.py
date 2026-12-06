@@ -400,8 +400,6 @@ def main(argv):
                         default=os.path.join(here, "..", "boot-container", "inputs.lock"),
                         help="lock file whose uboot_commit the tables must match "
                         "(default: boot-container/inputs.lock)")
-    parser.add_argument("--codes", default=CODES_FILE,
-                        help="the code-table file (default: scripts/ele-event-codes.txt)")
     parser.add_argument("--check-source", metavar="PATH",
                         help="diff the code tables with U-Boot's ele_ahab.c: the "
                         "file, a U-Boot tree, or the pinned .tar.gz (SHA-256 "
@@ -418,12 +416,12 @@ def main(argv):
                   file=sys.stderr)
             return 2
         try:
-            return check_source(args.codes, args.check_source, args.lock)
+            return check_source(CODES_FILE, args.check_source, args.lock)
         except InputError as err:
             print(f"ele-event-decode: {err}", file=sys.stderr)
             return 2
     try:
-        load_codes(args.codes)
+        load_codes(CODES_FILE)
     except InputError as err:
         print(f"ele-event-decode: {err}", file=sys.stderr)
         return 2
