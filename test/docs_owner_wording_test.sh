@@ -73,7 +73,7 @@ need docs/system-manager-config/architecture.md "No power-down of a mix whose en
 
 # Comments that carry an owner approval or decision.
 need platform-image/conf/local.conf.template "# The owner accepted NXP's EULA for this project's builds on 2026-11-24 (#14)."
-need platform-image/recipes-security/enclave-access/enclave-access.bb "for the xkmsd group (proposed, pending owner approval)\""
+need platform-image/recipes-security/enclave-access/enclave-access.bb "reserving the enclave node for xkmsd (proposed, pending owner approval)\""
 need secure-world/bsp.lock "PENDING OWNER APPROVAL: these are NXP's vendor defaults"
 need system-manager/ap-s-grants.txt "# Proposed, pending owner approval. Checked by"
 
