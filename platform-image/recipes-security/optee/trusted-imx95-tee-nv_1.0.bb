@@ -1,5 +1,5 @@
 SUMMARY = "Persistent storage and start-up of tee-supplicant for the fTPM NV (provisional)"
-# SPEC row ftpm, issue #140. Provisional, pending the owner's answers in
+# SPEC row ftpm, issue #378. Provisional, pending the owner's answers in
 # docs/ftpm/README.md. The fTPM's NV lives in OP-TEE's REE file system, which
 # tee-supplicant keeps under /data/tee. The root file system is read-only, so
 # /data is its own partition (platform-image/files/wic/trusted-imx95.wks.in, GPT name
