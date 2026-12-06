@@ -1,5 +1,6 @@
 # The debug root filesystem: the production image plus shells and debug tools.
-# Provisional default, pending the owner's answer on #14 (docs/platform-image/build.md). Not parsed or built yet: no bitbake run has used this file.
+# Provisional default, pending the owner's answer on #14 (docs/platform-image/build.md). Parsed and built by bitbake with the default
+# NV selection, reefs, with an earlier wks (docs/ftpm/build.md, "Image build").
 #
 # This image NEVER holds production keys: it is for bring-up on a development
 # board only, and nothing signed for production is ever put on it
@@ -20,7 +21,7 @@ IMAGE_FEATURES += "tools-debug package-management"
 # leaves out (bash, gdb, strace, imx-test).
 IMAGE_INSTALL:append = " bash gdb strace imx-test"
 
-# SPEC row ftpm, issue #140 (provisional; the fTPM design,
+# SPEC row ftpm, issue #378 (provisional; the fTPM design,
 # docs/ftpm/build.md): tpm2-tools to talk to /dev/tpmrm0 during
 # bring-up. Debug image only; the production image does not carry it.
 IMAGE_INSTALL:append = " tpm2-tools"
