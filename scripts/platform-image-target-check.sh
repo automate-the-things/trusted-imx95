@@ -365,8 +365,8 @@ echo \"WRITE_PERSIST=\$wp\"
 echo \"WRITE_VOLATILE=\$wv\"
 if [ -L \"\$P\" ] || [ ! -f \"\$P\" ]; then echo READ_PERSIST_REFUSED=1; else echo \"READ_PERSIST=\$(cat \"\$P\")\"; fi
 if [ \"\$wp\$wv\" != okok ]; then
-	if [ \"\$wp\" = ok ]; then rm -f \"\$P\"; fi
-	if [ \"\$wv\" = ok ]; then rm -f \"\$V\"; fi
+	rm -f \"\$P\" \"\$V\"
+	if [ -e \"\$P\" ] || [ -L \"\$P\" ] || [ -e \"\$V\" ] || [ -L \"\$V\" ]; then echo REMOVED=fail; else echo REMOVED=ok; fi
 fi"; then
 		# Whether a marker was made is unknown: the record keeps their names.
 		echo "  the record in $pfile is kept: it names the markers this write may have made; run --persist verify to remove them"
@@ -374,9 +374,14 @@ fi"; then
 		load "$ANS"
 		bid=${P[BOOT_ID]:-}
 		if ! is WRITE_PERSIST ok || ! is WRITE_VOLATILE ok; then
-			# The board removed what it made: nothing is left to clean up.
-			rm -f "$pfile"
+			# A failed create or write: the board removed both recorded names.
+			# The record goes only once it confirms neither is left.
 			bad "the markers could not be created new and read back (persistent $(shown "${P[WRITE_PERSIST]:-}"), volatile $(shown "${P[WRITE_VOLATILE]:-}")): an existing entry is refused, never written through"
+			if is REMOVED ok; then
+				rm -f "$pfile"
+			else
+				echo "  the record in $pfile is kept: the board did not confirm the markers are removed; run --persist verify to remove them"
+			fi
 		elif ! is READ_PERSIST "$pv"; then
 			[[ $bid =~ ^[0-9a-f-]+$ ]] && (umask 077 && record "$bid" >|"$pfile")
 			bad "the marker under /var/lib/xkms did not read back as written; the record in $pfile is kept: run --persist verify to remove the markers"
