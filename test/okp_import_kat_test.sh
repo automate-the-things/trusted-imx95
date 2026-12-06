@@ -32,7 +32,8 @@ check "every RFC vector matches" 0 \
 	"ok aes-key-unwrap-128-kek-128-data (RFC 3394 section 4.1)" \
 	"ok aes-key-unwrap-256-kek-256-data (RFC 3394 section 4.6)" \
 	"ok aes-cmac-example-1-empty (RFC 4493 section 4)" \
-	"ok aes-cmac-example-4-64-bytes (RFC 4493 section 4)"
+	"ok aes-cmac-example-4-64-bytes (RFC 4493 section 4)" \
+	"ok ecdh-p256-rfc5903-8-1 (RFC 5903 section 8.1)"
 if [[ $OUT == *FAIL* ]]; then fail "no vector fails" "$OUT"; else pass "no vector fails"; fi
 
 # flip INDEX OUT: a copy of the fixture holding only vector INDEX, with the
@@ -43,7 +44,7 @@ flip() {
 import json, sys
 doc = json.load(open(sys.argv[1]))
 v = doc["vectors"][int(sys.argv[2])]
-field = {"hkdf-sha256": "ikm", "aes-key-unwrap": "wrapped", "aes-cmac": "message"}[v["primitive"]]
+field = {"hkdf-sha256": "ikm", "aes-key-unwrap": "wrapped", "aes-cmac": "message", "ecdh-p256": "i"}[v["primitive"]]
 if not v[field]:
     field = "key"
 b = bytearray.fromhex(v[field])
@@ -55,7 +56,7 @@ print(v["name"])
 }
 
 n=$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["vectors"]))' "$vectors")
-if [ "$n" -lt 7 ]; then fail "fixture holds the seven vectors" "found $n"; fi
+if [ "$n" -lt 8 ]; then fail "fixture holds the eight vectors" "found $n"; fi
 i=0
 while [ "$i" -lt "$n" ]; do
 	name=$(flip "$i" "$TMP_ROOT/flip$i.json")
