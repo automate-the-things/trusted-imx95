@@ -199,6 +199,54 @@ LEAK "the manifest's commit" "$tmp/full.txt" "$tmp/man-mk.txt"
 { echo "go-xkms-commit: $MK"; echo "go-xkms-commit: $MK"; } >"$tmp/man-mk2.txt"
 LEAK "two manifest commits" "$tmp/full.txt" "$tmp/man-mk2.txt"
 
+# --- only the fields suite.sh writes ------------------------------------------
+R_EXTRA="note: hello" mkrec "$tmp/unknown.txt"
+NEG "an unknown field with a harmless value" "FAIL line 5 is not a permitted record field" "$tmp/unknown.txt"
+ok "an unknown field: nothing else fails" [ "$(grep -c '^FAIL' "$NEGLOG")" = 1 ]
+ok "a full record: every line is permitted" out_has "$tmp/full.log" "PASS every line is a permitted record field"
+R_EXTRA="functional: exit 0; SUMMARY soak: PASS checks=1 failed=0 critical=0" mkrec "$tmp/crossed.txt"
+NEG "a script line whose SUMMARY names another script" "FAIL line 5 is not a permitted record field" "$tmp/crossed.txt"
+
+# --- AES keys, made at run time, in every encoding ----------------------------
+# KEY <name> <record line with @K for the key> <key>: rejected, the key unshown
+KEY() {
+	local name=$1 line=${2//@K/$3} key=$3 log f
+	f=$tmp/key-$((FAILS))-$RANDOM.txt
+	R_EXTRA=$line mkrec "$f"
+	log=${f%.txt}.log
+	RC "$log" "$f"
+	ok "key: $name: rejected" [ "$RC" = 1 ]
+	ok "key: $name: says FAIL" out_has "$log" "SUMMARY record-check: FAIL"
+	ok "key: $name: the key is not in the output" out_lacks "$log" "$key"
+	KEYLOG=$log
+}
+for bytes in 16 24 32; do
+	raw=$tmp/key$bytes.bin
+	head -c "$bytes" /dev/urandom >"$raw"
+	std=$(base64 <"$raw" | tr -d '\n')
+	url=$(printf '%s' "$std" | tr '/+' '_-')
+	for form in std-padded std-unpadded url-padded url-unpadded hex; do
+		case $form in
+		std-padded) k=$std ;;
+		std-unpadded) k=${std%%=*} ;;
+		url-padded) k=$url ;;
+		url-unpadded) k=${url%%=*} ;;
+		hex) k=$(od -An -tx1 -v <"$raw" | tr -d ' \n') ;;
+		esac
+		KEY "AES-$((bytes * 8)) $form on a key: line" "key: @K" "$k"
+		ok "key: AES-$((bytes * 8)) $form on a key: line: not a permitted field" out_has "$KEYLOG" "FAIL line 5 is not a permitted record field"
+		ok "key: AES-$((bytes * 8)) $form on a key: line: named as key material" out_has "$KEYLOG" "FAIL line 5 holds a long"
+		KEY "AES-$((bytes * 8)) $form as an xkmsd-version: value" "xkmsd-version: @K" "$k"
+		ok "key: AES-$((bytes * 8)) $form as an xkmsd-version: value: named as key material" out_has "$KEYLOG" "FAIL line 5 holds a long"
+	done
+done
+# a key as the value of the other permitted fields
+k=$(head -c 16 /dev/urandom | base64 | tr -d '\n')
+KEY "a key as a start: value" "start: @K" "$k"
+KEY "a key as a go-xkms-commit: value" "go-xkms-commit: @K" "$k"
+KEY "a key as a verdict: value" "verdict: @K" "$k"
+KEY "a key after a script's SUMMARY" "soak: exit 0; SUMMARY soak: PASS checks=1 failed=0 critical=0 @K" "$k"
+
 # --- usage errors exit 2 ------------------------------------------------------
 RC "$tmp/u1.log"
 ok "usage: no record exits 2" [ "$RC" = 2 ]

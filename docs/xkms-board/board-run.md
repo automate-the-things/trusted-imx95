@@ -100,8 +100,9 @@ Then check the record on the host:
 PASS, every script of the suite's order passed, `diskfull` and `powerloss`
 ran (the destructive run), the soak itself spans at least the soak hours
 asked, the
-record's go-xkms commit equals the manifest's, and no line holds an address,
-a host name or key material. `--soak-hours` is the checker's own option
+record's go-xkms commit equals the manifest's, every line is one of the
+fields `suite.sh` writes (any other line fails by its number), and no line
+holds an address, a host name or key material. `--soak-hours` is the checker's own option
 (default 1, as `suite.sh`'s). The soak's length comes only from the record's
 `soak-start:` and `soak-end:` stamps, which `soak.sh` writes around its load
 and `suite.sh` copies into the record; they must lie inside the run's `start:`

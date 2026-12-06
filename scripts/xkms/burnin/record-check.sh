@@ -22,8 +22,13 @@ Passes only when the record
     default); the suite's total length never stands in for the soak's
   - names a 40-hex go-xkms-commit:, equal to the manifest's go-xkms-commit
     line when a manifest (xkmsd-build.sh's) is given
+  - has only lines of the forms suite.sh writes (suite:, start:, end:,
+    xkmsd-version:, go-xkms-commit:, the scripts' exit/SUMMARY, CRITICAL and
+    not-run lines, soak-start:, soak-end:, verdict:), each with its value's
+    shape; any other line fails
   - holds no IPv4 or IPv6 address, no user@host or dotted host name, no PEM
-    header and no long hex or base64 run (the commit aside)
+    header, no hex run of 32 or more and no base64 or base64url run of 22 or
+    more characters (a 16-byte key; the commit aside)
 --dry-run prints the checks it would make and reads no file.
 A failing check names the field and the line number, never the line's value.
 One line per check, then "SUMMARY record-check: PASS|FAIL".
@@ -71,6 +76,7 @@ if [ "$dry" = 1 ]; then
 	else
 		echo "plan: its go-xkms-commit is 40-hex (no manifest given)"
 	fi
+	echo "plan: every line is a field suite.sh writes, with its value's shape"
 	echo "plan: no line holds an address, a host name or key material"
 	exit 0
 fi
@@ -248,7 +254,46 @@ if [ -n "$manifest" ]; then
 	fi
 fi
 
+# --- every line is a field suite.sh writes ----------------------------------
+# an allow-list of the record's lines, suite.sh's forms (soak.sh's stamps
+# among them): a line of any other form fails by its number, never its text
+ts='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+sname="(${order[*]})"
+sname=${sname// /|}
+int='[0-9]+'
+f_suite_re='^suite: xkmsd burn-in$'
+f_stamp_re="^(start|end|soak-start|soak-end): $ts\$"
+f_version_re='^xkmsd-version: [A-Za-z0-9][A-Za-z0-9 ._:+/(),=-]{0,199}$'
+f_commit_re='^go-xkms-commit: ([0-9a-f]{40}|unknown)$'
+f_summary_re="^$sname: exit $int; SUMMARY $sname: (PASS|FAIL) checks=$int failed=$int critical=$int\$"
+f_nosum_re="^$sname: exit $int; (no SUMMARY line|its log could not be saved: the suite stops here)\$"
+f_crit_re="^$sname: CRITICAL: the suite stops here\$"
+f_notrun_re="^$sname: not run \\((no --destructive|stopped after the CRITICAL in $sname)\\)\$"
+f_verdict_re='^verdict: (PASS|FAIL|CRITICAL)$'
+permitted() {
+	local l=$1
+	if [[ $l =~ $f_summary_re ]]; then
+		# the SUMMARY names the script of its own line
+		[ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]
+		return
+	fi
+	[[ $l =~ $f_suite_re ]] || [[ $l =~ $f_stamp_re ]] || [[ $l =~ $f_version_re ]] ||
+		[[ $l =~ $f_commit_re ]] || [[ $l =~ $f_nosum_re ]] || [[ $l =~ $f_crit_re ]] ||
+		[[ $l =~ $f_notrun_re ]] || [[ $l =~ $f_verdict_re ]]
+}
+allowed=1
+n=0
+for l in "${lines[@]}"; do
+	n=$((n + 1))
+	if ! permitted "$l"; then
+		fail "line $n is not a permitted record field"
+		allowed=0
+	fi
+done
+[ "$allowed" = 0 ] || pass "every line is a permitted record field"
+
 # --- no address, host or key material ---------------------------------------
+# a second layer over the permitted values (xkmsd-version: is free text)
 v4_re='(^|[^0-9.])[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}($|[^0-9.])'
 v6c_re='[0-9A-Fa-f]{0,4}::[0-9A-Fa-f]{0,4}'
 v6f_re='[0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){7}'
@@ -258,7 +303,9 @@ user_re='[A-Za-z0-9._-]+@[A-Za-z0-9-]+'
 host_re='(^|[^A-Za-z0-9.-])[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}($|[^A-Za-z0-9.-])'
 pem_re='-----BEGIN|-----END'
 hexrun_re='[0-9A-Fa-f]{32,}'
-b64run_re='[A-Za-z0-9+/]{40,}'
+# a 16-byte key is 22 base64 characters unpadded, 24 padded; the standard
+# and the url alphabet (- and _) both
+b64run_re='[A-Za-z0-9+/_-]{22,}'
 clean=1
 n=0
 for l in "${lines[@]}"; do
