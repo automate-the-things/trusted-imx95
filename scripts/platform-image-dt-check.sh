@@ -39,7 +39,7 @@ die_usage() {
 	exit 2
 }
 
-deploy="" kconfig="" kconfig_only=0
+deploy="" deploy_set=0 kconfig="" kconfig_set=0 kconfig_only=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-h | --help)
@@ -48,14 +48,17 @@ while [ $# -gt 0 ]; do
 		;;
 	--kconfig | --kconfig-only)
 		[ $# -ge 2 ] || die_usage "$1 needs a file"
+		[ -n "$2" ] || die_usage "$1 needs a file, not an empty argument"
 		[ "$1" = --kconfig-only ] && kconfig_only=1
-		[ -z "$kconfig" ] || die_usage "give the kernel configuration once"
-		kconfig=$2
+		[ "$kconfig_set" = 0 ] || die_usage "give the kernel configuration once"
+		kconfig=$2 kconfig_set=1
 		shift 2
 		;;
 	-*) die_usage "unknown option $1" ;;
 	*)
-		[ -z "$deploy" ] || die_usage "give one deploy directory"
+		[ -n "$1" ] || die_usage "the deploy directory is an empty argument"
+		[ "$deploy_set" = 0 ] || die_usage "give one deploy directory"
+		deploy_set=1
 		deploy=$1
 		shift
 		;;
@@ -101,8 +104,14 @@ run_checker() {
 
 ndtb=0
 if [ "$kconfig_only" = 0 ]; then
-	for blob in "$deploy"/*.dtb; do
-		[ -e "$blob" ] || continue
+	# nullglob: no match yields no word, so every word is a matched entry;
+	# a dangling symlink matches and goes to the checkers like any blob, which
+	# report it as an input they cannot read (exit 2).
+	nullglob_was=$(shopt -p nullglob)
+	shopt -s nullglob
+	blobs=("$deploy"/*.dtb)
+	$nullglob_was
+	for blob in "${blobs[@]}"; do
 		ndtb=$((ndtb + 1))
 		run_checker "$blob dtb-secure-window" python3 "$WINDOW_CHK" --dtb "$blob" --require-coverage
 		run_checker "$blob dma-posture" python3 "$DMA_CHK" --dtb "$blob"
@@ -112,8 +121,14 @@ if [ "$kconfig_only" = 0 ]; then
 		[ "$worst" -ge 1 ] || worst=1
 	fi
 fi
-if [ -n "$kconfig" ]; then
+if [ "$kconfig_set" = 1 ]; then
 	run_checker "$kconfig dma-posture" python3 "$DMA_CHK" --kconfig "$kconfig"
+fi
+# A run that invoked no checker examined nothing: never a PASS. (No *.dtb in
+# DEPLOY_DIR is already a FAIL, exit 1, as documented above.)
+if [ "$runs" -eq 0 ] && [ "$worst" -eq 0 ]; then
+	echo "FAIL gate: no checker ran"
+	worst=2
 fi
 
 case "$worst" in
