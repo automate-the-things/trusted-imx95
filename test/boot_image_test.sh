@@ -605,4 +605,67 @@ printf '%s\n' "${pol/FUSE_VERSION_MIN=0/FUSE_VERSION_MIN=0}" >"$TMP_ROOT/fv0.pol
 run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/fv0.policy" "$BIM"
 check "negative (e) control: the same policy file with FUSE_VERSION_MIN 0 passes" 0 "policy: OK"
 
+# --- V1, O1, O2 (docs/plans/376.md slice 2) ---
+# Each container's SRK set and entries (image type/core from the flags, IMX95RM Rev. 7
+# §13.5 Tables 47-51 as docs/boot-container/dev-boot-workflow-survey.md §8 records them:
+# type 0x3 executable, 0x5 OEI, 0x6 ELE firmware; core 0x1 M33, 0x2 A55, 0xB M7), each
+# container's SRK table hash, and whether each entry's payload starts with its input.
+vo_out=$("$spsdk_venv/bin/python" -I - "$img_out/boot-image.bin" "$TMP_ROOT/in3" <<'PY'
+import sys
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.family import FamilyRevision
+d = open(sys.argv[1], "rb").read()
+img = AHABImage.parse(d, FamilyRevision("mimx9596", "b0"))
+names = [["ele.bin"], ["oei.bin", "m33_image.bin", "m7_image.bin", "spl.bin"], ["bl31.bin", "u-boot.bin", "tee.bin"]]
+lay = []
+for k, c in enumerate(img.ahab_containers):
+    lay.append("c%d:%d:%s" % (k, c.flags & 0xF, ",".join("%x/%x" % (i.flags & 0xF, (i.flags >> 4) & 0xF) for i in c.image_array)))
+    print("srk c%d %s" % (k, c.get_srk_hash().hex().lower()))
+    for j, i in enumerate(c.image_array):
+        name = names[k][j] if k < len(names) and j < len(names[k]) else "-"
+        try:
+            b = open(sys.argv[2] + "/" + name, "rb").read()
+        except OSError:
+            b = None
+        ok = b is not None and d[i.image_offset:i.image_offset + len(b)] == b
+        print("carries c%d/e%d %s: %s" % (k, j, name, "yes" if ok else "no"))
+print("layout: " + " ".join(lay) + ";")
+PY
+)
+vo_has() { [[ "$vo_out" == *"$1"* ]]; }
+expect "v1o1o2: V1 on the NXP set (ELE), O1 OEI/M33/M7/SPL and O2 three A55 entries on the OEM set" \
+	vo_has "layout: c0:1:6/6 c1:2:5/1,3/1,3/b,3/2 c2:2:3/2,3/2,3/2;"
+for spec in "0 0 ele.bin" "1 0 oei.bin" "1 1 m33_image.bin" "1 2 m7_image.bin" "1 3 spl.bin" \
+	"2 0 bl31.bin" "2 1 u-boot.bin" "2 2 tee.bin"; do
+	read -r ci ii nm <<<"$spec"
+	expect "v1o1o2: container $ci entry $ii carries $nm" vo_has "carries c$ci/e$ii $nm: yes"
+done
+for nm in oei.bin spl.bin; do
+	in_line=
+	while IFS= read -r l; do case "$l" in "$nm "*) in_line=$l ;; esac; done <"$TMP_ROOT/in3/inputs.txt"
+	expect "v1o1o2: $nm is collected as a STAND-IN (inputs.txt: '$in_line')" [ "${in_line#"$nm STAND-IN "}" != "$in_line" ]
+	expect "v1o1o2: the $nm stand-in is labelled" [ "$(dd if="$TMP_ROOT/in3/$nm" bs=9 count=1 2>/dev/null)" = "STAND-IN " ]
+done
+# V1 is not signed by the OEM SRK: its table hash is the policy's NXP_SRK_TABLE_HASH, not
+# SRK_TABLE_HASH (the OEM anchor), and the layout check refuses the OEM hash as V1's anchor.
+oem_srk= nxp_srk=
+while IFS='=' read -r k v; do
+	case $k in SRK_TABLE_HASH) oem_srk=${v,,} ;; NXP_SRK_TABLE_HASH) nxp_srk=${v,,} ;; esac
+done <"$TMP_ROOT/img.policy"
+expect "v1o1o2: the policy file carries two different SRK table hashes" [ -n "$oem_srk" -a -n "$nxp_srk" -a "$oem_srk" != "$nxp_srk" ]
+expect "v1o1o2: O1 and O2 are signed by the OEM SRK table" vo_has "srk c1 $oem_srk"
+expect "v1o1o2: O2 is signed by the OEM SRK table" vo_has "srk c2 $oem_srk"
+expect "v1o1o2: V1 is signed by the vendor SRK table" vo_has "srk c0 $nxp_srk"
+expect "v1o1o2: V1 is not signed by the OEM SRK table" eval '! vo_has "srk c0 $oem_srk"'
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$nxp_srk"
+check "v1o1o2: the image passes the layout check with both anchors" 0 "ok srk-hash c0/-" "ok loader-set c2/-" "rm-layout: OK, containers 3"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$oem_srk"
+check "v1o1o2: the OEM anchor never accepts V1" 1 "FAIL nxp-srk-hash -" "rm-layout: FAIL"
+# One manifest: no tracked file names the retired container manifest (the plan records the
+# change and is left as written).
+cm=container-manifest
+retired=$(cd "$ROOT" && git grep -l "$cm.yaml" -- . ':!docs/plans/' 2>/dev/null)
+expect "manifest: no tracked file names $cm.yaml (found: ${retired//$'\n'/ })" [ -z "$retired" ]
+expect "manifest: $cm.yaml is gone" [ ! -e "$ROOT/scripts/ahab/$cm.yaml" ]
+
 finish
