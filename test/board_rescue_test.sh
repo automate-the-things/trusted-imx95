@@ -36,6 +36,9 @@ sha() { local h; h=$(sha256sum "$1") && echo "${h%% *}"; }
 shabytes() { local h; h=$(head -c "$2" "$1" | sha256sum) && echo "${h%% *}"; }
 
 # --- fixtures ---------------------------------------------------------------
+# init's test switch: on a test host the handler never reboots and never drops
+# the page cache. Only rehearsal_reboots runs a handler without it.
+export RESCUE_TEST_HOST=1
 dev=$tmp/dev
 sys=$tmp/sys
 mkdir -p "$dev" "$sys/block/mmcblk0boot0" "$sys/block/mmcblk0boot1" "$tmp/bk" "$tmp/fakebin"
@@ -654,6 +657,330 @@ run_restore board "$tmp/bk" --manifest "$tmp/bk/manifest.bad" --cpio "$tmp/rescu
 ok "a manifest naming another device is refused" has "$OUT" "does not write"
 run_restore board
 ok "missing arguments exit 2" test "$RC" -eq 2
+
+# --- rehearsal (row 382, slice 4) -------------------------------------------
+# The listener above is an eMMC system: its device files stand in for the real
+# eMMC. A rehearsal command line (trailing token "rehearsal", inside the MAC)
+# must be refused there, and nothing written.
+rehearsal_emmc_refuses_token() {
+	local out before beforeb
+	reset_devs
+	before=$(sha "$dev/mmcblk0")
+	beforeb=$(sha "$dev/mmcblk0boot0")
+	out=$(rq "mode")
+	ok "rehearsal: an eMMC system answers mode with emmc" test "$out" = emmc
+	out=$(rq "write mmcblk0 $size0 $(sha "$dump0") rehearsal" "$dump0")
+	ok "rehearsal: an eMMC system refuses a rehearsal write" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	out=$(rq "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
+	ok "rehearsal: an eMMC system refuses a rehearsal boot write" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	out=$(rq "hash mmcblk0 100000 rehearsal")
+	ok "rehearsal: an eMMC system refuses a rehearsal hash" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	ok "rehearsal: the refused rehearsal commands wrote nothing" test "$(sha "$dev/mmcblk0")$(sha "$dev/mmcblk0boot0")" = "$before$beforeb"
+	ok "rehearsal: force_ro stayed 1 on the eMMC system" test "$(<"$sys/block/mmcblk0boot0/force_ro")$(<"$sys/block/mmcblk0boot1/force_ro")" = 11
+}
+rehearsal_emmc_refuses_token
+
+# rqp <port> <line> [payload file] [mode] [key file]: rq to another listener.
+rqp() {
+	local p=$1
+	shift
+	python3 -I "$tmp/client.py" "$p" "${4:-$bkey}" "$1" "${2:-}" "${3:-auth}"
+}
+# rsel <command line> <MemAvailable kB> <dir>: init's boot-time mode step
+# (select_mode, through init --select-mode) on plain files.
+rsel() {
+	printf '%s\n' "$1" >"$tmp/r.cmdline"
+	printf 'MemTotal: 99999999 kB\nMemFree: 1 kB\nMemAvailable: %s kB\n' "$2" >"$tmp/r.meminfo"
+	RESCUE_CMDLINE=$tmp/r.cmdline RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$3 sh "$init" --select-mode 2>>"$tmp/rsel.err"
+}
+# wait_portfile <file>: the port a listener wrote, once it is there.
+wait_portfile() {
+	local n=0
+	while [ ! -s "$1" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+	[ -s "$1" ] && cat "$1"
+}
+# devsums <dir>: the digests of the three device files in <dir>.
+devsums() { echo "$(sha "$1/mmcblk0") $(sha "$1/mmcblk0boot0") $(sha "$1/mmcblk0boot1")"; }
+rl_pid="" ol_pid="" rport="" oport=""
+rehearse=$tmp/rehearse
+trap '[ -z "$rl_pid" ] || kill "$rl_pid" 2>/dev/null; [ -z "$ol_pid" ] || kill "$ol_pid" 2>/dev/null; cleanup' EXIT
+
+rehearsal_select_mode() {
+	local out v
+	out=$(rsel "console=ttyLP0,115200 rescue.port=7777" 9999999 "$tmp/r-none")
+	ok "rehearsal: without rescue.rehearse the mode is emmc on /dev and /sys" test "$out" = "mode=emmc dev=/dev sys=/sys"
+	ok "rehearsal: without rescue.rehearse no RAM device is made" test ! -e "$tmp/r-none"
+	for v in rescue.rehearse rescue.rehearse= rescue.rehearse=3 rescue.rehearse=0,1 rescue.rehearse=3,0 rescue.rehearse=03,1 \
+		rescue.rehearse=1025,1 rescue.rehearse=3,65 rescue.rehearse=-3,1 rescue.rehearse=3,1,1 rescue.rehearse=x,1 \
+		rescue.rehearse=99999999999999999999,1; do
+		out=$(rsel "console=ttyLP0,115200 $v" 99999999 "$tmp/r-bad")
+		ok "rehearsal: $v leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	done
+	ok "rehearsal: a refused value makes no RAM device" test ! -e "$tmp/r-bad"
+	# 3 + 2 x 1 MiB and the 128 MiB headroom: 136192 KiB.
+	out=$(rsel "rescue.rehearse=3,1" 136191 "$tmp/r-mem")
+	ok "rehearsal: sizes above the free memory are refused" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	ok "rehearsal: the memory refusal makes no RAM device" test ! -e "$tmp/r-mem"
+	mkdir -p "$tmp/r-exists"
+	out=$(rsel "rescue.rehearse=3,1" 9999999 "$tmp/r-exists")
+	ok "rehearsal: an existing directory is refused" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	for v in /dev/rehearse /sys/rehearse rehearse; do
+		out=$(rsel "rescue.rehearse=3,1" 9999999 "$v")
+		ok "rehearsal: the directory $v is refused" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	done
+	out=$(rsel "console=ttyLP0,115200 rescue.rehearse=3,1 rescue.port=7777" 136192 "$rehearse")
+	ok "rehearsal: rescue.rehearse points the mode at RAM devices" test "$out" = "mode=rehearsal dev=$rehearse/dev sys=$rehearse/sys"
+	ok "rehearsal: the user stand-in has the asked size" test "$(wc -c <"$rehearse/dev/mmcblk0")" -eq 3145728
+	ok "rehearsal: the boot stand-ins have the asked size" test "$(wc -c <"$rehearse/dev/mmcblk0boot0") $(wc -c <"$rehearse/dev/mmcblk0boot1")" = "1048576 1048576"
+	ok "rehearsal: the stand-ins' force_ro start at 1" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")$(<"$rehearse/sys/block/mmcblk0boot1/force_ro")" = 11
+	ok "rehearsal: the three stand-ins and no RPMB stand-in" test "$(cd "$rehearse/dev" && echo *)" = "mmcblk0 mmcblk0boot0 mmcblk0boot1"
+	ok "rehearsal: no failed setup was silent" has "$(<"$tmp/rsel.err")" "rehearse: setup failed: every command is refused"
+}
+rehearsal_select_mode
+
+# A listener of the rehearsal system: the real handler on the RAM devices
+# select_mode made, with the mode main exports.
+RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR=$rehearse/dev RESCUE_SYS_DIR=$rehearse/sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/rport" 2>"$tmp/rlistener.err" &
+rl_pid=$!
+rport=$(wait_portfile "$tmp/rport") || { echo "FAIL the rehearsal listener did not start"; exit 1; }
+# A rescue system built before the mode command (an old initramfs): it checks
+# the command MAC, logs every command line, answers mode with "ERR unknown
+# command" and anything else with OK, as if it had written.
+cat >"$tmp/oldrescue.py" <<'EOS'
+import hashlib, os, socket, sys
+portfile, keyfile, log = sys.argv[1:4]
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(4)
+with open(portfile, "w") as f:
+    f.write(str(s.getsockname()[1]))
+while True:
+    c, _ = s.accept()
+    try:
+        f = c.makefile("rb")
+        nonce = sha(os.urandom(32))
+        c.sendall(f"nonce {nonce}\n".encode())
+        w = f.readline().decode().rstrip("\n").split(" ", 2)
+        key = open(keyfile).read().strip()
+        if len(w) == 3 and w[0] == "auth" and w[1] == sha(f"{key}:{nonce}:{w[2]}".encode()):
+            with open(log, "a") as o:
+                o.write(w[2] + "\n")
+            r = "ERR unknown command" if w[2] == "mode" else "OK"
+            c.sendall(f"reply {sha(f'{key}:{nonce}:b:1:{len(r)}:{r}'.encode())} {r}\n".encode())
+        else:
+            c.sendall(b"ERR auth refused\n")
+    except OSError:
+        pass
+    c.close()
+EOS
+: >"$tmp/oldrescue.log"
+python3 -I "$tmp/oldrescue.py" "$tmp/oport" "$bkey" "$tmp/oldrescue.log" 2>"$tmp/oldrescue.err" &
+ol_pid=$!
+oport=$(wait_portfile "$tmp/oport") || { echo "FAIL the old rescue stub did not start"; exit 1; }
+
+rehearsal_listener_needs_token() {
+	local out before
+	out=$(rqp "$rport" mode)
+	ok "rehearsal: a rehearsal system answers mode with rehearsal" test "$out" = rehearsal
+	before=$(devsums "$rehearse/dev")
+	out=$(rqp "$rport" "write mmcblk0 $size0 $(sha "$dump0")" "$dump0")
+	ok "rehearsal: a rehearsal system refuses a write without the token" test "$out" = "ERR refused: no rehearsal token on a rehearsal system"
+	out=$(rqp "$rport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0")" "$dumpb0")
+	ok "rehearsal: a rehearsal system refuses a boot write without the token" test "$out" = "ERR refused: no rehearsal token on a rehearsal system"
+	out=$(rqp "$rport" "hash mmcblk0 100000")
+	ok "rehearsal: a rehearsal system refuses a hash without the token" test "$out" = "ERR refused: no rehearsal token on a rehearsal system"
+	out=$(rqp "$rport" "hash mmcblk0 100000 rehearsals")
+	ok "rehearsal: a rehearsal system refuses a near-miss token" has "$out" "ERR"
+	ok "rehearsal: the refused commands wrote nothing" test "$(devsums "$rehearse/dev")" = "$before"
+	ok "rehearsal: the refused boot write left force_ro at 1" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")" = 1
+	before=$(devsums "$dev")
+	out=$(rqp "$rport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
+	ok "rehearsal: a rehearsal write with the token is OK" test "$out" = OK
+	ok "rehearsal: it went to the RAM device" test "$(shabytes "$rehearse/dev/mmcblk0boot0" "$sizeb")" = "$(sha "$dumpb0")"
+	ok "rehearsal: the RAM device's force_ro is 1 again" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")" = 1
+	out=$(rqp "$rport" "hash mmcblk0boot0 $sizeb rehearsal")
+	ok "rehearsal: a rehearsal hash with the token reads the RAM device" test "$out" = "$(sha "$dumpb0")"
+	ok "rehearsal: the stand-in real devices are untouched" test "$(devsums "$dev")" = "$before"
+}
+rehearsal_listener_needs_token
+
+# A rehearsal reboots like an eMMC system: only the test switch
+# (RESCUE_TEST_HOST, which this harness exports) skips the reboot, never the
+# device directory. A rehearsal listener without the switch, with a reboot
+# stub first on PATH, must run "reboot -f" after its OK.
+rehearsal_reboots() {
+	local out p pid
+	mkdir -p "$tmp/rbbin"
+	# shellcheck disable=SC2016 # the stub's own $*
+	printf '#!/bin/sh\necho "reboot $*" >>"$REBOOT_STUB_LOG"\n' >"$tmp/rbbin/reboot"
+	chmod +x "$tmp/rbbin/reboot"
+	rm -f "$tmp/rbport" "$tmp/reboot.called"
+	env -u RESCUE_TEST_HOST PATH="$tmp/rbbin:$PATH" REBOOT_STUB_LOG="$tmp/reboot.called" \
+		RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR="$rehearse/dev" RESCUE_SYS_DIR="$rehearse/sys" \
+		RESCUE_KEY_FILE="$bkey" RESCUE_TMP_DIR="$tmp/ram" python3 -I "$tmp/listener.py" "$init" "$tmp/rbport" 2>"$tmp/rblistener.err" &
+	pid=$!
+	p=$(wait_portfile "$tmp/rbport") || { kill "$pid" 2>/dev/null; fail "rehearsal: the no-switch listener did not start"; return; }
+	out=$(rqp "$p" reboot)
+	kill "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	ok "rehearsal: reboot answers OK" test "$out" = OK
+	ok "rehearsal: a rehearsal system runs reboot -f" test "$(cat "$tmp/reboot.called" 2>/dev/null)" = "reboot -f"
+	ok "rehearsal: a rehearsal system does not take the test path" lacks "$(<"$tmp/rblistener.err")" "test: not rebooting"
+}
+rehearsal_reboots
+
+rehearsal_backup_maker() {
+	local m out
+	PATH="$tmp/fakebin:$PATH" bash "$root/scripts/board-rescue/mk-rehearsal-backup.sh" "$tmp/rbk" >"$tmp/mk.out" 2>&1
+	ok "rehearsal: mk-rehearsal-backup.sh exits 0" test "$?" -eq 0
+	m=$(<"$tmp/rbk/manifest.txt")
+	ok "rehearsal: the manifest is marked" has "$m" $'\nrehearsal-only\n'
+	ok "rehearsal: the manifest names the three dumps" test "$(echo "$m" | while read -r d f _; do case $d in mmcblk0*) [ -f "$tmp/rbk/$f" ] && echo x ;; esac; done | wc -l)" -eq 3
+	ok "rehearsal: the dumps' sizes and digests are in the manifest" has "$m" "mmcblk0 mmcblk0.img.zst 2101248 $(sha "$tmp/rbk/mmcblk0.img")"
+	cp "$tmp/rbk/manifest.txt" "$tmp/rbk.manifest"
+	PATH="$tmp/fakebin:$PATH" bash "$root/scripts/board-rescue/mk-rehearsal-backup.sh" "$tmp/rbk" >"$tmp/mk.out" 2>&1
+	ok "rehearsal: mk-rehearsal-backup.sh refuses a directory that is not empty" test "$?" -ne 0
+	ok "rehearsal: the refused run left the manifest alone" cmp -s "$tmp/rbk/manifest.txt" "$tmp/rbk.manifest"
+	out=$(bash "$root/scripts/board-rescue/mk-rehearsal-backup.sh" 2>&1)
+	ok "rehearsal: mk-rehearsal-backup.sh without a directory prints its usage" has "$out" "usage:"
+}
+rehearsal_backup_maker
+
+rehearsal_end_to_end() {
+	local before writes0 d f b s
+	reset_devs
+	before=$(devsums "$dev")
+	writes0=$(logcount "rescue: write ")
+	: >"$FAKE_SSH_LOG"
+	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: restore.sh --rehearse exits 0" test "$RC" -eq 0
+	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1'"
+	ok "rehearsal: the mode was checked" has "$OUT" "rescue system mode: rehearsal"
+	ok "rehearsal: each write reported OK" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = OK ] && echo x; done | wc -l)" -eq 3
+	while read -r d f b s; do
+		case $d in mmcblk0*) ok "rehearsal: the RAM $d holds the rehearsal image" test "$(shabytes "$rehearse/dev/$d" "$b")" = "$s" ;; esac
+	done <"$tmp/rbk/manifest.txt"
+	ok "rehearsal: the RAM boot devices are read-only again" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")$(<"$rehearse/sys/block/mmcblk0boot1/force_ro")" = 11
+	ok "rehearsal: the stand-in real devices are byte-identical" test "$(devsums "$dev")" = "$before"
+	ok "rehearsal: the stand-in real force_ro stayed 1" test "$(<"$sys/block/mmcblk0boot0/force_ro")$(<"$sys/block/mmcblk0boot1/force_ro")" = 11
+	ok "rehearsal: the eMMC system saw no write" test "$(logcount "rescue: write ")" -eq "$writes0"
+	ok "rehearsal: the session key file is deleted at the end" test ! -e "$tmp/rbk/rescue-session.key"
+}
+rehearsal_end_to_end
+
+rehearsal_restore_refusals() {
+	local before rbefore writes0
+	reset_devs
+	before=$(devsums "$dev")
+	rbefore=$(devsums "$rehearse/dev")
+	writes0=$(logcount "rescue: write ")
+	RESCUE_PORT=$port run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: --rehearse against an eMMC system fails" test "$RC" -ne 0
+	ok "rehearsal: --rehearse names the eMMC mode" has "$OUT" "mode is 'emmc', not rehearsal"
+	ok "rehearsal: --rehearse against an eMMC system wrote nothing" test "$(devsums "$dev")" = "$before"
+	ok "rehearsal: --rehearse sent the eMMC system no write" test "$(logcount "rescue: write ")" -eq "$writes0"
+	rm -f "$tmp/rbk/rescue-session.key"
+	RESCUE_PORT=$oport run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: --rehearse against a rescue system without mode fails" test "$RC" -ne 0
+	ok "rehearsal: --rehearse names the unknown command" has "$OUT" "mode is 'ERR unknown command', not rehearsal"
+	ok "rehearsal: the rescue system without mode got only the mode command" test "$(<"$tmp/oldrescue.log")" = mode
+	rm -f "$tmp/rbk/rescue-session.key"
+	: >"$FAKE_SSH_LOG"
+	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: restore.sh refuses a marked manifest without --rehearse" has "$OUT" "use --rehearse"
+	ok "rehearsal: the refusal comes before the kexec (no ssh at all)" test ! -s "$FAKE_SSH_LOG"
+	RESCUE_PORT=$rport run_restore board "$tmp/bk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: --rehearse refuses an unmarked manifest" has "$OUT" "takes only a manifest marked by mk-rehearsal-backup.sh"
+	ok "rehearsal: that refusal comes before the kexec" test ! -s "$FAKE_SSH_LOG"
+	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --rehearse --no-kexec --ip 127.0.0.1/8
+	ok "rehearsal: --rehearse with --no-kexec is refused" has "$OUT" "--rehearse with --no-kexec is refused"
+	ok "rehearsal: the refused runs sent no ssh" test ! -s "$FAKE_SSH_LOG"
+	ok "rehearsal: the refused runs wrote no device" test "$(devsums "$dev") $(devsums "$rehearse/dev")" = "$before $rbefore"
+}
+rehearsal_restore_refusals
+
+# An on-path host without the key that turns a mode reply into the other one:
+# flip.py <port file> <board port> <state file> keeps the reply's MAC and
+# swaps "rehearsal" and "emmc", noting each swap in <state file>.
+cat >"$tmp/flip.py" <<'EOS'
+import socket, sys, threading
+portfile, bport, state = sys.argv[1:4]
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(4)
+with open(portfile, "w") as f:
+    f.write(str(s.getsockname()[1]))
+def up(c, b):
+    try:
+        while True:
+            d = c.recv(65536)
+            if not d:
+                break
+            b.sendall(d)
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+def down(c, b):
+    bf = b.makefile("rb")
+    try:
+        c.sendall(bf.readline())
+        r = bf.readline()
+        for a, z in ((b" rehearsal\n", b" emmc\n"), (b" emmc\n", b" rehearsal\n")):
+            if r.startswith(b"reply ") and r.endswith(a):
+                r = r[:-len(a)] + z
+                with open(state, "a") as o:
+                    o.write("flipped %s\n" % a.strip().decode())
+                break
+        c.sendall(r + bf.read())
+        c.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+while True:
+    c, _ = s.accept()
+    b = socket.create_connection(("127.0.0.1", int(bport)))
+    ts = [threading.Thread(target=up, args=(c, b)), threading.Thread(target=down, args=(c, b))]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    c.close()
+    b.close()
+EOS
+# with_flip <board port> <restore arguments...>: run_restore through flip.py.
+with_flip() {
+	local bport=$1 fp
+	shift
+	rm -f "$tmp/fport" "$tmp/flip.state"
+	python3 -I "$tmp/flip.py" "$tmp/fport" "$bport" "$tmp/flip.state" 2>>"$tmp/flip.err" &
+	proxy_pid=$!
+	fp=$(wait_portfile "$tmp/fport")
+	RESCUE_PORT=$fp run_restore "$@"
+	kill "$proxy_pid" 2>/dev/null
+	wait "$proxy_pid" 2>/dev/null
+	proxy_pid=""
+}
+
+rehearsal_forged_mode() {
+	local before rbefore
+	reset_devs
+	before=$(devsums "$dev")
+	rbefore=$(devsums "$rehearse/dev")
+	with_flip "$port" board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: the proxy turned emmc into rehearsal" has "$(<"$tmp/flip.state")" "flipped emmc"
+	ok "rehearsal: the forged rehearsal mode fails the run" test "$RC" -ne 0
+	ok "rehearsal: restore.sh saw the forged mode unauthenticated" has "$OUT" "mode is 'UNAUTHENTICATED"
+	ok "rehearsal: the forged rehearsal mode wrote nothing" test "$(devsums "$dev")" = "$before"
+	rm -f "$tmp/rbk/rescue-session.key"
+	with_flip "$rport" board "$tmp/bk" --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: the proxy turned rehearsal into emmc" has "$(<"$tmp/flip.state")" "flipped rehearsal"
+	ok "rehearsal: the forged emmc mode fails the run" test "$RC" -ne 0
+	ok "rehearsal: restore.sh saw the forged emmc unauthenticated" has "$OUT" "mode is 'UNAUTHENTICATED"
+	ok "rehearsal: the forged emmc mode wrote nothing" test "$(devsums "$dev") $(devsums "$rehearse/dev")" = "$before $rbefore"
+	rm -f "$tmp/bk/rescue-session.key"
+}
+rehearsal_forged_mode
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"
