@@ -283,4 +283,61 @@ check make-default-route-ram-log nonzero "FAIL stage root: no 'VFS: Mounted root
 run make -s -C "$ROOT" platform-image-bootlog-check OUT="$T/out"
 check make-no-log nonzero 'set LOG='
 
+# 11. LOG, OUT and ROUTE reach the checker as literal text, never as shell
+# source: a backtick, $(...), a double or a single quote in a value runs no
+# command, and the checker sees the path as it is. The would-be commands touch
+# a marker in the make directory (a name with no slash), removed afterwards.
+markers="bootlog-meta-bt bootlog-meta-ds bootlog-meta-out bootlog-meta-route bootlog-meta-q"
+for m in $markers; do rm -f "$ROOT/$m"; done
+no_markers() {
+	local m
+	for m in $markers; do
+		if [ -e "$ROOT/$m" ]; then
+			fail "$1" "the command in a value ran: $m exists"
+			rm -f "$ROOT/$m"
+			return 0
+		fi
+	done
+	pass "$1-no-command"
+}
+mkdir -p "$T/meta"
+bt_log="$T/meta/a\`touch bootlog-meta-bt\`b.log"
+cp "$T/media.log" "$bt_log"
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$bt_log" OUT="$T/out" ROUTE=media
+check make-meta-backtick 0 'PASS (route media)'
+no_markers make-meta-backtick
+: >"$T/meta/e\`touch bootlog-meta-bt\`.log"
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/meta/e\`touch bootlog-meta-bt\`.log" OUT="$T/out"
+check make-meta-backtick-literal 2 "log: $T/meta/e\`touch bootlog-meta-bt\`.log is empty"
+no_markers make-meta-backtick-literal
+# Make itself would expand a command-line dollar sign, so the target refuses
+# one before anything runs; the same path given through the environment is
+# passed on as it is.
+ds_log="$T/meta/d\$(touch bootlog-meta-ds)x.log"
+: >"$ds_log"
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$ds_log" OUT="$T/out"
+check make-meta-dollar-cmdline nonzero 'a command-line LOG holding a dollar sign is refused'
+no_markers make-meta-dollar-cmdline
+run env LOG="$ds_log" OUT="$T/out" make -s -C "$ROOT" platform-image-bootlog-check
+check make-meta-dollar-env 2 "log: $ds_log is empty"
+no_markers make-meta-dollar-env
+dq_log="$T/meta/q\"\`touch bootlog-meta-q\`\"x.log"
+: >"$dq_log"
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$dq_log" OUT="$T/out"
+check make-meta-double-quote 2 "log: $dq_log is empty"
+no_markers make-meta-double-quote
+sq_log="$T/meta/s'\`touch bootlog-meta-q\`'x.log"
+: >"$sq_log"
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$sq_log" OUT="$T/out"
+check make-meta-single-quote 2 "log: $sq_log is empty"
+no_markers make-meta-single-quote
+bt_out="$T/meta/o\`touch bootlog-meta-out\`ut"
+cp -R "$T/out" "$bt_out"
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/media.log" OUT="$bt_out"
+check make-meta-out 0 'PASS (route media)'
+no_markers make-meta-out
+run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/media.log" OUT="$T/out" ROUTE="media\`touch bootlog-meta-route\`"
+check make-meta-route 2
+no_markers make-meta-route
+
 finish
