@@ -171,8 +171,8 @@ else bad "no deny-list pass still fails the secret fixture"; fi
 
 # the doc says what it is
 d=$(<"$doc")
-if [[ $d == *"Status: proposed"* ]]; then ok "record-format.md says Status: proposed"
-else bad "record-format.md lacks 'Status: proposed'"; fi
+if [[ $d == *"Status: proposed, pending owner approval"* ]]; then ok "record-format.md says Status: proposed, pending owner approval"
+else bad "record-format.md lacks 'Status: proposed, pending owner approval'"; fi
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"
