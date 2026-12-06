@@ -3,7 +3,9 @@
 # first boot, once (docs/plans/378.md, slice 2). Run by trusted-imx95-ftpm-ek.service
 # after trusted-imx95-tpm.target; the recipe substitutes both values and has no default.
 #
-# HANDLE is a persistent handle, 0x81000000 to 0x81FFFFFF; ALG is rsa2048 or ecc256.
+# HANDLE is an owner persistent handle, 0x81000000 to 0x817FFFFF (TPM 2.0 Library
+# Part 2, persistent handle ranges): tpm2_createek persists with owner authorization,
+# and 0x81800000 to 0x81FFFFFF needs platform authorization. ALG is rsa2048 or ecc256.
 # Both are checked before any TPM command. The TPM device (/dev/tpmrm0) must exist.
 # If HANDLE already holds a key (tpm2_readpublic succeeds), nothing is written and the
 # exit status is 0. Otherwise tpm2_createek runs once, and the handle is read back.
@@ -25,8 +27,11 @@ handle=$1
 alg=$2
 
 case $handle in
-0x81[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
-*) die "handle '$handle' is not a persistent handle 0x81000000 to 0x81FFFFFF" ;;
+0x81[0-7][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+0x81[89a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
+	die "handle '$handle' is a platform persistent handle; tpm2_createek persists with owner authorization, use 0x81000000 to 0x817FFFFF"
+	;;
+*) die "handle '$handle' is not an owner persistent handle 0x81000000 to 0x817FFFFF" ;;
 esac
 case $alg in
 rsa2048 | ecc256) ;;

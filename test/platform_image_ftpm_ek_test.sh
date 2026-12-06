@@ -18,7 +18,7 @@ UNIT=$RDIR/trusted-imx95-ftpm-ek/trusted-imx95-ftpm-ek.service
 NAME=trusted-imx95-ftpm-ek
 # Test values only, passed as arguments: the recipe, script and unit carry no default.
 H1=0x8100$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
-H2=0x81ff$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
+H2=0x817f$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
 
 for f in "$REC" "$SCRIPT" "$UNIT"; do
 	expect "$(basename "$f") exists" test -f "$f"
@@ -59,6 +59,7 @@ printf '%s\n' '#!/bin/sh' \
 	'while [ $# -gt 0 ]; do case $1 in -c) h=$2; shift ;; -G) g=$2; shift ;; -u) u=$2; shift ;; esac; shift; done' \
 	'echo "$u" >"$FAKE_CALLS.pub"' \
 	'[ -z "${FAKE_CREATE_FAIL:-}" ] || exit 1' \
+	'case $h in 0x81[89a-fA-F]?????) echo "ERROR: EvictControl at $h needs platform authorization" >&2; exit 1 ;; esac' \
 	'while read -r k _a; do [ "$k" = "$h" ] && exit 1; done <"$FAKE_TPM"' \
 	'echo "$h $g" >>"$FAKE_TPM"' \
 	'[ -z "$u" ] || echo "public $h $g" >"$u"' >"$bin/tpm2_createek"
@@ -167,25 +168,41 @@ refuse() { # refuse NAME TEXT ARG...
 refuse "no arguments" usage
 refuse "one argument" usage "$H1"
 refuse "three arguments" usage "$H1" rsa2048 extra
-refuse "a transient handle" "not a persistent handle" 0x80000000 rsa2048
-refuse "an NV index" "not a persistent handle" 0x01c00002 rsa2048
-refuse "below the range" "not a persistent handle" 0x80ffffff rsa2048
-refuse "above the range" "not a persistent handle" 0x82000000 rsa2048
-refuse "a short handle" "not a persistent handle" 0x8100000 rsa2048
-refuse "a long handle" "not a persistent handle" 0x810000000 rsa2048
-refuse "a decimal handle" "not a persistent handle" 2164260864 rsa2048
-refuse "a non-hex handle" "not a persistent handle" 0x8100000g rsa2048
-refuse "an empty handle" "not a persistent handle" "" rsa2048
+refuse "a transient handle" "not an owner persistent handle" 0x80000000 rsa2048
+refuse "an NV index" "not an owner persistent handle" 0x01c00002 rsa2048
+refuse "below the range" "not an owner persistent handle" 0x80ffffff rsa2048
+refuse "above the range" "not an owner persistent handle" 0x82000000 rsa2048
+refuse "a short handle" "not an owner persistent handle" 0x8100000 rsa2048
+refuse "a long handle" "not an owner persistent handle" 0x810000000 rsa2048
+refuse "a decimal handle" "not an owner persistent handle" 2164260864 rsa2048
+refuse "a non-hex handle" "not an owner persistent handle" 0x8100000g rsa2048
+refuse "an empty handle" "not an owner persistent handle" "" rsa2048
 refuse "rsa3072" "not rsa2048 or ecc256" "$H1" rsa3072
 refuse "ecc384" "not rsa2048 or ecc256" "$H1" ecc384
 refuse "upper case" "not rsa2048 or ecc256" "$H1" RSA2048
 refuse "an empty algorithm" "not rsa2048 or ecc256" "$H1" ""
 fresh
 ek FTPM_EK_DEV="$TMP_ROOT/absent" -- 0x80000000 rsa2048
-check "a bad handle is refused before the device check" nonzero "not a persistent handle"
+check "a bad handle is refused before the device check" nonzero "not an owner persistent handle"
 fresh
-ek -- 0x81FFFFFF rsa2048
-check "upper-case hex digits are a handle" 0 "created the rsa2048 endorsement key at 0x81FFFFFF"
+ek -- 0x817FFFFF rsa2048
+check "the top owner handle, upper-case hex, is created" 0 "created the rsa2048 endorsement key at 0x817FFFFF"
+expect "the top owner handle: the key is at it" line "$FAKE_TPM" "0x817FFFFF rsa2048"
+
+# Platform persistent handles (0x81800000 to 0x81FFFFFF): tpm2_createek persists with
+# owner authorization, which a TPM refuses there, so they are refused before any command.
+refuse "the first platform handle" "is a platform persistent handle" 0x81800000 rsa2048
+refuse "a platform handle" "is a platform persistent handle" "0x81ff${H1#0x8100}" ecc256
+refuse "the top platform handle, upper case" "is a platform persistent handle" 0x81FFFFFF rsa2048
+# The double enforces the hierarchy boundary as a TPM does: an owner-authorized persist
+# into the platform range fails and leaves no key.
+fresh
+run env PATH="$bin:$PATH" tpm2_createek -c 0x81800000 -G rsa2048 -u "$TMP_ROOT/pub"
+check "the double refuses an owner persist at 0x81800000" nonzero "needs platform authorization"
+expect "the double: no key in the platform range" test "$(nkeys)" -eq 0
+run env PATH="$bin:$PATH" tpm2_createek -c 0x817FFFFF -G rsa2048 -u "$TMP_ROOT/pub"
+check "the double persists at 0x817FFFFF" 0
+expect "the double: the key at 0x817FFFFF" line "$FAKE_TPM" "0x817FFFFF rsa2048"
 
 # The script names no refused command and is POSIX sh.
 for c in tpm2_clear tpm2_evictcontrol tpm2_changeauth tpm2_nv; do
