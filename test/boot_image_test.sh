@@ -92,11 +92,11 @@ check "collect: an empty file is refused" nonzero "empty file"
 
 printf 'real m7 bytes' >"$TMP_ROOT/m7.bin"
 run env SM_OUT="$TMP_ROOT/no-sm" SW_OUT="$TMP_ROOT/no-sw" "$SCRIPT" --collect "$out" --m7 "$TMP_ROOT/m7.bin"
-check "collect: one real input, five stand-ins" 0 "System Manager: STAND-IN" "ELE firmware: STAND-IN"
+check "collect: one real input, seven stand-ins" 0 "System Manager: STAND-IN" "ELE firmware: STAND-IN"
 if [ "$(cat "$out/m7_image.bin")" = "real m7 bytes" ] &&
-	[ "$(wc -l <"$out/inputs.txt")" -eq 6 ] &&
+	[ "$(wc -l <"$out/inputs.txt")" -eq 8 ] &&
 	[[ "$(cat "$out/inputs.txt")" == *"m7_image.bin real $(sha256sum "$TMP_ROOT/m7.bin" | cut -d' ' -f1)"* ]] &&
-	[ "$(count_in "$out/inputs.txt" STAND-IN)" -eq 5 ]; then
+	[ "$(count_in "$out/inputs.txt" STAND-IN)" -eq 7 ]; then
 	pass "collect: inputs.txt names each source and digest"
 else
 	fail "collect: inputs.txt names each source and digest" "$(cat "$out/inputs.txt")"
@@ -235,14 +235,14 @@ run "$SCRIPT" --collect "$TMP_ROOT/in3"
 expect "image: stand-in inputs collected" [ -s "$TMP_ROOT/in3/inputs.txt" ]
 run "$BI" --inputs "$TMP_ROOT/in3" --out "$img_out" --policy-out "$TMP_ROOT/img.policy"
 check "image: assemble, verify every container, check the whole image, tamper payloads, headers, signature blocks" 0 \
-	"3 of 3 containers authenticate" "6 payloads equal their inputs" "policy: OK" \
-	"rm-layout: OK, containers 3, known deviations: a55-own-container(simplification) ele-core-6(unconfirmed) ele-oem-srk(simplification) m7-load-m7-view(unconfirmed) sig-align-4(unconfirmed)" \
+	"3 of 3 containers authenticate" "8 payloads equal their inputs" "policy: OK" \
+	"rm-layout: OK, containers 3, known deviations: ele-core-6(unconfirmed) m7-load-m7-view(unconfirmed) sig-align-4(unconfirmed)" \
 	"tamper: ele.bin" "tamper: m33_image.bin" "tamper: m7_image.bin" \
 	"tamper: bl31.bin" "tamper: u-boot.bin" "tamper: tee.bin" \
 	"tamper: container 0 header" "tamper: container 0 signature block" \
 	"tamper: container 1 header" "tamper: container 1 signature block" \
 	"tamper: container 2 header" "tamper: container 2 signature block" \
-	"STAND-IN payloads in this image: 6" "boot-image-test: OK"
+	"STAND-IN payloads in this image: 8" "boot-image-test: OK"
 expect "image: boot-image.bin and SHA256SUMS written" [ -s "$img_out/boot-image.bin" ] && [ -s "$img_out/SHA256SUMS" ]
 if (cd "$img_out" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
 	pass "image: SHA256SUMS verifies"
@@ -312,18 +312,19 @@ check "policy: the whole image passes against boot-image-manifest.yaml" 0 "polic
 # the policy file carries (nxpimage's hash file).
 RMC=$ROOT/scripts/ahab/rm-layout-check.py
 RMP=$ROOT/scripts/ahab/boot-image-rm-profile.txt
-rm_srk=
+rm_srk= rm_nsrk=
 while IFS='=' read -r k v; do
 	if [ "$k" = SRK_TABLE_HASH ]; then rm_srk=$v; fi
+	if [ "$k" = NXP_SRK_TABLE_HASH ]; then rm_nsrk=$v; fi
 done <"$TMP_ROOT/img.policy"
-run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$rm_srk"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$rm_srk" --nxp-srk-hash "$rm_nsrk"
 check "rm-layout: the written image passes boot-image-rm-profile.txt" 0 "rm-layout: OK, containers 3"
 while IFS= read -r l; do
 	[[ "$l" == deviation=m7-load-m7-view* ]] || echo "$l"
 done <"$RMP" >"$TMP_ROOT/rm-no-m7.profile"
-run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$TMP_ROOT/rm-no-m7.profile" --srk-hash "$rm_srk"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$TMP_ROOT/rm-no-m7.profile" --srk-hash "$rm_srk" --nxp-srk-hash "$rm_nsrk"
 check "rm-layout: the image fails a profile without m7-load-m7-view" 1 \
-	"FAIL deviation c1/e1: m7-load-m7-view (rule m7-tcm)" "rm-layout: FAIL (1)"
+	"FAIL deviation c1/e2: m7-load-m7-view (rule m7-tcm)" "rm-layout: FAIL (1)"
 man=$(<"$BIM")
 swapped=${man//ATF_/@@_}
 swapped=${swapped//TEE_/ATF_}
@@ -365,16 +366,17 @@ spsdk_venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
 mkdir -p "$TMP_ROOT/m7parse"
 run "$spsdk_venv/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$img_out/boot-image.bin" -o "$TMP_ROOT/m7parse"
 expect "m7: nxpimage ahab parse reads the full image" [ "$RC" -eq 0 -a -f "$TMP_ROOT/m7parse/parsed_config.yaml" ]
-# m7_field <key>: <key> of the second image of the second container in parsed_config.yaml
+# m7_field <key>: <key> of the third image of the second container in parsed_config.yaml
+# (V1 is parsed as a binary_container, O1 a container)
 m7_field() {
 	local l ci=-1 ii=-1
 	while IFS= read -r l; do
 		l=${l%$'\r'}
 		case "$l" in
-		"    container:"*) ci=$((ci + 1)); ii=-1 ;;
+		"    container:"* | "    binary_container:"*) ci=$((ci + 1)); ii=-1 ;;
 		*"image_path:"*) ii=$((ii + 1)) ;;
 		*"$1:"*)
-			if [ "$ci" -eq 1 ] && [ "$ii" -eq 1 ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
+			if [ "$ci" -eq 1 ] && [ "$ii" -eq 2 ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
 				l=${l#*"$1:"}; l=${l//[\'\" ]/}; echo "${l,,}"; return
 			fi ;;
 		esac
@@ -461,7 +463,7 @@ field() {
 	while IFS= read -r l; do
 		l=${l%$'\r'}
 		case "$l" in
-		"    container:"*) ci=$((ci + 1)); ii=-1 ;;
+		"    container:"* | "    binary_container:"*) ci=$((ci + 1)); ii=-1 ;;
 		*"image_path:"*) ii=$((ii + 1)) ;;
 		*"$3:"*)
 			if [ "$ci" -eq "$1" ] && [ "$ii" -eq "$2" ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
