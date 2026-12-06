@@ -48,6 +48,16 @@ case $s in
 			case $l in P=*) ln -s "$FAKE_PLANT_SYMLINK" "${l#P=}" ;; esac
 		done <<<"$s"
 	fi
+	# FAKE_KEEP_MARKERS=1: the board cannot remove the markers.
+	if [ "${FAKE_KEEP_MARKERS:-}" = 1 ]; then
+		from='rm -f' to=': rm -f'
+		s=${s//"$from"/"$to"}
+	fi
+	# FAKE_PERSIST_LOST=1: the script runs on the board, its answer is lost.
+	if [ "${FAKE_PERSIST_LOST:-}" = 1 ]; then
+		printf '%s\n' "$s" | sh -s >/dev/null
+		exit 255
+	fi
 	printf '%s\n' "$s" | sh -s
 	;;
 *"start --no-block"*) ans bounded ;;
@@ -230,16 +240,25 @@ if [[ $pv =~ ^[0-9a-f]{32}$ ]] && [ -f "$(marker volatile_name tmp)" ]; then pas
 log_check "pass: --persist write rebooted nothing" not_logged "reboot"
 first=$pv
 first_name=$(marker persist_name state)
+cp "$pfile" "$scratch/record.1"
 tc "$good" -- --persist write
-pv=$(cat "$(marker persist_name state)" 2>/dev/null)
-if [ "$pv" != "$first" ]; then pass "pass: each write makes a new marker value"; else fail "pass: each write makes a new marker value" "same value twice"; fi
-if [ "$(marker persist_name state)" != "$first_name" ]; then pass "pass: each write makes a new marker name"; else fail "pass: each write makes a new marker name" "same name twice"; fi
+check "fail: a second --persist write while one is recorded is refused" 1 \
+	"FAIL: a persist write is already recorded in $pfile: run --persist verify first"
+log_check "fail: the refused write ran nothing on the board" not_logged "REMOTE persist"
+if cmp -s "$pfile" "$scratch/record.1"; then pass "fail: the refused write leaves the first record as it was"; else fail "fail: the refused write leaves the first record as it was"; fi
+nstate=("$board/state/".??*) ntmp=("$board/tmp/".??*)
+if [ "${#nstate[@]}" -eq 1 ] && [ -e "${nstate[0]}" ] && [ "${#ntmp[@]}" -eq 1 ] && [ -e "${ntmp[0]}" ]; then pass "fail: the refused write made no new marker"; else fail "fail: the refused write made no new marker" "${nstate[*]} ${ntmp[*]}"; fi
 reboot_board
 pm=$(marker persist_name state)
 tc "$good" -- --persist verify
 check "pass: --persist verify after a reboot reads the marker back and removes it" 0 \
 	"ok   the /var/lib/xkms marker read back unchanged after a reboot, the /tmp marker is gone; both removed"
-if [ ! -e "$pm" ] && [ ! -e "$pfile" ]; then pass "pass: the marker and the host record are removed"; else fail "pass: the marker and the host record are removed"; fi
+if [ "$pm" = "$first_name" ] && [ ! -e "$pm" ] && [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/state")" ]; then pass "pass: the first write's marker and the host record are removed"; else fail "pass: the first write's marker and the host record are removed"; fi
+tc "$good" -- --persist write
+if [ "$(marker persist_name state)" != "$first_name" ] && [ "$(cat "$(marker persist_name state)" 2>/dev/null)" != "$first" ]; then pass "pass: each write makes a new marker name and value"; else fail "pass: each write makes a new marker name and value"; fi
+reboot_board
+tc "$good" -- --persist verify
+check "pass: a write after a verify is cleaned up by the next verify" 0 "both removed"
 
 # --- Usage --------------------------------------------------------------------
 : >"$scratch/ssh.log"
@@ -335,10 +354,42 @@ check "fail: a volatile marker that survives the reboot" 1 "FAIL: the marker in 
 if [ ! -e "$vm" ] && [ ! -e "$pm" ]; then pass "fail: the markers are removed even when verify fails"; else fail "fail: the markers are removed even when verify fails"; fi
 new_board
 tc "$good" -- --persist write
+pm=$(marker persist_name state) vm=$(marker volatile_name tmp)
 tc "$good" -- --persist verify
-check "fail: verify without a reboot" 1 "FAIL: the board did not reboot since the persist write"
+check "fail: verify without a reboot" 1 "FAIL: the board did not reboot since the persist write" "the markers are left in place"
+if [ -f "$pm" ] && [ -f "$vm" ] && [ -f "$pfile" ]; then pass "fail: without a reboot the markers and the record stay"; else fail "fail: without a reboot the markers and the record stay"; fi
+rm -f "$pfile"
 tc "$good" -- --persist verify
 check "fail: verify without a recorded write" 1 "FAIL: no persist write for board.invalid is recorded"
+# A failed verify keeps the record unchanged; a later verify retries and
+# cleans up.
+new_board
+tc "$good" -- --persist write
+cp "$pfile" "$scratch/record.1"
+pm=$(marker persist_name state)
+reboot_board
+tc "$good" FAKE_SSH_DOWN=1 -- --persist verify
+check "fail: verify with the board unreachable keeps the record" 1 "FAIL: cannot read the persist read-back over ssh" "the record in $pfile is kept"
+if cmp -s "$pfile" "$scratch/record.1" && [ -f "$pm" ]; then pass "fail: the unreachable verify leaves the record and the marker"; else fail "fail: the unreachable verify leaves the record and the marker"; fi
+tc "$good" PI_TARGET_HOST=other.invalid -- --persist verify
+check "fail: verify against another destination keeps the record" 1 "FAIL: the persist write recorded in $pfile is for board.invalid, not other.invalid"
+log_check "fail: verify against another destination ran nothing" not_logged "REMOTE persist"
+if cmp -s "$pfile" "$scratch/record.1"; then pass "fail: another destination leaves the record unchanged"; else fail "fail: another destination leaves the record unchanged"; fi
+tc "$good" FAKE_KEEP_MARKERS=1 -- --persist verify
+check "fail: a failed marker removal keeps the record" 1 "FAIL: the markers were not removed from the board" "the record in $pfile is kept"
+if cmp -s "$pfile" "$scratch/record.1" && [ -f "$pm" ]; then pass "fail: the failed removal leaves the record unchanged"; else fail "fail: the failed removal leaves the record unchanged"; fi
+tc "$good" -- --persist verify
+check "pass: a retried verify passes and removes the markers" 0 "both removed"
+if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/state")" ] && [ -z "$(ls -A "$board/tmp")" ]; then pass "pass: the retried verify removes the record and leaves no marker"; else fail "pass: the retried verify removes the record and leaves no marker"; fi
+# A write whose answer is lost keeps the reserved record, which names the
+# markers it may have made; verify then cleans up.
+new_board
+tc "$good" FAKE_PERSIST_LOST=1 -- --persist write
+check "fail: a write whose answer is lost keeps the record" 1 "FAIL: cannot read the persist write over ssh" "the record in $pfile is kept"
+if [ -f "$pfile" ] && [ -f "$(marker persist_name state)" ]; then pass "fail: the lost write's record names the marker it made"; else fail "fail: the lost write's record names the marker it made"; fi
+tc "$good" -- --persist verify
+check "fail: a record without a boot id cannot confirm a reboot" 1 "FAIL: the boot id at the persist write was not recorded"
+if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/state")" ] && [ -z "$(ls -A "$board/tmp")" ]; then pass "fail: that verify removes the markers, then the record"; else fail "fail: that verify removes the markers, then the record"; fi
 tc "$(variant pgate mounts 'OPTIONS="ro,relatime"' 'OPTIONS="rw,relatime"')" -- --persist write
 check "fail: --persist write does not run after a failed check" 1 "FAIL: the persist write did not run"
 log_check "fail: no marker was written after a failed check" not_logged "REMOTE persist"
