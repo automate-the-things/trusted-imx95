@@ -18,7 +18,9 @@
 #       "verify: FAILED" and exit 1.
 #
 # The build generates four ECDSA P-384 test SRKs in a mktemp -d directory
-# outside the clone, signs three OEM containers (boot-image.yaml), runs
+# outside the clone, refuses to sign when a key of the SRK table or its hash is
+# on scripts/ahab/srk-denylist.txt (the public test SRKs of okp-fixed-keys.py;
+# no override), signs three OEM containers (boot-image.yaml), runs
 # nxpimage ahab verify on the image and checks that each of the three
 # containers authenticates, that the payloads nxpimage ahab parse extracts are
 # the inputs byte for byte, runs scripts/ahab/policy-check.sh on the whole image
@@ -117,6 +119,21 @@ done
 
 "$nxpimage" --version 2>/dev/null
 cp "$here/boot-image.yaml" "$work/"
+# Before anything is signed: every container block sets fuse_version and
+# sw_version itself. nxpimage takes 0 for a missing one, which would put an
+# unintended anti-rollback version into a signed container.
+"$py" -I - "$work/boot-image.yaml" <<'PY' || die "boot-image.yaml: a container block lacks a version key, nothing signed"
+import sys, yaml
+conf = yaml.safe_load(open(sys.argv[1]))
+bad = 0
+for n, block in enumerate(conf.get("containers") or []):
+    c = (block or {}).get("container") or {}
+    for key in ("fuse_version", "sw_version"):
+        if key not in c:
+            print("boot-image.sh: container block %d of boot-image.yaml has no %s" % (n, key), file=sys.stderr)
+            bad = 1
+sys.exit(bad)
+PY
 for f in $PAYLOADS; do cp "$inputs/$f" "$work/$f"; done
 
 # Before anything is signed: every payload copied for signing must be the one
@@ -144,6 +161,12 @@ for i in 0 1 2 3; do
 		{ cat "$work/keygen.log" >&2; die "nxpcrypto key generate failed for srk$i"; }
 	[ -s "$work/srk$i.pub" ] || die "nxpcrypto wrote no srk$i.pub"
 done
+# Before anything is signed: no key of the SRK table and not the table hash may
+# be a public test SRK (scripts/ahab/srk-denylist.txt, the keys
+# okp-fixed-keys.py derives from a public label). There is no override.
+srk_hash=$(cd "$work" && "$py" -I "$here/srk-hash.py" boot-image.yaml) || die "srk-hash.py failed"
+"$py" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||
+	{ cat "$work/denylist.log" >&2; die "the SRK table holds a deny-listed public test SRK: nothing signed"; }
 
 (cd "$work" && "$nxpimage" ahab export -c boot-image.yaml) >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage ahab export failed"; }
@@ -219,6 +242,7 @@ lines = [
     "USED_SRK_ID=0",
     "SRK_REVOKE_MASK=0",
     "FUSE_VERSION_MIN=0",
+    "SW_VERSION_MIN=0",
 ]
 for name, k, j, src in entries:
     c = img.ahab_containers[k]
@@ -234,7 +258,7 @@ for name, k, j, src in entries:
     lines.append("%s_ENTRY_POINT=0x%x" % (name, entry))
 # policy-check.sh needs the vendor record too: the image has no nxp container,
 # so these keys are inert placeholders of the right shape, not a value for any device.
-lines += ["NXP_SRK_TABLE_HASH=00", "NXP_USED_SRK_ID=0", "NXP_SRK_REVOKE_MASK=0", "NXP_FUSE_VERSION=0"]
+lines += ["NXP_SRK_TABLE_HASH=00", "NXP_USED_SRK_ID=0", "NXP_SRK_REVOKE_MASK=0", "NXP_FUSE_VERSION=0", "NXP_SW_VERSION=0"]
 open(policy, "w").write("\n".join(lines) + "\n")
 out = []
 for k, c in enumerate(img.ahab_containers):
@@ -255,8 +279,8 @@ fi
 # 2c. The same image read byte by byte, without SPSDK, against the IMX95RM Rev. 7
 # container layout and the profile's named known deviations (rm-layout-check.py,
 # boot-image-rm-profile.txt; docs/boot-container/boot-image.md "Layout check"). The
-# expected SRK table hash is what srk-hash.py prints for this configuration.
-srk_hash=$(cd "$work" && "$py" -I "$here/srk-hash.py" boot-image.yaml) || die "srk-hash.py failed"
+# expected SRK table hash is what srk-hash.py printed for this configuration
+# before signing (the deny-list step).
 if ! python3 -I "$here/rm-layout-check.py" "$image" --profile "$here/boot-image-rm-profile.txt" \
 	--srk-hash "$srk_hash" >"$work/rm-layout.log" 2>&1; then
 	while IFS= read -r l; do [[ "$l" != FAIL* ]] || echo "$l" >&2; done <"$work/rm-layout.log"
