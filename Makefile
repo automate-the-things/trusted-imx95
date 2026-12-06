@@ -77,7 +77,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
-	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
+	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check
 
 help: ## List the targets
@@ -295,6 +295,9 @@ integration-test-platform-image: ## The platform-image row's checks: every test/
 
 platform-image-xkmsd-smoke: ## Fetch the go-xkms commit the xkmsd recipe pins, build it with the recipe's build script, start it on the development config dev/xkmsd-dev.yaml (temp dir), check ready and a clean stop, and check it fails closed on a read-only state dir (needs network, Go, gcc, libusb headers; XKMSD_SMOKE_CACHE keeps the checkout and Go caches)
 	@scripts/platform-image-xkmsd-smoke.sh
+
+platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; phases needing an unsealed node print SKIP (needs network, Go, gcc, libusb headers; not in integration-test-platform-image: red at the pinned commit, whose sealed node answers 503/Unimplemented where netface wants 401/403)
+	@scripts/platform-image-xkmsd-netface.sh
 
 platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_HOST=<ssh destination>, required, root): xkmsd.service active as xkmsd under its sandbox, state on the xkms-state mount, no start on a read-only state mount (stops the unit and remounts for a moment; not in CI, no default host)
 	@[ -n "$${XKMSD_TARGET_HOST:-}" ] || { echo "platform-image-xkmsd-target-check: set XKMSD_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
