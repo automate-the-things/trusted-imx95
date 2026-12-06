@@ -110,6 +110,28 @@ than assume what those lines set.
   open until the i.MX 95 port supplies a canary source (the closing value above; not slice 1 of
   docs/plans/377.md). `ENABLE_ASSERTIONS`, `HARDEN_SLS` and `SEPARATE_CODE_AND_RODATA`, which did not meet before #377,
   now come from the release set on the command line.
+
+### The build gate: make's own database
+
+The table above comes from the makefile resolver (`--tree`), which stays for reports. The build itself is judged from
+the values make resolved. `scripts/secure-world-build.sh` runs the BL31 make line a second time with `-p -n` in place
+of `-j` (the same arguments, the same `env -i` environment), which prints make's database and builds nothing, and
+judges it:
+
+```
+python3 scripts/tfa-posture-check.py --make-db <database> [--open NAME]...
+```
+
+`--make-db` reads the `# Variables` section of the database (a simple variable's printed value; a recursive one's
+`$(VAR)` and `${VAR}` expanded from the same section, any other expansion not met) and judges every item of the table
+with the same closing values. An item that meets its value prints `OK`, one that does not prints `FAIL`, and one named
+by `--open` prints `INFO open` in place of `FAIL`; an item the database lacks does not meet. The checker exits 0 when
+every item is met or open, 1 when an item is not met (the `FAIL` line names it) and 2 when the file is not a make
+database. Its last line, `tfa-posture: DEBUG=0 LOG_LEVEL=20 ... ENABLE_STACK_PROTECTOR=none(open)`, lists the judged
+values.
+
+The build passes `--open ENABLE_STACK_PROTECTOR`, the one open setting above, and no other. Any other setting not met
+stops the build before anything is published; on success the `tfa-posture:` line goes into `build-info.txt`.
 - **The built binary** (`make secure-world`, 2026-12-05, two clean builds byte-identical): `bl31.bin` is 50373
   bytes, SHA-256 `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba`. In `bl31.elf`, `__BL31_END__`
   is `0x8A225000`, below the `BL31_BASE` + `BL31_SIZE` limit `0x8A240000` (110592 bytes to spare), and
