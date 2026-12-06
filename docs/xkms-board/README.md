@@ -45,6 +45,18 @@ commit, the pinned and the actual Go version, the exact environment, the flags
 (with the `-X` version stamp: `git describe` of the commit, the full sha, the
 commit's own date) and the hashes.
 
+`scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one commit twice,
+into `repro-1/<commit>/` and `repro-2/<commit>/` under the output root. Each
+build has its own fresh checkout, its own empty `GOCACHE`, its own empty
+`GOPATH` (so its own module download cache) and its own Go home, all under
+`build/go-xkms/` as `gocache-repro-<n>`, `gopath-repro-<n>` and
+`home-repro-<n>`; the script removes all three before and after each build,
+also when a build fails. It exits 1 unless `xkmsd`, `xkmsctl` and, with
+`XKMSCTL_HOST=1`, `host/xkmsctl` are byte-identical between the two builds.
+`python3 scripts/xkmsd-build-check.py --repro <output root>` then checks the
+pair offline; see [build-check.md](build-check.md). A plain build keeps the
+shared `GOPATH` and `GOCACHE` above.
+
 ## Deploy
 
 Preflight, upload and hash check, stop, back up `/usr/local/bin/xkmsd`,
@@ -196,9 +208,12 @@ with the deploy script. Every upgrade goes through the deploy, so its backup
 and its restore on a failed health check cover every upgrade. `--dry-run`
 contacts nothing.
 
-`make integration-test-xkms-board` runs the host-side tests of this row in
-turn (the deploy and burn-in tools, the upgrade check, the rescue protocol),
-stops on the first failure and ends with `integration-test-xkms-board: OK`.
+`make integration-test-xkms-board` runs every host-side test of this row in
+turn: each `test/xkms_*_test.sh`, `test/xkmsd_*_test.sh` and
+`test/board_rescue*_test.sh` (the deploy and burn-in tools, the xkmsd build
+check, the upgrade check, the rescue protocol). It stops on the first failure,
+naming the test, fails when no test matches, and ends with
+`integration-test-xkms-board: OK`.
 The upgrade test uses a local bare repository, a stub ssh and stub build and
 deploy scripts. The burn-in run on the board is a separate step.
 
