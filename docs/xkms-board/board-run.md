@@ -98,11 +98,17 @@ Then check the record on the host:
 `manifest.txt` is the build manifest `xkmsd-build.sh` wrote with the binary
 (its `go-xkms-commit:` line). `record-check.sh` passes only when the verdict is
 PASS, every script of the suite's order passed, `diskfull` and `powerloss`
-ran (the destructive run), the run spans at least the soak hours asked, the
+ran (the destructive run), the soak itself spans at least the soak hours
+asked, the
 record's go-xkms commit equals the manifest's, and no line holds an address,
 a host name or key material. `--soak-hours` is the checker's own option
-(default 1, as `suite.sh`'s); the record holds no soak length of its own, so
-the checker reads the span from the record's `start:` and `end:` stamps.
+(default 1, as `suite.sh`'s). The soak's length comes only from the record's
+`soak-start:` and `soak-end:` stamps, which `soak.sh` writes around its load
+and `suite.sh` copies into the record; they must lie inside the run's `start:`
+and `end:`. A record without them is refused: the run's own span covers every
+script, not the soak. A failing check names the field and its line number,
+never the line's value, so checking a contaminated record does not copy its
+contents into a log.
 
 - Proves: every acknowledged write survives a restart, `kill -9`, a sysrq
   reboot, a full disk and concurrent clients; the record is checked.
