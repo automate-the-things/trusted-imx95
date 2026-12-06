@@ -19,6 +19,7 @@ GUARD=$ROOT/test/no_lifecycle_close_test.sh
 SAFE=(
 	'get-info|read-only enclave report'
 	'nxpele get-info|read-only enclave report'
+	'ele_client attest|read-only device attestation: a session only, no key store or life-cycle call'
 	'nxpele get-events|read-only enclave event log'
 	'nxpele --help|usage text only'
 	'nxpele read-common-fuse|read-only fuse read'
@@ -73,6 +74,10 @@ IGNORE=(
 
 KW='fuse|lifecycle|life-cycle|life_cycle|lc_|close|lock|commit|forward|signed-message|flash|erase|efuse'
 PRE='^(nxpele|nxpfuses|blhost|sdphost|sdpshost|uuu|fastboot|el2go|ahab_|ele_|hsm_)'
+# An environment binding, NAME="command args" or NAME='command args': the token is the
+# command it binds, with any leading directory of the command word dropped.
+BIND_DQ='^[A-Za-z_][A-Za-z0-9_]*="([^"]*)"$'
+BIND_SQ="^[A-Za-z_][A-Za-z0-9_]*='([^']*)'\$"
 
 # load_guard <text>: define PATTERNS, Q and scan_file from the guard's text up to its
 # first test line. The guard's fixtures are not run.
@@ -90,7 +95,7 @@ guard_head() {
 
 # tokens <file>: print "<line>\t<token>" for each candidate token.
 tokens() {
-	local f=$1 n=0 fence=0 mark="" prev=blank line lead rest t
+	local f=$1 n=0 fence=0 mark="" prev=blank line lead rest t w
 	while IFS= read -r line || [ -n "$line" ]; do
 		n=$((n + 1))
 		line=${line%$'\r'}
@@ -136,6 +141,12 @@ tokens() {
 			t=${t#"${t%%[![:space:]]*}"}
 			t=${t%"${t##*[![:space:]]}"}
 			[ -n "$t" ] || continue
+			if [[ $t =~ $BIND_DQ || $t =~ $BIND_SQ ]]; then
+				t=${BASH_REMATCH[1]}
+				w=${t%%[[:space:]]*}
+				[[ $w != */* ]] || t=${t#"${w%/*}/"}
+				[ -n "$t" ] || continue
+			fi
 			if [[ ${t,,} =~ $KW || ${t,,} =~ $PRE ]]; then
 				printf '%s\t%s\n' "$n" "$t"
 			fi
@@ -290,6 +301,18 @@ elif [[ $OUT == *"scratch.md:"*": nxpele read-quux-fuse"* ]]; then
 	pass "a new read-only spelling outside the table fails and is named"
 else
 	fail "a new spelling failed without naming document, line and token" "$OUT"
+fi
+
+# An environment binding is classified by the command it binds: an unlisted one fails.
+S2B=$SCRATCH/f2b
+copy_docs "$S2B"
+printf '%s\n' "Bind it: \`QUUX_CMD=\"<path>/ele_client frob-quux\"\`." >>"$S2B/lc/scratch.md"
+if OUT=$(check "$S2B/okp" "$S2B/lc"); then
+	fail "an unlisted command in an environment binding was not caught"
+elif [[ $OUT == *"scratch.md:"*": ele_client frob-quux"* ]]; then
+	pass "an unlisted command in an environment binding fails and is named"
+else
+	fail "the binding failed without naming the bound command" "$OUT"
 fi
 
 # A fenced line is a token as well.
