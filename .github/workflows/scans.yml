@@ -1,4 +1,7 @@
 # scans-template: v1.1.0 (customized) — the nightly security scan on main.
+# v1.1.1 (2026-12-04, ci-template v1.81): the reusable workflow's output
+# `issue` is the `security` issue this run opened or commented on (empty
+# when it wrote none); nightly.yml passes it to failure-issue.yml.
 # v1.1.0 (2026-12-03, Tenant Agent order 15:33Z; ci-template v1.80): every
 # security scan is off the pull request pipeline. This repository had no
 # scans.yml (ci.yml's image job carried `make security` and `trivy image`
@@ -23,8 +26,9 @@
 # lacks it. GITHUB_TOKEN only.
 # CUSTOMIZE (trusted-imx95): only the template's `security` and
 # `security-issue` jobs. This repository has no `make deps-bump`, so the
-# template's `scans` job (the bump and its ONE fix PR) is not taken; the
-# lint job's deps-check (the #144 carry) stays in ci.yml. `make security`
+# template's `scans` job (the bump and its ONE fix PR) is not taken. Its
+# `deps-check` job (#460) is ci.yml's former lint-job deps-check (the #144
+# carry), moved here by ruling 742 (1): it checks, it bumps nothing. `make security`
 # here is check-tracked-cst, secret-scan-tree and secret-scan-history
 # (Makefile), so the checkout takes full history. TOOLCHAIN_IMAGE comes
 # from `make -s toolchain-ref` alone (#19), as in ci.yml.
@@ -33,6 +37,11 @@ name: Scheduled Scans
 
 on:
   workflow_call:
+    # v1.1.1: the issue this run wrote, for failure-issue.yml.
+    outputs:
+      issue:
+        description: 'the security issue number this run wrote, empty when it wrote none'
+        value: ${{ jobs.security-issue.outputs.issue }}
   workflow_dispatch:
 
 permissions:
@@ -47,6 +56,88 @@ env:
   SECURITY_ISSUE_TITLE: 'Nightly security scan findings'
 
 jobs:
+  # #460 (ruling 742 (1), handbook sdlc.md: a deps, vulnerability or
+  # advisory check runs here, never in a PR or queue gate): the
+  # latest-release check that was ci.yml's lint-job carry (#144). Its
+  # answer follows upstream releases and the GitHub API, not the tree, so
+  # it runs on main's tree on nightly's schedule and on workflow_dispatch
+  # on main. The steps are the lint job's, unchanged: the toolchain image
+  # from the registry cache, rebuilt as a trusted run rebuilds it; the
+  # tools' latest releases fetched on the runner with the job's read-only
+  # token (no token enters the image, which reads the tags as data); then
+  # `make deps-check` in the image with the event on make's command line.
+  # A release it cannot read fails on a schedule or dispatch event
+  # (scripts/deps-check.sh), so a failure here is a red nightly run and
+  # nightly's failure issue, never a red PR or queue run.
+  deps-check:
+    name: Scheduled deps-check [tools, Alpine, PyPI, action pins]
+    if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read   # the toolchain image from ghcr.io
+    env:
+      CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
+      CI_CACHE_CLASS: main
+      CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      - name: Pull the toolchain image from the registry cache
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # packages: read
+        run: scripts/ci-image-cache.sh pull || true
+
+      # As ci.yml's lint job on a trusted run: with the pull's verified ID
+      # this builds nothing and records it; with none it builds the image.
+      - name: Build the toolchain image
+        run: |
+          ( umask 077; : > "$RUNNER_TEMP/gomodauth.env"
+            for v in GOPRIVATE; do
+              if [ -n "${!v:-}" ]; then printf '%s=%s\n' "$v" "${!v}" >> "$RUNNER_TEMP/gomodauth.env"; fi
+            done )
+          make docker-build-toolchain MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
+          rm -f "$RUNNER_TEMP/gomodauth.env"
+
+      - name: Name the toolchain image
+        run: |
+          if ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1; then
+            echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
+          else
+            echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"
+            exit 1
+          fi
+
+      - name: Fetch the tools' latest releases
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/deps-check.sh --fetch .deps-releases scripts/tool-pins.sh
+
+      - name: make deps-check
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        # The image inherits no runner variable: the event goes on make's
+        # command line (#178). No token enters the image.
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check DEPS_RELEASES_DIR=.deps-releases GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}"
+
+      - name: Tear down
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gomodauth.env"
+
   # The security scans that left the pull request pipeline, on main's tree
   # as it is. Each scan runs to the end and its output goes to a file;
   # `fired` names the ones that found something and `summary` carries the
@@ -164,6 +255,8 @@ jobs:
   security-issue:
     name: Nightly security issue
     needs: [security]
+    outputs:
+      issue: ${{ steps.security-issue.outputs.number }}   # v1.1.1
     if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -179,6 +272,7 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Open or comment on the security issue
+        id: security-issue
         run: |
           set -euo pipefail
           if [ "$RESULT" = success ] && [ -z "$FIRED" ]; then
@@ -207,3 +301,4 @@ jobs:
             jq -n --arg b "$body" '{body: $b}' | gh api "repos/$REPO/issues/$issue/comments" --input - >/dev/null
             echo "commented on #$issue"
           fi
+          echo "number=$issue" >> "$GITHUB_OUTPUT"   # v1.1.1

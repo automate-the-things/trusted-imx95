@@ -307,6 +307,42 @@ check "a container with no tee.bin entry is refused" nonzero "0 tee.bin entries"
 run bash "$sw" --lock "$good" --container "$TMP_ROOT/no-such-container.yaml" --check-lock
 check "a missing container description is refused" nonzero "cannot read the boot container description"
 
+# The atf entry (#377 slice 3): the SPSDK shorthand at SPSDK's default, or an
+# explicit bl31.bin entry whose load_address and entry_point equal BL31_BASE.
+# atf_ctr <name> <load> <entry>: a copy of $ctr whose atf shorthand is an
+# explicit entry at <load>/<entry>.
+atf_ctr() {
+	local o=$TMP_ROOT/ctr-atf-$1.yaml e
+	e="- image_path: bl31.bin
+          load_address: '$2'
+          entry_point: '$3'
+          image_type: executable
+          core_id: cortex-a55"
+	printf '%s\n' "${ctr_t/- atf: bl31.bin/$e}" >"$o"
+	echo "$o"
+}
+bl31_lock=$(sed -n 's/^BL31_BASE=//p' "$good")
+bl31_off=$(printf '0x%08X' $((bl31_lock + 0x1000)))
+atfmsg="differs from the boot container's bl31.bin"
+run bash "$sw" --lock "$good" --container "$(atf_ctr same "$bl31_lock" "$bl31_lock")" --check-lock
+check "a container with an explicit bl31.bin entry at BL31_BASE passes" 0 "OK"
+run bash "$sw" --lock "$good" --container "$(atf_ctr load "$bl31_off" "$bl31_lock")" --check-lock
+check "a container whose bl31.bin load address differs from BL31_BASE is refused, naming both" nonzero \
+	"$atfmsg" "BL31_BASE $bl31_lock" "load_address $bl31_off"
+run bash "$sw" --lock "$good" --container "$(atf_ctr entry "$bl31_lock" "$bl31_off")" --check-lock
+check "a container whose bl31.bin entry point alone differs from BL31_BASE is refused" nonzero \
+	"$atfmsg" "entry_point $bl31_off"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/}" >"$TMP_ROOT/ctr-noatf.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-noatf.yaml" --check-lock
+check "a container with no atf entry is refused" nonzero "0 atf (bl31.bin) entries"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/- atf: bl31.bin
+        - atf: bl31.bin}" >"$TMP_ROOT/ctr-twoatf.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-twoatf.yaml" --check-lock
+check "a container with two atf entries is refused" nonzero "2 atf (bl31.bin) entries"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/- atf: other.bin}" >"$TMP_ROOT/ctr-atfother.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-atfother.yaml" --check-lock
+check "an atf entry in a form the script does not read is refused" nonzero "in a form this script does not read"
+
 sm_grants=$ROOT/system-manager/ap-s-grants.txt
 f=$(lockcopy grantend edit_grantend)
 run bash "$sw" --lock "$f" --check-lock
@@ -421,6 +457,10 @@ fetch)
 			mkdir -p "$p/include"
 			{ for i in $(seq 62); do echo "# $i"; done; printf 'BL32_BASE\t\t?=\t0x8C000000\nBL32_SIZE ?= %s\n$(eval $(call add_define,BL32_BASE))\n' "${STUB_CITE_SIZE:-0x02000000}"; } >"$p/platform.mk"
 			{ for i in $(seq $((32 - ${STUB_CITE_SHIFT:-0}))); do echo "/* $i */"; done; printf '#define BL31_BASE\t\t\tU(0x8A200000)\n#define BL31_LIMIT\t\t\tU(0x8A240000)\n'; } >"$p/include/platform_def.h"
+		elif [ "${dir##*/}" = optee ]; then
+			# The flavour's register header the optee-board line reads.
+			mkdir -p "$dir/core/arch/arm/plat-imx/registers"
+			printf '#define UART1_BASE\t\t0x44380000\n' >"$dir/core/arch/arm/plat-imx/registers/imx95.h"
 		fi ;;
 	esac ;;
 checkout) ;;
@@ -449,7 +489,7 @@ args=("$@")
 # CFG_ENABLE_EMBEDDED_TESTS as mk/config.mk does, then STUB_CONF_SET
 # (NAME=value ...), which stands for a platform default that overrides them.
 conf_mk() {
-	local a emb= rpmb=n
+	local a emb= rpmb=n tzs= tzz=
 	mkdir -p "$1"
 	{
 		echo "# auto-generated TEE configuration file"
@@ -462,6 +502,16 @@ conf_mk() {
 		[ -z "$emb" ] || echo "CFG_TEE_CORE_EMBED_INTERNAL_TESTS=$emb"
 		# mk/config.mk: CFG_REE_FS_INTEGRITY_RPMB ?= $(CFG_RPMB_FS)
 		echo "CFG_REE_FS_INTEGRITY_RPMB=$rpmb"
+		# The mx95evk board values, the shared memory right after the TZDRAM
+		# window as plat-imx/conf.mk derives it, written as a sum.
+		echo "CFG_DDR_SIZE=0x80000000"
+		echo "CFG_UART_BASE=UART1_BASE"
+		for a in "${args[@]}"; do
+			[[ "$a" == CFG_TZDRAM_START=* ]] && tzs=${a#*=}
+			[[ "$a" == CFG_TZDRAM_SIZE=* ]] && tzz=${a#*=}
+		done
+		echo "CFG_SHMEM_START=($tzs + $tzz)"
+		echo "CFG_SHMEM_SIZE=0x00200000"
 		for a in ${STUB_CONF_SET:-}; do echo "$a"; done
 	} >"$1/conf.mk"
 }
@@ -651,6 +701,40 @@ conf_refused conf-rpmb-insecure rpmb CFG_INSECURE=y \
 	"CFG_INSECURE=y, the rpmb NV storage needs CFG_INSECURE=n"
 conf_refused conf-rpmb-noint rpmb CFG_REE_FS_INTEGRITY_RPMB=n \
 	"CFG_REE_FS_INTEGRITY_RPMB=n, the rpmb NV storage needs CFG_REE_FS_INTEGRITY_RPMB=y"
+
+# OP-TEE's effective window (#377 slice 3): conf.mk's TZDRAM is the lock's BL32
+# window, as numbers. The values come from the lock at run time.
+tz_base=$(sed -n 's/^BL32_BASE=//p' "$oklock")
+tz_size=$(sed -n 's/^BL32_SIZE=//p' "$oklock")
+tz_base_off=$(printf '0x%08X' $((tz_base + 0x200000)))
+tz_size_off=$(printf '0x%08X' $((tz_size - 0x200000)))
+conf_refused conf-tz-start reefs "CFG_TZDRAM_START=$tz_base_off" \
+	"CFG_TZDRAM_START=$tz_base_off differs from the lock's BL32_BASE $tz_base"
+conf_refused conf-tz-size reefs "CFG_TZDRAM_SIZE=$tz_size_off" \
+	"CFG_TZDRAM_SIZE=$tz_size_off differs from the lock's BL32_SIZE $tz_size"
+conf_refused conf-tz-unset reefs "CFG_TZDRAM_START=" \
+	"CFG_TZDRAM_START=<unset> is not a number"
+conf_refused conf-tz-word reefs "CFG_TZDRAM_SIZE=SZ_32M" \
+	"CFG_TZDRAM_SIZE=SZ_32M is not a number"
+fullrun conf-tz-dec "$oklock" STUB_CONF_SET="CFG_TZDRAM_START=$((tz_base)) CFG_TZDRAM_SIZE=$((tz_size))"
+check "a conf.mk giving the lock's window in decimal builds and publishes" 0 "secure-world-build: OK"
+
+# The optee-board line (#377 slice 3): conf.mk's DDR size, the console UART
+# base from the register header and the shared memory worked out from the sum.
+oplat=$(sed -n 's/^OPTEE_PLATFORM=//p' "$oklock")
+shm_end=$(printf '0x%08X-0x%08X' $((tz_base + tz_size)) $((tz_base + tz_size + 0x00200000 - 1)))
+board_line() { local l; while IFS= read -r l; do [[ "$l" == "optee-board: "* ]] && echo "$l"; done <"$1"; }
+expect "build-info records the board tee.bin was built for" [ "$(board_line "$TMP_ROOT/ok/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=0x80000000 console-uart=0x44380000 nsec-shm=$shm_end (console-uart from UART1_BASE in core/arch/arm/plat-imx/registers/imx95.h)" ]
+expect "build-info keeps the lock line check_sw_build reads" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" "lock: "
+fullrun board-num "$oklock" STUB_CONF_SET="CFG_UART_BASE=0x44380000 CFG_SHMEM_START=$((tz_base + tz_size))"
+check "a conf.mk giving the board values as plain numbers builds" 0 "secure-world-build: OK"
+expect "plain numbers: the line names conf.mk as the UART's source" [ "$(board_line "$TMP_ROOT/board-num/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=0x80000000 console-uart=0x44380000 nsec-shm=$shm_end (console-uart from conf.mk)" ]
+fullrun board-unread "$oklock" STUB_CONF_SET="CFG_DDR_SIZE= CFG_UART_BASE=UART9_BASE CFG_SHMEM_SIZE=SZ_2M"
+check "board values this script cannot read do not stop the build" 0 "secure-world-build: OK"
+expect "values this script cannot read are written as unread" [ "$(board_line "$TMP_ROOT/board-unread/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=unread console-uart=unread nsec-shm=unread (console-uart from UART9_BASE)" ]
 
 # The hardening set and the gate's flags are the platform image's
 # (TRUSTED_IMX95_OPTEE_HARDENING and TRUSTED_IMX95_OPTEE_CONF_REQUIRED of
@@ -962,6 +1046,87 @@ bl32_size=$(lock_value "$good" BL32_SIZE)
 tfa_log_ok() { tfa_call_ok "$mlog" "$TMP_ROOT/ok/work" "$tfa_plat"; }
 tfa_log_ok_with() { tfa_call_ok "$1" "$TMP_ROOT/ok/work" "$tfa_plat"; }
 tfa_log_bad() { ! tfa_log_ok_with "$1"; }
+
+# The TF-A release set (#377 slice 1) is TRUSTED_IMX95_TFA_RELEASE of
+# imx-atf-flags.inc, which the image's imx-atf bbappend requires as well: one
+# set, two readers. The script passes it on the BL31 make line, names it on the
+# build-info tfa: line, and stops when the inc is missing or a name repeats.
+tfa_inc=$ROOT/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
+# tfa_set_of <inc>: the quoted value of the TRUSTED_IMX95_TFA_RELEASE line.
+tfa_set_of() {
+	local l
+	[ -f "$1" ] || return 1
+	while IFS= read -r l || [ -n "$l" ]; do
+		if [[ "$l" == 'TRUSTED_IMX95_TFA_RELEASE = "'*'"' ]]; then
+			l=${l#*\"}
+			printf '%s\n' "${l%\"}"
+			return 0
+		fi
+	done <"$1"
+	return 1
+}
+tfa_set=$(tfa_set_of "$tfa_inc" || true)
+expect "imx-atf-flags.inc has a TF-A release set" test -n "$tfa_set"
+expect "the TF-A release set is the plan's" test "$tfa_set" = \
+	"DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0"
+# bl31_carries <log> <set>: every BL31 call carries the set, in order, once.
+bl31_carries() {
+	local l c=0
+	while IFS= read -r l; do
+		[[ "$l" == *"/src/tfa "* ]] || continue
+		c=$((c + 1))
+		[[ " $l " == *" $2 "* ]] || return 1
+		[[ "$l" != *" DEBUG="*" DEBUG="* ]] || return 1
+	done <<<"$1"
+	[ "$c" -eq 2 ]
+}
+expect "the BL31 make line carries the inc's TF-A release set" bl31_carries "$mlog" "$tfa_set"
+expect "build-info names the TF-A release set" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" "release: $tfa_set"
+# tfa_inc_run <name> <from> <to>: fullrun of a repository copy with from -> to
+# in imx-atf-flags.inc; an empty <from> removes the inc.
+tfa_inc_run() {
+	local n=$1 r=$TMP_ROOT/$1.repo l swsave=$sw inc
+	mkdir -p "$r"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$r/"
+	inc=$r/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
+	if [ -z "$2" ]; then
+		rm -f "$inc"
+	else
+		if [ ! -f "$inc" ]; then
+			RC=99 OUT="tfa_inc_run: no imx-atf-flags.inc"
+			return 0
+		fi
+		: >"$inc.new"
+		while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "${l//"$2"/"$3"}" >>"$inc.new"; done <"$inc"
+		if cmp -s "$inc" "$inc.new"; then
+			RC=99 OUT="tfa_inc_run: '$2' is not in imx-atf-flags.inc"
+			return 0
+		fi
+		mv "$inc.new" "$inc"
+	fi
+	sw=$r/scripts/secure-world-build.sh
+	fullrun "$n" "$oklock"
+	sw=$swsave
+}
+tfa_inc_run tfa-inc-missing '' ''
+check "the build dies when the TF-A inc is missing" nonzero "imx-atf-flags.inc: no such file"
+expect "a missing TF-A inc publishes nothing" nothing_published tfa-inc-missing
+tfa_inc_run tfa-inc-twice 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 LOG_LEVEL=40"'
+check "the build dies when a name appears twice in TRUSTED_IMX95_TFA_RELEASE" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE sets LOG_LEVEL twice"
+expect "a TF-A set with a repeated name publishes nothing" nothing_published tfa-inc-twice
+tfa_inc_run tfa-inc-debug 'DEBUG=0 ' 'DEBUG=1 '
+check "a TF-A set without DEBUG=0 fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE must carry DEBUG=0"
+expect "a TF-A set without DEBUG=0 publishes nothing" nothing_published tfa-inc-debug
+tfa_inc_run tfa-inc-plat 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 SPD=none"'
+check "a TF-A set that names SPD, which the lock and script set, fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE must not carry SPD"
+expect "a TF-A set that names SPD publishes nothing" nothing_published tfa-inc-plat
+tfa_inc_run tfa-inc-shape 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 X=a;b"'
+check "a TF-A set that is not NAME=value words fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE is not NAME=value words"
+expect "a malformed TF-A set publishes nothing" nothing_published tfa-inc-shape
 expect "the BL31 build is one make call per clean build: PLAT=$tfa_plat (from bsp.lock) SPD=opteed bl31, output under the build dir" tfa_log_ok
 bl31_line="-C $TMP_ROOT/ok/work/build-1/src/tfa -j1 BUILD_BASE=$TMP_ROOT/ok/work/build-1/build/tfa PLAT=$tfa_plat SPD=opteed BL32_BASE=$bl32_base BL32_SIZE=$bl32_size bl31"
 bl31_line2=${bl31_line//build-1/build-2}
@@ -1086,9 +1251,16 @@ expect "a wrong artefact hash publishes nothing" nothing_published badhash
 # optee-ftpm-flags.inc and the FTPM_TA_STORAGE_ID lines of the fTPM recipe,
 # which the script reads its OP-TEE storage flags and TA storage ID from, and
 # the inc's TRUSTED_IMX95_OPTEE_HARDENING line, its hardening set.
-# optee_config_digest [lock [script [inc [recipe]]]]: defaults to the committed files.
+# The TF-A release set (TRUSTED_IMX95_TFA_RELEASE of imx-atf-flags.inc, #377)
+# is part of it as well: the BL31 make line takes it.
+# optee_config_digest [lock [script [inc [recipe [tfa-inc]]]]]: defaults to the committed files.
 optee_config_digest() {
-	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} l on=0 acc=
+	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} ti=${5:-$tfa_inc} l on=0 acc=
+	if [ -f "$ti" ]; then
+		while IFS= read -r l || [ -n "$l" ]; do
+			[[ "$l" == "TRUSTED_IMX95_TFA_RELEASE "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
+		done <"$ti"
+	fi
 	while IFS= read -r l || [ -n "$l" ]; do
 		[[ "$l" == TRUSTED_IMX95_FTPM_NV* || "$l" == "TRUSTED_IMX95_OPTEE_HARDENING "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
 	done <"$inc"
@@ -1164,6 +1336,9 @@ dg_hard=$(edited_copy hard.inc "$nv_inc" 'CFG_CORE_ASLR=y CFG_CORE_STACK' 'CFG_C
 expect "a changed hardening set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_hard"
 dg_bb=$(edited_copy ftpm.bb "$nv_bb" '[reefs] = "TEE_STORAGE_PRIVATE_REE"' '[reefs] = "TEE_STORAGE_PRIVATE_RPMB"')
 expect "a changed fTPM storage ID in the recipe fails the digest guard" not_tied_with "$good" "$sw" "$nv_inc" "$dg_bb"
+dg_tfa=$(edited_copy tfa.inc "$tfa_inc" 'LOG_LEVEL=20' 'LOG_LEVEL=40' || true)
+expect "a changed TF-A release set in imx-atf-flags.inc fails the digest guard" \
+	not_tied_with "$good" "$sw" "$nv_inc" "$nv_bb" "${dg_tfa:-$tfa_inc}"
 
 # --- build.md's pin rows follow bsp.lock ----------------------------------------
 # The pin table of build.md states each source's repository and commit as prose.

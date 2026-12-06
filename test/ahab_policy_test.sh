@@ -167,7 +167,7 @@ from spsdk.utils.family import FamilyRevision
 d = open(sys.argv[1], "rb").read()
 o = AHABImage.find_offset_of_ahab(d, True)
 c = AHABImage.parse(d[o:], FamilyRevision("mimx9596", "b0")).ahab_containers[0]
-print(c.signature_block.srk_assets.compute_srk_hash().hex().upper(), int(str(c.flag_used_srk_id), 0), int(str(c.flag_srk_revoke_mask), 0), int(str(c.fuse_version), 0))
+print(c.signature_block.srk_assets.compute_srk_hash().hex().upper(), int(str(c.flag_used_srk_id), 0), int(str(c.flag_srk_revoke_mask), 0), int(str(c.fuse_version), 0), int(str(c.sw_version), 0))
 ' "$1"
 }
 read -r A55_SHA A55_LOAD _ <<<"$(imgrec "$bin")"
@@ -175,7 +175,7 @@ M7_SHA=$A55_SHA M7_LOAD=0x00000000 M7_ENTRY=0x303C0000
 mkman "$TMP_ROOT/single.yaml" a55
 
 # mkpol <file> <hash> <id> <mask> <min>: a complete policy file with a placeholder vendor record unless a test sets it.
-VREC=(NXP_SRK_TABLE_HASH=00 NXP_USED_SRK_ID=0 NXP_SRK_REVOKE_MASK=0 NXP_FUSE_VERSION=0)
+VREC=(NXP_SRK_TABLE_HASH=00 NXP_USED_SRK_ID=0 NXP_SRK_REVOKE_MASK=0 NXP_FUSE_VERSION=0 NXP_SW_VERSION=0)
 mkpol() {
 	{
 		echo "# test policy, written from the container's own values"
@@ -184,6 +184,7 @@ mkpol() {
 		echo "USED_SRK_ID=$3"
 		echo "SRK_REVOKE_MASK=$4"
 		echo "FUSE_VERSION_MIN=$5"
+		echo "SW_VERSION_MIN=${6:-0}"
 		printf '%s\n' "${VREC[@]}"
 	} >"$1"
 }
@@ -347,7 +348,7 @@ ymlc() {
 	echo "      used_srk_id: 0"
 	echo "      srk_revoke_mask: '0x00'"
 	echo "      fuse_version: $1"
-	echo "      sw_version: 0"
+	echo "      sw_version: ${7:-0}"
 	echo "      signer: type=file;file_path=srk$2.pem"
 	echo "      images:"
 	echo "        - image_path: ${5:-payload.bin}"
@@ -368,7 +369,7 @@ ymlc() {
 # mkbin_export <name> <container spec>...: the nxpimage export itself, into
 # $pki/<name>.d (its log in $pki/<name>.log).
 mkbin_export() {
-	local name=$1 spec sf sb ss sk sp sl
+	local name=$1 spec sf sb ss sk sp sl sv
 	shift
 	mkdir "$pki/$name.d"
 	cp "$pki"/*.pem "$pki"/payload.bin "$pki"/payload2.bin "$pki/$name.d/"
@@ -380,8 +381,8 @@ mkbin_export() {
 		echo "output: $name.bin"
 		echo "containers:"
 		for spec in "$@"; do
-			IFS=: read -r sf sb ss sk sp sl <<<"$spec"
-			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}"
+			IFS=: read -r sf sb ss sk sp sl sv <<<"$spec"
+			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}" "${sv:-0}"
 		done
 	} >"$pki/$name.d/c.yaml"
 	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1
@@ -422,6 +423,8 @@ mkbin_start f3 3:0
 mkbin_start two-ok 3:0 3:0
 mkbin_start two-srk 3:0 3:4
 mkbin_start two-fuse 3:0 1:0
+mkbin_start sw5 0:0:oem:a55:::5
+mkbin_start two-sw 0:0:oem:a55:::5 0:0:oem:a55:::2
 mkbin_start oem-none 0:0 0:0:none
 mkbin_start full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55
 mkbin_start subst 0:4:nxp:a55 0:0:oem:m7:payload2.bin 0:0:oem:a55
@@ -469,6 +472,37 @@ if mkbin two-fuse 3:0 1:0; then
 	check "a compliant first container and a second with fuse_version below the floor fails" 1 \
 		"policy: fuse_version [container 1] MISMATCH (container 1, policy >= 3)" "policy: FAILED"
 fi
+# SW_VERSION_MIN: a floor on the AHAB sw_version of every OEM container.
+if mkbin sw5 0:0:oem:a55:::5; then
+	h=$(<"$pki/sw5.hash")
+	mkpol "$pki/sw5-6.policy" "$h" 0 0 0 6
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-6.policy"
+	check "a container with sw_version 5 is rejected at SW_VERSION_MIN 6" 1 "policy: sw_version MISMATCH (container 5, policy >= 6)" "policy: FAILED"
+	mkpol "$pki/sw5-5.policy" "$h" 0 0 0 5
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-5.policy"
+	check "a container with sw_version 5 is accepted at SW_VERSION_MIN 5" 0 "policy: fuse_version OK" "policy: sw_version OK" "policy: OK"
+	mkpol "$pki/sw5-1.policy" "$h" 0 0 0 1
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-1.policy"
+	check "a container with sw_version 5 is accepted at SW_VERSION_MIN 1" 0 "policy: sw_version OK" "policy: OK"
+	while IFS= read -r l; do
+		case "$l" in SW_VERSION_MIN=*) ;; *) printf '%s\n' "$l" ;; esac
+	done <"$pki/sw5-5.policy" >"$pki/sw5-none.policy"
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-none.policy"
+	check "a policy without SW_VERSION_MIN fails" 1 "missing policy key: SW_VERSION_MIN" "policy: FAILED"
+	mkpol "$pki/sw5-big.policy" "$h" 0 0 0 65536
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-big.policy"
+	check "SW_VERSION_MIN=65536 is a policy error" 1 "policy-check: SW_VERSION_MIN is not an integer in 0..65535" "policy: FAILED"
+	mkpol "$pki/sw5-max.policy" "$h" 0 0 0 65535
+	run "$POLICY" "$pki/sw5.bin" "$pki/sw5-max.policy"
+	check "SW_VERSION_MIN=65535 is accepted and compared" 1 "policy: sw_version MISMATCH (container 5, policy >= 65535)" "policy: FAILED"
+fi
+if mkbin two-sw 0:0:oem:a55:::5 0:0:oem:a55:::2; then
+	h=$(<"$pki/two-sw.hash")
+	mkpol "$pki/two-sw.policy" "$h" 0 0 0 5
+	run env PC_MANIFEST="$pki/two.yaml" "$POLICY" "$pki/two-sw.bin" "$pki/two-sw.policy"
+	check "a compliant first container and a second with sw_version below the floor fails" 1 \
+		"policy: sw_version [container 0] OK" "policy: sw_version [container 1] MISMATCH (container 2, policy >= 5)" "policy: FAILED"
+fi
 # An unsigned container (srk_set none) fails.
 if mkbin oem-none 0:0 0:0:none; then
 	h=$(<"$pki/oem-none.hash")
@@ -503,11 +537,11 @@ mixpol() {
 	local rec
 	if [ -n "${4:-}" ]; then
 		read -r -a rec <<<"$(nxprec "$pki/$4.bin")"
-		VREC=("NXP_SRK_TABLE_HASH=${rec[0]}" "NXP_USED_SRK_ID=${rec[1]}" "NXP_SRK_REVOKE_MASK=${rec[2]}" "NXP_FUSE_VERSION=${rec[3]}")
+		VREC=("NXP_SRK_TABLE_HASH=${rec[0]}" "NXP_USED_SRK_ID=${rec[1]}" "NXP_SRK_REVOKE_MASK=${rec[2]}" "NXP_FUSE_VERSION=${rec[3]}" "NXP_SW_VERSION=${rec[4]}")
 	fi
 	mkpol "$1" "$2" 0 0 0
 	echo "NXP_CONTAINER_SHA256=$3" >>"$1"
-	VREC=(NXP_SRK_TABLE_HASH=00 NXP_USED_SRK_ID=0 NXP_SRK_REVOKE_MASK=0 NXP_FUSE_VERSION=0)
+	VREC=(NXP_SRK_TABLE_HASH=00 NXP_USED_SRK_ID=0 NXP_SRK_REVOKE_MASK=0 NXP_FUSE_VERSION=0 NXP_SW_VERSION=0)
 }
 # dropkey <src> <dst> <KEY>: <src> without the line for KEY.
 dropkey() {
@@ -536,9 +570,14 @@ if mkbin full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55 && nxpdigest full && dg=$DG; th
 	run "$REAL" "$pki/full.bin" "$pki/full-vid.policy" "$pki/mix.yaml"
 	check "a vendor record is compared against the nxp container only" 1 "policy: nxp_used_srk_id [container 0] MISMATCH" "policy: FAILED"
 	run "$REAL" "$pki/full.bin" "$pki/full.policy" "$pki/mix.yaml"
-	check "a complete matching vendor record passes" 0 "policy: nxp_srk_table_hash [container 0] OK" "policy: nxp_used_srk_id [container 0] OK" "policy: nxp_srk_revoke_mask [container 0] OK" "policy: nxp_fuse_version [container 0] OK" "policy: OK"
+	check "a complete matching vendor record passes" 0 "policy: nxp_srk_table_hash [container 0] OK" "policy: nxp_used_srk_id [container 0] OK" "policy: nxp_srk_revoke_mask [container 0] OK" "policy: nxp_fuse_version [container 0] OK" "policy: nxp_sw_version [container 0] OK" "policy: sw_version [container 2] OK" "policy: OK"
+	# NXP_SW_VERSION is an exact match, not a floor: 1 against a vendor sw_version of 0 fails.
+	dropkey "$pki/full.policy" "$pki/full-sw1.policy" NXP_SW_VERSION
+	echo "NXP_SW_VERSION=1" >>"$pki/full-sw1.policy"
+	run "$REAL" "$pki/full.bin" "$pki/full-sw1.policy" "$pki/mix.yaml"
+	check "a vendor sw version of 0 against a pin of 1 fails" 1 "policy: nxp_sw_version [container 0] MISMATCH (container 0, policy 1)" "policy: FAILED"
 	# Each vendor key is mandatory: absent fails closed, naming the key.
-	for k in NXP_SRK_TABLE_HASH NXP_USED_SRK_ID NXP_SRK_REVOKE_MASK NXP_FUSE_VERSION; do
+	for k in NXP_SRK_TABLE_HASH NXP_USED_SRK_ID NXP_SRK_REVOKE_MASK NXP_FUSE_VERSION NXP_SW_VERSION; do
 		dropkey "$pki/full.policy" "$pki/full-no-$k.policy" "$k"
 		run "$REAL" "$pki/full.bin" "$pki/full-no-$k.policy" "$pki/mix.yaml"
 		check "a policy file without $k fails" 1 "missing policy key: $k" "policy: FAILED"
@@ -548,7 +587,7 @@ if mkbin full 0:4:nxp:a55 0:0:oem:m7 0:0:oem:a55 && nxpdigest full && dg=$DG; th
 	run "$REAL" "$pki/full.bin" "$pki/full-min.policy" "$pki/mix.yaml"
 	check "NXP_FUSE_VERSION_MIN is an unknown key" 1 "unknown policy key: NXP_FUSE_VERSION_MIN" "policy: FAILED"
 	# Malformed vendor values fail.
-	for kv in NXP_SRK_TABLE_HASH=zz NXP_USED_SRK_ID=4 NXP_SRK_REVOKE_MASK=0x10 NXP_FUSE_VERSION=256; do
+	for kv in NXP_SRK_TABLE_HASH=zz NXP_USED_SRK_ID=4 NXP_SRK_REVOKE_MASK=0x10 NXP_FUSE_VERSION=256 NXP_SW_VERSION=65536; do
 		dropkey "$pki/full.policy" "$pki/full-bad.policy" "${kv%%=*}"
 		echo "$kv" >>"$pki/full-bad.policy"
 		run "$REAL" "$pki/full.bin" "$pki/full-bad.policy" "$pki/mix.yaml"

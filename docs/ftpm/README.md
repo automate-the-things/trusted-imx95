@@ -155,18 +155,26 @@ captured on the board from read-only tpm2-tools commands. It talks to no TPM and
 | `pcrs.txt` | `tpm2_getcap pcrs > pcrs.txt` |
 | `ek-before.pub` | `tpm2_readpublic -c <EK handle> -f tss -o ek-before.pub` |
 | `ek-after.pub` | the same command after a reboot, `-o ek-after.pub` |
+| `device.txt` | `ls -l /dev/tpm0 /dev/tpmrm0 > device.txt` |
+| `units.txt` | `systemctl is-active trusted-imx95-tpm.target tee-supplicant@teepriv0.service > units.txt` |
+| `pcr-values.txt` | `tpm2_pcrread sha256 > pcr-values.txt` |
 
-The EK handle has no default: it follows the EK template ([question 3](#open-questions-for-the-owner)). The capture
-uses only `tpm2_getcap` and `tpm2_readpublic`; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
+The EK handle has no default: it follows the EK template ([question 3](#open-questions-for-the-owner)). Every capture
+command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls` and
+`systemctl is-active`; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
 any command that writes NV.
 
-The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all four pass:
+The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all seven pass:
 
 - `tpm-identity`: the manufacturer and vendor strings are those the pinned `optee_ftpm` reports, so the TPM that
   answers is the fTPM TA and not another TPM;
 - `firmware-version`: `TPM2_PT_FIRMWARE_VERSION_1` and `_2` are those of the pinned `optee_ftpm`;
 - `sha256-bank`: a SHA-256 PCR bank is allocated;
-- `ek-stable`: the EK public area is byte-for-byte the same after the reboot.
+- `ek-stable`: the EK public area is byte-for-byte the same after the reboot;
+- `device-node`: `/dev/tpm0` and `/dev/tpmrm0` are both character devices;
+- `tpm-target`: `trusted-imx95-tpm.target` and `tee-supplicant@teepriv0.service` are both `active`;
+- `pcr-unextended`: SHA-256 PCRs 0 to 16 hold the reset value, as [measured-boot.md](measured-boot.md#summary) says
+  of every boot stage; a `FAIL` names the extended PCRs and means that page is wrong.
 
 A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`. The pin is read from the
 `optee-ftpm` recipe (its version and `SRCREV_ftpm`). The pinned `optee_ftpm` 4.10.0 force-includes its own

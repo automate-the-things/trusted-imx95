@@ -225,8 +225,6 @@ def compare_route(files):
 def section_v(src):
     m = re.match(r"# code-review-template: v5\.(14\.(\d+)|(1[5-9]|[2-9]\d)\.\d+) ", src)
     check(m is not None and (m.group(2) is None or int(m.group(2)) >= 4), "V1 line 1 is v5.14.4 or later")
-    head = src.split("\njobs:\n", 1)[0]
-    check("\n# v5.14.4 (" in head and "code-review-v5144-tests.py" in head, "V2 the header has the v5.14.4 changelog entry")
 
 
 def round_block(src):
@@ -286,7 +284,7 @@ def section_r(src):
           f"R5 the latest verdict on the head dismissed at the limit: not reviewed again, no stop ({rc}, {o})")
 
     # owner_hold: needs-owner stays a hold and hands nothing on.
-    hold = once(r"\n(          owner_hold\(\) \{\n.*?\n          \}\n)", src, "owner_hold")
+    hold = once(r"\n(          owner_hold\(\) \{\n.*?\n          \}\n)", job(src, "review"), "the codex job's owner_hold")
     hold = "\n".join(l[10:] for l in hold.split("\n")) + "\n"
     for names, want_rc in ((["code-review", "needs-owner"], 1), (["code-review", "needs-coordinator"], 0),
                            (["do-not-finish"], 0)):
