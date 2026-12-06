@@ -339,5 +339,9 @@ no_markers make-meta-out
 run make -s -C "$ROOT" platform-image-bootlog-check LOG="$T/media.log" OUT="$T/out" ROUTE="media\`touch bootlog-meta-route\`"
 check make-meta-route 2
 no_markers make-meta-route
+# The export reaches the boot-log target only: any other recipe (and a test
+# it runs, which reuses OUT as a shell variable) sees no LOG, OUT or ROUTE.
+run env -u LOG -u OUT -u ROUTE make -s -C "$ROOT" --eval 'bootlog-env-probe: ; @for v in LOG OUT ROUTE; do if printenv "$$v" >/dev/null; then echo "$$v exported"; else echo "$$v absent"; fi; done' bootlog-env-probe
+check make-export-scoped 0 'LOG absent' 'OUT absent' 'ROUTE absent'
 
 finish

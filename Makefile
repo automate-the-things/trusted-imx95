@@ -352,7 +352,12 @@ ifneq ($(findstring $$,$(value ROUTE)),)
 $(error platform-image-bootlog-check: a command-line ROUTE holding a dollar sign is refused, Make would expand it; set it in the environment instead)
 endif
 endif
-export LOG OUT ROUTE
+# Exported to this target only: a global export would put OUT in the environment of
+# every other recipe (and of the tests they run). $(value) takes each value unexpanded
+# and := keeps it so.
+platform-image-bootlog-check: export LOG := $(value LOG)
+platform-image-bootlog-check: export OUT := $(value OUT)
+platform-image-bootlog-check: export ROUTE := $(value ROUTE)
 
 platform-image-bootlog-check: ## Check a captured serial console log of one boot (LOG=<file>) against the build output (OUT=<dir>), ROUTE=media (default) or ram: kernel release, read-only root from the root partition, multi-user target, failed units (docs/platform-image/board-boot.md; needs a real log, not in CI)
 	@[ -n "$$LOG" ] && [ -n "$$OUT" ] || { echo "usage: make platform-image-bootlog-check LOG=<console log> OUT=<build output> [ROUTE=media|ram]; set LOG= and OUT=" >&2; exit 2; }
