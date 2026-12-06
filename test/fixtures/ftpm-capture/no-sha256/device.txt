@@ -1,0 +1,2 @@
+crw-rw---- 1 tss root  10,   224 Jan  1 00:00 /dev/tpm0
+crw-rw---- 1 tss tss  253, 65536 Jan  1 00:00 /dev/tpmrm0
