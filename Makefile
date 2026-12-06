@@ -653,3 +653,7 @@ docker-run: docker-build-toolchain ## Run CMD in the toolchain image, the source
 	ref=$$($(MAKE) -s --no-print-directory toolchain-ref TOOLCHAIN_IMAGE=$(TOOLCHAIN_IMAGE)); \
 	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp $(CST_MOUNT) \
 		-v "$(CURDIR):/src" -w /src --ulimit core=0 "$$ref" bash -c '$(CMD)'
+
+.PHONY: okp-chain-test
+okp-chain-test: ## Run the key chain from key exchange to import against the host-only enclave double on throwaway keys (pinned SPSDK; sends nothing, no board, no fuse)
+	@test/key_chain_test.sh
