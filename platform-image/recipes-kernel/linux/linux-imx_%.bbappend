@@ -1,8 +1,9 @@
-# Proposed, pending owner approval (#14): applies the kernel hardening fragment. The recipe is
+# Proposed, pending owner approval on #14: applies the kernel hardening fragment. The recipe is
 # meta-imx-bsp's linux-imx_6.18.bb, which accepts kernel-yocto fragments and
-# rejects DELTA_KERNEL_DEFCONFIG (docs/platform-image/build.md).
+# rejects DELTA_KERNEL_DEFCONFIG (docs/platform-image/build.md). Parsed by
+# bitbake; the kernel .config check with ftpm.cfg passes (docs/ftpm/build.md).
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
-# ftpm.cfg: the firmware TPM driver (SPEC row ftpm, issue #140; provisional).
+# ftpm.cfg: the firmware TPM driver (SPEC row ftpm, issue #378; provisional).
 # ima.cfg: IMA measurement only, no appraisal or EVM (issue #284 and its
 # ima.md).
 SRC_URI += "file://hardening.cfg file://ftpm.cfg file://ima.cfg"

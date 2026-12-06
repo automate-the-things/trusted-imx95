@@ -1,7 +1,7 @@
 # OP-TEE flags the firmware TPM needs, shared by the optee-os and
 # optee-os-tadevkit bbappends so the TA dev kit and tee.bin are built with the
 # same flags (docs/secure-world/build.md, "The flags"; docs/ftpm/build.md).
-# SPEC row ftpm, issue #140. Provisional, pending the owner's answers in
+# SPEC row ftpm, issue #378. Provisional, pending the owner's answers in
 # docs/ftpm/README.md. Parsed by bitbake (docs/ftpm/build.md).
 #
 # NV storage is chosen by one selector, by the owner's decision (docs/ftpm/README.md):

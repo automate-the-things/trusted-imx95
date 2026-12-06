@@ -1,5 +1,5 @@
 {
-  "comment": "Published known-answer vectors (public test data) for scripts/ahab/key-import-check.py kat. Hex in 32-bit word groups as the RFCs print them, parsed at run time; each vector names its RFC and section.",
+  "comment": "Published known-answer vectors (public test data) for scripts/ahab/key-import-check.py kat. Hex in 32-bit word groups as the RFCs print them, parsed at run time; each vector names its RFC and section. The RFC 5903 ECDH keys are the RFC's published example values, the only fixed key material in the okp tests.",
   "vectors": [
     {
       "name": "hkdf-sha256-basic",
@@ -58,6 +58,19 @@
       "key": "2b7e1516 28aed2a6 abf71588 09cf4f3c",
       "message": "6bc1bee2 2e409f96 e93d7e11 7393172a ae2d8a57 1e03ac9c 9eb76fac 45af8e51 30c81c46 a35ce411 e5fbc119 1a0a52ef f69f2445 df4f9b17 ad2b417b e66c3710",
       "tag": "51f0bebf 7e3b9d92 fc497417 79363cfe"
+    },
+    {
+      "name": "ecdh-p256-rfc5903-8-1",
+      "source": "RFC 5903 section 8.1",
+      "primitive": "ecdh-p256",
+      "i": "c88f01f5 10d9ac3f 70a292da a2316de5 44e9aab8 afe84049 c62a9c57 862d1433",
+      "gix": "dad0b653 94221cf9 b051e1fe ca5787d0 98dfe637 fc90b9ef 945d0c37 72581180",
+      "giy": "5271a046 1cdb8252 d61f1c45 6fa3e59a b1f45b33 accf5f58 389e0577 b8990bb3",
+      "r": "c6ef9c5d 78ae012a 011164ac b397ce20 88685d8f 06bf9be0 b283ab46 476bee53",
+      "grx": "d12dfb52 89c8d4f8 1208b702 70398c34 2296970a 0bccb74c 736fc755 4494bf63",
+      "gry": "56fbf3ca 366cc23e 8157854c 13c58d6a ac23f046 ada30f83 53e74f33 039872ab",
+      "girx": "d6840f6b 42f6edaf d13116e0 e1256520 2fef8e9e ce7dce03 812464d0 4b9442de",
+      "giry": "522bde0a f0d8585b 8def9c18 3b5ae38f 50235206 a8674ecb 5d98edb2 0eb153a2"
     }
   ]
 }

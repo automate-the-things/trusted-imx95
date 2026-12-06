@@ -121,6 +121,31 @@ than assume what those lines set.
   M7, logical-machine and SiP handler sources are listed without a switch (`platform.mk:30-31`, `42-43`), so
   the i.MX 95 build has no make-level switch for them; leaving the M7 SiP calls out would need a source change.
 
+### The build gate: make's own database
+
+The table above comes from the makefile resolver (`--tree`), which stays for reports. The build itself is judged from
+the values make resolved. `scripts/secure-world-build.sh` runs the BL31 make line a second time with `-p -n` in place
+of `-j` (the one `bl31_args` list both calls use, the same `env -i` environment), which prints make's database and builds nothing, and
+judges it:
+
+```
+python3 scripts/tfa-posture-check.py --make-db <database> [--open NAME]...
+```
+
+`--make-db` reads the `# Variables` section of the database (a simple variable's printed value; a recursive one's
+`$(VAR)` and `${VAR}` expanded from the same section, any other expansion not met) and judges every item of the table
+with the same closing values. An item that meets its value prints `OK`, one that does not prints `FAIL`, and one named
+by `--open` prints `INFO open` in place of `FAIL`; an item the database lacks does not meet. The global section is
+not the whole story when a makefile scopes a value to a target or a pattern (`bl31: NAME := value`,
+`%.o: NAME := value`), which make prints in the later sections of the database; the checker does not judge such a
+value, so an item with one prints `FAIL ... target-specific value not judged`, `--open` or not. The checker exits 0 when
+every item is met or open, 1 when an item is not met (the `FAIL` line names it) and 2 when the file is not a make
+database. Its last line, `tfa-posture: DEBUG=0 LOG_LEVEL=20 ... ENABLE_STACK_PROTECTOR=none(open)`, lists the judged
+values.
+
+The build passes `--open ENABLE_STACK_PROTECTOR`, the one open setting above, and no other. Any other setting not met
+stops the build before anything is published; on success the `tfa-posture:` line goes into `build-info.txt`.
+
 ## 3. Cross-check against make's database
 
 `make -C <tree> PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 DEBUG=0 LOG_LEVEL=20
