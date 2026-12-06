@@ -589,7 +589,10 @@ run "$BI" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/img2" --policy-out "$TMP_ROO
 check "negative (c): a second image is built on a fresh test PKI" 0 "policy: OK"
 run "$BI" verify "$TMP_ROOT/img2/boot-image.bin"
 check "negative (c): the second image verifies on its own PKI" 0 "verify: OK"
-run "$PC" "$TMP_ROOT/img2/boot-image.bin" "$TMP_ROOT/img.policy" "$BIM"
+# The second image has its own V1 (fresh vendor keys): take its NXP_* lines, so that only the
+# OEM values of the first policy file differ.
+{ grep -v '^NXP_' "$TMP_ROOT/img.policy"; grep '^NXP_' "$TMP_ROOT/img2.policy"; } >"$TMP_ROOT/img-c.policy"
+run "$PC" "$TMP_ROOT/img2/boot-image.bin" "$TMP_ROOT/img-c.policy" "$BIM"
 check "negative (c): the second image against the first policy file is refused on the SRK table hash" nonzero \
 	"policy: FAILED" "srk_table_hash"
 
