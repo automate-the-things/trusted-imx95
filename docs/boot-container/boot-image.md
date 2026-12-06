@@ -259,8 +259,8 @@ per-life-cycle rules need the i.MX 95 Security Reference Manual, which is not ye
 
 - The container order, the grouping and the M7 addresses against the ROM's rules: answered by the
   [Layout check](#layout-check) (IMX95RM Rev. 7 §13.5, pp. 286-287; §3.2, Table 13, pp. 63-64; Table 14,
-  p. 77). The order is the ROM's; the grouping is not, as the A55 container lies outside the set the ROM
-  loads and the ELE container is OEM-signed (both simplifications); the M7 entry point is in the
+  p. 77). The order and the grouping are the ROM's, with O2 as the A55 set SPL
+  loads and V1 on its own vendor test SRK set; the M7 entry point is in the
   M33-view ITCM, its load address in the M7's own view. Still open: the three *unconfirmed* deviations
   (`ele-core-6`, `m7-load-m7-view`, `sig-align-4`), for a board run or the Security Reference Manual.
 - trusted-firmware's Cortex-M7 image in place of the stand-in, and the TCM size and ECC.
