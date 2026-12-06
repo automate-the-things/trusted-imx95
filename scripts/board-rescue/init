@@ -49,7 +49,13 @@
 #
 # `init --handle` runs one connection from stdin to stdout. The server loop
 # uses it, and the tests run it with RESCUE_DEV_DIR, RESCUE_SYS_DIR,
-# RESCUE_KEY_FILE and RESCUE_TMP_DIR pointing at plain files. The real boot never sets them.
+# RESCUE_KEY_FILE and RESCUE_TMP_DIR pointing at plain files, and with
+# RESCUE_TEST_HOST=1, the test switch: no reboot and no page-cache drop on the
+# test host. A tool the handler runs is looked up on the caller's PATH first,
+# so the tests can stub it. The real boot sets none of them: main resets
+# them, and PATH, before the listener starts, so no kernel command-line word
+# (the kernel hands NAME=value words to init as its environment) reaches a
+# handler.
 
 RESCUE_DEV_DIR=${RESCUE_DEV_DIR:-/dev}
 RESCUE_SYS_DIR=${RESCUE_SYS_DIR:-/sys}
@@ -76,7 +82,7 @@ RESCUE_CHUNK=1048576
 # both, because the shell builtin read has no deadline in every sh.
 RESCUE_AUTH_SECS=${RESCUE_AUTH_SECS:-30}
 RESCUE_LIFE_SECS=${RESCUE_LIFE_SECS:-21600}
-PATH=/bin:/sbin:/usr/bin:/usr/sbin:$PATH
+PATH=${PATH:+$PATH:}/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 
 log() { echo "rescue: $*" >&2; }
@@ -112,8 +118,8 @@ hash_dev() {
 }
 
 drop_caches() {
-	# Read back from the medium, not the page cache (never on the test files).
-	[ "$RESCUE_DEV_DIR" = /dev ] || return 0
+	# Read back from the medium, not the page cache (never on a test host).
+	[ "${RESCUE_TEST_HOST:-}" != 1 ] || return 0
 	sync
 	echo 3 >/proc/sys/vm/drop_caches 2>/dev/null || true
 }
@@ -216,7 +222,9 @@ cmd_write() {
 
 cmd_reboot() {
 	say OK
-	if [ "$RESCUE_DEV_DIR" != /dev ]; then
+	# Only the test switch skips the reboot: a rehearsal reboots like eMMC
+	# mode, so the board comes back to its own system.
+	if [ "${RESCUE_TEST_HOST:-}" = 1 ]; then
 		log "reboot (test: not rebooting)"
 		return 0
 	fi
@@ -438,6 +446,8 @@ rehearse_setup() {
 # which the handler refuses every command. The flag only takes capability
 # away: no value of it reaches the real eMMC.
 select_mode() {
+	# The test switch never comes from the boot (boot_env removes it too).
+	unset RESCUE_TEST_HOST
 	RESCUE_MODE=emmc RESCUE_DEV_DIR=/dev RESCUE_SYS_DIR=/sys
 	cmdline_has rescue.rehearse || return 0
 	RESCUE_MODE=refused RESCUE_DEV_DIR=/nonexistent RESCUE_SYS_DIR=/nonexistent
@@ -494,7 +504,21 @@ serve() {
 	done
 }
 
+# boot_env: the real boot's environment. The kernel passes every NAME=value
+# word of its command line to init as an environment variable, so none of the
+# test seams may keep a value from there: each is reset to its boot default,
+# the test switch is removed, and PATH is the initramfs's own.
+boot_env() {
+	unset RESCUE_TEST_HOST
+	PATH=/bin:/sbin:/usr/bin:/usr/sbin
+	RESCUE_KEY_FILE=/rescue.key RESCUE_TMP_DIR=/tmp
+	RESCUE_AUTH_SECS=30 RESCUE_LIFE_SECS=21600
+	RESCUE_CMDLINE=/proc/cmdline RESCUE_MEMINFO=/proc/meminfo RESCUE_REHEARSE_DIR=/rehearse
+	export PATH RESCUE_KEY_FILE RESCUE_TMP_DIR RESCUE_AUTH_SECS RESCUE_LIFE_SECS
+}
+
 main() {
+	boot_env
 	mount -t proc proc /proc
 	mount -t sysfs sysfs /sys
 	mount -t devtmpfs devtmpfs /dev

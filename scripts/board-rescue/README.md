@@ -10,7 +10,7 @@ from RAM, takes the image over the network and writes the eMMC. Scope: the
 | Build | `scripts/board-rescue/build-initramfs.sh` gives `build/board-rescue/rescue.cpio.gz` |
 | Verify the board against a backup | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --verify-only` |
 | Restore | `scripts/board-rescue/restore.sh <ssh target> <backup dir>` |
-| Retry from the rescue system | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --no-kexec --ip <addr/prefix>` |
+| Retry from the rescue system | `scripts/board-rescue/restore.sh <ssh target> <backup dir> --no-kexec --ip <addr/prefix>` (needs a rescue system booted from a current initramfs, one that answers `mode`) |
 | Rehearse in RAM | `scripts/board-rescue/mk-rehearsal-backup.sh <dir>`, then `scripts/board-rescue/restore.sh <ssh target> <dir> --rehearse` |
 
 The board's target and addresses are always arguments.
@@ -136,6 +136,10 @@ plain files in RAM instead of the eMMC:
    `ERR refused: no usable mode`. The flag can only take capability away.
 4. `restore.sh --rehearse` then requires `mode` = `rehearsal` before each
    device's command and sends the token on every `hash` and `write`.
+5. At the end `reboot` does what it does in eMMC mode: `OK`, then sync and
+   `reboot -f`, and `restore.sh` waits for the board's own sshd. Only the
+   tests skip the reboot, with their own switch (`RESCUE_TEST_HOST=1`), which
+   the real boot removes before the listener starts.
 
 Three separate stops keep a rehearsal off the eMMC and a real restore off a
 rehearsal: the `mode` reply (authenticated, so an on-path host cannot turn one
