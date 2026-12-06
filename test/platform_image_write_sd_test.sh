@@ -51,7 +51,7 @@ mkfx() {
 write() {
 	local fx=$1 d=$2
 	shift 2
-	run env PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d" "$@"
+	run env PATH="$okbin:$PATH" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d" "$@"
 }
 
 # refused NAME RC DEV SUBSTRING: the last run exited RC with SUBSTRING and DEV
@@ -77,6 +77,28 @@ fresh() {
 	d=$fx/dev/sdz
 	before=$(hash "$d")
 }
+
+# Stand-ins on PATH for every fixture run. A fixture device is a plain file:
+# blockdev --flushbufs on it would fail and a tmpfs file may refuse O_DIRECT,
+# so the stand-in blockdev notes its arguments and succeeds, and the stand-in
+# dd notes iflag=direct, drops it and runs the real dd. PI_SD_TEST_LOG, when
+# set, receives the notes.
+real_dd=$(command -v dd)
+okbin=$TMP_ROOT/okbin
+mkdir -p "$okbin"
+printf '%s\n' '#!/bin/sh' \
+	'[ -z "${PI_SD_TEST_LOG:-}" ] || echo "blockdev $*" >>"$PI_SD_TEST_LOG"' \
+	'exit 0' >"$okbin/blockdev"
+printf '%s\n' '#!/bin/sh' \
+	'for a; do' \
+	'	shift' \
+	'	case $a in' \
+	'	iflag=direct) [ -z "${PI_SD_TEST_LOG:-}" ] || echo "dd iflag=direct" >>"$PI_SD_TEST_LOG" ;;' \
+	'	*) set -- "$@" "$a" ;;' \
+	'	esac' \
+	'done' \
+	"exec '$real_dd' \"\$@\"" >"$okbin/dd"
+chmod +x "$okbin/blockdev" "$okbin/dd"
 
 if [ -f "$script" ]; then pass "the writer script exists"; else fail "the writer script exists" "missing $script"; fi
 
@@ -238,8 +260,64 @@ cat >"$bin/sync" <<'EOF'
 printf X | dd of="$PI_SD_TEST_CORRUPT" bs=1 seek=10 conv=notrunc 2>/dev/null
 EOF
 chmod +x "$bin/sync"
-run env PATH="$bin:$PATH" PI_SD_TEST_CORRUPT="$d" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
+run env PATH="$bin:$okbin:$PATH" PI_SD_TEST_CORRUPT="$d" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
 check "a read-back mismatch fails" 1 "does not match SHA256SUMS" "SUMMARY platform-image-write-sd: FAIL"
+
+# --- The flush and the direct-I/O read-back ---------------------------------------
+# nopass NAME: the last run printed no PASS summary.
+nopass() {
+	expect "$1: no PASS summary" [ "${OUT#*"SUMMARY platform-image-write-sd: PASS"}" = "$OUT" ]
+}
+
+fresh
+log=$TMP_ROOT/log$n
+run env PATH="$okbin:$PATH" PI_SD_TEST_LOG="$log" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
+check "the read-back follows a flush" 0 "flushed the buffers of $d" "SUMMARY platform-image-write-sd: PASS"
+logged=$(cat "$log" 2>/dev/null)
+expect "blockdev --flushbufs runs on the device" [ "${logged#*"blockdev --flushbufs $d"}" != "$logged" ]
+expect "the read-back uses dd iflag=direct" [ "${logged#*dd iflag=direct}" != "$logged" ]
+
+fresh
+failbin=$TMP_ROOT/failbin
+mkdir -p "$failbin"
+printf '%s\n' '#!/bin/sh' 'echo "flush refused" >&2' 'exit 1' >"$failbin/blockdev"
+chmod +x "$failbin/blockdev"
+run env PATH="$failbin:$okbin:$PATH" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
+check "a failed flush fails" 1 "blockdev --flushbufs $d failed: flush refused" "SUMMARY platform-image-write-sd: FAIL"
+nopass "a failed flush fails"
+
+# A PATH with every tool the writer needs except blockdev.
+fresh
+noblk=$TMP_ROOT/noblk
+mkdir -p "$noblk"
+for tool in bash cat head readlink sha256sum stat sync; do
+	ln -sf "$(command -v "$tool")" "$noblk/$tool"
+done
+cp "$okbin/dd" "$noblk/dd"
+run env PATH="$noblk" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
+check "a missing blockdev fails" 1 "blockdev is not installed" "SUMMARY platform-image-write-sd: FAIL"
+nopass "a missing blockdev fails"
+
+# The read-back dd delivers every byte and then exits non-zero: its exit status,
+# not only the hash, decides.
+fresh
+rdbin=$TMP_ROOT/rdbin
+mkdir -p "$rdbin"
+printf '%s\n' '#!/bin/sh' \
+	'case " $* " in' \
+	"*' iflag=direct '*) '$okbin/dd' \"\$@\"; echo 'dd: read error' >&2; exit 1 ;;" \
+	'esac' \
+	"exec '$okbin/dd' \"\$@\"" >"$rdbin/dd"
+chmod +x "$rdbin/dd"
+run env PATH="$rdbin:$okbin:$PATH" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
+check "a failed read-back dd fails" 1 "read-back of $d with direct I/O failed" "SUMMARY platform-image-write-sd: FAIL"
+nopass "a failed read-back dd fails"
+
+# --- In use as swap -----------------------------------------------------------------
+fresh
+printf 'Filename\tType\tSize\tUsed\tPriority\n/dev/sdz1 partition\t1024\t0\t-2\n' >"$fx/proc/swaps"
+write "$fx" "$d"
+refused "refusal 7: a partition of the device in use as swap" 1 "$d" "/dev/sdz1 is in use as swap"
 
 # --- Image selection ---------------------------------------------------------------
 fresh

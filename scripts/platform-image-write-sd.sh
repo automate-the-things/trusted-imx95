@@ -40,10 +40,12 @@
 # 2 usage error.
 #
 # PI_SD_FIXTURE_ROOT=<dir>, for the test only: sysfs is read from <dir>/sys
-# and mountinfo from <dir>/proc/self/mountinfo, and DEV must be a regular file
-# that lies under <dir>. In fixture mode a block device, or any DEV outside
-# <dir>, is refused, so fixture mode can never write a real device; outside
-# fixture mode a regular file is refused (refusal 2).
+# mountinfo from <dir>/proc/self/mountinfo and swaps from <dir>/proc/swaps,
+# and DEV must be a regular file that lies under <dir>. In fixture mode a block
+# device, or any DEV outside <dir>, is refused, so fixture mode can never write
+# a real device; outside fixture mode a regular file is refused (refusal 2).
+# The flush (blockdev --flushbufs) and the direct-I/O read-back (dd
+# iflag=direct) run in both modes; the test puts stand-ins on PATH.
 set -u
 
 me=platform-image-write-sd
@@ -126,6 +128,7 @@ if [ -n "$fixture" ]; then
 	froot=$(readlink -f -- "$fixture")
 	sysfs=$froot/sys
 	mountinfo=$froot/proc/self/mountinfo
+	swaps=$froot/proc/swaps
 	[ ! -b "$dev" ] || refuse "fixture mode never writes a block device: $dev"
 	[ -f "$dev" ] || refuse "fixture mode: $dev is not a regular file"
 	rdev=$(readlink -f -- "$dev")
@@ -134,6 +137,7 @@ if [ -n "$fixture" ]; then
 else
 	sysfs=/sys
 	mountinfo=/proc/self/mountinfo
+	swaps=/proc/swaps
 	[ -b "$dev" ] || refuse "$dev is not a block device"
 	rdev=$(readlink -f -- "$dev")
 	ok "$dev is a block device"
@@ -216,6 +220,16 @@ while IFS= read -r line; do
 	[ -z "$src" ] || case $srcs in *" $src "*) refuse "$src is mounted on $mp" ;; esac
 done <"$mountinfo"
 ok "neither $name nor a partition of it is mounted"
+# A swap area on DEV or a partition of it is in use too. A kernel without swap
+# support has no swaps file; one that exists must be readable.
+if [ -e "$swaps" ]; then
+	[ -r "$swaps" ] || refuse "cannot read $swaps"
+	while read -r src _; do
+		case $src in /*) ;; *) continue ;; esac
+		case $srcs in *" $src "*) refuse "$src is in use as swap" ;; esac
+	done <"$swaps"
+fi
+ok "neither $name nor a partition of it is in use as swap"
 
 # Refusal 8: the medium holds the image.
 sectors=$(attr "$sys/size")
@@ -227,12 +241,22 @@ ok "$name holds $image"
 echo "writing $image to $dev"
 err=$(dd if="$img" of="$dev" bs=1048576 conv=notrunc,fsync 2>&1) || refuse "dd failed: $err"
 sync
-if [ -z "$fixture" ] && command -v blockdev >/dev/null 2>&1; then
-	# Drop the device's buffers so the read-back reads the medium.
-	blockdev --flushbufs "$dev" >/dev/null 2>&1 || :
-fi
+# The read-back must read the medium, never the page cache the write just
+# filled: the device's buffers are flushed and dropped, and the read uses
+# direct I/O. A missing blockdev, a failed flush or a failed read is a FAIL.
+command -v blockdev >/dev/null 2>&1 || refuse "blockdev is not installed: cannot flush the buffers of $dev before the read-back"
+err=$(blockdev --flushbufs "$dev" 2>&1) || refuse "blockdev --flushbufs $dev failed: $err"
+ok "flushed the buffers of $dev"
+# head drains its input, so dd never dies of SIGPIPE and its own exit status
+# decides; pipefail makes a failed dd, head or sha256sum fail the read.
+blocks=$(((len + 1048575) / 1048576))
 got=
-read -r got _ < <(head -c "$len" -- "$dev" | sha256sum)
+sum=$(
+	set -o pipefail
+	dd if="$dev" iflag=direct bs=1048576 count="$blocks" 2>/dev/null |
+		{ head -c "$len" && cat >/dev/null; } | sha256sum
+) || refuse "read-back of $dev with direct I/O failed (dd iflag=direct exited non-zero)"
+read -r got _ <<<"$sum"
 [ "$got" = "$want" ] || refuse "read-back of the first $len bytes of $dev does not match SHA256SUMS"
 ok "read-back of $dev matches SHA256SUMS"
 echo "SUMMARY $me: PASS"
