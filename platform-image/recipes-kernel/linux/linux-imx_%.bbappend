@@ -1,4 +1,4 @@
-# Proposed, pending owner approval (hardening-survey section 10, Q1 (c)): applies
+# Proposed, pending owner approval on #14 (hardening-survey section 10, Q1 (c)): applies
 # the kernel hardening fragment. The recipe is meta-imx-bsp's linux-imx_6.18.bb,
 # which accepts kernel-yocto fragments and rejects DELTA_KERNEL_DEFCONFIG
 # (hardening-survey section 5). Parsed by bitbake; the kernel .config check

@@ -1,7 +1,8 @@
 # The production root filesystem of the FRDM-IMX95-PRO image.
 # Provisional default, pending the owner's answer on #14 (hardening-survey
 # question 7 (b)). Parsed by bitbake under both NV selections
-# (docs/ftpm/build.md, docs/ftpm/rpmb-parse.md); no bitbake run has built it.
+# (docs/ftpm/rpmb-parse.md) and built (reproducibly, twice) under `reefs`
+# (docs/ftpm/build.md, "Reproducible build"); no build used `rpmb`.
 #
 # This recipe signs nothing and holds no key: AHAB signing is a separate step
 # after the build (docs/boot-container/signing-pipeline.md).

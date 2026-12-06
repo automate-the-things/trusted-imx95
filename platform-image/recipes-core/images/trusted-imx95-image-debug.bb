@@ -1,6 +1,6 @@
 # The debug root filesystem: the production image plus shells and debug tools.
 # Provisional default, pending the owner's answer on #14 (docs/platform-image/build.md). Parsed and built by bitbake with the default
-# NV selection, reefs (docs/ftpm/build.md, "Image build").
+# NV selection, reefs, with an earlier wks (docs/ftpm/build.md, "Image build").
 #
 # This image NEVER holds production keys: it is for bring-up on a development
 # board only, and nothing signed for production is ever put on it
