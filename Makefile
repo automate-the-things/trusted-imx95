@@ -77,7 +77,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
-	platform-image-xkmsd-smoke platform-image-xkmsd-target-check integration-test-platform-image \
+	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check
 
 help: ## List the targets
@@ -296,6 +296,9 @@ integration-test-platform-image: ## The platform-image row's checks: every test/
 platform-image-xkmsd-smoke: ## Fetch the go-xkms commit the xkmsd recipe pins, build it with the recipe's build script, start it on the development config dev/xkmsd-dev.yaml (temp dir), check ready and a clean stop, and check it fails closed on a read-only state dir (needs network, Go, gcc, libusb headers; XKMSD_SMOKE_CACHE keeps the checkout and Go caches)
 	@scripts/platform-image-xkmsd-smoke.sh
 
+platform-image-xkmsd-netface: ## Build the pinned xkmsd as the smoke test does (XKMSD_SMOKE_CACHE), start it on dev/xkmsd-dev.yaml with REST and gRPC on 127.0.0.1 (temp dir), run scripts/xkms/burnin/netface.sh and tlsposture.sh against it through ssh/systemctl stand-ins, and check it still answers; phases needing an unsealed node print SKIP (needs network, Go, gcc, libusb headers; not in integration-test-platform-image: red at the pinned commit, whose sealed node answers 503/Unimplemented where netface wants 401/403)
+	@scripts/platform-image-xkmsd-netface.sh
+
 platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_HOST=<ssh destination>, required, root): xkmsd.service active as xkmsd under its sandbox, state on the xkms-state mount, no start on a read-only state mount (stops the unit and remounts for a moment; not in CI, no default host)
 	@[ -n "$${XKMSD_TARGET_HOST:-}" ] || { echo "platform-image-xkmsd-target-check: set XKMSD_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
 	@scripts/platform-image-xkmsd-target-check.sh
@@ -361,8 +364,14 @@ integration-test-boot-container: ## The boot-container row end to end: ahab-sign
 	done
 	@echo "integration-test-boot-container: OK"
 
-integration-test-xkms-board: ## The xkms-board row, host side: the deploy against a fake board, the upgrade check, the rescue protocol (stubs and plain files; no board, no network)
-	@for t in xkms_board_tools_deploy_test xkms_board_tools_deploy_probe_test xkms_board_tools_deploy_rollback_test xkms_board_tools_burnin_test xkms_board_tools_build_test xkms_board_tools_unseal_test xkms_board_tools_suite_test xkms_upgrade_test board_rescue_test; do \
+XKMS_BOARD_TESTS = $(sort $(wildcard test/xkms_*_test.sh test/xkmsd_*_test.sh test/board_rescue*_test.sh))
+
+integration-test-xkms-board: ## The xkms-board row, host side: every test/xkms_*_test.sh, test/xkmsd_*_test.sh and test/board_rescue*_test.sh (deploy, burn-in, xkmsd build check, upgrade, rescue; stubs and plain files; no board, no network)
+	@if [ -z "$(strip $(XKMS_BOARD_TESTS))" ]; then \
+		echo "integration-test-xkms-board: FAIL no test matches test/xkms_*_test.sh test/xkmsd_*_test.sh test/board_rescue*_test.sh"; exit 1; \
+	fi
+	@for f in $(XKMS_BOARD_TESTS); do \
+		t=$${f#test/}; t=$${t%.sh}; \
 		echo "--- bash test/$$t.sh"; \
 		bash "test/$$t.sh" || { echo "integration-test-xkms-board: FAIL $$t"; exit 1; }; \
 	done
