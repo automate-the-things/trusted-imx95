@@ -261,7 +261,26 @@ expect "no ima_appraise boot argument in the image layer" test "$appraise_arg" -
 # section of the required table and the fragment must agree both ways, and
 # every symbol is built in (=y): module support is off (hardening.cfg).
 expect "the required table has one xkmsd node section" test "$xbegins" -eq 1 -a "$xends" -eq 1 -a "$xsec" -eq 0
-expect "the xkmsd node section names the enclave and the port symbols" test "${#XKMSD_REQ[@]}" -ge 4
+expect "the xkmsd node section names the enclave and the port symbols" test "${#XKMSD_REQ[@]}" -ge 5
+# The symbols the node needs by name (the per-symbol negatives below only cover
+# what the section lists): the enclave driver, the ENETC port, the NETC block
+# control, the EMDIO bus and the fitted Motorcomm YT8521 PHY of both ports.
+XKMSD_NAMED=(IMX_SEC_ENCLAVE NXP_ENETC4 NXP_NETC_BLK_CTRL FSL_ENETC_MDIO MOTORCOMM_PHY)
+xkmsdnamed() {
+	local s kv ok rc=0
+	for s in "${XKMSD_NAMED[@]}"; do
+		ok=0
+		for kv in "$@"; do [ "$kv" = "$s=y" ] && ok=1; done
+		[ "$ok" = 1 ] || { echo "the xkmsd node section lacks $s=y"; rc=1; }
+	done
+	return "$rc"
+}
+run xkmsdnamed "${XKMSD_REQ[@]}"
+check "positive: the xkmsd node section names every enclave and port symbol" 0
+nophy=()
+for kv in "${XKMSD_REQ[@]}"; do [ "$kv" = MOTORCOMM_PHY=y ] || nophy+=("$kv"); done
+run xkmsdnamed "${nophy[@]}"
+check "negative: an xkmsd node section without MOTORCOMM_PHY=y fails" nonzero "the xkmsd node section lacks MOTORCOMM_PHY=y"
 xkmsdcheck() {
 	local f=$1 kv s v rc=0 n=0
 	local -A want=()
