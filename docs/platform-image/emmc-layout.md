@@ -55,7 +55,7 @@ Columns: what sits there, where, who writes it, source. "Unconfirmed" is the ans
 | What | Offset | Written by | Source |
 |------|--------|------------|--------|
 | Primary GPT: protective MBR, header and 128 entries (34 sectors) | bytes 0 to 17408 | wic, when the image is built | W line 54, P (W2) |
-| `flash.bin`: wks line 48, part `u-boot` (`imx-boot.tagged`, no GPT entry), when the user area is the boot medium instead of boot0 | from 32 KiB (`0x8000`, byte 32768); its size is known only after a build, and up to 7307264 bytes it ends before the environment | wic writes it into the image; on the board, the boot-container flow (a board step) | boot-media-survey §3.5 (S4, S5, S6), M1, P (W3) |
+| `flash.bin`: wks line 48, part `u-boot` (`imx-boot.tagged`, no GPT entry), when the user area is the boot medium instead of boot0 | from 32 KiB (`0x8000`, byte 32768); a real build's is 3197992 bytes ([real-build-checks.md](real-build-checks.md#checks-on-each-build)), and up to 7307264 bytes it ends before the environment | wic writes it into the image; on the board, the boot-container flow (a board step) | boot-media-survey §3.5 (S4, S5, S6), M1, P (W3) |
 | The U-Boot environment (16 KiB) | 7 MiB (`0x700000`, byte 7340032) to byte 7356416 | U-Boot at run time, in the user area (hardware partition 0) of the device the boot ROM booted from; **unconfirmed:** how the ROM's device instance maps to U-Boot's MMC index | boot-media-survey §2.3 (S7), U1 |
 | p1 `/boot` (vfat, label and GPT name `boot`, 256 MiB fixed, aligned to 8192 KiB) | 8 MiB (byte 8388608) to 264 MiB (byte 276824064) | wic | W line 49, P (W3, W6, W8) |
 | p2 `/` (ext4, label and GPT name `root`, 1024 MiB fixed, 4096-byte blocks) | 264 MiB (byte 276824064) to 1288 MiB (byte 1350565888) | wic | W line 50, P (W3, W6) |
@@ -69,8 +69,9 @@ included and end excluded, as P prints them from the wks on main with `IMX_BOOT_
 
 Overlap result (P): no region overlaps another. `flash.bin` starts at 32 KiB, after the primary GPT, and has 7307264
 bytes before the environment; `/boot` starts at 8 MiB, after the environment. A larger `imx-boot.tagged` runs into the
-environment first, and wic then also moves `/boot` past it. Two inputs stay **unconfirmed**: the size of the built
-`imx-boot.tagged` (until a build; `plan --uboot-size` takes it), and the environment's device, since the ROM instance
+environment first, and wic then also moves `/boot` past it. The `imx-boot.tagged` of a real build is 3197992 bytes, in
+both builds of [real-build-checks.md](real-build-checks.md#checks-on-each-build) (`plan --uboot-size` takes it), under
+the 7307264 bytes before the environment. One input stays **unconfirmed**: the environment's device, since the ROM instance
 to MMC index mapping is not sourced and only the U-Boot `-u-boot.dtsi` of the board was checked for an offset
 property (U1, `env/mmc.c` lines 157 to 160).
 
@@ -82,13 +83,13 @@ name, start, size, within the header's usable LBAs) with the plan. Each header's
 the plan; the extent a header declares is also checked for overlap with `flash.bin`, the environment and every
 partition, so a CRC-valid header with a longer or moved array fails. It also fails on every failure of the plan itself as
 well (an overlap, `flash.bin` off `IMX_BOOT_SEEK`): an image whose GPT matches a plan with an overlap fails. A zero or
-negative `--uboot-size` or `--env-size`, or a negative `--env-offset`, is a usage error (exit 2). It has not been run on a
-built image yet.
+negative `--uboot-size` or `--env-size`, or a negative `--env-offset`, is a usage error (exit 2). On the `.wic` of two real
+builds, with `--uboot-size 3197992`, it PASSes and reports the four GPT entries `boot`, `root`, `xkms-state` and
+`tee-data` ([real-build-checks.md](real-build-checks.md#checks-on-each-build)).
 
 ## What is still missing
 
 - The update and rollback path, and how the image is written to each boot device (architecture.md, Missing).
-- The size of a built `imx-boot.tagged`, and a `check` run on a built `.wic` (User area).
 - boot1's use, the boot ROM's fallback behaviour, and the RPMB block layout of the fTPM's NV.
 - The SW4 switch positions and the UM12527 sections (boot-media-survey §2.2; UM12527 was not reachable).
 
