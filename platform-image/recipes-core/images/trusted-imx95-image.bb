@@ -1,6 +1,8 @@
 # The production root filesystem of the FRDM-IMX95-PRO image.
 # Provisional default, pending the owner's answer on #14 (hardening-survey
-# question 7 (b)). Not parsed or built yet: no bitbake run has used this file.
+# question 7 (b)). Parsed by bitbake under both NV selections
+# (docs/ftpm/rpmb-parse.md) and built (reproducibly, twice) under `reefs`
+# (docs/ftpm/build.md, "Reproducible build"); no build used `rpmb`.
 #
 # This recipe signs nothing and holds no key: AHAB signing is a separate step
 # after the build (docs/boot-container/signing-pipeline.md).
@@ -46,7 +48,7 @@ WKS_FILE = "trusted-imx95.wks.in"
 # policy recipe stays out of the image until the owner decides.
 IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
 
-# SPEC row ftpm, issue #140 (provisional): the BSP's OP-TEE client with
+# SPEC row ftpm, issue #378 (provisional): the BSP's OP-TEE client with
 # tee-supplicant, started at boot, and the persistent /data partition its
 # REE-FS storage (the fTPM NV) lives on, mounted before it starts. The root file
 # system stays read-only.
