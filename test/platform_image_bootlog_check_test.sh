@@ -385,6 +385,8 @@ check make-meta-route 2
 no_markers make-meta-route
 # The export reaches the boot-log target only: any other recipe (and a test
 # it runs, which reuses OUT as a shell variable) sees no LOG, OUT or ROUTE.
+# The $$v is Make's, so the recipe text stays in single quotes.
+# shellcheck disable=SC2016
 run env -u LOG -u OUT -u ROUTE make -s -C "$ROOT" --eval 'bootlog-env-probe: ; @for v in LOG OUT ROUTE; do if printenv "$$v" >/dev/null; then echo "$$v exported"; else echo "$$v absent"; fi; done' bootlog-env-probe
 check make-export-scoped 0 'LOG absent' 'OUT absent' 'ROUTE absent'
 
