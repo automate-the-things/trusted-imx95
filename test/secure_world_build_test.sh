@@ -1108,7 +1108,7 @@ expect "build-info names the TF-A release set" has "$(<"$TMP_ROOT/ok/out/build-i
 db_calls_ok() {
 	local n l b d c
 	for n in 1 2; do
-		b= d= c=0
+		b='' d='' c=0
 		while IFS= read -r l; do [[ "$l" == *"-C $3/build-$n/src/tfa "* ]] && b=$l; done <<<"$1"
 		while IFS= read -r l; do
 			[[ "$l" == *"-C $3/build-$n/src/tfa "* ]] || continue
