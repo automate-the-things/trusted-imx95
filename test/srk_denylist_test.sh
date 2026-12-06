@@ -159,12 +159,12 @@ done
 # --- 4. The provisioning check refuses the derived SRK table hash. ---
 CHK=$ROOT/scripts/okp-policy-check.py
 both='"status":"ok","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true'
-kx='{"step":"key_exchange","status":"ok"}'
+kx='{"step":"key_exchange","status":"ok","warnings":[]}'
 imp="{\"step\":\"key_import\",\"wrapped\":true,$both}"
-close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test"}'
+close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[]}'
 # fuse <srk_hash JSON value>: a counter fuse record carrying that srk_hash.
 fuse() {
-	printf '{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"srk_hash":%s}' "$1"
+	printf '{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[],"srk_hash":%s}' "$1"
 }
 random_hash=$(od -An -tx1 -N 64 /dev/urandom | tr -d ' \n')
 
@@ -172,7 +172,7 @@ printf '%s\n' "$kx" "$imp" "$(fuse "\"$random_hash\"")" "$close" >"$TMP_ROOT/goo
 run python3 "$CHK" "$TMP_ROOT/good.jsonl"
 check "okp-policy-check: a run with a fresh SRK table hash passes" 0 "ok 3 counter_fuse_config: ok" "okp-policy-check: OK (4 records"
 
-printf '%s\n' "$kx" "$imp" '{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false}' "$close" >"$TMP_ROOT/plain.jsonl"
+printf '%s\n' "$kx" "$imp" '{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[]}' "$close" >"$TMP_ROOT/plain.jsonl"
 run python3 "$CHK" "$TMP_ROOT/plain.jsonl"
 check "okp-policy-check: an existing passing run still passes" 0 "okp-policy-check: OK (4 records"
 
@@ -189,7 +189,7 @@ check "okp-policy-check: an srk_hash that is not a string is refused" 1 "srk_has
 
 # No override: an approval or any extra field does not lift the refusal.
 printf '%s\n' "$kx" "$imp" \
-	"{\"step\":\"counter_fuse_config\",\"status\":\"ok\",\"owner_approval\":\"OD-test\",\"already_configured\":false,\"srk_hash\":\"$derived_hash\",\"allow_test_srk\":true}" \
+	"{\"step\":\"counter_fuse_config\",\"status\":\"ok\",\"owner_approval\":\"OD-test\",\"already_configured\":false,\"warnings\":[],\"srk_hash\":\"$derived_hash\",\"allow_test_srk\":true}" \
 	"$close" >"$TMP_ROOT/override.jsonl"
 run python3 "$CHK" "$TMP_ROOT/override.jsonl"
 check "okp-policy-check: no field overrides the deny-list" 1 "srk_hash is a deny-listed public test SRK table"

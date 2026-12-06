@@ -101,16 +101,25 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		argc--;
 		argv++;
 	}
-	/* attest <challenge-hex>: no key store and no credential, so no
-	 * store id and no nonce descriptor; --split-confirmed does not apply. */
-	if (argc == 3 && !strcmp(argv[1], "attest")) {
-		if (split)
+	/* attest <challenge-hex> [<info-out> <sig-out>]: no key store and no
+	 * credential, so no store id and no nonce descriptor; --split-confirmed
+	 * does not apply. Exactly one or exactly three arguments; with the two
+	 * paths (non-empty, distinct) the output is raw bytes in files, so
+	 * --raw does not apply either. */
+	if (argc >= 2 && !strcmp(argv[1], "attest")) {
+		if (split || (argc != 3 && argc != 5))
 			return -1;
 		memset(cmd, 0, sizeof(*cmd));
 		cmd->op = ELE_CLI_ATTEST;
 		cmd->raw = raw;
 		cmd->nonce_fd = -1;
 		cmd->msg_fd = -1;
+		if (argc == 5) {
+			if (raw || !argv[3][0] || !argv[4][0] || !strcmp(argv[3], argv[4]))
+				return -1;
+			cmd->info_out = argv[3];
+			cmd->sig_out = argv[4];
+		}
 		return ele_parse_hex(argv[2], cmd->challenge, sizeof(cmd->challenge), &cmd->challenge_len) != 0 ||
 		       (cmd->challenge_len != 4 && cmd->challenge_len != 16) ? -1 : 0;
 	}

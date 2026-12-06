@@ -22,7 +22,8 @@ stops at once with FAIL (it cannot tell whether a CRITICAL went unseen).
 
 The record, <work>/suite-record.txt, holds the UTC start and end, the board's
 `xkmsd --version` output and the go-xkms commit it names, each script's
-SUMMARY line and exit status, and the overall verdict. It never holds the
+SUMMARY line and exit status, the soak's own soak-start: and soak-end: UTC
+stamps (from soak.sh's log), and the overall verdict. It never holds the
 board address or ssh target, key material, the passphrase or the unseal
 file's path.
 
@@ -128,14 +129,17 @@ for s in "${steps[@]}"; do
 		r "$s: exit $rc; its log could not be saved: the suite stops here"
 		nosave "the log of $s.sh ($log)"
 	fi
-	sum="" crit=0
+	sum="" crit=0 stamps=()
 	while IFS= read -r l; do
 		case $l in
 		"SUMMARY "*) sum=$l ;;
 		CRITICAL*) crit=1 ;;
+		# the soak's own start and end: record-check.sh certifies its length
+		"soak-start: "* | "soak-end: "*) [ "$s" != soak ] || stamps+=("$l") ;;
 		esac
 	done <"$log"
 	r "$s: exit $rc; ${sum:-no SUMMARY line}"
+	[ "${#stamps[@]}" -eq 0 ] || r "${stamps[@]}"
 	if [ "$crit" = 1 ]; then
 		verdict=CRITICAL
 		stopped=$s

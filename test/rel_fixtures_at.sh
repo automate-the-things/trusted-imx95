@@ -4,7 +4,7 @@
 # .github/workflows/ci.yml (default: the working tree's) and prints, for each
 # fixture fx logs, "<exit code> <fixture>". The suite's own verdict is not
 # printed: an older gate is expected to fail its checks. A fixture named
-# r4-* or r5-* is a failure case (1 at the tip); pass-* passes (0).
+# r4-*, r5-* or r6-* is a failure case (1 at the tip); pass-* passes (0).
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 tmp=$(mktemp -d)
