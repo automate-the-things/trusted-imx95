@@ -5,7 +5,7 @@ SUMMARY = "Create the fTPM endorsement key on first boot (opt-in, no default)"
 # --ek-handle and --ek-template, and they are set here only.
 #
 # No default: the EK handle and template are owner question 3, open. A builder sets
-#   TRUSTED_IMX95_FTPM_EK_HANDLE = "<persistent handle, 0x81000000 to 0x81FFFFFF>"
+#   TRUSTED_IMX95_FTPM_EK_HANDLE = "<owner persistent handle, 0x81000000 to 0x817FFFFF>"
 #   TRUSTED_IMX95_FTPM_EK_ALG = "<rsa2048 or ecc256>"
 # Without both, the recipe skips itself at parse (SkipRecipe, not a fatal error, so
 # a parse of the layer's other recipes goes on) and an image that names it fails.
