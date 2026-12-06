@@ -1,0 +1,16 @@
+[Unit]
+Description=Create the fTPM endorsement key on first boot
+# docs/plans/378.md, slice 2. Hangs on the TPM ordering point and on nothing else:
+# trusted-imx95-tpm.target waits for /dev/tpmrm0 after tee-supplicant. The script
+# creates the key once and writes nothing when the handle already holds a key.
+# The recipe (trusted-imx95-ftpm-ek_1.0.bb) substitutes the handle and the algorithm.
+Wants=trusted-imx95-tpm.target
+After=trusted-imx95-tpm.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@SBINDIR@/ftpm-ek-create @EK_HANDLE@ @EK_ALG@
+
+[Install]
+WantedBy=multi-user.target
