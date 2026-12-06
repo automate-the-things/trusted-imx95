@@ -6,7 +6,8 @@
 # A consumer runs it before AHAB signing (#14 Q4 (b)) or provisioning.
 #
 # PROVISIONAL, pending #14: what an output directory must carry is not final.
-# It has not been run on real artefacts: the EULA (#14) blocks the build.
+# On the outputs of two real --repro builds it passed (7 artefacts, pins match):
+# docs/platform-image/real-build-checks.md, "Checks on each build".
 #
 # Checks, and every problem is named, not only the first:
 #   - OUT/SHA256SUMS verifies and OUT holds no unlisted file (the logic of
@@ -20,7 +21,8 @@
 #     packages that IMAGE_INSTALL:append in trusted-imx95-image-debug.bb adds
 #     (read from that recipe; exit 2 if it cannot be parsed), and none of the
 #     package managers rpm opkg dnf apt dpkg (a list here; whole names). The
-#     debug target is not checked. Provisional, pending #14; not run on real artefacts.
+#     debug target is not checked. Provisional, pending #14; passed on the
+#     real artefacts above (real-build-checks.md).
 # Exit 0 OK, 1 mismatch, 2 usage error.
 set -u
 LC_ALL=C
