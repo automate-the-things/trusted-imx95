@@ -114,7 +114,8 @@ printf 'bl31' >"$TMP_ROOT/sw/bl31.bin"
 printf 'tee' >"$TMP_ROOT/sw/tee.bin"
 # what make secure-world publishes: SHA256SUMS and build-info.txt with the lock: line
 (cd "$TMP_ROOT/sw" && sha256sum bl31.bin tee.bin >SHA256SUMS)
-printf 'lock: %s\nrelease: test\n' "$(sha256sum "$ROOT/secure-world/bsp.lock" | cut -d' ' -f1)" >"$TMP_ROOT/sw/build-info.txt"
+printf 'lock: %s\nrelease: test\ntfa-posture: DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 ENABLE_STACK_PROTECTOR=none(open)\n' \
+	"$(sha256sum "$ROOT/secure-world/bsp.lock" | cut -d' ' -f1)" >"$TMP_ROOT/sw/build-info.txt"
 # what make system-manager publishes: SHA256SUMS and sm-manifest.txt (the sm.lock lines, then the build lines)
 (cd "$TMP_ROOT/sm" && sha256sum m33_image.bin >SHA256SUMS)
 {
