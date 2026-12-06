@@ -240,6 +240,18 @@ capture otheruart board="${BOARD_LINE/console-uart=0x44380000/console-uart=0x425
 board otheruart
 check "a console unlike the optee-board line fails" 1 "FAIL board-fit:" "console 0x44380000" "board-fit=FAIL"
 
+# Linux and the devicetree specification default a missing root #address-cells
+# differently, so /memory cannot be read: an error, never a PASS.
+capture noaddrcells tree="/;#address-cells=-"
+board noaddrcells
+check "a root without #address-cells: board-fit is an error" 2 "/ has no #address-cells" "board-fit=ERROR"
+
+# A disabled /memory node is not memory Linux uses.
+capture offmemory tree="/memory@100000000;device_type=s:memory;reg=c:1,0,0,0x80000000;status=s:disabled"
+board offmemory
+check "a disabled /memory node is not counted" 0 "PASS board-fit: live /memory 0x80000000 bytes" \
+	"board-fit=PASS" "SUMMARY secure-world-board: PASS"
+
 capture nocmdline drop=cmdline
 board nocmdline
 check "a missing file exits 2" 2 "secure-world-board-check: missing $T/nocmdline/cmdline"
