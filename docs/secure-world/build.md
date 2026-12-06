@@ -191,7 +191,7 @@ driver's `hw_get_random_bytes`, compiled when `CFG_WITH_SOFTWARE_PRNG=n`. It is 
 
 With `y` the RNG is OP-TEE's software PRNG (`core/crypto.mk:80`), seeded once at boot by the ELE driver's
 `plat_rng_init`: it reads the seed from the ELE TRNG (`imx_ele_rng_get_random`), panics if that fails, and passes it
-to `crypto_rng_init`. That answers the seed-source question of the rng-survey (§9) for this build: hardware entropy,
+to `crypto_rng_init`. That answers the RNG seed-source question for this build: hardware entropy,
 fail-closed, but no reseeding from the ELE afterwards. Switching to the ELE runtime RNG needs both a `plat_rng_init`
 for the `n` case (an OP-TEE patch or a later pin) and the Linux ELE driver's RNG use settled on the board.
 

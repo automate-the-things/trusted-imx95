@@ -73,34 +73,36 @@ offline); its tests are `test/sm_fault_posture_check_test.sh`.
 ## 2. The patched PRO file
 
 `sm-fault-posture-check.py configs/other/mx95frdm-pro.cfg` on the patched
-file, in table form. "Closing value" is the value the survey reads as the
-secure setting; INFO rows have none. Line numbers are of the patched file.
+file, in table form. "Closing value" is the value the checker holds as the
+secure setting; INFO rows have none. "Cited" names the owner question in
+[owner-questions.md](../owner-questions.md), or the Fault reactions section of
+[architecture.md](architecture.md). Line numbers are of the patched file.
 
-| Verdict | Item | Got | Closing value | Source | Survey |
+| Verdict | Item | Got | Closing value | Source | Cited |
 |---------|------|-----|---------------|--------|--------|
-| CLOSED | `FAULT_M7_LOCKUP` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:430 | §7, question 241 |
-| CLOSED | `FAULT_M7_RESET` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:431 | §7, question 241 |
-| CLOSED | `FAULT_WDOG5` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:434 | §7, question 241 |
-| CLOSED | `FAULT_SW1` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:433 | §7, question 241 |
-| CLOSED | `FAULT_DRAM` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:334 | §5.3, §7 |
-| OPEN | `FAULT_MAIN_NOC` | absent | `sys_reset` | no line | §5.3, §7 |
-| OPEN | `FAULT_MEGA_NOC` | absent | `sys_reset` | no line | §5.3, §7 |
-| OPEN | `FAULT_CENTRAL_NOC` | absent | `sys_reset` | no line | §5.3, §7 |
-| CLOSED | S-EENV | LM1 "M7" only | exactly one S-EENV, the LM named `M7` | mx95frdm-pro.cfg:340 | §3, §7 |
-| INFO | LM0 "SM" safety type | `feenv` | none | mx95frdm-pro.cfg:115 | §3, §7 |
-| INFO | LM1 "M7" safety type | `seenv` | none | mx95frdm-pro.cfg:340 | §3, §7 |
-| INFO | LM2 "AP" safety type | `nseenv` (no `safe=`, the default) | none | mx95frdm-pro.cfg:440 | §3, §7 |
-| CLOSED | `FAULT_WDOG3` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:542 | §7, question 242 |
-| CLOSED | `FAULT_WDOG4` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:543 | §7, question 242 |
-| INFO | WDOG1 owner | LM0 "SM" | none | mx95frdm-pro.cfg:281 | §4 |
-| INFO | WDOG2 owner | LM0 "SM" | none | mx95frdm-pro.cfg:282 | §4 |
-| INFO | WDOG3 owner | LM2 "AP" | none | mx95frdm-pro.cfg:887 | §4 |
-| INFO | WDOG4 owner | LM2 "AP" | none | mx95frdm-pro.cfg:888 | §4 |
-| INFO | WDOG5 owner | LM1 "M7" | none | mx95frdm-pro.cfg:413 | §4 |
-| INFO | `FAULT_SW3` | `grp_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:332 | §5.3 |
-| INFO | `FAULT_SW4` | `sys_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:333 | §5.3 |
-| INFO | `FAULT_SW0` | `fusa`, listed under LM1 "M7" | none | mx95frdm-pro.cfg:432 | §5.3 |
-| INFO | `FAULT_SW2` | `lm_reset` of LM2 "AP", listed under it | none | mx95frdm-pro.cfg:541 | §5.3 |
+| CLOSED | `FAULT_M7_LOCKUP` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:430 | owner question 241 |
+| CLOSED | `FAULT_M7_RESET` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:431 | owner question 241 |
+| CLOSED | `FAULT_WDOG5` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:434 | owner question 241 |
+| CLOSED | `FAULT_SW1` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:433 | owner question 241 |
+| CLOSED | `FAULT_DRAM` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:334 | owner question 272 |
+| OPEN | `FAULT_MAIN_NOC` | absent | `sys_reset` | no line | owner question 272 |
+| OPEN | `FAULT_MEGA_NOC` | absent | `sys_reset` | no line | owner question 272 |
+| OPEN | `FAULT_CENTRAL_NOC` | absent | `sys_reset` | no line | owner question 272 |
+| CLOSED | S-EENV | LM1 "M7" only | exactly one S-EENV, the LM named `M7` | mx95frdm-pro.cfg:340 | Fault reactions |
+| INFO | LM0 "SM" safety type | `feenv` | none | mx95frdm-pro.cfg:115 | Fault reactions |
+| INFO | LM1 "M7" safety type | `seenv` | none | mx95frdm-pro.cfg:340 | Fault reactions |
+| INFO | LM2 "AP" safety type | `nseenv` (no `safe=`, the default) | none | mx95frdm-pro.cfg:440 | Fault reactions |
+| CLOSED | `FAULT_WDOG3` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:542 | owner question 242 |
+| CLOSED | `FAULT_WDOG4` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:543 | owner question 242 |
+| INFO | WDOG1 owner | LM0 "SM" | none | mx95frdm-pro.cfg:281 | Fault reactions |
+| INFO | WDOG2 owner | LM0 "SM" | none | mx95frdm-pro.cfg:282 | Fault reactions |
+| INFO | WDOG3 owner | LM2 "AP" | none | mx95frdm-pro.cfg:887 | Fault reactions |
+| INFO | WDOG4 owner | LM2 "AP" | none | mx95frdm-pro.cfg:888 | Fault reactions |
+| INFO | WDOG5 owner | LM1 "M7" | none | mx95frdm-pro.cfg:413 | Fault reactions |
+| INFO | `FAULT_SW3` | `grp_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:332 | Fault reactions |
+| INFO | `FAULT_SW4` | `sys_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:333 | Fault reactions |
+| INFO | `FAULT_SW0` | `fusa`, listed under LM1 "M7" | none | mx95frdm-pro.cfg:432 | Fault reactions |
+| INFO | `FAULT_SW2` | `lm_reset` of LM2 "AP", listed under it | none | mx95frdm-pro.cfg:541 | Fault reactions |
 
 Summary: 8 closed, 3 open, 0 unknown, 12 info. The three OPEN items are the
 NoC mission faults, which have no line in the file. No fault is listed
@@ -150,12 +152,12 @@ faults among the faults the non-FuSa SM enables by default, and config.md
 when the immediate one is not handled within about 300 ms. The per-fault
 delayed reaction signals stay unconfirmed (section 6).
 
-## 5. Survey cells this answers
+## 5. What this answers
 
-These are facts that were marked **unconfirmed** or **absent** for the PRO
-file (S12) before this check.
+These are facts that were **unconfirmed** or **absent** for the PRO file
+before this check.
 
-- **Section 5.3, "PRO file (S12)" column (survey lines 193-203):**
+- **Fault reactions of the PRO file:**
   - `FAULT_M7_LOCKUP`, `FAULT_M7_RESET`, `FAULT_WDOG5`: listed under LM1,
     upstream `lm_reset`, patched `sys_reset`.
   - `FAULT_SW1`: listed under LM1, upstream `lm_reset`, patched
@@ -167,13 +169,13 @@ file (S12) before this check.
   - `FAULT_DRAM`: listed under LM0 "SM", `sys_reset`.
   - NoC faults: confirmed **absent** from the PRO file and from every file
     it includes.
-- **Section 4, watchdog owners (survey line 103):** WDOG1 and WDOG2 belong to LM0 "SM", WDOG3
+- **Watchdog owners:** WDOG1 and WDOG2 belong to LM0 "SM", WDOG3
   and WDOG4 to LM2 "AP", WDOG5 to LM1 "M7", the same as the 15x15 file.
-- **Section 3, safety types (survey lines 70-83):** LM0 `safe=feenv`, LM1 `safe=seenv`, LM2 no
+- **Safety types:** LM0 `safe=feenv`, LM1 `safe=seenv`, LM2 no
   `safe=` (NSEENV, config.md 733). The M7 is the only S-EENV.
-- **Section 3, `skip=` on LM1 (survey line 89):** outside this checker,
+- **`skip=` on LM1:** outside this checker,
   but read: the PRO file's LM1 line (340) carries `skip=1`.
-- **Section 7, whether the PRO file sets `FAULT_DRAM` (survey line 276):**
+- **Whether the PRO file sets `FAULT_DRAM`:**
   it does, on `sys_reset`.
 
 ## 6. Not confirmed
@@ -186,8 +188,8 @@ file (S12) before this check.
   numbers from debug.md 109-160. The mapping of each `FAULT_` name to an
   FCCU fault number is therefore not confirmed here.
 - **What the SM does with a NoC mission fault that has no `FAULT_` line**
-  (survey section 5.3): not answered by the configuration file.
-- **Whether `lm=` can name more than one LM** (survey section 7): config.md
+  (owner question 272): not answered by the configuration file.
+- **Whether `lm=` can name more than one LM**: config.md
   810 describes a single LM; nothing read says otherwise.
 - The checker reports no UNKNOWN item on the patched file; none is open
   for that reason.
@@ -198,7 +200,7 @@ This page is not linked from [architecture.md](architecture.md) or
 [build.md](build.md). The line that belongs at the end of build.md
 section 6 (the M7 fault reactions delta), in a later change:
 
-    The patched file's reactions, watchdog owners and safety types, fault by fault against fault-recovery-survey.md section 7: [fault-posture.md](fault-posture.md).
+    The patched file's reactions, watchdog owners and safety types, fault by fault against [architecture.md](architecture.md) (Fault reactions): [fault-posture.md](fault-posture.md).
 
 ## 8. Related checks
 

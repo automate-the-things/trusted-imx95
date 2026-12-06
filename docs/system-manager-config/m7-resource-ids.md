@@ -4,8 +4,8 @@ Row: `system-manager-config` (issue #379). Documentation only.
 
 This page records, for the Cortex-M7 logical machine (LM1 `M7`), which grants and owned resources the pinned System
 Manager board file gives it, and the identifiers the board file and the device files attach to them. Each entry cites
-a file and line of the pinned source. It settles the rows of m7-resource-map-survey.md
-(section 8, items 1 and 3) that the board file answers.
+a file and line of the pinned source. It gives the board-file facts behind owner questions 255 to 259
+in [owner-questions.md](../owner-questions.md); those questions stay open.
 
 ## 1. Source and pin
 
@@ -123,7 +123,7 @@ The SM grants a power domain to the agent that owns a resource in it. Power-doma
 
 `NETC` itself carries `CLK_ENETREF` and `CLK_ENETTIMER1` (N 39-42) and is owned by `AP-NS` (B 818). Consequently the
 M7 holds no power-domain, clock or reset grant on the network side, and its route to taking the network down is the
-`LMM_2` and `SYS` grants of section 3, as m7-resource-map-survey.md section 9, question 1
+`LMM_2` and `SYS` grants of section 3, as owner question 255
 describes.
 
 ## 6. Performance domain and clocks
@@ -135,8 +135,8 @@ UART, timer and watchdog clocks come with their resources (`CLK_LPUART3`, `CLK_L
 
 ## 7. Corrections to earlier pages
 
-Read against this board file, three statements of m7-resource-map-survey.md are
-superseded:
+Read against this board file, three statements of earlier notes on the M7 resource map,
+since removed from this repository, are superseded:
 
 - The board file does grant the M7 `SYS ALL` (B 392) and `MU_ELE5` (B 411), and owns `M7P` (B 396).
 - The board file gives the M7 both `LPUART3` and `LPUART7` (B 404, 405), not one in place of the other.

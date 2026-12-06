@@ -52,13 +52,13 @@ cfg good sys_reset '' yes "$AP_WDOGS"
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/good.cfg"
 check "all items closed" 0 \
 	"sm-fault-posture: $TMP_ROOT/good.cfg (sm_commit 0123abcd, config test-board)" \
-	"CLOSED FAULT_M7_LOCKUP got=sys_reset want=sys_reset|sys_shutdown ($TMP_ROOT/good.cfg:14; fault-recovery-survey §7, §10 Q1)" \
-	"CLOSED FAULT_DRAM got=sys_reset want=sys_reset ($TMP_ROOT/good.cfg:8; fault-recovery-survey §5.3, §7)" \
+	"CLOSED FAULT_M7_LOCKUP got=sys_reset want=sys_reset|sys_shutdown ($TMP_ROOT/good.cfg:14; architecture.md Fault reactions, owner question 241)" \
+	"CLOSED FAULT_DRAM got=sys_reset want=sys_reset ($TMP_ROOT/good.cfg:8; architecture.md Fault reactions, owner question 272)" \
 	"CLOSED FAULT_CENTRAL_NOC got=sys_reset" \
 	"CLOSED S-EENV got=LM1:M7 want=one-LM:M7 ($TMP_ROOT/good.cfg:12;" \
 	"INFO LM2:AP.safe got=nseenv(default)" \
 	"CLOSED FAULT_WDOG3 got=lm_reset->LM2:AP(from section)" \
-	"INFO WDOG5.owner got=LM1:M7 want=- ($TMP_ROOT/good.cfg:13; fault-recovery-survey §4)" \
+	"INFO WDOG5.owner got=LM1:M7 want=- ($TMP_ROOT/good.cfg:13; architecture.md Fault reactions)" \
 	"INFO FAULT_SW0 got=fusa@LM1:M7" \
 	"INFO FAULT_SW3 got=grp_reset->LM0:SM(from section)@LM0:SM" \
 	"SUMMARY sm-fault-posture: 11 closed, 0 open, 0 unknown, 12 info"
@@ -84,7 +84,7 @@ check "M7 fault on sys_shutdown is closed" 0 \
 cfg no-noc sys_reset '' no "$AP_WDOGS"
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/no-noc.cfg"
 check "absent NoC faults are open" 0 \
-	"OPEN FAULT_MAIN_NOC got=absent want=sys_reset ($TMP_ROOT/no-noc.cfg: line absent; fault-recovery-survey §5.3, §7)" \
+	"OPEN FAULT_MAIN_NOC got=absent want=sys_reset ($TMP_ROOT/no-noc.cfg: line absent; architecture.md Fault reactions, owner question 272)" \
 	"OPEN FAULT_MEGA_NOC got=absent want=sys_reset ($TMP_ROOT/no-noc.cfg: line absent;" \
 	"OPEN FAULT_CENTRAL_NOC got=absent want=sys_reset ($TMP_ROOT/no-noc.cfg: line absent;" \
 	"8 closed, 3 open, 0 unknown"
@@ -131,7 +131,7 @@ cfg wdog3-lm sys_reset '' yes 'FAULT_WDOG3         OWNER, reaction=lm_reset, lm=
 FAULT_WDOG4         OWNER, reaction=sys_reset'
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/wdog3-lm.cfg"
 check "FAULT_WDOG3 lm= the M7 is open" 0 \
-	"OPEN FAULT_WDOG3 got=lm_reset->LM1:M7(from lm=1) want=lm_reset->AP|sys_reset|sys_shutdown ($TMP_ROOT/wdog3-lm.cfg:23; fault-recovery-survey §7, §10 Q2)" \
+	"OPEN FAULT_WDOG3 got=lm_reset->LM1:M7(from lm=1) want=lm_reset->AP|sys_reset|sys_shutdown ($TMP_ROOT/wdog3-lm.cfg:23; owner question 242)" \
 	"CLOSED FAULT_WDOG4 got=sys_reset"
 
 # 7. a fault listed twice: both lines reported.
@@ -155,7 +155,7 @@ check "a continued fault line is read as one" 0 \
 cfg unreadable sys_reset 'FAULT_SW5           OWNER reaction lm_reset =' yes "$AP_WDOGS"
 run python3 "$CHK" --lock "$LOCK" "$TMP_ROOT/unreadable.cfg"
 check "an unreadable FAULT_ line is unknown" 0 \
-	"UNKNOWN FAULT_SW5 got=unreadable(unreadable line) want=- ($TMP_ROOT/unreadable.cfg:19; fault-recovery-survey §5.3)" \
+	"UNKNOWN FAULT_SW5 got=unreadable(unreadable line) want=- ($TMP_ROOT/unreadable.cfg:19; architecture.md Fault reactions)" \
 	"1 unknown"
 run python3 "$CHK" --strict --lock "$LOCK" "$TMP_ROOT/unreadable.cfg"
 check "an unknown item --strict exits 1" 1 "1 unknown"
