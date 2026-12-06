@@ -3,21 +3,30 @@
 
 Usage: ftpm-capture-check.py [--recipe FILE] CAPTURE_DIR
 
-CAPTURE_DIR holds four files, each the output of one read-only command
+CAPTURE_DIR holds seven files, each the output of one read-only command
 (docs/ftpm/README.md, "Checking a capture"):
 
   properties-fixed.txt  tpm2_getcap properties-fixed
   pcrs.txt              tpm2_getcap pcrs
   ek-before.pub         tpm2_readpublic -c <EK handle> -f tss -o ek-before.pub
   ek-after.pub          the same command after a reboot, -o ek-after.pub
+  device.txt            ls -l /dev/tpm0 /dev/tpmrm0
+  units.txt             systemctl is-active trusted-imx95-tpm.target
+                          tee-supplicant@teepriv0.service
+  pcr-values.txt        tpm2_pcrread sha256
 
-Four checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
+Seven checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
 
   tpm-identity      the TPM that answers reports the manufacturer and vendor
                     strings of the optee_ftpm revision the recipe pins
   firmware-version  it reports that revision's firmware version
   sha256-bank       a SHA-256 PCR bank is allocated (at least one PCR selected)
   ek-stable         the EK public area is byte-for-byte the same after the reboot
+  device-node       /dev/tpm0 and /dev/tpmrm0 are both character devices
+  tpm-target        trusted-imx95-tpm.target and tee-supplicant@teepriv0.service
+                    are both active
+  pcr-unextended    SHA-256 PCRs 0 to 16 hold the reset value (32 zero bytes):
+                    no boot stage extends them (docs/ftpm/measured-boot.md)
 
 A missing, empty, truncated or unparsable input makes a check UNKNOWN, never
 PASS. Exit status: 0 when every check is PASS, 1 otherwise, 2 on a usage error.
@@ -59,7 +68,18 @@ FILES = {
     "pcrs": "pcrs.txt",
     "ek_before": "ek-before.pub",
     "ek_after": "ek-after.pub",
+    "device": "device.txt",
+    "units": "units.txt",
+    "pcr_values": "pcr-values.txt",
 }
+
+# The device nodes and units the device-node and tpm-target checks expect, in
+# the order of the capture commands' arguments.
+DEVICE_NODES = ("/dev/tpm0", "/dev/tpmrm0")
+TPM_UNITS = ("trusted-imx95-tpm.target", "tee-supplicant@teepriv0.service")
+# The PCRs no boot stage extends (docs/ftpm/measured-boot.md, "Summary").
+UNEXTENDED_PCRS = range(17)
+PCR_VALUE_LINE = re.compile(r"^\s+(\d+)\s*:\s*(\S+)$")
 
 RECIPE_GLOB = "optee-ftpm_*.bb"
 RECIPE_DIR = Path("platform-image", "recipes-security", "optee")
@@ -283,6 +303,76 @@ def check_ek(capture):
             f"({len(before)} bytes, SHA-256 {hashlib.sha256(before).hexdigest()})")
 
 
+def text_lines(capture, key):
+    """The numbered non-blank lines of a capture file."""
+    text = read_text(capture, key)
+    return [(n, line) for n, line in enumerate(text.split("\n")[:-1], 1) if line.strip()]
+
+
+def check_device_node(capture):
+    lines = text_lines(capture, "device")
+    found = {}
+    for n, line in lines:
+        fields = line.split()
+        if len(fields) < 2 or not re.fullmatch(r"[a-zA-Z-][rwxsStT-]{9}[.+@]?", fields[0]):
+            raise Unknown(f"{FILES['device']}:{n}: not an ls -l line")
+        node = fields[-1]
+        if node in found:
+            raise Unknown(f"{FILES['device']}:{n}: {node} appears twice")
+        found[node] = fields[0]
+    missing = [node for node in DEVICE_NODES if node not in found]
+    other = [node for node in found if node not in DEVICE_NODES]
+    if missing or other:
+        parts = []
+        if missing:
+            parts.append("missing " + ", ".join(missing))
+        if other:
+            parts.append("unexpected " + ", ".join(other))
+        raise Failed("; ".join(parts))
+    wrong = [f"{node} ({found[node][0]})" for node in DEVICE_NODES if found[node][0] != "c"]
+    if wrong:
+        raise Failed("not a character device: " + ", ".join(wrong))
+    return "/dev/tpm0 and /dev/tpmrm0 are character devices"
+
+
+def check_tpm_target(capture):
+    lines = text_lines(capture, "units")
+    states = [line.strip() for _, line in lines]
+    for (n, _), state in zip(lines, states):
+        if not re.fullmatch(r"[a-z-]+", state):
+            raise Unknown(f"{FILES['units']}:{n}: not a systemctl is-active state")
+    if len(states) != len(TPM_UNITS):
+        raise Unknown(f"{FILES['units']} has {len(states)} states, want {len(TPM_UNITS)}")
+    bad = [f"{unit} is {state}" for unit, state in zip(TPM_UNITS, states) if state != "active"]
+    if bad:
+        raise Failed("; ".join(bad))
+    return "trusted-imx95-tpm.target and tee-supplicant@teepriv0.service are active"
+
+
+def check_pcr_unextended(capture):
+    lines = text_lines(capture, "pcr_values")
+    if lines[0][1].strip() != "sha256:":
+        raise Unknown(f"{FILES['pcr_values']}:{lines[0][0]}: no sha256: heading")
+    values = {}
+    for n, line in lines[1:]:
+        m = PCR_VALUE_LINE.match(line)
+        if not m:
+            raise Unknown(f"{FILES['pcr_values']}:{n}: not a tpm2_pcrread value line")
+        pcr, value = int(m.group(1)), m.group(2)
+        if not re.fullmatch(r"0x[0-9A-Fa-f]{64}", value):
+            raise Unknown(f"{FILES['pcr_values']}:{n}: PCR {pcr} has a bad SHA-256 value")
+        if pcr in values:
+            raise Unknown(f"{FILES['pcr_values']}:{n}: PCR {pcr} appears twice")
+        values[pcr] = int(value, 16)
+    missing = [str(p) for p in UNEXTENDED_PCRS if p not in values]
+    if missing:
+        raise Unknown(f"{FILES['pcr_values']} lacks PCR {', '.join(missing)}")
+    extended = [str(p) for p in UNEXTENDED_PCRS if values[p] != 0]
+    if extended:
+        raise Failed(f"PCR {', '.join(extended)} extended; docs/ftpm/measured-boot.md says no stage extends them")
+    return "PCRs 0 to 16 hold the reset value"
+
+
 def parse_args(argv):
     recipe = None
     rest = []
@@ -329,6 +419,9 @@ def main(argv):
         ("firmware-version", pinned(check_firmware)),
         ("sha256-bank", check_sha256_bank),
         ("ek-stable", check_ek),
+        ("device-node", check_device_node),
+        ("tpm-target", check_tpm_target),
+        ("pcr-unextended", check_pcr_unextended),
     )
     ok = True
     for name, fn in checks:
