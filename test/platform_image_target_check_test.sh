@@ -53,6 +53,12 @@ case $s in
 		from='rm -f' to=': rm -f'
 		s=${s//"$from"/"$to"}
 	fi
+	# FAKE_PERSIST_WRITE_FAIL=1: the persistent marker is created new, then its
+	# write fails (a full or failing disk): an empty file is left at the name.
+	if [ "${FAKE_PERSIST_WRITE_FAIL:-}" = 1 ]; then
+		from='>"$P" )' to='>"$P" && : >|"$P"; exit 1 )'
+		s=${s//"$from"/"$to"}
+	fi
 	# FAKE_PERSIST_LOST=1: the script runs on the board, its answer is lost.
 	if [ "${FAKE_PERSIST_LOST:-}" = 1 ]; then
 		printf '%s\n' "$s" | sh -s >/dev/null
@@ -412,6 +418,22 @@ ln -s "$scratch/victim" "$pm"
 tc "$good" -- --persist verify
 check "fail: a symlink at the recorded marker name is refused at verify" 1 "FAIL: the marker under /var/lib/xkms is a symlink"
 if [ ! -L "$pm" ] && [ "$(cat "$scratch/victim")" = secure-world-storage ]; then pass "fail: verify removes the symlink and leaves its target"; else fail "fail: verify removes the symlink and leaves its target"; fi
+# A persistent marker created new whose write then fails: the board removes
+# both recorded names and confirms it, and only then does the record go.
+new_board
+rm -f "$pfile"
+tc "$good" FAKE_PERSIST_WRITE_FAIL=1 -- --persist write
+check "fail: a marker created and then not written makes the write fail" 1 "FAIL: the markers could not be created new"
+if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/state")" ] && [ -z "$(ls -A "$board/tmp")" ]; then pass "fail: the failed write removes the marker it made, then the record"; else fail "fail: the failed write removes the marker it made, then the record" "state: $(ls -A "$board/state"), record: $([ -e "$pfile" ] && echo kept || echo gone)"; fi
+# The same failed write on a board that cannot remove it keeps the record; a
+# later verify removes the marker, then the record.
+new_board
+rm -f "$pfile"
+tc "$good" FAKE_PERSIST_WRITE_FAIL=1 FAKE_KEEP_MARKERS=1 -- --persist write
+check "fail: a failed write whose cleanup fails keeps the record" 1 "FAIL: the markers could not be created new" "the record in $pfile is kept" "run --persist verify"
+if [ -f "$pfile" ] && [ -e "$(marker persist_name state)" ]; then pass "fail: the kept record names the marker left on the board"; else fail "fail: the kept record names the marker left on the board"; fi
+tc "$good" -- --persist verify
+if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/state")" ] && [ -z "$(ls -A "$board/tmp")" ]; then pass "fail: a later verify removes the left marker, then the record"; else fail "fail: a later verify removes the left marker, then the record"; fi
 
 # --- The make target ----------------------------------------------------------
 : >"$scratch/ssh.log"
