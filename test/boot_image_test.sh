@@ -92,11 +92,11 @@ check "collect: an empty file is refused" nonzero "empty file"
 
 printf 'real m7 bytes' >"$TMP_ROOT/m7.bin"
 run env SM_OUT="$TMP_ROOT/no-sm" SW_OUT="$TMP_ROOT/no-sw" "$SCRIPT" --collect "$out" --m7 "$TMP_ROOT/m7.bin"
-check "collect: one real input, five stand-ins" 0 "System Manager: STAND-IN" "ELE firmware: STAND-IN"
+check "collect: one real input, seven stand-ins" 0 "System Manager: STAND-IN" "ELE firmware: STAND-IN"
 if [ "$(cat "$out/m7_image.bin")" = "real m7 bytes" ] &&
-	[ "$(wc -l <"$out/inputs.txt")" -eq 6 ] &&
+	[ "$(wc -l <"$out/inputs.txt")" -eq 8 ] &&
 	[[ "$(cat "$out/inputs.txt")" == *"m7_image.bin real $(sha256sum "$TMP_ROOT/m7.bin" | cut -d' ' -f1)"* ]] &&
-	[ "$(count_in "$out/inputs.txt" STAND-IN)" -eq 5 ]; then
+	[ "$(count_in "$out/inputs.txt" STAND-IN)" -eq 7 ]; then
 	pass "collect: inputs.txt names each source and digest"
 else
 	fail "collect: inputs.txt names each source and digest" "$(cat "$out/inputs.txt")"
@@ -236,14 +236,14 @@ run "$SCRIPT" --collect "$TMP_ROOT/in3"
 expect "image: stand-in inputs collected" [ -s "$TMP_ROOT/in3/inputs.txt" ]
 run "$BI" --inputs "$TMP_ROOT/in3" --out "$img_out" --policy-out "$TMP_ROOT/img.policy"
 check "image: assemble, verify every container, check the whole image, tamper payloads, headers, signature blocks" 0 \
-	"3 of 3 containers authenticate" "6 payloads equal their inputs" "policy: OK" \
-	"rm-layout: OK, containers 3, known deviations: a55-own-container(simplification) ele-core-6(unconfirmed) ele-oem-srk(simplification) m7-load-m7-view(unconfirmed) sig-align-4(unconfirmed)" \
+	"3 of 3 containers authenticate" "8 payloads equal their inputs" "policy: OK" \
+	"rm-layout: OK, containers 3, known deviations: ele-core-6(unconfirmed) m7-load-m7-view(unconfirmed) sig-align-4(unconfirmed)" \
 	"tamper: ele.bin" "tamper: m33_image.bin" "tamper: m7_image.bin" \
 	"tamper: bl31.bin" "tamper: u-boot.bin" "tamper: tee.bin" \
 	"tamper: container 0 header" "tamper: container 0 signature block" \
 	"tamper: container 1 header" "tamper: container 1 signature block" \
 	"tamper: container 2 header" "tamper: container 2 signature block" \
-	"STAND-IN payloads in this image: 6" "boot-image-test: OK"
+	"STAND-IN payloads in this image: 8" "boot-image-test: OK"
 expect "image: boot-image.bin and SHA256SUMS written" [ -s "$img_out/boot-image.bin" ] && [ -s "$img_out/SHA256SUMS" ]
 if (cd "$img_out" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
 	pass "image: SHA256SUMS verifies"
@@ -313,18 +313,19 @@ check "policy: the whole image passes against boot-image-manifest.yaml" 0 "polic
 # the policy file carries (nxpimage's hash file).
 RMC=$ROOT/scripts/ahab/rm-layout-check.py
 RMP=$ROOT/scripts/ahab/boot-image-rm-profile.txt
-rm_srk=
+rm_srk='' rm_nsrk=''
 while IFS='=' read -r k v; do
 	if [ "$k" = SRK_TABLE_HASH ]; then rm_srk=$v; fi
+	if [ "$k" = NXP_SRK_TABLE_HASH ]; then rm_nsrk=$v; fi
 done <"$TMP_ROOT/img.policy"
-run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$rm_srk"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$rm_srk" --nxp-srk-hash "$rm_nsrk"
 check "rm-layout: the written image passes boot-image-rm-profile.txt" 0 "rm-layout: OK, containers 3"
 while IFS= read -r l; do
 	[[ "$l" == deviation=m7-load-m7-view* ]] || echo "$l"
 done <"$RMP" >"$TMP_ROOT/rm-no-m7.profile"
-run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$TMP_ROOT/rm-no-m7.profile" --srk-hash "$rm_srk"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$TMP_ROOT/rm-no-m7.profile" --srk-hash "$rm_srk" --nxp-srk-hash "$rm_nsrk"
 check "rm-layout: the image fails a profile without m7-load-m7-view" 1 \
-	"FAIL deviation c1/e1: m7-load-m7-view (rule m7-tcm)" "rm-layout: FAIL (1)"
+	"FAIL deviation c1/e2: m7-load-m7-view (rule m7-tcm)" "rm-layout: FAIL (1)"
 man=$(<"$BIM")
 swapped=${man//ATF_/@@_}
 swapped=${swapped//TEE_/ATF_}
@@ -366,16 +367,17 @@ spsdk_venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
 mkdir -p "$TMP_ROOT/m7parse"
 run "$spsdk_venv/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$img_out/boot-image.bin" -o "$TMP_ROOT/m7parse"
 expect "m7: nxpimage ahab parse reads the full image" [ "$RC" -eq 0 -a -f "$TMP_ROOT/m7parse/parsed_config.yaml" ]
-# m7_field <key>: <key> of the second image of the second container in parsed_config.yaml
+# m7_field <key>: <key> of the third image of the second container in parsed_config.yaml
+# (V1 is parsed as a binary_container, O1 a container)
 m7_field() {
 	local l ci=-1 ii=-1
 	while IFS= read -r l; do
 		l=${l%$'\r'}
 		case "$l" in
-		"    container:"*) ci=$((ci + 1)); ii=-1 ;;
+		"    container:"* | "    binary_container:"*) ci=$((ci + 1)); ii=-1 ;;
 		*"image_path:"*) ii=$((ii + 1)) ;;
 		*"$1:"*)
-			if [ "$ci" -eq 1 ] && [ "$ii" -eq 1 ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
+			if [ "$ci" -eq 1 ] && [ "$ii" -eq 2 ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
 				l=${l#*"$1:"}; l=${l//[\'\" ]/}; echo "${l,,}"; return
 			fi ;;
 		esac
@@ -462,7 +464,7 @@ field() {
 	while IFS= read -r l; do
 		l=${l%$'\r'}
 		case "$l" in
-		"    container:"*) ci=$((ci + 1)); ii=-1 ;;
+		"    container:"* | "    binary_container:"*) ci=$((ci + 1)); ii=-1 ;;
 		*"image_path:"*) ii=$((ii + 1)) ;;
 		*"$3:"*)
 			if [ "$ci" -eq "$1" ] && [ "$ii" -eq "$2" ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
@@ -588,7 +590,10 @@ run "$BI" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/img2" --policy-out "$TMP_ROO
 check "negative (c): a second image is built on a fresh test PKI" 0 "policy: OK"
 run "$BI" verify "$TMP_ROOT/img2/boot-image.bin"
 check "negative (c): the second image verifies on its own PKI" 0 "verify: OK"
-run "$PC" "$TMP_ROOT/img2/boot-image.bin" "$TMP_ROOT/img.policy" "$BIM"
+# The second image has its own V1 (fresh vendor keys): take its NXP_* lines, so that only the
+# OEM values of the first policy file differ.
+{ grep -v '^NXP_' "$TMP_ROOT/img.policy"; grep '^NXP_' "$TMP_ROOT/img2.policy"; } >"$TMP_ROOT/img-c.policy"
+run "$PC" "$TMP_ROOT/img2/boot-image.bin" "$TMP_ROOT/img-c.policy" "$BIM"
 check "negative (c): the second image against the first policy file is refused on the SRK table hash" nonzero \
 	"policy: FAILED" "srk_table_hash"
 
@@ -605,5 +610,69 @@ check "negative (e): a policy file with FUSE_VERSION_MIN 1 is refused" nonzero "
 printf '%s\n' "${pol/FUSE_VERSION_MIN=0/FUSE_VERSION_MIN=0}" >"$TMP_ROOT/fv0.policy"
 run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/fv0.policy" "$BIM"
 check "negative (e) control: the same policy file with FUSE_VERSION_MIN 0 passes" 0 "policy: OK"
+
+# --- V1, O1, O2 (docs/plans/376.md slice 2) ---
+# Each container's SRK set and entries (image type/core from the flags, IMX95RM Rev. 7
+# §13.5 Tables 47-51 as docs/boot-container/dev-boot-workflow-survey.md §8 records them:
+# type 0x3 executable, 0x5 OEI, 0x6 ELE firmware; core 0x1 M33, 0x2 A55, 0xB M7), each
+# container's SRK table hash, and whether each entry's payload starts with its input.
+vo_out=$("$spsdk_venv/bin/python" -I - "$img_out/boot-image.bin" "$TMP_ROOT/in3" <<'PY'
+import sys
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.family import FamilyRevision
+d = open(sys.argv[1], "rb").read()
+img = AHABImage.parse(d, FamilyRevision("mimx9596", "b0"))
+names = [["ele.bin"], ["oei.bin", "m33_image.bin", "m7_image.bin", "spl.bin"], ["bl31.bin", "u-boot.bin", "tee.bin"]]
+lay = []
+for k, c in enumerate(img.ahab_containers):
+    lay.append("c%d:%d:%s" % (k, c.flags & 0xF, ",".join("%x/%x" % (i.flags & 0xF, (i.flags >> 4) & 0xF) for i in c.image_array)))
+    print("srk c%d %s" % (k, c.get_srk_hash().hex().lower()))
+    for j, i in enumerate(c.image_array):
+        name = names[k][j] if k < len(names) and j < len(names[k]) else "-"
+        try:
+            b = open(sys.argv[2] + "/" + name, "rb").read()
+        except OSError:
+            b = None
+        ok = b is not None and d[i.image_offset:i.image_offset + len(b)] == b
+        print("carries c%d/e%d %s: %s" % (k, j, name, "yes" if ok else "no"))
+print("layout: " + " ".join(lay) + ";")
+PY
+)
+vo_has() { [[ "$vo_out" == *"$1"* ]]; }
+expect "v1o1o2: V1 on the NXP set (ELE), O1 OEI/M33/M7/SPL and O2 three A55 entries on the OEM set" \
+	vo_has "layout: c0:1:6/6 c1:2:5/1,3/1,3/b,3/2 c2:2:3/2,3/2,3/2;"
+for spec in "0 0 ele.bin" "1 0 oei.bin" "1 1 m33_image.bin" "1 2 m7_image.bin" "1 3 spl.bin" \
+	"2 0 bl31.bin" "2 1 u-boot.bin" "2 2 tee.bin"; do
+	read -r ci ii nm <<<"$spec"
+	expect "v1o1o2: container $ci entry $ii carries $nm" vo_has "carries c$ci/e$ii $nm: yes"
+done
+for nm in oei.bin spl.bin; do
+	in_line=
+	while IFS= read -r l; do case "$l" in "$nm "*) in_line=$l ;; esac; done <"$TMP_ROOT/in3/inputs.txt"
+	expect "v1o1o2: $nm is collected as a STAND-IN (inputs.txt: '$in_line')" [ "${in_line#"$nm STAND-IN "}" != "$in_line" ]
+	expect "v1o1o2: the $nm stand-in is labelled" [ "$(dd if="$TMP_ROOT/in3/$nm" bs=9 count=1 2>/dev/null)" = "STAND-IN " ]
+done
+# V1 is not signed by the OEM SRK: its table hash is the policy's NXP_SRK_TABLE_HASH, not
+# SRK_TABLE_HASH (the OEM anchor), and the layout check refuses the OEM hash as V1's anchor.
+oem_srk='' nxp_srk=''
+while IFS='=' read -r k v; do
+	case $k in SRK_TABLE_HASH) oem_srk=${v,,} ;; NXP_SRK_TABLE_HASH) nxp_srk=${v,,} ;; esac
+done <"$TMP_ROOT/img.policy"
+expect "v1o1o2: the policy file carries two different SRK table hashes" [ -n "$oem_srk" -a -n "$nxp_srk" -a "$oem_srk" != "$nxp_srk" ]
+expect "v1o1o2: O1 and O2 are signed by the OEM SRK table" vo_has "srk c1 $oem_srk"
+expect "v1o1o2: O2 is signed by the OEM SRK table" vo_has "srk c2 $oem_srk"
+expect "v1o1o2: V1 is signed by the vendor SRK table" vo_has "srk c0 $nxp_srk"
+vo_lacks() { ! vo_has "$1"; }
+expect "v1o1o2: V1 is not signed by the OEM SRK table" vo_lacks "srk c0 $oem_srk"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$nxp_srk"
+check "v1o1o2: the image passes the layout check with both anchors" 0 "ok srk-hash c0/-" "ok loader-set c2/-" "rm-layout: OK, containers 3"
+run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$oem_srk"
+check "v1o1o2: the OEM anchor never accepts V1" 1 "FAIL nxp-srk-hash -" "rm-layout: FAIL"
+# One manifest: no tracked file names the retired container manifest (the plan records the
+# change and is left as written).
+cm=container-manifest
+retired=$(cd "$ROOT" && git grep -l "$cm.yaml" -- . ':!docs/plans/' 2>/dev/null || true)
+expect "manifest: no tracked file names $cm.yaml (found: ${retired//$'\n'/ })" [ -z "$retired" ]
+expect "manifest: $cm.yaml is gone" [ ! -e "$ROOT/scripts/ahab/$cm.yaml" ]
 
 finish

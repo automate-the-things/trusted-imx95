@@ -85,15 +85,18 @@ EOF
 	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\n' "$venv/bin/nxpcrypto"
 	cat <<'EOF'
 if [ -n "${SHIM_KEYS:-}" ] && [ "${1:-} ${2:-}" = "key generate" ]; then
-	out=
-	while [ $# -gt 0 ]; do
-		[ "$1" != -o ] || out=$2
-		shift
+	out='' prev=''
+	for a in "$@"; do
+		[ "$prev" != -o ] || out=$a
+		prev=$a
 	done
 	name=$(basename "$out" .pem)
-	cp "$SHIM_KEYS/$name.pem" "$out"
-	cp "$SHIM_KEYS/$name.pub" "${out%.pem}.pub"
-	exit 0
+	# A key with no derived copy (boot-image.sh's vendor set vnd0-3) is generated for real.
+	if [ -e "$SHIM_KEYS/$name.pem" ]; then
+		cp "$SHIM_KEYS/$name.pem" "$out"
+		cp "$SHIM_KEYS/$name.pub" "${out%.pem}.pub"
+		exit 0
+	fi
 fi
 exec "$real" "$@"
 EOF
