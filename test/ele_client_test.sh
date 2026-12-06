@@ -669,6 +669,16 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	*) fail "two writers of one pair left the information and the signature of different attestations" ;;
 	esac
 	no_tmp "$tmp/ap" "two writers of one pair"
+	# The second rename fails over an existing pair (the seam removes the
+	# signature's temporary file): neither file of the pair is left, not
+	# the new information and not the previous signature.
+	[ -f "$tmp/ap/info.bin" ] && [ -f "$tmp/ap/sig.bin" ] || fail "no previous pair before the second-rename failure"
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="rm -f $tmp/ap/.sig.bin.*" \
+		run "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin"
+	check "a failed second rename exits 1 and reports both files removed" 1 "were removed"
+	[ ! -e "$tmp/ap/info.bin" ] || fail "a failed second rename left the new information file"
+	[ ! -e "$tmp/ap/sig.bin" ] || fail "a failed second rename left the previous signature file"
+	no_tmp "$tmp/ap" "a failed second rename"
 
 	# A failed attestation: exit 1, neither file created, an existing target
 	# byte for byte as it was, no temporary file.
@@ -733,6 +743,23 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 		check "attest with two spellings of one file ($pair) is a usage error" 2 "same file" "usage"
 		no_hsm_call "attest with two spellings of one file ($pair)"
 	done
+	# A target that names the other target's lock file (<info-out>.lock or
+	# <sig-out>.lock, any spelling): the rename would replace the locked
+	# inode, so it is a usage error before any HSM call.
+	for pair in "$tmp/af/o $tmp/af/o.lock" "$tmp/af/o $tmp/af/./o.lock" "$tmp/af/o $tmp/afl/o.lock" "$tmp/af/s.lock $tmp/af/s" "$tmp/af/sub/../s.lock $tmp/af/s"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with a target on the other's lock file ($pair) is a usage error" 2 "lock file" "usage"
+		no_hsm_call "attest with a target on the other's lock file ($pair)"
+	done
+	cd "$tmp/af" || fail "cannot enter $tmp/af"
+	for pair in "o o.lock" "o ./o.lock"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with a relative target on the lock file ($pair) is a usage error" 2 "lock file" "usage"
+		no_hsm_call "attest with a relative target on the lock file ($pair)"
+	done
+	cd - >/dev/null || fail "cannot leave $tmp/af"
 	rm -f "$tmp/hsm.log"
 	rc=0
 	(cd "$tmp/af" && ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" attest "$ch" a ./a 3<&- 6<&-) >"$tmp/af.out" 2>&1 || rc=$?
