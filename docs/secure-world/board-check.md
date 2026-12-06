@@ -1,11 +1,12 @@
 # secure-world — the board check of a captured boot log
 
-> **Status: REFERENCE** · Scope: trusted-imx95 `secure-world` step (c), the host-side check · Last verified: 2026-12-01
+> **Status: REFERENCE** · Scope: trusted-imx95 `secure-world` step (c), the capture and the host-side check · Last verified: 2026-12-06
 > How a captured boot of the board is checked against [bsp.lock](../../secure-world/bsp.lock). The build is
 > [build.md](build.md), the design [architecture.md](architecture.md); conflicts with them are defects in this file.
 
-**Not run on the board yet.** The checker is proven only against fixtures that
-`test/secure_world_bootlog_test.sh` writes at run time from the lock's tokens.
+**Not run on the board yet.** The checker, the capture script and the host script are proven only against fixtures
+that `test/secure_world_bootlog_test.sh` and `test/secure_world_board_check_test.sh` write at run time from the
+lock's tokens.
 
 `scripts/secure-world-bootlog-check.py` reads one boot's console capture and, optionally, a runtime transcript, and
 checks them against `secure-world/bsp.lock`. It is offline and read only: it opens no connection and changes nothing.
@@ -36,6 +37,7 @@ The pinned trees are read at the lock's commits: `imx-atf` at `TFA_COMMIT`, `imx
 | `optee-driver` | Linux found OP-TEE and its driver probed. FAIL on a probe failure or no probe | `optee: initialized driver`, printed at the end of the probe in `drivers/tee/optee/smc_abi.c`; a FAIL on an `optee` line with `mismatch` (API UID, revision or capabilities) or a probe that `failed` |
 | `tee-devices` | The TEE device nodes exist. FAIL unless both are character devices | `ls -l` lines ending in `/dev/tee0` and `/dev/teepriv0` whose mode starts with `c` |
 | `pkcs11-slot` | OP-TEE's PKCS#11 TA answers through `libckteec`. FAIL with no such slot | A `Slot <n> (0x<n>):` line of `pkcs11-tool --list-slots` whose description, or whose `token model` or `token manufacturer` line, names `OP-TEE` or the TA's UUID `fd02c9da-306c-48c7-a49c-bbd827ae86ee` ([build.md](build.md#the-flags)) |
+| `ftpm-device` | The fTPM TA answers through the kernel's TPM device. FAIL when `/dev/tpmrm0` is not listed as a character device, or a TPM read has no section, no exit status, or a non-zero one; SKIP when the transcript has no TPM part | The `ls -l` line ending in `/dev/tpmrm0`, and the `exit status: <n>` lines after the `$ tpm2_getrandom` and `$ tpm2_getcap` prompts (read only: random bytes, a capability read) |
 | `xtest` | The OP-TEE test suite's summary (INFO, never PASS; `SKIP xtest: not captured` when absent) | `<n> subtests of which <m> failed`, `<n> test cases of which <m> failed` |
 
 The script keeps only the short tokens above; it copies no source text. The `imx-atf` and `meta-imx` lines above
@@ -45,25 +47,74 @@ run passes. A reader with the trees adds the lines.
 
 ## The capture (read only)
 
-The coordinator captures one boot later, read only: no write to the board's storage, no reflash, no fuse, no
-`tee-supplicant` restart.
+`scripts/secure-world-board-capture.sh` captures one booted board, read only: no write to the board's storage, no
+reflash, no fuse, no `tee-supplicant` restart. It runs on the board with the tools of a stock BSP image (POSIX `sh`,
+`mkdir`, `cp`, `ls`, `tar`, `rm`, `dmesg`; with `--ta` also `pkcs11-tool` and tpm2-tools).
 
-1. **Boot log.** The Cortex-A55 console capture of one boot, from power-on to the login prompt, saved as
-   `boot.log`. `dmesg` output alone has no BL31 or OP-TEE core lines (they print before Linux), so
-   `bl31-version` FAILs on it; it still covers `optee-version` (the driver line) and `optee-driver`.
-2. **Runtime transcript**, on the booted board, each command after a `$ ` prompt line so the script finds its
-   section:
+```text
+secure-world-board-capture.sh [--root DIR] [--work DIR] [--ta] [--tee-storage DIR] > capture.tar
+```
 
-   ```sh
-   { echo '$ ls -l /dev/tee0 /dev/teepriv0'; ls -l /dev/tee0 /dev/teepriv0 2>&1
-     echo '$ pkcs11-tool --module /usr/lib/libckteec.so.0 --list-slots'
-     pkcs11-tool --module /usr/lib/libckteec.so.0 --list-slots 2>&1; } > runtime.txt
-   ```
+It copies `dmesg`, `/proc/cmdline`, `/proc/config.gz`, `/sys/firmware/fdt` and `/sys/firmware/devicetree/base`, and
+writes the runtime transcript (`runtime.txt`: each command after a `$ ` prompt line, its output, and an
+`exit status: <n>` line) into one working directory under `--work` (default `/run`). procfs files report no size,
+so they are copied, never archived in place. The script refuses to start unless that directory is on tmpfs, writes
+the directory as one tar stream to standard output, and removes it. `--root` (default `/`) prefixes every path it
+reads; the tests use it on a scratch root.
 
-   `--list-slots` reads slot and token information only. `xtest` is left out: it creates and deletes objects in
-   OP-TEE's secure storage, so it is not read only, and the check reports `SKIP xtest: not captured`. A run of
-   `xtest -l 0` needs the owner's approval; its output goes in the transcript after a `$ xtest -l 0` line.
-3. Run the script on a host with the two files.
+- **Without `--ta`** (the default) the transcript is `ls -l /dev/tee0 /dev/teepriv0 /dev/tpmrm0` only. No session
+  with a trusted application is opened, so `pkcs11-slot` and `ftpm-device` are SKIP.
+- **`--ta`** adds `pkcs11-tool --module /usr/lib/libckteec.so.0 --list-slots`, `tpm2_getrandom --hex 16` and
+  `tpm2_getcap properties-fixed` on `/dev/tpmrm0`. A first session can create objects in OP-TEE's secure storage,
+  so `--ta` is refused unless tee-supplicant's storage directory (`--tee-storage`, default `/data/tee`) is on tmpfs.
+- `xtest` is never run: it creates and deletes objects in secure storage, so it is not read only, and the check
+  reports `SKIP xtest: not captured`. A run of `xtest -l 0` needs the owner's approval; its output goes in the
+  transcript after a `$ xtest -l 0` line.
+
+On the host, unpack the stream, add the Cortex-A55 serial console log of the same boot, from power-on to the login
+prompt, as `boot.log` (`dmesg` alone has no BL31 or OP-TEE core lines, which print before Linux, so `bl31-version`
+FAILs on it), and optionally the `build-info.txt` of the build that was booted, then run the host script:
+
+```sh
+mkdir cap && tar -C cap -xf capture.tar
+cp boot.log build-info.txt cap/secure-world-capture/
+make secure-world-board-check SW_CAPTURE=cap/secure-world-capture
+```
+
+## The host script
+
+`scripts/secure-world-board-check.sh [--lock FILE] <capture dir>` (the `make` target above) is offline and read only.
+It needs `boot.log`, `runtime.txt`, `cmdline`, `config.gz`, `fdt` and `devicetree/` in the directory, and runs, each
+under a `--- <part>` header:
+
+| Part | Runs |
+|---|---|
+| `bootlog` | `secure-world-bootlog-check.py --log boot.log --runtime runtime.txt` |
+| `window-tree`, `window-blob` | `dtb-secure-window-check.py --stage live` on `devicetree/` and on `fdt` ([linux-reservations.md](linux-reservations.md)) |
+| `dma-tree` | `dma-posture-check.py --dt-dir devicetree --cmdline cmdline --kconfig` (the unpacked `config.gz`) ([dma-posture.md](dma-posture.md)) |
+| `dma-blob` | `dma-posture-check.py --dtb fdt`, whose command line is the blob's `/chosen/bootargs` |
+| `board-fit` | With `build-info.txt`: the live tree's `/memory` size and the console `/chosen/stdout-path` names (an alias resolved, by unit address) against the `ddr-size` and `console-uart` of the `optee-board:` line ([build.md](build.md#board-fit-of-the-mx95evk-flavour)). `SKIP board-fit` without it |
+
+The last line is `SUMMARY secure-world-board: PASS|FAIL|ERROR; <part>=<verdict> ...`. The exit status is 0 with no
+FAIL, 1 with one, 2 on a usage error or a missing or malformed input (a missing file, or a `build-info.txt` without
+an `optee-board:` line).
+
+`test/secure_world_board_check_test.sh` builds capture directories and blobs at run time and runs the capture script
+on a scratch `--root` with stub commands.
+
+## What decides each step (c) check
+
+[build.md](build.md#step-c-on-the-board) lists seven checks for step (c). The line that decides each:
+
+| Step (c) check | Decided by |
+| --- | --- |
+| 1, the two banners | `bl31-version`, `optee-version` |
+| 2, `/dev/tee0` and `/dev/teepriv0` | `tee-devices` |
+| 3, the PKCS#11 slot list | `pkcs11-slot` (`--ta`) |
+| 4, the fTPM answers | `ftpm-device` (`--ta`); needs the image's fTPM kernel driver, the `ftpm` row's |
+| 5, TPM NV and PKCS#11 tokens survive a reboot | not decidable on tmpfs storage; the `ftpm` row (#378) |
+| 6, the `mx95evk` flavour's memory map and console suit the board | the board boots, `optee-driver` passes, `board-fit` passes |
+| 7, `xtest` | an owner question; `xtest` stays SKIP until answered |
 
 ## Expected result on today's board
 
@@ -76,5 +127,6 @@ The coordinator captures one boot later, read only: no write to the board's stor
   (`build-info.txt`) is the evidence until a build with core log level 2 or more boots.
 - `optee-version` rests on the driver's revision line and build id; `bl31-version` on the BL31 banner. Both PASS
   only when the running images come from this release's pinned commits; a stock image of another release FAILs.
-- With the runtime transcript, `tee-devices` and `pkcs11-slot` are expected to PASS on an image that ships
-  `libckteec` and `pkcs11-tool`; `xtest` is SKIP.
+- With the runtime transcript, `tee-devices` is expected to PASS. With `--ta`, `pkcs11-slot` is expected to PASS on
+  an image that ships `libckteec` and `pkcs11-tool`, and `ftpm-device` on one whose kernel has the fTPM driver; `xtest`
+  is SKIP.

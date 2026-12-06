@@ -76,17 +76,12 @@ On a built blob (`--lock` defaults to `secure-world/bsp.lock`):
 scripts/dtb-secure-window-check.py --dtb path/to/imx95-board.dtb --lock secure-world/bsp.lock
 ```
 
-On a live tree, first capture it on the board (this only reads):
+On a live tree: `scripts/secure-world-board-capture.sh` captures the tree and `/sys/firmware/fdt` on the board,
+read only, and `scripts/secure-world-board-check.sh` runs this check with `--stage live` on both on the host
+([board-check.md](board-check.md#the-capture-read-only)). By hand, on an unpacked tree:
 
 ```sh
-tar -C /sys/firmware/devicetree -czf dt-live.tgz base
-```
-
-Then unpack it on the host and run the check against it:
-
-```sh
-mkdir dt-live && tar -C dt-live -xzf dt-live.tgz
-scripts/dtb-secure-window-check.py --dt-dir dt-live/base --lock secure-world/bsp.lock --stage live
+scripts/dtb-secure-window-check.py --dt-dir <capture>/devicetree --lock secure-world/bsp.lock --stage live
 ```
 
 The directory form has no `/memreserve/` block. To include it, check `/sys/firmware/fdt` (the blob the kernel

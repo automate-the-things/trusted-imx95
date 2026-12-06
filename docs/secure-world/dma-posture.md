@@ -82,18 +82,9 @@ On a build's kernel configuration (the kernel's build directory in the platform-
 scripts/dma-posture-check.py --kconfig <kernel-build-dir>/.config
 ```
 
-On a live tree captured from a booted image (a read only; copy these off the board, then run the script
-on the host):
-
-```sh
-# on the board
-tar -C /sys/firmware/devicetree -czf dt.tgz base
-cat /proc/cmdline > cmdline
-zcat /proc/config.gz > kernel.config   # when the kernel has CONFIG_IKCONFIG_PROC
-# on the host
-mkdir dt && tar -C dt -xzf dt.tgz
-scripts/dma-posture-check.py --dt-dir dt/base --cmdline cmdline --kconfig kernel.config
-```
+On a live tree captured from a booted image: `scripts/secure-world-board-capture.sh` takes the tree, the blob,
+`/proc/cmdline` and `/proc/config.gz` read only, and `scripts/secure-world-board-check.sh` runs this checker on them
+on the host ([board-check.md](board-check.md#the-capture-read-only)).
 
 `/proc/cmdline` is the command line the kernel used; `/chosen/bootargs` in the captured tree is the same
 string as the boot loader passed it. No board step runs in this slice.
@@ -223,6 +214,8 @@ blob. Which blob the board boots is still to be confirmed on a captured live tre
 
 ## 5. Not covered here
 
-- The board step: capturing `/sys/firmware/devicetree/base`, `/proc/cmdline` and the kernel config
-  from a booted image and running the checker on them.
+- The board step itself. `scripts/secure-world-board-capture.sh` captures it
+  ([board-check.md](board-check.md#the-capture-read-only)), and that capture answers the two things #440 left to a
+  live tree: which blob the board boots (`/sys/firmware/fdt`), and the command line the boot loader passes
+  (`/proc/cmdline`, checked against the blob's `/chosen/bootargs`).
 - Layer 1 (the TRDC) and the System Manager's grants, which `scripts/sm-grants-check.sh` covers.
