@@ -128,32 +128,44 @@ class Sbom:
             i = elem_id(o)
             if i:
                 self.by_id[i] = o
+        # Both directions of every relationship, indexed once: a full image
+        # SBOM has tens of thousands of relationships, and the checks look
+        # them up per installed package.
+        self.fwd = {}
+        self.back = {}
+        for r in self.rels:
+            rtype, src = r.get("relationshipType"), r.get("from")
+            if not isinstance(src, str):
+                continue
+            for t in as_list(r.get("to")):
+                if isinstance(t, str):
+                    self.fwd.setdefault((rtype, src), []).append(t)
+                    self.back.setdefault((rtype, t), []).append(src)
 
     def of_type(self, typ):
         return [o for o in self.by_id.values() if (o.get("type") or o.get("@type")) == typ]
 
     def targets(self, rtype, src):
-        out = []
-        for r in self.rels:
-            if r.get("relationshipType") == rtype and r.get("from") == src:
-                out.extend(t for t in as_list(r.get("to")) if isinstance(t, str))
-        return out
+        return list(self.fwd.get((rtype, src), ()))
+
+    def sources(self, rtype, dst):
+        return list(self.back.get((rtype, dst), ()))
 
     def rootfs_builds(self):
         """build_Build ids that hasOutput a software_Package of purpose archive
         (create_rootfs_spdx)."""
         builds = set()
-        for r in self.rels:
-            if r.get("relationshipType") != "hasOutput":
+        for (rtype, src), tos in self.fwd.items():
+            if rtype != "hasOutput":
                 continue
-            src = self.by_id.get(r.get("from"), {})
-            if (src.get("type") or src.get("@type")) != "build_Build":
+            o = self.by_id.get(src, {})
+            if (o.get("type") or o.get("@type")) != "build_Build":
                 continue
-            for t in as_list(r.get("to")):
+            for t in tos:
                 o = self.by_id.get(t, {})
                 if (o.get("type") == "software_Package"
                         and o.get("software_primaryPurpose") == "archive"):
-                    builds.add(r.get("from"))
+                    builds.add(src)
         return sorted(builds)
 
     def installed(self):
@@ -179,34 +191,25 @@ class Sbom:
 
     def git_revisions(self, pkg_id):
         """Every git commit named by a software_downloadLocation of the
-        package's own source: the elements reachable from the package through
-        hasInput/hasOutput/generates relationships (its recipe's build and the
-        sources that build takes), never through the rootfs build, which links
-        every installed package."""
+        package's own source, read on one directed path of depth 2:
+        package <-hasOutput- its recipe build -hasInput-> source. The walk
+        goes no further: an element two recipe builds share (a download, a
+        patch, a dependency build) must not bring the other recipe's
+        sources in, and the rootfs build, which links every installed
+        package, is never a recipe build."""
         rootfs = set(self.rootfs_builds())
-        links = {}
-        for r in self.rels:
-            if r.get("relationshipType") not in ("hasInput", "hasOutput", "generates"):
-                continue
-            src = r.get("from")
-            for t in as_list(r.get("to")):
-                if isinstance(t, str) and isinstance(src, str):
-                    links.setdefault(src, set()).add(t)
-                    links.setdefault(t, set()).add(src)
-        seen = {pkg_id}
-        todo = [pkg_id]
         revs = set()
-        while todo:
-            cur = todo.pop()
-            loc = self.by_id.get(cur, {}).get("software_downloadLocation")
-            m = GIT_LOCATION.match(loc) if isinstance(loc, str) else None
-            if m:
-                revs.add(m.group(1))
-            for n in links.get(cur, ()):
-                if n in seen or n in rootfs:
-                    continue
-                seen.add(n)
-                todo.append(n)
+        for build in self.sources("hasOutput", pkg_id):
+            if build in rootfs:
+                continue
+            o = self.by_id.get(build, {})
+            if (o.get("type") or o.get("@type")) != "build_Build":
+                continue
+            for src in self.targets("hasInput", build):
+                loc = self.by_id.get(src, {}).get("software_downloadLocation")
+                m = GIT_LOCATION.match(loc) if isinstance(loc, str) else None
+                if m:
+                    revs.add(m.group(1))
         return frozenset(revs)
 
 
