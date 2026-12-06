@@ -62,4 +62,5 @@ IMX_SEC_ENCLAVE=y
 NXP_ENETC4=y
 NXP_NETC_BLK_CTRL=y
 FSL_ENETC_MDIO=y
+MOTORCOMM_PHY=y
 # End of the xkmsd node section.
