@@ -224,16 +224,14 @@ check "profile: an SD image at 36 KB fails the boot offset" 1 "FAIL boot-offset 
 printf 'boot_device=sd\nboot_offset=0x108000\npage_size=512\n' >"$P3"
 rmc clean "$P3"
 check "profile: an SD image at 32 KB + 1 MB (the second set) passes" 0 "ok boot-offset -"
-# a55-own-container lifts only one-per-kind: the extra A55 container is still held to
+# The A55 loader set lifts only one-per-kind: the extra A55 container is still held to
 # header-size and oem-align.
-P4=$TMP_ROOT/a55.profile
-profile "$P4" a55-own-container
 gen a55-extra a55-extra
-rmc a55-extra "$P4"
-check "deviation: an extra A55-only OEM container passes when a55-own-container is listed" 0 \
-	"known deviation a55-own-container" "ok header-size c1/-" "ok oem-align c1/-" "rm-layout: OK, containers 2"
+rmc a55-extra "$P0"
+check "loader-set: an extra A55-only OEM container after one carrying an A55 executable passes" 0 \
+	"ok loader-set c1/-" "ok header-size c1/-" "ok oem-align c1/-" "rm-layout: OK, containers 2"
 gen m-a55-big a55-big
-rmc m-a55-big "$P4"
+rmc m-a55-big "$P0"
 check "mutant a55-big: the extra A55 container's header over 16 KB fails header-size" 1 \
 	"FAIL header-size c1/-" "rm-layout: FAIL"
 # Header discovery stops at the earliest payload: payload bytes on the next 16 KB
@@ -246,14 +244,14 @@ if [[ "$OUT" == *c1/* ]]; then fail "payload: no c1 line for header-shaped paylo
 run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash 00
 check "srk-hash: a value that is not a SHA-512 is refused" 1 "FAIL srk-hash -"
 
-# The committed profile of the test boot image names its five deviations with cites.
+# The committed profile of the test boot image names its three deviations with cites.
 run python3 -I - "$ROOT/scripts/ahab/boot-image-rm-profile.txt" <<'PY'
 import sys
 names = [l.split("=", 1)[1].split()[0] for l in open(sys.argv[1]) if l.startswith("deviation=")]
 print(" ".join(sorted(names)))
 PY
 check "profile: boot-image-rm-profile.txt lists the test image's deviations" 0 \
-	"a55-own-container ele-core-6 ele-oem-srk m7-load-m7-view sig-align-4"
+	"ele-core-6 m7-load-m7-view sig-align-4"
 
 # --- V1, O1, O2 (docs/plans/376.md slice 2) ---
 # rmcv <fixture> <profile>: the checker with the fixture's OEM and vendor SRK hashes.
