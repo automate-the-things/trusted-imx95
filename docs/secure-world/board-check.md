@@ -93,7 +93,7 @@ under a `--- <part>` header:
 | `window-tree`, `window-blob` | `dtb-secure-window-check.py --stage live` on `devicetree/` and on `fdt` ([linux-reservations.md](linux-reservations.md)) |
 | `dma-tree` | `dma-posture-check.py --dt-dir devicetree --cmdline cmdline --kconfig` (the unpacked `config.gz`) ([dma-posture.md](dma-posture.md)) |
 | `dma-blob` | `dma-posture-check.py --dtb fdt`, whose command line is the blob's `/chosen/bootargs` |
-| `board-fit` | With `build-info.txt`: the live tree's `/memory` size and the console `/chosen/stdout-path` names (an alias resolved, by unit address) against the `ddr-size` and `console-uart` of the `optee-board:` line ([build.md](build.md#board-fit-of-the-mx95evk-flavour)). `SKIP board-fit` without it |
+| `board-fit` | With `build-info.txt`, `dtb-secure-window-check.py --board-fit` on `devicetree/`: the live tree's `/memory` size (every available `/memory` node, read with the root's `#address-cells` and `#size-cells`; a root without them is an error) and the console `/chosen/stdout-path` names (an alias resolved, by unit address) against the `ddr-size` and `console-uart` of the `optee-board:` line ([build.md](build.md#board-fit-of-the-mx95evk-flavour)). `SKIP board-fit` without it |
 
 The last line is `SUMMARY secure-world-board: PASS|FAIL|ERROR; <part>=<verdict> ...`. The exit status is 0 with no
 FAIL, 1 with one, 2 on a usage error or a missing or malformed input (a missing file, or a `build-info.txt` without
