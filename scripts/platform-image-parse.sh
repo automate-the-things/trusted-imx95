@@ -37,16 +37,11 @@ done
 phys=$(cd "$anc" && pwd -P)$rest
 case "$phys/" in "$root"/*) die "$dir is inside this clone; use a directory outside it" ;; esac
 
-# Remove bitbake's generated ignored file only when git reports exactly that path as ignored and untracked; anything else fails closed.
-bb=$phys/sources/bitbake
-pysh=lib/bb/pysh/pyshtables.py
-if [ -e "$bb/$pysh" ] || [ -L "$bb/$pysh" ]; then
-	top=$(git -C "$bb" rev-parse --show-toplevel 2>/dev/null || true)
-	st=$(git -C "$bb" status --porcelain --ignored --untracked-files=all -- "$pysh" 2>/dev/null || true)
-	{ [ "$top" = "$bb" ] && [ "$st" = "!! $pysh" ]; } ||
-		die "$bb/$pysh is not an ignored, untracked generated file of the bitbake checkout; not removing it: remove it yourself or the directory $phys"
-	rm -f "$bb/$pysh"
-fi
+# Remove the files bitbake generates into the layer checkouts (the next fetch
+# refuses a layer with ignored files); anything else fails closed.
+. "$root/scripts/platform-image-layers.sh"
+pyshtables_clean ": remove it yourself or the directory $phys"
+pycache_clean "$root/platform-image/manifest.lock" ": remove it yourself or the directory $phys"
 "${PLATFORM_IMAGE_FETCH:-$root/scripts/platform-image-fetch.sh}" "$root/platform-image/manifest.lock" "$dir"
 dir=$(cd "$dir" && pwd -P)
 build=$dir/build
