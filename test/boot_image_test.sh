@@ -312,7 +312,7 @@ check "policy: the whole image passes against boot-image-manifest.yaml" 0 "polic
 # the policy file carries (nxpimage's hash file).
 RMC=$ROOT/scripts/ahab/rm-layout-check.py
 RMP=$ROOT/scripts/ahab/boot-image-rm-profile.txt
-rm_srk= rm_nsrk=
+rm_srk='' rm_nsrk=''
 while IFS='=' read -r k v; do
 	if [ "$k" = SRK_TABLE_HASH ]; then rm_srk=$v; fi
 	if [ "$k" = NXP_SRK_TABLE_HASH ]; then rm_nsrk=$v; fi
@@ -653,7 +653,7 @@ for nm in oei.bin spl.bin; do
 done
 # V1 is not signed by the OEM SRK: its table hash is the policy's NXP_SRK_TABLE_HASH, not
 # SRK_TABLE_HASH (the OEM anchor), and the layout check refuses the OEM hash as V1's anchor.
-oem_srk= nxp_srk=
+oem_srk='' nxp_srk=''
 while IFS='=' read -r k v; do
 	case $k in SRK_TABLE_HASH) oem_srk=${v,,} ;; NXP_SRK_TABLE_HASH) nxp_srk=${v,,} ;; esac
 done <"$TMP_ROOT/img.policy"
@@ -661,7 +661,8 @@ expect "v1o1o2: the policy file carries two different SRK table hashes" [ -n "$o
 expect "v1o1o2: O1 and O2 are signed by the OEM SRK table" vo_has "srk c1 $oem_srk"
 expect "v1o1o2: O2 is signed by the OEM SRK table" vo_has "srk c2 $oem_srk"
 expect "v1o1o2: V1 is signed by the vendor SRK table" vo_has "srk c0 $nxp_srk"
-expect "v1o1o2: V1 is not signed by the OEM SRK table" eval '! vo_has "srk c0 $oem_srk"'
+vo_lacks() { ! vo_has "$1"; }
+expect "v1o1o2: V1 is not signed by the OEM SRK table" vo_lacks "srk c0 $oem_srk"
 run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$nxp_srk"
 check "v1o1o2: the image passes the layout check with both anchors" 0 "ok srk-hash c0/-" "ok loader-set c2/-" "rm-layout: OK, containers 3"
 run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$oem_srk"

@@ -91,9 +91,12 @@ if [ -n "${SHIM_KEYS:-}" ] && [ "${1:-} ${2:-}" = "key generate" ]; then
 		shift
 	done
 	name=$(basename "$out" .pem)
-	cp "$SHIM_KEYS/$name.pem" "$out"
-	cp "$SHIM_KEYS/$name.pub" "${out%.pem}.pub"
-	exit 0
+	# A key with no derived copy (boot-image.sh's vendor set vnd0-3) is generated for real.
+	if [ -e "$SHIM_KEYS/$name.pem" ]; then
+		cp "$SHIM_KEYS/$name.pem" "$out"
+		cp "$SHIM_KEYS/$name.pub" "${out%.pem}.pub"
+		exit 0
+	fi
 fi
 exec "$real" "$@"
 EOF
