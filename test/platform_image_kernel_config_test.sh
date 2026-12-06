@@ -12,7 +12,7 @@ real_bash=$(command -v bash)
 
 tools=$tmp/tools
 mkdir -p "$tools" "$tmp/stub" "$tmp/d/build/conf" "$tmp/d/sources/openembedded-core" "$tmp/kb"
-for t in sed dirname; do
+for t in sed dirname python3; do
 	ln -s "$(command -v "$t")" "$tools/$t"
 done
 : >"$tmp/d/sources/openembedded-core/oe-init-build-env"
@@ -36,6 +36,10 @@ fixture() {
 	{
 		echo '# Automatically generated file; DO NOT EDIT.'
 		echo 'CONFIG_ARM64=y'
+		# What dma-posture-check.py --kconfig, called through the image gate, wants.
+		echo 'CONFIG_IOMMU_SUPPORT=y'
+		[ "${2:-}" = ARM_SMMU_V3 ] || echo 'CONFIG_ARM_SMMU_V3=y'
+		echo 'CONFIG_IOMMU_DEFAULT_DMA_STRICT=y'
 		while IFS= read -r l || [ -n "$l" ]; do
 			case $l in '' | '#'*) continue ;; esac
 			s=${l%%=*} w=${l#*=}
@@ -59,6 +63,16 @@ expect "a satisfying .config passes" test "$rc" -eq 0
 expect "a satisfying .config: it reports OK" test "${out##*kernel-config: OK*}" != "$out"
 expect "bitbake configured linux-imx, then asked for its B" test "$(cat "$tmp/log")" = "linux-imx -c configure
 -e linux-imx"
+
+expect "a satisfying .config: the image gate's kernel-configuration half passes" \
+	test "${out##*"SUMMARY platform-image-dt: PASS"*}" != "$out"
+
+fixture "$tmp/kb/.config" ARM_SMMU_V3
+runk
+expect "a .config without the SMMUv3 driver fails the image gate" test "$rc" -eq 1
+expect "the gate failure names the symbol" \
+	test "${out##*"FAIL kconfig: CONFIG_ARM_SMMU_V3 is not set"*}" != "$out"
+expect "the gate failure is reported by the script" test "${out##*"the image gate failed on"*}" != "$out"
 
 fixture "$tmp/kb/.config" FORTIFY_SOURCE
 runk

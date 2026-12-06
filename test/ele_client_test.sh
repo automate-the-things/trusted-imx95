@@ -576,6 +576,254 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 		"$tmp/ele_cli_ok" --raw attest "$ch" >/dev/full 2>"$tmp/full.err" || rc=$?
 		[ "$rc" = 1 ] || fail "raw attest with a full stdout: exit $rc, want 1"
 	fi
+
+	# attest <challenge-hex> <info-out> <sig-out>: the information bytes and
+	# the 96 signature bytes in two files, both or neither, nothing on stdout.
+	{
+		for i in $(seq 0 255); do printf '%b' "\\x$(printf '%02x' $(((5 * i + 2) & 255)))"; done
+		for i in $(seq 0 15); do printf '%b' "\\x$(printf '%02x' $((0x11 * i)))"; done
+	} >"$tmp/att_info.bin"
+	for i in $(seq 0 95); do printf '%b' "\\x$(printf '%02x' $(((7 * i + 3) & 255)))"; done >"$tmp/att_sig.bin"
+	# no_tmp DIR NAME: DIR holds no temporary file of the client (".<name>.*").
+	no_tmp() {
+		local f
+		for f in "$1"/.*; do
+			[ -e "$f" ] || continue
+			case ${f##*/} in . | ..) ;; *) fail "$2: a temporary file was left: $f" ;; esac
+		done
+	}
+	for bin in ele_cli ele_cli_ok; do
+		rm -rf "$tmp/af" && mkdir "$tmp/af"
+		rm -f "$tmp/hsm.log"
+		ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/$bin" attest "$ch" "$tmp/af/info.bin" "$tmp/af/sig.bin" 3<&- 6<&-
+		check "$bin: attest with two paths exits 0" 0
+		[ -z "$OUT" ] || fail "$bin: attest with two paths printed: $OUT"
+		cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" || fail "$bin: the information file is not the fake's information bytes"
+		cmp -s "$tmp/af/sig.bin" "$tmp/att_sig.bin" || fail "$bin: the signature file is not the fake's 96 signature bytes"
+		no_tmp "$tmp/af" "$bin: attest with two paths"
+		# Existing targets are replaced whole.
+		printf 'an older, longer information file than the new one: %0400d\n' 0 >"$tmp/af/info.bin"
+		run "$tmp/$bin" attest "$ch" "$tmp/af/info.bin" "$tmp/af/sig.bin" 3<&- 6<&-
+		check "$bin: attest with two paths over existing targets" 0
+		cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" || fail "$bin: an existing information file was not replaced whole"
+	done
+	if [ "$(stat -c %a "$tmp/af/info.bin")" != 600 ] || [ "$(stat -c %a "$tmp/af/sig.bin")" != 600 ]; then
+		fail "the attestation files are not mode 0600"
+	fi
+	(cd "$tmp/af" && rm -f info.bin sig.bin && "$tmp/ele_cli_ok" attest "$ch" info.bin sig.bin) >"$tmp/af.out" 2>&1 ||
+		fail "attest with two relative paths failed: $(cat "$tmp/af.out")"
+	if ! cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" || ! cmp -s "$tmp/af/sig.bin" "$tmp/att_sig.bin"; then
+		fail "attest with two relative paths did not write both files"
+	fi
+	[ "$(stat -c %a "$tmp/af/info.bin.lock")" = 600 ] || fail "the pair's lock file is not mode 0600"
+
+	# Publication of the pair, through a build with the test-only seam
+	# between the two renames (ELE_CLI_PUBLISH_HOOK; no shipped build has it).
+	# ELE_FAKE_ATTEST=bind ends both files with the challenge.
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_CLI_PUBLISH_HOOK -Wall -Wextra -Werror "${inc[@]}" \
+		-o "$tmp/ele_cli_hook" "$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
+	check "ele_client command line compiles with the publication seam" 0
+	if nm "$tmp/ele_cli" | grep -qw between_renames || nm "$tmp/ele_cli_ok" | grep -qw between_renames; then
+		fail "a build without ELE_CLI_PUBLISH_HOOK has the publication seam"
+	fi
+	ch_a=a1a2a3a4a5a6a7a8a9aaabacadaeafa0
+	ch_b=b1b2b3b4b5b6b7b8b9babbbcbdbebfb0
+	# pair_of DIR: the challenge both files of DIR end with, or "mixed".
+	pair_of() {
+		local i s
+		i=$(tail -c 16 "$1/info.bin" | od -An -tx1 | tr -d ' \n')
+		s=$(tail -c 16 "$1/sig.bin" | od -An -tx1 | tr -d ' \n')
+		if [ -n "$i" ] && [ "$i" = "$s" ]; then printf '%s' "$i"; else printf 'mixed'; fi
+	}
+	rm -rf "$tmp/ap" && mkdir "$tmp/ap"
+	ELE_FAKE_ATTEST=bind "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" ||
+		fail "the seam build could not write the first pair"
+	[ "$(pair_of "$tmp/ap")" = "$ch_a" ] || fail "the bound pair does not carry its challenge in both files"
+	# SIGTERM between the two renames: it waits for the second rename, so
+	# the pair is the old one or the new one, never one file of each.
+	rc=0
+	# shellcheck disable=SC2016 # $PPID expands in the seam's shell
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES='kill -TERM $PPID' \
+		"$tmp/ele_cli_hook" attest "$ch_b" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" >/dev/null 2>&1 || rc=$?
+	[ "$rc" = 143 ] || fail "SIGTERM between the renames: exit $rc, want 143 (the signal acts after the pair)"
+	case $(pair_of "$tmp/ap") in
+	"$ch_a" | "$ch_b") pass "SIGTERM between the two renames leaves a matching pair" ;;
+	*) fail "SIGTERM between the two renames left the information and the signature of different attestations" ;;
+	esac
+	no_tmp "$tmp/ap" "SIGTERM between the two renames"
+	# Two writers of one pair: writer A, between its renames, starts writer
+	# B and waits up to 2 s for it. Unserialized, B publishes its whole pair
+	# inside A's window and A's signature then lands on B's information.
+	# A's output (captured) stays open in B's subshell until B is done.
+	rm -f "$tmp/ap.fifo" && mkfifo "$tmp/ap.fifo"
+	# B runs without the seam command, so it starts no writer of its own.
+	# shellcheck disable=SC2016 # the hook script's own arguments
+	printf '%s\n' 'unset ELE_TEST_BETWEEN_RENAMES' 'exec 9<>"$1"' \
+		'( ELE_FAKE_ATTEST=bind "$4" attest "$2" "$3/info.bin" "$3/sig.bin" >/dev/null 2>&1; echo "B rc=$?"; echo done >&9 ) &' \
+		'IFS= read -r -t 2 line <&9' 'exit 0' >"$tmp/ap_hook.sh"
+	out=$(ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="bash $tmp/ap_hook.sh $tmp/ap.fifo $ch_b $tmp/ap $tmp/ele_cli_hook" \
+		"$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" 2>&1; echo "A rc=$?")
+	case $out in *"B rc=0"*"A rc=0"* | *"A rc=0"*"B rc=0"*) ;; *) fail "two writers of one pair: $out" ;; esac
+	case $(pair_of "$tmp/ap") in
+	"$ch_b") pass "two writers of one pair: the second waits, the final pair matches" ;;
+	*) fail "two writers of one pair left the information and the signature of different attestations" ;;
+	esac
+	no_tmp "$tmp/ap" "two writers of one pair"
+	# The second rename fails over an existing pair (the seam removes the
+	# signature's temporary file): neither file of the pair is left, not
+	# the new information and not the previous signature.
+	[ -f "$tmp/ap/info.bin" ] && [ -f "$tmp/ap/sig.bin" ] || fail "no previous pair before the second-rename failure"
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="rm -f $tmp/ap/.sig.bin.*" \
+		run "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin"
+	check "a failed second rename exits 1 and reports both files removed" 1 "were removed"
+	[ ! -e "$tmp/ap/info.bin" ] || fail "a failed second rename left the new information file"
+	[ ! -e "$tmp/ap/sig.bin" ] || fail "a failed second rename left the previous signature file"
+	no_tmp "$tmp/ap" "a failed second rename"
+
+	# A failed attestation: exit 1, neither file created, an existing target
+	# byte for byte as it was, no temporary file.
+	rm -rf "$tmp/af" && mkdir "$tmp/af"
+	printf 'previous information\n' >"$tmp/af/info.bin"
+	cp "$tmp/af/info.bin" "$tmp/af.keep"
+	ELE_FAKE_ATTEST=1 run "$tmp/ele_cli_ok" attest "$ch" "$tmp/af/info.bin" "$tmp/af/sig.bin"
+	check "a failed attest with two paths exits 1" 1 "attest failed"
+	cmp -s "$tmp/af/info.bin" "$tmp/af.keep" || fail "a failed attest changed an existing target"
+	[ ! -e "$tmp/af/sig.bin" ] || fail "a failed attest created the signature file"
+	no_tmp "$tmp/af" "a failed attest"
+	ELE_FAKE_ATTEST=1 run "$tmp/ele_cli_ok" attest "$ch" "$tmp/af/new.bin" "$tmp/af/sig.bin"
+	check "a failed attest with two new paths exits 1" 1 "attest failed"
+	[ ! -e "$tmp/af/new.bin" ] && [ ! -e "$tmp/af/sig.bin" ] || fail "a failed attest created a file"
+
+	# A target directory that cannot be written. The lane and CI may run as
+	# root, where a mode-0500 directory is still writable, so the directory is
+	# a regular file or missing; a non-root run also tries mode 0500.
+	printf 'x' >"$tmp/af/notdir"
+	bad_dirs="$tmp/af/notdir $tmp/af/missing"
+	if [ "$(id -u)" != 0 ]; then
+		mkdir "$tmp/af/ro" && chmod 0500 "$tmp/af/ro"
+		bad_dirs="$bad_dirs $tmp/af/ro"
+	fi
+	for d in $bad_dirs; do
+		# The signature directory is the bad one: the information file was
+		# already written to its temporary file and must be removed.
+		run "$tmp/ele_cli_ok" attest "$ch" "$tmp/af/info.bin" "$d/sig.bin"
+		check "attest into the unwritable directory ${d##*/} exits 1" 1 "nothing was written"
+		cmp -s "$tmp/af/info.bin" "$tmp/af.keep" || fail "${d##*/}: a failed write changed an existing target"
+		no_tmp "$tmp/af" "${d##*/} (signature)"
+		run "$tmp/ele_cli_ok" attest "$ch" "$d/info.bin" "$tmp/af/sig.bin"
+		check "attest of the information into ${d##*/} exits 1" 1 "nothing was written"
+		[ ! -e "$tmp/af/sig.bin" ] || fail "${d##*/}: a failed write created the signature file"
+		no_tmp "$tmp/af" "${d##*/} (information)"
+	done
+	[ ! -d "$tmp/af/ro" ] || chmod 0700 "$tmp/af/ro"
+
+	# Usage errors: exit 2 before any HSM call.
+	cli 0 attest "$ch" "$tmp/af/i"
+	check "attest with two arguments is a usage error" 2 "usage"
+	no_hsm_call "attest with two arguments"
+	cli 0 attest "$ch" "$tmp/af/i" "$tmp/af/s" "$tmp/af/t"
+	check "attest with four arguments is a usage error" 2 "usage"
+	no_hsm_call "attest with four arguments"
+	cli 0 attest "$ch" "" "$tmp/af/s"
+	check "attest with an empty information path is a usage error" 2 "usage"
+	no_hsm_call "attest with an empty information path"
+	cli 0 attest "$ch" "$tmp/af/s" ""
+	check "attest with an empty signature path is a usage error" 2 "usage"
+	no_hsm_call "attest with an empty signature path"
+	cli 0 attest "$ch" "$tmp/af/o" "$tmp/af/o"
+	check "attest with two equal paths is a usage error" 2 "usage"
+	no_hsm_call "attest with two equal paths"
+	# Two spellings of one file: a and ./a, a dot-dot path, a symlinked
+	# directory. Each is a usage error before any HSM call.
+	mkdir -p "$tmp/af/sub"
+	ln -sfn "$tmp/af" "$tmp/afl"
+	for pair in "$tmp/af/o $tmp/af/./o" "$tmp/af/o $tmp/af/sub/../o" "$tmp/af/o $tmp/afl/o" "$tmp/afl/o $tmp/af/o"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with two spellings of one file ($pair) is a usage error" 2 "same file" "usage"
+		no_hsm_call "attest with two spellings of one file ($pair)"
+	done
+	# A target that names the other target's lock file (<info-out>.lock or
+	# <sig-out>.lock, any spelling): the rename would replace the locked
+	# inode, so it is a usage error before any HSM call.
+	for pair in "$tmp/af/o $tmp/af/o.lock" "$tmp/af/o $tmp/af/./o.lock" "$tmp/af/o $tmp/afl/o.lock" "$tmp/af/s.lock $tmp/af/s" "$tmp/af/sub/../s.lock $tmp/af/s"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with a target on the other's lock file ($pair) is a usage error" 2 "lock file" "usage"
+		no_hsm_call "attest with a target on the other's lock file ($pair)"
+	done
+	cd "$tmp/af" || fail "cannot enter $tmp/af"
+	for pair in "o o.lock" "o ./o.lock"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with a relative target on the lock file ($pair) is a usage error" 2 "lock file" "usage"
+		no_hsm_call "attest with a relative target on the lock file ($pair)"
+	done
+	cd - >/dev/null || fail "cannot leave $tmp/af"
+	rm -f "$tmp/hsm.log"
+	rc=0
+	(cd "$tmp/af" && ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" attest "$ch" a ./a 3<&- 6<&-) >"$tmp/af.out" 2>&1 || rc=$?
+	[ "$rc" = 2 ] || fail "attest a ./a: exit $rc, want 2"
+	no_hsm_call "attest a ./a"
+	[ ! -e "$tmp/af/a" ] || fail "attest a ./a wrote a file"
+	# Distinct entries in one directory, one through the symlink, still work.
+	run "$tmp/ele_cli_ok" attest "$ch" "$tmp/afl/i2" "$tmp/af/s2"
+	check "attest with distinct paths through a symlinked directory" 0
+	rm -f "$tmp/af/i2" "$tmp/af/s2" "$tmp/afl"
+	cli 0 --raw attest "$ch" "$tmp/af/i" "$tmp/af/s"
+	check "--raw attest with paths is a usage error" 2 "usage"
+	no_hsm_call "--raw attest with paths"
+	cli 0 --split-confirmed attest "$ch" "$tmp/af/i" "$tmp/af/s"
+	check "--split-confirmed attest with paths is a usage error" 2 "usage"
+	no_hsm_call "--split-confirmed attest with paths"
+	[ ! -e "$tmp/af/i" ] && [ ! -e "$tmp/af/s" ] && [ ! -e "$tmp/af/o" ] || fail "a usage error wrote a file"
+
+	# collect-evidence.sh with ELE_ATTEST_CMD bound to this client: the
+	# bundle's signed region and signature are the fake's. The TPM command is
+	# a double, as in test/device_lifecycle_collect_test.sh.
+	rm -rf "$tmp/col" && mkdir -p "$tmp/col/bin"
+	{
+		printf '\000\076\000\043'
+		head -c 60 /dev/urandom
+	} >"$tmp/col/ek.bin"
+	cat >"$tmp/col/bin/tpm2_readpublic" <<'EOF'
+#!/usr/bin/env bash
+out=
+while [ $# -gt 0 ]; do
+	[ "$1" != -o ] || out=$2
+	shift
+done
+cp "$EK_FX" "$out"
+EOF
+	for n in tpm2_createek tpm2_clear tpm2_evictcontrol tpm2_nvwrite tpm2_nvdefine; do
+		printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/col/bin/$n"
+	done
+	chmod +x "$tmp/col/bin"/*
+	nonce=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" EK_FX="$tmp/col/ek.bin" PATH="$tmp/col/bin:$PATH" \
+		ELE_ATTEST_CMD="$tmp/ele_cli attest" run bash "$ROOT/scripts/device-lifecycle/collect-evidence.sh" \
+		--nonce "$nonce" --response-version 3 --ek-handle 0x81010001 --ek-template test-template -o "$tmp/col/out.json"
+	check "collect-evidence.sh with ELE_ATTEST_CMD bound to ele_client attest" 0
+	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "collect-evidence.sh did not reach hsm_dev_attest with the 16-byte nonce"
+	{
+		for i in $(seq 0 255); do printf '%b' "\\x$(printf '%02x' $(((5 * i + 2) & 255)))"; done
+		i=0
+		while [ "$i" -lt 32 ]; do
+			printf '%b' "\\x${nonce:i:2}"
+			i=$((i + 2))
+		done
+	} >"$tmp/col/info.bin"
+	b64() { base64 <"$1" | tr -d '\n=' | tr '+/' '-_'; }
+	json=$(cat "$tmp/col/out.json" 2>/dev/null || true)
+	case $json in
+	*"\"signature\":\"$(b64 "$tmp/att_sig.bin")\""*) ;;
+	*) fail "the bundle's signature is not the fake's signature bytes" ;;
+	esac
+	case $json in
+	*"\"signed\":\"$(b64 "$tmp/col/info.bin")\""*) ;;
+	*) fail "the bundle's signed region is not the fake's information bytes" ;;
+	esac
 elif [ "${REQUIRE_ELE_SRC:-}" = 1 ]; then
 	# The toolchain image sets REQUIRE_ELE_SRC=1 beside ELE_SRC, the verified
 	# pinned source. There, not finding it is a failure, not a skip.

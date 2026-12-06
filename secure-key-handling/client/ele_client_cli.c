@@ -9,9 +9,20 @@
  *   ele_client <store-id> <nonce-fd> del <key-id>
  * The nonce is a credential: read from the descriptor, never from argv.
  */
+/* realpath (XSI): the output-path check in attest. */
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "ele_cli_args.h"
 #include "ele_hsm_backend.h"
@@ -25,10 +36,13 @@ static int usage(void)
 {
 	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>\n"
 			"       ele_client [--raw] attest <challenge-hex>\n"
+			"       ele_client attest <challenge-hex> <info-out> <sig-out>\n"
 			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
 			"       sign reads the message from <msg-fd> to EOF (e.g. 6<msg-file; another fd, at most 65536 bytes), never from arguments\n"
 			"       attest takes a 4- or 16-byte challenge (8 or 32 hex digits; 16 on i.MX 95) and prints the raw response:\n"
-			"       \"info <hex>\" and \"sig <hex>\" lines, or with --raw the information bytes then the 96 signature bytes\n");
+			"       \"info <hex>\" and \"sig <hex>\" lines, or with --raw the information bytes then the 96 signature bytes;\n"
+			"       with <info-out> <sig-out> it writes the information bytes and the signature bytes to those two files\n"
+			"       (both or neither) and prints nothing\n");
 	return 2;
 }
 
@@ -36,6 +50,215 @@ static int usage(void)
  * (the signed information buffer) and one "sig <hex>" line, lowercase hex;
  * --raw writes the information bytes then the signature bytes. Nothing is
  * verified here. */
+
+/* Resolves path's directory entry: the real path of its parent directory
+ * and its last component. Returns -1 when the parent does not resolve. */
+static int resolve_entry(const char *path, char dir[PATH_MAX], const char **base)
+{
+	char parent[PATH_MAX];
+	const char *slash = strrchr(path, '/');
+	size_t n;
+
+	if (!slash) {
+		strcpy(parent, ".");
+		*base = path;
+	} else {
+		n = slash == path ? 1 : (size_t)(slash - path);
+		if (n >= sizeof(parent))
+			return -1;
+		memcpy(parent, path, n);
+		parent[n] = '\0';
+		*base = slash + 1;
+	}
+	return realpath(parent, dir) ? 0 : -1;
+}
+
+/* Whether two output paths name the same directory entry (out and ./out,
+ * or two paths through a symlinked directory): the second rename would
+ * replace the first file of the pair. Paths whose parent does not resolve
+ * are not compared here; writing to them fails later. */
+static int same_entry(const char *a, const char *b)
+{
+	char da[PATH_MAX], db[PATH_MAX];
+	const char *ba, *bb;
+
+	if (resolve_entry(a, da, &ba) != 0 || resolve_entry(b, db, &bb) != 0)
+		return 0;
+	return !strcmp(da, db) && !strcmp(ba, bb);
+}
+
+/* Whether path names the same directory entry as <other>.lock, the lock
+ * file of the pair whose information file is other: a rename onto it
+ * would replace the locked inode and let a second writer lock a new one.
+ * A lock path too long to build is refused later, before any write. */
+static int names_lock_of(const char *path, const char *other)
+{
+	char lpath[PATH_MAX];
+	int n = snprintf(lpath, sizeof(lpath), "%s.lock", other);
+
+	if (n < 0 || n >= (int)sizeof(lpath))
+		return 0;
+	return same_entry(path, lpath);
+}
+
+/* Writes buf to a new temporary file in target's directory, created
+ * exclusively with mode 0600; on success tmp names it. Every write, the
+ * fsync and the close are checked; on failure the temporary file is removed
+ * and tmp is left empty. */
+static int write_tmp(const char *target, const uint8_t *buf, size_t len, char tmp[PATH_MAX])
+{
+	const char *slash = strrchr(target, '/');
+	const char *base = slash ? slash + 1 : target;
+	int dlen = slash ? (int)(slash - target) : 1;
+	const char *dir = slash ? target : ".";
+	size_t off = 0;
+	ssize_t w;
+	int fd, n;
+
+	tmp[0] = '\0';
+	if (slash == target)
+		dlen = 0;	/* a target in /: the directory part is empty */
+	n = snprintf(tmp, PATH_MAX, "%.*s/.%s.XXXXXX", dlen, dir, base);
+	if (n < 0 || n >= PATH_MAX || !*base) {
+		tmp[0] = '\0';
+		return -1;
+	}
+	fd = mkstemp(tmp);
+	if (fd < 0) {
+		tmp[0] = '\0';
+		return -1;
+	}
+	if (fchmod(fd, 0600) != 0)
+		goto fail;
+	while (off < len) {
+		w = write(fd, buf + off, len - off);
+		if (w < 0 && errno == EINTR)
+			continue;
+		if (w <= 0)
+			goto fail;
+		off += (size_t)w;
+	}
+	if (fsync(fd) != 0) {
+		close(fd);
+		goto fail_closed;
+	}
+	if (close(fd) != 0)
+		goto fail_closed;
+	return 0;
+fail:
+	close(fd);
+fail_closed:
+	unlink(tmp);
+	tmp[0] = '\0';
+	return -1;
+}
+
+/* Test seam, compiled only into a test build with ELE_CLI_PUBLISH_HOOK
+ * (never the shipped binary): runs the shell command in
+ * ELE_TEST_BETWEEN_RENAMES after the first rename, before the second. */
+#ifdef ELE_CLI_PUBLISH_HOOK
+static void between_renames(void)
+{
+	const char *c = getenv("ELE_TEST_BETWEEN_RENAMES");
+	int r;
+
+	if (c && *c) {
+		r = system(c);
+		(void)r;
+	}
+}
+#else
+#define between_renames() ((void)0)
+#endif
+
+/* attest <challenge-hex> <info-out> <sig-out>: the information buffer and
+ * the signature, raw, each in a temporary file beside its target; both are
+ * renamed onto their targets only after the call and both writes
+ * succeeded. A failure leaves neither target changed, except when the second
+ * rename fails: the new first target and any previous second target are
+ * then removed, so no failure leaves one file of a pair. Neither target may
+ * name the other's lock file (checked before any HSM call). Writers of one pair are serialized by an exclusive flock
+ * on <info-out>.lock (left in place: removing it would let two writers lock
+ * different files), and SIGINT, SIGTERM, SIGHUP and SIGQUIT are blocked
+ * over the two renames. */
+static int attest_files(const struct ele_cli_cmd *cmd, const struct ele_attest_resp *r)
+{
+	char tinfo[PATH_MAX], tsig[PATH_MAX], lpath[PATH_MAX];
+	sigset_t stop, old;
+	int lfd, n, rc = 1;
+
+	/* One writer per pair: an exclusive lock on <info-out>.lock, held from
+	 * the first temporary to the second rename. */
+	n = snprintf(lpath, sizeof(lpath), "%s.lock", cmd->info_out);
+	if (n < 0 || n >= (int)sizeof(lpath)) {
+		fprintf(stderr, "ele_client: the lock path for %s is too long; nothing was written\n", cmd->info_out);
+		return 1;
+	}
+	lfd = open(lpath, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (lfd < 0) {
+		fprintf(stderr, "ele_client: cannot open the lock file %s; nothing was written\n", lpath);
+		return 1;
+	}
+	while ((n = flock(lfd, LOCK_EX)) != 0 && errno == EINTR)
+		;
+	if (n != 0) {
+		close(lfd);
+		fprintf(stderr, "ele_client: cannot lock %s; nothing was written\n", lpath);
+		return 1;
+	}
+	if (write_tmp(cmd->info_out, r->info, r->info_len, tinfo) != 0) {
+		fprintf(stderr, "ele_client: cannot write the attestation information to a temporary file beside %s; nothing was written\n",
+			cmd->info_out);
+		goto out;
+	}
+	if (write_tmp(cmd->sig_out, r->sig, r->sig_len, tsig) != 0) {
+		unlink(tinfo);
+		fprintf(stderr, "ele_client: cannot write the attestation signature to a temporary file beside %s; nothing was written\n",
+			cmd->sig_out);
+		goto out;
+	}
+	/* SIGINT, SIGTERM, SIGHUP and SIGQUIT wait until both renames are done
+	 * or rolled back; a pending one then acts on a complete pair. */
+	sigemptyset(&stop);
+	sigaddset(&stop, SIGINT);
+	sigaddset(&stop, SIGTERM);
+	sigaddset(&stop, SIGHUP);
+	sigaddset(&stop, SIGQUIT);
+	if (sigprocmask(SIG_BLOCK, &stop, &old) != 0) {
+		unlink(tinfo);
+		unlink(tsig);
+		fprintf(stderr, "ele_client: cannot defer signals over the publication; nothing was written\n");
+		goto out;
+	}
+	if (rename(tinfo, cmd->info_out) != 0) {
+		unlink(tinfo);
+		unlink(tsig);
+		fprintf(stderr, "ele_client: cannot rename the attestation information onto %s; nothing was written\n",
+			cmd->info_out);
+		goto restore;
+	}
+	between_renames();
+	if (rename(tsig, cmd->sig_out) != 0) {
+		/* No file of a pair may remain: the new information and any
+		 * previous signature both go. */
+		unlink(tsig);
+		unlink(cmd->info_out);
+		if (unlink(cmd->sig_out) == 0 || errno == ENOENT)
+			fprintf(stderr, "ele_client: cannot rename the attestation signature onto %s; %s and %s were removed\n",
+				cmd->sig_out, cmd->info_out, cmd->sig_out);
+		else
+			fprintf(stderr, "ele_client: cannot rename the attestation signature onto %s; %s was removed, %s could not be removed\n",
+				cmd->sig_out, cmd->info_out, cmd->sig_out);
+		goto restore;
+	}
+	rc = 0;
+restore:
+	sigprocmask(SIG_SETMASK, &old, NULL);
+out:
+	close(lfd);
+	return rc;
+}
+
 static int attest(const struct ele_cli_cmd *cmd)
 {
 	static struct ele_attest_resp r;
@@ -46,6 +269,8 @@ static int attest(const struct ele_cli_cmd *cmd)
 		fprintf(stderr, "ele_client: attest failed\n");
 		return 1;
 	}
+	if (cmd->info_out)
+		return attest_files(cmd, &r);
 	if (cmd->raw) {
 		if (fwrite(r.info, 1, r.info_len, stdout) != r.info_len ||
 		    fwrite(r.sig, 1, r.sig_len, stdout) != r.sig_len)
@@ -109,8 +334,22 @@ int main(int argc, char **argv)
 	if (ele_cli_parse(argc, argv, &cmd) != 0)
 		return usage();
 	/* Attestation opens no key store and reads no credential. */
-	if (cmd.op == ELE_CLI_ATTEST)
+	if (cmd.op == ELE_CLI_ATTEST) {
+		/* Two spellings of one file are equal paths: refused before
+		 * any HSM call, like two equal strings. */
+		if (cmd.info_out && same_entry(cmd.info_out, cmd.sig_out)) {
+			fprintf(stderr, "ele_client: <info-out> and <sig-out> name the same file\n");
+			return usage();
+		}
+		/* Neither target may be the other's lock file, <info-out>.lock
+		 * or <sig-out>.lock, in any spelling: refused before any HSM call. */
+		if (cmd.info_out && (names_lock_of(cmd.sig_out, cmd.info_out) ||
+				     names_lock_of(cmd.info_out, cmd.sig_out))) {
+			fprintf(stderr, "ele_client: <info-out> or <sig-out> names the other's lock file\n");
+			return usage();
+		}
 		return attest(&cmd);
+	}
 	/* A generate on an unconfirmed counter split is refused here, before the
 	 * credential is read and before any HSM call. */
 	if (cmd.op == ELE_CLI_GEN && !cmd.split_confirmed) {
