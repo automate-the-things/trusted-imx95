@@ -582,6 +582,30 @@ step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cr
 	PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" \
 	"${tfa_release[@]}" bl31
 
+# The BL31 posture gate (#377 slice 2): make's own database of the BL31 make
+# line above (the same arguments, -p -n in place of -j), judged by
+# tfa-posture-check.py --make-db against the release settings of
+# docs/secure-world/tfa-posture.md. ENABLE_STACK_PROTECTOR is the one setting
+# accepted as open, by name (the platform has no canary source yet); any other
+# setting not met stops the build before anything is published.
+tfa_make_db() {
+	vmake -C "$src/tfa" -p -n BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
+		PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" \
+		"${tfa_release[@]}" bl31
+}
+step bl31-db tfa_make_db
+tfa_posture=$(python3 "$root/scripts/tfa-posture-check.py" --make-db "$logs/bl31-db.log" \
+	--open ENABLE_STACK_PROTECTOR) || {
+	printf '%s\n' "$tfa_posture" >&2
+	die "BL31 posture: make's database of the BL31 make line ($logs/bl31-db.log) does not meet the release settings of docs/secure-world/tfa-posture.md; nothing published"
+}
+tfa_posture_line=
+while IFS= read -r tl; do
+	[[ "$tl" != "tfa-posture: "* ]] || tfa_posture_line=$tl
+done <<<"$tfa_posture"
+[ -n "$tfa_posture_line" ] || die "tfa-posture-check.py printed no tfa-posture: line; nothing published"
+echo "secure-world-build: BL31 posture OK: ${tfa_posture_line#tfa-posture: }"
+
 # OP-TEE's flags: the release recipe's log levels, the secure storage of the
 # TRUSTED_IMX95_FTPM_NV selection (above), the PKCS#11 TA, and both TAs early. Both
 # required TAs are early TAs, so loading TAs from the REE file system is off
@@ -761,6 +785,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "lock: $(sha256sum "$lock" | cut -d' ' -f1)"
 	echo "release: ${pin[LF_RELEASE]} (provisional, #14 Q2)"
 	echo "tfa: ${pin[TFA_COMMIT]} tag ${pin[TFA_TAG]} PLAT=${pin[TFA_PLAT]} SPD=opteed BL32_BASE=${pin[BL32_BASE]} BL32_SIZE=${pin[BL32_SIZE]} release: ${tfa_release[*]}"
+	echo "$tfa_posture_line"
 	echo "optee: ${pin[OPTEE_COMMIT]} ${optee_flags[*]//CROSS_COMPILE*=*/} CFG_EARLY_TA=y early TAs $ftpm_uuid (fTPM) $pkcs11_uuid (PKCS#11)"
 	echo "ftpm: ${pin[FTPM_COMMIT]} ms-tpm-20-ref ${pin[MSTPM_COMMIT]} storage $nv_sid"
 	echo "ftpm-nv: $nv (TRUSTED_IMX95_FTPM_NV; ${nv_flags[*]})"

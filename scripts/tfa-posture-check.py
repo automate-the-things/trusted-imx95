@@ -1216,12 +1216,139 @@ def read_lock(path):
     return keys
 
 
+# --- make's own database (#377 slice 2) ---
+# `make -p -n bl31` prints the variables make itself resolved, under a
+# "# Variables" heading, each after a comment that names its origin
+# ("# makefile (from 'x.mk', line N)", "# command line", "# default", ...).
+# A simple variable is printed as `NAME := value`, its value already expanded;
+# a recursive one as `NAME = text`, its text unexpanded. The section ends at
+# the next heading. Target-specific values and recipes come later in the
+# database and are not read.
+DB_HEADER = "# Make data base, printed on "
+DB_VARIABLES = "# Variables"
+DB_END = ("# Pattern-specific Variable Values", "# Directories", "# Implicit Rules",
+          "# Files", "# VPATH Search Paths", "# finished make data base")
+DB_ASSIGN = re.compile(r"(?:(?:override|export|unexport|private)\s+)*"
+                       r"([A-Za-z_][A-Za-z0-9_]*)\s*(::=|:::=|:=|=)\s?(.*)")
+DB_DEFINE = re.compile(r"(?:(?:override|export|unexport|private)\s+)*define\s+"
+                       r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|:=|::=)?\s*")
+DB_REF = re.compile(r"\$(?:\(([A-Za-z_][A-Za-z0-9_]*)\)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+
+
+def read_make_db(path):
+    """{name: (recursive, text, origin)} of the Variables section of a make
+    database. Raises Fatal when the file cannot be read or is not one."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        raise Fatal("cannot read make database %s: %s" % (path, e.strerror))
+    if not any(l.startswith(DB_HEADER) for l in lines) or DB_VARIABLES not in lines:
+        raise Fatal("%s: not a make database (no %r header or %r section; want "
+                    "the output of make -p -n bl31)" % (path, DB_HEADER.strip(), DB_VARIABLES))
+    db, origin = {}, "origin not printed"
+    i = lines.index(DB_VARIABLES) + 1
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if line.startswith(DB_END):
+            break
+        if line.startswith("#"):
+            origin = line[1:].strip()
+            continue
+        m = DB_DEFINE.fullmatch(line)
+        if m:
+            body = []
+            while i < len(lines) and lines[i] != "endef":
+                body.append(lines[i])
+                i += 1
+            i += 1
+            db[m.group(1)] = (True, "\n".join(body), origin)
+            continue
+        m = DB_ASSIGN.fullmatch(line)
+        if m:
+            db[m.group(1)] = (m.group(2) == "=", m.group(3), origin)
+    return db
+
+
+def db_value(db, name, depth=0):
+    """The value of NAME in a make database: a simple variable's printed value;
+    a recursive one's text with $(VAR), ${VAR} and $$ expanded from the same
+    database (an undefined VAR is empty, as in make). Any other $ (a function
+    call, an automatic variable) raises Unknown."""
+    if depth > 20:
+        raise Unknown("%s: references nest deeper than 20" % name)
+    if name not in db:
+        return ""
+    recursive, text, _ = db[name]
+    if not recursive:
+        return text
+    out, pos = [], 0
+    while True:
+        j = text.find("$", pos)
+        if j < 0:
+            out.append(text[pos:])
+            return "".join(out)
+        out.append(text[pos:j])
+        if text.startswith("$$", j):
+            out.append("$")
+            pos = j + 2
+            continue
+        m = DB_REF.match(text, j)
+        if not m:
+            raise Unknown("%s = %s: an expansion this checker does not evaluate" % (name, text))
+        out.append(db_value(db, m.group(1) or m.group(2), depth + 1))
+        pos = m.end()
+
+
+def judge_make_db(path, open_names):
+    """Print every item of ITEMS judged on a make database; return the exit
+    code: 0 every item met or open, 1 an item not met."""
+    db = read_make_db(path)
+    counts = {"met": 0, "open": 0, "not met": 0, "info": 0}
+    posture = []
+    for item, want, _reason, doc in ITEMS:
+        ent = db.get(item)
+        known = ent is not None
+        origin = ent[2] if known else "not in the database"
+        got = "undefined"
+        if known:
+            try:
+                got = db_value(db, item).strip()
+            except Unknown as e:
+                got, known, origin = "?", False, "%s; %s" % (origin, e)
+        if want is None:
+            verdict, key = "INFO", "info"
+        elif known and meets(got, want):
+            verdict, key = "OK", "met"
+        elif item in open_names:
+            verdict, key = "INFO open", "open"
+        else:
+            verdict, key = "FAIL", "not met"
+        counts[key] += 1
+        if want is not None:
+            posture.append("%s=%s%s" % (item, got, "(open)" if key == "open" else ""))
+        print("%s %s got=%s want=%s (%s)" % (verdict, item, got,
+                                              want if want is not None else "-",
+                                              origin + ("; " + doc if doc else "")))
+    print("SUMMARY tfa-posture make-db: %d met, %d open, %d not met, %d info"
+          % (counts["met"], counts["open"], counts["not met"], counts["info"]))
+    print("tfa-posture: " + " ".join(posture))
+    return 1 if counts["not met"] else 0
+
 def main(argv):
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     p = argparse.ArgumentParser(
         description="Report a TF-A BL31 build's posture from its resolved make "
                     "variables (offline, read only).")
-    p.add_argument("--tree", required=True, help="an imx-atf source tree")
+    p.add_argument("--tree", help="an imx-atf source tree (the makefile resolver)")
+    p.add_argument("--make-db", metavar="FILE",
+                   help="judge the variables of a `make -p -n bl31` database "
+                        "instead: exit 0 every item met or open, 1 an item not "
+                        "met, 2 not a make database")
+    p.add_argument("--open", action="append", default=[], metavar="NAME",
+                   help="with --make-db: print NAME as INFO open, not FAIL, "
+                        "when it is not met (repeatable)")
     p.add_argument("--lock", default=os.path.join(here, "secure-world", "bsp.lock"),
                    help="bsp.lock to read TFA_PLAT, BL32_BASE and BL32_SIZE from")
     p.add_argument("--set", action="append", default=[], metavar="VAR=VALUE",
@@ -1232,6 +1359,21 @@ def main(argv):
                    help="also print the makefiles read, mirrored and skipped")
     args = p.parse_args(argv)
     try:
+        if args.tree and args.make_db:
+            raise Fatal("--tree or --make-db, not both")
+        if args.open and not args.make_db:
+            raise Fatal("--open needs --make-db")
+        if args.make_db:
+            if args.set or args.strict or args.list_files:
+                raise Fatal("--set, --strict and --list-files are for --tree")
+            judged = {item for item, want, _r, _d in ITEMS if want is not None}
+            for name in args.open:
+                if name not in judged:
+                    raise Fatal("--open %s: not an item with a closing value (%s)"
+                                % (name, " ".join(sorted(judged))))
+            return judge_make_db(args.make_db, set(args.open))
+        if not args.tree:
+            raise Fatal("wants --tree or --make-db")
         if not os.path.isfile(os.path.join(args.tree, "Makefile")):
             raise Fatal("no Makefile in tree %s" % args.tree)
         lock = read_lock(args.lock)

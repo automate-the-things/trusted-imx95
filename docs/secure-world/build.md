@@ -102,6 +102,10 @@ TF-A: `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31`, th
 
 TF-A release set (#377), on the same `bl31` make line: `DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0`, the `TRUSTED_IMX95_TFA_RELEASE` line of [imx-atf-flags.inc](../../platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc). The image's `imx-atf` bbappend requires the same file, so both builds take one set. The script refuses a set that is not `NAME=value` words, repeats a name, lacks `DEBUG=0` or names `PLAT`, `SPD`, `BL32_BASE`, `BL32_SIZE`, `CROSS_COMPILE` or `BUILD_BASE`. The posture these arguments resolve to is measured in [tfa-posture.md](tfa-posture.md).
 
+BL31 posture gate (#377): each build also prints make's own database of the `bl31` line (`-p -n` in place of `-j`) and
+judges it with `tfa-posture-check.py --make-db`, the stack protector open by name; a setting not met stops the build
+before anything is published, and `build-info.txt` records the judged values on its `tfa-posture:` line.
+
 OP-TEE, set on each OP-TEE make:
 
 | Flag | Why |
