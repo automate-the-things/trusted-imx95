@@ -355,6 +355,21 @@ for name in sda mmcblk0p1 mmcblk1 ../dev/mmcblk0 mmcblk0boot2 "mmcblk0;x"; do
 done
 ok "the refused writes changed nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 ok "decoys untouched" test "$(<"$dev/sda")" = decoy
+
+# The replay-protected partition is never a target: a stand-in holds
+# random bytes, and both verbs are refused with no byte read or written.
+head -c 4096 /dev/urandom >"$dev/mmcblk0rpmb"
+rpmb_before=$(sha "$dev/mmcblk0rpmb")
+rpmb_head=$(shabytes "$dev/mmcblk0rpmb" 10)
+boot_before=$(sha "$dev/mmcblk0boot0")$(sha "$dev/mmcblk0boot1")
+out=$(rq "hash mmcblk0rpmb 10")
+ok "hash mmcblk0rpmb is refused" has "$out" "ERR refused"
+ok "hash mmcblk0rpmb returns no digest of its bytes" lacks "$out" "$rpmb_head"
+out=$(rq "write mmcblk0rpmb 10 $want" "$payload")
+ok "write mmcblk0rpmb is refused" has "$out" "ERR refused"
+ok "write mmcblk0rpmb left the stand-in byte-identical" test "$(sha "$dev/mmcblk0rpmb")" = "$rpmb_before"
+ok "write mmcblk0rpmb changed no other device" test "$(sha "$dev/mmcblk0")$(sha "$dev/mmcblk0boot0")$(sha "$dev/mmcblk0boot1")" = "$before$boot_before"
+rm -f "$dev/mmcblk0rpmb"
 out=$(rq "frobnicate")
 ok "an unknown command is refused" has "$out" "ERR"
 out=$(rq "write mmcblk0 10 nothex")
