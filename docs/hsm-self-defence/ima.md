@@ -250,5 +250,97 @@ same files. Every other wic region is unchanged.
 5. `tpm2_pcrread sha256:10` (after tee-supplicant) gives the reset value.
 6. xkmsd starts and serves as before; the boot time and the list length after
    an hour of service are recorded.
-7. No file is refused: an edited copy of a binary on a writable partition still
-   runs (measurement only).
+7. No file is refused: an edited copy of a binary on a tmpfs (RAM) still runs
+   (measurement only).
+
+## Checking a capture
+
+[`scripts/ima-capture-check.py`](../../scripts/ima-capture-check.py) (Python 3,
+no dependencies) judges the board validation list on the host, from files
+copied off the board into one directory:
+
+`make ima-capture-check IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>`
+
+The manifest is the output of `scripts/ima-log-check.py manifest <rootfs dir>`
+for the same build. The two variables reach the script through the
+environment. The capture directory holds these files:
+
+| File | Content | Board validation item |
+| --- | --- | --- |
+| `config` | the running kernel's configuration, uncompressed | 1 |
+| `dmesg` | the kernel log of this boot | 2 |
+| `policy` | securityfs `ima/policy` | 3 |
+| `journal` | PID 1's journal lines of this boot | 3 |
+| `ascii_runtime_measurements` | securityfs, the legacy file, as read | 4 |
+| `binary_runtime_measurements` | securityfs, the legacy file, as read | 4 |
+| `pcr10-sha1` | PCR 10 of the sha1 bank, hex; left out when the TPM has no such bank | 4 |
+| `pcr10-sha256` | PCR 10 of the sha256 bank, hex | 5 |
+| `count`, `violations` | securityfs `ima/runtime_measurements_count`, `ima/violations` | 4, 6 |
+| `uptime`, `boot-time` | `/proc/uptime`; the output of `systemd-analyze time` | 6 |
+| `edited-run` | lines `path=`, `sha256=` and `status=` of the edited program | 7 |
+
+It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
+
+1. Every `IMA*` line of `platform-image/kernel-required.txt` holds in
+   `config`, and no symbol that the measurement-only gate refuses is set.
+2. `dmesg` has the TPM-bypass line; when it does not, the check fails and
+   prints the kernel's IMA and TPM lines, which name the TPM IMA found.
+3. The rules of `policy`, white space normalised, equal the rules of
+   `ima-policy` in order; `journal` has systemd's policy-load line. The text
+   of that line is not yet confirmed against the pinned systemd source; when
+   it is absent the check is `UNKNOWN`, not `FAIL`.
+4. Both lists pass `scripts/ima-log-check.py check` with `--expect-bypass`,
+   the manifest, the two required paths and `--pcr10` from `pcr10-sha1` when
+   present; its output is passed through. Both lists and `count` must agree on
+   the length (else `UNKNOWN`: capture again) and the lists on the replay.
+5. `pcr10-sha256` is the reset value, all zeros.
+6. `violations` is 0; `count`, `uptime` and `boot-time` are printed as
+   recorded values.
+7. `edited-run` has status 0, and the ASCII list holds its path with its
+   sha256.
+
+A file that is missing, empty or does not parse makes its item `UNKNOWN`,
+never `PASS`. The exit status is 0 only when every item passes, 1 otherwise,
+and 2 on a usage error. Captures are never committed: the test
+[`test/ima_capture_check_test.sh`](../../test/ima_capture_check_test.sh)
+builds synthetic ones at run time.
+
+## Capturing on a board
+
+[`scripts/ima-capture.sh`](../../scripts/ima-capture.sh) writes that directory
+from a booted image over ssh, as root:
+
+`make ima-capture IMA_TARGET_HOST=<host> IMA_CAPTURE=<dir>`
+
+`IMA_TARGET_HOST` is required and has no default; it is refused, before any
+ssh runs, when empty, starting with `-` or holding white space.
+`IMA_TARGET_SSH_OPTS` adds ssh options (for example `-i <key> -p <port>`).
+`IMA_CAPTURE` must be new or empty, so a capture is never mixed with an older
+one. Then judge it with `make ima-capture-check`.
+
+Each file is one ssh call running POSIX `sh -s` fed on standard input (the
+image has no bash). The board side only reads: `gzip -dc /proc/config.gz`,
+`dmesg`, `journalctl -b _PID=1`, `systemd-analyze time`, the securityfs files
+of the table, `/proc/uptime`, and PCR 10 of both banks from the TPM's sysfs PCR
+files (`/sys/class/tpm/tpm0/pcr-<bank>/10`) where the kernel has them, else from
+`tpm2_pcrread` where the image has it (the debug image). PCR values are stored
+as one line of lowercase hex. With neither source the PCR file is left out and
+the check reports `UNKNOWN`; a missing sha1 bank leaves out `pcr10-sha1` only.
+
+One step writes, in RAM only. It looks in `/proc/mounts` for a tmpfs that is
+neither `noexec` nor read-only, makes a fresh directory on it, copies `true`
+from the root there, appends one byte, runs it, records the copy's path, its
+sha256 and the exit status in `edited-run`, and removes the directory. With no
+such tmpfs it writes no `edited-run`, and item 7 is `UNKNOWN`. Nothing is
+written to eMMC, RPMB or any persistent store, nothing is remounted, and no
+service is restarted.
+
+The lists are read after that step, so they hold the edited run: `count`, the
+ASCII list, the binary list, then `count` again, up to five times until the two
+counts agree. The binary list is copied byte for byte.
+
+A remote step that fails, or prints nothing, leaves its file out; the script
+names every file left out and exits 1, and exits 2 on a usage error. The test
+[`test/ima_capture_test.sh`](../../test/ima_capture_test.sh) runs it against a
+fake ssh that answers from synthetic files and keeps every remote script, and
+checks that each is one of the allowed reads or the tmpfs step.

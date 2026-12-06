@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Offline checks of the firmware TPM image configuration (proposed, pending owner
-# approval, SPEC row ftpm, issue #140): the revision pins match
-# docs/secure-world/build.md, NV is on REE FS with RPMB off, and the debug image
+# Offline checks of the firmware TPM image configuration (SPEC row ftpm,
+# approved; issue #378; provisional defaults): the revision pins match
+# docs/secure-world/build.md, the NV storage follows TRUSTED_IMX95_FTPM_NV (REE FS
+# by default, RPMB only under rpmb), and the debug image
 # alone carries tpm2-tools.
 set -euo pipefail
 # shellcheck source=test/lib.sh
@@ -85,7 +86,7 @@ expect "optee-os: EARLY_TA_PATHS names the fTPM TA UUID" nc "$os_app" 'EARLY_TA_
 expect "the fTPM TA UUID is the one the secure-world doc gives" ncstr "$os_app" 'FTPM_TA_UUID = "bc50d971-d4c9-42c4-82cb-343fb7f37896"'
 expect "optee-os: the PKCS#11 TA is an in-tree early TA (as secure-world-build.sh)" ncstr "$os_app" 'CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee'
 
-# tee-supplicant and the persistent NV (SPEC row ftpm, #140).
+# tee-supplicant and the persistent NV (SPEC row ftpm, #378).
 nv=$odir/trusted-imx95-tee-nv_1.0.bb
 nvf=$odir/trusted-imx95-tee-nv
 wks=$ROOT/platform-image/files/wic/trusted-imx95.wks.in

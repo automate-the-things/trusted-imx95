@@ -5,7 +5,16 @@
 # usage: restore.sh <board ssh target> <backup dir> [--verify-only]
 #                   [--ip <addr/prefix> --gw <gw>] [--if <iface>]
 #                   [--manifest <file>] [--cpio <rescue.cpio.gz>] [--no-kexec]
-#                   [--key-file <file>]
+#                   [--key-file <file>] [--rehearse]
+#
+# --rehearse runs the whole restore against RAM stand-ins of the three devices
+# (README.md, "Rehearsal"): the kexec carries rescue.rehearse=<user MiB>,<boot
+# MiB>, the rescue system must answer `mode` with rehearsal before each
+# command that reads or writes a device (so before the first), every hash and write line carries the
+# token "rehearsal", the board-size check is skipped, and only a manifest that
+# mk-rehearsal-backup.sh marked (its "rehearsal-only" line) is taken. Without
+# --rehearse the rescue system must answer emmc and a marked manifest is
+# refused. --rehearse with --no-kexec is refused.
 #
 # The backup dir holds the three dumps and a manifest (default manifest.txt):
 #   <dev> <file> <raw bytes> <sha256 of the raw bytes>      one line per device,
@@ -36,7 +45,7 @@ root=$(cd "$here/../.." && pwd -P)
 usage() {
 	echo "usage: restore.sh <board ssh target> <backup dir> [--verify-only] [--ip <addr/prefix> --gw <gw>]"
 	echo "                  [--if <iface>] [--manifest <file>] [--cpio <rescue.cpio.gz>] [--no-kexec]"
-	echo "                  [--key-file <file>]"
+	echo "                  [--key-file <file>] [--rehearse]"
 	echo "see scripts/board-rescue/README.md"
 }
 
@@ -49,6 +58,7 @@ step() { echo "restore: step $*"; }
 
 verify_only=0
 nokexec=0
+rehearse=0
 ip=""
 gw=""
 ifc=""
@@ -61,6 +71,7 @@ while [ $# -gt 0 ]; do
 	-h | --help) usage; exit 0 ;;
 	--verify-only) verify_only=1 ;;
 	--no-kexec) nokexec=1 ;;
+	--rehearse) rehearse=1 ;;
 	--ip) [ $# -ge 2 ] || die "--ip needs a value"; ip=$2; shift ;;
 	--gw) [ $# -ge 2 ] || die "--gw needs a value"; gw=$2; shift ;;
 	--if) [ $# -ge 2 ] || die "--if needs a value"; ifc=$2; shift ;;
@@ -79,6 +90,9 @@ backup=${pos[1]}
 [ -n "$manifest" ] || manifest=$backup/manifest.txt
 [ -f "$manifest" ] || die "no manifest $manifest"
 [ -n "$keyfile" ] || keyfile=$backup/rescue-session.key
+# A rehearsal is decided at the kexec (rescue.rehearse); a board already in
+# a rescue system may be in either mode.
+[ "$rehearse" -eq 0 ] || [ "$nokexec" -eq 0 ] || die "--rehearse with --no-kexec is refused: the rehearsal is set at the kexec"
 [ -z "$gw" ] || [ -n "$ip" ] || die "--gw needs --ip"
 [ "$nokexec" -eq 0 ] || [ -n "$ip" ] || die "--no-kexec needs --ip (the rescue address)"
 if [ -n "$ip" ]; then
@@ -103,8 +117,14 @@ devs=(mmcblk0 mmcblk0boot0 mmcblk0boot1)
 declare -A m_file m_bytes m_sha
 
 # --- manifest ---------------------------------------------------------------
+marked=0
 while read -r d f b s extra; do
 	case $d in '' | '#'*) continue ;; esac
+	if [ "$d" = rehearsal-only ]; then
+		[ -z "$f$b$s$extra" ] || die "manifest: the rehearsal-only line has extra fields"
+		marked=1
+		continue
+	fi
 	[ -z "$extra" ] || die "manifest line for $d has extra fields"
 	case $d in mmcblk0 | mmcblk0boot0 | mmcblk0boot1) ;; *) die "manifest names a device this tool does not write: $d" ;; esac
 	case $b in '' | *[!0-9]*) die "manifest: bad byte count for $d" ;; esac
@@ -119,6 +139,22 @@ for d in "${devs[@]}"; do
 	[ -f "$backup/${m_file[$d]}" ] || die "missing dump $backup/${m_file[$d]}"
 	echo "restore: dump $d $backup/${m_file[$d]} ${m_bytes[$d]} bytes sha256 ${m_sha[$d]}"
 done
+if [ "$rehearse" -eq 1 ]; then
+	[ "$marked" -eq 1 ] || die "--rehearse takes only a manifest marked by mk-rehearsal-backup.sh (its rehearsal-only line)"
+	# The RAM devices' sizes, in whole MiB, hold the rehearsal images.
+	mib=1048576
+	r_user=$(((m_bytes[mmcblk0] + mib - 1) / mib))
+	r_boot=$(((m_bytes[mmcblk0boot0] + mib - 1) / mib))
+	b1=$(((m_bytes[mmcblk0boot1] + mib - 1) / mib))
+	[ "$b1" -le "$r_boot" ] || r_boot=$b1
+	tok=" rehearsal"
+	want_mode=rehearsal
+	echo "restore: rehearsal: RAM devices of $r_user MiB and 2 x $r_boot MiB; the eMMC is not written"
+else
+	[ "$marked" -eq 0 ] || die "the manifest is a rehearsal's (rehearsal-only line, mk-rehearsal-backup.sh): it restores nothing to an eMMC; use --rehearse"
+	tok=""
+	want_mode=emmc
+fi
 
 # --- rescue protocol --------------------------------------------------------
 rescue_host=""
@@ -267,7 +303,7 @@ EOS
 		esac
 	done <<<"$pre"
 	echo "restore: board mmcblk0 $b_bytes bytes, backup ${m_bytes[mmcblk0]} bytes"
-	[ "$b_bytes" = "${m_bytes[mmcblk0]}" ] || die "the board's mmcblk0 is $b_bytes bytes, the backup's is ${m_bytes[mmcblk0]}"
+	[ "$rehearse" -eq 1 ] || [ "$b_bytes" = "${m_bytes[mmcblk0]}" ] || die "the board's mmcblk0 is $b_bytes bytes, the backup's is ${m_bytes[mmcblk0]}"
 	if [ -z "$ip" ]; then
 		[ -n "$b_ip" ] || die "cannot read the board's address; pass --ip and --gw"
 		ip=$b_ip gw=$b_gw
@@ -338,6 +374,7 @@ EOS
 	append="console=ttyLP0,115200 rescue.ip=$ip rescue.port=$port"
 	[ -z "$gw" ] || append="$append rescue.gw=$gw"
 	[ -z "$ifc" ] || append="$append rescue.if=$ifc"
+	[ "$rehearse" -eq 0 ] || append="$append rescue.rehearse=$r_user,$r_boot"
 	board "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='$append'" || die "kexec -l failed"
 
 	step kexec-exec
@@ -352,12 +389,26 @@ fi
 step wait-rescue
 wait_port || die "the rescue port $rescue_host:$port did not open in ${wait_s}s"
 
+# check_mode <dev>: asks the rescue system's mode before the command that
+# reads or writes <dev>, and stops unless it is $want_mode. The reply is
+# authenticated like every other: an on-path host cannot turn one mode into
+# the other, and an initramfs that does not know `mode` answers "ERR unknown
+# command", which is refused here too.
+check_mode() {
+	local got
+	got=$(rescue_cmd mode) || die "mode before $1: no answer"
+	echo "restore: rescue system mode: $got (before $1)"
+	[ "$got" = "$want_mode" ] || die "$1 $got: the rescue system's mode is '$got', not $want_mode: nothing written (board stays in the rescue system)"
+}
+
 # --- per device -------------------------------------------------------------
 rc=0
 for d in "${devs[@]}"; do
+	step "mode $d"
+	check_mode "$d"
 	if [ "$verify_only" -eq 1 ]; then
 		step "verify $d"
-		got=$(rescue_cmd "hash $d ${m_bytes[$d]}") || die "hash $d: no answer"
+		got=$(rescue_cmd "hash $d ${m_bytes[$d]}$tok") || die "hash $d: no answer"
 		if [ "$got" = "${m_sha[$d]}" ]; then
 			echo "restore: $d MATCH $got"
 		else
@@ -366,7 +417,7 @@ for d in "${devs[@]}"; do
 		fi
 	else
 		step "write $d"
-		got=$(rescue_cmd "write $d ${m_bytes[$d]} ${m_sha[$d]}" "$backup/${m_file[$d]}") || die "write $d: no answer"
+		got=$(rescue_cmd "write $d ${m_bytes[$d]} ${m_sha[$d]}$tok" "$backup/${m_file[$d]}") || die "write $d: no answer"
 		echo "restore: $d $got"
 		[ "$got" = OK ] || die "write $d did not verify (board stays in the rescue system; retry with --no-kexec --ip $ip --key-file $keyfile)"
 	fi

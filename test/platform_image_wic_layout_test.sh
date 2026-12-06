@@ -118,10 +118,11 @@ for i, (g, n, s, c) in enumerate(rows):
 ecrc = zlib.crc32(ents)
 
 
-def header(my, alt, at):
+# backupdisk: a CRC-valid backup header naming another disk GUID.
+def header(my, alt, at, disk=boot["diskid"]):
     h = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0,
                               my, alt, 34, 4095 if mutation == "usable" else total - 34,
-                              uuid.UUID(boot["diskid"]).bytes_le, at, N, 128, ecrc))
+                              uuid.UUID(disk).bytes_le, at, N, 128, ecrc))
     struct.pack_into("<I", h, 16, zlib.crc32(bytes(h)))
     return h
 
@@ -145,7 +146,7 @@ with open(out, "wb") as f:
     f.seek(barr * S)
     f.write(ents)
     f.seek(last * S)
-    f.write(header(last, 1, barr))
+    f.write(header(last, 1, barr, "3f6c1d52-0a1b-4c2d-8e3f-0000000000dd" if mutation == "backupdisk" else boot["diskid"]))
     if mutation == "truncate":
         f.truncate((total - 1) * S)
 PY
@@ -210,5 +211,23 @@ check "usage: negative --env-offset" 2 "--env-offset -1: want an offset >= 0"
 chmod a-w "$TMP_ROOT/good.wic"
 chk good
 check "check: read-only image" 0 "SUMMARY wic-check: PASS"
+mk backupdisk && chk backupdisk
+check "check: backup header disk GUID differs" 1 "FAIL backup GPT header: entries CRC or disk GUID differ from the primary"
+
+# entries: one line per used GPT entry (name, start, sectors, sector size),
+# from the same reader and header checks as check, without a wks.
+run python3 "$script" entries --wic "$TMP_ROOT/good.wic"
+check "entries: good image" 0 "boot 2048 4096 512" "root 6144 6144 512" "tee-data 12288 2048 512"
+[ "$(printf '%s\n' "$OUT" | wc -l)" -eq 3 ] || fail "entries: good image prints one line per used entry" "$OUT"
+run python3 "$script" entries --wic "$TMP_ROOT/shift.wic"
+check "entries: a moved partition shows its start" 0 "root 8192 6144 512"
+run python3 "$script" entries --wic "$TMP_ROOT/hdrcrc.wic"
+check "entries: corrupt primary header" 1 "FAIL primary GPT header: header CRC mismatch"
+run python3 "$script" entries --wic "$TMP_ROOT/backupdisk.wic"
+check "entries: backup header disagrees" 1 "FAIL backup GPT header: entries CRC or disk GUID differ from the primary"
+run python3 "$script" entries --wic "$TMP_ROOT/truncate.wic"
+check "entries: no backup header" 1 "FAIL"
+run python3 "$script" entries --wic "$TMP_ROOT/missing.wic"
+check "entries: unreadable image" 2 "ERROR cannot read"
 
 finish
