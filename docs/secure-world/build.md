@@ -100,6 +100,8 @@ board.
 
 TF-A: `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31`, the `imx-atf` platform `imx95` build arguments this repository uses (the owner's decision). The `BL32_BASE`/`BL32_SIZE` pair is the lock's, and OP-TEE gets the same values below as `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`.
 
+TF-A release set (#377), on the same `bl31` make line: `DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0`, the `TRUSTED_IMX95_TFA_RELEASE` line of [imx-atf-flags.inc](../../platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc). The image's `imx-atf` bbappend requires the same file, so both builds take one set. The script refuses a set that is not `NAME=value` words, repeats a name, lacks `DEBUG=0` or names `PLAT`, `SPD`, `BL32_BASE`, `BL32_SIZE`, `CROSS_COMPILE` or `BUILD_BASE`. The posture these arguments resolve to is measured in [tfa-posture.md](tfa-posture.md).
+
 OP-TEE, set on each OP-TEE make:
 
 | Flag | Why |
@@ -255,12 +257,14 @@ below comes from two `make secure-world` runs on 2026-12-03, one per fTPM NV sel
 `CFG_ENABLE_EMBEDDED_TESTS=n`, `CFG_TA_MBEDTLS_SELF_TEST=n` and `CFG_WITH_SOFTWARE_PRNG=y`, and `CFG_INSECURE=y` with
 `CFG_REE_FS_INTEGRITY_RPMB=n` for `reefs`, `CFG_INSECURE=n` with `CFG_REE_FS_INTEGRITY_RPMB=y` for `rpmb`
 ([Production configuration](#production-configuration-306)). The BSP stays provisional as `bsp.lock` says (release
-`lf-6.18.37-2.1.0`).
+`lf-6.18.37-2.1.0`). The `bl31.bin` hash is from a `reefs` run on 2026-12-05, after the TF-A release set (#377) joined
+the `bl31` make line; that run printed `reproducible, two clean builds identical` and the same `reefs` `tee.bin`
+hash as 2026-12-03. The `rpmb` `tee.bin` hash is from 2026-12-03: the release set changes no OP-TEE input.
 
 | fTPM NV | Builds | `bl31.bin` SHA-256 | `tee.bin` SHA-256 |
 |---|---|---|---|
-| `reefs` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `7999153665af6f6c045309ecf02d2746009e7548faaead0543bfe4ec28801a05` |
-| `rpmb` | 1 and 2 | `434ebe4a29c090456064eb5c3ea7a0d56d4582d013d36d1e613f54891c920f4b` | `cf89c43453efc19483762336cdec88cf2152973bf48a7cd999eb63aee78d1406` |
+| `reefs` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `7999153665af6f6c045309ecf02d2746009e7548faaead0543bfe4ec28801a05` |
+| `rpmb` | 1 and 2 | `8bdf5e89f3470f8bc5dbc2dd1062be4b1dbecde8d52995d9a80f648c80ed8bba` | `cf89c43453efc19483762336cdec88cf2152973bf48a7cd999eb63aee78d1406` |
 
 `bl31.bin` does not depend on the OP-TEE flags or the NV selection, so it is the same in both rows.
 
@@ -271,16 +275,19 @@ array, the `vmake` environment allow-list and every `vmake` build step (`bl31`, 
 and the fTPM NV storage sets the script reads: the `TRUSTED_IMX95_FTPM_NV` lines of
 `platform-image/recipes-security/optee/optee-ftpm-flags.inc` and the `FTPM_TA_STORAGE_ID` lines of the
 `optee-ftpm` recipe (the boot container's `tee.bin` and the image's OP-TEE select the same
-storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands. The table has
+storage), and the inc's `TRUSTED_IMX95_OPTEE_HARDENING` line, which the `optee_flags` array expands, and the `TRUSTED_IMX95_TFA_RELEASE` line of
+`platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc`, the TF-A release set the `bl31` step carries (#377). The
+table has
 one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_TA_MBEDTLS_SELF_TEST=n`
 joined the hardening set (#315), with the runs above: both `tee.bin` hashes changed, as the TA library no longer
-carries mbedTLS's self-test functions, and `bl31.bin` did not. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
+carries mbedTLS's self-test functions, and `bl31.bin` did not. It was recomputed again when the TF-A release set
+joined (#377): `bl31.bin` changed and `tee.bin` did not. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
 production flags (#299), are in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `9ec212d31ce69654922ed785dbdd46302962facb447dbc83925fcbecec65bbe1`
+Build configuration digest: `4cf56d2398325b17edcb11077402c768bb9074e3da2e0f4d557a0b1089603306`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 
