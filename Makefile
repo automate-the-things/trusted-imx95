@@ -502,6 +502,20 @@ ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 
+# IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
+export IMA_CAPTURE IMA_MANIFEST
+
+ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run; host-side, no board
+	@[ -n "$$IMA_CAPTURE" ] && [ -n "$$IMA_MANIFEST" ] || { echo "ima-capture-check: set IMA_CAPTURE=<dir> and IMA_MANIFEST=<manifest.txt>"; exit 2; }
+	@python3 -I scripts/ima-capture-check.py
+
+# IMA_TARGET_HOST and IMA_TARGET_SSH_OPTS reach the script through the environment, never expanded into its shell source.
+export IMA_TARGET_HOST IMA_TARGET_SSH_OPTS
+
+ima-capture: ## Capture a booted image's IMA state over ssh (IMA_TARGET_HOST=..., required, root; IMA_CAPTURE=<new dir>; IMA_TARGET_SSH_OPTS optional): reads only, one edited run in tmpfs; judge with ima-capture-check
+	@[ -n "$${IMA_TARGET_HOST:-}" ] && [ -n "$${IMA_CAPTURE:-}" ] || { echo "ima-capture: set IMA_TARGET_HOST=<ssh destination> and IMA_CAPTURE=<dir>"; exit 2; }
+	@scripts/ima-capture.sh
+
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh
 
