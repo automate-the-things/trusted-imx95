@@ -290,6 +290,16 @@ expect "an untracked, not ignored __pycache__ file: it is kept" test "$(cat "$py
 expect "an untracked, not ignored __pycache__ file: the message names it" test "${out##*meta/lib/oe/__pycache__/b.cpython-312.pyc*}" != "$out"
 expect "an untracked, not ignored __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
 
+# One implementation: the build and parse scripts source the layer clean-up
+# helper and define neither function themselves.
+for f in platform-image-build.sh platform-image-parse.sh; do
+	expect "$f: defines no pycache_clean or pyshtables_clean of its own" \
+		sh -c '! grep -Eq "^[[:space:]]*(pycache_clean|pyshtables_clean)[[:space:]]*\(\)" "$1"' _ "$ROOT/scripts/$f"
+	expect "$f: sources platform-image-layers.sh" grep -q 'scripts/platform-image-layers\.sh"$' "$ROOT/scripts/$f"
+done
+expect "platform-image-layers.sh: defines pycache_clean" grep -q '^pycache_clean() {' "$ROOT/scripts/platform-image-layers.sh"
+expect "platform-image-layers.sh: defines pyshtables_clean" grep -q '^pyshtables_clean() {' "$ROOT/scripts/platform-image-layers.sh"
+
 # A directory inside this clone is rejected before anything is deleted or created.
 inside=$ROOT/.parse-test-inside-$$
 rc=0

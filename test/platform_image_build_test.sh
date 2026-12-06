@@ -537,7 +537,7 @@ rm -rf "$tmp/d" "$tmp/out"
 sc=$tmp/scratch-clone
 rm -rf "$sc" "$tmp/d" "$tmp/out"
 mkdir -p "$sc/scripts"
-cp "$script" "$ROOT/scripts/platform-image-effective.sh" "$ROOT/scripts/ftpm-nv-select.sh" "$sc/scripts/"
+cp "$script" "$ROOT/scripts/platform-image-effective.sh" "$ROOT/scripts/platform-image-layers.sh" "$ROOT/scripts/ftpm-nv-select.sh" "$sc/scripts/"
 cp -r "$ROOT/platform-image" "$sc/platform-image"
 git -C "$sc" init -q
 git -C "$sc" add -A
