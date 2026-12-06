@@ -74,7 +74,7 @@ mounts="$R/proc/mounts"
 # longest mount point of the mount table that is a prefix of its real path.
 fstype() {
 	dir=$(cd "$1" 2>/dev/null && pwd -P) || return 1
-	best= type=
+	best='' type=''
 	while read -r _dev point fs _rest; do
 		case "$dir/" in
 		"${point%/}/"*)

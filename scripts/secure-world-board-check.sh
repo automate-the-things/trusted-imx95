@@ -17,6 +17,8 @@
 # The last line is 'SUMMARY secure-world-board: PASS|FAIL; <part>=<verdict>...'.
 # Exit 0 with no FAIL, 1 with one, 2 on a usage error or a missing or
 # malformed input.
+# board_fit and its helpers run through part "$@", which shellcheck does not follow.
+# shellcheck disable=SC2329
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
