@@ -2516,6 +2516,8 @@ mqmax=
 check "ci.yml releasability: merge_group fails a chain of more queued entries than it reads" 1 \
 	"FAIL more than 5 queued pull requests below ${mqcur:0:12}"
 run mqgate "$mqcur" 25
+check "ci.yml releasability: by default merge_group passes a chain of 6 queued entries" 0 \
+	"OK   merge_group: ${mqcur:0:12} is the clean merge of scanned commits"
 if [[ "$OUT" != *"queued pull requests below"* ]]; then
 	pass "ci.yml releasability: by default a chain of 6 queued entries is under the ruleset's 20"
 else

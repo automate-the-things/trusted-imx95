@@ -6,6 +6,9 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 # ima.cfg: IMA measurement only, no appraisal or EVM (issue #284 and its
 # ima.md).
 SRC_URI += "file://hardening.cfg file://ftpm.cfg file://ima.cfg"
+# xkmsd-node.cfg: the enclave driver (hsm0_ch0) and the 1 GbE port drivers,
+# built in (issue #24, docs/plans/24.md S1).
+SRC_URI += "file://xkmsd-node.cfg"
 
 # Reproducibility (#160, docs/platform-image/build.md, "Reproducibility
 # status"): the kernel
