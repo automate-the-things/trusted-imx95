@@ -333,6 +333,7 @@ listing "$SR" >"$T/root.after"
 expect "nothing is left in the scratch root" cmp -s "$T/root.before" "$T/root.after"
 expect "nothing is left in the working directory's parent" test -z "$(ls -A "$T/tmpfs-work")"
 expect "no command outside the read list is called" only_calls mkdir cp ls tar rm dmesg
+# shellcheck disable=SC2016 # $1 expands in the child shell
 expect "no trusted-application command without --ta" \
 	bash -c '! grep -q -e "^pkcs11-tool" -e "^tpm2_" -e "^xtest" "$1"' _ "$CALLS"
 
@@ -343,6 +344,7 @@ expect "the refusal leaves nothing behind" test -z "$(ls -A "$T/disk-work")"
 
 capture_run "$T/tadisk.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-disk"
 check "--ta is refused when the storage directory is not on tmpfs" 2 "--ta" "not on tmpfs"
+# shellcheck disable=SC2016 # $1 expands in the child shell
 expect "the --ta refusal calls no trusted-application command" \
 	bash -c '! grep -q -e "^pkcs11-tool" -e "^tpm2_" "$1"' _ "$CALLS"
 expect "the --ta refusal writes no tar stream" test ! -s "$T/tadisk.tar"
@@ -354,6 +356,7 @@ tar -C "$T/x2" -xf "$T/ta.tar" || fail "the --ta tar stream does not unpack"
 expect "--ta lists the PKCS#11 slots" grep -q "^\\\$ pkcs11-tool .*--list-slots\$" "$T/x2/secure-world-capture/runtime.txt"
 expect "--ta reads random bytes and a capability" grep -q "^\\\$ tpm2_getcap " "$T/x2/secure-world-capture/runtime.txt"
 expect "--ta calls only the read list" only_calls mkdir cp ls tar rm dmesg pkcs11-tool tpm2_getrandom tpm2_getcap
+# shellcheck disable=SC2016 # $1 expands in the child shell
 expect "--ta runs pkcs11-tool with --list-slots only" \
 	bash -c '! grep "^pkcs11-tool" "$1" | grep -q -v -e "--list-slots\$"' _ "$CALLS"
 expect "--ta leaves nothing behind" test -z "$(ls -A "$T/tmpfs-work")"
