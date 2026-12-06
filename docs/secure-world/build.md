@@ -367,6 +367,8 @@ lab's board host, and any boot-media change is announced first. It will check:
    size and the `stdout-path` console, and the two open rows there, the shared memory range and the second DDR bank.
 7. `xtest`, if the image ships it.
 
+The capture and the host check are in [board-check.md](board-check.md).
+
 ## ROADMAP state
 
 The `secure-world` (a) and (b) and `ftpm` (a) states below belong in [ROADMAP.md](../../ROADMAP.md), which this
