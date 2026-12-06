@@ -669,7 +669,7 @@ check "v1o1o2: the OEM anchor never accepts V1" 1 "FAIL nxp-srk-hash -" "rm-layo
 # One manifest: no tracked file names the retired container manifest (the plan records the
 # change and is left as written).
 cm=container-manifest
-retired=$(cd "$ROOT" && git grep -l "$cm.yaml" -- . ':!docs/plans/' 2>/dev/null)
+retired=$(cd "$ROOT" && git grep -l "$cm.yaml" -- . ':!docs/plans/' 2>/dev/null || true)
 expect "manifest: no tracked file names $cm.yaml (found: ${retired//$'\n'/ })" [ -z "$retired" ]
 expect "manifest: $cm.yaml is gone" [ ! -e "$ROOT/scripts/ahab/$cm.yaml" ]
 
