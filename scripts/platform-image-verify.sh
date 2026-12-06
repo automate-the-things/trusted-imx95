@@ -77,8 +77,8 @@ dbgline=$(sed -n 's/^IMAGE_INSTALL:append[[:space:]]*=[[:space:]]*"\(.*\)"[[:spa
 for p in $dbgline; do dbgpkg[$p]=1; done
 [ "${#dbgpkg[@]}" -gt 0 ] || usage "cannot parse IMAGE_INSTALL:append in $debug_recipe"
 
-# The package managers: hardening-survey section 7 says the production image
-# has none. The debug recipe gets one through the package-management image
+# The package managers: the production image has none
+# (docs/platform-image/build.md, "The image recipes"). The debug recipe gets one through the package-management image
 # feature, not through a package name, so the recipe cannot supply this list.
 # A provisional default, pending #14; a name is matched whole.
 declare -A pmpkg=()

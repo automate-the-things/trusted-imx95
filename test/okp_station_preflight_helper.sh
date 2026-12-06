@@ -4,9 +4,8 @@
 # row names it, nothing installs it and no Makefile target runs it. Only
 # test/okp_station_preflight_test.sh calls it, with test doubles.
 #
-# Owner ruling 1234: the key exchange, the key import, the counter fuses and the life-cycle
-# close run only at the provisioning station. The owner chose SPSDK for this hardware
-# (2026-11-23); the pin is scripts/ahab/requirements.txt.
+# The key exchange, the key import, the counter fuses and the life-cycle close run only at
+# the provisioning station. The station uses SPSDK; the pin is scripts/ahab/requirements.txt.
 #
 #   okp_station_preflight_helper.sh --dry-run
 #

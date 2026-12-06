@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks of scripts/platform-image-layer-check.sh (provisional default,
-# pending the owner's answer on #14): a stub layer tree in a mktemp dir outside
+# issue #14): a stub layer tree in a mktemp dir outside
 # the clone and a stub template. No network, no Yocto.
 set -euo pipefail
 # shellcheck source=test/lib.sh

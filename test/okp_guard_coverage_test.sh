@@ -19,6 +19,7 @@ GUARD=$ROOT/test/no_lifecycle_close_test.sh
 SAFE=(
 	'get-info|read-only enclave report'
 	'nxpele get-info|read-only enclave report'
+	'ele_client attest|read-only device attestation: a session only, no key store or life-cycle call'
 	'nxpele get-events|read-only enclave event log'
 	'nxpele --help|usage text only'
 	'nxpele read-common-fuse|read-only fuse read'
@@ -35,6 +36,7 @@ SAFE=(
 	'hsm_get_key_attr|read-only key attribute query'
 	'hsm_dev_getinfo|read-only device information query'
 	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle'
+	'scripts/device-lifecycle/collect-evidence.sh --*|the evidence collector: an attestation and a read-only TPM read'
 )
 
 # Tokens skipped as not a command. glob|reason, matched like SAFE.
@@ -56,6 +58,9 @@ IGNORE=(
 	'blhost|a bare tool name with no subcommand'
 	'sdphost|a bare tool name with no subcommand'
 	'el2go|a bare tool name with no subcommand'
+	'el2go-agent|a repository name, not a command'
+	'*.\[ch\]|a source and header file pair'
+	'clockInfo|a TPM quote field name'
 	'ahab_\*|a family glob; each member is checked where it is named'
 	'counter_fuse_config|a step name in a provisioning trace, read by scripts/okp-policy-check.py'
 	'counter_fuse_evidence|a read-only record name in a provisioning trace'
@@ -69,6 +74,10 @@ IGNORE=(
 
 KW='fuse|lifecycle|life-cycle|life_cycle|lc_|close|lock|commit|forward|signed-message|flash|erase|efuse'
 PRE='^(nxpele|nxpfuses|blhost|sdphost|sdpshost|uuu|fastboot|el2go|ahab_|ele_|hsm_)'
+# An environment binding, NAME="command args" or NAME='command args': the token is the
+# command it binds, with any leading directory of the command word dropped.
+BIND_DQ='^[A-Za-z_][A-Za-z0-9_]*="([^"]*)"$'
+BIND_SQ="^[A-Za-z_][A-Za-z0-9_]*='([^']*)'\$"
 
 # load_guard <text>: define PATTERNS, Q and scan_file from the guard's text up to its
 # first test line. The guard's fixtures are not run.
@@ -86,19 +95,44 @@ guard_head() {
 
 # tokens <file>: print "<line>\t<token>" for each candidate token.
 tokens() {
-	local f=$1 n=0 fence=0 line rest t
+	local f=$1 n=0 fence=0 mark="" prev=blank line lead rest t w
 	while IFS= read -r line || [ -n "$line" ]; do
 		n=$((n + 1))
-		if [[ $line =~ ^[[:space:]]*\`\`\` ]]; then
-			fence=$((1 - fence))
+		line=${line%$'\r'}
+		lead=${line#"${line%%[![:space:]]*}"}
+		# A fence opens with ``` or ~~~ and closes with the same marker.
+		if ((fence == 0)) && [[ $lead == '```'* || $lead == '~~~'* ]]; then
+			mark=${lead:0:3}
+			fence=1
+			continue
+		fi
+		if ((fence)) && [[ $lead == "$mark"* ]]; then
+			fence=0
+			prev=blank
 			continue
 		fi
 		local toks=()
 		if ((fence)); then
+			# A comment line in a fenced block is not a command.
+			[[ $lead == \#* ]] || toks+=("$line")
+		elif [ -z "$lead" ]; then
+			[ "$prev" = code ] || prev=blank
+		elif [[ $line =~ ^(\ {4}|$'\t') && $prev != text ]]; then
+			# An indented code block: an indented line after a blank line or after another
+			# indented code line. A list continuation that looks the same is scanned too.
 			toks+=("$line")
+			prev=code
 		else
+			prev=text
+		fi
+		if ((fence == 0)) && [ "$prev" != code ]; then
 			rest=$line
 			while [[ $rest =~ \`([^\`]+)\` ]]; do
+				toks+=("${BASH_REMATCH[1]}")
+				rest=${rest#*"${BASH_REMATCH[0]}"}
+			done
+			rest=$line
+			while [[ $rest =~ \<code\>([^\<]+)\</code\> ]]; do
 				toks+=("${BASH_REMATCH[1]}")
 				rest=${rest#*"${BASH_REMATCH[0]}"}
 			done
@@ -107,8 +141,12 @@ tokens() {
 			t=${t#"${t%%[![:space:]]*}"}
 			t=${t%"${t##*[![:space:]]}"}
 			[ -n "$t" ] || continue
-			# A comment line in a fenced block is not a command.
-			[[ $t == \#* ]] && continue
+			if [[ $t =~ $BIND_DQ || $t =~ $BIND_SQ ]]; then
+				t=${BASH_REMATCH[1]}
+				w=${t%%[[:space:]]*}
+				[[ $w != */* ]] || t=${t#"${w%/*}/"}
+				[ -n "$t" ] || continue
+			fi
 			if [[ ${t,,} =~ $KW || ${t,,} =~ $PRE ]]; then
 				printf '%s\t%s\n' "$n" "$t"
 			fi
@@ -122,6 +160,9 @@ in_table() {
 	local -n tbl=$2
 	for row in "${tbl[@]}"; do
 		glob=${row%%|*}
+		# A glob without a blank names one word (a file, a path, a constant): it never
+		# matches a token with a blank, which is a command line with arguments.
+		if [[ $glob != *[[:space:]]* && $t == *[[:space:]]* ]]; then continue; fi
 		# shellcheck disable=SC2053
 		if [[ $t == $glob ]]; then return 0; fi
 	done
@@ -134,8 +175,10 @@ flagged() {
 	local t=$1 re tmp
 	re=$(
 		IFS='|'
-		echo "${PATTERNS[*]}"
+		echo "${PATTERNS[*]-}"
 	)
+	# No pattern flags nothing: an empty regex would match every token.
+	[ -n "$re" ] || return 1
 	tmp=$SCRATCH/token.sh
 	printf '%s\n' "$t" >"$tmp"
 	if scan_file "$tmp" token.sh "$re" >/dev/null; then :; else return 0; fi
@@ -143,24 +186,63 @@ flagged() {
 	if scan_file "$tmp" token.sh "$re" >/dev/null; then return 1; else return 0; fi
 }
 
-# check <okp dir> <lifecycle dir>: report each uncovered token, rc 1 if any.
+# guard_ok: rc 0 when the guard's scan is established: scan_file is defined, PATTERNS has
+# a pattern, ahab_close is flagged and plain words are not. Otherwise nothing tells a
+# covered token from an uncovered one, so the check fails and says why.
+guard_ok() {
+	if ! declare -F scan_file >/dev/null || ! declare -p PATTERNS >/dev/null 2>&1 ||
+		[ "${#PATTERNS[@]}" -eq 0 ]; then
+		echo "guard: ${GUARD##*/} defines no PATTERNS or no scan_file"
+		return 1
+	fi
+	if ! flagged ahab_close || flagged 'plain words'; then
+		echo "guard: the scan does not tell ahab_close from plain words"
+		return 1
+	fi
+}
+
+# check <okp dir> <lifecycle dir>: report each uncovered token, rc 1 if any. Fails closed
+# when the guard's scan is not established, a directory is missing or holds no page, or
+# a *.md entry at any depth is not a readable regular file.
 check() {
-	local okp=$1 lc=$2 f n t rc=0
-	for f in "$okp"/*.md "$lc"/*.md; do
-		[ -f "$f" ] || continue
-		while IFS=$'\t' read -r n t; do
-			if flagged "$t"; then continue; fi
-			if in_table "$t" SAFE; then continue; fi
-			if in_table "$t" IGNORE; then continue; fi
-			echo "${f##*/}:$n: $t"
+	local okp=$1 lc=$2 d f n t rc=0
+	local -a docs
+	guard_ok || return 1
+	for d in "$okp" "$lc"; do
+		if [ ! -d "$d" ]; then
+			echo "$d: no documents directory"
 			rc=1
-		done < <(tokens "$f")
+			continue
+		fi
+		# Every *.md page at any depth, a *-survey.md page included.
+		shopt -s globstar nullglob
+		docs=("$d"/**/*.md)
+		shopt -u globstar nullglob
+		if [ "${#docs[@]}" -eq 0 ]; then
+			echo "$d: no *.md document"
+			rc=1
+			continue
+		fi
+		for f in "${docs[@]}"; do
+			if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+				echo "${f#"$d"/}: not a readable regular file"
+				rc=1
+				continue
+			fi
+			while IFS=$'\t' read -r n t; do
+				if flagged "$t"; then continue; fi
+				if in_table "$t" SAFE; then continue; fi
+				if in_table "$t" IGNORE; then continue; fi
+				echo "${f#"$d"/}:$n: $t"
+				rc=1
+			done < <(tokens "$f")
+		done
 	done
 	return $rc
 }
 
-SCRATCH=$(mktemp -d)
-trap 'rm -rf "$SCRATCH"' EXIT
+# lib.sh's EXIT trap removes TMP_ROOT.
+SCRATCH=$TMP_ROOT
 GUARD_TEXT=$(guard_head)
 load_guard "$GUARD_TEXT"
 
@@ -221,6 +303,18 @@ else
 	fail "a new spelling failed without naming document, line and token" "$OUT"
 fi
 
+# An environment binding is classified by the command it binds: an unlisted one fails.
+S2B=$SCRATCH/f2b
+copy_docs "$S2B"
+printf '%s\n' "Bind it: \`QUUX_CMD=\"<path>/ele_client frob-quux\"\`." >>"$S2B/lc/scratch.md"
+if OUT=$(check "$S2B/okp" "$S2B/lc"); then
+	fail "an unlisted command in an environment binding was not caught"
+elif [[ $OUT == *"scratch.md:"*": ele_client frob-quux"* ]]; then
+	pass "an unlisted command in an environment binding fails and is named"
+else
+	fail "the binding failed without naming the bound command" "$OUT"
+fi
+
 # A fenced line is a token as well.
 S3=$SCRATCH/f3
 copy_docs "$S3"
@@ -279,6 +373,152 @@ elif [[ $OUT == *"scratch.md:"*"hsm_lc_update"* ]]; then
 	pass "a guard without the hsm_lc_update patterns fails on the document line naming it"
 else
 	fail "the mutated guard failed without naming hsm_lc_update" "$OUT"
+fi
+
+# expect_fail <name> <needle> <okp dir> <lc dir>: the check fails and its output names needle.
+expect_fail() {
+	local name=$1 needle=$2 out
+	if out=$(check "$3" "$4"); then
+		fail "$name: the check passed"
+	elif [[ $out == *"$needle"* ]]; then
+		pass "$name"
+	else
+		fail "$name: failed without naming $needle" "$out"
+	fi
+}
+
+# A life-cycle survey page (decommission-survey.md) is scanned like any other page: a new
+# destructive spelling documented there fails and names that page and line.
+S6=$SCRATCH/f6
+copy_docs "$S6"
+printf '%s\n' 'Decommission notes.' '' "The station runs \`ahab_lc_rewind\` last." >"$S6/lc/decommission-survey.md"
+expect_fail "a new spelling in the decommission survey fails and names page and line" \
+	"decommission-survey.md:3: ahab_lc_rewind" "$S6/okp" "$S6/lc"
+
+# The guard without its ahab_return_lifecycle patterns misses a decommission-survey.md line
+# naming it, so the coverage check fails there.
+S7=$SCRATCH/f7
+copy_docs "$S7"
+printf '%s\n' "Return the part with \`ahab_return_lifecycle\`." >"$S7/lc/decommission-survey.md"
+if OUT=$(check "$S7/okp" "$S7/lc"); then
+	pass "the guard flags a decommission-survey.md line naming ahab_return_lifecycle"
+else
+	fail "the guard does not flag ahab_return_lifecycle in the decommission survey" "$OUT"
+fi
+MUT=
+while IFS= read -r l; do
+	case "$l" in
+	*"'ahab_return_lifecycle'"* | *"'return[-_ ]?life[-_ ]?cycle'"*) continue ;;
+	esac
+	MUT+="$l"$'\n'
+done <<<"$GUARD_TEXT"
+if OUT=$(
+	load_guard "$MUT"
+	check "$S7/okp" "$S7/lc"
+); then
+	fail "dropping the ahab_return_lifecycle pattern did not fail the check"
+elif [[ $OUT == *"decommission-survey.md:1: ahab_return_lifecycle"* ]]; then
+	pass "a guard without the ahab_return_lifecycle pattern fails on the decommission survey"
+else
+	fail "the mutated guard failed without naming the decommission survey line" "$OUT"
+fi
+
+# A page in a subdirectory is scanned.
+S8=$SCRATCH/f8
+copy_docs "$S8"
+mkdir -p "$S8/lc/retired"
+printf '%s\n' "Run \`hsm_lc_nudge\`." >"$S8/lc/retired/decommission-survey.md"
+expect_fail "a page in a subdirectory is scanned" \
+	"retired/decommission-survey.md:1: hsm_lc_nudge" "$S8/okp" "$S8/lc"
+
+# A missing or empty documents directory fails instead of passing with nothing scanned.
+expect_fail "a missing documents directory fails" "no documents directory" \
+	"$SCRATCH/absent" "$S8/lc"
+mkdir -p "$SCRATCH/empty"
+expect_fail "a documents directory with no page fails" "no *.md document" \
+	"$S8/okp" "$SCRATCH/empty"
+
+# A *.md entry that is not a readable regular file fails and is named.
+S9=$SCRATCH/f9
+copy_docs "$S9"
+ln -s "$SCRATCH/nowhere.md" "$S9/lc/dangling-survey.md"
+expect_fail "a dangling *.md link fails" "dangling-survey.md: not a readable regular file" \
+	"$S9/okp" "$S9/lc"
+S10=$SCRATCH/f10
+copy_docs "$S10"
+mkdir -p "$S10/okp/odd.md"
+expect_fail "a directory named *.md fails" "odd.md: not a readable regular file" \
+	"$S10/okp" "$S10/lc"
+
+# Code that is not in a ``` fence or backticks is scanned: a ~~~ fence, an indented code
+# block, an HTML code span.
+S11=$SCRATCH/f11
+copy_docs "$S11"
+printf '%s\n' 'Text.' '~~~' 'nxpele -p x quux-lc-all' '~~~' >>"$S11/okp/scratch.md"
+expect_fail "a ~~~ fenced command outside the table fails" "scratch.md:3: nxpele -p x quux-lc-all" \
+	"$S11/okp" "$S11/lc"
+S12=$SCRATCH/f12
+copy_docs "$S12"
+printf '%s\n' 'Text.' '' '    nxpele -p x quux-lc-all' >>"$S12/okp/scratch.md"
+expect_fail "an indented code-block command outside the table fails" \
+	"scratch.md:3: nxpele -p x quux-lc-all" "$S12/okp" "$S12/lc"
+S13=$SCRATCH/f13
+copy_docs "$S13"
+printf '%s\n' 'Run <code>hsm_lc_nudge</code> now.' >>"$S13/lc/scratch.md"
+expect_fail "an HTML code span outside the table fails" "scratch.md:1: hsm_lc_nudge" \
+	"$S13/okp" "$S13/lc"
+# A # line in a ~~~ fence is a comment; text after the fence closes is prose again.
+S14=$SCRATCH/f14
+copy_docs "$S14"
+printf '%s\n' '~~~' '# hsm_lc_nudge' '~~~' 'hsm_lc_nudge in prose.' >>"$S14/okp/scratch.md"
+if OUT=$(check "$S14/okp" "$S14/lc"); then
+	pass "a ~~~ fence comment and prose after the fence are not commands"
+else
+	fail "a ~~~ fence comment or prose after it was read as a command" "$OUT"
+fi
+
+# A one-word IGNORE glob (a path, a file name) does not hide a command line with arguments.
+S15=$SCRATCH/f15
+copy_docs "$S15"
+printf '%s\n' "Run \`nxpele -p /dev/ele quux-lc-all\` and \`blhost quux-fuse cfg.json\`." \
+	>>"$S15/lc/scratch.md"
+expect_fail "a command with a path argument is not ignored as a path" \
+	"scratch.md:1: nxpele -p /dev/ele quux-lc-all" "$S15/okp" "$S15/lc"
+expect_fail "a command with a file argument is not ignored as a file name" \
+	"scratch.md:1: blhost quux-fuse cfg.json" "$S15/okp" "$S15/lc"
+
+# A guard whose scan is not established fails: no patterns, or a scan that flags anything.
+if OUT=$(
+	load_guard "$GUARD_TEXT"
+	PATTERNS=()
+	check "$OKP_DIR" "$LC_DIR"
+); then
+	fail "a guard with no patterns passed the check"
+elif [[ $OUT == *"guard: "* ]]; then
+	pass "a guard with no patterns fails the check"
+else
+	fail "a guard with no patterns failed without saying so" "$OUT"
+fi
+if OUT=$(
+	load_guard "$GUARD_TEXT"
+	PATTERNS=('.*')
+	check "$OKP_DIR" "$LC_DIR"
+); then
+	fail "a guard that flags every token passed the check"
+elif [[ $OUT == *"guard: the scan does not tell"* ]]; then
+	pass "a guard that flags every token fails the check"
+else
+	fail "a guard that flags every token failed without saying so" "$OUT"
+fi
+if OUT=$(
+	unset -f scan_file
+	check "$OKP_DIR" "$LC_DIR"
+); then
+	fail "a guard with no scan_file passed the check"
+elif [[ $OUT == *"guard: "* ]]; then
+	pass "a guard with no scan_file fails the check"
+else
+	fail "a guard with no scan_file failed without saying so" "$OUT"
 fi
 
 finish

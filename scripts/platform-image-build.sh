@@ -239,7 +239,7 @@ printf '%s\n' "$want_bbl" >"$conf/bblayers.conf"
 cpus=$(nproc 2>/dev/null || echo 6)
 [ "$cpus" -le 16 ] || cpus=16
 export BB_NUMBER_THREADS=${BB_NUMBER_THREADS:-$cpus} PARALLEL_MAKE=${PARALLEL_MAKE:--j $cpus}
-# TRUSTED_IMX95_FTPM_NV: the fTPM NV backend selection (owner ruling 1234) is one
+# TRUSTED_IMX95_FTPM_NV: the fTPM NV backend selection (the owner's decision, docs/ftpm/build.md) is one
 # value for this build and for scripts/secure-world-build.sh, so an exported
 # value reaches bitbake too (checked against bitbake -e below).
 export BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} BB_NUMBER_THREADS PARALLEL_MAKE TRUSTED_IMX95_FTPM_NV"

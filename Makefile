@@ -209,8 +209,9 @@ lint-docs: ## Every relative link and anchor in the tracked Markdown resolves
 
 # docs-check is in lint, which ci.yml's image job runs (`make lint`). It is
 # offline and needs no tool beyond python3.
-docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no internal host, IP or /home path, and references-check
+docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no internal host, IP or /home path, and references-check; docs/: no survey note or process wording
 	@python3 scripts/docs-check.py .
+	@python3 scripts/doc-hygiene-check.py .
 
 references-check: ## Every NXP document ID cited under docs/ and in README.md is in docs/references/README.md, at the revision it gives
 	@python3 -I scripts/references-check.py .

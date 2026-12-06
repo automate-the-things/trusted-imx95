@@ -1,7 +1,6 @@
 # System Manager build: pins, command and reproducibility
 
-Row: `system-manager-config` ([SPEC.md](../SPEC.md)). Issues #133, #13. Builds on
-[sm-build-survey.md](sm-build-survey.md) and [m7-resource-map-survey.md](m7-resource-map-survey.md).
+Row: `system-manager-config` ([SPEC.md](../SPEC.md)). Issues #133, #13.
 
 NXP's System Manager (SM), the Cortex-M33 firmware, stays NXP's code. This repository pins it, builds it, and will
 own its board configuration. Nothing here is flashed or signed: the image is a build output only.
@@ -14,17 +13,17 @@ make docker-run CMD='make system-manager'    # the same, in the devcontainer ima
 ```
 
 The pins are in [`system-manager/sm.lock`](../../system-manager/sm.lock). They are **provisional**: they follow
-NXP's BSP release `imx-6.18.37-2.1.0`, the baseline `docs/platform-image/build-system-options.md`
-recommends (on #137, not yet on this branch), which the owner has not chosen yet (#14 Q2).
+NXP's BSP release `imx-6.18.37-2.1.0`, the platform image's baseline
+([platform-image/build.md](../platform-image/build.md)); the BSP baseline is the owner's and is not chosen yet (#14).
 
 | Pin | Value | Where it was read |
 |---|---|---|
 | Repository | `https://github.com/nxp-imx/imx-sm` | public |
 | Tag | `lf-6.18.37-2.1.0` (annotated; `rel_imx_sm_2026q3` names the same commit) | `git ls-remote` |
 | Commit | `eec232878ab7dd460f5a8f3767d39dc7e9412efa` | the tag, peeled |
-| Board configuration | `mx95frdm-pro`, file `configs/other/mx95frdm-pro.cfg` | meta-imx machine `imx95-19x19-lpddr5-frdm-pro` ([sm-build-survey.md](sm-build-survey.md) §5) |
+| Board configuration | `mx95frdm-pro`, file `configs/other/mx95frdm-pro.cfg` | meta-imx machine `imx95-19x19-lpddr5-frdm-pro` |
 | Configuration SHA-256 | `37d8f4c2b324cdc8dafb1de3f3f741850c86ca2e842880b9fdbdc16db72c1d63` | the file at the commit |
-| Monitor mode | `M=2`, as meta-imx's recipe passes it; production's choice is open ([sm-build-survey.md](sm-build-survey.md) §10 Q4) | |
+| Monitor mode | `M=2`, as meta-imx's recipe passes it: a development image; the production monitor mode (`M=0` or not) is open, owner question 260 ([owner-questions.md](../owner-questions.md)) | |
 | Toolchain | Arm GNU Toolchain `15.2.rel1`, x86_64 host, `arm-none-eabi` | imx-sm's `TC_VERSION` default |
 | Toolchain SHA-256 | `597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16` | Arm's published `.sha256asc`, and the download |
 
@@ -47,7 +46,7 @@ malformed lock.
 
 ## 2. The reproducibility result
 
-**Reproducible.** `make system-manager` was run twice on 2026-11-20 in the lane's Linux x86_64 container, each run
+**Reproducible.** `make system-manager` was run twice on 2026-11-20 in a Linux x86_64 container, each run
 building twice in clean trees. All four images are byte-identical, and the two runs wrote identical manifests:
 
 | | SHA-256 of `m33_image.bin` (188036 bytes) |
@@ -56,7 +55,7 @@ building twice in clean trees. All four images are byte-identical, and the two r
 | Run 2, build 1 and build 2 | `10ec33fe9ff80cbbda962cb08c524dd58f1e2b67f29d0b55671e49fda723af96` |
 
 Build time: about 80 s a run (two builds) with the downloads cached; a first run also downloads the 155 MB
-toolchain and the tag, which took about 2 minutes on the lane's link.
+toolchain and the tag, which took about 2 minutes.
 
 The first two clean builds differed in four bytes: the build date and time. imx-sm's `sm/makefiles/build_info.mak`
 writes them into the generated `build_info.h` with `date +FORMAT`, which ignores `SOURCE_DATE_EPOCH`. Rather than
@@ -87,24 +86,23 @@ No change is made yet. When one is needed:
    change, and a new NXP release is a rebase of the patch.
 2. The lock gains the patch's SHA-256; the script applies it after the upstream SHA-256 check, before `make cfg`,
    and writes both digests to the manifest.
-3. If the change grows past a patch, the alternative of [sm-build-survey.md](sm-build-survey.md) §8 item 2 applies:
+3. If the change grows past a patch, the alternative applies:
    a new `.cfg` under a new name in `configs/`, beside NXP's unmodified file. Either way imx-sm itself is not
    forked.
-4. Every change rebuilds the image, and with it the boot container, which must be re-signed with the OEM key
-   ([sm-build-survey.md](sm-build-survey.md) §7). No key is used here.
+4. Every change rebuilds the image, and with it the boot container, which must be re-signed with the OEM key.
+   No key is used here.
 
 ## 5. The Cortex-M7 resources against the configuration's sections
 
-The pinned `mx95frdm-pro.cfg` was read for the resources [m7-resource-map-survey.md](m7-resource-map-survey.md)
-names. This settles most of that survey's §8 item 1 for this device. The M7 is LM1 (`name="M7"`, SCMI agent 0);
+The pinned `mx95frdm-pro.cfg` was read for the resources the Cortex-M7 firmware uses. The M7 is LM1 (`name="M7"`, SCMI agent 0);
 "the M7's section" below is that LM's block. A **finding** is a change this repository would need; none is made.
 
-| Resource (survey §6) | Section of the `.cfg` | State at the pinned commit |
+| Resource | Section of the `.cfg` | State at the pinned commit |
 |---|---|---|
 | M7 CPU `CPU_M7P`, power `PD_M7` | M7 LM, start/stop lines for `msel` 0, 1, 2 | Granted: the SM powers `PD_M7` and starts the CPU at LM start; `PD_M7` is also an M7 `test` resource |
 | `M7P` (brings `PERF_M7`, `CLK_M7SYSTICK`) | M7 LM, Resources | Granted: the M7 owns `M7P` |
 | `CLK_M7`, `CLK_BUSM7`, `CLK_ENET` | SM LM (LM0), API, the group changed through the Performance protocol | SM-held; the M7 reaches `CLK_M7` only through `PERF_M7` |
-| `PERF_M7` explicit API line | M7 LM, API | **Not present; provisional, #167, open.** The PRO generated table gives ALL (`configs/mx95frdm-pro/config_scmi.h:96`), and every `make system-manager` checks that with `scripts/sm-perf-check.sh` (manifest line `m7_perf_m7=ALL`); the rest of the evidence is cited at the pinned revision only and stays provisional, open. `PERFORMANCE_LEVEL_SET` needs PRIV. An API line placed before `M7P  OWNER` would not lower it. See [scmi-permissions-survey.md](scmi-permissions-survey.md) section 8 |
+| `PERF_M7` explicit API line | M7 LM, API | **Not present; provisional, #167, open.** The PRO generated table gives ALL (`configs/mx95frdm-pro/config_scmi.h:96`), and every `make system-manager` checks that with `scripts/sm-perf-check.sh` (manifest line `m7_perf_m7=ALL`); the rest of the evidence is cited at the pinned revision only and stays provisional, open. `PERFORMANCE_LEVEL_SET` needs PRIV. An API line placed before `M7P  OWNER` would not lower it. |
 | M7 console `LPUART7`; `LPUART3` | M7 LM, Resources | Granted: `LPUART7` owned; `LPUART3` owned (its `test` key dropped by 0002) |
 | Pins `GPIO_IO36`, `GPIO_IO37` (also `GPIO_IO14`, `GPIO_IO15`) | M7 LM, Pins | Granted, all four. What they are wired to on the PRO is unconfirmed |
 | M7 timers, CAN, watchdog, mailboxes (`LPIT1`, `LPTMR1/2`, `LPTPM1`, `CAN_FD1`, `WDOG5`, `MU5_A`, `MU7_B`, `MU8_B`, `IRQSTEER_M7`, `TSTMR2`) | M7 LM, Resources | Granted |
@@ -112,23 +110,22 @@ names. This settles most of that survey's §8 item 1 for this device. The M7 is 
 | Memory: M7MIX TCMs, DDR `0x80000000`..`0x89FFFFFF` executable | M7 LM, Memory | Granted |
 | SCMI channel: MU 9 (test MU 8), three CRC32-checked SMT channels | M7 LM, RPC Interface | Present |
 | A55 LM control `LMM_2` | M7 LM, API | Granted, all rights |
-| System power `SYS` | M7 LM, API | Granted, all rights (survey §9 Q4: "keep") |
-| Fault reactions: M7 lock-up, M7 reset, `WDOG5`, `SW1` | M7 LM, Faults | Present, each `lm_reset`; `SW0` to the FuSa reaction. **Finding:** fail-open for the tamper responder; needs `sys_reset` or `sys_shutdown` ([fault-recovery-survey.md](fault-recovery-survey.md) §10 Q1) |
-| `PD_NETC`, `NETC*`, `NETC_EMDIO0`, `BLK_CTRL_NETCMIX`, `PIN_ENET1_*`/`PIN_ENET2_*` | A55 non-secure agent (`AP-NS`), Resources and Pins | Owned by `AP-NS`, not the M7. **Finding:** only if the owner picks survey §9 Q1 (b) or Q2 (c); option (a), `LMM_SHUTDOWN` of LM2, needs no change |
-| Reset domains, `PD_WAKEUP` | none for the M7 | Not granted; whether the M7 needs them is still unconfirmed (survey §8 items 4, 5) |
+| System power `SYS` | M7 LM, API | Granted, all rights (kept) |
+| Fault reactions: M7 lock-up, M7 reset, `WDOG5`, `SW1` | M7 LM, Faults | Present, each `lm_reset`; `SW0` to the FuSa reaction. **Finding:** fail-open for the tamper responder; needs `sys_reset` or `sys_shutdown` (section 6) |
+| `PD_NETC`, `NETC*`, `NETC_EMDIO0`, `BLK_CTRL_NETCMIX`, `PIN_ENET1_*`/`PIN_ENET2_*` | A55 non-secure agent (`AP-NS`), Resources and Pins | Owned by `AP-NS`, not the M7. **Finding:** only if the owner picks a response that switches the network off through these resources; `LMM_SHUTDOWN` of LM2 needs no change |
+| Reset domains, `PD_WAKEUP` | none for the M7 | Not granted; whether the M7 needs them is still unconfirmed |
 
 Two further points the file shows: LM1 carries `skip=1` (as LM2 does), whose effect on when the SM boots the M7 is
 not documented in the sources read; and the SM's own debug UART is `LPUART2` (instance 2), owned by LM0.
 
 So the M7 firmware of trusted-firmware's `imx95` row can run on the pinned configuration as it stands, and the
 tamper response by `LMM_SHUTDOWN` or `SYSTEM_POWER_STATE_SET` is granted. The changes the findings point to are
-the M7 fault reactions; a `PERF_M7` grant is not among them (row above; provisional and open: the generated table is checked by every build, the rest is cited only, [survey section 8](scmi-permissions-survey.md)).
+the M7 fault reactions; a `PERF_M7` grant is not among them (row above; provisional and open: the generated table is checked by every build, the rest is cited only).
 
 ## 6. This repository's delta: the M7 fault reactions fail closed
 
-**Proposed, pending owner approval (#13).** The choice between `sys_reset` and `sys_shutdown` is the owner's. The
-fault-recovery survey recommends `sys_reset` ([fault-recovery-survey.md](fault-recovery-survey.md) §10 Q1, option (c),
-or (d) `sys_shutdown` if a restart loop is a concern), so the patch takes `sys_reset`. **Nothing was flashed, signed
+**Proposed, pending owner approval (#13).** The choice between `sys_reset` and `sys_shutdown` is the owner's and is not decided; the patch
+takes `sys_reset` (`sys_shutdown` if a restart loop is a concern). **Nothing was flashed, signed
 or run on a board.**
 
 The delta is [`system-manager/patches/0001-m7-faults-fail-closed.patch`](../../system-manager/patches/0001-m7-faults-fail-closed.patch),
@@ -143,8 +140,7 @@ a unified diff against `configs/other/mx95frdm-pro.cfg` at the pinned commit. It
 | 437 `FAULT_WDOG5` | `lm_reset` | `sys_reset` |
 
 Why: the M7 runs the trusted firmware and the tamper response. `lm_reset` restarts the M7 alone and leaves the A55
-running unsupervised, which is fail-open. `sys_reset` restarts the A55 with the M7. The survey section it rests on
-is [fault-recovery-survey.md](fault-recovery-survey.md) §9 (the M7 faults bullet) and §10 Q1. A restart loop on a
+running unsupervised, which is fail-open. `sys_reset` restarts the A55 with the M7. A restart loop on a
 persistent fault is the cost; `sys_shutdown` would avoid it and keep the board off until power is cycled.
 
 Mechanism: [`sm.lock`](../../system-manager/sm.lock) gains `sm_patch_sha256` (the patches concatenated in name order)
@@ -155,7 +151,7 @@ downloading anything, then in each build checks the upstream file's SHA-256, app
 fault lines, each from `lm_reset` to `sys_reset` or `sys_shutdown`. Section 4's plan is thus followed, with the patch
 under `system-manager/patches/`. Any change rebuilds the image and the boot container, which must be re-signed.
 
-`make system-manager` with the patch ran on 2026-11-21 in the lane's container: both builds are byte-identical,
+`make system-manager` with the patch ran on 2026-11-21 in a Linux x86_64 container: both builds are byte-identical,
 `m33_image.bin` SHA-256 `3ef1c54c829a8bd775dfc3d4f263eb06d8a61e565a3f4f74025d51d9a82f6e85`. The image is a build
 output only.
 
@@ -170,23 +166,23 @@ applied after 0001 to `configs/other/mx95frdm-pro.cfg`. It reads only the M7 LM 
 commit, and changes nothing outside it. The `Faults` lines, `FAULT_SW0`, `SYS` and `LMM_2` are as 0001 leaves them. Its requirement, acceptance criteria and revert are in
 [architecture.md, "M7 grant delta (patch 0002)"](architecture.md#m7-grant-delta-patch-0002).
 
-| Line (0001's output) | Before | After | Survey |
+| Line (0001's output) | Before | After | Reason |
 |---|---|---|---|
-| 369 `MAILBOX` | `type=mu, mu=9, test=8, priority=high` | `type=mu, mu=9, priority=high` | [scmi-permissions-survey.md](scmi-permissions-survey.md) §3.1 (`test` keys) |
+| 369 `MAILBOX` | `type=mu, mu=9, test=8, priority=high` | `type=mu, mu=9, priority=high` | production builds carry no `test` keys |
 | 370-371 `CHANNEL db=0` | `..., type=a2p, \` then `test=default` | **unchanged, kept** | the configuration tool stops with "missing default test channel" without it (the first build of the patch that dropped it failed there) |
-| 381-382 | `BRD_SM_CTRL_TEST ALL`, `BRD_SM_CTRL_TEST_A ALL` | removed | §3.1, §3.2 (drop) |
-| 404 | `LPUART3             OWNER, test` | `LPUART3             OWNER` | §3.2 (the `test` key drops, the ownership grant stays) |
-| 412 | `PD_M7               test` | removed | §3.2 (`PD_M7 test` drops) |
+| 381-382 | `BRD_SM_CTRL_TEST ALL`, `BRD_SM_CTRL_TEST_A ALL` | removed | test-only grants |
+| 404 | `LPUART3             OWNER, test` | `LPUART3             OWNER` | the `test` key drops, the ownership grant stays |
+| 412 | `PD_M7               test` | removed | a `test` grant |
 
 What stays, and why:
 
-- `LPUART7` (the M7 console, [m7-resource-map-survey.md](m7-resource-map-survey.md) §6) and every other owned
+- `LPUART7` (the M7 console) and every other owned
   resource. `LPUART3` stays owned (`LPUART3 OWNER`): only its `test` key goes, the ownership grant is not touched.
 - `PD_M7` power: the start/stop lines for `msel` 0, 1, 2 are untouched, so the SM still powers and starts the M7.
 - `MU8_B` stays owned: it is an M7 mailbox resource, not a `test` key. The SCMI channel's test MU (8) was expressed
-  as `test=8` on the `MAILBOX` line, so it is covered by §3.1 and dropped there. Whether `MU8_B` is needed by the
+  as `test=8` on the `MAILBOX` line, so it is dropped with that key. Whether `MU8_B` is needed by the
   M7 firmware is not confirmed.
-- `SYS`, `LMM_2`, `FUSA`, `RTC`, the sensors and the button, as survey §3.2 says.
+- `SYS`, `LMM_2`, `FUSA`, `RTC`, the sensors and the button.
 
 Mechanism: [`sm.lock`](../../system-manager/sm.lock) carries the new `sm_patch_sha256` (0001 then 0002) and
 `sm_patched_config_sha256`, both computed from the files. After the patched-file hash check, `scripts/sm-build.sh`
@@ -196,10 +192,8 @@ line carries `test` or `BRD_SM_CTRL_TEST`, that each added line is a removed one
 `SYS` or `LMM_2` line is touched, and that the new check fails on a fake M7 block with a `test` key and passes without
 one. The image and the boot container must be rebuilt and re-signed after any change.
 
-Unconfirmed: whether a `test` key widens access in a release build ([scmi-permissions-survey.md](scmi-permissions-survey.md)
-§6); whether the SM's configuration tool accepts the file without `test` keys is checked only by the build below.
-MISSING from the survey: the `CHANNEL db=0` `test=default` key (§3.1 names `test` keys in general but not a channel
-key). It stays, because the tool needs a default test channel, so the M7 block still carries one `test` key and
+Unconfirmed: whether a `test` key widens access in a release build; whether the SM's configuration tool accepts the file without `test` keys is checked only by the build below.
+The `CHANNEL db=0` `test=default` key stays, because the tool needs a default test channel, so the M7 block still carries one `test` key and
 `sm-build.sh` exempts exactly `test=default`. Whether the tool can be satisfied another way is the owner's to confirm.
 
 SM build run: `make system-manager` applied 0001 and 0002, passed the `sm-build.sh` M7 block check and built twice
@@ -264,15 +258,14 @@ as a fixture that must fail. It also checks that 0003 turns them into a passing 
 If ELE reads TF-A (`0x8A200000`) or OP-TEE (`0x8C000000`) in DDR to check their hashes, the boot fails with 0003.
 The same is true if V2X firmware uses `0x8B000000` to `0x8BFFFFFF`. Neither is settled by the imx-sm source. The
 first boot of an image with 0003 must be watched on the console. Revert: drop 0003 and restore the two `sm.lock`
-digests; then the secure-window check fails again, by design, until the owner rules on ELE and V2X access to the
-window.
+digests; then the secure-window check fails again, by design, until the owner rules on ELE and V2X access to the window is
+decided.
 
 ## 8. Not confirmed
 
-- The run recorded in section 2 was in the lane's Linux x86_64 container, not the devcontainer image. The
+- The run recorded in section 2 was in a Linux x86_64 container, not the devcontainer image. The
   devcontainer image is Alpine (musl) and Arm's toolchain is glibc-hosted, so the image's toolchain stage now
-  installs `gcompat` (Alpine's glibc loader and shims), and `test/sm_build_test.sh` checks that. The lane's node
-  has no Docker, so the check ran in CI. The CI job "System Manager build with the pinned Arm toolchain" runs
+  installs `gcompat` (Alpine's glibc loader and shims), and `test/sm_build_test.sh` checks that. The check runs in CI. The CI job "System Manager build with the pinned Arm toolchain" runs
   `make sm-toolchain-check` (`scripts/sm-toolchain-check.sh` in the image): it runs `make system-manager` with
   the real pinned toolchain, then checks the compiler starts, `m33_image.bin` and the manifest exist and the
   linked `.elf` is an ARM ELF.
@@ -285,10 +278,9 @@ window.
   clean trees (`h1=$(build 1)` at line 218, `h2=$(build 2)` at line 220) and, when their `m33_image.bin` hashes
   differ, sets `reproducible=no` (line 223), records it in the manifest (line 233) and fails with `die "not reproducible"` (line 236). The base image does not need to change (#14).
   Where to check: the runs are on this project's GitHub Actions page (github.com, Actions tab), by the run IDs
-  above; the job log shows the `sm-toolchain-check` step. They were read from the GitHub Actions API by the
-  coordinator, not by the lane, which has no network access to them.
+  above; the job log shows the `sm-toolchain-check` step.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,
-  `g++-multilib` and `srecord`; the lane's container had `gcc`, and whether the build uses any of the three was not
+  `g++-multilib` and `srecord`; the build container had `gcc`, and whether the build uses any of the three was not
   checked.
-- The monitor mode for production images (`M=2` here), the BSP release (#14 Q2) and the boot container target
-  stay open.
+- The BSP release and the boot container target stay open. The production monitor mode (`M=0` or not) is open,
+  owner question 260 ([owner-questions.md](../owner-questions.md)); this build's `M=2` image is a development image.

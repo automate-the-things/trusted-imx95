@@ -5,7 +5,7 @@ SUMMARY = "Persistent storage and start-up of tee-supplicant for the fTPM NV (pr
 # /data is its own partition (platform-image/files/wic/trusted-imx95.wks.in, GPT name
 # tee-data), mounted before tee-supplicant starts. No key is stored here.
 # The NV is kept on tee-data when the root partition is rewritten; a full-image
-# flash recreates tee-data empty and so erases it (owner, 2026-11-25).
+# flash recreates tee-data empty and so erases it (owner, 2026-11-25; docs/ftpm/README.md).
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
 
