@@ -14,11 +14,22 @@
 #
 # What it does not prove: the board. It measures development key custody
 # (software keys in files, never installed in the image), on the loopback
-# address only, on this host's kernel and listener table; board step 7 of
-# docs/plans/24.md is the measurement on the ports. netface.sh reads its
-# target over ssh and through `systemctl show`: a directory first on PATH
-# holds an `ssh` that runs the command here and a `systemctl` that answers the
-# MainPID and ActiveState reads from the started daemon's process.
+# address only, on this host's kernel; board step 7 of
+# docs/plans/24.md is the measurement on the ports.
+#
+# The daemon and both burn-in scripts run in a network, PID and mount
+# namespace of their own (unshare, as root of a new user namespace the caller
+# owns; no privilege on the host): the listener inventory sees xkmsd's
+# sockets and no other service of this host, so an unrelated listener whose
+# owner a non-root `ss -p` cannot read (sshd) neither fails nor passes it.
+# xkmsd itself runs there with every capability dropped (setpriv). netface.sh
+# reads its target over ssh and through `systemctl show`: a directory first
+# on PATH holds an `ssh` that runs the command here and a `systemctl` that
+# answers the MainPID and ActiveState reads from the started daemon's process.
+# After the burn-in the daemon must answer a bounded GET of /health (served
+# without a client certificate, sealed or not) over TLS checked against its
+# own certificate, with a status of 200 or 503 and a body; an open TCP port
+# alone is not an answer.
 #
 # Phases that need an initialised, unsealed node and an admin client
 # certificate run only when the node could be brought there with secrets made
@@ -33,7 +44,11 @@
 #
 # Test seams (test/platform_image_xkmsd_netface_test.sh): XKMSD_NETFACE_BIN_DIR
 # names a directory holding a built xkmsd (and xkmsctl) and skips the fetch and
-# the build; XKMSD_NETFACE_BURNIN names the directory of the burn-in scripts.
+# the build; XKMSD_NETFACE_BURNIN names the directory of the burn-in scripts;
+# XKMSD_NETFACE_ISOLATE names a command that runs its arguments in place of
+# the unshare namespace; XKMSD_NETFACE_ANSWER_TIMEOUT bounds the /health
+# request (seconds, default 10). `--isolated` is the script's own second
+# stage inside the namespace, never a caller's option.
 set -eu
 set -o pipefail
 
@@ -50,13 +65,22 @@ bindir=
 die() { echo "xkmsd-netface: FAIL: $*" >&2; exit 1; }
 ok() { echo "xkmsd-netface: ok   $*"; }
 
-work=$(mktemp -d)
+inner=
 pid=
+if [ "${1:-}" = --isolated ]; then
+	inner=1
+	work=${XKMSD_NETFACE_WORK:-}
+	[ -d "$work" ] || die "--isolated needs the outer run's XKMSD_NETFACE_WORK"
+else
+	work=$(mktemp -d)
+fi
 cleanup() {
 	if [ -n "$pid" ]; then
 		kill -KILL "$pid" 2>/dev/null || true
 		wait "$pid" 2>/dev/null || true
 	fi
+	# The namespace stage leaves the temp dir to the outer run.
+	[ -z "$inner" ] || return 0
 	chmod -R u+rwX "$work" 2>/dev/null || true
 	rm -rf "$work"
 }
@@ -165,7 +189,11 @@ start_daemon() {
 	mkdir -p "$work/state" "$work/run"
 	printf '%s\n' "$c" >"$work/xkmsd.yaml"
 	: >"$work/run.log"
-	"$bindir/xkmsd" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 </dev/null &
+	# Root of the namespace's own user namespace only (the caller outside):
+	# xkmsd starts with no capability at all.
+	local drop=()
+	[ "$(id -u)" != 0 ] || drop=(setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs)
+	${drop[@]+"${drop[@]}"} "$bindir/xkmsd" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 </dev/null &
 	pid=$!
 	echo "$pid" >"$work/mainpid"
 	for p in "REST server started addr=127.0.0.1:$rest_port" "gRPC server started addr=127.0.0.1:$grpc_port" 'Unix socket server started'; do
@@ -214,6 +242,47 @@ bring_up() {
 	return 1
 }
 
+# answers: the daemon serves a request, not only a TCP connect. A GET of
+# /health (the dev configuration's health path, answered without a client
+# certificate and in the sealed state) over TLS checked against the daemon's
+# certificate, bounded by XKMSD_NETFACE_ANSWER_TIMEOUT; 200, or 503 for a
+# health check that reports the sealed node, with a body.
+answers() {
+	local code
+	rm -f "$work/health.body"
+	code=$(curl -sS --noproxy '*' --max-time "${XKMSD_NETFACE_ANSWER_TIMEOUT:-10}" --cacert "$ca" \
+		-o "$work/health.body" -w '%{http_code}' "https://127.0.0.1:$rest_port/health" 2>"$work/health.err") || {
+		echo "xkmsd-netface: GET /health got no TLS-verified answer: $(tail -n 1 "$work/health.err")" >&2
+		return 1
+	}
+	case $code in 200 | 503) ;; *)
+		echo "xkmsd-netface: GET /health answered $code, not 200 or 503" >&2
+		return 1
+		;;
+	esac
+	[ -s "$work/health.body" ] || {
+		echo "xkmsd-netface: GET /health answered $code with no body" >&2
+		return 1
+	}
+	ok "xkmsd answers GET /health ($code) after the burn-in"
+}
+
+# isolate CMD...: CMD in a network, PID and mount namespace of its own, as
+# root of a new user namespace the caller owns, with the loopback link up.
+# Every process in it dies with it.
+isolate() {
+	if [ -n "${XKMSD_NETFACE_ISOLATE:-}" ]; then
+		"$XKMSD_NETFACE_ISOLATE" "$@"
+		return
+	fi
+	local tool
+	for tool in unshare setpriv ip ss curl; do
+		command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
+	done
+	unshare --user --map-root-user --net --pid --fork --kill-child --mount-proc \
+		sh -c 'ip link set lo up && exec "$@"' xkmsd-netns "$@"
+}
+
 # probe: the two burn-in scripts, unchanged, against the loopback listeners.
 probe() {
 	local phases=inventory,rest,grpc,flood rc_nf=0 rc_tp=0
@@ -241,7 +310,7 @@ probe() {
 	# The daemon must be the process started here and still answer.
 	if ! kill -0 "$pid" 2>/dev/null; then
 		failed="$failed daemon-gone"
-	elif [ "${XKMSD_NETFACE_ANSWER_CHECK:-tcp}" != pid ] && ! (exec 3<>"/dev/tcp/127.0.0.1/$rest_port") 2>/dev/null; then
+	elif [ "${XKMSD_NETFACE_ANSWER_CHECK:-health}" != pid ] && ! answers; then
 		failed="$failed daemon-not-answering"
 	fi
 }
@@ -262,10 +331,25 @@ grpc_port=${XKMSD_NETFACE_GRPC_PORT:-19443}
 ca=
 failed=
 skipped=
+if [ -n "$inner" ]; then
+	bindir=${XKMSD_NETFACE_BIN_DIR:-}
+	[ -x "$bindir/xkmsd" ] || die "--isolated needs the outer run's xkmsd"
+	start_daemon
+	probe
+	stop_daemon
+	printf '%s\n' "$failed" >"$work/failed"
+	printf '%s\n' "$skipped" >"$work/skipped"
+	exit 0
+fi
 fetch_build
-start_daemon
-probe
-stop_daemon
+rc=0
+XKMSD_NETFACE_WORK=$work XKMSD_NETFACE_BIN_DIR=$bindir \
+	XKMSD_NETFACE_REST_PORT=$rest_port XKMSD_NETFACE_GRPC_PORT=$grpc_port \
+	isolate bash "${BASH_SOURCE[0]}" --isolated </dev/null || rc=$?
+[ "$rc" -eq 0 ] && [ -f "$work/failed" ] && [ -f "$work/skipped" ] ||
+	die "the run in the isolated namespace did not finish (exit $rc)"
+failed=$(<"$work/failed")
+skipped=$(<"$work/skipped")
 echo "xkmsd-netface: SUMMARY"
 [ -z "$skipped" ] || echo "xkmsd-netface: SKIP $skipped"
 if [ -n "$failed" ]; then
