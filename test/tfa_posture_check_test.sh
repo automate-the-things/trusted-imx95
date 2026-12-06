@@ -608,7 +608,9 @@ check "--help exits 0" 0 "--tree" "--strict"
 # mk_db <file> [NAME=value | 'NAME = text' | 'NAME := text' | -NAME ...]: a
 # database whose Variables section holds the release values; NAME=value
 # replaces one (written NAME := value), a quoted assignment is written as it
-# stands, -NAME leaves NAME out.
+# stands, -NAME leaves NAME out; 'pattern:LINE' and 'files:LINE' write LINE in
+# the Pattern-specific Variable Values or the Files section (where make prints
+# a pattern-specific or target-specific value).
 mk_db() {
 	local f=$1 a k
 	shift
@@ -616,9 +618,13 @@ mk_db() {
 		[SEPARATE_CODE_AND_RODATA]=1 [SDEI_SUPPORT]=0 [ENABLE_STACK_PROTECTOR]=strong
 		[CRASH_REPORTING]=0 [ENABLE_RUNTIME_INSTRUMENTATION]=0 [ENABLE_PMF]=0
 		[BRANCH_PROTECTION]=0 [SPD]=opteed)
-	local raw=()
+	local raw=() pat=() files=()
 	for a in "$@"; do
-		if [[ "$a" == *" = "* || "$a" == *" := "* ]]; then
+		if [[ "$a" == pattern:* ]]; then
+			pat+=("${a#pattern:}")
+		elif [[ "$a" == files:* ]]; then
+			files+=("${a#files:}")
+		elif [[ "$a" == *" = "* || "$a" == *" := "* ]]; then
 			raw+=("$a")
 			unset "v[${a%% *}]"
 		elif [[ "$a" == -* ]]; then
@@ -637,8 +643,14 @@ mk_db() {
 		for a in "${raw[@]}"; do
 			printf "# makefile (from 'Makefile', line 2)\n%s\n" "$a"
 		done
-		printf '# variable set hash-table stats:\n\n# Files\n\n'
-		printf '# Not a target:\nbl31: ENABLE_ASSERTIONS := 0\n\n'
+		printf '# variable set hash-table stats:\n\n# Pattern-specific Variable Values\n\n'
+		for a in "${pat[@]}"; do
+			printf "%s\n" "$a"
+		done
+		printf '\n# Directories\n\n# Files\n\n'
+		for a in "${files[@]}"; do
+			printf "# makefile (from 'Makefile', line 3)\n%s\n" "$a"
+		done
 		printf 'bl31:\n#  Phony target (prerequisite of .PHONY).\n\techo ENABLE_ASSERTIONS := 0\n\n'
 		printf '# finished make data base\n'
 	} >"$f"
@@ -678,6 +690,28 @@ check "make-db: a recursive value is expanded from the database" 0 "OK LOG_LEVEL
 mk_db "$DB/shell" 'LOG_LEVEL = $(shell echo 20)'
 db "$DB/shell"
 check "make-db: a value with a function call is not met" 1 "FAIL LOG_LEVEL got=?"
+# A target-specific or pattern-specific value of an item is one the global
+# section does not show: the item is not met, whatever the global value says.
+mk_db "$DB/target" 'files:bl31: ENABLE_ASSERTIONS := 0'
+db "$DB/target"
+check "make-db: a target-specific value of an item is not met" 1 \
+	"FAIL ENABLE_ASSERTIONS got=1 want=1" "target-specific value not judged" \
+	"SUMMARY tfa-posture make-db: 6 met, 0 open, 1 not met, 5 info"
+mk_db "$DB/pattern" 'pattern:%.o :' "pattern:# makefile (from 'Makefile', line 3)" \
+	'pattern:# ENABLE_ASSERTIONS := 0'
+db "$DB/pattern"
+check "make-db: a pattern-specific value of an item is not met" 1 \
+	"FAIL ENABLE_ASSERTIONS got=1 want=1" "target-specific value not judged"
+mk_db "$DB/append" 'files:bl31: LOG_LEVEL += 50'
+db "$DB/append"
+check "make-db: a target-specific append to an item is not met" 1 "FAIL LOG_LEVEL got=20"
+mk_db "$DB/scopedopen" 'files:bl31: ENABLE_STACK_PROTECTOR := none'
+db "$DB/scopedopen" --open ENABLE_STACK_PROTECTOR
+check "make-db: --open does not cover a target-specific value" 1 "FAIL ENABLE_STACK_PROTECTOR got=strong"
+mk_db "$DB/otherscoped" 'files:bl31: CFLAGS += -O2' 'pattern:%.o :' 'pattern:# ASFLAGS := -g'
+db "$DB/otherscoped"
+check "make-db: a target-specific value of a name that is no item is not judged" 0 \
+	"SUMMARY tfa-posture make-db: 7 met, 0 open, 0 not met, 5 info"
 mk_db "$DB/list" 'LOG_LEVEL := 20 50'
 db "$DB/list"
 check "make-db: a list is not a log level" 1 "FAIL LOG_LEVEL got=20 50"
