@@ -216,6 +216,86 @@ no_test_grant() {
 }
 expect "grants: no test key or test grant but the default test channel" no_test_grant
 
+# The grants the hsm-self-defence response acts through (docs/plans/379.md,
+# slice 6; owner questions Q4 and Q5): the M7 shuts the AP LM down through
+# LMM, with a system shutdown as the fallback, and holds no grant on the
+# network's power domain, which stays with the AP's non-secure agent.
+PDS="$ROOT/system-manager/power-domains.txt"
+# grants_has <grants file> <line>: that file's allowlist holds the line.
+grants_has() {
+	local a
+	a=$(GRANTS=$1 allowlist)
+	[[ $'\n'"$a"$'\n' == *$'\n'"$2"$'\n'* ]]
+}
+# no_netc_grant <grants file>: no allowlist line of that file names PD_NETC.
+no_netc_grant() {
+	local l
+	while IFS= read -r l; do
+		[[ $l == *PD_NETC* ]] && return 1
+	done < <(GRANTS=$1 allowlist)
+	return 0
+}
+# pd_owner <power-domains file> <sm_pd>: prints the domain's owner. The
+# sm_pd and owner columns are found by name in the header comment line that
+# names the columns.
+pd_owner() {
+	local l pd=-1 own=-1 i
+	local -a f
+	while IFS= read -r l; do
+		[[ $l == \#* ]] || continue
+		read -ra f <<<"${l#\#}"
+		pd=-1 own=-1
+		for i in "${!f[@]}"; do
+			[ "${f[i]}" = sm_pd ] && pd=$i
+			[ "${f[i]}" = owner ] && own=$i
+		done
+		[ "$pd" -ge 0 ] && [ "$own" -ge 0 ] && break
+	done <"$1"
+	[ "$pd" -ge 0 ] && [ "$own" -ge 0 ] || return 1
+	while IFS= read -r l; do
+		[[ $l == \#* ]] && continue
+		read -ra f <<<"$l"
+		if [ "${f[pd]:-}" = "$2" ]; then
+			printf '%s\n' "${f[own]:-}"
+			return 0
+		fi
+	done <"$1"
+	return 1
+}
+# pd_owned_by <power-domains file> <sm_pd> <owner>
+pd_owned_by() { [ "$(pd_owner "$1" "$2")" = "$3" ]; }
+expect "grants: the M7 shuts the AP LM down through LMM" grants_has "$GRANTS" 'LMM_2 ALL'
+expect "grants: the M7 may shut the system down" grants_has "$GRANTS" 'SYS ALL'
+expect "grants: the M7 holds no grant on the network's power domain" no_netc_grant "$GRANTS"
+expect "power-domains.txt: PD_NETC is the AP's non-secure agent's" pd_owned_by "$PDS" PD_NETC AP-NS
+
+# drop_line <line>: the committed allowlist without that line.
+drop_line() {
+	local l
+	while IFS= read -r l; do
+		[ "$l" = "$1" ] || printf '%s\n' "$l"
+	done <<<"$ALLOW"
+}
+# Negative: an allowlist without LMM_2 ALL fails the check.
+drop_line 'LMM_2 ALL' >"$TMP_ROOT/no-lmm.txt"
+run grants_has "$TMP_ROOT/no-lmm.txt" 'LMM_2 ALL'
+check "negative: an allowlist without LMM_2 ALL fails the check" 1
+# Negative: an allowlist without SYS ALL fails the check.
+drop_line 'SYS ALL' >"$TMP_ROOT/no-sys.txt"
+run grants_has "$TMP_ROOT/no-sys.txt" 'SYS ALL'
+check "negative: an allowlist without SYS ALL fails the check" 1
+# Negative: an allowlist with a PD_NETC line fails the check.
+printf '%s\n' "$ALLOW" 'PD_NETC start=1, stop=2' >"$TMP_ROOT/netc.txt"
+run no_netc_grant "$TMP_ROOT/netc.txt"
+check "negative: an allowlist with a PD_NETC line fails the check" 1
+# Negative: a power-domains.txt that gives PD_NETC to the M7 fails the check.
+while IFS= read -r l; do
+	[[ $l != \#* && $l == *" PD_NETC "* ]] && l=${l// AP-NS / M7 }
+	printf '%s\n' "$l"
+done <"$PDS" >"$TMP_ROOT/pds.txt"
+run pd_owned_by "$TMP_ROOT/pds.txt" PD_NETC AP-NS
+check "negative: a power-domains.txt whose PD_NETC owner is not AP-NS fails the check" 1
+
 # --- 3. the row's documents ---
 
 # holds <file> <text>: the file holds the text.
@@ -286,5 +366,14 @@ body=$(<"$PDMAP")
 printf '%s\n' "${body//VDD_ETH rail/rail}" >"$TMP_ROOT/pdmap.md"
 run holds "$TMP_ROOT/pdmap.md" "runs from its own VDD_ETH rail"
 check "negative: a power-domain-map.md without the VDD_ETH fact fails the check" 1
+
+# The hsm-self-defence shutdown path, proposed until owner questions Q4 and Q5.
+SHUTDOWN="The \`hsm-self-defence\` shutdown path is proposed until owner questions Q4 and Q5"
+expect "architecture.md: the hsm-self-defence shutdown path is proposed" holds "$ARCH" "$SHUTDOWN"
+# Negative: an architecture.md without the shutdown path fails the check.
+body=$(<"$ARCH")
+printf '%s\n' "${body//"$SHUTDOWN"/(dropped)}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "$SHUTDOWN"
+check "negative: an architecture.md without the hsm-self-defence shutdown path fails the check" 1
 
 finish
