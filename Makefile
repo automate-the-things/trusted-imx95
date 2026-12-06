@@ -85,7 +85,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
-	ele-lib ele-lib-check ele-client-test platform-image-repro-check
+	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check
 
 help: ## List the targets
 	@echo "Targets:"
@@ -343,6 +343,36 @@ platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 acce
 platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A=<dir> REPRO_B=<dir> are the deploy directories of two clean builds; compares firmware, kernel, boot and tee-data partitions and the rootfs archive (needs no network; not in CI)
 	@test -n "$(REPRO_A)" -a -n "$(REPRO_B)" || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
 	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
+
+ROUTE ?= media
+# LOG, OUT and ROUTE reach the boot-log check through the environment, never expanded
+# into its shell source (the HSD_ROOT pattern): a command-line value holding a dollar
+# sign is refused before anything runs, an environment value is passed on as it is.
+ifeq ($(origin LOG),command line)
+ifneq ($(findstring $$,$(value LOG)),)
+$(error platform-image-bootlog-check: a command-line LOG holding a dollar sign is refused, Make would expand it; set it in the environment instead: LOG='<file>' make platform-image-bootlog-check)
+endif
+endif
+ifeq ($(origin OUT),command line)
+ifneq ($(findstring $$,$(value OUT)),)
+$(error platform-image-bootlog-check: a command-line OUT holding a dollar sign is refused, Make would expand it; set it in the environment instead: OUT='<dir>' make platform-image-bootlog-check)
+endif
+endif
+ifeq ($(origin ROUTE),command line)
+ifneq ($(findstring $$,$(value ROUTE)),)
+$(error platform-image-bootlog-check: a command-line ROUTE holding a dollar sign is refused, Make would expand it; set it in the environment instead)
+endif
+endif
+# Exported to this target only: a global export would put OUT in the environment of
+# every other recipe (and of the tests they run). $(value) takes each value unexpanded
+# and := keeps it so.
+platform-image-bootlog-check: export LOG := $(value LOG)
+platform-image-bootlog-check: export OUT := $(value OUT)
+platform-image-bootlog-check: export ROUTE := $(value ROUTE)
+
+platform-image-bootlog-check: ## Check a captured serial console log of one boot (LOG=<file>) against the build output (OUT=<dir>), ROUTE=media (default) or ram: kernel release, read-only root from the root partition, multi-user target, failed units (docs/platform-image/board-boot.md; needs a real log, not in CI)
+	@[ -n "$$LOG" ] && [ -n "$$OUT" ] || { echo "usage: make platform-image-bootlog-check LOG=<console log> OUT=<build output> [ROUTE=media|ram]; set LOG= and OUT=" >&2; exit 2; }
+	@python3 -I scripts/platform-image-bootlog-check.py --log "$$LOG" --out "$$OUT" --route "$$ROUTE"
 
 ## --- AHAB container signing (docs/boot-container/signing-pipeline.md) ---
 
