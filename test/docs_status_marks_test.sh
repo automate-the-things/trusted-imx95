@@ -47,7 +47,7 @@ marks docs/hsm-self-defence/a55-tamper-response-design.md \
 	"All proposed; none is answered here."
 
 expect "the enclave-access recipe summary stays proposed, pending owner approval" \
-	grep -qF 'for the xkmsd group (proposed, pending owner approval)"' "$ROOT/platform-image/recipes-security/enclave-access/enclave-access.bb"
+	grep -qF 'reserving the enclave node for xkmsd (proposed, pending owner approval)"' "$ROOT/platform-image/recipes-security/enclave-access/enclave-access.bb"
 
 # Negative: the check notices a dropped mark (run on a scratch copy).
 scratch=$(mktemp -d)
