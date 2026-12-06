@@ -208,9 +208,12 @@ with the deploy script. Every upgrade goes through the deploy, so its backup
 and its restore on a failed health check cover every upgrade. `--dry-run`
 contacts nothing.
 
-`make integration-test-xkms-board` runs the host-side tests of this row in
-turn (the deploy and burn-in tools, the upgrade check, the rescue protocol),
-stops on the first failure and ends with `integration-test-xkms-board: OK`.
+`make integration-test-xkms-board` runs every host-side test of this row in
+turn: each `test/xkms_*_test.sh`, `test/xkmsd_*_test.sh` and
+`test/board_rescue*_test.sh` (the deploy and burn-in tools, the xkmsd build
+check, the upgrade check, the rescue protocol). It stops on the first failure,
+naming the test, fails when no test matches, and ends with
+`integration-test-xkms-board: OK`.
 The upgrade test uses a local bare repository, a stub ssh and stub build and
 deploy scripts. The burn-in run on the board is a separate step.
 
