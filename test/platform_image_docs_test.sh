@@ -113,6 +113,7 @@ without_link() {
 stale_rootfs='**Not run on a real build yet.** It is proven against fixture archives only.'
 stale_sbom='The checker has not yet read the SBOM of a real build.'
 stale_build='The rootfs contents: [rootfs-audit.md](rootfs-audit.md) (#318), an offline audit not run on a real build yet.'
+# shellcheck disable=SC2016 # Markdown code spans, not command substitution.
 stale_emmc='- The size of a built `imx-boot.tagged`, and a `check` run on a built `.wic` (User area).'
 stale_verify='# It has not been run on real artefacts: the EULA (#14) blocks the build.'
 for entry in "rootfs-audit.md|$stale_rootfs" "sbom-check.md|$stale_sbom" "build.md|$stale_build" \
