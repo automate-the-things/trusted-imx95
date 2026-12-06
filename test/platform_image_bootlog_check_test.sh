@@ -174,6 +174,20 @@ check failed-result 1 'demo-y.service'
 { media_log; printf '%s\n' '[FAILED] Failed to start Some Daemon.'; } >"$T/unit3.log"
 run_chk --log "$T/unit3.log" --out "$T/out" --route media
 check failed-unnamed 1 'unnamed: Some Daemon'
+# The console status line alone fails, with no journal result line: a failed
+# mount, socket, dependency, swap and device wait each name their unit.
+for st in \
+	"mount|[${esc}[0;1;31mFAILED${esc}[0m] Failed to mount example.mount - Example.|example.mount" \
+	'socket|[FAILED] Failed to listen on example.socket - Example Socket.|example.socket' \
+	'dep|[DEPEND] Dependency failed for demo-z.service - Demo Z.|demo-z.service' \
+	'swap|[FAILED] Failed to activate swap demo.swap - Demo Swap.|demo.swap' \
+	'device|[ TIME ] Timed out waiting for device dev-demo.device - /dev/demo.|dev-demo.device'; do
+	name=${st%%|*}
+	rest=${st#*|}
+	{ media_log; printf '%s\r\n' "${rest%|*}"; } >"$T/status-$name.log"
+	run_chk --log "$T/status-$name.log" --out "$T/out" --route media
+	check "failed-status-$name" 1 "UNIT failed: ${rest##*|}" 'failed outside the route' 'FAIL (route media)'
+done
 
 # 7. The RAM route: init from the initramfs, no block root.
 ram_root() {
@@ -189,7 +203,39 @@ run_chk --log "$T/media.log" --out "$T/out" --route ram
 check media-log-on-ram 1 'FAIL stage root'
 { part_kernel; part_cmdline; ram_root; part_root; part_systemd; part_multiuser; } >"$T/ram-block.log"
 run_chk --log "$T/ram-block.log" --out "$T/out" --route ram
-check ram-block-root 1 'a block root is mounted on --route ram'
+check ram-block-root 1 'a block filesystem is mounted on --route ram'
+# An initramfs that mounts an ext4 block root from userspace and switches to
+# it, with no kernel 'VFS: Mounted root' line, fails the RAM route.
+{
+	part_kernel
+	part_cmdline "rdinit=/init" ""
+	ram_root
+	printf '%s\r\n' '[    2.000000] systemd[1]: systemd 257.1 running in system mode (+PAM +AUDIT +SELINUX)' \
+		'[    2.010000] systemd[1]: Running in initrd.' \
+		"[    2.300000] EXT4-fs (mmcblk1p2): mounted filesystem $fsuuid ro with ordered data mode. Quota mode: none." \
+		"[  ${esc}[0;32m  OK  ${esc}[0m] Mounted sysroot.mount - /sysroot." \
+		'[    2.400000] systemd[1]: Switching root.'
+	part_systemd
+	part_multiuser
+} >"$T/ram-switch.log"
+run_chk --log "$T/ram-switch.log" --out "$T/out" --route ram
+check ram-switch-root 1 'a block filesystem is mounted on --route ram' 'hands the root over on --route ram' \
+	'systemd starts 2 times' 'FAIL (route ram)'
+# The same handoff with no kernel mount line at all still fails.
+{
+	part_kernel
+	part_cmdline "rdinit=/init" ""
+	ram_root
+	printf '%s\r\n' '[    2.400000] switch_root: switching to /newroot'
+	part_systemd
+	part_multiuser
+} >"$T/ram-switch2.log"
+run_chk --log "$T/ram-switch2.log" --out "$T/out" --route ram
+check ram-switch-silent 1 'hands the root over on --route ram (switch_root)' 'FAIL (route ram)'
+# No initramfs loaded before /init: no evidence the root is in RAM.
+{ part_kernel; part_cmdline "rdinit=/init" ""; printf '%s\r\n' '[    1.900000] Run /init as init process'; part_systemd; part_multiuser; } >"$T/ram-noinitrd.log"
+run_chk --log "$T/ram-noinitrd.log" --out "$T/out" --route ram
+check ram-no-initramfs 1 'no initramfs is loaded before /init' 'FAIL (route ram)'
 { part_kernel; part_cmdline; ram_root; } >"$T/ram-cut.log"
 run_chk --log "$T/ram-cut.log" --out "$T/out" --route ram
 check ram-cut 1 'STAGE root: in RAM' 'FAIL stage systemd'
