@@ -50,10 +50,25 @@ RUN_INIT_RE = re.compile(r"Run (\S+) as init process")
 SYSTEMD_RE = re.compile(r"systemd\[1\]: systemd \d+\S* running in system mode|"
                         r"systemd \d+\S* running in system mode")
 MULTI_USER_RE = re.compile(r"Reached target (?:multi-user\.target - )?Multi-User System")
-FAILED_START_RE = re.compile(r"Failed to start (.+?)\.?\s*$")
-FAILED_RESULT_RE = re.compile(r"(\S+\.(?:service|mount|socket|swap|path|timer|device|target|scope|slice)): "
-                              r"Failed with result")
-UNIT_RE = re.compile(r"^(\S+\.(?:service|mount|socket|swap|path|timer|device|target|scope|slice))\b")
+# systemd's console status line for a job that did not succeed, by unit type
+# and job result: "[FAILED] Failed to mount data.mount - Data." and the like.
+# The detailed "Failed with result" line goes to the journal and is often not
+# on the console, so each of these counts on its own.
+FAILED_STATUS_RE = re.compile(
+    r"(?:Failed to (?:start|stop|reload|restart|mount|unmount|remount|listen on|activate swap|"
+    r"deactivate swap|set up automount)|Dependency failed for|Assertion failed for|"
+    r"Timed out starting|Timed out stopping|Timed out waiting for device) (.+?)\.?\s*$")
+FAILED_RESULT_RE = re.compile(r"(\S+\.(?:service|mount|socket|swap|path|timer|device|target|scope|slice|automount)): "
+                              r"(?:Failed with result|Unit entered failed state)")
+# The RAM route: the kernel loaded an initramfs, and nothing hands the boot to
+# a block root afterwards, by a kernel or a userspace mount or a root switch.
+INITRAMFS_RE = re.compile(r"Unpacking initramfs|Trying to unpack rootfs image as initramfs|Freeing initrd memory")
+BLOCK_MOUNT_RE = re.compile(r"EXT[234]-fs \([^)]+\): mounted filesystem|XFS \([^)]+\): Mounting|"
+                            r"F2FS-fs \([^)]+\): Mounted|BTRFS info \(device [^)]+\)|"
+                            r"(?:erofs|EROFS): \(device [^)]+\): mounted|VFS: Mounted root")
+HANDOFF_RE = re.compile(r"Switching root|switch_root|pivot_root|sysroot\.mount|/sysroot\b|"
+                        r"initrd-root-fs\.target|initrd-switch-root|Running in (?:initrd|initial RAM disk)")
+UNIT_RE = re.compile(r"^(\S+\.(?:service|mount|socket|swap|path|timer|device|target|scope|slice|automount))(?=\s|$)")
 TOLERATED_HEAD_RE = re.compile(r"^#+\s*Tolerated failed units, route (ram|media)\s*$")
 TOLERATED_ITEM_RE = re.compile(r"^\s*[-*]\s+`([^`]+)`")
 ROUTES = ("ram", "media")
@@ -192,7 +207,7 @@ def failed_units(lines):
         if m:
             failed.append(m.group(1))
             continue
-        m = FAILED_START_RE.search(line)
+        m = FAILED_STATUS_RE.search(line)
         if m:
             what = m.group(1).strip()
             u = UNIT_RE.match(what)
@@ -211,6 +226,40 @@ def find(lines, start, regex):
         if m:
             return i, m
     return None, None
+
+
+def ram_root_fails(boot, init):
+    """Why the root of a RAM-route boot is not shown to stay in RAM.
+
+    BOOT[INIT] is the kernel's 'Run /init as init process'. The absence of the
+    kernel's 'VFS: Mounted root' alone proves nothing: an initramfs can mount a
+    block filesystem itself and switch_root to it without that line. So the
+    check asks for positive evidence: the kernel loaded an initramfs before
+    /init, the first systemd after /init is the final one (it does not say it
+    runs in an initrd, and it does not start a second time before the
+    multi-user target), and no block filesystem is mounted and no root switch
+    is seen anywhere in the boot.
+    """
+    fails = []
+    if not any(INITRAMFS_RE.search(line) for line in boot[:init]):
+        fails.append("stage root: no initramfs is loaded before /init ('Unpacking initramfs', "
+                     "'Trying to unpack rootfs image as initramfs' or 'Freeing initrd memory')")
+    for line in boot:
+        m = BLOCK_MOUNT_RE.search(line)
+        if m:
+            fails.append(f"stage root: a block filesystem is mounted on --route ram ({m.group(0)})")
+            break
+    for line in boot[init:]:
+        m = HANDOFF_RE.search(line)
+        if m:
+            fails.append(f"stage root: the boot hands the root over on --route ram ({m.group(0)})")
+            break
+    mu, _ = find(boot, init, MULTI_USER_RE)
+    starts = [line for line in boot[init:mu] if SYSTEMD_RE.search(line)]
+    if len(starts) > 1:
+        fails.append(f"stage root: systemd starts {len(starts)} times before the multi-user target on --route ram "
+                     "(a re-execution after a root switch)")
+    return fails
 
 
 def check(lines, route, release, release_from, legit, root_names, fsuuid, tolerated):
@@ -286,9 +335,7 @@ def check(lines, route, release, release_from, legit, root_names, fsuuid, tolera
             return stages, fails
         if m.group(1) != "/init":
             fails.append(f"stage root: the kernel runs {m.group(1)}, not the initramfs /init")
-        k, v = find(boot, 0, VFS_ROOT_RE)
-        if v is not None:
-            fails.append("stage root: a block root is mounted on --route ram")
+        fails.extend(ram_root_fails(boot, j))
         stages.append(f"STAGE root: in RAM, init {m.group(1)}")
         after = j
 

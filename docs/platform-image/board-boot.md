@@ -33,11 +33,27 @@ boot that stops early names the last stage it reached:
    the check prints `NOTE stage root: no ext4 mount line ...` and skips the
    filesystem UUID and r/w cross-check, with no change to the pass or fail.
    When the log holds more than one boot, a `NOTE <n> kernel starts` line says
-   that only the last is checked. On the RAM route the
-   kernel runs `/init` from the initramfs and mounts no block root.
+   that only the last is checked. On the RAM route the check
+   needs positive evidence that the final root is the initramfs, since an
+   initramfs can mount a disk and switch to it without the kernel's
+   `VFS: Mounted root` line: the kernel loads an initramfs (`Unpacking
+   initramfs`, `Trying to unpack rootfs image as initramfs` or `Freeing initrd
+   memory`) and runs `/init` from it; no block filesystem is mounted anywhere
+   in the boot (an ext2/3/4, XFS, F2FS, Btrfs or EROFS mount line, or
+   `VFS: Mounted root`); no root handoff is seen after `/init` (`Switching
+   root`, `switch_root`, `pivot_root`, `sysroot.mount`, `/sysroot`, the initrd
+   root and switch-root targets, or systemd saying it runs in an initrd); and
+   systemd starts only once before the multi-user target.
 4. **systemd**: systemd starts in system mode.
 5. **multi-user**: systemd reaches the multi-user target.
 6. **units**: no unit failed, other than those listed below for the route.
+   A unit counts as failed on its console status line alone (`Failed to
+   start`, `stop`, `reload`, `restart`, `mount`, `unmount`, `remount`,
+   `listen on`, `activate swap`, `deactivate swap` or `set up automount`,
+   `Dependency failed for`, `Assertion failed for`, `Timed out starting`,
+   `stopping` or `waiting for device`) or on its journal line (`Failed with
+   result`, `Unit entered failed state`). A status line naming no unit is
+   kept as its text and fails, since no list entry can match it.
 
 Carriage returns and ANSI colour codes are removed, and every match is a
 search within a line, so console noise and interleaved kernel lines are
