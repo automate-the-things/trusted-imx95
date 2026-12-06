@@ -361,8 +361,14 @@ integration-test-boot-container: ## The boot-container row end to end: ahab-sign
 	done
 	@echo "integration-test-boot-container: OK"
 
-integration-test-xkms-board: ## The xkms-board row, host side: the deploy against a fake board, the upgrade check, the rescue protocol (stubs and plain files; no board, no network)
-	@for t in xkms_board_tools_deploy_test xkms_board_tools_deploy_probe_test xkms_board_tools_deploy_rollback_test xkms_board_tools_burnin_test xkms_board_tools_build_test xkms_board_tools_unseal_test xkms_board_tools_suite_test xkms_upgrade_test board_rescue_test; do \
+XKMS_BOARD_TESTS = $(sort $(wildcard test/xkms_*_test.sh test/xkmsd_*_test.sh test/board_rescue*_test.sh))
+
+integration-test-xkms-board: ## The xkms-board row, host side: every test/xkms_*_test.sh, test/xkmsd_*_test.sh and test/board_rescue*_test.sh (deploy, burn-in, xkmsd build check, upgrade, rescue; stubs and plain files; no board, no network)
+	@if [ -z "$(strip $(XKMS_BOARD_TESTS))" ]; then \
+		echo "integration-test-xkms-board: FAIL no test matches test/xkms_*_test.sh test/xkmsd_*_test.sh test/board_rescue*_test.sh"; exit 1; \
+	fi
+	@for f in $(XKMS_BOARD_TESTS); do \
+		t=$${f#test/}; t=$${t%.sh}; \
 		echo "--- bash test/$$t.sh"; \
 		bash "test/$$t.sh" || { echo "integration-test-xkms-board: FAIL $$t"; exit 1; }; \
 	done
