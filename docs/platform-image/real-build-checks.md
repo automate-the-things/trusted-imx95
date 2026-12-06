@@ -124,8 +124,11 @@ file system is compared from the rootfs archive); the two `.wic` files are byte-
    the AUTOINC count, 0 without a PR server, then the first ten characters of each `SRCREV`), while the SBOM keeps `PV`.
    Sources: OE-core `5d1aa5c` `meta/classes-global/package.bbclass` (`package_setup_pkgv`), bitbake `acfe02f`
    `lib/bb/fetch2/__init__.py` (`get_pkgv_string`). The SBOM check now accepts exactly that suffix, and only when each
-   revision starts a commit the SBOM records in a `git+<url>@<commit>` download location; every other version
-   difference still fails.
+   revision starts a commit the SBOM records in a `git+<url>@<commit>` download location of the package's own source;
+   every other version difference still fails. The package's own source is read on one directed path: the
+   `build_Build` that `hasOutput` the package, then the elements that build `hasInput`. The check follows no other
+   relationship, so an input two recipe builds share does not give one package the other's commit. That path is
+   tested against fixtures only; it has not yet run on a real image SBOM.
 3. **A fetch that fails part-way leaves the second build without a resume (open).** Build B's `linux-imx` clone failed
    (`early EOF`). Re-running build B alone was refused by the fetch step because Python left `__pycache__` directories
    in the `bitbake` and `openembedded-core` checkouts; the refusal names the fix (remove the layer directories and fetch
