@@ -11,7 +11,9 @@ reactions) and owner questions 241, 242 and 272 in docs/owner-questions.md:
 
   CLOSED|OPEN|UNKNOWN|INFO <item> got=<value> want=<value> (<file>:<line>; <citation>)
 
-then a SUMMARY line. Report only: it writes nothing and fetches nothing.
+then a SUMMARY line. Report only when run by hand: it writes nothing and
+fetches nothing. scripts/sm-build.sh build runs it with --strict and stops
+on a nonzero exit.
 It reads the file the way the configtool does (configs/configtool.pl
 load_file, do_substitutions, param and the generate_lmm fault list): it
 follows `include` lines, cuts every line at `#`, expands `NAME:` macros in
@@ -549,7 +551,8 @@ def main(argv):
         description="Report the fault reactions, watchdog owners and safety types of "
         "an imx-sm board configuration against "
         "docs/system-manager-config/architecture.md (Fault reactions) and owner questions "
-        "241, 242 and 272 (report only, offline).")
+        "241, 242 and 272 (offline; report only when run by hand: "
+        "scripts/sm-build.sh build runs it with --strict and stops on a nonzero exit).")
     ap.add_argument("config", help="the configtool .cfg file to read")
     ap.add_argument("--lock", help="sm.lock to read sm_commit and sm_config from "
                     "(default: system-manager/sm.lock in this repository)")

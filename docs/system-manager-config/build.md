@@ -323,7 +323,8 @@ these faults, and what the SM does then is not confirmed ([fault-posture.md](fau
 that ran on through such a fault before may now restart.
 
 Revert: drop 0004 and restore the two `sm.lock` digests (`sm_patch_sha256` and `sm_patched_config_sha256`); the three
-faults are then OPEN again in the posture check.
+faults are then OPEN again in the posture check. Its `--strict` run in `scripts/sm-build.sh` `build` (section 1) then
+stops the build.
 
 ## 8. Not confirmed
 
