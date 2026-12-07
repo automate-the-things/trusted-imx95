@@ -266,7 +266,7 @@ EOF
 # the CA is fetched from GET /v1/ca/bootstrap (503 while it composes): first
 # contact, trust on first use as go-xkms's own test harness fetches it, inside
 # this run's network namespace where nothing else listens. The node's
-# certificate must then check against it as $server_name; it is the CA the
+# certificate must then check against it as 127.0.0.1; it is the CA the
 # burn-in uses.
 bring_up() {
 	local code i b64
@@ -294,15 +294,14 @@ bring_up() {
 		echo "xkmsd-netface: GET /v1/ca/bootstrap answered $code after the unseal" >&2
 		return 1
 	}
-	code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$work/root.pem" \
-		--resolve "$server_name:$rest_port:127.0.0.1" -o /dev/null -w '%{http_code}' \
-		"https://$server_name:$rest_port/health" 2>"$work/root.err") || code=000
+	code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$work/root.pem" -o /dev/null -w '%{http_code}' \
+		"https://127.0.0.1:$rest_port/health" 2>"$work/root.err") || code=000
 	[ "$code" = 200 ] || {
-		echo "xkmsd-netface: GET /health as $server_name, checked against the node's CA, answered $code: $(tail -n 1 "$work/root.err")" >&2
+		echo "xkmsd-netface: GET /health, checked against the node's CA, answered $code: $(tail -n 1 "$work/root.err")" >&2
 		return 1
 	}
 	ca=$work/root.pem
-	ok "the node serves a certificate for $server_name from its CA (GET /v1/ca/bootstrap)"
+	ok "the node serves a certificate for 127.0.0.1 from its CA (GET /v1/ca/bootstrap)"
 }
 
 # answers: the daemon serves a request, not only a TCP connect. A GET of
@@ -356,13 +355,14 @@ probe() {
 		return 0
 	fi
 	mkdir -p "$work/nf" "$work/tp"
-	# The server URL names $server_name, a name in the unsealed node's
-	# certificate (XKMS_TLS_EXTRA_SANS), and --addr the address the daemon
-	# binds: netface dials --addr with the name checked, and its gRPC calls
-	# go through its CONNECT relay. "localhost" would not: Go skips the relay
-	# for a local name (HTTPS_PROXY is ignored), so they never reached the
-	# daemon.
-	local server="https://$server_name:$rest_port"
+	# The server URL names 127.0.0.1, the address the daemon binds and a SAN
+	# of the unsealed node's certificate, so --addr is the --server host and
+	# netface makes every call, xkmsctl's included, directly with the
+	# certificate checked against the node's CA. Any other host sends
+	# netface's authenticated xkmsctl calls through its CONNECT relay, which
+	# xkmsctl's REST client never uses (it sets no proxy; Go also skips one
+	# for a local name such as localhost), so they never reach the daemon.
+	local server="https://127.0.0.1:$rest_port"
 	ctl="--transport rest --tls-ca $ca --tls-cert $work/init/admin-cert.pem --tls-key $work/init/admin-key.pem"
 	PATH="$work/shim:$PATH" XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="$ctl" \
 		bash "$burnin/netface.sh" --server "$server" --addr 127.0.0.1 \
@@ -394,8 +394,9 @@ stop_daemon() {
 
 rest_port=${XKMSD_NETFACE_REST_PORT:-18443}
 grpc_port=${XKMSD_NETFACE_GRPC_PORT:-19443}
-# The name the burn-in calls the node by: in its certificate, never resolved
-# (netface dials --addr).
+# The node's host name: init's --hostname and an extra name of its
+# certificate (XKMS_TLS_EXTRA_SANS), never resolved. The burn-in names the
+# address itself (probe).
 server_name=xkmsd.netface.test
 ca=
 so=
