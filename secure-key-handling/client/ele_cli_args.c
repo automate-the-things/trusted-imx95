@@ -88,16 +88,25 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 {
 	uint32_t fd;
 	bool split = false, raw = false;
+	int trace = -1;
 
 	if (argc < 3 || !argv || !cmd)
 		return -1;
 	while (argc > 1 && !strncmp(argv[1], "--", 2)) {
-		if (!strcmp(argv[1], "--split-confirmed"))
+		if (!strcmp(argv[1], "--split-confirmed")) {
 			split = true;
-		else if (!strcmp(argv[1], "--raw"))
+		} else if (!strcmp(argv[1], "--raw")) {
 			raw = true;
-		else
+		} else if (!strcmp(argv[1], "--trace-fd")) {
+			/* A strict number, at most 1023, given once. */
+			if (trace != -1 || argc < 3 || ele_parse_u32(argv[2], &fd) != 0 || fd > 1023)
+				return -1;
+			trace = (int)fd;
+			argc--;
+			argv++;
+		} else {
 			return -1;
+		}
 		argc--;
 		argv++;
 	}
@@ -114,6 +123,7 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->raw = raw;
 		cmd->nonce_fd = -1;
 		cmd->msg_fd = -1;
+		cmd->trace_fd = trace;
 		if (argc == 5) {
 			if (raw || !argv[3][0] || !argv[4][0] || !strcmp(argv[3], argv[4]))
 				return -1;
@@ -128,6 +138,8 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 	memset(cmd, 0, sizeof(*cmd));
 	cmd->split_confirmed = split;
 	cmd->raw = raw;
+	cmd->msg_fd = -1;
+	cmd->trace_fd = trace;
 	if (ele_parse_u32(argv[1], &cmd->store_id) != 0)
 		return -1;
 	if (ele_parse_u32(argv[2], &fd) != 0 || fd > 1023)
@@ -152,6 +164,10 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		return -1;
 	}
 	if (raw && cmd->op != ELE_CLI_SIGN)
+		return -1;
+	/* The trace never shares a descriptor with the credential or the
+	 * message: it is written to, they are read whole. */
+	if (trace != -1 && (trace == cmd->nonce_fd || trace == cmd->msg_fd))
 		return -1;
 	return 0;
 }

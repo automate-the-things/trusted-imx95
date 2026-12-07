@@ -243,8 +243,15 @@ object per line (`make skh-policy-check SKH_TRACE=<file>`). It does not talk to 
 recorded run of the caller kept the row. A record fails when it uses an API other than the HSM API (RM00284 Rev. 4.5 §3.45),
 an operation other than the services in the table above, carries a key in the clear or generates a key outside the
 enclave (RM00284 Rev. 4.5 §2.4, §3.2). A key update or deletion passes only with both flags sent and acknowledged, no warning
-and the counter split configured (RM00284 Rev. 4.5 §2.4.2; owner decision 241). The caller on the Cortex-A55 records the trace; the record's
-fields are the check's, until that caller exists.
+and the counter split configured (RM00284 Rev. 4.5 §2.4.2; owner decision 241). A record with `claimed`, the commit
+state its caller reported, is judged on that claim: a generate, update or deletion that claims `rollback-protected` must
+pass that rule in full; `committed-not-rollback-protected`, `not-committed` and `outcome-unknown` are reported as
+`not rollback-protected (reported)`, not refused; any other value fails. A record without `claimed` is judged as above.
+
+`ele_client --trace-fd <fd>`, the caller on the Cortex-A55, records the trace ([client.md](client.md), "The trace"): one line per
+run with the flags sent and acknowledged, the counter warning and split, the key identifier, `claimed` and the exit
+status, and never the nonce, a message, a signature or an attestation challenge. Data storage is not traced yet: the
+client has no data-storage command.
 
 `test/skh_policy_check_test.sh` holds one vector per rule, and `make integration-test-secure-key-handling` drives the
 check through make end to end. What the trace cannot show, that the enclave on the board behaves as RM00284 Rev. 4.5 says, is

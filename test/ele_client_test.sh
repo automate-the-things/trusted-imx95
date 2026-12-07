@@ -215,7 +215,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 
 	# The command line over the same double.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli" \
-		"${bsrc[@]}" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
+		"${bsrc[@]}" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles against the double" 0
 	# This is the shipped link (backend plus the library's double, no success
 	# double): none of the success double's own symbols are in it.
@@ -234,7 +234,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# checks of its stdout writes run against a test-only backend double,
 	# linked with the same command line source; it is not part of the shipped build.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli_ok" \
-		"$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
+		"$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles against the success double" 0
 	# Control for the nm check above: the success double's symbols do show in its own build.
 	nm "$tmp/ele_cli_ok" >"$tmp/ele_cli_ok.nm" 2>&1 || fail "nm could not read the success-double CLI"
@@ -621,7 +621,7 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	# between the two renames (ELE_CLI_PUBLISH_HOOK; no shipped build has it).
 	# ELE_FAKE_ATTEST=bind ends both files with the challenge.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_CLI_PUBLISH_HOOK -Wall -Wextra -Werror "${inc[@]}" \
-		-o "$tmp/ele_cli_hook" "$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
+		-o "$tmp/ele_cli_hook" "$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles with the publication seam" 0
 	if nm "$tmp/ele_cli" | grep -qw between_renames || nm "$tmp/ele_cli_ok" | grep -qw between_renames; then
 		fail "a build without ELE_CLI_PUBLISH_HOOK has the publication seam"
@@ -824,6 +824,159 @@ EOF
 	*"\"signed\":\"$(b64 "$tmp/col/info.bin")\""*) ;;
 	*) fail "the bundle's signed region is not the fake's information bytes" ;;
 	esac
+
+	# --trace-fd N: the client appends one JSON line per operation, in the
+	# fields of scripts/skh-policy-check.py, after the operation's own report
+	# and before the exit; `make skh-policy-check` judges what it claimed.
+	printf '0xaabbccdd\n' >"$tmp/tnonce"
+	printf 'trace-test-message-5f3e\n' >"$tmp/tmsg"
+	tsig=$(for i in $(seq 0 63); do printf '%02x' $(((3 * i + 1) & 255)); done)
+	tr_policy() { # tr_policy NAME WANT_RC TRACE [WANT...]: make skh-policy-check on TRACE
+		local name=$1 want=$2 trace=$3
+		shift 3
+		run make -s -C "$ROOT" skh-policy-check SKH_TRACE="$trace"
+		check "$name" "$want" "$@"
+	}
+	# tr_clean NAME TRACE: printable ASCII only (no raw signature, response or
+	# message bytes), and none of the nonce, message, signature, challenge or
+	# response the runs used, in any spelling the test can name.
+	tr_clean() {
+		local name=$1 trace=$2 s bad=
+		[ -s "$trace" ] || { fail "$name: the trace is empty"; return 0; }
+		[ "$(LC_ALL=C tr -d '\n -~' <"$trace" | wc -c)" -eq 0 ] || bad="a byte that is not printable ASCII"
+		for s in aabbccdd 2864434397 trace-test-message 7472616365 "$ch" 0a0b0c0d "${tsig:0:16}" "${want_sig:0:16}" \
+			"${want_info:0:16}" "$(printf '%s' "$ch" | tr a-f A-F)"; do
+			if grep -qiF -e "$s" "$trace"; then bad="${bad:+$bad; }$s"; fi
+		done
+		if [ -z "$bad" ]; then pass "$name"; else fail "$name" "the trace holds: $bad"; fi
+	}
+
+	# Over the success double: every command, one exact line each.
+	rm -f "$tmp/tr_ok.jsonl"
+	"$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
+		fail "gen over the success double with --trace-fd exited nonzero"
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 del 7 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
+		fail "del over the success double with --trace-fd exited nonzero"
+	rc=0
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
+	[ "$rc" = 1 ] || fail "sign over the success double (which refuses every sign) exited $rc, want 1"
+	"$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
+		fail "attest over the success double with --trace-fd exited nonzero"
+	rc=0
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
+	[ "$rc" = 1 ] || fail "gen with the split unconfirmed and --trace-fd exited $rc, want 1"
+	rc=0
+	ELE_FAKE_SPLIT=1 "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" \
+		>/dev/null 2>&1 || rc=$?
+	[ "$rc" = 1 ] || fail "gen with the device split not configured and --trace-fd exited $rc, want 1"
+	want_tr='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"rollback-protected","exit":0}
+{"api":"hsm","op":"key_delete","request_flags":["strict"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"committed-not-rollback-protected","exit":0}
+{"api":"hsm","op":"sign","key_id":7,"exit":1}
+{"api":"hsm","op":"attest","exit":0}
+{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}
+{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":false,"key_id":7,"claimed":"committed-not-rollback-protected","exit":1}'
+	got_tr=$(cat "$tmp/tr_ok.jsonl" 2>/dev/null || true)
+	if [ "$got_tr" = "$want_tr" ]; then
+		pass "--trace-fd over the success double: one line per command, in the policy check's fields"
+	else
+		fail "--trace-fd over the success double: one line per command, in the policy check's fields" "got: $got_tr"
+	fi
+	tr_policy "make skh-policy-check accepts the success double's trace" 0 "$tmp/tr_ok.jsonl" "OK (6 records" \
+		"ok 1 key_generate: rollback-protected" "ok 2 key_delete: not rollback-protected (reported)" \
+		"ok 5 key_generate: not rollback-protected (reported)"
+	tr_clean "the success double's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_ok.jsonl"
+
+	# Over the shipped backend and the fake: the backend never reports the
+	# counter acknowledged, so no update claims protection, and the check
+	# accepts every record as reported.
+	rm -f "$tmp/tr_fake.jsonl" "$tmp/tr_att_i" "$tmp/tr_att_s"
+	trun() { # trun WANT_RC ARGS...: the shipped-backend CLI, trace on fd 8
+		local want=$1 rc=0
+		shift
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" "$@" 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>>"$tmp/tr_fake.jsonl" \
+			>"$tmp/trun.out" 2>&1 || rc=$?
+		[ "$rc" = "$want" ] || fail "ele_client $* over the fake with --trace-fd exited $rc, want $want"
+	}
+	trun 1 --split-confirmed --trace-fd 8 5 3 gen
+	trun 0 --trace-fd 8 5 3 sign 7 6
+	[ "$(head -n 1 "$tmp/trun.out")" = "$tsig" ] || fail "sign with --trace-fd did not print the signature as before"
+	trun 1 --trace-fd 8 5 3 del 7
+	trun 0 --trace-fd 8 attest "$ch"
+	trun 0 --trace-fd 8 attest "$ch" "$tmp/tr_att_i" "$tmp/tr_att_s"
+	if [ ! -s "$tmp/tr_att_i" ] || [ ! -s "$tmp/tr_att_s" ]; then
+		fail "attest with paths and --trace-fd did not write both files"
+	fi
+	# A failed attest: its target directory does not exist.
+	trun 1 --trace-fd 8 attest "$ch" "$tmp/tr_none/i" "$tmp/tr_none/s"
+	ELE_FAKE_SPLIT=1 trun 1 --split-confirmed --trace-fd 8 5 3 gen
+	n=$(wc -l <"$tmp/tr_fake.jsonl" 2>/dev/null || echo 0)
+	[ "$n" -eq 7 ] || fail "the fake's trace has $n lines, want one per command (7)"
+	for want in '"op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"]' \
+		'{"api":"hsm","op":"sign","key_id":7,"exit":0}' '"op":"key_delete","request_flags":["strict"]' \
+		'{"api":"hsm","op":"attest","exit":0}' '{"api":"hsm","op":"attest","exit":1}'; do
+		grep -qF -e "$want" "$tmp/tr_fake.jsonl" || fail "the fake's trace lacks $want"
+	done
+	if grep -qF '"claimed":"rollback-protected"' "$tmp/tr_fake.jsonl"; then
+		fail "an update over the shipped backend claimed rollback protection"
+	fi
+	tr_policy "make skh-policy-check accepts the shipped backend's trace" 0 "$tmp/tr_fake.jsonl" "OK (7 records"
+	tr_clean "the shipped backend's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_fake.jsonl"
+
+	# A double changed to claim protection without the counter acknowledgement
+	# (test-only copies: the double withholds the counter acknowledgement and
+	# the client's classifier no longer asks for it) writes a trace the check
+	# refuses.
+	mkdir -p "$tmp/mut"
+	# The client directory by its own name: the attest loop above reuses d.
+	cdir=$ROOT/secure-key-handling/client
+	src=$(cat "$cdir/ele_hsm_cli_double.c")
+	mut=${src/'ack->counter_acked = (flags & ELE_REQ_MONOTONIC_COUNTER) != 0;'/'ack->counter_acked = false;'}
+	[ "$mut" != "$src" ] || fail "the double mutation did not apply"
+	printf '%s\n' "$mut" >"$tmp/mut/ele_hsm_cli_double.c"
+	src=$(cat "$cdir/ele_client.c")
+	mut=${src/'&& ack && ack->counter_acked;'/'&& ack;'}
+	[ "$mut" != "$src" ] || fail "the classifier mutation did not apply"
+	printf '%s\n' "$mut" >"$tmp/mut/ele_client.c"
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -I"$cdir" -o "$tmp/ele_cli_mut" \
+		"$tmp/mut/ele_hsm_cli_double.c" "$tmp/mut/ele_client.c" "$cdir/ele_cli_args.c" "$cdir/ele_client_cli.c" "$cdir/ele_trace.c"
+	check "the claiming double compiles" 0
+	rm -f "$tmp/tr_mut.jsonl"
+	run "$tmp/ele_cli_mut" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_mut.jsonl"
+	check "the claiming double reports rollback protection" 0 "rollback-protected"
+	grep -qF '"ack_flags":["strict"],' "$tmp/tr_mut.jsonl" || fail "the claiming double's trace does not show the counter unacknowledged"
+	# make exits 2 when the check's recipe fails (the check itself exits 1).
+	tr_policy "make skh-policy-check refuses a claim of protection without the counter acknowledgement" 2 "$tmp/tr_mut.jsonl" \
+		"FAIL 1 key_generate" "monotonic flag not acknowledged"
+
+	# A trace that cannot be written makes the exit nonzero, after the
+	# operation's own report.
+	run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8</dev/null
+	check "gen with a read-only trace descriptor exits 1 after its report" 1 "key 7 rollback-protected" "cannot write the trace"
+	case $OUT in *"key 7 rollback-protected"*"cannot write the trace"*) ;; *) fail "the trace failure came before the gen report" ;; esac
+	if [ -w /dev/full ]; then
+		run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>/dev/full
+		check "gen with a full trace descriptor exits 1 after its report" 1 "key 7 rollback-protected" "cannot write the trace"
+	fi
+	run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 9 5 3 gen 3<"$tmp/tnonce" 9<&-
+	check "gen with a closed trace descriptor exits 1 after its report" 1 "key 7 rollback-protected" "cannot write the trace"
+	run "$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8</dev/null
+	check "attest with a read-only trace descriptor exits 1 after its report" 1 "sig $want_sig" "cannot write the trace"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8</dev/null
+	check "sign with a read-only trace descriptor exits 1 after the signature" 1 "$tsig" "cannot write the trace"
+	# An update that already failed keeps its own exit status.
+	run "$tmp/ele_cli_ok" --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8</dev/null
+	check "a refused gen with a read-only trace descriptor keeps exit 1" 1 "refused" "cannot write the trace"
+	# The trace never shares the nonce or the message descriptor: a usage
+	# error before any HSM call.
+	cli 0 --split-confirmed --trace-fd 3 5 3 gen
+	check "--trace-fd on the nonce descriptor is a usage error" 2 "usage"
+	no_hsm_call "--trace-fd on the nonce descriptor"
+	cli 0 --trace-fd 6 5 3 sign 7 6
+	check "--trace-fd on the message descriptor is a usage error" 2 "usage"
+	no_hsm_call "--trace-fd on the message descriptor"
+	cli 0 --trace-fd 1024 attest "$ch"
+	check "--trace-fd 1024 is a usage error" 2 "usage"
+	no_hsm_call "--trace-fd 1024"
 elif [ "${REQUIRE_ELE_SRC:-}" = 1 ]; then
 	# The toolchain image sets REQUIRE_ELE_SRC=1 beside ELE_SRC, the verified
 	# pinned source. There, not finding it is a failure, not a skip.

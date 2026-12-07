@@ -27,6 +27,7 @@
 #include "ele_cli_args.h"
 #include "ele_hsm_backend.h"
 #include "ele_secure.h"
+#include "ele_trace.h"
 
 /* The fixed reason for a refused generate or delete (TENANT ASK 5, owner
  * question open): see docs/secure-key-handling/client.md. */
@@ -42,7 +43,10 @@ static int usage(void)
 			"       attest takes a 4- or 16-byte challenge (8 or 32 hex digits; 16 on i.MX 95) and prints the raw response:\n"
 			"       \"info <hex>\" and \"sig <hex>\" lines, or with --raw the information bytes then the 96 signature bytes;\n"
 			"       with <info-out> <sig-out> it writes the information bytes and the signature bytes to those two files\n"
-			"       (both or neither) and prints nothing\n");
+			"       (both or neither) and prints nothing\n"
+			"       --trace-fd <fd> (before the command, any form) appends one JSON line for the run to that open\n"
+			"       descriptor: the update's flags and acknowledgement, the reported commit state and the exit status;\n"
+			"       never the nonce, a message, a signature or a challenge; an unwritable trace makes the exit nonzero\n");
 	return 2;
 }
 
@@ -296,9 +300,12 @@ static int attest(const struct ele_cli_cmd *cmd)
 	return rc;
 }
 
-int main(int argc, char **argv)
+/* The parsed command, from the attest dispatch to the key-store operation's
+ * report. The updates go through the trace recorder (ele_trace.h), which
+ * forwards every call to ele_hsm_ops; *id and *st are what was reported. */
+static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, uint32_t *idp, enum ele_commit *stp)
 {
-	struct ele_cli_cmd cmd;
+	struct ele_cli_cmd cmd = *c;
 	struct ele_hsm_ctx ctx;
 	struct ele_client cl;
 	enum ele_commit st = ELE_NOT_COMMITTED;
@@ -310,29 +317,6 @@ int main(int argc, char **argv)
 	size_t msg_len = 0;
 	int rc = 1;
 
-	/* No core file and no ptrace may carry the credential; the one copy of
-	 * the nonce is locked in memory and erased as soon as the store is open
-	 * (ele_hsm_open) or on any failure. */
-	if (ele_harden_process() != 0) {
-		fprintf(stderr, "ele_client: cannot make the process non-dumpable\n");
-		return 2;
-	}
-	/* A closed reader must surface as EPIPE on the checked write, not kill the
-	 * process after the HSM operation with the key id unreported. */
-	{
-		struct sigaction ign;
-
-		memset(&ign, 0, sizeof(ign));
-		ign.sa_handler = SIG_IGN;
-		sigemptyset(&ign.sa_mask);
-		if (sigaction(SIGPIPE, &ign, NULL) != 0) {
-			fprintf(stderr, "ele_client: cannot ignore SIGPIPE\n");
-			return 2;
-		}
-	}
-	/* Everything is validated before any HSM service is opened. */
-	if (ele_cli_parse(argc, argv, &cmd) != 0)
-		return usage();
 	/* Attestation opens no key store and reads no credential. */
 	if (cmd.op == ELE_CLI_ATTEST) {
 		/* Two spellings of one file are equal paths: refused before
@@ -387,7 +371,8 @@ int main(int argc, char **argv)
 	/* The slot stays until the operation's fork erases the nonce; it is
 	 * freed (and wiped) at done. */
 	ctx.operator_split_asserted = cmd.split_confirmed;
-	ele_client_init(&cl, &ele_hsm_ops, &ctx);
+	ele_trace_wrap(tr, &ele_hsm_ops, &ctx);
+	ele_client_init(&cl, &ele_trace_ops, tr);
 	switch (cmd.op) {
 	case ELE_CLI_GEN:
 		rc = ele_generate_key(&cl, &id, &st) == 0 ? 0 : 1;
@@ -464,7 +449,89 @@ int main(int argc, char **argv)
 	else if (rc != 0)
 		fprintf(stderr, "ele_client: failed\n");
 done:
+	*idp = id;
+	*stp = st;
 	ele_hsm_close(&ctx);
 	ele_nonce_slot_free(slot);
 	return rc;
+}
+
+/* --trace-fd: one line for the run, after the operation's own report and
+ * before the exit. A trace that cannot be written turns a success into
+ * exit 1 and keeps any other status. */
+static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec *tr, uint32_t id, enum ele_commit st,
+		      int rc)
+{
+	struct ele_trace_line l;
+
+	if (cmd->trace_fd < 0)
+		return rc;
+	memset(&l, 0, sizeof(l));
+	l.exit_code = rc;
+	switch (cmd->op) {
+	case ELE_CLI_GEN:
+		l.op = ELE_TRACE_GENERATE;
+		l.rec = tr;
+		l.has_key_id = id != 0;	/* 0 is never a returned key */
+		l.key_id = id;
+		l.claimed = ele_commit_name(st);
+		break;
+	case ELE_CLI_DEL:
+		l.op = ELE_TRACE_DELETE;
+		l.rec = tr;
+		l.has_key_id = true;
+		l.key_id = cmd->key_id;
+		l.claimed = ele_commit_name(st);
+		break;
+	case ELE_CLI_SIGN:
+		l.op = ELE_TRACE_SIGN;
+		l.has_key_id = true;
+		l.key_id = cmd->key_id;
+		break;
+	case ELE_CLI_ATTEST:
+		l.op = ELE_TRACE_ATTEST;
+		break;
+	}
+	if (ele_trace_write(cmd->trace_fd, &l) != 0) {
+		fprintf(stderr, "ele_client: cannot write the trace to fd %d\n", cmd->trace_fd);
+		return rc == 0 ? 1 : rc;
+	}
+	return rc;
+}
+
+int main(int argc, char **argv)
+{
+	struct ele_cli_cmd cmd;
+	struct ele_trace_rec tr;
+	enum ele_commit st = ELE_NOT_COMMITTED;
+	uint32_t id = 0;
+	int rc;
+
+	/* No core file and no ptrace may carry the credential; the one copy of
+	 * the nonce is locked in memory and erased as soon as the store is open
+	 * (ele_hsm_open) or on any failure. */
+	if (ele_harden_process() != 0) {
+		fprintf(stderr, "ele_client: cannot make the process non-dumpable\n");
+		return 2;
+	}
+	/* A closed reader must surface as EPIPE on the checked write, not kill the
+	 * process after the HSM operation with the key id unreported. */
+	{
+		struct sigaction ign;
+
+		memset(&ign, 0, sizeof(ign));
+		ign.sa_handler = SIG_IGN;
+		sigemptyset(&ign.sa_mask);
+		if (sigaction(SIGPIPE, &ign, NULL) != 0) {
+			fprintf(stderr, "ele_client: cannot ignore SIGPIPE\n");
+			return 2;
+		}
+	}
+	/* Everything is validated before any HSM service is opened. */
+	if (ele_cli_parse(argc, argv, &cmd) != 0)
+		return usage();
+	/* Nothing sent until an update call goes through the recorder. */
+	ele_trace_wrap(&tr, NULL, NULL);
+	rc = run_command(&cmd, &tr, &id, &st);
+	return trace_exit(&cmd, &tr, id, st, rc);
 }

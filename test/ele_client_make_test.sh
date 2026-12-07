@@ -166,7 +166,7 @@ typedef struct {
 hsm_err_t hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
 EOF
 	hcflags=(-std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -I"$cdir" -I"$decl")
-	for f in ele_cli_args.c ele_client.c ele_client_cli.c ele_hsm_backend.c; do
+	for f in ele_cli_args.c ele_client.c ele_client_cli.c ele_hsm_backend.c ele_trace.c; do
 		o=$tmp/hf-${f%.c}.o
 		cc "${hcflags[@]}" -c -o "$o" "$cdir/$f" >"$tmp/cc.log" 2>&1
 		check "$f compiles header-free without ELE_TEST" test $? -eq 0
