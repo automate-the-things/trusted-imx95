@@ -278,15 +278,16 @@ config_ok() {
 		[[ $c == *'  server_cn: "localhost"'*'  client_auth: "verify"'* ]] &&
 		[[ $c == *'  client_cas: ["'*'/init/ca-bundle.pem"]'* ]]
 }
-# Regression: with a --server host other than --addr that Go treats as local
-# (localhost) netface's gRPC calls bypass its CONNECT relay and never reach
-# the daemon. The server is xkmsd.netface.test, a name in the unsealed node's
-# certificate (XKMS_TLS_EXTRA_SANS), dialled at --addr.
-server_named() {
+# Regression: with a --server host other than --addr netface sends its
+# authenticated xkmsctl calls through its CONNECT relay, and xkmsctl's REST
+# client ignores HTTPS_PROXY (so does Go for a local name such as localhost):
+# they never reach the daemon. The server is the address itself, a SAN of the
+# unsealed node's certificate, checked against the node's CA.
+server_is_addr() {
 	local f a
 	for f in netface.args tlsposture.args; do
 		a=$(rec "$f")
-		[[ $a == *"--server https://xkmsd.netface.test:$P --addr 127.0.0.1 "* ]] || return 1
+		[[ $a == *"--server https://127.0.0.1:$P --addr 127.0.0.1 "* ]] || return 1
 		[[ $a == *"--tls-ca "*"/root.pem "* ]] || return 1
 		[[ $a != *"//localhost"* ]] || return 1
 	done
@@ -324,8 +325,8 @@ check "pass: exits 0" 0 "PASS netface.sh, tlsposture.sh" "answers GET /health (2
 clean pass
 expect "pass: no phase is skipped" no_skip
 expect "pass: netface.sh runs every phase, flood included, on the loopback ports" nf_args_ok
-expect "pass: netface.sh and tlsposture.sh name https://xkmsd.netface.test at --addr 127.0.0.1, checked against the node's CA" \
-	server_named
+expect "pass: netface.sh and tlsposture.sh name https://127.0.0.1 (--addr), never another host, checked against the node's CA" \
+	server_is_addr
 expect "pass: the ssh and systemctl stand-ins answer from the daemon" \
 	test "$(cat "$C/netface.reads")" = "via-ssh
 $(cat "$C/daemon.pid")
