@@ -26,6 +26,8 @@ bad() {
 
 # The M7 record of a generated header. Lines are given as arguments, one
 # permission each, without the trailing ", \".
+# shellcheck disable=SC1003 # the trailing backslashes are the header's own
+
 scmi_h() {
 	local f=$1
 	shift
@@ -67,6 +69,7 @@ m7_lines=(
 mk_tree() {
 	local t=$1
 	mkdir -p "$t/configs/fake" "$t/devices/MIMX95/sm" "$t/devices/MIMX95/drivers" "$t/boards/fakeboard/sm"
+	# shellcheck disable=SC2016 # make's $(...), not the shell's
 	printf '%s\n' 'GEN_CONFIG_VER ?= 3U' 'BOARD ?= fakeboard' '' \
 		'include ./devices/MIMX95/sm/Makefile' 'include ./boards/$(BOARD)/sm/Makefile' >"$t/configs/fake/config.mak"
 	printf '%s\n' '#define CLOCK_NUM_SRC                       41UL' \
@@ -225,7 +228,7 @@ n=0
 while IFS= read -r l || [ -n "$l" ]; do
 	case $l in '' | '#'*) continue ;; esac
 	n=$((n + 1))
-	read -r p name num perm extra <<<"$l"
+	read -r _ name num perm extra <<<"$l"
 	if [ -n "${extra:-}" ] || [ -z "${perm:-}" ] || ! [[ $num =~ ^([0-9]+|-)$ ]] || ! [[ $perm =~ ^[A-Z_]+$ ]]; then
 		bad "system-manager/m7-scmi.txt: malformed line: $l"
 	fi

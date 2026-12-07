@@ -97,6 +97,7 @@ printf '%s\n' 'cfg:' \
 	>"$repo/Makefile"
 # What `make cfg` generates for scripts/sm-perf-check.sh: the M7 agent's record
 # holds the one PERF_M7 line, ALL, and no other agent holds that domain.
+# shellcheck disable=SC1003 # the trailing backslashes are the header's own
 printf '%s\n' \
 	'/* SCMI AGENT0 Config (M7) */' \
 	'#define SM_SCMI_AGNT0_CONFIG \' \
