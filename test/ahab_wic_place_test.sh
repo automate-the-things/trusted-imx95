@@ -56,6 +56,12 @@ export_bin good 1
 export_bin low 0
 [ "$FAILS" = 0 ] || { finish; exit 1; }
 
+# holds <name> <command>...: pass when the command succeeds, else fail.
+holds() {
+	local name=$1
+	shift
+	if "$@"; then pass "$name"; else fail "$name"; fi
+}
 sha() {
 	local s
 	s=$(sha256sum "$1")
@@ -141,14 +147,12 @@ print(h(d[:s]), h(d[e:]), h(d[s:s + n]), "zero" if not any(d[s + n:e]) else "non
 before=$(sha "$img")
 run "$PLACE" "$img" "$pki/low.bin" "$pki/p.policy" "$pki/p.yaml"
 check "a container accept.sh rejects is refused" 1 "REFUSED: accept.sh rejected the container"
-[ "$(sha "$img")" = "$before" ] && pass "the rejected container leaves the image untouched" ||
-	fail "the rejected container changed the image"
+holds "the rejected container leaves the image untouched" [ "$(sha "$img")" = "$before" ]
 size=$(wc -c <"$pki/good.bin")
 size=$((size + 0))
 run env WP_ENV_OFFSET=$((32768 + size - 1)) "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "a container one byte over the extent is refused" 1 "does not fit before the environment"
-[ "$(sha "$img")" = "$before" ] && pass "the oversize container leaves the image untouched" ||
-	fail "the oversize container changed the image"
+holds "the oversize container leaves the image untouched" [ "$(sha "$img")" = "$before" ]
 run "$PLACE" /dev/null "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "a character device is refused" 2 "is a device"
 run "$PLACE" "$img" "$pki/good.bin"
@@ -163,13 +167,11 @@ check "the good container is placed" 0 "wic-place: OK" "image sha256 before: $be
 	"image sha256 after: $(sha "$img")" "container sha256: $(sha "$pki/good.bin")"
 read -r o_head o_tail _ _ <<<"$(parts "$TMP_ROOT/orig.img")"
 read -r n_head n_tail n_cont n_fill <<<"$(parts "$img")"
-[ "$n_cont" = "$(sha "$pki/good.bin")" ] && pass "the bytes at the offset are the signed container" ||
-	fail "the bytes at the offset are not the signed container"
-[ "$n_fill" = zero ] && pass "the rest of the extent is zero" || fail "the rest of the extent is not zero"
-[ "$o_head" = "$n_head" ] && [ "$o_tail" = "$n_tail" ] && pass "every byte outside the extent is unchanged" ||
-	fail "bytes outside the extent changed"
-[ "$(wc -c <"$img")" = "$(wc -c <"$TMP_ROOT/orig.img")" ] && pass "the image size is unchanged" ||
-	fail "the image size changed"
+holds "the bytes at the offset are the signed container" [ "$n_cont" = "$(sha "$pki/good.bin")" ]
+holds "the rest of the extent is zero" [ "$n_fill" = zero ]
+holds "every byte before the extent is unchanged" [ "$o_head" = "$n_head" ]
+holds "every byte after the extent is unchanged" [ "$o_tail" = "$n_tail" ]
+holds "the image size is unchanged" [ "$(wc -c <"$img")" = "$(wc -c <"$TMP_ROOT/orig.img")" ]
 python3 -I -c '
 import sys
 d = open(sys.argv[1], "rb").read()
@@ -177,6 +179,6 @@ open(sys.argv[2], "wb").write(d[int(sys.argv[3]):int(sys.argv[3]) + int(sys.argv
 ' "$img" "$TMP_ROOT/readback.bin" "$start" "$size"
 run "$ACCEPT" "$TMP_ROOT/readback.bin" "$pki/p.policy" "$pki/p.yaml"
 check "the bytes at the offset pass accept.sh" 0 "accept: OK"
-[ -s "$TMP_ROOT/place.record" ] && pass "the record file is written" || fail "no record file"
+holds "the record file is written" [ -s "$TMP_ROOT/place.record" ]
 
 finish
