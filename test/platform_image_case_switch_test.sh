@@ -128,7 +128,7 @@ build_check() {
 		txt=$(<"$f")
 		while IFS= read -r line; do
 			t=${line#"${line%%[![:space:]]*}"}
-			[[ $t =~ ^$SWITCH_VAR[[:space:]]*(=|\?=|\?\?=|:=)[[:space:]]*\"1\" ]] &&
+			[[ $t =~ ^${SWITCH_VAR}[[:space:]]*(=|\?=|\?\?=|:=)[[:space:]]*\"1\" ]] &&
 				echo "$rel sets $SWITCH_VAR to 1: the default is unset"
 		done <<<"$txt"
 		[ "$rel" = "$KAPPEND_REL" ] && continue
