@@ -948,24 +948,42 @@ EOF
 	tr_policy "make skh-policy-check refuses a claim of protection without the counter acknowledgement" 2 "$tmp/tr_mut.jsonl" \
 		"FAIL 1 key_generate" "monotonic flag not acknowledged"
 
-	# A trace that cannot be written makes the exit nonzero, after the
-	# operation's own report.
-	run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8</dev/null
-	check "gen with a read-only trace descriptor exits 1 after its report" 1 "key 7 rollback-protected" "cannot write the trace"
-	case $OUT in *"key 7 rollback-protected"*"cannot write the trace"*) ;; *) fail "the trace failure came before the gen report" ;; esac
+	# A trace descriptor that is not open for writing (closed or read-only)
+	# is refused before any HSM call: no update commits in the enclave
+	# behind a nonzero exit, and a closed number cannot be reused by a
+	# descriptor the run opens later.
+	cli 0 --split-confirmed --trace-fd 8 5 3 gen 8</dev/null
+	check "gen with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
+	no_hsm_call "gen with a read-only trace descriptor"
+	cli 0 --split-confirmed --trace-fd 9 5 3 gen 9<&-
+	check "gen with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
+	no_hsm_call "gen with a closed trace descriptor"
+	cli 0 --trace-fd 8 5 3 del 7 8</dev/null
+	check "del with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
+	no_hsm_call "del with a read-only trace descriptor"
+	cli 0 --trace-fd 9 5 3 del 7 9<&-
+	check "del with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
+	no_hsm_call "del with a closed trace descriptor"
+	cli 0 --trace-fd 8 5 3 sign 7 6 8</dev/null
+	check "sign with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
+	no_hsm_call "sign with a read-only trace descriptor"
+	cli 0 --trace-fd 8 attest "$ch" 8</dev/null
+	check "attest with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
+	no_hsm_call "attest with a read-only trace descriptor"
+	# A trace that cannot be written at the end (a full device) makes the
+	# exit nonzero, after the operation's own report.
 	if [ -w /dev/full ]; then
 		run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>/dev/full
 		check "gen with a full trace descriptor exits 1 after its report" 1 "key 7 rollback-protected" "cannot write the trace"
+		case $OUT in *"key 7 rollback-protected"*"cannot write the trace"*) ;; *) fail "the trace failure came before the gen report" ;; esac
+		run "$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8>/dev/full
+		check "attest with a full trace descriptor exits 1 after its report" 1 "sig $want_sig" "cannot write the trace"
+		ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>/dev/full
+		check "sign with a full trace descriptor exits 1 after the signature" 1 "$tsig" "cannot write the trace"
+		# An update that already failed keeps its own exit status.
+		run "$tmp/ele_cli_ok" --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>/dev/full
+		check "a refused gen with a full trace descriptor keeps exit 1" 1 "refused" "cannot write the trace"
 	fi
-	run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 9 5 3 gen 3<"$tmp/tnonce" 9<&-
-	check "gen with a closed trace descriptor exits 1 after its report" 1 "key 7 rollback-protected" "cannot write the trace"
-	run "$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8</dev/null
-	check "attest with a read-only trace descriptor exits 1 after its report" 1 "sig $want_sig" "cannot write the trace"
-	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8</dev/null
-	check "sign with a read-only trace descriptor exits 1 after the signature" 1 "$tsig" "cannot write the trace"
-	# An update that already failed keeps its own exit status.
-	run "$tmp/ele_cli_ok" --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8</dev/null
-	check "a refused gen with a read-only trace descriptor keeps exit 1" 1 "refused" "cannot write the trace"
 	# The trace never shares the nonce or the message descriptor: a usage
 	# error before any HSM call.
 	cli 0 --split-confirmed --trace-fd 3 5 3 gen
