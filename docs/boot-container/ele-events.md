@@ -115,8 +115,9 @@ scripts/ele-event-decode.py --check-source <ele_ahab.c | U-Boot tree | archive.t
 
 `--check-source` reads the four string arrays and the i.MX 95
 `display_life_cycle` cases out of `ele_ahab.c` and compares them, row by row,
-with the table file. Any difference prints as `DIFF` lines; a `source commit`
-other than the lock's `uboot_commit` also fails. An archive is read only when
+with the table file. Any difference prints as `DIFF` lines. A `source commit`
+other than the lock's `uboot_commit` fails at once, naming both commits, with
+no `DIFF` lines: the source given is the lock's, not the table's. An archive is read only when
 its SHA-256 is the lock's `uboot_archive_sha256`. Exit status: `0` equal, `1`
 different, `2` the source or the table file cannot be read or parsed.
 
@@ -124,6 +125,9 @@ different, `2` the source or the table file cannot be read or parsed.
 (`uboot_archive_url`) once, outside the checkout (`ELE_UBOOT_ARCHIVE`,
 default under `~/.cache/trusted-imx95`; a path inside the checkout is
 refused), then runs `--check-source` on it against `scripts/ele-event-codes.txt`.
+A cached archive whose SHA-256 is not the pinned one (a broken download, an
+old pin) is not used: the target exits `2` and prints the `rm -f` command
+that removes it, so the next run fetches the pinned archive again.
 `make integration-test-boot-container` runs it last. It needs the
 network the first time, so CI stages, which have none, do not run it. When
 the pin moves, the `source` lines and the rows move with it in one change, and

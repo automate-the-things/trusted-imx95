@@ -748,7 +748,12 @@ run "$REAL" "$bin" "$good"
 check "an A55-only container fails under the repository manifest (no nxp pin given)" 1 "no 64-hex sha256 pin" "policy: FAILED"
 mixpol "$TMP_ROOT/a55-pin.policy" "$hash" "$(printf '%064d' 1)"
 run "$REAL" "$bin" "$TMP_ROOT/a55-pin.policy"
-check "an A55-only container fails under the repository manifest (no image values given)" 1 "no value for M7_IMAGE_SHA256" "policy: FAILED"
+check "an A55-only container fails under the repository manifest (no image values given)" 1 "no value for OEI_IMAGE_SHA256" "policy: FAILED"
+# The default manifest is scripts/ahab/boot-image-manifest.yaml, the one manifest.
+run "$REAL" "$bin" "$TMP_ROOT/a55-pin.policy"
+def_out=$OUT
+run "$REAL" "$bin" "$TMP_ROOT/a55-pin.policy" "$ROOT/scripts/ahab/boot-image-manifest.yaml"
+expect "the default manifest is boot-image-manifest.yaml" [ "$OUT" = "$def_out" ]
 
 # A policy file that is missing, empty, or malformed fails; never a skip.
 run "$POLICY" "$bin" "$TMP_ROOT/no-such.policy"

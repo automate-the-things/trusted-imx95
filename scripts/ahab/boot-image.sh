@@ -5,8 +5,8 @@
 #
 #   boot-image.sh [--inputs DIR] [--out DIR] [--policy-out FILE]
 #       --inputs  a directory written by scripts/boot-image-inputs.sh --collect
-#                 (m33_image.bin, m7_image.bin, bl31.bin, tee.bin, u-boot.bin,
-#                 ele.bin, inputs.txt). Default: collect one into the work
+#                 (ele.bin, oei.bin, m33_image.bin, m7_image.bin, spl.bin, bl31.bin,
+#                 u-boot.bin, tee.bin, inputs.txt). Default: collect one into the work
 #                 directory with that script's defaults (stand-ins where an
 #                 input is not built).
 #       --out     where boot-image.bin, inputs.txt and SHA256SUMS go (default
@@ -17,16 +17,16 @@
 #       nxpimage ahab verify of <image>: "verify: OK" and exit 0, or
 #       "verify: FAILED" and exit 1.
 #
-# The build generates four ECDSA P-384 test SRKs in a mktemp -d directory
-# outside the clone, refuses to sign when a key of the SRK table or its hash is
-# on scripts/ahab/srk-denylist.txt (the public test SRKs of okp-fixed-keys.py;
-# no override), signs three OEM containers (boot-image.yaml), runs
-# nxpimage ahab verify on the image and checks that each of the three
-# containers authenticates, that the payloads nxpimage ahab parse extracts are
-# the inputs byte for byte, runs scripts/ahab/policy-check.sh on the whole image
-# against boot-image-manifest.yaml (it must print policy: OK) and
-# scripts/ahab/rm-layout-check.py against boot-image-rm-profile.txt (it must print
-# rm-layout: OK), then flips one byte
+# The build generates two sets of four ECDSA P-384 test SRKs in a mktemp -d
+# directory outside the clone, a vendor set for V1 (the NXP container stand-in)
+# and an OEM set for O1 and O2, refuses to sign when a key of either table or its
+# hash is on scripts/ahab/srk-denylist.txt (no override) or the two tables are
+# the same, signs V1, O1, O2 (boot-image.yaml), runs nxpimage ahab verify on the
+# image and checks that V1 authenticates as NXP's and O1 and O2 as OEM, that the
+# payloads nxpimage ahab parse extracts are the inputs byte for byte, runs
+# scripts/ahab/policy-check.sh on the whole image against boot-image-manifest.yaml
+# (it must print policy: OK) and scripts/ahab/rm-layout-check.py against
+# boot-image-rm-profile.txt with both SRK hashes (rm-layout: OK), then flips one byte
 # in each signed payload, each container header and each signature block and
 # requires verification to fail every time. The work directory is deleted on
 # exit. The export writes no .bcf fuse script (--no-fuse-scripts); one found
@@ -40,7 +40,7 @@ FAMILY=mimx9596
 REVISION=b0
 CONTAINERS=3
 # The signed payloads, in image order (the order of boot-image.yaml).
-PAYLOADS="ele.bin m33_image.bin m7_image.bin bl31.bin u-boot.bin tee.bin"
+PAYLOADS="ele.bin oei.bin m33_image.bin m7_image.bin spl.bin bl31.bin u-boot.bin tee.bin"
 
 die() {
 	echo "boot-image: $*" >&2
@@ -156,18 +156,35 @@ for f in $PAYLOADS; do
 	[ "$got" = "${recorded[$f]}" ] ||
 		die "the payload $f is $got, inputs.txt records ${recorded[$f]}: changed since collection, nothing signed"
 done
-for i in 0 1 2 3; do
-	# Writes srk$i.pem (the private key) and srk$i.pub, both in $work only.
-	"$nxpcrypto" key generate -k secp384r1 -o "$work/srk$i.pem" >/dev/null 2>"$work/keygen.log" ||
-		{ cat "$work/keygen.log" >&2; die "nxpcrypto key generate failed for srk$i"; }
-	[ -s "$work/srk$i.pub" ] || die "nxpcrypto wrote no srk$i.pub"
+for key in srk0 srk1 srk2 srk3 vnd0 vnd1 vnd2 vnd3; do
+	# Writes $key.pem (the private key) and $key.pub, both in $work only: srk*
+	# is the OEM set (O1, O2), vnd* the vendor set V1 is signed with.
+	"$nxpcrypto" key generate -k secp384r1 -o "$work/$key.pem" >/dev/null 2>"$work/keygen.log" ||
+		{ cat "$work/keygen.log" >&2; die "nxpcrypto key generate failed for $key"; }
+	[ -s "$work/$key.pub" ] || die "nxpcrypto wrote no $key.pub"
 done
-# Before anything is signed: no key of the SRK table and not the table hash may
+# Before anything is signed: no key of either SRK table and neither table hash may
 # be a public test SRK (scripts/ahab/srk-denylist.txt, the keys
-# okp-fixed-keys.py derives from a public label). There is no override.
-srk_hash=$(cd "$work" && "$py" -I "$here/srk-hash.py" boot-image.yaml) || die "srk-hash.py failed"
+# okp-fixed-keys.py derives from a public label). There is no override. The OEM
+# hash is O1's table (container 1), the vendor hash V1's (container 0); they differ.
+srk_hashes=$(cd "$work" && "$py" -I - boot-image.yaml <<'PY'
+import sys
+
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.config import Config
+
+image = AHABImage.load_from_config(Config.create_from_file(sys.argv[1]))
+print(image.ahab_containers[1].get_srk_hash().hex().upper())
+print(image.ahab_containers[0].get_srk_hash().hex().upper())
+PY
+) || die "cannot compute the SRK table hashes"
+{ read -r srk_hash && read -r nxp_srk_hash; } <<<"$srk_hashes"
+[ -n "$srk_hash" ] && [ -n "$nxp_srk_hash" ] || die "no SRK table hash"
+[ "$srk_hash" != "$nxp_srk_hash" ] || die "the vendor and OEM SRK tables are the same: nothing signed"
 "$py" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||
 	{ cat "$work/denylist.log" >&2; die "the SRK table holds a deny-listed public test SRK: nothing signed"; }
+"$py" -I "$here/srk-denylist.py" check --srk-hash "$nxp_srk_hash" "$work"/vnd[0-3].pub >"$work/denylist.log" 2>&1 ||
+	{ cat "$work/denylist.log" >&2; die "the vendor SRK table holds a deny-listed public test SRK: nothing signed"; }
 
 (cd "$work" && "$nxpimage" ahab export -c boot-image.yaml --no-fuse-scripts) >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage ahab export failed"; }
@@ -182,22 +199,32 @@ image=$work/boot-image.bin
 # 1. Every container verifies.
 verify "$image" || { tail -n 5 "$work/verify.log" >&2; die "verify FAILED for the assembled image"; }
 [ "$(count_in "$work/verify.log" "Overall  result: Succeeded")" -eq 1 ] || die "verify did not report an overall success"
+n=$(count_in "$work/verify.log" "Container authenticity(Succeeded): nxp, Signed by NXP keys")
+[ "$n" -eq 1 ] || die "$n containers authenticate against the vendor test SRK, want 1 (V1)"
 n=$(count_in "$work/verify.log" "Container authenticity(Succeeded): oem, Signed by OEM keys")
-[ "$n" -eq "$CONTAINERS" ] || die "$n containers authenticate against the OEM test SRK, want $CONTAINERS"
+[ "$n" -eq $((CONTAINERS - 1)) ] || die "$n containers authenticate against the OEM test SRK, want $((CONTAINERS - 1)) (O1, O2)"
 n=$(count_in "$work/verify.log" "Signature #0(Succeeded)")
 [ "$n" -eq "$CONTAINERS" ] || die "$n container signatures verify, want $CONTAINERS"
-echo "verify: OK, $CONTAINERS of $CONTAINERS containers authenticate (test SRK)"
+echo "verify: OK, $CONTAINERS of $CONTAINERS containers authenticate (V1 vendor test SRK, O1 O2 OEM test SRK)"
 
 # 2. The payloads parsed back out of the image are the inputs, byte for byte.
 mkdir "$work/parsed"
 "$nxpimage" ahab parse -f "$FAMILY" -r "$REVISION" -b "$image" -o "$work/parsed" >"$work/parse.log" 2>&1 ||
 	{ tail -n 5 "$work/parse.log" >&2; die "nxpimage ahab parse failed"; }
 rm -f "$work"/parsed/*.bcf
+# V1 is parsed as one whole vendor container (ahab_nxp_containers_0.bin), with
+# ele.bin inside it; O1 and O2 as one file per entry.
+nxp_bin=$work/parsed/ahab_nxp_containers_0.bin
+[ -s "$nxp_bin" ] || die "nxpimage ahab parse wrote no $(basename "$nxp_bin") for V1"
+"$py" -I - "$nxp_bin" "$inputs/ele.bin" <<'PY' || die "V1 as parsed does not carry the input ele.bin"
+import sys
+sys.exit(0 if open(sys.argv[2], "rb").read() in open(sys.argv[1], "rb").read() else 1)
+PY
 parsed=("$work"/parsed/container*_image*.bin)
-[ "${#parsed[@]}" -eq 6 ] || die "nxpimage ahab parse wrote ${#parsed[@]} payloads, want 6"
+[ "${#parsed[@]}" -eq 7 ] || die "nxpimage ahab parse wrote ${#parsed[@]} O1/O2 payloads, want 7"
 i=0
-for f in $PAYLOADS; do
-	# SPSDK pads the System Manager, BL31, U-Boot and tee entries to its 1 KiB
+for f in ${PAYLOADS#ele.bin }; do
+	# SPSDK pads OEI, the System Manager, SPL, BL31, U-Boot and tee entries to its 1 KiB
 	# alignment (the U-Boot padding is not all zero bytes): the input must be
 	# the prefix of the parsed payload.
 	"$py" -I - "${parsed[$i]}" "$inputs/$f" <<'PY' ||
@@ -209,11 +236,12 @@ PY
 		die "the payload ${parsed[$i]##*/} differs from the input $f"
 	i=$((i + 1))
 done
-echo "parse: OK, 6 payloads equal their inputs"
+echo "parse: OK, 8 payloads equal their inputs (ele.bin inside V1, 7 O1/O2 entries)"
 
-# The SRK table hash belongs to this test PKI only.
-# The export writes no hash file with --no-fuse-scripts: the hash is the one
-# srk-hash.py computed from boot-image.yaml before signing.
+# The SRK table hash belongs to this test PKI only: it is the OEM table's (O1,
+# container 1), none for the vendor container. The export writes no hash file
+# with --no-fuse-scripts: the hash is the one computed from boot-image.yaml
+# before signing.
 hash_file=$work/srk-table-hash.txt
 printf '%s\n' "$srk_hash" >"$hash_file"
 
@@ -221,13 +249,15 @@ printf '%s\n' "$srk_hash" >"$hash_file"
 # scripts/ahab/boot-image-manifest.yaml). The policy file holds the test-PKI
 # hash and values read from the image: each _IMAGE_SHA256 is the sha256 of the
 # payload as parsed (SPSDK pads it, so it is not the inputs.txt digest; step 2
-# tied the parse to the input). The ele, M7 and tee addresses are boot-image.yaml's;
-# the System Manager, BL31 and U-Boot entries are SPSDK shorthands that carry no
-# address in boot-image.yaml, so theirs are read from the parse. layout.txt
+# tied the parse to the input). The M7 and tee addresses are boot-image.yaml's;
+# the OEI, System Manager, SPL, BL31 and U-Boot entries are SPSDK shorthands that
+# carry no address in boot-image.yaml, so theirs are read from the parse. The NXP_*
+# values are V1's: NXP_CONTAINER_SHA256 the sha256 of V1 as parsed, NXP_SRK_TABLE_HASH
+# the vendor test SRK table hash, after the OEM lines. layout.txt
 # holds one "C <k> <header offset> <header length> <signature offset>
 # <signature length>" line per container, from the parse, for the tamper step.
 policy=$work/policy.txt
-"$py" -I - "$image" "$work/boot-image.yaml" "$hash_file" "$policy" "$work/layout.txt" <<'PY' ||
+"$py" -I - "$image" "$work/boot-image.yaml" "$hash_file" "$policy" "$work/layout.txt" "$nxp_bin" "$nxp_srk_hash" <<'PY' ||
 import hashlib
 import sys
 
@@ -235,13 +265,13 @@ import yaml
 from spsdk.image.ahab.ahab_image import AHABImage
 from spsdk.utils.family import FamilyRevision
 
-image, cfg, hash_file, policy, layout = sys.argv[1:6]
+image, cfg, hash_file, policy, layout, nxp_bin, nxp_srk = sys.argv[1:8]
 data = open(image, "rb").read()
 off = AHABImage.find_offset_of_ahab(data, True)
 img = AHABImage.parse(data[off:], FamilyRevision("mimx9596", "b0"))
 conf = yaml.safe_load(open(cfg))["containers"]
 # (policy name, container, image, "yaml" or "parse")
-entries = [("ELE", 0, 0, "yaml"), ("SYSMGR", 1, 0, "parse"), ("M7", 1, 1, "yaml"),
+entries = [("OEI", 1, 0, "parse"), ("SYSMGR", 1, 1, "parse"), ("M7", 1, 2, "yaml"), ("SPL", 1, 3, "parse"),
            ("ATF", 2, 0, "parse"), ("UBOOT", 2, 1, "parse"), ("TEE", 2, 2, "yaml")]
 lines = [
     "SRK_TABLE_HASH=" + "".join(open(hash_file).read().split()),
@@ -262,9 +292,9 @@ for name, k, j, src in entries:
     lines.append("%s_IMAGE_SHA256=%s" % (name, hashlib.sha256(seg).hexdigest()))
     lines.append("%s_LOAD_ADDRESS=0x%x" % (name, load))
     lines.append("%s_ENTRY_POINT=0x%x" % (name, entry))
-# policy-check.sh needs the vendor record too: the image has no nxp container,
-# so these keys are inert placeholders of the right shape, not a value for any device.
-lines += ["NXP_SRK_TABLE_HASH=00", "NXP_USED_SRK_ID=0", "NXP_SRK_REVOKE_MASK=0", "NXP_FUSE_VERSION=0", "NXP_SW_VERSION=0"]
+# V1's record: the throwaway vendor test PKI only, not a value for any device.
+lines += ["NXP_CONTAINER_SHA256=" + hashlib.sha256(open(nxp_bin, "rb").read()).hexdigest(),
+          "NXP_SRK_TABLE_HASH=" + nxp_srk, "NXP_USED_SRK_ID=0", "NXP_SRK_REVOKE_MASK=0", "NXP_FUSE_VERSION=0", "NXP_SW_VERSION=0"]
 open(policy, "w").write("\n".join(lines) + "\n")
 out = []
 for k, c in enumerate(img.ahab_containers):
@@ -285,10 +315,10 @@ fi
 # 2c. The same image read byte by byte, without SPSDK, against the IMX95RM Rev. 7
 # container layout and the profile's named known deviations (rm-layout-check.py,
 # boot-image-rm-profile.txt; docs/boot-container/boot-image.md "Layout check"). The
-# expected SRK table hash is what srk-hash.py printed for this configuration
-# before signing (the deny-list step).
+# expected SRK table hashes, OEM for O1 and O2 and vendor for V1, are the ones
+# computed from this configuration before signing (the deny-list step).
 if ! python3 -I "$here/rm-layout-check.py" "$image" --profile "$here/boot-image-rm-profile.txt" \
-	--srk-hash "$srk_hash" >"$work/rm-layout.log" 2>&1; then
+	--srk-hash "$srk_hash" --nxp-srk-hash "$nxp_srk_hash" >"$work/rm-layout.log" 2>&1; then
 	while IFS= read -r l; do [[ "$l" != FAIL* ]] || echo "$l" >&2; done <"$work/rm-layout.log"
 	die "rm-layout-check FAILED for the assembled image"
 fi

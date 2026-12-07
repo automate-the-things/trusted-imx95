@@ -165,11 +165,19 @@ The fixed list, the default states and the cites come from the manual pages abov
 configuration, checked in every build, so if a patch moves a slice to another agent, the map has to change in the
 same reviewed diff.
 
+## SCMI identifiers
+
+Each numeric SCMI power-domain identifier equals the slice index above, for all 23 slices. At the commit
+`system-manager/sm.lock` pins, `devices/MIMX95/sm/dev_sm_power.h` lines 71-93 define `DEV_SM_PD_ANA` to
+`DEV_SM_PD_WAKEUP` as `PWR_MIX_SLICE_IDX_<x>`, and `devices/MIMX95/drivers/fsl_power.h` lines 55-77 define
+`PWR_MIX_SLICE_IDX_ANA` = 0 to `PWR_MIX_SLICE_IDX_WAKEUP` = 22 in the order of this page. This answers
+[m7-resource-map-survey.md](m7-resource-map-survey.md), section 8, item 3. The M7's one power-domain grant,
+`PD_M7` = 17, is checked in every build against [`m7-scmi.txt`](../../system-manager/m7-scmi.txt)
+([build.md](build.md), section 7c).
+
 ## Not recorded
 
 - The 21 memory slices (Table 101, p. 620). Only their count is given.
 - Any reset region of ANA.
 - Which of the two HSIO slices carries the HSIO PHY resets and isolation (Table 97, p. 615; Table 98, p. 616). The
   map records them as unknown on both.
-- Whether the numeric SCMI power-domain identifiers equal the indices above. This is not checked here; see
-  [m7-resource-map-survey.md](m7-resource-map-survey.md), section 8, item 3.

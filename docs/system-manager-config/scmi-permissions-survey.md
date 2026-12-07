@@ -507,7 +507,7 @@ other agent holds it. `scripts/sm-perf-check.sh` (expected value at line
 21, checks at lines 72-79) reads the file that `make cfg` writes in each of
 the two build trees, and `scripts/sm-build.sh` (lines 211-212) fails the
 build when it does not hold. It prints `sm-perf-check: M7 PERF_M7=ALL, no
-other agent` and the manifest gets the line `m7_perf_m7=ALL` (line 230).
+other agent` and the manifest gets the line `m7_perf_m7=ALL` (line 234).
 The CI job "System Manager build with the pinned Arm toolchain"
 (`system-manager-build` in `.github/workflows/ci.yml`) runs it through
 `scripts/sm-toolchain-check.sh`, the script behind `make sm-toolchain-check`,
