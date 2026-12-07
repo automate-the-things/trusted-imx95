@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # test/hsd_a55_collect_test.sh: host tests of the Cortex-A55 tamper detector's
 # snapshot collector (hsm-self-defence/a55/detector-collect.sh, issue #297,
-# part of #283 and #26). Stubs `dmesg` and `dmsetup` in a temp bin dir; the
+# part of #283 and #26). Stubs `dmesg`, `dmsetup` and `gpioget` in a temp bin dir; the
 # collector runs through `sh` with a PATH of the stubs and a few linked tools
 # only, so a missing command is really missing. Covers both snapshots written
 # (content, mode 0600), overlong output kept to exactly bound + 1 bytes, a
 # failing or missing command removing the old snapshot (exit 1, the other
 # still written), a snapshot write failing part way (exit 1, nothing moved
 # into place, plus a mutant that ignores the write's status and must fail),
-# OUTDIR a symlink or missing (exit 2, nothing written), and
+# OUTDIR a symlink or missing (exit 2, nothing written), the case-open level
+# written as `0` or `1` and no case-switch file on a failing or missing
+# gpioget or any other output, and
 # the collector feeding hsd-a55-detect end to end. Runs shellcheck on the
 # collector when shellcheck is on PATH. No cc fails the test.
 set -euo pipefail
@@ -45,15 +47,28 @@ mkdir -p "$stubs"
 printf '#!/bin/sh\ncat "$STUB_DMESG"\nexit "${STUB_DMESG_RC:-0}"\n' >"$stubs/dmesg"
 # shellcheck disable=SC2016
 printf '#!/bin/sh\n[ "$*" = status ] || exit 9\ncat "$STUB_DMSETUP"\nexit "${STUB_DMSETUP_RC:-0}"\n' >"$stubs/dmsetup"
-chmod 755 "$stubs/dmesg" "$stubs/dmsetup"
+# gpioget: only the read the collector may make (libgpiod 2: by name, numeric,
+# strict, input direction) is answered; any other argument list exits 9.
+# Prints STUB_GPIO (escapes expanded; default the level 1) and exits
+# STUB_GPIO_RC.
+cat >"$stubs/gpioget" <<'EOF'
+#!/bin/sh
+[ "$*" = "--numeric --strict --by-name case-open" ] || exit 9
+printf '%b' "${STUB_GPIO-1\n}"
+exit "${STUB_GPIO_RC:-0}"
+EOF
+chmod 755 "$stubs/dmesg" "$stubs/dmsetup" "$stubs/gpioget"
 nodmsetup=$TMP_ROOT/nodmsetup
 mkdir -p "$nodmsetup"
-cp "$stubs/dmesg" "$nodmsetup/dmesg"
+cp "$stubs/dmesg" "$stubs/gpioget" "$nodmsetup/"
+nogpio=$TMP_ROOT/nogpio
+mkdir -p "$nogpio"
+cp "$stubs/dmesg" "$stubs/dmsetup" "$nogpio/"
 # badhead: the stubs plus a head that writes part of its output, then fails,
 # as a write to a full OUTDIR does.
 badhead=$TMP_ROOT/badhead
 mkdir -p "$badhead"
-cp "$stubs/dmesg" "$stubs/dmsetup" "$badhead/"
+cp "$stubs/dmesg" "$stubs/dmsetup" "$stubs/gpioget" "$badhead/"
 printf '#!/bin/sh\nprintf partial\nexit 1\n' >"$badhead/head"
 chmod 755 "$badhead/head"
 
@@ -132,13 +147,43 @@ collect_run "$stubs" "$TMP_ROOT/missing"
 check "collect: a missing OUTDIR exits 2" 2 "nothing written"
 expect "collect: a missing OUTDIR is not created" test ! -e "$TMP_ROOT/missing"
 
+# The case-open level: gpioget's 0 or 1 is written as read, mode 0600; a
+# failing or missing gpioget, or any other output, leaves no case-switch file
+# (the old one removed) and the other snapshots are still written.
+o=$TMP_ROOT/o2
+mkdir -p "$o"
+for lv in 0 1; do
+	printf '%s\n' "$lv" >"$TMP_ROOT/level"
+	collect_run "$stubs" "$o" STUB_GPIO="$lv\n"
+	check "collect: gpioget level $lv exits 0" 0
+	expect "collect: case-switch holds the level $lv" cmp -s "$o/case-switch" "$TMP_ROOT/level"
+	expect "collect: case-switch is mode 0600" test "$(stat -c %a "$o/case-switch")" = 600
+done
+collect_run "$stubs" "$o"
+collect_run "$stubs" "$o" STUB_GPIO_RC=1
+check "collect: a failing gpioget exits 1" 1 "case-switch not collected"
+expect "collect: a failing gpioget removes the old case-switch" test ! -e "$o/case-switch"
+expect "collect: kernel-log is written without the level" cmp -s "$o/kernel-log" "$TMP_ROOT/log"
+collect_run "$stubs" "$o"
+collect_run "$nogpio" "$o"
+check "collect: a missing gpioget exits 1" 1 "case-switch not collected"
+expect "collect: a missing gpioget removes the old case-switch" test ! -e "$o/case-switch"
+expect "collect: dmsetup-status is written without gpioget" cmp -s "$o/dmsetup-status" "$TMP_ROOT/dm"
+for bad in '' '\n' '1' '2\n' '01\n' '1\n\n' '0 1\n' '"case-open"=active\n' 'inactive\n'; do
+	collect_run "$stubs" "$o"
+	collect_run "$stubs" "$o" STUB_GPIO="$bad"
+	check "collect: gpioget output '$bad' exits 1" 1 "case-switch not collected"
+	expect "collect: gpioget output '$bad' leaves no case-switch" test ! -e "$o/case-switch"
+done
+expect "collect: no temp file left after level failures" test "$(find "$o" -mindepth 1 -name '.*' | wc -l)" -eq 0
+
 # write_fail <collector>: a snapshot write that fails part way removes the old
 # snapshots, moves no partial file into place, leaves no temp file, exits 1.
 write_fail() {
 	local collect=$1 d
 	d=$(mktemp -d "$TMP_ROOT/wf.XXXXXX")
 	collect_run "$stubs" "$d"
-	collect_run "$badhead" "$d"
+	collect_run "$badhead" "$d" STUB_GPIO_RC=1
 	check "collect: a failed snapshot write exits 1" 1 \
 		"kernel-log not collected (write failed)" "dmsetup-status not collected (write failed)"
 	expect "collect: a failed write moves no kernel-log into place" test ! -e "$d/kernel-log"
@@ -172,9 +217,10 @@ mkdir -p "$tree/run/hsd-a55"
 collect_run "$stubs" "$tree/run/hsd-a55"
 check "collect: collector into the tree exits 0" 0
 run "$TMP_ROOT/hsd-a55-detect" --root "$tree" --out "$tree/run/hsd-a55/record"
-check "collect: hsd-a55-detect reads the snapshots" 0 "kernel-log=ok" "dmsetup-status=ok" "record=written"
+check "collect: hsd-a55-detect reads the snapshots" 0 "kernel-log=ok" "dmsetup-status=ok" "case-switch=ok" "record=written"
 rec=$(<"$tree/run/hsd-a55/record")
-if [[ $rec == *"sm.sys_boot.reason=wdog3"* && $rec == *"verity.targets=1"* && $rec == *"verity.state=present"* ]]; then
+if [[ $rec == *"sm.sys_boot.reason=wdog3"* && $rec == *"verity.targets=1"* && $rec == *"verity.state=present"* &&
+	$rec == *"case_switch.level=1"$'\n'"case_switch.state=present"* ]]; then
 	pass "collect: the record carries the snapshots' observations"
 else
 	fail "collect: the record carries the snapshots' observations" "$rec"
