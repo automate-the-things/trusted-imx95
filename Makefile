@@ -543,7 +543,7 @@ integration-test-oem-key-provisioning: ## Integration test of the oem-key-provis
 # FTPM_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export FTPM_CAPTURE
 
-ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): the pinned fTPM TA answers, its firmware version, a SHA-256 PCR bank, the same EK after a reboot; host-side, no TPM
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 

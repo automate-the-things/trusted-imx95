@@ -552,6 +552,26 @@ step src-optee fetch_src optee "${pin[OPTEE_REPO]}" "${pin[OPTEE_COMMIT]}"
 step src-ftpm fetch_src ftpm "${pin[FTPM_REPO]}" "${pin[FTPM_COMMIT]}"
 step src-mstpm fetch_src mstpm "${pin[MSTPM_REPO]}" "${pin[MSTPM_COMMIT]}"
 
+# The OP-TEE advisory check (docs/secure-world/optee-cves.md): before OP-TEE is
+# built, optee-cve-check.py reads the fetched tree against the CVE table. An
+# open or unread CVE is reported, not a stop (the open finding of
+# docs/secure-world/architecture.md); a check that cannot run, or prints no
+# summary, stops the build before anything is published. build-info.txt
+# records the counts and the table's SHA-256.
+cve_table=$root/secure-world/optee-cves.txt
+optee_cves=$(python3 "$root/scripts/optee-cve-check.py" --tree "$work/src/optee" --table "$cve_table") || {
+	printf '%s\n' "$optee_cves" >&2
+	die "OP-TEE advisory check: optee-cve-check.py could not judge $work/src/optee against $cve_table; nothing published"
+}
+printf '%s\n' "$optee_cves"
+optee_cves_line=
+while IFS= read -r cl; do
+	[[ "$cl" != "SUMMARY optee-cves: "* ]] || optee_cves_line=${cl#SUMMARY }
+done <<<"$optee_cves"
+[ -n "$optee_cves_line" ] || die "OP-TEE advisory check: optee-cve-check.py printed no SUMMARY optee-cves: line; nothing published"
+optee_cves_line="$optee_cves_line table-sha256=$(sha256sum "$cve_table" | cut -d' ' -f1)"
+echo "secure-world-build: OP-TEE advisories: ${optee_cves_line#optee-cves: }"
+
 # --- The build ---------------------------------------------------------------
 
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$work/src/optee" log -1 --format=%ct)}
@@ -793,6 +813,7 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
 	echo "optee-hardening: ${optee_hardening[*]} (ELE-seeded)"
 	echo "$optee_board_line"
+	echo "$optee_cves_line"
 	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"
