@@ -311,12 +311,12 @@ requires. `--tree-only` on this repository gives UNKNOWN for the poky distro con
 - The selection does not depend on the conf files the check does not read: `local.conf` and
   poky's distro conf. A `PREFERRED_VERSION` set there would change it.
 
-**Image delta.** The image does not carry the four patches in `system-manager/patches/` (0001
-to 0004). `make system-manager` applies them; the platform image's System Manager is built
-without them. Applying them in the image is an open decision (#13). A bbappend in the
-image layer is one route for the configuration (open, #13). If that route sets
-`SYSTEM_MANAGER_CONFIG` in the layer, the layer-override check reports that line as a FAIL until
-the check and `sm.lock` change with it. This document proposes nothing.
+**Image delta.** The image carries the four patches in `system-manager/patches/` (0001 to
+0004). The bbappend adds byte-identical copies from its `files/` directory, one `SRC_URI` line
+each, after the build-date patch, so `make system-manager` and the platform image apply the same
+patches to the same commit. `--strict-delta` fails when a copy drifts from its source by a single
+byte. The bbappend sets no other variable: the configuration name stays the recipe's, and the
+layer-override check still reports any `SYSTEM_MANAGER_CONFIG` line in the layer as a FAIL.
 
 The one image-only patch, the build-date patch in the bbappend, fixes the firmware's build date
 for bitbake. `scripts/sm-build.sh` gets the same result another way, with a `date` shim; the INFO
