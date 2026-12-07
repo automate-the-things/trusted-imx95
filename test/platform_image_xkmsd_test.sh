@@ -83,7 +83,10 @@ build_ok() {
 	has "$f" 'go mod download' || { echo "modules are not downloaded"; return 1; }
 	has "$f" 'go build -tags "$XKMS_TAGS"' || { echo "there is no go build command"; return 1; }
 	has "$f" '-o "$out" ./cmd/xkmsd' || { echo "go build does not build ./cmd/xkmsd"; return 1; }
-	has "$f" 'XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11"' || { echo "the build tags are not go-xkms's server tags"; return 1; }
+	# go-xkms's server tags plus the storage codecs: without codec_json the
+	# signer store cannot open, so `xkmsd init` fails and the node can never
+	# be initialised. The board build (scripts/xkms/xkmsd-build.sh) has them too.
+	has "$f" 'XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11,codec_cbor,codec_json,codec_msgpack"' || { echo "the build tags are not go-xkms's server tags with the codec tags"; return 1; }
 	return 0
 }
 
@@ -336,6 +339,8 @@ neg "negative: verify only in a comment" build_ok "$(bcopy 'go mod verify' '# go
 neg "negative: the script's go build command removed" build_ok "$(bcopy 'go build -tags' 'true -tags' nogobuild)"
 neg "negative: go build of another package" build_ok "$(bcopy './cmd/xkmsd' './cmd/xkms' otherpkg)"
 neg "negative: other build tags" build_ok "$(bcopy 'XKMS_TAGS="pkcs8,tpm2,' 'XKMS_TAGS="' tags)"
+neg "negative: no codec tags (xkmsd init cannot open the signer store)" build_ok "$(bcopy ',codec_cbor,codec_json,codec_msgpack"' '"' nocodec)"
+neg "negative: no codec_json" build_ok "$(bcopy 'codec_json,' '' nojson)"
 
 neg "negative: no USERADD_PARAM" user_ok "$(rcopy 'USERADD_PARAM:${PN}' 'X_PARAM:${PN}' nouser)"
 neg "negative: user with a login shell" user_ok "$(rcopy '/sbin/nologin' '/bin/sh' shell)"
