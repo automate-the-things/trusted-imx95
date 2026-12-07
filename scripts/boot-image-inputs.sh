@@ -14,7 +14,8 @@
 #   boot-image-inputs.sh --collect DIR [--system-manager F] [--m7 F] [--bl31 F]
 #                        [--tee F] [--uboot F] [--ele F] [--lock FILE]
 #       Copy the six inputs into DIR as m33_image.bin, m7_image.bin, bl31.bin,
-#       tee.bin, u-boot.bin and ele.bin, and write DIR/inputs.txt with one
+#       tee.bin, u-boot.bin and ele.bin, add the STAND-IN oei.bin and spl.bin
+#       (no input for them yet), and write DIR/inputs.txt with one
 #       "name source sha256" line each. System Manager defaults to
 #       $SM_OUT/m33_image.bin (make system-manager), BL31 and tee.bin to
 #       $SW_OUT (make secure-world) when those files exist. The M7 image is
@@ -244,4 +245,7 @@ take bl31 bl31.bin "TF-A BL31"
 take tee tee.bin "OP-TEE tee.bin"
 take uboot u-boot.bin "U-Boot"
 take ele ele.bin "ELE firmware"
+# OEI and U-Boot SPL have no built input yet: always a STAND-IN.
+take oei oei.bin "OEI"
+take spl spl.bin "U-Boot SPL"
 echo "boot-image-inputs: collected into $dir"

@@ -18,7 +18,7 @@ fail() {
 { [ $# -eq 2 ] || [ $# -eq 3 ]; } || fail "usage: policy-check.sh <container.bin> <policy file> [<manifest>]"
 bin=$1
 policy=$2
-manifest=${3:-$here/container-manifest.yaml}
+manifest=${3:-$here/boot-image-manifest.yaml}
 [ -f "$bin" ] && [ -r "$bin" ] || fail "no such container: $bin"
 [ -f "$policy" ] && [ -r "$policy" ] || fail "no such (or unreadable) policy file: $policy"
 [ -s "$policy" ] || fail "empty policy file: $policy"

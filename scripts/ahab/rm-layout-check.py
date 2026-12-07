@@ -72,9 +72,7 @@ BOOT_BASE = {"sd": 32 * KB, "emmc-boot": 0, "emmc-user": 32 * KB}
 # The known deviations this checker can accept, when the profile lists them.
 # Each one is narrow: it lifts exactly one rule for exactly the shape named.
 DEVIATIONS = {
-    "ele-oem-srk": "the ELE container is signed with the OEM SRK set, not NXP's",
     "ele-core-6": "the ELE firmware entry names core 0x6, which the RM facts held here do not list",
-    "a55-own-container": "a second OEM-kind container after the OEM container, Cortex-A55 executables only",
     "m7-load-m7-view": "the M7 entry is loaded at an address in the M7's own ITCM view, its entry in the M33 view",
     "sig-align-4": "the signature starts on a 4-byte, not an 8-byte, boundary in the signature block",
 }
@@ -263,8 +261,11 @@ def check_srk_array(d, c, a, alen, expect_hash, r):
         r.check(q - p == tlen, "srk-table-length", where, "table %d length %d, its records end at %d" % (t, tlen, q - p))
         if t == 0:
             got = hashlib.sha512(d[p:p + tlen]).hexdigest()
-            r.check(got == expect_hash, "srk-hash", where,
-                    "SHA-512 of the SRK table is %s, expected %s" % (got, expect_hash))
+            if expect_hash is None:
+                r.fail("srk-hash", where, "vendor SRK set, no --nxp-srk-hash to check its table against")
+            else:
+                r.check(got == expect_hash, "srk-hash", where,
+                        "SHA-512 of the SRK table is %s, expected %s" % (got, expect_hash))
             selected = recs[c.srk_sel] if c.srk_sel < 4 else None
         p += tlen
         dtag, dver, dlen = part_header(d, p, False)
@@ -358,7 +359,8 @@ def check_container(d, start, k, prof, expect_hash, r):
             "%d entries end at %#x, the signature block is at %#x" % (n, ARRAY_START + ENTRY_SIZE * n, sigoff))
     check_entries(d, c, n, sigoff, r)
     if sigoff < c.length:
-        check_sigblk(d, c, sigoff, expect_hash, r)
+        # SRK set 1 is the vendor (NXP) set, checked against its own anchor.
+        check_sigblk(d, c, sigoff, expect_hash[1] if c.srk_set == 1 else expect_hash[0], r)
     types = {e[1] for e in c.entries}
     if types and types <= {TYPE_ELE_FW}:
         c.kind = "ele"
@@ -374,7 +376,7 @@ def check_set(cs, prof, r):
     for c in cs:
         where = "c%d/-" % c.k
         # Header size and alignment hold for every container, a second one of a
-        # kind (the a55-own-container deviation lifts only one-per-kind) included.
+        # kind (the A55 loader set below) included.
         r.check(c.length <= (SLOT if c.kind != "oem" else OEM_HEADER_MAX), "header-size", where,
                 "%s container header %#x is over 16 KB" % (c.kind, c.length))
         if c.kind == "oem":
@@ -382,13 +384,18 @@ def check_set(cs, prof, r):
             r.check((c.start - cs[0].start) % align == 0, "oem-align", where,
                     "OEM container at %#x is not aligned to %#x" % (c.start, align))
         if c.kind in seen:
-            a55_only = all(e[1] == TYPE_EXEC and e[2] == CORE_A55 for e in c.entries)
-            first_extra = c.k == max(x.k for x in seen.values()) + 1
-            if c.kind == "oem" and a55_only and c.srk_set == 2 and first_extra and "a55-extra" not in seen:
-                r.deviate("a55-own-container", "one-per-kind", where, "a second oem container, A55 images only")
-                seen["a55-extra"] = c
+            # The A55 loader set: one more OEM-kind container, right after the
+            # OEM container, on the OEM SRK set, Cortex-A55 executables only, and
+            # only when the OEM container itself starts the A55 (it carries SPL).
+            o1 = seen[c.kind]
+            a55_only = bool(c.entries) and all(e[1] == TYPE_EXEC and e[2] == CORE_A55 for e in c.entries)
+            o1_a55 = any(e[1] == TYPE_EXEC and e[2] == CORE_A55 for e in o1.entries)
+            if (c.kind == "oem" and "loader-set" not in seen and c.k == o1.k + 1
+                    and c.srk_set == 2 and a55_only and o1_a55):
+                r.ok("loader-set", where)
+                seen["loader-set"] = c
             else:
-                r.fail("one-per-kind", where, "a second %s container (the first is c%d)" % (c.kind, seen[c.kind].k))
+                r.fail("one-per-kind", where, "a second %s container (the first is c%d)" % (c.kind, o1.k))
             continue
         later = [x for x in seen if x in rank and rank[x] > rank[c.kind]]
         r.check(not later, "set-order", where, "the %s container comes after the %s container" % (c.kind, ",".join(later)))
@@ -397,8 +404,6 @@ def check_set(cs, prof, r):
         want = 1 if c.kind in ("ele", "v2x") else 2
         if c.srk_set == want:
             r.ok("srk-set", where)
-        elif c.kind == "ele" and c.srk_set == 2:
-            r.deviate("ele-oem-srk", "srk-set", where, "ELE container signed with the OEM SRK set")
         else:
             r.fail("srk-set", where, "%s container with SRK set %s, want %s" % (c.kind, SRK_SETS.get(c.srk_set, c.srk_set), SRK_SETS[want]))
     oem = seen.get("oem")
@@ -442,6 +447,7 @@ def main():
     ap.add_argument("image")
     ap.add_argument("--profile", required=True, help="boot device, page size and the known-deviation list")
     ap.add_argument("--srk-hash", required=True, help="the SRK table hash srk-hash.py prints (hex)")
+    ap.add_argument("--nxp-srk-hash", help="the vendor (SRK set 1) table hash, hex; needed when a container is on set 1")
     ap.add_argument("--offset", default="0", help="file offset of the first container (default 0)")
     args = ap.parse_args()
     r = Report({})
@@ -449,6 +455,13 @@ def main():
     expect = args.srk_hash.strip().lower()
     if len(expect) != 128 or any(ch not in "0123456789abcdef" for ch in expect):
         r.fail("srk-hash", "-", "--srk-hash is not a SHA-512 in hex")
+    nxp = None
+    if args.nxp_srk_hash is not None:
+        nxp = args.nxp_srk_hash.strip().lower()
+        if len(nxp) != 128 or any(ch not in "0123456789abcdef" for ch in nxp):
+            r.fail("nxp-srk-hash", "-", "--nxp-srk-hash is not a SHA-512 in hex")
+        elif nxp == expect:
+            r.fail("nxp-srk-hash", "-", "--nxp-srk-hash equals --srk-hash: the OEM anchor must never accept a vendor container")
     try:
         d = open(args.image, "rb").read()
         start = int(args.offset, 0)
@@ -469,7 +482,7 @@ def main():
     while cur + ARRAY_START <= first_payload:
         if cs and d[cur + 3] != TAG_CONTAINER:
             break
-        cs.append(check_container(d, cur, len(cs), prof, expect, r))
+        cs.append(check_container(d, cur, len(cs), prof, (expect, nxp), r))
         first_payload = min([first_payload] + [e[5] for e in cs[-1].entries if e[6] > 0])
         if cs[-1].length <= ARRAY_START:
             break

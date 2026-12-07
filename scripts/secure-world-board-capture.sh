@@ -12,22 +12,27 @@
 # By default it opens no session with a trusted application. --ta adds
 # 'pkcs11-tool --list-slots' and two TPM reads (random bytes, a capability
 # read); a first session can create objects in secure storage, so --ta is
-# refused unless tee-supplicant's storage directory is on tmpfs. It never runs
-# xtest, a token initialisation, or a TPM command that defines or writes.
+# refused unless the booted build's build-info.txt (--build-info) records
+# 'ftpm-nv: reefs' (an image with secure storage on RPMB, an unreadable file or
+# one without the line is refused) and tee-supplicant's storage directory is
+# on tmpfs. It never runs xtest, a token initialisation, or a TPM command that
+# defines or writes.
 #
 # usage: secure-world-board-capture.sh [--root DIR] [--work DIR] [--ta]
-#            [--tee-storage DIR] > capture.tar
+#            [--tee-storage DIR] [--build-info FILE] > capture.tar
 #   --root DIR         the root the read paths and the mount table
 #                      (DIR/proc/mounts) are read under (default /)
 #   --work DIR         where the working directory is made; must be on tmpfs
 #                      (default /run)
 #   --ta               add the trusted-application reads
 #   --tee-storage DIR  tee-supplicant's storage directory (default /data/tee)
+#   --build-info FILE  the booted build's build-info.txt, read under --root;
+#                      --ta needs it (no default)
 # Exit 0 on a capture, 2 on a usage error or a refusal (no tar stream then).
 set -u
 
 usage() {
-	echo "usage: secure-world-board-capture.sh [--root DIR] [--work DIR] [--ta] [--tee-storage DIR] > capture.tar" >&2
+	echo "usage: secure-world-board-capture.sh [--root DIR] [--work DIR] [--ta] [--tee-storage DIR] [--build-info FILE] > capture.tar" >&2
 	exit 2
 }
 refuse() {
@@ -39,6 +44,7 @@ root=/
 work_parent=/run
 ta=
 storage=/data/tee
+build_info=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--root)
@@ -54,6 +60,11 @@ while [ $# -gt 0 ]; do
 	--tee-storage)
 		[ $# -ge 2 ] || usage
 		storage=$2
+		shift 2
+		;;
+	--build-info)
+		[ $# -ge 2 ] || usage
+		build_info=$2
 		shift 2
 		;;
 	--ta)
@@ -92,6 +103,25 @@ fstype() {
 [ "$(fstype "$work_parent")" = tmpfs ] ||
 	refuse "the working directory's parent $work_parent is not on tmpfs (or does not exist)"
 if [ -n "$ta" ]; then
+	# With the fTPM NV store on RPMB, secure storage is RPMB: a first session
+	# could program its key or write objects there, so --ta needs a build that
+	# records the REE FS. Fail closed on anything else.
+	[ -n "$build_info" ] ||
+		refuse "--ta needs --build-info FILE, the booted build's build-info.txt (its ftpm-nv: line must be reefs)"
+	bi="$R$build_info"
+	if [ ! -f "$bi" ] || [ ! -r "$bi" ]; then
+		refuse "--ta: cannot read $bi"
+	fi
+	nv=''
+	while read -r key value _rest; do
+		[ "$key" = "ftpm-nv:" ] && nv=$value
+	done <"$bi"
+	case "$nv" in
+	reefs) ;;
+	rpmb) refuse "--ta: $bi records ftpm-nv: rpmb; secure storage is RPMB, so a session is not read only" ;;
+	'') refuse "--ta: $bi has no ftpm-nv: line" ;;
+	*) refuse "--ta: $bi records ftpm-nv: $nv, not reefs" ;;
+	esac
 	[ "$(fstype "$storage")" = tmpfs ] ||
 		refuse "--ta: tee-supplicant's storage directory $storage is not on tmpfs (or does not exist); a first session can create objects in secure storage"
 fi
