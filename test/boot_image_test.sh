@@ -331,6 +331,11 @@ pi_refused "a SHA256SUMS with no oei.bin entry" "sha256sum u-boot.bin u-boot-spl
 pi_refused "a build output with no build-info.txt" "rm build-info.txt" "build-info.txt: missing"
 run "$SCRIPT" --collect "$TMP_ROOT/pi3-in" --uboot "$pi/u-boot.bin"
 check "collect: --uboot outside a platform-image build output is refused" nonzero "come only from a platform-image build output"
+# make boot-image-inputs hands BI_PLATFORM_IMAGE to --platform-image, never --uboot
+run make -s -C "$ROOT" -n boot-image-inputs BI_PLATFORM_IMAGE="$pi" BI_OUT="$TMP_ROOT/mk-out"
+check "make: boot-image-inputs passes BI_PLATFORM_IMAGE as --platform-image" 0 "--platform-image \"\$BI_PLATFORM_IMAGE\""
+mk_recipe=$(make -s -C "$ROOT" -n boot-image-inputs BI_PLATFORM_IMAGE="$pi" BI_OUT="$TMP_ROOT/mk-out" 2>&1)
+expect "make: boot-image-inputs passes no --uboot" [ "${mk_recipe//--uboot/}" = "$mk_recipe" ]
 
 # --- the ELE container: licence, digest line, never a tracked file ---
 printf 'ele fixture bytes' >"$TMP_ROOT/ele.bin"
