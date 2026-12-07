@@ -9,13 +9,17 @@
 #   case-switch     the level of the GPIO line named case-open, `0` or `1`
 #                   (`gpioget` of libgpiod 2: by name, input direction, no
 #                   active-low, so the raw level); written only when gpioget
-#                   succeeds and prints exactly one level line
+#                   succeeds and prints exactly one level line. No gpioget,
+#                   no line of that name (no overlay) or any other answer is
+#                   "not available": no file (the old one removed), one line
+#                   `case-switch: not available (<reason>)` on stderr, and
+#                   the exit code is not changed
 #
 # OUTDIR (default /run/hsd-a55) must be an existing directory, not a symlink,
 # else exit 2 and nothing is written. Each output is kept to the detector's
 # bound + 1 bytes, so overlong text reaches the detector over its bound
 # (malformed), never cut to a valid-looking prefix. Each file is written to a
-# temp file in OUTDIR and moved into place. When a command is missing or
+# temp file in OUTDIR and moved into place. When dmesg or dmsetup is missing or
 # fails, its old snapshot is removed (a stale snapshot must read as absent,
 # not as current), the other inputs are still collected, and the exit code is 1.
 # The same holds when writing the temp file fails: every pipe stage's status
@@ -101,21 +105,39 @@ place() {
 	tmp=
 }
 
+# na <name> <why>: the input cannot be read on this board (no command, no line
+# of that name, no level): not a collector fault, so the exit code is kept.
+# The old snapshot is removed, so the reader reads the input as absent.
+na() {
+	if ! rm -f "$outdir/$1"; then
+		echo "detector-collect: $1: old snapshot not removed" >&2
+		rc=1
+	fi
+	echo "$1: not available ($2)" >&2
+}
+
 # level <name> <command...>: runs the command and writes its output to
 # OUTDIR/<name> only when the command succeeds and prints exactly `0` or `1`
-# and a newline. Any other answer drops the snapshot.
+# and a newline. A missing or failing command, or any other answer, is not
+# available (na); only a failure to write the snapshot drops it (exit 1).
 level() {
 	name=$1
 	shift
+	if ! command -v "$1" >/dev/null 2>&1; then
+		na "$name" "$1 not found"
+		return 0
+	fi
 	# The trailing '.' keeps the output's newlines, so the match is exact.
-	if ! out=$("$@" 2>/dev/null && echo .); then
-		drop "$name" "$1 failed or missing"
+	out=$("$@" 2>/dev/null && echo .)
+	st=$?
+	if [ "$st" != 0 ]; then
+		na "$name" "$1 exit $st"
 		return 0
 	fi
 	case $out in
 	"0$nl." | "1$nl.") ;;
 	*)
-		drop "$name" "$1 gave no level"
+		na "$name" "$1 gave no level 0 or 1"
 		return 0
 		;;
 	esac

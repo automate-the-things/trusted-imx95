@@ -9,8 +9,9 @@
 # still written), a snapshot write failing part way (exit 1, nothing moved
 # into place, plus a mutant that ignores the write's status and must fail),
 # OUTDIR a symlink or missing (exit 2, nothing written), the case-open level
-# written as `0` or `1` and no case-switch file on a failing or missing
-# gpioget or any other output, and
+# written as `0` or `1`, and no gpioget, no line named case-open or any other
+# answer read as not available (exit 0, one stderr line, no case-switch file,
+# the other snapshots still written), and
 # the collector feeding hsd-a55-detect end to end. Runs shellcheck on the
 # collector when shellcheck is on PATH. No cc fails the test.
 set -euo pipefail
@@ -49,11 +50,12 @@ printf '#!/bin/sh\ncat "$STUB_DMESG"\nexit "${STUB_DMESG_RC:-0}"\n' >"$stubs/dme
 printf '#!/bin/sh\n[ "$*" = status ] || exit 9\ncat "$STUB_DMSETUP"\nexit "${STUB_DMSETUP_RC:-0}"\n' >"$stubs/dmsetup"
 # gpioget: only the read the collector may make (libgpiod 2: by name, numeric,
 # strict, input direction) is answered; any other argument list exits 9.
-# Prints STUB_GPIO (escapes expanded; default the level 1) and exits
-# STUB_GPIO_RC.
+# Prints STUB_GPIO_ERR to stderr when set, then STUB_GPIO (escapes expanded;
+# default the level 1), and exits STUB_GPIO_RC.
 cat >"$stubs/gpioget" <<'EOF'
 #!/bin/sh
 [ "$*" = "--numeric --strict --by-name case-open" ] || exit 9
+if [ -n "${STUB_GPIO_ERR-}" ]; then printf '%s\n' "$STUB_GPIO_ERR" >&2; fi
 printf '%b' "${STUB_GPIO-1\n}"
 exit "${STUB_GPIO_RC:-0}"
 EOF
@@ -147,9 +149,7 @@ collect_run "$stubs" "$TMP_ROOT/missing"
 check "collect: a missing OUTDIR exits 2" 2 "nothing written"
 expect "collect: a missing OUTDIR is not created" test ! -e "$TMP_ROOT/missing"
 
-# The case-open level: gpioget's 0 or 1 is written as read, mode 0600; a
-# failing or missing gpioget, or any other output, leaves no case-switch file
-# (the old one removed) and the other snapshots are still written.
+# The case-open level: gpioget's 0 or 1 is written as read, mode 0600.
 o=$TMP_ROOT/o2
 mkdir -p "$o"
 for lv in 0 1; do
@@ -159,21 +159,35 @@ for lv in 0 1; do
 	expect "collect: case-switch holds the level $lv" cmp -s "$o/case-switch" "$TMP_ROOT/level"
 	expect "collect: case-switch is mode 0600" test "$(stat -c %a "$o/case-switch")" = 600
 done
+# na_case <label> <reason>: the collector just ran on a board where the case switch
+# cannot be read. Not available is not a collector fault: exit 0, the one
+# stderr line, no case-switch file (the old one removed), and both other
+# snapshots still written.
+na_case() {
+	local label=$1 why=$2
+	check "collect: $label exits 0" 0
+	expect "collect: $label prints one not-available line" \
+		test "$OUT" = "case-switch: not available ($why)"
+	expect "collect: $label leaves no case-switch" test ! -e "$o/case-switch"
+	expect "collect: $label still writes kernel-log" cmp -s "$o/kernel-log" "$TMP_ROOT/log"
+	expect "collect: $label still writes dmsetup-status" cmp -s "$o/dmsetup-status" "$TMP_ROOT/dm"
+}
+# No gpioget on PATH (an image without libgpiod).
 collect_run "$stubs" "$o"
-collect_run "$stubs" "$o" STUB_GPIO_RC=1
-check "collect: a failing gpioget exits 1" 1 "case-switch not collected"
-expect "collect: a failing gpioget removes the old case-switch" test ! -e "$o/case-switch"
-expect "collect: kernel-log is written without the level" cmp -s "$o/kernel-log" "$TMP_ROOT/log"
-collect_run "$stubs" "$o"
+rm -f "$o/kernel-log" "$o/dmsetup-status"
 collect_run "$nogpio" "$o"
-check "collect: a missing gpioget exits 1" 1 "case-switch not collected"
-expect "collect: a missing gpioget removes the old case-switch" test ! -e "$o/case-switch"
-expect "collect: dmsetup-status is written without gpioget" cmp -s "$o/dmsetup-status" "$TMP_ROOT/dm"
+na_case "no gpioget on PATH" "gpioget not found"
+# No line named case-open (no overlay): libgpiod 2 says so on stderr, exit 1.
+collect_run "$stubs" "$o"
+rm -f "$o/kernel-log" "$o/dmsetup-status"
+collect_run "$stubs" "$o" STUB_GPIO='' STUB_GPIO_RC=1 STUB_GPIO_ERR="cannot find line 'case-open'"
+na_case "gpioget on an unknown line name" "gpioget exit 1"
+# Any answer other than exactly 0 or 1.
 for bad in '' '\n' '1' '2\n' '01\n' '1\n\n' '0 1\n' '"case-open"=active\n' 'inactive\n'; do
 	collect_run "$stubs" "$o"
+	rm -f "$o/kernel-log" "$o/dmsetup-status"
 	collect_run "$stubs" "$o" STUB_GPIO="$bad"
-	check "collect: gpioget output '$bad' exits 1" 1 "case-switch not collected"
-	expect "collect: gpioget output '$bad' leaves no case-switch" test ! -e "$o/case-switch"
+	na_case "gpioget output '$bad'" "gpioget gave no level 0 or 1"
 done
 expect "collect: no temp file left after level failures" test "$(find "$o" -mindepth 1 -name '.*' | wc -l)" -eq 0
 
