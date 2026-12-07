@@ -79,7 +79,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
-	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
+	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
@@ -498,6 +498,13 @@ okp-import-tlv-test: ## Build, parse and verify a key_import TLV blob (wrapped k
 skh-policy-check: ## Check a trace of enclave operations against the secure-key-handling row (SKH_TRACE=<file.jsonl>; HSM API only, keys never in the clear, both rollback flags acknowledged; host-side, no enclave)
 	@[ -n "$(SKH_TRACE)" ] || { echo "skh-policy-check: set SKH_TRACE=<file.jsonl>"; exit 2; }
 	@python3 scripts/skh-policy-check.py "$(SKH_TRACE)"
+
+# SKH_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+export SKH_CAPTURE
+
+skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 to B4 (SKH_CAPTURE=<dir>; docs/secure-key-handling/board-validation.md): files (only those the procedure names), enclave-node (name, owner, group and mode of the access rule), daemon-unit, attestation (16-byte challenge once in the signed region, 96-byte signature, response version 2 or 3), trace (skh-policy-check), counter-split and signature when captured; host-side, no enclave
+	@[ -n "$$SKH_CAPTURE" ] || { echo "skh-capture-check: set SKH_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/skh-capture-check.py "$$SKH_CAPTURE"
 
 integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row
 	@bash test/integration/secure_key_handling_test.sh

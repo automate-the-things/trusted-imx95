@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Check a capture of the secure-key-handling board steps, on the host.
+
+Usage: skh-capture-check.py [--rule FILE] CAPTURE_DIR
+
+CAPTURE_DIR holds the files that the board steps of
+docs/secure-key-handling/board-validation.md write: B1 and B2 always, B3 and B4
+only when they were run. No enclave is needed: the check reads the files only.
+Each check prints one line, PASS, FAIL, SKIP or UNKNOWN; the exit status is 0
+when no check is FAIL or UNKNOWN, 1 otherwise, and 2 on a usage error.
+
+The enclave node's name, owner, group and mode are read from the image's access
+rule (platform-image/recipes-security/enclave-access/), never restated here.
+The attestation is judged by the key-free checks of
+docs/device-lifecycle/evidence-bundle.md, "Checks a verifier makes"; the
+signature itself is not verified. Each client trace is passed through
+scripts/skh-policy-check.py.
+"""
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PROG = "skh-capture-check"
+ROOT = Path(__file__).resolve().parent.parent
+RULE = ROOT / "platform-image/recipes-security/enclave-access/files/90-enclave-access.rules"
+POLICY_CHECK = ROOT / "scripts/skh-policy-check.py"
+
+# Every file the procedure names, by step. B1 and B2 are required; B3 and B4
+# are run only with the owner's answer, and each is all or nothing.
+REQUIRED = (
+    "b1-node.txt",
+    "b1-unit.txt",
+    "b2-challenge.hex",
+    "b2-response-version.txt",
+    "b2-info.bin",
+    "b2-sig.bin",
+    "b2-trace.jsonl",
+)
+OPTIONAL_STEPS = {
+    "B3": ("b3-split.txt",),
+    "B4": ("b4-sig.bin", "b4-trace.jsonl"),
+}
+NAMED = REQUIRED + tuple(name for names in OPTIONAL_STEPS.values() for name in names)
+
+CHALLENGE_LEN = 16  # bytes, attestation API versions 2 and 3 (RM00284 Rev. 4.5, §3.12)
+ATTEST_SIG_LEN = 96
+ATTEST_INFO_MAX = 512  # ELE_ATTEST_INFO_MAX of the client
+RESPONSE_VERSIONS = ("2", "3")
+SIGN_LEN = 64  # P-256 r||s, the size the backend accepts
+UNIT_STATE = {"LoadState": "loaded", "ActiveState": "active", "SubState": "running"}
+LS_LINE = re.compile(r"([a-zA-Z-])([rwxsStT-]{9})([.+@]?)")
+RULE_KEY = re.compile(r'([A-Z]+)(==|\+=|=)"([^"]*)"')
+SPLIT_LINE = re.compile(r"counter_split=(unconfigured|[0-9]+:[0-9]+)")
+
+
+class UsageError(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+class Unknown(Exception):
+    pass
+
+
+class Skipped(Exception):
+    pass
+
+
+def read_bytes(capture, name):
+    path = capture / name
+    try:
+        return path.read_bytes()
+    except OSError as err:
+        raise Failed(f"{name}: {err.strerror or err}") from err
+
+
+def text_lines(capture, name):
+    data = read_bytes(capture, name)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise Failed(f"{name}: not UTF-8 text") from err
+    return [line for line in text.splitlines() if line.strip()]
+
+
+def present(capture, name):
+    return (capture / name).is_file() and not (capture / name).is_symlink()
+
+
+def check_files(capture):
+    entries = sorted(os.listdir(capture))
+    unnamed = [e for e in entries if e not in NAMED]
+    not_files = [e for e in entries if e in NAMED and not present(capture, e)]
+    missing = [n for n in REQUIRED if n not in entries]
+    partial = []
+    for step, names in OPTIONAL_STEPS.items():
+        have = [n for n in names if n in entries]
+        if have and len(have) != len(names):
+            partial.append(f"{step} ({', '.join(n for n in names if n not in entries)} missing)")
+    parts = []
+    if unnamed:
+        parts.append("not named by the procedure: " + ", ".join(unnamed))
+    if not_files:
+        parts.append("not a regular file: " + ", ".join(not_files))
+    if missing:
+        parts.append("missing: " + ", ".join(missing))
+    if partial:
+        parts.append("step captured in part: " + ", ".join(partial))
+    if parts:
+        raise Failed("; ".join(parts))
+    steps = ["B1", "B2"] + [s for s, names in OPTIONAL_STEPS.items() if names[0] in entries]
+    return "the files of " + ", ".join(steps) + " and no other"
+
+
+def read_rule(rule):
+    """KERNEL, OWNER, GROUP and MODE of the access rule's one line."""
+    try:
+        text = rule.read_text(encoding="utf-8")
+    except OSError as err:
+        raise Unknown(f"access rule {rule}: {err.strerror or err}") from err
+    found = None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        keys = {k: v for k, op, v in RULE_KEY.findall(line) if k in ("KERNEL", "OWNER", "GROUP", "MODE")}
+        if "KERNEL" in keys:
+            if found is not None:
+                raise Unknown(f"access rule {rule.name}: more than one KERNEL line")
+            found = keys
+    if found is None or set(found) != {"KERNEL", "OWNER", "GROUP", "MODE"}:
+        raise Unknown(f"access rule {rule.name}: no line sets KERNEL, OWNER, GROUP and MODE")
+    if not re.fullmatch(r"0?[0-7]{3}", found["MODE"]):
+        raise Unknown(f"access rule {rule.name}: MODE {found['MODE']} is not octal")
+    return found
+
+
+def mode_string(octal):
+    bits = int(octal, 8)
+    out = ""
+    for shift in (6, 3, 0):
+        part = (bits >> shift) & 7
+        out += ("r" if part & 4 else "-") + ("w" if part & 2 else "-") + ("x" if part & 1 else "-")
+    return out
+
+
+def check_node(capture, rule):
+    want = read_rule(rule)
+    lines = text_lines(capture, "b1-node.txt")
+    if len(lines) != 1:
+        raise Failed(f"b1-node.txt: {len(lines)} lines, one ls -l line expected")
+    fields = lines[0].split()
+    m = LS_LINE.fullmatch(fields[0]) if fields else None
+    if m is None or len(fields) < 5:
+        raise Failed("b1-node.txt: not an ls -l line")
+    node = "/dev/" + want["KERNEL"]
+    faults = []
+    if fields[-1] != node:
+        faults.append(f"names {fields[-1]}, the access rule names {node}")
+    if m.group(1) != "c":
+        faults.append("not a character device")
+    if m.group(2) != mode_string(want["MODE"]):
+        faults.append(f"mode {m.group(2)}, the access rule sets {mode_string(want['MODE'])}")
+    if m.group(3) == "+":
+        faults.append("an access control list widens the mode")
+    if fields[2] != want["OWNER"]:
+        faults.append(f"owner {fields[2]}, the access rule sets {want['OWNER']}")
+    if fields[3] != want["GROUP"]:
+        faults.append(f"group {fields[3]}, the access rule sets {want['GROUP']}")
+    if faults:
+        raise Failed(f"{node}: " + "; ".join(faults))
+    return f"{node} is a character device, {want['OWNER']}:{want['GROUP']} mode {want['MODE']}"
+
+
+def check_unit(capture):
+    props = {}
+    for line in text_lines(capture, "b1-unit.txt"):
+        key, sep, value = line.partition("=")
+        if not sep:
+            raise Failed(f"b1-unit.txt: {line!r} is not a systemctl show line")
+        if key in props:
+            raise Failed(f"b1-unit.txt: {key} appears twice")
+        props[key] = value
+    unit = props.get("Id", "")
+    if not unit.endswith(".service"):
+        raise Failed("b1-unit.txt: no Id of a service unit")
+    wrong = [f"{k}={props.get(k, '(absent)')}" for k, v in UNIT_STATE.items() if props.get(k) != v]
+    if wrong:
+        raise Failed(f"{unit}: " + ", ".join(wrong))
+    return f"{unit} is loaded, active and running"
+
+
+def check_attestation(capture):
+    hex_lines = text_lines(capture, "b2-challenge.hex")
+    if len(hex_lines) != 1 or not re.fullmatch(r"[0-9a-fA-F]+", hex_lines[0].strip()):
+        raise Failed("b2-challenge.hex: not one line of hex")
+    challenge = bytes.fromhex(hex_lines[0].strip()) if len(hex_lines[0].strip()) % 2 == 0 else b""
+    if len(challenge) != CHALLENGE_LEN:
+        raise Failed(f"the challenge is not {CHALLENGE_LEN} bytes")
+    version = text_lines(capture, "b2-response-version.txt")
+    if len(version) != 1 or version[0].strip() not in RESPONSE_VERSIONS:
+        raise Failed("the response version is not 2 or 3")
+    sig = read_bytes(capture, "b2-sig.bin")
+    if len(sig) != ATTEST_SIG_LEN:
+        raise Failed(f"the signature is {len(sig)} bytes, not {ATTEST_SIG_LEN}")
+    info = read_bytes(capture, "b2-info.bin")
+    if not info or len(info) > ATTEST_INFO_MAX:
+        raise Failed(f"the signed region is {len(info)} bytes, not 1 to {ATTEST_INFO_MAX}")
+    count, start = 0, 0
+    while True:
+        at = info.find(challenge, start)
+        if at < 0:
+            break
+        count, start = count + 1, at + 1
+    if count != 1:
+        raise Failed(f"the challenge occurs {count} times in the signed region, not once")
+    return (f"version {version[0].strip()}, a {len(info)}-byte signed region holding the challenge once, "
+            f"a {ATTEST_SIG_LEN}-byte signature (not verified here)")
+
+
+def policy_check(capture, name, op):
+    import json
+
+    path = capture / name
+    proc = subprocess.run([sys.executable, "-I", str(POLICY_CHECK), str(path)],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+    out = proc.stdout.decode("utf-8", "replace").strip().splitlines()
+    if proc.returncode != 0:
+        raise Failed(f"{name}: skh-policy-check exit {proc.returncode}: " + (out[-1] if out else "no output"))
+    ops = []
+    for line in text_lines(capture, name):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            ops.append((rec.get("op"), rec.get("exit")))
+    if (op, 0) not in ops:
+        raise Failed(f"{name}: no {op} record that exited 0")
+    return f"{name} keeps the row and records {op}"
+
+
+def check_trace(capture):
+    details = [policy_check(capture, "b2-trace.jsonl", "attest")]
+    if present(capture, "b4-trace.jsonl"):
+        details.append(policy_check(capture, "b4-trace.jsonl", "sign"))
+    return "; ".join(details)
+
+
+def check_split(capture):
+    if not present(capture, "b3-split.txt"):
+        raise Skipped("B3 not captured (owner question Q5)")
+    lines = text_lines(capture, "b3-split.txt")
+    if len(lines) != 1:
+        raise Failed(f"b3-split.txt: {len(lines)} lines, one expected")
+    m = SPLIT_LINE.fullmatch(lines[0].strip())
+    if m is None:
+        raise Failed("b3-split.txt: not counter_split=unconfigured or counter_split=<n>:<n>")
+    return f"read as {m.group(1)} (recorded; the split is provisioning's to judge)"
+
+
+def check_signature(capture):
+    if not present(capture, "b4-sig.bin"):
+        raise Skipped("B4 not captured (owner question Q6)")
+    sig = read_bytes(capture, "b4-sig.bin")
+    if len(sig) != SIGN_LEN:
+        raise Failed(f"b4-sig.bin is {len(sig)} bytes, not {SIGN_LEN}")
+    return f"{SIGN_LEN} bytes (verified off the board, not here)"
+
+
+def parse_args(argv):
+    rule = RULE
+    args = list(argv[1:])
+    if len(args) == 3 and args[0] == "--rule":
+        rule = Path(args[1])
+        args = args[2:]
+    if len(args) != 1 or args[0].startswith("-"):
+        raise UsageError("one capture directory expected")
+    return rule, Path(args[0])
+
+
+def main(argv):
+    try:
+        rule, capture = parse_args(argv)
+    except UsageError as err:
+        print(f"{PROG}: {err}", file=sys.stderr)
+        print(f"usage: {PROG} [--rule FILE] CAPTURE_DIR", file=sys.stderr)
+        return 2
+    if not capture.is_dir():
+        print(f"{PROG}: {os.fsdecode(capture)} is not a directory", file=sys.stderr)
+        return 2
+    checks = (
+        ("files", check_files),
+        ("enclave-node", lambda c: check_node(c, rule)),
+        ("daemon-unit", check_unit),
+        ("attestation", check_attestation),
+        ("trace", check_trace),
+        ("counter-split", check_split),
+        ("signature", check_signature),
+    )
+    ok = True
+    for name, fn in checks:
+        try:
+            status, detail = "PASS", fn(capture)
+        except Skipped as err:
+            status, detail = "SKIP", str(err)
+        except Failed as err:
+            status, detail = "FAIL", str(err)
+        except Unknown as err:
+            status, detail = "UNKNOWN", str(err)
+        ok = ok and status in ("PASS", "SKIP")
+        print(f"{status} {name}: {detail}")
+    print(f"SUMMARY {PROG}: {'PASS' if ok else 'FAIL'}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
