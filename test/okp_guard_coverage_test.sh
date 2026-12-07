@@ -331,6 +331,19 @@ else
 	fail "the named binding failed without naming the bound command" "$OUT"
 fi
 
+# A binding whose command directory names an irreversible operation is checked even
+# when its name and its command word are neutral: an unlisted one fails.
+S2D=$SCRATCH/f2d
+copy_docs "$S2D"
+printf '%s\n' "Run it: \`RUN_CMD=\"/opt/fuse-tools/foo run\"\`." >>"$S2D/lc/scratch.md"
+if OUT=$(check "$S2D/okp" "$S2D/lc"); then
+	fail "a binding whose command directory names a fuse tool was not caught"
+elif [[ $OUT == *"scratch.md:"*": foo run"* ]]; then
+	pass "a binding whose command directory names a fuse tool fails and names the bound command"
+else
+	fail "the directory-named binding failed without naming the bound command" "$OUT"
+fi
+
 # A fenced line is a token as well.
 S3=$SCRATCH/f3
 copy_docs "$S3"
