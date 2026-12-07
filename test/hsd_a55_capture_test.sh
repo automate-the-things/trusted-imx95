@@ -164,7 +164,7 @@ expect "capture: the odd node reaches no command" readonly_log "$T/oddname/log"
 
 # --- refusals ------------------------------------------------------------------
 RC=0
-OUT=$(PATH="$T/sshbin:$PATH" HSD_A55_TARGET_HOST= HSD_A55_CAPTURE=$T/r1 bash "$CAPS" 2>&1) || RC=$?
+OUT=$(PATH="$T/sshbin:$PATH" HSD_A55_TARGET_HOST="" HSD_A55_CAPTURE=$T/r1 bash "$CAPS" 2>&1) || RC=$?
 check "capture: no host is refused" 2 "set HSD_A55_TARGET_HOST"
 for h in -oProxyCommand=x 'root@a b'; do
 	RC=0

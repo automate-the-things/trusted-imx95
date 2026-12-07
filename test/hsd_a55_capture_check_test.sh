@@ -88,7 +88,7 @@ check "check: an extra key in the board record fails" 1 "FAIL board-record: diff
 
 # --- an empty capture: every item INFO, no FAIL -------------------------------
 mkdir -p "$T/empty"
-printf 'run/hsd-a55/kernel-log: `dmesg` exited 255 or printed nothing\n' >"$T/empty/capture-missing"
+printf '%s\n' "run/hsd-a55/kernel-log: \`dmesg\` exited 255 or printed nothing" >"$T/empty/capture-missing"
 judge "$T/empty"
 check "check: an empty capture exits 0" 0 "no item FAIL" \
 	"INFO capture: left out: run/hsd-a55/kernel-log" \

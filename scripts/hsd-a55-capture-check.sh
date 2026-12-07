@@ -60,7 +60,7 @@ fi
 nodes=()
 if [ -d "$cap/sys/bus/platform/devices" ]; then
 	for d in "$cap"/sys/bus/platform/devices/*/ele_stats; do
-		[ -d "$d" ] && ! [ -L "$d" ] || continue
+		if ! [ -d "$d" ] || [ -L "$d" ]; then continue; fi
 		d=${d%/ele_stats}
 		nodes+=("${d##*/}")
 	done
