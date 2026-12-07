@@ -150,5 +150,34 @@ hrun vendor-first h-nxp-first.yaml 0 "$exp"
 hrun vendor-only h-nxp-only.yaml 1 "no container with srk_set oem"
 hrun oem-tables-differ h-oem-differ.yaml 1 "different SRK tables"
 
+# --srk-set nxp hashes the vendor table (srk_set nxp containers only), whatever the
+# container order, and fails closed the same way; --srk-set oem is the default. The
+# vendor table's reference hash is the default (OEM) mode's on a config whose one
+# container carries that table labelled oem.
+printf '%s%s\n' "$head" "${nxp_blk//srk_set: nxp/srk_set: oem}" >"$work/ref/h-vnd-as-oem.yaml"
+printf '%s%s%s\n' "$head" "${oem_blk//srk_set: oem/srk_set: nxp}" "$nxp_blk" >"$work/ref/h-nxp-differ.yaml"
+vexp=$(cd "$work/ref" && "$venv/bin/python" -I "$root/scripts/ahab/srk-hash.py" h-vnd-as-oem.yaml 2>/dev/null) || vexp=
+if [ -n "$vexp" ] && [ "$vexp" != "$exp" ]; then ok "vendor reference hash"; else bad "vendor reference hash '$vexp'"; fi
+hset() { # hset <name> <set> <config> <expected rc> <expected stdout, or a stderr substring>
+	local name=$1 set=$2 c=$3 rc=$4 want=$5 got=0 out
+	out=$(cd "$work/ref" && "$venv/bin/python" -I "$root/scripts/ahab/srk-hash.py" --srk-set "$set" "$c" 2>"$work/hash.err") || got=$?
+	if [ "$got" -ne "$rc" ]; then
+		bad "srk-hash.py --srk-set $set $name: exit $got, want $rc"
+		tail -n 3 "$work/hash.err" >&2
+	elif [ "$rc" -eq 0 ] && [ "$out" != "$want" ]; then
+		bad "srk-hash.py --srk-set $set $name: printed '$out', want '$want'"
+	elif [ "$rc" -ne 0 ] && { [ -n "$out" ] || ! grep -q -- "$want" "$work/hash.err"; }; then
+		bad "srk-hash.py --srk-set $set $name: output '$out' or stderr lacks '$want'"
+	else
+		ok "srk-hash.py --srk-set $set $name"
+	fi
+}
+hset vendor-first nxp h-nxp-first.yaml 0 "$vexp"
+hset vendor-only nxp h-nxp-only.yaml 0 "$vexp"
+hset oem-explicit oem h-nxp-first.yaml 0 "$exp"
+hset no-vendor nxp h-oem.yaml 1 "no container with srk_set nxp"
+hset vendor-tables-differ nxp h-nxp-differ.yaml 1 "different SRK tables"
+hset unknown-set none h-nxp-first.yaml 2 "usage"
+
 [ "$fails" -eq 0 ] || { echo "srk_hash_check_test: $fails FAILED" >&2; exit 1; }
 echo "srk_hash_check_test: OK"
