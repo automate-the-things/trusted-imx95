@@ -129,11 +129,13 @@ file system is compared from the rootfs archive); the two `.wic` files are byte-
    `build_Build` that `hasOutput` the package, then the elements that build `hasInput`. The check follows no other
    relationship, so an input two recipe builds share does not give one package the other's commit. That path is
    tested against fixtures only; it has not yet run on a real image SBOM.
-3. **A fetch that fails part-way leaves the second build without a resume (open).** Build B's `linux-imx` clone failed
+3. **A fetch that fails part-way leaves the second build without a resume (closed).** Build B's `linux-imx` clone failed
    (`early EOF`). Re-running build B alone was refused by the fetch step because Python left `__pycache__` directories
    in the `bitbake` and `openembedded-core` checkouts; the refusal names the fix (remove the layer directories and fetch
    again), which worked. Build B's download cache was seeded with build A's completed `linux-imx` clone; the fetcher
-   checks it against the pinned revision.
+   checks it against the pinned revision. `scripts/platform-image-build.sh` and `scripts/platform-image-parse.sh` now
+   remove, before the fetch, every file under a `__pycache__` directory of a layer checkout that git reports as ignored
+   and untracked, and fail closed on any other.
 4. **`sfdisk` is not in the host tools (fixed).** `make platform-image-repro-check` refused to run without `sfdisk`,
    which `make platform-image-hosttools` does not provide (see [Reproducibility check](#reproducibility-check)). The
    check now reads each image's GPT with `scripts/platform-image-wic-layout.py entries`, the repository's own GPT

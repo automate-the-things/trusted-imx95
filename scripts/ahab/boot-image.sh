@@ -29,7 +29,8 @@
 # boot-image-rm-profile.txt with both SRK hashes (rm-layout: OK), then flips one byte
 # in each signed payload, each container header and each signature block and
 # requires verification to fail every time. The work directory is deleted on
-# exit. The .bcf fuse script nxpimage writes is deleted unread and never run.
+# exit. The export writes no .bcf fuse script (--no-fuse-scripts); one found
+# after it fails the run.
 # No board, no fuse, no life cycle, no block device.
 set -euo pipefail
 
@@ -185,10 +186,13 @@ PY
 "$py" -I "$here/srk-denylist.py" check --srk-hash "$nxp_srk_hash" "$work"/vnd[0-3].pub >"$work/denylist.log" 2>&1 ||
 	{ cat "$work/denylist.log" >&2; die "the vendor SRK table holds a deny-listed public test SRK: nothing signed"; }
 
-(cd "$work" && "$nxpimage" ahab export -c boot-image.yaml) >"$work/export.log" 2>&1 ||
+(cd "$work" && "$nxpimage" ahab export -c boot-image.yaml --no-fuse-scripts) >"$work/export.log" 2>&1 ||
 	{ tail -n 5 "$work/export.log" >&2; die "nxpimage ahab export failed"; }
-# The fuse script is for a real device's fuses: delete it, never run it.
-rm -f "$work"/*.bcf
+# A fuse script is for a real device's fuses: the export writes none
+# (--no-fuse-scripts), and one found anyway fails the run. It is never run.
+for f in "$work"/*.bcf; do
+	[ ! -e "$f" ] || die "nxpimage ahab export left a fuse script ($(basename "$f")) despite --no-fuse-scripts: nothing written"
+done
 image=$work/boot-image.bin
 [ -s "$image" ] || die "nxpimage ahab export wrote no boot-image.bin"
 
@@ -234,10 +238,12 @@ PY
 done
 echo "parse: OK, 8 payloads equal their inputs (ele.bin inside V1, 7 O1/O2 entries)"
 
-# The SRK table hash belongs to this test PKI only: nxpimage writes one per OEM
-# container (O1 is the first, ahab_oem1_...), none for the vendor container.
-hash_file=$work/ahab_oem1_srk0_hash.txt
-[ -s "$hash_file" ] || die "nxpimage ahab export wrote no $(basename "$hash_file")"
+# The SRK table hash belongs to this test PKI only: it is the OEM table's (O1,
+# container 1), none for the vendor container. The export writes no hash file
+# with --no-fuse-scripts: the hash is the one computed from boot-image.yaml
+# before signing.
+hash_file=$work/srk-table-hash.txt
+printf '%s\n' "$srk_hash" >"$hash_file"
 
 # 2b. The whole image against its own manifest (scripts/ahab/policy-check.sh,
 # scripts/ahab/boot-image-manifest.yaml). The policy file holds the test-PKI
