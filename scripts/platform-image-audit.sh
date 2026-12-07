@@ -40,6 +40,7 @@ out=$1
 
 bad=0
 tmpfiles=()
+# shellcheck disable=SC2329 # runs from the EXIT trap
 cleanup() {
 	[ "${#tmpfiles[@]}" -eq 0 ] || rm -f -- "${tmpfiles[@]}"
 }

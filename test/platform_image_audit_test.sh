@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Offline test of scripts/platform-image-audit.sh: an output directory of two
 # targets is built at run time (rootfs archives, GPT images, manifests, SPDX 3.0
 # SBOMs, the boot files, SHA256SUMS and build-info.txt from the real
