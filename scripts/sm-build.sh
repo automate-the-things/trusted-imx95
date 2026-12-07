@@ -199,6 +199,11 @@ build() {
 		die "a DDR grant other than AP-S's overlaps the secure window $win_base to $win_end"
 	"$root/scripts/sm-pd-map-check.sh" "$patches_dir/../power-domains.txt" "$tree/${pin[sm_config_file]}" >&2 ||
 		die "system-manager/power-domains.txt does not hold for the patched ${pin[sm_config_file]}"
+	# The fault posture (fault-posture.md): every item closed. Any exit but
+	# 0, an open or unknown item (1) or an unreadable input (2), stops the
+	# build before make.
+	python3 "$root/scripts/sm-fault-posture-check.py" --strict --lock "$lock" "$tree/${pin[sm_config_file]}" >&2 ||
+		die "the patched ${pin[sm_config_file]} fails scripts/sm-fault-posture-check.py --strict"
 	if ! (cd "$tree" && export SOURCE_DATE_EPOCH="$epoch" SM_CROSS_COMPILE="$cross" PATH="$out/shim:$PATH" &&
 		make config="${pin[sm_config]}" cfg &&
 		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" all) >"$log" 2>&1; then
@@ -216,6 +221,12 @@ build() {
 		die "the M7 agent's SCMI permissions differ from system-manager/m7-scmi.txt"
 	img="$tree/build/${pin[sm_config]}/m33_image.bin"
 	[ -f "$img" ] || die "build $1 made no ${img#"$tree"/}; log: $log"
+	# The monitor check skips a missing map or ELF; the build does not, so
+	# the check never rests on the image's strings alone.
+	local f
+	for f in map elf; do
+		[ -f "${img%.bin}.$f" ] || die "build $1 made no build/${pin[sm_config]}/m33_image.$f; log: $log"
+	done
 	# The built image carries the lock's monitor mode: the map, the ELF and
 	# the image agree with sm_monitor_mode (monitor-check.md). Any exit but
 	# 0, a failed check (1) or an unreadable input (2), stops the build.

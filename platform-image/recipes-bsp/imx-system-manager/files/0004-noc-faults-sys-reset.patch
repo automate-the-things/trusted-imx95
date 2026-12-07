@@ -1,0 +1,12 @@
+--- a/configs/other/mx95frdm-pro.cfg
++++ b/configs/other/mx95frdm-pro.cfg
+@@ -332,6 +332,9 @@
+ FAULT_SW3           OWNER, reaction=grp_reset
+ FAULT_SW4           OWNER, reaction=sys_reset
+ FAULT_DRAM          OWNER, reaction=sys_reset
++FAULT_MAIN_NOC      OWNER, reaction=sys_reset
++FAULT_MEGA_NOC      OWNER, reaction=sys_reset
++FAULT_CENTRAL_NOC   OWNER, reaction=sys_reset
+
+ #==========================================================================#
+ # M7 EENV                                                                  #

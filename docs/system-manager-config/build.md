@@ -39,7 +39,9 @@ What the script does, in order:
    `SM_CROSS_COMPILE` set to the pinned toolchain and `SOURCE_DATE_EPOCH` set to the commit's time. After each tree
    builds, runs [`scripts/sm-monitor-check.py`](../../scripts/sm-monitor-check.py) `--lock <lock> --tree <tree>`
    and stops on any exit but 0: the tree's map, ELF and image must carry the lock's `sm_monitor_mode`
-   ([monitor-check.md](monitor-check.md)).
+   ([monitor-check.md](monitor-check.md)). Before `make`, after the power-domain map check, runs
+   [`scripts/sm-fault-posture-check.py`](../../scripts/sm-fault-posture-check.py) `--strict --lock <lock> <patched cfg>`
+   and stops on any exit but 0: every fault posture item must be closed ([fault-posture.md](fault-posture.md)).
 5. Writes `m33_image.bin`, `SHA256SUMS` and `sm-manifest.txt` (every pin, both builds' digests, `monitor_mode=<n>`
    and `monitor_check=PASS`, the verdict) to
    `out/system-manager/` (gitignored), and fails unless the two images are byte-identical.
@@ -287,6 +289,43 @@ the definition behind each number.
 
 The `lmm 2` line is a literal in the record; `fusa -` and `system -` are scalar permissions with no number.
 
+## 7d. This repository's fourth delta: the NoC faults reset the system
+
+**Proposed, provisional, pending owner approval (#13) and owner question 272. Nothing was flashed, signed or run on a
+board.**
+
+Requirement: [architecture.md, "Fault reactions"](architecture.md#fault-reactions): the Main, Mega and Central NoC
+faults react with a system reset, written out in the configuration, never inferred from a missing entry. The pinned
+`configs/other/mx95frdm-pro.cfg` has no NoC fault line, so `scripts/sm-fault-posture-check.py` reported the three as
+OPEN ([fault-posture.md](fault-posture.md) section 2).
+
+The delta is [`system-manager/patches/0004-noc-faults-sys-reset.patch`](../../system-manager/patches/0004-noc-faults-sys-reset.patch),
+applied after 0003. It adds three lines to the LM0 "SM" fault list, after `FAULT_DRAM` (line 334), and changes
+nothing else:
+
+| Line (0004's output) | Added |
+|---|---|
+| 335 | `FAULT_MAIN_NOC` on `sys_reset` |
+| 336 | `FAULT_MEGA_NOC` on `sys_reset` |
+| 337 | `FAULT_CENTRAL_NOC` on `sys_reset` |
+
+The lines take the form of the 15x15 reference board file, `configs/mx95frdm.cfg` lines 335-337 at `eec2328`, which
+lists the same three faults on `sys_reset`. Every line after 334 moves down by three.
+
+Acceptance: `test/sm_build_test.sh` checks offline that 0004 only adds lines, that they are exactly these three faults,
+each on `sys_reset`, and that `sm.lock` names 0004 and carries the patches' digest. On the pinned file with 0001 to
+0004 applied, `scripts/sm-fault-posture-check.py --strict` exits 0 with 11 closed, 0 open, 0 unknown. `make
+system-manager` (CI job `system-manager-build`) applies the four patches, checks both `sm.lock` digests and builds
+twice; it is also the check that the configuration tool accepts the three names on this board file.
+
+**Risk, unconfirmed on a board.** A NoC mission fault now resets the whole system. The pinned file has no line for
+these faults, and what the SM does then is not confirmed ([fault-posture.md](fault-posture.md) section 6), so a board
+that ran on through such a fault before may now restart.
+
+Revert: drop 0004 and restore the two `sm.lock` digests (`sm_patch_sha256` and `sm_patched_config_sha256`); the three
+faults are then OPEN again in the posture check. Its `--strict` run in `scripts/sm-build.sh` `build` (section 1) then
+stops the build.
+
 ## 8. Not confirmed
 
 - The run recorded in section 2 was in a Linux x86_64 container, not the devcontainer image. The
@@ -301,8 +340,8 @@ The `lmm 2` line is a literal in the record; `fusa -` and `system -` are scalar 
   Manager builds with it, and the output has a non-empty `m33_image.bin` and manifest and a linked ARM ELF. The
   check does not run the image on a board or verify its behaviour. It does cover reproducibility:
   `scripts/sm-toolchain-check.sh` runs `make system-manager` (line 12), whose `scripts/sm-build.sh` builds two
-  clean trees (`h1=$(build 1)` at line 222, `h2=$(build 2)` at line 224) and, when their `m33_image.bin` hashes
-  differ, sets `reproducible=no` (line 227), records it in the manifest (line 238) and fails with `die "not reproducible"` (line 241). The base image does not need to change (#14).
+  clean trees (`h1=$(build 1)` at line 238, `h2=$(build 2)` at line 240) and, when their `m33_image.bin` hashes
+  differ, sets `reproducible=no` (line 243), records it in the manifest (line 256) and fails with `die "not reproducible"` (line 259). The base image does not need to change (#14).
   Where to check: the runs are on this project's GitHub Actions page (github.com, Actions tab), by the run IDs
   above; the job log shows the `sm-toolchain-check` step.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,

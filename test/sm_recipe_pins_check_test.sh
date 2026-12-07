@@ -43,6 +43,22 @@ trees() {
 	mkdir -p "$d/repo/scripts"
 	cp -R "$ROOT/system-manager" "$ROOT/platform-image" "$d/repo/"
 	cp "$ROOT/scripts/sm-build.sh" "$d/repo/scripts/"
+	# The scratch image route carries none of the system-manager patches:
+	# each case below adds the copies it tests.
+	local p name line keep=()
+	for p in "$d"/repo/system-manager/patches/*.patch; do
+		rm -f "$d/repo/platform-image/recipes-bsp/imx-system-manager/files/${p##*/}"
+	done
+	while IFS= read -r line; do
+		case "$line" in 'SRC_URI += "file://'*)
+			name=${line#'SRC_URI += "file://'}
+			name=${name%\"}
+			if [ -e "$d/repo/system-manager/patches/$name" ]; then continue; fi
+			;;
+		esac
+		keep+=("$line")
+	done <"$d/repo/$bba"
+	printf '%s\n' "${keep[@]}" >"$d/repo/$bba"
 	w "$mi/meta-imx-bsp/conf/layer.conf" \
 		'BBPATH .= ":${LAYERDIR}"' \
 		'BBFILES += "${LAYERDIR}/recipes-*/*/*.bb \' \
@@ -138,29 +154,48 @@ run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --strict
 check "--strict: an UNKNOWN exits 1, no --meta-freescale among them" 1 \
 	"UNKNOWN recipe-selection: not run: needs --meta-freescale too" "SUMMARY sm-recipe-pins: UNKNOWN"
 
-# The real repository, in-tree checks only: one image-delta INFO per patch.
+# The real repository, in-tree checks only: the image route carries every
+# system-manager patch, so --strict-delta passes with one PASS per patch.
 patches=("$ROOT"/system-manager/patches/*.patch)
-run python3 "$chk" --tree-only
-check "--tree-only on the repo: no FAIL, UNKNOWN for the distro conf's unread include" 0 \
+run python3 "$chk" --tree-only --strict-delta
+check "--tree-only --strict-delta on the repo: no FAIL, UNKNOWN for the distro conf's unread include" 0 \
 	"UNKNOWN parse: conf/distro/poky.conf (require at platform-image/conf/distro/trusted-imx95.conf:3) is not read" \
 	"PASS layer-override:" "SUMMARY sm-recipe-pins: UNKNOWN" \
 	"is image-only: it fixes the build date"
-n=0
-while IFS= read -r line; do
-	case "$line" in "INFO image-delta: system-manager/patches/"*" is not carried by the image route"*) n=$((n + 1)) ;; esac
-done <<<"$OUT"
-if [ "$n" -eq "${#patches[@]}" ] && [ "$n" -gt 0 ]; then
-	pass "--tree-only: one image-delta INFO per patch ($n)"
+if [[ "$OUT" == *FAIL* ]]; then
+	fail "--tree-only --strict-delta on the repo prints no FAIL line" "$OUT"
 else
-	fail "--tree-only: one image-delta INFO per patch" "$n INFO lines for ${#patches[@]} patches"
+	pass "--tree-only --strict-delta on the repo prints no FAIL line"
+fi
+n=0
+for p in "${patches[@]}"; do
+	name=${p#"$ROOT/"}
+	case "$OUT" in *"PASS image-delta: $name is carried by the image route as platform-image/recipes-bsp/imx-system-manager/files/${p##*/} ("*) n=$((n + 1)) ;; esac
+done
+if [ "$n" -eq "${#patches[@]}" ] && [ "$n" -gt 0 ]; then
+	pass "--tree-only --strict-delta: one image-delta PASS per patch ($n)"
+else
+	fail "--tree-only --strict-delta: one image-delta PASS per patch" "$n PASS lines for ${#patches[@]} patches"
 fi
 
-run python3 "$chk" --tree-only --strict-delta
-check "--strict-delta on the repo fails on each patch" 1 \
-	"FAIL image-delta: system-manager/patches/0001-" \
-	"FAIL image-delta: system-manager/patches/0002-" \
-	"FAIL image-delta: system-manager/patches/0003-" \
-	"applying it in the image is an open decision (#13)" "SUMMARY sm-recipe-pins: FAIL"
+# A copy of the repository whose image copy of 0002 differs by one byte.
+D=$(mktemp -d "$TMP_ROOT/onebyte.XXXXXX")
+mkdir -p "$D/scripts"
+cp -R "$ROOT/system-manager" "$ROOT/platform-image" "$D/"
+cp "$ROOT/scripts/sm-build.sh" "$D/scripts/"
+p2=("$D"/system-manager/patches/0002-*.patch)
+c2=$D/platform-image/recipes-bsp/imx-system-manager/files/${p2[0]##*/}
+if [ -f "$c2" ]; then
+	first=$(dd if="$c2" bs=1 count=1 2>/dev/null)
+	if [ "$first" = X ]; then flip=Y; else flip=X; fi
+	printf '%s' "$flip" | dd of="$c2" bs=1 count=1 conv=notrunc 2>/dev/null
+	run python3 "$chk" --root "$D" --tree-only --strict-delta
+	check "an image copy of 0002 one byte off fails --strict-delta" 1 \
+		"FAIL image-delta: ${p2[0]#"$D/"} is not carried by the image route" \
+		"SUMMARY sm-recipe-pins: FAIL"
+else
+	fail "an image copy of 0002 one byte off fails --strict-delta" "the image has no copy ${c2#"$D/"}"
+fi
 
 # A byte-identical copy of 0003 under another name, added by a bbappend.
 fresh carry

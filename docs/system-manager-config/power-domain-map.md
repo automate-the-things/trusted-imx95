@@ -34,7 +34,8 @@ and is not decided here.
 - What each slice powers comes from the device configuration of the same commit, `devices/MIMX95/configtool/*.cfg`,
   which puts every resource in a power domain. Bookkeeping entries, such as the TRDC, CMU and block-control
   registers, are left out of the list.
-- The owners come from the patched `configs/other/mx95frdm-pro.cfg` (patches 0001 to 0003), with the device
+- The owners come from the patched `configs/other/mx95frdm-pro.cfg` (patches 0001 to 0004; 0004 only adds three
+  fault lines to LM0's list and changes no owner), with the device
   configuration's defines resolved. The check derives every owner from that file in each build (see
   [What the check enforces](#what-the-check-enforces)) and also holds the owners against
   [`m7-grants.txt`](../../system-manager/m7-grants.txt) and [`ap-s-grants.txt`](../../system-manager/ap-s-grants.txt).

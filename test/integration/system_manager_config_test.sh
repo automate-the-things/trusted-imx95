@@ -76,10 +76,18 @@ cfg() {
 		# The define that makes "X OWNER" a grant, before any agent uses it.
 		echo 'OWNER: perm=rw, api=all'
 		echo 'LM0 name="AP"'
+		# The fault posture (fault-posture.md), every item closed: the
+		# system faults on sys_reset and the A55 watchdog faults on the AP
+		# LM's reset, before the AP-S agent so its allowlist holds none of
+		# them; the M7's faults are in the committed allowlist.
+		printf '%s\n' 'FAULT_DRAM OWNER, reaction=sys_reset' 'FAULT_MAIN_NOC OWNER, reaction=sys_reset' \
+			'FAULT_MEGA_NOC OWNER, reaction=sys_reset' 'FAULT_CENTRAL_NOC OWNER, reaction=sys_reset' \
+			'FAULT_WDOG3 OWNER, reaction=lm_reset' 'FAULT_WDOG4 OWNER, reaction=lm_reset'
 		echo 'SCMI_AGENT1 name="AP-S"'
 		echo 'SYS ALL'
 		echo 'PD_HSIO_TOP OWNER'
-		echo 'LM1 name="M7"'
+		# The one S-EENV LM.
+		echo 'LM1 name="M7", safe=seenv'
 		allowlist
 		[ $# -eq 0 ] || printf '%s\n' "$@"
 	} >"$f"
@@ -89,6 +97,34 @@ cfg() {
 # them out, so the patched block is the allowlist.
 repo="$TMP_ROOT/imx-sm"
 cfg "$repo/configs/other/fakepro.cfg" 'BRD_SM_CTRL_TEST ALL' 'PD_M7 test'
+# `make all` writes an m33_image.elf too, which scripts/sm-build.sh requires:
+# an ELF32 with one .symtab (test/sm_monitor_check_test.sh, mkelf), defining
+# MONITOR_Cmd when the monitor is in.
+python3 -I - "$repo/configs/other" <<'EOF'
+import struct
+import sys
+
+def elf(out, syms):
+    strtab, ents = b"\0", [b"\0" * 16]
+    for s in syms:
+        ents.append(struct.pack("<IIIBBH", len(strtab), 0x1FFC1000, 4, 0x12, 0, 1))
+        strtab += s.encode() + b"\0"
+    symtab = b"".join(ents)
+    sym_off = 52 + len(strtab)
+    sym_off += (-sym_off) % 4
+    shoff = sym_off + len(symtab)
+    heads = [(0,) * 10, (0, 2, 0, 0, sym_off, len(symtab), 2, 1, 4, 16),
+             (0, 3, 0, 0, 52, len(strtab), 0, 0, 1, 0)]
+    body = b"\x7fELF\x01\x01\x01" + b"\0" * 9
+    body += struct.pack("<HHIIIIIHHHHHH", 2, 40, 1, 0, 0, shoff, 0, 52, 0, 0, 40, 3, 0) + strtab
+    body += b"\0" * (sym_off - len(body)) + symtab
+    body += b"".join(struct.pack("<10I", *h) for h in heads)
+    with open(out, "wb") as fh:
+        fh.write(body)
+
+elf(sys.argv[1] + "/fake-mon.elf", ["main", "MONITOR_Cmd"])
+elf(sys.argv[1] + "/fake-clean.elf", ["main", "BRD_SM_Init"])
+EOF
 # shellcheck disable=SC2016 # make's $(...), not the shell's
 printf '%s\n' 'cfg:' \
 	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h && cp configs/other/scmi.h configs/$(config)/config_scmi.h && cp configs/other/config.mak configs/$(config)/config.mak' \
@@ -96,6 +132,7 @@ printf '%s\n' 'cfg:' \
 	'	mkdir -p build/$(config)' \
 	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); cat configs/$(config)/config.h; [ "$(MON)" = 0 ] || echo "*** SM Debug Monitor ***"; } >build/$(config)/m33_image.bin' \
 	'	{ printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
+	'	cp configs/other/fake-$(if $(filter 0,$(MON)),clean,mon).elf build/$(config)/m33_image.elf' \
 	'MON = $(or $(FAKE_MONITOR),$(M))' \
 	>"$repo/Makefile"
 # What `make cfg` generates for scripts/sm-perf-check.sh: the M7 agent's record
@@ -174,7 +211,8 @@ fixture "$TMP_ROOT/good" "$TMP_ROOT/good.cfg"
 run make -s -C "$TMP_ROOT/good" system-manager
 check "make system-manager: the patched M7 block equals the committed allowlist" 0 \
 	"grants: OK ($n lines)" "pd-map: OK (23 slices, owners checked against fakepro.cfg and 2 grants files)" "reproducible, m33_image.bin" \
-	"sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt"
+	"sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt" \
+	"SUMMARY sm-fault-posture: 11 closed, 0 open, 0 unknown"
 expect "make system-manager: the image is in out/system-manager" \
 	test -s "$TMP_ROOT/good/out/system-manager/m33_image.bin"
 expect "make system-manager: the build proved the lock's monitor mode" \
