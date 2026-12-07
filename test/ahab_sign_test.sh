@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# make ahab-sign-test: (a) the container verifies; (b) a flipped signature or payload byte is rejected; (c) the clone is unchanged and holds no key; (d) a wrong SPSDK version fails.
+# make ahab-sign-test: (a) the container verifies; (b) a flipped signature or payload byte is rejected; (c) the clone is unchanged and holds no key; (d) a wrong SPSDK version fails; (f) every export runs with --no-fuse-scripts, and a fuse script found after it fails the run.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -135,6 +135,49 @@ if [ -e "$qdir/PWNED" ] || [ -e "$ROOT/PWNED" ] || [ -e "$TMP_ROOT/PWNED" ] || [
 	fail "(e2) an injected command ran from M7_PAYLOAD"
 else
 	pass "(e2) no command injected through M7_PAYLOAD ran"
+fi
+
+# (f) No export leaves a fuse script. An SPSDK shim runs the real nxpimage,
+# records the arguments of each "ahab export", and after a real export puts a
+# stand-in .bcf file (plain text, no fuse command) in the export's work
+# directory: the run must pass --no-fuse-scripts and still fail on the file it
+# finds, since an option alone may change at a later SPSDK pin.
+venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
+shim=$TMP_ROOT/fuse-shim
+mkdir -p "$shim/bin"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/python" >"$shim/bin/python"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/nxpcrypto" >"$shim/bin/nxpcrypto"
+{
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\nlog=%q\n' "$venv/bin/nxpimage" "$TMP_ROOT/export-args"
+	cat <<'EOF'
+if [ "${1:-} ${2:-}" = "ahab export" ]; then
+	printf '%s\n' "$*" >>"$log"
+	"$real" "$@"
+	echo "shim stand-in, not a fuse script" >ahab_oem0_srk0_hash_nxpele.bcf
+	exit 0
+fi
+exec "$real" "$@"
+EOF
+} >"$shim/bin/nxpimage"
+chmod +x "$shim/bin/python" "$shim/bin/nxpcrypto" "$shim/bin/nxpimage"
+for args in "sign-test.sh" "sign-test.sh m7" "boot-image.sh --out $TMP_ROOT/fuse-bi"; do
+	rm -f "$TMP_ROOT/export-args"
+	lbl=${args%% --out*}
+	# shellcheck disable=SC2086 # args is a script name and its arguments
+	run env SPSDK_VENV="$shim" AHAB_OUT_DIR="$TMP_ROOT/fuse-out" "$ROOT/scripts/ahab/"$args
+	check "(f) $lbl: a fuse script left after the export fails the run" nonzero \
+		"left a fuse script" "ahab_oem0_srk0_hash_nxpele.bcf"
+	if [ -s "$TMP_ROOT/export-args" ] && [[ "$(<"$TMP_ROOT/export-args")" == *" --no-fuse-scripts"* ]]; then
+		pass "(f) $lbl: nxpimage ahab export is called with --no-fuse-scripts"
+	else
+		fail "(f) $lbl: nxpimage ahab export is called with --no-fuse-scripts" \
+			"$(cat "$TMP_ROOT/export-args" 2>/dev/null || echo 'export not reached')"
+	fi
+done
+if [ -e "$TMP_ROOT/fuse-out" ] || [ -e "$TMP_ROOT/fuse-bi" ]; then
+	fail "(f) a run that found a fuse script handed back a container or image"
+else
+	pass "(f) a run that found a fuse script hands back nothing"
 fi
 
 # (c) nothing in the clone is new or changed, and no file git would track

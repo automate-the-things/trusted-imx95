@@ -157,7 +157,7 @@ refused "a FINAL_S without the error report's calls" \
 refused "a FINAL_S without the steps' boundaries" \
 	's.replace("3 * FINAL_LOCAL_S + STEP_GAPS_S ))", "3 * FINAL_LOCAL_S ))", 1)'
 refused "a JOB_STEPS one short of the review job's runner steps" \
-	's.replace("          JOB_STEPS=23\n", "          JOB_STEPS=22\n", 1)'
+	's.replace("          JOB_STEPS=25\n", "          JOB_STEPS=24\n", 1)'
 refused "a step boundary at 0 s" \
 	's.replace("          STEP_GAP_S=1\n", "          STEP_GAP_S=0\n", 1)'
 refused "a POST_S short of the posting step's GETs" \
@@ -167,7 +167,7 @@ refused "a posting step with one more list read than POST_S counts" \
 refused "an api_all that reads past API_PAGES pages" \
 	's.replace("if [ -n \"${API_PAGES:-}\" ] && [ \"$page\" -gt \"$API_PAGES\" ]; then", "if false; then", 1)'
 refused "a posting step that reads its lists with no page cap" \
-	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          # v5.15.0 (owner ruling: Codex reviews every PR)", "\n          # v5.15.0 (owner ruling: Codex reviews every PR)", 1)'
+	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          # v5.17.0 (owner order 12-05 (5)): the usage line", "\n          # v5.17.0 (owner order 12-05 (5)): the usage line", 1)'
 refused "a confirm step that reads its lists with no page cap" \
 	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          pr=$(api GET", "\n          pr=$(api GET", 1)'
 refused "an error report that stops on a comment list past its pages" \

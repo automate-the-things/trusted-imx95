@@ -30,9 +30,9 @@ Set `AHAB_OUT_DIR` to keep a copy of the signed `container.bin`; nothing else le
 What one run does, in a `mktemp -d` work directory outside the clone that is removed on exit:
 
 1. `nxpcrypto key generate -k secp384r1` writes four test SRKs (`srkN.pem`, `srkN.pub`).
-2. `nxpimage ahab export -c container.yaml` builds and signs the container from
+2. `nxpimage ahab export -c container.yaml --no-fuse-scripts` builds and signs the container from
    [scripts/ahab/container.yaml](../../scripts/ahab/container.yaml) with SRK 0.
-3. The `.bcf` fuse script that the export writes is deleted unread. It is never run.
+3. No `.bcf` fuse script is written, and the run fails if one is present after the export.
 4. `nxpimage ahab verify` checks the container.
 5. The run prints the SRK table hash, labelled as for this test PKI only. It is not a value for any
    device's fuses.
@@ -56,8 +56,8 @@ ahab-m7-test`) builds, with the same test PKI and steps as above, one OEM contai
 entry is laid out for the Cortex-M7 of trusted-firmware's `imx95` row, from
 [scripts/ahab/m7-container.yaml](../../scripts/ahab/m7-container.yaml). The default payload is a
 generated 4 KiB random stand-in (not an ELF). After `nxpimage ahab verify` the run prints the entry's
-fields from `nxpimage ahab parse` (the parse output and the `.bcf` fuse script stay in the work
-directory or are deleted unread). `test/ahab_sign_test.sh` checks that it verifies, that the parsed core,
+fields from `nxpimage ahab parse` (the parse output stays in the work directory; the export writes no
+`.bcf` fuse script and is checked for one, and the one the parse writes is deleted unread). `test/ahab_sign_test.sh` checks that it verifies, that the parsed core,
 load and entry address match the yaml, and that a flipped payload byte is rejected. The board step
 (boot it, read the ELE events) is out of scope.
 

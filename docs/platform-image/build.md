@@ -28,7 +28,8 @@ section 11), written down so the owner can read a working proposal.
 - `scripts/platform-image-parse.sh`, `make platform-image-parse`: the metadata
   check, run on a build host (bitbake and the network). It rejects a directory
   inside the clone first and deletes only an ignored, untracked
-  `pyshtables.py` of the bitbake checkout (else it fails closed). It fetches the pinned
+  `pyshtables.py` of the bitbake checkout and the ignored, untracked files under
+  `__pycache__` directories of every layer checkout (else it fails closed). It fetches the pinned
   layers, writes the build directory's conf from the templates, runs
   `bitbake -p`, then `bitbake -e` for `trusted-imx95-image` and
   `trusted-imx95-image-debug`. It checks that the effective `MACHINE` is the
@@ -233,7 +234,9 @@ make platform-image                           # PI_DEBUG=1 adds trusted-imx95-im
 make platform-image ARGS=--check              # names missing host tools; fetches and builds nothing
 ```
 
-`scripts/platform-image-build.sh` fetches the pins, writes the build
+`scripts/platform-image-build.sh` removes, as the parse check does, the ignored,
+untracked `pyshtables.py` and `__pycache__` files of the layer checkouts (else it
+fails closed), fetches the pins, writes the build
 directory's conf from the templates (it refuses to overwrite a conf that
 differs unless `PLATFORM_IMAGE_BUILD_FORCE=1`), runs bitbake (extra bitbake
 arguments such as `-k` go in `PLATFORM_IMAGE_BITBAKE_ARGS`), then copies the
