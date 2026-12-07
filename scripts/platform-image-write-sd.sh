@@ -25,14 +25,18 @@
 #   6. DEV is read-only (sysfs `ro` is 1);
 #   7. DEV or any partition of it has a holder (an entry in its sysfs
 #      holders/ directory: a dm-crypt, LVM, md or other stacked device), or is
-#      mounted (mountinfo, by major:minor and by source path);
+#      mounted (mountinfo, by major:minor and by source path), or becomes
+#      busy before the write: the write is one exclusive open (O_EXCL) of
+#      DEV, which the kernel refuses with EBUSY while DEV or a partition of
+#      it is mounted or held, and the open is kept for the whole write;
 #   8. DEV is smaller than the image (sysfs `size`, 512-byte sectors). An
 #      image given as a symlink is resolved once; its target is sized, hashed
 #      and written.
 # This tool never writes the eMMC: owner questions 1 to 3 of docs/plans/204.md
 # cover any eMMC write, and none is scripted here.
 #
-# The write: the image's bytes to DEV from offset 0, a sync, then the first
+# The write: the image's bytes to DEV from offset 0 through that one
+# exclusive open (a python3 writer, then fsync and close), a sync, then the first
 # image-length bytes of DEV are read back and their SHA-256 compared with the
 # SHA256SUMS value; a mismatch is a FAIL. The last line is
 # `SUMMARY platform-image-write-sd: PASS|FAIL`.
@@ -45,7 +49,10 @@
 # device, or any DEV outside <dir>, is refused, so fixture mode can never write
 # a real device; outside fixture mode a regular file is refused (refusal 2).
 # The flush (blockdev --flushbufs) and the direct-I/O read-back (dd
-# iflag=direct) run in both modes; the test puts stand-ins on PATH.
+# iflag=direct) run in both modes; the test puts stand-ins on PATH. In fixture
+# mode the writer opens the file without O_EXCL (it means nothing for a
+# regular file) and PI_SD_FIXTURE_BUSY=1 makes that open fail with EBUSY;
+# outside fixture mode PI_SD_FIXTURE_BUSY is ignored.
 set -u
 
 me=platform-image-write-sd
@@ -238,13 +245,67 @@ case $sectors in "" | *[!0-9]*) refuse "cannot read the size of $name" ;; esac
 ok "$name holds $image"
 
 # --- The write and the read-back ---------------------------------------------
+# Every tool the write and the read-back need is checked before a byte is
+# written.
+command -v blockdev >/dev/null 2>&1 || refuse "blockdev is not installed: cannot flush the buffers of $dev before the read-back"
+command -v python3 >/dev/null 2>&1 || refuse "python3 is not installed: cannot open $dev exclusively for the write"
+
+# The writer: one open of DEV, held for the whole write. Outside fixture mode
+# it is an exclusive open (O_EXCL) of the whole-disk node, which the kernel
+# refuses with EBUSY while DEV or a partition of it is mounted or held, so a
+# mount that appeared after the refusal 7 checks is refused here (nothing
+# written) and none can appear while the write runs. The open node must be a
+# block device outside fixture mode and a regular file in it. Arguments:
+# IMAGE DEV block|file BUSY, where BUSY=1 (fixture mode only) stands for an
+# exclusive open that fails with EBUSY. No O_TRUNC: the bytes go to offset 0.
+excl_write_py='
+import errno, os, stat, sys
+img, dev, kind, busy = sys.argv[1:5]
+def die(msg):
+    sys.stderr.write(msg)
+    sys.exit(1)
+flags = os.O_WRONLY | getattr(os, "O_CLOEXEC", 0)
+if kind == "block":
+    flags |= os.O_EXCL
+try:
+    if busy == "1":
+        raise OSError(errno.EBUSY, os.strerror(errno.EBUSY))
+    fd = os.open(dev, flags)
+except OSError as e:
+    if e.errno == errno.EBUSY:
+        die(dev + " is busy: the exclusive open failed (EBUSY): it or a partition of it is mounted or held")
+    die("cannot open " + dev + " for the write: " + str(e.strerror))
+mode = os.fstat(fd).st_mode
+if kind == "block" and not stat.S_ISBLK(mode):
+    die(dev + " is no longer a block device at the open")
+if kind != "block" and not stat.S_ISREG(mode):
+    die("fixture mode: " + dev + " is not a regular file at the open")
+try:
+    with open(img, "rb") as src:
+        while True:
+            buf = src.read(1048576)
+            if not buf:
+                break
+            view = memoryview(buf)
+            while view:
+                view = view[os.write(fd, view):]
+    os.fsync(fd)
+    os.close(fd)
+except OSError as e:
+    die("write to " + dev + " failed: " + str(e.strerror))
+'
+kind=block busy=0
+if [ -n "$fixture" ]; then
+	kind=file
+	[ "${PI_SD_FIXTURE_BUSY:-}" != 1 ] || busy=1
+fi
 echo "writing $image to $dev"
-err=$(dd if="$img" of="$dev" bs=1048576 conv=notrunc,fsync 2>&1) || refuse "dd failed: $err"
+err=$(python3 -I -c "$excl_write_py" "$img" "$dev" "$kind" "$busy" 2>&1) || refuse "$err"
+if [ "$kind" = block ]; then ok "wrote $image to $dev through one exclusive open"; else ok "wrote $image to the fixture file $dev"; fi
 sync
 # The read-back must read the medium, never the page cache the write just
 # filled: the device's buffers are flushed and dropped, and the read uses
 # direct I/O. A missing blockdev, a failed flush or a failed read is a FAIL.
-command -v blockdev >/dev/null 2>&1 || refuse "blockdev is not installed: cannot flush the buffers of $dev before the read-back"
 err=$(blockdev --flushbufs "$dev" 2>&1) || refuse "blockdev --flushbufs $dev failed: $err"
 ok "flushed the buffers of $dev"
 # head drains its input, so dd never dies of SIGPIPE and its own exit status
