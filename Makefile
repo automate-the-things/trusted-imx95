@@ -492,6 +492,12 @@ boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-in
 boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image and SHA256SUMS in BI_OUT
 	@scripts/ahab/boot-image.sh --inputs "$(BI_OUT)/inputs" --out "$(BI_OUT)"
 
+boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT
+	@BI_OUT="$(BI_OUT)" scripts/ahab/boot-image-sign.sh $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
+
+boot-image-sign-test: ## Sign through scripts/ahab/test-hsm.py on loopback with inputs the input check takes as real; accepted by accept.sh; a key path, a missing policy, a stand-in and a foreign SRK_TABLE_HASH refused (test keys outside the tree, no board, no fuse)
+	@test/boot_image_sign_test.sh
+
 okp-keyexchange-test: ## Build and verify a key_exchange_req signed message on a throwaway test SRK set (pinned SPSDK; message format only, sends nothing, no board, no fuse)
 	@test/key_exchange_test.sh
 

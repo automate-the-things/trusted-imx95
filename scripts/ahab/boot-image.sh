@@ -74,6 +74,78 @@ count_in() {
 	echo "$n"
 }
 
+# write_policy <image> <config> <SRK hash file> <policy out> <layout out>
+# <V1 as parsed> <vendor SRK hash>: the policy file of a V1, O1, O2 image,
+# values read from the image (step 2b below), and its container layout.
+write_policy() {
+	"$py" -I - "$@" <<'PY'
+import hashlib
+import sys
+
+import yaml
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.family import FamilyRevision
+
+image, cfg, hash_file, policy, layout, nxp_bin, nxp_srk = sys.argv[1:8]
+data = open(image, "rb").read()
+off = AHABImage.find_offset_of_ahab(data, True)
+img = AHABImage.parse(data[off:], FamilyRevision("mimx9596", "b0"))
+conf = yaml.safe_load(open(cfg))["containers"]
+# (policy name, container, image, "yaml" or "parse")
+entries = [("OEI", 1, 0, "parse"), ("SYSMGR", 1, 1, "parse"), ("M7", 1, 2, "yaml"), ("SPL", 1, 3, "parse"),
+           ("ATF", 2, 0, "parse"), ("UBOOT", 2, 1, "parse"), ("TEE", 2, 2, "yaml")]
+lines = [
+    "SRK_TABLE_HASH=" + "".join(open(hash_file).read().split()),
+    "USED_SRK_ID=0",
+    "SRK_REVOKE_MASK=0",
+    "FUSE_VERSION_MIN=0",
+    "SW_VERSION_MIN=0",
+]
+for name, k, j, src in entries:
+    c = img.ahab_containers[k]
+    i = c.image_array[j]
+    seg = data[off + i.image_offset:off + i.image_offset + i.image_size]
+    if src == "yaml":
+        y = conf[k]["container"]["images"][j]
+        load, entry = int(str(y["load_address"]), 16), int(str(y["entry_point"]), 16)
+    else:
+        load, entry = int(i.load_address), int(i.entry_point)
+    lines.append("%s_IMAGE_SHA256=%s" % (name, hashlib.sha256(seg).hexdigest()))
+    lines.append("%s_LOAD_ADDRESS=0x%x" % (name, load))
+    lines.append("%s_ENTRY_POINT=0x%x" % (name, entry))
+# V1's record: the throwaway vendor test PKI only, not a value for any device.
+lines += ["NXP_CONTAINER_SHA256=" + hashlib.sha256(open(nxp_bin, "rb").read()).hexdigest(),
+          "NXP_SRK_TABLE_HASH=" + nxp_srk, "NXP_USED_SRK_ID=0", "NXP_SRK_REVOKE_MASK=0", "NXP_FUSE_VERSION=0", "NXP_SW_VERSION=0"]
+open(policy, "w").write("\n".join(lines) + "\n")
+out = []
+for k, c in enumerate(img.ahab_containers):
+    h = off + c.get_container_offset(k)
+    hl = c._signature_block_offset
+    out.append("C %d %d %d %d %d" % (k, h, hl, h + hl, c.signature_block.length))
+open(layout, "w").write("\n".join(out) + "\n")
+PY
+}
+
+# boot-image.sh policy <image> <OEM SRK hash> <vendor SRK hash> <policy out>:
+# a TEST fixture for test/boot_image_sign_test.sh: the policy file of a V1,
+# O1, O2 image (laid out as boot-image.yaml), with its values read from that
+# image and the two SRK table hashes given. Never the policy of a release: that
+# is a reviewed file (docs/boot-container/signing-pipeline.md).
+if [ "${1:-}" = policy ]; then
+	[ $# -eq 5 ] || die "usage: boot-image.sh policy <image> <OEM SRK hash> <vendor SRK hash> <policy out>"
+	[[ "$3" =~ ^[0-9A-Fa-f]{64}([0-9A-Fa-f]{64})?$ ]] && [[ "$4" =~ ^[0-9A-Fa-f]{64}([0-9A-Fa-f]{64})?$ ]] ||
+		die "policy: an SRK table hash is not 64 or 128 hex digits"
+	mkdir "$work/parsed"
+	"$nxpimage" ahab parse -f "$FAMILY" -r "$REVISION" -b "$(realpath "$2")" -o "$work/parsed" >"$work/parse.log" 2>&1 ||
+		{ tail -n 5 "$work/parse.log" >&2; die "nxpimage ahab parse failed"; }
+	[ -s "$work/parsed/ahab_nxp_containers_0.bin" ] || die "policy: the image has no vendor container V1"
+	printf '%s\n' "$3" >"$work/hash.txt"
+	write_policy "$(realpath "$2")" "$here/boot-image.yaml" "$work/hash.txt" "$5" "$work/layout.txt" \
+		"$work/parsed/ahab_nxp_containers_0.bin" "$4" || die "cannot write the policy file from the image"
+	echo "policy: $5 (TEST fixture)"
+	exit 0
+fi
+
 if [ "${1:-}" = verify ]; then
 	[ $# -eq 2 ] || die "usage: boot-image.sh verify <image>"
 	if verify "$(realpath "$2")"; then
@@ -252,52 +324,7 @@ printf '%s\n' "$srk_hash" >"$hash_file"
 # holds one "C <k> <header offset> <header length> <signature offset>
 # <signature length>" line per container, from the parse, for the tamper step.
 policy=$work/policy.txt
-"$py" -I - "$image" "$work/boot-image.yaml" "$hash_file" "$policy" "$work/layout.txt" "$nxp_bin" "$nxp_srk_hash" <<'PY' ||
-import hashlib
-import sys
-
-import yaml
-from spsdk.image.ahab.ahab_image import AHABImage
-from spsdk.utils.family import FamilyRevision
-
-image, cfg, hash_file, policy, layout, nxp_bin, nxp_srk = sys.argv[1:8]
-data = open(image, "rb").read()
-off = AHABImage.find_offset_of_ahab(data, True)
-img = AHABImage.parse(data[off:], FamilyRevision("mimx9596", "b0"))
-conf = yaml.safe_load(open(cfg))["containers"]
-# (policy name, container, image, "yaml" or "parse")
-entries = [("OEI", 1, 0, "parse"), ("SYSMGR", 1, 1, "parse"), ("M7", 1, 2, "yaml"), ("SPL", 1, 3, "parse"),
-           ("ATF", 2, 0, "parse"), ("UBOOT", 2, 1, "parse"), ("TEE", 2, 2, "yaml")]
-lines = [
-    "SRK_TABLE_HASH=" + "".join(open(hash_file).read().split()),
-    "USED_SRK_ID=0",
-    "SRK_REVOKE_MASK=0",
-    "FUSE_VERSION_MIN=0",
-    "SW_VERSION_MIN=0",
-]
-for name, k, j, src in entries:
-    c = img.ahab_containers[k]
-    i = c.image_array[j]
-    seg = data[off + i.image_offset:off + i.image_offset + i.image_size]
-    if src == "yaml":
-        y = conf[k]["container"]["images"][j]
-        load, entry = int(str(y["load_address"]), 16), int(str(y["entry_point"]), 16)
-    else:
-        load, entry = int(i.load_address), int(i.entry_point)
-    lines.append("%s_IMAGE_SHA256=%s" % (name, hashlib.sha256(seg).hexdigest()))
-    lines.append("%s_LOAD_ADDRESS=0x%x" % (name, load))
-    lines.append("%s_ENTRY_POINT=0x%x" % (name, entry))
-# V1's record: the throwaway vendor test PKI only, not a value for any device.
-lines += ["NXP_CONTAINER_SHA256=" + hashlib.sha256(open(nxp_bin, "rb").read()).hexdigest(),
-          "NXP_SRK_TABLE_HASH=" + nxp_srk, "NXP_USED_SRK_ID=0", "NXP_SRK_REVOKE_MASK=0", "NXP_FUSE_VERSION=0", "NXP_SW_VERSION=0"]
-open(policy, "w").write("\n".join(lines) + "\n")
-out = []
-for k, c in enumerate(img.ahab_containers):
-    h = off + c.get_container_offset(k)
-    hl = c._signature_block_offset
-    out.append("C %d %d %d %d %d" % (k, h, hl, h + hl, c.signature_block.length))
-open(layout, "w").write("\n".join(out) + "\n")
-PY
+write_policy "$image" "$work/boot-image.yaml" "$hash_file" "$policy" "$work/layout.txt" "$nxp_bin" "$nxp_srk_hash" ||
 	die "cannot write the policy file from the image"
 "$here/policy-check.sh" "$image" "$policy" "$here/boot-image-manifest.yaml" >"$work/policy.log" 2>&1 ||
 	{ tail -n 5 "$work/policy.log" >&2; die "policy-check FAILED for the assembled image"; }
