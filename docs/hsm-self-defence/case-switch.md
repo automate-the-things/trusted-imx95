@@ -142,7 +142,9 @@ the overlay:
   [the A55 detector](a55-detector.md#the-command-and-the-collector) and
   [the input paths](a55-input-paths.md#case-open-switch)). Host-tested with a fake
   `gpioget`; not run on a board. Without the overlay no line carries the name, so the
-  input reads as absent. Nothing runs the collector at boot yet.
+  input reads as absent. Nothing runs the collector at boot yet. On a board without the
+  overlay or without `gpioget` the collector reports the case switch as not available on
+  stderr and still exits 0, so a boot unit that runs it does not fail.
 - The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM Rev. 7 §7.1.2
   Table 32, p. 212) and stay out of scope: arming them, the J6 rework, and any fuse or
   life-cycle step are owner approval required, not planned.
