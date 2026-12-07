@@ -1677,6 +1677,12 @@ expect "Dockerfile: the toolchain stage installs openssh-keygen" \
 	python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"apk add [^\n]*\bopenssh-keygen\b", m.group(1)) else 1)' \
 	"$ROOT/build/docker/devcontainer/Dockerfile"
 
+# --- the toolchain image carries dtc ----------------------------------------------
+# (plan 26 slice 13: a gate compiles the case-switch device-tree overlay.)
+expect "Dockerfile: the toolchain stage installs dtc" \
+	python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"apk add [^\n]*(?<![\w-])dtc(?![\w-])", m.group(1)) else 1)' \
+	"$ROOT/build/docker/devcontainer/Dockerfile"
+
 # --- the image carries every tool secure-world-build.sh requires ---------------
 # (Codex round 3 P1: the build test runs tar -cJf, and the image had no xz.)
 # A tool is covered by an `apk add` package of the same name, or by coreutils
