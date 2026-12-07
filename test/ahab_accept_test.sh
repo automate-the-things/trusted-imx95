@@ -287,5 +287,6 @@ check "a missing manifest fails before any stage" 2 "no such (or unreadable) man
 case "$OUT" in *"stage 2."*) fail "a missing manifest still ran a stage" ;; *) pass "a missing manifest runs no stage" ;; esac
 run "$ACCEPT" "$pki/n6.bin"
 check "too few arguments is a usage error" 2 "usage: accept.sh"
+check "the usage says --stage is diagnostic" 2 "its exit 0 is not acceptance; only a run of all stages accepts"
 
 finish
