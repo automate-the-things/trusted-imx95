@@ -387,7 +387,8 @@ runs, on the output directory of `make platform-image`, the commands
    `--var IMX_BOOT_SEEK=32 --env-offset 0x700000 --env-size 0x4000` and
    `--uboot-size` the size of `OUT/imx-boot.tagged`. A compressed `.wic` is
    decompressed to a temporary file (`mktemp`, outside the checkout) that is
-   removed on exit.
+   removed on exit. A real `.wic` decompresses to several GiB there, so point
+   `TMPDIR` at a disk with several GiB free, not a tmpfs.
 3. `scripts/platform-image-sbom-check.py --out OUT`, every target.
 
 Every checker runs even after one fails. A missing input (no rootfs archive,
