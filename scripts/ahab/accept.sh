@@ -141,7 +141,7 @@ policycheck() {
 # early <stage>: policy-check.sh stopped before comparing any field (the
 # policy file, the manifest or the container set); classify its reason.
 early() {
-	local l prev= why= ctx=
+	local l prev='' why='' ctx=''
 	while IFS= read -r l; do
 		case "$l" in
 		"policy-check: "*) why=${l#policy-check: } ctx=$prev ;;
@@ -223,7 +223,7 @@ polval() {
 }
 
 stage23() {
-	local m why= id mask pre
+	local m why='' id mask pre
 	policycheck
 	compared || early 2.3
 	# Revocation: the SRK index a container is signed with (equal to the
