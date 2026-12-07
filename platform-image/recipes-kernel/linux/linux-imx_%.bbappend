@@ -26,7 +26,7 @@ DEPENDS += "gzip-native"
 # overrides it; KBUILD_BUILD_HOST is the "oe-host" the version string uses.
 EXTRA_OEMAKE += 'HOST="${KBUILD_BUILD_HOST}"'
 
-# The case-open switch (#26, docs/hsm-self-defence/case-switch.md), opt-in.
+# The case-open switch (#26, docs/plans/26.md slice 13), opt-in.
 # With TRUSTED_IMX95_CASE_SWITCH = "1" the overlay is fetched, placed next to
 # the board device tree with the kernel's own overlay rule (a "<name>-dtbs :="
 # line in the freescale Makefile, applied with fdtoverlay at build time), and
