@@ -176,6 +176,7 @@ report() { # name problems
 report "recipe: units equal the detect test's, full-path sources, file:// only, RDEPENDS, installs" "$(check_recipe "$REC")"
 report "unit: early oneshot, RuntimeDirectory, collector then detect --out /run/hsd-a55/record" "$(check_unit "$UNIT")"
 report "no image recipe or conf file names $NAME" "$(check_images "$PI")"
+# shellcheck disable=SC2016  # the script's $1 and $2 expand in sh, not here
 expect "every SRC_URI source exists in the repository" sh -c '
 	for f in $2; do [ -f "$1/$f" ] || exit 1; done' sh "$ROOT" "$SOURCES"
 
@@ -227,6 +228,7 @@ fake=$TMP_ROOT/fakebin
 mkdir -p "$fake"
 printf '%b' "[    0.100000] Booting Linux on physical CPU 0x0\n${pfx}SYS Boot reason: wdog3, origin: 2, errid: -1\n${pfx}SYS shutdown reason: wdog3, origin: 2, errid: -1\n${pfx}LM Boot reason: sw, origin: 7, errid: 0\n" >"$TMP_ROOT/dmesg.txt"
 printf '#!/bin/sh\ncat "%s"\n' "$TMP_ROOT/dmesg.txt" >"$fake/dmesg"
+# shellcheck disable=SC2016  # the fake's own $1, expanded when it runs
 printf '#!/bin/sh\n[ "$1" = status ] || exit 1\necho "rootfs: 0 2097152 verity V"\n' >"$fake/dmsetup"
 printf '#!/bin/sh\necho 1\n' >"$fake/gpioget"
 cp "$ROOT/$SRC/detector-collect.sh" "$bin/hsd-a55-collect"
