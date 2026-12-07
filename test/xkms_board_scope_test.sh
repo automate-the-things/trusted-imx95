@@ -48,6 +48,10 @@ fuse+ prog|programs a fuse word
 fuse+ override|overrides a fuse word in the shadow registers
 fuse read|reads a fuse word
 fuse sense|reads a fuse word from the fuse array
+write+_fuse|programs a fuse word
+ele+_write+_fuse|programs a fuse word through the enclave
+fuse+_prog|programs a fuse word
+fuse+_override|overrides a fuse word in the shadow registers
 ocotp|touches the OTP controller
 nvmem|reads or writes OTP words through the nvmem interface
 lifecycle|moves or queries the device life cycle
@@ -150,6 +154,24 @@ while IFS='|' read -r tok _; do
 	ok "'$tok' on a full-line comment in $rel passes" test "$rc" -eq 0
 	rm -rf "$m" "$c"
 done <<<"$TOKENS"
+
+# Board-tool stand-ins: one executable script per call name that burns a fuse word, each
+# calling it as a tool would. The scan must reject each one and name the call
+# name itself: the enclave's longer name must be caught by its own token, not
+# only through the shorter one. The names are split with "+" as in TOKENS above.
+STANDINS='write+_fuse ele+_write+_fuse fuse+_prog fuse+_override'
+for tok in ${STANDINS//+/}; do
+	m=$tmp/s-$tok
+	copy_root "$m"
+	mkdir -p "$m/scripts/xkms"
+	rel=scripts/xkms/standin-$tok.sh
+	printf '#!/bin/sh\nset -eu\n%s 0 0 0\n' "$tok" >"$m/$rel"
+	chmod 755 "$m/$rel"
+	out=$(scan "$m") && rc=0 || rc=$?
+	ok "a board tool calling $tok fails the scan" test "$rc" -eq 1
+	ok "a board tool calling $tok is named with the token" has "$out" "$rel: $tok ("
+	rm -rf "$m"
+done
 
 # A non-executable file is not scanned: the plan scans executable files only.
 m=$tmp/nx
