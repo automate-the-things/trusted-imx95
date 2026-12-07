@@ -124,6 +124,108 @@ static void attest_files_args(void)
 	}
 }
 
+/* --trace-fd N: an option before the command, for every command (attest
+ * too); N is a strict number of at most 1023 and is neither the nonce nor
+ * the message descriptor. Without it there is no trace (-1). */
+static void trace_fd_args(void)
+{
+	static const char ch[] = "00112233445566778899aabbccddeeff";
+	struct ele_cli_cmd cmd;
+
+	{
+		char *gen[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", NULL };
+		char *sign[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"7", (char *)"6", NULL };
+		char *att[] = { (char *)"ele_client", (char *)"attest", (char *)ch, NULL };
+
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(4, gen, &cmd) == 0 && cmd.trace_fd == -1, "gen without --trace-fd has no trace");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(6, sign, &cmd) == 0 && cmd.trace_fd == -1, "sign without --trace-fd has no trace");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(3, att, &cmd) == 0 && cmd.trace_fd == -1, "attest without --trace-fd has no trace");
+	}
+	{
+		char *gen[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"1", (char *)"3",
+				(char *)"gen", NULL };
+		char *gen2[] = { (char *)"ele_client", (char *)"--split-confirmed", (char *)"--trace-fd", (char *)"1023",
+				 (char *)"1", (char *)"3", (char *)"gen", NULL };
+		char *sign[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"0x9", (char *)"--raw", (char *)"1",
+				 (char *)"3", (char *)"sign", (char *)"7", (char *)"6", NULL };
+		char *del[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"0", (char *)"1", (char *)"3",
+				(char *)"del", (char *)"7", NULL };
+		char *att[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"attest", (char *)ch, NULL };
+		char *attf[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"attest", (char *)ch,
+				 (char *)"i", (char *)"s", NULL };
+
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(6, gen, &cmd) == 0 && cmd.op == ELE_CLI_GEN && cmd.trace_fd == 9 && cmd.nonce_fd == 3 &&
+			      cmd.store_id == 1 && !cmd.split_confirmed,
+		      "--trace-fd 9 gen: the trace descriptor is 9");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(7, gen2, &cmd) == 0 && cmd.trace_fd == 1023 && cmd.split_confirmed,
+		      "--trace-fd 1023 with --split-confirmed is accepted");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(9, sign, &cmd) == 0 && cmd.op == ELE_CLI_SIGN && cmd.trace_fd == 9 && cmd.raw &&
+			      cmd.msg_fd == 6,
+		      "--trace-fd 0x9 --raw sign is accepted");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(7, del, &cmd) == 0 && cmd.op == ELE_CLI_DEL && cmd.trace_fd == 0,
+		      "--trace-fd 0 del is accepted");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(5, att, &cmd) == 0 && cmd.op == ELE_CLI_ATTEST && cmd.trace_fd == 9 &&
+			      !cmd.info_out,
+		      "--trace-fd 9 attest is accepted");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(7, attf, &cmd) == 0 && cmd.trace_fd == 9 && cmd.info_out == attf[5] &&
+			      cmd.sig_out == attf[6],
+		      "--trace-fd 9 attest with two paths is accepted");
+	}
+	{
+		static const char *const bad[] = { "1024", "4294967295", "-1", "+9", " 9", "9 ", "9x", "", "0x", "09z" };
+		size_t i;
+
+		for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+			char *gen[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)bad[i], (char *)"1", (char *)"3",
+					(char *)"gen", NULL };
+
+			CHECK(ele_cli_parse(6, gen, &cmd) != 0, "--trace-fd with a value that is not a number up to 1023 is refused");
+		}
+	}
+	{
+		char *nonce[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"3", (char *)"1", (char *)"3",
+				  (char *)"gen", NULL };
+		char *nonce_hex[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"0x3", (char *)"1", (char *)"3",
+				      (char *)"del", (char *)"7", NULL };
+		char *msg[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"6", (char *)"1", (char *)"3",
+				(char *)"sign", (char *)"7", (char *)"6", NULL };
+		char *twice[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"--trace-fd", (char *)"8",
+				  (char *)"1", (char *)"3", (char *)"gen", NULL };
+		char *novalue[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"--trace-fd", NULL };
+		char *last[] = { (char *)"ele_client", (char *)"--trace-fd", NULL };
+		char *opt_value[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"--raw", (char *)"1", (char *)"3",
+				      (char *)"gen", NULL };
+		char *after_gen[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"gen", (char *)"--trace-fd",
+				      (char *)"9", NULL };
+		char *after_sign[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"sign", (char *)"7", (char *)"6",
+				       (char *)"--trace-fd", (char *)"9", NULL };
+		char *after_store[] = { (char *)"ele_client", (char *)"1", (char *)"--trace-fd", (char *)"9", (char *)"3",
+					(char *)"gen", NULL };
+		char *joined[] = { (char *)"ele_client", (char *)"--trace-fd=9", (char *)"1", (char *)"3", (char *)"gen", NULL };
+
+		CHECK(ele_cli_parse(6, nonce, &cmd) != 0, "--trace-fd equal to the nonce descriptor is refused");
+		CHECK(ele_cli_parse(7, nonce_hex, &cmd) != 0, "--trace-fd 0x3 equal to the nonce descriptor 3 is refused");
+		CHECK(ele_cli_parse(8, msg, &cmd) != 0, "--trace-fd equal to the message descriptor is refused");
+		CHECK(ele_cli_parse(8, twice, &cmd) != 0, "--trace-fd given twice is refused");
+		CHECK(ele_cli_parse(4, novalue, &cmd) != 0, "--trace-fd without a value is refused");
+		CHECK(ele_cli_parse(2, last, &cmd) != 0, "--trace-fd alone is refused");
+		CHECK(ele_cli_parse(6, opt_value, &cmd) != 0, "--trace-fd followed by another option is refused");
+		CHECK(ele_cli_parse(6, after_gen, &cmd) != 0, "--trace-fd after gen is refused");
+		CHECK(ele_cli_parse(8, after_sign, &cmd) != 0, "--trace-fd after sign is refused");
+		CHECK(ele_cli_parse(6, after_store, &cmd) != 0, "--trace-fd after the store identifier is refused");
+		CHECK(ele_cli_parse(5, joined, &cmd) != 0, "--trace-fd=9 (one word) is refused");
+	}
+}
+
 static int nonce_from(const char *text, uint32_t *v)
 {
 	int p[2];
@@ -174,6 +276,7 @@ int main(void)
 
 	attest_args();
 	attest_files_args();
+	trace_fd_args();
 	CHECK(ele_parse_u32("4294967295", &v) == 0 && v == 4294967295u, "UINT32_MAX accepted");
 	CHECK(ele_parse_u32("0x10", &v) == 0 && v == 16, "hex accepted");
 	CHECK(ele_parse_u32("4294967297", &v) != 0, "2^32+1 refused");
