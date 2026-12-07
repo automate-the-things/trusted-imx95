@@ -389,7 +389,9 @@ packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on 
 
 ## Open items
 
-- The unit passes no `--set`: until the board shows the real paths, the ELE counters and
-  the case switch are read at the reader's placeholders and are absent in the record.
+- The unit passes no `--set`: until the board shows the real paths, the ELE counters are
+  read at the reader's placeholders and are absent in the record. The case-open level is
+  read from `run/hsd-a55/case-switch`, which the collector writes into the unit's runtime
+  directory.
 - Who consumes the record is design question 1 (open); the record stays a local file
   until it is answered, with no channel to the M7 or go-xkms (design question 5).
