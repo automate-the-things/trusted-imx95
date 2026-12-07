@@ -210,6 +210,10 @@ build() {
 	# only the hash.
 	"$root/scripts/sm-perf-check.sh" "$tree/configs/${pin[sm_config]}/config_scmi.h" >&2 ||
 		die "the generated config_scmi.h fails scripts/sm-perf-check.sh"
+	# Every SCMI permission of the M7 agent, with its numeric identifier, as
+	# system-manager/m7-scmi.txt lists it.
+	"$root/scripts/sm-scmi-check.sh" "$tree" "${pin[sm_config]}" "$patches_dir/../m7-scmi.txt" >&2 ||
+		die "the M7 agent's SCMI permissions differ from system-manager/m7-scmi.txt"
 	img="$tree/build/${pin[sm_config]}/m33_image.bin"
 	[ -f "$img" ] || die "build $1 made no ${img#"$tree"/}; log: $log"
 	sha "$img"

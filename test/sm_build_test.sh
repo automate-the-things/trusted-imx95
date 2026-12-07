@@ -29,7 +29,7 @@ mkdir -p "$repo/configs/other"
 printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$repo/configs/other/fakepro.cfg"
 perf_fixture() { # <name> <M7 record's perf line> [other record's perf line]
 	{
-		printf '/* SCMI AGENT0 Config (M7) */\n#define A0 \\\n    { \\\n        .name = "M7", \\\n%s\n    }\n' "$2"
+		printf '/* SCMI AGENT0 Config (M7) */\n#define SM_SCMI_AGNT0_CONFIG \\\n    { \\\n        .name = "M7", \\\n%s\n    }\n' "$2"
 		printf '/* SCMI Instance 0 Config (M7) */\n#define I0 \\\n    { \\\n    }\n'
 		printf '/* SCMI AGENT1 Config (AP-NS) */\n#define A1 \\\n    { \\\n        .name = "AP-NS", \\\n%s\n    }\n' "${3:-        .sysPerms = SM_SCMI_PERM_ALL, \\}"
 	} >"$repo/configs/other/perf-$1.h"
@@ -41,10 +41,18 @@ perf_fixture priv "        .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_PRIV, $bs"
 perf_fixture second "$perf_all" "$perf_all"
 perf_fixture none "        .sysPerms = SM_SCMI_PERM_ALL, $bs"
 printf '/* SCMI AGENT1 Config (AP-NS) */\n#define A1 \\\n    { \\\n        .name = "AP-NS", \\\n        .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL, \\\n    }\n' >"$repo/configs/other/perf-norec.h"
+# What scripts/sm-scmi-check.sh resolves numbers from: the config.mak `make cfg`
+# writes, and one definition file each for the device and the board.
+mkdir -p "$repo/devices/FAKE/sm" "$repo/devices/FAKE/drivers" "$repo/boards/fakeboard/sm"
+printf 'BOARD ?= fakeboard\ninclude ./devices/FAKE/sm/Makefile\n' >"$repo/configs/other/config.mak"
+printf '#define DEV_SM_PERF_M7  PERF_IDX_M7\n' >"$repo/devices/FAKE/sm/dev_sm_perf.h"
+printf '#define PERF_IDX_M7  3U\n' >"$repo/devices/FAKE/drivers/fsl_perf.h"
+printf '#define BRD_SM_NONE  0U\n' >"$repo/boards/fakeboard/sm/brd_sm_fake.h"
 # shellcheck disable=SC2016 # make's $(...), not the shell's
 printf '%s\n' 'cfg:' \
 	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h' \
 	'	[ "$(FAKE_PERF)" = missing ] || cp configs/other/perf-$(or $(FAKE_PERF),good).h configs/$(config)/config_scmi.h' \
+	'	cp configs/other/config.mak configs/$(config)/config.mak' \
 	'all:' \
 	'	[ -z "$(FAKE_FAIL)" ]' \
 	'	mkdir -p build/$(config)' \
@@ -167,6 +175,12 @@ run env SM_OUT="$TMP_ROOT/out5" FAKE_PERF=norec bash "$sm" "$TMP_ROOT/lock"
 check "perf: a table with no M7 record fails the build" nonzero "no M7 agent record"
 run env SM_OUT="$TMP_ROOT/out5" FAKE_PERF=missing bash "$sm" "$TMP_ROOT/lock"
 check "perf: a missing config_scmi.h fails the build" nonzero "cannot read config_scmi.h"
+# The M7's SCMI manifest: the good table matches it; a changed number stops the build.
+expect "scmi: the good build ran sm-scmi-check.sh" grep -F -q "sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt" "$TMP_ROOT/out5.log"
+printf '# fake\nperf DEV_SM_PERF_M7 4 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
+run env SM_OUT="$TMP_ROOT/out5" bash "$sm" "$TMP_ROOT/lock"
+check "scmi: a changed number fails the build" nonzero "the number of perf DEV_SM_PERF_M7 is 3, manifest 4" "differ from system-manager/m7-scmi.txt"
+printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
 # The line outside the M7 record (header present, line only in the other agent).
 printf '/* SCMI AGENT0 Config (M7) */\n#define A0 \\\n    { \\\n    }\n/* SCMI AGENT1 Config (AP-NS) */\n    .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL, \\\n' >"$TMP_ROOT/outside.h"
 run "$ROOT/scripts/sm-perf-check.sh" "$TMP_ROOT/outside.h"
