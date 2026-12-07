@@ -22,6 +22,7 @@
 39 test/ahab_sign_test.sh spsdk
 37 test/platform_image_xkmsd_test.sh
 37 test/xkms_board_tools_suite_test.sh
+35 test/ahab_wic_place_test.sh spsdk
 29 test/xkms_board_tools_build_test.sh
 24 test/sm_recipe_pins_check_test.sh
 20 test/xkms_board_tools_unseal_test.sh
@@ -121,7 +122,7 @@
 4 test/platform_image_layer_check_test.sh
 4 test/platform_image_optee_flags_test.sh
 4 test/platform_image_parse_test.sh
-2 test/platform_image_ram_bundle_test.sh
+6 test/platform_image_ram_bundle_test.sh
 4 test/platform_image_repro_check_test.sh
 4 test/platform_image_repro_test.sh
 2 test/platform_image_sbom_check_test.sh
