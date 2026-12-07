@@ -296,7 +296,7 @@ except OSError as e:
 '
 kind=block busy=0
 if [ -n "$fixture" ]; then
-	kind=file
+	kind='file'
 	[ "${PI_SD_FIXTURE_BUSY:-}" != 1 ] || busy=1
 fi
 echo "writing $image to $dev"
