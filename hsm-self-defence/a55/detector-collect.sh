@@ -19,9 +19,12 @@
 # else exit 2 and nothing is written. Each output is kept to the detector's
 # bound + 1 bytes, so overlong text reaches the detector over its bound
 # (malformed), never cut to a valid-looking prefix. Each file is written to a
-# temp file in OUTDIR and moved into place. When dmesg or dmsetup is missing or
-# fails, its old snapshot is removed (a stale snapshot must read as absent,
-# not as current), the other inputs are still collected, and the exit code is 1.
+# temp file in OUTDIR and moved into place. When dmesg is missing or fails, or
+# dmsetup fails, its old snapshot is removed (a stale snapshot must read as
+# absent, not as current), the other inputs are still collected, and the exit
+# code is 1. No dmsetup on PATH is "not available" like the case switch: no
+# file (the old one removed), one line `dmsetup-status: not available (no
+# dmsetup)` on stderr, and the exit code is not changed.
 # The same holds when writing the temp file fails: every pipe stage's status
 # is checked, and a partial temp file is removed, never moved into place.
 # Commands come from PATH. No filtering of the log.
@@ -156,7 +159,12 @@ level() {
 nl='
 '
 snap kernel-log "$KERNEL_LOG_KEEP" dmesg
-snap dmsetup-status "$DMSETUP_KEEP" dmsetup status
+# No dmsetup on PATH: no dm-verity tooling on this image, not a fault.
+if command -v dmsetup >/dev/null 2>&1; then
+	snap dmsetup-status "$DMSETUP_KEEP" dmsetup status
+else
+	na dmsetup-status "no dmsetup"
+fi
 # Input only: gpioget requests the line as an input (no --as-is), sets no bias
 # and holds it only for the read.
 level case-switch gpioget --numeric --strict --by-name case-open
