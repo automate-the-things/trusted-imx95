@@ -28,10 +28,13 @@
 #define HSD_READER_DEFAULT_DMSETUP_STATUS "run/hsd-a55/dmsetup-status"
 #define HSD_READER_DEFAULT_LOCKDOWN "sys/kernel/security/lockdown"
 
-/* PLACEHOLDERS: the board paths of the ELE stats group and of the case-open
- * switch's GPIO value are not known yet (a55 F1; tamper stage 1 on
- * the board). These name a directory that does not exist on the platform
- * image, so the inputs read as absent until the real board paths are set. */
+/* The case-open switch's level, `0` or `1`, as detector-collect.sh writes it
+ * from `gpioget` of the line named case-open. */
+#define HSD_READER_DEFAULT_CASE_SWITCH "run/hsd-a55/case-switch"
+
+/* PLACEHOLDERS: the board path of the ELE stats group is not known yet (a55
+ * F1). These name a directory that does not exist on the platform image, so
+ * the inputs read as absent until the real board path is set. */
 #define HSD_READER_PLACEHOLDER_DIR "hsd-a55-placeholder"
 #define HSD_READER_DEFAULT_ELE_TIMEOUT_COUNT \
 	HSD_READER_PLACEHOLDER_DIR "/ele_stats/timeout_count"
@@ -39,8 +42,6 @@
 	HSD_READER_PLACEHOLDER_DIR "/ele_stats/recovery_count"
 #define HSD_READER_DEFAULT_ELE_CIRCUIT_BREAKER_STATE \
 	HSD_READER_PLACEHOLDER_DIR "/ele_stats/circuit_breaker_state"
-#define HSD_READER_DEFAULT_CASE_SWITCH \
-	HSD_READER_PLACEHOLDER_DIR "/case_switch/value"
 
 /* One relative path per input of struct hsd_inputs. */
 struct hsd_reader_config {
