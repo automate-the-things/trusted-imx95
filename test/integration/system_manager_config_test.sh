@@ -76,10 +76,18 @@ cfg() {
 		# The define that makes "X OWNER" a grant, before any agent uses it.
 		echo 'OWNER: perm=rw, api=all'
 		echo 'LM0 name="AP"'
+		# The fault posture (fault-posture.md), every item closed: the
+		# system faults on sys_reset and the A55 watchdog faults on the AP
+		# LM's reset, before the AP-S agent so its allowlist holds none of
+		# them; the M7's faults are in the committed allowlist.
+		printf '%s\n' 'FAULT_DRAM OWNER, reaction=sys_reset' 'FAULT_MAIN_NOC OWNER, reaction=sys_reset' \
+			'FAULT_MEGA_NOC OWNER, reaction=sys_reset' 'FAULT_CENTRAL_NOC OWNER, reaction=sys_reset' \
+			'FAULT_WDOG3 OWNER, reaction=lm_reset' 'FAULT_WDOG4 OWNER, reaction=lm_reset'
 		echo 'SCMI_AGENT1 name="AP-S"'
 		echo 'SYS ALL'
 		echo 'PD_HSIO_TOP OWNER'
-		echo 'LM1 name="M7"'
+		# The one S-EENV LM.
+		echo 'LM1 name="M7", safe=seenv'
 		allowlist
 		[ $# -eq 0 ] || printf '%s\n' "$@"
 	} >"$f"

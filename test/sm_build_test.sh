@@ -30,7 +30,28 @@ tc_sha=$(sha256sum "$TMP_ROOT/tc.tar.xz" | cut -d' ' -f1)
 # configs/other/perf-<FAKE_PERF>.h (default "good"); FAKE_PERF=missing writes none.
 repo="$TMP_ROOT/imx-sm"
 mkdir -p "$repo/configs/other"
-printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$repo/configs/other/fakepro.cfg"
+# The fault posture (fault-posture.md), every item closed: LM0 "SM" holds the
+# system faults and the A55 watchdog faults on sys_reset, the M7 LM is the one
+# S-EENV LM and holds its four faults on sys_reset (listed in the fake
+# m7-grants.txt below).
+sm_faults='LM0 name="SM", safe=feenv
+FAULT_DRAM OWNER, reaction=sys_reset
+FAULT_MAIN_NOC OWNER, reaction=sys_reset
+FAULT_MEGA_NOC OWNER, reaction=sys_reset
+FAULT_CENTRAL_NOC OWNER, reaction=sys_reset
+FAULT_WDOG3 OWNER, reaction=sys_reset
+FAULT_WDOG4 OWNER, reaction=sys_reset'
+m7_faults='FAULT_M7_LOCKUP OWNER, reaction=sys_reset
+FAULT_M7_RESET OWNER, reaction=sys_reset
+FAULT_SW1 OWNER, reaction=sys_reset
+FAULT_WDOG5 OWNER, reaction=sys_reset'
+# fake_cfg <file> <board= value> [LM0 block] [M7 faults] [AP LM line suffix]:
+# the fake board file.
+fake_cfg() {
+	printf '%s\nLM1 name="M7", safe=seenv\nboard=%s\n%s\nLM2 name="AP"%s\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' \
+		"${3-$sm_faults}" "$2" "${4-$m7_faults}" "${5-}" >"$1"
+}
+fake_cfg "$repo/configs/other/fakepro.cfg" fake
 perf_fixture() { # <name> <M7 record's perf line> [other record's perf line]
 	{
 		printf '/* SCMI AGENT0 Config (M7) */\n#define SM_SCMI_AGNT0_CONFIG \\\n    { \\\n        .name = "M7", \\\n%s\n    }\n' "$2"
@@ -103,11 +124,14 @@ cfg_sha=$(sha256sum "$repo/configs/other/fakepro.cfg" | cut -d' ' -f1)
 # The repository's patch, faked: one patch beside the lock, changing the fake
 # configuration. patched_sha is the configuration after it applies.
 mkdir -p "$TMP_ROOT/patches" "$TMP_ROOT/pa/configs/other" "$TMP_ROOT/pb/configs/other"
-printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/pa/configs/other/fakepro.cfg"
-printf 'LM1 name="M7"\nboard=fake-closed\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/pb/configs/other/fakepro.cfg"
-(cd "$TMP_ROOT" && diff -u pa/configs/other/fakepro.cfg pb/configs/other/fakepro.cfg |
-	{ read -r _; read -r _; echo "--- a/configs/other/fakepro.cfg"; echo "+++ b/configs/other/fakepro.cfg"; cat; }) \
-	>"$TMP_ROOT/patches/0001-fake.patch" || true
+fake_cfg "$TMP_ROOT/pa/configs/other/fakepro.cfg" fake
+fake_cfg "$TMP_ROOT/pb/configs/other/fakepro.cfg" fake-closed
+# mkpatch <dir>: the patch from pa to <dir>'s fakepro.cfg, a/ and b/ prefixes.
+mkpatch() {
+	(cd "$TMP_ROOT" && diff -u pa/configs/other/fakepro.cfg "$1/configs/other/fakepro.cfg" |
+		{ read -r _; read -r _; echo "--- a/configs/other/fakepro.cfg"; echo "+++ b/configs/other/fakepro.cfg"; cat; }) || true
+}
+mkpatch pb >"$TMP_ROOT/patches/0001-fake.patch"
 patch_sha=$(sha256sum "$TMP_ROOT/patches/0001-fake.patch" | cut -d' ' -f1)
 patched_sha=$(sha256sum "$TMP_ROOT/pb/configs/other/fakepro.cfg" | cut -d' ' -f1)
 
@@ -144,8 +168,9 @@ has_line() {
 	return 1
 }
 
-# The M7 grants allowlist sits beside the lock; the fake patched block is one line.
-printf '# fake\nboard=fake-closed\n' >"$TMP_ROOT/m7-grants.txt"
+# The M7 grants allowlist sits beside the lock: the fake patched block, its
+# board line and its four faults.
+printf '# fake\nboard=fake-closed\n%s\n' "$m7_faults" >"$TMP_ROOT/m7-grants.txt"
 printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
 # The M7's SCMI manifest: the fake table's one grant, PERF_IDX_M7 = 3.
 printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
@@ -181,7 +206,7 @@ printf 'board=fake\n' >"$TMP_ROOT/m7-grants.txt"
 lock
 run env SM_OUT="$TMP_ROOT/out4" bash "$sm" "$TMP_ROOT/lock"
 check "sm-build.sh stops a build whose patched file widens the M7 block" nonzero "grants: UNLISTED board=fake-closed" "differ from system-manager/m7-grants.txt"
-printf '# fake\nboard=fake-closed\n' >"$TMP_ROOT/m7-grants.txt"
+printf '# fake\nboard=fake-closed\n%s\n' "$m7_faults" >"$TMP_ROOT/m7-grants.txt"
 # The same for the AP-S agent: an allowlist that lacks a granted line stops the build.
 printf '# fake\nPERF_A55 ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
 lock
@@ -195,6 +220,43 @@ lock
 run env SM_OUT="$TMP_ROOT/out4c" bash "$sm" "$TMP_ROOT/lock"
 check "sm-build.sh stops a build whose power-domain map disagrees with the grants" nonzero "pd-map: OWNER PD_M7 is M7 in the map, but m7-grants.txt does not name it" "power-domains.txt does not hold for the patched"
 cp "$TMP_ROOT/pd.keep" "$TMP_ROOT/power-domains.txt"
+
+# The fault posture gate (fault-posture.md): a patched file that reopens an
+# item stops the build before `make`, with no build log and no manifest.
+# posture_build <out>: the build over a patch from pa to the variant in pv.
+mkdir -p "$TMP_ROOT/pv/configs/other"
+posture_build() {
+	mkpatch pv >"$TMP_ROOT/patches/0001-fake.patch"
+	lock "sm_patch_sha256=$(sha256sum "$TMP_ROOT/patches/0001-fake.patch" | cut -d' ' -f1)" \
+		"sm_patched_config_sha256=$(sha256sum "$TMP_ROOT/pv/configs/other/fakepro.cfg" | cut -d' ' -f1)"
+	run env SM_OUT="$TMP_ROOT/$1" bash "$sm" "$TMP_ROOT/lock"
+}
+# An M7 fault back on lm_reset, with the M7 allowlist agreeing, so only the
+# posture gate can stop it.
+m7_lm=${m7_faults/FAULT_M7_LOCKUP OWNER, reaction=sys_reset/FAULT_M7_LOCKUP OWNER, reaction=lm_reset}
+printf '# fake\nboard=fake-closed\n%s\n' "$m7_lm" >"$TMP_ROOT/m7-grants.txt"
+fake_cfg "$TMP_ROOT/pv/configs/other/fakepro.cfg" fake-closed "$sm_faults" "$m7_lm"
+posture_build out-fp1
+check "posture: an M7 fault back on lm_reset stops the build" nonzero \
+	"OPEN FAULT_M7_LOCKUP got=lm_reset" "fails scripts/sm-fault-posture-check.py"
+expect "posture: the M7 lm_reset build never ran make" [ ! -e "$TMP_ROOT/out-fp1/build-1.log" ]
+expect "posture: the M7 lm_reset build writes no manifest" [ ! -e "$TMP_ROOT/out-fp1/sm-manifest.txt" ]
+printf '# fake\nboard=fake-closed\n%s\n' "$m7_faults" >"$TMP_ROOT/m7-grants.txt"
+# A NoC fault line removed.
+fake_cfg "$TMP_ROOT/pv/configs/other/fakepro.cfg" fake-closed "${sm_faults/$'\n'FAULT_MEGA_NOC OWNER, reaction=sys_reset/}"
+posture_build out-fp2
+check "posture: a missing NoC fault line stops the build" nonzero \
+	"OPEN FAULT_MEGA_NOC got=absent" "fails scripts/sm-fault-posture-check.py"
+expect "posture: the missing NoC build never ran make" [ ! -e "$TMP_ROOT/out-fp2/build-1.log" ]
+expect "posture: the missing NoC build writes no manifest" [ ! -e "$TMP_ROOT/out-fp2/sm-manifest.txt" ]
+# A second S-EENV LM.
+fake_cfg "$TMP_ROOT/pv/configs/other/fakepro.cfg" fake-closed "$sm_faults" "$m7_faults" ", safe=seenv"
+posture_build out-fp3
+check "posture: a second S-EENV LM stops the build" nonzero \
+	"OPEN S-EENV got=LM1:M7,LM2:AP" "fails scripts/sm-fault-posture-check.py"
+expect "posture: the second S-EENV build never ran make" [ ! -e "$TMP_ROOT/out-fp3/build-1.log" ]
+expect "posture: the second S-EENV build writes no manifest" [ ! -e "$TMP_ROOT/out-fp3/sm-manifest.txt" ]
+mkpatch pb >"$TMP_ROOT/patches/0001-fake.patch"
 
 # The generated SCMI table: the M7 agent holds PERF_M7 at ALL, no other agent.
 lock
