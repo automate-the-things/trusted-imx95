@@ -944,7 +944,8 @@ EOF
 	run "$tmp/ele_cli_mut" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_mut.jsonl"
 	check "the claiming double reports rollback protection" 0 "rollback-protected"
 	grep -qF '"ack_flags":["strict"],' "$tmp/tr_mut.jsonl" || fail "the claiming double's trace does not show the counter unacknowledged"
-	tr_policy "make skh-policy-check refuses a claim of protection without the counter acknowledgement" 1 "$tmp/tr_mut.jsonl" \
+	# make exits 2 when the check's recipe fails (the check itself exits 1).
+	tr_policy "make skh-policy-check refuses a claim of protection without the counter acknowledgement" 2 "$tmp/tr_mut.jsonl" \
 		"FAIL 1 key_generate" "monotonic flag not acknowledged"
 
 	# A trace that cannot be written makes the exit nonzero, after the

@@ -24,6 +24,13 @@ Each record is checked against the row (docs/secure-key-handling/architecture.md
   ("monotonic"), the enclave acknowledged both for that operation, it returned
   no warning, and the counter split is configured (RM00284 section 2.4.2;
   owner decision 241). One flag alone is not rollback-protected.
+- A record with "claimed" (written by ele_client --trace-fd) is judged on
+  the commit state the caller reported: a key_generate, key_update or
+  key_delete claiming "rollback-protected" must keep the rule above in full;
+  "committed-not-rollback-protected", "not-committed" and "outcome-unknown"
+  are reported ("not rollback-protected (reported)"), not refused; any other
+  value, or a claim on an op that commits nothing, fails. The other rules
+  still apply. A record without "claimed" is judged as above.
 
 Prints one line per record and a summary. Exit status: 0 when every record
 holds, 1 when one does not, 2 when the trace cannot be read.
@@ -42,6 +49,10 @@ SERVICES = {
 }
 ROLLBACK_OPS = ("key_update", "key_delete")
 ROLLBACK_FLAGS = ("strict", "monotonic")
+# The commit states a caller may claim (ele_client's ele_commit_name), and the
+# operations that can commit one.
+CLAIMS = ("rollback-protected", "committed-not-rollback-protected", "not-committed", "outcome-unknown")
+CLAIM_OPS = ("key_generate", "key_update", "key_delete")
 
 
 def flag_list(rec, field):
@@ -83,6 +94,8 @@ def check(rec):
         faults.append("key material in the clear (RM00284 §2.4, §3.2)")
     if op == "key_generate" and rec.get("generated_in") != "enclave":
         faults.append("key not generated in the enclave (RM00284 §2.4, §3.2)")
+    if "claimed" in rec:
+        return judge_claim(rec, op, faults)
     if op in ROLLBACK_OPS:
         rb = rollback_faults(rec)
         if rb:
@@ -90,6 +103,26 @@ def check(rec):
             return faults, f"{op}: not rollback-protected"
         return faults, f"{op}: rollback-protected"
     return faults, f"{op}: ok" if not faults else f"{op}: refused"
+
+
+def judge_claim(rec, op, faults):
+    """A record with "claimed": the commit state the caller reported, judged
+    as a claim. A rollback-protected claim must pass rollback_faults; a lesser
+    claim is reported, not refused; any other value fails."""
+    claimed = rec["claimed"]
+    if op not in CLAIM_OPS:
+        faults.append(f"claimed on {op}: {op} commits nothing")
+        return faults, f"{op}: refused"
+    if not isinstance(claimed, str) or claimed not in CLAIMS:
+        faults.append(f"claimed {claimed!r} is not a commit state ({', '.join(CLAIMS)})")
+        return faults, f"{op}: refused"
+    if claimed != "rollback-protected":
+        return faults, f"{op}: not rollback-protected (reported)" if not faults else f"{op}: refused"
+    rb = rollback_faults(rec)
+    if rb:
+        faults.append("claimed rollback-protected but not: " + "; ".join(rb) + " (RM00284 §2.4.2, owner decision 241)")
+        return faults, f"{op}: not rollback-protected"
+    return faults, f"{op}: rollback-protected" if not faults else f"{op}: refused"
 
 
 def main(argv):
