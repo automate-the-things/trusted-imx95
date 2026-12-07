@@ -22,14 +22,14 @@ git-ignored. The pinned SPSDK venv is the one of [signing-pipeline.md](signing-p
 
 ## Containers and order (default)
 
-`scripts/ahab/boot-image.yaml` writes three OEM containers, in this order, each signed with test SRK 0 of
-a four-key table:
+`scripts/ahab/boot-image.yaml` writes three containers, V1, O1, O2, in this order: V1 signed with key 0 of
+a throwaway vendor test SRK table (`srk_set: nxp`), O1 and O2 with test SRK 0 of a four-key OEM table:
 
 | # | Container | Image entries (SPSDK name, core) | Input |
 |---|---|---|---|
-| 1 | ELE | `ele`, core `ele` | `ele.bin` |
-| 2 | System Manager and M7 | `system_manager`, `cortex-m33`; `executable`, `cortex-m7-1`, load `0x00000000`, entry `0x303C0000` | `m33_image.bin`, `m7_image.bin` |
-| 3 | Cortex-A55 | `atf`, `uboot`, `tee`, all `cortex-a55`; `atf` load and entry `0x8A200000`; `tee` load and entry `0x8C000000`; `uboot` at SPSDK's default | `bl31.bin`, `u-boot.bin`, `tee.bin` |
+| 1 | V1, NXP stand-in | `ele`, core `ele` | `ele.bin` |
+| 2 | O1, OEM | `oei_tcm`, `cortex-m33`, type `oei`; `system_manager`, `cortex-m33`; `executable`, `cortex-m7-1`, load `0x00000000`, entry `0x303C0000`; `spl`, `cortex-a55` | `oei.bin`, `m33_image.bin`, `m7_image.bin`, `spl.bin` |
+| 3 | O2, OEM | `atf`, `uboot`, `tee`, all `cortex-a55`; `atf` load and entry `0x8A200000`; `tee` load and entry `0x8C000000`; `uboot` at SPSDK's default | `bl31.bin`, `u-boot.bin`, `tee.bin` |
 
 Container 3's addresses:
 
@@ -46,11 +46,10 @@ Container 3's addresses:
 `cortex-a55`, carrying `bl31.bin`, `u-boot.bin`, `tee.bin` in that order, and the `atf` and `tee`
 load address and entry point equal the values above.
 
-The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out
-. The order and the grouping into containers are a default; the container set the boot ROM loads and
-has the enclave verify is described in IMX95RM Rev. 7 §13.5 and §13.12.3. `scripts/ahab/container-manifest.yaml` (the policy
-checker's manifest, #12) describes a different split (an NXP container, then an M7-only OEM container,
-then a data-only A55 container); this image does not satisfy it and is not checked against it.
+The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out. The order and the grouping into containers are a default; the container set the boot ROM
+loads and has the enclave verify is described in IMX95RM Rev. 7 §13.5 and §13.12.3. O1 follows the order of
+SPSDK 3.14.0's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the set SPL loads.
+`scripts/ahab/boot-image-manifest.yaml` is the one manifest, and the policy checker's default.
 
 ## Inputs and their pins
 
@@ -111,9 +110,11 @@ blockers of the two stand-ins:
   toolchain of `secure-world/bsp.lock` builds for it, but U-Boot's own build needs host tools (bison, flex,
   bc, swig, setuptools, gnutls headers) that this target does not install. The platform image's Yocto build
   is the intended builder. Until then pass `BI_UBOOT=<file>` (not tied to its source, see above).
-- **ELE firmware**: the installer's SHA-256 is pinned, but unpacking it needs a person to accept NXP's
-  licence agreement, so the script never unpacks it. Pass `BI_ELE=<file>`. On a device this position is
-  NXP's own container; here it is an OEM-signed `ele` entry (see "Containers").
+- **ELE firmware**: the installer's SHA-256 is pinned, but unpacking it needs a
+  person to accept NXP's licence agreement, so the script never unpacks it. Pass `BI_ELE=<file>`. On a
+  device this position is NXP's own container; here it is V1, signed by a throwaway vendor test SRK set
+  that the OEM SRK hash never accepts (see "Containers").
+- **OEI and U-Boot SPL** (`oei.bin`, `spl.bin`): no built input yet, so always a stand-in.
 
 ## The Cortex-M7 image is external
 
@@ -143,8 +144,7 @@ whether the TCM needs ECC initialisation before it is written are left open (IMX
    digest), and the addresses (the ELE, M7 and tee ones from `boot-image.yaml`; the System Manager, BL31
    and U-Boot entries are SPSDK shorthands with no address there, so theirs are read from the parse).
    The checker also requires that every non-zero byte lies in a container header, a signature block or a
-   referenced payload. The manifest is separate from #12's `container-manifest.yaml`, which stays as #12
-   leaves it. The run fails on anything but `policy: OK`.
+   referenced payload. The manifest is the policy checker's default. The run fails on anything but `policy: OK`.
 4. For each of the six signed payloads, each of the three container headers (a byte past the 4-byte tag
    word) and each of the three signature blocks, one byte is flipped in a copy of the image and
    `nxpimage ahab verify` must fail. The offsets come from the parse, not a byte-pattern scan. The run
@@ -202,7 +202,7 @@ bytes are never read as a header (the test image puts every header in its own 16
   including the second image set); `set-order`, `one-per-kind`, `oem-present`, `oem-m33` and `srk-set`
   (§13.5, pp. 286-287; a container whose entries are all ELE firmware is the ELE container, all V2X
   dummy the V2X container, any other the OEM container); `header-size` and `oem-align` (p. 287,
-  on every container: the `a55-own-container` deviation lifts only `one-per-kind`);
+  on every container; `loader-set` is the one second OEM container, the A55 set SPL loads);
   `m7-tcm` (the M7 entry point in the M33-view ITCM, its load range in the M33-view ITCM or DTCM;
   §3.2, Table 13, pp. 63-64; Table 14, p. 77); `profile`, `deviation` and `deviation-unused`.
 
@@ -219,17 +219,16 @@ departs from the RM facts as held here; a board run or the Security Reference Ma
 
 | Deviation | Class | What the test image does | Cite |
 |---|---|---|---|
-| `ele-oem-srk` | simplification | The ELE firmware container is signed with the OEM test SRK set; on a device it is NXP's own container. | IMX95RM Rev. 7 §13.5, pp. 286-287 |
 | `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the core values held are the M33, A55 and M7 ones. | IMX95RM Rev. 7 §13.5, Table 51, pp. 292-293 |
-| `a55-own-container` | simplification | BL31, U-Boot and tee sit in a third container after the OEM container. The ROM loads one container per kind, so it does not load them; they belong in the OEM container or a container a later loader reads. | IMX95RM Rev. 7 §13.5, pp. 286-287 |
 | `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. Which view the M33 ROM wants for the load address is not in the facts held. | IMX95RM Rev. 7 §3.2, Table 13, pp. 63-64; Table 14, p. 77; §13.5, p. 287 |
 | `sig-align-4` | unconfirmed | SPSDK 3.14.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block, where the RM puts each part on an 8-byte boundary. `nxpimage ahab verify` accepts it; whether the enclave does is for a board run. | IMX95RM Rev. 7 §13.5, Table 52, pp. 293-294 |
 
-Not deviations: the image carries no OEI and no DDR firmware, which the OEM container may carry but need
-not (IMX95RM Rev. 7 §13.5, pp. 286-287); the order, ELE container first and then the OEM container, is the
-ROM's; the OEM container carries the M33 System Manager; the headers fit their 16 KB and the OEM container
-is 1 KB aligned. Nothing in the ROM's set initialises DDR, which the A55 images' addresses would need, but
-those sit in the container the ROM does not load (`a55-own-container`).
+Not deviations: the image carries no DDR firmware, which the OEM container may carry but need
+not (IMX95RM Rev. 7 §13.5, pp. 286-287); the order, the vendor container V1 first and then the OEM container O1, is the
+ROM's; O1 carries OEI and the M33 System Manager; V1 is on its own SRK set, and the checker fails it on the OEM
+SRK hash (`--nxp-srk-hash` must differ from `--srk-hash`); the headers fit their 16 KB and the OEM container
+is 1 KB aligned. O2 is the A55 set SPL loads (`loader-set`: one A55-only OEM container right after an O1
+that carries an A55 executable, on the OEM SRK set).
 
 ## What step (c) on the board would check
 
@@ -246,12 +245,11 @@ per-life-cycle rules are in the i.MX 95 Security Reference Manual, which this re
 
 - The container order, the grouping and the M7 addresses against the ROM's rules: answered by the
   [Layout check](#layout-check) (IMX95RM Rev. 7 §13.5, pp. 286-287; §3.2, Table 13, pp. 63-64; Table 14,
-  p. 77). The order is the ROM's; the grouping is not, as the A55 container lies outside the set the ROM
-  loads and the ELE container is OEM-signed (both simplifications); the M7 entry point is in the
+  p. 77). The order and the grouping are the ROM's, with O2 as the A55 set SPL
+  loads and V1 on its own vendor test SRK set; the M7 entry point is in the
   M33-view ITCM, its load address in the M7's own view. Still open: the three *unconfirmed* deviations
   (`ele-core-6`, `m7-load-m7-view`, `sig-align-4`), for a board run or the Security Reference Manual.
 - trusted-firmware's Cortex-M7 image in place of the stand-in, and the TCM size and ECC.
 - Real inputs for the two stand-ins (U-Boot, ELE), and a pin that ties a built U-Boot to its source.
 - `container_version` is SPSDK's default; `fuse_version` and `sw_version` are 0 for this test image only. The real anti-rollback floor and the fuse capacity for it are open;
   this test decides neither.
-- The relation to `scripts/ahab/container-manifest.yaml` (a different split) is for #12 to settle.

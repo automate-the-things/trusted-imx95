@@ -281,6 +281,16 @@ printf '%s\n' "CONFIG_ARM_SMMU_V3=y" | gzip -c >"$SR/proc/config.gz"
 : >"$SR/usr/lib/libckteec.so.0"
 printf '%s\n' "/dev/root / ext4 rw,relatime 0 0" "proc /proc proc rw 0 0" \
 	"tmpfs $T/tmpfs-work tmpfs rw,nosuid 0 0" "tmpfs $T/tee-tmpfs tmpfs rw 0 0" >"$SR/proc/mounts"
+# The booted build's build-info.txt as --build-info reads it under --root: an
+# image with the fTPM NV store on the REE FS, one with it on RPMB, and one that
+# records no ftpm-nv: line.
+mkdir -p "$SR/run"
+printf '%s\n' "bl31.bin sha256=0" "ftpm-nv: reefs (TRUSTED_IMX95_FTPM_NV; CFG_REE_FS=y CFG_RPMB_FS=n)" \
+	>"$SR/run/bi-reefs.txt"
+printf '%s\n' "bl31.bin sha256=0" \
+	"ftpm-nv: rpmb (TRUSTED_IMX95_FTPM_NV; CFG_REE_FS=y CFG_RPMB_FS=y CFG_RPMB_WRITE_KEY=n CFG_RPMB_TESTKEY=n)" \
+	>"$SR/run/bi-rpmb.txt"
+printf '%s\n' "bl31.bin sha256=0" "$BOARD_LINE" >"$SR/run/bi-none.txt"
 
 # The stub PATH: the tools the script may call (logged, then the real tool or
 # a canned answer), and traps for the commands it must never call.
@@ -354,15 +364,41 @@ check "a working directory not on tmpfs is refused" 2 "not on tmpfs"
 expect "the refusal writes no tar stream" test ! -s "$T/disk.tar"
 expect "the refusal leaves nothing behind" test -z "$(ls -A "$T/disk-work")"
 
-capture_run "$T/tadisk.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-disk"
+capture_run "$T/tadisk.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-disk" --build-info /run/bi-reefs.txt
 check "--ta is refused when the storage directory is not on tmpfs" 2 "--ta" "not on tmpfs"
 # shellcheck disable=SC2016 # $1 expands in the child shell
 expect "the --ta refusal calls no trusted-application command" \
 	bash -c '! grep -q -e "^pkcs11-tool" -e "^tpm2_" "$1"' _ "$CALLS"
 expect "the --ta refusal writes no tar stream" test ! -s "$T/tadisk.tar"
 
-capture_run "$T/ta.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-tmpfs"
-check "--ta with the storage on tmpfs exits 0" 0
+# ta_refused <name> <tar> <message...>: the last capture was a --ta refusal with
+# the messages, called no trusted-application command and wrote no tar stream.
+ta_refused() {
+	local name=$1 tarfile=$2
+	shift 2
+	check "$name" 2 "$@"
+	# shellcheck disable=SC2016 # $1 expands in the child shell
+	expect "$name: no trusted-application command" \
+		bash -c '! grep -q -e "^pkcs11-tool" -e "^tpm2_" -e "^xtest" "$1"' _ "$CALLS"
+	expect "$name: no tar stream" test ! -s "$tarfile"
+	expect "$name: nothing left behind" test -z "$(ls -A "$T/tmpfs-work")"
+}
+capture_run "$T/tarpmb.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-tmpfs" --build-info /run/bi-rpmb.txt
+ta_refused "--ta is refused on an image whose fTPM NV store is RPMB" "$T/tarpmb.tar" "--ta" "ftpm-nv: rpmb"
+capture_run "$T/tanobi.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-tmpfs"
+ta_refused "--ta without --build-info is refused" "$T/tanobi.tar" "--ta" "build-info"
+capture_run "$T/tagone.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-tmpfs" --build-info /run/absent.txt
+ta_refused "--ta with an unreadable build-info.txt is refused" "$T/tagone.tar" "--ta" "cannot read $SR/run/absent.txt"
+capture_run "$T/tanoline.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-tmpfs" --build-info /run/bi-none.txt
+ta_refused "--ta on a build-info.txt without an ftpm-nv: line is refused" "$T/tanoline.tar" "--ta" "no ftpm-nv: line"
+
+capture_run "$T/plainrpmb.tar" --work "$T/tmpfs-work" --build-info /run/bi-rpmb.txt
+check "without --ta an RPMB image still captures" 0
+expect "without --ta an RPMB image calls the read list only" only_calls mkdir cp ls tar rm dmesg
+expect "without --ta an RPMB image writes the tar stream" test -s "$T/plainrpmb.tar"
+
+capture_run "$T/ta.tar" --work "$T/tmpfs-work" --ta --tee-storage "$T/tee-tmpfs" --build-info /run/bi-reefs.txt
+check "--ta with the storage on tmpfs and ftpm-nv: reefs exits 0" 0
 mkdir -p "$T/x2"
 tar -C "$T/x2" -xf "$T/ta.tar" || fail "the --ta tar stream does not unpack"
 expect "--ta lists the PKCS#11 slots" grep -q "^\\\$ pkcs11-tool .*--list-slots\$" "$T/x2/secure-world-capture/runtime.txt"

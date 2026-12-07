@@ -157,7 +157,8 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 - U-Boot SPL is built with `CONFIG_AHAB_BOOT`; without it the second container loads unverified.
 - The boot container's load addresses match `BL31_BASE`, `BL32_BASE` and the secure window.
 - OP-TEE is at 4.11.0 or carries the fixes for CVE-2026-33317, CVE-2026-41434, CVE-2026-42546 and CVE-2026-53763;
-  until then those are treated as open.
+  until then those are treated as open. Each build checks the fetched OP-TEE tree for those fixes and records the
+  result in `build-info.txt`; the state of the pinned commit is in [optee-cves.md](optee-cves.md).
 - The upstream OP-TEE driver path that handles enclave ECC keys in plain text stays disabled: enclave keys never leave
   the enclave in the clear.
 

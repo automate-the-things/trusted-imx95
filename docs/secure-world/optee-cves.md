@@ -97,9 +97,11 @@ identifier that is not `CVE-<yyyy>-<n>`, a duplicate component (same CVE, file a
 directory exit 2. [test/optee_cve_check_test.sh](../../test/optee_cve_check_test.sh) covers each case on fixture
 trees written at run time, and checks that the table lists exactly the CVEs `architecture.md` names.
 
-## 5. Still to come
+## 5. In the build
 
-The build hook of slice 4 is not in place yet: `scripts/secure-world-build.sh` does not run the checker on the
-fetched tree, `build-info.txt` has no `optee-cves: fixed=<n> open=<n>` line, and `architecture.md` does not link
-this page yet. They follow once the open pull requests that edit those files have merged. Until then this page is
-the result for the pinned commit; rerun the command in section 2 when `OPTEE_COMMIT` changes.
+`scripts/secure-world-build.sh` runs the checker on the fetched OP-TEE tree before it builds OP-TEE, prints its
+lines, and writes `optee-cves: fixed=<n> open=<n> unread=<n> table-sha256=<SHA-256 of optee-cves.txt>` to
+`build-info.txt`. An open or unread CVE does not stop the build: it is the open finding of
+[architecture.md](architecture.md). A checker that cannot run (a missing or malformed table, a tree that is not a
+directory) or that prints no summary line stops the build before anything is published. This page stays the result
+for the pinned commit; rerun the command in section 2 when `OPTEE_COMMIT` changes.

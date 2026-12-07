@@ -175,4 +175,37 @@ check "make ftpm-capture-check on a bad set: fails" nonzero "FAIL tpm-identity:"
 run make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$FIX/good"
 verdicts "make ftpm-capture-check on the good set: exit 0" 0 PASS PASS PASS PASS PASS PASS PASS
 
+# --- The make help line names every check the script runs, in its order.
+# The names come from the script's checks tuple, so a check added there and
+# not to the help line fails here.
+names=()
+while IFS= read -r line; do
+	[[ "$line" =~ ^[[:space:]]+\(\"([a-z0-9-]+)\",[[:space:]] ]] && names+=("${BASH_REMATCH[1]}")
+done <"$ROOT/scripts/ftpm-capture-check.py"
+help=
+while IFS= read -r line; do
+	[[ "$line" == "ftpm-capture-check: ## "* ]] && help=$line
+done <"$ROOT/Makefile"
+if [ "${#names[@]}" -ne "${#CHECKS[@]}" ] || [ "${names[*]}" != "${CHECKS[*]}" ]; then
+	fail "the script's checks tuple read back" "got '${names[*]}', want '${CHECKS[*]}'"
+elif [ -z "$help" ]; then
+	fail "make help line of ftpm-capture-check" "no 'ftpm-capture-check: ## ' line in the Makefile"
+else
+	rest=$help missing=
+	for name in "${names[@]}"; do
+		if [[ "$rest" == *"$name"* ]]; then
+			rest=${rest#*"$name"}
+		else
+			missing+=" $name"
+		fi
+	done
+	if [ -n "$missing" ]; then
+		fail "make help line names every check in order" "missing or out of order:$missing"
+	elif [[ "$help" != *"host-side, no TPM"* ]]; then
+		fail "make help line names every check in order" "it no longer says host-side, no TPM"
+	else
+		pass "make help line names every check in order"
+	fi
+fi
+
 finish

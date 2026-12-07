@@ -15,16 +15,9 @@ page_size=512
 #   unconfirmed     the tool's or NXP's usual output, which departs from the RM facts as
 #                   the lane holds them; a board run or the Security Reference Manual decides.
 #
-# The ELE container carries the ELE firmware but is signed with the OEM test SRK set: on a
-# device it is NXP's own container, which is not in this repository.
-deviation=ele-oem-srk simplification IMX95RM Rev. 7 §13.5, pp. 286-287
 # The ELE firmware entry names core 0x6 (SPSDK's ele core); the core values the lane holds
 # are M33, A55 and M7 only.
 deviation=ele-core-6 unconfirmed IMX95RM Rev. 7 §13.5, Table 51, pp. 292-293
-# BL31, U-Boot and tee sit in a third container after the OEM container. The ROM loads one
-# container per kind, so it does not load this one; the A55 images belong in the OEM container
-# or in a container a later loader reads.
-deviation=a55-own-container simplification IMX95RM Rev. 7 §13.5, pp. 286-287
 # The M7 entry loads at 0x0, the M7's own view of its ITCM, with its entry at 0x303C0000 in the
 # M33 view; NXP's mkimage TCM target does the same (boot-image.md, The Cortex-M7 image is external). Which view the
 # M33 ROM expects for the load address is not in the facts held.

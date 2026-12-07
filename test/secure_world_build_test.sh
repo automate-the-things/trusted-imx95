@@ -763,7 +763,7 @@ expect "values this script cannot read are written as unread" [ "$(board_line "$
 inc_run() {
 	local n=$1 r=$TMP_ROOT/$1.repo l swsave=$sw inc
 	mkdir -p "$r"
-	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$r/"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$ROOT/secure-world" "$r/"
 	inc=$r/platform-image/recipes-security/optee/optee-ftpm-flags.inc
 	: >"$inc.new"
 	while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "${l//"$2"/"$3"}" >>"$inc.new"; done <"$inc"
@@ -1134,12 +1134,52 @@ fullrun tfadb-fail "$oklock" STUB_TFA_DB_SET=ENABLE_ASSERTIONS=0
 check "a BL31 setting make's database does not meet stops the build" nonzero \
 	"FAIL ENABLE_ASSERTIONS got=0 want=1" "BL31 posture"
 expect "a BL31 posture FAIL publishes nothing" nothing_published tfadb-fail
+# The OP-TEE advisory check (#377 slice 4): each build runs optee-cve-check.py
+# on the fetched OP-TEE tree before it builds OP-TEE, and build-info.txt records
+# the counts with the table's SHA-256. Open CVEs do not stop the build (the
+# report is docs/secure-world/optee-cves.md); a check that cannot run does.
+cve_sum=$(sha256sum "$ROOT/secure-world/optee-cves.txt" | cut -d' ' -f1)
+cve_line() { local l; [ -f "$1" ] || return 0; while IFS= read -r l; do [[ "$l" == "optee-cves: "* ]] && echo "$l"; done <"$1"; }
+# The stub OP-TEE tree carries none of the files the table names: every CVE open.
+expect "build-info records the OP-TEE advisory result and the table's SHA-256" \
+	[ "$(cve_line "$TMP_ROOT/ok/out/build-info.txt")" = "optee-cves: fixed=0 open=4 unread=0 table-sha256=$cve_sum" ]
+# optee_image_built <name>: the run made the OP-TEE image (the optee ... all call).
+optee_image_built() {
+	local l
+	while IFS= read -r l; do [[ "$l" == *"/optee "* && "$l" == *" all"* ]] && return 0; done <"$TMP_ROOT/$1/make.log"
+	return 1
+}
+expect "an ok build makes the OP-TEE image" optee_image_built ok
+# cve_run <name> <table text, or empty for no table>: a stubbed build from a copy
+# of the repository whose secure-world/optee-cves.txt is replaced.
+cve_run() {
+	local n=$1 r=$TMP_ROOT/$1.repo swsave=$sw
+	mkdir -p "$r/secure-world"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$r/"
+	[ -z "$2" ] || printf '%s\n' "$2" >"$r/secure-world/optee-cves.txt"
+	sw=$r/scripts/secure-world-build.sh
+	fullrun "$n" "$oklock"
+	sw=$swsave
+}
+optee_image_not_built() { ! optee_image_built "$1"; }
+cve_run cve-malformed "CVE-2026-33317 not-a-commit core/x.c pattern"
+check "a malformed advisory table stops the build" nonzero "optee-cve-check" "OP-TEE advisory check"
+expect "a malformed advisory table publishes nothing" nothing_published cve-malformed
+expect "the advisory check runs before the OP-TEE image is built" optee_image_not_built cve-malformed
+cve_run cve-missing ""
+check "a missing advisory table stops the build" nonzero "OP-TEE advisory check"
+expect "a missing advisory table publishes nothing" nothing_published cve-missing
+cve_run cve-unread "CVE-2026-33317 UNREAD UNREAD UNREAD"
+check "an unread advisory line is reported, not a stop" 0 "secure-world-build: OK" "FAIL unread: CVE-2026-33317"
+expect "build-info counts the unread CVE" \
+	[ "$(cve_line "$TMP_ROOT/cve-unread/out/build-info.txt")" = \
+		"optee-cves: fixed=0 open=0 unread=1 table-sha256=$(sha256sum "$TMP_ROOT/cve-unread.repo/secure-world/optee-cves.txt" | cut -d' ' -f1)" ]
 # tfa_inc_run <name> <from> <to>: fullrun of a repository copy with from -> to
 # in imx-atf-flags.inc; an empty <from> removes the inc.
 tfa_inc_run() {
 	local n=$1 r=$TMP_ROOT/$1.repo l swsave=$sw inc
 	mkdir -p "$r"
-	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$r/"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$ROOT/secure-world" "$r/"
 	inc=$r/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
 	if [ -z "$2" ]; then
 		rm -f "$inc"
