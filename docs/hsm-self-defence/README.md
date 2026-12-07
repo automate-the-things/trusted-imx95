@@ -2,7 +2,7 @@
 
 The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, 2026-11-30): the detector is #283 and the IMA log is #284. The NPU model is a later row. The parts that need trusted-firmware's or go-xkms's `hsm-self-defence` row or `system-manager-config` stay blocked until those rows land (owner decision, #26). The SPEC sentence that `make hsm-self-defence-check` refuses any build of the feature while it is blocked is owner approved (2026-11-30); it now covers the blocked parts.
 
-`make hsm-self-defence-check` refuses any build of the blocked parts.
+`make hsm-self-defence-check` lets the A55 detector (`hsm-self-defence/a55/detector*` and `reader*`) and the measurement-only IMA log be built, and refuses the M7-facing parts that stay blocked: a build file (the Makefile and its includes, `scripts/`, or a `.bb`, `.bbappend`, `.bbclass`, `.conf`, `.inc`, `.mk`, `.service` or `.sh` file under `platform-image/`) naming `tamper_event`, `quarantine` or any other path under `hsm-self-defence/`; a new file under `hsm-self-defence/` other than the detector's; and an IMA appraisal or EVM option or a rule other than `measure` and `dont_measure`.
 
 The case-open switch of tamper stage 1 (#307): its pin, wiring, polarity and device-tree overlay source are in [case-switch.md](case-switch.md).
 
