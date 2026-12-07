@@ -52,7 +52,9 @@ reports `SKIP`.
 ## The check
 
 `make skh-capture-check SKH_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when no check
-fails:
+fails. A trace record passes only when its `exit` is the JSON integer 0; `false`, `0.0`, `"0"` and a missing `exit`
+fail and the line names the value and its type. The `enclave-node` line names the access rule file it was judged
+against, the default rule or the one given with `--rule`:
 
 | Check | Fails when |
 |---|---|
@@ -60,7 +62,7 @@ fails:
 | `enclave-node` | another node name, not a character device, another owner, group or mode than the access rule, an access control list |
 | `daemon-unit` | no service unit, or not loaded, active and running |
 | `attestation` | a challenge that is not 16 bytes, a response version other than 2 or 3, a signature that is not 96 bytes, an empty or oversized signed region, the challenge not exactly once in it |
-| `trace` | a trace that `scripts/skh-policy-check.py` refuses, or no `attest` (B2) or `sign` (B4) record that exited 0 |
+| `trace` | a trace that `scripts/skh-policy-check.py` refuses, an `attest` or `sign` record whose `exit` is not a JSON integer (`false`, `0.0`, `"0"` or no `exit` at all), or no `attest` (B2) or `sign` (B4) record that exited with the integer 0 |
 | `counter-split` | B3 captured in another form (skipped without it) |
 | `signature` | a B4 signature that is not 64 bytes (skipped without it) |
 
