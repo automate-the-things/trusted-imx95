@@ -512,6 +512,42 @@ check "secure-window: the ELE and V2X grants pass after 0003" 0 "secure-window: 
 run awk '/^[-+][^-+]/ && !/^[-+]DDR / { print "not a DDR line: " $0; bad = 1 } END { exit bad }' "$patch3"
 check "0003 changes only DDR lines" 0
 
+# 0004: the three NoC faults of the LM0 "SM" list, on sys_reset, added and
+# nothing else (docs/plans/379.md slice 1; build.md section 5).
+patch4="$ROOT/system-manager/patches/0004-noc-faults-sys-reset.patch"
+expect "0004 exists" test -f "$patch4"
+run python3 -I -c '
+import re, sys
+want = ["FAULT_MAIN_NOC", "FAULT_MEGA_NOC", "FAULT_CENTRAL_NOC"]
+try:
+    text = open(sys.argv[1]).read()
+except OSError as e:
+    sys.exit("cannot read the patch: %s" % e)
+added = []
+for l in text.split("\n"):
+    if l.startswith(("---", "+++", "@@", " ")) or not l:
+        continue
+    if l[0] != "+":
+        sys.exit("the patch removes a line: " + l)
+    m = re.match(r"^\+(FAULT_[A-Z0-9_]+) +OWNER, reaction=([a-z_]+)$", l)
+    if not m:
+        sys.exit("added line is not a fault reaction: " + l)
+    if m[2] != "sys_reset":
+        sys.exit("%s is on %s, not sys_reset" % (m[1], m[2]))
+    added.append(m[1])
+if added != want:
+    sys.exit("added faults %s, want %s" % (added, want))
+print("0004 adds only the three NoC faults on sys_reset")
+' "$patch4"
+check "0004 only adds FAULT_MAIN_NOC, FAULT_MEGA_NOC and FAULT_CENTRAL_NOC on sys_reset" 0 \
+	"0004 adds only the three NoC faults on sys_reset"
+run python3 -I -c '
+import sys
+c = " ".join(l[1:].strip() for l in open(sys.argv[1]) if l.startswith("#"))
+sys.exit(0 if "0004" in c else "the lock comment does not name 0004")
+' "$ROOT/system-manager/sm.lock"
+check "the lock's comment names 0004" 0
+
 lock toolchain_sha256=0000000000000000000000000000000000000000000000000000000000000000
 run env SM_OUT="$TMP_ROOT/out2" bash "$sm" "$TMP_ROOT/lock"
 check "a toolchain of another digest fails" nonzero "toolchain SHA-256 is $tc_sha"
