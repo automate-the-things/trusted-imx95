@@ -149,6 +149,14 @@ def mode_string(octal):
     return out
 
 
+def rule_label(rule):
+    """The rule's path as the evidence names it: relative to the repository when it is in it."""
+    try:
+        return str(rule.resolve().relative_to(ROOT.resolve()))
+    except ValueError:
+        return str(rule)
+
+
 def check_node(capture, rule):
     want = read_rule(rule)
     lines = text_lines(capture, "b1-node.txt")
@@ -172,9 +180,10 @@ def check_node(capture, rule):
         faults.append(f"owner {fields[2]}, the access rule sets {want['OWNER']}")
     if fields[3] != want["GROUP"]:
         faults.append(f"group {fields[3]}, the access rule sets {want['GROUP']}")
+    judged = f"judged against the access rule {rule_label(rule)}"
     if faults:
-        raise Failed(f"{node}: " + "; ".join(faults))
-    return f"{node} is a character device, {want['OWNER']}:{want['GROUP']} mode {want['MODE']}"
+        raise Failed(f"{node}: " + "; ".join(faults) + f"; {judged}")
+    return f"{node} is a character device, {want['OWNER']}:{want['GROUP']} mode {want['MODE']}; {judged}"
 
 
 def check_unit(capture):
@@ -232,15 +241,24 @@ def policy_check(capture, name, op):
     out = proc.stdout.decode("utf-8", "replace").strip().splitlines()
     if proc.returncode != 0:
         raise Failed(f"{name}: skh-policy-check exit {proc.returncode}: " + (out[-1] if out else "no output"))
-    ops = []
+    found = False
     for line in text_lines(capture, name):
         try:
             rec = json.loads(line)
         except ValueError:
             continue
-        if isinstance(rec, dict):
-            ops.append((rec.get("op"), rec.get("exit")))
-    if (op, 0) not in ops:
+        if not isinstance(rec, dict) or rec.get("op") != op:
+            continue
+        if "exit" not in rec:
+            raise Failed(f"{name}: {op} record has no exit, expected the integer 0")
+        code = rec["exit"]
+        # A JSON integer only: bool is a subclass of int, and 0.0 == 0.
+        if type(code) is not int:
+            raise Failed(f"{name}: {op} record exit {json.dumps(code)} is a "
+                         f"{type(code).__name__}, expected the integer 0")
+        if code == 0:
+            found = True
+    if not found:
         raise Failed(f"{name}: no {op} record that exited 0")
     return f"{name} keeps the row and records {op}"
 
