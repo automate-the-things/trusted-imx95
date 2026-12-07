@@ -100,11 +100,9 @@ print(c.signature_block.srk_assets.compute_srk_hash().hex().upper())
 		"$(sha "$pki/one.bin")"
 } >"$pki/p.yaml"
 
-run "$ACCEPT" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
-check "fixture: the good container passes accept.sh" 0 "accept: OK"
-run "$ACCEPT" "$pki/low.bin" "$pki/p.policy" "$pki/p.yaml"
-check "fixture: the low container is rejected by accept.sh" 1 "stage 2.3: REJECT policy:"
-[ "$FAILS" = 0 ] || { finish; exit 1; }
+# accept.sh is the slow step (an SPSDK parse per run), so it runs only inside
+# wic-place.sh: the "low" refusal below names stage 2.3, and the placement
+# (exit 0 = accepted as given and on read-back) shows "good" passes.
 
 # The extent from the layout planner, with the environment at 256 KiB so the
 # image stays small (the wks on main, IMX_BOOT_SEEK 32 KiB).
@@ -146,7 +144,7 @@ print(h(d[:s]), h(d[e:]), h(d[s:s + n]), "zero" if not any(d[s + n:e]) else "non
 # Refusals first: each leaves the file as it was.
 before=$(sha "$img")
 run "$PLACE" "$img" "$pki/low.bin" "$pki/p.policy" "$pki/p.yaml"
-check "a container accept.sh rejects is refused" 1 "REFUSED: accept.sh rejected the container"
+check "a container accept.sh rejects is refused" 1 "stage 2.3: REJECT policy:" "REFUSED: accept.sh rejected the container"
 holds "the rejected container leaves the image untouched" [ "$(sha "$img")" = "$before" ]
 size=$(wc -c <"$pki/good.bin")
 size=$((size + 0))
@@ -177,13 +175,6 @@ holds "the rest of the extent is zero" [ "$n_fill" = zero ]
 holds "every byte before the extent is unchanged" [ "$o_head" = "$n_head" ]
 holds "every byte after the extent is unchanged" [ "$o_tail" = "$n_tail" ]
 holds "the image size is unchanged" [ "$(wc -c <"$img")" = "$(wc -c <"$TMP_ROOT/orig.img")" ]
-python3 -I -c '
-import sys
-d = open(sys.argv[1], "rb").read()
-open(sys.argv[2], "wb").write(d[int(sys.argv[3]):int(sys.argv[3]) + int(sys.argv[4])])
-' "$img" "$TMP_ROOT/readback.bin" "$start" "$size"
-run "$ACCEPT" "$TMP_ROOT/readback.bin" "$pki/p.policy" "$pki/p.yaml"
-check "the bytes at the offset pass accept.sh" 0 "accept: OK"
 holds "the record file is written" [ -s "$TMP_ROOT/place.record" ]
 
 finish

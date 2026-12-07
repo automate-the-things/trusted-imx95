@@ -10,7 +10,6 @@
 244 test/ahab_policy_test.sh spsdk
 217 test/code_review_vendor_test.sh
 162 test/ahab_accept_test.sh spsdk
-140 test/ahab_wic_place_test.sh spsdk
 133 test/boot_image_test.sh spsdk
 100 test/no_lifecycle?close_test.sh
 93 test/sm_build_test.sh
@@ -23,6 +22,7 @@
 39 test/ahab_sign_test.sh spsdk
 37 test/platform_image_xkmsd_test.sh
 37 test/xkms_board_tools_suite_test.sh
+35 test/ahab_wic_place_test.sh spsdk
 29 test/xkms_board_tools_build_test.sh
 24 test/sm_recipe_pins_check_test.sh
 20 test/xkms_board_tools_unseal_test.sh
