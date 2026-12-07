@@ -403,6 +403,29 @@ expect_line 'is not the pinned' check-bad-digest
 check "$LOCK" "$TMP/codes.txt" "$TMP/uboot.tar.gz"
 expect_rc 2 check-lock-digest
 
+# A table whose source commit is not the lock's stops before the archive is
+# read: the diff would be against the wrong source, so no DIFF line.
+check "$TMP/other-commit.lock" "$TMP/changed.txt" "$TMP/uboot.tar.gz"
+expect_rc 1 check-other-commit-stops
+expect_line "source commit $commit is not the lock's uboot_commit $(printf '%040d' 0)" check-other-commit-stops
+expect_no_line 'DIFF' check-other-commit-stops
+
+# make ele-event-codes-check with a cached archive whose SHA-256 is not the
+# pinned one names the cached file and the command that removes it; it does
+# not use the archive and does not fetch (a curl stand-in records any call).
+mkdir -p "$TMP/cache" "$TMP/bin"
+cached="$TMP/cache/uboot-imx-stale.tar.gz"
+printf 'not the pinned archive\n' >"$cached"
+printf '%s\n' '#!/bin/sh' "echo called >>'$TMP/curl.log'" 'exit 7' >"$TMP/bin/curl"
+chmod +x "$TMP/bin/curl"
+RC=0
+PATH="$TMP/bin:$PATH" ELE_UBOOT_ARCHIVE="$cached" \
+	make -C "$ROOT" --no-print-directory ele-event-codes-check >"$OUT" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ]; then fail "make-stale-cache: exit 0 on a stale cached archive"; fi
+expect_line "rm -f '$cached'" make-stale-cache
+expect_no_line 'SUMMARY ele-event-codes' make-stale-cache
+if [ -e "$TMP/curl.log" ]; then fail "make-stale-cache: fetched over the network"; fi
+
 # A source the parser does not understand fails closed.
 printf '%s\n' 'int main(void) { return 0; }' >"$TMP/empty.c"
 check "$TMP/src.lock" "$TMP/codes.txt" "$TMP/empty.c"
