@@ -239,10 +239,10 @@ static void test_absent(void)
 
 		CHECK(strcmp(d.root, "/") == 0, "default root is /");
 		CHECK(strstr(d.ele_timeout_count, HSD_READER_PLACEHOLDER_DIR) ==
-				      d.ele_timeout_count &&
-			      strstr(d.case_switch, HSD_READER_PLACEHOLDER_DIR) ==
-				      d.case_switch,
-		      "ELE stats and case switch defaults are placeholders");
+				      d.ele_timeout_count,
+		      "ELE stats defaults are placeholders");
+		CHECK(strcmp(d.case_switch, "run/hsd-a55/case-switch") == 0,
+		      "case switch default is the collector's file");
 		d.root = root;
 		CHECK(hsd_read_inputs(&d, &in, &B) == 0 &&
 			      all_status(HSD_READ_MISSING) && all_absent(&in),
@@ -369,6 +369,23 @@ static void test_case_switch(void)
 			      r.case_switch.value == cases[i].level &&
 			      r.case_switch.trust == HSD_TRUST_A55,
 		      cases[i].text);
+	}
+
+	/* The default configuration reads the level the collector writes. */
+	{
+		struct hsd_reader_config d = HSD_READER_CONFIG_DEFAULT;
+
+		d.root = root;
+		mkd("run/hsd-a55");
+		puts_("run/hsd-a55/case-switch", "0\n");
+		CHECK(record(&d, &r, text, sizeof(text)) >= 0, "default read");
+		CHECK(B.status[HSD_IN_CASE_SWITCH] == HSD_READ_OK &&
+			      r.case_switch.state == HSD_PRESENT &&
+			      r.case_switch.value == 0,
+		      "default path reads run/hsd-a55/case-switch");
+		CHECK(unlink(at("run/hsd-a55/case-switch")) == 0 &&
+			      rmdir(at("run/hsd-a55")) == 0,
+		      "default case switch file removed");
 	}
 	write_full_tree();
 }

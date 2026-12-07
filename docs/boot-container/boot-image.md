@@ -36,6 +36,30 @@ BI_SIGNER='type=proxy;...' BI_SRK_PUBKEYS='srk0.pub srk1.pub srk2.pub srk3.pub' 
 make boot-image-sign-test             # the test HSM on loopback, throwaway keys
 ```
 
+## The signed container in the platform image
+
+```sh
+make boot-image-place BI_WIC=<image file> BI_CONTAINER=<signed container> BI_POLICY=<policy file> [BI_MANIFEST=<manifest>]
+make ahab-wic-place-test              # the same on a small image file made at run time
+```
+
+`make boot-image-place` runs `scripts/ahab/wic-place.sh` on a built platform image file on the host. It
+refuses a block or character device and anything that is not a regular file, and it has no defaults. The
+place is the extent of the wks `u-boot` part as `scripts/platform-image-wic-layout.py plan` computes it
+without `--uboot-size`: from `IMX_BOOT_SEEK` up to the U-Boot environment
+([emmc-layout.md](../platform-image/emmc-layout.md), M1 and U1; `WP_WKS`, `WP_BOOT_SEEK`, `WP_ENV_OFFSET`
+and `WP_ENV_SIZE` override the wks and the three values). The script refuses, leaving the file untouched,
+a container that `accept.sh` rejects, one larger than the extent and an image that ends inside it. It then
+writes the container at the offset, zero-fills the rest of the extent, reads the extent back, checks the
+bytes and the zero fill, and runs `accept.sh` on the bytes read; if that fails, the old extent is written
+back. It prints, and writes to `<image file>.place` (`WP_RECORD`), the extent, the container's SHA-256
+and the image's SHA-256 before and after placement.
+
+Which digest is which: the digest **before** placement is the platform-image build output, the one its
+reproducibility checks record; placement changes nothing in the build. The **release** digest is taken
+**after** placement, of the image that carries the signed container, and is the one published for the
+image that is written to a device.
+
 ## Containers and order (default)
 
 `scripts/ahab/boot-image.yaml` writes three containers, V1, O1, O2, in this order: V1 signed with key 0 of
