@@ -1,0 +1,67 @@
+# secure-key-handling: board validation
+
+The steps that only the board can settle for this row, each with the command that is run, the file it writes into
+the capture directory and its class. The classes are those of the plan ([plan](../plans/380.md), "Board steps"). None
+of them is run by CI; `make skh-capture-check SKH_CAPTURE=<dir>` judges the capture on a host, with no enclave.
+
+Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4.5, cited by section only.
+
+## Before the steps
+
+- The capture directory holds only the files the steps below name. Any other file, a missing file of B1 or B2, or a
+  step captured in part fails the check.
+- `ele_client` is the host-built client of [client.md](client.md), copied to a tmpfs on the board and run from there.
+  Nothing is installed, and no step writes outside the tmpfs.
+- No step creates a key store, sets a fuse, writes the RPMB or changes the lifecycle.
+
+## Steps
+
+| Step | Command | File it writes | Class |
+|---|---|---|---|
+| B1 | `ls -l /dev/hsm0_ch0 > b1-node.txt` | `b1-node.txt` | read-only (listing and status commands) |
+| B1 | `systemctl show -p Id -p LoadState -p ActiveState -p SubState <daemon-unit> > b1-unit.txt` | `b1-unit.txt` | read-only (listing and status commands) |
+| B2 | `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > b2-challenge.hex`, then `ele_client --trace-fd 3 attest "$(cat b2-challenge.hex)" b2-info.bin b2-sig.bin 3> b2-trace.jsonl` | `b2-challenge.hex`, `b2-info.bin`, `b2-sig.bin`, `b2-trace.jsonl` | read-only; the binary is copied to a tmpfs and run from there, the two files are written there, nothing is installed |
+| B2 | `echo <version> > b2-response-version.txt` | `b2-response-version.txt` | read-only |
+| B3 | the all-zero request of `read_split`, written as one line `counter_split=<a>:<b>` or `counter_split=unconfigured` | `b3-split.txt` | owner question Q5: [client.md](client.md), "What is bound", takes it from the public source as a read; the firmware is not public |
+| B4 | `ele_client --trace-fd 3 --raw <store-id> <nonce-fd> sign <key-id> <msg-fd> > b4-sig.bin 3> b4-trace.jsonl` | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only if the owner approves Q6: a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe that is never installed; otherwise not run |
+| B5 | none | none | needs a configured counter split, which is a fuse write: owner question Q4, never a step here |
+
+**B1.** The enclave node exists under the name the access rule expects, with the owner, group and mode that
+`platform-image/recipes-security/enclave-access/` sets, and the library's daemon unit is loaded, active and running.
+`<daemon-unit>` is the unit of the library's storage daemon; its name is not confirmed (the client recipe marks the
+daemon's package `MISSING`), and the check accepts any service unit and records its name.
+
+**B2.** An attestation with a fresh 16-byte challenge and two output paths (RM00284 Rev. 4.5 §3.12). `<version>` is the
+attestation API version of the response, 2 or 3, as the operator reads it on the board; how it is read there is open
+([client.md](client.md#what-is-left-open)). The check makes the key-free checks of
+[evidence-bundle.md](../device-lifecycle/evidence-bundle.md#checks-a-verifier-makes): the challenge is 16 bytes and
+occurs exactly once in the signed region, the signature is 96 bytes, the response version is 2 or 3. The signature is
+not verified on the host. The trace must keep the row under `scripts/skh-policy-check.py` and hold an `attest` record
+that exited 0.
+
+**B3.** The counter split as the device reports it. The file is checked for its form only; the split itself is the
+`oem-key-provisioning` row's to judge. Without the file the check reports `SKIP`.
+
+**B4.** A signature from a key the enclave holds (RM00284 Rev. 4.5 §3.4): it is 64 bytes, and it is verified off the
+board against the key's public part, not by the capture check. The trace must keep the row and hold a `sign` record
+that exited 0. The key store and key it names exist only under the owner's answer to Q6. Without the files the check
+reports `SKIP`.
+
+**B5.** Whether the enclave acknowledges both flags for one update (RM00284 Rev. 4.5 §2.4.2). It is never run here.
+
+## The check
+
+`make skh-capture-check SKH_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when no check
+fails:
+
+| Check | Fails when |
+|---|---|
+| `files` | a file the steps do not name, a missing file of B1 or B2, B4 captured in part, an entry that is not a regular file |
+| `enclave-node` | another node name, not a character device, another owner, group or mode than the access rule, an access control list |
+| `daemon-unit` | no service unit, or not loaded, active and running |
+| `attestation` | a challenge that is not 16 bytes, a response version other than 2 or 3, a signature that is not 96 bytes, an empty or oversized signed region, the challenge not exactly once in it |
+| `trace` | a trace that `scripts/skh-policy-check.py` refuses, or no `attest` (B2) or `sign` (B4) record that exited 0 |
+| `counter-split` | B3 captured in another form (skipped without it) |
+| `signature` | a B4 signature that is not 64 bytes (skipped without it) |
+
+`test/skh_capture_check_test.sh` builds a passing capture at run time and one failing capture per rule.
