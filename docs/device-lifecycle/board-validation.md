@@ -1,0 +1,64 @@
+# device-lifecycle: board validation
+
+> **Status: PROPOSED, pending owner approval; no step has been run on the board** · Row: device-lifecycle · Issue: #25
+
+The steps that only the board can settle for this row, each with the command that is run, the file it writes into
+the capture directory and its class. The classes are those of the plan ([plan](../plans/25.md), "Board steps"). None
+of them is run by CI. D1 and D2 are the board steps of other rows and are judged by those rows' checks;
+`make device-lifecycle-capture-check DL_CAPTURE=<dir>` judges the capture of D3 on a host, with no board.
+
+Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4.5, cited by section only.
+
+## Before the steps
+
+- No step writes the TPM, the enclave's storage or the eMMC. The collector and the enclave client are copied to a
+  tmpfs on the board and run from there, and every file is written there; nothing is installed.
+- No step sets a fuse, changes the life cycle, writes the RPMB or an eMMC boot partition, reworks the board or arms
+  tamper detection, and no step creates an EK or a key store.
+- The image carries `tpm2-tools` through the opt-in collector recipe ([evidence-bundle.md](evidence-bundle.md#device-collector))
+  and is booted as the `ftpm` row boots its own board steps ([plan](../plans/378.md)).
+- The capture directory holds only the four files D3 names. A capture is never committed to this repository: it
+  carries the device's EK and the enclave's identifiers.
+
+## Steps
+
+| Step | Command | File it writes | Class |
+|---|---|---|---|
+| D1 | steps B1 and B2 of [secure-key-handling board validation](../secure-key-handling/board-validation.md) | that procedure's `b1-*` and `b2-*` files, in its own capture directory | read-only; the client runs from a tmpfs and writes there; a session only, no key store |
+| D2 | the `ftpm` row's own board steps ([ftpm](../ftpm/README.md)) | that row's capture files | the `ftpm` row's; this procedure creates no EK |
+| D3 | on the host, `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > d3-nonce.hex`, copied to the board's tmpfs | `d3-nonce.hex` | host only |
+| D3 | `ELE_ATTEST_CMD="<tmpfs>/ele_client attest" <tmpfs>/collect-evidence.sh --nonce "$(cat d3-nonce.hex)" --response-version <version> --ek-handle <handle> --ek-template <template> -o d3-bundle.json` | `d3-bundle.json` | RAM-only: the collector and the client run from a tmpfs and the bundle is written there; the TPM is only read (`tpm2_readpublic`) |
+| D3 | `printf 'response_version=%s\nek_handle=%s\nek_template=%s\n' <version> <handle> <template> > d3-args.txt` | `d3-args.txt` | RAM-only |
+| D3 | `tpm2_readpublic -c <handle> -f tss -o d3-ek.tss` | `d3-ek.tss` | read-only; the EK read a second time, at the same handle |
+
+**D1.** The enclave node, and `ele_client attest` with a fresh 16-byte challenge (RM00284 Rev. 4.5 §3.12). Judged by
+`make skh-capture-check`.
+
+**D2.** An EK is present at its handle and is the same after a reboot. The EK, its handle and its template are the
+`ftpm` row's and stay open there; judged by `make ftpm-capture-check`.
+
+**D3.** The collector, with `ELE_ATTEST_CMD` bound to the client and a nonce chosen on the host, writes a bundle from
+the real enclave and the real fTPM. `<handle>` is the persistent handle D2 found and `<template>` the name the `ftpm`
+row gives the EK template. `<version>` is the attestation API version of the response, 2 or 3, as the operator reads
+it on the board: the client does not report it, so the bundle carries what the operator passes. The four files are
+copied from the tmpfs to one capture directory on the host.
+
+## The check
+
+`make device-lifecycle-capture-check DL_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when
+no check fails. It makes the key-free checks of [evidence-bundle.md](evidence-bundle.md#checks-a-verifier-makes) and
+verifies no signature: it holds no root, and the verifier is go-xkms's endorse-01.
+
+| Check | Fails when |
+|---|---|
+| `files` | a file D3 does not name, a missing file, an entry that is not a regular file |
+| `bundle` | not one JSON object, a repeated key, another key set at any level, another `format`, `version` or `binding` than [evidence-bundle.md](evidence-bundle.md#fields), a response version other than the integer 2 or 3 or other than `d3-args.txt` passed, a byte field that is not unpadded base64url, a signature that is not 96 bytes, an empty signed region or one over 512 bytes |
+| `nonce` | `d3-nonce.hex` not 16 bytes of hex, a `verifier_nonce` other than it, the nonce not exactly once in the signed region |
+| `ek` | `ftpm_ek.public` not equal to `d3-ek.tss`, a size field other than the remaining length, a type other than RSA (0x0001) or ECC (0x0023), a handle in `d3-args.txt` outside 0x81000000 to 0x81FFFFFF, a template other than `d3-args.txt` passed |
+
+The bundle carries no handle: the check confirms that `d3-ek.tss`, read at the handle `d3-args.txt` names, is the
+EK of the bundle. A passing capture is no evidence that go-xkms accepts the bundle.
+
+`test/device_lifecycle_capture_check_test.sh` writes passing captures with the real collector against doubles of the
+enclave call and `tpm2_readpublic`, has the stand-in control plane's `endorse` accept each passing bundle, and checks
+one or more failing captures per rule.
