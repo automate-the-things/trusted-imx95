@@ -268,10 +268,19 @@ def write_cpio(tar, entries, dest):
         pad(f, total)
 
 
-def copy_file(src, dest):
-    with open(src, "rb") as a, open(dest, "wb") as b:
+def copy_file(out, name, dest, want):
+    """Copy OUT/name to dest and hash the bytes copied: they must be the ones SHA256SUMS lists.
+
+    A file that changed after check_sums() fails here, so the bundle carries
+    only what was checked.
+    """
+    h = hashlib.sha256()
+    with open(os.path.join(out, name), "rb") as a, open(dest, "wb") as b:
         for block in iter(lambda: a.read(CHUNK), b""):
+            h.update(block)
             b.write(block)
+    if h.hexdigest() != want:
+        raise Fail(f"{name}: changed after the SHA256SUMS check")
 
 
 def build(out, bundle, image):
@@ -287,10 +296,15 @@ def build(out, bundle, image):
     work = tempfile.mkdtemp(prefix=".ram-bundle.", dir=bundle)
     try:
         for name in BOOT_FILES:
-            copy_file(os.path.join(out, name), os.path.join(work, name))
-        with open_archive(os.path.join(out, archive)) as tar:
+            copy_file(out, name, os.path.join(work, name), sums[name])
+        # the archive is converted from a private copy hashed as it was made,
+        # so the initramfs holds the bytes SHA256SUMS lists
+        copy = os.path.join(work, archive)
+        copy_file(out, archive, copy, sums[archive])
+        with open_archive(copy) as tar:
             entries, notes = plan_members(tar)
             write_cpio(tar, entries, os.path.join(work, INITRAMFS))
+        os.unlink(copy)
         for line in notes:
             print(line)
         names = sorted(BOOT_FILES + (INITRAMFS,))
