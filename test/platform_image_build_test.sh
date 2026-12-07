@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks of scripts/platform-image-build.sh (provisional default,
-# pending the owner's answer on #14): a stub fetcher and a stub bitbake on
+# issue #14): a stub fetcher and a stub bitbake on
 # PATH, in a mktemp dir outside the clone. No network, no Yocto.
 set -euo pipefail
 # shellcheck source=test/lib.sh
@@ -495,7 +495,7 @@ rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools"
 check "no override: build ok again" 0 "OK, 10 artefacts"
 
-# The fTPM NV backend (owner ruling 1234) is one selection for this build and for
+# The fTPM NV backend (docs/ftpm/build.md) is one selection for this build and for
 # scripts/secure-world-build.sh. The stub bitbake sees the exported value only
 # when the script passes TRUSTED_IMX95_FTPM_NV through BB_ENV_PASSTHROUGH_ADDITIONS,
 # so a build that succeeds with rpmb or reefs exported shows the value reached

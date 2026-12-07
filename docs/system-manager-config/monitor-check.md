@@ -1,7 +1,6 @@
 # System Manager debug monitor: the offline build check
 
-Row: `system-manager-config` ([SPEC.md](../SPEC.md)). Issue #353. Builds on
-[monitor-console-survey.md](monitor-console-survey.md) section 4.2.
+Row: `system-manager-config` ([SPEC.md](../SPEC.md)). Issue #353.
 
 [`scripts/sm-monitor-check.py`](../../scripts/sm-monitor-check.py) reads the output of a System Manager (SM) build
 and says whether it carries the debug monitor that `sm_monitor_mode` in
@@ -28,7 +27,7 @@ truncated or has no `.symtab`). Long name lists stop at 20 names and then give a
 | `map-objects` | `m33_image.map` (GNU ld `-Map`) | Objects with a non-empty input section in a loaded output section, after "Linker script and memory map". `LOAD` lines, "Discarded input sections" and the `.debug*`, `.comment`, `.ARM.attributes`, `.stab` and `/DISCARD/` output sections do not count. Kinds: monitor `monitor.o`, `monitor_cmds.o`, `monitor_trdc.o`; gcov `gcov_dump.o`; test `test_*.o`, `wrap_*.o` | `FAIL` per kind found | `PASS` with the monitor objects; gcov and test objects `INFO` |
 | `elf-symbols` | `m33_image.elf` `.symtab` | Defined symbols (not undefined, not section or file symbols) with prefix `MONITOR_` (monitor), `GCOV_` (gcov), `__wrap_` or `TEST_` (test) | `FAIL` per kind found | `PASS` with the monitor symbols; gcov and test `INFO` |
 | `image-strings` | `m33_image.bin` | The monitor banner, the `M=2` key prompt, the command prompt `>$` and the monitor's dotted command names (`fuse.w`, `md.b`, `mm.w`, `cpu.w`, `trdc.raw` and the others in the command table), each counted only when NUL, whitespace or a file edge bounds it on both sides | `FAIL` when any is found | `PASS` with the strings found |
-| `mode-agreement` | the results above | Mode 0: `PASS` only when no input shows monitor or test code. Mode 1 or 2: `FAIL` when no input shows the monitor, `FAIL` when the inputs disagree (one shows it, another does not, both named), else `PASS` plus an `INFO` line that only `M=0` is a production setting (survey section 4.1) | as left | as left |
+| `mode-agreement` | the results above | Mode 0: `PASS` only when no input shows monitor or test code. Mode 1 or 2: `FAIL` when no input shows the monitor, `FAIL` when the inputs disagree (one shows it, another does not, both named), else `PASS` plus an `INFO` line that whether production takes `M=0` is open ([architecture.md](architecture.md), owner question 260) | as left | as left |
 
 What a pass proves: the files given were linked, or were written, with (mode 1 or 2) or without (mode 0) the
 monitor's objects, symbols and strings, and the inputs given agree with each other and with the lock.
@@ -45,7 +44,7 @@ What it does not prove:
 - That a stripped ELF is clean: without `.symtab` the check stops with exit 2 rather than pass.
 - That an empty input is clean: a zero-byte map, ELF or image, named or found under `--tree`, stops the check
   with exit 2 rather than pass.
-- The compile-line check of survey section 4.2 item 2 is **not done**. `scripts/sm-build.sh` does not pass `V=1`,
+- The compile-line check is **not done**. `scripts/sm-build.sh` does not pass `V=1`,
   so the build log has no compiler command lines to read. Items 3, 4 and 5 of that section are the three input
   checks here.
 - Section 4.2 item 6 (keeping the evidence with the release) is not done here.
@@ -84,9 +83,9 @@ the commit `sm.lock` pins. Line ranges are at that commit; no source is copied h
 
 `sm.lock` pins `sm_monitor_mode=2`, as NXP's BSP recipe passes it. With the lock's mode the check finds the
 monitor, so it passes and prints the `INFO` line. That pass records what the build is, not that it is fit for
-production. Questions 1 (the monitor mode for the product image) and 2 (how the build proves the
-monitor is gone) in [monitor-console-survey.md section 7](monitor-console-survey.md#7-questions-for-the-owner)
-stay open; this check is a tool for the answer to question 2, not the answer. With `--mode 0` the same build fails,
+production. The monitor mode of the product image (`M=0` or not) is open, owner question 260, and how the build
+proves the monitor is gone is open, owner question 261 ([owner-questions.md](../owner-questions.md)); this check is a tool for answering the second,
+not the answer. With `--mode 0` the same build fails,
 which is what a release build with the monitor left in would show.
 
 ## 4. How to run it
@@ -122,5 +121,5 @@ On 2026-12-01 `scripts/sm-build.sh` built the pinned SM twice (`M=2`, patches 00
 | `--tree <dir>/tree-1` (mode 2 from the lock) | exit 0, `SUMMARY sm-monitor: PASS`. Map: the three monitor objects, 31 `wrap_*.o` test objects, no `gcov_dump.o`. ELF: 28 `MONITOR_` symbols, 84 `__wrap_` symbols, no `GCOV_` or `TEST_` symbol. Image: all 37 monitor strings. The inputs agree; `INFO` line printed |
 | `--tree <dir>/tree-1 --mode 0` | exit 1, `SUMMARY sm-monitor: FAIL`: `FAIL` lines for the monitor and test objects, the monitor and test symbols and the monitor strings, then `FAIL mode-agreement: mode 0 but map-objects, elf-symbols, image-strings show monitor or test code` |
 
-So the pinned build carries the monitor and the test wrappers, as `M=2` makes it (survey section 3.1), and the map,
+So the pinned build carries the monitor and the test wrappers, as `M=2` makes it, and the map,
 ELF and image agree. The image is a build output only: not signed, not flashed.

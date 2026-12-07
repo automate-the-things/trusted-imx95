@@ -15,8 +15,8 @@ The machine-readable form is [`system-manager/power-domains.txt`](../../system-m
 after the grants checks ([build.md](build.md)), and fails the build when the map and the patched configuration
 disagree. `scripts/sm-pd-map-check.sh --print system-manager/power-domains.txt` prints it as a table.
 
-This page states facts only. What the Cortex-M7 does to the network on tamper is owner question 1 of
-[m7-resource-map-survey.md](m7-resource-map-survey.md), section 9, and is not decided here.
+This page states facts only. What the Cortex-M7 does to the network on tamper is an open owner question
+and is not decided here.
 
 ## Sources
 
@@ -124,8 +124,7 @@ the Cortex-M33 boots (Table 106, p. 624). With the slice off:
   - The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail rather than from a gated mix
     (Fig. 40, p. 398), so switching the slice off does not remove that supply.
   - The board's external Ethernet PHYs. They are board parts outside the SoC, with their own supplies and reset
-    lines. Those are not established here ([m7-resource-map-survey.md](m7-resource-map-survey.md), section 8,
-    item 2).
+    lines. Those are not established here.
 
 Who can switch it: in the patched configuration the slice belongs to AP-NS. The Cortex-M7 holds no grant on
 `PD_NETC`; `PD_M7` is the only power domain its list names. How software controls a slice (§19.3.4, p. 622;
@@ -170,8 +169,7 @@ same reviewed diff.
 Each numeric SCMI power-domain identifier equals the slice index above, for all 23 slices. At the commit
 `system-manager/sm.lock` pins, `devices/MIMX95/sm/dev_sm_power.h` lines 71-93 define `DEV_SM_PD_ANA` to
 `DEV_SM_PD_WAKEUP` as `PWR_MIX_SLICE_IDX_<x>`, and `devices/MIMX95/drivers/fsl_power.h` lines 55-77 define
-`PWR_MIX_SLICE_IDX_ANA` = 0 to `PWR_MIX_SLICE_IDX_WAKEUP` = 22 in the order of this page. This answers
-[m7-resource-map-survey.md](m7-resource-map-survey.md), section 8, item 3. The M7's one power-domain grant,
+`PWR_MIX_SLICE_IDX_ANA` = 0 to `PWR_MIX_SLICE_IDX_WAKEUP` = 22 in the order of this page. The M7's one power-domain grant,
 `PD_M7` = 17, is checked in every build against [`m7-scmi.txt`](../../system-manager/m7-scmi.txt)
 ([build.md](build.md), section 7c).
 

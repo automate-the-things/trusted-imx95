@@ -10,8 +10,8 @@
 #    image that does not carry the lock's monitor mode.
 # 2. The committed allowlist gives the M7 its SCMI agent, channels and mailbox,
 #    its core and its power domain, and no test grant.
-# 3. The row's documents hold as SPEC.md writes the row: the approval after the
-#    survey of #167, the power domains and PHYs of hsm-self-defence, and the
+# 3. The row's documents hold as SPEC.md writes the row: the approval that
+#    follows #167, the power domains and PHYs of hsm-self-defence, and the
 #    System Manager documentation listed as missing, IMX95RM Rev. 7 as held,
 #    and the power-domain map's page (what switching NETC off does and does
 #    not cut).
@@ -343,10 +343,10 @@ done
 
 expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
 	"NXP's System Manager runs on the Cortex-M33 and stays NXP's code"
-expect "architecture.md: approved after the survey of #167" holds "$ARCH" \
-	"approved after the survey of #167 (owner rulings 1243 and 1244) and follows that survey"
-expect "architecture.md: what the rulings leave open stays proposed" holds "$ARCH" \
-	"What rulings 1243 and 1244 do not decide stays proposed, pending owner approval"
+expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
+	"The configuration change is approved by the owner and follows the review of #167"
+expect "architecture.md: the M7 grant delta stays proposed" holds "$ARCH" \
+	"The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed, pending owner approval (#13)."
 expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
 	"its clocks, power and resources through SCMI"
 expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \
@@ -359,8 +359,8 @@ expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM Rev. 7
 expect "architecture.md: Missing points at the power-domain map" holds "$ARCH" \
 	"are now extracted into
   [power-domain-map.md](power-domain-map.md)"
-expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
-expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation |"
+expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual, Rev. 7 |"
+expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation, built from the pinned"
 
 # Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
@@ -384,13 +384,10 @@ for s in "**18 NETC**, \`PD_NETC\`, off." \
 	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail rather than from a gated mix
     (Fig. 40, p. 398)" \
 	"Its individual reset, IRST_0, belongs to the NETC slice (Table 97, p. 615)" \
-	"owner question 1 of
-[m7-resource-map-survey.md](m7-resource-map-survey.md), section 9, and is not decided here"; do
+	"is an open owner question
+and is not decided here"; do
 	expect "power-domain-map.md says: ${s:0:60}" holds "$PDMAP" "$s"
 done
-expect "m7-resource-map-survey.md: section 9 points at the power-domain map" holds \
-	"$ROOT/docs/system-manager-config/m7-resource-map-survey.md" "NETC's power domain is now recorded in
-   [power-domain-map.md](power-domain-map.md)"
 # Negative: a page that drops the VDD_ETH fact fails the check.
 body=$(<"$PDMAP")
 printf '%s\n' "${body//VDD_ETH rail/rail}" >"$TMP_ROOT/pdmap.md"

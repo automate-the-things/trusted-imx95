@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Report the fault reactions, watchdog owners and safety types of a System
-Manager board configuration against the fault-recovery survey (offline).
+Manager board configuration against the closing values (offline).
 
 Usage: sm-fault-posture-check.py [--lock FILE] [--strict] CONFIG
 
 Reads one imx-sm configtool file (for example the patched
 configs/other/mx95frdm-pro.cfg) and prints, item by item, whether it stands
-at the value docs/system-manager-config/fault-recovery-survey.md section 7
-reads as the secure setting:
+at the closing value of docs/system-manager-config/architecture.md (Fault
+reactions) and owner questions 241, 242 and 272 in docs/owner-questions.md:
 
-  CLOSED|OPEN|UNKNOWN|INFO <item> got=<value> want=<value> (<file>:<line>; fault-recovery-survey §<n>)
+  CLOSED|OPEN|UNKNOWN|INFO <item> got=<value> want=<value> (<file>:<line>; <citation>)
 
 then a SUMMARY line. Report only: it writes nothing and fetches nothing.
 It reads the file the way the configtool does (configs/configtool.pl
@@ -67,42 +67,46 @@ LM_REACTIONS = ("lm_reset", "lm_shutdown")
 DEFAULT_SAFE = "nseenv"
 SEENV = "seenv"
 
-SURVEY = "fault-recovery-survey"
+ARCH = "architecture.md Fault reactions"
+Q_M7 = f"{ARCH}, owner question 241"
+Q_SYSTEM = f"{ARCH}, owner question 272"
+Q_AP_WDOG = "owner question 242"
 
-# The items, one row each: (item, closing reactions, survey section, reason).
-# The closing values are the survey's (fault-recovery-survey.md section 7 and
-# the section 10 questions); an item the survey gives no closing value is
-# INFO and is not listed here.
+# The items, one row each: (item, closing reactions, citation, reason).
+# The closing values are those of docs/system-manager-config/architecture.md
+# (Fault reactions) and owner questions 241, 242 and 272 in
+# docs/owner-questions.md; an item with no closing value is INFO and is not
+# listed here.
 M7_ITEMS = (
-    ("FAULT_M7_LOCKUP", SYSTEM_REACTIONS, "§7, §10 Q1",
+    ("FAULT_M7_LOCKUP", SYSTEM_REACTIONS, Q_M7,
      "an M7-only reaction leaves the A55 running with no tamper responder"),
-    ("FAULT_M7_RESET", SYSTEM_REACTIONS, "§7, §10 Q1",
+    ("FAULT_M7_RESET", SYSTEM_REACTIONS, Q_M7,
      "an M7-only reaction leaves the A55 running with no tamper responder"),
-    ("FAULT_WDOG5", SYSTEM_REACTIONS, "§7, §10 Q1",
+    ("FAULT_WDOG5", SYSTEM_REACTIONS, Q_M7,
      "an M7-only reaction leaves the A55 running with no tamper responder"),
-    ("FAULT_SW1", SYSTEM_REACTIONS, "§7, §10 Q1",
+    ("FAULT_SW1", SYSTEM_REACTIONS, Q_M7,
      "any reaction that targets only the M7 LM is rejected"),
 )
 SYSTEM_ITEMS = (
-    ("FAULT_DRAM", ("sys_reset",), "§5.3, §7",
+    ("FAULT_DRAM", ("sys_reset",), Q_SYSTEM,
      "an LM-level reset cannot clean up a shared memory fault"),
-    ("FAULT_MAIN_NOC", ("sys_reset",), "§5.3, §7",
+    ("FAULT_MAIN_NOC", ("sys_reset",), Q_SYSTEM,
      "an LM-level reset cannot clean up a shared bus fault"),
-    ("FAULT_MEGA_NOC", ("sys_reset",), "§5.3, §7",
+    ("FAULT_MEGA_NOC", ("sys_reset",), Q_SYSTEM,
      "an LM-level reset cannot clean up a shared bus fault"),
-    ("FAULT_CENTRAL_NOC", ("sys_reset",), "§5.3, §7",
+    ("FAULT_CENTRAL_NOC", ("sys_reset",), Q_SYSTEM,
      "an LM-level reset cannot clean up a shared bus fault"),
 )
 AP_WDOG_ITEMS = (
-    ("FAULT_WDOG3", "§7, §10 Q2",
+    ("FAULT_WDOG3", Q_AP_WDOG,
      "an A55 watchdog timeout resets the AP LM; the M7 keeps running"),
-    ("FAULT_WDOG4", "§7, §10 Q2",
+    ("FAULT_WDOG4", Q_AP_WDOG,
      "an A55 watchdog timeout resets the AP LM; the M7 keeps running"),
 )
-SEENV_ITEM = ("S-EENV", "§3, §7",
+SEENV_ITEM = ("S-EENV", ARCH,
               "only the M7 receives and clears fusa faults")
-WDOG_OWNER_SECTION = "§4"
-OTHER_FAULT_SECTION = "§5.3"
+WDOG_OWNER_SECTION = ARCH
+OTHER_FAULT_SECTION = ARCH
 M7_LM_NAME = "M7"
 AP_LM_NAME = "AP"
 
@@ -409,7 +413,7 @@ class Report:
         where = f"{self.path}:{line}" if line else f"{self.path}: line absent"
         self.counts[verdict] += 1
         self.lines.append(
-            f"{verdict} {item} got={got} want={want} ({where}; {SURVEY} {section})")
+            f"{verdict} {item} got={got} want={want} ({where}; {section})")
 
 
 def target_of(fault, lms):
@@ -544,7 +548,8 @@ def main(argv):
         prog="sm-fault-posture-check.py",
         description="Report the fault reactions, watchdog owners and safety types of "
         "an imx-sm board configuration against "
-        "docs/system-manager-config/fault-recovery-survey.md (report only, offline).")
+        "docs/system-manager-config/architecture.md (Fault reactions) and owner questions "
+        "241, 242 and 272 (report only, offline).")
     ap.add_argument("config", help="the configtool .cfg file to read")
     ap.add_argument("--lock", help="sm.lock to read sm_commit and sm_config from "
                     "(default: system-manager/sm.lock in this repository)")

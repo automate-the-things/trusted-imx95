@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/uboot-posture-check.py: the closed-device posture of a U-Boot build
-# (docs/boot-container/uboot-auth-survey.md §5.1-5.3), reported from its
+# (docs/boot-container/architecture.md, Product U-Boot), reported from its
 # configuration and default environment. Every fixture is written here, into
 # the suite's temp dir; none is committed. U-Boot's ${var} references are
 # fixture text, kept unexpanded in single quotes.

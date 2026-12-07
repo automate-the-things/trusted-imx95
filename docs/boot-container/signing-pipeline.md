@@ -1,8 +1,7 @@
 # Boot-container signing pipeline (test PKI)
 
 Status: host-side pipeline for issue #9, in the `boot-container` row of
-[docs/SPEC.md](../SPEC.md). It follows the owner's decision in
-[signing-tool-options.md](signing-tool-options.md): SPSDK 3.14.0, ECDSA P-384, i.MX 95 B0
+[docs/SPEC.md](../SPEC.md). Signing tool, the owner's decision: SPSDK 3.14.0, ECDSA P-384, i.MX 95 B0
 (SPSDK family `mimx9596`, revision `b0`).
 
 `make ahab-sign-test` builds one AHAB OEM container around a random test payload, signs it with a
@@ -64,23 +63,18 @@ load and entry address match the yaml, and that a flipped payload byte is reject
 
 | Field | Value | Source |
 |---|---|---|
-| `core_id` | `cortex-m7-1` | [m7-load-path-survey.md](m7-load-path-survey.md) §3 (the `-m7` image entry); the only M7 name SPSDK 3.14.0 accepts for `mimx9596` |
-| `load_address` | `0x0` | survey §3 and §5, TCM row: the M7's own view of its TCM (first address of mkimage's `-m7`) |
-| `entry_point` | `0x303C0000` | survey §3: the TCM seen from the system bus (second address of `-m7`) |
-| `image_type` | `executable` | survey §8 (`m7_image.bin` is firmware the core runs) |
+| `core_id` | `cortex-m7-1` | the only M7 name SPSDK 3.14.0 accepts for `mimx9596` |
+| `load_address` | `0x0` | the M7's own view of its TCM (`m7-container.yaml`) |
+| `entry_point` | `0x303C0000` | the TCM seen from the system bus (`m7-container.yaml`) |
+| `image_type` | `executable` | `m7_image.bin` is firmware the core runs |
 | `hash_type` | `sha384` | the test PKI's P-384 (this page) |
 
 The TCM lies in the M7MIX ranges the System Manager grants the M7
-([system-manager-config/build.md](../system-manager-config/build.md) §5). The DDR window
-(`0x80000000`, survey §5) is not used: the survey's owner question 10.1 (TCM or DDR) is open.
+([system-manager-config/build.md](../system-manager-config/build.md) §5). Whether the M7 image runs from TCM or DDR is open, a question for the owner; this container uses the TCM.
 
-Now known from IMX95RM Rev. 7: the AHAB core ids (0x1 Cortex-M33, 0x2 Cortex-A55, 0xB Cortex-M7) and
-image types (0x3 executable, 0x4 data, 0x5 OEI, 0x6 ELE firmware) behind SPSDK's names (§13.5, pp. 286-293,
-Tables 47-51; U1); the TCM default of 256 KB ITCM plus 256 KB DTCM and its `M7_CFG` options (§3.2 Table 13,
-pp. 63-64; §32.5.1.42, pp. 1111-1112; U2). Stays MISSING, never guessed: which of the two addresses the ROM or
-ELE treats as load and which as entry (U1; not settled by the facts read from IMX95RM Rev. 7); the container
-version, `fuse_version` and SRK hash fuse values for a real device (U3, as above; the fuse words need the
-i.MX 95 Security Reference Manual, not yet available).
+The AHAB core ids and image types behind SPSDK's names are defined in IMX95RM Rev. 7 §13.5, and the TCM
+configuration in §3.2 and §32.5. Left open: which of the two addresses the ROM or the enclave treats as load
+and which as entry, and the container version, `fuse_version` and SRK hash fuse values for a real device.
 
 ## HSM custody test
 
@@ -122,13 +116,13 @@ names those steps (`test/integration/make_targets_test.sh`).
 scripts/ahab/policy-check.sh <container.bin> <policy file> [<manifest>]
 ```
 
-This is the host side of cases C2, C3 and C4 of
-[secure-boot-test-plan.md](secure-boot-test-plan.md) (§4, §5, §7 item 2). It parses the container
+This is the host side of the tamper cases that depend on the device's fuses: a container signed by a
+wrong SRK table (C2), by a revoked key (C3) or with a lower anti-rollback version (C4). It parses the container
 with `nxpimage ahab parse` (pinned SPSDK) and fails unless the container's SRK table hash,
 `used_srk_id`, `srk_revoke_mask` and `fuse_version` agree with the policy file. It prints one
 `policy: <field> OK` or `policy: <field> MISMATCH (container X, policy Y)` line per field, then
 `policy: OK` (exit 0) or `policy: FAILED` (exit 1). A missing, empty or unreadable policy file, a
-missing field in either input, or a container that does not parse FAILS; nothing is skipped. Every container in the input is checked against the policy (not only the first), as the test plan's "each container" requires. Every SRK table hash SPSDK writes (one file per distinct table; one in all when the containers share a table) must equal the policy's single SRK hash, and at least one must exist. It
+missing field in either input, or a container that does not parse FAILS; nothing is skipped. Every container in the input is checked against the policy (not only the first). Every SRK table hash SPSDK writes (one file per distinct table; one in all when the containers share a table) must equal the policy's single SRK hash, and at least one must exist. It
 touches no board, fuse or key, and deletes the `.bcf` files unread.
 
 The policy file is plain `KEY=VALUE` lines, parsed by the script and never sourced. `#` comments and
@@ -163,20 +157,14 @@ the SRK table hash as `ahab_oem0_srk0_hash.txt` in the same output directory (th
 
 - Each OEM image entry in the manifest carries `core_id`, `image_type`, `sha256` (of the image bytes the container header references, as SPSDK parses offset and size; 64 hex), `load_address` (`0x` hex string) and, optionally, `entry_point`. A substituted payload, a relocated image or a different entry point FAILS; a missing, empty or malformed field FAILS. Quote addresses in YAML (an unquoted number is rejected).
 - The vendor (nxp) record is mandatory and exact: SRK table hash, used SRK id, revoke mask, `NXP_FUSE_VERSION` and `NXP_SW_VERSION` must all be present and equal the container's own values; absent keys fail closed.
-- The manifest values and the nxp pins are recorded independently of the build, in the release policy file (or the environment), never in the repository: the committed manifest holds `policy:<KEY>` references only. Provisional default, pending the owner's decision on #12.
+- The manifest values and the nxp pins are recorded independently of the build, in the release policy file (or the environment), never in the repository: the committed manifest holds `policy:<KEY>` references only (provisional, pending the owner's decision on #12).
 
-No policy values are committed. IMX95RM Rev. 7 gives the field widths (8-bit fuse version, 16-bit SW
-version, SHA-512 SRK hashes; §13.5 Tables 47/48, pp. 288-289, p. 295); the real values need the i.MX 95
-Security Reference Manual (not yet available) and `oem-key-provisioning`: they stay MISSING (test plan §9 Q3).
-`test/ahab_policy_test.sh` (`make ahab-policy-test`, also in `make test`) writes a policy file from
-a test-PKI container's own parsed values in a temp directory, and checks the passing and each
-failing case.
+No policy values are committed. The field widths are defined in IMX95RM Rev. 7 §13.5; the real values
+come from `oem-key-provisioning` and stay MISSING. `test/ahab_policy_test.sh` (`make ahab-policy-test`,
+also in `make test`) writes a policy file from a test-PKI container's own parsed values in a temp
+directory, and checks the passing and each failing case.
 
-This is a proposal, pending the owner's approval of where the real policy file lives (recommendation
-(a) of test plan §9 Q3: a reviewed policy file, whose absence fails the check). SPEC and the test
-plan stay the owner's.
-
-## MISSING
+The real policy file is a reviewed file kept apart from the build that produces the image, and its absence fails the check (provisional, pending the owner's approval of where the real policy file lives). SPEC and the test plan stay the owner's.
 
 ## Tamper matrix
 
@@ -186,8 +174,8 @@ make ahab-tamper-test
 
 `test/ahab_tamper_test.sh` (also in `make test`) builds one M7 test-PKI container in a temp
 directory, writes a tampered copy per case and runs `scripts/ahab/sign-test.sh verify`
-(`nxpimage ahab verify`, SPSDK 3.14.0) on it. It covers C2b, C5b and C6 of
-[secure-boot-test-plan.md](secure-boot-test-plan.md) (§4, §7 item 1); C1 and a payload byte are in
+(`nxpimage ahab verify`, SPSDK 3.14.0) on it. It covers an SRK index that does not match the signing key (C2b), an image hash changed without
+re-signing (C5b) and a truncated container (C6); a bad signature (C1) and a payload byte are in
 `test/ahab_sign_test.sh`. Offsets are derived from the container: the signature block offset is the
 u16 at byte 12, the SRK table array starts 16 bytes after it, the image entry's hash is found by
 searching the entry for the `sha384sum` of the payload. Nothing is committed: no key, container or
@@ -204,11 +192,13 @@ policy.
 | SRK table | one byte of the SRK table | rejected |
 
 Not detected by verify: none observed in these cases. A rejection says only that verify failed, not
-which check caught it. Verify checks the container against its own SRK table, so it does not stand in
+which check caught it, so these cases do not show that verify checks the signature cryptographically.
+Release acceptance needs fixtures N4 and N5 rejected as signature failures at stage 2.1
+([architecture.md](architecture.md#negative-fixtures)). Verify checks the container against its own SRK table, so it does not stand in
 for the fuse and policy checks (`scripts/ahab/policy-check.sh`).
 
+## MISSING
+
 - The container's anti-rollback `fuse_version` and header version for a real device, and a real
-  device's SRK hash fuse values. IMX95RM Rev. 7 gives the header version (0x2) and the field widths
-  (§13.5, pp. 286-293); the fuse words need the i.MX 95 Security Reference Manual, not yet available.
-  See the comments in `container.yaml`.
+  device's SRK hash fuse values (IMX95RM Rev. 7 §13.5). See the comments in `container.yaml`.
 - HSM signing (go-xkms custody) and the CST cross-check are out of scope here.

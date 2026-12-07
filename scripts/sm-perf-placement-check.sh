@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # sm-perf-placement-check.sh <built tree>   test where a PERF_M7 PRIV line must go
 #
-# docs/system-manager-config/scmi-permissions-survey.md section 8.2 item 7: in
+# docs/system-manager-config/build.md section 5 (the PERF_M7 row): in
 # the M7 LM (LMn name="M7") an explicit `PERF_M7  PRIV` line in the API list does
 # not lower the grant of `M7P  OWNER`; only one after it does. This script
 # generates the SCMI table for two scratch variants of the tree's patched
