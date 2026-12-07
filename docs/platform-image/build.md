@@ -372,6 +372,31 @@ A consumer runs it before AHAB signing or provisioning. It has passed on real
 build outputs, the production and the debug image and both `--repro` outputs.
 Its stub test is `test/platform_image_verify_test.sh`.
 
+### All checkers on one output directory
+
+`make platform-image-audit OUT=<dir>` (`scripts/platform-image-audit.sh OUT`)
+runs, on the output directory of `make platform-image`, the commands
+[the real-build checks](real-build-checks.md) record, in one place:
+
+1. `scripts/platform-image-verify.sh OUT`.
+2. For each target in `build-info.txt` `targets=`, the rootfs audit of its
+   `.tar` (`--profile production` for `trusted-imx95-image`, `--profile debug`
+   for `trusted-imx95-image-debug`, `--repo` this checkout), then the wic
+   layout `check` of its `.wic` against
+   `platform-image/files/wic/trusted-imx95.wks.in` with
+   `--var IMX_BOOT_SEEK=32 --env-offset 0x700000 --env-size 0x4000` and
+   `--uboot-size` the size of `OUT/imx-boot.tagged`. A compressed `.wic` is
+   decompressed to a temporary file (`mktemp`, outside the checkout) that is
+   removed on exit.
+3. `scripts/platform-image-sbom-check.py --out OUT`, every target.
+
+Every checker runs even after one fails. A missing input (no rootfs archive,
+no `.wic`, no `imx-boot.tagged`, no `targets=`) is a `FAIL` line, never a skip.
+Each checker's output is followed by `PASS <checker>` or
+`FAIL <checker>: exit <n>`; the last line is
+`SUMMARY platform-image-audit: PASS` (exit 0) or `FAIL` (exit 1); a usage error
+exits 2. Its test is `test/platform_image_audit_test.sh`.
+
 ## Operator procedure (provisional)
 
 The owner accepted the NXP EULA on 2026-11-24 and the conf template sets `ACCEPT_FSL_EULA`; no step below sets it.
@@ -384,6 +409,8 @@ The owner accepted the NXP EULA on 2026-11-24 and the conf template sets `ACCEPT
 4. `make platform-image-verify OUT=.platform-image/out`: the pins, the SBOMs and
    the production manifest check (see "Checking an output directory"). Add
    `ALLOW_DIRTY=1` only if `platform_image_dirty=yes` is expected, and say so.
+   Then `make platform-image-audit OUT=.platform-image/out`: every checker on
+   the same directory (see "All checkers on one output directory").
 5. Keep `SHA256SUMS`, `build-info.txt` and the compare and verify output with
    the published directory, and every failure with its task and message.
 
