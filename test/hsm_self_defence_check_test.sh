@@ -141,6 +141,26 @@ printf 'SRC_URI += "file://hsm-self-defence/a55/tamper_event.c"\n' >"$b/platform
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: a bbappend adding an A55 source fails" 1 "$MSG" "named by platform-image/meta/recipes/x.bbappend"
 
+# A systemd unit, a BitBake class and a BitBake configuration file are build
+# files too: each one naming a refused part fails.
+b=$(fixture service)
+mkdir -p "$b/platform-image/meta/recipes/files"
+printf 'ExecStart=/usr/bin/tamper_event\n' >"$b/platform-image/meta/recipes/files/x.service"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .service naming tamper_event fails" 1 "$MSG" "named by platform-image/meta/recipes/files/x.service"
+
+b=$(fixture bbclass)
+mkdir -p "$b/platform-image/meta/classes"
+printf 'DEPENDS += "quarantine"\n' >"$b/platform-image/meta/classes/x.bbclass"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .bbclass naming quarantine fails" 1 "$MSG" "named by platform-image/meta/classes/x.bbclass"
+
+b=$(fixture conf)
+mkdir -p "$b/platform-image/meta/conf"
+printf 'HSD_SRC = "hsm-self-defence/m7/handler.c"\n' >"$b/platform-image/meta/conf/x.conf"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .conf naming a blocked path fails" 1 "$MSG" "named by platform-image/meta/conf/x.conf"
+
 # An include operand is expanded from the literal variables set before it; one
 # still holding a Make expression fails closed.
 b=$(fixture incvar)
