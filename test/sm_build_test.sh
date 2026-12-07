@@ -23,7 +23,9 @@ tc_sha=$(sha256sum "$TMP_ROOT/tc.tar.xz" | cut -d' ' -f1)
 # the compiler, M and SOURCE_DATE_EPOCH; FAKE_NONDET adds the tree's path,
 # FAKE_FAIL fails the build. `make all` also writes an m33_image.map that
 # links monitor.o, and puts the monitor's banner in the image, when M is not
-# 0; FAKE_MONITOR=0 or 1 overrides M for that. `make cfg` also writes a synthetic
+# 0; FAKE_MONITOR=0 or 1 overrides M for that. It writes an m33_image.elf whose
+# symbol table defines MONITOR_Cmd in the same case; FAKE_NOMAP=1 and
+# FAKE_NOELF=1 leave out the map and the ELF. `make cfg` also writes a synthetic
 # config_scmi.h (written here, not NXP's): FAKE_PERF picks the fixture
 # configs/other/perf-<FAKE_PERF>.h (default "good"); FAKE_PERF=missing writes none.
 repo="$TMP_ROOT/imx-sm"
@@ -50,6 +52,33 @@ printf 'BOARD ?= fakeboard\ninclude ./devices/FAKE/sm/Makefile\n' >"$repo/config
 printf '#define DEV_SM_PERF_M7  PERF_IDX_M7\n' >"$repo/devices/FAKE/sm/dev_sm_perf.h"
 printf '#define PERF_IDX_M7  3U\n' >"$repo/devices/FAKE/drivers/fsl_perf.h"
 printf '#define BRD_SM_NONE  0U\n' >"$repo/boards/fakeboard/sm/brd_sm_fake.h"
+# The two ELFs `make all` copies: an ELF32 with one .symtab, as
+# scripts/sm-monitor-check.py reads it (test/sm_monitor_check_test.sh, mkelf).
+python3 -I - "$repo/configs/other" <<'EOF'
+import struct
+import sys
+
+def elf(out, syms):
+    strtab, ents = b"\0", [b"\0" * 16]
+    for s in syms:
+        ents.append(struct.pack("<IIIBBH", len(strtab), 0x1FFC1000, 4, 0x12, 0, 1))
+        strtab += s.encode() + b"\0"
+    symtab = b"".join(ents)
+    sym_off = 52 + len(strtab)
+    sym_off += (-sym_off) % 4
+    shoff = sym_off + len(symtab)
+    heads = [(0,) * 10, (0, 2, 0, 0, sym_off, len(symtab), 2, 1, 4, 16),
+             (0, 3, 0, 0, 52, len(strtab), 0, 0, 1, 0)]
+    body = b"\x7fELF\x01\x01\x01" + b"\0" * 9
+    body += struct.pack("<HHIIIIIHHHHHH", 2, 40, 1, 0, 0, shoff, 0, 52, 0, 0, 40, 3, 0) + strtab
+    body += b"\0" * (sym_off - len(body)) + symtab
+    body += b"".join(struct.pack("<10I", *h) for h in heads)
+    with open(out, "wb") as fh:
+        fh.write(body)
+
+elf(sys.argv[1] + "/fake-mon.elf", ["main", "MONITOR_Cmd"])
+elf(sys.argv[1] + "/fake-clean.elf", ["main", "BRD_SM_Init"])
+EOF
 # shellcheck disable=SC2016 # make's $(...), not the shell's
 printf '%s\n' 'cfg:' \
 	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h' \
@@ -59,7 +88,8 @@ printf '%s\n' 'cfg:' \
 	'	[ -z "$(FAKE_FAIL)" ]' \
 	'	mkdir -p build/$(config)' \
 	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); date +%FT%T; [ -z "$(FAKE_NONDET)" ] || pwd; [ "$(MON)" = 0 ] || echo "*** SM Debug Monitor ***"; } >build/$(config)/m33_image.bin' \
-	'	{ printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
+	'	[ -n "$(FAKE_NOMAP)" ] || { printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
+	'	[ -n "$(FAKE_NOELF)" ] || cp configs/other/fake-$(if $(filter 0,$(MON)),clean,mon).elf build/$(config)/m33_image.elf' \
 	'MON = $(or $(FAKE_MONITOR),$(M))' \
 	>"$repo/Makefile"
 g() { git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
@@ -210,6 +240,14 @@ expect "monitor: a failed check writes no manifest" [ ! -e "$TMP_ROOT/out6/sm-ma
 lock
 run env SM_OUT="$TMP_ROOT/out6" FAKE_MONITOR=0 bash "$sm" "$TMP_ROOT/lock"
 check "monitor: a lock at mode 2 over a build without the monitor fails" nonzero "FAIL mode-agreement: mode 2 but no input shows the monitor" "build 1 fails scripts/sm-monitor-check.py"
+# The map and the ELF are required: without them the monitor check would rest
+# on the image's strings alone.
+run env SM_OUT="$TMP_ROOT/out-nomap" FAKE_NOMAP=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a build that writes no m33_image.map fails" nonzero "build 1 made no build/fakepro/m33_image.map"
+expect "monitor: a build without a map writes no manifest" [ ! -e "$TMP_ROOT/out-nomap/sm-manifest.txt" ]
+run env SM_OUT="$TMP_ROOT/out-noelf" FAKE_NOELF=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a build that writes no m33_image.elf fails" nonzero "build 1 made no build/fakepro/m33_image.elf"
+expect "monitor: a build without an ELF writes no manifest" [ ! -e "$TMP_ROOT/out-noelf/sm-manifest.txt" ]
 # The line outside the M7 record (header present, line only in the other agent).
 printf '/* SCMI AGENT0 Config (M7) */\n#define A0 \\\n    { \\\n    }\n/* SCMI AGENT1 Config (AP-NS) */\n    .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL, \\\n' >"$TMP_ROOT/outside.h"
 run "$ROOT/scripts/sm-perf-check.sh" "$TMP_ROOT/outside.h"
