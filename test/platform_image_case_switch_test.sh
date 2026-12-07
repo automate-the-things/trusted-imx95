@@ -2,8 +2,10 @@
 # Offline checks of the case-open switch overlay source and its note (issue
 # #307, part of #26 and #283): the overlay parses, muxes one free J15 pad to a
 # GPIO input with the pull-up, names the line case-open, agrees with
-# docs/hsm-self-defence/case-switch.md, names nothing it may not, and no
-# BitBake file builds it. No network; dtc only when it is on PATH.
+# docs/hsm-self-defence/case-switch.md, names nothing it may not, and the
+# kernel append builds the second device tree only when the variable is set
+# (TRUSTED_IMX95_CASE_SWITCH = "1", #26 slice 13); no other BitBake file names
+# it. No network; dtc only when it is on PATH.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -35,6 +37,18 @@ PINFUNC_NAME=IMX95_PAD_GPIO_IO24__GPIO2_IO_BIT24
 PINFUNC_VALUE="0x0070 0x0274 0x0000 0x00 0x00"
 # Words the overlay may not hold, in any case.
 FORBIDDEN=(tamper bbsm ocotp fuse rpmb snvs gpio-hog)
+# The kernel append (relative to platform-image/), the one BitBake file that may
+# name the overlay, and the second device tree it builds from it (#26 slice 13).
+KAPPEND_REL=recipes-kernel/linux/linux-imx_%.bbappend
+DTB_NAME=imx95-19x19-frdm-pro-case-switch.dtb
+SWITCH_VAR=TRUSTED_IMX95_CASE_SWITCH
+# The guard every assignment naming the overlay goes through, the task that
+# places it in the kernel tree, and the line that adds that task.
+GUARD="oe.utils.conditional('$SWITCH_VAR', '1', "
+TASK=do_case_switch_dts
+TASK_GUARD="if d.getVar('$SWITCH_VAR') == '1':"
+# The kernel's overlay rule: the board device tree with the overlay applied.
+COMPOSITE="${DTB_NAME%.dtb}-dtbs := imx95-19x19-frdm-pro.dtb ${DTSO_NAME%.dtso}.dtbo"
 
 # in_list WORD LIST...: WORD is one of LIST.
 in_list() {
@@ -100,6 +114,73 @@ structure() {
 	[ "$incells" -eq 0 ] || echo "structure: a cell list never closes"
 	flat=${body//[[:space:]]/}
 	[[ $flat != *"}"[!\;]* && $flat != *"}" ]] || echo "structure: a node is not closed with };"
+}
+
+# build_check PIROOT: prints a reason per way the BitBake files under PIROOT
+# build the overlay other than through the kernel append, guarded by SWITCH_VAR
+# being "1": no other file names it, no file sets the variable to 1, and every
+# line of the append that names it, or adds the task that places it, is guarded.
+build_check() {
+	local piroot=$1 f rel txt line t prev="" n=0 intask=0 src=0 kdt=0 comp=0 added=0
+	local stem=${DTSO_NAME%.dtso} dstem=${DTB_NAME%.dtb} tname=${TASK#do_}
+	while IFS= read -r -d '' f; do
+		rel=${f#"$piroot"/}
+		txt=$(<"$f")
+		while IFS= read -r line; do
+			t=${line#"${line%%[![:space:]]*}"}
+			[[ $t =~ ^$SWITCH_VAR[[:space:]]*(=|\?=|\?\?=|:=)[[:space:]]*\"1\" ]] &&
+				echo "$rel sets $SWITCH_VAR to 1: the default is unset"
+		done <<<"$txt"
+		[ "$rel" = "$KAPPEND_REL" ] && continue
+		[[ $txt == *"$stem"* || $txt == *"$dstem"* ]] &&
+			echo "named by $rel: only the kernel append builds the overlay"
+	done < <(find "$piroot" -type f \( -name '*.bb' -o -name '*.bbappend' -o -name '*.inc' -o -name '*.conf' -o -name '*.conf.template' \) -print0)
+
+	f=$piroot/$KAPPEND_REL
+	if [ ! -f "$f" ]; then
+		echo "no kernel append $KAPPEND_REL"
+		return
+	fi
+	while IFS= read -r line; do
+		n=$((n + 1))
+		t=${line#"${line%%[![:space:]]*}"}
+		t=${t%"${t##*[![:space:]]}"}
+		[[ $t == "#"* ]] && continue
+		if [ "$intask" -eq 1 ]; then
+			if [ "$t" = "}" ]; then
+				intask=0
+			elif [[ $t == *"$COMPOSITE"* ]]; then
+				comp=1
+			fi
+			continue
+		fi
+		if [ "$t" = "$TASK() {" ]; then
+			intask=1
+			continue
+		fi
+		if [[ $t == *"$tname"* ]]; then
+			if [ "$t" = "bb.build.addtask('$TASK', 'do_configure', 'do_patch', d)" ] && [ "$prev" = "$TASK_GUARD" ]; then
+				added=1
+			else
+				echo "line $n of the kernel append adds $TASK outside the $SWITCH_VAR guard: $t"
+			fi
+		fi
+		if [[ $t == *"$stem"* || $t == *"$dstem"* ]]; then
+			if [[ $t != *"$GUARD"* ]]; then
+				echo "line $n of the kernel append names the overlay outside the $SWITCH_VAR guard: $t"
+			elif [ "$t" = "SRC_URI += \"\${@${GUARD}'file://$DTSO_NAME', '', d)}\"" ]; then
+				src=1
+			elif [ "$t" = "KERNEL_DEVICETREE:append = \"\${@${GUARD}' freescale/$DTB_NAME', '', d)}\"" ]; then
+				kdt=1
+			fi
+		fi
+		[ -n "$t" ] && prev=$t
+	done <"$f"
+	[ "$intask" -eq 0 ] || echo "$TASK in the kernel append never closes"
+	[ "$src" -eq 1 ] || echo "the kernel append does not put $DTSO_NAME in SRC_URI when $SWITCH_VAR is 1"
+	[ "$kdt" -eq 1 ] || echo "the kernel append does not add freescale/$DTB_NAME to KERNEL_DEVICETREE when $SWITCH_VAR is 1"
+	[ "$comp" -eq 1 ] || echo "$TASK does not add the kernel's overlay rule: $COMPOSITE"
+	[ "$added" -eq 1 ] || echo "the kernel append does not add $TASK when $SWITCH_VAR is 1"
 }
 
 # case_check DTSO DOC PIROOT: the whole check; prints the reasons, fails on any.
@@ -205,12 +286,9 @@ case_check() {
 		reasons+=("the note's GND pin $dgnd is not next to J15 pin $dpin")
 	fi
 
-	# Source only: no BitBake file under platform-image/ names it.
-	while IFS= read -r -d '' f; do
-		txt=$(<"$f")
-		[[ $txt == *"$DTSO_NAME"* || $txt == *"${DTSO_NAME%.dtso}"* ]] &&
-			reasons+=("named by ${f#"$piroot"/}: the overlay is source only")
-	done < <(find "$piroot" -type f \( -name '*.bb' -o -name '*.bbappend' -o -name '*.inc' -o -name '*.conf' \) -print0)
+	while IFS= read -r line; do
+		[ -n "$line" ] && reasons+=("$line")
+	done < <(build_check "$piroot")
 
 	if [ "${#reasons[@]}" -ne 0 ]; then
 		printf '%s\n' "${reasons[@]}"
@@ -302,12 +380,45 @@ negative brace "structure: unbalanced braces"
 mut no-plugin "/plugin/;" ""
 negative no-plugin "structure: no /dts-v1/; then /plugin/;"
 
-# A BitBake file that names the overlay fails it.
-mkdir -p "$TMP_ROOT/pi"
-cp -R "$PI/recipes-kernel" "$TMP_ROOT/pi/"
-printf '%s\n' "SRC_URI += \"file://$DTSO_NAME\"" >>"$TMP_ROOT/pi/recipes-kernel/linux/linux-imx_%.bbappend"
-run case_check "$DTSO" "$DOC" "$TMP_ROOT/pi"
-check "case-switch: an overlay in SRC_URI fails" nonzero \
-	"named by recipes-kernel/linux/linux-imx_%.bbappend: the overlay is source only"
+# The kernel append builds the second device tree only when the variable is
+# set. pimut NAME FILE FROM TO: a copy of platform-image/ with FROM replaced by
+# TO in FILE (relative to it); an empty FROM appends TO.
+pimut() {
+	local name=$1 rel=$2 from=$3 to=$4 t
+	mkdir -p "$TMP_ROOT/pi-$name"
+	cp -R "$PI/." "$TMP_ROOT/pi-$name/"
+	if [ -z "$from" ]; then
+		printf '%s\n' "$to" >>"$TMP_ROOT/pi-$name/$rel"
+		return
+	fi
+	t=$(<"$TMP_ROOT/pi-$name/$rel")
+	[[ $t == *"$from"* ]] || { echo "mutant pi-$name: '$from' not found" >&2; return 1; }
+	printf '%s\n' "${t/"$from"/"$to"}" >"$TMP_ROOT/pi-$name/$rel"
+}
+
+# pinegative NAME WANT: the check fails on the platform-image mutant NAME.
+pinegative() {
+	run case_check "$DTSO" "$DOC" "$TMP_ROOT/pi-$1"
+	check "case-switch: build mutant $1 fails" nonzero "$2"
+}
+
+pimut unguarded-src "$KAPPEND_REL" "" "SRC_URI += \"file://$DTSO_NAME\""
+pinegative unguarded-src "names the overlay outside the $SWITCH_VAR guard"
+pimut unguarded-dt "$KAPPEND_REL" "\${@${GUARD}' freescale/$DTB_NAME', '', d)}" " freescale/$DTB_NAME"
+pinegative unguarded-dt "names the overlay outside the $SWITCH_VAR guard"
+pimut no-src "$KAPPEND_REL" "file://$DTSO_NAME" "file://other.dtso"
+pinegative no-src "does not put $DTSO_NAME in SRC_URI when $SWITCH_VAR is 1"
+pimut unguarded-task "$KAPPEND_REL" "" "addtask case_switch_dts after do_patch before do_configure"
+pinegative unguarded-task "adds $TASK outside the $SWITCH_VAR guard"
+pimut no-task-guard "$KAPPEND_REL" "$TASK_GUARD" "if True:"
+pinegative no-task-guard "adds $TASK outside the $SWITCH_VAR guard"
+pimut no-rule "$KAPPEND_REL" "${DTB_NAME%.dtb}-dtbs :=" "${DTB_NAME%.dtb}-dtb :="
+pinegative no-rule "$TASK does not add the kernel's overlay rule"
+pimut other-recipe recipes-core/images/trusted-imx95-image.bb "" "IMAGE_BOOT_FILES += \"$DTB_NAME\""
+pinegative other-recipe "named by recipes-core/images/trusted-imx95-image.bb: only the kernel append builds the overlay"
+pimut set-default conf/local.conf.template "" "$SWITCH_VAR = \"1\""
+pinegative set-default "conf/local.conf.template sets $SWITCH_VAR to 1: the default is unset"
+pimut weak-default "$KAPPEND_REL" "$SWITCH_VAR ??= \"\"" "$SWITCH_VAR ??= \"1\""
+pinegative weak-default "$KAPPEND_REL sets $SWITCH_VAR to 1: the default is unset"
 
 finish
