@@ -668,6 +668,37 @@ run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$oe
 check "v1o1o2: the image passes the layout check with both anchors" 0 "ok srk-hash c0/-" "ok loader-set c2/-" "rm-layout: OK, containers 3"
 run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$oem_srk"
 check "v1o1o2: the OEM anchor never accepts V1" 1 "FAIL nxp-srk-hash -" "rm-layout: FAIL"
+# The two SRK table hashes are selected by each container's srk_set (srk-hash.py), never by
+# its position: a mislabelled container fails the build before anything is signed, instead
+# of hashing the wrong table. mislabel <name> <srk_set line number, 1-based> <new value>
+# writes a copy of scripts/ahab with that srk_set line of boot-image.yaml changed.
+mislabel() {
+	local d=$TMP_ROOT/srkset-$1/scripts/ahab l n=0
+	mkdir -p "$d"
+	for f in "$ROOT/scripts/ahab"/*; do [ ! -f "$f" ] || cp -p "$f" "$d/"; done
+	while IFS= read -r l; do
+		if [[ "$l" =~ ^[[:space:]]+srk_set: ]]; then
+			n=$((n + 1))
+			[ "$n" -ne "$2" ] || l=${l%%srk_set:*}"srk_set: $3"
+		fi
+		printf '%s\n' "$l"
+	done <"$ROOT/scripts/ahab/boot-image.yaml" >"$d/boot-image.yaml"
+}
+mislabel v1-oem 1 oem
+run "$TMP_ROOT/srkset-v1-oem/scripts/ahab/boot-image.sh" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/srkset-v1-oem/out"
+check "srk-set: V1 labelled oem (no vendor-set container) is refused before signing" nonzero \
+	"no container with srk_set nxp" "no vendor SRK table hash, nothing signed"
+expect "srk-set: no image is written with V1 labelled oem" [ ! -e "$TMP_ROOT/srkset-v1-oem/out/boot-image.bin" ]
+mislabel o2-nxp 3 nxp
+run "$TMP_ROOT/srkset-o2-nxp/scripts/ahab/boot-image.sh" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/srkset-o2-nxp/out"
+check "srk-set: O2 labelled nxp (two vendor-set tables) is refused before signing" nonzero \
+	"different SRK tables" "no vendor SRK table hash, nothing signed"
+expect "srk-set: no image is written with O2 labelled nxp" [ ! -e "$TMP_ROOT/srkset-o2-nxp/out/boot-image.bin" ]
+mislabel o1-nxp 2 nxp
+run "$TMP_ROOT/srkset-o1-nxp/scripts/ahab/boot-image.sh" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/srkset-o1-nxp/out"
+check "srk-set: O1 labelled nxp (O1 read as a vendor table) is refused before signing" nonzero \
+	"different SRK tables" "no vendor SRK table hash, nothing signed"
+expect "srk-set: no image is written with O1 labelled nxp" [ ! -e "$TMP_ROOT/srkset-o1-nxp/out/boot-image.bin" ]
 # One manifest: no tracked file names the retired container manifest (the plan records the
 # change and is left as written).
 cm=container-manifest
