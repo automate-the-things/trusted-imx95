@@ -163,6 +163,14 @@ head -c 200000 "$TMP_ROOT/orig.img" >"$TMP_ROOT/short.img"
 run "$PLACE" "$TMP_ROOT/short.img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "an image that ends inside the extent is refused" 1 "ends inside the u-boot extent"
 
+# A write that fails part way through the extent: the old extent is put back
+# and the image is byte for byte what it was.
+run env WP_TEST_WRITE_FAIL_AFTER=1024 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "a write that fails part way is refused" 1 "the write stopped after 1024 bytes" \
+	"REFUSED: the write failed (exit 1); the old extent is restored"
+holds "the failed write leaves the image as it was" [ "$(sha "$img")" = "$before" ]
+holds "the failed write prints no restore failure" [ "${OUT/did not restore/}" = "$OUT" ]
+
 # Placement.
 run env WP_RECORD="$TMP_ROOT/place.record" "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "the good container is placed" 0 "wic-place: OK" "image sha256 before: $before" \

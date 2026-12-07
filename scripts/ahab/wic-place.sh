@@ -11,9 +11,11 @@
 # environment. The container must pass scripts/ahab/accept.sh and fit in that
 # extent; then it is written at the offset, the rest of the extent is zeroed,
 # the bytes are read back and must equal the container, the zero fill must be
-# zero, and accept.sh must pass on the bytes read. A read-back failure puts the
-# old extent back. The image's SHA-256 before and after placement is printed
-# and written to the record file.
+# zero, and accept.sh must pass on the bytes read. From the moment the old
+# extent is saved until the read-back check passes, any failure (a failed or
+# interrupted write, or a failed read-back) puts the old extent back and checks
+# that the image's SHA-256 is the one it had before. The image's SHA-256 before
+# and after placement is printed and written to the record file.
 #
 # Environment (defaults: the wks on main and the values of
 # docs/platform-image/emmc-layout.md, M1 and U1):
@@ -22,6 +24,8 @@
 #   WP_ENV_OFFSET  U-Boot environment offset in bytes (0x700000)
 #   WP_ENV_SIZE    U-Boot environment size in bytes (0x4000)
 #   WP_RECORD      the record file (<image file>.place)
+#   WP_TEST_WRITE_FAIL_AFTER  test seam, read only by test/ahab_wic_place_test.sh:
+#                  the write stops with an error after this many bytes
 #
 # Exit 0 placed and accepted; 1 refused or failed (the image is left as it
 # was); 2 usage.
@@ -63,7 +67,29 @@ env_size=${WP_ENV_SIZE:-0x4000}
 record=${WP_RECORD:-$image.place}
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# restore_armed is 1 from the save of the old extent until the read-back check
+# passes: an exit in that window puts the old extent back before the cleanup.
+restore_armed=0
+on_exit() {
+	local st=$?
+	if [ "$restore_armed" = 1 ]; then
+		restore_armed=0
+		[ "$st" != 0 ] || st=1
+		if place restore "$image" "$start" "$end" "$work/old-extent" - &&
+			[ "$(sha "$image")" = "$before" ]; then
+			echo "wic-place: REFUSED: the write failed (exit $st); the old extent is restored" >&2
+		else
+			echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2
+		fi
+		st=1
+	fi
+	rm -rf "$work"
+	exit "$st"
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # The extent of the u-boot part (the planner names it flash.bin).
 rc=0
@@ -126,8 +152,14 @@ with os.fdopen(fd, "r+b" if mode != "read" else "rb") as f:
         open(out, "wb").write(f.read(end - start))
     elif mode == "write":
         data = open(src, "rb").read()
+        data += bytes(end - start - len(data))
         f.seek(start)
-        f.write(data + bytes(end - start - len(data)))
+        stop = os.environ.get("WP_TEST_WRITE_FAIL_AFTER", "")
+        if stop:
+            f.write(data[:int(stop)])
+            f.flush()
+            sys.exit("wic-place: test: the write stopped after %s bytes" % stop)
+        f.write(data)
         f.flush()
         os.fsync(f.fileno())
     elif mode == "restore":
@@ -150,6 +182,7 @@ PY
 
 case "$image" in /*) ;; *) image=$PWD/$image ;; esac
 place save "$image" "$start" "$end" - "$work/old-extent"
+restore_armed=1
 place write "$image" "$start" "$end" "$container" -
 rc=0
 place read "$image" "$start" "$end" "$container" "$work/readback" || rc=$?
@@ -159,9 +192,11 @@ if [ "$rc" = 0 ]; then
 fi
 if [ "$rc" != 0 ]; then
 	place restore "$image" "$start" "$end" "$work/old-extent" -
+	restore_armed=0
 	[ "$(sha "$image")" = "$before" ] || { echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2; exit 1; }
 	refuse "the read-back check failed (exit $rc); the old extent is restored"
 fi
+restore_armed=0
 after=$(sha "$image")
 
 {
