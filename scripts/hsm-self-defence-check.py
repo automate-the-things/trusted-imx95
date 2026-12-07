@@ -112,7 +112,7 @@ INCLUDE = re.compile(r"^\s*(-|s?)include\s+(.*)$")
 CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\r?\n[ \t]*")
 ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_.-]*)\s*(?:::=|:=|\?=|=)\s*(.*)$")
 VARREF = re.compile(r"\$(?:\(([A-Za-z_][A-Za-z0-9_.-]*)\)|\{([A-Za-z_][A-Za-z0-9_.-]*)\})")
-BUILD_SUFFIXES = (".bb", ".bbappend", ".inc", ".mk", ".sh")
+BUILD_SUFFIXES = (".bb", ".bbappend", ".bbclass", ".conf", ".inc", ".mk", ".service", ".sh")
 # The IMA log (#284) is measurement only: its kernel fragment turns on no
 # appraisal or EVM option, and its policy has only measure rules.
 IMA_CFG = "platform-image/recipes-kernel/linux/files/ima.cfg"
@@ -163,7 +163,8 @@ def make_includes(root, rel, seen, variables, unresolved):
 def compiling_files(root):
     """The build files that name the A55 sources: the Makefile and what it
     includes, every script under scripts/ but this checker, and the BitBake
-    recipes, appends, includes and scripts under platform-image/."""
+    recipes, appends, classes, configuration files, includes, scripts and
+    systemd units under platform-image/."""
     files = set()
     unresolved = []
     make_includes(root, "Makefile", files, {"CURDIR": root}, unresolved)
