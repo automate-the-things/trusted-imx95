@@ -140,12 +140,12 @@ receives a status per input. `HSD_READER_CONFIG_DEFAULT` is the default config:
 | ELE counters | `hsd-a55-placeholder/ele_stats/<counter>` | **placeholder**: the board path is not known |
 | dm-verity status | `run/hsd-a55/dmsetup-status` | `dmsetup status` output, written by a collector |
 | Lockdown mode | `sys/kernel/security/lockdown` | |
-| Case-open switch | `hsd-a55-placeholder/case_switch/value` | **placeholder**: the board path is not known |
+| Case-open switch | `run/hsd-a55/case-switch` | the level of the line named `case-open`, written by a collector |
 
-The placeholders name a directory that is not on the platform image, so those inputs
-read as absent until the real board paths are set. The reader runs no command: the
-kernel log and the `dmsetup status` output are files the collector writes; until
-it runs they are absent too.
+The placeholder names a directory that is not on the platform image, so the ELE
+counters read as absent until the real board path is set. The reader runs no command:
+the kernel log, the `dmsetup status` output and the case-open level are files the
+collector writes; until it runs they are absent too.
 
 Rules:
 
@@ -169,7 +169,8 @@ Rules:
 input present (fake tree to reader to detector to the golden record below), missing,
 unreadable (mode 000; skipped, with a message, when run as root), overlong, malformed, a
 symlink, `..` and absolute paths, a directory and a FIFO, and the case switch at `0`,
-`1`, `2` and empty. Two mutants of `reader.c`, one without `O_NOFOLLOW` and one reading
+`1`, `2` and empty, and read by the default configuration from
+`run/hsd-a55/case-switch`. Two mutants of `reader.c`, one without `O_NOFOLLOW` and one reading
 only the bound, must fail it.
 
 ## The command and the collector
@@ -181,8 +182,8 @@ only the bound, must fail it.
 
 - `--root DIR` (default `/`): the reader's root.
 - `--set INPUT=RELPATH`, repeatable: replaces the default path of one input, so the board
-  configuration can point the two placeholders (ELE counters, case switch) at real files without
-  a rebuild. `INPUT` is the reader's input name: `kernel-log`, `watchdog-bootstatus`,
+  configuration can point the placeholder (the ELE counters) or any other input at real files
+  without a rebuild. `INPUT` is the reader's input name: `kernel-log`, `watchdog-bootstatus`,
   `ele-timeout-count`, `ele-recovery-count`, `ele-circuit-breaker-state`,
   `dmsetup-status`, `lockdown`, `case-switch` (`hsd_reader_input_name`). An unknown
   input, a second `--set` of the same input, or a path the reader would refuse (empty,
@@ -213,9 +214,10 @@ whether the record was written, for example:
 No input text is echoed: it can be long and attacker-shaped. A usage error prints a
 usage line instead.
 
-**`detector-collect.sh [OUTDIR]`** (POSIX `sh`, default `/run/hsd-a55`) writes the two
+**`detector-collect.sh [OUTDIR]`** (POSIX `sh`, default `/run/hsd-a55`) writes the three
 snapshots the reader's defaults name: the current boot's kernel log (`dmesg`) to
-`kernel-log` and the output of `dmsetup status` to `dmsetup-status`.
+`kernel-log`, the output of `dmsetup status` to `dmsetup-status`, and the level of the
+GPIO line named `case-open` to `case-switch`.
 
 - `umask 077` (snapshots are mode 0600). OUTDIR must be an existing directory and not a
   symlink, else exit 2 and nothing is written.
@@ -226,8 +228,17 @@ snapshots the reader's defaults name: the current boot's kernel log (`dmesg`) to
 - Each snapshot is written to a temp file in OUTDIR and moved into place; a symlink at
   the name is replaced, not followed.
 - When a command is missing or fails, its old snapshot is removed (a stale snapshot must
-  read as absent, not as current), the other input is still collected, and the script
+  read as absent, not as current), the other inputs are still collected, and the script
   exits 1. Otherwise it exits 0. Commands come from `PATH`.
+- The case-open level is read with `gpioget --numeric --strict --by-name case-open`
+  (libgpiod 2; the pinned meta-openembedded carries libgpiod 1.6.5 and 2.2.4, and BitBake
+  takes the newer unless a preferred version says otherwise). The line is found by its
+  name (`--strict`: a name that is not unique is refused), requested as an input for the
+  read only (no `--as-is`, no bias, nothing written to the line), and printed as `0` or
+  `1`, the raw level (no `--active-low`). `case-switch` is written only when `gpioget`
+  succeeds and prints exactly `0` or `1` and a newline; on any other answer (a failure,
+  no `gpioget`, no such line, any other text) no file is written and the old one is
+  removed, so the reader reads the input as absent.
 - The same holds when writing the temp file fails (a full `/run`, say): the status of both
   pipe stages, the command and the write, is checked, and a partial temp file is removed,
   never moved into place.
@@ -235,13 +246,15 @@ snapshots the reader's defaults name: the current boot's kernel log (`dmesg`) to
 
 `test/hsd_a55_detect_test.sh` builds the command (with sanitizers when available) and
 covers every input present (the golden record below), an `open` breaker recorded as the
-word and a numeric breaker state recorded as `malformed` with no value, `--set` for both placeholders,
+word and a numeric breaker state recorded as `malformed` with no value, `--set` for the ELE counters and
+the case switch, the case switch's old placeholder path not read,
 each refused `--set` form, a missing out directory, a symlink and a directory at the out
 path, no temp file left, an unopenable root (exit 3, all absent), mode 0640 and a stderr
 line without input text; two mutants (writing in place through the out path, leaving the
-temp file on failure) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg` and
-`dmsetup` on `PATH`, runs the collector through `sh` and covers both snapshots written,
-overlong output, a failing or missing command, a snapshot write that fails part way
+temp file on failure) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg`,
+`dmsetup` and `gpioget` on `PATH`, runs the collector through `sh` and covers the
+snapshots written, overlong output, a failing or missing command, the case-open level
+`0` and `1` written and no `case-switch` file on any other `gpioget` answer, a snapshot write that fails part way
 (nothing moved into place; a mutant that ignores the write's status must fail it), OUTDIR
 a symlink or missing, and the collector feeding the command end to end.
 
@@ -348,14 +361,14 @@ All from the design note's board validation list; none is done.
 - Whether the non-secure A55 agent may read the reset reason on the PRO (design note).
 - The `ele_stats` directory's path on the platform image, to replace the reader's
   placeholder.
-- The case-open switch (tamper stage 1): which free SoC GPIO pin of the expansion
-  header carries it; the wiring and so the polarity (which level means "open"); how the
-  kernel exposes the line to the reader (a sysfs or debugfs value file, or a small helper
-  that writes the line's value to a file, since the GPIO character device is not a plain
-  file), and so the path that replaces the reader's placeholder. None of this changes
-  the board permanently.
-- The real paths for the two `--set` placeholders (the ELE counters and the case
-  switch), given to `hsd-a55-detect` by the boot unit.
+- The case-open switch (tamper stage 1): the overlay in `case-switch.md` names the pin
+  and the line `case-open`, and the collector reads it with `gpioget`. Not checked on a
+  board: that the line shows up under that name once the overlay is applied, that the
+  image carries `gpioget` of libgpiod 2, the wiring and so the polarity (which level
+  means "open"), and that `case_switch.level` follows the line (`0` then `1`). None of
+  this changes the board permanently.
+- The real path for the ELE counters' `--set` placeholder, given to `hsd-a55-detect` by
+  the boot unit.
 - The kernel log's size on the board against `HSD_KERNEL_LOG_MAX`: the collector does not
   filter `dmesg`, so a boot log over 262144 bytes makes all four reset-reason slots
   malformed. Whether a long boot reaches that bound is a board item.

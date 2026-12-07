@@ -98,7 +98,7 @@ suite() {
 	t=$w/tree
 	o=$w/out
 	mkdir -p "$o"
-	full_tree "$t" hsd-a55-placeholder/ele_stats hsd-a55-placeholder/case_switch/value
+	full_tree "$t" hsd-a55-placeholder/ele_stats run/hsd-a55/case-switch
 	run "$bin" --root "$t" --out "$o/record"
 	check "detect: full tree exits 0" 0 "version=3 " "record=written" "present=10 absent=1 malformed=0" \
 		"kernel-log=ok" "case-switch=ok"
@@ -151,6 +151,12 @@ suite() {
 	expect "detect: --set reads the fake placeholder files" cmp -s "$o/record" "$TMP_ROOT/golden_full"
 	run "$bin" --root "$t" --out "$o/record"
 	check "detect: without --set the moved placeholders are missing" 0 "ele-timeout-count=missing" "case-switch=missing"
+
+	# The case switch's old placeholder path is no longer read by default.
+	t=$w/oldtree
+	full_tree "$t" hsd-a55-placeholder/ele_stats hsd-a55-placeholder/case_switch/value
+	run "$bin" --root "$t" --out "$o/record"
+	check "detect: the old case-switch placeholder is not read" 0 "ele-timeout-count=ok" "case-switch=missing"
 
 	# Refused --set forms: usage error, nothing written.
 	local bad
