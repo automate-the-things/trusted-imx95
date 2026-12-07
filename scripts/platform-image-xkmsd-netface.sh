@@ -27,15 +27,19 @@
 # on PATH holds an `ssh` that runs the command here and a `systemctl` that
 # answers the MainPID and ActiveState reads from the started daemon's process.
 # After the burn-in the daemon must answer a bounded GET of /health (served
-# without a client certificate, sealed or not) over TLS checked against its
-# own certificate, with a status of 200 or 503 and a body; an open TCP port
+# without a client certificate, sealed or not) over TLS checked against the
+# node's CA, with a status of 200 or 503 and a body; an open TCP port
 # alone is not an answer.
 #
-# Phases that need an initialised, unsealed node and an admin client
-# certificate run only when the node could be brought there with secrets made
-# at run time in the temp dir; otherwise they are printed as SKIP in the
-# summary, never as a pass. No secret is a literal in the tree, none is printed
-# and none is passed on a command line.
+# Every phase runs, the flood included, against a node brought up here:
+# `xkmsd init` with an SO PIN made at run time (passphrase barrier, the admin
+# client certificate and its CA in the temp dir), the daemon started with
+# xkmsd.netface.test as an extra name of its certificate, then unsealed over
+# REST with the admin certificate, and its CA-issued certificate checked
+# against GET /v1/ca/bootstrap. A node that cannot be brought up fails the
+# run; nothing is skipped. No secret is a literal in the tree, none is printed
+# and none is passed on a command line: the PIN is in init's environment and
+# in the unseal request's body, read from a pipe, only.
 #
 # It fails, never skips as a whole: it needs network (the pinned commit and its
 # Go modules), git, a Go toolchain, a C compiler, libusb headers, openssl,
@@ -187,13 +191,33 @@ start_daemon() {
 	c=${c//\/var\/lib\/xkms/$work/state}
 	c=${c//\/run\/xkms/$work/run}
 	mkdir -p "$work/state" "$work/run"
+	printf '%s\n' "$c" >"$work/init.yaml"
+	# The admin's factor is a client certificate (tls.client_auth verifies one
+	# when offered); the CA that signs it is init's, named here because its
+	# path is this run's.
+	[[ $c == *'  client_auth: "verify"'* ]] || die "dev/xkmsd-dev.yaml no longer verifies client certificates (tls.client_auth)"
+	c=${c/  client_auth: \"verify\"/  client_auth: \"verify\"${nl}  client_cas: [\"$work/init/ca-bundle.pem\"]}
 	printf '%s\n' "$c" >"$work/xkmsd.yaml"
 	: >"$work/run.log"
 	# Root of the namespace's own user namespace only (the caller outside):
 	# xkmsd starts with no capability at all.
 	local drop=()
 	[ "$(id -u)" != 0 ] || drop=(setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs)
-	${drop[@]+"${drop[@]}"} "$bindir/xkmsd" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 </dev/null &
+	# init: the SO PIN is made here, held in this shell and handed to init in
+	# its environment only; init writes the admin certificate, its key and
+	# its CA bundle to $work/init.
+	so=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+	[[ $so =~ ^[0-9a-f]{32}$ ]] || die "could not read 16 random bytes for the SO PIN"
+	if ! XKMS_SO_PIN=$so XKMS_TLS_EXTRA_SANS=$server_name ${drop[@]+"${drop[@]}"} "$bindir/xkmsd" init \
+		--config "$work/init.yaml" --data-dir "$work/init" --hostname "$server_name" \
+		--barrier-strategy passphrase >"$work/init.log" 2>&1 </dev/null; then
+		tail -n 20 "$work/init.log" >&2
+		die "xkmsd init failed"
+	fi
+	[ -s "$work/init/admin-cert.pem" ] && [ -s "$work/init/admin-key.pem" ] && [ -s "$work/init/ca-bundle.pem" ] ||
+		die "xkmsd init wrote no admin certificate, key and CA bundle in $work/init"
+	ok "xkmsd init: the node is initialised (passphrase barrier, SO PIN made at run time)"
+	XKMS_TLS_EXTRA_SANS=$server_name ${drop[@]+"${drop[@]}"} "$bindir/xkmsd" --config "$work/xkmsd.yaml" >"$work/run.log" 2>&1 </dev/null &
 	pid=$!
 	echo "$pid" >"$work/mainpid"
 	for p in "REST server started addr=127.0.0.1:$rest_port" "gRPC server started addr=127.0.0.1:$grpc_port" 'Unix socket server started'; do
@@ -234,18 +258,57 @@ EOF
 	chmod 0755 "$work/shim/ssh" "$work/shim/systemctl"
 }
 
-# bring_up: an initialised, unsealed node and an admin client certificate,
-# with secrets made at run time. At the pin the passphrase barrier needs an
-# operator to initialise and unseal the node ("seal strategy requires operator
-# unseal"), so no credential is available and the phases that need one SKIP.
+# bring_up: the node initialised by start_daemon, unsealed. POST
+# /v1/barrier/unseal with the admin client certificate and the SO PIN's
+# base64 in the body, read from a pipe (never an argument), checked against
+# the bootstrap certificate; the PIN is cleared from the shell after. The
+# unsealed node's CA composes and the node serves a certificate it issued, so
+# the CA is fetched from GET /v1/ca/bootstrap (503 while it composes): first
+# contact, trust on first use as go-xkms's own test harness fetches it, inside
+# this run's network namespace where nothing else listens. The node's
+# certificate must then check against it as $server_name; it is the CA the
+# burn-in uses.
 bring_up() {
-	return 1
+	local code i b64
+	b64=$(printf '%s' "$so" | base64 | tr -d '\n')
+	so=
+	code=$(printf '{"secret":"%s"}' "$b64" | curl -sS --noproxy '*' --max-time 30 --cacert "$ca" \
+		--cert "$work/init/admin-cert.pem" --key "$work/init/admin-key.pem" -H 'Content-Type: application/json' \
+		--data-binary @- -o "$work/unseal.body" -w '%{http_code}' \
+		"https://127.0.0.1:$rest_port/v1/barrier/unseal" 2>"$work/unseal.err") || code=000
+	b64=
+	case $code in 200 | 204) ;; *)
+		echo "xkmsd-netface: POST /v1/barrier/unseal answered $code: $(tail -n 1 "$work/unseal.err")" >&2
+		return 1
+		;;
+	esac
+	ok "xkmsd is unsealed (admin client certificate, SO PIN)"
+	for ((i = 0; i < 600; i++)); do
+		code=$(curl -sS --noproxy '*' --max-time 5 --insecure -o "$work/root.pem" -w '%{http_code}' \
+			"https://127.0.0.1:$rest_port/v1/ca/bootstrap" 2>/dev/null) || code=000
+		[ "$code" = 200 ] && [ -s "$work/root.pem" ] && break
+		kill -0 "$pid" 2>/dev/null || return 1
+		sleep 0.1
+	done
+	[ "$code" = 200 ] || {
+		echo "xkmsd-netface: GET /v1/ca/bootstrap answered $code after the unseal" >&2
+		return 1
+	}
+	code=$(curl -sS --noproxy '*' --max-time 10 --cacert "$work/root.pem" \
+		--resolve "$server_name:$rest_port:127.0.0.1" -o /dev/null -w '%{http_code}' \
+		"https://$server_name:$rest_port/health" 2>"$work/root.err") || code=000
+	[ "$code" = 200 ] || {
+		echo "xkmsd-netface: GET /health as $server_name, checked against the node's CA, answered $code: $(tail -n 1 "$work/root.err")" >&2
+		return 1
+	}
+	ca=$work/root.pem
+	ok "the node serves a certificate for $server_name from its CA (GET /v1/ca/bootstrap)"
 }
 
 # answers: the daemon serves a request, not only a TCP connect. A GET of
 # /health (the dev configuration's health path, answered without a client
-# certificate and in the sealed state) over TLS checked against the daemon's
-# certificate, bounded by XKMSD_NETFACE_ANSWER_TIMEOUT; 200, or 503 for a
+# certificate and in the sealed state) over TLS checked against the node's
+# CA (bring_up), bounded by XKMSD_NETFACE_ANSWER_TIMEOUT; 200, or 503 for a
 # health check that reports the sealed node, with a body.
 answers() {
 	local code
@@ -285,24 +348,27 @@ isolate() {
 
 # probe: the two burn-in scripts, unchanged, against the loopback listeners.
 probe() {
-	local phases=inventory,rest,grpc,flood rc_nf=0 rc_tp=0
+	local rc_nf=0 rc_tp=0 ctl
 	shims
+	# No phase is skipped: a node that cannot be brought up fails the run.
 	if ! bring_up; then
-		phases=inventory,rest,grpc
-		skipped="flood (needs an initialised, unsealed node and an admin client certificate)"
+		failed="$failed bring-up"
+		return 0
 	fi
 	mkdir -p "$work/nf" "$work/tp"
-	# The server URL names 127.0.0.1, the address the daemon binds and its
-	# certificate's SAN, so --addr is the --server host and netface dials it
-	# directly with the certificate checked. "localhost" would send the gRPC
-	# calls through netface's CONNECT relay, which Go skips for a local name
-	# (HTTPS_PROXY is ignored), so they never reached the daemon.
-	local server="https://127.0.0.1:$rest_port"
-	PATH="$work/shim:$PATH" XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
+	# The server URL names $server_name, a name in the unsealed node's
+	# certificate (XKMS_TLS_EXTRA_SANS), and --addr the address the daemon
+	# binds: netface dials --addr with the name checked, and its gRPC calls
+	# go through its CONNECT relay. "localhost" would not: Go skips the relay
+	# for a local name (HTTPS_PROXY is ignored), so they never reached the
+	# daemon.
+	local server="https://$server_name:$rest_port"
+	ctl="--transport rest --tls-ca $ca --tls-cert $work/init/admin-cert.pem --tls-key $work/init/admin-key.pem"
+	PATH="$work/shim:$PATH" XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="$ctl" \
 		bash "$burnin/netface.sh" --server "$server" --addr 127.0.0.1 \
 		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/nf" \
-		--phases "$phases" localhost </dev/null || rc_nf=$?
-	XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="--transport rest --tls-ca $ca" \
+		--phases inventory,rest,grpc,flood localhost </dev/null || rc_nf=$?
+	XKMS_CTL="$bindir/xkmsctl" XKMS_CTL_ARGS="$ctl" \
 		bash "$burnin/tlsposture.sh" --server "$server" --addr 127.0.0.1 \
 		--rest-port "$rest_port" --grpc-port "$grpc_port" --tls-ca "$ca" --work "$work/tp" </dev/null || rc_tp=$?
 	[ "$rc_nf" -eq 0 ] || failed="$failed netface.sh(exit $rc_nf)"
@@ -328,9 +394,12 @@ stop_daemon() {
 
 rest_port=${XKMSD_NETFACE_REST_PORT:-18443}
 grpc_port=${XKMSD_NETFACE_GRPC_PORT:-19443}
+# The name the burn-in calls the node by: in its certificate, never resolved
+# (netface dials --addr).
+server_name=xkmsd.netface.test
 ca=
+so=
 failed=
-skipped=
 if [ -n "$inner" ]; then
 	bindir=${XKMSD_NETFACE_BIN_DIR:-}
 	[ -x "$bindir/xkmsd" ] || die "--isolated needs the outer run's xkmsd"
@@ -338,7 +407,6 @@ if [ -n "$inner" ]; then
 	probe
 	stop_daemon
 	printf '%s\n' "$failed" >"$work/failed"
-	printf '%s\n' "$skipped" >"$work/skipped"
 	exit 0
 fi
 fetch_build
@@ -346,12 +414,10 @@ rc=0
 XKMSD_NETFACE_WORK=$work XKMSD_NETFACE_BIN_DIR=$bindir \
 	XKMSD_NETFACE_REST_PORT=$rest_port XKMSD_NETFACE_GRPC_PORT=$grpc_port \
 	isolate bash "${BASH_SOURCE[0]}" --isolated </dev/null || rc=$?
-[ "$rc" -eq 0 ] && [ -f "$work/failed" ] && [ -f "$work/skipped" ] ||
+[ "$rc" -eq 0 ] && [ -f "$work/failed" ] ||
 	die "the run in the isolated namespace did not finish (exit $rc)"
 failed=$(<"$work/failed")
-skipped=$(<"$work/skipped")
 echo "xkmsd-netface: SUMMARY"
-[ -z "$skipped" ] || echo "xkmsd-netface: SKIP $skipped"
 if [ -n "$failed" ]; then
 	echo "xkmsd-netface: FAIL:$failed" >&2
 	exit 1
