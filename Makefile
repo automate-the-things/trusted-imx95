@@ -79,11 +79,11 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
-	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
+	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
-	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
+	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check
 
@@ -358,6 +358,10 @@ platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 acce
 	@case "$(ALLOW_DIRTY)" in ""|0|1) ;; *) echo "platform-image-verify: ALLOW_DIRTY must be 0, 1 or empty (empty or 0 = off, 1 = on), got '$(ALLOW_DIRTY)'" >&2; exit 2 ;; esac
 	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$(OUT)"
 
+platform-image-audit: ## Run every image checker on an output directory (OUT=dir): the verify, per target the rootfs audit (production or debug profile), the wic layout check (--uboot-size from OUT/imx-boot.tagged), then the SBOM check; a missing input is a FAIL (offline, needs no bitbake; not in CI)
+	@[ -n "$(OUT)" ] || { echo "platform-image-audit: set OUT=<output directory>"; exit 2; }
+	@scripts/platform-image-audit.sh "$(OUT)"
+
 .PHONY: platform-image-write-sd
 platform-image-write-sd: ## Write OUT's published trusted-imx95-image*.wic to a removable medium (OUT=dir PI_SD_DEVICE=/dev/<disk>, PI_SD_IMAGE=<name>.wic picks one, e.g. the debug image; no defaults): checks the hash against SHA256SUMS, refuses a non-removable, eMMC, boot-partition, RPMB, partition, read-only, mounted or too small device, reads the write back (operator command; not in CI)
 	@[ -n "$(OUT)" ] || { echo "platform-image-write-sd: set OUT=<output directory>"; exit 2; }
@@ -509,7 +513,14 @@ skh-policy-check: ## Check a trace of enclave operations against the secure-key-
 	@[ -n "$(SKH_TRACE)" ] || { echo "skh-policy-check: set SKH_TRACE=<file.jsonl>"; exit 2; }
 	@python3 scripts/skh-policy-check.py "$(SKH_TRACE)"
 
-integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row
+# SKH_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+export SKH_CAPTURE
+
+skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 to B4 (SKH_CAPTURE=<dir>; docs/secure-key-handling/board-validation.md): files (only those the procedure names), enclave-node (name, owner, group and mode of the access rule), daemon-unit, attestation (16-byte challenge once in the signed region, 96-byte signature, response version 2 or 3), trace (skh-policy-check), counter-split and signature when captured; host-side, no enclave
+	@[ -n "$$SKH_CAPTURE" ] || { echo "skh-capture-check: set SKH_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/skh-capture-check.py "$$SKH_CAPTURE"
+
+integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row, make skh-capture-check on a board capture kept and broken
 	@bash test/integration/secure_key_handling_test.sh
 
 ## --- hsm-self-defence: blocked (owner rulings 1243 and 1244, #26) ---
