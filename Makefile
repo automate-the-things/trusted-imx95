@@ -506,7 +506,7 @@ skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 
 	@[ -n "$$SKH_CAPTURE" ] || { echo "skh-capture-check: set SKH_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/skh-capture-check.py "$$SKH_CAPTURE"
 
-integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row
+integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row, make skh-capture-check on a board capture kept and broken
 	@bash test/integration/secure_key_handling_test.sh
 
 ## --- hsm-self-defence: blocked (owner rulings 1243 and 1244, #26) ---
