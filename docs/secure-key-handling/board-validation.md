@@ -23,7 +23,7 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 | B2 | `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > b2-challenge.hex`, then `ele_client --trace-fd 3 attest "$(cat b2-challenge.hex)" b2-info.bin b2-sig.bin 3> b2-trace.jsonl` | `b2-challenge.hex`, `b2-info.bin`, `b2-sig.bin`, `b2-trace.jsonl` | read-only; the binary is copied to a tmpfs and run from there, the two files are written there, nothing is installed |
 | B2 | `echo <version> > b2-response-version.txt` | `b2-response-version.txt` | read-only |
 | B3 | the all-zero request of `read_split`, written as one line `counter_split=<a>:<b>` or `counter_split=unconfigured` | `b3-split.txt` | owner question Q5: [client.md](client.md), "What is bound", takes it from the public source as a read; the firmware is not public |
-| B4 | `ele_client --trace-fd 3 --raw <store-id> <nonce-fd> sign <key-id> <msg-fd> > b4-sig.bin 3> b4-trace.jsonl` | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only if the owner approves Q6: a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe that is never installed; otherwise not run |
+| B4 | `ele_client --trace-fd 3 --raw <store-id> 4 sign <key-id> 6 > b4-sig.bin 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file>`: the trace goes to fd 3, the store nonce comes from fd 4 and the message from fd 6 | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only if the owner approves Q6: a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe that is never installed; otherwise not run |
 | B5 | none | none | needs a configured counter split, which is a fuse write: owner question Q4, never a step here |
 
 **B1.** The enclave node exists under the name the access rule expects, with the owner, group and mode that
