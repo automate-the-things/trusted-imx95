@@ -117,6 +117,7 @@
 4 test/platform_image_test.sh
 4 test/platform_image_verify_test.sh
 2 test/platform_image_wic_layout_test.sh
+4 test/platform_image_write_sd_test.sh
 2 test/platform_image_xkmsd_netface_test.sh
 4 test/platform_image_xkmsd_target_check_test.sh
 2 test/references_check_test.sh
@@ -124,6 +125,7 @@
 4 test/runner_select_test.sh
 4 test/secure_key_handling_docs_test.sh
 2 test/secure_world_bootlog_test.sh
+4 test/secure_world_board_check_test.sh
 4 test/secure_world_build_test.sh
 2 test/secure_world_docs_test.sh
 4 test/skh_policy_check_test.sh
