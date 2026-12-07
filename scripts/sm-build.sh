@@ -68,7 +68,7 @@ if [ "$check_only" = 1 ]; then
 	exit 0
 fi
 
-for t in git curl tar xz make perl sha256sum; do
+for t in git curl tar xz make perl python3 sha256sum; do
 	command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH"
 done
 out=${SM_OUT:-$root/out/system-manager}
@@ -212,6 +212,11 @@ build() {
 		die "the generated config_scmi.h fails scripts/sm-perf-check.sh"
 	img="$tree/build/${pin[sm_config]}/m33_image.bin"
 	[ -f "$img" ] || die "build $1 made no ${img#"$tree"/}; log: $log"
+	# The built image carries the lock's monitor mode: the map, the ELF and
+	# the image agree with sm_monitor_mode (monitor-check.md). Any exit but
+	# 0, a failed check (1) or an unreadable input (2), stops the build.
+	python3 "$root/scripts/sm-monitor-check.py" --lock "$lock" --tree "$tree" >&2 ||
+		die "build $1 fails scripts/sm-monitor-check.py at sm_monitor_mode=${pin[sm_monitor_mode]}"
 	sha "$img"
 }
 
@@ -228,6 +233,8 @@ cp "$out/tree-1/build/${pin[sm_config]}/m33_image.bin" "$out/m33_image.bin"
 	for k in $keys; do echo "$k=${pin[$k]}"; done
 	echo "source_date_epoch=$epoch"
 	echo "m7_perf_m7=ALL"
+	echo "monitor_mode=${pin[sm_monitor_mode]}"
+	echo "monitor_check=PASS"
 	echo "build1_sha256=$h1"
 	echo "build2_sha256=$h2"
 	echo "reproducible=$reproducible"

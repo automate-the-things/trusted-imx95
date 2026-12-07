@@ -37,8 +37,12 @@ What the script does, in order:
 3. Fetches the tag once into a bare cache and fails unless it names the pinned commit.
 4. Builds twice, each in its own fresh clone (`tree-1/`, `tree-2/`): checks the `.cfg` against its SHA-256, then
    runs `make config=mx95frdm-pro cfg` and `make config=mx95frdm-pro M=2 all`, as meta-imx's recipe does, with
-   `SM_CROSS_COMPILE` set to the pinned toolchain and `SOURCE_DATE_EPOCH` set to the commit's time.
-5. Writes `m33_image.bin`, `SHA256SUMS` and `sm-manifest.txt` (every pin, both builds' digests, the verdict) to
+   `SM_CROSS_COMPILE` set to the pinned toolchain and `SOURCE_DATE_EPOCH` set to the commit's time. After each tree
+   builds, runs [`scripts/sm-monitor-check.py`](../../scripts/sm-monitor-check.py) `--lock <lock> --tree <tree>`
+   and stops on any exit but 0: the tree's map, ELF and image must carry the lock's `sm_monitor_mode`
+   ([monitor-check.md](monitor-check.md)).
+5. Writes `m33_image.bin`, `SHA256SUMS` and `sm-manifest.txt` (every pin, both builds' digests, `monitor_mode=<n>`
+   and `monitor_check=PASS`, the verdict) to
    `out/system-manager/` (gitignored), and fails unless the two images are byte-identical.
 
 [`test/sm_build_test.sh`](../../test/sm_build_test.sh) runs the script offline against a fake repository and
