@@ -79,3 +79,47 @@ None.
 ### Tolerated failed units, route media
 
 None.
+
+## The RAM boot bundle and board steps B1 and B2
+
+`make platform-image-ram-bundle OUT=<build output> BUNDLE=<dir>` runs
+`scripts/platform-image-ram-bundle.py`. It needs no board, no network and no
+root. It first checks every file listed in the `SHA256SUMS` of `OUT`; the kernel
+`Image`, the device tree `imx95-19x19-frdm-pro.dtb` and the rootfs archive must
+be listed there. Then it writes four files to `BUNDLE`: the kernel `Image`, the
+device tree, `initramfs.cpio` and a `SHA256SUMS` of the three.
+`initramfs.cpio` is a newc archive converted member by member from the rootfs
+archive (`*.rootfs.tar`, `.tar.gz`, `.tar.bz2` or `.tar.xz`; `IMAGE=<image>-<machine>`
+picks one when `OUT` holds two images). Nothing is extracted to disk. Modes, owners,
+device numbers, symlinks and hard links are kept; times are set to 0 and
+inode numbers are given in path order, so the same inputs give the same bytes.
+A member that newc cannot hold makes it fail, and so does a file that does not
+match `SHA256SUMS`. Then nothing is written. newc has no extended attributes, so
+the script prints a `NOTE` for each member that has them: file capabilities are
+lost in the bundle. The rootfs has no `/init`, so the kernel command line of
+both steps carries `rdinit=/sbin/init`. The boot is checked with `ROUTE=ram`
+(above).
+
+Neither step stores anything on the board. The bundle lives in RAM until the
+next power cycle.
+
+B1 starts the bundle by kexec from the Linux the board already runs, the way
+`scripts/board-rescue/restore.sh` starts its kernel. The bundle is copied to the
+board, `kexec -l Image --initrd=initramfs.cpio --dtb=imx95-19x19-frdm-pro.dtb
+--append="console=... rdinit=/sbin/init"` loads it, and `kexec -e` starts it.
+This ends the running system and its xkmsd until the next power cycle, so B1 is
+not run during a burn-in. The image's own kernel is built without kexec, so B1
+runs only from the stock Linux.
+
+B2 starts the board in serial download mode: SW4 is set as the FRDM-IMX95-PRO
+board user manual says (UM12527 Rev. 1.0, §2.3, Table 7). Then
+`uuu -b spl imx-boot.tagged` starts the boot image from RAM. `imx-boot.tagged`
+comes from the deploy directory of the build and is in the build's output list.
+The `spl` built-in script of `uuu` loads SPL and U-Boot into RAM and leaves
+U-Boot in fastboot. It writes no medium (mfgtools (`uuu`) commit `450ef66`, the
+built-in scripts; **unconfirmed**: the script was not read against that commit
+for this section). The bundle then goes over fastboot into RAM (`FB: download`
+of `Image`, the device tree and `initramfs.cpio` to load addresses), and
+`booti` starts it. No `saveenv` is run, and no writing script (`emmc`,
+`emmc_all`, `sd`, `sd_all`) is used. B2 waits on owner question 4 of the row's
+plan, and it is not run before the `spl` script is confirmed against the source.
