@@ -85,7 +85,7 @@ static void write_full_tree(void)
 	puts_("sys/wd/bootstatus", "32\n");
 	puts_("sys/ele_stats/timeout_count", "3\n");
 	puts_("sys/ele_stats/recovery_count", "1\n");
-	puts_("sys/ele_stats/circuit_breaker_state", "0\n");
+	puts_("sys/ele_stats/circuit_breaker_state", "closed\n");
 	puts_("run/dmsetup-status", "rootfs: 0 2097152 verity V\n");
 	puts_("sys/lockdown", "none [integrity] confidentiality\n");
 	puts_("sys/case/value", "1\n");
@@ -97,10 +97,10 @@ static const char golden_full[] =
 	"case_switch.level=1\n"
 	"case_switch.state=present\n"
 	"case_switch.trust=a55-self-reported\n"
-	"detector.version=2\n"
+	"detector.version=3\n"
 	"ele.circuit_breaker_state.state=present\n"
 	"ele.circuit_breaker_state.trust=a55-self-reported\n"
-	"ele.circuit_breaker_state.value=0\n"
+	"ele.circuit_breaker_state.value=closed\n"
 	"ele.recovery_count.state=present\n"
 	"ele.recovery_count.trust=a55-self-reported\n"
 	"ele.recovery_count.value=1\n"
@@ -138,7 +138,7 @@ static const char golden_full[] =
 static const char golden_absent[] =
 	"case_switch.state=absent\n"
 	"case_switch.trust=a55-self-reported\n"
-	"detector.version=2\n"
+	"detector.version=3\n"
 	"ele.circuit_breaker_state.state=absent\n"
 	"ele.circuit_breaker_state.trust=a55-self-reported\n"
 	"ele.recovery_count.state=absent\n"
