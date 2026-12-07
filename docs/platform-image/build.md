@@ -234,6 +234,13 @@ make platform-image                           # PI_DEBUG=1 adds trusted-imx95-im
 make platform-image ARGS=--check              # names missing host tools; fetches and builds nothing
 ```
 
+Besides the images below, the build publishes three boot files of the deploy directory, by content
+and under their undated names: `imx-boot.tagged` (the boot container the wks
+writes), the kernel `Image` and the board's device tree
+`imx95-19x19-frdm-pro.dtb`. A deploy directory that lacks one fails the build.
+`SHA256SUMS` lists them, so `make platform-image-verify` covers them and
+`--repro` requires them equal.
+
 `scripts/platform-image-build.sh` removes, as the parse check does, the ignored,
 untracked `pyshtables.py` and `__pycache__` files of the layer checkouts (else it
 fails closed), fetches the pins, writes the build
