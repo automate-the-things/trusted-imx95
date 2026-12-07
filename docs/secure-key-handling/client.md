@@ -304,8 +304,8 @@ and sign across every request-flag set, the operator assertion and every device 
 all-zero form reaches the call, once per generate or delete and never on a sign (`read_form_only`). Every test checks
 that no call carried a nonzero field. Nothing here is run on a board.
 
-**The `ele_client` command** (`ele_client [--split-confirmed] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> |
-del <key-id>`) is the front end of this backend; it widens the row beyond the host stub. The nonce is an access credential for the key store, so it is read from a file
+**The `ele_client` command** (`ele_client [--trace-fd <fd>] [--split-confirmed] <store-id> <nonce-fd> gen | sign
+<key-id> <msg-fd> | del <key-id>`) is the front end of this backend; it widens the row beyond the host stub. The nonce is an access credential for the key store, so it is read from a file
 descriptor (`3<nonce-file`; a terminal is refused) and never from the arguments, where a process listing would show
 it. Every number (store id, descriptor, key id) is parsed strictly (decimal or `0x` hex, no sign, no space, no
 trailing character, at most `UINT32_MAX`) and the whole command line is checked before any HSM service is opened, so
@@ -375,6 +375,35 @@ challenge sizes, every fail-closed case) and `test/ele_client_test.sh` (the CLI 
 hex and `--raw` output, usage errors with no HSM call, a failed attest, stdout on `/dev/full`; the two-file form,
 a failed attest and unwritable target directories leaving no file of a pair, and the collector bound to the client). **Checked against the
 fake only; no board run yet**, so the information buffer's size and layout on the i.MX 95 are unconfirmed.
+
+**The trace (`--trace-fd <fd>`).** `--trace-fd` comes before the command, in every form (`ele_client --trace-fd 8
+--split-confirmed 5 3 gen 8>>trace.jsonl`, `ele_client --trace-fd 8 attest <challenge-hex>`). The descriptor is parsed
+like the others (strict decimal or `0x` hex, at most 1023) and must differ from `<nonce-fd>` and `<msg-fd>`; given
+twice, without a value, after the command or as `--trace-fd=N`, it is a usage error. Every run whose command line parses appends
+one JSON line to that descriptor, after the operation's own report and before the exit, in the fields
+`scripts/skh-policy-check.py` reads ([architecture.md](architecture.md), "The policy check"):
+
+- `api` (`hsm`) and `op`: `key_generate`, `key_delete`, `sign` or `attest`;
+- on a generate, `generated_in` (`enclave`: the client has no import path);
+- on a generate or delete, `request_flags` and `ack_flags` (`strict`, `monotonic`: the flags the update sent and the
+  ones the enclave acknowledged for it), `warnings` (`counter` for the counter warning), `counter_split` (the device
+  read, never `--split-confirmed`), and `claimed`, the commit state the command reported (`rollback-protected`,
+  `committed-not-rollback-protected`, `not-committed` or `outcome-unknown`);
+- the numeric key identifier where there is one (a generate that released no key has none);
+- `exit`, the command's exit status.
+
+The flags and the acknowledgement come from a recorder around the backend (`ele_trace.c`), so the line holds what was
+sent and returned, not what the command concluded. A refused generate (no `--split-confirmed`) and a setup failure
+write a line too, with nothing sent. The line never holds the nonce, a message, a signature, an attestation challenge
+or response: none of them is passed to the writer. A trace that cannot be written in full (a read-only or closed
+descriptor, `/dev/full`) prints `ele_client: cannot write the trace to fd N` after the operation's own report and
+turns a success into exit 1; any other status is kept. `data_storage` is not traced: the client has no data-storage
+command yet.
+
+Tests: `ele_cli_args_test.c` (the option's grammar) and `test/ele_client_test.sh`: the exact lines over the success
+double, traces over the double and over the shipped backend and the fake that `make skh-policy-check SKH_TRACE=<trace>`
+accepts, a test-only double and classifier changed to claim protection without the counter acknowledgement whose
+trace the check refuses, no nonce, message, signature or challenge bytes in any trace, and unwritable descriptors.
 
 **Nonce handling.** The command first sets the process non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`) and `RLIMIT_CORE` to
 0. The nonce is held in one slot, an anonymous mapping of its own, locked with `mlock` for its whole life: when the lock
