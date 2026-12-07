@@ -216,6 +216,12 @@ build() {
 		die "the M7 agent's SCMI permissions differ from system-manager/m7-scmi.txt"
 	img="$tree/build/${pin[sm_config]}/m33_image.bin"
 	[ -f "$img" ] || die "build $1 made no ${img#"$tree"/}; log: $log"
+	# The monitor check skips a missing map or ELF; the build does not, so
+	# the check never rests on the image's strings alone.
+	local f
+	for f in map elf; do
+		[ -f "${img%.bin}.$f" ] || die "build $1 made no build/${pin[sm_config]}/m33_image.$f; log: $log"
+	done
 	# The built image carries the lock's monitor mode: the map, the ELF and
 	# the image agree with sm_monitor_mode (monitor-check.md). Any exit but
 	# 0, a failed check (1) or an unreadable input (2), stops the build.
