@@ -152,12 +152,12 @@ expect_fail "a B4 trace that breaks the row" trace "$d"
 
 # The access rule is read, not restated: a rule with another group moves the check.
 d=$(case_dir)
-sed_rule="$work/rule"
-python3 -I -c 'import sys; open(sys.argv[1], "w").write("KERNEL==\"hsm0_ch0\", OWNER=\"root\", GROUP=\"root\", MODE=\"0660\"\n")' "$sed_rule"
-rc=0; python3 -I "$check" --rule "$sed_rule" "$d" >"$work/out" 2>&1 || rc=$?
+rule_file="$work/rule"
+python3 -I -c 'import sys; open(sys.argv[1], "w").write("KERNEL==\"hsm0_ch0\", OWNER=\"root\", GROUP=\"root\", MODE=\"0660\"\n")' "$rule_file"
+rc=0; python3 -I "$check" --rule "$rule_file" "$d" >"$work/out" 2>&1 || rc=$?
 if [ "$rc" = 1 ] && grep -q "^FAIL enclave-node: " "$work/out"; then echo "ok   the group comes from the rule"; else echo "FAIL rule group: rc=$rc"; fail=1; fi
-python3 -I -c 'import sys; open(sys.argv[1], "w").write("# no rule\n")' "$sed_rule"
-rc=0; python3 -I "$check" --rule "$sed_rule" "$d" >"$work/out" 2>&1 || rc=$?
+python3 -I -c 'import sys; open(sys.argv[1], "w").write("# no rule\n")' "$rule_file"
+rc=0; python3 -I "$check" --rule "$rule_file" "$d" >"$work/out" 2>&1 || rc=$?
 if [ "$rc" = 1 ] && grep -q "^UNKNOWN enclave-node: " "$work/out"; then echo "ok   a rule with no line is unknown"; else echo "FAIL rule missing: rc=$rc"; fail=1; fi
 
 # Usage
