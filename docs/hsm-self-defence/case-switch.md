@@ -121,14 +121,25 @@ contact that is stuck closed (welded, jammed or bridged) all hold the line at
 ## Building it
 
 The kernel append, `platform-image/recipes-kernel/linux/linux-imx_%.bbappend`,
-builds the overlay only when `TRUSTED_IMX95_CASE_SWITCH = "1"`. It then fetches the
-overlay, places it next to the board device tree in the kernel's
-`arch/arm64/boot/dts/freescale/` directory, adds the kernel's own overlay rule
+always names the overlay source in `SRC_URI`, in one plain line: a local file in the
+layer, copied into the kernel's work directory with the append's other files, with no
+network fetch. Only the task that compiles and installs it and the second device tree
+follow `TRUSTED_IMX95_CASE_SWITCH`, which defaults off (`??= ""`) and which no image
+recipe or configuration file in the layer sets.
+
+With `TRUSTED_IMX95_CASE_SWITCH = "1"`, the task `do_case_switch_dts` (after
+`do_patch`, before `do_configure`) places the overlay next to the board device tree
+in the kernel's `arch/arm64/boot/dts/freescale/` directory and adds the kernel's own
+overlay rule
 (`imx95-19x19-frdm-pro-case-switch-dtbs := imx95-19x19-frdm-pro.dtb imx95-frdm-pro-case-switch.dtbo`,
-applied with `fdtoverlay` at build time, the base built with symbols), and adds
-`freescale/imx95-19x19-frdm-pro-case-switch.dtb` to `KERNEL_DEVICETREE`. The result is
-a second device tree, the board device tree with the overlay applied, deployed next
-to the first. Unset, the default, the build is unchanged.
+applied with `fdtoverlay` at build time, the base built with symbols), and
+`freescale/imx95-19x19-frdm-pro-case-switch.dtb` is added to `KERNEL_DEVICETREE`. The
+result is a second device tree, the board device tree with the overlay applied,
+deployed next to the first.
+
+Unset, the default, the task is not added and `KERNEL_DEVICETREE` is unchanged:
+nothing from the overlay is compiled, installed or deployed, and the copy in the
+work directory is read by nothing.
 
 Nothing selects the new file at boot: the board keeps booting its own device tree.
 Booting the second one is a manual, reversible choice of device tree at the boot
@@ -146,8 +157,9 @@ On a build host (the build is not run in CI):
 4. Remove `conf/auto.conf` before the next release build.
 
 **Build-host result: not recorded yet.** No build with the variable set has been run;
-`test/platform_image_case_switch_test.sh` checks the append statically (the guard, the
-overlay rule, no other BitBake file naming the overlay, no file setting the variable),
+`test/platform_image_case_switch_test.sh` checks the append statically (the default off, the plain
+`SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, the overlay rule, no
+other file in the layer naming the overlay or the variable),
 and compiles the overlay alone only where `dtc` is on `PATH`, which no CI image
 provides.
 
@@ -166,8 +178,8 @@ the overlay:
 ## What is not done
 
 - The second device tree has not been built on a build host yet, and no board has
-  booted it; the default build neither builds nor selects it, and the overlay is in no
-  default `SRC_URI`. A plugin needs the base device tree's symbols to resolve
+  booted it; the default build neither builds nor selects it. The overlay source is
+  in the kernel's `SRC_URI` in every build, but only the opt-in task reads it. A plugin needs the base device tree's symbols to resolve
   `&scmi_iomuxc` and `&gpio2`; the second device tree is applied at build time onto a
   base built with symbols (see [Building it](#building-it)).
 - The line reaches the reader as a plain file through the GPIO character device:
