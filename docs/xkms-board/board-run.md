@@ -92,8 +92,8 @@ As in `docs/xkms-board/burn-in.md`:
 
 Then check the record on the host:
 
-    scripts/xkms/burnin/record-check.sh --soak-hours <hours> \
-        <work>/suite-record.txt <dir>/repro-1/<commit>/manifest.txt
+    make xkms-board-record-check XB_SOAK_HOURS=<hours> \
+        XB_RECORD=<work>/suite-record.txt XB_MANIFEST=<dir>/repro-1/<commit>/manifest.txt
 
 `manifest.txt` is the build manifest `xkmsd-build.sh` wrote with the binary
 (its `go-xkms-commit:` line). `record-check.sh` passes only when the verdict is
