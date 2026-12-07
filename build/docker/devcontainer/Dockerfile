@@ -93,7 +93,8 @@ FROM base AS toolchain
 # Also for test/ele_client_test.sh (the secure-key-handling client's unit and backend tests are built on the host).
 # openssl: test/xkms_board_tools_deploy_test.sh makes a throwaway bootstrap cert and
 # serves it with openssl s_server for the sealed-window TLS tests.
-RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl
+# dtc: the device-tree compiler, for the case-switch overlay compile (plan 26 slice 13).
+RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl dtc
 COPY --from=fetch /out/bin/ /usr/local/bin/
 COPY --from=gosec /out/gosec /usr/local/bin/gosec
 COPY --from=go-tools /out/bin/ /usr/local/bin/
