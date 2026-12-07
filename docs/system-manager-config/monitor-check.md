@@ -8,6 +8,14 @@ and says whether it carries the debug monitor that `sm_monitor_mode` in
 [`system-manager/sm.lock`](../../system-manager/sm.lock) names. It reads files only: it builds nothing, changes no
 build setting and touches no board. Python 3, standard library only.
 
+Every build runs it. After each of its two trees builds, `scripts/sm-build.sh` runs
+`scripts/sm-monitor-check.py --lock <lock> --tree <tree>` and stops on any exit but 0, so a build whose map, ELF or
+image disagrees with the lock's `sm_monitor_mode` fails. A passing build's `sm-manifest.txt` carries
+`monitor_mode=<n>` and `monitor_check=PASS`. [`test/sm_build_test.sh`](../../test/sm_build_test.sh) and
+[`test/integration/system_manager_config_test.sh`](../../test/integration/system_manager_config_test.sh) prove it on
+a fake build: a lock at mode 0 over a build that links the monitor fails, and so does a lock at mode 2 over a build
+without it.
+
 ## 1. The checks
 
 Each check prints `PASS`, `FAIL` or `INFO` lines, `<STATUS> <check>: <detail>`, and the run ends with
@@ -83,7 +91,8 @@ which is what a release build with the monitor left in would show.
 
 ## 4. How to run it
 
-On the trees `scripts/sm-build.sh` leaves under `SM_OUT` (or `out/system-manager/` from `make system-manager`):
+`scripts/sm-build.sh` runs it on both trees at the lock's mode. To run it again by hand, or at another mode, on the
+trees `scripts/sm-build.sh` leaves under `SM_OUT` (or `out/system-manager/` from `make system-manager`):
 
 ```sh
 SM_OUT=<dir> bash scripts/sm-build.sh system-manager/sm.lock
