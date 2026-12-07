@@ -48,6 +48,10 @@ fuse+ prog|programs a fuse word
 fuse+ override|overrides a fuse word in the shadow registers
 fuse read|reads a fuse word
 fuse sense|reads a fuse word from the fuse array
+write+_fuse|programs a fuse word
+ele+_write+_fuse|programs a fuse word through the enclave
+fuse+_prog|programs a fuse word
+fuse+_override|overrides a fuse word in the shadow registers
 ocotp|touches the OTP controller
 nvmem|reads or writes OTP words through the nvmem interface
 lifecycle|moves or queries the device life cycle
