@@ -23,7 +23,7 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 | B2 | `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > b2-challenge.hex`, then `ele_client --trace-fd 3 attest "$(cat b2-challenge.hex)" b2-info.bin b2-sig.bin 3> b2-trace.jsonl` | `b2-challenge.hex`, `b2-info.bin`, `b2-sig.bin`, `b2-trace.jsonl` | read-only; the binary is copied to a tmpfs and run from there, the two files are written there, nothing is installed |
 | B2 | `echo <version> > b2-response-version.txt` | `b2-response-version.txt` | read-only |
 | B3 | the all-zero request of `read_split`, written as one line `counter_split=<a>:<b>` or `counter_split=unconfigured` | `b3-split.txt` | owner question Q5: [client.md](client.md), "What is bound", takes it from the public source as a read; the firmware is not public |
-| B4 | `ele_client --trace-fd 3 --raw <store-id> <nonce-fd> sign <key-id> <msg-fd> > b4-sig.bin 3> b4-trace.jsonl` | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only if the owner approves Q6: a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe that is never installed; otherwise not run |
+| B4 | `ele_client --trace-fd 3 --raw <store-id> 4 sign <key-id> 6 > b4-sig.bin 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file>`: the trace goes to fd 3, the store nonce comes from fd 4 and the message from fd 6 | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only if the owner approves Q6: a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe that is never installed; otherwise not run |
 | B5 | none | none | needs a configured counter split, which is a fuse write: owner question Q4, never a step here |
 
 **B1.** The enclave node exists under the name the access rule expects, with the owner, group and mode that
@@ -52,7 +52,9 @@ reports `SKIP`.
 ## The check
 
 `make skh-capture-check SKH_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when no check
-fails:
+fails. A trace record passes only when its `exit` is the JSON integer 0; `false`, `0.0`, `"0"` and a missing `exit`
+fail and the line names the value and its type. The `enclave-node` line names the access rule file it was judged
+against, the default rule or the one given with `--rule`:
 
 | Check | Fails when |
 |---|---|
@@ -60,7 +62,7 @@ fails:
 | `enclave-node` | another node name, not a character device, another owner, group or mode than the access rule, an access control list |
 | `daemon-unit` | no service unit, or not loaded, active and running |
 | `attestation` | a challenge that is not 16 bytes, a response version other than 2 or 3, a signature that is not 96 bytes, an empty or oversized signed region, the challenge not exactly once in it |
-| `trace` | a trace that `scripts/skh-policy-check.py` refuses, or no `attest` (B2) or `sign` (B4) record that exited 0 |
+| `trace` | a trace that `scripts/skh-policy-check.py` refuses, an `attest` or `sign` record whose `exit` is not a JSON integer (`false`, `0.0`, `"0"` or no `exit` at all), or no `attest` (B2) or `sign` (B4) record that exited with the integer 0 |
 | `counter-split` | B3 captured in another form (skipped without it) |
 | `signature` | a B4 signature that is not 64 bytes (skipped without it) |
 

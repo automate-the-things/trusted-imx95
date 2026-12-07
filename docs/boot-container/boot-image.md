@@ -13,7 +13,9 @@ writes is deleted unread. The SRK table hash it prints belongs to the test PKI o
 
 ```sh
 make boot-image-test                  # inputs, image, verify, tamper; out/boot-image/
-make boot-image-test BI_M7=<file>     # trusted-firmware's Cortex-M7 image for that entry (also BI_UBOOT, BI_ELE)
+make boot-image-test BI_M7=<file>     # trusted-firmware's Cortex-M7 image, on an m7_sha256 line
+make boot-image-test BI_PLATFORM_IMAGE=<dir>               # U-Boot, SPL and OEI of a platform-image build
+make boot-image-test BI_ELE=<file> BI_ELE_LICENCE=accepted # the ELE container, licence accepted
 make boot-image-inputs                # only collect the inputs (pins checked first)
 ```
 
@@ -77,38 +79,88 @@ SPSDK 3.14.0's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the 
 
 ## Inputs and their pins
 
-`scripts/boot-image-inputs.sh --collect` copies the six inputs and writes `inputs.txt`
-(`name`, `real` or `STAND-IN`, SHA-256). `--check` validates the pins offline (it is in `make test`);
-`--fetch DIR` downloads the two pinned sources and fails closed on a SHA-256 mismatch.
-[`boot-container/inputs.lock`](../../boot-container/inputs.lock) holds the pins, for the BSP release
-`lf-6.18.37-2.1.0` that `system-manager/sm.lock` and `secure-world/bsp.lock` pin (provisional).
+`scripts/boot-image-inputs.sh --collect DIR` copies the eight inputs into `DIR` and writes `inputs.txt`
+(`name`, `real` or `STAND-IN`, SHA-256). [`boot-container/inputs.lock`](../../boot-container/inputs.lock)
+holds the pins, for the BSP release `lf-6.18.37-2.1.0` that `system-manager/sm.lock` and
+`secure-world/bsp.lock` pin (provisional). The lock is read as `key=value` lines and never sourced.
 
 | Input | Source | Pin |
 |---|---|---|
 | System Manager `m33_image.bin` | `make system-manager`, `out/system-manager/` | `system-manager/sm.lock` |
-| Cortex-M7 image `m7_image.bin` | external, trusted-firmware's: `BI_M7=<file>`, else a stand-in (see below) | none; not tied to a source |
+| Cortex-M7 image `m7_image.bin` | external, trusted-firmware's: `BI_M7=<file>` (`--m7`) | an `m7_sha256=` line of `inputs.lock` |
 | BL31 `bl31.bin`, `tee.bin` | `make secure-world`, `.secure-world/out/` | `secure-world/bsp.lock` |
-| U-Boot `u-boot.bin` | a build of NXP's `uboot-imx`, branch `lf_v2026.04` | commit `bb41975a…` and the SHA-256 of its source archive, in `inputs.lock` |
-| ELE firmware `ele.bin` | NXP's `firmware-ele-imx` 2.0.7 installer | the installer's SHA-256 in `inputs.lock` |
+| U-Boot `u-boot.bin`, SPL `spl.bin`, OEI `oei.bin` | a platform-image build output, `BI_PLATFORM_IMAGE=<dir>` (`--platform-image`) | `platform-image/manifest.lock` and `uboot_commit` of `inputs.lock` |
+| ELE container `ele.bin` | NXP's `firmware-ele-imx` 2.0.7, only after the licence is accepted | an `ele_container_sha256=` line of `inputs.lock`; the installer's SHA-256 |
+
+An input with no file is a stand-in (see [Stand-ins](#stand-ins)). Every refusal below fails closed,
+names the file and writes no `inputs.txt`.
 
 `bl31.bin` and `tee.bin` count as real only if they come from a verified `make secure-world` output: when
 they are taken from `.secure-world/out/` (not given with `--bl31` or `--tee`), `--collect` requires
 `SHA256SUMS` there to list both files with the files' SHA-256, and the `lock:` line of `build-info.txt` to
-equal the SHA-256 of this tree's `secure-world/bsp.lock`. A miss fails closed, naming the file, and
-writes no `inputs.txt`. A file passed with `--bl31` or `--tee` is not checked.
+equal the SHA-256 of this tree's `secure-world/bsp.lock`. A file passed with `--bl31` or `--tee` is not
+checked.
 
 `m33_image.bin` counts as real only if it comes from a verified `make system-manager` output: when it is
 taken from `out/system-manager/` (not given with `--system-manager`), `--collect` reads, without sourcing
 them, `SHA256SUMS` there, which must list `m33_image.bin` with the file's SHA-256, and `sm-manifest.txt`,
 which must hold every `key=value` line of `system-manager/sm.lock` unchanged and the line
-`reproducible=yes`. A missing file, a missing or different line or a different digest fails closed,
-naming `m33_image.bin`, and writes no `inputs.txt`. A file passed with `--system-manager` is not checked.
+`reproducible=yes`. A file passed with `--system-manager` is not checked.
 
-`inputs.lock` also records that `meta_imx_commit` equals `META_IMX_COMMIT` of `secure-world/bsp.lock`;
-`--check` fails if the two differ. The U-Boot and ELE values were read from the meta-imx recipes at
-that commit (`u-boot-imx-common_2026.04.inc`, `firmware-ele-imx_2.0.7.bb`) and each digest was also
-computed from the downloaded file. A U-Boot or ELE binary you pass in is **not** checked against a pin:
-the pins cover the sources, and nothing here ties a built binary to its source.
+### U-Boot, SPL and OEI: a platform-image build output
+
+U-Boot, SPL and OEI come only from a platform-image build output directory, given as
+`--platform-image <dir>` or `BI_PLATFORM_IMAGE=<dir>`. `--uboot` is refused with
+`come only from a platform-image build output`. The directory must hold `u-boot.bin`, `u-boot-spl.bin`
+and `oei.bin` (collected as `u-boot.bin`, `spl.bin` and `oei.bin`), a `SHA256SUMS` that lists each with
+its SHA-256, and a `build-info.txt` read as `key=value` lines:
+
+- `machine`, `manifest_commit` and every `layer_*_commit` must equal `platform-image/manifest.lock`; a
+  different value fails with `<key> is <value>, platform-image/manifest.lock pins <pin>`, a missing line
+  with `no <key> line`. A layer the manifest lock does not pin is refused.
+- `uboot_commit` must equal `uboot_commit` of `inputs.lock`: `uboot_commit is <value>,
+  boot-container/inputs.lock pins <pin>`.
+- `platform_image_dirty` must be `no`: `platform_image_dirty is 'yes', not no`.
+- A missing `build-info.txt` fails with `build-info.txt: missing`, a changed byte with
+  `u-boot.bin: SHA-256 ...`, a `SHA256SUMS` without a file with `no entry for oei.bin`.
+
+These outputs are not yet produced by the platform-image build.
+
+### The Cortex-M7 image
+
+`--m7 <file>` (`BI_M7`) takes only a file whose SHA-256 is an `m7_sha256=<64 hex>` line of `inputs.lock`;
+the line may repeat, one per accepted image, and none is committed. Any other file fails with
+`Cortex-M7 image: <file>: SHA-256 <digest> is not an m7_sha256 line of <lock>`; a line that is not 64 hex
+digits fails `--check` with `m7_sha256 is not 64 hex digits`.
+
+### The ELE container and the NXP licence
+
+The ELE firmware is under NXP's licence. Its acceptance is expressed by the person running the
+script, never by default: `--accept-ele-licence`, or `BI_ELE_LICENCE=accepted` (exactly that value; any
+other value is no acceptance).
+
+- `--ele <file>` (`BI_ELE`) without acceptance fails with
+  `ELE firmware: the NXP licence is not accepted (--accept-ele-licence or BI_ELE_LICENCE=accepted)`.
+- With acceptance, the file's SHA-256 must be an `ele_container_sha256=<64 hex>` line of `inputs.lock`
+  (repeatable; none is committed), else `... is not an ele_container_sha256 line`.
+- A file tracked by git is refused: `... is tracked by git; the ELE container is never committed`.
+
+The script never unpacks the installer. On a device this position is NXP's own container; here it is
+V1, signed by a throwaway vendor test SRK set that the OEM SRK hash never accepts (see "Containers").
+
+### `--fetch`, `--check` and `--require-real`
+
+- `--fetch DIR` downloads the pinned sources and fails closed on a SHA-256 mismatch
+  (`SHA-256 mismatch for <url>`), leaving nothing behind. Without licence acceptance it fetches only
+  the U-Boot source archive and prints `ELE installer not fetched: the NXP licence is not accepted ...`;
+  with it, the ELE installer is fetched and checked against its pin too.
+- `--check` validates the pins offline (it is in `make test`) and, after `pins OK`, prints one line per
+  input: `<file> real <source>` or `<file> STAND-IN -`. `inputs.lock` also records that
+  `meta_imx_commit` equals `META_IMX_COMMIT` of `secure-world/bsp.lock`; `--check` fails if the two
+  differ.
+- `--require-real`, with `--collect` or `--check`, fails on any stand-in before anything is written:
+  `--require-real: STAND-IN inputs: <files>`. On the committed tree, with no build outputs, it names all
+  eight.
 
 ## Stand-ins
 
@@ -116,7 +168,8 @@ An input with no file becomes a **STAND-IN** payload: a 4 KiB random blob whose 
 `STAND-IN <name>: not a real image`. It is signed like a real payload, so the container, signature and
 hash checks are real for it, but the image is not bootable. `inputs.txt` and the run's last lines say
 how many entries are stand-ins. The target uses `make system-manager` and `make secure-world` output
-when it is there; the M7 image is only ever one you pass in. A run on 2026-11-23 had three real inputs and three stand-ins:
+when it is there. A run on 2026-11-23, before OEI and SPL were inputs, had three real inputs and three
+stand-ins:
 
 | Input | State | SHA-256 |
 |---|---|---|
@@ -127,25 +180,12 @@ when it is there; the M7 image is only ever one you pass in. A run on 2026-11-23
 | `u-boot.bin` | STAND-IN | random per run |
 | `ele.bin` | STAND-IN | random per run |
 
-All six entries, real and stand-in, were signed, verified (3 of 3 containers) and tamper-rejected. The
-blockers of the two stand-ins:
-
-- **U-Boot**: the pinned source archive downloads and matches its SHA-256, and the pinned Arm aarch64
-  toolchain of `secure-world/bsp.lock` builds for it, but U-Boot's own build needs host tools (bison, flex,
-  bc, swig, setuptools, gnutls headers) that this target does not install. The platform image's Yocto build
-  is the intended builder. Until then pass `BI_UBOOT=<file>` (not tied to its source, see above).
-- **ELE firmware**: the installer's SHA-256 is pinned, but unpacking it needs a
-  person to accept NXP's licence agreement, so the script never unpacks it. Pass `BI_ELE=<file>`. On a
-  device this position is NXP's own container; here it is V1, signed by a throwaway vendor test SRK set
-  that the OEM SRK hash never accepts (see "Containers").
-- **OEI and U-Boot SPL** (`oei.bin`, `spl.bin`): no built input yet, so always a stand-in.
-
 ## The Cortex-M7 image is external
 
 The M7 image is trusted-firmware's `imx95` row's (`docs/SPEC.md`, the Cortex-M7 firmware bullet and the
 firmware-split rule). This repository does not build one. `boot-image-inputs.sh` takes the file given as
-`BI_M7=<file>` (`--m7`), and otherwise signs the labelled stand-in. Nothing from an NXP-licensed
-repository is in this repository.
+`BI_M7=<file>` (`--m7`) when its digest is on an `m7_sha256` line, and otherwise signs the labelled
+stand-in. Nothing from an NXP-licensed repository is in this repository.
 
 The entry's load address and entry point are those of `scripts/ahab/m7-container.yaml`: the load address is
 the M7's own view of its TCM, the entry point the TCM in the Cortex-M33's view. The TCM size split and
@@ -155,7 +195,7 @@ whether the TCM needs ECC initialisation before it is written are left open (IMX
 
 1. `nxpimage ahab verify` accepts the whole image, and its log shows three containers authenticating
    against the OEM test SRK with one signature each.
-2. `nxpimage ahab parse` writes six payloads, and each input is the prefix of its parsed payload (SPSDK pads
+2. `nxpimage ahab parse` writes eight payloads, and each input is the prefix of its parsed payload (SPSDK pads
    the System Manager, BL31, U-Boot and tee entries to 1 KiB; the U-Boot padding is not all zero bytes).
 3. `scripts/ahab/policy-check.sh` runs on the whole image against `scripts/ahab/boot-image-manifest.yaml`
    and must print `policy: OK`. The manifest has three `oem` positions in the order of `boot-image.yaml`
@@ -232,6 +272,19 @@ bytes are never read as a header (the test image puts every header in its own 16
   `m7-tcm` (the M7 entry point in the M33-view ITCM, its load range in the M33-view ITCM or DTCM;
   §3.2, Table 13, pp. 63-64; Table 14, p. 77); `profile`, `deviation` and `deviation-unused`.
 
+### Against the unsigned reference
+
+`--reference <file>` (with `--reference-offset <n>`, default 0) compares the image with the unsigned
+container the Yocto build assembled. It reads only the reference's headers (no signature checks) and
+compares the number of containers (`reference-count`) and, per container, the set of entries as
+(type, core, load address, entry point) (`reference-entries`). A difference fails, for example
+`FAIL reference-entries c0/-: the image adds an entry type .. core .. load .. entry .. the reference does not hold`,
+or `the image lacks an entry ... the reference holds`, or
+`FAIL reference-count -: the image holds N containers, the reference M`. A difference passes only when
+the profile names it on a line `reference_difference=c<k> missing|extra <type> <core> <load> <entry> <reason>`;
+a named difference the images do not show fails as `reference-unused`, and `reference_difference` lines
+without `--reference` fail with `no --reference was given`.
+
 It does not check the signature itself or the range it covers (`nxpimage ahab verify` does), the key
 digests in the SRK records, or any per-life-cycle rule (the Security Reference Manual is not available).
 
@@ -276,6 +329,7 @@ per-life-cycle rules are in the i.MX 95 Security Reference Manual, which this re
   M33-view ITCM, its load address in the M7's own view. Still open: the three *unconfirmed* deviations
   (`ele-core-6`, `m7-load-m7-view`, `sig-align-4`), for a board run or the Security Reference Manual.
 - trusted-firmware's Cortex-M7 image in place of the stand-in, and the TCM size and ECC.
-- Real inputs for the two stand-ins (U-Boot, ELE), and a pin that ties a built U-Boot to its source.
+- A platform-image build that publishes `u-boot.bin`, `u-boot-spl.bin`, `oei.bin` and `uboot_commit`;
+  until then U-Boot, SPL and OEI stay stand-ins.
 - `container_version` is SPSDK's default; `fuse_version` and `sw_version` are 0 for this test image only. The real anti-rollback floor and the fuse capacity for it are open;
   this test decides neither.
