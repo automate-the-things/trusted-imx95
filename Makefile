@@ -78,7 +78,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
-	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
+	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
@@ -418,6 +418,9 @@ ahab-policy-test: ## Check a test-PKI container against a policy file written fr
 ahab-tamper-test: ## Tamper a test-PKI container (truncation, entry hash, used SRK id, SRK table) and check nxpimage ahab verify rejects each (no board, no fuse)
 	@test/ahab_tamper_test.sh
 
+ahab-accept-test: ## Run scripts/ahab/accept.sh (stages 2.1 verify, 2.2 anchor and contents, 2.3 revocation and floors) on every negative fixture N1-N13 and P1, built from a test PKI (no board, no fuse)
+	@test/ahab_accept_test.sh
+
 ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with the key held by a test HSM, never by the build (AN14471 custody model; test PKI, no board, no fuse)
 	@scripts/ahab/hsm-sign-test.sh
 
@@ -426,8 +429,8 @@ ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with
 # the policy and anti-rollback floor, tampering, the assembled boot image.
 # It needs the pinned SPSDK (SPSDK_VENV, as in the toolchain image, or the
 # network to install it), so it is not in the integration image's suite.
-integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
-	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test ele-event-codes-check; do \
+integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, ahab-accept-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
+	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test ahab-accept-test boot-image-test ele-event-codes-check; do \
 		echo "--- make $$t"; \
 		$(MAKE) --no-print-directory "$$t" || { echo "integration-test-boot-container: FAIL $$t"; exit 1; }; \
 	done

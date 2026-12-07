@@ -9,6 +9,7 @@
 # Refresh the seconds from a CI run's per-test times when they drift.
 244 test/ahab_policy_test.sh spsdk
 217 test/code_review_vendor_test.sh
+162 test/ahab_accept_test.sh spsdk
 133 test/boot_image_test.sh spsdk
 100 test/no_lifecycle?close_test.sh
 93 test/sm_build_test.sh
