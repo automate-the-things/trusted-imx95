@@ -52,7 +52,7 @@ reflash, no fuse, no `tee-supplicant` restart. It runs on the board with the too
 `mkdir`, `cp`, `ls`, `tar`, `rm`, `dmesg`; with `--ta` also `pkcs11-tool` and tpm2-tools).
 
 ```text
-secure-world-board-capture.sh [--root DIR] [--work DIR] [--ta] [--tee-storage DIR] > capture.tar
+secure-world-board-capture.sh [--root DIR] [--work DIR] [--ta] [--tee-storage DIR] [--build-info FILE] > capture.tar
 ```
 
 It copies `dmesg`, `/proc/cmdline`, `/proc/config.gz`, `/sys/firmware/fdt` and `/sys/firmware/devicetree/base`, and
@@ -67,6 +67,9 @@ reads; the tests use it on a scratch root.
 - **`--ta`** adds `pkcs11-tool --module /usr/lib/libckteec.so.0 --list-slots`, `tpm2_getrandom --hex 16` and
   `tpm2_getcap properties-fixed` on `/dev/tpmrm0`. A first session can create objects in OP-TEE's secure storage,
   so `--ta` is refused unless tee-supplicant's storage directory (`--tee-storage`, default `/data/tee`) is on tmpfs.
+  It is also refused unless `--build-info FILE` (read under `--root`; copy the booted build's `build-info.txt` to the
+  board's tmpfs) records `ftpm-nv: reefs`: on an `ftpm-nv: rpmb` image secure storage is RPMB, and an unreadable file
+  or one without the line is refused too, before any session opens.
 - `xtest` is never run: it creates and deletes objects in secure storage, so it is not read only, and the check
   reports `SKIP xtest: not captured`. A run of `xtest -l 0` needs the owner's approval; its output goes in the
   transcript after a `$ xtest -l 0` line.
