@@ -391,6 +391,52 @@ static void test_case_switch(void)
 	      "case switch NUL byte");
 }
 
+static struct hsd_breaker_field br(struct hsd_text t)
+{
+	struct hsd_breaker_field f;
+
+	memset(&f, 0x5a, sizeof(f));
+	hsd_parse_breaker(t, &f);
+	CHECK(f.trust == HSD_TRUST_A55, "breaker trust is a55");
+	return f;
+}
+
+/* circuit_breaker_state is the word the kernel prints: open or closed. */
+static void test_breaker(void)
+{
+	static const char *const bad[] = {
+		"", "\n", "0\n", "1\n", "0", "2\n", "Open\n", "CLOSED\n",
+		" open\n", "open \n", "opened\n", "close\n", "open\n\n",
+		"open\r\n", "\nopen", "open closed\n", "-1\n",
+	};
+	char nul[] = {'o', 'p', 'e', 'n', '\0'};
+	struct hsd_breaker_field f;
+	size_t i;
+
+	f = br(T("open\n"));
+	CHECK(f.state == HSD_PRESENT && f.value == HSD_BREAKER_OPEN,
+	      "breaker open");
+	f = br(T("closed\n"));
+	CHECK(f.state == HSD_PRESENT && f.value == HSD_BREAKER_CLOSED,
+	      "breaker closed");
+	f = br(T("open"));
+	CHECK(f.state == HSD_PRESENT && f.value == HSD_BREAKER_OPEN,
+	      "breaker open, no newline");
+	f = br(T("closed"));
+	CHECK(f.state == HSD_PRESENT && f.value == HSD_BREAKER_CLOSED,
+	      "breaker closed, no newline");
+	f = br(ABSENT);
+	CHECK(f.state == HSD_ABSENT && f.value == HSD_BREAKER_CLOSED,
+	      "breaker absent");
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		f = br(T(bad[i]));
+		CHECK(f.state == HSD_MALFORMED && f.value == HSD_BREAKER_CLOSED,
+		      bad[i]);
+	}
+	CHECK(br(TN(nul, sizeof(nul))).state == HSD_MALFORMED,
+	      "breaker NUL byte");
+}
+
 /* ---- whole-input bounds: over the bound is malformed, never cut -------- */
 
 static char huge[HSD_KERNEL_LOG_MAX + 2];
@@ -446,10 +492,10 @@ static const char golden_full[] =
 	"case_switch.level=1\n"
 	"case_switch.state=present\n"
 	"case_switch.trust=a55-self-reported\n"
-	"detector.version=2\n"
+	"detector.version=3\n"
 	"ele.circuit_breaker_state.state=present\n"
 	"ele.circuit_breaker_state.trust=a55-self-reported\n"
-	"ele.circuit_breaker_state.value=0\n"
+	"ele.circuit_breaker_state.value=closed\n"
 	"ele.recovery_count.state=present\n"
 	"ele.recovery_count.trust=a55-self-reported\n"
 	"ele.recovery_count.value=1\n"
@@ -487,7 +533,7 @@ static const char golden_full[] =
 static const char golden_absent[] =
 	"case_switch.state=absent\n"
 	"case_switch.trust=a55-self-reported\n"
-	"detector.version=2\n"
+	"detector.version=3\n"
 	"ele.circuit_breaker_state.state=absent\n"
 	"ele.circuit_breaker_state.trust=a55-self-reported\n"
 	"ele.recovery_count.state=absent\n"
@@ -551,7 +597,7 @@ static void test_record(void)
 	in.watchdog_bootstatus = T("32\n");
 	in.ele_timeout_count = T("3\n");
 	in.ele_recovery_count = T("1\n");
-	in.ele_circuit_breaker_state = T("0\n");
+	in.ele_circuit_breaker_state = T("closed\n");
 	in.dmsetup_status = T("rootfs: 0 2097152 verity V\n");
 	in.lockdown = T("none [integrity] confidentiality\n");
 	in.case_switch = T("1\n");
@@ -575,7 +621,7 @@ static void test_record(void)
 	in.watchdog_bootstatus = T("card\n");
 	in.ele_timeout_count = T("-3\n");
 	in.ele_recovery_count = T("1e3\n");
-	in.ele_circuit_breaker_state = T("open\n");
+	in.ele_circuit_breaker_state = T("0\n");
 	in.dmsetup_status = T("rootfs: 0 1 verity ?\n");
 	in.lockdown = T("none [integrity] secret\n");
 	in.case_switch = T("2\n");
@@ -605,7 +651,8 @@ static void test_record(void)
 	r.watchdog_bootstatus.state = r.ele_timeout_count.state = HSD_PRESENT;
 	r.ele_recovery_count.state = r.ele_circuit_breaker_state.state = HSD_PRESENT;
 	r.watchdog_bootstatus.value = r.ele_timeout_count.value = UINT32_MAX;
-	r.ele_recovery_count.value = r.ele_circuit_breaker_state.value = UINT32_MAX;
+	r.ele_recovery_count.value = UINT32_MAX;
+	r.ele_circuit_breaker_state.value = HSD_BREAKER_CLOSED;
 	r.verity.state = HSD_PRESENT;
 	r.verity.targets = r.verity.corrupted = UINT32_MAX;
 	r.lockdown.state = HSD_PRESENT;
@@ -635,6 +682,9 @@ static void test_record(void)
 		      strcmp(hsd_lockdown_name(HSD_LOCKDOWN_CONFIDENTIALITY),
 			     "confidentiality") == 0,
 	      "lockdown names");
+	CHECK(strcmp(hsd_breaker_name(HSD_BREAKER_CLOSED), "closed") == 0 &&
+		      strcmp(hsd_breaker_name(HSD_BREAKER_OPEN), "open") == 0,
+	      "breaker names");
 }
 
 int main(void)
@@ -644,6 +694,7 @@ int main(void)
 	test_dmsetup();
 	test_lockdown();
 	test_case_switch();
+	test_breaker();
 	test_bounds();
 	test_record();
 	if (fails) {
