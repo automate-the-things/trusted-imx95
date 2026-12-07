@@ -672,7 +672,7 @@ mklayers() { # bitbake and openembedded-core checkouts whose __pycache__ files a
 }
 mklayers
 FETCH=$tmp/fetch-st brun "$stub:$tools"
-check "ignored __pycache__ files: build ok" 0 "OK, 7 artefacts"
+check "ignored __pycache__ files: build ok" 0 "OK, 10 artefacts"
 expect "ignored __pycache__ files: bitbake's is removed" test ! -e "$pyc_bb"
 expect "ignored __pycache__ files: openembedded-core's is removed" test ! -e "$pyc_oe"
 expect "ignored __pycache__ files: the emptied __pycache__ directories are removed" test ! -e "${pyc_bb%/*}" -a ! -e "${pyc_oe%/*}"
@@ -680,7 +680,7 @@ expect "ignored __pycache__ files: they are gone before the fetcher is called" t
 mklayers
 printf 'stray\n' >"$tmp/d/sources/bitbake/lib/bb/stray.pyc"
 FETCH=$tmp/fetch-st brun "$stub:$tools"
-check "an ignored file outside __pycache__: build ok" 0 "OK, 7 artefacts"
+check "an ignored file outside __pycache__: build ok" 0 "OK, 10 artefacts"
 expect "an ignored file outside __pycache__: it is kept" test "$(cat "$tmp/d/sources/bitbake/lib/bb/stray.pyc")" = stray
 expect "an ignored file outside __pycache__: the __pycache__ file beside it is removed" test ! -e "$pyc_bb"
 mklayers
