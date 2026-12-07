@@ -6,3 +6,7 @@
 # (see docs/platform-image/build.md).
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI += "file://0001-build-info-use-source-date-epoch.patch"
+SRC_URI += "file://0001-m7-faults-fail-closed.patch"
+SRC_URI += "file://0002-m7-no-test-grants.patch"
+SRC_URI += "file://0003-no-ddr-grant-over-secure-window.patch"
+SRC_URI += "file://0004-noc-faults-sys-reset.patch"
