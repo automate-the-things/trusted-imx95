@@ -76,7 +76,8 @@ KW='fuse|lifecycle|life-cycle|life_cycle|lc_|close|lock|commit|forward|signed-me
 PRE='^(nxpele|nxpfuses|blhost|sdphost|sdpshost|uuu|fastboot|el2go|ahab_|ele_|hsm_)'
 # An environment binding, NAME="command args" or NAME='command args': the token is the
 # command it binds, with any leading directory of the command word dropped. The binding
-# is a candidate when either the variable name or the command matches KW or PRE.
+# is a candidate when either its full text (variable name, quotes, the command's
+# directory, command and arguments) or the bound command matches KW or PRE.
 BIND_DQ='^[A-Za-z_][A-Za-z0-9_]*="([^"]*)"$'
 BIND_SQ="^[A-Za-z_][A-Za-z0-9_]*='([^']*)'\$"
 
@@ -142,9 +143,10 @@ tokens() {
 			t=${t#"${t%%[![:space:]]*}"}
 			t=${t%"${t##*[![:space:]]}"}
 			[ -n "$t" ] || continue
-			v=""
+			# v keeps the full token text (name, quotes, directory, command, arguments):
+			# the candidate set is never smaller than the full-text test.
+			v=$t
 			if [[ $t =~ $BIND_DQ || $t =~ $BIND_SQ ]]; then
-				v=${t%%=*}
 				t=${BASH_REMATCH[1]}
 				w=${t%%[[:space:]]*}
 				[[ $w != */* ]] || t=${t#"${w%/*}/"}
