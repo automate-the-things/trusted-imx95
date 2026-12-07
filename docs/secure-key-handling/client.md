@@ -595,9 +595,19 @@ happened, so the recipe is not counted as tested.
 - **Needs the board, none run here:** the client was built and linked, never run. The key-store identifier, nonce,
   the key store's creation and its counter split are provisioning (`oem-key-provisioning` row); the structure
   members and key attributes the backend sets (ECC NIST P-256, persistent, sign-hash) are taken from the library's
-  headers by compilation and are untested against the enclave. Whether the i.MX 95 firmware acknowledges the two
-  flags as the architecture assumes stays **unconfirmed**
-  ([architecture.md](architecture.md#key-store-rollback-protection)).
-- **The Linux path to the enclave** (the library's daemon and device, and the TrustZone configuration) is under
-  Missing in [architecture.md](architecture.md#missing).
+  headers by compilation and are untested against the enclave. What only the board can settle, by step of
+  [board-validation.md](board-validation.md), each judged by `make skh-capture-check`:
+  - **B1:** that the enclave node exists under the name, owner, group and mode the access rule sets, and the name
+    and state of the library's daemon unit.
+  - **B2:** that `ele_client attest` returns a response of the assumed shape (RM00284 Rev. 4.5 §3.12): a 96-byte
+    signature, the challenge once in the signed region, and the response version, which the client does not print
+    and the operator records; how it is read on the board is open.
+  - **B3:** the counter split as the device reports it; runs only under owner question Q5 of the
+    [plan](../plans/380.md#owner-questions).
+  - **B4:** a signature from a key the enclave holds, its size and that it verifies off the board
+    (RM00284 Rev. 4.5 §3.4); runs only under Q6.
+  - **B5:** whether the i.MX 95 firmware acknowledges the two flags as the architecture assumes; it stays
+    **unconfirmed** ([architecture.md](architecture.md#key-store-rollback-protection)) and needs a configured
+    counter split, a fuse write (Q4), so it is never run here.
+- **The TrustZone configuration** is under Missing in [architecture.md](architecture.md#missing).
 - The counter fuse split is provisioning, the `oem-key-provisioning` row's; nothing here sets it.
