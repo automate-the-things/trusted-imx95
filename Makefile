@@ -83,7 +83,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
-	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
+	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
 	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check platform-image-ram-bundle
 
@@ -357,6 +357,10 @@ platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 acce
 	@[ -n "$(OUT)" ] || { echo "platform-image-verify: set OUT=<output directory>"; exit 2; }
 	@case "$(ALLOW_DIRTY)" in ""|0|1) ;; *) echo "platform-image-verify: ALLOW_DIRTY must be 0, 1 or empty (empty or 0 = off, 1 = on), got '$(ALLOW_DIRTY)'" >&2; exit 2 ;; esac
 	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$(OUT)"
+
+platform-image-audit: ## Run every image checker on an output directory (OUT=dir): the verify, per target the rootfs audit (production or debug profile), the wic layout check (--uboot-size from OUT/imx-boot.tagged), then the SBOM check; a missing input is a FAIL (offline, needs no bitbake; not in CI)
+	@[ -n "$(OUT)" ] || { echo "platform-image-audit: set OUT=<output directory>"; exit 2; }
+	@scripts/platform-image-audit.sh "$(OUT)"
 
 .PHONY: platform-image-write-sd
 platform-image-write-sd: ## Write OUT's published trusted-imx95-image*.wic to a removable medium (OUT=dir PI_SD_DEVICE=/dev/<disk>, PI_SD_IMAGE=<name>.wic picks one, e.g. the debug image; no defaults): checks the hash against SHA256SUMS, refuses a non-removable, eMMC, boot-partition, RPMB, partition, read-only, mounted or too small device, reads the write back (operator command; not in CI)
