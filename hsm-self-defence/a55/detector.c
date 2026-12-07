@@ -480,6 +480,8 @@ const char *hsd_state_name(enum hsd_state s)
 		return "present";
 	case HSD_MALFORMED:
 		return "malformed";
+	case HSD_UNREADABLE:
+		return "unreadable";
 	}
 	return "malformed";
 }

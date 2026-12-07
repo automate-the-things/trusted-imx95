@@ -10,6 +10,25 @@
 #   FAIL <item>: <why>
 #   INFO <item>: <what is not there to judge>
 #
+# It reads the capture's manifest (capture-manifest: "captured|absent|fault
+# <item> [<why>]" per line, a fault line winning). INFO is only for what the
+# board said is absent. An item recorded as a fault, missing from the manifest
+# (or no manifest at all), recorded captured without its file, or recorded
+# absent with a file is "FAIL <item>: could not read (<why>)", and every
+# validation item that reads it is "FAIL <check>: could not read <item>
+# (<why>)", never INFO. A manifest line it does not recognise is a FAIL.
+#
+# host-read and board-read: a reader fault is never absent. hsd-a55-detect
+# exiting 3 on the capture (an input it could not read) or any field with
+# state=unreadable, in the host's record or the board's, is a FAIL.
+#
+# board-record: the board's record was written when its unit ran, from the
+# kernel log of that moment; the log captured later is longer. The record has
+# no field for the log's length, so the compare is exact on every field but
+# the reset-reason slots (sm.<slot>.*), and a slot may differ only as a longer
+# log makes it differ: the board's slot absent (a line printed later), or
+# present where the host's is malformed (a later line, or the bound).
+#
 #   HSD_A55_CAPTURE  the capture directory (required)
 #   CC               the C compiler (default cc)
 #
@@ -72,12 +91,73 @@ if [ "${#nodes[@]}" -eq 1 ]; then
 	done
 fi
 
+# The manifest: one outcome per item, a fault line winning.
+declare -A M=() MW=()
+badline=
+if [ -f "$cap/capture-manifest" ]; then
+	while read -r o f w; do
+		case $o in
+		captured | absent | fault) ;;
+		*) o= ;;
+		esac
+		if [ -z "$o" ] || [ -z "$f" ]; then
+			badline=1
+			continue
+		fi
+		if [ "${M[$f]-}" = fault ]; then continue; fi
+		M[$f]=$o
+		MW[$f]=$w
+	done <"$cap/capture-manifest"
+fi
+# The items the capture must account for: the fixed ones, and the counters of
+# every node its ele-stats-dirs names or its tree holds.
+EXPECTED=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
+	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record)
+cnodes=("${nodes[@]+"${nodes[@]}"}")
+if [ "${M[ele-stats-dirs]-}" = captured ] && [ -f "$cap/ele-stats-dirs" ]; then
+	while IFS= read -r d; do
+		n=${d#/sys/bus/platform/devices/}
+		n=${n%/ele_stats}
+		if [[ $n =~ ^[A-Za-z0-9_.:@-]+$ ]] && [ "$d" = "/sys/bus/platform/devices/$n/ele_stats" ] &&
+			[[ " ${cnodes[*]+"${cnodes[*]}"} " != *" $n "* ]]; then
+			cnodes+=("$n")
+		fi
+	done <"$cap/ele-stats-dirs"
+fi
+CFILES=(ele-stats-dirs)
+for n in "${cnodes[@]+"${cnodes[@]}"}"; do
+	for c in "${COUNTERS[@]}"; do CFILES+=("sys/bus/platform/devices/$n/ele_stats/$c"); done
+done
+EXPECTED+=("${CFILES[@]:1}")
+# unread ITEM: prints why ITEM could not be read and returns 0; returns 1
+# when it was captured (its file is there) or absent (no file).
+unread() {
+	case ${M[$1]-missing} in
+	captured)
+		if [ -f "$cap/$1" ] && ! [ -L "$cap/$1" ]; then return 1; fi
+		printf 'recorded captured, no file'
+		;;
+	absent)
+		if ! [ -e "$cap/$1" ] && ! [ -L "$cap/$1" ]; then return 1; fi
+		printf 'recorded absent, but a file is there'
+		;;
+	fault) printf '%s' "${MW[$1]:-no reason given}" ;;
+	*) printf 'not in the manifest' ;;
+	esac
+}
+
 # detect OUT [--set ...]: the record of the capture; dies unless written.
+# Exit 3 (the record written, but an input of the capture was a fault: its
+# fields unreadable) is kept in DRC[OUT] and judged FAIL below, never absent.
+declare -A DRC=()
 detect() {
 	local out=$1 rc=0
 	shift
-	"$work/hsd-a55-detect" --root "$cap" "$@" --out "$out" 2>"$work/detect.err" || rc=$?
-	[ "$rc" -eq 0 ] || die "hsd-a55-detect exited $rc: $(<"$work/detect.err")"
+	"$work/hsd-a55-detect" --root "$cap" "$@" --out "$out" 2>"$out.err" || rc=$?
+	case $rc in
+	0 | 3) DRC[$out]=$rc ;;
+	*) die "hsd-a55-detect exited $rc: $(<"$out.err")" ;;
+	esac
 }
 # The record the check judges (the counters at the node the capture found),
 # and the record the board's unit would write with the reader's defaults.
@@ -94,11 +174,35 @@ say() {
 	[ "$1" != FAIL ] || FAILS=$((FAILS + 1))
 }
 
-# capture: what the capture itself left out.
-if [ -s "$cap/capture-missing" ]; then
-	left=
-	while IFS= read -r line; do left+="${left:+; }${line%%:*}"; done <"$cap/capture-missing"
-	say INFO capture "left out: $left"
+# gate CHECK MESSAGE ITEM...: INFO MESSAGE when every ITEM was captured or
+# absent, else FAIL CHECK naming the first item that could not be read.
+gate() {
+	local item=$1 msg=$2 f w
+	shift 2
+	for f in "$@"; do
+		if w=$(unread "$f"); then
+			say FAIL "$item" "could not read $f ($w)"
+			return
+		fi
+	done
+	say INFO "$item" "$msg"
+}
+
+# capture: each item the capture could not read, then the summary.
+absents='' faulted=''
+for f in "${EXPECTED[@]}"; do
+	if w=$(unread "$f"); then
+		say FAIL "$f" "could not read ($w)"
+		faulted+="${faulted:+; }$f"
+	elif [ "${M[$f]}" = absent ]; then
+		absents+="${absents:+; }$f"
+	fi
+done
+[ -z "$badline" ] || say FAIL capture-manifest "a line that is not captured, absent or fault"
+if [ -n "$faulted" ]; then
+	say FAIL capture "could not read: $faulted"
+elif [ -n "$absents" ]; then
+	say INFO capture "absent: $absents"
 else
 	say ok capture "every step answered"
 fi
@@ -116,26 +220,27 @@ if [ -n "$bad" ]; then
 elif [ -n "$got" ]; then
 	say ok reset-reason "${got# }"
 else
-	say INFO reset-reason "no reset-reason line in the kernel log"
+	gate reset-reason "no reset-reason line in the kernel log" run/hsd-a55/kernel-log
 fi
 
 # reset-reason-grant: whether the A55 sees the SM's reason at all.
 if [ -n "$got" ] || [ -n "$bad" ]; then
 	say ok reset-reason-grant "the kernel log carries the SM's reset-reason lines"
 else
-	say INFO reset-reason-grant "no SM reset-reason line: the driver did not print one, or the agent has no read grant"
+	gate reset-reason-grant "no SM reset-reason line: the driver did not print one, or the agent has no read grant" \
+		run/hsd-a55/kernel-log
 fi
 
 # watchdog-bootstatus.
 case $(st watchdog) in
 present) say ok watchdog-bootstatus "bootstatus=${R[watchdog.bootstatus]}" ;;
 malformed) say FAIL watchdog-bootstatus "the bootstatus text is not a decimal" ;;
-*) say INFO watchdog-bootstatus "no watchdog0 bootstatus file" ;;
+*) gate watchdog-bootstatus "no watchdog0 bootstatus file" sys/class/watchdog/watchdog0/bootstatus ;;
 esac
 
 # ele-stats-path: the node that replaces the reader's placeholder.
 case ${#nodes[@]} in
-0) say INFO ele-stats-path "no ele_stats group under sys/bus/platform/devices" ;;
+0) gate ele-stats-path "no ele_stats group under sys/bus/platform/devices" "${CFILES[@]}" ;;
 1) say ok ele-stats-path "sys/bus/platform/devices/${nodes[0]}/ele_stats" ;;
 *) say FAIL ele-stats-path "more than one ele_stats group: ${nodes[*]}" ;;
 esac
@@ -154,7 +259,7 @@ if [ -n "$bad" ]; then
 elif [ -z "$none" ]; then
 	say ok ele-stats-text "${got# }"
 else
-	say INFO ele-stats-text "absent:$none"
+	gate ele-stats-text "absent:$none" "${CFILES[@]}"
 fi
 
 # verity-and-lockdown.
@@ -164,12 +269,12 @@ if [ "$vs" = malformed ] || [ "$ls" = malformed ]; then
 elif [ "$vs" = present ] && [ "$ls" = present ]; then
 	say ok verity-and-lockdown "verity targets=${R[verity.targets]} corrupted=${R[verity.corrupted]}, lockdown ${R[lockdown.mode]}"
 else
-	say INFO verity-and-lockdown "verity $vs, lockdown $ls"
+	gate verity-and-lockdown "verity $vs, lockdown $ls" run/hsd-a55/dmsetup-status sys/kernel/security/lockdown
 fi
 
 # case-switch-line: a GPIO line named case-open, before any overlay.
 if ! [ -s "$cap/gpio-lines" ]; then
-	say INFO case-switch-line "no GPIO line names captured"
+	gate case-switch-line "no GPIO line names captured" gpio-lines
 else
 	found=
 	while IFS= read -r line; do
@@ -186,7 +291,7 @@ fi
 if [ "${#nodes[@]}" -eq 1 ]; then
 	say ok set-paths "${sets[*]}; case-switch not captured (no line is requested)"
 else
-	say INFO set-paths "no single ele_stats group; case-switch not captured (no line is requested)"
+	gate set-paths "no single ele_stats group; case-switch not captured (no line is requested)" ele-stats-dirs
 fi
 
 # kernel-log-size: the captured log against HSD_KERNEL_LOG_MAX.
@@ -199,12 +304,12 @@ if [ -f "$cap/run/hsd-a55/kernel-log" ]; then
 		say FAIL kernel-log-size "$n bytes, over HSD_KERNEL_LOG_MAX ($logmax): every reset-reason slot reads malformed"
 	fi
 else
-	say INFO kernel-log-size "no kernel log captured"
+	gate kernel-log-size "no kernel log captured" run/hsd-a55/kernel-log
 fi
 
 # gpio-sim: whether the running kernel has the simulator a test double needs.
 if ! [ -s "$cap/kernel-config" ]; then
-	say INFO gpio-sim "no kernel configuration captured"
+	gate gpio-sim "no kernel configuration captured" kernel-config
 else
 	gs=
 	while IFS= read -r line; do
@@ -217,9 +322,43 @@ else
 	fi
 fi
 
+# unreadable_fields RECORD: the fields of RECORD whose state is unreadable.
+unreadable_fields() {
+	local k v out=''
+	while IFS='=' read -r k v; do
+		if [[ $k == *.state && $v == unreadable ]]; then out+=" ${k%.state}"; fi
+	done <"$1"
+	printf '%s' "$out"
+}
+# fault_inputs ERR: the input=status words of the detector's summary whose
+# status is a fault (any but ok and missing).
+fault_inputs() {
+	local -a w
+	local x out=''
+	read -ra w <"$1" || true
+	for x in "${w[@]}"; do
+		case $x in *=unreadable | *=symlink | *=not-regular | *=bad-path | *=no-root) out+=" $x" ;; esac
+	done
+	printf '%s' "$out"
+}
+# host-read: an input of the capture the host's reader could not read (exit
+# 3, its fields unreadable) is a FAIL, never absent.
+for f in "$work/record" "$work/record-default"; do
+	u=$(unreadable_fields "$f")
+	if [ "${DRC[$f]}" -ne 0 ] || [ -n "$u" ]; then
+		say FAIL host-read "hsd-a55-detect exited ${DRC[$f]} on the capture, unreadable:${u:- (none)} (inputs:$(fault_inputs "$f.err"))"
+		break
+	fi
+done
+# board-read: a field the board's own detector could not read is a FAIL.
+if [ -f "$cap/run/hsd-a55/record" ]; then
+	u=$(unreadable_fields "$cap/run/hsd-a55/record")
+	[ -z "$u" ] || say FAIL board-read "the board's detector could not read:$u"
+fi
+
 # board-record: the board's own record against the host's, reader defaults.
 if ! [ -f "$cap/run/hsd-a55/record" ]; then
-	say INFO board-record "no record on the board (the detector's unit did not run)"
+	gate board-record "no record on the board (the detector's unit did not run)" run/hsd-a55/record
 elif cmp -s "$cap/run/hsd-a55/record" "$work/record-default"; then
 	say ok board-record "the board's record equals the host's"
 else
@@ -230,7 +369,35 @@ else
 	for k in "${!H[@]}" "${!B[@]}"; do
 		if [ "${H[$k]-<none>}" != "${B[$k]-<none>}" ] && [[ " $diffs " != *" $k "* ]]; then diffs+=" $k"; fi
 	done
-	say FAIL board-record "differs from the host's record at:${diffs:- (line layout)}"
+	# grown SLOT: 0 when the board's reset-reason SLOT differs from the
+	# host's only as a longer kernel log makes it differ.
+	grown() {
+		local s=$1 bs=${B[sm.$1.state]-} hs=${H[sm.$1.state]-} f
+		[ "${B[sm.$s.trust]-b}" = "${H[sm.$s.trust]-h}" ] || return 1
+		case $bs/$hs in
+		absent/*)
+			for f in reason origin errid; do [ -z "${B[sm.$s.$f]+set}" ] || return 1; done
+			return 0
+			;;
+		present/malformed) return 0 ;;
+		esac
+		return 1
+	}
+	left='' later=''
+	for k in $diffs; do
+		if [[ $k =~ ^sm\.([a-z_]+)\. ]] && grown "${BASH_REMATCH[1]}"; then
+			[[ " $later " == *" sm.${BASH_REMATCH[1]} "* ]] || later+=" sm.${BASH_REMATCH[1]}"
+		else
+			left+=" $k"
+		fi
+	done
+	if [ -z "$diffs" ]; then
+		say FAIL board-record "differs from the host's record at: (line layout)"
+	elif [ -n "$left" ]; then
+		say FAIL board-record "differs from the host's record at:$left"
+	else
+		say ok board-record "the board's record equals the host's but for$later, which the kernel log captured after the unit ran sets"
+	fi
 fi
 
 if [ "$FAILS" -ne 0 ]; then
