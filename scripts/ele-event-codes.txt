@@ -1,0 +1,130 @@
+# scripts/ele-event-codes.txt: the EdgeLock enclave (ELE) code tables that
+# scripts/ele-event-decode.py reads. Data only, copied from NXP's U-Boot fork at
+# the commit boot-container/inputs.lock pins (uboot_commit), in the order the
+# source holds them:
+#   ipc, status, cmd, ind  the ele_ipc_str, ele_status_str, ele_cmd_str and
+#                          ele_ind_str arrays ("INVALID" entries left out)
+#   lifecycle              the cases of display_life_cycle in its
+#                          CONFIG_IMX95 branch
+# `make ele-event-codes-check` fetches that commit's archive (SHA-256 checked)
+# and fails on any difference: scripts/ele-event-decode.py --check-source.
+# When the pin moves, update the source lines and the rows together.
+#
+# Lines: "source <key> <value>", or "<table> <code> <name>" (name to end of line).
+source repo https://github.com/nxp-imx/uboot-imx
+source branch lf_v2026.04
+source commit bb41975aeb4cbd153b49c9fd62da1d64cd65968d
+source file arch/arm/mach-imx/ele_ahab.c
+
+# Bits 31..24 of an event word: the messaging unit the request came through.
+ipc 0x01 MU RTD
+ipc 0x02 MU APD
+
+# Bits 7..0: the status.
+status 0xD6 ELE_SUCCESS_IND
+status 0x29 ELE_FAILURE_IND
+
+# Bits 23..16: the command that produced the event.
+cmd 0x01 ELE_PING_REQ
+cmd 0x02 ELE_FW_AUTH_REQ
+cmd 0x04 ELE_RESTART_RST_TIMER_REQ
+cmd 0x21 ELE_DUMP_DEBUG_BUFFER_REQ
+cmd 0x87 ELE_OEM_CNTN_AUTH_REQ
+cmd 0x88 ELE_VERIFY_IMAGE_REQ
+cmd 0x89 ELE_RELEASE_CONTAINER_REQ
+cmd 0x91 ELE_WRITE_SECURE_FUSE_REQ
+cmd 0x95 ELE_FWD_LIFECYCLE_UP_REQ
+cmd 0x97 ELE_READ_FUSE_REQ
+cmd 0x9D ELE_GET_FW_VERSION_REQ
+cmd 0xA0 ELE_RET_LIFECYCLE_UP_REQ
+cmd 0xA2 ELE_GET_EVENTS_REQ
+cmd 0xC3 ELE_ENABLE_PATCH_REQ
+cmd 0xC4 ELE_RELEASE_RDC_REQ
+cmd 0xC5 ELE_GET_FW_STATUS_REQ
+cmd 0xC6 ELE_ENABLE_OTFAD_REQ
+cmd 0xC7 ELE_RESET_REQ
+cmd 0xD0 ELE_UPDATE_OTP_CLKDIV_REQ
+cmd 0xD1 ELE_POWER_DOWN_REQ
+cmd 0xD2 ELE_ENABLE_APC_REQ
+cmd 0xD3 ELE_ENABLE_RTC_REQ
+cmd 0xD4 ELE_DEEP_POWER_DOWN_REQ
+cmd 0xD5 ELE_STOP_RST_TIMER_REQ
+cmd 0xD6 ELE_WRITE_FUSE_REQ
+cmd 0xD7 ELE_RELEASE_CAAM_REQ
+cmd 0xD8 ELE_RESET_A35_CTX_REQ
+cmd 0xD9 ELE_MOVE_TO_UNSECURED_REQ
+cmd 0xDA ELE_GET_INFO_REQ
+cmd 0xDB ELE_ATTEST_REQ
+cmd 0xDC ELE_RELEASE_PATCH_REQ
+cmd 0xDD ELE_OTP_SEQ_SWITH_REQ
+
+# Bits 15..8: the indication, why the command failed.
+ind 0x0A ELE_ROM_PING_FAILURE_IND
+ind 0x1A ELE_FW_PING_FAILURE_IND
+ind 0xF0 ELE_BAD_SIGNATURE_FAILURE_IND
+ind 0xF1 ELE_BAD_HASH_FAILURE_IND
+ind 0xF2 ELE_INVALID_LIFECYCLE_IND
+ind 0xF3 ELE_PERMISSION_DENIED_FAILURE_IND
+ind 0xF4 ELE_INVALID_MESSAGE_FAILURE_IND
+ind 0xF5 ELE_BAD_VALUE_FAILURE_IND
+ind 0xF6 ELE_BAD_FUSE_ID_FAILURE_IND
+ind 0xF7 ELE_BAD_CONTAINER_FAILURE_IND
+ind 0xF8 ELE_BAD_VERSION_FAILURE_IND
+ind 0xF9 ELE_INVALID_KEY_FAILURE_IND
+ind 0xFA ELE_BAD_KEY_HASH_FAILURE_IND
+ind 0xFB ELE_NO_VALID_CONTAINER_FAILURE_IND
+ind 0xFC ELE_BAD_CERTIFICATE_FAILURE_IND
+ind 0xFD ELE_BAD_UID_FAILURE_IND
+ind 0xFE ELE_BAD_MONOTONIC_COUNTER_FAILURE_IND
+ind 0xE0 ELE_MUST_SIGNED_FAILURE_IND
+ind 0xEE ELE_NO_AUTHENTICATION_FAILURE_IND
+ind 0xEF ELE_BAD_SRK_SET_FAILURE_IND
+ind 0xA6 ELE_UNALIGNED_PAYLOAD_FAILURE_IND
+ind 0xA7 ELE_WRONG_SIZE_FAILURE_IND
+ind 0xA8 ELE_ENCRYPTION_FAILURE_IND
+ind 0xA9 ELE_DECRYPTION_FAILURE_IND
+ind 0xAA ELE_OTP_PROGFAIL_FAILURE_IND
+ind 0xAB ELE_OTP_LOCKED_FAILURE_IND
+ind 0xAD ELE_OTP_INVALID_IDX_FAILURE_IND
+ind 0xB0 ELE_TIME_OUT_FAILURE_IND
+ind 0xB1 ELE_BAD_PAYLOAD_FAILURE_IND
+ind 0xB4 ELE_WRONG_ADDRESS_FAILURE_IND
+ind 0xB5 ELE_DMA_FAILURE_IND
+ind 0xB6 ELE_DISABLED_FEATURE_FAILURE_IND
+ind 0xB7 ELE_MUST_ATTEST_FAILURE_IND
+ind 0xB8 ELE_RNG_NOT_STARTED_FAILURE_IND
+ind 0xB9 ELE_CRC_ERROR_IND
+ind 0xBB ELE_AUTH_SKIPPED_OR_FAILED_FAILURE_IND
+ind 0xBC ELE_INCONSISTENT_PAR_FAILURE_IND
+ind 0xBD ELE_RNG_INST_FAILURE_FAILURE_IND
+ind 0xBE ELE_LOCKED_REG_FAILURE_IND
+ind 0xBF ELE_BAD_ID_FAILURE_IND
+ind 0xC0 ELE_INVALID_OPERATION_FAILURE_IND
+ind 0xC1 ELE_NON_SECURE_STATE_FAILURE_IND
+ind 0xC2 ELE_MSG_TRUNCATED_IND
+ind 0xC3 ELE_BAD_IMAGE_NUM_FAILURE_IND
+ind 0xC4 ELE_BAD_IMAGE_ADDR_FAILURE_IND
+ind 0xC5 ELE_BAD_IMAGE_PARAM_FAILURE_IND
+ind 0xC6 ELE_BAD_IMAGE_TYPE_FAILURE_IND
+ind 0xD0 ELE_CORRUPTED_SRK_FAILURE_IND
+ind 0xD1 ELE_OUT_OF_MEMORY_IND
+ind 0xCF ELE_CSTM_FAILURE_IND
+ind 0xCE ELE_OLD_VERSION_FAILURE_IND
+ind 0xCD ELE_WRONG_BOOT_MODE_FAILURE_IND
+ind 0xCB ELE_APC_ALREADY_ENABLED_FAILURE_IND
+ind 0xCC ELE_RTC_ALREADY_ENABLED_FAILURE_IND
+ind 0xFF ELE_ABORT_IND
+
+# The i.MX 95 life-cycle encoding. U-Boot masks the fuse word with 0x3ff before
+# it prints, so it never prints 0x400; the decoder masks with 0x7ff.
+lifecycle 0x001 BLANK
+lifecycle 0x002 FAB Default
+lifecycle 0x004 FAB
+lifecycle 0x008 NXP Provisioned
+lifecycle 0x010 OEM Open
+lifecycle 0x020 OEM secure world closed
+lifecycle 0x040 OEM closed
+lifecycle 0x080 OEM Locked
+lifecycle 0x100 Field Return OEM
+lifecycle 0x200 Field Return NXP
+lifecycle 0x400 BRICKED
