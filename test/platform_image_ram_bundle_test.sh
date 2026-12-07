@@ -14,7 +14,8 @@
 # fails; a kernel missing from SHA256SUMS fails; two images need --image; each
 # archive the script refuses (an absolute or '..' member path, a name given
 # twice, a hard link to a later or non-regular member, a .tar.zst) fails with
-# its own message and leaves no bundle; a usage error exits 2.
+# its own message and leaves no bundle; an Image, device tree or rootfs archive
+# changed between the SHA256SUMS check and its copy fails; a usage error exits 2.
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -355,7 +356,41 @@ refused linkdir "member bin-link: hard link to bin, which is no earlier regular 
 refused linksym "member bin/ash: hard link to bin/sh, which is no earlier regular file" "a hard link to a symlink"
 refused zst "rootfs archive: trusted-imx95-image-imx95-frdm-pro.rootfs.tar.zst is zstd" "a .tar.zst rootfs archive"
 
-# --- 8. usage --------------------------------------------------------------
+# --- 8. a file that changes after the SHA256SUMS check ---------------------
+# swapped NAME BUNDLE: run the script with its check_sums() wrapped so that,
+# once the check passes, NAME in a copy of the output directory gets other
+# bytes; the copy must see the change. Output in $OUT_TXT, exit code in $RC.
+swapped() {
+	rm -rf "$tmp/outswap"
+	cp -r "$out" "$tmp/outswap"
+	OUT_TXT=$(python3 -I - "$SCRIPT" "$tmp/outswap" "$2" "$1" <<'EOF' 2>&1
+import importlib.util, os, sys
+script, out, bundle, name = sys.argv[1:5]
+spec = importlib.util.spec_from_file_location("ram_bundle", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+checked = mod.check_sums
+def check_then_swap(o, sums):
+    checked(o, sums)
+    path = os.path.join(o, name)
+    data = open(path, "rb").read()
+    with open(path, "wb") as f:
+        f.write(data[:-1] + bytes([data[-1] ^ 1]))
+mod.check_sums = check_then_swap
+sys.exit(mod.main(["--out", out, "--bundle", bundle]))
+EOF
+	)
+	RC=$?
+}
+for f in Image imx95-19x19-frdm-pro.dtb trusted-imx95-image-imx95-frdm-pro.rootfs.tar; do
+	swapped "$f" "$tmp/bswap-$f"
+	expect "$f changed after the check fails (exit 1)" test "$RC" -eq 1
+	expect "$f changed after the check: the failure names it" \
+		test "${OUT_TXT##*"FAIL  $f: changed after the SHA256SUMS check"}" != "$OUT_TXT"
+	expect "$f changed after the check: no bundle is left" test -z "$(ls -A "$tmp/bswap-$f" 2>/dev/null)"
+done
+
+# --- 9. usage --------------------------------------------------------------
 python3 -I "$SCRIPT" --out "$out" >/dev/null 2>&1
 expect "a missing --bundle is a usage error (exit 2)" test "$?" -eq 2
 python3 -I "$SCRIPT" --out "$tmp/none" --bundle "$tmp/b9" >/dev/null 2>&1
