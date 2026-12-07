@@ -77,8 +77,8 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
-	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
-	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container srk-hash-check okp-keyexchange-test okp-import-tlv-test \
+	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
+	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
@@ -273,6 +273,11 @@ secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>)
 integration-test-secure-world: ## The secure-world integration test (test/integration/secure_world_test.sh), offline
 	@bash test/integration/secure_world_test.sh
 
+integration-test-ftpm: ## The ftpm row end to end: make ftpm-capture-check on the capture fixtures, then the first-boot EK in the evidence bundle (TPM double, offline)
+	@fail=0; for t in test/integration/ftpm_capture_test.sh test/integration/ftpm_ek_test.sh; do \
+		echo "--- $$t"; bash "$$t" || { echo "FAIL $$t"; fail=1; }; \
+	done; exit $$fail
+
 # SW_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export SW_CAPTURE
 
@@ -416,12 +421,39 @@ ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with
 # the policy and anti-rollback floor, tampering, the assembled boot image.
 # It needs the pinned SPSDK (SPSDK_VENV, as in the toolchain image, or the
 # network to install it), so it is not in the integration image's suite.
-integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, boot-image-test (pinned SPSDK; test PKI, no board, no fuse)
-	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test; do \
+integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
+	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test ele-event-codes-check; do \
 		echo "--- make $$t"; \
 		$(MAKE) --no-print-directory "$$t" || { echo "integration-test-boot-container: FAIL $$t"; exit 1; }; \
 	done
 	@echo "integration-test-boot-container: OK"
+
+# ELE_UBOOT_ARCHIVE reaches the recipe through the environment.
+export ELE_UBOOT_ARCHIVE
+
+ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt) with ele_ahab.c at the U-Boot commit boot-container/inputs.lock pins: the pinned archive, SHA-256 checked, fetched once outside the checkout (ELE_UBOOT_ARCHIVE=<file>, default under ~/.cache/trusted-imx95); no board
+	@lock=boot-container/inputs.lock; \
+	commit=$$(sed -n 's/^uboot_commit=//p' "$$lock"); \
+	url=$$(sed -n 's/^uboot_archive_url=//p' "$$lock"); \
+	[ -n "$$commit" ] && [ -n "$$url" ] || { echo "ele-event-codes-check: no uboot_commit or uboot_archive_url in $$lock"; exit 2; }; \
+	archive=$${ELE_UBOOT_ARCHIVE:-$${XDG_CACHE_HOME:-$$HOME/.cache}/trusted-imx95/uboot-imx-$$commit.tar.gz}; \
+	dir=$$(dirname "$$archive"); \
+	mkdir -p "$$dir" && real=$$(cd "$$dir" && pwd -P) && repo=$$(pwd -P) || exit 2; \
+	case "$$real/" in "$$repo"/*) echo "ele-event-codes-check: $$archive is inside this checkout; keep the U-Boot archive outside it"; exit 2;; esac; \
+	if [ ! -s "$$archive" ]; then \
+		echo "ele-event-codes-check: fetching $$url"; \
+		curl -fsSL --proto '=https' -o "$$archive.part" "$$url" || { rm -f "$$archive.part"; echo "ele-event-codes-check: cannot fetch $$url"; exit 2; }; \
+		mv "$$archive.part" "$$archive"; \
+	fi; \
+	want=$$(sed -n 's/^uboot_archive_sha256=//p' "$$lock"); \
+	[ -n "$$want" ] || { echo "ele-event-codes-check: no uboot_archive_sha256 in $$lock"; exit 2; }; \
+	have=$$(sha256sum "$$archive" | cut -d' ' -f1); \
+	if [ "$$have" != "$$want" ]; then \
+		echo "ele-event-codes-check: $$archive has SHA-256 $$have, not the pinned $$want; it is not used."; \
+		echo "ele-event-codes-check: remove it and run again to fetch the pinned archive: rm -f '$$archive'"; \
+		exit 2; \
+	fi; \
+	python3 -I scripts/ele-event-decode.py --lock "$$lock" --check-source "$$archive"
 
 XKMS_BOARD_TESTS = $(sort $(wildcard test/xkms_*_test.sh test/xkmsd_*_test.sh test/board_rescue*_test.sh))
 
@@ -516,7 +548,7 @@ integration-test-oem-key-provisioning: ## Integration test of the oem-key-provis
 # FTPM_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export FTPM_CAPTURE
 
-ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): the pinned fTPM TA answers, its firmware version, a SHA-256 PCR bank, the same EK after a reboot; host-side, no TPM
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 

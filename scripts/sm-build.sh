@@ -210,6 +210,10 @@ build() {
 	# only the hash.
 	"$root/scripts/sm-perf-check.sh" "$tree/configs/${pin[sm_config]}/config_scmi.h" >&2 ||
 		die "the generated config_scmi.h fails scripts/sm-perf-check.sh"
+	# Every SCMI permission of the M7 agent, with its numeric identifier, as
+	# system-manager/m7-scmi.txt lists it.
+	"$root/scripts/sm-scmi-check.sh" "$tree" "${pin[sm_config]}" "$patches_dir/../m7-scmi.txt" >&2 ||
+		die "the M7 agent's SCMI permissions differ from system-manager/m7-scmi.txt"
 	img="$tree/build/${pin[sm_config]}/m33_image.bin"
 	[ -f "$img" ] || die "build $1 made no ${img#"$tree"/}; log: $log"
 	# The built image carries the lock's monitor mode: the map, the ELF and
@@ -233,6 +237,7 @@ cp "$out/tree-1/build/${pin[sm_config]}/m33_image.bin" "$out/m33_image.bin"
 	for k in $keys; do echo "$k=${pin[$k]}"; done
 	echo "source_date_epoch=$epoch"
 	echo "m7_perf_m7=ALL"
+	echo "m7_scmi_sha256=$(sha "$patches_dir/../m7-scmi.txt")"
 	echo "monitor_mode=${pin[sm_monitor_mode]}"
 	echo "monitor_check=PASS"
 	echo "build1_sha256=$h1"

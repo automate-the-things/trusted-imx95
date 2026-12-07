@@ -59,7 +59,7 @@ expect "hsm-self-defence README.md scopes the rule to the board's keys" \
 	test "${hsd/"The board's long-term keys stay in the enclave"/}" != "$hsd"
 
 # The posture pages are linked from architecture.md and record the real run's inputs.
-for want in "(tfa-posture.md)" "(linux-reservations.md)" "(dma-posture.md)"; do
+for want in "(tfa-posture.md)" "(linux-reservations.md)" "(dma-posture.md)" "(optee-cves.md)"; do
 	expect "secure-world architecture.md links $want" test "${sw/"$want"/}" != "$sw"
 done
 dma=$(flat "$ROOT/docs/secure-world/dma-posture.md")

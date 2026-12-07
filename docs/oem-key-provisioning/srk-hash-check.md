@@ -42,7 +42,9 @@ scripts/ahab/srk-hash-check.sh <expected-hash-file> <srk0> <srk1> <srk2> <srk3>
 
 With the SPSDK pinned in [scripts/ahab/requirements.txt](../../scripts/ahab/requirements.txt) (venv from
 `scripts/ahab/spsdk-venv.sh`, outside the clone). `scripts/ahab/srk-hash.py` loads an AHAB configuration for the
-`mimx9596` B0 OEM SRK set with the given files as the `srk_array` and prints the hash SPSDK derives from the table.
+`mimx9596` B0 OEM SRK set with the given files as the `srk_array` and prints the hash SPSDK derives from the table. It hashes only containers with `srk_set: oem`, never
+a vendor (`nxp`) container wherever it stands, and fails closed when there is no OEM container or the OEM containers
+carry different tables.
 Nothing is signed or exported. SPSDK needs a signer to load a configuration; the script generates a throwaway key in
 its own work directory (outside the clone, deleted on exit) and never uses it to sign. The check of the signing
 side is in [boot-container/signing-pipeline.md](../boot-container/signing-pipeline.md).
