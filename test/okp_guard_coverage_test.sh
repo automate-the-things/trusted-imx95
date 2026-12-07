@@ -315,6 +315,19 @@ else
 	fail "the binding failed without naming the bound command" "$OUT"
 fi
 
+# A binding whose name names an irreversible operation is checked even when the
+# command it binds has a neutral name: an unlisted one fails.
+S2C=$SCRATCH/f2c
+copy_docs "$S2C"
+printf '%s\n' "Close it: \`LC_CLOSE_CMD=\"<path>/foo run\"\`." >>"$S2C/lc/scratch.md"
+if OUT=$(check "$S2C/okp" "$S2C/lc"); then
+	fail "a binding named for a life-cycle close with a neutral command was not caught"
+elif [[ $OUT == *"scratch.md:"*": foo run"* ]]; then
+	pass "a binding named for a life-cycle close fails and names the bound command"
+else
+	fail "the named binding failed without naming the bound command" "$OUT"
+fi
+
 # A fenced line is a token as well.
 S3=$SCRATCH/f3
 copy_docs "$S3"
