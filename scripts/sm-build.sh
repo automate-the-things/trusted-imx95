@@ -232,6 +232,7 @@ cp "$out/tree-1/build/${pin[sm_config]}/m33_image.bin" "$out/m33_image.bin"
 	for k in $keys; do echo "$k=${pin[$k]}"; done
 	echo "source_date_epoch=$epoch"
 	echo "m7_perf_m7=ALL"
+	echo "m7_scmi_sha256=$(sha "$patches_dir/../m7-scmi.txt")"
 	echo "build1_sha256=$h1"
 	echo "build2_sha256=$h2"
 	echo "reproducible=$reproducible"

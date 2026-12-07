@@ -273,7 +273,8 @@ window.
 agent's record in the generated `configs/<config>/config_scmi.h` (the `SM_SCMI_AGNT0_CONFIG` macro, lines 61-112 for
 `mx95frdm-pro` at `eec2328`) and resolves every permission to its number through the device and board definition
 files. It fails when the result differs from [`system-manager/m7-scmi.txt`](../../system-manager/m7-scmi.txt).
-`scripts/sm-build.sh` runs it in every build, after `make cfg`. `--print` writes the manifest; `--sources` names
+`scripts/sm-build.sh` runs it in every build, after `make cfg`, and records the file's SHA-256 in `sm-manifest.txt`
+as `m7_scmi_sha256`. `--print` writes the manifest; `--sources` names
 the definition behind each number.
 
 `m7-scmi.txt` (44 lines) was generated with `--print` from the real pinned tree, and the check prints
@@ -303,8 +304,8 @@ The `lmm 2` line is a literal in the record; `fusa -` and `system -` are scalar 
   Manager builds with it, and the output has a non-empty `m33_image.bin` and manifest and a linked ARM ELF. The
   check does not run the image on a board or verify its behaviour. It does cover reproducibility:
   `scripts/sm-toolchain-check.sh` runs `make system-manager` (line 12), whose `scripts/sm-build.sh` builds two
-  clean trees (`h1=$(build 1)` at line 218, `h2=$(build 2)` at line 220) and, when their `m33_image.bin` hashes
-  differ, sets `reproducible=no` (line 223), records it in the manifest (line 233) and fails with `die "not reproducible"` (line 236). The base image does not need to change (#14).
+  clean trees (`h1=$(build 1)` at line 222, `h2=$(build 2)` at line 224) and, when their `m33_image.bin` hashes
+  differ, sets `reproducible=no` (line 227), records it in the manifest (line 238) and fails with `die "not reproducible"` (line 241). The base image does not need to change (#14).
   Where to check: the runs are on this project's GitHub Actions page (github.com, Actions tab), by the run IDs
   above; the job log shows the `sm-toolchain-check` step. They were read from the GitHub Actions API by the
   coordinator, not by the lane, which has no network access to them.

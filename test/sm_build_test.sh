@@ -181,6 +181,8 @@ check "perf: a missing config_scmi.h fails the build" nonzero "cannot read confi
 lock
 run env SM_OUT="$TMP_ROOT/out5" bash "$sm" "$TMP_ROOT/lock"
 check "scmi: the good table matches the manifest in the build" 0 "sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match"
+expect "scmi: the build manifest names the checked m7-scmi.txt" \
+	has_line "m7_scmi_sha256=$(sha256sum "$TMP_ROOT/m7-scmi.txt" | cut -d' ' -f1)" "$TMP_ROOT/out5/sm-manifest.txt"
 printf '# fake\nperf DEV_SM_PERF_M7 4 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
 run env SM_OUT="$TMP_ROOT/out5" bash "$sm" "$TMP_ROOT/lock"
 check "scmi: a changed number fails the build" nonzero "the number of perf DEV_SM_PERF_M7 is 3, manifest 4" "differ from system-manager/m7-scmi.txt"
