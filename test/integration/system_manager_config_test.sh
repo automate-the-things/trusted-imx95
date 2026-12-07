@@ -169,11 +169,11 @@ expect "make system-manager: the manifest names the monitor mode" \
 	grep -qx 'monitor_mode=2' "$TMP_ROOT/good/out/system-manager/sm-manifest.txt"
 
 # A build that links the monitor under a lock at mode 0 stops the build.
-fixture "$TMP_ROOT/mon0" "$TMP_ROOT/good.cfg"
-lockfile="$TMP_ROOT/mon0/system-manager/sm.lock"
+fixture "$TMP_ROOT/sm-tree" "$TMP_ROOT/good.cfg"
+lockfile="$TMP_ROOT/sm-tree/system-manager/sm.lock"
 body=$(<"$lockfile")
 printf '%s\n' "${body//sm_monitor_mode=2/sm_monitor_mode=0}" >"$lockfile"
-run env FAKE_MONITOR=1 make -s -C "$TMP_ROOT/mon0" system-manager
+run env FAKE_MONITOR=1 make -s -C "$TMP_ROOT/sm-tree" system-manager
 check "make system-manager: a lock at mode 0 over a build that links the monitor stops the build" nonzero \
 	"FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" "fails scripts/sm-monitor-check.py"
 
