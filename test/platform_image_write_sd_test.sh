@@ -336,6 +336,29 @@ printf 'Filename\tType\tSize\tUsed\tPriority\n/dev/sdz1 partition\t1024\t0\t-2\n
 write "$fx" "$d"
 refused "refusal 7: a partition of the device in use as swap" 1 "$d" "/dev/sdz1 is in use as swap"
 
+# --- Refusal 7: busy at the write ---------------------------------------------
+# A mount can appear between the checks above and the write. The write goes
+# through one exclusive open (O_EXCL) of the device, which the kernel refuses
+# with EBUSY while it or a partition of it is mounted or held. A fixture
+# device is a plain file, so PI_SD_FIXTURE_BUSY=1 (honoured in fixture mode
+# only) makes that open fail with EBUSY.
+fresh
+run env PATH="$okbin:$PATH" PI_SD_FIXTURE_BUSY=1 PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
+refused "refusal 7: a device that becomes busy before the write" 1 "$d" "$d is busy: the exclusive open failed (EBUSY)"
+nopass "refusal 7: a device that becomes busy before the write"
+
+# The exclusive writer is python3: without it nothing is written.
+fresh
+nopy=$TMP_ROOT/nopy
+mkdir -p "$nopy"
+for tool in bash cat head readlink sha256sum stat sync; do
+	ln -sf "$(command -v "$tool")" "$nopy/$tool"
+done
+cp "$okbin/dd" "$okbin/blockdev" "$nopy/"
+run env PATH="$nopy" PI_SD_FIXTURE_ROOT="$fx" bash "$script" --out "$fx/out" --device "$d"
+refused "a missing python3 writes nothing" 1 "$d" "python3 is not installed"
+nopass "a missing python3 writes nothing"
+
 # --- Image selection ---------------------------------------------------------------
 fresh
 rm "$fx/out/$img_name" "$fx/out/$dbg_name"
