@@ -29,9 +29,10 @@ rung of the design's response ladder is open, and is the owner's decision (desig
 - The command runs the reader and the detector once and writes the record to one local
   file with one summary line on stderr: rung 1 of the design's response ladder ("log
   only"). The collector writes the two snapshot files the reader reads.
-- Not here yet: a daemon, the systemd unit and the platform-image recipe that run
-  the collector and the command at boot (see [Open items](#open-items)), and any channel to the M7 or
-  go-xkms (design question 5 is open). There is no Makefile target yet; build files may
+- An opt-in platform-image recipe and a boot unit run the collector and the command once
+  at boot (see [The image recipe](#the-image-recipe)); no image installs them by default.
+- Not here yet: a daemon, and any channel to the M7 or go-xkms (design question 5 is
+  open). There is no Makefile target yet; build files may
   name the detector's and the reader's sources but no other `hsm-self-defence` source
   (`make hsm-self-defence-check`).
 - The M7-facing tamper-event parser and quarantine state machine in the same directory
@@ -356,9 +357,26 @@ All from the design note's board validation list; none is done.
   filter `dmesg`, so a boot log over 262144 bytes makes all four reset-reason slots
   malformed. Whether a long boot reaches that bound is a board item.
 
+## The image recipe
+
+`platform-image/recipes-security/hsd-a55/trusted-imx95-hsd-a55_1.0.bb` builds
+`hsd-a55-detect` from `detector_main.c`, `reader.c` and `detector.c`, with the warning flags
+of the host test, and installs it with the collector (as `hsd-a55-collect`) and the unit
+`trusted-imx95-hsd-a55.service`. Its sources are this repository's files, each named by its
+full path; it depends at run time on `libgpiod-tools` for `gpioget`. It is opt-in: no image
+names it, and a builder adds `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-hsd-a55"` (installing
+it by default is plan 26 open question 4). The unit is a oneshot, early at boot, with
+`RuntimeDirectory=hsd-a55`: it runs the collector into `/run/hsd-a55`, where a collector
+failure is not fatal, then `hsd-a55-detect --out /run/hsd-a55/record`. The record is in RAM
+only and is gone at the next boot. `test/platform_image_hsd_a55_test.sh` compiles the command
+from the recipe's own list and runs the unit's `ExecStart=` lines on a fake root. Not yet
+checked: a parse or build of the recipe on a build host (`make platform-image-parse`), the
+packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on the board
+(plan 26, step B4).
+
 ## Open items
 
-- The systemd unit and the platform-image recipe that run the collector and
-  `hsd-a55-detect` at boot are not written yet.
+- The unit passes no `--set`: until the board shows the real paths, the ELE counters and
+  the case switch are read at the reader's placeholders and are absent in the record.
 - Who consumes the record is design question 1 (open); the record stays a local file
   until it is answered, with no channel to the M7 or go-xkms (design question 5).

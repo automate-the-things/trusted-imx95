@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+# test/platform_image_hsd_a55_test.sh: host checks of the opt-in detector
+# recipe and its boot unit (docs/plans/26.md slice 12, refs #26). No bitbake:
+# the parse is make platform-image-parse on a build host, not run here.
+#
+# Compiles hsd-a55-detect with cc from the .c files and warning flags of the
+# recipe's own do_compile, then runs the unit's own ExecStart= lines with the
+# real collector and fake dmesg, dmsetup and gpioget on PATH, /run/hsd-a55
+# moved into a temp dir and --root given to the detector, and compares the
+# record with the reader test's golden record. Static cases: the recipe's
+# translation units are the ones test/hsd_a55_detect_test.sh links; SRC_URI
+# and do_compile name every source by its full path; file:// only; RDEPENDS
+# carries gpioget; the collector and the unit are installed; no image recipe
+# or conf file names the package. Negatives run on scratch copies.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=test/lib.sh
+. "$here/lib.sh"
+
+PI=$ROOT/platform-image
+REC=$PI/recipes-security/hsd-a55/trusted-imx95-hsd-a55_1.0.bb
+UNIT=$PI/recipes-security/hsd-a55/files/trusted-imx95-hsd-a55.service
+NAME=trusted-imx95-hsd-a55
+DETECT_TEST=$ROOT/test/hsd_a55_detect_test.sh
+SRC=hsm-self-defence/a55
+SOURCES="$SRC/detector.c $SRC/detector.h $SRC/reader.c $SRC/reader.h $SRC/detector_main.c $SRC/detector-collect.sh"
+
+# compile_words RECIPE: the words of the ${CC} line of do_compile and its
+# continuation lines, one per line.
+compile_words() (
+	set -f
+	on=0
+	while IFS= read -r l; do
+		if [ "$on" -eq 0 ]; then
+			# shellcheck disable=SC2016  # literal $ text, matched not expanded
+			case $l in *'${CC}'*) on=1 ;; *) continue ;; esac
+		fi
+		for w in $l; do
+			case $w in \\) ;; *) echo "$w" ;; esac
+		done
+		case $l in *\\) ;; *) break ;; esac
+	done <"$1"
+)
+
+# recipe_units RECIPE: the .c files of the compile line, sorted.
+recipe_units() {
+	compile_words "$1" | while IFS= read -r w; do
+		case $w in *.c) echo "$w" ;; esac
+	done | sort
+}
+
+# recipe_flags RECIPE: the literal flags of the compile line (not ${...}).
+recipe_flags() {
+	compile_words "$1" | while IFS= read -r w; do
+		case $w in -o) ;; -*) echo "$w" ;; esac
+	done
+}
+
+# test_units TEST: the .c files the detect test's build() links, as
+# hsm-self-defence/a55/<file>, sorted.
+test_units() (
+	set -f
+	while IFS= read -r l; do
+		case $l in
+		*'run cc '*)
+			for w in $l; do
+				w=${w//\"/}
+				case $w in *.c) echo "$SRC/${w##*/}" ;; esac
+			done
+			;;
+		esac
+	done <"$1" | sort
+)
+
+# uri_files RECIPE: the file:// paths of SRC_URI, one per line.
+uri_files() (
+	set -f
+	on=0
+	while IFS= read -r l; do
+		if [ "$on" -eq 0 ]; then
+			case $l in 'SRC_URI = '*) on=1 ;; *) continue ;; esac
+		fi
+		for w in $l; do
+			w=${w//\"/}
+			case $w in file://*) echo "${w#file://}" ;; esac
+		done
+		case $l in *\\) ;; *) break ;; esac
+	done <"$1"
+)
+
+# do_compile_body RECIPE: the lines of do_compile.
+do_compile_body() {
+	local l on=0
+	while IFS= read -r l; do
+		case $l in 'do_compile() {') on=1 ;; '}') [ "$on" -eq 0 ] || break ;; esac
+		[ "$on" -eq 0 ] || printf '%s\n' "$l"
+	done <"$1"
+}
+
+# check_recipe RECIPE: the recipe's shape; prints problems, empty is clean.
+check_recipe() {
+	local rec=$1 f units want body uris
+	units=$(recipe_units "$rec")
+	want=$(test_units "$DETECT_TEST")
+	[ -n "$want" ] || echo "no build line found in $(basename "$DETECT_TEST")"
+	[ "$units" = "$want" ] || echo "compile units (${units//$'\n'/ }) differ from the detect test's (${want//$'\n'/ })"
+	body=$(do_compile_body "$rec")
+	# A captured list, not uri_files | grep -q: under pipefail an early grep
+	# exit is a SIGPIPE failure of the pipe.
+	uris=$'\n'$(uri_files "$rec")$'\n'
+	for f in $SOURCES; do
+		case $uris in *$'\n'"$f"$'\n'*) ;; *) echo "SRC_URI does not name $f" ;; esac
+		case $body in *"$f"*) ;; *) echo "do_compile does not name $f" ;; esac
+	done
+	case $uris in *$'\n'"$NAME.service"$'\n'*) ;; *) echo "SRC_URI does not name the unit" ;; esac
+	for f in $uris; do
+		case $f in "$NAME.service") ;; "$SRC"/detector* | "$SRC"/reader*) ;; *) echo "SRC_URI names $f" ;; esac
+	done
+	if grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://' | grep -vqx 'file://'; then
+		echo "SRC_URI has a scheme other than file"
+	fi
+	grep -qx 'LICENSE = "CLOSED"' "$rec" || echo "LICENSE is not CLOSED"
+	# shellcheck disable=SC2016  # literal $ text, matched not expanded
+	grep -qxF 'S = "${UNPACKDIR}"' "$rec" || echo "S is not UNPACKDIR"
+	# shellcheck disable=SC2016  # literal $ text, matched not expanded
+	grep -qxF 'FILESEXTRAPATHS:prepend := "${THISDIR}/../../..:"' "$rec" || echo "FILESEXTRAPATHS is not the repository root"
+	grep -qE '^RDEPENDS:\$\{PN\} = "([^"]* )?libgpiod-tools( [^"]*)?"' "$rec" || echo "RDEPENDS does not name libgpiod-tools (gpioget)"
+	grep -qE 'install -m 0755 \$\{B\}/hsd-a55-detect \$\{D\}\$\{sbindir\}/hsd-a55-detect$' "$rec" || echo "hsd-a55-detect not installed at 0755 in sbindir"
+	grep -qE "install -m 0755 \\\$\\{S\\}/$SRC/detector-collect.sh \\\$\\{D\\}\\\$\\{sbindir\\}/hsd-a55-collect\$" "$rec" || echo "the collector is not installed as hsd-a55-collect"
+	grep -qE "^SYSTEMD_SERVICE:\\\$\\{PN\\} = \"$NAME.service\"" "$rec" || echo "SYSTEMD_SERVICE is not the unit"
+	for f in tamper_event quarantine IMAGE_INSTALL: docs/hsm-self-defence; do
+		if grep -qF "$f" "$rec"; then echo "recipe names $f"; fi
+	done
+	return 0
+}
+
+# check_unit UNIT: the unit's shape; prints problems, empty is clean.
+check_unit() {
+	local u=$1 l n=0 coll=0 det=0
+	grep -qx 'Type=oneshot' "$u" || echo "not a oneshot"
+	grep -qx 'RuntimeDirectory=hsd-a55' "$u" || echo "no RuntimeDirectory=hsd-a55"
+	grep -qx 'DefaultDependencies=no' "$u" || echo "not early at boot (DefaultDependencies)"
+	grep -qx 'WantedBy=sysinit.target' "$u" || echo "not wanted by sysinit.target"
+	while IFS= read -r l; do
+		case $l in
+		ExecStart=*)
+			n=$((n + 1))
+			case $l in
+			'ExecStart=-@SBINDIR@/hsd-a55-collect /run/hsd-a55') [ "$coll" -ne 0 ] || coll=$n ;;
+			'ExecStart=@SBINDIR@/hsd-a55-detect --out /run/hsd-a55/record') [ "$det" -ne 0 ] || det=$n ;;
+			*) echo "unexpected line: $l" ;;
+			esac
+			;;
+		esac
+	done <"$u"
+	if [ "$coll" -eq 0 ] || [ "$det" -eq 0 ] || [ "$coll" -gt "$det" ]; then
+		echo "the collector does not run before hsd-a55-detect --out /run/hsd-a55/record"
+	fi
+	return 0
+}
+
+# check_images LAYERDIR: no image recipe and no conf file names the package.
+check_images() {
+	local pi=$1 f
+	for f in "$pi"/recipes-core/images/*.bb; do
+		if grep -qF "$NAME" "$f"; then echo "$(basename "$f") names $NAME"; fi
+	done
+	if grep -rqF "$NAME" "$pi/conf"; then echo "a conf file names $NAME"; fi
+	return 0
+}
+
+report() { # name problems
+	if [ -z "$2" ]; then pass "$1"; else fail "$1" "$2"; fi
+}
+
+report "recipe: units equal the detect test's, full-path sources, file:// only, RDEPENDS, installs" "$(check_recipe "$REC")"
+report "unit: early oneshot, RuntimeDirectory, collector then detect --out /run/hsd-a55/record" "$(check_unit "$UNIT")"
+report "no image recipe or conf file names $NAME" "$(check_images "$PI")"
+expect "every SRC_URI source exists in the repository" sh -c '
+	for f in $2; do [ -f "$1/$f" ] || exit 1; done' sh "$ROOT" "$SOURCES"
+
+# The build: the recipe's units and flags, on the host compiler.
+if ! command -v cc >/dev/null 2>&1; then
+	fail "build: no C compiler (cc) on PATH"
+	finish
+fi
+mapfile -t units < <(recipe_units "$REC")
+mapfile -t flags < <(recipe_flags "$REC")
+expect "build: the recipe's flags include -Werror" test -n "$(printf '%s\n' "${flags[@]}" | grep -x -- -Werror)"
+bin=$TMP_ROOT/bin
+mkdir -p "$bin"
+run sh -c 'cd "$1" && shift && "$@"' sh "$ROOT" cc "${flags[@]}" -o "$bin/hsd-a55-detect" "${units[@]}"
+check "build: hsd-a55-detect compiles from the recipe's list" 0
+
+# golden <name>: the text of static const char <name>[] in reader_test.c.
+golden() {
+	local t line out=
+	t=$(<"$ROOT/$SRC/reader_test.c")
+	t=${t#*"$1"\[\] =}
+	t=${t%%;*}
+	while IFS= read -r line; do
+		line=${line#"${line%%[![:space:]]*}"}
+		[ -n "$line" ] || continue
+		line=${line#\"}
+		line=${line%\"}
+		out+=$line
+	done <<<"$t"
+	printf '%b' "$out"
+}
+golden golden_full >"$TMP_ROOT/golden_full"
+
+# The fake root: every file input of the golden record; the two command
+# inputs come from the fake commands through the real collector.
+fr=$TMP_ROOT/root
+put() {
+	mkdir -p "$(dirname "$fr/$1")"
+	printf '%b' "$2" >"$fr/$1"
+}
+pfx='[    0.512345] imx-sm-misc scmi_dev.5: '
+put sys/class/watchdog/watchdog0/bootstatus '32\n'
+put hsd-a55-placeholder/ele_stats/timeout_count '3\n'
+put hsd-a55-placeholder/ele_stats/recovery_count '1\n'
+put hsd-a55-placeholder/ele_stats/circuit_breaker_state '0\n'
+put sys/kernel/security/lockdown 'none [integrity] confidentiality\n'
+put hsd-a55-placeholder/case_switch/value '1\n'
+fake=$TMP_ROOT/fakebin
+mkdir -p "$fake"
+printf '%b' "[    0.100000] Booting Linux on physical CPU 0x0\n${pfx}SYS Boot reason: wdog3, origin: 2, errid: -1\n${pfx}SYS shutdown reason: wdog3, origin: 2, errid: -1\n${pfx}LM Boot reason: sw, origin: 7, errid: 0\n" >"$TMP_ROOT/dmesg.txt"
+printf '#!/bin/sh\ncat "%s"\n' "$TMP_ROOT/dmesg.txt" >"$fake/dmesg"
+printf '#!/bin/sh\n[ "$1" = status ] || exit 1\necho "rootfs: 0 2097152 verity V"\n' >"$fake/dmsetup"
+printf '#!/bin/sh\necho 1\n' >"$fake/gpioget"
+cp "$ROOT/$SRC/detector-collect.sh" "$bin/hsd-a55-collect"
+chmod 0755 "$fake"/* "$bin/hsd-a55-collect"
+
+# The unit's own ExecStart lines, in order: @SBINDIR@ is the temp bin dir,
+# /run/hsd-a55 the fake root's, and the detector reads the fake root. The
+# RuntimeDirectory is made as systemd would make it.
+mkdir -p "$fr/run/hsd-a55"
+chmod 0700 "$fr/run/hsd-a55"
+n=0
+while IFS= read -r l; do
+	case $l in ExecStart=*) ;; *) continue ;; esac
+	n=$((n + 1))
+	l=${l#ExecStart=}
+	ign=0
+	case $l in -*) ign=1 l=${l#-} ;; esac
+	l=${l//@SBINDIR@/$bin}
+	l=${l//\/run\/hsd-a55/$fr/run/hsd-a55}
+	read -r -a argv <<<"$l"
+	case ${argv[0]} in */hsd-a55-detect) argv+=(--root "$fr") ;; esac
+	run env PATH="$fake:$PATH" "${argv[@]}"
+	if [ "$ign" -eq 1 ] || [ "$RC" -eq 0 ]; then
+		pass "unit: ExecStart line $n ran (rc $RC)"
+	else
+		fail "unit: ExecStart line $n ran" "rc $RC: $OUT"
+	fi
+done <"$UNIT"
+expect "unit: two ExecStart lines ran" test "$n" -eq 2
+expect "unit: the collector wrote kernel-log" test -s "$fr/run/hsd-a55/kernel-log"
+expect "unit: the collector wrote dmsetup-status" test -s "$fr/run/hsd-a55/dmsetup-status"
+if cmp -s "$fr/run/hsd-a55/record" "$TMP_ROOT/golden_full"; then
+	pass "unit: the record under /run/hsd-a55 is the golden record"
+else
+	fail "unit: the record under /run/hsd-a55 is the golden record" "$(diff "$TMP_ROOT/golden_full" "$fr/run/hsd-a55/record" 2>&1 | head -n 5)"
+fi
+
+# Negatives in scratch copies; each must be reported.
+neg() { # name problems
+	if [ -n "$2" ]; then pass "negative: $1"; else fail "negative: $1 was not caught"; fi
+}
+s=$(mktemp -d "$TMP_ROOT/neg.XXXXXX")
+mkdir -p "$s/pi"
+cp "$REC" "$s/unit.bb"
+sed -i 's| hsm-self-defence/a55/reader.c hsm-self-defence/a55/detector.c| hsm-self-defence/a55/detector.c|' "$s/unit.bb"
+neg "a compile line without reader.c" "$(check_recipe "$s/unit.bb")"
+cp "$REC" "$s/te.bb"
+sed -i 's|file://hsm-self-defence/a55/reader.h|file://hsm-self-defence/a55/reader.h file://hsm-self-defence/a55/tamper_event.c|' "$s/te.bb"
+neg "a SRC_URI naming tamper_event.c" "$(check_recipe "$s/te.bb")"
+cp "$REC" "$s/dir.bb"
+sed -i 's|file://hsm-self-defence/a55/detector.h|file://hsm-self-defence/|' "$s/dir.bb"
+neg "a SRC_URI naming the directory, not detector.h" "$(check_recipe "$s/dir.bb")"
+cp "$REC" "$s/gpio.bb"
+sed -i 's|libgpiod-tools|libgpiod|' "$s/gpio.bb"
+neg "RDEPENDS without libgpiod-tools" "$(check_recipe "$s/gpio.bb")"
+cp "$UNIT" "$s/out.service"
+sed -i 's|--out /run/hsd-a55/record|--out /var/lib/hsd-a55/record|' "$s/out.service"
+neg "a unit writing the record outside /run" "$(check_unit "$s/out.service")"
+cp "$UNIT" "$s/order.service"
+sed -i '/hsd-a55-collect/d' "$s/order.service"
+printf 'ExecStartPost=-@SBINDIR@/hsd-a55-collect /run/hsd-a55\n' >>"$s/order.service"
+neg "a unit without the collector before the detector" "$(check_unit "$s/order.service")"
+cp "$UNIT" "$s/rt.service"
+sed -i '/^RuntimeDirectory=/d' "$s/rt.service"
+neg "a unit without RuntimeDirectory" "$(check_unit "$s/rt.service")"
+cp -R "$PI/." "$s/pi/"
+printf 'CORE_IMAGE_EXTRA_INSTALL += "%s"\n' "$NAME" >>"$s/pi/recipes-core/images/trusted-imx95-image-debug.bb"
+neg "an image naming the package" "$(check_images "$s/pi")"
+
+finish

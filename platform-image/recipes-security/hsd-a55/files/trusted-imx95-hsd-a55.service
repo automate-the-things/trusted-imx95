@@ -1,0 +1,29 @@
+[Unit]
+Description=Cortex-A55 tamper detector: one record of this boot, in RAM
+# docs/plans/26.md slice 12; the row's a55-detector.md. Runs once,
+# early at boot: the collector snapshots the kernel log, dmsetup status and the
+# case-open line into /run/hsd-a55, then hsd-a55-detect writes the record to
+# /run/hsd-a55/record. Log only: the record is a RAM file, read by nobody yet,
+# sent nowhere, gone at the next boot. The recipe (trusted-imx95-hsd-a55_1.0.bb)
+# substitutes the binary directory.
+DefaultDependencies=no
+After=local-fs.target sys-kernel-security.mount
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=hsd-a55
+RuntimeDirectoryMode=0700
+# A command the collector cannot run is recorded as absent, not fatal: the
+# detector still writes the record.
+ExecStart=-@SBINDIR@/hsd-a55-collect /run/hsd-a55
+ExecStart=@SBINDIR@/hsd-a55-detect --out /run/hsd-a55/record
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=sysinit.target
