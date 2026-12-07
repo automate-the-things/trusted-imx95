@@ -77,7 +77,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
-	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
+	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
@@ -272,6 +272,11 @@ secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>)
 
 integration-test-secure-world: ## The secure-world integration test (test/integration/secure_world_test.sh), offline
 	@bash test/integration/secure_world_test.sh
+
+integration-test-ftpm: ## The ftpm row end to end: make ftpm-capture-check on the capture fixtures, then the first-boot EK in the evidence bundle (TPM double, offline)
+	@fail=0; for t in test/integration/ftpm_capture_test.sh test/integration/ftpm_ek_test.sh; do \
+		echo "--- $$t"; bash "$$t" || { echo "FAIL $$t"; fail=1; }; \
+	done; exit $$fail
 
 # SW_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export SW_CAPTURE
