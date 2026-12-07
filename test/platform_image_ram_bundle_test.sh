@@ -11,8 +11,10 @@
 # `cpio -t -v` (when cpio is on PATH, as in the CI image's BusyBox), matches
 # the archive member by member; a second conversion gives the same bytes; a
 # member type newc cannot hold fails; an Image that does not match SHA256SUMS
-# fails; a kernel missing from SHA256SUMS fails; two images need --image; a
-# usage error exits 2.
+# fails; a kernel missing from SHA256SUMS fails; two images need --image; each
+# archive the script refuses (an absolute or '..' member path, a name given
+# twice, a hard link to a later or non-regular member, a .tar.zst) fails with
+# its own message and leaves no bundle; a usage error exits 2.
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -283,7 +285,77 @@ expect "two images without --image fail" test "$RC" -eq 1 -a "${OUT_TXT##*name o
 run "$tmp/outtwo" "$tmp/b8" --image trusted-imx95-image-debug-imx95-frdm-pro
 expect "--image picks the debug image" test "$RC" -eq 0 -a "${OUT_TXT##*trusted-imx95-image-debug-imx95-frdm-pro.rootfs.tar}" != "$OUT_TXT"
 
-# --- 7. usage --------------------------------------------------------------
+# --- 7. every archive the script refuses -----------------------------------
+# mkrefusal DIR CASE: an output directory (Image, device tree, SHA256SUMS) whose
+# rootfs archive holds one thing the script must refuse. CASE absolute, dotdot,
+# twice, later (a hard link to a later member), linkdir and linksym (a hard link
+# to a directory, to a symlink), or zst (a .tar.zst archive alone).
+mkrefusal() {
+	mkdir -p "$1"
+	printf 'kernel image\n' >"$1/Image"
+	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro.dtb"
+	python3 -I - "$1" "$2" <<'EOF'
+import io, sys, tarfile
+out, case = sys.argv[1], sys.argv[2]
+base = out + "/trusted-imx95-image-imx95-frdm-pro.rootfs.tar"
+if case == "zst":
+    # the zstd frame magic only: the script refuses the archive by its name
+    with open(base + ".zst", "wb") as f:
+        f.write(b"\x28\xb5\x2f\xfd")
+    sys.exit(0)
+
+def add(t, name, typ, link=""):
+    i = tarfile.TarInfo(name)
+    i.type, i.mode, i.mtime, i.linkname = typ, 0o755, 1700000000, link
+    if typ == tarfile.REGTYPE:
+        i.size = 3
+        t.addfile(i, io.BytesIO(b"x\n\n"))
+    else:
+        t.addfile(i)
+
+R, D, S, L = tarfile.REGTYPE, tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE
+with tarfile.open(base, "w", format=tarfile.PAX_FORMAT) as t:
+    add(t, "./", D)
+    add(t, "./bin/", D)
+    add(t, "./bin/busybox", R)
+    if case == "absolute":
+        add(t, "/etc/passwd", R)
+    elif case == "dotdot":
+        add(t, "./bin/../../escape", R)
+    elif case == "twice":
+        add(t, "bin/busybox", R)
+    elif case == "later":
+        add(t, "./bin/ash", L, "./bin/mount")
+        add(t, "./bin/mount", R)
+    elif case == "linkdir":
+        add(t, "./bin-link", L, "./bin")
+    elif case == "linksym":
+        add(t, "./bin/sh", S, "busybox")
+        add(t, "./bin/ash", L, "./bin/sh")
+    else:
+        sys.exit(f"mkrefusal: unknown case {case}")
+EOF
+	(cd "$1" && sha256sum -- * >SHA256SUMS)
+}
+
+# refused CASE MESSAGE WHAT: the script refuses CASE with exit 1 and its own
+# FAIL line, and leaves no bundle.
+refused() {
+	mkrefusal "$tmp/ref-$1" "$1"
+	run "$tmp/ref-$1" "$tmp/bref-$1"
+	expect "$3 fails (exit 1)" test "$RC" -eq 1
+	expect "$3: the failure says '$2'" test "${OUT_TXT##*"FAIL  $2"}" != "$OUT_TXT"
+	expect "$3: no bundle is left" test -z "$(ls -A "$tmp/bref-$1" 2>/dev/null)"
+}
+refused absolute "member /etc/passwd: absolute path" "a member with an absolute path"
+refused dotdot "member ./bin/../../escape: path with an empty, '.' or '..' component" "a member with a '..' component"
+refused twice "member bin/busybox: given twice in the archive" "a name given twice"
+refused later "member bin/ash: hard link to bin/mount, which is no earlier regular file" "a hard link to a later member"
+refused linkdir "member bin-link: hard link to bin, which is no earlier regular file" "a hard link to a directory"
+refused linksym "member bin/ash: hard link to bin/sh, which is no earlier regular file" "a hard link to a symlink"
+refused zst "rootfs archive: trusted-imx95-image-imx95-frdm-pro.rootfs.tar.zst is zstd" "a .tar.zst rootfs archive"
+
+# --- 8. usage --------------------------------------------------------------
 python3 -I "$SCRIPT" --out "$out" >/dev/null 2>&1
 expect "a missing --bundle is a usage error (exit 2)" test "$?" -eq 2
 python3 -I "$SCRIPT" --out "$tmp/none" --bundle "$tmp/b9" >/dev/null 2>&1
