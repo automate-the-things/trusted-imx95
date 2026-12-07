@@ -35,8 +35,11 @@ FILES=(
   test/key_exchange_test.sh
   test/key_import_test.sh
   test/srk_hash_check_test.sh
+  scripts/ahab/key-chain-test.sh
+  scripts/ahab/enclave-double.py
+  test/key_chain_test.sh
 )
-TARGETS=(okp-keyexchange-test okp-import-tlv-test srk-hash-check)
+TARGETS=(okp-keyexchange-test okp-import-tlv-test srk-hash-check okp-chain-test)
 
 TOOLS='nxpele|blhost|sdphost|sdpshost|nxpuuu|uuu|fastboot|nxpdevhsm|el2go-host'
 BT='`'

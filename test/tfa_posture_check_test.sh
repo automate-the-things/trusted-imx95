@@ -602,24 +602,160 @@ check "bad --set exits 2" 2 "--set wants VAR=VALUE"
 run python3 "$CHECK" --help
 check "--help exits 0" 0 "--tree" "--strict"
 
+# 15. --make-db (#377 slice 2): the values of a `make -p -n bl31` database,
+# judged with the same ITEMS and meets; --open NAME prints a not-met item as
+# INFO open. Exit 0 met or open, 1 an item not met, 2 not a make database.
+# mk_db <file> [NAME=value | 'NAME = text' | 'NAME := text' | -NAME ...]: a
+# database whose Variables section holds the release values; NAME=value
+# replaces one (written NAME := value), a quoted assignment is written as it
+# stands, -NAME leaves NAME out; 'pattern:LINE' and 'files:LINE' write LINE in
+# the Pattern-specific Variable Values or the Files section (where make prints
+# a pattern-specific or target-specific value).
+mk_db() {
+	local f=$1 a k
+	shift
+	local -A v=([DEBUG]=0 [LOG_LEVEL]=20 [ENABLE_ASSERTIONS]=1 [HARDEN_SLS]=1
+		[SEPARATE_CODE_AND_RODATA]=1 [SDEI_SUPPORT]=0 [ENABLE_STACK_PROTECTOR]=strong
+		[CRASH_REPORTING]=0 [ENABLE_RUNTIME_INSTRUMENTATION]=0 [ENABLE_PMF]=0
+		[BRANCH_PROTECTION]=0 [SPD]=opteed)
+	local raw=() pat=() files=()
+	for a in "$@"; do
+		if [[ "$a" == pattern:* ]]; then
+			pat+=("${a#pattern:}")
+		elif [[ "$a" == files:* ]]; then
+			files+=("${a#files:}")
+		elif [[ "$a" == *" = "* || "$a" == *" := "* ]]; then
+			raw+=("$a")
+			unset "v[${a%% *}]"
+		elif [[ "$a" == -* ]]; then
+			unset "v[${a#-}]"
+		else
+			v[${a%%=*}]=${a#*=}
+		fi
+	done
+	{
+		printf '# GNU Make 4.3\n# Built for x86_64-pc-linux-gnu\n\n'
+		printf '# Make data base, printed on Thu Jan  1 00:00:00 1970\n\n# Variables\n\n'
+		printf '# automatic\n<D = $(patsubst %%/,%%,$(dir $<))\n'
+		for k in "${!v[@]}"; do
+			printf "# makefile (from 'make_helpers/defaults.mk', line 1)\n%s := %s\n" "$k" "${v[$k]}"
+		done
+		for a in "${raw[@]}"; do
+			printf "# makefile (from 'Makefile', line 2)\n%s\n" "$a"
+		done
+		printf '# variable set hash-table stats:\n\n# Pattern-specific Variable Values\n\n'
+		for a in "${pat[@]}"; do
+			printf "%s\n" "$a"
+		done
+		printf '\n# Directories\n\n# Files\n\n'
+		for a in "${files[@]}"; do
+			printf "# makefile (from 'Makefile', line 3)\n%s\n" "$a"
+		done
+		printf 'bl31:\n#  Phony target (prerequisite of .PHONY).\n\techo ENABLE_ASSERTIONS := 0\n\n'
+		printf '# finished make data base\n'
+	} >"$f"
+}
+DB=$TMP_ROOT/db
+mkdir -p "$DB"
+db() { run python3 "$CHECK" --make-db "$@"; }
+mk_db "$DB/met"
+db "$DB/met"
+check "make-db: every item met exits 0" 0 "OK ENABLE_ASSERTIONS got=1 want=1" \
+	"OK LOG_LEVEL got=20 want=<=20" "INFO SPD got=opteed" \
+	"SUMMARY tfa-posture make-db: 7 met, 0 open, 0 not met, 5 info"
+check "make-db: one tfa-posture line with the judged values" 0 \
+	"tfa-posture: DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 ENABLE_STACK_PROTECTOR=strong"
+mk_db "$DB/noassert" ENABLE_ASSERTIONS=0
+db "$DB/noassert"
+check "make-db: ENABLE_ASSERTIONS := 0 exits 1 and names the item" 1 \
+	"FAIL ENABLE_ASSERTIONS got=0 want=1" "SUMMARY tfa-posture make-db: 6 met, 0 open, 1 not met, 5 info"
+mk_db "$DB/openonly" ENABLE_STACK_PROTECTOR=none
+db "$DB/openonly" --open ENABLE_STACK_PROTECTOR
+check "make-db: only the open item not met exits 0" 0 \
+	"INFO open ENABLE_STACK_PROTECTOR got=none want=strong" \
+	"SUMMARY tfa-posture make-db: 6 met, 1 open, 0 not met, 5 info" "ENABLE_STACK_PROTECTOR=none(open)"
+db "$DB/openonly"
+check "make-db: the same item without --open exits 1" 1 "FAIL ENABLE_STACK_PROTECTOR got=none want=strong"
+db "$DB/met" --open ENABLE_STACK_PROTECTOR
+check "make-db: --open on a met item keeps it met" 0 "OK ENABLE_STACK_PROTECTOR got=strong"
+mk_db "$DB/openplus" ENABLE_STACK_PROTECTOR=none ENABLE_ASSERTIONS=0
+db "$DB/openplus" --open ENABLE_STACK_PROTECTOR
+check "make-db: --open hides no other item" 1 "INFO open ENABLE_STACK_PROTECTOR" "FAIL ENABLE_ASSERTIONS got=0"
+mk_db "$DB/noitem" -ENABLE_ASSERTIONS
+db "$DB/noitem"
+check "make-db: an item the database lacks is not met" 1 "FAIL ENABLE_ASSERTIONS got=undefined want=1"
+mk_db "$DB/recursive" 'LOG_LEVEL = ${TFA_LOG}' 'TFA_LOG := 20' 'SDEI_SUPPORT = $(TFA_SDEI)' 'TFA_SDEI = 0'
+db "$DB/recursive"
+check "make-db: a recursive value is expanded from the database" 0 "OK LOG_LEVEL got=20" "OK SDEI_SUPPORT got=0"
+mk_db "$DB/shell" 'LOG_LEVEL = $(shell echo 20)'
+db "$DB/shell"
+check "make-db: a value with a function call is not met" 1 "FAIL LOG_LEVEL got=?"
+# A target-specific or pattern-specific value of an item is one the global
+# section does not show: the item is not met, whatever the global value says.
+mk_db "$DB/target" 'files:bl31: ENABLE_ASSERTIONS := 0'
+db "$DB/target"
+check "make-db: a target-specific value of an item is not met" 1 \
+	"FAIL ENABLE_ASSERTIONS got=1 want=1" "target-specific value not judged" \
+	"SUMMARY tfa-posture make-db: 6 met, 0 open, 1 not met, 5 info"
+mk_db "$DB/pattern" 'pattern:%.o :' "pattern:# makefile (from 'Makefile', line 3)" \
+	'pattern:# ENABLE_ASSERTIONS := 0'
+db "$DB/pattern"
+check "make-db: a pattern-specific value of an item is not met" 1 \
+	"FAIL ENABLE_ASSERTIONS got=1 want=1" "target-specific value not judged"
+mk_db "$DB/append" 'files:bl31: LOG_LEVEL += 50'
+db "$DB/append"
+check "make-db: a target-specific append to an item is not met" 1 "FAIL LOG_LEVEL got=20"
+mk_db "$DB/scopedopen" 'files:bl31: ENABLE_STACK_PROTECTOR := none'
+db "$DB/scopedopen" --open ENABLE_STACK_PROTECTOR
+check "make-db: --open does not cover a target-specific value" 1 "FAIL ENABLE_STACK_PROTECTOR got=strong"
+mk_db "$DB/otherscoped" 'files:bl31: CFLAGS += -O2' 'pattern:%.o :' 'pattern:# ASFLAGS := -g'
+db "$DB/otherscoped"
+check "make-db: a target-specific value of a name that is no item is not judged" 0 \
+	"SUMMARY tfa-posture make-db: 7 met, 0 open, 0 not met, 5 info"
+mk_db "$DB/list" 'LOG_LEVEL := 20 50'
+db "$DB/list"
+check "make-db: a list is not a log level" 1 "FAIL LOG_LEVEL got=20 50"
+printf 'DEBUG := 0\nENABLE_ASSERTIONS := 1\n' >"$DB/makefile"
+db "$DB/makefile"
+check "make-db: a makefile is not a make database, exit 2" 2 "not a make database"
+: >"$DB/empty"
+db "$DB/empty"
+check "make-db: an empty file exits 2" 2 "not a make database"
+db "$DB/none"
+check "make-db: a missing file exits 2" 2 "cannot read"
+db "$DB/met" --open NO_SUCH_ITEM
+check "make-db: --open of a name that is not an item exits 2" 2 "--open NO_SUCH_ITEM: not an item"
+fresh
+run python3 "$CHECK" --tree "$T" --lock "$LOCK" --make-db "$DB/met"
+check "--tree and --make-db together exit 2" 2 "not both"
+run python3 "$CHECK" --tree "$T" --lock "$LOCK" --open ENABLE_STACK_PROTECTOR
+check "--open without --make-db exits 2" 2 "--open needs --make-db"
+run python3 "$CHECK"
+check "neither --tree nor --make-db exits 2" 2 "--tree or --make-db"
+
 # 14. The build line the checker mirrors: scripts/secure-world-build.sh passes
 # exactly PLAT=, SPD=opteed, BL32_BASE= and BL32_SIZE= (plus BUILD_BASE and
-# CROSS_COMPILE, which set no posture) and no DEBUG=. Read only.
+# CROSS_COMPILE, which set no posture) and no DEBUG=, in the one bl31_args
+# list that both the bl31 step and its make database use. Read only.
 build="$ROOT/scripts/secure-world-build.sh"
 line=
 joined=0
+steps=0
 while IFS= read -r l; do
 	if [ "$joined" = 1 ]; then
 		line+=" $l"
-		[[ "$l" == *\\ ]] || break
-	elif [[ "$l" == "step bl31 "* ]]; then
+		[[ "$l" == *")" ]] && joined=2
+	elif [ "$joined" = 0 ] && [[ "$l" == "bl31_args=("* ]]; then
 		line=$l
 		joined=1
-		[[ "$l" == *\\ ]] || break
+		[[ "$l" == *")" ]] && joined=2
 	fi
+	[[ "$l" != 'step bl31 vmake -C "$src/tfa" -j"$jobs" "${bl31_args[@]}"' ]] || steps=$((steps + 1))
+	[[ "$l" != *'vmake -C "$src/tfa" -p -n "${bl31_args[@]}"' ]] || steps=$((steps + 1))
 done <"$build"
-vars=$(printf '%s\n' "$line" | grep -oE '(^|[[:space:]])[A-Z_0-9]+=' | tr -d ' \t' | sort | tr '\n' ' ')
-if [ "$vars" = "BL32_BASE= BL32_SIZE= BUILD_BASE= CROSS_COMPILE= PLAT= SPD= " ] &&
+[ "$steps" = 2 ] || line="(the bl31 step and its database do not both use bl31_args) $line"
+vars=$(printf '%s\n' "$line" | grep -oE '(^|[[:space:](])[A-Z_0-9]+=' | tr -d ' \t(' | sort | tr '\n' ' ')
+if [ "$steps" = 2 ] && [ "$vars" = "BL32_BASE= BL32_SIZE= BUILD_BASE= CROSS_COMPILE= PLAT= SPD= " ] &&
 	[[ "$line" == *'PLAT="${pin[TFA_PLAT]}"'* ]] && [[ "$line" == *" SPD=opteed "* ]] &&
 	[[ "$line" == *'BL32_BASE="${pin[BL32_BASE]}"'* ]] &&
 	[[ "$line" == *'BL32_SIZE="${pin[BL32_SIZE]}"'* ]] && [[ "$line" != *DEBUG=* ]]; then
