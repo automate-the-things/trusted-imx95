@@ -363,15 +363,39 @@ popd >/dev/null
 check "check: a .. path into the tree to a tracked file is refused" nonzero "../boot-container/inputs.lock is tracked by git"
 run "$SCRIPT" --check --ele "$TMP_ROOT/no-such-dir/../ele.bin" --accept-ele-licence
 check "check: an ELE path that does not resolve is refused" nonzero "ELE firmware: "
-ign=$ROOT/.ele-lib/boot-image-test.$$
-mkdir -p "$ign"
-cp "$TMP_ROOT/ele.bin" "$ign/ele.bin"
-pushd "$ROOT/.ele-lib" >/dev/null
-run "$SCRIPT" --check --lock "$reallock" --ele "boot-image-test.$$/ele.bin" --accept-ele-licence
+# A git-ignored container given by a relative path passes when pinned. The
+# script judges "tracked" against its own work tree, so the case runs a copy
+# of it in a scratch repository under the temp dir: nothing is written into
+# the checkout (CI runs the suite as a user that cannot write it).
+ele_repo=$TMP_ROOT/ele-repo
+mkdir -p "$ele_repo"
+cp -R "$ROOT/scripts" "$ROOT/boot-container" "$ROOT/secure-world" "$ROOT/system-manager" "$ROOT/platform-image" "$ele_repo/"
+chmod -R u+w "$ele_repo"
+printf '/.ele-lib/\n' >"$ele_repo/.gitignore"
+git -C "$ele_repo" init -q
+git -C "$ele_repo" add -A
+mkdir -p "$ele_repo/.ele-lib/c"
+cp "$TMP_ROOT/ele.bin" "$ele_repo/.ele-lib/c/ele.bin"
+pushd "$ele_repo/.ele-lib" >/dev/null
+run "$ele_repo/scripts/boot-image-inputs.sh" --check --lock "$reallock" --ele c/ele.bin --accept-ele-licence
 popd >/dev/null
-rm -rf "$ign"
-rmdir "$ROOT/.ele-lib" 2>/dev/null || true
-check "check: a git-ignored ELE container given by relative path passes when pinned" 0 "ele.bin real "
+check "check: a git-ignored ELE container given by relative path passes when pinned (scratch repository)" 0 "ele.bin real "
+# The same case in the checkout itself, only where the checkout is writable.
+if [ -w "$ROOT" ] && { [ ! -e "$ROOT/.ele-lib" ] || [ -w "$ROOT/.ele-lib" ]; }; then
+	ele_lib_new=0
+	[ -e "$ROOT/.ele-lib" ] || ele_lib_new=1
+	ign=$ROOT/.ele-lib/boot-image-test.$$
+	mkdir -p "$ign"
+	cp "$TMP_ROOT/ele.bin" "$ign/ele.bin"
+	pushd "$ROOT/.ele-lib" >/dev/null
+	run "$SCRIPT" --check --lock "$reallock" --ele "boot-image-test.$$/ele.bin" --accept-ele-licence
+	popd >/dev/null
+	rm -rf "$ign"
+	[ "$ele_lib_new" -eq 0 ] || rmdir "$ROOT/.ele-lib" 2>/dev/null || true
+	check "check: a git-ignored ELE container given by relative path passes when pinned" 0 "ele.bin real "
+else
+	echo "skip: the in-checkout git-ignored ELE case ($ROOT is not writable; the scratch-repository case covers it)"
+fi
 
 # --- --require-real ---
 printf 'sm' >"$TMP_ROOT/sm.bin"
