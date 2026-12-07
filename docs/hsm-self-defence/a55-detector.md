@@ -225,7 +225,7 @@ GPIO line named `case-open` to `case-switch`.
   and dropped, so it is not cut off by a closed pipe.
 - Each snapshot is written to a temp file in OUTDIR and moved into place; a symlink at
   the name is replaced, not followed.
-- When a command is missing or fails, its old snapshot is removed (a stale snapshot must
+- When `dmesg` or `dmsetup` is missing or fails, its old snapshot is removed (a stale snapshot must
   read as absent, not as current), the other inputs are still collected, and the script
   exits 1. Otherwise it exits 0. Commands come from `PATH`.
 - The case-open level is read with `gpioget --numeric --strict --by-name case-open`
@@ -236,7 +236,10 @@ GPIO line named `case-open` to `case-switch`.
   `1`, the raw level (no `--active-low`). `case-switch` is written only when `gpioget`
   succeeds and prints exactly `0` or `1` and a newline; on any other answer (a failure,
   no `gpioget`, no such line, any other text) no file is written and the old one is
-  removed, so the reader reads the input as absent.
+  removed, so the reader reads the input as absent. Such a case switch is not available,
+  not a collector fault: the collector prints one line
+  `case-switch: not available (<reason>)` on stderr, collects every other input and does
+  not change its exit code, so a board without the overlay or `gpioget` still exits 0.
 - The same holds when writing the temp file fails (a full `/run`, say): the status of both
   pipe stages, the command and the write, is checked, and a partial temp file is removed,
   never moved into place.
@@ -251,7 +254,8 @@ line without input text; two mutants (writing in place through the out path, lea
 temp file on failure) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg`,
 `dmsetup` and `gpioget` on `PATH`, runs the collector through `sh` and covers the
 snapshots written, overlong output, a failing or missing command, the case-open level
-`0` and `1` written and no `case-switch` file on any other `gpioget` answer, a snapshot write that fails part way
+`0` and `1` written and, with no `gpioget`, an unknown line name or any other answer,
+exit 0, the not-available line and no `case-switch` file, a snapshot write that fails part way
 (nothing moved into place; a mutant that ignores the write's status must fail it), OUTDIR
 a symlink or missing, and the collector feeding the command end to end.
 
