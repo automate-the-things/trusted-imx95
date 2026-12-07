@@ -358,9 +358,19 @@ for i in "${!keys[@]}"; do
 	ele)
 		[ "$ele_licence" -eq 1 ] ||
 			die "$label: the NXP licence is not accepted (--accept-ele-licence or BI_ELE_LICENCE=accepted)"
-		! git -C "$root" ls-files --error-unmatch -- "$src" >/dev/null 2>&1 ||
-			die "$label: $src is tracked by git; the ELE container is never committed"
-		got=$(sha "$src")
+		# Resolve once (symlinks, .., the caller's directory): the file
+		# checked against the work tree is the file digested and copied.
+		case "$src" in -*) rsrc=./$src ;; *) rsrc=$src ;; esac
+		real=$(realpath "$rsrc" 2>/dev/null) && [ -n "$real" ] && [ -f "$real" ] ||
+			die "$label: $src does not resolve to a file"
+		case "$real" in
+		"$root"/*)
+			! git --literal-pathspecs -C "$root" ls-files --error-unmatch -- "${real#"$root"/}" >/dev/null 2>&1 ||
+				die "$label: $src is tracked by git; the ELE container is never committed"
+			;;
+		esac
+		given[ele]=$real
+		got=$(sha "$real")
 		in_list "$got" ${ele_pins[@]+"${ele_pins[@]}"} ||
 			die "$label: $src: SHA-256 $got is not an ele_container_sha256 line of $lock"
 		;;
@@ -384,13 +394,35 @@ fi
 
 mkdir -p "$dir"
 : >"$dir/inputs.txt"
+# copied: the files this run wrote, removed with inputs.txt if a copy
+# fails its pin, so a refused collection leaves nothing behind.
+copied=()
+# refuse_copy <message>: remove what this run wrote, then die.
+refuse_copy() {
+	rm -f -- ${copied[@]+"${copied[@]}"} "$dir/inputs.txt"
+	die "$1"
+}
 for i in "${!keys[@]}"; do
 	name=${files[$i]}
 	label=${labels[$i]}
 	src=${given[${keys[$i]}]:-}
+	copied+=("$dir/$name")
 	if [ -n "$src" ]; then
 		cp "$src" "$dir/$name"
-		printf '%s real %s\n' "$name" "$(sha "$dir/$name")" >>"$dir/inputs.txt"
+		# The pinned inputs are checked again on the copy: the source can
+		# change between the check above and the cp.
+		got=$(sha "$dir/$name")
+		case "${keys[$i]}" in
+		m7)
+			in_list "$got" ${m7_pins[@]+"${m7_pins[@]}"} ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy is not an m7_sha256 line of $lock"
+			;;
+		ele)
+			in_list "$got" ${ele_pins[@]+"${ele_pins[@]}"} ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy is not an ele_container_sha256 line of $lock"
+			;;
+		esac
+		printf '%s real %s\n' "$name" "$got" >>"$dir/inputs.txt"
 	else
 		{
 			printf 'STAND-IN %s: not a real image\n' "$label"
