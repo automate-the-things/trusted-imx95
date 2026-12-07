@@ -85,7 +85,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
-	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check
+	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check platform-image-ram-bundle
 
 help: ## List the targets
 	@echo "Targets:"
@@ -372,6 +372,10 @@ platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A
 	@test -n "$(REPRO_A)" -a -n "$(REPRO_B)" || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
 	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
 
+platform-image-ram-bundle: ## RAM boot bundle from an output directory (OUT=<dir> BUNDLE=<dir>, IMAGE=<image>-<machine> when OUT holds two images): checks OUT's SHA256SUMS, writes Image, the device tree, initramfs.cpio (newc, converted from the rootfs archive without extracting it, no root, same bytes for the same inputs) and SHA256SUMS (docs/platform-image/board-boot.md; offline)
+	@[ -n "$(OUT)" ] && [ -n "$(BUNDLE)" ] || { echo "usage: make platform-image-ram-bundle OUT=<output directory> BUNDLE=<directory> [IMAGE=<image>-<machine>]" >&2; exit 2; }
+	@python3 -I scripts/platform-image-ram-bundle.py --out "$(OUT)" --bundle "$(BUNDLE)" $(if $(IMAGE),--image "$(IMAGE)")
+
 ROUTE ?= media
 # LOG, OUT and ROUTE reach the boot-log check through the environment, never expanded
 # into its shell source (the HSD_ROOT pattern): a command-line value holding a dollar
@@ -489,9 +493,9 @@ xkms-board-record-check: ## Check a burn-in suite record offline: XB_RECORD=<sui
 BI_OUT ?= $(CURDIR)/out/boot-image
 export BI_M7
 
-boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-ins, labelled, for what is not built; the Cortex-M7 image is trusted-firmware's: BI_M7=<file>, else a stand-in)
+boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-ins, labelled, for what is not built; the Cortex-M7 image is trusted-firmware's: BI_M7=<file>, else a stand-in; U-Boot, SPL and OEI: BI_PLATFORM_IMAGE=<platform-image build output>)
 	@scripts/boot-image-inputs.sh --check
-	@scripts/boot-image-inputs.sh --collect "$(BI_OUT)/inputs" $${BI_M7:+--m7 "$$BI_M7"} $${BI_UBOOT:+--uboot "$$BI_UBOOT"} $${BI_ELE:+--ele "$$BI_ELE"}
+	@scripts/boot-image-inputs.sh --collect "$(BI_OUT)/inputs" $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
 
 boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image and SHA256SUMS in BI_OUT
 	@scripts/ahab/boot-image.sh --inputs "$(BI_OUT)/inputs" --out "$(BI_OUT)"

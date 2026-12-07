@@ -29,3 +29,12 @@ uboot_archive_sha256=9d060f32c84b15c1ae2e9903c300d51b3088898b3ad80b95bca74c67ef6
 ele_version=2.0.7
 ele_installer_url=https://www.nxp.com/lgfiles/NMG/MAD/YOCTO/firmware-ele-imx-2.0.7-0265375.bin
 ele_installer_sha256=a24f0e6be783a09281d44b0c2fb26ed719038387441e7ef325b9d4c514592b1d
+
+# Digest lines of the images the script takes as files, repeatable, none yet:
+#   m7_sha256=<64 hex>             a Cortex-M7 image --m7 may name
+#   ele_container_sha256=<64 hex>  an ELE container --ele may name; the
+#                                  container comes from the installer above
+#                                  once the NXP licence is accepted, and is
+#                                  never committed
+# A file whose SHA-256 is on no line is refused, so until a line is added
+# --m7 and --ele refuse every file and those inputs stay STAND-INs.
