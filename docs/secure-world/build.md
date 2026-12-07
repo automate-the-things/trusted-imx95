@@ -191,11 +191,11 @@ driver's `hw_get_random_bytes`, compiled when `CFG_WITH_SOFTWARE_PRNG=n`. It is 
    (`:208`) would satisfy the link: `undefined reference to 'plat_rng_init'`.
 2. NXP's makefile (`core/drivers/crypto/ele/crypto.mk:21-26`) says defects in the ELE firmware stop OP-TEE and the
    Linux ELE driver from using the RNG at the same time, and so keeps the software PRNG; the ELE runtime RNG is safe
-   only with the Linux ELE driver off ([rng-survey](../secure-key-handling/rng-survey.md) §5.1, option (b)).
+   only with the Linux ELE driver off.
 
 With `y` the RNG is OP-TEE's software PRNG (`core/crypto.mk:80`), seeded once at boot by the ELE driver's
 `plat_rng_init`: it reads the seed from the ELE TRNG (`imx_ele_rng_get_random`), panics if that fails, and passes it
-to `crypto_rng_init`. That answers the seed-source question of the rng-survey (§9) for this build: hardware entropy,
+to `crypto_rng_init`. That answers the RNG seed-source question for this build: hardware entropy,
 fail-closed, but no reseeding from the ELE afterwards. Switching to the ELE runtime RNG needs both a `plat_rng_init`
 for the `n` case (an OP-TEE patch or a later pin) and the Linux ELE driver's RNG use settled on the board.
 

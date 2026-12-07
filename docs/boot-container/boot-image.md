@@ -1,10 +1,9 @@
 # Boot image on the test PKI (provisional)
 
-Status: **PROVISIONAL**, the image-assembly part of issue #161 in the `boot-container` row of
-[docs/SPEC.md](../SPEC.md). Every value marked *default* below is a working default, not a settled
-decision, and is open to change. Signing tool: SPSDK 3.14.0, as decided in
-[signing-tool-options.md](signing-tool-options.md); chip: i.MX 95 B0 (SPSDK family `mimx9596`,
-revision `b0`).
+Status: **PROVISIONAL**, the assembly slice of issue #161 in the `boot-container` row of
+[docs/SPEC.md](../SPEC.md). Every value marked *default* below is a provisional choice, not the owner's, and is open to
+change. Signing tool: SPSDK 3.14.0, the owner's decision ([signing-pipeline.md](signing-pipeline.md)); chip: i.MX 95 B0 (SPSDK
+family `mimx9596`, revision `b0`).
 
 `make boot-image-test` assembles the full boot image from its inputs, signs it with a throwaway
 test PKI, verifies it and tamper-tests it. It never touches a board, a real block device, a fuse, the
@@ -47,12 +46,8 @@ Container 3's addresses:
 `cortex-a55`, carrying `bl31.bin`, `u-boot.bin`, `tee.bin` in that order, and the `atf` and `tee`
 load address and entry point equal the values above.
 
-The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out
-([m7-load-path-survey.md](m7-load-path-survey.md) §3, §5). The order and the grouping into containers
-are a default. The boot ROM's order is now known: it loads a container set, has the enclave verify it, then
-jumps. The set is the NXP/ELE container, an optional V2X container, then the mandatory OEM container (the
-Cortex-M33 System Manager, OEI, DDR firmware, optional Cortex-A55 images, the Cortex-M7 image, which the M33 ROM
-loads) (IMX95RM Rev. 7 §13.5, pp. 286-293, Tables 47-51; §13.12.3, pp. 305-308). O1 follows the order of
+The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out. The order and the grouping into containers are a default; the container set the boot ROM
+loads and has the enclave verify is described in IMX95RM Rev. 7 §13.5 and §13.12.3. O1 follows the order of
 SPSDK 3.14.0's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the set SPL loads.
 `scripts/ahab/boot-image-manifest.yaml` is the one manifest, and the policy checker's default.
 
@@ -62,8 +57,7 @@ SPSDK 3.14.0's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the 
 (`name`, `real` or `STAND-IN`, SHA-256). `--check` validates the pins offline (it is in `make test`);
 `--fetch DIR` downloads the two pinned sources and fails closed on a SHA-256 mismatch.
 [`boot-container/inputs.lock`](../../boot-container/inputs.lock) holds the pins, for the BSP release
-`lf-6.18.37-2.1.0` that `system-manager/sm.lock` and `secure-world/bsp.lock` pin (provisional until
-#14 Q2).
+`lf-6.18.37-2.1.0` that `system-manager/sm.lock` and `secure-world/bsp.lock` pin (provisional).
 
 | Input | Source | Pin |
 |---|---|---|
@@ -98,8 +92,7 @@ An input with no file becomes a **STAND-IN** payload: a 4 KiB random blob whose 
 `STAND-IN <name>: not a real image`. It is signed like a real payload, so the container, signature and
 hash checks are real for it, but the image is not bootable. `inputs.txt` and the run's last lines say
 how many entries are stand-ins. The target uses `make system-manager` and `make secure-world` output
-when it is there; the M7 image is only ever one you pass in. The run recorded here (2026-11-23, issue #161) had three real inputs and three
-stand-ins:
+when it is there; the M7 image is only ever one you pass in. A run on 2026-11-23 had three real inputs and three stand-ins:
 
 | Input | State | SHA-256 |
 |---|---|---|
@@ -113,13 +106,11 @@ stand-ins:
 All six entries, real and stand-in, were signed, verified (3 of 3 containers) and tamper-rejected. The
 blockers of the two stand-ins:
 
-- **U-Boot**: the pinned source archive downloads and matches its SHA-256 (checked on that run), and the
-  pinned Arm aarch64 toolchain of `secure-world/bsp.lock` is there, but `make imx95_19x19_frdm_pro_defconfig`
-  stopped at `bison: not found`. The build host has no bison, flex, bc, swig, setuptools or gnutls
-  headers, no Docker, and an empty apt index; installing host packages was out of scope. The platform
-  image's Yocto build (#14) is the intended builder. Until then pass `BI_UBOOT=<file>` (not tied to its
-  source, see above).
-- **ELE firmware**: the installer's SHA-256 matched when downloaded on that run, but unpacking it needs a
+- **U-Boot**: the pinned source archive downloads and matches its SHA-256, and the pinned Arm aarch64
+  toolchain of `secure-world/bsp.lock` builds for it, but U-Boot's own build needs host tools (bison, flex,
+  bc, swig, setuptools, gnutls headers) that this target does not install. The platform image's Yocto build
+  is the intended builder. Until then pass `BI_UBOOT=<file>` (not tied to its source, see above).
+- **ELE firmware**: the installer's SHA-256 is pinned, but unpacking it needs a
   person to accept NXP's licence agreement, so the script never unpacks it. Pass `BI_ELE=<file>`. On a
   device this position is NXP's own container; here it is V1, signed by a throwaway vendor test SRK set
   that the OEM SRK hash never accepts (see "Containers").
@@ -129,15 +120,12 @@ blockers of the two stand-ins:
 
 The M7 image is trusted-firmware's `imx95` row's (`docs/SPEC.md`, the Cortex-M7 firmware bullet and the
 firmware-split rule). This repository does not build one. `boot-image-inputs.sh` takes the file given as
-`BI_M7=<file>` (`--m7`), and otherwise signs the labelled stand-in. There is no in-repo M7
-image or `make m7-image` target, because the M7 firmware is outside this row. Nothing from NXP's
-`mcux-component` repository or from any other NXP-licensed repository is in this repository.
+`BI_M7=<file>` (`--m7`), and otherwise signs the labelled stand-in. Nothing from an NXP-licensed
+repository is in this repository.
 
-The address facts the entry relies on stay as before: load `0x00000000`, the M7's own view of its TCM, and
-entry `0x303C0000` (survey §3, §5). The TCM is 256 KB ITCM plus 256 KB DTCM by default, ITCM at `0x303C0000`
-in the M33's view; `M7_CFG` TCM_SIZE can change the split only while the M7 TCM-size fuse is unblown and the M7 is
-held in reset (IMX95RM Rev. 7 §3.2 Table 13, pp. 63-64, p. 77; §32.5.1.42, pp. 1111-1112). Whether the TCM needs
-ECC initialisation before it is written stays **unconfirmed** (not in the facts read from IMX95RM Rev. 7).
+The entry's load address and entry point are those of `scripts/ahab/m7-container.yaml`: the load address is
+the M7's own view of its TCM, the entry point the TCM in the Cortex-M33's view. The TCM size split and
+whether the TCM needs ECC initialisation before it is written are left open (IMX95RM Rev. 7 §3.2, §32.5).
 
 ## What the test checks
 
@@ -234,7 +222,7 @@ departs from the RM facts as held here; a board run or the Security Reference Ma
 | Deviation | Class | What the test image does | Cite |
 |---|---|---|---|
 | `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the core values held are the M33, A55 and M7 ones. | IMX95RM Rev. 7 §13.5, Table 51, pp. 292-293 |
-| `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does ([m7-load-path-survey.md](m7-load-path-survey.md) §3). Which view the M33 ROM wants for the load address is not in the facts held. | IMX95RM Rev. 7 §3.2, Table 13, pp. 63-64; Table 14, p. 77; §13.5, p. 287 |
+| `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. Which view the M33 ROM wants for the load address is not in the facts held. | IMX95RM Rev. 7 §3.2, Table 13, pp. 63-64; Table 14, p. 77; §13.5, p. 287 |
 | `sig-align-4` | unconfirmed | SPSDK 3.14.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block, where the RM puts each part on an 8-byte boundary. `nxpimage ahab verify` accepts it; whether the enclave does is for a board run. | IMX95RM Rev. 7 §13.5, Table 52, pp. 293-294 |
 
 Not deviations: the image carries no DDR firmware, which the OEM container may carry but need
@@ -246,16 +234,14 @@ that carries an A55 executable, on the OEM SRK set).
 
 ## What step (c) on the board would check
 
-"Step (c)" here is the on-board run of
-[dev-boot-workflow-survey.md](dev-boot-workflow-survey.md) §8 step 3: the accepted image loaded in the
-OEM open life cycle, and the enclave's events and info read back afterwards. It would show only that this
-image starts on this board at its silicon revision; it says nothing about the signing root, because an
-OEM-open device holds no SRK hash (§7 there). Nothing in this repository does it, and the test PKI image
-cannot pass a closed device, whose fuses hold another SRK hash. What it would add to the host checks:
-whether the enclave accepts the container order and entry layout chosen above, whether each core starts
-at the stated address, and what the event log says. IMX95RM Rev. 7 gives the container order and the ROM's
+Step (c) is the on-board run: the accepted image loaded in the OEM open life cycle, and the enclave's
+events and info read back afterwards. It would show only that this image starts on this board at its
+silicon revision; it says nothing about the signing root, because an OEM-open device holds no SRK hash.
+Nothing in this repository does it, and the test PKI image cannot pass a closed device, whose fuses hold
+another SRK hash. What it would add to the host checks: whether the enclave accepts the container order and
+entry layout chosen above, whether each core starts at the stated address, and what the event log says. IMX95RM Rev. 7 gives the container order and the ROM's
 load, verify and jump sequence (§13.5, §13.12.3); the board run is still what confirms them on this board. The
-per-life-cycle rules need the i.MX 95 Security Reference Manual, which is not yet available.
+per-life-cycle rules are in the i.MX 95 Security Reference Manual, which this repository does not cite.
 
 ## Left open
 
@@ -267,5 +253,5 @@ per-life-cycle rules need the i.MX 95 Security Reference Manual, which is not ye
   (`ele-core-6`, `m7-load-m7-view`, `sig-align-4`), for a board run or the Security Reference Manual.
 - trusted-firmware's Cortex-M7 image in place of the stand-in, and the TCM size and ECC.
 - Real inputs for the two stand-ins (U-Boot, ELE), and a pin that ties a built U-Boot to its source.
-- `container_version` is SPSDK's default; `fuse_version` and `sw_version` are 0 for this test image only. The real anti-rollback floor and the fuse capacity for it are open
-  (`anti-rollback-survey.md`); this test decides neither.
+- `container_version` is SPSDK's default; `fuse_version` and `sw_version` are 0 for this test image only. The real anti-rollback floor and the fuse capacity for it are open;
+  this test decides neither.

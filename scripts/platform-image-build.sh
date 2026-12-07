@@ -41,6 +41,10 @@ is_image() {
 	done
 	return 1
 }
+# The machine's boot files, published under these undated names: the boot
+# container the wks writes (and the layout check measures), the kernel and the
+# board's device tree. A deploy directory that lacks one fails the build.
+BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro.dtb"
 
 check=0
 repro=0
@@ -232,7 +236,7 @@ printf '%s\n' "$want_bbl" >"$conf/bblayers.conf"
 cpus=$(nproc 2>/dev/null || echo 6)
 [ "$cpus" -le 16 ] || cpus=16
 export BB_NUMBER_THREADS=${BB_NUMBER_THREADS:-$cpus} PARALLEL_MAKE=${PARALLEL_MAKE:--j $cpus}
-# TRUSTED_IMX95_FTPM_NV: the fTPM NV backend selection (owner ruling 1234) is one
+# TRUSTED_IMX95_FTPM_NV: the fTPM NV backend selection (the owner's decision, docs/ftpm/build.md) is one
 # value for this build and for scripts/secure-world-build.sh, so an exported
 # value reaches bitbake too (checked against bitbake -e below).
 export BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} BB_NUMBER_THREADS PARALLEL_MAKE TRUSTED_IMX95_FTPM_NV"
@@ -399,6 +403,12 @@ for t in $targets; do
 	[ "$t_spdx" -eq 1 ] || die "the build left no SPDX SBOM (.spdx.json) for $t"
 done
 [ "$n" -gt 0 ] || die "the build left no wic or rootfs artefact for: $targets"
+# The boot files by content (the undated names are links to dated copies).
+for f in $BOOT_FILES; do
+	[ -f "$deploy/$f" ] || die "the deploy directory has no $f ($deploy)"
+	cp -L "$deploy/$f" "$out/$f"
+	n=$((n + 1))
+done
 (cd "$out" && sha256sum -- * >SHA256SUMS)
 {
 	echo "# platform-image build-info (provisional, pending #14)"

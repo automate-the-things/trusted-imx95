@@ -40,6 +40,16 @@ printf '%s\n' "# measure only" "measure func=BPRM_CHECK mask=MAY_EXEC" \
 
 run python3 "$CHECK" "$t"
 check "hsm-self-defence-check: a minimal tree that keeps the row passes" 0 "hsm-self-defence-check: OK"
+cp "$t/docs/references/README.md" "$t/refs.keep"
+printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual, Rev. 7 | hsm-self-defence | x |" \
+	"| i.MX 95 Security Reference Manual | secure-world, hsm-self-defence | x | x |" >"$t/docs/references/README.md"
+run python3 "$CHECK" "$t"
+check "hsm-self-defence-check: a references cell of the document name and its revision passes" 0 "hsm-self-defence-check: OK"
+printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual, draft | hsm-self-defence | x |" \
+	"| i.MX 95 Security Reference Manual | secure-world, hsm-self-defence | x | x |" >"$t/docs/references/README.md"
+run python3 "$CHECK" "$t"
+check "hsm-self-defence-check: a references cell with other trailing text fails" 1 "IMX95RM, i.MX 95 Applications Processor Reference Manual"
+mv "$t/refs.keep" "$t/docs/references/README.md"
 
 printf '%s\n' "$spec" >>"$t/docs/SPEC.md"
 run python3 "$CHECK" "$t"

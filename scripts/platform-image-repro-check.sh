@@ -6,8 +6,8 @@
 # DEPLOY_A and DEPLOY_B are the deploy directories of two clean builds of the same inputs.
 # The root partition and the .wic digest are not compared byte for byte: that wic's ext4 image
 # (UUID, hash seed, timestamps) is reproducible is unconfirmed; the root file system is compared
-# file by file from the rootfs archive instead (docs/platform-image/build.md "Reproducible
-# builds"). Compared:
+# file by file from the rootfs archive instead (docs/platform-image/build.md, "The
+# image recipes"). Compared:
 #   - the fTPM TA's stripped ELF, tee.bin, Image and the board's .dtb files, byte for byte;
 #   - the .wic's boot and tee-data partitions, byte for byte (found by GPT name), and the GPT
 #     entries' names, starts and sizes (not the GUIDs: unconfirmed whether wic draws them per build);

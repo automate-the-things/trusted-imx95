@@ -80,11 +80,18 @@ done
 expect "c_words and c_links ran on more than xkmsd-node.md" test "$ndocs" -ge 2
 
 # negative <name> <checker> <sed-expr> [file]: the checker must report a problem
-# on an edited copy of the file (default xkmsd-node.md).
+# on an edited copy of the file (default xkmsd-node.md). An edit that leaves the
+# copy unchanged fails the case: it would pass only on whatever the checker
+# already reports on the page.
 negative() {
-	local tmp out
+	local tmp out src
+	src=${4:-$NODE}
 	tmp=$(mktemp "$TMP_ROOT/node.XXXXXX")
-	sed -E "$3" "${4:-$NODE}" >"$tmp"
+	sed -E "$3" "$src" >"$tmp"
+	if cmp -s "$src" "$tmp"; then
+		fail "negative: $1: the edit changed nothing"
+		return
+	fi
 	out=$("$2" "$tmp")
 	if [ -n "$out" ]; then pass "negative: $1"; else fail "negative: $1 was not caught"; fi
 }
@@ -105,5 +112,14 @@ negative "no header" c_reqs '/^\| # \| Requirement/d'
 # shellcheck disable=SC2016 # sed's $a, not a shell expansion
 negative "board-validation.md: private address" c_words '$a run netface.sh with --addr 192.168.1.20' "$BOARD"
 negative "board-validation.md: dead link" c_links 's|\(xkmsd-node\.md\)|(no-such-file.md)|' "$BOARD"
+
+# The guard itself: an edit whose pattern is not in the page (the old bare
+# "| proposed |" label) must fail as a no-op, not pass on the original page.
+probe=$(negative "no-op probe" c_reqs '/^\| R4 \|/s/\| proposed \|/| maybe |/')
+if [[ $probe == *"FAIL negative: no-op probe: the edit changed nothing"* ]]; then
+	pass "negative: an edit that changes nothing fails"
+else
+	fail "negative: an edit that changes nothing fails" "$probe"
+fi
 
 finish

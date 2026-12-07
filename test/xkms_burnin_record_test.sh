@@ -334,5 +334,36 @@ NEG "fake run with a failing concurrency: refused" "FAIL concurrency did not pas
 STUB_NOSTAMP=1 SUITE fake-nostamp --destructive
 NEG "fake run whose soak wrote no stamps: refused" "the soak's length cannot be certified" --soak-hours 0 "$tmp/fake-nostamp.txt" "$tmp/man-fake.txt"
 
+# --- make xkms-board-record-check runs the checker -----------------------------
+# make -C on the tree; every file it reads or writes is under $tmp
+MKC() { # MKC <log> <make variables...>: the make target; set RC
+	local log=$1
+	shift
+	set +e
+	MAKEFLAGS='' MAKELEVEL='' make -s --no-print-directory -C "$here" xkms-board-record-check "$@" >"$log" 2>&1
+	RC=$?
+	set -e
+}
+MKC "$tmp/mk-full.log" XB_RECORD="$tmp/full.txt"
+ok "make: a full passing record passes" [ "$RC" = 0 ]
+ok "make: a full passing record says PASS" out_has "$tmp/mk-full.log" "SUMMARY record-check: PASS"
+MKC "$tmp/mk-man.log" XB_RECORD="$tmp/full.txt" XB_MANIFEST="$tmp/man-same.txt"
+ok "make: XB_MANIFEST is checked" out_has "$tmp/mk-man.log" "PASS go-xkms-commit equals the manifest's"
+ok "make: XB_MANIFEST with the same commit passes" [ "$RC" = 0 ]
+MKC "$tmp/mk-nodestr.log" XB_RECORD="$tmp/nodestr.txt"
+ok "make: a failing record exits nonzero" [ "$RC" != 0 ]
+ok "make: a failing record prints the checker's reason" out_has "$tmp/mk-nodestr.log" "FAIL diskfull did not pass: its line is line 13"
+MKC "$tmp/mk-manother.log" XB_RECORD="$tmp/full.txt" XB_MANIFEST="$tmp/man-other.txt"
+ok "make: a manifest with another commit exits nonzero" [ "$RC" != 0 ]
+ok "make: a manifest with another commit names it" out_has "$tmp/mk-manother.log" "differs from the manifest's"
+MKC "$tmp/mk-soak2.log" XB_RECORD="$tmp/full.txt" XB_SOAK_HOURS=2
+ok "make: XB_SOAK_HOURS=2 on a 70 min soak exits nonzero" [ "$RC" != 0 ]
+ok "make: XB_SOAK_HOURS is passed as --soak-hours" out_has "$tmp/mk-soak2.log" "shorter than the 2h asked (7200s)"
+MKC "$tmp/mk-unset.log"
+ok "make: XB_RECORD unset exits nonzero" [ "$RC" != 0 ]
+ok "make: XB_RECORD unset prints a usage line" out_has "$tmp/mk-unset.log" "usage: make xkms-board-record-check XB_RECORD="
+ok "make: XB_RECORD unset runs no check" out_lacks "$tmp/mk-unset.log" "SUMMARY record-check"
+ok "make: XB_RECORD unset runs not the checker's usage either" out_lacks "$tmp/mk-unset.log" "usage: record-check.sh"
+
 if [ "$FAILS" -eq 0 ]; then echo "SUMMARY xkms_burnin_record_test: PASS"; else echo "SUMMARY xkms_burnin_record_test: FAIL"; fi
 xbt_finish

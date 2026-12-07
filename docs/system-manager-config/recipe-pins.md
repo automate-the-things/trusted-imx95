@@ -195,8 +195,8 @@ Recipe checks (with `--meta-imx`):
 
 - **recipe-path**: FAIL if `meta-imx-bsp/recipes-bsp/imx-system-manager/` holds no
   `imx-system-manager_*.bb` or more than one, or if `meta-imx-bsp/conf/machine/<machine>.conf` is
-  missing. The FAIL says that `sm.lock`'s comment and `sm-build-survey.md` name a file that has
-  moved.
+  missing. The FAIL says that `sm.lock`'s comment and this page's [Citations](#citations) name a file
+  that has moved.
 - **srcrev**: the resolved `SRCREV` equals `sm_commit`. With no single meta-imx recipe it is
   UNKNOWN (not run), beside the recipe-path FAIL.
 - **branch**: INFO only. It shows `SRCBRANCH` (or `SRC_URI`'s `branch=`) beside `sm_tag`, and
@@ -272,8 +272,7 @@ meta-freescale at `layer_meta_freescale_commit` `ca31f33c5b5e433939c5f8442d2de56
   - line 21: `require`
   - line 23: monitor mode through `PACKAGECONFIG`, not `SYSTEM_MANAGER_MONITOR_MODE`
 
-`sm-build-survey.md` source S8 (line 20) read meta-freescale at branch `wrynose` (`2d08c05`). The
-image pins `ca31f33`, so the citations above are from `ca31f33`.
+An earlier read took meta-freescale at branch `wrynose` (`2d08c05`). The image pins `ca31f33`, so the citations above are from `ca31f33`.
 
 In this repository:
 
@@ -282,9 +281,9 @@ In this repository:
 - `platform-image/recipes-bsp/imx-system-manager/imx-system-manager_%.bbappend`
   - line 7: `FILESEXTRAPATHS`
   - line 8: the build-date patch added to `SRC_URI`
-- `docs/system-manager-config/sm-build-survey.md`
-  - section 5: the pinning facts
-  - section 8 item 3: the bbappend route
+- [build.md](build.md)
+  - section 1: the pins
+  - section 4: how this repository carries its own changes
 
 ## Findings
 
@@ -314,8 +313,8 @@ requires. `--tree-only` on this repository gives UNKNOWN for the poky distro con
 
 **Image delta.** The image does not carry the three patches in `system-manager/patches/` (0001,
 0002, 0003). `make system-manager` applies them; the platform image's System Manager is built
-without them. Applying them in the image is an open decision (#13). Section 8 item 3 of
-`sm-build-survey.md` describes a bbappend route for the configuration. If that route sets
+without them. Applying them in the image is an open decision (#13). A bbappend in the
+image layer is one route for the configuration (open, #13). If that route sets
 `SYSTEM_MANAGER_CONFIG` in the layer, the layer-override check reports that line as a FAIL until
 the check and `sm.lock` change with it. This document proposes nothing.
 

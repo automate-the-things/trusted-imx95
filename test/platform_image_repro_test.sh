@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks of scripts/platform-image-repro-compare.sh (provisional,
-# pending the owner's answer on #14): synthetic output directories in
+# issue #14): synthetic output directories in
 # $TMP_ROOT. No network, no bitbake.
 set -euo pipefail
 # shellcheck source=test/lib.sh
@@ -197,6 +197,30 @@ check "identical bytes, different timestamps" 0 "3 artefacts identical"
 mkts "$b" 20261123000002 other
 run bash "$script" "$a" "$b"
 check "different bytes, different timestamps: names the member" 1 "img-m.rootfs.tar.zst differs"
+
+# The boot files the build publishes under their undated names (no target
+# prefix, no timestamp). mkboot DIR TIMESTAMP [IMX-BOOT-CONTENT]
+mkboot() {
+	mkts "$1" "$2"
+	echo "${3:-boot}" >"$1/imx-boot.tagged"
+	echo kernel >"$1/Image"
+	echo dtb >"$1/imx95-19x19-frdm-pro.dtb"
+	(cd "$1" && sha256sum -- img-m.* imx-boot.tagged Image imx95-19x19-frdm-pro.dtb >SHA256SUMS)
+}
+mkboot "$a" 20261123000001
+mkboot "$b" 20261123000002
+run bash "$script" "$a" "$b"
+check "boot files identical, different timestamps" 0 "6 artefacts identical"
+mkboot "$b" 20261123000002 other
+ha=$(sum "$a/imx-boot.tagged")
+hb=$(sum "$b/imx-boot.tagged")
+run bash "$script" "$a" "$b"
+check "the two builds' imx-boot.tagged differ" 1 "imx-boot.tagged differs" "$ha" "$hb"
+expect "imx-boot.tagged differs: the identical Image is not named" test "${OUT##*Image*}" = "$OUT"
+rm "$b/Image"
+(cd "$b" && sha256sum -- img-m.* imx-boot.tagged imx95-19x19-frdm-pro.dtb >SHA256SUMS)
+run bash "$script" "$a" "$b"
+check "the kernel Image only in one build" 1 "Image: only in $a"
 mkts "$b" 20261123000002
 rm "$b/img-m.rootfs-20261123000002.ext4"
 (cd "$b" && sha256sum -- img-m.* >SHA256SUMS)
