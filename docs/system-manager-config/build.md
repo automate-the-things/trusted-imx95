@@ -287,6 +287,42 @@ the definition behind each number.
 
 The `lmm 2` line is a literal in the record; `fusa -` and `system -` are scalar permissions with no number.
 
+## 7d. This repository's fourth delta: the NoC faults reset the system
+
+**Proposed, provisional, pending owner approval (#13) and owner question 272. Nothing was flashed, signed or run on a
+board.**
+
+Requirement: [architecture.md, "Fault reactions"](architecture.md#fault-reactions): the Main, Mega and Central NoC
+faults react with a system reset, written out in the configuration, never inferred from a missing entry. The pinned
+`configs/other/mx95frdm-pro.cfg` has no NoC fault line, so `scripts/sm-fault-posture-check.py` reported the three as
+OPEN ([fault-posture.md](fault-posture.md) section 2).
+
+The delta is [`system-manager/patches/0004-noc-faults-sys-reset.patch`](../../system-manager/patches/0004-noc-faults-sys-reset.patch),
+applied after 0003. It adds three lines to the LM0 "SM" fault list, after `FAULT_DRAM` (line 334), and changes
+nothing else:
+
+| Line (0004's output) | Added |
+|---|---|
+| 335 | `FAULT_MAIN_NOC` on `sys_reset` |
+| 336 | `FAULT_MEGA_NOC` on `sys_reset` |
+| 337 | `FAULT_CENTRAL_NOC` on `sys_reset` |
+
+The lines take the form of the 15x15 reference board file, `configs/mx95frdm.cfg` lines 335-337 at `eec2328`, which
+lists the same three faults on `sys_reset`. Every line after 334 moves down by three.
+
+Acceptance: `test/sm_build_test.sh` checks offline that 0004 only adds lines, that they are exactly these three faults,
+each on `sys_reset`, and that `sm.lock` names 0004 and carries the patches' digest. On the pinned file with 0001 to
+0004 applied, `scripts/sm-fault-posture-check.py --strict` exits 0 with 11 closed, 0 open, 0 unknown. `make
+system-manager` (CI job `system-manager-build`) applies the four patches, checks both `sm.lock` digests and builds
+twice; it is also the check that the configuration tool accepts the three names on this board file.
+
+**Risk, unconfirmed on a board.** A NoC mission fault now resets the whole system. The pinned file has no line for
+these faults, and what the SM does then is not confirmed ([fault-posture.md](fault-posture.md) section 6), so a board
+that ran on through such a fault before may now restart.
+
+Revert: drop 0004 and restore the two `sm.lock` digests (`sm_patch_sha256` and `sm_patched_config_sha256`); the three
+faults are then OPEN again in the posture check.
+
 ## 8. Not confirmed
 
 - The run recorded in section 2 was in a Linux x86_64 container, not the devcontainer image. The

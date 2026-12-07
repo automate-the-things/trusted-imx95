@@ -23,12 +23,13 @@ sm_config_sha256=37d8f4c2b324cdc8dafb1de3f3f741850c86ca2e842880b9fdbdc16db72c1d6
 # This repository's delta (system-manager/patches/, applied in name order):
 # 0001 the M7 LM's fault reactions fail closed, 0002 the M7 LM's test-only
 # grants dropped, 0003 no DDR grant of the ELE or V2X domain over the secure
-# window (scripts/sm-grants-check.sh --secure-window). PROVISIONAL, PROPOSED, pending owner approval (#13).
+# window (scripts/sm-grants-check.sh --secure-window), 0004 the main, mega and
+# central NoC faults reset the system (docs/plans/379.md slice 1). PROVISIONAL, PROPOSED, pending owner approval (#13).
 # sm_patch_sha256 is the SHA-256 of the patches concatenated in name order;
 # sm_patched_config_sha256 is the SHA-256 of the configuration after they
 # apply. The build fails when either differs.
-sm_patch_sha256=0567fbeabbfab5bfd0227c0eee9722c3139fba138a7c25d811147a93a4593397
-sm_patched_config_sha256=ef6b6bef3e93004bc678093eba5d48b6092ac6ac127f285365f2e85df3358a39
+sm_patch_sha256=626b9b570dff7289fd0f1c5796d4fc4d34ac46604f69c432fcc997bc1623851c
+sm_patched_config_sha256=02a864055066b9cb48d5ec9a96f6e89afe5eb16d0499fd4dab3665295bed38a2
 
 # The monitor mode meta-imx's recipe passes (SYSTEM_MANAGER_MONITOR_MODE ??= 2).
 # Production's choice is open.

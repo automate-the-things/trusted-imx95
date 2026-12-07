@@ -19,8 +19,8 @@ offline); its tests are `test/sm_fault_posture_check_test.sh`.
   `eec232878ab7dd460f5a8f3767d39dc7e9412efa` (`sm_tag` `lf-6.18.37-2.1.0`).
 - **Digests.** `configs/other/mx95frdm-pro.cfg` as fetched has SHA-256
   `37d8f4c2…1d63`, equal to `sm_config_sha256`. After
-  `system-manager/patches/0001` to `0003` applied in name order with
-  `git apply`, it has `ef6b6bef…8a39`, equal to `sm_patched_config_sha256`.
+  `system-manager/patches/0001` to `0004` applied in name order with
+  `git apply`, it has `02a86405…38a2`, equal to `sm_patched_config_sha256`.
   Both matched, so the reading below is of the pinned file.
 - **Syntax**, `sm/doc/config.md` at that commit:
   - lines 711-757, the configtool commands; `LMn` (727-736) opens an LM
@@ -80,32 +80,32 @@ secure setting; INFO rows have none. "Cited" names the owner question in
 
 | Verdict | Item | Got | Closing value | Source | Cited |
 |---------|------|-----|---------------|--------|--------|
-| CLOSED | `FAULT_M7_LOCKUP` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:430 | owner question 241 |
-| CLOSED | `FAULT_M7_RESET` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:431 | owner question 241 |
-| CLOSED | `FAULT_WDOG5` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:434 | owner question 241 |
-| CLOSED | `FAULT_SW1` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:433 | owner question 241 |
+| CLOSED | `FAULT_M7_LOCKUP` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:433 | owner question 241 |
+| CLOSED | `FAULT_M7_RESET` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:434 | owner question 241 |
+| CLOSED | `FAULT_WDOG5` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:437 | owner question 241 |
+| CLOSED | `FAULT_SW1` | `sys_reset` | `sys_reset` or `sys_shutdown` | mx95frdm-pro.cfg:436 | owner question 241 |
 | CLOSED | `FAULT_DRAM` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:334 | owner question 272 |
-| OPEN | `FAULT_MAIN_NOC` | absent | `sys_reset` | no line | owner question 272 |
-| OPEN | `FAULT_MEGA_NOC` | absent | `sys_reset` | no line | owner question 272 |
-| OPEN | `FAULT_CENTRAL_NOC` | absent | `sys_reset` | no line | owner question 272 |
-| CLOSED | S-EENV | LM1 "M7" only | exactly one S-EENV, the LM named `M7` | mx95frdm-pro.cfg:340 | Fault reactions |
+| CLOSED | `FAULT_MAIN_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:335 | owner question 272 |
+| CLOSED | `FAULT_MEGA_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:336 | owner question 272 |
+| CLOSED | `FAULT_CENTRAL_NOC` | `sys_reset` | `sys_reset` | mx95frdm-pro.cfg:337 | owner question 272 |
+| CLOSED | S-EENV | LM1 "M7" only | exactly one S-EENV, the LM named `M7` | mx95frdm-pro.cfg:343 | Fault reactions |
 | INFO | LM0 "SM" safety type | `feenv` | none | mx95frdm-pro.cfg:115 | Fault reactions |
-| INFO | LM1 "M7" safety type | `seenv` | none | mx95frdm-pro.cfg:340 | Fault reactions |
-| INFO | LM2 "AP" safety type | `nseenv` (no `safe=`, the default) | none | mx95frdm-pro.cfg:440 | Fault reactions |
-| CLOSED | `FAULT_WDOG3` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:542 | owner question 242 |
-| CLOSED | `FAULT_WDOG4` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:543 | owner question 242 |
+| INFO | LM1 "M7" safety type | `seenv` | none | mx95frdm-pro.cfg:343 | Fault reactions |
+| INFO | LM2 "AP" safety type | `nseenv` (no `safe=`, the default) | none | mx95frdm-pro.cfg:443 | Fault reactions |
+| CLOSED | `FAULT_WDOG3` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:545 | owner question 242 |
+| CLOSED | `FAULT_WDOG4` | `lm_reset` of LM2 "AP" (from its section) | `lm_reset` of the AP LM, or a system reaction | mx95frdm-pro.cfg:546 | owner question 242 |
 | INFO | WDOG1 owner | LM0 "SM" | none | mx95frdm-pro.cfg:281 | Fault reactions |
 | INFO | WDOG2 owner | LM0 "SM" | none | mx95frdm-pro.cfg:282 | Fault reactions |
-| INFO | WDOG3 owner | LM2 "AP" | none | mx95frdm-pro.cfg:887 | Fault reactions |
-| INFO | WDOG4 owner | LM2 "AP" | none | mx95frdm-pro.cfg:888 | Fault reactions |
-| INFO | WDOG5 owner | LM1 "M7" | none | mx95frdm-pro.cfg:413 | Fault reactions |
+| INFO | WDOG3 owner | LM2 "AP" | none | mx95frdm-pro.cfg:890 | Fault reactions |
+| INFO | WDOG4 owner | LM2 "AP" | none | mx95frdm-pro.cfg:891 | Fault reactions |
+| INFO | WDOG5 owner | LM1 "M7" | none | mx95frdm-pro.cfg:416 | Fault reactions |
 | INFO | `FAULT_SW3` | `grp_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:332 | Fault reactions |
 | INFO | `FAULT_SW4` | `sys_reset`, listed under LM0 "SM" | none | mx95frdm-pro.cfg:333 | Fault reactions |
-| INFO | `FAULT_SW0` | `fusa`, listed under LM1 "M7" | none | mx95frdm-pro.cfg:432 | Fault reactions |
-| INFO | `FAULT_SW2` | `lm_reset` of LM2 "AP", listed under it | none | mx95frdm-pro.cfg:541 | Fault reactions |
+| INFO | `FAULT_SW0` | `fusa`, listed under LM1 "M7" | none | mx95frdm-pro.cfg:435 | Fault reactions |
+| INFO | `FAULT_SW2` | `lm_reset` of LM2 "AP", listed under it | none | mx95frdm-pro.cfg:544 | Fault reactions |
 
-Summary: 8 closed, 3 open, 0 unknown, 12 info. The three OPEN items are the
-NoC mission faults, which have no line in the file. No fault is listed
+Summary: 11 closed, 0 open, 0 unknown, 12 info; `--strict` exits 0. The
+three NoC mission faults are the lines patch 0004 adds. No fault is listed
 twice, no `FAULT_` or `WDOG` line was unreadable, and no fault line uses
 `lm=`: every LM-level reaction acts on the LM it is listed under.
 
@@ -113,19 +113,23 @@ twice, no `FAULT_` or `WDOG` line was unreadable, and no fault line uses
 
 | File | Closed | Open | Unknown | Info |
 |------|--------|------|---------|------|
-| PRO, patched (`sm_patched_config_sha256`) | 8 | 3 | 0 | 12 |
+| PRO, patched (`sm_patched_config_sha256`) | 11 | 0 | 0 | 12 |
 | PRO, upstream (`sm_config_sha256`) | 4 | 7 | 0 | 12 |
 | 15x15 reference `configs/mx95frdm.cfg` | 7 | 4 | 0 | 12 |
 
 - **Patched against upstream.** The only verdict changes are the four M7
-  faults: upstream lists `FAULT_M7_LOCKUP`, `FAULT_M7_RESET`, `FAULT_SW1`
-  and `FAULT_WDOG5` on `lm_reset` of LM1 "M7" (upstream lines 433, 434,
-  436 and 437, OPEN); patch 0001 moves them to `sys_reset`. Every other
-  value is the same. Patch 0002 removes three lines inside LM1's section
-  (its hunks at upstream lines 378 and 409), so patched line numbers from
-  the WDOG5 owner line onward are three lower than upstream; LM0, LM1 and
-  every line before them keep their numbers (patch 0003 adds one line and
-  removes one before LM0).
+  faults and the three NoC faults. Upstream lists `FAULT_M7_LOCKUP`,
+  `FAULT_M7_RESET`, `FAULT_SW1` and `FAULT_WDOG5` on `lm_reset` of LM1 "M7"
+  (upstream lines 433, 434, 436 and 437, OPEN); patch 0001 moves them to
+  `sys_reset`. Upstream has no NoC fault line (OPEN); patch 0004 adds
+  `FAULT_MAIN_NOC`, `FAULT_MEGA_NOC` and `FAULT_CENTRAL_NOC` on `sys_reset`
+  after `FAULT_DRAM` in LM0's list (patched lines 335-337). Every other
+  value is the same. Patch 0004 adds three lines after line 334 and patch
+  0002 removes three inside LM1's section (its hunks at upstream lines 378
+  and 409), so patched lines from 335 up to LM1's grants are up to three
+  higher than upstream, and from the WDOG5 owner line onward they have
+  upstream's numbers; LM0 and every line before 335 keep their numbers
+  (patch 0003 adds one line and removes one before LM0).
 - **15x15 reference against the PRO.** The 15x15 file has the three NoC
   faults on `sys_reset` (`configs/mx95frdm.cfg` 335-337, CLOSED) and the
   four M7 faults on `lm_reset` (432, 433, 435, 436, OPEN). Its LMs, safety
