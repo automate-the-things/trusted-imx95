@@ -8,7 +8,6 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 PLACE="$ROOT/scripts/ahab/wic-place.sh"
-ACCEPT="$ROOT/scripts/ahab/accept.sh"
 venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
 pki="$TMP_ROOT/pki"
 mkdir -p "$pki"
