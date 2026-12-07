@@ -283,7 +283,7 @@ read_kv() {
 		[[ "$line" == *=* ]] || die "$2: not key=value: $line"
 		k=${line%%=*}
 		[ -z "${kv[$k]+x}" ] || die "$2: $k appears twice"
-		kv[$k]=${line#*=}
+		kv["$k"]=${line#*=}
 	done <"$2"
 }
 
