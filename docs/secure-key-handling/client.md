@@ -391,8 +391,9 @@ one JSON line to that descriptor, after the operation's own report and before th
 The flags and the acknowledgement come from a recorder around the backend (`ele_trace.c`), so the line holds what was
 sent and returned, not what the command concluded. A refused generate (no `--split-confirmed`) and a setup failure
 write a line too, with nothing sent. The line never holds the nonce, a message, a signature, an attestation challenge
-or response: none of them is passed to the writer. A trace that cannot be written in full (a read-only or closed
-descriptor, `/dev/full`) prints `ele_client: cannot write the trace to fd N` after the operation's own report and
+or response: none of them is passed to the writer. A descriptor that is not open for writing (closed, or open
+read-only) is refused before any enclave call: `ele_client: trace fd N is not open for writing`, exit 2, no line.
+A trace that cannot be written in full at the end (`/dev/full`) prints `ele_client: cannot write the trace to fd N` after the operation's own report and
 turns a success into exit 1; any other status is kept. `data_storage` is not traced: the client has no data-storage
 command yet.
 

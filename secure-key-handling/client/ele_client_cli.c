@@ -499,6 +499,23 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 	return rc;
 }
 
+/* --trace-fd: the descriptor must be open for writing before any HSM call,
+ * so an update never commits in the enclave behind an exit that says the
+ * trace failed, and a closed number is never taken by a descriptor the run
+ * opens later. A full device still fails only at the write (trace_exit). */
+static int trace_fd_writable(int fd)
+{
+	int fl;
+
+	if (fd < 0)
+		return 1;
+	fl = fcntl(fd, F_GETFL);
+	if (fl < 0)
+		return 0;
+	fl &= O_ACCMODE;
+	return fl == O_WRONLY || fl == O_RDWR;
+}
+
 int main(int argc, char **argv)
 {
 	struct ele_cli_cmd cmd;
@@ -530,6 +547,11 @@ int main(int argc, char **argv)
 	/* Everything is validated before any HSM service is opened. */
 	if (ele_cli_parse(argc, argv, &cmd) != 0)
 		return usage();
+	if (!trace_fd_writable(cmd.trace_fd)) {
+		fprintf(stderr, "ele_client: trace fd %d is not open for writing; nothing was sent to the enclave\n",
+			cmd.trace_fd);
+		return 2;
+	}
 	/* Nothing sent until an update call goes through the recorder. */
 	ele_trace_wrap(&tr, NULL, NULL);
 	rc = run_command(&cmd, &tr, &id, &st);
