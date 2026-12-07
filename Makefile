@@ -273,6 +273,13 @@ secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>)
 integration-test-secure-world: ## The secure-world integration test (test/integration/secure_world_test.sh), offline
 	@bash test/integration/secure_world_test.sh
 
+# SW_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+export SW_CAPTURE
+
+secure-world-board-check: ## Check one unpacked secure-world board capture (SW_CAPTURE=<dir>; docs/secure-world/board-check.md): boot log, runtime reads, live secure window, DMA posture, board fit; host-side, no board
+	@[ -n "$$SW_CAPTURE" ] || { echo "secure-world-board-check: set SW_CAPTURE=<dir>"; exit 2; }
+	@scripts/secure-world-board-check.sh "$$SW_CAPTURE"
+
 ## --- The enclave HSM API client (docs/secure-key-handling/client.md; provisional) ---
 
 ELE_BASE ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/trusted-imx95/ele-lib
