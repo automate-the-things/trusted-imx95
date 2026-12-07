@@ -27,6 +27,7 @@
 20 test/xkms_board_tools_unseal_test.sh
 18 test/boot_container_fixtures_test.sh
 17 test/xkms_board_tools_deploy_probe_test.sh
+10 test/platform_image_audit_test.sh
 10 test/platform_image_rootfs_audit_test.sh
 10 test/tfa_posture_check_test.sh
 10 test/uboot_posture_check_test.sh
@@ -136,6 +137,7 @@
 4 test/secure_world_board_check_test.sh
 4 test/secure_world_build_test.sh
 2 test/secure_world_docs_test.sh
+3 test/skh_capture_check_test.sh
 4 test/skh_policy_check_test.sh
 4 test/sm_cites_test.sh
 2 test/sm_fault_posture_check_test.sh
