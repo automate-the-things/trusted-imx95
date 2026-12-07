@@ -215,6 +215,11 @@ mk_tree "$t"
 run "a missing manifest fails" 1 "cannot read nothere.txt" "$t" fake "$work/nothere.txt"
 run "no manifest in check mode is a usage error" 1 "usage:" "$t" fake
 
+# --sources names the file and line of every definition a number rests on.
+run "--sources cites each definition" 0 \
+	"clock DEV_SM_CLK_CAN1 DEV_SM_CLK_CAN1=devices/MIMX95/sm/dev_sm_clock.h:1 CLOCK_ROOT_CAN1=devices/MIMX95/drivers/fsl_clock.h:2 CLOCK_NUM_SRC=devices/MIMX95/drivers/fsl_clock.h:1" \
+	--sources "$work/t1" fake
+
 # The committed manifest is well formed: four fields a line, numbers decimal.
 n=0
 while IFS= read -r l || [ -n "$l" ]; do

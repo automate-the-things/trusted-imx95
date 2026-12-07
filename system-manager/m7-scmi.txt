@@ -1,0 +1,51 @@
+# system-manager/m7-scmi.txt: the SCMI permissions of agent 0, the Cortex-M7,
+# in the System Manager configuration mx95frdm-pro. Written by
+# scripts/sm-scmi-check.sh --print from the generated config_scmi.h and the
+# pinned tree's #define lines; every build checks it (scripts/sm-build.sh).
+# The M7 firmware may request only what is listed here.
+#
+# <SCMI protocol> <identifier> <number> <permission>
+bbm DEV_SM_BUTTON_0 0 NOTIFY
+clock DEV_SM_CLK_CAN1 44 ALL
+clock DEV_SM_CLK_LPTMR1 51 ALL
+clock DEV_SM_CLK_LPTMR2 141 ALL
+clock DEV_SM_CLK_LPUART3 142 ALL
+clock DEV_SM_CLK_LPUART7 146 ALL
+clock DEV_SM_CLK_M7SYSTICK 96 ALL
+clock DEV_SM_CLK_TSTMR2 156 ALL
+cpu DEV_SM_CPU_M7P 1 ALL
+misc BRD_SM_CTRL_BUTTON 11 NOTIFY
+misc BRD_SM_CTRL_PCA2131 13 ALL
+pinctrl DEV_SM_DAISY_CAN1_RX 0 ALL
+pinctrl DEV_SM_DAISY_LPTMR2_0 80 ALL
+pinctrl DEV_SM_DAISY_LPTMR2_1 81 ALL
+pinctrl DEV_SM_DAISY_LPTMR2_2 82 ALL
+pinctrl DEV_SM_DAISY_LPUART3_CTS 83 ALL
+pinctrl DEV_SM_DAISY_LPUART3_RXD 84 ALL
+pinctrl DEV_SM_DAISY_LPUART3_TXD 85 ALL
+pinctrl DEV_SM_DAISY_LPUART7_RXD 95 ALL
+pinctrl DEV_SM_DAISY_LPUART7_TXD 96 ALL
+fusa DEV_SM_FAULT_M7_LOCKUP 38 ALL
+fusa DEV_SM_FAULT_M7_RESET 39 ALL
+fusa DEV_SM_FAULT_SW0 22 ALL
+fusa DEV_SM_FAULT_SW1 23 ALL
+fusa DEV_SM_FAULT_WDOG5 21 ALL
+fusa - - ALL
+lmm 2 2 ALL
+power DEV_SM_PD_M7 17 ALL
+perf DEV_SM_PERF_M7 3 ALL
+cpu DEV_SM_PERLPI_CAN1 5 ALL
+cpu DEV_SM_PERLPI_LPUART3 12 ALL
+cpu DEV_SM_PERLPI_LPUART7 16 ALL
+cpu DEV_SM_PERLPI_WDOG5 20 ALL
+pinctrl DEV_SM_PIN_GPIO_IO14 18 ALL
+pinctrl DEV_SM_PIN_GPIO_IO15 19 ALL
+pinctrl DEV_SM_PIN_GPIO_IO36 40 ALL
+pinctrl DEV_SM_PIN_GPIO_IO37 41 ALL
+bbm BRD_SM_RTC_PCA2131 1 ALL
+bbm DEV_SM_RTC_BBNSM 0 PRIV
+sensor BRD_SM_SENSOR_TEMP_PF09 2 SET
+sensor BRD_SM_SENSOR_TEMP_PF5301 4 SET
+sensor BRD_SM_SENSOR_TEMP_PF5302 3 SET
+sensor DEV_SM_SENSOR_TEMP_ANA 0 ALL
+system - - ALL
