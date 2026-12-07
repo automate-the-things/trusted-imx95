@@ -121,7 +121,7 @@
 4 test/platform_image_layer_check_test.sh
 4 test/platform_image_optee_flags_test.sh
 4 test/platform_image_parse_test.sh
-2 test/platform_image_ram_bundle_test.sh
+6 test/platform_image_ram_bundle_test.sh
 4 test/platform_image_repro_check_test.sh
 4 test/platform_image_repro_test.sh
 2 test/platform_image_sbom_check_test.sh

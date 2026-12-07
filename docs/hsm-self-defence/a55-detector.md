@@ -9,6 +9,8 @@ reader `hsm-self-defence/a55/reader.{c,h}`, tested by `reader_test.c` through
 (`detector_main.c`) that writes the record to a file, and the snapshot collector
 `detector-collect.sh`, tested by `test/hsd_a55_detect_test.sh` and
 `test/hsd_a55_collect_test.sh` (see [The command and the collector](#the-command-and-the-collector)).
+Plan 26 slice 10 takes `circuit_breaker_state` as the word the kernel prints, `open` or
+`closed` (record format version 3).
 This note wins over the code if they disagree.
 
 The design is the [A55 self-defence design note](a55-self-defence-design.md): the A55 is
@@ -65,7 +67,7 @@ A *line* is the text up to a newline (`\n`), without it. No line longer than
 | Watchdog boot status | the watchdog's `bootstatus` sysfs file | `a55-self-reported` | decimal, 0 to 4294967295 |
 | ELE `timeout_count` | `ele_stats/timeout_count` | `a55-self-reported` | decimal, 0 to 4294967295 |
 | ELE `recovery_count` | `ele_stats/recovery_count` | `a55-self-reported` | decimal, 0 to 4294967295 |
-| ELE `circuit_breaker_state` | `ele_stats/circuit_breaker_state` | `a55-self-reported` | decimal, 0 to 4294967295 |
+| ELE `circuit_breaker_state` | `ele_stats/circuit_breaker_state` | `a55-self-reported` | `open` or `closed`; a number is malformed |
 | dm-verity status | the output of `dmsetup status` | `a55-self-reported` | see below |
 | Lockdown mode | `/sys/kernel/security/lockdown` | `a55-self-reported` | see below |
 | Case-open switch | the switch GPIO line's value file | `a55-self-reported` | `0` or `1` |
@@ -207,7 +209,7 @@ One line on stderr (the journal's view, rung 1) gives the record format version,
 count of `present`, `absent` and `malformed` fields, each input's reader status and
 whether the record was written, for example:
 
-    hsd-a55-detect: version=2 present=10 absent=1 malformed=0 kernel-log=ok ... case-switch=ok record=written
+    hsd-a55-detect: version=3 present=10 absent=1 malformed=0 kernel-log=ok ... case-switch=ok record=written
 
 No input text is echoed: it can be long and attacker-shaped. A usage error prints a
 usage line instead.
@@ -243,7 +245,8 @@ GPIO line named `case-open` to `case-switch`.
 - No filtering of the log.
 
 `test/hsd_a55_detect_test.sh` builds the command (with sanitizers when available) and
-covers every input present (the golden record below), `--set` for the ELE counters and
+covers every input present (the golden record below), an `open` breaker recorded as the
+word and a numeric breaker state recorded as `malformed` with no value, `--set` for the ELE counters and
 the case switch, the case switch's old placeholder path not read,
 each refused `--set` form, a missing out directory, a symlink and a directory at the out
 path, no temp file left, an unopenable root (exit 3, all absent), mode 0640 and a stderr
@@ -266,8 +269,8 @@ bytes; a smaller buffer gets an empty string and `-1`, never a cut record.
 | Key | Value |
 |-----|-------|
 | `case_switch.level` | `0` or `1`: the raw line level of the case-open switch, not "open" or "closed" |
-| `detector.version` | `2` (version 1 had no `case_switch.*` keys) |
-| `ele.<counter>.state`, `ele.<counter>.trust`, `ele.<counter>.value` | per counter: `circuit_breaker_state`, `recovery_count`, `timeout_count` |
+| `detector.version` | `3` (version 1 had no `case_switch.*` keys; version 2 printed `ele.circuit_breaker_state.value` as a decimal) |
+| `ele.<counter>.state`, `ele.<counter>.trust`, `ele.<counter>.value` | per counter: `circuit_breaker_state` (value `open` or `closed`), `recovery_count` and `timeout_count` (value decimal) |
 | `lockdown.mode` | `none`, `integrity` or `confidentiality` |
 | `sm.<slot>.errid`, `sm.<slot>.origin`, `sm.<slot>.reason` | per slot: `lm_boot`, `lm_shutdown`, `sys_boot`, `sys_shutdown` |
 | `verity.corrupted`, `verity.targets` | counts of verity targets with `C`, and of all verity targets |
@@ -281,10 +284,10 @@ record):
     case_switch.level=1
     case_switch.state=present
     case_switch.trust=a55-self-reported
-    detector.version=2
+    detector.version=3
     ele.circuit_breaker_state.state=present
     ele.circuit_breaker_state.trust=a55-self-reported
-    ele.circuit_breaker_state.value=0
+    ele.circuit_breaker_state.value=closed
     ele.recovery_count.state=present
     ele.recovery_count.trust=a55-self-reported
     ele.recovery_count.value=1
@@ -329,11 +332,12 @@ kernel fork at tag `lf-6.18.37-2.1.0`
 - **Confirmed from source (S1) that the inputs exist:** the `ele_stats` group with the
   three counters, the SM misc driver printing the boot and shutdown reasons with
   an origin and an error id at probe, and the `imx2_wdt` driver reporting a card reset
-  through the watchdog boot status.
+  through the watchdog boot status. S1 also prints `circuit_breaker_state` as the word
+  `open` or `closed` ([a55-input-paths.md](a55-input-paths.md)), which the parser takes
+  from record format version 3 on.
 - **Not confirmed: the exact text.** The sources say what each input reports, not
   its print format. The reset-reason line layout above (scope word, capitalisation,
-  separators, the reason names), the ELE counters being plain decimals (in particular
-  `circuit_breaker_state` as a number, not a word), and the lockdown and `dmsetup status`
+  separators, the reason names), the two ELE counts being plain decimals, and the lockdown and `dmsetup status`
   layouts are the detector's grammar, written from general kernel knowledge. S4 and S5 were
   not read. If the board prints something else, the detector reports
   `malformed`, which is the intended failure.

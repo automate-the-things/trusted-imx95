@@ -533,7 +533,7 @@ skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 
 integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row, make skh-capture-check on a board capture kept and broken
 	@bash test/integration/secure_key_handling_test.sh
 
-## --- hsm-self-defence: blocked (owner rulings 1243 and 1244, #26) ---
+## --- hsm-self-defence: the A55 detector and the IMA log built, the M7-facing parts refused (owner rulings 1243 and 1244, #26) ---
 
 HSD_ROOT ?= $(CURDIR)
 # HSD_ROOT reaches the recipe through the environment, never expanded into its shell source.
@@ -549,7 +549,7 @@ endif
 endif
 export HSD_ROOT
 
-hsm-self-defence-check: ## Check the hsm-self-defence row holds as written: blocked and planned in docs/SPEC.md, blocked in ROADMAP.md, its missing documents listed, nothing built (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
+hsm-self-defence-check: ## Check the hsm-self-defence row holds as written: blocked and planned in docs/SPEC.md, blocked in ROADMAP.md, its missing documents listed, the A55 detector and the measurement-only IMA log built, the M7-facing parts refused in every build file, a .service, .bbclass or .conf under platform-image/ included (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
 	@python3 scripts/hsm-self-defence-check.py "$$HSD_ROOT"
 
 integration-test-hsm-self-defence: ## Integration test of the hsm-self-defence row: make hsm-self-defence-check on this tree and on trees that break the row

@@ -4364,14 +4364,14 @@ jobs:
       # Every shard runs to its end, so one run reports every failing test.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]   # 1..SHARD_COUNT
+        shard: [1, 2, 3, 4, 5, 6, 7]   # 1..SHARD_COUNT
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       # v1.22: the cache volumes' trust class (as in the image job).
       CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || 'pr' }}
       CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}   # v1.30; m2101
       SHARD: ${{ matrix.shard }}
-      SHARD_COUNT: 6              # the matrix's length; coverage-fan-in's too
+      SHARD_COUNT: 7              # the matrix's length; coverage-fan-in's too
     permissions:            # v1.77: packages: read pulls the toolchain image from ghcr.io
       contents: read
       packages: read
@@ -4508,7 +4508,7 @@ jobs:
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.docs_only != 'true' && !contains(needs.preflight.outputs.mq_skip, ',coverage-fan-in,') }}
     timeout-minutes: 10       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
     env:
-      SHARD_COUNT: 6              # the coverage job's matrix length
+      SHARD_COUNT: 7              # the coverage job's matrix length
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
