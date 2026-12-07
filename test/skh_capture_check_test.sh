@@ -67,6 +67,12 @@ binfile() { # binfile <path> <python bytes expression>
 }
 
 expect_pass "B1 and B2 pass, B3 and B4 skip" "$good"
+if grep "^PASS enclave-node: " "$work/out" |
+	grep -qF "judged against the access rule platform-image/recipes-security/enclave-access/files/90-enclave-access.rules"; then
+	echo "ok   enclave-node names the default rule"
+else
+	echo "FAIL enclave-node does not name the default rule"; cat "$work/out"; fail=1
+fi
 grep -q "^SKIP counter-split: " "$work/out" || { echo "FAIL counter-split not skipped"; fail=1; }
 grep -q "^SKIP signature: " "$work/out" || { echo "FAIL signature not skipped"; fail=1; }
 
@@ -167,6 +173,11 @@ rule_file="$work/rule"
 python3 -I -c 'import sys; open(sys.argv[1], "w").write("KERNEL==\"hsm0_ch0\", OWNER=\"root\", GROUP=\"root\", MODE=\"0660\"\n")' "$rule_file"
 rc=0; python3 -I "$check" --rule "$rule_file" "$d" >"$work/out" 2>&1 || rc=$?
 if [ "$rc" = 1 ] && grep -q "^FAIL enclave-node: " "$work/out"; then echo "ok   the group comes from the rule"; else echo "FAIL rule group: rc=$rc"; fail=1; fi
+if grep "^FAIL enclave-node: " "$work/out" | grep -qF "judged against the access rule $rule_file"; then
+	echo "ok   enclave-node names the --rule file"
+else
+	echo "FAIL enclave-node does not name the --rule file"; cat "$work/out"; fail=1
+fi
 python3 -I -c 'import sys; open(sys.argv[1], "w").write("# no rule\n")' "$rule_file"
 rc=0; python3 -I "$check" --rule "$rule_file" "$d" >"$work/out" 2>&1 || rc=$?
 if [ "$rc" = 1 ] && grep -q "^UNKNOWN enclave-node: " "$work/out"; then echo "ok   a rule with no line is unknown"; else echo "FAIL rule missing: rc=$rc"; fail=1; fi

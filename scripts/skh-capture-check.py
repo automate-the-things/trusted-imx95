@@ -149,6 +149,14 @@ def mode_string(octal):
     return out
 
 
+def rule_label(rule):
+    """The rule's path as the evidence names it: relative to the repository when it is in it."""
+    try:
+        return str(rule.resolve().relative_to(ROOT.resolve()))
+    except ValueError:
+        return str(rule)
+
+
 def check_node(capture, rule):
     want = read_rule(rule)
     lines = text_lines(capture, "b1-node.txt")
@@ -172,9 +180,10 @@ def check_node(capture, rule):
         faults.append(f"owner {fields[2]}, the access rule sets {want['OWNER']}")
     if fields[3] != want["GROUP"]:
         faults.append(f"group {fields[3]}, the access rule sets {want['GROUP']}")
+    judged = f"judged against the access rule {rule_label(rule)}"
     if faults:
-        raise Failed(f"{node}: " + "; ".join(faults))
-    return f"{node} is a character device, {want['OWNER']}:{want['GROUP']} mode {want['MODE']}"
+        raise Failed(f"{node}: " + "; ".join(faults) + f"; {judged}")
+    return f"{node} is a character device, {want['OWNER']}:{want['GROUP']} mode {want['MODE']}; {judged}"
 
 
 def check_unit(capture):
