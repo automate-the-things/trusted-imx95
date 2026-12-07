@@ -19,6 +19,7 @@ cp "$SCRIPT" "$fx/scripts/"
 cp "$LOCK" "$fx/boot-container/"
 cp "$ROOT/secure-world/bsp.lock" "$fx/secure-world/"
 cp "$ROOT/system-manager/sm.lock" "$fx/system-manager/"
+chmod -R u+w "$fx" # a read-only checkout gives read-only copies
 FX=$fx/scripts/boot-image-inputs.sh
 FXLOCK=$fx/boot-container/inputs.lock
 
@@ -96,6 +97,7 @@ run "$SCRIPT" --collect "$TMP_ROOT/m7-unpinned" --m7 "$TMP_ROOT/m7.bin"
 check "collect: an M7 image on no m7_sha256 line is refused" nonzero "is not an m7_sha256 line"
 m7lock=$TMP_ROOT/m7.lock
 cp "$LOCK" "$m7lock"
+chmod u+w "$m7lock"
 echo "m7_sha256=$(printf 'other m7 bytes' | sha256sum | cut -d' ' -f1)" >>"$m7lock"
 run "$SCRIPT" --collect "$TMP_ROOT/m7-wrong" --m7 "$TMP_ROOT/m7.bin" --lock "$m7lock"
 check "collect: an M7 image with a wrong digest is refused" nonzero "Cortex-M7 image" "is not an m7_sha256 line"
@@ -456,6 +458,7 @@ for vkey in sw_version fuse_version; do
 	bifx=$TMP_ROOT/bifx-$vkey/scripts/ahab
 	mkdir -p "$bifx"
 	for f in "$ROOT/scripts/ahab"/*; do [ ! -f "$f" ] || cp -p "$f" "$bifx/"; done
+	chmod -R u+w "$bifx"
 	seen=0
 	while IFS= read -r l; do
 		if [[ "$l" =~ ^[[:space:]]+$vkey: ]]; then
@@ -863,6 +866,7 @@ mislabel() {
 	local d=$TMP_ROOT/srkset-$1/scripts/ahab l n=0
 	mkdir -p "$d"
 	for f in "$ROOT/scripts/ahab"/*; do [ ! -f "$f" ] || cp -p "$f" "$d/"; done
+	chmod -R u+w "$d"
 	while IFS= read -r l; do
 		if [[ "$l" =~ ^[[:space:]]+srk_set: ]]; then
 			n=$((n + 1))
