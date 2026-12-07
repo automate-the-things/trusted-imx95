@@ -165,20 +165,15 @@ for key in srk0 srk1 srk2 srk3 vnd0 vnd1 vnd2 vnd3; do
 done
 # Before anything is signed: no key of either SRK table and neither table hash may
 # be a public test SRK (scripts/ahab/srk-denylist.txt, the keys
-# okp-fixed-keys.py derives from a public label). There is no override. The OEM
-# hash is O1's table (container 1), the vendor hash V1's (container 0); they differ.
-srk_hashes=$(cd "$work" && "$py" -I - boot-image.yaml <<'PY'
-import sys
-
-from spsdk.image.ahab.ahab_image import AHABImage
-from spsdk.utils.config import Config
-
-image = AHABImage.load_from_config(Config.create_from_file(sys.argv[1]))
-print(image.ahab_containers[1].get_srk_hash().hex().upper())
-print(image.ahab_containers[0].get_srk_hash().hex().upper())
-PY
-) || die "cannot compute the SRK table hashes"
-{ read -r srk_hash && read -r nxp_srk_hash; } <<<"$srk_hashes"
+# okp-fixed-keys.py derives from a public label). There is no override. Each hash
+# is selected by the containers' srk_set, never by position (srk-hash.py): the
+# OEM hash is the one table of the srk_set oem containers (O1, O2), the vendor
+# hash the one table of the srk_set nxp containers (V1). No container of a set,
+# or two tables in one set, fails here; the two hashes differ.
+nxp_srk_hash=$(cd "$work" && "$py" -I "$here/srk-hash.py" --srk-set nxp boot-image.yaml) ||
+	die "no vendor SRK table hash, nothing signed"
+srk_hash=$(cd "$work" && "$py" -I "$here/srk-hash.py" --srk-set oem boot-image.yaml) ||
+	die "no OEM SRK table hash, nothing signed"
 [ -n "$srk_hash" ] && [ -n "$nxp_srk_hash" ] || die "no SRK table hash"
 [ "$srk_hash" != "$nxp_srk_hash" ] || die "the vendor and OEM SRK tables are the same: nothing signed"
 "$py" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||

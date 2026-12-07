@@ -182,8 +182,10 @@ check on the written image against the committed profile and requires that a cop
 built image, independent of SPSDK: it reads the bytes with the Python standard library (`python3 -I`) and
 checks them against the AHAB 2.0 container layout of IMX95RM Rev. 7 Ch. 13, as the facts below restate
 it. `boot-image.sh` runs it right after the policy check, with
-`scripts/ahab/boot-image-rm-profile.txt` and the SRK table hash `scripts/ahab/srk-hash.py` prints for the
-same configuration, and stops on anything but `rm-layout: OK`. It prints one `ok <rule> <where>` or
+`scripts/ahab/boot-image-rm-profile.txt` and the SRK table hashes `scripts/ahab/srk-hash.py` prints for the
+same configuration (the OEM one from the `srk_set: oem` containers, the vendor one with `--srk-set nxp` from the
+`srk_set: nxp` containers, never by container position; no container of a set, or two tables in one set, stops
+the build before anything is signed), and stops on anything but `rm-layout: OK`. It prints one `ok <rule> <where>` or
 `FAIL <rule> <where>: <why>` line per check (`<where>` is `c<k>/-` for container k, `c<k>/e<i>` for its
 entry i) and exits 1 on any FAIL. `test/ahab_rm_layout_test.sh` (in `make test`) builds byte fixtures in
 a temp dir and runs one mutant per rule.
