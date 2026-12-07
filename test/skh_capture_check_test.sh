@@ -162,15 +162,15 @@ if [ "$rc" = 1 ] && grep -q "^UNKNOWN enclave-node: " "$work/out"; then echo "ok
 
 # Usage
 rc=0; python3 -I "$check" >/dev/null 2>&1 || rc=$?
-[ "$rc" = 2 ] && echo "ok   no argument is a usage error" || { echo "FAIL usage rc=$rc"; fail=1; }
+if [ "$rc" = 2 ]; then echo "ok   no argument is a usage error"; else echo "FAIL usage rc=$rc"; fail=1; fi
 rc=0; python3 -I "$check" "$work/absent" >/dev/null 2>&1 || rc=$?
-[ "$rc" = 2 ] && echo "ok   not a directory is a usage error" || { echo "FAIL not-dir rc=$rc"; fail=1; }
+if [ "$rc" = 2 ]; then echo "ok   not a directory is a usage error"; else echo "FAIL not-dir rc=$rc"; fail=1; fi
 
 # Through make
 rc=0; make -s -C "$root" skh-capture-check SKH_CAPTURE="$good" >"$work/out" 2>&1 || rc=$?
-[ "$rc" = 0 ] && echo "ok   make skh-capture-check passes the good capture" || { echo "FAIL make good rc=$rc"; cat "$work/out"; fail=1; }
+if [ "$rc" = 0 ]; then echo "ok   make skh-capture-check passes the good capture"; else echo "FAIL make good rc=$rc"; cat "$work/out"; fail=1; fi
 rc=0; make -s -C "$root" skh-capture-check SKH_CAPTURE= >"$work/out" 2>&1 || rc=$?
-[ "$rc" != 0 ] && echo "ok   make skh-capture-check without SKH_CAPTURE fails" || { echo "FAIL make unset"; fail=1; }
+if [ "$rc" != 0 ]; then echo "ok   make skh-capture-check without SKH_CAPTURE fails"; else echo "FAIL make unset"; fail=1; fi
 
 if [ "$fail" -ne 0 ]; then
 	echo "skh_capture_check_test: FAIL"
