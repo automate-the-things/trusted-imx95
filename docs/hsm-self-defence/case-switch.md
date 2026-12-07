@@ -3,8 +3,9 @@
 Status: issue #307 (part of #26 and #283), decided on paper and checked offline only.
 Nothing here was tried on a board. The overlay source
 [`imx95-frdm-pro-case-switch.dtso`](../../platform-image/recipes-kernel/linux/files/imx95-frdm-pro-case-switch.dtso)
-is not built or applied, and the detector's reader still reads its placeholder path
-(see [the A55 detector](a55-detector.md#the-reader)).
+is built only on request, as a second device tree (see [Building it](#building-it)); no
+build of it has been recorded yet, and the detector's reader still reads its placeholder
+path (see [the A55 detector](a55-detector.md#the-reader)).
 
 The owner chose tamper stage 1 on 2026-11-30:
 a cover switch on a free SoC GPIO of the J15 expansion header, read by Linux on the
@@ -116,12 +117,45 @@ contact that is stuck closed (welded, jammed or bridged) all hold the line at
   System Manager (SCMI); whether the stock configuration lets the A55 set `GPIO_IO24`
   is not confirmed.
 
+## Building it
+
+The kernel append, `platform-image/recipes-kernel/linux/linux-imx_%.bbappend`,
+builds the overlay only when `TRUSTED_IMX95_CASE_SWITCH = "1"`. It then fetches the
+overlay, places it next to the board device tree in the kernel's
+`arch/arm64/boot/dts/freescale/` directory, adds the kernel's own overlay rule
+(`imx95-19x19-frdm-pro-case-switch-dtbs := imx95-19x19-frdm-pro.dtb imx95-frdm-pro-case-switch.dtbo`,
+applied with `fdtoverlay` at build time, the base built with symbols), and adds
+`freescale/imx95-19x19-frdm-pro-case-switch.dtb` to `KERNEL_DEVICETREE`. The result is
+a second device tree, the board device tree with the overlay applied, deployed next
+to the first. Unset, the default, the build is unchanged.
+
+Nothing selects the new file at boot: the board keeps booting its own device tree.
+Booting the second one is a manual, reversible choice of device tree at the boot
+loader, made for the board check below.
+
+On a build host (the build is not run in CI):
+
+1. Put `TRUSTED_IMX95_CASE_SWITCH = "1"` in `conf/auto.conf` of the build directory
+   (`build/conf/` under `PLATFORM_IMAGE_DIR`). `scripts/platform-image-build.sh` does
+   not pass the variable through the environment and refuses configuration it did not
+   write unless `ALLOW_DIRTY=1`, which records the build as `platform_image_dirty=yes`.
+2. `ALLOW_DIRTY=1 make platform-image`.
+3. `make platform-image-dt-check DEPLOY=<dir>` on the deploy directory: it checks every
+   `*.dtb`, the new one included.
+4. Remove `conf/auto.conf` before the next release build.
+
+**Build-host result: not recorded yet.** No build with the variable set has been run;
+`test/platform_image_case_switch_test.sh` checks the append statically (the guard, the
+overlay rule, no other BitBake file naming the overlay, no file setting the variable),
+and compiles the overlay alone only where `dtc` is on `PATH`, which no CI image
+provides.
+
 ## The board check (later, by the coordinator)
 
 Read only, no writes, no change to the board's software beyond a reversible boot of
 the overlay:
 
-1. With the overlay applied (a later slice), list the lines (`gpioinfo`) and find
+1. Booted on the second device tree ([Building it](#building-it)), list the lines (`gpioinfo`) and find
    `case-open` on the controller of GPIO2.
 2. Read it with `gpioget`, lid closed and then lid open: `0` then `1`. Pull one jumper
    wire: `1`.
@@ -130,9 +164,8 @@ the overlay:
 
 ## What is not done
 
-- The overlay is not built, not in any `SRC_URI`, and not applied; the base device
-  tree would need its symbols for a plugin to resolve `&scmi_iomuxc` and `&gpio2`.
-  Building and applying it is a later slice.
+- The second device tree has not been built on a build host yet, and no board has
+  booted it; the default build neither builds nor selects it.
 - How the line reaches the reader as a plain file (a sysfs or debugfs value file, or
   a small helper writing the value to a file, since the GPIO character device is not a
   plain file), and so the reader's path, stay the open item in
