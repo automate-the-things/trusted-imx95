@@ -41,6 +41,10 @@ is_image() {
 	done
 	return 1
 }
+# The machine's boot files, published under these undated names: the boot
+# container the wks writes (and the layout check measures), the kernel and the
+# board's device tree. A deploy directory that lacks one fails the build.
+BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro.dtb"
 
 check=0
 repro=0
@@ -399,6 +403,12 @@ for t in $targets; do
 	[ "$t_spdx" -eq 1 ] || die "the build left no SPDX SBOM (.spdx.json) for $t"
 done
 [ "$n" -gt 0 ] || die "the build left no wic or rootfs artefact for: $targets"
+# The boot files by content (the undated names are links to dated copies).
+for f in $BOOT_FILES; do
+	[ -f "$deploy/$f" ] || die "the deploy directory has no $f ($deploy)"
+	cp -L "$deploy/$f" "$out/$f"
+	n=$((n + 1))
+done
 (cd "$out" && sha256sum -- * >SHA256SUMS)
 {
 	echo "# platform-image build-info (provisional, pending #14)"
