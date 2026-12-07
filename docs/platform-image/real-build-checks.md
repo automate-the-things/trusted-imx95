@@ -91,9 +91,9 @@ check reports four GPT entries, in 512-byte sectors:
 make platform-image-repro-check REPRO_A=<w>/build.repro-a/<d> REPRO_B=<w>/build.repro-b/<d>
 ```
 
-The check needs `sfdisk` and, for the compressed images, `zstd` on `PATH`. The hosttools `env.sh` provides `zstd`
-but not `sfdisk`. This run used the `sfdisk` that the build itself produced (util-linux-native, from the build's
-`tmp/sysroots-components`, with util-linux-native's and ncurses-native's `usr/lib` on `LD_LIBRARY_PATH`).
+At this run the check needed `sfdisk` (finding 4, since fixed) and, for the compressed images, `zstd` on `PATH`. The
+hosttools `env.sh` provides `zstd` but not `sfdisk`. This run used the `sfdisk` that the build itself produced
+(util-linux-native, from the build's `tmp/sysroots-components`, with util-linux-native's and ncurses-native's `usr/lib` on `LD_LIBRARY_PATH`).
 
 Result after the fix in finding 5: exit 0, `all artefacts match`, 27 lines `OK`:
 
@@ -129,13 +129,17 @@ file system is compared from the rootfs archive); the two `.wic` files are byte-
    `build_Build` that `hasOutput` the package, then the elements that build `hasInput`. The check follows no other
    relationship, so an input two recipe builds share does not give one package the other's commit. That path is
    tested against fixtures only; it has not yet run on a real image SBOM.
-3. **A fetch that fails part-way leaves the second build without a resume (open).** Build B's `linux-imx` clone failed
+3. **A fetch that fails part-way leaves the second build without a resume (closed).** Build B's `linux-imx` clone failed
    (`early EOF`). Re-running build B alone was refused by the fetch step because Python left `__pycache__` directories
    in the `bitbake` and `openembedded-core` checkouts; the refusal names the fix (remove the layer directories and fetch
    again), which worked. Build B's download cache was seeded with build A's completed `linux-imx` clone; the fetcher
-   checks it against the pinned revision.
-4. **`sfdisk` is not in the host tools (open).** `make platform-image-repro-check` refuses to run without `sfdisk`, and
-   `make platform-image-hosttools` does not provide it (see [Reproducibility check](#reproducibility-check)).
+   checks it against the pinned revision. `scripts/platform-image-build.sh` and `scripts/platform-image-parse.sh` now
+   remove, before the fetch, every file under a `__pycache__` directory of a layer checkout that git reports as ignored
+   and untracked, and fail closed on any other.
+4. **`sfdisk` is not in the host tools (fixed).** `make platform-image-repro-check` refused to run without `sfdisk`,
+   which `make platform-image-hosttools` does not provide (see [Reproducibility check](#reproducibility-check)). The
+   check now reads each image's GPT with `scripts/platform-image-wic-layout.py entries`, the repository's own GPT
+   reader, and no longer needs `sfdisk`; it has not yet run on a real build.
 5. **Dated device-tree copies (fixed).** A deploy directory holds each device tree under two undated names that link
    to a dated copy whose name ends in the build's date stamp (OE-core `kernel-artifact-names.bbclass`,
    `IMAGE_VERSION_SUFFIX`), so the dated names never match between two builds and the repro check failed on them. It

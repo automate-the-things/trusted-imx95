@@ -82,18 +82,9 @@ On a build's kernel configuration (the kernel's build directory in the platform-
 scripts/dma-posture-check.py --kconfig <kernel-build-dir>/.config
 ```
 
-On a live tree captured from a booted image (a read only; copy these off the board, then run the script
-on the host):
-
-```sh
-# on the board
-tar -C /sys/firmware/devicetree -czf dt.tgz base
-cat /proc/cmdline > cmdline
-zcat /proc/config.gz > kernel.config   # when the kernel has CONFIG_IKCONFIG_PROC
-# on the host
-mkdir dt && tar -C dt -xzf dt.tgz
-scripts/dma-posture-check.py --dt-dir dt/base --cmdline cmdline --kconfig kernel.config
-```
+On a live tree captured from a booted image: `scripts/secure-world-board-capture.sh` takes the tree, the blob,
+`/proc/cmdline` and `/proc/config.gz` read only, and `scripts/secure-world-board-check.sh` runs this checker on them
+on the host ([board-check.md](board-check.md#the-capture-read-only)).
 
 `/proc/cmdline` is the command line the kernel used; `/chosen/bootargs` in the captured tree is the same
 string as the boot loader passed it. No board step runs in this slice.
@@ -221,8 +212,39 @@ any DMA is not read, so the FAIL is an open finding for the SoC's device tree, n
 The `-root` result confirms the overlay read above: `imx95-jailhouse-root.dtso` disables the SMMU in the built
 blob. Which blob the board boots is still to be confirmed on a captured live tree.
 
+### 4.2 Image gate verdict on the recorded inputs
+
+`scripts/platform-image-dt-check.sh` (`make platform-image-dt-check DEPLOY=<dir> [KCONFIG=<file>]`) is the image
+gate. On every `*.dtb` at the top of a deploy directory it runs `scripts/dtb-secure-window-check.py --dtb <blob>
+--require-coverage` and `scripts/dma-posture-check.py --dtb <blob>`, and with `--kconfig` it runs
+`scripts/dma-posture-check.py --kconfig <file>`. It prints each checker's lines indented under an `INFO file:` line
+naming the file and the checker, one `PASS gate:`/`FAIL gate:` line per run, and ends in one
+`SUMMARY platform-image-dt:` line. It adds no rule and relaxes none: a checker's FAIL is the gate's FAIL (exit 1),
+a checker's exit 2 (a blob or configuration it cannot read) or any exit other than 0, 1 or 2 is the gate's exit 2,
+and a directory with no `*.dtb` is a FAIL. Every checker runs on every file even after a failure.
+`scripts/platform-image-kernel-config.sh` runs the kernel-configuration half (`--kconfig-only`) after its own
+symbol check. The image build does not call the gate yet.
+
+The verdict below is computed from the lines recorded in 4.1 and in
+[linux-reservations.md](linux-reservations.md#real-run-on-the-built-blobs), not from a new build:
+
+| Input | Gate verdict |
+|---|---|
+| `imx95-19x19-frdm-pro.dtb` and the 12 other blobs except `-root` and `-inmate` | FAIL: `pool` and `coverage` (secure window), `dt-master` on `rcec@1,0` |
+| `-root` | FAIL: `pool` and `coverage`, `dt-smmu` (disabled) and every master behind it |
+| `-inmate` | FAIL: `coverage` (no `/memory` range), `dt-smmu` (no SMMU node) |
+| the resolved `.config` | PASS |
+
+Every blob fails, so the gate on these inputs ends in `SUMMARY platform-image-dt: FAIL` with exit 1; no recorded
+input is one a checker cannot load. The device tree of row 377 slice 6 (the window reservation and the CMA
+`alloc-ranges` above the window) is expected to pass both reservation checks and to keep the one `dt-master` FAIL on
+`rcec@1,0` until slice 7b. A run on a real deploy directory needs the Yocto build host; its result is recorded here
+when one exists.
+
 ## 5. Not covered here
 
-- The board step: capturing `/sys/firmware/devicetree/base`, `/proc/cmdline` and the kernel config
-  from a booted image and running the checker on them.
+- The board step itself. `scripts/secure-world-board-capture.sh` captures it
+  ([board-check.md](board-check.md#the-capture-read-only)), and that capture answers the two things #440 left to a
+  live tree: which blob the board boots (`/sys/firmware/fdt`), and the command line the boot loader passes
+  (`/proc/cmdline`, checked against the blob's `/chosen/bootargs`).
 - Layer 1 (the TRDC) and the System Manager's grants, which `scripts/sm-grants-check.sh` covers.

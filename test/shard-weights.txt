@@ -68,6 +68,8 @@
 4 test/hsm_device_protocol_docs_test.sh
 4 test/hsm_docs_test.sh
 4 test/hsm_self_defence_check_test.sh
+4 test/ima_capture_check_test.sh
+4 test/ima_capture_test.sh
 4 test/ima_log_check_test.sh
 4 test/ima_policy_check_test.sh
 4 test/key_exchange_test.sh spsdk
@@ -90,15 +92,18 @@
 4 test/pins_check_test.sh
 4 test/pins_drift_check_test.sh
 4 test/pins_report_test.sh
+2 test/platform_image_bootlog_check_test.sh
 4 test/platform_image_build_test.sh
 4 test/platform_image_case_switch_test.sh
 4 test/platform_image_collector_test.sh
 4 test/platform_image_docs_test.sh
 4 test/platform_image_ele_client_test.sh
 4 test/platform_image_enclave_access_test.sh
+4 test/platform_image_ftpm_ek_test.sh
 4 test/platform_image_xkmsd_network_test.sh
 4 test/platform_image_ftpm_test.sh
 4 test/platform_image_hosttools_test.sh
+4 test/platform_image_dt_check_test.sh
 4 test/platform_image_kernel_config_test.sh
 1 test/platform_image_kernel_resolve_test.sh
 4 test/platform_image_kernel_test.sh
@@ -108,9 +113,11 @@
 4 test/platform_image_repro_check_test.sh
 4 test/platform_image_repro_test.sh
 2 test/platform_image_sbom_check_test.sh
+4 test/platform_image_target_check_test.sh
 4 test/platform_image_test.sh
 4 test/platform_image_verify_test.sh
 2 test/platform_image_wic_layout_test.sh
+4 test/platform_image_write_sd_test.sh
 2 test/platform_image_xkmsd_netface_test.sh
 4 test/platform_image_xkmsd_target_check_test.sh
 2 test/references_check_test.sh
@@ -118,6 +125,7 @@
 4 test/runner_select_test.sh
 4 test/secure_key_handling_docs_test.sh
 2 test/secure_world_bootlog_test.sh
+4 test/secure_world_board_check_test.sh
 4 test/secure_world_build_test.sh
 2 test/secure_world_docs_test.sh
 4 test/skh_policy_check_test.sh
@@ -132,7 +140,11 @@
 2 test/toolchain_image_test.sh
 4 test/xkms_burnin_ctl_test.sh
 4 test/xkms_burnin_netface_test.sh
+4 test/xkms_burnin_record_test.sh
 4 test/xkms_burnin_tls_test.sh
 4 test/xkms_upgrade_test.sh
+7 test/optee_cve_check_test.sh
 8 test/xkms_board_scope_test.sh
 2 test/ftpm_nv_select_test.sh
+1 test/nxpele_ro_test.sh
+8 test/key_chain_test.sh spsdk

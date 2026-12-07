@@ -78,14 +78,14 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world \
-	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container srk-hash-check okp-keyexchange-test okp-import-tlv-test \
+	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
-	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
+	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
-	ele-lib ele-lib-check ele-client-test platform-image-repro-check
+	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check
 
 help: ## List the targets
 	@echo "Targets:"
@@ -273,6 +273,13 @@ secure-world-check-lock: ## Check secure-world/bsp.lock offline (SW_LOCK=<file>)
 integration-test-secure-world: ## The secure-world integration test (test/integration/secure_world_test.sh), offline
 	@bash test/integration/secure_world_test.sh
 
+# SW_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+export SW_CAPTURE
+
+secure-world-board-check: ## Check one unpacked secure-world board capture (SW_CAPTURE=<dir>; docs/secure-world/board-check.md): boot log, runtime reads, live secure window, DMA posture, board fit; host-side, no board
+	@[ -n "$$SW_CAPTURE" ] || { echo "secure-world-board-check: set SW_CAPTURE=<dir>"; exit 2; }
+	@scripts/secure-world-board-check.sh "$$SW_CAPTURE"
+
 ## --- The enclave HSM API client (docs/secure-key-handling/client.md; provisional) ---
 
 ELE_BASE ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/trusted-imx95/ele-lib
@@ -310,6 +317,11 @@ platform-image-xkmsd-target-check: ## On a booted image over ssh (XKMSD_TARGET_H
 	@[ -n "$${XKMSD_TARGET_HOST:-}" ] || { echo "platform-image-xkmsd-target-check: set XKMSD_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
 	@scripts/platform-image-xkmsd-target-check.sh
 
+.PHONY: platform-image-target-check
+platform-image-target-check: ## On a booted image over ssh (PI_TARGET_HOST=<ssh destination>, required, root): / is the root partition read-only, the only writable block mounts are xkms-state and tee-data, xkmsd.service as SYSTEMD_AUTO_ENABLE in xkmsd_git.bb says (enable runs platform-image-xkmsd-target-check); ARGS=--bounded-restart (a start ends at the start limit), ARGS="--persist write" then reboot then ARGS="--persist verify" (state survives, /tmp does not); not in CI, no default host
+	@[ -n "$${PI_TARGET_HOST:-}" ] || { echo "platform-image-target-check: set PI_TARGET_HOST to the ssh destination of a booted image"; exit 2; }
+	@scripts/platform-image-target-check.sh $(ARGS)
+
 platform-image: ## Build trusted-imx95-image (PI_DEBUG=1 adds the debug image) from the pinned layers; artefacts, SHA256SUMS, build-info.txt in .platform-image/out (needs bitbake, network, hours; not in CI; ARGS=--check builds nothing; ARGS=--repro builds twice in separate directories and publishes only if the two outputs are identical)
 	@scripts/platform-image-build.sh $(ARGS)
 
@@ -325,6 +337,10 @@ platform-image-parse: ## Metadata check on a build host: fetch the pins, bitbake
 platform-image-kernel-config: ## Kernel config check on a build host: bitbake linux-imx -c configure, then the generated .config against platform-image/kernel-required.txt (run platform-image-parse first; needs bitbake; not in CI)
 	@scripts/platform-image-kernel-config.sh
 
+platform-image-dt-check: ## Image gate on a deploy directory: secure-window (--require-coverage) and DMA posture checks on every *.dtb, DMA posture on the kernel .config (DEPLOY=<dir>, optional KCONFIG=<file>; offline, no bitbake)
+	@[ -n "$(DEPLOY)" ] || { echo "platform-image-dt-check: set DEPLOY=<deploy directory> (optional KCONFIG=<kernel .config>)" >&2; exit 2; }
+	@scripts/platform-image-dt-check.sh $(if $(KCONFIG),--kconfig "$(KCONFIG)") "$(DEPLOY)"
+
 platform-image-kernel-resolve: ## Resolve the kernel fragments with Kconfig at the manifest.lock kernel pin and the bsp.lock toolchain, no bitbake; one kept/dropped line per symbol, fails on any drop (needs network, host gcc, flex, bison; not in CI)
 	@scripts/platform-image-kernel-resolve.sh
 
@@ -336,9 +352,45 @@ platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 acce
 	@case "$(ALLOW_DIRTY)" in ""|0|1) ;; *) echo "platform-image-verify: ALLOW_DIRTY must be 0, 1 or empty (empty or 0 = off, 1 = on), got '$(ALLOW_DIRTY)'" >&2; exit 2 ;; esac
 	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$(OUT)"
 
+.PHONY: platform-image-write-sd
+platform-image-write-sd: ## Write OUT's published trusted-imx95-image*.wic to a removable medium (OUT=dir PI_SD_DEVICE=/dev/<disk>, PI_SD_IMAGE=<name>.wic picks one, e.g. the debug image; no defaults): checks the hash against SHA256SUMS, refuses a non-removable, eMMC, boot-partition, RPMB, partition, read-only, mounted or too small device, reads the write back (operator command; not in CI)
+	@[ -n "$(OUT)" ] || { echo "platform-image-write-sd: set OUT=<output directory>"; exit 2; }
+	@[ -n "$(PI_SD_DEVICE)" ] || { echo "platform-image-write-sd: set PI_SD_DEVICE=<removable whole-disk device>"; exit 2; }
+	@scripts/platform-image-write-sd.sh --out "$(OUT)" --device "$(PI_SD_DEVICE)" $(if $(PI_SD_IMAGE),--image "$(PI_SD_IMAGE)")
+
 platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A=<dir> REPRO_B=<dir> are the deploy directories of two clean builds; compares firmware, kernel, boot and tee-data partitions and the rootfs archive (needs no network; not in CI)
 	@test -n "$(REPRO_A)" -a -n "$(REPRO_B)" || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
 	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
+
+ROUTE ?= media
+# LOG, OUT and ROUTE reach the boot-log check through the environment, never expanded
+# into its shell source (the HSD_ROOT pattern): a command-line value holding a dollar
+# sign is refused before anything runs, an environment value is passed on as it is.
+ifeq ($(origin LOG),command line)
+ifneq ($(findstring $$,$(value LOG)),)
+$(error platform-image-bootlog-check: a command-line LOG holding a dollar sign is refused, Make would expand it; set it in the environment instead: LOG='<file>' make platform-image-bootlog-check)
+endif
+endif
+ifeq ($(origin OUT),command line)
+ifneq ($(findstring $$,$(value OUT)),)
+$(error platform-image-bootlog-check: a command-line OUT holding a dollar sign is refused, Make would expand it; set it in the environment instead: OUT='<dir>' make platform-image-bootlog-check)
+endif
+endif
+ifeq ($(origin ROUTE),command line)
+ifneq ($(findstring $$,$(value ROUTE)),)
+$(error platform-image-bootlog-check: a command-line ROUTE holding a dollar sign is refused, Make would expand it; set it in the environment instead)
+endif
+endif
+# Exported to this target only: a global export would put OUT in the environment of
+# every other recipe (and of the tests they run). $(value) takes each value unexpanded
+# and := keeps it so.
+platform-image-bootlog-check: export LOG := $(value LOG)
+platform-image-bootlog-check: export OUT := $(value OUT)
+platform-image-bootlog-check: export ROUTE := $(value ROUTE)
+
+platform-image-bootlog-check: ## Check a captured serial console log of one boot (LOG=<file>) against the build output (OUT=<dir>), ROUTE=media (default) or ram: kernel release, read-only root from the root partition, multi-user target, failed units (docs/platform-image/board-boot.md; needs a real log, not in CI)
+	@[ -n "$$LOG" ] && [ -n "$$OUT" ] || { echo "usage: make platform-image-bootlog-check LOG=<console log> OUT=<build output> [ROUTE=media|ram]; set LOG= and OUT=" >&2; exit 2; }
+	@python3 -I scripts/platform-image-bootlog-check.py --log "$$LOG" --out "$$OUT" --route "$$ROUTE"
 
 ## --- AHAB container signing (docs/boot-container/signing-pipeline.md) ---
 
@@ -364,12 +416,31 @@ ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with
 # the policy and anti-rollback floor, tampering, the assembled boot image.
 # It needs the pinned SPSDK (SPSDK_VENV, as in the toolchain image, or the
 # network to install it), so it is not in the integration image's suite.
-integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, boot-image-test (pinned SPSDK; test PKI, no board, no fuse)
-	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test; do \
+integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
+	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test ele-event-codes-check; do \
 		echo "--- make $$t"; \
 		$(MAKE) --no-print-directory "$$t" || { echo "integration-test-boot-container: FAIL $$t"; exit 1; }; \
 	done
 	@echo "integration-test-boot-container: OK"
+
+# ELE_UBOOT_ARCHIVE reaches the recipe through the environment.
+export ELE_UBOOT_ARCHIVE
+
+ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt) with ele_ahab.c at the U-Boot commit boot-container/inputs.lock pins: the pinned archive, SHA-256 checked, fetched once outside the checkout (ELE_UBOOT_ARCHIVE=<file>, default under ~/.cache/trusted-imx95); no board
+	@lock=boot-container/inputs.lock; \
+	commit=$$(sed -n 's/^uboot_commit=//p' "$$lock"); \
+	url=$$(sed -n 's/^uboot_archive_url=//p' "$$lock"); \
+	[ -n "$$commit" ] && [ -n "$$url" ] || { echo "ele-event-codes-check: no uboot_commit or uboot_archive_url in $$lock"; exit 2; }; \
+	archive=$${ELE_UBOOT_ARCHIVE:-$${XDG_CACHE_HOME:-$$HOME/.cache}/trusted-imx95/uboot-imx-$$commit.tar.gz}; \
+	dir=$$(dirname "$$archive"); \
+	mkdir -p "$$dir" && real=$$(cd "$$dir" && pwd -P) && repo=$$(pwd -P) || exit 2; \
+	case "$$real/" in "$$repo"/*) echo "ele-event-codes-check: $$archive is inside this checkout; keep the U-Boot archive outside it"; exit 2;; esac; \
+	if [ ! -s "$$archive" ]; then \
+		echo "ele-event-codes-check: fetching $$url"; \
+		curl -fsSL --proto '=https' -o "$$archive.part" "$$url" || { rm -f "$$archive.part"; echo "ele-event-codes-check: cannot fetch $$url"; exit 2; }; \
+		mv "$$archive.part" "$$archive"; \
+	fi; \
+	python3 -I scripts/ele-event-decode.py --lock "$$lock" --check-source "$$archive"
 
 XKMS_BOARD_TESTS = $(sort $(wildcard test/xkms_*_test.sh test/xkmsd_*_test.sh test/board_rescue*_test.sh))
 
@@ -467,6 +538,20 @@ export FTPM_CAPTURE
 ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): the pinned fTPM TA answers, its firmware version, a SHA-256 PCR bank, the same EK after a reboot; host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
+
+# IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
+export IMA_CAPTURE IMA_MANIFEST
+
+ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run; host-side, no board
+	@[ -n "$$IMA_CAPTURE" ] && [ -n "$$IMA_MANIFEST" ] || { echo "ima-capture-check: set IMA_CAPTURE=<dir> and IMA_MANIFEST=<manifest.txt>"; exit 2; }
+	@python3 -I scripts/ima-capture-check.py
+
+# IMA_TARGET_HOST and IMA_TARGET_SSH_OPTS reach the script through the environment, never expanded into its shell source.
+export IMA_TARGET_HOST IMA_TARGET_SSH_OPTS
+
+ima-capture: ## Capture a booted image's IMA state over ssh (IMA_TARGET_HOST=..., required, root; IMA_CAPTURE=<new dir>; IMA_TARGET_SSH_OPTS optional): reads only, one edited run in tmpfs; judge with ima-capture-check
+	@[ -n "$${IMA_TARGET_HOST:-}" ] && [ -n "$${IMA_CAPTURE:-}" ] || { echo "ima-capture: set IMA_TARGET_HOST=<ssh destination> and IMA_CAPTURE=<dir>"; exit 2; }
+	@scripts/ima-capture.sh
 
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh
@@ -619,3 +704,7 @@ docker-run: docker-build-toolchain ## Run CMD in the toolchain image, the source
 	ref=$$($(MAKE) -s --no-print-directory toolchain-ref TOOLCHAIN_IMAGE=$(TOOLCHAIN_IMAGE)); \
 	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp $(CST_MOUNT) \
 		-v "$(CURDIR):/src" -w /src --ulimit core=0 "$$ref" bash -c '$(CMD)'
+
+.PHONY: okp-chain-test
+okp-chain-test: ## Run the key chain from key exchange to import against the host-only enclave double on throwaway keys (pinned SPSDK; sends nothing, no board, no fuse)
+	@test/key_chain_test.sh

@@ -22,6 +22,12 @@
 # running it. history-scan and releasability (`always`), row,
 # system-manager-build and secure-world-build are never skipped by it. The
 # v1.81 govulncheck step never runs here (no go.mod, so `gomod` stays false).
+# LOCAL (2026-12-06, Tenant Agent escalation 11:20Z; releasability is this
+# repository's job): on merge_group, Releasability's identity rule (b) takes
+# a path in neither parent when it is a line merge, a regular NUL-free text
+# file in the merge and both parents with one parent's mode, every line of
+# it a line of one parent's scanned blob. Anything else still fails. The
+# job's note says why it is sound; test/ci_scripts_test.sh holds the cases.
 # v1.81.1 (2026-12-04, Tenant Agent order 19:35Z, defect fix found on
 # trusted-firmware #1388, #1400 and #1402): ci.yml's pull_request trigger
 # never takes `labeled` or `unlabeled`, and CI Gate's `name:` is the literal
@@ -5246,9 +5252,20 @@ jobs:
   # another queued entry is read the same way, down to the base. Every path
   # of each queue commit must hold the blob and mode of the same path in one
   # of its two parents, so every blob of the merge is one a parent's scan
-  # read there: a merge of both sides' changes to one path (a line merge, a
-  # rename or copy carrying the other side's change, a merge driver) fails,
-  # and the pull request merges main in and queues again. Each scan must read
+  # read there, or be a line merge of the two (Tenant Agent escalation,
+  # 2026-12-06 11:20Z: eleven approved pull requests line-merged
+  # test/shard-weights.txt and Makefile): a regular file in the merge and
+  # in both parents, with one parent's mode, no NUL byte in any of the
+  # three blobs, and every line of the merged blob byte-identical to a line
+  # of one parent's blob there. The scan is per line (git grep -I -i -E -f
+  # matches within a line, and the lab-string-ok waiver is the line's own
+  # text) and reads a NUL-free blob as text, so every line of such a merge
+  # was read, and passed or was waived, by a parent's scan. Anything else
+  # in neither parent (a rename or copy carrying the other side's change, a
+  # merge driver's new line, a binary blob, a symlink or submodule, a mode
+  # in neither parent) fails, and the pull request merges main in and
+  # queues again. This job never reads the patterns: they live only in the
+  # main-only `releasability` environment. Each scan must read
   # each such blob as it is read in the merge: every .gitattributes file must
   # be the base's in each commit read, and every scan must publish the same
   # pattern digest and script digest and the base's attributes
@@ -5426,13 +5443,26 @@ jobs:
             # commit is byte-identical, blob and mode, to the same path in
             # one of its two parents: the parent (the base, or an entry ahead,
             # itself read by this rule down to the base) or the pull
-            # request's head. A path whose blob is in neither parent at that
-            # path is text no scan read: a line merge of both sides, a rename
-            # or copy that carried the other side's change, a merge driver's
-            # output, a mode change merged with a content change. Symlinks
-            # and submodule entries are paths like any other. With (a), a
-            # path equal to one side is skipped or read by git grep -I as
-            # that side's scan did, so no binary test is needed.
+            # request's head. Symlinks and submodule entries are paths like
+            # any other. With (a), a path equal to one side is skipped or
+            # read by git grep -I as that side's scan did, so no binary test
+            # is needed. A path whose blob or mode is in neither parent
+            # passes only as a line merge (2026-12-06, the line rule), when
+            # all hold: (1) it is a regular file (100644 or 100755) in the
+            # queue commit and in both parents, so a path absent from a
+            # parent (a rename or copy that carried the other side's
+            # change), a symlink, a submodule or a type change fails; (2)
+            # its mode is one parent's; (3) none of the three blobs holds a
+            # NUL, so git grep -I read each parent's blob as text and would
+            # read the merged one as text (with (a), the same attributes
+            # decide for all three); (4) every line of the merged blob, split
+            # on LF with a CR kept and the last line with or without its LF,
+            # is byte-identical to a line of one parent's blob at that path.
+            # The scan matches and waives per line, so each such line was
+            # read by a parent's scan and passed or was waived: the merge
+            # holds no line a scan did not pass. A merge driver's new line,
+            # a binary side or a mode in neither parent still fails. The
+            # mode never changes what git grep reads.
             # Both rules split git's NUL-terminated lists with bash alone:
             # the devcontainer image's BusyBox has no -z for grep, and these
             # need no -z from sort or uniq either.
@@ -5447,6 +5477,46 @@ jobs:
               [ "$a" = "$ab" ] || { echo "FAIL merge_group: ${alab[$i]} ${acs[$i]:0:12} and the base ${p:0:12} differ in their .gitattributes files. A scan reads the attributes of main's checkout, so a file it skipped as binary can be text in the queue commit, read by no scan: drop the attribute change from the pull request, or land it another way (an owner bypass)"; exit 1; }
             done
             echo "merge_group: the .gitattributes files of all ${#acs[@]} commits read are the base's"
+            entof() { # entof <commit> <path>: prints "<mode> <type> <object>" of the path's one entry; fails when absent
+              local e n=0 m=''
+              GIT_LITERAL_PATHSPECS=1 git ls-tree -z --full-tree "$1" -- "$2" > "$tmp/mq-le" || return 1
+              while IFS= read -r -d '' e; do
+                [ "${e#*$'\t'}" = "$2" ] || return 1
+                m=${e%%$'\t'*} n=$((n + 1))
+              done < "$tmp/mq-le"
+              [ "$n" = 1 ] && printf '%s' "$m"
+            }
+            nonul() { # nonul <blob>: the blob holds no NUL byte (BusyBox: no grep -z, -P or -c on NUL)
+              local s n
+              s=$(git cat-file -s "$1") && n=$(git cat-file blob "$1" | tr -d '\000' | wc -c) && [ "$((s))" = "$((n))" ]
+            }
+            linesin() { # linesin <merged blob> <blob> <blob>: every line of the first is a line of one of the others
+              local l b k
+              local -A seen=()
+              # Each line is a key, prefixed: bash refuses an empty key. A
+              # line is split on LF only (a CR stays in it); the last one
+              # counts with or without its LF.
+              for b in "$2" "$3"; do
+                git cat-file blob "$b" > "$tmp/mq-lb" || return 1
+                while IFS= read -r l || [ -n "$l" ]; do k=k$l && seen[$k]=1; done < "$tmp/mq-lb"
+              done
+              git cat-file blob "$1" > "$tmp/mq-lb" || return 1
+              while IFS= read -r l || [ -n "$l" ]; do k=k$l && [ -n "${seen[$k]+x}" ] || return 1; done < "$tmp/mq-lb"
+            }
+            linemerge() { # linemerge <qc> <sp> <sh> <path>: the path is a line merge (rule (b)); else prints why not and fails
+              local eq ep eh mq tq oq mp tp op mh th oh e
+              eq=$(entof "$1" "$4") || { printf 'unreadable in the queue commit'; return 1; }
+              if ! ep=$(entof "$2" "$4") || ! eh=$(entof "$3" "$4"); then printf 'absent from a parent'; return 1; fi
+              read -r mq tq oq <<<"$eq"
+              read -r mp tp op <<<"$ep"
+              read -r mh th oh <<<"$eh"
+              for e in "$mq $tq" "$mp $tp" "$mh $th"; do
+                case $e in "100644 blob" | "100755 blob") ;; *) printf 'not a regular file in the merge and both parents'; return 1 ;; esac
+              done
+              [ "$mq" = "$mp" ] || [ "$mq" = "$mh" ] || { printf 'a mode neither parent has'; return 1; }
+              for e in "$oq" "$op" "$oh"; do nonul "$e" || { printf 'a NUL byte in the merge or a parent'; return 1; }; done
+              linesin "$oq" "$op" "$oh" || { printf "a line in neither parent's blob"; return 1; }
+            }
             for st in "${steps[@]}"; do
               read -r qc sp sh sn <<<"$st"
               # A path of qc differing from a parent (added, changed, or
@@ -5457,10 +5527,20 @@ jobs:
                 || { echo "FAIL the changes merged in ${qc:0:12} cannot be read"; exit 1; }
               unset fromp && declare -A fromp=()
               while IFS= read -r -d '' f; do fromp[$f]=1; done < "$tmp/mq-dp"
-              bad=''
-              while IFS= read -r -d '' f; do [ -z "${fromp[$f]+x}" ] || bad+=$(printf ' %q' "$f"); done < "$tmp/mq-dh"
-              [ -z "$bad" ] || { echo "FAIL merge_group: ${qc:0:12} holds paths whose blob and mode are in neither ${sp:0:12} nor $sn's head ${sh:0:12} at that path, so no scan read them:$bad. A merge of both sides' changes (a line merge, a rename or copy carrying the other side's change, a merge driver's output) is not reused: merge the base branch into $sn's branch, so its own scan reads the merged text, and queue it again"; exit 1; }
-              echo "merge_group: every path of ${qc:0:12} is ${sp:0:12}'s or $sn's head's"
+              bad='' nl=0
+              while IFS= read -r -d '' f; do
+                [ -n "${fromp[$f]+x}" ] || continue
+                # In neither parent: taken only as a line merge (see (b)).
+                why=$(linemerge "$qc" "$sp" "$sh" "$f") || { bad+="$(printf ' %q' "$f") (${why:-unreadable})"; continue; }
+                echo "::notice::merge_group: $(printf '%q' "$f") is a line merge whose every line is in a parent's scanned blob"
+                nl=$((nl + 1))
+              done < "$tmp/mq-dh"
+              [ -z "$bad" ] || { echo "FAIL merge_group: ${qc:0:12} holds paths whose blob and mode are in neither ${sp:0:12} nor $sn's head ${sh:0:12} at that path, so no scan read them:$bad. A merge of both sides' changes is reused only as a line merge: a regular file in the merge and both parents, with one parent's mode, no NUL byte in any of the three blobs, and every line of the merge a line of one parent's blob. Anything else (a rename or copy carrying the other side's change, a merge driver's new line, a binary blob, a symlink or submodule, a mode in neither parent) is not: merge the base branch into $sn's branch, so its own scan reads the merged text, and queue it again"; exit 1; }
+              if [ "$nl" = 0 ]; then
+                echo "merge_group: every path of ${qc:0:12} is ${sp:0:12}'s or $sn's head's"
+              else
+                echo "merge_group: every path of ${qc:0:12} is ${sp:0:12}'s or $sn's head's, or one of $nl line merges of the two"
+              fi
             done
             # The scans' digests: releasability.yml publishes, as a notice
             # titled releasability-scan, a PBKDF2 of its patterns (never the

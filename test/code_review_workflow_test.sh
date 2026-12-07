@@ -9,7 +9,7 @@
 set -u
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 wf=${CODE_REVIEW_TEST_YML:-$root/.github/workflows/code-review.yml}
-want_version=v5.16.1
+want_version=v5.18.0
 fail=0
 n=0
 # The workflow under test must be the adopted template version (#347). The
@@ -33,7 +33,7 @@ cp "$wf" "$lay/code-review.yml"
 cp "$root"/test/testdata/code-review-*-tests.py "$lay/testdata/"
 # The adopted versions' own suites must be among them (v5.14.5 to v5.14.8;
 # v5.14.8 is tested by the v5.14.6 suite, its V3).
-for want in v5145 v5146 v5147 v5152 v5160; do
+for want in v5145 v5146 v5147 v5152 v5160 v5180; do
 	[ -f "$lay/testdata/code-review-$want-tests.py" ] || { echo "FAIL: code-review-$want-tests.py is missing from test/testdata"; fail=1; }
 done
 for suite in "$lay"/testdata/code-review-*-tests.py; do

@@ -210,18 +210,11 @@ if [ "$repro" -eq 1 ]; then
 	exit 0
 fi
 
-# bitbake's generated, git-ignored pyshtables.py would fail the next fetch
-# (a layer with ignored files is refused): remove it only when git reports
-# exactly that path as an ignored, untracked file of the checkout.
-bb=$phys/sources/bitbake
-pysh=lib/bb/pysh/pyshtables.py
-if [ -e "$bb/$pysh" ] || [ -L "$bb/$pysh" ]; then
-	top=$(git -C "$bb" rev-parse --show-toplevel 2>/dev/null || true)
-	st=$(git -C "$bb" status --porcelain --ignored --untracked-files=all -- "$pysh" 2>/dev/null || true)
-	{ [ "$top" = "$bb" ] && [ "$st" = "!! $pysh" ]; } ||
-		die "$bb/$pysh is not an ignored, untracked generated file of the bitbake checkout; not removing it"
-	rm -f "$bb/$pysh"
-fi
+# Remove the files bitbake generates into the layer checkouts (the next fetch
+# refuses a layer with ignored files); anything else fails closed.
+. "$root/scripts/platform-image-layers.sh"
+pyshtables_clean ""
+pycache_clean "$lock" ""
 "${PLATFORM_IMAGE_FETCH:-$root/scripts/platform-image-fetch.sh}" "$lock" "$dir"
 dir=$(cd "$dir" && pwd -P)
 build=$dir/build

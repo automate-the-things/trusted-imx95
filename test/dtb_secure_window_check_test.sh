@@ -114,7 +114,7 @@ def tree(case):
         root_props = root_props[1:]
     root = node("", root_props, [
         node("chosen", chosen),
-        node("memory@80000000", mem),
+    ] + ([] if base == "nomem" else [node("memory@80000000", mem)]) + [
         node("reserved-memory@0" if base == "rm-unit" else "reserved-memory", rm_props, rsv),
         node("firmware", [], [node("optee", [("compatible", s("linaro,optee-tz")), ("method", s("smc"))])]),
     ] + devices)
@@ -224,6 +224,31 @@ check "no window reservation: --stage built passes with WARN naming the gap" 0 \
 run python3 "$CHK" --dtb "$D" --stage live
 check "no window reservation: --stage live fails" 1 "FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
 
+run python3 "$CHK" --dtb "$D" --require-coverage
+check "no window reservation: --require-coverage fails the built stage" 1 \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF no no-map node covers these parts of the window, and --require-coverage" \
+	"SUMMARY dtb-secure-window: FAIL"
+run python3 "$CHK" --dtb "$D" --stage live --require-coverage
+check "no window reservation: --require-coverage leaves --stage live as it was" 1 \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF Linux maps these parts of the window" "SUMMARY dtb-secure-window: FAIL"
+python3 -I "$W" nowin "$TMP_ROOT/nowin-dir" --dir || fail "writer: nowin --dir"
+run python3 "$CHK" --dt-dir "$TMP_ROOT/nowin-dir" --require-coverage
+check "--require-coverage applies to a --dt-dir tree in the built stage" 1 \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb good
+run python3 "$CHK" --dtb "$D" --require-coverage
+check "a covered window passes --require-coverage" 0 \
+	"PASS coverage: - 0x8A000000-0x8DFFFFFF every mapped byte" "SUMMARY dtb-secure-window: PASS"
+
+dtb nomem
+run python3 "$CHK" --dtb "$D"
+check "no /memory node: --stage built warns" 0 "WARN coverage: - 0x8A000000-0x8DFFFFFF no /memory range to check"
+run python3 "$CHK" --dtb "$D" --require-coverage
+check "no /memory node: --require-coverage fails" 1 \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF no /memory range to check, and --require-coverage" \
+	"SUMMARY dtb-secure-window: FAIL"
+
 dtb nowin-ac1
 run python3 "$CHK" --dtb "$D" --stage live
 check "no window reservation with #address-cells = 1: --stage live fails" 1 "FAIL coverage: - 0x8A000000-0x8DFFFFFF"
@@ -298,6 +323,9 @@ check "a /reserved-memory@0 node is the one Linux reads: its CMA pool over the w
 dtb root-nocells
 run python3 "$CHK" --dtb "$D"
 check "a root without #address-cells exits 2" 2 "/ has no #address-cells"
+printf '%s\n' "optee-board: PLATFORM=imx-mx95evk ddr-size=0x80000000 console-uart=0x44380000" >"$TMP_ROOT/build-info.txt"
+run python3 "$CHK" --dtb "$D" --board-fit "$TMP_ROOT/build-info.txt"
+check "--board-fit on a root without #address-cells exits 2" 2 "/ has no #address-cells"
 
 dtb status-empty
 run python3 "$CHK" --dtb "$D" --stage live
@@ -416,5 +444,19 @@ run python3 "$CHK" --dtb "$TMP_ROOT/absent.dtb"
 check "a missing blob exits 2" 2 "absent.dtb"
 run python3 "$CHK" --dt-dir "$TMP_ROOT/absent"
 check "a missing --dt-dir exits 2" 2 "is not a directory"
+
+# --board-fit: /memory and the console against a build-info.txt optee-board line.
+printf '%s\n' "optee-board: PLATFORM=imx-mx95evk ddr-size=0x40000000 console-uart=0x44380000" >"$TMP_ROOT/small-info.txt"
+run python3 "$CHK" --dtb "$TMP_ROOT/good.dtb" --board-fit "$TMP_ROOT/small-info.txt"
+check "--board-fit reads /memory from a blob: a smaller ddr-size fails" 1 \
+	"FAIL board-fit: live /memory 0x80000000 bytes, optee-board ddr-size 0x40000000"
+run python3 "$CHK" --dt-dir "$TMP_ROOT/good-dir" --board-fit "$TMP_ROOT/small-info.txt"
+check "--board-fit reads /memory from a directory: a smaller ddr-size fails" 1 \
+	"FAIL board-fit: live /memory 0x80000000 bytes, optee-board ddr-size 0x40000000"
+printf '%s\n' "PLATFORM=imx-mx95evk" >"$TMP_ROOT/no-line.txt"
+run python3 "$CHK" --dtb "$TMP_ROOT/good.dtb" --board-fit "$TMP_ROOT/no-line.txt"
+check "--board-fit without an optee-board line exits 2" 2 "has no optee-board: line"
+run python3 "$CHK" --dtb "$TMP_ROOT/good.dtb" --board-fit "$TMP_ROOT/absent.txt"
+check "--board-fit with a missing build-info.txt exits 2" 2 "absent.txt"
 
 finish
