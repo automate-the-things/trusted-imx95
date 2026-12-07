@@ -164,6 +164,7 @@ out=$TMP_ROOT/out
 has_all() { local f; for f in "$@"; do [ -s "$f" ] || return 1; done; }
 expect "sign: BI_OUT holds the image, the SRK table hash, inputs.txt, record.txt and SHA256SUMS" \
 	has_all "$out/boot-image.bin" "$out/srk-table-hash.txt" "$out/inputs.txt" "$out/record.txt" "$out/SHA256SUMS"
+# shellcheck disable=SC2016 # $1 expands in the inner shell
 expect "sign: SHA256SUMS holds every output" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$out"
 expect "sign: srk-table-hash.txt is the hash of the four public keys" [ "$(tr -d '[:space:]' <"$out/srk-table-hash.txt")" = "$srk_hash" ]
 n=0
