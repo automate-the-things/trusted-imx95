@@ -117,5 +117,38 @@ run cert-malformed-refused 2 "SPSDK could not load" -- "$work/expected-crt.txt" 
 if grep -q "SRK table hash: $(cat "$work/expected.txt")" "$work/out.log"; then ok "hash printed"; else bad "hash not printed"; fi
 if grep -qiE "fuse (prog|write)|efuse|blhost|\.bcf" "$work/out.log"; then bad "output names a fuse step"; else ok "no fuse step in output"; fi
 
+# srk-hash.py hashes the OEM SRK table, never a vendor (srk_set nxp) container,
+# whatever the container order, and fails closed with no OEM container or with
+# OEM containers that disagree. The vendor container is signed by srk4 + srk1-3.
+cp "$work/srk4.pem" "$work/srk4.pub" "$work/ref/"
+cfg=$(<"$root/scripts/ahab/container.yaml")
+head=${cfg%%containers:*}containers:
+oem_blk=${cfg#*containers:}
+nxp_blk=${oem_blk//srk_set: oem/srk_set: nxp}
+nxp_blk=${nxp_blk//srk0.pub/srk4.pub}
+nxp_blk=${nxp_blk//srk0.pem/srk4.pem}
+printf '%s%s\n' "$head" "$oem_blk" >"$work/ref/h-oem.yaml"
+printf '%s%s%s\n' "$head" "$nxp_blk" "$oem_blk" >"$work/ref/h-nxp-first.yaml"
+printf '%s%s\n' "$head" "$nxp_blk" >"$work/ref/h-nxp-only.yaml"
+printf '%s%s%s\n' "$head" "$oem_blk" "${nxp_blk//srk_set: nxp/srk_set: oem}" >"$work/ref/h-oem-differ.yaml"
+hrun() { # hrun <name> <config> <expected rc> <expected stdout, or a stderr substring when rc != 0>
+	local name=$1 c=$2 rc=$3 want=$4 got=0 out
+	out=$(cd "$work/ref" && "$venv/bin/python" -I "$root/scripts/ahab/srk-hash.py" "$c" 2>"$work/hash.err") || got=$?
+	if [ "$got" -ne "$rc" ]; then
+		bad "srk-hash.py $name: exit $got, want $rc"
+		tail -n 3 "$work/hash.err" >&2
+	elif [ "$rc" -eq 0 ] && [ "$out" != "$want" ]; then
+		bad "srk-hash.py $name: printed '$out', want the OEM table hash"
+	elif [ "$rc" -ne 0 ] && { [ -n "$out" ] || ! grep -q -- "$want" "$work/hash.err"; }; then
+		bad "srk-hash.py $name: output '$out' or stderr lacks '$want'"
+	else
+		ok "srk-hash.py $name"
+	fi
+}
+hrun one-oem h-oem.yaml 0 "$exp"
+hrun vendor-first h-nxp-first.yaml 0 "$exp"
+hrun vendor-only h-nxp-only.yaml 1 "no container with srk_set oem"
+hrun oem-tables-differ h-oem-differ.yaml 1 "different SRK tables"
+
 [ "$fails" -eq 0 ] || { echo "srk_hash_check_test: $fails FAILED" >&2; exit 1; }
 echo "srk_hash_check_test: OK"
