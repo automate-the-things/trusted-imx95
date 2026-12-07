@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define HSD_FORMAT_VERSION 2u
+#define HSD_FORMAT_VERSION 3u
 /* Longest line (without its newline) any parser accepts. */
 #define HSD_LINE_MAX 512u
 /* Reset-reason name buffer, including the terminating NUL. */
@@ -43,6 +43,13 @@ enum hsd_lockdown_mode {
 	HSD_LOCKDOWN_NONE = 0,
 	HSD_LOCKDOWN_INTEGRITY,
 	HSD_LOCKDOWN_CONFIDENTIALITY
+};
+
+/* ELE circuit breaker, as the kernel prints it: the word "open" or
+ * "closed". */
+enum hsd_breaker {
+	HSD_BREAKER_CLOSED = 0,
+	HSD_BREAKER_OPEN
 };
 
 /* One input as the caller read it. text == NULL means absent; len bytes are
@@ -91,6 +98,12 @@ struct hsd_lockdown_field {
 	enum hsd_lockdown_mode mode; /* NONE unless present */
 };
 
+struct hsd_breaker_field {
+	enum hsd_state state;
+	enum hsd_trust trust;
+	enum hsd_breaker value; /* CLOSED unless present */
+};
+
 struct hsd_record {
 	struct hsd_reason_field sm_sys_boot;
 	struct hsd_reason_field sm_sys_shutdown;
@@ -99,7 +112,7 @@ struct hsd_record {
 	struct hsd_u32_field watchdog_bootstatus;
 	struct hsd_u32_field ele_timeout_count;
 	struct hsd_u32_field ele_recovery_count;
-	struct hsd_u32_field ele_circuit_breaker_state;
+	struct hsd_breaker_field ele_circuit_breaker_state;
 	struct hsd_verity_field verity;
 	struct hsd_lockdown_field lockdown;
 	/* The case-open switch's raw line level, 0 or 1. Which level means
@@ -116,12 +129,16 @@ void hsd_parse_kernel_log(struct hsd_text t, struct hsd_record *out);
 void hsd_parse_dmsetup_status(struct hsd_text t, struct hsd_verity_field *out);
 void hsd_parse_lockdown(struct hsd_text t, struct hsd_lockdown_field *out);
 void hsd_parse_case_switch(struct hsd_text t, struct hsd_u32_field *out);
+/* "open" or "closed", one optional trailing newline; anything else, a
+ * number included, is malformed. */
+void hsd_parse_breaker(struct hsd_text t, struct hsd_breaker_field *out);
 
 /* Stable names: "absent", "present", "malformed"; "a55-self-reported",
  * "sm-reported"; "none", "integrity", "confidentiality". */
 const char *hsd_state_name(enum hsd_state s);
 const char *hsd_trust_name(enum hsd_trust t);
 const char *hsd_lockdown_name(enum hsd_lockdown_mode m);
+const char *hsd_breaker_name(enum hsd_breaker b);
 
 /* Write the record as sorted key=value lines, each ending in '\n', NUL
  * terminated. Returns the length without the NUL, or -1 if cap is too small

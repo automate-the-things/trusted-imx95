@@ -137,6 +137,7 @@ suite() {
 		grep -qx 'ele.circuit_breaker_state.state=malformed' "$o/record"
 	expect "detect: a numeric breaker state writes no value" \
 		not_grep 'ele.circuit_breaker_state.value=' "$o/record"
+	put "$t" hsd-a55-placeholder/ele_stats/circuit_breaker_state 'closed\n'
 
 	# --set moves both placeholders to the fake files.
 	t=$w/settree
