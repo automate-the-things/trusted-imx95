@@ -30,6 +30,11 @@ struct ele_cli_cmd {
 	 * one-argument form, which prints the response on stdout. */
 	const char *info_out;
 	const char *sig_out;
+	/* --trace-fd N (before the command, any command): one JSON line per
+	 * operation is appended to this descriptor after the operation; -1
+	 * without the option. At most 1023, never the nonce or the message
+	 * descriptor. */
+	int trace_fd;
 };
 
 /* Decimal digits, or 0x and hex digits. No sign, no space, no trailing
