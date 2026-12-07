@@ -36,6 +36,7 @@
 8 test/ele_lib_pins_check_test.sh
 6 test/platform_image_recipe_check_test.sh
 6 test/sm_pd_map_test.sh
+2 test/sm_scmi_check_test.sh
 4 test/ahab_hsm_test.sh spsdk
 2 test/ahab_rm_layout_test.sh
 4 test/board_rescue_test.sh
