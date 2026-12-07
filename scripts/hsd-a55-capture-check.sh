@@ -104,7 +104,7 @@ else
 fi
 
 # reset-reason: the SM's lines against the grammar.
-bad= got=
+bad='' got=''
 for s in "${SLOTS[@]}"; do
 	case $(st "sm.$s") in
 	malformed) bad+=" $s" ;;
@@ -141,7 +141,7 @@ case ${#nodes[@]} in
 esac
 
 # ele-stats-text: the three counters against the grammar.
-bad= got= none=
+bad='' got='' none=''
 for c in "${COUNTERS[@]}"; do
 	case $(st "ele.$c") in
 	malformed) bad+=" $c" ;;
