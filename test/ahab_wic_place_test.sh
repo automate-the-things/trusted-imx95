@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# make ahab-wic-place-test: scripts/ahab/wic-place.sh puts a signed, accepted
+# container at the u-boot extent that scripts/platform-image-wic-layout.py
+# plans, in a small image file made here in a temp directory (never a device),
+# and refuses an oversize or rejected container without touching the file.
+set -euo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+PLACE="$ROOT/scripts/ahab/wic-place.sh"
+ACCEPT="$ROOT/scripts/ahab/accept.sh"
+venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
+pki="$TMP_ROOT/pki"
+mkdir -p "$pki"
+
+# One throwaway OEM key set, made at run time.
+for i in 0 1 2 3; do
+	"$venv/bin/nxpcrypto" key generate -k secp384r1 -o "$pki/srk$i.pem" >/dev/null 2>"$pki/keygen$i.log" ||
+		{ tail -n 3 "$pki/keygen$i.log"; fail "nxpcrypto key generate failed for srk$i"; finish; exit 1; }
+done
+head -c 4096 /dev/urandom >"$pki/one.bin"
+
+# export_bin <name> <fuse_version>: one OEM container with one A55 data image.
+export_bin() {
+	mkdir "$pki/$1.d"
+	cp "$pki"/*.pem "$pki"/*.pub "$pki/one.bin" "$pki/$1.d/"
+	{
+		echo "family: mimx9596"
+		echo "revision: b0"
+		echo "target_memory: standard"
+		echo "output: $1.out"
+		echo "containers:"
+		echo "  - container:"
+		echo "      srk_set: oem"
+		echo "      used_srk_id: 0"
+		echo "      srk_revoke_mask: '0x00'"
+		echo "      fuse_version: $2"
+		echo "      sw_version: 1"
+		echo "      signer: type=file;file_path=srk0.pem"
+		echo "      images:"
+		printf '        - image_path: one.bin\n          load_address: '\''0x90000000'\''\n          entry_point: '\''0x90000000'\''\n'
+		printf '          image_type: data\n          core_id: cortex-a55\n          hash_type: sha384\n'
+		echo "      srk_table:"
+		echo "        srk_array:"
+		for i in 0 1 2 3; do echo "          - srk$i.pub"; done
+	} >"$pki/$1.d/c.yaml"
+	if (cd "$pki/$1.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$1.log" 2>&1 &&
+		[ -s "$pki/$1.d/$1.out" ]; then
+		cp "$pki/$1.d/$1.out" "$pki/$1.bin"
+	else
+		tail -n 5 "$pki/$1.log"
+		fail "nxpimage ahab export failed for $1"
+	fi
+}
+export_bin good 1
+export_bin low 0
+[ "$FAILS" = 0 ] || { finish; exit 1; }
+
+sha() {
+	local s
+	s=$(sha256sum "$1")
+	echo "${s%% *}"
+}
+OEM_HASH=$("$venv/bin/python" -I -c '
+import sys
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.family import FamilyRevision
+d = open(sys.argv[1], "rb").read()
+o = AHABImage.find_offset_of_ahab(d, True)
+c = AHABImage.parse(d[o:], FamilyRevision("mimx9596", "b0")).ahab_containers[0]
+print(c.signature_block.srk_assets.compute_srk_hash().hex().upper())
+' "$pki/good.bin")
+# The policy floors fuse_version at 1, so "low" is rejected at stage 2.3. No
+# vendor container is in these images: the vendor keys are well-formed values
+# no container is compared with.
+{
+	echo "# test policy, written at run time"
+	echo "SRK_TABLE_HASH=$OEM_HASH"
+	echo "USED_SRK_ID=0"
+	echo "SRK_REVOKE_MASK=0x0"
+	echo "FUSE_VERSION_MIN=1"
+	echo "SW_VERSION_MIN=1"
+	echo "NXP_SRK_TABLE_HASH=$OEM_HASH"
+	echo "NXP_USED_SRK_ID=0"
+	echo "NXP_SRK_REVOKE_MASK=0x0"
+	echo "NXP_FUSE_VERSION=0"
+	echo "NXP_SW_VERSION=0"
+} >"$pki/p.policy"
+{
+	echo "containers:"
+	echo "  - role: oem"
+	echo "    images:"
+	printf '      - core_id: cortex-a55\n        image_type: data\n        sha256: %s\n        load_address: "0x90000000"\n        entry_point: "0x90000000"\n' \
+		"$(sha "$pki/one.bin")"
+} >"$pki/p.yaml"
+
+run "$ACCEPT" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "fixture: the good container passes accept.sh" 0 "accept: OK"
+run "$ACCEPT" "$pki/low.bin" "$pki/p.policy" "$pki/p.yaml"
+check "fixture: the low container is rejected by accept.sh" 1 "stage 2.3: REJECT policy:"
+[ "$FAILS" = 0 ] || { finish; exit 1; }
+
+# The extent from the layout planner, with the environment at 256 KiB so the
+# image stays small (the wks on main, IMX_BOOT_SEEK 32 KiB).
+export WP_WKS="$ROOT/platform-image/files/wic/trusted-imx95.wks.in" WP_BOOT_SEEK=32
+export WP_ENV_OFFSET=0x40000 WP_ENV_SIZE=0x4000
+start='' end=''
+while read -r tag name rest; do
+	[ "$tag" = REGION ] && [ "$name" = flash.bin ] || continue
+	for f in $rest; do
+		case "$f" in start=*) start=${f#start=} ;; end=*) end=${f#end=} ;; esac
+	done
+done < <(python3 -I "$ROOT/scripts/platform-image-wic-layout.py" plan --wks "$WP_WKS" --var IMX_BOOT_SEEK=32 \
+	--env-offset "$WP_ENV_OFFSET" --env-size "$WP_ENV_SIZE")
+if [ "$start" = 32768 ] && [ "$end" = 262144 ]; then
+	pass "planner: the u-boot extent is [32768,262144)"
+else
+	fail "planner: the u-boot extent is [$start,$end), not [32768,262144)"
+	finish
+	exit 1
+fi
+
+# The image: random bytes up to 64 KiB past the environment, so that bytes on
+# both sides of the extent can be compared.
+img="$TMP_ROOT/disk.img"
+head -c $((0x40000 + 0x4000 + 0x10000)) /dev/urandom >"$img"
+cp "$img" "$TMP_ROOT/orig.img"
+# parts <file>: sha256 of the bytes before the extent, of the bytes after it,
+# and of the container's length at the offset.
+parts() {
+	python3 -I -c '
+import hashlib, sys
+d = open(sys.argv[1], "rb").read()
+s, e, n = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+h = lambda b: hashlib.sha256(b).hexdigest()
+print(h(d[:s]), h(d[e:]), h(d[s:s + n]), "zero" if not any(d[s + n:e]) else "nonzero")
+' "$1" "$start" "$end" "$(wc -c <"$pki/good.bin")"
+}
+
+# Refusals first: each leaves the file as it was.
+before=$(sha "$img")
+run "$PLACE" "$img" "$pki/low.bin" "$pki/p.policy" "$pki/p.yaml"
+check "a container accept.sh rejects is refused" 1 "REFUSED: accept.sh rejected the container"
+[ "$(sha "$img")" = "$before" ] && pass "the rejected container leaves the image untouched" ||
+	fail "the rejected container changed the image"
+size=$(wc -c <"$pki/good.bin")
+size=$((size + 0))
+run env WP_ENV_OFFSET=$((32768 + size - 1)) "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "a container one byte over the extent is refused" 1 "does not fit before the environment"
+[ "$(sha "$img")" = "$before" ] && pass "the oversize container leaves the image untouched" ||
+	fail "the oversize container changed the image"
+run "$PLACE" /dev/null "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "a character device is refused" 2 "is a device"
+run "$PLACE" "$img" "$pki/good.bin"
+check "too few arguments is a usage error" 2 "usage: wic-place.sh"
+head -c 200000 "$TMP_ROOT/orig.img" >"$TMP_ROOT/short.img"
+run "$PLACE" "$TMP_ROOT/short.img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "an image that ends inside the extent is refused" 1 "ends inside the u-boot extent"
+
+# Placement.
+run env WP_RECORD="$TMP_ROOT/place.record" "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "the good container is placed" 0 "wic-place: OK" "image sha256 before: $before" \
+	"image sha256 after: $(sha "$img")" "container sha256: $(sha "$pki/good.bin")"
+read -r o_head o_tail _ _ <<<"$(parts "$TMP_ROOT/orig.img")"
+read -r n_head n_tail n_cont n_fill <<<"$(parts "$img")"
+[ "$n_cont" = "$(sha "$pki/good.bin")" ] && pass "the bytes at the offset are the signed container" ||
+	fail "the bytes at the offset are not the signed container"
+[ "$n_fill" = zero ] && pass "the rest of the extent is zero" || fail "the rest of the extent is not zero"
+[ "$o_head" = "$n_head" ] && [ "$o_tail" = "$n_tail" ] && pass "every byte outside the extent is unchanged" ||
+	fail "bytes outside the extent changed"
+[ "$(wc -c <"$img")" = "$(wc -c <"$TMP_ROOT/orig.img")" ] && pass "the image size is unchanged" ||
+	fail "the image size changed"
+python3 -I -c '
+import sys
+d = open(sys.argv[1], "rb").read()
+open(sys.argv[2], "wb").write(d[int(sys.argv[3]):int(sys.argv[3]) + int(sys.argv[4])])
+' "$img" "$TMP_ROOT/readback.bin" "$start" "$size"
+run "$ACCEPT" "$TMP_ROOT/readback.bin" "$pki/p.policy" "$pki/p.yaml"
+check "the bytes at the offset pass accept.sh" 0 "accept: OK"
+[ -s "$TMP_ROOT/place.record" ] && pass "the record file is written" || fail "no record file"
+
+finish
