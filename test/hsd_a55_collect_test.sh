@@ -10,9 +10,11 @@
 # stderr line, no dmsetup-status file, the others still written), a snapshot write failing part way (exit 1, nothing moved
 # into place, plus a mutant that ignores the write's status and must fail),
 # OUTDIR a symlink or missing (exit 2, nothing written), the case-open level
-# written as `0` or `1`, and no gpioget, no line named case-open or any other
-# answer read as not available (exit 0, one stderr line, no case-switch file,
-# the other snapshots still written), and
+# written as `0` or `1`, no gpioget and gpioget's unknown-line answer (no
+# overlay) read as not available (exit 0, one stderr line, no case-switch file,
+# the other snapshots still written), every other gpioget answer (another exit
+# status or message, a success without a clean level) read as a failed read
+# (exit 1, the drop line, the old case-switch removed), and
 # the collector feeding hsd-a55-detect end to end. Runs shellcheck on the
 # collector when shellcheck is on PATH. No cc fails the test.
 set -euo pipefail
@@ -187,17 +189,58 @@ collect_run "$stubs" "$o"
 rm -f "$o/kernel-log" "$o/dmsetup-status"
 collect_run "$nogpio" "$o"
 na_case "no gpioget on PATH" "gpioget not found"
-# No line named case-open (no overlay): libgpiod 2 says so on stderr, exit 1.
+# No line named case-open (no overlay): libgpiod 2's tools print
+# "<argv[0]>: cannot find line '<name>'" on stderr and exit EXIT_FAILURE (1)
+# (tools/tools-common.c, print_error from the line resolution). The collector
+# runs gpioget by name, so argv[0] is "gpioget".
+unknown="gpioget: cannot find line 'case-open'"
 collect_run "$stubs" "$o"
 rm -f "$o/kernel-log" "$o/dmsetup-status"
-collect_run "$stubs" "$o" STUB_GPIO='' STUB_GPIO_RC=1 STUB_GPIO_ERR="cannot find line 'case-open'"
-na_case "gpioget on an unknown line name" "gpioget exit 1"
-# Any answer other than exactly 0 or 1.
-for bad in '' '\n' '1' '2\n' '01\n' '1\n\n' '0 1\n' '"case-open"=active\n' 'inactive\n'; do
+collect_run "$stubs" "$o" STUB_GPIO='' STUB_GPIO_RC=1 STUB_GPIO_ERR="$unknown"
+na_case "gpioget on an unknown line name" "no line case-open"
+# fault_case <label> <why>: the collector just ran and the case-switch read
+# failed. A failed read is a fault, not "not available": exit 1, the drop
+# line, the old case-switch removed, both other snapshots still written.
+fault_case() {
+	local label=$1 why=$2
+	check "collect: $label exits 1" 1 "case-switch not collected ($why); old snapshot removed"
+	expect "collect: $label is not read as not available" test "${OUT/not available/}" = "$OUT"
+	expect "collect: $label removes the old case-switch" test ! -e "$o/case-switch"
+	expect "collect: $label still writes kernel-log" cmp -s "$o/kernel-log" "$TMP_ROOT/log"
+	expect "collect: $label still writes dmsetup-status" cmp -s "$o/dmsetup-status" "$TMP_ROOT/dm"
+}
+# gpio_fault <label> <why> [VAR=value...]: a case-switch is there from a good
+# run, then gpioget answers with the given stub settings.
+gpio_fault() {
+	local label=$1 why=$2
+	shift 2
 	collect_run "$stubs" "$o"
+	expect "collect: a case-switch is there before $label" test -s "$o/case-switch"
 	rm -f "$o/kernel-log" "$o/dmsetup-status"
-	collect_run "$stubs" "$o" STUB_GPIO="$bad"
-	na_case "gpioget output '$bad'" "gpioget gave no level 0 or 1"
+	collect_run "$stubs" "$o" "$@"
+	fault_case "$label" "$why"
+}
+# gpioget exits non-zero for any other reason: a read fault.
+gpio_fault "a busy line (exit 1)" "gpioget read failed, exit 1" STUB_GPIO='' STUB_GPIO_RC=1 \
+	STUB_GPIO_ERR="gpioget: unable to request lines on chip '/dev/gpiochip1': Device or resource busy"
+gpio_fault "gpioget exit 1 with no message" "gpioget read failed, exit 1" STUB_GPIO='' STUB_GPIO_RC=1
+gpio_fault "a duplicate line name (--strict)" "gpioget read failed, exit 1" STUB_GPIO='' STUB_GPIO_RC=1 \
+	STUB_GPIO_ERR="gpioget: line 'case-open' is not unique"
+gpio_fault "an unknown other line name" "gpioget read failed, exit 1" STUB_GPIO='' STUB_GPIO_RC=1 \
+	STUB_GPIO_ERR="gpioget: cannot find line 'case-opened'"
+gpio_fault "the unknown-line message from another program" "gpioget read failed, exit 1" STUB_GPIO='' \
+	STUB_GPIO_RC=1 STUB_GPIO_ERR="gpioset: cannot find line 'case-open'"
+gpio_fault "the unknown-line message plus another line" "gpioget read failed, exit 1" STUB_GPIO='' \
+	STUB_GPIO_RC=1 STUB_GPIO_ERR="$unknown"$'\n'"gpioget: unable to open chip"
+gpio_fault "the unknown-line message with a level on stdout" "gpioget read failed, exit 1" STUB_GPIO='1\n' \
+	STUB_GPIO_RC=1 STUB_GPIO_ERR="$unknown"
+for grc in 2 9 127 139; do
+	gpio_fault "the unknown-line message with exit $grc" "gpioget read failed, exit $grc" STUB_GPIO='' \
+		STUB_GPIO_RC="$grc" STUB_GPIO_ERR="$unknown"
+done
+# gpioget exits 0 but prints no clean 0 or 1 line: a read fault.
+for bad in '' '\n' '1' '2\n' '01\n' '1\n\n' '0 1\n' '"case-open"=active\n' 'inactive\n'; do
+	gpio_fault "gpioget output '$bad'" "gpioget read failed, no level 0 or 1" STUB_GPIO="$bad"
 done
 expect "collect: no temp file left after level failures" test "$(find "$o" -mindepth 1 -name '.*' | wc -l)" -eq 0
 
