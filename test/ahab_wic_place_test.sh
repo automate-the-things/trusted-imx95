@@ -155,6 +155,11 @@ check "a container one byte over the extent is refused" 1 "does not fit before t
 holds "the oversize container leaves the image untouched" [ "$(sha "$img")" = "$before" ]
 run "$PLACE" /dev/null "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "a character device is refused" 2 "is a device"
+ln -s "$img" "$TMP_ROOT/link.img"
+run "$PLACE" "$TMP_ROOT/link.img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "a symlink image path is refused" 1 "REFUSED: $TMP_ROOT/link.img is a symlink"
+holds "the symlink refusal prints no traceback" [ "${OUT/Traceback/}" = "$OUT" ]
+holds "the symlink refusal leaves the target untouched" [ "$(sha "$img")" = "$before" ]
 run "$PLACE" "$img" "$pki/good.bin"
 check "too few arguments is a usage error" 2 "usage: wic-place.sh"
 head -c 200000 "$TMP_ROOT/orig.img" >"$TMP_ROOT/short.img"

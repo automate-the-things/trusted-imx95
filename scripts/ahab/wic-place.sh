@@ -42,6 +42,9 @@ refuse() {
 
 [ "$#" -ge 3 ] && [ "$#" -le 4 ] || usage "want 3 or 4 arguments, got $#"
 image=$1 container=$2 policy=$3 manifest=${4:-}
+# A symlink is refused before anything follows it: the byte work opens the
+# image with O_NOFOLLOW, so the refusal is made here, in one line.
+[ ! -L "$image" ] || refuse "$image is a symlink; give the image file itself"
 # A device node is refused by name and by type: -f is true only for a regular
 # file (after symlinks), so a block or character device never passes.
 if [ -b "$image" ] || [ -c "$image" ]; then
