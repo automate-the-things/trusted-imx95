@@ -12,8 +12,10 @@ set -eu
 [ $# -eq 4 ] || { echo "usage: xkmsd-build.sh SRCDIR OUTFILE VERSION COMMIT" >&2; exit 2; }
 src=$1 out=$2 version=$3 commit=$4
 
-# The build tags of go-xkms's own server build (Dockerfile.server).
-XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11"
+# The build tags of go-xkms's own server build (Dockerfile.server), plus the
+# storage codecs: the signer store needs codec_json, so without it
+# `xkmsd init` fails and the node can never be initialised.
+XKMS_TAGS="pkcs8,tpm2,awskms,gcpkms,azurekv,vault,pkcs11,codec_cbor,codec_json,codec_msgpack"
 
 # Never let go fetch another toolchain than the pinned one.
 export GOTOOLCHAIN=local
