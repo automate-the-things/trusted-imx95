@@ -237,12 +237,19 @@ GPIO line named `case-open` to `case-switch`.
   name (`--strict`: a name that is not unique is refused), requested as an input for the
   read only (no `--as-is`, no bias, nothing written to the line), and printed as `0` or
   `1`, the raw level (no `--active-low`). `case-switch` is written only when `gpioget`
-  succeeds and prints exactly `0` or `1` and a newline; on any other answer (a failure,
-  no `gpioget`, no such line, any other text) no file is written and the old one is
-  removed, so the reader reads the input as absent. Such a case switch is not available,
-  not a collector fault: the collector prints one line
-  `case-switch: not available (<reason>)` on stderr, collects every other input and does
-  not change its exit code, so a board without the overlay or `gpioget` still exits 0.
+  succeeds and prints exactly `0` or `1` and a newline; on any other answer no file is
+  written and the old one is removed, so the reader reads the input as absent. Only two
+  answers are not available, not a collector fault: no `gpioget` on `PATH`, and
+  `gpioget`'s own answer for an unknown line name (no overlay: libgpiod 2's tools exit 1
+  with nothing on stdout and the one stderr line `gpioget: cannot find line 'case-open'`).
+  For these the collector prints one line `case-switch: not available (<reason>)` on
+  stderr, collects every other input and does not change its exit code, so a board
+  without the overlay or `gpioget` still exits 0. Every other answer is a failed read, a
+  fault: another exit status, another or a longer message, or a success without exactly
+  `0` or `1`. The collector prints the drop line
+  (`case-switch not collected (gpioget read failed, ...)`) and exits 1. An answer it does
+  not recognise is a fault, so a failed read of a tamper input never passes as not
+  available.
 - The same holds when writing the temp file fails (a full `/run`, say): the status of both
   pipe stages, the command and the write, is checked, and a partial temp file is removed,
   never moved into place.
@@ -258,8 +265,10 @@ temp file on failure) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg`
 `dmsetup` and `gpioget` on `PATH`, runs the collector through `sh` and covers the
 snapshots written, overlong output, a failing command or a missing `dmesg` (exit 1), no
 `dmsetup` (exit 0, the not-available line, no `dmsetup-status` file), the case-open level
-`0` and `1` written and, with no `gpioget`, an unknown line name or any other answer,
-exit 0, the not-available line and no `case-switch` file, a snapshot write that fails part way
+`0` and `1` written, no `gpioget` and an unknown line name (exit 0, the not-available
+line, no `case-switch` file), every other `gpioget` answer (another exit status or
+message, a success without a clean level: exit 1, the drop line, the old `case-switch`
+removed), a snapshot write that fails part way
 (nothing moved into place; a mutant that ignores the write's status must fail it), OUTDIR
 a symlink or missing, and the collector feeding the command end to end.
 

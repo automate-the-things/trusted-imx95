@@ -9,11 +9,18 @@
 #   case-switch     the level of the GPIO line named case-open, `0` or `1`
 #                   (`gpioget` of libgpiod 2: by name, input direction, no
 #                   active-low, so the raw level); written only when gpioget
-#                   succeeds and prints exactly one level line. No gpioget,
-#                   no line of that name (no overlay) or any other answer is
-#                   "not available": no file (the old one removed), one line
+#                   succeeds and prints exactly one level line. Only two
+#                   answers are "not available": no gpioget on PATH, and
+#                   gpioget's own answer for an unknown line name (no
+#                   overlay: exit 1, nothing on stdout, and on stderr only
+#                   `gpioget: cannot find line 'case-open'`). Then: no file
+#                   (the old one removed), one line
 #                   `case-switch: not available (<reason>)` on stderr, and
-#                   the exit code is not changed
+#                   the exit code is not changed. Every other answer (another
+#                   exit status or message, or a success without a clean
+#                   level) is a failed read, a fault: the old snapshot is
+#                   removed and the exit code is 1, so a failed read of a
+#                   tamper input never passes as "not available"
 #
 # OUTDIR (default /run/hsd-a55) must be an existing directory, not a symlink,
 # else exit 2 and nothing is written. Each output is kept to the detector's
@@ -108,8 +115,8 @@ place() {
 	tmp=
 }
 
-# na <name> <why>: the input cannot be read on this board (no command, no line
-# of that name, no level): not a collector fault, so the exit code is kept.
+# na <name> <why>: the input is not there on this board (no command, no line
+# of that name): not a collector fault, so the exit code is kept.
 # The old snapshot is removed, so the reader reads the input as absent.
 na() {
 	if ! rm -f "$outdir/$1"; then
@@ -119,36 +126,51 @@ na() {
 	echo "$1: not available ($2)" >&2
 }
 
-# level <name> <command...>: runs the command and writes its output to
-# OUTDIR/<name> only when the command succeeds and prints exactly `0` or `1`
-# and a newline. A missing or failing command, or any other answer, is not
-# available (na); only a failure to write the snapshot drops it (exit 1).
+# level <name> <line>: reads the level of the GPIO line named <line> with
+# gpioget and writes it to OUTDIR/<name> only when gpioget succeeds and prints
+# exactly `0` or `1` and a newline. Only two answers are not available (na,
+# exit code kept): no gpioget on PATH, and libgpiod 2's answer for an unknown
+# line name (exit 1, nothing on stdout, and on stderr exactly the one line
+# `gpioget: cannot find line '<line>'`). Every other answer is a failed read
+# (drop, exit 1): another exit status, another or a longer message, or a
+# success without a clean level. An answer not recognised is a fault, never
+# "not available", so the check cannot fail open.
 level() {
 	name=$1
-	shift
-	if ! command -v "$1" >/dev/null 2>&1; then
-		na "$name" "$1 not found"
+	line=$2
+	if ! command -v gpioget >/dev/null 2>&1; then
+		na "$name" "gpioget not found"
 		return 0
 	fi
-	# The trailing '.' keeps the output's newlines, so the match is exact.
-	out=$("$@" 2>/dev/null && echo .)
-	st=$?
-	if [ "$st" != 0 ]; then
-		na "$name" "$1 exit $st"
-		return 0
-	fi
-	case $out in
-	"0$nl." | "1$nl.") ;;
-	*)
-		na "$name" "$1 gave no level 0 or 1"
-		return 0
-		;;
-	esac
 	if ! tmp=$(mktemp "$outdir/.$name.XXXXXX"); then
 		tmp=
 		drop "$name" "no temp file"
 		return 0
 	fi
+	# Input only: gpioget requests the line as an input (no --as-is), sets
+	# no bias and holds it only for the read. Its stderr goes to the temp
+	# file; the trailing '.' keeps stdout's newlines, so the match is exact.
+	out=$(gpioget --numeric --strict --by-name "$line" 2>"$tmp" && echo .)
+	st=$?
+	if [ "$st" != 0 ]; then
+		err=$(head -c 256 "$tmp")
+		if [ "$st" = 1 ] && [ -z "$out" ] &&
+			[ "$err" = "gpioget: cannot find line '$line'" ]; then
+			rm -f "$tmp"
+			tmp=
+			na "$name" "no line $line"
+			return 0
+		fi
+		drop "$name" "gpioget read failed, exit $st"
+		return 0
+	fi
+	case $out in
+	"0$nl." | "1$nl.") ;;
+	*)
+		drop "$name" "gpioget read failed, no level 0 or 1"
+		return 0
+		;;
+	esac
 	if ! printf '%s' "${out%.}" >"$tmp"; then
 		drop "$name" "write failed"
 		return 0
@@ -165,7 +187,5 @@ if command -v dmsetup >/dev/null 2>&1; then
 else
 	na dmsetup-status "no dmsetup"
 fi
-# Input only: gpioget requests the line as an input (no --as-is), sets no bias
-# and holds it only for the read.
-level case-switch gpioget --numeric --strict --by-name case-open
+level case-switch case-open
 exit "$rc"
