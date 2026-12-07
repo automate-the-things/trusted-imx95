@@ -694,6 +694,53 @@ def check(root, memreserve, window, window_src, lock, stage, from_dir, emit, req
     return ok
 
 
+def board_fit(root, info_path):
+    """--board-fit: the live /memory size and console unit address against the
+    optee-board: line of build-info.txt (docs/secure-world/board-check.md). Returns
+    (ok, message). /memory is read with the root's cells (root_cells refuses a root
+    without them) and a node that is not available() is not counted."""
+    try:
+        with open(info_path, encoding="utf-8", errors="replace") as f:
+            lines = [l for l in f.read().splitlines() if l.startswith("optee-board: ")]
+    except OSError as e:
+        raise DtError(f"{info_path}: {e.strerror}") from None
+    if not lines:
+        raise DtError(f"{info_path} has no optee-board: line")
+    fields = dict(kv.split("=", 1) for kv in lines[-1].split() if "=" in kv)
+    ddr, uart = fields.get("ddr-size", ""), fields.get("console-uart", "")
+
+    rac, rsc = root_cells(root)
+    size = 0
+    for n in root.children:
+        if n.name == "memory" or n.name.startswith("memory@") or strings(n, "device_type") == ["memory"]:
+            if available(n):
+                size += sum(s for _, s in reg_ranges(n, "reg", rac, rsc))
+    live = f"0x{size:x}"
+    bad = []
+    if not HEX.fullmatch(ddr):
+        bad.append(f"optee-board ddr-size is '{ddr}', not a number")
+    elif size != int(ddr, 16):
+        bad.append(f"live /memory {live} bytes, optee-board ddr-size {ddr}")
+
+    chosen = linux_child(root, "chosen")
+    path = (strings(chosen, "stdout-path") or [""])[0] if chosen else ""
+    path = path.split(":", 1)[0]
+    aliases = linux_child(root, "aliases")
+    if path and not path.startswith("/") and aliases is not None and path in aliases.props:
+        path = (strings(aliases, path) or [""])[0]
+    unit = re.search(r"@([0-9a-fA-F]+)$", path)
+    console = f"0x{unit.group(1)}" if unit else ""
+    if not console:
+        bad.append(f"no console unit address from /chosen/stdout-path '{path}'")
+    elif not HEX.fullmatch(uart):
+        bad.append(f"optee-board console-uart is '{uart}', not a number")
+    elif int(console, 16) != int(uart, 16):
+        bad.append(f"console {console} ({path}), optee-board console-uart {uart}")
+    if bad:
+        return False, "FAIL board-fit: " + "; ".join(bad)
+    return True, f"PASS board-fit: live /memory {live} bytes and console {console} ({path}) match the optee-board line"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="dtb-secure-window-check.py",
@@ -707,6 +754,9 @@ def main(argv=None):
     ap.add_argument("--window", metavar="BASE-END", help="the window, END inclusive, instead of the lock's SM_SECURE_BASE-SM_SECURE_END")
     ap.add_argument("--stage", choices=("built", "live"), default="built",
                     help="built (default): an uncovered window is WARN; live: it is FAIL")
+    ap.add_argument("--board-fit", metavar="BUILD_INFO",
+                    help="instead of the window check: the tree's /memory size and console unit address against "
+                    "the optee-board: line of this build-info.txt (docs/secure-world/board-check.md)")
     ap.add_argument("--require-coverage", action="store_true",
                     help="in the built stage an uncovered window, or a tree with no /memory range, is FAIL "
                     "(the image gate); no effect with --stage live")
@@ -714,6 +764,23 @@ def main(argv=None):
 
     def emit(level, name, path, rng, detail):
         print(f"{level} {name}: {path} {rng} {detail}")
+
+    if args.board_fit is not None:
+        try:
+            if args.dtb is not None:
+                try:
+                    with open(args.dtb, "rb") as f:
+                        root = parse_fdt(f.read())[0]
+                except OSError as e:
+                    raise DtError(f"{args.dtb}: {e.strerror}") from None
+            else:
+                root = load_dt_dir(args.dt_dir)
+            ok, message = board_fit(root, args.board_fit)
+        except DtError as e:
+            print(f"{PROG}: error: {e}", file=sys.stderr)
+            return 2
+        print(message)
+        return 0 if ok else 1
 
     try:
         lock = read_lock(args.lock)

@@ -46,7 +46,11 @@ INSECURE_RE = re.compile(r"configuration might be insecure")
 LINUX_REV_RE = re.compile(r"\boptee: revision (\d+)\.(\d+)(?: \(([0-9a-fA-F]+)\))?")
 LINUX_INIT_RE = re.compile(r"\boptee: initialized driver")
 LINUX_FAIL_RE = re.compile(r"\boptee\b.*(?:\bmismatch\b|\bprobe\b.*\bfailed\b|failed with error)")
-PROMPT_RE = re.compile(r"^(?:\S*[#$]\s+)(ls|pkcs11-tool|xtest)\b")
+PROMPT_RE = re.compile(r"^(?:\S*[#$]\s+)(ls|pkcs11-tool|xtest|tpm2_getrandom|tpm2_getcap)\b")
+# The capture script (scripts/secure-world-board-capture.sh) ends each command's
+# output with this line.
+STATUS_RE = re.compile(r"^exit status: (\d+)$")
+TPM_READS = ("tpm2_getrandom", "tpm2_getcap")
 SLOT_RE = re.compile(r"^Slot\s+\d+\s+\(0x[0-9a-fA-F]+\):\s*(.*)$")
 PKCS11_TA_UUID = "fd02c9da-306c-48c7-a49c-bbd827ae86ee"
 XTEST_RE = re.compile(r"(\d+) (subtests?|test cases?) of which (\d+) failed")
@@ -248,6 +252,32 @@ def check_xtest(lines, out):
         out("INFO", "xtest", "section captured, no summary line in it")
 
 
+def check_ftpm(runtime, out):
+    if not any(name in runtime for name in TPM_READS):
+        out("SKIP", "ftpm-device", "no TPM part in the runtime file")
+        return
+    bad = []
+    entry = [line.split() for line in runtime.get("ls", []) if line.split()[-1:] == ["/dev/tpmrm0"]]
+    if not entry:
+        bad.append("/dev/tpmrm0 not listed")
+    elif not entry[0][0].startswith("c"):
+        bad.append(f"/dev/tpmrm0 is not a character device ({entry[0][0]})")
+    for name in TPM_READS:
+        lines = runtime.get(name)
+        status = [m.group(1) for line in lines or [] for m in [STATUS_RE.match(line.strip())] if m]
+        if lines is None:
+            bad.append(f"no {name} section")
+        elif not status:
+            bad.append(f"{name}: no exit status recorded")
+        elif status[-1] != "0":
+            bad.append(f"{name} exited {status[-1]}")
+    if bad:
+        out("FAIL", "ftpm-device", "; ".join(bad))
+    else:
+        out("PASS", "ftpm-device",
+            "/dev/tpmrm0 is a character device; tpm2_getrandom and tpm2_getcap exited 0")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(
         prog="secure-world-bootlog-check.py",
@@ -259,7 +289,8 @@ def main(argv):
                         help="a console capture or dmesg output of one boot")
     parser.add_argument("--runtime",
                         help="captured 'ls -l /dev/tee0 /dev/teepriv0', "
-                        "'pkcs11-tool --list-slots' and optional 'xtest -l 0' transcript")
+                        "'pkcs11-tool --list-slots', optional 'xtest -l 0', 'tpm2_getrandom' and "
+                        "'tpm2_getcap' transcript")
     args = parser.parse_args(argv)
     try:
         pins = read_lock(args.lock)
@@ -284,10 +315,12 @@ def main(argv):
         for name in ("tee-devices", "pkcs11-slot"):
             out("SKIP", name, "no --runtime file")
         out("SKIP", "xtest", "not captured")
+        out("SKIP", "ftpm-device", "no --runtime file")
     else:
         check_devices(runtime.get("ls"), out)
         check_pkcs11(runtime.get("pkcs11-tool"), out)
         check_xtest(runtime.get("xtest"), out)
+        check_ftpm(runtime, out)
 
     failed = any(v == "FAIL" for v, _ in results)
     skipped = [n for v, n in results if v == "SKIP"]

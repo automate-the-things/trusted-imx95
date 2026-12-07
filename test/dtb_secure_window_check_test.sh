@@ -323,6 +323,9 @@ check "a /reserved-memory@0 node is the one Linux reads: its CMA pool over the w
 dtb root-nocells
 run python3 "$CHK" --dtb "$D"
 check "a root without #address-cells exits 2" 2 "/ has no #address-cells"
+printf '%s\n' "optee-board: PLATFORM=imx-mx95evk ddr-size=0x80000000 console-uart=0x44380000" >"$TMP_ROOT/build-info.txt"
+run python3 "$CHK" --dtb "$D" --board-fit "$TMP_ROOT/build-info.txt"
+check "--board-fit on a root without #address-cells exits 2" 2 "/ has no #address-cells"
 
 dtb status-empty
 run python3 "$CHK" --dtb "$D" --stage live
@@ -441,5 +444,19 @@ run python3 "$CHK" --dtb "$TMP_ROOT/absent.dtb"
 check "a missing blob exits 2" 2 "absent.dtb"
 run python3 "$CHK" --dt-dir "$TMP_ROOT/absent"
 check "a missing --dt-dir exits 2" 2 "is not a directory"
+
+# --board-fit: /memory and the console against a build-info.txt optee-board line.
+printf '%s\n' "optee-board: PLATFORM=imx-mx95evk ddr-size=0x40000000 console-uart=0x44380000" >"$TMP_ROOT/small-info.txt"
+run python3 "$CHK" --dtb "$TMP_ROOT/good.dtb" --board-fit "$TMP_ROOT/small-info.txt"
+check "--board-fit reads /memory from a blob: a smaller ddr-size fails" 1 \
+	"FAIL board-fit: live /memory 0x80000000 bytes, optee-board ddr-size 0x40000000"
+run python3 "$CHK" --dt-dir "$TMP_ROOT/good-dir" --board-fit "$TMP_ROOT/small-info.txt"
+check "--board-fit reads /memory from a directory: a smaller ddr-size fails" 1 \
+	"FAIL board-fit: live /memory 0x80000000 bytes, optee-board ddr-size 0x40000000"
+printf '%s\n' "PLATFORM=imx-mx95evk" >"$TMP_ROOT/no-line.txt"
+run python3 "$CHK" --dtb "$TMP_ROOT/good.dtb" --board-fit "$TMP_ROOT/no-line.txt"
+check "--board-fit without an optee-board line exits 2" 2 "has no optee-board: line"
+run python3 "$CHK" --dtb "$TMP_ROOT/good.dtb" --board-fit "$TMP_ROOT/absent.txt"
+check "--board-fit with a missing build-info.txt exits 2" 2 "absent.txt"
 
 finish
