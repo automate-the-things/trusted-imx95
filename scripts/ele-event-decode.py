@@ -290,10 +290,13 @@ def check_source(codes_path, source_path, lock):
     """Diff the code-table file with ele_ahab.c; 0 equal, 1 different."""
     source, rows = parse_codes(codes_path)
     pinned = read_lock_commit(lock)
-    problems = []
     if pinned != source["commit"]:
-        problems.append(f"source commit {source['commit']} is not the lock's "
-                        f"uboot_commit {pinned}")
+        # The archive is the lock's, not the table's: a diff against it would
+        # mislead, so stop before reading it.
+        print(f"SUMMARY ele-event-codes: FAIL; source commit {source['commit']} "
+              f"is not the lock's uboot_commit {pinned}")
+        return 1
+    problems = []
     found = parse_uboot_tables(read_uboot_source(source_path, source["file"], lock))
     have = [f"{k} 0x{c:X} {n}" for k, c, n in rows]
     want = [f"{k} 0x{c:X} {n}" for k, c, n in found]
