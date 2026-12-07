@@ -394,13 +394,35 @@ fi
 
 mkdir -p "$dir"
 : >"$dir/inputs.txt"
+# copied: the files this run wrote, removed with inputs.txt if a copy
+# fails its pin, so a refused collection leaves nothing behind.
+copied=()
+# refuse_copy <message>: remove what this run wrote, then die.
+refuse_copy() {
+	rm -f -- ${copied[@]+"${copied[@]}"} "$dir/inputs.txt"
+	die "$1"
+}
 for i in "${!keys[@]}"; do
 	name=${files[$i]}
 	label=${labels[$i]}
 	src=${given[${keys[$i]}]:-}
+	copied+=("$dir/$name")
 	if [ -n "$src" ]; then
 		cp "$src" "$dir/$name"
-		printf '%s real %s\n' "$name" "$(sha "$dir/$name")" >>"$dir/inputs.txt"
+		# The pinned inputs are checked again on the copy: the source can
+		# change between the check above and the cp.
+		got=$(sha "$dir/$name")
+		case "${keys[$i]}" in
+		m7)
+			in_list "$got" ${m7_pins[@]+"${m7_pins[@]}"} ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy is not an m7_sha256 line of $lock"
+			;;
+		ele)
+			in_list "$got" ${ele_pins[@]+"${ele_pins[@]}"} ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy is not an ele_container_sha256 line of $lock"
+			;;
+		esac
+		printf '%s real %s\n' "$name" "$got" >>"$dir/inputs.txt"
 	else
 		{
 			printf 'STAND-IN %s: not a real image\n' "$label"

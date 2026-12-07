@@ -415,6 +415,37 @@ expect "require-real: inputs.txt has eight real lines" [ "$(count_in "$TMP_ROOT/
 run "$SCRIPT" --check --require-real
 check "require-real: the committed tree, all stand-ins, is refused" nonzero "STAND-IN inputs: m33_image.bin m7_image.bin bl31.bin tee.bin u-boot.bin ele.bin oei.bin spl.bin"
 
+# --- collect re-checks each pinned copy against its pin ---
+# A cp first on PATH appends a byte to the source as it copies $SWAP_NAME: the
+# file the check step digested is not the file copied. The refused run removes
+# every file it wrote.
+swapbin=$TMP_ROOT/swapbin
+mkdir -p "$swapbin"
+cat >"$swapbin/cp" <<'SH'
+#!/bin/bash
+for last; do :; done
+if [ "${last##*/}" = "$SWAP_NAME" ]; then printf 'X' >>"${@: -2:1}"; fi
+exec "$REAL_CP" "$@"
+SH
+chmod +x "$swapbin/cp"
+swap_collect() { # swap_collect <out dir> <name to swap>
+	cp "$TMP_ROOT/m7.bin" "$TMP_ROOT/swap-m7.bin"
+	cp "$TMP_ROOT/ele.bin" "$TMP_ROOT/swap-ele.bin"
+	run env SWAP_NAME="$2" REAL_CP="$(command -v cp)" PATH="$swapbin:$PATH" "$SCRIPT" --collect "$1" \
+		--accept-ele-licence --m7 "$TMP_ROOT/swap-m7.bin" --ele "$TMP_ROOT/swap-ele.bin" --lock "$reallock"
+}
+for spec in "m7 m7_image.bin m7_sha256" "ele ele.bin ele_container_sha256"; do
+	read -r k nm pin <<<"$spec"
+	swap_collect "$TMP_ROOT/swap-$k" "$nm"
+	check "collect: an $k copy that differs from the checked source is refused" nonzero "of the copy is not an $pin line"
+	left=$(ls -A "$TMP_ROOT/swap-$k" 2>/dev/null || true)
+	expect "collect: a refused $k copy leaves no file (found: ${left//$'\n'/ })" [ -z "$left" ]
+done
+swap_collect "$TMP_ROOT/swap-ok" none
+check "collect: ELE and M7 copies equal to their pins are collected" 0 "collected into"
+expect "collect: inputs.txt lists the pinned ELE and M7 copies as real" \
+	[ "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'ele.bin real')" -eq 1 -a "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'm7_image.bin real')" -eq 1 ]
+
 # --- assembly, signing, verification and tamper (scripts/ahab/boot-image.sh) ---
 BI=$ROOT/scripts/ahab/boot-image.sh
 img_out=$TMP_ROOT/img
