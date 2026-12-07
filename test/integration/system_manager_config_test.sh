@@ -90,7 +90,7 @@ repo="$TMP_ROOT/imx-sm"
 cfg "$repo/configs/other/fakepro.cfg" 'BRD_SM_CTRL_TEST ALL' 'PD_M7 test'
 # shellcheck disable=SC2016 # make's $(...), not the shell's
 printf '%s\n' 'cfg:' \
-	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h && cp configs/other/scmi.h configs/$(config)/config_scmi.h' \
+	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h && cp configs/other/scmi.h configs/$(config)/config_scmi.h && cp configs/other/config.mak configs/$(config)/config.mak' \
 	'all:' \
 	'	mkdir -p build/$(config)' \
 	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); cat configs/$(config)/config.h; } >build/$(config)/m33_image.bin' \
@@ -98,11 +98,21 @@ printf '%s\n' 'cfg:' \
 # What `make cfg` generates for scripts/sm-perf-check.sh: the M7 agent's record
 # holds the one PERF_M7 line, ALL, and no other agent holds that domain.
 printf '%s\n' \
-	'/* SCMI AGENT0 Config (AP) */' \
+	'/* SCMI AGENT0 Config (M7) */' \
+	'#define SM_SCMI_AGNT0_CONFIG \' \
+	'    { \' \
+	'        .name = "M7", \' \
+	'        .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL, \' \
+	'    }' \
+	'/* SCMI AGENT1 Config (AP) */' \
 	'	.perfPerms[DEV_SM_PERF_A55] = SM_SCMI_PERM_ALL,' \
-	'/* SCMI AGENT1 Config (M7) */' \
-	'	.perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL,' \
 	>"$repo/configs/other/scmi.h"
+# What scripts/sm-scmi-check.sh resolves PERF_M7's number from (3).
+mkdir -p "$repo/devices/FAKE/sm" "$repo/devices/FAKE/drivers" "$repo/boards/fakeboard/sm"
+printf 'BOARD ?= fakeboard\ninclude ./devices/FAKE/sm/Makefile\n' >"$repo/configs/other/config.mak"
+printf '#define DEV_SM_PERF_M7  PERF_IDX_M7\n' >"$repo/devices/FAKE/sm/dev_sm_perf.h"
+printf '#define PERF_IDX_M7  3U\n' >"$repo/devices/FAKE/drivers/fsl_perf.h"
+printf '#define BRD_SM_NONE  0U\n' >"$repo/boards/fakeboard/sm/brd_sm_fake.h"
 g() { git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 git -C "$repo" init -q
 g add -A
@@ -124,6 +134,8 @@ fixture() {
 	cp "$ROOT/secure-world/bsp.lock" "$d/secure-world/bsp.lock"
 	# The fake AP-S block's two lines (see cfg): the allowlist sm-build.sh checks it against.
 	printf '# fake\nSYS ALL\nPD_HSIO_TOP OWNER\n' >"$sm/ap-s-grants.txt"
+	# The M7's SCMI manifest: the fake table's one grant, PERF_IDX_M7 = 3.
+	printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$sm/m7-scmi.txt"
 	# The committed power-domain map, its owners moved to fit the fake cfg,
 	# which gives HSIO_TOP to AP-S, PD_M7 to the M7 and no other slice to
 	# any agent: those are the System Manager's.
@@ -157,7 +169,8 @@ cfg "$TMP_ROOT/good.cfg"
 fixture "$TMP_ROOT/good" "$TMP_ROOT/good.cfg"
 run make -s -C "$TMP_ROOT/good" system-manager
 check "make system-manager: the patched M7 block equals the committed allowlist" 0 \
-	"grants: OK ($n lines)" "pd-map: OK (23 slices, owners checked against fakepro.cfg and 2 grants files)" "reproducible, m33_image.bin"
+	"grants: OK ($n lines)" "pd-map: OK (23 slices, owners checked against fakepro.cfg and 2 grants files)" "reproducible, m33_image.bin" \
+	"sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt"
 expect "make system-manager: the image is in out/system-manager" \
 	test -s "$TMP_ROOT/good/out/system-manager/m33_image.bin"
 

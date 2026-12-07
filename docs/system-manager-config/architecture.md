@@ -48,6 +48,10 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   chapters of IMX95RM Rev. 7 (Ch. 17-20), now held, were not extracted. No value is configured here until they are.
 - The precise set of resources the Cortex-M7 firmware requests is trusted-firmware's `imx95` row
   ([SPEC.md](../SPEC.md), Boundaries); this file links to it and does not restate it.
+- [`system-manager/m7-scmi.txt`](../../system-manager/m7-scmi.txt) is the contract with trusted-firmware's
+  `frdm-imx95-m7` profile: every SCMI permission the M7 agent holds, with its number, as the generated
+  `config_scmi.h` gives it. Every build checks the generated table against it ([build.md](build.md), section 7c).
+  The profile may request only what it lists; checking the profile against it is trusted-firmware's row.
 
 ## Power domains and PHYs
 
