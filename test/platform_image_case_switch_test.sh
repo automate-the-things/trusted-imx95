@@ -412,7 +412,7 @@ pimut unguarded-task "$KAPPEND_REL" "" "addtask case_switch_dts after do_patch b
 pinegative unguarded-task "adds $TASK outside the $SWITCH_VAR guard"
 pimut no-task-guard "$KAPPEND_REL" "$TASK_GUARD" "if True:"
 pinegative no-task-guard "adds $TASK outside the $SWITCH_VAR guard"
-pimut no-rule "$KAPPEND_REL" "${DTB_NAME%.dtb}-dtbs :=" "${DTB_NAME%.dtb}-dtb :="
+pimut no-rule "$KAPPEND_REL" "$COMPOSITE" "${COMPOSITE% *}"
 pinegative no-rule "$TASK does not add the kernel's overlay rule"
 pimut other-recipe recipes-core/images/trusted-imx95-image.bb "" "IMAGE_BOOT_FILES += \"$DTB_NAME\""
 pinegative other-recipe "named by recipes-core/images/trusted-imx95-image.bb: only the kernel append builds the overlay"
