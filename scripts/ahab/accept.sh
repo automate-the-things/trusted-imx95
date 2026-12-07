@@ -30,6 +30,7 @@ REVISION=b0
 usage() {
 	echo "accept: $*" >&2
 	echo "usage: accept.sh [--stage <2.1|2.2|2.3>] <image> <policy file> [<manifest>]" >&2
+	echo "--stage is diagnostic: it runs one stage alone, and its exit 0 is not acceptance; only a run of all stages accepts." >&2
 	exit 2
 }
 
