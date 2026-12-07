@@ -92,6 +92,7 @@ candidates() {
 		case "$companions" in *" $base "*) continue ;; esac
 		[ "$base" = tool-pins.sh ] && continue # data, sourced by the others
 		[ "$base" = platform-image-effective.sh ] && continue # sourced by platform-image-parse.sh and -build.sh
+		[ "$base" = platform-image-layers.sh ] && continue # sourced by platform-image-parse.sh and -build.sh
 		printf '%s\n' "$f"
 	done
 }
