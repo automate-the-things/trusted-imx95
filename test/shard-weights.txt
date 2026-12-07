@@ -26,6 +26,7 @@
 20 test/xkms_board_tools_unseal_test.sh
 18 test/boot_container_fixtures_test.sh
 17 test/xkms_board_tools_deploy_probe_test.sh
+10 test/platform_image_audit_test.sh
 10 test/platform_image_rootfs_audit_test.sh
 10 test/tfa_posture_check_test.sh
 10 test/uboot_posture_check_test.sh
