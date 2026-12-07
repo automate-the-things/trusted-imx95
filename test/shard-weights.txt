@@ -136,6 +136,7 @@
 4 test/secure_world_board_check_test.sh
 4 test/secure_world_build_test.sh
 2 test/secure_world_docs_test.sh
+3 test/skh_capture_check_test.sh
 4 test/skh_policy_check_test.sh
 4 test/sm_cites_test.sh
 2 test/sm_fault_posture_check_test.sh
