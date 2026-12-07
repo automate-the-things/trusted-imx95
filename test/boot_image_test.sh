@@ -446,6 +446,30 @@ check "collect: ELE and M7 copies equal to their pins are collected" 0 "collecte
 expect "collect: inputs.txt lists the pinned ELE and M7 copies as real" \
 	[ "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'ele.bin real')" -eq 1 -a "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'm7_image.bin real')" -eq 1 ]
 
+# --- a copy that fails removes what the collection wrote ---
+# A cp first on PATH writes part of $FAIL_NAME and exits 1 (a full disk, an
+# unreadable source). The M7 copy and the stand-ins before ele.bin are
+# already written; the failed run removes them, the partial file and
+# inputs.txt.
+failbin=$TMP_ROOT/failbin
+mkdir -p "$failbin"
+cat >"$failbin/cp" <<'SH'
+#!/bin/bash
+for last; do :; done
+if [ "${last##*/}" = "$FAIL_NAME" ]; then
+	head -c 16 -- "${@: -2:1}" >"$last"
+	echo "cp: error writing '$last': No space left on device" >&2
+	exit 1
+fi
+exec "$REAL_CP" "$@"
+SH
+chmod +x "$failbin/cp"
+run env FAIL_NAME=ele.bin REAL_CP="$(command -v cp)" PATH="$failbin:$PATH" "$SCRIPT" --collect "$TMP_ROOT/cpfail" \
+	--accept-ele-licence --m7 "$TMP_ROOT/m7.bin" --ele "$TMP_ROOT/ele.bin" --lock "$reallock"
+check "collect: a cp that fails is refused" nonzero "No space left on device"
+left=$(ls -A "$TMP_ROOT/cpfail" 2>/dev/null || true)
+expect "collect: a failed cp leaves no input file and no inputs.txt (found: ${left//$'\n'/ })" [ -z "$left" ]
+
 # --- assembly, signing, verification and tamper (scripts/ahab/boot-image.sh) ---
 BI=$ROOT/scripts/ahab/boot-image.sh
 img_out=$TMP_ROOT/img
