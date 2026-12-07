@@ -101,11 +101,60 @@ not 48 bytes, and that the runs write nothing in the clone. The real custody, it
 end and its access control, is go-xkms's and out of this row's scope; `test-hsm.py` is never a
 production signer.
 
+## External signer
+
+`make boot-image` (`scripts/ahab/boot-image-sign.sh`) signs the boot image (V1, O1, O2, as
+[boot-image.md](boot-image.md) lays it out) for a release: O1 and O2 are signed through an external
+signer, never with a key file the build can read. Its settings come from the environment:
+
+| Variable | Value |
+|---|---|
+| `BI_SIGNER` | an SPSDK 3.14.0 signature provider string, e.g. `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=sha384` |
+| `BI_SRK_PUBKEYS` | the four SRK public keys, space-separated, SRK 0 first (the one `BI_SIGNER` signs with) |
+| `BI_POLICY` | the reviewed policy file `accept.sh` checks the image against; there is no default |
+| `BI_OUT` | where the outputs go (Make default `out/boot-image`, git-ignored) |
+
+The inputs are given as `boot-image-inputs.sh` options (`BI_PLATFORM_IMAGE`, `BI_M7`, `BI_ELE` through
+Make, or any input option on the script's command line). V1, the vendor's ELE container, is included as
+delivered; it is not re-signed.
+
+The run refuses, before anything is signed:
+
+- an unset `BI_SIGNER`, `BI_SRK_PUBKEYS`, `BI_POLICY` or `BI_OUT`, and a missing or unreadable policy file;
+- a `BI_SIGNER` that names a file, a `type=file` provider, or a provider string that names a private
+  key file;
+- a private key among `BI_SRK_PUBKEYS`, or other than four public keys;
+- any input that `boot-image-inputs.sh --check --require-real` does not take as real and pinned (a
+  stand-in is never signed);
+- an SRK table hash on the deny list (`scripts/ahab/srk-denylist.py`).
+
+After the export (`--no-fuse-scripts`; a `.bcf` or a private key found in the work directory fails the
+run) the image goes through `scripts/ahab/accept.sh` with `BI_POLICY`. A rejection at any stage, e.g. a
+policy whose `SRK_TABLE_HASH` is not the signing table's (stage 2.2), writes nothing. Only on
+`accept: OK` does `BI_OUT` get:
+
+- `boot-image.bin`;
+- `srk-table-hash.txt`, the SRK table hash of the four public keys;
+- `inputs.txt`, as `boot-image-inputs.sh --collect` wrote it;
+- `record.txt`: the `nxpimage`, Python and SPSDK venv versions, the signer type (not its address), the
+  digests of the configuration, manifest, policy, each SRK public key, each input and the image, and the
+  SRK table hash;
+- `SHA256SUMS` of the four files above.
+
+No key, fuse script or policy value is written into the tree.
+
+`make boot-image-sign-test` (`test/boot_image_sign_test.sh`) runs it with throwaway keys generated
+outside the clone: a vendor-signed test V1, fixtures that the input check takes as real, and
+`scripts/ahab/test-hsm.py` on loopback (ephemeral port) as the signer. A test-only policy comes from a
+reference image (`boot-image.sh policy`). The test checks that the image is accepted, and that each
+refusal above and a foreign `SRK_TABLE_HASH` write nothing.
+
 ## Row end to end
 
 `make integration-test-boot-container` runs the row's targets in order: `ahab-sign-test`,
 `ahab-m7-test`, `ahab-hsm-test`, `ahab-policy-test` (with the `fuse_version` floor of the
-anti-rollback check), `ahab-tamper-test` and `boot-image-test`. It needs the pinned SPSDK, as the
+anti-rollback check), `ahab-tamper-test`, `ahab-accept-test`, `boot-image-test`,
+`boot-image-sign-test` and `ele-event-codes-check`. It needs the pinned SPSDK, as the
 toolchain image has it (`make docker-run CMD='make integration-test-boot-container'`) or as a host
 installs it on the first run; the integration image has no SPSDK and checks only that the target
 names those steps (`test/integration/make_targets_test.sh`).

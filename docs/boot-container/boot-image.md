@@ -22,6 +22,20 @@ make boot-image-inputs                # only collect the inputs (pins checked fi
 The image, `inputs.txt` and a `SHA256SUMS` over both go to `out/boot-image/` (`BI_OUT`), which is
 git-ignored. The pinned SPSDK venv is the one of [signing-pipeline.md](signing-pipeline.md).
 
+For a release image, `make boot-image` signs the same layout through an external signer instead of
+the test PKI: real, pinned inputs only, O1 and O2 signed through `BI_SIGNER` over the SRK public keys in
+`BI_SRK_PUBKEYS`, V1 included as delivered, and the image accepted by `scripts/ahab/accept.sh` against
+the reviewed policy file in `BI_POLICY` (no default) before the image, its SRK table hash and a record
+of every input digest and tool version are written to `BI_OUT`. `make boot-image-sign-test` tests it
+with `scripts/ahab/test-hsm.py` as the signer. See [signing-pipeline.md](signing-pipeline.md),
+"External signer".
+
+```sh
+BI_SIGNER='type=proxy;...' BI_SRK_PUBKEYS='srk0.pub srk1.pub srk2.pub srk3.pub' BI_POLICY=<policy file> \
+  make boot-image BI_PLATFORM_IMAGE=<dir> BI_M7=<file> BI_ELE=<file> BI_ELE_LICENCE=accepted
+make boot-image-sign-test             # the test HSM on loopback, throwaway keys
+```
+
 ## Containers and order (default)
 
 `scripts/ahab/boot-image.yaml` writes three containers, V1, O1, O2, in this order: V1 signed with key 0 of
