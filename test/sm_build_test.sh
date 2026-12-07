@@ -380,7 +380,9 @@ run python3 -I -c '
 import re, sys
 want = {"FAULT_M7_LOCKUP", "FAULT_M7_RESET", "FAULT_SW1", "FAULT_WDOG5"}
 old, new = {}, {}
-for l in open(sys.argv[1]).read().split("\n"):
+lines = open(sys.argv[1]).read().split("\n")
+# The description and Upstream-Status header above the first "--- " is not the diff.
+for l in lines[[x.startswith("--- ") for x in lines].index(True):]:
     if l.startswith(("---", "+++", "@@", " ")) or not l:
         continue
     m = re.match(r"^([-+])(FAULT_[A-Z0-9_]+) +OWNER, reaction=([a-z_]+)$", l)
@@ -406,7 +408,9 @@ def norm(s):
 def untest(s):
     return re.sub(r",? ?\btest(=\w+)?\b,?", lambda m: "," if m[0].startswith(",") and m[0].endswith(",") else "", s)
 rem, add = [], []
-for l in open(sys.argv[1]).read().split("\n"):
+lines = open(sys.argv[1]).read().split("\n")
+# The description and Upstream-Status header above the first "--- " is not the diff.
+for l in lines[[x.startswith("--- ") for x in lines].index(True):]:
     if l.startswith(("---", "+++", "@@", " ")) or not l:
         continue
     (rem if l[0] == "-" else add).append(l[1:])
@@ -625,7 +629,9 @@ try:
 except OSError as e:
     sys.exit("cannot read the patch: %s" % e)
 added = []
-for l in text.split("\n"):
+lines = text.split("\n")
+# The description and Upstream-Status header above the first "--- " is not the diff.
+for l in lines[[x.startswith("--- ") for x in lines].index(True):]:
     if l.startswith(("---", "+++", "@@", " ")) or not l:
         continue
     if l[0] != "+":

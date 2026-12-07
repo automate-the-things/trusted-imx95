@@ -535,4 +535,23 @@ sed -i 's/ -u -d @[$](SOURCE_DATE_EPOCH)//' "$nt/bsp/imx-system-manager/files/00
 neg "a patch that leaves a plain date call is caught" fw_date_pinned "$nt/bsp/imx-system-manager" 'imx-system-manager_%.bbappend'
 rm -rf "$nt/bsp"
 
+# OE-core's patch-status QA fails do_patch on any layer patch without an Upstream-Status
+# line; a real build stopped in imx-system-manager do_patch on the four carried
+# system-manager patches (#204).
+patches_have_status() { # layer-dir
+	local p n=0
+	while IFS= read -r p; do
+		n=$((n + 1))
+		grep -Eq '^Upstream-Status: ' "$p" || return 1
+	done < <(find "$1" -name '*.patch' -type f)
+	[ "$n" -gt 0 ]
+}
+expect "every patch of the layer carries an Upstream-Status line" patches_have_status "$ROOT/platform-image"
+rm -rf "$nt/layer"
+mkdir -p "$nt/layer/files"
+cp "$bsp"/imx-system-manager/files/*.patch "$nt/layer/files/"
+printf '%s\n' '--- a/x' '+++ b/x' '@@ -1 +1 @@' '-a' '+b' >"$nt/layer/files/0100-no-status.patch"
+neg "a layer patch without an Upstream-Status line is caught" patches_have_status "$nt/layer"
+rm -rf "$nt/layer"
+
 finish
