@@ -45,10 +45,11 @@ expect_pass() { # expect_pass <name> <dir>
 	fi
 }
 
-expect_fail() { # expect_fail <name> <check> <dir>
+expect_fail() { # expect_fail <name> <check> <dir> [<message text>]
 	local rc
 	rc=$(run "$3" "$work/out")
-	if [ "$rc" = 1 ] && grep -q "^FAIL $2: " "$work/out"; then
+	if [ "$rc" = 1 ] && grep -q "^FAIL $2: " "$work/out" &&
+		{ [ -z "${4:-}" ] || grep -qF -- "$4" "$work/out"; }; then
 		echo "ok   $1"
 	else
 		echo "FAIL $1: rc=$rc, expected FAIL $2"; cat "$work/out"; fail=1
@@ -134,7 +135,17 @@ expect_fail "an empty signed region" attestation "$d"
 d=$(case_dir); printf '%s\n' '{"api":"generic","op":"attest","exit":0}' >"$d/b2-trace.jsonl"
 expect_fail "a trace that breaks the row" trace "$d"
 d=$(case_dir); printf '%s\n' '{"api":"hsm","op":"attest","exit":1}' >"$d/b2-trace.jsonl"
-expect_fail "no attest record that exited 0" trace "$d"
+expect_fail "no attest record that exited 0" trace "$d" "no attest record that exited 0"
+d=$(case_dir); printf '%s\n' '{"api":"hsm","op":"attest","exit":false}' >"$d/b2-trace.jsonl"
+expect_fail "an attest exit of false" trace "$d" 'attest record exit false is a bool, expected the integer 0'
+d=$(case_dir); printf '%s\n' '{"api":"hsm","op":"attest","exit":0.0}' >"$d/b2-trace.jsonl"
+expect_fail "an attest exit of 0.0" trace "$d" 'attest record exit 0.0 is a float, expected the integer 0'
+d=$(case_dir); printf '%s\n' '{"api":"hsm","op":"attest","exit":"0"}' >"$d/b2-trace.jsonl"
+expect_fail "an attest exit of \"0\"" trace "$d" 'attest record exit "0" is a str, expected the integer 0'
+d=$(case_dir); printf '%s\n' '{"api":"hsm","op":"attest"}' >"$d/b2-trace.jsonl"
+expect_fail "an attest record without an exit" trace "$d" 'attest record has no exit'
+d=$(case_dir); printf '%s\n' '{"api":"hsm","op":"attest","exit":1}' '{"api":"hsm","op":"attest","exit":0}' >"$d/b2-trace.jsonl"
+expect_pass "an attest retry that exits the integer 0" "$d"
 d=$(case_dir); : >"$d/b2-trace.jsonl"
 expect_fail "an empty trace" trace "$d"
 

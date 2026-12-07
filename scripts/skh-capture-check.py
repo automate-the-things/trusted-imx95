@@ -232,15 +232,24 @@ def policy_check(capture, name, op):
     out = proc.stdout.decode("utf-8", "replace").strip().splitlines()
     if proc.returncode != 0:
         raise Failed(f"{name}: skh-policy-check exit {proc.returncode}: " + (out[-1] if out else "no output"))
-    ops = []
+    found = False
     for line in text_lines(capture, name):
         try:
             rec = json.loads(line)
         except ValueError:
             continue
-        if isinstance(rec, dict):
-            ops.append((rec.get("op"), rec.get("exit")))
-    if (op, 0) not in ops:
+        if not isinstance(rec, dict) or rec.get("op") != op:
+            continue
+        if "exit" not in rec:
+            raise Failed(f"{name}: {op} record has no exit, expected the integer 0")
+        code = rec["exit"]
+        # A JSON integer only: bool is a subclass of int, and 0.0 == 0.
+        if type(code) is not int:
+            raise Failed(f"{name}: {op} record exit {json.dumps(code)} is a "
+                         f"{type(code).__name__}, expected the integer 0")
+        if code == 0:
+            found = True
+    if not found:
         raise Failed(f"{name}: no {op} record that exited 0")
     return f"{name} keeps the row and records {op}"
 
