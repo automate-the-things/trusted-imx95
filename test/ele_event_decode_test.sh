@@ -400,8 +400,11 @@ expect_line 'is not the lock' check-other-commit
 check "$TMP/bad-digest.lock" "$TMP/codes.txt" "$TMP/uboot.tar.gz"
 expect_rc 2 check-bad-digest
 expect_line 'is not the pinned' check-bad-digest
+# Against the real lock the fixture table names another commit: that fails
+# first (1), and the fixture archive is never read.
 check "$LOCK" "$TMP/codes.txt" "$TMP/uboot.tar.gz"
-expect_rc 2 check-lock-digest
+expect_rc 1 check-lock-digest
+expect_no_line 'is not the pinned' check-lock-digest
 
 # A table whose source commit is not the lock's stops before the archive is
 # read: the diff would be against the wrong source, so no DIFF line.

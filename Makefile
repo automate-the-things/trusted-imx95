@@ -440,6 +440,14 @@ ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt)
 		curl -fsSL --proto '=https' -o "$$archive.part" "$$url" || { rm -f "$$archive.part"; echo "ele-event-codes-check: cannot fetch $$url"; exit 2; }; \
 		mv "$$archive.part" "$$archive"; \
 	fi; \
+	want=$$(sed -n 's/^uboot_archive_sha256=//p' "$$lock"); \
+	[ -n "$$want" ] || { echo "ele-event-codes-check: no uboot_archive_sha256 in $$lock"; exit 2; }; \
+	have=$$(sha256sum "$$archive" | cut -d' ' -f1); \
+	if [ "$$have" != "$$want" ]; then \
+		echo "ele-event-codes-check: $$archive has SHA-256 $$have, not the pinned $$want; it is not used."; \
+		echo "ele-event-codes-check: remove it and run again to fetch the pinned archive: rm -f '$$archive'"; \
+		exit 2; \
+	fi; \
 	python3 -I scripts/ele-event-decode.py --lock "$$lock" --check-source "$$archive"
 
 XKMS_BOARD_TESTS = $(sort $(wildcard test/xkms_*_test.sh test/xkmsd_*_test.sh test/board_rescue*_test.sh))
