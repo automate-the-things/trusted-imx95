@@ -1,11 +1,15 @@
 #!/bin/sh
-# detector-collect.sh [OUTDIR]: snapshots the two inputs of the Cortex-A55
+# detector-collect.sh [OUTDIR]: snapshots the three inputs of the Cortex-A55
 # tamper detector that are command output, not files (issue #297, part of
 # #283 and #26). See docs/hsm-self-defence/a55-detector.md, which wins
 # over this file.
 #
 #   kernel-log      the current boot's kernel log (`dmesg`)
 #   dmsetup-status  the output of `dmsetup status`
+#   case-switch     the level of the GPIO line named case-open, `0` or `1`
+#                   (`gpioget` of libgpiod 2: by name, input direction, no
+#                   active-low, so the raw level); written only when gpioget
+#                   succeeds and prints exactly one level line
 #
 # OUTDIR (default /run/hsd-a55) must be an existing directory, not a symlink,
 # else exit 2 and nothing is written. Each output is kept to the detector's
@@ -13,7 +17,7 @@
 # (malformed), never cut to a valid-looking prefix. Each file is written to a
 # temp file in OUTDIR and moved into place. When a command is missing or
 # fails, its old snapshot is removed (a stale snapshot must read as absent,
-# not as current), the other input is still collected, and the exit code is 1.
+# not as current), the other inputs are still collected, and the exit code is 1.
 # The same holds when writing the temp file fails: every pipe stage's status
 # is checked, and a partial temp file is removed, never moved into place.
 # Commands come from PATH. No filtering of the log.
@@ -83,15 +87,55 @@ snap() {
 		drop "$name" "write failed"
 		return 0
 	fi
-	# A symlink at the name is replaced, not followed; a directory is refused.
-	if [ -L "$outdir/$name" ]; then rm -f "$outdir/$name"; fi
-	if [ -d "$outdir/$name" ] || ! mv -f "$tmp" "$outdir/$name"; then
-		drop "$name" "move failed"
+	place "$name"
+}
+
+# place <name>: moves the temp file to OUTDIR/<name>. A symlink at the name is
+# replaced, not followed; a directory is refused.
+place() {
+	if [ -L "$outdir/$1" ]; then rm -f "$outdir/$1"; fi
+	if [ -d "$outdir/$1" ] || ! mv -f "$tmp" "$outdir/$1"; then
+		drop "$1" "move failed"
 		return 0
 	fi
 	tmp=
 }
 
+# level <name> <command...>: runs the command and writes its output to
+# OUTDIR/<name> only when the command succeeds and prints exactly `0` or `1`
+# and a newline. Any other answer drops the snapshot.
+level() {
+	name=$1
+	shift
+	# The trailing '.' keeps the output's newlines, so the match is exact.
+	if ! out=$("$@" 2>/dev/null && echo .); then
+		drop "$name" "$1 failed or missing"
+		return 0
+	fi
+	case $out in
+	"0$nl." | "1$nl.") ;;
+	*)
+		drop "$name" "$1 gave no level"
+		return 0
+		;;
+	esac
+	if ! tmp=$(mktemp "$outdir/.$name.XXXXXX"); then
+		tmp=
+		drop "$name" "no temp file"
+		return 0
+	fi
+	if ! printf '%s' "${out%.}" >"$tmp"; then
+		drop "$name" "write failed"
+		return 0
+	fi
+	place "$name"
+}
+
+nl='
+'
 snap kernel-log "$KERNEL_LOG_KEEP" dmesg
 snap dmsetup-status "$DMSETUP_KEEP" dmsetup status
+# Input only: gpioget requests the line as an input (no --as-is), sets no bias
+# and holds it only for the read.
+level case-switch gpioget --numeric --strict --by-name case-open
 exit "$rc"
