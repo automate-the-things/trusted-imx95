@@ -32,6 +32,16 @@ logging:
 
 tls:
   enabled: true
+  # The key name of the CA-issued server certificate. Left empty, the CA's
+  # TLS key ID has no key name, so after the unseal the xkms module never
+  # composes and every authenticated call answers "server still composing".
+  server_cn: "localhost"
+  # Verify a client certificate when one is offered: the admin's factor is
+  # mTLS (xkmsd init's default), and with no client_auth the server never
+  # asks for one. /health and /v1/ca/bootstrap stay open without one. The
+  # CA that signed the admin certificate (init's ca-bundle.pem) goes in
+  # client_cas.
+  client_auth: "verify"
 
 auth:
   enabled: true
