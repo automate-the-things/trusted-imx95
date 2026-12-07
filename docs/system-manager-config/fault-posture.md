@@ -171,8 +171,10 @@ before this check.
   - `FAULT_SW3`: listed under LM0 "SM", `grp_reset`.
   - `FAULT_SW4`: listed under LM0 "SM", `sys_reset`.
   - `FAULT_DRAM`: listed under LM0 "SM", `sys_reset`.
-  - NoC faults: confirmed **absent** from the PRO file and from every file
-    it includes.
+  - NoC faults: confirmed **absent** from the pinned PRO file and from
+    every file it includes; patch 0004 lists `FAULT_MAIN_NOC`,
+    `FAULT_MEGA_NOC` and `FAULT_CENTRAL_NOC` under LM0 "SM" on `sys_reset`
+    (patched lines 335-337), so the patched file has all three.
 - **Watchdog owners:** WDOG1 and WDOG2 belong to LM0 "SM", WDOG3
   and WDOG4 to LM2 "AP", WDOG5 to LM1 "M7", the same as the 15x15 file.
 - **Safety types:** LM0 `safe=feenv`, LM1 `safe=seenv`, LM2 no
@@ -192,7 +194,10 @@ before this check.
   numbers from debug.md 109-160. The mapping of each `FAULT_` name to an
   FCCU fault number is therefore not confirmed here.
 - **What the SM does with a NoC mission fault that has no `FAULT_` line**
-  (owner question 272): not answered by the configuration file.
+  (owner question 272), as in the pinned file: not answered by the
+  configuration file. The patched file lists all three (patch 0004), so
+  the build no longer rests on that answer; that the SM resets the system
+  on such a fault is not confirmed on a board.
 - **Whether `lm=` can name more than one LM**: config.md
   810 describes a single LM; nothing read says otherwise.
 - The checker reports no UNKNOWN item on the patched file; none is open
@@ -200,8 +205,9 @@ before this check.
 
 ## 7. Link to add later
 
-This page is not linked from [architecture.md](architecture.md) or
-[build.md](build.md). The line that belongs at the end of build.md
+This page is not linked from [architecture.md](architecture.md) or from
+[build.md](build.md) section 6; build.md section 7d (the NoC fault delta)
+links it. The line that belongs at the end of build.md
 section 6 (the M7 fault reactions delta), in a later change:
 
     The patched file's reactions, watchdog owners and safety types, fault by fault against [architecture.md](architecture.md) (Fault reactions): [fault-posture.md](fault-posture.md).

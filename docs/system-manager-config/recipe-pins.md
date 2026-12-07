@@ -311,8 +311,8 @@ requires. `--tree-only` on this repository gives UNKNOWN for the poky distro con
 - The selection does not depend on the conf files the check does not read: `local.conf` and
   poky's distro conf. A `PREFERRED_VERSION` set there would change it.
 
-**Image delta.** The image does not carry the three patches in `system-manager/patches/` (0001,
-0002, 0003). `make system-manager` applies them; the platform image's System Manager is built
+**Image delta.** The image does not carry the four patches in `system-manager/patches/` (0001
+to 0004). `make system-manager` applies them; the platform image's System Manager is built
 without them. Applying them in the image is an open decision (#13). A bbappend in the
 image layer is one route for the configuration (open, #13). If that route sets
 `SYSTEM_MANAGER_CONFIG` in the layer, the layer-override check reports that line as a FAIL until

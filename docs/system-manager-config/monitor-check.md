@@ -122,4 +122,5 @@ On 2026-12-01 `scripts/sm-build.sh` built the pinned SM twice (`M=2`, patches 00
 | `--tree <dir>/tree-1 --mode 0` | exit 1, `SUMMARY sm-monitor: FAIL`: `FAIL` lines for the monitor and test objects, the monitor and test symbols and the monitor strings, then `FAIL mode-agreement: mode 0 but map-objects, elf-symbols, image-strings show monitor or test code` |
 
 So the pinned build carries the monitor and the test wrappers, as `M=2` makes it, and the map,
-ELF and image agree. The image is a build output only: not signed, not flashed.
+ELF and image agree. The image is a build output only: not signed, not flashed. Patch 0004 has landed since this
+read, and CI's `system-manager-build` job builds with all four patches.

@@ -23,9 +23,9 @@ unpatched files at that commit.
 | D | `devices/MIMX95/configtool/device.cfg` |
 
 The repository's delta is [`system-manager/patches/`](../../system-manager/patches/): patch 0001 changes the M7 fault
-reactions (B lines 433-437), patch 0002 removes the M7's test-only grants (B lines 369, 381-382, 404, 412), patch 0003
-does not touch the M7 block. [`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt) is the M7 block after
-the three patches and is the file `scripts/sm-grants-check.sh` holds every build to.
+reactions (B lines 433-437), patch 0002 removes the M7's test-only grants (B lines 369, 381-382, 404, 412), patches 0003
+and 0004 do not touch the M7 block (0004 adds three fault lines to LM0's list, before it).
+[`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt) is the M7 block after the four patches and is the file `scripts/sm-grants-check.sh` holds every build to.
 
 ## 2. The M7 logical machine
 
@@ -143,7 +143,7 @@ since removed from this repository, are superseded:
 - It gives the M7 all four pins, `GPIO_IO14/15` and `GPIO_IO36/37` (B 420-423), not one pair in place of the other.
 
 [`m7-grants.txt`](../../system-manager/m7-grants.txt) and [`power-domains.txt`](../../system-manager/power-domains.txt)
-already agree with the board file and the three patches line by line, so neither changes.
+already agree with the board file and the four patches line by line, so neither changes.
 
 ## 8. Not recorded here
 

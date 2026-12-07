@@ -98,7 +98,8 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   252).
 - The NoC faults (`FAULT_MAIN_NOC`, `FAULT_MEGA_NOC`, `FAULT_CENTRAL_NOC`) and `FAULT_DRAM` react with a system reset,
   written out in the configuration; a reaction is never inferred from a missing entry. The pinned file has no NoC
-  entries: open, not yet in a patch (proposed, pending owner question 272).
+  entries; patch 0004 lists all three on `sys_reset` after `FAULT_DRAM` ([build.md](build.md) §7d) (proposed,
+  pending owner question 272).
 - The fault collection unit's delayed system reset stays enabled.
 - A System Manager that is alive but stops serving requests has no independent backstop yet. Until one exists, the
   tamper response is incomplete, and no release claims otherwise.
