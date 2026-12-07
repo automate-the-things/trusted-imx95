@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # policy-num.sh: sourced by policy-check.sh and accept.sh, so both read a
 # policy number the same way. Defines num(); runs nothing.
 
