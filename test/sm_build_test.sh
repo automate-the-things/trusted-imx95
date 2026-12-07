@@ -113,6 +113,8 @@ has_line() {
 # The M7 grants allowlist sits beside the lock; the fake patched block is one line.
 printf '# fake\nboard=fake-closed\n' >"$TMP_ROOT/m7-grants.txt"
 printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
+# The M7's SCMI manifest: the fake table's one grant, PERF_IDX_M7 = 3.
+printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
 # The power-domain map sits there too: the committed map with every owner SM,
 # which the fake grants (they name no slice) agree with.
 awk '/^[0-9]/ { $8 = "SM" } { print }' "$ROOT/system-manager/power-domains.txt" >"$TMP_ROOT/power-domains.txt"
@@ -176,7 +178,9 @@ check "perf: a table with no M7 record fails the build" nonzero "no M7 agent rec
 run env SM_OUT="$TMP_ROOT/out5" FAKE_PERF=missing bash "$sm" "$TMP_ROOT/lock"
 check "perf: a missing config_scmi.h fails the build" nonzero "cannot read config_scmi.h"
 # The M7's SCMI manifest: the good table matches it; a changed number stops the build.
-expect "scmi: the good build ran sm-scmi-check.sh" grep -F -q "sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt" "$TMP_ROOT/out5.log"
+lock
+run env SM_OUT="$TMP_ROOT/out5" bash "$sm" "$TMP_ROOT/lock"
+check "scmi: the good table matches the manifest in the build" 0 "sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match"
 printf '# fake\nperf DEV_SM_PERF_M7 4 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
 run env SM_OUT="$TMP_ROOT/out5" bash "$sm" "$TMP_ROOT/lock"
 check "scmi: a changed number fails the build" nonzero "the number of perf DEV_SM_PERF_M7 is 3, manifest 4" "differ from system-manager/m7-scmi.txt"
