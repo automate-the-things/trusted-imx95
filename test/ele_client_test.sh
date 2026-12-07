@@ -881,7 +881,7 @@ EOF
 	else
 		fail "--trace-fd over the success double: one line per command, in the policy check's fields" "got: $got_tr"
 	fi
-	tr_policy "make skh-policy-check accepts the success double's trace" 0 "OK (6 records" \
+	tr_policy "make skh-policy-check accepts the success double's trace" 0 "$tmp/tr_ok.jsonl" "OK (6 records" \
 		"ok 1 key_generate: rollback-protected" "ok 2 key_delete: not rollback-protected (reported)" \
 		"ok 5 key_generate: not rollback-protected (reported)"
 	tr_clean "the success double's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_ok.jsonl"
@@ -906,7 +906,8 @@ EOF
 	if [ ! -s "$tmp/tr_att_i" ] || [ ! -s "$tmp/tr_att_s" ]; then
 		fail "attest with paths and --trace-fd did not write both files"
 	fi
-	ELE_FAKE_ATTEST=1 trun 1 --trace-fd 8 attest 0a0b0c0d
+	# A failed attest: its target directory does not exist.
+	trun 1 --trace-fd 8 attest "$ch" "$tmp/tr_none/i" "$tmp/tr_none/s"
 	ELE_FAKE_SPLIT=1 trun 1 --split-confirmed --trace-fd 8 5 3 gen
 	n=$(wc -l <"$tmp/tr_fake.jsonl" 2>/dev/null || echo 0)
 	[ "$n" -eq 7 ] || fail "the fake's trace has $n lines, want one per command (7)"
@@ -918,7 +919,7 @@ EOF
 	if grep -qF '"claimed":"rollback-protected"' "$tmp/tr_fake.jsonl"; then
 		fail "an update over the shipped backend claimed rollback protection"
 	fi
-	tr_policy "make skh-policy-check accepts the shipped backend's trace" 0 "OK (7 records"
+	tr_policy "make skh-policy-check accepts the shipped backend's trace" 0 "$tmp/tr_fake.jsonl" "OK (7 records"
 	tr_clean "the shipped backend's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_fake.jsonl"
 
 	# A double changed to claim protection without the counter acknowledgement
@@ -926,22 +927,24 @@ EOF
 	# the client's classifier no longer asks for it) writes a trace the check
 	# refuses.
 	mkdir -p "$tmp/mut"
-	src=$(cat "$d/ele_hsm_cli_double.c")
+	# The client directory by its own name: the attest loop above reuses d.
+	cdir=$ROOT/secure-key-handling/client
+	src=$(cat "$cdir/ele_hsm_cli_double.c")
 	mut=${src/'ack->counter_acked = (flags & ELE_REQ_MONOTONIC_COUNTER) != 0;'/'ack->counter_acked = false;'}
 	[ "$mut" != "$src" ] || fail "the double mutation did not apply"
 	printf '%s\n' "$mut" >"$tmp/mut/ele_hsm_cli_double.c"
-	src=$(cat "$d/ele_client.c")
-	mut=${src/'if (counter && !ack->counter_warning'/'if (!ack->counter_warning'}
+	src=$(cat "$cdir/ele_client.c")
+	mut=${src/'&& ack && ack->counter_acked;'/'&& ack;'}
 	[ "$mut" != "$src" ] || fail "the classifier mutation did not apply"
 	printf '%s\n' "$mut" >"$tmp/mut/ele_client.c"
-	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -I"$d" -o "$tmp/ele_cli_mut" \
-		"$tmp/mut/ele_hsm_cli_double.c" "$tmp/mut/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -I"$cdir" -o "$tmp/ele_cli_mut" \
+		"$tmp/mut/ele_hsm_cli_double.c" "$tmp/mut/ele_client.c" "$cdir/ele_cli_args.c" "$cdir/ele_client_cli.c" "$cdir/ele_trace.c"
 	check "the claiming double compiles" 0
 	rm -f "$tmp/tr_mut.jsonl"
 	run "$tmp/ele_cli_mut" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_mut.jsonl"
 	check "the claiming double reports rollback protection" 0 "rollback-protected"
 	grep -qF '"ack_flags":["strict"],' "$tmp/tr_mut.jsonl" || fail "the claiming double's trace does not show the counter unacknowledged"
-	tr_policy "make skh-policy-check refuses a claim of protection without the counter acknowledgement" 1 \
+	tr_policy "make skh-policy-check refuses a claim of protection without the counter acknowledgement" 1 "$tmp/tr_mut.jsonl" \
 		"FAIL 1 key_generate" "monotonic flag not acknowledged"
 
 	# A trace that cannot be written makes the exit nonzero, after the

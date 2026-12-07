@@ -24,17 +24,19 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/../../../secure-key-handling/client:"
 # The translation units of the client link line in scripts/ele-lib-build.sh,
 # in its order. When that line changes, this list and SRC_URI change in the
 # same commit (test/platform_image_ele_client_test.sh compares them).
-ELE_CLIENT_SRCS = "ele_client.c ele_hsm_backend.c ele_cli_args.c ele_client_cli.c"
+ELE_CLIENT_SRCS = "ele_client.c ele_hsm_backend.c ele_cli_args.c ele_client_cli.c ele_trace.c"
 
 SRC_URI = "file://ele_client.c \
            file://ele_hsm_backend.c \
            file://ele_cli_args.c \
            file://ele_client_cli.c \
+           file://ele_trace.c \
            file://ele_hsm_consts_check.c \
            file://ele_client.h \
            file://ele_hsm_backend.h \
            file://ele_cli_args.h \
            file://ele_secure.h \
+           file://ele_trace.h \
 "
 
 S = "${UNPACKDIR}"
