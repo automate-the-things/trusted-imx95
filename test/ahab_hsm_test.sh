@@ -8,7 +8,9 @@
 #   (c) an HSM holding a key other than the used SRK fails the run;
 #   (d) no HSM fails the run: there is no fallback to a key file;
 #   (e) the test HSM signs only a pre-hashed SHA-384 digest, never raw data;
-#   (f) the run leaves no new or changed file in the clone.
+#   (f) the run leaves no new or changed file in the clone;
+#   (g) the export runs with --no-fuse-scripts, and a fuse script found after
+#       it fails the run.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -81,6 +83,37 @@ else
 fi
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
+
+# (g) No export leaves a fuse script. An SPSDK shim runs the real nxpimage,
+# records the arguments of each "ahab export", and after a real export puts a
+# stand-in .bcf file (plain text, no fuse command) in the export's work
+# directory: the run must pass --no-fuse-scripts and still fail on the file.
+shim=$TMP_ROOT/fuse-shim
+mkdir -p "$shim/bin"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/python" >"$shim/bin/python"
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$venv/bin/nxpcrypto" >"$shim/bin/nxpcrypto"
+{
+	printf '#!/usr/bin/env bash\nset -euo pipefail\nreal=%q\nlog=%q\n' "$venv/bin/nxpimage" "$TMP_ROOT/export-args"
+	cat <<'EOF'
+if [ "${1:-} ${2:-}" = "ahab export" ]; then
+	printf '%s\n' "$*" >>"$log"
+	"$real" "$@"
+	echo "shim stand-in, not a fuse script" >ahab_oem0_srk0_hash_nxpele.bcf
+	exit 0
+fi
+exec "$real" "$@"
+EOF
+} >"$shim/bin/nxpimage"
+chmod +x "$shim/bin/python" "$shim/bin/nxpcrypto" "$shim/bin/nxpimage"
+run env SPSDK_VENV="$shim" AHAB_OUT_DIR="$TMP_ROOT/fuse-out" "$HSMSIGN"
+check "(g) a fuse script left after the HSM-signed export fails the run" nonzero \
+	"left a fuse script" "ahab_oem0_srk0_hash_nxpele.bcf"
+if [ -s "$TMP_ROOT/export-args" ] && [[ "$(<"$TMP_ROOT/export-args")" == *" --no-fuse-scripts"* ]]; then
+	pass "(g) nxpimage ahab export is called with --no-fuse-scripts"
+else
+	fail "(g) nxpimage ahab export is called with --no-fuse-scripts" "$(cat "$TMP_ROOT/export-args" 2>/dev/null || echo 'export not reached')"
+fi
+expect "(g) a run that found a fuse script hands back no container" [ ! -e "$TMP_ROOT/fuse-out" ]
 
 # (f)
 changed=$(find "$ROOT" -path "$ROOT/.git" -prune -o -newer "$stamp" -print)
