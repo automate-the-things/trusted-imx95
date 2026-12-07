@@ -358,9 +358,19 @@ for i in "${!keys[@]}"; do
 	ele)
 		[ "$ele_licence" -eq 1 ] ||
 			die "$label: the NXP licence is not accepted (--accept-ele-licence or BI_ELE_LICENCE=accepted)"
-		! git -C "$root" ls-files --error-unmatch -- "$src" >/dev/null 2>&1 ||
-			die "$label: $src is tracked by git; the ELE container is never committed"
-		got=$(sha "$src")
+		# Resolve once (symlinks, .., the caller's directory): the file
+		# checked against the work tree is the file digested and copied.
+		case "$src" in -*) rsrc=./$src ;; *) rsrc=$src ;; esac
+		real=$(realpath "$rsrc" 2>/dev/null) && [ -n "$real" ] && [ -f "$real" ] ||
+			die "$label: $src does not resolve to a file"
+		case "$real" in
+		"$root"/*)
+			! git --literal-pathspecs -C "$root" ls-files --error-unmatch -- "${real#"$root"/}" >/dev/null 2>&1 ||
+				die "$label: $src is tracked by git; the ELE container is never committed"
+			;;
+		esac
+		given[ele]=$real
+		got=$(sha "$real")
 		in_list "$got" ${ele_pins[@]+"${ele_pins[@]}"} ||
 			die "$label: $src: SHA-256 $got is not an ele_container_sha256 line of $lock"
 		;;

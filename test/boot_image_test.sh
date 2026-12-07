@@ -19,6 +19,7 @@ cp "$SCRIPT" "$fx/scripts/"
 cp "$LOCK" "$fx/boot-container/"
 cp "$ROOT/secure-world/bsp.lock" "$fx/secure-world/"
 cp "$ROOT/system-manager/sm.lock" "$fx/system-manager/"
+chmod -R u+w "$fx" # a read-only checkout gives read-only copies
 FX=$fx/scripts/boot-image-inputs.sh
 FXLOCK=$fx/boot-container/inputs.lock
 
@@ -96,6 +97,7 @@ run "$SCRIPT" --collect "$TMP_ROOT/m7-unpinned" --m7 "$TMP_ROOT/m7.bin"
 check "collect: an M7 image on no m7_sha256 line is refused" nonzero "is not an m7_sha256 line"
 m7lock=$TMP_ROOT/m7.lock
 cp "$LOCK" "$m7lock"
+chmod u+w "$m7lock"
 echo "m7_sha256=$(printf 'other m7 bytes' | sha256sum | cut -d' ' -f1)" >>"$m7lock"
 run "$SCRIPT" --collect "$TMP_ROOT/m7-wrong" --m7 "$TMP_ROOT/m7.bin" --lock "$m7lock"
 check "collect: an M7 image with a wrong digest is refused" nonzero "Cortex-M7 image" "is not an m7_sha256 line"
@@ -348,6 +350,54 @@ check "check: a tracked file given as the ELE container is refused" nonzero "is 
 reallock=$TMP_ROOT/real.lock
 cp "$m7lock" "$reallock"
 echo "ele_container_sha256=$(sha256sum "$TMP_ROOT/ele.bin" | cut -d' ' -f1)" >>"$reallock"
+# The tracked-file check reads the path it digests: resolved once, from the
+# caller's directory, through symlinks and .. components.
+ln -s "$ROOT/boot-container/inputs.lock" "$TMP_ROOT/ele-link.bin"
+run "$SCRIPT" --check --ele "$TMP_ROOT/ele-link.bin" --accept-ele-licence
+check "check: a symlink outside the tree to a tracked file is refused as tracked" nonzero "$TMP_ROOT/ele-link.bin is tracked by git"
+pushd "$ROOT/boot-container" >/dev/null
+run "$SCRIPT" --check --ele inputs.lock --accept-ele-licence
+popd >/dev/null
+check "check: a tracked file given by a path relative to another directory is refused" nonzero "inputs.lock is tracked by git"
+pushd "$ROOT/test" >/dev/null
+run "$SCRIPT" --check --ele ../boot-container/inputs.lock --accept-ele-licence
+popd >/dev/null
+check "check: a .. path into the tree to a tracked file is refused" nonzero "../boot-container/inputs.lock is tracked by git"
+run "$SCRIPT" --check --ele "$TMP_ROOT/no-such-dir/../ele.bin" --accept-ele-licence
+check "check: an ELE path that does not resolve is refused" nonzero "ELE firmware: "
+# A git-ignored container given by a relative path passes when pinned. The
+# script judges "tracked" against its own work tree, so the case runs a copy
+# of it in a scratch repository under the temp dir: nothing is written into
+# the checkout (CI runs the suite as a user that cannot write it).
+ele_repo=$TMP_ROOT/ele-repo
+mkdir -p "$ele_repo"
+cp -R "$ROOT/scripts" "$ROOT/boot-container" "$ROOT/secure-world" "$ROOT/system-manager" "$ROOT/platform-image" "$ele_repo/"
+chmod -R u+w "$ele_repo"
+printf '/.ele-lib/\n' >"$ele_repo/.gitignore"
+git -C "$ele_repo" init -q
+git -C "$ele_repo" add -A
+mkdir -p "$ele_repo/.ele-lib/c"
+cp "$TMP_ROOT/ele.bin" "$ele_repo/.ele-lib/c/ele.bin"
+pushd "$ele_repo/.ele-lib" >/dev/null
+run "$ele_repo/scripts/boot-image-inputs.sh" --check --lock "$reallock" --ele c/ele.bin --accept-ele-licence
+popd >/dev/null
+check "check: a git-ignored ELE container given by relative path passes when pinned (scratch repository)" 0 "ele.bin real "
+# The same case in the checkout itself, only where the checkout is writable.
+if [ -w "$ROOT" ] && { [ ! -e "$ROOT/.ele-lib" ] || [ -w "$ROOT/.ele-lib" ]; }; then
+	ele_lib_new=0
+	[ -e "$ROOT/.ele-lib" ] || ele_lib_new=1
+	ign=$ROOT/.ele-lib/boot-image-test.$$
+	mkdir -p "$ign"
+	cp "$TMP_ROOT/ele.bin" "$ign/ele.bin"
+	pushd "$ROOT/.ele-lib" >/dev/null
+	run "$SCRIPT" --check --lock "$reallock" --ele "boot-image-test.$$/ele.bin" --accept-ele-licence
+	popd >/dev/null
+	rm -rf "$ign"
+	[ "$ele_lib_new" -eq 0 ] || rmdir "$ROOT/.ele-lib" 2>/dev/null || true
+	check "check: a git-ignored ELE container given by relative path passes when pinned" 0 "ele.bin real "
+else
+	echo "skip: the in-checkout git-ignored ELE case ($ROOT is not writable; the scratch-repository case covers it)"
+fi
 
 # --- --require-real ---
 printf 'sm' >"$TMP_ROOT/sm.bin"
@@ -408,6 +458,7 @@ for vkey in sw_version fuse_version; do
 	bifx=$TMP_ROOT/bifx-$vkey/scripts/ahab
 	mkdir -p "$bifx"
 	for f in "$ROOT/scripts/ahab"/*; do [ ! -f "$f" ] || cp -p "$f" "$bifx/"; done
+	chmod -R u+w "$bifx"
 	seen=0
 	while IFS= read -r l; do
 		if [[ "$l" =~ ^[[:space:]]+$vkey: ]]; then
@@ -815,6 +866,7 @@ mislabel() {
 	local d=$TMP_ROOT/srkset-$1/scripts/ahab l n=0
 	mkdir -p "$d"
 	for f in "$ROOT/scripts/ahab"/*; do [ ! -f "$f" ] || cp -p "$f" "$d/"; done
+	chmod -R u+w "$d"
 	while IFS= read -r l; do
 		if [[ "$l" =~ ^[[:space:]]+srk_set: ]]; then
 			n=$((n + 1))
