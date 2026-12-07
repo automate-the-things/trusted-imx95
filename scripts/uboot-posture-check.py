@@ -2,11 +2,16 @@
 """uboot-posture-check.py [--defconfig] [--env FILE [--include-dir DIR]] [--strict] <config>
 
 Reports the closed-device posture of a U-Boot build from its configuration:
-for each setting that docs/boot-container/uboot-auth-survey.md sections 5.1 to
-5.3 name as closing a way around AHAB authentication (stored environment,
-prompt and autoboot, boot command and other boot paths), one line
+for each setting that closes a way around AHAB authentication (stored
+environment, prompt and autoboot, boot command and other boot paths: the
+"Product U-Boot" section of docs/boot-container/architecture.md, owner
+questions 69 to 72 in docs/owner-questions.md), one line
 
     CLOSED|OPEN|UNKNOWN <item> got=<value> want=<value> (§5.x[, owner Q<k>])
+
+where §5.1 is the stored environment, §5.2 the prompt and autoboot and §5.3
+the boot paths, and owner Q<k> is owner question 68+k (the table in
+docs/boot-container/uboot-posture.md gives both).
 
 and a last line `SUMMARY uboot-posture: <c> closed, <o> open, <u> unknown`.
 
@@ -55,7 +60,8 @@ import sys
 PROG = "uboot-posture-check"
 
 # Markers of a boot path that does not go through the AHAB container check,
-# and of the AHAB path itself (uboot-auth-survey.md §5.3, [S3]).
+# and of the AHAB path itself (§5.3: boot-container architecture.md, Product
+# U-Boot; owner question 72).
 UNAUTH_CMDS = ("bootflow", "source", "sysboot", "bootefi", "pxe")
 AUTH_CMDS = ("auth_cntr",)
 RAW_BOOT_CMDS = ("booti", "bootz", "bootm")
@@ -85,7 +91,8 @@ CONTROL_CMDS = (UNAUTH_CMDS + AUTH_CMDS + RAW_BOOT_CMDS + JUMP_CMDS + AUTOSTART_
 PREFIX_CMDS = ("usb", "ide", "scsi", "cp")
 CNTR_ADDR_RE = re.compile(r"\$\{?cntr_addr\}?")
 
-# One row per item of uboot-auth-survey.md §5.1-5.3:
+# One row per closing setting of §5.1-5.3 (boot-container architecture.md,
+# Product U-Boot; measured in docs/boot-container/uboot-posture.md):
 # (item, kind, symbols, want, display, section, owner question or None).
 # kind: "eq" one symbol equal to want; "all" every symbol equal to want;
 # "any" one symbol equal to want; "none_prefix" no symbol with the prefix set;
@@ -1358,7 +1365,8 @@ def main(argv):
     ap = argparse.ArgumentParser(
         prog="uboot-posture-check.py",
         description="Report a U-Boot build's closed-device posture "
-                    "(uboot-auth-survey.md §5.1-5.3) from its configuration.")
+                    "(boot-container architecture.md, Product U-Boot) from its "
+                    "configuration.")
     ap.add_argument("config", help="a resolved U-Boot .config (or a defconfig with --defconfig)")
     ap.add_argument("--defconfig", action="store_true",
                     help="the file is a defconfig: Kconfig defaults are not applied; absent is UNKNOWN")

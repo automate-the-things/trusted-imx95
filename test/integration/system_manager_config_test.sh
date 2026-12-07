@@ -6,11 +6,12 @@
 #    imx-sm whose M7 LM block, after the fake patch, is the committed
 #    allowlist system-manager/m7-grants.txt: the build passes, reproducible,
 #    with the grants and power-domain map checks OK, and fails on a widened
-#    grant, a test grant or a map whose owners disagree with the grants.
+#    grant, a test grant, a map whose owners disagree with the grants or an
+#    image that does not carry the lock's monitor mode.
 # 2. The committed allowlist gives the M7 its SCMI agent, channels and mailbox,
 #    its core and its power domain, and no test grant.
-# 3. The row's documents hold as SPEC.md writes the row: the approval after the
-#    survey of #167, the power domains and PHYs of hsm-self-defence, and the
+# 3. The row's documents hold as SPEC.md writes the row: the approval that
+#    follows #167, the power domains and PHYs of hsm-self-defence, and the
 #    System Manager documentation listed as missing, IMX95RM Rev. 7 as held,
 #    and the power-domain map's page (what switching NETC off does and does
 #    not cut).
@@ -21,7 +22,7 @@
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
-unset FAKE_NONDET FAKE_FAIL SM_OUT
+unset FAKE_NONDET FAKE_FAIL FAKE_MONITOR SM_OUT
 
 GRANTS="$ROOT/system-manager/m7-grants.txt"
 SPEC="$ROOT/docs/SPEC.md"
@@ -93,7 +94,9 @@ printf '%s\n' 'cfg:' \
 	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h && cp configs/other/scmi.h configs/$(config)/config_scmi.h && cp configs/other/config.mak configs/$(config)/config.mak' \
 	'all:' \
 	'	mkdir -p build/$(config)' \
-	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); cat configs/$(config)/config.h; } >build/$(config)/m33_image.bin' \
+	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); cat configs/$(config)/config.h; [ "$(MON)" = 0 ] || echo "*** SM Debug Monitor ***"; } >build/$(config)/m33_image.bin' \
+	'	{ printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
+	'MON = $(or $(FAKE_MONITOR),$(M))' \
 	>"$repo/Makefile"
 # What `make cfg` generates for scripts/sm-perf-check.sh: the M7 agent's record
 # holds the one PERF_M7 line, ALL, and no other agent holds that domain.
@@ -174,6 +177,19 @@ check "make system-manager: the patched M7 block equals the committed allowlist"
 	"sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt"
 expect "make system-manager: the image is in out/system-manager" \
 	test -s "$TMP_ROOT/good/out/system-manager/m33_image.bin"
+expect "make system-manager: the build proved the lock's monitor mode" \
+	grep -qx 'monitor_check=PASS' "$TMP_ROOT/good/out/system-manager/sm-manifest.txt"
+expect "make system-manager: the manifest names the monitor mode" \
+	grep -qx 'monitor_mode=2' "$TMP_ROOT/good/out/system-manager/sm-manifest.txt"
+
+# A build that links the monitor under a lock at mode 0 stops the build.
+fixture "$TMP_ROOT/sm-tree" "$TMP_ROOT/good.cfg"
+lockfile="$TMP_ROOT/sm-tree/system-manager/sm.lock"
+body=$(<"$lockfile")
+printf '%s\n' "${body//sm_monitor_mode=2/sm_monitor_mode=0}" >"$lockfile"
+run env FAKE_MONITOR=1 make -s -C "$TMP_ROOT/sm-tree" system-manager
+check "make system-manager: a lock at mode 0 over a build that links the monitor stops the build" nonzero \
+	"FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" "fails scripts/sm-monitor-check.py"
 
 cfg "$TMP_ROOT/wide.cfg" 'PD_HSIO_TOP OWNER'
 fixture "$TMP_ROOT/wide" "$TMP_ROOT/wide.cfg"
@@ -327,10 +343,10 @@ done
 
 expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
 	"NXP's System Manager runs on the Cortex-M33 and stays NXP's code"
-expect "architecture.md: approved after the survey of #167" holds "$ARCH" \
-	"approved after the survey of #167 (owner rulings 1243 and 1244) and follows that survey"
-expect "architecture.md: what the rulings leave open stays proposed" holds "$ARCH" \
-	"What rulings 1243 and 1244 do not decide stays proposed, pending owner approval"
+expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
+	"The configuration change is approved by the owner and follows the review of #167"
+expect "architecture.md: the M7 grant delta stays proposed" holds "$ARCH" \
+	"The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed, pending owner approval (#13)."
 expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
 	"its clocks, power and resources through SCMI"
 expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \
@@ -343,8 +359,8 @@ expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM Rev. 7
 expect "architecture.md: Missing points at the power-domain map" holds "$ARCH" \
 	"are now extracted into
   [power-domain-map.md](power-domain-map.md)"
-expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
-expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation |"
+expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual, Rev. 7 |"
+expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation, built from the pinned"
 
 # Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
@@ -368,13 +384,10 @@ for s in "**18 NETC**, \`PD_NETC\`, off." \
 	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail rather than from a gated mix
     (Fig. 40, p. 398)" \
 	"Its individual reset, IRST_0, belongs to the NETC slice (Table 97, p. 615)" \
-	"owner question 1 of
-[m7-resource-map-survey.md](m7-resource-map-survey.md), section 9, and is not decided here"; do
+	"is an open owner question
+and is not decided here"; do
 	expect "power-domain-map.md says: ${s:0:60}" holds "$PDMAP" "$s"
 done
-expect "m7-resource-map-survey.md: section 9 points at the power-domain map" holds \
-	"$ROOT/docs/system-manager-config/m7-resource-map-survey.md" "NETC's power domain is now recorded in
-   [power-domain-map.md](power-domain-map.md)"
 # Negative: a page that drops the VDD_ETH fact fails the check.
 body=$(<"$PDMAP")
 printf '%s\n' "${body//VDD_ETH rail/rail}" >"$TMP_ROOT/pdmap.md"

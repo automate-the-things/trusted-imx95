@@ -6,7 +6,7 @@ set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sm="$ROOT/scripts/sm-build.sh"
-unset FAKE_NONDET FAKE_FAIL FAKE_PERF SM_OUT
+unset FAKE_NONDET FAKE_FAIL FAKE_PERF FAKE_MONITOR SM_OUT
 
 run bash "$sm" --check "$ROOT/system-manager/sm.lock"
 check "the committed lock validates" 0 "lf-6.18.37-2.1.0" "mx95frdm-pro" "15.2.rel1"
@@ -21,7 +21,9 @@ tc_sha=$(sha256sum "$TMP_ROOT/tc.tar.xz" | cut -d' ' -f1)
 
 # A fake imx-sm: `make cfg` copies the .cfg, `make all` writes an image from
 # the compiler, M and SOURCE_DATE_EPOCH; FAKE_NONDET adds the tree's path,
-# FAKE_FAIL fails the build. `make cfg` also writes a synthetic
+# FAKE_FAIL fails the build. `make all` also writes an m33_image.map that
+# links monitor.o, and puts the monitor's banner in the image, when M is not
+# 0; FAKE_MONITOR=0 or 1 overrides M for that. `make cfg` also writes a synthetic
 # config_scmi.h (written here, not NXP's): FAKE_PERF picks the fixture
 # configs/other/perf-<FAKE_PERF>.h (default "good"); FAKE_PERF=missing writes none.
 repo="$TMP_ROOT/imx-sm"
@@ -56,7 +58,9 @@ printf '%s\n' 'cfg:' \
 	'all:' \
 	'	[ -z "$(FAKE_FAIL)" ]' \
 	'	mkdir -p build/$(config)' \
-	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); date +%FT%T; [ -z "$(FAKE_NONDET)" ] || pwd; } >build/$(config)/m33_image.bin' \
+	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); date +%FT%T; [ -z "$(FAKE_NONDET)" ] || pwd; [ "$(MON)" = 0 ] || echo "*** SM Debug Monitor ***"; } >build/$(config)/m33_image.bin' \
+	'	{ printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
+	'MON = $(or $(FAKE_MONITOR),$(M))' \
 	>"$repo/Makefile"
 g() { git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 git -C "$repo" init -q
@@ -187,6 +191,25 @@ printf '# fake\nperf DEV_SM_PERF_M7 4 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
 run env SM_OUT="$TMP_ROOT/out5" bash "$sm" "$TMP_ROOT/lock"
 check "scmi: a changed number fails the build" nonzero "the number of perf DEV_SM_PERF_M7 is 3, manifest 4" "differ from system-manager/m7-scmi.txt"
 printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
+
+# The monitor check (monitor-check.md): every build proves the lock's monitor
+# mode from each tree's map and image.
+lock
+run env SM_OUT="$TMP_ROOT/out6" bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a mode 2 build that links the monitor passes" 0 "PASS mode-agreement: mode 2 and the monitor is linked" "SUMMARY sm-monitor: PASS"
+expect "monitor: the manifest names the mode" has_line "monitor_mode=2" "$TMP_ROOT/out6/sm-manifest.txt"
+expect "monitor: the manifest says the check passed" has_line "monitor_check=PASS" "$TMP_ROOT/out6/sm-manifest.txt"
+lock sm_monitor_mode=0
+run env SM_OUT="$TMP_ROOT/out6" bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a mode 0 build without the monitor passes" 0 "PASS mode-agreement: mode 0 and no monitor or test code" "SUMMARY sm-monitor: PASS"
+expect "monitor: the manifest names mode 0" has_line "monitor_mode=0" "$TMP_ROOT/out6/sm-manifest.txt"
+rm -f "$TMP_ROOT/out6/sm-manifest.txt"
+run env SM_OUT="$TMP_ROOT/out6" FAKE_MONITOR=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a lock at mode 0 over a build that links the monitor fails" nonzero "FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" "build 1 fails scripts/sm-monitor-check.py"
+expect "monitor: a failed check writes no manifest" [ ! -e "$TMP_ROOT/out6/sm-manifest.txt" ]
+lock
+run env SM_OUT="$TMP_ROOT/out6" FAKE_MONITOR=0 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a lock at mode 2 over a build without the monitor fails" nonzero "FAIL mode-agreement: mode 2 but no input shows the monitor" "build 1 fails scripts/sm-monitor-check.py"
 # The line outside the M7 record (header present, line only in the other agent).
 printf '/* SCMI AGENT0 Config (M7) */\n#define A0 \\\n    { \\\n    }\n/* SCMI AGENT1 Config (AP-NS) */\n    .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL, \\\n' >"$TMP_ROOT/outside.h"
 run "$ROOT/scripts/sm-perf-check.sh" "$TMP_ROOT/outside.h"

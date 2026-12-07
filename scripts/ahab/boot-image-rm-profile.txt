@@ -19,7 +19,7 @@ page_size=512
 # are M33, A55 and M7 only.
 deviation=ele-core-6 unconfirmed IMX95RM Rev. 7 §13.5, Table 51, pp. 292-293
 # The M7 entry loads at 0x0, the M7's own view of its ITCM, with its entry at 0x303C0000 in the
-# M33 view; NXP's mkimage TCM target does the same (m7-load-path-survey.md §3). Which view the
+# M33 view; NXP's mkimage TCM target does the same (boot-image.md, The Cortex-M7 image is external). Which view the
 # M33 ROM expects for the load address is not in the facts held.
 deviation=m7-load-m7-view unconfirmed IMX95RM Rev. 7 §3.2, Table 13, pp. 63-64; Table 14, p. 77; §13.5, p. 287
 # SPSDK 3.14.0 writes the signature right after the SRK table array, at a 4-byte boundary of the

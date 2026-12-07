@@ -2,7 +2,7 @@
 # The SPSDK lock file (scripts/ahab/requirements.txt) is fully pinned and hashed, and the documents
 # agree with it. Reads text only: never installs, never runs pip, no network, no SPSDK or device tool.
 #
-# Overrides: OKP_REQ_FILE (the lock file), OKP_DOCS_DIR (architecture.md, provisioning-host-survey.md).
+# Overrides: OKP_REQ_FILE (the lock file), OKP_DOCS_DIR (architecture.md).
 # Rerun the scratch fixtures: bash test/okp_spsdk_lock_test.sh (they are built in a temp dir each
 # run and never written to the tree).
 set -u
@@ -125,11 +125,9 @@ def versions(path, heading_re, label, name_re, want):
 
 
 ARCH = docs + "/architecture.md"
-HOST = docs + "/provisioning-host-survey.md"
 SP = r"SPSDK[,\s]+(?:pinned at\s+)?v?(\d+\.\d+\.\d+)"
-versions(ARCH, r"## Open questions", "SPSDK", SP, want_spsdk)
-versions(HOST, r"## 6\.", "SPSDK", SP, want_spsdk)
-versions(HOST, r"## 6\.", "libuuu", r"libuuu`?\s+(\d+\.\d+\.\d+)", want_uuu)
+versions(ARCH, r"## Station tooling", "SPSDK", SP, want_spsdk)
+versions(ARCH, r"## Station tooling", "libuuu", r"libuuu`?\s+(\d+\.\d+\.\d+)", want_uuu)
 # the two exercise pages state findings at the pin: every SPSDK version on them equals the spsdk pin of the lock file
 for page in ("key-exchange-msg.md", "key-import-tlv.md"):
     versions(docs + "/" + page, None, "SPSDK", SP, want_spsdk)
@@ -160,8 +158,7 @@ scratch() { # scratch NAME 'python statements on s' [FILE]: a changed copy of th
   local file=${3:-req}
   mkdir -p "$work/$1/docs"
   cp "$req" "$work/$1/req.txt"
-  cp "$docs/architecture.md" "$docs/provisioning-host-survey.md" "$docs/key-exchange-msg.md" "$docs/key-import-tlv.md" \
-    "$work/$1/docs/"
+  cp "$docs/architecture.md" "$docs/key-exchange-msg.md" "$docs/key-import-tlv.md" "$work/$1/docs/"
   local target="$work/$1/req.txt"
   [ "$file" = req ] || target="$work/$1/docs/$file"
   python3 -I -c '
@@ -193,9 +190,9 @@ s = s + s[i:]'
 run_scratch dup
 expect_fail "a duplicated name fails and is named" "zipp" "appears twice"
 
-scratch otherver 's = s.replace("requirements file for SPSDK 3.14.0", "requirements file for SPSDK 3.12.9", 1)' provisioning-host-survey.md
-run_scratch otherver
-expect_fail "a document with another SPSDK version fails and names document and version" "provisioning-host-survey.md" "3.12.9"
+scratch uuuver 's = s.replace(" 1.5.243", " 1.5.199", 1)' architecture.md
+run_scratch uuuver
+expect_fail "architecture.md with another libuuu version fails and names document and version" "architecture.md" "1.5.199"
 
 scratch archver 's = s.replace("pinned at 3.14.0", "pinned at 3.15.0", 1)' architecture.md
 run_scratch archver

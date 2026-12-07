@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# test/sm_cites_test.sh: the repo-script line cites of the PERF_M7 survey
-# (docs/system-manager-config/scmi-permissions-survey.md, sections 8.0 and 8.2,
-# and docs/system-manager-config/build.md) still point at the lines they name.
+# test/sm_cites_test.sh: the repo-script line cites of the PERF_M7 review
+# (docs/system-manager-config/build.md) still point at the lines they name.
 # Offline, no vendor source. One row per cite: the script, the first and last
 # cited line (1-based), and the token the FIRST cited line must contain, so a
 # line inserted above the cited code moves the token out of its line and fails.
@@ -18,12 +17,12 @@ CITES=(
 	"scripts/sm-build.sh|156|159|git init"
 	"scripts/sm-build.sh|181|182|clone"
 	"scripts/sm-build.sh|211|212|scripts/sm-perf-check.sh"
-	"scripts/sm-build.sh|222|222|h1=\$(build 1)"
-	"scripts/sm-build.sh|224|224|h2=\$(build 2)"
-	"scripts/sm-build.sh|227|227|reproducible=no"
-	"scripts/sm-build.sh|234|234|m7_perf_m7=ALL"
-	"scripts/sm-build.sh|238|238|reproducible=\$reproducible"
-	"scripts/sm-build.sh|241|241|die \"not reproducible"
+	"scripts/sm-build.sh|227|227|h1=\$(build 1)"
+	"scripts/sm-build.sh|229|229|h2=\$(build 2)"
+	"scripts/sm-build.sh|232|232|reproducible=no"
+	"scripts/sm-build.sh|239|239|m7_perf_m7=ALL"
+	"scripts/sm-build.sh|245|245|reproducible=\$reproducible"
+	"scripts/sm-build.sh|248|248|die \"not reproducible"
 	"scripts/sm-perf-placement-check.sh|46|46|variant()"
 	"scripts/sm-perf-placement-check.sh|83|95|run_one()"
 	"scripts/sm-toolchain-check.sh|12|12|make system-manager"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the test-only helper test/okp/record-check.py on fixture records (proposed format, pending owner approval).
+# Tests the test-only helper test/okp/record-check.py on fixture records (proposed format).
 # Reads files only: no device, no network. Fake values are built here from fragments, so the
 # repository holds no key-shaped string.
 set -u
@@ -171,8 +171,8 @@ else bad "no deny-list pass still fails the secret fixture"; fi
 
 # the doc says what it is
 d=$(<"$doc")
-if [[ $d == *"proposed, pending owner approval"* ]]; then ok "record-format.md says proposed, pending owner approval"
-else bad "record-format.md lacks 'proposed, pending owner approval'"; fi
+if [[ $d == *"Status: proposed, pending owner approval"* ]]; then ok "record-format.md says Status: proposed, pending owner approval"
+else bad "record-format.md lacks 'Status: proposed, pending owner approval'"; fi
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"

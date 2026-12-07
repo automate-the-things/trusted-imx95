@@ -81,7 +81,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
-	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board ftpm-capture-check \
+	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
@@ -209,8 +209,9 @@ lint-docs: ## Every relative link and anchor in the tracked Markdown resolves
 
 # docs-check is in lint, which ci.yml's image job runs (`make lint`). It is
 # offline and needs no tool beyond python3.
-docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no internal host, IP or /home path, and references-check
+docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no internal host, IP or /home path, and references-check; docs/: no survey note or process wording
 	@python3 scripts/docs-check.py .
+	@python3 scripts/doc-hygiene-check.py .
 
 references-check: ## Every NXP document ID cited under docs/ and in README.md is in docs/references/README.md, at the revision it gives
 	@python3 -I scripts/references-check.py .
@@ -467,6 +468,14 @@ integration-test-xkms-board: ## The xkms-board row, host side: every test/xkms_*
 		bash "test/$$t.sh" || { echo "integration-test-xkms-board: FAIL $$t"; exit 1; }; \
 	done
 	@echo "integration-test-xkms-board: OK"
+
+xkms-board-record-check: ## Check a burn-in suite record offline: XB_RECORD=<suite-record.txt> [XB_MANIFEST=<manifest.txt>] [XB_SOAK_HOURS=<n>] (docs/xkms-board/board-run.md; no board, no network)
+	@if [ -z "$(strip $(XB_RECORD))" ]; then \
+		echo "usage: make xkms-board-record-check XB_RECORD=<suite-record.txt> [XB_MANIFEST=<manifest.txt>] [XB_SOAK_HOURS=<n>]"; exit 2; \
+	fi
+	@scripts/xkms/burnin/record-check.sh \
+		$(if $(strip $(XB_SOAK_HOURS)),--soak-hours "$(strip $(XB_SOAK_HOURS))") \
+		"$(strip $(XB_RECORD))" $(if $(strip $(XB_MANIFEST)),"$(strip $(XB_MANIFEST))")
 
 ## --- The test-PKI boot image (docs/boot-container/boot-image.md; no board, no flash) ---
 
