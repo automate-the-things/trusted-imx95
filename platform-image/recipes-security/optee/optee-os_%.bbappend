@@ -1,7 +1,7 @@
 # OP-TEE OS with the fTPM TA linked in as an early TA, NV on the REE file system
-# (SPEC row ftpm, issue #140; provisional, pending the owner's answers in
-# docs/ftpm/README.md). Not parsed by bitbake yet: the recipe is meta-imx's
-# optee-os_4.10.0.imx.bb, and a parse on the build host proves this file.
+# (SPEC row ftpm, issue #378; provisional, pending the owner's answers in
+# docs/ftpm/README.md). The recipe is meta-imx's optee-os_4.10.0.imx.bb; parsed
+# and built by bitbake with the early TA (docs/ftpm/build.md).
 require recipes-security/optee/optee-ftpm-flags.inc
 
 # The fTPM TA's UUID, as docs/secure-world/build.md gives it.

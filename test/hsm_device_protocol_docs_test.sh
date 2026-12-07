@@ -3,6 +3,8 @@
 # docs/hsm-device-protocol/xkmsd-node.md (issue #24): the status line, no
 # private address or home path, relative links resolve, and the requirement
 # table (R1..Rn in order, a fixed status vocabulary, a source in every row).
+# The address and link checks also run on every other .md of the folder
+# (board-validation.md).
 # Checkers take the file path and print one problem per line. Negatives run on
 # copies under mktemp; nothing is written under the repo.
 set -euo pipefail
@@ -64,12 +66,25 @@ for c in "${CHECKERS[@]}"; do
 	if [ -z "$out" ]; then pass "$c on xkmsd-node.md"; else fail "$c on xkmsd-node.md" "$out"; fi
 done
 
-# negative <name> <checker> <sed-expr>: the checker must report a problem on an
-# edited copy.
+# Every document in the folder: no private address or home path, no dead link.
+BOARD="$DIR/board-validation.md"
+expect "board-validation.md exists" test -f "$BOARD"
+ndocs=0
+for doc in "$DIR"/*.md; do
+	ndocs=$((ndocs + 1))
+	for c in c_words c_links; do
+		out=$("$c" "$doc")
+		if [ -z "$out" ]; then pass "$c on ${doc##*/}"; else fail "$c on ${doc##*/}" "$out"; fi
+	done
+done
+expect "c_words and c_links ran on more than xkmsd-node.md" test "$ndocs" -ge 2
+
+# negative <name> <checker> <sed-expr> [file]: the checker must report a problem
+# on an edited copy of the file (default xkmsd-node.md).
 negative() {
 	local tmp out
 	tmp=$(mktemp "$TMP_ROOT/node.XXXXXX")
-	sed -E "$3" "$NODE" >"$tmp"
+	sed -E "$3" "${4:-$NODE}" >"$tmp"
 	out=$("$2" "$tmp")
 	if [ -n "$out" ]; then pass "negative: $1"; else fail "negative: $1 was not caught"; fi
 }
@@ -87,5 +102,8 @@ negative "empty source" c_reqs '/^\| R5 \|/s/\| [^|]+ \|$/|  |/'
 negative "proposal relabelled decided" c_reqs '/^\| R5 \|/s/\| proposed, pending owner approval \|/| decided |/'
 negative "decided row without its decision" c_reqs '/^\| R1 \|/s/owner decision \(#24\); //'
 negative "no header" c_reqs '/^\| # \| Requirement/d'
+# shellcheck disable=SC2016 # sed's $a, not a shell expansion
+negative "board-validation.md: private address" c_words '$a run netface.sh with --addr 192.168.1.20' "$BOARD"
+negative "board-validation.md: dead link" c_links 's|\(xkmsd-node\.md\)|(no-such-file.md)|' "$BOARD"
 
 finish

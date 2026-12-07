@@ -17,7 +17,7 @@ real_bash=$(command -v bash)
 # A PATH with only the tools the script uses, and no bitbake of the host.
 tools=$tmp/tools
 mkdir -p "$tools" "$tmp/stub"
-for t in env sed cp mkdir dirname basename cat rm git; do
+for t in env sed cp mkdir dirname basename cat rm rmdir git; do
 	ln -s "$(command -v "$t")" "$tools/$t"
 done
 
@@ -67,7 +67,7 @@ chmod +x "$tmp/stub/bitbake"
 run2() { # PATH-dir MACHINE [P-RC]: runs the script into $tmp/d as it is; sets rc and out
 	rm -f "$tmp/log" "$tmp/kill"
 	rc=0
-	out=$(PATH=$1 PLATFORM_IMAGE_FETCH=$tmp/fetch BB_LOG=$tmp/log BB_KILL_LOG=$tmp/kill BB_INIT_LOG=$tmp/init.log \
+	out=$(PATH=$1 PLATFORM_IMAGE_FETCH=${FETCH:-$tmp/fetch} FETCH_ST_LOG=$tmp/st.log BB_LOG=$tmp/log BB_KILL_LOG=$tmp/kill BB_INIT_LOG=$tmp/init.log \
 		BB_MACHINE=$2 BB_P_RC=${3:-0} "$real_bash" "$script" "$tmp/d" 2>&1) || rc=$?
 }
 run() { # PATH-dir MACHINE [P-RC]: the same into a fresh dir
@@ -229,6 +229,76 @@ printf 'mine\n' >"$py"
 run2 "$tmp/stub:$tools" "$want"
 expect "a pyshtables.py in no git checkout: the run fails closed" test "$rc" -ne 0
 expect "a pyshtables.py in no git checkout: it is preserved" test "$(cat "$py")" = mine
+
+# Python byte-code caches in the fetched layer checkouts: a file under a __pycache__
+# directory is removed before the fetch only when git reports it as ignored and
+# untracked; a tracked or not-ignored one fails closed and nothing is removed.
+cat >"$tmp/fetch-st" <<'EOF'
+#!/bin/sh
+# Records what platform-image-fetch.sh would see, then lays out the stub layers.
+for l in bitbake openembedded-core; do
+	git -C "$2/sources/$l" status --porcelain --untracked-files=all --ignored
+done >"$FETCH_ST_LOG" 2>&1
+exec "${0%-st}" "$@"
+EOF
+chmod +x "$tmp/fetch-st"
+pyc_bb=$tmp/d/sources/bitbake/lib/bb/__pycache__/a.cpython-312.pyc
+pyc_oe=$tmp/d/sources/openembedded-core/meta/lib/oe/__pycache__/b.cpython-312.pyc
+mklayers() { # bitbake and openembedded-core checkouts whose __pycache__ files are git-ignored
+	rm -rf "$tmp/d"
+	for l in bitbake openembedded-core; do
+		git init -q "$tmp/d/sources/$l"
+		printf '__pycache__/\n*.pyc\n' >"$tmp/d/sources/$l/.git/info/exclude"
+	done
+	mkdir -p "${pyc_bb%/*}" "${pyc_oe%/*}"
+	printf 'bb\n' >"$pyc_bb"
+	printf 'oe\n' >"$pyc_oe"
+}
+runst() { # runs the script with the recording fetcher
+	rm -f "$tmp/st.log"
+	FETCH=$tmp/fetch-st run2 "$tmp/stub:$tools" "$want"
+}
+mklayers
+runst
+expect "ignored __pycache__ files: the run passes" test "$rc" -eq 0
+expect "ignored __pycache__ files: bitbake's is removed" test ! -e "$pyc_bb"
+expect "ignored __pycache__ files: openembedded-core's is removed" test ! -e "$pyc_oe"
+expect "ignored __pycache__ files: the emptied __pycache__ directories are removed" test ! -e "${pyc_bb%/*}" -a ! -e "${pyc_oe%/*}"
+expect "ignored __pycache__ files: they are gone before the fetcher is called" test -e "$tmp/st.log" -a ! -s "$tmp/st.log"
+
+mklayers
+printf 'stray\n' >"$tmp/d/sources/bitbake/lib/bb/stray.pyc"
+runst
+expect "an ignored file outside __pycache__: the run passes" test "$rc" -eq 0
+expect "an ignored file outside __pycache__: it is kept" test "$(cat "$tmp/d/sources/bitbake/lib/bb/stray.pyc")" = stray
+expect "an ignored file outside __pycache__: the __pycache__ file beside it is removed" test ! -e "$pyc_bb"
+
+mklayers
+git -C "$tmp/d/sources/openembedded-core" add -f meta/lib/oe/__pycache__/b.cpython-312.pyc
+runst
+expect "a tracked __pycache__ file: the run fails closed" test "$rc" -ne 0
+expect "a tracked __pycache__ file: it is kept" test "$(cat "$pyc_oe")" = oe
+expect "a tracked __pycache__ file: the message names it" test "${out##*meta/lib/oe/__pycache__/b.cpython-312.pyc*}" != "$out"
+expect "a tracked __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
+expect "a tracked __pycache__ file: the fetcher is not called" test ! -e "$tmp/st.log"
+
+mklayers
+printf '*.pyc\n!b.cpython-312.pyc\n' >"$tmp/d/sources/openembedded-core/.git/info/exclude"
+runst
+expect "an untracked, not ignored __pycache__ file: the run fails closed" test "$rc" -ne 0
+expect "an untracked, not ignored __pycache__ file: it is kept" test "$(cat "$pyc_oe")" = oe
+expect "an untracked, not ignored __pycache__ file: the message names it" test "${out##*meta/lib/oe/__pycache__/b.cpython-312.pyc*}" != "$out"
+expect "an untracked, not ignored __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
+
+# One implementation: the build and parse scripts source the layer clean-up
+# helper and define neither function themselves.
+defines_no_clean() { ! grep -Eq '^[[:space:]]*(pycache_clean|pyshtables_clean)[[:space:]]*\(\)' "$1"; }
+for f in platform-image-build.sh platform-image-parse.sh; do
+	expect "$f: defines no pycache_clean or pyshtables_clean of its own" defines_no_clean "$ROOT/scripts/$f"
+	expect "$f: sources platform-image-layers.sh" grep -q 'scripts/platform-image-layers\.sh"$' "$ROOT/scripts/$f"
+done
+expect "platform-image-layers.sh: defines pycache_clean" grep -q '^pycache_clean() {' "$ROOT/scripts/platform-image-layers.sh"
+expect "platform-image-layers.sh: defines pyshtables_clean" grep -q '^pyshtables_clean() {' "$ROOT/scripts/platform-image-layers.sh"
 
 # A directory inside this clone is rejected before anything is deleted or created.
 inside=$ROOT/.parse-test-inside-$$

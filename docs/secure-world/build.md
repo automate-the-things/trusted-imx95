@@ -102,6 +102,10 @@ TF-A: `PLAT=imx95 SPD=opteed BL32_BASE=0x8C000000 BL32_SIZE=0x02000000 bl31`, th
 
 TF-A release set (#377), on the same `bl31` make line: `DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0`, the `TRUSTED_IMX95_TFA_RELEASE` line of [imx-atf-flags.inc](../../platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc). The image's `imx-atf` bbappend requires the same file, so both builds take one set. The script refuses a set that is not `NAME=value` words, repeats a name, lacks `DEBUG=0` or names `PLAT`, `SPD`, `BL32_BASE`, `BL32_SIZE`, `CROSS_COMPILE` or `BUILD_BASE`. The posture these arguments resolve to is measured in [tfa-posture.md](tfa-posture.md).
 
+BL31 posture gate (#377): each build also prints make's own database of the `bl31` line (`-p -n` in place of `-j`) and
+judges it with `tfa-posture-check.py --make-db`, the stack protector open by name; a setting not met stops the build
+before anything is published, and `build-info.txt` records the judged values on its `tfa-posture:` line.
+
 OP-TEE, set on each OP-TEE make:
 
 | Flag | Why |
@@ -281,13 +285,15 @@ table has
 one row per selection; `reefs` is the default. The digest below was recomputed when `CFG_TA_MBEDTLS_SELF_TEST=n`
 joined the hardening set (#315), with the runs above: both `tee.bin` hashes changed, as the TA library no longer
 carries mbedTLS's self-test functions, and `bl31.bin` did not. It was recomputed again when the TF-A release set
-joined (#377): `bl31.bin` changed and `tee.bin` did not. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
+joined (#377): `bl31.bin` changed and `tee.bin` did not. It was recomputed once more when the `bl31` step's
+arguments moved into the one `bl31_args` list its posture gate also uses (#377); the make line is the same word for
+word, so no hash changed. The effective RPMB flags of the `rpmb` selection, read from its generated `conf.mk` before the
 production flags (#299), are in [ftpm/build.md](../ftpm/build.md#the-rpmb-selection-built).
 The test fails when any pin, toolchain or wheel line of the lock, or any build argument or flag, differs from the
 configuration recorded here, so hashes cannot outlive a pin or flag change. Record the new digest together with new
 hashes.
 
-Build configuration digest: `4cf56d2398325b17edcb11077402c768bb9074e3da2e0f4d557a0b1089603306`
+Build configuration digest: `ded8c46a7d156ff4692cc216c275a12cb8073e9eb3ede802e8aacfcc5a89dac2`
 
 Not tested: a second host, another `uv` or Python patch release, and a different `SOURCE_DATE_EPOCH`.
 

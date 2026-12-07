@@ -94,5 +94,8 @@ and SPDX 3.0 graphs in this shape at run time; no real SBOM is committed.
 
 ## Real read
 
-The checker has not yet read the SBOM of a real build. The first real read records its summary, its FAIL lines and the
-licence counts here.
+The checker read the SBOMs of two real `--repro` builds
+([real-build-checks.md](real-build-checks.md#checks-on-each-build)): PASS after the fix in that record's finding 2
+(the version of a git recipe), 98 manifest packages, all in the SBOM, all with a declared licence. The same finding
+notes that the path to a package's own source is tested against fixtures only. That record carries neither the FAIL
+lines before the fix nor the licence counts.
