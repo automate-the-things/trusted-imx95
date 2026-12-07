@@ -298,4 +298,37 @@ PY
 check "profile: boot-image-rm-profile.txt lists neither retired deviation" 0 \
 	"deviations: ele-core-6 m7-load-m7-view sig-align-4;"
 
+# --- --reference: the unsigned container the Yocto build assembled ---
+# The clean fixture is its own matching reference; the reference with its last
+# image entry dropped (num_images one less) has an entry missing.
+python3 -I - "$FX/clean.bin" "$FX/ref-short.bin" "$FX/ref-last.txt" <<'PY'
+import struct
+import sys
+
+d = bytearray(open(sys.argv[1], "rb").read())
+n = d[11]
+e = 0x10 + 128 * (n - 1)
+_off, _size, load, entry, fl, _meta = struct.unpack_from("<IIQQII", d, e)
+d[11] = n - 1
+open(sys.argv[2], "wb").write(bytes(d))
+open(sys.argv[3], "w").write("%#x %#x %#x %#x\n" % (fl & 0xF, (fl >> 4) & 0xF, load, entry))
+PY
+read -r l_type l_core l_load l_entry <"$FX/ref-last.txt"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/clean.bin"
+check "reference: an image matching its reference passes" 0 "ok reference-count -" "ok reference-entries c0/-" "rm-layout: OK, containers 1"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-short.bin"
+check "reference: a reference with an entry missing fails" 1 \
+	"FAIL reference-entries c0/-: the image adds an entry type $l_type core $l_core load $l_load entry $l_entry the reference does not hold" "rm-layout: FAIL (1)"
+P1=$TMP_ROOT/refdiff.profile
+profile "$P1"
+echo "reference_difference=c0 extra $l_type $l_core $l_load $l_entry the test names it" >>"$P1"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P1" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-short.bin"
+check "reference: a difference the profile names passes" 0 "named difference: extra type $l_type" "rm-layout: OK"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P1" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/clean.bin"
+check "reference: a named difference the images do not show fails" 1 "FAIL reference-unused -"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P1" --srk-hash "$(<"$FX/clean.srk")"
+check "reference: reference_difference lines without --reference fail" 1 "no --reference was given"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/none.bin"
+check "reference: a missing reference file fails" 1 "FAIL reference -"
+
 finish
