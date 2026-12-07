@@ -337,8 +337,8 @@ faults are then OPEN again in the posture check.
   Manager builds with it, and the output has a non-empty `m33_image.bin` and manifest and a linked ARM ELF. The
   check does not run the image on a board or verify its behaviour. It does cover reproducibility:
   `scripts/sm-toolchain-check.sh` runs `make system-manager` (line 12), whose `scripts/sm-build.sh` builds two
-  clean trees (`h1=$(build 1)` at line 222, `h2=$(build 2)` at line 224) and, when their `m33_image.bin` hashes
-  differ, sets `reproducible=no` (line 227), records it in the manifest (line 238) and fails with `die "not reproducible"` (line 241). The base image does not need to change (#14).
+  clean trees (`h1=$(build 1)` at line 233, `h2=$(build 2)` at line 235) and, when their `m33_image.bin` hashes
+  differ, sets `reproducible=no` (line 238), records it in the manifest (line 251) and fails with `die "not reproducible"` (line 254). The base image does not need to change (#14).
   Where to check: the runs are on this project's GitHub Actions page (github.com, Actions tab), by the run IDs
   above; the job log shows the `sm-toolchain-check` step.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,
