@@ -225,9 +225,12 @@ GPIO line named `case-open` to `case-switch`.
   and dropped, so it is not cut off by a closed pipe.
 - Each snapshot is written to a temp file in OUTDIR and moved into place; a symlink at
   the name is replaced, not followed.
-- When `dmesg` or `dmsetup` is missing or fails, its old snapshot is removed (a stale snapshot must
-  read as absent, not as current), the other inputs are still collected, and the script
-  exits 1. Otherwise it exits 0. Commands come from `PATH`.
+- When `dmesg` is missing or fails, or `dmsetup` fails, its old snapshot is removed (a stale
+  snapshot must read as absent, not as current), the other inputs are still collected, and
+  the script exits 1. Otherwise it exits 0. Commands come from `PATH`.
+- No `dmsetup` on `PATH` is not available, like the case switch below: no `dmsetup-status`
+  file (the old one removed), one line `dmsetup-status: not available (no dmsetup)` on
+  stderr, and the exit code is not changed.
 - The case-open level is read with `gpioget --numeric --strict --by-name case-open`
   (libgpiod 2; the pinned meta-openembedded carries libgpiod 1.6.5 and 2.2.4, and BitBake
   takes the newer unless a preferred version says otherwise). The line is found by its
@@ -253,7 +256,8 @@ path, no temp file left, an unopenable root (exit 3, all absent), mode 0640 and 
 line without input text; two mutants (writing in place through the out path, leaving the
 temp file on failure) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg`,
 `dmsetup` and `gpioget` on `PATH`, runs the collector through `sh` and covers the
-snapshots written, overlong output, a failing or missing command, the case-open level
+snapshots written, overlong output, a failing command or a missing `dmesg` (exit 1), no
+`dmsetup` (exit 0, the not-available line, no `dmsetup-status` file), the case-open level
 `0` and `1` written and, with no `gpioget`, an unknown line name or any other answer,
 exit 0, the not-available line and no `case-switch` file, a snapshot write that fails part way
 (nothing moved into place; a mutant that ignores the write's status must fail it), OUTDIR

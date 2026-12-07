@@ -5,8 +5,9 @@
 # collector runs through `sh` with a PATH of the stubs and a few linked tools
 # only, so a missing command is really missing. Covers both snapshots written
 # (content, mode 0600), overlong output kept to exactly bound + 1 bytes, a
-# failing or missing command removing the old snapshot (exit 1, the other
-# still written), a snapshot write failing part way (exit 1, nothing moved
+# failing command, or a missing dmesg, removing the old snapshot (exit 1, the
+# other still written), no dmsetup on PATH read as not available (exit 0, one
+# stderr line, no dmsetup-status file, the others still written), a snapshot write failing part way (exit 1, nothing moved
 # into place, plus a mutant that ignores the write's status and must fail),
 # OUTDIR a symlink or missing (exit 2, nothing written), the case-open level
 # written as `0` or `1`, and no gpioget, no line named case-open or any other
@@ -116,13 +117,22 @@ check "collect: a failing dmesg exits 1" 1 "kernel-log not collected"
 expect "collect: a failing dmesg removes the old kernel-log" test ! -e "$o/kernel-log"
 expect "collect: dmsetup-status is still written" cmp -s "$o/dmsetup-status" "$TMP_ROOT/dm"
 collect_run "$stubs" "$o"
-collect_run "$stubs" "$o" STUB_DMSETUP_RC=3
-check "collect: a failing dmsetup exits 1" 1 "dmsetup-status not collected"
-expect "collect: a failing dmsetup removes the old dmsetup-status" test ! -e "$o/dmsetup-status"
-expect "collect: kernel-log is still written" cmp -s "$o/kernel-log" "$TMP_ROOT/log"
+# A dmsetup that is there but fails is a fault, unlike a missing one.
+for dmrc in 1 3; do
+	collect_run "$stubs" "$o"
+	collect_run "$stubs" "$o" STUB_DMSETUP_RC="$dmrc"
+	check "collect: a dmsetup exiting $dmrc exits 1" 1 "dmsetup-status not collected (dmsetup exit $dmrc)"
+	expect "collect: a dmsetup exiting $dmrc removes the old dmsetup-status" test ! -e "$o/dmsetup-status"
+	expect "collect: kernel-log is still written (dmsetup exit $dmrc)" cmp -s "$o/kernel-log" "$TMP_ROOT/log"
+done
 collect_run "$stubs" "$o"
 collect_run "$nodmsetup" "$o"
-check "collect: a missing dmsetup exits 1" 1 "dmsetup-status not collected"
+# No dmsetup on PATH is "not available" (no dm-verity tooling on this image),
+# not a collector fault: exit 0 and one stderr line.
+check "collect: a missing dmsetup exits 0" 0
+expect "collect: a missing dmsetup prints one not-available line" \
+	test "$OUT" = "dmsetup-status: not available (no dmsetup)"
+expect "collect: a missing dmsetup still writes case-switch" test -s "$o/case-switch"
 expect "collect: a missing dmsetup removes the old dmsetup-status" test ! -e "$o/dmsetup-status"
 expect "collect: kernel-log is written without dmsetup" cmp -s "$o/kernel-log" "$TMP_ROOT/log"
 expect "collect: no temp file left after failures" test "$(find "$o" -mindepth 1 -name '.*' | wc -l)" -eq 0
