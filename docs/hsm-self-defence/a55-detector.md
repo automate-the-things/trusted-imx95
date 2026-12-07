@@ -31,7 +31,8 @@ rung of the design's response ladder is open, and is the owner's decision (desig
   only"). The collector writes the two snapshot files the reader reads.
 - Not here yet: a daemon, the systemd unit and the platform-image recipe that run
   the collector and the command at boot (see [Open items](#open-items)), and any channel to the M7 or
-  go-xkms (design question 5 is open). There is no Makefile target yet; build files may
+  go-xkms (design question 5 is open). No Makefile target builds it into an image (the
+  capture targets of [Capturing a board](#capturing-a-board) build it on the host only); build files may
   name the detector's and the reader's sources but no other `hsm-self-defence` source
   (`make hsm-self-defence-check`).
 - The M7-facing tamper-event parser and quarantine state machine in the same directory
@@ -355,6 +356,63 @@ All from the design note's board validation list; none is done.
 - The kernel log's size on the board against `HSD_KERNEL_LOG_MAX`: the collector does not
   filter `dmesg`, so a boot log over 262144 bytes makes all four reset-reason slots
   malformed. Whether a long boot reaches that bound is a board item.
+
+## Capturing a board
+
+Two targets judge the items above on a booted image, without changing it (slice 14 of
+`docs/plans/26.md`). Host-tested only: neither has been run against a board yet.
+
+**`make hsd-a55-capture HSD_A55_TARGET_HOST=<ssh destination> HSD_A55_CAPTURE=<new dir>`**
+(`scripts/hsd-a55-capture.sh`; `HSD_A55_TARGET_SSH_OPTS` optional) reads over `ssh`, one
+fixed read-only command per file fed to `sh -s`, and writes each answer under the reader's
+relative path in the capture directory:
+
+| Capture file | Remote command |
+|--------------|----------------|
+| `run/hsd-a55/kernel-log` | `dmesg` |
+| `run/hsd-a55/dmsetup-status` | `dmsetup status` |
+| `sys/class/watchdog/watchdog0/bootstatus` | `cat` of the same path |
+| `sys/kernel/security/lockdown` | `cat` of the same path |
+| `platform-devices` | `ls -1 /sys/bus/platform/devices/` |
+| `ele-stats-dirs` | `ls -d /sys/bus/platform/devices/*/ele_stats` |
+| `sys/bus/platform/devices/<node>/ele_stats/<counter>` | `cat` of the same path, for each node listed and each of the three counters |
+| `gpio-lines` | `gpioinfo`, else `cat /sys/kernel/debug/gpio` |
+| `kernel-config` | `gzip -dc /proc/config.gz` |
+| `run/hsd-a55/record` | `cat /run/hsd-a55/record`, present only where the detector's unit ran |
+
+Nothing is installed or written on the board, and no GPIO line is requested (`gpioinfo`
+lists names only), so the case-switch level is not captured. A node name that is not a
+plain sysfs name is skipped, never put in a command. A step that fails or prints nothing
+leaves out its file and adds a line `<file>: <why>` to `capture-missing`; the capture goes
+on, and exits 1 only when no step reached the host. The directory must be new or empty.
+`test/hsd_a55_capture_test.sh` runs it with a fake `ssh` on `PATH` against a synthetic
+board tree and proves every remote step is one of the commands above and none writes (a
+mutant with one write step must fail that check).
+
+**`make hsd-a55-capture-check HSD_A55_CAPTURE=<dir>`** (`scripts/hsd-a55-capture-check.sh`)
+builds `hsd-a55-detect` on the host from `detector_main.c`, `reader.c` and `detector.c`,
+runs it with `--root` on the capture (with `--set` for the three counters when the capture
+holds exactly one `ele_stats` group), and prints one line per item, `ok`, `FAIL` or `INFO`:
+
+| Item | ok | FAIL | INFO |
+|------|----|------|------|
+| `capture` | every step answered | | the files left out |
+| `reset-reason` | the SM slots present, with their values | a slot malformed | no reset-reason line |
+| `reset-reason-grant` | the kernel log carries the SM's lines | | none: no print, or no read grant |
+| `watchdog-bootstatus` | the value | not a decimal | no file |
+| `ele-stats-path` | the one node's `ele_stats` path | more than one group | none |
+| `ele-stats-text` | the three values | a counter malformed | counters absent |
+| `verity-and-lockdown` | targets, corrupted, lockdown mode | either malformed | either absent |
+| `case-switch-line` | a GPIO line is named `case-open` | | no names, or no such line |
+| `set-paths` | the `--set` lines for the counters | | no single group |
+| `kernel-log-size` | the size against `HSD_KERNEL_LOG_MAX` | over the bound | no log |
+| `gpio-sim` | `CONFIG_GPIO_SIM` set | | not set, or no configuration |
+| `board-record` | the board's record equals the host's with the reader's defaults | it differs (the keys are named) | no record on the board |
+
+It exits 1 when a line is `FAIL`, 2 on a usage or build error, else 0, and reaches no
+board. `test/hsd_a55_capture_check_test.sh` covers a good capture, a differing board record,
+an empty capture, malformed inputs, a kernel log at and over the bound, two `ele_stats`
+groups and the usage errors on synthetic captures.
 
 ## Open items
 
