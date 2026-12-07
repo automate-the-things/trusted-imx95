@@ -175,7 +175,14 @@ EOF
 # and each symlink with its target.
 listing() {
 	cpio -t -v <"$1/initramfs.cpio" >"$tmp/list.txt" 2>/dev/null || return 1
-	python3 -I - "$tmp/list.txt" "$2" <<'EOF'
+	# GNU cpio lists every newc member. BusyBox cpio holds back a hard link
+	# whose newc entry has no data (all but the first of a group, here) and
+	# lists it nowhere, so with any cpio but GNU those names may be missing;
+	# every other member must still be listed. The newc reader above checks
+	# every member, hard links included, on any cpio.
+	gnu=no
+	if cpio --version 2>/dev/null | grep -q 'GNU cpio'; then gnu=yes; fi
+	python3 -I - "$tmp/list.txt" "$2" "$gnu" <<'EOF'
 import stat, sys, tarfile
 lines = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip() and " blocks" not in l]
 def norm(n):
@@ -185,15 +192,24 @@ tar = tarfile.open(sys.argv[2])
 members = {norm(m.name): m for m in tar}
 kind = {tarfile.REGTYPE: stat.S_IFREG, tarfile.DIRTYPE: stat.S_IFDIR, tarfile.SYMTYPE: stat.S_IFLNK,
         tarfile.CHRTYPE: stat.S_IFCHR, tarfile.BLKTYPE: stat.S_IFBLK, tarfile.FIFOTYPE: stat.S_IFIFO}
+groups = {}
+for name, m in members.items():
+    if m.islnk() or (m.isreg() and any(o.islnk() and norm(o.linkname) == name for o in members.values())):
+        groups.setdefault(norm(m.linkname) if m.islnk() else name, []).append(name)
+optional = set()
+if sys.argv[3] != "yes":
+    for names in groups.values():
+        optional.update(sorted(names, key=lambda n: tuple(n.split("/")))[1:])
 bad = 0
-if len(lines) != len(members):
-    print(f"cpio lists {len(lines)} members, the archive holds {len(members)}")
+if not len(members) - len(optional) <= len(lines) <= len(members):
+    print(f"cpio lists {len(lines)} members, the archive holds {len(members)}"
+          f" ({len(optional)} data-less hard links may be unlisted)")
     bad = 1
 for name, m in members.items():
     src = members[norm(m.linkname)] if m.islnk() else m
     want_mode = stat.filemode(kind[src.type] | src.mode)
     tail = f" {name} -> {src.linkname}" if src.issym() else f" {name}"
-    if not any(l.startswith(want_mode) and l.endswith(tail) for l in lines):
+    if not any(l.startswith(want_mode) and l.endswith(tail) for l in lines) and name not in optional:
         print(f"cpio -t -v has no line '{want_mode} ...{tail}'")
         bad = 1
 sys.exit(bad)
