@@ -4,8 +4,9 @@ Status: issue #307 (part of #26 and #283), decided on paper and checked offline 
 Nothing here was tried on a board. The overlay source
 [`imx95-frdm-pro-case-switch.dtso`](../../platform-image/recipes-kernel/linux/files/imx95-frdm-pro-case-switch.dtso)
 is built only on request, as a second device tree (see [Building it](#building-it)); no
-build of it has been recorded yet, and the detector's reader still reads its placeholder
-path (see [the A55 detector](a55-detector.md#the-reader)).
+build of it has been recorded yet, and no board applies it. The detector's collector reads
+the line `case-open` with `gpioget` and writes its level to `/run/hsd-a55/case-switch`, the
+reader's default path (see [the A55 detector](a55-detector.md#the-command-and-the-collector)).
 
 The owner chose tamper stage 1 on 2026-11-30:
 a cover switch on a free SoC GPIO of the J15 expansion header, read by Linux on the
@@ -165,12 +166,19 @@ the overlay:
 ## What is not done
 
 - The second device tree has not been built on a build host yet, and no board has
-  booted it; the default build neither builds nor selects it.
-- How the line reaches the reader as a plain file (a sysfs or debugfs value file, or
-  a small helper writing the value to a file, since the GPIO character device is not a
-  plain file), and so the reader's path, stay the open item in
-  [the A55 detector](a55-detector.md#board-validation-still-open). The reader keeps its
-  placeholder path.
+  booted it; the default build neither builds nor selects it, and the overlay is in no
+  default `SRC_URI`. A plugin needs the base device tree's symbols to resolve
+  `&scmi_iomuxc` and `&gpio2`; the second device tree is applied at build time onto a
+  base built with symbols (see [Building it](#building-it)).
+- The line reaches the reader as a plain file through the GPIO character device:
+  `hsm-self-defence/a55/detector-collect.sh` runs
+  `gpioget --numeric --strict --by-name case-open` (libgpiod 2), an input-only read with
+  no bias and no active-low, and writes the raw level `0` or `1` to
+  `/run/hsd-a55/case-switch`; on any other answer it writes no file (see
+  [the A55 detector](a55-detector.md#the-command-and-the-collector) and
+  [the input paths](a55-input-paths.md#case-open-switch)). Host-tested with a fake
+  `gpioget`; not run on a board. Without the overlay no line carries the name, so the
+  input reads as absent. Nothing runs the collector at boot yet.
 - The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM Rev. 7 §7.1.2
   Table 32, p. 212) and stay out of scope: arming them, the J6 rework, and any fuse or
   life-cycle step are owner approval required, not planned.
