@@ -16,6 +16,9 @@
 #   boot-image.sh verify <image>
 #       nxpimage ahab verify of <image>: "verify: OK" and exit 0, or
 #       "verify: FAILED" and exit 1.
+#   boot-image.sh policy <image> <OEM SRK hash> <vendor SRK hash> <policy out>
+#       a TEST fixture (test/boot_image_sign_test.sh): the policy file of a V1,
+#       O1, O2 image, values read from it. Never the policy of a release.
 #
 # The build generates two sets of four ECDSA P-384 test SRKs in a mktemp -d
 # directory outside the clone, a vendor set for V1 (the NXP container stand-in)
