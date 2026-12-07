@@ -168,6 +168,11 @@ mkpol() {
 mkpol "$pki/sgl.policy" 0 0x0 1 1
 mkpol "$pki/revoked.policy" 1 0x2 1 1
 mkpol "$pki/p1.policy" 0 0x0 0 0
+# Zero-padded numbers, as policy-check.sh reads them: revoking index 1, and not.
+mkpol "$pki/revoked-hexpad.policy" 0x00001 0x00002 1 1
+mkpol "$pki/revoked-decpad.policy" 00001 00002 1 1
+mkpol "$pki/kept-hexpad.policy" 0x00001 0x00000 1 1
+mkpol "$pki/kept-decpad.policy" 00001 00000 1 1
 
 # Manifests: one OEM container; and the device layout V1, O1, O2.
 entry() { # <kind> <file>
@@ -265,6 +270,10 @@ acc "N11: an OEM container removed is rejected at 2.2" 1 n11 p1 p1 "$P21" "stage
 acc "N12: O1 without the Cortex-M7 image is rejected at 2.2 as contents" 1 n12 p1 p1 "$P21" "stage 2.2: REJECT contents:"
 acc "N13: O1 and O2 swapped are rejected at 2.2 as contents" 1 n13 p1 p1 "$P21" "stage 2.2: REJECT contents:"
 acc "N7: an approved key whose index the policy revokes is rejected at 2.3" 1 n7 revoked sgl "$P21" "$P22" "stage 2.3: REJECT policy: used_srk_id 1 is revoked"
+acc "N7: a zero-padded hex policy revoking the used index is rejected at 2.3" 1 n7 revoked-hexpad sgl "$P21" "$P22" "stage 2.3: REJECT policy: used_srk_id 1 is revoked"
+acc "N7: a zero-padded decimal policy revoking the used index is rejected at 2.3" 1 n7 revoked-decpad sgl "$P21" "$P22" "stage 2.3: REJECT policy: used_srk_id 1 is revoked"
+acc "N7: a zero-padded hex policy not revoking the used index passes 2.3" 0 n7 kept-hexpad sgl "$P21" "$P22" "$P23" "accept: OK"
+acc "N7: a zero-padded decimal policy not revoking the used index passes 2.3" 0 n7 kept-decpad sgl "$P21" "$P22" "$P23" "accept: OK"
 acc "N8: fuse_version below the floor is rejected at 2.3" 1 n8 sgl sgl "$P21" "$P22" "stage 2.3: REJECT policy:" "fuse_version MISMATCH"
 acc "N9: a revoke mask other than the policy's is rejected at 2.3" 1 n9 sgl sgl "$P21" "$P22" "stage 2.3: REJECT policy:" "srk_revoke_mask MISMATCH"
 

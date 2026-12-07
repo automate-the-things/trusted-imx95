@@ -21,6 +21,9 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
+# num <text> <max>: policy-check.sh's policy number parser.
+# shellcheck source=scripts/ahab/policy-num.sh
+. "$here/policy-num.sh"
 FAMILY=mimx9596
 REVISION=b0
 
@@ -199,9 +202,10 @@ stage22() {
 	echo "stage 2.2: PASS"
 }
 
-# polval <key>: the value of <key> in the policy file (already validated by
-# policy-check.sh), as a decimal number; empty when the key is absent.
-polval() {
+# polval <key> <max>: the value of <key> in the policy file as a decimal
+# number, read with policy-check.sh's own parser (num); fails when the key is
+# absent or the value is not a number in 0..<max>.
+polval() { # <key> <max>
 	local line k v
 	while IFS= read -r line || [ -n "$line" ]; do
 		line=${line%$'\r'}
@@ -213,13 +217,10 @@ polval() {
 		v=${line#*=}
 		v=${v#"${v%%[![:space:]]*}"}
 		v=${v%"${v##*[![:space:]]}"}
-		if [[ "$v" =~ ^0[xX]([0-9a-fA-F]{1,4})$ ]]; then
-			echo $((16#${BASH_REMATCH[1]}))
-		elif [[ "$v" =~ ^[0-9]{1,5}$ ]]; then
-			echo $((10#$v))
-		fi
-		return 0
+		num "$v" "$2"
+		return
 	done <"$policy"
+	return 1
 }
 
 stage23() {
@@ -230,9 +231,12 @@ stage23() {
 	# policy's, or policy-check.sh reports a used_srk_id mismatch below) must
 	# not be revoked by the mask the policy approves for its role.
 	for pre in "" NXP_; do
-		id=$(polval "${pre}USED_SRK_ID")
-		mask=$(polval "${pre}SRK_REVOKE_MASK")
-		{ [ -n "$id" ] && [ -n "$mask" ]; } || continue
+		# policy-check.sh accepted both values (compared above), so a value
+		# its own parser cannot read here is an error, never a skipped check.
+		if ! id=$(polval "${pre}USED_SRK_ID" 3) || ! mask=$(polval "${pre}SRK_REVOKE_MASK" 15); then
+			printf '%s\n' "cannot read ${pre}USED_SRK_ID or ${pre}SRK_REVOKE_MASK from $policy" >"$work/policy.ev"
+			reject 2.3 policy "${pre}USED_SRK_ID or ${pre}SRK_REVOKE_MASK cannot be read for the revocation check" "$work/policy.ev"
+		fi
 		if [ $(((mask >> id) & 1)) = 1 ]; then
 			why+="${why:+; }${pre,,}used_srk_id $id is revoked by the policy's ${pre}SRK_REVOKE_MASK $(printf '0x%x' "$mask")"
 		fi
