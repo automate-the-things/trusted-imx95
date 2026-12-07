@@ -215,6 +215,34 @@ directory, and checks the passing and each failing case.
 
 The real policy file is a reviewed file kept apart from the build that produces the image, and its absence fails the check (provisional, pending the owner's approval of where the real policy file lives). SPEC and the test plan stay the owner's.
 
+## Acceptance
+
+```sh
+scripts/ahab/accept.sh [--stage <2.1|2.2|2.3>] <image> <policy file> [<manifest>]
+```
+
+`make ahab-accept-test` (`test/ahab_accept_test.sh`) runs it on every fixture of the
+[negative-fixture matrix](architecture.md#negative-fixtures), built from the test PKI at run time.
+Acceptance is the three host stages of [architecture.md](architecture.md), run in order and stopped
+at the first rejection:
+
+| Stage | Checks | Rejects |
+|---|---|---|
+| 2.1 | `nxpimage ahab verify` (structure, payload digests, each signature against the SRK table inside the image), and every container signed: an unsigned container passes `verify` and is refused here | N1 (unsigned, `signature`), N3 (payload changed, `digest`), N4 and N5 (`signature`) |
+| 2.2 | the trust anchor: each container against the anchor of its role (the OEM SRK table hash of the policy, the vendor container's pin) and each OEM container's image entries against the manifest (`policy-check.sh`) | N2 and N10 (`anchor`), N11, N12 (O1 without the Cortex-M7 image) and N13 (`contents`) |
+| 2.3 | revocation and both version floors (`used_srk_id`, `srk_revoke_mask`, `fuse_version`, `sw_version` from `policy-check.sh`), and the used SRK index not revoked by the policy's own mask | N7, N8 and N9 (`policy`) |
+
+Each stage prints one line, `stage 2.x: PASS` or `stage 2.x: REJECT <class>: <reason>`, the class one
+of `structure`, `digest`, `signature`, `anchor`, `contents` or `policy`, so a rejection names its stage
+and why; the evidence it rests on goes to standard error. Only when all three pass does the run end
+with `accept: OK` (exit 0). A rejection exits 1; a usage error or a missing image, policy file or
+manifest exits 2 before any stage runs. N6 and P1 are accepted.
+
+`--stage <id>` runs one stage alone, for diagnosis. It prints no `accept:` verdict, and its exit 0
+is not acceptance: a stage alone leaves the other stages' checks undone (an image whose anchor fails
+passes `--stage 2.3`). Only a run of all three stages accepts an image. Like the policy check, the
+script touches no board, fuse or key.
+
 ## Tamper matrix
 
 ```sh
