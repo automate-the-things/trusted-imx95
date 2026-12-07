@@ -39,7 +39,9 @@ What the script does, in order:
    `SM_CROSS_COMPILE` set to the pinned toolchain and `SOURCE_DATE_EPOCH` set to the commit's time. After each tree
    builds, runs [`scripts/sm-monitor-check.py`](../../scripts/sm-monitor-check.py) `--lock <lock> --tree <tree>`
    and stops on any exit but 0: the tree's map, ELF and image must carry the lock's `sm_monitor_mode`
-   ([monitor-check.md](monitor-check.md)).
+   ([monitor-check.md](monitor-check.md)). Before `make`, after the power-domain map check, runs
+   [`scripts/sm-fault-posture-check.py`](../../scripts/sm-fault-posture-check.py) `--strict --lock <lock> <patched cfg>`
+   and stops on any exit but 0: every fault posture item must be closed ([fault-posture.md](fault-posture.md)).
 5. Writes `m33_image.bin`, `SHA256SUMS` and `sm-manifest.txt` (every pin, both builds' digests, `monitor_mode=<n>`
    and `monitor_check=PASS`, the verdict) to
    `out/system-manager/` (gitignored), and fails unless the two images are byte-identical.
@@ -337,8 +339,8 @@ faults are then OPEN again in the posture check.
   Manager builds with it, and the output has a non-empty `m33_image.bin` and manifest and a linked ARM ELF. The
   check does not run the image on a board or verify its behaviour. It does cover reproducibility:
   `scripts/sm-toolchain-check.sh` runs `make system-manager` (line 12), whose `scripts/sm-build.sh` builds two
-  clean trees (`h1=$(build 1)` at line 233, `h2=$(build 2)` at line 235) and, when their `m33_image.bin` hashes
-  differ, sets `reproducible=no` (line 238), records it in the manifest (line 251) and fails with `die "not reproducible"` (line 254). The base image does not need to change (#14).
+  clean trees (`h1=$(build 1)` at line 238, `h2=$(build 2)` at line 240) and, when their `m33_image.bin` hashes
+  differ, sets `reproducible=no` (line 243), records it in the manifest (line 256) and fails with `die "not reproducible"` (line 259). The base image does not need to change (#14).
   Where to check: the runs are on this project's GitHub Actions page (github.com, Actions tab), by the run IDs
   above; the job log shows the `sm-toolchain-check` step.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,

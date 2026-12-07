@@ -211,7 +211,8 @@ fixture "$TMP_ROOT/good" "$TMP_ROOT/good.cfg"
 run make -s -C "$TMP_ROOT/good" system-manager
 check "make system-manager: the patched M7 block equals the committed allowlist" 0 \
 	"grants: OK ($n lines)" "pd-map: OK (23 slices, owners checked against fakepro.cfg and 2 grants files)" "reproducible, m33_image.bin" \
-	"sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt"
+	"sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt" \
+	"SUMMARY sm-fault-posture: 11 closed, 0 open, 0 unknown"
 expect "make system-manager: the image is in out/system-manager" \
 	test -s "$TMP_ROOT/good/out/system-manager/m33_image.bin"
 expect "make system-manager: the build proved the lock's monitor mode" \

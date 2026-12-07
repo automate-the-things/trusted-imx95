@@ -2,7 +2,7 @@
 
 Row: `system-manager-config` ([SPEC](../SPEC.md)). Issue #358.
 
-Status: measured, report only. This page reads the System Manager (SM)
+Status: measured; the check gates the build. This page reads the System Manager (SM)
 board configuration this repository builds and sets each fault reaction,
 watchdog owner and safety type beside the closing values
 that `scripts/sm-fault-posture-check.py` holds as the
@@ -11,7 +11,9 @@ the owner questions: questions 241 to 247 in [owner-questions.md](../owner-quest
 built, flashed or run on a board.
 
 The checker is `scripts/sm-fault-posture-check.py` (python3, stdlib only,
-offline); its tests are `test/sm_fault_posture_check_test.sh`.
+offline); its tests are `test/sm_fault_posture_check_test.sh`. It gates the build:
+`scripts/sm-build.sh` runs it as `--strict --lock <lock> <patched cfg>` on each tree, after the power-domain map
+check and before `make`, and any exit but 0 stops the build ([build.md](build.md) section 1).
 
 ## 1. What was read
 
@@ -203,16 +205,7 @@ before this check.
 - The checker reports no UNKNOWN item on the patched file; none is open
   for that reason.
 
-## 7. Link to add later
-
-This page is not linked from [architecture.md](architecture.md) or from
-[build.md](build.md) section 6; build.md section 7d (the NoC fault delta)
-links it. The line that belongs at the end of build.md
-section 6 (the M7 fault reactions delta), in a later change:
-
-    The patched file's reactions, watchdog owners and safety types, fault by fault against [architecture.md](architecture.md) (Fault reactions): [fault-posture.md](fault-posture.md).
-
-## 8. Related checks
+## 7. Related checks
 
 - [recipe-pins.md](recipe-pins.md): the image's System Manager recipe against `sm.lock`.
 - [monitor-check.md](monitor-check.md): whether an SM build carries the debug monitor its lock names.
