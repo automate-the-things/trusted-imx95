@@ -30,16 +30,18 @@ the output and that the clone is unchanged), in a `mktemp -d` directory outside 
 5. Runs `scripts/ahab/enclave-double.py` (the `cryptography` package only, no SPSDK import). It is given only its own
    private key, the message, the OEM public key, the blob and the SHA-256 of the expected key. It checks the message's
    algorithm and salt flags, checks the peer public key digest against the OEM public key before any derivation,
-   derives the master key (P-256 ECDH, then HKDF-SHA256), the wrapping and CMAC keys, checks the blob's CMAC, unwraps
+   checks that the blob's last two items carry the wrapped-key and signature tags, derives the master key (P-256 ECDH,
+   then HKDF-SHA256), the wrapping and CMAC keys, checks the blob's CMAC, unwraps
    the key (RFC 3394) and compares its SHA-256. It prints no key.
 
-Four wrong inputs must each be refused:
+Five wrong inputs must each be refused:
 
 | Wrong input | Refused at |
 | --- | --- |
 | A foreign key in the double's place | the CMAC check |
 | A mismatched OEM public key | the digest check, before any derivation |
 | A blob under the made-up master key | the CMAC check |
+| The good blob with its signature item's tag changed | the tag check, before any derivation |
 | One flipped byte of the signed message | step 3, the signature check |
 
 The P-256 ECDH the double uses is checked against the published vector of RFC 5903 section 8.1 in
