@@ -8,7 +8,7 @@ set -uo pipefail
 
 CHECK="$ROOT/scripts/sm-monitor-check.py"
 T=$TMP_ROOT
-INFO_LINE='INFO mode-agreement: monitor present (M=2); architecture.md leaves M=0 for production open, owner question 260'
+INFO_LINE='INFO mode-agreement: monitor present (M=2); the product image takes M=0 (docs/plans/379.md Q2); a build with the monitor is a development build'
 
 # mkelf <out> <class 32|64> [symbol...]: an ELF with one .symtab and its
 # .strtab, each symbol defined (section 1) as a global function.
