@@ -23,11 +23,17 @@
 # state=unreadable, in the host's record or the board's, is a FAIL.
 #
 # board-record: the board's record was written when its unit ran, from the
-# kernel log of that moment; the log captured later is longer. The record has
-# no field for the log's length, so the compare is exact on every field but
-# the reset-reason slots (sm.<slot>.*), and a slot may differ only as a longer
-# log makes it differ: the board's slot absent (a line printed later), or
-# present where the host's is malformed (a later line, or the bound).
+# unit's own snapshots in /run/hsd-a55/; the fresh kernel log of the capture
+# may have grown or wrapped since, and the capture holds no case-switch level
+# of its own. So board-record judges a second host record, with the reader's
+# defaults but for the kernel log, dmsetup status and case switch, which are
+# the unit's snapshots (unit/run/hsd-a55/<name>, by --set), and compares it
+# with the board's exactly, field for field: any difference is a FAIL. A
+# snapshot the board said is absent is read as absent, as the board's
+# detector read it (the line names it). A snapshot that could not be read (a
+# fault, not in the manifest, captured without its file, absent with a file)
+# is "FAIL board-record: could not read <item> (<why>)", never INFO or ok.
+# Every other check reads the fresh capture.
 #
 #   HSD_A55_CAPTURE  the capture directory (required)
 #   CC               the C compiler (default cc)
@@ -112,7 +118,8 @@ fi
 # The items the capture must account for: the fixed ones, and the counters of
 # every node its ele-stats-dirs names or its tree holds.
 EXPECTED=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
-	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record)
+	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record
+	unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch)
 cnodes=("${nodes[@]+"${nodes[@]}"}")
 if [ "${M[ele-stats-dirs]-}" = captured ] && [ -f "$cap/ele-stats-dirs" ]; then
 	while IFS= read -r d; do
@@ -289,9 +296,9 @@ fi
 
 # set-paths: the --set lines a boot unit would give hsd-a55-detect.
 if [ "${#nodes[@]}" -eq 1 ]; then
-	say ok set-paths "${sets[*]}; case-switch not captured (no line is requested)"
+	say ok set-paths "${sets[*]}; case-switch only as the unit's snapshot (no line is requested)"
 else
-	gate set-paths "no single ele_stats group; case-switch not captured (no line is requested)" ele-stats-dirs
+	gate set-paths "no single ele_stats group; case-switch only as the unit's snapshot (no line is requested)" ele-stats-dirs
 fi
 
 # kernel-log-size: the captured log against HSD_KERNEL_LOG_MAX.
@@ -356,47 +363,39 @@ if [ -f "$cap/run/hsd-a55/record" ]; then
 	[ -z "$u" ] || say FAIL board-read "the board's detector could not read:$u"
 fi
 
-# board-record: the board's own record against the host's, reader defaults.
+# board-record: the board's own record against the host's record of the
+# unit's snapshots (the other inputs as captured, reader defaults), exactly.
 if ! [ -f "$cap/run/hsd-a55/record" ]; then
 	gate board-record "no record on the board (the detector's unit did not run)" run/hsd-a55/record
-elif cmp -s "$cap/run/hsd-a55/record" "$work/record-default"; then
-	say ok board-record "the board's record equals the host's"
 else
-	declare -A B=() H=()
-	while IFS='=' read -r k v; do B[$k]=$v; done <"$cap/run/hsd-a55/record"
-	while IFS='=' read -r k v; do H[$k]=$v; done <"$work/record-default"
-	diffs=
-	for k in "${!H[@]}" "${!B[@]}"; do
-		if [ "${H[$k]-<none>}" != "${B[$k]-<none>}" ] && [[ " $diffs " != *" $k "* ]]; then diffs+=" $k"; fi
-	done
-	# grown SLOT: 0 when the board's reset-reason SLOT differs from the
-	# host's only as a longer kernel log makes it differ.
-	grown() {
-		local s=$1 bs=${B[sm.$1.state]-} hs=${H[sm.$1.state]-} f
-		[ "${B[sm.$s.trust]-b}" = "${H[sm.$s.trust]-h}" ] || return 1
-		case $bs/$hs in
-		absent/*)
-			for f in reason origin errid; do [ -z "${B[sm.$s.$f]+set}" ] || return 1; done
-			return 0
-			;;
-		present/malformed) return 0 ;;
-		esac
-		return 1
-	}
-	left='' later=''
-	for k in $diffs; do
-		if [[ $k =~ ^sm\.([a-z_]+)\. ]] && grown "${BASH_REMATCH[1]}"; then
-			[[ " $later " == *" sm.${BASH_REMATCH[1]} "* ]] || later+=" sm.${BASH_REMATCH[1]}"
-		else
-			left+=" $k"
+	usets=() unr='' uabs=''
+	for n in kernel-log dmsetup-status case-switch; do
+		if w=$(unread "unit/run/hsd-a55/$n"); then
+			unr="unit/run/hsd-a55/$n ($w)"
+			break
 		fi
+		[ "${M[unit/run/hsd-a55/$n]}" != absent ] || uabs+=" $n"
+		usets+=(--set "$n=unit/run/hsd-a55/$n")
 	done
-	if [ -z "$diffs" ]; then
-		say FAIL board-record "differs from the host's record at: (line layout)"
-	elif [ -n "$left" ]; then
-		say FAIL board-record "differs from the host's record at:$left"
+	if [ -n "$unr" ]; then
+		say FAIL board-record "could not read $unr"
 	else
-		say ok board-record "the board's record equals the host's but for$later, which the kernel log captured after the unit ran sets"
+		detect "$work/record-unit" "${usets[@]}"
+		u=$(unreadable_fields "$work/record-unit")
+		if [ "${DRC[$work/record-unit]}" -ne 0 ] || [ -n "$u" ]; then
+			say FAIL board-record "hsd-a55-detect exited ${DRC[$work/record-unit]} on the unit's snapshots, unreadable:${u:- (none)} (inputs:$(fault_inputs "$work/record-unit.err"))"
+		elif cmp -s "$cap/run/hsd-a55/record" "$work/record-unit"; then
+			say ok board-record "the board's record equals the host's from the unit's snapshots${uabs:+ (absent on the board:$uabs)}"
+		else
+			declare -A B=() H=()
+			while IFS='=' read -r k v; do B[$k]=$v; done <"$cap/run/hsd-a55/record"
+			while IFS='=' read -r k v; do H[$k]=$v; done <"$work/record-unit"
+			diffs=
+			for k in "${!H[@]}" "${!B[@]}"; do
+				if [ "${H[$k]-<none>}" != "${B[$k]-<none>}" ] && [[ " $diffs " != *" $k "* ]]; then diffs+=" $k"; fi
+			done
+			say FAIL board-record "differs from the host's record at:${diffs:- (line layout)}"
+		fi
 	fi
 fi
 
