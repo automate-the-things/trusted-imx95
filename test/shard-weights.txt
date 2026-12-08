@@ -11,6 +11,7 @@
 217 test/code_review_vendor_test.sh
 162 test/ahab_accept_test.sh spsdk
 133 test/boot_image_test.sh spsdk
+308 test/boot_image_sign_test.sh spsdk
 100 test/no_lifecycle?close_test.sh
 93 test/sm_build_test.sh
 71 test/code_review_workflow_test.sh
