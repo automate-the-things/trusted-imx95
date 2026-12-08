@@ -8,8 +8,8 @@ the input reader `hsm-self-defence/a55/reader.{c,h}` are tested by `reader_test.
 record to a file, and the snapshot collector `detector-collect.sh` takes the inputs; they
 are tested by `test/hsd_a55_detect_test.sh` and `test/hsd_a55_collect_test.sh` (see
 [The command and the collector](#the-command-and-the-collector)).
-The parser takes `circuit_breaker_state` as the word the kernel prints, `open` or `closed`
-(record format version 3).
+The detector takes `circuit_breaker_state` as the word the kernel prints, `open` or
+`closed` (record format version 3 and later).
 This note wins over the code if they disagree.
 
 The design is the [A55 self-defence design note](a55-self-defence-design.md): the A55 is
@@ -311,7 +311,7 @@ bytes; a smaller buffer gets an empty string and `-1`, never a cut record.
 | Key | Value |
 |-----|-------|
 | `case_switch.level` | `0` or `1`: the raw line level of the case-open switch, not "open" or "closed" |
-| `detector.version` | `4` (version 1 had no `case_switch.*` keys; version 2 printed `ele.circuit_breaker_state.value` as a decimal; version 3 had no `unreadable` state and wrote a reader fault as `absent`) |
+| `detector.version` | `4` (records of version 1 carry no `case_switch.*` keys; records of version 2 carry `ele.circuit_breaker_state.value` as a decimal; records of version 3 carry no `unreadable` state, and a reader fault in them reads `absent`) |
 | `ele.<counter>.state`, `ele.<counter>.trust`, `ele.<counter>.value` | per counter: `circuit_breaker_state` (value `open` or `closed`), `recovery_count` and `timeout_count` (value decimal) |
 | `lockdown.mode` | `none`, `integrity` or `confidentiality` |
 | `sm.<slot>.errid`, `sm.<slot>.origin`, `sm.<slot>.reason` | per slot: `lm_boot`, `lm_shutdown`, `sys_boot`, `sys_shutdown` |
@@ -569,8 +569,8 @@ must fail it.
 of the host test, and installs it with the collector (as `hsd-a55-collect`) and the unit
 `trusted-imx95-hsd-a55.service`. Its sources are this repository's files, each named by its
 full path; it depends at run time on `libgpiod-tools` for `gpioget`. It is opt-in: no image
-names it, and a builder adds `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-hsd-a55"` (installing
-it by default is plan 26 open question 4). The unit is a oneshot, early at boot, with
+names it, and a builder adds `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-hsd-a55"` (whether to
+install it by default is open). The unit is a oneshot, early at boot, with
 `RuntimeDirectory=hsd-a55`: it runs the collector into `/run/hsd-a55`, where a collector
 then `hsd-a55-detect --out /run/hsd-a55/record`. The collector's `ExecStart=` has no `-`
 prefix: a collector fault (exit 1, an input it could not read) fails the unit, the
@@ -582,8 +582,7 @@ oneshot does: a failing or empty `dmesg` and an empty `dmsetup` fail the unit at
 collector line, a `-` on that line fails the test, and a missing case-open line still
 writes the record. Not yet
 checked: a parse or build of the recipe on a build host (`make platform-image-parse`), the
-packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on the board
-(plan 26, step B4).
+packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on the board.
 
 ## Open items
 

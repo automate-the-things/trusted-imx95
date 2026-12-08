@@ -196,10 +196,11 @@ Status: **confirmed from source**
 
 ## What changes in the reader
 
-These are the default paths the facts support replacing. Only the case-open switch's
-has been replaced; the others are unchanged. The parser takes `circuit_breaker_state` as the word `open` or
-`closed` and records it as that word (record format version 3); any other text, a number
-included, is `malformed`.
+These are the default paths the facts support replacing. The reader uses the
+replacement for the case-open switch only; the others are the defaults as written. One
+format follows from these facts: the parser takes `circuit_breaker_state` as the word
+`open` or `closed` and records it as that word (record format version 3 and later); any
+other text, a number included, is `malformed`.
 
 - ELE counters: the placeholder directory can be replaced by
   `sys/bus/platform/devices/secure-enclave-0/ele_stats/<counter>`, once the board
