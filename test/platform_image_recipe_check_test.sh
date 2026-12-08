@@ -12,14 +12,16 @@ SUM=platform-image-recipe-check
 
 # fresh <name>: a copy of the layer (and of scripts/device-lifecycle, which the
 # collector recipe takes its script from, and of secure-key-handling/client,
-# which the ele_client recipe takes its sources from) under $TMP_ROOT/<name>;
+# which the ele_client recipe takes its sources from, and of hsm-self-defence/a55,
+# which the hsd-a55 recipe takes its sources from) under $TMP_ROOT/<name>;
 # prints the layer's path.
 fresh() {
 	local d=$TMP_ROOT/$1
-	mkdir -p "$d/scripts" "$d/secure-key-handling"
+	mkdir -p "$d/scripts" "$d/secure-key-handling" "$d/hsm-self-defence"
 	cp -R "$ROOT/platform-image" "$d/"
 	cp -R "$ROOT/scripts/device-lifecycle" "$d/scripts/"
 	cp -R "$ROOT/secure-key-handling/client" "$d/secure-key-handling/"
+	cp -R "$ROOT/hsm-self-defence/a55" "$d/hsm-self-defence/"
 	printf '%s\n' "$d/platform-image"
 }
 

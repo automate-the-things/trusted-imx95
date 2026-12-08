@@ -393,13 +393,22 @@ fi
 [ "$mode" = collect ] || exit 0
 
 mkdir -p "$dir"
-: >"$dir/inputs.txt"
 # copied: the files this run wrote, removed with inputs.txt if a copy
-# fails its pin, so a refused collection leaves nothing behind.
+# fails its pin or any step fails (a cp on a full disk, an unreadable
+# source, a signal), so a refused collection leaves nothing behind.
 copied=()
+remove_collected() {
+	rm -f -- ${copied[@]+"${copied[@]}"} "$dir/inputs.txt"
+}
+# The trap is set before inputs.txt is written and cleared on success.
+trap remove_collected EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+: >"$dir/inputs.txt"
 # refuse_copy <message>: remove what this run wrote, then die.
 refuse_copy() {
-	rm -f -- ${copied[@]+"${copied[@]}"} "$dir/inputs.txt"
+	remove_collected
 	die "$1"
 }
 for i in "${!keys[@]}"; do
@@ -432,4 +441,5 @@ for i in "${!keys[@]}"; do
 		echo "boot-image-inputs: $label: STAND-IN payload (no input file)" >&2
 	fi
 done
+trap - EXIT HUP INT TERM
 echo "boot-image-inputs: collected into $dir"

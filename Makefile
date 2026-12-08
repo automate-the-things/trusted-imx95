@@ -606,6 +606,18 @@ ima-capture: ## Capture a booted image's IMA state over ssh (IMA_TARGET_HOST=...
 	@[ -n "$${IMA_TARGET_HOST:-}" ] && [ -n "$${IMA_CAPTURE:-}" ] || { echo "ima-capture: set IMA_TARGET_HOST=<ssh destination> and IMA_CAPTURE=<dir>"; exit 2; }
 	@scripts/ima-capture.sh
 
+# HSD_A55_TARGET_HOST, HSD_A55_TARGET_SSH_OPTS and HSD_A55_CAPTURE reach the scripts through the environment, never
+# expanded into their shell source.
+export HSD_A55_TARGET_HOST HSD_A55_TARGET_SSH_OPTS HSD_A55_CAPTURE
+
+hsd-a55-capture: ## Capture a booted image's A55 detector inputs over ssh, read-only (HSD_A55_TARGET_HOST=..., required, root; HSD_A55_CAPTURE=<new dir>; HSD_A55_TARGET_SSH_OPTS optional); judge with hsd-a55-capture-check
+	@[ -n "$${HSD_A55_TARGET_HOST:-}" ] && [ -n "$${HSD_A55_CAPTURE:-}" ] || { echo "hsd-a55-capture: set HSD_A55_TARGET_HOST=<ssh destination> and HSD_A55_CAPTURE=<dir>"; exit 2; }
+	@scripts/hsd-a55-capture.sh
+
+hsd-a55-capture-check: ## Check a capture of the A55 detector inputs (HSD_A55_CAPTURE=<dir>): builds hsd-a55-detect on the host, runs it on the capture, one ok/FAIL/INFO line per board validation item of a55-detector.md; host-side, no board
+	@[ -n "$${HSD_A55_CAPTURE:-}" ] || { echo "hsd-a55-capture-check: set HSD_A55_CAPTURE=<dir>"; exit 2; }
+	@bash scripts/hsd-a55-capture-check.sh
+
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh
 

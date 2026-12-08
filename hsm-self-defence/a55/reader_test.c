@@ -97,7 +97,7 @@ static const char golden_full[] =
 	"case_switch.level=1\n"
 	"case_switch.state=present\n"
 	"case_switch.trust=a55-self-reported\n"
-	"detector.version=3\n"
+	"detector.version=4\n"
 	"ele.circuit_breaker_state.state=present\n"
 	"ele.circuit_breaker_state.trust=a55-self-reported\n"
 	"ele.circuit_breaker_state.value=closed\n"
@@ -138,7 +138,7 @@ static const char golden_full[] =
 static const char golden_absent[] =
 	"case_switch.state=absent\n"
 	"case_switch.trust=a55-self-reported\n"
-	"detector.version=3\n"
+	"detector.version=4\n"
 	"ele.circuit_breaker_state.state=absent\n"
 	"ele.circuit_breaker_state.trust=a55-self-reported\n"
 	"ele.recovery_count.state=absent\n"
@@ -209,6 +209,36 @@ static void test_present_and_e2e(void)
 	      "fake tree -> reader -> detector -> golden record");
 }
 
+/* Reads *c, runs the detector and marks the faults: the record text the
+ * detector command writes. Returns hsd_read_inputs()'s result. */
+static int marked(const struct hsd_reader_config *c, char *text, size_t cap)
+{
+	struct hsd_inputs in;
+	struct hsd_record r;
+	int n;
+
+	memset(&in, 0x5a, sizeof(in));
+	n = hsd_read_inputs(c, &in, &B);
+	hsd_detect(&in, &r);
+	hsd_reader_mark_faults(&B, &r);
+	if (hsd_record_format(&r, text, cap) < 0)
+		return -2;
+	return n;
+}
+
+/* The number of lines of text that end in "=unreadable". */
+static int unreadable_lines(const char *text)
+{
+	const char *p = text;
+	int n = 0;
+
+	while ((p = strstr(p, "=unreadable\n")) != NULL) {
+		n++;
+		p++;
+	}
+	return n;
+}
+
 static void test_absent(void)
 {
 	struct hsd_reader_config c = tree_cfg();
@@ -232,6 +262,9 @@ static void test_absent(void)
 	CHECK(hsd_record_format(&r, text, sizeof(text)) > 0 &&
 		      strcmp(text, golden_absent) == 0,
 	      "missing tree -> all-absent golden record");
+	CHECK(marked(&c, text, sizeof(text)) == 0 &&
+		      strcmp(text, golden_absent) == 0,
+	      "missing is absent, not a fault: marking changes nothing");
 
 	/* The defaults under an empty-ish tree: relative, and all missing. */
 	{
@@ -250,10 +283,32 @@ static void test_absent(void)
 	}
 }
 
+/* A file that cannot be opened or read is a fault, never absent: the read
+ * returns -1 and the record marks the input's fields unreadable. */
 static void test_unreadable(void)
 {
 	struct hsd_reader_config c = tree_cfg();
 	struct hsd_inputs in;
+	char text[HSD_RECORD_TEXT_MAX];
+	char longname[300];
+
+	/* An open that fails with neither ENOENT nor ENOTDIR (here
+	 * ENAMETOOLONG: runs as root too). */
+	memset(longname, 'n', sizeof(longname) - 1u);
+	longname[sizeof(longname) - 1u] = '\0';
+	c.watchdog_bootstatus = longname;
+	memset(&in, 0x5a, sizeof(in));
+	CHECK(hsd_read_inputs(&c, &in, &B) == -1, "an open error: -1");
+	CHECK(B.status[HSD_IN_WATCHDOG_BOOTSTATUS] == HSD_READ_UNREADABLE &&
+		      in.watchdog_bootstatus.text == NULL,
+	      "an open error is unreadable, no text");
+	CHECK(B.status[HSD_IN_LOCKDOWN] == HSD_READ_OK, "others still read");
+	CHECK(marked(&c, text, sizeof(text)) == -1 &&
+		      strstr(text, "watchdog.state=unreadable\n") != NULL &&
+		      strstr(text, "watchdog.state=absent") == NULL &&
+		      unreadable_lines(text) == 1 &&
+		      strstr(text, "lockdown.state=present\n") != NULL,
+	      "an open error: the record says unreadable, not absent");
 
 	if (geteuid() == 0) {
 		printf("SKIP unreadable file (chmod 000): running as root, "
@@ -263,12 +318,89 @@ static void test_unreadable(void)
 	puts_("sys/wd/unreadable", "7\n");
 	CHECK(chmod(at("sys/wd/unreadable"), 0) == 0, "chmod 000");
 	c.watchdog_bootstatus = "sys/wd/unreadable";
-	CHECK(hsd_read_inputs(&c, &in, &B) == HSD_IN_COUNT - 1, "one not read");
+	CHECK(hsd_read_inputs(&c, &in, &B) == -1, "a mode-000 file: -1");
 	CHECK(B.status[HSD_IN_WATCHDOG_BOOTSTATUS] == HSD_READ_UNREADABLE &&
 		      in.watchdog_bootstatus.text == NULL,
-	      "unreadable file is absent");
-	CHECK(B.status[HSD_IN_LOCKDOWN] == HSD_READ_OK, "others still read");
+	      "a mode-000 file is unreadable");
+	CHECK(marked(&c, text, sizeof(text)) == -1 &&
+		      strstr(text, "watchdog.state=unreadable\n") != NULL,
+	      "a mode-000 file: the record says unreadable");
 	CHECK(chmod(at("sys/wd/unreadable"), 0600) == 0, "chmod back");
+}
+
+/* Only ok and missing are not faults; each fault status marks exactly its
+ * input's record fields unreadable. */
+static void test_fault_map(void)
+{
+	static const struct {
+		enum hsd_reader_input in;
+		const char *keys[4];
+	} map[] = {
+		{HSD_IN_KERNEL_LOG,
+		 {"sm.lm_boot.state", "sm.lm_shutdown.state", "sm.sys_boot.state",
+		  "sm.sys_shutdown.state"}},
+		{HSD_IN_WATCHDOG_BOOTSTATUS, {"watchdog.state"}},
+		{HSD_IN_ELE_TIMEOUT_COUNT, {"ele.timeout_count.state"}},
+		{HSD_IN_ELE_RECOVERY_COUNT, {"ele.recovery_count.state"}},
+		{HSD_IN_ELE_CIRCUIT_BREAKER_STATE, {"ele.circuit_breaker_state.state"}},
+		{HSD_IN_DMSETUP_STATUS, {"verity.state"}},
+		{HSD_IN_LOCKDOWN, {"lockdown.state"}},
+		{HSD_IN_CASE_SWITCH, {"case_switch.state"}},
+	};
+	static const enum hsd_read_status faults[] = {
+		HSD_READ_UNREADABLE, HSD_READ_SYMLINK, HSD_READ_NOT_REGULAR,
+		HSD_READ_BAD_PATH, HSD_READ_NO_ROOT,
+	};
+	struct hsd_inputs none;
+	struct hsd_record r;
+	char text[HSD_RECORD_TEXT_MAX], want[64], what[96];
+	size_t i, j, f;
+	int nkeys;
+
+	CHECK(!hsd_read_status_fault(HSD_READ_OK), "ok is not a fault");
+	CHECK(!hsd_read_status_fault(HSD_READ_MISSING), "missing is not a fault");
+	for (f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
+		snprintf(what, sizeof(what), "%s is a fault",
+			 hsd_read_status_name(faults[f]));
+		CHECK(hsd_read_status_fault(faults[f]), what);
+	}
+
+	memset(&none, 0, sizeof(none));
+	CHECK(sizeof(map) / sizeof(map[0]) == HSD_IN_COUNT, "every input mapped");
+	for (i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+		for (f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
+			for (j = 0; j < HSD_IN_COUNT; j++)
+				B.status[j] = HSD_READ_OK;
+			B.status[map[i].in] = faults[f];
+			hsd_detect(&none, &r);
+			hsd_reader_mark_faults(&B, &r);
+			CHECK(hsd_record_format(&r, text, sizeof(text)) > 0,
+			      "formatted");
+			nkeys = 0;
+			for (j = 0; j < 4 && map[i].keys[j] != NULL; j++) {
+				nkeys++;
+				snprintf(want, sizeof(want), "%s=unreadable\n",
+					 map[i].keys[j]);
+				snprintf(what, sizeof(what), "%s %s -> %s",
+					 hsd_reader_input_name(map[i].in),
+					 hsd_read_status_name(faults[f]), want);
+				CHECK(strstr(text, want) != NULL, what);
+			}
+			snprintf(what, sizeof(what), "%s %s: no other field marked",
+				 hsd_reader_input_name(map[i].in),
+				 hsd_read_status_name(faults[f]));
+			CHECK(unreadable_lines(text) == nkeys, what);
+		}
+		/* Missing stays absent. */
+		B.status[map[i].in] = HSD_READ_MISSING;
+		hsd_detect(&none, &r);
+		hsd_reader_mark_faults(&B, &r);
+		CHECK(hsd_record_format(&r, text, sizeof(text)) > 0 &&
+			      strcmp(text, golden_absent) == 0,
+		      "missing: the all-absent golden record");
+	}
+	CHECK(strcmp(hsd_state_name(HSD_UNREADABLE), "unreadable") == 0,
+	      "state name unreadable");
 }
 
 static void test_overlong(void)
@@ -398,22 +530,33 @@ static void test_refused(void)
 	};
 	struct hsd_reader_config c = tree_cfg();
 	struct hsd_inputs in;
+	char text[HSD_RECORD_TEXT_MAX];
 	size_t i;
 
-	/* A symlink as the last component is refused, even to a good file. */
+	/* A symlink as the last component is refused, even to a good file:
+	 * every refusal is a fault, never absent. */
 	CHECK(symlink("bootstatus", at("sys/wd/link")) == 0, "symlink made");
 	c.watchdog_bootstatus = "sys/wd/link";
-	hsd_read_inputs(&c, &in, &B);
+	CHECK(hsd_read_inputs(&c, &in, &B) == -1, "symlink: a fault, -1");
 	CHECK(B.status[HSD_IN_WATCHDOG_BOOTSTATUS] == HSD_READ_SYMLINK &&
 		      in.watchdog_bootstatus.text == NULL,
-	      "symlink refused, absent");
+	      "symlink refused, no text");
+	CHECK(marked(&c, text, sizeof(text)) == -1 &&
+		      strstr(text, "watchdog.state=unreadable\n") != NULL &&
+		      unreadable_lines(text) == 1,
+	      "symlink: the record says unreadable, not absent");
+	c.watchdog_bootstatus = "sys/wd/bootstatus";
 
 	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
 		c.lockdown = bad[i];
-		hsd_read_inputs(&c, &in, &B);
+		CHECK(hsd_read_inputs(&c, &in, &B) == -1,
+		      bad[i] ? bad[i] : "NULL path");
 		CHECK(B.status[HSD_IN_LOCKDOWN] == HSD_READ_BAD_PATH &&
 			      in.lockdown.text == NULL,
 		      bad[i] ? bad[i] : "NULL path");
+		CHECK(marked(&c, text, sizeof(text)) == -1 &&
+			      strstr(text, "lockdown.state=unreadable\n") != NULL,
+		      "bad path: the record says unreadable");
 	}
 	/* ".." only as a whole component: "..x" is a name. */
 	puts_("sys/..x", "[none]\n");
@@ -425,13 +568,18 @@ static void test_refused(void)
 	c.lockdown = "sys";
 	c.case_switch = "run/fifo";
 	CHECK(mkfifo(at("run/fifo"), 0600) == 0, "fifo made");
-	hsd_read_inputs(&c, &in, &B);
+	CHECK(hsd_read_inputs(&c, &in, &B) == -1, "not regular: a fault, -1");
 	CHECK(B.status[HSD_IN_LOCKDOWN] == HSD_READ_NOT_REGULAR &&
 		      in.lockdown.text == NULL,
 	      "directory refused");
 	CHECK(B.status[HSD_IN_CASE_SWITCH] == HSD_READ_NOT_REGULAR &&
 		      in.case_switch.text == NULL,
 	      "FIFO refused without blocking");
+	CHECK(marked(&c, text, sizeof(text)) == -1 &&
+		      strstr(text, "lockdown.state=unreadable\n") != NULL &&
+		      strstr(text, "case_switch.state=unreadable\n") != NULL &&
+		      unreadable_lines(text) == 2,
+	      "not regular: the record says unreadable, not absent");
 }
 
 static void test_no_root(void)
@@ -445,7 +593,15 @@ static void test_no_root(void)
 	memset(&in, 0x5a, sizeof(in));
 	CHECK(hsd_read_inputs(&c, &in, &B) == -1, "missing root: -1");
 	CHECK(all_status(HSD_READ_NO_ROOT) && all_absent(&in),
-	      "missing root: all absent");
+	      "missing root: no-root, no text");
+	{
+		char text[HSD_RECORD_TEXT_MAX];
+
+		CHECK(marked(&c, text, sizeof(text)) == -1 &&
+			      unreadable_lines(text) == 11 &&
+			      strstr(text, "=absent") == NULL,
+		      "missing root: every field unreadable, none absent");
+	}
 	c.root = NULL;
 	CHECK(hsd_read_inputs(&c, &in, &B) == -1 && all_absent(&in), "NULL root");
 	c.root = at("sys/lockdown");
@@ -482,6 +638,7 @@ int main(int argc, char **argv)
 	test_present_and_e2e();
 	test_absent();
 	test_unreadable();
+	test_fault_map();
 	test_overlong();
 	test_malformed();
 	test_case_switch();

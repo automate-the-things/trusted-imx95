@@ -71,6 +71,8 @@
 2 test/go_tools_build_test.sh
 4 test/hdp_boundary_check_test.sh
 4 test/hold_test.sh
+2 test/hsd_a55_capture_check_test.sh
+2 test/hsd_a55_capture_test.sh
 2 test/hsd_a55_collect_test.sh
 4 test/hsd_a55_detect_test.sh
 4 test/hsd_a55_detector_test.sh
@@ -111,6 +113,7 @@
 4 test/platform_image_ele_client_test.sh
 4 test/platform_image_enclave_access_test.sh
 4 test/platform_image_ftpm_ek_test.sh
+4 test/platform_image_hsd_a55_test.sh
 4 test/platform_image_xkmsd_network_test.sh
 4 test/platform_image_ftpm_test.sh
 4 test/platform_image_hosttools_test.sh
