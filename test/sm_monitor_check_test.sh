@@ -222,6 +222,49 @@ check "--tree with none of the three files: exit 2" 2 "no m33_image.map, .elf or
 run chk --mode 2 --tree "$T/tree" --elf "$T/mon.elf"
 check "--tree with --elf: exit 2" 2 "--tree excludes"
 
+# Build logs of make V=1: the compiler command lines name the defines and objects.
+cc='arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb'
+printf '%s\n' 'Compiling sm/boot/sm.c' "$cc -DMONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" \
+	"$cc -DMONITOR_MODE=0 -O3 -c sm/lmm/lmm.c -o build/cfg/lmm.o" >"$T/clean.log"
+printf '%s\n' "$cc -DMONITOR -DMONITOR_MODE=2 -DTEST_MODE -O3 -c sm/boot/sm.c -o build/cfg/sm.o" \
+	"$cc -DMONITOR -DMONITOR_MODE=2 -DTEST_MODE -O3 -c sm/utilities/monitor/monitor.c -o build/cfg/monitor.o" >"$T/mon.log"
+printf '%s\n' "$cc -DMONITOR -DMONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" >"$T/define.log"
+printf '%s\n' "$cc -DMONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" \
+	"$cc -DMONITOR_MODE=2 -O3 -c sm/lmm/lmm.c -o build/cfg/lmm.o" \
+	"$cc -O3 -c sm/lmm/lmm_cpu.c -o build/cfg/lmm_cpu.o" >"$T/mixed.log"
+printf '%s\n' 'Compiling sm/boot/sm.c' 'Linking build/cfg/m33_image.elf ....' >"$T/quiet.log"
+
+run chk --mode 0 --log "$T/clean.log"
+check "mode 0, a clean build log: PASS" 0 \
+	"PASS compile-lines: no monitor, gcov or test code (2 compiler command lines read)" \
+	"PASS compile-mode: every one of 2 compiler command lines has -DMONITOR_MODE=0" \
+	"SUMMARY sm-monitor: PASS"
+run chk --mode 0 --log "$T/define.log"
+check "mode 0, a log compiling with -DMONITOR: FAIL naming it" 1 \
+	"FAIL compile-lines: monitor defines or objects compiled: -DMONITOR (mode 0 carries none)" \
+	"SUMMARY sm-monitor: FAIL"
+run chk --mode 0 --log "$T/mon.log"
+check "mode 0, a log compiling the monitor object: FAIL" 1 \
+	"FAIL compile-lines: monitor defines or objects compiled:" "monitor.o" \
+	"FAIL compile-mode: mode 0 but compiler command lines differ: 2 with -DMONITOR_MODE=2"
+run chk --mode 0 --log "$T/mixed.log"
+check "compile lines at mixed modes: FAIL compile-mode counting each" 1 \
+	"FAIL compile-mode: mode 0 but compiler command lines differ: 1 with -DMONITOR_MODE=2; 1 with no -DMONITOR_MODE"
+run chk --mode 1 --log "$T/mon.log"
+check "mode 1 and mode 2 link alike; the compile lines tell them apart" 1 \
+	"FAIL compile-mode: mode 1 but compiler command lines differ: 2 with -DMONITOR_MODE=2"
+run chk --mode 0 --log "$T/quiet.log"
+check "a log without compiler command lines (no V=1): exit 2, not PASS" 2 "not a make V=1 build log"
+run chk --lock "$T/lock2" --tree "$T/tree" --log "$T/mon.log"
+check "--tree with --log reads all four" 0 \
+	"PASS map-objects: monitor objects linked" "PASS compile-lines:" \
+	"PASS compile-mode: every one of 2 compiler command lines has -DMONITOR_MODE=2" "SUMMARY sm-monitor: PASS"
+run chk --mode 0 --map "$T/clean.map"
+check "without --log the compile-line check is skipped and said so" 0 \
+	"INFO compile-lines: no build log given (--log), its check skipped"
+run chk --mode 0 --log "$T/notthere.log"
+check "missing log: exit 2" 2 "notthere.log"
+
 run chk --mode 2
 check "no input: exit 2" 2 "give --tree DIR"
 
