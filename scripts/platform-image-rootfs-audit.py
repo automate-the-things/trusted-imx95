@@ -790,10 +790,12 @@ def sshd_options(members, rep, c):
     return opts
 
 
-def check_sshd(rep, members):
+def check_sshd(rep, members, profile):
     # Check g. The production image installs no ssh server
-    # (trusted-imx95-image.bb IMAGE_INSTALL); if one is there, it does not
-    # accept passwords, and root does not log in with one. Only an explicit
+    # (trusted-imx95-image.bb IMAGE_INSTALL): in the production profile an
+    # OpenSSH server fails. The debug image installs one, key-only
+    # (trusted-imx95-image-debug.bb). In either profile a server that is
+    # there does not accept passwords, and root does not log in with one. Only an explicit
     # no turns a password option off; a value sshd does not support fails.
     # Every option value the report prints is a literal of SSHD_OPTIONS or
     # SSHD_BAD chosen by sshd_value(), never text read from the image.
@@ -807,7 +809,10 @@ def check_sshd(rep, members):
     if not sshd:
         rep.passed(c, "no OpenSSH server in the archive")
         return
-    rep.line("INFO", c, f"{show(sshd[0])} present")
+    if profile == "production":
+        rep.line("FAIL", c, f"{show(sshd[0])} present: the production image installs no ssh server")
+    else:
+        rep.line("INFO", c, f"{show(sshd[0])} present ({profile} profile)")
     o = sshd_options(members, rep, c)
     v = {}
     for k, (label, _default, values) in SSHD_OPTIONS.items():
@@ -1465,7 +1470,7 @@ def main(argv):
     check_private_keys(rep, members)
     check_world_writable(rep, members)
     check_ownership(rep, members, acc)
-    check_sshd(rep, members)
+    check_sshd(rep, members, args.profile)
     check_units(rep, members, args.repo, auto_enable)
     check_xkmsd_perms(rep, members)
     print(f"SUMMARY rootfs-audit: {'FAIL' if rep.failed else 'PASS'}")
