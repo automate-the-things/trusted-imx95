@@ -83,7 +83,7 @@ EOF
 mkout() {
 	mkdir -p "$1"
 	printf 'kernel image %s\n' "$RANDOM" >"$1/Image"
-	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro.dtb"
+	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro-trusted.dtb"
 	printf 'boot container\n' >"$1/imx-boot.tagged"
 	mkarchive "$1/trusted-imx95-image-imx95-frdm-pro.rootfs.tar" "$2"
 	python3 -I -c 'import gzip, sys; open(sys.argv[2], "wb").write(gzip.compress(open(sys.argv[1], "rb").read(), mtime=0))' \
@@ -229,11 +229,11 @@ expect "the run ends with PASS" test "${OUT_TXT##*PASS  RAM boot bundle}" != "$O
 expect "the extended attribute is named on a NOTE line" \
 	test "${OUT_TXT##*NOTE member usr/bin/ping: extended attributes not carried}" != "$OUT_TXT"
 expect "the bundle holds Image, the device tree, initramfs.cpio and SHA256SUMS only" \
-	test "$(python3 -I -c 'import os, sys; print(" ".join(sorted(os.listdir(sys.argv[1]))))' "$tmp/b1")" = "Image SHA256SUMS imx95-19x19-frdm-pro.dtb initramfs.cpio"
+	test "$(python3 -I -c 'import os, sys; print(" ".join(sorted(os.listdir(sys.argv[1]))))' "$tmp/b1")" = "Image SHA256SUMS imx95-19x19-frdm-pro-trusted.dtb initramfs.cpio"
 sums_hold() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }
 expect "the bundle's SHA256SUMS holds" sums_hold "$tmp/b1"
 expect "the bundle's Image is the published one" cmp -s "$out/Image" "$tmp/b1/Image"
-expect "the bundle's device tree is the published one" cmp -s "$out/imx95-19x19-frdm-pro.dtb" "$tmp/b1/imx95-19x19-frdm-pro.dtb"
+expect "the bundle's device tree is the published one" cmp -s "$out/imx95-19x19-frdm-pro-trusted.dtb" "$tmp/b1/imx95-19x19-frdm-pro-trusted.dtb"
 expect "the initramfs matches the archive member by member (newc reader)" compare "$tmp/b1" "$arch"
 if command -v cpio >/dev/null 2>&1; then
 	expect "cpio -t -v lists the archive's members, mode, name and link target each" listing "$tmp/b1" "$arch"
@@ -244,12 +244,12 @@ fi
 # --- 2. the same inputs give the same bytes ---------------------------------
 run "$out" "$tmp/b2"
 expect "a second conversion passes" test "$RC" -eq 0
-for f in Image imx95-19x19-frdm-pro.dtb initramfs.cpio SHA256SUMS; do
+for f in Image imx95-19x19-frdm-pro-trusted.dtb initramfs.cpio SHA256SUMS; do
 	expect "a second conversion gives the same $f" cmp -s "$tmp/b1/$f" "$tmp/b2/$f"
 done
 # the compressed archive alone gives the same initramfs
 mkdir "$tmp/outgz"
-cp "$out/Image" "$out/imx95-19x19-frdm-pro.dtb" "$out/imx-boot.tagged" "$arch.gz" "$tmp/outgz/"
+cp "$out/Image" "$out/imx95-19x19-frdm-pro-trusted.dtb" "$out/imx-boot.tagged" "$arch.gz" "$tmp/outgz/"
 (cd "$tmp/outgz" && sha256sum -- * >SHA256SUMS)
 run "$tmp/outgz" "$tmp/b3"
 expect "the .tar.gz alone gives the same initramfs" cmp -s "$tmp/b1/initramfs.cpio" "$tmp/b3/initramfs.cpio"
@@ -271,11 +271,11 @@ expect "no bundle is written" test ! -e "$tmp/b5/initramfs.cpio"
 
 # --- 5. a published file missing from SHA256SUMS -----------------------------
 cp -r "$out" "$tmp/outnodtb"
-rm "$tmp/outnodtb/imx95-19x19-frdm-pro.dtb"
+rm "$tmp/outnodtb/imx95-19x19-frdm-pro-trusted.dtb"
 (cd "$tmp/outnodtb" && rm SHA256SUMS && sha256sum -- * >SHA256SUMS)
 run "$tmp/outnodtb" "$tmp/b6"
 expect "an output directory without the device tree fails, naming it" \
-	test "$RC" -eq 1 -a "${OUT_TXT##*imx95-19x19-frdm-pro.dtb: missing from SHA256SUMS}" != "$OUT_TXT"
+	test "$RC" -eq 1 -a "${OUT_TXT##*imx95-19x19-frdm-pro-trusted.dtb: missing from SHA256SUMS}" != "$OUT_TXT"
 
 # --- 6. two images: --image picks one ---------------------------------------
 cp -r "$out" "$tmp/outtwo"
@@ -294,7 +294,7 @@ expect "--image picks the debug image" test "$RC" -eq 0 -a "${OUT_TXT##*trusted-
 mkrefusal() {
 	mkdir -p "$1"
 	printf 'kernel image\n' >"$1/Image"
-	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro.dtb"
+	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro-trusted.dtb"
 	python3 -I - "$1" "$2" <<'EOF'
 import io, sys, tarfile
 out, case = sys.argv[1], sys.argv[2]
@@ -382,7 +382,7 @@ EOF
 	)
 	RC=$?
 }
-for f in Image imx95-19x19-frdm-pro.dtb trusted-imx95-image-imx95-frdm-pro.rootfs.tar; do
+for f in Image imx95-19x19-frdm-pro-trusted.dtb trusted-imx95-image-imx95-frdm-pro.rootfs.tar; do
 	swapped "$f" "$tmp/bswap-$f"
 	expect "$f changed after the check fails (exit 1)" test "$RC" -eq 1
 	expect "$f changed after the check: the failure names it" \
