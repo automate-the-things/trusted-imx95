@@ -303,7 +303,7 @@ neg() {
 	expect "negative: $d" test "$r" -eq 0
 }
 
-# Finding 1 of docs/platform-image/real-build-checks.md (owner decision, 2026-12-08): the
+# Finding 1 of docs/platform-image/real-build-checks.md (owner decision 1873, queue item 463): the
 # production recipe clears the setuid and setgid bits of the seven files a real build carries
 # in a rootfs post-process step, which fails the build when a listed path is missing or keeps
 # a bit; the audit's allow-list stays empty. suid_cleared RECIPE: the step is hooked, defined
