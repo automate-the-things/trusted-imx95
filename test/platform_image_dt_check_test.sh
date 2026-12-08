@@ -13,8 +13,15 @@ set -uo pipefail
 GATE="$ROOT/scripts/platform-image-dt-check.sh"
 W="$TMP_ROOT/fdt-writer.py"
 
+# lacks <output> <substring>: the output does not hold the substring.
+lacks() {
+	[[ $1 != *"$2"* ]]
+}
+
 # fdt-writer.py <lock> <case> <out> [--truncate]: writes the named tree as an
-# FDT v17 blob. Cases: clean, pool, nowin, smmu-off, rid.
+# FDT v17 blob. Cases: clean, pool, nowin, smmu-off, rid; open adds an
+# uncovered function rcec@1,0 (requester ID 0x8) to the NETC bus, open2 adds
+# it and a second uncovered function ptp-timer@18,0 (0xc0).
 cat >"$W" <<'EOF'
 import struct
 import sys
@@ -73,7 +80,9 @@ soc = node("soc", [("#address-cells", u32(2)), ("#size-cells", u32(2)), ("ranges
                               ("status", s("okay"))]),
         node("ethernet@8,0", [("compatible", s("pci1131,e101")), ("reg", u32(0x4000, 0, 0, 0, 0)),
                               ("status", s("okay"))]),
-    ])]),
+    ] + ([node("rcec@1,0", [("reg", u32(0x800, 0, 0, 0, 0))])] if case in ("open", "open2") else [])
+      + ([node("ptp-timer@18,0", [("compatible", s("pci1131,ee02")), ("reg", u32(0xC000, 0, 0, 0, 0))])]
+         if case == "open2" else []))]),
 ])
 root = node("", [("#address-cells", u32(2)), ("#size-cells", u32(2)), ("compatible", s("example,board"))], [
     node("chosen", [("bootargs", s("console=ttyLP0,115200 root=/dev/mmcblk0p2 rootwait"))]),
@@ -135,6 +144,11 @@ CONFIG_IOMMU_DEFAULT_DMA_STRICT=y
 # CONFIG_IOMMU_DEFAULT_DMA_LAZY is not set
 # CONFIG_IOMMU_DEFAULT_PASSTHROUGH is not set
 EOF
+
+# The cases below that predate the named open findings run with an empty list:
+# the gate's behaviour without an open finding.
+printf '%s\n' '# no open finding' >"$TMP_ROOT/no-open.txt"
+export PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/no-open.txt"
 
 blob clean clean imx95-board
 run bash "$GATE" --kconfig "$TMP_ROOT/good.config" "$TMP_ROOT/clean"
@@ -241,6 +255,64 @@ check "a dangling .dtb symlink beside a passing blob exits 2 and is named" 2 \
 	"FAIL gate: $TMP_ROOT/dangling/board.dtb dtb-secure-window (checker exit 2: input it cannot read)" \
 	"FAIL gate: $TMP_ROOT/dangling/board.dtb dma-posture (checker exit 2" \
 	"SUMMARY platform-image-dt: FAIL (2 dtb, 4 checker runs, 0 failed, 2 unreadable)"
+
+# --- named open findings (plan 377 slice 7b)
+RCEC=/soc/netc/pcie@4ca00000/rcec@1,0
+PTP=/soc/netc/pcie@4ca00000/ptp-timer@18,0
+printf '%s\n' '# test list' '' "  $RCEC   open finding: test reason" >"$TMP_ROOT/open.txt"
+blob open open imx95-board
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/open.txt" run bash "$GATE" "$TMP_ROOT/open"
+check "a blob whose only dt-master finding is the listed function passes, INFO open" 0 \
+	"INFO open-finding: $RCEC: open finding: test reason" \
+	"  INFO open dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0x8 of $RCEC is in no iommu-map entry" \
+	"PASS gate: $TMP_ROOT/open/imx95-board.dtb dma-posture" \
+	"SUMMARY platform-image-dt: PASS (1 dtb, 2 checker runs, 0 failed, 0 unreadable)"
+expect "the open function prints no FAIL" lacks "$OUT" "FAIL"
+
+run bash "$GATE" "$TMP_ROOT/open"
+check "the same blob with no open finding listed fails dt-master" 1 \
+	"  FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0x8 of $RCEC" \
+	"SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 1 failed, 0 unreadable)"
+
+printf '%s\n' "/soc/netc/pcie@4ca00000/rcec@2,0 open finding: wrong node" >"$TMP_ROOT/wrong.txt"
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/wrong.txt" run bash "$GATE" "$TMP_ROOT/open"
+check "a listed path that names no node in the blob fails" 1 \
+	"  FAIL dt-master: --open-function /soc/netc/pcie@4ca00000/rcec@2,0: names no node in the tree" \
+	"  FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0x8 of $RCEC" \
+	"FAIL gate: $TMP_ROOT/open/imx95-board.dtb dma-posture (checker exit 1)" \
+	"SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 1 failed, 0 unreadable)"
+
+blob open2 open2 imx95-board
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/open.txt" run bash "$GATE" "$TMP_ROOT/open2"
+check "a second uncovered function still fails beside the listed one" 1 \
+	"  INFO open dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0x8 of $RCEC" \
+	"  FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0xc0 of $PTP" \
+	"SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 1 failed, 0 unreadable)"
+
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/open.txt" run bash "$GATE" "$TMP_ROOT/clean"
+check "a listed path absent from a clean blob fails it" 1 \
+	"  FAIL dt-master: --open-function $RCEC: names no node in the tree" "SUMMARY platform-image-dt: FAIL"
+
+printf '%s\n' "$RCEC" >"$TMP_ROOT/noreason.txt"
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/noreason.txt" run bash "$GATE" "$TMP_ROOT/open"
+check "a listed path with no reason exits 2" 2 "noreason.txt:1: $RCEC has no reason"
+printf '%s\n' "soc/netc/pcie@4ca00000/rcec@1,0 relative" >"$TMP_ROOT/relative.txt"
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/relative.txt" run bash "$GATE" "$TMP_ROOT/open"
+check "a relative listed path exits 2" 2 "relative.txt:1: soc/netc/pcie@4ca00000/rcec@1,0 is not an absolute device tree node path"
+printf '%s\n' "# ok" "/soc/netc/ trailing slash" >"$TMP_ROOT/slash.txt"
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/slash.txt" run bash "$GATE" "$TMP_ROOT/open"
+check "a listed path ending in / exits 2" 2 "slash.txt:2: /soc/netc/ is not an absolute device tree node path"
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/absent-list.txt" run bash "$GATE" "$TMP_ROOT/open"
+check "an unreadable open-findings list exits 2" 2 "open-findings list $TMP_ROOT/absent-list.txt: not a readable file"
+PLATFORM_IMAGE_DT_OPEN_FINDINGS="$TMP_ROOT/absent-list.txt" run bash "$GATE" --kconfig-only "$TMP_ROOT/good.config"
+check "--kconfig-only reads no open-findings list" 0 "SUMMARY platform-image-dt: PASS (0 dtb, 1 checker runs"
+
+# The repository's list names one finding, the BSP's rcec@1,0, with its reason.
+env -u PLATFORM_IMAGE_DT_OPEN_FINDINGS bash "$GATE" "$TMP_ROOT/clean" >"$TMP_ROOT/repo-list.out" 2>&1
+RC=$? OUT=$(<"$TMP_ROOT/repo-list.out")
+check "the repository's list is read by default and fails a blob without its node" 1 \
+	"INFO open-finding: " "rcec@1,0: open finding: no capture yet shows whether the collector is bound and issues DMA; no stream ID is guessed" \
+	"rcec@1,0: names no node in the tree"
 
 run bash "$GATE" --bogus "$TMP_ROOT/clean"
 check "an unknown option is a usage error" 2 "unknown option --bogus"
