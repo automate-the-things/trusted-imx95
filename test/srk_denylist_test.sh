@@ -161,9 +161,9 @@ CHK=$ROOT/scripts/okp-policy-check.py
 both='"status":"ok","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true'
 kx='{"step":"key_exchange","status":"ok","warnings":[]}'
 imp="{\"step\":\"key_import\",\"wrapped\":true,$both}"
-close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[],"boot":"boot-1"}'
+close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[],"boot":"boot-1","device_uid":"uid-0001","boot_image_digest":"abababababababababababababababababababababababababababababababab"}'
 # The passing pre-close gate in the close's boot, right before it (architecture.md, "Pre-close gate and the close").
-gate='{"step":"pre_close_gate","status":"ok","boot":"boot-1","items":{"lifecycle_oem_open":"pass","srk_hash_range":"pass","zero_enclave_events":"pass","keys_persist":"pass","counter_agrees":"pass","fuse_decisions":"pass","boot_image_digest":"pass"}}'
+gate='{"step":"pre_close_gate","status":"ok","boot":"boot-1","device_uid":"uid-0001","boot_image_digest":"abababababababababababababababababababababababababababababababab","items":{"lifecycle_oem_open":"pass","srk_hash_range":"pass","zero_enclave_events":"pass","keys_persist":"pass","counter_agrees":"pass","fuse_decisions":"pass","boot_image_digest":"pass"}}'
 # fuse <srk_hash JSON value>: a counter fuse record carrying that srk_hash.
 fuse() {
 	printf '{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[],"srk_hash":%s}' "$1"
