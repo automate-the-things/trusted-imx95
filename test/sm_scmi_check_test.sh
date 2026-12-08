@@ -223,6 +223,39 @@ run "--sources cites each definition" 0 \
 	"clock DEV_SM_CLK_CAN1 DEV_SM_CLK_CAN1=devices/MIMX95/sm/dev_sm_clock.h:1 CLOCK_ROOT_CAN1=devices/MIMX95/drivers/fsl_clock.h:2 CLOCK_NUM_SRC=devices/MIMX95/drivers/fsl_clock.h:1" \
 	--sources "$work/t1" fake
 
+# Every --sources line names every definition its number rests on, also when an
+# earlier identifier already resolved one of them: the second clock shares
+# CLOCK_NUM_SRC with the first, DEV_SM_PD_M7 is listed in two fields, and
+# DEV_SM_PERF_X reaches PERF_BASE twice but names it once.
+t=$work/t11
+mk_tree "$t"
+printf '%s\n' '#define PERF_BASE           1U' \
+	'#define PERF_A              (PERF_BASE + 1U)' \
+	'#define PERF_B              (PERF_BASE + 2U)' \
+	'#define DEV_SM_PERF_X       (PERF_A + PERF_B)' >>"$t/devices/MIMX95/sm/dev_sm_perf.h"
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" \
+	'.perfPerms[DEV_SM_PD_M7] = SM_SCMI_PERM_ALL' \
+	'.perfPerms[DEV_SM_PERF_X] = SM_SCMI_PERM_ALL'
+rc=0
+bash "$chk" --sources "$t" fake >"$work/sources" 2>&1 || rc=$?
+d=devices/MIMX95
+missing=""
+for want in \
+	"clock DEV_SM_CLK_CAN1 DEV_SM_CLK_CAN1=$d/sm/dev_sm_clock.h:1 CLOCK_ROOT_CAN1=$d/drivers/fsl_clock.h:2 CLOCK_NUM_SRC=$d/drivers/fsl_clock.h:1" \
+	"clock DEV_SM_CLK_LPUART3 DEV_SM_CLK_LPUART3=$d/sm/dev_sm_clock.h:2 CLOCK_ROOT_LPUART3=$d/drivers/fsl_clock.h:3 CLOCK_NUM_SRC=$d/drivers/fsl_clock.h:1" \
+	"power DEV_SM_PD_M7 DEV_SM_PD_M7=$d/sm/dev_sm_power.h:1 PWR_MIX_SLICE_IDX_M7=$d/drivers/fsl_power.h:1" \
+	"perf DEV_SM_PD_M7 DEV_SM_PD_M7=$d/sm/dev_sm_power.h:1 PWR_MIX_SLICE_IDX_M7=$d/drivers/fsl_power.h:1" \
+	"perf DEV_SM_PERF_X DEV_SM_PERF_X=$d/sm/dev_sm_perf.h:5 PERF_A=$d/sm/dev_sm_perf.h:3 PERF_BASE=$d/sm/dev_sm_perf.h:2 PERF_B=$d/sm/dev_sm_perf.h:4"; do
+	LC_ALL=C grep -F -x -q -- "$want" "$work/sources" || missing+="
+  $want"
+done
+if [ "$rc" = 0 ] && [ -z "$missing" ]; then
+	ok "--sources cites shared and cached definitions on every line"
+else
+	bad "--sources with shared definitions: rc=$rc, lines missing:$missing"
+	sed -n '1,12p' "$work/sources" >&2
+fi
+
 # The committed manifest is well formed: four fields a line, numbers decimal.
 n=0
 while IFS= read -r l || [ -n "$l" ]; do
