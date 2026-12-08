@@ -242,13 +242,23 @@ netface_doc_ok() {
 	w=0
 	for l in 'make platform-image-xkmsd-netface' 'development key custody' \
 		'loopback address only' 'not the board' 'SKIP' \
-		"\`integration-test-platform-image\` does not run" \
-		'../../scripts/platform-image-xkmsd-netface.sh' \
-		'../hsm-device-protocol/board-validation.md' '../plans/24.md'; do
+		"\`integration-test-platform-image\` does not run"; do
 		case $text in
 		*"$l"*) ;;
 		*)
 			echo "section lacks: $l"
+			w=1
+			;;
+		esac
+	done
+	# Each target must be an inline link target, with or without an anchor,
+	# not a path that only survives in prose.
+	for l in '../../scripts/platform-image-xkmsd-netface.sh' \
+		'../hsm-device-protocol/board-validation.md' '../plans/24.md'; do
+		case $text in
+		*"]($l)"* | *"]($l#"*) ;;
+		*)
+			echo "section lacks a link to: $l"
 			w=1
 			;;
 		esac
@@ -272,4 +282,67 @@ done <"$xdoc"
 run netface_doc_ok "$TMP_ROOT/xkmsd-nosec.md"
 expect "a scratch copy without the listener-posture section is reported" \
 	test "${OUT##*no listener-posture section*}" != "$OUT"
+
+# doc_links_ok <file> [root]: runs the shared link checker
+# (scripts/check-doc-links.py, the one make docs-check uses) on one Markdown
+# file, with <root> (default: the repository) as the tree its links may not
+# leave. Each relative link and #anchor must resolve; it prints each broken
+# link with its line and fails.
+doc_links_ok() {
+	python3 -I -c '
+import importlib.util
+import os
+import sys
+
+spec = importlib.util.spec_from_file_location("check_doc_links", sys.argv[1])
+links = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(links)
+root, path = os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
+with open(path, encoding="utf-8") as fh:
+    lines = fh.read().splitlines()
+bad = links.findings(root, path)
+for lineno, rule in bad:
+    print(f"{path}:{lineno}: {rule}: {lines[lineno - 1].strip()}")
+sys.exit(1 if bad else 0)
+' "$ROOT/scripts/check-doc-links.py" "${2:-$ROOT}" "$1"
+}
+# failed_naming <text>...: the last run failed and its output holds each <text>.
+failed_naming() {
+	[ "$RC" != 0 ] || return 1
+	local t
+	for t; do
+		[ "${OUT##*"$t"*}" != "$OUT" ] || return 1
+	done
+}
+run doc_links_ok "$xdoc"
+expect "every relative link and anchor of docs/platform-image/xkmsd.md resolves" \
+	test "$RC" = 0
+[ "$RC" = 0 ] || echo "     $OUT"
+
+# A scratch tree with the page at the same depth and the files it links to.
+lt=$TMP_ROOT/links
+mkdir -p "$lt/docs/platform-image" "$lt/docs/hsm-device-protocol" "$lt/docs/plans" "$lt/scripts"
+cp "$xdoc" "$lt/docs/platform-image/xkmsd.md"
+cp "$ROOT/scripts/platform-image-xkmsd-netface.sh" "$lt/scripts/"
+cp "$ROOT/docs/hsm-device-protocol/board-validation.md" "$lt/docs/hsm-device-protocol/"
+cp "$ROOT/docs/plans/24.md" "$lt/docs/plans/"
+run doc_links_ok "$lt/docs/platform-image/xkmsd.md" "$lt"
+expect "the unmodified scratch copy of the page resolves every link" test "$RC" = 0
+[ "$RC" = 0 ] || echo "     $OUT"
+
+text=$(<"$xdoc")
+printf '%s\n' "${text//"](../plans/24.md)"/"](../plans/no-such-plan.md)"}" \
+	>"$lt/docs/platform-image/xkmsd.md"
+run doc_links_ok "$lt/docs/platform-image/xkmsd.md" "$lt"
+expect "a scratch copy whose link names a missing file fails and names it" \
+	failed_naming "link target does not exist" "](../plans/no-such-plan.md)"
+run netface_doc_ok "$lt/docs/platform-image/xkmsd.md"
+expect "a scratch copy without the link to plan 24 is reported" \
+	failed_naming "section lacks a link to: ../plans/24.md"
+
+printf '%s\n' "${text//"[plan 24](../plans/24.md)"/"plan 24, ../plans/24.md"}" \
+	>"$lt/docs/platform-image/xkmsd.md"
+run netface_doc_ok "$lt/docs/platform-image/xkmsd.md"
+expect "a scratch copy that keeps the plan path only in prose is reported" \
+	failed_naming "section lacks a link to: ../plans/24.md"
 finish
