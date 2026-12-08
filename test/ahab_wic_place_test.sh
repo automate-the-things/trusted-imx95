@@ -183,6 +183,8 @@ cp "$TMP_ROOT/orig.img" "$img"
 # signals only the PID it started. A background command of a script starts with
 # SIGINT ignored, which bash cannot trap, so a python shim puts it back first.
 pause="$TMP_ROOT/pause"
+# bgc: the container start_place places.
+bgc="$pki/good.bin"
 # start_place <env assignment>...: wic-place.sh in the background, PID in BG.
 start_place() {
 	rm -rf "$pause"
@@ -191,7 +193,7 @@ start_place() {
 import os, signal, sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 os.execv(sys.argv[1], sys.argv[1:])
-' "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml" >"$TMP_ROOT/bg.out" 2>&1 &
+' "$PLACE" "$img" "$bgc" "$pki/p.policy" "$pki/p.yaml" >"$TMP_ROOT/bg.out" 2>&1 &
 	BG=$!
 }
 # await <name>: the seam is paused at <name> (2 minutes at most).
@@ -252,6 +254,94 @@ for want in restored changed; do
 	fi
 	cp "$TMP_ROOT/orig.img" "$img"
 done
+
+# A read-back that fails: the container file changes while the write is paused
+# (the write has read it already), so the bytes read back are not the file.
+# The old extent is put back, the image is as it was and no record is written.
+cp "$pki/good.bin" "$TMP_ROOT/moving.bin"
+bgc="$TMP_ROOT/moving.bin"
+rm -f "$TMP_ROOT/rb.record"
+for want in restored changed; do
+	cp "$pki/good.bin" "$bgc"
+	if [ "$want" = restored ]; then
+		start_place WP_RECORD="$TMP_ROOT/rb.record"
+	else
+		start_place WP_RECORD="$TMP_ROOT/rb.record" WP_TEST_RESTORE_FAIL=1
+	fi
+	if await write; then
+		printf 'X' | dd of="$bgc" bs=1 seek=100 conv=notrunc 2>/dev/null
+	fi
+	end_place
+	if [ "$want" = restored ]; then
+		check "a failed read-back is refused with the old extent restored" 1 \
+			"the bytes read back at $start are not the container" \
+			"REFUSED: the read-back check failed (exit 1); the old extent is restored"
+		holds "a failed read-back leaves the image as it was" [ "$(sha "$img")" = "$before" ]
+	else
+		check "a failed read-back whose restore fails exits 3" 3 "the restore failed" \
+			"FAILED and the old extent did not restore: $img is changed"
+		holds "a failed read-back and restore print no restored line" [ "${OUT/old extent is restored/}" = "$OUT" ]
+	fi
+	holds "a failed read-back ($want) writes no record" [ ! -e "$TMP_ROOT/rb.record" ]
+	cp "$TMP_ROOT/orig.img" "$img"
+done
+bgc="$pki/good.bin"
+
+# After the read-back passes the new container is in place: signals are
+# ignored until the record is written, and a failed hash exits 3. A sha256sum
+# shim stops at the second hash of the image (the one after the placement),
+# makes hash.paused and waits for hash.go, or fails there in fail mode.
+shim="$TMP_ROOT/shim"
+mkdir -p "$shim"
+real_sha=$(command -v sha256sum)
+cat >"$shim/sha256sum" <<'SHIM'
+#!/usr/bin/env bash
+if [ "${1:-}" = "$WP_SHIM_IMAGE" ]; then
+	n=0
+	[ ! -f "$WP_TEST_PAUSE_DIR/hash.count" ] || n=$(cat "$WP_TEST_PAUSE_DIR/hash.count")
+	n=$((n + 1))
+	echo "$n" >"$WP_TEST_PAUSE_DIR/hash.count"
+	if [ "$n" = 2 ]; then
+		[ "$WP_SHIM_MODE" != fail ] || { echo "sha256sum: test: the hash failed" >&2; exit 1; }
+		: >"$WP_TEST_PAUSE_DIR/hash.paused"
+		i=0
+		while [ ! -e "$WP_TEST_PAUSE_DIR/hash.go" ] && [ "$i" -lt 1200 ]; do
+			sleep 0.05
+			i=$((i + 1))
+		done
+	fi
+fi
+exec "$WP_SHIM_REAL" "$@"
+SHIM
+chmod +x "$shim/sha256sum"
+shimenv=(PATH="$shim:$PATH" WP_SHIM_IMAGE="$img" WP_SHIM_REAL="$real_sha")
+
+rm -f "$TMP_ROOT/sig.record"
+start_place "${shimenv[@]}" WP_SHIM_MODE=pause WP_RECORD="$TMP_ROOT/sig.record"
+go write
+if await hash; then
+	kill -s TERM "$BG"
+	kill -s INT "$BG"
+	kill -s HUP "$BG"
+fi
+go hash
+end_place
+check "signals after the read-back passes do not stop the placement" 0 "wic-place: OK" \
+	"image sha256 before: $before" "image sha256 after: $(sha "$img")"
+read -r _ _ n_cont _ <<<"$(parts "$img")"
+holds "signals after the read-back leave the new container in place" [ "$n_cont" = "$(sha "$pki/good.bin")" ]
+holds "signals after the read-back: the record has the before hash" \
+	[ "$(grep -c "^image sha256 before: $before\$" "$TMP_ROOT/sig.record" 2>/dev/null)" = 1 ]
+holds "signals after the read-back: the record has the after hash" \
+	[ "$(grep -c "^image sha256 after: $(sha "$img")\$" "$TMP_ROOT/sig.record" 2>/dev/null)" = 1 ]
+cp "$TMP_ROOT/orig.img" "$img"
+
+start_place "${shimenv[@]}" WP_SHIM_MODE=fail WP_RECORD="$TMP_ROOT/fail.record"
+end_place
+check "a failed hash after the placement exits 3" 3 "the hash failed" \
+	"FAILED after the container was placed (exit 1): $img is changed"
+holds "a failed hash after the placement prints no OK" [ "${OUT/wic-place: OK/}" = "$OUT" ]
+cp "$TMP_ROOT/orig.img" "$img"
 
 # Placement.
 run env WP_RECORD="$TMP_ROOT/place.record" "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"

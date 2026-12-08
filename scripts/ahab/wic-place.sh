@@ -35,12 +35,18 @@
 #
 # INT, TERM and HUP during the write end the script with 130, 143 and 129 once
 # the old extent is restored; while the restore runs they are ignored, so the
-# script always prints whether the image is as it was or changed.
+# script always prints whether the image is as it was or changed. Once the
+# read-back check has run they are ignored to the end: after a failed check
+# until the restore's result is printed, after a passed one until the record
+# is written and "wic-place: OK" is printed (the new container is in place, so
+# a signal there does not end the script without a record).
 #
-# Exit 0 placed and accepted; 1 refused or failed, the image is as it was;
-# 2 usage; 3 failed and the old extent did not restore: the image is changed;
-# 129, 130, 143 interrupted by HUP, INT, TERM, the old extent is restored and
-# the image is as it was.
+# Exit 0 placed and accepted, the record written; 1 refused or failed, the
+# image is as it was; 2 usage; 3 the image is changed and the run did not
+# finish: the old extent did not restore, or the container was placed but its
+# hash or the record could not be written; 129, 130, 143 interrupted by HUP,
+# INT, TERM during the write, the old extent is restored and the image is as
+# it was.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -82,6 +88,9 @@ work=$(mktemp -d)
 # restore_armed is 1 from the save of the old extent until the read-back check
 # passes: an exit in that window puts the old extent back before the cleanup.
 restore_armed=0
+# placed is 1 from the passed read-back check until the record is written and
+# OK printed: a failure in that window leaves the new container in place.
+placed=0
 on_exit() {
 	local st=$?
 	if [ "$restore_armed" = 1 ]; then
@@ -97,6 +106,9 @@ on_exit() {
 			echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2
 			st=3
 		fi
+	elif [ "$placed" = 1 ] && [ "$st" != 0 ]; then
+		echo "wic-place: FAILED after the container was placed (exit $st): $image is changed and no complete record was written" >&2
+		st=3
 	fi
 	rm -rf "$work"
 	exit "$st"
@@ -147,8 +159,10 @@ show_tail() { tail -n 8 "$1" >&2; }
 
 sha() {
 	local s
-	s=$(sha256sum "$1")
-	echo "${s%% *}"
+	s=$(sha256sum "$1") || return 1
+	s=${s%% *}
+	[ -n "$s" ] || return 1
+	echo "$s"
 }
 before=$(sha "$image")
 csha=$(sha "$container")
@@ -226,11 +240,20 @@ if [ "$rc" = 0 ]; then
 	[ "$rc" = 0 ] || show_tail "$work/accept-out"
 fi
 if [ "$rc" != 0 ]; then
-	place restore "$image" "$start" "$end" "$work/old-extent" -
+	# No signal may end the script before it says what the image is.
+	trap '' INT TERM HUP
 	restore_armed=0
-	[ "$(sha "$image")" = "$before" ] || { echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2; exit 3; }
-	refuse "the read-back check failed (exit $rc); the old extent is restored"
+	if place restore "$image" "$start" "$end" "$work/old-extent" - &&
+		[ "$(sha "$image")" = "$before" ]; then
+		refuse "the read-back check failed (exit $rc); the old extent is restored"
+	fi
+	echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2
+	exit 3
 fi
+# The read-back passed and the new container is in place: no signal may end
+# the script before the record is written, and a failure from here exits 3.
+trap '' INT TERM HUP
+placed=1
 restore_armed=0
 after=$(sha "$image")
 
