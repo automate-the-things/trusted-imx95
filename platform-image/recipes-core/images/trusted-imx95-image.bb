@@ -119,3 +119,21 @@ trusted_imx95_clear_suid() {
 }
 # docs/platform-image/rootfs-audit.md, "The setuid and setgid allow-list": the step above.
 ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"
+
+# After the step above, no file in the rootfs may keep a setuid or setgid bit:
+# any file other than a directory that has either bit fails the build, and the
+# message lists each one by its path in the image. The allow-list is empty, so
+# no file is exempt; a setgid directory does not fail it.
+# trusted-imx95-image-debug.bb requires this recipe, so the step runs there too.
+trusted_imx95_no_suid() {
+	hits=$(find "${IMAGE_ROOTFS}" -xdev ! -type d \( -perm -4000 -o -perm -2000 \) -print) || bbfatal "trusted_imx95_no_suid: find failed in the rootfs"
+	if [ -n "$hits" ]; then
+		list=
+		for f in $hits; do
+			list="$list ${f#${IMAGE_ROOTFS}}"
+		done
+		bbfatal "trusted_imx95_no_suid: setuid or setgid files in the rootfs:$list"
+	fi
+}
+# docs/platform-image/rootfs-audit.md, "The setuid and setgid allow-list": the step above.
+ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_no_suid"
