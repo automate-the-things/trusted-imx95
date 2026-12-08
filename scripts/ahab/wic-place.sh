@@ -26,9 +26,21 @@
 #   WP_RECORD      the record file (<image file>.place)
 #   WP_TEST_WRITE_FAIL_AFTER  test seam, read only by test/ahab_wic_place_test.sh:
 #                  the write stops with an error after this many bytes
+#   WP_TEST_RESTORE_FAIL      test seam, read only by test/ahab_wic_place_test.sh:
+#                  1 makes the restore of the old extent fail before it writes
+#   WP_TEST_PAUSE_DIR         test seam, read only by test/ahab_wic_place_test.sh:
+#                  the write (after its first 1024 bytes) and the restore
+#                  create write.paused / restore.paused in this directory and
+#                  wait for write.go / restore.go there (60 s at most)
 #
-# Exit 0 placed and accepted; 1 refused or failed (the image is left as it
-# was); 2 usage.
+# INT, TERM and HUP during the write end the script with 130, 143 and 129 once
+# the old extent is restored; while the restore runs they are ignored, so the
+# script always prints whether the image is as it was or changed.
+#
+# Exit 0 placed and accepted; 1 refused or failed, the image is as it was;
+# 2 usage; 3 failed and the old extent did not restore: the image is changed;
+# 129, 130, 143 interrupted by HUP, INT, TERM, the old extent is restored and
+# the image is as it was.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -74,14 +86,17 @@ on_exit() {
 	local st=$?
 	if [ "$restore_armed" = 1 ]; then
 		restore_armed=0
+		# No signal may end the script before it says what the image is.
+		trap '' INT TERM HUP
 		[ "$st" != 0 ] || st=1
 		if place restore "$image" "$start" "$end" "$work/old-extent" - &&
 			[ "$(sha "$image")" = "$before" ]; then
 			echo "wic-place: REFUSED: the write failed (exit $st); the old extent is restored" >&2
+			case "$st" in 129 | 130 | 143) ;; *) st=1 ;; esac
 		else
 			echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2
+			st=3
 		fi
-		st=1
 	fi
 	rm -rf "$work"
 	exit "$st"
@@ -141,8 +156,20 @@ csha=$(sha "$container")
 # Write, read back, check; python does the byte work on the open regular file.
 place() {
 	python3 -I - "$@" <<'PY'
-import os, stat, sys
+import os, stat, sys, time
 mode, image, start, end, src, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
+pause_dir = os.environ.get("WP_TEST_PAUSE_DIR", "")
+def test_pause(name):
+    # Test seam: say where we are, then wait for the test to let us go on.
+    if not pause_dir:
+        return
+    open(os.path.join(pause_dir, name + ".paused"), "w").close()
+    go = os.path.join(pause_dir, name + ".go")
+    for _ in range(1200):
+        if os.path.exists(go):
+            return
+        time.sleep(0.05)
+    sys.exit("wic-place: test: %s was not released" % name)
 fd = os.open(image, os.O_RDWR | os.O_NOFOLLOW if mode != "read" else os.O_RDONLY | os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode):
     sys.exit("wic-place: %s is not a regular file" % image)
@@ -159,10 +186,18 @@ with os.fdopen(fd, "r+b" if mode != "read" else "rb") as f:
             f.write(data[:int(stop)])
             f.flush()
             sys.exit("wic-place: test: the write stopped after %s bytes" % stop)
+        if pause_dir:
+            f.write(data[:1024])
+            f.flush()
+            test_pause("write")
+            f.seek(start)
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
     elif mode == "restore":
+        test_pause("restore")
+        if os.environ.get("WP_TEST_RESTORE_FAIL", "") == "1":
+            sys.exit("wic-place: test: the restore failed")
         data = open(src, "rb").read()
         f.seek(start)
         f.write(data)
@@ -193,7 +228,7 @@ fi
 if [ "$rc" != 0 ]; then
 	place restore "$image" "$start" "$end" "$work/old-extent" -
 	restore_armed=0
-	[ "$(sha "$image")" = "$before" ] || { echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2; exit 1; }
+	[ "$(sha "$image")" = "$before" ] || { echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2; exit 3; }
 	refuse "the read-back check failed (exit $rc); the old extent is restored"
 fi
 restore_armed=0
