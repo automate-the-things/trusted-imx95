@@ -156,25 +156,21 @@ On a build host (the build is not run in CI):
    `*.dtb`, the new one included.
 4. Remove `conf/auto.conf` before the next release build.
 
-**Build check (switch off).** The production image (`make platform-image`, no
-`PI_DEBUG`) was built on a build host from main commit `a2176d24` and from this
-branch at commit `c67d1013` (main merged in), one after the other in one build
-directory with one sstate cache and one download directory, both with the same
-`PLATFORM_IMAGE_REPRO_STAMP`. The two images are equal:
+### Build check
 
-- the `.wic`, its `.wic.zst` and `.wic.bmap`, `Image`, the rootfs tarballs, the
-  package manifest, `imx-boot.tagged` and `imx95-19x19-frdm-pro.dtb` have the same
-  sha256 in both `SHA256SUMS`;
-- read out of each `.wic` without mounting (mtools for the boot partition, `debugfs`
-  `rdump` for the others), the file lists with mode and sha256 per file are identical:
-  the boot partition holds 12 files (`Image`, `tee.bin` and 10 device trees), the
-  rootfs 2233 files, 363 symlinks and 192 directories, and the two other partitions
-  are empty;
-- no device tree differs, and none is added. The 10 in the boot partition, by sha256:
+**Switch on.** The production image (`make platform-image`, no `PI_DEBUG`) was built
+from commit `3c797b3c` of this branch (main merged in) with
+`TRUSTED_IMX95_CASE_SWITCH = "1"` in `conf/auto.conf` and `ALLOW_DIRTY=1`, as in the
+steps above. The kernel built and deployed `imx95-19x19-frdm-pro-case-switch.dtb`
+next to the board device tree and the ten other device trees of `KERNEL_DEVICETREE`.
+The build was stopped after the kernel's deploy and before the image was assembled, so
+no `.wic`, `SHA256SUMS` or `build-info.txt` exists for it: the device trees below were
+read from the kernel's deploy output.
 
 | Device tree | sha256 |
 | --- | --- |
-| `imx95-19x19-frdm-pro.dtb` | `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982` |
+| `imx95-19x19-frdm-pro-case-switch.dtb` (new) | `3dea28a78dac1d33fba08ecef00523d326f0eaec1365e5bd8926a9fac027d96d` |
+| `imx95-19x19-frdm-pro.dtb` (the board) | `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982` |
 | `imx95-19x19-frdm-pro-aqr113c.dtb` | `e860a67739fa141783ed116bf23f3f3d98fd0689ce10f574e5a997f93b39dc24` |
 | `imx95-19x19-frdm-pro-aud-hat.dtb` | `386428e83444fb06f45dafad8b25f874d4b8f86aae799c85545537721cc73d05` |
 | `imx95-19x19-frdm-pro-dual-os08a20-isp.dtb` | `b6a03946408ed26d91dff5c6e0d2b7baa17472937edfdd70ae8f57294f52f60b` |
@@ -185,16 +181,17 @@ directory with one sstate cache and one download directory, both with the same
 | `imx95-19x19-frdm-pro-root.dtb` | `a1df1eebebc3c65d4e1f4415405bcc7f23da54f6ccbe7afed6c397e52dbacf00` |
 | `imx95-19x19-frdm-pro-waveshare-7inch-c-panel.dtb` | `94cd1741e8958f80ae2f683b9884a6112524ae848f0c530db7694de35af62a8c` |
 
-One `SHA256SUMS` line differs: the image SPDX SBOM (`.spdx.json`). Neither SBOM
-names the overlay. Its image-level identifiers follow the task hashes, which change
-with the kernel's `SRC_URI`, and its shared license references point at whichever
-recipe's license document was linked first; no element describes a different file.
-`build-info.txt` differs only in the commit and the build time. The parsed metadata
-agrees: with the switch off, only the kernel's `SRC_URI` differs from main
-(`KERNEL_DEVICETREE`, the kernel's task list, `IMAGE_INSTALL` and `IMAGE_BOOT_FILES`
-are equal); with it on, the kernel's `KERNEL_DEVICETREE` gains
-`freescale/imx95-19x19-frdm-pro-case-switch.dtb` and its task list gains
-`do_case_switch_dts`. A build with the switch on has not been run yet.
+`make platform-image-dt-check DEPLOY=<dir>` on a directory holding these eleven files
+does **not** pass: `SUMMARY platform-image-dt: FAIL (11 dtb, 22 checker runs, 22 failed, 0 unreadable)`.
+On the new file alone it ends in
+`SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 2 failed, 0 unreadable)`, and
+its output is line for line the output of the board device tree checked alone under
+the same file name: `pool` and `coverage` FAIL on the secure window
+(`/reserved-memory/linux,cma`, `0x8A000000`-`0x8DFFFFFF`) and `dt-master` FAIL on
+`rcec@1,0`. Those are the findings
+[dma-posture.md](../secure-world/dma-posture.md#42-image-gate-verdict-on-the-recorded-inputs)
+records for every stock blob, open until row 377 slices 6 and 7b: the overlay adds no
+finding and removes none, and the gate passes on no device tree of this kernel yet.
 
 `test/platform_image_case_switch_test.sh` checks the append statically (the default off, the plain
 `SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, the overlay rule, no
@@ -216,8 +213,8 @@ the overlay:
 
 ## What is not done
 
-- The second device tree has not been built on a build host yet, and no board has
-  booted it; the default build neither builds nor selects it. The overlay source is
+- The second device tree has been built on a build host ([Build check](#build-check))
+  but does not pass the image gate yet, and no board has booted it; the default build neither builds nor selects it. The overlay source is
   in the kernel's `SRC_URI` in every build, but only the opt-in task reads it. A plugin needs the base device tree's symbols to resolve
   `&scmi_iomuxc` and `&gpio2`; the second device tree is applied at build time onto a
   base built with symbols (see [Building it](#building-it)).
