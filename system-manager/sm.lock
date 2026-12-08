@@ -31,9 +31,13 @@ sm_config_sha256=37d8f4c2b324cdc8dafb1de3f3f741850c86ca2e842880b9fdbdc16db72c1d6
 sm_patch_sha256=be0d0fc04f2339ae1a8f31271aa8709cbe425aa5a3544f6179260d451d750493
 sm_patched_config_sha256=02a864055066b9cb48d5ec9a96f6e89afe5eb16d0499fd4dab3665295bed38a2
 
-# The monitor mode meta-imx's recipe passes (SYSTEM_MANAGER_MONITOR_MODE ??= 2).
-# Production's choice is open.
-sm_monitor_mode=2
+# The monitor mode: 0, no debug monitor, the product image's (owner ruling on
+# docs/plans/379.md Q2, slice H1). meta-imx's recipe defaults to 2
+# (SYSTEM_MANAGER_MONITOR_MODE ??= 2); the image's distro conf
+# (platform-image/conf/distro/trusted-imx95.conf) sets the same value as here,
+# and scripts/sm-recipe-pins-check.py fails when the two differ. Mode 2 stays
+# for development builds, which are never signed with the production key.
+sm_monitor_mode=0
 
 # Arm GNU Toolchain, the version imx-sm's makefiles default to (TC_VERSION).
 # The digest is the one Arm publishes beside the tarball (.sha256asc).

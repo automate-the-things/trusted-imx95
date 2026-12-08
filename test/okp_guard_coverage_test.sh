@@ -37,6 +37,7 @@ SAFE=(
 	'hsm_dev_getinfo|read-only device information query'
 	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle'
 	'scripts/device-lifecycle/collect-evidence.sh --*|the evidence collector: an attestation and a read-only TPM read'
+	'ELE_ATTEST_CMD=*/ele_client attest" */collect-evidence.sh --*|the evidence collector bound to the enclave client: an attestation and a read-only TPM read'
 )
 
 # Tokens skipped as not a command. glob|reason, matched like SAFE.
@@ -70,6 +71,7 @@ IGNORE=(
 	'ahab_events|a station record field name'
 	'ele_attestation.[a-z]*|an evidence-bundle field name'
 	'make integration-test-device-lifecycle|a host-side test target'
+	'make device-lifecycle-capture-check DL_CAPTURE=<dir>|a host-side check of a board capture'
 )
 
 KW='fuse|lifecycle|life-cycle|life_cycle|lc_|close|lock|commit|forward|signed-message|flash|erase|efuse'
