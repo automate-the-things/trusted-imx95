@@ -247,14 +247,13 @@ checker parses and does not report.
 - That the `-tags` order in the build information always follows the
   command line: `pkg.go` 2493 joins `BuildContext.BuildTags` as parsed; the
   parsing of `-tags` was not read. The real read kept the order.
-- That every go-xkms commit and every build host give the same hashes. One
+- That every go-xkms commit and every build host give the same hashes. Each
   `--repro` run (below) built one commit twice on one linux/amd64 host and
-  the bytes matched; it did not vary the host, the CPU count or the user.
-  That run predates the per-run `GOPATH` and Go home: its two builds shared
+  the bytes matched; none varied the host, the CPU count or the user.
+  The first run predates the per-run `GOPATH` and Go home: its two builds shared
   the module download cache (verified against `go.sum`). The script now gives
   each build its own empty `GOCACHE`, `GOPATH` and Go home, and the checker
-  requires two distinct `GOPATH` values (`repro-gopath`); no `--repro` run
-  with separate module download caches is recorded here yet.
+  requires two distinct `GOPATH` values (`repro-gopath`).
 
 `scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one resolved
 commit twice, each time in its own fresh checkout (a different directory)
@@ -293,6 +292,45 @@ build host, the same commit as the real read above,
 The three hashes are also those of the single build of the same commit and
 toolchain above, made in a separate run. The checker, run on the second build's directory, printed `19
 ok, 0 failed, 10 info, 0 unbound`. Nothing was deployed or run.
+
+Run again on 2026-12-08, after the two builds stopped sharing a cache, with
+`go version` exactly `go1.27.4` on a linux/amd64 build host, for the tip of
+go-xkms `main` read with `git ls-remote` that day,
+`c2c999f1f7dd068c6c2a899d0b721d95acfe3434` (version
+`sdk/go/v0.66.0-alpha-35-gc2c999f1f7dd`). The two builds used separate
+module download caches: each manifest's `env:` line names its own
+`GOPATH` (`build/go-xkms/gopath-repro-1`, `build/go-xkms/gopath-repro-2`)
+and `GOCACHE`, the environment sets no `GOMODCACHE` (so each build's is
+under its own `GOPATH`), and each build downloaded its modules afresh.
+Built as
+`XKMS_OUT=<temp dir> XKMSCTL_HOST=1 scripts/xkms/xkmsd-build.sh --repro c2c999f1f7dd068c6c2a899d0b721d95acfe3434`
+(exit 0):
+
+| File | Build 1 SHA-256 | Build 2 SHA-256 |
+|---|---|---|
+| `xkmsd` | `b05fc6c7e1a16f232f827f486d4b173c22b1cc46af428f13645b43dea1d0d02b` | `b05fc6c7e1a16f232f827f486d4b173c22b1cc46af428f13645b43dea1d0d02b` |
+| `xkmsctl` | `798b7fad44b1ab3ecb3d6083c2f71de082127cfbe4e91717b87ad3efd5f1a87b` | `798b7fad44b1ab3ecb3d6083c2f71de082127cfbe4e91717b87ad3efd5f1a87b` |
+| `host/xkmsctl` | `fbbcefa6d2695436a5a98102204d81ca9f80d7da0f4fcdb5a5463e76e3d43d30` | `fbbcefa6d2695436a5a98102204d81ca9f80d7da0f4fcdb5a5463e76e3d43d30` |
+
+`python3 scripts/xkmsd-build-check.py --repro <temp dir>` then exited 0,
+hashes shortened:
+
+```text
+OK repro-build repro-1 got=repro-1/c2c999f1f7dd068c6c2a899d0b721d95acfe3434 want=one build directory
+OK repro-build repro-2 got=repro-2/c2c999f1f7dd068c6c2a899d0b721d95acfe3434 want=one build directory
+OK repro-manifest manifest got=identical-but-GOCACHE-GOPATH want=identical-but-GOCACHE-GOPATH
+OK repro-gocache manifest got=build/go-xkms/gocache-repro-1,build/go-xkms/gocache-repro-2 want=two-distinct-values
+OK repro-gopath manifest got=build/go-xkms/gopath-repro-1,build/go-xkms/gopath-repro-2 want=two-distinct-values
+OK repro-sha256 xkmsd got=b05fc6c7…0d02b want=b05fc6c7…0d02b
+OK repro-sha256 xkmsctl got=798b7fad…1a87b want=798b7fad…1a87b
+OK repro-sha256 host/xkmsctl got=fbbcefa6…43d30 want=fbbcefa6…43d30
+SUMMARY xkmsd-build-check: 8 ok, 0 failed, 0 info, 0 unbound
+```
+
+The plain check on each of the two build directories exited 0 and printed
+`19 ok, 0 failed, 10 info, 0 unbound`; both stamps bound through
+`symtab:` to the commit and version above, and each binary lists 110 `dep`
+lines. Nothing was deployed or run.
 - A real binary without section headers: only the fixture exercises the
   segment search.
 - Build information written by a Go release other than `go1.27.4`.
