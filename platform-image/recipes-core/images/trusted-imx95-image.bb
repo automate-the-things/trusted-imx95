@@ -79,3 +79,38 @@ do_image_complete[depends] += "optee-os:do_deploy"
 # The machine's boot partition also lists the M7 demo binaries of imx-m7-demos
 # (EULA again); the M7 image comes from the boot-container flow. MISSING: not in build.md.
 IMAGE_BOOT_FILES:remove = "mcore-demos/imx95-19x19-frdm_m7_TCM_hello_world.bin mcore-demos/imx95-19x19-frdm_m7_TCM_power_mode_switch.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_pingpong_rtos_linux_remote.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_str_echo_rtos.bin"
+
+# Finding 1 of docs/platform-image/real-build-checks.md, owner decision 2026-12-08:
+# every setuid or setgid file the boot does not need leaves the image. Booting
+# this image (systemd from packagegroup-core-boot, tee-supplicant, xkmsd) runs
+# no setuid or setgid program, and it has no interactive non-root login, so none
+# of the seven files a real build carries is needed: each one keeps its package
+# and loses its setuid and setgid bits here, after every package is installed.
+# The audit's allow-list (SETUID_ALLOW in scripts/platform-image-rootfs-audit.py)
+# stays empty; the reasons, file by file, are in docs/platform-image/rootfs-audit.md.
+# A listed path that is missing, is not a regular file, or keeps a bit fails the
+# build, so a package change cannot take a path off this list unnoticed.
+# trusted-imx95-image-debug.bb requires this recipe, so the step runs there too.
+TRUSTED_IMX95_SUID_CLEAR = "\
+    /usr/bin/busybox.suid \
+    /usr/bin/mount.util-linux \
+    /usr/bin/umount.util-linux \
+    /usr/bin/newgrp.shadow \
+    /usr/bin/su.shadow \
+    /usr/libexec/dbus-daemon-launch-helper \
+    /usr/sbin/unix_chkpwd \
+"
+trusted_imx95_clear_suid() {
+	for p in ${TRUSTED_IMX95_SUID_CLEAR}; do
+		f="${IMAGE_ROOTFS}$p"
+		if [ -L "$f" ] || [ ! -f "$f" ]; then
+			bbfatal "trusted_imx95_clear_suid: $p is not a regular file in the rootfs"
+		fi
+		chmod ug-s "$f"
+		if [ -u "$f" ] || [ -g "$f" ]; then
+			bbfatal "trusted_imx95_clear_suid: $p still has its setuid or setgid bit"
+		fi
+	done
+}
+# docs/platform-image/rootfs-audit.md, "The setuid and setgid allow-list": the step above.
+ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"

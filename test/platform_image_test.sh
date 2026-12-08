@@ -244,6 +244,52 @@ neg() {
 	"$@" && r=1
 	expect "negative: $d" test "$r" -eq 0
 }
+
+# Finding 1 of docs/platform-image/real-build-checks.md (owner decision, 2026-12-08): the
+# production recipe clears the setuid and setgid bits of the seven files a real build carries
+# in a rootfs post-process step, which fails the build when a listed path is missing or keeps
+# a bit; the audit's allow-list stays empty. suid_cleared RECIPE: the step is hooked, defined
+# with chmod ug-s and bbfatal, and the list holds exactly the seven paths.
+suid_paths='/usr/bin/busybox.suid /usr/bin/mount.util-linux /usr/bin/umount.util-linux /usr/bin/newgrp.shadow /usr/bin/su.shadow /usr/libexec/dbus-daemon-launch-helper /usr/sbin/unix_chkpwd'
+suid_cleared() {
+	local l t p hook=0 fn=0 inlist=0 n=0 chm=0 fatal=0 want
+	local -A listed=()
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '#'*) continue ;; esac
+		[[ $l =~ ^ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*\"[[:space:]]*trusted_imx95_clear_suid[[:space:]]*\"[[:space:]]*$ ]] && hook=1
+		[[ $l =~ ^trusted_imx95_clear_suid\(\)[[:space:]]*\{ ]] && fn=1
+		[[ $l =~ chmod[[:space:]]+ug-s[[:space:]] ]] && chm=1
+		[[ $l =~ bbfatal ]] && fatal=$((fatal + 1))
+		if [[ $l =~ ^TRUSTED_IMX95_SUID_CLEAR[[:space:]]*=[[:space:]]*\"\\$ ]]; then
+			inlist=1
+			continue
+		fi
+		[ "$inlist" -eq 1 ] || continue
+		t=${l%\\}
+		t=${t//[[:space:]]/}
+		if [ "$t" = '"' ]; then
+			inlist=0
+			continue
+		fi
+		listed[$t]=1
+		n=$((n + 1))
+	done <"$1"
+	[ "$hook" -eq 1 ] && [ "$fn" -eq 1 ] && [ "$chm" -eq 1 ] && [ "$fatal" -ge 2 ] || return 1
+	want=0
+	for p in $suid_paths; do
+		[ -n "${listed[$p]:-}" ] || return 1
+		want=$((want + 1))
+	done
+	[ "$n" -eq "$want" ]
+}
+expect "the production recipe clears the setuid and setgid bits of the seven files of finding 1" suid_cleared "$img"
+expect "the debug image requires the production recipe, so the same step runs there" noncomment "$dbg" 'require trusted-imx95-image\.bb'
+sed '/^ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"/d' "$img" >"$nt/img.nohook"
+neg "a recipe without the post-process step is caught" suid_cleared "$nt/img.nohook"
+sed '/^    \/usr\/bin\/su\.shadow \\$/d' "$img" >"$nt/img.nosu"
+neg "a recipe whose list leaves out su.shadow is caught" suid_cleared "$nt/img.nosu"
+sed 's/chmod ug-s/chmod u-s/' "$img" >"$nt/img.ukeepsg"
+neg "a recipe that clears only the setuid bit is caught" suid_cleared "$nt/img.ukeepsg"
 export LC_ALL=C
 expect "local.conf.template MACHINE is the lock's machine" check_local "$localt" "$ROOT/platform-image/conf/distro"
 sed 's/^MACHINE = .*/MACHINE = "other-machine"/' "$localt" >"$nt/local.machine"

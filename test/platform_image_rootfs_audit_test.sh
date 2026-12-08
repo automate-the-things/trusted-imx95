@@ -46,6 +46,20 @@ entries = {}
 unread = None
 
 
+# Finding 1 of docs/platform-image/real-build-checks.md: path -> (mode, gid)
+# as a real build installed it. trusted-imx95-image.bb clears both bits of
+# each; SETUID_ALLOW holds none of them.
+BOOT_SUID = {
+    "usr/bin/busybox.suid": (0o4755, 0),
+    "usr/bin/mount.util-linux": (0o4755, 0),
+    "usr/bin/umount.util-linux": (0o4755, 0),
+    "usr/bin/newgrp.shadow": (0o4755, 0),
+    "usr/bin/su.shadow": (0o4755, 0),
+    "usr/libexec/dbus-daemon-launch-helper": (0o4755, 999),
+    "usr/sbin/unix_chkpwd": (0o4755, 0),
+}
+
+
 def d(p, mode=0o755, uid=0, gid=0):
     entries[p] = ("dir", mode, uid, gid, None)
 
@@ -85,6 +99,18 @@ for mut in muts:
         f("usr/bin/newtool", ELF, 0o4755)
     elif name == "setgid":
         f("usr/bin/grouptool", ELF, 0o2755)
+    elif name == "boot-files":
+        # The seven files of finding 1 as trusted-imx95-image.bb leaves
+        # them: present, their setuid and setgid bits cleared.
+        d("usr/libexec")
+        for p, (mode, gid) in BOOT_SUID.items():
+            f(p, ELF, mode & 0o1777, 0, gid)
+    elif name == "boot-suid":
+        # One of them with the mode a real build gave it (the recipe step
+        # taken out for that path).
+        d("usr/libexec")
+        mode, gid = BOOT_SUID[arg]
+        f(arg, ELF, mode, 0, gid)
     elif name == "empty-pw":
         passwd.append("guest:x:1000:1000::/home/guest:/bin/sh")
         shadow.append("guest::20000:0:99999:7:::")
@@ -439,6 +465,29 @@ check "a setuid binary not in the allow-list fails" 1 \
 mk setgid.tar setgid
 audit --tar "$TMP_ROOT/setgid.tar"
 check "a setgid binary not in the allow-list fails" 1 "FAIL setuid: /usr/bin/grouptool setgid mode 2755"
+# Finding 1 (owner decision, 2026-12-08): the allow-list is empty, and the image
+# recipe clears the bits of the seven files a real build carries. The files as
+# the recipe leaves them pass; one more setuid file fails; each of the seven
+# with its build-time setuid bit fails, naming it.
+mk boot.tar boot-files
+audit --tar "$TMP_ROOT/boot.tar"
+check "the seven files of finding 1 with their bits cleared pass check a" 0 \
+	"PASS setuid: no setuid or setgid file outside the allow-list (0 found)" "SUMMARY rootfs-audit: PASS"
+mk boot-more.tar boot-files setuid
+audit --tar "$TMP_ROOT/boot-more.tar"
+check "the seven cleared files plus one more setuid file fail check a, naming it" 1 \
+	"FAIL setuid: /usr/bin/newtool setuid mode 4755 uid 0 gid 0, not in the allow-list"
+for sp in usr/bin/busybox.suid usr/bin/mount.util-linux usr/bin/umount.util-linux \
+	usr/bin/newgrp.shadow usr/bin/su.shadow usr/sbin/unix_chkpwd; do
+	mk boot-suid.tar boot-files "boot-suid=$sp"
+	audit --tar "$TMP_ROOT/boot-suid.tar"
+	check "/$sp with its setuid bit fails check a" 1 \
+		"FAIL setuid: /$sp setuid mode 4755 uid 0 gid 0, not in the allow-list"
+done
+mk boot-suid.tar boot-files boot-suid=usr/libexec/dbus-daemon-launch-helper
+audit --tar "$TMP_ROOT/boot-suid.tar"
+check "/usr/libexec/dbus-daemon-launch-helper with its setuid bit fails check a" 1 \
+	"FAIL setuid: /usr/libexec/dbus-daemon-launch-helper setuid mode 4755 uid 0 gid 999, not in the allow-list"
 
 # b. accounts.
 mk empty-pw.tar empty-pw
