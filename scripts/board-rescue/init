@@ -388,25 +388,23 @@ cmdline_read() {
 }
 
 # cmdline_word <key> <bare>: the one tokeniser of the command line. It splits
-# cmdline_line on white space with pathname expansion off, so a word holding
-# *, ? or [ stays that word and no file name of the working directory becomes
-# one. It prints the first word that is "<key>=<value>", or, when <bare> is 1,
-# also a bare "<key>"; status 1 when there is none.
+# cmdline_line on white space one word at a time with quoted parameter
+# expansions only, so no word is ever subject to pathname expansion: a word
+# holding *, ? or [ stays that word and no file name of the working directory
+# becomes one. It prints the first word that is "<key>=<value>", or, when
+# <bare> is 1, also a bare "<key>"; status 1 when there is none.
 cmdline_word() {
-	case $- in *f*) _cf="" ;; *) _cf=1 ;; esac
-	set -f
-	# shellcheck disable=SC2086 # split into words on purpose, globbing off
-	set -- "$1" "$2" $cmdline_line
-	[ -z "$_cf" ] || set +f
-	_ck=$1 _cb=$2
-	shift 2
-	for w; do
-		case $w in
-		"$_ck="*) printf '%s\n' "$w"; return 0 ;;
-		"$_ck") [ "$_cb" != 1 ] || { printf '%s\n' "$w"; return 0; } ;;
+	_cr=$cmdline_line
+	while :; do
+		_cr=${_cr#"${_cr%%[![:space:]]*}"}
+		[ -n "$_cr" ] || return 1
+		_cx=${_cr%%[[:space:]]*}
+		_cr=${_cr#"$_cx"}
+		case $_cx in
+		"$1="*) printf '%s\n' "$_cx"; return 0 ;;
+		"$1") [ "$2" != 1 ] || { printf '%s\n' "$_cx"; return 0; } ;;
 		esac
 	done
-	return 1
 }
 
 cmdline_get() {
