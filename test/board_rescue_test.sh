@@ -851,6 +851,11 @@ rehearsal_listener_needs_token
 rehearsal_unreadable_cmdline_refuses() {
 	local out m d s pid p
 	out=$(RESCUE_CMDLINE=$tmp/r-no-cmdline RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>/dev/null)
+	# Any other mode would point the handler at this host's /dev: no listener.
+	if [ "$out" != "mode=refused dev=/nonexistent sys=/nonexistent" ]; then
+		fail "unreadable command line: select_mode gave a usable mode" "$out"
+		return
+	fi
 	read -r m d s <<<"$out"
 	rm -f "$tmp/uport"
 	RESCUE_MODE=${m#mode=} RESCUE_DEV_DIR=${d#dev=} RESCUE_SYS_DIR=${s#sys=} RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
