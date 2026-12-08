@@ -361,7 +361,7 @@ done
 rpfs=$(git -C "$ROOT" grep -h 'CFG_RPMB_FS=y' -- platform-image | grep -v "^${sel}_CONF\[rpmb\] = " || true)
 expect "CFG_RPMB_FS=y occurs only in the rpmb set" test "$rpfs" = "$rpset"
 
-# tpm2-tools (owner ruling 1873, plan 378 slice 6): the production image installs
+# tpm2-tools (owner decision 1873, queue item 463; plan 378 slice 6): the production image installs
 # the EK package, which brings tpm2-tools through its RDEPENDS; the debug image
 # requires the production image and names tpm2-tools as well.
 expect "the debug image installs tpm2-tools" nc "$dbg" 'IMAGE_INSTALL.*tpm2-tools'
