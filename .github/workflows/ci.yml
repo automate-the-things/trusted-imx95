@@ -4013,9 +4013,17 @@ jobs:
 
       # The image alone, by its content tag; a trusted run rebuilds it from
       # source with no cache and records its ID (Makefile, docker-build-sw).
+      # trusted-imx95 (issue #580): the stage's apt-get goes through the
+      # runner's apt cache when the runner sets DEVCACHE_APT_PROXY and the
+      # cache answers a 5-second probe; otherwise no proxy, as before. The
+      # value is never echoed (scripts/ci-mask-lan.sh masks it above).
       - name: Build the secure-world image
         run: |
-          make docker-build-sw
+          ap=
+          if [ -n "${DEVCACHE_APT_PROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_APT_PROXY/"; then
+            ap="APT_PROXY=$DEVCACHE_APT_PROXY"
+          fi
+          make docker-build-sw ${ap:+"$ap"}
           echo "SW_IMAGE=$(make -s sw-ref)" >> "$GITHUB_ENV"
 
       # The checkout is copied into the container, never bind-mounted
