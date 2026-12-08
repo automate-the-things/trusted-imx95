@@ -80,7 +80,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 
 # m7_clean <config>: the M7 LM's block of the (patched) configuration, from its
 # "LM<n> ... name="M7"" line to the next LM line, holds no `test` key and no
-# BRD_SM_CTRL_TEST* grant (the survey's production rule; the delta in
+# BRD_SM_CTRL_TEST* grant (the production rule of build.md section 7; the delta in
 # system-manager/patches/0002). No M7 block is an error too.
 m7_clean() {
 	local l in=0 seen=0 bad=""
@@ -211,7 +211,7 @@ build() {
 		die "build $1 failed; log: $log"
 	fi
 	# The generated SCMI table: the M7 agent holds PERF_M7 at ALL and no other
-	# agent does (survey section 8). Stdout goes to stderr, so `build` prints
+	# agent does (build.md section 5). Stdout goes to stderr, so `build` prints
 	# only the hash.
 	"$root/scripts/sm-perf-check.sh" "$tree/configs/${pin[sm_config]}/config_scmi.h" >&2 ||
 		die "the generated config_scmi.h fails scripts/sm-perf-check.sh"

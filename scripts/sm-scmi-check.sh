@@ -108,19 +108,32 @@ for f in "${files[@]}"; do
 done
 
 # resolve <name> <depth>: sets $val to the identifier's number and appends
-# the definitions used to $used.
-declare -A cache=()
+# the definitions used to $used, each at most once. The cache returns both
+# the number and the definitions it rests on, so a name resolved before
+# (for an earlier identifier, or twice within one) is cited again in full.
+declare -A cache=() rests=()
+
+# use <entries>: appends each " NAME=file:line" entry not yet in $used.
+use() {
+	local e es
+	read -r -a es <<<"$1"
+	for e in "${es[@]}"; do
+		[[ "$used " == *" $e "* ]] || used+=" $e"
+	done
+}
 val="" used=""
 resolve() {
-	local name=$1 depth=$2 rest out tok inner
+	local name=$1 depth=$2 rest out tok inner mine e es
 	[ "$depth" -lt 32 ] || die "cannot resolve $name: definitions nest too deep"
 	if [ -n "${cache[$name]+x}" ]; then
 		val=${cache[$name]}
+		use "${rests[$name]}"
 		return
 	fi
 	[ -z "${twice[$name]+x}" ] || die "$name is defined twice with different values: ${twice[$name]}"
 	[ -n "${def[$name]+x}" ] || die "cannot resolve $name: no #define of it in the definition files"
-	used+=" $name=${src[$name]}"
+	mine=" $name=${src[$name]}"
+	use "$mine"
 	rest=${def[$name]} out=""
 	while [ -n "$rest" ]; do
 		if [[ $rest =~ ^[[:space:]]+(.*)$ ]]; then
@@ -134,6 +147,10 @@ resolve() {
 			resolve "$tok" $((depth + 1))
 			inner=$val
 			out+="($inner)"
+			read -r -a es <<<"${rests[$tok]}"
+			for e in "${es[@]}"; do
+				[[ "$mine " == *" $e "* ]] || mine+=" $e"
+			done
 		elif [[ $rest =~ ^([-+*/%()<>|&~^])(.*)$ ]]; then
 			out+=${BASH_REMATCH[1]}
 			rest=${BASH_REMATCH[2]}
@@ -144,6 +161,7 @@ resolve() {
 	[ -n "$out" ] || die "cannot resolve $name: empty definition at ${src[$name]}"
 	val=$((out)) || die "cannot resolve $name: bad expression at ${src[$name]}"
 	cache[$name]=$val
+	rests[$name]=$mine
 }
 
 # The M7 agent's record: after its "SCMI AGENT0 Config (M7)" banner, from
