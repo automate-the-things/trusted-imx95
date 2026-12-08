@@ -15,8 +15,10 @@
 #      nothing the image runs can change the system it booted.
 #   2. The writable mounts backed by a block device are exactly /var/lib/xkms
 #      (label xkms-state) and /data (GPT name tee-data): xkmsd's state and the
-#      secure world's storage are the only persistent writable places. The
-#      device the root lies on (the boot medium) is printed as INFO.
+#      secure world's storage are the only persistent writable places. A
+#      /boot mount must be the vfat partition labelled boot, mounted
+#      read-only (the wks gives it --fsoptions ro). The device the root lies
+#      on (the boot medium) is printed as INFO.
 #   3. xkmsd.service matches SYSTEMD_AUTO_ENABLE in
 #      platform-image/recipes-security/xkmsd/xkmsd_git.bb, read at run time:
 #      with `disable` the unit is installed, not enabled and not active (the
@@ -216,6 +218,17 @@ if answer "the mount table" "findmnt -n -P -o TARGET,SOURCE,FSTYPE,LABEL,PARTLAB
 		[ -n "$l" ] || continue
 		t=$(field "$l" TARGET) s=$(field "$l" SOURCE) o=$(field "$l" OPTIONS)
 		case $s in /dev/*) ;; *) continue ;; esac
+		if [ "$t" = /boot ]; then
+			# The vfat boot partition, which the image mounts read-only.
+			if [ "$(field "$l" LABEL)" != boot ] || [ "$(field "$l" FSTYPE)" != vfat ]; then
+				bad "/boot is $s labelled $(shown "$(field "$l" LABEL)") ($(shown "$(field "$l" FSTYPE)")), not the vfat partition labelled boot"
+				w_bad=1
+			elif ! hasopt "$o" ro; then
+				bad "/boot is mounted read-write (options $o): the image mounts it read-only"
+				w_bad=1
+			fi
+			continue
+		fi
 		hasopt "$o" rw || continue
 		case $t in
 		/var/lib/xkms)
