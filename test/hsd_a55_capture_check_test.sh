@@ -8,8 +8,9 @@
 # are FAIL), board-record on the unit's own snapshots (a fresh log grown or
 # wrapped since the unit ran and a case-switch level in the unit's snapshot
 # only are ok; a field difference, a reset-reason slot included, and a unit
-# snapshot that could not be read are FAIL; an absent one reads absent) and
-# the usage errors. The check builds hsd-a55-detect itself; the test builds
+# snapshot that could not be read are FAIL; an absent one reads absent), the
+# usage errors and hsd-a55-detect exiting 3 on the unit's snapshots (FAIL).
+# The check builds hsd-a55-detect itself; the test builds
 # its own copy only to write a board record as the unit writes it. No board.
 set -uo pipefail
 # shellcheck source=test/lib.sh
@@ -384,5 +385,25 @@ run env HSD_A55_CAPTURE="$T/none" bash "$CHK"
 check "check: a missing capture directory is a usage error" 2 "is not a directory"
 run env HSD_A55_CAPTURE="$T/good" CC="$T/no-such-cc" bash "$CHK"
 check "check: no compiler is an error" 2 "no C compiler"
+
+# --- board-record: the detector exits 3 on the unit's snapshots -----------------
+# A host fault, not the board's: a unit snapshot captured as a regular file
+# (so the manifest and the file agree) that the host's reader cannot open
+# (mode 000), so hsd-a55-detect exits 3 on the unit's snapshots. root opens
+# it anyway, so the case needs a non-root uid (CI runs as one).
+if [ "$(id -u)" -ne 0 ]; then
+	cp -R "$T/good" "$T/udetect3"
+	chmod 000 "$T/udetect3/unit/run/hsd-a55/case-switch"
+	expect "check: the unit case-switch is a captured regular file (precondition)" \
+		test -f "$T/udetect3/unit/run/hsd-a55/case-switch"
+	judge "$T/udetect3"
+	check "check: detector exit 3 on the unit's snapshots fails board-record" 1 \
+		"FAIL board-record: hsd-a55-detect exited 3 on the unit's snapshots, unreadable: case_switch (inputs: case-switch=unreadable)"
+	expect "check: detector exit 3 on the unit's snapshots is never ok board-record" \
+		test "${OUT/ok   board-record/}" = "$OUT"
+	chmod 600 "$T/udetect3/unit/run/hsd-a55/case-switch"
+else
+	echo "skip check: detector exit 3 on the unit's snapshots (root reads a mode-000 file)"
+fi
 
 finish
