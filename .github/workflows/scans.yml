@@ -1,7 +1,11 @@
-# scans-template: v1.1.0 (customized) — the nightly security scan on main.
-# v1.1.1 (2026-12-04, ci-template v1.81): the reusable workflow's output
-# `issue` is the `security` issue this run opened or commented on (empty
-# when it wrote none); nightly.yml passes it to failure-issue.yml.
+# scans-template: v1.1.1 (customized) — the nightly security scan on main.
+# v1.1.1 (2026-12-04, ci-template v1.81, review of the template): the
+# reusable workflow's output `issue` is the `security` issue this run
+# opened, updated or commented on (empty when it wrote none); the template
+# also lists its scan issue there, and this copy has no `scans` job and no
+# scan issue (CUSTOMIZE below). nightly.yml v1.14 passes it, as its `scans`
+# job's output, to failure-issue.yml v1, which links that issue instead of
+# opening a second one for a failed `scans` job. Nothing else changes.
 # v1.1.0 (2026-12-03, Tenant Agent order 15:33Z; ci-template v1.80): every
 # security scan is off the pull request pipeline. This repository had no
 # scans.yml (ci.yml's image job carried `make security` and `trivy image`
