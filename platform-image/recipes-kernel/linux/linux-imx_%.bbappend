@@ -26,6 +26,24 @@ DEPENDS += "gzip-native"
 # overrides it; KBUILD_BUILD_HOST is the "oe-host" the version string uses.
 EXTRA_OEMAKE += 'HOST="${KBUILD_BUILD_HOST}"'
 
+# The board device tree of this image (#377, docs/plans/377.md slice 6).
+# imx95-19x19-frdm-pro-trusted.dts includes the BSP's imx95-19x19-frdm-pro.dts
+# and adds a no-map reservation over the secure window of
+# secure-world/bsp.lock and the CMA pool's alloc-ranges above it.
+# do_trusted_dts places it next to the board device tree with a plain
+# "dtb-$(CONFIG_ARCH_MXC) +=" line in the freescale Makefile; the distro conf
+# sets KERNEL_DEVICETREE to its dtb alone (docs/platform-image/build.md).
+SRC_URI += "file://imx95-19x19-frdm-pro-trusted.dts"
+
+do_trusted_dts() {
+	dts=${S}/arch/arm64/boot/dts/freescale
+	install -m 0644 ${UNPACKDIR}/imx95-19x19-frdm-pro-trusted.dts $dts/
+	if ! grep -qxF 'dtb-$(CONFIG_ARCH_MXC) += imx95-19x19-frdm-pro-trusted.dtb' $dts/Makefile; then
+		printf '%s\n' 'dtb-$(CONFIG_ARCH_MXC) += imx95-19x19-frdm-pro-trusted.dtb' >>$dts/Makefile
+	fi
+}
+addtask trusted_dts after do_patch before do_configure
+
 # The case-open switch (#26, docs/plans/26.md slice 13), opt-in.
 # The overlay source is always named in SRC_URI: a local file, copied into the
 # work directory with the others, no network. Nothing reads it there unless

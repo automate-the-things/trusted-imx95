@@ -25,8 +25,9 @@
 #
 # Fails closed: an unreadable header, config.mak or definition directory, no
 # M7 record, a permission line it cannot parse, an unknown field, an
-# identifier it cannot resolve to a number, or one defined twice with
-# different values. Host side only; no vendor text is committed.
+# identifier it cannot resolve to a number, one defined twice with
+# different values, or a protocol and identifier granted twice, by two fields
+# or by one. Host side only; no vendor text is committed.
 set -euo pipefail
 
 die() {
@@ -173,6 +174,7 @@ re_perm='^[[:space:]]*\.([A-Za-z]+Perms)(\[([A-Za-z0-9_]+)\])?[[:space:]]*=[[:sp
 re_name='^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"M7"'
 state=0 banners=0 named=0
 lines=() sources=()
+declare -A granted=()
 while IFS= read -r l || [ -n "$l" ]; do
 	if [[ $l =~ $re_banner ]]; then
 		banners=$((banners + 1))
@@ -191,6 +193,12 @@ while IFS= read -r l || [ -n "$l" ]; do
 			field=${BASH_REMATCH[1]} id=${BASH_REMATCH[3]} perm=${BASH_REMATCH[4]}
 			[ -n "${proto[$field]+x}" ] || die "unknown permission field $field in the M7 record"
 			[ "$perm" != NONE ] || continue
+			# m7-scmi.txt has one line per protocol and identifier: a
+			# second grant of one key, by another field of the protocol
+			# or by the same field, would pass against that one line.
+			gkey="${proto[$field]} ${id:--}"
+			[ -z "${granted[$gkey]+x}" ] || die "the M7 record grants $gkey twice (${granted[$gkey]} and $field); m7-scmi.txt has one line per protocol and identifier"
+			granted[$gkey]=$field
 			if [ -z "$id" ]; then
 				lines+=("${proto[$field]} - - $perm")
 				sources+=("${proto[$field]} -")
