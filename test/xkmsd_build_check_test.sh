@@ -700,4 +700,102 @@ rm "$R/repro-2/$commit/manifest.txt"
 run python3 "$CHK" --repro "$R"
 check "repro: a build without its manifest exits 2" 2 "missing manifest.txt in"
 
+# The recorded --repro runs in build-check.md: every hash table
+# (| File | Build 1 SHA-256 | Build 2 SHA-256 |) is introduced by a line ending
+# "(exit 0):" or "(exit 1):", and each row holds two 64 lower-case hex hashes in
+# backquotes, equal unless the run is recorded as a FAIL ("(exit 1):").
+TABLES="$TMP_ROOT/hash_tables.py"
+cat >"$TABLES" <<'EOF'
+import re, sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+head = re.compile(r"^\| File \| Build 1 SHA-256 \| Build 2 SHA-256 \|$")
+sep = re.compile(r"^\|(---\|){3}$")
+cell = re.compile(r"^`([0-9a-f]{64})`$")
+bad, tables, rows = [], 0, 0
+for i, line in enumerate(lines):
+    if not head.match(line):
+        continue
+    tables += 1
+    j = i - 1
+    while j >= 0 and not lines[j].strip():
+        j -= 1
+    intro = lines[j].rstrip() if j >= 0 else ""
+    if intro.endswith("(exit 0):"):
+        recorded_fail = False
+    elif intro.endswith("(exit 1):"):
+        recorded_fail = True
+    else:
+        bad.append(f"line {i + 1}: table not introduced by '(exit 0):' or '(exit 1):'")
+        continue
+    if i + 1 >= len(lines) or not sep.match(lines[i + 1]):
+        bad.append(f"line {i + 2}: no separator row")
+        continue
+    k, n = i + 2, 0
+    while k < len(lines) and lines[k].startswith("|"):
+        cells = [c.strip() for c in lines[k].strip()[1:-1].split("|")]
+        hashes = [cell.match(c) for c in cells[1:]]
+        if len(cells) != 3 or not all(hashes):
+            bad.append(f"line {k + 1}: not two 64 lower-case hex hashes")
+        elif hashes[0].group(1) != hashes[1].group(1) and not recorded_fail:
+            bad.append(f"line {k + 1}: {cells[0]} differs in a run recorded as exit 0")
+        n += 1
+        k += 1
+    if n == 0:
+        bad.append(f"line {i + 1}: table has no rows")
+    rows += n
+if tables == 0:
+    bad.append("no hash table")
+for b in bad:
+    print("BAD", b)
+print(f"tables={tables} rows={rows}")
+sys.exit(1 if bad else 0)
+EOF
+DOC="$ROOT/docs/xkms-board/build-check.md"
+run python3 -I "$TABLES" "$DOC"
+check "build-check.md: every recorded repro hash table is well formed and equal" 0 "tables="
+
+D="$TMP_ROOT/doc-hash-changed.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"\| `[0-9a-f]{64}` \| `([0-9a-f]{63})([0-9a-f])` \|", text)
+last = "0" if m.group(2) != "0" else "1"
+text = text[:m.start(2)] + last + text[m.end(2):]
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: a copy with one build 2 hash changed fails" 1 "differs in a run recorded as exit 0"
+
+D="$TMP_ROOT/doc-hash-short.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"\| `([0-9a-f]{64})` \|", text)
+text = text[:m.start(1)] + m.group(1)[:63].upper() + text[m.end(1):]
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: a copy with a short upper-case hash fails" 1 "not two 64 lower-case hex hashes"
+
+D="$TMP_ROOT/doc-no-exit.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[2], "w", encoding="utf-8").write(text.replace("(exit 0):", "(exit unknown):"))
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: a table with no recorded exit status fails" 1 "table not introduced by"
+
+D="$TMP_ROOT/doc-recorded-fail.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read().replace("(exit 0):", "(exit 1):")
+m = re.search(r"\| `[0-9a-f]{64}` \| `([0-9a-f]{63})([0-9a-f])` \|", text)
+last = "0" if m.group(2) != "0" else "1"
+open(sys.argv[2], "w", encoding="utf-8").write(text[:m.start(2)] + last + text[m.end(2):])
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: differing hashes of a run recorded as a FAIL pass" 0 "tables="
+
 finish
