@@ -343,6 +343,46 @@ check "a failed hash after the placement exits 3" 3 "the hash failed" \
 holds "a failed hash after the placement prints no OK" [ "${OUT/wic-place: OK/}" = "$OUT" ]
 cp "$TMP_ROOT/orig.img" "$img"
 
+# The record is written, then printing it fails (a cat stub that fails on the
+# work copy of the record, as on a closed stdout): the message names the step.
+catshim="$TMP_ROOT/catshim"
+mkdir -p "$catshim"
+real_cat=$(command -v cat)
+cat >"$catshim/cat" <<'SHIM'
+#!/usr/bin/env bash
+case "${1:-}" in
+*/record) echo "cat: write error: Broken pipe" >&2; exit 1 ;;
+esac
+exec "$WP_SHIM_REAL_CAT" "$@"
+SHIM
+chmod +x "$catshim/cat"
+rm -f "$TMP_ROOT/print.record"
+run env PATH="$catshim:$PATH" WP_SHIM_REAL_CAT="$real_cat" WP_RECORD="$TMP_ROOT/print.record" \
+	"$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "a failed print after the record exits 3 and names the step" 3 \
+	"wic-place: FAILED after the record was written to $TMP_ROOT/print.record (exit 1): $img is changed; printing the record or OK failed"
+holds "a failed print after the record does not say no record was written" \
+	[ "${OUT/no complete record was written/}" = "$OUT" ]
+holds "a failed print after the record prints no OK" [ "${OUT/wic-place: OK/}" = "$OUT" ]
+holds "a failed print after the record: the record has the image" \
+	[ "$(grep -c "^image: $img\$" "$TMP_ROOT/print.record" 2>/dev/null)" = 1 ]
+holds "a failed print after the record: the record has the before hash" \
+	[ "$(grep -c "^image sha256 before: $before\$" "$TMP_ROOT/print.record" 2>/dev/null)" = 1 ]
+holds "a failed print after the record: the record has the after hash" \
+	[ "$(grep -c "^image sha256 after: $(sha "$img")\$" "$TMP_ROOT/print.record" 2>/dev/null)" = 1 ]
+cp "$TMP_ROOT/orig.img" "$img"
+
+# The copy into the record path fails (its directory does not exist): no
+# complete record was written.
+run env WP_RECORD="$TMP_ROOT/no-such-dir/x.record" \
+	"$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+check "a failed record copy exits 3" 3 \
+	"FAILED after the container was placed (exit 1): $img is changed and no complete record was written"
+holds "a failed record copy prints no OK" [ "${OUT/wic-place: OK/}" = "$OUT" ]
+holds "a failed record copy does not say the record was written" \
+	[ "${OUT/after the record was written/}" = "$OUT" ]
+cp "$TMP_ROOT/orig.img" "$img"
+
 # Placement.
 run env WP_RECORD="$TMP_ROOT/place.record" "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "the good container is placed" 0 "wic-place: OK" "image sha256 before: $before" \
