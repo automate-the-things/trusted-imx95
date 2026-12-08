@@ -348,13 +348,15 @@ after=$(cd "$wt/a" && find . -exec stat -c '%n %a %s %Y' {} + | sort | md5sum)
 expect "the checker leaves the deploy directory untouched" test "$before" = "$after"
 
 # A dangling link in a deploy directory is a fault, not an absent image (Tenant on #600).
-# dlcase NAME DIR LINK TARGET: LINK (in DIR, A or B) points at a missing TARGET; must fail and name LINK.
+# dlcase NAME DIR LINK TARGET [KNOB]: LINK (in DIR, A or B) points at a missing TARGET; must fail
+# and name LINK. KNOB is an mk KEY=VALUE for both sides.
 dlcase() {
-	mk "$wt/a"; mk "$wt/b"
+	mk "$wt/a" ${5:+"$5"}; mk "$wt/b" ${5:+"$5"}
 	ln -s "$4" "$2/$3"
 	run "$wt/a" "$wt/b"
-	expect "$1: exit nonzero" test "$rc" -ne 0
+	expect "$1: exit 1 (FAIL)" test "$rc" -eq 1
 	expect "$1: names the link" has "$wt/out" "DIFF  $3: a dangling link in $2"
+	expect "$1: says the target is missing" has "$wt/out" "(its target $4 is missing)"
 }
 dlcase "dangling .wic link in A" "$wt/a" img.rootfs.wic img.rootfs-gone.wic
 dlcase "dangling .wic link in B" "$wt/b" img.rootfs.wic img.rootfs-gone.wic
@@ -365,6 +367,41 @@ ln -s img.rootfs-20250101.wic "$wt/b/img.rootfs.wic"
 run "$wt/a" "$wt/b"
 expect "a valid link to a real .wic: exit 0" test "$rc" -eq 0
 expect "a valid link to a real .wic: no dangling DIFF" lacks "$wt/out" "dangling link"
+# The same for a rootfs archive (Tenant on #603). mk's default archive is the .tar.gz alone.
+dlcase "dangling rootfs .tar link in A" "$wt/a" img.rootfs-20250101.tar img.rootfs-gone.tar
+dlcase "dangling rootfs .tar link in B" "$wt/b" img.rootfs-20250101.tar img.rootfs-gone.tar
+dlcase "dangling rootfs .tar.gz link" "$wt/a" img.rootfs.tar.gz img.rootfs-gone.tar.gz
+dlcase "dangling rootfs .tar.gz link beside a valid .tar of the image" "$wt/b" img.rootfs-20250101.tar.gz img.rootfs-gone.tar.gz TARZ=plain
+# A link whose target exists but does not resolve (a loop) fails too, and says so, not "is missing"
+# (#603 review). The loop is made at run time in its own mktemp -d directory.
+mk "$wt/a"; mk "$wt/b"
+lp=$(mktemp -d)
+ln -s "$lp/y" "$lp/x"
+ln -s "$lp/x" "$lp/y"
+ln -s "$lp/x" "$wt/a/img.rootfs.wic"
+run "$wt/a" "$wt/b"
+rm -rf "$lp"
+expect "a link into a symlink loop: exit 1 (FAIL)" test "$rc" -eq 1
+expect "a link into a symlink loop: names the link and why" has "$wt/out" "DIFF  img.rootfs.wic: a dangling link in $wt/a (its target $lp/x cannot be resolved)"
+expect "a link into a symlink loop: not called missing" lacks "$wt/out" "is missing"
+mk "$wt/a"; mk "$wt/b"
+ln -s img.rootfs-20250101.tar.gz "$wt/a/img.rootfs.tar.gz"
+ln -s img.rootfs-20250101.tar.gz "$wt/b/img.rootfs.tar.gz"
+run "$wt/a" "$wt/b"
+expect "a valid link beside a real rootfs archive: exit 0" test "$rc" -eq 0
+expect "a valid link beside a real rootfs archive: no dangling DIFF" lacks "$wt/out" "dangling link"
+# a deploy directory whose only archive name is a link compares as the plain file does
+arch() { mkdir -p "$1/store" && mv "$1/img.rootfs-20250101.tar.gz" "$1/store/" && ln -s store/img.rootfs-20250101.tar.gz "$1/img.rootfs-20250101.tar.gz"; }
+mk "$wt/a"; mk "$wt/b"
+arch "$wt/a"
+run "$wt/a" "$wt/b"
+expect "the archive only as a valid link: exit 0" test "$rc" -eq 0
+expect "the archive only as a valid link: rootfs compared" has "$wt/out" "OK    rootfs members"
+mk "$wt/b" MEMBER=other
+run "$wt/a" "$wt/b"
+expect "the archive only as a valid link, B differs: exit nonzero" test "$rc" -ne 0
+expect "the archive only as a valid link, B differs: names the member" has "$wt/out" "first differing member: usr/bin/tool"
+expect "the archive only as a valid link, B differs: no dangling DIFF" lacks "$wt/out" "dangling link"
 mk "$wt/a"
 mk "$wt/b"
 
