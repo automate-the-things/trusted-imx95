@@ -25,3 +25,33 @@ DEPENDS += "gzip-native"
 # `HOST := $(shell hostname)`, a container id here). A make command-line HOST
 # overrides it; KBUILD_BUILD_HOST is the "oe-host" the version string uses.
 EXTRA_OEMAKE += 'HOST="${KBUILD_BUILD_HOST}"'
+
+# The case-open switch (#26, docs/plans/26.md slice 13), opt-in.
+# The overlay source is always named in SRC_URI: a local file, copied into the
+# work directory with the others, no network. Nothing reads it there unless
+# TRUSTED_IMX95_CASE_SWITCH = "1". Then do_case_switch_dts places it next to
+# the board device tree with the kernel's own overlay rule (a "<name>-dtbs :="
+# line in the freescale Makefile, applied with fdtoverlay at build time), and
+# imx95-19x19-frdm-pro-case-switch.dtb is built and deployed as a second
+# device tree. Unset, the default, the task is not added and KERNEL_DEVICETREE
+# is unchanged: nothing from the overlay is compiled, installed or deployed.
+# Nothing selects the new file at boot: the board boots its own device tree
+# either way.
+TRUSTED_IMX95_CASE_SWITCH ??= ""
+SRC_URI += "file://imx95-frdm-pro-case-switch.dtso"
+KERNEL_DEVICETREE:append = "${@oe.utils.conditional('TRUSTED_IMX95_CASE_SWITCH', '1', ' freescale/imx95-19x19-frdm-pro-case-switch.dtb', '', d)}"
+
+do_case_switch_dts() {
+	dts=${S}/arch/arm64/boot/dts/freescale
+	install -m 0644 ${UNPACKDIR}/imx95-frdm-pro-case-switch.dtso $dts/
+	if ! grep -q '^imx95-19x19-frdm-pro-case-switch-dtbs :=' $dts/Makefile; then
+		printf '%s\n' \
+			'imx95-19x19-frdm-pro-case-switch-dtbs := imx95-19x19-frdm-pro.dtb imx95-frdm-pro-case-switch.dtbo' \
+			'dtb-$(CONFIG_ARCH_MXC) += imx95-19x19-frdm-pro-case-switch.dtb' >>$dts/Makefile
+	fi
+}
+
+python () {
+    if d.getVar('TRUSTED_IMX95_CASE_SWITCH') == '1':
+        bb.build.addtask('do_case_switch_dts', 'do_configure', 'do_patch', d)
+}

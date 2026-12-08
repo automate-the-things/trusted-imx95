@@ -2,7 +2,9 @@
 # Structure test of docs/platform-image/emmc-layout.md (provisional, #14):
 # required headings, the "Status: proposed" line, a source cell in every region table row, no closing keyword.
 # A scratch copy with a heading removed must fail. It also holds the ROADMAP
-# pointer: the platform-image entry names issue #204 and not "no issue yet".
+# pointer: the platform-image entry names issue #204 and not "no issue yet", and
+# names the RAM boot route of board-boot.md. architecture.md and the open
+# questions of emmc-layout.md follow the tree (plan 204 slice 14).
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -71,6 +73,7 @@ check_roadmap() {
 	}
 	case $entry in *'issue #204'*) ;; *) echo "platform-image entry does not name issue #204" ;; esac
 	case $entry in *'no issue yet'*) echo "platform-image entry says no issue yet" ;; esac
+	case $entry in *'board-boot.md'* | *'RAM boot'*) ;; *) echo "platform-image entry names neither board-boot.md nor the RAM boot route" ;; esac
 }
 
 run check_roadmap "$ROOT/ROADMAP.md"
@@ -134,5 +137,90 @@ done
 
 # The eMMC layout states the measured size of imx-boot.tagged, as recorded.
 expect "emmc-layout.md states the measured imx-boot.tagged size" grep -qF '3197992' "$ROOT/docs/platform-image/emmc-layout.md"
+
+# section FILE HEADING: the lines of FILE under the level-2 HEADING, up to the
+# next level-2 heading.
+section() {
+	local f=$1 h=$2 l in=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		"$h")
+			in=1
+			continue
+			;;
+		'## '*) in=0 ;;
+		esac
+		[ "$in" -eq 0 ] || printf '%s\n' "$l"
+	done <"$f"
+}
+
+# insert_after FILE HEADING LINE OUT: OUT is FILE with LINE added right after HEADING.
+insert_after() {
+	local l
+	rm -f "$4"
+	while IFS= read -r l || [ -n "$l" ]; do
+		printf '%s\n' "$l" >>"$4"
+		[ "$l" != "$2" ] || printf '%s\n' "$3" >>"$4"
+	done <"$1"
+}
+
+# check_arch FILE: architecture.md follows the tree. While board-boot.md exists,
+# its Missing does not say that how the image is written to each boot device is
+# given by no document, and the file links board-boot.md.
+check_arch() {
+	local f=$1 missing
+	missing=$(section "$f" '## Missing' | tr -s '[:space:]' ' ')
+	[ -n "$missing" ] || echo "architecture.md has no Missing section"
+	if [ -f "$ROOT/docs/platform-image/board-boot.md" ]; then
+		case ${missing,,} in
+		*'written to each boot device'*) echo "Missing says no document gives how the image is written to each boot device" ;;
+		esac
+		grep -qF '](board-boot.md' "$f" || echo "architecture.md does not link board-boot.md"
+	fi
+	return 0
+}
+
+arch=$ROOT/docs/platform-image/architecture.md
+run check_arch "$arch"
+expect "architecture.md follows the tree (Missing, board-boot.md link)" test -z "$OUT"
+
+insert_after "$arch" '## Missing' '- **How the image is written to each boot device** is given by no document.' "$TMP_ROOT/arch-stale.md"
+run check_arch "$TMP_ROOT/arch-stale.md"
+expect "an architecture.md copy whose Missing says no document gives the writing is reported" test "${OUT##*how the image is written to each boot device*}" != "$OUT"
+
+rm -f "$TMP_ROOT/arch-nolink.md"
+while IFS= read -r l || [ -n "$l" ]; do
+	case $l in *'board-boot.md'*) continue ;; esac
+	printf '%s\n' "$l" >>"$TMP_ROOT/arch-nolink.md"
+done <"$arch"
+run check_arch "$TMP_ROOT/arch-nolink.md"
+expect "an architecture.md copy without the board-boot.md link is reported" test "${OUT##*does not link board-boot.md*}" != "$OUT"
+
+# check_emmc_questions FILE: the open questions of emmc-layout.md wait on no
+# merged pull request (#158 merged) and cite owner decision 1873, queue item 457.
+check_emmc_questions() {
+	local f=$1 q
+	q=$(section "$f" '## Open questions' | tr -s '[:space:]' ' ')
+	[ -n "$q" ] || echo "emmc-layout.md has no Open questions section"
+	case $q in *'#158'*) echo "Open questions wait on merged PR #158" ;; esac
+	case $q in *'owner decision 1873, queue item 457'*) ;; *) echo "Open questions do not cite owner decision 1873, queue item 457" ;; esac
+	return 0
+}
+
+run check_emmc_questions "$doc"
+expect "emmc-layout.md's open questions wait on no merged PR and cite owner decision 1873, queue item 457" test -z "$OUT"
+
+insert_after "$doc" '## Open questions' '3. Waits on PR #158.' "$TMP_ROOT/emmc-158.md"
+run check_emmc_questions "$TMP_ROOT/emmc-158.md"
+expect "an emmc-layout.md copy whose questions wait on PR #158 is reported" test "${OUT##*merged PR #158*}" != "$OUT"
+
+# The ROADMAP entry names the boot routes board-boot.md scripts.
+rm -f "$TMP_ROOT/ROADMAP-noboot.md"
+while IFS= read -r l || [ -n "$l" ]; do
+	case $l in '- **platform-image**'*) l='- **platform-image** — the image — issue #204 — blocked: owner approval' ;; esac
+	printf '%s\n' "$l" >>"$TMP_ROOT/ROADMAP-noboot.md"
+done <"$ROOT/ROADMAP.md"
+run check_roadmap "$TMP_ROOT/ROADMAP-noboot.md"
+expect "a ROADMAP copy whose platform-image entry names no boot route is reported" test "${OUT##*names neither board-boot.md nor the RAM boot*}" != "$OUT"
 
 finish
