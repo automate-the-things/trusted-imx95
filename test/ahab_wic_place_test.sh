@@ -185,11 +185,14 @@ cp "$TMP_ROOT/orig.img" "$img"
 pause="$TMP_ROOT/pause"
 # bgc: the container start_place places.
 bgc="$pki/good.bin"
+# grp: what start_place runs the python shim under; start_group sets it to
+# setsid for one run.
+grp=()
 # start_place <env assignment>...: wic-place.sh in the background, PID in BG.
 start_place() {
 	rm -rf "$pause"
 	mkdir -p "$pause"
-	env WP_TEST_PAUSE_DIR="$pause" "$@" python3 -I -c '
+	env WP_TEST_PAUSE_DIR="$pause" "$@" "${grp[@]}" python3 -I -c '
 import os, signal, sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 os.execv(sys.argv[1], sys.argv[1:])
@@ -207,6 +210,30 @@ await() {
 	return 1
 }
 go() { touch "$pause/$1.go"; }
+
+# start_group <env assignment>...: start_place with the run in a process group
+# of its own (setsid, which does not fork here: a background job of this
+# non-interactive shell is not a group leader), so BG is the group id and a
+# kill to -BG reaches every child, as a Ctrl-C at a terminal does.
+start_group() {
+	grp=(setsid)
+	start_place "$@"
+	grp=()
+}
+# pgid <pid>: field 5 of /proc/<pid>/stat (the fields after the command name,
+# which is in parentheses and may hold spaces).
+pgid() {
+	local s g
+	s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+	read -r _ _ g _ <<<"${s##*) }"
+	echo "$g"
+}
+# group_kill <signal>: the signal to the whole process group of BG, once the
+# test has seen that BG is the group id.
+group_kill() {
+	holds "the run is in a process group of its own (SIG$1)" [ "$(pgid "$BG")" = "$BG" ]
+	kill -s "$1" -- -"$BG" || fail "kill -s $1 to the process group $BG failed"
+}
 # end_place: wait for the background run; RC and OUT as run sets them.
 end_place() {
 	go write
@@ -216,7 +243,7 @@ end_place() {
 	OUT=$(cat "$TMP_ROOT/bg.out")
 }
 
-for sig in TERM:143 INT:130; do
+for sig in TERM:143 INT:130 HUP:129; do
 	start_place
 	if await write; then
 		kill -s "${sig%:*}" "$BG"
@@ -254,6 +281,43 @@ for want in restored changed; do
 	fi
 	cp "$TMP_ROOT/orig.img" "$img"
 done
+
+# A signal to the whole process group during the write, as a Ctrl-C at a
+# terminal sends it: the python doing the write gets it too, and the script
+# still restores the old extent and exits with the signal's code.
+for sig in INT:130 TERM:143; do
+	start_group
+	if await write; then
+		group_kill "${sig%:*}"
+		go write
+		await restore || true
+	fi
+	end_place
+	check "SIG${sig%:*} to the process group during the write exits ${sig#*:} with the old extent restored" \
+		"${sig#*:}" "REFUSED: the write failed (exit ${sig#*:}); the old extent is restored"
+	holds "SIG${sig%:*} to the process group during the write leaves the image as it was" \
+		[ "$(sha "$img")" = "$before" ]
+	cp "$TMP_ROOT/orig.img" "$img"
+done
+
+# INT and then TERM to the whole process group while the restore runs: the
+# restore's python ignores them as the script does, so the restored line is
+# still printed and the image is as it was.
+start_group
+if await write; then
+	group_kill INT
+	go write
+	if await restore; then
+		group_kill INT
+		group_kill TERM
+	fi
+fi
+end_place
+check "signals to the process group during the restore still print the restored line" 130 \
+	"REFUSED: the write failed (exit 130); the old extent is restored"
+holds "signals to the process group during the restore leave the image as it was" \
+	[ "$(sha "$img")" = "$before" ]
+cp "$TMP_ROOT/orig.img" "$img"
 
 # A read-back that fails: the container file changes while the write is paused
 # (the write has read it already), so the bytes read back are not the file.
@@ -334,6 +398,28 @@ holds "signals after the read-back: the record has the before hash" \
 	[ "$(grep -c "^image sha256 before: $before\$" "$TMP_ROOT/sig.record" 2>/dev/null)" = 1 ]
 holds "signals after the read-back: the record has the after hash" \
 	[ "$(grep -c "^image sha256 after: $(sha "$img")\$" "$TMP_ROOT/sig.record" 2>/dev/null)" = 1 ]
+cp "$TMP_ROOT/orig.img" "$img"
+
+# The same with INT to the whole process group while the hash shim holds the
+# run: the shim and its children ignore it as the script does, and the run
+# ends with OK, the new container in place and a complete record.
+rm -f "$TMP_ROOT/grp.record"
+start_group "${shimenv[@]}" WP_SHIM_MODE=pause WP_RECORD="$TMP_ROOT/grp.record"
+go write
+if await hash; then
+	group_kill INT
+fi
+go hash
+end_place
+check "INT to the process group after the read-back passes does not stop the placement" 0 "wic-place: OK" \
+	"image sha256 before: $before" "image sha256 after: $(sha "$img")"
+read -r _ _ n_cont _ <<<"$(parts "$img")"
+holds "INT to the process group after the read-back leaves the new container in place" \
+	[ "$n_cont" = "$(sha "$pki/good.bin")" ]
+holds "INT to the process group after the read-back: the record has the before hash" \
+	[ "$(grep -c "^image sha256 before: $before\$" "$TMP_ROOT/grp.record" 2>/dev/null)" = 1 ]
+holds "INT to the process group after the read-back: the record has the after hash" \
+	[ "$(grep -c "^image sha256 after: $(sha "$img")\$" "$TMP_ROOT/grp.record" 2>/dev/null)" = 1 ]
 cp "$TMP_ROOT/orig.img" "$img"
 
 start_place "${shimenv[@]}" WP_SHIM_MODE=fail WP_RECORD="$TMP_ROOT/fail.record"
