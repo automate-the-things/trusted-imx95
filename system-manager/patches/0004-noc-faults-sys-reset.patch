@@ -1,3 +1,7 @@
+mx95frdm-pro.cfg: the NoC faults reset the system
+
+Upstream-Status: Inappropriate [project configuration]
+
 --- a/configs/other/mx95frdm-pro.cfg
 +++ b/configs/other/mx95frdm-pro.cfg
 @@ -332,6 +332,9 @@

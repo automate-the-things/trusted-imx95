@@ -1,3 +1,7 @@
+mx95frdm-pro.cfg: the M7 LM's fault reactions reset the system
+
+Upstream-Status: Inappropriate [project configuration]
+
 --- a/configs/other/mx95frdm-pro.cfg
 +++ b/configs/other/mx95frdm-pro.cfg
 @@ -430,11 +430,11 @@
