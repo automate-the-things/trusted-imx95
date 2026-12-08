@@ -667,6 +667,12 @@ IT_REAP_LABEL      = ci.reap.repository=$(firstword $(subst :, ,$(IT_IMAGE)))
 # verified pull rebuilds it with --no-cache under its content tag, and each
 # rebuild leaves the previous ID dangling.
 TOOLCHAIN_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(TOOLCHAIN_IMAGE)))
+# Each image this Makefile builds is checked before anything can push it: no
+# proxy address (APT_PROXY, DEVCACHE_*, GO_BUILD_PROXY), RFC 1918 address or
+# .internal/.lan host in its history or config (issue #580). A proxy reaches a
+# build only as a BuildKit secret; test/devcontainer_apt_proxy_test.sh keeps
+# every --build-arg and Dockerfile ARG/ENV free of one.
+LEAK_CHECK = scripts/image-proxy-leak-check.sh
 # NEED_ID_FILE <file> <variable>: a trusted run fails when it has nowhere to
 # record the image ID.
 NEED_ID_FILE = [ -n "$(1)" ] || { echo "$@: a trusted run ($(GITHUB_EVENT_NAME)) records its image ID; set RUNNER_TEMP or $(2)" >&2; exit 1; }
@@ -703,10 +709,12 @@ docker-build-toolchain: ## Build the toolchain image when the daemon lacks its t
 		else \
 			echo "docker-build-toolchain: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(TOOLCHAIN_IMAGE) from source: no verified pull"; \
 			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) .; \
+			$(LEAK_CHECK) "$$(cat "$(TOOLCHAIN_ID_FILE)")"; \
 		fi; \
 	else \
-		docker image inspect $(TOOLCHAIN_IMAGE) >/dev/null 2>&1 || \
-			docker build --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) .; \
+		docker image inspect $(TOOLCHAIN_IMAGE) >/dev/null 2>&1 || { \
+			docker build --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			$(LEAK_CHECK) $(TOOLCHAIN_IMAGE); }; \
 	fi
 
 docker-build: docker-build-toolchain ## Build both images, each only when the daemon lacks its tag (a trusted CI run: always, recording the ID)
@@ -716,10 +724,12 @@ docker-build: docker-build-toolchain ## Build both images, each only when the da
 		echo "docker-build: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(IT_IMAGE) from source"; \
 		docker build --no-cache --iidfile "$(IT_ID_FILE)" --target integration --label "$(IT_REAP_LABEL)" \
 			--build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" -t $(IT_IMAGE) -f $(DOCKERFILE) .; \
+		$(LEAK_CHECK) "$$(cat "$(IT_ID_FILE)")"; \
 	else \
-		docker image inspect $(IT_IMAGE) >/dev/null 2>&1 || \
+		docker image inspect $(IT_IMAGE) >/dev/null 2>&1 || { \
 			docker build --target integration --label "$(IT_REAP_LABEL)" --build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" \
-				-t $(IT_IMAGE) -f $(DOCKERFILE) .; \
+				-t $(IT_IMAGE) -f $(DOCKERFILE) . && \
+			$(LEAK_CHECK) $(IT_IMAGE); }; \
 	fi
 
 # The CST extraction lives outside the checkout (scripts/cst-check.sh), so a
@@ -736,8 +746,14 @@ sw-image: ## Print the secure-world image tag (by content)
 SW_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(SW_IMAGE)))
 SW_ID_FILE   ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/secure-world-image.id)
 # The apt cache the secure-world stage's apt-get goes through (issue #580); CI
-# sets it from DEVCACHE_APT_PROXY when the cache answers. Empty: no proxy.
+# sets it in the environment from DEVCACHE_APT_PROXY when the cache answers.
+# Empty: no proxy. It reaches the build only as the BuildKit secret apt_proxy,
+# read from the environment (env=APT_PROXY, never the value on a command
+# line), which no layer, history entry or config keeps; never a --build-arg.
 APT_PROXY    ?=
+export APT_PROXY
+SW_APT_SECRET_ARG := --secret id=apt_proxy,env=APT_PROXY
+SW_APT_SECRET = $(if $(APT_PROXY),$(SW_APT_SECRET_ARG))
 
 sw-ref: ## Print the secure-world image a stage starts: a trusted CI run's recorded image ID, otherwise the tag
 	@if [ -n "$(TRUSTED_RUN)" ]; then \
@@ -753,11 +769,13 @@ docker-build-sw: ## Build the secure-world image (a trusted CI run: always from 
 		rm -f "$(SW_ID_FILE)"; \
 		echo "docker-build-sw: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(SW_IMAGE) from source"; \
 		docker build --no-cache --iidfile "$(SW_ID_FILE)" --target secure-world --label "$(SW_REAP_LABEL)" \
-			--build-arg "APT_PROXY=$(APT_PROXY)" -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
+			$(SW_APT_SECRET) -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
+		$(LEAK_CHECK) "$$(cat "$(SW_ID_FILE)")"; \
 	else \
-		docker image inspect $(SW_IMAGE) >/dev/null 2>&1 || \
-			docker build --target secure-world --label "$(SW_REAP_LABEL)" --build-arg "APT_PROXY=$(APT_PROXY)" \
-				-t $(SW_IMAGE) -f $(DOCKERFILE) .; \
+		docker image inspect $(SW_IMAGE) >/dev/null 2>&1 || { \
+			docker build --target secure-world --label "$(SW_REAP_LABEL)" $(SW_APT_SECRET) \
+				-t $(SW_IMAGE) -f $(DOCKERFILE) . && \
+			$(LEAK_CHECK) $(SW_IMAGE); }; \
 	fi
 
 docker-run: docker-build-toolchain ## Run CMD in the toolchain image, the source and a set CST_PATH (read-only) bind-mounted
