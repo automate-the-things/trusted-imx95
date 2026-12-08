@@ -170,6 +170,14 @@ for mut in muts:
         elif arg == "keys":
             f("etc/ssh/sshd_config", b"PermitRootLogin prohibit-password\n"
               b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n")
+        elif arg in ("keys-ro", "keys-ro-pw"):
+            # The debug image: key-only settings first in sshd_config and in
+            # sshd_config_readonly (read on a read-only root).
+            keys = (b"PermitRootLogin prohibit-password\n"
+                    b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n")
+            f("etc/ssh/sshd_config", keys + b"UsePAM yes\n")
+            f("etc/ssh/sshd_config_readonly",
+              (b"PasswordAuthentication yes\n" if arg == "keys-ro-pw" else keys) + b"UsePAM yes\n")
         elif arg == "include":
             d("etc/ssh/sshd_config.d")
             f("etc/ssh/sshd_config.d/10-local.conf", b"PasswordAuthentication no\n")
@@ -586,87 +594,100 @@ check "a file owned by a uid with no passwd entry fails" 1 \
 
 # g. sshd.
 mk sshd-rootpw.tar sshd=rootpw
-audit --tar "$TMP_ROOT/sshd-rootpw.tar"
+audit --tar "$TMP_ROOT/sshd-rootpw.tar" --profile debug
 check "sshd with password root login fails" 1 "INFO sshd: /usr/sbin/sshd present" \
 	"FAIL sshd: PasswordAuthentication yes" "FAIL sshd: PermitRootLogin yes: root logs in with a password"
 mk sshd-default.tar sshd=default
-audit --tar "$TMP_ROOT/sshd-default.tar"
+audit --tar "$TMP_ROOT/sshd-default.tar" --profile debug
 check "sshd on OpenSSH's defaults allows passwords and fails" 1 \
 	"no /etc/ssh/sshd_config: OpenSSH's defaults apply" "FAIL sshd: PasswordAuthentication yes"
 mk sshd-keys.tar sshd=keys
-audit --tar "$TMP_ROOT/sshd-keys.tar"
+audit --tar "$TMP_ROOT/sshd-keys.tar" --profile debug
 check "sshd with keys only passes, present as INFO" 0 "INFO sshd: /usr/sbin/sshd present" "PASS sshd: sshd accepts no password"
+# The production image installs no ssh server: any sshd fails there, a
+# key-only one included (the debug image's server is key-only).
+audit --tar "$TMP_ROOT/sshd-keys.tar"
+check "production: a key-only sshd fails" 1 \
+	"FAIL sshd: /usr/sbin/sshd present: the production image installs no ssh server"
+mk sshd-ro.tar sshd=keys-ro
+audit --tar "$TMP_ROOT/sshd-ro.tar" --profile debug
+check "debug: key-only sshd_config and sshd_config_readonly pass" 0 \
+	"KbdInteractiveAuthentication no, UsePAM yes (/etc/ssh/sshd_config_readonly)" "PASS sshd: sshd accepts no password"
+mk sshd-ro-pw.tar sshd=keys-ro-pw
+audit --tar "$TMP_ROOT/sshd-ro-pw.tar" --profile debug
+check "debug: a password in sshd_config_readonly fails" 1 \
+	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted (/etc/ssh/sshd_config_readonly)"
 mk sshd-include.tar sshd=include
-audit --tar "$TMP_ROOT/sshd-include.tar"
+audit --tar "$TMP_ROOT/sshd-include.tar" --profile debug
 check "an Include read first wins over a later line of sshd_config" 0 "PasswordAuthentication no" "PASS sshd:"
 # OpenSSH's quoting, keyword case, = separator and first-match rule.
 mk sshd-quoted-yes.tar sshd=quoted-yes
-audit --tar "$TMP_ROOT/sshd-quoted-yes.tar"
+audit --tar "$TMP_ROOT/sshd-quoted-yes.tar" --profile debug
 check "PasswordAuthentication \"yes\" fails" 1 "FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
 mk sshd-quoted-no.tar sshd=quoted-no
-audit --tar "$TMP_ROOT/sshd-quoted-no.tar"
+audit --tar "$TMP_ROOT/sshd-quoted-no.tar" --profile debug
 check "PasswordAuthentication \"no\" passes, the first value wins" 0 \
 	"PasswordAuthentication no, KbdInteractiveAuthentication no" "PASS sshd: sshd accepts no password"
 mk sshd-include-quoted.tar sshd=include-quoted
-audit --tar "$TMP_ROOT/sshd-include-quoted.tar"
+audit --tar "$TMP_ROOT/sshd-include-quoted.tar" --profile debug
 check "a quoted Include glob is expanded and its drop-in's yes fails" 1 \
 	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
 mk sshd-include-subdir.tar sshd=include-subdir
-audit --tar "$TMP_ROOT/sshd-include-subdir.tar"
+audit --tar "$TMP_ROOT/sshd-include-subdir.tar" --profile debug
 check "an Include * matches neither a subdirectory nor a dot file" 1 \
 	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
 mk sshd-include-linkdir.tar sshd=include-linkdir
-audit --tar "$TMP_ROOT/sshd-include-linkdir.tar"
+audit --tar "$TMP_ROOT/sshd-include-linkdir.tar" --profile debug
 check "an Include through a linked directory outside /etc/ssh is followed and its yes fails" 1 \
 	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
 mk sshd-include-unread.tar sshd=include-unread
-audit --tar "$TMP_ROOT/sshd-include-unread.tar"
+audit --tar "$TMP_ROOT/sshd-include-unread.tar" --profile debug
 check "an included file whose contents were not kept fails" 1 "FAIL sshd: /usr/share/sshd-extra: not read"
 mk sshd-unknown.tar sshd=unknown
-audit --tar "$TMP_ROOT/sshd-unknown.tar"
+audit --tar "$TMP_ROOT/sshd-unknown.tar" --profile debug
 check "a PasswordAuthentication value sshd does not support fails" 1 \
 	"FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, no)"
 mk sshd-extra-arg.tar sshd=extra-arg
-audit --tar "$TMP_ROOT/sshd-extra-arg.tar"
+audit --tar "$TMP_ROOT/sshd-extra-arg.tar" --profile debug
 check "a second argument fails" 1 "FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value" \
 	"FAIL sshd: PasswordAuthentication (unsupported): password authentication is permitted" \
 	"INFO sshd: PermitRootLogin prohibit-password, PasswordAuthentication (unsupported), KbdInteractiveAuthentication no, UsePAM no"
 mk sshd-open-quote.tar sshd=open-quote
-audit --tar "$TMP_ROOT/sshd-open-quote.tar"
+audit --tar "$TMP_ROOT/sshd-open-quote.tar" --profile debug
 check "an unclosed quote fails" 1 "FAIL sshd: /etc/ssh/sshd_config line 1: PasswordAuthentication: a quote is not closed"
 mk sshd-match.tar sshd=match
-audit --tar "$TMP_ROOT/sshd-match.tar"
+audit --tar "$TMP_ROOT/sshd-match.tar" --profile debug
 check "a Match block enabling passwords fails" 1 \
 	"FAIL sshd: /etc/ssh/sshd_config line 4: PasswordAuthentication yes in the Match block of /etc/ssh/sshd_config line 3"
 mk sshd-match-no.tar sshd=match-no
-audit --tar "$TMP_ROOT/sshd-match-no.tar"
+audit --tar "$TMP_ROOT/sshd-match-no.tar" --profile debug
 check "a Match block keeping passwords off passes" 0 "INFO sshd: /etc/ssh/sshd_config line 3: Match blocks are not evaluated" \
 	"PASS sshd: sshd accepts no password"
 mk sshd-include-twice.tar sshd=include-twice
-audit --tar "$TMP_ROOT/sshd-include-twice.tar"
+audit --tar "$TMP_ROOT/sshd-include-twice.tar" --profile debug
 check "a file included again inside a Match block is read again there and its yes fails" 1 \
 	"FAIL sshd: /etc/ssh/allow.conf line 1: PasswordAuthentication yes in the Match block of /etc/ssh/sshd_config line 4"
 mk sshd-include-match-scope.tar sshd=include-match-scope
-audit --tar "$TMP_ROOT/sshd-include-match-scope.tar"
+audit --tar "$TMP_ROOT/sshd-include-match-scope.tar" --profile debug
 check "a Match in an included file ends with that file" 1 \
 	"FAIL sshd: KbdInteractiveAuthentication yes with UsePAM yes: password login through PAM is permitted"
 mk sshd-include-loop.tar sshd=include-loop
-audit --tar "$TMP_ROOT/sshd-include-loop.tar"
+audit --tar "$TMP_ROOT/sshd-include-loop.tar" --profile debug
 check "a file that includes itself fails" 1 "FAIL sshd: /etc/ssh/loop.conf: includes itself (an Include loop)"
 mk sshd-include-cycle.tar sshd=include-cycle
-audit --tar "$TMP_ROOT/sshd-include-cycle.tar"
+audit --tar "$TMP_ROOT/sshd-include-cycle.tar" --profile debug
 check "two files that include each other fail" 1 "FAIL sshd: /etc/ssh/a.conf: includes itself (an Include loop)"
 mk sshd-include-tilde.tar sshd=include-tilde
-audit --tar "$TMP_ROOT/sshd-include-tilde.tar"
+audit --tar "$TMP_ROOT/sshd-include-tilde.tar" --profile debug
 check "an Include path starting with ~ fails" 1 \
 	"FAIL sshd: /etc/ssh/sshd_config line 1: an Include path starting with ~ is not resolved"
 mk sshd-include-many.tar sshd=include-many
-audit --tar "$TMP_ROOT/sshd-include-many.tar"
+audit --tar "$TMP_ROOT/sshd-include-many.tar" --profile debug
 check "more inclusions than the audit reads fails" 1 "inclusions in all; the options of the rest are unknown"
 # Option values sshd refuses are named by the literal (unsupported) only,
 # globally and in a Match block: the run-time marker MARK is never printed.
 mk sshd-marker.tar "sshd-marker=$MARK"
-audit --tar "$TMP_ROOT/sshd-marker.tar"
+audit --tar "$TMP_ROOT/sshd-marker.tar" --profile debug
 check "sshd option values are reported by literal only" 1 \
 	"FAIL sshd: PermitRootLogin (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, prohibit-password, without-password, forced-commands-only, no)" \
 	"FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 2): not a value sshd supports (yes, no)" \
