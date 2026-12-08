@@ -134,7 +134,9 @@ the GPT GUIDs. It prints each difference with both SHA-256s and exits nonzero.
 With a debug build (`PI_DEBUG=1`) a deploy directory holds the production and
 the debug image: the `.wic` and the rootfs archive of each image are compared
 by image name, each line starts with that name, and an image in one directory
-only is a difference.
+only is a difference. A `.wic` or rootfs archive name that is a dangling link
+(its target gone) is a difference too, named relative to its deploy directory,
+not an absent image.
 See also [docs/ftpm/build.md](../ftpm/build.md#reproducible-build).
 
 Open, MISSING, and deliberately not set: the `BBFILES += recipes-*/*/*.bbappend`
