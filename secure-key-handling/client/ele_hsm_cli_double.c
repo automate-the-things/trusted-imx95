@@ -66,7 +66,38 @@ static int dbl_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *a
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, NULL, NULL };
+/* Data storage: one object in this process's memory. A put succeeds; a get
+ * returns what this process put under the same id, else fails. */
+static struct {
+	uint32_t id;
+	size_t len;
+	uint8_t data[ELE_DATA_MAX];
+} dbl_data;
+
+static int dbl_data_store(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
+			  struct ele_ack *ack)
+{
+	(void)ctx;
+	if (!data || len == 0 || len > ELE_DATA_MAX)
+		return -1;
+	ack_all(flags, device_split(), ack);
+	memcpy(dbl_data.data, data, len);
+	dbl_data.len = len;
+	dbl_data.id = data_id;
+	return 0;
+}
+
+static int dbl_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len)
+{
+	(void)ctx;
+	if (dbl_data.len == 0 || data_id != dbl_data.id || *out_len < dbl_data.len)
+		return -1;
+	memcpy(out, dbl_data.data, dbl_data.len);
+	*out_len = dbl_data.len;
+	return 0;
+}
+
+const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve };
 
 int ele_hsm_open(struct ele_hsm_ctx *c, uint32_t key_store_id, uint32_t *nonce)
 {

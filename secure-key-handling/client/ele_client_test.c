@@ -81,6 +81,75 @@ static void case_success_then_failure(void)
 	CHECK(st == ELE_NOT_COMMITTED, "a failed delete reports not committed, not the previous state");
 }
 
+static bool all_zero(const uint8_t *p, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (p[i])
+			return false;
+	return true;
+}
+
+/* Data storage: a put is never rollback-protected; a null member, an
+ * oversize put or get and any failure fail closed with the output zero. */
+static void case_data(void)
+{
+	static uint8_t big[ELE_DATA_MAX + 1];
+	struct ele_stub s = make(true, true, false, true);
+	struct ele_ops nulls = ele_stub_ops;
+	struct ele_client c;
+	enum ele_commit st;
+	uint8_t out[ELE_DATA_MAX];
+	size_t n;
+
+	ele_client_init(&c, &ele_stub_ops, &s);
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, (const uint8_t *)"d\0a\n", 4, &st) == 0 && st == ELE_COMMITTED_UNPROTECTED,
+	      "put succeeds as committed-not-rollback-protected");
+	CHECK(s.last_flags == 0, "put sends no strict or counter flag");
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out);
+	CHECK(ele_retrieve_data(&c, 9, out, &n) == 0 && n == 4 && memcmp(out, "d\0a\n", 4) == 0,
+	      "get returns the bytes put");
+
+	s.data_calls = 0;
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, big, sizeof(big), &st) != 0 && st == ELE_NOT_COMMITTED && s.data_calls == 0,
+	      "an oversize put is refused before any call");
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out) + 1;
+	CHECK(ele_retrieve_data(&c, 9, out, &n) != 0 && n == 0 && s.data_calls == 0,
+	      "a get buffer over ELE_DATA_MAX is refused before any call");
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out);
+	CHECK(ele_retrieve_data(&c, 8, out, &n) != 0 && n == 0 && all_zero(out, sizeof(out)),
+	      "a failed get zeroes the output");
+	s.data_report = ELE_DATA_MAX + 1;
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out);
+	CHECK(ele_retrieve_data(&c, 9, out, &n) != 0 && n == 0 && all_zero(out, sizeof(out)),
+	      "a get whose reported length exceeds the cap is refused, output zero");
+	s.data_report = 0;
+	s.fail = 1;
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, (const uint8_t *)"x", 1, &st) != 0 && st == ELE_NOT_COMMITTED,
+	      "a failed put is not committed");
+	s.fail = 0;
+
+	nulls.data_store = NULL;
+	nulls.data_retrieve = NULL;
+	ele_client_init(&c, &nulls, &s);
+	s.data_calls = 0;
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, (const uint8_t *)"x", 1, &st) != 0 && st == ELE_NOT_COMMITTED,
+	      "a null data_store member fails closed");
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out);
+	CHECK(ele_retrieve_data(&c, 9, out, &n) != 0 && n == 0 && all_zero(out, sizeof(out)) && s.data_calls == 0,
+	      "a null data_retrieve member fails closed, output zero");
+}
+
 int main(void)
 {
 	const uint32_t both = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
@@ -153,6 +222,7 @@ int main(void)
 	}
 
 	case_success_then_failure();
+	case_data();
 	CHECK(strcmp(ele_commit_name(ELE_ROLLBACK_PROTECTED), "rollback-protected") == 0, "name");
 
 	if (fails)
