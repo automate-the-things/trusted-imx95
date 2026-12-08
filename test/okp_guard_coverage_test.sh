@@ -36,6 +36,11 @@ SAFE=(
 	'hsm_get_key_attr|read-only key attribute query'
 	'hsm_dev_getinfo|read-only device information query'
 	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle'
+	# The pre-close gate's names: each is a name in a read-only trace record and runs
+	# nothing. The gate-name tests below prove it with the guard's own scan.
+	'pre_close_gate|the record name of the read-only pre-close gate in a provisioning trace: it closes nothing'
+	'lifecycle_oem_open|an item key of the pre_close_gate record: a read-back that the life cycle is OEM open'
+	'fuse_decisions|an item key of the pre_close_gate record: a read-back of the fuse decisions, it writes no fuse'
 	'scripts/device-lifecycle/collect-evidence.sh --*|the evidence collector: an attestation and a read-only TPM read'
 	'ELE_ATTEST_CMD=*/ele_client attest" */collect-evidence.sh --*|the evidence collector bound to the enclave client: an attestation and a read-only TPM read'
 )
@@ -65,9 +70,6 @@ IGNORE=(
 	'ahab_\*|a family glob; each member is checked where it is named'
 	'counter_fuse_config|a step name in a provisioning trace, read by scripts/okp-policy-check.py'
 	'counter_fuse_evidence|a read-only record name in a provisioning trace'
-	'pre_close_gate|a read-only record name in a provisioning trace: the pre-close gate, which closes nothing'
-	'lifecycle_oem_open|an item key of the pre_close_gate record: a read-back that the life cycle is OEM open'
-	'fuse_decisions|an item key of the pre_close_gate record: a read-back of fuse decisions, writes no fuse'
 	'srk_lock_states|a station record field name'
 	'life_cycle_before|a station record field name'
 	'life_cycle_after|a station record field name'
@@ -522,6 +524,89 @@ expect_fail "a command with a path argument is not ignored as a path" \
 	"scratch.md:1: nxpele -p /dev/ele quux-lc-all" "$S15/okp" "$S15/lc"
 expect_fail "a command with a file argument is not ignored as a file name" \
 	"scratch.md:1: blhost quux-fuse cfg.json" "$S15/okp" "$S15/lc"
+
+# The pre-close gate's names (pre_close_gate, lifecycle_oem_open, fuse_decisions) are
+# SAFE rows, not IGNORE rows: each runs nothing, and the guard's own scan shows it. A
+# trace record and code that use them as record and item names are not flagged, while a
+# real life-cycle close or fuse write next to them still is.
+GATE_NAMES=(pre_close_gate lifecycle_oem_open fuse_decisions)
+GATE_RE=$(
+	IFS='|'
+	echo "${PATTERNS[*]}"
+)
+for name in "${GATE_NAMES[@]}"; do
+	if in_table "$name" SAFE && ! in_table "$name" IGNORE; then
+		pass "$name is a SAFE row with its reason, not an IGNORE row"
+	else
+		fail "$name is not a SAFE row, or is still an IGNORE row"
+	fi
+done
+GATE_SRC=$SCRATCH/gate-names.sh
+gate_src() {
+	printf '%s\n' \
+		'{"step":"pre_close_gate","status":"ok","boot":"boot-1","items":{"lifecycle_oem_open":"pass","fuse_decisions":"pass"}}' \
+		'step=pre_close_gate' \
+		'items[lifecycle_oem_open]=pass' \
+		'items[fuse_decisions]=pass' \
+		'record_item lifecycle_oem_open fuse_decisions' >"$GATE_SRC"
+}
+gate_src
+for name in "${GATE_NAMES[@]}"; do
+	printf '%s\n' "$name" >"$SCRATCH/gate-name.sh"
+	if OUT=$(scan_file "$SCRATCH/gate-name.sh" gate-name.sh "$GATE_RE"); then
+		pass "the guard's scan does not flag the name $name"
+	else
+		fail "the guard's scan flags the name $name" "$OUT"
+	fi
+done
+if OUT=$(scan_file "$GATE_SRC" gate-names.sh "$GATE_RE"); then
+	pass "the guard's scan passes a trace record and code naming the gate and its items"
+else
+	fail "the guard's scan flags a trace record or code naming the gate and its items" "$OUT"
+fi
+# A real close or fuse write next to the names is still flagged and named.
+for cmd in 'ahab_close' 'fuse prog 0 1 0x1' 'nxpele -p x write-fuse' 'pre_close_gate && ahab_close'; do
+	gate_src
+	printf '%s\n' "$cmd" >>"$GATE_SRC"
+	if OUT=$(scan_file "$GATE_SRC" gate-names.sh "$GATE_RE"); then
+		fail "a real close or fuse write next to the gate names was not flagged: $cmd"
+	elif [[ $OUT == "gate-names.sh:6:$cmd" ]]; then
+		pass "a real close or fuse write next to the gate names is flagged alone: $cmd"
+	else
+		fail "the scan next to the gate names did not flag $cmd alone" "$OUT"
+	fi
+done
+# A SAFE row names the bare token only: the name with arguments is a command line the
+# row does not cover, so an unlisted one fails and is named.
+S16=$SCRATCH/f16
+copy_docs "$S16"
+printf '%s\n' "The gate records \`pre_close_gate\`, \`lifecycle_oem_open\` and \`fuse_decisions\`." \
+	"Run \`fuse_decisions --quux-fuse\` now." >>"$S16/okp/scratch.md"
+expect_fail "a gate name with arguments is not covered by its SAFE row" \
+	"scratch.md:2: fuse_decisions --quux-fuse" "$S16/okp" "$S16/lc"
+if OUT=$(check "$S16/okp" "$S16/lc"); then :; fi
+if [[ $OUT == *"scratch.md:1:"* ]]; then
+	fail "the bare gate names on a document line were not covered" "$OUT"
+else
+	pass "the bare gate names on a document line are covered by their SAFE rows"
+fi
+# Without their SAFE rows the gate names in the documents are uncovered: the rows, and
+# no IGNORE row, are what covers them.
+if OUT=$(
+	keep=()
+	for row in "${SAFE[@]}"; do
+		case "${row%%|*}" in pre_close_gate | lifecycle_oem_open | fuse_decisions) continue ;; esac
+		keep+=("$row")
+	done
+	SAFE=("${keep[@]}")
+	check "$OKP_DIR" "$LC_DIR"
+); then
+	fail "the documents pass without the gate names' SAFE rows"
+elif [[ $OUT == *": pre_close_gate"* && $OUT == *": lifecycle_oem_open"* && $OUT == *": fuse_decisions"* ]]; then
+	pass "without their SAFE rows the gate names in the documents fail and are named"
+else
+	fail "without the SAFE rows the check failed without naming each gate name" "$OUT"
+fi
 
 # A guard whose scan is not established fails: no patterns, or a scan that flags anything.
 if OUT=$(
