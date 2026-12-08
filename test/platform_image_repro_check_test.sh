@@ -237,7 +237,12 @@ mk "$wt/b"
 cp "$wt/a/img.rootfs-20250101.wic" "$wt/a/other.rootfs-20250102.wic"
 run "$wt/a" "$wt/b"
 expect "two wic builds in one directory: exit nonzero" test "$rc" -ne 0
-expect "two wic builds in one directory: not exactly one" has "$wt/out" "wic: not exactly one image in"
+expect "two wic images in one directory: the extra image named, A side only" has "$wt/out" "DIFF  other: wic: in A only, none in $wt/b"
+mk "$wt/a"
+cp "$wt/a/img.rootfs-20250101.wic" "$wt/a/img.rootfs-20250102.wic"
+run "$wt/a" "$wt/b"
+expect "two wic files of one image in one directory: exit nonzero" test "$rc" -ne 0
+expect "two wic files of one image in one directory: not exactly one" has "$wt/out" "DIFF  wic: not exactly one image in $wt/a"
 mk "$wt/a" TARZ=both
 mk "$wt/b"
 printf 'X' | dd of="$wt/a/img.rootfs-20250101.tar" bs=1 seek=100 conv=notrunc 2>/dev/null
@@ -249,8 +254,63 @@ mk "$wt/b"
 cp "$wt/a/img.rootfs-20250101.tar" "$wt/a/other.rootfs-20250102.tar"
 run "$wt/a" "$wt/b"
 expect "two rootfs archives in one directory: exit nonzero" test "$rc" -ne 0
-expect "two rootfs archives in one directory: not exactly one" has "$wt/out" "rootfs archive: not exactly one in"
+expect "two rootfs archives in one directory: the extra image named, A side only" has "$wt/out" "DIFF  other: rootfs archive: in A only, none in $wt/b"
+mk "$wt/a" TARZ=plain
+cp "$wt/a/img.rootfs-20250101.tar" "$wt/a/img.rootfs-20250102.tar"
+run "$wt/a" "$wt/b"
+expect "two rootfs archives of one image in one directory: exit nonzero" test "$rc" -ne 0
+expect "two rootfs archives of one image in one directory: not exactly one" has "$wt/out" "DIFF  rootfs archive: not exactly one in $wt/a"
 mk "$wt/a"
+
+# A PI_DEBUG=1 deploy directory holds two images, each compared by name with its counterpart.
+lacks() { ! grep -qF -- "$2" "$1"; }
+# mk2 DIR "PROD-ARGS" "DEBUG-ARGS": the production and the debug image (mk's KEY=VALUE word lists),
+# each a .wic and a rootfs archive under its deploy name (machine and date parts) with undated links.
+mk2() {
+	local d=$1 m=imx95-19x19-lpddr5-frdm-pro s=20250101120000 n src x
+	# shellcheck disable=SC2086 # word lists of KEY=VALUE
+	mk "$wt/dbg" $3
+	# shellcheck disable=SC2086
+	mk "$d" $2
+	for n in trusted-imx95-image trusted-imx95-image-debug; do
+		src=$d
+		[ "$n" = trusted-imx95-image ] || src=$wt/dbg
+		for x in wic tar.gz; do
+			mv "$src/img.rootfs-20250101.$x" "$d/$n-$m.rootfs-$s.$x"
+			ln -s "$n-$m.rootfs-$s.$x" "$d/$n-$m.rootfs.$x"
+		done
+	done
+	rm -rf "$wt/dbg"
+}
+P=trusted-imx95-image
+D=trusted-imx95-image-debug
+mk2 "$wt/a" "" "BOOT=dboot MEMBER=dbg"
+mk2 "$wt/b" "" "BOOT=dboot MEMBER=dbg"
+run "$wt/a" "$wt/b"
+expect "two images per side, matching: exit 0" test "$rc" -eq 0
+for n in "$P" "$D"; do
+	for l in "wic GPT entries" "wic partition boot" "wic partition tee-data" "rootfs members"; do
+		expect "two images per side, matching: OK $n: $l" has "$wt/out" "OK    $n: $l"
+	done
+done
+mk2 "$wt/b" "" "BOOT=dboot MEMBER=dbg2"
+run "$wt/a" "$wt/b"
+expect "debug rootfs differs: exit nonzero" test "$rc" -ne 0
+expect "debug rootfs differs: names the debug image" has "$wt/out" "DIFF  $D: rootfs members differ; first differing member: usr/bin/tool"
+expect "debug rootfs differs: production rootfs OK" has "$wt/out" "OK    $P: rootfs members"
+expect "debug rootfs differs: no production DIFF" lacks "$wt/out" "DIFF  $P:"
+expect "debug rootfs differs: debug wic OK" has "$wt/out" "OK    $D: wic partition boot"
+mk2 "$wt/b" "" "BOOT=dboot MEMBER=dbg"
+rm "$wt/b/$D"-*
+run "$wt/a" "$wt/b"
+expect "debug image on one side only: exit nonzero" test "$rc" -ne 0
+expect "debug image on one side only: wic DIFF names image and side" has "$wt/out" "DIFF  $D: wic: in A only, none in $wt/b"
+expect "debug image on one side only: rootfs DIFF names image and side" has "$wt/out" "DIFF  $D: rootfs archive: in A only, none in $wt/b"
+expect "debug image on one side only: production still compared" has "$wt/out" "OK    $P: rootfs members"
+run "$wt/b" "$wt/a"
+expect "debug image on the other side only: names side B" has "$wt/out" "DIFF  $D: wic: in B only, none in $wt/b"
+mk "$wt/a"
+mk "$wt/b"
 
 # PAX metadata and device numbers (python tarfile fixtures): identical but for one attribute
 fx=$ROOT/test/repro_tar_fixture.py
