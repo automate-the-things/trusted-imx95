@@ -106,6 +106,7 @@ cites this file or says MISSING; `test/platform_image_test.sh` checks that.
 | `SUMMARY` | both images | MISSING: documentation only |
 | `IMAGE_FEATURES += "tools-debug package-management"` | debug image | debug tools and a package manager only in the debug image; no `debug-tweaks`: the login policy is not relaxed in the debug image |
 | `IMAGE_INSTALL:append = " bash gdb strace imx-test"` | debug image | the shells and debug tools the production image leaves out |
+| `IMAGE_INSTALL:append = " openssh-sshd trusted-imx95-debug-ssh-key"`, `ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_sshd_key_only"` | debug image | the debug image, and only it, is reached over ssh, key-only (below, "Reaching the debug image") |
 | `INIT_MANAGER = "systemd"` | distro | systemd 259.5 on wrynose |
 | `DISTRO_FEATURES:remove`, `DISTRO_FEATURES_OPTED_OUT`, `IMAGE_FEATURES:remove` | distro | headless: no display stack, audio or wireless |
 | `DISTRO`, `DISTRO_NAME`, `DISTRO_VERSION` | distro | MISSING: naming choices of this layer |
@@ -113,6 +114,48 @@ cites this file or says MISSING; `test/platform_image_test.sh` checks that.
 
 The production image leaves out shells, debug tools, test suites and a package
 manager. The debug image adds them and never holds production keys.
+
+### Reaching the debug image
+
+The debug image, and only it, runs OpenSSH's server (`openssh-sshd`; not
+dropbear). Login is by key only: `trusted_imx95_sshd_key_only`, a rootfs
+post-process step of the debug image, writes `PermitRootLogin
+prohibit-password`, `PasswordAuthentication no` and
+`KbdInteractiveAuthentication no` first in `/etc/ssh/sshd_config` and in
+`/etc/ssh/sshd_config_readonly` (the file `sshd` reads on the read-only root),
+and `sshd` takes the first value of a keyword. No image feature that allows a
+password, an empty one or root login with one (`debug-tweaks`,
+`allow-empty-password`, `empty-root-password`, `allow-root-login`) is set. The
+production image installs no ssh server; `test/platform_image_test.sh` fails
+if it names one, and the rootfs audit (`rootfs-audit.md`, check g) fails on
+an `sshd` in a production archive and on password login in a debug one
+(`--profile debug`).
+
+Root's `authorized_keys` comes from the `trusted-imx95-debug-ssh-key` recipe
+(`recipes-core/debug-ssh/`), which installs the public key file that
+`local.conf` names. The key file is outside this repository; no key is
+committed. To build the debug image:
+
+1. Make or pick a key pair on the machine you connect from, for example
+   `ssh-keygen -t ed25519 -f <dir>/debug-key`, with `<dir>` outside this
+   repository.
+2. In the build's `conf/local.conf` set
+   `TRUSTED_IMX95_DEBUG_SSH_PUBKEY = "<dir>/debug-key.pub"`, an absolute path
+   (`local.conf.template` documents it, commented out). The file holds
+   OpenSSH public keys only, one per line, with no key options.
+3. `bitbake trusted-imx95-image-debug`.
+
+With the variable unset, not an absolute path, naming a file inside the
+repository or no readable file, the key recipe skips itself at parse and a
+build of the debug image stops with the reason, which names the variable. A
+parse of the layer (`make platform-image-parse`) goes on for both images.
+`do_install` stops on a line of the file that is not an OpenSSH public key,
+a private key among them.
+
+On the board, the debug image's `sshd` generates its host keys at first start
+in a writable run-time directory (the root is read-only), so they change at
+every boot: check the host key out of band, on the serial console, before
+trusting it. Connect with `ssh -i <dir>/debug-key root@<board address>`.
 
 Reproducible builds and the SBOM stay at Yocto's defaults: the fallback
 `SOURCE_DATE_EPOCH`, the fixed `REPRODUCIBLE_TIMESTAMP_ROOTFS` and `create-spdx`
