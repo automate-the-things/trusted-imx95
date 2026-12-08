@@ -74,7 +74,14 @@ refused "--help (no command)" --help
 refused "no arguments"
 
 # --- no nxpele on PATH: a clear error, rc 2 ---
-run env PATH="$TMP_ROOT/empty:/usr/bin:/bin" "$W" get-info
-check "no nxpele on PATH fails naming it" 2 "nxpele-ro: no nxpele on PATH"
+# PATH holds only the empty directory and the directory of bash (the
+# wrapper's interpreter), so no other nxpele on the host can be reached.
+bashdir=$(dirname "$(command -v bash)")
+if [ -e "$bashdir/nxpele" ]; then
+	echo "skip no nxpele on PATH: $bashdir holds an nxpele, so a PATH with bash would reach it"
+else
+	run env PATH="$TMP_ROOT/empty:$bashdir" "$W" get-info
+	check "no nxpele on PATH fails naming it" 2 "nxpele-ro: no nxpele on PATH"
+fi
 
 finish
