@@ -95,10 +95,16 @@ builds, with `--uboot-size 3197992`, it PASSes and reports the four GPT entries 
 
 ## Open questions
 
-These are the owner's to answer.
+These are the owner's to answer, as questions 1, 3 and 10 of [the row's plan](../plans/204.md#owner-questions).
 
 1. The production boot medium, and with it whether `flash.bin` sits in boot0 or at 32 KiB of the user area.
-2. Whether boot1 holds anything, and whether the user-area layout of #140 is accepted: both wait on question 1 and on PR #158.
+2. Whether this image is written to the eMMC user area, and whether the user-area layout of #140 is accepted.
+3. Whether boot1 holds a second boot copy, and whether the U-Boot environment is writable; both are decided with
+   the boot-container row.
+
+For the boot partitions on development boards: test images "boot from removable microSD or serial download to RAM,
+observation only; nothing writes the eMMC boot partitions or any fuse" (owner decision, 2026-12-08). This document
+and the row's scripts write none of the regions above.
 
 ## Board steps
 
