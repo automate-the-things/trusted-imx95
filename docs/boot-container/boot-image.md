@@ -26,10 +26,12 @@ For a release image, `make boot-image` signs the same layout through an external
 the test PKI: real, pinned inputs only, O1 and O2 signed through `BI_SIGNER` over the SRK public keys in
 `BI_SRK_PUBKEYS`, V1 included as delivered, and the image accepted by `scripts/ahab/accept.sh` against
 the reviewed policy file in `BI_POLICY` (no default) before the image, its SRK table hash and a record
-of every input digest and tool version are written to `BI_OUT`. The outputs are written into a staging
-directory on `BI_OUT`'s file system and published by rename (a new `BI_OUT` whole, into an existing
-one file by file with `SHA256SUMS` last), so a reader never sees a partial set and a failed run leaves
-no staging directory behind. `make boot-image-sign-test` tests it
+of every input digest and tool version are written to `BI_OUT`. Readers read them from
+`BI_OUT/current/` (`out/boot-image/current/boot-image.bin`): `current` is a link to a version
+directory in `BI_OUT`, and a run publishes its whole set with one rename, of the new link over
+`current` (or of a new `BI_OUT` whole). Only then is the old version directory removed, so a reader
+never sees a partial or mixed set, and a failed run leaves the old set untouched and no staging
+directory behind. `make boot-image-sign-test` tests it
 with `scripts/ahab/test-hsm.py` as the signer. See [signing-pipeline.md](signing-pipeline.md),
 "External signer".
 
