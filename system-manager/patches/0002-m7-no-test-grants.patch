@@ -1,3 +1,7 @@
+mx95frdm-pro.cfg: the M7 LM gets no test grants
+
+Upstream-Status: Inappropriate [project configuration]
+
 --- a/configs/other/mx95frdm-pro.cfg
 +++ b/configs/other/mx95frdm-pro.cfg
 @@ -366,7 +366,7 @@
