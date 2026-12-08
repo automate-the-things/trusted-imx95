@@ -137,6 +137,27 @@ check "a --tree that is not a directory exits 2" 2 "optee-cve-check: --tree"
 chk --tree "$T/core/tee/b.c" --table "$TAB"
 check "a --tree that is a file exits 2" 2 "is not a directory"
 
+# 4b. A component file that exists but cannot be read: exit 2 naming the
+# relative path, no traceback and no verdict or SUMMARY line, with or without
+# --strict. Root reads a mode 000 file, so the case needs a non-root user.
+no_out() { [[ "$OUT" != *"$1"* ]]; }
+if [ "$(id -u)" = 0 ]; then
+	echo "skip unreadable component file: running as root, which reads a mode 000 file"
+else
+	R="$TMP_ROOT/unreadable"
+	mk_tree "$R"
+	chmod 000 "$R/core/tee/b.c"
+	for strict in "" --strict; do
+		chk --tree "$R" --table "$TAB" ${strict:+"$strict"}
+		check "unreadable component file${strict:+ $strict}: exits 2" 2 \
+			"optee-cve-check: cannot read core/tee/b.c: "
+		expect "unreadable component file${strict:+ $strict}: no traceback" no_out "Traceback"
+		expect "unreadable component file${strict:+ $strict}: no SUMMARY" no_out "SUMMARY"
+		expect "unreadable component file${strict:+ $strict}: no verdict" no_out "PASS fixed:"
+	done
+	chmod 644 "$R/core/tee/b.c"
+fi
+
 # 5. The committed table: well formed, and its identifiers are the CVEs the
 # OP-TEE line of architecture.md names (read here at run time).
 arch_cves() {

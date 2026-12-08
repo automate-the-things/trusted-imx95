@@ -128,6 +128,64 @@ printf 'EXTRA_IMAGE_FEATURES += "empty-root-password"\n' >>"$nt/pi/conf/local.co
 expect "negative: empty-root-password in a template is caught" test "$(login_clean "$nt/pi" && echo clean || echo caught)" = caught
 rm -rf "$nt/pi"
 
+# The ssh server (plan 204 slice 9; docs/platform-image/build.md, "Reaching the
+# debug image"): the debug image, and only it, installs OpenSSH's server,
+# key-only, with root's key from a file outside the tree.
+sshd_re='(openssh|openssh-sshd|dropbear|ssh-server-openssh|ssh-server-dropbear|packagegroup-core-ssh-openssh|packagegroup-core-ssh-dropbear)'
+# no_ssh_server FILE: true when no non-comment line of FILE names an ssh server.
+no_ssh_server() { ! noncomment "$1" "$sshd_re"; }
+# key_only FILE: true when the debug recipe FILE installs openssh-sshd and the
+# authorised-key recipe, writes the three key-only settings first in the sshd
+# configuration, and names no password login, dropbear or login relaxation.
+key_only() {
+	noncomment "$1" 'IMAGE_INSTALL:append[[:space:]]*=.*openssh-sshd' &&
+		noncomment "$1" 'IMAGE_INSTALL:append[[:space:]]*=.*trusted-imx95-debug-ssh-key' &&
+		noncomment "$1" 'ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*"trusted_imx95_sshd_key_only"' &&
+		noncomment "$1" "'PermitRootLogin prohibit-password'" &&
+		noncomment "$1" "'PasswordAuthentication no'" &&
+		noncomment "$1" "'KbdInteractiveAuthentication no'" &&
+		! noncomment "$1" '(dropbear|ssh-server-dropbear|ssh-server-openssh|debug-tweaks|empty-root-password|allow-empty-password|allow-root-login|PasswordAuthentication[[:space:]]+yes|KbdInteractiveAuthentication[[:space:]]+yes|PermitRootLogin[[:space:]]+yes)'
+}
+only=1
+for f in "$img" "$layer" "$ROOT"/platform-image/conf/distro/*.conf "$ROOT"/platform-image/conf/*.template; do
+	no_ssh_server "$f" || only=0
+done
+expect "the production image, the distro and the templates name no ssh server" test "$only" -eq 1
+expect "the debug image installs a key-only OpenSSH server" key_only "$dbg"
+dk=$ROOT/platform-image/recipes-core/debug-ssh/trusted-imx95-debug-ssh-key_1.0.bb
+expect "the authorised-key recipe exists" test -f "$dk"
+expect "the authorised-key recipe has no key by default" noncomment "$dk" 'TRUSTED_IMX95_DEBUG_SSH_PUBKEY[[:space:]]*\?\?=[[:space:]]*""'
+expect "the authorised-key recipe skips itself naming the variable" noncomment "$dk" "raise bb.parse.SkipRecipe\('%s is not set"
+expect "the template names the key variable, commented out" matches "$ROOT/platform-image/conf/local.conf.template" '#TRUSTED_IMX95_DEBUG_SSH_PUBKEY'
+! noncomment "$ROOT/platform-image/conf/local.conf.template" 'TRUSTED_IMX95_DEBUG_SSH_PUBKEY' && r=0 || r=1
+expect "the template sets no key file" test "$r" -eq 0
+keys=0
+while IFS= read -r f; do
+	matches "$f" '(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+|ssh-dss)[[:space:]]+AAAA' && keys=$((keys + 1))
+done <<EOF
+$(find "$ROOT/platform-image" -type f)
+EOF
+expect "no file of the layer holds an ssh public key" test "$keys" -eq 0
+cp "$img" "$nt/prod.bb"
+printf 'IMAGE_INSTALL:append = " openssh-sshd"\n' >>"$nt/prod.bb"
+expect "negative: a production recipe naming openssh-sshd is caught" test "$(no_ssh_server "$nt/prod.bb" && echo clean || echo caught)" = caught
+cp "$img" "$nt/prod.bb"
+printf 'IMAGE_FEATURES += "ssh-server-dropbear"\n' >>"$nt/prod.bb"
+expect "negative: a production recipe with ssh-server-dropbear is caught" test "$(no_ssh_server "$nt/prod.bb" && echo clean || echo caught)" = caught
+cp "$dbg" "$nt/dbg.bb"
+printf 'IMAGE_FEATURES += "allow-empty-password"\n' >>"$nt/dbg.bb"
+expect "negative: a debug recipe with a password feature is caught" test "$(key_only "$nt/dbg.bb" && echo ok || echo caught)" = caught
+# The debug recipe without its PasswordAuthentication no line.
+while IFS= read -r l || [ -n "$l" ]; do
+	case $l in *"'PasswordAuthentication no'"*) continue ;; esac
+	printf '%s\n' "$l"
+done <"$dbg" >"$nt/dbg.bb"
+expect "negative: a debug recipe without PasswordAuthentication no is caught" test "$(key_only "$nt/dbg.bb" && echo ok || echo caught)" = caught
+cp "$dbg" "$nt/dbg.bb"
+printf "\t\t'PasswordAuthentication yes'\n" >>"$nt/dbg.bb"
+expect "negative: a debug recipe with PasswordAuthentication yes is caught" test "$(key_only "$nt/dbg.bb" && echo ok || echo caught)" = caught
+rm -f "$nt/prod.bb" "$nt/dbg.bb"
+
 # The templates agree with the lock and the distro (POSIX sed on the copies).
 localt=$ROOT/platform-image/conf/local.conf.template
 bblt=$ROOT/platform-image/conf/bblayers.conf.template
@@ -244,6 +302,52 @@ neg() {
 	"$@" && r=1
 	expect "negative: $d" test "$r" -eq 0
 }
+
+# Finding 1 of docs/platform-image/real-build-checks.md (owner decision, 2026-12-08): the
+# production recipe clears the setuid and setgid bits of the seven files a real build carries
+# in a rootfs post-process step, which fails the build when a listed path is missing or keeps
+# a bit; the audit's allow-list stays empty. suid_cleared RECIPE: the step is hooked, defined
+# with chmod ug-s and bbfatal, and the list holds exactly the seven paths.
+suid_paths='/usr/bin/busybox.suid /usr/bin/mount.util-linux /usr/bin/umount.util-linux /usr/bin/newgrp.shadow /usr/bin/su.shadow /usr/libexec/dbus-daemon-launch-helper /usr/sbin/unix_chkpwd'
+suid_cleared() {
+	local l t p hook=0 fn=0 inlist=0 n=0 chm=0 fatal=0 want
+	local -A listed=()
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '#'*) continue ;; esac
+		[[ $l =~ ^ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*\"[[:space:]]*trusted_imx95_clear_suid[[:space:]]*\"[[:space:]]*$ ]] && hook=1
+		[[ $l =~ ^trusted_imx95_clear_suid\(\)[[:space:]]*\{ ]] && fn=1
+		[[ $l =~ chmod[[:space:]]+ug-s[[:space:]] ]] && chm=1
+		[[ $l =~ bbfatal ]] && fatal=$((fatal + 1))
+		if [[ $l =~ ^TRUSTED_IMX95_SUID_CLEAR[[:space:]]*=[[:space:]]*\"\\$ ]]; then
+			inlist=1
+			continue
+		fi
+		[ "$inlist" -eq 1 ] || continue
+		t=${l%\\}
+		t=${t//[[:space:]]/}
+		if [ "$t" = '"' ]; then
+			inlist=0
+			continue
+		fi
+		listed[$t]=1
+		n=$((n + 1))
+	done <"$1"
+	[ "$hook" -eq 1 ] && [ "$fn" -eq 1 ] && [ "$chm" -eq 1 ] && [ "$fatal" -ge 2 ] || return 1
+	want=0
+	for p in $suid_paths; do
+		[ -n "${listed[$p]:-}" ] || return 1
+		want=$((want + 1))
+	done
+	[ "$n" -eq "$want" ]
+}
+expect "the production recipe clears the setuid and setgid bits of the seven files of finding 1" suid_cleared "$img"
+expect "the debug image requires the production recipe, so the same step runs there" noncomment "$dbg" 'require trusted-imx95-image\.bb'
+sed '/^ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"/d' "$img" >"$nt/img.nohook"
+neg "a recipe without the post-process step is caught" suid_cleared "$nt/img.nohook"
+sed '/^    \/usr\/bin\/su\.shadow \\$/d' "$img" >"$nt/img.nosu"
+neg "a recipe whose list leaves out su.shadow is caught" suid_cleared "$nt/img.nosu"
+sed 's/chmod ug-s/chmod u-s/' "$img" >"$nt/img.ukeepsg"
+neg "a recipe that clears only the setuid bit is caught" suid_cleared "$nt/img.ukeepsg"
 export LC_ALL=C
 expect "local.conf.template MACHINE is the lock's machine" check_local "$localt" "$ROOT/platform-image/conf/distro"
 sed 's/^MACHINE = .*/MACHINE = "other-machine"/' "$localt" >"$nt/local.machine"

@@ -114,7 +114,8 @@ pcr sha256 32 || leave pcr10-sha256 "no PCR 10 value of the sha256 bank (no sysf
 
 # --- the one write, in RAM: the edited run ---------------------------------
 # The copy lives in a fresh directory on a tmpfs mount that is neither noexec
-# nor read-only, and is removed before the step ends. The step is sh source for
+# nor read-only, and is removed before the step ends. A mount point holding a
+# /proc/mounts octal escape (\040 for a space) is skipped. The step is sh source for
 # the board: its variables expand there, not here.
 # shellcheck disable=SC2016
 grab edited-run '# ima-capture: the edited run, in RAM only
@@ -122,6 +123,7 @@ d=
 while read -r _ m t o _; do
 	[ "$t" = tmpfs ] || continue
 	case ",$o," in *,noexec,* | *,ro,*) continue ;; esac
+	case $m in *\\*) continue ;; esac
 	d=$m
 	break
 done </proc/mounts
