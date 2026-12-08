@@ -1,0 +1,5 @@
+synthetic fixture: not a reading of any board
+word 0: 0x00000000
+word 1: 0x00000000
+word 2: 0x5a5a0003
+word 3: 0x00000000
