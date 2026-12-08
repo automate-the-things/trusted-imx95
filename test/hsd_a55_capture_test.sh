@@ -19,7 +19,9 @@
 # unit's state (one `systemctl show`, the only systemctl step allowed) is
 # captured, and is a fault, never absent, on ssh 255, an exit 1, an exit 3
 # with nothing printed, an empty answer, no systemctl, or a unit that is not
-# loaded.
+# loaded. ele-stats-dirs is absent only on its printed no-group answer: a
+# platform directory it cannot read (mode 000, skipped as root), an exit 3
+# with nothing printed, or that answer with other output is a fault.
 # The single-quoted strings are remote sh source and patterns, expanded later or never.
 # shellcheck disable=SC2016
 set -uo pipefail
