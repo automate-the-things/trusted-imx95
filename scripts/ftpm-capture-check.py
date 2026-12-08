@@ -3,7 +3,7 @@
 
 Usage: ftpm-capture-check.py [--recipe FILE] CAPTURE_DIR
 
-CAPTURE_DIR holds seven files, each the output of one read-only command
+CAPTURE_DIR holds nine files, each the output of one read-only command
 (docs/ftpm/README.md, "Checking a capture"):
 
   properties-fixed.txt  tpm2_getcap properties-fixed
@@ -14,8 +14,10 @@ CAPTURE_DIR holds seven files, each the output of one read-only command
   units.txt             systemctl is-active trusted-imx95-tpm.target
                           tee-supplicant@teepriv0.service
   pcr-values.txt        tpm2_pcrread sha256
+  fuses-before.txt      a read-only fuse read, before the first boot command
+  fuses-after.txt       the same read, after the last one
 
-Seven checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
+Eight checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
 
   tpm-identity      the TPM that answers reports the manufacturer and vendor
                     strings of the optee_ftpm revision the recipe pins
@@ -27,6 +29,9 @@ Seven checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
                     are both active
   pcr-unextended    SHA-256 PCRs 0 to 16 hold the reset value (32 zero bytes):
                     no boot stage extends them (docs/ftpm/measured-boot.md)
+  fuses-unchanged   the fuse words read after the run are byte-for-byte those
+                    read before it; the check parses no fuse layout and prints
+                    no fuse value
 
 A missing, empty, truncated or unparsable input makes a check UNKNOWN, never
 PASS. Exit status: 0 when every check is PASS, 1 otherwise, 2 on a usage error.
@@ -71,6 +76,8 @@ FILES = {
     "device": "device.txt",
     "units": "units.txt",
     "pcr_values": "pcr-values.txt",
+    "fuses_before": "fuses-before.txt",
+    "fuses_after": "fuses-after.txt",
 }
 
 # The device nodes and units the device-node and tpm-target checks expect, in
@@ -373,6 +380,20 @@ def check_pcr_unextended(capture):
     return "PCRs 0 to 16 hold the reset value"
 
 
+def check_fuses_unchanged(capture):
+    # Byte equality only: this repository names no fuse word layout, so the
+    # check parses none, and it never prints a fuse value.
+    before = read_text(capture, "fuses_before")
+    after = read_text(capture, "fuses_after")
+    if before != after:
+        a, b = before.split("\n"), after.split("\n")
+        line = next((n for n, (x, y) in enumerate(zip(a, b), 1) if x != y), min(len(a), len(b)))
+        raise Failed(f"{FILES['fuses_after']} differs from {FILES['fuses_before']} at line {line}: "
+                     f"a fuse word changed during the run")
+    lines = before.count("\n")
+    return f"the fuse words read after the run equal those read before ({lines} lines)"
+
+
 def parse_args(argv):
     recipe = None
     rest = []
@@ -422,6 +443,7 @@ def main(argv):
         ("device-node", check_device_node),
         ("tpm-target", check_tpm_target),
         ("pcr-unextended", check_pcr_unextended),
+        ("fuses-unchanged", check_fuses_unchanged),
     )
     ok = True
     for name, fn in checks:

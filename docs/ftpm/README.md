@@ -167,7 +167,7 @@ command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `t
 `systemctl is-active`; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
 any command that writes NV.
 
-The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all seven pass:
+The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all eight pass:
 
 - `tpm-identity`: the manufacturer and vendor strings are those the pinned `optee_ftpm` reports, so the TPM that
   answers is the fTPM TA and not another TPM;
@@ -177,7 +177,9 @@ The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and
 - `device-node`: `/dev/tpm0` and `/dev/tpmrm0` are both character devices;
 - `tpm-target`: `trusted-imx95-tpm.target` and `tee-supplicant@teepriv0.service` are both `active`;
 - `pcr-unextended`: SHA-256 PCRs 0 to 16 hold the reset value, as [measured-boot.md](measured-boot.md#summary) says
-  of every boot stage; a `FAIL` names the extended PCRs and means that page is wrong.
+  of every boot stage; a `FAIL` names the extended PCRs and means that page is wrong;
+- `fuses-unchanged`: `fuses-after.txt` is byte-for-byte `fuses-before.txt`, so no fuse word changed during the run.
+  The check parses no fuse layout, and a `FAIL` names the first differing line, never a fuse value.
 
 A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`. The pin is read from the
 `optee-ftpm` recipe (its version and `SRCREV_ftpm`). The pinned `optee_ftpm` 4.10.0 force-includes its own
