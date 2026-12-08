@@ -354,8 +354,9 @@ dlcase() {
 	mk "$wt/a" ${5:+"$5"}; mk "$wt/b" ${5:+"$5"}
 	ln -s "$4" "$2/$3"
 	run "$wt/a" "$wt/b"
-	expect "$1: exit nonzero" test "$rc" -ne 0
+	expect "$1: exit 1 (FAIL)" test "$rc" -eq 1
 	expect "$1: names the link" has "$wt/out" "DIFF  $3: a dangling link in $2"
+	expect "$1: says the target is missing" has "$wt/out" "(its target $4 is missing)"
 }
 dlcase "dangling .wic link in A" "$wt/a" img.rootfs.wic img.rootfs-gone.wic
 dlcase "dangling .wic link in B" "$wt/b" img.rootfs.wic img.rootfs-gone.wic
@@ -371,6 +372,18 @@ dlcase "dangling rootfs .tar link in A" "$wt/a" img.rootfs-20250101.tar img.root
 dlcase "dangling rootfs .tar link in B" "$wt/b" img.rootfs-20250101.tar img.rootfs-gone.tar
 dlcase "dangling rootfs .tar.gz link" "$wt/a" img.rootfs.tar.gz img.rootfs-gone.tar.gz
 dlcase "dangling rootfs .tar.gz link beside a valid .tar of the image" "$wt/b" img.rootfs-20250101.tar.gz img.rootfs-gone.tar.gz TARZ=plain
+# A link whose target exists but does not resolve (a loop) fails too, and says so, not "is missing"
+# (#603 review). The loop is made at run time in its own mktemp -d directory.
+mk "$wt/a"; mk "$wt/b"
+lp=$(mktemp -d)
+ln -s "$lp/y" "$lp/x"
+ln -s "$lp/x" "$lp/y"
+ln -s "$lp/x" "$wt/a/img.rootfs.wic"
+run "$wt/a" "$wt/b"
+rm -rf "$lp"
+expect "a link into a symlink loop: exit 1 (FAIL)" test "$rc" -eq 1
+expect "a link into a symlink loop: names the link and why" has "$wt/out" "DIFF  img.rootfs.wic: a dangling link in $wt/a (its target $lp/x cannot be resolved)"
+expect "a link into a symlink loop: not called missing" lacks "$wt/out" "is missing"
 mk "$wt/a"; mk "$wt/b"
 ln -s img.rootfs-20250101.tar.gz "$wt/a/img.rootfs.tar.gz"
 ln -s img.rootfs-20250101.tar.gz "$wt/b/img.rootfs.tar.gz"
