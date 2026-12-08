@@ -235,6 +235,20 @@ judge edited-fields "edited-run lacks path=" U7
 d=$(variant bad-manifest)
 run cap "$d" "$d/policy"
 expect "a malformed manifest: lists UNKNOWN" [ "$(verdicts)" = "$(only U4)" ]
+# Any fault importing the row check is UNKNOWN 1, not a traceback: a copy of
+# the check in a scratch tree (ROOT is the script's own tree) whose row check
+# raises ImportError at import.
+S=$T/import-fault
+rm -rf "$S"
+mkdir -p "$S/scripts" "$S/platform-image/recipes-security/ima/files"
+cp "$CHK" scripts/ima-log-check.py "$S/scripts/"
+cp platform-image/kernel-required.txt "$S/platform-image/"
+cp platform-image/recipes-security/ima/files/ima-policy "$S/platform-image/recipes-security/ima/files/"
+printf 'raise ImportError("planted import fault")\n' >"$S/scripts/hsm-self-defence-check.py"
+run env IMA_CAPTURE="$G" IMA_MANIFEST="$T/manifest" python3 -I "$S/$CHK"
+check "an import fault in the row check: UNKNOWN 1" nonzero "UNKNOWN 1 config" "ImportError: planted import fault"
+expect "an import fault in the row check: no traceback" lacks Traceback
+expect "an import fault in the row check: only check 1 UNKNOWN" [ "$(verdicts)" = "$(only U1)" ]
 
 # --- every file missing, then empty: UNKNOWN, never PASS ---
 for spec in config:U1 dmesg:U2 policy:U3 journal:U3 ascii_runtime_measurements:U4:U7 \
