@@ -1,16 +1,15 @@
 # hsm-self-defence: the Cortex-A55 tamper detector
 
 Status: issue #283 (part of #26), host-tested only. Nothing here was run on a board.
-Issue #287 is the parser library `hsm-self-defence/a55/detector.{c,h}`,
-tested by `detector_test.c` through `test/hsd_a55_detector_test.sh`. Issue #291 adds
-the case-open switch input, the input bounds (record format version 2) and the input
-reader `hsm-self-defence/a55/reader.{c,h}`, tested by `reader_test.c` through
-`test/hsd_a55_reader_test.sh`. Issue #297 adds the command `hsd-a55-detect`
-(`detector_main.c`) that writes the record to a file, and the snapshot collector
-`detector-collect.sh`, tested by `test/hsd_a55_detect_test.sh` and
-`test/hsd_a55_collect_test.sh` (see [The command and the collector](#the-command-and-the-collector)).
-Plan 26 slice 10 takes `circuit_breaker_state` as the word the kernel prints, `open` or
-`closed` (record format version 3).
+The parser library `hsm-self-defence/a55/detector.{c,h}` is tested by `detector_test.c`
+through `test/hsd_a55_detector_test.sh`. The case-open switch input, the input bounds and
+the input reader `hsm-self-defence/a55/reader.{c,h}` are tested by `reader_test.c` through
+`test/hsd_a55_reader_test.sh`. The command `hsd-a55-detect` (`detector_main.c`) writes the
+record to a file, and the snapshot collector `detector-collect.sh` takes the inputs; they
+are tested by `test/hsd_a55_detect_test.sh` and `test/hsd_a55_collect_test.sh` (see
+[The command and the collector](#the-command-and-the-collector)).
+The parser takes `circuit_breaker_state` as the word the kernel prints, `open` or `closed`
+(record format version 3).
 This note wins over the code if they disagree.
 
 The design is the [A55 self-defence design note](a55-self-defence-design.md): the A55 is
@@ -418,8 +417,8 @@ All from the design note's board validation list; none is done.
 
 ## Capturing a board
 
-Two targets judge the items above on a booted image, without changing it (slice 14 of
-`docs/plans/26.md`). Host-tested only: neither has been run against a board yet.
+Two targets judge the items above on a booted image, without changing it.
+Host-tested only: neither has been run against a board yet.
 
 **`make hsd-a55-capture HSD_A55_TARGET_HOST=<ssh destination> HSD_A55_CAPTURE=<new dir>`**
 (`scripts/hsd-a55-capture.sh`; `HSD_A55_TARGET_SSH_OPTS` optional) reads over `ssh`, one
@@ -433,7 +432,7 @@ relative path in the capture directory:
 | `sys/class/watchdog/watchdog0/bootstatus` | `cat` of the same path |
 | `sys/kernel/security/lockdown` | `cat` of the same path |
 | `platform-devices` | `ls -1 /sys/bus/platform/devices/` |
-| `ele-stats-dirs` | `ls -d /sys/bus/platform/devices/*/ele_stats` |
+| `ele-stats-dirs` | `ls -d /sys/bus/platform/devices/*/ele_stats`, or `ls -d /sys/bus/platform/devices` alone (the no-group answer) when no group matches |
 | `sys/bus/platform/devices/<node>/ele_stats/<counter>` | `cat` of the same path, for each node listed and each of the three counters |
 | `gpio-lines` | `gpioinfo`, else `cat /sys/kernel/debug/gpio` |
 | `kernel-config` | `gzip -dc /proc/config.gz` |
@@ -454,6 +453,8 @@ It has no existence test and is never absent: `ssh` exiting 255, any non-zero ex
 Nothing is installed or written on the board, and no GPIO line is requested (`gpioinfo`
 lists names only), so the case-switch level is only the unit's snapshot, a file. A node name that is not a
 plain sysfs name is never put in a command or a path; it is a fault of `ele-stats-dirs`.
+A platform directory the step cannot read and search (`test -d`, `test -r`, `test -x`)
+hides its groups, so it is a fault of `ele-stats-dirs`, never absent.
 
 Each remote command sits behind an explicit existence test (`test -e`, `test -d` or
 `command -v`), and each item ends as one line of `capture-manifest` in the capture
@@ -461,10 +462,11 @@ directory:
 
 - `captured <item>`: the file holds the command's output.
 - `absent <item>`: the existence test on the board said the file or tool is not there
-  (the step exits 3 and prints nothing). Only this test may say absent.
+  (the step exits 3 and prints nothing). Only this test may say absent. `ele-stats-dirs`
+  is absent only on its printed no-group answer; its exit 3 is a fault.
 - `fault <item> <why>`: could not read. `ssh` exited 255, the command exited non-zero
-  (an I/O error included), it printed nothing where output was due, or the answer is
-  none of these. A fault writes no file and one stderr line
+  (an I/O error included), it printed nothing where output was due, the no-group answer
+  came with other lines, or the answer is none of these. A fault writes no file and one stderr line
   `hsd-a55-capture: FAIL <item>: could not read (<why>)`; the capture goes on. When an
   item is listed twice (a captured `ele-stats-dirs` with an unexpected line), the fault
   line wins.
