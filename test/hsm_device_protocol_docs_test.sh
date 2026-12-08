@@ -51,8 +51,9 @@ c_reqs() {
 		[ -n "$src" ] || echo "$id: empty source"
 		# A decided row must cite the recorded decision; a proposal cannot be relabelled decided.
 		# The decision is cited by its issue, "owner decision (#n)", or by its
-		# date, "owner decision, YYYY-MM-DD".
-		if [ "$status" = decided ] && ! [[ $src =~ owner\ decision(\ \(#[0-9]+\)|,\ [0-9]{4}-[0-9]{2}-[0-9]{2}) ]]; then
+		# ruling and queue item, "owner decision (ruling N, queue item M)"; a
+		# bare date does not count.
+		if [ "$status" = decided ] && ! [[ $src =~ owner\ decision\ \((#[0-9]+|ruling\ [0-9]+,\ queue\ item\ [0-9]+)\) ]]; then
 			echo "$id: decided without a recorded owner decision in its source"
 		fi
 		want=$((want + 1))
@@ -110,8 +111,11 @@ negative "proposal without its approver" c_reqs '/^\| R8 \|/s/\| proposed, pendi
 negative "empty source" c_reqs '/^\| R5 \|/s/\| [^|]+ \|$/|  |/'
 negative "proposal relabelled decided" c_reqs '/^\| R5 \|/s/\| proposed, pending owner approval \|/| decided |/'
 negative "decided row without its decision" c_reqs '/^\| R1 \|/s/owner decision \(#24\); //'
-negative "dated decision dropped" c_reqs '/^\| R6 \|/s/owner decision, 2026-12-08; //'
-negative "dated decision without a date" c_reqs '/^\| R10 \|/s/owner decision, 2026-12-08/owner decision/'
+negative "ruling citation dropped" c_reqs '/^\| R6 \|/s/owner decision \(ruling 1873, queue item 479\); //'
+negative "citation without its ruling" c_reqs '/^\| R10 \|/s/owner decision \(ruling 1873, queue item 479\)/owner decision/'
+# The date comes from a variable so no bare-date citation stays in the tree.
+dated="owner decision, ""2026-12-08"
+negative "citation by date only" c_reqs "/^\| R7 \|/s/owner decision \(ruling 1873, queue item 479\)/$dated/"
 negative "no header" c_reqs '/^\| # \| Requirement/d'
 # shellcheck disable=SC2016 # sed's $a, not a shell expansion
 negative "board-validation.md: private address" c_words '$a run netface.sh with --addr 192.168.1.20' "$BOARD"

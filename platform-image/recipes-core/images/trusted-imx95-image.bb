@@ -47,9 +47,10 @@ WKS_FILE = "trusted-imx95.wks.in"
 # through INIT_MANAGER); the machine adds firmware-ele-imx. docs/SPEC.md,
 # `platform-image`: xkmsd runs on the Linux side.
 IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
-# docs/hsm-device-protocol/xkmsd-node.md, R6 and R7 (owner decision,
-# 2026-12-08): the enclave node only for the xkmsd unit, and the two 1 GbE
-# ports on DHCP for IPv4, IPv6 off, no forwarding, no discovery responder.
+# docs/hsm-device-protocol/xkmsd-node.md, R6 and R7, owner decision
+# (ruling 1873, queue item 479): the enclave node only for the xkmsd unit,
+# and the two 1 GbE ports on DHCP for IPv4, IPv6 off, no forwarding, no
+# discovery responder.
 IMAGE_INSTALL:append = " enclave-access gbe-network"
 
 # SPEC row ftpm, issue #378 (provisional): the BSP's OP-TEE client with

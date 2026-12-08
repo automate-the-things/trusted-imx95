@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The recipe text holds a literal ${PN} and ${systemd_unitdir}; the single quotes are meant.
 # shellcheck disable=SC2016
-# Static check of the gbe-network recipe (R7, owner decision, 2026-12-08;
+# Static check of the gbe-network recipe (R7, owner decision (ruling 1873, queue item 479);
 # docs/plans/24.md slices S3 and S6): the two systemd-networkd files (DHCP for
 # IPv4, IPv6 off, no forwarding, no discovery responder), the recipe that
 # installs only them, and that the image recipe installs it once. No bitbake.
@@ -233,8 +233,8 @@ recipe_ok() {
 }
 
 # image_ok FILE: an active IMAGE_INSTALL line (=, += or :append) of the image
-# recipe installs gbe-network, as a word, exactly once (R7, owner decision,
-# 2026-12-08).
+# recipe installs gbe-network, as a word, exactly once (R7, owner decision
+# (ruling 1873, queue item 479)).
 image_ok() {
 	local f=$1 l v w n=0
 	while IFS= read -r l; do

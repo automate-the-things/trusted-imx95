@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The recipe text holds a literal ${PN}; the single quotes are meant.
 # shellcheck disable=SC2016
-# Static check of the enclave-access recipe (R6, owner decision, 2026-12-08):
+# Static check of the enclave-access recipe (R6, owner decision (ruling 1873, queue item 479)):
 # the udev rule, the group-only recipe, the xkmsd.service drop-in that reserves
 # the node for the unit, and that the image recipe installs it once. No bitbake.
 set -u
@@ -157,8 +157,8 @@ recipe_dropin_ok() {
 }
 
 # image_ok FILE: an active IMAGE_INSTALL line (=, += or :append) of the image
-# recipe installs enclave-access, as a word, exactly once (R6, owner decision,
-# 2026-12-08).
+# recipe installs enclave-access, as a word, exactly once (R6, owner decision
+# (ruling 1873, queue item 479)).
 image_ok() {
 	local f=$1 l v w n=0
 	while IFS= read -r l; do
