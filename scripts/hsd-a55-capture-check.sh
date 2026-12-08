@@ -440,8 +440,8 @@ fi
 # No record on the board is a FAIL whatever the unit's result: the unit
 # failed or did not run, or it succeeded and left none.
 if ! [ -f "$cap/run/hsd-a55/record" ]; then
-	if w=$(unread run/hsd-a55/record); then
-		say FAIL board-record "could not read run/hsd-a55/record ($w)"
+	if rwhy=$(unread run/hsd-a55/record); then
+		say FAIL board-record "could not read run/hsd-a55/record ($rwhy)"
 	elif [ "$ures" = ok ]; then
 		say FAIL board-record "no record on the board: the unit succeeded but left no record"
 	else
