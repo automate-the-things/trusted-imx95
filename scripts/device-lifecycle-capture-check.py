@@ -3,13 +3,15 @@
 
 docs/device-lifecycle/board-validation.md has the operator run the evidence
 collector on the board with ELE_ATTEST_CMD bound to the enclave client and a
-nonce chosen on the host, then copy four files into one capture directory:
+nonce chosen on the host, then copy six files into one capture directory:
 
     d3-nonce.hex     the nonce chosen on the host, 32 hex digits
     d3-args.txt      response_version=, ek_handle= and ek_template= lines,
                      the values passed to the collector
     d3-bundle.json   the bundle the collector wrote
     d3-ek.tss        the EK public area read a second time at the same handle
+    fuses-before.txt the read-only fuse reading before the first step
+    fuses-after.txt  the same reading after the last step
 
 This script judges that directory on a host: one line per check, then a
 summary; exit 0 only when no check fails, 1 when one does, 2 on a usage error.
@@ -20,6 +22,7 @@ docs/device-lifecycle/evidence-bundle.md, a proposal, and the verifier is
 go-xkms's endorse-01. It never touches a board, a TPM or an enclave.
 """
 import base64
+import itertools
 import json
 import os
 import re
@@ -28,7 +31,8 @@ from pathlib import Path
 
 PROG = "device-lifecycle-capture-check"
 
-NAMED = ("d3-nonce.hex", "d3-args.txt", "d3-bundle.json", "d3-ek.tss")
+FUSES = ("fuses-before.txt", "fuses-after.txt")
+NAMED = ("d3-nonce.hex", "d3-args.txt", "d3-bundle.json", "d3-ek.tss") + FUSES
 
 FORMAT = "trusted-imx95/endorse-evidence"
 VERSION = 1
@@ -143,7 +147,7 @@ def check_files(capture):
         parts.append("missing: " + ", ".join(missing))
     if parts:
         raise Failed("; ".join(parts))
-    return "the files of D3 and no other"
+    return "the files of D3 and the two fuse readings, no other"
 
 
 def check_bundle(capture):
@@ -222,6 +226,30 @@ def check_ek(capture):
             f"{args['ek_template']} as d3-args.txt passed them")
 
 
+def fuse_reading(capture, name):
+    if not present(capture, name):
+        raise Failed(f"{name}: missing or not a regular file")
+    data = read_bytes(capture, name)
+    if not data:
+        raise Failed(f"{name}: empty")
+    if not data.isascii():
+        raise Failed(f"{name}: not ASCII text")
+    if not data.endswith(b"\n"):
+        raise Failed(f"{name}: the last line has no newline")
+    return data
+
+
+def check_fuses(capture):
+    """The two readings are byte-equal. No fuse layout is parsed and no value printed."""
+    before, after = (fuse_reading(capture, name) for name in FUSES)
+    if before != after:
+        pairs = enumerate(itertools.zip_longest(before.split(b"\n"), after.split(b"\n")), 1)
+        line = next(n for n, (old, new) in pairs if old != new)
+        raise Failed(f"{FUSES[1]} differs from {FUSES[0]} at line {line}")
+    lines = before.count(b"\n")
+    return f"{FUSES[0]} and {FUSES[1]} are equal, {lines} lines (not parsed)"
+
+
 def parse_args(argv):
     args = list(argv[1:])
     if len(args) != 1 or args[0].startswith("-"):
@@ -244,6 +272,7 @@ def main(argv):
         ("bundle", check_bundle),
         ("nonce", check_nonce),
         ("ek", check_ek),
+        ("fuses-unchanged", check_fuses),
     )
     ok = True
     for name, fn in checks:

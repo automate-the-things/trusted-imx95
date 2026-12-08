@@ -69,7 +69,18 @@ capture() {
 		--response-version "$version" --ek-handle "$HANDLE" --ek-template "$TEMPLATE" \
 		-o "$dir/d3-bundle.json" >/dev/null
 	PATH="$BIN:$PATH" EK_FX="$ek" tpm2_readpublic -c "$HANDLE" -f tss -o "$dir/d3-ek.tss"
+	cp "$W/fuses.txt" "$dir/fuses-before.txt"
+	cp "$W/fuses.txt" "$dir/fuses-after.txt"
 }
+
+# A synthetic fuse reading, random words made at test time; the capture carries it
+# twice, before and after. The checker parses no layout, so the shape is free.
+python3 -I -c '
+import os, sys
+with open(sys.argv[1], "w") as f:
+    for word in range(8):
+        f.write(f"word {word}: 0x{os.urandom(4).hex()}\n")
+' "$W/fuses.txt"
 
 GOOD="$W/good"
 for case in "3 ek-ecc" "2 ek-rsa"; do
@@ -77,7 +88,8 @@ for case in "3 ek-ecc" "2 ek-rsa"; do
 	capture "$GOOD" "$v" "$W/$ek.tss"
 	run python3 -I "$CHECK" "$GOOD"
 	check "response version $v, $ek: the capture passes" 0 "PASS files:" "PASS bundle:" "PASS nonce:" \
-		"PASS ek:" "SUMMARY device-lifecycle-capture-check: PASS"
+		"PASS ek:" "PASS fuses-unchanged: fuses-before.txt and fuses-after.txt are equal, 8 lines" \
+		"SUMMARY device-lifecycle-capture-check: PASS"
 	run python3 -I "$CP" endorse "$GOOD/d3-bundle.json"
 	check "response version $v, $ek: the stand-in's endorse accepts the bundle" 0 "endorse-01: EK certified"
 done
@@ -180,9 +192,27 @@ elif case == "ek-directory":
 elif case == "bundle-deep":
     # Nesting deeper than the decoder recurses: an exception no rule expects.
     put("d3-bundle.json", b"[" * 200000 + b"]" * 200000 + b"\n")
+elif case == "fuses-differ":
+    # Line 3 of the after reading changes; both values go to a file beside the
+    # capture so the test can show the output names neither.
+    lines = raw("fuses-after.txt").decode().splitlines(keepends=True)
+    old = lines[2].split()[-1]
+    new = "0x" + bytes(x ^ 0x5A for x in bytes.fromhex(old[2:])).hex()
+    lines[2] = lines[2].replace(old, new)
+    put("fuses-after.txt", "".join(lines).encode())
+    open(os.path.join(os.path.dirname(d), "fuse-values"), "w").write(old + "\n" + new + "\n")
+elif case == "fuses-before-missing":
+    os.remove(path("fuses-before.txt"))
+elif case == "fuses-after-missing":
+    os.remove(path("fuses-after.txt"))
+elif case == "fuses-empty":
+    put("fuses-before.txt", b"")
+elif case == "fuses-no-newline":
+    put("fuses-after.txt", raw("fuses-after.txt").rstrip(b"\n"))
 else:
     sys.exit(f"unknown case {case}")
-RAW = ("truncated", "not-utf8", "nonce-not-hex", "bundle-array", "ek-directory", "bundle-deep")
+RAW = ("truncated", "not-utf8", "nonce-not-hex", "bundle-array", "ek-directory", "bundle-deep",
+       "fuses-differ", "fuses-before-missing", "fuses-after-missing", "fuses-empty", "fuses-no-newline")
 if case not in ("duplicate-key", "extra-file", "missing-file", "symlink") + RAW:
     put("d3-bundle.json", (json.dumps(b, sort_keys=True, separators=(",", ":")) + "\n").encode())
     if os.path.exists(path("d3-args.txt")):
@@ -241,6 +271,19 @@ broken bundle-array bundle "d3-bundle.json is not a JSON object" cascade
 broken ek-3-bytes ek "ftpm_ek.public is not a TPM2B_PUBLIC"
 broken ek-directory ek "d3-ek.tss: Is a directory" cascade
 broken bundle-deep bundle "unexpected RecursionError" cascade
+
+# The fuse readings: byte-equal, or the line that differs is named and no value printed.
+broken fuses-differ fuses-unchanged "fuses-after.txt differs from fuses-before.txt at line 3"
+leaked=
+while IFS= read -r v; do
+	[[ $OUT != *"$v"* ]] || leaked+=" $v"
+done <"$W/fuse-values"
+if [ -z "$leaked" ]; then pass "fuses-differ: the output holds no fuse value"
+else fail "fuses-differ: the output holds a fuse value" "$OUT"; fi
+broken fuses-before-missing fuses-unchanged "fuses-before.txt: missing or not a regular file" cascade
+broken fuses-after-missing fuses-unchanged "fuses-after.txt: missing or not a regular file" cascade
+broken fuses-empty fuses-unchanged "fuses-before.txt: empty"
+broken fuses-no-newline fuses-unchanged "fuses-after.txt: the last line has no newline"
 
 run make -s -C "$ROOT" device-lifecycle-capture-check DL_CAPTURE="$W/bad"
 check "make device-lifecycle-capture-check fails a broken capture" nonzero "SUMMARY device-lifecycle-capture-check: FAIL"

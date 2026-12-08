@@ -72,6 +72,9 @@ IGNORE=(
 	'ele_attestation.[a-z]*|an evidence-bundle field name'
 	'make integration-test-device-lifecycle|a host-side test target'
 	'make device-lifecycle-capture-check DL_CAPTURE=<dir>|a host-side check of a board capture'
+	'fuses-before.txt|a capture file name: the read-only fuse reading before the steps'
+	'fuses-after.txt|a capture file name: the read-only fuse reading after the steps'
+	'fuses-unchanged|a host-side capture check name'
 )
 
 KW='fuse|lifecycle|life-cycle|life_cycle|lc_|close|lock|commit|forward|signed-message|flash|erase|efuse'
