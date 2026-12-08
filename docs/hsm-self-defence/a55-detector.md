@@ -312,7 +312,7 @@ bytes; a smaller buffer gets an empty string and `-1`, never a cut record.
 | Key | Value |
 |-----|-------|
 | `case_switch.level` | `0` or `1`: the raw line level of the case-open switch, not "open" or "closed" |
-| `detector.version` | `4` (version 1 had no `case_switch.*` keys; version 2 printed `ele.circuit_breaker_state.value` as a decimal; version 3 had no `unreadable` state and wrote a reader fault as `absent`) |
+| `detector.version` | `4` (records of version 1 carry no `case_switch.*` keys; records of version 2 carry `ele.circuit_breaker_state.value` as a decimal; records of version 3 carry no `unreadable` state, and a reader fault in them reads `absent`) |
 | `ele.<counter>.state`, `ele.<counter>.trust`, `ele.<counter>.value` | per counter: `circuit_breaker_state` (value `open` or `closed`), `recovery_count` and `timeout_count` (value decimal) |
 | `lockdown.mode` | `none`, `integrity` or `confidentiality` |
 | `sm.<slot>.errid`, `sm.<slot>.origin`, `sm.<slot>.reason` | per slot: `lm_boot`, `lm_shutdown`, `sys_boot`, `sys_shutdown` |
