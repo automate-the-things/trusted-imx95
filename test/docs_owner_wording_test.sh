@@ -52,7 +52,7 @@ need docs/secure-key-handling/architecture.md "The owner decided that the Cortex
 need docs/secure-key-handling/client.md "**Decided by the owner (2026-11-24, option (c)).**"
 need docs/secure-world/architecture.md "approved by the owner on 2026-11-21 (PR #138), settles the secure world's scope:"
 need docs/secure-world/build.md "the owner has not chosen the BSP baseline (#14)."
-need docs/system-manager-config/architecture.md "stays proposed, pending owner approval (#13)."
+need docs/system-manager-config/architecture.md "are the approved configuration, by owner decision of 2026-12-08"
 need docs/threat-model.md "owner decision 241, approved)."
 
 # docs/owner-questions.md: "no page treats an option below as settled". A
