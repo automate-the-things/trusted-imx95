@@ -75,6 +75,10 @@ while True:
     c, _ = s.accept()
     p = subprocess.Popen(["sh", init, "--handle"], stdin=c.fileno(), stdout=c.fileno())
     p.wait()
+    # Each handler's exit status, one line per connection, before the
+    # client sees the end of its reply.
+    with open(portfile + ".rc", "a") as f:
+        f.write("%d\n" % p.returncode)
     c.close()
 EOS
 # A client of the rescue protocol: client.py <port> <key file> <line>
@@ -846,35 +850,97 @@ rehearsal_listener_needs_token() {
 }
 rehearsal_listener_needs_token
 
-# An unreadable command line end to end: the mode select_mode gives for it,
-# exported as main does, makes the real handler refuse a write and a hash.
+# owner decision 1876: board-rescue refuses when it cannot read its command
+# line and never defaults to the eMMC-writing mode from an unreadable input.
+# Proved by exit statuses: for each unreadable command line, select_mode
+# (init --select-mode) exits 3 and names no emmc mode, and the mode it gives,
+# exported as main does, makes the real handler refuse a write, a
+# boot-partition write and a hash, each with exit status 3, while the fixture
+# eMMC images keep their sha256.
+# usel <init> <cmdline> [<dir first on PATH>]: the --select-mode line of
+# <init> on <cmdline>, then " rc=<its exit status>".
+usel() {
+	local out rc
+	out=$(PATH=${3:+$3:}$PATH RESCUE_CMDLINE=$2 RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$1" --select-mode 2>>"$tmp/usel.err")
+	rc=$?
+	echo "$out rc=$rc"
+}
 rehearsal_unreadable_cmdline_refuses() {
-	local out m d s pid p
-	out=$(RESCUE_CMDLINE=$tmp/r-no-cmdline RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>/dev/null)
-	# Any other mode would point the handler at this host's /dev: no listener.
-	if [ "$out" != "mode=refused dev=/nonexistent sys=/nonexistent" ]; then
-		fail "unreadable command line: select_mode gave a usable mode" "$out"
-		return
-	fi
-	read -r m d s <<<"$out"
-	rm -f "$tmp/uport"
-	RESCUE_MODE=${m#mode=} RESCUE_DEV_DIR=${d#dev=} RESCUE_SYS_DIR=${s#sys=} RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
-		RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
-	pid=$!
-	if ! p=$(wait_portfile "$tmp/uport"); then
+	local c v pfx res m out before pid p src needle
+	mkdir -p "$tmp/u-cl-dir" "$tmp/catfail"
+	printf 'console=ttyLP0,115200\n' >"$tmp/u-cl-000" && chmod 000 "$tmp/u-cl-000"
+	# (d): a read that fails after part of the line: the stub cat prints the
+	# start of the line, without its rescue.rehearse= word, and exits 1.
+	printf 'console=ttyLP0,115200 rescue.rehearse=3,1\n' >"$tmp/u-cl-partial"
+	printf '#!/bin/sh\nprintf "console=ttyLP0,115200 rescue.reh"\nexit 1\n' >"$tmp/catfail/cat"
+	chmod +x "$tmp/catfail/cat"
+	head -c "$size0" /dev/urandom >"$tmp/upay"
+	for c in missing directory mode-000 read-error; do
+		pfx=""
+		case $c in
+		missing) v=$tmp/u-no-cmdline ;;
+		directory) v=$tmp/u-cl-dir ;;
+		mode-000)
+			if [ "$(id -u)" = 0 ]; then
+				pass "unreadable command line mode-000: skipped as uid 0 (root reads a mode-000 file)"
+				continue
+			fi
+			v=$tmp/u-cl-000
+			;;
+		read-error) v=$tmp/u-cl-partial pfx=$tmp/catfail ;;
+		esac
+		res=$(usel "$init" "$v" "$pfx")
+		ok "unreadable command line $c: select_mode exits 3" test "${res##* rc=}" = 3
+		ok "unreadable command line $c: the mode is not emmc" test "${res%% *}" != mode=emmc
+		ok "unreadable command line $c: the mode is refused" test "${res% rc=*}" = "mode=refused dev=/nonexistent sys=/nonexistent"
+		# The handler runs on a copy of the fixture eMMC, never on this
+		# host's /dev, whatever mode select_mode gave.
+		m=${res%% *}
+		rm -rf "$tmp/u-$c" "$tmp/uport" "$tmp/uport.rc"
+		mkdir -p "$tmp/u-$c" && cp -r "$dev" "$sys" "$tmp/u-$c/"
+		before=$(devsums "$tmp/u-$c/dev")
+		RESCUE_MODE=${m#mode=} RESCUE_DEV_DIR=$tmp/u-$c/dev RESCUE_SYS_DIR=$tmp/u-$c/sys RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
+			RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
+		pid=$!
+		if ! p=$(wait_portfile "$tmp/uport"); then
+			kill "$pid" 2>/dev/null
+			fail "unreadable command line $c: the listener did not start"
+			continue
+		fi
+		out=$(rqp "$p" "write mmcblk0 $size0 $(sha "$tmp/upay")" "$tmp/upay")
+		ok "unreadable command line $c: a write is refused" test "$out" = "ERR refused: no usable mode"
+		out=$(rqp "$p" "write mmcblk0boot0 $sizeb $(sha "$dumpb0")" "$dumpb0")
+		ok "unreadable command line $c: a boot-partition write is refused" test "$out" = "ERR refused: no usable mode"
+		out=$(rqp "$p" "hash mmcblk0 100000")
+		ok "unreadable command line $c: a hash is refused" test "$out" = "ERR refused: no usable mode"
 		kill "$pid" 2>/dev/null
-		fail "unreadable command line: the listener did not start"
-		return
-	fi
-	out=$(rqp "$p" "write mmcblk0 $size0 $(sha "$dump0")" "$dump0")
-	ok "unreadable command line: a write is refused" test "$out" = "ERR refused: no usable mode"
-	out=$(rqp "$p" "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
-	ok "unreadable command line: a write with the rehearsal token is refused" test "$out" = "ERR refused: no usable mode"
-	out=$(rqp "$p" "hash mmcblk0 100000")
-	ok "unreadable command line: a hash is refused" test "$out" = "ERR refused: no usable mode"
-	kill "$pid" 2>/dev/null
-	wait "$pid" 2>/dev/null
-	ok "unreadable command line: the handler logged the refusal" has "$(<"$tmp/ulistener.err")" "no usable mode (RESCUE_MODE refused): refused"
+		wait "$pid" 2>/dev/null
+		ok "unreadable command line $c: each handler exits 3" test "$(tr '\n' ' ' <"$tmp/uport.rc")" = "3 3 3 "
+		ok "unreadable command line $c: the fixture eMMC images are unchanged" test "$(devsums "$tmp/u-$c/dev")" = "$before"
+		ok "unreadable command line $c: the handler logged the refusal" has "$(<"$tmp/ulistener.err")" "no usable mode (RESCUE_MODE refused): refused"
+	done
+	# A readable command line, even an empty one, exits 0: the status is the
+	# mode's, not a constant.
+	: >"$tmp/u-cl-empty"
+	ok "a readable empty command line: emmc, select_mode exits 0" test "$(usel "$init" "$tmp/u-cl-empty")" = "mode=emmc dev=/dev sys=/sys rc=0"
+	# Negative checks: the test above fails without the refusal. A copy of
+	# init whose cmdline_read has no failure branch takes a missing command
+	# line for an empty one: emmc, exit 0.
+	src=$(<"$init")
+	# shellcheck disable=SC2016 # the literal text of init, not an expansion
+	needle='{ [ -f "$RESCUE_CMDLINE" ] && _cl=$(cat -- "$RESCUE_CMDLINE"); } || return 1'
+	printf '%s\n' "${src/"$needle"/"${needle% || return 1} || :"}" >"$tmp/init-no-fail"
+	ok "negative: the copy without cmdline_read's failure branch differs from init" test "$(<"$tmp/init-no-fail")" != "$src"
+	ok "negative: without cmdline_read's failure branch a missing command line gives emmc with exit 0" \
+		test "$(usel "$tmp/init-no-fail" "$tmp/u-no-cmdline")" = "mode=emmc dev=/dev sys=/sys rc=0"
+	# A select_mode that ignored cmdline_read's status still refuses: an
+	# unread command line is never "absent" to cmdline_has (status 2).
+	needle='	if ! cmdline_read; then'
+	printf '%s\n' "${src/"$needle"/'	cmdline_read; if false; then'}" >"$tmp/init-no-check"
+	ok "negative: the copy without select_mode's read check differs from init" test "$(<"$tmp/init-no-check")" != "$src"
+	ok "a select_mode ignoring cmdline_read's status still refuses with exit 3" \
+		test "$(usel "$tmp/init-no-check" "$tmp/u-no-cmdline")" = "mode=refused dev=/nonexistent sys=/nonexistent rc=3"
+	ok "a command line never read was not silent" has "$(<"$tmp/usel.err")" "cmdline: not read: every command is refused"
 }
 rehearsal_unreadable_cmdline_refuses
 
