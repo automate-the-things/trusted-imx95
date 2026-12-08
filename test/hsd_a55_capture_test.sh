@@ -12,7 +12,10 @@
 # (ssh exit 255, any other non-zero exit, an I/O error, nothing printed where
 # output was due, an answer the capture does not recognise). A fault is never
 # absent: the capture exits 1 with one stderr line per fault. A mutant that
-# reads a failed command as absent must fail the fault cases.
+# reads a failed command as absent must fail the fault cases. The unit's own
+# snapshots (/run/hsd-a55/kernel-log, dmsetup-status, case-switch) are items
+# of their own under unit/, each covered captured, absent and as faults (ssh
+# 255, a read that exits 1, an empty file), apart from the fresh reads.
 # The single-quoted strings are remote sh source and patterns, expanded later or never.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -26,9 +29,13 @@ NODE=secure-enclave-0
 DEV=sys/bus/platform/devices
 rnd() { od -An -N8 -tx1 /dev/urandom | tr -d ' \n'; }
 
-# The items of a good board, as the manifest names them.
+# The items of a good board, as the manifest names them: the unit's own
+# snapshots under unit/, apart from the fresh reads.
+SNAPS=(kernel-log dmsetup-status case-switch)
+UNIT=(unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch)
 FIXED=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
-	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record)
+	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record
+	"${UNIT[@]}")
 COUNTERS=(timeout_count recovery_count circuit_breaker_state)
 
 # tools: the only commands of this host a fake board runs, besides its own.
@@ -51,6 +58,10 @@ board() {
 	printf '0\n' >"$r/$DEV/$NODE/ele_stats/circuit_breaker_state"
 	printf 'CONFIG_GPIO_SIM=m\n# %s\n' "$(rnd)" | gzip -c >"$r/proc/config.gz"
 	printf 'detector.version=2\n' >"$r/run/hsd-a55/record"
+	# The unit's own snapshots, taken when it ran: an earlier log than dmesg's.
+	printf '%s\n' "[    0.100000] Booting Linux unit $(rnd)" >"$r/run/hsd-a55/kernel-log"
+	printf 'rootfs: 0 2097152 verity V\n' >"$r/run/hsd-a55/dmsetup-status"
+	printf '1\n' >"$r/run/hsd-a55/case-switch"
 	# The board's commands answer from their file, or fail when it is gone.
 	local c
 	for c in dmesg dmsetup gpioinfo; do
@@ -127,6 +138,9 @@ ALLOWED=(
 	'if p=$(command -v gpioinfo); then gpioinfo; elif test -e /sys/kernel/debug/gpio; then cat /sys/kernel/debug/gpio; else exit 3; fi'
 	'if test -e /proc/config.gz; then gzip -dc /proc/config.gz; else exit 3; fi'
 	'if test -e /run/hsd-a55/record; then cat /run/hsd-a55/record; else exit 3; fi'
+	'if test -e /run/hsd-a55/kernel-log; then cat /run/hsd-a55/kernel-log; else exit 3; fi'
+	'if test -e /run/hsd-a55/dmsetup-status; then cat /run/hsd-a55/dmsetup-status; else exit 3; fi'
+	'if test -e /run/hsd-a55/case-switch; then cat /run/hsd-a55/case-switch; else exit 3; fi'
 )
 COUNTER_STEP='^if test -e (/sys/bus/platform/devices/[A-Za-z0-9_.:@-]+/ele_stats/(timeout_count|recovery_count|circuit_breaker_state)); then cat ([^ ;]+); else exit 3; fi$'
 WRITERS='(^|[^a-z])(rm|mv|cp|dd|tee|touch|mkdir|mount|umount|chmod|chown|ln|echo|printf|gpioset|gpioget|systemctl|modprobe|insmod|rmmod|reboot|install|sed|truncate)([^a-z]|$)'
@@ -164,29 +178,36 @@ expect "capture: the platform device names" test "$(<"$C/platform-devices")" = "
 expect "capture: the GPIO line names" cmp -s "$C/gpio-lines" "$T/b1/gpioinfo"
 expect "capture: the kernel configuration, decompressed" test "$(gzip -dc "$R/proc/config.gz")" = "$(<"$C/kernel-config")"
 expect "capture: the board's record" cmp -s "$C/run/hsd-a55/record" "$R/run/hsd-a55/record"
+for n in "${SNAPS[@]}"; do
+	expect "capture: the unit's $n snapshot under unit/" cmp -s "$C/unit/run/hsd-a55/$n" "$R/run/hsd-a55/$n"
+done
+expect "capture: the fresh kernel log keeps its path, apart from the unit's" \
+	test "$(<"$C/run/hsd-a55/kernel-log")" != "$(<"$C/unit/run/hsd-a55/kernel-log")"
+expect "capture: the case switch is only the unit's snapshot" test ! -e "$C/run/hsd-a55/case-switch"
 for f in "${FIXED[@]}"; do
 	is "capture: $f is captured" "$C" "$f" captured
 done
-expect "capture: the manifest has one line per item" test "$(wc -l <"$C/capture-manifest")" -eq 12
+expect "capture: the manifest has one line per item" test "$(wc -l <"$C/capture-manifest")" -eq 15
 expect "capture: no .part file left" test -z "$(find "$C" -name '*.part')"
 if readonly_log "$T/good/log" >"$T/good/why"; then
 	pass "capture: every remote step only reads"
 else
 	fail "capture: every remote step only reads" "$(<"$T/good/why")"
 fi
-expect "capture: every step was sent" test "$(wc -l <"$T/good/log")" -ge 12
+expect "capture: every step was sent" test "$(wc -l <"$T/good/log")" -ge 15
 
 # --- absent: the board says the file or the tool is not there ----------------
 board "$T/b2"
 rm -f "$T/b2/bin/dmesg" "$T/b2/bin/gpioinfo" "$T/b2/bin/dmsetup" "$T/b2/root/run/hsd-a55/record" \
 	"$T/b2/root/sys/kernel/security/lockdown"
 rm -rf "${T:?}/b2/root/$DEV/$NODE"
+for n in "${SNAPS[@]}"; do rm -f "$T/b2/root/run/hsd-a55/$n"; done
 capture absent "$T/b2"
 check "capture: absent inputs exit 0" 0 "wrote the capture"
 expect "capture: absent inputs print no FAIL" test "${OUT/FAIL/}" = "$OUT"
 C=$T/absent/cap
 for f in run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status run/hsd-a55/record sys/kernel/security/lockdown \
-	gpio-lines ele-stats-dirs; do
+	gpio-lines ele-stats-dirs "${UNIT[@]}"; do
 	expect "capture: absent $f is not written" test ! -e "$C/$f"
 	is "capture: absent $f is recorded absent" "$C" "$f" absent
 done
@@ -239,6 +260,23 @@ fault_cases() {
 	: >"$T/f6/root/$DEV/$NODE/ele_stats/recovery_count"
 	capture f6 "$T/f6" "$1"
 	fault_case "an empty counter" f6 "$DEV/$NODE/ele_stats/recovery_count" "printed nothing"
+	# Each of the unit's snapshots: ssh 255, a read that exits 1, an empty file.
+	local n
+	for n in "${SNAPS[@]}"; do
+		board "$T/u255-$n"
+		FAKE_SSH_FAIL_ON=/run/hsd-a55/$n capture "u255-$n" "$T/u255-$n" "$1"
+		fault_case "ssh 255 on the unit's $n" "u255-$n" "unit/run/hsd-a55/$n" "ssh exited 255"
+		board "$T/uio-$n"
+		printf '#!/bin/sh\ncase $* in *run/hsd-a55/%s) echo "cat: $*: Input/output error" >&2; exit 1 ;; esac\nexec %s "$@"\n' \
+			"$n" "$T/tools/cat" >"$T/uio-$n/bin/cat"
+		chmod +x "$T/uio-$n/bin/cat"
+		capture "uio-$n" "$T/uio-$n" "$1"
+		fault_case "a unit $n read that exits 1" "uio-$n" "unit/run/hsd-a55/$n" "exited 1"
+		board "$T/uempty-$n"
+		: >"$T/uempty-$n/root/run/hsd-a55/$n"
+		capture "uempty-$n" "$T/uempty-$n" "$1"
+		fault_case "an empty unit $n" "uempty-$n" "unit/run/hsd-a55/$n" "printed nothing"
+	done
 }
 fault_cases "$CAPS"
 

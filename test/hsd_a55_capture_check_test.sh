@@ -5,8 +5,12 @@
 # an all-absent capture, malformed inputs, an overlong kernel log, two enclave
 # nodes, the capture manifest (absent is INFO; a fault, an item missing from
 # it, no manifest at all, a captured item without its file and an unknown line
-# are FAIL), a board record of a shorter kernel log (ok) and the usage errors. The check builds hsd-a55-detect itself; the test builds
-# its own copy only to write a board record equal to the host's. No board.
+# are FAIL), board-record on the unit's own snapshots (a fresh log grown or
+# wrapped since the unit ran and a case-switch level in the unit's snapshot
+# only are ok; a field difference, a reset-reason slot included, and a unit
+# snapshot that could not be read are FAIL; an absent one reads absent) and
+# the usage errors. The check builds hsd-a55-detect itself; the test builds
+# its own copy only to write a board record as the unit writes it. No board.
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -29,9 +33,13 @@ SMP='[    0.512345] imx-sm-misc scmi_dev.5: '
 ITEMS=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
 	sys/kernel/security/lockdown platform-devices ele-stats-dirs "$DEV/$NODE/ele_stats/timeout_count"
 	"$DEV/$NODE/ele_stats/recovery_count" "$DEV/$NODE/ele_stats/circuit_breaker_state" gpio-lines kernel-config
-	run/hsd-a55/record)
+	run/hsd-a55/record unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch)
 FIXED=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
-	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record)
+	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record
+	unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch)
+# The --set lines of the inputs the board's unit read from its own snapshots.
+USETS=(--set kernel-log=unit/run/hsd-a55/kernel-log --set dmsetup-status=unit/run/hsd-a55/dmsetup-status
+	--set case-switch=unit/run/hsd-a55/case-switch)
 
 # mark <cap> <item> [<outcome> [<why>]]: the item's manifest line becomes
 # "<outcome> <item> [<why>]"; with no outcome the item is taken out.
@@ -49,12 +57,24 @@ put() {
 	mkdir -p "$(dirname "$1/$2")"
 	printf '%b' "$3" >"$1/$2"
 }
+# boardrec <cap>: the board's record, as its unit writes it: reader defaults
+# but for the kernel log, dmsetup status and case switch, its own snapshots.
+boardrec() {
+	"$T/detect" --root "$1" "${USETS[@]}" --out "$T/rec.tmp" 2>/dev/null || return 1
+	mkdir -p "$1/run/hsd-a55"
+	mv "$T/rec.tmp" "$1/run/hsd-a55/record"
+}
 # good <cap>: what make hsd-a55-capture writes for a good board, with the
-# board's record equal to the host's (reader defaults).
+# board's record equal to the host's of the unit's snapshots. The case-switch
+# level is only in the unit's snapshot, as on a board.
 good() {
 	local c=$1 p='[    0.512345] imx-sm-misc scmi_dev.5: '
-	put "$c" run/hsd-a55/kernel-log "[    0.1] Booting Linux\n${p}SYS Boot reason: wdog3, origin: 2, errid: -1\n${p}LM Boot reason: sw, origin: 7, errid: 0\n"
+	local log="[    0.1] Booting Linux\n${p}SYS Boot reason: wdog3, origin: 2, errid: -1\n${p}LM Boot reason: sw, origin: 7, errid: 0\n"
+	put "$c" run/hsd-a55/kernel-log "$log"
 	put "$c" run/hsd-a55/dmsetup-status 'rootfs: 0 2097152 verity V\n'
+	put "$c" unit/run/hsd-a55/kernel-log "$log"
+	put "$c" unit/run/hsd-a55/dmsetup-status 'rootfs: 0 2097152 verity V\n'
+	put "$c" unit/run/hsd-a55/case-switch '1\n'
 	put "$c" sys/class/watchdog/watchdog0/bootstatus '32\n'
 	put "$c" sys/kernel/security/lockdown 'none [integrity] confidentiality\n'
 	put "$c" platform-devices "$NODE\nsoc-bus\n"
@@ -67,9 +87,7 @@ good() {
 	local f
 	: >"$c/capture-manifest"
 	for f in "${ITEMS[@]}"; do printf 'captured %s\n' "$f" >>"$c/capture-manifest"; done
-	"$T/detect" --root "$c" --out "$T/rec.tmp" 2>/dev/null || return 1
-	mkdir -p "$c/run/hsd-a55"
-	mv "$T/rec.tmp" "$c/run/hsd-a55/record"
+	boardrec "$c"
 }
 # judge <cap>: runs the check on <cap>.
 judge() { run env HSD_A55_CAPTURE="$1" bash "$CHK"; }
@@ -97,7 +115,7 @@ check "check: a good capture exits 0" 0 "no item FAIL" \
 	"ok   set-paths: --set ele-timeout-count=$DEV/$NODE/ele_stats/timeout_count" \
 	"ok   kernel-log-size:" \
 	"ok   gpio-sim: CONFIG_GPIO_SIM=y" \
-	"ok   board-record: the board's record equals the host's"
+	"ok   board-record: the board's record equals the host's from the unit's snapshots"
 expect "check: one line per item (12)" test "$(items)" -eq 12
 
 # --- the board's record differs from the host's -------------------------------
@@ -233,16 +251,44 @@ check "check: a fault line wins over captured; an unknown line is FAIL" 1 \
 	"FAIL ele-stats-dirs: could not read (an unexpected line)" \
 	"FAIL capture-manifest: a line that is not captured, absent or fault"
 
-# --- the board's record saw a shorter kernel log ----------------------------------
-# The record was written when the unit ran; the log captured later is longer.
+# --- board-record reads the unit's own snapshots --------------------------------
+# The record was written when the unit ran, from its snapshots; the fresh log
+# captured later may have grown or wrapped. The old check compared the board's
+# record with the host's record of the fresh capture: the preconditions show
+# that record differs, so each of these was a false FAIL there.
+# grownrec <cap>: the host's record of the fresh capture (the old compare).
+grownrec() { "$T/detect" --root "$1" --out "$T/fresh-host" 2>/dev/null; }
 cp -R "$T/good" "$T/grown"
 printf '%s\n' "[  100.200000] usb 1-1: new high-speed USB device" "${SMP}LM Shutdown reason: sw, origin: 7, errid: 0" \
 	>>"$T/grown/run/hsd-a55/kernel-log"
-"$T/detect" --root "$T/grown" --out "$T/grown-host" 2>/dev/null
-expect "check: the grown log changes the host's record (precondition)" \
-	test "$(<"$T/grown-host")" != "$(<"$T/grown/run/hsd-a55/record")"
+grownrec "$T/grown"
+expect "check: the grown log changes the host's record of the fresh capture (precondition)" \
+	test "$(<"$T/fresh-host")" != "$(<"$T/grown/run/hsd-a55/record")"
 judge "$T/grown"
-check "check: a board record of a shorter log is ok" 0 "no item FAIL" "ok   board-record:" "sm.lm_shutdown"
+check "check: a fresh log grown since the unit ran is ok" 0 "no item FAIL" \
+	"ok   board-record: the board's record equals the host's from the unit's snapshots"
+
+# A wrapped fresh log: the early lines, with the SYS Boot reason, are gone.
+cp -R "$T/good" "$T/wrapped"
+put "$T/wrapped" run/hsd-a55/kernel-log "${SMP}LM Boot reason: sw, origin: 7, errid: 0\n[  900.1] later\n"
+grownrec "$T/wrapped"
+fresh=$(<"$T/fresh-host")
+expect "check: the wrapped log loses sys_boot from the host's record of the fresh capture (precondition)" \
+	test "${fresh/sm.sys_boot.state=present/}" = "$fresh"
+judge "$T/wrapped"
+check "check: a wrapped fresh log with the unit's log intact is ok (the old false FAIL)" 0 "no item FAIL" \
+	"ok   board-record: the board's record equals the host's from the unit's snapshots"
+
+# The case-switch level is only in the unit's snapshot.
+rec=$(<"$T/good/run/hsd-a55/record")
+expect "check: the board's record holds the unit's case-switch level (precondition)" \
+	test "${rec/case_switch.level=1/}" != "$rec"
+grownrec "$T/good"
+fresh=$(<"$T/fresh-host")
+expect "check: the host's record of the fresh capture has no case-switch level (precondition)" \
+	test "${fresh/case_switch.state=absent/}" != "$fresh"
+judge "$T/good"
+check "check: a case-switch level in the unit's snapshot only is ok" 0 "ok   board-record:"
 
 cp -R "$T/good" "$T/grownbig"
 head -c 262200 /dev/zero | tr '\0' 'a' >>"$T/grownbig/run/hsd-a55/kernel-log"
@@ -250,18 +296,64 @@ judge "$T/grownbig"
 check "check: a board record of a log under the bound, captured over it, is ok" 1 \
 	"FAIL kernel-log-size:" "ok   board-record:"
 
+# A real difference is a FAIL; no reset-reason slot is excused any more.
 cp -R "$T/good" "$T/smdiff"
-rec=$(<"$T/good/run/hsd-a55/record")
 put "$T/smdiff" run/hsd-a55/record "${rec/sm.sys_boot.reason=wdog3/sm.sys_boot.reason=sw}\n"
 judge "$T/smdiff"
-check "check: a reset reason the log cannot have grown into fails" 1 \
+check "check: a reset reason that differs fails" 1 \
 	"FAIL board-record: differs from the host's record at: sm.sys_boot.reason"
+cp -R "$T/good" "$T/slotgrown"
+printf '%s\n' "${SMP}LM Shutdown reason: sw, origin: 7, errid: 0" >>"$T/slotgrown/unit/run/hsd-a55/kernel-log"
+judge "$T/slotgrown"
+check "check: a slot absent from the board's record but in the unit's log fails" 1 \
+	"FAIL board-record: differs from the host's record at:" "sm.lm_shutdown.state"
 cp -R "$T/grown" "$T/grownwd"
-rec=$(<"$T/good/run/hsd-a55/record")
 put "$T/grownwd" run/hsd-a55/record "${rec/watchdog.bootstatus=32/watchdog.bootstatus=0}\n"
 judge "$T/grownwd"
-check "check: a grown log does not hide a field that differs" 1 \
+check "check: a grown fresh log does not hide a field that differs" 1 \
 	"FAIL board-record: differs from the host's record at: watchdog.bootstatus"
+cp -R "$T/good" "$T/unitdiff"
+put "$T/unitdiff" unit/run/hsd-a55/dmsetup-status 'rootfs: 0 2097152 verity C\n'
+judge "$T/unitdiff"
+check "check: a unit snapshot the board's record does not match fails" 1 \
+	"FAIL board-record: differs from the host's record at: verity.corrupted"
+
+# A snapshot the board said is absent reads absent, as the board's detector
+# read it (no case-open line: the collector leaves no case-switch file).
+cp -R "$T/good" "$T/noswitch"
+rm -f "$T/noswitch/unit/run/hsd-a55/case-switch"
+mark "$T/noswitch" unit/run/hsd-a55/case-switch absent
+boardrec "$T/noswitch"
+judge "$T/noswitch"
+check "check: an absent unit case-switch is compared as absent" 0 "no item FAIL" \
+	"ok   board-record: the board's record equals the host's from the unit's snapshots (absent on the board: case-switch)"
+put "$T/noswitch" run/hsd-a55/record "$rec\n"
+judge "$T/noswitch"
+check "check: a board record with a level the absent snapshot cannot give fails" 1 \
+	"FAIL board-record: differs from the host's record at:" "case_switch.level"
+
+# A unit snapshot that could not be read: FAIL, never INFO or ok.
+for n in kernel-log dmsetup-status case-switch; do
+	cp -R "$T/good" "$T/ufault-$n"
+	rm -f "$T/ufault-$n/unit/run/hsd-a55/$n"
+	mark "$T/ufault-$n" "unit/run/hsd-a55/$n" fault "ssh exited 255"
+	judge "$T/ufault-$n"
+	check "check: a faulted unit $n fails board-record" 1 \
+		"FAIL unit/run/hsd-a55/$n: could not read (ssh exited 255)" \
+		"FAIL board-record: could not read unit/run/hsd-a55/$n (ssh exited 255)"
+	expect "check: a faulted unit $n is never ok or INFO for board-record" \
+		test "${OUT/ok   board-record/}${OUT/INFO board-record/}" = "$OUT$OUT"
+done
+cp -R "$T/good" "$T/umissing"
+mark "$T/umissing" unit/run/hsd-a55/case-switch
+judge "$T/umissing"
+check "check: a unit snapshot missing from the manifest fails board-record" 1 \
+	"FAIL board-record: could not read unit/run/hsd-a55/case-switch (not in the manifest)"
+cp -R "$T/good" "$T/unofile"
+rm -f "$T/unofile/unit/run/hsd-a55/kernel-log"
+judge "$T/unofile"
+check "check: a unit snapshot recorded captured without its file fails board-record" 1 \
+	"FAIL board-record: could not read unit/run/hsd-a55/kernel-log (recorded captured, no file)"
 
 # --- a reader fault is never absent ------------------------------------------------
 # The board's detector could not read an input: its record says unreadable.

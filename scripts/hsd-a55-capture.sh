@@ -16,7 +16,20 @@
 # explicit existence test (`test -e`, `test -d`, `command -v`), fed to `sh -s`
 # on standard input (the image has no bash). Nothing is installed, written,
 # mounted, requested or restarted on the board: no GPIO line is requested
-# (gpioinfo lists names only), so the case-switch input is not read.
+# (gpioinfo lists names only), so the case-switch level is read only from
+# the unit's own snapshot, a file.
+#
+# The fresh reads keep the reader's relative paths (run/hsd-a55/kernel-log is
+# a dmesg of now, run/hsd-a55/dmsetup-status a dmsetup status of now). The
+# snapshots the detector's unit took when it ran are three more items, each
+# one `cat` behind `test -e`, under their own subtree:
+#   unit/run/hsd-a55/kernel-log      /run/hsd-a55/kernel-log
+#   unit/run/hsd-a55/dmsetup-status  /run/hsd-a55/dmsetup-status
+#   unit/run/hsd-a55/case-switch     /run/hsd-a55/case-switch
+# scripts/hsd-a55-capture-check.sh compares the board's record with the
+# host's record of these, so a log that wrapped or grew since the unit ran
+# cannot make that compare differ. Absent where the unit did not run, or
+# where its collector found the input not there (no case-open line).
 #
 # Each item is one ssh call and ends as one line of capture-manifest:
 #   captured <item>          the file holds the command's output
@@ -150,6 +163,11 @@ grab gpio-lines "if p=\$(command -v gpioinfo); then gpioinfo; elif test -e /sys/
 grab kernel-config "if test -e /proc/config.gz; then gzip -dc /proc/config.gz; else exit $ABSENT_RC; fi"
 # Absent where the detector's unit did not run on this boot.
 grab run/hsd-a55/record "$(file_step /run/hsd-a55/record)"
+
+# --- the unit's own snapshots, the inputs its record was written from -------
+for n in kernel-log dmsetup-status case-switch; do
+	grab "unit/run/hsd-a55/$n" "$(file_step "/run/hsd-a55/$n")"
+done
 
 if [ "$answered" -eq 0 ]; then
 	echo "$PROG: no step reached $host; nothing captured" >&2

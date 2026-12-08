@@ -438,9 +438,17 @@ relative path in the capture directory:
 | `gpio-lines` | `gpioinfo`, else `cat /sys/kernel/debug/gpio` |
 | `kernel-config` | `gzip -dc /proc/config.gz` |
 | `run/hsd-a55/record` | `cat /run/hsd-a55/record`, present only where the detector's unit ran |
+| `unit/run/hsd-a55/kernel-log` | `cat /run/hsd-a55/kernel-log`, the unit's own snapshot |
+| `unit/run/hsd-a55/dmsetup-status` | `cat /run/hsd-a55/dmsetup-status`, the unit's own snapshot |
+| `unit/run/hsd-a55/case-switch` | `cat /run/hsd-a55/case-switch`, the unit's own snapshot |
+
+The first two rows are fresh reads of now. The last three are the snapshots the detector's
+unit took when it ran, the inputs its record was written from; they sit under `unit/` so
+the fresh reads keep their paths and meaning. Each is absent where the unit did not run, or
+where its collector found the input not there (no `case-open` line, no `dmsetup`).
 
 Nothing is installed or written on the board, and no GPIO line is requested (`gpioinfo`
-lists names only), so the case-switch level is not captured. A node name that is not a
+lists names only), so the case-switch level is only the unit's snapshot, a file. A node name that is not a
 plain sysfs name is never put in a command or a path; it is a fault of `ele-stats-dirs`.
 
 Each remote command sits behind an explicit existence test (`test -e`, `test -d` or
@@ -486,7 +494,7 @@ holds exactly one `ele_stats` group), and prints one line per item, `ok`, `FAIL`
 | `gpio-sim` | `CONFIG_GPIO_SIM` set | | not set, or no configuration |
 | `host-read` | | the host's `hsd-a55-detect` exited 3 on the capture, or a field of its record is `unreadable` | |
 | `board-read` | | a field of the board's record is `unreadable` | |
-| `board-record` | the board's record equals the host's with the reader's defaults, but for reset-reason slots the longer log explains | it differs otherwise (the keys are named) | no record on the board |
+| `board-record` | the board's record equals the host's record of the unit's snapshots, field for field | it differs (the keys are named), or a unit snapshot could not be read | no record on the board |
 
 The check reads `capture-manifest` first. `INFO` is only for what the board said is
 absent. An item recorded as a fault, missing from the manifest (or no manifest at all),
@@ -498,21 +506,28 @@ recorded captured without its file, or recorded absent with a file is
 `unreadable` in the host's record or the board's (`host-read`, `board-read`). These two
 lines appear only on a fault.
 
-The board's record was written when its unit ran, from the kernel log of that moment; the
-log captured later is longer. The record has no field for the log's length, so
-`board-record` compares every field exactly except the reset-reason slots (`sm.<slot>.*`).
-A slot may differ only in the ways a longer log makes it differ: the board's slot is absent
-(the line was printed later), or present where the host's is malformed (a later line, or
-the bound). Its trust value must be equal. Any other difference is a `FAIL`.
+The board's record was written when its unit ran, from its own snapshots in `/run/hsd-a55/`;
+the fresh kernel log of the capture may have grown or wrapped since, and the capture has no
+case-switch level of its own. So `board-record` builds a second host record with the
+reader's defaults but for the kernel log, `dmsetup` status and case switch, which are the
+unit's snapshots (`--set kernel-log=unit/run/hsd-a55/kernel-log` and the same for
+`dmsetup-status` and `case-switch`), and compares it with the board's record exactly, field
+for field: any difference, a reset-reason slot included, is a `FAIL`. A snapshot the board
+said is absent is read as absent, as the board's detector read it, and the `ok` line names
+it. A snapshot that could not be read (a fault, not in the manifest, captured without its
+file, or absent with a file) is `FAIL board-record: could not read <item> (<why>)`, never
+`INFO` or `ok`. Every other item of the table reads the fresh capture.
 
 It exits 1 when a line is `FAIL`, 2 on a usage or build error, else 0, and reaches no
 board. `test/hsd_a55_capture_check_test.sh` covers a good capture, a differing board record,
 an empty capture, malformed inputs, a kernel log at and over the bound, two `ele_stats`
 groups and the usage errors on synthetic captures. It also covers absent items (`INFO`,
 exit 0), and as `FAIL`s a fault, an item not in the manifest, no manifest, a captured item
-without its file and an unknown manifest line. For the board record it covers a log grown
-after the unit ran (`ok`), growth that cannot explain a reset reason or a watchdog
-difference (`FAIL`), and growth over the bound. An `unreadable` field in the board's
+without its file and an unknown manifest line. For the board record it covers a fresh log
+grown or wrapped since the unit ran and a case-switch level only in the unit's snapshot
+(`ok`), a reset-reason, watchdog or snapshot difference (`FAIL`), an absent unit
+case-switch (compared as absent), and a unit snapshot that is a fault, not in the manifest
+or captured without its file (`FAIL`). An `unreadable` field in the board's
 record and a capture input the host cannot read (a symlink, exit 3) are `FAIL`s.
 
 ## The image recipe
