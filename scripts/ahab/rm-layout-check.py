@@ -17,7 +17,8 @@ read from its headers only) the image must also hold the same number of
 containers and, per container, the same set of entries (type, core, load
 address, entry point); a difference passes only when the profile names it on a
 `reference_difference=c<k> missing|extra <type> <core> <load> <entry> <reason>`
-line, and a named difference the images do not show fails.
+line, one line per occurrence (a difference shown twice needs two identical
+lines), and a line naming an occurrence the images do not show fails.
 Offline, read-only: it writes nothing and touches no device.
 """
 
