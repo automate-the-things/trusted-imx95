@@ -181,9 +181,9 @@ names() {
 	for g in "$@"; do
 		for f in "$dir"/$g; do
 			case $f in *.bmap) continue ;; esac
-			# A dangling link fails, through dangling() in the main shell (this runs in a
-			# subshell, where bad cannot count); an unmatched glob is absent.
-			if [ -L "$f" ] && ! [ -e "$f" ]; then continue; fi
+			# An unmatched glob is absent; a link that does not resolve is skipped here too and
+			# fails through dangling() in the main shell (this runs in a subshell, where bad
+			# cannot count).
 			[ -e "$f" ] || continue
 			image_name "$(readlink -f "$f")"
 		done
@@ -210,9 +210,9 @@ pick() {
 	for g in "$@"; do
 		for f in "$dir"/$g; do
 			case $f in *.bmap) continue ;; esac
-			# A dangling link fails, through dangling() in the main shell (this runs in a
-			# subshell, where bad cannot count); an unmatched glob is absent.
-			if [ -L "$f" ] && ! [ -e "$f" ]; then continue; fi
+			# An unmatched glob is absent; a link that does not resolve is skipped here too and
+			# fails through dangling() in the main shell (this runs in a subshell, where bad
+			# cannot count).
 			[ -e "$f" ] || continue
 			r=$(readlink -f "$f")
 			[ "$(image_name "$r")" = "$name" ] || continue
@@ -336,8 +336,30 @@ each_image() {
 	return 0
 }
 
-# dangling DIR GLOB...: a DIFF for each link the globs name whose target is gone (a broken deploy
-# link is a fault, not a missing image), named relative to DIR.
+# link_why LINK: why LINK does not resolve. "is missing" when its chain of links ends at a name
+# absent from a directory that can be searched; "cannot be resolved" otherwise: a loop (more than
+# 40 links, the kernel's limit), or a directory on the way that cannot be searched or is no
+# directory. Plain readlink only (BusyBox has it).
+link_why() {
+	local p=$1 t a n=0
+	while [ -L "$p" ]; do
+		n=$((n + 1))
+		[ "$n" -le 40 ] || { echo "cannot be resolved"; return 0; }
+		t=$(readlink "$p") || { echo "cannot be resolved"; return 0; }
+		case $t in /*) p=$t ;; *) p=${p%/*}/$t ;; esac
+	done
+	# the nearest ancestor of the last name that exists (or is a link)
+	a=$p
+	while :; do
+		case $a in */*) a=${a%/*} ;; *) a=. ;; esac
+		[ -n "$a" ] || a=/
+		if [ -e "$a" ] || [ -L "$a" ]; then break; fi
+	done
+	if [ -d "$a" ] && [ -x "$a" ]; then echo "is missing"; else echo "cannot be resolved"; fi
+}
+
+# dangling DIR GLOB...: a DIFF for each link the globs name that does not resolve (a broken deploy
+# link is a fault, not a missing image), named relative to DIR, with link_why's reason.
 dangling() {
 	local dir=$1 g f seen=" "
 	shift
@@ -347,7 +369,7 @@ dangling() {
 			if ! [ -L "$f" ] || [ -e "$f" ]; then continue; fi
 			case "$seen" in *" $f "*) continue ;; esac
 			seen="$seen$f "
-			bad "${f#"$dir"/}: a dangling link in $dir (its target $(readlink "$f") is missing)"
+			bad "${f#"$dir"/}: a dangling link in $dir (its target $(readlink "$f") $(link_why "$f"))"
 		done
 	done
 }
