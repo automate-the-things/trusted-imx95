@@ -3,6 +3,14 @@
 # generated per run in a mktemp -d outside the clone and deleted on exit.
 # The expected hash comes from nxpimage ahab export of a container signed with
 # the test PKI, not from the script under test. No board, no fuse.
+#
+# Stated exception to plan 376 slice 4 ("every nxpimage ahab export passes
+# --no-fuse-scripts"): the two reference exports below run without the option
+# on purpose. The reference hash is ahab_oem0_srk0_hash.txt, which the export
+# writes only without --no-fuse-scripts; the .bcf fuse script it writes beside
+# it is never run. They run only in the mktemp -d work directory outside the
+# clone, deleted on exit. The static fuse-script case below allows exactly two
+# such files under test/ (fuse_script_allow): this one and ahab_policy_test.sh.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
