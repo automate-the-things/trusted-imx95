@@ -147,6 +147,9 @@ GOOD="/;#address-cells=c:2;#size-cells=c:2;compatible=s:test,board
 CMDLINE="console=ttyLP0,115200 root=/dev/mmcblk0p2 rootwait"
 BL31="NOTICE:  BL31: v2.14.0(release):${pin[TFA_TAG]}"
 BOARD_LINE="optee-board: PLATFORM=imx-mx95evk ddr-size=0x80000000 console-uart=0x44380000 nsec-shm=0x8E000000-0x8E1FFFFF (console-uart from UART1_BASE in core/arch/arm/plat-imx/registers/imx95.h)"
+DMESG_BOOT="[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x412fd050]"
+DMESG_REV="[    1.000100] optee: revision 4.10 (${pin[OPTEE_COMMIT]:0:16})"
+DMESG=$(printf '%s\n' "$DMESG_BOOT" "$DMESG_REV" "[    1.000200] optee: initialized driver")
 
 # A BL31 build string naming a commit that is not TFA_COMMIT.
 other=deadbee
@@ -155,13 +158,15 @@ other=deadbee
 # capture <name> [key=value...]: a capture directory $T/<name> as the capture
 # script writes it, plus boot.log and build-info.txt. Keys: tree (extra spec
 # lines), cmdline, bl31, board (the optee-board line; - leaves build-info.txt
-# out), drop (a file to leave out).
+# out), dmesg (the kernel log; empty writes an empty dmesg.txt), drop (a file to
+# leave out).
 capture() {
-	local name=$1 tree="" cmdline=$CMDLINE bl31=$BL31 board=$BOARD_LINE drop="" kv
+	local name=$1 tree="" cmdline=$CMDLINE bl31=$BL31 board=$BOARD_LINE dmesg=$DMESG drop="" kv
 	shift
 	for kv in "$@"; do
 		case "$kv" in
 		tree=*) tree=${kv#tree=} ;;
+		dmesg=*) dmesg=${kv#dmesg=} ;;
 		cmdline=*) cmdline=${kv#cmdline=} ;;
 		bl31=*) bl31=${kv#bl31=} ;;
 		board=*) board=${kv#board=} ;;
@@ -175,8 +180,7 @@ capture() {
 	printf '%s\n' "CONFIG_IOMMU_SUPPORT=y" "CONFIG_ARM_SMMU_V3=y" "CONFIG_IOMMU_DEFAULT_DMA_STRICT=y" \
 		"# CONFIG_IOMMU_DEFAULT_DMA_LAZY is not set" "# CONFIG_IOMMU_DEFAULT_PASSTHROUGH is not set" |
 		gzip -c >"$d/config.gz"
-	printf '%s\n' "[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x412fd050]" \
-		"[    1.000200] optee: initialized driver" >"$d/dmesg.txt"
+	if [ -n "$dmesg" ]; then printf '%s\n' "$dmesg"; fi >"$d/dmesg.txt"
 	printf '%s\n' "$bl31" "NOTICE:  BL31: Built : 00:00:00, Jan  1 1970" \
 		"I/TC: OP-TEE version: ${pin[LF_RELEASE]} (gcc version 15.2.1) #1 aarch64" \
 		"I/TC: Primary CPU initializing" \
@@ -202,8 +206,27 @@ board() { run bash "$HOST" --lock "$LOCK" "$T/$1"; }
 capture good
 board good
 check "a good capture passes" 0 "PASS bl31-version:" "PASS ftpm-device:" "PASS board-fit:" \
-	"bootlog=PASS window-tree=PASS window-blob=PASS dma-tree=PASS dma-blob=PASS board-fit=PASS" \
+	"--- dmesg" "PASS optee-driver-revision:" \
+	"bootlog=PASS dmesg=PASS window-tree=PASS window-blob=PASS dma-tree=PASS dma-blob=PASS board-fit=PASS" \
 	"SUMMARY secure-world-board: PASS"
+
+capture dmesgnoinit dmesg="$(printf '%s\n' "$DMESG_BOOT" "$DMESG_REV")"
+board dmesgnoinit
+check "a dmesg.txt without the driver's init line fails" 1 "FAIL optee-driver: no 'optee: initialized driver' line" \
+	"bootlog=PASS dmesg=FAIL" "SUMMARY secure-world-board: FAIL"
+
+capture dmesgnorev dmesg="$(printf '%s\n' "$DMESG_BOOT" "[    1.000200] optee: initialized driver")"
+board dmesgnorev
+check "a dmesg.txt without the driver's revision line fails" 1 "FAIL optee-driver-revision:" "dmesg=FAIL" \
+	"SUMMARY secure-world-board: FAIL"
+
+capture nodmesg drop=dmesg.txt
+board nodmesg
+check "a missing dmesg.txt exits 2" 2 "secure-world-board-check: missing $T/nodmesg/dmesg.txt"
+
+capture emptydmesg dmesg=
+board emptydmesg
+check "an empty dmesg.txt exits 2" 2 "is empty" "dmesg=ERROR" "SUMMARY secure-world-board: ERROR"
 
 capture nobuildinfo board=-
 board nobuildinfo

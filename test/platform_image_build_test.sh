@@ -58,6 +58,9 @@ case $1 in
 	printf '%s\n' "MACHINE=\"$BB_MACHINE\"" "DISTRO=\"trusted-imx95\"" "INIT_MANAGER=\"$BB_INIT\"" \
 		"IMAGE_FEATURES=\"ssh-server-dropbear\"" "EXTRA_IMAGE_FEATURES=\"${BB_EXTRA_FEATURES:-}\"" \
 		"TRUSTED_IMX95_FTPM_NV=\"${nv:-reefs}\""
+	# KERNEL_DEVICETREE: BB_KDT is the machine's value (default: the dtb the
+	# script publishes); BB_NOKDT=1 prints none.
+	[ -n "${BB_NOKDT:-}" ] || printf '%s\n' "KERNEL_DEVICETREE=\"${BB_KDT-freescale/imx95-19x19-frdm-pro.dtb}\""
 	printf '%s\n' "${BB_E_OUT-export SOURCE_DATE_EPOCH=\"1700000000\"}"; exit 0 ;;
 esac
 echo "bitbake $*" >>"$BB_LOG"
@@ -494,6 +497,36 @@ check "a different effective INIT_MANAGER: refused" nonzero "INIT_MANAGER is 'ot
 rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools"
 check "no override: build ok again" 0 "OK, 10 artefacts"
+
+# The dtb BOOT_FILES publishes is a literal; the machine comes from the lock.
+# The effective KERNEL_DEVICETREE must list it (by basename), else the build
+# dies before bitbake builds anything and before anything is published.
+dtb=imx95-19x19-frdm-pro.dtb
+for kdt in freescale/imx95-19x19-frdm-pro-trusted.dtb \
+	"freescale/imx95-19x19-frdm-pro-trusted.dtb freescale/x-$dtb freescale/$dtb.dtbo" ""; do
+	rm -rf "$tmp/d" "$tmp/out"
+	BB_KDT=$kdt brun "$stub:$tools"
+	check "KERNEL_DEVICETREE '$kdt': dies naming the dtb and the value" nonzero \
+		"platform-image-build: $dtb is not in the effective KERNEL_DEVICETREE of $want ($kdt)"
+	expect "KERNEL_DEVICETREE '$kdt': bitbake built nothing" test -z "$(bbtargets)"
+	expect "KERNEL_DEVICETREE '$kdt': nothing published" test ! -e "$tmp/out"
+done
+rm -rf "$tmp/d" "$tmp/out"
+BB_NOKDT=1 brun "$stub:$tools"
+check "no KERNEL_DEVICETREE in bitbake -e: dies" nonzero "$dtb is not in the effective KERNEL_DEVICETREE of $want ()"
+expect "no KERNEL_DEVICETREE: bitbake built nothing" test -z "$(bbtargets)"
+expect "no KERNEL_DEVICETREE: nothing published" test ! -e "$tmp/out"
+rm -rf "$tmp/d" "$tmp/out"
+PI_DEBUG=1 BB_KDT=freescale/imx95-19x19-frdm-pro-trusted.dtb brun "$stub:$tools"
+check "PI_DEBUG=1, KERNEL_DEVICETREE without the dtb: dies" nonzero "$dtb is not in the effective KERNEL_DEVICETREE"
+expect "PI_DEBUG=1, KERNEL_DEVICETREE without the dtb: bitbake built nothing" test -z "$(bbtargets)"
+rm -rf "$tmp/d" "$tmp/out"
+BB_KDT="freescale/imx95-19x19-frdm.dtb freescale/$dtb freescale/imx95-19x19-frdm-pro-trusted.dtb" brun "$stub:$tools"
+check "KERNEL_DEVICETREE with several entries, one the dtb: builds" 0 "OK, 10 artefacts"
+expect "several entries: the dtb is published" test -f "$tmp/out/$dtb"
+rm -rf "$tmp/d" "$tmp/out"
+BB_KDT=$dtb brun "$stub:$tools"
+check "KERNEL_DEVICETREE naming the dtb without a directory: builds" 0 "OK, 10 artefacts"
 
 # The fTPM NV backend (docs/ftpm/build.md) is one selection for this build and for
 # scripts/secure-world-build.sh. The stub bitbake sees the exported value only
