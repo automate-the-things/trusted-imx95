@@ -39,9 +39,10 @@
 #      backend may consume one-time-programmable counters.
 #   --persist write    writes a marker made at run time under /var/lib/xkms and
 #      one in /tmp (volatile). Each is a new file under a random name made on
-#      this host, created exclusively (noclobber: an existing entry, such as a
-#      symlink the daemon's account planted, is refused and never written
-#      through). It records the names, values and the boot id on this host
+#      this host, created exclusively: an existing entry of any kind at the
+#      name (such as a symlink the daemon's account planted, whatever it
+#      points to) is refused before the create, left as it is and never
+#      written through, and the create itself uses noclobber. It records the names, values and the boot id on this host
 #      (PI_TARGET_PERSIST_FILE, default under XDG_CACHE_HOME), and prints the
 #      one command the operator runs before the second phase (a reboot). It
 #      runs nothing of that command itself.
@@ -399,6 +400,14 @@ randhex() {
 record() { # BOOT: the host record of this write (BOOT empty until the board answers)
 	printf 'host=%s\nboot=%s\npersist=%s\nvolatile=%s\npersist_name=%s\nvolatile_name=%s\n' "$host" "$1" "$pv" "$vv" "$pn" "$vn"
 }
+create_fault() { # KIND STATUS: the FAIL for a marker create the board reported as STATUS
+	case $2 in
+	ok) ;;
+	exists) bad "an existing entry at the $1 marker name was refused; nothing was written through it" ;;
+	fail) bad "the $1 marker could not be created and written" ;;
+	*) bad "the board did not report the create of the $1 marker (status $(shown "$2"))" ;;
+	esac
+}
 if [ "$persist" = write ]; then
 	if [ "$gate" -ne 0 ]; then
 		bad "the persist write did not run: an earlier check failed"
@@ -417,15 +426,25 @@ if [ "$persist" = write ]; then
 	elif ! answer "the persist write" "$(marker_paths "$pn" "$vn")
 echo PERSIST_PHASE=write
 echo \"BOOT_ID=\$(cat \"\$B\")\"
-( umask 077; set -C; printf '%s\n' $pv >\"\$P\" ) 2>/dev/null && wp=ok || wp=fail
-( umask 077; set -C; printf '%s\n' $vv >\"\$V\" ) 2>/dev/null && wv=ok || wv=fail
+if [ -e \"\$P\" ] || [ -L \"\$P\" ]; then wp=exists; else ( umask 077; set -C; printf '%s\n' $pv >\"\$P\" ) 2>/dev/null && wp=ok || wp=fail; fi
+if [ -e \"\$V\" ] || [ -L \"\$V\" ]; then wv=exists; else ( umask 077; set -C; printf '%s\n' $vv >\"\$V\" ) 2>/dev/null && wv=ok || wv=fail; fi
 sync
 echo \"WRITE_PERSIST=\$wp\"
 echo \"WRITE_VOLATILE=\$wv\"
-if [ -L \"\$P\" ] || [ ! -f \"\$P\" ]; then echo READ_PERSIST_REFUSED=1; else echo \"READ_PERSIST=\$(cat \"\$P\")\"; fi
+if [ \"\$wp\" = ok ]; then
+	if [ -L \"\$P\" ] || [ ! -f \"\$P\" ]; then echo READ_PERSIST_REFUSED=1; else echo \"READ_PERSIST=\$(cat \"\$P\")\"; fi
+fi
 if [ \"\$wp\$wv\" != okok ]; then
-	rm -f \"\$P\" \"\$V\"
-	if [ -e \"\$P\" ] || [ -L \"\$P\" ] || [ -e \"\$V\" ] || [ -L \"\$V\" ]; then echo REMOVED=fail; else echo REMOVED=ok; fi
+	r=ok
+	if [ \"\$wp\" != exists ]; then
+		rm -f \"\$P\"
+		if [ -e \"\$P\" ] || [ -L \"\$P\" ]; then r=fail; fi
+	fi
+	if [ \"\$wv\" != exists ]; then
+		rm -f \"\$V\"
+		if [ -e \"\$V\" ] || [ -L \"\$V\" ]; then r=fail; fi
+	fi
+	echo \"REMOVED=\$r\"
 fi"; then
 		# Whether a marker was made is unknown: the record keeps their names.
 		echo "  the record in $pfile is kept: it names the markers this write may have made; run --persist verify to remove them"
@@ -433,9 +452,11 @@ fi"; then
 		load "$ANS"
 		bid=${P[BOOT_ID]:-}
 		if ! is WRITE_PERSIST ok || ! is WRITE_VOLATILE ok; then
-			# A failed create or write: the board removed both recorded names.
-			# The record goes only once it confirms neither is left.
-			bad "the markers could not be created new and read back (persistent $(shown "${P[WRITE_PERSIST]:-}"), volatile $(shown "${P[WRITE_VOLATILE]:-}")): an existing entry is refused, never written through"
+			# A refused existing entry, or a failed create or write: the board
+			# removed the names it created (an existing entry is not its own and
+			# stays). The record goes only once it confirms none is left.
+			create_fault persistent "${P[WRITE_PERSIST]:-}"
+			create_fault volatile "${P[WRITE_VOLATILE]:-}"
 			if is REMOVED ok; then
 				rm -f "$pfile"
 			else
