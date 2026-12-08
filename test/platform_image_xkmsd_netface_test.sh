@@ -226,7 +226,7 @@ clean skip
 # The listener-posture section of docs/platform-image/xkmsd.md (plan 24 S4,
 # deviation (d)). netface_doc_ok <file> prints what the section lacks and fails.
 netface_doc_ok() {
-	local l insec= text= w
+	local l insec='' text='' w
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in
 		"## The listener-posture measurement"*) insec=1 ;;
@@ -242,7 +242,7 @@ netface_doc_ok() {
 	w=0
 	for l in 'make platform-image-xkmsd-netface' 'development key custody' \
 		'loopback address only' 'not the board' 'SKIP' \
-		'`integration-test-platform-image` does not run' \
+		"\`integration-test-platform-image\` does not run" \
 		'../../scripts/platform-image-xkmsd-netface.sh' \
 		'../hsm-device-protocol/board-validation.md' '../plans/24.md'; do
 		case $text in
