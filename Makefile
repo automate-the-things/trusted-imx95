@@ -735,6 +735,9 @@ sw-image: ## Print the secure-world image tag (by content)
 
 SW_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(SW_IMAGE)))
 SW_ID_FILE   ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/secure-world-image.id)
+# The apt cache the secure-world stage's apt-get goes through (issue #580); CI
+# sets it from DEVCACHE_APT_PROXY when the cache answers. Empty: no proxy.
+APT_PROXY    ?=
 
 sw-ref: ## Print the secure-world image a stage starts: a trusted CI run's recorded image ID, otherwise the tag
 	@if [ -n "$(TRUSTED_RUN)" ]; then \
@@ -749,10 +752,12 @@ docker-build-sw: ## Build the secure-world image (a trusted CI run: always from 
 		$(call NEED_ID_FILE,$(SW_ID_FILE),SW_ID_FILE); \
 		rm -f "$(SW_ID_FILE)"; \
 		echo "docker-build-sw: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(SW_IMAGE) from source"; \
-		docker build --no-cache --iidfile "$(SW_ID_FILE)" --target secure-world --label "$(SW_REAP_LABEL)" -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
+		docker build --no-cache --iidfile "$(SW_ID_FILE)" --target secure-world --label "$(SW_REAP_LABEL)" \
+			--build-arg "APT_PROXY=$(APT_PROXY)" -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
 	else \
 		docker image inspect $(SW_IMAGE) >/dev/null 2>&1 || \
-			docker build --target secure-world --label "$(SW_REAP_LABEL)" -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
+			docker build --target secure-world --label "$(SW_REAP_LABEL)" --build-arg "APT_PROXY=$(APT_PROXY)" \
+				-t $(SW_IMAGE) -f $(DOCKERFILE) .; \
 	fi
 
 docker-run: docker-build-toolchain ## Run CMD in the toolchain image, the source and a set CST_PATH (read-only) bind-mounted

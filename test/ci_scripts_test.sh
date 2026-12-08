@@ -1193,7 +1193,7 @@ sw_seed
 run mk push docker-build-sw SW_IMAGE="$stag"
 check "make docker-build-sw: a push run rebuilds over a seeded tag" 0 "rebuilds $stag from source"
 expect "make docker-build-sw: the trusted rebuild uses no cache and records its ID" \
-	grep -q "^build --no-cache --iidfile $swid --target secure-world --label ci.reap.repository=${stag%%:*} -t $stag " "$IMG_LOG"
+	grep -q "^build --no-cache --iidfile $swid --target secure-world --label ci.reap.repository=${stag%%:*} --build-arg APT_PROXY= -t $stag " "$IMG_LOG"
 expect "make docker-build-sw: the recorded ID is the rebuild's own, not the seeded image's" \
 	test "$(cat "$swid")" = "$sw_built" -a "$(cat "$swid")" != "$IMG_EVIL"
 run mk push -s sw-ref SW_IMAGE="$stag"
