@@ -74,6 +74,8 @@ No image installs it by default: the production image's package list is `package
 
 It waits on two things: a board run of the enclave client's attestation command and the choice of EK template. The contract `ELE_ATTEST_CMD` has a binding, `ELE_ATTEST_CMD="<path>/ele_client attest"` (row 380, `secure-key-handling`; see "The `attest` command" in [client.md](../secure-key-handling/client.md)), still untested on a board. The collector is tested against doubles for both commands (`test/device_lifecycle_collect_test.sh`) and, with that binding, against the host-built client over the library fake (`test/ele_client_test.sh`); nothing here touches life cycle, which closes only at the provisioning station.
 
+The board run of the collector is step D3 of [board-validation.md](board-validation.md): the collector and the client from a tmpfs, a nonce chosen on the host, the TPM only read. `make device-lifecycle-capture-check DL_CAPTURE=<dir>` makes the key-free checks above on its capture, on a host; it verifies no signature.
+
 ## Test vectors (test-only)
 
 The fixture helper's `vectors` subcommand writes labelled synthetic cases for this repository's own tests (`test/device_lifecycle_vectors_test.sh`). They are generated at test time and never committed: each run makes a fresh P-384 key in memory, writes only its public half, and signs synthetic regions with it. The real response layout is not public, so they prove the proposal's checks and nothing about the real enclave output. They are not a vector set offered to go-xkms, and not an interface of this repository.
