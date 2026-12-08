@@ -28,6 +28,37 @@ IMAGE_INSTALL:append = " bash gdb strace imx-test"
 # debug image also names it directly for bring-up.
 IMAGE_INSTALL:append = " tpm2-tools"
 
+# Plan 204, slice 9 (docs/platform-image/build.md, "Reaching the debug
+# image"): the debug image, and only it, is reached over ssh, key-only.
+# OpenSSH's server (openssh-sshd), and root's authorized_keys from the key
+# file local.conf names in TRUSTED_IMX95_DEBUG_SSH_PUBKEY (the
+# trusted-imx95-debug-ssh-key recipe; unset, the build of this image stops
+# naming the variable). No image feature that allows a password or an empty
+# one is set. The production image installs no ssh server.
+IMAGE_INSTALL:append = " openssh-sshd trusted-imx95-debug-ssh-key"
+
+# Key-only login: password and keyboard-interactive login off, root by key
+# only. The settings go first in each sshd configuration the image holds:
+# sshd_config, and sshd_config_readonly, the one sshd reads on this read-only
+# root (OE-core's read_only_rootfs_hook points /etc/default/ssh at it). sshd
+# takes the first value of a keyword, so no later line changes them. Without
+# sshd_config the build stops (docs/platform-image/build.md).
+ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_sshd_key_only"
+trusted_imx95_sshd_key_only () {
+	cfg=${IMAGE_ROOTFS}${sysconfdir}/ssh/sshd_config
+	[ -f "$cfg" ] || bbfatal "trusted-imx95-image-debug: no $cfg, so key-only ssh login cannot be set"
+	for f in "$cfg" "${cfg}_readonly"; do
+		[ -f "$f" ] || continue
+		printf '%s\n' '# trusted-imx95-image-debug: key-only login, read first (docs/platform-image/build.md).' \
+			'PermitRootLogin prohibit-password' \
+			'PasswordAuthentication no' \
+			'KbdInteractiveAuthentication no' >"$f.key-only"
+		cat "$f" >>"$f.key-only"
+		cat "$f.key-only" >"$f"
+		rm -f "$f.key-only"
+	done
+}
+
 # By the owner's decision the fTPM NV is in RPMB on production devices only (docs/ftpm/README.md). This
 # image is for development boards and never holds production keys, so it
 # refuses the rpmb selection of optee-ftpm-flags.inc.
