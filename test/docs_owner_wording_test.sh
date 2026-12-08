@@ -54,7 +54,7 @@ need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 
 need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (c), both, CRL first"
 need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (b) if field return is allowed, otherwise (c)"
 need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): (c), a runbook here plus a go-trusted-platform verb"
-need docs/device-lifecycle/README.md "For E1 to E7 the accepted answer adds: nothing is scripted and no life-cycle change is made on a development board."
+need docs/device-lifecycle/README.md "For E1 to E7 the accepted answer adds: nothing is scripted and a development board's life cycle is left as it is."
 need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): go-xkms and go-trusted-platform define the channel (go-xkms #1521, go-trusted-platform #884); this list gives none, and plan 25's is the one xkmsd already holds to go-xkms under \`hsm-device-protocol\`, with no second listener on the device"
 need docs/device-lifecycle/README.md "accepted (owner decision 1873, queue item 456): no, as proposed here: it is the verifier's concern (A2)"
 need docs/device-lifecycle/README.md "Decidable by the owner alone now: B4, B5, B7, B8, B9, B10, C5, and D2 as a scoping choice."
