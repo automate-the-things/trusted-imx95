@@ -52,8 +52,11 @@ need docs/secure-key-handling/architecture.md "The owner decided that the Cortex
 need docs/secure-key-handling/client.md "**Decided by the owner (2026-11-24, option (c)).**"
 need docs/secure-world/architecture.md "approved by the owner on 2026-11-21 (PR #138), settles the secure world's scope:"
 need docs/secure-world/build.md "the owner has not chosen the BSP baseline (#14)."
-need docs/system-manager-config/architecture.md "stays proposed, pending owner approval (#13)."
+# \x28 again, as above: with an open bracket that no bracket closes, the
+# guard's bracket join would run on into the U-Boot command quotes below.
+need docs/system-manager-config/architecture.md $'are the accepted configuration, plan 379\'s recommended answer \x28owner decision 1873, queue item 456'
 need docs/threat-model.md "owner decision 241, approved)."
+need docs/xkms-board/board-run.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): a full restore (the eMMC user area and both boot partitions) is not a step of this run."
 
 # docs/owner-questions.md: "no page treats an option below as settled". A
 # Security constraints line that states an open question's recommendation
