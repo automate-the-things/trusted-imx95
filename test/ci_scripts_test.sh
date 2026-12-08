@@ -1719,6 +1719,15 @@ expect "Dockerfile: the toolchain stage installs openssh-keygen" \
 expect "Dockerfile: the toolchain stage installs dtc" \
 	python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"apk add [^\n]*(?<![\w-])dtc(?![\w-])", m.group(1)) else 1)' \
 	"$ROOT/build/docker/devcontainer/Dockerfile"
+# The image requires the compile: REQUIRE_DTC=1 turns the case-switch test's skip
+# into a failure. The negative runs the same regex on a copy without that line.
+dtc_require_re='import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"^ENV REQUIRE_DTC=1$", m.group(1), re.M) else 1)'
+expect "Dockerfile: the toolchain stage sets REQUIRE_DTC=1" \
+	python3 -c "$dtc_require_re" "$ROOT/build/docker/devcontainer/Dockerfile"
+python3 -c 'import sys; t=open(sys.argv[1]).read().split("\n"); open(sys.argv[2], "w").write("\n".join(l for l in t if l != "ENV REQUIRE_DTC=1"))' \
+	"$ROOT/build/docker/devcontainer/Dockerfile" "$TMP_ROOT/Dockerfile.no-require-dtc"
+run python3 -c "$dtc_require_re" "$TMP_ROOT/Dockerfile.no-require-dtc"
+check "Dockerfile: a toolchain stage without ENV REQUIRE_DTC=1 fails the REQUIRE_DTC check" 1
 
 # --- the image carries every tool secure-world-build.sh requires ---------------
 # (Codex round 3 P1: the build test runs tar -cJf, and the image had no xz.)
