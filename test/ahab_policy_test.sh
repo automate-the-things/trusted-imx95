@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
 # make ahab-policy-test: policy-check.sh against a sign-test.sh container and policy files written to a temp directory from its own parsed values.
-#
-# Stated exception to plan 376 slice 4 ("every nxpimage ahab export passes
-# --no-fuse-scripts"): mkbin_export runs its export without the option on
-# purpose. mkbin takes each image's SRK table hash from the ahab_*_hash.txt the
-# export writes only without --no-fuse-scripts; the .bcf fuse script written
-# beside it is never run. The export runs only in $TMP_ROOT (test/lib.sh,
-# mktemp -d outside the clone, deleted on exit). The static fuse-script case in
-# test/srk_hash_check_test.sh allows exactly two such files under test/: this
-# one and srk_hash_check_test.sh.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -374,7 +365,7 @@ ymlc() {
 	echo "          - srk$(($2 + 3)).pub"
 }
 # mkbin <name> <container spec>...: builds $pki/<name>.bin, one
-# "<fuse>:<srk base>[:<srk_set>[:<m7|a55>[:<payload file>[:<load address>]]]]" per container; the first container's SRK table hash goes to $pki/<name>.hash.
+# "<fuse>:<srk base>[:<srk_set>[:<m7|a55>[:<payload file>[:<load address>]]]]" per container; the first OEM container's SRK table hash goes to $pki/<name>.hash.
 # mkbin_export <name> <container spec>...: the nxpimage export itself, into
 # $pki/<name>.d (its log in $pki/<name>.log).
 mkbin_export() {
@@ -394,8 +385,30 @@ mkbin_export() {
 			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}" "${sv:-0}"
 		done
 	} >"$pki/$name.d/c.yaml"
-	# No --no-fuse-scripts: mkbin needs the hash file (stated exception, header).
-	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1
+	# --no-fuse-scripts: the export writes no hash file and no .bcf fuse script;
+	# mkbin reads the SRK table hash from nxpimage ahab verify of the binary.
+	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$name.log" 2>&1 &&
+		"$venv/bin/nxpimage" ahab verify -f mimx9596 -b "$pki/$name.d/$name.bin" >"$pki/$name.verify" 2>&1
+}
+# srkh_from_verify <nxpimage ahab verify output>: the first SRKH fuse group
+# (the first OEM container's SRK table hash) as the hex string the export's
+# hash file would hold: each 32-bit OTP word is the hash's next four bytes,
+# little-endian. Anything but exactly 16 words fails.
+srkh_from_verify() {
+	local line w out="" n=0 in=0
+	while IFS= read -r line; do
+		if [[ $line == *"Grouped register name: SRKH "* ]]; then
+			in=1
+		elif [ "$in" -eq 1 ] && [[ $line =~ OTP\ ID:\ [0-9]+,\ Value:\ 0x([0-9A-Fa-f]{8})$ ]]; then
+			w=${BASH_REMATCH[1]}
+			out+=${w:6:2}${w:4:2}${w:2:2}${w:0:2}
+			n=$((n + 1))
+		elif [ "$n" -gt 0 ]; then
+			break
+		fi
+	done <"$1"
+	[ "$n" -eq 16 ] || return 1
+	printf '%s\n' "${out^^}"
 }
 # mkbin_start <name> <container spec>...: runs that export in the
 # background; mkbin with the same arguments waits for it and checks it.
@@ -415,16 +428,10 @@ mkbin() {
 		mkbin_export "$@" || rc=$?
 	fi
 	[ "$rc" -eq 0 ] ||
-		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export failed for $name"; return 1; }
+		{ tail -n 5 "$pki/$name.log" "$pki/$name.verify" 2>/dev/null; fail "nxpimage ahab export or verify failed for $name"; return 1; }
 	cp "$pki/$name.d/$name.bin" "$pki/$name.bin"
-	local hf found=0
-	for hf in "$pki/$name.d"/ahab_*_hash.txt; do
-		[ -f "$hf" ] || continue
-		tr -d '[:space:]' <"$hf" >"$pki/$name.hash"
-		found=1
-		break
-	done
-	[ "$found" -eq 1 ] || { fail "nxpimage ahab export wrote no ahab_*_hash.txt for $name"; return 1; }
+	srkh_from_verify "$pki/$name.verify" >"$pki/$name.hash" ||
+		{ tail -n 5 "$pki/$name.verify"; fail "nxpimage ahab verify printed no 16-word SRKH group for $name"; return 1; }
 }
 
 # Every image below is exported up front, side by side; each mkbin call then
