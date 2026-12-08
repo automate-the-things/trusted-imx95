@@ -93,4 +93,14 @@ int ele_sign(struct ele_client *c, uint32_t key_id, const uint8_t *msg, size_t m
  * with *state ELE_COMMITTED_UNPROTECTED treat the key as possibly deleted. */
 int ele_delete_key(struct ele_client *c, uint32_t key_id, enum ele_commit *state);
 
+/* Store len bytes (1..ELE_DATA_MAX) under data_id. Data only, never a key.
+ * 0 with *state ELE_COMMITTED_UNPROTECTED on success: a stored object is
+ * never rollback-protected. -1 otherwise; *state is ELE_OUTCOME_UNKNOWN when
+ * the store may have run. A null member or an oversize length makes no call. */
+int ele_store_data(struct ele_client *c, uint32_t data_id, const uint8_t *data, size_t len, enum ele_commit *state);
+
+/* Read the object data_id into out (capacity *out_len, 1..ELE_DATA_MAX).
+ * 0 with *out_len the length; on any failure -1, *out_len 0 and out zeroed. */
+int ele_retrieve_data(struct ele_client *c, uint32_t data_id, uint8_t *out, size_t *out_len);
+
 #endif
