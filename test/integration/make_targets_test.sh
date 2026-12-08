@@ -61,7 +61,7 @@ check "make gosec: a tracked cst-*/ tree fails it" nonzero "tracked inside a CST
 # HSM custody test among them (a dry run: the integration image has no SPSDK).
 run make -n -s -C "$ROOT" integration-test-boot-container
 check "make integration-test-boot-container: runs the row's targets in order" 0 \
-	"ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test ele-event-codes-check" \
+	"ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-test ele-event-codes-check" \
 	"integration-test-boot-container: OK"
 # make ele-event-codes-check diffs the code tables with the pinned ele_ahab.c,
 # its archive fetched outside the checkout (a dry run: no network here).

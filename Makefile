@@ -78,14 +78,14 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
-	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
-	boot-image-inputs boot-image-test skh-policy-check integration-test-secure-key-handling integration-test-device-lifecycle \
+	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
+	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
 	platform-image-xkmsd-smoke platform-image-xkmsd-netface platform-image-xkmsd-target-check integration-test-platform-image \
-	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check
+	ele-lib ele-lib-check ele-client-test platform-image-repro-check platform-image-bootlog-check platform-image-ram-bundle
 
 help: ## List the targets
 	@echo "Targets:"
@@ -372,6 +372,10 @@ platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A
 	@test -n "$(REPRO_A)" -a -n "$(REPRO_B)" || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
 	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
 
+platform-image-ram-bundle: ## RAM boot bundle from an output directory (OUT=<dir> BUNDLE=<dir>, IMAGE=<image>-<machine> when OUT holds two images): checks OUT's SHA256SUMS, writes Image, the device tree, initramfs.cpio (newc, converted from the rootfs archive without extracting it, no root, same bytes for the same inputs) and SHA256SUMS (docs/platform-image/board-boot.md; offline)
+	@[ -n "$(OUT)" ] && [ -n "$(BUNDLE)" ] || { echo "usage: make platform-image-ram-bundle OUT=<output directory> BUNDLE=<directory> [IMAGE=<image>-<machine>]" >&2; exit 2; }
+	@python3 -I scripts/platform-image-ram-bundle.py --out "$(OUT)" --bundle "$(BUNDLE)" $(if $(IMAGE),--image "$(IMAGE)")
+
 ROUTE ?= media
 # LOG, OUT and ROUTE reach the boot-log check through the environment, never expanded
 # into its shell source (the HSD_ROOT pattern): a command-line value holding a dollar
@@ -418,6 +422,12 @@ ahab-policy-test: ## Check a test-PKI container against a policy file written fr
 ahab-tamper-test: ## Tamper a test-PKI container (truncation, entry hash, used SRK id, SRK table) and check nxpimage ahab verify rejects each (no board, no fuse)
 	@test/ahab_tamper_test.sh
 
+ahab-accept-test: ## Run scripts/ahab/accept.sh (stages 2.1 verify, 2.2 anchor and contents, 2.3 revocation and floors) on every negative fixture N1-N13 and P1, built from a test PKI (no board, no fuse)
+	@test/ahab_accept_test.sh
+
+ahab-wic-place-test: ## Run scripts/ahab/wic-place.sh on a small image file made at run time: the signed container lands at the planner's u-boot extent and passes accept.sh, bytes outside the extent are unchanged, an oversize or rejected container is refused (test PKI, no device, no board)
+	@test/ahab_wic_place_test.sh
+
 ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with the key held by a test HSM, never by the build (AN14471 custody model; test PKI, no board, no fuse)
 	@scripts/ahab/hsm-sign-test.sh
 
@@ -426,8 +436,8 @@ ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with
 # the policy and anti-rollback floor, tampering, the assembled boot image.
 # It needs the pinned SPSDK (SPSDK_VENV, as in the toolchain image, or the
 # network to install it), so it is not in the integration image's suite.
-integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
-	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test boot-image-test ele-event-codes-check; do \
+integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, ahab-accept-test, ahab-wic-place-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
+	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-test ele-event-codes-check; do \
 		echo "--- make $$t"; \
 		$(MAKE) --no-print-directory "$$t" || { echo "integration-test-boot-container: FAIL $$t"; exit 1; }; \
 	done
@@ -486,12 +496,16 @@ xkms-board-record-check: ## Check a burn-in suite record offline: XB_RECORD=<sui
 BI_OUT ?= $(CURDIR)/out/boot-image
 export BI_M7
 
-boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-ins, labelled, for what is not built; the Cortex-M7 image is trusted-firmware's: BI_M7=<file>, else a stand-in)
+boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-ins, labelled, for what is not built; the Cortex-M7 image is trusted-firmware's: BI_M7=<file>, else a stand-in; U-Boot, SPL and OEI: BI_PLATFORM_IMAGE=<platform-image build output>)
 	@scripts/boot-image-inputs.sh --check
-	@scripts/boot-image-inputs.sh --collect "$(BI_OUT)/inputs" $${BI_M7:+--m7 "$$BI_M7"} $${BI_UBOOT:+--uboot "$$BI_UBOOT"} $${BI_ELE:+--ele "$$BI_ELE"}
+	@scripts/boot-image-inputs.sh --collect "$(BI_OUT)/inputs" $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
 
 boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image and SHA256SUMS in BI_OUT
 	@scripts/ahab/boot-image.sh --inputs "$(BI_OUT)/inputs" --out "$(BI_OUT)"
+
+boot-image-place: ## Put a signed boot container in a built image file in place of the wks u-boot part (BI_WIC=<image file> BI_CONTAINER=<signed container> BI_POLICY=<policy file>, BI_MANIFEST optional; no defaults): refuses a device, a container accept.sh rejects or one that does not fit before the U-Boot environment; reads back, re-runs accept.sh, prints the image digest before and after (host only, never a device)
+	@[ -n "$${BI_WIC:-}" ] && [ -n "$${BI_CONTAINER:-}" ] && [ -n "$${BI_POLICY:-}" ] || { echo "boot-image-place: set BI_WIC, BI_CONTAINER and BI_POLICY"; exit 2; }
+	@scripts/ahab/wic-place.sh "$$BI_WIC" "$$BI_CONTAINER" "$$BI_POLICY" $${BI_MANIFEST:+"$$BI_MANIFEST"}
 
 okp-keyexchange-test: ## Build and verify a key_exchange_req signed message on a throwaway test SRK set (pinned SPSDK; message format only, sends nothing, no board, no fuse)
 	@test/key_exchange_test.sh
@@ -503,10 +517,17 @@ skh-policy-check: ## Check a trace of enclave operations against the secure-key-
 	@[ -n "$(SKH_TRACE)" ] || { echo "skh-policy-check: set SKH_TRACE=<file.jsonl>"; exit 2; }
 	@python3 scripts/skh-policy-check.py "$(SKH_TRACE)"
 
-integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row
+# SKH_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+export SKH_CAPTURE
+
+skh-capture-check: ## Check a capture of the secure-key-handling board steps B1 to B4 (SKH_CAPTURE=<dir>; docs/secure-key-handling/board-validation.md): files (only those the procedure names), enclave-node (name, owner, group and mode of the access rule), daemon-unit, attestation (16-byte challenge once in the signed region, 96-byte signature, response version 2 or 3), trace (skh-policy-check), counter-split and signature when captured; host-side, no enclave
+	@[ -n "$$SKH_CAPTURE" ] || { echo "skh-capture-check: set SKH_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/skh-capture-check.py "$$SKH_CAPTURE"
+
+integration-test-secure-key-handling: ## Integration test of the secure-key-handling row: make skh-policy-check end to end on traces that keep and break the row, make skh-capture-check on a board capture kept and broken
 	@bash test/integration/secure_key_handling_test.sh
 
-## --- hsm-self-defence: blocked (owner rulings 1243 and 1244, #26) ---
+## --- hsm-self-defence: the A55 detector and the IMA log built, the M7-facing parts refused (owner rulings 1243 and 1244, #26) ---
 
 HSD_ROOT ?= $(CURDIR)
 # HSD_ROOT reaches the recipe through the environment, never expanded into its shell source.
@@ -522,7 +543,7 @@ endif
 endif
 export HSD_ROOT
 
-hsm-self-defence-check: ## Check the hsm-self-defence row holds as written: blocked and planned in docs/SPEC.md, blocked in ROADMAP.md, its missing documents listed, nothing built (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
+hsm-self-defence-check: ## Check the hsm-self-defence row holds as written: blocked and planned in docs/SPEC.md, blocked in ROADMAP.md, its missing documents listed, the A55 detector and the measurement-only IMA log built, the M7-facing parts refused in every build file, a .service, .bbclass or .conf under platform-image/ included (HSD_ROOT=<tree>, default this one; a path holding a dollar sign only through the environment, never on the command line)
 	@python3 scripts/hsm-self-defence-check.py "$$HSD_ROOT"
 
 integration-test-hsm-self-defence: ## Integration test of the hsm-self-defence row: make hsm-self-defence-check on this tree and on trees that break the row
@@ -578,6 +599,18 @@ export IMA_TARGET_HOST IMA_TARGET_SSH_OPTS
 ima-capture: ## Capture a booted image's IMA state over ssh (IMA_TARGET_HOST=..., required, root; IMA_CAPTURE=<new dir>; IMA_TARGET_SSH_OPTS optional): reads only, one edited run in tmpfs; judge with ima-capture-check
 	@[ -n "$${IMA_TARGET_HOST:-}" ] && [ -n "$${IMA_CAPTURE:-}" ] || { echo "ima-capture: set IMA_TARGET_HOST=<ssh destination> and IMA_CAPTURE=<dir>"; exit 2; }
 	@scripts/ima-capture.sh
+
+# HSD_A55_TARGET_HOST, HSD_A55_TARGET_SSH_OPTS and HSD_A55_CAPTURE reach the scripts through the environment, never
+# expanded into their shell source.
+export HSD_A55_TARGET_HOST HSD_A55_TARGET_SSH_OPTS HSD_A55_CAPTURE
+
+hsd-a55-capture: ## Capture a booted image's A55 detector inputs over ssh, read-only (HSD_A55_TARGET_HOST=..., required, root; HSD_A55_CAPTURE=<new dir>; HSD_A55_TARGET_SSH_OPTS optional); judge with hsd-a55-capture-check
+	@[ -n "$${HSD_A55_TARGET_HOST:-}" ] && [ -n "$${HSD_A55_CAPTURE:-}" ] || { echo "hsd-a55-capture: set HSD_A55_TARGET_HOST=<ssh destination> and HSD_A55_CAPTURE=<dir>"; exit 2; }
+	@scripts/hsd-a55-capture.sh
+
+hsd-a55-capture-check: ## Check a capture of the A55 detector inputs (HSD_A55_CAPTURE=<dir>): builds hsd-a55-detect on the host, runs it on the capture, one ok/FAIL/INFO line per board validation item of a55-detector.md; host-side, no board
+	@[ -n "$${HSD_A55_CAPTURE:-}" ] || { echo "hsd-a55-capture-check: set HSD_A55_CAPTURE=<dir>"; exit 2; }
+	@bash scripts/hsd-a55-capture-check.sh
 
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh

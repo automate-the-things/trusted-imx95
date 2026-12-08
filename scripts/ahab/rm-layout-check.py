@@ -11,6 +11,13 @@ size and the named known deviations of the test image.
 Every check prints `ok <rule> <where>` or `FAIL <rule> <where>: <why>`, where
 <where> is `c<k>/-` for container k or `c<k>/e<i>` for its image entry i. The
 last line is `rm-layout: OK ...` (exit 0) or `rm-layout: FAIL ...` (exit 1).
+
+With `--reference <file>` (the unsigned container the Yocto build assembled,
+read from its headers only) the image must also hold the same number of
+containers and, per container, the same set of entries (type, core, load
+address, entry point); a difference passes only when the profile names it on a
+`reference_difference=c<k> missing|extra <type> <core> <load> <entry> <reason>`
+line, and a named difference the images do not show fails.
 Offline, read-only: it writes nothing and touches no device.
 """
 
@@ -118,7 +125,7 @@ def u32(d, o):
 
 
 def read_profile(path, r):
-    prof = {"deviations": {}}
+    prof = {"deviations": {}, "ref_diffs": {}}
     try:
         lines = open(path, encoding="utf-8").read().splitlines()
     except OSError as e:
@@ -142,6 +149,15 @@ def read_profile(path, r):
                 r.fail("profile", "-", "line %d: deviation %s listed twice" % (n, parts[0]))
             else:
                 prof["deviations"][parts[0]] = parts[1]
+        elif key == "reference_difference":
+            diff = parse_ref_diff(val)
+            if diff is None:
+                r.fail("profile", "-", "line %d: want reference_difference=c<k> missing|extra <type> <core> <load> "
+                       "<entry> <reason>, got %r" % (n, val))
+            elif diff in prof["ref_diffs"]:
+                r.fail("profile", "-", "line %d: reference_difference %s listed twice" % (n, val))
+            else:
+                prof["ref_diffs"][diff] = val
         elif key in ("boot_device", "boot_offset", "page_size"):
             prof[key] = val
         else:
@@ -442,6 +458,87 @@ def check_overlap(cs, r):
         r.check(b0 >= a1, "entry-overlap", n1, "starts at %#x inside %s (%#x..%#x)" % (b0, n0, a0, a1))
 
 
+def entry_text(e):
+    return "type %#x core %#x load %#x entry %#x" % e
+
+
+def parse_ref_diff(val):
+    """(k, missing|extra, (type, core, load, entry)) of a reference_difference value, or None."""
+    parts = val.split(None, 6)
+    if len(parts) < 7 or not parts[0].startswith("c") or parts[1] not in ("missing", "extra"):
+        return None
+    try:
+        k = int(parts[0][1:], 10)
+        e = tuple(int(x, 0) for x in parts[2:6])
+    except ValueError:
+        return None
+    return (k, parts[1], e)
+
+
+def read_layout(d, start):
+    """The entries (type, core, load, entry) of each container of an image that need
+    not be signed, read from the headers alone; ValueError when there is none."""
+    out = []
+    cur = start
+    first_payload = len(d)
+    while cur + ARRAY_START <= first_payload:
+        w0, _flags, w2, _w3 = struct.unpack_from("<4I", d, cur)
+        length = (w0 >> 8) & 0xFFFF
+        if w0 >> 24 != TAG_CONTAINER:
+            break
+        n = w2 >> 24
+        ents = []
+        for i in range(n):
+            e = cur + ARRAY_START + ENTRY_SIZE * i
+            if e + ENTRY_SIZE > len(d):
+                raise ValueError("container %d entry %d runs past the file" % (len(out), i))
+            off, size, load, entry, fl, _meta = struct.unpack_from("<IIQQII", d, e)
+            ents.append((fl & 0xF, (fl >> 4) & 0xF, load, entry))
+            if size > 0:
+                first_payload = min(first_payload, cur + off)
+        out.append(ents)
+        if length <= ARRAY_START:
+            break
+        cur += SLOT
+    if not out:
+        raise ValueError("no container at %#x" % start)
+    return out
+
+
+def check_reference(cs, ref, prof, r):
+    """The image's containers against the unsigned reference the Yocto build
+    assembled: the same count and, per container, the same entries (type, core,
+    load, entry); a difference passes only when the profile names it."""
+    diffs = prof["ref_diffs"]
+    used = set()
+    r.check(len(cs) == len(ref), "reference-count", "-",
+            "the image holds %d containers, the reference %d" % (len(cs), len(ref)))
+    for k in range(max(len(cs), len(ref))):
+        where = "c%d/-" % k
+        mine = sorted((e[1], e[2], e[3], e[4]) for e in cs[k].entries) if k < len(cs) else []
+        theirs = sorted(ref[k]) if k < len(ref) else []
+        bad = 0
+        for kind, a, b in (("missing", theirs, mine), ("extra", mine, theirs)):
+            rest = list(b)
+            for e in a:
+                if e in rest:
+                    rest.remove(e)
+                    continue
+                key = (k, kind, e)
+                if key in diffs:
+                    used.add(key)
+                    r.ok("reference-entries", where, "named difference: %s %s" % (kind, entry_text(e)))
+                else:
+                    bad += 1
+                    r.fail("reference-entries", where, "%s an entry %s %s" % (
+                        "the image lacks" if kind == "missing" else "the image adds", entry_text(e),
+                        "the reference holds" if kind == "missing" else "the reference does not hold"))
+        if not bad:
+            r.ok("reference-entries", where)
+    for key in sorted(set(diffs) - used):
+        r.fail("reference-unused", "-", "reference_difference %s is listed but the images do not differ so" % diffs[key])
+
+
 def main():
     ap = argparse.ArgumentParser(description="Check a boot image against the IMX95RM Rev. 7 AHAB layout (offline).")
     ap.add_argument("image")
@@ -449,6 +546,9 @@ def main():
     ap.add_argument("--srk-hash", required=True, help="the SRK table hash srk-hash.py prints (hex)")
     ap.add_argument("--nxp-srk-hash", help="the vendor (SRK set 1) table hash, hex; needed when a container is on set 1")
     ap.add_argument("--offset", default="0", help="file offset of the first container (default 0)")
+    ap.add_argument("--reference", help="the unsigned container file the Yocto build assembled; the image must hold "
+                    "the same containers and entries (type, core, load, entry) unless the profile names a difference")
+    ap.add_argument("--reference-offset", default="0", help="file offset of the first container of --reference (default 0)")
     args = ap.parse_args()
     r = Report({})
     prof = read_profile(args.profile, r)
@@ -491,6 +591,15 @@ def main():
         check_set(cs, prof, r)
         check_m7(cs, r)
         check_overlap(cs, r)
+        if args.reference is not None:
+            try:
+                ref = read_layout(open(args.reference, "rb").read(), int(args.reference_offset, 0))
+            except (OSError, ValueError, struct.error) as e:
+                r.fail("reference", "-", "%s: %s" % (args.reference, e))
+            else:
+                check_reference(cs, ref, prof, r)
+    if args.reference is None and prof["ref_diffs"]:
+        r.fail("reference-unused", "-", "the profile lists reference_difference lines but no --reference was given")
     for name in sorted(set(prof["deviations"]) - r.used):
         r.fail("deviation-unused", "-", "%s is listed but the image does not show it" % name)
     if r.fails:

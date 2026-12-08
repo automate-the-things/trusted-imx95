@@ -9,6 +9,7 @@
 # Refresh the seconds from a CI run's per-test times when they drift.
 244 test/ahab_policy_test.sh spsdk
 217 test/code_review_vendor_test.sh
+162 test/ahab_accept_test.sh spsdk
 133 test/boot_image_test.sh spsdk
 100 test/no_lifecycle?close_test.sh
 93 test/sm_build_test.sh
@@ -21,6 +22,7 @@
 39 test/ahab_sign_test.sh spsdk
 37 test/platform_image_xkmsd_test.sh
 37 test/xkms_board_tools_suite_test.sh
+35 test/ahab_wic_place_test.sh spsdk
 29 test/xkms_board_tools_build_test.sh
 24 test/sm_recipe_pins_check_test.sh
 20 test/xkms_board_tools_unseal_test.sh
@@ -68,6 +70,8 @@
 2 test/go_tools_build_test.sh
 4 test/hdp_boundary_check_test.sh
 4 test/hold_test.sh
+2 test/hsd_a55_capture_check_test.sh
+2 test/hsd_a55_capture_test.sh
 2 test/hsd_a55_collect_test.sh
 4 test/hsd_a55_detect_test.sh
 4 test/hsd_a55_detector_test.sh
@@ -108,6 +112,7 @@
 4 test/platform_image_ele_client_test.sh
 4 test/platform_image_enclave_access_test.sh
 4 test/platform_image_ftpm_ek_test.sh
+4 test/platform_image_hsd_a55_test.sh
 4 test/platform_image_xkmsd_network_test.sh
 4 test/platform_image_ftpm_test.sh
 4 test/platform_image_hosttools_test.sh
@@ -118,6 +123,7 @@
 4 test/platform_image_layer_check_test.sh
 4 test/platform_image_optee_flags_test.sh
 4 test/platform_image_parse_test.sh
+6 test/platform_image_ram_bundle_test.sh
 4 test/platform_image_repro_check_test.sh
 4 test/platform_image_repro_test.sh
 2 test/platform_image_sbom_check_test.sh
@@ -136,6 +142,7 @@
 4 test/secure_world_board_check_test.sh
 4 test/secure_world_build_test.sh
 2 test/secure_world_docs_test.sh
+3 test/skh_capture_check_test.sh
 4 test/skh_policy_check_test.sh
 4 test/sm_cites_test.sh
 2 test/sm_fault_posture_check_test.sh

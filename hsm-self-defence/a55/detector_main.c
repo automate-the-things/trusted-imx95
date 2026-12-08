@@ -9,8 +9,9 @@
  *   hsd-a55-detect [--root DIR] [--set INPUT=RELPATH]... [--out PATH]
  *
  * Exit codes: 0 record written; 1 usage error (nothing written); 2 record not
- * written; 3 record written, but the root could not be opened (every input
- * absent). */
+ * written; 3 record written, but an input was a fault (not read for any
+ * reason but a missing file, the root not opened included): its fields are
+ * unreadable in the record, never absent. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "reader.h"
@@ -123,20 +124,22 @@ static int write_record(const char *s, size_t len)
 	return err;
 }
 
-static void count_state(enum hsd_state s, unsigned n[3])
+static void count_state(enum hsd_state s, unsigned n[4])
 {
 	if (s == HSD_PRESENT)
 		n[0]++;
-	else if (s == HSD_MALFORMED)
-		n[2]++;
-	else
+	else if (s == HSD_ABSENT)
 		n[1]++;
+	else if (s == HSD_UNREADABLE)
+		n[3]++;
+	else
+		n[2]++;
 }
 
 /* The one stderr line: no input text, only states and reader statuses. */
 static void summary(int err)
 {
-	unsigned n[3] = {0, 0, 0};
+	unsigned n[4] = {0, 0, 0, 0};
 	size_t i;
 
 	count_state(record.sm_sys_boot.state, n);
@@ -150,8 +153,9 @@ static void summary(int err)
 	count_state(record.verity.state, n);
 	count_state(record.lockdown.state, n);
 	count_state(record.case_switch.state, n);
-	fprintf(stderr, "hsd-a55-detect: version=%u present=%u absent=%u malformed=%u",
-		HSD_FORMAT_VERSION, n[0], n[1], n[2]);
+	fprintf(stderr, "hsd-a55-detect: version=%u present=%u absent=%u malformed=%u"
+		" unreadable=%u",
+		HSD_FORMAT_VERSION, n[0], n[1], n[2], n[3]);
 	for (i = 0; i < HSD_IN_COUNT; i++)
 		fprintf(stderr, " %s=%s", hsd_reader_input_name((enum hsd_reader_input)i),
 			hsd_read_status_name(bufs.status[i]));
@@ -227,6 +231,7 @@ int main(int argc, char **argv)
 
 	nread = hsd_read_inputs(&cfg, &inputs, &bufs);
 	hsd_detect(&inputs, &record);
+	hsd_reader_mark_faults(&bufs, &record);
 	len = hsd_record_format(&record, text, sizeof text);
 	err = len < 0 ? EOVERFLOW : write_record(text, (size_t)len);
 	summary(err);

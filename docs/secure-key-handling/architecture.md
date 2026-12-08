@@ -65,10 +65,16 @@ Cortex-M7 ([SPEC.md](../SPEC.md), row `secure-key-handling`).
 
 | Choice | What it needs from the references | Where the references stand |
 |---|---|---|
-| Cortex-A55, Linux | The enclave's HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from Linux to the enclave; the TrustZone configuration that decides whether the caller runs in the secure or the normal world | The HSM API is in RM00284 Rev. 4.5. The A55 path to the enclave and the TrustZone configuration are under [Missing](#missing); the latter is the `secure-world` row's open question ([SPEC.md](../SPEC.md)) |
+| Cortex-A55, Linux | The enclave's HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from Linux to the enclave; the TrustZone configuration that decides whether the caller runs in the secure or the normal world | The HSM API is in RM00284 Rev. 4.5. The A55 path to the enclave is below the table; the TrustZone configuration is under [Missing](#missing) and is the `secure-world` row's open question ([SPEC.md](../SPEC.md)) |
 | Cortex-M7 | The same HSM API (RM00284 Rev. 4.5 §3.2, §3.4, §3.8, §3.12); a path from the M7 to the enclave; the resources the System Manager grants the M7 ([SPEC.md](../SPEC.md), row `system-manager-config`) | The HSM API is in RM00284 Rev. 4.5. The M7 path to the enclave and the System Manager's resource grants are under [Missing](#missing) |
 
-The chosen side's client (Linux, Cortex-A55) is in [client.md](client.md).
+The chosen side's client (Linux, Cortex-A55) is in [client.md](client.md). Its Linux path is no longer missing: the
+library is NXP's public secure-enclave user library at the commit `secure-key-handling/ele-lib.lock` pins, which
+`make ele-lib-check` holds in agreement with the image's BSP layers; the driver is the BSP kernel's enclave driver
+at the revision `platform-image/manifest.lock` pins; the opt-in recipe of [client.md](client.md#the-image-recipe)
+builds the client against that library; and the access rule of `platform-image/recipes-security/enclave-access/`
+names the device node. That the node exists under that name, and the daemon's state, are unconfirmed until board
+step B1 ([board-validation.md](board-validation.md)).
 
 The keys stay in the enclave's key store (RM00284 Rev. 4.5 §2.4, §3.2), and the rollback rule applies
 (RM00284 Rev. 4.5 §2.4.2) under the caller's fail-closed checks above.
@@ -229,8 +235,6 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
   monotonic counter, and the TrustZone configuration.
 - **The SE051 documentation**: its key storage, its API, and how it would sit beside the enclave.
 - **The System Manager documentation**: which resources it grants the Cortex-M7, including any route to the enclave.
-- **The Linux driver and library for the enclave's HSM API on the Cortex-A55**: no document in
-  [references/](../references/README.md) names them.
 - **The RPMB write budget's inputs**: the authenticated writes per object update on the board's OP-TEE, the board's
   eMMC part and its RPMB endurance, the audit rate and batch size, and the product's service life.
 - **The number of keys, key types and key store size** the board needs: the cited sections give no figures for the

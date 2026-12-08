@@ -2,30 +2,45 @@
 # boot-image-inputs.sh: collect the inputs of the boot image
 # (docs/boot-container/boot-image.md; PROVISIONAL).
 #
-#   boot-image-inputs.sh --check [--lock FILE]
+#   boot-image-inputs.sh --check [INPUT OPTIONS] [--require-real] [--lock FILE]
 #       Validate the pins of boot-container/inputs.lock offline: every name
-#       known and present once, commits of 40 hex digits, digests of 64, https
-#       URLs, no UNREAD or MISSING, and meta_imx_commit equal to the one
-#       secure-world/bsp.lock pins. Nothing is fetched.
-#   boot-image-inputs.sh --fetch DIR [--lock FILE]
-#       Download the two pinned sources (the U-Boot archive and the ELE
-#       installer) into DIR and fail closed unless each SHA-256 matches. Needs
-#       network. The ELE installer is never run or unpacked (licence).
-#   boot-image-inputs.sh --collect DIR [--system-manager F] [--m7 F] [--bl31 F]
-#                        [--tee F] [--uboot F] [--ele F] [--lock FILE]
-#       Copy the six inputs into DIR as m33_image.bin, m7_image.bin, bl31.bin,
-#       tee.bin, u-boot.bin and ele.bin, add the STAND-IN oei.bin and spl.bin
-#       (no input for them yet), and write DIR/inputs.txt with one
-#       "name source sha256" line each. System Manager defaults to
-#       $SM_OUT/m33_image.bin (make system-manager), BL31 and tee.bin to
-#       $SW_OUT (make secure-world) when those files exist. The M7 image is
-#       trusted-firmware's (docs/SPEC.md): --m7 FILE when given, else a
-#       STAND-IN. m33_image.bin taken from $SM_OUT is real only if SHA256SUMS
-#       and sm-manifest.txt there match it and system-manager/sm.lock and say
-#       reproducible=yes; --system-manager, --bl31 and --tee files are not
-#       checked. An input with no
-#       file is replaced by a STAND-IN payload (a labelled random blob, not a
-#       real image) and inputs.txt says "STAND-IN". The pins are checked first.
+#       known, single names present once, commits of 40 hex digits, digests of
+#       64, https URLs, no UNREAD or MISSING, and meta_imx_commit equal to the
+#       one secure-world/bsp.lock pins. Then resolve every input as --collect
+#       would, copy nothing, and print one "<file> real|STAND-IN <source>" line
+#       per input. Nothing is fetched.
+#   boot-image-inputs.sh --fetch DIR [--accept-ele-licence] [--lock FILE]
+#       Download the pinned U-Boot archive into DIR and, only when the NXP
+#       licence of the ELE firmware is accepted, the pinned ELE installer;
+#       fail closed unless each SHA-256 matches. Needs network. The installer
+#       is never run or unpacked here.
+#   boot-image-inputs.sh --collect DIR [INPUT OPTIONS] [--require-real] [--lock FILE]
+#       Copy the eight inputs into DIR as m33_image.bin, m7_image.bin,
+#       bl31.bin, tee.bin, u-boot.bin, ele.bin, oei.bin and spl.bin, and write
+#       DIR/inputs.txt with one "name real|STAND-IN sha256" line each.
+#
+# INPUT OPTIONS
+#   --platform-image D (or BI_PLATFORM_IMAGE=D): U-Boot, SPL and OEI from a
+#       platform-image build output D: u-boot.bin, u-boot-spl.bin and oei.bin,
+#       each listed with its digest in D/SHA256SUMS, and D/build-info.txt
+#       recording machine, manifest_commit and every layer_<name>_commit equal
+#       to platform-image/manifest.lock, uboot_commit equal to the uboot_commit
+#       of the lock here, and platform_image_dirty=no. Anything else is
+#       refused. Without D the three are STAND-INs; --uboot is refused.
+#   --m7 F: trusted-firmware's Cortex-M7 image (docs/SPEC.md); refused unless
+#       its SHA-256 is an m7_sha256 line of the lock. Without it, a STAND-IN.
+#   --ele F: the ELE firmware container, unpacked from the installer --fetch
+#       took; refused unless the licence is accepted, its SHA-256 is an
+#       ele_container_sha256 line of the lock, and F is not a file git tracks.
+#       Without it, a STAND-IN.
+#   --system-manager F, --bl31 F, --tee F: taken as given, not checked. By
+#       default $SM_OUT/m33_image.bin (make system-manager) and $SW_OUT's
+#       bl31.bin and tee.bin (make secure-world) when those files exist; each
+#       is taken only if that build's SHA256SUMS and manifest match its lock.
+#   --accept-ele-licence (or BI_ELE_LICENCE=accepted): the operator accepts
+#       the NXP licence of the ELE firmware. It is never on by default.
+#   --require-real: fail, before anything is copied, when any input is a
+#       STAND-IN (a labelled random blob, not a real image).
 #
 # No key, no board, no fuse. DIR is created if missing and must not be inside
 # the git work tree's tracked files (the Makefile passes a git-ignored path).
@@ -39,9 +54,14 @@ die() {
 	exit 1
 }
 
+usage="usage: boot-image-inputs.sh --check | --fetch DIR | --collect DIR [--platform-image D] [--m7 F] [--ele F] [--system-manager F] [--bl31 F] [--tee F] [--accept-ele-licence] [--require-real] [--lock FILE]"
 lock=$root/boot-container/inputs.lock
 mode=
 dir=
+pidir=${BI_PLATFORM_IMAGE:-}
+require_real=0
+ele_licence=0
+[ "${BI_ELE_LICENCE:-}" != accepted ] || ele_licence=1
 declare -A given=()
 
 while [ $# -gt 0 ]; do
@@ -58,31 +78,51 @@ while [ $# -gt 0 ]; do
 		lock=$2
 		shift
 		;;
-	--system-manager | --m7 | --bl31 | --tee | --uboot | --ele)
+	--platform-image)
+		[ $# -ge 2 ] || die "--platform-image needs a directory"
+		pidir=$2
+		shift
+		;;
+	--require-real) require_real=1 ;;
+	--accept-ele-licence) ele_licence=1 ;;
+	--uboot) die "--uboot: U-Boot, SPL and OEI come only from a platform-image build output (--platform-image DIR or BI_PLATFORM_IMAGE)" ;;
+	--system-manager | --m7 | --bl31 | --tee | --ele)
 		[ $# -ge 2 ] || die "$1 needs a file"
 		given[${1#--}]=$2
 		shift
 		;;
-	*) die "usage: boot-image-inputs.sh --check | --fetch DIR | --collect DIR [--system-manager F] [--m7 F] [--bl31 F] [--tee F] [--uboot F] [--ele F] [--lock FILE]" ;;
+	*) die "$usage" ;;
 	esac
 	shift
 done
-[ -n "$mode" ] || die "usage: boot-image-inputs.sh --check | --fetch DIR | --collect DIR ..."
+[ -n "$mode" ] || die "$usage"
 
 declare -A pin=()
+m7_pins=()
+ele_pins=()
 names="meta_imx_commit uboot_repo uboot_branch uboot_commit uboot_archive_url uboot_archive_sha256 ele_version ele_installer_url ele_installer_sha256"
 
-# parse_lock: read $lock into pin[] without sourcing it; fail closed on an
-# unknown, repeated, missing, empty or malformed value.
+# parse_lock: read $lock into pin[] (and the repeatable digest lines into
+# m7_pins and ele_pins) without sourcing it; fail closed on an unknown,
+# repeated, missing, empty or malformed value.
 parse_lock() {
 	[ -f "$lock" ] || die "no lock file: $lock"
 	local line k v n found
 	pin=()
+	m7_pins=()
+	ele_pins=()
 	while IFS= read -r line || [ -n "$line" ]; do
 		case "$line" in '' | '#'*) continue ;; esac
 		[[ "$line" == *=* ]] || die "malformed line in $lock: $line"
 		k=${line%%=*}
 		v=${line#*=}
+		case "$k" in
+		m7_sha256 | ele_container_sha256)
+			[[ "$v" =~ ^[0-9a-f]{64}$ ]] || die "$k is not 64 hex digits in $lock: $v"
+			if [ "$k" = m7_sha256 ]; then m7_pins+=("$v"); else ele_pins+=("$v"); fi
+			continue
+			;;
+		esac
 		found=
 		for n in $names; do [ "$n" = "$k" ] && found=1; done
 		[ -n "$found" ] || die "unknown name in $lock: $k"
@@ -121,18 +161,31 @@ check_bsp() {
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 
-case "$mode" in
-check)
-	parse_lock
-	check_bsp
-	echo "boot-image-inputs: pins OK ($lock)"
-	exit 0
-	;;
-fetch)
+# in_list <word> <list...>: whether <word> is one of the list.
+in_list() {
+	local w=$1 x
+	shift
+	for x in "$@"; do [ "$x" != "$w" ] || return 0; done
+	return 1
+}
+
+# sums_entry <SHA256SUMS> <name>: the digest the file lists for <name>.
+sums_entry() {
+	local h n
+	while read -r h n; do if [ "${n#\*}" = "$2" ]; then echo "$h"; fi; done <"$1"
+}
+
+if [ "$mode" = fetch ]; then
 	parse_lock
 	command -v curl >/dev/null || die "curl is needed for --fetch"
 	mkdir -p "$dir"
-	for kind in uboot_archive ele_installer; do
+	kinds=uboot_archive
+	if [ "$ele_licence" -eq 1 ]; then
+		kinds="$kinds ele_installer"
+	else
+		echo "boot-image-inputs: ELE installer not fetched: the NXP licence is not accepted (--accept-ele-licence or BI_ELE_LICENCE=accepted)" >&2
+	fi
+	for kind in $kinds; do
 		url=${pin[${kind}_url]}
 		want=${pin[${kind}_sha256]}
 		f=$dir/$(basename "$url")
@@ -150,14 +203,13 @@ fetch)
 		echo "fetched $f ($got)"
 	done
 	exit 0
-	;;
-esac
+fi
 
-# --collect
+# --check and --collect
 parse_lock
 check_bsp
-[ -n "$dir" ] || die "--collect needs a directory"
-mkdir -p "$dir"
+[ "$mode" != check ] || echo "boot-image-inputs: pins OK ($lock)"
+[ "$mode" != collect ] || [ -n "$dir" ] || die "--collect needs a directory"
 
 # default locations of what this repository builds
 sm_default=${SM_OUT:-$root/out/system-manager}/m33_image.bin
@@ -176,7 +228,7 @@ check_sw_build() {
 	[ -f "$sums" ] || die "$sums: missing; $sw_default is not a verified make secure-world output"
 	[ -f "$info" ] || die "$info: missing; $sw_default is not a verified make secure-world output"
 	for f in "${sw_used[@]}"; do
-		want=$(while read -r h n; do if [ "${n#\*}" = "$f" ]; then echo "$h"; fi; done <"$sums")
+		want=$(sums_entry "$sums" "$f")
 		[ -n "$want" ] || die "$sums: no entry for $f"
 		got=$(sha "$sw_default/$f")
 		[ "$got" = "$want" ] || die "$f: SHA-256 $got differs from $sums ($want)"
@@ -198,7 +250,7 @@ check_sm_build() {
 	sman=$d/sm-manifest.txt
 	[ -f "$sums" ] || die "$f: $sums missing; $d is not a verified make system-manager output"
 	[ -f "$sman" ] || die "$f: $sman missing; $d is not a verified make system-manager output"
-	want=$(while read -r h n; do if [ "${n#\*}" = m33_image.bin ]; then echo "$h"; fi; done <"$sums")
+	want=$(sums_entry "$sums" m33_image.bin)
 	[ -n "$want" ] || die "$f: $sums has no entry for m33_image.bin"
 	got=$(sha "$f")
 	[ "$got" = "$want" ] || die "$f: SHA-256 $got differs from $sums ($want)"
@@ -221,15 +273,165 @@ check_sm_build() {
 }
 [ "$sm_used" -eq 0 ] || check_sm_build
 
+# read_kv <array name> <file>: the key=value lines of <file> into the
+# associative array; comments and blank lines skipped, a repeated key refused.
+read_kv() {
+	local -n kv=$1
+	local line k
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in '' | '#'*) continue ;; esac
+		[[ "$line" == *=* ]] || die "$2: not key=value: $line"
+		k=${line%%=*}
+		[ -z "${kv[$k]+x}" ] || die "$2: $k appears twice"
+		kv["$k"]=${line#*=}
+	done <"$2"
+}
+
+# check_pi_build: U-Boot, SPL and OEI from the platform-image build output
+# $pidir, refused unless the source revisions that build recorded in
+# build-info.txt are the ones platform-image/manifest.lock pins (and the
+# U-Boot commit the one this lock pins), the build was clean, and each file
+# matches the build's SHA256SUMS.
+check_pi_build() {
+	local d=$pidir pl=$root/platform-image/manifest.lock sums info k f want got
+	local -A bi=() pm=()
+	[ -d "$d" ] || die "--platform-image: no such directory: $d"
+	sums=$d/SHA256SUMS
+	info=$d/build-info.txt
+	[ -f "$sums" ] || die "$sums: missing; $d is not a platform-image build output"
+	[ -f "$info" ] || die "$info: missing; $d is not a platform-image build output"
+	[ -f "$pl" ] || die "no $pl"
+	read_kv bi "$info"
+	read_kv pm "$pl"
+	for k in machine manifest_commit; do
+		[ -n "${pm[$k]:-}" ] || die "$pl: no $k"
+	done
+	for k in machine manifest_commit "${!pm[@]}"; do
+		case "$k" in machine | manifest_commit | layer_*_commit) ;; *) continue ;; esac
+		[ -n "${bi[$k]+x}" ] || die "$info: no $k line; platform-image/manifest.lock pins ${pm[$k]}"
+		[ "${bi[$k]}" = "${pm[$k]}" ] ||
+			die "$info: $k is ${bi[$k]}, platform-image/manifest.lock pins ${pm[$k]}; rebuild with make platform-image"
+	done
+	for k in "${!bi[@]}"; do
+		case "$k" in layer_*_commit) [ -n "${pm[$k]+x}" ] || die "$info: $k is not a layer platform-image/manifest.lock pins" ;; esac
+	done
+	[ -n "${bi[uboot_commit]+x}" ] || die "$info: no uboot_commit line; the build must record the U-Boot revision it built"
+	[ "${bi[uboot_commit]}" = "${pin[uboot_commit]}" ] ||
+		die "$info: uboot_commit is ${bi[uboot_commit]}, boot-container/inputs.lock pins ${pin[uboot_commit]}"
+	[ "${bi[platform_image_dirty]:-}" = no ] ||
+		die "$info: platform_image_dirty is '${bi[platform_image_dirty]:-}', not no; a dirty build is not an input"
+	for f in u-boot.bin u-boot-spl.bin oei.bin; do
+		[ -s "$d/$f" ] || die "$d/$f: missing or empty"
+		want=$(sums_entry "$sums" "$f")
+		[ -n "$want" ] || die "$sums: no entry for $f"
+		got=$(sha "$d/$f")
+		[ "$got" = "$want" ] || die "$d/$f: SHA-256 $got differs from $sums ($want)"
+	done
+	given[uboot]=$d/u-boot.bin
+	given[spl]=$d/u-boot-spl.bin
+	given[oei]=$d/oei.bin
+}
+[ -z "$pidir" ] || check_pi_build
+
+keys=(system-manager m7 bl31 tee uboot ele oei spl)
+files=(m33_image.bin m7_image.bin bl31.bin tee.bin u-boot.bin ele.bin oei.bin spl.bin)
+labels=("System Manager" "Cortex-M7 image" "TF-A BL31" "OP-TEE tee.bin" "U-Boot" "ELE firmware" "OEI" "U-Boot SPL")
+
+# Every named file is checked before anything is written.
+standins=()
+for i in "${!keys[@]}"; do
+	k=${keys[$i]}
+	label=${labels[$i]}
+	src=${given[$k]:-}
+	if [ -z "$src" ]; then
+		standins+=("${files[$i]}")
+		continue
+	fi
+	[ -f "$src" ] || die "$label: no such file: $src"
+	[ -s "$src" ] || die "$label: empty file: $src"
+	case "$k" in
+	m7)
+		got=$(sha "$src")
+		in_list "$got" ${m7_pins[@]+"${m7_pins[@]}"} ||
+			die "$label: $src: SHA-256 $got is not an m7_sha256 line of $lock"
+		;;
+	ele)
+		[ "$ele_licence" -eq 1 ] ||
+			die "$label: the NXP licence is not accepted (--accept-ele-licence or BI_ELE_LICENCE=accepted)"
+		# Resolve once (symlinks, .., the caller's directory): the file
+		# checked against the work tree is the file digested and copied.
+		case "$src" in -*) rsrc=./$src ;; *) rsrc=$src ;; esac
+		real=$(realpath "$rsrc" 2>/dev/null) && [ -n "$real" ] && [ -f "$real" ] ||
+			die "$label: $src does not resolve to a file"
+		case "$real" in
+		"$root"/*)
+			! git --literal-pathspecs -C "$root" ls-files --error-unmatch -- "${real#"$root"/}" >/dev/null 2>&1 ||
+				die "$label: $src is tracked by git; the ELE container is never committed"
+			;;
+		esac
+		given[ele]=$real
+		got=$(sha "$real")
+		in_list "$got" ${ele_pins[@]+"${ele_pins[@]}"} ||
+			die "$label: $src: SHA-256 $got is not an ele_container_sha256 line of $lock"
+		;;
+	esac
+done
+
+if [ "$mode" = check ]; then
+	for i in "${!keys[@]}"; do
+		src=${given[${keys[$i]}]:-}
+		if [ -n "$src" ]; then
+			printf '%s real %s\n' "${files[$i]}" "$src"
+		else
+			printf '%s STAND-IN -\n' "${files[$i]}"
+		fi
+	done
+fi
+if [ "$require_real" -eq 1 ] && [ "${#standins[@]}" -gt 0 ]; then
+	die "--require-real: STAND-IN inputs: ${standins[*]}"
+fi
+[ "$mode" = collect ] || exit 0
+
+mkdir -p "$dir"
+# copied: the files this run wrote, removed with inputs.txt if a copy
+# fails its pin or any step fails (a cp on a full disk, an unreadable
+# source, a signal), so a refused collection leaves nothing behind.
+copied=()
+remove_collected() {
+	rm -f -- ${copied[@]+"${copied[@]}"} "$dir/inputs.txt"
+}
+# The trap is set before inputs.txt is written and cleared on success.
+trap remove_collected EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 : >"$dir/inputs.txt"
-# take <key> <file name in DIR> <label>
-take() {
-	local name=$2 label=$3 src=${given[$1]:-}
+# refuse_copy <message>: remove what this run wrote, then die.
+refuse_copy() {
+	remove_collected
+	die "$1"
+}
+for i in "${!keys[@]}"; do
+	name=${files[$i]}
+	label=${labels[$i]}
+	src=${given[${keys[$i]}]:-}
+	copied+=("$dir/$name")
 	if [ -n "$src" ]; then
-		[ -f "$src" ] || die "$label: no such file: $src"
-		[ -s "$src" ] || die "$label: empty file: $src"
 		cp "$src" "$dir/$name"
-		printf '%s real %s\n' "$name" "$(sha "$dir/$name")" >>"$dir/inputs.txt"
+		# The pinned inputs are checked again on the copy: the source can
+		# change between the check above and the cp.
+		got=$(sha "$dir/$name")
+		case "${keys[$i]}" in
+		m7)
+			in_list "$got" ${m7_pins[@]+"${m7_pins[@]}"} ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy is not an m7_sha256 line of $lock"
+			;;
+		ele)
+			in_list "$got" ${ele_pins[@]+"${ele_pins[@]}"} ||
+				refuse_copy "$label: $src: SHA-256 $got of the copy is not an ele_container_sha256 line of $lock"
+			;;
+		esac
+		printf '%s real %s\n' "$name" "$got" >>"$dir/inputs.txt"
 	else
 		{
 			printf 'STAND-IN %s: not a real image\n' "$label"
@@ -238,14 +440,6 @@ take() {
 		printf '%s STAND-IN %s\n' "$name" "$(sha "$dir/$name")" >>"$dir/inputs.txt"
 		echo "boot-image-inputs: $label: STAND-IN payload (no input file)" >&2
 	fi
-}
-take system-manager m33_image.bin "System Manager"
-take m7 m7_image.bin "Cortex-M7 image"
-take bl31 bl31.bin "TF-A BL31"
-take tee tee.bin "OP-TEE tee.bin"
-take uboot u-boot.bin "U-Boot"
-take ele ele.bin "ELE firmware"
-# OEI and U-Boot SPL have no built input yet: always a STAND-IN.
-take oei oei.bin "OEI"
-take spl spl.bin "U-Boot SPL"
+done
+trap - EXIT HUP INT TERM
 echo "boot-image-inputs: collected into $dir"

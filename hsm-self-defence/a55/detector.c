@@ -420,8 +420,8 @@ void hsd_detect(const struct hsd_inputs *in, struct hsd_record *out)
 	hsd_parse_u32(in->watchdog_bootstatus, &out->watchdog_bootstatus);
 	hsd_parse_u32(in->ele_timeout_count, &out->ele_timeout_count);
 	hsd_parse_u32(in->ele_recovery_count, &out->ele_recovery_count);
-	hsd_parse_u32(in->ele_circuit_breaker_state,
-		      &out->ele_circuit_breaker_state);
+	hsd_parse_breaker(in->ele_circuit_breaker_state,
+			  &out->ele_circuit_breaker_state);
 	hsd_parse_dmsetup_status(in->dmsetup_status, &out->verity);
 	hsd_parse_lockdown(in->lockdown, &out->lockdown);
 	hsd_parse_case_switch(in->case_switch, &out->case_switch);
@@ -446,6 +446,31 @@ void hsd_parse_case_switch(struct hsd_text t, struct hsd_u32_field *out)
 	out->value = (uint32_t)(t.text[0] - '0');
 }
 
+static const char *const breaker_names[] = {"closed", "open"};
+
+void hsd_parse_breaker(struct hsd_text t, struct hsd_breaker_field *out)
+{
+	size_t n = t.len;
+	unsigned k;
+
+	out->trust = HSD_TRUST_A55;
+	out->value = HSD_BREAKER_CLOSED;
+	if (t.text == NULL) {
+		out->state = HSD_ABSENT;
+		return;
+	}
+	out->state = HSD_MALFORMED;
+	if (n > 0 && t.text[n - 1] == '\n')
+		n--;
+	for (k = 0; k < 2u; k++) {
+		if (eq(t.text, n, breaker_names[k])) {
+			out->state = HSD_PRESENT;
+			out->value = (enum hsd_breaker)k;
+			return;
+		}
+	}
+}
+
 const char *hsd_state_name(enum hsd_state s)
 {
 	switch (s) {
@@ -455,6 +480,8 @@ const char *hsd_state_name(enum hsd_state s)
 		return "present";
 	case HSD_MALFORMED:
 		return "malformed";
+	case HSD_UNREADABLE:
+		return "unreadable";
 	}
 	return "malformed";
 }
@@ -469,6 +496,13 @@ const char *hsd_lockdown_name(enum hsd_lockdown_mode m)
 	if ((unsigned)m < 3u)
 		return lockdown_names[m];
 	return "none";
+}
+
+const char *hsd_breaker_name(enum hsd_breaker b)
+{
+	if ((unsigned)b < 2u)
+		return breaker_names[b];
+	return "closed";
 }
 
 struct out {
@@ -526,6 +560,17 @@ static void put_u32_field(struct out *o, const char *p,
 		put_u(o, key(k, sizeof(k), p, "value"), f->value);
 }
 
+static void put_breaker_field(struct out *o, const char *p,
+			      const struct hsd_breaker_field *f)
+{
+	char k[64];
+
+	put(o, key(k, sizeof(k), p, "state"), hsd_state_name(f->state));
+	put(o, key(k, sizeof(k), p, "trust"), hsd_trust_name(f->trust));
+	if (f->state == HSD_PRESENT)
+		put(o, key(k, sizeof(k), p, "value"), hsd_breaker_name(f->value));
+}
+
 static void put_reason(struct out *o, const char *p,
 		       const struct hsd_reason_field *f)
 {
@@ -556,8 +601,8 @@ int hsd_record_format(const struct hsd_record *r, char *buf, size_t cap)
 	put(&o, "case_switch.state", hsd_state_name(r->case_switch.state));
 	put(&o, "case_switch.trust", hsd_trust_name(r->case_switch.trust));
 	put_u(&o, "detector.version", HSD_FORMAT_VERSION);
-	put_u32_field(&o, "ele.circuit_breaker_state",
-		      &r->ele_circuit_breaker_state);
+	put_breaker_field(&o, "ele.circuit_breaker_state",
+			  &r->ele_circuit_breaker_state);
 	put_u32_field(&o, "ele.recovery_count", &r->ele_recovery_count);
 	put_u32_field(&o, "ele.timeout_count", &r->ele_timeout_count);
 	if (r->lockdown.state == HSD_PRESENT)
