@@ -231,7 +231,7 @@ check "unsharded: every test and the count" 0 "--- test/t01_test.sh" "--- test/z
 case $OUT in *check-script-tests-shard*) fail "unsharded: no trace block" "$OUT" ;; *) pass "unsharded: no trace block" ;; esac
 
 # This repository's own tests and weight table: a partition for 1 to 8 shards,
-# and the 6-shard plan's longest shard under 6 minutes.
+# and the 7-shard plan's (CI's Unit tests matrix) longest shard under 6 minutes.
 (cd "$ROOT" && printf '%s\n' test/*_test.sh) >"$work/repo-tests"
 mapfile -t repo <"$work/repo-tests"
 for n in 1 2 3 4 5 6 7 8; do
@@ -250,12 +250,12 @@ while read -r w key _; do
 	[ "$n" = 1 ] || stale="$stale $key ($n)"
 done <"$ROOT/test/shard-weights.txt"
 if [ -z "$stale" ]; then pass "repository weights: every key names one test"; else fail "repository weights: keys not naming one test:$stale"; fi
-bash "$ROOT/scripts/check-script-tests.sh" --plan 6 >/dev/null 2>"$work/repo-load"
+bash "$ROOT/scripts/check-script-tests.sh" --plan 7 >/dev/null 2>"$work/repo-load"
 longest=0
 while read -r _ _ _ secs _; do
 	if [ "$secs" -gt "$longest" ]; then longest=$secs; fi
 done <"$work/repo-load"
-if [ "$longest" -gt 0 ] && [ "$longest" -lt 360 ]; then pass "repository plan 6: longest shard ${longest} s"; else fail "repository plan 6: longest shard ${longest} s, not under 360" "$(cat "$work/repo-load")"; fi
+if [ "$longest" -gt 0 ] && [ "$longest" -lt 360 ]; then pass "repository plan 7: longest shard ${longest} s"; else fail "repository plan 7: longest shard ${longest} s, not under 360" "$(cat "$work/repo-load")"; fi
 
 if [ "$fails" -ne 0 ]; then
 	echo "check_script_tests_test: $fails failed"
