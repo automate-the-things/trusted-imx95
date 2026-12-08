@@ -23,7 +23,7 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The configuration is NXP's board file at the pinned imx-sm commit with patches 0001 to 0004 applied:
   [patch 0001](#m7-fault-delta-patch-0001), [patch 0002](#m7-grant-delta-patch-0002),
   [patch 0003](#secure-window-delta-patch-0003) and [patch 0004](#noc-fault-delta-patch-0004) below. The four deltas
-  are the approved configuration, by owner decision 1873, queue item 456 (Q1 under [Open questions](#open-questions)).
+  are the accepted configuration, plan 379's recommended answer (owner decision 1873, queue item 456; Q1 under [Open questions](#open-questions)).
 - Both [build routes](#build-routes-and-gates) apply the same four patches, and every build runs the gates below.
 - Nothing was run on a board: board steps B1 to B6 of [docs/plans/379.md](../plans/379.md) are not done.
 - `make integration-test-system-manager-config` checks this row end to end, offline: `make system-manager` on a fake
@@ -226,7 +226,7 @@ checked out it also checks the recipe BitBake selects ([recipe-pins.md](recipe-p
 
 ## M7 fault delta (patch 0001)
 
-> **Approved by owner decision 1873, queue item 456 (Q1 and Q3).** This section is the requirement and the acceptance
+> **Accepted: plan 379's recommended answer (owner decision 1873, queue item 456; Q1 and Q3).** This section is the requirement and the acceptance
 > criteria of
 > [`system-manager/patches/0001-m7-faults-fail-closed.patch`](../../system-manager/patches/0001-m7-faults-fail-closed.patch)
 > ([build.md](build.md), section 6).
@@ -258,7 +258,7 @@ change as well.
 
 ## M7 grant delta (patch 0002)
 
-> **Approved by owner decision 1873, queue item 456 (Q1).** This section is the requirement and the acceptance criteria of
+> **Accepted: plan 379's recommended answer (owner decision 1873, queue item 456; Q1).** This section is the requirement and the acceptance criteria of
 > [`system-manager/patches/0002-m7-no-test-grants.patch`](../../system-manager/patches/0002-m7-no-test-grants.patch).
 > It belongs to the same `system-manager-config` row as the fault reactions; it is not a separate change.
 
@@ -300,7 +300,7 @@ build's `test` key check then fails on the M7 block until that check changes as 
 
 ## Secure window delta (patch 0003)
 
-> **Approved by owner decision 1873, queue item 456 (Q1 and Q7).** This section is the requirement and the acceptance
+> **Accepted: plan 379's recommended answer (owner decision 1873, queue item 456; Q1 and Q7).** This section is the requirement and the acceptance
 > criteria of
 > [`system-manager/patches/0003-no-ddr-grant-over-secure-window.patch`](../../system-manager/patches/0003-no-ddr-grant-over-secure-window.patch)
 > ([build.md](build.md), section 7b).
@@ -331,7 +331,7 @@ design.
 
 ## NoC fault delta (patch 0004)
 
-> **Approved by owner decision 1873, queue item 456 (Q1 and Q3).** This section is the requirement and the acceptance
+> **Accepted: plan 379's recommended answer (owner decision 1873, queue item 456; Q1 and Q3).** This section is the requirement and the acceptance
 > criteria of
 > [`system-manager/patches/0004-noc-faults-sys-reset.patch`](../../system-manager/patches/0004-noc-faults-sys-reset.patch)
 > ([build.md](build.md), section 7d).
@@ -371,20 +371,21 @@ Drop 0004 and restore the two `sm.lock` digests. The three faults are then open 
 
 ## Open questions
 
-The questions of this row, Q1 to Q9 of [docs/plans/379.md](../plans/379.md), are decided. Each decision is the
-recommended answer.
+The questions of this row, Q1 to Q9 of [docs/plans/379.md](../plans/379.md), are answered: each answer
+is the plan's recommended answer, accepted as written (owner decision 1873, queue item 456: every recommendation of
+the board-row plans accepted as written).
 
-| Q | Question | Decision | Source |
+| Q | Question | Accepted answer | Source |
 |---|---|---|---|
-| Q1 | Are patches 0001 to 0004 the approved configuration? | Decided: yes. `sm.lock` no longer marks them provisional | owner decision 1873, queue item 456 |
-| Q2 | Which monitor mode does the product image take? | Decided: mode 0. `sm_monitor_mode=0` in `sm.lock`, the distro conf passes the same value to the recipe, and every build checks it ([monitor-check.md](monitor-check.md)). Mode 2 stays for development builds, which are never signed with the production key | owner decision 1873, queue item 456 |
-| Q3 | `sys_reset` or `sys_shutdown` for the M7 and NoC faults; the AP watchdog faults? | Decided: `sys_reset` for the M7 and NoC faults (patches 0001 and 0004), `lm_reset` of the AP LM for `WDOG3` and `WDOG4`, as patched | owner decision 1873, queue item 456 |
-| Q4 | How does the M7 take the network down on tamper? | Decided: shutdown of the AP LM through LMM, with a system shutdown as the fallback. No configuration change: the M7 holds `LMM_2 ALL` and `SYS ALL` | owner decision 1873, queue item 456 |
-| Q5 | How are the PHYs silenced? | Decided: no M7 grant on a PHY. A PHY reset or enable pin, when the board's design files name one, is a later change | owner decision 1873, queue item 456 |
-| Q6 | Which BSP baseline? | Decided: the pinned release, `lf-6.18.37-2.1.0` | owner decision 1873, queue item 456 |
-| Q7 | If board step B1 fails with patch 0003, what do ELE and V2X get? | Decided: only the ranges B1 shows they read, never the whole secure window; until then 0003 stays | owner decision 1873, queue item 456 |
-| Q8 | Does the M7 keep full rights on its own performance domain? | Decided: yes, as every build checks, until board step B3 shows what the firmware uses | owner decision 1873, queue item 456 |
-| Q9 | May the container with this configuration be written to the eMMC boot partition and signed with the production key? | Decided: only after board steps B1 to B4 pass from RAM, with a copy of the present boot partitions kept to restore, and approved per write. It is the `boot-container` row's step | owner decision 1873, queue item 456 |
+| Q1 | Are patches 0001 to 0004 the approved configuration? | Accepted: yes. `sm.lock` no longer marks them provisional | owner decision 1873, queue item 456 |
+| Q2 | Which monitor mode does the product image take? | Accepted: mode 0. Mode 2 stays for development builds, which are never signed with the production key. Then H1 of the plan: `sm_monitor_mode=0` in `sm.lock`, the distro conf passes the same value to the recipe, and every build checks it ([monitor-check.md](monitor-check.md)) | owner decision 1873, queue item 456 |
+| Q3 | `sys_reset` or `sys_shutdown` for the M7 and NoC faults; the AP watchdog faults? | Accepted: `sys_reset` for the M7 and NoC faults (patches 0001 and 0004), `lm_reset` of the AP LM for `WDOG3` and `WDOG4`, as patched | owner decision 1873, queue item 456 |
+| Q4 | How does the M7 take the network down on tamper? | Accepted: shutdown of the AP LM through LMM, with a system shutdown as the fallback. No configuration change: the M7 holds `LMM_2 ALL` and `SYS ALL` | owner decision 1873, queue item 456 |
+| Q5 | How are the PHYs silenced? | Accepted: no M7 grant on a PHY. A PHY reset or enable pin, when the board's design files name one, is H2 of the plan, still open | owner decision 1873, queue item 456 |
+| Q6 | Which BSP baseline? | Accepted: keep the pinned release, `lf-6.18.37-2.1.0`. Another one is H3 of the plan, still open | owner decision 1873, queue item 456 |
+| Q7 | If board step B1 fails with patch 0003, what do ELE and V2X get? | Accepted: only the ranges B1 shows they read, never the whole secure window; until then 0003 stays | owner decision 1873, queue item 456 |
+| Q8 | Does the M7 keep full rights on its own performance domain? | Accepted: yes, as every build checks, until board step B3 shows what the firmware uses | owner decision 1873, queue item 456 |
+| Q9 | May the container with this configuration be written to the eMMC boot partition and signed with the production key? | Accepted: only after board steps B1 to B4 pass from RAM, with a copy of the present boot partitions kept to restore, and approved per write. It is the `boot-container` row's step | owner decision 1873, queue item 456 |
 
 The board steps B1 to B6 ([docs/plans/379.md](../plans/379.md), "Board steps") are not done. Each loads a boot
 container into RAM by serial download and runs from RAM; none writes the eMMC, RPMB or a fuse, and the fuse words are
