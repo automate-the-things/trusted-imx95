@@ -36,7 +36,11 @@ pos() {
 	local rest=${run_block%%"$1"*}
 	if [ "$rest" = "$run_block" ]; then echo -1; else echo "${#rest}"; fi
 }
+# The needles below are literal Dockerfile, Makefile and ci.yml text: the
+# $ and ${...} in them must not expand.
+# shellcheck disable=SC2016 # literal Dockerfile text
 write=$(pos 'printf '\''Acquire::http::Proxy "%s";\n'\'' "$APT_PROXY" > /etc/apt/apt.conf.d/01proxy')
+# shellcheck disable=SC2016 # literal Dockerfile text
 guard=$(pos 'if [ -n "$APT_PROXY" ]; then')
 update=$(pos 'apt-get update')
 install=$(pos 'apt-get install')
@@ -46,6 +50,7 @@ ordered() { [ "$1" -ge 0 ] && [ "$2" -gt "$1" ]; }
 expect "Dockerfile: the apt RUN writes the proxy file only for a non-empty APT_PROXY" ordered "$guard" "$write"
 expect "Dockerfile: the proxy file is written before apt-get update" ordered "$write" "$update"
 expect "Dockerfile: the same RUN removes the proxy file after apt-get install" ordered "$install" "$remove"
+# shellcheck disable=SC2016 # literal Dockerfile text
 expect "Dockerfile: with a proxy the snapshot sources are http:// (Acquire::http::Proxy)" \
 	ordered "$(pos 'if [ -n "$APT_PROXY" ]; then scheme=http; fi')" "$(pos 'URIs: %s://snapshot.debian.org')"
 
@@ -53,6 +58,7 @@ expect "Dockerfile: with a proxy the snapshot sources are http:// (Acquire::http
 # passes the value given on the command line (and an empty one by default).
 sw_args=0
 while IFS= read -r line; do
+	# shellcheck disable=SC2016 # literal Makefile text
 	case $line in *'--build-arg "APT_PROXY=$(APT_PROXY)"'*) sw_args=$((sw_args + 1)) ;; esac
 done <"$ROOT/Makefile"
 expect "Makefile: both docker-build-sw docker build lines pass APT_PROXY" [ "$sw_args" = 2 ]
@@ -64,7 +70,8 @@ check "make -n docker-build-sw passes an empty APT_PROXY by default" 0 '--build-
 # ci.yml: every step that runs make docker-build-sw probes DEVCACHE_APT_PROXY
 # with a 5-second curl and passes it only then; no step echoes the value.
 ci=$ROOT/.github/workflows/ci.yml
-steps=0 good=0 step= echoes=0
+steps=0 good=0 step='' echoes=0
+# shellcheck disable=SC2016 # literal ci.yml text
 flush() {
 	case $step in *"make docker-build-sw"*) ;; *) return 0 ;; esac
 	steps=$((steps + 1))
