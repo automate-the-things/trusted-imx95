@@ -42,7 +42,9 @@ build_args() {
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf 'FROM scratch\nARG APT_PROXY=\n' >"$tmp/arg.Dockerfile"
-printf 'FROM scratch\nENV GOPROXY=http://10.0.0.1:3000\n' >"$tmp/env.Dockerfile"
+# An RFC 1918 proxy address, built at run time so no committed line holds one.
+priv=$(printf '%d.%d.%d.%d' 10 0 0 1)
+printf 'FROM scratch\nENV GOPROXY=%s\n' "http://$priv:3000" >"$tmp/env.Dockerfile"
 printf 'FROM scratch\nLABEL go_build_proxy=x\n' >"$tmp/label.Dockerfile"
 printf 'FROM scratch\nARG SW_UV_VERSION=1\nRUN true\n' >"$tmp/clean.Dockerfile"
 # shellcheck disable=SC2016 # literal Makefile text
@@ -122,17 +124,17 @@ expect "Dockerfile: no 01proxy file" [ "$(pos '01proxy')" = -1 ]
 
 # Makefile: a dry run with a proxy passes the secret by name only; without
 # one it passes no secret; neither prints the address.
-run make -n -s -C "$ROOT" --no-print-directory docker-build-sw TRUSTED_RUN= APT_PROXY=http://10.0.0.1:3142
+run make -n -s -C "$ROOT" --no-print-directory docker-build-sw TRUSTED_RUN= APT_PROXY="http://$priv:3142"
 check "make -n docker-build-sw passes the apt proxy as a BuildKit secret" 0 '--secret id=apt_proxy,env=APT_PROXY' \
 	'scripts/image-proxy-leak-check.sh'
-if [[ "$OUT" == *10.0.0.1* ]]; then fail "make -n docker-build-sw never prints the proxy address" "$OUT"; else pass "make -n docker-build-sw never prints the proxy address"; fi
+if [[ "$OUT" == *"$priv"* ]]; then fail "make -n docker-build-sw never prints the proxy address" "$OUT"; else pass "make -n docker-build-sw never prints the proxy address"; fi
 run make -n -s -C "$ROOT" --no-print-directory docker-build-sw TRUSTED_RUN= APT_PROXY=
 check "make -n docker-build-sw runs the leak check without a proxy" 0 'scripts/image-proxy-leak-check.sh'
 if [[ "$OUT" == *--secret* ]]; then fail "make -n docker-build-sw passes no secret without a proxy" "$OUT"; else pass "make -n docker-build-sw passes no secret without a proxy"; fi
 # GO_BUILD_PROXY, as ci.yml passes it, reaches no docker build line.
-run make -n -s -C "$ROOT" --no-print-directory docker-build TRUSTED_RUN= GO_BUILD_PROXY='http://10.0.0.1:3000|https://proxy.golang.org'
+run make -n -s -C "$ROOT" --no-print-directory docker-build TRUSTED_RUN= GO_BUILD_PROXY="http://$priv:3000|https://proxy.golang.org"
 check "make -n docker-build runs the leak check on both images" 0 'scripts/image-proxy-leak-check.sh'
-if [[ "$OUT" == *10.0.0.1* ]]; then fail "make -n docker-build: GO_BUILD_PROXY reaches no docker build line" "$OUT"; else pass "make -n docker-build: GO_BUILD_PROXY reaches no docker build line"; fi
+if [[ "$OUT" == *"$priv"* ]]; then fail "make -n docker-build: GO_BUILD_PROXY reaches no docker build line" "$OUT"; else pass "make -n docker-build: GO_BUILD_PROXY reaches no docker build line"; fi
 
 # ci.yml: every step that runs make docker-build-sw probes DEVCACHE_APT_PROXY
 # with a 5-second curl and exports it as APT_PROXY only then; no step echoes

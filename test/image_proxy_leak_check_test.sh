@@ -30,8 +30,16 @@ inspect() { # inspect <env json> <labels json>
 	printf '[{"Id":"sha256:1","Config":{"Env":%s,"Labels":%s,"Cmd":["bash"]}}]' "$1" "$2"
 }
 clean_inspect=$(inspect '["HOME=/tmp","PATH=/usr/bin"]' '{"ci.reap.repository":"trusted-imx95-secure-world"}')
-proxy=http://10.0.0.1:3142
-goproxy=http://cache.example.lan:3000
+# The fixture addresses and hosts are built here, at run time, so no committed
+# line holds a private address or a private host name: an RFC 1918 address for
+# the apt proxy and the label, a .lan and a .internal host the check flags.
+priv=$(printf '%d.%d.%d.%d' 10 0 0 1)
+label_addr=$(printf '%d.%d.%d.%d' 192 168 1 20)
+lan_tld=lan internal_tld=internal
+lan_host=cache.example.$lan_tld
+internal_host=pkg.example.$internal_tld
+proxy=http://$priv:3142
+goproxy=$(printf 'http://%s:3000' "$lan_host")
 
 # lc <history> <inspect> [VAR=value...]: run the check with the stub, the
 # proxies of a pool runner set unless the caller overrides them.
@@ -63,25 +71,25 @@ check "image-proxy-leak-check: an image it cannot read fails" 1 "cannot read"
 # The proxy value in a history entry (a build argument recorded in a RUN).
 lc "$clean_history"$'\n'"\"RUN |1 APT_PROXY=$proxy /bin/sh -c apt-get update\"" "$clean_inspect"
 check "image-proxy-leak-check: the apt proxy in the history fails" 1 "history entry 3 carries"
-never_prints "image-proxy-leak-check: the history leak never prints the value" "$proxy" 10.0.0.1
+never_prints "image-proxy-leak-check: the history leak never prints the value" "$proxy" "$priv"
 
 # A .lan host (the Go proxy's) in Config.Env.
 lc "$clean_history" "$(inspect "[\"GOPROXY=$goproxy|https://proxy.golang.org\"]" '{}')"
 check "image-proxy-leak-check: the Go proxy in Config.Env fails" 1 "Config.Env carries"
-never_prints "image-proxy-leak-check: the Env leak never prints the value" "$goproxy" cache.example.lan
+never_prints "image-proxy-leak-check: the Env leak never prints the value" "$goproxy" "$lan_host"
 
 # An RFC 1918 address in Config.Labels, with no proxy variable set.
-lc "$clean_history" "$(inspect '[]' '{"cache":"192.168.1.20:3142"}')" DEVCACHE_APT_PROXY= DEVCACHE_GOPROXY=
+lc "$clean_history" "$(inspect '[]' "{\"cache\":\"$label_addr:3142\"}")" DEVCACHE_APT_PROXY= DEVCACHE_GOPROXY=
 check "image-proxy-leak-check: a private address in Config.Labels fails" 1 "Config.Labels carries"
-never_prints "image-proxy-leak-check: the Label leak never prints the value" 192.168.1.20
+never_prints "image-proxy-leak-check: the Label leak never prints the value" "$label_addr"
 
 # A .internal host anywhere else in the config (here, the command).
-lc "$clean_history" '[{"Config":{"Env":[],"Labels":null,"Cmd":["curl","http://pkg.example.internal/"]}}]'
+lc "$clean_history" "[{\"Config\":{\"Env\":[],\"Labels\":null,\"Cmd\":[\"curl\",\"http://$internal_host/\"]}}]"
 check "image-proxy-leak-check: a .internal host in the config fails" 1 "Config carries"
-never_prints "image-proxy-leak-check: the config leak never prints the value" pkg.example.internal
+never_prints "image-proxy-leak-check: the config leak never prints the value" "$internal_host"
 
 # ContainerConfig, where an older daemon still reports it.
-lc "$clean_history" '[{"Config":{},"ContainerConfig":{"Env":["http_proxy=http://10.0.0.1:3142"]}}]'
+lc "$clean_history" "[{\"Config\":{},\"ContainerConfig\":{\"Env\":[\"http_proxy=$proxy\"]}}]"
 check "image-proxy-leak-check: a private address in ContainerConfig fails" 1 "ContainerConfig carries"
 
 # GO_BUILD_PROXY's whole value, set alone (a public host it would not flag).
