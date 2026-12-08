@@ -58,6 +58,11 @@ IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
 # which systemd loads at boot; measurement only (issue #284's ima.md).
 # MISSING: not in build.md; ima.md records the policy and its reasons.
 IMAGE_INSTALL:append = " trusted-imx95-ima-policy"
+# SPEC row ftpm, issue #378, plan slice 6: the first-boot fTPM endorsement key
+# (RSA 2048 at 0x81010001, owner question 3 decided by owner ruling 1873). The
+# package RDEPENDS on tpm2-tools, which the owner approved for this image.
+# MISSING: not in build.md; docs/ftpm/README.md, "EK lifecycle", records it.
+IMAGE_INSTALL:append = " trusted-imx95-ftpm-ek"
 # The wks (WKS_FILE above, platform-image/files/wic/trusted-imx95.wks.in):
 # its fixed identifiers keep the wic image reproducible (#160), and its
 # tee-data partition holds /data. MISSING: the partition
