@@ -252,6 +252,9 @@ same files. Every other wic region is unchanged.
    an hour of service are recorded.
 7. No file is refused: an edited copy of a binary on a tmpfs (RAM) still runs
    (measurement only).
+8. The fuse words read at the boot loader prompt before the run equal those
+   read after it (owner decision 1873, queue item 457: fuse words are read
+   before and after each run). The reads are read-only; no step writes a fuse.
 
 ## Checking a capture
 
@@ -278,6 +281,7 @@ environment. The capture directory holds these files:
 | `count`, `violations` | securityfs `ima/runtime_measurements_count`, `ima/violations` | 4, 6 |
 | `uptime`, `boot-time` | `/proc/uptime`; the output of `systemd-analyze time` | 6 |
 | `edited-run` | lines `path=`, `sha256=` and `status=` of the edited program | 7 |
+| `fuses-before.txt`, `fuses-after.txt` | the fuse words read at the boot loader prompt before the run and after it, copied in by the operator | 8 |
 
 It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
 
@@ -298,6 +302,14 @@ It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
    recorded values.
 7. `edited-run` has status 0, and the ASCII list holds its path with its
    sha256.
+8. `fuses-before.txt` and `fuses-after.txt` both parse, and then hold the same
+   words. Each file may start with comment lines beginning `#`; every other
+   line is `word <n>: 0x<8 hex digits>`, lowercase hex, with `<n>` counting 0,
+   1, 2, ... in order and at least one word. Any other line makes the item
+   `UNKNOWN`, naming the file and line number, even when both files hold the
+   same text. A different word count, or a word that differs, is `FAIL`
+   naming the first differing word index. No message prints a fuse value or
+   the text of a refused line.
 
 A file that is missing, empty or does not parse makes its item `UNKNOWN`,
 never `PASS`. The exit status is 0 only when every item passes, 1 otherwise,
@@ -317,6 +329,22 @@ ssh runs, when empty, starting with `-` or holding white space.
 `IMA_TARGET_SSH_OPTS` adds ssh options (for example `-i <key> -p <port>`).
 `IMA_CAPTURE` must be new or empty, so a capture is never mixed with an older
 one. Then judge it with `make ima-capture-check`.
+
+The fuse words of item 8 are read by a person at the boot loader prompt, not
+by this script, and only with the boot loader's read-only fuse read command
+(owner decision 1873, queue item 457):
+
+1. Before the image under test boots, read the fuse words at the boot loader
+   prompt and save them as `fuses-before.txt`, one line per word in the form
+   of item 8 of [Checking a capture](#checking-a-capture).
+2. Boot the image and run `make ima-capture`.
+3. After the capture, reboot to the boot loader prompt, read the same words in
+   the same order and save them as `fuses-after.txt`.
+4. Copy both files into the capture directory (`make ima-capture` takes a new
+   directory, so this comes after it), then run `make ima-capture-check`.
+
+This document names no fuse bank or word: the same words are read both times
+and are chosen by the operator. No step writes a fuse.
 
 Each file is one ssh call running POSIX `sh -s` fed on standard input (the
 image has no bash). The board side only reads: `gzip -dc /proc/config.gz`,
