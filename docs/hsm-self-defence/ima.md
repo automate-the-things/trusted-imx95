@@ -108,9 +108,14 @@ What follows, also from source:
 | (c) Change the TA flag to `TA_FLAG_DEVICE_ENUM` | probe-time enumeration | Not viable: the fTPM's storage needs tee-supplicant, which is not running at probe. |
 | (d) Userspace replay | a service extends a PCR from the list once `/dev/tpmrm0` exists | Weak: userspace becomes the anchor, and entries after the replay still are not extended unless it keeps polling. |
 
-Choice for this slice: none of them. The gap is recorded and IMA ships as a log
-only. (a) is the only option without a local kernel change, and it waits on the owner's RPMB decision; (b) is the follow-up if the log has to be anchored on
-development boards.
+TPM anchor of the list, accepted (owner decision 1873, queue item 456: every
+recommendation of the board-row plans accepted as written): development boards
+stay in TPM-bypass, so the list is a log only, checked against the built image
+(see [Checking the list against the built image](#checking-the-list-against-the-built-image)),
+and issue #284 closes on that. Option (a) is decided together with the RPMB key
+for production boards. If an anchored log is wanted on development boards
+first, option (b) becomes its own issue, since it changes no hardware. None of
+the options is taken in this image: IMA ships as a log only.
 
 ## How a verifier reads the list
 
@@ -209,7 +214,11 @@ digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 - Measurement only: a changed file is recorded, then runs anyway.
 - Writable partitions are not measured, nor are files read before the policy
   is loaded (the kernel's default policy is empty, so the earliest userspace,
-  up to systemd's IMA setup, is not in the list).
+  up to systemd's IMA setup, is not in the list). Files read before the policy
+  loads, accepted (owner decision 1873, queue item 456: every recommendation of
+  the board-row plans accepted as written): the gap is accepted and kept
+  documented. A built-in policy from the kernel command line to cover them is
+  not taken ([plan 284](../plans/284.md#options-not-taken)).
 - Files read again after a change on the same inode are measured again only
   when IMA sees the change; on the read-only root that does not arise.
 

@@ -64,6 +64,8 @@ need docs/ftpm/README.md "The SPEC.md row this file details was approved by the 
 need docs/ftpm/build.md "The owner has since accepted the EULA (2026-11-24, #14,"
 need docs/hsm-self-defence/a55-self-defence-design.md "These are the owner's to answer. All provisional; none is answered here."
 need docs/hsm-self-defence/a55-tamper-response-design.md "is for the owner to approve;"
+need docs/hsm-self-defence/ima.md "TPM anchor of the list, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): development boards stay in TPM-bypass"
+need docs/hsm-self-defence/ima.md "Files read before the policy loads, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): the gap is accepted and kept documented."
 need docs/oem-key-provisioning/architecture.md "**Station only (the owner's decision):**"
 need docs/oem-key-provisioning/record-format.md "Owner question (proposed, pending owner approval):"
 need docs/platform-image/build.md "Every setting below is a provisional default, pending the owner's answer on #14."
