@@ -46,7 +46,7 @@ static int tr_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ac
 	return rc;
 }
 
-const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del };
+const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, NULL, NULL };
 
 void ele_trace_wrap(struct ele_trace_rec *t, const struct ele_ops *inner, void *inner_ctx)
 {

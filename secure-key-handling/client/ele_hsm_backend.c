@@ -236,7 +236,7 @@ static int hsm_del(void *p, uint32_t flags, uint32_t key_id, struct ele_ack *ack
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del };
+const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, NULL, NULL };
 
 /* The service step of the child: open the service, run the one operation,
  * close the service. res->status stays -1 unless the answer is valid. */
