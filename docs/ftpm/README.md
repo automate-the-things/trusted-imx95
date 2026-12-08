@@ -209,11 +209,11 @@ web-console build and the barrier re-init. The boot media does not change.
    `optee_os`; which revision; and whether the BSP's OP-TEE 4.10 builds it unchanged. Proposed and built
    ([secure-world/build.md](../secure-world/build.md#the-pins)): `optee_ftpm` 4.10.0, which the BSP's OP-TEE 4.10 builds
    unchanged; OP-TEE 4.10 carries no fTPM of its own.
-3. **EK template. Decided by the owner (ruling 1873).** The RSA 2048 default template of the TCG EK Credential
+3. **EK template. Decided by the owner.** The RSA 2048 default template of the TCG EK Credential
    Profile, persistent at 0x81010001 (`TRUSTED_IMX95_FTPM_EK_ALG` `rsa2048`, `TRUSTED_IMX95_FTPM_EK_HANDLE`
    0x81010001, the defaults of `trusted-imx95-ftpm-ek_1.0.bb`), with empty endorsement authorisation at creation;
    hierarchy authorisations are go-xkms provisioning's. go-xkms endorse-01 takes an EK of either algorithm, so the
-   ECC P-256 exception does not apply. tpm2-tools is in the production image (the same ruling).
+   ECC P-256 exception does not apply. tpm2-tools is in the production image (also decided by the owner).
 4. **Re-provisioning.** What clears the TPM (`TPM2_Clear`, a secure-storage wipe, a full-image flash under REE FS),
    who may do it, and what happens to the issued EK certificate: revoked, or reissued through endorse-01.
 5. **Image scope for the redeploy.** The full image, or only `flash.bin`, `tee.bin` and the kernel. The boot media

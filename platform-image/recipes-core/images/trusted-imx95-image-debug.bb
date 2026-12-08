@@ -23,7 +23,9 @@ IMAGE_INSTALL:append = " bash gdb strace imx-test"
 
 # SPEC row ftpm, issue #378 (provisional; the fTPM design,
 # docs/ftpm/build.md): tpm2-tools to talk to /dev/tpmrm0 during
-# bring-up. Debug image only; the production image does not carry it.
+# bring-up. The production image already carries tpm2-tools through
+# trusted-imx95-ftpm-ek, which needs it; the debug image also names it
+# directly for bring-up.
 IMAGE_INSTALL:append = " tpm2-tools"
 
 # By the owner's decision the fTPM NV is in RPMB on production devices only (docs/ftpm/README.md). This
