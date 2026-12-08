@@ -144,6 +144,14 @@ for mut in muts:
         elif arg == "keys":
             f("etc/ssh/sshd_config", b"PermitRootLogin prohibit-password\n"
               b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n")
+        elif arg in ("keys-ro", "keys-ro-pw"):
+            # The debug image: key-only settings first in sshd_config and in
+            # sshd_config_readonly (read on a read-only root).
+            keys = (b"PermitRootLogin prohibit-password\n"
+                    b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n")
+            f("etc/ssh/sshd_config", keys + b"UsePAM yes\n")
+            f("etc/ssh/sshd_config_readonly",
+              (b"PasswordAuthentication yes\n" if arg == "keys-ro-pw" else keys) + b"UsePAM yes\n")
         elif arg == "include":
             d("etc/ssh/sshd_config.d")
             f("etc/ssh/sshd_config.d/10-local.conf", b"PasswordAuthentication no\n")
@@ -547,6 +555,19 @@ check "sshd on OpenSSH's defaults allows passwords and fails" 1 \
 mk sshd-keys.tar sshd=keys
 audit --tar "$TMP_ROOT/sshd-keys.tar" --profile debug
 check "sshd with keys only passes, present as INFO" 0 "INFO sshd: /usr/sbin/sshd present" "PASS sshd: sshd accepts no password"
+# The production image installs no ssh server: any sshd fails there, a
+# key-only one included (the debug image's server is key-only).
+audit --tar "$TMP_ROOT/sshd-keys.tar"
+check "production: a key-only sshd fails" 1 \
+	"FAIL sshd: /usr/sbin/sshd present: the production image installs no ssh server"
+mk sshd-ro.tar sshd=keys-ro
+audit --tar "$TMP_ROOT/sshd-ro.tar" --profile debug
+check "debug: key-only sshd_config and sshd_config_readonly pass" 0 \
+	"KbdInteractiveAuthentication no, UsePAM yes (/etc/ssh/sshd_config_readonly)" "PASS sshd: sshd accepts no password"
+mk sshd-ro-pw.tar sshd=keys-ro-pw
+audit --tar "$TMP_ROOT/sshd-ro-pw.tar" --profile debug
+check "debug: a password in sshd_config_readonly fails" 1 \
+	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted (/etc/ssh/sshd_config_readonly)"
 mk sshd-include.tar sshd=include
 audit --tar "$TMP_ROOT/sshd-include.tar" --profile debug
 check "an Include read first wins over a later line of sshd_config" 0 "PasswordAuthentication no" "PASS sshd:"

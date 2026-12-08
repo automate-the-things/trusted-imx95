@@ -40,7 +40,7 @@ IMAGE_INSTALL:append = " openssh-sshd trusted-imx95-debug-ssh-key"
 # sshd_config, and sshd_config_readonly, the one sshd reads on this read-only
 # root (OE-core's read_only_rootfs_hook points /etc/default/ssh at it). sshd
 # takes the first value of a keyword, so no later line changes them. Without
-# sshd_config the build stops.
+# sshd_config the build stops (docs/platform-image/build.md).
 ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_sshd_key_only"
 trusted_imx95_sshd_key_only () {
 	cfg=${IMAGE_ROOTFS}${sysconfdir}/ssh/sshd_config
