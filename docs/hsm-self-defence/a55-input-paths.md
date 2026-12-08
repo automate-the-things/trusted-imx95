@@ -196,17 +196,17 @@ Status: **confirmed from source**
 
 ## What changes in the reader
 
-These are the default paths the facts support replacing. Only the case-open switch's
-has been replaced (plan 26 slice 11); the others are unchanged. Plan 26 slice 10 made the one
-format change below: the parser takes `circuit_breaker_state` as the word `open` or
-`closed` and records it as that word (record format version 3); any other text, a number
-included, is `malformed`.
+These are the default paths the facts support replacing. The reader uses the
+replacement for the case-open switch only; the others are the defaults as written. One
+format follows from these facts: the parser takes `circuit_breaker_state` as the word
+`open` or `closed` and records it as that word (record format version 3 and later); any
+other text, a number included, is `malformed`.
 
 - ELE counters: the placeholder directory can be replaced by
   `sys/bus/platform/devices/secure-enclave-0/ele_stats/<counter>`, once the board
   check shows that node name. The documented decimal format holds for the two counts
   and not for `circuit_breaker_state`, which is the word `open` or `closed`; the parser
-  takes the word (done, slice 10). Still not checked on a board.
+  takes the word. Still not checked on a board.
 - Watchdog boot status: the default path stays valid, but it always reads 0, so it
   adds no signal on this driver.
 - Lockdown: the default path stays as written; the file does not exist until a
