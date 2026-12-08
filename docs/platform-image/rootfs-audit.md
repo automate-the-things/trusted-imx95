@@ -98,7 +98,7 @@ sets `NoNewPrivileges=yes` and `RestrictSUIDSGID=yes`, so no such program could
 raise xkmsd's privileges. The image has no interactive login for any user but
 root, and root needs no setuid bit.
 
-The rule (owner decision, 2026-12-08): a setuid or setgid file the boot does not
+The rule (owner decision 1873, queue item 463): a setuid or setgid file the boot does not
 need leaves the image; the rest is allowed one by one in `SETUID_ALLOW`, each
 with its reason. The two real builds carried seven such files
 ([real-build-checks.md](real-build-checks.md#findings), finding 1). The boot
@@ -113,13 +113,13 @@ step runs on the debug image, which carried the same seven files.
 
 | Path | Decision | Reason | Source |
 |---|---|---|---|
-| `/usr/bin/busybox.suid` | bits cleared | holds BusyBox's setuid applets (`su`, `passwd` and the like), which serve a non-root user; the image has none that logs in, and the boot runs no applet of it | owner decision, 2026-12-08 |
-| `/usr/bin/mount.util-linux` | bits cleared | the setuid bit lets a non-root user mount an fstab entry marked `user`; systemd mounts every file system of the boot as root | owner decision, 2026-12-08 |
-| `/usr/bin/umount.util-linux` | bits cleared | the same, for unmounting; systemd unmounts as root | owner decision, 2026-12-08 |
-| `/usr/bin/newgrp.shadow` | bits cleared | changes a login session's group; no service of the boot calls it, and there is no non-root login | owner decision, 2026-12-08 |
-| `/usr/bin/su.shadow` | bits cleared | switches user from a non-root login; no service of the boot calls it, and there is no non-root login | owner decision, 2026-12-08 |
-| `/usr/libexec/dbus-daemon-launch-helper` (group 999) | bits cleared | lets the system bus start, as root, a bus-activated service whose activation file names no systemd unit (`SystemdService=`); the boot starts its services (tee-supplicant, xkmsd) through systemd, not through the bus. A service activated through the helper fails to start instead, which a boot log of this image would show | owner decision, 2026-12-08 |
-| `/usr/sbin/unix_chkpwd` | bits cleared | lets a non-root program check its user's password against `/etc/shadow` through PAM; root reads `/etc/shadow` itself, and no non-root program of the boot checks a password | owner decision, 2026-12-08 |
+| `/usr/bin/busybox.suid` | bits cleared | holds BusyBox's setuid applets (`su`, `passwd` and the like), which serve a non-root user; the image has none that logs in, and the boot runs no applet of it | owner decision 1873, queue item 463 |
+| `/usr/bin/mount.util-linux` | bits cleared | the setuid bit lets a non-root user mount an fstab entry marked `user`; systemd mounts every file system of the boot as root | owner decision 1873, queue item 463 |
+| `/usr/bin/umount.util-linux` | bits cleared | the same, for unmounting; systemd unmounts as root | owner decision 1873, queue item 463 |
+| `/usr/bin/newgrp.shadow` | bits cleared | changes a login session's group; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/bin/su.shadow` | bits cleared | switches user from a non-root login; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/libexec/dbus-daemon-launch-helper` (group 999) | bits cleared | lets the system bus start, as root, a bus-activated service whose activation file names no systemd unit (`SystemdService=`); the boot starts its services (tee-supplicant, xkmsd) through systemd, not through the bus. A service activated through the helper fails to start instead, which a boot log of this image would show | owner decision 1873, queue item 463 |
+| `/usr/sbin/unix_chkpwd` | bits cleared | lets a non-root program check its user's password against `/etc/shadow` through PAM; root reads `/etc/shadow` itself, and no non-root program of the boot checks a password | owner decision 1873, queue item 463 |
 
 A setuid or setgid file a later build adds FAILs check a until it is removed or
 given an entry with its reason. The recipe step is tested in
