@@ -261,8 +261,8 @@ wrapper_opts() {
 		for p in "${arr[@]}"; do
 			p=${p// /}
 			case "$body" in
-			*'i=$((i + 2))'*) echo "$p value" ;;
-			*'i=$((i + 1))'*) if [[ "$p" == *=\* ]]; then echo "${p%=\*} eq"; else echo "$p flag"; fi ;;
+			*"i=\$((i + 2))"*) echo "$p value" ;;
+			*"i=\$((i + 1))"*) if [[ "$p" == *=\* ]]; then echo "${p%=\*} eq"; else echo "$p flag"; fi ;;
 			esac
 		done
 		pats=""
