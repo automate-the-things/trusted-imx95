@@ -100,7 +100,7 @@ int hsd_read_inputs(const struct hsd_reader_config *cfg, struct hsd_inputs *out,
 		size_t bound;
 		struct hsd_text *text;
 	} in[HSD_IN_COUNT];
-	int rootfd, count = 0;
+	int rootfd, count = 0, fault = 0;
 	size_t i;
 
 	in[HSD_IN_KERNEL_LOG].path = cfg->kernel_log;
@@ -151,9 +151,43 @@ int hsd_read_inputs(const struct hsd_reader_config *cfg, struct hsd_inputs *out,
 					  in[i].bound, in[i].text);
 		if (buf->status[i] == HSD_READ_OK)
 			count++;
+		else if (hsd_read_status_fault(buf->status[i]))
+			fault = 1;
 	}
 	close(rootfd);
-	return count;
+	return fault ? -1 : count;
+}
+
+int hsd_read_status_fault(enum hsd_read_status s)
+{
+	return s != HSD_READ_OK && s != HSD_READ_MISSING;
+}
+
+void hsd_reader_mark_faults(const struct hsd_reader_buffers *buf,
+			    struct hsd_record *r)
+{
+	const enum hsd_read_status *s = buf->status;
+
+	if (hsd_read_status_fault(s[HSD_IN_KERNEL_LOG])) {
+		r->sm_sys_boot.state = HSD_UNREADABLE;
+		r->sm_sys_shutdown.state = HSD_UNREADABLE;
+		r->sm_lm_boot.state = HSD_UNREADABLE;
+		r->sm_lm_shutdown.state = HSD_UNREADABLE;
+	}
+	if (hsd_read_status_fault(s[HSD_IN_WATCHDOG_BOOTSTATUS]))
+		r->watchdog_bootstatus.state = HSD_UNREADABLE;
+	if (hsd_read_status_fault(s[HSD_IN_ELE_TIMEOUT_COUNT]))
+		r->ele_timeout_count.state = HSD_UNREADABLE;
+	if (hsd_read_status_fault(s[HSD_IN_ELE_RECOVERY_COUNT]))
+		r->ele_recovery_count.state = HSD_UNREADABLE;
+	if (hsd_read_status_fault(s[HSD_IN_ELE_CIRCUIT_BREAKER_STATE]))
+		r->ele_circuit_breaker_state.state = HSD_UNREADABLE;
+	if (hsd_read_status_fault(s[HSD_IN_DMSETUP_STATUS]))
+		r->verity.state = HSD_UNREADABLE;
+	if (hsd_read_status_fault(s[HSD_IN_LOCKDOWN]))
+		r->lockdown.state = HSD_UNREADABLE;
+	if (hsd_read_status_fault(s[HSD_IN_CASE_SWITCH]))
+		r->case_switch.state = HSD_UNREADABLE;
 }
 
 const char *hsd_read_status_name(enum hsd_read_status s)

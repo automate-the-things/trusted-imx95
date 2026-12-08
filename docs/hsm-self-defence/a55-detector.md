@@ -22,7 +22,8 @@ rung of the design's response ladder is open, and is the owner's decision (desig
 ## What the detector is, and what it is not
 
 - The detector is a portable C99 library with no device access: the caller passes in the
-  text it read for each input (or nothing, for an input it could not read). No
+  text it read for each input (or nothing, for an input it does not have; the reader
+  then marks a fault `unreadable`, see [The reader](#the-reader)). No
   allocation, bounded buffers, ASCII only, no `<ctype.h>` and no `strtol`, so nothing
   depends on the locale.
 - The reader (see [The reader](#the-reader)) reads each input's file under a root
@@ -31,9 +32,11 @@ rung of the design's response ladder is open, and is the owner's decision (desig
 - The command runs the reader and the detector once and writes the record to one local
   file with one summary line on stderr: rung 1 of the design's response ladder ("log
   only"). The collector writes the two snapshot files the reader reads.
-- Not here yet: a daemon, the systemd unit and the platform-image recipe that run
-  the collector and the command at boot (see [Open items](#open-items)), and any channel to the M7 or
-  go-xkms (design question 5 is open). There is no Makefile target yet; build files may
+- An opt-in platform-image recipe and a boot unit run the collector and the command once
+  at boot (see [The image recipe](#the-image-recipe)); no image installs them by default.
+- Not here yet: a daemon, and any channel to the M7 or go-xkms (design question 5 is
+  open). No Makefile target builds it into an image (the capture targets of
+  [Capturing a board](#capturing-a-board) build it on the host only); build files may
   name the detector's and the reader's sources but no other `hsm-self-defence` source
   (`make hsm-self-defence-check`).
 - The M7-facing tamper-event parser and quarantine state machine in the same directory
@@ -48,6 +51,16 @@ Every field has a state:
 - `present`: the text matches the grammar below; the values are recorded.
 - `malformed`: text was given but does not match the grammar. Nothing is guessed: a
   malformed field carries no value.
+- `unreadable`: the reader could not read the input (a fault, see
+  [The reader](#the-reader)); the field carries no value. Set by the reader's
+  `hsd_reader_mark_faults`, never by the parsers.
+
+One rule holds at every layer: an input is absent only when an explicit existence test
+says so (`ENOENT` or `ENOTDIR` from the reader's open, `test -e`, `test -d` or
+`command -v` on the board); any other failure to read it is a fault and a `FAIL`. The
+capture script records it as `fault`, the collector exits 1 and so fails the boot unit,
+the reader marks it `unreadable` and the command exits 3, and the capture check prints a
+`FAIL` line. A fault is never read as absent.
 
 Every field carries the trust level of its row in the design's inputs table:
 
@@ -159,10 +172,13 @@ Rules:
   a FIFO from stalling the open).
 - At most the input's bound + 1 bytes are read, so a file over the bound reaches the
   detector over the bound and is malformed, never silently truncated.
-- A missing, refused or unreadable file is absent, not an error; the per-input status
-  says why (`ok`, `missing`, `unreadable`, `symlink`, `not-regular`, `bad-path`,
-  `no-root`). The return value is the number of inputs read, or -1 when the root cannot
-  be opened (every input absent).
+- Only a missing file is absent: the open failing with `ENOENT` or `ENOTDIR` is the
+  existence test. Every other failure is a fault, never absent: `unreadable` (an open,
+  `fstat` or read error, `EIO` included), `symlink`, `not-regular`, `bad-path` and
+  `no-root`. The per-input status says which (`ok`, `missing`, or one of these). The
+  return value is the number of inputs read when no input is a fault, else -1 (the root
+  not opened included). `hsd_reader_mark_faults` then sets the faulted input's fields
+  to `unreadable` in the record, and the command exits 3.
 - No exec, no allocation, no writes. POSIX C99 (`_POSIX_C_SOURCE 200809L`).
 
 `test/hsd_a55_reader_test.sh` builds a fake root tree in a temp dir and covers every
@@ -170,8 +186,10 @@ input present (fake tree to reader to detector to the golden record below), miss
 unreadable (mode 000; skipped, with a message, when run as root), overlong, malformed, a
 symlink, `..` and absolute paths, a directory and a FIFO, and the case switch at `0`,
 `1`, `2` and empty, and read by the default configuration from
-`run/hsd-a55/case-switch`. Two mutants of `reader.c`, one without `O_NOFOLLOW` and one reading
-only the bound, must fail it.
+`run/hsd-a55/case-switch`. For every input and every fault status it checks that the
+record marks exactly that input's fields `unreadable`, and that `missing` stays `absent`.
+Two mutants of `reader.c`, one without `O_NOFOLLOW` and one reading only the bound, must
+fail it.
 
 ## The command and the collector
 
@@ -203,13 +221,13 @@ Exit codes:
 | 0 | record written |
 | 1 | usage error; nothing written |
 | 2 | record not written: a write step failed (if only the final directory `fsync` failed, the new record is in place but may not survive a power loss) |
-| 3 | record written, but the root could not be opened: every input is absent |
+| 3 | record written, but an input was a fault (any reader status but `ok` and `missing`, the root not opened included): its fields are `unreadable` |
 
 One line on stderr (the journal's view, rung 1) gives the record format version, the
-count of `present`, `absent` and `malformed` fields, each input's reader status and
-whether the record was written, for example:
+count of `present`, `absent`, `malformed` and `unreadable` fields, each input's reader
+status and whether the record was written, for example:
 
-    hsd-a55-detect: version=3 present=10 absent=1 malformed=0 kernel-log=ok ... case-switch=ok record=written
+    hsd-a55-detect: version=4 present=10 absent=1 malformed=0 unreadable=0 kernel-log=ok ... case-switch=ok record=written
 
 No input text is echoed: it can be long and attacker-shaped. A usage error prints a
 usage line instead.
@@ -227,18 +245,36 @@ GPIO line named `case-open` to `case-switch`.
   and dropped, so it is not cut off by a closed pipe.
 - Each snapshot is written to a temp file in OUTDIR and moved into place; a symlink at
   the name is replaced, not followed.
-- When a command is missing or fails, its old snapshot is removed (a stale snapshot must
-  read as absent, not as current), the other inputs are still collected, and the script
-  exits 1. Otherwise it exits 0. Commands come from `PATH`.
+- Absent and could not read are kept apart. Only an explicit existence test says not
+  available (`command -v` for `dmsetup` and `gpioget`, below). Could not read is a fault:
+  a missing or failing `dmesg`, a failing `dmsetup`, or either printing nothing (output
+  was due). A fault removes the old snapshot (a stale snapshot must read as absent, not
+  as current), prints `detector-collect: <name> not collected (<why>); old snapshot
+  removed` on stderr, collects the other inputs and makes the script exit 1. The
+  collector reads no sysfs file itself; the reader does. Exit 0 when no input is a fault,
+  1 when one is, 2 when OUTDIR is refused. Commands come from `PATH`.
+- No `dmsetup` on `PATH` is not available, like the case switch below: no `dmsetup-status`
+  file (the old one removed), one line `dmsetup-status: not available (no dmsetup)` on
+  stderr, and the exit code is not changed.
 - The case-open level is read with `gpioget --numeric --strict --by-name case-open`
   (libgpiod 2; the pinned meta-openembedded carries libgpiod 1.6.5 and 2.2.4, and BitBake
   takes the newer unless a preferred version says otherwise). The line is found by its
   name (`--strict`: a name that is not unique is refused), requested as an input for the
   read only (no `--as-is`, no bias, nothing written to the line), and printed as `0` or
   `1`, the raw level (no `--active-low`). `case-switch` is written only when `gpioget`
-  succeeds and prints exactly `0` or `1` and a newline; on any other answer (a failure,
-  no `gpioget`, no such line, any other text) no file is written and the old one is
-  removed, so the reader reads the input as absent.
+  succeeds and prints exactly `0` or `1` and a newline; on any other answer no file is
+  written and the old one is removed, so the reader reads the input as absent. Only two
+  answers are not available, not a collector fault: no `gpioget` on `PATH`, and
+  `gpioget`'s own answer for an unknown line name (no overlay: libgpiod 2's tools exit 1
+  with nothing on stdout and the one stderr line `gpioget: cannot find line 'case-open'`).
+  For these the collector prints one line `case-switch: not available (<reason>)` on
+  stderr, collects every other input and does not change its exit code, so a board
+  without the overlay or `gpioget` still exits 0. Every other answer is a failed read, a
+  fault: another exit status, another or a longer message, or a success without exactly
+  `0` or `1`. The collector prints the drop line
+  (`case-switch not collected (gpioget read failed, ...)`) and exits 1. An answer it does
+  not recognise is a fault, so a failed read of a tamper input never passes as not
+  available.
 - The same holds when writing the temp file fails (a full `/run`, say): the status of both
   pipe stages, the command and the write, is checked, and a partial temp file is removed,
   never moved into place.
@@ -249,12 +285,19 @@ covers every input present (the golden record below), an `open` breaker recorded
 word and a numeric breaker state recorded as `malformed` with no value, `--set` for the ELE counters and
 the case switch, the case switch's old placeholder path not read,
 each refused `--set` form, a missing out directory, a symlink and a directory at the out
-path, no temp file left, an unopenable root (exit 3, all absent), mode 0640 and a stderr
-line without input text; two mutants (writing in place through the out path, leaving the
-temp file on failure) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg`,
+path, no temp file left, an unopenable root (exit 3, every field `unreadable`), a
+symlink, a directory and an unopenable name at one input (exit 3, that field
+`unreadable`), a missing input (exit 0, `absent`), mode 0640 and a stderr line without
+input text; three mutants (writing in place through the out path, leaving the temp file
+on failure, not marking faults) must fail it. `test/hsd_a55_collect_test.sh` stubs `dmesg`,
 `dmsetup` and `gpioget` on `PATH`, runs the collector through `sh` and covers the
-snapshots written, overlong output, a failing or missing command, the case-open level
-`0` and `1` written and no `case-switch` file on any other `gpioget` answer, a snapshot write that fails part way
+snapshots written, overlong output, a failing command, a missing `dmesg` or an empty
+`dmesg` or `dmsetup` answer (exit 1, the drop line, the old snapshot removed), no
+`dmsetup` (exit 0, the not-available line, no `dmsetup-status` file), the case-open level
+`0` and `1` written, no `gpioget` and an unknown line name (exit 0, the not-available
+line, no `case-switch` file), every other `gpioget` answer (another exit status or
+message, a success without a clean level: exit 1, the drop line, the old `case-switch`
+removed), a snapshot write that fails part way
 (nothing moved into place; a mutant that ignores the write's status must fail it), OUTDIR
 a symlink or missing, and the collector feeding the command end to end.
 
@@ -269,13 +312,13 @@ bytes; a smaller buffer gets an empty string and `-1`, never a cut record.
 | Key | Value |
 |-----|-------|
 | `case_switch.level` | `0` or `1`: the raw line level of the case-open switch, not "open" or "closed" |
-| `detector.version` | `3` (version 1 had no `case_switch.*` keys; version 2 printed `ele.circuit_breaker_state.value` as a decimal) |
+| `detector.version` | `4` (version 1 had no `case_switch.*` keys; version 2 printed `ele.circuit_breaker_state.value` as a decimal; version 3 had no `unreadable` state and wrote a reader fault as `absent`) |
 | `ele.<counter>.state`, `ele.<counter>.trust`, `ele.<counter>.value` | per counter: `circuit_breaker_state` (value `open` or `closed`), `recovery_count` and `timeout_count` (value decimal) |
 | `lockdown.mode` | `none`, `integrity` or `confidentiality` |
 | `sm.<slot>.errid`, `sm.<slot>.origin`, `sm.<slot>.reason` | per slot: `lm_boot`, `lm_shutdown`, `sys_boot`, `sys_shutdown` |
 | `verity.corrupted`, `verity.targets` | counts of verity targets with `C`, and of all verity targets |
 | `watchdog.bootstatus` | the raw boot status |
-| `*.state` | `absent`, `present` or `malformed` |
+| `*.state` | `absent`, `present`, `malformed` or `unreadable` |
 | `*.trust` | `a55-self-reported` or `sm-reported` |
 
 An example, every input present except the LM shutdown reason (the test's golden
@@ -284,7 +327,7 @@ record):
     case_switch.level=1
     case_switch.state=present
     case_switch.trust=a55-self-reported
-    detector.version=3
+    detector.version=4
     ele.circuit_breaker_state.state=present
     ele.circuit_breaker_state.trust=a55-self-reported
     ele.circuit_breaker_state.value=closed
@@ -373,9 +416,133 @@ All from the design note's board validation list; none is done.
   filter `dmesg`, so a boot log over 262144 bytes makes all four reset-reason slots
   malformed. Whether a long boot reaches that bound is a board item.
 
+## Capturing a board
+
+Two targets judge the items above on a booted image, without changing it (slice 14 of
+`docs/plans/26.md`). Host-tested only: neither has been run against a board yet.
+
+**`make hsd-a55-capture HSD_A55_TARGET_HOST=<ssh destination> HSD_A55_CAPTURE=<new dir>`**
+(`scripts/hsd-a55-capture.sh`; `HSD_A55_TARGET_SSH_OPTS` optional) reads over `ssh`, one
+fixed read-only command per file fed to `sh -s`, and writes each answer under the reader's
+relative path in the capture directory:
+
+| Capture file | Remote command |
+|--------------|----------------|
+| `run/hsd-a55/kernel-log` | `dmesg` |
+| `run/hsd-a55/dmsetup-status` | `dmsetup status` |
+| `sys/class/watchdog/watchdog0/bootstatus` | `cat` of the same path |
+| `sys/kernel/security/lockdown` | `cat` of the same path |
+| `platform-devices` | `ls -1 /sys/bus/platform/devices/` |
+| `ele-stats-dirs` | `ls -d /sys/bus/platform/devices/*/ele_stats` |
+| `sys/bus/platform/devices/<node>/ele_stats/<counter>` | `cat` of the same path, for each node listed and each of the three counters |
+| `gpio-lines` | `gpioinfo`, else `cat /sys/kernel/debug/gpio` |
+| `kernel-config` | `gzip -dc /proc/config.gz` |
+| `run/hsd-a55/record` | `cat /run/hsd-a55/record`, present only where the detector's unit ran |
+
+Nothing is installed or written on the board, and no GPIO line is requested (`gpioinfo`
+lists names only), so the case-switch level is not captured. A node name that is not a
+plain sysfs name is never put in a command or a path; it is a fault of `ele-stats-dirs`.
+
+Each remote command sits behind an explicit existence test (`test -e`, `test -d` or
+`command -v`), and each item ends as one line of `capture-manifest` in the capture
+directory:
+
+- `captured <item>`: the file holds the command's output.
+- `absent <item>`: the existence test on the board said the file or tool is not there
+  (the step exits 3 and prints nothing). Only this test may say absent.
+- `fault <item> <why>`: could not read. `ssh` exited 255, the command exited non-zero
+  (an I/O error included), it printed nothing where output was due, or the answer is
+  none of these. A fault writes no file and one stderr line
+  `hsd-a55-capture: FAIL <item>: could not read (<why>)`; the capture goes on. When an
+  item is listed twice (a captured `ele-stats-dirs` with an unexpected line), the fault
+  line wins.
+
+The capture exits 0 when no item is a fault, 1 when one is or no step reached the host,
+and 2 on a usage error. The directory must be new or empty.
+`test/hsd_a55_capture_test.sh` runs it with a fake `ssh` on `PATH` against a synthetic
+board tree and proves every remote step is one of the commands above and none writes (a
+mutant with one write step must fail that check). It covers absent tools and files (exit
+0), and as faults (exit 1, the stderr line) an `ssh` failure, a non-zero exit, an I/O
+error, empty output, an unreachable host and an unexpected node line; a mutant that reads
+any non-zero exit as absent must fail it.
+
+**`make hsd-a55-capture-check HSD_A55_CAPTURE=<dir>`** (`scripts/hsd-a55-capture-check.sh`)
+builds `hsd-a55-detect` on the host from `detector_main.c`, `reader.c` and `detector.c`,
+runs it with `--root` on the capture (with `--set` for the three counters when the capture
+holds exactly one `ele_stats` group), and prints one line per item, `ok`, `FAIL` or `INFO`:
+
+| Item | ok | FAIL | INFO |
+|------|----|------|------|
+| `capture` | every step answered | the items that could not be read | the items the board said are absent |
+| `reset-reason` | the SM slots present, with their values | a slot malformed | no reset-reason line |
+| `reset-reason-grant` | the kernel log carries the SM's lines | | none: no print, or no read grant |
+| `watchdog-bootstatus` | the value | not a decimal | no file |
+| `ele-stats-path` | the one node's `ele_stats` path | more than one group | none |
+| `ele-stats-text` | the three values | a counter malformed | counters absent |
+| `verity-and-lockdown` | targets, corrupted, lockdown mode | either malformed | either absent |
+| `case-switch-line` | a GPIO line is named `case-open` | | no names, or no such line |
+| `set-paths` | the `--set` lines for the counters | | no single group |
+| `kernel-log-size` | the size against `HSD_KERNEL_LOG_MAX` | over the bound | no log |
+| `gpio-sim` | `CONFIG_GPIO_SIM` set | | not set, or no configuration |
+| `host-read` | | the host's `hsd-a55-detect` exited 3 on the capture, or a field of its record is `unreadable` | |
+| `board-read` | | a field of the board's record is `unreadable` | |
+| `board-record` | the board's record equals the host's with the reader's defaults, but for reset-reason slots the longer log explains | it differs otherwise (the keys are named) | no record on the board |
+
+The check reads `capture-manifest` first. `INFO` is only for what the board said is
+absent. An item recorded as a fault, missing from the manifest (or no manifest at all),
+recorded captured without its file, or recorded absent with a file is
+`FAIL <item>: could not read (<why>)`, and every item of the table that reads it is
+`FAIL <check>: could not read <item> (<why>)`, never `INFO`. A manifest line that is not
+`captured`, `absent` or `fault` is a `FAIL`. A reader fault is a `FAIL` too: the host's
+`hsd-a55-detect` exiting 3 on the capture (`host-read`), or a field whose state is
+`unreadable` in the host's record or the board's (`host-read`, `board-read`). These two
+lines appear only on a fault.
+
+The board's record was written when its unit ran, from the kernel log of that moment; the
+log captured later is longer. The record has no field for the log's length, so
+`board-record` compares every field exactly except the reset-reason slots (`sm.<slot>.*`).
+A slot may differ only in the ways a longer log makes it differ: the board's slot is absent
+(the line was printed later), or present where the host's is malformed (a later line, or
+the bound). Its trust value must be equal. Any other difference is a `FAIL`.
+
+It exits 1 when a line is `FAIL`, 2 on a usage or build error, else 0, and reaches no
+board. `test/hsd_a55_capture_check_test.sh` covers a good capture, a differing board record,
+an empty capture, malformed inputs, a kernel log at and over the bound, two `ele_stats`
+groups and the usage errors on synthetic captures. It also covers absent items (`INFO`,
+exit 0), and as `FAIL`s a fault, an item not in the manifest, no manifest, a captured item
+without its file and an unknown manifest line. For the board record it covers a log grown
+after the unit ran (`ok`), growth that cannot explain a reset reason or a watchdog
+difference (`FAIL`), and growth over the bound. An `unreadable` field in the board's
+record and a capture input the host cannot read (a symlink, exit 3) are `FAIL`s.
+
+## The image recipe
+
+`platform-image/recipes-security/hsd-a55/trusted-imx95-hsd-a55_1.0.bb` builds
+`hsd-a55-detect` from `detector_main.c`, `reader.c` and `detector.c`, with the warning flags
+of the host test, and installs it with the collector (as `hsd-a55-collect`) and the unit
+`trusted-imx95-hsd-a55.service`. Its sources are this repository's files, each named by its
+full path; it depends at run time on `libgpiod-tools` for `gpioget`. It is opt-in: no image
+names it, and a builder adds `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-hsd-a55"` (installing
+it by default is plan 26 open question 4). The unit is a oneshot, early at boot, with
+`RuntimeDirectory=hsd-a55`: it runs the collector into `/run/hsd-a55`, where a collector
+then `hsd-a55-detect --out /run/hsd-a55/record`. The collector's `ExecStart=` has no `-`
+prefix: a collector fault (exit 1, an input it could not read) fails the unit, the
+detector does not run and no record is written, so a fault is never read as absent. An
+input the collector found not available (exit 0) does not fail it. The record is in RAM
+only and is gone at the next boot. `test/platform_image_hsd_a55_test.sh` compiles the command
+from the recipe's own list and runs the unit's `ExecStart=` lines on a fake root, as a
+oneshot does: a failing or empty `dmesg` and an empty `dmsetup` fail the unit at the
+collector line, a `-` on that line fails the test, and a missing case-open line still
+writes the record. Not yet
+checked: a parse or build of the recipe on a build host (`make platform-image-parse`), the
+packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on the board
+(plan 26, step B4).
+
 ## Open items
 
-- The systemd unit and the platform-image recipe that run the collector and
-  `hsd-a55-detect` at boot are not written yet.
+- The unit passes no `--set`: until the board shows the real paths, the ELE counters are
+  read at the reader's placeholders and are absent in the record. The case-open level is
+  read from `run/hsd-a55/case-switch`, which the collector writes into the unit's runtime
+  directory.
 - Who consumes the record is design question 1 (open); the record stays a local file
   until it is answered, with no channel to the M7 or go-xkms (design question 5).

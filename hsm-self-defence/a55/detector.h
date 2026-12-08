@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define HSD_FORMAT_VERSION 3u
+#define HSD_FORMAT_VERSION 4u
 /* Longest line (without its newline) any parser accepts. */
 #define HSD_LINE_MAX 512u
 /* Reset-reason name buffer, including the terminating NUL. */
@@ -31,7 +31,9 @@
 enum hsd_state {
 	HSD_ABSENT = 0, /* the caller had no text for this input */
 	HSD_PRESENT,    /* parsed under the documented grammar */
-	HSD_MALFORMED   /* text given but not in the documented grammar */
+	HSD_MALFORMED,  /* text given but not in the documented grammar */
+	HSD_UNREADABLE  /* the reader could not read the input: a fault, set
+			 * only by hsd_reader_mark_faults(), never absent */
 };
 
 enum hsd_trust {

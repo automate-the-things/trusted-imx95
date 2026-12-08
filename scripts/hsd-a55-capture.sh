@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Board side of the A55 detector capture (#283, slice 14 of docs/plans/26.md).
+# It reads the detector's inputs from a booted image over ssh into a capture
+# directory on this host, each under the reader's relative path, for
+# scripts/hsd-a55-capture-check.sh to judge (make hsd-a55-capture-check). See
+# "Capturing a board" in a55-detector.md of the row's documents.
+#
+#   HSD_A55_TARGET_HOST      ssh destination of a booted image, as root
+#                            (required, no default; refused when empty, an
+#                            option or spaced)
+#   HSD_A55_CAPTURE          the capture directory: new, or existing and empty
+#   HSD_A55_TARGET_SSH_OPTS  extra ssh options (for example "-i key -p 2222")
+#
+# Read-only: every remote step is one fixed command that only reads (cat, ls,
+# dmesg, dmsetup status, gpioinfo, gzip -dc of /proc/config.gz) behind an
+# explicit existence test (`test -e`, `test -d`, `command -v`), fed to `sh -s`
+# on standard input (the image has no bash). Nothing is installed, written,
+# mounted, requested or restarted on the board: no GPIO line is requested
+# (gpioinfo lists names only), so the case-switch input is not read.
+#
+# Each item is one ssh call and ends as one line of capture-manifest:
+#   captured <item>          the file holds the command's output
+#   absent <item>            the existence test on the board said the file or
+#                            tool is not there (the step exits 3, prints nothing)
+#   fault <item> <why>       could not read: ssh exited 255, the command exited
+#                            non-zero (an I/O error included), it printed
+#                            nothing where output was due, or the answer is not
+#                            one of the above
+# Absent is never inferred from a failure or an empty answer. A fault writes
+# no file and one stderr line "hsd-a55-capture: FAIL <item>: could not read
+# (<why>)"; the capture goes on. An item may be listed twice when a captured
+# answer holds an unexpected line (ele-stats-dirs): the fault line wins.
+# Exit 0 when no item is a fault, 1 when one is (or no step reached the host),
+# 2 on a usage error.
+set -u
+
+PROG=hsd-a55-capture
+DEVICES=/sys/bus/platform/devices
+COUNTERS=(timeout_count recovery_count circuit_breaker_state)
+# The status of a remote step whose existence test failed. None of the
+# commands run here exits 3 (they exit 0, 1, 2, 127 or ssh's 255), and an
+# exit 3 with output is a fault all the same.
+ABSENT_RC=3
+
+die() {
+	echo "$PROG: $*" >&2
+	exit 2
+}
+
+host=${HSD_A55_TARGET_HOST:-}
+case $host in
+'' | -* | *[[:space:]]*) die "set HSD_A55_TARGET_HOST to the ssh destination of a booted image (not an option, no spaces)" ;;
+esac
+cap=${HSD_A55_CAPTURE:-}
+[ -n "$cap" ] || die "set HSD_A55_CAPTURE to a new or empty directory"
+if [ -e "$cap" ] || [ -L "$cap" ]; then
+	if ! [ -d "$cap" ] || [ -L "$cap" ]; then die "HSD_A55_CAPTURE=$cap is not a directory"; fi
+	[ -z "$(ls -A "$cap")" ] || die "HSD_A55_CAPTURE=$cap is not empty: a capture is never mixed with an older one"
+else
+	mkdir -p "$cap" || die "cannot create HSD_A55_CAPTURE=$cap"
+fi
+sshopts=()
+if [ -n "${HSD_A55_TARGET_SSH_OPTS:-}" ]; then read -r -a sshopts <<<"$HSD_A55_TARGET_SSH_OPTS"; fi
+
+# rssh SCRIPT: run SCRIPT in `sh -s` on the target; its output on stdout,
+# its status returned (255 when ssh itself fails).
+rssh() {
+	printf '%s\n' "$1" | ssh -o BatchMode=yes -o ConnectTimeout=15 ${sshopts[@]+"${sshopts[@]}"} -- "$host" sh -s
+}
+
+manifest=$cap/capture-manifest
+: >"$manifest" || die "cannot write $manifest"
+answered=0
+faults=0
+# note OUTCOME ITEM [WHY]: one manifest line; a fault also goes to stderr.
+note() {
+	printf '%s %s%s\n' "$1" "$2" "${3:+ $3}" >>"$manifest"
+	if [ "$1" = fault ]; then
+		echo "$PROG: FAIL $2: could not read ($3)" >&2
+		faults=$((faults + 1))
+	fi
+}
+# grab ITEM SCRIPT: ITEM (a path relative to the capture) holds SCRIPT's
+# output when it is captured. Returns 0 only then.
+grab() {
+	local rc=0 why
+	if ! mkdir -p "$(dirname "$cap/$1")"; then
+		note fault "$1" "cannot create its directory here"
+		return 1
+	fi
+	rssh "$2" >"$cap/$1.part" || rc=$?
+	[ "$rc" -eq 255 ] || answered=1
+	if [ "$rc" -eq 0 ] && [ -s "$cap/$1.part" ]; then
+		if mv "$cap/$1.part" "$cap/$1"; then
+			note captured "$1"
+			return 0
+		fi
+		why="cannot move it into the capture"
+	elif [ "$rc" -eq "$ABSENT_RC" ] && ! [ -s "$cap/$1.part" ]; then
+		rm -f "$cap/$1.part"
+		note absent "$1"
+		return 1
+	else
+		case $rc in
+		0) why="printed nothing" ;;
+		255) why="ssh exited 255" ;;
+		"$ABSENT_RC") why="exited $ABSENT_RC with output" ;;
+		*) why="exited $rc" ;;
+		esac
+	fi
+	rm -f "$cap/$1.part"
+	note fault "$1" "$why"
+	return 1
+}
+# The remote step of a file (test -e, then cat) and of a tool (command -v).
+file_step() { printf 'if test -e %s; then cat %s; else exit %s; fi' "$1" "$1" "$ABSENT_RC"; }
+# shellcheck disable=SC2016 # remote sh source, expanded on the board
+tool_step() { printf 'if p=$(command -v %s); then %s; else exit %s; fi' "$1" "$2" "$ABSENT_RC"; }
+
+# --- the reader's inputs, at the reader's relative paths --------------------
+grab run/hsd-a55/kernel-log "$(tool_step dmesg dmesg)"
+grab run/hsd-a55/dmsetup-status "$(tool_step dmsetup "dmsetup status")"
+grab sys/class/watchdog/watchdog0/bootstatus "$(file_step /sys/class/watchdog/watchdog0/bootstatus)"
+grab sys/kernel/security/lockdown "$(file_step /sys/kernel/security/lockdown)"
+
+# --- the enclave node: the names under the platform bus and the counters ----
+grab platform-devices "if test -d $DEVICES; then ls -1 $DEVICES/; else exit $ABSENT_RC; fi"
+# The counters of every node with an ele_stats group: absent when no group
+# matches. A name that is not a plain sysfs name is never put in a command or
+# a path; it is a fault of ele-stats-dirs.
+# shellcheck disable=SC2016 # remote sh source, expanded on the board
+if grab ele-stats-dirs 'set -- '"$DEVICES"'/*/ele_stats; if test -e "$1"; then ls -d "$@"; else exit '"$ABSENT_RC"'; fi'; then
+	while IFS= read -r d; do
+		node=${d#"$DEVICES/"}
+		node=${node%/ele_stats}
+		if ! [[ $node =~ ^[A-Za-z0-9_.:@-]+$ ]] || [ "$node" = . ] || [ "$node" = .. ] ||
+			[ "$d" != "$DEVICES/$node/ele_stats" ]; then
+			note fault ele-stats-dirs "an unexpected line"
+			continue
+		fi
+		for c in "${COUNTERS[@]}"; do
+			grab "sys/bus/platform/devices/$node/ele_stats/$c" "$(file_step "$DEVICES/$node/ele_stats/$c")"
+		done
+	done <"$cap/ele-stats-dirs"
+fi
+
+# --- the GPIO line names, the kernel configuration, the board's record ------
+# gpioinfo lists the lines without requesting any; debugfs where it is absent.
+grab gpio-lines "if p=\$(command -v gpioinfo); then gpioinfo; elif test -e /sys/kernel/debug/gpio; then cat /sys/kernel/debug/gpio; else exit $ABSENT_RC; fi"
+grab kernel-config "if test -e /proc/config.gz; then gzip -dc /proc/config.gz; else exit $ABSENT_RC; fi"
+# Absent where the detector's unit did not run on this boot.
+grab run/hsd-a55/record "$(file_step /run/hsd-a55/record)"
+
+if [ "$answered" -eq 0 ]; then
+	echo "$PROG: no step reached $host; nothing captured" >&2
+	exit 1
+fi
+echo "$PROG: wrote the capture to $cap; judge it with make hsd-a55-capture-check HSD_A55_CAPTURE=$cap"
+if [ "$faults" -ne 0 ]; then
+	echo "$PROG: $faults item(s) could not be read (the fault lines of $manifest)" >&2
+	exit 1
+fi
