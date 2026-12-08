@@ -80,17 +80,66 @@ need platform-image/recipes-security/enclave-access/enclave-access.bb "reserving
 need secure-world/bsp.lock "PENDING OWNER APPROVAL: these are NXP's vendor defaults"
 need system-manager/ap-s-grants.txt "# Proposed, pending owner approval. Checked by"
 
-# The RPMB key is not programmed and the owner has not decided its programming:
-# open question 1 of docs/ftpm/README.md stays open and cites the owner's answer.
-rpmb=$(flat "$ROOT/docs/ftpm/README.md")
-rpmb=${rpmb#*'1. **RPMB key programming.'}
-rpmb=${rpmb%%'2. **fTPM TA source'*}
-if [[ $rpmb != *Decided* && $rpmb == *Open* && $rpmb == *"queue item 437"* ]]; then
-	echo "ok   docs/ftpm/README.md: RPMB key programming open, queue item 437"
+# The RPMB key is not programmed and the owner has decided nothing about
+# programming it. rpmb_open FILE: open question 1 of FILE (docs/ftpm/README.md
+# or a copy) says "Open", not "Decided", and the NV-location paragraph's
+# sentence says the programming is open; neither cites an owner decision or a
+# queue item. Prints each failure; returns 1 on any.
+rpmb_open() {
+	local text entry sentence part bad=0
+	text=$(flat "$1")
+	if [[ $text != *'1. **RPMB key programming.'*'2. **fTPM TA source'* ]]; then
+		echo "FAIL $1: no RPMB key programming entry"
+		return 1
+	fi
+	if [[ $text != *'Programming the RPMB key is open:'* ]]; then
+		echo "FAIL $1: no sentence saying RPMB key programming is open"
+		return 1
+	fi
+	entry=${text#*'1. **RPMB key programming.'}
+	entry=${entry%%'2. **fTPM TA source'*}
+	sentence=${text#*'Programming the RPMB key is open:'}
+	sentence=${sentence%%'. '*}
+	if [[ $entry != *Open* || $entry == *Decided* ]]; then
+		echo "FAIL $1: RPMB key programming entry is not open"
+		bad=1
+	fi
+	for part in "$entry" "$sentence"; do
+		part=${part,,}
+		if [[ $part == *"queue item"* || $part == *"owner decision"* ]]; then
+			echo "FAIL $1: RPMB key programming cites an owner decision:${part:0:120}"
+			bad=1
+		fi
+	done
+	return "$bad"
+}
+if rpmb_open "$ROOT/docs/ftpm/README.md"; then
+	echo "ok   docs/ftpm/README.md: RPMB key programming open, no decision cited"
 else
-	echo "FAIL docs/ftpm/README.md: RPMB key programming entry is not open with queue item 437"
 	fails=$((fails + 1))
 fi
+
+# Negative: the check refuses a copy with an invented citation put back into
+# open question 1, or into the paragraph's sentence.
+cite='(owner decision 1873, queue item 437)'
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+readme=$(flat "$ROOT/docs/ftpm/README.md")
+for anchor in '1. **RPMB key programming.' 'Programming the RPMB key is open:'; do
+	head=${readme%%"$anchor"*}
+	tail=${readme#*"$anchor"}
+	bent="$head$anchor${tail/'programs it.'/"programs it $cite."}"
+	printf '%s\n' "$bent" >"$tmp/README.md"
+	if [ "$bent" = "$readme" ]; then
+		echo "FAIL negative fixture after '$anchor': citation not inserted"
+		fails=$((fails + 1))
+	elif rpmb_open "$tmp/README.md" >/dev/null; then
+		echo "FAIL RPMB check accepts a citation after '$anchor'"
+		fails=$((fails + 1))
+	else
+		echo "ok   RPMB check refuses a citation after '$anchor'"
+	fi
+done
 
 # No proposal in docs/ drops its approver: a bare "proposed, not yet approved"
 # names nobody.
