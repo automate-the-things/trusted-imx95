@@ -89,18 +89,36 @@ coverage_gaps() {
 # file git tracks under <dir> in <repo> whose first two bytes are #! and whose
 # index mode is not 100755. It reads the mode from the index (git ls-files -s),
 # not the file system: CI checks the tree out as another user. Symlinks and
-# submodules are not files and are skipped.
+# submodules are not files and are skipped. It fails closed: a failed
+# git ls-files prints "git ls-files -s failed in <repo>", a file it cannot open
+# prints "cannot read: <path>", and either returns non-zero.
 shebang_modes() {
-	local repo=$1 dir=$2 entry mode path first
-	git -C "$repo" ls-files -s -z -- "$dir" | while IFS= read -r -d '' entry; do
+	local repo=$1 dir=$2 list entry mode path first rc=0
+	list=$(mktemp) || return 1
+	if ! git -C "$repo" ls-files -s -z -- "$dir" >"$list"; then
+		printf 'git ls-files -s failed in %s\n' "$repo"
+		rm -f "$list"
+		return 1
+	fi
+	while IFS= read -r -d '' entry; do
 		mode=${entry%% *}
 		path=${entry#*$'\t'}
 		case $mode in 100755 | 120000 | 160000) continue ;; esac
 		[ -f "$repo/$path" ] || continue
 		first=
-		LC_ALL=C IFS= read -r -n 2 first <"$repo/$path" || true
-		[ "$first" != '#!' ] || printf 'not executable: %s\n' "$path"
-	done
+		# The redirect is on the group, so a file that cannot be opened fails
+		# the group; inside it, "|| :" only covers read hitting EOF in a file
+		# shorter than two bytes. No "if !" here: bash does not negate the
+		# status of a compound command whose redirect failed.
+		if { LC_ALL=C IFS= read -r -n 2 first || :; } <"$repo/$path"; then
+			[ "$first" != '#!' ] || printf 'not executable: %s\n' "$path"
+		else
+			printf 'cannot read: %s\n' "$path"
+			rc=1
+		fi
+	done <"$list"
+	rm -f "$list"
+	return "$rc"
 }
 
 # --- the real tree -----------------------------------------------------------
@@ -150,7 +168,7 @@ done
 # Every file under scripts/ with a #! line is executable in git (#578 review):
 # the Makefile runs some through python3, but nothing else should depend on that.
 if ! modes=$(shebang_modes "$ROOT" scripts); then
-	fail "every #! file under scripts/ is 100755" "git ls-files -s failed"
+	fail "every #! file under scripts/ is 100755" "$modes"
 elif [ -z "$modes" ]; then
 	pass "every #! file under scripts/ is 100755"
 else
@@ -285,6 +303,44 @@ fi
 git -C "$s4" update-index --chmod=+x scripts/tool.py "scripts/a b"
 modes=$(shebang_modes "$s4" scripts)
 if [ -z "$modes" ]; then pass "shebang_modes is quiet once the modes are 100755"; else fail "shebang_modes is quiet once the modes are 100755" "got: $modes"; fi
+
+# The fault paths fail closed: a directory git does not track lists nothing,
+# and a #! file that cannot be opened is not read as "no #! line".
+s5=$TMP_ROOT/not-a-repo
+mkdir -p "$s5/scripts"
+printf '#!/bin/sh\necho untracked\n' >"$s5/scripts/tool"
+rc=0
+modes=$(GIT_CEILING_DIRECTORIES=$TMP_ROOT shebang_modes "$s5" scripts 2>/dev/null) || rc=$?
+if [ "$rc" -ne 0 ] && [[ "$modes" == *"git ls-files -s failed in $s5"* ]]; then
+	pass "shebang_modes fails outside a git work tree"
+else
+	fail "shebang_modes fails outside a git work tree" "rc=$rc got: $modes"
+fi
+if [ "$(id -u)" = 0 ]; then
+	echo "skip shebang_modes on an unreadable #! file: running as root, which reads a mode 000 file"
+else
+	printf '#!/bin/sh\necho locked\n' >"$s4/scripts/locked"
+	git -C "$s4" add scripts/locked
+	chmod 000 "$s4/scripts/locked"
+	rc=0
+	modes=$(shebang_modes "$s4" scripts 2>/dev/null) || rc=$?
+	chmod 644 "$s4/scripts/locked"
+	if [ "$rc" -ne 0 ] && [ "$modes" = "cannot read: scripts/locked" ]; then
+		pass "shebang_modes fails on a #! file it cannot read"
+	else
+		fail "shebang_modes fails on a #! file it cannot read" "rc=$rc got: $modes"
+	fi
+	git -C "$s4" rm -q --cached scripts/locked
+	rm -f "$s4/scripts/locked"
+fi
+# The one-byte file (scripts/short) reaches EOF inside read: not a fault.
+rc=0
+modes=$(shebang_modes "$s4" scripts) || rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$modes" ]; then
+	pass "shebang_modes reads a one-byte file without failing"
+else
+	fail "shebang_modes reads a one-byte file without failing" "rc=$rc got: $modes"
+fi
 
 # A tree that is not a git work tree makes tracked_scripts fail, not pass empty.
 mkdir -p "$TMP_ROOT/export"
