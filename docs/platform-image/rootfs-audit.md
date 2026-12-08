@@ -18,6 +18,9 @@ policy, it takes the recommendation of the owner question it cites or the recipe
 the production audit FAILs on setuid files only: seven mode-4755 files, the
 same in both builds
 ([real-build-checks.md](real-build-checks.md#checks-on-each-build), finding 1).
+The image recipe now clears the bits of all seven
+([the allow-list](#the-setuid-and-setgid-allow-list)); no image built since
+has been audited.
 Its fixture tests are `test/platform_image_rootfs_audit_test.sh`.
 
 ## Running it
@@ -92,10 +95,38 @@ password option in one must be `no`.
 Empty. Booting the production image (systemd from `packagegroup-core-boot`,
 xkmsd, tee-supplicant) needs no setuid or setgid program, and xkmsd's unit
 sets `NoNewPrivileges=yes` and `RestrictSUIDSGID=yes`, so no such program could
-raise xkmsd's privileges. A real build may carry some (a `busybox.suid`, the
-D-Bus launch helper, `unix_chkpwd`); each one then FAILs until the owner
-decides (#14), and an entry goes into `SETUID_ALLOW` in the script with its
-reason.
+raise xkmsd's privileges. The image has no interactive login for any user but
+root, and root needs no setuid bit.
+
+The rule (owner decision, 2026-12-08): a setuid or setgid file the boot does not
+need leaves the image; the rest is allowed one by one in `SETUID_ALLOW`, each
+with its reason. The two real builds carried seven such files
+([real-build-checks.md](real-build-checks.md#findings), finding 1). The boot
+needs none of them, so `trusted-imx95-image.bb` clears the setuid and setgid
+bits of each in a rootfs post-process step, `trusted_imx95_clear_suid`, run
+after every package is installed. The packages stay: other files of theirs are
+in use (BusyBox, `mount`, D-Bus), and only the privilege goes. The step fails
+the build when a listed path is missing, is not a regular file, or keeps a
+bit, so a package change cannot take a path off the list unnoticed.
+`trusted-imx95-image-debug.bb` requires `trusted-imx95-image.bb`, so the same
+step runs on the debug image, which carried the same seven files.
+
+| Path | Decision | Reason | Source |
+|---|---|---|---|
+| `/usr/bin/busybox.suid` | bits cleared | holds BusyBox's setuid applets (`su`, `passwd` and the like), which serve a non-root user; the image has none that logs in, and the boot runs no applet of it | owner decision, 2026-12-08 |
+| `/usr/bin/mount.util-linux` | bits cleared | the setuid bit lets a non-root user mount an fstab entry marked `user`; systemd mounts every file system of the boot as root | owner decision, 2026-12-08 |
+| `/usr/bin/umount.util-linux` | bits cleared | the same, for unmounting; systemd unmounts as root | owner decision, 2026-12-08 |
+| `/usr/bin/newgrp.shadow` | bits cleared | changes a login session's group; no service of the boot calls it, and there is no non-root login | owner decision, 2026-12-08 |
+| `/usr/bin/su.shadow` | bits cleared | switches user from a non-root login; no service of the boot calls it, and there is no non-root login | owner decision, 2026-12-08 |
+| `/usr/libexec/dbus-daemon-launch-helper` (group 999) | bits cleared | lets the system bus start, as root, a bus-activated service whose activation file names no systemd unit (`SystemdService=`); the boot starts its services (tee-supplicant, xkmsd) through systemd, not through the bus. A service activated through the helper fails to start instead, which a boot log of this image would show | owner decision, 2026-12-08 |
+| `/usr/sbin/unix_chkpwd` | bits cleared | lets a non-root program check its user's password against `/etc/shadow` through PAM; root reads `/etc/shadow` itself, and no non-root program of the boot checks a password | owner decision, 2026-12-08 |
+
+A setuid or setgid file a later build adds FAILs check a until it is removed or
+given an entry with its reason. The recipe step is tested in
+`test/platform_image_test.sh`, and the seven files as the step leaves them, and
+each with its bit, in `test/platform_image_rootfs_audit_test.sh`. The audit of
+a rebuilt image is a build-host step:
+`make platform-image-audit OUT=<output directory>`.
 
 ## xkmsd installed but not enabled, on purpose
 
