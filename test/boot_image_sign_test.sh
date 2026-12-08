@@ -243,18 +243,19 @@ openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$gen/nested
 openssl pkey -in "$gen/nested.pem" -outform DER -out "$gen/pkcs8.der" 2>/dev/null
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$gen/id_ed25519" >/dev/null
 head -c 512 /dev/urandom >"$gen/blob.bin"
-# A mktemp shim plants one file in the work directory the script makes (only
-# when boot-image-sign.sh itself is the caller), so the scans run on the real
-# script path.
+# A mktemp shim plants one file (a link is planted as the link itself) in the
+# work directory the script makes (only when boot-image-sign.sh itself is the
+# caller, and only its "mktemp -d" with no template: not the staging directory
+# of BI_OUT), so the scans run on the real script path.
 shim=$TMP_ROOT/shim
 mkdir "$shim"
 cat >"$shim/mktemp" <<'EOF'
 #!/bin/sh
 d=$("$PLANT_MKTEMP" "$@") || exit 1
-case "$(tr '\000' ' ' <"/proc/$PPID/cmdline" 2>/dev/null)" in
-*boot-image-sign.sh*)
+case "$*/$(tr '\000' ' ' <"/proc/$PPID/cmdline" 2>/dev/null)" in
+-d/*boot-image-sign.sh*)
 	mkdir -p "$d/$PLANT_DIR"
-	cp "$PLANT_SRC" "$d/$PLANT_DIR/"
+	cp -P "$PLANT_SRC" "$d/$PLANT_DIR/"
 	[ -z "${PLANT_MODE:-}" ] || chmod "$PLANT_MODE" "$d/$PLANT_DIR/${PLANT_SRC##*/}"
 	;;
 esac
@@ -298,6 +299,78 @@ else
 		"cannot read $gen/blob.bin: not checked" "a private key file is never given to the build"
 	expect "refuse: an unreadable signer file writes nothing" nothing_in "$TMP_ROOT/o20"
 fi
+
+# --- the signer check: only ENOENT means "not a path"; any other stat error
+# (ELOOP, ENOTDIR, ...) fails the run ---
+ln -s "$gen/loop" "$gen/loop"
+head -c 64 /dev/urandom >"$gen/plain.bin"
+sign "$TMP_ROOT/o21" BI_SIGNER="$signer;cert=$gen/loop" -- "${real[@]}"
+check "refuse: a signature provider naming a link loop (ELOOP)" nonzero \
+	"cannot read $gen/loop: not checked" "a private key file is never given to the build"
+expect "refuse: a link loop in the signer writes nothing" nothing_in "$TMP_ROOT/o21"
+sign "$TMP_ROOT/o22" BI_SIGNER="$signer;cert=$gen/plain.bin/x" -- "${real[@]}"
+check "refuse: a signature provider naming a path through a file (ENOTDIR)" nonzero \
+	"cannot read $gen/plain.bin/x: not checked" "a private key file is never given to the build"
+expect "refuse: a path through a file in the signer writes nothing" nothing_in "$TMP_ROOT/o22"
+sign "$TMP_ROOT/o23" BI_SIGNER="$signer;cert=$gen/no-such-file" -- "${real[@]}"
+signer_passed() { [ "${OUT/never given to the build/}" = "$OUT" ] && [ "${OUT/inputs: real/}" != "$OUT" ]; }
+expect "signer: a field naming a missing path (ENOENT) passes the check" signer_passed
+
+# --- one test per key form, every key made here (none is committed) ---
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$gen/rsa8.pem" 2>/dev/null
+openssl pkey -in "$gen/rsa8.pem" -traditional -out "$gen/rsa.pem" 2>/dev/null
+openssl pkey -in "$gen/rsa8.pem" -traditional -outform DER -out "$gen/rsa.der" 2>/dev/null
+openssl ec -in "$gen/nested.pem" -out "$gen/ec.pem" 2>/dev/null
+openssl ec -in "$gen/nested.pem" -outform DER -out "$gen/ec.der" 2>/dev/null
+kp=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+KP=$kp openssl pkcs8 -topk8 -v2 aes-256-cbc -in "$gen/nested.pem" -passout env:KP -out "$gen/enc.pem" 2>/dev/null
+# pem_kind <file> <word>: the first line is a PEM header "BEGIN <word> ..."
+pem_kind() { local l; IFS= read -r l <"$1" && [[ "$l" == "-----BEGIN $2 "* ]]; }
+expect "keys: enc.pem is an encrypted PKCS#8 PEM key" pem_kind "$gen/enc.pem" ENCRYPTED
+expect "keys: rsa.pem is a PKCS#1 RSA PEM key" pem_kind "$gen/rsa.pem" RSA
+expect "keys: ec.pem is a SEC1 EC PEM key" pem_kind "$gen/ec.pem" EC
+expect "keys: rsa.der is a DER RSA key" openssl rsa -inform DER -in "$gen/rsa.der" -noout
+expect "keys: ec.der is a DER EC key" openssl ec -inform DER -in "$gen/ec.der" -noout
+# refused_plant <case> <out dir> <file> <dir in the work directory> <reported path>
+refused_plant() {
+	planted "$2" "$3" "$4"
+	check "refuse: $1 in the work directory" nonzero \
+		"the work directory holds a private key ($5)" "before export: the work directory failed the private key check"
+	expect "refuse: $1 writes nothing" nothing_in "$2"
+}
+refused_plant "an encrypted PEM private key" "$TMP_ROOT/o24" "$gen/enc.pem" k k/enc.pem
+refused_plant "an RSA PEM private key (PKCS#1)" "$TMP_ROOT/o25" "$gen/rsa.pem" k k/rsa.pem
+refused_plant "an EC PEM private key (SEC1)" "$TMP_ROOT/o26" "$gen/ec.pem" k k/ec.pem
+refused_plant "a DER PKCS#1 RSA private key" "$TMP_ROOT/o27" "$gen/rsa.der" k k/rsa.der
+refused_plant "a DER SEC1 EC private key" "$TMP_ROOT/o28" "$gen/ec.der" k k/ec.der
+
+# --- links in the work directory: a link to a file is followed and scanned; a
+# link to a directory and a dangling link are refused ---
+lnk=$TMP_ROOT/lnk
+mkdir "$lnk"
+ln -s "$gen" "$lnk/dir.lnk"
+ln -s "$keys/srk1.pub" "$lnk/pub.lnk"
+ln -s "$gen/rsa.pem" "$lnk/key.lnk"
+ln -s "$gen/no-such-file" "$lnk/dangling.lnk"
+planted "$TMP_ROOT/o29" "$lnk/dir.lnk" l
+check "refuse: a link to a directory in the work directory" nonzero \
+	"l/dir.lnk is a link to a directory: not checked" "failed the private key check"
+expect "refuse: a link to a directory writes nothing" nothing_in "$TMP_ROOT/o29"
+planted "$TMP_ROOT/o30" "$lnk/key.lnk" l
+check "refuse: a link to a private key file is followed and scanned" nonzero \
+	"the work directory holds a private key (l/key.lnk)" "failed the private key check"
+expect "refuse: a link to a private key writes nothing" nothing_in "$TMP_ROOT/o30"
+planted "$TMP_ROOT/o31" "$lnk/dangling.lnk" l
+check "refuse: a dangling link in the work directory" nonzero \
+	"l/dangling.lnk is a dangling or looping link: not checked" "failed the private key check"
+expect "refuse: a dangling link writes nothing" nothing_in "$TMP_ROOT/o31"
+planted "$TMP_ROOT/o32" "$lnk/pub.lnk" l
+check "sign: a link to a public key file is followed, scanned and passes" 0 "accept: OK" "boot-image-sign: OK"
+expect "sign: a run with a link to a public key writes every output" \
+	has_all "$TMP_ROOT/o32/boot-image.bin" "$TMP_ROOT/o32/srk-table-hash.txt" "$TMP_ROOT/o32/inputs.txt" \
+	"$TMP_ROOT/o32/record.txt" "$TMP_ROOT/o32/SHA256SUMS"
+expect "sign: the planted link is not published to BI_OUT" [ ! -e "$TMP_ROOT/o32/l" ]
+rm -rf "$lnk" "$TMP_ROOT/o32"
 rm -rf "$gen"
 
 # --- a policy whose SRK_TABLE_HASH differs: rejected at stage 2.2 ---
@@ -308,6 +381,52 @@ done <"$policy" >"$other"
 sign "$TMP_ROOT/o11" BI_POLICY="$other" -- "${real[@]}"
 check "reject: a policy with another SRK_TABLE_HASH fails at stage 2.2" nonzero "stage 2.1: PASS" "stage 2.2: REJECT anchor" "nothing written"
 expect "reject: the rejected image is not written" nothing_in "$TMP_ROOT/o11"
+
+# --- the outputs are published by rename: a copy that fails part-way leaves no
+# partial set and no staging directory. A cp shim fails (after writing a few
+# bytes, as a full disk would) on the copy of record.txt into the staging
+# directory of BI_OUT; every other cp is the real one ---
+cpshim=$TMP_ROOT/cpshim
+mkdir "$cpshim"
+cat >"$cpshim/cp" <<'EOF'
+#!/bin/sh
+for last; do :; done
+case "$last" in
+"${BI_OUT%/}"*.tmp.*/record.txt)
+	printf 'part' >"$last"
+	exit 1
+	;;
+esac
+exec "$CP_REAL" "$@"
+EOF
+chmod 755 "$cpshim/cp"
+cp_real=$(command -v cp)
+# no_stage <BI_OUT>: no staging directory beside or inside it
+no_stage() {
+	local g
+	for g in "$1".tmp.* "$1"/.tmp.*; do [ ! -e "$g" ] || return 1; done
+}
+expect "publish: the good run leaves no staging directory" no_stage "$TMP_ROOT/out"
+sign "$TMP_ROOT/o40" PATH="$cpshim:$PATH" CP_REAL="$cp_real" -- "${real[@]}"
+check "publish: a copy failing part-way into a new BI_OUT fails the run" nonzero \
+	"accept: OK" "cannot write the outputs: nothing written to $TMP_ROOT/o40"
+expect "publish: a failed copy creates no BI_OUT" nothing_in "$TMP_ROOT/o40"
+expect "publish: a failed copy into a new BI_OUT leaves no staging directory" no_stage "$TMP_ROOT/o40"
+cp -a "$TMP_ROOT/out" "$TMP_ROOT/o41"
+sign "$TMP_ROOT/o41" PATH="$cpshim:$PATH" CP_REAL="$cp_real" -- "${real[@]}"
+check "publish: a copy failing part-way into an existing BI_OUT fails the run" nonzero \
+	"cannot write the outputs: nothing written to $TMP_ROOT/o41"
+expect "publish: a failed copy leaves the old boot-image.bin in place" cmp -s "$TMP_ROOT/out/boot-image.bin" "$TMP_ROOT/o41/boot-image.bin"
+# shellcheck disable=SC2016 # $1 expands in the inner shell
+expect "publish: a failed copy leaves the old SHA256SUMS whole and matching" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o41"
+expect "publish: a failed copy into an existing BI_OUT leaves no staging directory" no_stage "$TMP_ROOT/o41"
+sign "$TMP_ROOT/o41" -- "${real[@]}"
+check "publish: a run into an existing BI_OUT replaces the outputs" 0 "boot-image-sign: OK"
+expect "publish: the replaced image is the new one" [ "$(sha256sum <"$TMP_ROOT/o41/boot-image.bin")" != "$(sha256sum <"$TMP_ROOT/out/boot-image.bin")" ]
+# shellcheck disable=SC2016 # $1 expands in the inner shell
+expect "publish: the replaced SHA256SUMS matches the four outputs it lists" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o41"
+expect "publish: a run into an existing BI_OUT leaves no staging directory" no_stage "$TMP_ROOT/o41"
+rm -rf "$TMP_ROOT/o41"
 
 # --- make boot-image ---
 run make -s -n -C "$ROOT" boot-image BI_OUT="$TMP_ROOT/mk"

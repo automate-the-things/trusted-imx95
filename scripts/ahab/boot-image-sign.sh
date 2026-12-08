@@ -86,8 +86,10 @@ py=$venv/bin/python
 
 # keycheck <public|signer|tree> <file, provider or directory>: for "public",
 # fail unless the file is a public key and no private key; for "signer", fail
-# when a value of the provider names a file that holds a private key; for
-# "tree", fail when any file under the directory holds one. A private key is
+# when a value of the provider names a file that holds a private key, or a
+# path stat(2) fails on with any error but ENOENT (only ENOENT means "not a
+# path"); for "tree", fail when any file under the directory holds one, or is
+# a link to a directory or a dangling link. A private key is
 # one in PEM (any "BEGIN ... PRIVATE KEY"), OpenSSH or DER (PKCS#8 or
 # traditional) form. A file the check cannot read fails, in every mode.
 keycheck() {
@@ -155,6 +157,8 @@ def tree(top):
             try:
                 st = os.stat(path)
             except OSError as err:
+                if os.path.islink(path):
+                    raise Unchecked("%s is a dangling or looping link: not checked (%s)" % (path, err.strerror or err))
                 raise unchecked(path, err)
             if stat.S_ISDIR(st.st_mode):
                 if os.path.islink(path):
@@ -173,10 +177,16 @@ def signer(provider):
             continue
         try:
             st = os.stat(value)
-        except PermissionError as err:
-            raise unchecked(value, err)
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            # ENOENT alone means the value names no file (a host, a port, a
+            # URL prefix): not a path, nothing to check
             continue
+        except OSError as err:
+            # EIO, ELOOP, ENOTDIR, ENAMETOOLONG, EACCES, ...: a path the
+            # check cannot follow fails, never passes as "not a path"
+            raise unchecked(value, err)
+        except ValueError as err:
+            raise Unchecked("%s cannot be checked as a path: not checked (%s)" % (key, err))
         if stat.S_ISREG(st.st_mode) and private(value):
             sys.exit("the signature provider names a private key file (%s)" % key)
 
@@ -208,7 +218,8 @@ done
 
 umask 077
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+stage=
+trap 'rm -rf "$work"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
 case "$(cd "$work" && pwd -P)/" in "$root"/*) die "the work directory $work is inside the clone; set TMPDIR outside it" ;; esac
 
 # no_private_key <dir> <when>: fail when any file anywhere under <dir> holds a
@@ -317,12 +328,38 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 	done <"$inputs/inputs.txt"
 	echo "image boot-image.bin $(sha "$image")"
 } >"$work/record.txt"
-mkdir -p "$BI_OUT"
-cp "$image" "$BI_OUT/boot-image.bin"
-printf '%s\n' "$srk_hash" >"$BI_OUT/srk-table-hash.txt"
-cp "$inputs/inputs.txt" "$BI_OUT/inputs.txt"
-cp "$work/record.txt" "$BI_OUT/record.txt"
-(cd "$BI_OUT" && sha256sum boot-image.bin srk-table-hash.txt inputs.txt record.txt >SHA256SUMS)
+# The five files are written into a staging directory on BI_OUT's filesystem
+# and published by rename(2), so a reader never sees a partial set: a new
+# BI_OUT is the staging directory renamed whole; into an existing BI_OUT the
+# old SHA256SUMS goes first, each file is renamed in and SHA256SUMS comes last.
+# Any failure removes the staging directory (the EXIT trap).
+out=${BI_OUT%/}
+[ -n "$out" ] || out=/
+if [ -e "$out" ]; then
+	[ -d "$out" ] || die "BI_OUT is not a directory: $BI_OUT"
+	stage=$(mktemp -d "$out/.tmp.XXXXXX") || die "cannot make a staging directory in $BI_OUT: nothing written"
+else
+	mkdir -p "$(dirname -- "$out")" || die "cannot make the parent of $BI_OUT: nothing written"
+	stage=$(mktemp -d "$out.tmp.XXXXXX") || die "cannot make a staging directory beside $BI_OUT: nothing written"
+fi
+{
+	cp "$image" "$stage/boot-image.bin" &&
+		printf '%s\n' "$srk_hash" >"$stage/srk-table-hash.txt" &&
+		cp "$inputs/inputs.txt" "$stage/inputs.txt" &&
+		cp "$work/record.txt" "$stage/record.txt" &&
+		(cd "$stage" && sha256sum boot-image.bin srk-table-hash.txt inputs.txt record.txt >SHA256SUMS)
+} || die "cannot write the outputs: nothing written to $BI_OUT"
+if [ -e "$out" ]; then
+	rm -f "$out/SHA256SUMS" || die "cannot remove the old SHA256SUMS in $BI_OUT"
+	for f in boot-image.bin srk-table-hash.txt inputs.txt record.txt SHA256SUMS; do
+		mv -f "$stage/$f" "$out/$f" || die "cannot rename $f into $BI_OUT"
+	done
+	# the staging directory, empty now, goes with the EXIT trap
+else
+	"$py" -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$stage" "$out" ||
+		die "cannot rename the staging directory to $BI_OUT: nothing written"
+	stage=
+fi
 echo "SRK table hash: $srk_hash"
 echo "image: $BI_OUT/boot-image.bin"
 echo "boot-image-sign: OK"
