@@ -122,4 +122,75 @@ printf '%s\n' "${rm_copy/"— issue #377 —"/"— no issue yet —"}" >"$TMP_RO
 expect "negative: a ROADMAP.md copy saying no issue yet for secure-world fails" \
 	fails roadmap_names_377 "$TMP_ROOT/ROADMAP.md"
 
+# Each security constraint of architecture.md names the check that enforces it,
+# a scripts/ file that exists, or says it is an open finding.
+# constraint_items <file>: the list items and paragraphs of its "## Security
+# constraints" section, one per line, continuation lines joined.
+constraint_items() {
+	local l in=0 cur=
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		'## Security constraints'*)
+			in=1
+			continue
+			;;
+		'## '*) [ "$in" = 0 ] || break ;;
+		esac
+		[ "$in" = 1 ] || continue
+		case $l in '- '* | '' | '#'*)
+			[ -z "$cur" ] || printf '%s\n' "$cur"
+			cur=
+			;;
+		esac
+		case $l in '' | '#'*) ;; *) cur="${cur:+$cur }${l#"${l%%[![:space:]]*}"}" ;; esac
+	done <"$1"
+	[ -z "$cur" ] || printf '%s\n' "$cur"
+}
+# enforced <file> <phrase>: an item holds <phrase>, and every item that does
+# says "open finding" or names a scripts/ file present in the repository.
+enforced() {
+	local item rest s found=0 ok
+	while IFS= read -r item; do
+		[[ "$item" == *"$2"* ]] || continue
+		found=1
+		[[ "$item" == *"open finding"* ]] && continue
+		ok=0 rest=$item
+		while [[ "$rest" =~ (scripts/[A-Za-z0-9_./-]*[A-Za-z0-9_-]) ]]; do
+			s=${BASH_REMATCH[1]}
+			[ -f "$ROOT/$s" ] && ok=1
+			rest=${rest#*"$s"}
+		done
+		[ "$ok" = 1 ] || return 1
+	done < <(constraint_items "$1")
+	[ "$found" = 1 ]
+}
+constraints=(
+	"ENABLE_STACK_PROTECTOR=strong"
+	"TF-A SiP calls that start, stop or reset the M7"
+	"Write access of the \`V2X\` domain"
+	"CVE-2026-33317"
+	"\`rcec@1,0\`"
+	"TrustZone configuration"
+	"Unused PCIe and M.2 slots are disabled in the device tree"
+)
+for c in "${constraints[@]}"; do
+	expect "architecture.md names the check of, or an open finding for: $c" enforced "$SW" "$c"
+done
+# Negative copies: the open finding struck from one item, the check struck from
+# another, a check that does not exist, and a constraint dropped.
+without "$SW" "$TMP_ROOT/no-open.md" "This is an open finding: which slots"
+expect "negative: the PCIe and M.2 item without its open finding fails" \
+	fails enforced "$TMP_ROOT/no-open.md" "Unused PCIe and M.2 slots"
+without "$SW" "$TMP_ROOT/no-check.md" "\`scripts/sm-grants-check.sh --secure-window\`, run by \`scripts/sm-build.sh\`"
+expect "negative: the V2X item without its check fails" \
+	fails enforced "$TMP_ROOT/no-check.md" "Write access of the \`V2X\` domain"
+t=$(<"$SW")
+t=${t//scripts\/sm-grants-check.sh/scripts\/no-such-check.sh}
+printf '%s\n' "${t//scripts\/sm-build.sh/scripts\/no-such-build.sh}" >"$TMP_ROOT/bad-check.md"
+expect "negative: a check name with no such script fails" \
+	fails enforced "$TMP_ROOT/bad-check.md" "Write access of the \`V2X\` domain"
+without "$SW" "$TMP_ROOT/no-item.md" "TrustZone configuration"
+expect "negative: a copy without the TrustZone item fails" \
+	fails enforced "$TMP_ROOT/no-item.md" "TrustZone configuration"
+
 finish
