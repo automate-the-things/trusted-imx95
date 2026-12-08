@@ -23,6 +23,7 @@ done
 # the suffix of <out> (.tar.zst is written uncompressed, for the zstd shim).
 cat >"$MK" <<'EOF'
 import io
+import os
 import sys
 import tarfile
 
@@ -366,6 +367,24 @@ for mut in muts:
             del entries[""]
         else:
             sys.exit(f"mk.py: unknown xkms-link {arg}")
+    elif name == "dev-profile":
+        # The development xkmsd profile the debug image installs: its
+        # configuration, the repository's drop-in that starts xkmsd on it, and
+        # the link that enables the unit. arg names one part to leave out
+        # (config, dropin, enable) or "extra", a drop-in that sets one more line.
+        if arg not in ("", "config", "dropin", "enable", "extra"):
+            sys.exit(f"mk.py: unknown dev-profile {arg}")
+        if arg != "config":
+            f("etc/xkms/xkmsd-dev.yaml", b"log:\n  level: debug\n", 0o640, 0, 999)
+        if arg != "dropin":
+            with open(os.path.join(os.path.dirname(unit_path), "..", "dev", "50-xkmsd-dev.conf"), "rb") as fh:
+                dropin = fh.read()
+            if arg == "extra":
+                dropin += b"User=root\n"
+            d("usr/lib/systemd/system/xkmsd.service.d")
+            f("usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf", dropin)
+        if arg != "enable":
+            ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
     elif name == "no-xkmsd":
         del entries["usr/bin/xkmsd"]
     elif name == "unread":
@@ -419,6 +438,10 @@ mk() {
 	python3 "$MK" "$TMP_ROOT/$name" "$UNIT" "$@" || fail "mk.py $name $*"
 }
 audit() { run python3 "$AUD" "$@"; }
+# mkdebug NAME MUTATION...: a debug image fixture, which always carries the
+# development xkmsd profile (check h requires it under --profile debug), so a
+# debug case fails or passes on what it names alone.
+mkdebug() { mk "$@" dev-profile; }
 
 mk clean.tar
 audit --tar "$TMP_ROOT/clean.tar" --repo "$ROOT"
@@ -451,7 +474,8 @@ check "a second uid-0 account fails" 1 "FAIL accounts: toor has uid 0: a second 
 mk root-pw.tar root-pw
 audit --tar "$TMP_ROOT/root-pw.tar"
 check "root with a usable password fails in production" 1 "FAIL accounts: root has a usable password hash (production profile)"
-audit --tar "$TMP_ROOT/root-pw.tar" --profile debug
+mkdebug root-pw-debug.tar root-pw
+audit --tar "$TMP_ROOT/root-pw-debug.tar" --profile debug
 check "root with a usable password is INFO in the debug profile" 0 "INFO accounts: root has a usable password hash (debug profile)"
 mk uid00.tar uid00
 audit --tar "$TMP_ROOT/uid00.tar"
@@ -500,7 +524,8 @@ done
 mk gdb.tar tool=usr/bin/gdb
 audit --tar "$TMP_ROOT/gdb.tar"
 check "gdb in the production profile fails" 1 "FAIL debug-tools: /usr/bin/gdb (debugger)"
-audit --tar "$TMP_ROOT/gdb.tar" --profile debug
+mkdebug gdb-debug.tar tool=usr/bin/gdb
+audit --tar "$TMP_ROOT/gdb-debug.tar" --profile debug
 check "gdb in the debug profile is INFO" 0 "INFO debug-tools: /usr/bin/gdb (debugger)" "SUMMARY rootfs-audit: PASS"
 mk tools.tar tool=usr/bin/tpm2_getcap tool=usr/bin/opkg tool=usr/bin/aarch64-poky-linux-gcc tool=usr/sbin/tcpdump
 audit --tar "$TMP_ROOT/tools.tar"
@@ -783,6 +808,37 @@ mk vendor-wants.tar vendor-wants
 audit --tar "$TMP_ROOT/vendor-wants.tar"
 check "xkmsd.service enabled by a link under /usr/lib fails while the recipe says disable" 1 \
 	"FAIL units: xkmsd.service is enabled (/usr/lib/systemd/system/multi-user.target.wants/xkmsd.service)"
+# The development xkmsd profile: required under --profile debug, whatever
+# xkmsd_git.bb's SYSTEMD_AUTO_ENABLE says; a FAIL on a production image.
+DEVP="the debug profile runs the development profile"
+DEVD="/usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf"
+mkdebug dev.tar
+audit --tar "$TMP_ROOT/dev.tar" --profile debug --repo "$ROOT"
+check "a debug rootfs with the development profile passes" 0 \
+	"INFO units: $DEVD starts xkmsd.service on /etc/xkms/xkmsd-dev.yaml (development profile)" \
+	"PASS units:" "SUMMARY rootfs-audit: PASS"
+mk dev-noenable.tar dev-profile=enable
+audit --tar "$TMP_ROOT/dev-noenable.tar" --profile debug
+check "a debug rootfs whose xkmsd.service is not enabled fails" 1 \
+	"FAIL units: xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); $DEVP"
+mk dev-noconfig.tar dev-profile=config
+audit --tar "$TMP_ROOT/dev-noconfig.tar" --profile debug
+check "a debug rootfs without the development configuration fails" 1 \
+	"FAIL units: no /etc/xkms/xkmsd-dev.yaml regular file: the debug image runs xkmsd on it; $DEVP"
+mk dev-nodropin.tar dev-profile=dropin
+audit --tar "$TMP_ROOT/dev-nodropin.tar" --profile debug
+check "a debug rootfs without the development drop-in fails" 1 \
+	"FAIL units: no 50-xkmsd-dev.conf drop-in that starts xkmsd.service on /etc/xkms/xkmsd-dev.yaml; $DEVP"
+mk dev-extra.tar dev-profile=extra
+audit --tar "$TMP_ROOT/dev-extra.tar" --profile debug
+check "a development drop-in that sets one more line fails" 1 \
+	"FAIL units: $DEVD line 8: [Service] User=: a drop-in changes xkmsd.service" \
+	"FAIL units: no 50-xkmsd-dev.conf drop-in that starts xkmsd.service"
+audit --tar "$TMP_ROOT/dev.tar"
+check "the development profile on a production rootfs fails" 1 \
+	"FAIL units: /etc/xkms/xkmsd-dev.yaml is the development configuration: never on a production image" \
+	"FAIL units: xkmsd.service is enabled (/etc/systemd/system/multi-user.target.wants/xkmsd.service)$DIS" \
+	"FAIL units: $DEVD line 6: [Service] ExecStart=: a drop-in changes xkmsd.service"
 
 # i. xkmsd permissions.
 mk xkmsd-writable.tar xkmsd-writable
