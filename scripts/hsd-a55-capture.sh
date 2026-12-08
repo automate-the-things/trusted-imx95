@@ -12,8 +12,9 @@
 #   HSD_A55_TARGET_SSH_OPTS  extra ssh options (for example "-i key -p 2222")
 #
 # Read-only: every remote step is one fixed command that only reads (cat, ls,
-# dmesg, dmsetup status, gpioinfo, gzip -dc of /proc/config.gz) behind an
-# explicit existence test (`test -e`, `test -d`, `command -v`), fed to `sh -s`
+# dmesg, dmsetup status, gpioinfo, gzip -dc of /proc/config.gz, systemctl show)
+# behind an explicit existence test (`test -e`, `test -d`, `command -v`; none
+# for the unit's state, which is never absent), fed to `sh -s`
 # on standard input (the image has no bash). Nothing is installed, written,
 # mounted, requested or restarted on the board: no GPIO line is requested
 # (gpioinfo lists names only), so the case-switch level is read only from
@@ -30,6 +31,15 @@
 # host's record of these, so a log that wrapped or grew since the unit ran
 # cannot make that compare differ. Absent where the unit did not run, or
 # where its collector found the input not there (no case-open line).
+#
+# The unit's result is one more item, unit/hsd-a55-unit-state: the answer of
+#   systemctl show -p LoadState -p ActiveState -p SubState -p Result
+#     -p ExecMainCode -p ExecMainStatus trusted-imx95-hsd-a55.service
+# (Key=value lines), which scripts/hsd-a55-capture-check.sh judges as
+# unit-result. It only queries: no unit is started, stopped or restarted. It
+# is never absent: a query that fails (ssh 255, any non-zero exit, 3
+# included, nothing printed) or answers LoadState other than loaded is a
+# fault, with no file.
 #
 # Each item is one ssh call and ends as one line of capture-manifest:
 #   captured <item>          the file holds the command's output
@@ -93,8 +103,11 @@ note() {
 		faults=$((faults + 1))
 	fi
 }
-# grab ITEM SCRIPT: ITEM (a path relative to the capture) holds SCRIPT's
-# output when it is captured. Returns 0 only then.
+# grab ITEM SCRIPT [never-absent [CHECK]]: ITEM (a path relative to the
+# capture) holds SCRIPT's output when it is captured. Returns 0 only then.
+# With never-absent (a query with no existence test), an exit 3 is a fault
+# like any other. CHECK FILE, when given, judges an answer: it prints why and
+# returns non-zero when the answer is not one to keep, a fault.
 grab() {
 	local rc=0 why
 	if ! mkdir -p "$(dirname "$cap/$1")"; then
@@ -104,12 +117,15 @@ grab() {
 	rssh "$2" >"$cap/$1.part" || rc=$?
 	[ "$rc" -eq 255 ] || answered=1
 	if [ "$rc" -eq 0 ] && [ -s "$cap/$1.part" ]; then
-		if mv "$cap/$1.part" "$cap/$1"; then
+		if [ -n "${4:-}" ] && ! why=$("$4" "$cap/$1.part"); then
+			: # the answer is not one to keep: a fault, below
+		elif mv "$cap/$1.part" "$cap/$1"; then
 			note captured "$1"
 			return 0
+		else
+			why="cannot move it into the capture"
 		fi
-		why="cannot move it into the capture"
-	elif [ "$rc" -eq "$ABSENT_RC" ] && ! [ -s "$cap/$1.part" ]; then
+	elif [ "$rc" -eq "$ABSENT_RC" ] && ! [ -s "$cap/$1.part" ] && [ "${3:-}" != never-absent ]; then
 		rm -f "$cap/$1.part"
 		note absent "$1"
 		return 1
@@ -117,7 +133,7 @@ grab() {
 		case $rc in
 		0) why="printed nothing" ;;
 		255) why="ssh exited 255" ;;
-		"$ABSENT_RC") why="exited $ABSENT_RC with output" ;;
+		"$ABSENT_RC") if [ -s "$cap/$1.part" ]; then why="exited $ABSENT_RC with output"; else why="exited $ABSENT_RC"; fi ;;
 		*) why="exited $rc" ;;
 		esac
 	fi
@@ -168,6 +184,25 @@ grab run/hsd-a55/record "$(file_step /run/hsd-a55/record)"
 for n in kernel-log dmsetup-status case-switch; do
 	grab "unit/run/hsd-a55/$n" "$(file_step "/run/hsd-a55/$n")"
 done
+
+# --- the unit's result, by an explicit query ----------------------------------
+# One `systemctl show` of the detector's unit, no existence test: never
+# absent. A query that fails (ssh 255, any non-zero exit, 3 included, nothing
+# printed) or names a unit that is not loaded is a fault.
+UNIT=trusted-imx95-hsd-a55.service
+UNIT_STATE=unit/hsd-a55-unit-state
+# loaded FILE: the answer names a loaded unit (one LoadState=loaded line).
+loaded() {
+	local line load=
+	while IFS= read -r line; do
+		case $line in LoadState=*) load=${line#LoadState=} ;; esac
+	done <"$1"
+	[ "$load" = loaded ] && return 0
+	printf 'the unit is not loaded: LoadState=%s' "${load:-none}"
+	return 1
+}
+grab "$UNIT_STATE" "systemctl show -p LoadState -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus $UNIT" \
+	never-absent loaded
 
 if [ "$answered" -eq 0 ]; then
 	echo "$PROG: no step reached $host; nothing captured" >&2
