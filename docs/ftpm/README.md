@@ -110,8 +110,11 @@ is none or more than one. The NV is plain files that root on Linux can copy or r
 
 ## EK lifecycle
 
-1. **First boot.** The TPM has empty NV. An endorsement key is created from the endorsement primary seed with the template the owner picks ([question 3](#open-questions-for-the-owner)), and made persistent if that answer puts it at a persistent
-   handle. Nothing is done before the owner approves the template.
+1. **First boot.** The TPM has empty NV. The `trusted-imx95-ftpm-ek` unit, which the production image installs with
+   tpm2-tools, creates the endorsement key from the endorsement primary seed with the RSA 2048 default template of the
+   TCG EK Credential Profile (`rsa2048`) and makes it persistent at 0x81010001, the handle the device-lifecycle tests
+   use ([question 3](#open-questions-for-the-owner), decided). Endorsement authorisation is empty at creation. A key
+   already at the handle is kept; the unit never clears or replaces one.
 2. **No manufacturer certificate.** A discrete TPM ships an EK certificate from its maker; this fTPM has none, and
    nothing on the board vouches for the EK on its own.
 3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock enclave attestation (the owner's decision). What it checks before it signs, and where it
@@ -162,7 +165,7 @@ captured on the board from read-only tpm2-tools commands. It talks to no TPM and
 | `units.txt` | `systemctl is-active trusted-imx95-tpm.target tee-supplicant@teepriv0.service > units.txt` |
 | `pcr-values.txt` | `tpm2_pcrread sha256 > pcr-values.txt` |
 
-The EK handle has no default: it follows the EK template ([question 3](#open-questions-for-the-owner)). Every capture
+The image's EK is at 0x81010001 ([question 3](#open-questions-for-the-owner)). Every capture
 command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls` and
 `systemctl is-active`; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
 any command that writes NV.
@@ -190,7 +193,7 @@ checker. The fixtures under `test/fixtures/ftpm-capture/` are synthetic.
 
 On main: the image configuration ([build.md](build.md), provisional), its parse under both NV selections
 ([rpmb-parse.md](rpmb-parse.md)) and the capture checker ([Checking a capture](#checking-a-capture)). Left to
-issue #378's plan: a first-boot EK, opt-in until the owner answers [question 3](#open-questions-for-the-owner); a
+issue #378's plan: a first-boot EK, installed in the production image ([question 3](#open-questions-for-the-owner), decided); a
 `make integration-test-ftpm` that drives it with the evidence collector on a TPM double; and the board test
 ([ROADMAP.md](../../ROADMAP.md), `ftpm` step (c)), whose capture the checker reads. Provisioning through go-xkms and
 measured boot (steps (d) and (e)) wait on other rows and on the owner. The redeploy goes together with the xkmsd
@@ -206,8 +209,11 @@ web-console build and the barrier re-init. The boot media does not change.
    `optee_os`; which revision; and whether the BSP's OP-TEE 4.10 builds it unchanged. Proposed and built
    ([secure-world/build.md](../secure-world/build.md#the-pins)): `optee_ftpm` 4.10.0, which the BSP's OP-TEE 4.10 builds
    unchanged; OP-TEE 4.10 carries no fTPM of its own.
-3. **EK template.** RSA 2048 or ECC P-256, the default templates of the TCG EK Credential Profile, and whether the
-   EK persists at that profile's default handle.
+3. **EK template. Decided by the owner.** The RSA 2048 default template of the TCG EK Credential
+   Profile, persistent at 0x81010001 (`TRUSTED_IMX95_FTPM_EK_ALG` `rsa2048`, `TRUSTED_IMX95_FTPM_EK_HANDLE`
+   0x81010001, the defaults of `trusted-imx95-ftpm-ek_1.0.bb`), with empty endorsement authorisation at creation;
+   hierarchy authorisations are go-xkms provisioning's. go-xkms endorse-01 takes an EK of either algorithm, so the
+   ECC P-256 exception does not apply. tpm2-tools is in the production image (also decided by the owner).
 4. **Re-provisioning.** What clears the TPM (`TPM2_Clear`, a secure-storage wipe, a full-image flash under REE FS),
    who may do it, and what happens to the issued EK certificate: revoked, or reissued through endorse-01.
 5. **Image scope for the redeploy.** The full image, or only `flash.bin`, `tee.bin` and the kernel. The boot media

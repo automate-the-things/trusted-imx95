@@ -16,7 +16,8 @@ REC=$RDIR/trusted-imx95-ftpm-ek_1.0.bb
 SCRIPT=$RDIR/trusted-imx95-ftpm-ek/ftpm-ek-create
 UNIT=$RDIR/trusted-imx95-ftpm-ek/trusted-imx95-ftpm-ek.service
 NAME=trusted-imx95-ftpm-ek
-# Test values only, passed as arguments: the recipe, script and unit carry no default.
+# Test values, passed as arguments: the script and unit carry no default (the recipe's
+# defaults are checked below).
 H1=0x8100$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
 H2=0x817f$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
 
@@ -250,7 +251,11 @@ assigns() {
 		done <"$f"
 	done < <(find "$1" -type f | LC_ALL=C sort)
 }
-expect "no file under platform-image sets a default handle or algorithm" test -z "$(assigns "$PI")"
+# Owner question 3, decided (owner ruling 1873): the recipe's two defaults, and no other
+# file under platform-image assigns either value.
+want_assigns="$PI/recipes-security/ftpm/${NAME}_1.0.bb: TRUSTED_IMX95_FTPM_EK_HANDLE ??= \"0x81010001\"
+$PI/recipes-security/ftpm/${NAME}_1.0.bb: TRUSTED_IMX95_FTPM_EK_ALG ??= \"rsa2048\""
+expect "the recipe's defaults are 0x81010001 and rsa2048, set nowhere else" test "$(assigns "$PI")" = "$want_assigns"
 
 # names DIR: the files under DIR, outside the recipe and its files, that name the package.
 names() {
@@ -260,19 +265,26 @@ names() {
 		if has "$f" "$NAME"; then echo "$f"; fi
 	done < <(find "$1" -type f | LC_ALL=C sort)
 }
-expect "no image recipe or conf under platform-image names the package" test -z "$(names "$PI")"
+expect "only the production image recipe names the package" test "$(names "$PI")" = "$PI/recipes-core/images/trusted-imx95-image.bb"
+expect "the production image installs the package" line "$PI/recipes-core/images/trusted-imx95-image.bb" "IMAGE_INSTALL:append = \" $NAME\""
+
+# The documents give the same handle and template.
+for d in "$ROOT/docs/ftpm/README.md" "$ROOT/docs/ftpm/build.md"; do
+	expect "$(basename "$d") gives the handle 0x81010001" has "$d" 0x81010001
+	expect "$(basename "$d") gives the template rsa2048" has "$d" rsa2048
+done
 
 # The negatives: each check catches a broken copy of the layer.
 neg=$TMP_ROOT/pi
 cp -R "$PI" "$neg"
-printf '%s\n' 'TRUSTED_IMX95_FTPM_EK_HANDLE ?= "0x81010001"' >>"$neg/recipes-security/ftpm/$NAME"_1.0.bb
-expect "negative: a ?= default is caught" test -n "$(assigns "$neg")"
+printf '%s\n' 'TRUSTED_IMX95_FTPM_EK_HANDLE ?= "0x81010002"' >>"$neg/recipes-security/ftpm/$NAME"_1.0.bb
+expect "negative: a second default is caught" test "$(assigns "$neg")" != "$(assigns "$PI")"
 cp "$REC" "$neg/recipes-security/ftpm/$NAME"_1.0.bb
-printf '%s\n' 'TRUSTED_IMX95_FTPM_EK_ALG:pn-x = "rsa2048"' >>"$neg/conf/layer.conf"
-expect "negative: an override assignment in conf is caught" test -n "$(assigns "$neg")"
+printf '%s\n' 'TRUSTED_IMX95_FTPM_EK_ALG:pn-x = "ecc256"' >>"$neg/conf/layer.conf"
+expect "negative: an override assignment in conf is caught" test "$(assigns "$neg")" != "$(assigns "$PI")"
 cp "$PI/conf/layer.conf" "$neg/conf/layer.conf"
-printf '%s\n' "IMAGE_INSTALL:append = \" $NAME\"" >>"$neg/recipes-core/images/trusted-imx95-image.bb"
-expect "negative: an image that installs it is caught" test -n "$(names "$neg")"
+printf '%s\n' "IMAGE_INSTALL:append = \" $NAME\"" >>"$neg/conf/layer.conf"
+expect "negative: a conf that installs it is caught" test "$(names "$neg")" != "$(names "$PI")"
 
 # The recipe's anonymous python: it parses with both values and skips itself without either.
 anon=$TMP_ROOT/anon.py
