@@ -11,11 +11,11 @@
 #                   nxpimage takes it ("type=<name>;<key>=<value>..."), for
 #                   example the proxy of an HSM. The key never reaches this
 #                   script: a type=file provider, a provider naming a file that
-#                   holds a private key, or a key file given as BI_SIGNER is
-#                   refused. Unset: refused.
+#                   holds a private key (or that cannot be read), or a key
+#                   file given as BI_SIGNER is refused. Unset: refused.
 #   BI_SRK_PUBKEYS  the four OEM SRK public keys, in SRK table order,
-#                   separated by spaces. A file holding a private key is
-#                   refused. The signer signs with SRK 0 (used_srk_id 0).
+#                   separated by spaces. A file holding a private key, or
+#                   one that cannot be read, is refused. The signer signs with SRK 0 (used_srk_id 0).
 #   BI_POLICY       the reviewed policy file scripts/ahab/accept.sh reads.
 #                   There is no default; unset or missing: refused.
 #   BI_OUT          where boot-image.bin, srk-table-hash.txt, inputs.txt,
@@ -77,56 +77,128 @@ signer_type=${signer_type#type=}
 read -r -a pubkeys <<<"$BI_SRK_PUBKEYS"
 [ "${#pubkeys[@]}" -eq 4 ] || die "BI_SRK_PUBKEYS holds ${#pubkeys[@]} files, want the four SRK public keys"
 for k in "${pubkeys[@]}"; do
-	[ -f "$k" ] && [ -r "$k" ] || die "BI_SRK_PUBKEYS: no such file: $k"
+	[ -f "$k" ] || die "BI_SRK_PUBKEYS: no such file: $k"
 done
 
 venv=$("$here/spsdk-venv.sh")
 nxpimage=$venv/bin/nxpimage
 py=$venv/bin/python
 
-# keycheck <public|signer> <file or provider>: for "public", fail unless the
-# file is a public key and no private key; for "signer", fail when a value of
-# the provider names a file that holds a private key.
+# keycheck <public|signer|tree> <file, provider or directory>: for "public",
+# fail unless the file is a public key and no private key; for "signer", fail
+# when a value of the provider names a file that holds a private key; for
+# "tree", fail when any file under the directory holds one. A private key is
+# one in PEM (any "BEGIN ... PRIVATE KEY"), OpenSSH or DER (PKCS#8 or
+# traditional) form. A file the check cannot read fails, in every mode.
 keycheck() {
 	"$py" -I - "$@" <<'PY'
 import os
+import re
+import stat
 import sys
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization as s
+
+# Every PEM private key header (PKCS#8, ENCRYPTED, RSA, EC, DSA, OPENSSH, ...)
+# and the unarmoured form of an OpenSSH private key.
+PEM_PRIVATE = re.compile(rb"BEGIN [A-Z0-9 ]*PRIVATE KEY")
+OPENSSH_MAGIC = b"openssh-key-v1\x00"
+
+
+class Unchecked(Exception):
+    """A file the check cannot read: it fails, never passes as "no key"."""
+
+
+def unchecked(path, err):
+    return Unchecked("cannot read %s: not checked (%s)" % (path, err.strerror or err))
+
+
+def read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError as err:
+        raise unchecked(path, err)
 
 
 def private(path):
-    try:
-        data = open(path, "rb").read()
-    except OSError:
-        return False
-    if b"PRIVATE KEY" in data:
+    """True when the file holds a private key in PEM, OpenSSH or DER
+    (PKCS#8 or traditional) form; Unchecked when it cannot be read."""
+    data = read(path)
+    if PEM_PRIVATE.search(data) or OPENSSH_MAGIC in data:
         return True
     for load in (s.load_pem_private_key, s.load_der_private_key):
         try:
             load(data, None)
+            return True
+        except (TypeError, UnsupportedAlgorithm):
+            # encrypted (no password given) or of an algorithm this
+            # cryptography does not load: a private key all the same
             return True
         except Exception:
             pass
     return False
 
 
-mode, arg = sys.argv[1], sys.argv[2]
-if mode == "public":
-    if private(arg):
-        sys.exit("%s holds a private key" % arg)
-    data = open(arg, "rb").read()
+def tree(top):
+    """Fail when any file under top, nested directories and dotfiles
+    included, holds a private key or cannot be checked."""
+
+    def walk_error(err):
+        raise unchecked(err.filename or top, err)
+
+    for d, dirs, files in os.walk(top, onerror=walk_error):
+        for name in sorted(dirs + files):
+            path = os.path.join(d, name)
+            rel = os.path.relpath(path, top)
+            try:
+                st = os.stat(path)
+            except OSError as err:
+                raise unchecked(path, err)
+            if stat.S_ISDIR(st.st_mode):
+                if os.path.islink(path):
+                    raise Unchecked("%s is a link to a directory: not checked" % path)
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                raise Unchecked("%s is not a regular file: not checked" % path)
+            if private(path):
+                sys.exit("the work directory holds a private key (%s)" % rel)
+
+
+def signer(provider):
+    for field in provider.split(";")[1:]:
+        key, _, value = field.partition("=")
+        if not value:
+            continue
+        try:
+            st = os.stat(value)
+        except PermissionError as err:
+            raise unchecked(value, err)
+        except (OSError, ValueError):
+            continue
+        if stat.S_ISREG(st.st_mode) and private(value):
+            sys.exit("the signature provider names a private key file (%s)" % key)
+
+
+def public(path):
+    if private(path):
+        sys.exit("%s holds a private key" % path)
+    data = read(path)
     for load in (s.load_pem_public_key, s.load_der_public_key):
         try:
             load(data)
-            sys.exit(0)
+            return
         except Exception:
             pass
-    sys.exit("%s is not a public key" % arg)
-for field in arg.split(";")[1:]:
-    value = field.partition("=")[2]
-    if value and os.path.isfile(value) and private(value):
-        sys.exit("the signature provider names a private key file (%s)" % field.partition("=")[0])
+    sys.exit("%s is not a public key" % path)
+
+
+mode, arg = sys.argv[1], sys.argv[2]
+try:
+    {"public": public, "signer": signer, "tree": tree}[mode](arg)
+except Unchecked as err:
+    sys.exit(str(err))
 PY
 }
 keycheck signer "$BI_SIGNER" || die "BI_SIGNER: a private key file is never given to the build"
@@ -139,15 +211,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 case "$(cd "$work" && pwd -P)/" in "$root"/*) die "the work directory $work is inside the clone; set TMPDIR outside it" ;; esac
 
-# no_private_key <dir> <when>: fail when any file under <dir> holds a PEM private key.
+# no_private_key <dir> <when>: fail when any file anywhere under <dir> holds a
+# private key (PEM, OpenSSH or DER) or cannot be read (keycheck tree).
 no_private_key() {
-	local f
-	for f in "$1"/* "$1"/.[!.]*; do
-		[ -f "$f" ] || continue
-		if grep -q -a -E 'BEGIN (EC |ENCRYPTED |RSA )?PRIVATE KEY' "$f"; then
-			die "$2: the work directory holds a private key ($(basename "$f"))"
-		fi
-	done
+	keycheck tree "$1" || die "$2: the work directory failed the private key check: nothing signed"
 }
 
 # --- the inputs: every one real, or nothing is signed ---

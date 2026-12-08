@@ -122,14 +122,17 @@ The run refuses, before anything is signed:
 
 - an unset `BI_SIGNER`, `BI_SRK_PUBKEYS`, `BI_POLICY` or `BI_OUT`, and a missing or unreadable policy file;
 - a `BI_SIGNER` that names a file, a `type=file` provider, or a provider string that names a private
-  key file;
-- a private key among `BI_SRK_PUBKEYS`, or other than four public keys;
+  key file or a file the check cannot read;
+- a private key among `BI_SRK_PUBKEYS`, a file there the check cannot read, or other than four public
+  keys;
 - any input that `boot-image-inputs.sh --check --require-real` does not take as real and pinned (a
   stand-in is never signed);
 - an SRK table hash on the deny list (`scripts/ahab/srk-denylist.py`).
 
-After the export (`--no-fuse-scripts`; a `.bcf` or a private key found in the work directory fails the
-run) the image goes through `scripts/ahab/accept.sh` with `BI_POLICY`. A rejection at any stage, e.g. a
+A private key is one in PEM (any `BEGIN ... PRIVATE KEY` header), OpenSSH or DER (PKCS#8 or
+traditional) form; a file the check cannot read fails it, never passes as holding no key. The whole
+work directory, nested directories and dotfiles included, is checked before and after the export
+(`--no-fuse-scripts`; a `.bcf` or a private key found there fails the run). After the export the image goes through `scripts/ahab/accept.sh` with `BI_POLICY`. A rejection at any stage, e.g. a
 policy whose `SRK_TABLE_HASH` is not the signing table's (stage 2.2), writes nothing. Only on
 `accept: OK` does `BI_OUT` get:
 
@@ -147,7 +150,10 @@ No key, fuse script or policy value is written into the tree.
 outside the clone: a vendor-signed test V1, fixtures that the input check takes as real, and
 `scripts/ahab/test-hsm.py` on loopback (ephemeral port) as the signer. A test-only policy comes from a
 reference image (`boot-image.sh policy`). The test checks that the image is accepted, and that each
-refusal above and a foreign `SRK_TABLE_HASH` write nothing.
+refusal above and a foreign `SRK_TABLE_HASH` write nothing. Private keys (a nested PEM key, an
+OpenSSH key, a DER PKCS#8 key) and an unreadable file are planted in the work directory through a
+`mktemp` shim, so the scan is tested on the real script path; the unreadable-file cases are skipped
+when the test runs as root.
 
 ## Row end to end
 

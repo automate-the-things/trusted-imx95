@@ -218,6 +218,88 @@ expect "refuse: a stand-in writes nothing" nothing_in "$TMP_ROOT/o9"
 sign "$TMP_ROOT/o10" -- --collect "$TMP_ROOT/x" "${real[@]}"
 check "refuse: --collect among the input options" nonzero "give only INPUT OPTIONS"
 
+sign "$TMP_ROOT/o12" BI_SRK_PUBKEYS= -- "${real[@]}"
+check "refuse: an unset BI_SRK_PUBKEYS" nonzero "BI_SRK_PUBKEYS is not set: no SRK public keys, nothing signed"
+expect "refuse: an unset BI_SRK_PUBKEYS writes nothing" nothing_in "$TMP_ROOT/o12"
+sign "$TMP_ROOT/o13" BI_OUT= -- "${real[@]}"
+check "refuse: an unset BI_OUT" nonzero "BI_OUT is not set"
+expect "refuse: an unset BI_OUT writes nothing" nothing_in "$TMP_ROOT/o13"
+
+# --- the deny-listed public test SRKs, derived here as test/srk_denylist_test.sh
+# derives them (okp-fixed-keys.py, into this test's temp directory only) ---
+okp=$TMP_ROOT/okp
+mkdir -m 700 "$okp"
+"$py" -I "$AHAB/okp-fixed-keys.py" "$okp" >/dev/null || fail "okp-fixed-keys.py failed"
+sign "$TMP_ROOT/o14" BI_SRK_PUBKEYS="$okp/srk0.pub $okp/srk1.pub $okp/srk2.pub $okp/srk3.pub" -- "${real[@]}"
+check "refuse: the deny-listed public test SRKs" nonzero "srk-denylist: REFUSED" \
+	"the SRK table holds a deny-listed public test SRK: nothing signed"
+expect "refuse: the deny-listed public test SRKs write nothing" nothing_in "$TMP_ROOT/o14"
+rm -rf "$okp"
+
+# --- the private key guard fails closed. Throwaway keys, made here ---
+gen=$TMP_ROOT/gen
+mkdir -m 700 "$gen"
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$gen/nested.pem" 2>/dev/null
+openssl pkey -in "$gen/nested.pem" -outform DER -out "$gen/pkcs8.der" 2>/dev/null
+ssh-keygen -q -t ed25519 -N '' -C '' -f "$gen/id_ed25519" >/dev/null
+head -c 512 /dev/urandom >"$gen/blob.bin"
+# A mktemp shim plants one file in the work directory the script makes (only
+# when boot-image-sign.sh itself is the caller), so the scans run on the real
+# script path.
+shim=$TMP_ROOT/shim
+mkdir "$shim"
+cat >"$shim/mktemp" <<'EOF'
+#!/bin/sh
+d=$("$PLANT_MKTEMP" "$@") || exit 1
+case "$(tr '\000' ' ' <"/proc/$PPID/cmdline" 2>/dev/null)" in
+*boot-image-sign.sh*)
+	mkdir -p "$d/$PLANT_DIR"
+	cp "$PLANT_SRC" "$d/$PLANT_DIR/"
+	[ -z "${PLANT_MODE:-}" ] || chmod "$PLANT_MODE" "$d/$PLANT_DIR/${PLANT_SRC##*/}"
+	;;
+esac
+echo "$d"
+EOF
+chmod 755 "$shim/mktemp"
+plant_mktemp=$(command -v mktemp)
+# planted <out dir> <file> <dir in the work directory> [mode]: a run with <file> planted.
+planted() {
+	sign "$1" PATH="$shim:$PATH" PLANT_MKTEMP="$plant_mktemp" PLANT_SRC="$2" PLANT_DIR="$3" PLANT_MODE="${4:-}" -- "${real[@]}"
+}
+planted "$TMP_ROOT/o15" "$gen/nested.pem" deep/.hidden
+check "refuse: a PEM private key nested in the work directory" nonzero \
+	"the work directory holds a private key (deep/.hidden/nested.pem)" \
+	"before export: the work directory failed the private key check: nothing signed"
+expect "refuse: a nested PEM key writes nothing" nothing_in "$TMP_ROOT/o15"
+planted "$TMP_ROOT/o16" "$gen/id_ed25519" ssh
+check "refuse: an OpenSSH private key in the work directory" nonzero \
+	"the work directory holds a private key (ssh/id_ed25519)" "failed the private key check"
+expect "refuse: an OpenSSH key writes nothing" nothing_in "$TMP_ROOT/o16"
+planted "$TMP_ROOT/o17" "$gen/pkcs8.der" der
+check "refuse: a DER PKCS#8 private key in the work directory" nonzero \
+	"the work directory holds a private key (der/pkcs8.der)" "failed the private key check"
+expect "refuse: a DER key writes nothing" nothing_in "$TMP_ROOT/o17"
+if [ "$(id -u)" -eq 0 ]; then
+	echo "skip refuse: unreadable files (run as root, a mode 000 file is still readable; CI runs as uid 10001)"
+else
+	planted "$TMP_ROOT/o18" "$gen/blob.bin" u 000
+	check "refuse: an unreadable file in the work directory" nonzero \
+		"cannot read " "u/blob.bin: not checked" "failed the private key check"
+	expect "refuse: an unreadable work file writes nothing" nothing_in "$TMP_ROOT/o18"
+	cp "$keys/srk3.pub" "$gen/srk3-unreadable.pub"
+	chmod 000 "$gen/srk3-unreadable.pub"
+	sign "$TMP_ROOT/o19" BI_SRK_PUBKEYS="$keys/srk0.pub $keys/srk1.pub $keys/srk2.pub $gen/srk3-unreadable.pub" -- "${real[@]}"
+	check "refuse: an unreadable SRK public key file" nonzero \
+		"cannot read $gen/srk3-unreadable.pub: not checked" "only public keys are given to the build"
+	expect "refuse: an unreadable SRK public key writes nothing" nothing_in "$TMP_ROOT/o19"
+	chmod 000 "$gen/blob.bin"
+	sign "$TMP_ROOT/o20" BI_SIGNER="$signer;cert=$gen/blob.bin" -- "${real[@]}"
+	check "refuse: a signature provider naming an unreadable file" nonzero \
+		"cannot read $gen/blob.bin: not checked" "a private key file is never given to the build"
+	expect "refuse: an unreadable signer file writes nothing" nothing_in "$TMP_ROOT/o20"
+fi
+rm -rf "$gen"
+
 # --- a policy whose SRK_TABLE_HASH differs: rejected at stage 2.2 ---
 other=$TMP_ROOT/policy-other.txt
 while IFS= read -r l; do
