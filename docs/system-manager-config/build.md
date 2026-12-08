@@ -340,8 +340,8 @@ stops the build.
   Manager builds with it, and the output has a non-empty `m33_image.bin` and manifest and a linked ARM ELF. The
   check does not run the image on a board or verify its behaviour. It does cover reproducibility:
   `scripts/sm-toolchain-check.sh` runs `make system-manager` (line 12), whose `scripts/sm-build.sh` builds two
-  clean trees (`h1=$(build 1)` at line 238, `h2=$(build 2)` at line 240) and, when their `m33_image.bin` hashes
-  differ, sets `reproducible=no` (line 243), records it in the manifest (line 256) and fails with `die "not reproducible"` (line 259). The base image does not need to change (#14).
+  clean trees (`h1=$(build 1)` at line 240, `h2=$(build 2)` at line 242) and, when their `m33_image.bin` hashes
+  differ, sets `reproducible=no` (line 245), records it in the manifest (line 258) and fails with `die "not reproducible"` (line 261). The base image does not need to change (#14).
   Where to check: the runs are on this project's GitHub Actions page (github.com, Actions tab), by the run IDs
   above; the job log shows the `sm-toolchain-check` step.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,
