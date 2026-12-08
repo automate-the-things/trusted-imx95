@@ -11,9 +11,11 @@
 # environment. The container must pass scripts/ahab/accept.sh and fit in that
 # extent; then it is written at the offset, the rest of the extent is zeroed,
 # the bytes are read back and must equal the container, the zero fill must be
-# zero, and accept.sh must pass on the bytes read. A read-back failure puts the
-# old extent back. The image's SHA-256 before and after placement is printed
-# and written to the record file.
+# zero, and accept.sh must pass on the bytes read. From the moment the old
+# extent is saved until the read-back check passes, any failure (a failed or
+# interrupted write, or a failed read-back) puts the old extent back and checks
+# that the image's SHA-256 is the one it had before. The image's SHA-256 before
+# and after placement is printed and written to the record file.
 #
 # Environment (defaults: the wks on main and the values of
 # docs/platform-image/emmc-layout.md, M1 and U1):
@@ -22,9 +24,29 @@
 #   WP_ENV_OFFSET  U-Boot environment offset in bytes (0x700000)
 #   WP_ENV_SIZE    U-Boot environment size in bytes (0x4000)
 #   WP_RECORD      the record file (<image file>.place)
+#   WP_TEST_WRITE_FAIL_AFTER  test seam, read only by test/ahab_wic_place_test.sh:
+#                  the write stops with an error after this many bytes
+#   WP_TEST_RESTORE_FAIL      test seam, read only by test/ahab_wic_place_test.sh:
+#                  1 makes the restore of the old extent fail before it writes
+#   WP_TEST_PAUSE_DIR         test seam, read only by test/ahab_wic_place_test.sh:
+#                  the write (after its first 1024 bytes) and the restore
+#                  create write.paused / restore.paused in this directory and
+#                  wait for write.go / restore.go there (60 s at most)
 #
-# Exit 0 placed and accepted; 1 refused or failed (the image is left as it
-# was); 2 usage.
+# INT, TERM and HUP during the write end the script with 130, 143 and 129 once
+# the old extent is restored; while the restore runs they are ignored, so the
+# script always prints whether the image is as it was or changed. Once the
+# read-back check has run they are ignored to the end: after a failed check
+# until the restore's result is printed, after a passed one until the record
+# is written and "wic-place: OK" is printed (the new container is in place, so
+# a signal there does not end the script without a record).
+#
+# Exit 0 placed and accepted, the record written; 1 refused or failed, the
+# image is as it was; 2 usage; 3 the image is changed and the run did not
+# finish: the old extent did not restore, or the container was placed but its
+# hash or the record could not be written; 129, 130, 143 interrupted by HUP,
+# INT, TERM during the write, the old extent is restored and the image is as
+# it was.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -63,7 +85,38 @@ env_size=${WP_ENV_SIZE:-0x4000}
 record=${WP_RECORD:-$image.place}
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# restore_armed is 1 from the save of the old extent until the read-back check
+# passes: an exit in that window puts the old extent back before the cleanup.
+restore_armed=0
+# placed is 1 from the passed read-back check until the record is written and
+# OK printed: a failure in that window leaves the new container in place.
+placed=0
+on_exit() {
+	local st=$?
+	if [ "$restore_armed" = 1 ]; then
+		restore_armed=0
+		# No signal may end the script before it says what the image is.
+		trap '' INT TERM HUP
+		[ "$st" != 0 ] || st=1
+		if place restore "$image" "$start" "$end" "$work/old-extent" - &&
+			[ "$(sha "$image")" = "$before" ]; then
+			echo "wic-place: REFUSED: the write failed (exit $st); the old extent is restored" >&2
+			case "$st" in 129 | 130 | 143) ;; *) st=1 ;; esac
+		else
+			echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2
+			st=3
+		fi
+	elif [ "$placed" = 1 ] && [ "$st" != 0 ]; then
+		echo "wic-place: FAILED after the container was placed (exit $st): $image is changed and no complete record was written" >&2
+		st=3
+	fi
+	rm -rf "$work"
+	exit "$st"
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # The extent of the u-boot part (the planner names it flash.bin).
 rc=0
@@ -106,8 +159,10 @@ show_tail() { tail -n 8 "$1" >&2; }
 
 sha() {
 	local s
-	s=$(sha256sum "$1")
-	echo "${s%% *}"
+	s=$(sha256sum "$1") || return 1
+	s=${s%% *}
+	[ -n "$s" ] || return 1
+	echo "$s"
 }
 before=$(sha "$image")
 csha=$(sha "$container")
@@ -115,8 +170,20 @@ csha=$(sha "$container")
 # Write, read back, check; python does the byte work on the open regular file.
 place() {
 	python3 -I - "$@" <<'PY'
-import os, stat, sys
+import os, stat, sys, time
 mode, image, start, end, src, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
+pause_dir = os.environ.get("WP_TEST_PAUSE_DIR", "")
+def test_pause(name):
+    # Test seam: say where we are, then wait for the test to let us go on.
+    if not pause_dir:
+        return
+    open(os.path.join(pause_dir, name + ".paused"), "w").close()
+    go = os.path.join(pause_dir, name + ".go")
+    for _ in range(1200):
+        if os.path.exists(go):
+            return
+        time.sleep(0.05)
+    sys.exit("wic-place: test: %s was not released" % name)
 fd = os.open(image, os.O_RDWR | os.O_NOFOLLOW if mode != "read" else os.O_RDONLY | os.O_NOFOLLOW)
 if not stat.S_ISREG(os.fstat(fd).st_mode):
     sys.exit("wic-place: %s is not a regular file" % image)
@@ -126,11 +193,25 @@ with os.fdopen(fd, "r+b" if mode != "read" else "rb") as f:
         open(out, "wb").write(f.read(end - start))
     elif mode == "write":
         data = open(src, "rb").read()
+        data += bytes(end - start - len(data))
         f.seek(start)
-        f.write(data + bytes(end - start - len(data)))
+        stop = os.environ.get("WP_TEST_WRITE_FAIL_AFTER", "")
+        if stop:
+            f.write(data[:int(stop)])
+            f.flush()
+            sys.exit("wic-place: test: the write stopped after %s bytes" % stop)
+        if pause_dir:
+            f.write(data[:1024])
+            f.flush()
+            test_pause("write")
+            f.seek(start)
+        f.write(data)
         f.flush()
         os.fsync(f.fileno())
     elif mode == "restore":
+        test_pause("restore")
+        if os.environ.get("WP_TEST_RESTORE_FAIL", "") == "1":
+            sys.exit("wic-place: test: the restore failed")
         data = open(src, "rb").read()
         f.seek(start)
         f.write(data)
@@ -150,6 +231,7 @@ PY
 
 case "$image" in /*) ;; *) image=$PWD/$image ;; esac
 place save "$image" "$start" "$end" - "$work/old-extent"
+restore_armed=1
 place write "$image" "$start" "$end" "$container" -
 rc=0
 place read "$image" "$start" "$end" "$container" "$work/readback" || rc=$?
@@ -158,10 +240,21 @@ if [ "$rc" = 0 ]; then
 	[ "$rc" = 0 ] || show_tail "$work/accept-out"
 fi
 if [ "$rc" != 0 ]; then
-	place restore "$image" "$start" "$end" "$work/old-extent" -
-	[ "$(sha "$image")" = "$before" ] || { echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2; exit 1; }
-	refuse "the read-back check failed (exit $rc); the old extent is restored"
+	# No signal may end the script before it says what the image is.
+	trap '' INT TERM HUP
+	restore_armed=0
+	if place restore "$image" "$start" "$end" "$work/old-extent" - &&
+		[ "$(sha "$image")" = "$before" ]; then
+		refuse "the read-back check failed (exit $rc); the old extent is restored"
+	fi
+	echo "wic-place: FAILED and the old extent did not restore: $image is changed" >&2
+	exit 3
 fi
+# The read-back passed and the new container is in place: no signal may end
+# the script before the record is written, and a failure from here exits 3.
+trap '' INT TERM HUP
+placed=1
+restore_armed=0
 after=$(sha "$image")
 
 {
