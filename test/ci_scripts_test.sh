@@ -923,6 +923,7 @@ case "$1 ${2:-}" in
 	*) echo '[]' ;;
 	esac ;;
 "image rm") rm -f "$s/$(key "$3")" "$s/$(key "$3").digests" ;;
+"image history") ;; # scripts/image-proxy-leak-check.sh after each build: a clean history
 "pull -q")
 	[ -d "$r" ] || exit 1
 	ref=$3
@@ -1568,6 +1569,7 @@ case "$1 ${2:-}" in
 	grep -v "^$id " "$RP/images" >"$RP/images.new"
 	mv "$RP/images.new" "$RP/images"
 	echo "$id" >>"$RP/removed" ;;
+"image history") ;; # scripts/image-proxy-leak-check.sh after each build: a clean history
 "create --pull") echo lock-id ;;
 "rm "*) ;;
 *) echo "stub docker: unexpected $*" >&2; exit 3 ;;
