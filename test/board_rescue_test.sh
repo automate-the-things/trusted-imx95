@@ -734,6 +734,28 @@ rehearsal_select_mode() {
 	ok "rehearsal: the boot stand-ins have the asked size" test "$(wc -c <"$rehearse/dev/mmcblk0boot0") $(wc -c <"$rehearse/dev/mmcblk0boot1")" = "1048576 1048576"
 	ok "rehearsal: the stand-ins' force_ro start at 1" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")$(<"$rehearse/sys/block/mmcblk0boot1/force_ro")" = 11
 	ok "rehearsal: the three stand-ins and no RPMB stand-in" test "$(cd "$rehearse/dev" && echo *)" = "mmcblk0 mmcblk0boot0 mmcblk0boot1"
+	# The command line is split into words without pathname expansion: run
+	# from a directory whose file names a glob word would match, no file name
+	# reaches the parse.
+	mkdir -p "$tmp/r-glob"
+	: >"$tmp/r-glob/rescue.rehearse" && : >"$tmp/r-glob/rescue.rehearse=x,1"
+	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.rehearse=* rescue.rehearse=3,1" 136192 "$tmp/r-glob-on")
+	ok "rehearsal: glob words before rescue.rehearse=3,1 still select the rehearsal" test "$out" = "mode=rehearsal dev=$tmp/r-glob-on/dev sys=$tmp/r-glob-on/sys"
+	ok "rehearsal: glob words before rescue.rehearse=3,1 keep its sizes" test "$(wc -c <"$tmp/r-glob-on/dev/mmcblk0") $(wc -c <"$tmp/r-glob-on/dev/mmcblk0boot0")" = "3145728 1048576"
+	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.rehearse?" 99999999 "$tmp/r-glob-off")
+	ok "rehearsal: a glob word matching a file named rescue.rehearse is not the key" test "$out" = "mode=emmc dev=/dev sys=/sys"
+	ok "rehearsal: a glob word makes no RAM device" test ! -e "$tmp/r-glob-off"
+	for v in rescue.rehearse rescue.rehearse=; do
+		out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * $v" 99999999 "$tmp/r-glob-bad")
+		ok "rehearsal: $v after a glob word leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	done
+	ok "rehearsal: a refused value after a glob word makes no RAM device" test ! -e "$tmp/r-glob-bad"
+	# The first of two words with the same key is the one used (cmdline_get,
+	# as for rescue.port in serve).
+	out=$(rsel "rescue.rehearse=3,1 rescue.rehearse=x,1" 136192 "$tmp/r-first-on")
+	ok "rehearsal: the first of two rescue.rehearse= words is used (valid first)" test "$out" = "mode=rehearsal dev=$tmp/r-first-on/dev sys=$tmp/r-first-on/sys"
+	out=$(rsel "rescue.rehearse=x,1 rescue.rehearse=3,1" 136192 "$tmp/r-first-off")
+	ok "rehearsal: the first of two rescue.rehearse= words is used (bad first)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
 	ok "rehearsal: no failed setup was silent" has "$(<"$tmp/rsel.err")" "rehearse: setup failed: every command is refused"
 }
 rehearsal_select_mode
