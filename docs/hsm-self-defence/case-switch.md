@@ -156,7 +156,46 @@ On a build host (the build is not run in CI):
    `*.dtb`, the new one included.
 4. Remove `conf/auto.conf` before the next release build.
 
-**Build-host result: not recorded yet.** No build with the variable set has been run;
+**Build check (switch off).** The production image (`make platform-image`, no
+`PI_DEBUG`) was built on a build host from main commit `a2176d24` and from this
+branch at commit `c67d1013` (main merged in), one after the other in one build
+directory with one sstate cache and one download directory, both with the same
+`PLATFORM_IMAGE_REPRO_STAMP`. The two images are equal:
+
+- the `.wic`, its `.wic.zst` and `.wic.bmap`, `Image`, the rootfs tarballs, the
+  package manifest, `imx-boot.tagged` and `imx95-19x19-frdm-pro.dtb` have the same
+  sha256 in both `SHA256SUMS`;
+- read out of each `.wic` without mounting (mtools for the boot partition, `debugfs`
+  `rdump` for the others), the file lists with mode and sha256 per file are identical:
+  the boot partition holds 12 files (`Image`, `tee.bin` and 10 device trees), the
+  rootfs 2233 files, 363 symlinks and 192 directories, and the two other partitions
+  are empty;
+- no device tree differs, and none is added. The 10 in the boot partition, by sha256:
+
+| Device tree | sha256 |
+| --- | --- |
+| `imx95-19x19-frdm-pro.dtb` | `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982` |
+| `imx95-19x19-frdm-pro-aqr113c.dtb` | `e860a67739fa141783ed116bf23f3f3d98fd0689ce10f574e5a997f93b39dc24` |
+| `imx95-19x19-frdm-pro-aud-hat.dtb` | `386428e83444fb06f45dafad8b25f874d4b8f86aae799c85545537721cc73d05` |
+| `imx95-19x19-frdm-pro-dual-os08a20-isp.dtb` | `b6a03946408ed26d91dff5c6e0d2b7baa17472937edfdd70ae8f57294f52f60b` |
+| `imx95-19x19-frdm-pro-inmate.dtb` | `df17f914cbdb5a368f372a9fa42b7a763ec830873e41c140b45d67ebee8ff38f` |
+| `imx95-19x19-frdm-pro-neutron.dtb` | `edaf69c7ab1701543d7a0832eae8e206e1f2ea3faea3d92a63ed5c625bf742c8` |
+| `imx95-19x19-frdm-pro-os08a20-combo-isp.dtb` | `d12211dbc1c9dc93c6fc58661b10aee70cbb30a4e5b5f816f907d449a898c3a5` |
+| `imx95-19x19-frdm-pro-os08a20-isp.dtb` | `c8b38a6b1be8849b400b0e1eba7e1086b3dc7fd2ef435b73cc8d467ed90aa642` |
+| `imx95-19x19-frdm-pro-root.dtb` | `a1df1eebebc3c65d4e1f4415405bcc7f23da54f6ccbe7afed6c397e52dbacf00` |
+| `imx95-19x19-frdm-pro-waveshare-7inch-c-panel.dtb` | `94cd1741e8958f80ae2f683b9884a6112524ae848f0c530db7694de35af62a8c` |
+
+One `SHA256SUMS` line differs: the image SPDX SBOM (`.spdx.json`). Neither SBOM
+names the overlay. Its image-level identifiers follow the task hashes, which change
+with the kernel's `SRC_URI`, and its shared license references point at whichever
+recipe's license document was linked first; no element describes a different file.
+`build-info.txt` differs only in the commit and the build time. The parsed metadata
+agrees: with the switch off, only the kernel's `SRC_URI` differs from main
+(`KERNEL_DEVICETREE`, the kernel's task list, `IMAGE_INSTALL` and `IMAGE_BOOT_FILES`
+are equal); with it on, the kernel's `KERNEL_DEVICETREE` gains
+`freescale/imx95-19x19-frdm-pro-case-switch.dtb` and its task list gains
+`do_case_switch_dts`. A build with the switch on has not been run yet.
+
 `test/platform_image_case_switch_test.sh` checks the append statically (the default off, the plain
 `SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, the overlay rule, no
 other file in the layer naming the overlay or the variable),
