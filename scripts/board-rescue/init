@@ -383,9 +383,9 @@ EOF
 # empty and cmdline_state "unreadable", when the file is missing, is not a
 # regular file, or cannot be read to its end (cat fails, saying why on
 # stderr, even after printing part of it): an unreadable command line is no
-# command line at all, and select_mode refuses every command (owner decision
-# 1876: board-rescue refuses when it cannot read its command line). An empty
-# readable file is a command line without words.
+# command line at all, and select_mode refuses every command
+# (owner decision 1876: board-rescue refuses when it cannot read its command
+# line). An empty readable file is a command line without words.
 cmdline_read() {
 	cmdline_line="" cmdline_state=unreadable _cl=""
 	{ [ -f "$RESCUE_CMDLINE" ] && _cl=$(cat -- "$RESCUE_CMDLINE"); } || return 1
@@ -620,8 +620,8 @@ case ${1:-} in
 	echo "mode=$RESCUE_MODE dev=$RESCUE_DEV_DIR sys=$RESCUE_SYS_DIR"
 	# Status 3 when the mode is no usable mode (system_mode fails: a missing
 	# or unreadable command line, a failed rehearsal setup), so a test proves
-	# by the status that such an input never yields the emmc mode (owner
-	# decision 1876).
+	# by the status that such an input never yields the emmc mode
+	# (owner decision 1876).
 	system_mode >/dev/null || exit 3
 	exit 0
 	;;

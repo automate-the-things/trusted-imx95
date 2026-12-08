@@ -762,14 +762,13 @@ rehearsal_select_mode() {
 	ok "rehearsal: the first of two rescue.rehearse= words is used (bad first)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
 	# A missing or unreadable command line is no command line: every command
 	# is refused, never the eMMC mode. An empty readable one has no words.
+	# Each unreadable path fails for every uid, root included: missing, a
+	# directory, a parent component that is a regular file (ENOTDIR) and a
+	# symlink loop (ELOOP).
 	mkdir -p "$tmp/r-cl-dir"
-	if [ "$(id -u)" != 0 ]; then
-		printf 'console=ttyLP0,115200\n' >"$tmp/r-cl-000" && chmod 000 "$tmp/r-cl-000"
-		v=$tmp/r-cl-000
-	else
-		v=$tmp/r-cl-dir
-	fi
-	for v in "$tmp/r-no-cmdline" "$tmp/r-cl-dir" "$v"; do
+	: >"$tmp/r-cl-file"
+	ln -s r-cl-loop-b "$tmp/r-cl-loop-a" && ln -s r-cl-loop-a "$tmp/r-cl-loop-b"
+	for v in "$tmp/r-no-cmdline" "$tmp/r-cl-dir" "$tmp/r-cl-file/cmdline" "$tmp/r-cl-loop-a"; do
 		out=$(RESCUE_CMDLINE=$v RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>>"$tmp/rsel.err")
 		ok "rehearsal: the unreadable command line ${v##*/} leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
 		ok "rehearsal: the unreadable command line ${v##*/} was not silent" has "$(<"$tmp/rsel.err")" "cmdline: cannot read $v: every command is refused"
@@ -865,59 +864,93 @@ usel() {
 	rc=$?
 	echo "$out rc=$rc"
 }
+# cannot_cat <path>: cat fails on <path>.
+cannot_cat() { ! cat -- "$1" >/dev/null 2>&1; }
+# ustart <mode> <dir>: a listener of the real handler in <mode> on a copy of
+# the fixture eMMC in <dir>, never this host's /dev; sets upid and uport.
+ustart() {
+	rm -rf "$2" "$tmp/uport" "$tmp/uport.rc"
+	mkdir -p "$2" && cp -r "$dev" "$sys" "$2/"
+	RESCUE_MODE=$1 RESCUE_DEV_DIR=$2/dev RESCUE_SYS_DIR=$2/sys RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
+		RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
+	upid=$!
+	uport=$(wait_portfile "$tmp/uport") && return 0
+	ustop
+	return 1
+}
+# ustop: stop the ustart listener once its handlers are done.
+ustop() {
+	kill "$upid" 2>/dev/null
+	wait "$upid" 2>/dev/null
+}
 rehearsal_unreadable_cmdline_refuses() {
-	local c v pfx res m out before pid p src needle
+	local c v pfx res m out before upid uport src needle
 	mkdir -p "$tmp/u-cl-dir" "$tmp/catfail"
-	printf 'console=ttyLP0,115200\n' >"$tmp/u-cl-000" && chmod 000 "$tmp/u-cl-000"
-	# (d): a read that fails after part of the line: the stub cat prints the
+	# Faults no uid bypasses, root included: a command line whose parent
+	# component is a regular file (ENOTDIR), and one of two symlinks that
+	# name each other (ELOOP).
+	: >"$tmp/u-cl-file"
+	ln -s u-cl-loop-b "$tmp/u-cl-loop-a" && ln -s u-cl-loop-a "$tmp/u-cl-loop-b"
+	# A read that fails after part of the line: the stub cat prints the
 	# start of the line, without its rescue.rehearse= word, and exits 1.
 	printf 'console=ttyLP0,115200 rescue.rehearse=3,1\n' >"$tmp/u-cl-partial"
 	printf '#!/bin/sh\nprintf "console=ttyLP0,115200 rescue.reh"\nexit 1\n' >"$tmp/catfail/cat"
 	chmod +x "$tmp/catfail/cat"
 	head -c "$size0" /dev/urandom >"$tmp/upay"
-	for c in missing directory mode-000 read-error; do
+	for c in missing directory not-a-directory symlink-loop read-error; do
 		pfx=""
 		case $c in
 		missing) v=$tmp/u-no-cmdline ;;
 		directory) v=$tmp/u-cl-dir ;;
-		mode-000)
-			if [ "$(id -u)" = 0 ]; then
-				pass "unreadable command line mode-000: skipped as uid 0 (root reads a mode-000 file)"
-				continue
-			fi
-			v=$tmp/u-cl-000
-			;;
+		not-a-directory) v=$tmp/u-cl-file/cmdline ;;
+		symlink-loop) v=$tmp/u-cl-loop-a ;;
 		read-error) v=$tmp/u-cl-partial pfx=$tmp/catfail ;;
+		esac
+		case $c in
+		not-a-directory | symlink-loop)
+			ok "unreadable command line $c: the path resolves for no uid" test ! -e "$v"
+			ok "unreadable command line $c: cat cannot read it" cannot_cat "$v"
+			;;
 		esac
 		res=$(usel "$init" "$v" "$pfx")
 		ok "unreadable command line $c: select_mode exits 3" test "${res##* rc=}" = 3
 		ok "unreadable command line $c: the mode is not emmc" test "${res%% *}" != mode=emmc
 		ok "unreadable command line $c: the mode is refused" test "${res% rc=*}" = "mode=refused dev=/nonexistent sys=/nonexistent"
-		# The handler runs on a copy of the fixture eMMC, never on this
-		# host's /dev, whatever mode select_mode gave.
 		m=${res%% *}
-		rm -rf "$tmp/u-$c" "$tmp/uport" "$tmp/uport.rc"
-		mkdir -p "$tmp/u-$c" && cp -r "$dev" "$sys" "$tmp/u-$c/"
-		before=$(devsums "$tmp/u-$c/dev")
-		RESCUE_MODE=${m#mode=} RESCUE_DEV_DIR=$tmp/u-$c/dev RESCUE_SYS_DIR=$tmp/u-$c/sys RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
-			RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
-		pid=$!
-		if ! p=$(wait_portfile "$tmp/uport"); then
-			kill "$pid" 2>/dev/null
+		if ! ustart "${m#mode=}" "$tmp/u-$c"; then
 			fail "unreadable command line $c: the listener did not start"
 			continue
 		fi
-		out=$(rqp "$p" "write mmcblk0 $size0 $(sha "$tmp/upay")" "$tmp/upay")
+		before=$(devsums "$tmp/u-$c/dev")
+		out=$(rqp "$uport" "write mmcblk0 $size0 $(sha "$tmp/upay")" "$tmp/upay")
 		ok "unreadable command line $c: a write is refused" test "$out" = "ERR refused: no usable mode"
-		out=$(rqp "$p" "write mmcblk0boot0 $sizeb $(sha "$dumpb0")" "$dumpb0")
+		out=$(rqp "$uport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0")" "$dumpb0")
 		ok "unreadable command line $c: a boot-partition write is refused" test "$out" = "ERR refused: no usable mode"
-		out=$(rqp "$p" "hash mmcblk0 100000")
+		out=$(rqp "$uport" "hash mmcblk0 100000")
 		ok "unreadable command line $c: a hash is refused" test "$out" = "ERR refused: no usable mode"
-		kill "$pid" 2>/dev/null
-		wait "$pid" 2>/dev/null
+		ustop
 		ok "unreadable command line $c: each handler exits 3" test "$(tr '\n' ' ' <"$tmp/uport.rc")" = "3 3 3 "
 		ok "unreadable command line $c: the fixture eMMC images are unchanged" test "$(devsums "$tmp/u-$c/dev")" = "$before"
 		ok "unreadable command line $c: the handler logged the refusal" has "$(<"$tmp/ulistener.err")" "no usable mode (RESCUE_MODE refused): refused"
+		# Negative check: the same path made readable, with a command line
+		# that names the eMMC mode (no rescue.rehearse), is not refused.
+		case $c in
+		not-a-directory) rm -f "$tmp/u-cl-file" && mkdir "$tmp/u-cl-file" ;;
+		symlink-loop) rm -f "$tmp/u-cl-loop-b" ;;
+		*) continue ;;
+		esac
+		printf 'console=ttyLP0,115200\n' >"$v"
+		res=$(usel "$init" "$v")
+		ok "negative, $c: the same path readable, naming the emmc mode, is not refused (exit 0)" test "$res" = "mode=emmc dev=/dev sys=/sys rc=0"
+		m=${res%% *}
+		if ! ustart "${m#mode=}" "$tmp/u-$c-ok"; then
+			fail "negative, $c: the listener did not start"
+			continue
+		fi
+		out=$(rqp "$uport" "hash mmcblk0 100000")
+		ok "negative, $c: with that mode a hash is answered, not refused" test "$out" = "$(shabytes "$tmp/u-$c-ok/dev/mmcblk0" 100000)"
+		ustop
+		ok "negative, $c: the hash handler exits 0" test "$(<"$tmp/uport.rc")" = 0
 	done
 	# A readable command line, even an empty one, exits 0: the status is the
 	# mode's, not a constant.
