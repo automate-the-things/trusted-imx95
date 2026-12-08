@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
 # make ahab-policy-test: policy-check.sh against a sign-test.sh container and policy files written to a temp directory from its own parsed values.
+#
+# Stated exception to plan 376 slice 4 ("every nxpimage ahab export passes
+# --no-fuse-scripts"): mkbin_export runs its export without the option on
+# purpose. mkbin takes each image's SRK table hash from the ahab_*_hash.txt the
+# export writes only without --no-fuse-scripts; the .bcf fuse script written
+# beside it is never run. The export runs only in $TMP_ROOT (test/lib.sh,
+# mktemp -d outside the clone, deleted on exit). The static fuse-script case in
+# test/srk_hash_check_test.sh allows exactly two such files under test/: this
+# one and srk_hash_check_test.sh.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -385,6 +394,7 @@ mkbin_export() {
 			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}" "${sv:-0}"
 		done
 	} >"$pki/$name.d/c.yaml"
+	# No --no-fuse-scripts: mkbin needs the hash file (stated exception, header).
 	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1
 }
 # mkbin_start <name> <container spec>...: runs that export in the
