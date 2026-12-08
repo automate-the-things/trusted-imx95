@@ -4,8 +4,8 @@ SUMMARY = "Create the fTPM endorsement key on first boot"
 # They are the values scripts/device-lifecycle/collect-evidence.sh takes as
 # --ek-handle and --ek-template, and they are set here only.
 #
-# The defaults are owner question 3, decided (owner ruling 1873, docs/ftpm/README.md,
-# "EK lifecycle"): the RSA 2048 default template of the TCG EK Credential Profile,
+# The defaults are owner question 3, decided (owner decision 1873, queue item 456,
+# docs/ftpm/README.md, "EK lifecycle"): the RSA 2048 default template of the TCG EK Credential Profile,
 # persistent at 0x81010001. go-xkms endorse-01 takes an EK of either algorithm. A
 # builder may still set either value (0x81000000 to 0x817FFFFF; rsa2048 or ecc256).
 TRUSTED_IMX95_FTPM_EK_HANDLE ??= "0x81010001"
@@ -14,8 +14,8 @@ TRUSTED_IMX95_FTPM_EK_ALG ??= "rsa2048"
 # (SkipRecipe, not a fatal error), and an image that names it fails. A value set in
 # another form (a platform handle, another algorithm, a ',') fails the parse.
 #
-# trusted-imx95-image installs it (owner ruling 1873: tpm2-tools in the production
-# image), and the debug image with it.
+# trusted-imx95-image installs it (owner decision 1873, queue item 463: tpm2-tools in
+# the production image), and the debug image with it.
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
 

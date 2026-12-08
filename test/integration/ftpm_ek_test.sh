@@ -57,7 +57,7 @@ echo "ele-attest $1" >>"$FAKE_CALLS"
 printf 'signed %s' "$1" >"$2" && head -c 96 /dev/urandom >"$3"
 EOF
 # Every other tpm2 tool the scripts could reach is a trap that logs its call and fails,
-# so none falls through to the host's PATH unseen (tenant-pr552 follow-up 1).
+# so none falls through to the host's PATH unseen.
 for c in tpm2_evictcontrol tpm2_nvdefine tpm2_nvwrite tpm2_nvundefine tpm2_nvread \
 	tpm2_nvreadpublic tpm2_nvincrement tpm2_nvextend tpm2_nvsetbits tpm2_nvwritelock \
 	tpm2_clear tpm2_clearcontrol tpm2_changeauth tpm2_createprimary tpm2_create tpm2_load \

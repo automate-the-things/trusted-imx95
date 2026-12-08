@@ -81,7 +81,7 @@ python () {
         for name in (v, v + ':pn-trusted-imx95-ftpm-ek'):
             got = d.getVar(name)
             if got is not None and got != value:
-                raise bb.parse.SkipRecipe("%s is '%s'; the production image needs '%s' (owner decision 1873, docs/ftpm/README.md)" % (name, got, value))
+                raise bb.parse.SkipRecipe("%s is '%s'; the production image needs '%s' (owner decision 1873, queue item 456, docs/ftpm/README.md)" % (name, got, value))
 }
 # The wks (WKS_FILE above, platform-image/files/wic/trusted-imx95.wks.in):
 # its fixed identifiers keep the wic image reproducible (#160), and its
