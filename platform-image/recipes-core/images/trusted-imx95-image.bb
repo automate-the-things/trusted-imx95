@@ -19,8 +19,10 @@
 # `platform-image`: "It runs xkmsd from go-xkms on its Linux side"), with its
 # system user, its systemd unit (installed, disabled until the image-build
 # row's enclave backend exists) and its default configuration. The
-# enclave access policy recipe (a proposal, not installed here)
-# would only restrict the enclave node to the xkmsd group; it is not xkmsd.
+# enclave access policy recipe (recipes-security/enclave-access) restricts the
+# enclave node to the xkmsd group and the xkmsd unit; the network recipe
+# (recipes-security/gbe-network) configures the two 1 GbE ports. Neither is
+# xkmsd.
 
 # docs/platform-image/build.md: the project image is built from
 # OE-core's core-image-minimal pattern, not an fsl-image-* or imx-image-* one.
@@ -44,9 +46,11 @@ WKS_FILE = "trusted-imx95.wks.in"
 # docs/platform-image/build.md: add only the boot packagegroup (kernel, systemd
 # through INIT_MANAGER); the machine adds firmware-ele-imx. docs/SPEC.md,
 # `platform-image`: xkmsd runs on the Linux side.
-# The enclave access policy recipe (xkmsd-node.md section 3, R6) is a
-# proposal, pending owner approval, and stays out of the image until the owner decides.
 IMAGE_INSTALL = "packagegroup-core-boot xkmsd ${CORE_IMAGE_EXTRA_INSTALL}"
+# docs/hsm-device-protocol/xkmsd-node.md, R6 and R7 (owner decision,
+# 2026-12-08): the enclave node only for the xkmsd unit, and the two 1 GbE
+# ports on DHCP for IPv4, IPv6 off, no forwarding, no discovery responder.
+IMAGE_INSTALL:append = " enclave-access gbe-network"
 
 # SPEC row ftpm, issue #378 (provisional): the BSP's OP-TEE client with
 # tee-supplicant, started at boot, and the persistent /data partition its
