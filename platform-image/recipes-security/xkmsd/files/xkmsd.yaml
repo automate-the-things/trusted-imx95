@@ -23,9 +23,10 @@
 # provisioning step (go-trusted-platform), not set here.
 #
 # Listeners (docs/hsm-device-protocol/xkmsd-node.md R7 and R10, owner
-# decision, 2026-12-08): REST and gRPC on every interface (the unspecified
-# address; the ports take go-xkms's defaults), with TLS, client certificates
-# required and verified, authentication and the rate limit on. These are the
+# decision (ruling 1873, queue item 479)): REST and gRPC on every interface
+# (the unspecified address; the ports take go-xkms's defaults), with TLS,
+# client certificates required and verified, authentication and the rate
+# limit on. These are the
 # protocols scripts/platform-image-xkmsd-netface.sh measures
 # (MEASURED_PROTOCOLS). QUIC, MCP and metrics stay off.
 server:
