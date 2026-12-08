@@ -94,7 +94,7 @@ pattern for that form.
 Exit 0, or with `--strict` exit 1 when any CVE is open or unread. A table line without exactly four fields, an
 identifier that is not `CVE-<yyyy>-<n>`, a duplicate component (same CVE, file and pattern), a commit that is neither 40 hex digits nor
 `UNREAD`, a path that leaves the tree, a table without a CVE line or a missing table, a `--tree` that is not a
-directory, and a component file in the tree that cannot be read exit 2, with no verdict printed. [test/optee_cve_check_test.sh](../../test/optee_cve_check_test.sh) covers each case on fixture
+directory, a component path that cannot be examined or is not a regular file, and a component file in the tree that cannot be read exit 2, with no verdict printed. [test/optee_cve_check_test.sh](../../test/optee_cve_check_test.sh) covers each case on fixture
 trees written at run time, and checks that the table lists exactly the CVEs `architecture.md` names.
 
 ## 5. In the build
