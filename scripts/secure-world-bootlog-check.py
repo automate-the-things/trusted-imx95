@@ -17,6 +17,12 @@ one does, 2 on a usage error or an unreadable or malformed input.
 The runtime file is a shell transcript: each command on its own line after a
 prompt ending in "$ " or "# " (for example "$ ls -l /dev/tee0 /dev/teepriv0"),
 followed by its output. Sections: ls, pkcs11-tool, xtest.
+
+--driver-only checks a kernel log alone (the capture's dmesg.txt): the optee
+driver probed with no failure line (optee-driver), and its 'optee: revision'
+line is the lock's OP-TEE revision, with a non-zero build id naming
+OPTEE_COMMIT (optee-driver-revision; no such line is a FAIL). No firmware or
+runtime check runs; an empty log exits 2.
 """
 
 import argparse
@@ -122,6 +128,26 @@ def check_bl31(log, pins, out):
     out("PASS", "bl31-version", f"BL31 v{version}({build_type}):{build} matches the lock")
 
 
+def driver_revision(line, commit, revision):
+    """One Linux 'optee: revision X.Y (<build id>)' line against the lock.
+
+    None when the line is not one; else (ok, text): ok False for another
+    revision or a build id of another commit, True for a non-zero build id
+    of OPTEE_COMMIT, None for the lock's revision with no (or a zero) build
+    id, which names no commit."""
+    m = LINUX_REV_RE.search(line)
+    if not m:
+        return None
+    major, minor, build_id = int(m.group(1)), int(m.group(2)), m.group(3)
+    if (major, minor) != revision:
+        return False, f"driver revision {major}.{minor}"
+    if build_id and int(build_id, 16):
+        if not build_id_matches(build_id, commit):
+            return False, f"driver build id {build_id}"
+        return True, f"driver revision {major}.{minor} ({build_id})"
+    return None, f"driver revision {major}.{minor}"
+
+
 def check_optee_version(log, pins, out):
     commit = pins["OPTEE_COMMIT"]
     revision = OPTEE_REVISIONS.get(commit)
@@ -140,15 +166,11 @@ def check_optee_version(log, pins, out):
                 named.append(f"core {describe}")
             else:
                 bad.append(f"core {describe}")
-        m = LINUX_REV_RE.search(line)
-        if m:
-            major, minor, build_id = int(m.group(1)), int(m.group(2)), m.group(3)
-            if (major, minor) != revision:
-                bad.append(f"driver revision {major}.{minor}")
-            elif build_id and int(build_id, 16) and not build_id_matches(build_id, commit):
-                bad.append(f"driver build id {build_id}")
-            elif build_id and int(build_id, 16):
-                named.append(f"driver revision {major}.{minor} ({build_id})")
+        driver = driver_revision(line, commit, revision)
+        if driver and driver[0] is False:
+            bad.append(driver[1])
+        elif driver and driver[0]:
+            named.append(driver[1])
     want = f"revision {revision[0]}.{revision[1]}, commit {commit[:12]}"
     if bad:
         out("FAIL", "optee-version", f"{', '.join(bad)}: not OPTEE_COMMIT ({want})")
@@ -157,6 +179,29 @@ def check_optee_version(log, pins, out):
             f"no OP-TEE version line or driver build id names OPTEE_COMMIT ({want})")
     else:
         out("PASS", "optee-version", f"{', '.join(named)} matches the lock")
+
+
+def check_driver_revision(log, pins, out):
+    """--driver-only: the driver's revision line(s) alone. The lock's revision
+    passes with or without a build id; a build id, when non-zero, must name
+    OPTEE_COMMIT."""
+    commit = pins["OPTEE_COMMIT"]
+    revision = OPTEE_REVISIONS.get(commit)
+    if revision is None:
+        out("FAIL", "optee-driver-revision",
+            f"no OP-TEE revision recorded in this script for OPTEE_COMMIT {commit}")
+        return
+    found = [r for r in (driver_revision(line, commit, revision) for line in log) if r]
+    bad = [text for ok, text in found if ok is False]
+    want = f"revision {revision[0]}.{revision[1]}, commit {commit[:12]}"
+    if not found:
+        out("FAIL", "optee-driver-revision",
+            f"no 'optee: revision' line: the driver printed no OP-TEE revision ({want})")
+    elif bad:
+        out("FAIL", "optee-driver-revision", f"{', '.join(bad)}: not OPTEE_COMMIT ({want})")
+    else:
+        out("PASS", "optee-driver-revision",
+            f"{', '.join(text for _, text in found)} matches the lock")
 
 
 def check_optee_insecure(log, out):
@@ -291,10 +336,18 @@ def main(argv):
                         help="captured 'ls -l /dev/tee0 /dev/teepriv0', "
                         "'pkcs11-tool --list-slots', optional 'xtest -l 0', 'tpm2_getrandom' and "
                         "'tpm2_getcap' transcript")
+    parser.add_argument("--driver-only", action="store_true",
+                        help="check only the Linux optee driver's lines (the probe and the "
+                        "revision) of a kernel log such as the capture's dmesg.txt; "
+                        "no firmware or runtime check runs")
     args = parser.parse_args(argv)
+    if args.driver_only and args.runtime:
+        parser.error("--driver-only takes no --runtime file")
     try:
         pins = read_lock(args.lock)
         log = read_text(args.log, "log")
+        if args.driver_only and not any(line.strip() for line in log):
+            raise InputError(f"log: {args.log} is empty")
         runtime = sections(read_text(args.runtime, "runtime")) if args.runtime else {}
     except InputError as err:
         print(f"secure-world-bootlog-check: {err}", file=sys.stderr)
@@ -306,21 +359,25 @@ def main(argv):
         results.append((verdict, name))
         print(f"{verdict} {name}: {detail}")
 
-    check_bl31(log, pins, out)
-    check_optee_version(log, pins, out)
-    check_optee_insecure(log, out)
-    check_optee_debug(log, out)
-    check_driver(log, out)
-    if not args.runtime:
-        for name in ("tee-devices", "pkcs11-slot"):
-            out("SKIP", name, "no --runtime file")
-        out("SKIP", "xtest", "not captured")
-        out("SKIP", "ftpm-device", "no --runtime file")
+    if args.driver_only:
+        check_driver(log, out)
+        check_driver_revision(log, pins, out)
     else:
-        check_devices(runtime.get("ls"), out)
-        check_pkcs11(runtime.get("pkcs11-tool"), out)
-        check_xtest(runtime.get("xtest"), out)
-        check_ftpm(runtime, out)
+        check_bl31(log, pins, out)
+        check_optee_version(log, pins, out)
+        check_optee_insecure(log, out)
+        check_optee_debug(log, out)
+        check_driver(log, out)
+        if not args.runtime:
+            for name in ("tee-devices", "pkcs11-slot"):
+                out("SKIP", name, "no --runtime file")
+            out("SKIP", "xtest", "not captured")
+            out("SKIP", "ftpm-device", "no --runtime file")
+        else:
+            check_devices(runtime.get("ls"), out)
+            check_pkcs11(runtime.get("pkcs11-tool"), out)
+            check_xtest(runtime.get("xtest"), out)
+            check_ftpm(runtime, out)
 
     failed = any(v == "FAIL" for v, _ in results)
     skipped = [n for v, n in results if v == "SKIP"]

@@ -66,4 +66,69 @@ else
 	pass "a line inserted above sm-build.sh:216 is detected"
 fi
 
+# The System Manager scripts cite docs/system-manager-config/build.md, which a
+# reader can open, and never the survey notes, which left the public docs.
+SM_SCRIPTS=(scripts/sm-perf-placement-check.sh scripts/sm-toolchain-check.sh scripts/sm-build.sh scripts/sm-perf-check.sh)
+BUILD_MD=docs/system-manager-config/build.md
+
+# no_survey <file>: the file does not contain the word "survey" in any case.
+no_survey() {
+	local text
+	text=$(<"$1")
+	[[ ${text,,} != *survey* ]]
+}
+
+for file in "${SM_SCRIPTS[@]}"; do
+	if no_survey "$ROOT/$file"; then
+		pass "$file cites no survey"
+	else
+		fail "$file cites no survey" "it still names the survey"
+	fi
+done
+
+# The placement check's failure names the section that describes the placement.
+placement_die=""
+while IFS= read -r line; do
+	[[ $line == *die\ \"the\ placement\ result\ differs* ]] && placement_die=$line
+done <"$ROOT/scripts/sm-perf-placement-check.sh"
+if [[ $placement_die == *"build.md section 5"* ]]; then
+	pass "the placement die line names build.md section 5"
+else
+	fail "the placement die line names build.md section 5" "die line: ${placement_die:-none}"
+fi
+
+# section_ok <build.md> <n>: build.md has a "## <n>." heading.
+section_ok() {
+	local line
+	while IFS= read -r line; do
+		[[ $line == "## $2. "* ]] && return 0
+	done <"$1"
+	return 1
+}
+
+# Every "build.md section <n>" a script names is a heading of build.md, so a
+# renumbered section fails here.
+re='build\.md section ([0-9]+)'
+for file in "${SM_SCRIPTS[@]}"; do
+	while IFS= read -r line; do
+		rest=$line
+		while [[ $rest =~ $re ]]; do
+			n=${BASH_REMATCH[1]}
+			if section_ok "$ROOT/$BUILD_MD" "$n"; then
+				pass "$file: build.md section $n is a heading"
+			else
+				fail "$file: build.md section $n is a heading" "$BUILD_MD has no '## $n.' heading"
+			fi
+			rest=${rest#*"${BASH_REMATCH[0]}"}
+		done
+	done <"$ROOT/$file"
+done
+
+# The section check must be able to fail: build.md has no section 99.
+if section_ok "$ROOT/$BUILD_MD" 99; then
+	fail "a missing build.md section is detected" "section 99 was found"
+else
+	pass "a missing build.md section is detected"
+fi
+
 finish
