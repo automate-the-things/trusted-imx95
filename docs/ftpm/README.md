@@ -75,8 +75,7 @@ the TPM's seeds, and with them the EK the issued certificate names ([EK lifecycl
 The owner decided the location (2026-11-23): on production devices the NV is in the eMMC RPMB, written
 only after OEM close; the REE file system (on the `tee-data` partition) holds it on development boards only. A
 development board therefore has no rollback protection. Programming the RPMB key is open: the key is not programmed
-on any board, nothing in this repository programs it, and it is not programmed without the owner's word (owner
-decision 1873, queue item 437).
+on any board, and nothing in this repository programs it.
 
 The build selects the location with `TRUSTED_IMX95_FTPM_NV`: `reefs` (default, development boards) or `rpmb`
 (production). Neither lets OP-TEE program the RPMB key, so RPMB writes fail until the provisioning station has
@@ -202,9 +201,8 @@ web-console build and the barrier re-init. The boot media does not change.
 
 ## Open questions for the owner
 
-1. **RPMB key programming. Open.** The RPMB key is not programmed on any board; nothing in this repository
-   programs it, and it is not programmed without the owner's word (owner decision 1873, queue item 437). The build
-   option `TRUSTED_IMX95_FTPM_NV` selects where the NV lives; development boards hold it in the REE file system, with
+1. **RPMB key programming. Open.** The RPMB key is not programmed on any board, and nothing in this repository
+   programs it. The build option `TRUSTED_IMX95_FTPM_NV` selects where the NV lives; development boards hold it in the REE file system, with
    no rollback protection. A root rewrite keeps the NV; a full-image flash erases it (owner, 2026-11-25).
 2. **fTPM TA source and revision.** The `ms-tpm-20-ref` TA in OP-TEE's `optee_ftpm`, or an fTPM carried in a newer
    `optee_os`; which revision; and whether the BSP's OP-TEE 4.10 builds it unchanged. Proposed and built
