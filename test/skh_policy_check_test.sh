@@ -170,6 +170,19 @@ vec data-claim-protected '{"api":"hsm","op":"data_storage","direction":"store","
 run python3 "$CHK" "$TMP_ROOT/data-claim-protected.jsonl"
 check "data storage claimed rollback-protected fails, whatever the acknowledgement" 1 \
 	"FAIL 1 data_storage: refused" "stored data is never rollback-protected"
+vec data-store-no-claim '{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"exit":0}'
+run python3 "$CHK" "$TMP_ROOT/data-store-no-claim.jsonl"
+check "a data storage store record without a claim fails" 1 \
+	"FAIL 1 data_storage: refused" "a data_storage store record carries no claim"
+for dir in '"wipe"' '""' 'null' '7'; do
+	vec data-direction-bad "{\"api\":\"hsm\",\"op\":\"data_storage\",\"direction\":$dir,\"data_id\":9,\"claimed\":\"committed-not-rollback-protected\",\"exit\":0}"
+	run python3 "$CHK" "$TMP_ROOT/data-direction-bad.jsonl"
+	check "a data storage record with direction $dir fails" 1 \
+		"FAIL 1 data_storage: refused" "is neither store nor retrieve"
+done
+vec data-retrieve-no-claim '{"api":"hsm","op":"data_storage","direction":"retrieve","data_id":9,"exit":0}'
+run python3 "$CHK" "$TMP_ROOT/data-retrieve-no-claim.jsonl"
+check "a data storage retrieve record without a claim is ok" 0 "ok 1 data_storage: ok"
 
 # Without `claimed`, a record is judged exactly as before: a generate is ok,
 # and an update with one flag fails whatever its exit status.
