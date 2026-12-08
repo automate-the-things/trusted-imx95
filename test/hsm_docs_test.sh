@@ -166,4 +166,29 @@ NEG=$(ip_headings "$TMPD/ip2.md")
 if [ -n "$NEG" ]; then pass "negative: missing input heading detected"; else fail "negative: missing input heading detected"; fi
 rm -rf "$TMPD"
 
+# Block 5: the A55 notes state what is, not what a slice or a plan made. No slice,
+# plan, board step or numbered open question, no "(done" mark, and no format version
+# told as a past ("version 2 printed"), in any a55-*.md. Prints file:line:text for each hit.
+A55_HISTORY_RE='(^|[^[:alnum:]])(slice|plan|open question) [0-9]+|(^|[^[:alnum:]])step b[0-9]+|\(done([^[:alnum:]]|$)|(^|[^[:alnum:]])version [0-9]+ (had|was|printed|wrote)([^[:alnum:]]|$)'
+a55_history() { grep -H -n -i -E "$A55_HISTORY_RE" "$@" || true; }
+
+OUT=$(cd "$ROOT" && a55_history docs/hsm-self-defence/a55-*.md)
+if [ -z "$OUT" ]; then pass "a55 notes carry no slice, plan or step history"; else fail "a55 notes carry no slice, plan or step history: $OUT"; fi
+
+# Negative: each kind of history sentence added to a temp copy is found, with its file and line.
+TMPD=$(mktemp -d)
+for s in "Slice 12 adds the reader." "This is plan 26 work." "Checked at step B4." \
+	"That is open question 4." "The parser takes the word (done, slice 10)." "(Done)" \
+	"Version 2 printed the state as a decimal."; do
+	cp "$IP" "$TMPD/a55-neg.md"
+	printf '%s\n' "$s" >>"$TMPD/a55-neg.md"
+	n=$(grep -c '' "$TMPD/a55-neg.md")
+	NEG=$(a55_history "$TMPD/a55-neg.md")
+	case "$NEG" in
+	"$TMPD/a55-neg.md:$n:"*) pass "negative: history wording detected: $s" ;;
+	*) fail "negative: history wording detected: $s: got '$NEG'" ;;
+	esac
+done
+rm -rf "$TMPD"
+
 finish

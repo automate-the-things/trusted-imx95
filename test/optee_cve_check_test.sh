@@ -137,6 +137,67 @@ check "a --tree that is not a directory exits 2" 2 "optee-cve-check: --tree"
 chk --tree "$T/core/tee/b.c" --table "$TAB"
 check "a --tree that is a file exits 2" 2 "is not a directory"
 
+# 4b. A component file that exists but cannot be read: exit 2 naming the
+# relative path, no traceback and no verdict or SUMMARY line, with or without
+# --strict. Root reads a mode 000 file, so the case needs a non-root user.
+no_out() { [[ "$OUT" != *"$1"* ]]; }
+if [ "$(id -u)" = 0 ]; then
+	echo "skip unreadable component file: running as root, which reads a mode 000 file"
+else
+	R="$TMP_ROOT/unreadable"
+	mk_tree "$R"
+	chmod 000 "$R/core/tee/b.c"
+	for strict in "" --strict; do
+		chk --tree "$R" --table "$TAB" ${strict:+"$strict"}
+		check "unreadable component file${strict:+ $strict}: exits 2" 2 \
+			"optee-cve-check: cannot read core/tee/b.c: "
+		expect "unreadable component file${strict:+ $strict}: no traceback" no_out "Traceback"
+		expect "unreadable component file${strict:+ $strict}: no SUMMARY" no_out "SUMMARY"
+		expect "unreadable component file${strict:+ $strict}: no verdict" no_out "PASS fixed:"
+	done
+	chmod 644 "$R/core/tee/b.c"
+fi
+
+# 4c. A component path that cannot be examined or is not a regular file: exit
+# 2 naming the relative path, no traceback and no verdict or SUMMARY line, with
+# or without --strict. A name missing from a searchable directory stays
+# "absent" (case 2).
+stat_fault() {
+	local name=$1 tree=$2 want=$3 strict
+	for strict in "" --strict; do
+		chk --tree "$tree" --table "$TAB" ${strict:+"$strict"}
+		check "$name${strict:+ $strict}: exits 2" 2 "optee-cve-check: $want"
+		expect "$name${strict:+ $strict}: no traceback" no_out "Traceback"
+		expect "$name${strict:+ $strict}: no SUMMARY" no_out "SUMMARY"
+		expect "$name${strict:+ $strict}: no fixed verdict" no_out "PASS fixed:"
+		expect "$name${strict:+ $strict}: no open verdict" no_out "FAIL open:"
+		expect "$name${strict:+ $strict}: not reported absent" no_out "is absent from the tree"
+	done
+}
+# (a) The parent directory of a component is not searchable. Root searches a
+# mode 000 directory, so the case needs a non-root user.
+if [ "$(id -u)" = 0 ]; then
+	echo "skip unsearchable component directory: running as root, which searches a mode 000 directory"
+else
+	S0="$TMP_ROOT/unsearchable"
+	mk_tree "$S0"
+	chmod 000 "$S0/core/tee"
+	stat_fault "unsearchable component directory" "$S0" "cannot examine core/tee/b.c: "
+	chmod 755 "$S0/core/tee"
+fi
+# (b) The component path is a directory.
+D="$TMP_ROOT/component-dir"
+mk_tree "$D"
+rm "$D/core/tee/b.c"
+mkdir "$D/core/tee/b.c"
+stat_fault "component path is a directory" "$D" "core/tee/b.c is not a regular file"
+# (c) The component path is a dangling symbolic link.
+L="$TMP_ROOT/component-dangling"
+mk_tree "$L"
+rm "$L/core/tee/b.c"
+ln -s no-such-file.c "$L/core/tee/b.c"
+stat_fault "component path is a dangling link" "$L" "cannot examine core/tee/b.c: "
+
 # 5. The committed table: well formed, and its identifiers are the CVEs the
 # OP-TEE line of architecture.md names (read here at run time).
 arch_cves() {

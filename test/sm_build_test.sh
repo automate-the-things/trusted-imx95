@@ -6,7 +6,7 @@ set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sm="$ROOT/scripts/sm-build.sh"
-unset FAKE_NONDET FAKE_FAIL FAKE_PERF FAKE_MONITOR SM_OUT
+unset FAKE_NONDET FAKE_FAIL FAKE_PERF FAKE_MONITOR FAKE_NOCC FAKE_CCMODE SM_OUT
 
 run bash "$sm" --check "$ROOT/system-manager/sm.lock"
 check "the committed lock validates" 0 "lf-6.18.37-2.1.0" "mx95frdm-pro" "15.2.rel1"
@@ -25,7 +25,10 @@ tc_sha=$(sha256sum "$TMP_ROOT/tc.tar.xz" | cut -d' ' -f1)
 # links monitor.o, and puts the monitor's banner in the image, when M is not
 # 0; FAKE_MONITOR=0 or 1 overrides M for that. It writes an m33_image.elf whose
 # symbol table defines MONITOR_Cmd in the same case; FAKE_NOMAP=1 and
-# FAKE_NOELF=1 leave out the map and the ELF. `make cfg` also writes a synthetic
+# FAKE_NOELF=1 leave out the map and the ELF. With V=1 `make all` prints a
+# compiler command line with -DMONITOR_MODE=<M> (FAKE_CCMODE overrides the
+# value), and -DMONITOR -DTEST_MODE when M is not 0; FAKE_NOCC=1 leaves it
+# out. `make cfg` also writes a synthetic
 # config_scmi.h (written here, not NXP's): FAKE_PERF picks the fixture
 # configs/other/perf-<FAKE_PERF>.h (default "good"); FAKE_PERF=missing writes none.
 repo="$TMP_ROOT/imx-sm"
@@ -108,6 +111,7 @@ printf '%s\n' 'cfg:' \
 	'all:' \
 	'	[ -z "$(FAKE_FAIL)" ]' \
 	'	mkdir -p build/$(config)' \
+	'	[ "$(V)" != 1 ] || [ -n "$(FAKE_NOCC)" ] || echo "$(SM_CROSS_COMPILE)gcc -mcpu=cortex-m33 -DMONITOR_MODE=$(or $(FAKE_CCMODE),$(MON))$(if $(filter 0,$(MON)),, -DMONITOR -DTEST_MODE) -O3 -c sm/boot/sm.c -o build/$(config)/sm.o"' \
 	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); date +%FT%T; [ -z "$(FAKE_NONDET)" ] || pwd; [ "$(MON)" = 0 ] || echo "*** SM Debug Monitor ***"; } >build/$(config)/m33_image.bin' \
 	'	[ -n "$(FAKE_NOMAP)" ] || { printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
 	'	[ -n "$(FAKE_NOELF)" ] || cp configs/other/fake-$(if $(filter 0,$(MON)),clean,mon).elf build/$(config)/m33_image.elf' \
@@ -295,14 +299,29 @@ expect "monitor: the manifest says the check passed" has_line "monitor_check=PAS
 lock sm_monitor_mode=0
 run env SM_OUT="$TMP_ROOT/out6" bash "$sm" "$TMP_ROOT/lock"
 check "monitor: a mode 0 build without the monitor passes" 0 "PASS mode-agreement: mode 0 and no monitor or test code" "SUMMARY sm-monitor: PASS"
+check "monitor: the build log's compile lines carry mode 0 and no monitor define" 0 \
+	"PASS compile-lines: no monitor, gcov or test code (1 compiler command lines read)" \
+	"PASS compile-mode: every one of 1 compiler command lines has -DMONITOR_MODE=0"
 expect "monitor: the manifest names mode 0" has_line "monitor_mode=0" "$TMP_ROOT/out6/sm-manifest.txt"
+expect "monitor: the build keeps its V=1 log" grep -q -e ' -DMONITOR_MODE=0 .* -c sm/boot/sm.c ' "$TMP_ROOT/out6/build-1.log"
 rm -f "$TMP_ROOT/out6/sm-manifest.txt"
 run env SM_OUT="$TMP_ROOT/out6" FAKE_MONITOR=1 bash "$sm" "$TMP_ROOT/lock"
-check "monitor: a lock at mode 0 over a build that links the monitor fails" nonzero "FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" "build 1 fails scripts/sm-monitor-check.py"
+check "monitor: a lock at mode 0 over a build that links the monitor fails" nonzero "FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" \
+	"FAIL compile-lines: monitor defines or objects compiled: -DMONITOR (mode 0 carries none)" \
+	"FAIL compile-mode: mode 0 but compiler command lines differ: 1 with -DMONITOR_MODE=1" \
+	"build 1 fails scripts/sm-monitor-check.py"
 expect "monitor: a failed check writes no manifest" [ ! -e "$TMP_ROOT/out6/sm-manifest.txt" ]
+# A log with no compiler command line (a build without V=1) proves nothing:
+# at mode 0 it would read as clean, so the check stops with exit 2.
+run env SM_OUT="$TMP_ROOT/out6" FAKE_NOCC=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a build log without compiler command lines fails" nonzero "not a make V=1 build log" "build 1 fails scripts/sm-monitor-check.py"
+expect "monitor: a log without command lines writes no manifest" [ ! -e "$TMP_ROOT/out6/sm-manifest.txt" ]
 lock
 run env SM_OUT="$TMP_ROOT/out6" FAKE_MONITOR=0 bash "$sm" "$TMP_ROOT/lock"
 check "monitor: a lock at mode 2 over a build without the monitor fails" nonzero "FAIL mode-agreement: mode 2 but no input shows the monitor" "build 1 fails scripts/sm-monitor-check.py"
+# Mode 1 and mode 2 link the same objects; only the compile lines tell them apart.
+run env SM_OUT="$TMP_ROOT/out6" FAKE_CCMODE=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a lock at mode 2 over a build compiled at mode 1 fails" nonzero "FAIL compile-mode: mode 2 but compiler command lines differ: 1 with -DMONITOR_MODE=1" "build 1 fails scripts/sm-monitor-check.py"
 # The map and the ELF are required: without them the monitor check would rest
 # on the image's strings alone.
 run env SM_OUT="$TMP_ROOT/out-nomap" FAKE_NOMAP=1 bash "$sm" "$TMP_ROOT/lock"
