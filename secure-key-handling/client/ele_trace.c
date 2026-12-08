@@ -46,7 +46,30 @@ static int tr_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ac
 	return rc;
 }
 
-const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, NULL, NULL };
+/* Data storage is passed through: the data is never kept. A store sends no
+ * rollback flag and is recorded as such. */
+static int tr_data_store(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
+			 struct ele_ack *ack)
+{
+	struct ele_trace_rec *t = ctx;
+
+	if (!t || !t->inner || !t->inner->data_store)
+		return -1;
+	t->flags_sent = flags;
+	memset(&t->ack, 0, sizeof(t->ack));
+	return t->inner->data_store(t->inner_ctx, flags, data_id, data, len, ack);
+}
+
+static int tr_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_trace_rec *t = ctx;
+
+	if (!t || !t->inner || !t->inner->data_retrieve)
+		return -1;
+	return t->inner->data_retrieve(t->inner_ctx, data_id, out, out_len);
+}
+
+const struct ele_ops ele_trace_ops = { tr_generate, tr_sign, tr_del, tr_data_store, tr_data_retrieve };
 
 void ele_trace_wrap(struct ele_trace_rec *t, const struct ele_ops *inner, void *inner_ctx)
 {
@@ -83,10 +106,11 @@ static bool plain_name(const char *s)
 
 int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 {
-	static const char *const names[] = { "key_generate", "key_delete", "sign", "attest" };
+	static const char *const names[] = { "key_generate", "key_delete", "sign", "attest", "data_storage",
+					     "data_storage" };
 	size_t n = 0;
 	int w;
-	bool update;
+	bool update, data;
 
 #define PUT(...)                                                        \
 	do {                                                            \
@@ -96,12 +120,18 @@ int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 		n += (size_t)w;                                         \
 	} while (0)
 
-	if (!buf || size == 0 || !l || (unsigned int)l->op > ELE_TRACE_ATTEST)
+	if (!buf || size == 0 || !l || (unsigned int)l->op > ELE_TRACE_DATA_GET)
 		return -1;
 	update = l->op == ELE_TRACE_GENERATE || l->op == ELE_TRACE_DELETE;
-	if (update ? !plain_name(l->claimed) : l->claimed != NULL)
+	data = l->op == ELE_TRACE_DATA_PUT || l->op == ELE_TRACE_DATA_GET;
+	if (update || l->op == ELE_TRACE_DATA_PUT ? !plain_name(l->claimed) : l->claimed != NULL)
+		return -1;
+	/* Stored data is never rollback-protected: no such claim is written. */
+	if (l->op == ELE_TRACE_DATA_PUT && strcmp(l->claimed, "rollback-protected") == 0)
 		return -1;
 	PUT("{\"api\":\"hsm\",\"op\":\"%s\"", names[l->op]);
+	if (data)
+		PUT(",\"direction\":\"%s\"", l->op == ELE_TRACE_DATA_PUT ? "store" : "retrieve");
 	/* ele_client generates only in the enclave: no import path exists. */
 	if (l->op == ELE_TRACE_GENERATE)
 		PUT(",\"generated_in\":\"enclave\"");
@@ -115,8 +145,8 @@ int ele_trace_format(char *buf, size_t size, const struct ele_trace_line *l)
 		PUT(",\"counter_split\":%s", a && a->split_configured ? "true" : "false");
 	}
 	if (l->has_key_id)
-		PUT(",\"key_id\":%u", (unsigned int)l->key_id);
-	if (update)
+		PUT(",\"%s\":%u", data ? "data_id" : "key_id", (unsigned int)l->key_id);
+	if (l->claimed)
 		PUT(",\"claimed\":\"%s\"", l->claimed);
 	PUT(",\"exit\":%d}\n", l->exit_code);
 #undef PUT

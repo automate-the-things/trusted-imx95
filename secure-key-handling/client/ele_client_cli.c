@@ -539,11 +539,16 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 		l.op = ELE_TRACE_ATTEST;
 		break;
 	case ELE_CLI_PUT:
+		l.op = ELE_TRACE_DATA_PUT;
+		l.has_key_id = true;
+		l.key_id = cmd->data_id;
+		l.claimed = ele_commit_name(st);
+		break;
 	case ELE_CLI_GET:
-		/* No trace record for data storage yet: an asked-for trace that
-		 * cannot be written makes the exit nonzero. */
-		fprintf(stderr, "ele_client: cannot write the trace to fd %d\n", cmd->trace_fd);
-		return rc == 0 ? 1 : rc;
+		l.op = ELE_TRACE_DATA_GET;
+		l.has_key_id = true;
+		l.key_id = cmd->data_id;
+		break;
 	}
 	if (ele_trace_write(cmd->trace_fd, &l) != 0) {
 		fprintf(stderr, "ele_client: cannot write the trace to fd %d\n", cmd->trace_fd);

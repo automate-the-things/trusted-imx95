@@ -156,6 +156,21 @@ run python3 "$CHK" "$TMP_ROOT/claim-host-gen.jsonl"
 check "a lesser claim keeps the other rules: a key generated outside the enclave fails" 1 \
 	"FAIL 1 key_generate:" "key not generated in the enclave"
 
+# Data storage (ele_client put/get): a store claims at most
+# committed-not-rollback-protected; a rollback-protected claim is a fault.
+vec data-kept \
+	'{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"claimed":"committed-not-rollback-protected","exit":0}' \
+	'{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"claimed":"outcome-unknown","exit":3}' \
+	'{"api":"hsm","op":"data_storage","direction":"retrieve","data_id":9,"exit":0}'
+run python3 "$CHK" "$TMP_ROOT/data-kept.jsonl"
+check "data storage: a store's lesser claim is reported, a retrieve is ok" 0 \
+	"ok 1 data_storage: not rollback-protected (reported)" "ok 2 data_storage: not rollback-protected (reported)" \
+	"ok 3 data_storage: ok"
+vec data-claim-protected '{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"claimed":"rollback-protected","exit":0}'
+run python3 "$CHK" "$TMP_ROOT/data-claim-protected.jsonl"
+check "data storage claimed rollback-protected fails, whatever the acknowledgement" 1 \
+	"FAIL 1 data_storage: refused" "stored data is never rollback-protected"
+
 # Without `claimed`, a record is judged exactly as before: a generate is ok,
 # and an update with one flag fails whatever its exit status.
 vec no-claim '{"op":"key_generate","api":"hsm","generated_in":"enclave","exit":0}' \
