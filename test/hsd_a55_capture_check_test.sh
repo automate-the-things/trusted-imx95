@@ -33,10 +33,21 @@ SMP='[    0.512345] imx-sm-misc scmi_dev.5: '
 ITEMS=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
 	sys/kernel/security/lockdown platform-devices ele-stats-dirs "$DEV/$NODE/ele_stats/timeout_count"
 	"$DEV/$NODE/ele_stats/recovery_count" "$DEV/$NODE/ele_stats/circuit_breaker_state" gpio-lines kernel-config
-	run/hsd-a55/record unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch)
+	run/hsd-a55/record unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch
+	unit/hsd-a55-unit-state)
 FIXED=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
 	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record
 	unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch)
+US=unit/hsd-a55-unit-state
+# ustate <cap> <line>...: the unit's state, as systemctl show answers.
+ustate() {
+	local c=$1
+	shift
+	mkdir -p "$c/unit"
+	printf '%s\n' "$@" >"$c/$US"
+}
+# The state of a oneshot unit with RemainAfterExit that ran and exited 0.
+UOK=(LoadState=loaded ActiveState=active SubState=exited Result=success ExecMainCode=1 ExecMainStatus=0)
 # The --set lines of the inputs the board's unit read from its own snapshots.
 USETS=(--set kernel-log=unit/run/hsd-a55/kernel-log --set dmsetup-status=unit/run/hsd-a55/dmsetup-status
 	--set case-switch=unit/run/hsd-a55/case-switch)
@@ -84,6 +95,7 @@ good() {
 	put "$c" "$DEV/$NODE/ele_stats/circuit_breaker_state" 'closed\n'
 	put "$c" gpio-lines 'gpiochip0 - 2 lines:\n\tline   0:  "case-open"  input\n'
 	put "$c" kernel-config 'CONFIG_GPIO_SIM=y\n'
+	ustate "$c" "${UOK[@]}"
 	local f
 	: >"$c/capture-manifest"
 	for f in "${ITEMS[@]}"; do printf 'captured %s\n' "$f" >>"$c/capture-manifest"; done
@@ -115,8 +127,9 @@ check "check: a good capture exits 0" 0 "no item FAIL" \
 	"ok   set-paths: --set ele-timeout-count=$DEV/$NODE/ele_stats/timeout_count" \
 	"ok   kernel-log-size:" \
 	"ok   gpio-sim: CONFIG_GPIO_SIM=y" \
+	"ok   unit-result: the unit ran and exited 0" \
 	"ok   board-record: the board's record equals the host's from the unit's snapshots"
-expect "check: one line per item (12)" test "$(items)" -eq 12
+expect "check: one line per item (13)" test "$(items)" -eq 13
 
 # --- the board's record differs from the host's -------------------------------
 cp -R "$T/good" "$T/differs"
@@ -128,11 +141,17 @@ put "$T/differs" run/hsd-a55/record "$(<"$T/good/run/hsd-a55/record")\nextra.key
 judge "$T/differs"
 check "check: an extra key in the board record fails" 1 "FAIL board-record: differs from the host's record at: extra.key"
 
-# --- every input absent: every item INFO, no FAIL ----------------------------
+# --- every input absent: every item INFO, but no record is a FAIL -------------
+# The unit's state is never absent: here it ran and exited 0, and left no
+# record, which is a FAIL.
 mkdir -p "$T/empty"
 for f in "${FIXED[@]}"; do printf 'absent %s\n' "$f" >>"$T/empty/capture-manifest"; done
+ustate "$T/empty" "${UOK[@]}"
+printf 'captured %s\n' "$US" >>"$T/empty/capture-manifest"
 judge "$T/empty"
-check "check: an all-absent capture exits 0" 0 "no item FAIL" \
+check "check: an all-absent capture is INFO but for the record, exit 1" 1 "1 item(s) FAIL" \
+	"ok   unit-result:" \
+	"FAIL board-record: no record on the board: the unit succeeded but left no record" \
 	"INFO capture: absent: run/hsd-a55/kernel-log; run/hsd-a55/dmsetup-status;" \
 	"INFO reset-reason: no reset-reason line" \
 	"INFO reset-reason-grant:" \
@@ -143,9 +162,9 @@ check "check: an all-absent capture exits 0" 0 "no item FAIL" \
 	"INFO case-switch-line: no GPIO line names captured" \
 	"INFO set-paths:" \
 	"INFO kernel-log-size: no kernel log captured" \
-	"INFO gpio-sim: no kernel configuration captured" \
-	"INFO board-record: no record on the board"
-expect "check: an all-absent capture, one line per item (12)" test "$(items)" -eq 12
+	"INFO gpio-sim: no kernel configuration captured"
+expect "check: an all-absent capture, one line per item (13)" test "$(items)" -eq 13
+expect "check: no record is never INFO" test "${OUT/INFO board-record/}" = "$OUT"
 
 # --- no case-open line, no gpio-sim --------------------------------------------
 cp -R "$T/good" "$T/plain"
@@ -166,13 +185,11 @@ put "$T/bad" sys/kernel/security/lockdown '[none] [integrity]\n'
 judge "$T/bad"
 check "check: malformed inputs fail" 1 "FAIL reset-reason: malformed: sys_boot" \
 	"FAIL watchdog-bootstatus:" "FAIL ele-stats-text: malformed: circuit_breaker_state" \
-	"FAIL verity-and-lockdown: verity present, lockdown malformed" "4 item(s) FAIL" \
-	"INFO board-record: no record on the board"
+	"FAIL verity-and-lockdown: verity present, lockdown malformed" "5 item(s) FAIL" \
+	"FAIL board-record: no record on the board: the unit succeeded but left no record"
 
 # --- a kernel log over HSD_KERNEL_LOG_MAX --------------------------------------
 cp -R "$T/good" "$T/long"
-rm -f "$T/long/run/hsd-a55/record"
-mark "$T/long" run/hsd-a55/record absent
 head -c 262145 /dev/zero | tr '\0' 'a' >"$T/long/run/hsd-a55/kernel-log"
 judge "$T/long"
 check "check: a kernel log over the bound fails" 1 "FAIL kernel-log-size: 262145 bytes, over HSD_KERNEL_LOG_MAX (262144)"
@@ -193,12 +210,12 @@ check "check: two ele_stats groups fail" 1 "FAIL ele-stats-path: more than one e
 
 # --- absent is INFO; a fault, a missing manifest entry or no manifest is FAIL --
 cp -R "$T/good" "$T/absent1"
-rm -f "$T/absent1/sys/kernel/security/lockdown" "$T/absent1/run/hsd-a55/record"
+rm -f "$T/absent1/sys/kernel/security/lockdown"
 mark "$T/absent1" sys/kernel/security/lockdown absent
-mark "$T/absent1" run/hsd-a55/record absent
+boardrec "$T/absent1"
 judge "$T/absent1"
 check "check: an absent input is INFO, exit 0" 0 "no item FAIL" \
-	"INFO capture: absent: sys/kernel/security/lockdown; run/hsd-a55/record" \
+	"INFO capture: absent: sys/kernel/security/lockdown" \
 	"INFO verity-and-lockdown: verity present, lockdown absent"
 
 cp -R "$T/good" "$T/fault1"
@@ -384,5 +401,112 @@ run env HSD_A55_CAPTURE="$T/none" bash "$CHK"
 check "check: a missing capture directory is a usage error" 2 "is not a directory"
 run env HSD_A55_CAPTURE="$T/good" CC="$T/no-such-cc" bash "$CHK"
 check "check: no compiler is an error" 2 "no C compiler"
+
+# --- unit-result: a failed detector unit is a FAIL, never "INFO no record" ----
+# Each case asserts the exit status and the line. ucap <name> <line>...: a
+# good capture whose unit state is <line>... (none: the good state).
+ucap() {
+	local n=$1
+	shift
+	cp -R "$T/good" "$T/$n"
+	[ "$#" -eq 0 ] || ustate "$T/$n" "$@"
+}
+UFAILED=(LoadState=loaded ActiveState=failed SubState=failed Result=exit-code ExecMainCode=1 ExecMainStatus=3)
+# A unit that ran and exited 0, with its record: ok, exit 0.
+ucap ur-ok
+judge "$T/ur-ok"
+check "unit-result: a unit that succeeded, with a record, exits 0" 0 "no item FAIL" \
+	"ok   unit-result: the unit ran and exited 0 (ActiveState=active SubState=exited Result=success)" \
+	"ok   board-record: the board's record equals the host's from the unit's snapshots"
+# The unit failed (Result=exit-code, ExecMainStatus=3), its record still there.
+ucap ur-failed "${UFAILED[@]}"
+judge "$T/ur-failed"
+check "unit-result: a failed unit exits 1" 1 "1 item(s) FAIL" \
+	"FAIL unit-result: the unit failed: ActiveState=failed SubState=failed Result=exit-code ExecMainStatus=3"
+# The unit failed and left no record: both FAIL, never INFO.
+ucap ur-failed-norec "${UFAILED[@]}"
+rm -f "$T/ur-failed-norec/run/hsd-a55/record"
+mark "$T/ur-failed-norec" run/hsd-a55/record absent
+judge "$T/ur-failed-norec"
+check "unit-result: a failed unit with no record exits 1" 1 "2 item(s) FAIL" \
+	"FAIL unit-result: the unit failed: ActiveState=failed SubState=failed Result=exit-code ExecMainStatus=3" \
+	"FAIL board-record: no record on the board: the detector's unit did not succeed (unit-result)"
+expect "unit-result: a failed unit with no record is never INFO" test "${OUT/INFO board-record/}" = "$OUT"
+# A unit killed by a signal: Result=signal, ExecMainCode=2 (killed).
+ucap ur-signal LoadState=loaded ActiveState=failed SubState=failed Result=signal ExecMainCode=2 ExecMainStatus=9
+judge "$T/ur-signal"
+check "unit-result: a unit killed by a signal exits 1" 1 \
+	"FAIL unit-result: the unit failed: ActiveState=failed SubState=failed Result=signal ExecMainCode=2 ExecMainStatus=9"
+# A unit that exited non-zero but reports success elsewhere is still failed.
+ucap ur-status LoadState=loaded ActiveState=active SubState=exited Result=success ExecMainCode=1 ExecMainStatus=1
+judge "$T/ur-status"
+check "unit-result: a non-zero ExecMainStatus exits 1" 1 "FAIL unit-result: the unit failed: ExecMainStatus=1"
+# A unit that did not run (inactive, dead) and left no record.
+ucap ur-norun LoadState=loaded ActiveState=inactive SubState=dead Result=success ExecMainCode=0 ExecMainStatus=0
+rm -f "$T/ur-norun/run/hsd-a55/record"
+mark "$T/ur-norun" run/hsd-a55/record absent
+judge "$T/ur-norun"
+check "unit-result: a unit that did not run exits 1" 1 "2 item(s) FAIL" \
+	"FAIL unit-result: the unit did not run to its end: ActiveState=inactive SubState=dead ExecMainCode=0" \
+	"FAIL board-record: no record on the board: the detector's unit did not succeed (unit-result)"
+# The unit succeeded but left no record.
+ucap ur-ok-norec
+rm -f "$T/ur-ok-norec/run/hsd-a55/record"
+mark "$T/ur-ok-norec" run/hsd-a55/record absent
+judge "$T/ur-ok-norec"
+check "unit-result: a unit that succeeded but left no record exits 1" 1 "1 item(s) FAIL" \
+	"ok   unit-result:" "FAIL board-record: no record on the board: the unit succeeded but left no record"
+# The unit state query faulted: could not read, never INFO.
+ucap ur-fault
+rm -f "$T/ur-fault/$US"
+mark "$T/ur-fault" "$US" fault "ssh exited 255"
+judge "$T/ur-fault"
+check "unit-result: a faulted unit state query exits 1" 1 \
+	"FAIL $US: could not read (ssh exited 255)" \
+	"FAIL unit-result: could not read $US (ssh exited 255)"
+expect "unit-result: a faulted query is never INFO or ok" \
+	test "${OUT/INFO unit-result/}${OUT/ok   unit-result/}" = "$OUT$OUT"
+# The unit state item missing from the manifest.
+ucap ur-missing
+mark "$T/ur-missing" "$US"
+judge "$T/ur-missing"
+check "unit-result: a unit state missing from the manifest exits 1" 1 \
+	"FAIL unit-result: could not read $US (not in the manifest)"
+# Recorded absent: the query is never absent.
+ucap ur-absent
+rm -f "$T/ur-absent/$US"
+mark "$T/ur-absent" "$US" absent
+judge "$T/ur-absent"
+check "unit-result: a unit state recorded absent exits 1" 1 \
+	"FAIL $US: could not read (recorded absent, but the query is never absent)" \
+	"FAIL unit-result: could not read $US (recorded absent, but the query is never absent)"
+# Recorded captured, no file.
+ucap ur-nofile
+rm -f "$T/ur-nofile/$US"
+judge "$T/ur-nofile"
+check "unit-result: a unit state captured without its file exits 1" 1 \
+	"FAIL unit-result: could not read $US (recorded captured, no file)"
+# A unit that is not loaded.
+ucap ur-notfound LoadState=not-found ActiveState=inactive SubState=dead Result=success ExecMainCode=0 ExecMainStatus=0
+judge "$T/ur-notfound"
+check "unit-result: a unit that is not loaded exits 1" 1 \
+	"FAIL unit-result: could not read $US (the unit is not loaded: LoadState=not-found)"
+# Unparseable: a field missing, an unknown line, a repeated field, a value
+# that is not a decimal.
+ucap ur-nofield LoadState=loaded ActiveState=active SubState=exited Result=success ExecMainCode=1
+judge "$T/ur-nofield"
+check "unit-result: a missing field exits 1" 1 "FAIL unit-result: could not read $US (unparseable: no ExecMainStatus)"
+ucap ur-oddline "${UOK[@]}" "Hello there"
+judge "$T/ur-oddline"
+check "unit-result: an unknown line exits 1" 1 \
+	"FAIL unit-result: could not read $US (unparseable: the line 'Hello there')"
+ucap ur-twice "${UOK[@]}" Result=exit-code
+judge "$T/ur-twice"
+check "unit-result: a repeated field exits 1" 1 \
+	"FAIL unit-result: could not read $US (unparseable: the line 'Result=exit-code')"
+ucap ur-nodec LoadState=loaded ActiveState=active SubState=exited Result=success ExecMainCode=1 ExecMainStatus=x
+judge "$T/ur-nodec"
+check "unit-result: a status that is not a decimal exits 1" 1 \
+	"FAIL unit-result: could not read $US (unparseable: ExecMainStatus=x is not a decimal)"
 
 finish

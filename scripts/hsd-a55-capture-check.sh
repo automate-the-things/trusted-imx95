@@ -17,6 +17,16 @@
 # absent with a file is "FAIL <item>: could not read (<why>)", and every
 # validation item that reads it is "FAIL <check>: could not read <item>
 # (<why>)", never INFO. A manifest line it does not recognise is a FAIL.
+# The unit's state (unit/hsd-a55-unit-state) is never absent: recorded
+# absent, it could not be read.
+#
+# unit-result: the detector unit's state, as systemctl show answered it on
+# the board. ok only when the unit loaded, ran and stayed (a oneshot with
+# RemainAfterExit: ActiveState=active, SubState=exited, Result=success,
+# ExecMainCode=1, ExecMainStatus=0). A unit that failed (ActiveState=failed,
+# a Result other than success, a non-zero exit) or did not run to its end is
+# a FAIL naming the fields; a state that could not be read, does not parse
+# or names a unit that is not loaded is "FAIL unit-result: could not read".
 #
 # host-read and board-read: a reader fault is never absent. hsd-a55-detect
 # exiting 3 on the capture (an input it could not read) or any field with
@@ -33,12 +43,15 @@
 # detector read it (the line names it). A snapshot that could not be read (a
 # fault, not in the manifest, captured without its file, absent with a file)
 # is "FAIL board-record: could not read <item> (<why>)", never INFO or ok.
+# No record on the board is a FAIL, never INFO: after a unit that failed or
+# did not run, and after a unit that succeeded but left no record.
 # Every other check reads the fresh capture.
 #
 #   HSD_A55_CAPTURE  the capture directory (required)
 #   CC               the C compiler (default cc)
 #
-# Exit 0 when no line is FAIL, 1 when one is, 2 on a usage or build error.
+# Exit 0 when no line is FAIL, 1 when one is (unit-result and board-record
+# included), 2 on a usage or build error.
 # Host-side only: nothing here reaches a board.
 set -u
 
@@ -119,7 +132,10 @@ fi
 # every node its ele-stats-dirs names or its tree holds.
 EXPECTED=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
 	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record
-	unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch)
+	unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch
+	unit/hsd-a55-unit-state)
+# The detector unit's state (systemctl show): an explicit query, never absent.
+US=unit/hsd-a55-unit-state
 cnodes=("${nodes[@]+"${nodes[@]}"}")
 if [ "${M[ele-stats-dirs]-}" = captured ] && [ -f "$cap/ele-stats-dirs" ]; then
 	while IFS= read -r d; do
@@ -137,7 +153,8 @@ for n in "${cnodes[@]+"${cnodes[@]}"}"; do
 done
 EXPECTED+=("${CFILES[@]:1}")
 # unread ITEM: prints why ITEM could not be read and returns 0; returns 1
-# when it was captured (its file is there) or absent (no file).
+# when it was captured (its file is there) or absent (no file). The unit's
+# state is never absent: recorded absent, it could not be read.
 unread() {
 	case ${M[$1]-missing} in
 	captured)
@@ -145,6 +162,10 @@ unread() {
 		printf 'recorded captured, no file'
 		;;
 	absent)
+		if [ "$1" = "$US" ]; then
+			printf 'recorded absent, but the query is never absent'
+			return 0
+		fi
 		if ! [ -e "$cap/$1" ] && ! [ -L "$cap/$1" ]; then return 1; fi
 		printf 'recorded absent, but a file is there'
 		;;
@@ -363,10 +384,69 @@ if [ -f "$cap/run/hsd-a55/record" ]; then
 	[ -z "$u" ] || say FAIL board-read "the board's detector could not read:$u"
 fi
 
+# unit-result: the detector's unit (a oneshot with RemainAfterExit) by its own
+# state. ok only when it loaded, ran and stayed: ActiveState=active,
+# SubState=exited, Result=success, ExecMainCode=1 (exited) and
+# ExecMainStatus=0. Failed (ActiveState=failed, a Result other than success,
+# or a non-zero exit) is a FAIL naming the fields; so is a unit that did not
+# run to its end (inactive, activating). A state that could not be read (a
+# fault, not in the manifest, recorded absent) or does not parse is "FAIL
+# unit-result: could not read", never INFO. ures: ok, failed or unread.
+declare -A U=() UWANT=([ActiveState]=active [SubState]=exited [Result]=success [ExecMainCode]=1 [ExecMainStatus]=0)
+ures=unread ubad=
+if uwhy=$(unread "$US"); then
+	say FAIL unit-result "could not read $US ($uwhy)"
+else
+	while IFS= read -r line || [ -n "$line" ]; do
+		k=${line%%=*}
+		case $k in
+		LoadState | ActiveState | SubState | Result | ExecMainCode | ExecMainStatus)
+			if [ "$k" = "$line" ] || [ -n "${U[$k]+x}" ]; then ubad=${ubad:-"the line '$line'"}; fi
+			U[$k]=${line#*=}
+			;;
+		*) ubad=${ubad:-"the line '$line'"} ;;
+		esac
+	done <"$cap/$US"
+	for k in LoadState ActiveState SubState Result ExecMainCode ExecMainStatus; do
+		[ -n "${U[$k]+x}" ] || ubad=${ubad:-"no $k"}
+	done
+	for k in ExecMainCode ExecMainStatus; do
+		[[ ${U[$k]-0} =~ ^[0-9]+$ ]] || ubad=${ubad:-"$k=${U[$k]} is not a decimal"}
+	done
+	if [ -n "$ubad" ]; then
+		say FAIL unit-result "could not read $US (unparseable: $ubad)"
+	elif [ "${U[LoadState]}" != loaded ]; then
+		say FAIL unit-result "could not read $US (the unit is not loaded: LoadState=${U[LoadState]})"
+	else
+		diffs=
+		for k in ActiveState SubState Result ExecMainCode ExecMainStatus; do
+			[ "${U[$k]}" = "${UWANT[$k]}" ] || diffs+=" $k=${U[$k]}"
+		done
+		if [ -z "$diffs" ]; then
+			ures=ok
+			say ok unit-result "the unit ran and exited 0 (ActiveState=active SubState=exited Result=success)"
+		elif [ "${U[ActiveState]}" = failed ] || [ "${U[Result]}" != success ] || [ "${U[ExecMainStatus]}" != 0 ]; then
+			ures=failed
+			say FAIL unit-result "the unit failed:$diffs"
+		else
+			ures=failed
+			say FAIL unit-result "the unit did not run to its end:$diffs"
+		fi
+	fi
+fi
+
 # board-record: the board's own record against the host's record of the
 # unit's snapshots (the other inputs as captured, reader defaults), exactly.
+# No record on the board is a FAIL whatever the unit's result: the unit
+# failed or did not run, or it succeeded and left none.
 if ! [ -f "$cap/run/hsd-a55/record" ]; then
-	gate board-record "no record on the board (the detector's unit did not run)" run/hsd-a55/record
+	if w=$(unread run/hsd-a55/record); then
+		say FAIL board-record "could not read run/hsd-a55/record ($w)"
+	elif [ "$ures" = ok ]; then
+		say FAIL board-record "no record on the board: the unit succeeded but left no record"
+	else
+		say FAIL board-record "no record on the board: the detector's unit did not succeed (unit-result)"
+	fi
 else
 	usets=() unr='' uabs=''
 	for n in kernel-log dmsetup-status case-switch; do
