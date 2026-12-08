@@ -73,4 +73,53 @@ done
 expect "linux-reservations.md records the base blob's hash" \
 	test "${lr/"38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982"/}" != "$lr"
 
+# build.md and architecture.md link tfa-posture.md, and tfa-posture.md no longer
+# says they do not. A copy without the link, or with the old line, fails.
+links_posture() { # <file>: the file links tfa-posture.md
+	local t
+	t=$(flat "$1")
+	[[ "$t" == *"](tfa-posture.md)"* ]]
+}
+posture_not_stale() { # <file>: tfa-posture.md does not say the links are missing
+	local t
+	t=$(flat "$1")
+	[[ "$t" != *"Not yet linked"* ]]
+}
+# fails <cmd...>: the command fails.
+fails() { ! "$@"; }
+# without <src> <dst> <text>: <dst> is <src> without any <text>.
+without() {
+	local t
+	t=$(<"$1")
+	printf '%s\n' "${t//"$3"/}" >"$2"
+}
+for doc in build.md architecture.md; do
+	expect "secure-world $doc links tfa-posture.md" links_posture "$ROOT/docs/secure-world/$doc"
+	without "$ROOT/docs/secure-world/$doc" "$TMP_ROOT/nolink-$doc" "](tfa-posture.md)"
+	expect "negative: a $doc copy without the tfa-posture.md link fails" \
+		fails links_posture "$TMP_ROOT/nolink-$doc"
+done
+expect "tfa-posture.md does not say the links are missing" \
+	posture_not_stale "$ROOT/docs/secure-world/tfa-posture.md"
+{
+	cat "$ROOT/docs/secure-world/tfa-posture.md"
+	printf '%s\n' "Not yet linked from architecture.md or build.md."
+} >"$TMP_ROOT/stale-posture.md"
+expect "negative: a tfa-posture.md copy saying 'Not yet linked' fails" \
+	fails posture_not_stale "$TMP_ROOT/stale-posture.md"
+
+# ROADMAP.md's secure-world entry names the row's issue #377, not "no issue yet".
+roadmap_names_377() { # <ROADMAP file>
+	local l entry=
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '- **secure-world**'*) entry=$l ;; esac
+	done <"$1"
+	[[ "$entry" == *"issue #377"* && "$entry" != *"no issue yet"* ]]
+}
+expect "ROADMAP.md's secure-world entry names issue #377" roadmap_names_377 "$ROOT/ROADMAP.md"
+rm_copy=$(<"$ROOT/ROADMAP.md")
+printf '%s\n' "${rm_copy/"— issue #377 —"/"— no issue yet —"}" >"$TMP_ROOT/ROADMAP.md"
+expect "negative: a ROADMAP.md copy saying no issue yet for secure-world fails" \
+	fails roadmap_names_377 "$TMP_ROOT/ROADMAP.md"
+
 finish
