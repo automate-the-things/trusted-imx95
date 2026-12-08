@@ -9,7 +9,8 @@
 # wrapped since the unit ran and a case-switch level in the unit's snapshot
 # only are ok; a field difference, a reset-reason slot included, and a unit
 # snapshot that could not be read are FAIL; an absent one reads absent), the
-# usage errors and hsd-a55-detect exiting 3 on the unit's snapshots (FAIL). The check builds hsd-a55-detect itself; the test builds
+# usage errors and hsd-a55-detect exiting 3 on the unit's snapshots (FAIL).
+# The check builds hsd-a55-detect itself; the test builds
 # its own copy only to write a board record as the unit writes it. No board.
 set -uo pipefail
 # shellcheck source=test/lib.sh
