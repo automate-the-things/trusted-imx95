@@ -50,7 +50,12 @@ ARG GOSEC_XNET_VERSION=v0.63.0
 ARG GOSEC_XNET_SUM=h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
 ENV GOFLAGS=-trimpath CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out
 WORKDIR /gosec-build
-RUN go mod init gosec-build \
+# The Go module proxy (Makefile GO_BUILD_PROXY) comes only as the BuildKit
+# secret go_build_proxy: GOPROXY for this RUN's commands, kept in no layer,
+# history entry or config. Without the secret Go fetches as it defaults.
+RUN --mount=type=secret,id=go_build_proxy,required=false set -eu; \
+    if [ -s /run/secrets/go_build_proxy ]; then GOPROXY=$(cat /run/secrets/go_build_proxy); export GOPROXY; fi; \
+    go mod init gosec-build \
  && go get "github.com/securego/gosec/v2/cmd/gosec@v${GOSEC_VERSION}" "golang.org/x/net@${GOSEC_XNET_VERSION}" \
  && grep -qxF "github.com/securego/gosec/v2 v${GOSEC_VERSION} ${GOSEC_SUM}" go.sum \
  && grep -qxF "golang.org/x/net ${GOSEC_XNET_VERSION} ${GOSEC_XNET_SUM}" go.sum \
@@ -66,7 +71,10 @@ RUN go mod init gosec-build \
 # the two binaries leave it.
 FROM ${GO_IMAGE} AS go-tools
 COPY scripts/tool-pins.sh scripts/go-tools-build.sh /pins/
-RUN sh /pins/go-tools-build.sh /pins/tool-pins.sh /out/bin
+# The Go module proxy comes as in the gosec stage: the secret, this RUN only.
+RUN --mount=type=secret,id=go_build_proxy,required=false set -eu; \
+    if [ -s /run/secrets/go_build_proxy ]; then GOPROXY=$(cat /run/secrets/go_build_proxy); export GOPROXY; fi; \
+    sh /pins/go-tools-build.sh /pins/tool-pins.sh /out/bin
 
 # Build-only: the pinned imx-secure-enclave source, fetched by the commit in
 # secure-key-handling/ele-lib.lock and checked against its archive SHA-256
