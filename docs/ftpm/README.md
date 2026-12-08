@@ -161,10 +161,12 @@ captured on the board from read-only tpm2-tools commands. It talks to no TPM and
 | `device.txt` | `ls -l /dev/tpm0 /dev/tpmrm0 > device.txt` |
 | `units.txt` | `systemctl is-active trusted-imx95-tpm.target tee-supplicant@teepriv0.service > units.txt` |
 | `pcr-values.txt` | `tpm2_pcrread sha256 > pcr-values.txt` |
+| `fuses-before.txt` | read-only fuse read; command not yet recorded. Read before the first boot command of the run |
+| `fuses-after.txt` | the same read after the last boot command of the run |
 
 The EK handle has no default: it follows the EK template ([question 3](#open-questions-for-the-owner)). Every capture
-command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls` and
-`systemctl is-active`; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
+command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls`,
+`systemctl is-active` and a fuse read that writes nothing; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
 any command that writes NV.
 
 The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all eight pass:
@@ -187,6 +189,33 @@ A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never
 firmware version; that firmware version is a date constant of the header, not the release number. A recipe that
 moves to another revision fails both pinned checks until that revision's values are read and recorded in the
 checker. The fixtures under `test/fixtures/ftpm-capture/` are synthetic.
+
+## Board run
+
+The procedure for the board steps 1 to 4 of [issue #378's plan](../plans/378.md#steps-that-need-the-board). No run
+has taken place; the board result is recorded in [build.md](build.md) after the run.
+
+- **Boot media.** The `reefs` debug image boots from a microSD card, or by serial download to RAM
+  ([board-boot.md](../platform-image/board-boot.md#the-ram-boot-bundle-and-board-steps-b1-and-b2)). The
+  boot-switch position is in UM12527 Rev. 1.0 §2.3. The eMMC, its boot partitions and its RPMB are never written;
+  no step writes a fuse, changes the life cycle or programs the RPMB key, and the `rpmb` build is never booted on
+  the board. With the card, `tee-data-mount` takes the card's `tee-data` partition, so the fTPM NV is created on the
+  card.
+- **The gate on step 1.** The card carries this build's unsigned `imx-boot`. Step 1 waits until the
+  `boot-container` row's documents state that booting this unsigned `imx-boot` on a board in its open life cycle
+  changes no fuse word, as the plan's step 1 says; steps 2 to 4 wait with it.
+- **Fuse words.** The fuse words are read before and after the run (`fuses-before.txt` before the first boot
+  command, `fuses-after.txt` after the last one), and both readings go into the run record. `fuses-unchanged`
+  compares them.
+- **The capture, read-only.** The console log of the boot and the runtime transcript of
+  [board-check.md](../secure-world/board-check.md#the-capture-read-only), and the files of
+  [Checking a capture](#checking-a-capture). The EK files follow the plan's step 3: once an image creates the EK on
+  first boot, `ek-before.pub` is read, the board rebooted, and `ek-after.pub` read. Before that, `ek-stable` is
+  `UNKNOWN` and the other checks stand.
+- **On the host.** `python3 scripts/secure-world-bootlog-check.py --log boot.log --runtime runtime.txt` and
+  `make ftpm-capture-check FTPM_CAPTURE=<dir>`.
+- **Never committed.** The capture carries the device's EK and fuse words; it is never committed to this
+  repository.
 
 ## Later steps, not this design
 
