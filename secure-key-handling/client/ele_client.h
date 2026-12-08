@@ -99,8 +99,11 @@ int ele_delete_key(struct ele_client *c, uint32_t key_id, enum ele_commit *state
  * the store may have run. A null member or an oversize length makes no call. */
 int ele_store_data(struct ele_client *c, uint32_t data_id, const uint8_t *data, size_t len, enum ele_commit *state);
 
-/* Read the object data_id into out (capacity *out_len, 1..ELE_DATA_MAX).
- * 0 with *out_len the length; on any failure -1, *out_len 0 and out zeroed. */
+/* Read the object data_id into out. *out_len must be the real size of out
+ * (a capacity of 1..ELE_DATA_MAX is accepted). 0 with *out_len the length; on
+ * any failure -1, *out_len 0 and exactly the declared *out_len bytes of out
+ * zeroed, a capacity of ELE_DATA_MAX + 1 and above included (it is refused
+ * before any call, and still zeroed). */
 int ele_retrieve_data(struct ele_client *c, uint32_t data_id, uint8_t *out, size_t *out_len);
 
 #endif
