@@ -62,18 +62,37 @@ run check_doc "$TMP_ROOT/row2.md"
 expect "a region row with an empty source cell is reported" test "${OUT##*region row without a source cell*}" != "$OUT"
 
 # check_roadmap FILE: prints one line per problem in the top-level platform-image entry.
+# check_roadmap, check_arch and check_emmc_questions exit 0 when they find
+# nothing, 1 when they print a finding, and 2 when they cannot read FILE.
 check_roadmap() {
-	local f=$1 l entry=
+	local f=$1 l entry='' n=0
+	[ -f "$f" ] && [ -r "$f" ] || {
+		echo "cannot read $f"
+		return 2
+	}
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in '- **platform-image**'*) entry=$l ;; esac
-	done <"$f"
+	done <"$f" || return 2
 	[ -n "$entry" ] || {
 		echo "no platform-image entry"
-		return 0
+		return 1
 	}
-	case $entry in *'issue #204'*) ;; *) echo "platform-image entry does not name issue #204" ;; esac
-	case $entry in *'no issue yet'*) echo "platform-image entry says no issue yet" ;; esac
-	case $entry in *'board-boot.md'* | *'RAM boot'*) ;; *) echo "platform-image entry names neither board-boot.md nor the RAM boot route" ;; esac
+	case $entry in *'issue #204'*) ;; *)
+		echo "platform-image entry does not name issue #204"
+		n=$((n + 1))
+		;;
+	esac
+	case $entry in *'no issue yet'*)
+		echo "platform-image entry says no issue yet"
+		n=$((n + 1))
+		;;
+	esac
+	case $entry in *'board-boot.md'* | *'RAM boot'*) ;; *)
+		echo "platform-image entry names neither board-boot.md nor the RAM boot route"
+		n=$((n + 1))
+		;;
+	esac
+	[ "$n" -eq 0 ] || return 1
 }
 
 run check_roadmap "$ROOT/ROADMAP.md"
@@ -140,9 +159,10 @@ done
 expect "emmc-layout.md states the measured imx-boot.tagged size" grep -qF '3197992' "$ROOT/docs/platform-image/emmc-layout.md"
 
 # section FILE HEADING: the lines of FILE under the level-2 HEADING, up to the
-# next level-2 heading.
+# next level-2 heading. Exits 2 when it cannot read FILE.
 section() {
 	local f=$1 h=$2 l in=0
+	[ -f "$f" ] && [ -r "$f" ] || return 2
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in
 		"$h")
@@ -152,7 +172,7 @@ section() {
 		'## '*) in=0 ;;
 		esac
 		[ "$in" -eq 0 ] || printf '%s\n' "$l"
-	done <"$f"
+	done <"$f" || return 2
 }
 
 # insert_after FILE HEADING LINE OUT: OUT is FILE with LINE added right after HEADING.
@@ -169,16 +189,37 @@ insert_after() {
 # its Missing does not say that how the image is written to each boot device is
 # given by no document, and the file links board-boot.md.
 check_arch() {
-	local f=$1 missing
-	missing=$(section "$f" '## Missing' | tr -s '[:space:]' ' ')
-	[ -n "$missing" ] || echo "architecture.md has no Missing section"
+	local f=$1 missing n=0 rc=0
+	[ -f "$f" ] && [ -r "$f" ] || {
+		echo "cannot read $f"
+		return 2
+	}
+	missing=$(section "$f" '## Missing' | tr -s '[:space:]' ' ') || return 2
+	[ -n "$missing" ] || {
+		echo "architecture.md has no Missing section"
+		n=$((n + 1))
+	}
 	if [ -f "$ROOT/docs/platform-image/board-boot.md" ]; then
 		case ${missing,,} in
-		*'written to each boot device'*) echo "Missing says no document gives how the image is written to each boot device" ;;
+		*'written to each boot device'*)
+			echo "Missing says no document gives how the image is written to each boot device"
+			n=$((n + 1))
+			;;
 		esac
-		grep -qF '](board-boot.md' "$f" || echo "architecture.md does not link board-boot.md"
+		grep -qF '](board-boot.md' "$f" || rc=$?
+		case $rc in
+		0) ;;
+		1)
+			echo "architecture.md does not link board-boot.md"
+			n=$((n + 1))
+			;;
+		*)
+			echo "cannot read $f"
+			return 2
+			;;
+		esac
 	fi
-	return 0
+	[ "$n" -eq 0 ] || return 1
 }
 
 arch=$ROOT/docs/platform-image/architecture.md
@@ -219,12 +260,27 @@ check "an architecture.md copy without the Missing heading is reported (exit 1)"
 # check_emmc_questions FILE: the open questions of emmc-layout.md wait on no
 # merged pull request (#158 merged) and cite owner decision 1873, queue item 457.
 check_emmc_questions() {
-	local f=$1 q
-	q=$(section "$f" '## Open questions' | tr -s '[:space:]' ' ')
-	[ -n "$q" ] || echo "emmc-layout.md has no Open questions section"
-	case $q in *'#158'*) echo "Open questions wait on merged PR #158" ;; esac
-	case $q in *'owner decision 1873, queue item 457'*) ;; *) echo "Open questions do not cite owner decision 1873, queue item 457" ;; esac
-	return 0
+	local f=$1 q n=0
+	[ -f "$f" ] && [ -r "$f" ] || {
+		echo "cannot read $f"
+		return 2
+	}
+	q=$(section "$f" '## Open questions' | tr -s '[:space:]' ' ') || return 2
+	[ -n "$q" ] || {
+		echo "emmc-layout.md has no Open questions section"
+		n=$((n + 1))
+	}
+	case $q in *'#158'*)
+		echo "Open questions wait on merged PR #158"
+		n=$((n + 1))
+		;;
+	esac
+	case $q in *'owner decision 1873, queue item 457'*) ;; *)
+		echo "Open questions do not cite owner decision 1873, queue item 457"
+		n=$((n + 1))
+		;;
+	esac
+	[ "$n" -eq 0 ] || return 1
 }
 
 run check_emmc_questions "$doc"
