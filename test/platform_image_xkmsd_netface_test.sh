@@ -3,6 +3,9 @@
 # offline: the fetch and build are skipped through XKMSD_NETFACE_BIN_DIR (a
 # stub xkmsd), and the burn-in scripts are stubs in XKMSD_NETFACE_BURNIN that
 # record how they were called and exit as the case asks (STUB_NF, STUB_TP).
+# Last, docs/platform-image/xkmsd.md must hold the listener-posture section
+# with each fact it owes (plan 24 S4, deviation (d)); a scratch copy without
+# the section must be reported.
 set -u
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -219,4 +222,54 @@ case_run skip
 expect "a skipped phase is a SKIP line, never in the PASS line" \
 	skip_line_ok
 clean skip
+
+# The listener-posture section of docs/platform-image/xkmsd.md (plan 24 S4,
+# deviation (d)). netface_doc_ok <file> prints what the section lacks and fails.
+netface_doc_ok() {
+	local l insec= text= w
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		"## The listener-posture measurement"*) insec=1 ;;
+		"## "*) insec= ;;
+		*) [ -z "$insec" ] || text="$text $l" ;;
+		esac
+	done <"$1"
+	if [ -z "$text" ]; then
+		echo "no listener-posture section"
+		return 1
+	fi
+	text=" $text "
+	w=0
+	for l in 'make platform-image-xkmsd-netface' 'development key custody' \
+		'loopback address only' 'not the board' 'SKIP' \
+		'`integration-test-platform-image` does not run' \
+		'../../scripts/platform-image-xkmsd-netface.sh' \
+		'../hsm-device-protocol/board-validation.md' '../plans/24.md'; do
+		case $text in
+		*"$l"*) ;;
+		*)
+			echo "section lacks: $l"
+			w=1
+			;;
+		esac
+	done
+	return "$w"
+}
+xdoc=$ROOT/docs/platform-image/xkmsd.md
+run netface_doc_ok "$xdoc"
+expect "docs/platform-image/xkmsd.md has the listener-posture section with each fact" \
+	test "$RC" = 0
+[ "$RC" = 0 ] || echo "     $OUT"
+rm -f "$TMP_ROOT/xkmsd-nosec.md"
+insec=
+while IFS= read -r l || [ -n "$l" ]; do
+	case $l in
+	"## The listener-posture measurement"*) insec=1 ;;
+	"## "*) insec= ;;
+	esac
+	[ -n "$insec" ] || printf '%s\n' "$l" >>"$TMP_ROOT/xkmsd-nosec.md"
+done <"$xdoc"
+run netface_doc_ok "$TMP_ROOT/xkmsd-nosec.md"
+expect "a scratch copy without the listener-posture section is reported" \
+	test "${OUT##*no listener-posture section*}" != "$OUT"
 finish
