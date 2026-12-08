@@ -83,7 +83,7 @@ trees() {
 		'SYSTEM_MANAGER_CONFIG ?= "INVALID"' \
 		'EXTRA_OEMAKE = "CONFIG=${SYSTEM_MANAGER_CONFIG} \' \
 		'    M=${SYSTEM_MANAGER_MONITOR_MODE}"' \
-		"SYSTEM_MANAGER_MONITOR_MODE ??= \"$mode\"" \
+		'SYSTEM_MANAGER_MONITOR_MODE ??= "2"' \
 		'do_compile() {' \
 		'    SRCREV="not read"' \
 		'}' \
@@ -121,6 +121,27 @@ fresh() {
 	trees "$T"
 }
 
+# The image's distro conf sets SYSTEM_MANAGER_MONITOR_MODE to sm_monitor_mode
+# (line $dline); meta-imx's include above keeps NXP's weak default 2.
+distro=platform-image/conf/distro/trusted-imx95.conf
+dline=$(
+	n=0
+	while IFS= read -r line; do
+		n=$((n + 1))
+		case "$line" in 'SYSTEM_MANAGER_MONITOR_MODE '*) echo "$n" ;; esac
+	done <"$ROOT/$distro"
+)
+
+# nodistro: drops that line from $T's distro conf, so meta-imx's value stands.
+nodistro() {
+	local keep=() line
+	while IFS= read -r line; do
+		case "$line" in 'SYSTEM_MANAGER_MONITOR_MODE '*) continue ;; esac
+		keep+=("$line")
+	done <"$T/repo/$distro"
+	printf '%s\n' "${keep[@]}" >"$T/repo/$distro"
+}
+
 # full: runs the check on $T with both trees.
 full() {
 	run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale"
@@ -133,7 +154,8 @@ full
 check "good trees pass" 0 \
 	"PASS srcrev: SRCREV $commit (meta-imx:$rdir/imx-system-manager_2026q3.bb:5) equals sm_commit" \
 	"PASS config: SYSTEM_MANAGER_CONFIG $config (meta-imx:meta-imx-bsp/conf/machine/$machine.conf:4)" \
-	"PASS monitor-mode: SYSTEM_MANAGER_MONITOR_MODE $mode (meta-imx:$rdir/$inc:4)" \
+	"PASS monitor-mode: SYSTEM_MANAGER_MONITOR_MODE $mode ($distro:$dline) equals sm_monitor_mode" \
+	"PASS layer-override: $distro:$dline sets SYSTEM_MANAGER_MONITOR_MODE to sm_monitor_mode $mode, the one assignment of it the layer makes" \
 	"INFO branch: master (meta-imx:$rdir/imx-system-manager_2026q3.bb:4)" \
 	"PASS recipe-path:" "PASS lock:" "PASS layer-override:" \
 	"INFO recipe-selection: bitbake selects meta-imx:$rdir/imx-system-manager_2026q3.bb" \
@@ -686,10 +708,55 @@ check "the machine conf's own line wins over its include" 0 \
 	"PASS config: SYSTEM_MANAGER_CONFIG $config (meta-imx:meta-imx-bsp/conf/machine/$machine.conf:4)"
 
 fresh mode
+nodistro
 w "$T/meta-imx/$rdir/$inc" 'SYSTEM_MANAGER_MONITOR_MODE ??= "1"'
 full
 check "SYSTEM_MANAGER_MONITOR_MODE ??= 1 fails" 1 \
 	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 1 (meta-imx:$rdir/$inc:1) is not sm_monitor_mode $mode"
+
+# The distro conf's plain = beats meta-imx's weak default; without it NXP's 2 stands.
+fresh mode-nodistro
+nodistro
+full
+check "without the distro conf's line, meta-imx's default 2 fails a mode $mode lock" 1 \
+	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 2 (meta-imx:$rdir/$inc:4) is not sm_monitor_mode $mode" \
+	"PASS layer-override: no file under platform-image/ sets"
+fresh mode-weak
+w "$T/meta-imx/$rdir/$inc" 'SYSTEM_MANAGER_MONITOR_MODE ??= "1"'
+full
+check "the distro conf's line beats a meta-imx ??= 1" 0 \
+	"PASS monitor-mode: SYSTEM_MANAGER_MONITOR_MODE $mode ($distro:$dline) equals sm_monitor_mode"
+
+# The distro conf may set it once, plainly, to the lock's value; nothing else.
+fresh distro-differs
+nodistro
+printf '%s\n' 'SYSTEM_MANAGER_MONITOR_MODE = "2"' >>"$T/repo/$distro"
+full
+check "a distro conf value that differs from the lock fails" 1 \
+	"sets SYSTEM_MANAGER_MONITOR_MODE to \"2\", not sm_monitor_mode \"$mode\" (SYSTEM_MANAGER_MONITOR_MODE = \"2\"); the distro conf sets it once, plainly, to sm_monitor_mode" \
+	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 2 ($distro:"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "--tree-only: a distro conf value that differs from the lock fails" 1 \
+	"FAIL layer-override: $distro:" "not sm_monitor_mode \"$mode\""
+fresh distro-twice
+printf '%s\n' "SYSTEM_MANAGER_MONITOR_MODE = \"$mode\"" >>"$T/repo/$distro"
+full
+check "a second distro conf assignment fails, even of the lock's value" 1 \
+	"sets SYSTEM_MANAGER_MONITOR_MODE a second time (first at $distro:$dline)"
+fresh distro-weak
+nodistro
+printf '%s\n' "SYSTEM_MANAGER_MONITOR_MODE ?= \"$mode\"" >>"$T/repo/$distro"
+full
+check "a ?= in the distro conf fails" 1 \
+	"sets SYSTEM_MANAGER_MONITOR_MODE with ?=, not a plain ="
+fresh distro-override
+nodistro
+printf '%s\n' "SYSTEM_MANAGER_MONITOR_MODE:mx95 = \"$mode\"" >>"$T/repo/$distro"
+# With the layers given the parse stops on the override (exit 2); the
+# in-tree check alone names it.
+run python3 "$chk" --root "$T/repo" --tree-only
+check "an override in the distro conf fails" 1 \
+	"sets SYSTEM_MANAGER_MONITOR_MODE through an override or a flag"
 
 # make takes the last M= and CONFIG= on its command line.
 fresh make-args
@@ -815,6 +882,7 @@ check "a do_compile in the layer's bbappend fails layer-override" 1 \
 	"FAIL layer-override: $bba:9 defines or extends do_compile, which decides make's command line for imx-system-manager (do_compile:append() {); make takes its arguments from the recipe's EXTRA_OEMAKE only"
 
 fresh mode-layer
+nodistro
 printf '%s\n' 'SYSTEM_MANAGER_MONITOR_MODE = "1"' >>"$T/meta-imx/meta-imx-bsp/conf/layer.conf"
 full
 check "SYSTEM_MANAGER_MONITOR_MODE = 1 in a layer.conf beats the recipe default and fails" 1 \

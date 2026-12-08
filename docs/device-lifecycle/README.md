@@ -12,6 +12,7 @@ This folder is the device side of go-trusted-platform's `hsm-device-lifecycle` r
 |---|---|---|
 | [architecture.md](architecture.md) | The device-side order, the open items for go-xkms, and where the life cycle closes | PROVISIONAL, pending go-xkms and go-trusted-platform |
 | [evidence-bundle.md](evidence-bundle.md) | What the device hands to endorse-01 | PROPOSED, pending owner approval, go-xkms and go-trusted-platform |
+| [board-validation.md](board-validation.md) | The board steps D1 to D3, their commands, files and classes, and the host check of a D3 capture | PROPOSED, pending owner approval; no step has been run on the board |
 | [decommission-runbook.md](decommission-runbook.md) | The ordered decommission steps, who acts, and what is not described | PROPOSED, pending owner approval, documentation only; nothing here is scripted, and no step is run on a development board |
 | [../ftpm/README.md](../ftpm/README.md) | The firmware TPM design: components, NV storage, EK lifecycle, measured boot | NORMATIVE |
 
@@ -21,6 +22,7 @@ This folder is the device side of go-trusted-platform's `hsm-device-lifecycle` r
 - TPM evidence: [ftpm](../ftpm/README.md).
 - The evidence handed to endorse-01 (proposed): [evidence-bundle.md](evidence-bundle.md), and the A55 collector (`scripts/device-lifecycle/collect-evidence.sh`; it needs no Python, run-time needs and the opt-in recipe, which no image installs by default, in evidence-bundle.md). Verification and the wire format belong to go-xkms and go-trusted-platform; this repository ships no verifier.
 - The row end to end: `make integration-test-device-lifecycle` (`test/integration/device_lifecycle_test.sh`) runs the A55 collector against doubles of the enclave call and the TPM, then a stand-in control plane, a test double and not an interface of this repository, through endorse-01, enroll-01 and device-attest-01 in the `tpm` format, and refuses every step out of order. It checks structure only; the root, the EK binding and the wire format stay open.
+- On the board: [board-validation.md](board-validation.md) gives steps D1 to D3; `make device-lifecycle-capture-check DL_CAPTURE=<dir>` judges a capture of D3 on a host.
 - Carriage and enrollment: go-trusted-platform's enrollment and attestation API (#884) and go-xkms's `hsm-device-protocol`.
 - End of life: [decommission-runbook.md](decommission-runbook.md), where the life cycle closes, in [architecture.md](architecture.md#where-the-life-cycle-closes).
 
