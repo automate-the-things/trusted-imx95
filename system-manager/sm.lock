@@ -28,7 +28,7 @@ sm_config_sha256=37d8f4c2b324cdc8dafb1de3f3f741850c86ca2e842880b9fdbdc16db72c1d6
 # sm_patch_sha256 is the SHA-256 of the patches concatenated in name order;
 # sm_patched_config_sha256 is the SHA-256 of the configuration after they
 # apply. The build fails when either differs.
-sm_patch_sha256=626b9b570dff7289fd0f1c5796d4fc4d34ac46604f69c432fcc997bc1623851c
+sm_patch_sha256=be0d0fc04f2339ae1a8f31271aa8709cbe425aa5a3544f6179260d451d750493
 sm_patched_config_sha256=02a864055066b9cb48d5ec9a96f6e89afe5eb16d0499fd4dab3665295bed38a2
 
 # The monitor mode meta-imx's recipe passes (SYSTEM_MANAGER_MONITOR_MODE ??= 2).

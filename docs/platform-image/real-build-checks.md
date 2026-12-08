@@ -112,6 +112,83 @@ tree (`imx95-19x19-frdm-pro-imx95-19x19-lpddr5-frdm-pro.dtb`), and the board's n
 two undated names. The root partition and the `.wic` digest are not compared by this check (the root
 file system is compared from the rootfs archive); the two `.wic` files are byte-identical in the table above.
 
+## The debug image on a real build
+
+A second `--repro` build, with the debug image, run as the operator runs it: on a host set up by
+`make platform-image-hosttools` alone, with `rm_work` passed through the environment as above:
+
+```sh
+INHERIT="rm_work" BB_ENV_PASSTHROUGH_ADDITIONS="INHERIT" make platform-image ARGS=--repro PI_DEBUG=1
+make platform-image-audit OUT=.platform-image/out.repro-a
+make platform-image-audit OUT=.platform-image/out.repro-b
+```
+
+| Item | Value |
+|------|-------|
+| Checkout | `56a852b49f2ee00bfd3ba47c8b14753999cef98d`, both builds |
+| Build stamps | A: the build date (`20261207150336`); B: `20380119031407` |
+| Images | `trusted-imx95-image` and `trusted-imx95-image-debug`, both in each output directory (17 artefacts) |
+| `--repro` result | `not reproducible`, nothing published: the debug image's archive differs (finding 7) |
+
+The first build of this checkout stopped in `imx-system-manager:do_patch` (finding 9).
+
+### Outputs
+
+`SHA256SUMS` of both output directories. File stems `trusted-imx95-image-imx95-19x19-lpddr5-frdm-pro.rootfs-<stamp>`
+(production) and `trusted-imx95-image-debug-imx95-19x19-lpddr5-frdm-pro.rootfs-<stamp>` (debug):
+
+| File | Build A | Build B |
+|------|---------|---------|
+| production `.manifest` | `7c58322f3ed0a182ac2104a6813cc282ccfcc98f2685b900505fd95b9f0ca826` | same |
+| production `.spdx.json` | `0021600148603042eea8d72fab2507d7ca0918faca9c0a8b150719524e4a6de0` | `b8a3cbf887ae44463f6a836ca2d363c8f1cecabd2c56ce0676ab09bc7cb78054` |
+| production `.tar` | `e75311ace0491d1540cc19815ed66a20742e5e8f2280a8b473f8d2bfcf2adc7e` | same |
+| production `.tar.zst` | `9af15483bc99b0f257c2eca622b72c5b292dba90d3e9bb464a2eb725f36297ee` | same |
+| production `.wic` | `52cca52662cfec2437edfba37bd6d685d3bd29b85043879ce3d5e1332b5860ea` | same |
+| production `.wic.bmap` | `050a11d27392f2755709829c5e667649e3fcf75f46cf2213ecf8bd1fd09504a4` | same |
+| production `.wic.zst` | `4f2f27fd038342848cd4921c9100504307f695b03a9d0bb48d28f95ff19c522b` | same |
+| debug `.manifest` | `8363a2df209e39e54ba93c78d8280fa5e515f9f9d709915aca7e48dbd6f99dd4` | same |
+| debug `.spdx.json` | `a1366dfefb8386f8aca05b99e5505871e0f1bad57c2ad96f4fd76912d3e46dda` | `59d4c4be02a33b89e01ba6a26af5338f740eda14439d2b92f7bd6f55be90b0e9` |
+| debug `.tar` | `e995477b8b781c8b7a3e3d4163cef2f12575bd290b8fe55e707464a49287475e` | `85eb31f8f31bd715c7a98f374a8728efbb579f29791f2737819bd95e7c37a687` |
+| debug `.tar.zst` | `63f4801f20239b0f13dcdd10d59d1c4be8edb880a275dde43e56e17f1b00171f` | `fae3fb45e0ad8708281fe5cc346eb2a64e5b4ac1c792dfa29677ca02dee2c2a2` |
+| debug `.wic` | `02a7a04993f6e2fdd4608dfc058009523d6a4a58f59211eb590ed2dadba8fc8b` | `22c5fececf021ea5be9fee309cd4fd238a23c62fb89a0a7eef100524099541e4` |
+| debug `.wic.bmap` | `e37b03fb537f13916021d00a253adaa10b3f129bda38aed454b7de4d40b59da1` | `cc0013b63323ee092b314cae5a5151170a4251a085ec5d07e9a1c6680ff7bc6b` |
+| debug `.wic.zst` | `dce5f75c419396bd40ba364e8c774795a430fa8ea6b33c31f7d42c8f04c76965` | `83c8614915165cd1901c4aff4331ab565b481b76ae10e22456bd39b428415edb` |
+
+The boot files in both deploy directories (`build/tmp/deploy/images/imx95-19x19-lpddr5-frdm-pro`):
+
+| File | SHA-256 (both builds) |
+|------|-----------------------|
+| `imx-boot.tagged` | `1a84483698b5552b77d5715b2f1d69d81329197dc5f49be461d25b9457cf4ff6` |
+| `Image` | `4d8752982f2d0938ac4125c8e2e182ea8c5c83afd3569e1fe49b59f1f8dda801` |
+| `imx95-19x19-frdm-pro.dtb` | `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982` |
+
+### Against the first run
+
+The production image is reproducible again (A and B equal on every file but the SBOM, which the compare step
+normalises). Its manifest, `Image` and device tree equal the first run's; its archive and images do not, as the checkout
+moved from `456b8f81` (the System Manager patches of #379 change `imx-boot`, which the first run did not record). The
+production audit gives the first run's result: FAIL on the same seven setuid files (finding 1) and nothing else.
+
+### Checks on the debug image
+
+`make platform-image-audit` exits 1 on both output directories. Its only FAIL lines are the seven setuid files of
+finding 1, once per image (production profile for the production image, `--profile debug` for the debug image):
+the same seven paths, modes and owners in both. They stay open under owner question 9 (#14); no entry is added to the
+setuid allowlist. Every other check passes:
+
+| Check | Debug image result |
+|-------|--------------------|
+| Rootfs audit, `--profile debug` | 6030 members. FAIL: the seven setuid files only. PASS: accounts (24, no empty password, no second uid 0), private keys (3300 text files), world-writable, ownership, no OpenSSH server, units (72 enabled, 0 drop-ins, `xkmsd.service` installed and not enabled), xkmsd paths (7, writable by root only). INFO: root's login shell `/bin/sh`; the debug tools the profile allows (shells, `/unit_tests` from imx-test, gdb, gdbserver, opkg, strace, the tpm2 tools) |
+| wic layout | PASS |
+| SBOM | PASS: 149 manifest packages, all in the SBOM, all with a declared licence (production: 98) |
+
+Unlike the production image, the debug image's root password is not locked; the debug profile does not require it.
+
+### Reproducibility check
+
+`make platform-image-repro-check` on the two deploy directories exits 1: every device tree, `Image`, `tee.bin` and
+the fTPM TA match (23 lines `OK`), and the wic and rootfs steps stop on `not exactly one image` (finding 8).
+
 ## Findings
 
 1. **Setuid files in the production rootfs (open).** The rootfs audit fails check a on seven mode-4755 files in both
@@ -128,7 +205,7 @@ file system is compared from the rootfs archive); the two `.wic` files are byte-
    every other version difference still fails. The package's own source is read on one directed path: the
    `build_Build` that `hasOutput` the package, then the elements that build `hasInput`. The check follows no other
    relationship, so an input two recipe builds share does not give one package the other's commit. That path is
-   tested against fixtures only; it has not yet run on a real image SBOM.
+   tested against fixtures, and passed on the real SBOMs of both images in the debug run above.
 3. **A fetch that fails part-way leaves the second build without a resume (closed).** Build B's `linux-imx` clone failed
    (`early EOF`). Re-running build B alone was refused by the fetch step because Python left `__pycache__` directories
    in the `bitbake` and `openembedded-core` checkouts; the refusal names the fix (remove the layer directories and fetch
@@ -139,7 +216,8 @@ file system is compared from the rootfs archive); the two `.wic` files are byte-
 4. **`sfdisk` is not in the host tools (fixed).** `make platform-image-repro-check` refused to run without `sfdisk`,
    which `make platform-image-hosttools` does not provide (see [Reproducibility check](#reproducibility-check)). The
    check now reads each image's GPT with `scripts/platform-image-wic-layout.py entries`, the repository's own GPT
-   reader, and no longer needs `sfdisk`; it has not yet run on a real build.
+   reader, and no longer needs `sfdisk`; it has not yet run on a real build (the debug run stopped before it,
+   finding 8).
 5. **Dated device-tree copies (fixed).** A deploy directory holds each device tree under two undated names that link
    to a dated copy whose name ends in the build's date stamp (OE-core `kernel-artifact-names.bbclass`,
    `IMAGE_VERSION_SUFFIX`), so the dated names never match between two builds and the repro check failed on them. It
@@ -148,5 +226,23 @@ file system is compared from the rootfs archive); the two `.wic` files are byte-
    `test/platform_image*_test.sh` to a pass, then fails in `make platform-image-xkmsd-smoke`: xkmsd at the pinned
    go-xkms revision exits with status 143 (the signal's default action, no shutdown) when it gets SIGTERM while
    sealed, three runs out of three. This run changes neither the smoke test nor the pin.
+7. **imx-test build-ids carry the build directory (fixed).** The two debug archives have the same members, modes,
+   owners, sizes and times; 50 files differ, all under `/unit_tests` (imx-test), and in each only the 20-byte GNU
+   build-id differs. imx-test's `do_compile` sets `CFLAGS` to `TOOLCHAIN_OPTIONS` alone and its makefiles compile with
+   `-g`, so OE's `DEBUG_PREFIX_MAP` never reaches the compiler: the build directory lands in the debug info, the
+   build-id hashes it, and the makefile's strip keeps the build-id. The layer's `imx-test_%.bbappend` now appends
+   `DEBUG_PREFIX_MAP` to `LDFLAGS`, which the recipe passes in `CC` on every compile and link; `test/platform_image_test.sh`
+   checks the line. With it, `imx-test` alone was rebuilt in both build directories (`bitbake imx-test -c
+   package_write_ipk`, each with its own shared-state cache): the build-id of `/unit_tests/SRTC/rtctest.out` was
+   `1ced12a2…` in A and `828942ef…` in B before, and is `973c2a65…` in both after; all 190 files of the two rebuilt
+   packages are identical. A full debug `--repro` build with the fix has not run.
+8. **The repro check takes one image per deploy directory (open).** With `PI_DEBUG=1` a deploy directory holds a
+   `.wic` and a rootfs archive for each image, and `make platform-image-repro-check` stops with `not exactly one image`
+   and `rootfs archive: not exactly one` instead of comparing each image. The check needs to compare the images by
+   name; until then a debug build's deploy directories are compared by the `--repro` compare step only.
+9. **Layer patches without `Upstream-Status` (fixed).** The four System Manager patches of #379 had no
+   `Upstream-Status` line, and OE-core's patch QA stops `imx-system-manager:do_patch` on that. Each patch now carries a
+   subject and `Upstream-Status: Inappropriate [project configuration]` above the diff, `sm.lock` pins the new patch
+   digest, and `test/platform_image_test.sh` checks that every patch of the layer has the line.
 
 Both build trees were removed after these results were recorded.
