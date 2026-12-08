@@ -523,4 +523,29 @@ wdis=$wl/platform-image/conf/distro/trusted-imx95.conf
 sed -i 's/^WKS_FILE = "trusted-imx95.wks.in"$/WKS_FILE ?= "trusted-imx95.wks.in"/' "$wdis"
 expect "wks: a distro without its WKS_FILE assignment is refused" not_wks_layer "$wl"
 
+# A deploy directory that cannot be read or searched is an input fault (exit 2) caught at start-up,
+# not a missing image (#647): unreadable, its globs match nothing; unsearchable, no name in it can
+# be tested. Each run puts the mode back to 755 at once, so later cases and the cleanup trap work.
+# dircase NAME a|b MODE
+dircase() {
+	local name=$1 d=$wt/$2 mode=$3
+	mk "$wt/a"
+	mk "$wt/b"
+	chmod "$mode" "$d"
+	run "$wt/a" "$wt/b"
+	chmod 755 "$d"
+	expect "$name exits 2" test "$rc" -eq 2
+	expect "$name: an error line names the directory" has "$wt/out" "platform-image-repro-check: $d "
+	expect "$name: no DIFF line" lacks "$wt/out" "DIFF  "
+	expect "$name: no OK line" lacks "$wt/out" "OK    "
+}
+if [ "$(id -u)" -eq 0 ]; then
+	echo "skip deploy directory modes: running as root, which reads and searches any directory"
+else
+	dircase "deploy dir: DEPLOY_A mode 000" a 000
+	dircase "deploy dir: DEPLOY_B mode 000" b 000
+	dircase "deploy dir: DEPLOY_A mode 300 (searchable, not readable)" a 300
+	dircase "deploy dir: DEPLOY_A mode 600 (readable, not searchable)" a 600
+fi
+
 finish
