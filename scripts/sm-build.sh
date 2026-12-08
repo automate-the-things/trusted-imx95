@@ -206,7 +206,7 @@ build() {
 		die "the patched ${pin[sm_config_file]} fails scripts/sm-fault-posture-check.py --strict"
 	if ! (cd "$tree" && export SOURCE_DATE_EPOCH="$epoch" SM_CROSS_COMPILE="$cross" PATH="$out/shim:$PATH" &&
 		make config="${pin[sm_config]}" cfg &&
-		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" all) >"$log" 2>&1; then
+		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" V=1 all) >"$log" 2>&1; then
 		tail -n 20 "$log" >&2
 		die "build $1 failed; log: $log"
 	fi
@@ -227,10 +227,12 @@ build() {
 	for f in map elf; do
 		[ -f "${img%.bin}.$f" ] || die "build $1 made no build/${pin[sm_config]}/m33_image.$f; log: $log"
 	done
-	# The built image carries the lock's monitor mode: the map, the ELF and
-	# the image agree with sm_monitor_mode (monitor-check.md). Any exit but
-	# 0, a failed check (1) or an unreadable input (2), stops the build.
-	python3 "$root/scripts/sm-monitor-check.py" --lock "$lock" --tree "$tree" >&2 ||
+	# The built image carries the lock's monitor mode: the map, the ELF, the
+	# image and the compiler command lines of the log (make V=1 above) agree
+	# with sm_monitor_mode (monitor-check.md). The log stays beside the trees.
+	# Any exit but 0, a failed check (1) or an unreadable input (2), stops the
+	# build.
+	python3 "$root/scripts/sm-monitor-check.py" --lock "$lock" --tree "$tree" --log "$log" >&2 ||
 		die "build $1 fails scripts/sm-monitor-check.py at sm_monitor_mode=${pin[sm_monitor_mode]}"
 	sha "$img"
 }
