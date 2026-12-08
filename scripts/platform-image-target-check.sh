@@ -31,6 +31,12 @@
 #      within StartLimitIntervalSec of the recipe's xkmsd.service (300 s): a
 #      daemon that fails closed cannot restart for ever. The failed state is
 #      then reset. This step starts the unit; it runs only on a disabled unit.
+#      Before the start it reads, over ssh, the configuration file the
+#      board's unit runs (the --config path of its ExecStart) and starts
+#      nothing when that file sets key custody (default_backend, backends,
+#      ca or a keystore key), cannot be read, or the unit's ExecStart or
+#      environment could supply another: repeated starts against a key-store
+#      backend may consume one-time-programmable counters.
 #   --persist write    writes a marker made at run time under /var/lib/xkms and
 #      one in /tmp (volatile). Each is a new file under a random name made on
 #      this host, created exclusively (noclobber: an existing entry, such as a
@@ -277,6 +283,57 @@ if [ -n "$want_enable" ] && answer "the state of xkmsd.service" "systemctl show 
 fi
 gate=$nfail
 
+# custody_free: 0 when the configuration xkmsd.service runs on the board (read
+# over ssh at the path its ExecStart names) sets no key custody and nothing
+# else can supply one; otherwise a FAIL and 1. Repeated starts against a
+# key-store backend, such as one in the EdgeLock enclave, may consume
+# one-time-programmable counters, so such a unit is never started here. The
+# keys are those go-xkms's configuration takes for custody: default_backend,
+# backends and ca (test/platform_image_xkmsd_test.sh custody_ok), and any key
+# named keystore.
+custody_free() {
+	local why="the bounded-restart check did not start xkmsd.service:" ex cfg out body l s k sect=
+	local re_exec='^\{ path=[^;]* ; argv\[\]=([^;]*) ; [^{}]*\}$'
+	local re_argv='^/[^[:space:]]+[[:space:]]+--config(=|[[:space:]]+)(/[A-Za-z0-9._/-]+)$'
+	load "$(rssh "systemctl show xkmsd.service -p ExecStart -p Environment -p EnvironmentFiles")"
+	if [ -z "${P[ExecStart]+x}" ] || [ -z "${P[Environment]+x}" ] || [ -z "${P[EnvironmentFiles]+x}" ]; then
+		bad "$why cannot read its ExecStart and environment over ssh"
+		return 1
+	fi
+	ex=${P[ExecStart]}
+	if ! [[ $ex =~ $re_exec ]] || ! [[ ${BASH_REMATCH[1]} =~ $re_argv ]]; then
+		bad "$why its ExecStart is not '<binary> --config <file>' (ExecStart=$(shown "$ex"))"
+		return 1
+	fi
+	cfg=${BASH_REMATCH[2]}
+	if [[ ${P[Environment]} == *XKMS_* ]] || [ -n "${P[EnvironmentFiles]}" ]; then
+		if [ -n "${P[EnvironmentFiles]}" ]; then s="EnvironmentFiles=${P[EnvironmentFiles]}"; else s="Environment=${P[Environment]}"; fi
+		bad "$why its environment can override the configuration ($s)"
+		return 1
+	fi
+	out=$(rssh "f='$cfg'
+if [ -f \"\$f\" ] && c=\$(cat -- \"\$f\"); then echo CONFIG_READ=ok; printf '%s\\n' \"\$c\"; else echo CONFIG_READ=fail; fi") || out=
+	case $out in
+	CONFIG_READ=ok) body= ;;
+	CONFIG_READ=ok$'\n'*) body=${out#*$'\n'} ;;
+	*)
+		bad "$why cannot read its configuration $cfg over ssh"
+		return 1
+		;;
+	esac
+	while IFS= read -r l; do
+		s=${l#"${l%%[![:space:]]*}"}
+		case $s in '#'* | '') continue ;; esac
+		case $l in [![:space:]-]*) sect=${l%%:*} ;; esac
+		k=${s#- }
+		k=${k%%:*}
+		k=${k//[\"\']/}
+		case $sect in default_backend | backends | ca) k=$sect ;; *) case ${k,,} in keystore*) ;; *) continue ;; esac ;; esac
+		bad "$why $cfg enables key custody ($k): repeated starts against a key-store backend may consume one-time-programmable counters"
+		return 1
+	done <<<"$body"
+}
+
 # --- 4. A failing start ends at the start limit -------------------------------
 if [ "$bounded" = 1 ]; then
 	if [ "$gate" -ne 0 ]; then
@@ -285,6 +342,8 @@ if [ "$bounded" = 1 ]; then
 		bad "the bounded-restart check needs the unit disabled (the recipe says $want_enable)"
 	elif ! [[ $limit =~ ^[1-9][0-9]*$ ]]; then
 		bad "${unitfile#"$root"/} has no StartLimitIntervalSec"
+	elif ! custody_free; then
+		: # custody_free printed the FAIL; the unit was not started
 	elif answer "the bounded-restart run" "u=xkmsd.service
 systemctl reset-failed \$u 2>/dev/null
 systemctl start --no-block \$u && echo START=ok || echo START=fail
