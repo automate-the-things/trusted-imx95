@@ -77,6 +77,18 @@ need platform-image/recipes-security/enclave-access/enclave-access.bb "reserving
 need secure-world/bsp.lock "PENDING OWNER APPROVAL: these are NXP's vendor defaults"
 need system-manager/ap-s-grants.txt "# Proposed, pending owner approval. Checked by"
 
+# The RPMB key is not programmed and the owner has not decided its programming:
+# open question 1 of docs/ftpm/README.md stays open and cites the owner's answer.
+rpmb=$(flat "$ROOT/docs/ftpm/README.md")
+rpmb=${rpmb#*'1. **RPMB key programming.'}
+rpmb=${rpmb%%'2. **fTPM TA source'*}
+if [[ $rpmb != *Decided* && $rpmb == *Open* && $rpmb == *"queue item 437"* ]]; then
+	echo "ok   docs/ftpm/README.md: RPMB key programming open, queue item 437"
+else
+	echo "FAIL docs/ftpm/README.md: RPMB key programming entry is not open with queue item 437"
+	fails=$((fails + 1))
+fi
+
 # No proposal in docs/ drops its approver: a bare "proposed, not yet approved"
 # names nobody.
 bare=$(cd "$ROOT" && git grep -l -i -e "not yet approved" -- docs platform-image secure-world system-manager || true)
