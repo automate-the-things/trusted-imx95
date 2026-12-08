@@ -113,6 +113,15 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
 - the run must be complete: at the end of the trace the check requires a committed import, the counter fuses
   configured (written in the run, or shown by `counter_fuse_evidence`) and the life-cycle close, so a trace that
   stops after the key exchange fails;
+- a `pre_close_gate` record is the read-only station record of the
+  [pre-close gate](#pre-close-gate-and-the-close): it needs no owner approval and changes no fuse, and it passes
+  only with `"status": "ok"`, a non-empty `boot` naming the boot it ran on, and `items` holding exactly the seven
+  items of that list, in its order, each `"pass"`: `lifecycle_oem_open` (1), `srk_hash_range` (2),
+  `zero_enclave_events` (3), `keys_persist` (4), `counter_agrees` (5), `fuse_decisions` (6) and
+  `boot_image_digest` (7); a missing, extra or other item fails and is named. The `lifecycle_close` must carry
+  its `boot`, and the record right before it must be a passing gate with the same `boot`, with nothing in between.
+  A failed gate stops the close; it is not a fault of the run by itself when a later gate passes on a fresh boot
+  (a boot that failed no gate), and the close then follows that gate;
 - no record carries a key in the clear, and a step the flow does not have fails.
 
 The relative order of the fuse write, the import and the close is not checked: the row's citations do not give it
