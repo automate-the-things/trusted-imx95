@@ -547,6 +547,21 @@ patches_have_status() { # layer-dir
 	[ "$n" -gt 0 ]
 }
 expect "every patch of the layer carries an Upstream-Status line" patches_have_status "$ROOT/platform-image"
+# imx-test compiles with -g but sets CFLAGS to TOOLCHAIN_OPTIONS alone, so the
+# build directory reached its build-ids and two --repro builds differed (#204);
+# the bbappend puts DEBUG_PREFIX_MAP in LDFLAGS, which the recipe passes in CC.
+maps_prefix() { # bbappend
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		# shellcheck disable=SC2016
+		[ "$l" = 'LDFLAGS:append = " ${DEBUG_PREFIX_MAP}"' ] && return 0
+	done <"$1"
+	return 1
+}
+expect "the imx-test bbappend maps the build directory out of the build-ids" \
+	maps_prefix "$ROOT/platform-image/recipes-bsp/imx-test/imx-test_%.bbappend"
+printf '%s\n' '# no prefix map' 'LDFLAGS:append = " -g"' >"$nt/imx-test.bbappend"
+neg "an imx-test bbappend without the prefix map is caught" maps_prefix "$nt/imx-test.bbappend"
 rm -rf "$nt/layer"
 mkdir -p "$nt/layer/files"
 cp "$bsp"/imx-system-manager/files/*.patch "$nt/layer/files/"
