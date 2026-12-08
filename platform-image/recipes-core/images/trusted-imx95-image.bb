@@ -59,9 +59,11 @@ IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
 # MISSING: not in build.md; ima.md records the policy and its reasons.
 IMAGE_INSTALL:append = " trusted-imx95-ima-policy"
 # SPEC row ftpm, issue #378, plan slice 6: the first-boot fTPM endorsement key
-# (RSA 2048 at 0x81010001, owner question 3, the plan's recommended answer, accepted
-# by owner decision 1873, queue item 456). The package RDEPENDS on tpm2-tools,
-# which owner decision 1873, queue item 463 puts in this image.
+# (RSA 2048 at 0x81010001: the answer plan 378 recommends to owner question 3,
+# unless go-xkms endorse-01 requires the ECC P-256 template; accepted (owner
+# decision 1873, queue item 456: every recommendation of the board-row plans
+# accepted as written)). The package RDEPENDS on tpm2-tools, which owner
+# decision 1873, queue item 463, allows on this image.
 # MISSING: not in build.md; docs/ftpm/README.md, "EK lifecycle", records it.
 IMAGE_INSTALL:append = " trusted-imx95-ftpm-ek"
 # The wks (WKS_FILE above, platform-image/files/wic/trusted-imx95.wks.in):

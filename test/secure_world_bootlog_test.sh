@@ -217,6 +217,93 @@ bootlog good.log good.rt
 check "ftpm-device: no TPM part is a SKIP" 0 "SKIP ftpm-device: no TPM part in the runtime file" \
 	"SUMMARY secure-world-bootlog: PASS; skipped: xtest, ftpm-device"
 
+# --driver-only (#377 slice 8): the kernel log alone (the capture's dmesg.txt),
+# the Linux optee driver's probe and revision lines; no firmware or runtime
+# check runs.
+dmesg() {
+	local file=$1
+	shift
+	local rev="[    1.000100] optee: revision $OPTEE_REV (${pin[OPTEE_COMMIT]:0:16})"
+	local init="[    1.000200] optee: initialized driver"
+	local kv
+	for kv in "$@"; do
+		local "${kv%%=*}=${kv#*=}"
+	done
+	{
+		echo "[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x412fd050]"
+		echo "[    1.000000] optee: probing for conduit method."
+		[ -z "$rev" ] || echo "$rev"
+		[ -z "$init" ] || echo "$init"
+	} >"$TMP_ROOT/$file"
+}
+driver() { run python3 "$CHK" --lock "$LOCK" --driver-only --log "$TMP_ROOT/$1"; }
+# no_firmware_checks <name>: the last run named no check outside the driver's.
+no_firmware_checks() {
+	local name
+	for name in bl31-version optee-version optee-insecure optee-debug-markers tee-devices pkcs11-slot \
+		xtest ftpm-device; do
+		if [[ "$OUT" == *"$name"* ]]; then
+			fail "$1: the output names $name"
+			return
+		fi
+	done
+	pass "$1: no firmware or runtime check ran"
+}
+
+dmesg good.dmesg
+driver good.dmesg
+check "--driver-only: the probe line and the lock's revision pass" 0 "PASS optee-driver:" \
+	"PASS optee-driver-revision: driver revision $OPTEE_REV (${pin[OPTEE_COMMIT]:0:16}) matches the lock" \
+	"SUMMARY secure-world-bootlog: PASS"
+no_firmware_checks "--driver-only on a good log"
+if [[ "$OUT" == *"skipped:"* ]]; then
+	fail "--driver-only skips nothing"
+else
+	pass "--driver-only skips nothing"
+fi
+
+dmesg noid.dmesg rev="[    1.000100] optee: revision $OPTEE_REV"
+driver noid.dmesg
+check "--driver-only: the lock's revision without a build id passes" 0 \
+	"PASS optee-driver-revision: driver revision $OPTEE_REV matches the lock" "SUMMARY secure-world-bootlog: PASS"
+
+driver good.log
+check "--driver-only on a whole console log checks the driver lines only" 0 "PASS optee-driver:" \
+	"PASS optee-driver-revision:" "SUMMARY secure-world-bootlog: PASS"
+no_firmware_checks "--driver-only on a console log"
+
+dmesg noinit.dmesg init=
+driver noinit.dmesg
+check "--driver-only: no init line fails" 1 "FAIL optee-driver: no 'optee: initialized driver' line" \
+	"SUMMARY secure-world-bootlog: FAIL"
+no_firmware_checks "--driver-only on a log without the init line"
+
+dmesg probefail.dmesg init="[    1.000200] optee: probe of firmware:optee failed with error -22"
+driver probefail.dmesg
+check "--driver-only: a driver failure line fails" 1 "FAIL optee-driver: the optee driver reports:" \
+	"SUMMARY secure-world-bootlog: FAIL"
+
+dmesg norev.dmesg rev=
+driver norev.dmesg
+check "--driver-only: no revision line fails" 1 "FAIL optee-driver-revision: no 'optee: revision' line" \
+	"SUMMARY secure-world-bootlog: FAIL"
+
+dmesg otherrev.dmesg rev="[    1.000100] optee: revision 4.4 (${pin[OPTEE_COMMIT]:0:16})"
+driver otherrev.dmesg
+check "--driver-only: another revision fails" 1 "FAIL optee-driver-revision: driver revision 4.4" \
+	"SUMMARY secure-world-bootlog: FAIL"
+
+dmesg otherid.dmesg rev="[    1.000100] optee: revision $OPTEE_REV (00000000deadbeef)"
+driver otherid.dmesg
+check "--driver-only: a build id of another commit fails" 1 \
+	"FAIL optee-driver-revision: driver build id 00000000deadbeef" "SUMMARY secure-world-bootlog: FAIL"
+
+: >"$TMP_ROOT/empty.dmesg"
+driver empty.dmesg
+check "--driver-only: an empty log exits 2" 2 "secure-world-bootlog-check: log:" "is empty"
+run python3 "$CHK" --lock "$LOCK" --driver-only --log "$TMP_ROOT/good.dmesg" --runtime "$TMP_ROOT/good.rt"
+check "--driver-only with --runtime is a usage error" 2 "--driver-only"
+
 # Usage and input errors exit 2.
 run python3 "$CHK"
 check "no --log is a usage error" 2 "--log"

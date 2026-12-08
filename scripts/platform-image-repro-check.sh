@@ -21,7 +21,9 @@
 # A .wic or rootfs archive name that is a dangling link (its target gone) fails, named relative to
 # its deploy directory, whatever image it names; a glob that matches nothing is no file.
 # A differing artefact prints both SHA-256s; the exit status is nonzero. A match prints one line
-# per artefact and exits 0. A missing artefact on either side fails. Nothing is written to either
+# per artefact and exits 0. A missing artefact on either side fails. A deploy directory that is
+# not a directory, or that cannot be read and searched, exits 2 before anything is compared, as
+# does a usage error. Nothing is written to either
 # directory (scratch in mktemp -d, removed on exit). bitbake is never run.
 set -euo pipefail
 
@@ -33,6 +35,8 @@ A=$1
 B=$2
 for d in "$A" "$B"; do
 	[ -d "$d" ] || { echo "platform-image-repro-check: $d is not a directory" >&2; exit 2; }
+	# before any glob runs: an unreadable directory matches no glob, an unsearchable one no name
+	[ -r "$d" ] && [ -x "$d" ] || { echo "platform-image-repro-check: $d cannot be read and searched" >&2; exit 2; }
 done
 command -v python3 >/dev/null 2>&1 || { echo "platform-image-repro-check: python3 is required" >&2; exit 2; }
 # The GPT is read by the repository's own reader, from the same tree: no sfdisk.
