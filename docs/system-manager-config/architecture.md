@@ -23,7 +23,7 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The configuration is NXP's board file at the pinned imx-sm commit with patches 0001 to 0004 applied:
   [patch 0001](#m7-fault-delta-patch-0001), [patch 0002](#m7-grant-delta-patch-0002),
   [patch 0003](#secure-window-delta-patch-0003) and [patch 0004](#noc-fault-delta-patch-0004) below. The four deltas
-  are the approved configuration, by owner decision of 2026-12-08 (Q1 under [Open questions](#open-questions)).
+  are the approved configuration, by owner decision 1873, queue item 456 (Q1 under [Open questions](#open-questions)).
 - Both [build routes](#build-routes-and-gates) apply the same four patches, and every build runs the gates below.
 - Nothing was run on a board: board steps B1 to B6 of [docs/plans/379.md](../plans/379.md) are not done.
 - `make integration-test-system-manager-config` checks this row end to end, offline: `make system-manager` on a fake
@@ -68,7 +68,7 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   enclave on key zeroisation and shutdown ([SPEC.md](../SPEC.md), `hsm-self-defence` row). Which power domain
   feeds which PHY or block, who holds it and what switching it off cuts are in
   [power-domain-map.md](power-domain-map.md).
-- The `hsm-self-defence` shutdown path is the owner's answer to Q4 and Q5 (owner decision, 2026-12-08; see
+- The `hsm-self-defence` shutdown path is the owner's answer to Q4 and Q5 (owner decision 1873, queue item 456; see
   [Open questions](#open-questions)): the M7 shuts the AP LM down through LMM (`LMM_2 ALL`), with a
   system shutdown (`SYS ALL`) as the fallback, and holds no grant on the network's power domain (`PD_NETC` stays
   with `AP-NS`) or on a PHY (owner questions 255 and 256 in
@@ -96,17 +96,17 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - After any power-down of the M7 its image is reloaded and authenticated again before it runs; TCM contents are not
   assumed to survive.
 - The tamper response cuts the network through `LMM_SHUTDOWN` of the A55 machine (LM2), with a system power-state
-  request as the fallback ([build.md](build.md) §5) (the owner's answer to Q4, 2026-12-08; owner question 255). The M7's own pins are not assumed to control any PHY.
+  request as the fallback ([build.md](build.md) §5) (the owner's answer to Q4, owner decision 1873, queue item 456; owner question 255). The M7's own pins are not assumed to control any PHY.
 
 ### Fault reactions
 
 - Every M7 fault (lock-up, reset, watchdog, its software faults) reacts with `sys_reset`, never with a reset of the
   M7 machine alone ([build.md](build.md) §6, [patch 0001](#m7-fault-delta-patch-0001)) (the owner's answer to Q3,
-  2026-12-08; owner questions 241 and 252).
+  owner decision 1873, queue item 456; owner questions 241 and 252).
 - The NoC faults (`FAULT_MAIN_NOC`, `FAULT_MEGA_NOC`, `FAULT_CENTRAL_NOC`) and `FAULT_DRAM` react with a system reset,
   written out in the configuration; a reaction is never inferred from a missing entry. The pinned file has no NoC
   entries; [patch 0004](#noc-fault-delta-patch-0004) lists all three on `sys_reset` after `FAULT_DRAM`
-  ([build.md](build.md) §7d) (the owner's answer to Q3, 2026-12-08; owner question 272).
+  ([build.md](build.md) §7d) (the owner's answer to Q3, owner decision 1873, queue item 456; owner question 272).
 - The fault collection unit's delayed system reset stays enabled.
 - A System Manager that is alive but stops serving requests has no independent backstop yet. Until one exists, the
   tamper response is incomplete, and no release claims otherwise.
@@ -226,7 +226,7 @@ checked out it also checks the recipe BitBake selects ([recipe-pins.md](recipe-p
 
 ## M7 fault delta (patch 0001)
 
-> **Approved by owner decision, 2026-12-08 (Q1 and Q3).** This section is the requirement and the acceptance
+> **Approved by owner decision 1873, queue item 456 (Q1 and Q3).** This section is the requirement and the acceptance
 > criteria of
 > [`system-manager/patches/0001-m7-faults-fail-closed.patch`](../../system-manager/patches/0001-m7-faults-fail-closed.patch)
 > ([build.md](build.md), section 6).
@@ -258,7 +258,7 @@ change as well.
 
 ## M7 grant delta (patch 0002)
 
-> **Approved by owner decision, 2026-12-08 (Q1).** This section is the requirement and the acceptance criteria of
+> **Approved by owner decision 1873, queue item 456 (Q1).** This section is the requirement and the acceptance criteria of
 > [`system-manager/patches/0002-m7-no-test-grants.patch`](../../system-manager/patches/0002-m7-no-test-grants.patch).
 > It belongs to the same `system-manager-config` row as the fault reactions; it is not a separate change.
 
@@ -300,7 +300,7 @@ build's `test` key check then fails on the M7 block until that check changes as 
 
 ## Secure window delta (patch 0003)
 
-> **Approved by owner decision, 2026-12-08 (Q1 and Q7).** This section is the requirement and the acceptance
+> **Approved by owner decision 1873, queue item 456 (Q1 and Q7).** This section is the requirement and the acceptance
 > criteria of
 > [`system-manager/patches/0003-no-ddr-grant-over-secure-window.patch`](../../system-manager/patches/0003-no-ddr-grant-over-secure-window.patch)
 > ([build.md](build.md), section 7b).
@@ -331,7 +331,7 @@ design.
 
 ## NoC fault delta (patch 0004)
 
-> **Approved by owner decision, 2026-12-08 (Q1 and Q3).** This section is the requirement and the acceptance
+> **Approved by owner decision 1873, queue item 456 (Q1 and Q3).** This section is the requirement and the acceptance
 > criteria of
 > [`system-manager/patches/0004-noc-faults-sys-reset.patch`](../../system-manager/patches/0004-noc-faults-sys-reset.patch)
 > ([build.md](build.md), section 7d).
@@ -376,15 +376,15 @@ recommended answer.
 
 | Q | Question | Decision | Source |
 |---|---|---|---|
-| Q1 | Are patches 0001 to 0004 the approved configuration? | Decided: yes. `sm.lock` no longer marks them provisional | owner decision, 2026-12-08 |
-| Q2 | Which monitor mode does the product image take? | Decided: mode 0. `sm_monitor_mode=0` in `sm.lock`, the distro conf passes the same value to the recipe, and every build checks it ([monitor-check.md](monitor-check.md)). Mode 2 stays for development builds, which are never signed with the production key | owner decision, 2026-12-08 |
-| Q3 | `sys_reset` or `sys_shutdown` for the M7 and NoC faults; the AP watchdog faults? | Decided: `sys_reset` for the M7 and NoC faults (patches 0001 and 0004), `lm_reset` of the AP LM for `WDOG3` and `WDOG4`, as patched | owner decision, 2026-12-08 |
-| Q4 | How does the M7 take the network down on tamper? | Decided: shutdown of the AP LM through LMM, with a system shutdown as the fallback. No configuration change: the M7 holds `LMM_2 ALL` and `SYS ALL` | owner decision, 2026-12-08 |
-| Q5 | How are the PHYs silenced? | Decided: no M7 grant on a PHY. A PHY reset or enable pin, when the board's design files name one, is a later change | owner decision, 2026-12-08 |
-| Q6 | Which BSP baseline? | Decided: the pinned release, `lf-6.18.37-2.1.0` | owner decision, 2026-12-08 |
-| Q7 | If board step B1 fails with patch 0003, what do ELE and V2X get? | Decided: only the ranges B1 shows they read, never the whole secure window; until then 0003 stays | owner decision, 2026-12-08 |
-| Q8 | Does the M7 keep full rights on its own performance domain? | Decided: yes, as every build checks, until board step B3 shows what the firmware uses | owner decision, 2026-12-08 |
-| Q9 | May the container with this configuration be written to the eMMC boot partition and signed with the production key? | Decided: only after board steps B1 to B4 pass from RAM, with a copy of the present boot partitions kept to restore, and approved per write. It is the `boot-container` row's step | owner decision, 2026-12-08 |
+| Q1 | Are patches 0001 to 0004 the approved configuration? | Decided: yes. `sm.lock` no longer marks them provisional | owner decision 1873, queue item 456 |
+| Q2 | Which monitor mode does the product image take? | Decided: mode 0. `sm_monitor_mode=0` in `sm.lock`, the distro conf passes the same value to the recipe, and every build checks it ([monitor-check.md](monitor-check.md)). Mode 2 stays for development builds, which are never signed with the production key | owner decision 1873, queue item 456 |
+| Q3 | `sys_reset` or `sys_shutdown` for the M7 and NoC faults; the AP watchdog faults? | Decided: `sys_reset` for the M7 and NoC faults (patches 0001 and 0004), `lm_reset` of the AP LM for `WDOG3` and `WDOG4`, as patched | owner decision 1873, queue item 456 |
+| Q4 | How does the M7 take the network down on tamper? | Decided: shutdown of the AP LM through LMM, with a system shutdown as the fallback. No configuration change: the M7 holds `LMM_2 ALL` and `SYS ALL` | owner decision 1873, queue item 456 |
+| Q5 | How are the PHYs silenced? | Decided: no M7 grant on a PHY. A PHY reset or enable pin, when the board's design files name one, is a later change | owner decision 1873, queue item 456 |
+| Q6 | Which BSP baseline? | Decided: the pinned release, `lf-6.18.37-2.1.0` | owner decision 1873, queue item 456 |
+| Q7 | If board step B1 fails with patch 0003, what do ELE and V2X get? | Decided: only the ranges B1 shows they read, never the whole secure window; until then 0003 stays | owner decision 1873, queue item 456 |
+| Q8 | Does the M7 keep full rights on its own performance domain? | Decided: yes, as every build checks, until board step B3 shows what the firmware uses | owner decision 1873, queue item 456 |
+| Q9 | May the container with this configuration be written to the eMMC boot partition and signed with the production key? | Decided: only after board steps B1 to B4 pass from RAM, with a copy of the present boot partitions kept to restore, and approved per write. It is the `boot-container` row's step | owner decision 1873, queue item 456 |
 
 The board steps B1 to B6 ([docs/plans/379.md](../plans/379.md), "Board steps") are not done. Each loads a boot
 container into RAM by serial download and runs from RAM; none writes the eMMC, RPMB or a fuse, and the fuse words are

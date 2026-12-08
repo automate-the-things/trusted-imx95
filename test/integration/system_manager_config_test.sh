@@ -389,7 +389,7 @@ expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
 expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
 	"The configuration change is approved by the owner and follows the review of #167"
 expect "architecture.md: the four deltas are the owner's approved configuration" holds "$ARCH" \
-	"are the approved configuration, by owner decision of 2026-12-08 (Q1"
+	"are the approved configuration, by owner decision 1873, queue item 456 (Q1"
 expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
 	"its clocks, power and resources through SCMI"
 expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \

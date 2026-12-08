@@ -3,8 +3,8 @@
 #
 # key=value lines; the script parses them, it never sources this file.
 # imx-sm as NXP's BSP release lf-6.18.37-2.1.0 ships it, the platform
-# image's baseline (docs/platform-image/build.md), kept by owner decision of
-# 2026-12-08 (docs/plans/379.md Q6). Every hash below was read from its
+# image's baseline (docs/platform-image/build.md), kept by owner decision
+# 1873, queue item 456 (docs/plans/379.md Q6). Every hash below was read from its
 # source on 2026-11-20, none is typed by hand.
 
 # NXP's System Manager. The tag lf-6.18.37-2.1.0 is an annotated tag on this
@@ -25,7 +25,7 @@ sm_config_sha256=37d8f4c2b324cdc8dafb1de3f3f741850c86ca2e842880b9fdbdc16db72c1d6
 # grants dropped, 0003 no DDR grant of the ELE or V2X domain over the secure
 # window (scripts/sm-grants-check.sh --secure-window), 0004 the main, mega and
 # central NoC faults reset the system (docs/plans/379.md slice 1). Approved
-# by owner decision of 2026-12-08 (docs/plans/379.md Q1).
+# by owner decision 1873, queue item 456 (docs/plans/379.md Q1).
 # sm_patch_sha256 is the SHA-256 of the patches concatenated in name order;
 # sm_patched_config_sha256 is the SHA-256 of the configuration after they
 # apply. The build fails when either differs.
@@ -33,7 +33,7 @@ sm_patch_sha256=be0d0fc04f2339ae1a8f31271aa8709cbe425aa5a3544f6179260d451d750493
 sm_patched_config_sha256=02a864055066b9cb48d5ec9a96f6e89afe5eb16d0499fd4dab3665295bed38a2
 
 # The monitor mode: 0, no debug monitor, the product image's (owner decision
-# of 2026-12-08 on docs/plans/379.md Q2, slice H1). meta-imx's recipe defaults to 2
+# 1873, queue item 456, on docs/plans/379.md Q2, slice H1). meta-imx's recipe defaults to 2
 # (SYSTEM_MANAGER_MONITOR_MODE ??= 2); the image's distro conf
 # (platform-image/conf/distro/trusted-imx95.conf) sets the same value as here,
 # and scripts/sm-recipe-pins-check.py fails when the two differ. Mode 2 stays

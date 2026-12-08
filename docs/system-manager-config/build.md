@@ -14,7 +14,7 @@ make docker-run CMD='make system-manager'    # the same, in the devcontainer ima
 
 The pins are in [`system-manager/sm.lock`](../../system-manager/sm.lock). They follow NXP's BSP release
 `imx-6.18.37-2.1.0`, the platform image's baseline ([platform-image/build.md](../platform-image/build.md)), which the
-System Manager keeps by owner decision of 2026-12-08 (Q6 of [docs/plans/379.md](../plans/379.md)).
+System Manager keeps by owner decision 1873, queue item 456 (Q6 of [docs/plans/379.md](../plans/379.md)).
 
 | Pin | Value | Where it was read |
 |---|---|---|
@@ -78,7 +78,7 @@ checked.
 
 - The source of truth is NXP's `configs/other/mx95frdm-pro.cfg` at the pinned commit, the base: the
   lock pins its SHA-256 and the build fails if it differs. This repository holds no copy; its delta is the four patches
-  of sections 6 to 7d, the approved configuration by owner decision of 2026-12-08 (Q1 of
+  of sections 6 to 7d, the approved configuration by owner decision 1873, queue item 456 (Q1 of
   [docs/plans/379.md](../plans/379.md); [architecture.md](architecture.md), the four delta sections).
 - `make cfg` turns it into the C headers in `configs/mx95frdm-pro/` of the build tree; they are build output,
   regenerated on every build, never carried.
@@ -133,7 +133,7 @@ the M7 fault reactions; a `PERF_M7` grant is not among them (row above; provisio
 
 ## 6. This repository's delta: the M7 fault reactions fail closed
 
-**Approved by owner decision, 2026-12-08** (Q1 and Q3 of [docs/plans/379.md](../plans/379.md)): the M7 faults take
+**Approved by owner decision 1873, queue item 456** (Q1 and Q3 of [docs/plans/379.md](../plans/379.md)): the M7 faults take
 `sys_reset`. Requirement, acceptance criteria and revert: [architecture.md, "M7 fault delta (patch
 0001)"](architecture.md#m7-fault-delta-patch-0001). **Nothing was flashed, signed
 or run on a board.**
@@ -167,7 +167,7 @@ output only.
 
 ## 7. This repository's second delta: the M7 LM's test-only grants dropped
 
-**Approved by owner decision, 2026-12-08** (Q1 of [docs/plans/379.md](../plans/379.md)). **Nothing was flashed, signed or run on
+**Approved by owner decision 1873, queue item 456** (Q1 of [docs/plans/379.md](../plans/379.md)). **Nothing was flashed, signed or run on
 a board.**
 
 The delta is [`system-manager/patches/0002-m7-no-test-grants.patch`](../../system-manager/patches/0002-m7-no-test-grants.patch),
@@ -212,7 +212,7 @@ it is not signed and not yet booted.
 
 ## 7a. The M7 LM's grants are an allowlist
 
-**Approved by owner decision, 2026-12-08** (Q1 of [docs/plans/379.md](../plans/379.md)). This is the "minimal grants" half of the row: the M7 gets what it needs
+**Approved by owner decision 1873, queue item 456** (Q1 of [docs/plans/379.md](../plans/379.md)). This is the "minimal grants" half of the row: the M7 gets what it needs
 and nothing else. [`scripts/sm-grants-check.sh`](../../scripts/sm-grants-check.sh) `<patched cfg> <allowlist>` extracts every
 grant line of the M7 LM block (comments and blanks dropped, backslash continuations joined, whitespace collapsed,
 sorted) and fails on a line the list lacks (`grants: UNLISTED`) and on a listed line the file lacks (`grants: STALE`).
@@ -229,7 +229,7 @@ check offline, and a fake build whose patched file widens the M7 block.
 
 ## 7b. This repository's third delta: no DDR grant over the secure window
 
-**Approved by owner decision, 2026-12-08** (Q1 and Q7 of [docs/plans/379.md](../plans/379.md); requirement,
+**Approved by owner decision 1873, queue item 456** (Q1 and Q7 of [docs/plans/379.md](../plans/379.md); requirement,
 acceptance criteria and revert: [architecture.md](architecture.md#secure-window-delta-patch-0003)). **Nothing was
 flashed, signed or run on a board.**
 
@@ -296,7 +296,7 @@ The `lmm 2` line is a literal in the record; `fusa -` and `system -` are scalar 
 
 ## 7d. This repository's fourth delta: the NoC faults reset the system
 
-**Approved by owner decision, 2026-12-08** (Q1 and Q3 of [docs/plans/379.md](../plans/379.md); requirement,
+**Approved by owner decision 1873, queue item 456** (Q1 and Q3 of [docs/plans/379.md](../plans/379.md); requirement,
 acceptance criteria and revert: [architecture.md](architecture.md#noc-fault-delta-patch-0004)). **Nothing was
 flashed, signed or run on a board.**
 
