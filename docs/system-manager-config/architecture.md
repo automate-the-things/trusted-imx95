@@ -154,10 +154,10 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 
 ### Production build
 
-- The debug monitor mode of production images (`M=0` or not) is open, owner question 260 in
-  [owner-questions.md](../owner-questions.md); the Makefile and BSP defaults both enable the monitor. `T` stays unset, `GCOV=0`, `DEBUG` unset, and TRDC programming stays on (`R=1`).
-  The pinned build passes `M=2` ([build.md](build.md) §1): its image is a development image and never ships or holds
-  production keys.
+- The debug monitor mode of production images is `M=0` (owner ruling 1873 on Q2 of
+  [docs/plans/379.md](../plans/379.md)); the Makefile and BSP defaults both enable the monitor, so the lock and the
+  distro conf set 0. `T` stays unset, `GCOV=0`, `DEBUG` unset, and TRDC programming stays on (`R=1`).
+  An `M=2` build is a development image and never ships or holds production keys.
 - How a release build proves which monitor it carries is open, owner question 261; [monitor-check.md](monitor-check.md)
   is a tool for it, not the answer.
 - No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked
