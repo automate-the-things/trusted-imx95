@@ -4016,15 +4016,24 @@ jobs:
       # trusted-imx95 (issue #580): the stage's apt-get goes through the
       # runner's apt cache when the runner sets DEVCACHE_APT_PROXY and the
       # cache answers a 5-second probe; otherwise no proxy, as before. The
-      # value is never echoed (scripts/ci-mask-lan.sh masks it above).
+      # value is never echoed (scripts/ci-mask-lan.sh masks it above) and
+      # reaches the build only through the environment, as the BuildKit
+      # secret apt_proxy (Makefile), never a build argument.
       - name: Build the secure-world image
         run: |
-          ap=
+          APT_PROXY=
           if [ -n "${DEVCACHE_APT_PROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_APT_PROXY/"; then
-            ap="APT_PROXY=$DEVCACHE_APT_PROXY"
+            APT_PROXY=$DEVCACHE_APT_PROXY
           fi
-          make docker-build-sw ${ap:+"$ap"}
+          export APT_PROXY
+          make docker-build-sw
           echo "SW_IMAGE=$(make -s sw-ref)" >> "$GITHUB_ENV"
+
+      # The built image's history and config hold no proxy address, RFC 1918
+      # address or .internal/.lan host, checked before any later step can
+      # use it (make docker-build-sw checks it too).
+      - name: Check the secure-world image for proxy addresses
+        run: scripts/image-proxy-leak-check.sh "$SW_IMAGE"
 
       # The checkout is copied into the container, never bind-mounted
       # (in-toolchain-image.sh). The build fetches the pinned sources, so the

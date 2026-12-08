@@ -923,6 +923,7 @@ case "$1 ${2:-}" in
 	*) echo '[]' ;;
 	esac ;;
 "image rm") rm -f "$s/$(key "$3")" "$s/$(key "$3").digests" ;;
+"image history") ;; # scripts/image-proxy-leak-check.sh after each build: a clean history
 "pull -q")
 	[ -d "$r" ] || exit 1
 	ref=$3
@@ -1193,7 +1194,7 @@ sw_seed
 run mk push docker-build-sw SW_IMAGE="$stag"
 check "make docker-build-sw: a push run rebuilds over a seeded tag" 0 "rebuilds $stag from source"
 expect "make docker-build-sw: the trusted rebuild uses no cache and records its ID" \
-	grep -q "^build --no-cache --iidfile $swid --target secure-world --label ci.reap.repository=${stag%%:*} --build-arg APT_PROXY= -t $stag " "$IMG_LOG"
+	grep -q "^build --no-cache --iidfile $swid --target secure-world --label ci.reap.repository=${stag%%:*} -t $stag " "$IMG_LOG"
 expect "make docker-build-sw: the recorded ID is the rebuild's own, not the seeded image's" \
 	test "$(cat "$swid")" = "$sw_built" -a "$(cat "$swid")" != "$IMG_EVIL"
 run mk push -s sw-ref SW_IMAGE="$stag"
