@@ -26,15 +26,44 @@ check "ci-mask-lan: the template's tests pass" 0
 # toolchain image). In CI (CI or GITHUB_ACTIONS is true) a missing PyYAML
 # fails; elsewhere, outside the toolchain image, the suite is skipped with a
 # named line. With PyYAML present the suite always runs and must pass.
-if python3 -I -c 'import yaml' 2>/dev/null; then
-  run python3 -I "$lay/testdata/ci-image-history-tests.py"
-  check "ci-image-history: the tests pass" 0 "0 failure(s)"
-elif [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]; then
-  run python3 -I -c 'import yaml'
-  check "ci-image-history: PyYAML is installed" 0
-else
-  echo "skip ci-image-history: PyYAML is not installed (required when CI is true)"
-fi
+history_suite() {
+  if python3 -I -c 'import yaml' 2>/dev/null; then
+    run python3 -I "$lay/testdata/ci-image-history-tests.py"
+    check "ci-image-history: the tests pass" 0 "0 failure(s)"
+  elif [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]; then
+    run python3 -I -c 'import yaml'
+    check "ci-image-history: PyYAML is installed" 0
+  else
+    echo "skip ci-image-history: PyYAML is not installed (required when CI is true)"
+  fi
+}
+history_suite
+
+# The suite against a python3 whose PyYAML is missing: a named skip line
+# outside CI, and a failure when CI or GITHUB_ACTIONS is true.
+noyaml="$TMP_ROOT/noyaml"
+mkdir -p "$noyaml"
+real_py=$(command -v python3)
+cat >"$noyaml/python3" <<SH
+#!/bin/sh
+if [ "\$*" = "-I -c import yaml" ]; then exit 1; fi
+exec "$real_py" "\$@"
+SH
+chmod +x "$noyaml/python3"
+history_case() { # <CI value> [<GITHUB_ACTIONS value>]; runs in run's subshell
+  PATH="$noyaml:$PATH" CI=$1 GITHUB_ACTIONS=${2:-""} FAILS=0
+  history_suite
+  echo "fails=$FAILS"
+}
+run history_case ""
+check "ci-image-history: without PyYAML, outside CI, the suite is skipped with a named line" 0 \
+  "skip ci-image-history: PyYAML is not installed (required when CI is true)" "fails=0"
+run history_case true
+check "ci-image-history: without PyYAML, CI=true fails" 0 \
+  "FAIL ci-image-history: PyYAML is installed" "fails=1"
+run history_case "" true
+check "ci-image-history: without PyYAML, GITHUB_ACTIONS=true fails" 0 \
+  "FAIL ci-image-history: PyYAML is installed" "fails=1"
 
 # The scripts themselves, run through bash and sh on PATH (check-script-tests
 # counts a script tested only so). docker and go are stubs.
