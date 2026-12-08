@@ -386,31 +386,9 @@ mkbin_export() {
 		done
 	} >"$pki/$name.d/c.yaml"
 	# --no-fuse-scripts: the export writes no hash file and no .bcf fuse script;
-	# mkbin reads the SRK table hash from nxpimage ahab verify of the binary.
-	# verify exits non-zero on images built to fail (oem-none: an unsigned
-	# container); its exit code is not the check, the 16-word SRKH group is.
-	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$name.log" 2>&1 || return
-	"$venv/bin/nxpimage" ahab verify -f mimx9596 -b "$pki/$name.d/$name.bin" >"$pki/$name.verify" 2>&1 || true
-}
-# srkh_from_verify <nxpimage ahab verify output>: the first SRKH fuse group
-# (the first OEM container's SRK table hash) as the hex string the export's
-# hash file would hold: each 32-bit OTP word is the hash's next four bytes,
-# little-endian. Anything but exactly 16 words fails.
-srkh_from_verify() {
-	local line w out="" n=0 in=0
-	while IFS= read -r line; do
-		if [[ $line == *"Grouped register name: SRKH "* ]]; then
-			in=1
-		elif [ "$in" -eq 1 ] && [[ $line =~ OTP\ ID:\ [0-9]+,\ Value:\ 0x([0-9A-Fa-f]{8})$ ]]; then
-			w=${BASH_REMATCH[1]}
-			out+=${w:6:2}${w:4:2}${w:2:2}${w:0:2}
-			n=$((n + 1))
-		elif [ "$n" -gt 0 ]; then
-			break
-		fi
-	done <"$1"
-	[ "$n" -eq 16 ] || return 1
-	printf '%s\n' "${out^^}"
+	# srkh.py reads the first OEM container's SRK table hash from the binary.
+	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$name.log" 2>&1 &&
+		"$venv/bin/python" -I "$pki/srkh.py" "$pki/$name.d/$name.bin" >"$pki/$name.hash" 2>>"$pki/$name.log"
 }
 # mkbin_start <name> <container spec>...: runs that export in the
 # background; mkbin with the same arguments waits for it and checks it.
@@ -430,12 +408,29 @@ mkbin() {
 		mkbin_export "$@" || rc=$?
 	fi
 	[ "$rc" -eq 0 ] ||
-		{ tail -n 5 "$pki/$name.log" "$pki/$name.verify" 2>/dev/null; fail "nxpimage ahab export or verify failed for $name"; return 1; }
+		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export or the SRK hash read failed for $name"; return 1; }
 	cp "$pki/$name.d/$name.bin" "$pki/$name.bin"
-	srkh_from_verify "$pki/$name.verify" >"$pki/$name.hash" ||
-		{ tail -n 5 "$pki/$name.verify"; fail "nxpimage ahab verify printed no 16-word SRKH group for $name"; return 1; }
+	[[ $(<"$pki/$name.hash") =~ ^[0-9A-F]{128}$ ]] || { fail "no 64-byte SRK table hash for $name"; return 1; }
 }
 
+# srkh.py <container binary>: the SRK table hash of its first OEM container,
+# parsed from the binary with the pinned SPSDK (the same bytes the export's
+# hash file held before --no-fuse-scripts suppressed it).
+cat >"$pki/srkh.py" <<'PYEOF'
+import sys
+
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.family import FamilyRevision
+
+with open(sys.argv[1], "rb") as f:
+    image = AHABImage.parse(f.read(), FamilyRevision("mimx9596"))
+for c in image.ahab_containers:
+    if c.flag_srk_set.name.lower() == "oem":
+        print(c.get_srk_hash().hex().upper())
+        sys.exit(0)
+print("srkh.py: no OEM container in " + sys.argv[1], file=sys.stderr)
+sys.exit(1)
+PYEOF
 # Every image below is exported up front, side by side; each mkbin call then
 # waits for its own export (mkbin refuses arguments that differ from these).
 mkbin_start f3 3:0
