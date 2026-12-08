@@ -193,11 +193,7 @@ therefore not built in.
 - The image: the imx-atf bbappend was not parsed or built by bitbake here; that the image's `bl31.bin` takes the
   same set rests on the bbappend requiring the same `imx-atf-flags.inc`.
 
-## 6. Links that follow
+## 6. Where this page is linked
 
-Not yet linked from [architecture.md](architecture.md) or [build.md](build.md). The lines to add:
-
-- build.md, the TF-A build-arguments paragraph: "The posture these arguments resolve to (debug, log level,
-  assertions, crash reporting, SDEI, instrumentation, stack and branch protection) is measured in
-  [tfa-posture.md](tfa-posture.md)."
-- architecture.md, next to BL31: "BL31's build posture: [tfa-posture.md](tfa-posture.md)."
+[architecture.md](architecture.md) links this page from its TF-A release settings, next to BL31, and
+[build.md](build.md) links it from the TF-A build arguments of its flags section.
