@@ -1,0 +1,16 @@
+# Named open findings of the device-tree gate (scripts/platform-image-dt-check.sh,
+# plan 377 slice 7b). One line per finding: the node path of
+# one PCI function, as the deployed blob names it, then whitespace, then the
+# reason. scripts/dma-posture-check.py --open-function prints that function's own
+# dt-master lines as "INFO open" in place of FAIL; every other finding, and a
+# second uncovered function, still fails. A path that names no node in a blob
+# fails the gate. Lines starting with # and blank lines are ignored.
+#
+# rcec@1,0 under netc_bus0 (pcie@4ca00000): the root complex event collector whose
+# requester ID 0x8 is in no iommu-map entry; see docs/secure-world/dma-posture.md.
+# The entry is the plan's recommended answer, accepted
+# (owner decision, ruling 1873, item 456 (docs/plans/377.md, Owner questions, `rcec@1,0`):
+# every recommendation of the board-row plans accepted as written): "A named open
+# finding in the gate until a B1 or B2 capture shows whether the collector is
+# bound and issues DMA; no guessed stream ID."
+/soc/system-controller@4cde0000/pcie@4ca00000/rcec@1,0 open finding: no capture yet shows whether the collector is bound and issues DMA; no stream ID is guessed
