@@ -12,6 +12,12 @@ SUMMARY = "xkmsd development profile: software keys made on the device, debug im
 # ships the unit disabled and never names the development file. The
 # configuration holds no key: xkmsd generates software keys under
 # /var/lib/xkms on the device.
+#
+# The package is trusted-imx95-xkmsd-dev, not xkmsd-dev: it fetches only the
+# two local files below and builds nothing, so it is outside the xkmsd and
+# go-xkms recipes whose go-xkms pin hdp-boundary-check B5 reads.
+# test/platform_image_xkmsd_test.sh fails this recipe if it ever fetches
+# anything but file:// entries or adds a compile step.
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
 

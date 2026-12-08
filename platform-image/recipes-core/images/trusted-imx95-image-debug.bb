@@ -26,10 +26,11 @@ IMAGE_INSTALL:append = " bash gdb strace imx-test"
 # bring-up. Debug image only; the production image does not carry it.
 IMAGE_INSTALL:append = " tpm2-tools"
 
-# The development xkmsd profile (xkmsd-dev_1.0.bb, docs/platform-image/xkmsd.md):
-# xkmsd enabled on software keys made on the device. Debug image only; the
-# production image never names it (test/platform_image_xkmsd_test.sh).
-IMAGE_INSTALL:append = " xkmsd-dev"
+# The development xkmsd profile (trusted-imx95-xkmsd-dev_1.0.bb,
+# docs/platform-image/xkmsd.md): xkmsd enabled on software keys made on the
+# device. Debug image only; the production image never names it
+# (test/platform_image_xkmsd_test.sh).
+IMAGE_INSTALL:append = " trusted-imx95-xkmsd-dev"
 
 # By the owner's decision the fTPM NV is in RPMB on production devices only (docs/ftpm/README.md). This
 # image is for development boards and never holds production keys, so it
