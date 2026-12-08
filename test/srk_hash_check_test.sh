@@ -2,15 +2,10 @@
 # srk_hash_check_test.sh: scripts/ahab/srk-hash-check.sh on a throwaway test PKI
 # generated per run in a mktemp -d outside the clone and deleted on exit.
 # The expected hash comes from nxpimage ahab export of a container signed with
-# the test PKI, not from the script under test. No board, no fuse.
-#
-# Stated exception to plan 376 slice 4 ("every nxpimage ahab export passes
-# --no-fuse-scripts"): the two reference exports below run without the option
-# on purpose. The reference hash is ahab_oem0_srk0_hash.txt, which the export
-# writes only without --no-fuse-scripts; the .bcf fuse script it writes beside
-# it is never run. They run only in the mktemp -d work directory outside the
-# clone, deleted on exit. The static fuse-script case below allows exactly two
-# such files under test/ (fuse_script_allow): this one and ahab_policy_test.sh.
+# the test PKI, not from the script under test: the export runs with
+# --no-fuse-scripts (it writes no hash file and no .bcf fuse script) and the
+# hash is the SRKH fuse group nxpimage ahab verify prints for the exported
+# binary. No board, no fuse.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -23,11 +18,10 @@ ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1" >&2; fails=$((fails + 1)); }
 
 # Fuse-script rule (plan 376 slice 4), checked statically before any venv or
-# key work: every nxpimage ahab export under scripts/ passes --no-fuse-scripts
-# and is followed by the .bcf check (the "left a fuse script" die) before the
-# next export; under test/ only the files in fuse_script_allow export without
-# the option, and each of them must still do so.
-fuse_script_allow=(test/srk_hash_check_test.sh test/ahab_policy_test.sh)
+# key work: every nxpimage ahab export under scripts/ and test/ passes
+# --no-fuse-scripts, with no exception, and every export under scripts/ is
+# followed by the .bcf check (the "left a fuse script" die) before the next
+# export. A file the rule cannot read fails it: its exports are unchecked.
 # Scripts the matcher must find an export in: a matcher that finds none fails.
 fuse_script_known=(scripts/ahab/sign-test.sh scripts/ahab/boot-image.sh scripts/ahab/boot-image-sign.sh scripts/ahab/hsm-sign-test.sh)
 # fuse_script_rule <tree>: one line per breach of the rule in <tree> (the
@@ -37,13 +31,35 @@ fuse_script_known=(scripts/ahab/sign-test.sh scripts/ahab/boot-image.sh scripts/
 # ("nxpimage ahab export failed") are not exports.
 fuse_script_rule() {
 	local d=$1 re='nxpimage"?[[:space:]]+ahab[[:space:]]+export([[:space:]]+-|[[:space:]]*\)|[[:space:]]*$)'
-	local f rel n start line logical pending a seen=" " breaches=0
-	local -A allowed=() bare=()
-	for a in "${fuse_script_allow[@]}"; do allowed[$a]=1; done
+	local f rel n start line logical pending a seen=" " breaches=0 list rc=0
+	local -a lines=() files=()
+	local -A listed=()
+	# grep exits 1 when no file matches (an empty list) and above 1 when it
+	# could not read a file or directory: that file was never checked.
+	list=$(grep -rlE 'ahab[[:space:]]+export' "$d/scripts" "$d/test" 2>/dev/null) || rc=$?
+	if [ "$rc" -gt 1 ]; then
+		echo "grep over scripts/ and test/ exited $rc: a file it could not read was not checked"
+		breaches=$((breaches + 1))
+	fi
+	# The known signing scripts are read whatever grep listed.
+	for a in "${fuse_script_known[@]}"; do
+		files+=("$d/$a")
+		listed[$d/$a]=1
+	done
 	while IFS= read -r f; do
+		[ -n "$f" ] && [ -z "${listed[$f]:-}" ] || continue
+		files+=("$f")
+		listed[$f]=1
+	done <<<"$list"
+	for f in "${files[@]}"; do
 		rel=${f#"$d"/}
+		if ! { mapfile -t lines <"$f"; } 2>/dev/null; then
+			echo "$rel: cannot read it: its exports are unchecked"
+			breaches=$((breaches + 1))
+			continue
+		fi
 		n=0 start=0 pending=0 logical=
-		while IFS= read -r line || [ -n "$line" ]; do
+		for line in "${lines[@]}"; do
 			n=$((n + 1))
 			[ -n "$logical" ] || start=$n
 			if [[ $line == *\\ ]]; then
@@ -62,25 +78,15 @@ fuse_script_rule() {
 					pending=$start
 				fi
 				if [[ $line != *--no-fuse-scripts* ]]; then
-					if [[ $rel == test/* ]] && [ -n "${allowed[$rel]:-}" ]; then
-						bare[$rel]=1
-					else
-						echo "$rel:$start: nxpimage ahab export without --no-fuse-scripts"
-						breaches=$((breaches + 1))
-					fi
+					echo "$rel:$start: nxpimage ahab export without --no-fuse-scripts"
+					breaches=$((breaches + 1))
 				fi
 			elif [[ $line == *"left a fuse script"* ]]; then
 				pending=0
 			fi
-		done <"$f"
+		done
 		if [ "$pending" -ne 0 ]; then
 			echo "$rel:$pending: no .bcf check (\"left a fuse script\" die) after the export"
-			breaches=$((breaches + 1))
-		fi
-	done < <(grep -rlE 'ahab[[:space:]]+export' "$d/scripts" "$d/test" 2>/dev/null || true)
-	for a in "${fuse_script_allow[@]}"; do
-		if [ -z "${bare[$a]:-}" ]; then
-			echo "$a: in fuse_script_allow, but no export there runs without --no-fuse-scripts: drop the entry"
 			breaches=$((breaches + 1))
 		fi
 	done
@@ -107,7 +113,7 @@ if out=$(fuse_script_rule "$st/base"); then ok "fuse-script rule holds on the sc
 # of the scratch tree with <from> replaced by <to> (an empty <from>: a new file
 # holding <to>) must fail the rule with a breach matching <breach glob>.
 fuse_script_mutant() {
-	local name=$1 want=$2 file=$3 from=$4 to=$5 t=$st/$1 s out
+	local name=$1 want=$2 file=$3 from=$4 to=$5 t=$st/$1 s
 	cp -r "$st/base" "$t"
 	if [ -z "$from" ]; then
 		printf '%s\n' "$to" >"$t/$file"
@@ -116,6 +122,12 @@ fuse_script_mutant() {
 		[[ $s == *"$from"* ]] || { bad "fuse-script mutant $name: '$from' not in $file"; return 0; }
 		printf '%s\n' "${s//"$from"/"$to"}" >"$t/$file"
 	fi
+	fuse_script_expect "$name" "$want" "$t"
+}
+# fuse_script_expect <name> <breach glob> <tree>: the rule must fail on <tree>
+# with a breach line matching the glob.
+fuse_script_expect() {
+	local name=$1 want=$2 t=$3 out
 	if out=$(fuse_script_rule "$t"); then
 		bad "fuse-script mutant $name: the rule passed it"
 	elif [[ $out != *$want* ]]; then
@@ -131,8 +143,30 @@ fuse_script_mutant bcf-check-dropped "scripts/ahab/boot-image.sh:*: no .bcf chec
 ex='ahab export'
 fuse_script_mutant third-test-file "test/zz_fuse_rule_test.sh:1: nxpimage ahab export without --no-fuse-scripts" \
 	test/zz_fuse_rule_test.sh "" "(cd \"\$d\" && \"\$venv/bin/nxpimage\" $ex -c c.yaml)"
-fuse_script_mutant allow-entry-unused "test/ahab_policy_test.sh: in fuse_script_allow*drop the entry" \
-	test/ahab_policy_test.sh "$ex -c c.yaml" "$ex --no-fuse-scripts -c c.yaml"
+fuse_script_mutant test-option-dropped "test/ahab_policy_test.sh:*: nxpimage ahab export without --no-fuse-scripts" \
+	test/ahab_policy_test.sh "$ex --no-fuse-scripts -c c.yaml" "$ex -c c.yaml"
+fuse_script_mutant reference-option-dropped "test/srk_hash_check_test.sh:*: nxpimage ahab export without --no-fuse-scripts" \
+	test/srk_hash_check_test.sh "$ex --no-fuse-scripts -c container.yaml" "$ex -c container.yaml"
+fuse_script_mutant matcher-finds-none "scripts/ahab/boot-image-sign.sh: the matcher found no nxpimage ahab export" \
+	scripts/ahab/boot-image-sign.sh "$ex -c sign.yaml" "ahab exports -c sign.yaml"
+# A grep fault: a tree without test/ makes grep exit 2.
+cp -r "$st/base" "$st/grep-fault"
+rm -rf "$st/grep-fault/test"
+fuse_script_expect grep-fault "grep over scripts/ and test/ exited 2" "$st/grep-fault"
+# Unreadable files: root reads a mode-000 file, so these two run as non-root only.
+if [ "$(id -u)" -eq 0 ]; then
+	echo "skip: unreadable-file mutants (root reads a mode-000 file)"
+else
+	cp -r "$st/base" "$st/unreadable-test"
+	printf '%s\n' "\"\$venv/bin/nxpimage\" $ex --no-fuse-scripts -c c.yaml" >"$st/unreadable-test/test/zz_unreadable_test.sh"
+	chmod 000 "$st/unreadable-test/test/zz_unreadable_test.sh"
+	fuse_script_expect unreadable-test-file "grep over scripts/ and test/ exited 2" "$st/unreadable-test"
+	chmod 600 "$st/unreadable-test/test/zz_unreadable_test.sh"
+	cp -r "$st/base" "$st/unreadable-known"
+	chmod 000 "$st/unreadable-known/scripts/ahab/hsm-sign-test.sh"
+	fuse_script_expect unreadable-known-script "scripts/ahab/hsm-sign-test.sh: cannot read it" "$st/unreadable-known"
+	chmod 600 "$st/unreadable-known/scripts/ahab/hsm-sign-test.sh"
+fi
 rm -rf "$st"
 [ "$fails" -eq 0 ] || { echo "srk_hash_check_test: $fails FAILED (fuse-script rule)" >&2; exit 1; }
 
@@ -147,14 +181,45 @@ for i in 0 1 2 3 4; do
 done
 # The private keys stay in $work/srk*.pem; the checker only ever sees the .pub files.
 
+# srkh_from_verify <nxpimage ahab verify output>: the first SRKH fuse group
+# (the first OEM container's SRK table hash) as hex: each 32-bit OTP word is
+# the hash's next four bytes, little-endian. Anything but 16 words fails.
+srkh_from_verify() {
+	local line w out="" n=0 in=0
+	while IFS= read -r line; do
+		if [[ $line == *"Grouped register name: SRKH "* ]]; then
+			in=1
+		elif [ "$in" -eq 1 ] && [[ $line =~ OTP\ ID:\ [0-9]+,\ Value:\ 0x([0-9A-Fa-f]{8})$ ]]; then
+			w=${BASH_REMATCH[1]}
+			out+=${w:6:2}${w:4:2}${w:2:2}${w:0:2}
+			n=$((n + 1))
+		elif [ "$n" -gt 0 ]; then
+			break
+		fi
+	done <"$1"
+	[ "$n" -eq 16 ] || return 1
+	printf '%s\n' "${out^^}"
+}
+# ref_hash <dir>: the SRK table hash of <dir>/container.bin, exported there
+# with --no-fuse-scripts; the export must have left no .bcf fuse script.
+ref_hash() {
+	local f
+	for f in "$1"/*.bcf; do
+		[ ! -e "$f" ] || { echo "FAIL: the reference export left a fuse script ($f)" >&2; return 1; }
+	done
+	"$venv/bin/nxpimage" ahab verify -f mimx9596 -b "$1/container.bin" >"$1/verify.log" 2>&1 ||
+		{ tail -n 5 "$1/verify.log" >&2; echo "FAIL: nxpimage ahab verify of the reference" >&2; return 1; }
+	srkh_from_verify "$1/verify.log" || { echo "FAIL: no 16-word SRKH group in $1/verify.log" >&2; return 1; }
+}
+
 # Reference hash from the signing pipeline itself.
 mkdir "$work/ref"
 cp "$root/scripts/ahab/container.yaml" "$work/ref/"
 for i in 0 1 2 3; do cp "$work/srk$i.pem" "$work/srk$i.pub" "$work/ref/"; done
 head -c 4096 /dev/urandom >"$work/ref/payload.bin"
-(cd "$work/ref" && "$venv/bin/nxpimage" ahab export -c container.yaml) >"$work/ref.log" 2>&1 ||
+(cd "$work/ref" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c container.yaml) >"$work/ref.log" 2>&1 ||
 	{ tail -n 5 "$work/ref.log" >&2; echo "FAIL: reference export" >&2; exit 1; }
-tr -d '[:space:]' <"$work/ref/ahab_oem0_srk0_hash.txt" >"$work/expected.txt"
+ref_hash "$work/ref" >"$work/expected.txt" || exit 1
 exp=$(tr -d '[:space:]' <"$work/expected.txt")
 case "${exp:0:1}" in 0) first=1 ;; *) first=0 ;; esac
 printf '%s\n' "$first${exp:1}" >"$work/wrong.txt"
@@ -224,9 +289,9 @@ for i in 0 1 2 3; do
 done
 printf '%s\n' "$cfg" >"$work/refc/container.yaml"
 cp "$work/ref/payload.bin" "$work/refc/"
-(cd "$work/refc" && "$venv/bin/nxpimage" ahab export -c container.yaml) >"$work/refc.log" 2>&1 ||
+(cd "$work/refc" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c container.yaml) >"$work/refc.log" 2>&1 ||
 	{ tail -n 5 "$work/refc.log" >&2; echo "FAIL: reference export with certificates" >&2; exit 1; }
-tr -d '[:space:]' <"$work/refc/ahab_oem0_srk0_hash.txt" >"$work/expected-crt.txt"
+ref_hash "$work/refc" >"$work/expected-crt.txt" || exit 1
 crt=("$work/srk0.crt" "$work/srk1.crt" "$work/srk2.crt" "$work/srk3.crt")
 { head -n 3 "$work/srk0.crt"; } >"$work/bad.crt"
 
