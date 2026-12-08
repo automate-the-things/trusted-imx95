@@ -100,6 +100,7 @@ ordered() { [ "$1" -ge 0 ] && [ "$2" -gt "$1" ]; }
 # The needles below are literal Dockerfile text: the $ in them must not expand.
 expect "Dockerfile: the apt RUN mounts the apt_proxy secret, optional" \
 	[ "$(pos 'RUN --mount=type=secret,id=apt_proxy,required=false ')" = 0 ]
+# shellcheck disable=SC2016 # literal Dockerfile text
 read_secret=$(pos 'proxy=$(cat /run/secrets/apt_proxy)')
 # shellcheck disable=SC2016 # literal Dockerfile text
 opt=$(pos 'set -- -o "Acquire::http::Proxy=$proxy"')
