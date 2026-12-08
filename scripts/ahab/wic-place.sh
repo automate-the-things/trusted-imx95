@@ -44,7 +44,9 @@
 # Exit 0 placed and accepted, the record written; 1 refused or failed, the
 # image is as it was; 2 usage; 3 the image is changed and the run did not
 # finish: the old extent did not restore, or the container was placed but its
-# hash or the record could not be written; 129, 130, 143 interrupted by HUP,
+# hash or the record could not be written ("no complete record was written"),
+# or the record was written but printing it or OK failed ("after the record
+# was written"); 129, 130, 143 interrupted by HUP,
 # INT, TERM during the write, the old extent is restored and the image is as
 # it was.
 set -euo pipefail
@@ -91,6 +93,9 @@ restore_armed=0
 # placed is 1 from the passed read-back check until the record is written and
 # OK printed: a failure in that window leaves the new container in place.
 placed=0
+# recorded is 1 once the record file is complete: a failure after it (printing
+# the record or OK) says the record was written.
+recorded=0
 on_exit() {
 	local st=$?
 	if [ "$restore_armed" = 1 ]; then
@@ -107,7 +112,11 @@ on_exit() {
 			st=3
 		fi
 	elif [ "$placed" = 1 ] && [ "$st" != 0 ]; then
-		echo "wic-place: FAILED after the container was placed (exit $st): $image is changed and no complete record was written" >&2
+		if [ "$recorded" = 1 ]; then
+			echo "wic-place: FAILED after the record was written to $record (exit $st): $image is changed; printing the record or OK failed" >&2
+		else
+			echo "wic-place: FAILED after the container was placed (exit $st): $image is changed and no complete record was written" >&2
+		fi
 		st=3
 	fi
 	rm -rf "$work"
@@ -265,5 +274,6 @@ after=$(sha "$image")
 	echo "image sha256 after: $after"
 } >"$work/record"
 cp "$work/record" "$record"
+recorded=1
 cat "$work/record"
 echo "wic-place: OK"
