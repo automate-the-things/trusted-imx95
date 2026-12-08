@@ -41,10 +41,15 @@ Each record has a "step":
   "status": "ok" (anything else fails), and runs at most once. It must carry
   "boot", the boot it ran in, and the record right before it must be a
   passing pre_close_gate with the same "boot": the close runs only in the
-  same boot as a passing gate, with nothing in between.
+  same boot as a passing gate, with nothing in between. It must carry the
+  "device_uid" and "boot_image_digest" of that gate record too: a gate
+  record from another device or another boot image does not admit it.
 - pre_close_gate (docs/oem-key-provisioning/architecture.md, "Pre-close gate
   and the close"): a read-only station record of the gate. It passes only
-  with "status": "ok", a non-empty string "boot" (the boot it ran on) and
+  with "status": "ok", a non-empty string "boot" (the boot it ran on), a
+  non-empty string "device_uid" (the device it ran on, record-format.md),
+  "boot_image_digest", the digest value of the boot image that boot loaded
+  (lowercase hex, 64 or 128 characters, record-format.md), and
   "items", an object with exactly the seven keys of GATE_ITEMS, one per item
   of that list in order, each the string "pass":
     1. lifecycle_oem_open   the life cycle reads OEM open;
@@ -92,6 +97,7 @@ aside), 1 when one does not, 2 when the trace cannot be read.
 import importlib.util
 import json
 import os
+import re
 import sys
 
 DENYLIST_TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ahab", "srk-denylist.py")
@@ -143,6 +149,26 @@ GATE_ITEMS = (
 )
 NO_GATE = ("no passing pre-close gate in the same boot, with nothing in between "
            "(architecture.md, Pre-close gate and the close)")
+# The fields that bind a gate record and its close to one device and one boot
+# image (record-format.md, Fields and Boot image digest): the gate carries them,
+# and the close must carry the same values.
+BINDING = ("device_uid", "boot_image_digest")
+# A boot image digest: SHA-256 or SHA-512, lowercase hex (record-format.md).
+HEX_DIGEST = re.compile(r"[0-9a-f]{64}(?:[0-9a-f]{64})?")
+
+
+def binding_faults(rec, step):
+    """The faults of the device_uid and boot_image_digest fields of a gate or close."""
+    faults = []
+    uid = rec.get("device_uid")
+    if not isinstance(uid, str) or uid.strip() == "":
+        faults.append(f"{step} needs \"device_uid\", a non-empty identifier of the device")
+    digest = rec.get("boot_image_digest")
+    if digest is None:
+        faults.append(f"{step} needs \"boot_image_digest\", the digest value of the loaded boot image")
+    elif not isinstance(digest, str) or not HEX_DIGEST.fullmatch(digest):
+        faults.append("boot_image_digest is not lowercase hex of 64 or 128 characters (record-format.md)")
+    return faults
 
 
 def gate_faults(rec, failed_boots):
@@ -155,6 +181,7 @@ def gate_faults(rec, failed_boots):
         faults.append("pre_close_gate needs \"boot\", a non-empty identifier of the boot it ran on")
     elif boot in failed_boots:
         faults.append(f"boot {boot!r} already failed a gate: the gate runs again from a fresh boot")
+    faults.extend(binding_faults(rec, "pre_close_gate"))
     items = rec.get("items")
     if not isinstance(items, dict):
         faults.append("pre_close_gate needs \"items\", an object of the seven checklist items")
@@ -233,9 +260,9 @@ class Run:
         self.fuses_configured = False
         self.fuses_evidenced = False
         self.closed = False
-        # The boot of a passing pre_close_gate when it was the previous
-        # record, else None: the close must follow it with nothing between.
-        self.gate_boot = None
+        # The passing pre_close_gate record when it was the previous record,
+        # else None: the close must follow it with nothing between.
+        self.gate = None
         self.failed_boots = set()
         # Failed gates not yet followed by a passing gate on a fresh boot, and
         # failed gates that one did follow (main does not count those).
@@ -260,8 +287,8 @@ class Run:
             raise ValueError("a record must be a JSON object")
         step = rec.get("step")
         faults = []
-        # Only the record right after a passing gate sees its boot.
-        prev_gate_boot, self.gate_boot = self.gate_boot, None
+        # Only the record right after a passing gate sees it.
+        prev_gate, self.gate = self.gate, None
         if step not in STEPS:
             return [f"step {step!r} is not a step of the vendor's flow"], f"{step}: refused"
         if "plaintext_key" in rec:
@@ -326,7 +353,7 @@ class Run:
                     # Not a run fault by itself if a later gate on a fresh boot passes.
                     self.pending_gates += 1
             elif not hard:
-                self.gate_boot = rec["boot"]
+                self.gate = rec
                 verdict = "passed"
                 if self.pending_gates:
                     verdict += f" on a fresh boot after {self.pending_gates} failed gate(s)"
@@ -357,8 +384,18 @@ class Run:
                 boot = rec.get("boot")
                 if not isinstance(boot, str) or boot.strip() == "":
                     faults.append("lifecycle_close needs \"boot\", the boot it ran in")
-                if prev_gate_boot is None or boot != prev_gate_boot:
+                bf = binding_faults(rec, "lifecycle_close")
+                faults.extend(bf)
+                if prev_gate is None or boot != prev_gate.get("boot"):
                     faults.append(NO_GATE)
+                elif not bf:
+                    # A gate record from another board or another image does not
+                    # admit this close.
+                    for field in BINDING:
+                        if rec[field] != prev_gate[field]:
+                            faults.append(f"{field} differs from the pre-close gate's: "
+                                          "the gate ran on another "
+                                          + ("device" if field == "device_uid" else "boot image"))
             self.done.add(step)
         if faults and verdict == "ok":
             verdict = "refused"

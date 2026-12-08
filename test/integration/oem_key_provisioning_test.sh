@@ -18,9 +18,11 @@ close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_close
 # The pre-close gate (architecture.md, "Pre-close gate and the close"): the
 # seven checklist items, in the same boot as the close, with nothing between.
 items='"lifecycle_oem_open":"pass","srk_hash_range":"pass","zero_enclave_events":"pass","keys_persist":"pass","counter_agrees":"pass","fuse_decisions":"pass","boot_image_digest":"pass"'
-gate="{\"step\":\"pre_close_gate\",\"status\":\"ok\",\"boot\":\"boot-1\",\"items\":{$items}}"
-failed_gate="{\"step\":\"pre_close_gate\",\"status\":\"ok\",\"boot\":\"boot-0\",\"items\":{${items/\"keys_persist\":\"pass\"/\"keys_persist\":\"fail\"}}}"
-close_b1='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[],"boot":"boot-1"}'
+# The gate and the close name the same device and boot image digest value.
+bind='"device_uid":"uid-0001","boot_image_digest":"abababababababababababababababababababababababababababababababab"'
+gate="{\"step\":\"pre_close_gate\",\"status\":\"ok\",\"boot\":\"boot-1\",$bind,\"items\":{$items}}"
+failed_gate="{\"step\":\"pre_close_gate\",\"status\":\"ok\",\"boot\":\"boot-0\",$bind,\"items\":{${items/\"keys_persist\":\"pass\"/\"keys_persist\":\"fail\"}}}"
+close_b1='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[],"boot":"boot-1","device_uid":"uid-0001","boot_image_digest":"abababababababababababababababababababababababababababababababab"}'
 
 good="$TMP_ROOT/good.jsonl"
 printf '%s\n' "$kx" "$imp" "$fuse" "$gate" "$close_b1" >"$good"
@@ -34,6 +36,12 @@ printf '%s\n' "$kx" "$imp" "$fuse" "$close_b1" >"$t"
 run make -s -C "$ROOT" okp-policy-check OKP_TRACE="$t"
 check "make okp-policy-check: a close with no pre-close gate fails" nonzero \
 	"FAIL 4 lifecycle_close: refused" "no passing pre-close gate in the same boot, with nothing in between"
+
+t="$TMP_ROOT/gate-other-image.jsonl"
+printf '%s\n' "$kx" "$imp" "$fuse" "$gate" "${close_b1/\"boot_image_digest\":\"ab/\"boot_image_digest\":\"cd}" >"$t"
+run make -s -C "$ROOT" okp-policy-check OKP_TRACE="$t"
+check "make okp-policy-check: a close on another boot image than the gate's fails" nonzero \
+	"FAIL 5 lifecycle_close: refused" "boot_image_digest differs from the pre-close gate's"
 
 t="$TMP_ROOT/gate-fresh-boot.jsonl"
 printf '%s\n' "$kx" "$imp" "$fuse" "$failed_gate" "$gate" "$close_b1" >"$t"
