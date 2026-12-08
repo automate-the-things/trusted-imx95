@@ -468,6 +468,65 @@ expect "publish: the flat old set is replaced by current" is_current "$TMP_ROOT/
 expect "publish: the flat old image is removed" nothing_in "$TMP_ROOT/o42/boot-image.bin"
 expect "publish: the flat old SHA256SUMS is removed" nothing_in "$TMP_ROOT/o42/SHA256SUMS"
 rm -rf "$TMP_ROOT/o42"
+# --- the EXIT trap never removes the published set. The window covered: after
+# the rename of the new link over BI_OUT/current, before the script clears its
+# staging state. An rm shim (acting only when boot-image-sign.sh is its parent)
+# runs the first command after the rename, the removal of the old version
+# directory, then sends TERM to the script: no sleep, no race ---
+rmshim=$TMP_ROOT/rmshim
+mkdir "$rmshim"
+cat >"$rmshim/rm" <<'EOF'
+#!/bin/sh
+"$RM_REAL" "$@"
+rc=$?
+case "$*/$(tr '\000' ' ' <"/proc/$PPID/cmdline" 2>/dev/null)" in
+"-rf $RM_KILL_AT/"*boot-image-sign.sh*) kill -TERM "$PPID" ;;
+esac
+exit "$rc"
+EOF
+chmod 755 "$rmshim/rm"
+cp -a "$TMP_ROOT/out" "$TMP_ROOT/o43"
+old_ver=$(readlink "$TMP_ROOT/o43/current")
+sign "$TMP_ROOT/o43" PATH="$rmshim:$PATH" RM_REAL="$(command -v rm)" RM_KILL_AT="$TMP_ROOT/o43/$old_ver" -- "${real[@]}"
+check "trap: a TERM right after the publishing rename fails the run" nonzero
+expect "trap: current still names a version directory after the TERM" is_current "$TMP_ROOT/o43/current"
+expect "trap: current names the new version directory" [ "$(readlink "$TMP_ROOT/o43/current")" != "$old_ver" ]
+expect "trap: the published set holds all five files" has_all "$TMP_ROOT/o43/current/boot-image.bin" \
+	"$TMP_ROOT/o43/current/srk-table-hash.txt" "$TMP_ROOT/o43/current/inputs.txt" "$TMP_ROOT/o43/current/record.txt" "$TMP_ROOT/o43/current/SHA256SUMS"
+# shellcheck disable=SC2016 # $1 expands in the inner shell
+expect "trap: the published SHA256SUMS matches" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o43/current"
+expect "trap: a TERM after the publish leaves no staging directory" no_stage "$TMP_ROOT/o43"
+rm -rf "$TMP_ROOT/o43"
+# --- a failed removal of the old set fails the run; the new set stays published ---
+if [ "$(id -u)" -eq 0 ]; then
+	echo "skip publish: an old version directory that cannot be removed (run as root, a mode 555 directory is still writable; CI runs as uid 10001)"
+else
+	cp -a "$TMP_ROOT/out" "$TMP_ROOT/o44"
+	old_ver=$(readlink "$TMP_ROOT/o44/current")
+	mkdir "$TMP_ROOT/o44/$old_ver/ro" && echo keep >"$TMP_ROOT/o44/$old_ver/ro/keep" && chmod 555 "$TMP_ROOT/o44/$old_ver/ro"
+	sign "$TMP_ROOT/o44" -- "${real[@]}"
+	check "publish: an old version directory that cannot be removed fails the run" nonzero \
+		"published $TMP_ROOT/o44/current, but cannot remove the old set $TMP_ROOT/o44/$old_ver"
+	expect "publish: the new set is published although the old one stays" is_current "$TMP_ROOT/o44/current"
+	expect "publish: current names the new version directory" [ "$(readlink "$TMP_ROOT/o44/current")" != "$old_ver" ]
+	# shellcheck disable=SC2016 # $1 expands in the inner shell
+	expect "publish: the new SHA256SUMS matches" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o44/current"
+	chmod 755 "$TMP_ROOT/o44/$old_ver/ro"
+	rm -rf "$TMP_ROOT/o44"
+fi
+# a flat set that cannot be removed (its SHA256SUMS a non-empty directory: rm -f
+# fails for any user, root too)
+mkdir "$TMP_ROOT/o45"
+cp "$TMP_ROOT/out/current/"* "$TMP_ROOT/o45/"
+rm "$TMP_ROOT/o45/SHA256SUMS"
+mkdir "$TMP_ROOT/o45/SHA256SUMS" && echo keep >"$TMP_ROOT/o45/SHA256SUMS/keep"
+sign "$TMP_ROOT/o45" -- "${real[@]}"
+check "publish: a flat set that cannot be removed fails the run" nonzero \
+	"published $TMP_ROOT/o45/current, but cannot remove the old flat set in $TMP_ROOT/o45"
+expect "publish: the new set is published although the flat set stays" is_current "$TMP_ROOT/o45/current"
+# shellcheck disable=SC2016 # $1 expands in the inner shell
+expect "publish: the new SHA256SUMS matches beside the flat set" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o45/current"
+rm -rf "$TMP_ROOT/o45"
 
 # --- make boot-image ---
 run make -s -n -C "$ROOT" boot-image BI_OUT="$TMP_ROOT/mk"
