@@ -370,8 +370,8 @@ if ! [ -f "$cap/run/hsd-a55/record" ]; then
 else
 	usets=() unr='' uabs=''
 	for n in kernel-log dmsetup-status case-switch; do
-		if w=$(unread "unit/run/hsd-a55/$n"); then
-			unr="unit/run/hsd-a55/$n ($w)"
+		if uwhy=$(unread "unit/run/hsd-a55/$n"); then
+			unr="unit/run/hsd-a55/$n ($uwhy)"
 			break
 		fi
 		[ "${M[unit/run/hsd-a55/$n]}" != absent ] || uabs+=" $n"
