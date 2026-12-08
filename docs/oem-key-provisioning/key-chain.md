@@ -61,6 +61,10 @@ Each is the owner's to change.
 - Salt flag bit 0 only. The double refuses bit 1 (the SRK hash as salt): it holds no SRK hash.
 - No user fixed info digest (zero; the derivation then uses empty info).
 - Master key type `OEM_IMPORT_MK_SK`, volatile; the imported key as in [key-import-tlv.md](key-import-tlv.md).
+- The imported key's lifetime in this exercise is `ELE_KEY_IMPORT_PERSISTENT`. On a device, a persistent import
+  updates the enclave's key store, which is tied to the monotonic counter fuses (RM00284 Rev. 4.5 §2.4, §2.4.2). No
+  device run is made with this template: a device run would use a volatile import, and waits on the owner's answer
+  on the key lifetime.
 
 ## Open
 
