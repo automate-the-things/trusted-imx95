@@ -32,8 +32,8 @@ truncated or has no `.symtab`). Long name lists stop at 20 names and then give a
 | `map-objects` | `m33_image.map` (GNU ld `-Map`) | Objects with a non-empty input section in a loaded output section, after "Linker script and memory map". `LOAD` lines, "Discarded input sections" and the `.debug*`, `.comment`, `.ARM.attributes`, `.stab` and `/DISCARD/` output sections do not count. Kinds: monitor `monitor.o`, `monitor_cmds.o`, `monitor_trdc.o`; gcov `gcov_dump.o`; test `test_*.o`, `wrap_*.o` | `FAIL` per kind found | `PASS` with the monitor objects; gcov and test objects `INFO` |
 | `elf-symbols` | `m33_image.elf` `.symtab` | Defined symbols (not undefined, not section or file symbols) with prefix `MONITOR_` (monitor), `GCOV_` (gcov), `__wrap_` or `TEST_` (test) | `FAIL` per kind found | `PASS` with the monitor symbols; gcov and test `INFO` |
 | `image-strings` | `m33_image.bin` | The monitor banner, the `M=2` key prompt, the command prompt `>$` and the monitor's dotted command names (`fuse.w`, `md.b`, `mm.w`, `cpu.w`, `trdc.raw` and the others in the command table), each counted only when NUL, whitespace or a file edge bounds it on both sides | `FAIL` when any is found | `PASS` with the strings found |
-| `compile-lines` | the `make V=1` build log (`--log`) | Compiler command lines, those with `-c` and `-o <file>.o`: the defines `-DMONITOR` (monitor), `-DGCOV` (gcov), `-DTEST_MODE` and `-DRUN_TEST` (test), and the objects compiled, by the same names as `map-objects` | `FAIL` per kind found | `PASS` with `-DMONITOR` or the monitor objects; gcov and test `INFO` |
-| `compile-mode` | the same lines | The last `-DMONITOR_MODE=<n>` on each line | `PASS` when every line has `-DMONITOR_MODE=0`, else `FAIL` with a count per value | `PASS` when every line has the lock's mode, else `FAIL`: this is what tells mode 1 from mode 2 |
+| `compile-lines` | the `make V=1` build log (`--log`) | Compiler command lines, those with `-c` and `-o <file>.o`: the defines `-DMONITOR` (monitor), `-DGCOV` (gcov), `-DTEST_MODE` and `-DRUN_TEST` (test), each also as two words (`-D MONITOR`), and the objects compiled, by the same names as `map-objects` | `FAIL` per kind found | `PASS` with `-DMONITOR` or the monitor objects; gcov and test `INFO` |
+| `compile-mode` | the same lines | The last `-DMONITOR_MODE=<n>` (or `-D MONITOR_MODE=<n>`) on each line | `PASS` when every line has `-DMONITOR_MODE=0`, else `FAIL` with a count per value | `PASS` when every line has the lock's mode, else `FAIL`: this is what tells mode 1 from mode 2 |
 | `mode-agreement` | the results above | Mode 0: `PASS` only when no input shows monitor or test code. Mode 1 or 2: `FAIL` when no input shows the monitor, `FAIL` when the inputs disagree (one shows it, another does not, both named), else `PASS` plus an `INFO` line that the product image takes `M=0` and a build with the monitor is a development build | as left | as left |
 
 What a pass proves: the files given were linked, or were written, with (mode 1 or 2) or without (mode 0) the
@@ -50,7 +50,8 @@ What it does not prove:
   compile lines' `-DMONITOR_MODE` tells them apart.
 - That the log is the build's whole log, or the log of the tree it is given with: a log with no compiler command
   line stops the check with exit 2 (at mode 0 it would otherwise read as clean), but a log cut short is read as far
-  as it goes.
+  as it goes. A line with ` -c ` and ` -o ` that does not split into words (an unbalanced quote) also stops the
+  check with exit 2, naming the log's line number, since it would otherwise escape both log checks.
 - That a stripped ELF is clean: without `.symtab` the check stops with exit 2 rather than pass.
 - That an empty input is clean: a zero-byte map, ELF or image, named or found under `--tree`, stops the check
   with exit 2 rather than pass.
@@ -125,7 +126,8 @@ and a mode 2 lock; `--tree`; and exit 2 for a missing build directory, a truncat
 a file that is not a map, a map cut off after its memory-map header (which at mode 0 would otherwise read as clean), a zero-byte image given with `--bin` or found under `--tree`, an empty tree, `--tree` with `--elf`, no input, an unknown option and mode 3.
 For `--log` it covers: a clean mode 0 log; mode 0 with a `-DMONITOR` define and with the monitor object compiled;
 compile lines at mixed modes; a mode 1 lock over mode 2 lines; `--tree` with `--log`; the `INFO` line without
-`--log`; and exit 2 for a log with no compiler command line and a missing log.
+`--log`; the separate-word defines `-D MONITOR`, `-D MONITOR_MODE=2` and `-D MONITOR_MODE=0` read as the joined ones;
+and exit 2 for a log with no compiler command line, a compile line with an unbalanced quote and a missing log.
 
 ## 5. The real read
 
