@@ -436,8 +436,8 @@ ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with
 # the policy and anti-rollback floor, tampering, the assembled boot image.
 # It needs the pinned SPSDK (SPSDK_VENV, as in the toolchain image, or the
 # network to install it), so it is not in the integration image's suite.
-integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, ahab-accept-test, ahab-wic-place-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
-	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-test ele-event-codes-check; do \
+integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, ahab-accept-test, ahab-wic-place-test, boot-image-test, boot-image-sign-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
+	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-test boot-image-sign-test ele-event-codes-check; do \
 		echo "--- make $$t"; \
 		$(MAKE) --no-print-directory "$$t" || { echo "integration-test-boot-container: FAIL $$t"; exit 1; }; \
 	done
@@ -502,6 +502,12 @@ boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-in
 
 boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image and SHA256SUMS in BI_OUT
 	@scripts/ahab/boot-image.sh --inputs "$(BI_OUT)/inputs" --out "$(BI_OUT)"
+
+boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT
+	@BI_OUT="$(BI_OUT)" scripts/ahab/boot-image-sign.sh $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
+
+boot-image-sign-test: ## Sign through scripts/ahab/test-hsm.py on loopback with inputs the input check takes as real; accepted by accept.sh; a key path, a missing policy, a stand-in and a foreign SRK_TABLE_HASH refused (test keys outside the tree, no board, no fuse)
+	@test/boot_image_sign_test.sh
 
 boot-image-place: ## Put a signed boot container in a built image file in place of the wks u-boot part (BI_WIC=<image file> BI_CONTAINER=<signed container> BI_POLICY=<policy file>, BI_MANIFEST optional; no defaults): refuses a device, a container accept.sh rejects or one that does not fit before the U-Boot environment; reads back, re-runs accept.sh, prints the image digest before and after (host only, never a device)
 	@[ -n "$${BI_WIC:-}" ] && [ -n "$${BI_CONTAINER:-}" ] && [ -n "$${BI_POLICY:-}" ] || { echo "boot-image-place: set BI_WIC, BI_CONTAINER and BI_POLICY"; exit 2; }

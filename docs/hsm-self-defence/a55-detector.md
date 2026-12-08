@@ -441,11 +441,15 @@ relative path in the capture directory:
 | `unit/run/hsd-a55/kernel-log` | `cat /run/hsd-a55/kernel-log`, the unit's own snapshot |
 | `unit/run/hsd-a55/dmsetup-status` | `cat /run/hsd-a55/dmsetup-status`, the unit's own snapshot |
 | `unit/run/hsd-a55/case-switch` | `cat /run/hsd-a55/case-switch`, the unit's own snapshot |
+| `unit/hsd-a55-unit-state` | `systemctl show -p LoadState -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus trusted-imx95-hsd-a55.service` |
 
 The first two rows are fresh reads of now. The last three are the snapshots the detector's
 unit took when it ran, the inputs its record was written from; they sit under `unit/` so
 the fresh reads keep their paths and meaning. Each is absent where the unit did not run, or
 where its collector found the input not there (no `case-open` line, no `dmsetup`).
+The last row is the unit's result, by one query that starts, stops or changes nothing.
+It has no existence test and is never absent: `ssh` exiting 255, any non-zero exit (3 and
+127 included), an empty answer, or an answer without `LoadState=loaded` is a fault.
 
 Nothing is installed or written on the board, and no GPIO line is requested (`gpioinfo`
 lists names only), so the case-switch level is only the unit's snapshot, a file. A node name that is not a
@@ -494,7 +498,8 @@ holds exactly one `ele_stats` group), and prints one line per item, `ok`, `FAIL`
 | `gpio-sim` | `CONFIG_GPIO_SIM` set | | not set, or no configuration |
 | `host-read` | | the host's `hsd-a55-detect` exited 3 on the capture, or a field of its record is `unreadable` | |
 | `board-read` | | a field of the board's record is `unreadable` | |
-| `board-record` | the board's record equals the host's record of the unit's snapshots, field for field | it differs (the keys are named), or a unit snapshot could not be read | no record on the board |
+| `unit-result` | the unit ran and exited 0 | the unit failed, did not run to its end, or its state could not be read | |
+| `board-record` | the board's record equals the host's record of the unit's snapshots, field for field | it differs (the keys are named), a unit snapshot could not be read, or no record on the board | |
 
 The check reads `capture-manifest` first. `INFO` is only for what the board said is
 absent. An item recorded as a fault, missing from the manifest (or no manifest at all),
@@ -518,6 +523,25 @@ it. A snapshot that could not be read (a fault, not in the manifest, captured wi
 file, or absent with a file) is `FAIL board-record: could not read <item> (<why>)`, never
 `INFO` or `ok`. Every other item of the table reads the fresh capture.
 
+`unit-result` reads `unit/hsd-a55-unit-state`. The unit is a oneshot that remains after
+it exits, so it is `ok` only for `ActiveState=active`, `SubState=exited`,
+`Result=success`, `ExecMainCode=1` (exited) and `ExecMainStatus=0`:
+
+- `FAIL unit-result: the unit failed:<fields>`: `ActiveState=failed`, a `Result` other
+  than `success` (an exit code or a signal), or a non-zero exit status.
+- `FAIL unit-result: the unit did not run to its end:<fields>`: any other state, such as
+  `inactive`/`dead` (the unit did not run this boot).
+- `FAIL unit-result: could not read ...`: the item is a fault, not in the manifest,
+  recorded absent, captured without its file, or not parseable (a missing, repeated or
+  unknown line, a code that is not a decimal), or the unit is not loaded.
+
+No record on the board is always a `FAIL`, never `INFO`: the unit removes its runtime
+directory, and the record with it, when it fails or stops, so a missing record means
+something went wrong. `board-record` says `could not read run/hsd-a55/record (<why>)`
+when the record item itself could not be read, `the detector's unit did not succeed
+(unit-result)` when `unit-result` is not `ok`, and `the unit succeeded but left no
+record` when it is.
+
 It exits 1 when a line is `FAIL`, 2 on a usage or build error, else 0, and reaches no
 board. `test/hsd_a55_capture_check_test.sh` covers a good capture, a differing board record,
 an empty capture, malformed inputs, a kernel log at and over the bound, two `ele_stats`
@@ -528,7 +552,13 @@ grown or wrapped since the unit ran and a case-switch level only in the unit's s
 (`ok`), a reset-reason, watchdog or snapshot difference (`FAIL`), an absent unit
 case-switch (compared as absent), and a unit snapshot that is a fault, not in the manifest
 or captured without its file (`FAIL`). An `unreadable` field in the board's
-record and a capture input the host cannot read (a symlink, exit 3) are `FAIL`s.
+record and a capture input the host cannot read (a symlink, exit 3) are `FAIL`s. For
+`unit-result` it covers, by exit code, an `ok` unit (exit 0), a failed unit, one killed by
+a signal, a non-zero exit status, a unit that did not run, and every could-not-read case
+above (exit 1); no record on the board exits 1 both after a failed unit and after one that
+succeeded. `test/hsd_a55_capture_test.sh` covers the unit-state query captured (a failed
+unit included, as it is) and each of its faults; a mutant that reads its exit 3 as absent
+must fail it.
 
 ## The image recipe
 

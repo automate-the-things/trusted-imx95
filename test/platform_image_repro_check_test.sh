@@ -347,6 +347,27 @@ run "$wt/a" "$wt/b"
 after=$(cd "$wt/a" && find . -exec stat -c '%n %a %s %Y' {} + | sort | md5sum)
 expect "the checker leaves the deploy directory untouched" test "$before" = "$after"
 
+# A dangling link in a deploy directory is a fault, not an absent image (Tenant on #600).
+# dlcase NAME DIR LINK TARGET: LINK (in DIR, A or B) points at a missing TARGET; must fail and name LINK.
+dlcase() {
+	mk "$wt/a"; mk "$wt/b"
+	ln -s "$4" "$2/$3"
+	run "$wt/a" "$wt/b"
+	expect "$1: exit nonzero" test "$rc" -ne 0
+	expect "$1: names the link" has "$wt/out" "DIFF  $3: a dangling link in $2"
+}
+dlcase "dangling .wic link in A" "$wt/a" img.rootfs.wic img.rootfs-gone.wic
+dlcase "dangling .wic link in B" "$wt/b" img.rootfs.wic img.rootfs-gone.wic
+dlcase "dangling .wic link of another image name" "$wt/a" other-image.rootfs.wic other-image.rootfs-gone.wic
+mk "$wt/a"; mk "$wt/b"
+ln -s img.rootfs-20250101.wic "$wt/a/img.rootfs.wic"
+ln -s img.rootfs-20250101.wic "$wt/b/img.rootfs.wic"
+run "$wt/a" "$wt/b"
+expect "a valid link to a real .wic: exit 0" test "$rc" -eq 0
+expect "a valid link to a real .wic: no dangling DIFF" lacks "$wt/out" "dangling link"
+mk "$wt/a"
+mk "$wt/b"
+
 # the make target
 mrun() { rc=0; PATH="$wt/bin:$PATH" make -s -C "$ROOT" platform-image-repro-check "$@" >"$wt/out" 2>&1 || rc=$?; }
 mrun REPRO_A="$wt/a" REPRO_B="$wt/b"

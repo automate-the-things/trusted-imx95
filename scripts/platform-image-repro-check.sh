@@ -18,6 +18,8 @@
 # compared on its own. With more than one image (a PI_DEBUG=1 build: the production and the debug
 # image) each of its lines starts with "<image>: "; an image in one directory only fails, as do
 # none on a side and two files of one image in one format on a side.
+# A .wic or rootfs archive name that is a dangling link (its target gone) fails, named relative to
+# its deploy directory, whatever image it names; a glob that matches nothing is no file.
 # A differing artefact prints both SHA-256s; the exit status is nonzero. A match prints one line
 # per artefact and exits 0. A missing artefact on either side fails. Nothing is written to either
 # directory (scratch in mktemp -d, removed on exit). bitbake is never run.
@@ -179,6 +181,9 @@ names() {
 	for g in "$@"; do
 		for f in "$dir"/$g; do
 			case $f in *.bmap) continue ;; esac
+			# A dangling link fails, through dangling() in the main shell (this runs in a
+			# subshell, where bad cannot count); an unmatched glob is absent.
+			if [ -L "$f" ] && ! [ -e "$f" ]; then continue; fi
 			[ -e "$f" ] || continue
 			image_name "$(readlink -f "$f")"
 		done
@@ -205,6 +210,9 @@ pick() {
 	for g in "$@"; do
 		for f in "$dir"/$g; do
 			case $f in *.bmap) continue ;; esac
+			# A dangling link fails, through dangling() in the main shell (this runs in a
+			# subshell, where bad cannot count); an unmatched glob is absent.
+			if [ -L "$f" ] && ! [ -e "$f" ]; then continue; fi
 			[ -e "$f" ] || continue
 			r=$(readlink -f "$f")
 			[ "$(image_name "$r")" = "$name" ] || continue
@@ -327,6 +335,24 @@ each_image() {
 	done
 	return 0
 }
+
+# dangling DIR GLOB...: a DIFF for each link the globs name whose target is gone (a broken deploy
+# link is a fault, not a missing image), named relative to DIR.
+dangling() {
+	local dir=$1 g f seen=" "
+	shift
+	for g in "$@"; do
+		for f in "$dir"/$g; do
+			case $f in *.bmap) continue ;; esac
+			if ! [ -L "$f" ] || [ -e "$f" ]; then continue; fi
+			case "$seen" in *" $f "*) continue ;; esac
+			seen="$seen$f "
+			bad "${f#"$dir"/}: a dangling link in $dir (its target $(readlink "$f") is missing)"
+		done
+	done
+}
+dangling "$A" "${WIC_GLOBS[@]}" "${TAR_GLOBS[@]}"
+dangling "$B" "${WIC_GLOBS[@]}" "${TAR_GLOBS[@]}"
 
 # With more than one image name (a PI_DEBUG=1 build: the production and the debug image), each
 # OK/DIFF line of an image starts with its name.
