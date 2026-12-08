@@ -353,17 +353,8 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 			cmd.msg_fd, ELE_MSG_MAX);
 		return 2;
 	}
-	/* The data to store comes from its descriptor the same way: read whole
-	 * to EOF before the credential and before any HSM call. More than
-	 * ELE_DATA_MAX bytes is refused, never truncated; nothing is empty. */
-	if (cmd.op == ELE_CLI_PUT &&
-	    (ele_cli_read_msg(cmd.msg_fd, data, sizeof(data), &data_len) != 0 || data_len == 0)) {
-		ele_secure_zero(data, sizeof(data));
-		fprintf(stderr, "ele_client: cannot read the data from fd %d (a file or pipe, not a terminal; 1 to %u bytes)\n",
-			cmd.msg_fd, ELE_DATA_MAX);
-		return 2;
-	}
-	/* Locked storage first: when it cannot be locked the credential is never read. */
+	/* Locked storage first: when the process memory cannot be locked
+	 * (mlockall) neither the credential nor the data to store is read. */
 	rc = ele_cli_open_nonce(cmd.nonce_fd, &slot);
 	if (rc == ELE_CLI_NONCE_NOLOCK) {
 		fprintf(stderr, "ele_client: cannot lock memory for the nonce; nothing was read\n");
@@ -373,9 +364,22 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		fprintf(stderr, "ele_client: cannot read the nonce from fd %d\n", cmd.nonce_fd);
 		return 2;
 	}
+	/* The data to store comes from its descriptor the same way as a message,
+	 * read whole to EOF only now, into locked memory, and before any HSM
+	 * call. More than ELE_DATA_MAX bytes is refused, never truncated;
+	 * nothing is empty. */
+	if (cmd.op == ELE_CLI_PUT &&
+	    (ele_cli_read_msg(cmd.msg_fd, data, sizeof(data), &data_len) != 0 || data_len == 0)) {
+		ele_nonce_slot_free(slot);
+		ele_secure_zero(data, sizeof(data));
+		fprintf(stderr, "ele_client: cannot read the data from fd %d (a file or pipe, not a terminal; 1 to %u bytes)\n",
+			cmd.msg_fd, ELE_DATA_MAX);
+		return 2;
+	}
 	rc = ele_hsm_open(&ctx, cmd.store_id, &slot->value);
 	if (rc != 0) {
 		ele_nonce_slot_free(slot);
+		ele_secure_zero(data, sizeof(data));
 		if (rc == ELE_HSM_OPEN_NOLOCK) {
 			fprintf(stderr, "ele_client: cannot lock the process memory (mlockall; check RLIMIT_MEMLOCK); the nonce was not used\n");
 			return 2;

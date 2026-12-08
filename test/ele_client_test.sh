@@ -520,6 +520,36 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6</dev/null
 	check "put of no bytes exits 2" 2 "cannot read the data"
 	no_hsm_call "put of no bytes"
+	# A data descriptor that is not open: exit 2 with the data message, read
+	# after the memory lock and the nonce, and no HSM call.
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<&-
+	check "put with a closed data descriptor exits 2" 2 "cannot read the data"
+	no_hsm_call "put with a closed data descriptor"
+	# The put data is read only after the process memory is locked: with the
+	# lock refused (RLIMIT_MEMLOCK 0) a put exits 2 and has not read its data
+	# descriptor. The descriptor shares one open file description with this
+	# shell, so any byte the client read would be missing from what is left.
+	if [ "$(id -u)" = 0 ]; then
+		echo "skip: uid 0 can lock memory under any RLIMIT_MEMLOCK (put reads no data before the lock)"
+	else
+		rm -f "$tmp/hsm.log" "$tmp/left"
+		rc=0
+		{
+			(
+				ulimit -l 0
+				ELE_FAKE_LOG="$tmp/hsm.log" exec "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" >/dev/null 2>"$tmp/nolock.err"
+			) || rc=$?
+			cat <&6 >"$tmp/left"
+		} 6<"$tmp/data.bin"
+		f0=$FAILS
+		[ "$rc" = 2 ] || fail "put with the memory lock refused: exit $rc, want 2" "$(cat "$tmp/nolock.err")"
+		grep -q 'cannot lock memory' "$tmp/nolock.err" ||
+			fail "put with the memory lock refused: no lock-failure message" "$(cat "$tmp/nolock.err")"
+		cmp -s "$tmp/left" "$tmp/data.bin" || fail "put with the memory lock refused read its data descriptor"
+		no_hsm_call "put with the memory lock refused"
+		[ "$FAILS" != "$f0" ] ||
+			pass "put with the memory lock refused exits 2 and has not read its data descriptor"
+	fi
 	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --raw 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
 	check "--raw on put is refused" 2
 	no_hsm_call "--raw on put"

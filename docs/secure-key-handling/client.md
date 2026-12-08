@@ -333,8 +333,9 @@ call) until the writer closes it; the caller must close the write end once the m
 
 **The data-storage commands** (`ele_client [--trace-fd <fd>] <store-id> <nonce-fd> put <data-id> <data-fd>` and
 `ele_client [--trace-fd <fd>] [--raw] <store-id> <nonce-fd> get <data-id>`). The data for `put` is read from a file
-descriptor under the message's rules (at most 1023, not `<nonce-fd>`, not a terminal, read to EOF before the nonce and
-before any HSM call); it must hold 1 to 2048 bytes, and anything else exits 2 with no HSM call, never truncated. `get`
+descriptor under the message's rules (at most 1023, not `<nonce-fd>`, not a terminal, read to EOF), but only
+after the process memory is locked and the nonce is read, so the data never sits in unlocked memory, and before any
+HSM call: when the memory cannot be locked the data descriptor is not read at all. It must hold 1 to 2048 bytes, and anything else exits 2 with no HSM call, never truncated. `get`
 prints the data as one line of lowercase hex, or the raw bytes with `--raw`. `--split-confirmed` is a usage error on
 both, and `--raw` on `put`. Tests: `ele_cli_args_test.c` (the grammar and the read limits) and `test/ele_client_test.sh`
 (a put then a get over the shipped backend and the fake return the same bytes, hex and `--raw`; the exact `put` line;
