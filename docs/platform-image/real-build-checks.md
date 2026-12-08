@@ -234,11 +234,14 @@ device trees, `tee.bin` and the fTPM TA are `OK`, and the wic and rootfs steps s
 
 ## Findings
 
-1. **Setuid files in the production rootfs (open).** The rootfs audit fails check a on seven mode-4755 files in both
+1. **Setuid files in the production rootfs (closed).** The rootfs audit fails check a on seven mode-4755 files in both
    builds: `/usr/bin/busybox.suid`, `/usr/bin/mount.util-linux`, `/usr/bin/umount.util-linux`,
    `/usr/bin/newgrp.shadow`, `/usr/bin/su.shadow`, `/usr/libexec/dbus-daemon-launch-helper` (group 999) and
    `/usr/sbin/unix_chkpwd`. The audit's setuid allowlist is empty on purpose; each file is either removed by an image
    recipe change or allowed by the owner's decision (#14). The check stays as it is.
+   The boot needs none of the seven: `trusted-imx95-image.bb` clears their bits, for both images, as the table in
+   [rootfs-audit.md](rootfs-audit.md#the-setuid-and-setgid-allow-list) gives file by file (owner decision,
+   2026-12-08).
 2. **SBOM versions of git recipes (fixed).** For a recipe whose `PV` holds a `+` (for example glibc `2.43+git`), the
    package manifest carries `PKGV`, which OE-core extends with bitbake's revision string (`2.43+git0+e9517114ac`:
    the AUTOINC count, 0 without a PR server, then the first ten characters of each `SRCREV`), while the SBOM keeps `PV`.
