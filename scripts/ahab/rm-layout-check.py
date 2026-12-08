@@ -154,10 +154,10 @@ def read_profile(path, r):
             if diff is None:
                 r.fail("profile", "-", "line %d: want reference_difference=c<k> missing|extra <type> <core> <load> "
                        "<entry> <reason>, got %r" % (n, val))
-            elif diff in prof["ref_diffs"]:
-                r.fail("profile", "-", "line %d: reference_difference %s listed twice" % (n, val))
             else:
-                prof["ref_diffs"][diff] = val
+                # One line names one occurrence: identical lines are kept, one per
+                # occurrence of the same difference.
+                prof["ref_diffs"].setdefault(diff, []).append((n, val))
         elif key in ("boot_device", "boot_offset", "page_size"):
             prof[key] = val
         else:
@@ -508,9 +508,11 @@ def read_layout(d, start):
 def check_reference(cs, ref, prof, r):
     """The image's containers against the unsigned reference the Yocto build
     assembled: the same count and, per container, the same entries (type, core,
-    load, entry); a difference passes only when the profile names it."""
+    load, entry); a difference passes only when the profile names it. Each
+    reference_difference line names one occurrence: N identical differences
+    need N identical lines, and a line no occurrence uses fails."""
     diffs = prof["ref_diffs"]
-    used = set()
+    used = {}
     r.check(len(cs) == len(ref), "reference-count", "-",
             "the image holds %d containers, the reference %d" % (len(cs), len(ref)))
     for k in range(max(len(cs), len(ref))):
@@ -525,8 +527,8 @@ def check_reference(cs, ref, prof, r):
                     rest.remove(e)
                     continue
                 key = (k, kind, e)
-                if key in diffs:
-                    used.add(key)
+                if used.get(key, 0) < len(diffs.get(key, ())):
+                    used[key] = used.get(key, 0) + 1
                     r.ok("reference-entries", where, "named difference: %s %s" % (kind, entry_text(e)))
                 else:
                     bad += 1
@@ -535,8 +537,10 @@ def check_reference(cs, ref, prof, r):
                         "the reference holds" if kind == "missing" else "the reference does not hold"))
         if not bad:
             r.ok("reference-entries", where)
-    for key in sorted(set(diffs) - used):
-        r.fail("reference-unused", "-", "reference_difference %s is listed but the images do not differ so" % diffs[key])
+    for key in sorted(diffs):
+        for n, val in diffs[key][used.get(key, 0):]:
+            r.fail("reference-unused", "-", "profile line %d: reference_difference %s names an occurrence "
+                   "the images do not show" % (n, val))
 
 
 def main():
