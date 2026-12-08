@@ -100,7 +100,7 @@ suite() {
 	mkdir -p "$o"
 	full_tree "$t" hsd-a55-placeholder/ele_stats run/hsd-a55/case-switch
 	run "$bin" --root "$t" --out "$o/record"
-	check "detect: full tree exits 0" 0 "version=3 " "record=written" "present=10 absent=1 malformed=0" \
+	check "detect: full tree exits 0" 0 "version=4 " "record=written" "present=10 absent=1 malformed=0 unreadable=0" \
 		"kernel-log=ok" "case-switch=ok"
 	if cmp -s "$o/record" "$TMP_ROOT/golden_full"; then
 		pass "detect: full tree writes the golden record"
@@ -204,8 +204,43 @@ suite() {
 
 	# Root that cannot be opened: exit 3, the all-absent record.
 	run "$bin" --root "$w/noroot" --out "$o/record"
-	check "detect: an unopenable root exits 3" 3 "present=0" "kernel-log=no-root" "record=written"
-	expect "detect: an unopenable root writes the all-absent record" cmp -s "$o/record" "$TMP_ROOT/golden_absent"
+	check "detect: an unopenable root exits 3" 3 "present=0 absent=0 malformed=0 unreadable=11" "kernel-log=no-root" "record=written"
+	# A fault is never absent: every field is unreadable.
+	u=$(cat "$TMP_ROOT/golden_absent")
+	printf '%s\n' "${u//.state=absent/.state=unreadable}" >"$TMP_ROOT/golden_unreadable"
+	expect "detect: an unopenable root writes the all-unreadable record" cmp -s "$o/record" "$TMP_ROOT/golden_unreadable"
+
+	# One input a fault on a full tree: exit 3, its field unreadable, never
+	# absent; the other fields are still read.
+	local ld long
+	t=$w/tree
+	ld=$t/sys/kernel/security/lockdown
+	mv "$ld" "$ld.real"
+	ln -s lockdown.real "$ld"
+	run "$bin" --root "$t" --out "$o/record"
+	check "detect: a symlink at an input exits 3" 3 "present=9 absent=1 malformed=0 unreadable=1" \
+		"lockdown=symlink" "record=written"
+	expect "detect: a symlink at an input is unreadable" grep -qx 'lockdown.state=unreadable' "$o/record"
+	expect "detect: a symlink at an input leaves the others read" grep -qx 'watchdog.state=present' "$o/record"
+	rm -f "$ld"
+	mkdir "$ld"
+	run "$bin" --root "$t" --out "$o/record"
+	check "detect: a directory at an input exits 3" 3 "unreadable=1" "lockdown=not-regular" "record=written"
+	expect "detect: a directory at an input is unreadable" grep -qx 'lockdown.state=unreadable' "$o/record"
+	rmdir "$ld"
+	mv "$ld.real" "$ld"
+	long=$(printf '%300s' '' | tr ' ' 'x')
+	run "$bin" --root "$t" --out "$o/record" --set "lockdown=$long"
+	check "detect: an input that cannot be opened exits 3" 3 "unreadable=1" "lockdown=unreadable" "record=written"
+	expect "detect: an input that cannot be opened is unreadable" grep -qx 'lockdown.state=unreadable' "$o/record"
+
+	# Only a missing input is absent: exit 0.
+	rm -f "$ld"
+	run "$bin" --root "$t" --out "$o/record"
+	check "detect: a missing input exits 0" 0 "present=9 absent=2 malformed=0 unreadable=0" \
+		"lockdown=missing" "record=written"
+	expect "detect: a missing input is absent" grep -qx 'lockdown.state=absent' "$o/record"
+	put "$t" sys/kernel/security/lockdown 'none [integrity] confidentiality\n'
 }
 
 build() {
@@ -250,5 +285,9 @@ mutant temp_left \
 	'unlinkat(dfd, tmp_name, 0);' \
 	';' \
 	"leaving the temp file on failure"
+mutant no_mark \
+	'hsd_reader_mark_faults(&bufs, &record);' \
+	';' \
+	"recording a fault as absent"
 
 finish

@@ -436,8 +436,8 @@ ahab-hsm-test: ## Sign the Cortex-M7 container through SPSDK's proxy signer with
 # the policy and anti-rollback floor, tampering, the assembled boot image.
 # It needs the pinned SPSDK (SPSDK_VENV, as in the toolchain image, or the
 # network to install it), so it is not in the integration image's suite.
-integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, ahab-accept-test, ahab-wic-place-test, boot-image-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
-	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-test ele-event-codes-check; do \
+integration-test-boot-container: ## The boot-container row end to end: ahab-sign-test, ahab-m7-test, ahab-hsm-test, ahab-policy-test, ahab-tamper-test, ahab-accept-test, ahab-wic-place-test, boot-image-test, boot-image-sign-test, ele-event-codes-check (pinned SPSDK; test PKI, no board, no fuse; the last fetches the pinned U-Boot archive outside the checkout once)
+	@for t in ahab-sign-test ahab-m7-test ahab-hsm-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-test boot-image-sign-test ele-event-codes-check; do \
 		echo "--- make $$t"; \
 		$(MAKE) --no-print-directory "$$t" || { echo "integration-test-boot-container: FAIL $$t"; exit 1; }; \
 	done
@@ -502,6 +502,12 @@ boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-in
 
 boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image and SHA256SUMS in BI_OUT
 	@scripts/ahab/boot-image.sh --inputs "$(BI_OUT)/inputs" --out "$(BI_OUT)"
+
+boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT
+	@BI_OUT="$(BI_OUT)" scripts/ahab/boot-image-sign.sh $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
+
+boot-image-sign-test: ## Sign through scripts/ahab/test-hsm.py on loopback with inputs the input check takes as real; accepted by accept.sh; a key path, a missing policy, a stand-in and a foreign SRK_TABLE_HASH refused (test keys outside the tree, no board, no fuse)
+	@test/boot_image_sign_test.sh
 
 boot-image-place: ## Put a signed boot container in a built image file in place of the wks u-boot part (BI_WIC=<image file> BI_CONTAINER=<signed container> BI_POLICY=<policy file>, BI_MANIFEST optional; no defaults): refuses a device, a container accept.sh rejects or one that does not fit before the U-Boot environment; reads back, re-runs accept.sh, prints the image digest before and after (host only, never a device)
 	@[ -n "$${BI_WIC:-}" ] && [ -n "$${BI_CONTAINER:-}" ] && [ -n "$${BI_POLICY:-}" ] || { echo "boot-image-place: set BI_WIC, BI_CONTAINER and BI_POLICY"; exit 2; }
@@ -599,6 +605,18 @@ export IMA_TARGET_HOST IMA_TARGET_SSH_OPTS
 ima-capture: ## Capture a booted image's IMA state over ssh (IMA_TARGET_HOST=..., required, root; IMA_CAPTURE=<new dir>; IMA_TARGET_SSH_OPTS optional): reads only, one edited run in tmpfs; judge with ima-capture-check
 	@[ -n "$${IMA_TARGET_HOST:-}" ] && [ -n "$${IMA_CAPTURE:-}" ] || { echo "ima-capture: set IMA_TARGET_HOST=<ssh destination> and IMA_CAPTURE=<dir>"; exit 2; }
 	@scripts/ima-capture.sh
+
+# HSD_A55_TARGET_HOST, HSD_A55_TARGET_SSH_OPTS and HSD_A55_CAPTURE reach the scripts through the environment, never
+# expanded into their shell source.
+export HSD_A55_TARGET_HOST HSD_A55_TARGET_SSH_OPTS HSD_A55_CAPTURE
+
+hsd-a55-capture: ## Capture a booted image's A55 detector inputs over ssh, read-only (HSD_A55_TARGET_HOST=..., required, root; HSD_A55_CAPTURE=<new dir>; HSD_A55_TARGET_SSH_OPTS optional); judge with hsd-a55-capture-check
+	@[ -n "$${HSD_A55_TARGET_HOST:-}" ] && [ -n "$${HSD_A55_CAPTURE:-}" ] || { echo "hsd-a55-capture: set HSD_A55_TARGET_HOST=<ssh destination> and HSD_A55_CAPTURE=<dir>"; exit 2; }
+	@scripts/hsd-a55-capture.sh
+
+hsd-a55-capture-check: ## Check a capture of the A55 detector inputs (HSD_A55_CAPTURE=<dir>): builds hsd-a55-detect on the host, runs it on the capture, one ok/FAIL/INFO line per board validation item of a55-detector.md; host-side, no board
+	@[ -n "$${HSD_A55_CAPTURE:-}" ] || { echo "hsd-a55-capture-check: set HSD_A55_CAPTURE=<dir>"; exit 2; }
+	@bash scripts/hsd-a55-capture-check.sh
 
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh
