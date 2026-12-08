@@ -23,7 +23,7 @@ NXP's BSP release `imx-6.18.37-2.1.0`, the platform image's baseline
 | Commit | `eec232878ab7dd460f5a8f3767d39dc7e9412efa` | the tag, peeled |
 | Board configuration | `mx95frdm-pro`, file `configs/other/mx95frdm-pro.cfg` | meta-imx machine `imx95-19x19-lpddr5-frdm-pro` |
 | Configuration SHA-256 | `37d8f4c2b324cdc8dafb1de3f3f741850c86ca2e842880b9fdbdc16db72c1d63` | the file at the commit |
-| Monitor mode | `M=2`, as meta-imx's recipe passes it: a development image; the production monitor mode (`M=0` or not) is open, owner question 260 ([owner-questions.md](../owner-questions.md)) | |
+| Monitor mode | `M=0`, no debug monitor: the product image (owner ruling 1873 on Q2 of [docs/plans/379.md](../plans/379.md)); the distro conf passes the same value to meta-imx's recipe, whose default is `M=2`. `M=2` is for development builds only | `sm_monitor_mode` |
 | Toolchain | Arm GNU Toolchain `15.2.rel1`, x86_64 host, `arm-none-eabi` | imx-sm's `TC_VERSION` default |
 | Toolchain SHA-256 | `597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16` | Arm's published `.sha256asc`, and the download |
 
@@ -35,7 +35,7 @@ What the script does, in order:
    extracts it fresh.
 3. Fetches the tag once into a bare cache and fails unless it names the pinned commit.
 4. Builds twice, each in its own fresh clone (`tree-1/`, `tree-2/`): checks the `.cfg` against its SHA-256, then
-   runs `make config=mx95frdm-pro cfg` and `make config=mx95frdm-pro M=2 all`, as meta-imx's recipe does, with
+   runs `make config=mx95frdm-pro cfg` and `make config=mx95frdm-pro M=<sm_monitor_mode> V=1 all` (log kept as `build-<n>.log`), as meta-imx's recipe does, with
    `SM_CROSS_COMPILE` set to the pinned toolchain and `SOURCE_DATE_EPOCH` set to the commit's time. After each tree
    builds, runs [`scripts/sm-monitor-check.py`](../../scripts/sm-monitor-check.py) `--lock <lock> --tree <tree>`
    and stops on any exit but 0: the tree's map, ELF and image must carry the lock's `sm_monitor_mode`
@@ -347,5 +347,5 @@ stops the build.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,
   `g++-multilib` and `srecord`; the build container had `gcc`, and whether the build uses any of the three was not
   checked.
-- The BSP release and the boot container target stay open. The production monitor mode (`M=0` or not) is open,
-  owner question 260 ([owner-questions.md](../owner-questions.md)); this build's `M=2` image is a development image.
+- The BSP release and the boot container target stay open. The product monitor mode is `M=0` (owner ruling 1873 on
+  Q2 of [docs/plans/379.md](../plans/379.md)); an `M=2` image is a development image.
