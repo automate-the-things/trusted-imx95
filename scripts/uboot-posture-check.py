@@ -48,8 +48,8 @@ Exit 0 in report mode; with --strict, 1 when any item is OPEN or UNKNOWN.
 Exit 2 on a usage error, a file that cannot be read, or a config line that is
 neither `CONFIG_X=...`, `# CONFIG_X is not set`, a comment nor blank.
 
-The script reports only: it writes no file, fetches nothing, and decides none
-of the survey's owner questions.
+The script reports only: it writes no file, fetches nothing, and decides
+neither owner question 70 nor 71 (docs/owner-questions.md).
 """
 
 import argparse
