@@ -15,6 +15,8 @@ Steps, each refusing with "enclave-double: refused at <step>":
            hash salt, is refused: the double holds no SRK hash)
   digest   the message's peer public key digest is SHA-256 of the given OEM
            public key's X and Y; checked before any derivation
+  tlv      the blob's last two items carry the wrapped-key and signature tags
+           (key-import-check.py WRAPPED_TAG, SIG_TAG)
   cmac     derive the master key (ECDH, then HKDF-SHA256), the wrap and CMAC
            keys from it, and check the blob's trailing CMAC
   unwrap   AES key unwrap (RFC 3394) of the wrapped key
@@ -103,6 +105,14 @@ def accept(own_path, msg_path, oem_path, blob_path, want_path):
     if not hmac.compare_digest(peer_digest, hashlib.sha256(p256_xy(oem)).digest()):
         raise Refused("digest")
 
+    items = kic.find_wrapped(blob)
+    sig = items[-1][2]
+    wrapped = items[-2][2]
+    if blob[items[-1][0]] != kic.SIG_TAG or blob[items[-2][0]] != kic.WRAPPED_TAG:
+        raise Refused("tlv")
+    if len(sig) != kic.SIG_LEN:
+        raise ValueError("signature TLV is not 16 bytes")
+
     shared = own.exchange(ec.ECDH(), oem)
     salt = peer_digest if salt_flags & SALT_PEER_DIGEST else bytes(32)
     info = fixed_info if any(fixed_info) else b""
@@ -110,11 +120,6 @@ def accept(own_path, msg_path, oem_path, blob_path, want_path):
     wrap_sk = kic.hkdf(mk, WRAP_INFO)
     cmac_sk = kic.hkdf(mk, CMAC_INFO)
 
-    items = kic.find_wrapped(blob)
-    sig = items[-1][2]
-    wrapped = items[-2][2]
-    if len(sig) != kic.SIG_LEN:
-        raise ValueError("signature TLV is not 16 bytes")
     if not kic.cmac_ok(cmac_sk, blob[: -kic.SIG_LEN], sig):
         raise Refused("cmac")
     try:

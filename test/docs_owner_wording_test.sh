@@ -54,6 +54,7 @@ need docs/secure-world/architecture.md "approved by the owner on 2026-11-21 (PR 
 need docs/secure-world/build.md "the owner has not chosen the BSP baseline (#14)."
 need docs/system-manager-config/architecture.md "stays proposed, pending owner approval (#13)."
 need docs/threat-model.md "owner decision 241, approved)."
+need docs/xkms-board/board-run.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): a full restore (the eMMC user area and both boot partitions) is not a step of this run."
 
 # docs/owner-questions.md: "no page treats an option below as settled". A
 # Security constraints line that states an open question's recommendation
