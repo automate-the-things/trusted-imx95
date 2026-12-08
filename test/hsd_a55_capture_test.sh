@@ -145,7 +145,7 @@ ALLOWED=(
 	'if test -e /sys/class/watchdog/watchdog0/bootstatus; then cat /sys/class/watchdog/watchdog0/bootstatus; else exit 3; fi'
 	'if test -e /sys/kernel/security/lockdown; then cat /sys/kernel/security/lockdown; else exit 3; fi'
 	'if test -d /sys/bus/platform/devices; then ls -1 /sys/bus/platform/devices/; else exit 3; fi'
-	'set -- /sys/bus/platform/devices/*/ele_stats; if test -e "$1"; then ls -d "$@"; else exit 3; fi'
+	'if test -d /sys/bus/platform/devices && test -r /sys/bus/platform/devices && test -x /sys/bus/platform/devices; then set -- /sys/bus/platform/devices/*/ele_stats; if test -e "$1"; then ls -d "$@"; else ls -d /sys/bus/platform/devices; fi; else exit 1; fi'
 	'if p=$(command -v gpioinfo); then gpioinfo; elif test -e /sys/kernel/debug/gpio; then cat /sys/kernel/debug/gpio; else exit 3; fi'
 	'if test -e /proc/config.gz; then gzip -dc /proc/config.gz; else exit 3; fi'
 	'if test -e /run/hsd-a55/record; then cat /run/hsd-a55/record; else exit 3; fi'
@@ -320,6 +320,53 @@ else
 fi
 is "capture: the plain node's counters are still captured" "$T/oddname/cap" "$DEV/$NODE/ele_stats/timeout_count" captured
 expect "capture: the odd node reaches no command" readonly_log "$T/oddname/log"
+
+# --- ele-stats-dirs: absent only on the printed no-group answer ---------------
+# The step lists the ele_stats groups or, when the platform directory is read
+# and holds none, prints that directory alone: the no-group answer, the only
+# absent. A platform directory the step cannot read and search, an exit with
+# nothing printed, or the no-group answer with other output is a fault.
+if [ "$(id -u)" -eq 0 ]; then
+	echo "skip capture: a mode-000 platform directory (root reads and searches it whatever its mode)"
+else
+	board "$T/b4"
+	chmod 000 "$T/b4/root/$DEV"
+	capture unreadable "$T/b4"
+	chmod 755 "$T/b4/root/$DEV"
+	check "capture: a mode-000 platform directory exits 1" 1 \
+		"hsd-a55-capture: FAIL ele-stats-dirs: could not read (exited 1)" "wrote the capture"
+	is "capture: a mode-000 platform directory is an ele-stats-dirs fault, never absent" \
+		"$T/unreadable/cap" ele-stats-dirs "fault exited 1"
+	expect "capture: a mode-000 platform directory sends no write" readonly_log "$T/unreadable/log"
+fi
+board "$T/b5"
+rm -rf "${T:?}/b5/root/$DEV/$NODE/ele_stats"
+capture nogroup "$T/b5"
+check "capture: a readable platform directory without ele_stats exits 0" 0 "wrote the capture"
+is "capture: a readable platform directory without ele_stats is absent" "$T/nogroup/cap" ele-stats-dirs absent
+expect "capture: the no-group answer writes no ele-stats-dirs" test ! -e "$T/nogroup/cap/ele-stats-dirs"
+expect "capture: the no-group answer is one read-only step" readonly_log "$T/nogroup/log"
+# An ls -d that exits 3 and prints nothing: the old exit-only absent answer.
+board "$T/b6"
+rm -rf "${T:?}/b6/root/$DEV/$NODE/ele_stats"
+printf '#!/bin/sh\n[ "$1" = -d ] && exit 3\nexec %s "$@"\n' "$T/tools/ls" >"$T/b6/bin/ls"
+chmod +x "$T/b6/bin/ls"
+capture exitonly "$T/b6"
+check "capture: an exit 3 without the no-group answer exits 1" 1 \
+	"hsd-a55-capture: FAIL ele-stats-dirs: could not read (exited 3)"
+is "capture: an exit 3 without the no-group answer is a fault, never absent" \
+	"$T/exitonly/cap" ele-stats-dirs "fault exited 3"
+# An ls -d that adds the no-group answer to the groups it lists.
+board "$T/b7"
+printf '#!/bin/sh\n%s "$@"; s=$?\n[ "$1" = -d ] && echo %s\nexit $s\n' "$T/tools/ls" "/$DEV" >"$T/b7/bin/ls"
+chmod +x "$T/b7/bin/ls"
+capture mixed "$T/b7"
+check "capture: the no-group answer with other output exits 1" 1 \
+	"hsd-a55-capture: FAIL ele-stats-dirs: could not read (the no-group answer with other output)"
+is "capture: the no-group answer with other output is a fault" \
+	"$T/mixed/cap" ele-stats-dirs "fault the no-group answer with other output"
+expect "capture: no counter is asked for after a mixed answer" \
+	test -z "$(outcome "$T/mixed/cap" "$DEV/$NODE/ele_stats/timeout_count")"
 
 # --- refusals ------------------------------------------------------------------
 RC=0
