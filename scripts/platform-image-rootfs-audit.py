@@ -41,7 +41,7 @@ REPO_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
 # The development xkmsd profile (check h), debug image only: the recipe, the
 # configuration it installs, and its drop-in, which may set exactly
 # DEV_DROPIN_SETS (start xkmsd on that configuration) and nothing else.
-DEV_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd-dev_1.0.bb"
+DEV_RECIPE = "platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb"
 DEV_CONFIG = "etc/xkms/xkmsd-dev.yaml"
 DEV_DROPIN = "50-xkmsd-dev.conf"
 DEV_DROPIN_SETS = [("Service", "ExecStart", ""),
