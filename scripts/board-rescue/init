@@ -373,20 +373,30 @@ EOF
 	esac
 }
 
-# cmdline_word <key> <bare>: the one tokeniser of the command line. It reads
-# the first line of RESCUE_CMDLINE once and splits it on white space with
-# pathname expansion off, so a word holding *, ? or [ stays that word and no
-# file name of the working directory becomes one. It prints the first word
-# that is "<key>=<value>", or, when <bare> is 1, also a bare "<key>"; status
-# 1 when there is none. A missing or unreadable file has no word (the shell
-# says why on stderr, as read did before).
+# cmdline_read: reads RESCUE_CMDLINE once and keeps its first line in
+# cmdline_line, the line every later cmdline_word splits (no second read that
+# could differ). Status 1, with cmdline_line empty, when the file is missing,
+# is not a regular file, or cannot be read (cat says why on stderr): an
+# unreadable command line is no command line at all, and select_mode refuses
+# every command. An empty readable file is a command line without words.
+cmdline_read() {
+	cmdline_line=""
+	[ -f "$RESCUE_CMDLINE" ] || return 1
+	_cl=$(cat -- "$RESCUE_CMDLINE") || return 1
+	cmdline_line=${_cl%%"
+"*}
+}
+
+# cmdline_word <key> <bare>: the one tokeniser of the command line. It splits
+# cmdline_line on white space with pathname expansion off, so a word holding
+# *, ? or [ stays that word and no file name of the working directory becomes
+# one. It prints the first word that is "<key>=<value>", or, when <bare> is 1,
+# also a bare "<key>"; status 1 when there is none.
 cmdline_word() {
-	cl=""
-	read -r cl <"$RESCUE_CMDLINE"
 	case $- in *f*) _cf="" ;; *) _cf=1 ;; esac
 	set -f
 	# shellcheck disable=SC2086 # split into words on purpose, globbing off
-	set -- "$1" "$2" $cl
+	set -- "$1" "$2" $cmdline_line
 	[ -z "$_cf" ] || set +f
 	_ck=$1 _cb=$2
 	shift 2
@@ -460,13 +470,20 @@ rehearse_setup() {
 }
 
 # select_mode: sets RESCUE_MODE, RESCUE_DEV_DIR and RESCUE_SYS_DIR from the
-# command line. Without rescue.rehearse: emmc on /dev and /sys. With it: the
-# RAM devices of rehearse_setup, or, when the setup fails, mode "refused", in
-# which the handler refuses every command. The flag only takes capability
-# away: no value of it reaches the real eMMC.
+# command line, which it reads once (cmdline_read). A missing or unreadable
+# command line: mode "refused", in which the handler refuses every command
+# (the mode that writes the eMMC is never chosen from an unreadable input).
+# A readable one without rescue.rehearse: emmc on /dev and /sys. With it: the
+# RAM devices of rehearse_setup, or, when the setup fails, mode "refused". The
+# flag only takes capability away: no value of it reaches the real eMMC.
 select_mode() {
 	# The test switch never comes from the boot (boot_env removes it too).
 	unset RESCUE_TEST_HOST
+	RESCUE_MODE=refused RESCUE_DEV_DIR=/nonexistent RESCUE_SYS_DIR=/nonexistent
+	if ! cmdline_read; then
+		log "cmdline: cannot read $RESCUE_CMDLINE: every command is refused"
+		return 0
+	fi
 	RESCUE_MODE=emmc RESCUE_DEV_DIR=/dev RESCUE_SYS_DIR=/sys
 	cmdline_has rescue.rehearse || return 0
 	RESCUE_MODE=refused RESCUE_DEV_DIR=/nonexistent RESCUE_SYS_DIR=/nonexistent
