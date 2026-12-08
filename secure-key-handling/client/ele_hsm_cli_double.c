@@ -66,7 +66,7 @@ static int dbl_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *a
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del };
+const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, NULL, NULL };
 
 int ele_hsm_open(struct ele_hsm_ctx *c, uint32_t key_store_id, uint32_t *nonce)
 {

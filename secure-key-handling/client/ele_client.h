@@ -60,7 +60,14 @@ struct ele_ops {
 	int (*sign)(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len,
 		    uint8_t *sig, size_t *sig_len);
 	int (*del)(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ack);
+	/* Data storage (RM00284 Rev. 4.5 §3.8): data only, never a key. */
+	int (*data_store)(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
+			  struct ele_ack *ack);
+	int (*data_retrieve)(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len);
 };
+
+/* The largest data object put or get moves (bytes). */
+#define ELE_DATA_MAX 2048u
 
 struct ele_client {
 	const struct ele_ops *ops;

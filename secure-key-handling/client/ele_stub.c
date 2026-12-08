@@ -48,4 +48,4 @@ static int stub_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *
 	return 0;
 }
 
-const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del };
+const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del, NULL, NULL };
