@@ -9,15 +9,129 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/.." && pwd -P)
 check=$root/scripts/ahab/srk-hash-check.sh
 
-venv=$("$root/scripts/ahab/spsdk-venv.sh")
 umask 077
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-case "$(cd "$work" && pwd -P)/" in "$root"/*) echo "FAIL: work directory $work is inside the clone; set TMPDIR outside it" >&2; exit 1 ;; esac
-
 fails=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1" >&2; fails=$((fails + 1)); }
+
+# Fuse-script rule (plan 376 slice 4), checked statically before any venv or
+# key work: every nxpimage ahab export under scripts/ passes --no-fuse-scripts
+# and is followed by the .bcf check (the "left a fuse script" die) before the
+# next export; under test/ only the files in fuse_script_allow export without
+# the option, and each of them must still do so.
+fuse_script_allow=(test/srk_hash_check_test.sh test/ahab_policy_test.sh)
+# Scripts the matcher must find an export in: a matcher that finds none fails.
+fuse_script_known=(scripts/ahab/sign-test.sh scripts/ahab/boot-image.sh scripts/ahab/boot-image-sign.sh scripts/ahab/hsm-sign-test.sh)
+# fuse_script_rule <tree>: one line per breach of the rule in <tree> (the
+# clone or a scratch copy of it); returns 1 on any breach. An export is the
+# nxpimage command word followed by "ahab export" and an option, ")" or the
+# end of the line (continuation lines joined); comments and messages
+# ("nxpimage ahab export failed") are not exports.
+fuse_script_rule() {
+	local d=$1 re='nxpimage"?[[:space:]]+ahab[[:space:]]+export([[:space:]]+-|[[:space:]]*\)|[[:space:]]*$)'
+	local f rel n start line logical pending a seen=" " breaches=0
+	local -A allowed=() bare=()
+	for a in "${fuse_script_allow[@]}"; do allowed[$a]=1; done
+	while IFS= read -r f; do
+		rel=${f#"$d"/}
+		n=0 start=0 pending=0 logical=
+		while IFS= read -r line || [ -n "$line" ]; do
+			n=$((n + 1))
+			[ -n "$logical" ] || start=$n
+			if [[ $line == *\\ ]]; then
+				logical+="${line%\\} "
+				continue
+			fi
+			line=$logical$line logical=
+			[[ $line =~ ^[[:space:]]*# ]] && continue
+			if [[ $line =~ $re ]]; then
+				seen+="$rel "
+				if [[ $rel == scripts/* ]]; then
+					if [ "$pending" -ne 0 ]; then
+						echo "$rel:$pending: no .bcf check (\"left a fuse script\" die) before the next export"
+						breaches=$((breaches + 1))
+					fi
+					pending=$start
+				fi
+				if [[ $line != *--no-fuse-scripts* ]]; then
+					if [[ $rel == test/* ]] && [ -n "${allowed[$rel]:-}" ]; then
+						bare[$rel]=1
+					else
+						echo "$rel:$start: nxpimage ahab export without --no-fuse-scripts"
+						breaches=$((breaches + 1))
+					fi
+				fi
+			elif [[ $line == *"left a fuse script"* ]]; then
+				pending=0
+			fi
+		done <"$f"
+		if [ "$pending" -ne 0 ]; then
+			echo "$rel:$pending: no .bcf check (\"left a fuse script\" die) after the export"
+			breaches=$((breaches + 1))
+		fi
+	done < <(grep -rlE 'ahab[[:space:]]+export' "$d/scripts" "$d/test" 2>/dev/null || true)
+	for a in "${fuse_script_allow[@]}"; do
+		if [ -z "${bare[$a]:-}" ]; then
+			echo "$a: in fuse_script_allow, but no export there runs without --no-fuse-scripts: drop the entry"
+			breaches=$((breaches + 1))
+		fi
+	done
+	for a in "${fuse_script_known[@]}"; do
+		if [[ $seen != *" $a "* ]]; then
+			echo "$a: the matcher found no nxpimage ahab export"
+			breaches=$((breaches + 1))
+		fi
+	done
+	[ "$breaches" -eq 0 ]
+}
+st=$(mktemp -d)
+trap 'rm -rf "$st"' EXIT
+case "$(cd "$st" && pwd -P)/" in "$root"/*) echo "FAIL: scratch directory $st is inside the clone; set TMPDIR outside it" >&2; exit 1 ;; esac
+if out=$(fuse_script_rule "$root"); then ok "fuse-script rule holds"; else bad "fuse-script rule: $out"; fi
+# The rule must be able to fail: scratch copies of the export files, each with
+# one change, must break it with the named breach.
+(cd "$root" && grep -rlE 'ahab[[:space:]]+export' scripts test) | while IFS= read -r f; do
+	mkdir -p "$st/base/${f%/*}"
+	cp "$root/$f" "$st/base/$f"
+done
+if out=$(fuse_script_rule "$st/base"); then ok "fuse-script rule holds on the scratch copy"; else bad "fuse-script rule on the scratch copy: $out"; fi
+# fuse_script_mutant <name> <breach glob> <file> <from> <to>: <file> in a copy
+# of the scratch tree with <from> replaced by <to> (an empty <from>: a new file
+# holding <to>) must fail the rule with a breach matching <breach glob>.
+fuse_script_mutant() {
+	local name=$1 want=$2 file=$3 from=$4 to=$5 t=$st/$1 s out
+	cp -r "$st/base" "$t"
+	if [ -z "$from" ]; then
+		printf '%s\n' "$to" >"$t/$file"
+	else
+		s=$(<"$t/$file")
+		[[ $s == *"$from"* ]] || { bad "fuse-script mutant $name: '$from' not in $file"; return 0; }
+		printf '%s\n' "${s//"$from"/"$to"}" >"$t/$file"
+	fi
+	if out=$(fuse_script_rule "$t"); then
+		bad "fuse-script mutant $name: the rule passed it"
+	elif [[ $out != *$want* ]]; then
+		bad "fuse-script mutant $name: no breach matching '$want' in: $out"
+	else
+		ok "fuse-script rule fails on $name"
+	fi
+}
+fuse_script_mutant option-dropped "scripts/ahab/sign-test.sh:*: nxpimage ahab export without --no-fuse-scripts" \
+	scripts/ahab/sign-test.sh --no-fuse-scripts ""
+fuse_script_mutant bcf-check-dropped "scripts/ahab/boot-image.sh:*: no .bcf check" \
+	scripts/ahab/boot-image.sh "left a fuse script" "left a file"
+ex='ahab export'
+fuse_script_mutant third-test-file "test/zz_fuse_rule_test.sh:1: nxpimage ahab export without --no-fuse-scripts" \
+	test/zz_fuse_rule_test.sh "" "(cd \"\$d\" && \"\$venv/bin/nxpimage\" $ex -c c.yaml)"
+fuse_script_mutant allow-entry-unused "test/ahab_policy_test.sh: in fuse_script_allow*drop the entry" \
+	test/ahab_policy_test.sh "$ex -c c.yaml" "$ex --no-fuse-scripts -c c.yaml"
+rm -rf "$st"
+[ "$fails" -eq 0 ] || { echo "srk_hash_check_test: $fails FAILED (fuse-script rule)" >&2; exit 1; }
+
+venv=$("$root/scripts/ahab/spsdk-venv.sh")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+case "$(cd "$work" && pwd -P)/" in "$root"/*) echo "FAIL: work directory $work is inside the clone; set TMPDIR outside it" >&2; exit 1 ;; esac
 
 # Five test SRKs; srk4 is the odd one out.
 for i in 0 1 2 3 4; do
