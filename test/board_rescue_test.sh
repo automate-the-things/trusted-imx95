@@ -739,7 +739,7 @@ rehearsal_select_mode() {
 	# reaches the parse.
 	mkdir -p "$tmp/r-glob"
 	: >"$tmp/r-glob/rescue.rehearse" && : >"$tmp/r-glob/rescue.rehearse=x,1"
-	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.rehearse=* rescue.rehearse=3,1" 136192 "$tmp/r-glob-on")
+	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.reh[e]arse* rescue.rehearse=3,1" 136192 "$tmp/r-glob-on")
 	ok "rehearsal: glob words before rescue.rehearse=3,1 still select the rehearsal" test "$out" = "mode=rehearsal dev=$tmp/r-glob-on/dev sys=$tmp/r-glob-on/sys"
 	ok "rehearsal: glob words before rescue.rehearse=3,1 keep its sizes" test "$(wc -c <"$tmp/r-glob-on/dev/mmcblk0") $(wc -c <"$tmp/r-glob-on/dev/mmcblk0boot0")" = "3145728 1048576"
 	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.rehearse?" 99999999 "$tmp/r-glob-off")
@@ -756,6 +756,8 @@ rehearsal_select_mode() {
 	ok "rehearsal: the first of two rescue.rehearse= words is used (valid first)" test "$out" = "mode=rehearsal dev=$tmp/r-first-on/dev sys=$tmp/r-first-on/sys"
 	out=$(rsel "rescue.rehearse=x,1 rescue.rehearse=3,1" 136192 "$tmp/r-first-off")
 	ok "rehearsal: the first of two rescue.rehearse= words is used (bad first)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	out=$(RESCUE_CMDLINE=$tmp/r-no-cmdline RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>/dev/null)
+	ok "rehearsal: a missing command line is no rescue.rehearse (emmc)" test "$out" = "mode=emmc dev=/dev sys=/sys"
 	ok "rehearsal: no failed setup was silent" has "$(<"$tmp/rsel.err")" "rehearse: setup failed: every command is refused"
 }
 rehearsal_select_mode
