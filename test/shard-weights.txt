@@ -109,6 +109,7 @@
 2 test/platform_image_bootlog_check_test.sh
 4 test/platform_image_build_test.sh
 4 test/platform_image_case_switch_test.sh
+2 test/platform_image_secure_window_test.sh
 4 test/platform_image_collector_test.sh
 4 test/platform_image_docs_test.sh
 4 test/platform_image_ele_client_test.sh
