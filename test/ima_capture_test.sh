@@ -346,6 +346,16 @@ tmpfs $T/tmpfs tmpfs ro,relatime 0 0
 check "edited run: no exec tmpfs, exit nonzero" nonzero "no tmpfs permits exec"
 expect "edited run: no exec tmpfs, no path printed" bash -c '[[ $1 != *path=* ]]' _ "$OUT"
 expect "edited run: no exec tmpfs, nothing written" [ -z "$(ls -A "$T/tmpfs")$(ls -A "$T/noexec")" ]
+# /proc/mounts writes a space in a mount point as \040: such an entry is skipped.
+mkdir -p "$T/a b"
+run sh_step "tmpfs $T/a\\040b tmpfs rw,nosuid,nodev 0 0
+tmpfs $T/tmpfs tmpfs rw,nosuid,nodev 0 0"
+check "edited run: an escaped mount point is skipped, exit 0" 0 "path=$T/tmpfs/ima-edit." "status=0"
+expect "edited run: an escaped mount point untouched" [ -z "$(ls -A "$T/a b")" ]
+expect "edited run: the copy is removed after the escaped entry" [ -z "$(ls -A "$T/tmpfs")" ]
+run sh_step "tmpfs $T/a\\040b tmpfs rw,nosuid,nodev 0 0"
+check "edited run: only an escaped mount point, exit 3" 3 "no tmpfs permits exec"
+expect "edited run: only an escaped mount point, no path printed" bash -c '[[ $1 != *path=* ]]' _ "$OUT"
 
 # --- the make target ---
 run env -u MAKEFLAGS -u MAKELEVEL -u IMA_TARGET_HOST make -C "$ROOT" -s --no-print-directory ima-capture IMA_CAPTURE="$T/mk0"
