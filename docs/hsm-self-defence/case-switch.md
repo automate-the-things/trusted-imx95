@@ -193,6 +193,26 @@ the same file name: `pool` and `coverage` FAIL on the secure window
 records for every stock blob, open until row 377 slices 6 and 7b: the overlay adds no
 finding and removes none, and the gate passes on no device tree of this kernel yet.
 
+With the switch on, the image's `IMAGE_BOOT_FILES` is unchanged (parsed with
+`bitbake-getvar`): it names `Image`, `tee.bin` and the ten other device trees, not the
+new one. The new device tree is in the kernel's deploy output only and is not written
+to the boot partition; booting it means copying it to the boot medium by hand.
+
+**Switch off.** The production image was then built from the same tree with the
+variable removed, in the same build directory with the same sstate cache, download
+directory and `PLATFORM_IMAGE_REPRO_STAMP`. The build passed. Read out of its `.wic`
+without mounting (mtools), the boot partition holds 12 files: `Image`, `tee.bin` and
+the ten device trees of the table above other than the new one, each with the sha256
+the table gives; no case-switch device tree is in the boot partition or in the
+kernel's deploy output. The parsed metadata (`bitbake-getvar`, both build directories
+with the same configuration) agrees with main: with the switch off, only the kernel's
+`SRC_URI` differs, by `file://imx95-frdm-pro-case-switch.dtso`; `KERNEL_DEVICETREE`,
+the kernel's task list, `IMAGE_INSTALL` and `IMAGE_BOOT_FILES` are equal. With the
+switch on, `KERNEL_DEVICETREE` gains `freescale/imx95-19x19-frdm-pro-case-switch.dtb`
+and the task list gains `do_case_switch_dts`; nothing else of those differs. Main's
+image itself was not built for this check, so no file-by-file comparison of the two
+images is claimed.
+
 `test/platform_image_case_switch_test.sh` checks the append statically (the default off, the plain
 `SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, the overlay rule, no
 other file in the layer naming the overlay or the variable),
