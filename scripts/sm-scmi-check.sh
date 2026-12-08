@@ -25,8 +25,9 @@
 #
 # Fails closed: an unreadable header, config.mak or definition directory, no
 # M7 record, a permission line it cannot parse, an unknown field, an
-# identifier it cannot resolve to a number, or one defined twice with
-# different values. Host side only; no vendor text is committed.
+# identifier it cannot resolve to a number, one defined twice with
+# different values, or a protocol and identifier granted twice, by two fields
+# or by one. Host side only; no vendor text is committed.
 set -euo pipefail
 
 die() {
@@ -108,19 +109,32 @@ for f in "${files[@]}"; do
 done
 
 # resolve <name> <depth>: sets $val to the identifier's number and appends
-# the definitions used to $used.
-declare -A cache=()
+# the definitions used to $used, each at most once. The cache returns both
+# the number and the definitions it rests on, so a name resolved before
+# (for an earlier identifier, or twice within one) is cited again in full.
+declare -A cache=() rests=()
+
+# use <entries>: appends each " NAME=file:line" entry not yet in $used.
+use() {
+	local e es
+	read -r -a es <<<"$1"
+	for e in "${es[@]}"; do
+		[[ "$used " == *" $e "* ]] || used+=" $e"
+	done
+}
 val="" used=""
 resolve() {
-	local name=$1 depth=$2 rest out tok inner
+	local name=$1 depth=$2 rest out tok inner mine e es
 	[ "$depth" -lt 32 ] || die "cannot resolve $name: definitions nest too deep"
 	if [ -n "${cache[$name]+x}" ]; then
 		val=${cache[$name]}
+		use "${rests[$name]}"
 		return
 	fi
 	[ -z "${twice[$name]+x}" ] || die "$name is defined twice with different values: ${twice[$name]}"
 	[ -n "${def[$name]+x}" ] || die "cannot resolve $name: no #define of it in the definition files"
-	used+=" $name=${src[$name]}"
+	mine=" $name=${src[$name]}"
+	use "$mine"
 	rest=${def[$name]} out=""
 	while [ -n "$rest" ]; do
 		if [[ $rest =~ ^[[:space:]]+(.*)$ ]]; then
@@ -134,6 +148,10 @@ resolve() {
 			resolve "$tok" $((depth + 1))
 			inner=$val
 			out+="($inner)"
+			read -r -a es <<<"${rests[$tok]}"
+			for e in "${es[@]}"; do
+				[[ "$mine " == *" $e "* ]] || mine+=" $e"
+			done
 		elif [[ $rest =~ ^([-+*/%()<>|&~^])(.*)$ ]]; then
 			out+=${BASH_REMATCH[1]}
 			rest=${BASH_REMATCH[2]}
@@ -144,6 +162,7 @@ resolve() {
 	[ -n "$out" ] || die "cannot resolve $name: empty definition at ${src[$name]}"
 	val=$((out)) || die "cannot resolve $name: bad expression at ${src[$name]}"
 	cache[$name]=$val
+	rests[$name]=$mine
 }
 
 # The M7 agent's record: after its "SCMI AGENT0 Config (M7)" banner, from
@@ -155,6 +174,7 @@ re_perm='^[[:space:]]*\.([A-Za-z]+Perms)(\[([A-Za-z0-9_]+)\])?[[:space:]]*=[[:sp
 re_name='^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"M7"'
 state=0 banners=0 named=0
 lines=() sources=()
+declare -A granted=()
 while IFS= read -r l || [ -n "$l" ]; do
 	if [[ $l =~ $re_banner ]]; then
 		banners=$((banners + 1))
@@ -173,6 +193,12 @@ while IFS= read -r l || [ -n "$l" ]; do
 			field=${BASH_REMATCH[1]} id=${BASH_REMATCH[3]} perm=${BASH_REMATCH[4]}
 			[ -n "${proto[$field]+x}" ] || die "unknown permission field $field in the M7 record"
 			[ "$perm" != NONE ] || continue
+			# m7-scmi.txt has one line per protocol and identifier: a
+			# second grant of one key, by another field of the protocol
+			# or by the same field, would pass against that one line.
+			gkey="${proto[$field]} ${id:--}"
+			[ -z "${granted[$gkey]+x}" ] || die "the M7 record grants $gkey twice (${granted[$gkey]} and $field); m7-scmi.txt has one line per protocol and identifier"
+			granted[$gkey]=$field
 			if [ -z "$id" ]; then
 				lines+=("${proto[$field]} - - $perm")
 				sources+=("${proto[$field]} -")

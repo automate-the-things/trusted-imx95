@@ -18,6 +18,9 @@ policy, it takes the recommendation of the owner question it cites or the recipe
 the production audit FAILs on setuid files only: seven mode-4755 files, the
 same in both builds
 ([real-build-checks.md](real-build-checks.md#checks-on-each-build), finding 1).
+The image recipe now clears the bits of all seven
+([the allow-list](#the-setuid-and-setgid-allow-list)); no image built since
+has been audited.
 Its fixture tests are `test/platform_image_rootfs_audit_test.sh`.
 
 ## Running it
@@ -63,7 +66,7 @@ characters escaped; file contents are never printed.
 | d. `private-keys` | a text file (no NUL byte in its first 8 KiB) has a PEM private-key header, or an OpenSSH one, at the start of a line in its first 8 KiB; the path is printed, never the contents | docs/SPEC.md secure-key-handling row: keys live in the enclave |
 | e. `world-writable` | a regular file is world-writable, or a directory is world-writable without the sticky bit | owner question 146 (read-only root); a writable file or directory lets any process replace what another runs |
 | f. `ownership` | a member's uid has no `/etc/passwd` entry or its gid no `/etc/group` entry, or either file is missing | the accounts the image defines (base-passwd, the `useradd` lines in xkmsd_git.bb) |
-| g. `sshd` | an OpenSSH `sshd` is present and its effective global configuration leaves `PasswordAuthentication`, or `KbdInteractiveAuthentication` with `UsePAM`, at anything but `no`, or has `PermitRootLogin yes` with either; a value `sshd` does not support, a line or file `sshd` would refuse, an included file that was not read, or a `Match` block that sets a password option to anything but `no`; its presence and settings are INFO | trusted-imx95-image.bb installs no ssh server |
+| g. `sshd` | in the production profile, an OpenSSH `sshd` is present at all. In either profile, an OpenSSH `sshd` is present and the effective global configuration of `/etc/ssh/sshd_config`, or of `/etc/ssh/sshd_config_readonly` when the archive holds it (the file `sshd` reads on a read-only root), leaves `PasswordAuthentication`, or `KbdInteractiveAuthentication` with `UsePAM`, at anything but `no`, or has `PermitRootLogin yes` with either; a value `sshd` does not support, a line or file `sshd` would refuse, an included file that was not read, or a `Match` block that sets a password option to anything but `no`; in the debug profile its presence and settings are INFO | trusted-imx95-image.bb installs no ssh server; trusted-imx95-image-debug.bb installs a key-only one (build.md, "Reaching the debug image") |
 | h. `units` | the image does not match `SYSTEMD_AUTO_ENABLE` in `xkmsd_git.bb`: with `"disable"`, `xkmsd.service` is enabled (a link under `*.wants/`, `*.requires/` or `*.upholds/` in any unit directory, `/etc`, `/run` and `/usr/lib` included, either directory followed when it is a link, whose name, or a name it links through, is one of the unit's names, an alias among them; a link to `/dev/null` enables nothing), or may be started or enabled otherwise: another unit file or drop-in names it in `[Unit]` `Wants=`, `Requires=`, `BindsTo=`, `Upholds=`, `OnFailure=` or `OnSuccess=`, `[Socket]` `Service=`, `[Path]` or `[Timer]` `Unit=`, or `[Install]` `Also=` (systemd.unit(5) name specifiers `%n`, `%N`, `%p`, `%P`, `%i`, `%I`, `%j`, `%J`, `%f` and `%%` expanded in the unit that holds the line: a unit file under the name it is listed as and the name of the file it links to, a drop-in under the unit of its directory; a word with any other specifier, or a name specifier whose unit is not known (a template's instance, a type-wide or dash-prefix drop-in), fails closed as unknown when some expansion could make it one of the unit's names), a `.socket`, `.path` or `.timer` unit has its name, a unit file that was not read, or systemd's first-boot preset (`*.preset` in `/etc`, `/run`, `/usr/local/lib` and `/usr/lib` `systemd/system-preset/`, the first matching line deciding) enables it, no rule matching included; with `"enable"`, it is not; `xkmsd.service` is masked; no `xkmsd.service` unit file; with `--repo`, the effective unit (the first one found in systemd's unit search path, `/etc/systemd/system` before `/run/systemd/system` before `/usr/lib/systemd/system`) differs from `platform-image/recipes-security/xkmsd/files/xkmsd.service`. Drop-ins are collected as systemd collects them, from `xkmsd.service.d/` (and the `.d/` of every name the unit has: an alias link to it in a unit directory, the name its unit file links to, and their dash prefixes) in every unit directory, then the shared `service.d/` in every unit directory; a same-named file in an earlier directory hides a later one, so a name-specific drop-in hides a shared one of its name wherever each lies, and a `/dev/null` link or an empty file masks it; between two names of the unit systemd's order is not fixed, so same-named drop-ins under each are all checked; a drop-in that sets anything but `[Unit]` `Description=` or `Documentation=`, or `[Service]` `TimeoutSec=`, `TimeoutStartSec=`, `TimeoutStopSec=`, `TimeoutAbortSec=`, `TimeoutStopFailureMode=` or `RestartSec=` fails, and so does one systemd could not parse; the allowed ones are INFO. The recipe is read from `--repo`, or from the checkout holding the script; a missing recipe or a value other than `enable`/`disable` exits 2. Every enabled unit is INFO | docs/SPEC.md `platform-image` (the board runs xkmsd); xkmsd_git.bb (`SYSTEMD_AUTO_ENABLE`); owner question 147 (the sandbox the unit carries) |
 | i. `xkmsd-perms` | `/usr/bin/xkmsd` or `/etc/xkms` is missing, or it, anything under `/etc/xkms`, the archive root, a directory on the way to any of them, or a symbolic link they are reached through or its target (followed inside the archive, relative and absolute, chains included; a directory a link points to is checked with everything under it) is owned by a uid other than 0, group-writable or world-writable; a link whose target is not in the archive, a link loop (more than 40 links) or an archive without a root entry fails | xkmsd_git.bb `do_install` (0755 binary, `/etc/xkms` 0750 root:xkmsd, `xkmsd.yaml` 0640) |
 
@@ -92,10 +95,41 @@ password option in one must be `no`.
 Empty. Booting the production image (systemd from `packagegroup-core-boot`,
 xkmsd, tee-supplicant) needs no setuid or setgid program, and xkmsd's unit
 sets `NoNewPrivileges=yes` and `RestrictSUIDSGID=yes`, so no such program could
-raise xkmsd's privileges. A real build may carry some (a `busybox.suid`, the
-D-Bus launch helper, `unix_chkpwd`); each one then FAILs until the owner
-decides (#14), and an entry goes into `SETUID_ALLOW` in the script with its
-reason.
+raise xkmsd's privileges. The image has no interactive login for any user but
+root, and root needs no setuid bit.
+
+The rule (owner decision 1873, queue item 463): a setuid or setgid file the boot does not
+need leaves the image; the rest is allowed one by one in `SETUID_ALLOW`, each
+with its reason. The two real builds carried seven such files
+([real-build-checks.md](real-build-checks.md#findings), finding 1). The boot
+needs none of them, so `trusted-imx95-image.bb` clears the setuid and setgid
+bits of each in a rootfs post-process step, `trusted_imx95_clear_suid`, run
+after every package is installed. The packages stay: other files of theirs are
+in use (BusyBox, `mount`, D-Bus), and only the privilege goes. The step fails
+the build when a listed path is missing, is not a regular file, or keeps a
+bit, so a package change cannot take a path off the list unnoticed.
+`trusted-imx95-image-debug.bb` requires `trusted-imx95-image.bb`, so the same
+step runs on the debug image, which carried the same seven files. A second
+post-process step after it, `trusted_imx95_no_suid`, fails the build of either
+image on any file other than a directory in the rootfs that still has the
+setuid or setgid bit, and names each such file.
+
+| Path | Decision | Reason | Source |
+|---|---|---|---|
+| `/usr/bin/busybox.suid` | bits cleared | holds BusyBox's setuid applets (`su`, `passwd` and the like), which serve a non-root user; the image has none that logs in, and the boot runs no applet of it | owner decision 1873, queue item 463 |
+| `/usr/bin/mount.util-linux` | bits cleared | the setuid bit lets a non-root user mount an fstab entry marked `user`; systemd mounts every file system of the boot as root | owner decision 1873, queue item 463 |
+| `/usr/bin/umount.util-linux` | bits cleared | the same, for unmounting; systemd unmounts as root | owner decision 1873, queue item 463 |
+| `/usr/bin/newgrp.shadow` | bits cleared | changes a login session's group; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/bin/su.shadow` | bits cleared | switches user from a non-root login; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/libexec/dbus-daemon-launch-helper` (group 999) | bits cleared | lets the system bus start, as root, a bus-activated service whose activation file names no systemd unit (`SystemdService=`); the boot starts its services (tee-supplicant, xkmsd) through systemd, not through the bus. A service activated through the helper fails to start instead, which a boot log of this image would show | owner decision 1873, queue item 463 |
+| `/usr/sbin/unix_chkpwd` | bits cleared | lets a non-root program check its user's password against `/etc/shadow` through PAM; root reads `/etc/shadow` itself, and no non-root program of the boot checks a password | owner decision 1873, queue item 463 |
+
+A setuid or setgid file a later build adds FAILs check a until it is removed or
+given an entry with its reason. The recipe step is tested in
+`test/platform_image_test.sh`, and the seven files as the step leaves them, and
+each with its bit, in `test/platform_image_rootfs_audit_test.sh`. The audit of
+a rebuilt image is a build-host step:
+`make platform-image-audit OUT=<output directory>`.
 
 ## xkmsd installed but not enabled, on purpose
 

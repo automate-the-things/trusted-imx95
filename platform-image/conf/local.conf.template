@@ -14,3 +14,10 @@ PACKAGE_CLASSES = "package_ipk"
 # is "reefs" (the NV in the REE file system, development boards, the default) or
 # "rpmb" (the eMMC RPMB, production builds). It is not set here, so the default
 # applies; a production build sets it to "rpmb". The debug image refuses "rpmb".
+
+# Debug image only (docs/platform-image/build.md, "Reaching the debug image"):
+# the absolute path of an OpenSSH public key file outside this repository,
+# installed as root's authorized_keys. The debug image's ssh server is
+# key-only. Unset, a build of the debug image stops naming this variable; the
+# production image has no ssh server and does not read it. Never commit a key.
+#TRUSTED_IMX95_DEBUG_SSH_PUBKEY = "/absolute/path/outside/the/tree/debug-key.pub"
