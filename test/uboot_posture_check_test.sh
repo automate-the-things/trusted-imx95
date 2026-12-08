@@ -703,4 +703,36 @@ run python3 "$CHK" --strict --env "$T/altboot.env" "$T/altboot.config"
 check "env: altbootcmd runs in place of bootcmd past the boot limit, OPEN" 1 \
 	"OPEN env:bootcmd-order got=go-first(altbootcmd)"
 
+# The docstring names the owner questions the script leaves open, by number in
+# docs/owner-questions.md (70: a stored environment, 71: a prompt on a closed
+# device, as docs/boot-container/uboot-posture.md cites them); the survey the
+# questions came from is no longer in the public tree, so nothing cites it.
+OQ="$ROOT/docs/owner-questions.md"
+if grep -qi 'survey' "$CHK"; then
+	fail "script: cites no survey" "$(grep -ni 'survey' "$CHK")"
+else
+	pass "script: cites no survey"
+fi
+DOC=$(python3 -c 'import ast, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    d = ast.get_docstring(ast.parse(f.read())) or ""
+print(" ".join(d.split()))' "$CHK")
+for want in "docs/owner-questions.md" \
+	"decides neither owner question 70 nor 71 (docs/owner-questions.md)"; do
+	case "$DOC" in
+	*"$want"*) pass "docstring: names $want" ;;
+	*) fail "docstring: names $want" "docstring lacks: $want" ;;
+	esac
+done
+if grep -q '^70\. \*\*Is there a stored U-Boot environment on a closed device?\*\*' "$OQ"; then
+	pass "owner-questions.md: 70 is the stored U-Boot environment"
+else
+	fail "owner-questions.md: 70 is the stored U-Boot environment" "no entry '70. **Is there a stored U-Boot environment...' in $OQ"
+fi
+if grep -q '^71\. \*\*Is there a U-Boot prompt on a closed device?\*\*' "$OQ"; then
+	pass "owner-questions.md: 71 is the U-Boot prompt"
+else
+	fail "owner-questions.md: 71 is the U-Boot prompt" "no entry '71. **Is there a U-Boot prompt...' in $OQ"
+fi
+
 finish

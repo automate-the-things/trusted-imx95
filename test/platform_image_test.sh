@@ -302,6 +302,129 @@ neg() {
 	"$@" && r=1
 	expect "negative: $d" test "$r" -eq 0
 }
+
+# Finding 1 of docs/platform-image/real-build-checks.md (owner decision 1873, queue item 463): the
+# production recipe clears the setuid and setgid bits of the seven files a real build carries
+# in a rootfs post-process step, which fails the build when a listed path is missing or keeps
+# a bit; the audit's allow-list stays empty. suid_cleared RECIPE: the step is hooked, defined
+# with chmod ug-s and bbfatal, and the list holds exactly the seven paths.
+suid_paths='/usr/bin/busybox.suid /usr/bin/mount.util-linux /usr/bin/umount.util-linux /usr/bin/newgrp.shadow /usr/bin/su.shadow /usr/libexec/dbus-daemon-launch-helper /usr/sbin/unix_chkpwd'
+suid_cleared() {
+	local l t p hook=0 fn=0 inlist=0 n=0 chm=0 fatal=0 want
+	local -A listed=()
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '#'*) continue ;; esac
+		[[ $l =~ ^ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*\"[[:space:]]*trusted_imx95_clear_suid[[:space:]]*\"[[:space:]]*$ ]] && hook=1
+		[[ $l =~ ^trusted_imx95_clear_suid\(\)[[:space:]]*\{ ]] && fn=1
+		[[ $l =~ chmod[[:space:]]+ug-s[[:space:]] ]] && chm=1
+		[[ $l =~ bbfatal ]] && fatal=$((fatal + 1))
+		if [[ $l =~ ^TRUSTED_IMX95_SUID_CLEAR[[:space:]]*=[[:space:]]*\"\\$ ]]; then
+			inlist=1
+			continue
+		fi
+		[ "$inlist" -eq 1 ] || continue
+		t=${l%\\}
+		t=${t//[[:space:]]/}
+		if [ "$t" = '"' ]; then
+			inlist=0
+			continue
+		fi
+		listed[$t]=1
+		n=$((n + 1))
+	done <"$1"
+	[ "$hook" -eq 1 ] && [ "$fn" -eq 1 ] && [ "$chm" -eq 1 ] && [ "$fatal" -ge 2 ] || return 1
+	want=0
+	for p in $suid_paths; do
+		[ -n "${listed[$p]:-}" ] || return 1
+		want=$((want + 1))
+	done
+	[ "$n" -eq "$want" ]
+}
+expect "the production recipe clears the setuid and setgid bits of the seven files of finding 1" suid_cleared "$img"
+expect "the debug image requires the production recipe, so the same step runs there" noncomment "$dbg" 'require trusted-imx95-image\.bb'
+sed '/^ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"/d' "$img" >"$nt/img.nohook"
+neg "a recipe without the post-process step is caught" suid_cleared "$nt/img.nohook"
+sed '/^    \/usr\/bin\/su\.shadow \\$/d' "$img" >"$nt/img.nosu"
+neg "a recipe whose list leaves out su.shadow is caught" suid_cleared "$nt/img.nosu"
+sed 's/chmod ug-s/chmod u-s/' "$img" >"$nt/img.ukeepsg"
+neg "a recipe that clears only the setuid bit is caught" suid_cleared "$nt/img.ukeepsg"
+
+# The image build fails on any setuid or setgid file left in the rootfs, not
+# only on the seven listed paths. suid_none RECIPE: trusted_imx95_no_suid() is
+# defined, finds every non-directory with the setuid or the setgid bit and calls
+# bbfatal, and its post-process line comes after the clear step's line.
+suid_none() {
+	local l n=0 infn=0 fn=0 findok=0 fatal=0 clear=0 hook=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		n=$((n + 1))
+		case $l in '#'*) continue ;; esac
+		if [[ $l =~ ^trusted_imx95_no_suid\(\)[[:space:]]*\{ ]]; then
+			fn=1
+			infn=1
+			continue
+		fi
+		if [ "$infn" -eq 1 ]; then
+			if [ "$l" = '}' ]; then
+				infn=0
+				continue
+			fi
+			# shellcheck disable=SC2016 # the recipe's text, not an expansion
+			[[ $l == *'find "${IMAGE_ROOTFS}" -xdev ! -type d \( -perm -4000 -o -perm -2000 \)'* ]] && findok=1
+			[[ $l =~ bbfatal ]] && fatal=1
+		fi
+		[[ $l =~ ^ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*\"[[:space:]]*trusted_imx95_clear_suid[[:space:]]*\"[[:space:]]*$ ]] && clear=$n
+		[[ $l =~ ^ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*\"[[:space:]]*trusted_imx95_no_suid[[:space:]]*\"[[:space:]]*$ ]] && hook=$n
+	done <"$1"
+	[ "$fn" -eq 1 ] && [ "$findok" -eq 1 ] && [ "$fatal" -eq 1 ] && [ "$clear" -gt 0 ] && [ "$hook" -gt "$clear" ]
+}
+expect "the production recipe fails the build on any setuid or setgid file in the rootfs" suid_none "$img"
+sed '/^ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_no_suid"/d' "$img" >"$nt/img.nonone"
+neg "a recipe without the no-setuid post-process step is caught" suid_none "$nt/img.nonone"
+while IFS= read -r l || [ -n "$l" ]; do
+	case $l in
+	'ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_no_suid"') continue ;;
+	'ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"') printf '%s\n' 'ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_no_suid"' ;;
+	esac
+	printf '%s\n' "$l"
+done <"$img" >"$nt/img.noneearly"
+neg "a recipe that runs the no-setuid step before the clear step is caught" suid_none "$nt/img.noneearly"
+sed 's/ -o -perm -2000//' "$img" >"$nt/img.nonesg"
+neg "a recipe whose no-setuid step misses setgid files is caught" suid_none "$nt/img.nonesg"
+
+# The step itself, run on fixture rootfs trees with a bbfatal stub, as bitbake
+# runs it (set -e). nosuid_check DIR pass|fail [PATH]: fail also needs PATH,
+# relative to the rootfs, in the message.
+nosuid_fn=$(sed -n '/^trusted_imx95_no_suid() {$/,/^}$/p' "$img")
+expect "the no-setuid step's function body is found in the recipe" test -n "$nosuid_fn"
+nosuid_check() {
+	local out rc=0
+	out=$(IMAGE_ROOTFS=$1 bash -c 'set -e
+bbfatal() { printf "%s\n" "$*"; exit 1; }
+'"$nosuid_fn"'
+trusted_imx95_no_suid' 2>&1) || rc=$?
+	if [ "$2" = pass ]; then
+		[ "$rc" -eq 0 ]
+	else
+		[ "$rc" -ne 0 ] && [[ $out == *" $3"* ]] && [[ $out != *"$1"* ]] && [[ $out == *trusted_imx95_no_suid* ]]
+	fi
+}
+for d in clean suid sgid sgdir; do
+	mkdir -p "$nt/rfs-$d/usr/bin" "$nt/rfs-$d/var/mail"
+	printf 'x\n' >"$nt/rfs-$d/usr/bin/tool"
+	chmod 755 "$nt/rfs-$d/usr/bin/tool"
+done
+printf 'x\n' >"$nt/rfs-suid/usr/bin/extra-su"
+chmod 755 "$nt/rfs-suid/usr/bin/extra-su"
+chmod u+s "$nt/rfs-suid/usr/bin/extra-su"
+printf 'x\n' >"$nt/rfs-sgid/usr/bin/extra-sg"
+chmod 755 "$nt/rfs-sgid/usr/bin/extra-sg"
+chmod g+s "$nt/rfs-sgid/usr/bin/extra-sg"
+chmod g+s "$nt/rfs-sgdir/var/mail"
+expect "the fixture files carry their setuid and setgid bits" test -u "$nt/rfs-suid/usr/bin/extra-su" -a -g "$nt/rfs-sgid/usr/bin/extra-sg" -a -g "$nt/rfs-sgdir/var/mail"
+expect "a rootfs with no setuid or setgid file passes the no-setuid step" nosuid_check "$nt/rfs-clean" pass
+expect "a setuid file fails the no-setuid step, which names it" nosuid_check "$nt/rfs-suid" fail /usr/bin/extra-su
+expect "a setgid file fails the no-setuid step, which names it" nosuid_check "$nt/rfs-sgid" fail /usr/bin/extra-sg
+expect "a setgid directory alone passes the no-setuid step" nosuid_check "$nt/rfs-sgdir" pass
 export LC_ALL=C
 expect "local.conf.template MACHINE is the lock's machine" check_local "$localt" "$ROOT/platform-image/conf/distro"
 sed 's/^MACHINE = .*/MACHINE = "other-machine"/' "$localt" >"$nt/local.machine"
