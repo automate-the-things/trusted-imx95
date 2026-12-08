@@ -63,6 +63,7 @@ for c in tpm2_evictcontrol tpm2_nvdefine tpm2_nvwrite tpm2_nvundefine tpm2_nvrea
 	tpm2_clear tpm2_clearcontrol tpm2_changeauth tpm2_createprimary tpm2_create tpm2_load \
 	tpm2_startup tpm2_shutdown tpm2_selftest tpm2_getcap tpm2_flushcontext tpm2_pcrread \
 	tpm2_pcrextend tpm2_pcrreset tpm2_quote tpm2_dictionarylockout tpm2_hierarchycontrol; do
+	# shellcheck disable=SC2016 # the trap's body is literal text
 	printf '%s\n' '#!/bin/sh' 'echo "${0##*/} $*" >>"$FAKE_CALLS"' 'exit 1' >"$BIN/$c"
 done
 chmod +x "$BIN"/*
