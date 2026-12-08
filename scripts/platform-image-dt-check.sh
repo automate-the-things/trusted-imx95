@@ -8,6 +8,15 @@
 # FAIL is the gate's FAIL and a checker's exit 2 is the gate's exit 2. Every
 # checker runs on every file even after a failure, so the summary names all.
 #
+# Named open findings (plan 377 slice 7b): each node path in the list file
+# platform-image/dt-open-findings.txt (PLATFORM_IMAGE_DT_OPEN_FINDINGS
+# overrides the path) goes to every dma-posture-check.py --dtb run as
+# --open-function, which prints exactly that PCI function's dt-master lines
+# as "INFO open" in place of FAIL and fails a blob in which the path names no
+# node. One finding per line: an absolute node path, whitespace, its reason;
+# "#" lines and blank lines are ignored. A line with no reason or a malformed
+# path, or a list that cannot be read, is exit 2. No other rule changes.
+#
 # Usage:
 #   platform-image-dt-check.sh [--kconfig FILE] DEPLOY_DIR
 #   platform-image-dt-check.sh --kconfig-only FILE
@@ -30,7 +39,14 @@ usage: platform-image-dt-check.sh [--kconfig FILE] DEPLOY_DIR
 Runs dtb-secure-window-check.py --require-coverage and dma-posture-check.py on
 every *.dtb at the top of DEPLOY_DIR, and dma-posture-check.py --kconfig on
 FILE. Exit 0 pass, 1 fail (or no *.dtb), 2 usage error or unreadable input.
+The named open findings come from platform-image/dt-open-findings.txt, or
+from the file PLATFORM_IMAGE_DT_OPEN_FINDINGS names.
 EOF
+}
+
+die_input() {
+	echo "platform-image-dt-check: $1" >&2
+	exit 2
 }
 
 die_usage() {
@@ -102,8 +118,29 @@ run_checker() {
 	esac
 }
 
+# read_open_findings <file>: fills open_args with one --open-function per
+# finding and prints one INFO line each; exit 2 on a malformed list.
+open_args=()
+read_open_findings() {
+	local list=$1 n=0 line trimmed path reason
+	[ -f "$list" ] && [ -r "$list" ] || die_input "open-findings list $list: not a readable file"
+	while IFS= read -r line || [ -n "$line" ]; do
+		n=$((n + 1))
+		trimmed=${line#"${line%%[![:space:]]*}"}
+		case "$trimmed" in "" | "#"*) continue ;; esac
+		read -r path reason <<<"$trimmed"
+		case "$path" in
+		/ | */ | *//* | [!/]*) die_input "$list:$n: $path is not an absolute device tree node path" ;;
+		esac
+		[ -n "$reason" ] || die_input "$list:$n: $path has no reason"
+		open_args+=(--open-function "$path")
+		echo "INFO open-finding: $path: $reason"
+	done <"$list" || die_input "open-findings list $list: read error"
+}
+
 ndtb=0
 if [ "$kconfig_only" = 0 ]; then
+	read_open_findings "${PLATFORM_IMAGE_DT_OPEN_FINDINGS:-$ROOT/platform-image/dt-open-findings.txt}"
 	# nullglob: no match yields no word, so every word is a matched entry;
 	# a dangling symlink matches and goes to the checkers like any blob, which
 	# report it as an input they cannot read (exit 2).
@@ -114,7 +151,7 @@ if [ "$kconfig_only" = 0 ]; then
 	for blob in "${blobs[@]}"; do
 		ndtb=$((ndtb + 1))
 		run_checker "$blob dtb-secure-window" python3 "$WINDOW_CHK" --dtb "$blob" --require-coverage
-		run_checker "$blob dma-posture" python3 "$DMA_CHK" --dtb "$blob"
+		run_checker "$blob dma-posture" python3 "$DMA_CHK" --dtb "$blob" ${open_args[@]+"${open_args[@]}"}
 	done
 	if [ "$ndtb" -eq 0 ]; then
 		echo "FAIL gate: no *.dtb in $deploy"
