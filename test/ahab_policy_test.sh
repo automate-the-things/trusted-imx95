@@ -387,8 +387,10 @@ mkbin_export() {
 	} >"$pki/$name.d/c.yaml"
 	# --no-fuse-scripts: the export writes no hash file and no .bcf fuse script;
 	# mkbin reads the SRK table hash from nxpimage ahab verify of the binary.
-	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$name.log" 2>&1 &&
-		"$venv/bin/nxpimage" ahab verify -f mimx9596 -b "$pki/$name.d/$name.bin" >"$pki/$name.verify" 2>&1
+	# verify exits non-zero on images built to fail (oem-none: an unsigned
+	# container); its exit code is not the check, the 16-word SRKH group is.
+	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$name.log" 2>&1 || return
+	"$venv/bin/nxpimage" ahab verify -f mimx9596 -b "$pki/$name.d/$name.bin" >"$pki/$name.verify" 2>&1 || true
 }
 # srkh_from_verify <nxpimage ahab verify output>: the first SRKH fuse group
 # (the first OEM container's SRK table hash) as the hex string the export's
