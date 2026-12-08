@@ -756,8 +756,24 @@ rehearsal_select_mode() {
 	ok "rehearsal: the first of two rescue.rehearse= words is used (valid first)" test "$out" = "mode=rehearsal dev=$tmp/r-first-on/dev sys=$tmp/r-first-on/sys"
 	out=$(rsel "rescue.rehearse=x,1 rescue.rehearse=3,1" 136192 "$tmp/r-first-off")
 	ok "rehearsal: the first of two rescue.rehearse= words is used (bad first)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
-	out=$(RESCUE_CMDLINE=$tmp/r-no-cmdline RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>/dev/null)
-	ok "rehearsal: a missing command line is no rescue.rehearse (emmc)" test "$out" = "mode=emmc dev=/dev sys=/sys"
+	# A missing or unreadable command line is no command line: every command
+	# is refused, never the eMMC mode. An empty readable one has no words.
+	mkdir -p "$tmp/r-cl-dir"
+	if [ "$(id -u)" != 0 ]; then
+		printf 'console=ttyLP0,115200\n' >"$tmp/r-cl-000" && chmod 000 "$tmp/r-cl-000"
+		v=$tmp/r-cl-000
+	else
+		v=$tmp/r-cl-dir
+	fi
+	for v in "$tmp/r-no-cmdline" "$tmp/r-cl-dir" "$v"; do
+		out=$(RESCUE_CMDLINE=$v RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>>"$tmp/rsel.err")
+		ok "rehearsal: the unreadable command line ${v##*/} leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+		ok "rehearsal: the unreadable command line ${v##*/} was not silent" has "$(<"$tmp/rsel.err")" "cmdline: cannot read $v: every command is refused"
+	done
+	ok "rehearsal: an unreadable command line makes no RAM device" test ! -e "$tmp/r-no-cl"
+	: >"$tmp/r-cl-empty"
+	out=$(RESCUE_CMDLINE=$tmp/r-cl-empty RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>/dev/null)
+	ok "rehearsal: an empty readable command line has no rescue.rehearse (emmc)" test "$out" = "mode=emmc dev=/dev sys=/sys"
 	ok "rehearsal: no failed setup was silent" has "$(<"$tmp/rsel.err")" "rehearse: setup failed: every command is refused"
 }
 rehearsal_select_mode
@@ -829,6 +845,33 @@ rehearsal_listener_needs_token() {
 	ok "rehearsal: the stand-in real devices are untouched" test "$(devsums "$dev")" = "$before"
 }
 rehearsal_listener_needs_token
+
+# An unreadable command line end to end: the mode select_mode gives for it,
+# exported as main does, makes the real handler refuse a write and a hash.
+rehearsal_unreadable_cmdline_refuses() {
+	local out m d s pid p
+	out=$(RESCUE_CMDLINE=$tmp/r-no-cmdline RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>/dev/null)
+	read -r m d s <<<"$out"
+	rm -f "$tmp/uport"
+	RESCUE_MODE=${m#mode=} RESCUE_DEV_DIR=${d#dev=} RESCUE_SYS_DIR=${s#sys=} RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
+		RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
+	pid=$!
+	if ! p=$(wait_portfile "$tmp/uport"); then
+		kill "$pid" 2>/dev/null
+		fail "unreadable command line: the listener did not start"
+		return
+	fi
+	out=$(rqp "$p" "write mmcblk0 $size0 $(sha "$dump0")" "$dump0")
+	ok "unreadable command line: a write is refused" test "$out" = "ERR refused: no usable mode"
+	out=$(rqp "$p" "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
+	ok "unreadable command line: a write with the rehearsal token is refused" test "$out" = "ERR refused: no usable mode"
+	out=$(rqp "$p" "hash mmcblk0 100000")
+	ok "unreadable command line: a hash is refused" test "$out" = "ERR refused: no usable mode"
+	kill "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	ok "unreadable command line: the handler logged the refusal" has "$(<"$tmp/ulistener.err")" "no usable mode (RESCUE_MODE refused): refused"
+}
+rehearsal_unreadable_cmdline_refuses
 
 # A rehearsal reboots like an eMMC system: only the test switch
 # (RESCUE_TEST_HOST, which this harness exports) skips the reboot, never the
