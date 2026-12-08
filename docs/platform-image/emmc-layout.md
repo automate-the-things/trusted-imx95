@@ -95,7 +95,7 @@ builds, with `--uboot-size 3197992`, it PASSes and reports the four GPT entries 
 
 ## Open questions
 
-These are the owner's to answer, as questions 1, 3 and 10 of [the row's plan](../plans/204.md#owner-questions).
+These are the owner's to answer. They are questions 1, 3 and 10 of [the row's plan](../plans/204.md#owner-questions).
 
 1. The production boot medium, and with it whether `flash.bin` sits in boot0 or at 32 KiB of the user area.
 2. Whether this image is written to the eMMC user area, and whether the user-area layout of #140 is accepted.
