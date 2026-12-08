@@ -159,7 +159,7 @@ On a build host (the build is not run in CI):
 ### Build check
 
 **Switch on.** The production image (`make platform-image`, no `PI_DEBUG`) was built
-from commit `3c797b3c` of this branch (main merged in) with
+from commit `b4aef5ea` of this branch (main merged in) with
 `TRUSTED_IMX95_CASE_SWITCH = "1"` in `conf/auto.conf` and `ALLOW_DIRTY=1`, as in the
 steps above. The kernel built and deployed `imx95-19x19-frdm-pro-case-switch.dtb`
 next to the board device tree and the ten other device trees of `KERNEL_DEVICETREE`.
