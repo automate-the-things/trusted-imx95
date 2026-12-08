@@ -9,8 +9,8 @@ reader `hsm-self-defence/a55/reader.{c,h}`, tested by `reader_test.c` through
 (`detector_main.c`) that writes the record to a file, and the snapshot collector
 `detector-collect.sh`, tested by `test/hsd_a55_detect_test.sh` and
 `test/hsd_a55_collect_test.sh` (see [The command and the collector](#the-command-and-the-collector)).
-Plan 26 slice 10 takes `circuit_breaker_state` as the word the kernel prints, `open` or
-`closed` (record format version 3).
+The detector takes `circuit_breaker_state` as the word the kernel prints, `open` or
+`closed` (record format version 3 and later).
 This note wins over the code if they disagree.
 
 The design is the [A55 self-defence design note](a55-self-defence-design.md): the A55 is
@@ -418,8 +418,8 @@ All from the design note's board validation list; none is done.
 
 ## Capturing a board
 
-Two targets judge the items above on a booted image, without changing it (slice 14 of
-`docs/plans/26.md`). Host-tested only: neither has been run against a board yet.
+Two targets judge the items above on a booted image, without changing it.
+Host-tested only: neither has been run against a board yet.
 
 **`make hsd-a55-capture HSD_A55_TARGET_HOST=<ssh destination> HSD_A55_CAPTURE=<new dir>`**
 (`scripts/hsd-a55-capture.sh`; `HSD_A55_TARGET_SSH_OPTS` optional) reads over `ssh`, one
@@ -567,8 +567,8 @@ must fail it.
 of the host test, and installs it with the collector (as `hsd-a55-collect`) and the unit
 `trusted-imx95-hsd-a55.service`. Its sources are this repository's files, each named by its
 full path; it depends at run time on `libgpiod-tools` for `gpioget`. It is opt-in: no image
-names it, and a builder adds `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-hsd-a55"` (installing
-it by default is plan 26 open question 4). The unit is a oneshot, early at boot, with
+names it, and a builder adds `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-hsd-a55"` (whether to
+install it by default is open). The unit is a oneshot, early at boot, with
 `RuntimeDirectory=hsd-a55`: it runs the collector into `/run/hsd-a55`, where a collector
 then `hsd-a55-detect --out /run/hsd-a55/record`. The collector's `ExecStart=` has no `-`
 prefix: a collector fault (exit 1, an input it could not read) fails the unit, the
@@ -580,8 +580,7 @@ oneshot does: a failing or empty `dmesg` and an empty `dmsetup` fail the unit at
 collector line, a `-` on that line fails the test, and a missing case-open line still
 writes the record. Not yet
 checked: a parse or build of the recipe on a build host (`make platform-image-parse`), the
-packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on the board
-(plan 26, step B4).
+packages that carry `dmesg` and `dmsetup` on the image, and the unit at boot on the board.
 
 ## Open items
 
