@@ -15,7 +15,11 @@
 # reads a failed command as absent must fail the fault cases. The unit's own
 # snapshots (/run/hsd-a55/kernel-log, dmsetup-status, case-switch) are items
 # of their own under unit/, each covered captured, absent and as faults (ssh
-# 255, a read that exits 1, an empty file), apart from the fresh reads.
+# 255, a read that exits 1, an empty file), apart from the fresh reads. The
+# unit's state (one `systemctl show`, the only systemctl step allowed) is
+# captured, and is a fault, never absent, on ssh 255, an exit 1, an exit 3
+# with nothing printed, an empty answer, no systemctl, or a unit that is not
+# loaded.
 # The single-quoted strings are remote sh source and patterns, expanded later or never.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -35,7 +39,7 @@ SNAPS=(kernel-log dmsetup-status case-switch)
 UNIT=(unit/run/hsd-a55/kernel-log unit/run/hsd-a55/dmsetup-status unit/run/hsd-a55/case-switch)
 FIXED=(run/hsd-a55/kernel-log run/hsd-a55/dmsetup-status sys/class/watchdog/watchdog0/bootstatus
 	sys/kernel/security/lockdown platform-devices ele-stats-dirs gpio-lines kernel-config run/hsd-a55/record
-	"${UNIT[@]}")
+	"${UNIT[@]}" unit/hsd-a55-unit-state)
 COUNTERS=(timeout_count recovery_count circuit_breaker_state)
 
 # tools: the only commands of this host a fake board runs, besides its own.
@@ -68,6 +72,13 @@ board() {
 		printf '#!/bin/sh\n[ -f "$FAKE_BOARD/%s" ] || exit 1\ncat "$FAKE_BOARD/%s"\n' "$c" "$c" >"$b/bin/$c"
 		chmod +x "$b/bin/$c"
 	done
+	# The unit's state, as systemctl show answers for a oneshot unit that ran
+	# and stayed (RemainAfterExit). The fake answers show only.
+	printf '%s\n' LoadState=loaded ActiveState=active SubState=exited Result=success ExecMainCode=1 \
+		ExecMainStatus=0 >"$b/systemctl"
+	printf '#!/bin/sh\n[ "$1" = show ] || exit 1\n[ -f "$FAKE_BOARD/systemctl" ] || exit 1\ncat "$FAKE_BOARD/systemctl"\n' \
+		>"$b/bin/systemctl"
+	chmod +x "$b/bin/systemctl"
 }
 
 # The fake ssh: refuses any remote command in its arguments (the capture
@@ -142,6 +153,9 @@ ALLOWED=(
 	'if test -e /run/hsd-a55/dmsetup-status; then cat /run/hsd-a55/dmsetup-status; else exit 3; fi'
 	'if test -e /run/hsd-a55/case-switch; then cat /run/hsd-a55/case-switch; else exit 3; fi'
 )
+# The unit's state: the one step that names systemctl, and only to show.
+UNIT_STEP='systemctl show -p LoadState -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus trusted-imx95-hsd-a55.service'
+ALLOWED+=("$UNIT_STEP")
 COUNTER_STEP='^if test -e (/sys/bus/platform/devices/[A-Za-z0-9_.:@-]+/ele_stats/(timeout_count|recovery_count|circuit_breaker_state)); then cat ([^ ;]+); else exit 3; fi$'
 WRITERS='(^|[^a-z])(rm|mv|cp|dd|tee|touch|mkdir|mount|umount|chmod|chown|ln|echo|printf|gpioset|gpioget|systemctl|modprobe|insmod|rmmod|reboot|install|sed|truncate)([^a-z]|$)'
 # readonly_log <log>: 0 when every logged step is allowed and none writes.
@@ -151,7 +165,7 @@ readonly_log() {
 		ok=
 		for a in "${ALLOWED[@]}"; do [ "$line" = "$a" ] && ok=1; done
 		if [[ $line =~ $COUNTER_STEP ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[3]}" ]; then ok=1; fi
-		if [ -z "$ok" ] || [[ $line == *'>'* ]] || [[ $line =~ $WRITERS ]]; then
+		if [ -z "$ok" ] || [[ $line == *'>'* ]] || { [[ $line =~ $WRITERS ]] && [ "$line" != "$UNIT_STEP" ]; }; then
 			echo "not a read: $line"
 			return 1
 		fi
@@ -187,14 +201,16 @@ expect "capture: the case switch is only the unit's snapshot" test ! -e "$C/run/
 for f in "${FIXED[@]}"; do
 	is "capture: $f is captured" "$C" "$f" captured
 done
-expect "capture: the manifest has one line per item" test "$(wc -l <"$C/capture-manifest")" -eq 15
+expect "capture: the unit's state, as systemctl show answered" cmp -s "$C/unit/hsd-a55-unit-state" "$T/b1/systemctl"
+expect "capture: the manifest has one line per item" test "$(wc -l <"$C/capture-manifest")" -eq 16
 expect "capture: no .part file left" test -z "$(find "$C" -name '*.part')"
 if readonly_log "$T/good/log" >"$T/good/why"; then
 	pass "capture: every remote step only reads"
 else
 	fail "capture: every remote step only reads" "$(<"$T/good/why")"
 fi
-expect "capture: every step was sent" test "$(wc -l <"$T/good/log")" -ge 15
+expect "capture: every step was sent" test "$(wc -l <"$T/good/log")" -ge 16
+expect "capture: the unit's state is one explicit query" grep -qxF "$UNIT_STEP" "$T/good/log"
 
 # --- absent: the board says the file or the tool is not there ----------------
 board "$T/b2"
@@ -350,6 +366,45 @@ if [[ $text == *"$needle"* ]]; then
 	fi
 else
 	fail "capture: absent mutant needle in the capture script" "needle not found: $needle"
+fi
+
+# --- the unit's state: one explicit query, never absent ------------------------
+# ucase <name> <board-edit> [script]: a good board, edited by <board-edit>
+# (eval'd), captured into $T/<name>/cap.
+ucase() {
+	board "$T/$1"
+	eval "$2"
+	capture "$1" "$T/$1" "${3:-$CAPS}"
+}
+U=unit/hsd-a55-unit-state
+board "$T/us-255"
+FAKE_SSH_FAIL_ON='systemctl show' capture us-255 "$T/us-255"
+fault_case "ssh 255 on the unit's state" us-255 "$U" "ssh exited 255"
+ucase us-exit1 'rm -f "$T/us-exit1/systemctl"'
+fault_case "a unit state query that exits 1" us-exit1 "$U" "exited 1"
+ucase us-exit3 'printf "#!/bin/sh\nexit 3\n" >"$T/us-exit3/bin/systemctl"'
+fault_case "a unit state query that exits 3, printing nothing" us-exit3 "$U" "exited 3"
+ucase us-empty ': >"$T/us-empty/systemctl"'
+fault_case "an empty unit state answer" us-empty "$U" "printed nothing"
+ucase us-nounit 'printf "%s\n" LoadState=not-found ActiveState=inactive SubState=dead Result=success ExecMainCode=0 ExecMainStatus=0 >"$T/us-nounit/systemctl"'
+fault_case "a unit that is not loaded" us-nounit "$U" "the unit is not loaded: LoadState=not-found"
+ucase us-noload 'printf "%s\n" ActiveState=active Result=success >"$T/us-noload/systemctl"'
+fault_case "a unit state answer without LoadState" us-noload "$U" "the unit is not loaded: LoadState=none"
+ucase us-nosystemctl 'rm -f "$T/us-nosystemctl/bin/systemctl"'
+fault_case "no systemctl on the board" us-nosystemctl "$U" "exited 127"
+# A failed unit is captured as it is: judging it is the check's work.
+ucase us-failed 'printf "%s\n" LoadState=loaded ActiveState=failed SubState=failed Result=exit-code ExecMainCode=1 ExecMainStatus=3 >"$T/us-failed/systemctl"'
+check "capture: a failed unit's state is captured, exit 0" 0 "wrote the capture"
+is "capture: a failed unit's state is recorded captured" "$T/us-failed/cap" "$U" captured
+expect "capture: a failed unit's state, as answered" cmp -s "$T/us-failed/cap/$U" "$T/us-failed/systemctl"
+# A mutant that drops never-absent reads the exit-3 query as absent.
+needle='never-absent loaded'
+if [[ $text == *"$needle"* ]]; then
+	printf '%s\n' "${text/"$needle"/'"" loaded'}" >"$T/mutant-unit.sh"
+	ucase us-mutant 'printf "#!/bin/sh\nexit 3\n" >"$T/us-mutant/bin/systemctl"' "$T/mutant-unit.sh"
+	is "capture: a mutant without never-absent records the exit-3 query absent (precondition)" "$T/us-mutant/cap" "$U" absent
+else
+	fail "capture: never-absent needle in the capture script" "needle not found: $needle"
 fi
 
 finish
