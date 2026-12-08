@@ -292,18 +292,47 @@ def string_evidence(data):
     return found
 
 
-def compile_lines(text):
+def joined_defines(words):
+    """The words with each separate-word define (-D NAME) joined to the
+    -DNAME form the checks match; a -D at the end of the line stays as is."""
+    out = []
+    at = 0
+    while at < len(words):
+        word = words[at]
+        if word == "-D" and at + 1 < len(words):
+            out.append("-D" + words[at + 1])
+            at += 2
+            continue
+        out.append(word)
+        at += 1
+    return out
+
+
+# -c and -o as words of a line shlex cannot split: after any whitespace (a
+# tab too) or at the line start; -c also at the line end.
+COMPILE_C = re.compile(r"(^|\s)-c(\s|$)")
+COMPILE_O = re.compile(r"(^|\s)-o\s")
+
+
+def compile_lines(text, path="build log"):
     """The compiler command lines of a make V=1 log: a line with -c and
     -o <file>.o. Returns (found, modes, count): found as the other checks
     give it (defines and object names), modes maps each line's last
-    -DMONITOR_MODE value (None for none) to its count of lines."""
+    -DMONITOR_MODE value (None for none) to its count of lines. A define
+    counts in either form, -DNAME or -D NAME."""
     found = {k: set() for k in KINDS}
     modes = {}
     count = 0
-    for line in text.splitlines():
+    for n, line in enumerate(text.splitlines(), 1):
         try:
             words = shlex.split(line)
-        except ValueError:
+        except ValueError as err:
+            if COMPILE_C.search(line) and COMPILE_O.search(line):
+                # A compile line that does not split would escape both the
+                # compile-lines and the compile-mode check: fail closed. -c
+                # and -o count after any whitespace and at a line edge.
+                raise InputError(f"{path}: line {n}: compiler command line does "
+                                 f"not parse ({err})") from err
             continue
         if "-c" not in words or "-o" not in words:
             continue
@@ -316,7 +345,7 @@ def compile_lines(text):
         if kind:
             found[kind].add(obj)
         value = None
-        for word in words:
+        for word in joined_defines(words):
             if word.startswith(MODE_DEFINE):
                 value = word[len(MODE_DEFINE):]
             name = word.split("=", 1)[0]
@@ -380,7 +409,7 @@ def collect(inputs):
         data = read_file(inputs["bin"], True)
         results.append(("image-strings", string_evidence(data), f"{len(data)} bytes read"))
     if inputs.get("log"):
-        found, modes, count = compile_lines(read_file(inputs["log"], False))
+        found, modes, count = compile_lines(read_file(inputs["log"], False), inputs["log"])
         results.append(("compile-lines", found, f"{count} compiler command lines read"))
     return results, modes
 
