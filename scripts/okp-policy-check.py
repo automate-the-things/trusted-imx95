@@ -38,7 +38,29 @@ Each record has a "step":
 - lifecycle_close (RM00284 section 3.23): the life cycle moves from OEM open
   to OEM closed through the enclave ("from": "oem_open", "to": "oem_closed",
   "via": "enclave"). Irreversible: it needs "owner_approval" and the outcome
-  "status": "ok" (anything else fails), and runs at most once.
+  "status": "ok" (anything else fails), and runs at most once. It must carry
+  "boot", the boot it ran in, and the record right before it must be a
+  passing pre_close_gate with the same "boot": the close runs only in the
+  same boot as a passing gate, with nothing in between.
+- pre_close_gate (docs/oem-key-provisioning/architecture.md, "Pre-close gate
+  and the close"): a read-only station record of the gate. It passes only
+  with "status": "ok", a non-empty string "boot" (the boot it ran on) and
+  "items", an object with exactly the seven keys of GATE_ITEMS, one per item
+  of that list in order, each the string "pass":
+    1. lifecycle_oem_open   the life cycle reads OEM open;
+    2. srk_hash_range       the whole SRK hash range matches the expected hash;
+    3. zero_enclave_events  the boot reports zero enclave events;
+    4. keys_persist         each imported key persists with its attributes;
+    5. counter_agrees       the counter state agrees with the key store;
+    6. fuse_decisions       the one-time fuse decisions are made, and every
+                            fuse already written agrees with them;
+    7. boot_image_digest    the digest of the loaded boot image is recorded and
+                            equals the release's expected digest.
+  A missing, extra or non-"pass" item is a fault that names it. The gate needs
+  no owner_approval and changes no fuse. Any failure stops the close and the
+  gate runs again from a fresh boot: a failed gate is not a run fault by
+  itself when a later gate on a boot that failed no gate passes; one that no
+  passing gate follows stays a fault.
 
 The run must be complete: at the end of the trace the check requires a
 committed key_import, the counter fuses configured (counter_fuse_config or
@@ -63,7 +85,8 @@ oem-key-provisioning row); this tool only
 reads a trace and runs no step.
 
 Prints one line per record and a summary. Exit status: 0 when every record
-holds, 1 when one does not, 2 when the trace cannot be read.
+holds (a failed pre_close_gate that a passing gate on a fresh boot followed
+aside), 1 when one does not, 2 when the trace cannot be read.
 """
 
 import importlib.util
@@ -87,6 +110,7 @@ STEPS = {
     "counter_fuse_config": "RM00284 §3.24",
     "lifecycle_close": "RM00284 §3.23",
     "counter_fuse_evidence": "RM00284 §3.24",
+    "pre_close_gate": "architecture.md, Pre-close gate and the close",
 }
 
 # The steps of STEPS that write the SRK table hash to fuses. A record of such a
@@ -106,6 +130,44 @@ def step_table_faults():
     return faults
 IRREVERSIBLE = ("counter_fuse_config", "lifecycle_close")
 ROLLBACK_FLAGS = ("strict", "monotonic")
+# The seven items of the pre-close gate, in the order of the list in
+# docs/oem-key-provisioning/architecture.md, "Pre-close gate and the close".
+GATE_ITEMS = (
+    "lifecycle_oem_open",      # 1. the life cycle reads OEM open
+    "srk_hash_range",          # 2. the whole SRK hash range matches the expected hash
+    "zero_enclave_events",     # 3. the boot reports zero enclave events
+    "keys_persist",            # 4. each imported key persists with its expected attributes
+    "counter_agrees",          # 5. the counter state agrees with the key store
+    "fuse_decisions",          # 6. the one-time fuse decisions are made and written fuses agree
+    "boot_image_digest",       # 7. the loaded boot image digest is recorded and equals the release's
+)
+NO_GATE = ("no passing pre-close gate in the same boot, with nothing in between "
+           "(architecture.md, Pre-close gate and the close)")
+
+
+def gate_faults(rec, failed_boots):
+    """The reasons a pre_close_gate record did not pass; empty when it passed."""
+    faults = []
+    if rec.get("status") != "ok":
+        faults.append(f"pre-close gate status {rec.get('status')!r}, not ok")
+    boot = rec.get("boot")
+    if not isinstance(boot, str) or boot.strip() == "":
+        faults.append("pre_close_gate needs \"boot\", a non-empty identifier of the boot it ran on")
+    elif boot in failed_boots:
+        faults.append(f"boot {boot!r} already failed a gate: the gate runs again from a fresh boot")
+    items = rec.get("items")
+    if not isinstance(items, dict):
+        faults.append("pre_close_gate needs \"items\", an object of the seven checklist items")
+        return faults
+    for item in GATE_ITEMS:
+        if item not in items:
+            faults.append(f"item {item} missing")
+        elif items[item] != "pass":
+            faults.append(f"item {item} {items[item]!r}, not 'pass'")
+    for item in items:
+        if item not in GATE_ITEMS:
+            faults.append(f"item {item!r} is not an item of the pre-close checklist")
+    return faults
 
 
 def flag_list(rec, field):
@@ -171,6 +233,14 @@ class Run:
         self.fuses_configured = False
         self.fuses_evidenced = False
         self.closed = False
+        # The boot of a passing pre_close_gate when it was the previous
+        # record, else None: the close must follow it with nothing between.
+        self.gate_boot = None
+        self.failed_boots = set()
+        # Failed gates not yet followed by a passing gate on a fresh boot, and
+        # failed gates that one did follow (main does not count those).
+        self.pending_gates = 0
+        self.superseded = 0
 
     def finish(self):
         """The faults of a trace that ends here: the run must have completed."""
@@ -190,6 +260,8 @@ class Run:
             raise ValueError("a record must be a JSON object")
         step = rec.get("step")
         faults = []
+        # Only the record right after a passing gate sees its boot.
+        prev_gate_boot, self.gate_boot = self.gate_boot, None
         if step not in STEPS:
             return [f"step {step!r} is not a step of the vendor's flow"], f"{step}: refused"
         if "plaintext_key" in rec:
@@ -240,6 +312,26 @@ class Run:
                 faults.append("counter_fuse_evidence needs a non-empty \"evidence\" reference")
             if "counter_fuse_config" in self.done:
                 faults.append("the counter fuses were written in this run; there is no prior state to evidence")
+        elif step == "pre_close_gate":
+            # A read-only station record: no owner_approval, no fuse, no warnings.
+            hard = bool(faults)
+            gf = gate_faults(rec, self.failed_boots)
+            if gf:
+                faults.extend(gf)
+                verdict = "not passed"
+                boot = rec.get("boot")
+                if isinstance(boot, str) and boot.strip() != "":
+                    self.failed_boots.add(boot)
+                if not hard:
+                    # Not a run fault by itself if a later gate on a fresh boot passes.
+                    self.pending_gates += 1
+            elif not hard:
+                self.gate_boot = rec["boot"]
+                verdict = "passed"
+                if self.pending_gates:
+                    verdict += f" on a fresh boot after {self.pending_gates} failed gate(s)"
+                self.superseded += self.pending_gates
+                self.pending_gates = 0
         else:
             if rec.get("status") != "ok":
                 faults.append(f"{step} outcome: status {rec.get('status')!r}, not the string 'ok': "
@@ -262,6 +354,11 @@ class Run:
                 for field, want in (("from", "oem_open"), ("to", "oem_closed"), ("via", "enclave")):
                     if rec.get(field) != want:
                         faults.append(f"{field} {rec.get(field)!r}, want {want!r} (RM00284 §3.23)")
+                boot = rec.get("boot")
+                if not isinstance(boot, str) or boot.strip() == "":
+                    faults.append("lifecycle_close needs \"boot\", the boot it ran in")
+                if prev_gate_boot is None or boot != prev_gate_boot:
+                    faults.append(NO_GATE)
             self.done.add(step)
         if faults and verdict == "ok":
             verdict = "refused"
@@ -315,6 +412,9 @@ def main(argv):
     if records == 0:
         print(f"okp-policy-check: {argv[1]}: no record", file=sys.stderr)
         return 2
+    # A failed pre-close gate that a passing gate on a fresh boot followed is
+    # not a run fault by itself (architecture.md, Pre-close gate and the close).
+    failed -= run.superseded
     incomplete = run.finish()
     for fault in incomplete:
         print(f"FAIL end of trace: {fault}")
@@ -322,7 +422,8 @@ def main(argv):
         print(f"okp-policy-check: {failed} of {records} records break the oem-key-provisioning row"
               + (f"; the run is incomplete ({len(incomplete)} outcomes missing)" if incomplete else ""))
         return 1
-    print(f"okp-policy-check: OK ({records} records keep the oem-key-provisioning row)")
+    note = (f"; {run.superseded} failed pre-close gate(s) run again on a fresh boot" if run.superseded else "")
+    print(f"okp-policy-check: OK ({records} records keep the oem-key-provisioning row{note})")
     return 0
 
 
