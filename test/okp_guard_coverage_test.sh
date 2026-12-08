@@ -37,7 +37,7 @@ SAFE=(
 	'hsm_dev_getinfo|read-only device information query'
 	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle'
 	'scripts/device-lifecycle/collect-evidence.sh --*|the evidence collector: an attestation and a read-only TPM read'
-	'ELE_ATTEST_CMD=*/ele_client attest" */collect-evidence.sh --*|the evidence collector bound to the enclave client: an attestation and a read-only TPM read'
+	'ELE_ATTEST_CMD="<tmpfs>/ele_client attest" <tmpfs>/collect-evidence.sh --*|the evidence collector bound to the enclave client: an attestation and a read-only TPM read'
 )
 
 # Tokens skipped as not a command. glob|reason, matched like SAFE.
