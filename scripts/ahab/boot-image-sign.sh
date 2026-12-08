@@ -83,6 +83,8 @@ done
 venv=$("$here/spsdk-venv.sh")
 nxpimage=$venv/bin/nxpimage
 py=$venv/bin/python
+# shellcheck source=scripts/ahab/bi-out-publish.sh
+. "$here/bi-out-publish.sh"
 
 # keycheck <public|signer|tree> <file, provider or directory>: for "public",
 # fail unless the file is a public key and no private key; for "signer", fail
@@ -218,8 +220,7 @@ done
 
 umask 077
 work=$(mktemp -d)
-stage=
-trap 'rm -rf "$work"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
+trap 'rm -rf "$work"; bi_out_cleanup' EXIT
 case "$(cd "$work" && pwd -P)/" in "$root"/*) die "the work directory $work is inside the clone; set TMPDIR outside it" ;; esac
 
 # no_private_key <dir> <when>: fail when any file anywhere under <dir> holds a
@@ -328,64 +329,17 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 	done <"$inputs/inputs.txt"
 	echo "image boot-image.bin $(sha "$image")"
 } >"$work/record.txt"
-# The five files are published as one set by exactly one rename(2), so a reader
-# never sees a partial or mixed set. They live in a version directory,
-# BI_OUT/v.XXXXXX, named by the symlink BI_OUT/current: readers read
-# BI_OUT/current/. A new BI_OUT is staged beside itself (version directory and
-# link) and renamed whole. Into an existing BI_OUT the new version directory is
-# written inside BI_OUT, a new link to it is made in it, and that link is renamed
-# over BI_OUT/current: the one rename that publishes. Only after it are the old
-# version directory and a flat set left by the layout before this one removed;
-# a failure before it removes the new directory (the EXIT trap) and leaves the
-# old set untouched.
-# Why a link and not renameat2(RENAME_EXCHANGE) of a staging directory with
-# BI_OUT: the exchange needs coreutils 9.5 (mv --exchange), which the BusyBox
-# tools CI runs do not have, and a file system that supports it, and it would
-# swap out everything else BI_OUT holds (inputs/ from make boot-image-inputs).
-# Renaming one link over another is plain POSIX rename(2) on any file system.
-out=${BI_OUT%/}
-[ -n "$out" ] || out=/
-rename() { "$py" -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2"; }
-old=
-if [ -e "$out" ] || [ -L "$out" ]; then
-	[ -d "$out" ] || die "BI_OUT is not a directory: $BI_OUT"
-	if [ -L "$out/current" ]; then
-		old=$(readlink "$out/current") || die "cannot read the link $BI_OUT/current: nothing written"
-	elif [ -e "$out/current" ]; then
-		die "$BI_OUT/current is not a symlink: nothing written"
-	fi
-	stage=$(mktemp -d "$out/v.XXXXXX") || die "cannot make a version directory in $BI_OUT: nothing written"
-	ver=$stage
-else
-	mkdir -p "$(dirname -- "$out")" || die "cannot make the parent of $BI_OUT: nothing written"
-	stage=$(mktemp -d "$out.tmp.XXXXXX") || die "cannot make a staging directory beside $BI_OUT: nothing written"
-	ver=$(mktemp -d "$stage/v.XXXXXX") || die "cannot make a version directory beside $BI_OUT: nothing written"
-fi
+# The five files are published as one set under BI_OUT/current by one rename
+# (bi-out-publish.sh: bi_out_stage, bi_out_publish).
+bi_out_stage "$BI_OUT"
 {
-	cp "$image" "$ver/boot-image.bin" &&
-		printf '%s\n' "$srk_hash" >"$ver/srk-table-hash.txt" &&
-		cp "$inputs/inputs.txt" "$ver/inputs.txt" &&
-		cp "$work/record.txt" "$ver/record.txt" &&
-		(cd "$ver" && sha256sum boot-image.bin srk-table-hash.txt inputs.txt record.txt >SHA256SUMS)
+	cp "$image" "$bi_ver/boot-image.bin" &&
+		printf '%s\n' "$srk_hash" >"$bi_ver/srk-table-hash.txt" &&
+		cp "$inputs/inputs.txt" "$bi_ver/inputs.txt" &&
+		cp "$work/record.txt" "$bi_ver/record.txt" &&
+		(cd "$bi_ver" && sha256sum boot-image.bin srk-table-hash.txt inputs.txt record.txt >SHA256SUMS)
 } || die "cannot write the outputs: nothing written to $BI_OUT"
-if [ "$ver" = "$stage" ]; then
-	ln -s "${ver##*/}" "$ver/.current" || die "cannot make the new link: nothing written to $BI_OUT"
-	rename "$ver/.current" "$out/current" || die "cannot rename the new link over $BI_OUT/current: nothing written"
-	stage=
-	# published: only now does the old set go
-	case "$old" in
-	*/* | '') ;;
-	v.*) rm -rf "${out:?}/$old" || echo "boot-image-sign: warning: cannot remove the old set $BI_OUT/$old" >&2 ;;
-	esac
-	if [ -f "$out/record.txt" ] && [ ! -L "$out/record.txt" ]; then
-		rm -f "$out/boot-image.bin" "$out/srk-table-hash.txt" "$out/inputs.txt" "$out/record.txt" "$out/SHA256SUMS" ||
-			echo "boot-image-sign: warning: cannot remove the old flat set in $BI_OUT" >&2
-	fi
-else
-	ln -s "${ver##*/}" "$stage/current" || die "cannot make the link: nothing written to $BI_OUT"
-	rename "$stage" "$out" || die "cannot rename the staging directory to $BI_OUT: nothing written"
-	stage=
-fi
+bi_out_publish
 echo "SRK table hash: $srk_hash"
-echo "image: $out/current/boot-image.bin"
+echo "image: $bi_out/current/boot-image.bin"
 echo "boot-image-sign: OK"
