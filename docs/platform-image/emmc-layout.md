@@ -103,7 +103,7 @@ These are the owner's to answer. They are questions 1, 3 and 10 of [the row's pl
    the boot-container row.
 
 For the boot partitions on development boards: test images "boot from removable microSD or serial download to RAM,
-observation only; nothing writes the eMMC boot partitions or any fuse" (owner decision, 2026-12-08). This document
+observation only; nothing writes the eMMC boot partitions or any fuse" (owner decision 1873, queue item 457). This document
 and the row's scripts write none of the regions above.
 
 ## Board steps

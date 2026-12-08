@@ -197,18 +197,18 @@ run check_arch "$TMP_ROOT/arch-nolink.md"
 expect "an architecture.md copy without the board-boot.md link is reported" test "${OUT##*does not link board-boot.md*}" != "$OUT"
 
 # check_emmc_questions FILE: the open questions of emmc-layout.md wait on no
-# merged pull request (#158 merged) and cite the owner decision of 2026-12-08.
+# merged pull request (#158 merged) and cite owner decision 1873, queue item 457.
 check_emmc_questions() {
 	local f=$1 q
 	q=$(section "$f" '## Open questions' | tr -s '[:space:]' ' ')
 	[ -n "$q" ] || echo "emmc-layout.md has no Open questions section"
 	case $q in *'#158'*) echo "Open questions wait on merged PR #158" ;; esac
-	case $q in *'owner decision, 2026-12-08'*) ;; *) echo "Open questions do not cite the owner decision of 2026-12-08" ;; esac
+	case $q in *'owner decision 1873, queue item 457'*) ;; *) echo "Open questions do not cite owner decision 1873, queue item 457" ;; esac
 	return 0
 }
 
 run check_emmc_questions "$doc"
-expect "emmc-layout.md's open questions wait on no merged PR and cite the 2026-12-08 decision" test -z "$OUT"
+expect "emmc-layout.md's open questions wait on no merged PR and cite owner decision 1873, queue item 457" test -z "$OUT"
 
 insert_after "$doc" '## Open questions' '3. Waits on PR #158.' "$TMP_ROOT/emmc-158.md"
 run check_emmc_questions "$TMP_ROOT/emmc-158.md"

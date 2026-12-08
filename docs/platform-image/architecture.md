@@ -40,7 +40,7 @@ The SPEC row names the board's default boot device and its alternatives, and the
   removable microSD (route `media`) that `make platform-image-write-sd` writes
   (`scripts/platform-image-write-sd.sh`, which refuses an eMMC or any device the kernel does not report removable).
   Test images "boot from removable microSD or serial download to RAM, observation only; nothing writes the eMMC
-  boot partitions or any fuse" (owner decision, 2026-12-08).
+  boot partitions or any fuse" (owner decision 1873, queue item 457).
 - Writing the eMMC, its boot partitions or its user area, is scripted nowhere and waits on the owner (production
   boot medium, eMMC user-area writes, `boot1` and the U-Boot environment:
   [emmc-layout.md](emmc-layout.md#open-questions)).
