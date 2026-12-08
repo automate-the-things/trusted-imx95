@@ -50,7 +50,7 @@ What it does not prove:
   compile lines' `-DMONITOR_MODE` tells them apart.
 - That the log is the build's whole log, or the log of the tree it is given with: a log with no compiler command
   line stops the check with exit 2 (at mode 0 it would otherwise read as clean), but a log cut short is read as far
-  as it goes. A line with ` -c ` and ` -o ` that does not split into words (an unbalanced quote) also stops the
+  as it goes. A line with `-c` and `-o` as words (after any whitespace or at a line edge) that does not split into words (an unbalanced quote) also stops the
   check with exit 2, naming the log's line number, since it would otherwise escape both log checks.
 - That a stripped ELF is clean: without `.symtab` the check stops with exit 2 rather than pass.
 - That an empty input is clean: a zero-byte map, ELF or image, named or found under `--tree`, stops the check

@@ -272,6 +272,22 @@ run chk --mode 0 --log "$T/unparsable.log"
 check "a compile line that does not parse (unbalanced quote): exit 2 naming the line" 2 \
 	"unparsable.log: line 2: compiler command line does not parse"
 no_pass "a compile line that does not parse: no PASS"
+# The same with -c or -o after a tab or at a line edge: still a compile line.
+tab=$'\t'
+unparsable_cases=(
+	"tab|$cc -DMONITOR -DMONITOR_MODE=0 '-DNAME=\\\"x${tab}-c sm/lmm/lmm.c${tab}-o build/cfg/lmm.o"
+	"o-first|-o build/cfg/lmm.o $cc -DMONITOR -DMONITOR_MODE=0 '-DNAME=\\\"x -c sm/lmm/lmm.c"
+	"c-last|$cc -DMONITOR -DMONITOR_MODE=0 '-DNAME=\\\"x -o build/cfg/lmm.o sm/lmm/lmm.c -c"
+)
+for case in "${unparsable_cases[@]}"; do
+	name=${case%%|*}
+	printf '%s\n' "$cc -DMONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" \
+		"${case#*|}" >"$T/unparsable-$name.log"
+	run chk --mode 0 --log "$T/unparsable-$name.log"
+	check "a compile line that does not parse ($name): exit 2 naming the line" 2 \
+		"unparsable-$name.log: line 2: compiler command line does not parse"
+	no_pass "a compile line that does not parse ($name): no PASS"
+done
 # The separate-word define form (-D NAME) counts as -DNAME does.
 printf '%s\n' "$cc -D MONITOR -DMONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" >"$T/define-split.log"
 run chk --mode 0 --log "$T/define-split.log"

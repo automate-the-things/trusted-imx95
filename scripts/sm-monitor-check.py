@@ -308,6 +308,12 @@ def joined_defines(words):
     return out
 
 
+# -c and -o as words of a line shlex cannot split: after any whitespace (a
+# tab too) or at the line start; -c also at the line end.
+COMPILE_C = re.compile(r"(^|\s)-c(\s|$)")
+COMPILE_O = re.compile(r"(^|\s)-o\s")
+
+
 def compile_lines(text, path="build log"):
     """The compiler command lines of a make V=1 log: a line with -c and
     -o <file>.o. Returns (found, modes, count): found as the other checks
@@ -321,9 +327,10 @@ def compile_lines(text, path="build log"):
         try:
             words = shlex.split(line)
         except ValueError as err:
-            if " -c " in line and " -o " in line:
+            if COMPILE_C.search(line) and COMPILE_O.search(line):
                 # A compile line that does not split would escape both the
-                # compile-lines and the compile-mode check: fail closed.
+                # compile-lines and the compile-mode check: fail closed. -c
+                # and -o count after any whitespace and at a line edge.
                 raise InputError(f"{path}: line {n}: compiler command line does "
                                  f"not parse ({err})") from err
             continue
