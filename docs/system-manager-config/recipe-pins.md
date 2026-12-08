@@ -110,7 +110,12 @@ In-tree checks (always run):
   `.conf.template`), FAIL, naming file:line, on:
   - any line, in any form, that sets `SYSTEM_MANAGER_CONFIG`, `SYSTEM_MANAGER_MONITOR_MODE`,
     `IMX_SYSTEM_MANAGER_SRC`, `PREFERRED_VERSION_imx-system-manager` or a
-    `PREFERRED_PROVIDER` for it;
+    `PREFERRED_PROVIDER` for it, but for one exception: the distro conf
+    (`platform-image/conf/distro/trusted-imx95.conf`) may set `SYSTEM_MANAGER_MONITOR_MODE` once,
+    with a plain `=`, to the quoted `sm_monitor_mode` (a PASS naming the line). The distro conf is
+    read after the layer confs and the machine conf and before the recipe, so that line beats
+    meta-imx's `??=` default. A second assignment there, an `export`, an override or flag, another
+    operator, or a value other than the lock's is a FAIL;
   - in an `imx-system-manager` bbappend, or with a `pn-imx-system-manager` override anywhere: any
     `SRCREV`, `SRCREV_<name>`, `SRCBRANCH` or `PV`; a `SRC_URI` set as a replacement (`=`, `:=`,
     `?=`, `:remove`, an override such as `SRC_URI:<machine>`) or through an override variable
@@ -291,8 +296,10 @@ Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the recipe checks pass:
 
 - `SRCREV` is `sm_commit` (`eec2328`).
 - `SYSTEM_MANAGER_CONFIG` resolves to `mx95frdm-pro` from the machine conf.
-- `SYSTEM_MANAGER_MONITOR_MODE` is 2, from the include's weak default.
-- The platform-image layer overrides none of them.
+- `SYSTEM_MANAGER_MONITOR_MODE` was 2 then, from the include's weak default. Since slice H1 of
+  [docs/plans/379.md](../plans/379.md) it is 0, from the distro conf's one plain assignment,
+  equal to `sm_monitor_mode=0`.
+- The platform-image layer overrides none of the others.
 
 That read predates five rules: the layer confs read first, the anonymous python FAIL, the
 bbappend version match, the `BBFILES`/`BBMASK` gate on recipes and bbappends, and
