@@ -77,6 +77,7 @@ check_roadmap() {
 }
 
 run check_roadmap "$ROOT/ROADMAP.md"
+check "check_roadmap exits 0 on ROADMAP.md" 0
 expect "the ROADMAP platform-image entry names issue #204" test -z "$OUT"
 
 roadmap_copy=$TMP_ROOT/ROADMAP.md
@@ -88,7 +89,7 @@ while IFS= read -r l || [ -n "$l" ]; do
 	printf '%s\n' "$l" >>"$roadmap_copy"
 done <"$ROOT/ROADMAP.md"
 run check_roadmap "$roadmap_copy"
-expect "a ROADMAP copy with the pointer put back to no issue yet is reported" test "${OUT##*platform-image entry says no issue yet*}" != "$OUT"
+check "a ROADMAP copy with the pointer put back to no issue yet is reported (exit 1)" 1 "platform-image entry says no issue yet"
 
 # check_results FILE: prints one line per problem with the real-build results a
 # feature document carries. A document that still says its checker has not
@@ -182,19 +183,38 @@ check_arch() {
 
 arch=$ROOT/docs/platform-image/architecture.md
 run check_arch "$arch"
+check "check_arch exits 0 on architecture.md" 0
 expect "architecture.md follows the tree (Missing, board-boot.md link)" test -z "$OUT"
 
 insert_after "$arch" '## Missing' '- **How the image is written to each boot device** is given by no document.' "$TMP_ROOT/arch-stale.md"
 run check_arch "$TMP_ROOT/arch-stale.md"
-expect "an architecture.md copy whose Missing says no document gives the writing is reported" test "${OUT##*how the image is written to each boot device*}" != "$OUT"
+check "an architecture.md copy whose Missing says no document gives the writing is reported (exit 1)" 1 \
+	"how the image is written to each boot device"
 
 rm -f "$TMP_ROOT/arch-nolink.md"
 while IFS= read -r l || [ -n "$l" ]; do
 	case $l in *'board-boot.md'*) continue ;; esac
 	printf '%s\n' "$l" >>"$TMP_ROOT/arch-nolink.md"
 done <"$arch"
+expect "the architecture.md copy without the board-boot.md link exists and is not empty" test -s "$TMP_ROOT/arch-nolink.md"
 run check_arch "$TMP_ROOT/arch-nolink.md"
-expect "an architecture.md copy without the board-boot.md link is reported" test "${OUT##*does not link board-boot.md*}" != "$OUT"
+check "an architecture.md copy without the board-boot.md link is reported (exit 1)" 1 "does not link board-boot.md"
+
+# A FILE the check cannot read is a fault (exit 2), not a finding.
+rm -f "$TMP_ROOT/no-such-arch.md"
+run check_arch "$TMP_ROOT/no-such-arch.md"
+check "check_arch on a missing path exits 2" 2 "cannot read" "$TMP_ROOT/no-such-arch.md"
+run check_arch "$TMP_ROOT"
+check "check_arch on a directory exits 2" 2 "cannot read"
+
+# A readable copy without the heading is a finding (exit 1).
+rm -f "$TMP_ROOT/arch-nomissing.md"
+while IFS= read -r l || [ -n "$l" ]; do
+	[ "$l" = '## Missing' ] || printf '%s\n' "$l" >>"$TMP_ROOT/arch-nomissing.md"
+done <"$arch"
+expect "the architecture.md copy without the Missing heading exists and is not empty" test -s "$TMP_ROOT/arch-nomissing.md"
+run check_arch "$TMP_ROOT/arch-nomissing.md"
+check "an architecture.md copy without the Missing heading is reported (exit 1)" 1 "has no Missing section"
 
 # check_emmc_questions FILE: the open questions of emmc-layout.md wait on no
 # merged pull request (#158 merged) and cite owner decision 1873, queue item 457.
@@ -208,11 +228,26 @@ check_emmc_questions() {
 }
 
 run check_emmc_questions "$doc"
+check "check_emmc_questions exits 0 on emmc-layout.md" 0
 expect "emmc-layout.md's open questions wait on no merged PR and cite owner decision 1873, queue item 457" test -z "$OUT"
 
 insert_after "$doc" '## Open questions' '3. Waits on PR #158.' "$TMP_ROOT/emmc-158.md"
 run check_emmc_questions "$TMP_ROOT/emmc-158.md"
-expect "an emmc-layout.md copy whose questions wait on PR #158 is reported" test "${OUT##*merged PR #158*}" != "$OUT"
+check "an emmc-layout.md copy whose questions wait on PR #158 is reported (exit 1)" 1 "merged PR #158"
+
+rm -f "$TMP_ROOT/no-such-emmc.md"
+run check_emmc_questions "$TMP_ROOT/no-such-emmc.md"
+check "check_emmc_questions on a missing path exits 2" 2 "cannot read" "$TMP_ROOT/no-such-emmc.md"
+run check_emmc_questions "$TMP_ROOT"
+check "check_emmc_questions on a directory exits 2" 2 "cannot read"
+
+rm -f "$TMP_ROOT/emmc-noquestions.md"
+while IFS= read -r l || [ -n "$l" ]; do
+	[ "$l" = '## Open questions' ] || printf '%s\n' "$l" >>"$TMP_ROOT/emmc-noquestions.md"
+done <"$doc"
+expect "the emmc-layout.md copy without the Open questions heading exists and is not empty" test -s "$TMP_ROOT/emmc-noquestions.md"
+run check_emmc_questions "$TMP_ROOT/emmc-noquestions.md"
+check "an emmc-layout.md copy without the Open questions heading is reported (exit 1)" 1 "has no Open questions section"
 
 # The ROADMAP entry names the boot routes board-boot.md scripts.
 rm -f "$TMP_ROOT/ROADMAP-noboot.md"
@@ -221,6 +256,23 @@ while IFS= read -r l || [ -n "$l" ]; do
 	printf '%s\n' "$l" >>"$TMP_ROOT/ROADMAP-noboot.md"
 done <"$ROOT/ROADMAP.md"
 run check_roadmap "$TMP_ROOT/ROADMAP-noboot.md"
-expect "a ROADMAP copy whose platform-image entry names no boot route is reported" test "${OUT##*names neither board-boot.md nor the RAM boot*}" != "$OUT"
+check "a ROADMAP copy whose platform-image entry names no boot route is reported (exit 1)" 1 \
+	"names neither board-boot.md nor the RAM boot"
+
+rm -f "$TMP_ROOT/no-such-roadmap.md"
+run check_roadmap "$TMP_ROOT/no-such-roadmap.md"
+check "check_roadmap on a missing path exits 2" 2 "cannot read" "$TMP_ROOT/no-such-roadmap.md"
+run check_roadmap "$TMP_ROOT"
+check "check_roadmap on a directory exits 2" 2 "cannot read"
+
+# A readable ROADMAP copy without the platform-image entry is a finding (exit 1).
+rm -f "$TMP_ROOT/ROADMAP-noentry.md"
+while IFS= read -r l || [ -n "$l" ]; do
+	case $l in '- **platform-image**'*) continue ;; esac
+	printf '%s\n' "$l" >>"$TMP_ROOT/ROADMAP-noentry.md"
+done <"$ROOT/ROADMAP.md"
+expect "the ROADMAP copy without the platform-image entry exists and is not empty" test -s "$TMP_ROOT/ROADMAP-noentry.md"
+run check_roadmap "$TMP_ROOT/ROADMAP-noentry.md"
+check "a ROADMAP copy without the platform-image entry is reported (exit 1)" 1 "no platform-image entry"
 
 finish
