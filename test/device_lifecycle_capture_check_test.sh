@@ -161,9 +161,29 @@ elif case == "ek-handle":
     args = args.replace("ek_handle=0x81010001", "ek_handle=0x80000001")
 elif case == "ek-template":
     args = args.replace("ek_template=test-template", "ek_template=other-template")
+elif case == "truncated":
+    data = raw("d3-bundle.json")
+    put("d3-bundle.json", data[:len(data) // 2])
+elif case == "not-utf8":
+    put("d3-nonce.hex", b"\xff\xfe" + nonce.hex().encode()[2:] + b"\n")
+elif case == "args-no-equals":
+    args = args.replace("ek_template=test-template", "ek_template test-template")
+elif case == "nonce-not-hex":
+    put("d3-nonce.hex", ("zz" * len(nonce) + "\n").encode())
+elif case == "bundle-array":
+    put("d3-bundle.json", b"[" + raw("d3-bundle.json").strip() + b"]\n")
+elif case == "ek-3-bytes":
+    ek_both(b"\x00\x01\x00")
+elif case == "ek-directory":
+    os.remove(path("d3-ek.tss"))
+    os.mkdir(path("d3-ek.tss"))
+elif case == "bundle-deep":
+    # Nesting deeper than the decoder recurses: an exception no rule expects.
+    put("d3-bundle.json", b"[" * 200000 + b"]" * 200000 + b"\n")
 else:
     sys.exit(f"unknown case {case}")
-if case not in ("duplicate-key", "extra-file", "missing-file", "symlink"):
+RAW = ("truncated", "not-utf8", "nonce-not-hex", "bundle-array", "ek-directory", "bundle-deep")
+if case not in ("duplicate-key", "extra-file", "missing-file", "symlink") + RAW:
     put("d3-bundle.json", (json.dumps(b, sort_keys=True, separators=(",", ":")) + "\n").encode())
     if os.path.exists(path("d3-args.txt")):
         put("d3-args.txt", args.encode())
@@ -181,6 +201,7 @@ broken() {
 	while IFS= read -r line; do
 		[[ "$line" != "FAIL "* ]] || fails=$((fails + 1))
 	done <<<"$OUT"
+	if [[ $OUT == *Traceback* ]]; then fail "$case: a traceback" "$OUT"; fi
 	if [ "${4:-}" = cascade ] || [ "$fails" -eq 1 ]; then
 		pass "$case: the one rule"
 	else
@@ -209,6 +230,17 @@ broken ek-type ek "ftpm_ek.public type 0x0008, not RSA (0x0001) or ECC (0x0023)"
 broken ek-size ek "ftpm_ek.public is not a TPM2B_PUBLIC: its size field is not the remaining length"
 broken ek-handle ek "d3-args.txt: ek_handle '0x80000001' is not a persistent handle"
 broken ek-template ek "ftpm_ek.template \"test-template\", d3-args.txt passed 'other-template'"
+
+# Malformed input: each is a FAIL line and exit 1, never a traceback. An exception
+# no rule expects is the check's FAIL line naming only its type.
+broken truncated bundle "d3-bundle.json is not a JSON object" cascade
+broken not-utf8 nonce "d3-nonce.hex: not UTF-8 text"
+broken args-no-equals bundle "d3-args.txt: 'ek_template test-template' is not a" cascade
+broken nonce-not-hex nonce "d3-nonce.hex: not one line of hex"
+broken bundle-array bundle "d3-bundle.json is not a JSON object" cascade
+broken ek-3-bytes ek "ftpm_ek.public is not a TPM2B_PUBLIC"
+broken ek-directory ek "d3-ek.tss: Is a directory" cascade
+broken bundle-deep bundle "unexpected RecursionError" cascade
 
 run make -s -C "$ROOT" device-lifecycle-capture-check DL_CAPTURE="$W/bad"
 check "make device-lifecycle-capture-check fails a broken capture" nonzero "SUMMARY device-lifecycle-capture-check: FAIL"

@@ -49,7 +49,8 @@ copied from the tmpfs to one capture directory on the host.
 ## The check
 
 `make device-lifecycle-capture-check DL_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when
-no check fails. It makes the key-free checks of [evidence-bundle.md](evidence-bundle.md#checks-a-verifier-makes) and
+no check fails. An error a check does not expect fails that check with a line naming only the error's type, never a
+traceback or the file's content, and the other checks still run. It makes the key-free checks of [evidence-bundle.md](evidence-bundle.md#checks-a-verifier-makes) and
 verifies no signature: it holds no root, and the verifier is go-xkms's endorse-01.
 
 | Check | Fails when |

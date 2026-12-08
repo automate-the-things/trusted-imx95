@@ -13,6 +13,8 @@ nonce chosen on the host, then copy four files into one capture directory:
 
 This script judges that directory on a host: one line per check, then a
 summary; exit 0 only when no check fails, 1 when one does, 2 on a usage error.
+An exception a check does not expect is that check's FAIL line, naming only the
+exception's type; the other checks still run.
 It verifies no signature and holds no root: the bundle's checks are those of
 docs/device-lifecycle/evidence-bundle.md, a proposal, and the verifier is
 go-xkms's endorse-01. It never touches a board, a TPM or an enclave.
@@ -249,6 +251,9 @@ def main(argv):
             status, detail = "PASS", fn(capture)
         except Failed as err:
             status, detail = "FAIL", str(err)
+        except Exception as err:
+            # Fail closed with a line: no traceback, and nothing of the file's content.
+            status, detail = "FAIL", f"unexpected {type(err).__name__}"
         ok = ok and status == "PASS"
         print(f"{status} {name}: {detail}")
     print(f"SUMMARY {PROG}: {'PASS' if ok else 'FAIL'}")
