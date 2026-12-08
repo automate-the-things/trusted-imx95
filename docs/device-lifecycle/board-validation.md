@@ -16,8 +16,8 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 - No step sets a fuse, changes the life cycle, writes the RPMB or an eMMC boot partition, reworks the board or arms
   tamper detection, and no step creates an EK or a key store.
 - The board boots for these steps from microSD or from a serial
-  download to RAM, never from its eMMC; every step only observes; and the fuse words are read before and after each
-  run, and both readings go into the run record.
+  download to RAM, never from its eMMC; every step only observes; and the fuse words read before each run are compared
+  with those read after it, and both readings go into the run record.
 - The image carries `tpm2-tools` through the opt-in collector recipe ([evidence-bundle.md](evidence-bundle.md#device-collector))
   and is booted as the `ftpm` row boots its own board steps ([plan](../plans/378.md)).
 - The capture directory holds only the four files D3 names. A capture is never committed to this repository: it

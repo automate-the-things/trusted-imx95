@@ -309,8 +309,10 @@ check "make ima-capture-check passes the good capture" 0 "PASS 7 edited-run"
 run make -s --no-print-directory ima-capture-check IMA_CAPTURE="$T/violations" IMA_MANIFEST="$T/manifest"
 check "make ima-capture-check fails a bad capture" nonzero "FAIL 6 service"
 
-# --- check 8: fuse words read before and after the run (owner decision 1873,
-# queue item 457). Each case is a copy of the good capture; no message may
+# --- check 8: test images boot from microSD or a serial download to RAM,
+# observation only, and no fuse word changes (owner decision 1873, queue item
+# 457); check 8 confirms it by comparing the fuse words read (read-only)
+# before the run with those read after it. Each case is a copy of the good capture; no message may
 # print a fuse value or the text of a line it refuses. ---
 Z=00000000
 # no_value: the last output holds no 0x followed by a hex digit (the wanted

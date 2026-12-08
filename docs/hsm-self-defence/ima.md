@@ -253,8 +253,11 @@ same files. Every other wic region is unchanged.
 7. No file is refused: an edited copy of a binary on a tmpfs (RAM) still runs
    (measurement only).
 8. The fuse words read at the boot loader prompt before the run equal those
-   read after it (owner decision 1873, queue item 457: fuse words are read
-   before and after each run). The reads are read-only; no step writes a fuse.
+   read after it. Test images boot from a microSD card or a serial download
+   to RAM, observation only, and no fuse word changes (owner decision 1873,
+   queue item 457); this check confirms it by comparing the fuse words read
+   before the run with those read after it. The reads are read-only; no step
+   writes a fuse.
 
 ## Checking a capture
 
@@ -331,8 +334,10 @@ ssh runs, when empty, starting with `-` or holding white space.
 one. Then judge it with `make ima-capture-check`.
 
 The fuse words of item 8 are read by a person at the boot loader prompt, not
-by this script, and only with the boot loader's read-only fuse read command
-(owner decision 1873, queue item 457):
+by this script, and only with the boot loader's read-only fuse read command.
+Test images boot from a microSD card or a serial download to RAM, observation
+only, and no fuse word changes (owner decision 1873, queue item 457); comparing
+the reads taken before and after the run is how item 8 confirms it:
 
 1. Before the image under test boots, read the fuse words at the boot loader
    prompt and save them as `fuses-before.txt`, one line per word in the form
