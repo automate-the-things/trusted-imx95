@@ -38,6 +38,14 @@ REPO_UNIT = "platform-image/recipes-security/xkmsd/files/xkmsd.service"
 # The recipe whose SYSTEMD_AUTO_ENABLE says whether the image enables that unit
 # (check h). Read from --repo, or from the checkout this script lives in.
 REPO_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
+# The development xkmsd profile (check h), debug image only: the recipe, the
+# configuration it installs, and its drop-in, which may set exactly
+# DEV_DROPIN_SETS (start xkmsd on that configuration) and nothing else.
+DEV_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd-dev_1.0.bb"
+DEV_CONFIG = "etc/xkms/xkmsd-dev.yaml"
+DEV_DROPIN = "50-xkmsd-dev.conf"
+DEV_DROPIN_SETS = [("Service", "ExecStart", ""),
+                   ("Service", "ExecStart", "/usr/bin/xkmsd --config /etc/xkms/xkmsd-dev.yaml")]
 SCRIPT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # systemd unit types (systemd.unit(5)); the archive keeps these files whole.
 UNIT_SUFFIXES = (".service", ".socket", ".target", ".path", ".timer", ".mount", ".automount",
@@ -1287,7 +1295,7 @@ def preset_enables(members, children, names):
     return out
 
 
-def check_units(rep, members, repo, auto_enable):
+def check_units(rep, members, repo, auto_enable, profile="production"):
     # Check h. docs/SPEC.md, `platform-image`: the board runs xkmsd; its unit
     # is platform-image/recipes-security/xkmsd/files/xkmsd.service, which
     # carries the owner question 147 sandbox. The effective unit is
@@ -1304,7 +1312,17 @@ def check_units(rep, members, repo, auto_enable):
     # aliases among them). With "disable", whatever else can start or
     # enable it at boot fails too: another unit or drop-in that pulls it in
     # (unit_pulls) and a first-boot preset that enables it (preset_enables).
+    #
+    # The development profile (DEV_RECIPE) is the debug image's alone. With
+    # --profile debug the unit must be enabled whatever xkmsd_git.bb says,
+    # DEV_CONFIG must be a regular file, and a drop-in named DEV_DROPIN must
+    # set exactly DEV_DROPIN_SETS (it is reported, not failed); any other
+    # drop-in setting fails as in production. With --profile production
+    # DEV_CONFIG on the image fails, and the drop-in fails as any other.
     c = "units"
+    debug = profile == "debug"
+    final, err, _ = walk(members, DEV_CONFIG)
+    dev_config = err is None and members[final].kind == "reg"
     rep.start()
     children = dir_children(members)
     names = unit_names(members, "xkmsd.service")
@@ -1314,9 +1332,15 @@ def check_units(rep, members, repo, auto_enable):
         rep.line("INFO", c, f"enabled: {shown} -> {show(members[n].linkname)[1:]}")
     links = [shown for shown, n in enabled if link_names(members, n) & names]
     recipe = f'{REPO_RECIPE} sets SYSTEMD_AUTO_ENABLE "{auto_enable}"'
-    if auto_enable == "enable" and not links:
+    if debug:
+        recipe = f"the debug profile runs the development profile ({DEV_RECIPE})"
+        if not dev_config:
+            rep.line("FAIL", c, f"no {show(DEV_CONFIG)} regular file: the debug image runs xkmsd on it; {recipe}")
+    elif dev_config or final is not None:
+        rep.line("FAIL", c, f"{show(DEV_CONFIG)} is the development configuration: never on a production image")
+    if (debug or auto_enable == "enable") and not links:
         rep.line("FAIL", c, f"xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); {recipe}")
-    if auto_enable == "disable":
+    if auto_enable == "disable" and not debug:
         for shown in links:
             rep.line("FAIL", c, f"xkmsd.service is enabled ({show(shown)}); {recipe}")
         for why in unit_pulls(members, children, names):
@@ -1346,6 +1370,7 @@ def check_units(rep, members, repo, auto_enable):
         if unit.data != want:
             rep.line("FAIL", c, f"{show(unit_path)} differs from {REPO_UNIT}")
     dropins = unit_dropins(members, "xkmsd.service")
+    dev_dropin = False
     for path, state, got in dropins:
         if state == "bad":
             rep.line("FAIL", c, f"{show(path)}: {got}; a drop-in xkmsd.service would read")
@@ -1355,12 +1380,18 @@ def check_units(rep, members, repo, auto_enable):
         except ValueError as err:
             rep.line("FAIL", c, f"{show(path)}: {err}; a drop-in xkmsd.service would read")
             continue
+        if debug and posixpath.basename(path) == DEV_DROPIN and [s[1:] for s in sets] == DEV_DROPIN_SETS:
+            dev_dropin = True
+            rep.line("INFO", c, f"{show(path)} starts xkmsd.service on /{DEV_CONFIG} (development profile)")
+            continue
         for n, section, key, _value in sets:
             where = f"{show(path)} line {n}: [{show(section)[1:]}] {key}="
             if (section, key) in UNIT_DROPIN_SAFE:
                 rep.line("INFO", c, f"{where} applies to xkmsd.service")
             else:
                 rep.line("FAIL", c, f"{where}: a drop-in changes xkmsd.service")
+    if debug and not dev_dropin:
+        rep.line("FAIL", c, f"no {DEV_DROPIN} drop-in that starts xkmsd.service on /{DEV_CONFIG}; {recipe}")
     state = "enabled" if links else "installed, not enabled"
     rep.passed(c, f"xkmsd.service {state} as {recipe} ({len(enabled)} enabled units, "
                f"{len(dropins)} drop-ins)"
@@ -1441,7 +1472,8 @@ def main(argv):
     ap.add_argument("--tar", required=True, metavar="FILE",
                     help=".tar, .tar.gz, .tar.xz, .tar.bz2, or .tar.zst (needs zstd on PATH)")
     ap.add_argument("--profile", choices=("production", "debug"), default="production",
-                    help="debug turns debug tools and a root password into INFO (default production)")
+                    help="debug turns debug tools and a root password into INFO and requires the "
+                    "development xkmsd profile (default production)")
     ap.add_argument("--repo", metavar="DIR",
                     help="repository checkout: compare the image's xkmsd.service with " + REPO_UNIT
                     + " and read SYSTEMD_AUTO_ENABLE from " + REPO_RECIPE
@@ -1466,7 +1498,7 @@ def main(argv):
     check_world_writable(rep, members)
     check_ownership(rep, members, acc)
     check_sshd(rep, members)
-    check_units(rep, members, args.repo, auto_enable)
+    check_units(rep, members, args.repo, auto_enable, args.profile)
     check_xkmsd_perms(rep, members)
     print(f"SUMMARY rootfs-audit: {'FAIL' if rep.failed else 'PASS'}")
     return 1 if rep.failed else 0
