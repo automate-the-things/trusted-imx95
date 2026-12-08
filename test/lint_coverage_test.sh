@@ -85,6 +85,24 @@ coverage_gaps() {
 	done
 }
 
+# shebang_modes <repo> <dir>: one "not executable: <path>" line for each regular
+# file git tracks under <dir> in <repo> whose first two bytes are #! and whose
+# index mode is not 100755. It reads the mode from the index (git ls-files -s),
+# not the file system: CI checks the tree out as another user. Symlinks and
+# submodules are not files and are skipped.
+shebang_modes() {
+	local repo=$1 dir=$2 entry mode path first
+	git -C "$repo" ls-files -s -z -- "$dir" | while IFS= read -r -d '' entry; do
+		mode=${entry%% *}
+		path=${entry#*$'\t'}
+		case $mode in 100755 | 120000 | 160000) continue ;; esac
+		[ -f "$repo/$path" ] || continue
+		first=
+		LC_ALL=C IFS= read -r -n 2 first <"$repo/$path" || true
+		[ "$first" != '#!' ] || printf 'not executable: %s\n' "$path"
+	done
+}
+
 # --- the real tree -----------------------------------------------------------
 top=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || true)
 if [ -z "$top" ] || [ "$(cd "$top" && pwd -P)" != "$ROOT" ]; then
@@ -128,6 +146,16 @@ for want in 'SH platform-image/recipes-security/optee/trusted-imx95-tee-nv/tee-d
 	while IFS= read -r l; do [ "$l" != "$want" ] || found=1; done <"$listed"
 	if [ -n "$found" ]; then pass "listed: $want"; else fail "listed: $want"; fi
 done
+
+# Every file under scripts/ with a #! line is executable in git (#578 review):
+# the Makefile runs some through python3, but nothing else should depend on that.
+if ! modes=$(shebang_modes "$ROOT" scripts); then
+	fail "every #! file under scripts/ is 100755" "git ls-files -s failed"
+elif [ -z "$modes" ]; then
+	pass "every #! file under scripts/ is 100755"
+else
+	fail "every #! file under scripts/ is 100755" "$(printf '%s\n' "$modes" "(git update-index --chmod=+x <path> and chmod 755 <path>, or drop the #! line)")"
+fi
 
 # --- the classifier on a scratch repository ----------------------------------
 s=$TMP_ROOT/scratch
@@ -227,6 +255,36 @@ for t in lint-files lint-shell lint-python; do
 		fail "make $t fails in an exported tree" "other failure: $(<"$TMP_ROOT/s3.out")"
 	fi
 done
+
+# --- #! modes on a scratch repository -----------------------------------------
+# A 100644 #! file under scripts/ is reported, even when it is executable on
+# disk (the index mode counts) and its path has a space; a file without #!, a
+# 100755 #! file, a symlink to a #! file, a one-byte file and a #! file outside
+# scripts/ are not.
+s4=$TMP_ROOT/scratch-modes
+mkdir -p "$s4/scripts/sub" "$s4/other"
+printf '#!/usr/bin/env python3\nprint(1)\n' >"$s4/scripts/tool.py"
+printf '#!/bin/sh\necho spaced\n' >"$s4/scripts/a b"
+printf 'print(2)\n' >"$s4/scripts/mod.py"
+printf '#' >"$s4/scripts/short"
+printf '#!/bin/sh\necho ok\n' >"$s4/scripts/sub/run.sh"
+printf '#!/bin/sh\necho other\n' >"$s4/other/outside"
+ln -s tool.py "$s4/scripts/link"
+chmod 755 "$s4/scripts/tool.py" "$s4/scripts/sub/run.sh"
+git -C "$s4" init -q
+git -C "$s4" add scripts other
+git -C "$s4" update-index --chmod=-x scripts/tool.py
+git -C "$s4" update-index --chmod=+x scripts/sub/run.sh
+modes=$(shebang_modes "$s4" scripts)
+want=$(printf '%s\n' 'not executable: scripts/a b' 'not executable: scripts/tool.py')
+if [ "$modes" = "$want" ]; then
+	pass "shebang_modes reports exactly the 100644 #! files under scripts/"
+else
+	fail "shebang_modes reports exactly the 100644 #! files under scripts/" "got: $modes"
+fi
+git -C "$s4" update-index --chmod=+x scripts/tool.py "scripts/a b"
+modes=$(shebang_modes "$s4" scripts)
+if [ -z "$modes" ]; then pass "shebang_modes is quiet once the modes are 100755"; else fail "shebang_modes is quiet once the modes are 100755" "got: $modes"; fi
 
 # A tree that is not a git work tree makes tracked_scripts fail, not pass empty.
 mkdir -p "$TMP_ROOT/export"
