@@ -21,13 +21,20 @@
 # The barrier is sealed at start: the passphrase strategy needs an operator to
 # initialise and unseal the node. Hardware-sealed, unattended unseal is the
 # provisioning step (go-trusted-platform), not set here.
+#
+# Listeners (docs/hsm-device-protocol/xkmsd-node.md R7 and R10, owner
+# decision, 2026-12-08): REST and gRPC on every interface (the unspecified
+# address; the ports take go-xkms's defaults), with TLS, client certificates
+# required and verified, authentication and the rate limit on. These are the
+# protocols scripts/platform-image-xkmsd-netface.sh measures
+# (MEASURED_PROTOCOLS). QUIC, MCP and metrics stay off.
 server:
-  host: "127.0.0.1"
+  host: "0.0.0.0"
 
 protocols:
   unix: true
-  rest: false
-  grpc: false
+  rest: true
+  grpc: true
   quic: false
   mcp: false
 
@@ -40,6 +47,7 @@ logging:
 
 tls:
   enabled: true
+  client_auth: "require_and_verify"
 
 auth:
   enabled: true
@@ -49,8 +57,13 @@ barrier:
   enabled: true
   strategy: "passphrase"
 
+# go-xkms's default limits at the pinned tag (configs/xkmsd.yaml.example).
 ratelimit:
-  enabled: false
+  enabled: true
+  requests_per_min: 60
+  burst: 100
+  cleanup_interval_sec: 600
+  max_idle_sec: 1800
 
 metrics:
   enabled: false
