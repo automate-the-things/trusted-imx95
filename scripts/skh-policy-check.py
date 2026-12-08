@@ -52,7 +52,7 @@ ROLLBACK_FLAGS = ("strict", "monotonic")
 # The commit states a caller may claim (ele_client's ele_commit_name), and the
 # operations that can commit one.
 CLAIMS = ("rollback-protected", "committed-not-rollback-protected", "not-committed", "outcome-unknown")
-CLAIM_OPS = ("key_generate", "key_update", "key_delete")
+CLAIM_OPS = ("key_generate", "key_update", "key_delete", "data_storage")
 
 
 def flag_list(rec, field):
@@ -118,6 +118,9 @@ def judge_claim(rec, op, faults):
         return faults, f"{op}: refused"
     if claimed != "rollback-protected":
         return faults, f"{op}: not rollback-protected (reported)" if not faults else f"{op}: refused"
+    if op == "data_storage":
+        faults.append("claimed rollback-protected on data_storage: stored data is never rollback-protected (RM00284 §3.8)")
+        return faults, f"{op}: refused"
     rb = rollback_faults(rec)
     if rb:
         faults.append("claimed rollback-protected but not: " + "; ".join(rb) + " (RM00284 §2.4.2, owner decision 241)")
