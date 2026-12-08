@@ -449,6 +449,74 @@ run_codes "$TMP/bogus.txt" --lifecycle 0x10
 expect_rc 2 codes-bogus
 expect_line "unknown table 'bogus'" codes-bogus
 
+# The stage and group tables are described in the "Output" section of
+# docs/boot-container/ele-events.md; the comments over them cite it, and the
+# survey the public docs no longer hold is not named.
+DOC="$ROOT/docs/boot-container/ele-events.md"
+: >"$OUT"
+if grep -qi survey "$DEC"; then
+	grep -ni survey "$DEC" >"$OUT"
+	fail "cite: the decoder still names the survey"
+fi
+
+# Prints one problem per line: a table whose comment does not cite the doc,
+# a missing "## Output" heading, or a stage or group name the decoder holds
+# that the section does not mention. The names come from the decoder itself.
+RC=0
+python3 -I - "$DEC" "$DOC" >"$OUT" 2>&1 <<'EOF' || RC=$?
+import importlib.util
+import re
+import sys
+
+dec_path, doc_path = sys.argv[1], sys.argv[2]
+cite = "docs/boot-container/ele-events.md"
+problems = []
+
+spec = importlib.util.spec_from_file_location("ele_event_decode", dec_path)
+dec = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dec)
+
+with open(dec_path, encoding="utf-8") as f:
+    src = f.read().splitlines()
+for table in ("STAGES", "GROUPS"):
+    at = [i for i, line in enumerate(src) if line.startswith(table + " = ")]
+    if not at:
+        problems.append("no %s table in the decoder" % table)
+        continue
+    i = at[0] - 1
+    comment = []
+    while i >= 0 and src[i].startswith("#"):
+        comment.insert(0, src[i].lstrip("#").strip())
+        i -= 1
+    if cite not in " ".join(comment) or "Output" not in " ".join(comment):
+        problems.append("the comment over %s does not cite %s (Output)"
+                        % (table, cite))
+
+with open(doc_path, encoding="utf-8") as f:
+    doc = f.read().splitlines()
+if "## Output" not in doc:
+    problems.append("%s has no '## Output' heading" % cite)
+else:
+    start = doc.index("## Output") + 1
+    end = start
+    while end < len(doc) and not doc[end].startswith("## "):
+        end += 1
+    section = re.sub(r"\s+", " ", " ".join(doc[start:end]))
+    names = [("stage", n) for n in dec.STAGES.values()]
+    names += [("group", n) for n in dec.GROUPS]
+    if len(names) < 8:
+        problems.append("the decoder holds only %d names" % len(names))
+    for kind, name in names:
+        if name not in section:
+            problems.append("%s '%s' is not in the Output section"
+                            % (kind, name))
+
+for p in problems:
+    print(p)
+sys.exit(1 if problems else 0)
+EOF
+expect_rc 0 cite-doc
+
 if [ "$FAILS" -ne 0 ]; then
 	echo "ele_event_decode_test: $FAILS failure(s)"
 	exit 1
