@@ -150,7 +150,9 @@ its SHA-256, and a `build-info.txt` read as `key=value` lines:
 - A missing `build-info.txt` fails with `build-info.txt: missing`, a changed byte with
   `u-boot.bin: SHA-256 ...`, a `SHA256SUMS` without a file with `no entry for oei.bin`.
 
-These outputs are not yet produced by the platform-image build.
+`make platform-image` (`scripts/platform-image-build.sh`) publishes `u-boot.bin`, `u-boot-spl.bin` and
+`oei.bin` in its output directory, lists them in its `SHA256SUMS` and records `uboot_commit` in its
+`build-info.txt` ([platform-image build](../platform-image/build.md)).
 
 ### The Cortex-M7 image
 
