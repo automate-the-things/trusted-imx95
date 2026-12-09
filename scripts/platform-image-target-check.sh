@@ -36,7 +36,8 @@
 #      Before the start it reads, over ssh, the configuration file the
 #      board's unit runs (the --config path of its ExecStart) and starts
 #      nothing when that file sets key custody (default_backend, backends,
-#      ca or a keystore key), cannot be read, or the unit's ExecStart or
+#      ca or a keystore key), has a top-level line other than a bare 'key:'
+#      the shipped xkmsd.yaml writes, cannot be read, or the unit's ExecStart or
 #      environment could supply another: repeated starts against a key-store
 #      backend may consume one-time-programmable counters.
 #   --persist write    writes a marker made at run time under /var/lib/xkms and
@@ -304,9 +305,11 @@ gate=$nfail
 # one-time-programmable counters, so such a unit is never started here. The
 # keys are those go-xkms's configuration takes for custody: default_backend,
 # backends and ca (test/platform_image_xkmsd_test.sh custody_ok), and any key
-# named keystore.
+# named keystore. The file is judged by an allowlist, not a YAML parser: any
+# top-level line but a bare 'key:' naming a key the shipped files/xkmsd.yaml
+# writes is refused, with its line number.
 custody_free() {
-	local why="the bounded-restart check did not start xkmsd.service:" ex cfg out body l s k sect=
+	local why="the bounded-restart check did not start xkmsd.service:" ex cfg out body l s k
 	local re_exec='^\{ path=[^;]* ; argv\[\]=([^;]*) ; [^{}]*\}$'
 	local re_argv='^/[^[:space:]]+[[:space:]]+--config(=|[[:space:]]+)(/[A-Za-z0-9._/-]+)$'
 	load "$(rssh "systemctl show xkmsd.service -p ExecStart -p Environment -p EnvironmentFiles")"
@@ -335,14 +338,69 @@ if [ -f \"\$f\" ] && c=\$(cat -- \"\$f\"); then echo CONFIG_READ=ok; printf '%s\
 		return 1
 		;;
 	esac
+	# Fail closed: a top-level line passes only as a bare 'key:' (no value,
+	# no quotes, no space before the colon) naming a key the shipped
+	# files/xkmsd.yaml writes; anything else is refused, so no spelling of a
+	# custody key, no second document, anchor, alias, merge key or flow
+	# collection can bring one in. The custody keys are named as such.
+	local re_top='^([A-Za-z_][A-Za-z0-9_]*):([[:space:]].*)?$' n=0 why2 top=
+	local re_ref='(^|[[:space:]])[&*!][^[:space:]]'
+	why2="$why $cfg line"
 	while IFS= read -r l; do
+		n=$((n + 1))
 		s=${l#"${l%%[![:space:]]*}"}
 		case $s in '#'* | '') continue ;; esac
-		case $l in [![:space:]-]*) sect=${l%%:*} ;; esac
-		k=${s#- }
-		k=${k%%:*}
-		k=${k//[\"\']/}
-		case $sect in default_backend | backends | ca) k=$sect ;; *) case ${k,,} in keystore*) ;; *) continue ;; esac ;; esac
+		case $l in
+		[[:space:]]*)
+			if [[ ${l%%[![:space:]]*} == *[!\ ]* ]]; then
+				bad "$why2 $n refused: indented with a tab or other non-space ($(shown "$l"))"
+				return 1
+			fi
+			if [ -z "$top" ]; then
+				bad "$why2 $n refused: indented content before the first top-level key ($(shown "$l"))"
+				return 1
+			fi
+			if [[ $s == '<<'* || $s == '?'* || $s == *[{}]* || $s =~ $re_ref ]]; then
+				bad "$why2 $n refused: an anchor, alias, merge key, tag, complex key or flow mapping ($(shown "$l"))"
+				return 1
+			fi
+			k=${s#- }
+			k=${k%%:*}
+			k=${k//[\"\']/}
+			case ${k,,} in keystore*) ;; *) continue ;; esac
+			;;
+		*)
+			if ! [[ $l =~ $re_top ]]; then
+				case $l in
+				[\"\']*) s="a quoted key" ;;
+				---* | ...*) s="a document marker" ;;
+				[{[]*) s="a flow collection" ;;
+				[\&\*\!]* | '<<'*) s="an anchor, alias, merge key or tag" ;;
+				[A-Za-z_]*[[:space:]]:*) s="a space before the colon" ;;
+				*) s="not a bare top-level key" ;;
+				esac
+				bad "$why2 $n refused: $s ($(shown "$l"))"
+				return 1
+			fi
+			k=${BASH_REMATCH[1]}
+			s=${BASH_REMATCH[2]}
+			case $k in
+			default_backend | backends | ca) ;;
+			server | protocols | unix | logging | tls | auth | barrier | ratelimit | metrics | health | datastore | rng)
+				if [ -n "${s//[[:space:]]/}" ]; then
+					bad "$why2 $n refused: a value on the top-level line of $k ($(shown "$l"))"
+					return 1
+				fi
+				top=1
+				continue
+				;;
+			*)
+				bad "$why2 $n refused: unknown top-level key $k ($(shown "$l"))"
+				return 1
+				;;
+			esac
+			;;
+		esac
 		bad "$why $cfg enables key custody ($k): repeated starts against a key-store backend may consume one-time-programmable counters"
 		return 1
 	done <<<"$body"
