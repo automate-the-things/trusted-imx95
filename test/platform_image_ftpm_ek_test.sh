@@ -125,6 +125,27 @@ expect "first boot: the public key went to a temporary file" test -n "$pubf"
 expect "first boot: the temporary file is removed" test ! -e "$pubf"
 expect "first boot: no refused command ran" no_refused
 
+# only_tcti TCTI: every recorded call ran with TPM2TOOLS_TCTI=TCTI, and one call at least.
+only_tcti() {
+	local l n=0
+	while IFS= read -r l; do
+		[[ $l == *" tcti=$1" ]] || return 1
+		n=$((n + 1))
+	done <"$FAKE_CALLS"
+	[ "$n" -gt 0 ]
+}
+# A caller's TCTI: the script pins the tools to the device it checked (tenant-pr510 F2).
+fresh
+ek TPM2TOOLS_TCTI=mssim:host=example -- "$H1" rsa2048
+check "a caller's TCTI: first boot creates the EK" 0 "created the rsa2048 endorsement key at $H1"
+expect "a caller's TCTI: every call uses the checked device" only_tcti "device:$dev"
+: >"$FAKE_CALLS"
+ek TPM2TOOLS_TCTI=mssim:host=example -- "$H1" rsa2048
+check "a caller's TCTI: second boot exits 0" 0 "a key is at $H1; nothing created"
+expect "a caller's TCTI: the second boot's read uses the checked device" only_tcti "device:$dev"
+printf '%s\n' "tpm2_readpublic -c $H1 tcti=mssim:host=example" >>"$FAKE_CALLS"
+expect "negative: a call with another TCTI is caught" test -n "$(only_tcti "device:$dev" || echo caught)"
+
 # Second boot: the key is there; nothing is created or written.
 : >"$FAKE_CALLS"
 ek -- "$H1" rsa2048
@@ -251,7 +272,7 @@ assigns() {
 		done <"$f"
 	done < <(find "$1" -type f | LC_ALL=C sort)
 }
-# Owner question 3, decided (owner ruling 1873): the recipe's two defaults, and no other
+# Owner question 3, decided (owner decision 1873, queue item 456): the recipe's two defaults, and no other
 # file under platform-image assigns either value.
 want_assigns="$PI/recipes-security/ftpm/${NAME}_1.0.bb: TRUSTED_IMX95_FTPM_EK_HANDLE ??= \"0x81010001\"
 $PI/recipes-security/ftpm/${NAME}_1.0.bb: TRUSTED_IMX95_FTPM_EK_ALG ??= \"rsa2048\""
@@ -286,25 +307,35 @@ cp "$PI/conf/layer.conf" "$neg/conf/layer.conf"
 printf '%s\n' "IMAGE_INSTALL:append = \" $NAME\"" >>"$neg/conf/layer.conf"
 expect "negative: a conf that installs it is caught" test "$(names "$neg")" != "$(names "$PI")"
 
-# The recipe's anonymous python: it parses with both values and skips itself without either.
+# anon_of RECIPE OUT: the body of RECIPE's anonymous python, written to OUT.
+anon_of() {
+	local l started=0
+	: >"$2"
+	while IFS= read -r l || [ -n "$l" ]; do
+		if [ "$started" -eq 0 ]; then
+			[ "$l" = 'python () {' ] && started=1
+			continue
+		fi
+		[ "$l" = '}' ] && break
+		printf '%s\n' "$l" >>"$2"
+	done <"$1"
+}
+# The recipe's anonymous python: it parses with both values, skips itself without either
+# and fails the build on a malformed one.
 anon=$TMP_ROOT/anon.py
-started=0
-while IFS= read -r l || [ -n "$l" ]; do
-	if [ "$started" -eq 0 ]; then
-		[ "$l" = 'python () {' ] && started=1
-		continue
-	fi
-	[ "$l" = '}' ] && break
-	printf '%s\n' "$l" >>"$anon"
-done <"$REC"
+anon_of "$REC" "$anon"
 expect "the recipe has an anonymous python block" test -s "$anon"
 pyrun='
 import sys, textwrap
 class SkipRecipe(Exception):
     pass
+class Fatal(Exception):
+    pass
+def fatal(*args):
+    raise Fatal(" ".join(str(a) for a in args))
 class NS:
     pass
-bb = NS(); bb.parse = NS(); bb.parse.SkipRecipe = SkipRecipe
+bb = NS(); bb.parse = NS(); bb.parse.SkipRecipe = SkipRecipe; bb.fatal = fatal
 class D:
     def __init__(self, v):
         self.v = v
@@ -317,6 +348,9 @@ try:
 except SkipRecipe as e:
     print("skipped: %s" % e)
     sys.exit(3)
+except Fatal as e:
+    print("fatal: %s" % e)
+    sys.exit(4)
 print("parsed")
 '
 command -v python3 >/dev/null || fail "python3 is needed for the recipe parse check"
@@ -330,5 +364,55 @@ run python3 -c "$pyrun" "$anon" TRUSTED_IMX95_FTPM_EK_HANDLE="$H1"
 check "the recipe skips itself without the algorithm" 3 "skipped: TRUSTED_IMX95_FTPM_EK_ALG is not set"
 run python3 -c "$pyrun" "$anon" TRUSTED_IMX95_FTPM_EK_HANDLE= TRUSTED_IMX95_FTPM_EK_ALG=rsa2048
 check "the recipe skips itself with an empty handle" 3 "skipped: TRUSTED_IMX95_FTPM_EK_HANDLE is not set"
+
+# A set but malformed value fails the build at parse (tenant-pr510 F3), with the
+# script's patterns: an owner persistent handle, rsa2048 or ecc256. A ',' would break
+# the unit's sed in do_install.
+run python3 -c "$pyrun" "$anon" TRUSTED_IMX95_FTPM_EK_HANDLE=0x81010001 TRUSTED_IMX95_FTPM_EK_ALG=rsa2048
+check "the recipe parses with the decided values" 0 parsed
+run python3 -c "$pyrun" "$anon" TRUSTED_IMX95_FTPM_EK_HANDLE=0x817fffff TRUSTED_IMX95_FTPM_EK_ALG=ecc256
+check "the recipe parses with the last owner handle and ecc256" 0 parsed
+run python3 -c "$pyrun" "$anon" TRUSTED_IMX95_FTPM_EK_HANDLE=0x817FFFFF TRUSTED_IMX95_FTPM_EK_ALG=rsa2048
+check "the recipe parses with an upper-case handle" 0 parsed
+# malformed NAME VAR VALUE: the recipe fails the build naming VAR.
+malformed() {
+	local h=0x81010001 a=rsa2048
+	case $2 in
+	*HANDLE) h=$3 ;;
+	*ALG) a=$3 ;;
+	esac
+	run python3 -c "$pyrun" "$anon" TRUSTED_IMX95_FTPM_EK_HANDLE="$h" TRUSTED_IMX95_FTPM_EK_ALG="$a"
+	check "the recipe refuses $1" 4 "fatal: $2 '$3'"
+}
+malformed "a platform handle" TRUSTED_IMX95_FTPM_EK_HANDLE 0x81800000
+malformed "a short handle" TRUSTED_IMX95_FTPM_EK_HANDLE 0x8101000
+malformed "a long handle" TRUSTED_IMX95_FTPM_EK_HANDLE 0x810100010
+malformed "a handle with a ','" TRUSTED_IMX95_FTPM_EK_HANDLE 0x8101,001
+malformed "a handle with a newline" TRUSTED_IMX95_FTPM_EK_HANDLE "0x81010001
+"
+malformed "an algorithm rsa4096" TRUSTED_IMX95_FTPM_EK_ALG rsa4096
+malformed "an algorithm with a ','" TRUSTED_IMX95_FTPM_EK_ALG rsa2048,x
+malformed "an upper-case algorithm" TRUSTED_IMX95_FTPM_EK_ALG RSA2048
+
+# The production image refuses an EK other than the decided one; the debug image, which
+# requires the production image recipe, may set another (Tenant follow-up on #613).
+IMG=$PI/recipes-core/images/trusted-imx95-image.bb
+img_anon=$TMP_ROOT/img-anon.py
+anon_of "$IMG" "$img_anon"
+expect "the production image recipe has an anonymous python block" test -s "$img_anon"
+run python3 -c "$pyrun" "$img_anon" PN=trusted-imx95-image
+check "production: the recipe's defaults parse" 0 parsed
+run python3 -c "$pyrun" "$img_anon" PN=trusted-imx95-image TRUSTED_IMX95_FTPM_EK_HANDLE=0x81010001 TRUSTED_IMX95_FTPM_EK_ALG=rsa2048
+check "production: the decided values parse" 0 parsed
+run python3 -c "$pyrun" "$img_anon" PN=trusted-imx95-image TRUSTED_IMX95_FTPM_EK_HANDLE=0x81010002
+check "production: another handle is refused" 3 "skipped: TRUSTED_IMX95_FTPM_EK_HANDLE is '0x81010002'" "needs '0x81010001'"
+run python3 -c "$pyrun" "$img_anon" PN=trusted-imx95-image TRUSTED_IMX95_FTPM_EK_ALG=ecc256
+check "production: ecc256 is refused" 3 "skipped: TRUSTED_IMX95_FTPM_EK_ALG is 'ecc256'" "needs 'rsa2048'"
+run python3 -c "$pyrun" "$img_anon" PN=trusted-imx95-image TRUSTED_IMX95_FTPM_EK_HANDLE:pn-$NAME=0x81010002
+check "production: another handle for the package alone is refused" 3 "skipped: TRUSTED_IMX95_FTPM_EK_HANDLE:pn-$NAME is '0x81010002'" "needs '0x81010001'"
+run python3 -c "$pyrun" "$img_anon" PN=trusted-imx95-image TRUSTED_IMX95_FTPM_EK_ALG:pn-$NAME=ecc256
+check "production: ecc256 for the package alone is refused" 3 "skipped: TRUSTED_IMX95_FTPM_EK_ALG:pn-$NAME is 'ecc256'" "needs 'rsa2048'"
+run python3 -c "$pyrun" "$img_anon" PN=trusted-imx95-image-debug TRUSTED_IMX95_FTPM_EK_HANDLE=0x81010002 TRUSTED_IMX95_FTPM_EK_ALG=ecc256
+check "debug: another handle and algorithm parse" 0 parsed
 
 finish
