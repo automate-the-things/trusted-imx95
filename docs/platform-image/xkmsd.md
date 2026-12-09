@@ -70,6 +70,10 @@ refusal check changes to a ready-state check on that file.
 
 ## The development profile
 
+The debug image's development xkmsd profile (development keys only) is
+accepted (owner decision 1881, queue item IM-1: plan 204 question 8 answered
+yes).
+
 The debug image (`trusted-imx95-image-debug.bb`, never holding production
 keys) runs xkmsd on software keys that xkmsd generates under `/var/lib/xkms` on
 the device. `platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb`
