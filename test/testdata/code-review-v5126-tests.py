@@ -33,6 +33,10 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml"
+# v5.20.0: the version history ships beside the workflow (CHANGELOG-code-review.md);
+# the header checks read the header and it, in that order.
+_CL = WORKFLOW.parent / "CHANGELOG-code-review.md"
+CHANGELOG = _CL.read_text().split("```text\n", 1)[-1].rsplit("```", 1)[0] if _CL.is_file() else ""
 _ENV = WORKFLOW.read_text()
 
 
@@ -215,6 +219,7 @@ def main():
     check(re.search(r"\n    timeout-minutes: 10\n", gate) is not None, "T1 the gate's timeout-minutes is 10")
     check("4500" not in gate, "T2 no 4500 is left in the gate")
     check(re.search(r"\bsleep\b", script) is None, "T3 the gate's step never sleeps")
+    check("\n# v5.12.6 (" in src + CHANGELOG, "T4 the header keeps the v5.12.6 entry")
 
     # Q
     for where, kw in (("queued", {"queued": [91]}), ("in progress", {"in_progress": [91]})):

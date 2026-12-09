@@ -102,6 +102,7 @@ env:
   CONFIG_APPROVERS: '^(jeremyhahn|automatethethings-agent\[bot\]|dept-software-agent\[bot\])$'
   CONFIG_ONLY_PATHS: '^(\.github/.+|\.changelog/.+\.md|(.+/)?changelog\.d/[^/]+\.md)$'
   CONFIG_ONLY_EXCLUDE: '^(\.github/(workflows/([^/]*(review|automerge|release|publish|deploy|sign|nightly)[^/]*|cd([-_.][^/]*)?\.ya?ml)|actions/.+|scripts/.+|allowed_signers|CODEOWNERS)|(.+/)?\.goreleaser[^/]*|(.+/)?[^/]*release[^/]*\.(ya?ml|json|toml))$'
+  # code-review.yml and automerge.yml leave the class (empty this value) when the template rollout is complete.
   CONFIG_ONLY_KEEP: '^\.github/workflows/(code-review|automerge)\.yml$'
   CONFIG_ONLY_DENY: 'pull_request_target|workflow_run|workflow_call|issue_comment|repository_dispatch|<<\s*:|(^\s*-\s+|:\s+|[{,\[]\s*)[&*][A-Za-z0-9_-]|^\s*.?(on|push|pull_request|pull_request_review|pull_request_review_comment|workflow_dispatch|schedule|merge_group|release|issues|check_run|check_suite|status|deployment|deployment_status|create|delete|registry_package|types|branches|branches-ignore|tags|tags-ignore|paths|paths-ignore).?\s*:|secrets|permissions|write-all|:\s*.?write([^A-Za-z0-9_-]|$)|id-token|environment\s*:|cron\s*:'
   REVIEWED_PATHS: '^(\.(github|gitea)/workflows/.+|\.github/(actions|scripts)/.+|\.github/(allowed_signers|CODEOWNERS)|(.+/)?\.goreleaser[^/]*|(.+/)?[^/]*release[^/]*\.(ya?ml|json|toml))$'

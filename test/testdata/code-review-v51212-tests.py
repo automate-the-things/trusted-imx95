@@ -52,6 +52,10 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml"
+# v5.20.0: the version history ships beside the workflow (CHANGELOG-code-review.md);
+# the header checks read the header and it, in that order.
+_CL = WORKFLOW.parent / "CHANGELOG-code-review.md"
+CHANGELOG = _CL.read_text().split("```text\n", 1)[-1].rsplit("```", 1)[0] if _CL.is_file() else ""
 _ENV = WORKFLOW.read_text()
 
 
@@ -391,6 +395,7 @@ def main():
         fatal(f"no workflow at {WORKFLOW}")
     src = WORKFLOW.read_text()
     once(r"^# code-review-template: (v5\.12\.(1[2-9]|[2-9]\d)|v5\.(1[3-9]|[2-9]\d)\.\d+)\b", src, "a version at or above v5.12.12")
+    check("\n# v5.12.12 (2026-11-21, Tenant Agent rulings 1083 (5) and 1084 (1)" in src + CHANGELOG, "S1 the header has the v5.12.12 entry")
     script = run_script(step(job(src, "supersede"), STEP))
     others = [(1000 + i, OLD, title(70, OLD)) for i in range(100)]
 

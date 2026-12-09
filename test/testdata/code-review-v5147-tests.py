@@ -56,6 +56,10 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml"
+# v5.20.0: the version history ships beside the workflow (CHANGELOG-code-review.md);
+# the header checks read the header and it, in that order.
+_CL = WORKFLOW.parent / "CHANGELOG-code-review.md"
+CHANGELOG = _CL.read_text().split("```text\n", 1)[-1].rsplit("```", 1)[0] if _CL.is_file() else ""
 
 
 # v5.19.0 (Tenant review B1): the head approval's env, HEAD_APPROVAL_JQ and
@@ -250,7 +254,10 @@ OK_REVIEWS = [review(TENANT)]
 def section_v(src):
     m = re.match(r"# code-review-template: v5\.(14\.(\d+)|(1[5-9]|[2-9]\d)\.\d+) ", src)
     check(m is not None and (m.group(2) is None or int(m.group(2)) >= 7), "V1 line 1 is v5.14.7 or later")
-    head = src.split("\njobs:\n", 1)[0]
+    head = src.split("\njobs:\n", 1)[0] + "\n" + CHANGELOG
+    check("\n# v5.14.7 (" in head and "code-review-v5147-tests.py" in head, "V2 the header has the v5.14.7 changelog entry")
+    check(len(re.findall(r"\n  # code-review\.yml and automerge\.yml leave the class \(empty this value\) when the template rollout is complete\.\n  CONFIG_ONLY_KEEP: ", src)) == 1,
+          "V5 one comment line says code-review.yml and automerge.yml leave the class when the rollout is complete")
     check(re.search(r"\b(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+", src) is None and ".internal" not in src,
           "V3 the template names no private address and no internal domain")
     check(re.search(r"dept-(software|infra|infosec|legal|marketing|accounting)\s*#?\s*\d|\bDS-\d|handbook (issue|PR|#)\s*\d", src) is None,
