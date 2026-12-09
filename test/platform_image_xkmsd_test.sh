@@ -142,6 +142,13 @@ user_ok() {
 	return 0
 }
 
+# cleanbroken_ok FILE: go-xkms's Makefile clean target calls go, which is not
+# on the PATH at do_configure; base_do_configure runs `make clean` unless the
+# recipe sets CLEANBROKEN = "1" (a rebuild failed there with Error 127).
+cleanbroken_ok() {
+	[ "$(val "$1" CLEANBROKEN)" = 1 ] || { echo "no CLEANBROKEN = \"1\": do_configure runs the Makefile's clean, which needs go"; return 1; }
+}
+
 # install_ok FILE: the recipe installs the unit and the config, and ships the
 # unit DISABLED (fail-safe): SYSTEMD_AUTO_ENABLE must say
 # "disable" (the systemd class enables a unit when it is unset), and the recipe
@@ -418,6 +425,7 @@ t "the xkmsd recipe" recipe_ok "$ROOT/$recipe_rel"
 t "the production image installs xkmsd" image_ok "$ROOT/$image_rel"
 t "the xkmsd recipe adds the xkmsd system user" user_ok "$ROOT/$recipe_rel"
 t "the xkmsd recipe installs and enables the unit and the config" install_ok "$ROOT/$recipe_rel"
+t "do_configure does not run go-xkms's make clean" cleanbroken_ok "$ROOT/$recipe_rel"
 t "the xkmsd unit" unit_ok "$ROOT/$unit_rel"
 t "the xkmsd production config" config_ok "$ROOT/$conf_rel"
 t "the xkmsd production config holds no software key custody" custody_ok "$ROOT/$conf_rel"
@@ -495,6 +503,7 @@ CONFFILES:${PN}' preset)"
 neg "negative: no SYSTEMD_SERVICE" install_ok "$(rcopy 'SYSTEMD_SERVICE:${PN}' 'X_SERVICE:${PN}' nosvc)"
 neg "negative: config world-readable" install_ok "$(rcopy 'install -m 0640 -g xkmsd' 'install -m 0644' confmode)"
 neg "negative: config not in SRC_URI" install_ok "$(rcopy 'file://xkmsd.yaml' 'file://other.yaml' confsrc)"
+neg "negative: no CLEANBROKEN (do_configure runs make clean)" cleanbroken_ok "$(rcopy 'CLEANBROKEN = "1"' '' nocleanbroken)"
 
 u0=$(<"$ROOT/$unit_rel")
 ucopy() { # FROM TO NAME: a copy of the unit with FROM replaced by TO
