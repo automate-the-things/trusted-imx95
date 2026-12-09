@@ -27,7 +27,7 @@ CompuLab's, outside this repository.
 |---|---|---|
 | UM12527, FRDM-IMX95-PRO Board User Manual, Rev. 1.0 | all hardware rows | FRDM-IMX95-PRO board page, NXP account |
 | IMX95CEC, i.MX 95 Applications Processors Data Sheet for Commercial Products, Rev. 8 | platform-image, hsm-self-defence | i.MX 95 product page |
-| IMX95RM, i.MX 95 Applications Processor Reference Manual, Rev. 7 | boot-container, system-manager-config, oem-key-provisioning, secure-world, hsm-self-defence | i.MX 95 product page, NXP account |
+| IMX95RM, i.MX 95 Applications Processor Reference Manual | boot-container, system-manager-config, oem-key-provisioning, secure-world, hsm-self-defence | i.MX 95 product page, NXP account |
 | UG10210, i.MX 95 Hardware Design Guide, Rev. 2.0 | hsm-self-defence | i.MX 95 product page, NXP account |
 | AN14579, Secure Debug on ELE-AP based i.MX SoCs, Rev. 1.0 | secure-world, boot-container | NXP website, NXP account |
 | FRDM-IMX95-PRO design files (schematic, netlist, BOM), board revision B1 | hsm-self-defence | FRDM-IMX95-PRO board page, NXP account |

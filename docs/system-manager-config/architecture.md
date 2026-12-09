@@ -39,16 +39,16 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The per-core debug UARTs are described in UM12527 §2.19.
 - The processor data sheet gives electrical, pin and package facts and refers to IMX95RM for the programming
   model (IMX95CEC; [references/README.md](../references/README.md), "NXP documents"). The clocks, power domains
-  and resources the System Manager controls are not given there; IMX95RM Rev. 7, held since 2026-11-30, covers
-  them in Ch. 17-20. Its power domains are extracted in [power-domain-map.md](power-domain-map.md); the rest is not
-  (see [Missing](#missing)).
+  and resources the System Manager controls are not given there; IMX95RM is held (IMX95RM Ch. 17 to
+  IMX95RM Ch. 20). The power-domain facts the design uses are recorded in [power-domain-map.md](power-domain-map.md);
+  the rest is not (see [Missing](#missing)).
 
 ## What the Cortex-M7 needs from it
 
 - Clocks, power and resources, requested through SCMI ([SPEC.md](../SPEC.md), `system-manager-config` row). Which
   SCMI protocols, agents, channels and resource assignments the System Manager exposes, and their names and
   identifiers, are in the System Manager documentation (missing, see [Missing](#missing)); the clock and power
-  chapters of IMX95RM Rev. 7 (Ch. 17-20) are not yet cited here. The configured values are those of the pinned
+  chapters (IMX95RM Ch. 17 to IMX95RM Ch. 20) are not yet cited here. The configured values are those of the pinned
   board file as patches 0001 to 0004 leave it ([build.md](build.md) sections 5 to 7d), and the four deltas below
   give each patch's requirement.
 - The precise set of resources the Cortex-M7 firmware requests is trusted-firmware's `imx95` row
@@ -133,7 +133,7 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
   the configuration tool nor the System Manager refuses it.
 - The secure and non-secure A55 agents share one logical machine and so one domain ID; the TRDC tells them apart by
   the secure attribute only. Two workloads that need a hardware boundary between them go in separate logical
-  machines, and any new domain ID or memory split is checked against IMX95RM Rev. 7 §11.2 first.
+  machines, and any new domain ID or memory split is checked against IMX95RM §11.2 first.
 - The M7 never executes from DDR that the A55 non-secure side can write. The pinned file's 32 MiB window shared by
   the M7 and AP-NS is an open finding until its use is confirmed and it is cut to what the messaging needs (proposed,
   pending owner question 278).
@@ -148,8 +148,8 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - Only the A55 machine suspends itself; no agent but the M7 suspends the M7 machine. Resume order is the M7, then the
   A55. A low-power mode that breaks either rule is blocked (proposed, pending owner question 249).
 - No power-down of a mix whose enclave behaviour across it is unconfirmed (proposed, pending owner question 249).
-- A TRDC loses its rules when its power domain turns off (IMX95RM Rev. 7 §11.2). A low-power mode that powers one
-  down is enabled only once the rules are shown to be applied again before any agent runs on resume.
+- The design treats a TRDC's rules as lost when its power domain turns off (IMX95RM §11.2). A low-power mode that
+  powers one down is enabled only once the rules are shown to be applied again before any agent runs on resume.
 - Wake sources are only those the product needs; no debug or removable-media wake (proposed, pending owner question
   251).
 - No logical machine boots automatically on an event an attacker can cause, such as a button press: the `auto=` key
@@ -362,9 +362,8 @@ Drop 0004 and restore the two `sm.lock` digests. The three faults are then open 
 
 - The System Manager documentation: its configuration format, its SCMI protocols, agents and channels, and how a
   resource is assigned to the Cortex-M7 ([SPEC.md](../SPEC.md), `system-manager-config` row).
-- IMX95RM Rev. 7: held ([references/README.md](../references/README.md)). Its power domains, which slice powers each
-  block and PHY, and each slice's resets and isolation are now extracted into
-  [power-domain-map.md](power-domain-map.md). The clock tree in its CCM chapter is still not extracted.
+- IMX95RM: held ([references/README.md](../references/README.md)). The power-domain facts the design uses are now
+  recorded in [power-domain-map.md](power-domain-map.md). The clock tree is still not recorded.
 - The NXP Linux BSP documentation: how the Cortex-A55 side shares System Manager resources with the Cortex-M7.
 - The EdgeLock tamper pins ([SPEC.md](../SPEC.md), `hsm-self-defence` row).
 - The 10 GbE expansion card documentation ([SPEC.md](../SPEC.md), `hsm-device-protocol` row).

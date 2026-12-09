@@ -72,8 +72,8 @@ load and entry address match the yaml, and that a flipped payload byte is reject
 The TCM lies in the M7MIX ranges the System Manager grants the M7
 ([system-manager-config/build.md](../system-manager-config/build.md) §5). Whether the M7 image runs from TCM or DDR is open, a question for the owner; this container uses the TCM.
 
-The AHAB core ids and image types behind SPSDK's names are defined in IMX95RM Rev. 7 §13.5, and the TCM
-configuration in §3.2 and §32.5. Left open: which of the two addresses the ROM or the enclave treats as load
+The container uses SPSDK's core and image-type names (IMX95RM §13.5) and places the M7 image in the TCM
+(IMX95RM §3.2, IMX95RM §32.5). Left open: which of the two addresses the ROM or the enclave treats as load
 and which as entry, and the container version, `fuse_version` and SRK hash fuse values for a real device.
 
 ## HSM custody test
@@ -214,7 +214,7 @@ the SRK table hash as `ahab_oem0_srk0_hash.txt` in the same output directory (th
 - The vendor (nxp) record is mandatory and exact: SRK table hash, used SRK id, revoke mask, `NXP_FUSE_VERSION` and `NXP_SW_VERSION` must all be present and equal the container's own values; absent keys fail closed.
 - The manifest values and the nxp pins are recorded independently of the build, in the release policy file (or the environment), never in the repository: the committed manifest holds `policy:<KEY>` references only (provisional, pending the owner's decision on #12).
 
-No policy values are committed. The field widths are defined in IMX95RM Rev. 7 §13.5; the real values
+No policy values are committed. The policy covers the container's version fields (IMX95RM §13.5); the real values
 come from `oem-key-provisioning` and stay MISSING. `test/ahab_policy_test.sh` (`make ahab-policy-test`,
 also in `make test`) writes a policy file from a test-PKI container's own parsed values in a temp
 directory, and checks the passing and each failing case.
@@ -283,5 +283,5 @@ for the fuse and policy checks (`scripts/ahab/policy-check.sh`).
 ## MISSING
 
 - The container's anti-rollback `fuse_version` and header version for a real device, and a real
-  device's SRK hash fuse values (IMX95RM Rev. 7 §13.5). See the comments in `container.yaml`.
+  device's SRK hash fuse values (IMX95RM §13.5). See the comments in `container.yaml`.
 - HSM signing (go-xkms custody) and the CST cross-check are out of scope here.
