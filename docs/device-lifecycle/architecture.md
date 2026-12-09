@@ -6,6 +6,8 @@
 
 The owner decided (2026-11-23): go-xkms's endorse-01 requires an EdgeLock enclave attestation before it certifies the fTPM's endorsement key (EK), and the Cortex-A55 calls the enclave's key API. The decision names no root, no binding and no wire format. By the owner's decision the board has a firmware TPM, and the device follows the endorse-01, enroll-01, device-attest-01 sequence ([ftpm](../ftpm/README.md)).
 
+The device-side order below is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 25, O1). The evidence bundle stays a proposal until go-xkms and go-trusted-platform fix the format. The root, the binding's verification and the wire format stay with go-xkms and go-trusted-platform; the answers accepted for them, and no more, are in [README.md](README.md#open-questions-for-the-owner) (A2, B1, B3, C2, F2), from [plan 25](../plans/25.md#open-questions).
+
 ## Device-side order
 
 1. The Cortex-A55 asks the enclave for an attestation through the enclave's HSM API (RM00284 §3.12), with a nonce chosen by the verifier.
@@ -29,7 +31,7 @@ Where the device-side steps stop, and where the life cycle closes: [Where the li
 - The collector and everything in `scripts/device-lifecycle/` read and compose only: they write no fuse, no life-cycle state and no RPMB, and `test/device_lifecycle_docs_test.sh` checks the folder's scripts against a named deny list.
 - The life-cycle steps of decommissioning stay not described here; see [Not in this runbook](decommission-runbook.md#not-in-this-runbook).
 
-Owner question, proposed, pending owner approval: whether the station's checklist records the enclave attestation as a precondition for closing. Default: no; that is a verifier's concern (the root, below).
+Owner question G1, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): no, the station's checklist does not record the enclave attestation as a precondition for closing; it is the verifier's concern (A2, the root, below).
 
 ## What the public references give about the root
 
