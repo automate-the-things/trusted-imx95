@@ -54,8 +54,8 @@ all_items() {
 	[ -n "${2:-}" ] && out="$out $2:pass"
 	printf '%s' "$out"
 }
-# shellcheck disable=SC2046 # word-split on purpose: one argument per item
-gate=$(gate_rec boot-1 ok $(all_items pass))
+read -ra items <<<"$(all_items pass)"
+gate=$(gate_rec boot-1 ok "${items[@]}")
 
 vec good "$kx" "$imp" "$fuse" "$gate" "$close"
 run python3 "$CHK" "$TMP_ROOT/good.jsonl"
@@ -74,28 +74,28 @@ run python3 "$CHK" "$TMP_ROOT/no-gate.jsonl"
 check "a close with no pre-close gate fails" 1 "FAIL 4 lifecycle_close: refused" \
 	"no passing pre-close gate in the same boot, with nothing in between" "FAIL end of trace: no life-cycle close"
 
-# shellcheck disable=SC2046
-vec gate-item-fail "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok $(all_items fail))" "$close"
+read -ra items <<<"$(all_items fail)"
+vec gate-item-fail "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok "${items[@]}")" "$close"
 run python3 "$CHK" "$TMP_ROOT/gate-item-fail.jsonl"
 check "a gate with one item failed does not admit the close" 1 \
 	"FAIL 4 pre_close_gate: not passed: item lifecycle_oem_open 'fail', not 'pass'" \
 	"FAIL 5 lifecycle_close: refused" "no passing pre-close gate in the same boot"
 
-# shellcheck disable=SC2046
-vec gate-item-missing "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok $(all_items pass '' boot_image_digest))" "$close"
+read -ra items <<<"$(all_items pass '' boot_image_digest)"
+vec gate-item-missing "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok "${items[@]}")" "$close"
 run python3 "$CHK" "$TMP_ROOT/gate-item-missing.jsonl"
 check "a gate missing an item does not admit the close" 1 \
 	"FAIL 4 pre_close_gate: not passed: item boot_image_digest missing" "FAIL 5 lifecycle_close: refused"
 
-# shellcheck disable=SC2046
-vec gate-item-extra "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok $(all_items pass operator_ok))" "$close"
+read -ra items <<<"$(all_items pass operator_ok)"
+vec gate-item-extra "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok "${items[@]}")" "$close"
 run python3 "$CHK" "$TMP_ROOT/gate-item-extra.jsonl"
 check "a gate with an eighth item does not admit the close" 1 \
 	"FAIL 4 pre_close_gate: not passed: item 'operator_ok' is not an item of the pre-close checklist" \
 	"FAIL 5 lifecycle_close: refused"
 
-# shellcheck disable=SC2046
-vec gate-other-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-0 ok $(all_items pass))" "$close"
+read -ra items <<<"$(all_items pass)"
+vec gate-other-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-0 ok "${items[@]}")" "$close"
 run python3 "$CHK" "$TMP_ROOT/gate-other-boot.jsonl"
 check "a gate in another boot than the close does not admit it" 1 \
 	"ok 4 pre_close_gate: passed" "FAIL 5 lifecycle_close: refused" "no passing pre-close gate in the same boot"
@@ -106,8 +106,8 @@ check "a record between the gate and the close fails the close" 1 \
 	"ok 3 pre_close_gate: passed" "ok 4 counter_fuse_config: ok" "FAIL 5 lifecycle_close: refused" \
 	"with nothing in between"
 
-# shellcheck disable=SC2046
-vec gate-status "$kx" "$imp" "$fuse" "$(gate_rec boot-1 error $(all_items pass))" "$close"
+read -ra items <<<"$(all_items pass)"
+vec gate-status "$kx" "$imp" "$fuse" "$(gate_rec boot-1 error "${items[@]}")" "$close"
 run python3 "$CHK" "$TMP_ROOT/gate-status.jsonl"
 check "a gate whose status is not ok does not admit the close" 1 \
 	"FAIL 4 pre_close_gate: not passed: pre-close gate status 'error', not ok" "FAIL 5 lifecycle_close: refused"
@@ -171,23 +171,23 @@ run python3 "$CHK" "$TMP_ROOT/gate-sha512.jsonl"
 check "a gate and a close on the same device and SHA-512 image digest pass" 0 \
 	"ok 4 pre_close_gate: passed" "ok 5 lifecycle_close: ok"
 
-# shellcheck disable=SC2046
-vec gate-failed-same-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok $(all_items fail))" "$gate" "$close"
+read -ra items <<<"$(all_items fail)"
+vec gate-failed-same-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok "${items[@]}")" "$gate" "$close"
 run python3 "$CHK" "$TMP_ROOT/gate-failed-same-boot.jsonl"
 check "a gate run again on the boot that failed does not pass" 1 \
 	"FAIL 4 pre_close_gate: not passed" "FAIL 5 pre_close_gate: not passed" \
 	"already failed a gate: the gate runs again from a fresh boot" "FAIL 6 lifecycle_close: refused"
 
-# shellcheck disable=SC2046
-vec gate-fresh-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-0 ok $(all_items fail))" "$gate" "$close"
+read -ra items <<<"$(all_items fail)"
+vec gate-fresh-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-0 ok "${items[@]}")" "$gate" "$close"
 run python3 "$CHK" "$TMP_ROOT/gate-fresh-boot.jsonl"
 check "a failed gate, then a passing gate on a fresh boot, then the close passes" 0 \
 	"FAIL 4 pre_close_gate: not passed: item lifecycle_oem_open 'fail'" \
 	"ok 5 pre_close_gate: passed on a fresh boot after 1 failed gate(s)" "ok 6 lifecycle_close: ok" \
 	"okp-policy-check: OK (6 records" "1 failed pre-close gate(s) run again on a fresh boot"
 
-# shellcheck disable=SC2046
-vec gate-failed-last "$kx" "$imp" "$fuse" "$gate" "$close" "$(gate_rec boot-2 ok $(all_items fail))"
+read -ra items <<<"$(all_items fail)"
+vec gate-failed-last "$kx" "$imp" "$fuse" "$gate" "$close" "$(gate_rec boot-2 ok "${items[@]}")"
 run python3 "$CHK" "$TMP_ROOT/gate-failed-last.jsonl"
 check "a failed gate that no passing gate follows stays a fault" 1 \
 	"ok 5 lifecycle_close: ok" "FAIL 6 pre_close_gate: not passed" "okp-policy-check: 1 of 6 records"
