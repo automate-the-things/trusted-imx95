@@ -14,6 +14,10 @@ The expected values are this repository's, never retyped here: the IMA lines
 of platform-image/kernel-required.txt, IMA_REFUSING of
 scripts/hsm-self-defence-check.py and the rules of the image's ima-policy.
 The lists are judged by scripts/ima-log-check.py, run as a program.
+
+Check 8 compares fuse-word reads a person takes at the boot loader prompt
+before and after the run (fuses-before.txt, fuses-after.txt): both must parse
+and be equal. No message prints a fuse value; this program reads no fuse.
 """
 
 import importlib.util
@@ -47,7 +51,11 @@ FILES = {
     "uptime": ("uptime", 6),
     "boot-time": ("boot-time", 6),
     "edited-run": ("edited-run", 7),
+    "fuses-before": ("fuses-before.txt", 8),
+    "fuses-after": ("fuses-after.txt", 8),
 }
+FUSE_WORD = re.compile(r"word ([0-9]+): 0x[0-9a-f]{8}", re.ASCII)
+FUSE_FORM = "word <n>: 0x<8 hex digits>"
 
 # ima_init() in security/integrity/ima/ima_init.c of the pinned linux-imx
 # (ima.md, "Init order") logs this when IMA finds no TPM.
@@ -159,6 +167,13 @@ def ima_refusing():
 def check_config(capture, extra):
     want = ima_required()
     refusing = ima_refusing()
+    if not isinstance(refusing, re.Pattern):
+        raise Unknown(
+            f"IMA_REFUSING of {ROW_CHECK.relative_to(ROOT)} is a "
+            f"{type(refusing).__name__}, not a compiled pattern"
+        )
+    if refusing.groups < 1:
+        raise Unknown(f"IMA_REFUSING of {ROW_CHECK.relative_to(ROOT)} has no capture group")
     lines = read_text(capture, "config")
     have = {}
     for line in lines:
@@ -285,6 +300,37 @@ def check_edited_run(capture, extra):
     raise Failed(miss[0].partition(": ")[2] if miss else f"the list does not hold {path}")
 
 
+def parse_fuse_words(capture, key):
+    """The fuse words of a fuse read file, in order. Leading lines starting
+    with # are comments; every other line is `word <n>: 0x<8 hex digits>`
+    with n = 0, 1, 2, ... A refusal names the file and line, never its text
+    or a value."""
+    words = []
+    for number, line in enumerate(read_text(capture, key), 1):
+        if not words and line.startswith("#"):
+            continue
+        match = FUSE_WORD.fullmatch(line)
+        if not match:
+            raise Unknown(f"{name(key)} line {number} is not a fuse word line ({FUSE_FORM})")
+        if int(match.group(1)) != len(words):
+            raise Unknown(f"{name(key)} line {number} is not word {len(words)} ({FUSE_FORM})")
+        words.append(line)
+    if not words:
+        raise Unknown(f"{name(key)} holds no fuse word line ({FUSE_FORM})")
+    return words
+
+
+def check_fuses_unchanged(capture, extra):
+    before = parse_fuse_words(capture, "fuses-before")
+    after = parse_fuse_words(capture, "fuses-after")
+    for index, (old, new) in enumerate(zip(before, after)):
+        if old != new:
+            raise Failed(f"fuse word {index} read after the run differs from the one read before")
+    if len(after) != len(before):
+        raise Failed(f"{len(after)} fuse words read after the run, {len(before)} before")
+    return f"the {len(before)} fuse words read after the run equal those read before"
+
+
 def parse_env(argv, env):
     if argv:
         raise UsageError("takes no arguments")
@@ -313,6 +359,7 @@ def main(argv, env):
         (5, "pcr10-sha256", check_pcr10_sha256),
         (6, "service", check_service),
         (7, "edited-run", check_edited_run),
+        (8, "fuses-unchanged", check_fuses_unchanged),
     )
     ok = True
     for n, label, fn in checks:

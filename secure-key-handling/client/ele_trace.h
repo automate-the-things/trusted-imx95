@@ -33,14 +33,25 @@ extern const struct ele_ops ele_trace_ops;
 /* Points the recorder at a backend and clears what it recorded. */
 void ele_trace_wrap(struct ele_trace_rec *t, const struct ele_ops *inner, void *inner_ctx);
 
-enum ele_trace_op { ELE_TRACE_GENERATE, ELE_TRACE_DELETE, ELE_TRACE_SIGN, ELE_TRACE_ATTEST };
+/* ELE_TRACE_DATA_PUT and _GET are op "data_storage" with "direction" store or
+ * retrieve; their identifier is written as "data_id". */
+enum ele_trace_op {
+	ELE_TRACE_GENERATE,
+	ELE_TRACE_DELETE,
+	ELE_TRACE_SIGN,
+	ELE_TRACE_ATTEST,
+	ELE_TRACE_DATA_PUT,
+	ELE_TRACE_DATA_GET
+};
 
 struct ele_trace_line {
 	enum ele_trace_op op;
 	const struct ele_trace_rec *rec;	/* generate, delete: the recorder (NULL: nothing sent) */
 	bool has_key_id;
-	uint32_t key_id;
-	const char *claimed;	/* the reported commit state; NULL on sign and attest */
+	uint32_t key_id;	/* the data identifier on data storage */
+	/* The reported commit state: required on generate, delete and data put
+	 * (never rollback-protected there); NULL on sign, attest and data get. */
+	const char *claimed;
 	int exit_code;
 };
 

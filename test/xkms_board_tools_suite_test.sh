@@ -232,4 +232,12 @@ ok "mutant: the unseal call was removed" [ "$(grep -c 'bi_unseal || {' "$mut/lib
 BU_DIR=$mut BU "$tmp/u-mut.log" durability.sh --keys 2 --unseal-file "$upf" board.invalid
 ok "mutant: without the unseal, the re-sealing durability case FAILs" [ "$RC" != 0 ]
 unset XKMS_DEPLOY
+
+# --- the socket route: --server names xkmsd's unix socket ----------------------
+# docs/xkms-board/burn-in.md (Board client): with xkmsd's listeners on the
+# board's network address only, the suite runs over /run/xkms/xkms.sock; the
+# path reaches every script unchanged
+SU "$tmp/su-sock.log" --server /run/xkms/xkms.sock --unseal-file "$upf" board.invalid
+ok "suite --server <socket>: exits 0" [ "$RC" = 0 ]
+ok "suite --server <socket>: passed unchanged to every script" [ "$(grep -c -- "--server /run/xkms/xkms.sock " "$tmp/suite-order")" = 5 ]
 xbt_finish

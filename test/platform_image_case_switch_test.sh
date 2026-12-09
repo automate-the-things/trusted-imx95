@@ -7,7 +7,9 @@
 # (TRUSTED_IMX95_CASE_SWITCH = "1", #26 slice 13): it names the overlay source
 # in a plain SRC_URI line, and only the task that places it and the
 # KERNEL_DEVICETREE entry follow the variable, which defaults off and which no
-# other file in the layer names. No network; dtc only when it is on PATH.
+# other file in the layer names. No network. The dtc compile of the overlay is
+# required where REQUIRE_DTC=1 (the toolchain image sets it) and skipped with a
+# note elsewhere.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -23,7 +25,7 @@ USED_PADS=(04 05 08 09 10 11 28 29 30 31 32 34 35)
 # GPIO_IO pads the stock System Manager configuration grants to the M7 (tamper
 # survey, "A cover switch Linux can read").
 M7_PADS=(14 15 36 37)
-# Pads that reach J15 only through 0-ohm resistors (IMX95RM Rev. 7 §7.1.2, p. 212).
+# Pads that reach J15 only through 0-ohm resistors (IMX95RM §7.1.2).
 RES_PADS=(00 01)
 # The J15 pin of every SoC pad wired straight to it (UM12527 Rev. 1.0, p. 7;
 # design files 95794 rev B1, netlist).
@@ -330,14 +332,25 @@ run case_check "$DTSO" "$DOC" "$PI"
 check "case-switch: the overlay and the note pass" 0 \
 	"case-switch: OK (GPIO_IO24, J15 pin 18, GPIO2 bit 24)"
 
-# dtc, when present: compile a copy with the pin function macro replaced.
-if command -v dtc >/dev/null 2>&1; then
+# dtc: compile a copy with the pin function macro replaced, and show the step
+# fails on a broken copy. Required where REQUIRE_DTC=1 (the toolchain image sets
+# it); skipped with a note elsewhere. DTC names the compiler (default dtc).
+DTC=${DTC:-dtc}
+if command -v "$DTC" >/dev/null 2>&1; then
 	t=$(<"$DTSO")
 	t=${t//"#include \"imx95-pinfunc.h\""/}
 	[[ $t == *"$PINFUNC_NAME"* ]] || fail "case-switch: dtc copy" "$PINFUNC_NAME not in the overlay"
 	printf '%s\n' "${t//"$PINFUNC_NAME"/"$PINFUNC_VALUE"}" >"$TMP_ROOT/cs.dts"
-	run dtc -@ -q -I dts -O dtb -o "$TMP_ROOT/cs.dtbo" "$TMP_ROOT/cs.dts"
+	run "$DTC" -@ -q -I dts -O dtb -o "$TMP_ROOT/cs.dtbo" "$TMP_ROOT/cs.dts"
 	check "case-switch: dtc compiles the overlay with the macro replaced" 0
+	# The same copy with its last closing "};" removed: the compile must fail.
+	t=$(<"$TMP_ROOT/cs.dts")
+	[[ $t == *"};"* ]] || fail "case-switch: dtc broken copy" "no closing }; in the overlay"
+	printf '%s\n' "${t%"};"*}${t##*"};"}" >"$TMP_ROOT/cs-broken.dts"
+	run "$DTC" -@ -q -I dts -O dtb -o "$TMP_ROOT/cs-broken.dtbo" "$TMP_ROOT/cs-broken.dts"
+	check "case-switch: dtc refuses a broken overlay copy" nonzero
+elif [ "${REQUIRE_DTC:-}" = 1 ]; then
+	fail "case-switch: dtc" "dtc is required (REQUIRE_DTC=1) and is not on PATH: $DTC"
 else
 	echo "note: dtc is not on PATH; the compile step is skipped (the structural checks ran)"
 fi

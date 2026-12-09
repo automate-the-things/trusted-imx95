@@ -4,7 +4,8 @@
 #
 # The fixtures pin the documented rules: an ID cited but not indexed fails
 # with its file:line, a cited revision that differs from the index fails,
-# Rev. 7.0 is Rev. 7, a revision in another column of the ID's table row or
+# Rev. 8.0 is Rev. 8, a revision cited for an ID whose index row gives none
+# fails, a revision in another column of the ID's table row or
 # on a wrapped line of its paragraph is checked, an ID inside a fenced code
 # block is ignored, an ID in a URL counts, an ID named under "Missing
 # documents" is indexed (its revisions unchecked), and an uncited index row
@@ -31,8 +32,9 @@ fixture() {
 
 | Path | Document | Read it for |
 |---|---|---|
-| `docs/RM00284.pdf` | NXP RM00284, Enclave API, Rev. 4.5 | The API. It refers to IMX95RM |
-| Not filed | NXP IMX95RM, Reference Manual, Rev. 7 (9 Nov 2026) | The programming model |
+| `docs/RM00284.pdf` | NXP RM00284, Enclave API, Rev. 4.5 | The API. It refers to IMX95CEC |
+| Not filed | NXP IMX95CEC, Data Sheet, Rev. 8 (9 Nov 2026) | The electrical model |
+| Not filed | NXP UG10210, Hardware Design Guide | The pads |
 | Not filed | NXP UM12527, Board User Manual, Rev. 1.0 | The board |
 | Not filed | NXP AN14471, Code Signing, Rev. 1.0 | Nothing cites it |
 
@@ -47,23 +49,23 @@ EOF
 	cat >"$1/README.md" <<'EOF'
 # Readme
 
-The board is described in UM12527 Rev. 1.0.
+The board is described in UM12527 Rev. 1.0; its pads in UG10210 §2.
 EOF
 	cat >"$1/docs/area/survey.md" <<'EOF'
 # Survey
 
 | S1 | NXP RM00284, Enclave API | Rev. 4.5 | private |
-| S2 | IMX95RM, Reference Manual | Rev 7.0 | held |
+| S2 | IMX95CEC, Data Sheet | Rev 8.0 | held |
 
-The reference manual (IMX95RM) is held as
-Rev. 7 since 2026-11-30; RM00284 Rev. 4.5 gives the API.
+The data sheet (IMX95CEC) is held as
+Rev. 8 since 2026-11-30; RM00284 Rev. 4.5 gives the API.
 
 - AN12312 (https://www.nxp.com/docs/en/application-note/AN12312.pdf), Rev. 2: not held.
 - UG10163 is open.
 
 ```
 $ ls vendor
-AN99999.pdf IMX95RM Rev. 9
+AN99999.pdf IMX95CEC Rev. 9
 ```
 EOF
 }
@@ -89,7 +91,7 @@ else
 	pass "an ID and a revision inside a fenced code block are ignored"
 fi
 run --list "$tmp/good"
-if [ "$rc" -eq 0 ] && has "$out" "OK   docs/area/survey.md:4: IMX95RM Rev. 7.0" && has "$out" "OK   docs/area/survey.md:7: IMX95RM Rev. 7"; then
+if [ "$rc" -eq 0 ] && has "$out" "OK   docs/area/survey.md:4: IMX95CEC Rev. 8.0" && has "$out" "OK   docs/area/survey.md:7: IMX95CEC Rev. 8"; then
 	pass "--list: a revision in another table column and on a wrapped line belong to the ID before them"
 else
 	bad "--list: rc $rc: $out"
@@ -125,6 +127,17 @@ if [ "$rc" -eq 0 ]; then
 	pass "a revision belongs to the nearest ID before it"
 else
 	bad "the nearest ID: rc $rc: $out"
+fi
+
+# 4b. A revision cited for an ID whose index row gives no revision fails.
+fixture "$tmp/norev"
+printf '\nThe pads moved in UG10210 Rev. 2.0.\n' >>"$tmp/norev/docs/area/survey.md"
+run "$tmp/norev"
+if [ "$rc" -ne 0 ] && has "$out" "FAIL docs/area/survey.md:17: UG10210 Rev. 2.0 is cited, the index gives no revision" &&
+	has "$out" "references-check: FAIL, 1 finding(s)"; then
+	pass "a revision cited for an ID indexed without one fails"
+else
+	bad "a revision for an ID indexed without one: rc $rc: $out"
 fi
 
 # 5. No index: fail.

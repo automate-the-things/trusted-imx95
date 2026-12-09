@@ -220,6 +220,13 @@ board dmesgnorev
 check "a dmesg.txt without the driver's revision line fails" 1 "FAIL optee-driver-revision:" "dmesg=FAIL" \
 	"SUMMARY secure-world-board: FAIL"
 
+capture dmesgnoid dmesg="$(printf '%s\n' "$DMESG_BOOT" "[    1.000100] optee: revision 4.10" \
+	"[    1.000200] optee: initialized driver")"
+board dmesgnoid
+check "a dmesg.txt revision line without a build id fails" 1 \
+	"FAIL optee-driver-revision: driver revision 4.10 names no commit (no build id)" "bootlog=PASS dmesg=FAIL" \
+	"SUMMARY secure-world-board: FAIL"
+
 capture nodmesg drop=dmesg.txt
 board nodmesg
 check "a missing dmesg.txt exits 2" 2 "secure-world-board-check: missing $T/nodmesg/dmesg.txt"

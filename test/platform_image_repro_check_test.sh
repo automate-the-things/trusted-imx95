@@ -418,6 +418,38 @@ expect "make target: ... with a usage line" has "$wt/out" "usage:"
 mrun REPRO_B="$wt/a"
 expect "make target: a missing REPRO_A fails" test "$rc" -ne 0
 expect "make target: ... with a usage line (A)" has "$wt/out" "usage:"
+# REPRO_A and REPRO_B reach the check as literal arguments, never as shell source:
+# a double quote, a space and ;touch ...; in a path run no command (the marker would
+# land in the make directory). A command-line value holding a dollar sign is refused
+# before anything runs; the same path from the environment is passed on as it is.
+rmark=pi-repro-meta-marker
+rm -f "$ROOT/$rmark"
+no_rmark() { expect "$1: no command ran" test ! -e "$ROOT/$rmark"; rm -f "$ROOT/$rmark"; }
+mk "$wt/a"
+mk "$wt/b"
+odd="$wt/a\" ;touch $rmark; \`touch $rmark\` \"b"
+mrun REPRO_A="$odd" REPRO_B="$wt/b"
+expect "make target: a REPRO_A with shell syntax exits 2" test "$rc" -eq 2
+expect "make target: ... naming the literal path" has "$wt/out" "$odd is not a directory"
+no_rmark "make target: a REPRO_A with shell syntax"
+cp -a "$wt/a" "$odd"
+mrun REPRO_A="$odd" REPRO_B="$wt/b"
+expect "make target: a REPRO_A with shell syntax is compared (exit 0)" test "$rc" -eq 0
+no_rmark "make target: a REPRO_A with shell syntax, compared"
+ds="$wt/d\$(touch $rmark)x"
+mrun REPRO_A="$wt/a" REPRO_B="$ds"
+expect "make target: a command-line REPRO_B with a dollar sign exits 2" test "$rc" -eq 2
+expect "make target: ... with the refusal" has "$wt/out" "a command-line REPRO_B holding a dollar sign is refused"
+no_rmark "make target: a command-line REPRO_B with a dollar sign"
+mrun REPRO_A="$ds" REPRO_B="$wt/b"
+expect "make target: a command-line REPRO_A with a dollar sign exits 2" test "$rc" -eq 2
+expect "make target: ... with the refusal (A)" has "$wt/out" "a command-line REPRO_A holding a dollar sign is refused"
+no_rmark "make target: a command-line REPRO_A with a dollar sign"
+cp -a "$wt/b" "$ds"
+rc=0
+REPRO_A="$wt/a" REPRO_B="$ds" PATH="$wt/bin:$PATH" make -s -C "$ROOT" platform-image-repro-check >"$wt/out" 2>&1 || rc=$?
+expect "make target: an environment REPRO_B with a dollar sign is compared (exit 0)" test "$rc" -eq 0
+no_rmark "make target: an environment REPRO_B with a dollar sign"
 
 # The wks the image is built with carries fixed identifiers (#160): every part line a fixed
 # GPT --uuid, every filesystem part a fixed --fsuuid, the bootloader line a fixed --diskid,

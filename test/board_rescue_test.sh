@@ -75,6 +75,10 @@ while True:
     c, _ = s.accept()
     p = subprocess.Popen(["sh", init, "--handle"], stdin=c.fileno(), stdout=c.fileno())
     p.wait()
+    # Each handler's exit status, one line per connection, before the
+    # client sees the end of its reply.
+    with open(portfile + ".rc", "a") as f:
+        f.write("%d\n" % p.returncode)
     c.close()
 EOS
 # A client of the rescue protocol: client.py <port> <key file> <line>
@@ -734,6 +738,45 @@ rehearsal_select_mode() {
 	ok "rehearsal: the boot stand-ins have the asked size" test "$(wc -c <"$rehearse/dev/mmcblk0boot0") $(wc -c <"$rehearse/dev/mmcblk0boot1")" = "1048576 1048576"
 	ok "rehearsal: the stand-ins' force_ro start at 1" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")$(<"$rehearse/sys/block/mmcblk0boot1/force_ro")" = 11
 	ok "rehearsal: the three stand-ins and no RPMB stand-in" test "$(cd "$rehearse/dev" && echo *)" = "mmcblk0 mmcblk0boot0 mmcblk0boot1"
+	# The command line is split into words without pathname expansion: run
+	# from a directory whose file names a glob word would match, no file name
+	# reaches the parse.
+	mkdir -p "$tmp/r-glob"
+	: >"$tmp/r-glob/rescue.rehearse" && : >"$tmp/r-glob/rescue.rehearse=x,1"
+	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.reh[e]arse* rescue.rehearse=3,1" 136192 "$tmp/r-glob-on")
+	ok "rehearsal: glob words before rescue.rehearse=3,1 still select the rehearsal" test "$out" = "mode=rehearsal dev=$tmp/r-glob-on/dev sys=$tmp/r-glob-on/sys"
+	ok "rehearsal: glob words before rescue.rehearse=3,1 keep its sizes" test "$(wc -c <"$tmp/r-glob-on/dev/mmcblk0") $(wc -c <"$tmp/r-glob-on/dev/mmcblk0boot0")" = "3145728 1048576"
+	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.rehearse?" 99999999 "$tmp/r-glob-off")
+	ok "rehearsal: a glob word matching a file named rescue.rehearse is not the key" test "$out" = "mode=emmc dev=/dev sys=/sys"
+	ok "rehearsal: a glob word makes no RAM device" test ! -e "$tmp/r-glob-off"
+	for v in rescue.rehearse rescue.rehearse=; do
+		out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * $v" 99999999 "$tmp/r-glob-bad")
+		ok "rehearsal: $v after a glob word leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	done
+	ok "rehearsal: a refused value after a glob word makes no RAM device" test ! -e "$tmp/r-glob-bad"
+	# The first of two words with the same key is the one used (cmdline_get,
+	# as for rescue.port in serve).
+	out=$(rsel "rescue.rehearse=3,1 rescue.rehearse=x,1" 136192 "$tmp/r-first-on")
+	ok "rehearsal: the first of two rescue.rehearse= words is used (valid first)" test "$out" = "mode=rehearsal dev=$tmp/r-first-on/dev sys=$tmp/r-first-on/sys"
+	out=$(rsel "rescue.rehearse=x,1 rescue.rehearse=3,1" 136192 "$tmp/r-first-off")
+	ok "rehearsal: the first of two rescue.rehearse= words is used (bad first)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	# A missing or unreadable command line is no command line: every command
+	# is refused, never the eMMC mode. An empty readable one has no words.
+	# Each unreadable path fails for every uid, root included: missing, a
+	# directory, a parent component that is a regular file (ENOTDIR) and a
+	# symlink loop (ELOOP).
+	mkdir -p "$tmp/r-cl-dir"
+	: >"$tmp/r-cl-file"
+	ln -s r-cl-loop-b "$tmp/r-cl-loop-a" && ln -s r-cl-loop-a "$tmp/r-cl-loop-b"
+	for v in "$tmp/r-no-cmdline" "$tmp/r-cl-dir" "$tmp/r-cl-file/cmdline" "$tmp/r-cl-loop-a"; do
+		out=$(RESCUE_CMDLINE=$v RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>>"$tmp/rsel.err")
+		ok "rehearsal: the unreadable command line ${v##*/} leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+		ok "rehearsal: the unreadable command line ${v##*/} was not silent" has "$(<"$tmp/rsel.err")" "cmdline: cannot read $v: every command is refused"
+	done
+	ok "rehearsal: an unreadable command line makes no RAM device" test ! -e "$tmp/r-no-cl"
+	: >"$tmp/r-cl-empty"
+	out=$(RESCUE_CMDLINE=$tmp/r-cl-empty RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>/dev/null)
+	ok "rehearsal: an empty readable command line has no rescue.rehearse (emmc)" test "$out" = "mode=emmc dev=/dev sys=/sys"
 	ok "rehearsal: no failed setup was silent" has "$(<"$tmp/rsel.err")" "rehearse: setup failed: every command is refused"
 }
 rehearsal_select_mode
@@ -805,6 +848,134 @@ rehearsal_listener_needs_token() {
 	ok "rehearsal: the stand-in real devices are untouched" test "$(devsums "$dev")" = "$before"
 }
 rehearsal_listener_needs_token
+
+# owner decision 1876: board-rescue refuses when it cannot read its command
+# line and never defaults to the eMMC-writing mode from an unreadable input.
+# Proved by exit statuses: for each unreadable command line, select_mode
+# (init --select-mode) exits 3 and names no emmc mode, and the mode it gives,
+# exported as main does, makes the real handler refuse a write, a
+# boot-partition write and a hash, each with exit status 3, while the fixture
+# eMMC images keep their sha256.
+# usel <init> <cmdline> [<dir first on PATH>]: the --select-mode line of
+# <init> on <cmdline>, then " rc=<its exit status>".
+usel() {
+	local out rc
+	out=$(PATH=${3:+$3:}$PATH RESCUE_CMDLINE=$2 RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$1" --select-mode 2>>"$tmp/usel.err")
+	rc=$?
+	echo "$out rc=$rc"
+}
+# cannot_cat <path>: cat fails on <path>.
+cannot_cat() { ! cat -- "$1" >/dev/null 2>&1; }
+# ustart <mode> <dir>: a listener of the real handler in <mode> on a copy of
+# the fixture eMMC in <dir>, never this host's /dev; sets upid and uport.
+ustart() {
+	rm -rf "$2" "$tmp/uport" "$tmp/uport.rc"
+	mkdir -p "$2" && cp -r "$dev" "$sys" "$2/"
+	RESCUE_MODE=$1 RESCUE_DEV_DIR=$2/dev RESCUE_SYS_DIR=$2/sys RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
+		RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
+	upid=$!
+	uport=$(wait_portfile "$tmp/uport") && return 0
+	ustop
+	return 1
+}
+# ustop: stop the ustart listener once its handlers are done.
+ustop() {
+	kill "$upid" 2>/dev/null
+	wait "$upid" 2>/dev/null
+}
+rehearsal_unreadable_cmdline_refuses() {
+	local c v pfx res m out before upid uport src needle
+	mkdir -p "$tmp/u-cl-dir" "$tmp/catfail"
+	# Faults no uid bypasses, root included: a command line whose parent
+	# component is a regular file (ENOTDIR), and one of two symlinks that
+	# name each other (ELOOP).
+	: >"$tmp/u-cl-file"
+	ln -s u-cl-loop-b "$tmp/u-cl-loop-a" && ln -s u-cl-loop-a "$tmp/u-cl-loop-b"
+	# A read that fails after part of the line: the stub cat prints the
+	# start of the line, without its rescue.rehearse= word, and exits 1.
+	printf 'console=ttyLP0,115200 rescue.rehearse=3,1\n' >"$tmp/u-cl-partial"
+	printf '#!/bin/sh\nprintf "console=ttyLP0,115200 rescue.reh"\nexit 1\n' >"$tmp/catfail/cat"
+	chmod +x "$tmp/catfail/cat"
+	head -c "$size0" /dev/urandom >"$tmp/upay"
+	for c in missing directory not-a-directory symlink-loop read-error; do
+		pfx=""
+		case $c in
+		missing) v=$tmp/u-no-cmdline ;;
+		directory) v=$tmp/u-cl-dir ;;
+		not-a-directory) v=$tmp/u-cl-file/cmdline ;;
+		symlink-loop) v=$tmp/u-cl-loop-a ;;
+		read-error) v=$tmp/u-cl-partial pfx=$tmp/catfail ;;
+		esac
+		case $c in
+		not-a-directory | symlink-loop)
+			ok "unreadable command line $c: the path resolves for no uid" test ! -e "$v"
+			ok "unreadable command line $c: cat cannot read it" cannot_cat "$v"
+			;;
+		esac
+		res=$(usel "$init" "$v" "$pfx")
+		ok "unreadable command line $c: select_mode exits 3" test "${res##* rc=}" = 3
+		ok "unreadable command line $c: the mode is not emmc" test "${res%% *}" != mode=emmc
+		ok "unreadable command line $c: the mode is refused" test "${res% rc=*}" = "mode=refused dev=/nonexistent sys=/nonexistent"
+		m=${res%% *}
+		if ! ustart "${m#mode=}" "$tmp/u-$c"; then
+			fail "unreadable command line $c: the listener did not start"
+			continue
+		fi
+		before=$(devsums "$tmp/u-$c/dev")
+		out=$(rqp "$uport" "write mmcblk0 $size0 $(sha "$tmp/upay")" "$tmp/upay")
+		ok "unreadable command line $c: a write is refused" test "$out" = "ERR refused: no usable mode"
+		out=$(rqp "$uport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0")" "$dumpb0")
+		ok "unreadable command line $c: a boot-partition write is refused" test "$out" = "ERR refused: no usable mode"
+		out=$(rqp "$uport" "hash mmcblk0 100000")
+		ok "unreadable command line $c: a hash is refused" test "$out" = "ERR refused: no usable mode"
+		ustop
+		ok "unreadable command line $c: each handler exits 3" test "$(tr '\n' ' ' <"$tmp/uport.rc")" = "3 3 3 "
+		ok "unreadable command line $c: the fixture eMMC images are unchanged" test "$(devsums "$tmp/u-$c/dev")" = "$before"
+		ok "unreadable command line $c: the handler logged the refusal" has "$(<"$tmp/ulistener.err")" "no usable mode (RESCUE_MODE refused): refused"
+		# Negative check: the same path made readable, with a command line
+		# that names the eMMC mode (no rescue.rehearse), is not refused.
+		case $c in
+		not-a-directory) rm -f "$tmp/u-cl-file" && mkdir "$tmp/u-cl-file" ;;
+		symlink-loop) rm -f "$tmp/u-cl-loop-b" ;;
+		*) continue ;;
+		esac
+		printf 'console=ttyLP0,115200\n' >"$v"
+		res=$(usel "$init" "$v")
+		ok "negative, $c: the same path readable, naming the emmc mode, is not refused (exit 0)" test "$res" = "mode=emmc dev=/dev sys=/sys rc=0"
+		m=${res%% *}
+		if ! ustart "${m#mode=}" "$tmp/u-$c-ok"; then
+			fail "negative, $c: the listener did not start"
+			continue
+		fi
+		out=$(rqp "$uport" "hash mmcblk0 100000")
+		ok "negative, $c: with that mode a hash is answered, not refused" test "$out" = "$(shabytes "$tmp/u-$c-ok/dev/mmcblk0" 100000)"
+		ustop
+		ok "negative, $c: the hash handler exits 0" test "$(<"$tmp/uport.rc")" = 0
+	done
+	# A readable command line, even an empty one, exits 0: the status is the
+	# mode's, not a constant.
+	: >"$tmp/u-cl-empty"
+	ok "a readable empty command line: emmc, select_mode exits 0" test "$(usel "$init" "$tmp/u-cl-empty")" = "mode=emmc dev=/dev sys=/sys rc=0"
+	# Negative checks: the test above fails without the refusal. A copy of
+	# init whose cmdline_read has no failure branch takes a missing command
+	# line for an empty one: emmc, exit 0.
+	src=$(<"$init")
+	# shellcheck disable=SC2016 # the literal text of init, not an expansion
+	needle='{ [ -f "$RESCUE_CMDLINE" ] && _cl=$(cat -- "$RESCUE_CMDLINE"); } || return 1'
+	printf '%s\n' "${src/"$needle"/"${needle% || return 1} || :"}" >"$tmp/init-no-fail"
+	ok "negative: the copy without cmdline_read's failure branch differs from init" test "$(<"$tmp/init-no-fail")" != "$src"
+	ok "negative: without cmdline_read's failure branch a missing command line gives emmc with exit 0" \
+		test "$(usel "$tmp/init-no-fail" "$tmp/u-no-cmdline")" = "mode=emmc dev=/dev sys=/sys rc=0"
+	# A select_mode that ignored cmdline_read's status still refuses: an
+	# unread command line is never "absent" to cmdline_has (status 2).
+	needle='	if ! cmdline_read; then'
+	printf '%s\n' "${src/"$needle"/'	cmdline_read; if false; then'}" >"$tmp/init-no-check"
+	ok "negative: the copy without select_mode's read check differs from init" test "$(<"$tmp/init-no-check")" != "$src"
+	ok "a select_mode ignoring cmdline_read's status still refuses with exit 3" \
+		test "$(usel "$tmp/init-no-check" "$tmp/u-no-cmdline")" = "mode=refused dev=/nonexistent sys=/nonexistent rc=3"
+	ok "a command line never read was not silent" has "$(<"$tmp/usel.err")" "cmdline: not read: every command is refused"
+}
+rehearsal_unreadable_cmdline_refuses
 
 # A rehearsal reboots like an eMMC system: only the test switch
 # (RESCUE_TEST_HOST, which this harness exports) skips the reboot, never the
@@ -981,6 +1152,33 @@ rehearsal_forged_mode() {
 	rm -f "$tmp/bk/rescue-session.key"
 }
 rehearsal_forged_mode
+
+# --- build-initramfs.sh: a relative BUSYBOX_DEB ---------------------------------
+# The unpack runs after a cd, so the .deb path must be made absolute first. A
+# fake .deb holds a minimal static aarch64 ELF as usr/bin/busybox; a stub
+# sha256sum on PATH gives the pinned hash for it alone (the real one otherwise).
+relative_busybox_deb() {
+	local d=$tmp/reldeb pin rc
+	rm -rf "$d"
+	mkdir -p "$d/pkg/usr/bin" "$d/bin" "$d/cwd"
+	python3 -I -c 'import struct,sys
+h=bytearray(64); h[:6]=b"\x7fELF\x02\x01"
+struct.pack_into("<HH",h,16,2,0xB7); struct.pack_into("<Q",h,32,64); struct.pack_into("<HH",h,54,56,0)
+open(sys.argv[1],"wb").write(bytes(h))' "$d/pkg/usr/bin/busybox"
+	(cd "$d/pkg" && tar -cJf ../data.tar.xz ./usr/bin/busybox && printf '2.0\n' >../debian-binary &&
+		cd .. && ar rc cwd/fake.deb debian-binary data.tar.xz) || return 1
+	pin=$(sed -n "s/^BUSYBOX_DEB_SHA256='\([0-9a-f]*\)'$/\1/p" "$root/scripts/board-rescue/build-initramfs.sh")
+	# shellcheck disable=SC2016 # $1 and $@ belong to the stub
+	printf '#!/bin/bash\ncase $1 in *fake.deb) echo "%s  $1" ;; *) exec %s "$@" ;; esac\n' "$pin" "$(command -v sha256sum)" >"$d/bin/sha256sum"
+	chmod +x "$d/bin/sha256sum"
+	(cd "$d/cwd" && PATH="$d/bin:$PATH" BUSYBOX_DEB=fake.deb bash "$root/scripts/board-rescue/build-initramfs.sh" "$d/out") >"$d/log" 2>&1
+	rc=$?
+	ok "build-initramfs: a relative BUSYBOX_DEB builds" [ "$rc" = 0 ]
+	ok "build-initramfs: a relative BUSYBOX_DEB unpacks" not_has "$(<"$d/log")" "cannot unpack the .deb"
+	ok "build-initramfs: a relative BUSYBOX_DEB writes its output" [ -n "$(ls -A "$d/out")" ]
+}
+not_has() { ! has "$1" "$2"; }
+relative_busybox_deb
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"

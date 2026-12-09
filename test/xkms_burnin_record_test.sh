@@ -139,6 +139,25 @@ NEG "record with a long base64 run" "FAIL line 5 holds a long base64 run" "$tmp/
 R_EXTRA="xkmsd-version: Go Version: go1.22.3" mkrec "$tmp/gover.txt"
 RC "$tmp/gover.log" "$tmp/gover.txt"
 ok "record: a dotted version number is not a host or an address" [ "$RC" = 0 ]
+# xkmsctl --version's line: its git-describe token passes on its own pattern,
+# and a base64 run beside it, in place of it or glued to it still FAILs
+desc="sdk/go/v0.66.0-alpha-36-g5789a43ac1e6"
+R_EXTRA="xkmsd-version: Version:    $desc" mkrec "$tmp/desc.txt"
+RC "$tmp/desc.log" "$tmp/desc.txt"
+ok "record: xkmsctl's git-describe version line passes" [ "$RC" = 0 ]
+b24=$(for _ in 1 2 3 4; do printf 'Qb9+z/'; done)
+R_EXTRA="xkmsd-version: Version:    $desc $b24" mkrec "$tmp/desc-b64.txt"
+NEG "version line with a base64 run after the token" "FAIL line 5 holds a long base64 run" "$tmp/desc-b64.txt"
+R_EXTRA="xkmsd-version: Version:    $b24" mkrec "$tmp/desc-only-b64.txt"
+NEG "version line with a base64 run for the token" "FAIL line 5 holds a long base64 run" "$tmp/desc-only-b64.txt"
+R_EXTRA="xkmsd-version: Version:    $desc$b24" mkrec "$tmp/desc-glued.txt"
+NEG "version line with a base64 run glued to the token" "FAIL line 5 holds a long" "$tmp/desc-glued.txt"
+R_EXTRA="xkmsd-version: Version:    sdk/go/v0.66.0-$b24" mkrec "$tmp/desc-pre.txt"
+NEG "version line with a base64 run as the pre-release" "FAIL line 5 holds a long base64 run" "$tmp/desc-pre.txt"
+R_EXTRA="xkmsd-version: Version:    sdk/go/v0.66.0-alpha-36-g$(hex40 e)" mkrec "$tmp/desc-hex.txt"
+NEG "version line with a 40-character hex describe hash" "FAIL line 5 holds a long hex run" "$tmp/desc-hex.txt"
+R_EXTRA="go-xkms-commit: $desc $b24" mkrec "$tmp/desc-other.txt"
+NEG "the token on another line is no exemption" "FAIL" "$tmp/desc-other.txt"
 
 R_CUT=1 mkrec "$tmp/cut.txt"
 NEG "a truncated record" "FAIL the record is truncated: no end: line" "$tmp/cut.txt"

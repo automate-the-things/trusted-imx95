@@ -2,6 +2,8 @@
 #error "test-only: ele_stub.c must never be built into a production object"
 #endif
 /* See ele_stub.h. A flag the caller did not send is never acknowledged. */
+#include <string.h>
+
 #include "ele_stub.h"
 
 static void fill_ack(struct ele_stub *s, uint32_t flags, struct ele_ack *ack)
@@ -48,4 +50,37 @@ static int stub_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *
 	return 0;
 }
 
-const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del };
+/* Data storage: one object in memory. Fails closed on a set fail flag, a
+ * length over ELE_DATA_MAX, an unknown id or a short buffer. */
+static int stub_data_store(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
+			   struct ele_ack *ack)
+{
+	struct ele_stub *s = ctx;
+
+	s->data_calls++;
+	if (s->fail || len == 0 || len > ELE_DATA_MAX)
+		return -1;
+	fill_ack(s, flags, ack);
+	memcpy(s->data, data, len);
+	s->data_len = len;
+	s->data_id = data_id;
+	return 0;
+}
+
+static int stub_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_stub *s = ctx;
+	size_t n;
+
+	s->data_calls++;
+	if (s->fail || s->data_len == 0 || data_id != s->data_id)
+		return -1;
+	n = s->data_report ? s->data_report : s->data_len;
+	/* A reported length over the buffer is the stub's answer, not refused
+	 * here: the client must refuse it. Only what fits is copied. */
+	memcpy(out, s->data, s->data_len < *out_len ? s->data_len : *out_len);
+	*out_len = n;
+	return 0;
+}
+
+const struct ele_ops ele_stub_ops = { stub_generate, stub_sign, stub_del, stub_data_store, stub_data_retrieve };

@@ -25,13 +25,28 @@ check "ci-mask-lan: the template's tests pass" 0
 # The ci-image-history wiring cases parse ci.yml with PyYAML (py3-yaml in the
 # toolchain image). In CI (CI or GITHUB_ACTIONS is true) a missing PyYAML
 # fails; elsewhere, outside the toolchain image, the suite is skipped with a
-# named line. With PyYAML present the suite always runs and must pass.
+# named line. With PyYAML present the suite always runs and must pass. Only
+# absence skips: the probe exits 3 only when the import raises
+# ModuleNotFoundError for yaml itself; any other status (a broken PyYAML, a
+# missing module PyYAML imports, an interpreter that fails) fails in and
+# outside CI, with the probe's stderr.
+yaml_probe='import sys
+try:
+    import yaml  # noqa: F401
+except ModuleNotFoundError as e:
+    if e.name != "yaml":
+        raise
+    sys.exit(3)'
 history_suite() {
-  if python3 -I -c 'import yaml' 2>/dev/null; then
+  local rc=0 err
+  err=$(python3 -I -c "$yaml_probe" 2>&1 >/dev/null) || rc=$?
+  if [ "$rc" -eq 0 ]; then
     run python3 -I "$lay/testdata/ci-image-history-tests.py"
     check "ci-image-history: the tests pass" 0 "0 failure(s)"
+  elif [ "$rc" -ne 3 ]; then
+    fail "ci-image-history: the PyYAML probe failed (exit $rc)" "${err//$'\n'/$'\n'     }"
   elif [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]; then
-    run python3 -I -c 'import yaml'
+    run python3 -I -c "$yaml_probe"
     check "ci-image-history: PyYAML is installed" 0
   else
     echo "skip ci-image-history: PyYAML is not installed (required when CI is true)"
@@ -39,31 +54,76 @@ history_suite() {
 }
 history_suite
 
-# The suite against a python3 whose PyYAML is missing: a named skip line
-# outside CI, and a failure when CI or GITHUB_ACTIONS is true.
-noyaml="$TMP_ROOT/noyaml"
-mkdir -p "$noyaml"
+# The suite against a python3 whose `import yaml` fails in-process. The stub
+# runs any `python3 -I -c <code>` as the real interpreter running fault.py,
+# which puts a sys.meta_path finder first and then runs <code>, so the probe's
+# own logic meets the fault ($YAML_FAULT):
+#   absent  ModuleNotFoundError for yaml itself (PyYAML is not installed)
+#   broken  ImportError raised while importing yaml (a broken PyYAML)
+#   dep     ModuleNotFoundError for a module yaml imports, not for yaml
+#   exit127 the interpreter exits 127 before running the code
+fake="$TMP_ROOT/fake-python"
+mkdir -p "$fake"
 real_py=$(command -v python3)
-cat >"$noyaml/python3" <<SH
+cat >"$fake/fault.py" <<'PY'
+import sys
+
+fault, code = sys.argv[1], sys.argv[2]
+sys.argv[1:] = []
+sys.argv[0] = "-c"
+
+
+class Fault:
+    def find_spec(self, name, path=None, target=None):
+        if name != "yaml":
+            return None
+        if fault == "absent":
+            raise ModuleNotFoundError("No module named 'yaml'", name="yaml")
+        if fault == "dep":
+            raise ModuleNotFoundError("No module named '_yaml'", name="_yaml")
+        raise ImportError("cannot import name 'CParser' from 'yaml'", name="yaml")
+
+
+sys.meta_path.insert(0, Fault())
+exec(compile(code, "<string>", "exec"), {"__name__": "__main__"})
+PY
+# Unquoted heredoc: it must expand the real interpreter's path and $fake.
+cat >"$fake/python3" <<SH
 #!/bin/sh
-if [ "\$*" = "-I -c import yaml" ]; then exit 1; fi
+if [ "\$1" = -I ] && [ "\$2" = -c ]; then
+  [ "\$YAML_FAULT" != exit127 ] || exit 127
+  exec "$real_py" -I "$fake/fault.py" "\$YAML_FAULT" "\$3"
+fi
 exec "$real_py" "\$@"
 SH
-chmod +x "$noyaml/python3"
-history_case() { # <CI value> [<GITHUB_ACTIONS value>]; runs in run's subshell
-  PATH="$noyaml:$PATH" CI=$1 GITHUB_ACTIONS=${2:-""} FAILS=0
+chmod +x "$fake/python3"
+history_case() { # <fault> <CI value> [<GITHUB_ACTIONS value>]; runs in run's subshell
+  export YAML_FAULT=$1
+  PATH="$fake:$PATH" CI=$2 GITHUB_ACTIONS=${3:-""} FAILS=0
   history_suite
   echo "fails=$FAILS"
 }
-run history_case ""
+run history_case absent ""
 check "ci-image-history: without PyYAML, outside CI, the suite is skipped with a named line" 0 \
   "skip ci-image-history: PyYAML is not installed (required when CI is true)" "fails=0"
-run history_case true
+run history_case absent true
 check "ci-image-history: without PyYAML, CI=true fails" 0 \
   "FAIL ci-image-history: PyYAML is installed" "fails=1"
-run history_case "" true
+run history_case absent "" true
 check "ci-image-history: without PyYAML, GITHUB_ACTIONS=true fails" 0 \
   "FAIL ci-image-history: PyYAML is installed" "fails=1"
+run history_case broken ""
+check "ci-image-history: a broken PyYAML, outside CI, fails with the probe's error" 0 \
+  "FAIL ci-image-history: the PyYAML probe failed (exit 1)" "ImportError: cannot import name 'CParser'" "fails=1"
+run history_case broken true
+check "ci-image-history: a broken PyYAML, CI=true, fails with the probe's error" 0 \
+  "FAIL ci-image-history: the PyYAML probe failed (exit 1)" "ImportError: cannot import name 'CParser'" "fails=1"
+run history_case dep ""
+check "ci-image-history: a module PyYAML imports is missing, outside CI, fails" 0 \
+  "FAIL ci-image-history: the PyYAML probe failed (exit 1)" "No module named '_yaml'" "fails=1"
+run history_case exit127 ""
+check "ci-image-history: a probe that exits 127, outside CI, fails" 0 \
+  "FAIL ci-image-history: the PyYAML probe failed (exit 127)" "fails=1"
 
 # The scripts themselves, run through bash and sh on PATH (check-script-tests
 # counts a script tested only so). docker and go are stubs.

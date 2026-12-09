@@ -13,7 +13,7 @@ Where each A55 detector input lives on the image: [a55-input-paths.md](a55-input
 These are this project's design constraints for the folder, not vendor statements.
 
 - No permanent hardware change without the owner's explicit approval: no fuse write (including the sensor-disable
-  fuses, which can be set only while OEM open; IMX95RM Rev. 7 §13.5, §16.6), no life-cycle move (OEM closed is
+  fuses, which can be set only while OEM open; IMX95RM §13.5, §16.6), no life-cycle move (OEM closed is
   irreversible; AN14579 Rev. 1.0 §3), no board rework and no arming of active tamper, which zeroises secrets and can
   lose keys. A tamper response never uses a life-cycle or fuse action.
 - The J6 header does not reach the tamper pads as the board ships. The rework that connects it must remove the I2C
