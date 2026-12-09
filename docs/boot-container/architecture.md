@@ -71,8 +71,31 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
   through SPSDK's `proxy` signature provider with a test HSM that holds the private key and receives
   only a SHA-384 digest, never the container; the build holds public keys only
   ([signing-pipeline.md](signing-pipeline.md#hsm-custody-test)).
+- A release image is signed by `make boot-image` through an external SPSDK signature provider (`BI_SIGNER`),
+  never a key file, from real, pinned inputs only, and accepted by `scripts/ahab/accept.sh` against the reviewed
+  policy file in `BI_POLICY`, which has no default ([signing-pipeline.md](signing-pipeline.md#external-signer)).
+  `make boot-image-place` puts the accepted container in a built platform image file in place of the unsigned
+  one, on the host only, never on a device
+  ([boot-image.md](boot-image.md#the-signed-container-in-the-platform-image)).
 - `make integration-test-boot-container` runs the row's tests end to end
   ([signing-pipeline.md](signing-pipeline.md#row-end-to-end)).
+
+### Host tests
+
+No host test touches a board, a fuse, the life cycle or RPMB, and none keeps a key:
+
+- the trust anchor, the contents against the manifest, revocation and both version floors:
+  `make ahab-policy-test`;
+- the tamper matrix: `make ahab-tamper-test`;
+- acceptance in three named stages on every fixture of [Negative fixtures](#negative-fixtures):
+  `make ahab-accept-test`;
+- the test-PKI image V1, O1, O2 from pinned inputs or labelled stand-ins: `make boot-image-test`;
+- signing through an external signer, a test HSM on the loopback interface: `make boot-image-sign-test`;
+- the signed container placed in an image file: `make ahab-wic-place-test`;
+- the enclave event and life-cycle decoder: `test/ele_event_decode_test.sh` (in `make test`), and its code
+  tables against the pinned U-Boot source: `make ele-event-codes-check`;
+- the read-only `nxpele` wrapper, which lets no commit, life-cycle update or fuse write through:
+  `test/nxpele_ro_test.sh` (in `make test`).
 
 ## Anti-rollback floor
 
@@ -119,9 +142,11 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
 - The build recomputes the SRK table hash from the image it signed. A production build fails if that hash is on the
   deny-list of known test and example SRK hashes, or if it differs from the recorded production hash; a test build
   fails unless the hash is on the test list. The vendor container is checked against its own pinned record, never
-  against the OEM values ([signing-pipeline.md](signing-pipeline.md#policy-check)). The deny-list and the build-time
-  recompute are **not implemented yet**; the deny-list and the recorded production hash are proposed, pending owner
-  questions 60 and 61.
+  against the OEM values ([signing-pipeline.md](signing-pipeline.md#policy-check)). Every signing run checks the
+  SRK table and its hash against the deny-list of public test SRKs (`scripts/ahab/srk-denylist.txt`) before it
+  signs, and `make boot-image` compares the hash with the policy file's at acceptance stage 2.2. The test list a
+  test build must match is **not implemented yet**; the deny-list and the recorded production hash are proposed,
+  pending owner questions 60 and 61.
 - The test PKI mirrors the production structure (certificate-authority flags, subordinate keys), so that a test pass
   says something about the production layout (proposed, pending owner question 37).
 
@@ -168,7 +193,8 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   whose log shows the ROM stage loading that file. A fastboot target that is already running proves nothing about
   what has booted, and a write through it alone is refused.
 - On a device, the first OEM container carries the OEI, the System Manager, the Cortex-M7 image and the SPL; the test
-  layout of [boot-image.md](boot-image.md#containers-and-order-default) is a default that does not do so yet. The OEM
+  layout of [boot-image.md](boot-image.md#containers-and-order-default) does so, and acceptance stage 2.2 rejects an
+  O1 without the Cortex-M7 image (N12). The OEM
   SRK hash is never compared with the vendor container's. Which agent loads the Cortex-M7 image is proposed, pending
   owner question 43.
 - The silicon revision of the target is confirmed before the first signed image is made for it (proposed, pending
@@ -275,10 +301,18 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 
 - The i.MX 95 Security Reference Manual is not cited in this repository: which fuse words hold the rollback
   floor and the key hashes, and what the OEM closed life cycle enforces at boot.
+- Which component enforces the AHAB `sw_version` floor on a device. Until that is known, the floor of both version
+  fields is claimed for the host check only (`scripts/ahab/policy-check.sh`, acceptance stage 2.3).
 - The System Manager documentation: how the Cortex-M33 boot hands over to the System Manager and to the
   Cortex-M7 image.
-- The NXP Linux BSP documentation: how the Cortex-A55 images are placed in the container.
-- The order in which the boot ROM loads and verifies the Cortex-M33, Cortex-M7 and Cortex-A55 images.
+- Whether the boot ROM takes the test image's three unconfirmed deviations (`ele-core-6`, `m7-load-m7-view`,
+  `sig-align-4`): a board run or the Security Reference Manual settles them
+  ([boot-image.md](boot-image.md#known-deviations-of-the-test-image)).
+- Real inputs for the image: trusted-firmware's Cortex-M7 image, the licensed NXP enclave firmware container for
+  V1, and a platform-image build that publishes U-Boot, SPL and OEI. Until each is supplied it is a labelled
+  stand-in, and `make boot-image` refuses any stand-in ([boot-image.md](boot-image.md#left-open)).
+- The check of the enclave code tables against RM00284 Rev. 4.5, and the events a board with no SRK hash fused
+  reports for a signed image ([ele-events.md](ele-events.md#open)).
 
 ## Open questions
 
@@ -287,3 +321,9 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
   required (SPEC.md, `boot-container` and `secure-key-handling` rows); neither is offered alone.
 - When the life cycle is closed and where provisioning runs: the owner's, under `oem-key-provisioning`
   ([SPEC.md](../SPEC.md)).
+- The owner's questions of [plan 376](../plans/376.md#owner-questions), each a decision no host test waits on:
+  writing the signed test-PKI image to an eMMC boot partition of a development board; programming the SRK table
+  hash fuses on one; sending the enclave commit that raises the fuse-version floor; advancing the life cycle;
+  the numbering scheme of the two version fields; where the reviewed policy file lives; taking the licensed NXP
+  enclave firmware container as V1; the loader for a board run; and whether a board run, as observation only,
+  may come before the Security Reference Manual.
