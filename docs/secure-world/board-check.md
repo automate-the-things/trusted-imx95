@@ -87,12 +87,13 @@ make secure-world-board-check SW_CAPTURE=cap/secure-world-capture
 ## The host script
 
 `scripts/secure-world-board-check.sh [--lock FILE] <capture dir>` (the `make` target above) is offline and read only.
-It needs `boot.log`, `runtime.txt`, `cmdline`, `config.gz`, `fdt` and `devicetree/` in the directory, and runs, each
+It needs `boot.log`, `runtime.txt`, `dmesg.txt`, `cmdline`, `config.gz`, `fdt` and `devicetree/` in the directory, and runs, each
 under a `--- <part>` header:
 
 | Part | Runs |
 |---|---|
 | `bootlog` | `secure-world-bootlog-check.py --log boot.log --runtime runtime.txt` |
+| `dmesg` | `secure-world-bootlog-check.py --driver-only --log dmesg.txt`: `optee-driver` (the driver's `optee: initialized driver` line, no failure line) and `optee-driver-revision`, which requires every `optee: revision` line to carry the lock's revision and a non-zero build id naming `OPTEE_COMMIT` (no build id, or a zero one, names no commit and FAILs) |
 | `window-tree`, `window-blob` | `dtb-secure-window-check.py --stage live` on `devicetree/` and on `fdt` ([linux-reservations.md](linux-reservations.md)) |
 | `dma-tree` | `dma-posture-check.py --dt-dir devicetree --cmdline cmdline --kconfig` (the unpacked `config.gz`) ([dma-posture.md](dma-posture.md)) |
 | `dma-blob` | `dma-posture-check.py --dtb fdt`, whose command line is the blob's `/chosen/bootargs` |

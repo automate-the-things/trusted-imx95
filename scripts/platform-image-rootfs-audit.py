@@ -61,7 +61,12 @@ AUTO_ENABLE_RE = re.compile(
 # packagegroup-core-boot, xkmsd, tee-supplicant) needs no setuid or setgid
 # program, and xkmsd's unit sets NoNewPrivileges=yes and RestrictSUIDSGID=yes
 # (owner question 147), so none of them could raise xkmsd's
-# privileges anyway. An entry needs the owner's decision (#14) and a reason.
+# privileges anyway. By owner decision 1873, queue item 463, a file the boot
+# does not need leaves the image and only the rest is allowed here, one by one
+# with its reason. The seven files a real build carried (finding 1 of
+# docs/platform-image/real-build-checks.md) are all unneeded: the image recipe
+# clears their bits (trusted_imx95_clear_suid in trusted-imx95-image.bb), and
+# docs/platform-image/rootfs-audit.md gives the reason for each.
 SETUID_ALLOW = {}
 
 # Directories searched for tool names (checks c and g).

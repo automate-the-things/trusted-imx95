@@ -449,6 +449,139 @@ run_codes "$TMP/bogus.txt" --lifecycle 0x10
 expect_rc 2 codes-bogus
 expect_line "unknown table 'bogus'" codes-bogus
 
+# The stage and group tables are described in the "Output" section of
+# docs/boot-container/ele-events.md; the comments over them cite it, and the
+# survey the public docs no longer hold is not named.
+DOC="$ROOT/docs/boot-container/ele-events.md"
+: >"$OUT"
+if grep -qi survey "$DEC"; then
+	grep -ni survey "$DEC" >"$OUT"
+	fail "cite: the decoder still names the survey"
+fi
+
+# Prints one problem per line: a table whose comment does not cite the doc,
+# a missing "## Output" heading, or a stage or group name the decoder holds
+# that the section does not mention. The names come from the decoder itself.
+RC=0
+python3 -I - "$DEC" "$DOC" >"$OUT" 2>&1 <<'EOF' || RC=$?
+import importlib.util
+import re
+import sys
+
+dec_path, doc_path = sys.argv[1], sys.argv[2]
+cite = "docs/boot-container/ele-events.md"
+problems = []
+
+spec = importlib.util.spec_from_file_location("ele_event_decode", dec_path)
+dec = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dec)
+
+with open(dec_path, encoding="utf-8") as f:
+    src = f.read().splitlines()
+for table in ("STAGES", "GROUPS"):
+    at = [i for i, line in enumerate(src) if line.startswith(table + " = ")]
+    if not at:
+        problems.append("no %s table in the decoder" % table)
+        continue
+    i = at[0] - 1
+    comment = []
+    while i >= 0 and src[i].startswith("#"):
+        comment.insert(0, src[i].lstrip("#").strip())
+        i -= 1
+    if cite not in " ".join(comment) or "Output" not in " ".join(comment):
+        problems.append("the comment over %s does not cite %s (Output)"
+                        % (table, cite))
+
+with open(doc_path, encoding="utf-8") as f:
+    doc = f.read().splitlines()
+if "## Output" not in doc:
+    problems.append("%s has no '## Output' heading" % cite)
+else:
+    start = doc.index("## Output") + 1
+    end = start
+    while end < len(doc) and not doc[end].startswith("## "):
+        end += 1
+    section = re.sub(r"\s+", " ", " ".join(doc[start:end]))
+    names = [("stage", n) for n in dec.STAGES.values()]
+    names += [("group", n) for n in dec.GROUPS]
+    if len(names) < 8:
+        problems.append("the decoder holds only %d names" % len(names))
+    for kind, name in names:
+        if name not in section:
+            problems.append("%s '%s' is not in the Output section"
+                            % (kind, name))
+
+for p in problems:
+    print(p)
+sys.exit(1 if problems else 0)
+EOF
+expect_rc 0 cite-doc
+
+# --lock-value reads a pin with the parser the decoder itself uses: trailing
+# blanks and CRLF endings are stripped, a missing or empty key exits 2 naming
+# the key and the lock. make ele-event-codes-check reads its pins with it, so
+# a pin line the decoder accepts cannot give make another value.
+lock_value() {
+	RC=0
+	python3 -I "$DEC" --lock "$1" --lock-value "$2" >"$OUT" 2>"$TMP/lock-value.err" || RC=$?
+	cat "$TMP/lock-value.err" >>"$OUT"
+}
+want_commit=$(grep '^uboot_commit=' "$LOCK" | cut -d= -f2)
+while IFS= read -r l; do
+	case $l in
+	uboot_commit=*) printf '%s  \t \n' "$l" ;;
+	*) printf '%s\n' "$l" ;;
+	esac
+done <"$LOCK" >"$TMP/spaced.lock"
+while IFS= read -r l; do printf '%s\r\n' "$l"; done <"$LOCK" >"$TMP/crlf.lock"
+grep -v '^uboot_commit=' "$LOCK" >"$TMP/missing.lock"
+{ printf 'uboot_commit=  \r\n'; grep -v '^uboot_commit=' "$LOCK"; } >"$TMP/empty.lock"
+
+lock_value "$LOCK" uboot_commit
+expect_rc 0 lock-value-clean
+if [ "$(cat "$OUT")" != "$want_commit" ]; then fail "lock-value-clean: not the pinned commit '$want_commit'"; fi
+lock_value "$TMP/spaced.lock" uboot_commit
+expect_rc 0 lock-value-trailing-blanks
+if [ "$(cat "$OUT")" != "$want_commit" ]; then fail "lock-value-trailing-blanks: value not stripped"; fi
+lock_value "$TMP/crlf.lock" uboot_commit
+expect_rc 0 lock-value-crlf
+if [ "$(cat "$OUT")" != "$want_commit" ]; then fail "lock-value-crlf: value not stripped"; fi
+for key in uboot_archive_url uboot_archive_sha256; do
+	lock_value "$TMP/crlf.lock" "$key"
+	expect_rc 0 "lock-value-crlf-$key"
+	if [ "$(cat "$OUT")" != "$(grep "^$key=" "$LOCK" | cut -d= -f2-)" ]; then
+		fail "lock-value-crlf-$key: value not stripped"
+	fi
+done
+lock_value "$TMP/missing.lock" uboot_commit
+expect_rc 2 lock-value-missing
+expect_line "uboot_commit" lock-value-missing
+expect_line "$TMP/missing.lock" lock-value-missing
+lock_value "$TMP/empty.lock" uboot_commit
+expect_rc 2 lock-value-empty
+expect_line "uboot_commit" lock-value-empty
+lock_value "$TMP/absent.lock" uboot_commit
+expect_rc 2 lock-value-no-lock
+expect_line "$TMP/absent.lock" lock-value-no-lock
+lock_value "$LOCK" 'uboot commit'
+expect_rc 2 lock-value-bad-key
+RC=0
+python3 -I "$DEC" --lock "$LOCK" --lock-value uboot_commit --check-source "$TMP/none" >"$OUT" 2>&1 || RC=$?
+expect_rc 2 lock-value-with-check-source
+expect_no_line "$want_commit" lock-value-with-check-source
+RC=0
+python3 -I "$DEC" --lock "$LOCK" --lock-value uboot_commit --lifecycle 0x8 >"$OUT" 2>&1 || RC=$?
+expect_rc 2 lock-value-with-lifecycle
+expect_no_line "$want_commit" lock-value-with-lifecycle
+
+RC=0
+make -C "$ROOT" -n --no-print-directory ele-event-codes-check >"$OUT" 2>&1 || RC=$?
+expect_rc 0 make-n-lock-value
+for key in uboot_commit uboot_archive_url uboot_archive_sha256; do
+	expect_line "--lock-value $key" make-n-lock-value
+done
+expect_no_line 's/^uboot_' make-n-lock-value
+
 if [ "$FAILS" -ne 0 ]; then
 	echo "ele_event_decode_test: $FAILS failure(s)"
 	exit 1

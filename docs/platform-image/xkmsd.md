@@ -126,6 +126,47 @@ assertion. When `systemd-analyze` is absent (some CI images), or
 mount file for the same lines (`RequiresMountsFor=`, `After=`, both Asserts,
 and the mount's `What=` and `Where=`).
 
+## The listener-posture measurement on a host
+
+`make platform-image-xkmsd-netface` runs
+[platform-image-xkmsd-netface.sh](../../scripts/platform-image-xkmsd-netface.sh)
+(slice S4 of [plan 24](../plans/24.md)). Its Makefile help: build the pinned
+xkmsd as the smoke test does, start it on `dev/xkmsd-dev.yaml` with REST and
+gRPC on the loopback address (temp dir), run `scripts/xkms/burnin/netface.sh`
+and `tlsposture.sh` against it through ssh and systemctl stand-ins, and check
+it still answers. It needs network, Go, gcc and libusb headers, so it is not in
+the offline CI tier. Its offline stubbed test is
+`test/platform_image_xkmsd_netface_test.sh`, which runs in `make test`.
+
+What it proves: the go-xkms commit the recipe pins, built with the recipe's own
+build script and started on the development configuration, passes both burn-in
+scripts unchanged. It owns no listener beyond its REST and gRPC ports, nothing
+answers without a valid client certificate, plain HTTP gets no 2xx, the TLS
+posture holds, and after the connection flood and the settle the daemon is the
+same process, answers a TLS-verified `GET /health`, and its descriptors did not
+grow past the limit.
+
+What it does not prove: it is not the board. It measures development key
+custody (software keys in files, never installed in the image), on the
+loopback address only, on the host's kernel. Board step 7 of
+[board-validation.md](../hsm-device-protocol/board-validation.md) is the
+measurement on the ports.
+
+The daemon and both burn-in scripts run in a network, PID and mount namespace
+of their own (unshare, as root of a new user namespace the caller owns; no
+privilege on the host), so the listener inventory sees xkmsd's sockets and no
+other service of the host. xkmsd runs there with every capability dropped.
+Phases that need an initialised, unsealed node and an admin client certificate
+run only when the node could be brought there with secrets made at run time;
+otherwise the summary prints them as `SKIP`, never as a pass.
+
+`integration-test-platform-image` does not run it (deviation (a) of plan 24,
+tracked in #521): at the pinned go-xkms commit the sealed node answers
+503/Unimplemented where `netface.sh` expects 401/403. It goes back in once a
+node initialised and unsealed for the run, or a `netface.sh` change for a sealed
+node, makes it green. This page records no passing run against the pinned
+daemon.
+
 ## Stopping on SIGTERM: an upstream question for go-xkms
 
 The smoke script accepts a stop only when the daemon exits with status 0 **and**
