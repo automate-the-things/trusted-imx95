@@ -95,18 +95,32 @@ step that breaks one stops; none of them is waived for a test.
 
 - The A55 secure window (`SM_SECURE_BASE` to `SM_SECURE_END`, [build.md](build.md#the-pins)) lies outside every
   DDR range a non-secure agent, a non-secure DMA master or another domain may write. TF-A does not check this, so the
-  build checks do ([build.md](build.md#the-pins)). Write access of the `V2X` domain into the window is an open finding
-  until the System Manager configuration removes it (removal proposed, pending owner question 280).
+  build checks do ([build.md](build.md#the-pins)).
+- Write access of the `V2X` domain into the window is removed by System Manager patch 0003, which splits that
+  domain's DDR grant around the window; `scripts/sm-grants-check.sh --secure-window`, run by `scripts/sm-build.sh` on
+  every System Manager build, fails a configuration in which any DDR grant other than the `AP-S` agent's overlaps the
+  window. The patch is proposed, pending owner question 280.
 - The BL32 window lies inside the secure window. The four places that name it (the lock's `BL32_BASE`/`BL32_SIZE`,
   OP-TEE's `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`, the System Manager's `AP-S` DDR grant and the boot container's load
   addresses) agree, and a build that finds them different fails. An OP-TEE built outside NXP's tree sets
   `CFG_TZDRAM_START` and `CFG_TZDRAM_SIZE` explicitly.
 - After boot the A55 MMU keeps the secure/non-secure split (IMX95RM Rev. 7 §16.2.8).
+- Which masters and memories the i.MX 95's TrustZone configuration makes secure is checked against no vendor
+  document. This is an open finding: the reference that gives that configuration is missing ([Missing](#missing)).
 - DRAM has no protection here against cold-boot reads or bus probing (IMX95RM Rev. 7 §16.4), so the board's keys
   stay in the enclave, never in DRAM-backed OP-TEE state. The fTPM's identity keys do live in OP-TEE (row `ftpm`), and
   have no protection against these attacks.
 - Every Linux DMA master stays in the A55 non-secure domain. The kernel command line never sets
-  `iommu.passthrough=1`, and unused PCIe/M.2 slots are disabled in the device tree.
+  `iommu.passthrough=1`: `scripts/dma-posture-check.py` checks the kernel configuration, the device tree and a
+  command line ([dma-posture.md](dma-posture.md)), and `scripts/platform-image-dt-check.sh` runs it on every blob of
+  an image's deploy directory.
+- Every DMA master behind the SMMU has an `iommu-map` entry, which `scripts/dma-posture-check.py` checks
+  (`dt-master`). Requester ID `0x8` of `rcec@1,0` on the NETC bus is in no entry. This is an open finding, named in
+  `platform-image/dt-open-findings.txt`, which `scripts/platform-image-dt-check.sh` reads and reports as open in place
+  of a failure until a board capture shows whether the collector is bound and issues DMA; no stream ID is guessed
+  (accepted, owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
+- Unused PCIe and M.2 slots are disabled in the device tree. This is an open finding: which slots the product uses
+  is not decided, and the device tree keeps the BSP's enablement.
 
 ### The System Manager as the control point
 
@@ -123,7 +137,12 @@ step that breaks one stops; none of them is waived for a test.
 - The M7's DDR is outside every non-secure A55 grant.
 - Linux holding notify-only SCMI rights over the M7 does not stop the TF-A SiP calls that start, stop or reset the M7
   or another logical machine ([build.md](build.md#bsp-only-tf-a-services)). The M7 counts as controlled by the System
-  Manager alone only once those SiP calls are removed, or restricted and tested.
+  Manager alone only once those SiP calls are removed, or restricted and tested. This is an open finding: the pinned
+  `imx-atf` compiles those calls in with no make switch, and no board test has shown them refused. The pinned source
+  stays as it is, and the control is the System Manager's grants: the `AP-S` agent, through which BL31 makes those
+  calls, holds no Cortex-M7 control, which `scripts/sm-grants-check.sh --ap-s`, run by `scripts/sm-build.sh` on every
+  System Manager build, checks. A negative test on the board runs only when losing the running M7 is acceptable
+  (accepted, owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
 - Messages between the A55 and the M7 over shared memory: every descriptor lies inside the shared pool with a fixed
   size; the receiver copies a message before parsing it and never parses security data in place; ring indices and
   counts are bounded; the resource table is not read after the M7 starts; the shared window holds no secret and a
@@ -151,14 +170,18 @@ of the SMMU in front of the DMA masters: [linux-reservations.md](linux-reservati
 [dma-posture.md](dma-posture.md).
 
 - BL31 for a release is built with `DEBUG=0`, `LOG_LEVEL` 20 or lower, `ENABLE_ASSERTIONS=1`, `HARDEN_SLS=1` and
-  `SEPARATE_CODE_AND_RODATA=1`, and SDEI stays off.
+  `SEPARATE_CODE_AND_RODATA=1`, and SDEI stays off. `scripts/tfa-posture-check.py --make-db`, run by
+  `scripts/secure-world-build.sh` on make's database of the `bl31` line, stops the build when one is not met.
 - BL31 is built with `ENABLE_STACK_PROTECTOR=strong` once the i.MX 95 port supplies a canary source; until then the
-  stack protector is off and that is an open finding.
+  stack protector is off and that is an open finding, the one setting `scripts/tfa-posture-check.py --make-db`
+  accepts as open, by name.
 - U-Boot SPL is built with `CONFIG_AHAB_BOOT`; without it the second container loads unverified.
 - The boot container's load addresses match `BL31_BASE`, `BL32_BASE` and the secure window.
 - OP-TEE is at 4.11.0 or carries the fixes for CVE-2026-33317, CVE-2026-41434, CVE-2026-42546 and CVE-2026-53763;
-  until then those are treated as open. Each build checks the fetched OP-TEE tree for those fixes and records the
-  result in `build-info.txt`; the state of the pinned commit is in [optee-cves.md](optee-cves.md).
+  until then those are treated as open. Each build checks the fetched OP-TEE tree for those fixes with
+  `scripts/optee-cve-check.py` and records the result in `build-info.txt`. On the pinned commit all four are an open
+  finding ([optee-cves.md](optee-cves.md)); it closes with the NXP release carrying OP-TEE 4.11.0, taken with the
+  baseline choice, with no private backport patches (accepted, owner decision 1873, queue items 456 and 471).
 - The upstream OP-TEE driver path that handles enclave ECC keys in plain text stays disabled: enclave keys never leave
   the enclave in the clear.
 
