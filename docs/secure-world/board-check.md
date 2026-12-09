@@ -1,12 +1,18 @@
 # secure-world — the board check of a captured boot log
 
-> **Status: REFERENCE** · Scope: trusted-imx95 `secure-world` step (c), the capture and the host-side check · Last verified: 2026-12-06
+> **Status: REFERENCE** · Scope: trusted-imx95 `secure-world` step (c), the capture and the host-side check · Last verified: 2026-12-09
 > How a captured boot of the board is checked against [bsp.lock](../../secure-world/bsp.lock). The build is
 > [build.md](build.md), the design [architecture.md](architecture.md); conflicts with them are defects in this file.
 
-**Not run on the board yet.** The checker, the capture script and the host script are proven only against fixtures
-that `test/secure_world_bootlog_test.sh` and `test/secure_world_board_check_test.sh` write at run time from the
-lock's tokens.
+**Step B1 ran on the stock image on 2026-12-09; steps B2 and B3 are not run yet.** Plan 377's step B1 (the board as
+it runs, [plan 377](../plans/377.md#board-steps)) ran the capture script without `--ta` on the development board's
+stock image and this host script on the capture; its verdicts are in
+[Observed on the stock image](#observed-on-the-stock-image-step-b1-2026-12-09). It shows the stock firmware's state,
+not this repository's build. B2 (this build in RAM over serial download) and B3 (step (c) on B2, with `--ta`) are not
+run yet: they wait for the `boot-container` row's (#376) document stating that starting the unsigned `imx-boot`
+changes no fuse word (open). Beyond B1 the checker, the capture script and the host script are proven only against
+fixtures that `test/secure_world_bootlog_test.sh` and `test/secure_world_board_check_test.sh` write at run time from
+the lock's tokens.
 
 `scripts/secure-world-bootlog-check.py` reads one boot's console capture and, optionally, a runtime transcript, and
 checks them against `secure-world/bsp.lock`. It is offline and read only: it opens no connection and changes nothing.
@@ -118,7 +124,7 @@ on a scratch `--root` with stub commands.
 | 4, the fTPM answers | `ftpm-device` (`--ta`); needs the image's fTPM kernel driver, the `ftpm` row's |
 | 5, TPM NV and PKCS#11 tokens survive a reboot | not decidable on tmpfs storage; the `ftpm` row (#378) |
 | 6, the `mx95evk` flavour's memory map and console suit the board | the board boots, `optee-driver` passes, `board-fit` passes |
-| 7, `xtest` | an owner question; `xtest` stays SKIP until answered |
+| 7, `xtest` | accepted (owner decision 1873, queue item 456): only on a B2 boot with tee-supplicant storage on tmpfs; never on the board's own storage. `xtest` stays SKIP until such a run is captured |
 
 ## Expected result on today's board
 
@@ -134,3 +140,41 @@ on a scratch `--root` with stub commands.
 - With the runtime transcript, `tee-devices` is expected to PASS. With `--ta`, `pkcs11-slot` is expected to PASS on
   an image that ships `libckteec` and `pkcs11-tool`, and `ftpm-device` on one whose kernel has the fTPM driver; `xtest`
   is SKIP.
+
+### Observed on the stock image (step B1, 2026-12-09)
+
+The board booted NXP's stock image, not this repository's build: U-Boot `2026.04-lf_v2026.04` (the live tree's
+`/chosen/u-boot,version`), Linux `6.18.20-2.0.0`, a release older than the lock's `lf-6.18.37-2.1.0`. The booted blob
+is the `NXP FRDM-IMX95-PRO` tree (compatible `fsl,frdm-imx95-pro`); its command line is
+`console=ttyLP0,115200 earlycon root=/dev/mmcblk0p2 rootwait rw`, the same in `/proc/cmdline` and in the blob's
+`/chosen/bootargs`. As Linux sees it: `optee_core` 0x8C000000-0x8DFFFFFF (32 MiB, no-map) and `optee_shm`
+0x8E000000-0x8E1FFFFF (2 MiB, no-map) are reserved, the firmware reports PSCI v1.1, `/dev/tee0` and `/dev/teepriv0`
+exist and `/dev/tpmrm0` does not. Fuse words read before and after the session were equal (their sha256 matched).
+
+There was no serial console log (the board's console transmit is unreliable), so `boot.log` is the kernel log,
+`dmesg`. The BL31 banner prints before Linux and is not in it: `bl31-version` cannot pass on this input, and its FAIL
+records the missing console log, not a property of any build.
+
+| Part | Check | Verdict | Reason |
+|---|---|---|---|
+| `bootlog` | `bl31-version` | FAIL | no BL31 version banner in the log (kernel log only, no console capture) |
+| `bootlog` | `optee-version` | FAIL | driver revision 4.10, build id `37c7fbf84c40eb9e`: not `OPTEE_COMMIT` (the stock release's OP-TEE) |
+| `bootlog` | `optee-insecure` | SKIP | OP-TEE printed no info-level core line |
+| `bootlog` | `optee-debug-markers` | INFO | no debug or flow-level OP-TEE line |
+| `bootlog`, `dmesg` | `optee-driver` | PASS | the Linux `optee` driver probed |
+| `bootlog` | `tee-devices` | PASS | `/dev/tee0` and `/dev/teepriv0` are character devices |
+| `bootlog` | `pkcs11-slot`, `ftpm-device` | SKIP | no `--ta`: no slot list and no TPM part in the transcript |
+| `bootlog` | `xtest` | SKIP | not captured |
+| `dmesg` | `optee-driver-revision` | FAIL | the same build id, not `OPTEE_COMMIT` |
+| `window-tree`, `window-blob` | `reservation` | PASS | `optee_core@8c000000` (static, no-map) keeps 0x8C000000-0x8DFFFFFF of the window out of Linux |
+| `window-tree`, `window-blob` | `pool` | FAIL | the dynamic `linux,cma` pool, 0x80000000-0xFEFFFFFF, may be placed in the window 0x8A000000-0x8DFFFFFF |
+| `window-tree`, `window-blob` | `device`, `coverage` | PASS | every `memory-region` is outside the window; the booted tree's `/memory` starts at 0x90000000 |
+| `dma-tree`, `dma-blob` | `dt-smmu`, `cmdline` | PASS | the SMMUv3 is enabled; no argument turns it off, into passthrough or lazy invalidation |
+| `dma-tree`, `dma-blob` | `dt-master` | FAIL | `rcec@1,0` on the NETC bus, requester ID 0x8, is in no `iommu-map` entry; both PCIe hosts, both enabled ENETC functions and both USB controllers PASS |
+| `dma-tree` | `kconfig`, `dma-strict` | PASS | SMMUv3 built in, no default passthrough, strict invalidation |
+| `board-fit` | `board-fit` | SKIP | no `build-info.txt`: no build of this repository was booted |
+
+The summary is `SUMMARY secure-world-board: FAIL` (exit 1), with `board-fit=SKIP` and every other part FAIL. Each
+FAIL is a stock-image property already expected above or recorded for the BSP blobs in
+[dma-posture.md](dma-posture.md#42-image-gate-verdict-on-the-recorded-inputs) (`pool`, `dt-master` on `rcec@1,0`),
+except `bl31-version`, which needs a console log.

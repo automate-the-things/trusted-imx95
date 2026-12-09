@@ -50,7 +50,10 @@ c_reqs() {
 		esac
 		[ -n "$src" ] || echo "$id: empty source"
 		# A decided row must cite the recorded decision; a proposal cannot be relabelled decided.
-		if [ "$status" = decided ] && [[ $src != *"owner decision (#"[0-9]*")"* ]]; then
+		# The decision is cited by its issue, "owner decision (#n)", or by its
+		# number and queue item, "owner decision N, queue item M"; a bare date
+		# does not count.
+		if [ "$status" = decided ] && ! [[ $src =~ owner\ decision\ (\(#[0-9]+\)|[0-9]+,\ queue\ item\ [0-9]+) ]]; then
 			echo "$id: decided without a recorded owner decision in its source"
 		fi
 		want=$((want + 1))
@@ -104,10 +107,15 @@ negative "private address" c_words '$a host 192.168.1.20'
 negative "dead link" c_links 's|\(\.\./SPEC\.md\)|(no-such-file.md)|'
 negative "row out of order" c_reqs '/^\| R3 \|/d'
 negative "unknown status" c_reqs '/^\| R4 \|/s/\| proposed, pending owner approval \|/| maybe |/'
-negative "proposal without its approver" c_reqs '/^\| R6 \|/s/\| proposed, pending owner approval \|/| proposed |/'
+negative "proposal without its approver" c_reqs '/^\| R8 \|/s/\| proposed, pending owner approval \|/| proposed |/'
 negative "empty source" c_reqs '/^\| R5 \|/s/\| [^|]+ \|$/|  |/'
 negative "proposal relabelled decided" c_reqs '/^\| R5 \|/s/\| proposed, pending owner approval \|/| decided |/'
 negative "decided row without its decision" c_reqs '/^\| R1 \|/s/owner decision \(#24\); //'
+negative "numbered citation dropped" c_reqs '/^\| R6 \|/s/owner decision 1873, queue item 479; //'
+negative "citation without its number" c_reqs '/^\| R10 \|/s/owner decision 1873, queue item 479/owner decision/'
+# The date comes from a variable so no bare-date citation stays in the tree.
+dated="owner decision, ""2026-12-08"
+negative "citation by date only" c_reqs "/^\| R7 \|/s/owner decision 1873, queue item 479/$dated/"
 negative "no header" c_reqs '/^\| # \| Requirement/d'
 # shellcheck disable=SC2016 # sed's $a, not a shell expansion
 negative "board-validation.md: private address" c_words '$a run netface.sh with --addr 192.168.1.20' "$BOARD"
