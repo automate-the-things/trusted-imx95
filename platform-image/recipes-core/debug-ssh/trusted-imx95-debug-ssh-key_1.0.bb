@@ -50,7 +50,7 @@ do_install () {
 		case $line in
 		'' | '#'*) continue ;;
 		'ssh-ed25519 '* | 'ssh-rsa '* | 'ecdsa-sha2-nistp256 '* | 'ecdsa-sha2-nistp384 '* | 'ecdsa-sha2-nistp521 '* | 'sk-ssh-ed25519@openssh.com '* | 'sk-ecdsa-sha2-nistp256@openssh.com '*)
-			n=$((n + 1)) ;;
+			n=$(expr "$n" + 1) ;;
 		*) bbfatal "TRUSTED_IMX95_DEBUG_SSH_PUBKEY ($key): a line that is not an OpenSSH public key (give the .pub file, never a private key, and no key options)" ;;
 		esac
 	done <"$key"
