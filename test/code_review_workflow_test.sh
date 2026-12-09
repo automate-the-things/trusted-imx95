@@ -9,7 +9,7 @@
 set -u
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 wf=${CODE_REVIEW_TEST_YML:-$root/.github/workflows/code-review.yml}
-want_version=v5.18.0
+want_version=v5.19.0
 fail=0
 n=0
 # The workflow under test must be the adopted template version (#347). The
@@ -30,16 +30,23 @@ lay=$(mktemp -d)
 trap 'rm -rf "$lay"' EXIT
 mkdir -p "$lay/testdata"
 cp "$wf" "$lay/code-review.yml"
-cp "$root"/test/testdata/code-review-*-tests.py "$lay/testdata/"
+# code-review-v5190-tests.py reads code-review-claude.yml and code-review-on-ci.yml
+# beside code-review.yml, and its path fixture beside itself.
+cp "$(dirname "$wf")/code-review-claude.yml" "$(dirname "$wf")/code-review-on-ci.yml" "$lay/"
+cp "$root"/test/testdata/code-review-*-tests.py "$root/test/testdata/code-review-v5190-paths.txt" "$lay/testdata/"
 # The adopted versions' own suites must be among them (v5.14.5 to v5.14.8;
 # v5.14.8 is tested by the v5.14.6 suite, its V3).
-for want in v5145 v5146 v5147 v5152 v5160 v5180; do
+for want in v5145 v5146 v5147 v5152 v5160 v5180 v5190; do
 	[ -f "$lay/testdata/code-review-$want-tests.py" ] || { echo "FAIL: code-review-$want-tests.py is missing from test/testdata"; fail=1; }
 done
 for suite in "$lay"/testdata/code-review-*-tests.py; do
 	n=$((n + 1))
 	echo "== $(basename "$suite")"
-	if ! python3 -I -B "$suite" "$wf"; then
+	# The code-review-claude suite checks code-review-claude.yml, which it
+	# reads beside code-review.yml when it gets no path.
+	args=("$wf")
+	case $suite in */code-review-claude-*) args=() ;; esac
+	if ! python3 -I -B "$suite" "${args[@]}"; then
 		echo "FAIL: $(basename "$suite")"
 		fail=1
 	fi
