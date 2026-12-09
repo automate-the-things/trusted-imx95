@@ -493,9 +493,8 @@ export ELE_UBOOT_ARCHIVE
 
 ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt) with ele_ahab.c at the U-Boot commit boot-container/inputs.lock pins: the pinned archive, SHA-256 checked, fetched once outside the checkout (ELE_UBOOT_ARCHIVE=<file>, default under ~/.cache/trusted-imx95); no board
 	@lock=boot-container/inputs.lock; \
-	commit=$$(sed -n 's/^uboot_commit=//p' "$$lock"); \
-	url=$$(sed -n 's/^uboot_archive_url=//p' "$$lock"); \
-	[ -n "$$commit" ] && [ -n "$$url" ] || { echo "ele-event-codes-check: no uboot_commit or uboot_archive_url in $$lock"; exit 2; }; \
+	commit=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_commit) || exit 2; \
+	url=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_archive_url) || exit 2; \
 	archive=$${ELE_UBOOT_ARCHIVE:-$${XDG_CACHE_HOME:-$$HOME/.cache}/trusted-imx95/uboot-imx-$$commit.tar.gz}; \
 	dir=$$(dirname "$$archive"); \
 	mkdir -p "$$dir" && real=$$(cd "$$dir" && pwd -P) && repo=$$(pwd -P) || exit 2; \
@@ -505,8 +504,7 @@ ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt)
 		curl -fsSL --proto '=https' -o "$$archive.part" "$$url" || { rm -f "$$archive.part"; echo "ele-event-codes-check: cannot fetch $$url"; exit 2; }; \
 		mv "$$archive.part" "$$archive"; \
 	fi; \
-	want=$$(sed -n 's/^uboot_archive_sha256=//p' "$$lock"); \
-	[ -n "$$want" ] || { echo "ele-event-codes-check: no uboot_archive_sha256 in $$lock"; exit 2; }; \
+	want=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_archive_sha256) || exit 2; \
 	have=$$(sha256sum "$$archive" | cut -d' ' -f1); \
 	if [ "$$have" != "$$want" ]; then \
 		echo "ele-event-codes-check: $$archive has SHA-256 $$have, not the pinned $$want; it is not used."; \
