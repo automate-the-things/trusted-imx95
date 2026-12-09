@@ -543,10 +543,10 @@ boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-in
 	@scripts/boot-image-inputs.sh --check
 	@scripts/boot-image-inputs.sh --collect "$(BI_OUT)/inputs" $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
 
-boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image and SHA256SUMS in BI_OUT
+boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image, inputs.txt and SHA256SUMS in BI_OUT/current/ (one rename publishes the set, as boot-image does)
 	@scripts/ahab/boot-image.sh --inputs "$(BI_OUT)/inputs" --out "$(BI_OUT)"
 
-boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT
+boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT/current/ (one rename publishes the set)
 	@BI_OUT="$(BI_OUT)" scripts/ahab/boot-image-sign.sh $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
 
 boot-image-sign-test: ## Sign through scripts/ahab/test-hsm.py on loopback with inputs the input check takes as real; accepted by accept.sh; a key path, a missing policy, a stand-in and a foreign SRK_TABLE_HASH refused (test keys outside the tree, no board, no fuse)
@@ -631,7 +631,7 @@ integration-test-oem-key-provisioning: ## Integration test of the oem-key-provis
 # FTPM_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export FTPM_CAPTURE
 
-ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset); host-side, no TPM
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset), fuses-unchanged (the fuse words read after the run equal those read before); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 
@@ -729,6 +729,17 @@ TOOLCHAIN_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(TOOLCHAIN_IM
 # build only as a BuildKit secret; test/devcontainer_apt_proxy_test.sh keeps
 # every --build-arg and Dockerfile ARG/ENV free of one.
 LEAK_CHECK = scripts/image-proxy-leak-check.sh
+# The Go module proxy the toolchain's gosec and go-tools stages fetch through;
+# ci.yml passes it as a make variable (GO_BUILD_PROXY=<cache>|<public proxy>).
+# Empty: Go's default. It reaches the build only as the BuildKit secret
+# go_build_proxy, read from the environment (env=GO_BUILD_PROXY, never the
+# value on a command line): BuildKit keeps a secret in no layer, history entry
+# or image config, where a --build-arg or ENV would record it. Never a
+# --build-arg. The integration stage fetches no Go module, so it gets none.
+GO_BUILD_PROXY ?=
+export GO_BUILD_PROXY
+GO_PROXY_SECRET_ARG := --secret id=go_build_proxy,env=GO_BUILD_PROXY
+GO_PROXY_SECRET = $(if $(GO_BUILD_PROXY),$(GO_PROXY_SECRET_ARG))
 # NEED_ID_FILE <file> <variable>: a trusted run fails when it has nowhere to
 # record the image ID.
 NEED_ID_FILE = [ -n "$(1)" ] || { echo "$@: a trusted run ($(GITHUB_EVENT_NAME)) records its image ID; set RUNNER_TEMP or $(2)" >&2; exit 1; }
@@ -764,13 +775,15 @@ docker-build-toolchain: ## Build the toolchain image when the daemon lacks its t
 			printf '%s\n' "$$v" > "$(TOOLCHAIN_ID_FILE)"; \
 		else \
 			echo "docker-build-toolchain: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(TOOLCHAIN_IMAGE) from source: no verified pull"; \
-			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" \
+				$(GO_PROXY_SECRET) -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
 			id=$$($(call READ_ID,$(TOOLCHAIN_ID_FILE))) && \
 			$(LEAK_CHECK) "$$id"; \
 		fi; \
 	else \
 		docker image inspect $(TOOLCHAIN_IMAGE) >/dev/null 2>&1 || { \
-			docker build --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			docker build --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" $(GO_PROXY_SECRET) \
+				-t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
 			$(LEAK_CHECK) $(TOOLCHAIN_IMAGE); }; \
 	fi
 

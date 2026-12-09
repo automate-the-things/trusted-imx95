@@ -108,8 +108,12 @@ authenticated reply is the mode it expects.
 The boot partitions are unlocked (`force_ro` 0) for the write and locked again
 after. The kernel command line carries `rescue.ip=<addr/prefix>`,
 `rescue.gw=`, `rescue.if=` (default eth0) and `rescue.port=`; without
-`rescue.ip` the init runs `udhcpc`. The init logs every step to the console and
-never reads a file on the eMMC.
+`rescue.ip` the init runs `udhcpc`. When the init cannot read its command line
+(see Rehearsal) it still brings the network up with these defaults (`eth0`,
+`udhcpc`, port 7777), so a client gets a reply: every command on that
+connection is refused (`ERR auth refused` without a valid MAC, `ERR refused:
+no usable mode` with one) and nothing is written. The init logs every step to
+the console and never reads a file on the eMMC.
 
 ## Rehearsal
 

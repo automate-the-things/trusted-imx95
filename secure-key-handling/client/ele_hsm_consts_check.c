@@ -23,6 +23,12 @@ _Static_assert(HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION == (1u << 7), "gener
 
 _Static_assert(HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION == (1u << 7), "delete STRICT_OPERATION");
 
+/* Data storage (PSA build): the store and retrieve request flags the backend sends. */
+_Static_assert(HSM_OP_DATA_STORAGE_FLAGS_STORE == (1u << 1), "data storage STORE");
+_Static_assert(HSM_OP_DATA_STORAGE_FLAGS_RETRIEVE == 0, "data storage RETRIEVE");
+_Static_assert(HSM_OP_DATA_STORAGE_FLAGS_EL2GO == (1u << 0), "data storage EL2GO (never sent)");
+_Static_assert(sizeof(((op_data_storage_args_t *)0)->data_id) == 4, "data storage id is 32 bits");
+
 _Static_assert(HSM_NO_ERROR == 0x0, "HSM_NO_ERROR");
 _Static_assert(HSM_NVM_ERROR == 0x5, "HSM_NVM_ERROR");
 _Static_assert(HSM_KEY_STORE_ERROR == 0xA, "HSM_KEY_STORE_ERROR");

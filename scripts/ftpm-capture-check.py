@@ -3,7 +3,7 @@
 
 Usage: ftpm-capture-check.py [--recipe FILE] CAPTURE_DIR
 
-CAPTURE_DIR holds seven files, each the output of one read-only command
+CAPTURE_DIR holds nine files, each the output of one read-only command
 (docs/ftpm/README.md, "Checking a capture"):
 
   properties-fixed.txt  tpm2_getcap properties-fixed
@@ -14,8 +14,10 @@ CAPTURE_DIR holds seven files, each the output of one read-only command
   units.txt             systemctl is-active trusted-imx95-tpm.target
                           tee-supplicant@teepriv0.service
   pcr-values.txt        tpm2_pcrread sha256
+  fuses-before.txt      a read-only fuse read, before the first boot command
+  fuses-after.txt       the same read, after the last one
 
-Seven checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
+Eight checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
 
   tpm-identity      the TPM that answers reports the manufacturer and vendor
                     strings of the optee_ftpm revision the recipe pins
@@ -27,6 +29,11 @@ Seven checks, one line each, in this order, each starting PASS, FAIL or UNKNOWN:
                     are both active
   pcr-unextended    SHA-256 PCRs 0 to 16 hold the reset value (32 zero bytes):
                     no boot stage extends them (docs/ftpm/measured-boot.md)
+  fuses-unchanged   the fuse words read after the run are byte-for-byte those
+                    read before it; both reads must be 'word <n>: 0x<8 hex
+                    digits>' lines, <n> counting up from 0, with '#' comment
+                    lines first; a read that does not parse makes the check
+                    UNKNOWN naming the file, and no message prints a fuse value
 
 A missing, empty, truncated or unparsable input makes a check UNKNOWN, never
 PASS. Exit status: 0 when every check is PASS, 1 otherwise, 2 on a usage error.
@@ -71,6 +78,8 @@ FILES = {
     "device": "device.txt",
     "units": "units.txt",
     "pcr_values": "pcr-values.txt",
+    "fuses_before": "fuses-before.txt",
+    "fuses_after": "fuses-after.txt",
 }
 
 # The device nodes and units the device-node and tpm-target checks expect, in
@@ -373,6 +382,45 @@ def check_pcr_unextended(capture):
     return "PCRs 0 to 16 hold the reset value"
 
 
+FUSE_WORD_LINE = re.compile(r"word (0|[1-9][0-9]*): 0x[0-9a-f]{8}")
+
+
+def parse_fuse_words(capture, key):
+    """Parse one fuse read: '#' comment lines first, then one 'word <n>: 0x<8 hex
+    digits>' line per word with <n> counting up from 0. Returns the number of
+    words; raises Unknown naming the file and line, never the line's text."""
+    name = FILES[key]
+    words = 0
+    for number, line in enumerate(read_text(capture, key).split("\n")[:-1], 1):
+        if words == 0 and line.startswith("#"):
+            continue
+        match = FUSE_WORD_LINE.fullmatch(line)
+        if not match:
+            raise Unknown(f"{name} line {number} is not a fuse word line (word <n>: 0x<8 hex digits>)")
+        if int(match.group(1)) != words:
+            raise Unknown(f"{name} line {number} is not fuse word {words}: the word index skips or repeats")
+        words += 1
+    if words == 0:
+        raise Unknown(f"{name} holds no fuse word line (word <n>: 0x<8 hex digits>)")
+    return words
+
+
+def check_fuses_unchanged(capture):
+    # Both reads must parse before they are compared, so the same failed read
+    # in both files is UNKNOWN, never PASS; no message prints a fuse value.
+    parse_fuse_words(capture, "fuses_before")
+    parse_fuse_words(capture, "fuses_after")
+    before = read_text(capture, "fuses_before")
+    after = read_text(capture, "fuses_after")
+    if before != after:
+        a, b = before.split("\n"), after.split("\n")
+        line = next((n for n, (x, y) in enumerate(zip(a, b), 1) if x != y), min(len(a), len(b)))
+        raise Failed(f"{FILES['fuses_after']} differs from {FILES['fuses_before']} at line {line}: "
+                     f"a fuse word changed during the run")
+    lines = before.count("\n")
+    return f"the fuse words read after the run equal those read before ({lines} lines)"
+
+
 def parse_args(argv):
     recipe = None
     rest = []
@@ -422,6 +470,7 @@ def main(argv):
         ("device-node", check_device_node),
         ("tpm-target", check_tpm_target),
         ("pcr-unextended", check_pcr_unextended),
+        ("fuses-unchanged", check_fuses_unchanged),
     )
     ok = True
     for name, fn in checks:

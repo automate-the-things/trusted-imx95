@@ -43,7 +43,7 @@ and 39.
 - J15 pins 19, 21, 23 and 24 go through an analog switch shared with SPI3 (design
   files 95794 rev B1).
 - `GPIO_IO00` and `GPIO_IO01` reach J15 pins 27 and 28 only through 0-ohm resistors,
-  and reset to a GPIO with a pull-down (IMX95RM Rev. 7 §7.1.2, p. 212).
+  and reset to a GPIO with a pull-down (IMX95RM §7.1.2).
 - `GPIO_IO14`, `IO15`, `IO36` and `IO37` are granted to the M7 by the stock System
   Manager configuration (tamper survey, "A cover switch Linux can read").
 - Every pad the pinned board device tree uses (next list).
@@ -103,15 +103,15 @@ contact that is stuck closed (welded, jammed or bridged) all hold the line at
   `GPIO_IO34` interrupt input and the LPUART6 pads. That bit 9 (`0x200`) enables the
   pull-up and bit 10 (`0x400`) the pull-down is our reading of the i.MX 9 pad-control
   layout, **not confirmed**: no public source read for this note states it. The
-  coordinator checks it against the pad-control register of `GPIO_IO24` in IMX95RM
-  Rev. 7.
+  coordinator checks it against the pad-control register of `GPIO_IO24`
+  (IMX95RM).
 - **The pull-up strength:** **not confirmed.**
 - **The pad's I/O voltage** (the supply of the `GPIO_IO` pad group, 3.3 V or
   1.8 V): **not confirmed.** The switch only ties the pad to GND, so either works.
 - **The reset function of `GPIO_IO24`.** One of its alternate functions is a JTAG
   output. If the pad drives anything before the overlay's pin mux applies, a closed
   switch would short that output to GND until then. **Not confirmed**; the coordinator
-  checks the reset column of IMX95RM Rev. 7 §7.1.2 before wiring. A 1 kOhm resistor in
+  checks the reset column of IMX95RM §7.1.2 before wiring. A 1 kOhm resistor in
   series with one jumper wire would limit the current and still read `0` against the
   internal pull-up, but this is not needed unless the check finds a driven pad.
 - **The System Manager's pin grant.** On the i.MX 95 the A55 sets pin mux through the
@@ -255,6 +255,5 @@ the overlay:
   are not available; a `gpioget` that is there and fails any other way (another exit
   status or message, or no clean `0` or `1`) is a failed read: the old file is removed,
   the collector says the read failed on stderr and exits 1.
-- The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM Rev. 7 §7.1.2
-  Table 32, p. 212) and stay out of scope: arming them, the J6 rework, and any fuse or
+- The SoC `TAMPER0`/`TAMPER1` pads have no GPIO function (IMX95RM §7.1.2) and stay out of scope: arming them, the J6 rework, and any fuse or
   life-cycle step are owner approval required, not planned.

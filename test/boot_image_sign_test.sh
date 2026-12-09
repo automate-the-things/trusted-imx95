@@ -160,12 +160,21 @@ sign "$TMP_ROOT/out" -- "${real[@]}"
 check "sign: the image is signed through the test HSM and accepted" 0 \
 	"inputs: real" "export: O1 and O2 signed through the proxy signature provider" \
 	"stage 2.1: PASS" "stage 2.2: PASS" "stage 2.3: PASS" "accept: OK" "SRK table hash: $srk_hash" "boot-image-sign: OK"
-out=$TMP_ROOT/out
+# readers read BI_OUT/current/, a link to the version directory
+out=$TMP_ROOT/out/current
+# is_current <link>: a relative link to a version directory v.* beside it
+is_current() {
+	local t
+	[ -L "$1" ] && t=$(readlink "$1") || return 1
+	case "$t" in */*) return 1 ;; v.*) [ -d "$1" ] ;; *) return 1 ;; esac
+}
+expect "sign: a new BI_OUT holds current, a relative link to a version directory v.*" is_current "$out"
 has_all() { local f; for f in "$@"; do [ -s "$f" ] || return 1; done; }
+# sums_ok <dir>: the SHA256SUMS in dir matches every file it lists.
+sums_ok() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null); }
 expect "sign: BI_OUT holds the image, the SRK table hash, inputs.txt, record.txt and SHA256SUMS" \
 	has_all "$out/boot-image.bin" "$out/srk-table-hash.txt" "$out/inputs.txt" "$out/record.txt" "$out/SHA256SUMS"
-# shellcheck disable=SC2016 # $1 expands in the inner shell
-expect "sign: SHA256SUMS holds every output" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$out"
+expect "sign: SHA256SUMS holds every output" sums_ok "$out"
 expect "sign: srk-table-hash.txt is the hash of the four public keys" [ "$(tr -d '[:space:]' <"$out/srk-table-hash.txt")" = "$srk_hash" ]
 n=0
 while read -r w _; do [ "$w" != input ] || n=$((n + 1)); done <"$out/record.txt"
@@ -367,9 +376,10 @@ expect "refuse: a dangling link writes nothing" nothing_in "$TMP_ROOT/o31"
 planted "$TMP_ROOT/o32" "$lnk/pub.lnk" l
 check "sign: a link to a public key file is followed, scanned and passes" 0 "accept: OK" "boot-image-sign: OK"
 expect "sign: a run with a link to a public key writes every output" \
-	has_all "$TMP_ROOT/o32/boot-image.bin" "$TMP_ROOT/o32/srk-table-hash.txt" "$TMP_ROOT/o32/inputs.txt" \
-	"$TMP_ROOT/o32/record.txt" "$TMP_ROOT/o32/SHA256SUMS"
-expect "sign: the planted link is not published to BI_OUT" [ ! -e "$TMP_ROOT/o32/l" ]
+	has_all "$TMP_ROOT/o32/current/boot-image.bin" "$TMP_ROOT/o32/current/srk-table-hash.txt" "$TMP_ROOT/o32/current/inputs.txt" \
+	"$TMP_ROOT/o32/current/record.txt" "$TMP_ROOT/o32/current/SHA256SUMS"
+expect "sign: the planted link is not published to BI_OUT" nothing_in "$TMP_ROOT/o32/l"
+expect "sign: the planted link is not in the published set" nothing_in "$TMP_ROOT/o32/current/l"
 rm -rf "$lnk" "$TMP_ROOT/o32"
 rm -rf "$gen"
 
@@ -392,7 +402,7 @@ cat >"$cpshim/cp" <<'EOF'
 #!/bin/sh
 for last; do :; done
 case "$last" in
-"${BI_OUT%/}"*.tmp.*/record.txt)
+"${BI_OUT%/}".tmp.*/record.txt | "${BI_OUT%/}"/v.*/record.txt)
 	printf 'part' >"$last"
 	exit 1
 	;;
@@ -401,10 +411,13 @@ exec "$CP_REAL" "$@"
 EOF
 chmod 755 "$cpshim/cp"
 cp_real=$(command -v cp)
-# no_stage <BI_OUT>: no staging directory beside or inside it
+# no_stage <BI_OUT>: no staging directory beside it, no stray link in it and
+# no version directory in it but the one current names
 no_stage() {
-	local g
-	for g in "$1".tmp.* "$1"/.tmp.*; do [ ! -e "$g" ] || return 1; done
+	local g cur
+	cur=$(readlink "$1/current" 2>/dev/null) || cur=
+	for g in "$1".tmp.* "$1"/.tmp.* "$1"/.current "$1"/v.*/.current; do [ ! -e "$g" ] && [ ! -L "$g" ] || return 1; done
+	for g in "$1"/v.*; do [ ! -e "$g" ] || [ "$g" = "$1/$cur" ] || return 1; done
 }
 expect "publish: the good run leaves no staging directory" no_stage "$TMP_ROOT/out"
 sign "$TMP_ROOT/o40" PATH="$cpshim:$PATH" CP_REAL="$cp_real" -- "${real[@]}"
@@ -412,21 +425,104 @@ check "publish: a copy failing part-way into a new BI_OUT fails the run" nonzero
 	"accept: OK" "cannot write the outputs: nothing written to $TMP_ROOT/o40"
 expect "publish: a failed copy creates no BI_OUT" nothing_in "$TMP_ROOT/o40"
 expect "publish: a failed copy into a new BI_OUT leaves no staging directory" no_stage "$TMP_ROOT/o40"
+# an existing BI_OUT: the old set, as a listing of every file with its digest
 cp -a "$TMP_ROOT/out" "$TMP_ROOT/o41"
+mkdir "$TMP_ROOT/o41/inputs" && echo keep >"$TMP_ROOT/o41/inputs/keep"
+snap() { (cd "$1" && find . -print | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort && readlink current); }
+old_set=$(snap "$TMP_ROOT/o41")
+old_ver=$(readlink "$TMP_ROOT/o41/current")
 sign "$TMP_ROOT/o41" PATH="$cpshim:$PATH" CP_REAL="$cp_real" -- "${real[@]}"
 check "publish: a copy failing part-way into an existing BI_OUT fails the run" nonzero \
 	"cannot write the outputs: nothing written to $TMP_ROOT/o41"
-expect "publish: a failed copy leaves the old boot-image.bin in place" cmp -s "$TMP_ROOT/out/boot-image.bin" "$TMP_ROOT/o41/boot-image.bin"
-# shellcheck disable=SC2016 # $1 expands in the inner shell
-expect "publish: a failed copy leaves the old SHA256SUMS whole and matching" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o41"
+expect "publish: a failure before the publish leaves the old set byte-identical" [ "$(snap "$TMP_ROOT/o41")" = "$old_set" ]
+expect "publish: a failed copy leaves the old SHA256SUMS whole and matching" sums_ok "$TMP_ROOT/o41/current"
 expect "publish: a failed copy into an existing BI_OUT leaves no staging directory" no_stage "$TMP_ROOT/o41"
-sign "$TMP_ROOT/o41" -- "${real[@]}"
-check "publish: a run into an existing BI_OUT replaces the outputs" 0 "boot-image-sign: OK"
-expect "publish: the replaced image is the new one" [ "$(sha256sum <"$TMP_ROOT/o41/boot-image.bin")" != "$(sha256sum <"$TMP_ROOT/out/boot-image.bin")" ]
-# shellcheck disable=SC2016 # $1 expands in the inner shell
-expect "publish: the replaced SHA256SUMS matches the four outputs it lists" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o41"
+# the publish is one rename of the link: a mv shim records any per-file move
+mvshim=$TMP_ROOT/mvshim
+mkdir "$mvshim"
+cat >"$mvshim/mv" <<'EOF'
+#!/bin/sh
+echo "mv $*" >>"$MV_LOG"
+exec "$MV_REAL" "$@"
+EOF
+chmod 755 "$mvshim/mv"
+sign "$TMP_ROOT/o41" PATH="$mvshim:$PATH" MV_REAL="$(command -v mv)" MV_LOG="$TMP_ROOT/mv.log" -- "${real[@]}"
+check "publish: a run into an existing BI_OUT replaces the outputs" 0 "boot-image-sign: OK" "image: $TMP_ROOT/o41/current/boot-image.bin"
+expect "publish: no file is moved in one by one" nothing_in "$TMP_ROOT/mv.log"
+expect "publish: current names a new version directory" is_current "$TMP_ROOT/o41/current"
+expect "publish: the link target changed" [ "$(readlink "$TMP_ROOT/o41/current")" != "$old_ver" ]
+expect "publish: the old version directory is gone after the rename" nothing_in "$TMP_ROOT/o41/$old_ver"
+expect "publish: the rest of BI_OUT is kept" [ "$(cat "$TMP_ROOT/o41/inputs/keep")" = keep ]
+expect "publish: the replaced image is the new one" [ "$(sha256sum <"$TMP_ROOT/o41/current/boot-image.bin")" != "$(sha256sum <"$TMP_ROOT/out/current/boot-image.bin")" ]
+expect "publish: the replaced SHA256SUMS matches the four outputs it lists" sums_ok "$TMP_ROOT/o41/current"
 expect "publish: a run into an existing BI_OUT leaves no staging directory" no_stage "$TMP_ROOT/o41"
 rm -rf "$TMP_ROOT/o41"
+# an existing BI_OUT holding the flat set of the layout before current: the
+# new set is published under current, then the flat set goes
+mkdir "$TMP_ROOT/o42"
+cp "$TMP_ROOT/out/current/"* "$TMP_ROOT/o42/"
+sign "$TMP_ROOT/o42" -- "${real[@]}"
+check "publish: a run into a BI_OUT with a flat old set succeeds" 0 "boot-image-sign: OK"
+expect "publish: the flat old set is replaced by current" is_current "$TMP_ROOT/o42/current"
+expect "publish: the flat old image is removed" nothing_in "$TMP_ROOT/o42/boot-image.bin"
+expect "publish: the flat old SHA256SUMS is removed" nothing_in "$TMP_ROOT/o42/SHA256SUMS"
+rm -rf "$TMP_ROOT/o42"
+# --- the EXIT trap never removes the published set. The window covered: after
+# the rename of the new link over BI_OUT/current, before the script clears its
+# staging state. An rm shim (acting only when boot-image-sign.sh is its parent)
+# runs the first command after the rename, the removal of the old version
+# directory, then sends TERM to the script: no sleep, no race ---
+rmshim=$TMP_ROOT/rmshim
+mkdir "$rmshim"
+cat >"$rmshim/rm" <<'EOF'
+#!/bin/sh
+"$RM_REAL" "$@"
+rc=$?
+case "$*/$(tr '\000' ' ' <"/proc/$PPID/cmdline" 2>/dev/null)" in
+"-rf $RM_KILL_AT/"*boot-image-sign.sh*) kill -TERM "$PPID" ;;
+esac
+exit "$rc"
+EOF
+chmod 755 "$rmshim/rm"
+cp -a "$TMP_ROOT/out" "$TMP_ROOT/o43"
+old_ver=$(readlink "$TMP_ROOT/o43/current")
+sign "$TMP_ROOT/o43" PATH="$rmshim:$PATH" RM_REAL="$(command -v rm)" RM_KILL_AT="$TMP_ROOT/o43/$old_ver" -- "${real[@]}"
+check "trap: a TERM right after the publishing rename fails the run" nonzero
+expect "trap: current still names a version directory after the TERM" is_current "$TMP_ROOT/o43/current"
+expect "trap: current names the new version directory" [ "$(readlink "$TMP_ROOT/o43/current")" != "$old_ver" ]
+expect "trap: the published set holds all five files" has_all "$TMP_ROOT/o43/current/boot-image.bin" \
+	"$TMP_ROOT/o43/current/srk-table-hash.txt" "$TMP_ROOT/o43/current/inputs.txt" "$TMP_ROOT/o43/current/record.txt" "$TMP_ROOT/o43/current/SHA256SUMS"
+expect "trap: the published SHA256SUMS matches" sums_ok "$TMP_ROOT/o43/current"
+expect "trap: a TERM after the publish leaves no staging directory" no_stage "$TMP_ROOT/o43"
+rm -rf "$TMP_ROOT/o43"
+# --- a failed removal of the old set fails the run; the new set stays published ---
+if [ "$(id -u)" -eq 0 ]; then
+	echo "skip publish: an old version directory that cannot be removed (run as root, a mode 555 directory is still writable; CI runs as uid 10001)"
+else
+	cp -a "$TMP_ROOT/out" "$TMP_ROOT/o44"
+	old_ver=$(readlink "$TMP_ROOT/o44/current")
+	mkdir "$TMP_ROOT/o44/$old_ver/ro" && echo keep >"$TMP_ROOT/o44/$old_ver/ro/keep" && chmod 555 "$TMP_ROOT/o44/$old_ver/ro"
+	sign "$TMP_ROOT/o44" -- "${real[@]}"
+	check "publish: an old version directory that cannot be removed fails the run" nonzero \
+		"published $TMP_ROOT/o44/current, but cannot remove the old set $TMP_ROOT/o44/$old_ver"
+	expect "publish: the new set is published although the old one stays" is_current "$TMP_ROOT/o44/current"
+	expect "publish: current names the new version directory" [ "$(readlink "$TMP_ROOT/o44/current")" != "$old_ver" ]
+	expect "publish: the new SHA256SUMS matches" sums_ok "$TMP_ROOT/o44/current"
+	chmod 755 "$TMP_ROOT/o44/$old_ver/ro"
+	rm -rf "$TMP_ROOT/o44"
+fi
+# a flat set that cannot be removed (its SHA256SUMS a non-empty directory: rm -f
+# fails for any user, root too)
+mkdir "$TMP_ROOT/o45"
+cp "$TMP_ROOT/out/current/"* "$TMP_ROOT/o45/"
+rm "$TMP_ROOT/o45/SHA256SUMS"
+mkdir "$TMP_ROOT/o45/SHA256SUMS" && echo keep >"$TMP_ROOT/o45/SHA256SUMS/keep"
+sign "$TMP_ROOT/o45" -- "${real[@]}"
+check "publish: a flat set that cannot be removed fails the run" nonzero \
+	"published $TMP_ROOT/o45/current, but cannot remove the old flat set in $TMP_ROOT/o45"
+expect "publish: the new set is published although the flat set stays" is_current "$TMP_ROOT/o45/current"
+expect "publish: the new SHA256SUMS matches beside the flat set" sums_ok "$TMP_ROOT/o45/current"
+rm -rf "$TMP_ROOT/o45"
 
 # --- make boot-image ---
 run make -s -n -C "$ROOT" boot-image BI_OUT="$TMP_ROOT/mk"

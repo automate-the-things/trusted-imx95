@@ -60,7 +60,14 @@ struct ele_ops {
 	int (*sign)(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len,
 		    uint8_t *sig, size_t *sig_len);
 	int (*del)(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *ack);
+	/* Data storage (RM00284 Rev. 4.5 §3.8): data only, never a key. */
+	int (*data_store)(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
+			  struct ele_ack *ack);
+	int (*data_retrieve)(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len);
 };
+
+/* The largest data object put or get moves (bytes). */
+#define ELE_DATA_MAX 2048u
 
 struct ele_client {
 	const struct ele_ops *ops;
@@ -85,5 +92,18 @@ int ele_sign(struct ele_client *c, uint32_t key_id, const uint8_t *msg, size_t m
  * taken effect on the device while failing the rollback policy: on failure
  * with *state ELE_COMMITTED_UNPROTECTED treat the key as possibly deleted. */
 int ele_delete_key(struct ele_client *c, uint32_t key_id, enum ele_commit *state);
+
+/* Store len bytes (1..ELE_DATA_MAX) under data_id. Data only, never a key.
+ * 0 with *state ELE_COMMITTED_UNPROTECTED on success: a stored object is
+ * never rollback-protected. -1 otherwise; *state is ELE_OUTCOME_UNKNOWN when
+ * the store may have run. A null member or an oversize length makes no call. */
+int ele_store_data(struct ele_client *c, uint32_t data_id, const uint8_t *data, size_t len, enum ele_commit *state);
+
+/* Read the object data_id into out. *out_len must be the real size of out
+ * (a capacity of 1..ELE_DATA_MAX is accepted). 0 with *out_len the length; on
+ * any failure -1, *out_len 0 and exactly the declared *out_len bytes of out
+ * zeroed, a capacity of ELE_DATA_MAX + 1 and above included (it is refused
+ * before any call, and still zeroed). */
+int ele_retrieve_data(struct ele_client *c, uint32_t data_id, uint8_t *out, size_t *out_len);
 
 #endif
