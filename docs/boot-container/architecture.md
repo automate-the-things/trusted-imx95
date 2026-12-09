@@ -23,8 +23,14 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
 - The signed boot container sits on the board's default boot device, the eMMC; the boot media the board can
   select are in UM12527 §1.2, §2.3, §2.6, §2.9 and §2.10.
 - The board's serial downloader mode and debug UARTs are described in UM12527 §2.3 and §2.19.
-- The order in which the boot ROM loads and verifies the Cortex-M33, Cortex-M7 and Cortex-A55 images is not
-  settled here (see [Missing](#missing)).
+- The boot ROM loads the container set and has the enclave verify it as IMX95RM Rev. 7 §13.5 and §13.12.3
+  describe: V1, then O1, whose images follow the order of SPSDK's `mimx9596` boot target (OEI, System Manager,
+  Cortex-M7 image, SPL); SPL then loads and authenticates O2, the Cortex-A55 set
+  ([boot-image.md](boot-image.md#containers-and-order-default), [Layout check](boot-image.md#layout-check)). The
+  test image's deviations from that layout that are not yet confirmed are named in
+  [boot-image.md](boot-image.md#known-deviations-of-the-test-image) (see [Missing](#missing)).
+- The enclave's event log and life cycle, as U-Boot's `ahab_status` prints them, are decoded on the host by
+  `scripts/ele-event-decode.py` ([ele-events.md](ele-events.md)); an unknown code is reported raw.
 
 ## AHAB container
 
@@ -33,6 +39,15 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
 - The container layout, its image types and cores, its offsets on each boot device, its fuse and software
   version fields and the SRK table digests follow IMX95RM Rev. 7 §13.5. The values the build uses are in the
   code and configuration under `scripts/ahab/` ([boot-image.md](boot-image.md)).
+- The boot image is three containers, in this order, each with a role. `scripts/ahab/boot-image-manifest.yaml` is
+  the one manifest that names the role of each position and the image entries each role requires, for the build
+  and the policy check alike ([boot-image.md](boot-image.md#containers-and-order-default)):
+  - V1: the NXP EdgeLock enclave firmware container, taken as delivered and pinned by digest, never signed with
+    the OEM key. In CI it is a labelled stand-in signed by a throwaway vendor test key set, so that the OEM anchor
+    can never accept it.
+  - O1: an OEM container holding OEI, the System Manager, the Cortex-M7 image and SPL; the set the boot ROM loads.
+  - O2: an OEM container holding `bl31.bin` (TF-A), `tee.bin` (OP-TEE) and U-Boot; the set SPL loads and
+    authenticates after O1.
 - Which fuse words hold the rollback floor and the key hashes is taken from the i.MX 95 Security Reference
   Manual (see [Missing](#missing)).
 
@@ -40,10 +55,11 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
 
 - Containers are signed with keys held in an HSM, after AN14471's model for the custody of the signing keys
   (AN14471 §3.1, §3.6). Holding those keys is go-xkms's custody and is out of this file's scope.
-- The signing tool is NXP's Secure Provisioning SDK (SPSDK), pinned with ECDSA P-384 for the i.MX 95 B0
+- The signing tool is NXP's Secure Provisioning SDK (SPSDK), the owner's choice: `nxpimage ahab export` signs,
+  with ECDSA P-384 for the i.MX 95 B0, at the release pinned in `scripts/ahab/requirements.txt`
   ([signing-pipeline.md](signing-pipeline.md)). NXP's Code Signing Tool 3.1.0 (CST_UG; its HSM back end,
-  CST-HSM_UG) is the alternative ([references/README.md](../references/README.md), "Vendor SDKs and documentation
-  online").
+  CST-HSM_UG), which the SPEC row also allows, is not the signer
+  ([references/README.md](../references/README.md), "Vendor SDKs and documentation online").
 - The build never reads the Code Signing Tool from this repository: it takes the tool's directory from
   `CST_PATH`, and stops naming the variable when it is unset ([references/README.md](../references/README.md),
   "The Code Signing Tool in the build").
@@ -70,6 +86,8 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
   rollback-protected (RM00284 §2.4.2; [SPEC.md](../SPEC.md), `secure-key-handling` row; owner decision 241).
 - The device's life cycle moves from OEM open to OEM closed through the enclave (RM00284 §3.23). What closing
   the life cycle changes for the verification of a container is not settled here (see [Missing](#missing)).
+- Every path that sends the ELE commit, and whether any runs without an operator:
+  [ele-commit-path.md](ele-commit-path.md).
 
 ## Security constraints
 
