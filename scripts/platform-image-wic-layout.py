@@ -66,6 +66,9 @@ MIB = 1024 * 1024
 FLAGS = {"active", "use-uuid", "use-label", "no-table", "no-fstab-update"}
 VALUED = {"source", "sourceparams", "ondisk", "ondrive", "fstype", "label",
           "align", "offset", "fixed-size", "uuid", "fsuuid", "part-name"}
+# --fsoptions only sets the partition's fstab options (wic direct.py
+# update_fstab); it moves no extent and is accepted without effect here.
+VALUED.add("fsoptions")
 BOOTLOADER = {"ptable", "diskid"}
 
 
