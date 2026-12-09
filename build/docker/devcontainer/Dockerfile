@@ -95,6 +95,8 @@ FROM base AS toolchain
 # serves it with openssl s_server for the sealed-window TLS tests.
 # dtc: the device-tree compiler, for the case-switch overlay compile (plan 26 slice 13).
 RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl dtc
+# Where dtc is meant to exist, a missing one fails test/platform_image_case_switch_test.sh.
+ENV REQUIRE_DTC=1
 COPY --from=fetch /out/bin/ /usr/local/bin/
 COPY --from=gosec /out/gosec /usr/local/bin/gosec
 COPY --from=go-tools /out/bin/ /usr/local/bin/
@@ -103,6 +105,8 @@ COPY --from=ele-src /ele-src /opt/ele-src
 ENV ELE_SRC=/opt/ele-src
 # Where the pinned source is meant to exist, a missing one fails the test.
 ENV REQUIRE_ELE_SRC=1
+# BusyBox's cpio lists the RAM bundle's initramfs; a missing one fails test/platform_image_ram_bundle_test.sh.
+ENV REQUIRE_CPIO=1
 # SPSDK 3.14.0 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
 # scripts/ahab/spsdk-venv.sh installs its closure, every file checked against a
 # SHA-256 in scripts/ahab, into /opt/spsdk. CI stages run without network, so
