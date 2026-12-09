@@ -104,6 +104,12 @@ good() {
 }
 # judge <cap>: runs the check on <cap>.
 judge() { run env HSD_A55_CAPTURE="$1" bash "$CHK"; }
+# as_nobody <cmd...>: (root only) runs the command as uid and gid 65534 with no
+# supplementary groups. It never falls back to root: if python3 is missing or
+# the drop is refused, the command does not run and the caller's check fails.
+as_nobody() {
+	python3 -I -c 'import os,sys; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
 # items: the number of item lines of the last run.
 items() {
 	local line n=0
@@ -514,20 +520,25 @@ check "unit-result: a status that is not a decimal exits 1" 1 \
 # A host fault, not the board's: a unit snapshot captured as a regular file
 # (so the manifest and the file agree) that the host's reader cannot open
 # (mode 000), so hsd-a55-detect exits 3 on the unit's snapshots. root opens
-# it anyway, so the case needs a non-root uid (CI runs as one).
-if [ "$(id -u)" -ne 0 ]; then
-	cp -R "$T/good" "$T/udetect3"
-	chmod 000 "$T/udetect3/unit/run/hsd-a55/case-switch"
-	expect "check: the unit case-switch is a captured regular file (precondition)" \
-		test -f "$T/udetect3/unit/run/hsd-a55/case-switch"
-	judge "$T/udetect3"
-	check "check: detector exit 3 on the unit's snapshots fails board-record" 1 \
-		"FAIL board-record: hsd-a55-detect exited 3 on the unit's snapshots, unreadable: case_switch (inputs: case-switch=unreadable)"
-	expect "check: detector exit 3 on the unit's snapshots is never ok board-record" \
-		test "${OUT/ok   board-record/}" = "$OUT"
-	chmod 600 "$T/udetect3/unit/run/hsd-a55/case-switch"
-else
-	echo "skip check: detector exit 3 on the unit's snapshots (root reads a mode-000 file)"
+# a mode-000 file anyway, so as root the check runs as uid 65534 (as_nobody)
+# over a copy that uid can search and read, and sees the same EACCES.
+cp -R "$T/good" "$T/udetect3"
+if [ "$(id -u)" -eq 0 ]; then
+	chmod o+x "$T"
+	chmod -R o+rX "$T/udetect3"
 fi
+chmod 000 "$T/udetect3/unit/run/hsd-a55/case-switch"
+expect "check: the unit case-switch is a captured regular file (precondition)" \
+	test -f "$T/udetect3/unit/run/hsd-a55/case-switch"
+if [ "$(id -u)" -eq 0 ]; then
+	run as_nobody env HSD_A55_CAPTURE="$T/udetect3" bash "$CHK"
+else
+	judge "$T/udetect3"
+fi
+check "check: detector exit 3 on the unit's snapshots fails board-record" 1 \
+	"FAIL board-record: hsd-a55-detect exited 3 on the unit's snapshots, unreadable: case_switch (inputs: case-switch=unreadable)"
+expect "check: detector exit 3 on the unit's snapshots is never ok board-record" \
+	test "${OUT/ok   board-record/}" = "$OUT"
+chmod 600 "$T/udetect3/unit/run/hsd-a55/case-switch"
 
 finish

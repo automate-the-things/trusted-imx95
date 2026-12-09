@@ -108,9 +108,14 @@ What follows, also from source:
 | (c) Change the TA flag to `TA_FLAG_DEVICE_ENUM` | probe-time enumeration | Not viable: the fTPM's storage needs tee-supplicant, which is not running at probe. |
 | (d) Userspace replay | a service extends a PCR from the list once `/dev/tpmrm0` exists | Weak: userspace becomes the anchor, and entries after the replay still are not extended unless it keeps polling. |
 
-Choice for this slice: none of them. The gap is recorded and IMA ships as a log
-only. (a) is the only option without a local kernel change, and it waits on the owner's RPMB decision; (b) is the follow-up if the log has to be anchored on
-development boards.
+TPM anchor of the list, accepted (owner decision 1873, queue item 456: every
+recommendation of the board-row plans accepted as written): development boards
+stay in TPM-bypass, so the list is a log only, checked against the built image
+(see [Checking the list against the built image](#checking-the-list-against-the-built-image)),
+and issue #284 closes on that. Option (a) is decided together with the RPMB key
+for production boards. If an anchored log is wanted on development boards
+first, option (b) becomes its own issue, since it changes no hardware. None of
+the options is taken in this image: IMA ships as a log only.
 
 ## How a verifier reads the list
 
@@ -209,7 +214,11 @@ digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 - Measurement only: a changed file is recorded, then runs anyway.
 - Writable partitions are not measured, nor are files read before the policy
   is loaded (the kernel's default policy is empty, so the earliest userspace,
-  up to systemd's IMA setup, is not in the list).
+  up to systemd's IMA setup, is not in the list). Files read before the policy
+  loads, accepted (owner decision 1873, queue item 456: every recommendation of
+  the board-row plans accepted as written): the gap is accepted and kept
+  documented. A built-in policy from the kernel command line to cover them is
+  not taken ([plan 284](../plans/284.md#options-not-taken)).
 - Files read again after a change on the same inode are measured again only
   when IMA sees the change; on the read-only root that does not arise.
 
@@ -252,6 +261,12 @@ same files. Every other wic region is unchanged.
    an hour of service are recorded.
 7. No file is refused: an edited copy of a binary on a tmpfs (RAM) still runs
    (measurement only).
+8. The fuse words read at the boot loader prompt before the run equal those
+   read after it. Test images boot from a microSD card or a serial download
+   to RAM, observation only, and no fuse word changes (owner decision 1873,
+   queue item 457); this check confirms it by comparing the fuse words read
+   before the run with those read after it. The reads are read-only; no step
+   writes a fuse.
 
 ## Checking a capture
 
@@ -278,6 +293,7 @@ environment. The capture directory holds these files:
 | `count`, `violations` | securityfs `ima/runtime_measurements_count`, `ima/violations` | 4, 6 |
 | `uptime`, `boot-time` | `/proc/uptime`; the output of `systemd-analyze time` | 6 |
 | `edited-run` | lines `path=`, `sha256=` and `status=` of the edited program | 7 |
+| `fuses-before.txt`, `fuses-after.txt` | the fuse words read at the boot loader prompt before the run and after it, copied in by the operator | 8 |
 
 It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
 
@@ -298,6 +314,14 @@ It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
    recorded values.
 7. `edited-run` has status 0, and the ASCII list holds its path with its
    sha256.
+8. `fuses-before.txt` and `fuses-after.txt` both parse, and then hold the same
+   words. Each file may start with comment lines beginning `#`; every other
+   line is `word <n>: 0x<8 hex digits>`, lowercase hex, with `<n>` counting 0,
+   1, 2, ... in order and at least one word. Any other line makes the item
+   `UNKNOWN`, naming the file and line number, even when both files hold the
+   same text. A different word count, or a word that differs, is `FAIL`
+   naming the first differing word index. No message prints a fuse value or
+   the text of a refused line.
 
 A file that is missing, empty or does not parse makes its item `UNKNOWN`,
 never `PASS`. The exit status is 0 only when every item passes, 1 otherwise,
@@ -317,6 +341,24 @@ ssh runs, when empty, starting with `-` or holding white space.
 `IMA_TARGET_SSH_OPTS` adds ssh options (for example `-i <key> -p <port>`).
 `IMA_CAPTURE` must be new or empty, so a capture is never mixed with an older
 one. Then judge it with `make ima-capture-check`.
+
+The fuse words of item 8 are read by a person at the boot loader prompt, not
+by this script, and only with the boot loader's read-only fuse read command.
+Test images boot from a microSD card or a serial download to RAM, observation
+only, and no fuse word changes (owner decision 1873, queue item 457); comparing
+the reads taken before and after the run is how item 8 confirms it:
+
+1. Before the image under test boots, read the fuse words at the boot loader
+   prompt and save them as `fuses-before.txt`, one line per word in the form
+   of item 8 of [Checking a capture](#checking-a-capture).
+2. Boot the image and run `make ima-capture`.
+3. After the capture, reboot to the boot loader prompt, read the same words in
+   the same order and save them as `fuses-after.txt`.
+4. Copy both files into the capture directory (`make ima-capture` takes a new
+   directory, so this comes after it), then run `make ima-capture-check`.
+
+This document names no fuse bank or word: the same words are read both times
+and are chosen by the operator. No step writes a fuse.
 
 Each file is one ssh call running POSIX `sh -s` fed on standard input (the
 image has no bash). The board side only reads: `gzip -dc /proc/config.gz`,

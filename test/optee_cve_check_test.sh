@@ -32,6 +32,13 @@ mk_tree() {
 
 chk() { run python3 "$CHECK" "$@"; }
 
+# as_nobody <cmd...>: runs the command as uid and gid 65534 with no
+# supplementary groups. When the privileges cannot be dropped it fails (no
+# python3, or setuid refused); it never runs the command as the caller.
+as_nobody() {
+	python3 -I -c 'import os,sys; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
+
 T="$TMP_ROOT/fixed"
 mk_tree "$T"
 TAB="$TMP_ROOT/table.txt"
@@ -136,27 +143,63 @@ chk --tree "$TMP_ROOT/no-such-tree" --table "$TAB"
 check "a --tree that is not a directory exits 2" 2 "optee-cve-check: --tree"
 chk --tree "$T/core/tee/b.c" --table "$TAB"
 check "a --tree that is a file exits 2" 2 "is not a directory"
+# A table that is not valid UTF-8 (the byte 0xff on its second data line, line
+# 3): exit 2 naming the table and the line, no traceback and no verdict or
+# SUMMARY line, with or without --strict.
+lacks_out() { [[ "$OUT" != *"$1"* ]]; }
+NU="$TMP_ROOT/not-utf8.txt"
+mk_table "$NU" "CVE-2001-0001 $C core/kernel/a.c if(len>MAX_LEN)return-1;"
+printf 'CVE-2001-0002 %s core/tee/b.c check_bounds(buf,\377\n' "$C" >>"$NU"
+for strict in "" --strict; do
+	chk --tree "$T" --table "$NU" ${strict:+"$strict"}
+	check "table not UTF-8${strict:+ $strict}: exits 2" 2 \
+		"optee-cve-check: table $NU:3 is not UTF-8: "
+	expect "table not UTF-8${strict:+ $strict}: no traceback" lacks_out "Traceback"
+	expect "table not UTF-8${strict:+ $strict}: no SUMMARY" lacks_out "SUMMARY"
+	expect "table not UTF-8${strict:+ $strict}: no verdict" lacks_out "PASS fixed:"
+done
+# A valid non-ASCII comment line is still a comment.
+NA="$TMP_ROOT/non-ascii.txt"
+mk_table "$NA" "# caf$(printf '\303\251')" \
+	"CVE-2001-0001 $C core/kernel/a.c if(len>MAX_LEN)return-1;" \
+	"CVE-2001-0002 $C core/tee/b.c check_bounds(buf,"
+chk --tree "$T" --table "$NA" --strict
+check "a non-ASCII UTF-8 comment line: PASS fixed, exit 0" 0 \
+	"PASS fixed: CVE-2001-0001 core/kernel/a.c" \
+	"PASS fixed: CVE-2001-0002 core/tee/b.c" \
+	"SUMMARY optee-cves: fixed=2 open=0 unread=0"
 
 # 4b. A component file that exists but cannot be read: exit 2 naming the
 # relative path, no traceback and no verdict or SUMMARY line, with or without
-# --strict. Root reads a mode 000 file, so the case needs a non-root user.
+# --strict. Root reads a mode 000 file, so as root the checker runs as uid
+# 65534 (as_nobody) and meets the same EACCES as a non-root user.
 no_out() { [[ "$OUT" != *"$1"* ]]; }
+R="$TMP_ROOT/unreadable"
+mk_tree "$R"
+U4B=
 if [ "$(id -u)" = 0 ]; then
-	echo "skip unreadable component file: running as root, which reads a mode 000 file"
-else
-	R="$TMP_ROOT/unreadable"
-	mk_tree "$R"
-	chmod 000 "$R/core/tee/b.c"
-	for strict in "" --strict; do
-		chk --tree "$R" --table "$TAB" ${strict:+"$strict"}
-		check "unreadable component file${strict:+ $strict}: exits 2" 2 \
-			"optee-cve-check: cannot read core/tee/b.c: "
-		expect "unreadable component file${strict:+ $strict}: no traceback" no_out "Traceback"
-		expect "unreadable component file${strict:+ $strict}: no SUMMARY" no_out "SUMMARY"
-		expect "unreadable component file${strict:+ $strict}: no verdict" no_out "PASS fixed:"
-	done
-	chmod 644 "$R/core/tee/b.c"
+	# uid 65534 searches the temp tree and reads the table, the component
+	# files and a copy of the checker (the clone may not be searchable).
+	U4B="$TMP_ROOT/optee-cve-check.py"
+	cp "$CHECK" "$U4B"
+	chmod o+x "$TMP_ROOT"
+	chmod -R o+rX "$R"
+	chmod o+r "$TAB" "$U4B"
 fi
+chmod 000 "$R/core/tee/b.c"
+for strict in "" --strict; do
+	if [ -n "$U4B" ]; then
+		run as_nobody python3 "$U4B" --tree "$R" --table "$TAB" ${strict:+"$strict"}
+	else
+		chk --tree "$R" --table "$TAB" ${strict:+"$strict"}
+	fi
+	check "unreadable component file${strict:+ $strict}: exits 2" 2 \
+		"optee-cve-check: cannot read core/tee/b.c: "
+	expect "unreadable component file${strict:+ $strict}: no traceback" no_out "Traceback"
+	expect "unreadable component file${strict:+ $strict}: no SUMMARY" no_out "SUMMARY"
+	expect "unreadable component file${strict:+ $strict}: no verdict" no_out "PASS fixed:"
+done
+chmod 644 "$R/core/tee/b.c"
 
 # 4c. A component path that cannot be examined or is not a regular file: exit
 # 2 naming the relative path, no traceback and no verdict or SUMMARY line, with
@@ -197,6 +240,20 @@ mk_tree "$L"
 rm "$L/core/tee/b.c"
 ln -s no-such-file.c "$L/core/tee/b.c"
 stat_fault "component path is a dangling link" "$L" "cannot examine core/tee/b.c: "
+# (d) The component path is a symbolic link loop (ELOOP). Root cannot resolve a
+# loop either, so the case runs for every user.
+E="$TMP_ROOT/component-loop"
+mk_tree "$E"
+rm "$E/core/tee/b.c"
+ln -s b.c "$E/core/tee/b.c"
+stat_fault "component path is a symbolic link loop" "$E" "cannot examine core/tee/b.c: "
+# (e) The parent directory of a component is a regular file (ENOTDIR). Root
+# cannot descend through a file either, so the case runs for every user.
+N="$TMP_ROOT/component-parent-file"
+mk_tree "$N"
+rm -r "$N/core/tee"
+printf 'not a directory\n' >"$N/core/tee"
+stat_fault "component parent is a regular file" "$N" "cannot examine core/tee/b.c: "
 
 # 5. The committed table: well formed, and its identifiers are the CVEs the
 # OP-TEE line of architecture.md names (read here at run time).

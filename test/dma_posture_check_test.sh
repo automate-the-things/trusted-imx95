@@ -271,8 +271,10 @@ check "an open function's uncovered requester ID is INFO open, not FAIL" 0 \
 expect "an open function prints no FAIL" lacks "$OUT" "FAIL"
 
 run python3 "$CHECK" --dt-dir "$T/netc-other-noreg" --open-function "$PTP"
-check "an open function without reg is INFO open" 0 \
-	"INFO open dt-master: /soc/netc/pcie@4ca00000 (NETC bus): no reg on $PTP: its requester ID is unknown"
+check "an open function without reg still fails: only an unmapped requester ID is open" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): no reg on $PTP: its requester ID is unknown" \
+	"SUMMARY dma-posture: FAIL"
+expect "an open function without reg prints no INFO open" lacks "$OUT" "INFO open"
 
 run python3 "$CHECK" --dt-dir "$T/netc-other-unmapped" --open-function "$RCEC"
 check "an --open-function path that names no node fails and names the path" 1 \
@@ -309,11 +311,26 @@ check "an open ENETC function's own line is INFO open" 0 \
 	"SUMMARY dma-posture: PASS"
 
 run python3 "$CHECK" --dt-dir "$T/smmu-off" --open-function /soc/netc/pcie@4ca00000/ethernet@0,0
-check "an open function hides no other master's FAIL" 1 \
-	"INFO open dt-master: /soc/netc/pcie@4ca00000/ethernet@0,0 (ENETC function)" \
+check "an open function whose map entry goes to a disabled SMMU still fails" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@0,0 (ENETC function)" \
 	"FAIL dt-smmu: /soc/iommu@490d0000 (arm,smmu-v3) is disabled" \
 	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus)" \
 	"SUMMARY dma-posture: FAIL"
+expect "a disabled SMMU prints no INFO open" lacks "$OUT" "INFO open"
+
+tree netc-nomap-open '/soc/netc/pcie@4ca00000;iommu-map=-'
+run python3 "$CHECK" --dt-dir "$T/netc-nomap-open" --open-function /soc/netc/pcie@4ca00000/ethernet@0,0
+check "an open ENETC function under a host with no iommu-map still fails" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@0,0 (ENETC function): its PCI host /soc/netc/pcie@4ca00000 has no iommu-map" \
+	"SUMMARY dma-posture: FAIL"
+expect "a host with no iommu-map prints no INFO open" lacks "$OUT" "INFO open"
+
+tree netc-dangling-open '/soc/netc/pcie@4ca00000;iommu-map=c:0,9,0x20,1,0x40,1,0x23,1'
+run python3 "$CHECK" --dt-dir "$T/netc-dangling-open" --open-function /soc/netc/pcie@4ca00000/ethernet@0,0
+check "an open function whose map entry resolves to no node still fails" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@0,0 (ENETC function): requester ID 0x0: /soc/netc/pcie@4ca00000 iommu-map phandle 0x9 resolves to no node" \
+	"SUMMARY dma-posture: FAIL"
+expect "a map entry to no node prints no INFO open" lacks "$OUT" "INFO open"
 
 run python3 "$CHECK" --cmdline-string 'root=/dev/sda' --open-function "$RCEC"
 check "--open-function without a tree exits 2" 2 "--open-function needs --dt-dir or --dtb"
