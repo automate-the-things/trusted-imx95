@@ -224,7 +224,7 @@ naming the file and the checker, one `PASS gate:`/`FAIL gate:` line per run, and
 a checker's exit 2 (a blob or configuration it cannot read) or any exit other than 0, 1 or 2 is the gate's exit 2,
 and a directory with no `*.dtb` is a FAIL. Every checker runs on every file even after a failure.
 `scripts/platform-image-kernel-config.sh` runs the kernel-configuration half (`--kconfig-only`) after its own
-symbol check. The image build does not call the gate yet.
+symbol check. `scripts/platform-image-build.sh` runs the whole gate on its deploy directory (below).
 
 The verdict below is computed from the lines recorded in 4.1 and in
 [linux-reservations.md](linux-reservations.md#real-run-on-the-built-blobs), not from a new build:
@@ -249,44 +249,39 @@ it publishes anything; on a FAIL it publishes nothing.
 
 #### The gate on a real deploy directory
 
-A Yocto build of `trusted-imx95-image` (NXP manifest commit `0c44ab18abe471b4326037b61893f4e69b6fc182`, tag
-`lf-6.18.37-2.1.0`, of `platform-image/manifest.lock`) ran 4921 of its 4934 tasks and stopped in
-`trusted-imx95-image:do_rootfs`, where the layer's no-setuid step refused eight setuid or setgid files of shadow
-(`chage`, `chfn.shadow`, `chsh.shadow`, `expiry`, `gpasswd`, `newgidmap`, `newuidmap`, `passwd.shadow`). The image
-build's own gate runs after bitbake, so it did not run, nothing was published and there is no `build-info.txt`.
-The kernel, its `.config` and the device trees were built and deployed, and
-`make platform-image-dt-check DEPLOY=<deploy directory> KCONFIG=<the kernel's built .config>` ran on them.
+A Yocto build of `trusted-imx95-image` and `trusted-imx95-image-debug` (NXP manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182`, tag `lf-6.18.37-2.1.0`, of `platform-image/manifest.lock`) from a clean
+checkout of row 377's branch published its output: `build-info.txt` records that manifest commit and
+`platform_image_dirty=no`, and `sha256sum -c SHA256SUMS` passes on every published file. An earlier build of the
+same tree stopped in `trusted-imx95-image:do_rootfs` on eight setuid or setgid files of shadow, and its deploy
+directory held ten BSP device trees beside the trusted one, so its gate run ended
+`SUMMARY platform-image-dt: FAIL (33 dtb, 67 checker runs, 36 failed, 0 unreadable)`. The image now clears those
+eight files' bits ([rootfs-audit.md](../platform-image/rootfs-audit.md)) and the distro removes the BSP's blobs from
+`KERNEL_DEVICETREE` ([build.md](../platform-image/build.md)).
 
-Finding: the deploy directory held eleven device trees, not one. Besides `imx95-19x19-frdm-pro-trusted.dtb` it held
-ten of the BSP's: `imx95-19x19-frdm-pro.dtb` and its `-aqr113c`, `-aud-hat`, `-dual-os08a20-isp`, `-inmate`,
-`-neutron`, `-os08a20-combo-isp`, `-os08a20-isp`, `-root` and `-waveshare-7inch-c-panel` variants. Each was there
-under its own name and two link names (the kernel-version one and the machine-suffixed one), so the gate checked
-33 `*.dtb` names; each link gave the same lines as its file. The distro's `KERNEL_DEVICETREE` assignment did not
-keep the machine's list out of the kernel's deploy step.
+The deploy directory now holds one device tree, `imx95-19x19-frdm-pro-trusted.dtb`, under its own name and its two
+link names (the kernel-version one and the machine-suffixed one); each name gives the same lines.
+`make platform-image-dt-check DEPLOY=<deploy directory> KCONFIG=<the kernel's built .config>` ran on it:
 
-| Blob | `dtb-secure-window` | `dma-posture` |
+| Input | `dtb-secure-window` | `dma-posture` |
 |---|---|---|
-| `imx95-19x19-frdm-pro-trusted.dtb` | PASS: `PASS pool` on `/reserved-memory/linux,cma` `0x8E000000-0xFEFFFFFF` ("outside the window"), `PASS coverage` on `0x8A000000-0x8DFFFFFF` ("every mapped byte of the window is under a no-map node") | PASS, with the one `INFO open` line below |
-| `imx95-19x19-frdm-pro.dtb`, `-aqr113c`, `-aud-hat`, `-dual-os08a20-isp`, `-neutron`, `-os08a20-combo-isp`, `-os08a20-isp`, `-waveshare-7inch-c-panel` | FAIL: `pool` (`linux,cma` `0x80000000-0xFEFFFFFF` "may be placed in the window") and `coverage` | PASS |
-| `-root` | FAIL: `pool` (`linux,cma` `0x80000000-0xEFFFFFFF`) and `coverage` | FAIL: `dt-smmu`, the SMMU `/soc/bus@49000000/iommu@490d0000` is disabled |
-| `-inmate` | FAIL: `coverage` ("no /memory range to check") | FAIL: `dt-smmu`, "no node is compatible with arm,smmu-v3" |
+| `imx95-19x19-frdm-pro-trusted.dtb` | PASS: `PASS pool` on `/reserved-memory/linux,cma` `0x8E000000-0xFEFFFFFF` ("outside the window"), `PASS reservation` on `/reserved-memory/sm-secure@8a000000` `0x8A000000-0x8DFFFFFF` (static, no-map), `PASS coverage` on `0x8A000000-0x8DFFFFFF` ("every mapped byte of the window is under a no-map node") | PASS: `PASS dt-smmu` on `/soc/bus@49000000/iommu@490d0000`, every other `dt-master` PASS, with the one `INFO open` line below |
+| the kernel's built `.config` | not run | PASS: `PASS kconfig` on `CONFIG_IOMMU_SUPPORT=y`, `CONFIG_ARM_SMMU_V3=y` and `CONFIG_IOMMU_DEFAULT_PASSTHROUGH is not set`, and `PASS dma-strict` (`CONFIG_IOMMU_DEFAULT_DMA_STRICT=y`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY is not set`) |
 
-Every blob that passes `dma-posture` prints the open finding as the gate names it:
+The blob prints the open finding as the gate names it:
 
 ```text
 INFO open dt-master: /soc/system-controller@4cde0000/pcie@4ca00000 (NETC bus): requester ID 0x8 of /soc/system-controller@4cde0000/pcie@4ca00000/rcec@1,0 is in no iommu-map entry: its DMA is not translated
 ```
 
-The kernel configuration passes: `PASS kconfig` on `CONFIG_IOMMU_SUPPORT=y`, `CONFIG_ARM_SMMU_V3=y` and
-`CONFIG_IOMMU_DEFAULT_PASSTHROUGH is not set`, and `PASS dma-strict` (`CONFIG_IOMMU_DEFAULT_DMA_STRICT=y`,
-`CONFIG_IOMMU_DEFAULT_DMA_LAZY is not set`). The gate ends, with exit 1:
+The gate ends, with exit 0:
 
 ```text
-SUMMARY platform-image-dt: FAIL (33 dtb, 67 checker runs, 36 failed, 0 unreadable)
+SUMMARY platform-image-dt: PASS (3 dtb, 7 checker runs, 0 failed, 0 unreadable)
 ```
 
-So the slice 6 tree passes as expected, and the image build's gate would refuse to publish this deploy directory
-because of the ten BSP blobs beside it.
+The build's own gate run, on the same directory without the kernel configuration, ended
+`SUMMARY platform-image-dt: PASS (3 dtb, 6 checker runs, 0 failed, 0 unreadable)` before the build published.
 
 ## 5. Not covered here
 
