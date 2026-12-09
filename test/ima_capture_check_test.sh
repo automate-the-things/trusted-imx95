@@ -288,6 +288,28 @@ check "a capture that is not a directory exits 2" 2 "is not a directory"
 run env IMA_CAPTURE="$G" IMA_MANIFEST="$T/nothere" python3 -I "$CHK"
 check "a manifest that is not a file exits 2" 2 "is not a file"
 
+# --- an IMA_REFUSING that is not a usable pattern: UNKNOWN 1 ---
+S=$T/refusing-type
+rm -rf "$S"
+mkdir -p "$S/scripts" "$S/platform-image/recipes-security/ima/files"
+cp "$CHK" scripts/ima-log-check.py "$S/scripts/"
+cp platform-image/kernel-required.txt "$S/platform-image/"
+cp platform-image/recipes-security/ima/files/ima-policy "$S/platform-image/recipes-security/ima/files/"
+for spec in 'str:is a str, not a compiled pattern:IMA_REFUSING = "CONFIG_IMA_APPRAISE"' \
+	'int:is a int, not a compiled pattern:IMA_REFUSING = 7' \
+	'nogroup:has no capture group:import re\nIMA_REFUSING = re.compile(r"^CONFIG_IMA")'; do
+	name=${spec%%:*}
+	rest=${spec#*:}
+	want=${rest%%:*}
+	printf '%b\n' "${rest#*:}" >"$S/scripts/hsm-self-defence-check.py"
+	run env IMA_CAPTURE="$G" IMA_MANIFEST="$T/manifest" python3 -I "$S/$CHK"
+	check "an IMA_REFUSING ($name) that is not a usable pattern: UNKNOWN 1" nonzero \
+		"UNKNOWN 1 config" "IMA_REFUSING" "$want"
+	expect "an IMA_REFUSING ($name) that is not a usable pattern: no traceback" lacks Traceback
+	expect "an IMA_REFUSING ($name) that is not a usable pattern: only check 1 UNKNOWN" \
+		[ "$(verdicts)" = "$(only U1)" ]
+done
+
 # --- the make target ---
 run env -u IMA_CAPTURE -u IMA_MANIFEST make -s --no-print-directory ima-capture-check
 check "make ima-capture-check without the variables exits 2" 2 "set IMA_CAPTURE=<dir> and IMA_MANIFEST=<manifest.txt>"

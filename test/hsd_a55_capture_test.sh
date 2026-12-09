@@ -341,6 +341,25 @@ else
 		"$T/unreadable/cap" ele-stats-dirs "fault exited 1"
 	expect "capture: a mode-000 platform directory sends no write" readonly_log "$T/unreadable/log"
 fi
+# Platform paths no uid can search, root included: a regular file (test -d
+# fails) and a symlink to itself (ELOOP). Each is a fault, never absent.
+for item in notdir:"a regular-file platform path" loop:"a self-looping platform symlink"; do
+	board "$T/b-${item%%:*}"
+	rm -rf "${T:?}/b-${item%%:*}/root/$DEV"
+	if [ "${item%%:*}" = notdir ]; then
+		printf 'not a directory\n' >"$T/b-notdir/root/$DEV"
+	else
+		ln -s devices "$T/b-loop/root/$DEV"
+	fi
+	label=${item#*:}
+	capture "${item%%:*}" "$T/b-${item%%:*}"
+	check "capture: $label exits 1" 1 \
+		"hsd-a55-capture: FAIL ele-stats-dirs: could not read (exited 1)" "wrote the capture"
+	is "capture: $label is an ele-stats-dirs fault, never absent" \
+		"$T/${item%%:*}/cap" ele-stats-dirs "fault exited 1"
+	expect "capture: $label writes no ele-stats-dirs" test ! -e "$T/${item%%:*}/cap/ele-stats-dirs"
+	expect "capture: $label sends no write" readonly_log "$T/${item%%:*}/log"
+done
 board "$T/b5"
 rm -rf "${T:?}/b5/root/$DEV/$NODE/ele_stats"
 capture nogroup "$T/b5"
