@@ -3079,8 +3079,10 @@ jobs:
           # LOCAL CHANGE (#178): it moves with the github.com tree proof.
           # v1.80: it moves with the template's v1.80 preflight.
           # v1.81: it moves with the template's v1.81 preflight (the gomod output).
+          # v1.83: it moves with the v1.82 queue label, the v1.83 change-request
+          # hold and the v1.79 two-way overflow this repository now carries.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "aed22e0952f78a7ee46b56f5bfbaeb09a30dce41fb08e4515e4a8162b473de53"
+          PRODUCER_SHA256 = "4aceca4c7f72aa0ac84c8e8bf60b7ecc3526342bb99587401571e55fa811ce51"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
