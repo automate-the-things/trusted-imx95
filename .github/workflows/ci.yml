@@ -3132,8 +3132,10 @@ jobs:
           # v1.81: it moves with the template's v1.81 preflight (the gomod output).
           # v1.83: it moves with the v1.82 queue label, the v1.83 change-request
           # hold and the v1.79 two-way overflow this repository now carries.
+          # v1.84: it moves with the v1.84.0 code_paths output, the diff step's
+          # MERGE_QUEUE scope and the workflow-level CODE_PATTERN.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "4aceca4c7f72aa0ac84c8e8bf60b7ecc3526342bb99587401571e55fa811ce51"
+          PRODUCER_SHA256 = "877c1b5b1273f5c02788fb662e24a515bf44146c86a92746a35950f4322f47a6"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
