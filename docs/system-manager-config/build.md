@@ -23,7 +23,7 @@ System Manager keeps by owner decision 1873, queue item 456 (Q6 of [docs/plans/3
 | Commit | `eec232878ab7dd460f5a8f3767d39dc7e9412efa` | the tag, peeled |
 | Board configuration | `mx95frdm-pro`, file `configs/other/mx95frdm-pro.cfg` | meta-imx machine `imx95-19x19-lpddr5-frdm-pro` |
 | Configuration SHA-256 | `37d8f4c2b324cdc8dafb1de3f3f741850c86ca2e842880b9fdbdc16db72c1d63` | the file at the commit |
-| Monitor mode | `M=0`, no debug monitor: the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md)); the distro conf passes the same value to meta-imx's recipe, whose default is `M=2`. `M=2` is for development builds only | `sm_monitor_mode` |
+| Monitor mode | `M=0`, no debug monitor: the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456); the distro conf passes the same value to meta-imx's recipe, whose default is `M=2`. `M=2` is for development builds only | `sm_monitor_mode` |
 | Toolchain | Arm GNU Toolchain `15.2.rel1`, x86_64 host, `arm-none-eabi` | imx-sm's `TC_VERSION` default |
 | Toolchain SHA-256 | `597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16` | Arm's published `.sha256asc`, and the download |
 
@@ -270,7 +270,7 @@ If ELE reads TF-A (`0x8A200000`) or OP-TEE (`0x8C000000`) in DDR to check their 
 The same is true if V2X firmware uses `0x8B000000` to `0x8BFFFFFF`. Neither is settled by the imx-sm source. The
 first boot of an image with 0003 must be watched on the console. Revert: drop 0003 and restore the two `sm.lock`
 digests; then the secure-window check fails again, by design. If the first boot fails with 0003, ELE and V2X get
-only the ranges it shows they read, never the whole window (the owner's answer to Q7); until then 0003 stays.
+only the ranges it shows they read, never the whole secure window (the owner's answer to Q7, owner decision 1873, queue item 456); until then 0003 stays.
 
 ## 7c. The M7's SCMI permissions are a checked manifest
 
@@ -353,5 +353,5 @@ stops the build.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,
   `g++-multilib` and `srecord`; the build container had `gcc`, and whether the build uses any of the three was not
   checked.
-- The boot container target stays open; the BSP release is the pinned one (Q6, above). The product monitor mode is `M=0` (the owner's answer to
-  Q2 of [docs/plans/379.md](../plans/379.md)); an `M=2` image is a development image.
+- The boot container target stays open; the BSP release is the pinned one (Q6, above).
+  The product monitor mode is `M=0` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456); an `M=2` image is a development image.
