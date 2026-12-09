@@ -311,7 +311,9 @@ and the default CMA pool's `alloc-ranges` moved above it. What it reserves and w
   change, and nothing selects it at boot.
 
 `test/platform_image_secure_window_test.sh` checks the source's two values against the lock and the one
-`KERNEL_DEVICETREE` entry. No bitbake parse or build of this tree is recorded yet.
+`KERNEL_DEVICETREE` entry. A build of this tree published with `imx95-19x19-frdm-pro-trusted.dtb` as the deploy
+directory's one device tree, and the gate passed it
+([dma-posture.md](../secure-world/dma-posture.md#the-gate-on-a-real-deploy-directory)).
 
 ## Building the image (provisional)
 
