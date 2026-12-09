@@ -1542,6 +1542,41 @@ if [ "$it_if" = "$want_if" ] && grep -qF '          check integration "${{ needs
 else
 	fail "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full" "if: $it_if"
 fi
+# Issue #701: INTEGRATION_PATTERN names the paths the integration job builds
+# or runs; a docs or unit-test change alone does not start it on a ci:full PR.
+it_pat=
+while IFS= read -r line; do
+	case $line in "  INTEGRATION_PATTERN: '"*"'")
+		it_pat=${line#"  INTEGRATION_PATTERN: '"}
+		it_pat=${it_pat%"'"}
+		break
+		;;
+	esac
+done <<<"$ci"
+if [ -n "$it_pat" ] && [ "$it_pat" != . ]; then
+	pass "ci.yml: INTEGRATION_PATTERN is narrowed from every file"
+else
+	fail "ci.yml: INTEGRATION_PATTERN is narrowed from every file" "pattern: $it_pat"
+fi
+for f in docs/foo.md README.md docs/plans/x.md test/sm_pd_map_test.sh; do
+	if grep -qE -- "$it_pat" <<<"$f"; then
+		fail "ci.yml: INTEGRATION_PATTERN skips $f" "pattern: $it_pat"
+	else
+		pass "ci.yml: INTEGRATION_PATTERN skips $f"
+	fi
+done
+for f in test/integration/make_targets_test.sh .github/workflows/ci.yml Makefile .dockerignore test/lib.sh \
+	test/fixtures/ftpm-capture/ek-differs/device.txt test/device_lifecycle/control_plane.py \
+	scripts/device-lifecycle/collect-evidence.sh scripts/hsm-self-defence-check.py \
+	build/docker/devcontainer/Dockerfile platform-image/manifest.lock secure-world/bsp.lock \
+	system-manager/sm.lock hsm-self-defence/a55/detector_main.c secure-key-handling/ele-lib.lock \
+	boot-container/inputs.lock; do
+	if [ -e "$ROOT/$f" ] && grep -qE -- "$it_pat" <<<"$f"; then
+		pass "ci.yml: INTEGRATION_PATTERN matches $f"
+	else
+		fail "ci.yml: INTEGRATION_PATTERN matches $f" "pattern: $it_pat"
+	fi
+done
 
 # --- reap-stale-ci-stacks.sh v6: the dangling images a rebuild leaves --------
 # (Codex reliability P1: each trusted rebuild moves the content tag to a new
