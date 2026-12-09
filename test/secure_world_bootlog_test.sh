@@ -264,8 +264,21 @@ fi
 
 dmesg noid.dmesg rev="[    1.000100] optee: revision $OPTEE_REV"
 driver noid.dmesg
-check "--driver-only: the lock's revision without a build id passes" 0 \
-	"PASS optee-driver-revision: driver revision $OPTEE_REV matches the lock" "SUMMARY secure-world-bootlog: PASS"
+check "--driver-only: the lock's revision without a build id fails" 1 \
+	"FAIL optee-driver-revision: driver revision $OPTEE_REV names no commit (no build id)" \
+	"SUMMARY secure-world-bootlog: FAIL"
+
+dmesg zeroid.dmesg rev="[    1.000100] optee: revision $OPTEE_REV (0000000000000000)"
+driver zeroid.dmesg
+check "--driver-only: the lock's revision with a zero build id fails" 1 \
+	"FAIL optee-driver-revision: driver revision $OPTEE_REV names no commit (build id 0000000000000000)" \
+	"SUMMARY secure-world-bootlog: FAIL"
+
+dmesg mixedid.dmesg rev="[    1.000100] optee: revision $OPTEE_REV (${pin[OPTEE_COMMIT]:0:16})"$'\n'"[    1.000150] optee: revision $OPTEE_REV"
+driver mixedid.dmesg
+check "--driver-only: a good revision line and one without a build id fail" 1 \
+	"FAIL optee-driver-revision: driver revision $OPTEE_REV names no commit (no build id)" \
+	"SUMMARY secure-world-bootlog: FAIL"
 
 driver good.log
 check "--driver-only on a whole console log checks the driver lines only" 0 "PASS optee-driver:" \
