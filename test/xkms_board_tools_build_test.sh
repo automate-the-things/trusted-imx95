@@ -295,4 +295,20 @@ ok "repro: a plain build has no repro build cache" [ ! -e "$here/build/go-xkms/g
 BLD "$tmp/bld-plain.log" "$tmp/bld-plain" "$pin"
 ok "repro: a plain build still uses the shared GOPATH" out_has "$gobin/build.env" $'\nGOPATH='"$here/build/go-xkms/gopath"$'\n'
 ok "repro: a plain build still uses the shared Go home" out_has "$gobin/build.env" $'\nHOME='"$here/build/go-xkms/home"$'\n'
+
+# --- a relative XKMS_OUT is taken from the directory the script was started in
+mkdir -p "$tmp/rel-cwd"
+cd "$tmp/rel-cwd"
+BLD "$tmp/bld-rel.log" out/rel "$pin"
+cd "$here"
+ok "build: a relative XKMS_OUT builds" [ "$RC" = 0 ]
+ok "build: a relative XKMS_OUT gets xkmsd under the starting directory" [ -s "$tmp/rel-cwd/out/rel/$gxc/xkmsd" ]
+ok "build: a relative XKMS_OUT gets xkmsctl under the starting directory" [ -s "$tmp/rel-cwd/out/rel/$gxc/xkmsctl" ]
+ok "build: a relative XKMS_OUT gets the manifest under the starting directory" [ -s "$tmp/rel-cwd/out/rel/$gxc/manifest.txt" ]
+cd "$tmp/rel-cwd"
+RP "$tmp/rp-rel.log" out/rp "$pin"
+cd "$here"
+ok "repro: a relative XKMS_OUT passes" [ "$RC" = 0 ]
+ok "repro: a relative XKMS_OUT gets both runs under the starting directory" test -s "$tmp/rel-cwd/out/rp/repro-1/$gxc/xkmsd" -a -s "$tmp/rel-cwd/out/rp/repro-2/$gxc/xkmsd"
+ok "repro: a relative XKMS_OUT gets both manifests" test -s "$tmp/rel-cwd/out/rp/repro-1/$gxc/manifest.txt" -a -s "$tmp/rel-cwd/out/rp/repro-2/$gxc/manifest.txt"
 xbt_finish
