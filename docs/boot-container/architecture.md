@@ -23,7 +23,7 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
 - The signed boot container sits on the board's default boot device, the eMMC; the boot media the board can
   select are in UM12527 §1.2, §2.3, §2.6, §2.9 and §2.10.
 - The board's serial downloader mode and debug UARTs are described in UM12527 §2.3 and §2.19.
-- The boot ROM loads the container set and has the enclave verify it as IMX95RM Rev. 7 §13.5 and §13.12.3
+- The boot ROM loads the container set and has the enclave verify it as IMX95RM §13.5 and §13.12.3
   describe: V1, then O1, whose images follow the order of SPSDK's `mimx9596` boot target (OEI, System Manager,
   Cortex-M7 image, SPL); SPL then loads and authenticates O2, the Cortex-A55 set
   ([boot-image.md](boot-image.md#containers-and-order-default), [Layout check](boot-image.md#layout-check)). The
