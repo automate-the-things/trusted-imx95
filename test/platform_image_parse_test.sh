@@ -147,11 +147,11 @@ BB_EK_ALG=ecc256 run "$tmp/stub:$tools" "$want"
 expect "another EK algorithm: the script fails" test "$rc" -ne 0
 msg="trusted-imx95-ftpm-ek: TRUSTED_IMX95_FTPM_EK_ALG is 'ecc256', the documented EK algorithm is 'rsa2048'"
 expect "another EK algorithm: it names the variable, the value and the wanted value" test "${out##*"$msg"*}" != "$out"
-BB_EK_HANDLE= run "$tmp/stub:$tools" "$want"
+BB_EK_HANDLE='' run "$tmp/stub:$tools" "$want"
 expect "an empty EK handle: the script fails" test "$rc" -ne 0
 msg="TRUSTED_IMX95_FTPM_EK_HANDLE is '', the documented EK handle is '0x81010001'"
 expect "an empty EK handle: it names the empty value" test "${out##*"$msg"*}" != "$out"
-BB_EK_ALG= run "$tmp/stub:$tools" "$want"
+BB_EK_ALG='' run "$tmp/stub:$tools" "$want"
 expect "an empty EK algorithm: the script fails" test "$rc" -ne 0
 BB_EK_FAIL=1 run "$tmp/stub:$tools" "$want"
 expect "an EK recipe that does not parse: the script fails" test "$rc" -ne 0
