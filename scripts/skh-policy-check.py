@@ -31,6 +31,13 @@ Each record is checked against the row (docs/secure-key-handling/architecture.md
   are reported ("not rollback-protected (reported)"), not refused; any other
   value, or a claim on an op that commits nothing, fails. The other rules
   still apply. A record without "claimed" is judged as above.
+- A data_storage record with a "direction" names "store" or "retrieve"; any
+  other direction fails. A store must carry "claimed" (ele_client --trace-fd
+  writes one on every store), and a store without a claim fails; a retrieve
+  commits nothing and needs none. Stored data is never rollback-protected, so
+  a data_storage claim of "rollback-protected" fails (RM00284 section 3.8).
+  A data_storage record without a direction names the service only and is
+  judged by the rules above.
 
 Prints one line per record and a summary. Exit status: 0 when every record
 holds, 1 when one does not, 2 when the trace cannot be read.
@@ -52,7 +59,7 @@ ROLLBACK_FLAGS = ("strict", "monotonic")
 # The commit states a caller may claim (ele_client's ele_commit_name), and the
 # operations that can commit one.
 CLAIMS = ("rollback-protected", "committed-not-rollback-protected", "not-committed", "outcome-unknown")
-CLAIM_OPS = ("key_generate", "key_update", "key_delete")
+CLAIM_OPS = ("key_generate", "key_update", "key_delete", "data_storage")
 
 
 def flag_list(rec, field):
@@ -94,6 +101,14 @@ def check(rec):
         faults.append("key material in the clear (RM00284 §2.4, §3.2)")
     if op == "key_generate" and rec.get("generated_in") != "enclave":
         faults.append("key not generated in the enclave (RM00284 §2.4, §3.2)")
+    if op == "data_storage":
+        direction = rec.get("direction")
+        if "direction" in rec and direction not in ("store", "retrieve"):
+            faults.append(f"data_storage direction {direction!r} is neither store nor retrieve")
+            return faults, f"{op}: refused"
+        if direction == "store" and "claimed" not in rec:
+            faults.append("a data_storage store record carries no claim (ele_client --trace-fd writes one on every store)")
+            return faults, f"{op}: refused"
     if "claimed" in rec:
         return judge_claim(rec, op, faults)
     if op in ROLLBACK_OPS:
@@ -118,6 +133,9 @@ def judge_claim(rec, op, faults):
         return faults, f"{op}: refused"
     if claimed != "rollback-protected":
         return faults, f"{op}: not rollback-protected (reported)" if not faults else f"{op}: refused"
+    if op == "data_storage":
+        faults.append("claimed rollback-protected on data_storage: stored data is never rollback-protected (RM00284 §3.8)")
+        return faults, f"{op}: refused"
     rb = rollback_faults(rec)
     if rb:
         faults.append("claimed rollback-protected but not: " + "; ".join(rb) + " (RM00284 §2.4.2, owner decision 241)")

@@ -476,6 +476,93 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	ELE_FAKE_MODE=2 cli 0 --split-confirmed 5 3 gen
 	check "generate, child dies before the started marker: exit 1" 1 "failed"
 	case $OUT in *"outcome unknown"*) fail "a death before the marker was reported as unknown" ;; esac
+	# Data storage over the fake's file-per-id store (ELE_FAKE_DATA): a put in
+	# one process, a get in the next. Stored data is never rollback-protected.
+	ds=$tmp/ds
+	head -c 300 /dev/urandom >"$tmp/data.bin"
+	printf '\0\n\377' >>"$tmp/data.bin"
+	f0=$FAILS
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin" >"$tmp/put.out" 2>"$tmp/put.err" || rc=$?
+	[ "$rc" = 0 ] || fail "put over the fake: exit $rc, want 0" "$(cat "$tmp/put.err")"
+	[ "$(cat "$tmp/put.out")" = "stored 9 committed-not-rollback-protected" ] ||
+		fail "put output is not exactly 'stored 9 committed-not-rollback-protected'" "$(cat "$tmp/put.out")"
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" 5 3 get 9 3<"$tmp/nonce" >"$tmp/get.hex" 2>"$tmp/get.err" || rc=$?
+	[ "$rc" = 0 ] || fail "get over the fake: exit $rc, want 0" "$(cat "$tmp/get.err")"
+	[ "$(cat "$tmp/get.hex")" = "$(od -An -v -tx1 "$tmp/data.bin" | tr -d ' \n')" ] ||
+		fail "get returned other bytes than the put stored (hex)"
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --raw 5 3 get 9 3<"$tmp/nonce" >"$tmp/get.raw" 2>"$tmp/get.err" || rc=$?
+	[ "$rc" = 0 ] || fail "raw get over the fake: exit $rc, want 0" "$(cat "$tmp/get.err")"
+	cmp -s "$tmp/get.raw" "$tmp/data.bin" || fail "raw get returned other bytes than the put stored"
+	[ "$FAILS" != "$f0" ] ||
+		pass "put then get over the fake returns the same bytes (hex and --raw); put reports committed-not-rollback-protected"
+	# The trace of a put and a get: op data_storage, the put's claim only.
+	rm -f "$tmp/tr_ds.jsonl"
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --trace-fd 8 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin" 8>>"$tmp/tr_ds.jsonl" >/dev/null 2>&1 ||
+		fail "put with --trace-fd exited nonzero"
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --trace-fd 8 5 3 get 9 3<"$tmp/nonce" 8>>"$tmp/tr_ds.jsonl" >/dev/null 2>&1 ||
+		fail "get with --trace-fd exited nonzero"
+	want_ds='{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"claimed":"committed-not-rollback-protected","exit":0}
+{"api":"hsm","op":"data_storage","direction":"retrieve","data_id":9,"exit":0}'
+	[ "$(cat "$tmp/tr_ds.jsonl")" = "$want_ds" ] || fail "the put/get trace differs" "$(cat "$tmp/tr_ds.jsonl")"
+	run python3 "$ROOT/scripts/skh-policy-check.py" "$tmp/tr_ds.jsonl"
+	check "the put/get trace: op data_storage, the put claims committed-not-rollback-protected, the policy check accepts it" 0 \
+		"data_storage: not rollback-protected (reported)" "data_storage: ok"
+	ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 get 10 3<"$tmp/nonce"
+	check "get of an id never stored exits 1" 1 "failed"
+	head -c 2049 /dev/zero >"$tmp/data.big"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.big"
+	check "put of 2049 bytes exits 2" 2 "cannot read the data"
+	no_hsm_call "put of 2049 bytes"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6</dev/null
+	check "put of no bytes exits 2" 2 "cannot read the data"
+	no_hsm_call "put of no bytes"
+	# A data descriptor that is not open: exit 2 with the data message, read
+	# after the memory lock and the nonce, and no HSM call.
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<&-
+	check "put with a closed data descriptor exits 2" 2 "cannot read the data"
+	no_hsm_call "put with a closed data descriptor"
+	# The put data is read only after the process memory is locked: with the
+	# lock refused (RLIMIT_MEMLOCK 0) a put exits 2 and has not read its data
+	# descriptor. The descriptor shares one open file description with this
+	# shell, so any byte the client read would be missing from what is left.
+	if [ "$(id -u)" = 0 ]; then
+		echo "skip: uid 0 can lock memory under any RLIMIT_MEMLOCK (put reads no data before the lock)"
+	else
+		rm -f "$tmp/hsm.log" "$tmp/left"
+		rc=0
+		{
+			(
+				ulimit -l 0
+				ELE_FAKE_LOG="$tmp/hsm.log" exec "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" >/dev/null 2>"$tmp/nolock.err"
+			) || rc=$?
+			cat <&6 >"$tmp/left"
+		} 6<"$tmp/data.bin"
+		f0=$FAILS
+		[ "$rc" = 2 ] || fail "put with the memory lock refused: exit $rc, want 2" "$(cat "$tmp/nolock.err")"
+		grep -q 'cannot lock memory' "$tmp/nolock.err" ||
+			fail "put with the memory lock refused: no lock-failure message" "$(cat "$tmp/nolock.err")"
+		cmp -s "$tmp/left" "$tmp/data.bin" || fail "put with the memory lock refused read its data descriptor"
+		no_hsm_call "put with the memory lock refused"
+		[ "$FAILS" != "$f0" ] ||
+			pass "put with the memory lock refused exits 2 and has not read its data descriptor"
+	fi
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --raw 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+	check "--raw on put is refused" 2
+	no_hsm_call "--raw on put"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --split-confirmed 5 3 get 9 3<"$tmp/nonce"
+	check "--split-confirmed on get is refused" 2
+	no_hsm_call "--split-confirmed on get"
+	for mode in 3 4; do
+		ELE_FAKE_MODE=$mode ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+		check "put, child dies after the started marker (mode $mode): exit 3" 3 "outcome unknown" "data stor"
+		case $OUT in *"stored 9"*) fail "put mode $mode: a lost result printed stored" ;; esac
+	done
+	ELE_FAKE_ERR=0xfe ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+	check "put, vendor error after the started marker: exit 3" 3 "outcome unknown"
 	# Hexadecimal sign output on an unbuffered stdout that cannot be written.
 	if [ -w /dev/full ] && command -v stdbuf >/dev/null 2>&1; then
 		rc=0

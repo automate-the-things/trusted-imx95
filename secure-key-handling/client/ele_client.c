@@ -1,5 +1,6 @@
 /* See ele_client.h. PROVISIONAL. */
 #include "ele_client.h"
+#include "ele_secure.h"
 
 enum ele_commit ele_classify(uint32_t flags_sent, const struct ele_ack *ack)
 {
@@ -126,4 +127,49 @@ int ele_delete_key(struct ele_client *c, uint32_t key_id, enum ele_commit *state
 	if (*state == ELE_NOT_COMMITTED || !ack.counter_acked || ack.counter_warning || !ack.split_configured)
 		return -1;
 	return 0;
+}
+
+/* Data storage. A stored object is data, never a key, and is never reported
+ * rollback-protected (plan 380, Q9): a put that the backend reports done is
+ * ELE_COMMITTED_UNPROTECTED and succeeds. The data call has no strict or
+ * counter flag, so none is sent. */
+int ele_store_data(struct ele_client *c, uint32_t data_id, const uint8_t *data, size_t len, enum ele_commit *state)
+{
+	struct ele_ack ack = { 0 };
+	int rc;
+
+	if (!state)
+		return -1;
+	*state = ELE_NOT_COMMITTED;
+	if (!c || !c->ops || !c->ops->data_store || !data || len == 0 || len > ELE_DATA_MAX)
+		return -1;
+	rc = c->ops->data_store(c->ctx, 0, data_id, data, len, &ack);
+	if (rc == ELE_OP_UNKNOWN) {
+		*state = ELE_OUTCOME_UNKNOWN;
+		return -1;
+	}
+	if (rc != 0)
+		return -1;
+	*state = ELE_COMMITTED_UNPROTECTED;
+	return 0;
+}
+
+int ele_retrieve_data(struct ele_client *c, uint32_t data_id, uint8_t *out, size_t *out_len)
+{
+	size_t cap, n;
+
+	if (!out || !out_len)
+		return -1;
+	cap = *out_len;
+	n = cap;
+	*out_len = 0;
+	if (!c || !c->ops || !c->ops->data_retrieve || cap == 0 || cap > ELE_DATA_MAX)
+		goto fail;
+	if (c->ops->data_retrieve(c->ctx, data_id, out, &n) != 0 || n == 0 || n > cap)
+		goto fail;
+	*out_len = n;
+	return 0;
+fail:
+	ele_secure_zero(out, cap);
+	return -1;
 }
