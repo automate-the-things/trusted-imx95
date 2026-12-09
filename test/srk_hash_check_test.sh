@@ -153,20 +153,18 @@ fuse_script_mutant matcher-finds-none "scripts/ahab/boot-image-sign.sh: the matc
 cp -r "$st/base" "$st/grep-fault"
 rm -rf "$st/grep-fault/test"
 fuse_script_expect grep-fault "grep over scripts/ and test/ exited 2" "$st/grep-fault"
-# Unreadable files: root reads a mode-000 file, so these two run as non-root only.
-if [ "$(id -u)" -eq 0 ]; then
-	echo "skip: unreadable-file mutants (root reads a mode-000 file)"
-else
-	cp -r "$st/base" "$st/unreadable-test"
-	printf '%s\n' "\"\$venv/bin/nxpimage\" $ex --no-fuse-scripts -c c.yaml" >"$st/unreadable-test/test/zz_unreadable_test.sh"
-	chmod 000 "$st/unreadable-test/test/zz_unreadable_test.sh"
-	fuse_script_expect unreadable-test-file "grep over scripts/ and test/ exited 2" "$st/unreadable-test"
-	chmod 600 "$st/unreadable-test/test/zz_unreadable_test.sh"
-	cp -r "$st/base" "$st/unreadable-known"
-	chmod 000 "$st/unreadable-known/scripts/ahab/hsm-sign-test.sh"
-	fuse_script_expect unreadable-known-script "scripts/ahab/hsm-sign-test.sh: cannot read it" "$st/unreadable-known"
-	chmod 600 "$st/unreadable-known/scripts/ahab/hsm-sign-test.sh"
-fi
+# Unreadable inputs: root reads a mode-000 file, so each mutant uses a
+# self-referencing symlink, which no uid can open (ELOOP). grep -r skips
+# symlinks it meets while recursing, so the test/ mutant makes test/ itself
+# the loop: grep follows a command-line operand and exits 2.
+cp -r "$st/base" "$st/unreadable-test"
+rm -rf "$st/unreadable-test/test"
+ln -s test "$st/unreadable-test/test"
+fuse_script_expect unreadable-test-dir "grep over scripts/ and test/ exited 2" "$st/unreadable-test"
+cp -r "$st/base" "$st/unreadable-known"
+rm -f "$st/unreadable-known/scripts/ahab/hsm-sign-test.sh"
+ln -s hsm-sign-test.sh "$st/unreadable-known/scripts/ahab/hsm-sign-test.sh"
+fuse_script_expect unreadable-known-script "scripts/ahab/hsm-sign-test.sh: cannot read it" "$st/unreadable-known"
 rm -rf "$st"
 [ "$fails" -eq 0 ] || { echo "srk_hash_check_test: $fails FAILED (fuse-script rule)" >&2; exit 1; }
 
