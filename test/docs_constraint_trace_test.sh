@@ -121,7 +121,7 @@ has oem-key-provisioning/architecture.md "Station safety rules" \
 	"a blob is kept only for the wrap-to-import window of the one device it was made for. It is then deleted, along with every temporary file and every other copy;" \
 	"a blob goes to no destination other than that device;" \
 	"the station record keeps a hash of each blob, never the blob" \
-	"An ECC-protected fuse word is programmed in one operation and never written again; only a redundant word can be built up over several writes." \
+	"The station treats every fuse as one-time programmable: it writes an ECC-protected fuse word in one operation and never again, and only a redundant word may take several writes" \
 	"a retry or recovery never writes an ECC-protected word a second time."
 
 # The fTPM's NV and identity keys are the stated exceptions to the OP-TEE storage rule.
@@ -171,8 +171,8 @@ weakened "peer-key authentication dropped" oem-key-provisioning/key-import-tlv.m
 weakened "blob custody relaxed" oem-key-provisioning/architecture.md "Station safety rules" \
 	"only the provisioning account can read a blob;" "any account can read a blob;" "only the provisioning account can read a blob;"
 weakened "ECC one-write rule dropped" oem-key-provisioning/architecture.md "Station safety rules" \
-	"An ECC-protected fuse word is programmed in one" "A fuse word is programmed in one" \
-	"An ECC-protected fuse word is programmed in one operation and never written again;"
+	"it writes an ECC-protected fuse word in one" "it writes a fuse word in one" \
+	"it writes an ECC-protected fuse word in one operation and never again,"
 weakened "fTPM NV exception dropped" secure-world/architecture.md "Security constraints" \
 	"This does not forbid the fTPM's persistent NV" "This forbids the fTPM's persistent NV" \
 	"This does not forbid the fTPM's persistent NV on development boards, which stay OEM open"
