@@ -473,7 +473,7 @@ check "a setuid binary not in the allow-list fails" 1 \
 mk setgid.tar setgid
 audit --tar "$TMP_ROOT/setgid.tar"
 check "a setgid binary not in the allow-list fails" 1 "FAIL setuid: /usr/bin/grouptool setgid mode 2755"
-# Finding 1 (owner decision, 2026-12-08): the allow-list is empty, and the image
+# Finding 1 (owner decision 1873, queue item 463): the allow-list is empty, and the image
 # recipe clears the bits of the seven files a real build carries. The files as
 # the recipe leaves them pass; one more setuid file fails; each of the seven
 # with its build-time setuid bit fails, naming it.

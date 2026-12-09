@@ -206,6 +206,52 @@ mk_tree "$t"
 scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" '.widgetPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL'
 run "an unknown permission field fails" 1 "unknown permission field widgetPerms" --print "$t" fake
 
+# m7-scmi.txt has one line per protocol and identifier, so one protocol and
+# identifier comes from one grant only: two fields of one protocol, or one
+# field twice, granting the same key fail in every mode.
+twice_lines=()
+for l in "${m7_lines[@]}"; do
+	[ "$l" = '.faultPerms[DEV_SM_FAULT_SW0] = SM_SCMI_PERM_NONE' ] && l='.faultPerms[DEV_SM_FAULT_SW0] = SM_SCMI_PERM_ALL'
+	twice_lines+=("$l")
+done
+t=$work/t12
+mk_tree "$t"
+scmi_h "$t/configs/fake/config_scmi.h" "${twice_lines[@]}" '.fusaPerms[DEV_SM_FAULT_SW0] = SM_SCMI_PERM_ALL'
+want="the M7 record grants fusa DEV_SM_FAULT_SW0 twice (faultPerms and fusaPerms); m7-scmi.txt has one line per protocol and identifier"
+run "one identifier under two fields of one protocol fails" 1 "$want" "$t" fake "$work/m7-scmi.txt"
+run "one identifier under two fields of one protocol fails --print" 1 "$want" --print "$t" fake
+run "one identifier under two fields of one protocol fails --sources" 1 "$want" --sources "$t" fake
+
+t=$work/t13
+mk_tree "$t"
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" '.faultPerms = SM_SCMI_PERM_ALL'
+want="the M7 record grants fusa - twice (fusaPerms and faultPerms)"
+run "two scalar grants of one protocol fail" 1 "$want" "$t" fake "$work/m7-scmi.txt"
+run "two scalar grants of one protocol fail --print" 1 "$want" --print "$t" fake
+
+t=$work/t14
+mk_tree "$t"
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" '.clkPerms[DEV_SM_CLK_CAN1] = SM_SCMI_PERM_ALL'
+want="the M7 record grants clock DEV_SM_CLK_CAN1 twice (clkPerms and clkPerms)"
+run "one field granting one identifier twice fails" 1 "$want" "$t" fake "$work/m7-scmi.txt"
+run "one field granting one identifier twice fails --print" 1 "$want" --print "$t" fake
+
+t=$work/t15
+mk_tree "$t"
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" '.gprPerms[1] = SM_SCMI_PERM_ALL' '.rtcPerms[1] = SM_SCMI_PERM_ALL'
+want="the M7 record grants bbm 1 twice (gprPerms and rtcPerms)"
+run "two literal indexes of one protocol fail" 1 "$want" "$t" fake "$work/m7-scmi.txt"
+run "two literal indexes of one protocol fail --print" 1 "$want" --print "$t" fake
+
+# A NONE grant makes no manifest line, so the same identifier under a second
+# field of the protocol passes.
+t=$work/t16
+mk_tree "$t"
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" '.fusaPerms[DEV_SM_FAULT_SW0] = SM_SCMI_PERM_ALL'
+run "one identifier granted once next to a NONE grant passes --print" 0 "fusa DEV_SM_FAULT_SW0 22 ALL" --print "$t" fake
+cp "$work/out" "$work/m7-scmi-t16.txt"
+run "one identifier granted once next to a NONE grant passes" 0 "sm-scmi-check: OK" "$t" fake "$work/m7-scmi-t16.txt"
+
 t=$work/t9
 mk_tree "$t"
 scmi_h "$t/configs/fake/config_scmi.h"

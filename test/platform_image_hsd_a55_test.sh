@@ -9,7 +9,7 @@
 # moved into a temp dir and --root given to the detector, and compares the
 # record with the reader test's golden record. Unit faults: a failing or
 # empty dmesg, an empty or failing dmsetup and a faulting gpioget fail the
-# unit at the collector with no record; an unreadable input (run as non-root)
+# unit at the collector with no record; an unreadable input (a socket)
 # fails it at the detector (exit 3) with that field unreadable; a missing
 # case-open line does not fail it. Static cases: the recipe's
 # translation units are the ones test/hsd_a55_detect_test.sh links; SRC_URI
@@ -330,17 +330,21 @@ collector_fault "a faulting gpioget" case-switch "$(fakes_with gpioget 'echo "gp
 # hsd-a55-detect exit 3 at the unit's second line, and the unit fails. The
 # detector's record marks that field unreadable, never absent; systemd
 # removes the RuntimeDirectory, record included, when the unit fails (the
-# unit sets no RuntimeDirectoryPreserve=). Mode 000 does not stop root.
+# unit sets no RuntimeDirectoryPreserve=). The input is a UNIX socket: open(2)
+# of a socket fails (ENXIO) for every user, root included, so the case runs
+# under any uid (mode 000 would not stop root). The socket is bound from the
+# file's directory by a relative name, as a long temp path can pass the
+# 108-byte socket path limit; the socket file stays after python3 exits.
 lk=$fr/sys/kernel/security/lockdown
-if [ "$(id -u)" -eq 0 ]; then
-	echo "skip unit: an unreadable input (detector exit 3) fails the unit: running as root, mode 000 does not stop root's read"
-else
-	chmod 000 "$lk"
-	run_unit "$UNIT" "$fake"
-	chmod 0644 "$lk"
-	expect "unit: an unreadable input fails the unit at the detector (line 2, exit 3)" test "line $n rc $unit_rc" = "line 2 rc 3"
-	expect "unit: the detector's record marks the unreadable input unreadable, not absent" grep -qx 'lockdown.state=unreadable' "$fr/run/hsd-a55/record"
-fi
+rm -f "$lk"
+(cd "$(dirname "$lk")" && python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' lockdown)
+expect "unit: the lockdown input is a socket for the unreadable-input case" test -S "$lk"
+run_unit "$UNIT" "$fake"
+rm -f "$lk"
+put sys/kernel/security/lockdown 'none [integrity] confidentiality\n'
+expect "unit: an unreadable input fails the unit at the detector (line 2, exit 3)" test "line $n rc $unit_rc" = "line 2 rc 3"
+expect "unit: the detector's record marks the unreadable input unreadable, not absent" grep -qx 'lockdown.state=unreadable' "$fr/run/hsd-a55/record"
+expect "unit: the detector's summary names lockdown unreadable (not not-regular or symlink)" test "${unit_out/" lockdown=unreadable "/}" != "$unit_out"
 # shellcheck disable=SC2016  # the script's $1 expands in sh, not here
 expect "unit: no RuntimeDirectoryPreserve= (a failed unit's record is removed with /run/hsd-a55)" sh -c '! grep -q "^RuntimeDirectoryPreserve=" "$1"' sh "$UNIT"
 

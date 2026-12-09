@@ -249,6 +249,17 @@ run env IMA_CAPTURE="$G" IMA_MANIFEST="$T/manifest" python3 -I "$S/$CHK"
 check "an import fault in the row check: UNKNOWN 1" nonzero "UNKNOWN 1 config" "ImportError: planted import fault"
 expect "an import fault in the row check: no traceback" lacks Traceback
 expect "an import fault in the row check: only check 1 UNKNOWN" [ "$(verdicts)" = "$(only U1)" ]
+# A row check that exits at import is UNKNOWN 1 as well: the checker exits 1,
+# never 0 with no verdict lines, never the planted code. <plant>|<message>
+for plant in 'raise SystemExit(0)|SystemExit: 0' 'import sys; sys.exit(3)|SystemExit: 3' \
+	'raise SystemExit("planted exit")|SystemExit: planted exit'; do
+	printf '%s\n' "${plant%%|*}" >"$S/scripts/hsm-self-defence-check.py"
+	run env IMA_CAPTURE="$G" IMA_MANIFEST="$T/manifest" python3 -I "$S/$CHK"
+	n="a row check running ${plant%%|*} at import"
+	check "$n: UNKNOWN 1" 1 "UNKNOWN 1 config" "${plant#*|}"
+	expect "$n: no traceback" lacks Traceback
+	expect "$n: only check 1 UNKNOWN" [ "$(verdicts)" = "$(only U1)" ]
+done
 
 # --- every file missing, then empty: UNKNOWN, never PASS ---
 for spec in config:U1 dmesg:U2 policy:U3 journal:U3 ascii_runtime_measurements:U4:U7 \
@@ -276,6 +287,28 @@ run env IMA_CAPTURE="$T/nothere" IMA_MANIFEST="$T/manifest" python3 -I "$CHK"
 check "a capture that is not a directory exits 2" 2 "is not a directory"
 run env IMA_CAPTURE="$G" IMA_MANIFEST="$T/nothere" python3 -I "$CHK"
 check "a manifest that is not a file exits 2" 2 "is not a file"
+
+# --- an IMA_REFUSING that is not a usable pattern: UNKNOWN 1 ---
+S=$T/refusing-type
+rm -rf "$S"
+mkdir -p "$S/scripts" "$S/platform-image/recipes-security/ima/files"
+cp "$CHK" scripts/ima-log-check.py "$S/scripts/"
+cp platform-image/kernel-required.txt "$S/platform-image/"
+cp platform-image/recipes-security/ima/files/ima-policy "$S/platform-image/recipes-security/ima/files/"
+for spec in 'str:is a str, not a compiled pattern:IMA_REFUSING = "CONFIG_IMA_APPRAISE"' \
+	'int:is a int, not a compiled pattern:IMA_REFUSING = 7' \
+	'nogroup:has no capture group:import re\nIMA_REFUSING = re.compile(r"^CONFIG_IMA")'; do
+	name=${spec%%:*}
+	rest=${spec#*:}
+	want=${rest%%:*}
+	printf '%b\n' "${rest#*:}" >"$S/scripts/hsm-self-defence-check.py"
+	run env IMA_CAPTURE="$G" IMA_MANIFEST="$T/manifest" python3 -I "$S/$CHK"
+	check "an IMA_REFUSING ($name) that is not a usable pattern: UNKNOWN 1" nonzero \
+		"UNKNOWN 1 config" "IMA_REFUSING" "$want"
+	expect "an IMA_REFUSING ($name) that is not a usable pattern: no traceback" lacks Traceback
+	expect "an IMA_REFUSING ($name) that is not a usable pattern: only check 1 UNKNOWN" \
+		[ "$(verdicts)" = "$(only U1)" ]
+done
 
 # --- the make target ---
 run env -u IMA_CAPTURE -u IMA_MANIFEST make -s --no-print-directory ima-capture-check
