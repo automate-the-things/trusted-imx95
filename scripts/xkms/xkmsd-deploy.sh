@@ -59,7 +59,8 @@ Install build/xkms/<commit>/xkmsd on the board:
      On freshly initialised data (after xkmsd init) the CA bundle appears
      only after the first unseal: the sealed window pins the bootstrap
      certificate, the unseal waits for the CA bundle, and a sealed barrier
-     without it is reported with /ui/ left unchecked. With neither file
+     without it is reported with /ui/ checked through the bootstrap pin.
+     With neither file
      nothing is sent and the deploy rolls back
   6. on any failure restore the backup, restart, and exit nonzero
 The newest 5 backups are kept. xkmsd has no config validate mode: the config
@@ -642,12 +643,6 @@ r_unseal_only() { # r_unseal_only: r_unseal (the passphrase is the next stdin li
 r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
 	local a s out code rc ca
 	r_barrier "$1" || return 1
-	# freshly initialised data, still sealed: no CA bundle yet, so /ui/ waits
-	# for the first unseal
-	[ "$s" = false ] || [ -s "$TLSCA" ] || {
-		echo "health: /ui/ not checked: no board CA bundle until the first unseal"
-		return 0
-	}
 	# a transfer curl did not finish is a failed check, whatever arrived
 	# first. A sealed daemon still serves its bootstrap certificate, so the UI
 	# check pins the one the status was verified against; once unsealed it is

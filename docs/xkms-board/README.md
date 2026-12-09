@@ -108,7 +108,7 @@ the server. On freshly initialised data (after `xkmsd init`) the CA bundle
 appears only after the first unseal: the sealed window pins the bootstrap
 certificate as above, the unseal then waits for the CA bundle and requires
 `"sealed":false` through it, and without `--unseal-file` the sealed barrier is
-reported and `/ui/` is left unchecked until the first unseal. With neither
+reported and `/ui/` is checked through the bootstrap pin. With neither
 file no request is sent and the deploy fails and restores the backup. With only
 `/proc/net/tcp` and `/proc/net/tcp6` to read, the address is taken from a
 listening socket that xkmsd itself holds open, never from another daemon's
