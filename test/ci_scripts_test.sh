@@ -1595,7 +1595,15 @@ case "$1 ${2:-}" in
 		img=${!#}
 		img=${img#ancestor=}
 		while read -r cid on; do [ "$on" != "$img" ] || echo "$cid"; done <"$RP/containers" ;;
+	# v9: one container outside compose, STUB_CONTAINER, when it is set.
+	*" --filter name=^"*) [ -z "${STUB_CONTAINER:-}" ] || echo "$STUB_CONTAINER ${REAP_PREFIX}bound" ;;
 	esac ;;
+"inspect "*)
+	# v9: STUB_CONTAINER exited at STUB_FINISHED; under STUB_HANG its inspect
+	# blocks, as behind a long `docker cp` on a host under I/O pressure.
+	[ "${!#}" = "${STUB_CONTAINER:-}" ] || exit 1
+	[ -z "${STUB_HANG:-}" ] || exec sleep 30
+	echo "exited ${STUB_FINISHED:?} ${STUB_FINISHED:?}" ;;
 "images "*)
 	case " $* " in
 	*" --filter dangling=true "*)
@@ -1741,6 +1749,52 @@ expect "reap-stale-ci-stacks: an old secure-world tag no container uses is remov
 expect "reap-stale-ci-stacks: the current secure-world tag's image is kept, however old" grep -q "^$(rid sw-current) " "$RP/images"
 expect "reap-stale-ci-stacks: a secure-world tag a container uses is kept" grep -q "^$(rid sw-used-tag) " "$RP/images"
 expect "reap-stale-ci-stacks: a secure-world tag made within the image age is kept" grep -q "^$(rid sw-fresh-tag) " "$RP/images"
+
+# --- reap-stale-ci-stacks.sh v9 (template reaper v6, ci-template v1.83.1): a
+# bounded reaper. A `docker inspect` that waits on a container's lock blocked
+# the reaper step past its 15-minute timeout and failed CI Gate (go-xkms runs
+# 48243503866, 48242085749, 48270619089). Stub docker: one stale container
+# outside compose, whose inspect blocks for 30 s under STUB_HANG.
+: >"$RP/images" && : >"$RP/containers" && : >"$RP/removed" && : >"$RP/log"
+echo "$(rid bound-dangling) $old ${REAP_PREFIX}it -" >"$RP/images"
+t0=$SECONDS
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" STUB_HANG=1 REAP_CMD_TIMEOUT=1 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+secs=$((SECONDS - t0))
+check "reap-stale-ci-stacks: an inspect that does not answer within REAP_CMD_TIMEOUT keeps the container, with a warning, and exits 0" 0 \
+	"warn  container c-bound kept (inspect failed or did not answer within 1s)"
+if grep -q "^rm -v c-bound" "$RP/log"; then
+	fail "reap-stale-ci-stacks: the container it could not inspect is never asked to go" "$(cat "$RP/log")"
+else
+	pass "reap-stale-ci-stacks: the container it could not inspect is never asked to go"
+fi
+expect "reap-stale-ci-stacks: the reaper ends in ${secs}s, not after the 30 s inspect" test "$secs" -lt 20
+: >"$RP/log"
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" REAP_CMD_TIMEOUT=1 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: with its inspect answering, the same container is reaped (it was eligible)" 0 "reap  container ${REAP_PREFIX}bound"
+expect "reap-stale-ci-stacks: the answered container is removed" grep -qx "rm -v c-bound" "$RP/log"
+
+echo "$(rid bound-dangling) $old ${REAP_PREFIX}it -" >"$RP/images"
+: >"$RP/removed" && : >"$RP/log"
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" REAP_BUDGET=0 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: REAP_BUDGET=0 starts nothing, warns and exits 0" 0 \
+	"::warning::reaper: the 0s budget is spent; what is left goes on the next job's reap" \
+	"keep  every ${REAP_PREFIX}it" "(the image lock was not free within"
+expect "reap-stale-ci-stacks: a spent budget warns once" test "$(printf '%s\n' "$OUT" | grep -c 'budget is spent')" = 1
+if [ -s "$RP/removed" ] || grep -qE '^(rm |create |image rm )' "$RP/log"; then
+	fail "reap-stale-ci-stacks: a spent budget removes nothing and takes no image lock" "$(cat "$RP/log")"
+else
+	pass "reap-stale-ci-stacks: a spent budget removes nothing and takes no image lock"
+fi
+
+run env REAP_CMD_TIMEOUT=0 "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: REAP_CMD_TIMEOUT=0 is refused (exit 2)" 2 "REAP_CMD_TIMEOUT must be a positive number: 0"
+run env REAP_CMD_TIMEOUT=1s "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: a REAP_CMD_TIMEOUT that is not a number is refused (exit 2)" 2 "REAP_CMD_TIMEOUT must be a positive number: 1s"
+run env REAP_BUDGET=abc "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: a REAP_BUDGET that is not a number is refused (exit 2)" 2 "REAP_BUDGET must be a number: abc"
 
 # --- the toolchain image requires the cpio listing -----------------------------
 # (plan 204 slice 10: test/platform_image_ram_bundle_test.sh lists the RAM
