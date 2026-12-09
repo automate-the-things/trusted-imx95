@@ -15,8 +15,10 @@
 #      nothing the image runs can change the system it booted.
 #   2. The writable mounts backed by a block device are exactly /var/lib/xkms
 #      (label xkms-state) and /data (GPT name tee-data): xkmsd's state and the
-#      secure world's storage are the only persistent writable places. The
-#      device the root lies on (the boot medium) is printed as INFO.
+#      secure world's storage are the only persistent writable places. A
+#      /boot mount must be the vfat partition labelled boot, mounted
+#      read-only (the wks gives it --fsoptions ro). The device the root lies
+#      on (the boot medium) is printed as INFO.
 #   3. xkmsd.service matches SYSTEMD_AUTO_ENABLE in
 #      platform-image/recipes-security/xkmsd/xkmsd_git.bb, read at run time:
 #      with `disable` the unit is installed, not enabled and not active (the
@@ -31,11 +33,19 @@
 #      within StartLimitIntervalSec of the recipe's xkmsd.service (300 s): a
 #      daemon that fails closed cannot restart for ever. The failed state is
 #      then reset. This step starts the unit; it runs only on a disabled unit.
+#      Before the start it reads, over ssh, the configuration file the
+#      board's unit runs (the --config path of its ExecStart) and starts
+#      nothing when that file sets key custody (default_backend, backends,
+#      ca or a keystore key), has a top-level line other than a bare 'key:'
+#      the shipped xkmsd.yaml writes, cannot be read, or the unit's ExecStart or
+#      environment could supply another: repeated starts against a key-store
+#      backend may consume one-time-programmable counters.
 #   --persist write    writes a marker made at run time under /var/lib/xkms and
 #      one in /tmp (volatile). Each is a new file under a random name made on
-#      this host, created exclusively (noclobber: an existing entry, such as a
-#      symlink the daemon's account planted, is refused and never written
-#      through). It records the names, values and the boot id on this host
+#      this host, created exclusively: an existing entry of any kind at the
+#      name (such as a symlink the daemon's account planted, whatever it
+#      points to) is refused before the create, left as it is and never
+#      written through, and the create itself uses noclobber. It records the names, values and the boot id on this host
 #      (PI_TARGET_PERSIST_FILE, default under XDG_CACHE_HOME), and prints the
 #      one command the operator runs before the second phase (a reboot). It
 #      runs nothing of that command itself.
@@ -209,6 +219,17 @@ if answer "the mount table" "findmnt -n -P -o TARGET,SOURCE,FSTYPE,LABEL,PARTLAB
 		[ -n "$l" ] || continue
 		t=$(field "$l" TARGET) s=$(field "$l" SOURCE) o=$(field "$l" OPTIONS)
 		case $s in /dev/*) ;; *) continue ;; esac
+		if [ "$t" = /boot ]; then
+			# The vfat boot partition, which the image mounts read-only.
+			if [ "$(field "$l" LABEL)" != boot ] || [ "$(field "$l" FSTYPE)" != vfat ]; then
+				bad "/boot is $s labelled $(shown "$(field "$l" LABEL)") ($(shown "$(field "$l" FSTYPE)")), not the vfat partition labelled boot"
+				w_bad=1
+			elif ! hasopt "$o" ro; then
+				bad "/boot is mounted read-write (options $o): the image mounts it read-only"
+				w_bad=1
+			fi
+			continue
+		fi
 		hasopt "$o" rw || continue
 		case $t in
 		/var/lib/xkms)
@@ -277,6 +298,114 @@ if [ -n "$want_enable" ] && answer "the state of xkmsd.service" "systemctl show 
 fi
 gate=$nfail
 
+# custody_free: 0 when the configuration xkmsd.service runs on the board (read
+# over ssh at the path its ExecStart names) sets no key custody and nothing
+# else can supply one; otherwise a FAIL and 1. Repeated starts against a
+# key-store backend, such as one in the EdgeLock enclave, may consume
+# one-time-programmable counters, so such a unit is never started here. The
+# keys are those go-xkms's configuration takes for custody: default_backend,
+# backends and ca (test/platform_image_xkmsd_test.sh custody_ok), and any key
+# named keystore. The file is judged by an allowlist, not a YAML parser: any
+# top-level line but a bare 'key:' naming a key the shipped files/xkmsd.yaml
+# writes is refused, with its line number.
+custody_free() {
+	local why="the bounded-restart check did not start xkmsd.service:" ex cfg out body l s k
+	local re_exec='^\{ path=[^;]* ; argv\[\]=([^;]*) ; [^{}]*\}$'
+	local re_argv='^/[^[:space:]]+[[:space:]]+--config(=|[[:space:]]+)(/[A-Za-z0-9._/-]+)$'
+	load "$(rssh "systemctl show xkmsd.service -p ExecStart -p Environment -p EnvironmentFiles")"
+	if [ -z "${P[ExecStart]+x}" ] || [ -z "${P[Environment]+x}" ] || [ -z "${P[EnvironmentFiles]+x}" ]; then
+		bad "$why cannot read its ExecStart and environment over ssh"
+		return 1
+	fi
+	ex=${P[ExecStart]}
+	if ! [[ $ex =~ $re_exec ]] || ! [[ ${BASH_REMATCH[1]} =~ $re_argv ]]; then
+		bad "$why its ExecStart is not '<binary> --config <file>' (ExecStart=$(shown "$ex"))"
+		return 1
+	fi
+	cfg=${BASH_REMATCH[2]}
+	if [[ ${P[Environment]} == *XKMS_* ]] || [ -n "${P[EnvironmentFiles]}" ]; then
+		if [ -n "${P[EnvironmentFiles]}" ]; then s="EnvironmentFiles=${P[EnvironmentFiles]}"; else s="Environment=${P[Environment]}"; fi
+		bad "$why its environment can override the configuration ($s)"
+		return 1
+	fi
+	out=$(rssh "f='$cfg'
+if [ -f \"\$f\" ] && c=\$(cat -- \"\$f\"); then echo CONFIG_READ=ok; printf '%s\\n' \"\$c\"; else echo CONFIG_READ=fail; fi") || out=
+	case $out in
+	CONFIG_READ=ok) body= ;;
+	CONFIG_READ=ok$'\n'*) body=${out#*$'\n'} ;;
+	*)
+		bad "$why cannot read its configuration $cfg over ssh"
+		return 1
+		;;
+	esac
+	# Fail closed: a top-level line passes only as a bare 'key:' (no value,
+	# no quotes, no space before the colon) naming a key the shipped
+	# files/xkmsd.yaml writes; anything else is refused, so no spelling of a
+	# custody key, no second document, anchor, alias, merge key or flow
+	# collection can bring one in. The custody keys are named as such.
+	local re_top='^([A-Za-z_][A-Za-z0-9_]*):([[:space:]].*)?$' n=0 why2 top=
+	local re_ref='(^|[[:space:]])[&*!][^[:space:]]'
+	why2="$why $cfg line"
+	while IFS= read -r l; do
+		n=$((n + 1))
+		s=${l#"${l%%[![:space:]]*}"}
+		case $s in '#'* | '') continue ;; esac
+		case $l in
+		[[:space:]]*)
+			if [[ ${l%%[![:space:]]*} == *[!\ ]* ]]; then
+				bad "$why2 $n refused: indented with a tab or other non-space ($(shown "$l"))"
+				return 1
+			fi
+			if [ -z "$top" ]; then
+				bad "$why2 $n refused: indented content before the first top-level key ($(shown "$l"))"
+				return 1
+			fi
+			if [[ $s == '<<'* || $s == '?'* || $s == *[{}]* || $s =~ $re_ref ]]; then
+				bad "$why2 $n refused: an anchor, alias, merge key, tag, complex key or flow mapping ($(shown "$l"))"
+				return 1
+			fi
+			k=${s#- }
+			k=${k%%:*}
+			k=${k//[\"\']/}
+			case ${k,,} in keystore*) ;; *) continue ;; esac
+			;;
+		*)
+			if ! [[ $l =~ $re_top ]]; then
+				case $l in
+				[\"\']*) s="a quoted key" ;;
+				---* | ...*) s="a document marker" ;;
+				'{'* | '['*) s="a flow collection" ;;
+				[\&\*\!]* | '<<'*) s="an anchor, alias, merge key or tag" ;;
+				[A-Za-z_]*[[:space:]]:*) s="a space before the colon" ;;
+				*) s="not a bare top-level key" ;;
+				esac
+				bad "$why2 $n refused: $s ($(shown "$l"))"
+				return 1
+			fi
+			k=${BASH_REMATCH[1]}
+			s=${BASH_REMATCH[2]}
+			case $k in
+			default_backend | backends | ca) ;;
+			server | protocols | unix | logging | tls | auth | barrier | ratelimit | metrics | health | datastore | rng)
+				if [ -n "${s//[[:space:]]/}" ]; then
+					bad "$why2 $n refused: a value on the top-level line of $k ($(shown "$l"))"
+					return 1
+				fi
+				top=1
+				continue
+				;;
+			*)
+				bad "$why2 $n refused: unknown top-level key $k ($(shown "$l"))"
+				return 1
+				;;
+			esac
+			;;
+		esac
+		bad "$why $cfg enables key custody ($k): repeated starts against a key-store backend may consume one-time-programmable counters"
+		return 1
+	done <<<"$body"
+}
+
 # --- 4. A failing start ends at the start limit -------------------------------
 if [ "$bounded" = 1 ]; then
 	if [ "$gate" -ne 0 ]; then
@@ -285,6 +414,8 @@ if [ "$bounded" = 1 ]; then
 		bad "the bounded-restart check needs the unit disabled (the recipe says $want_enable)"
 	elif ! [[ $limit =~ ^[1-9][0-9]*$ ]]; then
 		bad "${unitfile#"$root"/} has no StartLimitIntervalSec"
+	elif ! custody_free; then
+		: # custody_free printed the FAIL; the unit was not started
 	elif answer "the bounded-restart run" "u=xkmsd.service
 systemctl reset-failed \$u 2>/dev/null
 systemctl start --no-block \$u && echo START=ok || echo START=fail
@@ -340,6 +471,14 @@ randhex() {
 record() { # BOOT: the host record of this write (BOOT empty until the board answers)
 	printf 'host=%s\nboot=%s\npersist=%s\nvolatile=%s\npersist_name=%s\nvolatile_name=%s\n' "$host" "$1" "$pv" "$vv" "$pn" "$vn"
 }
+create_fault() { # KIND STATUS: the FAIL for a marker create the board reported as STATUS
+	case $2 in
+	ok) ;;
+	exists) bad "an existing entry at the $1 marker name was refused; nothing was written through it" ;;
+	fail) bad "the $1 marker could not be created and written" ;;
+	*) bad "the board did not report the create of the $1 marker (status $(shown "$2"))" ;;
+	esac
+}
 if [ "$persist" = write ]; then
 	if [ "$gate" -ne 0 ]; then
 		bad "the persist write did not run: an earlier check failed"
@@ -358,15 +497,25 @@ if [ "$persist" = write ]; then
 	elif ! answer "the persist write" "$(marker_paths "$pn" "$vn")
 echo PERSIST_PHASE=write
 echo \"BOOT_ID=\$(cat \"\$B\")\"
-( umask 077; set -C; printf '%s\n' $pv >\"\$P\" ) 2>/dev/null && wp=ok || wp=fail
-( umask 077; set -C; printf '%s\n' $vv >\"\$V\" ) 2>/dev/null && wv=ok || wv=fail
+if [ -e \"\$P\" ] || [ -L \"\$P\" ]; then wp=exists; else ( umask 077; set -C; printf '%s\n' $pv >\"\$P\" ) 2>/dev/null && wp=ok || wp=fail; fi
+if [ -e \"\$V\" ] || [ -L \"\$V\" ]; then wv=exists; else ( umask 077; set -C; printf '%s\n' $vv >\"\$V\" ) 2>/dev/null && wv=ok || wv=fail; fi
 sync
 echo \"WRITE_PERSIST=\$wp\"
 echo \"WRITE_VOLATILE=\$wv\"
-if [ -L \"\$P\" ] || [ ! -f \"\$P\" ]; then echo READ_PERSIST_REFUSED=1; else echo \"READ_PERSIST=\$(cat \"\$P\")\"; fi
+if [ \"\$wp\" = ok ]; then
+	if [ -L \"\$P\" ] || [ ! -f \"\$P\" ]; then echo READ_PERSIST_REFUSED=1; else echo \"READ_PERSIST=\$(cat \"\$P\")\"; fi
+fi
 if [ \"\$wp\$wv\" != okok ]; then
-	rm -f \"\$P\" \"\$V\"
-	if [ -e \"\$P\" ] || [ -L \"\$P\" ] || [ -e \"\$V\" ] || [ -L \"\$V\" ]; then echo REMOVED=fail; else echo REMOVED=ok; fi
+	r=ok
+	if [ \"\$wp\" != exists ]; then
+		rm -f \"\$P\"
+		if [ -e \"\$P\" ] || [ -L \"\$P\" ]; then r=fail; fi
+	fi
+	if [ \"\$wv\" != exists ]; then
+		rm -f \"\$V\"
+		if [ -e \"\$V\" ] || [ -L \"\$V\" ]; then r=fail; fi
+	fi
+	echo \"REMOVED=\$r\"
 fi"; then
 		# Whether a marker was made is unknown: the record keeps their names.
 		echo "  the record in $pfile is kept: it names the markers this write may have made; run --persist verify to remove them"
@@ -374,9 +523,11 @@ fi"; then
 		load "$ANS"
 		bid=${P[BOOT_ID]:-}
 		if ! is WRITE_PERSIST ok || ! is WRITE_VOLATILE ok; then
-			# A failed create or write: the board removed both recorded names.
-			# The record goes only once it confirms neither is left.
-			bad "the markers could not be created new and read back (persistent $(shown "${P[WRITE_PERSIST]:-}"), volatile $(shown "${P[WRITE_VOLATILE]:-}")): an existing entry is refused, never written through"
+			# A refused existing entry, or a failed create or write: the board
+			# removed the names it created (an existing entry is not its own and
+			# stays). The record goes only once it confirms none is left.
+			create_fault persistent "${P[WRITE_PERSIST]:-}"
+			create_fault volatile "${P[WRITE_VOLATILE]:-}"
 			if is REMOVED ok; then
 				rm -f "$pfile"
 			else

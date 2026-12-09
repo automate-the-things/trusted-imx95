@@ -69,6 +69,16 @@ printf '%s\n' "${w/--fixed-size 64 /}" >"$TMP_ROOT/nosize.wks"
 run python3 "$script" plan --wks "$TMP_ROOT/nosize.wks" --var "$seek"
 check "mutant: a part without --fixed-size" 2 "no --fixed-size"
 
+# --fsoptions sets only the fstab options (wic direct.py update_fstab): the
+# repo wks with and without it plans the same extents.
+[[ $w == *"--fsoptions ro "* ]] || fail "fsoptions: the repo wks /boot line has no --fsoptions ro" "$w"
+run python3 "$script" plan --wks "$wks" --var "$seek" "${env[@]}"
+with=$OUT
+printf '%s\n' "${w/--fsoptions ro /}" >"$TMP_ROOT/nofsopt.wks"
+run python3 "$script" plan --wks "$TMP_ROOT/nofsopt.wks" --var "$seek" "${env[@]}"
+check "plan: without --fsoptions" 0 "SUMMARY wic-layout: PASS"
+[[ $OUT == "$with" ]] || fail "fsoptions: the plan changed with --fsoptions" "$with"$'\n---\n'"$OUT"
+
 run python3 "$script" plan --wks "$wks"
 check "usage: IMX_BOOT_SEEK required" 2 "IMX_BOOT_SEEK"
 

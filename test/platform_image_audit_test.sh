@@ -86,10 +86,11 @@ with open(out, "wb") as f:
     f.write(header(last, 1, barr))
 PY
 
-# mkroot.py OUT UNIT [setuid]: a rootfs archive the production audit passes
-# (members ./..., modes and owners set in the TarInfo); setuid adds a 4755 file.
+# mkroot.py OUT UNIT [setuid] [debug]: a rootfs archive the production audit
+# passes (members ./..., modes and owners set in the TarInfo); setuid adds a
+# 4755 file; debug adds the development xkmsd profile the debug audit requires.
 cat >"$TMP_ROOT/mkroot.py" <<'PY'
-import io, sys, tarfile
+import io, os, sys, tarfile
 
 out, unit_path = sys.argv[1:3]
 muts = sys.argv[3:]
@@ -134,6 +135,16 @@ f("etc/shadow", b"root:*:20000:0:99999:7:::\ndaemon:*:20000:0:99999:7:::\nxkmsd:
 f("etc/group", b"root:x:0:\ndaemon:x:1:\nxkmsd:x:999:\n")
 if "setuid" in muts:
     f("usr/bin/newtool", ELF, 0o4755)
+if "debug" in muts:
+    # The development xkmsd profile the debug image installs: its
+    # configuration, the repository's drop-in that starts xkmsd on it, and
+    # the link that enables the unit.
+    with open(os.path.join(os.path.dirname(unit_path), "..", "dev", "50-xkmsd-dev.conf"), "rb") as fh:
+        dropin = fh.read()
+    f("etc/xkms/xkmsd-dev.yaml", b"log:\n  level: debug\n", 0o640, 0, 999)
+    d("usr/lib/systemd/system/xkmsd.service.d")
+    f("usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf", dropin)
+    ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
 with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as tf:
     for p in sorted(entries):
         kind, perm, uid, gid, data = entries[p]
@@ -181,12 +192,14 @@ rehash() {
 
 # fixture DIR: the output directory of a passing two-target build.
 fixture() {
-	local o=$1 t s
+	local o=$1 t s m
 	rm -rf "$o"
 	mkdir -p "$o"
 	for t in "$P" "$D"; do
 		s=$t-$machine.rootfs-$stamp
-		python3 "$TMP_ROOT/mkroot.py" "$o/$s.tar" "$unit"
+		m=()
+		[ "$t" = "$D" ] && m=(debug)
+		python3 "$TMP_ROOT/mkroot.py" "$o/$s.tar" "$unit" "${m[@]}"
 		python3 -I -B "$TMP_ROOT/mkgpt.py" "$ROOT/scripts/platform-image-wic-layout.py" "$wks" "$o/$s.wic"
 		gzip -n "$o/$s.wic"
 		pair "$o" "$s"

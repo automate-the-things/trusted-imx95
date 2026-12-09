@@ -342,7 +342,18 @@ delete)
 	[ -n "${FAKE_CTL_KEEP:-}" ] || rm -f "$k/$id"
 	;;
 encrypt) [ -e "$k/$id" ] && echo "{\"ciphertext\":\"c-$(<"$k/$id")-$4\",\"nonce\":\"n\",\"tag\":\"t\"}" ;;
-decrypt) [ -e "$k/$id" ] && m=$(<"$k/$id") && case $4 in "c-$m-"*) echo "${4#"c-$m-"}" ;; *) echo "error: message authentication failed" >&2; exit 1 ;; esac ;;
+decrypt)
+	# FAKE_CTL_DECRYPT: plain (default) prints the plaintext; b64 prints it
+	# base64-encoded, as xkmsctl over xkmsd's unix socket does; b64other the
+	# base64 of other bytes; extra the plaintext with more text after it
+	[ -e "$k/$id" ] && m=$(<"$k/$id") && case $4 in "c-$m-"*) p=${4#"c-$m-"} ;; *) echo "error: message authentication failed" >&2; exit 1 ;; esac
+	case ${FAKE_CTL_DECRYPT:-plain} in
+	b64) printf '%s' "$p" | base64 ;;
+	b64other) printf '%sX' "$p" | base64 ;;
+	extra) echo "$p and more" ;;
+	*) echo "$p" ;;
+	esac
+	;;
 sign)
 	[ -e "$k/$id" ] || exit 1
 	case " ${FAKE_CTL_FAIL:-} " in *" badsig "*) echo '{"error":"none"}' ;; *) echo "{\"signature\":\"s-$id-$4\"}" ;; esac

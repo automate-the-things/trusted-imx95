@@ -32,8 +32,8 @@ What the production file does:
 - It names no `default_backend`, no `backends:` entry and no `ca:` identity.
   The software and pkcs8 backends and the software CA keystore moved to
   `platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml`, which the recipe
-  does not name in `SRC_URI`, `do_install` or `FILES`, so the image never
-  carries it. `rng` stays `software` in both: that is the entropy source
+  does not name in `SRC_URI`, `do_install` or `FILES`, so the production image
+  never carries it (only the debug image does, §The development profile). `rng` stays `software` in both: that is the entropy source
   (the kernel's `getrandom`), not key custody.
 - The real daemon refuses that file. Run on the binary built from the pin it
   logs `Failed to load configuration ... default_backend must be specified` and
@@ -67,6 +67,46 @@ the production file: it must exit non-zero and serve no socket.
 When go-xkms ships an enclave backend, the production file selects it, the
 `ca:` section comes back with an enclave keystore, and the smoke script's
 refusal check changes to a ready-state check on that file.
+
+## The development profile
+
+The debug image's development xkmsd profile (development keys only) is
+accepted (owner decision 1881, queue item IM-1: plan 204 question 8 answered
+yes).
+
+The debug image (`trusted-imx95-image-debug.bb`, never holding production
+keys) runs xkmsd on software keys that xkmsd generates under `/var/lib/xkms` on
+the device. `platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb`
+(package `trusted-imx95-xkmsd-dev`, which only the debug image installs)
+holds it:
+
+- `dev/xkmsd-dev.yaml` installed as `/etc/xkms/xkmsd-dev.yaml`, 0640
+  root:xkmsd, as `xkmsd_git.bb` installs the production file;
+- the drop-in `dev/50-xkmsd-dev.conf`, installed as
+  `/usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf`, which clears
+  `ExecStart=` and starts xkmsd on that file;
+- the `multi-user.target.wants/xkmsd.service` link that enables the unit.
+
+`xkmsd_git.bb` and `xkmsd.service` are unchanged: the production package still
+ships the unit disabled and never names the development file. The recipe
+depends on the `xkmsd` package for the daemon, fetches only those two local
+files and builds nothing. Its name does not start with `xkmsd`, so
+`make hdp-boundary-check` B5, which requires a tagged go-xkms release in every
+`xkmsd*` and `go-xkms*` recipe, does not read it; B5 is unchanged for every
+recipe that fetches or builds xkmsd.
+
+Checks:
+
+- `test/platform_image_xkmsd_test.sh` fails the development recipe when an
+  active line holds a fetch entry that is not a local `file:` one, names go-xkms, `SRCREV`, the
+  build script, `do_compile`, `do_configure` or `${bindir}`, inherits anything
+  but `useradd`, or drops `RDEPENDS` on `xkmsd`. It fails when the debug image
+  does not install `trusted-imx95-xkmsd-dev`, and when any other recipe,
+  class, include or configuration file under `platform-image/` names it.
+- The rootfs audit (docs/platform-image/rootfs-audit.md, check h) requires
+  the configuration, the enabled unit and the drop-in with
+  `--profile debug`, and fails a production rootfs that carries the
+  development configuration.
 
 ## What the smoke script checks
 
