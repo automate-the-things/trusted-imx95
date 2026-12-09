@@ -17,6 +17,9 @@ netface_rel=scripts/platform-image-xkmsd-netface.sh
 build_rel=platform-image/recipes-security/xkmsd/files/xkmsd-build.sh
 mount_rel=platform-image/recipes-security/xkmsd/files/var-lib-xkms.mount
 wks_rel=platform-image/files/wic/trusted-imx95.wks.in
+devrec_rel=platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb
+debug_rel=platform-image/recipes-core/images/trusted-imx95-image-debug.bb
+devpkg=trusted-imx95-xkmsd-dev
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch" "$TMP_ROOT"' EXIT
@@ -389,18 +392,55 @@ ratelimit_ok() {
 	return 0
 }
 
-# image_ok FILE: an active IMAGE_INSTALL line installs xkmsd (a word, not a
-# substring of another package name).
+# image_ok FILE [PACKAGE]: an active IMAGE_INSTALL line installs PACKAGE
+# (default xkmsd; a word, not a substring of another package name).
 image_ok() {
-	local l v w
+	local l v w pkg=${2:-xkmsd}
 	while IFS= read -r l; do
 		case $l in '#'*) continue ;; esac
 		[[ $l =~ ^IMAGE_INSTALL(:append)?\ *[+]?=\ *\"([^\"]*)\" ]] || continue
 		v=${BASH_REMATCH[2]}
-		for w in $v; do [ "$w" != xkmsd ] || return 0; done
+		for w in $v; do [ "$w" != "$pkg" ] || return 0; done
 	done <"$1"
-	echo "$1 does not install xkmsd"
+	echo "$1 does not install $pkg"
 	return 1
+}
+
+# dev_recipe_ok FILE: the development profile recipe fetches only its local
+# files and builds nothing. Its name keeps it out of the xkmsd and go-xkms
+# recipes whose go-xkms release pin hdp-boundary-check B5 reads, so this is
+# what holds it to that: every URL on an active line is file://, it names no
+# go-xkms, SRCREV, build script, compile or configure step or binary, inherits
+# useradd only, and depends on the xkmsd package for the daemon.
+dev_recipe_ok() {
+	local f=$1 l s w ws
+	while IFS= read -r l; do
+		s=${l#"${l%%[![:space:]]*}"}
+		case $s in '#'* | '') continue ;; esac
+		read -ra ws <<<"$s"
+		for w in "${ws[@]}"; do
+			w=${w#\"}
+			w=${w%\"}
+			case $w in *://*) case $w in file://*) ;; *) echo "the recipe fetches '$w': only file:// entries"; return 1 ;; esac ;; esac
+		done
+		case $s in inherit\ * | inherit) [ "$s" = 'inherit useradd' ] || { echo "the recipe has '$s': it inherits useradd only"; return 1; } ;; esac
+	done <"$f"
+	for w in go-xkms SRCREV xkmsd-build.sh do_compile do_configure '${bindir}'; do
+		! has "$f" "$w" || { echo "the recipe names '$w': it fetches and builds nothing"; return 1; }
+	done
+	has "$f" 'file://xkmsd-dev.yaml' || { echo "the development config is not in SRC_URI"; return 1; }
+	has "$f" 'file://50-xkmsd-dev.conf' || { echo "the drop-in is not in SRC_URI"; return 1; }
+	[ "$(val "$f" 'RDEPENDS:${PN}')" = xkmsd ] || { echo "RDEPENDS is not the xkmsd package"; return 1; }
+	return 0
+}
+
+# nodev_ok FILE...: no active line of any FILE names the development package.
+nodev_ok() {
+	local f
+	for f in "$@"; do
+		! has "$f" "$devpkg" || { echo "$f names $devpkg: only the debug image installs it"; return 1; }
+	done
+	return 0
 }
 
 t() {
@@ -613,6 +653,36 @@ printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot xkmsd-tools"' >"$scratch/
 neg "negative: another package named xkmsd-*" image_ok "$scratch/prefix.bb"
 printf '%s\n' 'IMAGE_INSTALL:append = " xkmsd"' >"$scratch/append.bb"
 t "an IMAGE_INSTALL:append installs xkmsd" image_ok "$scratch/append.bb"
+
+# The development profile: a config-only recipe, installed by the debug image
+# and named by nothing else under platform-image/.
+t "the development profile recipe fetches only local files and builds nothing" dev_recipe_ok "$ROOT/$devrec_rel"
+t "the debug image installs the development profile" image_ok "$ROOT/$debug_rel" "$devpkg"
+pifiles=()
+while IFS= read -r pf; do
+	case $pf in "$ROOT/$devrec_rel" | "$ROOT/$debug_rel") ;; *) pifiles+=("$pf") ;; esac
+done < <(find "$ROOT/platform-image" -type f \( -name '*.bb' -o -name '*.bbappend' -o -name '*.bbclass' -o -name '*.inc' -o -name '*.conf' \))
+t "no production recipe, class or config names the development profile (${#pifiles[@]} files)" nodev_ok "${pifiles[@]}"
+printf '%s\n' "$i0" "IMAGE_INSTALL:append = \" $devpkg\"" >"$scratch/proddev.bb"
+neg "negative: the production image installs the development profile" nodev_ok "$scratch/proddev.bb"
+g0=$(<"$ROOT/$debug_rel")
+printf '%s\n' "${g0//\" $devpkg\"/\" xkmsd-dev\"}" >"$scratch/debugold.bb"
+neg "negative: the debug image installs another package (the old xkmsd-dev name)" image_ok "$scratch/debugold.bb" "$devpkg"
+e0=$(<"$ROOT/$devrec_rel")
+dcopy() { # NAME LINE...: a copy of the development recipe with LINEs appended
+	local n=$1
+	shift
+	printf '%s\n' "$e0" "$@" >"$scratch/dev-$n.bb"
+	printf '%s' "$scratch/dev-$n.bb"
+}
+neg "negative: the development recipe fetches go-xkms" dev_recipe_ok "$(dcopy git 'SRC_URI += "git://github.com/jeremyhahn/go-xkms;protocol=https;nobranch=1;tag=v0.64.2-alpha"')"
+neg "negative: the development recipe fetches over https" dev_recipe_ok "$(dcopy https 'SRC_URI += "https://example.org/xkmsd.tar.gz"')"
+neg "negative: the development recipe compiles" dev_recipe_ok "$(dcopy compile 'do_compile() {' '    go build -o ${B}/xkmsd ./cmd/xkmsd' '}')"
+neg "negative: the development recipe inherits go" dev_recipe_ok "$(dcopy go 'inherit go')"
+printf '%s\n' "${e0//RDEPENDS:\$\{PN\} = \"xkmsd\"/}" >"$scratch/dev-nordep.bb"
+neg "negative: the development recipe without RDEPENDS on xkmsd" dev_recipe_ok "$scratch/dev-nordep.bb"
+printf '%s\n' "$e0" '# SRC_URI += "git://github.com/jeremyhahn/go-xkms"' >"$scratch/dev-comment.bb"
+t "a go-xkms fetch only in a comment is not a fetch" dev_recipe_ok "$scratch/dev-comment.bb"
 
 # The smoke script itself (scripts/platform-image-xkmsd-smoke.sh), run on a copy
 # of its tree with the fetch, the build and the daemon stubbed: git, go, gcc and
