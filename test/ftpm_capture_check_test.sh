@@ -140,8 +140,8 @@ d=$(copy_set good); printf '  sha256:\n    0 : 0x00\n' >"$d/pcr-values.txt"
 run "${CHECK[@]}" "$d"
 verdicts "a PCR value that is not 32 bytes: pcr-unextended UNKNOWN" 1 PASS PASS PASS PASS PASS PASS UNKNOWN PASS
 
-# --- The fuse words read before and after the run: byte-equal or FAIL, and the
-# output never carries a fuse value.
+# --- The fuse words read before and after the run: both parse as fuse word
+# lines and are equal, or FAIL, and the output never carries a fuse value.
 run "${CHECK[@]}" "$FIX/fuses-differ"
 verdicts "a fuse word changed during the run: fuses-unchanged FAIL" 1 PASS PASS PASS PASS PASS PASS PASS FAIL
 check "fuses-unchanged FAIL names the first differing line" 1 \
@@ -173,6 +173,43 @@ verdicts "fuse files cut mid-line: fuses-unchanged UNKNOWN" 1 PASS PASS PASS PAS
 d=$(copy_set good); printf 'word 0: \377\n' >"$d/fuses-before.txt"; cp "$d/fuses-before.txt" "$d/fuses-after.txt"
 run "${CHECK[@]}" "$d"
 verdicts "fuse files not ASCII text: fuses-unchanged UNKNOWN" 1 PASS PASS PASS PASS PASS PASS PASS UNKNOWN
+
+# fuse_unknown <name> <file>: the last run made fuses-unchanged UNKNOWN naming
+# <file>, and its line carries no fuse value and no line of either file.
+fuse_unknown() {
+	local name=$1 file=$2 last
+	verdicts "$name: fuses-unchanged UNKNOWN" 1 PASS PASS PASS PASS PASS PASS PASS UNKNOWN
+	check "$name: names $file" 1 "UNKNOWN fuses-unchanged: $file"
+	last=${OUT##*$'\n'}
+	if [[ "$last" =~ 0x[0-9a-fA-F] || "$last" == *"Permission denied"* ]]; then
+		fail "$name: prints no fuse value or file line" "output: $last"
+	else
+		pass "$name: prints no fuse value or file line"
+	fi
+}
+# A fuse read that does not parse is UNKNOWN, never PASS and never FAIL.
+d=$(copy_set good)
+printf 'fuse read: Permission denied\n' >"$d/fuses-before.txt"; cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+run "${CHECK[@]}" "$d"
+fuse_unknown "the same error text in both fuse reads" fuses-before.txt
+d=$(copy_set good); printf 'fuse read: Permission denied\n' >"$d/fuses-after.txt"
+run "${CHECK[@]}" "$d"
+fuse_unknown "error text read after the run" fuses-after.txt
+d=$(copy_set good); : >"$d/fuses-before.txt"
+run "${CHECK[@]}" "$d"
+fuse_unknown "empty fuses-before.txt" fuses-before.txt
+d=$(copy_set good)
+printf 'word 0: 0x00000000\nword 1: 0x0000\n' >"$d/fuses-before.txt"; cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+run "${CHECK[@]}" "$d"
+fuse_unknown "fuse reads cut inside a word" fuses-before.txt
+d=$(copy_set good)
+printf 'word 0: 0x00000000\nword 2: 0x00000000\n' >"$d/fuses-before.txt"; cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+run "${CHECK[@]}" "$d"
+fuse_unknown "a gap in the fuse word index" fuses-before.txt
+d=$(copy_set good)
+printf '# synthetic fixture: not a reading of any board\n' >"$d/fuses-before.txt"; cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+run "${CHECK[@]}" "$d"
+fuse_unknown "fuse reads with no word" fuses-before.txt
 
 # --- The expected values follow the recipe's pin, never a literal.
 s="$TMP_ROOT/recipe"; mkdir -p "$s"
