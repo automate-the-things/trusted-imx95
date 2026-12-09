@@ -410,11 +410,34 @@ def main(argv):
                         help="diff the code tables with U-Boot's ele_ahab.c: the "
                         "file, a U-Boot tree, or the pinned .tar.gz (SHA-256 "
                         "checked against --lock); no decoding")
+    parser.add_argument("--lock-value", metavar="KEY",
+                        help="print the value of KEY in --lock as the decoder "
+                        "reads it (surrounding blanks and a CR stripped) and "
+                        "exit; exit 2 when the key is missing or empty. make "
+                        "ele-event-codes-check reads its pins with it")
     parser.add_argument("--expect-none", action="store_true",
                         help="fail unless the last run reports no events")
     parser.add_argument("--strict", action="store_true",
                         help="fail on any event and on any code the tables do not know")
     args = parser.parse_args(argv)
+
+    if args.lock_value is not None:
+        if (args.check_source is not None or args.log is not None
+                or args.lifecycle is not None or args.words
+                or args.expect_none or args.strict):
+            print("ele-event-decode: --lock-value takes only --lock", file=sys.stderr)
+            return 2
+        if not re.fullmatch(r"[A-Za-z0-9_]+", args.lock_value):
+            print(f"ele-event-decode: --lock-value {args.lock_value!r} is not a "
+                  "lock key (letters, digits, '_')", file=sys.stderr)
+            return 2
+        value = read_lock_value(args.lock, args.lock_value)
+        if not value:
+            print(f"ele-event-decode: no {args.lock_value} value in {args.lock} "
+                  "(missing, empty or unreadable)", file=sys.stderr)
+            return 2
+        print(value)
+        return 0
 
     if args.check_source is not None:
         if args.log is not None or args.lifecycle is not None or args.words:
