@@ -53,7 +53,12 @@ AUTO_ENABLE_RE = re.compile(
 # packagegroup-core-boot, xkmsd, tee-supplicant) needs no setuid or setgid
 # program, and xkmsd's unit sets NoNewPrivileges=yes and RestrictSUIDSGID=yes
 # (owner question 147), so none of them could raise xkmsd's
-# privileges anyway. An entry needs the owner's decision (#14) and a reason.
+# privileges anyway. By owner decision 1873, queue item 463, a file the boot
+# does not need leaves the image and only the rest is allowed here, one by one
+# with its reason. The seven files a real build carried (finding 1 of
+# docs/platform-image/real-build-checks.md) are all unneeded: the image recipe
+# clears their bits (trusted_imx95_clear_suid in trusted-imx95-image.bb), and
+# docs/platform-image/rootfs-audit.md gives the reason for each.
 SETUID_ALLOW = {}
 
 # Directories searched for tool names (checks c and g).
@@ -686,7 +691,7 @@ def sshd_value(k, args):
     return SSHD_OPTIONS[k][2].get(args[0].lower(), SSHD_BAD)
 
 
-def sshd_options(members, rep, c):
+def sshd_options(members, rep, c, top="etc/ssh/sshd_config"):
     """Effective global sshd options, read as OpenSSH's servconf.c reads
     them: keywords case-insensitive and ended by a space, a tab or one =,
     arguments split and unquoted as ssh_split(), the first value of a
@@ -781,19 +786,21 @@ def sshd_options(members, rep, c):
                 continue
             opts.setdefault(k, (args, where))
 
-    if resolve(members, "etc/ssh/sshd_config") not in members:
-        rep.line("INFO", c, "no /etc/ssh/sshd_config: OpenSSH's defaults apply")
+    if resolve(members, top) not in members:
+        rep.line("INFO", c, f"no {show(top)}: OpenSSH's defaults apply")
     else:
-        load("etc/ssh/sshd_config", 0, None)
+        load(top, 0, None)
     for k, (_label, default, _values) in SSHD_OPTIONS.items():
         opts.setdefault(k, ([default], "OpenSSH's default"))
     return opts
 
 
-def check_sshd(rep, members):
+def check_sshd(rep, members, profile):
     # Check g. The production image installs no ssh server
-    # (trusted-imx95-image.bb IMAGE_INSTALL); if one is there, it does not
-    # accept passwords, and root does not log in with one. Only an explicit
+    # (trusted-imx95-image.bb IMAGE_INSTALL): in the production profile an
+    # OpenSSH server fails. The debug image installs one, key-only
+    # (trusted-imx95-image-debug.bb). In either profile a server that is
+    # there does not accept passwords, and root does not log in with one. Only an explicit
     # no turns a password option off; a value sshd does not support fails.
     # Every option value the report prints is a literal of SSHD_OPTIONS or
     # SSHD_BAD chosen by sshd_value(), never text read from the image.
@@ -807,8 +814,26 @@ def check_sshd(rep, members):
     if not sshd:
         rep.passed(c, "no OpenSSH server in the archive")
         return
-    rep.line("INFO", c, f"{show(sshd[0])} present")
-    o = sshd_options(members, rep, c)
+    if profile == "production":
+        rep.line("FAIL", c, f"{show(sshd[0])} present: the production image installs no ssh server")
+    else:
+        rep.line("INFO", c, f"{show(sshd[0])} present ({profile} profile)")
+    # sshd_config_readonly is the file sshd reads on a read-only root
+    # (OE-core's read_only_rootfs_hook sets SSHD_OPTS to -f it in
+    # /etc/default/ssh): when the archive holds it, it is read the same way.
+    tops = ["etc/ssh/sshd_config"]
+    if resolve(members, "etc/ssh/sshd_config_readonly") in members:
+        tops.append("etc/ssh/sshd_config_readonly")
+    for top in tops:
+        sshd_config_check(rep, c, members, top)
+    rep.passed(c, "sshd accepts no password")
+
+
+def sshd_config_check(rep, c, members, top):
+    # The password rules of check g on one sshd configuration file, top. A
+    # line about a file other than sshd_config names it at its end.
+    o = sshd_options(members, rep, c, top)
+    tag = f" ({show(top)})" if top != "etc/ssh/sshd_config" else ""
     v = {}
     for k, (label, _default, values) in SSHD_OPTIONS.items():
         args, where = o[k]
@@ -819,16 +844,16 @@ def check_sshd(rep, members):
     typed = v["opt_typed"] != "no"
     pam_kbd = v["opt_kbd"] != "no" and v["opt_pam"] != "no"
     if typed:
-        rep.line("FAIL", c, f"PasswordAuthentication {v['opt_typed']}: password authentication is permitted")
+        rep.line("FAIL", c, f"PasswordAuthentication {v['opt_typed']}: password authentication is permitted{tag}")
     if pam_kbd:
         rep.line("FAIL", c, f"KbdInteractiveAuthentication {v['opt_kbd']} with UsePAM "
-                 f"{v['opt_pam']}: password login through PAM is permitted")
+                 f"{v['opt_pam']}: password login through PAM is permitted{tag}")
     if v["opt_root"] == "yes" and (typed or pam_kbd):
-        rep.line("FAIL", c, "PermitRootLogin yes: root logs in with a password")
+        rep.line("FAIL", c, f"PermitRootLogin yes: root logs in with a password{tag}")
     rep.line("INFO", c, f"PermitRootLogin {v['opt_root']}, PasswordAuthentication "
              f"{v['opt_typed']}, KbdInteractiveAuthentication "
-             f"{v['opt_kbd']}, UsePAM {v['opt_pam']}")
-    rep.passed(c, "sshd accepts no password")
+             f"{v['opt_kbd']}, UsePAM {v['opt_pam']}{tag}")
+
 
 
 def recipe_auto_enable(repo):
@@ -1465,7 +1490,7 @@ def main(argv):
     check_private_keys(rep, members)
     check_world_writable(rep, members)
     check_ownership(rep, members, acc)
-    check_sshd(rep, members)
+    check_sshd(rep, members, args.profile)
     check_units(rep, members, args.repo, auto_enable)
     check_xkmsd_perms(rep, members)
     print(f"SUMMARY rootfs-audit: {'FAIL' if rep.failed else 'PASS'}")

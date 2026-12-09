@@ -80,7 +80,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 
 # m7_clean <config>: the M7 LM's block of the (patched) configuration, from its
 # "LM<n> ... name="M7"" line to the next LM line, holds no `test` key and no
-# BRD_SM_CTRL_TEST* grant (the survey's production rule; the delta in
+# BRD_SM_CTRL_TEST* grant (the production rule of build.md section 7; the delta in
 # system-manager/patches/0002). No M7 block is an error too.
 m7_clean() {
 	local l in=0 seen=0 bad=""
@@ -206,12 +206,12 @@ build() {
 		die "the patched ${pin[sm_config_file]} fails scripts/sm-fault-posture-check.py --strict"
 	if ! (cd "$tree" && export SOURCE_DATE_EPOCH="$epoch" SM_CROSS_COMPILE="$cross" PATH="$out/shim:$PATH" &&
 		make config="${pin[sm_config]}" cfg &&
-		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" all) >"$log" 2>&1; then
+		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" V=1 all) >"$log" 2>&1; then
 		tail -n 20 "$log" >&2
 		die "build $1 failed; log: $log"
 	fi
 	# The generated SCMI table: the M7 agent holds PERF_M7 at ALL and no other
-	# agent does (survey section 8). Stdout goes to stderr, so `build` prints
+	# agent does (build.md section 5). Stdout goes to stderr, so `build` prints
 	# only the hash.
 	"$root/scripts/sm-perf-check.sh" "$tree/configs/${pin[sm_config]}/config_scmi.h" >&2 ||
 		die "the generated config_scmi.h fails scripts/sm-perf-check.sh"
@@ -227,10 +227,12 @@ build() {
 	for f in map elf; do
 		[ -f "${img%.bin}.$f" ] || die "build $1 made no build/${pin[sm_config]}/m33_image.$f; log: $log"
 	done
-	# The built image carries the lock's monitor mode: the map, the ELF and
-	# the image agree with sm_monitor_mode (monitor-check.md). Any exit but
-	# 0, a failed check (1) or an unreadable input (2), stops the build.
-	python3 "$root/scripts/sm-monitor-check.py" --lock "$lock" --tree "$tree" >&2 ||
+	# The built image carries the lock's monitor mode: the map, the ELF, the
+	# image and the compiler command lines of the log (make V=1 above) agree
+	# with sm_monitor_mode (monitor-check.md). The log stays beside the trees.
+	# Any exit but 0, a failed check (1) or an unreadable input (2), stops the
+	# build.
+	python3 "$root/scripts/sm-monitor-check.py" --lock "$lock" --tree "$tree" --log "$log" >&2 ||
 		die "build $1 fails scripts/sm-monitor-check.py at sm_monitor_mode=${pin[sm_monitor_mode]}"
 	sha "$img"
 }

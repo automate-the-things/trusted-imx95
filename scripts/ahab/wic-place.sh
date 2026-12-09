@@ -24,11 +24,15 @@
 #   WP_ENV_OFFSET  U-Boot environment offset in bytes (0x700000)
 #   WP_ENV_SIZE    U-Boot environment size in bytes (0x4000)
 #   WP_RECORD      the record file (<image file>.place)
-#   WP_TEST_WRITE_FAIL_AFTER  test seam, read only by test/ahab_wic_place_test.sh:
+#   WP_TEST_SEAMS  1 lets the three test seams below take effect; only
+#                  test/ahab_wic_place_test.sh sets it. Without it each seam
+#                  that is set is named on stderr and ignored, and the tool
+#                  runs as if it were not set.
+#   WP_TEST_WRITE_FAIL_AFTER  test seam (with WP_TEST_SEAMS=1 only):
 #                  the write stops with an error after this many bytes
-#   WP_TEST_RESTORE_FAIL      test seam, read only by test/ahab_wic_place_test.sh:
+#   WP_TEST_RESTORE_FAIL      test seam (with WP_TEST_SEAMS=1 only):
 #                  1 makes the restore of the old extent fail before it writes
-#   WP_TEST_PAUSE_DIR         test seam, read only by test/ahab_wic_place_test.sh:
+#   WP_TEST_PAUSE_DIR         test seam (with WP_TEST_SEAMS=1 only):
 #                  the write (after its first 1024 bytes) and the restore
 #                  create write.paused / restore.paused in this directory and
 #                  wait for write.go / restore.go there (60 s at most)
@@ -44,10 +48,24 @@
 # Exit 0 placed and accepted, the record written; 1 refused or failed, the
 # image is as it was; 2 usage; 3 the image is changed and the run did not
 # finish: the old extent did not restore, or the container was placed but its
-# hash or the record could not be written; 129, 130, 143 interrupted by HUP,
+# hash or the record could not be written ("no complete record was written"),
+# or the record was written but printing it or OK failed ("after the record
+# was written"); 129, 130, 143 interrupted by HUP,
 # INT, TERM during the write, the old extent is restored and the image is as
 # it was.
 set -euo pipefail
+
+# The test seams take effect only with WP_TEST_SEAMS=1, read here and nowhere
+# else: without it a seam an operator's shell happens to export is named and
+# dropped before any work, so the python below never sees it.
+if [ "${WP_TEST_SEAMS:-}" != 1 ]; then
+	for seam in WP_TEST_WRITE_FAIL_AFTER WP_TEST_RESTORE_FAIL WP_TEST_PAUSE_DIR; do
+		if [ -n "${!seam+x}" ]; then
+			echo "wic-place: $seam is ignored: test seams need WP_TEST_SEAMS=1" >&2
+			unset "$seam"
+		fi
+	done
+fi
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
@@ -91,6 +109,9 @@ restore_armed=0
 # placed is 1 from the passed read-back check until the record is written and
 # OK printed: a failure in that window leaves the new container in place.
 placed=0
+# recorded is 1 once the record file is complete: a failure after it (printing
+# the record or OK) says the record was written.
+recorded=0
 on_exit() {
 	local st=$?
 	if [ "$restore_armed" = 1 ]; then
@@ -107,7 +128,11 @@ on_exit() {
 			st=3
 		fi
 	elif [ "$placed" = 1 ] && [ "$st" != 0 ]; then
-		echo "wic-place: FAILED after the container was placed (exit $st): $image is changed and no complete record was written" >&2
+		if [ "$recorded" = 1 ]; then
+			echo "wic-place: FAILED after the record was written to $record (exit $st): $image is changed; printing the record or OK failed" >&2
+		else
+			echo "wic-place: FAILED after the container was placed (exit $st): $image is changed and no complete record was written" >&2
+		fi
 		st=3
 	fi
 	rm -rf "$work"
@@ -265,5 +290,6 @@ after=$(sha "$image")
 	echo "image sha256 after: $after"
 } >"$work/record"
 cp "$work/record" "$record"
+recorded=1
 cat "$work/record"
 echo "wic-place: OK"

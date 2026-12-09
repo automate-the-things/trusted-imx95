@@ -221,8 +221,18 @@ expect "the good board: sysfs PCR files used, tpm2_pcrread not" bash -c '[[ $1 !
 expect "the good board: the binary list is copied byte for byte" cmp -s "$F/binary" "$T/good/binary_runtime_measurements"
 expect "the good board: the sha256 PCR is lowercase hex" grep -qx '[0-9a-f]\{64\}' "$T/good/pcr10-sha256"
 expect "the good board: edited-run as answered" cmp -s "$F/edited-run" "$T/good/edited-run"
+expect "the good board: the capture step writes no fuse file" [ ! -e "$T/good/fuses-before.txt" ] && [ ! -e "$T/good/fuses-after.txt" ]
+# Test images boot from microSD or a serial download to RAM, observation
+# only, and no fuse word changes (owner decision 1873, queue item 457). Check 8
+# confirms it from two read-only fuse reads of the boot loader prompt, before
+# and after the run, which the operator copies in after the capture;
+# synthetic words here.
+printf '# synthetic fixture: not a reading of any board\nword 0: 0x%s\nword 1: 0x%s\n' \
+	00000000 00000000 >"$T/fuses-before.txt"
+cp "$T/fuses-before.txt" "$T/fuses-after.txt"
+cp "$T/fuses-before.txt" "$T/fuses-after.txt" "$T/good/"
 run env IMA_CAPTURE="$T/good" IMA_MANIFEST="$T/manifest" python3 -I scripts/ima-capture-check.py
-check "the good capture passes ima-capture-check" 0 "PASS 7 edited-run"
+check "the good capture passes ima-capture-check" 0 "PASS 7 edited-run" "PASS 8 fuses-unchanged"
 run env -u MAKEFLAGS -u MAKELEVEL make -C "$ROOT" -s --no-print-directory ima-capture-check \
 	IMA_CAPTURE="$T/good" IMA_MANIFEST="$T/manifest"
 check "the good capture passes make ima-capture-check" 0 "PASS 1 config" "PASS 7 edited-run"
@@ -289,6 +299,7 @@ expect "no sysfs PCR files: pcr10-sha1 is one hex line" grep -qx '0\{40\}' "$T/t
 capture nopcr FAKE_NO_SYSFS="sha1 sha256" FAKE_NO_TPM2=1
 check "no PCR source: exit 1, pcr10-sha256 left out" 1 "pcr10-sha256 left out" "pcr10-sha1 not written"
 expect "no PCR source: no PCR files" absent "$T/nopcr/pcr10-sha256" "$T/nopcr/pcr10-sha1"
+cp "$T/fuses-before.txt" "$T/fuses-after.txt" "$T/nopcr/"
 run env IMA_CAPTURE="$T/nopcr" IMA_MANIFEST="$T/manifest" python3 -I scripts/ima-capture-check.py
 check "no PCR source: the check reports UNKNOWN" 1 "UNKNOWN 5"
 capture nosha1 FAKE_NO_SYSFS=sha1 FAKE_NO_TPM2=1
@@ -346,6 +357,16 @@ tmpfs $T/tmpfs tmpfs ro,relatime 0 0
 check "edited run: no exec tmpfs, exit nonzero" nonzero "no tmpfs permits exec"
 expect "edited run: no exec tmpfs, no path printed" bash -c '[[ $1 != *path=* ]]' _ "$OUT"
 expect "edited run: no exec tmpfs, nothing written" [ -z "$(ls -A "$T/tmpfs")$(ls -A "$T/noexec")" ]
+# /proc/mounts writes a space in a mount point as \040: such an entry is skipped.
+mkdir -p "$T/a b"
+run sh_step "tmpfs $T/a\\040b tmpfs rw,nosuid,nodev 0 0
+tmpfs $T/tmpfs tmpfs rw,nosuid,nodev 0 0"
+check "edited run: an escaped mount point is skipped, exit 0" 0 "path=$T/tmpfs/ima-edit." "status=0"
+expect "edited run: an escaped mount point untouched" [ -z "$(ls -A "$T/a b")" ]
+expect "edited run: the copy is removed after the escaped entry" [ -z "$(ls -A "$T/tmpfs")" ]
+run sh_step "tmpfs $T/a\\040b tmpfs rw,nosuid,nodev 0 0"
+check "edited run: only an escaped mount point, exit 3" 3 "no tmpfs permits exec"
+expect "edited run: only an escaped mount point, no path printed" bash -c '[[ $1 != *path=* ]]' _ "$OUT"
 
 # --- the make target ---
 run env -u MAKEFLAGS -u MAKELEVEL -u IMA_TARGET_HOST make -C "$ROOT" -s --no-print-directory ima-capture IMA_CAPTURE="$T/mk0"

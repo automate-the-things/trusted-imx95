@@ -55,6 +55,7 @@
 4 test/cst_guard_test.sh
 4 test/deps_check_test.sh
 4 test/device_lifecycle_bundle_test.sh spsdk
+2 test/device_lifecycle_capture_check_test.sh
 4 test/device_lifecycle_collect_test.sh spsdk
 4 test/device_lifecycle_docs_test.sh
 4 test/device_lifecycle_vectors_test.sh spsdk
@@ -108,6 +109,7 @@
 2 test/platform_image_bootlog_check_test.sh
 4 test/platform_image_build_test.sh
 4 test/platform_image_case_switch_test.sh
+2 test/platform_image_secure_window_test.sh
 4 test/platform_image_collector_test.sh
 4 test/platform_image_docs_test.sh
 4 test/platform_image_ele_client_test.sh
@@ -163,4 +165,6 @@
 8 test/xkms_board_scope_test.sh
 2 test/ftpm_nv_select_test.sh
 1 test/nxpele_ro_test.sh
+1 test/devcontainer_apt_proxy_test.sh
+1 test/image_proxy_leak_check_test.sh
 8 test/key_chain_test.sh spsdk

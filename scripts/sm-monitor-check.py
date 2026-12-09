@@ -2,13 +2,17 @@
 """Check offline that a System Manager build carries the debug monitor its lock names.
 
 Reads the build outputs of NXP's System Manager (imx-sm) only: the GNU ld link
-map, the ELF32 symbol table and the raw image. It writes nothing and fetches
-nothing. docs/system-manager-config/monitor-check.md describes each check.
+map, the ELF32 symbol table, the raw image and the make V=1 build log. It
+writes nothing and fetches nothing. docs/system-manager-config/monitor-check.md
+describes each check.
 
 Checks, each run only when its input is given:
   map-objects    monitor, gcov-dump and test objects the map shows as linked
   elf-symbols    defined symbols with the monitor, gcov-dump and test prefixes
   image-strings  monitor command names and banners in the binary
+  compile-lines  monitor, gcov and test defines and objects on the compiler
+                 command lines of the build log
+  compile-mode   every compiler command line's -DMONITOR_MODE against the mode
   mode-agreement the evidence against the monitor mode the build is meant to have
 
 Output lines are "PASS|FAIL|INFO <check>: <detail>", then
@@ -19,6 +23,7 @@ error or an input that cannot be read.
 import argparse
 import os
 import re
+import shlex
 import struct
 import sys
 
@@ -89,9 +94,22 @@ UNLOADED_OUTPUT = (".debug", ".comment", ".ARM.attributes", ".stab", "/DISCARD/"
 MAP_HEADER = "Linker script and memory map"
 LIST_MAX = 20
 BOUNDARY = b"\0 \t\n\r\v\f"
-SURVEY_INFO = ("architecture.md leaves M=0 for production open, owner "
-               "question 260")
+SURVEY_INFO = ("the product image takes M=0 (docs/plans/379.md Q2); a build "
+               "with the monitor is a development build")
 KINDS = ("monitor", "gcov", "test")
+
+# Compiler defines (make V=1 prints each command; Makefile 40-45 drops the
+# @ prefix). Makefile 67-79: an M other than 0 adds -DMONITOR and sets
+# TEST_MODE, which adds -DTEST_MODE (160-164); every M adds
+# -DMONITOR_MODE=<M>. Makefile 47-59: a T other than NONE adds -DRUN_TEST.
+# sm/makefiles/gcc_cross.mak 139-141: a GCOV other than 0 adds -DGCOV.
+DEFINE_KINDS = {
+    "-DMONITOR": "monitor",
+    "-DTEST_MODE": "test",
+    "-DRUN_TEST": "test",
+    "-DGCOV": "gcov",
+}
+MODE_DEFINE = "-DMONITOR_MODE="
 
 
 class InputError(Exception):
@@ -274,6 +292,89 @@ def string_evidence(data):
     return found
 
 
+def joined_defines(words):
+    """The words with each separate-word define (-D NAME) joined to the
+    -DNAME form the checks match; a -D at the end of the line stays as is."""
+    out = []
+    at = 0
+    while at < len(words):
+        word = words[at]
+        if word == "-D" and at + 1 < len(words):
+            out.append("-D" + words[at + 1])
+            at += 2
+            continue
+        out.append(word)
+        at += 1
+    return out
+
+
+# -c and -o as words of a line shlex cannot split: after any whitespace (a
+# tab too) or at the line start; -c also at the line end.
+COMPILE_C = re.compile(r"(^|\s)-c(\s|$)")
+COMPILE_O = re.compile(r"(^|\s)-o\s")
+
+
+def compile_lines(text, path="build log"):
+    """The compiler command lines of a make V=1 log: a line with -c and
+    -o <file>.o. Returns (found, modes, count): found as the other checks
+    give it (defines and object names), modes maps each line's last
+    -DMONITOR_MODE value (None for none) to its count of lines. A define
+    counts in either form, -DNAME or -D NAME."""
+    found = {k: set() for k in KINDS}
+    modes = {}
+    count = 0
+    for n, line in enumerate(text.splitlines(), 1):
+        try:
+            words = shlex.split(line)
+        except ValueError as err:
+            if COMPILE_C.search(line) and COMPILE_O.search(line):
+                # A compile line that does not split would escape both the
+                # compile-lines and the compile-mode check: fail closed. -c
+                # and -o count after any whitespace and at a line edge.
+                raise InputError(f"{path}: line {n}: compiler command line does "
+                                 f"not parse ({err})") from err
+            continue
+        if "-c" not in words or "-o" not in words:
+            continue
+        at = words.index("-o")
+        if at + 1 >= len(words) or not words[at + 1].endswith(".o"):
+            continue
+        count += 1
+        obj = os.path.basename(words[at + 1])
+        kind = classify_object(obj)
+        if kind:
+            found[kind].add(obj)
+        value = None
+        for word in joined_defines(words):
+            if word.startswith(MODE_DEFINE):
+                value = word[len(MODE_DEFINE):]
+            name = word.split("=", 1)[0]
+            if name in DEFINE_KINDS:
+                found[DEFINE_KINDS[name]].add(name)
+        modes[value] = modes.get(value, 0) + 1
+    if count == 0:
+        # A log without V=1 has no command lines and would otherwise read
+        # as "no monitor define", which at mode 0 is a PASS.
+        raise InputError("no compiler command lines (-c ... -o <file>.o): "
+                         "not a make V=1 build log")
+    return found, modes, count
+
+
+def report_compile_mode(modes, mode):
+    """Every compiler command line carries -DMONITOR_MODE=<mode>."""
+    want = str(mode)
+    other = {k: n for k, n in modes.items() if k != want}
+    if not other:
+        print(f"PASS compile-mode: every one of {modes.get(want, 0)} compiler command "
+              f"lines has -DMONITOR_MODE={want}")
+        return True
+    parts = [f"{n} with {'no -DMONITOR_MODE' if k is None else MODE_DEFINE + k}"
+             for k, n in sorted(other.items(), key=lambda kv: (kv[0] is None, kv[0] or ""))]
+    print(f"FAIL compile-mode: mode {mode} but compiler command lines differ: "
+          f"{'; '.join(parts)}")
+    return False
+
+
 def read_file(path, binary):
     """The file's content; a zero-byte file is an InputError, since it holds
     no evidence either way and would read as an image without monitor code."""
@@ -293,8 +394,10 @@ def ordered(found):
 
 
 def collect(inputs):
-    """Run each evidence check on its input; returns [(check, found, note)]."""
+    """Run each evidence check on its input; returns ([(check, found, note)],
+    the build log's -DMONITOR_MODE counts or None without a log)."""
     results = []
+    modes = None
     if inputs.get("map"):
         found, seen = map_objects(read_file(inputs["map"], False))
         results.append(("map-objects", found, f"{seen} linked input sections read"))
@@ -305,13 +408,17 @@ def collect(inputs):
     if inputs.get("bin"):
         data = read_file(inputs["bin"], True)
         results.append(("image-strings", string_evidence(data), f"{len(data)} bytes read"))
-    return results
+    if inputs.get("log"):
+        found, modes, count = compile_lines(read_file(inputs["log"], False), inputs["log"])
+        results.append(("compile-lines", found, f"{count} compiler command lines read"))
+    return results, modes
 
 
 WHAT = {
     "map-objects": ("objects linked", "no {} object linked"),
     "elf-symbols": ("symbols defined", "no {} symbol defined"),
     "image-strings": ("strings in the image", "no {} string in the image"),
+    "compile-lines": ("defines or objects compiled", "no {} define or object compiled"),
 }
 
 
@@ -368,13 +475,17 @@ def parse_args(argv):
         prog="sm-monitor-check.py",
         description=__doc__.splitlines()[0],
         epilog="Give --tree DIR (an imx-sm build tree, such as SM_OUT/tree-1) or "
-               "any of --map, --elf and --bin. Writes nothing, fetches nothing.")
+               "any of --map, --elf and --bin; --log adds the build log to either. "
+               "Writes nothing, fetches nothing.")
     p.add_argument("--tree", metavar="DIR",
                    help="imx-sm build tree: reads build/<config>/m33_image.map, "
                         ".elf and .bin")
     p.add_argument("--map", metavar="FILE", help="GNU ld map (m33_image.map)")
     p.add_argument("--elf", metavar="FILE", help="ELF32 little-endian image (m33_image.elf)")
     p.add_argument("--bin", metavar="FILE", help="raw image (m33_image.bin)")
+    p.add_argument("--log", metavar="FILE",
+                   help="the build's make V=1 log (scripts/sm-build.sh's build-<n>.log); "
+                        "may go with --tree")
     p.add_argument("--config", metavar="NAME",
                    help="board configuration under build/ (default: the lock's sm_config)")
     p.add_argument("--mode", type=int, choices=(0, 1, 2),
@@ -386,8 +497,8 @@ def parse_args(argv):
     args = p.parse_args(argv)
     if args.tree and (args.map or args.elf or args.bin):
         p.error("--tree excludes --map, --elf and --bin")
-    if not (args.tree or args.map or args.elf or args.bin):
-        p.error("give --tree DIR or at least one of --map, --elf, --bin")
+    if not (args.tree or args.map or args.elf or args.bin or args.log):
+        p.error("give --tree DIR or at least one of --map, --elf, --bin, --log")
     return args
 
 
@@ -403,8 +514,10 @@ def resolve(args):
         if not re.match(r"^[0-2]$", value):
             raise InputError(f"{args.lock}: sm_monitor_mode is not 0, 1 or 2: {value!r}")
         mode = int(value)
-    inputs = {"map": args.map, "elf": args.elf, "bin": args.bin}
+    inputs = {"map": args.map, "elf": args.elf, "bin": args.bin, "log": args.log}
     notes = []
+    if not args.log:
+        notes.append("INFO compile-lines: no build log given (--log), its check skipped")
     if args.tree:
         if config is None:
             config = pins.get("sm_config", "")
@@ -430,13 +543,15 @@ def main(argv):
     args = parse_args(argv)
     try:
         mode, inputs, notes = resolve(args)
-        results = collect(inputs)
+        results, modes = collect(inputs)
     except InputError as err:
         print(f"sm-monitor-check: {err}", file=sys.stderr)
         return 2
     for line in notes:
         print(line)
     ok = report(results, mode)
+    if modes is not None:
+        ok = report_compile_mode(modes, mode) and ok
     print(f"SUMMARY sm-monitor: {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 

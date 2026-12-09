@@ -26,7 +26,8 @@ import sys
 # its "source" lines name the commit. load_codes() fills the dicts below from
 # it; --check-source diffs it with ele_ahab.c at the pin (make
 # ele-event-codes-check). The stage names and the groups below are this
-# project's reading (the event log survey), not U-Boot's, so they stay here.
+# project's reading (docs/boot-container/ele-events.md, "Output"), not
+# U-Boot's, so they stay here.
 CODES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "ele-event-codes.txt")
 CODE_TABLES = ("ipc", "status", "cmd", "ind", "lifecycle")
@@ -39,7 +40,8 @@ MU = {}
 # Bits 23..16: the command that produced the event (table cmd).
 COMMANDS = {}
 
-# The boot stage a command stands for (survey §6 item 4).
+# The boot stage a command stands for (docs/boot-container/ele-events.md,
+# "Output", the Command bullet).
 STAGES = {
     0x02: "enclave firmware",
     0x87: "container header",
@@ -50,8 +52,9 @@ STAGES = {
 # Bits 15..8: the indication, why the command failed (table ind).
 INDICATIONS = {}
 
-# Secure boot groups of the indications (survey §6 item 3). A known code in
-# none of these groups is "other".
+# Secure boot groups of the indications (docs/boot-container/ele-events.md,
+# "Output", the Indication group bullet). A known code in none of these
+# groups is "other".
 GROUPS = {
     "signature-key": (0xF0, 0xF9, 0xFA, 0xFC, 0xEF, 0xD0),
     "content": (0xF1, 0xF7, 0xFB, 0xC3, 0xC4, 0xC5, 0xC6, 0xE0, 0xB9),
@@ -407,11 +410,34 @@ def main(argv):
                         help="diff the code tables with U-Boot's ele_ahab.c: the "
                         "file, a U-Boot tree, or the pinned .tar.gz (SHA-256 "
                         "checked against --lock); no decoding")
+    parser.add_argument("--lock-value", metavar="KEY",
+                        help="print the value of KEY in --lock as the decoder "
+                        "reads it (surrounding blanks and a CR stripped) and "
+                        "exit; exit 2 when the key is missing or empty. make "
+                        "ele-event-codes-check reads its pins with it")
     parser.add_argument("--expect-none", action="store_true",
                         help="fail unless the last run reports no events")
     parser.add_argument("--strict", action="store_true",
                         help="fail on any event and on any code the tables do not know")
     args = parser.parse_args(argv)
+
+    if args.lock_value is not None:
+        if (args.check_source is not None or args.log is not None
+                or args.lifecycle is not None or args.words
+                or args.expect_none or args.strict):
+            print("ele-event-decode: --lock-value takes only --lock", file=sys.stderr)
+            return 2
+        if not re.fullmatch(r"[A-Za-z0-9_]+", args.lock_value):
+            print(f"ele-event-decode: --lock-value {args.lock_value!r} is not a "
+                  "lock key (letters, digits, '_')", file=sys.stderr)
+            return 2
+        value = read_lock_value(args.lock, args.lock_value)
+        if not value:
+            print(f"ele-event-decode: no {args.lock_value} value in {args.lock} "
+                  "(missing, empty or unreadable)", file=sys.stderr)
+            return 2
+        print(value)
+        return 0
 
     if args.check_source is not None:
         if args.log is not None or args.lifecycle is not None or args.words:

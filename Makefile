@@ -79,7 +79,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
-	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle \
+	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check \
 	hdp-boundary-check integration-test-hsm-device-protocol \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
@@ -353,33 +353,48 @@ platform-image-kernel-resolve: ## Resolve the kernel fragments with Kconfig at t
 platform-image-layer-check: ## Layer check on a fetched tree: every BBLAYERS layer has a conf/layer.conf, its LAYERDEPENDS are provided and its LAYERSERIES_COMPAT has the oe-core series (needs a fetched tree, no bitbake; not in CI)
 	@scripts/platform-image-layer-check.sh
 
+# The five operator targets below take their paths through the environment, as the
+# boot-log check does (the guard block after them says why).
+platform-image-verify: export OUT := $(value OUT)
 platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 accepts a dirty build) against platform-image/manifest.lock: SHA256SUMS, machine, manifest and layer commits, an SBOM per target (offline, needs no bitbake; not in CI)
-	@[ -n "$(OUT)" ] || { echo "platform-image-verify: set OUT=<output directory>"; exit 2; }
+	@[ -n "$$OUT" ] || { echo "platform-image-verify: set OUT=<output directory>"; exit 2; }
 	@case "$(ALLOW_DIRTY)" in ""|0|1) ;; *) echo "platform-image-verify: ALLOW_DIRTY must be 0, 1 or empty (empty or 0 = off, 1 = on), got '$(ALLOW_DIRTY)'" >&2; exit 2 ;; esac
-	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$(OUT)"
+	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$$OUT"
 
+platform-image-audit: export OUT := $(value OUT)
 platform-image-audit: ## Run every image checker on an output directory (OUT=dir): the verify, per target the rootfs audit (production or debug profile), the wic layout check (--uboot-size from OUT/imx-boot.tagged), then the SBOM check; a missing input is a FAIL (offline, needs no bitbake; not in CI)
-	@[ -n "$(OUT)" ] || { echo "platform-image-audit: set OUT=<output directory>"; exit 2; }
-	@scripts/platform-image-audit.sh "$(OUT)"
+	@[ -n "$$OUT" ] || { echo "platform-image-audit: set OUT=<output directory>"; exit 2; }
+	@scripts/platform-image-audit.sh "$$OUT"
 
 .PHONY: platform-image-write-sd
+platform-image-write-sd: export OUT := $(value OUT)
+platform-image-write-sd: export PI_SD_DEVICE := $(value PI_SD_DEVICE)
+platform-image-write-sd: export PI_SD_IMAGE := $(value PI_SD_IMAGE)
 platform-image-write-sd: ## Write OUT's published trusted-imx95-image*.wic to a removable medium (OUT=dir PI_SD_DEVICE=/dev/<disk>, PI_SD_IMAGE=<name>.wic picks one, e.g. the debug image; no defaults): checks the hash against SHA256SUMS, refuses a non-removable, eMMC, boot-partition, RPMB, partition, read-only, mounted or too small device, reads the write back (operator command; not in CI)
-	@[ -n "$(OUT)" ] || { echo "platform-image-write-sd: set OUT=<output directory>"; exit 2; }
-	@[ -n "$(PI_SD_DEVICE)" ] || { echo "platform-image-write-sd: set PI_SD_DEVICE=<removable whole-disk device>"; exit 2; }
-	@scripts/platform-image-write-sd.sh --out "$(OUT)" --device "$(PI_SD_DEVICE)" $(if $(PI_SD_IMAGE),--image "$(PI_SD_IMAGE)")
+	@[ -n "$$OUT" ] || { echo "platform-image-write-sd: set OUT=<output directory>"; exit 2; }
+	@[ -n "$$PI_SD_DEVICE" ] || { echo "platform-image-write-sd: set PI_SD_DEVICE=<removable whole-disk device>"; exit 2; }
+	@set --; if [ -n "$$PI_SD_IMAGE" ]; then set -- --image "$$PI_SD_IMAGE"; fi; scripts/platform-image-write-sd.sh --out "$$OUT" --device "$$PI_SD_DEVICE" "$$@"
 
+platform-image-repro-check: export REPRO_A := $(value REPRO_A)
+platform-image-repro-check: export REPRO_B := $(value REPRO_B)
 platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A=<dir> REPRO_B=<dir> are the deploy directories of two clean builds; compares firmware, kernel, boot and tee-data partitions and the rootfs archive (needs no network; not in CI)
-	@test -n "$(REPRO_A)" -a -n "$(REPRO_B)" || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
-	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
+	@[ -n "$$REPRO_A" ] && [ -n "$$REPRO_B" ] || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
+	@scripts/platform-image-repro-check.sh "$$REPRO_A" "$$REPRO_B"
 
+platform-image-ram-bundle: export OUT := $(value OUT)
+platform-image-ram-bundle: export BUNDLE := $(value BUNDLE)
+platform-image-ram-bundle: export IMAGE := $(value IMAGE)
 platform-image-ram-bundle: ## RAM boot bundle from an output directory (OUT=<dir> BUNDLE=<dir>, IMAGE=<image>-<machine> when OUT holds two images): checks OUT's SHA256SUMS, writes Image, the device tree, initramfs.cpio (newc, converted from the rootfs archive without extracting it, no root, same bytes for the same inputs) and SHA256SUMS (docs/platform-image/board-boot.md; offline)
-	@[ -n "$(OUT)" ] && [ -n "$(BUNDLE)" ] || { echo "usage: make platform-image-ram-bundle OUT=<output directory> BUNDLE=<directory> [IMAGE=<image>-<machine>]" >&2; exit 2; }
-	@python3 -I scripts/platform-image-ram-bundle.py --out "$(OUT)" --bundle "$(BUNDLE)" $(if $(IMAGE),--image "$(IMAGE)")
+	@[ -n "$$OUT" ] && [ -n "$$BUNDLE" ] || { echo "usage: make platform-image-ram-bundle OUT=<output directory> BUNDLE=<directory> [IMAGE=<image>-<machine>]" >&2; exit 2; }
+	@set --; if [ -n "$$IMAGE" ]; then set -- --image "$$IMAGE"; fi; python3 -I scripts/platform-image-ram-bundle.py --out "$$OUT" --bundle "$$BUNDLE" "$$@"
 
 ROUTE ?= media
-# LOG, OUT and ROUTE reach the boot-log check through the environment, never expanded
-# into its shell source (the HSD_ROOT pattern): a command-line value holding a dollar
-# sign is refused before anything runs, an environment value is passed on as it is.
+# Paths reach the platform-image operator targets through the environment, never
+# expanded into a recipe's shell source (the HSD_ROOT pattern): LOG, OUT and ROUTE
+# (bootlog-check), OUT (verify, audit), OUT, PI_SD_DEVICE and PI_SD_IMAGE (write-sd),
+# REPRO_A and REPRO_B (repro-check), OUT, BUNDLE and IMAGE (ram-bundle). A command-line
+# value holding a dollar sign is refused before anything runs, an environment value
+# is passed on as it is.
 ifeq ($(origin LOG),command line)
 ifneq ($(findstring $$,$(value LOG)),)
 $(error platform-image-bootlog-check: a command-line LOG holding a dollar sign is refused, Make would expand it; set it in the environment instead: LOG='<file>' make platform-image-bootlog-check)
@@ -387,7 +402,37 @@ endif
 endif
 ifeq ($(origin OUT),command line)
 ifneq ($(findstring $$,$(value OUT)),)
-$(error platform-image-bootlog-check: a command-line OUT holding a dollar sign is refused, Make would expand it; set it in the environment instead: OUT='<dir>' make platform-image-bootlog-check)
+$(error platform-image targets: a command-line OUT holding a dollar sign is refused, Make would expand it; set it in the environment instead: OUT='<dir>' make <target>)
+endif
+endif
+ifeq ($(origin BUNDLE),command line)
+ifneq ($(findstring $$,$(value BUNDLE)),)
+$(error platform-image-ram-bundle: a command-line BUNDLE holding a dollar sign is refused, Make would expand it; set it in the environment instead: BUNDLE='<dir>' make platform-image-ram-bundle)
+endif
+endif
+ifeq ($(origin IMAGE),command line)
+ifneq ($(findstring $$,$(value IMAGE)),)
+$(error platform-image-ram-bundle: a command-line IMAGE holding a dollar sign is refused, Make would expand it; set it in the environment instead: IMAGE='<image>-<machine>' make platform-image-ram-bundle)
+endif
+endif
+ifeq ($(origin REPRO_A),command line)
+ifneq ($(findstring $$,$(value REPRO_A)),)
+$(error platform-image-repro-check: a command-line REPRO_A holding a dollar sign is refused, Make would expand it; set it in the environment instead: REPRO_A='<deploy dir>' make platform-image-repro-check)
+endif
+endif
+ifeq ($(origin REPRO_B),command line)
+ifneq ($(findstring $$,$(value REPRO_B)),)
+$(error platform-image-repro-check: a command-line REPRO_B holding a dollar sign is refused, Make would expand it; set it in the environment instead: REPRO_B='<deploy dir>' make platform-image-repro-check)
+endif
+endif
+ifeq ($(origin PI_SD_DEVICE),command line)
+ifneq ($(findstring $$,$(value PI_SD_DEVICE)),)
+$(error platform-image-write-sd: a command-line PI_SD_DEVICE holding a dollar sign is refused, Make would expand it; set it in the environment instead: PI_SD_DEVICE='<disk>' make platform-image-write-sd)
+endif
+endif
+ifeq ($(origin PI_SD_IMAGE),command line)
+ifneq ($(findstring $$,$(value PI_SD_IMAGE)),)
+$(error platform-image-write-sd: a command-line PI_SD_IMAGE holding a dollar sign is refused, Make would expand it; set it in the environment instead: PI_SD_IMAGE='<name>.wic' make platform-image-write-sd)
 endif
 endif
 ifeq ($(origin ROUTE),command line)
@@ -448,9 +493,8 @@ export ELE_UBOOT_ARCHIVE
 
 ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt) with ele_ahab.c at the U-Boot commit boot-container/inputs.lock pins: the pinned archive, SHA-256 checked, fetched once outside the checkout (ELE_UBOOT_ARCHIVE=<file>, default under ~/.cache/trusted-imx95); no board
 	@lock=boot-container/inputs.lock; \
-	commit=$$(sed -n 's/^uboot_commit=//p' "$$lock"); \
-	url=$$(sed -n 's/^uboot_archive_url=//p' "$$lock"); \
-	[ -n "$$commit" ] && [ -n "$$url" ] || { echo "ele-event-codes-check: no uboot_commit or uboot_archive_url in $$lock"; exit 2; }; \
+	commit=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_commit) || exit 2; \
+	url=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_archive_url) || exit 2; \
 	archive=$${ELE_UBOOT_ARCHIVE:-$${XDG_CACHE_HOME:-$$HOME/.cache}/trusted-imx95/uboot-imx-$$commit.tar.gz}; \
 	dir=$$(dirname "$$archive"); \
 	mkdir -p "$$dir" && real=$$(cd "$$dir" && pwd -P) && repo=$$(pwd -P) || exit 2; \
@@ -460,8 +504,7 @@ ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt)
 		curl -fsSL --proto '=https' -o "$$archive.part" "$$url" || { rm -f "$$archive.part"; echo "ele-event-codes-check: cannot fetch $$url"; exit 2; }; \
 		mv "$$archive.part" "$$archive"; \
 	fi; \
-	want=$$(sed -n 's/^uboot_archive_sha256=//p' "$$lock"); \
-	[ -n "$$want" ] || { echo "ele-event-codes-check: no uboot_archive_sha256 in $$lock"; exit 2; }; \
+	want=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_archive_sha256) || exit 2; \
 	have=$$(sha256sum "$$archive" | cut -d' ' -f1); \
 	if [ "$$have" != "$$want" ]; then \
 		echo "ele-event-codes-check: $$archive has SHA-256 $$have, not the pinned $$want; it is not used."; \
@@ -500,10 +543,10 @@ boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-in
 	@scripts/boot-image-inputs.sh --check
 	@scripts/boot-image-inputs.sh --collect "$(BI_OUT)/inputs" $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
 
-boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image and SHA256SUMS in BI_OUT
+boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image, inputs.txt and SHA256SUMS in BI_OUT/current/ (one rename publishes the set, as boot-image does)
 	@scripts/ahab/boot-image.sh --inputs "$(BI_OUT)/inputs" --out "$(BI_OUT)"
 
-boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT
+boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT/current/ (one rename publishes the set)
 	@BI_OUT="$(BI_OUT)" scripts/ahab/boot-image-sign.sh $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
 
 boot-image-sign-test: ## Sign through scripts/ahab/test-hsm.py on loopback with inputs the input check takes as real; accepted by accept.sh; a key path, a missing policy, a stand-in and a foreign SRK_TABLE_HASH refused (test keys outside the tree, no board, no fuse)
@@ -588,14 +631,14 @@ integration-test-oem-key-provisioning: ## Integration test of the oem-key-provis
 # FTPM_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export FTPM_CAPTURE
 
-ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset); host-side, no TPM
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset), fuses-unchanged (the fuse words read after the run equal those read before); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 
 # IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
 export IMA_CAPTURE IMA_MANIFEST
 
-ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run; host-side, no board
+ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run, fuse words before and after; host-side, no board
 	@[ -n "$$IMA_CAPTURE" ] && [ -n "$$IMA_MANIFEST" ] || { echo "ima-capture-check: set IMA_CAPTURE=<dir> and IMA_MANIFEST=<manifest.txt>"; exit 2; }
 	@python3 -I scripts/ima-capture-check.py
 
@@ -620,6 +663,13 @@ hsd-a55-capture-check: ## Check a capture of the A55 detector inputs (HSD_A55_CA
 
 integration-test-device-lifecycle: ## Integration test of the device-lifecycle row: the A55 collector, then endorse-01, enroll-01, device-attest-01 (tpm) against a stand-in control plane (no board, no TPM)
 	@bash test/integration/device_lifecycle_test.sh
+
+# DL_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
+export DL_CAPTURE
+
+device-lifecycle-capture-check: ## Check a capture of the device-lifecycle board step D3 (DL_CAPTURE=<dir>; docs/device-lifecycle/board-validation.md): files (only d3-nonce.hex, d3-args.txt, d3-bundle.json, d3-ek.tss), bundle (keys, format, version, binding of evidence-bundle.md, response version 2 or 3, 96-byte signature, 1 to 512-byte signed region), nonce (16 bytes, once in the signed region), ek (the EK read again, RSA or ECC, handle and template as passed); host-side, no board, verifies no signature
+	@[ -n "$$DL_CAPTURE" ] || { echo "device-lifecycle-capture-check: set DL_CAPTURE=<dir>"; exit 2; }
+	@python3 -I scripts/device-lifecycle-capture-check.py "$$DL_CAPTURE"
 
 srk-hash-check: ## Compare the SRK table hash of four public SRK PEMs with an expected-hash file (SRK_EXPECTED=<file> SRK_FILES="<srk0> <srk1> <srk2> <srk3>"; pinned SPSDK; host-side only, no fuse)
 	@[ -n "$$SRK_EXPECTED" ] && [ -n "$$SRK_FILES" ] || { echo "srk-hash-check: set SRK_EXPECTED=<file> and SRK_FILES=\"<srk0> <srk1> <srk2> <srk3>\""; exit 2; }
@@ -673,6 +723,12 @@ IT_REAP_LABEL      = ci.reap.repository=$(firstword $(subst :, ,$(IT_IMAGE)))
 # verified pull rebuilds it with --no-cache under its content tag, and each
 # rebuild leaves the previous ID dangling.
 TOOLCHAIN_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(TOOLCHAIN_IMAGE)))
+# Each image this Makefile builds is checked before anything can push it: no
+# proxy address (APT_PROXY, DEVCACHE_*, GO_BUILD_PROXY), RFC 1918 address or
+# .internal/.lan host in its history or config (issue #580). A proxy reaches a
+# build only as a BuildKit secret; test/devcontainer_apt_proxy_test.sh keeps
+# every --build-arg and Dockerfile ARG/ENV free of one.
+LEAK_CHECK = scripts/image-proxy-leak-check.sh
 # NEED_ID_FILE <file> <variable>: a trusted run fails when it has nowhere to
 # record the image ID.
 NEED_ID_FILE = [ -n "$(1)" ] || { echo "$@: a trusted run ($(GITHUB_EVENT_NAME)) records its image ID; set RUNNER_TEMP or $(2)" >&2; exit 1; }
@@ -708,11 +764,14 @@ docker-build-toolchain: ## Build the toolchain image when the daemon lacks its t
 			printf '%s\n' "$$v" > "$(TOOLCHAIN_ID_FILE)"; \
 		else \
 			echo "docker-build-toolchain: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(TOOLCHAIN_IMAGE) from source: no verified pull"; \
-			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) .; \
+			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			id=$$($(call READ_ID,$(TOOLCHAIN_ID_FILE))) && \
+			$(LEAK_CHECK) "$$id"; \
 		fi; \
 	else \
-		docker image inspect $(TOOLCHAIN_IMAGE) >/dev/null 2>&1 || \
-			docker build --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) .; \
+		docker image inspect $(TOOLCHAIN_IMAGE) >/dev/null 2>&1 || { \
+			docker build --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			$(LEAK_CHECK) $(TOOLCHAIN_IMAGE); }; \
 	fi
 
 docker-build: docker-build-toolchain ## Build both images, each only when the daemon lacks its tag (a trusted CI run: always, recording the ID)
@@ -721,11 +780,14 @@ docker-build: docker-build-toolchain ## Build both images, each only when the da
 		rm -f "$(IT_ID_FILE)"; \
 		echo "docker-build: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(IT_IMAGE) from source"; \
 		docker build --no-cache --iidfile "$(IT_ID_FILE)" --target integration --label "$(IT_REAP_LABEL)" \
-			--build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" -t $(IT_IMAGE) -f $(DOCKERFILE) .; \
+			--build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" -t $(IT_IMAGE) -f $(DOCKERFILE) . && \
+		id=$$($(call READ_ID,$(IT_ID_FILE))) && \
+		$(LEAK_CHECK) "$$id"; \
 	else \
-		docker image inspect $(IT_IMAGE) >/dev/null 2>&1 || \
+		docker image inspect $(IT_IMAGE) >/dev/null 2>&1 || { \
 			docker build --target integration --label "$(IT_REAP_LABEL)" --build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" \
-				-t $(IT_IMAGE) -f $(DOCKERFILE) .; \
+				-t $(IT_IMAGE) -f $(DOCKERFILE) . && \
+			$(LEAK_CHECK) $(IT_IMAGE); }; \
 	fi
 
 # The CST extraction lives outside the checkout (scripts/cst-check.sh), so a
@@ -741,6 +803,15 @@ sw-image: ## Print the secure-world image tag (by content)
 
 SW_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(SW_IMAGE)))
 SW_ID_FILE   ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/secure-world-image.id)
+# The apt cache the secure-world stage's apt-get goes through (issue #580); CI
+# sets it in the environment from DEVCACHE_APT_PROXY when the cache answers.
+# Empty: no proxy. It reaches the build only as the BuildKit secret apt_proxy,
+# read from the environment (env=APT_PROXY, never the value on a command
+# line), which no layer, history entry or config keeps; never a --build-arg.
+APT_PROXY    ?=
+export APT_PROXY
+SW_APT_SECRET_ARG := --secret id=apt_proxy,env=APT_PROXY
+SW_APT_SECRET = $(if $(APT_PROXY),$(SW_APT_SECRET_ARG))
 
 sw-ref: ## Print the secure-world image a stage starts: a trusted CI run's recorded image ID, otherwise the tag
 	@if [ -n "$(TRUSTED_RUN)" ]; then \
@@ -755,10 +826,15 @@ docker-build-sw: ## Build the secure-world image (a trusted CI run: always from 
 		$(call NEED_ID_FILE,$(SW_ID_FILE),SW_ID_FILE); \
 		rm -f "$(SW_ID_FILE)"; \
 		echo "docker-build-sw: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(SW_IMAGE) from source"; \
-		docker build --no-cache --iidfile "$(SW_ID_FILE)" --target secure-world --label "$(SW_REAP_LABEL)" -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
+		docker build --no-cache --iidfile "$(SW_ID_FILE)" --target secure-world --label "$(SW_REAP_LABEL)" \
+			$(SW_APT_SECRET) -t $(SW_IMAGE) -f $(DOCKERFILE) . && \
+		id=$$($(call READ_ID,$(SW_ID_FILE))) && \
+		$(LEAK_CHECK) "$$id"; \
 	else \
-		docker image inspect $(SW_IMAGE) >/dev/null 2>&1 || \
-			docker build --target secure-world --label "$(SW_REAP_LABEL)" -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
+		docker image inspect $(SW_IMAGE) >/dev/null 2>&1 || { \
+			docker build --target secure-world --label "$(SW_REAP_LABEL)" $(SW_APT_SECRET) \
+				-t $(SW_IMAGE) -f $(DOCKERFILE) . && \
+			$(LEAK_CHECK) $(SW_IMAGE); }; \
 	fi
 
 docker-run: docker-build-toolchain ## Run CMD in the toolchain image, the source and a set CST_PATH (read-only) bind-mounted

@@ -104,8 +104,12 @@ is sent. Once the status answers `"sealed":false`, every request
 the served certificate, `/var/lib/xkms/storage/unified-tls/ca-bundle.pem` (the
 same file the burn-in's `board-ctl.sh` trusts).
 `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) never verifies
-the server. Without the CA bundle no
-request is sent and the deploy fails and restores the backup. With only
+the server. On freshly initialised data (after `xkmsd init`) the CA bundle
+appears only after the first unseal: the sealed window pins the bootstrap
+certificate as above, the unseal then waits for the CA bundle and requires
+`"sealed":false` through it, and without `--unseal-file` the sealed barrier is
+reported and `/ui/` is checked through the bootstrap pin. With neither
+file no request is sent and the deploy fails and restores the backup. With only
 `/proc/net/tcp` and `/proc/net/tcp6` to read, the address is taken from a
 listening socket that xkmsd itself holds open, never from another daemon's
 listener. An IPv6 address goes in brackets in the URL and an IPv4-mapped

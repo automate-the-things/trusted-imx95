@@ -3,13 +3,17 @@
  * argv[1] (an empty directory the caller owns) and reads it; nothing outside
  * that directory is opened, and nothing touches a device. */
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE /* setgroups */
 
 #include "reader.h"
 
 #include <fcntl.h>
+#include <grp.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int fails;
@@ -285,6 +289,79 @@ static void test_absent(void)
 
 /* A file that cannot be opened or read is a fault, never absent: the read
  * returns -1 and the record marks the input's fields unreadable. */
+/* The mode-000 checks: c's watchdog input names a file of mode 000 that the
+ * caller is refused (EACCES); the reader must report it unreadable. */
+static void mode000_checks(const struct hsd_reader_config *c)
+{
+	struct hsd_inputs in;
+	char text[HSD_RECORD_TEXT_MAX];
+
+	memset(&in, 0x5a, sizeof(in));
+	CHECK(hsd_read_inputs(c, &in, &B) == -1, "a mode-000 file: -1");
+	CHECK(B.status[HSD_IN_WATCHDOG_BOOTSTATUS] == HSD_READ_UNREADABLE &&
+		      in.watchdog_bootstatus.text == NULL,
+	      "a mode-000 file is unreadable");
+	CHECK(marked(c, text, sizeof(text)) == -1 &&
+		      strstr(text, "watchdog.state=unreadable\n") != NULL,
+	      "a mode-000 file: the record says unreadable");
+}
+
+#define NOBODY 65534
+
+/* Root ignores the mode, so as root the mode-000 case runs in a child that
+ * first drops to uid and gid 65534; a failed drop is a failure, never a skip.
+ * The child reads the subtree m000/ (a readable root, directories searchable
+ * by anyone) through its working directory, set before the drop, so the
+ * caller's 0700 directories above it need not be searchable. */
+static void test_mode000_as_nobody(void)
+{
+	struct hsd_reader_config c = tree_cfg();
+	struct stat sb;
+	pid_t pid;
+	int st = 0;
+
+	mkd("m000");
+	mkd("m000/sys");
+	mkd("m000/sys/wd");
+	puts_("m000/sys/wd/unreadable", "7\n");
+	CHECK(chmod(at("m000"), 0755) == 0 &&
+		      chmod(at("m000/sys"), 0711) == 0 &&
+		      chmod(at("m000/sys/wd"), 0711) == 0 &&
+		      chmod(at("m000/sys/wd/unreadable"), 0) == 0,
+	      "m000 tree modes");
+	c.root = ".";
+	c.watchdog_bootstatus = "sys/wd/unreadable";
+	fflush(stdout);
+	pid = fork();
+	CHECK(pid >= 0, "fork the uid 65534 child");
+	if (pid < 0)
+		return;
+	if (pid == 0) {
+		fails = 0;
+		CHECK(chdir(at("m000")) == 0, "child: chdir into m000");
+		CHECK(setgroups(0, NULL) == 0, "child: setgroups(0, NULL)");
+		CHECK(setgid(NOBODY) == 0, "child: setgid 65534");
+		CHECK(setuid(NOBODY) == 0, "child: setuid 65534");
+		if (fails == 0) {
+			CHECK(getuid() == NOBODY && geteuid() == NOBODY &&
+				      getgid() == NOBODY && getegid() == NOBODY &&
+				      setuid(0) == -1,
+			      "child: the drop to 65534 holds");
+			/* The path is reachable, so a refusal is the
+			 * file's own mode. */
+			CHECK(stat("sys/wd/unreadable", &sb) == 0 &&
+				      (sb.st_mode & 0777) == 0,
+			      "child: the mode-000 file is reachable");
+			mode000_checks(&c);
+		}
+		fflush(stdout);
+		_exit(fails != 0 ? 1 : 0);
+	}
+	CHECK(waitpid(pid, &st, 0) == pid && WIFEXITED(st) &&
+		      WEXITSTATUS(st) == 0,
+	      "the mode-000 case as uid 65534 passed");
+}
+
 static void test_unreadable(void)
 {
 	struct hsd_reader_config c = tree_cfg();
@@ -311,20 +388,13 @@ static void test_unreadable(void)
 	      "an open error: the record says unreadable, not absent");
 
 	if (geteuid() == 0) {
-		printf("SKIP unreadable file (chmod 000): running as root, "
-		       "which ignores the mode\n");
+		test_mode000_as_nobody();
 		return;
 	}
 	puts_("sys/wd/unreadable", "7\n");
 	CHECK(chmod(at("sys/wd/unreadable"), 0) == 0, "chmod 000");
 	c.watchdog_bootstatus = "sys/wd/unreadable";
-	CHECK(hsd_read_inputs(&c, &in, &B) == -1, "a mode-000 file: -1");
-	CHECK(B.status[HSD_IN_WATCHDOG_BOOTSTATUS] == HSD_READ_UNREADABLE &&
-		      in.watchdog_bootstatus.text == NULL,
-	      "a mode-000 file is unreadable");
-	CHECK(marked(&c, text, sizeof(text)) == -1 &&
-		      strstr(text, "watchdog.state=unreadable\n") != NULL,
-	      "a mode-000 file: the record says unreadable");
+	mode000_checks(&c);
 	CHECK(chmod(at("sys/wd/unreadable"), 0600) == 0, "chmod back");
 }
 

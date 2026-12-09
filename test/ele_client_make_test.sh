@@ -164,6 +164,15 @@ typedef struct {
 	uint16_t info_buf_sz; uint8_t *info_buf; uint16_t sign_sz; uint8_t *signature;
 } op_dev_attest_args_t;
 hsm_err_t hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
+#define HSM_OP_DATA_STORAGE_FLAGS_STORE (1u << 1)
+#define HSM_OP_DATA_STORAGE_FLAGS_RETRIEVE 0u
+typedef struct { uint8_t flags; } open_svc_data_storage_args_t;
+typedef struct {
+	uint8_t *data; uint32_t data_size; uint32_t data_id; uint8_t flags; uint32_t exp_output_size;
+} op_data_storage_args_t;
+hsm_err_t hsm_open_data_storage_service(hsm_hdl_t key_store_hdl, open_svc_data_storage_args_t *args, hsm_hdl_t *data_storage_hdl);
+hsm_err_t hsm_close_data_storage_service(hsm_hdl_t data_storage_hdl);
+hsm_err_t hsm_data_storage(hsm_hdl_t data_storage_hdl, op_data_storage_args_t *args);
 EOF
 	hcflags=(-std=gnu11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -I"$cdir" -I"$decl")
 	for f in ele_cli_args.c ele_client.c ele_client_cli.c ele_hsm_backend.c ele_trace.c; do

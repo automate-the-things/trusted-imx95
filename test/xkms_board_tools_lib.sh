@@ -228,6 +228,10 @@ https://*/v1/barrier/unseal)
 		sleep "${FAKE_UNSEAL_SLEEP:-0}"
 		touch "$R/run/unsealed"
 		echo x >>"$R/run/unseals"
+		# run/fresh-ca: freshly initialised data, whose CA bundle the
+		# daemon writes only at the first unseal
+		[ ! -s "$R/run/fresh-ca" ] || [ -s "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem" ] ||
+			cp "$R/run/fresh-ca" "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
 		code=200 body='{"sealed": false}'
 	else code=400 body='{"error":"invalid secret"}'; fi ;;
 https://*/ui/)
