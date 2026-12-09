@@ -26,8 +26,10 @@
 # Fails closed: an unreadable header, config.mak or definition directory, no
 # M7 record, a permission line it cannot parse, an unknown field, an
 # identifier it cannot resolve to a number, one defined twice with
-# different values, or a protocol and identifier granted twice, by two fields
-# or by one. Host side only; no vendor text is committed.
+# different values, a protocol and identifier granted twice, by two fields
+# or by one, or two identifier names of one field (an alias #define, or a
+# literal index and a name) that resolve to the same number. Host side only;
+# no vendor text is committed.
 set -euo pipefail
 
 die() {
@@ -174,7 +176,18 @@ re_perm='^[[:space:]]*\.([A-Za-z]+Perms)(\[([A-Za-z0-9_]+)\])?[[:space:]]*=[[:sp
 re_name='^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"M7"'
 state=0 banners=0 named=0
 lines=() sources=()
-declare -A granted=()
+declare -A granted=() gnum=()
+# onenum <field> <identifier> <number>: a field indexes one object space, so
+# two identifier names of one field that resolve to one number (an alias
+# #define, or a literal index and a name) grant one wire object twice, once
+# behind a name the manifest lists. Fields that share a protocol index
+# different spaces (rtcPerms and buttonPerms are both bbm), so the key is the
+# field and the number, never the protocol and the number.
+onenum() {
+	local nkey="$1 $3"
+	[ -z "${gnum[$nkey]+x}" ] || die "the M7 record grants $1 number $3 twice (${gnum[$nkey]} and $2)"
+	gnum[$nkey]=$2
+}
 while IFS= read -r l || [ -n "$l" ]; do
 	if [[ $l =~ $re_banner ]]; then
 		banners=$((banners + 1))
@@ -203,11 +216,14 @@ while IFS= read -r l || [ -n "$l" ]; do
 				lines+=("${proto[$field]} - - $perm")
 				sources+=("${proto[$field]} -")
 			elif [[ $id =~ ^[0-9]+$ ]]; then
+				val=$((10#$id))
+				onenum "$field" "$id" "$val"
 				lines+=("${proto[$field]} $id $((10#$id)) $perm")
 				sources+=("${proto[$field]} $id literal")
 			else
 				used=""
 				resolve "$id" 0
+				onenum "$field" "$id" "$val"
 				lines+=("${proto[$field]} $id $val $perm")
 				sources+=("${proto[$field]} $id$used")
 			fi
