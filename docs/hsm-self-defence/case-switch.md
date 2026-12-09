@@ -216,8 +216,11 @@ images is claimed.
 `test/platform_image_case_switch_test.sh` checks the append statically (the default off, the plain
 `SRC_URI` line, the guards on the task and on `KERNEL_DEVICETREE`, the overlay rule, no
 other file in the layer naming the overlay or the variable),
-and compiles the overlay alone only where `dtc` is on `PATH`, which no CI image
-provides.
+and compiles the overlay alone with `dtc`. The toolchain image installs `dtc` and sets
+`REQUIRE_DTC=1`, so there the compile is required: a missing `dtc` fails the test, and
+so does an overlay `dtc` cannot compile (the test also shows `dtc` refusing a copy
+with one closing brace removed). Elsewhere, without `dtc` on `PATH`, the compile is
+skipped with a note.
 
 ## The board check (later, by the coordinator)
 

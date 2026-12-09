@@ -340,4 +340,35 @@ check "reference: reference_difference lines without --reference fail" 1 "no --r
 run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/none.bin"
 check "reference: a missing reference file fails" 1 "FAIL reference -"
 
+# One reference_difference line names one occurrence: a reference holding the
+# clean fixture's last entry twice more makes the image lack it twice.
+python3 -I - "$FX/clean.bin" "$FX/ref-dup.bin" <<'PY'
+import sys
+
+d = bytearray(open(sys.argv[1], "rb").read())
+n = d[11]
+last = d[0x10 + 128 * (n - 1):0x10 + 128 * n]
+for i in (n, n + 1):
+    d[0x10 + 128 * i:0x10 + 128 * (i + 1)] = last
+d[11] = n + 2
+open(sys.argv[2], "wb").write(bytes(d))
+PY
+lacks="the image lacks an entry type $l_type core $l_core load $l_load entry $l_entry the reference holds"
+P1=$TMP_ROOT/refdup1.profile
+profile "$P1"
+echo "reference_difference=c0 missing $l_type $l_core $l_load $l_entry the test names one" >>"$P1"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P1" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-dup.bin"
+check "reference: one line for an entry lacking twice fails" 1 \
+	"named difference: missing type $l_type" "FAIL reference-entries c0/-: $lacks" "rm-layout: FAIL (1)"
+P2=$TMP_ROOT/refdup2.profile
+profile "$P2"
+echo "reference_difference=c0 missing $l_type $l_core $l_load $l_entry the test names one" >>"$P2"
+echo "reference_difference=c0 missing $l_type $l_core $l_load $l_entry the test names two" >>"$P2"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P2" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-dup.bin"
+check "reference: two lines for an entry lacking twice pass" 0 "named difference: missing type $l_type" "rm-layout: OK"
+echo "reference_difference=c0 missing $l_type $l_core $l_load $l_entry the test names three" >>"$P2"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P2" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-dup.bin"
+check "reference: three lines for an entry lacking twice fail" 1 \
+	"FAIL reference-unused -: profile line" "the test names three" "rm-layout: FAIL (1)"
+
 finish

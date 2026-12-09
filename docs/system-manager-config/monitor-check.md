@@ -7,9 +7,8 @@ and says whether it carries the debug monitor that `sm_monitor_mode` in
 [`system-manager/sm.lock`](../../system-manager/sm.lock) names. It reads files only: it builds nothing, changes no
 build setting and touches no board. Python 3, standard library only.
 
-The lock pins mode 0, no debug monitor, for the product image (the owner's answer to Q2 of
-[docs/plans/379.md](../plans/379.md), slice H1). Mode 2, NXP's default, is for development builds only, which are
-never signed with the production key.
+The lock pins mode 0, no debug monitor, for the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456; slice H1).
+Mode 2, NXP's default, is for development builds only, which are never signed with the production key.
 
 Every build runs it. `scripts/sm-build.sh` builds each of its two trees with `make V=1`, keeps the output as
 `build-<n>.log` beside the tree, then runs
@@ -93,8 +92,8 @@ the commit `sm.lock` pins. Line ranges are at that commit; no source is copied h
 
 ## 3. The pinned build is `M=0`
 
-`sm.lock` pins `sm_monitor_mode=0`: the product image carries no debug monitor (the owner's answer to Q2 of
-[docs/plans/379.md](../plans/379.md)). meta-imx's recipe defaults to `M=2`; the image's distro conf sets
+`sm.lock` pins `sm_monitor_mode=0`: the product image carries no debug monitor (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456).
+meta-imx's recipe defaults to `M=2`; the image's distro conf sets
 `SYSTEM_MANAGER_MONITOR_MODE` to the lock's value, and `scripts/sm-recipe-pins-check.py` fails when the two differ
 ([recipe-pins.md](recipe-pins.md)). At mode 0 the check passes only when no map object, ELF symbol, image string or
 compile line shows monitor, gcov or test code, and every compile line has `-DMONITOR_MODE=0`. A mode 2 build is a

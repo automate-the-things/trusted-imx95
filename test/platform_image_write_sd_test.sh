@@ -410,4 +410,49 @@ refused "make: PI_SD_DEVICE unset" 2 "$d" "set PI_SD_DEVICE"
 run make -s -C "$ROOT" platform-image-write-sd OUT= PI_SD_DEVICE="$d"
 refused "make: OUT unset" 2 "$d" "set OUT"
 
+# OUT, PI_SD_DEVICE and PI_SD_IMAGE reach the writer as literal arguments, never
+# as shell source: a double quote, a space and ;touch ...; in a value run no
+# command (the marker would land in the make directory). A command-line value
+# holding a dollar sign is refused before anything runs; the same value from the
+# environment is passed on as it is. Every device is the fixture's plain file.
+wmark=pi-sd-meta-marker
+rm -f "$ROOT/$wmark"
+no_wmark() {
+	if [ -e "$ROOT/$wmark" ]; then
+		rm -f "$ROOT/$wmark"
+		fail "$1: no command ran" "$wmark exists"
+	else
+		pass "$1: no command ran"
+	fi
+}
+mwrite() { run env PATH="$okbin:$PATH" PI_SD_FIXTURE_ROOT="$fx" make -s -C "$ROOT" platform-image-write-sd "$@"; }
+fresh
+odd="$fx/o\" ;touch $wmark; \`touch $wmark\` \"x"
+mwrite OUT="$odd" PI_SD_DEVICE="$d"
+refused "make: an OUT with shell syntax is one literal path" 2 "$d" "--out is not a directory: $odd"
+no_wmark "make: an OUT with shell syntax"
+mwrite OUT="$fx/out" PI_SD_DEVICE="$d" PI_SD_IMAGE="i\" ;touch $wmark; \`touch $wmark\` \"m.wic"
+refused "make: a PI_SD_IMAGE with shell syntax is one literal name" nonzero "$d" "i\" ;touch $wmark; \`touch $wmark\` \"m.wic"
+no_wmark "make: a PI_SD_IMAGE with shell syntax"
+ds="$fx/dev/s\$(touch $wmark)z"
+run make -s -C "$ROOT" platform-image-write-sd OUT="$fx/out" PI_SD_DEVICE="$ds"
+refused "make: a command-line PI_SD_DEVICE with a dollar sign is refused" 2 "$d" "a command-line PI_SD_DEVICE holding a dollar sign is refused"
+no_wmark "make: a command-line PI_SD_DEVICE with a dollar sign"
+run make -s -C "$ROOT" platform-image-write-sd OUT="$ds" PI_SD_DEVICE="$d"
+refused "make: a command-line OUT with a dollar sign is refused" 2 "$d" "a command-line OUT holding a dollar sign is refused"
+no_wmark "make: a command-line OUT with a dollar sign"
+run make -s -C "$ROOT" platform-image-write-sd OUT="$fx/out" PI_SD_DEVICE="$d" PI_SD_IMAGE="\$(touch $wmark).wic"
+refused "make: a command-line PI_SD_IMAGE with a dollar sign is refused" 2 "$d" "a command-line PI_SD_IMAGE holding a dollar sign is refused"
+no_wmark "make: a command-line PI_SD_IMAGE with a dollar sign"
+mv "$fx/out" "$odd"
+mwrite OUT="$odd" PI_SD_DEVICE="$d"
+check "make: an OUT with shell syntax is written" 0 "SUMMARY platform-image-write-sd: PASS"
+no_wmark "make: an OUT with shell syntax, written"
+fresh
+dso="$fx/o\$(touch $wmark)d"
+mv "$fx/out" "$dso"
+run env PATH="$okbin:$PATH" PI_SD_FIXTURE_ROOT="$fx" OUT="$dso" PI_SD_DEVICE="$d" make -s -C "$ROOT" platform-image-write-sd
+check "make: an environment OUT with a dollar sign is written" 0 "SUMMARY platform-image-write-sd: PASS"
+no_wmark "make: an environment OUT with a dollar sign"
+
 finish
