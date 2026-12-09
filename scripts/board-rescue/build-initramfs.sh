@@ -37,6 +37,9 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/rescue-build.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$work"' EXIT
 
 deb=${BUSYBOX_DEB:-$out/cache/$BUSYBOX_DEB_NAME}
+# a relative BUSYBOX_DEB names a file from the caller's directory: make it
+# absolute before the unpack changes directory
+case $deb in /*) ;; *) deb=$PWD/$deb ;; esac
 if [ -z "${BUSYBOX_DEB:-}" ] && [ ! -f "$deb" ]; then
 	mkdir -p "$out/cache"
 	echo "build-initramfs: fetching $BUSYBOX_DEB_NAME"
