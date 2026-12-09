@@ -7,7 +7,11 @@
 # recipe's own do_compile, then runs the unit's own ExecStart= lines with the
 # real collector and fake dmesg, dmsetup and gpioget on PATH, /run/hsd-a55
 # moved into a temp dir and --root given to the detector, and compares the
-# record with the reader test's golden record. Static cases: the recipe's
+# record with the reader test's golden record. Unit faults: a failing or
+# empty dmesg, an empty or failing dmsetup and a faulting gpioget fail the
+# unit at the collector with no record; an unreadable input (a socket)
+# fails it at the detector (exit 3) with that field unreadable; a missing
+# case-open line does not fail it. Static cases: the recipe's
 # translation units are the ones test/hsd_a55_detect_test.sh links; SRC_URI
 # and do_compile name every source by its full path; file:// only; RDEPENDS
 # carries gpioget; the collector and the unit are installed; no image recipe
@@ -306,6 +310,43 @@ done
 run_unit "$UNIT" "$(fakes_with gpioget 'echo "gpioget: cannot find line '"'case-open'"'" >&2; exit 1')"
 expect "unit: a not-available case switch does not fail the unit" test "line $n rc $unit_rc" = "line 2 rc 0"
 expect "unit: the record is written when an input is not available" test -s "$fr/run/hsd-a55/record"
+
+# collector_fault NAME INPUT FAKEBIN: the unit fails at the collector's line
+# (exit 1), INPUT named as not collected, and the detector never runs, so no
+# record is written.
+collector_fault() {
+	run_unit "$UNIT" "$3"
+	expect "unit: $1 fails the unit at the collector (line 1)" test "line $n rc $unit_rc" = "line 1 rc 1"
+	expect "unit: $1 names $2 as not collected" test "${unit_out/"$2 not collected"/}" != "$unit_out"
+	expect "unit: $1 leaves no record" test ! -e "$fr/run/hsd-a55/record"
+}
+# A dmsetup that fails after printing its usual line is a failed read, not
+# "not available" (that is only no dmsetup on PATH).
+collector_fault "a failing dmsetup" dmsetup-status "$(fakes_with dmsetup 'echo "rootfs: 0 2097152 verity V"; echo "dmsetup: status ioctl failed" >&2; exit 1')"
+# A gpioget that faults (another exit status and message than its answer for
+# an unknown line) is a failed read of the case switch, not "not available".
+collector_fault "a faulting gpioget" case-switch "$(fakes_with gpioget 'echo "gpioget: unable to request line: Device or resource busy" >&2; exit 2')"
+# A reader fault: an input of the fake root that cannot be opened makes
+# hsd-a55-detect exit 3 at the unit's second line, and the unit fails. The
+# detector's record marks that field unreadable, never absent; systemd
+# removes the RuntimeDirectory, record included, when the unit fails (the
+# unit sets no RuntimeDirectoryPreserve=). The input is a UNIX socket: open(2)
+# of a socket fails (ENXIO) for every user, root included, so the case runs
+# under any uid (mode 000 would not stop root). The socket is bound from the
+# file's directory by a relative name, as a long temp path can pass the
+# 108-byte socket path limit; the socket file stays after python3 exits.
+lk=$fr/sys/kernel/security/lockdown
+rm -f "$lk"
+(cd "$(dirname "$lk")" && python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' lockdown)
+expect "unit: the lockdown input is a socket for the unreadable-input case" test -S "$lk"
+run_unit "$UNIT" "$fake"
+rm -f "$lk"
+put sys/kernel/security/lockdown 'none [integrity] confidentiality\n'
+expect "unit: an unreadable input fails the unit at the detector (line 2, exit 3)" test "line $n rc $unit_rc" = "line 2 rc 3"
+expect "unit: the detector's record marks the unreadable input unreadable, not absent" grep -qx 'lockdown.state=unreadable' "$fr/run/hsd-a55/record"
+expect "unit: the detector's summary names lockdown unreadable (not not-regular or symlink)" test "${unit_out/" lockdown=unreadable "/}" != "$unit_out"
+# shellcheck disable=SC2016  # the script's $1 expands in sh, not here
+expect "unit: no RuntimeDirectoryPreserve= (a failed unit's record is removed with /run/hsd-a55)" sh -c '! grep -q "^RuntimeDirectoryPreserve=" "$1"' sh "$UNIT"
 
 # Negatives in scratch copies; each must be reported.
 neg() { # name problems

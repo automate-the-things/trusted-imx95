@@ -720,6 +720,79 @@ static void attest(void)
 	reset();
 }
 
+/* Data storage: put and get each run in one child with the key-store nonce;
+ * a put killed after the started marker is an unknown outcome, before it a
+ * plain failure; a get whose reported length exceeds the cap returns nothing. */
+static void data_storage(void)
+{
+	static const char *const seq_put[] = { "open_session", "key_store", "open_data_storage", "data_storage",
+					       "close_data_storage", "close_key_store", "close_session" };
+	static const struct {
+		uint32_t mode;
+		enum ele_commit want;
+		const char *what;
+	} kills[] = {
+		{ 1, ELE_NOT_COMMITTED, "a put killed before the started marker is a plain failure" },
+		{ 2, ELE_NOT_COMMITTED, "a put whose child exits before the started marker is a plain failure" },
+		{ 3, ELE_OUTCOME_UNKNOWN, "a put killed after the started marker is an unknown outcome" },
+		{ 4, ELE_OUTCOME_UNKNOWN, "a put whose child exits after the started marker is an unknown outcome" },
+	};
+	struct ele_hsm_ctx x;
+	struct ele_client c;
+	enum ele_commit st;
+	uint32_t nonce;
+	uint8_t out[ELE_DATA_MAX];
+	size_t n, k, i;
+	bool zero;
+
+	begin(&x, &c, &nonce, false);
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 11, (const uint8_t *)"a\0b", 3, &st) == 0 && st == ELE_COMMITTED_UNPROTECTED,
+	      "put succeeds, committed-not-rollback-protected, with the split not configured");
+	CHECK(one_child(seq_put, NSEQ(seq_put)), "put: every vendor call in one child pid, none in the parent");
+	CHECK(fake.ds_flags == HSM_OP_DATA_STORAGE_FLAGS_STORE && fake.ds_id == 11 && fake.ds_len == 3 &&
+		      memcmp(fake.ds_buf, "a\0b", 3) == 0,
+	      "put sends STORE, the id and the bytes");
+	CHECK(fake.mc_calls == 0, "put reads no counter split");
+	CHECK(nonce == 0 && ks_seen->nonce == NONCE, "put: the nonce reached the key store in the child, parent copy zero");
+	ele_hsm_close(&x);
+
+	begin(&x, &c, &nonce, true);
+	memcpy(fake.ds_buf, "a\0b", 3);
+	fake.ds_len = 3;
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out);
+	CHECK(ele_retrieve_data(&c, 11, out, &n) == 0 && n == 3 && memcmp(out, "a\0b", 3) == 0,
+	      "get returns the stored bytes");
+	CHECK(fake.ds_flags == HSM_OP_DATA_STORAGE_FLAGS_RETRIEVE && fake.ds_id == 11, "get sends RETRIEVE and the id");
+	CHECK(fake.calls == NSEQ(seq_put) && fake.call_pid[0] != 0 && fake.call_pid[0] != (uint32_t)getpid(),
+	      "get: the vendor calls ran in another pid");
+	ele_hsm_close(&x);
+
+	begin(&x, &c, &nonce, true);
+	memcpy(fake.ds_buf, "a\0b", 3);
+	fake.ds_len = 3;
+	fake.ds_mode = 1;
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out);
+	CHECK(ele_retrieve_data(&c, 11, out, &n) != 0 && n == 0, "a get reporting more than the cap is refused");
+	for (zero = true, i = 0; i < sizeof(out); i++)
+		if (out[i])
+			zero = false;
+	CHECK(zero, "the refused get's buffer is zero");
+	CHECK(nonce == 0, "the parent's nonce buffer is zero after a refused get");
+	ele_hsm_close(&x);
+
+	for (k = 0; k < sizeof(kills) / sizeof(kills[0]); k++) {
+		begin(&x, &c, &nonce, true);
+		fake.ks_mode = kills[k].mode;
+		st = ELE_ROLLBACK_PROTECTED;
+		CHECK(ele_store_data(&c, 11, (const uint8_t *)"x", 1, &st) != 0 && st == kills[k].want, kills[k].what);
+		CHECK(nonce == 0, "the parent's nonce buffer is zero after a failed put");
+		ele_hsm_close(&x);
+	}
+}
+
 int main(void)
 {
 	/* A unit test cannot count on its host's memory-lock limit: the real
@@ -736,6 +809,7 @@ int main(void)
 	fail_closed_default();
 	read_form_only();
 	attest();
+	data_storage();
 	reset();	/* checks the last test's split reads too */
 	if (fails)
 		return 1;

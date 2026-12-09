@@ -14,13 +14,14 @@ FIX="$ROOT/test/fixtures/ftpm-capture"
 run make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$FIX/good"
 check "make ftpm-capture-check: the good capture passes every check" 0 \
 	"PASS tpm-identity:" "PASS firmware-version:" "PASS sha256-bank:" "PASS ek-stable:" \
-	"PASS device-node:" "PASS tpm-target:" "PASS pcr-unextended:"
+	"PASS device-node:" "PASS tpm-target:" "PASS pcr-unextended:" "PASS fuses-unchanged:"
 
-# A capture directory outside the tree, holding only the seven captured files.
+# A capture directory outside the tree, holding only the nine captured files.
 cap="$TMP_ROOT/capture"
 mkdir -p "$cap"
 cp "$FIX/good/properties-fixed.txt" "$FIX/good/pcrs.txt" "$FIX/good/ek-before.pub" "$FIX/good/ek-after.pub" \
-	"$FIX/good/device.txt" "$FIX/good/units.txt" "$FIX/good/pcr-values.txt" "$cap/"
+	"$FIX/good/device.txt" "$FIX/good/units.txt" "$FIX/good/pcr-values.txt" \
+	"$FIX/good/fuses-before.txt" "$FIX/good/fuses-after.txt" "$cap/"
 run env FTPM_CAPTURE="$cap" make -s -C "$ROOT" ftpm-capture-check
 check "make ftpm-capture-check: FTPM_CAPTURE from the environment, outside the tree" 0 "PASS ek-stable:"
 
@@ -30,6 +31,10 @@ check "make ftpm-capture-check: an EK that changed across the reboot fails" nonz
 run make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$FIX/pcr-extended"
 check "make ftpm-capture-check: a PCR of 0 to 16 extended fails" nonzero \
 	"PASS tpm-target:" "FAIL pcr-unextended: PCR 0, 7 extended"
+
+run make -s -C "$ROOT" ftpm-capture-check FTPM_CAPTURE="$FIX/fuses-differ"
+check "make ftpm-capture-check: a fuse word that changed during the run fails" nonzero \
+	"PASS pcr-unextended:" "FAIL fuses-unchanged:"
 
 # The pin is the tree's recipe: a copy of the tree whose recipe moves to another
 # version fails the good capture.

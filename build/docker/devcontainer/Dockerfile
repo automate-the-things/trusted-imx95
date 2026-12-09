@@ -95,6 +95,8 @@ FROM base AS toolchain
 # serves it with openssl s_server for the sealed-window TLS tests.
 # dtc: the device-tree compiler, for the case-switch overlay compile (plan 26 slice 13).
 RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl dtc
+# Where dtc is meant to exist, a missing one fails test/platform_image_case_switch_test.sh.
+ENV REQUIRE_DTC=1
 COPY --from=fetch /out/bin/ /usr/local/bin/
 COPY --from=gosec /out/gosec /usr/local/bin/gosec
 COPY --from=go-tools /out/bin/ /usr/local/bin/
@@ -103,6 +105,8 @@ COPY --from=ele-src /ele-src /opt/ele-src
 ENV ELE_SRC=/opt/ele-src
 # Where the pinned source is meant to exist, a missing one fails the test.
 ENV REQUIRE_ELE_SRC=1
+# BusyBox's cpio lists the RAM bundle's initramfs; a missing one fails test/platform_image_ram_bundle_test.sh.
+ENV REQUIRE_CPIO=1
 # SPSDK 3.14.0 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
 # scripts/ahab/spsdk-venv.sh installs its closure, every file checked against a
 # SHA-256 in scripts/ahab, into /opt/spsdk. CI stages run without network, so
@@ -132,17 +136,33 @@ FROM ${SW_IMAGE} AS secure-world
 ARG SW_DEBIAN_SNAPSHOT=20261122T000000Z
 ARG SW_UV_VERSION=0.13.9
 ARG SW_UV_SHA256=d7f459fe4fd247d830351c75686d3996ace3c6f3f728eb0e85a30b7ada0cef19
+# The runner's apt cache (issue #580) comes only as the BuildKit secret
+# apt_proxy (Makefile, docker-build-sw), mounted for this RUN alone: no ARG,
+# ENV, LABEL or file carries it, so neither a layer nor the image history nor
+# the config holds the address (scripts/image-proxy-leak-check.sh checks).
+# Without the secret apt fetches directly, as before. Acquire::http::Proxy
+# covers http:// sources only, so while a proxy is used the snapshot URIs are
+# http:// (apt still checks every index against the Signed-By keyring); the
+# same RUN writes the https:// sources back before it ends.
 # git: the checkout's own tooling. curl, make, xz-utils: scripts/secure-world-build.sh
 # unpacks the pinned .tar.xz sources and toolchain. GNU tar and coreutils come with
 # the base; scripts/in-toolchain-image.sh needs GNU tar for its --owner stream.
-RUN set -eu; \
-    for s in debian:bookworm debian-security:bookworm-security; do \
-      printf 'Types: deb\nURIs: https://snapshot.debian.org/archive/%s/%s/\nSuites: %s\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n' \
-        "${s%%:*}" "$SW_DEBIAN_SNAPSHOT" "${s##*:}"; \
-    done > /etc/apt/sources.list.d/debian.sources; \
+RUN --mount=type=secret,id=apt_proxy,required=false set -eu; \
+    proxy=; \
+    if [ -s /run/secrets/apt_proxy ]; then proxy=$(cat /run/secrets/apt_proxy); fi; \
+    sources() { \
+      for s in debian:bookworm debian-security:bookworm-security; do \
+        printf 'Types: deb\nURIs: %s://snapshot.debian.org/archive/%s/%s/\nSuites: %s\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n' \
+          "$1" "${s%%:*}" "$SW_DEBIAN_SNAPSHOT" "${s##*:}"; \
+      done > /etc/apt/sources.list.d/debian.sources; \
+    }; \
+    set --; \
+    if [ -n "$proxy" ]; then sources http; set -- -o "Acquire::http::Proxy=$proxy"; else sources https; fi; \
     printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot; \
-    apt-get update -qq; \
-    apt-get install -y -qq --no-install-recommends git curl make xz-utils; \
+    apt-get "$@" update -qq; \
+    apt-get "$@" install -y -qq --no-install-recommends git curl make xz-utils; \
+    set --; proxy=; \
+    sources https; \
     rm -rf /var/lib/apt/lists/*; \
     printf '%s\n' "uv==${SW_UV_VERSION} --hash=sha256:${SW_UV_SHA256}" > /tmp/uv-req.txt; \
     python -m pip install -q --no-cache-dir --require-hashes --only-binary :all: -r /tmp/uv-req.txt; \

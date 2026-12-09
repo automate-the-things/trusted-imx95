@@ -16,7 +16,7 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
 | TA recipe | `platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb` | `optee_ftpm` 4.10.0 on `ms-tpm-20-ref`, at the commits [secure-world/build.md](../secure-world/build.md#the-pins) pins and `secure-world/bsp.lock` holds; no floating revision |
 | OP-TEE OS | `optee-os_%.bbappend` and `optee-os-tadevkit_%.bbappend`, with the shared `optee-ftpm-flags.inc` | `CFG_EARLY_TA=y` with the fTPM TA (UUID in the bbappend) in `EARLY_TA_PATHS` and the PKCS#11 TA in `CFG_IN_TREE_EARLY_TAS`, and the NV storage flags chosen by `TRUSTED_IMX95_FTPM_NV`: `reefs` (default) `CFG_REE_FS=y`, `CFG_RPMB_FS=n`; `rpmb` `CFG_REE_FS=y`, `CFG_RPMB_FS=y`, `CFG_RPMB_WRITE_KEY=n`, `CFG_RPMB_TESTKEY=n` |
 | TPM ordering point | `platform-image/recipes-security/optee/trusted-imx95-tee-nv/trusted-imx95-tpm.target`, installed and enabled (`multi-user.target.wants`) by `trusted-imx95-tee-nv_1.0.bb` | `Requires=` and `After=dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`; a TPM user orders itself after it. A repo target, not systemd's `tpm2.target`, which is pulled in only once the device exists. No ordering cycle with the BSP's `tee-supplicant@.service` (`DefaultDependencies=no`, `Before=sysinit.target`): the target is ordered after it and before nothing. `systemd-analyze verify` on a temporary root holding the target and the NV units passed; the BSP's supplicant unit was not in that root, so the cycle check against it is by reading its ordering only |
-| Debug image | `trusted-imx95-image-debug.bb` | tpm2-tools; the production image does not carry it |
+| Debug image | `trusted-imx95-image-debug.bb` | Everything of the production image, the EK unit and tpm2-tools included, and tpm2-tools named again |
 
 ## The defaults, each provisional
 
@@ -37,9 +37,12 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
    ([question 2](README.md#open-questions-for-the-owner)).
 3. **The kernel driver is built in**, not a module. Reading the pinned kernel, OP-TEE and systemd shows this does not change when the device appears: the TA is put on the TEE bus only after
    `tee-supplicant` opens `/dev/teepriv0`.
-4. **No EK template is chosen in the image** ([question 3](README.md#open-questions-for-the-owner)). The EK is
-   created at first boot by provisioning; RSA 2048 or ECC P-256 stays open.
-5. **tpm2-tools only in the debug image**, which never holds production keys.
+4. **The EK is RSA 2048 at 0x81010001** ([question 3](README.md#open-questions-for-the-owner), decided by the
+   owner). `trusted-imx95-ftpm-ek_1.0.bb` defaults `TRUSTED_IMX95_FTPM_EK_ALG` to `rsa2048` and
+   `TRUSTED_IMX95_FTPM_EK_HANDLE` to 0x81010001; its unit creates the key at first boot and keeps one that exists.
+   A malformed value fails the parse, and the production image refuses any value other than the default.
+5. **tpm2-tools in the production image** (decided by the owner): `trusted-imx95-image` installs
+   `trusted-imx95-ftpm-ek`, which needs tpm2-tools; the evidence collector needs it too.
 
 ## Measured-boot gaps
 

@@ -476,6 +476,93 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	ELE_FAKE_MODE=2 cli 0 --split-confirmed 5 3 gen
 	check "generate, child dies before the started marker: exit 1" 1 "failed"
 	case $OUT in *"outcome unknown"*) fail "a death before the marker was reported as unknown" ;; esac
+	# Data storage over the fake's file-per-id store (ELE_FAKE_DATA): a put in
+	# one process, a get in the next. Stored data is never rollback-protected.
+	ds=$tmp/ds
+	head -c 300 /dev/urandom >"$tmp/data.bin"
+	printf '\0\n\377' >>"$tmp/data.bin"
+	f0=$FAILS
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin" >"$tmp/put.out" 2>"$tmp/put.err" || rc=$?
+	[ "$rc" = 0 ] || fail "put over the fake: exit $rc, want 0" "$(cat "$tmp/put.err")"
+	[ "$(cat "$tmp/put.out")" = "stored 9 committed-not-rollback-protected" ] ||
+		fail "put output is not exactly 'stored 9 committed-not-rollback-protected'" "$(cat "$tmp/put.out")"
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" 5 3 get 9 3<"$tmp/nonce" >"$tmp/get.hex" 2>"$tmp/get.err" || rc=$?
+	[ "$rc" = 0 ] || fail "get over the fake: exit $rc, want 0" "$(cat "$tmp/get.err")"
+	[ "$(cat "$tmp/get.hex")" = "$(od -An -v -tx1 "$tmp/data.bin" | tr -d ' \n')" ] ||
+		fail "get returned other bytes than the put stored (hex)"
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --raw 5 3 get 9 3<"$tmp/nonce" >"$tmp/get.raw" 2>"$tmp/get.err" || rc=$?
+	[ "$rc" = 0 ] || fail "raw get over the fake: exit $rc, want 0" "$(cat "$tmp/get.err")"
+	cmp -s "$tmp/get.raw" "$tmp/data.bin" || fail "raw get returned other bytes than the put stored"
+	[ "$FAILS" != "$f0" ] ||
+		pass "put then get over the fake returns the same bytes (hex and --raw); put reports committed-not-rollback-protected"
+	# The trace of a put and a get: op data_storage, the put's claim only.
+	rm -f "$tmp/tr_ds.jsonl"
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --trace-fd 8 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin" 8>>"$tmp/tr_ds.jsonl" >/dev/null 2>&1 ||
+		fail "put with --trace-fd exited nonzero"
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --trace-fd 8 5 3 get 9 3<"$tmp/nonce" 8>>"$tmp/tr_ds.jsonl" >/dev/null 2>&1 ||
+		fail "get with --trace-fd exited nonzero"
+	want_ds='{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"claimed":"committed-not-rollback-protected","exit":0}
+{"api":"hsm","op":"data_storage","direction":"retrieve","data_id":9,"exit":0}'
+	[ "$(cat "$tmp/tr_ds.jsonl")" = "$want_ds" ] || fail "the put/get trace differs" "$(cat "$tmp/tr_ds.jsonl")"
+	run python3 "$ROOT/scripts/skh-policy-check.py" "$tmp/tr_ds.jsonl"
+	check "the put/get trace: op data_storage, the put claims committed-not-rollback-protected, the policy check accepts it" 0 \
+		"data_storage: not rollback-protected (reported)" "data_storage: ok"
+	ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 get 10 3<"$tmp/nonce"
+	check "get of an id never stored exits 1" 1 "failed"
+	head -c 2049 /dev/zero >"$tmp/data.big"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.big"
+	check "put of 2049 bytes exits 2" 2 "cannot read the data"
+	no_hsm_call "put of 2049 bytes"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6</dev/null
+	check "put of no bytes exits 2" 2 "cannot read the data"
+	no_hsm_call "put of no bytes"
+	# A data descriptor that is not open: exit 2 with the data message, read
+	# after the memory lock and the nonce, and no HSM call.
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<&-
+	check "put with a closed data descriptor exits 2" 2 "cannot read the data"
+	no_hsm_call "put with a closed data descriptor"
+	# The put data is read only after the process memory is locked: with the
+	# lock refused (RLIMIT_MEMLOCK 0) a put exits 2 and has not read its data
+	# descriptor. The descriptor shares one open file description with this
+	# shell, so any byte the client read would be missing from what is left.
+	if [ "$(id -u)" = 0 ]; then
+		echo "skip: uid 0 can lock memory under any RLIMIT_MEMLOCK (put reads no data before the lock)"
+	else
+		rm -f "$tmp/hsm.log" "$tmp/left"
+		rc=0
+		{
+			(
+				ulimit -l 0
+				ELE_FAKE_LOG="$tmp/hsm.log" exec "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" >/dev/null 2>"$tmp/nolock.err"
+			) || rc=$?
+			cat <&6 >"$tmp/left"
+		} 6<"$tmp/data.bin"
+		f0=$FAILS
+		[ "$rc" = 2 ] || fail "put with the memory lock refused: exit $rc, want 2" "$(cat "$tmp/nolock.err")"
+		grep -q 'cannot lock memory' "$tmp/nolock.err" ||
+			fail "put with the memory lock refused: no lock-failure message" "$(cat "$tmp/nolock.err")"
+		cmp -s "$tmp/left" "$tmp/data.bin" || fail "put with the memory lock refused read its data descriptor"
+		no_hsm_call "put with the memory lock refused"
+		[ "$FAILS" != "$f0" ] ||
+			pass "put with the memory lock refused exits 2 and has not read its data descriptor"
+	fi
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --raw 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+	check "--raw on put is refused" 2
+	no_hsm_call "--raw on put"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --split-confirmed 5 3 get 9 3<"$tmp/nonce"
+	check "--split-confirmed on get is refused" 2
+	no_hsm_call "--split-confirmed on get"
+	for mode in 3 4; do
+		ELE_FAKE_MODE=$mode ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+		check "put, child dies after the started marker (mode $mode): exit 3" 3 "outcome unknown" "data stor"
+		case $OUT in *"stored 9"*) fail "put mode $mode: a lost result printed stored" ;; esac
+	done
+	ELE_FAKE_ERR=0xfe ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+	check "put, vendor error after the started marker: exit 3" 3 "outcome unknown"
 	# Hexadecimal sign output on an unbuffered stdout that cannot be written.
 	if [ -w /dev/full ] && command -v stdbuf >/dev/null 2>&1; then
 		rc=0
@@ -778,9 +865,12 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	no_hsm_call "--split-confirmed attest with paths"
 	[ ! -e "$tmp/af/i" ] && [ ! -e "$tmp/af/s" ] && [ ! -e "$tmp/af/o" ] || fail "a usage error wrote a file"
 
-	# collect-evidence.sh with ELE_ATTEST_CMD bound to this client: the
-	# bundle's signed region and signature are the fake's. The TPM command is
-	# a double, as in test/device_lifecycle_collect_test.sh.
+	# collect-evidence.sh with ELE_ATTEST_CMD bound to this client, in the
+	# whole order of the stand-in control plane (test/device_lifecycle/
+	# control_plane.py, a test double): its nonce, the collector, endorse-01 of
+	# the bundle, enroll-01, device-attest-01 tpm. The bundle's signed region
+	# and signature are the fake's. The TPM commands are doubles, as in
+	# test/device_lifecycle_collect_test.sh; tpm2_readpublic logs each run.
 	rm -rf "$tmp/col" && mkdir -p "$tmp/col/bin"
 	{
 		printf '\000\076\000\043'
@@ -788,6 +878,7 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	} >"$tmp/col/ek.bin"
 	cat >"$tmp/col/bin/tpm2_readpublic" <<'EOF'
 #!/usr/bin/env bash
+echo run >>"$TPM_RUNS"
 out=
 while [ $# -gt 0 ]; do
 	[ "$1" != -o ] || out=$2
@@ -799,12 +890,18 @@ EOF
 		printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/col/bin/$n"
 	done
 	chmod +x "$tmp/col/bin"/*
-	nonce=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
-	rm -f "$tmp/hsm.log"
-	ELE_FAKE_LOG="$tmp/hsm.log" EK_FX="$tmp/col/ek.bin" PATH="$tmp/col/bin:$PATH" \
-		ELE_ATTEST_CMD="$tmp/ele_cli attest" run bash "$ROOT/scripts/device-lifecycle/collect-evidence.sh" \
-		--nonce "$nonce" --response-version 3 --ek-handle 0x81010001 --ek-template test-template -o "$tmp/col/out.json"
+	cp_() { CP_STATE="$tmp/col/cp.json" python3 -I "$ROOT/test/device_lifecycle/control_plane.py" "$@"; }
+	collect() { # collect NONCE OUT CLIENT: the collector with ELE_ATTEST_CMD="CLIENT attest"
+		rm -f "$tmp/hsm.log" "$tmp/col/tpm.runs"
+		ELE_FAKE_LOG="$tmp/hsm.log" EK_FX="$tmp/col/ek.bin" TPM_RUNS="$tmp/col/tpm.runs" PATH="$tmp/col/bin:$PATH" \
+			ELE_ATTEST_CMD="$3 attest" run bash "$ROOT/scripts/device-lifecycle/collect-evidence.sh" \
+			--nonce "$1" --response-version 3 --ek-handle 0x81010001 --ek-template test-template -o "$2"
+	}
+	nonce=$(cp_ nonce)
+	[[ $nonce =~ ^[0-9a-f]{32}$ ]] || fail "the stand-in's nonce is not 16 bytes of hex: $nonce"
+	collect "$nonce" "$tmp/col/out.json" "$tmp/ele_cli"
 	check "collect-evidence.sh with ELE_ATTEST_CMD bound to ele_client attest" 0
+	[ -s "$tmp/col/tpm.runs" ] || fail "collect-evidence.sh did not run the tpm2_readpublic double"
 	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "collect-evidence.sh did not reach hsm_dev_attest with the 16-byte nonce"
 	{
 		for i in $(seq 0 255); do printf '%b' "\\x$(printf '%02x' $(((5 * i + 2) & 255)))"; done
@@ -824,6 +921,47 @@ EOF
 	*"\"signed\":\"$(b64 "$tmp/col/info.bin")\""*) ;;
 	*) fail "the bundle's signed region is not the fake's information bytes" ;;
 	esac
+	run cp_ endorse "$tmp/col/out.json"
+	check "the stand-in's endorse-01 accepts the bundle of ele_client attest" 0 "endorse-01: EK certified"
+	run cp_ enroll
+	check "the stand-in's enroll-01 after endorse-01" 0 "enroll-01: enrolled"
+	run cp_ device-attest tpm
+	check "the stand-in's device-attest-01 tpm after enroll-01" 0 "device-attest-01: tpm attested"
+	# A bundle made for an earlier nonce is refused after a new nonce.
+	cp_ nonce >/dev/null
+	run cp_ endorse "$tmp/col/out.json"
+	check "endorse-01 refuses a bundle made for an earlier nonce" 1 "refused: endorse-01: the enclave attestation is not for this challenge"
+
+	# hsm_dev_attest fails: the client is linked with --wrap=hsm_dev_attest
+	# to a wrapper that sets the fake's own failure switch (attest_mode 1)
+	# and calls it. The collector exits non-zero, writes no bundle and never
+	# runs tpm2_readpublic; endorse-01 then has no bundle and refuses.
+	cat >"$tmp/col/attest_fail.c" <<'EOF'
+#include "hsm_api.h"
+#include "ele_hsm_fake.h"
+hsm_err_t __real_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
+hsm_err_t __wrap_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
+hsm_err_t __wrap_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args)
+{
+	fake.attest_mode = 1;
+	return __real_hsm_dev_attest(sess_hdl, args);
+}
+EOF
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -Wl,--wrap=hsm_dev_attest \
+		-o "$tmp/ele_cli_attest_fail" "${bsrc[@]}" "$ROOT/secure-key-handling/client/ele_cli_args.c" \
+		"$ROOT/secure-key-handling/client/ele_client_cli.c" "$ROOT/secure-key-handling/client/ele_trace.c" \
+		"$tmp/col/attest_fail.c"
+	check "ele_client over the fake with hsm_dev_attest failing compiles" 0
+	nonce=$(cp_ nonce)
+	collect "$nonce" "$tmp/col/fail.json" "$tmp/ele_cli_attest_fail"
+	check "collect-evidence.sh exits non-zero when hsm_dev_attest fails" nonzero
+	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "the failing case did not reach hsm_dev_attest"
+	[ ! -e "$tmp/col/fail.json" ] || fail "collect-evidence.sh wrote a bundle after a failed attestation"
+	[ ! -s "$tmp/col/tpm.runs" ] || fail "collect-evidence.sh ran tpm2_readpublic after a failed attestation"
+	run cp_ endorse "$tmp/col/fail.json"
+	check "endorse-01 refuses when the collector wrote no bundle" 1 "refused: endorse-01 without an enclave attestation"
+	run cp_ enroll
+	check "enroll-01 refuses with no endorse-01" 1 "refused: enroll-01 before endorse-01"
 
 	# --trace-fd N: the client appends one JSON line per operation, in the
 	# fields of scripts/skh-policy-check.py, after the operation's own report

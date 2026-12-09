@@ -35,7 +35,7 @@ marks docs/hsm-self-defence/a55-self-defence-design.md \
 	"Whether the non-secure A55 agent may read it on this board is **unconfirmed**" \
 	"Which rung applies to which input is not decided" \
 	"Each is a provisional default, not a decision." \
-	"All provisional; none is answered here." \
+	"a fact an answer rests on that is marked **unconfirmed** or not confirmed stays so." \
 	"its read grant is **unconfirmed**" \
 	"the dm-verity, lockdown, audit and IMA rows are not confirmed"
 
@@ -44,7 +44,7 @@ marks docs/hsm-self-defence/a55-tamper-response-design.md \
 	"message contract is **proposed**, not decided" \
 	"versioned record. **Proposed.** Version 1" \
 	"Status: **proposed, pending owner approval**. Portable C99" \
-	"All proposed; none is answered here."
+	"Question 6 has no recommendation and stays open."
 
 expect "the enclave-access recipe summary stays proposed, pending owner approval" \
 	grep -qF 'reserving the enclave node for xkmsd (proposed, pending owner approval)"' "$ROOT/platform-image/recipes-security/enclave-access/enclave-access.bb"

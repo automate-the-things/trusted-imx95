@@ -44,7 +44,9 @@
 # Each item is one ssh call and ends as one line of capture-manifest:
 #   captured <item>          the file holds the command's output
 #   absent <item>            the existence test on the board said the file or
-#                            tool is not there (the step exits 3, prints nothing)
+#                            tool is not there (the step exits 3, prints
+#                            nothing; ele-stats-dirs prints its no-group
+#                            answer instead, below)
 #   fault <item> <why>       could not read: ssh exited 255, the command exited
 #                            non-zero (an I/O error included), it printed
 #                            nothing where output was due, or the answer is not
@@ -106,10 +108,12 @@ note() {
 # grab ITEM SCRIPT [never-absent [CHECK]]: ITEM (a path relative to the
 # capture) holds SCRIPT's output when it is captured. Returns 0 only then.
 # With never-absent (a query with no existence test), an exit 3 is a fault
-# like any other. CHECK FILE, when given, judges an answer: it prints why and
-# returns non-zero when the answer is not one to keep, a fault.
+# like any other. CHECK FILE, when given, judges an answer: it returns
+# ABSENT_RC when the answer is the board's printed word that the item is not
+# there (absent), or prints why and returns another non-zero status when the
+# answer is not one to keep (a fault).
 grab() {
-	local rc=0 why
+	local rc=0 crc=0 why
 	if ! mkdir -p "$(dirname "$cap/$1")"; then
 		note fault "$1" "cannot create its directory here"
 		return 1
@@ -117,7 +121,12 @@ grab() {
 	rssh "$2" >"$cap/$1.part" || rc=$?
 	[ "$rc" -eq 255 ] || answered=1
 	if [ "$rc" -eq 0 ] && [ -s "$cap/$1.part" ]; then
-		if [ -n "${4:-}" ] && ! why=$("$4" "$cap/$1.part"); then
+		if [ -n "${4:-}" ]; then why=$("$4" "$cap/$1.part") || crc=$?; fi
+		if [ "$crc" -eq "$ABSENT_RC" ]; then
+			rm -f "$cap/$1.part"
+			note absent "$1"
+			return 1
+		elif [ "$crc" -ne 0 ]; then
 			: # the answer is not one to keep: a fault, below
 		elif mv "$cap/$1.part" "$cap/$1"; then
 			note captured "$1"
@@ -154,11 +163,30 @@ grab sys/kernel/security/lockdown "$(file_step /sys/kernel/security/lockdown)"
 
 # --- the enclave node: the names under the platform bus and the counters ----
 grab platform-devices "if test -d $DEVICES; then ls -1 $DEVICES/; else exit $ABSENT_RC; fi"
-# The counters of every node with an ele_stats group: absent when no group
-# matches. A name that is not a plain sysfs name is never put in a command or
-# a path; it is a fault of ele-stats-dirs.
+# The counters of every node with an ele_stats group. The step reads only a
+# platform directory it can read and search (else it exits 1, a fault: an
+# unreadable directory hides its groups, it never shows there are none) and
+# lists the groups; when none matches it prints the directory alone, the
+# no-group answer. Absent rests on that printed answer alone: an exit with
+# nothing printed is a fault (never-absent), and the answer with any other
+# line is a fault. A name that is not a plain sysfs name is never put in a
+# command or a path; it is a fault of ele-stats-dirs.
 # shellcheck disable=SC2016 # remote sh source, expanded on the board
-if grab ele-stats-dirs 'set -- '"$DEVICES"'/*/ele_stats; if test -e "$1"; then ls -d "$@"; else exit '"$ABSENT_RC"'; fi'; then
+ELE_STEP='if test -d '"$DEVICES"' && test -r '"$DEVICES"' && test -x '"$DEVICES"'; then set -- '"$DEVICES"'/*/ele_stats; if test -e "$1"; then ls -d "$@"; else ls -d '"$DEVICES"'; fi; else exit 1; fi'
+# no_group FILE: ABSENT_RC when FILE is the no-group answer alone; a fault
+# when that answer comes with any other line.
+no_group() {
+	local line lines=0 said=0
+	while IFS= read -r line || [ -n "$line" ]; do
+		lines=$((lines + 1))
+		[ "$line" != "$DEVICES" ] || said=1
+	done <"$1"
+	[ "$said" -eq 1 ] || return 0
+	[ "$lines" -ne 1 ] || return "$ABSENT_RC"
+	printf 'the no-group answer with other output'
+	return 1
+}
+if grab ele-stats-dirs "$ELE_STEP" never-absent no_group; then
 	while IFS= read -r d; do
 		node=${d#"$DEVICES/"}
 		node=${node%/ele_stats}
