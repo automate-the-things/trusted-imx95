@@ -192,6 +192,67 @@ hsm_err_t hsm_delete_key(hsm_hdl_t key_management_hdl, op_delete_key_args_t *arg
 	return env_err();
 }
 
+hsm_err_t hsm_open_data_storage_service(hsm_hdl_t key_store_hdl, open_svc_data_storage_args_t *args,
+					hsm_hdl_t *data_storage_hdl)
+{
+	(void)key_store_hdl;
+	note("open_data_storage flags=0x%x", (unsigned)args->flags);
+	*data_storage_hdl = 5;
+	return HSM_NO_ERROR;
+}
+
+hsm_err_t hsm_close_data_storage_service(hsm_hdl_t data_storage_hdl)
+{
+	(void)data_storage_hdl;
+	note("close_data_storage");
+	return HSM_NO_ERROR;
+}
+
+static FILE *data_file(uint32_t id, const char *mode)
+{
+	const char *base = getenv("ELE_FAKE_DATA");
+	char path[512];
+
+	if (!base || snprintf(path, sizeof(path), "%s.%u", base, (unsigned)id) >= (int)sizeof(path))
+		return NULL;
+	return fopen(path, mode);
+}
+
+hsm_err_t hsm_data_storage(hsm_hdl_t data_storage_hdl, op_data_storage_args_t *args)
+{
+	FILE *f;
+
+	(void)data_storage_hdl;
+	fake.ds_calls++;
+	fake.ds_flags = args->flags;
+	fake.ds_id = args->data_id;
+	note("data_storage id=%u flags=0x%x size=%u", (unsigned)args->data_id, (unsigned)args->flags,
+	     (unsigned)args->data_size);
+	if (args->flags & HSM_OP_DATA_STORAGE_FLAGS_STORE) {
+		update_dies();
+		if (fake.ds_mode == 2 || args->data_size > sizeof(fake.ds_buf))
+			return HSM_GENERAL_ERROR;
+		memcpy(fake.ds_buf, args->data, args->data_size);
+		fake.ds_len = args->data_size;
+		if ((f = data_file(args->data_id, "wb"))) {
+			fwrite(args->data, 1, args->data_size, f);
+			fclose(f);
+		}
+		return env_err();
+	}
+	if (fake.ds_mode == 2)
+		return HSM_GENERAL_ERROR;
+	if ((f = data_file(args->data_id, "rb"))) {
+		fake.ds_len = (uint32_t)fread(fake.ds_buf, 1, sizeof(fake.ds_buf), f);
+		fclose(f);
+	}
+	if (fake.ds_len == 0)
+		return HSM_GENERAL_ERROR;
+	memcpy(args->data, fake.ds_buf, fake.ds_len < args->data_size ? fake.ds_len : args->data_size);
+	args->exp_output_size = fake.ds_mode == 1 ? args->data_size + 1 : fake.ds_len;
+	return HSM_NO_ERROR;
+}
+
 /* The counter-split read. Mode (fake.split_mode, else ELE_FAKE_SPLIT): 0 the
  * device reports a split with ELE HSM words, 1 a split with none for the ELE
  * HSM, 2 the read fails, 3 the read succeeds with ELE HSM words and a warning

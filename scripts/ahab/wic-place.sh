@@ -24,11 +24,15 @@
 #   WP_ENV_OFFSET  U-Boot environment offset in bytes (0x700000)
 #   WP_ENV_SIZE    U-Boot environment size in bytes (0x4000)
 #   WP_RECORD      the record file (<image file>.place)
-#   WP_TEST_WRITE_FAIL_AFTER  test seam, read only by test/ahab_wic_place_test.sh:
+#   WP_TEST_SEAMS  1 lets the three test seams below take effect; only
+#                  test/ahab_wic_place_test.sh sets it. Without it each seam
+#                  that is set is named on stderr and ignored, and the tool
+#                  runs as if it were not set.
+#   WP_TEST_WRITE_FAIL_AFTER  test seam (with WP_TEST_SEAMS=1 only):
 #                  the write stops with an error after this many bytes
-#   WP_TEST_RESTORE_FAIL      test seam, read only by test/ahab_wic_place_test.sh:
+#   WP_TEST_RESTORE_FAIL      test seam (with WP_TEST_SEAMS=1 only):
 #                  1 makes the restore of the old extent fail before it writes
-#   WP_TEST_PAUSE_DIR         test seam, read only by test/ahab_wic_place_test.sh:
+#   WP_TEST_PAUSE_DIR         test seam (with WP_TEST_SEAMS=1 only):
 #                  the write (after its first 1024 bytes) and the restore
 #                  create write.paused / restore.paused in this directory and
 #                  wait for write.go / restore.go there (60 s at most)
@@ -50,6 +54,18 @@
 # INT, TERM during the write, the old extent is restored and the image is as
 # it was.
 set -euo pipefail
+
+# The test seams take effect only with WP_TEST_SEAMS=1, read here and nowhere
+# else: without it a seam an operator's shell happens to export is named and
+# dropped before any work, so the python below never sees it.
+if [ "${WP_TEST_SEAMS:-}" != 1 ]; then
+	for seam in WP_TEST_WRITE_FAIL_AFTER WP_TEST_RESTORE_FAIL WP_TEST_PAUSE_DIR; do
+		if [ -n "${!seam+x}" ]; then
+			echo "wic-place: $seam is ignored: test seams need WP_TEST_SEAMS=1" >&2
+			unset "$seam"
+		fi
+	done
+fi
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)

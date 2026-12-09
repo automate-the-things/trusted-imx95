@@ -12,24 +12,33 @@ directory outside the clone and deleted on exit, and the `.bcf` fuse script `nxp
 writes is deleted unread. The SRK table hash it prints belongs to the test PKI only.
 
 ```sh
-make boot-image-test                  # inputs, image, verify, tamper; out/boot-image/
+make boot-image-test                  # inputs, image, verify, tamper; out/boot-image/current/
 make boot-image-test BI_M7=<file>     # trusted-firmware's Cortex-M7 image, on an m7_sha256 line
 make boot-image-test BI_PLATFORM_IMAGE=<dir>               # U-Boot, SPL and OEI of a platform-image build
 make boot-image-test BI_ELE=<file> BI_ELE_LICENCE=accepted # the ELE container, licence accepted
 make boot-image-inputs                # only collect the inputs (pins checked first)
 ```
 
-The image, `inputs.txt` and a `SHA256SUMS` over both go to `out/boot-image/` (`BI_OUT`), which is
-git-ignored. The pinned SPSDK venv is the one of [signing-pipeline.md](signing-pipeline.md).
+The image, `inputs.txt` and a `SHA256SUMS` over both go to `out/boot-image/current/`
+(`BI_OUT/current/`; `BI_OUT` is git-ignored), published the way `make boot-image` publishes its set
+(below), so both targets write one layout. The pinned SPSDK venv is the one of [signing-pipeline.md](signing-pipeline.md).
 
 For a release image, `make boot-image` signs the same layout through an external signer instead of
 the test PKI: real, pinned inputs only, O1 and O2 signed through `BI_SIGNER` over the SRK public keys in
 `BI_SRK_PUBKEYS`, V1 included as delivered, and the image accepted by `scripts/ahab/accept.sh` against
 the reviewed policy file in `BI_POLICY` (no default) before the image, its SRK table hash and a record
-of every input digest and tool version are written to `BI_OUT`. The outputs are written into a staging
-directory on `BI_OUT`'s file system and published by rename (a new `BI_OUT` whole, into an existing
-one file by file with `SHA256SUMS` last), so a reader never sees a partial set and a failed run leaves
-no staging directory behind. `make boot-image-sign-test` tests it
+of every input digest and tool version are written to `BI_OUT`. Readers read them from
+`BI_OUT/current/` (`out/boot-image/current/boot-image.bin`): `current` is a link to a version
+directory in `BI_OUT`, and a run publishes its whole set with one rename, of the new link over
+`current` (or of a new `BI_OUT` whole). Only then are the old version directory and a set written
+straight into `BI_OUT` by an earlier layout removed; a run that cannot remove them fails, with the
+new set published. To read one whole set, resolve the `current` link once and read every file from
+the version directory it names: a reader that opens files through `current/` one by one can mix two
+sets when a run publishes between them. The old version directory is removed right after the
+rename, so a reader still in it can get "No such file or directory"; it then resolves `current`
+again and starts over. A run that fails before the rename,
+or is stopped by a signal at any point, leaves no staging directory behind and never removes the set
+`current` names. `make boot-image-sign-test` tests it
 with `scripts/ahab/test-hsm.py` as the signer. See [signing-pipeline.md](signing-pipeline.md),
 "External signer".
 

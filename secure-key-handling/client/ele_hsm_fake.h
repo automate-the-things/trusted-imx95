@@ -27,6 +27,12 @@ struct ele_fake {
 	 * of the last call. */
 	uint32_t attest_mode, attest_calls, attest_ch_len;
 	uint8_t attest_ch[16];
+	/* Data storage: mode 0 keeps one object (and, with ELE_FAKE_DATA set,
+	 * a file ELE_FAKE_DATA.<id> per object so a later process reads it);
+	 * 1 a retrieve reports one byte more than the caller's buffer; 2 every
+	 * data call fails. The calls, the last flags, id and length. */
+	uint32_t ds_mode, ds_calls, ds_flags, ds_id, ds_len;
+	uint8_t ds_buf[2048];
 	/* One entry per library call, in order: the pid it ran in and the first
 	 * 15 characters of its format string (open_session, key_store, ...). */
 	uint32_t call_pid[32];

@@ -365,7 +365,7 @@ ymlc() {
 	echo "          - srk$(($2 + 3)).pub"
 }
 # mkbin <name> <container spec>...: builds $pki/<name>.bin, one
-# "<fuse>:<srk base>[:<srk_set>[:<m7|a55>[:<payload file>[:<load address>]]]]" per container; the first container's SRK table hash goes to $pki/<name>.hash.
+# "<fuse>:<srk base>[:<srk_set>[:<m7|a55>[:<payload file>[:<load address>]]]]" per container; the first OEM container's SRK table hash goes to $pki/<name>.hash.
 # mkbin_export <name> <container spec>...: the nxpimage export itself, into
 # $pki/<name>.d (its log in $pki/<name>.log).
 mkbin_export() {
@@ -385,7 +385,10 @@ mkbin_export() {
 			ymlc "$sf" "$sb" "${ss:-oem}" "${sk:-a55}" "${sp:-payload.bin}" "${sl:-}" "${sv:-0}"
 		done
 	} >"$pki/$name.d/c.yaml"
-	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export -c c.yaml) >"$pki/$name.log" 2>&1
+	# --no-fuse-scripts: the export writes no hash file and no .bcf fuse script;
+	# srkh.py reads the first OEM container's SRK table hash from the binary.
+	(cd "$pki/$name.d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c c.yaml) >"$pki/$name.log" 2>&1 &&
+		"$venv/bin/python" -I "$pki/srkh.py" "$pki/$name.d/$name.bin" >"$pki/$name.hash" 2>>"$pki/$name.log"
 }
 # mkbin_start <name> <container spec>...: runs that export in the
 # background; mkbin with the same arguments waits for it and checks it.
@@ -405,18 +408,29 @@ mkbin() {
 		mkbin_export "$@" || rc=$?
 	fi
 	[ "$rc" -eq 0 ] ||
-		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export failed for $name"; return 1; }
+		{ tail -n 5 "$pki/$name.log"; fail "nxpimage ahab export or the SRK hash read failed for $name"; return 1; }
 	cp "$pki/$name.d/$name.bin" "$pki/$name.bin"
-	local hf found=0
-	for hf in "$pki/$name.d"/ahab_*_hash.txt; do
-		[ -f "$hf" ] || continue
-		tr -d '[:space:]' <"$hf" >"$pki/$name.hash"
-		found=1
-		break
-	done
-	[ "$found" -eq 1 ] || { fail "nxpimage ahab export wrote no ahab_*_hash.txt for $name"; return 1; }
+	[[ $(<"$pki/$name.hash") =~ ^[0-9A-F]{128}$ ]] || { fail "no 64-byte SRK table hash for $name"; return 1; }
 }
 
+# srkh.py <container binary>: the SRK table hash of its first OEM container,
+# parsed from the binary with the pinned SPSDK (the same bytes the export's
+# hash file held before --no-fuse-scripts suppressed it).
+cat >"$pki/srkh.py" <<'PYEOF'
+import sys
+
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.family import FamilyRevision
+
+with open(sys.argv[1], "rb") as f:
+    image = AHABImage.parse(f.read(), FamilyRevision("mimx9596"))
+for c in image.ahab_containers:
+    if c.flag_srk_set.name.lower() == "oem":
+        print(c.get_srk_hash().hex().upper())
+        sys.exit(0)
+print("srkh.py: no OEM container in " + sys.argv[1], file=sys.stderr)
+sys.exit(1)
+PYEOF
 # Every image below is exported up front, side by side; each mkbin call then
 # waits for its own export (mkbin refuses arguments that differ from these).
 mkbin_start f3 3:0

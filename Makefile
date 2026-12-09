@@ -493,9 +493,8 @@ export ELE_UBOOT_ARCHIVE
 
 ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt) with ele_ahab.c at the U-Boot commit boot-container/inputs.lock pins: the pinned archive, SHA-256 checked, fetched once outside the checkout (ELE_UBOOT_ARCHIVE=<file>, default under ~/.cache/trusted-imx95); no board
 	@lock=boot-container/inputs.lock; \
-	commit=$$(sed -n 's/^uboot_commit=//p' "$$lock"); \
-	url=$$(sed -n 's/^uboot_archive_url=//p' "$$lock"); \
-	[ -n "$$commit" ] && [ -n "$$url" ] || { echo "ele-event-codes-check: no uboot_commit or uboot_archive_url in $$lock"; exit 2; }; \
+	commit=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_commit) || exit 2; \
+	url=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_archive_url) || exit 2; \
 	archive=$${ELE_UBOOT_ARCHIVE:-$${XDG_CACHE_HOME:-$$HOME/.cache}/trusted-imx95/uboot-imx-$$commit.tar.gz}; \
 	dir=$$(dirname "$$archive"); \
 	mkdir -p "$$dir" && real=$$(cd "$$dir" && pwd -P) && repo=$$(pwd -P) || exit 2; \
@@ -505,8 +504,7 @@ ele-event-codes-check: ## Diff the ELE code tables (scripts/ele-event-codes.txt)
 		curl -fsSL --proto '=https' -o "$$archive.part" "$$url" || { rm -f "$$archive.part"; echo "ele-event-codes-check: cannot fetch $$url"; exit 2; }; \
 		mv "$$archive.part" "$$archive"; \
 	fi; \
-	want=$$(sed -n 's/^uboot_archive_sha256=//p' "$$lock"); \
-	[ -n "$$want" ] || { echo "ele-event-codes-check: no uboot_archive_sha256 in $$lock"; exit 2; }; \
+	want=$$(python3 -I scripts/ele-event-decode.py --lock "$$lock" --lock-value uboot_archive_sha256) || exit 2; \
 	have=$$(sha256sum "$$archive" | cut -d' ' -f1); \
 	if [ "$$have" != "$$want" ]; then \
 		echo "ele-event-codes-check: $$archive has SHA-256 $$have, not the pinned $$want; it is not used."; \
@@ -545,10 +543,10 @@ boot-image-inputs: ## Collect the boot image inputs into BI_OUT/inputs (stand-in
 	@scripts/boot-image-inputs.sh --check
 	@scripts/boot-image-inputs.sh --collect "$(BI_OUT)/inputs" $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
 
-boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image and SHA256SUMS in BI_OUT
+boot-image-test: boot-image-inputs ## Assemble, sign (test PKI outside the tree, pinned SPSDK), verify every container and tamper-test every payload; image, inputs.txt and SHA256SUMS in BI_OUT/current/ (one rename publishes the set, as boot-image does)
 	@scripts/ahab/boot-image.sh --inputs "$(BI_OUT)/inputs" --out "$(BI_OUT)"
 
-boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT
+boot-image: ## Sign the boot image with an external signer: real inputs only (boot-image-inputs.sh --check --require-real), O1 and O2 signed through BI_SIGNER (an SPSDK signature provider, never a key file) over BI_SRK_PUBKEYS, accepted by accept.sh against BI_POLICY (no default); image, SRK table hash and record in BI_OUT/current/ (one rename publishes the set)
 	@BI_OUT="$(BI_OUT)" scripts/ahab/boot-image-sign.sh $${BI_M7:+--m7 "$$BI_M7"} $${BI_PLATFORM_IMAGE:+--platform-image "$$BI_PLATFORM_IMAGE"} $${BI_ELE:+--ele "$$BI_ELE"}
 
 boot-image-sign-test: ## Sign through scripts/ahab/test-hsm.py on loopback with inputs the input check takes as real; accepted by accept.sh; a key path, a missing policy, a stand-in and a foreign SRK_TABLE_HASH refused (test keys outside the tree, no board, no fuse)
@@ -633,7 +631,7 @@ integration-test-oem-key-provisioning: ## Integration test of the oem-key-provis
 # FTPM_CAPTURE reaches the recipe through the environment, never expanded into its shell source.
 export FTPM_CAPTURE
 
-ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset); host-side, no TPM
+ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from the board's fTPM (FTPM_CAPTURE=<dir>; docs/ftpm/README.md): tpm-identity (the pinned fTPM TA answers), firmware-version, sha256-bank, ek-stable (the same EK after a reboot), device-node (/dev/tpm0 and /dev/tpmrm0), tpm-target (the TPM target and its units active), pcr-unextended (SHA-256 PCRs 0-16 at reset), fuses-unchanged (the fuse words read after the run equal those read before); host-side, no TPM
 	@[ -n "$$FTPM_CAPTURE" ] || { echo "ftpm-capture-check: set FTPM_CAPTURE=<dir>"; exit 2; }
 	@python3 -I scripts/ftpm-capture-check.py "$$FTPM_CAPTURE"
 
