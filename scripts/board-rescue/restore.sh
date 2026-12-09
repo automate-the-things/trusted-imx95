@@ -44,7 +44,7 @@
 # ssh after the reboot, 240), RESTORE_IO_TIMEOUT (seconds per hash or write
 # command, 7200).
 # Prints only paths, sizes, hashes and step names; reads nothing from the board
-# but its size, boot files and network setup.
+# but its size, boot files, network setup and its network drivers' modules.
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -286,6 +286,29 @@ wait_ssh() {
 	done
 }
 
+# The newc writer the board scripts of the modules and session-key steps share:
+# each appends one newc cpio archive to the initramfs, 4-byte aligned as the
+# kernel's initramfs unpacker requires. zeros <n>: n NUL bytes; entry <name>
+# <mode, decimal> <size>: a newc header and the name, padded; size_of <file>.
+newc_sh=$(
+	cat <<'EOS'
+zeros() {
+	i=0
+	while [ "$i" -lt "$1" ]; do printf '\000'; i=$((i + 1)); done
+}
+entry() {
+	ns=$((${#1} + 1))
+	printf '070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X' 1 "$2" 0 0 1 0 "$3" 0 0 0 0 "$ns" 0
+	printf '%s\000' "$1"
+	zeros $(((4 - (110 + ns) % 4) % 4))
+}
+size_of() {
+	set -- $(wc -c <"$1")
+	echo "$1"
+}
+EOS
+)
+
 # --- board preflight and kexec ---------------------------------------------
 if [ "$nokexec" -eq 0 ]; then
 	step preflight
@@ -336,31 +359,186 @@ EOS
 	[ "$have" = "$want" ] || die "uploaded initramfs has SHA-256 $have, want $want"
 	echo "restore: /tmp/rescue.cpio.gz $want"
 
+	step modules
+	# The rescue system runs this kernel (/boot/Image), so this system's own
+	# modules match it: the board collects the modules that drive the
+	# interface the rescue system will use (the device's and the PHY's drivers
+	# and every driver above them in sysfs, with their modules.dep
+	# dependencies) and appends them to a copy of the initramfs as one more
+	# newc archive under lib/modules/rescue, with an order file (dependencies
+	# first) that init's load_modules follows. A driver that is built in has no
+	# module: nothing to carry, and zero modules appends nothing. It refuses a
+	# needed module it cannot carry (no modules.dep for this kernel, a
+	# compressed file without its decompressor), so the kexec never starts a
+	# rescue system that cannot reach the network for want of a driver.
+	mod_if=${ifc:-${b_if:-eth0}}
+	case $mod_if in '' | *[!A-Za-z0-9_.:@-]*) die "bad interface name '$mod_if'" ;; esac
+	modout=$({
+		printf '%s\n' "$newc_sh"
+		cat <<'EOS'
+set -f
+umask 077
+sys=${RESCUE_MOD_SYS:-/sys}
+lib=${RESCUE_MOD_LIB:-/lib/modules}
+in=/tmp/rescue.cpio.gz
+out=/tmp/rescue-modules.img
+work=/tmp/rescue-modules.d
+ifc=$2
+err() { echo "ERR $*"; rm -rf "$out" "$work"; exit 0; }
+rm -rf "$out" "$work"
+[ -e "$sys/class/net/$ifc" ] || err "no network interface $ifc on the running system: cannot tell which drivers the rescue system needs"
+sysr=$(cd "$sys" && pwd -P) || err "cannot read $sys"
+need=""
+# walk <sysfs path>: the loadable module of every driver bound to the device
+# there and to every device above it, up to $sys/devices. A driver whose
+# module link leads to a /sys/module entry without initstate is built in.
+walk() {
+	p=$(cd "$1" 2>/dev/null && pwd -P) || return 0
+	while :; do
+		case $p in "$sysr"/devices/*) ;; *) return 0 ;; esac
+		if m=$(cd "$p/driver/module" 2>/dev/null && pwd -P) && [ -e "$m/initstate" ]; then
+			m=${m##*/}
+			case " $need " in *" $m "*) ;; *) need="$need $m" ;; esac
+		fi
+		p=${p%/*}
+	done
+}
+walk "$sys/class/net/$ifc/device"
+walk "$sys/class/net/$ifc/phydev"
+if [ -z "$need" ]; then
+	echo "modules=0"
+	exit 0
+fi
+rel=$(uname -r) || err "uname -r failed"
+dir=$lib/$rel
+[ -f "$dir/modules.dep" ] || err "the drivers of $ifc need modules (${need# }) and there is no $dir/modules.dep"
+# key_of <module name>: its modules.dep key (a path under $dir); a module
+# name has _ where its file name may have -.
+key_of() {
+	pat="" r=$1
+	while [ -n "$r" ]; do
+		c=${r%"${r#?}"}
+		r=${r#?}
+		case $c in _) pat="$pat[-_]" ;; *) pat="$pat$c" ;; esac
+	done
+	while IFS= read -r l; do
+		k=${l%%:*}
+		b=${k##*/}
+		# shellcheck disable=SC2254 # $pat is the pattern
+		case ${b%%.ko*} in $pat) echo "$k"; return 0 ;; esac
+	done <"$dir/modules.dep"
+	return 1
+}
+# deps_of <key>: its dependencies' keys; status 1 when the key has no line.
+deps_of() {
+	while IFS= read -r l; do
+		case $l in "$1:"*) echo "${l#*:}"; return 0 ;; esac
+	done <"$dir/modules.dep"
+	return 1
+}
+all="" todo=""
+for m in $need; do
+	k=$(key_of "$m") || err "module $m drives $ifc but is not in $dir/modules.dep"
+	todo="$todo $k"
+done
+while :; do
+	set -- $todo
+	[ "$#" -gt 0 ] || break
+	k=$1
+	shift
+	todo=$*
+	case " $all " in *" $k "*) continue ;; esac
+	all="$all $k"
+	d=$(deps_of "$k") || err "$k is not in $dir/modules.dep"
+	todo="$todo $d"
+done
+# Dependencies first: a module goes in once every one of its dependencies has.
+set -- $all
+order="" left=$*
+while [ -n "$left" ]; do
+	next="" moved=0
+	for k in $left; do
+		ready=1
+		for d in $(deps_of "$k"); do
+			case " $order " in *" $d "*) ;; *) ready=0 ;; esac
+		done
+		if [ "$ready" = 1 ]; then order="$order $k" moved=1; else next="$next $k"; fi
+	done
+	[ "$moved" = 1 ] || err "a dependency cycle in $dir/modules.dep:$next"
+	set -- $next
+	left=$*
+done
+mkdir "$work" || err "cannot create $work"
+cnt=0 list=""
+for k in $order; do
+	cnt=$((cnt + 1))
+	f=$dir/$k
+	b=${k##*/}
+	case $b in
+	*.ko) n=${b%.ko} dec="" ;;
+	*.ko.xz) n=${b%.ko.xz} dec=xz ;;
+	*.ko.zst) n=${b%.ko.zst} dec=zstd ;;
+	*.ko.gz) n=${b%.ko.gz} dec=gzip ;;
+	*) err "$k is not a kernel module file this step can carry" ;;
+	esac
+	[ -f "$f" ] || err "module $n: no $f"
+	[ -z "$dec" ] || command -v "$dec" >/dev/null || err "module $n is $f and the board has no $dec to decompress it"
+	fn=$cnt-$n.ko
+	[ "$cnt" -ge 10 ] || fn=0$fn
+	if [ -z "$dec" ]; then cat "$f"; else "$dec" -dc "$f"; fi >"$work/$fn" || err "cannot read $f"
+	h=$(sha256sum "$work/$fn") || err "cannot hash $fn"
+	echo "module=$n ${h%% *}"
+	list="$list $fn"
+done
+printf '%s\n' $list >"$work/order"
+sz=$(size_of "$in")
+{
+	cat "$in"
+	zeros $(((4 - sz % 4) % 4))
+	entry lib 16877 0
+	entry lib/modules 16877 0
+	entry lib/modules/rescue 16877 0
+	for fn in $list order; do
+		fs=$(size_of "$work/$fn")
+		entry "lib/modules/rescue/$fn" 33024 "$fs"
+		cat "$work/$fn"
+		zeros $(((4 - fs % 4) % 4))
+	done
+	entry 'TRAILER!!!' 0 0
+} >"$out" || err "cannot write $out"
+rm -rf "$work"
+echo "modules=$cnt"
+EOS
+	} | board "sh -s -- rescue-modules $mod_if") || die "modules step failed"
+	nmods=""
+	while IFS= read -r l; do
+		case $l in
+		ERR*) die "board modules: ${l#ERR }" ;;
+		module=*) echo "restore: module ${l#module=}" ;;
+		modules=*) nmods=${l#modules=} ;;
+		esac
+	done <<<"$modout"
+	[[ $nmods =~ ^[0-9]+$ ]] || die "the board's module step gave no module count"
+	echo "restore: $nmods driver module(s) for $mod_if carried to the rescue system"
+
 	step session-key
 	# The board generates the key and appends it to the initramfs as one more
 	# newc cpio archive holding /rescue.key, 4-byte aligned as the kernel's
 	# initramfs unpacker requires. The key comes back over this ssh session
 	# only; it is not printed here.
-	keyout=$(board 'sh -s -- rescue-key' <<'EOS'
+	keyout=$({
+		printf '%s\n' "$newc_sh"
+		cat <<'EOS'
 set -e
 umask 077
 in=/tmp/rescue.cpio.gz
+# The modules step's result, when it carried any: the key archive stays last.
+[ ! -f /tmp/rescue-modules.img ] || in=/tmp/rescue-modules.img
 out=/tmp/rescue-initrd.img
 k=$(head -c 32 /dev/urandom | sha256sum)
 k=${k%% *}
 [ "${#k}" -eq 64 ] || { echo "ERR no random key"; exit 0; }
-zeros() {
-	i=0
-	while [ "$i" -lt "$1" ]; do printf '\000'; i=$((i + 1)); done
-}
-entry() { # entry <name> <mode, decimal> <size>: a newc header and the name
-	ns=$((${#1} + 1))
-	printf '070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X' 1 "$2" 0 0 1 0 "$3" 0 0 0 0 "$ns" 0
-	printf '%s\000' "$1"
-	zeros $(((4 - (110 + ns) % 4) % 4))
-}
-set -- $(wc -c <"$in")
-sz=$1
+sz=$(size_of "$in")
 rm -f "$out"
 {
 	cat "$in"
@@ -372,7 +550,7 @@ rm -f "$out"
 } >"$out"
 echo "key=$k"
 EOS
-	) || die "session key step failed"
+	} | board 'sh -s -- rescue-key') || die "session key step failed"
 	key=""
 	while IFS= read -r l; do
 		case $l in
