@@ -23,6 +23,12 @@ DTS_REL=recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts
 DTS="$PI/$DTS_REL"
 DTB_NAME=imx95-19x19-frdm-pro-trusted.dtb
 KDT_WANT="KERNEL_DEVICETREE = \"freescale/$DTB_NAME\""
+# The ten BSP blobs meta-imx-bsp's machine conf (lf-6.18.37-2.1.0) appends under
+# use-nxp-bsp: an :append outlives KDT_WANT, so the distro conf removes each.
+KDT_BSP="imx95-19x19-frdm-pro imx95-19x19-frdm-pro-aqr113c imx95-19x19-frdm-pro-aud-hat
+imx95-19x19-frdm-pro-dual-os08a20-isp imx95-19x19-frdm-pro-inmate imx95-19x19-frdm-pro-neutron
+imx95-19x19-frdm-pro-os08a20-isp imx95-19x19-frdm-pro-os08a20-combo-isp imx95-19x19-frdm-pro-root
+imx95-19x19-frdm-pro-waveshare-7inch-c-panel"
 W="$TMP_ROOT/fdt-writer.py"
 
 # The default CMA pool's size in the BSP board tree, as #440 recorded it
@@ -102,8 +108,9 @@ source_check() {
 # kdt_check PIROOT: one line per way the layer departs from building and
 # publishing the one trusted blob; nothing when it holds.
 kdt_check() {
-	local piroot=$1 f rel line n=0 dist=0 src=0 mk=0 task=0
+	local piroot=$1 f rel line n=0 dist=0 src=0 mk=0 task=0 rm=0 w b
 	local kapp=recipes-kernel/linux/linux-imx_%.bbappend
+	local -A removed=()
 	while IFS= read -r -d '' f; do
 		rel=${f#"$piroot"/}
 		while IFS= read -r line; do
@@ -112,6 +119,9 @@ kdt_check() {
 			n=$((n + 1))
 			if [ "$rel" = conf/distro/trusted-imx95.conf ] && [ "$T" = "$KDT_WANT" ]; then
 				dist=$((dist + 1))
+			elif [ "$rel" = conf/distro/trusted-imx95.conf ] && [[ $T =~ ^KERNEL_DEVICETREE:remove\ =\ \"([^\"]*)\"$ ]]; then
+				rm=$((rm + 1))
+				for w in ${BASH_REMATCH[1]}; do removed[$w]=1; done
 			elif [ "$rel" = "$kapp" ] && [[ $T == "KERNEL_DEVICETREE:append = \"\${@oe.utils.conditional('TRUSTED_IMX95_CASE_SWITCH', '1', "* ]]; then
 				:
 			else
@@ -120,6 +130,14 @@ kdt_check() {
 		done <"$f"
 	done < <(find "$piroot" -type f -print0)
 	[ "$dist" -eq 1 ] || echo "the distro conf does not set, once: $KDT_WANT"
+	[ "$rm" -eq 1 ] || echo "the distro conf does not remove the machine's BSP blobs with one KERNEL_DEVICETREE:remove line"
+	for b in $KDT_BSP; do
+		[ -n "${removed[freescale/$b.dtb]:-}" ] || echo "the distro conf does not remove freescale/$b.dtb"
+		unset "removed[freescale/$b.dtb]"
+	done
+	for w in "${!removed[@]}"; do
+		echo "the distro conf removes $w, which is not a BSP blob of the machine"
+	done
 	while IFS= read -r line; do
 		trim "$line"
 		[ "$T" = "SRC_URI += \"file://${DTS_REL##*/}\"" ] && src=$((src + 1))
@@ -379,6 +397,14 @@ pimut two-blobs "$DISTRO_REL" "freescale/$DTB_NAME\"" "freescale/$DTB_NAME frees
 	"the distro conf does not set, once"
 pimut other-file recipes-core/images/trusted-imx95-image.bb "" 'KERNEL_DEVICETREE += "freescale/imx95-19x19-frdm-pro.dtb"' \
 	"recipes-core/images/trusted-imx95-image.bb sets KERNEL_DEVICETREE"
+pimut remove-trusted "$DISTRO_REL" 'KERNEL_DEVICETREE:remove = "' "KERNEL_DEVICETREE:remove = \"freescale/$DTB_NAME " \
+	"removes freescale/$DTB_NAME, which is not a BSP blob"
+pimut keep-root "$DISTRO_REL" ' freescale/imx95-19x19-frdm-pro-root.dtb' '' \
+	"does not remove freescale/imx95-19x19-frdm-pro-root.dtb"
+pimut no-remove "$DISTRO_REL" 'KERNEL_DEVICETREE:remove = "' '#KERNEL_DEVICETREE:remove = "' \
+	"does not remove the machine's BSP blobs with one KERNEL_DEVICETREE:remove line"
+pimut two-removes "$DISTRO_REL" "" 'KERNEL_DEVICETREE:remove = "freescale/imx95-19x19-frdm-pro.dtb"' \
+	"does not remove the machine's BSP blobs with one KERNEL_DEVICETREE:remove line"
 pimut no-src "recipes-kernel/linux/linux-imx_%.bbappend" "SRC_URI += \"file://${DTS_REL##*/}\"" "" \
 	"does not name ${DTS_REL##*/} in SRC_URI"
 pimut no-task "recipes-kernel/linux/linux-imx_%.bbappend" "addtask trusted_dts after do_patch before do_configure" "" \
