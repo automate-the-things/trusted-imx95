@@ -166,6 +166,28 @@ done <<EOF
 $(find "$ROOT/platform-image" -type f)
 EOF
 expect "no file of the layer holds an ssh public key" test "$keys" -eq 0
+# Bitbake's shell parser raises NotImplementedError on arithmetic expansion,
+# so a recipe, append, class, include or conf holding one fails the parse
+# (the authorised-key recipe did, whenever the key was set). arith_files DIR:
+# the bitbake-parsed files under DIR that hold one.
+arith_files() {
+	local f l
+	while IFS= read -r f; do
+		case $f in *.bb | *.bbappend | *.bbclass | *.inc | *.conf) ;; *) continue ;; esac
+		while IFS= read -r l || [ -n "$l" ]; do
+			# shellcheck disable=SC2016 # the literal text $((, not an expansion
+			[[ $l == *'$(('* ]] && { printf '%s\n' "$f"; break; }
+		done <"$f"
+	done <<EOF
+$(find "$1" -type f)
+EOF
+}
+expect "no bitbake-parsed file of the layer uses shell arithmetic expansion" test -z "$(arith_files "$ROOT/platform-image")"
+mkdir -p "$nt/arith"
+cp "$dk" "$nt/arith/k.bb"
+# shellcheck disable=SC2016 # the arithmetic is the text under test
+printf '\tn=$((n + 1))\n' >>"$nt/arith/k.bb"
+expect "negative: a recipe with shell arithmetic expansion is caught" test "$(arith_files "$nt/arith")" = "$nt/arith/k.bb"
 cp "$img" "$nt/prod.bb"
 printf 'IMAGE_INSTALL:append = " openssh-sshd"\n' >>"$nt/prod.bb"
 expect "negative: a production recipe naming openssh-sshd is caught" test "$(no_ssh_server "$nt/prod.bb" && echo clean || echo caught)" = caught
