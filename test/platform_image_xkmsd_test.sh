@@ -340,9 +340,11 @@ clientcert_ok() {
 	return 0
 }
 
-# The board CA on the device: the CA bundle in xkmsd's TLS directory on the
-# state partition (scripts/xkms/xkmsd-deploy.sh checks the server against it).
-board_ca=/var/lib/xkms/storage/unified-tls/ca-bundle.pem
+# The board's client-CA root on the device: <datastore.path>/ca-bundle.pem,
+# which `xkmsd init` writes at the pinned tag (cmd/xkmsd persistCABundle) and
+# which issues the admin client certificate (docs/xkms-board/README.md). Not
+# unified-tls/ca-bundle.pem: that root verifies the server, not clients.
+board_ca=/var/lib/xkms/storage/ca-bundle.pem
 
 # clientca_ok CONF: when tls.client_auth asks for client certificates, they
 # verify against the board CA, not the system roots: tls.ca_file (the key
