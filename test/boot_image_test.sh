@@ -898,8 +898,8 @@ run "$PC" "$img_out/current/boot-image.bin" "$TMP_ROOT/fv0.policy" "$BIM"
 check "negative (e) control: the same policy file with FUSE_VERSION_MIN 0 passes" 0 "policy: OK"
 
 # --- V1, O1, O2 (docs/plans/376.md slice 2) ---
-# Each container's SRK set and entries (image type/core from the flags, IMX95RM Rev. 7
-# §13.5 Tables 47-51 as docs/boot-container/dev-boot-workflow-survey.md §8 records them:
+# Each container's SRK set and entries (image type/core from the flags, IMX95RM
+# §13.5 as docs/boot-container/dev-boot-workflow-survey.md §8 records them:
 # type 0x3 executable, 0x5 OEI, 0x6 ELE firmware; core 0x1 M33, 0x2 A55, 0xB M7), each
 # container's SRK table hash, and whether each entry's payload starts with its input.
 vo_out=$("$spsdk_venv/bin/python" -I - "$img_out/current/boot-image.bin" "$TMP_ROOT/in3" <<'PY'

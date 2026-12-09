@@ -98,8 +98,8 @@ Container 3's addresses:
 `cortex-a55`, carrying `bl31.bin`, `u-boot.bin`, `tee.bin` in that order, and the `atf` and `tee`
 load address and entry point equal the values above.
 
-The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out. The order and the grouping into containers are a default; the container set the boot ROM
-loads and has the enclave verify is described in IMX95RM Rev. 7 §13.5 and §13.12.3. O1 follows the order of
+The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out. The order and the grouping into containers are a default; the container set
+the image gives the boot ROM to load and verify follows IMX95RM §13.5 and IMX95RM §13.12.3. O1 follows the order of
 SPSDK 3.14.0's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the set SPL loads.
 `scripts/ahab/boot-image-manifest.yaml` is the one manifest, and the policy checker's default.
 
@@ -215,7 +215,7 @@ stand-in. Nothing from an NXP-licensed repository is in this repository.
 
 The entry's load address and entry point are those of `scripts/ahab/m7-container.yaml`: the load address is
 the M7's own view of its TCM, the entry point the TCM in the Cortex-M33's view. The TCM size split and
-whether the TCM needs ECC initialisation before it is written are left open (IMX95RM Rev. 7 §3.2, §32.5).
+whether the TCM needs ECC initialisation before it is written are left open (IMX95RM §3.2, IMX95RM §32.5).
 
 ## What the test checks
 
@@ -258,8 +258,7 @@ check on the written image against the committed profile and requires that a cop
 
 `scripts/ahab/rm-layout-check.py <image> --profile <file> --srk-hash <hex>` is a second checker of the
 built image, independent of SPSDK: it reads the bytes with the Python standard library (`python3 -I`) and
-checks them against the AHAB 2.0 container layout of IMX95RM Rev. 7 Ch. 13, as the facts below restate
-it. `boot-image.sh` runs it right after the policy check, with
+checks them against the AHAB container layout with the rules below (IMX95RM Ch. 13). `boot-image.sh` runs it right after the policy check, with
 `scripts/ahab/boot-image-rm-profile.txt` and the SRK table hashes `scripts/ahab/srk-hash.py` prints for the
 same configuration (the OEM one from the `srk_set: oem` containers, the vendor one with `--srk-set nxp` from the
 `srk_set: nxp` containers, never by container position; no container of a set, or two tables in one set, stops
@@ -272,31 +271,27 @@ It walks the containers from the image offset in 16 KB steps for as long as a co
 and the slot's header starts before the earliest payload any container read so far points at, so payload
 bytes are never read as a header (the test image puts every header in its own 16 KB slot). The rule names are those of the output.
 
-- **Container header** (IMX95RM Rev. 7 §13.5, Tables 47-48, pp. 288-291): `header-tag`,
-  `header-version`, `header-length`; in the flags word `flags-srk-set`, `flags-reserved`, `flags-vdet`
-  (the forbidden VDET value) and `fast-boot` (the invalid mode, and the NOR-only mode on any other boot
-  device; §13.12.3, pp. 305-308); `header-reserved` and `image-array` (the image array ends before the
-  signature block).
-- **Image entries** (Tables 50-51, pp. 291-293): `entry-type`, `entry-core`, `entry-hash-type`,
-  `entry-reserved`; `entry-bounds` (the payload lies inside the file and after its container's header
-  and signature block); `image-hash` (recomputed with `hashlib`, the digest left-aligned with a zero
-  tail; a SHAKE hash fails closed, as its output length is not in the facts held); `image-iv` (zero);
-  `entry-overlap` (no payload overlaps a header or another payload).
-- **Signature block** (Table 52, pp. 293-294; Table 56, p. 298): `sigblk-tag`, `sigblk-version`,
-  `sigblk-length` (the signature block's offset plus its length is the container length),
-  `sigblk-parts`, `sigblk-order`, `sigblk-align` (8-byte boundaries), `sigblk-overlap` (each part
-  starts at or after the previous part's end), `sigblk-padding` (zero), `sigblk-bounds`, `signature-tag`, `signature-length` (ECDSA as r then s, for the selected SRK's curve).
-- **SRK** (pp. 294-295, p. 298): `srk-array-tag`, `srk-table-tag`, `srk-record-tag`, `srk-record-alg`,
+- **Container header** (IMX95RM §13.5): `header-tag`, `header-version`, `header-length`; in the flags
+  word `flags-srk-set`, `flags-reserved`, `flags-vdet` and `fast-boot` (IMX95RM §13.12.3);
+  `header-reserved` and `image-array` (the image array ends before the signature block).
+- **Image entries** (IMX95RM §13.5): `entry-type`, `entry-core`, `entry-hash-type`, `entry-reserved`;
+  `entry-bounds` (the payload lies inside the file and after its container's header and signature block);
+  `image-hash` (recomputed with `hashlib`; a SHAKE hash fails closed, as its output length is not in the
+  facts held); `image-iv` (zero); `entry-overlap` (no payload overlaps a header or another payload).
+- **Signature block** (IMX95RM §13.5): `sigblk-tag`, `sigblk-version`, `sigblk-length` (the signature
+  block's offset plus its length is the container length), `sigblk-parts`, `sigblk-order`, `sigblk-align`
+  (8-byte boundaries), `sigblk-overlap` (each part starts at or after the previous part's end),
+  `sigblk-padding` (zero), `sigblk-bounds`, `signature-tag`, `signature-length` (for the selected SRK's curve).
+- **SRK** (IMX95RM §13.5): `srk-array-tag`, `srk-table-tag`, `srk-record-tag`, `srk-record-alg`,
   `srk-record-curve`, `srk-record-flags`, `srk-table-length`, `srk-data-tag`, `srk-data` (the SRK data
   names the selected key), `srk-array-length`, and `srk-hash`: its own SHA-512 over the SRK table alone,
   compared with the value passed in.
-- **Profile** (the boot device, its page size, the known deviations): `boot-offset` (Table 49, p. 291,
-  including the second image set); `set-order`, `one-per-kind`, `oem-present`, `oem-m33` and `srk-set`
-  (§13.5, pp. 286-287; a container whose entries are all ELE firmware is the ELE container, all V2X
-  dummy the V2X container, any other the OEM container); `header-size` and `oem-align` (p. 287,
-  on every container; `loader-set` is the one second OEM container, the A55 set SPL loads);
-  `m7-tcm` (the M7 entry point in the M33-view ITCM, its load range in the M33-view ITCM or DTCM;
-  §3.2, Table 13, pp. 63-64; Table 14, p. 77); `profile`, `deviation` and `deviation-unused`.
+- **Profile** (the boot device, its page size, the known deviations; IMX95RM §13.5): `boot-offset`
+  (including the second image set); `set-order`, `one-per-kind`, `oem-present`, `oem-m33` and `srk-set`
+  (a container whose entries are all ELE firmware is the ELE container, all V2X dummy the V2X container,
+  any other the OEM container); `header-size` and `oem-align` (on every container; `loader-set` is the one
+  second OEM container, the A55 set SPL loads); `m7-tcm` (the M7 entry point in the M33-view ITCM, its
+  load range in the M33-view ITCM or DTCM; IMX95RM §3.2); `profile`, `deviation` and `deviation-unused`.
 
 ### Against the unsigned reference
 
@@ -324,12 +319,12 @@ departs from the RM facts as held here; a board run or the Security Reference Ma
 
 | Deviation | Class | What the test image does | Cite |
 |---|---|---|---|
-| `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the core values held are the M33, A55 and M7 ones. | IMX95RM Rev. 7 §13.5, Table 51, pp. 292-293 |
-| `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. Which view the M33 ROM wants for the load address is not in the facts held. | IMX95RM Rev. 7 §3.2, Table 13, pp. 63-64; Table 14, p. 77; §13.5, p. 287 |
-| `sig-align-4` | unconfirmed | SPSDK 3.14.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block, where the RM puts each part on an 8-byte boundary. `nxpimage ahab verify` accepts it; whether the enclave does is for a board run. | IMX95RM Rev. 7 §13.5, Table 52, pp. 293-294 |
+| `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the core values held are the M33, A55 and M7 ones. | IMX95RM §13.5 |
+| `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. Which view the M33 ROM wants for the load address is not in the facts held. | IMX95RM §3.2, IMX95RM §13.5 |
+| `sig-align-4` | unconfirmed | SPSDK 3.14.0 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block, where the layout check wants each part on an 8-byte boundary. `nxpimage ahab verify` accepts it; whether the enclave does is for a board run. | IMX95RM §13.5 |
 
-Not deviations: the image carries no DDR firmware, which the OEM container may carry but need
-not (IMX95RM Rev. 7 §13.5, pp. 286-287); the order, the vendor container V1 first and then the OEM container O1, is the
+Not deviations: the image carries no DDR firmware, which the layout
+check does not require (IMX95RM §13.5); the order, the vendor container V1 first and then the OEM container O1, is the
 ROM's; O1 carries OEI and the M33 System Manager; V1 is on its own SRK set, and the checker fails it on the OEM
 SRK hash (`--nxp-srk-hash` must differ from `--srk-hash`); the headers fit their 16 KB and the OEM container
 is 1 KB aligned. O2 is the A55 set SPL loads (`loader-set`: one A55-only OEM container right after an O1
@@ -342,15 +337,14 @@ events and info read back afterwards. It would show only that this image starts 
 silicon revision; it says nothing about the signing root, because an OEM-open device holds no SRK hash.
 Nothing in this repository does it, and the test PKI image cannot pass a closed device, whose fuses hold
 another SRK hash. What it would add to the host checks: whether the enclave accepts the container order and
-entry layout chosen above, whether each core starts at the stated address, and what the event log says. IMX95RM Rev. 7 gives the container order and the ROM's
-load, verify and jump sequence (§13.5, §13.12.3); the board run is still what confirms them on this board. The
+entry layout chosen above, whether each core starts at the stated address, and what the event log says. The host
+checks follow IMX95RM §13.5 and IMX95RM §13.12.3; the board run is still what confirms them on this board. The
 per-life-cycle rules are in the i.MX 95 Security Reference Manual, which this repository does not cite.
 
 ## Left open
 
 - The container order, the grouping and the M7 addresses against the ROM's rules: answered by the
-  [Layout check](#layout-check) (IMX95RM Rev. 7 §13.5, pp. 286-287; §3.2, Table 13, pp. 63-64; Table 14,
-  p. 77). The order and the grouping are the ROM's, with O2 as the A55 set SPL
+  [Layout check](#layout-check) (IMX95RM §13.5, IMX95RM §3.2). The order and the grouping are the ROM's, with O2 as the A55 set SPL
   loads and V1 on its own vendor test SRK set; the M7 entry point is in the
   M33-view ITCM, its load address in the M7's own view. Still open: the three *unconfirmed* deviations
   (`ele-core-6`, `m7-load-m7-view`, `sig-align-4`), for a board run or the Security Reference Manual.

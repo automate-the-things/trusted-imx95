@@ -250,6 +250,16 @@ bi_jget() {
 
 bi_sha() { sha256sum | cut -d' ' -f1; }
 
+# bi_plain_is <decrypt output> <plaintext>: true only when the output is
+# exactly the plaintext or exactly its standard base64 encoding (xkmsctl over
+# xkmsd's unix socket prints the plaintext base64-encoded). A trailing newline
+# is dropped by the caller's $(...); anything else, a substring of either form
+# included, is a mismatch.
+bi_plain_is() {
+	[ "$1" = "$2" ] && return 0
+	[ -n "$1" ] && [ "$1" = "$(printf '%s' "$2" | base64 | tr -d '\n')" ]
+}
+
 # bi_ready [<seconds>]: xkmsd answers a key list.
 bi_ready() {
 	local i=0 max=${1:-90}
@@ -478,11 +488,12 @@ bi_verify_set() {
 			fi
 			;;
 		sym)
-			# only a decrypt that succeeds and returns the plaintext passes: an
-			# error, a timeout or a wrong key is a failure, never a pass
+			# only a decrypt that succeeds and returns exactly the plaintext
+			# (or exactly its base64) passes: an error, a timeout, a wrong key
+			# or other bytes is a failure, never a pass
 			ok=0
-			if out=$(bi_ctl key decrypt "$id" "$a" --nonce "$b" --tag "$c" 2>&1); then
-				case $out in *"$d"*) ok=1 ;; esac
+			if out=$(bi_ctl key decrypt "$id" "$a" --nonce "$b" --tag "$c" 2>/dev/null); then
+				! bi_plain_is "$out" "$d" || ok=1
 			fi
 			[ "$ok" = 1 ] || { bi_crit "key $id: acknowledged ciphertext no longer decrypts to its plaintext"; bad=$((bad + 1)); }
 			;;
