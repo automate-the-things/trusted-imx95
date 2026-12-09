@@ -116,7 +116,7 @@ number. Vendor documents are cited by document, revision and section only
     item 6. Status: open.
 20. **Obtain the non-public manuals for the event log?** Options: (a) request
     them; (b) use public sources and the board's output. Recommendation: (a).
-    IMX95RM and RM00284 Rev. 4.5 are held; the Security Reference
+    RM00284 Rev. 4.5 and IMX95RM are held; the Security Reference
     Manual is not. Source: `docs/boot-container/ele-event-log-survey.md` §8
     item 7. Status: open.
 21. **How does the build obtain and pin the enclave firmware?** Options: (a)
@@ -268,7 +268,7 @@ number. Vendor documents are cited by document, revision and section only
     as observation only. Source: `docs/boot-container/secure-boot-test-plan.md`
     §9 item 4. Status: open.
 53. **Request the Security Reference Manual and reference manual under
-    NDA?** Options: (a) yes; (b) no. Recommendation: (a). IMX95RM Rev. 7 is
+    NDA?** Options: (a) yes; (b) no. Recommendation: (a). IMX95RM is
     held. Source: `docs/boot-container/secure-boot-test-plan.md` §9 item 5.
     Status: open.
 54. **Do the tests target AHAB container v2 only, or v1 too?** Options: (a)
