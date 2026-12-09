@@ -32,6 +32,13 @@ mk_tree() {
 
 chk() { run python3 "$CHECK" "$@"; }
 
+# as_nobody <cmd...>: runs the command as uid and gid 65534 with no
+# supplementary groups. When the privileges cannot be dropped it fails (no
+# python3, or setuid refused); it never runs the command as the caller.
+as_nobody() {
+	python3 -I -c 'import os,sys; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
+
 T="$TMP_ROOT/fixed"
 mk_tree "$T"
 TAB="$TMP_ROOT/table.txt"
@@ -139,24 +146,35 @@ check "a --tree that is a file exits 2" 2 "is not a directory"
 
 # 4b. A component file that exists but cannot be read: exit 2 naming the
 # relative path, no traceback and no verdict or SUMMARY line, with or without
-# --strict. Root reads a mode 000 file, so the case needs a non-root user.
+# --strict. Root reads a mode 000 file, so as root the checker runs as uid
+# 65534 (as_nobody) and meets the same EACCES as a non-root user.
 no_out() { [[ "$OUT" != *"$1"* ]]; }
+R="$TMP_ROOT/unreadable"
+mk_tree "$R"
+U4B=
 if [ "$(id -u)" = 0 ]; then
-	echo "skip unreadable component file: running as root, which reads a mode 000 file"
-else
-	R="$TMP_ROOT/unreadable"
-	mk_tree "$R"
-	chmod 000 "$R/core/tee/b.c"
-	for strict in "" --strict; do
-		chk --tree "$R" --table "$TAB" ${strict:+"$strict"}
-		check "unreadable component file${strict:+ $strict}: exits 2" 2 \
-			"optee-cve-check: cannot read core/tee/b.c: "
-		expect "unreadable component file${strict:+ $strict}: no traceback" no_out "Traceback"
-		expect "unreadable component file${strict:+ $strict}: no SUMMARY" no_out "SUMMARY"
-		expect "unreadable component file${strict:+ $strict}: no verdict" no_out "PASS fixed:"
-	done
-	chmod 644 "$R/core/tee/b.c"
+	# uid 65534 searches the temp tree and reads the table, the component
+	# files and a copy of the checker (the clone may not be searchable).
+	U4B="$TMP_ROOT/optee-cve-check.py"
+	cp "$CHECK" "$U4B"
+	chmod o+x "$TMP_ROOT"
+	chmod -R o+rX "$R"
+	chmod o+r "$TAB" "$U4B"
 fi
+chmod 000 "$R/core/tee/b.c"
+for strict in "" --strict; do
+	if [ -n "$U4B" ]; then
+		run as_nobody python3 "$U4B" --tree "$R" --table "$TAB" ${strict:+"$strict"}
+	else
+		chk --tree "$R" --table "$TAB" ${strict:+"$strict"}
+	fi
+	check "unreadable component file${strict:+ $strict}: exits 2" 2 \
+		"optee-cve-check: cannot read core/tee/b.c: "
+	expect "unreadable component file${strict:+ $strict}: no traceback" no_out "Traceback"
+	expect "unreadable component file${strict:+ $strict}: no SUMMARY" no_out "SUMMARY"
+	expect "unreadable component file${strict:+ $strict}: no verdict" no_out "PASS fixed:"
+done
+chmod 644 "$R/core/tee/b.c"
 
 # 4c. A component path that cannot be examined or is not a regular file: exit
 # 2 naming the relative path, no traceback and no verdict or SUMMARY line, with
