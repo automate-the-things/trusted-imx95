@@ -26,7 +26,11 @@ for t in env sed cp mkdir dirname basename cat rm rmdir git date sha256sum ln; d
 done
 for t in $hosttools; do
 	[ "$t" != git ] || continue # the real git (in $tools) records the checkout
-	printf '#!/bin/sh\nexit 0\n' >"$stub/$t"
+	if [ "$t" = python3 ]; then # the real one: the device-tree gate runs it
+		printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" >"$stub/$t"
+	else
+		printf '#!/bin/sh\nexit 0\n' >"$stub/$t"
+	fi
 	chmod +x "$stub/$t"
 done
 
@@ -40,6 +44,114 @@ cd "$1"
 INNER
 EOF
 chmod +x "$tmp/fetch"
+# fdt-writer.py <lock> <case> <out> [--truncate]: the stub bitbake's device
+# tree, an FDT v17 blob written the way test/platform_image_dt_check_test.sh
+# writes its blobs (window from secure-world/bsp.lock). Case pass: the window
+# reserved, the SMMU on, the default CMA pool clear of the window, and the
+# BSP's rcec@1,0 on the NETC bus (at the node path the list names) in no
+# iommu-map entry (the repository's named
+# open finding, platform-image/dt-open-findings.txt); case pool: the same with
+# the CMA pool's alloc-ranges over the window. --truncate cuts the blob short.
+export BB_FDT_WRITER=$tmp/fdt-writer.py BB_LOCK=$ROOT/secure-world/bsp.lock
+cat >"$BB_FDT_WRITER" <<'EOF'
+import struct
+import sys
+
+lock, case, out, *flags = sys.argv[1:]
+vals = {}
+with open(lock, encoding="utf-8") as f:
+    for ln in f:
+        k, _, v = ln.strip().partition("=")
+        vals[k] = v
+WIN = int(vals["SM_SECURE_BASE"], 16)
+WSIZE = int(vals["SM_SECURE_END"], 16) + 1 - WIN
+
+
+def s(text):
+    return text.encode() + b"\0"
+
+
+def u32(*vs):
+    return b"".join(struct.pack(">I", v) for v in vs)
+
+
+def u64(*vs):
+    return b"".join(struct.pack(">Q", v) for v in vs)
+
+
+def node(name, props=(), children=()):
+    return (name, list(props), list(children))
+
+
+cma = [("compatible", s("shared-dma-pool")), ("reusable", b""), ("size", u64(0x10000000)),
+       ("linux,cma-default", b"")]
+if case == "pool":
+    cma.append(("alloc-ranges", u64(WIN - 0x2000000, 0x10000000)))
+else:
+    cma.append(("alloc-ranges", u64(0xC0000000, 0x30000000)))
+rsv = [node(f"secure@{WIN:x}", [("reg", u64(WIN, WSIZE)), ("no-map", b"")]), node("linux,cma", cma)]
+smmu = [("compatible", s("arm,smmu-v3")), ("phandle", u32(1)), ("#iommu-cells", u32(1))]
+soc = node("soc", [("#address-cells", u32(2)), ("#size-cells", u32(2)), ("ranges", b"")], [
+    node("iommu@490d0000", smmu),
+    node("pcie@4c300000", [("compatible", s("fsl,imx95-pcie")), ("device_type", s("pci")),
+                           ("iommu-map", u32(0, 1, 0x10, 1, 0x100, 1, 0x11, 7)),
+                           ("iommu-map-mask", u32(0x1FF)), ("status", s("okay"))]),
+    node("system-controller@4cde0000", [], [node("pcie@4ca00000", [("compatible", s("pci-host-ecam-generic")),
+                                             ("device_type", s("pci")),
+                                             ("iommu-map", u32(0, 1, 0x20, 1, 0x40, 1, 0x23, 1))], [
+        node("ethernet@0,0", [("compatible", s("pci1131,e101")), ("reg", u32(0, 0, 0, 0, 0)),
+                              ("status", s("okay"))]),
+        node("ethernet@8,0", [("compatible", s("pci1131,e101")), ("reg", u32(0x4000, 0, 0, 0, 0)),
+                              ("status", s("okay"))]),
+        node("rcec@1,0", [("reg", u32(0x800, 0, 0, 0, 0))]),
+    ])]),
+])
+root = node("", [("#address-cells", u32(2)), ("#size-cells", u32(2)), ("compatible", s("example,board"))], [
+    node("chosen", [("bootargs", s("console=ttyLP0,115200 root=/dev/mmcblk0p2 rootwait"))]),
+    node("memory@80000000", [("device_type", s("memory")), ("reg", u64(0x80000000, 0x80000000))]),
+    node("reserved-memory", [("#address-cells", u32(2)), ("#size-cells", u32(2)), ("ranges", b"")], rsv),
+    soc,
+])
+
+strings, offs = b"", {}
+
+
+def stroff(name):
+    global strings
+    if name not in offs:
+        offs[name] = len(strings)
+        strings += name.encode() + b"\0"
+    return offs[name]
+
+
+def pad(b):
+    return b + b"\0" * (-len(b) % 4)
+
+
+def emit(n):
+    name, props, children = n
+    body = struct.pack(">I", 1) + pad(name.encode() + b"\0")
+    for pname, val in props:
+        body += struct.pack(">III", 3, len(val), stroff(pname)) + pad(val)
+    for c in children:
+        body += emit(c)
+    return body + struct.pack(">I", 2)
+
+
+dt_struct = emit(root) + struct.pack(">I", 9)
+rsvmap = struct.pack(">QQ", 0, 0)
+off_rsv = 48
+off_struct = off_rsv + len(rsvmap)
+off_strings = off_struct + len(dt_struct)
+total = off_strings + len(strings)
+header = struct.pack(">10I", 0xD00DFEED, total, off_struct, off_strings, off_rsv, 17, 16, 0,
+                     len(strings), len(dt_struct))
+blob = header + b"\0" * 8 + rsvmap + dt_struct + strings
+if "--truncate" in flags:
+    blob = blob[:len(blob) - 16]
+with open(out, "wb") as f:
+    f.write(blob)
+EOF
 # Stub bitbake: `bitbake TARGET...` logs its arguments and writes the deploy
 # files a Yocto build leaves (real files, plus the plain-name symlinks);
 # `-e` prints SOURCE_DATE_EPOCH; `-m` is the server stop.
@@ -135,12 +247,27 @@ for t in "$@"; do
 	ln -sf "$b.ext4" "$d/$t-$BB_MACHINE.rootfs.ext4"
 done
 # The machine's boot files, each an undated link to a dated copy, once per
-# build. BB_NOBOOT=<name>: that one is not written.
+# build. BB_NOBOOT=<name>: that one is not written. The dtb is a real FDT
+# blob (fdt-writer.py); BB_DTB_CASE picks it: pass (the default), pool (the
+# CMA pool over the secure window), truncated (a blob cut short), none (no
+# *.dtb at all), other (the passing blob under another dtb name only).
 [ -n "${BB_NOART:-}" ] || {
 	ts=${BB_TS:-20261123000000}
 	for bf in imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb; do
 		[ "${BB_NOBOOT:-}" != "$bf" ] || continue
-		echo "boot-$bf" >"$d/$bf-$ts.dated"
+		case $bf in
+		*.dtb)
+			dcase=${BB_DTB_CASE:-pass}
+			[ "$dcase" != none ] || continue
+			[ "$dcase" != other ] || bf=imx95-19x19-frdm-pro.dtb
+			case $dcase in
+			pool) python3 -I "$BB_FDT_WRITER" "$BB_LOCK" pool "$d/$bf-$ts.dated" ;;
+			truncated) python3 -I "$BB_FDT_WRITER" "$BB_LOCK" pass "$d/$bf-$ts.dated" --truncate ;;
+			*) python3 -I "$BB_FDT_WRITER" "$BB_LOCK" pass "$d/$bf-$ts.dated" ;;
+			esac || exit 1
+			;;
+		*) echo "boot-$bf" >"$d/$bf-$ts.dated" ;;
+		esac
 		ln -sf "$bf-$ts.dated" "$d/$bf"
 	done
 }
@@ -227,15 +354,59 @@ check "a failing bitbake fails the script" nonzero
 expect "a failing bitbake leaves no artefacts" test ! -e "$tmp/out"
 rm -rf "$tmp/d" "$tmp/out"
 BB_NOART=1 brun "$stub:$tools"
-check "no artefacts: fails" nonzero "left no wic or rootfs image for trusted-imx95-image"
+# An empty deploy directory stops at the device-tree gate (no *.dtb), before
+# the artefacts are looked at; BB_META and BB_SKIP below reach that check.
+check "no artefacts: fails" nonzero "FAIL gate: no *.dtb in" "the device-tree gate failed (exit 1)"
+expect "no artefacts: nothing published" test ! -e "$tmp/out"
 
-# A deploy directory that lacks a boot file fails the build, naming it.
-for bf in imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb; do
+# A deploy directory that lacks a boot file fails the build, naming it. (The
+# dtb: a deploy directory whose only blob has another name passes the
+# device-tree gate below and still fails here.)
+for bf in imx-boot.tagged Image; do
 	rm -rf "$tmp/d" "$tmp/out"
 	BB_NOBOOT=$bf brun "$stub:$tools"
 	check "no $bf in the deploy directory: fails" nonzero "the deploy directory has no $bf"
 	expect "no $bf: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
 done
+rm -rf "$tmp/d" "$tmp/out"
+BB_DTB_CASE=other brun "$stub:$tools"
+check "no imx95-19x19-frdm-pro-trusted.dtb, another dtb that passes the gate: fails" nonzero \
+	"SUMMARY platform-image-dt: PASS (1 dtb" "the deploy directory has no imx95-19x19-frdm-pro-trusted.dtb"
+expect "no imx95-19x19-frdm-pro-trusted.dtb: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
+
+# The device-tree gate: the build runs scripts/platform-image-dt-check.sh on
+# its deploy directory before it publishes. A finding (exit 1), no *.dtb
+# (exit 1) and a blob the gate cannot read (exit 2) each end the build with the
+# gate's SUMMARY line and publish nothing.
+rm -rf "$tmp/d" "$tmp/out"
+BB_DTB_CASE=pass brun "$stub:$tools"
+check "dt gate, a passing blob: published" 0 \
+	"INFO open dt-master: /soc/system-controller@4cde0000/pcie@4ca00000 (NETC bus): requester ID 0x8 of /soc/system-controller@4cde0000/pcie@4ca00000/rcec@1,0" \
+	"SUMMARY platform-image-dt: PASS (1 dtb, 2 checker runs, 0 failed, 0 unreadable)" "OK, 10 artefacts"
+expect "dt gate, a passing blob: the dtb is published" test -f "$tmp/out/imx95-19x19-frdm-pro-trusted.dtb"
+cp "$tmp/out/SHA256SUMS" "$tmp/sums.before"
+# A failing build after a published one leaves that output as it was.
+BB_DTB_CASE=pool brun "$stub:$tools"
+check "dt gate, a finding after a published build: fails" nonzero \
+	"FAIL pool: /reserved-memory/linux,cma" \
+	"platform-image-build: the device-tree gate failed (exit 1) on $tmp/d/build/tmp/deploy/images/$want: SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 1 failed, 0 unreadable); nothing published"
+expect "dt gate, a finding: the earlier output is left as it was" cmp -s "$tmp/sums.before" "$tmp/out/SHA256SUMS"
+rm -f "$tmp/sums.before"
+for c in pool:1 truncated:2 none:1; do
+	rm -rf "$tmp/d" "$tmp/out"
+	BB_DTB_CASE=${c%:*} brun "$stub:$tools"
+	check "dt gate, ${c%:*}: fails with the gate's summary" nonzero \
+		"platform-image-build: the device-tree gate failed (exit ${c#*:}) on $tmp/d/build/tmp/deploy/images/$want: SUMMARY platform-image-dt: FAIL"
+	expect "dt gate, ${c%:*}: bitbake ran" test "$(bbtargets)" = trusted-imx95-image
+	expect "dt gate, ${c%:*}: nothing published" test ! -e "$tmp/out"
+done
+rm -rf "$tmp/d" "$tmp/out"
+BB_DTB_CASE=none brun "$stub:$tools"
+check "dt gate, no *.dtb: the gate names it" nonzero "FAIL gate: no *.dtb in $tmp/d/build/tmp/deploy/images/$want"
+rm -rf "$tmp/d" "$tmp/out"
+BB_DTB_CASE=truncated brun "$stub:$tools"
+check "dt gate, a truncated blob: the gate's exit 2 is named" nonzero \
+	"(checker exit 2: input it cannot read)" "SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 0 failed, 2 unreadable)"
 rm -rf "$tmp/d" "$tmp/out"
 BB_NOSPDX=1 brun "$stub:$tools"
 check "no SBOM: fails and names the target" nonzero "no SPDX SBOM" "trusted-imx95-image"
@@ -593,8 +764,11 @@ rm -rf "$tmp/d" "$tmp/out"
 # build runs from a scratch git copy of the script and platform-image/.
 sc=$tmp/scratch-clone
 rm -rf "$sc" "$tmp/d" "$tmp/out"
-mkdir -p "$sc/scripts"
+mkdir -p "$sc/scripts" "$sc/secure-world"
 cp "$script" "$ROOT/scripts/platform-image-effective.sh" "$ROOT/scripts/platform-image-layers.sh" "$ROOT/scripts/ftpm-nv-select.sh" "$sc/scripts/"
+# The device-tree gate and its checkers, which read the window from the lock.
+cp "$ROOT/scripts/platform-image-dt-check.sh" "$ROOT/scripts/dtb-secure-window-check.py" "$ROOT/scripts/dma-posture-check.py" "$sc/scripts/"
+cp "$ROOT/secure-world/bsp.lock" "$sc/secure-world/"
 cp -r "$ROOT/platform-image" "$sc/platform-image"
 git -C "$sc" init -q
 git -C "$sc" add -A
