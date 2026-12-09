@@ -39,6 +39,12 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.keywrap import InvalidUnwrap, aes_key_unwrap
 
 SIG_LEN = 16
+# The identifier octets of the blob's last two items. SPSDK 3.14.0
+# spsdk/image/ahab/tlv.py, KeyImportTLV: KiEncryptedPrk (the wrapped key) has
+# TAG 21 and KiSignature (the CMAC) TAG 30, both via Ki: application class,
+# primitive, so each identifier octet is 0x40 | TAG.
+WRAPPED_TAG = 0x40 | 21
+SIG_TAG = 0x40 | 30
 
 
 def hkdf_sha256(ikm, salt, info, length):
@@ -115,6 +121,8 @@ def check(blob_path, mksk_path, raw_path):
     items = find_wrapped(blob)
     sig_start, sig_value_start, sig = items[-1]
     wrapped = items[-2][2]
+    if blob[sig_start] != SIG_TAG or blob[items[-2][0]] != WRAPPED_TAG:
+        raise ValueError("last two TLVs are not the wrapped key and the signature")
     if len(sig) != SIG_LEN:
         raise ValueError("signature TLV is not 16 bytes")
     wrap_sk = hkdf(mksk, b"oemelefwkeyimportwrap256")

@@ -25,8 +25,10 @@ mkdir -p "$BIN"
 # --- The stand-in control plane -------------------------------------------
 # test/device_lifecycle/control_plane.py, state in $W/cp.json. Verbs: nonce,
 # endorse BUNDLE, enroll, device-attest FMT. Every verb refuses (exit 1,
-# "refused: ...") out of order.
+# "refused: ...") out of order. The file carries a python3 shebang, so git
+# keeps it mode 100755; the test still runs it through python3 -I.
 [ -f "$CP" ] || { echo "FAIL: no stand-in control plane at $CP"; exit 1; }
+[ -x "$CP" ] || { echo "FAIL: $CP is not executable (git mode 100755)"; exit 1; }
 cp_() { CP_STATE="$W/cp.json" python3 -I "$CP" "$@"; }
 
 # --- Device doubles --------------------------------------------------------

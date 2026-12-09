@@ -134,7 +134,9 @@ traditional) form; a file the check cannot read fails it, never passes as holdin
 work directory, nested directories and dotfiles included, is checked before and after the export
 (`--no-fuse-scripts`; a `.bcf` or a private key found there fails the run). After the export the image goes through `scripts/ahab/accept.sh` with `BI_POLICY`. A rejection at any stage, e.g. a
 policy whose `SRK_TABLE_HASH` is not the signing table's (stage 2.2), writes nothing. Only on
-`accept: OK` does `BI_OUT` get:
+`accept: OK` does `BI_OUT` get, in `BI_OUT/current/` (the path readers read; `current` is a link to
+a version directory, replaced by one rename, the old one removed after; how to read one whole set
+is in [boot-image.md](boot-image.md)):
 
 - `boot-image.bin`;
 - `srk-table-hash.txt`, the SRK table hash of the four public keys;

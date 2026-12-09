@@ -56,6 +56,16 @@ cat >"$BIN/ele-attest" <<'EOF'
 echo "ele-attest $1" >>"$FAKE_CALLS"
 printf 'signed %s' "$1" >"$2" && head -c 96 /dev/urandom >"$3"
 EOF
+# Every other tpm2 tool the scripts could reach is a trap that logs its call and fails,
+# so none falls through to the host's PATH unseen.
+for c in tpm2_evictcontrol tpm2_nvdefine tpm2_nvwrite tpm2_nvundefine tpm2_nvread \
+	tpm2_nvreadpublic tpm2_nvincrement tpm2_nvextend tpm2_nvsetbits tpm2_nvwritelock \
+	tpm2_clear tpm2_clearcontrol tpm2_changeauth tpm2_createprimary tpm2_create tpm2_load \
+	tpm2_startup tpm2_shutdown tpm2_selftest tpm2_getcap tpm2_flushcontext tpm2_pcrread \
+	tpm2_pcrextend tpm2_pcrreset tpm2_quote tpm2_dictionarylockout tpm2_hierarchycontrol; do
+	# shellcheck disable=SC2016 # the trap's body is literal text
+	printf '%s\n' '#!/bin/sh' 'echo "${0##*/} $*" >>"$FAKE_CALLS"' 'exit 1' >"$BIN/$c"
+done
 chmod +x "$BIN"/*
 
 # boot: ftpm-ek-create with the test's handle, as the unit runs it.
@@ -125,12 +135,20 @@ expect "negative: another TPM's EK differs from the first boot's" \
 
 # The collector reads the EK read-only and the boot script only creates: no other
 # TPM command ran.
+# others [CALLS]: the calls in CALLS (default $FAKE_CALLS) other than createek, readpublic
+# and the ELE stand-in.
 others() {
 	local l
 	while IFS= read -r l; do
 		case $l in "tpm2_createek "* | "tpm2_readpublic "* | "ele-attest "*) ;; *) echo "$l" ;; esac
-	done <"$FAKE_CALLS"
+	done <"${1:-$FAKE_CALLS}"
 }
 expect "no TPM command other than createek and readpublic ran" test -z "$(others)"
+# Negative: a trapped tool's call is seen. It runs against a copy of the log, not the live one.
+cp "$FAKE_CALLS" "$TMP_ROOT/calls.neg"
+FAKE_CALLS=$TMP_ROOT/calls.neg PATH="$BIN:$PATH" tpm2_evictcontrol -C o -c "$H" >/dev/null 2>&1 &&
+	fail "negative: the tpm2_evictcontrol trap exits 0"
+expect "negative: a trapped tpm2_evictcontrol is logged" test "$(others "$TMP_ROOT/calls.neg")" = "tpm2_evictcontrol -C o -c $H"
+expect "negative: the others check sees a trapped call" test -n "$(others "$TMP_ROOT/calls.neg")"
 
 finish

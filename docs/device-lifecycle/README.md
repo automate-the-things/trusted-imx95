@@ -28,7 +28,7 @@ This folder is the device side of go-trusted-platform's `hsm-device-lifecycle` r
 
 ## Open questions for the owner
 
-Thirty-one questions, each the owner's to decide; each stays open until the owner answers it. Where a question also stands in a linked document, that document's text wins. "Rec." is the recommendation or provisional default, not a decision; "Overlap" names the questions that touch the same ground. Each lettered option a recommendation names is spelled out under [Options named in the recommendations](#options-named-in-the-recommendations).
+Thirty-one questions, each the owner's to decide; the owner has answered some of them. A1 and F1 are the owner's decision ([architecture.md](architecture.md#decision)). A2, A3, B1, B3, C1 to C3, E1 to E4, E6, E7, F2 and G1 are answered as [plan 25](../plans/25.md#open-questions) recommends: accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written), and their "Rec." cell states the plan's answer, no more. For E1 to E7 the accepted answer adds: nothing is scripted and a development board's life cycle is left as it is. Every other question stays open until the owner answers it. Where a question also stands in a linked document, that document's text wins. A "Rec." cell that does not start "accepted" is the recommendation or provisional default, not a decision; "Overlap" names the questions that touch the same ground. Each lettered option a recommendation names is spelled out under [Options named in the recommendations](#options-named-in-the-recommendations).
 
 The NXP root is the one answer that matters most. A2 (attestation Q2), C3 (enrollment Q3, first-request authority) and B1 (evidence-binding Q1) all turn on whether the enclave evidence chains to a root that go-trusted-platform will trust. A2 is the single answer that unblocks the others: C3 says it depends on it, and B1 says to re-examine (b) once it is known.
 
@@ -37,17 +37,17 @@ The NXP root is the one answer that matters most. A2 (attestation Q2), C3 (enrol
 | Label | Question | Source | Rec. | Overlap |
 |---|---|---|---|---|
 | A1 | What evidence does the board present (enclave response, plus key attestation, token wrapper, or OP-TEE evidence)? | this list | answered: the owner's decision, see [architecture.md](architecture.md#decision) | C2 (wire encoding), B1 |
-| A2 | What root does the evidence chain to (NXP key or CA, factory-pinned key, OEM-imported key)? | this list | no recommendation | C3 and B1 turn on it; the answer here unblocks them |
-| A3 | Which response versions are accepted, and how is freshness enforced? | this list | (a), verifier-chosen 16-byte nonce | B3 (nonce field) |
+| A2 | What root does the evidence chain to (NXP key or CA, factory-pinned key, OEM-imported key)? | this list | accepted (owner decision 1873, queue item 456): a trust anchor held by go-xkms's endorse-01 verifier, taken from the vendor out of band and pinned there; never supplied by the device and never fetched from a vendor service when verifying. Which key it is waits for the vendor's answer | C3 and B1 turn on it; the answer here unblocks them |
+| A3 | Which response versions are accepted, and how is freshness enforced? | this list | accepted (owner decision 1873, queue item 456): (a), versions 2 and 3, with the verifier's 16-byte nonce | B3 (nonce field) |
 | A4 | Should EdgeLock 2GO be used for provisioning or attestation certificates? | this list | (c), decide after NXP confirms i.MX 95 support | C4 (NXP cloud in the enrollment path) |
 
 ### Binding and re-registration
 
 | Label | Question | Source | Rec. | Overlap |
 |---|---|---|---|---|
-| B1 | Which binding between the TPM and the chip? | this list | provisional default: (a) now, with (d) as the carried evidence | A2 (root), A1, B3 |
+| B1 | Which binding between the TPM and the chip? | this list | accepted (owner decision 1873, queue item 456): (a) with (d), and B3 (b): the factory's record of the EK is what the verifier trusts, the attestation and the EK are presented in one session, and the session alone is not proof | A2 (root), A1, B3 |
 | B2 | How is a re-created EK re-registered after an NV wipe? | this list | provisional default: (b), pending go-xkms's endorse-01 checks | B6 is the same question from the ftpm side |
-| B3 | Is a device-chosen value in the enclave nonce field acceptable at all? | this list | provisional default: (b), the nonce stays the verifier's | A3, B1 |
+| B3 | Is a device-chosen value in the enclave nonce field acceptable at all? | this list | accepted (owner decision 1873, queue item 456): (b), the nonce stays the verifier's and carries nothing else | A3, B1 |
 | B4 | Does the owner accept that the TPM's seeds are random, not chip-derived, on the code read? | this list | provisional default: (a) | B1, B7 |
 | B5 | Which EK template (RSA 2048 or ECC P-256) and which handle? | [ftpm Q3](../ftpm/README.md#open-questions-for-the-owner) | no recommendation | B2 |
 | B6 | What clears the TPM, who may do it, and is the EK certificate revoked or reissued through endorse-01? | [ftpm Q4](../ftpm/README.md#open-questions-for-the-owner) | no recommendation | B2 (the same question), E4 (revocation) |
@@ -60,9 +60,9 @@ The NXP root is the one answer that matters most. A2 (attestation Q2), C3 (enrol
 
 | Label | Question | Source | Rec. | Overlap |
 |---|---|---|---|---|
-| C1 | Which enrollment protocol does the board use? | this list | (a), ACME with `device-attest-01` | F2 (channel); the choice is go-trusted-platform's |
-| C2 | How is the enclave's evidence encoded on the wire? | this list | (b), inside a RATS CMW | A1 (token wrapper), C1 |
-| C3 | What authorises the first request? | this list | no recommendation | A2 (the NXP root; the answer there unblocks this), B1 |
+| C1 | Which enrollment protocol does the board use? | this list | accepted (owner decision 1873, queue item 456): (a), ACME with `device-attest-01`; the choice is go-trusted-platform's | F2 (channel) |
+| C2 | How is the enclave's evidence encoded on the wire? | this list | accepted (owner decision 1873, queue item 456): (b), inside a RATS CMW; go-xkms and go-trusted-platform define the format (go-xkms #1521, go-trusted-platform #884), and the bundle here is offered to them as input | A1 (token wrapper), C1 |
+| C3 | What authorises the first request? | this list | accepted (owner decision 1873, queue item 456): none until A2 is answered | A2 (the NXP root; the answer there unblocks this), B1 |
 | C4 | Is an NXP cloud service acceptable in the enrollment path? | this list | (a), no | A4 |
 | C5 | Does the SE051 take part in enrollment? | this list | (a), no, unless the `secure-key-handling` SE051 question is answered otherwise | B7 |
 
@@ -77,26 +77,26 @@ The NXP root is the one answer that matters most. A2 (attestation Q2), C3 (enrol
 
 | Label | Question | Source | Rec. | Overlap |
 |---|---|---|---|---|
-| E1 | What does end of life mean for a board: scrap, field return, or both? | this list | (a), scrap only, until its question 5 facts are confirmed | E5, E6 |
-| E2 | Is the key-store wipe mandatory before a board leaves the owner's custody? | this list | (a), always | E3 |
-| E3 | May any key outlive its device? | this list | (a), no key outlives its device, unless `hsm-device-protocol` needs migration | E2 |
-| E4 | Which control-plane record is the revocation of record? | this list | (c), both, CRL first | B6 (revoked or reissued) |
+| E1 | What does end of life mean for a board: scrap, field return, or both? | this list | accepted (owner decision 1873, queue item 456): (a), scrap only, until its question 5 facts are confirmed | E5, E6 |
+| E2 | Is the key-store wipe mandatory before a board leaves the owner's custody? | this list | accepted (owner decision 1873, queue item 456): (a), always | E3 |
+| E3 | May any key outlive its device? | this list | accepted (owner decision 1873, queue item 456): (a), no key outlives its device, unless `hsm-device-protocol` needs migration | E2 |
+| E4 | Which control-plane record is the revocation of record? | this list | accepted (owner decision 1873, queue item 456): (c), both, CRL first | B6 (revoked or reissued) |
 | E5 | Should the board ever enter OEM locked? | this list | no recommendation | E1 |
-| E6 | Who holds the authority to sign a field-return message? | this list | (b) if field return is allowed, otherwise (c) | E1 |
-| E7 | Where should the decommission procedure live? | this list | (c), a runbook here plus a go-trusted-platform verb; runbook drafted, proposed ([decommission-runbook.md](decommission-runbook.md)) | none |
+| E6 | Who holds the authority to sign a field-return message? | this list | accepted (owner decision 1873, queue item 456): (b) if field return is allowed, otherwise (c) | E1 |
+| E7 | Where should the decommission procedure live? | this list | accepted (owner decision 1873, queue item 456): (c), a runbook here plus a go-trusted-platform verb; runbook drafted, proposed ([decommission-runbook.md](decommission-runbook.md)) | none |
 
 ### Who calls the API
 
 | Label | Question | Source | Rec. | Overlap |
 |---|---|---|---|---|
 | F1 | Which side calls the attestation API: Cortex-A55 Linux or Cortex-M7? | this list | answered: the owner's decision, see [architecture.md](architecture.md#decision) | none |
-| F2 | Over which channel is the evidence carried: go-xkms's `hsm-device-protocol` or go-trusted-platform's enrollment and attestation API? | this list | no recommendation here | C1 |
+| F2 | Over which channel is the evidence carried: go-xkms's `hsm-device-protocol` or go-trusted-platform's enrollment and attestation API? | this list | accepted (owner decision 1873, queue item 456): go-xkms and go-trusted-platform define the channel (go-xkms #1521, go-trusted-platform #884); this list gives none, and plan 25's is the one xkmsd already holds to go-xkms under `hsm-device-protocol`, with no second listener on the device | C1 |
 
 ### Provisioning station
 
 | Label | Question | Source | Rec. | Overlap |
 |---|---|---|---|---|
-| G1 | Should the provisioning station's checklist record the enclave attestation as a precondition for closing the life cycle? | [architecture.md](architecture.md#where-the-life-cycle-closes) | default: no; a verifier's concern (A2); proposed, pending owner approval | A2 |
+| G1 | Should the provisioning station's checklist record the enclave attestation as a precondition for closing the life cycle? | [architecture.md](architecture.md#where-the-life-cycle-closes) | accepted (owner decision 1873, queue item 456): no, as proposed here: it is the verifier's concern (A2) | A2 |
 
 ### Options named in the recommendations
 
@@ -125,11 +125,11 @@ Each line spells out one lettered option from the Rec. column above, or from the
 ## What is blocked on what
 
 
-- Blocked on go-trusted-platform: C1, C2 and F2 (enrollment and attestation API, issue #884 (GitHub #886)), and E7 (a control-plane verb).
-- Blocked on go-xkms (#24 is in progress; the endorse-01 checks wait on go-xkms): B2 and B6 (endorse-01 checks), F2 (`hsm-device-protocol`).
-- Blocked on NXP answers: A2, A4 and C4 (root and EdgeLock 2GO support), A3 (silicon revision), B3 (nonce handling), E5 (what OEM locked does), E1 and E6 through E5's facts. C3 and B1 follow A2.
-- Decidable by the owner alone now: B4, B5, B7, B8, B9, B10, C5, E2, E3, E4, G1, and D2 as a scoping choice. D1 stays unresolved: no pick is supported yet.
-- Answered by the owner: A1 and F1 ([architecture.md](architecture.md#decision)).
+- Waiting on go-trusted-platform: the format and channel that C2 and F2 leave to it (enrollment and attestation API, issue #884 (GitHub #886)), and E7's control-plane verb.
+- Blocked on go-xkms (#24 is in progress; the endorse-01 checks wait on go-xkms): B2 and B6 (endorse-01 checks); the trust anchor A2 pins in endorse-01, and the channel and format that C2 and F2 leave to it (`hsm-device-protocol`, #1521).
+- Blocked on NXP answers: which key A2's trust anchor is, A4 and C4 (EdgeLock 2GO support), E5 (what OEM locked does), and E1's question 5 facts. C3 follows A2.
+- Decidable by the owner alone now: B4, B5, B7, B8, B9, B10, C5, and D2 as a scoping choice. D1 stays unresolved: no pick is supported yet.
+- Answered by the owner: A1 and F1 ([architecture.md](architecture.md#decision)); A2, A3, B1, B3, C1 to C3, E1 to E4, E6, E7, F2 and G1, accepted (owner decision 1873, queue item 456) as [plan 25](../plans/25.md#open-questions) words them.
 
 ## What is open
 

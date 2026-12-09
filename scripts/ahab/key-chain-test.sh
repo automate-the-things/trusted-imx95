@@ -189,6 +189,14 @@ double enclave.pem msg.bin foreign.pub import.bin
 refused digest "mismatched OEM public key" ", before any derivation"
 double enclave.pem msg.bin oem.pub madeup.bin
 refused cmac "blob under the made-up master key"
+# The good blob with the signature item's tag octet changed (it ends with the
+# signature TLV: tag, length 16, 16 bytes). The CMAC covers that octet, so a
+# double without the tag check would refuse at cmac instead.
+bsize=$(wc -c <"$work/import.bin")
+cp "$work/import.bin" "$work/badtag.bin"
+printf '%b' '\0135' | dd of="$work/badtag.bin" bs=1 seek=$((bsize - 18)) conv=notrunc 2>/dev/null
+double enclave.pem msg.bin oem.pub badtag.bin
+refused tlv "blob with a wrong signature tag"
 
 # A flipped byte inside the signed payload: step 3 refuses it before the
 # double runs.
