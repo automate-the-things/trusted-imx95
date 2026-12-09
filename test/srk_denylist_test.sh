@@ -161,36 +161,38 @@ CHK=$ROOT/scripts/okp-policy-check.py
 both='"status":"ok","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true'
 kx='{"step":"key_exchange","status":"ok","warnings":[]}'
 imp="{\"step\":\"key_import\",\"wrapped\":true,$both}"
-close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[]}'
+close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[],"boot":"boot-1","device_uid":"uid-0001","boot_image_digest":"abababababababababababababababababababababababababababababababab"}'
+# The passing pre-close gate in the close's boot, right before it (architecture.md, "Pre-close gate and the close").
+gate='{"step":"pre_close_gate","status":"ok","boot":"boot-1","device_uid":"uid-0001","boot_image_digest":"abababababababababababababababababababababababababababababababab","items":{"lifecycle_oem_open":"pass","srk_hash_range":"pass","zero_enclave_events":"pass","keys_persist":"pass","counter_agrees":"pass","fuse_decisions":"pass","boot_image_digest":"pass"}}'
 # fuse <srk_hash JSON value>: a counter fuse record carrying that srk_hash.
 fuse() {
 	printf '{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[],"srk_hash":%s}' "$1"
 }
 random_hash=$(od -An -tx1 -N 64 /dev/urandom | tr -d ' \n')
 
-printf '%s\n' "$kx" "$imp" "$(fuse "\"$random_hash\"")" "$close" >"$TMP_ROOT/good.jsonl"
+printf '%s\n' "$kx" "$imp" "$(fuse "\"$random_hash\"")" "$gate" "$close" >"$TMP_ROOT/good.jsonl"
 run python3 "$CHK" "$TMP_ROOT/good.jsonl"
-check "okp-policy-check: a run with a fresh SRK table hash passes" 0 "ok 3 counter_fuse_config: ok" "okp-policy-check: OK (4 records"
+check "okp-policy-check: a run with a fresh SRK table hash passes" 0 "ok 3 counter_fuse_config: ok" "okp-policy-check: OK (5 records"
 
-printf '%s\n' "$kx" "$imp" '{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[]}' "$close" >"$TMP_ROOT/plain.jsonl"
+printf '%s\n' "$kx" "$imp" '{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[]}' "$gate" "$close" >"$TMP_ROOT/plain.jsonl"
 run python3 "$CHK" "$TMP_ROOT/plain.jsonl"
-check "okp-policy-check: an existing passing run still passes" 0 "okp-policy-check: OK (4 records"
+check "okp-policy-check: an existing passing run still passes" 0 "okp-policy-check: OK (5 records"
 
 for form in "$derived_hash" "$(printf '%s' "$derived_hash" | tr 'A-F' 'a-f')"; do
-	printf '%s\n' "$kx" "$imp" "$(fuse "\"$form\"")" "$close" >"$TMP_ROOT/denied.jsonl"
+	printf '%s\n' "$kx" "$imp" "$(fuse "\"$form\"")" "$gate" "$close" >"$TMP_ROOT/denied.jsonl"
 	run python3 "$CHK" "$TMP_ROOT/denied.jsonl"
 	check "okp-policy-check: the derived SRK table hash is refused" 1 \
-		"FAIL 3 counter_fuse_config: refused" "srk_hash is a deny-listed public test SRK table" "okp-policy-check: 1 of 4 records"
+		"FAIL 3 counter_fuse_config: refused" "srk_hash is a deny-listed public test SRK table" "okp-policy-check: 1 of 5 records"
 done
-printf '%s\n' "$kx" "$imp" "$(fuse "\"$derived_hash\"")" "$close" >"$TMP_ROOT/denied.jsonl"
-printf '%s\n' "$kx" "$imp" "$(fuse 1)" "$close" >"$TMP_ROOT/nonstring.jsonl"
+printf '%s\n' "$kx" "$imp" "$(fuse "\"$derived_hash\"")" "$gate" "$close" >"$TMP_ROOT/denied.jsonl"
+printf '%s\n' "$kx" "$imp" "$(fuse 1)" "$gate" "$close" >"$TMP_ROOT/nonstring.jsonl"
 run python3 "$CHK" "$TMP_ROOT/nonstring.jsonl"
 check "okp-policy-check: an srk_hash that is not a string is refused" 1 "srk_hash must be a hex string"
 
 # No override: an approval or any extra field does not lift the refusal.
 printf '%s\n' "$kx" "$imp" \
 	"{\"step\":\"counter_fuse_config\",\"status\":\"ok\",\"owner_approval\":\"OD-test\",\"already_configured\":false,\"warnings\":[],\"srk_hash\":\"$derived_hash\",\"allow_test_srk\":true}" \
-	"$close" >"$TMP_ROOT/override.jsonl"
+	"$gate" "$close" >"$TMP_ROOT/override.jsonl"
 run python3 "$CHK" "$TMP_ROOT/override.jsonl"
 check "okp-policy-check: no field overrides the deny-list" 1 "srk_hash is a deny-listed public test SRK table"
 
@@ -212,14 +214,14 @@ done
 
 # A 0x prefix is stripped and the hash still checked; a ':'-split, short,
 # non-hex or trailing-junk srk_hash is refused, not looked up and passed.
-printf '%s\n' "$kx" "$imp" "$(fuse "\"$oxhash\"")" "$close" >"$TMP_ROOT/ox.jsonl"
+printf '%s\n' "$kx" "$imp" "$(fuse "\"$oxhash\"")" "$gate" "$close" >"$TMP_ROOT/ox.jsonl"
 run python3 "$CHK" "$TMP_ROOT/ox.jsonl"
 check "okp-policy-check: a 0x-prefixed derived SRK table hash is refused" 1 "srk_hash is a deny-listed public test SRK table"
-printf '%s\n' "$kx" "$imp" "$(fuse "\"0x$random_hash\"")" "$close" >"$TMP_ROOT/oxgood.jsonl"
+printf '%s\n' "$kx" "$imp" "$(fuse "\"0x$random_hash\"")" "$gate" "$close" >"$TMP_ROOT/oxgood.jsonl"
 run python3 "$CHK" "$TMP_ROOT/oxgood.jsonl"
-check "okp-policy-check: a 0x-prefixed fresh SRK table hash passes" 0 "okp-policy-check: OK (4 records"
+check "okp-policy-check: a 0x-prefixed fresh SRK table hash passes" 0 "okp-policy-check: OK (5 records"
 for form in "$splithash" "$shorthash" "$badhash" "$derived_hash:" "$random_hash:"; do
-	printf '%s\n' "$kx" "$imp" "$(fuse "\"$form\"")" "$close" >"$TMP_ROOT/malformed.jsonl"
+	printf '%s\n' "$kx" "$imp" "$(fuse "\"$form\"")" "$gate" "$close" >"$TMP_ROOT/malformed.jsonl"
 	run python3 "$CHK" "$TMP_ROOT/malformed.jsonl"
 	check "okp-policy-check: the srk_hash form ${form:0:12}... (${#form} chars) is refused" 1 \
 		"FAIL 3 counter_fuse_config: refused" "is malformed"

@@ -20,7 +20,7 @@ number. Vendor documents are cited by document, revision and section only
    the SW version checked by SPL against RPMB as the per-release number, with
    the enclave counter (RM00284 Rev. 4.5 §3.24) joined to it in a way not yet
    chosen. Recommendation: both together, with the fuse version left at 0
-   until the OEM floor's fuse word is confirmed (IMX95RM Rev. 7 §13.12.2).
+   until the OEM floor's fuse word is confirmed (IMX95RM §13.12.2).
    Source: `docs/boot-container/anti-rollback-survey.md` §5 item 1. Status: open.
 2. **When, and by whom, is the fused floor raised (the enclave commit)?**
    Options: (a) a manual, owner-authorised step after a new image has booted
@@ -60,14 +60,14 @@ number. Vendor documents are cited by document, revision and section only
    `docs/boot-container/dev-boot-workflow-survey.md` §10 item 2. Status: open.
 9. **Obtain the missing manuals?** Options: (a) request the reference and
    security reference manuals under NDA now; (b) test in OEM open only and
-   defer every fuse question. Recommendation: (a). IMX95RM Rev. 7 is held;
+   defer every fuse question. Recommendation: (a). IMX95RM is held;
    the Security Reference Manual is not. Source:
    `docs/boot-container/dev-boot-workflow-survey.md` §10 item 3. Status: open.
 10. **How are the eMMC boot partitions laid out for recovery?** Options: (a)
     one boot partition, recovery by serial download only; (b) a known-good
     container in the second boot partition, switched with `mmc partconf`;
     (c) (a) plus a prepared SD card per board. Recommendation: (c) until the
-    board confirms the ROM's partition behaviour (IMX95RM Rev. 7 §13.13.10),
+    board confirms the ROM's partition behaviour (IMX95RM §13.13.10),
     then reconsider (b). Source:
     `docs/boot-container/dev-boot-workflow-survey.md` §10 item 4. Status: open.
 11. **Is the diagnostic board run automated in the signing pipeline on a lab
@@ -116,7 +116,7 @@ number. Vendor documents are cited by document, revision and section only
     item 6. Status: open.
 20. **Obtain the non-public manuals for the event log?** Options: (a) request
     them; (b) use public sources and the board's output. Recommendation: (a).
-    IMX95RM Rev. 7 and RM00284 Rev. 4.5 are held; the Security Reference
+    RM00284 Rev. 4.5 and IMX95RM are held; the Security Reference
     Manual is not. Source: `docs/boot-container/ele-event-log-survey.md` §8
     item 7. Status: open.
 21. **How does the build obtain and pin the enclave firmware?** Options: (a)
@@ -268,7 +268,7 @@ number. Vendor documents are cited by document, revision and section only
     as observation only. Source: `docs/boot-container/secure-boot-test-plan.md`
     §9 item 4. Status: open.
 53. **Request the Security Reference Manual and reference manual under
-    NDA?** Options: (a) yes; (b) no. Recommendation: (a). IMX95RM Rev. 7 is
+    NDA?** Options: (a) yes; (b) no. Recommendation: (a). IMX95RM is
     held. Source: `docs/boot-container/secure-boot-test-plan.md` §9 item 5.
     Status: open.
 54. **Do the tests target AHAB container v2 only, or v1 too?** Options: (a)
@@ -334,7 +334,7 @@ number. Vendor documents are cited by document, revision and section only
 68. **Obtain the Security Reference Manual and reference manual to settle the
     SRK hash digest, fuse map and version field?** Options: (a) request them
     under NDA; (b) rely on SPSDK's device database. Recommendation: (a).
-    IMX95RM Rev. 7 is held; the fuse words need the Security Reference
+    IMX95RM is held; the fuse words need the Security Reference
     Manual. Source: `docs/boot-container/signing-tool-options.md` §Questions
     for the owner, item 7. Status: open.
 69. **Which method authenticates the kernel?** Options: (a) an AHAB OS
@@ -361,7 +361,7 @@ number. Vendor documents are cited by document, revision and section only
     path only, with recovery, download, fuse, life-cycle, memory and `go`
     commands removed; (b) keep a USB recovery path in U-Boot; (c) the EVK's
     defaults. Recommendation: (a), recovery through the boot ROM's serial
-    download (IMX95RM Rev. 7 §13.3, §13.16.3). Source:
+    download (IMX95RM §13.3, §13.16.3). Source:
     `docs/boot-container/uboot-auth-survey.md` §8 item 4. Status: open.
 73. **Which AHAB signing tool and version does the SPEC name?** Options: (a)
     CST 3.1.0, as today; (b) CST 4.0.1; (c) SPSDK. Recommendation: (c); the
@@ -403,7 +403,7 @@ number. Vendor documents are cited by document, revision and section only
     debug (AN14579 Rev. 1.0) is studied. Source:
     `docs/oem-key-provisioning/fuse-map-survey.md` §7 item 5. Status: open.
 81. **Boot from pins or from fuses?** Options: (a) keep the boot pins; (b)
-    burn the boot configuration fuses (IMX95RM Rev. 7 §13.3, §13.16.3).
+    burn the boot configuration fuses (IMX95RM §13.3, §13.16.3).
     Recommendation: (a) on development boards; burning is a fuse write that
     needs owner approval. Source:
     `docs/oem-key-provisioning/fuse-map-survey.md` §7 item 6. Status: open.
@@ -497,7 +497,7 @@ number. Vendor documents are cited by document, revision and section only
     Status: open.
 98. **Obtain the non-public manuals for the fuse lock rules and an
     interrupted close?** Options: (a) yes, into the private reference store;
-    (b) no. Recommendation: (a). IMX95RM Rev. 7 is held (§5.1.1, §5.3); the
+    (b) no. Recommendation: (a). IMX95RM is held (§5.1.1, §5.3); the
     security fuse words need the Security Reference Manual. Source:
     `docs/oem-key-provisioning/provisioning-failure-survey.md` §7 item 5.
     Status: open.
@@ -520,7 +520,7 @@ number. Vendor documents are cited by document, revision and section only
      `docs/oem-key-provisioning/provisioning-host-survey.md` §8 item 2.
      Status: open.
 102. **Is blhost in scope?** Options: (a) drop it from the i.MX 95 flow; (b)
-     keep it listed. Recommendation: (a) (IMX95RM Rev. 7 §13.3.2). Source:
+     keep it listed. Recommendation: (a) (IMX95RM §13.3.2). Source:
      `docs/oem-key-provisioning/provisioning-host-survey.md` §8 item 3.
      Status: open.
 103. **Where is the OEM key wrapped for the enclave?** Options: (a) a new
@@ -628,7 +628,7 @@ number. Vendor documents are cited by document, revision and section only
      owner, item 7. Status: open.
 122. **Can the import and key exchange application notes be cited
      publicly, and are the missing manuals added to the references?**
-     Recommendation: confirm and add them. IMX95RM Rev. 7 and RM00284
+     Recommendation: confirm and add them. IMX95RM and RM00284
      Rev. 4.5 are listed; the Security Reference Manual is missing. Source:
      `docs/oem-key-provisioning/public-flow-survey.md` §Questions for the
      owner, item 8. Status: open.
@@ -669,7 +669,7 @@ number. Vendor documents are cited by document, revision and section only
      Status: open.
 130. **How are the board manual and reference manual made available?**
      Options: (a) the private vendor reference store; (b) a reachable copy;
-     (c) accept the gaps. UM12527 Rev. 1.0 and IMX95RM Rev. 7 (§13.5) are
+     (c) accept the gaps. UM12527 Rev. 1.0 and IMX95RM (IMX95RM §13.5) are
      held. No recommendation given. Source:
      `docs/platform-image/boot-media-survey.md` §6 item 8. Status: open.
 131. **Which build system builds the platform image?** Options: (a) Yocto
@@ -801,7 +801,7 @@ number. Vendor documents are cited by document, revision and section only
      `docs/platform-image/update-survey.md` §9 item 2. Status: open.
 159. **Is the boot container updated in the field?** Options: (a) never; (b)
      through the eMMC boot partitions; (c) inside the OS update.
-     Recommendation: (a) for now, (b) as the design target (IMX95RM Rev. 7
+     Recommendation: (a) for now, (b) as the design target (IMX95RM
      §13.12.2, §13.13.10). Source: `docs/platform-image/update-survey.md` §9
      item 3. Status: open.
 160. **When is the AHAB version committed to fuses?** Options: (a) only as an
@@ -977,7 +977,7 @@ number. Vendor documents are cited by document, revision and section only
      `docs/secure-key-handling/ele-hsm-api-survey.md` §8 item 7.
      Status: open.
 196. **Obtain the documents that list the HSM API messages per revision and
-     the messaging-unit assignment?** IMX95RM Rev. 7 is held; the rest is
+     the messaging-unit assignment?** IMX95RM is held; the rest is
      missing. No recommendation given. Source:
      `docs/secure-key-handling/ele-hsm-api-survey.md` §8 item 8.
      Status: open.
@@ -1384,7 +1384,7 @@ number. Vendor documents are cited by document, revision and section only
      Source: `docs/system-manager-config/public-source-survey.md` §Questions
      for the owner, item 7. Status: open.
 274. **Add the System Manager and security reference manuals to the
-     references?** IMX95RM Rev. 7 is held; the security reference manual is
+     references?** IMX95RM is held; the security reference manual is
      still missing. No recommendation given. Source:
      `docs/system-manager-config/public-source-survey.md` §Questions for the
      owner, item 8. Status: open.

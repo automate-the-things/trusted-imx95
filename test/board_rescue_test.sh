@@ -1153,6 +1153,33 @@ rehearsal_forged_mode() {
 }
 rehearsal_forged_mode
 
+# --- build-initramfs.sh: a relative BUSYBOX_DEB ---------------------------------
+# The unpack runs after a cd, so the .deb path must be made absolute first. A
+# fake .deb holds a minimal static aarch64 ELF as usr/bin/busybox; a stub
+# sha256sum on PATH gives the pinned hash for it alone (the real one otherwise).
+relative_busybox_deb() {
+	local d=$tmp/reldeb pin rc
+	rm -rf "$d"
+	mkdir -p "$d/pkg/usr/bin" "$d/bin" "$d/cwd"
+	python3 -I -c 'import struct,sys
+h=bytearray(64); h[:6]=b"\x7fELF\x02\x01"
+struct.pack_into("<HH",h,16,2,0xB7); struct.pack_into("<Q",h,32,64); struct.pack_into("<HH",h,54,56,0)
+open(sys.argv[1],"wb").write(bytes(h))' "$d/pkg/usr/bin/busybox"
+	(cd "$d/pkg" && tar -cJf ../data.tar.xz ./usr/bin/busybox && printf '2.0\n' >../debian-binary &&
+		cd .. && ar rc cwd/fake.deb debian-binary data.tar.xz) || return 1
+	pin=$(sed -n "s/^BUSYBOX_DEB_SHA256='\([0-9a-f]*\)'$/\1/p" "$root/scripts/board-rescue/build-initramfs.sh")
+	# shellcheck disable=SC2016 # $1 and $@ belong to the stub
+	printf '#!/bin/bash\ncase $1 in *fake.deb) echo "%s  $1" ;; *) exec %s "$@" ;; esac\n' "$pin" "$(command -v sha256sum)" >"$d/bin/sha256sum"
+	chmod +x "$d/bin/sha256sum"
+	(cd "$d/cwd" && PATH="$d/bin:$PATH" BUSYBOX_DEB=fake.deb bash "$root/scripts/board-rescue/build-initramfs.sh" "$d/out") >"$d/log" 2>&1
+	rc=$?
+	ok "build-initramfs: a relative BUSYBOX_DEB builds" [ "$rc" = 0 ]
+	ok "build-initramfs: a relative BUSYBOX_DEB unpacks" not_has "$(<"$d/log")" "cannot unpack the .deb"
+	ok "build-initramfs: a relative BUSYBOX_DEB writes its output" [ -n "$(ls -A "$d/out")" ]
+}
+not_has() { ! has "$1" "$2"; }
+relative_busybox_deb
+
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"
 	exit 1

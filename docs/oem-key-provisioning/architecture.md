@@ -51,8 +51,8 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
   at that station; it is the owner's decision alone and nothing in this repository performs it.
   No script and no build target closes the life cycle; `test/no_lifecycle_close_test.sh` fails the build if a
   script, make target or workflow in this repository runs a life-cycle change or a fuse write.
-- What closing the life cycle enforces on the i.MX 95, at boot and in the enclave, is defined by IMX95RM Rev. 7
-  §16.2.2 and §13.17 and the i.MX 95 Security Reference Manual (see [Missing](#missing)). The boot-side effect on
+- What closing the life cycle enforces on the i.MX 95, at boot and in the enclave, is cited at IMX95RM §16.2.2 and
+  IMX95RM §13.17 and is in the i.MX 95 Security Reference Manual (see [Missing](#missing)). The boot-side effect on
   container verification is the `boot-container` row's concern ([SPEC.md](../SPEC.md)).
 
 ## Monotonic counter fuses
@@ -61,7 +61,7 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
 - **Irreversible. Needs the owner's explicit approval before it is run on any device.** Configuring them is a fuse
   write (RM00284 §3.24).
 - The anti-rollback floor of the `boot-container` row follows this counter (RM00284 §3.24; [SPEC.md](../SPEC.md),
-  `boot-container` row; IMX95RM Rev. 7 §13.12.2). This file names no fuse word or layout for the counter (see
+  `boot-container` row; IMX95RM §13.12.2). This file names no fuse word or layout for the counter (see
   [Missing](#missing)).
 
 ## Host-side SRK hash check
@@ -113,6 +113,18 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
 - the run must be complete: at the end of the trace the check requires a committed import, the counter fuses
   configured (written in the run, or shown by `counter_fuse_evidence`) and the life-cycle close, so a trace that
   stops after the key exchange fails;
+- a `pre_close_gate` record is the read-only station record of the
+  [pre-close gate](#pre-close-gate-and-the-close): it needs no owner approval and changes no fuse, and it passes
+  only with `"status": "ok"`, a non-empty `boot` naming the boot it ran on, a non-empty `device_uid` naming the
+  device, `boot_image_digest` holding the digest value of the loaded boot image (lowercase hex, 64 or 128
+  characters, as in [record-format.md](record-format.md#boot-image-digest)), and `items` holding exactly the seven
+  items of that list, in its order, each `"pass"`: `lifecycle_oem_open` (1), `srk_hash_range` (2),
+  `zero_enclave_events` (3), `keys_persist` (4), `counter_agrees` (5), `fuse_decisions` (6) and
+  `boot_image_digest` (7); a missing, extra or other item fails and is named. The `lifecycle_close` must carry
+  its `boot`, `device_uid` and `boot_image_digest`, and the record right before it must be a passing gate with the
+  same three, with nothing in between; a field that is missing or differs fails and is named.
+  A failed gate stops the close; it is not a fault of the run by itself when a later gate passes on a fresh boot
+  (a boot that failed no gate), and the close then follows that gate;
 - no record carries a key in the clear, and a step the flow does not have fails.
 
 The relative order of the fuse write, the import and the close is not checked: the row's citations do not give it
@@ -179,9 +191,9 @@ This custody does not rely on a blob being useless on another device.
 
 - Every fuse write needs the owner's explicit, recorded approval and runs only at the provisioning station. This covers the SRK
   hash, any post-quantum SRK hash, debug, boot configuration, lock fields, the monotonic counter and firmware
-  version commits. So does every life-cycle move, to OEM closed or to OEM locked; OEM locked is not planned (proposed, pending owner question 82). Fuses
-  are one-time programmable (IMX95RM Rev. 7 §5.1.1, §5.3). An ECC-protected fuse word is programmed in one operation
-  and never written again; only a redundant word can be built up over several writes. The station knows which kind
+  version commits. So does every life-cycle move, to OEM closed or to OEM locked; OEM locked is not planned (proposed, pending owner question 82). The
+  station treats every fuse as one-time programmable: it writes an ECC-protected fuse word in one operation and
+  never again, and only a redundant word may take several writes (IMX95RM §5.1.1, §5.3). The station knows which kind
   each word it writes is before the write, and a retry or recovery never writes an ECC-protected word a second time.
 - Before any SRK hash write, the station identifies the silicon revision, and with it the hash width and the full
   word range; the width differs between silicon revisions. If the revision cannot be identified,
@@ -234,6 +246,8 @@ This custody does not rely on a blob being useless on another device.
   7. the digest of the boot image this boot loaded is recorded in the device's record (the required
      `boot_image_digest` field), and it equals the release's expected digest of the signed image to be shipped;
      [record-format.md](record-format.md#boot-image-digest) defines where each digest and the comparison are written.
+     The gate's trace record carries that digest value and the device's `device_uid`, and the close must name the
+     same two, so a gate record from another image or another board does not admit the close.
 
   Each result goes into the station record.
 - Any failure, reset or power event stops the close, and the gate runs again from a fresh boot. The close runs only

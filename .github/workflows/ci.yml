@@ -892,16 +892,19 @@
 # quoted make argument, since an unquoted `|` is a shell pipe. v1.29.4's `,`
 # goes. Every job, gate, tier and in-toolchain-image.sh v4 is v1.29.4's. A
 # repository adopts v1.29.5 in the one CI-file PR that adopts v1.29.4.
-# In this repository (issue #580) GO_BUILD_PROXY is a make variable and
-# nothing more: no Makefile recipe passes it to `docker build` and no
-# Dockerfile declares an ARG or ENV for it, so no image layer, history entry
-# or config records it. The in-container `go` commands reach the module cache
-# through scripts/in-toolchain-image.sh, which sets GOPROXY on `docker run`,
-# never on a build. scripts/image-proxy-leak-check.sh runs after every image
-# build (Makefile, and the secure-world job's own step) and fails a build
-# whose history or config carries the Go or the apt proxy;
-# test/devcontainer_apt_proxy_test.sh fails on any proxy ARG, ENV, LABEL or
-# --build-arg.
+# In this repository (issues #580, #178) each `make docker-build*` gets
+# GO_BUILD_PROXY as a make variable, and the Makefile hands it to the Go
+# module fetch RUNs of the toolchain's gosec and go-tools stages only as the
+# BuildKit secret go_build_proxy (`--secret id=go_build_proxy,env=GO_BUILD_PROXY`,
+# when set), which sets GOPROXY for those RUNs alone. Never a --build-arg, and
+# no Dockerfile ARG or ENV names it, so no image layer, history entry or
+# config records it. The in-container `go` commands reach the module cache
+# through scripts/in-toolchain-image.sh, which sets GOPROXY on `docker run`.
+# scripts/image-proxy-leak-check.sh runs after every image build (Makefile,
+# and the secure-world job's own step) and fails a build whose history or
+# config carries the Go or the apt proxy; test/devcontainer_apt_proxy_test.sh
+# fails on any proxy ARG, ENV, LABEL or --build-arg, and on a go_build_proxy
+# secret outside those two RUNs.
 # v1.29.4 (ruling 261(c), 2026-10-30; the factory tooling's issue 379,
 # comment 157032): three changes, and no job, gate or tier change.
 #   - the module fetches of the image build go through Athens first, with the

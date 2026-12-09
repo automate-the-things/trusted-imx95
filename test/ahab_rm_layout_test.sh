@@ -151,7 +151,7 @@ profile() {
 	local f=$1 d
 	shift
 	printf 'boot_device=emmc-user\nboot_offset=0x8000\npage_size=512\n' >"$f"
-	for d in "$@"; do printf 'deviation=%s unconfirmed IMX95RM Rev. 7 \302\24713.5, p. 287\n' "$d" >>"$f"; done
+	for d in "$@"; do printf 'deviation=%s unconfirmed IMX95RM \302\24713.5\n' "$d" >>"$f"; done
 }
 
 # rmc <fixture> <profile>: runs the checker with the fixture's SRK hash.
@@ -217,7 +217,16 @@ rmc clean "$P3"
 check "profile: an unknown deviation name is refused" 1 "FAIL profile -: line 4"
 printf 'boot_device=emmc-user\nboot_offset=0x8000\npage_size=512\ndeviation=sig-align-4 unconfirmed see the RM\n' >"$P3"
 rmc clean "$P3"
-check "profile: a deviation without an IMX95RM Rev. 7 cite is refused" 1 "has no IMX95RM Rev. 7"
+check "profile: a deviation without an IMX95RM section cite is refused" 1 "has no bare IMX95RM § cite"
+# A cite that adds a revision or a page to the section is refused too (fixture values, not the manual's).
+page='p. 1'
+rev='Rev. 1'
+printf 'boot_device=emmc-user\nboot_offset=0x8000\npage_size=512\ndeviation=sig-align-4 unconfirmed IMX95RM \302\24713.5, %s\n' "$page" >"$P3"
+rmc clean "$P3"
+check "profile: a deviation cite with a page is refused" 1 "has no bare IMX95RM § cite"
+printf 'boot_device=emmc-user\nboot_offset=0x8000\npage_size=512\ndeviation=sig-align-4 unconfirmed IMX95RM %s \302\24713.5\n' "$rev" >"$P3"
+rmc clean "$P3"
+check "profile: a deviation cite with a revision is refused" 1 "has no bare IMX95RM § cite"
 printf 'boot_device=sd\nboot_offset=0x9000\npage_size=512\n' >"$P3"
 rmc clean "$P3"
 check "profile: an SD image at 36 KB fails the boot offset" 1 "FAIL boot-offset -"

@@ -31,7 +31,7 @@ boot flow, the container, its signing and the anti-rollback floor, and names wha
 - The boot container is an AHAB container; AN14471 describes signing AHAB containers with keys held in an HSM
   (AN14471 §3.1, §3.6).
 - The container layout, its image types and cores, its offsets on each boot device, its fuse and software
-  version fields and the SRK table digests follow IMX95RM Rev. 7 §13.5. The values the build uses are in the
+  version fields and the SRK table digests follow IMX95RM §13.5. The values the build uses are in the
   code and configuration under `scripts/ahab/` ([boot-image.md](boot-image.md)).
 - Which fuse words hold the rollback floor and the key hashes is taken from the i.MX 95 Security Reference
   Manual (see [Missing](#missing)).
@@ -137,7 +137,7 @@ rollback constraints are in [secure-world/architecture.md](../secure-world/archi
   confirm them until it is closed.
 - A board run while OEM open is diagnostic only, never evidence of the signing root
   ([boot-image.md](boot-image.md#what-step-c-on-the-board-would-check)). Before close, the SRK hash is fused while
-  open and a signed image must boot with an empty enclave event log (IMX95RM Rev. 7 §13.17) (proposed, pending owner
+  open and a signed image must boot with an empty enclave event log (IMX95RM §13.17) (proposed, pending owner
   questions 17 and 18). Any board run is the
   owner's call. The enclave event expected from a board run before the fuses are written is recorded from that board,
   never assumed.
@@ -180,7 +180,7 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 
 ### Commits, revocation and the version floor
 
-- `fuse_version` stays at 0 until the fuse word for the OEM floor is confirmed (IMX95RM Rev. 7 §13.5). Proposed,
+- `fuse_version` stays at 0 until the fuse word for the OEM floor is confirmed (IMX95RM §13.5). Proposed,
   pending owner questions 1 and 3: it is a security epoch, raised only for a security fix, never per release. The build
   sets `fuse_version` and `sw_version` explicitly in every container, never by default (proposed, pending owner
   question 4).
@@ -265,7 +265,7 @@ P1. The stages are those of [Release acceptance](#release-acceptance).
 ## Open questions
 
 - How the anti-rollback floor is implemented on each of the two mechanisms, the enclave's monotonic counter and the
-  AHAB version field (IMX95RM Rev. 7 §13.5), once the fuse word that holds the floor is settled. Both are
+  AHAB version field (IMX95RM §13.5), once the fuse word that holds the floor is settled. Both are
   required (SPEC.md, `boot-container` and `secure-key-handling` rows); neither is offered alone.
 - When the life cycle is closed and where provisioning runs: the owner's, under `oem-key-provisioning`
   ([SPEC.md](../SPEC.md)).

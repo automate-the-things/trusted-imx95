@@ -52,8 +52,8 @@ What the scope leaves in force or does not settle:
   ([SPEC.md](../SPEC.md), `platform-image` row).
 - The debug UARTs are described in UM12527 §2.19.
 - The processor data sheet refers to IMX95RM for the programming model (IMX95CEC;
-  [references/README.md](../references/README.md), "NXP documents"). The TrustZone outline is in IMX95RM Rev. 7
-  §16.2.8.
+  [references/README.md](../references/README.md), "NXP documents"). The design's secure/non-secure split
+  rests on IMX95RM §16.2.8.
 
 ## The EdgeLock secure enclave
 
@@ -104,10 +104,10 @@ step that breaks one stops; none of them is waived for a test.
   OP-TEE's `CFG_TZDRAM_START`/`CFG_TZDRAM_SIZE`, the System Manager's `AP-S` DDR grant and the boot container's load
   addresses) agree, and a build that finds them different fails. An OP-TEE built outside NXP's tree sets
   `CFG_TZDRAM_START` and `CFG_TZDRAM_SIZE` explicitly.
-- After boot the A55 MMU keeps the secure/non-secure split (IMX95RM Rev. 7 §16.2.8).
+- After boot the A55 MMU keeps the secure/non-secure split (IMX95RM §16.2.8).
 - Which masters and memories the i.MX 95's TrustZone configuration makes secure is checked against no vendor
   document. This is an open finding: the reference that gives that configuration is missing ([Missing](#missing)).
-- DRAM has no protection here against cold-boot reads or bus probing (IMX95RM Rev. 7 §16.4), so the board's keys
+- DRAM has no protection here against cold-boot reads or bus probing (IMX95RM §16.4), so the board's keys
   stay in the enclave, never in DRAM-backed OP-TEE state. The fTPM's identity keys do live in OP-TEE (row `ftpm`), and
   have no protection against these attacks.
 - Every Linux DMA master stays in the A55 non-secure domain. The kernel command line never sets
@@ -160,7 +160,7 @@ step that breaks one stops; none of them is waived for a test.
 - Production U-Boot prints output only: no interactive shell, and no fuse or `ahab_close` commands (proposed,
   pending owner questions 71, 72 and 169).
 - No signed software reopens debug.
-- Debug-disable fuses, the OEM locked state and field return are irreversible (IMX95RM Rev. 7 §16.2.2) and are never
+- Debug-disable fuses, the OEM locked state and field return are irreversible (IMX95RM §16.2.2) and are never
   set without the owner's explicit approval. Development boards stay OEM open (proposed, pending owner question 82).
 
 ### TF-A release settings

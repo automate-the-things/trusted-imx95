@@ -25,7 +25,7 @@ USED_PADS=(04 05 08 09 10 11 28 29 30 31 32 34 35)
 # GPIO_IO pads the stock System Manager configuration grants to the M7 (tamper
 # survey, "A cover switch Linux can read").
 M7_PADS=(14 15 36 37)
-# Pads that reach J15 only through 0-ohm resistors (IMX95RM Rev. 7 §7.1.2, p. 212).
+# Pads that reach J15 only through 0-ohm resistors (IMX95RM §7.1.2).
 RES_PADS=(00 01)
 # The J15 pin of every SoC pad wired straight to it (UM12527 Rev. 1.0, p. 7;
 # design files 95794 rev B1, netlist).
