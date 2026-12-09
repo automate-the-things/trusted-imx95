@@ -114,8 +114,16 @@ IMAGE_BOOT_FILES:remove = "mcore-demos/imx95-19x19-frdm_m7_TCM_hello_world.bin m
 # every setuid or setgid file the boot does not need leaves the image. Booting
 # this image (systemd from packagegroup-core-boot, tee-supplicant, xkmsd) runs
 # no setuid or setgid program, and it has no interactive non-root login, so none
-# of the seven files a real build carries is needed: each one keeps its package
+# of the fifteen files a real build carries is needed: each one keeps its package
 # and loses its setuid and setgid bits here, after every package is installed.
+# The shadow package cannot leave the image: useradd.bbclass adds it to the
+# runtime dependencies of every recipe that creates a user (xkmsd, optee-client,
+# systemd, dbus, udev). Its eight further setuid tools, one reason each:
+#   chage, expiry: show or change password ageing, for a non-root login (none);
+#   chfn.shadow, chsh.shadow: change a non-root user's finger data or shell (none);
+#   gpasswd: administers group passwords for non-root members (none);
+#   newgidmap, newuidmap: map ids for a non-root user's namespaces (no service needs it);
+#   passwd.shadow: changes a non-root user's password; root needs no setuid bit.
 # The audit's allow-list (SETUID_ALLOW in scripts/platform-image-rootfs-audit.py)
 # stays empty; the reasons, file by file, are in docs/platform-image/rootfs-audit.md.
 # A listed path that is missing, is not a regular file, or keeps a bit fails the
@@ -129,6 +137,14 @@ TRUSTED_IMX95_SUID_CLEAR = "\
     /usr/bin/su.shadow \
     /usr/libexec/dbus-daemon-launch-helper \
     /usr/sbin/unix_chkpwd \
+    /usr/bin/chage \
+    /usr/bin/chfn.shadow \
+    /usr/bin/chsh.shadow \
+    /usr/bin/expiry \
+    /usr/bin/gpasswd \
+    /usr/bin/newgidmap \
+    /usr/bin/newuidmap \
+    /usr/bin/passwd.shadow \
 "
 trusted_imx95_clear_suid() {
 	for p in ${TRUSTED_IMX95_SUID_CLEAR}; do
