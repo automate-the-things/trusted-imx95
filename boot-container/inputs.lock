@@ -30,11 +30,19 @@ ele_version=2.0.7
 ele_installer_url=https://www.nxp.com/lgfiles/NMG/MAD/YOCTO/firmware-ele-imx-2.0.7-0265375.bin
 ele_installer_sha256=a24f0e6be783a09281d44b0c2fb26ed719038387441e7ef325b9d4c514592b1d
 
-# Digest lines of the images the script takes as files, repeatable, none yet:
+# Digest lines of the images the script takes as files, repeatable:
 #   m7_sha256=<64 hex>             a Cortex-M7 image --m7 may name
 #   ele_container_sha256=<64 hex>  an ELE container --ele may name; the
 #                                  container comes from the installer above
 #                                  once the NXP licence is accepted, and is
 #                                  never committed
-# A file whose SHA-256 is on no line is refused, so until a line is added
-# --m7 and --ele refuse every file and those inputs stay STAND-INs.
+# A file whose SHA-256 is on no line is refused. One ele_container_sha256 line
+# is committed (below); m7_sha256 has none, so --m7 refuses every file and the
+# Cortex-M7 image stays a STAND-IN. Without --ele the ELE container is a
+# STAND-IN too.
+
+# NXP firmware-ele-imx 2.0.7 (the installer pinned above), file
+# mx95b0-ahab-container.img: a hash only, never the file (owner decision 1873,
+# queue item 480). The SHA-256 was computed from the container a platform-image
+# build deployed from that installer.
+ele_container_sha256=0758418cea02b4e284c005330ea4ee8312bf81cdbf81b3ac624085b5cd433d58
