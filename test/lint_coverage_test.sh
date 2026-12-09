@@ -316,23 +316,41 @@ if [ "$rc" -ne 0 ] && [[ "$modes" == *"git ls-files -s failed in $s5"* ]]; then
 else
 	fail "shebang_modes fails outside a git work tree" "rc=$rc got: $modes"
 fi
-if [ "$(id -u)" = 0 ]; then
-	echo "skip shebang_modes on an unreadable #! file: running as root, which reads a mode 000 file"
+# An unreadable #! file, for every uid: the index keeps scripts/locked at
+# 100644 while the work tree holds a symlink to a sysctl file of mode 0200.
+# A mode 000 file is no test under root, which reads it anyway; a directory or
+# a symlink loop is not a regular file, so shebang_modes skips it. The kernel
+# checks a sysctl file's mode for every uid, root too (no CAP_DAC_OVERRIDE),
+# so opening drop_caches for reading fails whoever runs this. If that cannot
+# be set up here, the case fails: it is never skipped.
+unreadable=/proc/sys/vm/drop_caches
+printf '#!/bin/sh\necho locked\n' >"$s4/scripts/locked"
+git -C "$s4" add scripts/locked
+rm -f "$s4/scripts/locked"
+ln -s "$unreadable" "$s4/scripts/locked"
+if ! [ -f "$s4/scripts/locked" ] || { : <"$s4/scripts/locked"; } 2>/dev/null; then
+	fail "shebang_modes fails on a #! file it cannot read" "cannot set up: $unreadable is not a regular file that refuses a read here"
 else
-	printf '#!/bin/sh\necho locked\n' >"$s4/scripts/locked"
-	git -C "$s4" add scripts/locked
-	chmod 000 "$s4/scripts/locked"
 	rc=0
 	modes=$(shebang_modes "$s4" scripts 2>/dev/null) || rc=$?
-	chmod 644 "$s4/scripts/locked"
 	if [ "$rc" -ne 0 ] && [ "$modes" = "cannot read: scripts/locked" ]; then
 		pass "shebang_modes fails on a #! file it cannot read"
 	else
 		fail "shebang_modes fails on a #! file it cannot read" "rc=$rc got: $modes"
 	fi
-	git -C "$s4" rm -q --cached scripts/locked
-	rm -f "$s4/scripts/locked"
 fi
+# The same path made readable: no "cannot read" line, only its mode finding.
+rm -f "$s4/scripts/locked"
+printf '#!/bin/sh\necho locked\n' >"$s4/scripts/locked"
+rc=0
+modes=$(shebang_modes "$s4" scripts 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$modes" = "not executable: scripts/locked" ]; then
+	pass "shebang_modes reads the same #! path once it is readable"
+else
+	fail "shebang_modes reads the same #! path once it is readable" "rc=$rc got: $modes"
+fi
+git -C "$s4" rm -q --cached scripts/locked
+rm -f "$s4/scripts/locked"
 # The one-byte file (scripts/short) reaches EOF inside read: not a fault.
 rc=0
 modes=$(shebang_modes "$s4" scripts) || rc=$?
