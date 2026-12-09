@@ -115,6 +115,30 @@ connection is refused (`ERR auth refused` without a valid MAC, `ERR refused:
 no usable mode` with one) and nothing is written. The init logs every step to
 the console and never reads a file on the eMMC.
 
+The init waits a bounded time for the network: `rescue.netwait=<seconds>`
+(30 to 3600, default 600; `restore.sh --net-wait <seconds>` sets it and
+refuses any other value before any ssh). A malformed, out-of-range or
+missing value means the default, and the init logs which it took. When the
+interface has no link or address by then, the init logs it, syncs and runs
+`reboot -f`, so a board whose network never comes up returns to its own
+system instead of staying in the rescue system with nothing listening.
+`restore.sh` says so when the rescue port does not answer.
+
+Between the upload and the session key, `restore.sh` runs a `modules` step
+over the same ssh session. The kexec boots the board's own kernel, so the
+modules of the running system are the ones that match it. The board walks
+the interface's `device` and `phydev` links in sysfs (`rescue.if`, default
+`eth0`) up to `/sys/devices`, takes each driver that is a loaded module,
+adds the modules those need (from `modules.dep`, dependencies first),
+decompresses any `.ko.xz`, `.ko.zst` or `.ko.gz`, and appends one cpio
+archive holding `/lib/modules/rescue/NN-<name>.ko` (mode 0400) and an
+`order` file. `restore.sh` prints each module's name and SHA-256. A missing
+module tree or a compressed module without its decompressor on the board
+stops the restore before the kexec; drivers that are all built in append
+nothing. The session key's archive stays the last one. Before bringing the
+network up the init loads each module in `order` with `insmod`, logging
+each result and going on after a failure.
+
 ## Rehearsal
 
 A rehearsal runs the whole restore (preflight, upload, session key, kexec,
@@ -167,6 +191,9 @@ back from the reboot.
 
 ## Limits
 
-The initramfs has no kernel modules: the board's Ethernet and eMMC drivers must
-be built into `/boot/Image`. The restore replaces the whole eMMC, so anything
+The initramfs itself has no kernel modules. The `modules` step carries the
+network drivers the running system has bound to the rescue interface, read
+from its sysfs, so a driver the running system has not bound (an interface
+that is down and unbound, or one probed only on demand) is not carried. The
+eMMC driver must be built into `/boot/Image`. The restore replaces the whole eMMC, so anything
 written since the backup is lost; fuses, life-cycle and RPMB are not touched.
