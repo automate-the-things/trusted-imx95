@@ -115,7 +115,7 @@ bad_pins "SOURCE_TOOLS name with no pins" "SOURCE_TOOLS=ACTIONLINT,GITLEAKS" \
 DF_TEXT=$(<"$ROOT/build/docker/devcontainer/Dockerfile")
 # shellcheck disable=SC2016 # the Dockerfile's own ${GO_IMAGE}, not expanded here
 for want in 'FROM ${GO_IMAGE} AS go-tools' 'COPY scripts/tool-pins.sh scripts/go-tools-build.sh /pins/' \
-	'RUN sh /pins/go-tools-build.sh /pins/tool-pins.sh /out/bin' 'COPY --from=go-tools /out/bin/ /usr/local/bin/'; do
+	'    sh /pins/go-tools-build.sh /pins/tool-pins.sh /out/bin' 'COPY --from=go-tools /out/bin/ /usr/local/bin/'; do
 	if [[ $'\n'"$DF_TEXT"$'\n' == *$'\n'"$want"$'\n'* ]]; then pass "Dockerfile: $want"; else fail "Dockerfile: $want" "line missing"; fi
 done
 if [[ "$DF_TEXT" == *actionlint_*.tar.gz* || "$DF_TEXT" == *gitleaks_*.tar.gz* ]]; then

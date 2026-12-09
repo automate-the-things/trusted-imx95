@@ -729,6 +729,17 @@ TOOLCHAIN_REAP_LABEL = ci.reap.repository=$(firstword $(subst :, ,$(TOOLCHAIN_IM
 # build only as a BuildKit secret; test/devcontainer_apt_proxy_test.sh keeps
 # every --build-arg and Dockerfile ARG/ENV free of one.
 LEAK_CHECK = scripts/image-proxy-leak-check.sh
+# The Go module proxy the toolchain's gosec and go-tools stages fetch through;
+# ci.yml passes it as a make variable (GO_BUILD_PROXY=<cache>|<public proxy>).
+# Empty: Go's default. It reaches the build only as the BuildKit secret
+# go_build_proxy, read from the environment (env=GO_BUILD_PROXY, never the
+# value on a command line): BuildKit keeps a secret in no layer, history entry
+# or image config, where a --build-arg or ENV would record it. Never a
+# --build-arg. The integration stage fetches no Go module, so it gets none.
+GO_BUILD_PROXY ?=
+export GO_BUILD_PROXY
+GO_PROXY_SECRET_ARG := --secret id=go_build_proxy,env=GO_BUILD_PROXY
+GO_PROXY_SECRET = $(if $(GO_BUILD_PROXY),$(GO_PROXY_SECRET_ARG))
 # NEED_ID_FILE <file> <variable>: a trusted run fails when it has nowhere to
 # record the image ID.
 NEED_ID_FILE = [ -n "$(1)" ] || { echo "$@: a trusted run ($(GITHUB_EVENT_NAME)) records its image ID; set RUNNER_TEMP or $(2)" >&2; exit 1; }
@@ -764,13 +775,15 @@ docker-build-toolchain: ## Build the toolchain image when the daemon lacks its t
 			printf '%s\n' "$$v" > "$(TOOLCHAIN_ID_FILE)"; \
 		else \
 			echo "docker-build-toolchain: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(TOOLCHAIN_IMAGE) from source: no verified pull"; \
-			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" \
+				$(GO_PROXY_SECRET) -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
 			id=$$($(call READ_ID,$(TOOLCHAIN_ID_FILE))) && \
 			$(LEAK_CHECK) "$$id"; \
 		fi; \
 	else \
 		docker image inspect $(TOOLCHAIN_IMAGE) >/dev/null 2>&1 || { \
-			docker build --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			docker build --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" $(GO_PROXY_SECRET) \
+				-t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
 			$(LEAK_CHECK) $(TOOLCHAIN_IMAGE); }; \
 	fi
 
