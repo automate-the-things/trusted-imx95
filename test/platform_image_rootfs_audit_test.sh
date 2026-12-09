@@ -936,6 +936,15 @@ mk dev-dangling.tar dev-config=dangling
 audit --tar "$TMP_ROOT/dev-dangling.tar"
 check "a dangling xkmsd-dev.yaml link on a production rootfs fails" 1 \
 	"$DEVC (/usr/share is not in the archive)"
+# The development drop-in is the recipe's file at its one path: the same
+# name and content anywhere else is an ordinary drop-in.
+for where in shared:/usr/lib/systemd/system/service.d etc:/etc/systemd/system/xkmsd.service.d; do
+	mk "dev-${where%%:*}.tar" "dev-profile=${where%%:*}"
+	audit --tar "$TMP_ROOT/dev-${where%%:*}.tar" --profile debug
+	check "a debug rootfs with the development drop-in in ${where#*:} fails" 1 \
+		"FAIL units: ${where#*:}/50-xkmsd-dev.conf line 6: [Service] ExecStart=: a drop-in changes xkmsd.service" \
+		"FAIL units: no 50-xkmsd-dev.conf drop-in that starts xkmsd.service on /etc/xkms/xkmsd-dev.yaml; $DEVP"
+done
 mk dev-loop.tar dev-config=loop
 audit --tar "$TMP_ROOT/dev-loop.tar"
 check "an xkmsd-dev.yaml link loop on a production rootfs fails" 1 \

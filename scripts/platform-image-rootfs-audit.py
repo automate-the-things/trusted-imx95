@@ -1433,7 +1433,7 @@ def check_units(rep, members, repo, auto_enable, profile="production"):
         except ValueError as err:
             rep.line("FAIL", c, f"{show(path)}: {err}; a drop-in xkmsd.service would read")
             continue
-        if debug and posixpath.basename(path) == DEV_DROPIN and [s[1:] for s in sets] == DEV_DROPIN_SETS:
+        if debug and path == DEV_DROPIN_PATH and [s[1:] for s in sets] == DEV_DROPIN_SETS:
             dev_dropin = True
             rep.line("INFO", c, f"{show(path)} starts xkmsd.service on /{DEV_CONFIG} (development profile)")
             continue
