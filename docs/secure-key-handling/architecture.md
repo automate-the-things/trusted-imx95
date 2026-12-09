@@ -84,7 +84,7 @@ The keys stay in the enclave's key store (RM00284 Rev. 4.5 §2.4, §3.2), and th
 The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Whether it holds any key is owner
 question Q3 of the [plan](../plans/380.md#owner-questions), accepted (owner decision 1873, queue item 456: every
 recommendation of the board-row plans accepted as written): no: it stays unused, and is held disabled if UM12527 §2.5
-shows J4 can do that without rework (see [Open questions](#open-questions)). A role for it needs the SE051's own
+shows J4 can do that without rework. [Open questions](#open-questions), item 2, records it. A role for it needs the SE051's own
 documentation, which is under [Missing](#missing).
 
 ## What this feature does not do
