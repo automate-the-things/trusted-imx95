@@ -230,7 +230,7 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 ## Missing
 
 - **The i.MX 95 messaging units to the enclave**: which unit serves which core and world, and how the TRDC gates
-  them (IMX95RM Rev. 7 §4.2 and the i.MX 95 Security Reference Manual).
+  them (IMX95RM §4.2 and the i.MX 95 Security Reference Manual).
 - **The i.MX 95 Security Reference Manual**: the enclave's configuration on the i.MX 95, the fuse map behind the
   monotonic counter, and the TrustZone configuration.
 - **The SE051 documentation**: its key storage, its API, and how it would sit beside the enclave.

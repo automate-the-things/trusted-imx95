@@ -15,6 +15,7 @@ itself. It reports, one line per finding:
 
   FAIL <file>:<line>: <ID> is cited but not in the index
   FAIL <file>:<line>: <ID> Rev. <x> is cited, the index has Rev. <y>
+  FAIL <file>:<line>: <ID> Rev. <x> is cited, the index gives no revision
   INFO <index>: <ID> is indexed but no doc cites it
 
 and exits 0 only when there is no FAIL.
@@ -30,8 +31,10 @@ What counts as a citation:
   before it in the same table row or the same paragraph or list item (lines
   joined until a blank line, a heading, a table row or a new list item). A
   revision with no ID before it there is not checked. Revisions compare with
-  trailing ".0" parts dropped (Rev. 7.0 is Rev. 7). A revision cited for an
-  ID that the index lists only under "Missing documents" is not checked.
+  trailing ".0" parts dropped (Rev. 1.0 is Rev. 1). A revision cited for an
+  ID that the index lists only under "Missing documents" is not checked. A
+  revision cited for an ID whose index row gives no revision fails: such a
+  document is cited by section only.
 """
 import os
 import re
@@ -174,9 +177,12 @@ def main(argv):
                     fails.append(line)
             for n, i, r in revs:
                 want = held.get(i)
-                if not want:
+                if want is None:
                     continue
                 checked += 1
+                if not want:
+                    fails.append(f"FAIL {rel}:{n}: {i} Rev. {r} is cited, the index gives no revision")
+                    continue
                 if listing and norm(r) in want:
                     print(f"OK   {rel}:{n}: {i} Rev. {r}")
                 if norm(r) not in want:

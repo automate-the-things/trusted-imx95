@@ -9,7 +9,7 @@
 #   - every line has nine columns (COLUMNS);
 #   - rm_index runs 0-22, each index once (MISSING, DUPLICATE, INDEX), and each
 #     row's rm_name, sm_pd and default match the fixed list below (NAME, PD,
-#     DEFAULT): IMX95RM Rev. 7 §19.3.1 Table 100 p. 619 and Table 106 p. 624,
+#     DEFAULT): IMX95RM §19.3.1,
 #     and imx-sm's DEV_SM_PD_* (devices/MIMX95/sm/dev_sm_power.h);
 #   - every PD_* the cfg or a *-grants.txt beside the map names, and every
 #     PD_* the cfg gives an agent through its includes and defines, is the
@@ -23,7 +23,8 @@
 #     agent; a slice owned by an agent that has a list must be named in it, and
 #     an M7 slice by a PD_x line with start=1 and stop=2 (the M7 LM powers its
 #     own domain up and down);
-#   - each row's cite is IMX95RM-r7:p<page>[,p<page>...] (CITE).
+#   - each row's cite is a bare section cite, IMX95RM§<section>[,§<section>...],
+#     with no revision and no page (CITE).
 # The resets and isolation columns are free text for the reader and are not
 # parsed; `unknown` there says the manual does not place a control in one
 # slice (docs/system-manager-config/power-domain-map.md).
@@ -376,7 +377,8 @@ while read -r n rest; do
 		bad=1
 		;;
 	esac
-	[[ $cite =~ ^IMX95RM-r7:p[0-9]+(,p[0-9]+)*$ ]] || { echo "pd-map: CITE $where: cite '$cite' is not IMX95RM-r7:p<page>[,p<page>...]"; bad=1; }
+	cite_re='^IMX95RM§[0-9]+(\.[0-9]+)*(,§[0-9]+(\.[0-9]+)*)*$'
+	[[ $cite =~ $cite_re ]] || { echo "pd-map: CITE $where: cite '$cite' is not IMX95RM§<section>[,§<section>...]"; bad=1; }
 done <<<"$data"
 
 for i in "${!FIXED[@]}"; do

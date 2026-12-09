@@ -342,7 +342,7 @@ if [ -n "$policy_out" ]; then
 	cp "$policy" "$policy_out"
 fi
 
-# 2c. The same image read byte by byte, without SPSDK, against the IMX95RM Rev. 7
+# 2c. The same image read byte by byte, without SPSDK, against the IMX95RM
 # container layout and the profile's named known deviations (rm-layout-check.py,
 # boot-image-rm-profile.txt; docs/boot-container/boot-image.md "Layout check"). The
 # expected SRK table hashes, OEM for O1 and O2 and vendor for V1, are the ones

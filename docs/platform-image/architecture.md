@@ -133,8 +133,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   tree and initramfs as a FIT configuration, not as single images. The dm-verity
   root hash for the root file system comes from that signed configuration. Both are **unresolved** today (see
   [Trust boundaries](#trust-boundaries)).
-- A board that boots while OEM open is not proof that its signatures are correct: an OEM-open boot continues past an
-  authentication failure and only records it (IMX95RM Rev. 7 §13.17). Verification of a signed image on an open board
+- A board that boots while OEM open is not proof that its signatures are correct: the design assumes an OEM-open
+  boot can go on past an authentication failure (IMX95RM §13.17). Verification of a signed image on an open board
   requires an empty enclave event log.
 - The enclave's glitch, voltage, clock and temperature detector settings are signed into the boot container. Their
   values are chosen together with the `hsm-self-defence` row and are never left at a default by omission (proposed,
@@ -154,7 +154,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 - The boot script and environment may only choose among images that have been verified; they never select an image
   that skipped verification.
 - The boot container is not updated in the field until a field-update design for it is approved. The boot ROM's
-  fallback to a secondary container set (IMX95RM Rev. 7 §13.3.2, §13.12.2, §13.13.10) is part of that design, not
+  fallback to a secondary container set (IMX95RM §13.3.2, §13.12.2, §13.13.10) is part of that design, not
   an assumed recovery path. Whether and how the boot container is updated in the field is open, owner question 159.
 
 ### Irreversible steps
@@ -163,8 +163,8 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
   at install time, and never automatically or from a script without the owner's explicit approval
   ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)) (proposed, pending
   owner questions 2 and 160).
-- `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known (IMX95RM
-  Rev. 7 §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered (proposed, pending owner
+- `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known
+  (IMX95RM §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered (proposed, pending owner
   questions 1, 6 and 172).
 - Life-cycle close is irreversible and is done only at the provisioning station with the owner's approval
   ([oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md#life-cycle-close)). Nothing in this row writes a fuse,
@@ -198,8 +198,7 @@ U-Boot SPL, debug and the second container are in [secure-world/architecture.md]
 - **The NXP Linux BSP documentation** the build needs is not in [references/](../references/README.md)
   (docs/SPEC.md, Features, `platform-image`; Release criteria).
 - **The i.MX 95 Security Reference Manual** is missing ([references/README.md](../references/README.md)). The boot
-  ROM behaviour, including the boot devices and the fallback to the secondary image set, is in IMX95RM Rev. 7, §13.3
-  and §13.12.2. What the ROM enforces in each life-cycle state needs the Security Reference Manual.
+  ROM behaviour the design relies on is cited at IMX95RM §13.3 and IMX95RM §13.12.2. What the ROM enforces in each life-cycle state needs the Security Reference Manual.
 - **The System Manager documentation** is missing (docs/SPEC.md, Features, `system-manager-config`).
 - **The image's partition layout** is put together, region by region and with its sources, in
   [emmc-layout.md](emmc-layout.md) (proposed, pending owner approval); the user-area part is #140's proposal.

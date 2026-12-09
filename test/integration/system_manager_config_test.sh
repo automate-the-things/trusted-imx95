@@ -12,7 +12,7 @@
 #    its core and its power domain, and no test grant.
 # 3. The row's documents hold as SPEC.md writes the row: the approval that
 #    follows #167, the power domains and PHYs of hsm-self-defence, and the
-#    System Manager documentation listed as missing, IMX95RM Rev. 7 as held,
+#    System Manager documentation listed as missing, IMX95RM as held,
 #    and the power-domain map's page (what switching NETC off does and does
 #    not cut).
 #
@@ -398,19 +398,19 @@ expect "architecture.md: the grants are the committed allowlist" holds "$ARCH" \
 	"[\`system-manager/m7-grants.txt\`](../../system-manager/m7-grants.txt)"
 expect "architecture.md: the System Manager documentation is missing" holds "$ARCH" \
 	"- The System Manager documentation:"
-expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM Rev. 7: held"
+expect "architecture.md: IMX95RM is held" holds "$ARCH" "- IMX95RM: held"
 expect "architecture.md: Missing points at the power-domain map" holds "$ARCH" \
-	"are now extracted into
-  [power-domain-map.md](power-domain-map.md)"
-expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual, Rev. 7 |"
+	"are now
+  recorded in [power-domain-map.md](power-domain-map.md)"
+expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
 expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation, built from the pinned"
 
 # Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
 body=$(<"$TMP_ROOT/arch.md")
-printf '%s\n' "${body//- IMX95RM Rev. 7: held/- (dropped)}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "- IMX95RM Rev. 7: held"
-check "negative: an architecture.md without the IMX95RM Rev. 7 held entry fails the check" 1
+printf '%s\n' "${body//- IMX95RM: held/- (dropped)}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "- IMX95RM: held"
+check "negative: an architecture.md without the IMX95RM held entry fails the check" 1
 
 # Negative: the document check sees a dropped System Manager documentation Missing entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
@@ -424,9 +424,9 @@ check "negative: an architecture.md without the System Manager documentation und
 PDMAP="$ROOT/docs/system-manager-config/power-domain-map.md"
 for s in "**18 NETC**, \`PD_NETC\`, off." \
 	"## Powering NETC off: what it cuts and what it does not" \
-	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail rather than from a gated mix
-    (Fig. 40, p. 398)" \
-	"Its individual reset, IRST_0, belongs to the NETC slice (Table 97, p. 615)" \
+	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail (IMX95RM), so switching the
+    slice off does not remove that supply." \
+	"Its individual reset, IRST_0, belongs to the NETC slice (IMX95RM)" \
 	"is an open owner question
 and is not decided here"; do
 	expect "power-domain-map.md says: ${s:0:60}" holds "$PDMAP" "$s"
