@@ -340,6 +340,35 @@ clientcert_ok() {
 	return 0
 }
 
+# The board CA on the device: the CA bundle in xkmsd's TLS directory on the
+# state partition (scripts/xkms/xkmsd-deploy.sh checks the server against it).
+board_ca=/var/lib/xkms/storage/unified-tls/ca-bundle.pem
+
+# clientca_ok CONF: when tls.client_auth asks for client certificates, they
+# verify against the board CA, not the system roots: tls.ca_file (the key
+# go-xkms reads at the pinned tag, pkg/config TLSConfig.CAFile, into the
+# server's client-CA pool) names $board_ca, and no tls.client_cas list widens
+# the pool. With neither key go-xkms leaves the pool empty and Go verifies
+# client certificates against the system roots.
+clientca_ok() {
+	local v
+	v=$(yval "$1" tls client_auth) || v=''
+	case $v in '' | none) return 0 ;; esac
+	v=$(yval "$1" tls ca_file) || {
+		echo "tls.client_auth is '$(yval "$1" tls client_auth)' with no tls.ca_file: client certificates verify against the system roots"
+		return 1
+	}
+	[ "$v" = "$board_ca" ] || {
+		echo "tls.ca_file is '$v', not the board CA $board_ca"
+		return 1
+	}
+	if yval "$1" tls client_cas >/dev/null; then
+		echo "tls.client_cas adds client CAs beyond the board CA"
+		return 1
+	fi
+	return 0
+}
+
 # ratelimit_ok CONF: the rate limit is on, with a positive sustained rate and
 # burst (a zero rate refuses every client).
 ratelimit_ok() {
@@ -393,6 +422,7 @@ t "the xkmsd production config holds no software key custody" custody_ok "$ROOT/
 t "the production config's network protocols are the measured ones" protocols_ok "$ROOT/$conf_rel" "$ROOT/$netface_rel"
 t "the production config's network listeners have TLS and auth on" secure_ok "$ROOT/$conf_rel"
 t "the production config requires client certificates" clientcert_ok "$ROOT/$conf_rel"
+t "the production config verifies client certificates against the board CA" clientca_ok "$ROOT/$conf_rel"
 t "the production config's rate limit is on" ratelimit_ok "$ROOT/$conf_rel"
 t "the xkmsd development config" config_ok "$ROOT/$dev_rel"
 neg "negative: the development config is software custody (the check is not vacuous)" custody_ok "$ROOT/$dev_rel"
@@ -552,6 +582,19 @@ printf '%s\n' "${c0/require_and_verify/none}" >"$scratch/noclient.yaml"
 neg "negative: client certificates not required" clientcert_ok "$scratch/noclient.yaml"
 printf '%s\n' "${c0/  client_auth: \"require_and_verify\"/}" >"$scratch/noclientkey.yaml"
 neg "negative: tls.client_auth left to go-xkms's default" clientcert_ok "$scratch/noclientkey.yaml"
+# The client CA, from a copy with any tls.ca_file line taken out and the line
+# under test put back after client_auth, so each case holds whatever the
+# production file says.
+ca0=${c0/$'\n  ca_file: "'"$board_ca"'"'/}
+ca_at='  client_auth: "require_and_verify"'
+printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "'"$board_ca"'"'}" >"$scratch/boardca.yaml"
+t "client certificates verified against the board CA" clientca_ok "$scratch/boardca.yaml"
+printf '%s\n' "$ca0" >"$scratch/nocafile.yaml"
+neg "negative: client certificates with no tls.ca_file (the system roots)" clientca_ok "$scratch/nocafile.yaml"
+printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "/etc/ssl/certs/ca-certificates.crt"'}" >"$scratch/sysca.yaml"
+neg "negative: tls.ca_file is the system bundle" clientca_ok "$scratch/sysca.yaml"
+printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "'"$board_ca"$'"\n  client_cas: "/etc/ssl/certs/ca-certificates.crt"'}" >"$scratch/clientcas.yaml"
+neg "negative: tls.client_cas widens the pool beyond the board CA" clientca_ok "$scratch/clientcas.yaml"
 printf '%s\n' "${c0/$'ratelimit:\n  enabled: true'/$'ratelimit:\n  enabled: false'}" >"$scratch/norl.yaml"
 neg "negative: the rate limit is off" ratelimit_ok "$scratch/norl.yaml"
 printf '%s\n' "${c0/  requests_per_min: 60/  requests_per_min: 0}" >"$scratch/rl0.yaml"
