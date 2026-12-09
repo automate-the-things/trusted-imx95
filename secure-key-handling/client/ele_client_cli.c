@@ -54,11 +54,6 @@ static int usage(void)
 	return 2;
 }
 
-/* The enclave's attestation response, as returned: one "info <hex>" line
- * (the signed information buffer) and one "sig <hex>" line, lowercase hex;
- * --raw writes the information bytes then the signature bytes. Nothing is
- * verified here. */
-
 /* Resolves path's directory entry: the real path of its parent directory
  * and its last component. Returns -1 when the parent does not resolve. */
 static int resolve_entry(const char *path, char dir[PATH_MAX], const char **base)
@@ -184,7 +179,10 @@ static void between_renames(void)
  * renamed onto their targets only after the call and both writes
  * succeeded. A failure leaves neither target changed, except when the second
  * rename fails: the new first target and any previous second target are
- * then removed, so no failure leaves one file of a pair. Neither target may
+ * then removed, so a failure leaves no file of a pair, with one exception:
+ * when the previous second target cannot be removed, the run exits 1 and
+ * says so, and no information file is left beside that old signature, so
+ * nothing pairs with it. Neither target may
  * name the other's lock file (checked before any HSM call). Writers of one pair are serialized by an exclusive flock
  * on <info-out>.lock (left in place: removing it would let two writers lock
  * different files), and SIGINT, SIGTERM, SIGHUP and SIGQUIT are blocked
@@ -267,6 +265,11 @@ out:
 	return rc;
 }
 
+/* attest <challenge-hex> [<info-out> <sig-out>]: the enclave's attestation
+ * response, as returned. With the two paths, attest_files writes it; else
+ * one "info <hex>" line (the signed information buffer) and one "sig <hex>"
+ * line, lowercase hex, and --raw writes the information bytes then the
+ * signature bytes. Nothing is verified here. */
 static int attest(const struct ele_cli_cmd *cmd)
 {
 	static struct ele_attest_resp r;
