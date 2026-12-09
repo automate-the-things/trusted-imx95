@@ -156,7 +156,11 @@ within the unit's `StartLimitIntervalSec`, then resets the failed state.
 Before that start it reads, over ssh, the configuration file named by the
 `--config` path in the unit's `ExecStart`. It starts nothing, and prints a
 `FAIL`, when that file sets key custody (`default_backend`, `backends`, `ca`
-or a `keystore` key), when it cannot be read, or when the unit's `ExecStart`
+or a `keystore` key), when any top-level line is other than a bare `key:`
+(unquoted, no space before the colon, no value) naming a key the shipped
+`xkmsd.yaml` writes, which refuses a quoted key, a flow mapping, a second
+document, an anchor, alias or merge key and a tab-indented line, with the
+line number, when it cannot be read, or when the unit's `ExecStart`
 or environment could supply another configuration: repeated starts against a
 key-store backend may consume one-time-programmable counters.
 

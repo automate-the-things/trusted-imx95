@@ -405,6 +405,34 @@ datastore:')" "/etc/xkms/xkmsd.yaml enables key custody (ca)"
 nostart "a keystore key under another section" "$(variant ckeystore config 'datastore:' 'tls:
   keystore: "pkcs11"
 datastore:')" "/etc/xkms/xkmsd.yaml enables key custody (keystore)"
+# The guard is an allowlist: a top-level line passes only as a bare 'key:'
+# the shipped configuration writes; every other spelling is refused (line 62
+# of the shipped file is its datastore: line).
+refused() { # NAME TEXT-BEFORE-DATASTORE WANT
+	nostart "$1" "$(variant refused config 'datastore:' "$2
+datastore:")" "/etc/xkms/xkmsd.yaml line $3"
+}
+refused "a double-quoted custody key" '"backends":' "62 refused: a quoted key"
+refused "a single-quoted custody key" "'backends':" "62 refused: a quoted key"
+refused "a custody key with a space before the colon" 'backends :' "62 refused: a space before the colon"
+refused "a default backend with a space before the colon" 'default_backend : "software"' "62 refused: a space before the colon"
+refused "a top-level flow mapping" '{backends: x}' "62 refused: a flow collection"
+refused "a second document" '---
+backends:
+  software:
+    enabled: true' "62 refused: a document marker"
+refused "a top-level merge key" '<<: *x' "62 refused: an anchor, alias, merge key or tag"
+refused "a top-level anchor" '&x backends:' "62 refused: an anchor, alias, merge key or tag"
+refused "a tab-indented top-level key" "$(printf '\tbackends:')" "62 refused: indented with a tab"
+refused "an unknown top-level key" 'vault:' "62 refused: unknown top-level key vault"
+refused "a value on an allowed top-level line" 'tls: {backends: x}' "62 refused: a value on the top-level line of tls"
+refused "a nested anchor" 'server:
+  x: &a "y"' "63 refused: an anchor, alias, merge key, tag, complex key or flow mapping"
+refused "a nested flow mapping" 'server:
+  x: {keystore: y}' "63 refused: an anchor, alias, merge key, tag, complex key or flow mapping"
+nostart "a document indented one level" "$(variant rindent config 'CONFIG_READ=ok' 'CONFIG_READ=ok
+ backends:
+  software:')" "/etc/xkms/xkmsd.yaml line 1 refused: indented content before the first top-level key"
 nostart "an unreadable configuration" "$(variant cunread config '' 'CONFIG_READ=fail
 ')" "cannot read its configuration /etc/xkms/xkmsd.yaml"
 nostart "an empty configuration answer" "$(variant cempty config '' '')" "cannot read its configuration /etc/xkms/xkmsd.yaml"
