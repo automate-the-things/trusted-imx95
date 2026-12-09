@@ -118,7 +118,7 @@ on a scratch `--root` with stub commands.
 | 4, the fTPM answers | `ftpm-device` (`--ta`); needs the image's fTPM kernel driver, the `ftpm` row's |
 | 5, TPM NV and PKCS#11 tokens survive a reboot | not decidable on tmpfs storage; the `ftpm` row (#378) |
 | 6, the `mx95evk` flavour's memory map and console suit the board | the board boots, `optee-driver` passes, `board-fit` passes |
-| 7, `xtest` | an owner question; `xtest` stays SKIP until answered |
+| 7, `xtest` | accepted (owner decision 1873, queue item 456): only on a B2 boot with tee-supplicant storage on tmpfs; never on the board's own storage. `xtest` stays SKIP until such a run is captured |
 
 ## Expected result on today's board
 

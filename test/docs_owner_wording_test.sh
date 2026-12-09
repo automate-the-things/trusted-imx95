@@ -110,7 +110,10 @@ need docs/system-manager-config/architecture.md "No power-down of a mix whose en
 # Comments that carry an owner approval or decision.
 need platform-image/conf/local.conf.template "# The owner accepted NXP's EULA for this project's builds on 2026-11-24 (#14)."
 need platform-image/recipes-security/enclave-access/enclave-access.bb "reserving the enclave node for xkmsd (proposed, pending owner approval)\""
-need secure-world/bsp.lock "PENDING OWNER APPROVAL: these are NXP's vendor defaults"
+need secure-world/bsp.lock "reach. # ACCEPTED (owner decision 1873, queue item 456): the vendor defaults and the # System Manager window's end. These are NXP's vendor defaults"
+need secure-world/bsp.lock "inside it. # ACCEPTED (owner decision 1873, queue item 456): the vendor defaults and the # System Manager window's end. The script requires it"
+need docs/secure-world/build.md "Accepted (owner decision 1873, queue item 456): the vendor defaults and the System Manager window's end; unverified against the SM configuration"
+need docs/secure-world/board-check.md "accepted (owner decision 1873, queue item 456): only on a B2 boot with tee-supplicant storage on tmpfs; never on the board's own storage. \`xtest\` stays SKIP until such a run is captured"
 need system-manager/ap-s-grants.txt "# Proposed, pending owner approval. Checked by"
 
 # The RPMB key is not programmed and the owner has decided nothing about
