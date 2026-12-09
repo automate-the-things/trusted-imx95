@@ -1,8 +1,9 @@
 # hsm-self-defence: the A55 HSM service's tamper response (design note)
 
-Status: design note, **proposed, pending owner approval** (issue #26). Documentation only, and **provisional**.
+Status: design note, **proposed, pending owner approval** (issue #26), except the answers to its open questions 1 to 5, accepted (owner decision 1873, queue item 456).
+Documentation only, and **provisional**.
 Nothing here was run on a board. No key, fuse or zeroisation procedure is described. The
-message contract is **proposed**, not decided, and is for the owner to approve; the A55 parser implements it as proposed. A
+message contract is **proposed**, not decided, beyond those answers, and is for the owner to approve; the A55 parser implements it as proposed. A
 fact not yet confirmed is marked **unconfirmed**.
 
 Scope: what the Cortex-A55 Linux side does when the Cortex-M7 runs its tamper response.
@@ -253,7 +254,9 @@ Every item is to be validated on the board.
 
 ## Open questions
 
-These are the owner's to answer. All proposed; none is answered here. Earlier questions are in the [earlier design note](a55-self-defence-design.md).
+These were the owner's to answer. The owner has answered questions 1 to 5: the recommendation of each is
+accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as
+written), as its Answer line states. Question 6 has no recommendation and stays open. Earlier questions are in the [earlier design note](a55-self-defence-design.md).
 
 1. **Which channel carries the event?**
    - (a) A (SCMI notification, adapter record) as the trigger, D for the full record if it exists.
@@ -263,6 +266,8 @@ These are the owner's to answer. All proposed; none is answered here. Earlier qu
    Recommendation: (a). A is the only candidate with a sourced, if reference, permission;
    D is the only one that can carry every event code.
 
+   Answer: accepted (owner decision 1873, queue item 456): (a).
+
 2. **Does the A55 acknowledge, and does the M7 resend its state?**
    - (a) No acknowledgement, no resend.
    - (b) No acknowledgement; the M7 resends its latest state to a service that starts late.
@@ -271,12 +276,16 @@ These are the owner's to answer. All proposed; none is answered here. Earlier qu
    Recommendation: (b). An acknowledgement from a witness proves nothing and gives the M7
    a reason to wait; a resend covers a late-starting service.
 
+   Answer: accepted (owner decision 1873, queue item 456): (b).
+
 3. **Is TEST_EVENT accepted in production images?**
    - (a) Yes, always.
    - (b) Only in images built for validation.
    - (c) Never.
 
    Recommendation: (b). The test event is useful on the board and a needless input after.
+
+   Answer: accepted (owner decision 1873, queue item 456): (b).
 
 4. **An unknown event code on an otherwise valid record.**
    - (a) Fail closed: quarantine (the contract above).
@@ -285,12 +294,16 @@ These are the owner's to answer. All proposed; none is answered here. Earlier qu
    Recommendation: (a). Quarantine is the safe direction for a witness, and a version
    change is a release matter between the M7 firmware and the service.
 
+   Answer: accepted (owner decision 1873, queue item 456): (a).
+
 5. **Must ending the key-store sessions leave the persistence writer running?**
    - (a) Yes: end the service's sessions only, keep the writer until the A55 LM stops.
    - (b) End everything the service owns.
 
    Recommendation: (a), until the zeroisation path that makes a strict delete durable
    is named.
+
+   Answer: accepted (owner decision 1873, queue item 456): (a).
 
 6. **How does the M7's zeroisation request reach the enclave?**
    - (a) The M7 uses the enclave through its own messaging unit (not yet confirmed).
@@ -300,3 +313,5 @@ These are the owner's to answer. All proposed; none is answered here. Earlier qu
 
    Recommendation: none yet; (b) is rejected, and (a) against (c) needs the i.MX 95
    reference manual and the i.MX 95 Security Reference Manual.
+
+   Answer: open; no recommendation.
