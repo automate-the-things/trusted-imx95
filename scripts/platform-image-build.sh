@@ -44,7 +44,7 @@ is_image() {
 # The machine's boot files, published under these undated names: the boot
 # container the wks writes (and the layout check measures), the kernel and the
 # board's device tree. A deploy directory that lacks one fails the build.
-BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro.dtb"
+BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb"
 
 check=0
 repro=0
