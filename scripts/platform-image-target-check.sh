@@ -374,7 +374,7 @@ if [ -f \"\$f\" ] && c=\$(cat -- \"\$f\"); then echo CONFIG_READ=ok; printf '%s\
 				case $l in
 				[\"\']*) s="a quoted key" ;;
 				---* | ...*) s="a document marker" ;;
-				[{[]*) s="a flow collection" ;;
+				'{'* | '['*) s="a flow collection" ;;
 				[\&\*\!]* | '<<'*) s="an anchor, alias, merge key or tag" ;;
 				[A-Za-z_]*[[:space:]]:*) s="a space before the colon" ;;
 				*) s="not a bare top-level key" ;;
