@@ -47,6 +47,11 @@ SRC_URI[go.sha256sum] = "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac7
 
 S = "${UNPACKDIR}/go-xkms"
 
+# go-xkms's Makefile has a clean target that calls go, which is not on the
+# PATH at do_configure (do_compile sets up its own toolchain). base_do_configure
+# runs `make clean` on a rebuild unless the recipe says the target is broken.
+CLEANBROKEN = "1"
+
 # The board's Cortex-A55 side is aarch64 Linux.
 COMPATIBLE_HOST = "aarch64.*-linux"
 

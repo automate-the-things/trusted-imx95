@@ -166,6 +166,28 @@ done <<EOF
 $(find "$ROOT/platform-image" -type f)
 EOF
 expect "no file of the layer holds an ssh public key" test "$keys" -eq 0
+# Bitbake's shell parser raises NotImplementedError on arithmetic expansion,
+# so a recipe, append, class, include or conf holding one fails the parse
+# (the authorised-key recipe did, whenever the key was set). arith_files DIR:
+# the bitbake-parsed files under DIR that hold one.
+arith_files() {
+	local f l
+	while IFS= read -r f; do
+		case $f in *.bb | *.bbappend | *.bbclass | *.inc | *.conf) ;; *) continue ;; esac
+		while IFS= read -r l || [ -n "$l" ]; do
+			# shellcheck disable=SC2016 # the literal text $((, not an expansion
+			[[ $l == *'$(('* ]] && { printf '%s\n' "$f"; break; }
+		done <"$f"
+	done <<EOF
+$(find "$1" -type f)
+EOF
+}
+expect "no bitbake-parsed file of the layer uses shell arithmetic expansion" test -z "$(arith_files "$ROOT/platform-image")"
+mkdir -p "$nt/arith"
+cp "$dk" "$nt/arith/k.bb"
+# shellcheck disable=SC2016 # the arithmetic is the text under test
+printf '\tn=$((n + 1))\n' >>"$nt/arith/k.bb"
+expect "negative: a recipe with shell arithmetic expansion is caught" test "$(arith_files "$nt/arith")" = "$nt/arith/k.bb"
 cp "$img" "$nt/prod.bb"
 printf 'IMAGE_INSTALL:append = " openssh-sshd"\n' >>"$nt/prod.bb"
 expect "negative: a production recipe naming openssh-sshd is caught" test "$(no_ssh_server "$nt/prod.bb" && echo clean || echo caught)" = caught
@@ -304,11 +326,13 @@ neg() {
 }
 
 # Finding 1 of docs/platform-image/real-build-checks.md (owner decision 1873, queue item 463): the
-# production recipe clears the setuid and setgid bits of the seven files a real build carries
+# production recipe clears the setuid and setgid bits of the fifteen files real builds carry
 # in a rootfs post-process step, which fails the build when a listed path is missing or keeps
 # a bit; the audit's allow-list stays empty. suid_cleared RECIPE: the step is hooked, defined
-# with chmod ug-s and bbfatal, and the list holds exactly the seven paths.
+# with chmod ug-s and bbfatal, and the list holds exactly the fifteen paths: the seven of
+# finding 1 and the eight setuid tools of shadow, which useradd.bbclass makes a dependency.
 suid_paths='/usr/bin/busybox.suid /usr/bin/mount.util-linux /usr/bin/umount.util-linux /usr/bin/newgrp.shadow /usr/bin/su.shadow /usr/libexec/dbus-daemon-launch-helper /usr/sbin/unix_chkpwd'
+suid_paths+=' /usr/bin/chage /usr/bin/chfn.shadow /usr/bin/chsh.shadow /usr/bin/expiry /usr/bin/gpasswd /usr/bin/newgidmap /usr/bin/newuidmap /usr/bin/passwd.shadow'
 suid_cleared() {
 	local l t p hook=0 fn=0 inlist=0 n=0 chm=0 fatal=0 want
 	local -A listed=()
@@ -340,17 +364,19 @@ suid_cleared() {
 	done
 	[ "$n" -eq "$want" ]
 }
-expect "the production recipe clears the setuid and setgid bits of the seven files of finding 1" suid_cleared "$img"
+expect "the production recipe clears the setuid and setgid bits of the fifteen files" suid_cleared "$img"
 expect "the debug image requires the production recipe, so the same step runs there" noncomment "$dbg" 'require trusted-imx95-image\.bb'
 sed '/^ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"/d' "$img" >"$nt/img.nohook"
 neg "a recipe without the post-process step is caught" suid_cleared "$nt/img.nohook"
 sed '/^    \/usr\/bin\/su\.shadow \\$/d' "$img" >"$nt/img.nosu"
 neg "a recipe whose list leaves out su.shadow is caught" suid_cleared "$nt/img.nosu"
+sed '/^    \/usr\/bin\/passwd\.shadow \\$/d' "$img" >"$nt/img.nopasswd"
+neg "a recipe whose list leaves out passwd.shadow is caught" suid_cleared "$nt/img.nopasswd"
 sed 's/chmod ug-s/chmod u-s/' "$img" >"$nt/img.ukeepsg"
 neg "a recipe that clears only the setuid bit is caught" suid_cleared "$nt/img.ukeepsg"
 
 # The image build fails on any setuid or setgid file left in the rootfs, not
-# only on the seven listed paths. suid_none RECIPE: trusted_imx95_no_suid() is
+# only on the fifteen listed paths. suid_none RECIPE: trusted_imx95_no_suid() is
 # defined, finds every non-directory with the setuid or the setgid bit and calls
 # bbfatal, and its post-process line comes after the clear step's line.
 suid_none() {
