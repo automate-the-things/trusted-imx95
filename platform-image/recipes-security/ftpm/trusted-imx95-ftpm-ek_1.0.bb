@@ -4,8 +4,9 @@ SUMMARY = "Create the fTPM endorsement key on first boot"
 # They are the values scripts/device-lifecycle/collect-evidence.sh takes as
 # --ek-handle and --ek-template, and they are set here only.
 #
-# The defaults are owner question 3, decided (owner decision 1873, queue item 456,
-# docs/ftpm/README.md, "EK lifecycle"): the RSA 2048 default template of the TCG EK Credential Profile,
+# The defaults are owner question 3, the plan's recommended answer, accepted (owner
+# decision 1873, queue item 456: every recommendation of the board-row plans accepted
+# as written; docs/ftpm/README.md, "EK lifecycle"): the RSA 2048 default template of the TCG EK Credential Profile,
 # persistent at 0x81010001. go-xkms endorse-01 takes an EK of either algorithm. A
 # builder may still set either value (0x81000000 to 0x817FFFFF; rsa2048 or ecc256).
 TRUSTED_IMX95_FTPM_EK_HANDLE ??= "0x81010001"

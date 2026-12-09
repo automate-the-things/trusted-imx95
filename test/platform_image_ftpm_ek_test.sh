@@ -272,7 +272,7 @@ assigns() {
 		done <"$f"
 	done < <(find "$1" -type f | LC_ALL=C sort)
 }
-# Owner question 3, decided (owner decision 1873, queue item 456): the recipe's two defaults, and no other
+# Owner question 3, accepted (owner decision 1873, queue item 456): the recipe's two defaults, and no other
 # file under platform-image assigns either value.
 want_assigns="$PI/recipes-security/ftpm/${NAME}_1.0.bb: TRUSTED_IMX95_FTPM_EK_HANDLE ??= \"0x81010001\"
 $PI/recipes-security/ftpm/${NAME}_1.0.bb: TRUSTED_IMX95_FTPM_EK_ALG ??= \"rsa2048\""
