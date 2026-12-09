@@ -406,30 +406,38 @@ nostart "a keystore key under another section" "$(variant ckeystore config 'data
   keystore: "pkcs11"
 datastore:')" "/etc/xkms/xkmsd.yaml enables key custody (keystore)"
 # The guard is an allowlist: a top-level line passes only as a bare 'key:'
-# the shipped configuration writes; every other spelling is refused (line 62
-# of the shipped file is its datastore: line).
+# the shipped configuration writes; every other spelling is refused. Each case
+# puts its text where the shipped file's datastore: line is, so the refusal
+# names that line ($ds, read from the shipped file), or the next for a nested
+# line ($((ds + 1))).
+ds=0 ds_n=0
+while IFS= read -r ds_l; do
+	ds_n=$((ds_n + 1))
+	case $ds_l in datastore:*) ds=$ds_n; break ;; esac
+done <"${recipe%/*}/files/xkmsd.yaml"
+if [ "$ds" -eq 0 ]; then echo "FAIL: no top-level datastore: line in ${recipe%/*}/files/xkmsd.yaml" >&2; exit 1; fi
 refused() { # NAME TEXT-BEFORE-DATASTORE WANT
 	nostart "$1" "$(variant refused config 'datastore:' "$2
 datastore:")" "/etc/xkms/xkmsd.yaml line $3"
 }
-refused "a double-quoted custody key" '"backends":' "62 refused: a quoted key"
-refused "a single-quoted custody key" "'backends':" "62 refused: a quoted key"
-refused "a custody key with a space before the colon" 'backends :' "62 refused: a space before the colon"
-refused "a default backend with a space before the colon" 'default_backend : "software"' "62 refused: a space before the colon"
-refused "a top-level flow mapping" '{backends: x}' "62 refused: a flow collection"
+refused "a double-quoted custody key" '"backends":' "$ds refused: a quoted key"
+refused "a single-quoted custody key" "'backends':" "$ds refused: a quoted key"
+refused "a custody key with a space before the colon" 'backends :' "$ds refused: a space before the colon"
+refused "a default backend with a space before the colon" 'default_backend : "software"' "$ds refused: a space before the colon"
+refused "a top-level flow mapping" '{backends: x}' "$ds refused: a flow collection"
 refused "a second document" '---
 backends:
   software:
-    enabled: true' "62 refused: a document marker"
-refused "a top-level merge key" '<<: *x' "62 refused: an anchor, alias, merge key or tag"
-refused "a top-level anchor" '&x backends:' "62 refused: an anchor, alias, merge key or tag"
-refused "a tab-indented top-level key" "$(printf '\tbackends:')" "62 refused: indented with a tab"
-refused "an unknown top-level key" 'vault:' "62 refused: unknown top-level key vault"
-refused "a value on an allowed top-level line" 'tls: {backends: x}' "62 refused: a value on the top-level line of tls"
+    enabled: true' "$ds refused: a document marker"
+refused "a top-level merge key" '<<: *x' "$ds refused: an anchor, alias, merge key or tag"
+refused "a top-level anchor" '&x backends:' "$ds refused: an anchor, alias, merge key or tag"
+refused "a tab-indented top-level key" "$(printf '\tbackends:')" "$ds refused: indented with a tab"
+refused "an unknown top-level key" 'vault:' "$ds refused: unknown top-level key vault"
+refused "a value on an allowed top-level line" 'tls: {backends: x}' "$ds refused: a value on the top-level line of tls"
 refused "a nested anchor" 'server:
-  x: &a "y"' "63 refused: an anchor, alias, merge key, tag, complex key or flow mapping"
+  x: &a "y"' "$((ds + 1)) refused: an anchor, alias, merge key, tag, complex key or flow mapping"
 refused "a nested flow mapping" 'server:
-  x: {keystore: y}' "63 refused: an anchor, alias, merge key, tag, complex key or flow mapping"
+  x: {keystore: y}' "$((ds + 1)) refused: an anchor, alias, merge key, tag, complex key or flow mapping"
 nostart "a document indented one level" "$(variant rindent config 'CONFIG_READ=ok' 'CONFIG_READ=ok
  backends:
   software:')" "/etc/xkms/xkmsd.yaml line 1 refused: indented content before the first top-level key"
