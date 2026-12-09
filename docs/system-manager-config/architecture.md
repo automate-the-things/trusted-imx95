@@ -1,11 +1,11 @@
 # system-manager-config — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `system-manager-config` · Last verified: 2026-12-01
+> **Status: NORMATIVE** · Scope: trusted-imx95 `system-manager-config` · Last verified: 2026-12-08
 > The detail of the `system-manager-config` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
 Every statement below cites a document and section listed in [references/README.md](../references/README.md).
-A fact the documents do not give is under [Missing](#missing); a choice the owner has not yet made is under
-[Open questions](#open-questions). No configuration value appears here that the references do not give.
+A fact the documents do not give is under [Missing](#missing); the owner's decisions on this row's questions, and
+the choices still open, are under [Open questions](#open-questions). No configuration value appears here that the references do not give.
 
 ## Problem
 
@@ -20,7 +20,12 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - The configuration change is approved by the owner and follows the review of #167 ([SPEC.md](../SPEC.md),
   `system-manager-config` row), which asks whether the Cortex-M7 needs a `PERF_M7` line to set its own clock or
   performance level.
-- The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed, pending owner approval (#13).
+- The configuration is NXP's board file at the pinned imx-sm commit with patches 0001 to 0004 applied:
+  [patch 0001](#m7-fault-delta-patch-0001), [patch 0002](#m7-grant-delta-patch-0002),
+  [patch 0003](#secure-window-delta-patch-0003) and [patch 0004](#noc-fault-delta-patch-0004) below. The four deltas
+  are the accepted configuration, plan 379's recommended answer (owner decision 1873, queue item 456; Q1 under [Open questions](#open-questions)).
+- Both [build routes](#build-routes-and-gates) apply the same four patches, and every build runs the gates below.
+- Nothing was run on a board: board steps B1 to B6 of [docs/plans/379.md](../plans/379.md) are not done.
 - `make integration-test-system-manager-config` checks this row end to end, offline: `make system-manager` on a fake
   imx-sm whose patched M7 block is the committed allowlist, the grants that allowlist gives the Cortex-M7, and the
   statements of this file and of SPEC.md that the row rests on (`test/integration/system_manager_config_test.sh`).
@@ -43,7 +48,9 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
 - Clocks, power and resources, requested through SCMI ([SPEC.md](../SPEC.md), `system-manager-config` row). Which
   SCMI protocols, agents, channels and resource assignments the System Manager exposes, and their names and
   identifiers, are in the System Manager documentation (missing, see [Missing](#missing)); the clock and power
-  chapters of IMX95RM Rev. 7 (Ch. 17-20) are not yet cited here. No value is configured here until they are.
+  chapters of IMX95RM Rev. 7 (Ch. 17-20) are not yet cited here. The configured values are those of the pinned
+  board file as patches 0001 to 0004 leave it ([build.md](build.md) sections 5 to 7d), and the four deltas below
+  give each patch's requirement.
 - The precise set of resources the Cortex-M7 firmware requests is trusted-firmware's `imx95` row
   ([SPEC.md](../SPEC.md), Boundaries); this file links to it and does not restate it.
 - [`system-manager/m7-scmi.txt`](../../system-manager/m7-scmi.txt) is the contract with trusted-firmware's
@@ -61,8 +68,8 @@ profile and its use of these resources are trusted-firmware's `imx95` row and ar
   enclave on key zeroisation and shutdown ([SPEC.md](../SPEC.md), `hsm-self-defence` row). Which power domain
   feeds which PHY or block, who holds it and what switching it off cuts are in
   [power-domain-map.md](power-domain-map.md).
-- The `hsm-self-defence` shutdown path is proposed until owner questions Q4 and Q5 of
-  [docs/plans/379.md](../plans/379.md) are answered: the M7 shuts the AP LM down through LMM (`LMM_2 ALL`), with a
+- The `hsm-self-defence` shutdown path is the owner's answer to Q4 and Q5 (owner decision 1873, queue item 456; see
+  [Open questions](#open-questions)): the M7 shuts the AP LM down through LMM (`LMM_2 ALL`), with a
   system shutdown (`SYS ALL`) as the fallback, and holds no grant on the network's power domain (`PD_NETC` stays
   with `AP-NS`) or on a PHY (owner questions 255 and 256 in
   [owner-questions.md](../owner-questions.md)).
@@ -89,17 +96,17 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - After any power-down of the M7 its image is reloaded and authenticated again before it runs; TCM contents are not
   assumed to survive.
 - The tamper response cuts the network through `LMM_SHUTDOWN` of the A55 machine (LM2), with a system power-state
-  request as the fallback ([build.md](build.md) §5) (proposed, pending owner question 255). The M7's own pins are not assumed to control any PHY.
+  request as the fallback ([build.md](build.md) §5) (the owner's answer to Q4, owner decision 1873, queue item 456; owner question 255). The M7's own pins are not assumed to control any PHY.
 
 ### Fault reactions
 
-- Every M7 fault (lock-up, reset, watchdog, its software faults) reacts with `sys_reset` or `sys_shutdown`, never with
-  a reset of the M7 machine alone ([build.md](build.md) §6, patch 0001) (proposed, pending owner questions 241 and
-  252).
+- Every M7 fault (lock-up, reset, watchdog, its software faults) reacts with `sys_reset`, never with a reset of the
+  M7 machine alone ([build.md](build.md) §6, [patch 0001](#m7-fault-delta-patch-0001)) (the owner's answer to Q3,
+  owner decision 1873, queue item 456; owner questions 241 and 252).
 - The NoC faults (`FAULT_MAIN_NOC`, `FAULT_MEGA_NOC`, `FAULT_CENTRAL_NOC`) and `FAULT_DRAM` react with a system reset,
   written out in the configuration; a reaction is never inferred from a missing entry. The pinned file has no NoC
-  entries; patch 0004 lists all three on `sys_reset` after `FAULT_DRAM` ([build.md](build.md) §7d) (proposed,
-  pending owner question 272).
+  entries; [patch 0004](#noc-fault-delta-patch-0004) lists all three on `sys_reset` after `FAULT_DRAM`
+  ([build.md](build.md) §7d) (the owner's answer to Q3, owner decision 1873, queue item 456; owner question 272).
 - The fault collection unit's delayed system reset stays enabled.
 - A System Manager that is alive but stops serving requests has no independent backstop yet. Until one exists, the
   tamper response is incomplete, and no release claims otherwise.
@@ -154,10 +161,10 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 
 ### Production build
 
-- The debug monitor mode of production images (`M=0` or not) is open, owner question 260 in
-  [owner-questions.md](../owner-questions.md); the Makefile and BSP defaults both enable the monitor. `T` stays unset, `GCOV=0`, `DEBUG` unset, and TRDC programming stays on (`R=1`).
-  The pinned build passes `M=2` ([build.md](build.md) §1): its image is a development image and never ships or holds
-  production keys.
+- The debug monitor mode of production images is `M=0` (the owner's answer to Q2 of
+  [docs/plans/379.md](../plans/379.md)); the Makefile and BSP defaults both enable the monitor, so the lock and the
+  distro conf set 0. `T` stays unset, `GCOV=0`, `DEBUG` unset, and TRDC programming stays on (`R=1`).
+  An `M=2` build is a development image and never ships or holds production keys.
 - How a release build proves which monitor it carries is open, owner question 261; [monitor-check.md](monitor-check.md)
   is a tool for it, not the answer.
 - No `DEBUG` domain line in a production configuration: the debug domain would reach every resource not marked
@@ -188,9 +195,70 @@ in [secure-world/architecture.md](../secure-world/architecture.md#security-const
 - The CompuLab UCM-iMX95 material is reference only and is not cited for this device
   ([references/README.md](../references/README.md), "The device").
 
+## Build routes and gates
+
+The configuration reaches firmware by two routes. Both apply the same four patches to the same imx-sm commit, board
+file and monitor mode, so the firmware in the image is the configuration reviewed here:
+
+- `make system-manager` (`scripts/sm-build.sh`, [build.md](build.md)) builds `m33_image.bin` twice, each in a fresh
+  tree, from the pins of [`system-manager/sm.lock`](../../system-manager/sm.lock), and fails unless the two images are
+  byte-identical.
+- The platform image builds meta-imx's `imx-system-manager` recipe. This repository's bbappend adds byte-identical
+  copies of patches 0001 to 0004 after its build-date patch and sets no recipe variable; the image's distro conf sets
+  `SYSTEM_MANAGER_MONITOR_MODE` to the lock's `sm_monitor_mode` ([recipe-pins.md](recipe-pins.md), "Image delta").
+
+Every `make system-manager` build stops on a failed gate:
+
+- the digests of the patches and of the patched file (`sm_patch_sha256`, `sm_patched_config_sha256` in `sm.lock`);
+- the M7 grants against [`system-manager/m7-grants.txt`](../../system-manager/m7-grants.txt), the `AP-S` grants and
+  the secure window (`scripts/sm-grants-check.sh`), and the power-domain map (`scripts/sm-pd-map-check.sh`);
+- the fault posture: `scripts/sm-fault-posture-check.py --strict` fails on any fault that is not closed
+  ([fault-posture.md](fault-posture.md));
+- the SCMI manifest: `scripts/sm-scmi-check.sh` compares the M7 agent's generated permissions with
+  [`system-manager/m7-scmi.txt`](../../system-manager/m7-scmi.txt) ([build.md](build.md), section 7c);
+- the monitor mode: `scripts/sm-monitor-check.py` reads each tree's map, ELF, image and `V=1` build log, and fails
+  unless they carry the lock's `sm_monitor_mode`, 0 for the product image ([monitor-check.md](monitor-check.md)).
+
+The recipe pins: `scripts/sm-recipe-pins-check.py` checks the image route against the lock. Its in-tree run with
+`--strict-delta` (`test/sm_recipe_pins_check_test.sh`, on every CI run) fails when a patch copy differs from its
+source by a byte or when the distro conf's monitor mode differs from the lock; with meta-imx and meta-freescale
+checked out it also checks the recipe BitBake selects ([recipe-pins.md](recipe-pins.md)).
+
+## M7 fault delta (patch 0001)
+
+> **Accepted: plan 379's recommended answer (owner decision 1873, queue item 456; Q1 and Q3).** This section is the requirement and the acceptance
+> criteria of
+> [`system-manager/patches/0001-m7-faults-fail-closed.patch`](../../system-manager/patches/0001-m7-faults-fail-closed.patch)
+> ([build.md](build.md), section 6).
+
+### Requirement
+
+The M7 runs the trusted firmware and the tamper response, so an M7 fault never leaves the A55 running unsupervised
+([Fault reactions](#fault-reactions)). Patch 0001 changes four lines of the M7 LM (LM1) `Faults` block from `lm_reset`
+to `sys_reset`, and nothing else: `FAULT_M7_LOCKUP`, `FAULT_M7_RESET`, `FAULT_SW1` and `FAULT_WDOG5`. `FAULT_SW0`
+(the FuSa reaction) and every other line are unchanged. The cost is a restart loop on a persistent fault.
+
+### Acceptance criteria
+
+1. `test/sm_build_test.sh` checks offline that the committed patch changes only those four fault lines, each from
+   `lm_reset` to `sys_reset` or `sys_shutdown`.
+2. The patch is pinned: `sm.lock` carries the patches' digest (`sm_patch_sha256`) and the patched file's
+   (`sm_patched_config_sha256`); `scripts/sm-build.sh` refuses to build on a mismatch.
+3. On the patched file `scripts/sm-fault-posture-check.py --strict` reports the four M7 faults closed, in every build
+   ([fault-posture.md](fault-posture.md)).
+4. Two `make system-manager` builds produce a byte-identical `m33_image.bin`.
+5. On the board (step B4 of [docs/plans/379.md](../plans/379.md), not done): an M7 that stops serving `WDOG5`, or
+   locks up, resets the whole system, and LM1 does not restart alone.
+
+### Revert
+
+Drop patch 0001 and restore the two `sm.lock` digests. The four faults are then `lm_reset` again, which the fault
+posture check reports as not closed, so its `--strict` run stops the build until the posture check's closing values
+change as well.
+
 ## M7 grant delta (patch 0002)
 
-> **Proposed, pending owner approval (#13).** This section is the requirement and the acceptance criteria of
+> **Accepted: plan 379's recommended answer (owner decision 1873, queue item 456; Q1).** This section is the requirement and the acceptance criteria of
 > [`system-manager/patches/0002-m7-no-test-grants.patch`](../../system-manager/patches/0002-m7-no-test-grants.patch).
 > It belongs to the same `system-manager-config` row as the fault reactions; it is not a separate change.
 
@@ -226,8 +294,69 @@ allowlist below, checked against the patched PRO file.
 
 ### Revert
 
-If the owner rejects this delta is rejected: drop patch 0002, its entry in `sm.lock`, and the grants check
-(`scripts/sm-grants-check.sh` with `system-manager/m7-grants.txt`); the build then runs on 0001 alone.
+Drop patch 0002, restore the two `sm.lock` digests, and regenerate the allowlist
+(`scripts/sm-grants-check.sh --print` with `system-manager/m7-grants.txt`) from the file the other patches leave; the
+build's `test` key check then fails on the M7 block until that check changes as well.
+
+## Secure window delta (patch 0003)
+
+> **Accepted: plan 379's recommended answer (owner decision 1873, queue item 456; Q1 and Q7).** This section is the requirement and the acceptance
+> criteria of
+> [`system-manager/patches/0003-no-ddr-grant-over-secure-window.patch`](../../system-manager/patches/0003-no-ddr-grant-over-secure-window.patch)
+> ([build.md](build.md), section 7b).
+
+### Requirement
+
+No DDR grant other than the `AP-S` agent's overlaps the A55 secure window `0x8A000000` to `0x8DFFFFFF`, pinned in
+`secure-world/bsp.lock`. In the pinned file the `ELE` domain (`DOM0`) and the `V2X` domain (`DOM12`) held four DDR
+grants over it. Patch 0003 splits each grant around the window and adds nothing: `ELE` keeps `DDR DATA` and `V2X`
+keeps `DDR READONLY` over `0x080000000` to `0x089FFFFFF` and `0x08E000000` to `0x87FFFFFFF`; the `V2X` `DATA` range
+`0x8B000000` to `0x8BFFFFFF`, wholly inside the window, is dropped.
+
+### Acceptance criteria
+
+1. `scripts/sm-grants-check.sh --secure-window` passes on the patched file in every build, and fails on any non-`AP-S`
+   DDR grant that overlaps the window.
+2. `test/sm_build_test.sh` keeps the four unpatched lines, under their domain headers, as a fixture that must fail,
+   checks that 0003 turns them into a passing file, and that 0003 changes only `DDR` lines of `DOM0` and `DOM12`.
+3. The patch is pinned by the two `sm.lock` digests, as for 0001.
+4. On the board (step B1 of [docs/plans/379.md](../plans/379.md), not done): a container with this configuration
+   boots from RAM with no ELE or V2X error, the console watched from the first byte.
+
+### Revert
+
+If B1 fails with 0003, ELE and V2X get only the ranges B1 shows they read, never the whole secure window (Q7); until
+then 0003 stays. Dropping 0003 and restoring the two `sm.lock` digests makes the secure-window check fail again, by
+design.
+
+## NoC fault delta (patch 0004)
+
+> **Accepted: plan 379's recommended answer (owner decision 1873, queue item 456; Q1 and Q3).** This section is the requirement and the acceptance
+> criteria of
+> [`system-manager/patches/0004-noc-faults-sys-reset.patch`](../../system-manager/patches/0004-noc-faults-sys-reset.patch)
+> ([build.md](build.md), section 7d).
+
+### Requirement
+
+The Main, Mega and Central NoC faults react with a system reset, written out in the configuration and never inferred
+from a missing entry ([Fault reactions](#fault-reactions)). The pinned file has no NoC fault line. Patch 0004 adds
+`FAULT_MAIN_NOC`, `FAULT_MEGA_NOC` and `FAULT_CENTRAL_NOC`, each on `sys_reset`, to the LM0 fault list after
+`FAULT_DRAM`, in the form of the 15x15 reference board file `configs/mx95frdm.cfg` lines 335-337, and changes nothing
+else.
+
+### Acceptance criteria
+
+1. `test/sm_build_test.sh` checks offline that 0004 only adds lines, that they are exactly these three faults, each on
+   `sys_reset`, and that `sm.lock` names 0004 and carries the patches' digest.
+2. On the file with 0001 to 0004 applied, `scripts/sm-fault-posture-check.py --strict` exits 0 with every fault
+   closed, in every build ([fault-posture.md](fault-posture.md)).
+3. `make system-manager` applies the four patches and builds twice; it is also the check that the configuration tool
+   accepts the three names on this board file.
+
+### Revert
+
+Drop 0004 and restore the two `sm.lock` digests. The three faults are then open again in the posture check, whose
+`--strict` run stops the build.
 
 ## Missing
 
@@ -242,7 +371,26 @@ If the owner rejects this delta is rejected: drop patch 0002, its entry in `sm.l
 
 ## Open questions
 
-- The firmware split between this repository and trusted-firmware's `imx95` row: the owner's decision ([SPEC.md](../SPEC.md),
-  Release criteria).
-- Whether the Cortex-A55 side of `hsm-self-defence` is built here: the owner's decision ([SPEC.md](../SPEC.md),
-  `hsm-self-defence` row).
+The questions of this row, Q1 to Q9 of [docs/plans/379.md](../plans/379.md), are answered: each answer
+is the plan's recommended answer, accepted as written (owner decision 1873, queue item 456: every recommendation of
+the board-row plans accepted as written).
+
+| Q | Question | Accepted answer | Source |
+|---|---|---|---|
+| Q1 | Are patches 0001 to 0004 the approved configuration? | Accepted: yes. `sm.lock` no longer marks them provisional | owner decision 1873, queue item 456 |
+| Q2 | Which monitor mode does the product image take? | Accepted: mode 0. Mode 2 stays for development builds, which are never signed with the production key. Then H1 of the plan: `sm_monitor_mode=0` in `sm.lock`, the distro conf passes the same value to the recipe, and every build checks it ([monitor-check.md](monitor-check.md)) | owner decision 1873, queue item 456 |
+| Q3 | `sys_reset` or `sys_shutdown` for the M7 and NoC faults; the AP watchdog faults? | Accepted: `sys_reset` for the M7 and NoC faults (patches 0001 and 0004), `lm_reset` of the AP LM for `WDOG3` and `WDOG4`, as patched | owner decision 1873, queue item 456 |
+| Q4 | How does the M7 take the network down on tamper? | Accepted: shutdown of the AP LM through LMM, with a system shutdown as the fallback. No configuration change: the M7 holds `LMM_2 ALL` and `SYS ALL` | owner decision 1873, queue item 456 |
+| Q5 | How are the PHYs silenced? | Accepted: no M7 grant on a PHY. A PHY reset or enable pin, when the board's design files name one, is H2 of the plan, still open | owner decision 1873, queue item 456 |
+| Q6 | Which BSP baseline? | Accepted: keep the pinned release, `lf-6.18.37-2.1.0`. Another one is H3 of the plan, still open | owner decision 1873, queue item 456 |
+| Q7 | If board step B1 fails with patch 0003, what do ELE and V2X get? | Accepted: only the ranges B1 shows they read, never the whole secure window; until then 0003 stays | owner decision 1873, queue item 456 |
+| Q8 | Does the M7 keep full rights on its own performance domain? | Accepted: yes, as every build checks, until board step B3 shows what the firmware uses | owner decision 1873, queue item 456 |
+| Q9 | May the container with this configuration be written to the eMMC boot partition and signed with the production key? | Accepted: only after board steps B1 to B4 pass from RAM, with a copy of the present boot partitions kept to restore, and approved per write. It is the `boot-container` row's step | owner decision 1873, queue item 456 |
+
+The board steps B1 to B6 ([docs/plans/379.md](../plans/379.md), "Board steps") are not done. Each loads a boot
+container into RAM by serial download and runs from RAM; none writes the eMMC, RPMB or a fuse, and the fuse words are
+read before and after each run, both kept in the run record.
+
+Two choices outside this row stay open in [SPEC.md](../SPEC.md): the firmware split between this repository and
+trusted-firmware's `imx95` row (Release criteria), and whether the Cortex-A55 side of `hsm-self-defence` is built
+here (`hsm-self-defence` row).

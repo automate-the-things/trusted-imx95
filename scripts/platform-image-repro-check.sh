@@ -18,8 +18,12 @@
 # compared on its own. With more than one image (a PI_DEBUG=1 build: the production and the debug
 # image) each of its lines starts with "<image>: "; an image in one directory only fails, as do
 # none on a side and two files of one image in one format on a side.
+# A .wic or rootfs archive name that is a dangling link (its target gone) fails, named relative to
+# its deploy directory, whatever image it names; a glob that matches nothing is no file.
 # A differing artefact prints both SHA-256s; the exit status is nonzero. A match prints one line
-# per artefact and exits 0. A missing artefact on either side fails. Nothing is written to either
+# per artefact and exits 0. A missing artefact on either side fails. A deploy directory that is
+# not a directory, or that cannot be read and searched, exits 2 before anything is compared, as
+# does a usage error. Nothing is written to either
 # directory (scratch in mktemp -d, removed on exit). bitbake is never run.
 set -euo pipefail
 
@@ -31,6 +35,8 @@ A=$1
 B=$2
 for d in "$A" "$B"; do
 	[ -d "$d" ] || { echo "platform-image-repro-check: $d is not a directory" >&2; exit 2; }
+	# before any glob runs: an unreadable directory matches no glob, an unsearchable one no name
+	[ -r "$d" ] && [ -x "$d" ] || { echo "platform-image-repro-check: $d cannot be read and searched" >&2; exit 2; }
 done
 command -v python3 >/dev/null 2>&1 || { echo "platform-image-repro-check: python3 is required" >&2; exit 2; }
 # The GPT is read by the repository's own reader, from the same tree: no sfdisk.
@@ -179,6 +185,9 @@ names() {
 	for g in "$@"; do
 		for f in "$dir"/$g; do
 			case $f in *.bmap) continue ;; esac
+			# An unmatched glob is absent; a link that does not resolve is skipped here too and
+			# fails through dangling() in the main shell (this runs in a subshell, where bad
+			# cannot count).
 			[ -e "$f" ] || continue
 			image_name "$(readlink -f "$f")"
 		done
@@ -205,6 +214,9 @@ pick() {
 	for g in "$@"; do
 		for f in "$dir"/$g; do
 			case $f in *.bmap) continue ;; esac
+			# An unmatched glob is absent; a link that does not resolve is skipped here too and
+			# fails through dangling() in the main shell (this runs in a subshell, where bad
+			# cannot count).
 			[ -e "$f" ] || continue
 			r=$(readlink -f "$f")
 			[ "$(image_name "$r")" = "$name" ] || continue
@@ -327,6 +339,46 @@ each_image() {
 	done
 	return 0
 }
+
+# link_why LINK: why LINK does not resolve. "is missing" when its chain of links ends at a name
+# absent from a directory that can be searched; "cannot be resolved" otherwise: a loop (more than
+# 40 links, the kernel's limit), or a directory on the way that cannot be searched or is no
+# directory. Plain readlink only (BusyBox has it).
+link_why() {
+	local p=$1 t a n=0
+	while [ -L "$p" ]; do
+		n=$((n + 1))
+		[ "$n" -le 40 ] || { echo "cannot be resolved"; return 0; }
+		t=$(readlink "$p") || { echo "cannot be resolved"; return 0; }
+		case $t in /*) p=$t ;; *) p=${p%/*}/$t ;; esac
+	done
+	# the nearest ancestor of the last name that exists (or is a link)
+	a=$p
+	while :; do
+		case $a in */*) a=${a%/*} ;; *) a=. ;; esac
+		[ -n "$a" ] || a=/
+		if [ -e "$a" ] || [ -L "$a" ]; then break; fi
+	done
+	if [ -d "$a" ] && [ -x "$a" ]; then echo "is missing"; else echo "cannot be resolved"; fi
+}
+
+# dangling DIR GLOB...: a DIFF for each link the globs name that does not resolve (a broken deploy
+# link is a fault, not a missing image), named relative to DIR, with link_why's reason.
+dangling() {
+	local dir=$1 g f seen=" "
+	shift
+	for g in "$@"; do
+		for f in "$dir"/$g; do
+			case $f in *.bmap) continue ;; esac
+			if ! [ -L "$f" ] || [ -e "$f" ]; then continue; fi
+			case "$seen" in *" $f "*) continue ;; esac
+			seen="$seen$f "
+			bad "${f#"$dir"/}: a dangling link in $dir (its target $(readlink "$f") $(link_why "$f"))"
+		done
+	done
+}
+dangling "$A" "${WIC_GLOBS[@]}" "${TAR_GLOBS[@]}"
+dangling "$B" "${WIC_GLOBS[@]}" "${TAR_GLOBS[@]}"
 
 # With more than one image name (a PI_DEBUG=1 build: the production and the debug image), each
 # OK/DIFF line of an image starts with its name.

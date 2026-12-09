@@ -9,6 +9,11 @@
 # serial console log of the same boot as boot.log and, optionally, the
 # build-info.txt of the build that was booted. It runs:
 #   - secure-world-bootlog-check.py on boot.log and runtime.txt;
+#   - dmesg: secure-world-bootlog-check.py --driver-only on dmesg.txt, the
+#     kernel log read on the board: the optee driver's 'initialized driver'
+#     line with no driver failure line, and its 'optee: revision' line at the
+#     lock's OP-TEE revision (a non-zero build id naming OPTEE_COMMIT is required);
+#     an empty dmesg.txt is an error;
 #   - dtb-secure-window-check.py --stage live on devicetree/ and on fdt;
 #   - dma-posture-check.py on devicetree/ with cmdline and the configuration,
 #     and on fdt;
@@ -51,7 +56,7 @@ done
 [ -n "$dir" ] || usage
 [ -d "$dir" ] || die "missing $dir (not a directory)"
 dir=${dir%/}
-for f in boot.log runtime.txt cmdline config.gz fdt; do
+for f in boot.log runtime.txt dmesg.txt cmdline config.gz fdt; do
 	[ -f "$dir/$f" ] || die "missing $dir/$f"
 done
 [ -d "$dir/devicetree" ] || die "missing $dir/devicetree"
@@ -81,6 +86,8 @@ part() {
 
 part bootlog python3 -I "$ROOT/scripts/secure-world-bootlog-check.py" --lock "$lock" \
 	--log "$dir/boot.log" --runtime "$dir/runtime.txt"
+part dmesg python3 -I "$ROOT/scripts/secure-world-bootlog-check.py" --lock "$lock" --driver-only \
+	--log "$dir/dmesg.txt"
 part window-tree python3 -I "$ROOT/scripts/dtb-secure-window-check.py" --lock "$lock" --stage live \
 	--dt-dir "$dir/devicetree"
 part window-blob python3 -I "$ROOT/scripts/dtb-secure-window-check.py" --lock "$lock" --stage live \

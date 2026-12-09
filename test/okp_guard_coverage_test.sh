@@ -36,7 +36,13 @@ SAFE=(
 	'hsm_get_key_attr|read-only key attribute query'
 	'hsm_dev_getinfo|read-only device information query'
 	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle'
+	# A board D3 capture's file names and its host-side check name: each is data and runs
+	# nothing. safe_name_tests below proves it with the guard's own scan.
+	'fuses-before.txt|a capture file name: the read-only fuse reading before the steps, it runs nothing'
+	'fuses-after.txt|a capture file name: the read-only fuse reading after the steps, it runs nothing'
+	'fuses-unchanged|the name of a host-side capture check: it compares two files and runs nothing'
 	'scripts/device-lifecycle/collect-evidence.sh --*|the evidence collector: an attestation and a read-only TPM read'
+	'ELE_ATTEST_CMD="<tmpfs>/ele_client attest" <tmpfs>/collect-evidence.sh --*|the evidence collector bound to the enclave client: an attestation and a read-only TPM read'
 )
 
 # Tokens skipped as not a command. glob|reason, matched like SAFE.
@@ -70,6 +76,7 @@ IGNORE=(
 	'ahab_events|a station record field name'
 	'ele_attestation.[a-z]*|an evidence-bundle field name'
 	'make integration-test-device-lifecycle|a host-side test target'
+	'make device-lifecycle-capture-check DL_CAPTURE=<dir>|a host-side check of a board capture'
 )
 
 KW='fuse|lifecycle|life-cycle|life_cycle|lc_|close|lock|commit|forward|signed-message|flash|erase|efuse'
@@ -517,6 +524,110 @@ expect_fail "a command with a path argument is not ignored as a path" \
 	"scratch.md:1: nxpele -p /dev/ele quux-lc-all" "$S15/okp" "$S15/lc"
 expect_fail "a command with a file argument is not ignored as a file name" \
 	"scratch.md:1: blhost quux-fuse cfg.json" "$S15/okp" "$S15/lc"
+
+# safe_name_tests <label> <data-file> <name>...: names that run nothing are SAFE rows,
+# never IGNORE rows, and the guard's own scan_file shows each runs nothing: (a) the bare
+# name is not flagged; (b) <data-file>, which uses the names as data, is not flagged,
+# while a real close or fuse write appended to it still is, and is flagged alone; (c) a
+# name with arguments is a command line its SAFE row does not cover, and without the
+# SAFE rows the documents fail naming each name. One table of names per caller.
+safe_name_tests() {
+	local label=$1 data=$2 name cmd out re last n row
+	shift 2
+	local -a names=("$@") keep
+	re=$(
+		IFS='|'
+		echo "${PATTERNS[*]}"
+	)
+	for name in "${names[@]}"; do
+		if in_table "$name" SAFE && ! in_table "$name" IGNORE; then
+			pass "$label: $name is a SAFE row with its reason, not an IGNORE row"
+		else
+			fail "$label: $name is not a SAFE row, or is still an IGNORE row"
+		fi
+		printf '%s\n' "$name" >"$SCRATCH/safe-name.sh"
+		if out=$(scan_file "$SCRATCH/safe-name.sh" safe-name.sh "$re"); then
+			pass "$label: the guard's scan does not flag the name $name"
+		else
+			fail "$label: the guard's scan flags the name $name" "$out"
+		fi
+	done
+	if out=$(scan_file "$data" safe-names.sh "$re"); then
+		pass "$label: the guard's scan passes a file that uses the names as data"
+	else
+		fail "$label: the guard's scan flags a file that uses the names as data" "$out"
+	fi
+	# A real close or fuse write next to the names is still flagged, and alone.
+	mapfile -t keep <"$data"
+	n=$((${#keep[@]} + 1))
+	last=${names[${#names[@]} - 1]}
+	for cmd in 'ahab_close' 'fuse prog 0 1 0x1' 'nxpele -p x write-fuse' "$last && ahab_close"; do
+		cp "$data" "$SCRATCH/safe-names.sh"
+		printf '%s\n' "$cmd" >>"$SCRATCH/safe-names.sh"
+		if out=$(scan_file "$SCRATCH/safe-names.sh" safe-names.sh "$re"); then
+			fail "$label: a real close or fuse write next to the names was not flagged: $cmd"
+		elif [[ $out == "safe-names.sh:$n:$cmd" ]]; then
+			pass "$label: a real close or fuse write next to the names is flagged alone: $cmd"
+		else
+			fail "$label: the scan next to the names did not flag $cmd alone" "$out"
+		fi
+	done
+	# A SAFE row names the bare token only: the name with arguments is uncovered.
+	rm -rf "$SCRATCH/safe-docs"
+	copy_docs "$SCRATCH/safe-docs"
+	# The backquotes are Markdown code spans, written as they stand.
+	# shellcheck disable=SC2016
+	{
+		printf 'The names'
+		printf ' `%s`' "${names[@]}"
+		printf '.\n'
+		printf 'Run `%s --quux-fuse` now.\n' "$last"
+	} >>"$SCRATCH/safe-docs/okp/scratch.md"
+	expect_fail "$label: a name with arguments is not covered by its SAFE row" \
+		"scratch.md:2: $last --quux-fuse" "$SCRATCH/safe-docs/okp" "$SCRATCH/safe-docs/lc"
+	if out=$(check "$SCRATCH/safe-docs/okp" "$SCRATCH/safe-docs/lc"); then :; fi
+	if [[ $out == *"scratch.md:1:"* ]]; then
+		fail "$label: the bare names on a document line were not covered" "$out"
+	else
+		pass "$label: the bare names on a document line are covered by their SAFE rows"
+	fi
+	# Without their SAFE rows the names in the documents are uncovered: the rows, and no
+	# IGNORE row, are what covers them.
+	if out=$(
+		keep=()
+		for row in "${SAFE[@]}"; do
+			for name in "${names[@]}"; do
+				if [[ ${row%%|*} == "$name" ]]; then continue 2; fi
+			done
+			keep+=("$row")
+		done
+		SAFE=("${keep[@]}")
+		check "$OKP_DIR" "$LC_DIR"
+	); then
+		fail "$label: the documents pass without the names' SAFE rows"
+	else
+		for name in "${names[@]}"; do
+			if [[ $out == *": $name"* ]]; then
+				pass "$label: without its SAFE row $name in the documents fails and is named"
+			else
+				fail "$label: without the SAFE rows the check did not name $name" "$out"
+			fi
+		done
+	fi
+}
+
+# The capture file names and the host-side check name of a board D3 capture
+# (docs/device-lifecycle/board-validation.md): each is data, and runs nothing.
+CAPTURE_DATA=$SCRATCH/capture-names.sh
+# The data is shell text, written as it stands: nothing in it expands here.
+# shellcheck disable=SC2016
+printf '%s\n' \
+	'before=$DL_CAPTURE/fuses-before.txt' \
+	'after=$DL_CAPTURE/fuses-after.txt' \
+	'cmp -s -- "$before" "$after" && echo "PASS fuses-unchanged"' \
+	'check_line FAIL fuses-unchanged "line 3 differs"' \
+	'files=(fuses-before.txt fuses-after.txt)' >"$CAPTURE_DATA"
+safe_name_tests "capture names" "$CAPTURE_DATA" fuses-before.txt fuses-after.txt fuses-unchanged
 
 # A guard whose scan is not established fails: no patterns, or a scan that flags anything.
 if OUT=$(

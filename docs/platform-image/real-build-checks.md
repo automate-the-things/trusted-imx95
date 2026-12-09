@@ -114,7 +114,11 @@ file system is compared from the rootfs archive); the two `.wic` files are byte-
 
 ## The debug image on a real build
 
-A second `--repro` build, with the debug image, run as the operator runs it: on a host set up by
+Two debug runs are recorded. The first, below up to
+[A second run, with the imx-test fix](#a-second-run-with-the-imx-test-fix), is the run in which builds A and B
+differed (finding 7); the tables and results under it are that first run's only.
+
+The first debug run: a second `--repro` build, with the debug image, run as the operator runs it: on a host set up by
 `make platform-image-hosttools` alone, with `rm_work` passed through the environment as above:
 
 ```sh
@@ -132,9 +136,9 @@ make platform-image-audit OUT=.platform-image/out.repro-b
 
 The first build of this checkout stopped in `imx-system-manager:do_patch` (finding 9).
 
-### Outputs
+### Outputs of the first debug run
 
-`SHA256SUMS` of both output directories. File stems `trusted-imx95-image-imx95-19x19-lpddr5-frdm-pro.rootfs-<stamp>`
+`SHA256SUMS` of both output directories of the first debug run. File stems `trusted-imx95-image-imx95-19x19-lpddr5-frdm-pro.rootfs-<stamp>`
 (production) and `trusted-imx95-image-debug-imx95-19x19-lpddr5-frdm-pro.rootfs-<stamp>` (debug):
 
 | File | Build A | Build B |
@@ -169,7 +173,7 @@ normalises). Its manifest, `Image` and device tree equal the first run's; its ar
 moved from `456b8f81` (the System Manager patches of #379 change `imx-boot`, which the first run did not record). The
 production audit gives the first run's result: FAIL on the same seven setuid files (finding 1) and nothing else.
 
-### Checks on the debug image
+### Checks on the debug image, first run
 
 `make platform-image-audit` exits 1 on both output directories. Its only FAIL lines are the seven setuid files of
 finding 1, once per image (production profile for the production image, `--profile debug` for the debug image):
@@ -184,18 +188,60 @@ setuid allowlist. Every other check passes:
 
 Unlike the production image, the debug image's root password is not locked; the debug profile does not require it.
 
-### Reproducibility check
+### Reproducibility check of the first debug run
 
 `make platform-image-repro-check` on the two deploy directories exits 1: every device tree, `Image`, `tee.bin` and
 the fTPM TA match (23 lines `OK`), and the wic and rootfs steps stop on `not exactly one image` (finding 8).
 
+### A second run, with the imx-test fix
+
+The full debug `--repro` build that finding 7 owed, run on 2026-12-08 with the fix of finding 7 in the tree:
+
+```sh
+make platform-image PI_DEBUG=1 ARGS=--repro
+```
+
+| Item | Value |
+|------|-------|
+| Checkout | the tree of `b21cdffa` (#597 on main), `497071255f7bc86eb641a641504c00857cbe31f0`: #597's head with main merged in, built before #600 |
+| `rm_work` | not passed: the build script writes `local.conf` itself and refuses an extra configuration without `ALLOW_DIRTY=1` |
+| Tasks | 5268 per build, all succeeded |
+| `--repro` result | `platform-image-repro: OK, 17 artefacts identical`; the build published |
+
+Builds A and B are identical for both images:
+
+| File | `trusted-imx95-image` (A = B) | `trusted-imx95-image-debug` (A = B) |
+|------|-------------------------------|-------------------------------------|
+| `.wic` | `52cca52662cfec2437edfba37bd6d685d3bd29b85043879ce3d5e1332b5860ea` | `7258101346837c2d435ba8427eb778caa7dadcdcdc0f91607ecc22b408ecc70a` |
+| rootfs `.tar` | `e75311ace0491d1540cc19815ed66a20742e5e8f2280a8b473f8d2bfcf2adc7e` | `6707498dc7c85ec7ac350c779c9937c4da6d5c51bbb85c34f5a361919780e20a` |
+
+The kernel `Image`, taken from each image's boot FAT partition with `mcopy`, is the same in both images:
+`4d8752982f2d0938ac4125c8e2e182ea8c5c83afd3569e1fe49b59f1f8dda801`.
+
+Every production digest recorded under [Outputs of the first debug run](#outputs-of-the-first-debug-run) matched
+this build: `.wic`, `.tar`, `.tar.zst`, `.manifest`, `.wic.bmap`, `.wic.zst`, `Image`, `imx-boot.tagged` and the
+device tree. Of the debug digests, only the debug `.manifest` is unchanged from the first run. The debug `.tar.zst`,
+`.wic.bmap`, `.wic.zst` and `.spdx.json` digests of this run were not recorded; the first run's values in that table
+are not this run's.
+
+No build-directory path is left in either rootfs: every file of both rootfs archives (4490 in the debug image, 2230
+in the production image, including the 227 `/unit_tests` entries) was scanned for the `<build dir>` prefix and four
+related strings, with 0 matches.
+
+`make platform-image-repro-check` on the two deploy directories, at this tree (before #600), exits 2: the kernel, the
+device trees, `tee.bin` and the fTPM TA are `OK`, and the wic and rootfs steps stop on `not exactly one image`
+(finding 8).
+
 ## Findings
 
-1. **Setuid files in the production rootfs (open).** The rootfs audit fails check a on seven mode-4755 files in both
+1. **Setuid files in the production rootfs (closed).** The rootfs audit fails check a on seven mode-4755 files in both
    builds: `/usr/bin/busybox.suid`, `/usr/bin/mount.util-linux`, `/usr/bin/umount.util-linux`,
    `/usr/bin/newgrp.shadow`, `/usr/bin/su.shadow`, `/usr/libexec/dbus-daemon-launch-helper` (group 999) and
    `/usr/sbin/unix_chkpwd`. The audit's setuid allowlist is empty on purpose; each file is either removed by an image
    recipe change or allowed by the owner's decision (#14). The check stays as it is.
+   The boot needs none of the seven: `trusted-imx95-image.bb` clears their bits, for both images, as the table in
+   [rootfs-audit.md](rootfs-audit.md#the-setuid-and-setgid-allow-list) gives file by file (owner decision
+   1873, queue item 463).
 2. **SBOM versions of git recipes (fixed).** For a recipe whose `PV` holds a `+` (for example glibc `2.43+git`), the
    package manifest carries `PKGV`, which OE-core extends with bitbake's revision string (`2.43+git0+e9517114ac`:
    the AUTOINC count, 0 without a PR server, then the first ten characters of each `SRCREV`), while the SBOM keeps `PV`.
@@ -235,7 +281,8 @@ the fTPM TA match (23 lines `OK`), and the wic and rootfs steps stop on `not exa
    checks the line. With it, `imx-test` alone was rebuilt in both build directories (`bitbake imx-test -c
    package_write_ipk`, each with its own shared-state cache): the build-id of `/unit_tests/SRTC/rtctest.out` was
    `1ced12a2…` in A and `828942ef…` in B before, and is `973c2a65…` in both after; all 190 files of the two rebuilt
-   packages are identical. A full debug `--repro` build with the fix has not run.
+   packages are identical. The full debug `--repro` build with the fix then ran, and both images were identical in
+   A and B ([A second run, with the imx-test fix](#a-second-run-with-the-imx-test-fix)).
 8. **The repro check takes one image per deploy directory (open).** With `PI_DEBUG=1` a deploy directory holds a
    `.wic` and a rootfs archive for each image, and `make platform-image-repro-check` stops with `not exactly one image`
    and `rootfs archive: not exactly one` instead of comparing each image. The check needs to compare the images by

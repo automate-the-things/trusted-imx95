@@ -130,6 +130,7 @@ printf '%s\n' 'cfg:' \
 	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h && cp configs/other/scmi.h configs/$(config)/config_scmi.h && cp configs/other/config.mak configs/$(config)/config.mak' \
 	'all:' \
 	'	mkdir -p build/$(config)' \
+	'	[ "$(V)" != 1 ] || echo "$(SM_CROSS_COMPILE)gcc -mcpu=cortex-m33 -DMONITOR_MODE=$(MON)$(if $(filter 0,$(MON)),, -DMONITOR -DTEST_MODE) -O3 -c sm/boot/sm.c -o build/$(config)/sm.o"' \
 	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); cat configs/$(config)/config.h; [ "$(MON)" = 0 ] || echo "*** SM Debug Monitor ***"; } >build/$(config)/m33_image.bin' \
 	'	{ printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
 	'	cp configs/other/fake-$(if $(filter 0,$(MON)),clean,mon).elf build/$(config)/m33_image.elf' \
@@ -219,6 +220,8 @@ expect "make system-manager: the build proved the lock's monitor mode" \
 	grep -qx 'monitor_check=PASS' "$TMP_ROOT/good/out/system-manager/sm-manifest.txt"
 expect "make system-manager: the manifest names the monitor mode" \
 	grep -qx 'monitor_mode=2' "$TMP_ROOT/good/out/system-manager/sm-manifest.txt"
+expect "make system-manager: the build keeps its make V=1 log" \
+	grep -q -e ' -DMONITOR_MODE=2 .* -c sm/boot/sm.c ' "$TMP_ROOT/good/out/system-manager/build-1.log"
 
 # A build that links the monitor under a lock at mode 0 stops the build.
 fixture "$TMP_ROOT/sm-tree" "$TMP_ROOT/good.cfg"
@@ -227,7 +230,9 @@ body=$(<"$lockfile")
 printf '%s\n' "${body//sm_monitor_mode=2/sm_monitor_mode=0}" >"$lockfile"
 run env FAKE_MONITOR=1 make -s -C "$TMP_ROOT/sm-tree" system-manager
 check "make system-manager: a lock at mode 0 over a build that links the monitor stops the build" nonzero \
-	"FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" "fails scripts/sm-monitor-check.py"
+	"FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" \
+	"FAIL compile-lines: monitor defines or objects compiled: -DMONITOR (mode 0 carries none)" \
+	"fails scripts/sm-monitor-check.py"
 
 cfg "$TMP_ROOT/wide.cfg" 'PD_HSIO_TOP OWNER'
 fixture "$TMP_ROOT/wide" "$TMP_ROOT/wide.cfg"
@@ -383,8 +388,8 @@ expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
 	"NXP's System Manager runs on the Cortex-M33 and stays NXP's code"
 expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
 	"The configuration change is approved by the owner and follows the review of #167"
-expect "architecture.md: the M7 grant delta stays proposed" holds "$ARCH" \
-	"The [M7 grant delta](#m7-grant-delta-patch-0002) below stays proposed, pending owner approval (#13)."
+expect "architecture.md: the four deltas are the accepted configuration" holds "$ARCH" \
+	"are the accepted configuration, plan 379's recommended answer (owner decision 1873, queue item 456; Q1"
 expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
 	"its clocks, power and resources through SCMI"
 expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \
@@ -432,9 +437,9 @@ printf '%s\n' "${body//VDD_ETH rail/rail}" >"$TMP_ROOT/pdmap.md"
 run holds "$TMP_ROOT/pdmap.md" "runs from its own VDD_ETH rail"
 check "negative: a power-domain-map.md without the VDD_ETH fact fails the check" 1
 
-# The hsm-self-defence shutdown path, proposed until owner questions Q4 and Q5.
-SHUTDOWN="The \`hsm-self-defence\` shutdown path is proposed until owner questions Q4 and Q5"
-expect "architecture.md: the hsm-self-defence shutdown path is proposed" holds "$ARCH" "$SHUTDOWN"
+# The hsm-self-defence shutdown path, the owner's answer to Q4 and Q5.
+SHUTDOWN="The \`hsm-self-defence\` shutdown path is the owner's answer to Q4 and Q5"
+expect "architecture.md: the hsm-self-defence shutdown path is the owner's answer" holds "$ARCH" "$SHUTDOWN"
 # Negative: an architecture.md without the shutdown path fails the check.
 body=$(<"$ARCH")
 printf '%s\n' "${body//"$SHUTDOWN"/(dropped)}" >"$TMP_ROOT/arch.md"

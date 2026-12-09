@@ -58,6 +58,9 @@ case $1 in
 	printf '%s\n' "MACHINE=\"$BB_MACHINE\"" "DISTRO=\"trusted-imx95\"" "INIT_MANAGER=\"$BB_INIT\"" \
 		"IMAGE_FEATURES=\"ssh-server-dropbear\"" "EXTRA_IMAGE_FEATURES=\"${BB_EXTRA_FEATURES:-}\"" \
 		"TRUSTED_IMX95_FTPM_NV=\"${nv:-reefs}\""
+	# KERNEL_DEVICETREE: BB_KDT is the machine's value (default: the dtb the
+	# script publishes); BB_NOKDT=1 prints none.
+	[ -n "${BB_NOKDT:-}" ] || printf '%s\n' "KERNEL_DEVICETREE=\"${BB_KDT-freescale/imx95-19x19-frdm-pro-trusted.dtb}\""
 	printf '%s\n' "${BB_E_OUT-export SOURCE_DATE_EPOCH=\"1700000000\"}"; exit 0 ;;
 esac
 echo "bitbake $*" >>"$BB_LOG"
@@ -135,7 +138,7 @@ done
 # build. BB_NOBOOT=<name>: that one is not written.
 [ -n "${BB_NOART:-}" ] || {
 	ts=${BB_TS:-20261123000000}
-	for bf in imx-boot.tagged Image imx95-19x19-frdm-pro.dtb; do
+	for bf in imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb; do
 		[ "${BB_NOBOOT:-}" != "$bf" ] || continue
 		echo "boot-$bf" >"$d/$bf-$ts.dated"
 		ln -sf "$bf-$ts.dated" "$d/$bf"
@@ -191,7 +194,7 @@ expect "build: SHA256SUMS verifies" bash -c "cd '$tmp/out' && sha256sum -c --qui
 expect "build: SHA256SUMS lists the 10 artefacts" test "$(wc -l <"$tmp/out/SHA256SUMS")" -eq 10
 expect "build: SHA256SUMS lists the plain rootfs .tar" \
 	grep -q " trusted-imx95-image-$want.rootfs-20261123000000.tar\$" "$tmp/out/SHA256SUMS"
-for bf in imx-boot.tagged Image imx95-19x19-frdm-pro.dtb; do
+for bf in imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb; do
 	expect "build: SHA256SUMS lists the boot file $bf" grep -q " $bf\$" "$tmp/out/SHA256SUMS"
 	expect "build: $bf published as a file, not a link" bash -c "test -f '$tmp/out/$bf' && test ! -L '$tmp/out/$bf'"
 	expect "build: $bf holds the dated copy's bytes" cmp -s "$tmp/d/build/tmp/deploy/images/$want/$bf-20261123000000.dated" "$tmp/out/$bf"
@@ -227,7 +230,7 @@ BB_NOART=1 brun "$stub:$tools"
 check "no artefacts: fails" nonzero "left no wic or rootfs image for trusted-imx95-image"
 
 # A deploy directory that lacks a boot file fails the build, naming it.
-for bf in imx-boot.tagged Image imx95-19x19-frdm-pro.dtb; do
+for bf in imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb; do
 	rm -rf "$tmp/d" "$tmp/out"
 	BB_NOBOOT=$bf brun "$stub:$tools"
 	check "no $bf in the deploy directory: fails" nonzero "the deploy directory has no $bf"
@@ -494,6 +497,36 @@ check "a different effective INIT_MANAGER: refused" nonzero "INIT_MANAGER is 'ot
 rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools"
 check "no override: build ok again" 0 "OK, 10 artefacts"
+
+# The dtb BOOT_FILES publishes is a literal; the machine comes from the lock.
+# The effective KERNEL_DEVICETREE must list it (by basename), else the build
+# dies before bitbake builds anything and before anything is published.
+dtb=imx95-19x19-frdm-pro-trusted.dtb
+for kdt in freescale/imx95-19x19-frdm-pro.dtb \
+	"freescale/imx95-19x19-frdm-pro.dtb freescale/x-$dtb freescale/$dtb.dtbo" ""; do
+	rm -rf "$tmp/d" "$tmp/out"
+	BB_KDT=$kdt brun "$stub:$tools"
+	check "KERNEL_DEVICETREE '$kdt': dies naming the dtb and the value" nonzero \
+		"platform-image-build: $dtb is not in the effective KERNEL_DEVICETREE of $want ($kdt)"
+	expect "KERNEL_DEVICETREE '$kdt': bitbake built nothing" test -z "$(bbtargets)"
+	expect "KERNEL_DEVICETREE '$kdt': nothing published" test ! -e "$tmp/out"
+done
+rm -rf "$tmp/d" "$tmp/out"
+BB_NOKDT=1 brun "$stub:$tools"
+check "no KERNEL_DEVICETREE in bitbake -e: dies" nonzero "$dtb is not in the effective KERNEL_DEVICETREE of $want ()"
+expect "no KERNEL_DEVICETREE: bitbake built nothing" test -z "$(bbtargets)"
+expect "no KERNEL_DEVICETREE: nothing published" test ! -e "$tmp/out"
+rm -rf "$tmp/d" "$tmp/out"
+PI_DEBUG=1 BB_KDT=freescale/imx95-19x19-frdm-pro.dtb brun "$stub:$tools"
+check "PI_DEBUG=1, KERNEL_DEVICETREE without the dtb: dies" nonzero "$dtb is not in the effective KERNEL_DEVICETREE"
+expect "PI_DEBUG=1, KERNEL_DEVICETREE without the dtb: bitbake built nothing" test -z "$(bbtargets)"
+rm -rf "$tmp/d" "$tmp/out"
+BB_KDT="freescale/imx95-19x19-frdm.dtb freescale/$dtb freescale/imx95-19x19-frdm-pro.dtb" brun "$stub:$tools"
+check "KERNEL_DEVICETREE with several entries, one the dtb: builds" 0 "OK, 10 artefacts"
+expect "several entries: the dtb is published" test -f "$tmp/out/$dtb"
+rm -rf "$tmp/d" "$tmp/out"
+BB_KDT=$dtb brun "$stub:$tools"
+check "KERNEL_DEVICETREE naming the dtb without a directory: builds" 0 "OK, 10 artefacts"
 
 # The fTPM NV backend (docs/ftpm/build.md) is one selection for this build and for
 # scripts/secure-world-build.sh. The stub bitbake sees the exported value only
