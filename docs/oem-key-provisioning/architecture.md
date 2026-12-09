@@ -186,6 +186,12 @@ This custody does not rely on a blob being useless on another device.
 - Before any SRK hash write, the station identifies the silicon revision, and with it the hash width and the full
   word range; the width differs between silicon revisions. If the revision cannot be identified,
   it stops.
+- The development board's silicon revision was read once, read-only, from its running stock Linux: the kernel's SoC
+  bus (`/sys/devices/soc0`) reports i.MX95 revision 2.0, which is `B0` in the spelling of
+  [record-format.md](record-format.md) (the bus reports major.minor: `A0` is 1.0, `A1` is 1.1, `B0` is 2.0), so the
+  board takes the 512-bit SRK hash; the station still identifies the revision itself on every device before any SRK
+  hash write, and the board's life cycle and the enclave's stored events are not read yet (they need the boot loader's
+  prompt; the stock kernel logs no enclave firmware version).
 - It writes only when the life cycle reads OEM open and every word in the range reads either zero or its expected
   value. Any other value makes the part an engineering sample: it is physically marked as one and never closed
   (proposed, pending owner question 97).
