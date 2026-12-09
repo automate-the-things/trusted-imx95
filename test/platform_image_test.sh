@@ -425,6 +425,30 @@ expect "a rootfs with no setuid or setgid file passes the no-setuid step" nosuid
 expect "a setuid file fails the no-setuid step, which names it" nosuid_check "$nt/rfs-suid" fail /usr/bin/extra-su
 expect "a setgid file fails the no-setuid step, which names it" nosuid_check "$nt/rfs-sgid" fail /usr/bin/extra-sg
 expect "a setgid directory alone passes the no-setuid step" nosuid_check "$nt/rfs-sgdir" pass
+# A find fault fails the step. nosuid_fault FN DIR [STUBDIR]: run the step body
+# FN on DIR, STUBDIR first on PATH; it must exit non-zero with the find-failure
+# message, not a setuid list. No mode-000 tree, so the cases hold under any uid.
+nosuid_fault() {
+	local out rc=0
+	out=$(PATH=${3:+$3:}$PATH IMAGE_ROOTFS=$2 bash -c 'set -e
+bbfatal() { printf "%s\n" "$*"; exit 1; }
+'"$1"'
+trusted_imx95_no_suid' 2>&1) || rc=$?
+	[ "$rc" -ne 0 ] && [[ $out == *"trusted_imx95_no_suid: find failed in the rootfs"* ]] &&
+		[[ $out != *"setuid or setgid files in the rootfs"* ]]
+}
+mkdir -p "$nt/findstub"
+cat >"$nt/findstub/find" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$IMAGE_ROOTFS/usr/bin/fake-su"
+exit 2
+EOF
+chmod 755 "$nt/findstub/find"
+expect "a rootfs path that does not exist fails the no-setuid step as a find fault" nosuid_fault "$nosuid_fn" "$nt/rfs-missing"
+expect "a find that prints a path and exits 2 fails the no-setuid step as a find fault" nosuid_fault "$nosuid_fn" "$nt/rfs-clean" "$nt/findstub"
+nosuid_nofault=${nosuid_fn/ || bbfatal \"trusted_imx95_no_suid: find failed in the rootfs\"/}
+expect "the step body without its find-failure bbfatal differs from the recipe's" test "$nosuid_nofault" != "$nosuid_fn"
+neg "a no-setuid step without its find-failure bbfatal is caught" nosuid_fault "$nosuid_nofault" "$nt/rfs-missing"
 export LC_ALL=C
 expect "local.conf.template MACHINE is the lock's machine" check_local "$localt" "$ROOT/platform-image/conf/distro"
 sed 's/^MACHINE = .*/MACHINE = "other-machine"/' "$localt" >"$nt/local.machine"
