@@ -123,8 +123,10 @@ passphrase or the unseal file's path.
 The board run:
 
     XKMS_BOARD=<board> scripts/xkms/burnin/suite.sh \
-        --ctl scripts/xkms/burnin/board-ctl.sh --ctl-args "--transport rest" \
+        --ctl scripts/xkms/burnin/board-ctl.sh --server /run/xkms/xkms.sock \
         --unseal-file <passphrase file> --soak-hours 8 --destructive <board>
+
+(`--server /run/xkms/xkms.sock` is the socket route of Board client below.)
 
 ### Board client
 
@@ -135,7 +137,18 @@ user alone. The key must not leave the board, so the suite runs the board's own
 the `xkms` user and names the key by path only:
 
     XKMS_BOARD=<board> scripts/xkms/burnin/functional.sh \
-        --ctl scripts/xkms/burnin/board-ctl.sh --ctl-args "--transport rest" <board>
+        --ctl scripts/xkms/burnin/board-ctl.sh --server /run/xkms/xkms.sock <board>
+
+The board's `xkmsctl` talks to xkmsd over its unix socket,
+`/run/xkms/xkms.sock`, given with `--server` and no `--transport rest`. The
+https route does not work from the board itself when xkmsd's REST (8443) and
+gRPC (9443) listeners are bound to the board's network address only: the
+name in xkmsd's TLS certificate resolves to loopback on the board, where
+nothing listens, and without `--server` `xkmsctl` calls `http://localhost:8443`
+and the connection is refused. The suite passes `--server` unchanged to every
+script and `board-ctl.sh` passes it unchanged to the board's `xkmsctl`. Over
+the socket `key decrypt` prints the plaintext base64-encoded; the scripts take
+exactly the plaintext or exactly its base64 as the plaintext, nothing else.
 
 Set `XKMS_BOARD` to the same target as the positional `<board>`. It adds
 `--tls-ca`, `--tls-cert` and `--tls-key` from `XKMS_BOARD_TLS_CA`,
