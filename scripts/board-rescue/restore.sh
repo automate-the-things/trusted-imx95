@@ -5,7 +5,15 @@
 # usage: restore.sh <board ssh target> <backup dir> [--verify-only]
 #                   [--ip <addr/prefix> --gw <gw>] [--if <iface>]
 #                   [--manifest <file>] [--cpio <rescue.cpio.gz>] [--no-kexec]
-#                   [--key-file <file>] [--rehearse]
+#                   [--key-file <file>] [--rehearse] [--net-wait <seconds>]
+#
+# Before the kexec the board collects the kernel modules that drive the
+# rescue system's network interface (its device's and its PHY's drivers and
+# every driver above them in sysfs, with their modules.dep dependencies) and
+# appends them to the initramfs; the rescue system loads them before the
+# network. --net-wait (30 to 3600, default 600) bounds the rescue system's
+# network wait (rescue.netwait): past it, with no network, the board reboots
+# into its own system, nothing written (README.md, "Rescue protocol").
 #
 # --rehearse runs the whole restore against RAM stand-ins of the three devices
 # (README.md, "Rehearsal"): the kexec carries rescue.rehearse=<user MiB>,<boot
@@ -45,7 +53,7 @@ root=$(cd "$here/../.." && pwd -P)
 usage() {
 	echo "usage: restore.sh <board ssh target> <backup dir> [--verify-only] [--ip <addr/prefix> --gw <gw>]"
 	echo "                  [--if <iface>] [--manifest <file>] [--cpio <rescue.cpio.gz>] [--no-kexec]"
-	echo "                  [--key-file <file>] [--rehearse]"
+	echo "                  [--key-file <file>] [--rehearse] [--net-wait <seconds>]"
 	echo "see scripts/board-rescue/README.md"
 }
 
@@ -65,6 +73,8 @@ ifc=""
 manifest=""
 cpio=$root/build/board-rescue/rescue.cpio.gz
 keyfile=""
+# The rescue system's network wait (rescue.netwait, init's NETWAIT_* bounds).
+netwait=600
 pos=()
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -78,11 +88,16 @@ while [ $# -gt 0 ]; do
 	--manifest) [ $# -ge 2 ] || die "--manifest needs a value"; manifest=$2; shift ;;
 	--cpio) [ $# -ge 2 ] || die "--cpio needs a value"; cpio=$2; shift ;;
 	--key-file) [ $# -ge 2 ] || die "--key-file needs a value"; keyfile=$2; shift ;;
+	--net-wait) [ $# -ge 2 ] || die "--net-wait needs a value"; netwait=$2; shift ;;
 	-*) die "unknown option $1" ;;
 	*) pos+=("$1") ;;
 	esac
 	shift
 done
+case $netwait in
+'' | 0* | *[!0-9]*) die "--net-wait must be a number of seconds from 30 to 3600, not '$netwait'" ;;
+esac
+{ [ "${#netwait}" -le 4 ] && [ "$netwait" -ge 30 ] && [ "$netwait" -le 3600 ]; } || die "--net-wait must be a number of seconds from 30 to 3600, not '$netwait'"
 [ "${#pos[@]}" -eq 2 ] || { usage >&2; exit 2; }
 target=${pos[0]}
 backup=${pos[1]}
@@ -375,6 +390,7 @@ EOS
 	[ -z "$gw" ] || append="$append rescue.gw=$gw"
 	[ -z "$ifc" ] || append="$append rescue.if=$ifc"
 	[ "$rehearse" -eq 0 ] || append="$append rescue.rehearse=$r_user,$r_boot"
+	append="$append rescue.netwait=$netwait"
 	board "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='$append'" || die "kexec -l failed"
 
 	step kexec-exec
@@ -387,7 +403,10 @@ else
 fi
 
 step wait-rescue
-wait_port || die "the rescue port $rescue_host:$port did not open in ${wait_s}s"
+if ! wait_port; then
+	[ "$nokexec" -eq 1 ] || die "the rescue port $rescue_host:$port did not open in ${wait_s}s: when the rescue system has no network it reboots the board into its own system after its network wait of $netwait s (nothing written); wait $((netwait + 120 - wait_s)) s more before ssh-ing back to $target"
+	die "the rescue port $rescue_host:$port did not open in ${wait_s}s"
+fi
 
 # check_mode <dev>: asks the rescue system's mode before the command that
 # reads or writes <dev>, and stops unless it is $want_mode. The reply is

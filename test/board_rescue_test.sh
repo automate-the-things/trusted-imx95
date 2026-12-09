@@ -554,13 +554,26 @@ ok "verify-only on matching devices exits 0" test "$RC" -eq 0
 ok "verify-only reports MATCH for all three" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = MATCH ] && echo x; done | wc -l)" -eq 3
 ok "verify-only wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 log=$(<"$FAKE_SSH_LOG")
-ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9'"
+ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600'"
 ok "kexec -e follows stopping xkmsd and a sync" has "$log" "systemctl stop xkmsd; sync; sleep 1; kexec -e"
 ok "the initramfs was uploaded intact" test "$(sha "$FAKE_UPLOAD")" = "$(sha "$tmp/rescue.cpio.gz")"
 ok "the board's root device is reported" has "$OUT" "board root device: /dev/mmcblk0p2"
 ok "the session key step ran on the board before the kexec" has "$log" "ssh: sh -s -- rescue-key"
 ok "the initrd carries the board's session key (cpio.py checked it)" test -s "$bkey"
 ok "the session key file is deleted once the board is back" test ! -e "$skey"
+
+# --net-wait: bounds checked before any ssh; the kexec carries the value
+for v in 10 29 3601 x 030 ""; do
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait "$v"
+	ok "restore: --net-wait '$v' is refused" test "$RC" -ne 0
+	ok "restore: --net-wait '$v' names the bounds" has "$OUT" "--net-wait must be a number of seconds from 30 to 3600"
+	ok "restore: --net-wait '$v' is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+done
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait 45
+ok "restore: --net-wait 45 runs" test "$RC" -eq 0
+ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45'"
 
 # verify-only against devices that differ
 reset_devs
@@ -1027,7 +1040,7 @@ rehearsal_end_to_end() {
 	: >"$FAKE_SSH_LOG"
 	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
 	ok "rehearsal: restore.sh --rehearse exits 0" test "$RC" -eq 0
-	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1'"
+	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1 rescue.netwait=600'"
 	ok "rehearsal: the mode was checked" has "$OUT" "rescue system mode: rehearsal"
 	ok "rehearsal: each write reported OK" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = OK ] && echo x; done | wc -l)" -eq 3
 	while read -r d f b s; do
@@ -1179,6 +1192,96 @@ open(sys.argv[1],"wb").write(bytes(h))' "$d/pkg/usr/bin/busybox"
 }
 not_has() { ! has "$1" "$2"; }
 relative_busybox_deb
+
+# --- network wait (row 382, board finding F5) ----------------------------------
+# init --net-wait runs main's network step with stubs first on PATH: sleep
+# only adds its argument to a total, ip fails "addr add" NW_IP_FAILS times,
+# udhcpc always fails, sync does nothing, reboot records its arguments.
+nw=$tmp/nw
+mkdir -p "$nw/bin" "$nw/nonet" "$nw/net/eth0"
+# shellcheck disable=SC2016 # the stubs' own variables
+{
+	printf '#!/bin/sh\necho "$1" >>"$NW_DIR/slept"\n' >"$nw/bin/sleep"
+	printf '#!/bin/sh\necho "reboot $*" >>"$NW_DIR/reboot.called"\n' >"$nw/bin/reboot"
+	printf '#!/bin/sh\nexit 0\n' >"$nw/bin/sync"
+	printf '#!/bin/sh\necho "udhcpc $*" >>"$NW_DIR/udhcpc.log"\nexit 1\n' >"$nw/bin/udhcpc"
+	printf '%s\n' '#!/bin/sh' 'echo "ip $*" >>"$NW_DIR/ip.log"' \
+		'[ "$1 $2" = "addr add" ] || exit 0' \
+		'n=0; [ ! -f "$NW_DIR/ip.n" ] || read -r n <"$NW_DIR/ip.n"' \
+		'n=$((n + 1)); echo "$n" >"$NW_DIR/ip.n"' \
+		'[ "$n" -gt "${NW_IP_FAILS:-0}" ]' >"$nw/bin/ip"
+}
+chmod +x "$nw/bin/sleep" "$nw/bin/reboot" "$nw/bin/sync" "$nw/bin/udhcpc" "$nw/bin/ip"
+# nw_run <switch 1|0> <cmdline> <net dir> [NAME=value...]: sets NW_RC, NW_ERR,
+# NW_SLEPT (the stub sleep's total) and NW_REBOOT (the reboot stub's lines).
+nw_run() {
+	local sw=$1 nd=$3 s
+	printf '%s\n' "$2" >"$nw/cmdline"
+	rm -f "$nw/slept" "$nw/reboot.called" "$nw/ip.n" "$nw/ip.log" "$nw/udhcpc.log"
+	shift 3
+	if [ "$sw" = 1 ]; then
+		env PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+			sh "$init" --net-wait 2>"$nw/err"
+	else
+		env -u RESCUE_TEST_HOST PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+			sh "$init" --net-wait 2>"$nw/err"
+	fi
+	NW_RC=$?
+	NW_ERR=$(<"$nw/err")
+	NW_SLEPT=0
+	if [ -f "$nw/slept" ]; then
+		while read -r s; do NW_SLEPT=$((NW_SLEPT + s)); done <"$nw/slept"
+	fi
+	NW_REBOOT=""
+	[ ! -f "$nw/reboot.called" ] || NW_REBOOT=$(<"$nw/reboot.called")
+}
+between() { [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+nw_lines() { # nw_lines <file> <text>: how many lines of the file hold the text
+	local n=0 l
+	[ -f "$1" ] || { echo 0; return; }
+	while IFS= read -r l; do has "$l" "$2" && n=$((n + 1)); done <"$1"
+	echo "$n"
+}
+
+# (a) an interface that never appears, rescue.netwait=30, test switch
+nw_run 1 "console=ttyLP0,115200 rescue.netwait=30" "$nw/nonet"
+ok "netwait: no interface ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: the wait is read from the command line" has "$NW_ERR" "network wait 30 s"
+ok "netwait: no interface logs the reboot" has "$NW_ERR" "network not up after "
+ok "netwait: the reboot line says rebooting" has "$NW_ERR" "s, rebooting"
+ok "netwait: the test switch does not reboot" has "$NW_ERR" "reboot (test: not rebooting)"
+ok "netwait: the test switch calls no reboot" test -z "$NW_REBOOT"
+ok "netwait: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+
+# (b) the same without the test switch: reboot -f, once
+nw_run 0 "console=ttyLP0,115200 rescue.netwait=30" "$nw/nonet"
+ok "netwait: without the test switch reboot -f is called once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+ok "netwait: without the test switch the test path is not taken" lacks "$NW_ERR" "test: not rebooting"
+
+# (c) an interface whose static address takes on the third try
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_IP_FAILS=2
+ok "netwait: up on the third try exits 0" test "$NW_RC" -eq 0
+ok "netwait: up on the third try does not reboot" lacks "$NW_ERR" "rebooting"
+ok "netwait: up on the third try took three tries" test "$(nw_lines "$nw/ip.log" "addr add 192.0.2.10/24 dev eth0")" -eq 3
+ok "netwait: two retries are logged" test "$(echo "$NW_ERR" | while IFS= read -r l; do has "$l" "network not up, retry" && echo x; done | wc -l)" -eq 2
+ok "netwait: no reboot stub call when the network comes up" test -z "$NW_REBOOT"
+
+# DHCP tries count against the wait: each try is charged its 9 s
+nw_run 1 "rescue.netwait=30 rescue.if=eth0" "$nw/net"
+ok "netwait: failing DHCP ends in the reboot status" test "$NW_RC" -eq 3
+ok "netwait: failing DHCP stops at the deadline, not after 15 tries" test "$(nw_lines "$nw/udhcpc.log" "udhcpc -i eth0")" -le 4
+ok "netwait: DHCP tries keep the busybox timeouts explicit" test "$(nw_lines "$nw/udhcpc.log" "-n -q -t 3 -T 3 ")" -ge 1
+
+# (d) malformed, out of range and absent values use the default
+for v in rescue.netwait=abc rescue.netwait=5 rescue.netwait=99999 rescue.netwait=030 rescue.netwait= rescue.netwait ""; do
+	nw_run 1 "rescue.if=eth0 rescue.ip=192.0.2.10/24 $v" "$nw/net"
+	ok "netwait: '$v' brings the network up" test "$NW_RC" -eq 0
+	ok "netwait: '$v' uses the default 600 s" has "$NW_ERR" "network wait 600 s (default)"
+done
+nw_run 1 "rescue.netwait=99999" "$nw/nonet"
+ok "netwait: an out-of-range value waits the default 600 to 605 s (got $NW_SLEPT)" between "$NW_SLEPT" 600 605
+ok "netwait: then reboots" test "$NW_RC" -eq 3
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"
