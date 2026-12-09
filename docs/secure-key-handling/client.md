@@ -602,16 +602,22 @@ directory's sources (a local file source, no fetch) against the image's own `imx
 `ele_hsm_consts_check.c` before the link so that a library whose constants differ fails the build, and installs the
 binary to `${sbindir}` only: no unit, no access rule, no storage directory, and no variable of the library's recipe.
 Its source list is the client link line of `scripts/ele-lib-build.sh`. It is opt-in: no image recipe names it, and a
-builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. Installing it by default waits on owner
-question Q8 ([plan](../plans/380.md)). The sysroot's header paths and the daemon's package name are marked `MISSING` in
+builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. It is not installed by default until
+the counter acknowledgement (Q1) and the key-store blob directory (Q7) are settled (Q8 of the
+[plan](../plans/380.md#owner-questions), owner decision 1873, queue item 456). The sysroot's header paths and the daemon's package name are marked `MISSING` in
 the recipe. CI builds nothing from it: `test/platform_image_ele_client_test.sh` reads it statically, and only
 `make platform-image-parse` and an image build on a build host would show that it parses and builds, which has not
 happened, so the recipe is not counted as tested.
 
 ## What is left open
 
-- **Owner:** the delete gap (above); the SE051's role. The calling side and the fail-closed rule are decided.
-  From the second reading, for the counter acknowledgement (no code change made on it): the counter-flag request is documented as completing
+- **Owner, answered:** accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans
+  accepted as written). The delete gap (above) is reported as today (deleted, not rollback-protected, exit 1) and put
+  to the vendor; no second deletion route is added. The SE051 stays unused, and is held disabled if UM12527 §2.5 shows
+  J4 can do that without rework. A stored data object needs no two-flag rule: a `put` reports the object as stored and
+  not rollback-protected, and succeeds. The calling side is decided, and fail closed stays the shipped default until B5
+  can run; the counter acknowledgement is then taken from the reply's raw rating surfaced by the library or from a
+  vendor answer, never from a bare success code. From the second reading, for the counter acknowledgement (no code change made on it): the counter-flag request is documented as completing
   only once the counter is updated, but the exhausted-counter warning reaches the caller as `HSM_NO_ERROR` on a
   success-tagged reply and is otherwise documented on the NVM export path, which the NVM manager handles, not the
   client; a before-and-after read of `chip_monotonic_counter` through `hsm_get_info` would be indirect evidence only
@@ -626,12 +632,15 @@ happened, so the recipe is not counted as tested.
   - **B2:** that `ele_client attest` returns a response of the assumed shape (RM00284 Rev. 4.5 §3.12): a 96-byte
     signature, the challenge once in the signed region, and the response version, which the client does not print
     and the operator records; how it is read on the board is open.
-  - **B3:** the counter split as the device reports it; runs only under owner question Q5 of the
-    [plan](../plans/380.md#owner-questions).
+  - **B3:** the counter split as the device reports it; runs once, after B1 and B2 (Q5 of the
+    [plan](../plans/380.md#owner-questions), owner decision 1873, queue item 456).
   - **B4:** a signature from a key the enclave holds, its size and that it verifies off the board
-    (RM00284 Rev. 4.5 §3.4); runs only under Q6.
+    (RM00284 Rev. 4.5 §3.4); runs only after B3 shows no split is configured, on a test key store on a tmpfs with a
+    probe built outside the image (Q6, owner decision 1873, queue item 456).
   - **B5:** whether the i.MX 95 firmware acknowledges the two flags as the architecture assumes; it stays
     **unconfirmed** ([architecture.md](architecture.md#key-store-rollback-protection)) and needs a configured
-    counter split, a fuse write (Q4), so it is never run here.
+    counter split, a fuse write. It belongs to the provisioning station (`oem-key-provisioning`), on a board the
+    owner assigns for it, never to the development board (Q4, owner decision 1873, queue item 456), so it is never
+    run here.
 - **The TrustZone configuration** is under Missing in [architecture.md](architecture.md#missing).
 - The counter fuse split is provisioning, the `oem-key-provisioning` row's; nothing here sets it.
