@@ -294,4 +294,13 @@ because of the ten BSP blobs beside it.
   ([board-check.md](board-check.md#the-capture-read-only)), and that capture answers the two things #440 left to a
   live tree: which blob the board boots (`/sys/firmware/fdt`), and the command line the boot loader passes
   (`/proc/cmdline`, checked against the blob's `/chosen/bootargs`).
+  Plan 377's step B1 read both on the development board's stock image on 2026-12-09
+  ([board-check.md](board-check.md#observed-on-the-stock-image-step-b1-2026-12-09)): the booted blob is the
+  `NXP FRDM-IMX95-PRO` tree (compatible `fsl,frdm-imx95-pro`, U-Boot `2026.04-lf_v2026.04`, Linux `6.18.20-2.0.0`),
+  and its command line is `console=ttyLP0,115200 earlycon root=/dev/mmcblk0p2 rootwait rw`, equal to the blob's
+  `/chosen/bootargs`; `cmdline` PASSes on both. `dt-master` FAILs on `rcec@1,0` in the live tree and in the blob, as
+  in 4.2. Both root complex event collectors (class 0x080700, the `rcec@1,0` functions at PCI 0002:00:01.0 and
+  0003:01:01.0) are bound to the generic `pcieport` driver; no endpoint driver binds them. The capture shows the
+  binding, not whether a collector issues DMA, so the `rcec@1,0` finding stays open. Steps B2 and B3 (this
+  repository's build in RAM) are not run yet.
 - Layer 1 (the TRDC) and the System Manager's grants, which `scripts/sm-grants-check.sh` covers.

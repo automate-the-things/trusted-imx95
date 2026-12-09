@@ -11,6 +11,11 @@ struct ele_stub {
 	uint32_t next_id;
 	int live;		/* keys present */
 	int fail;		/* nonzero: every call fails */
+	/* One data object (data storage), and the data calls made. */
+	uint32_t data_id, data_calls;
+	size_t data_len;	/* 0: nothing stored */
+	uint8_t data[ELE_DATA_MAX];
+	size_t data_report;	/* nonzero: a retrieve reports this length instead */
 };
 
 extern const struct ele_ops ele_stub_ops;

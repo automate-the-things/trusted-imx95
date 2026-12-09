@@ -62,8 +62,13 @@ need docs/device-lifecycle/architecture.md "The device-side order below is accep
 need docs/device-lifecycle/architecture.md "Owner question G1, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): no, the station's checklist does not record the enclave attestation as a precondition for closing; it is the verifier's concern (A2, the root, below)."
 need docs/ftpm/README.md "The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138)."
 need docs/ftpm/build.md "The owner has since accepted the EULA (2026-11-24, #14,"
-need docs/hsm-self-defence/a55-self-defence-design.md "These are the owner's to answer. All provisional; none is answered here."
+need docs/hsm-self-defence/a55-self-defence-design.md "These were the owner's to answer, and the owner has answered all six: the recommendation of each is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written)"
+need docs/hsm-self-defence/a55-self-defence-design.md "the owner has accepted the recommended answer to each of its open questions (owner decision 1873, queue item 456)."
+need docs/hsm-self-defence/a55-self-defence-design.md "Answer: accepted (owner decision 1873, queue item 456): (c) if the M7 can read it, otherwise (a)."
 need docs/hsm-self-defence/a55-tamper-response-design.md "is for the owner to approve;"
+need docs/hsm-self-defence/a55-tamper-response-design.md "The owner has answered questions 1 to 5: the recommendation of each is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written)"
+need docs/hsm-self-defence/a55-tamper-response-design.md "except the answers to its open questions 1 to 5, accepted (owner decision 1873, queue item 456)."
+need docs/hsm-self-defence/a55-tamper-response-design.md "Answer: open; no recommendation."
 need docs/hsm-self-defence/ima.md "TPM anchor of the list, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): development boards stay in TPM-bypass"
 need docs/hsm-self-defence/ima.md "Files read before the policy loads, accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): the gap is accepted and kept documented."
 need docs/oem-key-provisioning/architecture.md "**Station only (the owner's decision):**"
@@ -110,7 +115,10 @@ need docs/system-manager-config/architecture.md "No power-down of a mix whose en
 # Comments that carry an owner approval or decision.
 need platform-image/conf/local.conf.template "# The owner accepted NXP's EULA for this project's builds on 2026-11-24 (#14)."
 need platform-image/recipes-security/enclave-access/enclave-access.bb "reserving the enclave node for xkmsd (proposed, pending owner approval)\""
-need secure-world/bsp.lock "PENDING OWNER APPROVAL: these are NXP's vendor defaults"
+need secure-world/bsp.lock "reach. # ACCEPTED (owner decision 1873, queue item 456): the vendor defaults and the # System Manager window's end. These are NXP's vendor defaults"
+need secure-world/bsp.lock "inside it. # ACCEPTED (owner decision 1873, queue item 456): the vendor defaults and the # System Manager window's end. The script requires it"
+need docs/secure-world/build.md "Accepted (owner decision 1873, queue item 456): the vendor defaults and the System Manager window's end; unverified against the SM configuration"
+need docs/secure-world/board-check.md "accepted (owner decision 1873, queue item 456): only on a B2 boot with tee-supplicant storage on tmpfs; never on the board's own storage. \`xtest\` stays SKIP until such a run is captured"
 need system-manager/ap-s-grants.txt "# Proposed, pending owner approval. Checked by"
 
 # The RPMB key is not programmed and the owner has decided nothing about
