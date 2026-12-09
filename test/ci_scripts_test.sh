@@ -1634,7 +1634,7 @@ case "$1 ${2:-}" in
 	ref=${*: -1}
 	while read -r id created _ tag; do
 		if [ "$ref" = "$id" ] || [ "$ref" = "$tag" ]; then
-			case $3 in -f) case $4 in *Id*) echo "$id $created" ;; *LastTagTime*) echo "0001-01-01 00:00:00 +0000 UTC" ;; *) echo "$created" ;; esac ;; esac
+			case $3 in -f) case $4 in *Id*) echo "$id $created" ;; *LastTagTime*) case ${STUB_TAGTIME:-} in hang) exec sleep 30 ;; empty) ;; *) echo "0001-01-01 00:00:00 +0000 UTC" ;; esac ;; *) echo "$created" ;; esac ;; esac
 			exit 0
 		fi
 	done <"$RP/images"
@@ -1795,6 +1795,26 @@ run env REAP_CMD_TIMEOUT=1s "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFI
 check "reap-stale-ci-stacks: a REAP_CMD_TIMEOUT that is not a number is refused (exit 2)" 2 "REAP_CMD_TIMEOUT must be a positive number: 1s"
 run env REAP_BUDGET=abc "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
 check "reap-stale-ci-stacks: a REAP_BUDGET that is not a number is refused (exit 2)" 2 "REAP_BUDGET must be a number: abc"
+
+# An image's LastTagTime inspect that times out or prints nothing keeps the
+# image: an empty time made date -d give today's midnight, which passed the
+# age check. REAP_IMAGE_MIN_AGE=0 makes that pass at any hour of the day.
+tagtime_run() { # tagtime_run [env...]: the reaper on one old, unused tagged image
+	echo "$(rid tagtime) $old ${REAP_PREFIX}it ${REAP_PREFIX}it:tagtime" >"$RP/images"
+	: >"$RP/containers" && : >"$RP/removed" && : >"$RP/log"
+	run env PATH="$TMP_ROOT/reapbin:$PATH" REAP_IMAGE_MIN_AGE=0 REAP_CMD_TIMEOUT=1 "$@" \
+		"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+}
+tagtime_run
+check "reap-stale-ci-stacks: an old unused tagged image whose tag time reads is reaped (it is eligible)" 0 "reap  image ${REAP_PREFIX}it:tagtime"
+tagtime_run STUB_TAGTIME=hang
+check "reap-stale-ci-stacks: a LastTagTime inspect that times out keeps the image" 0 \
+	"keep  image ${REAP_PREFIX}it:tagtime (image inspect gave no tag time or did not answer within 1s)"
+expect "reap-stale-ci-stacks: the image whose tag-time inspect timed out is not removed" grep -q "^$(rid tagtime) " "$RP/images"
+tagtime_run STUB_TAGTIME=empty
+check "reap-stale-ci-stacks: a LastTagTime inspect that prints nothing keeps the image" 0 \
+	"keep  image ${REAP_PREFIX}it:tagtime (image inspect gave no tag time or did not answer within 1s)"
+expect "reap-stale-ci-stacks: the image whose tag-time inspect printed nothing is not removed" grep -q "^$(rid tagtime) " "$RP/images"
 
 # --- the toolchain image requires the cpio listing -----------------------------
 # (plan 204 slice 10: test/platform_image_ram_bundle_test.sh lists the RAM

@@ -2,7 +2,7 @@
 # Remove this repo's stale CI leftovers on the runner host: scripts/reap-stale-ci-stacks.sh <prefix> [min-age-seconds] (default 11100).
 # Removes compose projects and containers under <prefix> whose containers are all exited or never started for min-age, then unused <prefix>it images, dangling labelled images and old <repo>-toolchain tags older than REAP_IMAGE_MIN_AGE (7200), under the image lock.
 # An image any container uses is kept; a failed removal is reported and skipped; REAP_DRY_RUN=1 only prints.
-# v9 (template v6, ci-template v1.83.1; go-xkms runs 48243503866, 48242085749, 48270619089): every docker call runs under REAP_CMD_TIMEOUT seconds (30) and no new item starts after REAP_BUDGET seconds (300); an unanswered inspect keeps its container, a spent budget leaves the rest to the next reap, each a warning, never a failure.
+# v9 (template v6, ci-template v1.83.1; go-xkms runs 48243503866, 48242085749, 48270619089): every docker call runs under REAP_CMD_TIMEOUT seconds (30) and no new item starts after REAP_BUDGET seconds (300); an unanswered inspect keeps its container (and an image whose tag-time inspect fails or prints nothing), a spent budget leaves the rest to the next reap, each a warning, never a failure.
 set -u
 
 prefix=${1:-}
@@ -204,7 +204,13 @@ for ref in $refs; do
   fi
   t=$(date -d "$created" +%s 2>/dev/null) || continue
   # date -d takes the tag time without its fraction and zone name; a never-tagged image reports a large negative time.
-  tagged=$(dk image inspect -f '{{.Metadata.LastTagTime}}' "$ref" 2>/dev/null | sed -E 's/\.[0-9]+//; s/ [A-Z]+$//')
+  # v9: no pipe, so a failed or timed-out inspect is seen; empty output would
+  # make date -d give today's midnight and pass the age check.
+  if ! tagged=$(dk image inspect -f '{{.Metadata.LastTagTime}}' "$ref" 2>/dev/null) || [ -z "$tagged" ]; then
+    echo "keep  image $ref (image inspect gave no tag time or did not answer within ${cmd_timeout}s)"
+    continue
+  fi
+  tagged=$(printf '%s\n' "$tagged" | sed -E 's/\.[0-9]+//; s/ [A-Z]+$//')
   tagged=$(date -d "$tagged" +%s 2>/dev/null) || tagged=
   case $tagged in ''|*[!0-9]*) ;; *) [ "$tagged" -le "$t" ] || t=$tagged ;; esac
   if [ $((now - t)) -lt "$image_min_age" ]; then
