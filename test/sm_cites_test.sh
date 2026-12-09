@@ -143,32 +143,28 @@ else
 	pass "a missing build.md section is detected"
 fi
 
-# The survey check must not pass a script it cannot read: a missing path, a
-# directory and (unless running as root, which reads a mode-000 file) a file
-# without read permission are each a failure, not "cites no survey".
+# The survey check must not pass a script it cannot read. Each path below
+# fails to open under any uid, root included: a missing path, a directory, a
+# symlink loop (ELOOP) and a path under a regular file (ENOTDIR). Each is a
+# failure, not "cites no survey".
 unreadable="$TMP_ROOT/unreadable"
 mkdir -p "$unreadable/dir"
-if no_survey "$unreadable/missing.sh" 2>/dev/null; then
-	fail "an unreadable script is not a pass: missing file" "no_survey returned 0"
-else
-	pass "an unreadable script is not a pass: missing file"
-fi
-if no_survey "$unreadable/dir" 2>/dev/null; then
-	fail "an unreadable script is not a pass: directory" "no_survey returned 0"
-else
-	pass "an unreadable script is not a pass: directory"
-fi
-if [ "$(id -u)" != 0 ]; then
-	echo "# no survey here" >"$unreadable/mode000.sh"
-	chmod 000 "$unreadable/mode000.sh"
-	if no_survey "$unreadable/mode000.sh" 2>/dev/null; then
-		fail "an unreadable script is not a pass: mode 000" "no_survey returned 0"
+ln -s loop.sh "$unreadable/loop.sh"
+echo "# no survey here" >"$unreadable/file.sh"
+UNREADABLE=(
+	"missing file|$unreadable/missing.sh"
+	"directory|$unreadable/dir"
+	"symlink loop|$unreadable/loop.sh"
+	"path under a regular file|$unreadable/file.sh/x.sh"
+)
+for row in "${UNREADABLE[@]}"; do
+	what=${row%%|*}
+	path=${row#*|}
+	if no_survey "$path" 2>/dev/null; then
+		fail "an unreadable script is not a pass: $what" "no_survey returned 0"
 	else
-		pass "an unreadable script is not a pass: mode 000"
+		pass "an unreadable script is not a pass: $what"
 	fi
-	chmod 600 "$unreadable/mode000.sh"
-else
-	echo "skip an unreadable script is not a pass: mode 000 (uid 0 reads a mode-000 file)"
-fi
+done
 
 finish

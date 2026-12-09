@@ -79,6 +79,15 @@ need docs/secure-world/build.md "the owner has not chosen the BSP baseline (#14)
 # \x28 again, as above: with an open bracket that no bracket closes, the
 # guard's bracket join would run on into the U-Boot command quotes below.
 need docs/system-manager-config/architecture.md $'are the accepted configuration, plan 379\'s recommended answer \x28owner decision 1873, queue item 456'
+# Plan 379's answers to Q1, Q2 and Q7, accepted by owner decision 1873, queue
+# item 456, in the plan's own words: each pin holds the citation and the answer.
+need docs/system-manager-config/architecture.md "\`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456)"
+need docs/system-manager-config/build.md "| \`M=0\`, no debug monitor: the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456);"
+need docs/system-manager-config/build.md "The product monitor mode is \`M=0\` (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456); an \`M=2\` image is a development image."
+need docs/system-manager-config/build.md "only the ranges it shows they read, never the whole secure window (the owner's answer to Q7, owner decision 1873, queue item 456); until then 0003 stays."
+need docs/system-manager-config/monitor-check.md "The lock pins mode 0, no debug monitor, for the product image (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456; slice H1)."
+need docs/system-manager-config/monitor-check.md "\`sm.lock\` pins \`sm_monitor_mode=0\`: the product image carries no debug monitor (the owner's answer to Q2 of [docs/plans/379.md](../plans/379.md), owner decision 1873, queue item 456)."
+need docs/system-manager-config/m7-resource-ids.md "Patch 0002 (the removal of the M7's test grants) is settled: patches 0001 to 0004 are the accepted configuration (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 379, Q1)."
 need docs/threat-model.md "owner decision 241, approved)."
 need docs/xkms-board/board-run.md "accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written): a full restore (the eMMC user area and both boot partitions) is not a step of this run."
 
