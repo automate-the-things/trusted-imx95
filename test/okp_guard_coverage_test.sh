@@ -36,6 +36,11 @@ SAFE=(
 	'hsm_get_key_attr|read-only key attribute query'
 	'hsm_dev_getinfo|read-only device information query'
 	'hsm_key_lifecycle_t|a key attribute type, not the device life cycle'
+	# The pre-close gate's names: each is a name in a read-only trace record and runs
+	# nothing. The gate-name tests below prove it with the guard's own scan.
+	'pre_close_gate|the record name of the read-only pre-close gate in a provisioning trace: it closes nothing'
+	'lifecycle_oem_open|an item key of the pre_close_gate record: a read-back that the life cycle is OEM open'
+	'fuse_decisions|an item key of the pre_close_gate record: a read-back of the fuse decisions, it writes no fuse'
 	# A board D3 capture's file names and its host-side check name: each is data and runs
 	# nothing. safe_name_tests below proves it with the guard's own scan.
 	'fuses-before.txt|a capture file name: the read-only fuse reading before the steps, it runs nothing'
@@ -628,6 +633,33 @@ printf '%s\n' \
 	'check_line FAIL fuses-unchanged "line 3 differs"' \
 	'files=(fuses-before.txt fuses-after.txt)' >"$CAPTURE_DATA"
 safe_name_tests "capture names" "$CAPTURE_DATA" fuses-before.txt fuses-after.txt fuses-unchanged
+
+# The pre-close gate's names (pre_close_gate, lifecycle_oem_open, fuse_decisions) are
+# SAFE rows, not IGNORE rows: each runs nothing, and the guard's own scan shows it. A
+# trace record and code that use them as record and item names are not flagged, while a
+# real life-cycle close or fuse write next to them still is.
+GATE_SRC=$SCRATCH/gate-names.sh
+printf '%s\n' \
+	'{"step":"pre_close_gate","status":"ok","boot":"boot-1","items":{"lifecycle_oem_open":"pass","fuse_decisions":"pass"}}' \
+	'step=pre_close_gate' \
+	'items[lifecycle_oem_open]=pass' \
+	'items[fuse_decisions]=pass' \
+	'record_item lifecycle_oem_open fuse_decisions' >"$GATE_SRC"
+safe_name_tests "gate names" "$GATE_SRC" pre_close_gate lifecycle_oem_open fuse_decisions
+# The record name chained to a real close is flagged too, and alone.
+GATE_RE=$(
+	IFS='|'
+	echo "${PATTERNS[*]}"
+)
+cp "$GATE_SRC" "$SCRATCH/gate-chain.sh"
+printf '%s\n' 'pre_close_gate && ahab_close' >>"$SCRATCH/gate-chain.sh"
+if OUT=$(scan_file "$SCRATCH/gate-chain.sh" gate-chain.sh "$GATE_RE"); then
+	fail "gate names: a close chained to pre_close_gate was not flagged"
+elif [[ $OUT == "gate-chain.sh:6:pre_close_gate && ahab_close" ]]; then
+	pass "gate names: a close chained to pre_close_gate is flagged alone"
+else
+	fail "gate names: the scan did not flag the close chained to pre_close_gate alone" "$OUT"
+fi
 
 # A guard whose scan is not established fails: no patterns, or a scan that flags anything.
 if OUT=$(
