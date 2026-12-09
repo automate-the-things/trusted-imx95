@@ -63,7 +63,7 @@ policy_section() {
 data_storage_traced() {
 	local sec
 	sec=$(policy_section "$1")
-	[[ "$sec" == *'`data_storage`'* ]] || return 1
+	[[ "$sec" == *"\`data_storage\`"* ]] || return 1
 	if [[ "$(<"$2")" == *data_storage* ]]; then
 		[[ "$sec" != *"Data storage is not traced"* ]] || return 1
 	fi
