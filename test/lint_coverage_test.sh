@@ -85,6 +85,42 @@ coverage_gaps() {
 	done
 }
 
+# shebang_modes <repo> <dir>: one "not executable: <path>" line for each regular
+# file git tracks under <dir> in <repo> whose first two bytes are #! and whose
+# index mode is not 100755. It reads the mode from the index (git ls-files -s),
+# not the file system: CI checks the tree out as another user. Symlinks and
+# submodules are not files and are skipped. It fails closed: a failed
+# git ls-files prints "git ls-files -s failed in <repo>", a file it cannot open
+# prints "cannot read: <path>", and either returns non-zero.
+shebang_modes() {
+	local repo=$1 dir=$2 list entry mode path first rc=0
+	list=$(mktemp) || return 1
+	if ! git -C "$repo" ls-files -s -z -- "$dir" >"$list"; then
+		printf 'git ls-files -s failed in %s\n' "$repo"
+		rm -f "$list"
+		return 1
+	fi
+	while IFS= read -r -d '' entry; do
+		mode=${entry%% *}
+		path=${entry#*$'\t'}
+		case $mode in 100755 | 120000 | 160000) continue ;; esac
+		[ -f "$repo/$path" ] || continue
+		first=
+		# The redirect is on the group, so a file that cannot be opened fails
+		# the group; inside it, "|| :" only covers read hitting EOF in a file
+		# shorter than two bytes. No "if !" here: bash does not negate the
+		# status of a compound command whose redirect failed.
+		if { LC_ALL=C IFS= read -r -n 2 first || :; } <"$repo/$path"; then
+			[ "$first" != '#!' ] || printf 'not executable: %s\n' "$path"
+		else
+			printf 'cannot read: %s\n' "$path"
+			rc=1
+		fi
+	done <"$list"
+	rm -f "$list"
+	return "$rc"
+}
+
 # --- the real tree -----------------------------------------------------------
 top=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || true)
 if [ -z "$top" ] || [ "$(cd "$top" && pwd -P)" != "$ROOT" ]; then
@@ -128,6 +164,16 @@ for want in 'SH platform-image/recipes-security/optee/trusted-imx95-tee-nv/tee-d
 	while IFS= read -r l; do [ "$l" != "$want" ] || found=1; done <"$listed"
 	if [ -n "$found" ]; then pass "listed: $want"; else fail "listed: $want"; fi
 done
+
+# Every file under scripts/ with a #! line is executable in git (#578 review):
+# the Makefile runs some through python3, but nothing else should depend on that.
+if ! modes=$(shebang_modes "$ROOT" scripts); then
+	fail "every #! file under scripts/ is 100755" "$modes"
+elif [ -z "$modes" ]; then
+	pass "every #! file under scripts/ is 100755"
+else
+	fail "every #! file under scripts/ is 100755" "$(printf '%s\n' "$modes" "(git update-index --chmod=+x <path> and chmod 755 <path>, or drop the #! line)")"
+fi
 
 # --- the classifier on a scratch repository ----------------------------------
 s=$TMP_ROOT/scratch
@@ -227,6 +273,92 @@ for t in lint-files lint-shell lint-python; do
 		fail "make $t fails in an exported tree" "other failure: $(<"$TMP_ROOT/s3.out")"
 	fi
 done
+
+# --- #! modes on a scratch repository -----------------------------------------
+# A 100644 #! file under scripts/ is reported, even when it is executable on
+# disk (the index mode counts) and its path has a space; a file without #!, a
+# 100755 #! file, a symlink to a #! file, a one-byte file and a #! file outside
+# scripts/ are not.
+s4=$TMP_ROOT/scratch-modes
+mkdir -p "$s4/scripts/sub" "$s4/other"
+printf '#!/usr/bin/env python3\nprint(1)\n' >"$s4/scripts/tool.py"
+printf '#!/bin/sh\necho spaced\n' >"$s4/scripts/a b"
+printf 'print(2)\n' >"$s4/scripts/mod.py"
+printf '#' >"$s4/scripts/short"
+printf '#!/bin/sh\necho ok\n' >"$s4/scripts/sub/run.sh"
+printf '#!/bin/sh\necho other\n' >"$s4/other/outside"
+ln -s tool.py "$s4/scripts/link"
+chmod 755 "$s4/scripts/tool.py" "$s4/scripts/sub/run.sh"
+git -C "$s4" init -q
+git -C "$s4" add scripts other
+git -C "$s4" update-index --chmod=-x scripts/tool.py
+git -C "$s4" update-index --chmod=+x scripts/sub/run.sh
+modes=$(shebang_modes "$s4" scripts)
+want=$(printf '%s\n' 'not executable: scripts/a b' 'not executable: scripts/tool.py')
+if [ "$modes" = "$want" ]; then
+	pass "shebang_modes reports exactly the 100644 #! files under scripts/"
+else
+	fail "shebang_modes reports exactly the 100644 #! files under scripts/" "got: $modes"
+fi
+git -C "$s4" update-index --chmod=+x scripts/tool.py "scripts/a b"
+modes=$(shebang_modes "$s4" scripts)
+if [ -z "$modes" ]; then pass "shebang_modes is quiet once the modes are 100755"; else fail "shebang_modes is quiet once the modes are 100755" "got: $modes"; fi
+
+# The fault paths fail closed: a directory git does not track lists nothing,
+# and a #! file that cannot be opened is not read as "no #! line".
+s5=$TMP_ROOT/not-a-repo
+mkdir -p "$s5/scripts"
+printf '#!/bin/sh\necho untracked\n' >"$s5/scripts/tool"
+rc=0
+modes=$(GIT_CEILING_DIRECTORIES=$TMP_ROOT shebang_modes "$s5" scripts 2>/dev/null) || rc=$?
+if [ "$rc" -ne 0 ] && [[ "$modes" == *"git ls-files -s failed in $s5"* ]]; then
+	pass "shebang_modes fails outside a git work tree"
+else
+	fail "shebang_modes fails outside a git work tree" "rc=$rc got: $modes"
+fi
+# An unreadable #! file, for every uid: the index keeps scripts/locked at
+# 100644 while the work tree holds a symlink to a sysctl file of mode 0200.
+# A mode 000 file is no test under root, which reads it anyway; a directory or
+# a symlink loop is not a regular file, so shebang_modes skips it. The kernel
+# checks a sysctl file's mode for every uid, root too (no CAP_DAC_OVERRIDE),
+# so opening drop_caches for reading fails whoever runs this. If that cannot
+# be set up here, the case fails: it is never skipped.
+unreadable=/proc/sys/vm/drop_caches
+printf '#!/bin/sh\necho locked\n' >"$s4/scripts/locked"
+git -C "$s4" add scripts/locked
+rm -f "$s4/scripts/locked"
+ln -s "$unreadable" "$s4/scripts/locked"
+if ! [ -f "$s4/scripts/locked" ] || { : <"$s4/scripts/locked"; } 2>/dev/null; then
+	fail "shebang_modes fails on a #! file it cannot read" "cannot set up: $unreadable is not a regular file that refuses a read here"
+else
+	rc=0
+	modes=$(shebang_modes "$s4" scripts 2>/dev/null) || rc=$?
+	if [ "$rc" -ne 0 ] && [ "$modes" = "cannot read: scripts/locked" ]; then
+		pass "shebang_modes fails on a #! file it cannot read"
+	else
+		fail "shebang_modes fails on a #! file it cannot read" "rc=$rc got: $modes"
+	fi
+fi
+# The same path made readable: no "cannot read" line, only its mode finding.
+rm -f "$s4/scripts/locked"
+printf '#!/bin/sh\necho locked\n' >"$s4/scripts/locked"
+rc=0
+modes=$(shebang_modes "$s4" scripts 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$modes" = "not executable: scripts/locked" ]; then
+	pass "shebang_modes reads the same #! path once it is readable"
+else
+	fail "shebang_modes reads the same #! path once it is readable" "rc=$rc got: $modes"
+fi
+git -C "$s4" rm -q --cached scripts/locked
+rm -f "$s4/scripts/locked"
+# The one-byte file (scripts/short) reaches EOF inside read: not a fault.
+rc=0
+modes=$(shebang_modes "$s4" scripts) || rc=$?
+if [ "$rc" -eq 0 ] && [ -z "$modes" ]; then
+	pass "shebang_modes reads a one-byte file without failing"
+else
+	fail "shebang_modes reads a one-byte file without failing" "rc=$rc got: $modes"
+fi
 
 # A tree that is not a git work tree makes tracked_scripts fail, not pass empty.
 mkdir -p "$TMP_ROOT/export"
