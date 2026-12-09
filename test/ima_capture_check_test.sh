@@ -80,16 +80,28 @@ echo 0 >"$G/violations"
 echo '123.45 400.00' >"$G/uptime"
 echo 'Startup finished in 2.000s (kernel) + 5.000s (userspace) = 7.000s' >"$G/boot-time"
 printf 'path=%s\nsha256=%s\nstatus=0\n' "$EDIT" "$(sha "$T/edited")" >"$G/edited-run"
+# fuses <file> <value>...: a fuse word file of the capture, one word per value.
+fuses() {
+	local f=$1 i=0 v
+	shift
+	printf '# synthetic fixture: not a reading of any board\n' >"$f"
+	for v in "$@"; do
+		printf 'word %d: 0x%s\n' "$i" "$v" >>"$f"
+		i=$((i + 1))
+	done
+}
+fuses "$G/fuses-before.txt" 00000000 00000000 00000000 00000000
+fuses "$G/fuses-after.txt" 00000000 00000000 00000000 00000000
 
 has() { [[ "$OUT" == *"$1"* ]]; }
 lacks() { [[ "$OUT" != *"$1"* ]]; }
 cap() { IMA_CAPTURE=$1 IMA_MANIFEST=${2:-$T/manifest} python3 -I "$CHK"; }
-# verdicts: the check lines of the last run as tokens, e.g. "P1 P2 F3 P4 P5 P6 P7".
+# verdicts: the check lines of the last run as tokens, e.g. "P1 P2 F3 P4 P5 P6 P7 P8".
 verdicts() {
 	local line rest v=
 	while IFS= read -r line; do
 		case $line in
-		PASS\ [1-7]\ * | FAIL\ [1-7]\ * | UNKNOWN\ [1-7]\ *)
+		PASS\ [1-8]\ * | FAIL\ [1-8]\ * | UNKNOWN\ [1-8]\ *)
 			rest=${line#* }
 			v+="${v:+ }${line:0:1}${rest%% *}"
 			;;
@@ -100,7 +112,7 @@ verdicts() {
 # only <token>...: every check passes but the tokens given (e.g. F3).
 only() {
 	local n t v='' tok
-	for n in 1 2 3 4 5 6 7; do
+	for n in 1 2 3 4 5 6 7 8; do
 		tok=P$n
 		for t in "$@"; do [ "${t:1}" = "$n" ] && tok=$t; done
 		v+="${v:+ }$tok"
@@ -127,8 +139,9 @@ judge() {
 # --- the good capture ---
 run cap "$G"
 check "the good capture passes every check" 0 "PASS 1 config" "PASS 4 lists: both lists: 4 entries" \
-	"PCR 10 (sha1) checked" "boot-time: Startup finished" "PASS 7 edited-run: $EDIT ran"
-expect "the good capture: seven PASS lines" [ "$(verdicts)" = "$(only)" ]
+	"PCR 10 (sha1) checked" "boot-time: Startup finished" "PASS 7 edited-run: $EDIT ran" \
+	"PASS 8 fuses-unchanged: the 4 fuse words read after the run equal those read before"
+expect "the good capture: eight PASS lines" [ "$(verdicts)" = "$(only)" ]
 expect "the lists' output is passed through" has "  binary: ima-log-check: OK (4 entries"
 d=$(variant nosha1)
 rm "$d/pcr10-sha1"
@@ -317,5 +330,62 @@ run make -s --no-print-directory ima-capture-check IMA_CAPTURE="$G" IMA_MANIFEST
 check "make ima-capture-check passes the good capture" 0 "PASS 7 edited-run"
 run make -s --no-print-directory ima-capture-check IMA_CAPTURE="$T/violations" IMA_MANIFEST="$T/manifest"
 check "make ima-capture-check fails a bad capture" nonzero "FAIL 6 service"
+
+# --- check 8: test images boot from microSD or a serial download to RAM,
+# observation only, and no fuse word changes (owner decision 1873, queue item
+# 457); check 8 confirms it by comparing the fuse words read (read-only)
+# before the run with those read after it. Each case is a copy of the good capture; no message may
+# print a fuse value or the text of a line it refuses. ---
+Z=00000000
+# no_value: the last output holds no 0x followed by a hex digit (the wanted
+# form "0x<8 hex digits>" of a refusal is not a value).
+no_value() { [[ ! $OUT =~ 0x[0-9A-Fa-f] ]]; }
+# fuse_case <name> <substring> <token>: judge, then no value and no line text.
+fuse_case() {
+	judge "$1" "$2" "$3"
+	expect "$1: no fuse value printed" no_value
+	expect "$1: no refused line text printed" lacks "Permission denied"
+}
+d=$(variant fuse-word-differs)
+fuses "$d/fuses-after.txt" "$Z" "$Z" 00000100 "$Z"
+fuse_case fuse-word-differs "FAIL 8 fuses-unchanged: fuse word 2 read after the run differs" F8
+d=$(variant fuse-word-more)
+fuses "$d/fuses-after.txt" "$Z" "$Z" "$Z" "$Z" "$Z"
+fuse_case fuse-word-more "FAIL 8 fuses-unchanged: 5 fuse words read after the run, 4 before" F8
+d=$(variant fuse-before-missing)
+rm "$d/fuses-before.txt"
+fuse_case fuse-before-missing "UNKNOWN 8 fuses-unchanged: fuses-before.txt is missing" U8
+d=$(variant fuse-after-empty)
+: >"$d/fuses-after.txt"
+fuse_case fuse-after-empty "UNKNOWN 8 fuses-unchanged: fuses-after.txt is empty" U8
+# Byte-equal garbage in both files must not pass.
+d=$(variant fuse-both-error)
+printf 'fuse read: Permission denied\n' >"$d/fuses-before.txt"
+cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+fuse_case fuse-both-error "UNKNOWN 8 fuses-unchanged: fuses-before.txt line 1 is not a fuse word line" U8
+# A failed read after the run is UNKNOWN, not FAIL.
+d=$(variant fuse-after-error)
+printf 'fuse read: Permission denied\n' >"$d/fuses-after.txt"
+fuse_case fuse-after-error "UNKNOWN 8 fuses-unchanged: fuses-after.txt line 1 is not a fuse word line" U8
+d=$(variant fuse-index-gap)
+printf 'word 0: 0x%s\nword 2: 0x%s\n' "$Z" "$Z" >"$d/fuses-before.txt"
+cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+fuse_case fuse-index-gap "UNKNOWN 8 fuses-unchanged: fuses-before.txt line 2 is not word 1" U8
+d=$(variant fuse-comment-only)
+printf '# synthetic fixture: not a reading of any board\n' >"$d/fuses-before.txt"
+cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+fuse_case fuse-comment-only "UNKNOWN 8 fuses-unchanged: fuses-before.txt holds no fuse word line" U8
+d=$(variant fuse-upper-hex)
+fuses "$d/fuses-before.txt" "$Z" 0000ABCD
+cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+fuse_case fuse-upper-hex "UNKNOWN 8 fuses-unchanged: fuses-before.txt line 3 is not a fuse word line (word <n>: 0x<8 hex digits>)" U8
+d=$(variant fuse-late-comment)
+fuses "$d/fuses-before.txt" "$Z" "$Z"
+printf '# late\n' >>"$d/fuses-before.txt"
+cp "$d/fuses-before.txt" "$d/fuses-after.txt"
+fuse_case fuse-late-comment "UNKNOWN 8 fuses-unchanged: fuses-before.txt line 4 is not a fuse word line" U8
+d=$(variant fuse-truncated)
+printf 'word 0: 0x%s' "$Z" >"$d/fuses-after.txt"
+fuse_case fuse-truncated "UNKNOWN 8 fuses-unchanged: fuses-after.txt does not end with a newline" U8
 
 finish
