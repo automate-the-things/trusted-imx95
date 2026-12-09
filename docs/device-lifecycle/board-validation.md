@@ -16,23 +16,25 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 - No step sets a fuse, changes the life cycle, writes the RPMB or an eMMC boot partition, reworks the board or arms
   tamper detection, and no step creates an EK or a key store.
 - The board boots for these steps from microSD or from a serial
-  download to RAM, never from its eMMC; every step only observes; and the fuse words read before each run are compared
-  with those read after it, and both readings go into the run record.
+  download to RAM, never from its eMMC; every step only observes; and the fuse words are read before and after each
+  run, and both readings go into the run record: steps F1 and F2 below, which the check below compares.
 - The image carries `tpm2-tools` through the opt-in collector recipe ([evidence-bundle.md](evidence-bundle.md#device-collector))
   and is booted as the `ftpm` row boots its own board steps ([plan](../plans/378.md)).
-- The capture directory holds only the four files D3 names. A capture is never committed to this repository: it
-  carries the device's EK and the enclave's identifiers.
+- The capture directory holds only the four files D3 names and the two fuse readings of F1 and F2. A capture is never
+  committed to this repository: it carries the device's EK, the enclave's identifiers and the fuse words.
 
 ## Steps
 
 | Step | Command | File it writes | Class |
 |---|---|---|---|
+| F1 | before D1: `nxpele read-common-fuse` for each fuse word of the run, its output saved in order on the board's tmpfs (or `fuse read` for the same words at the U-Boot prompt, saved from the console log) | `fuses-before.txt` | read-only fuse read |
 | D1 | steps B1 and B2 of [secure-key-handling board validation](../secure-key-handling/board-validation.md) | that procedure's `b1-*` and `b2-*` files, in its own capture directory | read-only; the client runs from a tmpfs and writes there; a session only, no key store |
 | D2 | the `ftpm` row's own board steps ([ftpm](../ftpm/README.md)) | that row's capture files | the `ftpm` row's; this procedure creates no EK |
 | D3 | on the host, `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > d3-nonce.hex`, copied to the board's tmpfs | `d3-nonce.hex` | host only |
 | D3 | `ELE_ATTEST_CMD="<tmpfs>/ele_client attest" <tmpfs>/collect-evidence.sh --nonce "$(cat d3-nonce.hex)" --response-version <version> --ek-handle <handle> --ek-template <template> -o d3-bundle.json` | `d3-bundle.json` | RAM-only: the collector and the client run from a tmpfs and the bundle is written there; the TPM is only read (`tpm2_readpublic`) |
 | D3 | `printf 'response_version=%s\nek_handle=%s\nek_template=%s\n' <version> <handle> <template> > d3-args.txt` | `d3-args.txt` | RAM-only |
 | D3 | `tpm2_readpublic -c <handle> -f tss -o d3-ek.tss` | `d3-ek.tss` | read-only; the EK read a second time, at the same handle |
+| F2 | after D3: the same command for the same words, in the same order, as F1 | `fuses-after.txt` | read-only fuse read |
 
 **D1.** The enclave node, and `ele_client attest` with a fresh 16-byte challenge (RM00284 Rev. 4.5 §3.12). Judged by
 `make skh-capture-check`.
@@ -46,18 +48,25 @@ row gives the EK template. `<version>` is the attestation API version of the res
 it on the board: the client does not report it, so the bundle carries what the operator passes. The four files are
 copied from the tmpfs to one capture directory on the host.
 
+**F1 and F2.** The fuse words are read, never written, before the first step and after the last one, with the same
+read-only command, the same words and the same order, so that the two readings are equal byte for byte when no step
+changed a fuse. This document names no fuse word: the check compares the readings and parses no layout. Both files go
+into the capture directory beside D3's four.
+
 ## The check
 
 `make device-lifecycle-capture-check DL_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when
-no check fails. It makes the key-free checks of [evidence-bundle.md](evidence-bundle.md#checks-a-verifier-makes) and
+no check fails. An error a check does not expect fails that check with a line naming only the error's type, never a
+traceback or the file's content, and the other checks still run. It makes the key-free checks of [evidence-bundle.md](evidence-bundle.md#checks-a-verifier-makes) and
 verifies no signature: it holds no root, and the verifier is go-xkms's endorse-01.
 
 | Check | Fails when |
 |---|---|
-| `files` | a file D3 does not name, a missing file, an entry that is not a regular file |
+| `files` | a file D3, F1 or F2 does not name, a missing file, an entry that is not a regular file |
 | `bundle` | not one JSON object, a repeated key, another key set at any level, another `format`, `version` or `binding` than [evidence-bundle.md](evidence-bundle.md#fields), a response version other than the integer 2 or 3 or other than `d3-args.txt` passed, a byte field that is not unpadded base64url, a signature that is not 96 bytes, an empty signed region or one over 512 bytes |
 | `nonce` | `d3-nonce.hex` not 16 bytes of hex, a `verifier_nonce` other than it, the nonce not exactly once in the signed region |
 | `ek` | `ftpm_ek.public` not equal to `d3-ek.tss`, a size field other than the remaining length, a type other than RSA (0x0001) or ECC (0x0023), a handle in `d3-args.txt` outside 0x81000000 to 0x81FFFFFF, a template other than `d3-args.txt` passed |
+| `fuses-unchanged` | `fuses-before.txt` or `fuses-after.txt` missing, empty, not ASCII or without a final newline, or the two not byte-equal; the line names the first line that differs and prints no fuse value |
 
 The bundle carries no handle: the check confirms that `d3-ek.tss`, read at the handle `d3-args.txt` names, is the
 EK of the bundle. A passing capture is no evidence that go-xkms accepts the bundle.

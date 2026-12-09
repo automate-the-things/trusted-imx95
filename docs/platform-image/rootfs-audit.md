@@ -109,7 +109,10 @@ in use (BusyBox, `mount`, D-Bus), and only the privilege goes. The step fails
 the build when a listed path is missing, is not a regular file, or keeps a
 bit, so a package change cannot take a path off the list unnoticed.
 `trusted-imx95-image-debug.bb` requires `trusted-imx95-image.bb`, so the same
-step runs on the debug image, which carried the same seven files.
+step runs on the debug image, which carried the same seven files. A second
+post-process step after it, `trusted_imx95_no_suid`, fails the build of either
+image on any file other than a directory in the rootfs that still has the
+setuid or setgid bit, and names each such file.
 
 | Path | Decision | Reason | Source |
 |---|---|---|---|

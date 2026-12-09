@@ -12,7 +12,7 @@
 #   - dmesg: secure-world-bootlog-check.py --driver-only on dmesg.txt, the
 #     kernel log read on the board: the optee driver's 'initialized driver'
 #     line with no driver failure line, and its 'optee: revision' line at the
-#     lock's OP-TEE revision (a non-zero build id must name OPTEE_COMMIT);
+#     lock's OP-TEE revision (a non-zero build id naming OPTEE_COMMIT is required);
 #     an empty dmesg.txt is an error;
 #   - dtb-secure-window-check.py --stage live on devicetree/ and on fdt;
 #   - dma-posture-check.py on devicetree/ with cmdline and the configuration,
