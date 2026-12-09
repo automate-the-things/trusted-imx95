@@ -154,4 +154,4 @@ already agree with the board file and the four patches line by line, so neither 
 - The power-domain identifiers in section 5 are the slice indices recorded in `power-domains.txt`; the matching
   enumerators in the C headers are not re-read here.
 - The definitions of `MU8_B` and `V2X_SHE1` are in mix files not listed in section 1.
-- Patch 0002 (the removal of the M7's test grants) is pending owner approval (#13) and is not settled here.
+- Patch 0002 (the removal of the M7's test grants) is settled: patches 0001 to 0004 are the accepted configuration (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 379, Q1).
