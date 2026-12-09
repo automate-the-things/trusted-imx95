@@ -4,8 +4,8 @@ Run as `python3 -I rm-layout-check.py <image> --profile <file> --srk-hash <hex>`
 Python standard library only, no SPSDK: it reads the bytes itself, so it is a
 second checker next to policy-check.sh (which sees the image through SPSDK).
 The rules are the container-set, header, image-array, signature-block and SRK
-facts of IMX95RM Rev. 7 Ch. 13 as docs/boot-container/boot-image.md ("Layout
-check") states them with page cites; the profile adds the boot device, its page
+facts of IMX95RM Ch. 13 as docs/boot-container/boot-image.md ("Layout
+check") states them with section cites; the profile adds the boot device, its page
 size and the named known deviations of the test image.
 
 Every check prints `ok <rule> <where>` or `FAIL <rule> <where>: <why>`, where
@@ -23,12 +23,13 @@ Offline, read-only: it writes nothing and touches no device.
 
 import argparse
 import hashlib
+import re
 import struct
 import sys
 
 KB = 1024
 MB = 1024 * KB
-SLOT = 16 * KB  # ELE and V2X container headers take 16 KB each (IMX95RM Rev. 7 §13.5, p. 287)
+SLOT = 16 * KB  # ELE and V2X container headers take 16 KB each (IMX95RM §13.5)
 OEM_HEADER_MAX = 16 * KB
 ENTRY_SIZE = 128
 ARRAY_START = 0x10
@@ -65,7 +66,7 @@ HASHES = {
 SRK_ALGS = {0x27: "ecdsa", 0x21: "rsa", 0x22: "rsa", 0xD2: "ml-dsa"}
 ECDSA_COORD = {1: 32, 2: 48, 3: 66}  # P-256, P-384, P-521
 
-# M7 TCM (IMX95RM Rev. 7 §3.2 Table 13, pp. 63-64; Table 14, p. 77): 256 KB ITCM and
+# M7 TCM (IMX95RM §3.2): 256 KB ITCM and
 # 256 KB DTCM by default; the M33 sees the ITCM at 0x303C0000 (secure alias) and the
 # DTCM at 0x30400000; the M7 sees its own ITCM at 0x0.
 TCM_SIZE = 256 * KB
@@ -73,7 +74,11 @@ M33_ITCM = 0x303C0000
 M33_DTCM = 0x30400000
 M7_ITCM = 0x0
 
-# Boot offsets (IMX95RM Rev. 7 Table 49, p. 291).
+# A deviation's cite: one or more bare section cites, "IMX95RM §<n>[.<n>...]" joined by ", ",
+# with no revision, table or page.
+CITE = re.compile(r"IMX95RM §\d+(?:\.\d+)*(?:, IMX95RM §\d+(?:\.\d+)*)*\Z")
+
+# Boot offsets (IMX95RM).
 BOOT_BASE = {"sd": 32 * KB, "emmc-boot": 0, "emmc-user": 32 * KB}
 
 # The known deviations this checker can accept, when the profile lists them.
@@ -143,8 +148,8 @@ def read_profile(path, r):
             parts = val.split(None, 2)
             if len(parts) < 3 or parts[0] not in DEVIATIONS or parts[1] not in CLASSES:
                 r.fail("profile", "-", "line %d: want deviation=<known name> <class> <cite>, got %r" % (n, val))
-            elif not parts[2].startswith("IMX95RM Rev. 7 §"):
-                r.fail("profile", "-", "line %d: deviation %s has no IMX95RM Rev. 7 § cite" % (n, parts[0]))
+            elif not CITE.match(parts[2]):
+                r.fail("profile", "-", "line %d: deviation %s has no bare IMX95RM § cite" % (n, parts[0]))
             elif parts[0] in prof["deviations"]:
                 r.fail("profile", "-", "line %d: deviation %s listed twice" % (n, parts[0]))
             else:
@@ -386,7 +391,7 @@ def check_container(d, start, k, prof, expect_hash, r):
 
 
 def check_set(cs, prof, r):
-    """The container-set rules (IMX95RM Rev. 7 §13.5, pp. 286-287) and the profile's."""
+    """The container-set rules (IMX95RM §13.5) and the profile's."""
     rank = {"ele": 0, "v2x": 1, "oem": 2}
     seen = {}
     for c in cs:
@@ -540,7 +545,7 @@ def check_reference(cs, ref, prof, r):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Check a boot image against the IMX95RM Rev. 7 AHAB layout (offline).")
+    ap = argparse.ArgumentParser(description="Check a boot image against the IMX95RM AHAB layout (offline).")
     ap.add_argument("image")
     ap.add_argument("--profile", required=True, help="boot device, page size and the known-deviation list")
     ap.add_argument("--srk-hash", required=True, help="the SRK table hash srk-hash.py prints (hex)")
