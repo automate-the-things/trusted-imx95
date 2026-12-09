@@ -131,6 +131,7 @@ ok "concurrency proof: acked creates whose proof cannot be made, FAIL" [ "$RC" !
 ok "concurrency proof: the missing proofs are counted" out_has "$tmp/cc-noproof.log" "has a key-bound proof (3 without)"
 # bi_plain_is, the check functional.sh's decrypts use: exact plaintext or
 # exact base64 of it, never a substring of either
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
 LB "$tmp/pi.log" 'for o in "secret-text" "c2VjcmV0LXRleHQ=" "secret-text and more" "x secret-text" "c2VjcmV0LXRleHQ=x" "c2VjcmV0LXRleA==" "c2VjcmV0" ""; do if bi_plain_is "$o" secret-text; then echo "Y|$o|"; else echo "N|$o|"; fi; done'
 for o in "secret-text" "c2VjcmV0LXRleHQ="; do ok "bi_plain_is: '$o' is secret-text" out_has "$tmp/pi.log" "Y|$o|"; done
 for o in "secret-text and more" "x secret-text" "c2VjcmV0LXRleHQ=x" "c2VjcmV0LXRleA==" "c2VjcmV0"; do
