@@ -109,6 +109,16 @@ ok "concurrency proof: every acked unique key has a proof line" [ "$(ledger_ids 
 ok "concurrency proof: there are acked unique keys" [ "$(ledger_ids "$tmp/bi/ledger.uniq" ack | wc -l)" -gt 0 ]
 VS "$tmp/cc-vs-ok.log" uniq
 ok "concurrency proof: the unchanged keys verify" [ "$RC" = 0 ]
+# xkmsctl over xkmsd's unix socket prints the plaintext base64-encoded: that is
+# the plaintext; the base64 of other bytes, or the plaintext with more text, is not
+FAKE_CTL_DECRYPT=b64 VS "$tmp/cc-vs-b64.log" uniq
+ok "concurrency proof: a base64 plaintext verifies" [ "$RC" = 0 ]
+FAKE_CTL_DECRYPT=b64other VS "$tmp/cc-vs-b64other.log" uniq
+ok "concurrency proof: the base64 of other bytes, FAIL" [ "$RC" != 0 ]
+ok "concurrency proof: the base64 of other bytes is CRITICAL" out_has "$tmp/cc-vs-b64other.log" "acknowledged ciphertext no longer decrypts to its plaintext"
+FAKE_CTL_DECRYPT=extra VS "$tmp/cc-vs-extra.log" uniq
+ok "concurrency proof: the plaintext with more text, FAIL" [ "$RC" != 0 ]
+ok "concurrency proof: the plaintext with more text is CRITICAL" out_has "$tmp/cc-vs-extra.log" "acknowledged ciphertext no longer decrypts to its plaintext"
 mapfile -t acked_ids < <(ledger_ids "$tmp/bi/ledger.uniq" ack)
 swapped=${acked_ids[0]:-}
 [ -z "$swapped" ] || echo "mat-replaced" >"$tmp/kms/$swapped"
@@ -119,6 +129,15 @@ ok "concurrency proof: and named by id" out_has "$tmp/cc-vs-swap.log" "key $swap
 CC "$tmp/cc-noproof.log" encrypt
 ok "concurrency proof: acked creates whose proof cannot be made, FAIL" [ "$RC" != 0 ]
 ok "concurrency proof: the missing proofs are counted" out_has "$tmp/cc-noproof.log" "has a key-bound proof (3 without)"
+# bi_plain_is, the check functional.sh's decrypts use: exact plaintext or
+# exact base64 of it, never a substring of either
+# shellcheck disable=SC2016 # the code runs in LB's shell, with lib.sh sourced
+LB "$tmp/pi.log" 'for o in "secret-text" "c2VjcmV0LXRleHQ=" "secret-text and more" "x secret-text" "c2VjcmV0LXRleHQ=x" "c2VjcmV0LXRleA==" "c2VjcmV0" ""; do if bi_plain_is "$o" secret-text; then echo "Y|$o|"; else echo "N|$o|"; fi; done'
+for o in "secret-text" "c2VjcmV0LXRleHQ="; do ok "bi_plain_is: '$o' is secret-text" out_has "$tmp/pi.log" "Y|$o|"; done
+for o in "secret-text and more" "x secret-text" "c2VjcmV0LXRleHQ=x" "c2VjcmV0LXRleA==" "c2VjcmV0"; do
+	ok "bi_plain_is: '$o' is not secret-text" out_has "$tmp/pi.log" "N|$o|"
+done
+ok "bi_plain_is: empty output is not secret-text" out_has "$tmp/pi.log" "N||"
 
 # --- burn-in writers drain at a stop -------------------------------------------
 # Every create takes FAKE_CTL_SLOW seconds to be answered after it succeeded,

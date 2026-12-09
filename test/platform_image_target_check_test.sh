@@ -41,11 +41,12 @@ case $s in
 	s=${s//"$from"/"$to"}
 	from='B=/proc/sys/kernel/random/boot_id' to="B=$FAKE_BOARD/boot_id"
 	s=${s//"$from"/"$to"}
-	# FAKE_PLANT_SYMLINK=TARGET: the daemon's account has guessed the
-	# persistent marker's name and planted a symlink to TARGET there.
+	# FAKE_PLANT_SYMLINK=TARGET: the daemon's account has guessed a marker's
+	# name (FAKE_PLANT_AT: P, the persistent one, by default, or V) and
+	# planted a symlink to TARGET there.
 	if [ -n "${FAKE_PLANT_SYMLINK:-}" ]; then
 		while IFS= read -r l; do
-			case $l in P=*) ln -s "$FAKE_PLANT_SYMLINK" "${l#P=}" ;; esac
+			case $l in "${FAKE_PLANT_AT:-P}="*) ln -s "$FAKE_PLANT_SYMLINK" "${l#*=}" ;; esac
 		done <<<"$s"
 	fi
 	# FAKE_KEEP_MARKERS=1: the board cannot remove the markers.
@@ -66,6 +67,13 @@ case $s in
 	fi
 	printf '%s\n' "$s" | sh -s
 	;;
+*CONFIG_READ*)
+	# The read of xkmsd's configuration: the script is logged, so a test can
+	# see which path was read.
+	printf 'SCRIPT %s\n' "$s" >>"$FAKE_SSH_LOG"
+	ans config
+	;;
+*"-p ExecStart"*) ans execstart ;;
 *"start --no-block"*) ans bounded ;;
 *"-p LoadState"*) ans unitstate ;;
 *"findmnt -n -P -o TARGET,SOURCE"*) ans mounts ;;
@@ -109,6 +117,14 @@ ELAPSED=27
 RESET=ok
 AFTER_STATE=inactive
 EOF
+# The unit's command line and environment as systemctl show answers them, and
+# the configuration file it names: the shipped xkmsd.yaml (no key custody).
+printf '%s\n' 'ExecStart={ path=/usr/bin/xkmsd ; argv[]=/usr/bin/xkmsd --config /etc/xkms/xkmsd.yaml ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }' \
+	'Environment=' 'EnvironmentFiles=' >"$good/execstart"
+{
+	echo CONFIG_READ=ok
+	cat "${recipe%/*}/files/xkmsd.yaml"
+} >"$good/config"
 # What scripts/platform-image-xkmsd-target-check.sh reads on a healthy unit.
 cat >"$good/x-show" <<'EOF'
 ActiveState=active
@@ -236,6 +252,19 @@ tc "$good" -- --bounded-restart
 check "pass: --bounded-restart, the start ends at the start limit and is reset" 0 \
 	"ok   one start of xkmsd.service ends failed at its start limit (27 s of 300 s), and the failed state was reset"
 log_check "pass: the bounded-restart run waits at most the unit's 300 s" logged "REMOTE bounded"
+log_check "pass: --bounded-restart reads the configuration the unit's ExecStart names" logged "SCRIPT f='/etc/xkms/xkmsd.yaml'"
+tc "$(variant cfgpath execstart '--config /etc/xkms/xkmsd.yaml' '--config=/etc/xkms/board.yaml')" -- --bounded-restart
+check "pass: --bounded-restart takes the config path from ExecStart (--config=FILE)" 0 "ends failed at its start limit"
+log_check "pass: the config read is of the ExecStart path, not a path the host guessed" logged "SCRIPT f='/etc/xkms/board.yaml'"
+tc "$(variant cfgcomment config 'datastore:' '# default_backend: "software"
+datastore:')" -- --bounded-restart
+check "pass: a comment that names a backend is not a setting" 0 "ends failed at its start limit"
+
+# /boot: the vfat partition labelled boot, mounted read-only (the wks gives it
+# --fsoptions ro), is not a writable mount.
+tc "$good"
+check "pass: /boot read-only, the vfat partition labelled boot" 0 \
+	"ok   the writable block mounts are exactly /var/lib/xkms (xkms-state) and /data (tee-data)"
 
 new_board
 tc "$good" -- --persist write
@@ -305,6 +334,24 @@ tc "$(variant statelabel mounts 'LABEL="xkms-state"' 'LABEL="other"')"
 check "fail: /var/lib/xkms from another partition" 1 "FAIL: /var/lib/xkms is /dev/mmcblk1p4 labelled other, not xkms-state"
 tc "$(variant datapart mounts 'PARTLABEL="tee-data"' 'PARTLABEL="other"')"
 check "fail: /data from another GPT partition" 1 "FAIL: /data is /dev/mmcblk1p5 with GPT name other, not tee-data"
+bootline='TARGET="/boot" SOURCE="/dev/mmcblk1p1" FSTYPE="vfat" LABEL="boot" PARTLABEL="" OPTIONS="ro,relatime"'
+tc "$(variant bootrw mounts "$bootline" "${bootline/ro,relatime/rw,relatime}")"
+check "fail: /boot mounted read-write" 1 "FAIL: /boot is mounted read-write (options rw,relatime)"
+tc "$(variant bootlabel mounts "$bootline" "${bootline/LABEL=\"boot\"/LABEL=\"rescue\"}")"
+check "fail: a read-only /boot from another partition" 1 "FAIL: /boot is /dev/mmcblk1p1 labelled rescue (vfat), not the vfat partition labelled boot"
+tc "$(variant bootfs mounts "$bootline" "${bootline/FSTYPE=\"vfat\"/FSTYPE=\"ext4\"}")"
+check "fail: a /boot that is not vfat" 1 "FAIL: /boot is /dev/mmcblk1p1 labelled boot (ext4), not the vfat partition labelled boot"
+# The image mounts /boot read-only: wic writes a part's --fsoptions as its fstab
+# options, and the /boot part carries ro.
+wks=$ROOT/platform-image/files/wic/trusted-imx95.wks.in
+bootopts=
+while IFS= read -r l; do
+	case $l in "part /boot "*) [[ $l =~ --fsoptions[=[:space:]]+\"?([^\"[:space:]]+) ]] && bootopts=${BASH_REMATCH[1]} ;; esac
+done <"$wks"
+case ",$bootopts," in
+*,ro,*) pass "wks: the /boot part is mounted read-only (--fsoptions $bootopts)" ;;
+*) fail "wks: the /boot part is mounted read-only" "--fsoptions '$bootopts'" ;;
+esac
 
 # 3. The unit against the recipe.
 tc "$(variant enabled unitstate 'UnitFileState=disabled' 'UnitFileState=enabled')"
@@ -337,6 +384,73 @@ check "fail: --bounded-restart does not run after a failed check" 1 "FAIL: the b
 log_check "fail: no start was sent after a failed check" not_logged "REMOTE bounded"
 tc "$enable" PI_TARGET_RECIPE="$scratch/recipe-enable/xkmsd_git.bb" -- --bounded-restart
 check "fail: --bounded-restart on an enabled unit" 1 "FAIL: the bounded-restart check needs the unit disabled"
+# A configuration with key custody, or one that cannot be judged, is never
+# started: repeated starts against a key-store backend may consume one-time-
+# programmable counters.
+nostart() { # NAME FIXTURE WANT: --bounded-restart fails with WANT and starts nothing
+	tc "$2" -- --bounded-restart
+	check "fail: $1" 1 "FAIL: the bounded-restart check did not start xkmsd.service: $3"
+	log_check "fail: $1: no start was sent" not_logged "REMOTE bounded"
+}
+nostart "a configuration with a backends section" "$(variant cbackends config 'datastore:' 'backends:
+  software:
+    enabled: true
+datastore:')" "/etc/xkms/xkmsd.yaml enables key custody (backends)"
+nostart "a configuration with a default backend" "$(variant cdefault config 'datastore:' 'default_backend: "software"
+datastore:')" "/etc/xkms/xkmsd.yaml enables key custody (default_backend)"
+nostart "a configuration with a CA key store" "$(variant cca config 'datastore:' 'ca:
+  identity:
+    - keystore-type: "Software"
+datastore:')" "/etc/xkms/xkmsd.yaml enables key custody (ca)"
+nostart "a keystore key under another section" "$(variant ckeystore config 'datastore:' 'tls:
+  keystore: "pkcs11"
+datastore:')" "/etc/xkms/xkmsd.yaml enables key custody (keystore)"
+# The guard is an allowlist: a top-level line passes only as a bare 'key:'
+# the shipped configuration writes; every other spelling is refused. Each case
+# puts its text where the shipped file's datastore: line is, so the refusal
+# names that line ($ds, read from the shipped file), or the next for a nested
+# line ($((ds + 1))).
+ds=0 ds_n=0
+while IFS= read -r ds_l; do
+	ds_n=$((ds_n + 1))
+	case $ds_l in datastore:*) ds=$ds_n; break ;; esac
+done <"${recipe%/*}/files/xkmsd.yaml"
+if [ "$ds" -eq 0 ]; then echo "FAIL: no top-level datastore: line in ${recipe%/*}/files/xkmsd.yaml" >&2; exit 1; fi
+refused() { # NAME TEXT-BEFORE-DATASTORE WANT
+	nostart "$1" "$(variant refused config 'datastore:' "$2
+datastore:")" "/etc/xkms/xkmsd.yaml line $3"
+}
+refused "a double-quoted custody key" '"backends":' "$ds refused: a quoted key"
+refused "a single-quoted custody key" "'backends':" "$ds refused: a quoted key"
+refused "a custody key with a space before the colon" 'backends :' "$ds refused: a space before the colon"
+refused "a default backend with a space before the colon" 'default_backend : "software"' "$ds refused: a space before the colon"
+refused "a top-level flow mapping" '{backends: x}' "$ds refused: a flow collection"
+refused "a second document" '---
+backends:
+  software:
+    enabled: true' "$ds refused: a document marker"
+refused "a top-level merge key" '<<: *x' "$ds refused: an anchor, alias, merge key or tag"
+refused "a top-level anchor" '&x backends:' "$ds refused: an anchor, alias, merge key or tag"
+refused "a tab-indented top-level key" "$(printf '\tbackends:')" "$ds refused: indented with a tab"
+refused "an unknown top-level key" 'vault:' "$ds refused: unknown top-level key vault"
+refused "a value on an allowed top-level line" 'tls: {backends: x}' "$ds refused: a value on the top-level line of tls"
+refused "a nested anchor" 'server:
+  x: &a "y"' "$((ds + 1)) refused: an anchor, alias, merge key, tag, complex key or flow mapping"
+refused "a nested flow mapping" 'server:
+  x: {keystore: y}' "$((ds + 1)) refused: an anchor, alias, merge key, tag, complex key or flow mapping"
+nostart "a document indented one level" "$(variant rindent config 'CONFIG_READ=ok' 'CONFIG_READ=ok
+ backends:
+  software:')" "/etc/xkms/xkmsd.yaml line 1 refused: indented content before the first top-level key"
+nostart "an unreadable configuration" "$(variant cunread config '' 'CONFIG_READ=fail
+')" "cannot read its configuration /etc/xkms/xkmsd.yaml"
+nostart "an empty configuration answer" "$(variant cempty config '' '')" "cannot read its configuration /etc/xkms/xkmsd.yaml"
+nostart "an ExecStart without --config" "$(variant cnoconf execstart ' --config /etc/xkms/xkmsd.yaml' '')" "its ExecStart is not '<binary> --config <file>'"
+nostart "an ExecStart with another argument" "$(variant cextra execstart '--config /etc/xkms/xkmsd.yaml' '--config /etc/xkms/xkmsd.yaml --backend x')" "its ExecStart is not '<binary> --config <file>'"
+nostart "a relative config path" "$(variant crel execstart '--config /etc/xkms/xkmsd.yaml' '--config xkmsd.yaml')" "its ExecStart is not '<binary> --config <file>'"
+nostart "two ExecStart commands" "$(variant ctwo execstart ' }' ' } { path=/usr/bin/xkmsd ; argv[]=/usr/bin/xkmsd --config /etc/xkms/xkmsd.yaml ; ignore_errors=no }')" "its ExecStart is not '<binary> --config <file>'"
+nostart "an environment that overrides the configuration" "$(variant cenv execstart 'Environment=' 'Environment=XKMS_DEFAULT_BACKEND=software')" "its environment can override the configuration (Environment=XKMS_DEFAULT_BACKEND=software)"
+nostart "an environment file" "$(variant cenvf execstart 'EnvironmentFiles=' 'EnvironmentFiles=/etc/default/xkmsd (ignore_errors=yes)')" "its environment can override the configuration (EnvironmentFiles=/etc/default/xkmsd (ignore_errors=yes))"
+nostart "an unreadable ExecStart" "$(variant cnoexec execstart '' '')" "cannot read its ExecStart"
 
 # 5. The persist markers.
 new_board
@@ -405,9 +519,31 @@ new_board
 rm -f "$pfile"
 printf 'secure-world-storage\n' >"$scratch/victim"
 tc "$good" FAKE_PLANT_SYMLINK="$scratch/victim" -- --persist write
-check "fail: a symlink at the marker name makes the write fail" 1 "FAIL: the markers could not be created new"
+check "fail: a symlink at the marker name makes the write fail" 1 "FAIL: an existing entry at the persistent marker name was refused; nothing was written through it"
 if [ "$(cat "$scratch/victim")" = secure-world-storage ]; then pass "fail: the symlink's target is unchanged by the write"; else fail "fail: the symlink's target is unchanged by the write" "target now '$(cat "$scratch/victim")'"; fi
 if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/tmp")" ]; then pass "fail: the refused write records nothing and leaves no /tmp marker"; else fail "fail: the refused write records nothing and leaves no /tmp marker"; fi
+# noclobber alone opens an existing symlink to a non-regular file (a device, a
+# FIFO) and writes through it: any existing entry is refused before the create.
+new_board
+rm -f "$pfile"
+tc "$good" FAKE_PLANT_SYMLINK=/dev/null -- --persist write
+check "fail: a symlink to a device at the marker name is refused" 1 "FAIL: an existing entry at the persistent marker name was refused; nothing was written through it"
+case $OUT in
+*"did not read back"*) fail "fail: the refused device symlink is not reported as a failed read-back" "$OUT" ;;
+*) pass "fail: the refused device symlink is not reported as a failed read-back" ;;
+esac
+new_board
+rm -f "$pfile"
+mkfifo "$scratch/fifo"
+# Held open for reading and writing, so a write through the symlink cannot block.
+exec 7<>"$scratch/fifo"
+tc "$good" FAKE_PLANT_SYMLINK="$scratch/fifo" FAKE_PLANT_AT=V -- --persist write
+check "fail: a symlink to a FIFO at the volatile marker name is refused" 1 "FAIL: an existing entry at the volatile marker name was refused; nothing was written through it"
+if read -r -t 1 -u 7 got; then fail "fail: nothing was written through the FIFO symlink" "read '$got'"; else pass "fail: nothing was written through the FIFO symlink"; fi
+exec 7<&-
+if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/state")" ]; then pass "fail: the refused write removes the marker it made, then the record"; else fail "fail: the refused write removes the marker it made, then the record" "state: $(ls -A "$board/state")"; fi
+nv=("$board/tmp/".??*)
+if [ "${#nv[@]}" -eq 1 ] && [ -L "${nv[0]}" ]; then pass "fail: the refused entry is left as it was, not removed"; else fail "fail: the refused entry is left as it was, not removed" "${nv[*]}"; fi
 # A marker replaced by a symlink after the write is refused at verify, not read.
 new_board
 tc "$good" -- --persist write
@@ -423,14 +559,18 @@ if [ ! -L "$pm" ] && [ "$(cat "$scratch/victim")" = secure-world-storage ]; then
 new_board
 rm -f "$pfile"
 tc "$good" FAKE_PERSIST_WRITE_FAIL=1 -- --persist write
-check "fail: a marker created and then not written makes the write fail" 1 "FAIL: the markers could not be created new"
+check "fail: a marker created and then not written makes the write fail" 1 "FAIL: the persistent marker could not be created and written"
+case $OUT in
+*"existing entry"* | *"written through"*) fail "fail: a failed create does not claim an existing entry" "$OUT" ;;
+*) pass "fail: a failed create does not claim an existing entry" ;;
+esac
 if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/state")" ] && [ -z "$(ls -A "$board/tmp")" ]; then pass "fail: the failed write removes the marker it made, then the record"; else fail "fail: the failed write removes the marker it made, then the record" "state: $(ls -A "$board/state"), record: $([ -e "$pfile" ] && echo kept || echo gone)"; fi
 # The same failed write on a board that cannot remove it keeps the record; a
 # later verify removes the marker, then the record.
 new_board
 rm -f "$pfile"
 tc "$good" FAKE_PERSIST_WRITE_FAIL=1 FAKE_KEEP_MARKERS=1 -- --persist write
-check "fail: a failed write whose cleanup fails keeps the record" 1 "FAIL: the markers could not be created new" "the record in $pfile is kept" "run --persist verify"
+check "fail: a failed write whose cleanup fails keeps the record" 1 "FAIL: the persistent marker could not be created and written" "the record in $pfile is kept" "run --persist verify"
 if [ -f "$pfile" ] && [ -e "$(marker persist_name state)" ]; then pass "fail: the kept record names the marker left on the board"; else fail "fail: the kept record names the marker left on the board"; fi
 tc "$good" -- --persist verify
 if [ ! -e "$pfile" ] && [ -z "$(ls -A "$board/state")" ] && [ -z "$(ls -A "$board/tmp")" ]; then pass "fail: a later verify removes the left marker, then the record"; else fail "fail: a later verify removes the left marker, then the record"; fi

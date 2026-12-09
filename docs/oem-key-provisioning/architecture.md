@@ -113,6 +113,18 @@ kept this row, and refuses (exit 1) when it did not; a trace it cannot read or p
 - the run must be complete: at the end of the trace the check requires a committed import, the counter fuses
   configured (written in the run, or shown by `counter_fuse_evidence`) and the life-cycle close, so a trace that
   stops after the key exchange fails;
+- a `pre_close_gate` record is the read-only station record of the
+  [pre-close gate](#pre-close-gate-and-the-close): it needs no owner approval and changes no fuse, and it passes
+  only with `"status": "ok"`, a non-empty `boot` naming the boot it ran on, a non-empty `device_uid` naming the
+  device, `boot_image_digest` holding the digest value of the loaded boot image (lowercase hex, 64 or 128
+  characters, as in [record-format.md](record-format.md#boot-image-digest)), and `items` holding exactly the seven
+  items of that list, in its order, each `"pass"`: `lifecycle_oem_open` (1), `srk_hash_range` (2),
+  `zero_enclave_events` (3), `keys_persist` (4), `counter_agrees` (5), `fuse_decisions` (6) and
+  `boot_image_digest` (7); a missing, extra or other item fails and is named. The `lifecycle_close` must carry
+  its `boot`, `device_uid` and `boot_image_digest`, and the record right before it must be a passing gate with the
+  same three, with nothing in between; a field that is missing or differs fails and is named.
+  A failed gate stops the close; it is not a fault of the run by itself when a later gate passes on a fresh boot
+  (a boot that failed no gate), and the close then follows that gate;
 - no record carries a key in the clear, and a step the flow does not have fails.
 
 The relative order of the fuse write, the import and the close is not checked: the row's citations do not give it
@@ -234,6 +246,8 @@ This custody does not rely on a blob being useless on another device.
   7. the digest of the boot image this boot loaded is recorded in the device's record (the required
      `boot_image_digest` field), and it equals the release's expected digest of the signed image to be shipped;
      [record-format.md](record-format.md#boot-image-digest) defines where each digest and the comparison are written.
+     The gate's trace record carries that digest value and the device's `device_uid`, and the close must name the
+     same two, so a gate record from another image or another board does not admit the close.
 
   Each result goes into the station record.
 - Any failure, reset or power event stops the close, and the gate runs again from a fresh boot. The close runs only
