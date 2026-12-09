@@ -138,9 +138,10 @@ stream `0xd` at 3266) are outside the master classes.
   (`Makefile:1310-1311`), and meta-imx builds it for this machine (`.conf:24`).
   `imx95-jailhouse-root.dtso:14-16` sets `&smmu` `status = "disabled"`. A board booted with that device
   tree has no SMMU translation for any master: the checker FAILs `dt-smmu` and every master on it. The
-  repository's image selects no device tree of its own (nothing under `platform-image/` names one), so
-  the boot loader's default applies; that the default is not the `-root` variant is to be confirmed on a
-  captured live tree.
+  image does not build it: `platform-image/conf/distro/trusted-imx95.conf` sets `KERNEL_DEVICETREE` to
+  `freescale/imx95-19x19-frdm-pro-trusted.dtb` alone (row 377 slice 6), which replaces this machine list and with it
+  `-root` and every other variant. A boot loader that still loads a BSP blob is caught by the live checks of
+  slice 8, not by the build.
 - No other `imx95*` overlay in the directory sets `smmu`, `iommu-map` or `iommus`, except
   `imx95-19x19-evk-pcie1-ep.dtso`, which only EVK device trees use (`Makefile:1023-1024`).
 
@@ -236,8 +237,9 @@ The verdict below is computed from the lines recorded in 4.1 and in
 | the resolved `.config` | PASS |
 
 Every blob fails, so the gate on these inputs ends in `SUMMARY platform-image-dt: FAIL` with exit 1; no recorded
-input is one a checker cannot load. The device tree of row 377 slice 6 (the window reservation and the CMA
-`alloc-ranges` above the window) is expected to pass both reservation checks and to keep the one `dt-master` FAIL on
+input is one a checker cannot load. The device tree of row 377 slice 6,
+`platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts` (the window reservation and the CMA
+`alloc-ranges` above the window), is now the one blob the image builds and deploys. It is expected to pass both reservation checks and to keep the one `dt-master` FAIL on
 `rcec@1,0` until slice 7b. A run on a real deploy directory needs the Yocto build host; its result is recorded here
 when one exists.
 

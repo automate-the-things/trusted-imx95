@@ -21,7 +21,8 @@ followed by its output. Sections: ls, pkcs11-tool, xtest.
 --driver-only checks a kernel log alone (the capture's dmesg.txt): the optee
 driver probed with no failure line (optee-driver), and its 'optee: revision'
 line is the lock's OP-TEE revision, with a non-zero build id naming
-OPTEE_COMMIT (optee-driver-revision; no such line is a FAIL). No firmware or
+OPTEE_COMMIT (optee-driver-revision; no such line, or a line with no or a
+zero build id, is a FAIL). No firmware or
 runtime check runs; an empty log exits 2.
 """
 
@@ -134,7 +135,8 @@ def driver_revision(line, commit, revision):
     None when the line is not one; else (ok, text): ok False for another
     revision or a build id of another commit, True for a non-zero build id
     of OPTEE_COMMIT, None for the lock's revision with no (or a zero) build
-    id, which names no commit."""
+    id, which names no commit (--driver-only fails it; the console check
+    needs another line naming OPTEE_COMMIT)."""
     m = LINUX_REV_RE.search(line)
     if not m:
         return None
@@ -145,7 +147,8 @@ def driver_revision(line, commit, revision):
         if not build_id_matches(build_id, commit):
             return False, f"driver build id {build_id}"
         return True, f"driver revision {major}.{minor} ({build_id})"
-    return None, f"driver revision {major}.{minor}"
+    why = f"build id {build_id}" if build_id else "no build id"
+    return None, f"driver revision {major}.{minor} names no commit ({why})"
 
 
 def check_optee_version(log, pins, out):
@@ -182,9 +185,9 @@ def check_optee_version(log, pins, out):
 
 
 def check_driver_revision(log, pins, out):
-    """--driver-only: the driver's revision line(s) alone. The lock's revision
-    passes with or without a build id; a build id, when non-zero, must name
-    OPTEE_COMMIT."""
+    """--driver-only: the driver's revision line(s) alone. Every revision line
+    must be the lock's revision with a non-zero build id naming OPTEE_COMMIT:
+    no build id, or a zero one, names no commit and fails."""
     commit = pins["OPTEE_COMMIT"]
     revision = OPTEE_REVISIONS.get(commit)
     if revision is None:
@@ -193,12 +196,16 @@ def check_driver_revision(log, pins, out):
         return
     found = [r for r in (driver_revision(line, commit, revision) for line in log) if r]
     bad = [text for ok, text in found if ok is False]
+    unnamed = [text for ok, text in found if ok is None]
     want = f"revision {revision[0]}.{revision[1]}, commit {commit[:12]}"
     if not found:
         out("FAIL", "optee-driver-revision",
             f"no 'optee: revision' line: the driver printed no OP-TEE revision ({want})")
     elif bad:
         out("FAIL", "optee-driver-revision", f"{', '.join(bad)}: not OPTEE_COMMIT ({want})")
+    elif unnamed:
+        out("FAIL", "optee-driver-revision",
+            f"{', '.join(unnamed)}: a non-zero build id naming OPTEE_COMMIT is required ({want})")
     else:
         out("PASS", "optee-driver-revision",
             f"{', '.join(text for _, text in found)} matches the lock")

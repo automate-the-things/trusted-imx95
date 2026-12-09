@@ -197,6 +197,20 @@ mk_tree "$L"
 rm "$L/core/tee/b.c"
 ln -s no-such-file.c "$L/core/tee/b.c"
 stat_fault "component path is a dangling link" "$L" "cannot examine core/tee/b.c: "
+# (d) The component path is a symbolic link loop (ELOOP). Root cannot resolve a
+# loop either, so the case runs for every user.
+E="$TMP_ROOT/component-loop"
+mk_tree "$E"
+rm "$E/core/tee/b.c"
+ln -s b.c "$E/core/tee/b.c"
+stat_fault "component path is a symbolic link loop" "$E" "cannot examine core/tee/b.c: "
+# (e) The parent directory of a component is a regular file (ENOTDIR). Root
+# cannot descend through a file either, so the case runs for every user.
+N="$TMP_ROOT/component-parent-file"
+mk_tree "$N"
+rm -r "$N/core/tee"
+printf 'not a directory\n' >"$N/core/tee"
+stat_fault "component parent is a regular file" "$N" "cannot examine core/tee/b.c: "
 
 # 5. The committed table: well formed, and its identifiers are the CVEs the
 # OP-TEE line of architecture.md names (read here at run time).

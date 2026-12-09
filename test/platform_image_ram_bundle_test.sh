@@ -8,8 +8,11 @@
 #
 # Cases: the conversion passes and the bundle's SHA256SUMS holds; the
 # initramfs, read back by the test's own newc reader and listed with
-# `cpio -t -v` (when cpio is on PATH, as in the CI image's BusyBox), matches
-# the archive member by member; a second conversion gives the same bytes; a
+# `cpio -t -v`, matches the archive member by member, and the listing refuses
+# a cut initramfs and an archive other than the one converted. The listing is
+# required where REQUIRE_CPIO=1 (the toolchain image, whose BusyBox has cpio):
+# there a missing cpio fails the test; elsewhere it is skipped with a NOTE.
+# CPIO names the tool (default cpio). A second conversion gives the same bytes; a
 # member type newc cannot hold fails; an Image that does not match SHA256SUMS
 # fails; a kernel missing from SHA256SUMS fails; two images need --image; each
 # archive the script refuses (an absolute or '..' member path, a name given
@@ -20,6 +23,7 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT="$ROOT/scripts/platform-image-ram-bundle.py"
+CPIO=${CPIO:-cpio}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -83,7 +87,7 @@ EOF
 mkout() {
 	mkdir -p "$1"
 	printf 'kernel image %s\n' "$RANDOM" >"$1/Image"
-	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro.dtb"
+	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro-trusted.dtb"
 	printf 'boot container\n' >"$1/imx-boot.tagged"
 	mkarchive "$1/trusted-imx95-image-imx95-frdm-pro.rootfs.tar" "$2"
 	python3 -I -c 'import gzip, sys; open(sys.argv[2], "wb").write(gzip.compress(open(sys.argv[1], "rb").read(), mtime=0))' \
@@ -177,14 +181,14 @@ EOF
 # listing BUNDLE ARCHIVE: `cpio -t -v` names each member with its ls-style mode,
 # and each symlink with its target.
 listing() {
-	cpio -t -v <"$1/initramfs.cpio" >"$tmp/list.txt" 2>/dev/null || return 1
+	"$CPIO" -t -v <"$1/initramfs.cpio" >"$tmp/list.txt" 2>/dev/null || return 1
 	# GNU cpio lists every newc member. BusyBox cpio holds back a hard link
 	# whose newc entry has no data (all but the first of a group, here) and
 	# lists it nowhere, so with any cpio but GNU those names may be missing;
 	# every other member must still be listed. The newc reader above checks
 	# every member, hard links included, on any cpio.
 	gnu=no
-	if cpio --version 2>/dev/null | grep -q 'GNU cpio'; then gnu=yes; fi
+	if "$CPIO" --version 2>/dev/null | grep -q 'GNU cpio'; then gnu=yes; fi
 	python3 -I - "$tmp/list.txt" "$2" "$gnu" <<'EOF'
 import stat, sys, tarfile
 lines = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip() and " blocks" not in l]
@@ -229,27 +233,53 @@ expect "the run ends with PASS" test "${OUT_TXT##*PASS  RAM boot bundle}" != "$O
 expect "the extended attribute is named on a NOTE line" \
 	test "${OUT_TXT##*NOTE member usr/bin/ping: extended attributes not carried}" != "$OUT_TXT"
 expect "the bundle holds Image, the device tree, initramfs.cpio and SHA256SUMS only" \
-	test "$(python3 -I -c 'import os, sys; print(" ".join(sorted(os.listdir(sys.argv[1]))))' "$tmp/b1")" = "Image SHA256SUMS imx95-19x19-frdm-pro.dtb initramfs.cpio"
+	test "$(python3 -I -c 'import os, sys; print(" ".join(sorted(os.listdir(sys.argv[1]))))' "$tmp/b1")" = "Image SHA256SUMS imx95-19x19-frdm-pro-trusted.dtb initramfs.cpio"
 sums_hold() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }
 expect "the bundle's SHA256SUMS holds" sums_hold "$tmp/b1"
 expect "the bundle's Image is the published one" cmp -s "$out/Image" "$tmp/b1/Image"
-expect "the bundle's device tree is the published one" cmp -s "$out/imx95-19x19-frdm-pro.dtb" "$tmp/b1/imx95-19x19-frdm-pro.dtb"
+expect "the bundle's device tree is the published one" cmp -s "$out/imx95-19x19-frdm-pro-trusted.dtb" "$tmp/b1/imx95-19x19-frdm-pro-trusted.dtb"
 expect "the initramfs matches the archive member by member (newc reader)" compare "$tmp/b1" "$arch"
-if command -v cpio >/dev/null 2>&1; then
+if command -v "$CPIO" >/dev/null 2>&1; then
 	expect "cpio -t -v lists the archive's members, mode, name and link target each" listing "$tmp/b1" "$arch"
+	# The listing must bite: a bundle whose initramfs is cut short, and an
+	# archive holding a member the bundle lacks, each fail it.
+	mkdir "$tmp/bcut"
+	head -c 512 "$tmp/b1/initramfs.cpio" >"$tmp/bcut/initramfs.cpio"
+	if listing "$tmp/bcut" "$arch" >/dev/null; then
+		fail "the cpio -t -v listing refuses an initramfs cut to its first 512 bytes"
+	else
+		pass "the cpio -t -v listing refuses an initramfs cut to its first 512 bytes"
+	fi
+	cp "$arch" "$tmp/other.tar"
+	python3 -I - "$tmp/other.tar" <<'EOF'
+import io, sys, tarfile
+i = tarfile.TarInfo("./etc/extra")
+i.mode, i.mtime, i.size = 0o644, 1700000000, 6
+with tarfile.open(sys.argv[1], "a", format=tarfile.PAX_FORMAT) as t:
+    t.addfile(i, io.BytesIO(b"extra\n"))
+EOF
+	if listing "$tmp/b1" "$tmp/other.tar" >/dev/null; then
+		fail "the cpio -t -v listing refuses a bundle that does not match the archive"
+	else
+		pass "the cpio -t -v listing refuses a bundle that does not match the archive"
+	fi
+elif [ "${REQUIRE_CPIO:-}" = 1 ]; then
+	# The toolchain image sets REQUIRE_CPIO=1: its BusyBox has cpio. There,
+	# not finding it is a failure, not a skip.
+	fail "cpio is required (REQUIRE_CPIO=1) and is not on PATH: $CPIO"
 else
-	echo "NOTE cpio not on PATH: the cpio -t -v listing is checked where cpio is installed (the CI image's BusyBox)"
+	echo "NOTE cpio not on PATH ($CPIO): the cpio -t -v listing is checked where cpio is installed; the toolchain image requires it (REQUIRE_CPIO=1)"
 fi
 
 # --- 2. the same inputs give the same bytes ---------------------------------
 run "$out" "$tmp/b2"
 expect "a second conversion passes" test "$RC" -eq 0
-for f in Image imx95-19x19-frdm-pro.dtb initramfs.cpio SHA256SUMS; do
+for f in Image imx95-19x19-frdm-pro-trusted.dtb initramfs.cpio SHA256SUMS; do
 	expect "a second conversion gives the same $f" cmp -s "$tmp/b1/$f" "$tmp/b2/$f"
 done
 # the compressed archive alone gives the same initramfs
 mkdir "$tmp/outgz"
-cp "$out/Image" "$out/imx95-19x19-frdm-pro.dtb" "$out/imx-boot.tagged" "$arch.gz" "$tmp/outgz/"
+cp "$out/Image" "$out/imx95-19x19-frdm-pro-trusted.dtb" "$out/imx-boot.tagged" "$arch.gz" "$tmp/outgz/"
 (cd "$tmp/outgz" && sha256sum -- * >SHA256SUMS)
 run "$tmp/outgz" "$tmp/b3"
 expect "the .tar.gz alone gives the same initramfs" cmp -s "$tmp/b1/initramfs.cpio" "$tmp/b3/initramfs.cpio"
@@ -271,11 +301,11 @@ expect "no bundle is written" test ! -e "$tmp/b5/initramfs.cpio"
 
 # --- 5. a published file missing from SHA256SUMS -----------------------------
 cp -r "$out" "$tmp/outnodtb"
-rm "$tmp/outnodtb/imx95-19x19-frdm-pro.dtb"
+rm "$tmp/outnodtb/imx95-19x19-frdm-pro-trusted.dtb"
 (cd "$tmp/outnodtb" && rm SHA256SUMS && sha256sum -- * >SHA256SUMS)
 run "$tmp/outnodtb" "$tmp/b6"
 expect "an output directory without the device tree fails, naming it" \
-	test "$RC" -eq 1 -a "${OUT_TXT##*imx95-19x19-frdm-pro.dtb: missing from SHA256SUMS}" != "$OUT_TXT"
+	test "$RC" -eq 1 -a "${OUT_TXT##*imx95-19x19-frdm-pro-trusted.dtb: missing from SHA256SUMS}" != "$OUT_TXT"
 
 # --- 6. two images: --image picks one ---------------------------------------
 cp -r "$out" "$tmp/outtwo"
@@ -294,7 +324,7 @@ expect "--image picks the debug image" test "$RC" -eq 0 -a "${OUT_TXT##*trusted-
 mkrefusal() {
 	mkdir -p "$1"
 	printf 'kernel image\n' >"$1/Image"
-	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro.dtb"
+	printf 'device tree\n' >"$1/imx95-19x19-frdm-pro-trusted.dtb"
 	python3 -I - "$1" "$2" <<'EOF'
 import io, sys, tarfile
 out, case = sys.argv[1], sys.argv[2]
@@ -382,7 +412,7 @@ EOF
 	)
 	RC=$?
 }
-for f in Image imx95-19x19-frdm-pro.dtb trusted-imx95-image-imx95-frdm-pro.rootfs.tar; do
+for f in Image imx95-19x19-frdm-pro-trusted.dtb trusted-imx95-image-imx95-frdm-pro.rootfs.tar; do
 	swapped "$f" "$tmp/bswap-$f"
 	expect "$f changed after the check fails (exit 1)" test "$RC" -eq 1
 	expect "$f changed after the check: the failure names it" \
