@@ -71,19 +71,27 @@ fi
 SM_SCRIPTS=(scripts/sm-perf-placement-check.sh scripts/sm-toolchain-check.sh scripts/sm-build.sh scripts/sm-perf-check.sh)
 BUILD_MD=docs/system-manager-config/build.md
 
+# readable <file>: the path is a regular file this user can read.
+readable() { [[ -f $1 && -r $1 ]]; }
+
 # no_survey <file>: the file does not contain the word "survey" in any case.
+# Returns 2 when the file cannot be read (missing, not a regular file, no read
+# permission, or the read itself failed), so an unread file never passes.
 no_survey() {
 	local text
-	text=$(<"$1")
+	readable "$1" || return 2
+	text=$(<"$1") || return 2
 	[[ ${text,,} != *survey* ]]
 }
 
 for file in "${SM_SCRIPTS[@]}"; do
-	if no_survey "$ROOT/$file"; then
-		pass "$file cites no survey"
-	else
-		fail "$file cites no survey" "it still names the survey"
-	fi
+	rc=0
+	no_survey "$ROOT/$file" || rc=$?
+	case $rc in
+	0) pass "$file cites no survey" ;;
+	2) fail "$file cites no survey" "cannot read $file" ;;
+	*) fail "$file cites no survey" "it still names the survey" ;;
+	esac
 done
 
 # The placement check's failure names the section that describes the placement.
@@ -110,6 +118,10 @@ section_ok() {
 # renumbered section fails here.
 re='build\.md section ([0-9]+)'
 for file in "${SM_SCRIPTS[@]}"; do
+	if ! readable "$ROOT/$file"; then
+		fail "$file: build.md sections are headings" "$file: cannot read"
+		continue
+	fi
 	while IFS= read -r line; do
 		rest=$line
 		while [[ $rest =~ $re ]]; do
@@ -129,6 +141,34 @@ if section_ok "$ROOT/$BUILD_MD" 99; then
 	fail "a missing build.md section is detected" "section 99 was found"
 else
 	pass "a missing build.md section is detected"
+fi
+
+# The survey check must not pass a script it cannot read: a missing path, a
+# directory and (unless running as root, which reads a mode-000 file) a file
+# without read permission are each a failure, not "cites no survey".
+unreadable="$TMP_ROOT/unreadable"
+mkdir -p "$unreadable/dir"
+if no_survey "$unreadable/missing.sh" 2>/dev/null; then
+	fail "an unreadable script is not a pass: missing file" "no_survey returned 0"
+else
+	pass "an unreadable script is not a pass: missing file"
+fi
+if no_survey "$unreadable/dir" 2>/dev/null; then
+	fail "an unreadable script is not a pass: directory" "no_survey returned 0"
+else
+	pass "an unreadable script is not a pass: directory"
+fi
+if [ "$(id -u)" != 0 ]; then
+	echo "# no survey here" >"$unreadable/mode000.sh"
+	chmod 000 "$unreadable/mode000.sh"
+	if no_survey "$unreadable/mode000.sh" 2>/dev/null; then
+		fail "an unreadable script is not a pass: mode 000" "no_survey returned 0"
+	else
+		pass "an unreadable script is not a pass: mode 000"
+	fi
+	chmod 600 "$unreadable/mode000.sh"
+else
+	echo "skip an unreadable script is not a pass: mode 000 (uid 0 reads a mode-000 file)"
 fi
 
 finish

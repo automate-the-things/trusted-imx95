@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * FRDM-IMX95-PRO, the board device tree of the trusted-imx95 image
+ * (issue #377, docs/plans/377.md slice 6). A board source, not an overlay.
+ *
+ * It is the BSP board tree plus two things and nothing else:
+ *  - a no-map node under /reserved-memory over the System Manager's secure
+ *    window for the A55, SM_SECURE_BASE..SM_SECURE_END (inclusive) of
+ *    secure-world/bsp.lock, so Linux never maps it;
+ *  - the alloc-ranges of the default CMA pool, from SM_SECURE_END + 1 up to the
+ *    BSP pool's own upper bound, so the pool cannot be placed in the window.
+ *
+ * Each value is written once, below. test/platform_image_secure_window_test.sh
+ * fails when the window differs from the lock's, or when the pool no longer
+ * fits above it. Every bus, slot and node of the BSP tree is kept as it is.
+ */
+
+/dts-v1/;
+
+#include "imx95-19x19-frdm-pro.dts"
+
+/* secure-world/bsp.lock SM_SECURE_BASE and SM_SECURE_END, inclusive. */
+#define TRUSTED_SM_SECURE_BASE	0x8a000000
+#define TRUSTED_SM_SECURE_END	0x8dffffff
+/* The BSP CMA pool's alloc-ranges end, exclusive (its last byte 0xfeffffff). */
+#define TRUSTED_CMA_LIMIT	0xff000000
+
+&{/reserved-memory} {
+	sm-secure@8a000000 {
+		reg = <0 TRUSTED_SM_SECURE_BASE 0 (TRUSTED_SM_SECURE_END - TRUSTED_SM_SECURE_BASE + 1)>;
+		no-map;
+	};
+};
+
+&{/reserved-memory/linux,cma} {
+	alloc-ranges = <0 (TRUSTED_SM_SECURE_END + 1) 0 (TRUSTED_CMA_LIMIT - TRUSTED_SM_SECURE_END - 1)>;
+};
