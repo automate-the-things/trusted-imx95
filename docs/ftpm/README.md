@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 `ftpm` · Last verified: 2026-11-20
 > The detail of the `ftpm` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
-By the owner's decision (2026-11-18) the board has a firmware TPM 2.0, so that it is provisioned like any other system through go-xkms's existing TPM 2.0
+The `ftpm` row of SPEC.md gives the board a firmware TPM 2.0, so that it is provisioned like any other system through go-xkms's existing TPM 2.0
 workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #378. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138). On main are the image configuration
 ([build.md](build.md)), the NV storage selector `TRUSTED_IMX95_FTPM_NV` and the host-side checkers
 ([Checking a capture](#checking-a-capture)); nothing has run on the board, and nothing provisions it. In particular, no RPMB key is programmed and no
@@ -72,10 +72,10 @@ objects, in the storage `CFG_FTPM_TA_TEE_STORAGE_ID` selects.
 Both rest on OP-TEE's hardware unique key; whether the i.MX 95 port derives it from the enclave is unconfirmed. Wiping the NV store destroys
 the TPM's seeds, and with them the EK the issued certificate names ([EK lifecycle](#ek-lifecycle)).
 
-The owner decided the location (2026-11-23): on production devices the NV is in the eMMC RPMB, written
+The `ftpm` row of SPEC.md sets the location: on production devices the NV is in the eMMC RPMB, written
 only after OEM close; the REE file system (on the `tee-data` partition) holds it on development boards only. A
-development board therefore has no rollback protection. Programming the RPMB key is a
-provisioning-station step after OEM close and stays out of this repository: nothing here writes it.
+development board therefore has no rollback protection. Programming the RPMB key is open: the key is not programmed
+on any board, and nothing in this repository programs it.
 
 The build selects the location with `TRUSTED_IMX95_FTPM_NV`: `reefs` (default, development boards) or `rpmb`
 (production). Neither lets OP-TEE program the RPMB key, so RPMB writes fail until the provisioning station has
@@ -94,7 +94,7 @@ REE file system under `/data/tee` (`--fs-parent-path`). `/data` is a separate wr
 (`platform-image/files/wic/trusted-imx95.wks.in`), mounted by `tee-data-mount.service` before the supplicant starts; the root file system
 stays read-only, which is why the NV cannot live on it. The NV therefore persists across a reboot.
 
-**Lifecycle (owner, 2026-11-25).** The NV is not wiped automatically:
+**Lifecycle (as the SPEC.md row states it).** The NV is not wiped automatically:
 - A rewrite of the root partition keeps the NV. It lives on `tee-data`, which a root update does not touch, so the
   TPM's seeds and EK and the PKCS#11 keys survive root updates. Nothing on the board erases the NV on its own.
 - Writing the whole `.wic` is the reprovisioning path: it recreates `tee-data` empty, and so erases the fTPM NV
@@ -110,8 +110,11 @@ is none or more than one. The NV is plain files that root on Linux can copy or r
 
 ## EK lifecycle
 
-1. **First boot.** The TPM has empty NV. An endorsement key is created from the endorsement primary seed with the template the owner picks ([question 3](#open-questions-for-the-owner)), and made persistent if that answer puts it at a persistent
-   handle. Nothing is done before the owner approves the template.
+1. **First boot.** The TPM has empty NV. The `trusted-imx95-ftpm-ek` unit, which the production image installs with
+   tpm2-tools, creates the endorsement key from the endorsement primary seed with the RSA 2048 default template of the
+   TCG EK Credential Profile (`rsa2048`) and makes it persistent at 0x81010001, the handle the device-lifecycle tests
+   use ([question 3](#open-questions-for-the-owner), decided). Endorsement authorisation is empty at creation. A key
+   already at the handle is kept; the unit never clears or replaces one.
 2. **No manufacturer certificate.** A discrete TPM ships an EK certificate from its maker; this fTPM has none, and
    nothing on the board vouches for the EK on its own.
 3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock enclave attestation (the owner's decision). What it checks before it signs, and where it
@@ -162,7 +165,7 @@ captured on the board from read-only tpm2-tools commands. It talks to no TPM and
 | `units.txt` | `systemctl is-active trusted-imx95-tpm.target tee-supplicant@teepriv0.service > units.txt` |
 | `pcr-values.txt` | `tpm2_pcrread sha256 > pcr-values.txt` |
 
-The EK handle has no default: it follows the EK template ([question 3](#open-questions-for-the-owner)). Every capture
+The image's EK is at 0x81010001 ([question 3](#open-questions-for-the-owner)). Every capture
 command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls` and
 `systemctl is-active`; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
 any command that writes NV.
@@ -190,7 +193,7 @@ checker. The fixtures under `test/fixtures/ftpm-capture/` are synthetic.
 
 On main: the image configuration ([build.md](build.md), provisional), its parse under both NV selections
 ([rpmb-parse.md](rpmb-parse.md)) and the capture checker ([Checking a capture](#checking-a-capture)). Left to
-issue #378's plan: a first-boot EK, opt-in until the owner answers [question 3](#open-questions-for-the-owner); a
+issue #378's plan: a first-boot EK, installed in the production image ([question 3](#open-questions-for-the-owner), decided); a
 `make integration-test-ftpm` that drives it with the evidence collector on a TPM double; and the board test
 ([ROADMAP.md](../../ROADMAP.md), `ftpm` step (c)), whose capture the checker reads. Provisioning through go-xkms and
 measured boot (steps (d) and (e)) wait on other rows and on the owner. The redeploy goes together with the xkmsd
@@ -198,16 +201,18 @@ web-console build and the barrier re-init. The boot media does not change.
 
 ## Open questions for the owner
 
-1. **RPMB key programming. Decided by the owner.** The NV is in the eMMC RPMB on production devices, written
-   only after OEM close, and in the REE file system on development boards only (no rollback protection). The key
-   programming is a one-time, irreversible provisioning-station step after OEM close, outside this
-   repository. A root rewrite keeps the NV; a full-image flash erases it (owner, 2026-11-25).
+1. **RPMB key programming. Open.** The RPMB key is not programmed on any board, and nothing in this repository
+   programs it. The build option `TRUSTED_IMX95_FTPM_NV` selects where the NV lives; development boards hold it in the REE file system, with
+   no rollback protection. A root rewrite keeps the NV; a full-image flash erases it, as the SPEC.md row states.
 2. **fTPM TA source and revision.** The `ms-tpm-20-ref` TA in OP-TEE's `optee_ftpm`, or an fTPM carried in a newer
    `optee_os`; which revision; and whether the BSP's OP-TEE 4.10 builds it unchanged. Proposed and built
    ([secure-world/build.md](../secure-world/build.md#the-pins)): `optee_ftpm` 4.10.0, which the BSP's OP-TEE 4.10 builds
    unchanged; OP-TEE 4.10 carries no fTPM of its own.
-3. **EK template.** RSA 2048 or ECC P-256, the default templates of the TCG EK Credential Profile, and whether the
-   EK persists at that profile's default handle.
+3. **EK template. Decided by the owner.** The RSA 2048 default template of the TCG EK Credential
+   Profile, persistent at 0x81010001 (`TRUSTED_IMX95_FTPM_EK_ALG` `rsa2048`, `TRUSTED_IMX95_FTPM_EK_HANDLE`
+   0x81010001, the defaults of `trusted-imx95-ftpm-ek_1.0.bb`), with empty endorsement authorisation at creation;
+   hierarchy authorisations are go-xkms provisioning's. go-xkms endorse-01 takes an EK of either algorithm, so the
+   ECC P-256 exception does not apply. tpm2-tools is in the production image (also decided by the owner).
 4. **Re-provisioning.** What clears the TPM (`TPM2_Clear`, a secure-storage wipe, a full-image flash under REE FS),
    who may do it, and what happens to the issued EK certificate: revoked, or reissued through endorse-01.
 5. **Image scope for the redeploy.** The full image, or only `flash.bin`, `tee.bin` and the kernel. The boot media

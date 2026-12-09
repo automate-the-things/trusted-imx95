@@ -134,6 +134,10 @@ plain files in RAM instead of the eMMC:
    free memory in `/proc/meminfo`. A refused or failed setup does not fall
    back to the eMMC: the system answers every command, `mode` included, with
    `ERR refused: no usable mode`. The flag can only take capability away.
+   A command line the init cannot read (missing, not a regular file, or a
+   read that fails, even after part of it) is refused the same way, never
+   taken for one without `rescue.rehearse`, and each refused command's
+   handler exits with status 3 (owner decision 1876).
 4. `restore.sh --rehearse` then requires `mode` = `rehearsal` before each
    device's command and sends the token on every `hash` and `write`.
 5. At the end `reboot` does what it does in eMMC mode: `OK`, then sync and

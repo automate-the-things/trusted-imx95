@@ -113,6 +113,38 @@ rejected "flipped CMAC byte" "$work/tampered-cmac.bin" "$work/mksk.hex"
 tamper "$ct_off" tampered-ciphertext
 rejected "flipped ciphertext byte" "$work/tampered-ciphertext.bin" "$work/mksk.hex"
 rejected "blob under another MK_SK" "$work/tlv.bin" "$work/mksk-other.hex"
+
+# The tag octets of the last two TLVs: the signature TLV starts 18 bytes from the end
+# (2-byte header, 16-byte CMAC), the wrapped-key TLV (2-byte header, wrapped_len-byte value)
+# just before it.
+sig_tag_off=$((size - 18))
+wrapped_tag_off=$((size - 18 - wrapped_len - 2))
+[ "$wrapped_tag_off" -ge 0 ] || die "the blob is only $size bytes"
+echo "tag offsets from the blob layout: wrapped-key tag byte $wrapped_tag_off, signature tag byte $sig_tag_off"
+
+# retag <offset> <want, decimal> <new octet, \0NNN> <name>: copy tlv.bin with the tag octet
+# at <offset>, which must read <want>, replaced; tlv.bin itself is not changed.
+retag() {
+	cur=$(od -An -tu1 -j "$1" -N 1 "$work/tlv.bin" | tr -d ' ')
+	[ "$cur" = "$2" ] || die "byte $1 of the blob is $cur, want the tag octet $2"
+	cp "$work/tlv.bin" "$work/$4.bin"
+	printf '%b' "$3" | dd of="$work/$4.bin" bs=1 seek="$1" conv=notrunc 2>/dev/null
+}
+# refused_tag <what> <blob>: the check refuses the blob (exit 2) because its last two TLVs
+# do not carry the wrapped-key and signature tags.
+refused_tag() {
+	local rc=0 log
+	tool check "$2" "$work/mksk.hex" "$work/raw.bin" >"$work/check.log" 2>&1 || rc=$?
+	log=$(cat "$work/check.log")
+	case "$rc:$log" in
+	2:*"last two TLVs are not the wrapped key and the signature"*) ok "$1 refused (exit 2)" ;;
+	*) bad "$1: independent check exit $rc, want 2 and the TLV tag refusal" ;;
+	esac
+}
+retag "$sig_tag_off" 94 '\0135' wrong-sig-tag         # 0x5E (0x40 | 30) -> 0x5D
+refused_tag "blob with a wrong signature tag" "$work/wrong-sig-tag.bin"
+retag "$wrapped_tag_off" 85 '\0124' wrong-wrapped-tag # 0x55 (0x40 | 21) -> 0x54
+refused_tag "blob with a wrong wrapped-key tag" "$work/wrong-wrapped-tag.bin"
 # SPSDK verify's result on the flipped blobs is recorded, not asserted: it cannot check the CMAC.
 for t in tampered-cmac tampered-ciphertext; do
 	if tlv_verify "$t.bin"; then echo "info: SPSDK tlv verify accepts $t (no key to check against)"; else echo "info: SPSDK tlv verify rejects $t"; fi

@@ -354,8 +354,9 @@ dlcase() {
 	mk "$wt/a" ${5:+"$5"}; mk "$wt/b" ${5:+"$5"}
 	ln -s "$4" "$2/$3"
 	run "$wt/a" "$wt/b"
-	expect "$1: exit nonzero" test "$rc" -ne 0
+	expect "$1: exit 1 (FAIL)" test "$rc" -eq 1
 	expect "$1: names the link" has "$wt/out" "DIFF  $3: a dangling link in $2"
+	expect "$1: says the target is missing" has "$wt/out" "(its target $4 is missing)"
 }
 dlcase "dangling .wic link in A" "$wt/a" img.rootfs.wic img.rootfs-gone.wic
 dlcase "dangling .wic link in B" "$wt/b" img.rootfs.wic img.rootfs-gone.wic
@@ -371,6 +372,18 @@ dlcase "dangling rootfs .tar link in A" "$wt/a" img.rootfs-20250101.tar img.root
 dlcase "dangling rootfs .tar link in B" "$wt/b" img.rootfs-20250101.tar img.rootfs-gone.tar
 dlcase "dangling rootfs .tar.gz link" "$wt/a" img.rootfs.tar.gz img.rootfs-gone.tar.gz
 dlcase "dangling rootfs .tar.gz link beside a valid .tar of the image" "$wt/b" img.rootfs-20250101.tar.gz img.rootfs-gone.tar.gz TARZ=plain
+# A link whose target exists but does not resolve (a loop) fails too, and says so, not "is missing"
+# (#603 review). The loop is made at run time in its own mktemp -d directory.
+mk "$wt/a"; mk "$wt/b"
+lp=$(mktemp -d)
+ln -s "$lp/y" "$lp/x"
+ln -s "$lp/x" "$lp/y"
+ln -s "$lp/x" "$wt/a/img.rootfs.wic"
+run "$wt/a" "$wt/b"
+rm -rf "$lp"
+expect "a link into a symlink loop: exit 1 (FAIL)" test "$rc" -eq 1
+expect "a link into a symlink loop: names the link and why" has "$wt/out" "DIFF  img.rootfs.wic: a dangling link in $wt/a (its target $lp/x cannot be resolved)"
+expect "a link into a symlink loop: not called missing" lacks "$wt/out" "is missing"
 mk "$wt/a"; mk "$wt/b"
 ln -s img.rootfs-20250101.tar.gz "$wt/a/img.rootfs.tar.gz"
 ln -s img.rootfs-20250101.tar.gz "$wt/b/img.rootfs.tar.gz"
@@ -405,6 +418,38 @@ expect "make target: ... with a usage line" has "$wt/out" "usage:"
 mrun REPRO_B="$wt/a"
 expect "make target: a missing REPRO_A fails" test "$rc" -ne 0
 expect "make target: ... with a usage line (A)" has "$wt/out" "usage:"
+# REPRO_A and REPRO_B reach the check as literal arguments, never as shell source:
+# a double quote, a space and ;touch ...; in a path run no command (the marker would
+# land in the make directory). A command-line value holding a dollar sign is refused
+# before anything runs; the same path from the environment is passed on as it is.
+rmark=pi-repro-meta-marker
+rm -f "$ROOT/$rmark"
+no_rmark() { expect "$1: no command ran" test ! -e "$ROOT/$rmark"; rm -f "$ROOT/$rmark"; }
+mk "$wt/a"
+mk "$wt/b"
+odd="$wt/a\" ;touch $rmark; \`touch $rmark\` \"b"
+mrun REPRO_A="$odd" REPRO_B="$wt/b"
+expect "make target: a REPRO_A with shell syntax exits 2" test "$rc" -eq 2
+expect "make target: ... naming the literal path" has "$wt/out" "$odd is not a directory"
+no_rmark "make target: a REPRO_A with shell syntax"
+cp -a "$wt/a" "$odd"
+mrun REPRO_A="$odd" REPRO_B="$wt/b"
+expect "make target: a REPRO_A with shell syntax is compared (exit 0)" test "$rc" -eq 0
+no_rmark "make target: a REPRO_A with shell syntax, compared"
+ds="$wt/d\$(touch $rmark)x"
+mrun REPRO_A="$wt/a" REPRO_B="$ds"
+expect "make target: a command-line REPRO_B with a dollar sign exits 2" test "$rc" -eq 2
+expect "make target: ... with the refusal" has "$wt/out" "a command-line REPRO_B holding a dollar sign is refused"
+no_rmark "make target: a command-line REPRO_B with a dollar sign"
+mrun REPRO_A="$ds" REPRO_B="$wt/b"
+expect "make target: a command-line REPRO_A with a dollar sign exits 2" test "$rc" -eq 2
+expect "make target: ... with the refusal (A)" has "$wt/out" "a command-line REPRO_A holding a dollar sign is refused"
+no_rmark "make target: a command-line REPRO_A with a dollar sign"
+cp -a "$wt/b" "$ds"
+rc=0
+REPRO_A="$wt/a" REPRO_B="$ds" PATH="$wt/bin:$PATH" make -s -C "$ROOT" platform-image-repro-check >"$wt/out" 2>&1 || rc=$?
+expect "make target: an environment REPRO_B with a dollar sign is compared (exit 0)" test "$rc" -eq 0
+no_rmark "make target: an environment REPRO_B with a dollar sign"
 
 # The wks the image is built with carries fixed identifiers (#160): every part line a fixed
 # GPT --uuid, every filesystem part a fixed --fsuuid, the bootloader line a fixed --diskid,
@@ -509,5 +554,30 @@ cp "$wt/image.bb" "$wimg"
 wdis=$wl/platform-image/conf/distro/trusted-imx95.conf
 sed -i 's/^WKS_FILE = "trusted-imx95.wks.in"$/WKS_FILE ?= "trusted-imx95.wks.in"/' "$wdis"
 expect "wks: a distro without its WKS_FILE assignment is refused" not_wks_layer "$wl"
+
+# A deploy directory that cannot be read or searched is an input fault (exit 2) caught at start-up,
+# not a missing image (#647): unreadable, its globs match nothing; unsearchable, no name in it can
+# be tested. Each run puts the mode back to 755 at once, so later cases and the cleanup trap work.
+# dircase NAME a|b MODE
+dircase() {
+	local name=$1 d=$wt/$2 mode=$3
+	mk "$wt/a"
+	mk "$wt/b"
+	chmod "$mode" "$d"
+	run "$wt/a" "$wt/b"
+	chmod 755 "$d"
+	expect "$name exits 2" test "$rc" -eq 2
+	expect "$name: an error line names the directory" has "$wt/out" "platform-image-repro-check: $d "
+	expect "$name: no DIFF line" lacks "$wt/out" "DIFF  "
+	expect "$name: no OK line" lacks "$wt/out" "OK    "
+}
+if [ "$(id -u)" -eq 0 ]; then
+	echo "skip deploy directory modes: running as root, which reads and searches any directory"
+else
+	dircase "deploy dir: DEPLOY_A mode 000" a 000
+	dircase "deploy dir: DEPLOY_B mode 000" b 000
+	dircase "deploy dir: DEPLOY_A mode 300 (searchable, not readable)" a 300
+	dircase "deploy dir: DEPLOY_A mode 600 (readable, not searchable)" a 600
+fi
 
 finish
