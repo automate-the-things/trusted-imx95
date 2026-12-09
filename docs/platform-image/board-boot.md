@@ -85,7 +85,7 @@ None.
 `make platform-image-ram-bundle OUT=<build output> BUNDLE=<dir>` runs
 `scripts/platform-image-ram-bundle.py`. It needs no board, no network and no
 root. It first checks every file listed in the `SHA256SUMS` of `OUT`; the kernel
-`Image`, the device tree `imx95-19x19-frdm-pro.dtb` and the rootfs archive must
+`Image`, the device tree `imx95-19x19-frdm-pro-trusted.dtb` and the rootfs archive must
 be listed there. Then it writes four files to `BUNDLE`: the kernel `Image`, the
 device tree, `initramfs.cpio` and a `SHA256SUMS` of the three.
 `initramfs.cpio` is a newc archive converted member by member from the rootfs
@@ -105,7 +105,7 @@ next power cycle.
 
 B1 starts the bundle by kexec from the Linux the board already runs, the way
 `scripts/board-rescue/restore.sh` starts its kernel. The bundle is copied to the
-board, `kexec -l Image --initrd=initramfs.cpio --dtb=imx95-19x19-frdm-pro.dtb
+board, `kexec -l Image --initrd=initramfs.cpio --dtb=imx95-19x19-frdm-pro-trusted.dtb
 --append="console=... rdinit=/sbin/init"` loads it, and `kexec -e` starts it.
 This ends the running system and its xkmsd until the next power cycle, so B1 is
 not run during a burn-in. The image's own kernel is built without kexec, so B1

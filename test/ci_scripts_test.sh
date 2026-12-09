@@ -898,6 +898,9 @@ check "ci.yml: an env-file loop that copies GIT_CONFIG_* fails the check" 1 "a l
 #   IMG_RACE_PUSH   on every call, each daemon tag is moved to $IMG_EVIL
 #   IMG_REG_OVERWRITE  after a buildx push, the registry's tag names $DOLD
 #   IMG_NOBUILDX    the runner has no buildx plugin
+# and the ways a docker build can end:
+#   IMG_BUILD_FAIL  a build prints an error and exits 1, writing no --iidfile
+#   IMG_BUILD_NOID  a build exits 0 but writes no --iidfile
 mkdir -p "$TMP_ROOT/imgbin"
 cat >"$TMP_ROOT/imgbin/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -953,6 +956,7 @@ case "$1 ${2:-}" in
 	echo "$id" >"$r/$(key "$d")"
 	echo "${ref%:*}@$d" >"$s/$(key "$ref").digests" ;;
 "build "*)
+	[ -z "${IMG_BUILD_FAIL:-}" ] || { echo "stub docker: the build failed" >&2; exit 1; }
 	iid= tag= target=
 	shift
 	while [ $# -gt 0 ]; do
@@ -966,7 +970,7 @@ case "$1 ${2:-}" in
 	id=sha256:$(h "$target")
 	echo "$id" >"$s/$(key "$id")"
 	if [ -n "$tag" ]; then echo "$id" >"$s/$(key "$tag")"; rm -f "$s/$(key "$tag").digests"; fi
-	if [ -n "$iid" ]; then printf '%s' "$id" >"$iid"; fi ;;
+	if [ -n "$iid" ] && [ -z "${IMG_BUILD_NOID:-}" ]; then printf '%s' "$id" >"$iid"; fi ;;
 "buildx "*)
 	[ -z "${IMG_NOBUILDX:-}" ] || { echo "docker: unknown command: docker buildx" >&2; exit 1; }
 	case $2 in
@@ -1229,6 +1233,37 @@ check "make docker-build-sw: a trusted run with nowhere to record the ID fails" 
 sw_seed
 run mk pull_request -s sw-ref SW_IMAGE="$stag"
 check "make sw-ref: a pull request prints the tag" 0 "$stag"
+
+# A trusted build that fails, or that records no image ID, fails its target
+# before scripts/image-proxy-leak-check.sh runs: no image history call reaches
+# the stub. A build that succeeds runs the check once, on the recorded ID.
+it_built=sha256:$(printf '%s' integration | sha256sum | cut -c1-64)
+noleak() { ! grep -q '^image history' "$IMG_LOG"; }
+leak_once() { [ "$(grep -c "^image history .* $1\$" "$IMG_LOG")" = 1 ]; }
+build_end_cases() { # <target> <ID file> <built ID> <verified toolchain ID> [make args...]
+	local tgt=$1 idf=$2 built=$3 tcv=$4
+	shift 4
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv run mk push "$tgt" "$@"
+	check "make $tgt: a trusted build succeeds" 0
+	expect "make $tgt: a trusted build runs the leak check once, on the recorded ID" leak_once "$built"
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv IMG_BUILD_FAIL=1 run mk push "$tgt" "$@"
+	check "make $tgt: a failed trusted build fails the target" nonzero "the build failed"
+	expect "make $tgt: a failed trusted build never reaches the leak check" noleak
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv IMG_BUILD_NOID=1 run mk push "$tgt" "$@"
+	check "make $tgt: a trusted build that records no ID fails, naming the ID file" nonzero "$idf holds no image ID"
+	expect "make $tgt: a trusted build that records no ID never reaches the leak check" noleak
+}
+# docker-build-toolchain with no verified pull rebuilds; docker-build's
+# toolchain step takes the verified pull, so only the integration image builds.
+build_end_cases docker-build-toolchain "$rt/toolchain-image.id" "$tc_built" ""
+build_end_cases docker-build "$rt/it-image.id" "$it_built" "$IMG_GOOD"
+build_end_cases docker-build-sw "$swid" "$sw_built" "" SW_IMAGE="$stag"
 
 # A trusted job end to end, as ci.yml runs it: the pull, the build, the
 # exported reference; then a pull request's job moves both tags, and every
@@ -1672,6 +1707,22 @@ expect "reap-stale-ci-stacks: the current secure-world tag's image is kept, howe
 expect "reap-stale-ci-stacks: a secure-world tag a container uses is kept" grep -q "^$(rid sw-used-tag) " "$RP/images"
 expect "reap-stale-ci-stacks: a secure-world tag made within the image age is kept" grep -q "^$(rid sw-fresh-tag) " "$RP/images"
 
+# --- the toolchain image requires the cpio listing -----------------------------
+# (plan 204 slice 10: test/platform_image_ram_bundle_test.sh lists the RAM
+# bundle's initramfs with BusyBox's cpio and fails, not skips, without it where
+# REQUIRE_CPIO=1.)
+toolchain_requires_cpio() {
+	python3 -I -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"^ENV REQUIRE_CPIO=1$", m.group(1), re.M) else 1)' \
+		"$1"
+}
+expect "Dockerfile: the toolchain stage sets REQUIRE_CPIO=1" \
+	toolchain_requires_cpio "$ROOT/build/docker/devcontainer/Dockerfile"
+mkdir -p "$TMP_ROOT/cpio-gate"
+python3 -I -c 'import sys; open(sys.argv[2], "w").write("".join(l for l in open(sys.argv[1]) if l.rstrip("\n") != "ENV REQUIRE_CPIO=1"))' \
+	"$ROOT/build/docker/devcontainer/Dockerfile" "$TMP_ROOT/cpio-gate/Dockerfile"
+toolchain_requires_cpio "$TMP_ROOT/cpio-gate/Dockerfile"
+expect "Dockerfile: the REQUIRE_CPIO check fails a toolchain stage without it (exit 1)" test "$?" -eq 1
+
 # --- the toolchain image carries ssh-keygen ------------------------------------
 # (Codex P1: git's SSH signature checks below run ssh-keygen -Y; Alpine's
 # git package does not supply it.)
@@ -1684,6 +1735,15 @@ expect "Dockerfile: the toolchain stage installs openssh-keygen" \
 expect "Dockerfile: the toolchain stage installs dtc" \
 	python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"apk add [^\n]*(?<![\w-])dtc(?![\w-])", m.group(1)) else 1)' \
 	"$ROOT/build/docker/devcontainer/Dockerfile"
+# The image requires the compile: REQUIRE_DTC=1 turns the case-switch test's skip
+# into a failure. The negative runs the same regex on a copy without that line.
+dtc_require_re='import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"^ENV REQUIRE_DTC=1$", m.group(1), re.M) else 1)'
+expect "Dockerfile: the toolchain stage sets REQUIRE_DTC=1" \
+	python3 -c "$dtc_require_re" "$ROOT/build/docker/devcontainer/Dockerfile"
+python3 -c 'import sys; t=open(sys.argv[1]).read().split("\n"); open(sys.argv[2], "w").write("\n".join(l for l in t if l != "ENV REQUIRE_DTC=1"))' \
+	"$ROOT/build/docker/devcontainer/Dockerfile" "$TMP_ROOT/Dockerfile.no-require-dtc"
+run python3 -c "$dtc_require_re" "$TMP_ROOT/Dockerfile.no-require-dtc"
+check "Dockerfile: a toolchain stage without ENV REQUIRE_DTC=1 fails the REQUIRE_DTC check" 1
 
 # --- the image carries every tool secure-world-build.sh requires ---------------
 # (Codex round 3 P1: the build test runs tar -cJf, and the image had no xz.)

@@ -59,10 +59,30 @@ IMAGE_INSTALL:append = " optee-client trusted-imx95-tee-nv"
 # MISSING: not in build.md; ima.md records the policy and its reasons.
 IMAGE_INSTALL:append = " trusted-imx95-ima-policy"
 # SPEC row ftpm, issue #378, plan slice 6: the first-boot fTPM endorsement key
-# (RSA 2048 at 0x81010001, owner question 3 decided by owner ruling 1873). The
-# package RDEPENDS on tpm2-tools, which the owner approved for this image.
+# (RSA 2048 at 0x81010001: the answer plan 378 recommends to owner question 3,
+# unless go-xkms endorse-01 requires the ECC P-256 template; accepted (owner
+# decision 1873, queue item 456: every recommendation of the board-row plans
+# accepted as written)). The package RDEPENDS on tpm2-tools, which owner
+# decision 1873, queue item 463, allows on this image.
 # MISSING: not in build.md; docs/ftpm/README.md, "EK lifecycle", records it.
 IMAGE_INSTALL:append = " trusted-imx95-ftpm-ek"
+# The production image installs the decided EK only: a handle or algorithm set in a
+# conf, plain or for the EK package alone (:pn-trusted-imx95-ftpm-ek), to any other
+# value skips this image with the variable, its value and the required one. Unset, the
+# EK recipe's defaults apply. trusted-imx95-image-debug requires this file and may set
+# other values, so the check acts for this image only; it skips the image and does not
+# fail the parse, which would stop the debug image's build too. A bbappend to the EK
+# recipe is out of this recipe's sight.
+python () {
+    want = (('TRUSTED_IMX95_FTPM_EK_HANDLE', '0x81010001'), ('TRUSTED_IMX95_FTPM_EK_ALG', 'rsa2048'))
+    if d.getVar('PN') != 'trusted-imx95-image':
+        want = ()
+    for v, value in want:
+        for name in (v, v + ':pn-trusted-imx95-ftpm-ek'):
+            got = d.getVar(name)
+            if got is not None and got != value:
+                raise bb.parse.SkipRecipe("%s is '%s'; the production image needs '%s' (owner decision 1873, queue item 456, docs/ftpm/README.md)" % (name, got, value))
+}
 # The wks (WKS_FILE above, platform-image/files/wic/trusted-imx95.wks.in):
 # its fixed identifiers keep the wic image reproducible (#160), and its
 # tee-data partition holds /data. MISSING: the partition
@@ -85,7 +105,7 @@ do_image_complete[depends] += "optee-os:do_deploy"
 # (EULA again); the M7 image comes from the boot-container flow. MISSING: not in build.md.
 IMAGE_BOOT_FILES:remove = "mcore-demos/imx95-19x19-frdm_m7_TCM_hello_world.bin mcore-demos/imx95-19x19-frdm_m7_TCM_power_mode_switch.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_pingpong_rtos_linux_remote.bin mcore-demos/imx95-19x19-frdm_m7_TCM_rpmsg_lite_str_echo_rtos.bin"
 
-# Finding 1 of docs/platform-image/real-build-checks.md, owner decision 2026-12-08:
+# Finding 1 of docs/platform-image/real-build-checks.md, owner decision 1873, queue item 463:
 # every setuid or setgid file the boot does not need leaves the image. Booting
 # this image (systemd from packagegroup-core-boot, tee-supplicant, xkmsd) runs
 # no setuid or setgid program, and it has no interactive non-root login, so none
@@ -119,3 +139,21 @@ trusted_imx95_clear_suid() {
 }
 # docs/platform-image/rootfs-audit.md, "The setuid and setgid allow-list": the step above.
 ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"
+
+# After the step above, no file in the rootfs may keep a setuid or setgid bit:
+# any file other than a directory that has either bit fails the build, and the
+# message lists each one by its path in the image. The allow-list is empty, so
+# no file is exempt; a setgid directory does not fail it.
+# trusted-imx95-image-debug.bb requires this recipe, so the step runs there too.
+trusted_imx95_no_suid() {
+	hits=$(find "${IMAGE_ROOTFS}" -xdev ! -type d \( -perm -4000 -o -perm -2000 \) -print) || bbfatal "trusted_imx95_no_suid: find failed in the rootfs"
+	if [ -n "$hits" ]; then
+		list=
+		for f in $hits; do
+			list="$list ${f#${IMAGE_ROOTFS}}"
+		done
+		bbfatal "trusted_imx95_no_suid: setuid or setgid files in the rootfs:$list"
+	fi
+}
+# docs/platform-image/rootfs-audit.md, "The setuid and setgid allow-list": the step above.
+ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_no_suid"

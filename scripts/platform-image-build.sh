@@ -44,7 +44,7 @@ is_image() {
 # The machine's boot files, published under these undated names: the boot
 # container the wks writes (and the layout check measures), the kernel and the
 # board's device tree. A deploy directory that lacks one fails the build.
-BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro.dtb"
+BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb"
 
 check=0
 repro=0
@@ -390,6 +390,25 @@ case $sde in '' | *[!0-9]*) sde= ;; esac
 
 deploy=$build/tmp/deploy/images/$machine
 [ -d "$deploy" ] || die "no deploy directory $deploy after the build"
+# The device-tree gate (docs/secure-world/dma-posture.md): every *.dtb at the
+# top of the deploy directory goes through scripts/platform-image-dt-check.sh
+# before anything is published. A finding or no *.dtb (exit 1), and a blob,
+# lock or open-findings list it cannot read (exit 2), end the build here, so
+# $out is left as it was and no SHA256SUMS is written. Nothing skips the gate.
+# --repro needs nothing more: each of its two builds is a run of this script,
+# gated here before its staged output exists, so neither can reach $out.
+dt_gate_rc=0
+dt_gate_out=$("$BASH" "$root/scripts/platform-image-dt-check.sh" "$deploy" 2>&1) || dt_gate_rc=$?
+dt_gate_summary=
+while IFS= read -r l; do
+	case $l in "SUMMARY platform-image-dt: "*) dt_gate_summary=$l ;; esac
+done <<<"$dt_gate_out"
+# A gate that exits 0 without its PASS summary is not a pass either.
+if [ "$dt_gate_rc" -ne 0 ] || [[ $dt_gate_summary != "SUMMARY platform-image-dt: PASS "* ]]; then
+	printf '%s\n' "$dt_gate_out" >&2
+	die "the device-tree gate failed (exit $dt_gate_rc) on $deploy: ${dt_gate_summary:-no SUMMARY line}; nothing published"
+fi
+printf '%s\n' "$dt_gate_out"
 check_out
 rm -rf "$out"
 mkdir -p "$out"

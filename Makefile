@@ -353,33 +353,48 @@ platform-image-kernel-resolve: ## Resolve the kernel fragments with Kconfig at t
 platform-image-layer-check: ## Layer check on a fetched tree: every BBLAYERS layer has a conf/layer.conf, its LAYERDEPENDS are provided and its LAYERSERIES_COMPAT has the oe-core series (needs a fetched tree, no bitbake; not in CI)
 	@scripts/platform-image-layer-check.sh
 
+# The five operator targets below take their paths through the environment, as the
+# boot-log check does (the guard block after them says why).
+platform-image-verify: export OUT := $(value OUT)
 platform-image-verify: ## Check an output directory (OUT=dir, ALLOW_DIRTY=1 accepts a dirty build) against platform-image/manifest.lock: SHA256SUMS, machine, manifest and layer commits, an SBOM per target (offline, needs no bitbake; not in CI)
-	@[ -n "$(OUT)" ] || { echo "platform-image-verify: set OUT=<output directory>"; exit 2; }
+	@[ -n "$$OUT" ] || { echo "platform-image-verify: set OUT=<output directory>"; exit 2; }
 	@case "$(ALLOW_DIRTY)" in ""|0|1) ;; *) echo "platform-image-verify: ALLOW_DIRTY must be 0, 1 or empty (empty or 0 = off, 1 = on), got '$(ALLOW_DIRTY)'" >&2; exit 2 ;; esac
-	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$(OUT)"
+	@scripts/platform-image-verify.sh $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) "$$OUT"
 
+platform-image-audit: export OUT := $(value OUT)
 platform-image-audit: ## Run every image checker on an output directory (OUT=dir): the verify, per target the rootfs audit (production or debug profile), the wic layout check (--uboot-size from OUT/imx-boot.tagged), then the SBOM check; a missing input is a FAIL (offline, needs no bitbake; not in CI)
-	@[ -n "$(OUT)" ] || { echo "platform-image-audit: set OUT=<output directory>"; exit 2; }
-	@scripts/platform-image-audit.sh "$(OUT)"
+	@[ -n "$$OUT" ] || { echo "platform-image-audit: set OUT=<output directory>"; exit 2; }
+	@scripts/platform-image-audit.sh "$$OUT"
 
 .PHONY: platform-image-write-sd
+platform-image-write-sd: export OUT := $(value OUT)
+platform-image-write-sd: export PI_SD_DEVICE := $(value PI_SD_DEVICE)
+platform-image-write-sd: export PI_SD_IMAGE := $(value PI_SD_IMAGE)
 platform-image-write-sd: ## Write OUT's published trusted-imx95-image*.wic to a removable medium (OUT=dir PI_SD_DEVICE=/dev/<disk>, PI_SD_IMAGE=<name>.wic picks one, e.g. the debug image; no defaults): checks the hash against SHA256SUMS, refuses a non-removable, eMMC, boot-partition, RPMB, partition, read-only, mounted or too small device, reads the write back (operator command; not in CI)
-	@[ -n "$(OUT)" ] || { echo "platform-image-write-sd: set OUT=<output directory>"; exit 2; }
-	@[ -n "$(PI_SD_DEVICE)" ] || { echo "platform-image-write-sd: set PI_SD_DEVICE=<removable whole-disk device>"; exit 2; }
-	@scripts/platform-image-write-sd.sh --out "$(OUT)" --device "$(PI_SD_DEVICE)" $(if $(PI_SD_IMAGE),--image "$(PI_SD_IMAGE)")
+	@[ -n "$$OUT" ] || { echo "platform-image-write-sd: set OUT=<output directory>"; exit 2; }
+	@[ -n "$$PI_SD_DEVICE" ] || { echo "platform-image-write-sd: set PI_SD_DEVICE=<removable whole-disk device>"; exit 2; }
+	@set --; if [ -n "$$PI_SD_IMAGE" ]; then set -- --image "$$PI_SD_IMAGE"; fi; scripts/platform-image-write-sd.sh --out "$$OUT" --device "$$PI_SD_DEVICE" "$$@"
 
+platform-image-repro-check: export REPRO_A := $(value REPRO_A)
+platform-image-repro-check: export REPRO_B := $(value REPRO_B)
 platform-image-repro-check: ## Reproducible-build check on a build host: REPRO_A=<dir> REPRO_B=<dir> are the deploy directories of two clean builds; compares firmware, kernel, boot and tee-data partitions and the rootfs archive (needs no network; not in CI)
-	@test -n "$(REPRO_A)" -a -n "$(REPRO_B)" || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
-	@scripts/platform-image-repro-check.sh "$(REPRO_A)" "$(REPRO_B)"
+	@[ -n "$$REPRO_A" ] && [ -n "$$REPRO_B" ] || { echo "usage: make platform-image-repro-check REPRO_A=<deploy dir> REPRO_B=<deploy dir>" >&2; exit 2; }
+	@scripts/platform-image-repro-check.sh "$$REPRO_A" "$$REPRO_B"
 
+platform-image-ram-bundle: export OUT := $(value OUT)
+platform-image-ram-bundle: export BUNDLE := $(value BUNDLE)
+platform-image-ram-bundle: export IMAGE := $(value IMAGE)
 platform-image-ram-bundle: ## RAM boot bundle from an output directory (OUT=<dir> BUNDLE=<dir>, IMAGE=<image>-<machine> when OUT holds two images): checks OUT's SHA256SUMS, writes Image, the device tree, initramfs.cpio (newc, converted from the rootfs archive without extracting it, no root, same bytes for the same inputs) and SHA256SUMS (docs/platform-image/board-boot.md; offline)
-	@[ -n "$(OUT)" ] && [ -n "$(BUNDLE)" ] || { echo "usage: make platform-image-ram-bundle OUT=<output directory> BUNDLE=<directory> [IMAGE=<image>-<machine>]" >&2; exit 2; }
-	@python3 -I scripts/platform-image-ram-bundle.py --out "$(OUT)" --bundle "$(BUNDLE)" $(if $(IMAGE),--image "$(IMAGE)")
+	@[ -n "$$OUT" ] && [ -n "$$BUNDLE" ] || { echo "usage: make platform-image-ram-bundle OUT=<output directory> BUNDLE=<directory> [IMAGE=<image>-<machine>]" >&2; exit 2; }
+	@set --; if [ -n "$$IMAGE" ]; then set -- --image "$$IMAGE"; fi; python3 -I scripts/platform-image-ram-bundle.py --out "$$OUT" --bundle "$$BUNDLE" "$$@"
 
 ROUTE ?= media
-# LOG, OUT and ROUTE reach the boot-log check through the environment, never expanded
-# into its shell source (the HSD_ROOT pattern): a command-line value holding a dollar
-# sign is refused before anything runs, an environment value is passed on as it is.
+# Paths reach the platform-image operator targets through the environment, never
+# expanded into a recipe's shell source (the HSD_ROOT pattern): LOG, OUT and ROUTE
+# (bootlog-check), OUT (verify, audit), OUT, PI_SD_DEVICE and PI_SD_IMAGE (write-sd),
+# REPRO_A and REPRO_B (repro-check), OUT, BUNDLE and IMAGE (ram-bundle). A command-line
+# value holding a dollar sign is refused before anything runs, an environment value
+# is passed on as it is.
 ifeq ($(origin LOG),command line)
 ifneq ($(findstring $$,$(value LOG)),)
 $(error platform-image-bootlog-check: a command-line LOG holding a dollar sign is refused, Make would expand it; set it in the environment instead: LOG='<file>' make platform-image-bootlog-check)
@@ -387,7 +402,37 @@ endif
 endif
 ifeq ($(origin OUT),command line)
 ifneq ($(findstring $$,$(value OUT)),)
-$(error platform-image-bootlog-check: a command-line OUT holding a dollar sign is refused, Make would expand it; set it in the environment instead: OUT='<dir>' make platform-image-bootlog-check)
+$(error platform-image targets: a command-line OUT holding a dollar sign is refused, Make would expand it; set it in the environment instead: OUT='<dir>' make <target>)
+endif
+endif
+ifeq ($(origin BUNDLE),command line)
+ifneq ($(findstring $$,$(value BUNDLE)),)
+$(error platform-image-ram-bundle: a command-line BUNDLE holding a dollar sign is refused, Make would expand it; set it in the environment instead: BUNDLE='<dir>' make platform-image-ram-bundle)
+endif
+endif
+ifeq ($(origin IMAGE),command line)
+ifneq ($(findstring $$,$(value IMAGE)),)
+$(error platform-image-ram-bundle: a command-line IMAGE holding a dollar sign is refused, Make would expand it; set it in the environment instead: IMAGE='<image>-<machine>' make platform-image-ram-bundle)
+endif
+endif
+ifeq ($(origin REPRO_A),command line)
+ifneq ($(findstring $$,$(value REPRO_A)),)
+$(error platform-image-repro-check: a command-line REPRO_A holding a dollar sign is refused, Make would expand it; set it in the environment instead: REPRO_A='<deploy dir>' make platform-image-repro-check)
+endif
+endif
+ifeq ($(origin REPRO_B),command line)
+ifneq ($(findstring $$,$(value REPRO_B)),)
+$(error platform-image-repro-check: a command-line REPRO_B holding a dollar sign is refused, Make would expand it; set it in the environment instead: REPRO_B='<deploy dir>' make platform-image-repro-check)
+endif
+endif
+ifeq ($(origin PI_SD_DEVICE),command line)
+ifneq ($(findstring $$,$(value PI_SD_DEVICE)),)
+$(error platform-image-write-sd: a command-line PI_SD_DEVICE holding a dollar sign is refused, Make would expand it; set it in the environment instead: PI_SD_DEVICE='<disk>' make platform-image-write-sd)
+endif
+endif
+ifeq ($(origin PI_SD_IMAGE),command line)
+ifneq ($(findstring $$,$(value PI_SD_IMAGE)),)
+$(error platform-image-write-sd: a command-line PI_SD_IMAGE holding a dollar sign is refused, Make would expand it; set it in the environment instead: PI_SD_IMAGE='<name>.wic' make platform-image-write-sd)
 endif
 endif
 ifeq ($(origin ROUTE),command line)
@@ -595,7 +640,7 @@ ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from
 # IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
 export IMA_CAPTURE IMA_MANIFEST
 
-ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run; host-side, no board
+ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run, fuse words before and after; host-side, no board
 	@[ -n "$$IMA_CAPTURE" ] && [ -n "$$IMA_MANIFEST" ] || { echo "ima-capture-check: set IMA_CAPTURE=<dir> and IMA_MANIFEST=<manifest.txt>"; exit 2; }
 	@python3 -I scripts/ima-capture-check.py
 
@@ -733,8 +778,9 @@ docker-build-toolchain: ## Build the toolchain image when the daemon lacks its t
 		else \
 			echo "docker-build-toolchain: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(TOOLCHAIN_IMAGE) from source: no verified pull"; \
 			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" \
-				$(GO_PROXY_SECRET) -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) .; \
-			$(LEAK_CHECK) "$$(cat "$(TOOLCHAIN_ID_FILE)")"; \
+				$(GO_PROXY_SECRET) -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			id=$$($(call READ_ID,$(TOOLCHAIN_ID_FILE))) && \
+			$(LEAK_CHECK) "$$id"; \
 		fi; \
 	else \
 		docker image inspect $(TOOLCHAIN_IMAGE) >/dev/null 2>&1 || { \
@@ -749,8 +795,9 @@ docker-build: docker-build-toolchain ## Build both images, each only when the da
 		rm -f "$(IT_ID_FILE)"; \
 		echo "docker-build: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(IT_IMAGE) from source"; \
 		docker build --no-cache --iidfile "$(IT_ID_FILE)" --target integration --label "$(IT_REAP_LABEL)" \
-			--build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" -t $(IT_IMAGE) -f $(DOCKERFILE) .; \
-		$(LEAK_CHECK) "$$(cat "$(IT_ID_FILE)")"; \
+			--build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" -t $(IT_IMAGE) -f $(DOCKERFILE) . && \
+		id=$$($(call READ_ID,$(IT_ID_FILE))) && \
+		$(LEAK_CHECK) "$$id"; \
 	else \
 		docker image inspect $(IT_IMAGE) >/dev/null 2>&1 || { \
 			docker build --target integration --label "$(IT_REAP_LABEL)" --build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" \
@@ -795,8 +842,9 @@ docker-build-sw: ## Build the secure-world image (a trusted CI run: always from 
 		rm -f "$(SW_ID_FILE)"; \
 		echo "docker-build-sw: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(SW_IMAGE) from source"; \
 		docker build --no-cache --iidfile "$(SW_ID_FILE)" --target secure-world --label "$(SW_REAP_LABEL)" \
-			$(SW_APT_SECRET) -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
-		$(LEAK_CHECK) "$$(cat "$(SW_ID_FILE)")"; \
+			$(SW_APT_SECRET) -t $(SW_IMAGE) -f $(DOCKERFILE) . && \
+		id=$$($(call READ_ID,$(SW_ID_FILE))) && \
+		$(LEAK_CHECK) "$$id"; \
 	else \
 		docker image inspect $(SW_IMAGE) >/dev/null 2>&1 || { \
 			docker build --target secure-world --label "$(SW_REAP_LABEL)" $(SW_APT_SECRET) \

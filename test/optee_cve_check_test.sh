@@ -136,6 +136,31 @@ chk --tree "$TMP_ROOT/no-such-tree" --table "$TAB"
 check "a --tree that is not a directory exits 2" 2 "optee-cve-check: --tree"
 chk --tree "$T/core/tee/b.c" --table "$TAB"
 check "a --tree that is a file exits 2" 2 "is not a directory"
+# A table that is not valid UTF-8 (the byte 0xff on its second data line, line
+# 3): exit 2 naming the table and the line, no traceback and no verdict or
+# SUMMARY line, with or without --strict.
+lacks_out() { [[ "$OUT" != *"$1"* ]]; }
+NU="$TMP_ROOT/not-utf8.txt"
+mk_table "$NU" "CVE-2001-0001 $C core/kernel/a.c if(len>MAX_LEN)return-1;"
+printf 'CVE-2001-0002 %s core/tee/b.c check_bounds(buf,\377\n' "$C" >>"$NU"
+for strict in "" --strict; do
+	chk --tree "$T" --table "$NU" ${strict:+"$strict"}
+	check "table not UTF-8${strict:+ $strict}: exits 2" 2 \
+		"optee-cve-check: table $NU:3 is not UTF-8: "
+	expect "table not UTF-8${strict:+ $strict}: no traceback" lacks_out "Traceback"
+	expect "table not UTF-8${strict:+ $strict}: no SUMMARY" lacks_out "SUMMARY"
+	expect "table not UTF-8${strict:+ $strict}: no verdict" lacks_out "PASS fixed:"
+done
+# A valid non-ASCII comment line is still a comment.
+NA="$TMP_ROOT/non-ascii.txt"
+mk_table "$NA" "# caf$(printf '\303\251')" \
+	"CVE-2001-0001 $C core/kernel/a.c if(len>MAX_LEN)return-1;" \
+	"CVE-2001-0002 $C core/tee/b.c check_bounds(buf,"
+chk --tree "$T" --table "$NA" --strict
+check "a non-ASCII UTF-8 comment line: PASS fixed, exit 0" 0 \
+	"PASS fixed: CVE-2001-0001 core/kernel/a.c" \
+	"PASS fixed: CVE-2001-0002 core/tee/b.c" \
+	"SUMMARY optee-cves: fixed=2 open=0 unread=0"
 
 # 4b. A component file that exists but cannot be read: exit 2 naming the
 # relative path, no traceback and no verdict or SUMMARY line, with or without
@@ -197,6 +222,20 @@ mk_tree "$L"
 rm "$L/core/tee/b.c"
 ln -s no-such-file.c "$L/core/tee/b.c"
 stat_fault "component path is a dangling link" "$L" "cannot examine core/tee/b.c: "
+# (d) The component path is a symbolic link loop (ELOOP). Root cannot resolve a
+# loop either, so the case runs for every user.
+E="$TMP_ROOT/component-loop"
+mk_tree "$E"
+rm "$E/core/tee/b.c"
+ln -s b.c "$E/core/tee/b.c"
+stat_fault "component path is a symbolic link loop" "$E" "cannot examine core/tee/b.c: "
+# (e) The parent directory of a component is a regular file (ENOTDIR). Root
+# cannot descend through a file either, so the case runs for every user.
+N="$TMP_ROOT/component-parent-file"
+mk_tree "$N"
+rm -r "$N/core/tee"
+printf 'not a directory\n' >"$N/core/tee"
+stat_fault "component parent is a regular file" "$N" "cannot examine core/tee/b.c: "
 
 # 5. The committed table: well formed, and its identifiers are the CVEs the
 # OP-TEE line of architecture.md names (read here at run time).
