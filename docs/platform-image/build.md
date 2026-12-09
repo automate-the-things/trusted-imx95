@@ -293,6 +293,11 @@ and the default CMA pool's `alloc-ranges` moved above it. What it reserves and w
   no blob until the overlay is rebuilt on this tree.
 - `scripts/platform-image-build.sh` publishes `imx95-19x19-frdm-pro-trusted.dtb` with `Image` and
   `imx-boot.tagged`, and dies before bitbake runs when the effective `KERNEL_DEVICETREE` does not list it.
+  After bitbake it runs the device-tree gate, `scripts/platform-image-dt-check.sh`, on the deploy directory
+  (every `*.dtb` at its top, a second blob too) before it copies anything, and fails closed: a finding or no
+  `*.dtb` (exit 1) or an input the gate cannot read (exit 2) ends the build with the gate's
+  `SUMMARY platform-image-dt:` line, the output directory is left as it was and no `SHA256SUMS` is written.
+  No setting skips it; each of the two `--repro` builds is gated the same way.
   `scripts/platform-image-ram-bundle.py` copies the same file into the RAM bundle. The name keeps the prefix
   `imx95-19x19-frdm-pro` that `scripts/platform-image-repro-check.sh` compares.
 - With the case switch on (row 26, opt-in, off by default), the kernel append adds
