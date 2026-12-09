@@ -170,10 +170,11 @@ is_current() {
 }
 expect "sign: a new BI_OUT holds current, a relative link to a version directory v.*" is_current "$out"
 has_all() { local f; for f in "$@"; do [ -s "$f" ] || return 1; done; }
+# sums_ok <dir>: the SHA256SUMS in dir matches every file it lists.
+sums_ok() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null); }
 expect "sign: BI_OUT holds the image, the SRK table hash, inputs.txt, record.txt and SHA256SUMS" \
 	has_all "$out/boot-image.bin" "$out/srk-table-hash.txt" "$out/inputs.txt" "$out/record.txt" "$out/SHA256SUMS"
-# shellcheck disable=SC2016 # $1 expands in the inner shell
-expect "sign: SHA256SUMS holds every output" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$out"
+expect "sign: SHA256SUMS holds every output" sums_ok "$out"
 expect "sign: srk-table-hash.txt is the hash of the four public keys" [ "$(tr -d '[:space:]' <"$out/srk-table-hash.txt")" = "$srk_hash" ]
 n=0
 while read -r w _; do [ "$w" != input ] || n=$((n + 1)); done <"$out/record.txt"
@@ -434,8 +435,7 @@ sign "$TMP_ROOT/o41" PATH="$cpshim:$PATH" CP_REAL="$cp_real" -- "${real[@]}"
 check "publish: a copy failing part-way into an existing BI_OUT fails the run" nonzero \
 	"cannot write the outputs: nothing written to $TMP_ROOT/o41"
 expect "publish: a failure before the publish leaves the old set byte-identical" [ "$(snap "$TMP_ROOT/o41")" = "$old_set" ]
-# shellcheck disable=SC2016 # $1 expands in the inner shell
-expect "publish: a failed copy leaves the old SHA256SUMS whole and matching" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o41/current"
+expect "publish: a failed copy leaves the old SHA256SUMS whole and matching" sums_ok "$TMP_ROOT/o41/current"
 expect "publish: a failed copy into an existing BI_OUT leaves no staging directory" no_stage "$TMP_ROOT/o41"
 # the publish is one rename of the link: a mv shim records any per-file move
 mvshim=$TMP_ROOT/mvshim
@@ -454,8 +454,7 @@ expect "publish: the link target changed" [ "$(readlink "$TMP_ROOT/o41/current")
 expect "publish: the old version directory is gone after the rename" nothing_in "$TMP_ROOT/o41/$old_ver"
 expect "publish: the rest of BI_OUT is kept" [ "$(cat "$TMP_ROOT/o41/inputs/keep")" = keep ]
 expect "publish: the replaced image is the new one" [ "$(sha256sum <"$TMP_ROOT/o41/current/boot-image.bin")" != "$(sha256sum <"$TMP_ROOT/out/current/boot-image.bin")" ]
-# shellcheck disable=SC2016 # $1 expands in the inner shell
-expect "publish: the replaced SHA256SUMS matches the four outputs it lists" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o41/current"
+expect "publish: the replaced SHA256SUMS matches the four outputs it lists" sums_ok "$TMP_ROOT/o41/current"
 expect "publish: a run into an existing BI_OUT leaves no staging directory" no_stage "$TMP_ROOT/o41"
 rm -rf "$TMP_ROOT/o41"
 # an existing BI_OUT holding the flat set of the layout before current: the
@@ -493,8 +492,7 @@ expect "trap: current still names a version directory after the TERM" is_current
 expect "trap: current names the new version directory" [ "$(readlink "$TMP_ROOT/o43/current")" != "$old_ver" ]
 expect "trap: the published set holds all five files" has_all "$TMP_ROOT/o43/current/boot-image.bin" \
 	"$TMP_ROOT/o43/current/srk-table-hash.txt" "$TMP_ROOT/o43/current/inputs.txt" "$TMP_ROOT/o43/current/record.txt" "$TMP_ROOT/o43/current/SHA256SUMS"
-# shellcheck disable=SC2016 # $1 expands in the inner shell
-expect "trap: the published SHA256SUMS matches" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o43/current"
+expect "trap: the published SHA256SUMS matches" sums_ok "$TMP_ROOT/o43/current"
 expect "trap: a TERM after the publish leaves no staging directory" no_stage "$TMP_ROOT/o43"
 rm -rf "$TMP_ROOT/o43"
 # --- a failed removal of the old set fails the run; the new set stays published ---
@@ -509,8 +507,7 @@ else
 		"published $TMP_ROOT/o44/current, but cannot remove the old set $TMP_ROOT/o44/$old_ver"
 	expect "publish: the new set is published although the old one stays" is_current "$TMP_ROOT/o44/current"
 	expect "publish: current names the new version directory" [ "$(readlink "$TMP_ROOT/o44/current")" != "$old_ver" ]
-	# shellcheck disable=SC2016 # $1 expands in the inner shell
-	expect "publish: the new SHA256SUMS matches" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o44/current"
+	expect "publish: the new SHA256SUMS matches" sums_ok "$TMP_ROOT/o44/current"
 	chmod 755 "$TMP_ROOT/o44/$old_ver/ro"
 	rm -rf "$TMP_ROOT/o44"
 fi
@@ -524,8 +521,7 @@ sign "$TMP_ROOT/o45" -- "${real[@]}"
 check "publish: a flat set that cannot be removed fails the run" nonzero \
 	"published $TMP_ROOT/o45/current, but cannot remove the old flat set in $TMP_ROOT/o45"
 expect "publish: the new set is published although the flat set stays" is_current "$TMP_ROOT/o45/current"
-# shellcheck disable=SC2016 # $1 expands in the inner shell
-expect "publish: the new SHA256SUMS matches beside the flat set" sh -c 'cd "$1" && sha256sum -c SHA256SUMS >/dev/null' _ "$TMP_ROOT/o45/current"
+expect "publish: the new SHA256SUMS matches beside the flat set" sums_ok "$TMP_ROOT/o45/current"
 rm -rf "$TMP_ROOT/o45"
 
 # --- make boot-image ---

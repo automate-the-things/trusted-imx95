@@ -33,9 +33,12 @@ bi_stage= # what the EXIT trap removes unless it is the published set
 bi_ver=   # the new version directory
 bi_old=   # the version directory BI_OUT/current named before
 
-# bi_rename <from> <to>: one rename(2).
-# shellcheck disable=SC2154 # py is set by the caller
-bi_rename() { "$py" -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2"; }
+# bi_rename <from> <to>: one rename(2) by the caller's interpreter py; a
+# caller that has not set py fails here, before anything moves.
+bi_rename() {
+	py=${py:?bi-out-publish.sh: py is not set}
+	"$py" -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2"
+}
 
 # bi_out_cleanup: the EXIT trap's part. It removes the staging directory unless
 # that is the published set, and decides by what the file system holds, not by
