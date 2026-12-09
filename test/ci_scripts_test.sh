@@ -809,10 +809,14 @@ mkdir -p "$TMP_ROOT/tcsrc/sub"
 echo x >"$TMP_ROOT/tcsrc/sub/file"
 run env -u GITHUB_EVENT_NAME PATH="$bbtar:$tstub:$PATH" IN_IMAGE_NETWORK=bridge CI_CACHE=off IN_IMAGE_CPUS=1 IN_IMAGE_MEMORY=1g \
 	GOPRIVATE=example.invalid GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://u:fake@example.invalid/.insteadOf GIT_CONFIG_VALUE_0=https://example.invalid/ \
+	TRIVY_DB_REPOSITORY=mirror.example.invalid/trivy-db TRIVY_JAVA_DB_REPOSITORY=mirror.example.invalid/trivy-java-db TRIVY_INSECURE=true \
 	GITHUB_TOKEN=fake EXAMPLE_TOKEN=fake "$ROOT/scripts/in-toolchain-image.sh" img:test true
 cd "$here" || exit 1
 check "in-toolchain-image: a bridge run with the forge credentials set succeeds" 0
 expect "in-toolchain-image: a bridge run passes GOPRIVATE in" grep -qxF GOPRIVATE "$TC_LOG"
+for v in TRIVY_DB_REPOSITORY TRIVY_JAVA_DB_REPOSITORY TRIVY_INSECURE; do
+	expect "in-toolchain-image: a bridge run passes $v in (template v6)" grep -qxF "$v" "$TC_LOG"
+done
 if grep -qE 'GIT_CONFIG|TOKEN|fake' "$TC_LOG"; then fail "in-toolchain-image: no GIT_CONFIG_* or token variable reaches the container" "$(grep -E 'GIT_CONFIG|TOKEN|fake' "$TC_LOG")"; else pass "in-toolchain-image: no GIT_CONFIG_* or token variable reaches the container"; fi
 expect "in-toolchain-image: with a BusyBox-style tar, every entry in the tree's stream is owned by uid:gid 10001 and names no user" \
 	python3 -c '

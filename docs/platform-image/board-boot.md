@@ -1,6 +1,7 @@
 # Booting the platform image on a board
 
-This document holds, for now, only the check of a captured boot: how the image
+This document holds, for now, the check of a captured boot and the on-target
+check of a running image: how the image
 reaches a board, the boot medium and the board steps are added by later slices
 of row #204 (slices 10 to 12 of [the row's plan](../plans/204.md)).
 
@@ -123,3 +124,52 @@ of `Image`, the device tree and `initramfs.cpio` to load addresses), and
 `booti` starts it. No `saveenv` is run, and no writing script (`emmc`,
 `emmc_all`, `sd`, `sd_all`) is used. B2 waits on owner question 4 of the row's
 plan, and it is not run before the `spl` script is confirmed against the source.
+
+## The on-target check
+
+`make platform-image-target-check PI_TARGET_HOST=<ssh destination>` runs
+`scripts/platform-image-target-check.sh` over ssh, as root, against a board
+that already runs the image. The production image runs no ssh server, so the
+check needs an image that does. It boots, builds, flashes and reboots nothing,
+it is not in CI and it has no default host. It fails closed: a missing or
+unreadable ssh answer is a `FAIL`, never a skip. Exit 0 is a pass, 1 a fail,
+2 a usage error; the last line is `SUMMARY platform-image-target-check:
+PASS|FAIL`.
+
+Without options it checks:
+
+1. `/` is the partition labelled `root`, mounted read-only.
+2. The writable mounts backed by a block device are exactly `/var/lib/xkms`
+   (label `xkms-state`) and `/data` (GPT name `tee-data`). A `/boot` mount
+   must be the vfat partition labelled `boot`, mounted read-only: the wks
+   gives that partition `--fsoptions ro`, which wic writes only as its fstab
+   options. A writable `/boot`, or another partition mounted there, is a
+   `FAIL` naming `/boot`.
+3. `xkmsd.service` is as `SYSTEMD_AUTO_ENABLE` in the xkmsd recipe says: with
+   `disable` it is installed, not enabled and not active; with `enable` the
+   check runs `scripts/platform-image-xkmsd-target-check.sh` against the same
+   host and takes its result.
+
+`ARGS=--bounded-restart` needs the unit disabled. It starts `xkmsd.service`
+once and passes when the unit ends in the `failed` state by its start limit
+within the unit's `StartLimitIntervalSec`, then resets the failed state.
+Before that start it reads, over ssh, the configuration file named by the
+`--config` path in the unit's `ExecStart`. It starts nothing, and prints a
+`FAIL`, when that file sets key custody (`default_backend`, `backends`, `ca`
+or a `keystore` key), when any top-level line is other than a bare `key:`
+(unquoted, no space before the colon, no value) naming a key the shipped
+`xkmsd.yaml` writes, which refuses a quoted key, a flow mapping, a second
+document, an anchor, alias or merge key and a tab-indented line, with the
+line number, when it cannot be read, or when the unit's `ExecStart`
+or environment could supply another configuration: repeated starts against a
+key-store backend may consume one-time-programmable counters.
+
+`ARGS="--persist write"`, then a reboot by the operator, then
+`ARGS="--persist verify"` checks that a marker under `/var/lib/xkms` survives
+the reboot and one in `/tmp` does not. Each marker has a random name made on
+the host and is created exclusively. An existing entry of any kind at that
+name, such as a symlink to a device or a FIFO, is refused before the create,
+left in place and never written through; the `FAIL` says so. A create that
+fails is reported as such. Cleanup removes only the markers the check itself
+created. `verify` reads back the `/var/lib/xkms` marker only when it is a
+regular file, and removes both markers.
