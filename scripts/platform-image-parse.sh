@@ -114,6 +114,16 @@ if [ "$effective_nv" != "$ftpm_nv" ]; then
 	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$ftpm_nv' in $ftpm_nv_src (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv'; make them equal"
 fi
 echo "platform-image-parse: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
+# The fTPM endorsement key the image creates on first boot: its persistent handle
+# and algorithm are defaults (??=) of
+# platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb, so a conf file
+# or the environment could change them unseen. The values bitbake uses must be the
+# documented pair (docs/ftpm/README.md, "EK lifecycle"); an empty one fails too.
+ek_env=$(bitbake -e trusted-imx95-ftpm-ek) ||
+	die "bitbake -e trusted-imx95-ftpm-ek failed (an empty TRUSTED_IMX95_FTPM_EK_HANDLE or TRUSTED_IMX95_FTPM_EK_ALG makes the recipe skip itself)"
+must_equal trusted-imx95-ftpm-ek TRUSTED_IMX95_FTPM_EK_HANDLE "$(bbval "$ek_env" TRUSTED_IMX95_FTPM_EK_HANDLE)" 0x81010001 "the documented EK handle is"
+must_equal trusted-imx95-ftpm-ek TRUSTED_IMX95_FTPM_EK_ALG "$(bbval "$ek_env" TRUSTED_IMX95_FTPM_EK_ALG)" rsa2048 "the documented EK algorithm is"
+echo "platform-image-parse: fTPM EK handle 0x81010001, algorithm rsa2048 (trusted-imx95-ftpm-ek)"
 for t in $targets; do
 	# The debug image skips itself under rpmb (bb.parse.SkipRecipe): the production
 	# image is the one that parses, and bitbake has no datastore for the other.
