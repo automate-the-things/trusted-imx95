@@ -54,12 +54,12 @@ every recommendation of the board-row plans accepted as written): yes, only afte
 with a probe built outside the image; it writes nothing to the eMMC and leaves nothing after a reboot. If B3 is not
 approved, B4 is not run. Without the files the check reports `SKIP`.
 
-**B5.** Whether the enclave acknowledges both flags for one update (RM00284 Rev. 4.5 §2.4.2). It is never run here. Owner question Q4 of the
-[plan](../plans/380.md#owner-questions) asked whether the counter split may be configured, or a strict key store be
-created, on the development board; both are permanent (counter fuses; RM00284 Rev. 4.5 §3.24). Its recommended
-answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as
-written): no. They stay with `oem-key-provisioning` at the provisioning station. B5 waits for a board the owner
-assigns for it.
+**B5.** Whether the enclave acknowledges both flags for one update (RM00284 Rev. 4.5 §2.4.2). It is never run here.
+Owner question Q4 of the [plan](../plans/380.md#owner-questions) asked whether the counter split may be configured,
+or a strict key store be created, on the development board; both are permanent (counter fuses; RM00284 Rev. 4.5
+§3.24). Its recommended answer is accepted (owner decision 1873, queue item 456: every recommendation of the
+board-row plans accepted as written): no. They stay with `oem-key-provisioning` at the provisioning station. B5 waits
+for a board the owner assigns for it.
 
 ## The check
 
