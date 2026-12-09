@@ -56,7 +56,11 @@ Install build/xkms/<commit>/xkmsd on the board:
      without a usable name is refused, the passphrase unsent); once it answers
      "sealed":false every request (the status re-check, /ui/) checks against
      the board's CA bundle, /var/lib/xkms/storage/unified-tls/ca-bundle.pem.
-     Without the CA bundle nothing is sent and the deploy rolls back
+     On freshly initialised data (after xkmsd init) the CA bundle appears
+     only after the first unseal: the sealed window pins the bootstrap
+     certificate, the unseal waits for the CA bundle, and a sealed barrier
+     without it is reported with /ui/ left unchecked. With neither file
+     nothing is sent and the deploy rolls back
   6. on any failure restore the backup, restart, and exit nonzero
 The newest 5 backups are kept. xkmsd has no config validate mode: the config
 is checked by the start itself, and a bad one fails step 5.
@@ -560,27 +564,31 @@ r_sealed() { # r_sealed <addr>: prints "false", or "true <CA file that verified 
 }
 
 r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
-	local pp a i s code rc
+	local pp a i s code rc why=""
 	IFS= read -r pp || [ -n "$pp" ] || { echo "unseal: failed (no passphrase on stdin)"; return 1; }
 	r_init
-	# fail closed: the passphrase goes only to a server its certificate proves
-	[ -s "$TLSCA" ] || {
+	# fail closed: the passphrase goes only to a server its certificate
+	# proves, the CA bundle or, while sealed, the pinned bootstrap
+	# certificate (r_sealed). Freshly initialised data has no CA bundle
+	# until the first unseal: the bootstrap pin is then the only anchor.
+	[ -s "$TLSCA" ] || [ -s "$BOOTCA" ] || {
 		pp=""
-		echo "unseal: failed (no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent)"
+		echo "unseal: failed (no bootstrap certificate at /var/lib/xkms/storage/unified-tls/cert.pem and no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent)"
 		return 1
 	}
+	[ -s "$TLSCA" ] || why="no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; "
 	a=$(r_addr) || { echo "unseal: failed (no listener address for $UNIT)"; return 1; }
 	i=0
 	while [ "$i" -lt "$WAIT" ]; do
 		s=$(r_sealed "$a") && break
-		[ $? = 2 ] && { pp=""; echo "unseal: failed ($s; the passphrase was not sent)"; return 1; }
+		[ $? = 2 ] && { pp=""; echo "unseal: failed ($s; ${why}the passphrase was not sent)"; return 1; }
 		i=$((i + 1))
 		sleep 1
 	done
 	case ${s:-} in
 	false) echo "unseal: barrier already unsealed"; return 0 ;;
 	"true "?*) ;;
-	*) echo "unseal: failed (no barrier status from https://$a after ${WAIT}s)"; return 1 ;;
+	*) pp=""; echo "unseal: failed (no barrier status from https://$a after ${WAIT}s; ${why}the passphrase was not sent)"; return 1 ;;
 	esac
 	# go-xkms takes {"secret":"<base64 of the passphrase>"} from the admin
 	# client. printf is a builtin: the passphrase and the body reach base64
@@ -598,17 +606,24 @@ r_unseal() { # r_unseal: the passphrase is the next line of this session's stdin
 		i=$((i + 1))
 		sleep 1
 	done
+	# the "sealed":false is only taken through the CA bundle, which freshly
+	# initialised data gains at the first unseal
+	[ -s "$TLSCA" ] || { echo "unseal: failed (no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem ${WAIT}s after the unseal)"; return 1; }
 	echo "unseal: failed (barrier still sealed ${WAIT}s after the unseal)"
 	return 1
 }
 
 r_barrier() { # r_barrier <1 when unsealed by this run|0>: the barrier part of r_probe; sets the caller's a and s
+	local why=""
 	r_init
-	[ -s "$TLSCA" ] || { echo "health: no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem to check the server against"; return 1; }
+	# the CA bundle, or the bootstrap certificate the sealed window pins:
+	# freshly initialised data has no CA bundle until the first unseal
+	[ -s "$TLSCA" ] || [ -s "$BOOTCA" ] || { echo "health: no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem and no bootstrap certificate at /var/lib/xkms/storage/unified-tls/cert.pem to check the server against"; return 1; }
+	[ -s "$TLSCA" ] || why=" (no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem)"
 	a=$(r_addr) || { echo "health: no listener address for $UNIT"; return 1; }
 	s=$(r_sealed "$a") || {
-		[ $? = 2 ] && { echo "health: $s"; return 1; }
-		echo "health: no barrier status from https://$a/v1/barrier/status"
+		[ $? = 2 ] && { echo "health: $s$why"; return 1; }
+		echo "health: no barrier status from https://$a/v1/barrier/status$why"
 		return 1
 	}
 	if [ "$s" != false ]; then
@@ -627,6 +642,12 @@ r_unseal_only() { # r_unseal_only: r_unseal (the passphrase is the next stdin li
 r_probe() { # r_probe <1 when unsealed by this deploy|0>: barrier status and /ui/
 	local a s out code rc ca
 	r_barrier "$1" || return 1
+	# freshly initialised data, still sealed: no CA bundle yet, so /ui/ waits
+	# for the first unseal
+	[ "$s" = false ] || [ -s "$TLSCA" ] || {
+		echo "health: /ui/ not checked: no board CA bundle until the first unseal"
+		return 0
+	}
 	# a transfer curl did not finish is a failed check, whatever arrived
 	# first. A sealed daemon still serves its bootstrap certificate, so the UI
 	# check pins the one the status was verified against; once unsealed it is
@@ -832,7 +853,7 @@ if [ "$dry" = 1 ]; then
 		fi
 		echo "plan: UI: GET https://<listener address>/ui/ must answer 200 with a <title>, else roll back"
 		echo "plan: REST listener: port ${XKMS_PORT:-8443} (XKMS_PORT), never the gRPC one"
-		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem and reach the listener by the name it holds (curl --resolve), once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem; without the CA bundle nothing is sent and the deploy rolls back"
+		echo "plan: TLS: the server is always checked; while sealed the requests pin the bootstrap certificate /var/lib/xkms/storage/unified-tls/cert.pem and reach the listener by the name it holds (curl --resolve), once unsealed they check /var/lib/xkms/storage/unified-tls/ca-bundle.pem (freshly initialised data gains it at the first unseal); with neither file nothing is sent and the deploy rolls back"
 		echo "plan: on failure restore /var/backups/xkms/$stamp and restart; keep the newest $keep backups"
 	fi
 	exit 0
