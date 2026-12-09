@@ -721,8 +721,9 @@ docker-build-toolchain: ## Build the toolchain image when the daemon lacks its t
 			printf '%s\n' "$$v" > "$(TOOLCHAIN_ID_FILE)"; \
 		else \
 			echo "docker-build-toolchain: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(TOOLCHAIN_IMAGE) from source: no verified pull"; \
-			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) .; \
-			$(LEAK_CHECK) "$$(cat "$(TOOLCHAIN_ID_FILE)")"; \
+			docker build --no-cache --iidfile "$(TOOLCHAIN_ID_FILE)" --target toolchain --label "$(TOOLCHAIN_REAP_LABEL)" -t $(TOOLCHAIN_IMAGE) -f $(DOCKERFILE) . && \
+			id=$$($(call READ_ID,$(TOOLCHAIN_ID_FILE))) && \
+			$(LEAK_CHECK) "$$id"; \
 		fi; \
 	else \
 		docker image inspect $(TOOLCHAIN_IMAGE) >/dev/null 2>&1 || { \
@@ -736,8 +737,9 @@ docker-build: docker-build-toolchain ## Build both images, each only when the da
 		rm -f "$(IT_ID_FILE)"; \
 		echo "docker-build: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(IT_IMAGE) from source"; \
 		docker build --no-cache --iidfile "$(IT_ID_FILE)" --target integration --label "$(IT_REAP_LABEL)" \
-			--build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" -t $(IT_IMAGE) -f $(DOCKERFILE) .; \
-		$(LEAK_CHECK) "$$(cat "$(IT_ID_FILE)")"; \
+			--build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" -t $(IT_IMAGE) -f $(DOCKERFILE) . && \
+		id=$$($(call READ_ID,$(IT_ID_FILE))) && \
+		$(LEAK_CHECK) "$$id"; \
 	else \
 		docker image inspect $(IT_IMAGE) >/dev/null 2>&1 || { \
 			docker build --target integration --label "$(IT_REAP_LABEL)" --build-arg "APK_INDEX_SUM=$(APK_INDEX_SUM)" \
@@ -782,8 +784,9 @@ docker-build-sw: ## Build the secure-world image (a trusted CI run: always from 
 		rm -f "$(SW_ID_FILE)"; \
 		echo "docker-build-sw: a trusted run ($(GITHUB_EVENT_NAME)) rebuilds $(SW_IMAGE) from source"; \
 		docker build --no-cache --iidfile "$(SW_ID_FILE)" --target secure-world --label "$(SW_REAP_LABEL)" \
-			$(SW_APT_SECRET) -t $(SW_IMAGE) -f $(DOCKERFILE) .; \
-		$(LEAK_CHECK) "$$(cat "$(SW_ID_FILE)")"; \
+			$(SW_APT_SECRET) -t $(SW_IMAGE) -f $(DOCKERFILE) . && \
+		id=$$($(call READ_ID,$(SW_ID_FILE))) && \
+		$(LEAK_CHECK) "$$id"; \
 	else \
 		docker image inspect $(SW_IMAGE) >/dev/null 2>&1 || { \
 			docker build --target secure-world --label "$(SW_REAP_LABEL)" $(SW_APT_SECRET) \

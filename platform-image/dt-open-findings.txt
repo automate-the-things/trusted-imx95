@@ -1,9 +1,11 @@
 # Named open findings of the device-tree gate (scripts/platform-image-dt-check.sh,
 # plan 377 slice 7b). One line per finding: the node path of
 # one PCI function, as the deployed blob names it, then whitespace, then the
-# reason. scripts/dma-posture-check.py --open-function prints that function's own
-# dt-master lines as "INFO open" in place of FAIL; every other finding, and a
-# second uncovered function, still fails. A path that names no node in a blob
+# reason. scripts/dma-posture-check.py --open-function prints only the fault that
+# the function's requester ID is in no iommu-map entry as "INFO open" in place of
+# FAIL; every other fault of that function (no iommu-map on its host, no reg, a
+# map entry to no node or to a disabled SMMU), every other finding, and a second
+# uncovered function still fail. A path that names no node in a blob
 # fails the gate. Lines starting with # and blank lines are ignored.
 #
 # rcec@1,0 under netc_bus0 (pcie@4ca00000): the root complex event collector whose
