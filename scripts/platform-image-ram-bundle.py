@@ -5,10 +5,10 @@ Usage: platform-image-ram-bundle.py --out DIR --bundle DIR [--image NAME]
 
 Reads the output directory of `make platform-image` (OUT) and writes into BUNDLE:
 
-  Image                       the published kernel, copied by content
-  imx95-19x19-frdm-pro.dtb    the published device tree, copied by content
-  initramfs.cpio              the image's rootfs archive as a newc cpio archive
-  SHA256SUMS                  the three files above
+  Image                             the published kernel, copied by content
+  imx95-19x19-frdm-pro-trusted.dtb  the published device tree, copied by content
+  initramfs.cpio                    the image's rootfs archive as a newc cpio archive
+  SHA256SUMS                        the three files above
 
 Before it writes anything it checks OUT/SHA256SUMS: every file listed there must
 match its hash, and the kernel, the device tree and the chosen rootfs archive must
@@ -40,7 +40,7 @@ import sys
 import tarfile
 import tempfile
 
-BOOT_FILES = ("Image", "imx95-19x19-frdm-pro.dtb")
+BOOT_FILES = ("Image", "imx95-19x19-frdm-pro-trusted.dtb")
 INITRAMFS = "initramfs.cpio"
 ARCHIVE_SUFFIXES = (".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")
 COMPRESSION = {".gz": "r:gz", ".bz2": "r:bz2", ".xz": "r:xz"}

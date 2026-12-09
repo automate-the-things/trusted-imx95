@@ -44,7 +44,7 @@ is_image() {
 # The machine's boot files, published under these undated names: the boot
 # container the wks writes (and the layout check measures), the kernel and the
 # board's device tree. A deploy directory that lacks one fails the build.
-BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro.dtb"
+BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb"
 
 check=0
 repro=0
@@ -303,8 +303,28 @@ export effective_who=platform-image-build
 effective_distro=
 # shellcheck disable=SC1091
 . "$root/scripts/platform-image-effective.sh"
+# BOOT_FILES names its dtb as a literal while the machine comes from the lock:
+# each target's effective KERNEL_DEVICETREE (from the same `bitbake -e` of the
+# image, whose boot files come from it) must list that dtb by basename, so a
+# machine change fails here, before bitbake builds or anything is published.
+boot_dtb=
+for f in $BOOT_FILES; do
+	case $f in *.dtb)
+		[ -z "$boot_dtb" ] || die "BOOT_FILES names more than one dtb ($BOOT_FILES)"
+		boot_dtb=$f
+		;;
+	esac
+done
+[ -n "$boot_dtb" ] || die "BOOT_FILES names no dtb ($BOOT_FILES)"
 for t in $targets; do
 	effective_check "$t" "$machine" "$distro" "$want_init"
+	dtb_found=
+	set -f
+	for f in $effective_kernel_devicetree; do
+		[ "${f##*/}" != "$boot_dtb" ] || dtb_found=1
+	done
+	set +f
+	[ -n "$dtb_found" ] || die "$boot_dtb is not in the effective KERNEL_DEVICETREE of $machine ($effective_kernel_devicetree)"
 done
 distro=$effective_distro
 

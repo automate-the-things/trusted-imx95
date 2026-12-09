@@ -265,6 +265,46 @@ check "without --log the compile-line check is skipped and said so" 0 \
 run chk --mode 0 --log "$T/notthere.log"
 check "missing log: exit 2" 2 "notthere.log"
 
+# A compile line that shlex cannot split must not escape both log checks.
+printf '%s\n' "$cc -DMONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" \
+	"$cc -DMONITOR -DMONITOR_MODE=0 '-DNAME=\"x -c sm/lmm/lmm.c -o build/cfg/lmm.o" >"$T/unparsable.log"
+run chk --mode 0 --log "$T/unparsable.log"
+check "a compile line that does not parse (unbalanced quote): exit 2 naming the line" 2 \
+	"unparsable.log: line 2: compiler command line does not parse"
+no_pass "a compile line that does not parse: no PASS"
+# The same with -c or -o after a tab or at a line edge: still a compile line.
+tab=$'\t'
+unparsable_cases=(
+	"tab|$cc -DMONITOR -DMONITOR_MODE=0 '-DNAME=\\\"x${tab}-c sm/lmm/lmm.c${tab}-o build/cfg/lmm.o"
+	"o-first|-o build/cfg/lmm.o $cc -DMONITOR -DMONITOR_MODE=0 '-DNAME=\\\"x -c sm/lmm/lmm.c"
+	"c-last|$cc -DMONITOR -DMONITOR_MODE=0 '-DNAME=\\\"x -o build/cfg/lmm.o sm/lmm/lmm.c -c"
+)
+for case in "${unparsable_cases[@]}"; do
+	name=${case%%|*}
+	printf '%s\n' "$cc -DMONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" \
+		"${case#*|}" >"$T/unparsable-$name.log"
+	run chk --mode 0 --log "$T/unparsable-$name.log"
+	check "a compile line that does not parse ($name): exit 2 naming the line" 2 \
+		"unparsable-$name.log: line 2: compiler command line does not parse"
+	no_pass "a compile line that does not parse ($name): no PASS"
+done
+# The separate-word define form (-D NAME) counts as -DNAME does.
+printf '%s\n' "$cc -D MONITOR -DMONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" >"$T/define-split.log"
+run chk --mode 0 --log "$T/define-split.log"
+check "mode 0, a log compiling with -D MONITOR (two words): FAIL naming it" 1 \
+	"FAIL compile-lines: monitor defines or objects compiled: -DMONITOR (mode 0 carries none)" \
+	"SUMMARY sm-monitor: FAIL"
+printf '%s\n' "$cc -D MONITOR_MODE=2 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" >"$T/mode-split2.log"
+run chk --lock "$T/lock0" --log "$T/mode-split2.log"
+check "mode-0 lock, a log with -D MONITOR_MODE=2 (two words): FAIL compile-mode" 1 \
+	"FAIL compile-mode: mode 0 but compiler command lines differ: 1 with -DMONITOR_MODE=2" \
+	"SUMMARY sm-monitor: FAIL"
+printf '%s\n' "$cc -D MONITOR_MODE=0 -O3 -c sm/boot/sm.c -o build/cfg/sm.o" >"$T/mode-split0.log"
+run chk --lock "$T/lock0" --log "$T/mode-split0.log"
+check "mode-0 lock, a log with -D MONITOR_MODE=0 (two words): PASS" 0 \
+	"PASS compile-mode: every one of 1 compiler command lines has -DMONITOR_MODE=0" \
+	"SUMMARY sm-monitor: PASS"
+
 run chk --mode 2
 check "no input: exit 2" 2 "give --tree DIR"
 

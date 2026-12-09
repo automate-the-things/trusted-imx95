@@ -25,6 +25,8 @@ effective_check() {
 	benv=$(bitbake -e "$t")
 	effective_machine=$(bbval "$benv" MACHINE)
 	effective_distro=$(bbval "$benv" DISTRO)
+	# shellcheck disable=SC2034 # read by platform-image-build.sh (the dtb check)
+	effective_kernel_devicetree=$(bbval "$benv" KERNEL_DEVICETREE)
 	must_equal "$t" MACHINE "$effective_machine" "$2" "the lock pins"
 	must_equal "$t" DISTRO "$effective_distro" "$3" "local.conf.template sets"
 	must_equal "$t" INIT_MANAGER "$(bbval "$benv" INIT_MANAGER)" "$4" "the distro sets"

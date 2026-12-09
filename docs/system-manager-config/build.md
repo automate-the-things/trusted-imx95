@@ -2,8 +2,8 @@
 
 Row: `system-manager-config` ([SPEC.md](../SPEC.md)). Issues #133, #13.
 
-NXP's System Manager (SM), the Cortex-M33 firmware, stays NXP's code. This repository pins it, builds it, and will
-own its board configuration. Nothing here is flashed or signed: the image is a build output only.
+NXP's System Manager (SM), the Cortex-M33 firmware, stays NXP's code. This repository pins it, builds it, and owns
+its board configuration through four reviewed patches (sections 6 to 7d). Nothing here is flashed or signed: the image is a build output only.
 
 ## 1. The command and the pins
 
@@ -12,9 +12,9 @@ make system-manager                          # = scripts/sm-build.sh system-mana
 make docker-run CMD='make system-manager'    # the same, in the devcontainer image (see section 8)
 ```
 
-The pins are in [`system-manager/sm.lock`](../../system-manager/sm.lock). They are **provisional**: they follow
-NXP's BSP release `imx-6.18.37-2.1.0`, the platform image's baseline
-([platform-image/build.md](../platform-image/build.md)); the BSP baseline is the owner's and is not chosen yet (#14).
+The pins are in [`system-manager/sm.lock`](../../system-manager/sm.lock). They follow NXP's BSP release
+`imx-6.18.37-2.1.0`, the platform image's baseline ([platform-image/build.md](../platform-image/build.md)), which the
+System Manager keeps by owner decision 1873, queue item 456 (Q6 of [docs/plans/379.md](../plans/379.md)).
 
 | Pin | Value | Where it was read |
 |---|---|---|
@@ -77,21 +77,23 @@ checked.
 ## 3. Where the configuration lives
 
 - The source of truth is NXP's `configs/other/mx95frdm-pro.cfg` at the pinned commit, the base: the
-  lock pins its SHA-256 and the build fails if it differs. This repository holds no copy; its delta is the patch
-  of section 6 (proposed, pending the owner, #13).
+  lock pins its SHA-256 and the build fails if it differs. This repository holds no copy; its delta is the four patches
+  of sections 6 to 7d, the accepted configuration, plan 379's recommended answer (owner decision 1873, queue item 456; Q1 of
+  [docs/plans/379.md](../plans/379.md); [architecture.md](architecture.md), the four delta sections).
 - `make cfg` turns it into the C headers in `configs/mx95frdm-pro/` of the build tree; they are build output,
   regenerated on every build, never carried.
 - The file names the 19x19 EVK board port (`board=mcimx95evk`); its header comment still says "MX95 EVK".
 
-## 4. How this repository will carry its own changes
+## 4. How this repository carries its own changes
 
-No change is made yet. When one is needed:
+Each change is a patch, as patches 0001 to 0004 are (sections 6 to 7d):
 
-1. Add `system-manager/mx95frdm-pro.cfg.patch`, a unified diff against the pinned upstream file, reviewed as a
-   diff in the pull request that adds it. The upstream file stays the base, so the reviewed change is the whole
+1. A patch under `system-manager/patches/`, applied in name order, is a unified diff against the pinned upstream
+   file, reviewed as a diff in the pull request that adds it. The upstream file stays the base, so the reviewed change is the whole
    change, and a new NXP release is a rebase of the patch.
-2. The lock gains the patch's SHA-256; the script applies it after the upstream SHA-256 check, before `make cfg`,
-   and writes both digests to the manifest.
+2. The lock carries the patches' digest and the patched file's; the script applies them after the upstream SHA-256
+   check, before `make cfg`, and writes both digests to the manifest. The image's bbappend carries a byte-identical
+   copy of each patch ([recipe-pins.md](recipe-pins.md), "Image delta").
 3. If the change grows past a patch, the alternative applies:
    a new `.cfg` under a new name in `configs/`, beside NXP's unmodified file. Either way imx-sm itself is not
    forked.
@@ -101,7 +103,8 @@ No change is made yet. When one is needed:
 ## 5. The Cortex-M7 resources against the configuration's sections
 
 The pinned `mx95frdm-pro.cfg` was read for the resources the Cortex-M7 firmware uses. The M7 is LM1 (`name="M7"`, SCMI agent 0);
-"the M7's section" below is that LM's block. A **finding** is a change this repository would need; none is made.
+"the M7's section" below is that LM's block. A **finding** is a change this repository needs; this table is the pinned file before the
+patches, and sections 6 to 7d make the changes.
 
 | Resource | Section of the `.cfg` | State at the pinned commit |
 |---|---|---|
@@ -130,8 +133,9 @@ the M7 fault reactions; a `PERF_M7` grant is not among them (row above; provisio
 
 ## 6. This repository's delta: the M7 fault reactions fail closed
 
-**Proposed, pending owner approval (#13).** The choice between `sys_reset` and `sys_shutdown` is the owner's and is not decided; the patch
-takes `sys_reset` (`sys_shutdown` if a restart loop is a concern). **Nothing was flashed, signed
+**Accepted: plan 379's recommended answer (owner decision 1873, queue item 456)** (Q1 and Q3 of [docs/plans/379.md](../plans/379.md)): the M7 faults take
+`sys_reset`. Requirement, acceptance criteria and revert: [architecture.md, "M7 fault delta (patch
+0001)"](architecture.md#m7-fault-delta-patch-0001). **Nothing was flashed, signed
 or run on a board.**
 
 The delta is [`system-manager/patches/0001-m7-faults-fail-closed.patch`](../../system-manager/patches/0001-m7-faults-fail-closed.patch),
@@ -163,8 +167,7 @@ output only.
 
 ## 7. This repository's second delta: the M7 LM's test-only grants dropped
 
-**Proposed, provisional, pending owner approval (#13).** Whether the dev/production split of System Manager images
-exists is not decided, so this delta may belong to a production image only. **Nothing was flashed, signed or run on
+**Accepted: plan 379's recommended answer (owner decision 1873, queue item 456)** (Q1 of [docs/plans/379.md](../plans/379.md)). **Nothing was flashed, signed or run on
 a board.**
 
 The delta is [`system-manager/patches/0002-m7-no-test-grants.patch`](../../system-manager/patches/0002-m7-no-test-grants.patch),
@@ -209,7 +212,7 @@ it is not signed and not yet booted.
 
 ## 7a. The M7 LM's grants are an allowlist
 
-**Proposed, pending owner approval (#13).** This is the "minimal grants" half of the row: the M7 gets what it needs
+**Accepted: plan 379's recommended answer (owner decision 1873, queue item 456)** (Q1 of [docs/plans/379.md](../plans/379.md)). This is the "minimal grants" half of the row: the M7 gets what it needs
 and nothing else. [`scripts/sm-grants-check.sh`](../../scripts/sm-grants-check.sh) `<patched cfg> <allowlist>` extracts every
 grant line of the M7 LM block (comments and blanks dropped, backslash continuations joined, whitespace collapsed,
 sorted) and fails on a line the list lacks (`grants: UNLISTED`) and on a listed line the file lacks (`grants: STALE`).
@@ -226,7 +229,9 @@ check offline, and a fake build whose patched file widens the M7 block.
 
 ## 7b. This repository's third delta: no DDR grant over the secure window
 
-**Proposed, provisional, pending owner approval (#13). Nothing was flashed, signed or run on a board.**
+**Accepted: plan 379's recommended answer (owner decision 1873, queue item 456)** (Q1 and Q7 of [docs/plans/379.md](../plans/379.md); requirement,
+acceptance criteria and revert: [architecture.md](architecture.md#secure-window-delta-patch-0003)). **Nothing was
+flashed, signed or run on a board.**
 
 `scripts/sm-build.sh` refuses a build when any DDR grant other than the `AP-S` agent's overlaps the A55 secure window
 `0x8A000000` to `0x8DFFFFFF` (`scripts/sm-grants-check.sh --secure-window`; the window is pinned in
@@ -264,8 +269,8 @@ as a fixture that must fail. It also checks that 0003 turns them into a passing 
 If ELE reads TF-A (`0x8A200000`) or OP-TEE (`0x8C000000`) in DDR to check their hashes, the boot fails with 0003.
 The same is true if V2X firmware uses `0x8B000000` to `0x8BFFFFFF`. Neither is settled by the imx-sm source. The
 first boot of an image with 0003 must be watched on the console. Revert: drop 0003 and restore the two `sm.lock`
-digests; then the secure-window check fails again, by design, until the owner rules on ELE and V2X access to the window is
-decided.
+digests; then the secure-window check fails again, by design. If the first boot fails with 0003, ELE and V2X get
+only the ranges it shows they read, never the whole window (the owner's answer to Q7); until then 0003 stays.
 
 ## 7c. The M7's SCMI permissions are a checked manifest
 
@@ -291,8 +296,9 @@ The `lmm 2` line is a literal in the record; `fusa -` and `system -` are scalar 
 
 ## 7d. This repository's fourth delta: the NoC faults reset the system
 
-**Proposed, provisional, pending owner approval (#13) and owner question 272. Nothing was flashed, signed or run on a
-board.**
+**Accepted: plan 379's recommended answer (owner decision 1873, queue item 456)** (Q1 and Q3 of [docs/plans/379.md](../plans/379.md); requirement,
+acceptance criteria and revert: [architecture.md](architecture.md#noc-fault-delta-patch-0004)). **Nothing was
+flashed, signed or run on a board.**
 
 Requirement: [architecture.md, "Fault reactions"](architecture.md#fault-reactions): the Main, Mega and Central NoC
 faults react with a system reset, written out in the configuration, never inferred from a missing entry. The pinned
@@ -347,5 +353,5 @@ stops the build.
 - Host tools the script needs: git, curl, tar, xz, make, perl and coreutils. imx-sm's README also names `gcc`,
   `g++-multilib` and `srecord`; the build container had `gcc`, and whether the build uses any of the three was not
   checked.
-- The BSP release and the boot container target stay open. The product monitor mode is `M=0` (the owner's answer to
+- The boot container target stays open; the BSP release is the pinned one (Q6, above). The product monitor mode is `M=0` (the owner's answer to
   Q2 of [docs/plans/379.md](../plans/379.md)); an `M=2` image is a development image.

@@ -42,8 +42,10 @@ SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 # gpioget, which the collector runs to read the case-open line, is in the
 # tools package of meta-oe's libgpiod recipe.
 # MISSING: the packages of dmesg and dmsetup on the image are not confirmed
-# by a build; the collector records either as not collected when it is
-# missing, and the detector reads that input as absent.
+# by a build. A missing or failing dmesg is a collector fault: the collector
+# exits 1 and the unit fails with no record. No dmsetup on PATH, no gpioget,
+# or gpioget's answer for an unknown line is recorded as not available, and
+# the detector reads that input as absent.
 RDEPENDS:${PN} = "libgpiod-tools"
 
 # The translation units are the ones test/hsd_a55_detect_test.sh links, with

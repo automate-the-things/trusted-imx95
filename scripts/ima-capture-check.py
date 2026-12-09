@@ -146,13 +146,26 @@ def ima_refusing():
     try:
         spec.loader.exec_module(mod)
         return mod.IMA_REFUSING
-    except (OSError, AttributeError, SyntaxError) as err:
-        raise Unknown(f"IMA_REFUSING of {ROW_CHECK.relative_to(ROOT)}: {err}") from None
+    except (KeyboardInterrupt, GeneratorExit):
+        raise
+    except BaseException as err:  # any import fault is UNKNOWN, never a traceback
+        # SystemExit too: a row check exiting at import must not end the
+        # checker with its code (0 would pass with no verdict lines).
+        raise Unknown(
+            f"IMA_REFUSING of {ROW_CHECK.relative_to(ROOT)}: {type(err).__name__}: {err}"
+        ) from None
 
 
 def check_config(capture, extra):
     want = ima_required()
     refusing = ima_refusing()
+    if not isinstance(refusing, re.Pattern):
+        raise Unknown(
+            f"IMA_REFUSING of {ROW_CHECK.relative_to(ROOT)} is a "
+            f"{type(refusing).__name__}, not a compiled pattern"
+        )
+    if refusing.groups < 1:
+        raise Unknown(f"IMA_REFUSING of {ROW_CHECK.relative_to(ROOT)} has no capture group")
     lines = read_text(capture, "config")
     have = {}
     for line in lines:
