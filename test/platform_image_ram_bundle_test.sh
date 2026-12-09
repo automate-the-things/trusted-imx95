@@ -426,6 +426,49 @@ expect "a missing --bundle is a usage error (exit 2)" test "$?" -eq 2
 python3 -I "$SCRIPT" --out "$tmp/none" --bundle "$tmp/b9" >/dev/null 2>&1
 expect "a missing output directory is a usage error (exit 2)" test "$?" -eq 2
 
+# The make target passes OUT, BUNDLE and IMAGE as literal arguments, never as
+# shell source: a double quote, a space and ;touch ...; in a value run no command
+# (the marker would land in the make directory). A command-line value holding a
+# dollar sign is refused before anything runs; the same value from the
+# environment is passed on as it is.
+ROOT_DIR=$(dirname "$(dirname "$SCRIPT")")
+bmark=pi-ram-bundle-meta-marker
+rm -f "$ROOT_DIR/$bmark"
+no_bmark() { expect "$1: no command ran" test ! -e "$ROOT_DIR/$bmark"; rm -f "$ROOT_DIR/$bmark"; }
+mrun() { MRC=0; MOUT=$(make -s -C "$ROOT_DIR" platform-image-ram-bundle "$@" 2>&1) || MRC=$?; }
+says() { test "${MOUT#*"$1"}" != "$MOUT"; }
+mkout "$tmp/mk-out" good
+odd="$tmp/o\" ;touch $bmark; \`touch $bmark\` \"x"
+mrun OUT="$odd" BUNDLE="$tmp/mk-b0"
+expect "make: an OUT with shell syntax exits 2" test "$MRC" -eq 2
+expect "make: ... naming the literal path" says "--out $odd: not a directory"
+no_bmark "make: an OUT with shell syntax"
+bodd="$tmp/b\" ;touch $bmark; \`touch $bmark\` \"y"
+mrun OUT="$tmp/mk-out" BUNDLE="$bodd"
+expect "make: a BUNDLE with shell syntax converts (exit 0)" test "$MRC" -eq 0
+expect "make: ... into the literal path" test -s "$bodd/initramfs.cpio"
+no_bmark "make: a BUNDLE with shell syntax"
+mrun OUT="$tmp/mk-out" BUNDLE="$tmp/mk-b1" IMAGE="i\" ;touch $bmark; \`touch $bmark\` \"m"
+expect "make: an IMAGE with shell syntax fails" test "$MRC" -ne 0
+expect "make: ... and writes no bundle" test ! -e "$tmp/mk-b1/initramfs.cpio"
+no_bmark "make: an IMAGE with shell syntax"
+ds="$tmp/d\$(touch $bmark)x"
+for v in OUT BUNDLE IMAGE; do
+	case $v in
+	OUT) mrun OUT="$ds" BUNDLE="$tmp/mk-b2" ;;
+	BUNDLE) mrun OUT="$tmp/mk-out" BUNDLE="$ds" ;;
+	IMAGE) mrun OUT="$tmp/mk-out" BUNDLE="$tmp/mk-b2" IMAGE="$ds" ;;
+	esac
+	expect "make: a command-line $v with a dollar sign exits 2" test "$MRC" -eq 2
+	expect "make: ... with the refusal ($v)" says "a command-line $v holding a dollar sign is refused"
+	no_bmark "make: a command-line $v with a dollar sign"
+done
+MRC=0
+MOUT=$(OUT="$tmp/mk-out" BUNDLE="$ds" make -s -C "$ROOT_DIR" platform-image-ram-bundle 2>&1) || MRC=$?
+expect "make: an environment BUNDLE with a dollar sign converts (exit 0)" test "$MRC" -eq 0
+expect "make: ... into the literal path" test -s "$ds/initramfs.cpio"
+no_bmark "make: an environment BUNDLE with a dollar sign"
+
 if [ "$fails" -ne 0 ]; then
 	echo "platform_image_ram_bundle_test: $fails failed"
 	exit 1
