@@ -83,6 +83,8 @@ done
 venv=$("$here/spsdk-venv.sh")
 nxpimage=$venv/bin/nxpimage
 py=$venv/bin/python
+# shellcheck source=scripts/ahab/bi-out-publish.sh
+. "$here/bi-out-publish.sh"
 
 # keycheck <public|signer|tree> <file, provider or directory>: for "public",
 # fail unless the file is a public key and no private key; for "signer", fail
@@ -218,8 +220,7 @@ done
 
 umask 077
 work=$(mktemp -d)
-stage=
-trap 'rm -rf "$work"; [ -z "$stage" ] || rm -rf "$stage"' EXIT
+trap 'rm -rf "$work"; bi_out_cleanup' EXIT
 case "$(cd "$work" && pwd -P)/" in "$root"/*) die "the work directory $work is inside the clone; set TMPDIR outside it" ;; esac
 
 # no_private_key <dir> <when>: fail when any file anywhere under <dir> holds a
@@ -328,38 +329,17 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 	done <"$inputs/inputs.txt"
 	echo "image boot-image.bin $(sha "$image")"
 } >"$work/record.txt"
-# The five files are written into a staging directory on BI_OUT's filesystem
-# and published by rename(2), so a reader never sees a partial set: a new
-# BI_OUT is the staging directory renamed whole; into an existing BI_OUT the
-# old SHA256SUMS goes first, each file is renamed in and SHA256SUMS comes last.
-# Any failure removes the staging directory (the EXIT trap).
-out=${BI_OUT%/}
-[ -n "$out" ] || out=/
-if [ -e "$out" ]; then
-	[ -d "$out" ] || die "BI_OUT is not a directory: $BI_OUT"
-	stage=$(mktemp -d "$out/.tmp.XXXXXX") || die "cannot make a staging directory in $BI_OUT: nothing written"
-else
-	mkdir -p "$(dirname -- "$out")" || die "cannot make the parent of $BI_OUT: nothing written"
-	stage=$(mktemp -d "$out.tmp.XXXXXX") || die "cannot make a staging directory beside $BI_OUT: nothing written"
-fi
+# The five files are published as one set under BI_OUT/current by one rename
+# (bi-out-publish.sh: bi_out_stage, bi_out_publish).
+bi_out_stage "$BI_OUT"
 {
-	cp "$image" "$stage/boot-image.bin" &&
-		printf '%s\n' "$srk_hash" >"$stage/srk-table-hash.txt" &&
-		cp "$inputs/inputs.txt" "$stage/inputs.txt" &&
-		cp "$work/record.txt" "$stage/record.txt" &&
-		(cd "$stage" && sha256sum boot-image.bin srk-table-hash.txt inputs.txt record.txt >SHA256SUMS)
+	cp "$image" "$bi_ver/boot-image.bin" &&
+		printf '%s\n' "$srk_hash" >"$bi_ver/srk-table-hash.txt" &&
+		cp "$inputs/inputs.txt" "$bi_ver/inputs.txt" &&
+		cp "$work/record.txt" "$bi_ver/record.txt" &&
+		(cd "$bi_ver" && sha256sum boot-image.bin srk-table-hash.txt inputs.txt record.txt >SHA256SUMS)
 } || die "cannot write the outputs: nothing written to $BI_OUT"
-if [ -e "$out" ]; then
-	rm -f "$out/SHA256SUMS" || die "cannot remove the old SHA256SUMS in $BI_OUT"
-	for f in boot-image.bin srk-table-hash.txt inputs.txt record.txt SHA256SUMS; do
-		mv -f "$stage/$f" "$out/$f" || die "cannot rename $f into $BI_OUT"
-	done
-	# the staging directory, empty now, goes with the EXIT trap
-else
-	"$py" -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$stage" "$out" ||
-		die "cannot rename the staging directory to $BI_OUT: nothing written"
-	stage=
-fi
+bi_out_publish
 echo "SRK table hash: $srk_hash"
-echo "image: $BI_OUT/boot-image.bin"
+echo "image: $bi_out/current/boot-image.bin"
 echo "boot-image-sign: OK"
