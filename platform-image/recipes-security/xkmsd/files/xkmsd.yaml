@@ -49,6 +49,9 @@ logging:
 tls:
   enabled: true
   client_auth: "require_and_verify"
+  # Client certificates verify against the board CA that `xkmsd init` writes
+  # (<datastore.path>/ca-bundle.pem), never the system roots.
+  ca_file: "/var/lib/xkms/storage/ca-bundle.pem"
 
 auth:
   enabled: true
