@@ -342,10 +342,10 @@ a tool whose location variable is unset.
   step of this row writes the boot partitions.
 - Answered by the owner: whether a passed pre-close gate is a record the audit requires before the close, accepted
   (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381,
-  question 8): yes, after the owner adopts or amends the checklist of key-ceremony-survey.md §6. The policy check
-  already requires a passing gate record right before the close
-  ([Host-side policy check of a provisioning run](#host-side-policy-check-of-a-provisioning-run)); no adoption or
-  amendment of that checklist by the owner is recorded.
+  question 8): yes, after the owner adopts or amends the checklist of key-ceremony-survey.md §6. The owner adopted
+  that checklist (owner decision 1881, queue item IM-2), so the answer is yes: the station runs the
+  [pre-close gate](#pre-close-gate-and-the-close), and the policy check requires a passing gate record right before
+  the close ([Host-side policy check of a provisioning run](#host-side-policy-check-of-a-provisioning-run)).
 - Which side calls the enclave's HSM API, the Cortex-A55 Linux side or the Cortex-M7: the owner's, under `secure-key-handling` ([SPEC.md](../SPEC.md)).
 - Which life-cycle attribute an imported production key carries. One that also allows OEM open lets the key answer the
   pre-close check, but leaves it usable on a part that is still open; one that allows only OEM closed keeps it unusable
