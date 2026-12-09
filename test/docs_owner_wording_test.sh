@@ -113,6 +113,109 @@ need platform-image/recipes-security/enclave-access/enclave-access.bb "reserving
 need secure-world/bsp.lock "PENDING OWNER APPROVAL: these are NXP's vendor defaults"
 need system-manager/ap-s-grants.txt "# Proposed, pending owner approval. Checked by"
 
+# The RPMB key is not programmed and the owner has decided nothing about
+# programming it. rpmb_open FILE: open question 1 of FILE (docs/ftpm/README.md
+# or a copy) says "Open", not "Decided", and the NV-location paragraph's
+# sentence says the programming is open; neither cites an owner decision or a
+# queue item. Prints each failure; returns 1 on any.
+rpmb_open() {
+	local text entry sentence part bad=0
+	text=$(flat "$1")
+	if [[ $text != *'1. **RPMB key programming.'*'2. **fTPM TA source'* ]]; then
+		echo "FAIL $1: no RPMB key programming entry"
+		return 1
+	fi
+	if [[ $text != *'Programming the RPMB key is open:'* ]]; then
+		echo "FAIL $1: no sentence saying RPMB key programming is open"
+		return 1
+	fi
+	entry=${text#*'1. **RPMB key programming.'}
+	entry=${entry%%'2. **fTPM TA source'*}
+	sentence=${text#*'Programming the RPMB key is open:'}
+	sentence=${sentence%%'. '*}
+	if [[ $entry != *Open* || $entry == *Decided* ]]; then
+		echo "FAIL $1: RPMB key programming entry is not open"
+		bad=1
+	fi
+	for part in "$entry" "$sentence"; do
+		part=${part,,}
+		if [[ $part == *"queue item"* || $part == *"owner decision"* ]]; then
+			echo "FAIL $1: RPMB key programming cites an owner decision:${part:0:120}"
+			bad=1
+		fi
+	done
+	return "$bad"
+}
+if rpmb_open "$ROOT/docs/ftpm/README.md"; then
+	echo "ok   docs/ftpm/README.md: RPMB key programming open, no decision cited"
+else
+	fails=$((fails + 1))
+fi
+
+# Negative: the check refuses a copy with an invented citation put back into
+# open question 1, or into the paragraph's sentence.
+cite='(owner decision 1873, queue item 437)'
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+readme=$(flat "$ROOT/docs/ftpm/README.md")
+for anchor in '1. **RPMB key programming.' 'Programming the RPMB key is open:'; do
+	head=${readme%%"$anchor"*}
+	tail=${readme#*"$anchor"}
+	bent="$head$anchor${tail/'programs it.'/"programs it $cite."}"
+	printf '%s\n' "$bent" >"$tmp/README.md"
+	if [ "$bent" = "$readme" ]; then
+		echo "FAIL negative fixture after '$anchor': citation not inserted"
+		fails=$((fails + 1))
+	elif rpmb_open "$tmp/README.md" >/dev/null; then
+		echo "FAIL RPMB check accepts a citation after '$anchor'"
+		fails=$((fails + 1))
+	else
+		echo "ok   RPMB check refuses a citation after '$anchor'"
+	fi
+done
+
+# An owner decision carries its number and queue item, never a bare date.
+# no_bare_date FILE: FILE has no "(owner, 20..", no "owner decided ... (20.."
+# and no bracketed date. ob and cb are the brackets, written as \x28 and \x29
+# for the reason given above. Prints the failure; returns 1 on one.
+ob=$'\x28'
+cb=$'\x29'
+bare_date_re="[$ob]owner, 20|[Oo]wner('s)? deci[a-z]*[^.]{0,60}[$ob]20[0-9]{2}-|[$ob]20[0-9]{2}-[0-9]{2}-[0-9]{2}"
+no_bare_date() {
+	local text
+	text=$(flat "$1")
+	if [[ $text =~ $bare_date_re ]]; then
+		echo "FAIL $1: owner cited by a bare date: ${BASH_REMATCH[0]}"
+		return 1
+	fi
+}
+if no_bare_date "$ROOT/docs/ftpm/README.md"; then
+	echo "ok   docs/ftpm/README.md: no owner citation by bare date"
+else
+	fails=$((fails + 1))
+fi
+
+# Negative: the check refuses a copy of the README with each bare-date form
+# put back: FROM|TO, FROM replaced by TO in the real text.
+for pair in \
+	"The \`ftpm\` row of SPEC.md sets the location:|The owner decided the location ${ob}2026-11-23${cb}:" \
+	", as the SPEC.md row states.| ${ob}owner, 2026-11-25${cb}." \
+	"The \`ftpm\` row of SPEC.md gives the board|By the owner's decision ${ob}2026-11-18${cb} the board has"; do
+	from=${pair%%|*}
+	to=${pair#*|}
+	bent=${readme/"$from"/"$to"}
+	printf '%s\n' "$bent" >"$tmp/README.md"
+	if [ "$bent" = "$readme" ]; then
+		echo "FAIL bare-date fixture '$to': not inserted"
+		fails=$((fails + 1))
+	elif no_bare_date "$tmp/README.md" >/dev/null; then
+		echo "FAIL bare-date check accepts '$to'"
+		fails=$((fails + 1))
+	else
+		echo "ok   bare-date check refuses '$to'"
+	fi
+done
+
 # No proposal in docs/ drops its approver: a bare "proposed, not yet approved"
 # names nobody.
 bare=$(cd "$ROOT" && git grep -l -i -e "not yet approved" -- docs platform-image secure-world system-manager || true)
