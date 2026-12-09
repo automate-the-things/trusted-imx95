@@ -425,6 +425,23 @@ expect "a rootfs with no setuid or setgid file passes the no-setuid step" nosuid
 expect "a setuid file fails the no-setuid step, which names it" nosuid_check "$nt/rfs-suid" fail /usr/bin/extra-su
 expect "a setgid file fails the no-setuid step, which names it" nosuid_check "$nt/rfs-sgid" fail /usr/bin/extra-sg
 expect "a setgid directory alone passes the no-setuid step" nosuid_check "$nt/rfs-sgdir" pass
+# nosuid_whole FN DIR PATH PART: the step body FN fails on DIR, and its message
+# has a line that is PATH whole and none that is PART alone (one path per line).
+nosuid_whole() {
+	local out rc=0
+	out=$(IMAGE_ROOTFS=$2 bash -c 'set -e
+bbfatal() { printf "%s\n" "$*"; exit 1; }
+'"$1"'
+trusted_imx95_no_suid' 2>&1) || rc=$?
+	local nl=$'\n'
+	[ "$rc" -ne 0 ] && [[ $out == *trusted_imx95_no_suid* ]] && [[ $out != *"$2"* ]] &&
+		[[ "$nl$out$nl" == *"$nl $3$nl"* ]] && [[ "$nl$out$nl" != *"$nl $4$nl"* ]]
+}
+mkdir -p "$nt/rfs-space/sub"
+printf 'x\n' >"$nt/rfs-space/sub/a b"
+chmod 4755 "$nt/rfs-space/sub/a b"
+expect "the fixture file with a space in its name carries its setuid bit" test -u "$nt/rfs-space/sub/a b"
+expect "a setuid file named with a space fails the no-setuid step, which names it whole" nosuid_whole "$nosuid_fn" "$nt/rfs-space" "/sub/a b" /sub/a
 # A find fault fails the step. nosuid_fault FN DIR [STUBDIR]: run the step body
 # FN on DIR, STUBDIR first on PATH; it must exit non-zero with the find-failure
 # message, not a setuid list. No mode-000 tree, so the cases hold under any uid.
