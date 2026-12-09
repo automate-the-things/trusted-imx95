@@ -309,30 +309,51 @@ run python3 "$CHK" "$t"
 check "B4: docs/hsm-device-protocol itself a directory symlink exits 2" 2 \
 	"hdp-boundary-check:" "docs/hsm-device-protocol is a directory symlink"
 
-# An unreadable subtree must fail closed (exit 2), not read as "no protocol here".
-# chmod 000 does not deny reads to root, so the case is skipped there.
-if [ "$(id -u)" = 0 ]; then
-	echo "note: running as root, chmod 000 does not deny reads: the unreadable-subtree cases are skipped"
-else
-	t="$TMP_ROOT/b3-unreadable"
-	tree "$t"
-	mkdir -p "$t/vendor/deep"
-	: >"$t/vendor/deep/wire.proto"
-	chmod 000 "$t/vendor/deep"
-	run python3 "$CHK" "$t"
-	check "B3: an unreadable subtree exits 2 and does not report success" 2 \
-		"hdp-boundary-check:" "Permission denied"
-	chmod 755 "$t/vendor/deep"
+# as_nobody <cmd...>: runs the command as uid and gid 65534 with no
+# supplementary groups. A drop that fails exits non-zero, so the case that
+# uses it fails; it is never skipped.
+as_nobody() {
+	python3 -I -c 'import os, sys
+os.setgroups([])
+os.setgid(65534)
+os.setuid(65534)
+os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
 
-	t="$TMP_ROOT/b4-unreadable"
-	tree "$t"
-	mkdir -p "$t/docs/hsm-device-protocol/design"
-	chmod 000 "$t/docs/hsm-device-protocol/design"
-	run python3 "$CHK" "$t"
-	check "B4: an unreadable document subtree exits 2 and does not report success" 2 \
-		"hdp-boundary-check:" "Permission denied"
-	chmod 755 "$t/docs/hsm-device-protocol/design"
+# An unreadable subtree must fail closed (exit 2), not read as "no protocol here".
+# chmod 000 does not deny reads to root, so as root the check runs as uid 65534
+# on a copy of the script and on trees that uid can search: it then sees a real
+# EACCES, and the cases expect the same exit status and messages.
+if [ "$(id -u)" = 0 ]; then
+	chmod o+x "$TMP_ROOT"
+	mkdir -p "$TMP_ROOT/nobody"
+	cp "$CHK" "$TMP_ROOT/nobody/hdp-boundary-check.py"
+	chmod -R o+rX "$TMP_ROOT/nobody"
+	unreadable_chk=(as_nobody python3 "$TMP_ROOT/nobody/hdp-boundary-check.py")
+else
+	unreadable_chk=(python3 "$CHK")
 fi
+
+t="$TMP_ROOT/b3-unreadable"
+tree "$t"
+mkdir -p "$t/vendor/deep"
+: >"$t/vendor/deep/wire.proto"
+[ "$(id -u)" != 0 ] || chmod -R o+rX "$t"
+chmod 000 "$t/vendor/deep"
+run "${unreadable_chk[@]}" "$t"
+check "B3: an unreadable subtree exits 2 and does not report success" 2 \
+	"hdp-boundary-check:" "Permission denied"
+chmod 755 "$t/vendor/deep"
+
+t="$TMP_ROOT/b4-unreadable"
+tree "$t"
+mkdir -p "$t/docs/hsm-device-protocol/design"
+[ "$(id -u)" != 0 ] || chmod -R o+rX "$t"
+chmod 000 "$t/docs/hsm-device-protocol/design"
+run "${unreadable_chk[@]}" "$t"
+check "B4: an unreadable document subtree exits 2 and does not report success" 2 \
+	"hdp-boundary-check:" "Permission denied"
+chmod 755 "$t/docs/hsm-device-protocol/design"
 
 run python3 "$CHK" "$TMP_ROOT/absent"
 check "an unreadable tree exits 2" 2 "hdp-boundary-check:"
