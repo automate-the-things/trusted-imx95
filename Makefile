@@ -595,7 +595,7 @@ ftpm-capture-check: ## Check a captured set of read-only tpm2-tools outputs from
 # IMA_CAPTURE and IMA_MANIFEST reach the script through the environment, never expanded into its shell source.
 export IMA_CAPTURE IMA_MANIFEST
 
-ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run; host-side, no board
+ima-capture-check: ## Check a capture of the board's IMA state (IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>, the manifest from scripts/ima-log-check.py manifest; ima.md of the row's documents): kernel values, TPM-bypass, policy, both lists, PCR 10, violations, the edited run, fuse words before and after; host-side, no board
 	@[ -n "$$IMA_CAPTURE" ] && [ -n "$$IMA_MANIFEST" ] || { echo "ima-capture-check: set IMA_CAPTURE=<dir> and IMA_MANIFEST=<manifest.txt>"; exit 2; }
 	@python3 -I scripts/ima-capture-check.py
 
