@@ -44,6 +44,11 @@ REPO_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
 DEV_RECIPE = "platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb"
 DEV_CONFIG = "etc/xkms/xkmsd-dev.yaml"
 DEV_DROPIN = "50-xkmsd-dev.conf"
+# The system unit directory packages install units into (in UNIT_DIRS), and
+# the one path the recipe installs the drop-in at: the same name elsewhere is
+# an ordinary drop-in.
+SYSTEM_UNIT_DIR = "usr/lib/systemd/system"
+DEV_DROPIN_PATH = f"{SYSTEM_UNIT_DIR}/xkmsd.service.d/{DEV_DROPIN}"
 DEV_DROPIN_SETS = [("Service", "ExecStart", ""),
                    ("Service", "ExecStart", "/usr/bin/xkmsd --config /etc/xkms/xkmsd-dev.yaml")]
 SCRIPT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -305,6 +310,24 @@ def walk(members, path):
             return None, f"{show(cur)} is not a directory", seen
         out.append(p)
     return "/".join(out), None, seen
+
+
+def absent(members, path):
+    """True only when nothing is at path: the walk to it stops at a name of
+    path itself (not of a link's target) that the directory it resolved to
+    so far does not hold. A member at the path of any kind, a link on the
+    way that dangles or loops, or a non-directory on the way is not absence.
+    path is relative to the root and has no "..".
+    """
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    parent = ""
+    for i, p in enumerate(parts):
+        final, err, _ = walk(members, "/".join(parts[:i + 1]))
+        if err is not None:
+            here = f"{parent}/{p}" if parent else p
+            return here not in members and (parent == "" or members[parent].kind == "dir")
+        parent = final
+    return False
 
 
 def lookup(members, path):
@@ -887,7 +910,7 @@ UNIT_DIRS = (
     "etc/systemd/system.control", "run/systemd/system.control", "run/systemd/transient",
     "run/systemd/generator.early", "etc/systemd/system", "etc/systemd/system.attached",
     "run/systemd/system", "run/systemd/system.attached", "run/systemd/generator",
-    "usr/local/lib/systemd/system", "usr/lib/systemd/system", "lib/systemd/system",
+    "usr/local/lib/systemd/system", SYSTEM_UNIT_DIR, "lib/systemd/system",
     "run/systemd/generator.late",
 )
 # What a drop-in may set for xkmsd.service and only be reported: its
@@ -1340,10 +1363,12 @@ def check_units(rep, members, repo, auto_enable, profile="production"):
     #
     # The development profile (DEV_RECIPE) is the debug image's alone. With
     # --profile debug the unit must be enabled whatever xkmsd_git.bb says,
-    # DEV_CONFIG must be a regular file, and a drop-in named DEV_DROPIN must
-    # set exactly DEV_DROPIN_SETS (it is reported, not failed); any other
-    # drop-in setting fails as in production. With --profile production
-    # DEV_CONFIG on the image fails, and the drop-in fails as any other.
+    # DEV_CONFIG must be a regular file, and the drop-in at DEV_DROPIN_PATH
+    # (the recipe's one path) must set exactly DEV_DROPIN_SETS (it is
+    # reported, not failed); any other drop-in setting, a DEV_DROPIN of the
+    # same content elsewhere included, fails as in production. With
+    # --profile production anything at DEV_CONFIG fails unless it is absent
+    # (absent): a dangling or looping link too; the drop-in fails as any other.
     c = "units"
     debug = profile == "debug"
     final, err, _ = walk(members, DEV_CONFIG)
@@ -1361,8 +1386,11 @@ def check_units(rep, members, repo, auto_enable, profile="production"):
         recipe = f"the debug profile runs the development profile ({DEV_RECIPE})"
         if not dev_config:
             rep.line("FAIL", c, f"no {show(DEV_CONFIG)} regular file: the debug image runs xkmsd on it; {recipe}")
-    elif dev_config or final is not None:
-        rep.line("FAIL", c, f"{show(DEV_CONFIG)} is the development configuration: never on a production image")
+    elif not absent(members, DEV_CONFIG):
+        # Anything at the path fails, resolved or not: a dangling or looping
+        # link is named with the reason the walk stopped.
+        why = f" ({err})" if err is not None else ""
+        rep.line("FAIL", c, f"{show(DEV_CONFIG)} is the development configuration: never on a production image{why}")
     if (debug or auto_enable == "enable") and not links:
         rep.line("FAIL", c, f"xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); {recipe}")
     if auto_enable == "disable" and not debug:

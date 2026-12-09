@@ -405,8 +405,10 @@ for mut in muts:
         # The development xkmsd profile the debug image installs: its
         # configuration, the repository's drop-in that starts xkmsd on it, and
         # the link that enables the unit. arg names one part to leave out
-        # (config, dropin, enable) or "extra", a drop-in that sets one more line.
-        if arg not in ("", "config", "dropin", "enable", "extra"):
+        # (config, dropin, enable) or "extra", a drop-in that sets one more line;
+        # "shared" or "etc" installs the repository's drop-in, the same name
+        # and content, in the shared service.d/ or under /etc instead.
+        if arg not in ("", "config", "dropin", "enable", "extra", "shared", "etc"):
             sys.exit(f"mk.py: unknown dev-profile {arg}")
         if arg != "config":
             f("etc/xkms/xkmsd-dev.yaml", b"log:\n  level: debug\n", 0o640, 0, 999)
@@ -415,10 +417,28 @@ for mut in muts:
                 dropin = fh.read()
             if arg == "extra":
                 dropin += b"User=root\n"
-            d("usr/lib/systemd/system/xkmsd.service.d")
-            f("usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf", dropin)
+            dropin_dir = {"shared": "usr/lib/systemd/system/service.d",
+                          "etc": "etc/systemd/system/xkmsd.service.d"}.get(
+                              arg, "usr/lib/systemd/system/xkmsd.service.d")
+            d(dropin_dir)
+            f(f"{dropin_dir}/50-xkmsd-dev.conf", dropin)
         if arg != "enable":
             ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
+    elif name == "dev-config":
+        # Something at /etc/xkms/xkmsd-dev.yaml that does not resolve to a
+        # file: a dangling link, two links to each other, or /etc/xkms
+        # itself a dangling link.
+        if arg == "dangling":
+            ln("etc/xkms/xkmsd-dev.yaml", "/usr/share/xkms/xkmsd-dev.yaml")
+        elif arg == "loop":
+            ln("etc/xkms/xkmsd-dev.yaml", "xkmsd-dev-loop.yaml")
+            ln("etc/xkms/xkmsd-dev-loop.yaml", "./xkmsd-dev.yaml")
+        elif arg == "dirlink":
+            for p in [p for p in entries if p == "etc/xkms" or p.startswith("etc/xkms/")]:
+                del entries[p]
+            ln("etc/xkms", "/usr/share/xkms-etc")
+        else:
+            sys.exit(f"mk.py: unknown dev-config {arg}")
     elif name == "no-xkmsd":
         del entries["usr/bin/xkmsd"]
     elif name == "unread":
@@ -909,6 +929,21 @@ check "the development profile on a production rootfs fails" 1 \
 	"FAIL units: /etc/xkms/xkmsd-dev.yaml is the development configuration: never on a production image" \
 	"FAIL units: xkmsd.service is enabled (/etc/systemd/system/multi-user.target.wants/xkmsd.service)$DIS" \
 	"FAIL units: $DEVD line 6: [Service] ExecStart=: a drop-in changes xkmsd.service"
+# On a production image anything at /etc/xkms/xkmsd-dev.yaml fails, whether
+# it resolves or not: a dangling link, a link loop, /etc/xkms a dangling link.
+DEVC="FAIL units: /etc/xkms/xkmsd-dev.yaml is the development configuration: never on a production image"
+mk dev-dangling.tar dev-config=dangling
+audit --tar "$TMP_ROOT/dev-dangling.tar"
+check "a dangling xkmsd-dev.yaml link on a production rootfs fails" 1 \
+	"$DEVC (/usr/share is not in the archive)"
+mk dev-loop.tar dev-config=loop
+audit --tar "$TMP_ROOT/dev-loop.tar"
+check "an xkmsd-dev.yaml link loop on a production rootfs fails" 1 \
+	"$DEVC (/etc/xkms/xkmsd-dev.yaml: more than 40 symbolic links (a loop))"
+mk dev-dirlink.tar dev-config=dirlink
+audit --tar "$TMP_ROOT/dev-dirlink.tar"
+check "/etc/xkms a dangling link on a production rootfs fails the development configuration" 1 \
+	"$DEVC (/usr/share is not in the archive)"
 
 # i. xkmsd permissions.
 mk xkmsd-writable.tar xkmsd-writable
