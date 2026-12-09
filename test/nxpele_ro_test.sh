@@ -74,7 +74,19 @@ refused "--help (no command)" --help
 refused "no arguments"
 
 # --- no nxpele on PATH: a clear error, rc 2 ---
-run env PATH="$TMP_ROOT/empty:/usr/bin:/bin" "$W" get-info
-check "no nxpele on PATH fails naming it" 2 "nxpele-ro: no nxpele on PATH"
+# The case builds its own PATH: an empty directory and one that holds only a
+# link to bash (the wrapper's interpreter, found through env), so no nxpele on
+# the host can be reached. If an nxpele is reachable on that PATH all the same,
+# the case cannot run its check and fails; it never skips.
+bashonly=$TMP_ROOT/bashonly
+mkdir -p "$bashonly"
+ln -sf "$(command -v bash)" "$bashonly/bash"
+nonx_path=$TMP_ROOT/empty:$bashonly
+if found=$(PATH=$nonx_path command -v nxpele); then
+	fail "no nxpele on PATH: the case's own PATH must reach no nxpele" "found $found"
+else
+	run env PATH="$nonx_path" "$W" get-info
+	check "no nxpele on PATH fails naming it" 2 "nxpele-ro: no nxpele on PATH"
+fi
 
 finish
