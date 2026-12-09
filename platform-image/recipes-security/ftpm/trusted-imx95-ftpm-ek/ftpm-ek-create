@@ -12,7 +12,8 @@
 # tpm2_createek makes the key persistent with EvictControl into an empty handle only, so
 # an existing key is never replaced. This script runs no clear, no change of auth, no
 # eviction of a persistent key and no NV command.
-# FTPM_EK_DEV exists for the test (test/platform_image_ftpm_ek_test.sh).
+# FTPM_EK_DEV exists for the test (test/platform_image_ftpm_ek_test.sh), and is the only
+# way to point the tools elsewhere.
 set -eu
 
 dev=${FTPM_EK_DEV:-/dev/tpmrm0}
@@ -39,8 +40,9 @@ rsa2048 | ecc256) ;;
 esac
 
 [ -e "$dev" ] || die "no TPM device $dev"
-# The tools talk to the device checked above unless the caller names another TCTI.
-TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-device:$dev}
+# The tools always talk to the device checked above: a TPM2TOOLS_TCTI the caller set is
+# replaced, not kept.
+TPM2TOOLS_TCTI=device:$dev
 export TPM2TOOLS_TCTI
 
 if tpm2_readpublic -c "$handle" >/dev/null 2>&1; then
