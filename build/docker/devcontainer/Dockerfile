@@ -105,6 +105,8 @@ COPY --from=ele-src /ele-src /opt/ele-src
 ENV ELE_SRC=/opt/ele-src
 # Where the pinned source is meant to exist, a missing one fails the test.
 ENV REQUIRE_ELE_SRC=1
+# BusyBox's cpio lists the RAM bundle's initramfs; a missing one fails test/platform_image_ram_bundle_test.sh.
+ENV REQUIRE_CPIO=1
 # SPSDK 3.14.0 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
 # scripts/ahab/spsdk-venv.sh installs its closure, every file checked against a
 # SHA-256 in scripts/ahab, into /opt/spsdk. CI stages run without network, so
