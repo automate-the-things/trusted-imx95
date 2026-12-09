@@ -165,18 +165,72 @@ check "an image that ends inside the extent is refused" 1 "ends inside the u-boo
 
 # A write that fails part way through the extent: the old extent is put back
 # and the image is byte for byte what it was.
-run env WP_TEST_WRITE_FAIL_AFTER=1024 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+run env WP_TEST_SEAMS=1 WP_TEST_WRITE_FAIL_AFTER=1024 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "a write that fails part way is refused" 1 "the write stopped after 1024 bytes" \
 	"REFUSED: the write failed (exit 1); the old extent is restored"
 holds "the failed write leaves the image as it was" [ "$(sha "$img")" = "$before" ]
 holds "the failed write prints no restore failure" [ "${OUT/did not restore/}" = "$OUT" ]
 
 # A failed write whose restore fails too: the changed-image exit code, never 1.
-run env WP_TEST_WRITE_FAIL_AFTER=1024 WP_TEST_RESTORE_FAIL=1 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+run env WP_TEST_SEAMS=1 WP_TEST_WRITE_FAIL_AFTER=1024 WP_TEST_RESTORE_FAIL=1 "$PLACE" "$img" "$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
 check "a failed restore exits 3" 3 "the restore failed" \
 	"FAILED and the old extent did not restore: $img is changed"
 holds "a failed restore does not print the restored line" [ "${OUT/old extent is restored/}" = "$OUT" ]
 cp "$TMP_ROOT/orig.img" "$img"
+
+# The seams take effect only with WP_TEST_SEAMS=1. Without it a set seam is
+# named on stderr and ignored: the run places the container as a run with no
+# seam does. Each run places into its own copy of the original image.
+# seamrun <name> <env assignment>...: wic-place.sh ($wp, default $PLACE) on a
+# fresh copy $TMP_ROOT/<name>.img with its record beside it.
+seamrun() {
+	local name=$1
+	shift
+	cp "$TMP_ROOT/orig.img" "$TMP_ROOT/$name.img"
+	run env WP_RECORD="$TMP_ROOT/$name.record" "$@" "${wp:-$PLACE}" "$TMP_ROOT/$name.img" \
+		"$pki/good.bin" "$pki/p.policy" "$pki/p.yaml"
+}
+seamrun plain
+check "a run with no seam places the container" 0 "wic-place: OK"
+holds "a run with no seam names no ignored seam" [ "${OUT/is ignored/}" = "$OUT" ]
+placed=$(sha "$TMP_ROOT/plain.img")
+holds "a run with no seam changes the image" [ "$placed" != "$before" ]
+# (a) the write seam without the gate.
+seamrun ungated-write WP_TEST_WRITE_FAIL_AFTER=1024
+check "a write seam without WP_TEST_SEAMS=1 is ignored" 0 "wic-place: OK" \
+	"wic-place: WP_TEST_WRITE_FAIL_AFTER is ignored: test seams need WP_TEST_SEAMS=1"
+holds "a write seam without the gate places the image a run with no seam places" \
+	[ "$(sha "$TMP_ROOT/ungated-write.img")" = "$placed" ]
+# (b) the write and restore seams without the gate.
+seamrun ungated-pair WP_TEST_WRITE_FAIL_AFTER=1024 WP_TEST_RESTORE_FAIL=1
+check "write and restore seams without WP_TEST_SEAMS=1 are ignored" 0 "wic-place: OK" \
+	"wic-place: WP_TEST_WRITE_FAIL_AFTER is ignored" "wic-place: WP_TEST_RESTORE_FAIL is ignored"
+holds "write and restore seams without the gate place the image a run with no seam places" \
+	[ "$(sha "$TMP_ROOT/ungated-pair.img")" = "$placed" ]
+# (c) the same pair with the gate: the restore-failure case above.
+seamrun gated-pair WP_TEST_SEAMS=1 WP_TEST_WRITE_FAIL_AFTER=1024 WP_TEST_RESTORE_FAIL=1
+check "write and restore seams with WP_TEST_SEAMS=1 take effect" 3 "the restore failed" \
+	"FAILED and the old extent did not restore: $TMP_ROOT/gated-pair.img is changed"
+holds "seams with the gate name no ignored seam" [ "${OUT/is ignored/}" = "$OUT" ]
+# The gate is the switch: a copy of wic-place.sh (in a copy of scripts/ahab, so
+# its siblings resolve) with the gate test removed lets the write seam take
+# effect without WP_TEST_SEAMS=1, and case (a) fails.
+mut="$TMP_ROOT/mut"
+mkdir -p "$mut/scripts"
+cp -R "$ROOT/scripts/ahab" "$mut/scripts/ahab"
+cp "$ROOT/scripts/platform-image-wic-layout.py" "$mut/scripts/"
+gate="if [ \"\${WP_TEST_SEAMS:-}\" != 1 ]; then"
+src=$(<"$PLACE")
+holds "wic-place.sh has the gate test" [ "${src/"$gate"/}" != "$src" ]
+printf '%s\n' "${src/"$gate"/if false; then}" >"$mut/scripts/ahab/wic-place.sh"
+holds "the copy without the gate test differs from wic-place.sh" \
+	[ "$(sha "$mut/scripts/ahab/wic-place.sh")" != "$(sha "$PLACE")" ]
+wp="$mut/scripts/ahab/wic-place.sh" seamrun mutant-write WP_TEST_WRITE_FAIL_AFTER=1024
+check "without the gate test the write seam takes effect (case (a) fails)" 1 \
+	"the write stopped after 1024 bytes"
+holds "without the gate test the image is not the placed one" \
+	[ "$(sha "$TMP_ROOT/mutant-write.img")" != "$placed" ]
+rm -rf "$mut"
 
 # Signals, made deterministic with WP_TEST_PAUSE_DIR: the write and the
 # restore stop at a marker file until the test lets them go on, and the test
@@ -192,7 +246,7 @@ grp=()
 start_place() {
 	rm -rf "$pause"
 	mkdir -p "$pause"
-	env WP_TEST_PAUSE_DIR="$pause" "$@" "${grp[@]}" python3 -I -c '
+	env WP_TEST_SEAMS=1 WP_TEST_PAUSE_DIR="$pause" "$@" "${grp[@]}" python3 -I -c '
 import os, signal, sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 os.execv(sys.argv[1], sys.argv[1:])
