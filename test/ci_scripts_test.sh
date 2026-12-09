@@ -1707,6 +1707,22 @@ expect "reap-stale-ci-stacks: the current secure-world tag's image is kept, howe
 expect "reap-stale-ci-stacks: a secure-world tag a container uses is kept" grep -q "^$(rid sw-used-tag) " "$RP/images"
 expect "reap-stale-ci-stacks: a secure-world tag made within the image age is kept" grep -q "^$(rid sw-fresh-tag) " "$RP/images"
 
+# --- the toolchain image requires the cpio listing -----------------------------
+# (plan 204 slice 10: test/platform_image_ram_bundle_test.sh lists the RAM
+# bundle's initramfs with BusyBox's cpio and fails, not skips, without it where
+# REQUIRE_CPIO=1.)
+toolchain_requires_cpio() {
+	python3 -I -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"^ENV REQUIRE_CPIO=1$", m.group(1), re.M) else 1)' \
+		"$1"
+}
+expect "Dockerfile: the toolchain stage sets REQUIRE_CPIO=1" \
+	toolchain_requires_cpio "$ROOT/build/docker/devcontainer/Dockerfile"
+mkdir -p "$TMP_ROOT/cpio-gate"
+python3 -I -c 'import sys; open(sys.argv[2], "w").write("".join(l for l in open(sys.argv[1]) if l.rstrip("\n") != "ENV REQUIRE_CPIO=1"))' \
+	"$ROOT/build/docker/devcontainer/Dockerfile" "$TMP_ROOT/cpio-gate/Dockerfile"
+toolchain_requires_cpio "$TMP_ROOT/cpio-gate/Dockerfile"
+expect "Dockerfile: the REQUIRE_CPIO check fails a toolchain stage without it (exit 1)" test "$?" -eq 1
+
 # --- the toolchain image carries ssh-keygen ------------------------------------
 # (Codex P1: git's SSH signature checks below run ssh-keygen -Y; Alpine's
 # git package does not supply it.)
