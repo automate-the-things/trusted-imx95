@@ -184,7 +184,9 @@ The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and
 - `pcr-unextended`: SHA-256 PCRs 0 to 16 hold the reset value, as [measured-boot.md](measured-boot.md#summary) says
   of every boot stage; a `FAIL` names the extended PCRs and means that page is wrong;
 - `fuses-unchanged`: `fuses-after.txt` is byte-for-byte `fuses-before.txt`, so no fuse word changed during the run.
-  The check parses no fuse layout, and a `FAIL` names the first differing line, never a fuse value.
+  Both reads must be `word <n>: 0x<8 hex digits>` lines, `<n>` counting up from 0, with `#` comment lines first; a
+  read that does not parse makes the check `UNKNOWN` naming the file, a `FAIL` names the first differing line, and no
+  message prints a fuse value.
 
 A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`. The pin is read from the
 `optee-ftpm` recipe (its version and `SRCREV_ftpm`). The pinned `optee_ftpm` 4.10.0 force-includes its own
