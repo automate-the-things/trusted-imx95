@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The recipe text holds a literal ${PN}; the single quotes are meant.
 # shellcheck disable=SC2016
-# Static check of the enclave-access recipe (R6, proposed):
+# Static check of the enclave-access recipe (R6, owner decision (ruling 1873, queue item 479)):
 # the udev rule, the group-only recipe, the xkmsd.service drop-in that reserves
-# the node for the unit, and that no image recipe installs it. No bitbake.
+# the node for the unit, and that the image recipe installs it once. No bitbake.
 set -u
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -156,20 +156,20 @@ recipe_dropin_ok() {
 	return 0
 }
 
-# image_ok FILE...: no image recipe installs enclave-access (R6 is a
-# proposal; the recipe stays out of the image).
+# image_ok FILE: an active IMAGE_INSTALL line (=, += or :append) of the image
+# recipe installs enclave-access, as a word, exactly once (R6, owner decision
+# (ruling 1873, queue item 479)).
 image_ok() {
-	local f l
-	for f in "$@"; do
-		while IFS= read -r l; do
-			case $l in '#'*) continue ;; esac
-			case $l in *enclave-access*)
-				echo "$f installs enclave-access"
-				return 1
-				;;
-			esac
-		done <"$f"
-	done
+	local f=$1 l v w n=0
+	while IFS= read -r l; do
+		[[ $l =~ ^IMAGE_INSTALL(:append)?\ *[+]?=\ *\"([^\"]*)\" ]] || continue
+		v=${BASH_REMATCH[2]}
+		for w in $v; do [ "$w" != enclave-access ] || n=$((n + 1)); done
+	done <"$f"
+	[ "$n" -eq 1 ] || {
+		echo "$f installs enclave-access $n times, want once"
+		return 1
+	}
 	return 0
 }
 
@@ -199,9 +199,16 @@ t "rule: kernel, owner, group, mode 0660, systemd tag" rule_ok "$ROOT/$rules_rel
 t "recipe: useradd, group only" recipe_ok "$ROOT/$recipe_rel"
 t "recipe: installs the xkmsd.service drop-in" recipe_dropin_ok "$ROOT/$recipe_rel"
 t "drop-in: bound to the node, device policy closed, node rw" dropin_ok "$ROOT/$dropin_rel"
-t "image recipes do not install enclave-access" image_ok "$ROOT"/platform-image/recipes-core/images/*.bb
-printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot enclave-access"' >"$scratch/image.bb"
-neg "negative: image installs enclave-access" image_ok "$scratch/image.bb"
+image=$ROOT/platform-image/recipes-core/images/trusted-imx95-image.bb
+t "the image recipe installs enclave-access once" image_ok "$image"
+printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot xkmsd"' >"$scratch/none.bb"
+negw "negative: image without enclave-access" "0 times" image_ok "$scratch/none.bb"
+printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot enclave-access"' 'IMAGE_INSTALL:append = " enclave-access"' >"$scratch/twice.bb"
+negw "negative: image installs enclave-access twice" "2 times" image_ok "$scratch/twice.bb"
+printf '%s\n' '# IMAGE_INSTALL:append = " enclave-access"' 'IMAGE_INSTALL = "packagegroup-core-boot"' >"$scratch/comment.bb"
+negw "negative: enclave-access only in a comment" "0 times" image_ok "$scratch/comment.bb"
+printf '%s\n' 'IMAGE_INSTALL:append = " enclave-access-tools"' >"$scratch/prefix.bb"
+negw "negative: another package named enclave-access-*" "0 times" image_ok "$scratch/prefix.bb"
 
 # negative cases on scratch copies
 sed_copy() { # FROM TO NEWFILE (literal replace on a copy of the rules)

@@ -1501,13 +1501,9 @@ env:
   # v1.41: `ci:full` on a PR turns off the docs-only and lint-gates path
   # scopes. v1.67: it also selects the full tier on the PR (CI_FULL_TIER).
   CI_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
-  # v1.76 (Tenant Agent order 17:34Z, item 412): a ci:full pull request runs
-  # the Integration job only when a changed file matches this extended
-  # regex. CUSTOMIZE: narrow it to the paths the integration tests exercise
-  # (the packages they import, their compose files, the image inputs). The
-  # default matches every file, so every ci:full PR runs Integration. The
-  # merge_group run and main never read it: they are always the full tier.
-  INTEGRATION_PATTERN: '.'
+  # CUSTOMIZE: a ci:full PR runs Integration only if a changed file matches: the integration
+  # tests, helpers, fixtures, image inputs, the trees they run and ci.yml (merge_group/main: always).
+  INTEGRATION_PATTERN: '^(\.github/workflows/ci\.yml|\.dockerignore|Makefile|test/lib\.sh)$|^(test/integration|test/fixtures|test/device_lifecycle|scripts|build|boot-container|platform-image|secure-world|secure-key-handling|hsm-self-defence|system-manager)/'
   # v1.24 (Tenant Agent m749, m751 (a)): the files a docs-only PR may touch. CUSTOMIZE: narrow it
   # in a repo that embeds or generates from docs/ (go:embed, OpenAPI, protos).
   DOCS_ONLY_PATTERN: '(\.md$|^docs/)'
@@ -2993,7 +2989,7 @@ jobs:
           # v1.80: it moves with the template's v1.80 preflight.
           # v1.81: it moves with the template's v1.81 preflight (the gomod output).
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "87da01300b9b16fa29454b6f00e4b3484044a41781ee08fdf08940489e0b32d9"
+          PRODUCER_SHA256 = "aed22e0952f78a7ee46b56f5bfbaeb09a30dce41fb08e4515e4a8162b473de53"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
