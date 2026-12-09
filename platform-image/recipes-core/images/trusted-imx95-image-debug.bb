@@ -28,6 +28,12 @@ IMAGE_INSTALL:append = " bash gdb strace imx-test"
 # debug image also names it directly for bring-up.
 IMAGE_INSTALL:append = " tpm2-tools"
 
+# The development xkmsd profile (trusted-imx95-xkmsd-dev_1.0.bb,
+# docs/platform-image/xkmsd.md): xkmsd enabled on software keys made on the
+# device. Debug image only; the production image never names it
+# (test/platform_image_xkmsd_test.sh).
+IMAGE_INSTALL:append = " trusted-imx95-xkmsd-dev"
+
 # Plan 204, slice 9 (docs/platform-image/build.md, "Reaching the debug
 # image"): the debug image, and only it, is reached over ssh, key-only.
 # OpenSSH's server (openssh-sshd), and root's authorized_keys from the key
