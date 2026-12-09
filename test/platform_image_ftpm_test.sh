@@ -3,7 +3,7 @@
 # approved; issue #378; provisional defaults): the revision pins match
 # docs/secure-world/build.md, the NV storage follows TRUSTED_IMX95_FTPM_NV (REE FS
 # by default, RPMB only under rpmb), and the debug image
-# alone carries tpm2-tools.
+# installs tpm2-tools by name; the production image gets it through the EK package.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -361,9 +361,16 @@ done
 rpfs=$(git -C "$ROOT" grep -h 'CFG_RPMB_FS=y' -- platform-image | grep -v "^${sel}_CONF\[rpmb\] = " || true)
 expect "CFG_RPMB_FS=y occurs only in the rpmb set" test "$rpfs" = "$rpset"
 
-# tpm2-tools: the debug image only.
+# tpm2-tools (owner ruling 1873, plan 378 slice 6): the production image installs
+# the EK package, which brings tpm2-tools through its RDEPENDS; the debug image
+# requires the production image and names tpm2-tools as well.
 expect "the debug image installs tpm2-tools" nc "$dbg" 'IMAGE_INSTALL.*tpm2-tools'
-expect "the production image does not name tpm2-tools" none tpm2-tools "$img"
+expect "the debug image requires the production image" nc "$dbg" '^require trusted-imx95-image\.bb$'
+expect "the production image installs the EK package" nc "$img" '^IMAGE_INSTALL:append = " trusted-imx95-ftpm-ek"$'
+no_tools() { ! nc "$1" 'tpm2-tools'; }
+expect "the production image takes tpm2-tools only through the EK package" no_tools "$img"
+ek_rec=$ROOT/platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb
+expect "the EK package needs tpm2-tools" nc "$ek_rec" '^RDEPENDS:\$\{PN\} = "tpm2-tools"$'
 
 # The documentation: exists, marks its defaults provisional, no internal detail.
 expect "docs/ftpm/build.md exists" test -s "$doc"

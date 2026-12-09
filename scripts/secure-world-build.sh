@@ -559,7 +559,7 @@ step src-mstpm fetch_src mstpm "${pin[MSTPM_REPO]}" "${pin[MSTPM_COMMIT]}"
 # summary, stops the build before anything is published. build-info.txt
 # records the counts and the table's SHA-256.
 cve_table=$root/secure-world/optee-cves.txt
-optee_cves=$(python3 "$root/scripts/optee-cve-check.py" --tree "$work/src/optee" --table "$cve_table") || {
+optee_cves=$(python3 -I "$root/scripts/optee-cve-check.py" --tree "$work/src/optee" --table "$cve_table") || {
 	printf '%s\n' "$optee_cves" >&2
 	die "OP-TEE advisory check: optee-cve-check.py could not judge $work/src/optee against $cve_table; nothing published"
 }
@@ -614,7 +614,7 @@ tfa_make_db() {
 	vmake -C "$src/tfa" -p -n "${bl31_args[@]}"
 }
 step bl31-db tfa_make_db
-tfa_posture=$(python3 "$root/scripts/tfa-posture-check.py" --make-db "$logs/bl31-db.log" \
+tfa_posture=$(python3 -I "$root/scripts/tfa-posture-check.py" --make-db "$logs/bl31-db.log" \
 	--open ENABLE_STACK_PROTECTOR) || {
 	printf '%s\n' "$tfa_posture" >&2
 	die "BL31 posture: make's database of the BL31 make line ($logs/bl31-db.log) does not meet the release settings of docs/secure-world/tfa-posture.md; nothing published"

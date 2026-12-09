@@ -26,7 +26,8 @@ import sys
 # its "source" lines name the commit. load_codes() fills the dicts below from
 # it; --check-source diffs it with ele_ahab.c at the pin (make
 # ele-event-codes-check). The stage names and the groups below are this
-# project's reading (the event log survey), not U-Boot's, so they stay here.
+# project's reading (docs/boot-container/ele-events.md, "Output"), not
+# U-Boot's, so they stay here.
 CODES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "ele-event-codes.txt")
 CODE_TABLES = ("ipc", "status", "cmd", "ind", "lifecycle")
@@ -39,7 +40,8 @@ MU = {}
 # Bits 23..16: the command that produced the event (table cmd).
 COMMANDS = {}
 
-# The boot stage a command stands for (survey §6 item 4).
+# The boot stage a command stands for (docs/boot-container/ele-events.md,
+# "Output", the Command bullet).
 STAGES = {
     0x02: "enclave firmware",
     0x87: "container header",
@@ -50,8 +52,9 @@ STAGES = {
 # Bits 15..8: the indication, why the command failed (table ind).
 INDICATIONS = {}
 
-# Secure boot groups of the indications (survey §6 item 3). A known code in
-# none of these groups is "other".
+# Secure boot groups of the indications (docs/boot-container/ele-events.md,
+# "Output", the Indication group bullet). A known code in none of these
+# groups is "other".
 GROUPS = {
     "signature-key": (0xF0, 0xF9, 0xFA, 0xFC, 0xEF, 0xD0),
     "content": (0xF1, 0xF7, 0xFB, 0xC3, 0xC4, 0xC5, 0xC6, 0xE0, 0xB9),
