@@ -120,6 +120,12 @@ if [ "$network" = bridge ]; then
   args+=(--env "GOPROXY=${DEVCACHE_GOPROXY:+$DEVCACHE_GOPROXY|}https://proxy.golang.org" --env "GOMODCACHE=$modcache")
   # GOPRIVATE only: no forge credential enters the container (above).
   if [ -n "${GOPRIVATE:-}" ]; then args+=(--env GOPRIVATE); fi
+  # Template v6 (ci-template v1.36): the Trivy database repositories a
+  # self-hosted runner sets travel with the stage, so trivy fetches its
+  # databases from the runner's mirror; none of them is a credential.
+  for v in TRIVY_DB_REPOSITORY TRIVY_JAVA_DB_REPOSITORY TRIVY_INSECURE; do
+    if [ -n "${!v:-}" ]; then args+=(--env "$v"); fi
+  done
 fi
 
 cleanup() { docker rm -f -v "$name" >/dev/null 2>&1 || true; }
