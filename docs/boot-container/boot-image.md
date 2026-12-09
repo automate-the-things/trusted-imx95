@@ -31,8 +31,12 @@ of every input digest and tool version are written to `BI_OUT`. Readers read the
 `BI_OUT/current/` (`out/boot-image/current/boot-image.bin`): `current` is a link to a version
 directory in `BI_OUT`, and a run publishes its whole set with one rename, of the new link over
 `current` (or of a new `BI_OUT` whole). Only then are the old version directory and a set written
-straight into `BI_OUT` by an earlier layout removed, so a reader never sees a partial or mixed set; a
-run that cannot remove them fails, with the new set published. A run that fails before the rename,
+straight into `BI_OUT` by an earlier layout removed; a run that cannot remove them fails, with the
+new set published. To read one whole set, resolve the `current` link once and read every file from
+the version directory it names: a reader that opens files through `current/` one by one can mix two
+sets when a run publishes between them. The old version directory is removed right after the
+rename, so a reader still in it can get "No such file or directory"; it then resolves `current`
+again and starts over. A run that fails before the rename,
 or is stopped by a signal at any point, leaves no staging directory behind and never removes the set
 `current` names. `make boot-image-sign-test` tests it
 with `scripts/ahab/test-hsm.py` as the signer. See [signing-pipeline.md](signing-pipeline.md),
