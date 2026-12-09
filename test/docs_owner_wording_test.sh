@@ -141,6 +141,48 @@ for anchor in '1. **RPMB key programming.' 'Programming the RPMB key is open:'; 
 	fi
 done
 
+# An owner decision carries its number and queue item, never a bare date.
+# no_bare_date FILE: FILE has no "(owner, 20..", no "owner decided ... (20.."
+# and no bracketed date. ob and cb are the brackets, written as \x28 and \x29
+# for the reason given above. Prints the failure; returns 1 on one.
+ob=$'\x28'
+cb=$'\x29'
+bare_date_re="[$ob]owner, 20|[Oo]wner('s)? deci[a-z]*[^.]{0,60}[$ob]20[0-9]{2}-|[$ob]20[0-9]{2}-[0-9]{2}-[0-9]{2}"
+no_bare_date() {
+	local text
+	text=$(flat "$1")
+	if [[ $text =~ $bare_date_re ]]; then
+		echo "FAIL $1: owner cited by a bare date: ${BASH_REMATCH[0]}"
+		return 1
+	fi
+}
+if no_bare_date "$ROOT/docs/ftpm/README.md"; then
+	echo "ok   docs/ftpm/README.md: no owner citation by bare date"
+else
+	fails=$((fails + 1))
+fi
+
+# Negative: the check refuses a copy of the README with each bare-date form
+# put back: FROM|TO, FROM replaced by TO in the real text.
+for pair in \
+	"The \`ftpm\` row of SPEC.md sets the location:|The owner decided the location ${ob}2026-11-23${cb}:" \
+	", as the SPEC.md row states.| ${ob}owner, 2026-11-25${cb}." \
+	"The \`ftpm\` row of SPEC.md gives the board|By the owner's decision ${ob}2026-11-18${cb} the board has"; do
+	from=${pair%%|*}
+	to=${pair#*|}
+	bent=${readme/"$from"/"$to"}
+	printf '%s\n' "$bent" >"$tmp/README.md"
+	if [ "$bent" = "$readme" ]; then
+		echo "FAIL bare-date fixture '$to': not inserted"
+		fails=$((fails + 1))
+	elif no_bare_date "$tmp/README.md" >/dev/null; then
+		echo "FAIL bare-date check accepts '$to'"
+		fails=$((fails + 1))
+	else
+		echo "ok   bare-date check refuses '$to'"
+	fi
+done
+
 # No proposal in docs/ drops its approver: a bare "proposed, not yet approved"
 # names nobody.
 bare=$(cd "$ROOT" && git grep -l -i -e "not yet approved" -- docs platform-image secure-world system-manager || true)
