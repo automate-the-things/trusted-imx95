@@ -252,6 +252,47 @@ run "one identifier granted once next to a NONE grant passes --print" 0 "fusa DE
 cp "$work/out" "$work/m7-scmi-t16.txt"
 run "one identifier granted once next to a NONE grant passes" 0 "sm-scmi-check: OK" "$t" fake "$work/m7-scmi-t16.txt"
 
+# A field indexes one object space: two identifier names of one field that
+# resolve to one number grant one wire object twice, and fail in every mode.
+t=$work/t17
+mk_tree "$t"
+printf '%s\n' '#define DEV_SM_CLK_CAN1_ALIAS  DEV_SM_CLK_CAN1' >>"$t/devices/MIMX95/sm/dev_sm_clock.h"
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" '.clkPerms[DEV_SM_CLK_CAN1_ALIAS] = SM_SCMI_PERM_ALL'
+want="the M7 record grants clkPerms number 44 twice (DEV_SM_CLK_CAN1 and DEV_SM_CLK_CAN1_ALIAS)"
+run "an alias of a granted identifier under one field fails" 1 "$want" "$t" fake "$work/m7-scmi.txt"
+run "an alias of a granted identifier under one field fails --print" 1 "$want" --print "$t" fake
+run "an alias of a granted identifier under one field fails --sources" 1 "$want" --sources "$t" fake
+
+# A literal index and a name of the same number, in either order.
+t=$work/t18
+mk_tree "$t"
+printf '%s\n' '#define DEV_SM_LMM_TWO  2U' >"$t/devices/MIMX95/sm/dev_sm_lmm.h"
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" '.lmmPerms[DEV_SM_LMM_TWO] = SM_SCMI_PERM_ALL'
+want="the M7 record grants lmmPerms number 2 twice (2 and DEV_SM_LMM_TWO)"
+run "a literal index and a name of one number fail" 1 "$want" "$t" fake "$work/m7-scmi.txt"
+run "a literal index and a name of one number fail --print" 1 "$want" --print "$t" fake
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" '.clkPerms[044] = SM_SCMI_PERM_ALL'
+want="the M7 record grants clkPerms number 44 twice (DEV_SM_CLK_CAN1 and 044)"
+run "a name and a literal index of one number fail" 1 "$want" "$t" fake "$work/m7-scmi.txt"
+
+# Fields that share a protocol index different object spaces: one number
+# under rtcPerms and buttonPerms (both bbm, as in the real manifest) passes.
+t=$work/t19
+mk_tree "$t"
+printf '%s\n' '#define DEV_SM_RTC_BBNSM  0U' '#define DEV_SM_BUTTON_0   0U' >"$t/devices/MIMX95/sm/dev_sm_bbm.h"
+scmi_h "$t/configs/fake/config_scmi.h" "${m7_lines[@]}" \
+	'.rtcPerms[DEV_SM_RTC_BBNSM] = SM_SCMI_PERM_PRIV' '.buttonPerms[DEV_SM_BUTTON_0] = SM_SCMI_PERM_NOTIFY'
+run "one number under two fields of one protocol passes --print" 0 "bbm DEV_SM_BUTTON_0 0 NOTIFY" --print "$t" fake
+cp "$work/out" "$work/m7-scmi-t19.txt"
+run "one number under two fields of one protocol passes" 0 "sm-scmi-check: OK" "$t" fake "$work/m7-scmi-t19.txt"
+
+# An alias #define that no grant uses changes nothing.
+t=$work/t20
+mk_tree "$t"
+printf '%s\n' '#define DEV_SM_CLK_CAN1_ALIAS  DEV_SM_CLK_CAN1' >>"$t/devices/MIMX95/sm/dev_sm_clock.h"
+run "an unused alias passes --print" 0 "clock DEV_SM_CLK_CAN1 44 ALL" --print "$t" fake
+run "an unused alias passes" 0 "sm-scmi-check: OK" "$t" fake "$work/m7-scmi.txt"
+
 t=$work/t9
 mk_tree "$t"
 scmi_h "$t/configs/fake/config_scmi.h"

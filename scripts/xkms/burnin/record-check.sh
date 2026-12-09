@@ -307,6 +307,10 @@ hexrun_re='[0-9A-Fa-f]{32,}'
 # a 16-byte key is 22 base64 characters unpadded, 24 padded; the standard
 # and the url alphabet (- and _) both
 b64run_re='[A-Za-z0-9+/_-]{22,}'
+# the git-describe token xkmsctl --version prints, <prefix>/v<semver> with an
+# optional -<n>-g<hex> (sdk/go/v0.66.0-alpha-36-g5789a43ac1e6): every part is
+# bounded short, so no 22-character base64 or 32-character hex run fits in it
+describe_re='^([a-z][a-z0-9_-]{0,15}/){0,4}v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[0-9A-Za-z]{1,16}(\.[0-9A-Za-z]{1,16}){0,3})?(-[0-9]{1,6}-g[0-9a-f]{7,16})?$'
 clean=1
 n=0
 for l in "${lines[@]}"; do
@@ -314,6 +318,17 @@ for l in "${lines[@]}"; do
 	# the commit, where the record names it, is not key material
 	t=$l
 	if [ -n "$commit" ] && [[ $commit =~ $hex40_re ]]; then t=${t//"$commit"/}; fi
+	# nor is the git-describe token of the xkmsd-version line (only that
+	# line, only one whole space-separated word matching describe_re); every
+	# other word of the line is still checked below
+	if [[ $t =~ ^xkmsd-version: ]]; then
+		t2="" cut=0
+		read -ra words <<<"$t"
+		for w in "${words[@]}"; do
+			if [ "$cut" = 0 ] && [[ $w =~ $describe_re ]]; then cut=1; else t2+="$w "; fi
+		done
+		t=$t2
+	fi
 	why=""
 	if [[ $t =~ $pem_re ]]; then
 		why="a PEM header"

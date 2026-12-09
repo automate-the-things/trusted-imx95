@@ -48,9 +48,10 @@ OPTEE_PLATFORM=imx-mx95evk
 
 # The secure DRAM window of BL31 (BL32_BASE, BL32_SIZE) and OP-TEE
 # (CFG_TZDRAM_START, CFG_TZDRAM_SIZE): one pair, passed to both builds, which
-# must agree or OP-TEE runs in memory the normal world can reach. PROPOSED,
-# PENDING OWNER APPROVAL: these are NXP's vendor defaults (0x8C000000, 32 MiB,
-# ending 0x8DFFFFFF, the end of the SM's secure window below): imx-atf
+# must agree or OP-TEE runs in memory the normal world can reach.
+# ACCEPTED (owner decision 1873, queue item 456): the vendor defaults and the
+# System Manager window's end. These are NXP's vendor defaults (0x8C000000,
+# 32 MiB, ending 0x8DFFFFFF, the end of the SM's secure window below): imx-atf
 # TFA_COMMIT plat/imx/imx9/imx95/platform.mk:63-64 sets BL32_BASE and
 # BL32_SIZE to them with ?=, so the pair the script passes on the make line
 # is the one BL31 uses. Base and size are 2 MiB aligned.
@@ -65,9 +66,10 @@ BL31_BASE=0x8A200000
 BL31_SIZE=0x00040000
 
 # The SM's secure window for the A55 (SM_SECURE_BASE, SM_SECURE_END inclusive):
-# the BL32 and BL31 windows above must lie inside it. PROPOSED,
-# PENDING OWNER APPROVAL. The script requires it to equal the DDR EXEC grant
-# of system-manager/ap-s-grants.txt, and every scripts/sm-build.sh build
+# the BL32 and BL31 windows above must lie inside it.
+# ACCEPTED (owner decision 1873, queue item 456): the vendor defaults and the
+# System Manager window's end. The script requires it to equal the DDR EXEC
+# grant of system-manager/ap-s-grants.txt, and every scripts/sm-build.sh build
 # refuses a configuration in which a DDR grant of any agent but AP-S
 # overlaps it.
 SM_SECURE_BASE=0x8A000000

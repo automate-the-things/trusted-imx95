@@ -517,6 +517,71 @@ sys.exit(1 if problems else 0)
 EOF
 expect_rc 0 cite-doc
 
+# --lock-value reads a pin with the parser the decoder itself uses: trailing
+# blanks and CRLF endings are stripped, a missing or empty key exits 2 naming
+# the key and the lock. make ele-event-codes-check reads its pins with it, so
+# a pin line the decoder accepts cannot give make another value.
+lock_value() {
+	RC=0
+	python3 -I "$DEC" --lock "$1" --lock-value "$2" >"$OUT" 2>"$TMP/lock-value.err" || RC=$?
+	cat "$TMP/lock-value.err" >>"$OUT"
+}
+want_commit=$(grep '^uboot_commit=' "$LOCK" | cut -d= -f2)
+while IFS= read -r l; do
+	case $l in
+	uboot_commit=*) printf '%s  \t \n' "$l" ;;
+	*) printf '%s\n' "$l" ;;
+	esac
+done <"$LOCK" >"$TMP/spaced.lock"
+while IFS= read -r l; do printf '%s\r\n' "$l"; done <"$LOCK" >"$TMP/crlf.lock"
+grep -v '^uboot_commit=' "$LOCK" >"$TMP/missing.lock"
+{ printf 'uboot_commit=  \r\n'; grep -v '^uboot_commit=' "$LOCK"; } >"$TMP/empty.lock"
+
+lock_value "$LOCK" uboot_commit
+expect_rc 0 lock-value-clean
+if [ "$(cat "$OUT")" != "$want_commit" ]; then fail "lock-value-clean: not the pinned commit '$want_commit'"; fi
+lock_value "$TMP/spaced.lock" uboot_commit
+expect_rc 0 lock-value-trailing-blanks
+if [ "$(cat "$OUT")" != "$want_commit" ]; then fail "lock-value-trailing-blanks: value not stripped"; fi
+lock_value "$TMP/crlf.lock" uboot_commit
+expect_rc 0 lock-value-crlf
+if [ "$(cat "$OUT")" != "$want_commit" ]; then fail "lock-value-crlf: value not stripped"; fi
+for key in uboot_archive_url uboot_archive_sha256; do
+	lock_value "$TMP/crlf.lock" "$key"
+	expect_rc 0 "lock-value-crlf-$key"
+	if [ "$(cat "$OUT")" != "$(grep "^$key=" "$LOCK" | cut -d= -f2-)" ]; then
+		fail "lock-value-crlf-$key: value not stripped"
+	fi
+done
+lock_value "$TMP/missing.lock" uboot_commit
+expect_rc 2 lock-value-missing
+expect_line "uboot_commit" lock-value-missing
+expect_line "$TMP/missing.lock" lock-value-missing
+lock_value "$TMP/empty.lock" uboot_commit
+expect_rc 2 lock-value-empty
+expect_line "uboot_commit" lock-value-empty
+lock_value "$TMP/absent.lock" uboot_commit
+expect_rc 2 lock-value-no-lock
+expect_line "$TMP/absent.lock" lock-value-no-lock
+lock_value "$LOCK" 'uboot commit'
+expect_rc 2 lock-value-bad-key
+RC=0
+python3 -I "$DEC" --lock "$LOCK" --lock-value uboot_commit --check-source "$TMP/none" >"$OUT" 2>&1 || RC=$?
+expect_rc 2 lock-value-with-check-source
+expect_no_line "$want_commit" lock-value-with-check-source
+RC=0
+python3 -I "$DEC" --lock "$LOCK" --lock-value uboot_commit --lifecycle 0x8 >"$OUT" 2>&1 || RC=$?
+expect_rc 2 lock-value-with-lifecycle
+expect_no_line "$want_commit" lock-value-with-lifecycle
+
+RC=0
+make -C "$ROOT" -n --no-print-directory ele-event-codes-check >"$OUT" 2>&1 || RC=$?
+expect_rc 0 make-n-lock-value
+for key in uboot_commit uboot_archive_url uboot_archive_sha256; do
+	expect_line "--lock-value $key" make-n-lock-value
+done
+expect_no_line 's/^uboot_' make-n-lock-value
+
 if [ "$FAILS" -ne 0 ]; then
 	echo "ele_event_decode_test: $FAILS failure(s)"
 	exit 1

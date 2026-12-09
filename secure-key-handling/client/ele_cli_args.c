@@ -160,10 +160,25 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->op = ELE_CLI_DEL;
 		if (ele_parse_u32(argv[4], &cmd->key_id) != 0)
 			return -1;
+	} else if (!strcmp(argv[3], "put") && argc == 6) {
+		/* put DATA-ID DATA-FD: the data comes from a descriptor under the
+		 * message's rules, never from argv and never the nonce's. */
+		cmd->op = ELE_CLI_PUT;
+		if (ele_parse_u32(argv[4], &cmd->data_id) != 0)
+			return -1;
+		if (ele_parse_u32(argv[5], &fd) != 0 || fd > 1023 || (int)fd == cmd->nonce_fd)
+			return -1;
+		cmd->msg_fd = (int)fd;
+	} else if (!strcmp(argv[3], "get") && argc == 5) {
+		cmd->op = ELE_CLI_GET;
+		if (ele_parse_u32(argv[4], &cmd->data_id) != 0)
+			return -1;
 	} else {
 		return -1;
 	}
-	if (raw && cmd->op != ELE_CLI_SIGN)
+	if (raw && cmd->op != ELE_CLI_SIGN && cmd->op != ELE_CLI_GET)
+		return -1;
+	if (split && (cmd->op == ELE_CLI_PUT || cmd->op == ELE_CLI_GET))
 		return -1;
 	/* The trace never shares a descriptor with the credential or the
 	 * message: it is written to, they are read whole. */

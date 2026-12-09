@@ -239,9 +239,14 @@ The verdict below is computed from the lines recorded in 4.1 and in
 Every blob fails, so the gate on these inputs ends in `SUMMARY platform-image-dt: FAIL` with exit 1; no recorded
 input is one a checker cannot load. The device tree of row 377 slice 6,
 `platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts` (the window reservation and the CMA
-`alloc-ranges` above the window), is now the one blob the image builds and deploys. It is expected to pass both reservation checks and to keep the one `dt-master` FAIL on
-`rcec@1,0` until slice 7b. A run on a real deploy directory needs the Yocto build host; its result is recorded here
-when one exists.
+`alloc-ranges` above the window), is now the one blob the image builds and deploys. It is expected to pass both reservation checks. Its one
+`dt-master` finding, `rcec@1,0` in no `iommu-map` entry, is a named open finding of the gate
+(`platform-image/dt-open-findings.txt`), printed as `INFO open` in place of FAIL: accepted (owner decision 1873,
+queue item 456: every recommendation of the board-row plans accepted as written), the plan's answer being a named
+open finding in the gate until a B1 or B2 capture shows whether the collector is bound and issues DMA, with no
+guessed stream ID. `scripts/platform-image-build.sh` runs the gate on its deploy directory after bitbake and before
+it publishes anything; on a FAIL it publishes nothing. A run on a real deploy directory needs the Yocto build host;
+its result is recorded here when one exists.
 
 ## 5. Not covered here
 
@@ -249,4 +254,13 @@ when one exists.
   ([board-check.md](board-check.md#the-capture-read-only)), and that capture answers the two things #440 left to a
   live tree: which blob the board boots (`/sys/firmware/fdt`), and the command line the boot loader passes
   (`/proc/cmdline`, checked against the blob's `/chosen/bootargs`).
+  Plan 377's step B1 read both on the development board's stock image on 2026-12-09
+  ([board-check.md](board-check.md#observed-on-the-stock-image-step-b1-2026-12-09)): the booted blob is the
+  `NXP FRDM-IMX95-PRO` tree (compatible `fsl,frdm-imx95-pro`, U-Boot `2026.04-lf_v2026.04`, Linux `6.18.20-2.0.0`),
+  and its command line is `console=ttyLP0,115200 earlycon root=/dev/mmcblk0p2 rootwait rw`, equal to the blob's
+  `/chosen/bootargs`; `cmdline` PASSes on both. `dt-master` FAILs on `rcec@1,0` in the live tree and in the blob, as
+  in 4.2. Both root complex event collectors (class 0x080700, the `rcec@1,0` functions at PCI 0002:00:01.0 and
+  0003:01:01.0) are bound to the generic `pcieport` driver; no endpoint driver binds them. The capture shows the
+  binding, not whether a collector issues DMA, so the `rcec@1,0` finding stays open. Steps B2 and B3 (this
+  repository's build in RAM) are not run yet.
 - Layer 1 (the TRDC) and the System Manager's grants, which `scripts/sm-grants-check.sh` covers.

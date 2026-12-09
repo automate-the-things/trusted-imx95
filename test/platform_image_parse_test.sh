@@ -59,6 +59,14 @@ case $1 in
 	# What bitbake holds for the selector: the environment's value (it is passed
 	# through) or the recipe default; BB_NV overrides both.
 	echo "TRUSTED_IMX95_FTPM_NV=\"${BB_NV-${TRUSTED_IMX95_FTPM_NV:-reefs}}\""
+	# The EK recipe's defaults; BB_EK_HANDLE and BB_EK_ALG override them, and
+	# BB_EK_FAIL makes the recipe fail to parse (as an emptied value skips it).
+	if [ "$2" = trusted-imx95-ftpm-ek ] && [ -n "${BB_EK_FAIL:-}" ]; then
+		echo "ERROR: Nothing PROVIDES 'trusted-imx95-ftpm-ek'" >&2
+		exit 1
+	fi
+	echo "TRUSTED_IMX95_FTPM_EK_HANDLE=\"${BB_EK_HANDLE-0x81010001}\""
+	echo "TRUSTED_IMX95_FTPM_EK_ALG=\"${BB_EK_ALG-rsa2048}\""
 	;;
 esac
 EOF
@@ -82,10 +90,12 @@ expect "no bitbake: it says bitbake is not on PATH" test "${out##*bitbake is not
 run "$tmp/stub:$tools" "$want"
 expect "matching MACHINE: the script passes" test "$rc" -eq 0
 expect "matching MACHINE: it reports OK" test "${out##*parse: OK*}" != "$out"
-expect "the fTPM recipe and both image targets were queried" test "$(cat "$tmp/log")" = "optee-ftpm
+expect "the fTPM recipe, the EK recipe and both image targets were queried" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek
 trusted-imx95-image
 trusted-imx95-image-debug"
 expect "the default NV backend is reefs and the run says so" test "${out##*fTPM NV backend reefs (TRUSTED_IMX95_FTPM_NV, the recipe default*}" != "$out"
+expect "the default EK pair: the run says so" test "${out##*fTPM EK handle 0x81010001, algorithm rsa2048*}" != "$out"
 expect "the selector is passed through to bitbake" test "$(cat "$tmp/kill.pass")" = " BB_NUMBER_THREADS PARALLEL_MAKE TRUSTED_IMX95_FTPM_NV"
 
 # TRUSTED_IMX95_FTPM_NV=rpmb (production): the production image parses, the debug image skips itself.
@@ -94,6 +104,7 @@ expect "rpmb: the parse passes" test "$rc" -eq 0
 expect "rpmb: it reports OK" test "${out##*parse: OK*}" != "$out"
 expect "rpmb: the run says the backend is rpmb, from the environment" test "${out##*fTPM NV backend rpmb (TRUSTED_IMX95_FTPM_NV, the environment)*}" != "$out"
 expect "rpmb: the production image was checked, the debug image was only probed for its skip" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek
 trusted-imx95-image
 trusted-imx95-image-debug"
 expect "rpmb: the production image line is printed" test "${out##*trusted-imx95-image MACHINE=*}" != "$out"
@@ -113,6 +124,7 @@ expect "rpmb: the missing skip reason is named" test "${out##*"$msg"*}" != "$out
 # reefs set explicitly parses both images, as the default does.
 TRUSTED_IMX95_FTPM_NV=reefs run "$tmp/stub:$tools" "$want"
 expect "reefs: the parse passes and queries both images" test "$rc" -eq 0 -a "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek
 trusted-imx95-image
 trusted-imx95-image-debug"
 
@@ -122,6 +134,30 @@ expect "a bad backend: the script fails" test "$rc" -ne 0
 msg="TRUSTED_IMX95_FTPM_NV is 'flash', not reefs or rpmb"
 expect "a bad backend: it names the value" test "${out##*"$msg"*}" != "$out"
 expect "a bad backend: no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm"
+
+# The EK handle and algorithm bitbake uses must be the documented pair.
+BB_EK_HANDLE=0x81010002 run "$tmp/stub:$tools" "$want"
+expect "another EK handle: the script fails" test "$rc" -ne 0
+msg="trusted-imx95-ftpm-ek: TRUSTED_IMX95_FTPM_EK_HANDLE is '0x81010002', the documented EK handle is '0x81010001'"
+expect "another EK handle: it names the variable, the value and the wanted value" test "${out##*"$msg"*}" != "$out"
+expect "another EK handle: the EK recipe was asked for, no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek"
+expect "another EK handle: no OK line" test "${out##*parse: OK*}" = "$out"
+BB_EK_ALG=ecc256 run "$tmp/stub:$tools" "$want"
+expect "another EK algorithm: the script fails" test "$rc" -ne 0
+msg="trusted-imx95-ftpm-ek: TRUSTED_IMX95_FTPM_EK_ALG is 'ecc256', the documented EK algorithm is 'rsa2048'"
+expect "another EK algorithm: it names the variable, the value and the wanted value" test "${out##*"$msg"*}" != "$out"
+BB_EK_HANDLE='' run "$tmp/stub:$tools" "$want"
+expect "an empty EK handle: the script fails" test "$rc" -ne 0
+msg="TRUSTED_IMX95_FTPM_EK_HANDLE is '', the documented EK handle is '0x81010001'"
+expect "an empty EK handle: it names the empty value" test "${out##*"$msg"*}" != "$out"
+BB_EK_ALG='' run "$tmp/stub:$tools" "$want"
+expect "an empty EK algorithm: the script fails" test "$rc" -ne 0
+BB_EK_FAIL=1 run "$tmp/stub:$tools" "$want"
+expect "an EK recipe that does not parse: the script fails" test "$rc" -ne 0
+expect "an EK recipe that does not parse: it says so" test "${out##*bitbake -e trusted-imx95-ftpm-ek failed*}" != "$out"
+expect "an EK recipe that does not parse: no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek"
 
 # The environment and bitbake must agree.
 TRUSTED_IMX95_FTPM_NV=rpmb BB_NV=reefs run "$tmp/stub:$tools" "$want"

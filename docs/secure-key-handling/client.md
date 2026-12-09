@@ -231,7 +231,19 @@ library's HSM API (`include/hsm/hsm_api.h` and `include/hsm/internal/*.h` at the
   `MONOTONIC_COUNTER` 1<<5; `PLAINTEXT_KEY` is never set, so no key leaves the enclave), `hsm_delete_key` (strict
   only), `hsm_close_key_management_service`;
 - signing: `hsm_open_signature_generation_service`, `hsm_generate_signature` (ECDSA P-256 with SHA-256),
-  `hsm_close_signature_generation_service`.
+  `hsm_close_signature_generation_service`;
+- data storage (RM00284 Rev. 4.5 §3.8): `hsm_open_data_storage_service` (no flag set),
+  `hsm_data_storage` with the store flag (`ele_store_data`, `put`) or the retrieve flag (`ele_retrieve_data`, `get`),
+  `hsm_close_data_storage_service`. The EL2GO flag is never set.
+
+**Data storage holds data, never a key from outside the enclave.** `put` stores 1 to 2048 bytes under a numeric data
+id and `get` reads them back; neither takes or returns key material, and no key is imported through it (import stays
+out of scope, [above](#import-is-out-of-scope)). A store sends no rollback flag, so stored data is **never
+rollback-protected**: a successful `put` prints `stored <id> committed-not-rollback-protected` and exits 0, and nothing
+in the client reports stored data otherwise. The store runs in the same one-child operation path as a generate or
+delete: the started marker is written just before `hsm_data_storage`, so a result lost after it is an unknown outcome,
+exit 3 ("the data storage may have changed"), never a success and never retried. A retrieve is not an update: any
+failure is a plain failure (exit 1), and a reported length of 0 or over 2048 bytes is refused with the buffer erased.
 
 The return code maps to the acknowledgement: `HSM_NO_ERROR` acknowledges the strict flag sent; any other code, `HSM_KEY_STORE_COUNTER` (0x10) included, is
 not a result the client can vouch for: it comes from an error-tagged response, which does not show whether the update
@@ -319,8 +331,18 @@ the message from fd N`. A message on the command line is a usage error (exit 2),
 message is read to EOF, a FIFO or pipe whose writer never closes its end blocks `ele_client` (no signature, no HSM
 call) until the writer closes it; the caller must close the write end once the message is written.
 
+**The data-storage commands** (`ele_client [--trace-fd <fd>] <store-id> <nonce-fd> put <data-id> <data-fd>` and
+`ele_client [--trace-fd <fd>] [--raw] <store-id> <nonce-fd> get <data-id>`). The data for `put` is read from a file
+descriptor under the message's rules (at most 1023, not `<nonce-fd>`, not a terminal, read to EOF), but only
+after the process memory is locked and the nonce is read, so the data never sits in unlocked memory, and before any
+HSM call: when the memory cannot be locked the data descriptor is not read at all. It must hold 1 to 2048 bytes, and anything else exits 2 with no HSM call, never truncated. `get`
+prints the data as one line of lowercase hex, or the raw bytes with `--raw`. `--split-confirmed` is a usage error on
+both, and `--raw` on `put`. Tests: `ele_cli_args_test.c` (the grammar and the read limits) and `test/ele_client_test.sh`
+(a put then a get over the shipped backend and the fake return the same bytes, hex and `--raw`; the exact `put` line;
+2049 and 0 bytes refused with no HSM call; exit 3 when the result is lost after the marker; the trace).
+
 **`sign` output.** `sign` writes the signature bytes to stdout as one line of lowercase hex, or as raw bytes with
-`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg-fd>`; `--raw` applies to `sign` and `attest` only). A test
+`--raw` (`ele_client --raw <store-id> <nonce-fd> sign <key-id> <msg-fd>`; `--raw` applies to `sign`, `get` and `attest` only). A test
 compares the output with the double's known signature bytes exactly.
 
 **The `attest` command** (`ele_client [--raw] attest <challenge-hex>`, or
@@ -379,7 +401,10 @@ twice, without a value, after the command or as `--trace-fd=N`, it is a usage er
 one JSON line to that descriptor, after the operation's own report and before the exit, in the fields
 `scripts/skh-policy-check.py` reads ([architecture.md](architecture.md), "The policy check"):
 
-- `api` (`hsm`) and `op`: `key_generate`, `key_delete`, `sign` or `attest`;
+- `api` (`hsm`) and `op`: `key_generate`, `key_delete`, `sign`, `attest` or `data_storage` (with `direction`
+  `store` for `put`, `retrieve` for `get`, and the numeric `data_id`);
+- on a `put`, `claimed`, the commit state the command reported, never `rollback-protected` (the writer refuses
+  it, and `scripts/skh-policy-check.py` fails a `data_storage` record that claims it); a `get` carries no claim;
 - on a generate, `generated_in` (`enclave`: the client has no import path);
 - on a generate or delete, `request_flags` and `ack_flags` (`strict`, `monotonic`: the flags the update sent and the
   ones the enclave acknowledged for it), `warnings` (`counter` for the counter warning), `counter_split` (the device
@@ -394,8 +419,7 @@ write a line too, with nothing sent. The line never holds the nonce, a message, 
 or response: none of them is passed to the writer. A descriptor that is not open for writing (closed, or open
 read-only) is refused before any enclave call: `ele_client: trace fd N is not open for writing`, exit 2, no line.
 A trace that cannot be written in full at the end (`/dev/full`) prints `ele_client: cannot write the trace to fd N` after the operation's own report and
-turns a success into exit 1; any other status is kept. `data_storage` is not traced: the client has no data-storage
-command yet.
+turns a success into exit 1; any other status is kept.
 
 Tests: `ele_cli_args_test.c` (the option's grammar) and `test/ele_client_test.sh`: the exact lines over the success
 double, traces over the double and over the shipped backend and the fake that `make skh-policy-check SKH_TRACE=<trace>`
@@ -578,16 +602,22 @@ directory's sources (a local file source, no fetch) against the image's own `imx
 `ele_hsm_consts_check.c` before the link so that a library whose constants differ fails the build, and installs the
 binary to `${sbindir}` only: no unit, no access rule, no storage directory, and no variable of the library's recipe.
 Its source list is the client link line of `scripts/ele-lib-build.sh`. It is opt-in: no image recipe names it, and a
-builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. Installing it by default waits on owner
-question Q8 ([plan](../plans/380.md)). The sysroot's header paths and the daemon's package name are marked `MISSING` in
+builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. It is not installed by default until
+the counter acknowledgement (Q1) and the key-store blob directory (Q7) are settled (Q8 of the
+[plan](../plans/380.md#owner-questions), owner decision 1873, queue item 456). The sysroot's header paths and the daemon's package name are marked `MISSING` in
 the recipe. CI builds nothing from it: `test/platform_image_ele_client_test.sh` reads it statically, and only
 `make platform-image-parse` and an image build on a build host would show that it parses and builds, which has not
 happened, so the recipe is not counted as tested.
 
 ## What is left open
 
-- **Owner:** the delete gap (above); the SE051's role. The calling side and the fail-closed rule are decided.
-  From the second reading, for the counter acknowledgement (no code change made on it): the counter-flag request is documented as completing
+- **Owner, answered:** accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans
+  accepted as written). The delete gap (above) is reported as today (deleted, not rollback-protected, exit 1) and put
+  to the vendor; no second deletion route is added. The SE051 stays unused, and is held disabled if UM12527 §2.5 shows
+  J4 can do that without rework. A stored data object needs no two-flag rule: a `put` reports the object as stored and
+  not rollback-protected, and succeeds. The calling side is decided, and fail closed stays the shipped default until B5
+  can run; the counter acknowledgement is then taken from the reply's raw rating surfaced by the library or from a
+  vendor answer, never from a bare success code. From the second reading, for the counter acknowledgement (no code change made on it): the counter-flag request is documented as completing
   only once the counter is updated, but the exhausted-counter warning reaches the caller as `HSM_NO_ERROR` on a
   success-tagged reply and is otherwise documented on the NVM export path, which the NVM manager handles, not the
   client; a before-and-after read of `chip_monotonic_counter` through `hsm_get_info` would be indirect evidence only
@@ -602,12 +632,15 @@ happened, so the recipe is not counted as tested.
   - **B2:** that `ele_client attest` returns a response of the assumed shape (RM00284 Rev. 4.5 §3.12): a 96-byte
     signature, the challenge once in the signed region, and the response version, which the client does not print
     and the operator records; how it is read on the board is open.
-  - **B3:** the counter split as the device reports it; runs only under owner question Q5 of the
-    [plan](../plans/380.md#owner-questions).
+  - **B3:** the counter split as the device reports it; runs once, after B1 and B2 (Q5 of the
+    [plan](../plans/380.md#owner-questions), owner decision 1873, queue item 456).
   - **B4:** a signature from a key the enclave holds, its size and that it verifies off the board
-    (RM00284 Rev. 4.5 §3.4); runs only under Q6.
+    (RM00284 Rev. 4.5 §3.4); runs only after B3 shows no split is configured, on a test key store on a tmpfs with a
+    probe built outside the image (Q6, owner decision 1873, queue item 456).
   - **B5:** whether the i.MX 95 firmware acknowledges the two flags as the architecture assumes; it stays
     **unconfirmed** ([architecture.md](architecture.md#key-store-rollback-protection)) and needs a configured
-    counter split, a fuse write (Q4), so it is never run here.
+    counter split, a fuse write. It belongs to the provisioning station (`oem-key-provisioning`), on a board the
+    owner assigns for it, never to the development board (Q4, owner decision 1873, queue item 456), so it is never
+    run here.
 - **The TrustZone configuration** is under Missing in [architecture.md](architecture.md#missing).
 - The counter fuse split is provisioning, the `oem-key-provisioning` row's; nothing here sets it.
