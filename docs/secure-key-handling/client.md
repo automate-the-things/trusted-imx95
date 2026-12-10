@@ -427,8 +427,8 @@ sent and returned, not what the command concluded. A refused generate (no `--spl
 write a line too, with nothing sent. The line never holds the nonce, a message, a signature, an attestation challenge
 or response: none of them is passed to the writer. A descriptor that is not open for writing (closed, or open
 read-only) is refused before any enclave call: `ele_client: trace fd N is not open for writing`, exit 2, no line.
-A trace that cannot be written in full at the end (`/dev/full`) prints `ele_client: cannot write the trace to fd N` after the operation's own report and
-turns a success into exit 1; any other status is kept.
+A trace that cannot be written in full at the end (`/dev/full`) prints `ele_client: cannot write the trace to fd N`
+after the operation's own report and turns a success into exit 1; any other status is kept.
 
 Tests: `ele_cli_args_test.c` (the option's grammar) and `test/ele_client_test.sh`: the exact lines over the success
 double, traces over the double and over the shipped backend and the fake that `make skh-policy-check SKH_TRACE=<trace>`

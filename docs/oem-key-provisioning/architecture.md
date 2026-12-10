@@ -67,7 +67,10 @@ The flow has two steps, in this order ([SPEC.md](../SPEC.md), `oem-key-provision
 ## Host-side SRK hash check
 
 A host-side check compares the SRK table hash of a public SRK set with an expected value; it programs nothing
-([srk-hash-check.md](srk-hash-check.md), provisional). Programming the hash is the owner's decision alone.
+([srk-hash-check.md](srk-hash-check.md), provisional). Programming the hash is the owner's decision alone. The write
+needs the owner's recorded approval; on a development board it is accepted (owner decision 1873, queue item 456: every
+recommendation of the board-row plans accepted as written; plan 381, question 3): no. At the station only, after B1,
+plan 381's read-only read of the silicon revision, gives the revision and with it the hash width.
 
 A host-side test builds and verifies a key-exchange signed message on a test SRK set; it sends nothing to a device
 ([key-exchange-msg.md](key-exchange-msg.md); wrapped-key blob format on test keys: [key-import-tlv.md](key-import-tlv.md), provisional).
@@ -80,7 +83,8 @@ A host-side checker reads one station record file and refuses a missing field or
 ## Host-side policy check of a provisioning run
 
 `scripts/okp-policy-check.py` is a host-side test and audit tool for provisioning traces. It is not part of the
-provisioning interface: nothing in the provisioning flow calls it, and the SPEC row does not name it. It reads one
+provisioning interface: nothing in the provisioning flow calls it. It is the row's accepted audit tool (see
+[Open questions](#open-questions), plan 381, question 1). It reads one
 JSONL trace of one provisioning run, one JSON record per step in the order the steps ran, named by `OKP_TRACE`
 (`make okp-policy-check OKP_TRACE=<file.jsonl>`) or passed as the script's argument. It performs no device step: it
 talks to no enclave, writes no fuse and closes no life cycle. It decides, failing closed, whether a recorded run
@@ -145,6 +149,14 @@ approval ([SPEC.md](../SPEC.md), `oem-key-provisioning` row; RM00284 §3.23, §3
 
 The order of the last two steps relative to each other, and relative to the key import, is not given by the
 SPEC row's citations (see [Missing](#missing)); the table lists them in the SPEC row's order, not as a decision.
+The station order is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans
+accepted as written; plan 381, questions 4 to 6): the import runs before the close, in OEM open, with every warning a
+failure; the counter fuse configuration runs at the station only, once, with the owner's approval recorded in the
+trace as `okp-policy-check` requires, never on a development board; and the close runs in the same session as the
+import, as the last step, after a read-only pre-close gate on the same boot
+([Pre-close gate and the close](#pre-close-gate-and-the-close)). These answers fix no place of the counter fuse
+configuration relative to the import. The order is to be revisited when the i.MX 95 Security Reference Manual is
+held; until then `okp-policy-check` keeps not checking the order.
 
 ## Station safety rules
 
@@ -292,11 +304,48 @@ a tool whose location variable is unset.
 - How far AN14861's RT1180 flow carries over unchanged to the i.MX 95 enclave: no cited document states the
   i.MX 95 differences.
 - Whether the key exchange and the key import can be repeated or undone, and in which order the fuse write, the
-  key import and the life-cycle close must run.
+  key import and the life-cycle close must run: no held document gives it, and the i.MX 95 Security Reference
+  Manual is not held. The accepted station order stands beside this gap (owner decision 1873, queue item 456: every
+  recommendation of the board-row plans accepted as written; plan 381, question 6): the import before the close, in
+  OEM open, with every warning a failure, to be revisited when that manual is held
+  ([Order of the steps](#order-of-the-steps)).
 
 ## Open questions
 
 - Answered by the owner, 2026-11-23: provisioning at the station uses SPSDK, pinned at 3.14.0 in `scripts/ahab/requirements.txt`. The 3.13.0 floor and the uuu/`libuuu` sub-choice are proposed, pending owner approval.
+- Answered by the owner: `make okp-policy-check` as the row's audit tool is accepted (owner decision 1873, queue
+  item 456: every recommendation of the board-row plans accepted as written; plan 381, question 1): yes, once slice 2
+  is on main. Slice 2 is on main, so it is the row's accepted audit tool
+  ([Host-side policy check of a provisioning run](#host-side-policy-check-of-a-provisioning-run)).
+- Answered by the owner: on whether a development board may run a volatile key exchange and import on throwaway keys
+  (B3 of plan 381), the answer is accepted (owner decision 1873, queue item 456: every recommendation of the
+  board-row plans accepted as written; plan 381, question 2): not yet. Yes only after a reader who holds RM00284
+  Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the key store's non-volatile
+  storage nor a counter bit, and that it does not need the SRK hash fused.
+- Answered by the owner: SRK hash fuses on a development board, accepted (owner decision 1873, queue item 456: every
+  recommendation of the board-row plans accepted as written; plan 381, question 3): no. At the station only, after B1,
+  plan 381's read-only read of the silicon revision, gives the revision and with it the hash width; the write needs
+  the owner's recorded approval.
+- Answered by the owner: the counter fuse configuration, accepted (owner decision 1873, queue item 456: every
+  recommendation of the board-row plans accepted as written; plan 381, question 4): at the station only, once, with
+  the owner's approval recorded in the trace as `okp-policy-check` requires; never on a development board.
+- Answered by the owner: the life-cycle close, accepted (owner decision 1873, queue item 456: every recommendation of
+  the board-row plans accepted as written; plan 381, question 5): the same session as the import, as the last step,
+  after a read-only pre-close gate on the same boot.
+- Answered by the owner: the import before or after the close, accepted (owner decision 1873, queue item 456: every
+  recommendation of the board-row plans accepted as written; plan 381, question 6): before, in OEM open, with every
+  warning a failure. To be revisited when the i.MX 95 Security Reference Manual is held; until then
+  `okp-policy-check` keeps not checking the order.
+- Answered by the owner: RPMB key programming and eMMC boot-partition writes, accepted (owner decision 1873, queue
+  item 456: every recommendation of the board-row plans accepted as written; plan 381, question 7): RPMB key
+  programming stays where the SPEC row puts it, after the close at the station, never on a development board. No
+  step of this row writes the boot partitions.
+- Answered by the owner: whether a passed pre-close gate is a record the audit requires before the close, accepted
+  (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381,
+  question 8): yes, after the owner adopts or amends the checklist of key-ceremony-survey.md §6. The owner adopted
+  that checklist (owner decision 1881, queue item IM-2), so the answer is yes: the station runs the
+  [pre-close gate](#pre-close-gate-and-the-close), and the policy check requires a passing gate record right before
+  the close ([Host-side policy check of a provisioning run](#host-side-policy-check-of-a-provisioning-run)).
 - Which side calls the enclave's HSM API, the Cortex-A55 Linux side or the Cortex-M7: the owner's, under `secure-key-handling` ([SPEC.md](../SPEC.md)).
 - Which life-cycle attribute an imported production key carries. One that also allows OEM open lets the key answer the
   pre-close check, but leaves it usable on a part that is still open; one that allows only OEM closed keeps it unusable

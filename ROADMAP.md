@@ -6,7 +6,7 @@
 ## Mission
 
 The device repository for the NXP FRDM-IMX95-PRO, the portfolio's first HSM device: its firmware, Linux image, secure world and secure key handling.
-go-xkms defines its wire protocol and runs xkmsd on it; go-trusted-platform provisions, enrolls and attests it and its image.
+go-xkms defines its wire protocol and runs xkmsd on it; go-trusted-platform is the party that provisions, enrolls and attests it and its image. Provisioning, enrollment and attestation are the planned rows `ftpm` and `device-lifecycle`; nothing attests the board until they ship.
 Every hardware design cites the vendor documents in [docs/references/](docs/references/README.md).
 
 ## Milestones
@@ -44,10 +44,15 @@ Planned, undated. No issue is filed yet; each line gets its issue once the owner
   - (c) Board test on the lab's board host: `tpm2_getcap`; `tpm2_createek`, or a read of the EK at its persistent handle; the same EK after a reboot. One lane at a time, the boot media unchanged (owner ruling 769), the redeploy coordinated with Infra together with the xkmsd web-console build and the barrier re-init.
   - (d) Provisioning: go-xkms endorse-01 issues the EK certificate only after an EdgeLock enclave attestation (owner ruling 1234), then enroll-01, then device-attest-01 in the `tpm` format.
   - (e) Measured boot: each stage that can extend the fTPM PCRs does, and each gap in [docs/ftpm/](docs/ftpm/README.md#measured-boot) is closed or accepted by the owner.
+- **measured-boot-chain** — every boot stage after the boot ROM measured into the firmware TPM with an event log the kernel reads, IMA anchored in the firmware TPM, the enclave firmware, the System Manager and the Cortex-M7 image covered by the enclave's report — [docs/measured-boot-chain/](docs/measured-boot-chain/README.md) — needs ftpm, secure-world, platform-image and boot-container; go-xkms reads the log (`boot-evidence`, `ima-evidence`)
 - **secure-key-handling** — keys held in the EdgeLock key store, never in the clear — issue #380 — the Cortex-A55 Linux side calls the HSM API (owner ruling 1234) — blocked: owner approval; the plan's owner questions Q1 to Q9 are answered as it recommends ([plan](docs/plans/380.md#owner-questions); owner decision 1873, queue item 456); board steps B1 to B4 not run, and B5 belongs to the provisioning station ([board-validation.md](docs/secure-key-handling/board-validation.md))
 - **oem-key-provisioning** — OEM keys imported and the life cycle closed through the enclave, closed only at the provisioning station and never on a development board (owner ruling 1234) — issue #381 — blocked: owner approval; IMX95RM and the Security Reference Manual missing
 - **hsm-device-protocol** — the device side of go-xkms's xkmsd-to-device protocol over 1 GbE and 10 GbE — issue #24 — the HSM is an xkmsd node (owner rulings 1243 and 1244); needs go-xkms's wire protocol (`go-xkms#1521`)
 - **device-lifecycle** — the device side of go-trusted-platform's provisioning, enrollment and attestation — issue #177 (folder index #25) — blocked: owner approval; per owner ruling 1234 the device first presents an EdgeLock enclave attestation (RM00284 §3.12, requested by the Cortex-A55), then go-xkms endorse-01 certifies the fTPM EK, then enroll-01 and device-attest-01 in the `tpm` format (ruling 927); the root, the EK binding and the wire format are open for go-xkms and go-trusted-platform
+- **manifest-board-layers** — the board's evidence for every attestation-manifest layer for one nonce: the enclave attestation, the firmware TPM quote and event log, and the endorsement-key certificate — [docs/manifest-board-layers/](docs/manifest-board-layers/README.md) — needs measured-boot-chain and device-lifecycle; go-xkms hardware-root-endorsement
+- **public-surface-stability** — the device protocol side, the evidence bundle, the image update interface and the provisioning record listed with versions; additive-only from the platform's version 1 freeze; guarded by the boundary check, golden bundles and an update-from-previous run — [docs/SPEC.md](docs/SPEC.md#features) — open
+- **pq-ahab** — hybrid SRK signing of AHAB containers, blocked until the PQC SRK hash fuse at the v1 release candidate — [docs/pq-ahab/](docs/pq-ahab/README.md) — blocked: PQC SRK hash fuse, deferred to the v1 release candidate
+- **enclave-key-parameters** — enclave device key curve, size and algorithm from the request — [docs/enclave-key-parameters/](docs/enclave-key-parameters/README.md) — open
 
 ## Future
 
@@ -58,7 +63,7 @@ None.
 Upstream:
 
 - go-xkms defines the wire protocol, `hsm-device-protocol` — `go-xkms#1521`.
-- go-trusted-platform provisions and attests the device, `hsm-device-lifecycle` — `go-trusted-platform#884`.
+- go-trusted-platform is to provision and attest the device (rows `ftpm` and `device-lifecycle`, planned), `hsm-device-lifecycle` — `go-trusted-platform#884`.
 - trusted-firmware's Cortex-M7 firmware on the board: its `imx95` row (`trusted-firmware#49`, closed 2026-10-25, the `frdm-imx95-m7` board) and its `hsm-self-defence` row (`trusted-firmware#50`, closed 2026-10-27); both sit on its open Cortex-M port, `trusted-firmware#161`, and its Phase 5 epic, `trusted-firmware#22`.
 - The vendor documents listed as missing in [docs/references/](docs/references/README.md).
 - NXP's Linux BSP release, which carries the `imx-atf` BL31 (owner ruling 1234) and the OP-TEE OS (owner ruling 771) the `secure-world` row builds; the release is provisional (#14).
