@@ -7,7 +7,7 @@
 
 trusted-imx95 is the device repository for the NXP FRDM-IMX95-PRO, at Layer 0 as a device repository: the board's firmware, its Linux image, its secure world and its secure key handling live here.
 The board is the i.MX 95 with six Cortex-A55, one Cortex-M33, one Cortex-M7, the EdgeLock secure enclave and the NPU (UM12527 §1.2, §2.1); it is the first HSM device of the portfolio.
-go-xkms defines the device's wire protocol and runs xkmsd on its Linux side; go-trusted-platform provisions, enrolls and attests the device and its image.
+go-xkms defines the device's wire protocol and runs xkmsd on its Linux side; go-trusted-platform is the party that provisions, enrolls and attests the device and its image. Provisioning, enrollment and attestation are the planned rows `ftpm` and `device-lifecycle`; nothing attests the board until they ship.
 It stays the platform image: there is no `trusted-firmware-imx95` repository, and other HSM devices live in trusted-firmware or a `trusted-firmware-<application>` repository.
 Every design and change about the hardware cites a document and section in [references/](references/README.md); a fact the documents do not give is reported as missing, never guessed.
 

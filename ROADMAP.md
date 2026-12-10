@@ -6,7 +6,7 @@
 ## Mission
 
 The device repository for the NXP FRDM-IMX95-PRO, the portfolio's first HSM device: its firmware, Linux image, secure world and secure key handling.
-go-xkms defines its wire protocol and runs xkmsd on it; go-trusted-platform provisions, enrolls and attests it and its image.
+go-xkms defines its wire protocol and runs xkmsd on it; go-trusted-platform is the party that provisions, enrolls and attests it and its image. Provisioning, enrollment and attestation are the planned rows `ftpm` and `device-lifecycle`; nothing attests the board until they ship.
 Every hardware design cites the vendor documents in [docs/references/](docs/references/README.md).
 
 ## Milestones
@@ -58,7 +58,7 @@ None.
 Upstream:
 
 - go-xkms defines the wire protocol, `hsm-device-protocol` — `go-xkms#1521`.
-- go-trusted-platform provisions and attests the device, `hsm-device-lifecycle` — `go-trusted-platform#884`.
+- go-trusted-platform is to provision and attest the device (rows `ftpm` and `device-lifecycle`, planned), `hsm-device-lifecycle` — `go-trusted-platform#884`.
 - trusted-firmware's Cortex-M7 firmware on the board: its `imx95` row (`trusted-firmware#49`, closed 2026-10-25, the `frdm-imx95-m7` board) and its `hsm-self-defence` row (`trusted-firmware#50`, closed 2026-10-27); both sit on its open Cortex-M port, `trusted-firmware#161`, and its Phase 5 epic, `trusted-firmware#22`.
 - The vendor documents listed as missing in [docs/references/](docs/references/README.md).
 - NXP's Linux BSP release, which carries the `imx-atf` BL31 (owner ruling 1234) and the OP-TEE OS (owner ruling 771) the `secure-world` row builds; the release is provisional (#14).
