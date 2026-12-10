@@ -563,7 +563,7 @@ check "ci.yml: the pull_request types include ready_for_review beside the others
 # condition that leaves an event without one of them fails here.
 sel="$TMP_ROOT/scan-selection.py"
 cat >"$sel" <<'EOF'
-import re, sys
+import json, re, sys
 lines = open(sys.argv[1]).read().splitlines()
 
 def cond(found, what):
@@ -603,7 +603,7 @@ def ev(expr, ctx):
     e = e.replace("!cancelled()", "True").replace("!=", " NE ").replace("!", " not ").replace(" NE ", " != ")
     e = e.replace("&&", " and ").replace("||", " or ")
     e = re.sub(r"\b(?:env|needs|github)\.[A-Za-z_.]+", lambda m: repr(ctx.get(m.group(0), "")), e)
-    return bool(eval(e, {"__builtins__": {}}, {"contains": contains}))
+    return bool(eval(e, {"__builtins__": {}}, {"contains": contains, "fromJSON": json.loads}))
 
 def job_step(job, name):
     head = "  %s:" % job
@@ -637,7 +637,10 @@ checks = (("the CST guard", has("check-tracked-cst")),
 bad = 0
 for verdict in ("run", "proven"):
     for docs in ("true", "false"):
+        # v1.85.0: history-scan waits for the toolchain job, which skips on a
+        # registry hit (the status terms in its if:).
         ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "needs.preflight.outputs.verdict": verdict,
+               "needs.preflight.result": "success", "needs.toolchain.result": "skipped",
                "needs.preflight.outputs.docs_only": docs, "needs.preflight.outputs.mq_skip": ""}
         ran = ev(job, ctx) and all(ev(c, ctx) for c in ifs)
         for what, ok in checks:
@@ -653,9 +656,9 @@ check "ci.yml: the CST guard and both secret scans run on run and proven, a docs
 	"verdict=run, docs_only=true: the CST guard runs" "verdict=run, docs_only=true: the tree secret scan runs" \
 	"verdict=proven, docs_only=true: the CST guard runs" "verdict=proven, docs_only=false: the history secret scan runs"
 # A history-scan condition that skips a docs-only PR fails the selection.
-hif="(needs.preflight.outputs.verdict == 'run' || needs.preflight.outputs.verdict == 'proven') }}"
+hif="(needs.preflight.outputs.verdict == 'run' || needs.preflight.outputs.verdict == 'proven') && "
 yml=$(<"$ROOT/.github/workflows/ci.yml")
-printf '%s\n' "${yml//"$hif"/"(needs.preflight.outputs.verdict == 'run' || needs.preflight.outputs.verdict == 'proven') && needs.preflight.outputs.docs_only != 'true' }}"}" >"$TMP_ROOT/ci-old.yml"
+printf '%s\n' "${yml//"$hif"/"$hif needs.preflight.outputs.docs_only != 'true' && "}" >"$TMP_ROOT/ci-old.yml"
 run python3 "$sel" "$TMP_ROOT/ci-old.yml"
 check "ci.yml: a history-scan condition that skips docs-only PRs fails the selection" 1 \
 	"FAIL verdict=run, docs_only=true: no the CST guard"
@@ -1426,17 +1429,18 @@ n_ref=$(grep -c 'ref=$(make -s toolchain-ref)' <<<"$ci" || true)
 n_tag=$(grep -c 'TOOLCHAIN_IMAGE=$(make -s toolchain-image)' <<<"$ci" || true)
 # shellcheck disable=SC2016
 n_it=$(grep -cE 'make (integration-test|"\$SOAK_TARGET") .*IT_IMAGE_ID="\$IT_LEASE_ID"' <<<"$ci" || true)
-# The integration, image and soak lease blocks resolve the image through
-# `make -s it-ref`, never the $IT_IMAGE tag directly (Codex P1, security): on
-# a trusted run the tag names whatever the daemon holds under it.
+# The integration and soak lease blocks resolve the image through `make -s
+# it-ref`, never the $IT_IMAGE tag directly (Codex P1, security): on a
+# trusted run the tag names whatever the daemon holds under it. ci-template
+# v1.85.0: the image job no longer builds or leases the integration image.
 # shellcheck disable=SC2016
 n_itref=$(grep -c 'ref=$(make -s it-ref IT_IMAGE="$IT_IMAGE" 2>/dev/null) || return 1' <<<"$ci" || true)
 # shellcheck disable=SC2016
 n_ittag=$(grep -cE "docker image inspect -f '\{\{\.Id\}\}' \"\\\$IT_IMAGE\"" <<<"$ci" || true)
-if [ "$n_itref" = 3 ] && [ "$n_ittag" = 0 ]; then
-	pass "ci.yml: the three lease blocks resolve the integration image through make it-ref, never the tag"
+if [ "$n_itref" = 2 ] && [ "$n_ittag" = 0 ]; then
+	pass "ci.yml: the two lease blocks resolve the integration image through make it-ref, never the tag"
 else
-	fail "ci.yml: the three lease blocks resolve the integration image through make it-ref, never the tag" "it-ref $n_itref, tag inspect $n_ittag"
+	fail "ci.yml: the two lease blocks resolve the integration image through make it-ref, never the tag" "it-ref $n_itref, tag inspect $n_ittag"
 fi
 
 # The image job's checkout is the full history while it runs make security,
@@ -1568,9 +1572,11 @@ fi
 # v1.84.0: and not on a pull request under the merge queue whose diff misses
 # CODE_PATTERN (code_paths is false only there; merge_group, push and
 # schedule keep it true, so Integration still runs on every full-tier event).
+# v1.85.0: after the tier terms, the status terms that keep it running when
+# integration-image's toolchain need skips on a registry hit.
 it_if=$(awk '/^  integration:$/ { j = 1; next } j && /^    if:/ { sub(/^    if: /, ""); print; exit }' <<<"$ci")
 # shellcheck disable=SC2016 # the expression is ci.yml's literal text
-want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.code_paths != '"'false'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
+want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && !cancelled() && needs.preflight.result == '"'success'"' && needs.integration-image.result == '"'success'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.code_paths != '"'false'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
 # shellcheck disable=SC2016
 if [ "$it_if" = "$want_if" ] && grep -qF '          check integration "${{ needs.integration.result }}" full' <<<"$ci"; then
 	pass "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full"
