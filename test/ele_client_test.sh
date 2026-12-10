@@ -766,6 +766,21 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	[ ! -e "$tmp/ap/info.bin" ] || fail "a failed second rename left the new information file"
 	[ ! -e "$tmp/ap/sig.bin" ] || fail "a failed second rename left the previous signature file"
 	no_tmp "$tmp/ap" "a failed second rename"
+	# The one exception: the previous signature cannot be removed. The seam
+	# also puts a non-empty directory where the signature was (unlink fails
+	# on a directory, as root too). The run exits 1 and says so, and no
+	# information file is left beside it, so nothing pairs with it.
+	rm -rf "$tmp/ap" && mkdir "$tmp/ap"
+	ELE_FAKE_ATTEST=bind "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" ||
+		fail "the seam build could not write the pair before the unremovable-signature case"
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="rm -f $tmp/ap/.sig.bin.* $tmp/ap/sig.bin && mkdir $tmp/ap/sig.bin && : >$tmp/ap/sig.bin/keep" \
+		run "$tmp/ele_cli_hook" attest "$ch_b" "$tmp/ap/info.bin" "$tmp/ap/sig.bin"
+	check "a failed second rename over an unremovable signature exits 1 and says so" 1 "could not be removed"
+	[ ! -e "$tmp/ap/info.bin" ] || fail "a failed second rename left an information file beside an unremovable signature"
+	[ -d "$tmp/ap/sig.bin" ] && [ -e "$tmp/ap/sig.bin/keep" ] ||
+		fail "the unremovable signature (a non-empty directory) is not in place"
+	no_tmp "$tmp/ap" "a failed second rename over an unremovable signature"
+	rm -rf "$tmp/ap"
 
 	# A failed attestation: exit 1, neither file created, an existing target
 	# byte for byte as it was, no temporary file.

@@ -374,8 +374,10 @@ nonce descriptor, no credential, no counter-split read.
   `<sig-out>`, raw, and nothing goes to stdout. Each is written to a new temporary file in its target's directory
   (created exclusively, mode 0600); both are renamed onto their targets only after the call succeeded and both were
   written in full. On any failure the temporary files are removed and an existing target is left as it was; if the
-  second rename fails, the new first target and any previous second target are both removed. A failure never leaves one file of a pair. Nothing is parsed or
-  verified: the verifier holds the enclave's public key.
+  second rename fails, the new first target and any previous second target are both removed. A failure never leaves one
+  file of a pair, with one exception: when the second rename fails and the previous `<sig-out>` cannot be removed, the
+  command exits 1 and says so ("could not be removed"), and no information file is left beside that old signature, so
+  nothing pairs with it. Nothing is parsed or verified: the verifier holds the enclave's public key.
 - One writer per pair. The two-path form takes an exclusive `flock` on `<info-out>.lock` (created mode 0600, a
   symlink refused, left in place afterwards) before it writes either temporary file and holds it until both renames
   are done, so a second `ele_client attest` to the same `<info-out>` waits for the first to finish. A writer that
