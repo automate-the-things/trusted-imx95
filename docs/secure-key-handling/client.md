@@ -62,7 +62,7 @@ monotonic-counter flag were sent and acknowledged for that same operation, with 
 | Neither | n/a | not committed (the call fails) |
 
 The table is for an update that can carry both flags (key generate). A delete cannot, so it is at best committed, never
-rollback-protected ([below](#delete-is-never-rollback-protected-an-open-gap-for-the-owner)).
+rollback-protected ([below](#delete-is-never-rollback-protected-a-gap-accepted-as-reported)).
 
 **The call fails, and the command exits nonzero, whenever the update is not what was asked for:** a counter warning
 (`HSM_KEY_STORE_COUNTER`: accepted, counter not advanced, so the prior blob can still be replayed;
@@ -199,25 +199,34 @@ script checks that the `ele_client` link line in `scripts/ele-lib-build.sh` name
 test-only double that answers every update as committed) nor `ele_hsm_fake.c`, shows the check refuses a copy of the
 script with the double added, and checks with `nm` that a host CLI built the shipped way has none of the double's symbols.
 
-**Two options not taken:** (no recommendation; both are the owner's to choose):
+**Two options not taken:**
 
 - (a) A build-time patch of the pinned library, outside the tree, to surface the raw SAB rating.
 - (b) Accept strict plus `HSM_NO_ERROR` as a committed but not rollback-protected success.
+
+Owner question Q1 of the [plan](../plans/380.md#owner-questions) asked which stands while the shipped client can
+produce no usable key. Its recommended answer is accepted (owner decision 1873, queue item 456: every recommendation
+of the board-row plans accepted as written): keep fail closed as the shipped default until B5 can run. Then choose
+between surfacing the reply's raw rating from the library and a vendor request; do not accept a bare success code as
+the acknowledgement. So (b) is not taken: a bare success code is never the acknowledgement. After B5 the choice is
+between surfacing the raw rating and a vendor request, and that choice is still open.
 
 ## Import is out of scope
 
 Wrapped-key import is out of scope for this row and belongs to oem-key-provisioning (`docs/SPEC.md:36`). The client has
 generate, sign and delete only.
 
-## Delete is never rollback-protected (an open gap, for the owner)
+## Delete is never rollback-protected (a gap accepted as reported)
 
 The library's key delete takes the strict-operation flag only: `op_delete_key_args_t` has a key identifier and
 flags, and its one flag is `HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION` (`internal/hsm_delete_key.h`). There is no
 monotonic-counter flag on a delete, so the enclave can never acknowledge both flags for one. The rollback rule is not
 weakened: the client sends the strict flag alone on a delete and reports every delete as committed but **not
 rollback-protected**, and a test asserts it. The consequence is that a deleted key can come back if the key store is
-rolled back to an earlier copy. The gap is open, and is the owner's to decide (for example: accept it, delete by
-another route, or ask NXP). It is recorded here, not solved.
+rolled back to an earlier copy. Owner question Q2 of the [plan](../plans/380.md#owner-questions) put this gap to
+the owner; its recommended answer is accepted (owner decision 1873, queue item 456: every recommendation of the
+board-row plans accepted as written): accept it as reported today (deleted, not rollback-protected, exit 1) and put
+the question to the vendor; add no second deletion route. The gap is recorded here, not solved.
 
 ## What is bound
 
@@ -602,9 +611,14 @@ directory's sources (a local file source, no fetch) against the image's own `imx
 `ele_hsm_consts_check.c` before the link so that a library whose constants differ fails the build, and installs the
 binary to `${sbindir}` only: no unit, no access rule, no storage directory, and no variable of the library's recipe.
 Its source list is the client link line of `scripts/ele-lib-build.sh`. It is opt-in: no image recipe names it, and a
-builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. It is not installed by default until
-the counter acknowledgement (Q1) and the key-store blob directory (Q7) are settled (Q8 of the
-[plan](../plans/380.md#owner-questions), owner decision 1873, queue item 456). The sysroot's header paths and the daemon's package name are marked `MISSING` in
+builder takes it with `CORE_IMAGE_EXTRA_INSTALL += "trusted-imx95-ele-client"`. Installing it by default is owner
+question Q8 of the [plan](../plans/380.md#owner-questions), whose recommended answer is accepted (owner decision
+1873, queue item 456: every recommendation of the board-row plans accepted as written): not until Q1 and Q7 are
+answered; the recipe stays opt-in. Q7, where the key-store blobs live, is accepted by the same decision: (a), as OQ4
+recommends: a directory of its own on `xkms-state`, readable only by the account the library's storage daemon runs
+as (the answer names that account; OQ4 names `xkmsd`). Until the answer no image starts the daemon. Q1 stays open in
+its second half (the choice after B5), so the client stays opt-in. The sysroot's header paths and the daemon's
+package name are marked `MISSING` in
 the recipe. CI builds nothing from it: `test/platform_image_ele_client_test.sh` reads it statically, and only
 `make platform-image-parse` and an image build on a build host would show that it parses and builds, which has not
 happened, so the recipe is not counted as tested.

@@ -22,9 +22,9 @@ Vendor document: RM00284 (EdgeLock Enclave Hardware Security Module API), Rev. 4
 | B1 | `systemctl show -p Id -p LoadState -p ActiveState -p SubState <daemon-unit> > b1-unit.txt` | `b1-unit.txt` | read-only (listing and status commands) |
 | B2 | `od -An -tx1 -N16 /dev/urandom \| tr -d ' \n' > b2-challenge.hex`, then `ele_client --trace-fd 3 attest "$(cat b2-challenge.hex)" b2-info.bin b2-sig.bin 3> b2-trace.jsonl` | `b2-challenge.hex`, `b2-info.bin`, `b2-sig.bin`, `b2-trace.jsonl` | read-only; the binary is copied to a tmpfs and run from there, the two files are written there, nothing is installed |
 | B2 | `echo <version> > b2-response-version.txt` | `b2-response-version.txt` | read-only |
-| B3 | the all-zero request of `read_split`, written as one line `counter_split=<a>:<b>` or `counter_split=unconfigured` | `b3-split.txt` | owner question Q5: [client.md](client.md), "What is bound", takes it from the public source as a read; the firmware is not public |
-| B4 | `ele_client --trace-fd 3 --raw <store-id> 4 sign <key-id> 6 > b4-sig.bin 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file>`: the trace goes to fd 3, the store nonce comes from fd 4 and the message from fd 6 | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only if the owner approves Q6: a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe that is never installed; otherwise not run |
-| B5 | none | none | needs a configured counter split, which is a fuse write: owner question Q4, never a step here |
+| B3 | the all-zero request of `read_split`, written as one line `counter_split=<a>:<b>` or `counter_split=unconfigured` | `b3-split.txt` | owner question Q5, accepted (below): once, after B1 and B2; [client.md](client.md), "What is bound", takes it from the public source as a read; the firmware is not public |
+| B4 | `ele_client --trace-fd 3 --raw <store-id> 4 sign <key-id> 6 > b4-sig.bin 3> b4-trace.jsonl 4< <nonce-file> 6< <msg-file>`: the trace goes to fd 3, the store nonce comes from fd 4 and the message from fd 6 | `b4-sig.bin`, `b4-trace.jsonl` | RAM-only under the owner's answer to Q6, accepted (below): only after B3 shows no split is configured; a test key store whose blob directory is a tmpfs, a volatile key, neither flag, a probe built outside the image that is never installed |
+| B5 | none | none | needs a configured counter split, which is a fuse write: owner question Q4, accepted (below): never a step here; it waits for a board the owner assigns for it |
 
 **B1.** The enclave node exists under the name the access rule expects, with the owner, group and mode that
 `platform-image/recipes-security/enclave-access/` sets, and the library's daemon unit is loaded, active and running.
@@ -40,14 +40,26 @@ not verified on the host. The trace must keep the row under `scripts/skh-policy-
 that exited 0.
 
 **B3.** The counter split as the device reports it. The file is checked for its form only; the split itself is the
-`oem-key-provisioning` row's to judge. Without the file the check reports `SKIP`.
+`oem-key-provisioning` row's to judge. Without the file the check reports `SKIP`. Owner question Q5 of the
+[plan](../plans/380.md#owner-questions) asked whether the all-zero request may run on the development board; its
+recommended answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans
+accepted as written): yes, once, after B1 and B2. The public source reads the all-zero form as a query, and the
+shipped client already sends it before every generate, so no key can be generated on any board without it.
 
 **B4.** A signature from a key the enclave holds (RM00284 Rev. 4.5 §3.4): it is 64 bytes, and it is verified off the
 board against the key's public part, not by the capture check. The trace must keep the row and hold a `sign` record
-that exited 0. The key store and key it names exist only under the owner's answer to Q6. Without the files the check
-reports `SKIP`.
+that exited 0. The key store and key it names exist only under the owner's answer to Q6 of the
+[plan](../plans/380.md#owner-questions), whose recommended answer is accepted (owner decision 1873, queue item 456:
+every recommendation of the board-row plans accepted as written): yes, only after B3 shows no split is configured,
+with a probe built outside the image; it writes nothing to the eMMC and leaves nothing after a reboot. If B3 is not
+approved, B4 is not run. Without the files the check reports `SKIP`.
 
 **B5.** Whether the enclave acknowledges both flags for one update (RM00284 Rev. 4.5 §2.4.2). It is never run here.
+Owner question Q4 of the [plan](../plans/380.md#owner-questions) asked whether the counter split may be configured,
+or a strict key store be created, on the development board; both are permanent (counter fuses; RM00284 Rev. 4.5
+§3.24). Its recommended answer is accepted (owner decision 1873, queue item 456: every recommendation of the
+board-row plans accepted as written): no. They stay with `oem-key-provisioning` at the provisioning station. B5 waits
+for a board the owner assigns for it.
 
 ## The check
 
