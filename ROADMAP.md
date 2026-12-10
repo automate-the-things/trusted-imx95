@@ -15,11 +15,10 @@ None yet: a milestone opens once the owner approves this file and docs/SPEC.md.
 
 ## Complete
 
-None yet.
+- **boot-container** — the AHAB-signed boot container, signed with keys in HSM custody — issue #12
 
 ## Now
 
-- **boot-container** — the AHAB-signed boot container, signed with keys in HSM custody — issue #12 — blocked: owner approval; IMX95RM and the Security Reference Manual missing
 - **system-manager-config** — NXP's System Manager configured for the Cortex-M7 over SCMI — issue #379 (earlier #13) — pinned, reproducible System Manager build exists (`make system-manager`, [build record](docs/system-manager-config/build.md)) on the pinned BSP release, with the board configuration's four patches, accepted: plan 379's recommended answer (owner decision 1873, queue item 456): 0001 the M7 faults fail closed, 0002 no M7 test grants, 0003 no ELE or V2X DDR grant over the secure window, 0004 the NoC faults reset the system; the image's recipe carries the same four patches; every build gates on the fault posture, the monitor mode (0, no debug monitor, in the product image), the SCMI manifest and the M7 grants, and CI checks the recipe pins against the lock; board steps B1 to B6 not done, nothing flashed or signed — approved after the survey of #167 (owner rulings 1243 and 1244)
 - **xkms-board** — xkmsd from go-xkms on the board's Linux side, as the owner's 2026-11-24 directive asks: a reproducible static linux/arm64 build, a deploy with backup and automatic rollback, a burn-in suite and an eMMC rescue path — issue #139 — in progress, approved by the owner on 2026-11-25; build, deploy, rollback, burn-in suite and rescue are in the tree (#196); the burn-in run on the board remains
 - **maintenance** — the standing row for dependency updates and CI-configuration changes, worked on `row/178-maintenance`; it never closes and gates no release, so it sits outside every release-gating milestone (owner ruling 1234) — issue #178 — standing; the next `ci.yml` template adoption lands from it

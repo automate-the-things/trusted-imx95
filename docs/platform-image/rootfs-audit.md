@@ -101,15 +101,18 @@ root, and root needs no setuid bit.
 The rule (owner decision 1873, queue item 463): a setuid or setgid file the boot does not
 need leaves the image; the rest is allowed one by one in `SETUID_ALLOW`, each
 with its reason. The two real builds carried seven such files
-([real-build-checks.md](real-build-checks.md#findings), finding 1). The boot
-needs none of them, so `trusted-imx95-image.bb` clears the setuid and setgid
+([real-build-checks.md](real-build-checks.md#findings), finding 1); the build
+of the later pins carried eight more, the setuid tools of the `shadow`
+package. `shadow` cannot leave the image: `useradd.bbclass` makes it a runtime
+dependency of every recipe that creates a user (xkmsd, optee-client, systemd,
+D-Bus, udev). The boot needs none of the fifteen files, so `trusted-imx95-image.bb` clears the setuid and setgid
 bits of each in a rootfs post-process step, `trusted_imx95_clear_suid`, run
 after every package is installed. The packages stay: other files of theirs are
 in use (BusyBox, `mount`, D-Bus), and only the privilege goes. The step fails
 the build when a listed path is missing, is not a regular file, or keeps a
 bit, so a package change cannot take a path off the list unnoticed.
 `trusted-imx95-image-debug.bb` requires `trusted-imx95-image.bb`, so the same
-step runs on the debug image, which carried the same seven files. A second
+step runs on the debug image, which carries the same files. A second
 post-process step after it, `trusted_imx95_no_suid`, fails the build of either
 image on any file other than a directory in the rootfs that still has the
 setuid or setgid bit, and names each such file.
@@ -123,10 +126,18 @@ setuid or setgid bit, and names each such file.
 | `/usr/bin/su.shadow` | bits cleared | switches user from a non-root login; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
 | `/usr/libexec/dbus-daemon-launch-helper` (group 999) | bits cleared | lets the system bus start, as root, a bus-activated service whose activation file names no systemd unit (`SystemdService=`); the boot starts its services (tee-supplicant, xkmsd) through systemd, not through the bus. A service activated through the helper fails to start instead, which a boot log of this image would show | owner decision 1873, queue item 463 |
 | `/usr/sbin/unix_chkpwd` | bits cleared | lets a non-root program check its user's password against `/etc/shadow` through PAM; root reads `/etc/shadow` itself, and no non-root program of the boot checks a password | owner decision 1873, queue item 463 |
+| `/usr/bin/chage` | bits cleared | shows or changes a user's password ageing from a non-root login; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/bin/chfn.shadow` | bits cleared | changes a non-root user's finger data; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/bin/chsh.shadow` | bits cleared | changes a non-root user's login shell; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/bin/expiry` | bits cleared | checks and enforces password expiry for a non-root login; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/bin/gpasswd` | bits cleared | lets a non-root group administrator manage a group; no service of the boot calls it, and there is no non-root login | owner decision 1873, queue item 463 |
+| `/usr/bin/newgidmap` | bits cleared | writes the group id map of a non-root user's namespace; no service of the boot creates one | owner decision 1873, queue item 463 |
+| `/usr/bin/newuidmap` | bits cleared | writes the user id map of a non-root user's namespace; no service of the boot creates one | owner decision 1873, queue item 463 |
+| `/usr/bin/passwd.shadow` | bits cleared | lets a non-root user change their own password; root needs no setuid bit, and there is no non-root login | owner decision 1873, queue item 463 |
 
 A setuid or setgid file a later build adds FAILs check a until it is removed or
 given an entry with its reason. The recipe step is tested in
-`test/platform_image_test.sh`, and the seven files as the step leaves them, and
+`test/platform_image_test.sh`, and the seven files of finding 1 as the step leaves them, and
 each with its bit, in `test/platform_image_rootfs_audit_test.sh`. The audit of
 a rebuilt image is a build-host step:
 `make platform-image-audit OUT=<output directory>`.

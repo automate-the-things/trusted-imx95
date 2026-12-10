@@ -224,7 +224,7 @@ naming the file and the checker, one `PASS gate:`/`FAIL gate:` line per run, and
 a checker's exit 2 (a blob or configuration it cannot read) or any exit other than 0, 1 or 2 is the gate's exit 2,
 and a directory with no `*.dtb` is a FAIL. Every checker runs on every file even after a failure.
 `scripts/platform-image-kernel-config.sh` runs the kernel-configuration half (`--kconfig-only`) after its own
-symbol check. The image build does not call the gate yet.
+symbol check. `scripts/platform-image-build.sh` runs the whole gate on its deploy directory (below).
 
 The verdict below is computed from the lines recorded in 4.1 and in
 [linux-reservations.md](linux-reservations.md#real-run-on-the-built-blobs), not from a new build:
@@ -245,8 +245,43 @@ input is one a checker cannot load. The device tree of row 377 slice 6,
 queue item 456: every recommendation of the board-row plans accepted as written), the plan's answer being a named
 open finding in the gate until a B1 or B2 capture shows whether the collector is bound and issues DMA, with no
 guessed stream ID. `scripts/platform-image-build.sh` runs the gate on its deploy directory after bitbake and before
-it publishes anything; on a FAIL it publishes nothing. A run on a real deploy directory needs the Yocto build host;
-its result is recorded here when one exists.
+it publishes anything; on a FAIL it publishes nothing.
+
+#### The gate on a real deploy directory
+
+A Yocto build of `trusted-imx95-image` and `trusted-imx95-image-debug` (NXP manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182`, tag `lf-6.18.37-2.1.0`, of `platform-image/manifest.lock`) from a clean
+checkout of row 377's branch published its output: `build-info.txt` records that manifest commit and
+`platform_image_dirty=no`, and `sha256sum -c SHA256SUMS` passes on every published file. An earlier build of the
+same tree stopped in `trusted-imx95-image:do_rootfs` on eight setuid or setgid files of shadow, and its deploy
+directory held ten BSP device trees beside the trusted one, so its gate run ended
+`SUMMARY platform-image-dt: FAIL (33 dtb, 67 checker runs, 36 failed, 0 unreadable)`. The image now clears those
+eight files' bits ([rootfs-audit.md](../platform-image/rootfs-audit.md)) and the distro removes the BSP's blobs from
+`KERNEL_DEVICETREE` ([build.md](../platform-image/build.md)).
+
+The deploy directory now holds one device tree, `imx95-19x19-frdm-pro-trusted.dtb`, under its own name and its two
+link names (the kernel-version one and the machine-suffixed one); each name gives the same lines.
+`make platform-image-dt-check DEPLOY=<deploy directory> KCONFIG=<the kernel's built .config>` ran on it:
+
+| Input | `dtb-secure-window` | `dma-posture` |
+|---|---|---|
+| `imx95-19x19-frdm-pro-trusted.dtb` | PASS: `PASS pool` on `/reserved-memory/linux,cma` `0x8E000000-0xFEFFFFFF` ("outside the window"), `PASS reservation` on `/reserved-memory/sm-secure@8a000000` `0x8A000000-0x8DFFFFFF` (static, no-map), `PASS coverage` on `0x8A000000-0x8DFFFFFF` ("every mapped byte of the window is under a no-map node") | PASS: `PASS dt-smmu` on `/soc/bus@49000000/iommu@490d0000`, every other `dt-master` PASS, with the one `INFO open` line below |
+| the kernel's built `.config` | not run | PASS: `PASS kconfig` on `CONFIG_IOMMU_SUPPORT=y`, `CONFIG_ARM_SMMU_V3=y` and `CONFIG_IOMMU_DEFAULT_PASSTHROUGH is not set`, and `PASS dma-strict` (`CONFIG_IOMMU_DEFAULT_DMA_STRICT=y`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY is not set`) |
+
+The blob prints the open finding as the gate names it:
+
+```text
+INFO open dt-master: /soc/system-controller@4cde0000/pcie@4ca00000 (NETC bus): requester ID 0x8 of /soc/system-controller@4cde0000/pcie@4ca00000/rcec@1,0 is in no iommu-map entry: its DMA is not translated
+```
+
+The gate ends, with exit 0:
+
+```text
+SUMMARY platform-image-dt: PASS (3 dtb, 7 checker runs, 0 failed, 0 unreadable)
+```
+
+The build's own gate run, on the same directory without the kernel configuration, ended
+`SUMMARY platform-image-dt: PASS (3 dtb, 6 checker runs, 0 failed, 0 unreadable)` before the build published.
 
 ## 5. Not covered here
 
