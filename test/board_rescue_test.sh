@@ -741,6 +741,16 @@ ok "modules: a .ko.gz is carried decompressed" cmp -s "$FAKE_TMP/unpacked/$mods/
 mkdir -p "$tmp/bsys-noif/class/net"
 modrun "$tmp/bsys-noif" "$tmp/blib-mod" "$tmp/boardbin"
 ok "modules: an unknown interface stops restore" has "$OUT" "board modules: no network interface eth9 on the running system"
+# The archive's first step (cat of the uploaded initramfs) fails while the
+# later steps succeed: restore still stops, naming the archive.
+mk_boardbin "$tmp/boardbin-catfail"
+rm -f "$tmp/boardbin-catfail/cat"
+# shellcheck disable=SC2016 # $1 and $@ belong to the stub
+printf '#!/bin/sh\ncase ${1:-} in *rescue.cpio.gz) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v cat)" >"$tmp/boardbin-catfail/cat"
+chmod +x "$tmp/boardbin-catfail/cat"
+modrun "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin-catfail"
+ok "modules: a failed first archive step stops restore" test "$RC" -ne 0
+ok "modules: a failed first archive step is named" has "$OUT" "a step of the modules archive failed"
 ok "modules: an unknown interface stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
 
 # verify-only against devices that differ
@@ -1339,27 +1349,71 @@ rehearsal_forged_mode
 # fake .deb holds a minimal static aarch64 ELF as usr/bin/busybox; a stub
 # sha256sum on PATH gives the pinned hash for it alone (the real one otherwise).
 relative_busybox_deb() {
-	local d=$tmp/reldeb pin rc
-	rm -rf "$d"
-	mkdir -p "$d/pkg/usr/bin" "$d/bin" "$d/cwd"
-	python3 -I -c 'import struct,sys
-h=bytearray(64); h[:6]=b"\x7fELF\x02\x01"
-struct.pack_into("<HH",h,16,2,0xB7); struct.pack_into("<Q",h,32,64); struct.pack_into("<HH",h,54,56,0)
-open(sys.argv[1],"wb").write(bytes(h))' "$d/pkg/usr/bin/busybox"
-	(cd "$d/pkg" && tar -cJf ../data.tar.xz ./usr/bin/busybox && printf '2.0\n' >../debian-binary &&
-		cd .. && ar rc cwd/fake.deb debian-binary data.tar.xz) || return 1
-	pin=$(sed -n "s/^BUSYBOX_DEB_SHA256='\([0-9a-f]*\)'$/\1/p" "$root/scripts/board-rescue/build-initramfs.sh")
-	# shellcheck disable=SC2016 # $1 and $@ belong to the stub
-	printf '#!/bin/bash\ncase $1 in *fake.deb) echo "%s  $1" ;; *) exec %s "$@" ;; esac\n' "$pin" "$(command -v sha256sum)" >"$d/bin/sha256sum"
-	chmod +x "$d/bin/sha256sum"
+	local d=$tmp/reldeb rc
+	fake_busybox_deb "$d" "$bb_all" || return 1
 	(cd "$d/cwd" && PATH="$d/bin:$PATH" BUSYBOX_DEB=fake.deb bash "$root/scripts/board-rescue/build-initramfs.sh" "$d/out") >"$d/log" 2>&1
 	rc=$?
 	ok "build-initramfs: a relative BUSYBOX_DEB builds" [ "$rc" = 0 ]
 	ok "build-initramfs: a relative BUSYBOX_DEB unpacks" not_has "$(<"$d/log")" "cannot unpack the .deb"
 	ok "build-initramfs: a relative BUSYBOX_DEB writes its output" [ -n "$(ls -A "$d/out")" ]
 }
+
+# The applets the rescue system calls, as build-initramfs.sh lists them, and
+# a few more a real busybox has.
+bb_all="[ [[ ash blockdev cat dd echo head insmod ip ls mkdir mkfifo mount nc reboot rm sh sha256sum sleep sync tail test tr udhcpc umount wc"
+
+# fake_busybox_deb <dir> <applet names>: <dir>/cwd/fake.deb holds a static
+# aarch64 ELF header followed by busybox's applet table (sorted
+# NUL-separated names, an empty name last) of the given names, and
+# <dir>/bin/sha256sum gives fake.deb the pinned SHA-256. An empty list
+# writes no table.
+fake_busybox_deb() {
+	local d=$1 pin
+	rm -rf "$d"
+	mkdir -p "$d/pkg/usr/bin" "$d/bin" "$d/cwd"
+	python3 -I -c 'import struct,sys
+h=bytearray(64); h[:6]=b"\x7fELF\x02\x01"
+struct.pack_into("<HH",h,16,2,0xB7); struct.pack_into("<Q",h,32,64); struct.pack_into("<HH",h,54,56,0)
+names=sorted(n.encode() for n in sys.argv[2].split())
+t=(b"\x00".join(names)+b"\x00\x00") if names else b""
+open(sys.argv[1],"wb").write(bytes(h)+b"usage text\x00"+t+b"zz other\x00")' "$d/pkg/usr/bin/busybox" "$2"
+	(cd "$d/pkg" && tar -cJf ../data.tar.xz ./usr/bin/busybox && printf '2.0\n' >../debian-binary &&
+		cd .. && ar rc cwd/fake.deb debian-binary data.tar.xz) || return 1
+	pin=$(sed -n "s/^BUSYBOX_DEB_SHA256='\([0-9a-f]*\)'$/\1/p" "$root/scripts/board-rescue/build-initramfs.sh")
+	# shellcheck disable=SC2016 # $1 and $@ belong to the stub
+	printf '#!/bin/bash\ncase $1 in *fake.deb) echo "%s  $1" ;; *) exec %s "$@" ;; esac\n' "$pin" "$(command -v sha256sum)" >"$d/bin/sha256sum"
+	chmod +x "$d/bin/sha256sum"
+}
+
+# build_with_table <label> <applet names>: build from a fake .deb whose
+# busybox has that applet table; BT_RC and BT_LOG hold the result.
+build_with_table() {
+	local d=$tmp/bbtable-$1
+	fake_busybox_deb "$d" "$2" || return 1
+	(cd "$d/cwd" && PATH="$d/bin:$PATH" BUSYBOX_DEB=fake.deb bash "$root/scripts/board-rescue/build-initramfs.sh" "$d/out") >"$d/log" 2>&1
+	BT_RC=$?
+	BT_LOG=$(<"$d/log")
+}
+
+busybox_applet_check() {
+	local no_insmod=" $bb_all "
+	no_insmod=${no_insmod/ insmod / }
+	build_with_table all "$bb_all"
+	ok "build-initramfs: a busybox with every applet builds" [ "$BT_RC" = 0 ]
+	build_with_table noinsmod "$no_insmod"
+	ok "build-initramfs: a busybox without insmod fails the build" [ "$BT_RC" != 0 ]
+	ok "build-initramfs: the failure names insmod" has "$BT_LOG" "lacks applets the rescue system calls: insmod"
+	ok "build-initramfs: no output is written without insmod" [ ! -e "$tmp/bbtable-noinsmod/out/rescue.cpio.gz" ]
+	# "insmodx" holds insmod as a substring, never as a whole entry
+	build_with_table substr "${no_insmod} insmodx"
+	ok "build-initramfs: insmod as a substring of another name is not insmod" [ "$BT_RC" != 0 ]
+	build_with_table none ""
+	ok "build-initramfs: a busybox without an applet table fails the build" [ "$BT_RC" != 0 ]
+	ok "build-initramfs: the failure says the table is unreadable" has "$BT_LOG" "cannot read the applet table of the pinned busybox"
+}
 not_has() { ! has "$1" "$2"; }
 relative_busybox_deb
+busybox_applet_check
 
 # --- network wait (row 382, board finding F5) ----------------------------------
 # init --net-wait runs main's network step with stubs first on PATH: sleep
