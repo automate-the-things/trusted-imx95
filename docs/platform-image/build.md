@@ -328,9 +328,16 @@ make platform-image ARGS=--check              # names missing host tools; fetche
 Besides the images below, the build publishes three boot files of the deploy directory, by content
 and under their undated names: `imx-boot.tagged` (the boot container the wks
 writes), the kernel `Image` and the image's device tree
-`imx95-19x19-frdm-pro-trusted.dtb` ([Device tree](#device-tree)). A deploy directory that lacks one fails the build.
+`imx95-19x19-frdm-pro-trusted.dtb` ([Device tree](#device-tree)). It also publishes, by content, the
+boot container's own inputs, the copies `imx-boot` packs into `imx-boot.tagged` from the deploy directory's
+`imx-boot-tools/`: `u-boot.bin` (from `u-boot-<machine>.bin-sd`), `u-boot-spl.bin` (from
+`u-boot-spl.bin-<machine>-sd`) and `oei.bin` (from `oei-m33-ddr.bin`), the files
+`scripts/boot-image-inputs.sh --platform-image` reads ([boot image](../boot-container/boot-image.md)).
+A deploy directory that lacks any of these six files fails the build.
 `SHA256SUMS` lists them, so `make platform-image-verify` covers them and
-`--repro` requires them equal.
+`--repro` requires them equal. `build-info.txt` records the U-Boot revision bitbake builds,
+`uboot_commit=<40 hex>`, read before the build from the effective `SRCREV` of `bitbake -e u-boot-imx`; a
+value that is not 40 lower-case hex digits fails the build before bitbake builds anything.
 
 `scripts/platform-image-build.sh` removes, as the parse check does, the ignored,
 untracked `pyshtables.py` and `__pycache__` files of the layer checkouts (else it
@@ -346,8 +353,8 @@ to `.platform-image/out/` (git-ignored; `PLATFORM_IMAGE_OUT` overrides it),
 with `SHA256SUMS` and `build-info.txt` (machine, distro, targets,
 `SOURCE_DATE_EPOCH`, build seconds, this checkout's commit, whether
 `platform-image/` differs from it (`platform_image_dirty=yes`, with the sha256
-of the status and diff; dirty inputs are recorded, not refused), the manifest
-commit and every layer commit). The script deletes `PLATFORM_IMAGE_OUT` only
+of the status and diff; dirty inputs are recorded, not refused), the U-Boot
+revision (`uboot_commit`), the manifest commit and every layer commit). The script deletes `PLATFORM_IMAGE_OUT` only
 when it carries the `.platform-image-out` marker it wrote, and refuses an empty
 value, a relative path, any path with a `..` component (`.`, `//` and a
 trailing slash are collapsed first, so the path checked is the one used), `/`,
