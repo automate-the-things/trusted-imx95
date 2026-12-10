@@ -69,8 +69,8 @@ cat > "$sb/docker" <<'SH'
 #!/bin/sh
 echo "$*" >> "$STUB_LOG"
 case "$*" in
-  "image inspect --format {{.Id}} ghcr.io/o/r/toolchain@sha256:"*) echo "sha256:$STUB_ID" ;;
-  "image inspect trusted-imx95-toolchain:abc123") [ "$STUB_HAS" = 1 ] ;;
+  "image inspect -f {{.Id}} ghcr.io/o/r/toolchain@sha256:"*) echo "sha256:$STUB_ID" ;;
+  "image inspect -f {{.Id}} trusted-imx95-toolchain:abc123") [ "$STUB_HAS" = 1 ] && echo "sha256:$STUB_HELD" ;;
   login*) cat >/dev/null ;;
 esac
 SH
@@ -83,7 +83,7 @@ ghcr_pull() { # <event> <daemon holds the tag: 0|1>
 	: > "$TMP_ROOT/ghcr.env"
 	run env PATH="$sb:$PATH" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=O/R \
 		GITHUB_EVENT_NAME="$1" GITHUB_ENV="$TMP_ROOT/ghcr.env" GHCR_TOKEN="$(hex)" STUB_REG="$(hex)" \
-		STUB_DIGEST="$digest" STUB_ID="$imgid" STUB_HAS="$2" STUB_LOG="$TMP_ROOT/ghcr.log" \
+		STUB_DIGEST="$digest" STUB_ID="$imgid" STUB_HAS="$2" STUB_HELD="$(hex)" STUB_LOG="$TMP_ROOT/ghcr.log" \
 		bash "$ROOT/scripts/ci-image-cache.sh" pull
 }
 for e in push merge_group; do

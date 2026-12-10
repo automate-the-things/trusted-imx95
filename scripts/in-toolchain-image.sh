@@ -2,6 +2,8 @@
 # Run a command in the toolchain image against a copy of the checkout: scripts/in-toolchain-image.sh <image> <command...>.
 # The container drops every capability, has no network unless IN_IMAGE_NETWORK=bridge, and gets the job's CPU and memory bounds; caches live in named volumes per trust class (CI_CACHE=off mounts none).
 # A trusted run accepts <image> only as an image ID (sha256:<64 hex>). The container is named <CI_STACK_PREFIX>tc-<pid>-<random> and runs as IN_IMAGE_UID (default 10001).
+# in-toolchain-template: v7 (ci-template v1.85.0): CI_CACHE_CLASS is pr, mq or main, and a pr or mq volume still empty is seeded once from main's (read-only);
+# CI_GO_CACHE_DIR (a GitHub-hosted job's restored Actions cache) binds <dir>/gobuild, <dir>/golangci and, on a bridge stage, <dir>/gomod in place of the volumes.
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then
@@ -39,8 +41,8 @@ case $cache in
 esac
 class=${CI_CACHE_CLASS:-pr}
 case $class in
-  pr | main) ;;
-  *) echo "CI_CACHE_CLASS must be pr or main: $class" >&2; exit 2 ;;
+  pr | mq | main) ;;
+  *) echo "CI_CACHE_CLASS must be pr, mq or main: $class" >&2; exit 2 ;;
 esac
 cpus=${IN_IMAGE_CPUS:-}
 if [ -z "$cpus" ]; then
@@ -98,12 +100,41 @@ args=(
   --env CI="${CI:-}"
 )
 modcache=/tmp/gomodcache
-if [ "$cache" = on ]; then
+if [ "$cache" = on ] && [ -n "${CI_GO_CACHE_DIR:-}" ]; then
+  # v7: the hosted Actions cache directory, bound in place of the volumes.
+  case $CI_GO_CACHE_DIR in
+    /*) ;;
+    *) echo "CI_GO_CACHE_DIR must be an absolute path: $CI_GO_CACHE_DIR" >&2; exit 2 ;;
+  esac
+  mkdir -p "$CI_GO_CACHE_DIR/gobuild" "$CI_GO_CACHE_DIR/golangci" "$CI_GO_CACHE_DIR/gomod"
+  docker run --rm --network none --cap-drop ALL --cap-add CHOWN \
+    --security-opt no-new-privileges:true --user 0:0 -v "$CI_GO_CACHE_DIR:/c" \
+    "$image" chown -R "$uid:$uid" /c/gobuild /c/golangci /c/gomod >/dev/null
+  args+=(
+    -v "$CI_GO_CACHE_DIR/gobuild:/cache/gobuild" --env GOCACHE=/cache/gobuild
+    -v "$CI_GO_CACHE_DIR/golangci:/cache/golangci" --env GOLANGCI_LINT_CACHE=/cache/golangci
+  )
+  if [ "$network" = bridge ]; then
+    args+=(-v "$CI_GO_CACHE_DIR/gomod:/cache/gomod")
+    modcache=/cache/gomod
+  fi
+elif [ "$cache" = on ]; then
   vols="${prefix}cache-${class}"
+  main="${prefix}cache-main"
+  # v7: a pr or mq volume that is still empty starts from main's (read-only
+  # here); main's is never mounted writable by another class.
+  seed=
+  if [ "$class" != main ]; then
+    seed="for k in gobuild golangci gomod; do [ -n \"\$(ls -A /c/\$k 2>/dev/null)\" ] || [ ! -d /m/\$k ] || cp -a /m/\$k/. /c/\$k/ 2>/dev/null || true; done; "
+  fi
+  margs=()
+  if [ -n "$seed" ]; then
+    margs=(-v "$main-gobuild:/m/gobuild:ro" -v "$main-golangci:/m/golangci:ro" -v "$main-gomod:/m/gomod:ro")
+  fi
   docker run --rm --network none --cap-drop ALL --cap-add CHOWN \
     --security-opt no-new-privileges:true --user 0:0 \
-    -v "$vols-gobuild:/c/gobuild" -v "$vols-golangci:/c/golangci" -v "$vols-gomod:/c/gomod" \
-    "$image" sh -c "for d in /c/*; do [ \"\$(stat -c %u:%g \"\$d\")\" = $uid:$uid ] || chown $uid:$uid \"\$d\"; done" >/dev/null
+    -v "$vols-gobuild:/c/gobuild" -v "$vols-golangci:/c/golangci" -v "$vols-gomod:/c/gomod" "${margs[@]}" \
+    "$image" sh -c "${seed}for d in /c/*; do [ \"\$(stat -c %u:%g \"\$d\")\" = $uid:$uid ] || chown -R $uid:$uid \"\$d\"; done" >/dev/null
   args+=(
     -v "$vols-gobuild:/cache/gobuild" --env GOCACHE=/cache/gobuild
     -v "$vols-golangci:/cache/golangci" --env GOLANGCI_LINT_CACHE=/cache/golangci
