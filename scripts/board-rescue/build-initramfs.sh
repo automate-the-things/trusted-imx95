@@ -57,7 +57,7 @@ bb=$work/deb/usr/bin/busybox
 
 cpio=$out/rescue.cpio
 python3 -I - "$bb" "$here/init" "$here/udhcpc.script" "$cpio" <<'PY' || die "cpio write failed"
-import struct, sys
+import re, struct, sys
 
 bb, init, dhcp, dest = sys.argv[1:5]
 
@@ -90,7 +90,6 @@ applets = ("sh mount umount mkdir sleep cat dd head tail wc sha256sum nc ip udhc
 # table of NUL-separated names. The table is the longest sorted run of
 # name-like entries that holds "sh"; each required applet must be a whole
 # entry of it. No table found fails the build.
-import re
 table = None
 for m in re.finditer(rb"(?:[][a-z0-9_.-]{1,32}\x00){20,}", busybox):
     # other strings may sit next to the table: split the run where the
