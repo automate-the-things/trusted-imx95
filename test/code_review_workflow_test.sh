@@ -9,7 +9,7 @@
 set -u
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 wf=${CODE_REVIEW_TEST_YML:-$root/.github/workflows/code-review.yml}
-want_version=v5.20.1
+want_version=v5.20.2
 fail=0
 n=0
 # The workflow under test must be the adopted template version (#347). The

@@ -1,4 +1,4 @@
-# code-review-template: v5.20.1 -- the code review in Gitea or GitHub CI for a pull request
+# code-review-template: v5.20.2 -- the code review in Gitea or GitHub CI for a pull request
 # that carries `code-review` and `task:ready`, routed by its labels through
 # route-labels (labels.md §2). Codex on the `codex` runner reviews every
 # such PR (v5.17.0, owner ruling 1856: the GPU host is out of the CI review
@@ -40,20 +40,21 @@
 #                             approval of the head too (extend only;
 #                             HEAD_APPROVAL_JQ)
 #
-# v5.20.1 (security re-review of #253, N1-N5; ruling 1900): THE
-# REVIEW CONTROL, HARDENED BEFORE ROLLOUT. N1: CLAUDE_DEEP_MODEL is a literal,
-# as CODEX_DEEP_MODEL is; no variable or label lowers the deep floor. N2, N3:
-# CR_FALLBACK_SH's cr_fallback is the one reader of Claude's fallback marker
-# (the route, norunner, code-review-claude.yml): an edited marker, or one not
-# bound by run=<id> to a default-branch code-review-claude.yml run for the
-# PR and head that ran when it was posted, is ignored and said in the status
-# comment. N5: norunner's marker names its run (run=<id>), the run that
-# carried the round, for code-review-claude.yml's fallback re-run. The
-# codex job's guard skip= paths say on the PR what happened and what
-# unblocks it (review-status:codex; skip_cause is CR_SKIP_SH, one definition
-# for both gates and the status step). The codex job gains issues: write for
-# that step alone, before any PR code is checked out. Tests:
-# code-review-v5200-tests.py (V, X). The v5.20.0 entry is in the changelog.
+# v5.20.2 (ruling 1900, no silent pull request failure; trusted-imx95
+# #748, run 48452252574): A PULL REQUEST COMMENT NEEDS pull-requests: write.
+# GitHub answers a job token holding issues: write and pull-requests: read
+# with HTTP 403 on POST /issues/<pull request>/comments, so norunner could
+# not post its marker (exit 3), no Claude review ever started, and every
+# review-status comment of the route and of norunner was lost unseen.
+# norunner and the runner job hold pull-requests: write in place of
+# issues: write; both only call the API and neither checks out the head
+# (the first checkout of PR code is the codex job's, whose token is
+# unchanged). cr_notice says on the job summary, and as a warning, when the
+# comment cannot be written, with the HTTP status. A failed marker post
+# fails with the status, GitHub's message and what the token lacks. A
+# review:claude label on an event that starts no round says "reviewer set
+# to Claude; add code-review or mark ready to start a round". Tests:
+# code-review-v5200-tests.py (P). The v5.20.1 entry is in the changelog.
 #
 # CHANGELOG-code-review.md, beside this file (the handbook's
 # software/templates/github-actions/, a repository's .github/workflows/),
@@ -440,10 +441,11 @@ env:
        effort: (if .tier == "deep" or .tier == "complex" or .sensitive == true then "high" else .effort end),
        account: (if .account == "token-4" then "" else .account end)}
   # v5.20.0 (ruling 1900, no silent failure): cr_notice KEY TEXT [edit-only]: one github-actions[bot] comment per PR and
-  # KEY (<!-- review-status:KEY -->), edited in place, `@` defused; the text goes to the step summary too. Never fails.
+  # KEY (<!-- review-status:KEY -->), edited in place, `@` defused; the text goes to the step summary too. Never fails;
+  # v5.20.2: a comment it cannot write is a warning and a summary line with the HTTP status.
   CR_NOTICE_SH: |
     cr_notice() {
-      local m="<!-- review-status:$1 -->" t id='' p=1 h=(-H "Authorization: token $GH_API_TOKEN" -H 'Accept: application/vnd.github+json')
+      local m="<!-- review-status:$1 -->" t id='' p=1 c h=(-H "Authorization: token $GH_API_TOKEN" -H 'Accept: application/vnd.github+json')
       t=${2//@/@$'​'}
       echo "$t" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
       while [ "$p" -le 10 ]; do
@@ -456,7 +458,14 @@ env:
       jq -n --arg b "$m"$'\n'"$t" '{body: $b}' > cr-n-body.json
       if [ -n "$id" ] && jq -e --slurpfile b cr-n-body.json --argjson i "$id" 'any(.[]; .id == $i and .body == $b[0].body)' cr-n.json >/dev/null; then return 0; fi
       if [ -n "$id" ]; then set -- PATCH "/issues/comments/$id"; else set -- POST "/issues/$PR_NUM/comments"; fi
-      curl -sS --proto '=https' --max-time 20 "${h[@]}" -o /dev/null -X "$1" --data-binary @cr-n-body.json "$REPO_API$2" || true
+      c=$(curl -sS --proto '=https' --max-time 20 "${h[@]}" -o cr-n-out.json -w '%{http_code}' -X "$1" --data-binary @cr-n-body.json "$REPO_API$2") || c=000
+      case "$c" in
+        2??) ;;
+        *) echo "::warning::the review status comment on PR $PR_NUM was not written: $1 $2 answered HTTP $c"
+           if [ "$c" = 403 ]; then c="$c: the job's token needs pull-requests: write"; fi
+           echo "(Not written on the pull request: HTTP $c.)" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" ;;
+      esac
+      return 0
     }
   # v5.20.1 (N2, N3): cr_fallback HEAD DEFAULT_BRANCH -> {fallback, notes}, the one reader of Claude's fallback marker (the
   # route, norunner, code-review-claude.yml). It counts only unedited, as github-actions[bot]'s `<!-- review-fallback head=HEAD
@@ -1172,8 +1181,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
-      issues: write         # v5.20.0: the route notice comment
-      pull-requests: read   # v5.20.0: the labels and their timeline
+      pull-requests: write  # v5.20.2: the labels, their timeline and the route notice comment (a PR comment: the issues scope gets HTTP 403)
     outputs:
       codex_runner: ${{ steps.probe.outputs.codex_runner }}
       route: ${{ steps.route.outputs.reviewer == 'claude' && 'claude' || steps.probe.outputs.codex_runner == 'absent' && 'claude' || 'codex' }}
@@ -1245,7 +1253,7 @@ jobs:
           jq -r '"reviewer=\(.reviewer)", "gpu=\(.gpu)", "keep=\(.keep | tojson)", "codex_model=\(.codex_model)",
                  "claude_model=\(.claude_model)", "claude_effort=\(.claude_effort)", "account=\(.account)"' <<<"$r" >> "$GITHUB_OUTPUT"
           line=$(jq -r '"Review route: \(.reviewer)" + (if .reviewer == "claude" then " (\(.claude_model), effort \(if .claude_effort == "" then "the executor'"'"'s" else .claude_effort end), account \(if .account == "" then "the pool'"'"'s pick" else .account end); a deep, complex or sensitive change is raised)" else "" end)
-                        + (if .gpu then ", and the advisory GPU review" else "" end) + " (code-review.yml v5.20.1)."' <<<"$r")
+                        + (if .gpu then ", and the advisory GPU review" else "" end) + " (code-review.yml v5.20.2)."' <<<"$r")
           echo "$line"; echo "$line" >> "$GITHUB_STEP_SUMMARY"
           jq -r '.notes[] | "::warning::Review route: \(.)"' <<<"$r"
           [ -n "$pr" ] || exit 0
@@ -3277,7 +3285,7 @@ jobs:
             success:same-patch) t="$REVIEWER carried its approval of the same patch at the same lines to this head (skip=same-patch): nothing is needed" ;;
             *) t=$(skip_cause "$GUARD_SKIP") ;;
           esac
-          cr_notice codex "Codex review of \`$EVENT_SHA\`, no round run: $t (code-review.yml v5.20.1)"
+          cr_notice codex "Codex review of \`$EVENT_SHA\`, no round run: $t (code-review.yml v5.20.2)"
 
       # ROOT (a node action). Untrusted code from here on: no credential in
       # .git/config, and the next step hands the tree to uid 1000.
@@ -7092,9 +7100,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write  # v5.20.2: the marker and the status comment (a PR comment: the issues scope gets HTTP 403); no checkout here
       checks: read     # CI Gate, before the Claude review starts (v5.17.0 B3)
-      issues: write    # the unavailable marker comment
       actions: write   # dispatch code-review-claude.yml; cancel a twin waiting for the runner
     env:
       GH_API_TOKEN: ${{ github.token }}
@@ -7114,7 +7121,7 @@ jobs:
           shopt -s inherit_errexit
           eval "$CR_NOTICE_SH"; eval "$CR_FALLBACK_SH"
           fbn=''  # v5.20.1 (N2, N3): the fallback markers cr_fallback ignored, said with the outcome
-          fail() { cr_notice claude "Claude review of \`$EVENT_SHA\`: $*$fbn (code-review.yml v5.20.1)"; echo "::error::Code Review (claude route): $*" >&2; exit 3; }
+          fail() { cr_notice claude "Claude review of \`$EVENT_SHA\`: $*$fbn (code-review.yml v5.20.2)"; echo "::error::Code Review (claude route): $*" >&2; exit 3; }
           [ -n "$REVIEWER" ] || fail "CODEX_REVIEWER is not set for this repository"
           [[ $EVENT_SHA =~ ^[0-9a-f]{40}$ && $PR_NUM =~ ^[0-9]+$ ]] || fail "the event names no pull request head"
           # B2: the scope job's decision (the reader the codex job folds in); the gate applies the rest.
@@ -7132,12 +7139,14 @@ jobs:
             cause=unavailable tail="tier=deep" because="no codex runner has taken a job for 10 minutes"
           fi
           hdr=(-H "Authorization: token $GH_API_TOKEN" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28')
-          api() { # method path [json-file] -> body; 1 unless 2xx
+          api() { # method path [json-file] -> body; 1 unless 2xx. v5.20.2: api_code and api_msg hold the answer.
             local code opt=()
+            api_code=000 api_msg='no answer'
             if [ "$1" = GET ]; then opt=(--retry 3 --retry-all-errors); fi
             if [ -n "${3:-}" ]; then opt+=(-H 'Content-Type: application/json' --data-binary "@$3"); fi
             code=$(curl -sS --proto '=https' --max-time 60 "${opt[@]}" -o nr.json -w '%{http_code}' -X "$1" "${hdr[@]}" "$REPO_API$2") || return 1
-            case "$code" in 2??) cat nr.json ;; *) echo "::warning::$1 $2 answered HTTP $code" >&2; return 1 ;; esac
+            api_code=$code api_msg=$(jq -j '.message? // empty' nr.json 2>/dev/null | head -c 200 | tr -c 'A-Za-z0-9 .,:;()/_-' ' ' || true)
+            case "$code" in 2??) cat nr.json ;; *) echo "::warning::$1 $2 answered HTTP $code${api_msg:+ ($api_msg)}" >&2; return 1 ;; esac
           }
           eval "$SENSITIVE_REPO_SH"; cr_repo_paths || fail "cannot read .github/sensitive-paths"
           get() { api GET "$1" || fail "cannot read $1"; }
@@ -7200,6 +7209,8 @@ jobs:
           # and fail; its approval re-runs the failed jobs and this one passes.
           case "$EVENT_ACTION:$EVENT_LABEL" in
             ready_for_review:*|labeled:code-review) ;;
+            # v5.20.2: the label that chose Claude starts no round itself; say so.
+            labeled:review:claude) fail "reviewer set to Claude; add code-review or mark ready to start a round ($REVIEWER has not approved it; the review:claude label alone starts none, v5.18.0)" ;;
             *) fail "$REVIEWER has not approved $EVENT_SHA, and this event starts no review round (v5.18.0): mark the PR ready for review or add code-review" ;;
           esac
           jq -e '[.labels[]?.name] | index("code-review") != null and index("task:ready") != null and index("task:in-progress") == null' <<<"$pr" >/dev/null ||
@@ -7260,13 +7271,18 @@ jobs:
             jq -n --arg m "$m" --arg r "$round" --arg s "$EVENT_SHA" --arg tl "$tail" --arg rl "$rl" --arg b "$because" \
                   --arg t "$([ "$sensitive" = no ] || echo " A sensitive path: the Tenant must approve it too.")" '{body: (
                 "\($m)round=\($r) \($tl) run=\(env.GITHUB_RUN_ID) -->\n\($rl)\nClaude reviews `\($s)` in Codex'"'"'s place because \($b) "
-                + "(code-review-claude.yml); its approval re-runs `Code Review (codex)`.\($t) (code-review.yml v5.20.1)")}' > nr-comment.json
-            api POST "/issues/$PR_NUM/comments" nr-comment.json >/dev/null || fail "cannot post the Codex-unavailable marker"
+                + "(code-review-claude.yml); its approval re-runs `Code Review (codex)`.\($t) (code-review.yml v5.20.2)")}' > nr-comment.json
+            # v5.20.2: a failed post says why (HTTP 403: this job's token may not comment on a pull request).
+            if ! api POST "/issues/$PR_NUM/comments" nr-comment.json >/dev/null; then
+              lacks="the answer is not a permission refusal: add code-review again"
+              if [ "$api_code" = 403 ]; then lacks="this job's token may not comment on a pull request: the norunner job needs pull-requests: write (the issues scope is refused)"; fi
+              fail "cannot post the Claude-route marker on PR $PR_NUM: HTTP $api_code${api_msg:+ ($api_msg)}, so no Claude review started; $lacks"
+            fi
             for id in $(ours); do api DELETE "/issues/comments/$id" >/dev/null || true; done
           fi
           [[ $DEFAULT_BRANCH =~ ^[A-Za-z0-9._/-]+$ ]] || fail "the repository names no default branch"
           jq -n --arg r "$DEFAULT_BRANCH" --arg p "$PR_NUM" --arg h "$EVENT_SHA" '{ref: $r, inputs: {pr: $p, head: $h}}' > nr-dispatch.json
           api POST "/actions/workflows/code-review-claude.yml/dispatches" nr-dispatch.json >/dev/null ||
             fail "Claude reviews ($because), and starting the Claude review failed: run code-review-claude.yml with pr $PR_NUM and head $EVENT_SHA"
-          cr_notice claude "Claude reviews \`$EVENT_SHA\` because $because (code-review-claude.yml, started); its approval re-runs and passes \`Code Review (codex)\`${fbn} (code-review.yml v5.20.1)"
+          cr_notice claude "Claude reviews \`$EVENT_SHA\` because $because (code-review-claude.yml, started); its approval re-runs and passes \`Code Review (codex)\`${fbn} (code-review.yml v5.20.2)"
           echo "::error::$REVIEWER has not approved $EVENT_SHA; Claude reviews it ($because)"; exit 3

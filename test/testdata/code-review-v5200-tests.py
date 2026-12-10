@@ -1,6 +1,7 @@
 """Tests for code-review v5.20.0 and code-review-claude.yml v1.3.0 (owner order
 12-09: labels and variables choose the review, with no workflow change), and
-v5.20.1 / v1.3.1 (the security re-review of #253, N1-N5).
+v5.20.1 / v1.3.1 (the security re-review of #253, N1-N5), and v5.20.2 / v1.3.2
+(ruling 1900: a pull request comment needs pull-requests: write).
 
 Behavioural: REVIEW_ROUTE_JQ is read from the workflow env and run with jq;
 the runner job's route step, the codex guard's label filter, the norunner step
@@ -32,6 +33,12 @@ code-review-v5190-tests.py's stubbed curl (read from that file, not copied).
      round, and a chosen Claude unavailable before the review falls back
   X  no silent failure: norunner, the wait and finish jobs, the route, and
      (v5.20.1) every codex guard skip= path leave the status comment
+  P  v5.20.2 / v1.3.2: the jobs that comment on the pull request hold
+     pull-requests: write, not issues: write (GitHub answers HTTP 403), and
+     check out nothing; a failed marker post fails with the HTTP status and
+     what the token lacks, on the summary too; cr_notice says a comment it
+     cannot write; a review:claude label on an event that starts no round
+     says how to start one
   W  wiring: the jobs' conditions, GPU advisory only, versions, changelog,
      README and conventions
 
@@ -405,7 +412,8 @@ def review(login, state, i=1, body=""):
 
 
 def norunner(reviews=(), files=("cmd/main.go",), reviewer="claude", effort="", model="claude-sonnet-5-5", account="token-2",
-             action="labeled", label="code-review", scope=None, scope_result="success", repo="o/go-luks2", comments=(), extra=None):
+             action="labeled", label="code-review", scope=None, scope_result="success", repo="o/go-luks2", comments=(), extra=None,
+             env_extra=None):
     p = {"base": {"ref": "main"}, "head": {"sha": SHA}, "changed_files": len(files), "user": {"login": "dev-agent"},
          "labels": [{"name": "code-review"}, {"name": "task:ready"}]}
     rt = {"GET /pulls/9": [200, p], "GET /pulls/9/files?": [200, [{"filename": f, "patch": "@@"} for f in files]],
@@ -420,7 +428,7 @@ def norunner(reviews=(), files=("cmd/main.go",), reviewer="claude", effort="", m
            "EVENT_ACTION": action, "EVENT_LABEL": label, "DEFAULT_BRANCH": "main", "ROUTE_REVIEWER": reviewer,
            "ROUTE_CLAUDE_MODEL": model, "ROUTE_CLAUDE_EFFORT": effort, "ROUTE_ACCOUNT": account,
            "SCOPE_RESULT": scope_result, "SCOPE": json.dumps(scope or SCOPE_ROW), "GITHUB_REPOSITORY": repo,
-           }
+           **(env_extra or {})}
     rc, log, _, calls = run(GUARD, rt, env)
     posts = [c for c in calls if c["m"] in ("POST", "PATCH")]
     notes = [json.loads(c["d"])["body"] for c in posts if c["d"] and json.loads(c["d"]).get("body", "").startswith("<!-- review-status:claude -->")]
@@ -795,9 +803,52 @@ rc, log, w4 = status("same-patch", "success")
 check("X a carried approval of the same patch is said as an approval, not a rejection",
       w4 and "carried its approval" in json.loads(w4[0]["d"])["body"], str(w4))
 
+# ---- P: v5.20.2 / v1.3.2, a pull request comment needs pull-requests: write ---------------
+# trusted-imx95 #748 run 48452252574: the norunner token (Issues: write, PullRequests: read) got HTTP 403 on
+# POST /issues/748/comments; the marker failed, nothing was dispatched, and no status comment reached the PR.
+
+
+def perms(text):
+    m = re.search(r"\n    permissions:\n((?:      [a-z-]+: [a-z]+.*\n)+)", text)
+    return {l.split(":")[0].strip(): l.split(":")[1].split()[0] for l in m.group(1).splitlines()} if m else {}
+
+
+for name, text in (("runner", RUNNER), ("norunner", NORUNNER), ("code-review-claude.yml finish", job("finish", CLL))):
+    pm = perms(text)
+    check(f"P the {name} job comments on the pull request with pull-requests: write, and holds no issues: write",
+          pm.get("pull-requests") == "write" and "issues" not in pm and pm.get("contents", "read") == "read", str(pm))
+    check(f"P the {name} job checks out nothing (a write token never meets PR code)", "actions/checkout" not in text and "git " not in run_block(text).replace("github", ""))
+check("P the codex job's first checkout of the head comes after its status step, and its token is unchanged",
+      REVIEW.index("Say on the pull request why the head is not reviewed") < REVIEW.index("uses: actions/checkout@")
+      and "pull-requests: write" not in REVIEW)
+DENIED = {"POST /issues/9/comments": [403, {"message": "Resource not accessible by integration"}]}
+with tempfile.TemporaryDirectory() as _d:
+    _sum = os.path.join(_d, "summary")
+    open(_sum, "w").close()
+    rc, log, p, notes = norunner(extra=DENIED, env_extra={"GITHUB_STEP_SUMMARY": _sum})
+    summary = open(_sum).read()
+check("P a marker the token may not post: red, nothing dispatched, the HTTP status and what the token lacks",
+      rc == 3 and not any(c["p"].endswith("/dispatches") for c in p)
+      and "cannot post the Claude-route marker on PR 9: HTTP 403 (Resource not accessible by integration)" in log
+      and "needs pull-requests: write" in log, log[-600:])
+check("P the same reason is the check run's summary line, with the status comment's own failure",
+      "cannot post the Claude-route marker on PR 9: HTTP 403" in summary
+      and "Not written on the pull request: HTTP 403: the job's token needs pull-requests: write" in summary, summary)
+check("P cr_notice says, as a warning, a status comment it could not write", "::warning::the review status comment on PR 9 was not written" in log
+      and "answered HTTP 403" in log, log[-400:])
+rc, log, p, notes = norunner(extra={"POST /issues/9/comments": [502, {"message": "Bad Gateway"}]})
+check("P a marker post that fails otherwise names its status and says to add code-review again",
+      rc == 3 and "HTTP 502 (Bad Gateway)" in log and "add code-review again" in log and not any(c["p"].endswith("/dispatches") for c in p), log[-400:])
+rc, log, p, notes = norunner(action="labeled", label="review:claude")
+check("P a review:claude label on an event that starts no round: said on the PR, nothing dispatched",
+      rc == 3 and not p and notes and "reviewer set to Claude; add code-review or mark ready to start a round" in notes[-1], log[-400:] + str(notes))
+rc, log, p, notes = norunner(action="labeled", label="effort:high")
+check("P another label starts no round, and says so as before", rc == 3 and not p and notes and "starts no review round" in notes[-1], log[-300:])
+check("P code-review-claude.yml's finish job still answers a comment it cannot post", 'could not post the comment $1 on PR $PR_NUM' in FIN)
+
 # ---- W: wiring and documentation ----------------------------------------------------------
-check("W code-review.yml is v5.20.1", WF.startswith("# code-review-template: v5.20.1 "), WF[:40])
-check("W code-review-claude.yml is v1.3.1", CLL.startswith("# code-review-claude-template: v1.3.1 "), CLL[:40])
+check("W code-review.yml is v5.20.2", WF.startswith("# code-review-template: v5.20.2 "), WF[:40])
+check("W code-review-claude.yml is v1.3.2", CLL.startswith("# code-review-claude-template: v1.3.2 "), CLL[:40])
 check("W the route step runs first and the probe is skipped on the route to Claude",
       RUNNER.index("id: route") < RUNNER.index("id: probe") and "        if: steps.route.outputs.reviewer != 'claude'\n" in RUNNER)
 check("W route is claude when chosen or when the runner is absent",
@@ -811,21 +862,21 @@ check("W the codex job runs only off the Claude route; there the hosted gate car
 check("W the GPU review stays advisory: its job needs the route, and nothing reads its comment as a verdict",
       "needs: [scope, runner]" in OPENCODE and "needs.runner.outputs.gpu == 'true'" in OPENCODE
       and "cr_gpu" in ENV["HEAD_APPROVAL_JQ"])
-check("W no job but the route step holds issues: write in the runner job",
-      RUNNER.count("issues: write") == 1)
+check("W the runner job's one write scope is pull-requests: write, for the route step's notice (v5.20.2)",
+      RUNNER.split("outputs:", 1)[0].count(": write") == 1 and "issues: write" not in RUNNER)
 size = len(WF.encode())
 # LOCAL (trusted-imx95): this repository's local lines (the vendor trees) put its
 # workflow at about 463 KB, so the check here is GitHub's 480,000 ceiling, not the
 # template's 450,000 headroom.
 check(f"W the workflow stays under GitHub's ceiling with this repository's local lines: {size} bytes, at most 480,000",
       size <= 480_000)
-check("W the changelog beside the workflow has the v5.20.1 entry first, then v5.20.0",
-      CHANGELOG.split("```text\n", 1)[-1].startswith("# v5.20.1 ") and "\n# v5.20.0 " in CHANGELOG)
+check("W the changelog beside the workflow has the v5.20.2 entry first, then v5.20.1 and v5.20.0",
+      CHANGELOG.split("```text\n", 1)[-1].startswith("# v5.20.2 ") and "\n# v5.20.1 " in CHANGELOG and "\n# v5.20.0 " in CHANGELOG)
 if HANDBOOK:
     root = HERE.parents[3]
     rd = (HERE.parent / "README.md").read_text()
-    check("W the README rows are v5.20.1 and v1.3.1 and it has the routing section",
-          "| `code-review.yml` | v5.20.1 |" in rd and "| `code-review-claude.yml` | v1.3.1 |" in rd
+    check("W the README rows are v5.20.2 and v1.3.2 and it has the routing section",
+          "| `code-review.yml` | v5.20.2 |" in rd and "| `code-review-claude.yml` | v1.3.2 |" in rd
           and "\n## Review routing\n" in rd and "CHANGELOG-code-review.md" in rd, "")
     check("V N6 the README's executor section requires runs of code-review-claude.yml on the default branch only",
           "(N6) the executor accepts a request only when its `run_id` is a run of" in rd)
