@@ -3177,8 +3177,10 @@ jobs:
           # hold and the v1.79 two-way overflow this repository now carries.
           # v1.84: it moves with the v1.84.0 code_paths output, the diff step's
           # MERGE_QUEUE scope and the workflow-level CODE_PATTERN.
+          # v1.85: it moves with the v1.85.0 toolchain resolve (toolchain_ref,
+          # toolchain_hit, packages: read) and integration-image in MQ_PROOF_JOBS.
           PRODUCER_JOB = "preflight"
-          PRODUCER_SHA256 = "877c1b5b1273f5c02788fb662e24a515bf44146c86a92746a35950f4322f47a6"
+          PRODUCER_SHA256 = "7c6e1e5ff72d1538de070847e1a16b650200bc87b7e994ccec6fb3b2bb504cf7"
           SELF_STEP = "Runner labels (ruling 633)"
 
 
