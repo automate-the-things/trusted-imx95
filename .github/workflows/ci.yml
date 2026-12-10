@@ -67,9 +67,13 @@
 # Local fix 3 (verify 10; to send upstream): that inheritance is transitive over
 # nested local callees (a cycle or an uncalled callee counts as reachable), and
 # the status functions and the head test match case-insensitively.
-# LOCAL (v1.80, kept at v1.81, firmware): the lint job keeps `make gosec`, which
+# LOCAL (v1.80, kept at v1.81, firmware): the lint job kept `make gosec`, which
 # in this repository is the CST guard and tree secret scan, not the gosec
-# scanner (no Go module here), and keeps its name. Its deps-check (the #144
+# scanner (no Go module here). LOCAL (2026-12-10, #178, CI under 30 minutes):
+# that step left the lint job, which keeps its name, so no check context
+# changes; the history-scan job runs `make security` (the CST guard and the
+# tree and history secret scans) on the `run` and `proven` verdicts, a
+# docs-only PR included, which covers every event the step ran on. Its deps-check (the #144
 # carry) moved to scans.yml's `deps-check` job (#460), as v1.42 placed it. The template's
 # template-harness key is dropped (no such job); coverage (the `Unit tests [`
 # shards) and coverage-fan-in (`Coverage [`) are CUSTOMIZE mq_skip keys, and the
@@ -768,7 +772,7 @@
 # CI_FULL_TIER is true on every event but a workflow_dispatch off main and
 # off ci/deps-bump (which the preflight refuses), so a PR runs integration,
 # make security and trivy image as main does; the integration job's `if:`
-# no longer skips a PR. The `make gosec (PR tier)` step goes: make security
+# no longer skips a PR. The PR-tier `make gosec` step goes: make security
 # runs gosec on every event. A PR run with a green Integration job proves its
 # tree, so the squash merge of an up-to-date PR is a proven push and main
 # skips its bigdisk jobs (v1.30 fix 2). `ci:full` no longer selects a tier;
@@ -3918,7 +3922,9 @@ jobs:
   # PR is the full tier, so gosec runs only in `make security`; the job keeps
   # its name so no check context changes. v1.42 (ruling 742 (1)): `make gosec`
   # runs here again, on every event, and deps-check leaves this job for
-  # scans.yml, so every step reads only the tree.
+  # scans.yml, so every step reads only the tree. LOCAL (2026-12-10, #178):
+  # `make gosec` left this job; the history-scan job's `make security` runs
+  # the CST guard and the tree secret scan on every event this job ran on.
   lint:
     name: Lint [lint, gosec, build tags]
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # v1.48
@@ -4162,19 +4168,6 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && env.GO_BUILD_TAGS != '' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' }}   # v1.84.0
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "GO_BUILD_TAGS='$GO_BUILD_TAGS' sh scripts/assert-build-tags.sh"
 
-      # v1.30 (fix 5) ran `make gosec` here on the PR tier. v1.41 (ruling 742
-      # (2)): every PR is the full tier, so make security ran gosec in the
-      # image job on every event and the step went. v1.42 (ruling 742 (1)):
-      # make security left the image job, so gosec is back here, on every
-      # event but a docs-only PR, through the developers' target, with no
-      # network. It reads only the tree, so the gate stays hermetic.
-      # CUSTOMIZE: here gosec is the CST guard and the tree secret scan, and a
-      # docs-only change can carry a credential, so it runs on a docs-only PR
-      # too, and on any docs-only event.
-      - name: make gosec (PR tier)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make gosec GO_BUILD_TAGS='$GO_BUILD_TAGS'"
-
       # v1.81 (Tenant Agent order 2026-12-04 12:40Z): the v1.74 step is back.
       # govulncheck runs on a pull request only when its diff changes a go.mod
       # or go.sum (preflight output `gomod`, true too when the diff cannot be
@@ -4246,8 +4239,8 @@ jobs:
   # reused. The proof compares trees only: two commits that add a credential
   # and then remove it leave the tree of a run already proven green, and on
   # that push the `proven` verdict skips the image job and its make security.
-  # This job runs `make secret-scan-history` (scripts/secret-scan.sh history)
-  # over the full history on the `run` and `proven` verdicts alike, and CI
+  # This job runs `make secret-scan-history` (scripts/secret-scan.sh history,
+  # inside `make security` since 2026-12-10, #178) over the full history on the `run` and `proven` verdicts alike, and CI
   # Gate checks it as `always`: a skip fails the gate on any verdict. On a
   # pull request it scans the merge commit's history, so the commits a PR
   # adds are scanned before they reach main, not only its final tree.
@@ -4389,8 +4382,14 @@ jobs:
           echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
 
       # No network: gitleaks reads the history the checkout streams in.
-      - name: make secret-scan-history
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make secret-scan-history
+      # LOCAL (2026-12-10, #178): `make security` is the CST guard, the tree
+      # secret scan and the history scan. The first two were the lint job's
+      # `make gosec` step; they run here on every event that step ran on (and
+      # on `proven`), a docs-only PR included. The tree scan stays: the
+      # history scan leaves out type-change diffs (--diff-filter=tuxdb) and
+      # honours commit-scoped .gitleaksignore entries the tree scan does not.
+      - name: make security
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make security
 
       - name: Tear down
         if: always()
@@ -4935,8 +4934,9 @@ jobs:
       # scans.yml did not exist. It does now: scans.yml (called by
       # nightly.yml) runs both nightly on main and opens or comments on the
       # ONE `security` issue on a finding. make security here was the CST
-      # guard and the tree and history secret scans, which the lint job's
-      # `make gosec` and the history-scan job already run on every event.
+      # guard and the tree and history secret scans, which the history-scan
+      # job's `make security` already runs on every event (LOCAL, 2026-12-10,
+      # #178: the lint job's `make gosec` step moved there).
       # The full-history checkout above stays.
 
       # v1.85.0: the save, on main only (a push or a schedule; a pull request
