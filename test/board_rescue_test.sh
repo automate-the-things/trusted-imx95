@@ -468,10 +468,18 @@ case $* in
 	echo "ip=127.0.0.1/8"
 	;;
 "cat >/tmp/rescue.cpio.gz") cat >"$FAKE_UPLOAD" ;;
+"sh -s -- rescue-modules "*)
+	# The board's sysfs, module tree and uname -r are fakes (FAKE_BOARD_*), and
+	# the script sees only the tools in FAKE_BOARD_BIN.
+	script=$(cat)
+	env PATH="$FAKE_BOARD_BIN" RESCUE_MOD_SYS="$FAKE_BOARD_SYS" RESCUE_MOD_LIB="$FAKE_BOARD_LIB" \
+		"$FAKE_SH" -c "${script//\/tmp\//$FAKE_TMP/}" sh rescue-modules "${*##* }" || exit 1
+	;;
 "sh -s -- rescue-key")
 	script=$(cat)
 	sh -c "${script//\/tmp\//$FAKE_TMP/}" || exit 1
-	python3 -I "$FAKE_CPIO_PY" "$FAKE_TMP/rescue-initrd.img" "$FAKE_UPLOAD" "$FAKE_BOARD_KEY" >&2 || exit 1
+	rm -rf "$FAKE_TMP/unpacked"
+	python3 -I "$FAKE_CPIO_PY" "$FAKE_TMP/rescue-initrd.img" "$FAKE_UPLOAD" "$FAKE_BOARD_KEY" "$FAKE_TMP/unpacked" >&2 || exit 1
 	;;
 "sha256sum /tmp/rescue.cpio.gz")
 	h=$(sha256sum "$FAKE_UPLOAD")
@@ -485,44 +493,73 @@ true) ;;
 esac
 EOS
 chmod +x "$tmp/fakebin/zstd" "$tmp/fakebin/ssh"
-# cpio.py <initrd> <uploaded initramfs> <out>: the initrd must be the upload,
-# zero padding to a 4-byte boundary, then one newc archive with rescue.key
-# (mode 0100400) and the trailer; writes the key file's content to <out>.
+# cpio.py <initrd> <uploaded initramfs> <out> [<dir>]: the initrd must be the
+# upload, then appended newc archives, each after zero padding to a 4-byte
+# boundary; the last holds only rescue.key (mode 0100400) and the trailer.
+# Writes the key file's content to <out>. With <dir>: <dir>/LISTING has one
+# line "<archive> <octal mode> <size> <name>" per entry, the key archive's
+# included, and the files of the other archives are unpacked under <dir>.
 cat >"$tmp/cpio.py" <<'EOS'
-import sys
+import os, sys
 initrd, orig, out = sys.argv[1:4]
+unpack = sys.argv[4] if len(sys.argv) > 4 else None
 data = open(initrd, "rb").read()
 base = open(orig, "rb").read()
 if not data.startswith(base):
     sys.exit("the initrd does not start with the uploaded initramfs")
 off = len(base)
-while off < len(data) and data[off] == 0:
-    off += 1
-if off % 4:
-    sys.exit("the appended cpio is not 4-byte aligned")
-files = {}
-while True:
-    h = data[off:off + 110]
-    if h[:6] != b"070701":
-        sys.exit("bad newc magic at %d" % off)
-    f = [int(h[6 + 8 * i:14 + 8 * i], 16) for i in range(13)]
-    mode, size, ns = f[1], f[6], f[11]
-    name = data[off + 110:off + 110 + ns - 1].decode()
-    if data[off + 110 + ns - 1] != 0:
-        sys.exit("name not NUL-terminated")
-    off = (off + 110 + ns + 3) & ~3
-    body = data[off:off + size]
-    off = (off + size + 3) & ~3
-    if name == "TRAILER!!!":
-        break
-    files[name] = (mode, body)
+archives = []
+while off < len(data):
+    pad = -off % 4
+    if data[off:off + pad] != b"\0" * pad:
+        sys.exit("no zero padding to a 4-byte boundary at %d" % off)
+    off += pad
+    files = []
+    while True:
+        h = data[off:off + 110]
+        if h[:6] != b"070701":
+            sys.exit("bad newc magic at %d" % off)
+        f = [int(h[6 + 8 * i:14 + 8 * i], 16) for i in range(13)]
+        mode, size, ns = f[1], f[6], f[11]
+        name = data[off + 110:off + 110 + ns - 1].decode()
+        if data[off + 110 + ns - 1] != 0:
+            sys.exit("name not NUL-terminated")
+        off = (off + 110 + ns + 3) & ~3
+        body = data[off:off + size]
+        if len(body) != size:
+            sys.exit("%s cut short" % name)
+        off = (off + size + 3) & ~3
+        if name == "TRAILER!!!":
+            break
+        files.append((name, mode, body))
+    archives.append(files)
 if off != len(data):
-    sys.exit("bytes after the trailer")
-mode, body = files.get("rescue.key", (None, b""))
+    sys.exit("bytes after the last trailer")
+if not archives or [n for n, _, _ in archives[-1]] != ["rescue.key"]:
+    sys.exit("the last archive is not rescue.key alone")
+_, mode, body = archives[-1][0]
 if mode != 0o100400 or len(body.strip()) != 64:
     sys.exit("no rescue.key of mode 0400 with a 64-hex key")
 with open(out, "wb") as o:
     o.write(body)
+if unpack:
+    os.makedirs(unpack)
+    with open(os.path.join(unpack, "LISTING"), "w") as lst:
+        for i, files in enumerate(archives):
+            for name, mode, body in files:
+                lst.write("%d %o %d %s\n" % (i, mode, len(body), name))
+                if i == len(archives) - 1:
+                    continue
+                if name.startswith("/") or ".." in name.split("/"):
+                    sys.exit("bad name %s" % name)
+                p = os.path.join(unpack, name)
+                if mode & 0o170000 == 0o040000:
+                    os.makedirs(p, exist_ok=True)
+                elif mode & 0o170000 == 0o100000:
+                    with open(p, "wb") as o:
+                        o.write(body)
+                else:
+                    sys.exit("unexpected entry %s" % name)
 EOS
 mkdir -p "$tmp/cpio" "$tmp/board-tmp"
 printf 'fake initramfs\n' >"$tmp/rescue.cpio.gz"
@@ -540,6 +577,58 @@ export FAKE_SSH_LOG=$tmp/ssh.log FAKE_BOARD_BYTES=$size0
 export FAKE_TMP=$tmp/board-tmp FAKE_UPLOAD=$tmp/board-tmp/rescue.cpio.gz
 export FAKE_CPIO_PY=$tmp/cpio.py FAKE_BOARD_KEY=$bkey
 export RESCUE_PORT=$port RESTORE_WAIT=10 RESTORE_SETTLE=0
+# The board of the modules step: a fake sysfs (mkboard), a fake module tree
+# (mk_modtree) for the release the uname stub reports, and the tools the
+# board script may use (mk_boardbin).
+mkboard() { # mkboard <dir> <MAC driver> <PHY driver>; a driver is mod:<name> or builtin:<name>
+	local s e
+	mkdir -p "$1/class/net"
+	s=$(cd "$1" && pwd -P)
+	e=$s/devices/platform/soc/30be0000.ethernet
+	mkdir -p "$e/net/eth9" "$e/mdio_bus/fec-0/fec-0:01"
+	ln -s "$e/net/eth9" "$s/class/net/eth9"
+	ln -s "$e" "$e/net/eth9/device"
+	ln -s "$e/mdio_bus/fec-0/fec-0:01" "$e/net/eth9/phydev"
+	link_driver "$s" "$s/devices/platform/soc" "$s/bus/platform/drivers/simple-pm-bus" builtin:simple_pm_bus
+	link_driver "$s" "$e" "$s/bus/platform/drivers/fec" "$2"
+	link_driver "$s" "$e/mdio_bus/fec-0/fec-0:01" "$s/bus/mdio_bus/drivers/phy" "$3"
+}
+link_driver() { # link_driver <sys> <device> <driver dir> <mod:|builtin:><module name>
+	mkdir -p "$3" "$1/module/${4#*:}"
+	ln -s "$3" "$2/driver"
+	ln -s "$1/module/${4#*:}" "$3/module"
+	[ "${4%%:*}" != mod ] || echo live >"$1/module/${4#*:}/initstate"
+}
+fake_rel=6.6.0-fake
+mk_modtree() { # mk_modtree <dir> <suffix of fsl-fec's file, "" .gz or .zst>; originals under <dir>/orig
+	local k=$1/$fake_rel/kernel/drivers/net
+	mkdir -p "$k/ethernet/freescale" "$k/phy" "$1/orig"
+	head -c 1001 /dev/urandom >"$1/orig/fsl-fec.ko"
+	head -c 2002 /dev/urandom >"$1/orig/phy-helper.ko"
+	head -c 3003 /dev/urandom >"$1/orig/motorcomm.ko"
+	case $2 in
+	.gz) gzip -c "$1/orig/fsl-fec.ko" >"$k/ethernet/freescale/fsl-fec.ko.gz" ;;
+	*) cp "$1/orig/fsl-fec.ko" "$k/ethernet/freescale/fsl-fec.ko$2" ;;
+	esac
+	cp "$1/orig/phy-helper.ko" "$1/orig/motorcomm.ko" "$k/phy/"
+	{
+		echo "kernel/drivers/net/ethernet/freescale/fsl-fec.ko$2:"
+		echo "kernel/drivers/net/other.ko:"
+		echo "kernel/drivers/net/phy/motorcomm.ko: kernel/drivers/net/phy/phy-helper.ko"
+		echo "kernel/drivers/net/phy/phy-helper.ko:"
+	} >"$1/$fake_rel/modules.dep"
+}
+mk_boardbin() { # mk_boardbin <dir> [tool...]: uname -r says fake_rel; host links for the rest
+	local t
+	mkdir -p "$1"
+	printf '#!/bin/sh\necho %s\n' "$fake_rel" >"$1/uname"
+	chmod +x "$1/uname"
+	for t in cat wc rm mkdir sha256sum "${@:2}"; do ln -s "$(command -v "$t")" "$1/$t"; done
+}
+mkboard "$tmp/bsys-builtin" builtin:fsl_fec builtin:motorcomm
+mk_boardbin "$tmp/boardbin"
+export FAKE_SH FAKE_BOARD_BIN=$tmp/boardbin FAKE_BOARD_SYS=$tmp/bsys-builtin FAKE_BOARD_LIB=$tmp/blib-none
+FAKE_SH=$(command -v sh)
 skey=$tmp/bk/rescue-session.key
 run_restore() { PATH="$tmp/fakebin:$PATH" bash "$restore" "$@" >"$tmp/out" 2>&1; RC=$?; OUT=$(<"$tmp/out"); }
 
@@ -554,13 +643,90 @@ ok "verify-only on matching devices exits 0" test "$RC" -eq 0
 ok "verify-only reports MATCH for all three" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = MATCH ] && echo x; done | wc -l)" -eq 3
 ok "verify-only wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 log=$(<"$FAKE_SSH_LOG")
-ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9'"
+ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600'"
 ok "kexec -e follows stopping xkmsd and a sync" has "$log" "systemctl stop xkmsd; sync; sleep 1; kexec -e"
 ok "the initramfs was uploaded intact" test "$(sha "$FAKE_UPLOAD")" = "$(sha "$tmp/rescue.cpio.gz")"
 ok "the board's root device is reported" has "$OUT" "board root device: /dev/mmcblk0p2"
 ok "the session key step ran on the board before the kexec" has "$log" "ssh: sh -s -- rescue-key"
 ok "the initrd carries the board's session key (cpio.py checked it)" test -s "$bkey"
 ok "the session key file is deleted once the board is back" test ! -e "$skey"
+
+# --net-wait: bounds checked before any ssh; the kexec carries the value
+for v in 10 29 3601 x 030 ""; do
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait "$v"
+	ok "restore: --net-wait '$v' is refused" test "$RC" -ne 0
+	ok "restore: --net-wait '$v' names the bounds" has "$OUT" "--net-wait must be a number of seconds from 30 to 3600"
+	ok "restore: --net-wait '$v' is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+done
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait 45
+ok "restore: --net-wait 45 runs" test "$RC" -eq 0
+ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45'"
+
+# The modules step (board finding F5): the board script runs for real against
+# a fake sysfs and module tree. modrun <sys> <lib> <bin>: a verify-only run.
+modrun() {
+	: >"$FAKE_SSH_LOG"
+	rm -rf "$FAKE_TMP/unpacked"
+	FAKE_BOARD_SYS=$1 FAKE_BOARD_LIB=$2 FAKE_BOARD_BIN=$3
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz"
+	FAKE_BOARD_SYS=$tmp/bsys-builtin FAKE_BOARD_LIB=$tmp/blib-none FAKE_BOARD_BIN=$tmp/boardbin
+}
+mods=lib/modules/rescue
+# (a) the MAC's driver and the PHY's driver are modules, the PHY's needs a third
+mkboard "$tmp/bsys-mod" mod:fsl_fec mod:motorcomm
+mk_modtree "$tmp/blib-mod" ""
+modrun "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin"
+ok "modules: a run with module drivers exits 0" test "$RC" -eq 0
+ok "modules: the step ran on the board for the kexec's interface" has "$(<"$FAKE_SSH_LOG")" "ssh: sh -s -- rescue-modules eth9"
+for m in fsl-fec phy-helper motorcomm; do
+	ok "modules: restore prints $m and its digest" has "$OUT" "restore: module $m $(sha "$tmp/blib-mod/orig/$m.ko")"
+done
+ok "modules: restore prints the count" has "$OUT" "restore: 3 driver module(s) for eth9 carried to the rescue system"
+ok "modules: the built-in bus driver is not carried" lacks "$OUT" "simple"
+ok "modules: the order file lists dependencies first" test "$(cat "$FAKE_TMP/unpacked/$mods/order" 2>/dev/null)" = "01-fsl-fec.ko
+02-phy-helper.ko
+03-motorcomm.ko"
+ok "modules: fsl-fec is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/01-fsl-fec.ko" "$tmp/blib-mod/orig/fsl-fec.ko"
+ok "modules: phy-helper is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/02-phy-helper.ko" "$tmp/blib-mod/orig/phy-helper.ko"
+ok "modules: motorcomm is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/03-motorcomm.ko" "$tmp/blib-mod/orig/motorcomm.ko"
+listing=$(cat "$FAKE_TMP/unpacked/LISTING" 2>/dev/null)
+ok "modules: the module archive holds the lib directories" has "$listing" "0 40755 0 lib
+0 40755 0 lib/modules
+0 40755 0 $mods
+"
+ok "modules: a module file has mode 0400" has "$listing" "0 100400 1001 $mods/01-fsl-fec.ko"
+ok "modules: the key archive follows the module archive" test "${listing##*$'\n'}" = "1 100400 65 rescue.key"
+ok "modules: the session key still reads back" test -s "$bkey"
+# (b) every driver built in: nothing appended, the initrd is as before
+modrun "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
+ok "modules: built-in drivers exit 0" test "$RC" -eq 0
+ok "modules: built-in drivers carry no module" has "$OUT" "restore: 0 driver module(s) for eth9"
+ok "modules: built-in drivers: the initrd is the upload and the key archive only" test "$(cat "$FAKE_TMP/unpacked/LISTING" 2>/dev/null)" = "0 100400 65 rescue.key"
+# (c) a needed module and no module tree for the running kernel
+modrun "$tmp/bsys-mod" "$tmp/blib-none" "$tmp/boardbin"
+ok "modules: no module tree stops restore" test "$RC" -ne 0
+ok "modules: no module tree is named" has "$OUT" "board modules: the drivers of eth9 need modules (fsl_fec motorcomm) and there is no $tmp/blib-none/$fake_rel/modules.dep"
+ok "modules: no module tree stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+ok "modules: no module tree stops before the session key" lacks "$(<"$FAKE_SSH_LOG")" "rescue-key"
+# (d) a .ko.zst and no zstd on the board
+mk_modtree "$tmp/blib-zst" .zst
+modrun "$tmp/bsys-mod" "$tmp/blib-zst" "$tmp/boardbin"
+ok "modules: a .ko.zst without zstd stops restore" test "$RC" -ne 0
+ok "modules: the missing decompressor is named" has "$OUT" "and the board has no zstd to decompress it"
+ok "modules: a .ko.zst without zstd stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+# a .ko.gz with gzip on the board is carried decompressed
+mk_modtree "$tmp/blib-gz" .gz
+mk_boardbin "$tmp/boardbin-gz" gzip
+modrun "$tmp/bsys-mod" "$tmp/blib-gz" "$tmp/boardbin-gz"
+ok "modules: a .ko.gz with gzip exits 0" test "$RC" -eq 0
+ok "modules: a .ko.gz is carried decompressed" cmp -s "$FAKE_TMP/unpacked/$mods/01-fsl-fec.ko" "$tmp/blib-gz/orig/fsl-fec.ko"
+# an interface the running system does not have
+mkdir -p "$tmp/bsys-noif/class/net"
+modrun "$tmp/bsys-noif" "$tmp/blib-mod" "$tmp/boardbin"
+ok "modules: an unknown interface stops restore" has "$OUT" "board modules: no network interface eth9 on the running system"
+ok "modules: an unknown interface stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
 
 # verify-only against devices that differ
 reset_devs
@@ -1027,7 +1193,7 @@ rehearsal_end_to_end() {
 	: >"$FAKE_SSH_LOG"
 	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
 	ok "rehearsal: restore.sh --rehearse exits 0" test "$RC" -eq 0
-	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1'"
+	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1 rescue.netwait=600'"
 	ok "rehearsal: the mode was checked" has "$OUT" "rescue system mode: rehearsal"
 	ok "rehearsal: each write reported OK" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = OK ] && echo x; done | wc -l)" -eq 3
 	while read -r d f b s; do
@@ -1179,6 +1345,146 @@ open(sys.argv[1],"wb").write(bytes(h))' "$d/pkg/usr/bin/busybox"
 }
 not_has() { ! has "$1" "$2"; }
 relative_busybox_deb
+
+# --- network wait (row 382, board finding F5) ----------------------------------
+# init --net-wait runs main's network step with stubs first on PATH: sleep
+# only adds its argument to a total, ip fails "addr add" NW_IP_FAILS times
+# and "link set eth0 up" when NW_LINK_FAIL=1, udhcpc always fails, sync does
+# nothing, reboot records its arguments. net/eth0 has a link (carrier 1),
+# nolink/eth0 none (carrier 0).
+nw=$tmp/nw
+mkdir -p "$nw/bin" "$nw/nonet" "$nw/net/eth0" "$nw/nolink/eth0"
+echo 1 >"$nw/net/eth0/carrier"
+echo 0 >"$nw/nolink/eth0/carrier"
+# shellcheck disable=SC2016 # the stubs' own variables
+{
+	printf '#!/bin/sh\necho "$1" >>"$NW_DIR/slept"\n' >"$nw/bin/sleep"
+	printf '#!/bin/sh\necho "reboot $*" >>"$NW_DIR/reboot.called"\n' >"$nw/bin/reboot"
+	printf '#!/bin/sh\nexit 0\n' >"$nw/bin/sync"
+	printf '#!/bin/sh\necho "udhcpc $*" >>"$NW_DIR/udhcpc.log"\nexit 1\n' >"$nw/bin/udhcpc"
+	printf '%s\n' '#!/bin/sh' 'echo "ip $*" >>"$NW_DIR/ip.log"' \
+		'[ "$*" != "link set eth0 up" ] || [ "${NW_LINK_FAIL:-0}" != 1 ] || exit 1' \
+		'[ "$1 $2" = "addr add" ] || exit 0' \
+		'n=0; [ ! -f "$NW_DIR/ip.n" ] || read -r n <"$NW_DIR/ip.n"' \
+		'n=$((n + 1)); echo "$n" >"$NW_DIR/ip.n"' \
+		'[ "$n" -gt "${NW_IP_FAILS:-0}" ]' >"$nw/bin/ip"
+}
+chmod +x "$nw/bin/sleep" "$nw/bin/reboot" "$nw/bin/sync" "$nw/bin/udhcpc" "$nw/bin/ip"
+# nw_run <switch 1|0> <cmdline> <net dir> [NAME=value...]: sets NW_RC, NW_ERR,
+# NW_SLEPT (the stub sleep's total) and NW_REBOOT (the reboot stub's lines).
+nw_run() {
+	local sw=$1 nd=$3 s
+	printf '%s\n' "$2" >"$nw/cmdline"
+	rm -f "$nw/slept" "$nw/reboot.called" "$nw/ip.n" "$nw/ip.log" "$nw/udhcpc.log"
+	shift 3
+	if [ "$sw" = 1 ]; then
+		env PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+			sh "$init" --net-wait 2>"$nw/err"
+	else
+		env -u RESCUE_TEST_HOST PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+			sh "$init" --net-wait 2>"$nw/err"
+	fi
+	NW_RC=$?
+	NW_ERR=$(<"$nw/err")
+	NW_SLEPT=0
+	if [ -f "$nw/slept" ]; then
+		while read -r s; do NW_SLEPT=$((NW_SLEPT + s)); done <"$nw/slept"
+	fi
+	NW_REBOOT=""
+	[ ! -f "$nw/reboot.called" ] || NW_REBOOT=$(<"$nw/reboot.called")
+}
+between() { [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+nw_lines() { # nw_lines <file> <text>: how many lines of the file hold the text
+	local n=0 l
+	[ -f "$1" ] || { echo 0; return; }
+	while IFS= read -r l; do has "$l" "$2" && n=$((n + 1)); done <"$1"
+	echo "$n"
+}
+
+# (a) an interface that never appears, rescue.netwait=30, test switch
+nw_run 1 "console=ttyLP0,115200 rescue.netwait=30" "$nw/nonet"
+ok "netwait: no interface ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: the wait is read from the command line" has "$NW_ERR" "network wait 30 s"
+ok "netwait: no interface logs the reboot" has "$NW_ERR" "network not up after "
+ok "netwait: the reboot line says rebooting" has "$NW_ERR" "s, rebooting"
+ok "netwait: the test switch does not reboot" has "$NW_ERR" "reboot (test: not rebooting)"
+ok "netwait: the test switch calls no reboot" test -z "$NW_REBOOT"
+ok "netwait: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+
+# (b) the same without the test switch: reboot -f, once
+nw_run 0 "console=ttyLP0,115200 rescue.netwait=30" "$nw/nonet"
+ok "netwait: without the test switch reboot -f is called once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+ok "netwait: without the test switch the test path is not taken" lacks "$NW_ERR" "test: not rebooting"
+
+# (c) an interface whose static address takes on the third try
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_IP_FAILS=2
+ok "netwait: up on the third try exits 0" test "$NW_RC" -eq 0
+ok "netwait: up on the third try does not reboot" lacks "$NW_ERR" "rebooting"
+ok "netwait: up on the third try took three tries" test "$(nw_lines "$nw/ip.log" "addr add 192.0.2.10/24 dev eth0")" -eq 3
+ok "netwait: two retries are logged" test "$(echo "$NW_ERR" | while IFS= read -r l; do has "$l" "network not up, retry" && echo x; done | wc -l)" -eq 2
+ok "netwait: no reboot stub call when the network comes up" test -z "$NW_REBOOT"
+
+# DHCP tries count against the wait: each try is charged its 9 s
+nw_run 1 "rescue.netwait=30 rescue.if=eth0" "$nw/net"
+ok "netwait: failing DHCP ends in the reboot status" test "$NW_RC" -eq 3
+ok "netwait: failing DHCP stops at the deadline, not after 15 tries" test "$(nw_lines "$nw/udhcpc.log" "udhcpc -i eth0")" -le 4
+ok "netwait: DHCP tries keep the busybox timeouts explicit" test "$(nw_lines "$nw/udhcpc.log" "-n -q -t 3 -T 3 ")" -ge 1
+
+# (d) malformed, out of range and absent values use the default
+for v in rescue.netwait=abc rescue.netwait=5 rescue.netwait=99999 rescue.netwait=030 rescue.netwait= rescue.netwait ""; do
+	nw_run 1 "rescue.if=eth0 rescue.ip=192.0.2.10/24 $v" "$nw/net"
+	ok "netwait: '$v' brings the network up" test "$NW_RC" -eq 0
+	ok "netwait: '$v' uses the default 600 s" has "$NW_ERR" "network wait 600 s (default)"
+done
+nw_run 1 "rescue.netwait=99999" "$nw/nonet"
+ok "netwait: an out-of-range value waits the default 600 to 605 s (got $NW_SLEPT)" between "$NW_SLEPT" 600 605
+ok "netwait: then reboots" test "$NW_RC" -eq 3
+
+# (e) a static address on an interface with no link (carrier 0): the address
+# is set, but the network is not up; the board reboots within the wait
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/nolink"
+ok "netwait: no link ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: no link: the static address was set" test "$(nw_lines "$nw/ip.log" "addr add 192.0.2.10/24 dev eth0")" -ge 1
+ok "netwait: no link is logged" has "$NW_ERR" "no link on eth0"
+ok "netwait: no link logs the reboot" has "$NW_ERR" "s, rebooting"
+ok "netwait: no link: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+nw_run 0 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/nolink"
+ok "netwait: no link without the test switch calls reboot -f once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: no link: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+
+# (f) "ip link set eth0 up" fails, the static address would be set: the board
+# reboots within the wait
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_LINK_FAIL=1
+ok "netwait: a failed link up ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: a failed link up is logged" has "$NW_ERR" "cannot set eth0 up"
+ok "netwait: a failed link up logs the reboot" has "$NW_ERR" "s, rebooting"
+ok "netwait: a failed link up: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+nw_run 0 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_LINK_FAIL=1
+ok "netwait: a failed link up without the test switch calls reboot -f once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: a failed link up: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+
+# --- load_modules (row 382, board finding F5) ----------------------------------
+# init --load-modules with a stub insmod that records its argument and fails
+# for the second module.
+lm=$tmp/lm
+mkdir -p "$lm/bin" "$lm/mods" "$lm/none"
+# shellcheck disable=SC2016 # the stub's own variables
+printf '%s\n' '#!/bin/sh' 'echo "$1" >>"$LM_LOG"' 'case $1 in *02-b.ko) exit 7 ;; esac' >"$lm/bin/insmod"
+chmod +x "$lm/bin/insmod"
+printf '01-a.ko\n02-b.ko\n03-c.ko\n' >"$lm/mods/order"
+rm -f "$lm/log"
+out=$(PATH="$lm/bin:$PATH" LM_LOG="$lm/log" RESCUE_MOD_DIR="$lm/mods" sh "$init" --load-modules 2>&1)
+ok "load_modules: three insmod calls in order" test "$(cat "$lm/log" 2>/dev/null)" = "$lm/mods/01-a.ko
+$lm/mods/02-b.ko
+$lm/mods/03-c.ko"
+ok "load_modules: a loaded module is logged" has "$out" "module 01-a.ko loaded"
+ok "load_modules: the failure is logged with its status" has "$out" "module 02-b.ko failed: 7"
+ok "load_modules: the next module still loads" has "$out" "module 03-c.ko loaded"
+rm -f "$lm/log"
+out=$(PATH="$lm/bin:$PATH" LM_LOG="$lm/log" RESCUE_MOD_DIR="$lm/none" sh "$init" --load-modules 2>&1)
+ok "load_modules: no order file, no insmod call" test ! -e "$lm/log"
+ok "load_modules: no order file is logged" has "$out" "no driver modules to load"
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"
