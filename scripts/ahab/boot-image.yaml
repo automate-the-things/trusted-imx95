@@ -1,4 +1,4 @@
-# nxpimage ahab export configuration for make boot-image-test (SPSDK 3.14.0).
+# nxpimage ahab export configuration for make boot-image-test (SPSDK 3.14.1).
 # PROVISIONAL (docs/boot-container/boot-image.md). The full i.MX 95 B0 (SPSDK
 # family mimx9596, revision b0) boot image as V1, O1, O2: V1 on a throwaway
 # vendor SRK set (vnd0-3, srk_set nxp), O1 and O2 on a throwaway OEM SRK set
@@ -10,13 +10,13 @@
 #       for NXP's own container, which is NXP's binary and not in this repository.
 #   O1  OEI (SPSDK's oei_tcm entry), System Manager (system_manager), the
 #       Cortex-M7 image (laid out as scripts/ahab/m7-container.yaml lays it out)
-#       and U-Boot SPL (spl), in the order of SPSDK 3.14.0's mimx9596 database
+#       and U-Boot SPL (spl), in the order of SPSDK 3.14.1's mimx9596 database
 #       boot target (oei, system_manager, cortex_m7_app, spl).
 #   O2  the Cortex-A55 set SPL loads: BL31, U-Boot, tee.bin (SPSDK's atf,
 #       uboot and tee entries; atf at the cited 0x8A200000, tee at the cited
 #       0x8C000000, uboot at SPSDK's default; see the entries).
 #
-# Addresses, core ids and image types are SPSDK 3.14.0 defaults or the values of
+# Addresses, core ids and image types are SPSDK 3.14.1 defaults or the values of
 # m7-container.yaml; the real load addresses are MISSING (IMX95RM,
 # docs/boot-container/architecture.md "Missing"). The fuse_version and
 # sw_version are 0 for this test image only.
@@ -77,7 +77,7 @@ containers:
       signer: type=file;file_path=srk0.pem
       images:
         # BL31 at 0x8A200000: imx-atf af9eb2c (secure-world/bsp.lock TFA_COMMIT)
-        # plat/imx/imx9/imx95/include/platform_def.h:33 (BL31_BASE). SPSDK 3.14.0's atf default
+        # plat/imx/imx9/imx95/include/platform_def.h:33 (BL31_BASE). SPSDK 3.14.1's atf default
         # is the same address, so the shorthand stays; the test asserts it.
         - atf: bl31.bin
         # U-Boot is a stand-in here: SPSDK's default address, not a pinned value.
@@ -88,7 +88,7 @@ containers:
         # (CFG_TZDRAM_START = CFG_DRAM_BASE + 0x0C000000), with CFG_DRAM_BASE
         # 0x80000000 for the mx95 flavours at conf.mk:299. Written out
         # because the tee shorthand cannot carry an address; every other field
-        # is what the shorthand produced under SPSDK 3.14.0.
+        # is what the shorthand produced under SPSDK 3.14.1.
         - image_path: tee.bin
           load_address: '0x8C000000'
           entry_point: '0x8C000000'

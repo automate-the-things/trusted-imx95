@@ -1,4 +1,4 @@
-# SPSDK 3.14.0 and its whole dependency closure, each pinned to one version and
+# SPSDK 3.14.1 and its whole dependency closure, each pinned to one version and
 # to the SHA-256 of every file pip may pick for it on Linux x86_64: the
 # CPython 3.13 and 3.14 manylinux and musllinux wheels, the abi3 and the
 # pure-Python wheels, or the sdist when a project publishes no wheel (hexdump,
@@ -10,7 +10,7 @@
 # prebuilt glibc libuuu.so, which nxpimage ahab export and verify never load.
 # See docs/boot-container/signing-pipeline.md.
 #
-# Two pins override SPSDK 3.14.0's own caps (cryptography<50, filelock<4),
+# Two pins override SPSDK 3.14.1's own caps (cryptography<50, filelock<4),
 # because the capped releases have fixed HIGH vulnerabilities and no SPSDK
 # release allows the fixed ones: cryptography 50.0.2 and filelock 4.2.12.
 # spsdk-venv.sh therefore installs this file with --no-deps and then runs
@@ -140,8 +140,8 @@ setuptools-scm==9.2.2 \
     --hash=sha256:30e8f84d2ab1ba7cb0e653429b179395d0c33775d54807fc5f1dd6671801aef7
 sly==0.5 \
     --hash=sha256:20485483259eec7f6ba85ff4d2e96a4e50c6621902667fc2695cc8bc2a3e5133
-spsdk==3.14.0 \
-    --hash=sha256:ce14ae18d0799da48d8b508a782a8d31ceed5821868b1386b2a3928b6db74fea
+spsdk==3.14.1 \
+    --hash=sha256:ea4cc3f173048e0b8c1bb7426552dcff59f3e7dc1d498db265339c682efe6b74
 spsdk-mcu-link==0.6.19 \
     --hash=sha256:45663bcb07a0219484e0ef9c3ed021fbfdbb216f2c4f1f12f542189897e87911
 t61codec==1.0.1 \

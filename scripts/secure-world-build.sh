@@ -214,7 +214,7 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 # BL31_BASE must be where the boot container loads and enters bl31.bin (#377
 # slice 3). The container takes one of two forms for it:
 #   - the SPSDK shorthand "- atf: bl31.bin", which carries no address: SPSDK
-#     3.14.0 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
+#     3.14.1 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
 #     address) places it at its atf default, spsdk_atf_default below. That is
 #     SPSDK's value, not a window value: the lock's BL31_BASE is compared with
 #     it, so a lock that moves BL31 is refused until the container names the

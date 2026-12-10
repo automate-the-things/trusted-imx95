@@ -115,7 +115,7 @@ ENV ELE_SRC=/opt/ele-src
 ENV REQUIRE_ELE_SRC=1
 # BusyBox's cpio lists the RAM bundle's initramfs; a missing one fails test/platform_image_ram_bundle_test.sh.
 ENV REQUIRE_CPIO=1
-# SPSDK 3.14.0 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
+# SPSDK 3.14.1 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
 # scripts/ahab/spsdk-venv.sh installs its closure, every file checked against a
 # SHA-256 in scripts/ahab, into /opt/spsdk. CI stages run without network, so
 # the venv is built here. py3-pip is a normal package and stays in the image: the
