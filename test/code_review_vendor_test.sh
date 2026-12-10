@@ -460,7 +460,7 @@ run_fetch() {
 	printf '%s\n' "$1" > "$bin/mode"
 	rm -f "$bin/fetched" "$bin/written" "$bin/hung"
 	chmod -R u+w "$tmp/run" 2>/dev/null || true
-	rm -rf "$tmp/run"
+	rm -rf "${tmp:?}/run"
 	mkdir -p "$tmp/run/work" "$tmp/run/deps" "$tmp/run/ws/src/some"
 	local head=${2:-pin=$pin} lock="$tmp/run/ws/src/some/file.lock"
 	case "$head" in
@@ -1213,7 +1213,7 @@ fi
 
 # A fetch step that never ran: the prompt still says so.
 chmod -R u+w "$tmp/run"
-rm -rf "$tmp/run"
+rm -rf "${tmp:?}/run"
 mkdir -p "$tmp/run/work"
 WORK="$tmp/run/work" bash "$tmp/prompt.sh" > "$tmp/run/prompt"
 if has "$tmp/run/prompt" "the vendor fetch did not run"; then

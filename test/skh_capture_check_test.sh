@@ -58,7 +58,7 @@ expect_fail() { # expect_fail <name> <check> <dir> [<message text>]
 
 case_dir() { # case_dir <name>: a fresh copy of the good capture
 	rm -rf "$work/case"
-	cp -r "$good" "$work/case"
+	cp -R "$good" "$work/case"
 	echo "$work/case"
 }
 

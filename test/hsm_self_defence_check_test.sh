@@ -63,7 +63,7 @@ check "hsm-self-defence-check: a row without four cells fails" 1 "the row has fo
 # tree that passes, then a copy per way of compiling an A55 source.
 printf '%s\n' "| Row | Status | Requirements | Folder |" "|---|---|---|---|" "$spec" >"$t/docs/SPEC.md"
 MSG="build files: nothing compiles the hsm-self-defence A55 sources but the detector"
-fixture() { rm -rf "${TMP_ROOT:?}/$1"; cp -r "$t" "$TMP_ROOT/$1"; echo "$TMP_ROOT/$1"; }
+fixture() { rm -rf "${TMP_ROOT:?}/$1"; cp -R "$t" "$TMP_ROOT/$1"; echo "$TMP_ROOT/$1"; }
 
 # Item 372 (a): the old blocked opening fails; the detector (#283) may be in
 # the tree and named by a build file; the blocked A55 sources may not.

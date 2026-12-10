@@ -148,7 +148,7 @@ try_write() {
 		j=$(bi_ctl -o json key get "$2" 2>/dev/null) && echo "meta|$2|$(printf '%s' "$j" | bi_sha)|||" >>"$L"
 	elif [ "$rc" = 124 ]; then
 		res=hung
-	elif printf '%s\n' "$out" | grep -Eqi -- "$nospace_re"; then
+	elif grep -Eqi -- "$nospace_re" <<<"$out"; then
 		res=nospace
 	else
 		res=refused
