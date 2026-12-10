@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup answered 401 with the token, or 403 with no rate-limit header, is asked once more without it; a 403 with x-ratelimit-remaining 0 or a Retry-After keeps the token; a 403, 429, 5xx or no reply is retried, 3 tries with growing waits that honour Retry-After, under 60 s of waiting per run; one still unanswered is "could not check", which warns on a pull_request, pull_request_target or merge_group event (GITHUB_EVENT_NAME) and fails on every other event, schedule, push or none); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
+# deps-check.sh [pin-file] | --fetch <dir> [pin-file]: fails when a pinned tool, the Alpine base, a pinned Python package (DEPS_REQUIREMENTS) or a pinned workflow action (DEPS_WORKFLOWS; an action whose latest release is not a version tag is judged against its newest version-tagged, non-draft, non-prerelease release) is behind a release older than 7 days, unless <TOOL>_HOLD gives a reason (a Python pin that a package pinned beside it caps below the latest release is CAPPED, not stale); one unreadable item fails and does not hide the others (a GitHub release lookup answered 401 with the token, or 403 with no rate-limit header, is asked once more without it; a 403 with x-ratelimit-remaining 0 or a Retry-After keeps the token; a 403, 429, 5xx or no reply is retried, 3 tries with growing waits that honour Retry-After, under 60 s of waiting per run; one still unanswered is "could not check", which warns on a pull_request, pull_request_target or merge_group event (GITHUB_EVENT_NAME) and fails on every other event, schedule, push or none); --fetch writes each tool's and each pinned action's latest release to <dir> (the actions of DEPS_WORKFLOWS, by default .github/workflows), and DEPS_RELEASES_DIR=<dir> reads them back.
 set -euo pipefail
 
 fetch=
@@ -25,11 +25,12 @@ waitf=$(mktemp)
 echo 0 >"$waitf"
 trap 'rm -f "$waitf"; [ -z "$caps" ] || rm -f "$caps"' EXIT
 
-# gh_release_get <owner/repo> <body-file> <1|0> <header-file>: prints the HTTP code of the latest-release request,
-# with the token (1) or without it (0), and returns curl's exit status. The token goes to curl on stdin, never on its
+# gh_release_get <owner/repo> <body-file> <1|0> <header-file> [<path>]: prints the HTTP code of the request for
+# <path> under the repository (default releases/latest, the latest release), with the token (1) or without it (0),
+# and returns curl's exit status. The token goes to curl on stdin, never on its
 # command line.
 gh_release_get() {
-	local rc=0 url="https://api.github.com/repos/$1/releases/latest"
+	local rc=0 url="https://api.github.com/repos/$1/${5:-releases/latest}"
 	# No -f: an HTTP error still writes its headers (Retry-After) to <header-file>; the caller reads the status.
 	if [ "$3" = 1 ]; then
 		printf 'header = "Authorization: Bearer %s"\n' "${GITHUB_TOKEN:-${GH_TOKEN:-}}" |
@@ -99,9 +100,12 @@ unchecked() {
 
 # latest_github <owner/repo> prints "<tag> <published_at>". On failure it prints the reason and returns 2 when
 # the release could not be checked (HTTP 403, 429 or 5xx, or no HTTP reply, after the retries), 1 otherwise (a 404,
-# a reply with no release). The first is "could not check" (unchecked); the second fails.
+# a reply with no release). The first is "could not check" (unchecked); the second fails. latest_github
+# <owner/repo> list reads the releases list instead and prints the newest published release, neither a draft nor a
+# prerelease, whose tag is a version tag (valid_release); a list with none is a reply with no release.
 latest_github() {
-	local body hdr code rc xt='' tok=0 try=1
+	local body hdr code rc xt='' tok=0 try=1 path=releases/latest
+	[ "${2:-}" != list ] || path='releases?per_page=100'
 	body=$(mktemp)
 	hdr=$(mktemp)
 	# Tracing stops before any expansion of GITHUB_TOKEN or GH_TOKEN: bash -x would print its value.
@@ -110,7 +114,7 @@ latest_github() {
 	while :; do
 		rc=0
 		: >"$hdr"
-		code=$(gh_release_get "$1" "$body" "$tok" "$hdr") || rc=$?
+		code=$(gh_release_get "$1" "$body" "$tok" "$hdr" "$path") || rc=$?
 		[[ $code =~ ^[1-9][0-9]{2}$ ]] || code=000
 		# An organization policy can refuse the job token on a repository outside the organization (#372, #178): a
 		# 401 with the token, or a 403 whose headers do not name the rate limit, is asked once more without it. A
@@ -141,13 +145,44 @@ latest_github() {
 		echo "HTTP $code"
 		return 1
 	fi
-	if ! python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["tag_name"], d["published_at"])' \
+	if [ "$path" != releases/latest ]; then
+		# The same patterns as valid_release; \Z, as $ in Python also matches before a final newline.
+		if ! python3 -c '
+import json, re, sys
+tag = re.compile(r"v?[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?\Z")
+day = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+rels = [(d["published_at"], d["tag_name"]) for d in json.load(sys.stdin)
+        if not d.get("draft") and not d.get("prerelease") and isinstance(d.get("tag_name"), str)
+        and isinstance(d.get("published_at"), str) and tag.match(d["tag_name"]) and day.match(d["published_at"])]
+when, name = max(rels)
+print(name, when)' <"$body" 2>/dev/null; then
+			rm -f "$body"
+			echo "HTTP ${code:-200}, a releases list with no published release whose tag is a version tag"
+			return 1
+		fi
+	elif ! python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["tag_name"], d["published_at"])' \
 		<"$body" 2>/dev/null; then
 		rm -f "$body"
 		echo "HTTP ${code:-200}, a reply with no tag_name and published_at"
 		return 1
 	fi
 	rm -f "$body"
+}
+
+# latest_action <owner/repo>: an action's latest release, as latest_github prints it and with its return codes. When
+# the latest release answers a tag that is not a version tag (github/codeql-action's is its CodeQL bundle), the action
+# is judged against its newest published release that has one, from the releases list; a repository with none fails.
+latest_action() {
+	local got tag when rc=0
+	got=$(latest_github "$1") || rc=$?
+	if [ "$rc" -ne 0 ] || ! read -r tag when <<<"$got" || [ -z "$tag" ] || valid_release "$tag" "$when"; then
+		printf '%s\n' "$got"
+		return "$rc"
+	fi
+	got=$(latest_github "$1" list) || rc=$?
+	[ "$rc" -ne 1 ] || got="the latest release $tag is not a version tag; $got"
+	printf '%s\n' "$got"
+	return "$rc"
 }
 
 # latest_alpine: prints "<x.y.z> <pushed_at>" of the newest release tag.
@@ -368,7 +403,7 @@ if [ -n "$fetch" ]; then
 		[ -z "${fetched[$repo]:-}" ] || continue
 		fetched[$repo]=1
 		tag='' when='' got='' lrc=0
-		got=$(latest_github "$repo") || lrc=$?
+		got=$(latest_action "$repo") || lrc=$?
 		if [ "$lrc" -eq 0 ] && read -r tag when <<<"$got" && valid_release "$tag" "$when"; then
 			printf '%s %s\n' "$tag" "$when" >"$fetch/$(action_file "$repo")"
 			echo "deps-check: FETCH  ACTION:$repo $tag ($when)"
@@ -448,7 +483,7 @@ if [ -n "${DEPS_WORKFLOWS:-}" ]; then
 						act_latest[$repo]="FAIL $DEPS_RELEASES_DIR/$(action_file "$repo") holds no release tag and date"
 					fi
 				else
-					got=$(latest_github "$repo") || lrc=$?
+					got=$(latest_action "$repo") || lrc=$?
 					if [ "$lrc" -eq 2 ]; then
 						act_latest[$repo]="UNCHECKED $got"
 					elif [ "$lrc" -eq 0 ] && read -r tag when <<<"$got" && valid_release "$tag" "$when"; then
