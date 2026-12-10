@@ -1544,9 +1544,11 @@ fi
 # v1.84.0: and not on a pull request under the merge queue whose diff misses
 # CODE_PATTERN (code_paths is false only there; merge_group, push and
 # schedule keep it true, so Integration still runs on every full-tier event).
+# v1.85.0: after the tier terms, the status terms that keep it running when
+# integration-image's toolchain need skips on a registry hit.
 it_if=$(awk '/^  integration:$/ { j = 1; next } j && /^    if:/ { sub(/^    if: /, ""); print; exit }' <<<"$ci")
 # shellcheck disable=SC2016 # the expression is ci.yml's literal text
-want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.code_paths != '"'false'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
+want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && !cancelled() && needs.preflight.result == '"'success'"' && needs.integration-image.result == '"'success'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.code_paths != '"'false'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
 # shellcheck disable=SC2016
 if [ "$it_if" = "$want_if" ] && grep -qF '          check integration "${{ needs.integration.result }}" full' <<<"$ci"; then
 	pass "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full"
