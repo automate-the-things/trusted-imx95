@@ -585,6 +585,42 @@ if [[ "$OUT" == *"$trace_tok"* ]]; then fail "bash -x traces no GITHUB_TOKEN val
 run dc env GITHUB_TOKEN= GH_TOKEN="$trace_tok" bash -x "$CHECK" "$pins"
 if [[ "$OUT" == *"$trace_tok"* ]]; then fail "bash -x traces no GH_TOKEN value"; elif [[ "$OUT" != *"+ "* ]]; then fail "bash -x traces the run"; else pass "bash -x traces no GH_TOKEN value"; fi
 
+# #178: an action whose latest release is not a version tag (codeql-action's is codeql-bundle-v<n>) is judged against
+# its newest published release with a version tag, from the releases list; drafts and prereleases do not count.
+# rel <tag> <date> <draft> <prerelease>: one release of a releases list.
+rel() { printf '{"tag_name":"%s","published_at":"%s","draft":%s,"prerelease":%s}' "$1" "$2" "$3" "$4"; }
+mid=$(date -u -d '10 days ago' +%Y-%m-%dT%H:%M:%S)
+gh example/bundle codeql-bundle-v2.27.6 "${new}Z"
+answer "https://api.github.com/repos/example/bundle/releases?per_page=100" "[$(rel codeql-bundle-v2.27.6 "${new}Z" false false),$(rel v4.32.0 "${mid}Z" true false),$(rel v4.32.1 "${mid}Z" false true),$(rel v4.31.5 "${old}Z" false false),$(rel v4.31.4 "$(date -u -d '40 days ago' +%Y-%m-%dT%H:%M:%S)Z" false false)]"
+gh example/nover bundle-x "${old}Z"
+answer "https://api.github.com/repos/example/nover/releases?per_page=100" "[$(rel bundle-x "${old}Z" false false),$(rel v1.0.0 "${old}Z" true false),$(rel v1.1.0 "${old}Z" false true)]"
+tool_pins AAA:aaa >"$pins"
+printf 'PINNED_TOOLS=AAA\n' >>"$pins"
+printf 'jobs:\n  j:\n    steps:\n      - uses: example/bundle@%s # v4.31.5\n' "$sha" >"$wf/x.yml"
+run dc env DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
+check "(a) a non-version latest tag: a pin at the newest version release is OK" 0 "OK     ACTION:example/bundle 4.31.5 (latest)"
+printf 'jobs:\n  j:\n    steps:\n      - uses: example/bundle@%s # v4.31.4\n' "$sha" >"$wf/x.yml"
+run dc env DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
+check "(a) a non-version latest tag: a pin behind a version release over 7 days old fails" 1 "FAIL   ACTION:example/bundle 4.31.4 is behind 4.31.5"
+printf 'jobs:\n  j:\n    steps:\n      - uses: example/nover@%s # v1.0.0\n' "$sha" >"$wf/x.yml"
+run dc env DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
+check "(b) no published version release in the list fails as cannot be read" 1 \
+	"FAIL   ACTION:example/nover: the latest release of example/nover cannot be read"
+if [[ "$OUT" == *"could not check"* ]]; then fail "(b) is not judged could not check"; else pass "(b) is not judged could not check"; fi
+printf 'jobs:\n  j:\n    steps:\n      - uses: example/bundle@%s # v4.31.4\n' "$sha" >"$wf/x.yml"
+rm -rf "$TMP_ROOT/rel-178"
+mkdir -p "$TMP_ROOT/rel-178"
+run dc env DEPS_WORKFLOWS="$wf" "$CHECK" --fetch "$TMP_ROOT/rel-178" "$pins"
+check "(c) --fetch writes the newest version release of a non-version latest tag" 0 "FETCH  ACTION:example/bundle v4.31.5"
+fresh_logs
+run dc env DEPS_RELEASES_DIR="$TMP_ROOT/rel-178" DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
+check "(c) DEPS_RELEASES_DIR read-back gives the same verdict" 1 "FAIL   ACTION:example/bundle 4.31.4 is behind 4.31.5"
+args=$(<"$STUB_DIR/args.log")
+if [[ "$args" == *api.github.com* ]]; then fail "(c) the read-back makes no GitHub call"; else pass "(c) the read-back makes no GitHub call"; fi
+printf 'jobs:\n  j:\n    steps:\n      - uses: example/bundle@%s # v4.31.5\n' "$sha" >"$wf/x.yml"
+run dc env DEPS_RELEASES_DIR="$TMP_ROOT/rel-178" DEPS_WORKFLOWS="$wf" "$CHECK" "$pins"
+check "(c) DEPS_RELEASES_DIR read-back of a pin at the newest version release is OK" 0 "OK     ACTION:example/bundle 4.31.5 (latest)"
+
 # The repository's own workflows: every SHA pin's comment names an exact release, and --fetch with its default
 # directory reads them. Every action's latest release is served as the same canned answer.
 answer any-github-release "{\"tag_name\":\"v1.0.0\",\"published_at\":\"${old}Z\"}"
