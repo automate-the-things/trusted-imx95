@@ -195,5 +195,7 @@ The initramfs itself has no kernel modules. The `modules` step carries the
 network drivers the running system has bound to the rescue interface, read
 from its sysfs, so a driver the running system has not bound (an interface
 that is down and unbound, or one probed only on demand) is not carried. The
-eMMC driver must be built into `/boot/Image`. The restore replaces the whole eMMC, so anything
+sysfs walk does not follow device suppliers, so a NIC whose supplier driver
+(a clock, reset, PHY or power domain provider) is not built in is not
+loaded. The eMMC driver must be built into `/boot/Image`. The restore replaces the whole eMMC, so anything
 written since the backup is lost; fuses, life-cycle and RPMB are not touched.
