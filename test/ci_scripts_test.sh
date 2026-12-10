@@ -563,7 +563,7 @@ check "ci.yml: the pull_request types include ready_for_review beside the others
 # that leaves an event with neither fails here.
 sel="$TMP_ROOT/scan-selection.py"
 cat >"$sel" <<'EOF'
-import re, sys
+import json, re, sys
 lines = open(sys.argv[1]).read().splitlines()
 
 def cond(found, what):
@@ -603,7 +603,7 @@ def ev(expr, ctx):
     e = e.replace("!cancelled()", "True").replace("!=", " NE ").replace("!", " not ").replace(" NE ", " != ")
     e = e.replace("&&", " and ").replace("||", " or ")
     e = re.sub(r"\b(?:env|needs|github)\.[A-Za-z_.]+", lambda m: repr(ctx.get(m.group(0), "")), e)
-    return bool(eval(e, {"__builtins__": {}}, {"contains": contains}))
+    return bool(eval(e, {"__builtins__": {}}, {"contains": contains, "fromJSON": json.loads}))
 
 gosec = (job_if("lint"), step_if("make gosec (PR tier)"))
 # v1.80: `make security` left the pull request pipeline (nightly scans.yml),
@@ -613,7 +613,10 @@ security = (job_if("image"), step_if("make security")) if has_security else None
 bad = 0
 for docs in ("true", "false"):
     for full in ("true", ""):
+        # v1.85.0: the lint job waits for the toolchain job, which skips on
+        # a registry hit (the handover terms in its if:).
         ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "env.CI_FULL_TIER": full,
+               "needs.preflight.result": "success", "needs.toolchain.result": "skipped",
                "needs.preflight.outputs.verdict": "run", "needs.preflight.outputs.docs_only": docs}
         ran = all(ev(c, ctx) for c in gosec) or (security is not None and all(ev(c, ctx) for c in security))
         tier = "full" if full else "PR"
@@ -1398,17 +1401,18 @@ n_ref=$(grep -c 'ref=$(make -s toolchain-ref)' <<<"$ci" || true)
 n_tag=$(grep -c 'TOOLCHAIN_IMAGE=$(make -s toolchain-image)' <<<"$ci" || true)
 # shellcheck disable=SC2016
 n_it=$(grep -cE 'make (integration-test|"\$SOAK_TARGET") .*IT_IMAGE_ID="\$IT_LEASE_ID"' <<<"$ci" || true)
-# The integration, image and soak lease blocks resolve the image through
-# `make -s it-ref`, never the $IT_IMAGE tag directly (Codex P1, security): on
-# a trusted run the tag names whatever the daemon holds under it.
+# The integration and soak lease blocks resolve the image through `make -s
+# it-ref`, never the $IT_IMAGE tag directly (Codex P1, security): on a
+# trusted run the tag names whatever the daemon holds under it. ci-template
+# v1.85.0: the image job no longer builds or leases the integration image.
 # shellcheck disable=SC2016
 n_itref=$(grep -c 'ref=$(make -s it-ref IT_IMAGE="$IT_IMAGE" 2>/dev/null) || return 1' <<<"$ci" || true)
 # shellcheck disable=SC2016
 n_ittag=$(grep -cE "docker image inspect -f '\{\{\.Id\}\}' \"\\\$IT_IMAGE\"" <<<"$ci" || true)
-if [ "$n_itref" = 3 ] && [ "$n_ittag" = 0 ]; then
-	pass "ci.yml: the three lease blocks resolve the integration image through make it-ref, never the tag"
+if [ "$n_itref" = 2 ] && [ "$n_ittag" = 0 ]; then
+	pass "ci.yml: the two lease blocks resolve the integration image through make it-ref, never the tag"
 else
-	fail "ci.yml: the three lease blocks resolve the integration image through make it-ref, never the tag" "it-ref $n_itref, tag inspect $n_ittag"
+	fail "ci.yml: the two lease blocks resolve the integration image through make it-ref, never the tag" "it-ref $n_itref, tag inspect $n_ittag"
 fi
 
 # The image job's checkout is the full history while it runs make security,
