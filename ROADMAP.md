@@ -48,6 +48,7 @@ Planned, undated. No issue is filed yet; each line gets its issue once the owner
 - **oem-key-provisioning** — OEM keys imported and the life cycle closed through the enclave, closed only at the provisioning station and never on a development board (owner ruling 1234) — issue #381 — blocked: owner approval; IMX95RM and the Security Reference Manual missing
 - **hsm-device-protocol** — the device side of go-xkms's xkmsd-to-device protocol over 1 GbE and 10 GbE — issue #24 — the HSM is an xkmsd node (owner rulings 1243 and 1244); needs go-xkms's wire protocol (`go-xkms#1521`)
 - **device-lifecycle** — the device side of go-trusted-platform's provisioning, enrollment and attestation — issue #177 (folder index #25) — blocked: owner approval; per owner ruling 1234 the device first presents an EdgeLock enclave attestation (RM00284 §3.12, requested by the Cortex-A55), then go-xkms endorse-01 certifies the fTPM EK, then enroll-01 and device-attest-01 in the `tpm` format (ruling 927); the root, the EK binding and the wire format are open for go-xkms and go-trusted-platform
+- **public-surface-stability** — the device protocol side, the evidence bundle, the image update interface and the provisioning record listed with versions; additive-only from the platform's version 1 freeze; guarded by the boundary check, golden bundles and an update-from-previous run — [docs/SPEC.md](docs/SPEC.md#features) — open
 
 ## Future
 
