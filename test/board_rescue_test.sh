@@ -1348,10 +1348,14 @@ relative_busybox_deb
 
 # --- network wait (row 382, board finding F5) ----------------------------------
 # init --net-wait runs main's network step with stubs first on PATH: sleep
-# only adds its argument to a total, ip fails "addr add" NW_IP_FAILS times,
-# udhcpc always fails, sync does nothing, reboot records its arguments.
+# only adds its argument to a total, ip fails "addr add" NW_IP_FAILS times
+# and "link set eth0 up" when NW_LINK_FAIL=1, udhcpc always fails, sync does
+# nothing, reboot records its arguments. net/eth0 has a link (carrier 1),
+# nolink/eth0 none (carrier 0).
 nw=$tmp/nw
-mkdir -p "$nw/bin" "$nw/nonet" "$nw/net/eth0"
+mkdir -p "$nw/bin" "$nw/nonet" "$nw/net/eth0" "$nw/nolink/eth0"
+echo 1 >"$nw/net/eth0/carrier"
+echo 0 >"$nw/nolink/eth0/carrier"
 # shellcheck disable=SC2016 # the stubs' own variables
 {
 	printf '#!/bin/sh\necho "$1" >>"$NW_DIR/slept"\n' >"$nw/bin/sleep"
@@ -1359,6 +1363,7 @@ mkdir -p "$nw/bin" "$nw/nonet" "$nw/net/eth0"
 	printf '#!/bin/sh\nexit 0\n' >"$nw/bin/sync"
 	printf '#!/bin/sh\necho "udhcpc $*" >>"$NW_DIR/udhcpc.log"\nexit 1\n' >"$nw/bin/udhcpc"
 	printf '%s\n' '#!/bin/sh' 'echo "ip $*" >>"$NW_DIR/ip.log"' \
+		'[ "$*" != "link set eth0 up" ] || [ "${NW_LINK_FAIL:-0}" != 1 ] || exit 1' \
 		'[ "$1 $2" = "addr add" ] || exit 0' \
 		'n=0; [ ! -f "$NW_DIR/ip.n" ] || read -r n <"$NW_DIR/ip.n"' \
 		'n=$((n + 1)); echo "$n" >"$NW_DIR/ip.n"' \
@@ -1435,6 +1440,29 @@ done
 nw_run 1 "rescue.netwait=99999" "$nw/nonet"
 ok "netwait: an out-of-range value waits the default 600 to 605 s (got $NW_SLEPT)" between "$NW_SLEPT" 600 605
 ok "netwait: then reboots" test "$NW_RC" -eq 3
+
+# (e) a static address on an interface with no link (carrier 0): the address
+# is set, but the network is not up; the board reboots within the wait
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/nolink"
+ok "netwait: no link ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: no link: the static address was set" test "$(nw_lines "$nw/ip.log" "addr add 192.0.2.10/24 dev eth0")" -ge 1
+ok "netwait: no link is logged" has "$NW_ERR" "no link on eth0"
+ok "netwait: no link logs the reboot" has "$NW_ERR" "s, rebooting"
+ok "netwait: no link: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+nw_run 0 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/nolink"
+ok "netwait: no link without the test switch calls reboot -f once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: no link: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+
+# (f) "ip link set eth0 up" fails, the static address would be set: the board
+# reboots within the wait
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_LINK_FAIL=1
+ok "netwait: a failed link up ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: a failed link up is logged" has "$NW_ERR" "cannot set eth0 up"
+ok "netwait: a failed link up logs the reboot" has "$NW_ERR" "s, rebooting"
+ok "netwait: a failed link up: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+nw_run 0 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_LINK_FAIL=1
+ok "netwait: a failed link up without the test switch calls reboot -f once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: a failed link up: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
 
 # --- load_modules (row 382, board finding F5) ----------------------------------
 # init --load-modules with a stub insmod that records its argument and fails

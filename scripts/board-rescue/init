@@ -581,9 +581,19 @@ net_dhcp() {
 	return "$_ds"
 }
 
+# net_carrier: status 0 when the interface's carrier reads 1. A down interface
+# makes the read fail (no carrier: status 1).
+net_carrier() {
+	_c=""
+	read -r _c 2>/dev/null <"$RESCUE_NET_DIR/$ifc/carrier"
+	[ "$_c" = 1 ]
+}
+
 # net_up: one attempt at the network of the command line. Its own waits (up to
-# 60 s for the interface, up to 15 DHCP tries) count against the network
-# wait and stop at its deadline.
+# 60 s for the interface, the carrier of a static address, up to 15 DHCP
+# tries) count against the network wait and stop at its deadline. An
+# interface that cannot be set up, or a static address with no link, is a
+# failed attempt.
 net_up() {
 	ifc=$(cmdline_get rescue.if eth0)
 	ipa=$(cmdline_get rescue.ip "")
@@ -595,11 +605,19 @@ net_up() {
 	done
 	[ -e "$RESCUE_NET_DIR/$ifc" ] || { log "no network interface $ifc"; return 1; }
 	ip link set lo up
-	ip link set "$ifc" up
+	ip link set "$ifc" up || { log "cannot set $ifc up"; return 1; }
 	if [ -n "$ipa" ]; then
 		log "static $ipa on $ifc gw ${gw:-none}"
 		ip addr add "$ipa" dev "$ifc" || return 1
 		[ -z "$gw" ] || ip route add default via "$gw" dev "$ifc" || return 1
+		# A static address is set on an interface with no link as well: the
+		# network is up only once the carrier reads 1 (a PHY driver that did
+		# not load leaves it 0 or unreadable). The wait counts against
+		# rescue.netwait.
+		until net_carrier; do
+			net_time_left || { log "no link on $ifc"; return 1; }
+			net_sleep 1
+		done
 	else
 		log "dhcp on $ifc"
 		n=0
