@@ -160,7 +160,7 @@ ghcr_digest() {
   printf '%s' "$digest"
 }
 ghcr() {
-  local cmd=${1:-} fam=toolchain local_tag repo path hash tag ref cfg digest want got
+  local cmd=${1:-} fam=toolchain local_tag repo path hash tag ref digest want got try
   [ $# -gt 0 ] && shift
   case ${1:-} in toolchain|it) fam=$1; shift ;; esac
   local_tag=$(make -s "$fam-image") || die "make -s $fam-image failed"
@@ -176,7 +176,7 @@ ghcr() {
   tag="$hash-main"
   ref="ghcr.io/$path:$tag"
   cfg=$(mktemp -d)
-  trap 'rm -f "$cfg/config.json"; rmdir "$cfg" 2>/dev/null || true' EXIT
+  trap 'rm -f "${cfg:-/nonexistent}/config.json"; rmdir "${cfg:-/nonexistent}" 2>/dev/null || true' EXIT
   case $cmd in
     resolve)
       # v6: read-only. Prints ghcr.io/<path>@<digest> of main's tag for this
@@ -345,7 +345,17 @@ ghcr() {
       scripts/ci-image-history.sh "$id" \
         || die "$local_tag ($id) carries a private address in its history or config; refusing the push"
       docker tag "$id" "$ref"
-      DOCKER_CONFIG=$cfg docker push -q "$ref" >/dev/null
+      # v7: ghcr.io at times denies the push that creates a new package and
+      # takes the same push a minute later: a bounded retry, then a failure
+      # that says what to check.
+      try=1
+      until DOCKER_CONFIG=$cfg docker push -q "$ref" >/dev/null; do
+        [ "$try" -lt "${CI_PUBLISH_TRIES:-4}" ] \
+          || die "ghcr.io refused the push of $ref $try times; if the package ghcr.io/$path exists, an organization owner adds this repository with the Write role under the package's Manage Actions access"
+        echo "ci-image-cache: ghcr.io refused the push of $ref (attempt $try); retrying in ${CI_PUBLISH_WAIT:-30}s"
+        sleep "${CI_PUBLISH_WAIT:-30}"
+        try=$((try + 1))
+      done
       digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$ref" 2>/dev/null || echo unknown)
       docker image rm "$ref" >/dev/null 2>&1 || true
       echo "ci-image-cache: published $local_tag as $digest"
