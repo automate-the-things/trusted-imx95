@@ -582,7 +582,9 @@ fi
 
 step wait-rescue
 if ! wait_port; then
-	[ "$nokexec" -eq 1 ] || die "the rescue port $rescue_host:$port did not open in ${wait_s}s: when the rescue system has no network it reboots the board into its own system after its network wait of $netwait s (nothing written); wait $((netwait + 120 - wait_s)) s more before ssh-ing back to $target"
+	remain=$((netwait + 120 - wait_s))
+	[ "$remain" -ge 0 ] || remain=0
+	[ "$nokexec" -eq 1 ] || die "the rescue port $rescue_host:$port did not open in ${wait_s}s: when the rescue system has no network it reboots the board into its own system after its network wait of $netwait s (nothing written); wait $remain s more before ssh-ing back to $target"
 	die "the rescue port $rescue_host:$port did not open in ${wait_s}s"
 fi
 

@@ -663,6 +663,21 @@ done
 run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait 45
 ok "restore: --net-wait 45 runs" test "$RC" -eq 0
 ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45'"
+# A port wait longer than the network wait plus 120 s leaves no wait: the
+# message says 0 s, never a negative number. Port 1 has no listener and
+# sleep is a no-op stub, so the 200 tries take no time.
+mkdir -p "$tmp/nosleep"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/nosleep/sleep"
+chmod +x "$tmp/nosleep/sleep"
+: >"$FAKE_SSH_LOG"
+PATH="$tmp/nosleep:$tmp/fakebin:$PATH" RESCUE_PORT=1 RESTORE_WAIT=200 bash "$restore" board "$tmp/bk" --verify-only \
+	--cpio "$tmp/rescue.cpio.gz" --net-wait 30 >"$tmp/out" 2>&1
+RC=$?
+OUT=$(<"$tmp/out")
+ok "restore: a port wait past the network wait fails" test "$RC" -ne 0
+ok "restore: the remaining wait is clamped to 0 s" has "$OUT" "wait 0 s more before ssh-ing back"
+ok "restore: the remaining wait is never negative" lacks "$OUT" "wait -"
+rm -f "$skey"
 
 # The modules step (board finding F5): the board script runs for real against
 # a fake sysfs and module tree. modrun <sys> <lib> <bin>: a verify-only run.
