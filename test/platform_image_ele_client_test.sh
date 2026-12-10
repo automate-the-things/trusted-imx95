@@ -80,7 +80,7 @@ check_content() {
 	for w in ele_hsm_cli_double.c ele_hsm_fake.c ele_stub.c systemctl SYSTEMD_SERVICE USERADD blob IMAGE_INSTALL:; do
 		if grep -qF "$w" "$rec"; then echo "recipe names $w"; fi
 	done
-	if grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://' | grep -vqx 'file://'; then
+	if grep -vqx 'file://' < <(grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://'); then
 		echo "SRC_URI has a scheme other than file"
 	fi
 	grep -qE '^DEPENDS = "imx-secure-enclave"' "$rec" || echo "DEPENDS is not imx-secure-enclave"

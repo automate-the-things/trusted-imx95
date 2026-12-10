@@ -203,8 +203,8 @@ nposts() { grep -c "/v1/barrier/unseal" "$R/run/curl.argv"; }
 ui_ca() { # ui_ca <curl argv> <root> <CA file under unified-tls>: every /ui/ request pins that file, never the other
 	local other=ca-bundle.pem
 	[ "$3" != ca-bundle.pem ] || other=cert.pem
-	grep -F "/ui/" "$1" | grep -qF -- "--cacert $2/var/lib/xkms/storage/unified-tls/$3 " &&
-		! grep -F "/ui/" "$1" | grep -qF "unified-tls/$other"
+	grep -qF -- "--cacert $2/var/lib/xkms/storage/unified-tls/$3 " < <(grep -F "/ui/" "$1") &&
+		! grep -qF "unified-tls/$other" < <(grep -F "/ui/" "$1")
 }
 pp_nowhere() { # pp_nowhere <passphrase> <root> <log>: the passphrase is in neither the curl argv nor the log
 	! grep -qsF -- "$1" "$2/run/curl.argv" "$3"

@@ -710,7 +710,7 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_CLI_PUBLISH_HOOK -Wall -Wextra -Werror "${inc[@]}" \
 		-o "$tmp/ele_cli_hook" "$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles with the publication seam" 0
-	if nm "$tmp/ele_cli" | grep -qw between_renames || nm "$tmp/ele_cli_ok" | grep -qw between_renames; then
+	if grep -qw between_renames < <(nm "$tmp/ele_cli") || grep -qw between_renames < <(nm "$tmp/ele_cli_ok"); then
 		fail "a build without ELE_CLI_PUBLISH_HOOK has the publication seam"
 	fi
 	ch_a=a1a2a3a4a5a6a7a8a9aaabacadaeafa0

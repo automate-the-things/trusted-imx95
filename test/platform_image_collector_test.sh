@@ -18,13 +18,13 @@ check_recipe() {
 	case "$REL" in recipes-*/*/*.bb) ;; *) echo "recipe not matched by the BBFILES pattern" ;; esac
 	grep -qE '^BBFILES[[:space:]]*\+=.*recipes-\*/\*/\*\.bb"' "$pi/conf/layer.conf" || echo "layer.conf lacks the BBFILES line"
 	# SRC_URI: file:// only
-	grep -E '^SRC_URI' "$rec" | grep -qE '[a-z]+://' || echo "no SRC_URI entry"
-	if grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://' | grep -vqx 'file://'; then
+	grep -qE '[a-z]+://' < <(grep -E '^SRC_URI' "$rec") || echo "no SRC_URI entry"
+	if grep -vqx 'file://' < <(grep -E '^SRC_URI' "$rec" | grep -oE '[A-Za-z][A-Za-z0-9+.-]*://'); then
 		echo "SRC_URI has a scheme other than file"
 	fi
 	grep -qE 'install -m 0755 .*collect-evidence\.sh .*\$\{D\}\$\{sbindir\}' "$rec" || echo "script not installed at 0755 in sbindir"
-	grep -E '^RDEPENDS:\$\{PN\}' "$rec" | grep -qE '"([^"]* )?bash( [^"]*)?"' || echo "RDEPENDS lacks bash"
-	grep -E '^RDEPENDS:\$\{PN\}' "$rec" | grep -qE '"([^"]* )?coreutils( [^"]*)?"' || echo "RDEPENDS lacks coreutils"
+	grep -qE '"([^"]* )?bash( [^"]*)?"' < <(grep -E '^RDEPENDS:\$\{PN\}' "$rec") || echo "RDEPENDS lacks bash"
+	grep -qE '"([^"]* )?coreutils( [^"]*)?"' < <(grep -E '^RDEPENDS:\$\{PN\}' "$rec") || echo "RDEPENDS lacks coreutils"
 	if grep -E '^ELE_ATTEST_CMD|^ACCEPT_FSL_EULA' "$rec" >/dev/null; then echo "recipe sets ELE_ATTEST_CMD or the EULA"; fi
 	# no image installs it
 	for f in "$pi"/recipes-core/images/*.bb; do

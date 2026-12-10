@@ -870,7 +870,7 @@ cannot_cat() { ! cat -- "$1" >/dev/null 2>&1; }
 # the fixture eMMC in <dir>, never this host's /dev; sets upid and uport.
 ustart() {
 	rm -rf "$2" "$tmp/uport" "$tmp/uport.rc"
-	mkdir -p "$2" && cp -r "$dev" "$sys" "$2/"
+	mkdir -p "$2" && cp -R "$dev" "$sys" "$2/"
 	RESCUE_MODE=$1 RESCUE_DEV_DIR=$2/dev RESCUE_SYS_DIR=$2/sys RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
 		RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
 	upid=$!
