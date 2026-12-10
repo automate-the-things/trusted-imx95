@@ -90,7 +90,12 @@ POOL_ONLY = "runner.environment != 'github-hosted'"
 IMAGE_JOBS = {
     "lint": ["$TOOLCHAIN_IMAGE"],
     "lint-gates": ["$TOOLCHAIN_IMAGE"],
-    "image": ["$TOOLCHAIN_IMAGE", "$IT_LEASE_ID"],
+    # v1.85.0: the image job uses the toolchain image alone; the
+    # integration-image job builds the integration image once per run.
+    # CUSTOMIZE (trusted-imx95, #19): it checks the integration image by
+    # `make -s it-ref` ($IT_REF), the recorded ID on a trusted run.
+    "image": ["$TOOLCHAIN_IMAGE"],
+    "integration-image": ["$TOOLCHAIN_IMAGE", "$IT_REF"],
     "integration": ["$IT_LEASE_ID"],
     "soak": ["$IT_LEASE_ID"],
 }
@@ -106,7 +111,8 @@ def steps_of(text):
 
 
 def is_build(run):
-    return "docker-build" in run or "ci-image-cache.sh" in run
+    # v1.85.0: `ci-image-cache.sh save` hands a built image over; it builds nothing.
+    return "docker-build" in run or ("ci-image-cache.sh" in run and "ci-image-cache.sh save" not in run)
 
 
 def is_use(run):
