@@ -677,6 +677,8 @@ OUT=$(<"$tmp/out")
 ok "restore: a port wait past the network wait fails" test "$RC" -ne 0
 ok "restore: the remaining wait is clamped to 0 s" has "$OUT" "wait 0 s more before ssh-ing back"
 ok "restore: the remaining wait is never negative" lacks "$OUT" "wait -"
+# The failed run keeps its session key file ($skey, set above) for a retry:
+# remove it so the runs below start without one.
 rm -f "$skey"
 
 # The modules step (board finding F5): the board script runs for real against
@@ -741,6 +743,7 @@ ok "modules: a .ko.gz is carried decompressed" cmp -s "$FAKE_TMP/unpacked/$mods/
 mkdir -p "$tmp/bsys-noif/class/net"
 modrun "$tmp/bsys-noif" "$tmp/blib-mod" "$tmp/boardbin"
 ok "modules: an unknown interface stops restore" has "$OUT" "board modules: no network interface eth9 on the running system"
+ok "modules: an unknown interface stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
 # The archive's first step (cat of the uploaded initramfs) fails while the
 # later steps succeed: restore still stops, naming the archive.
 mk_boardbin "$tmp/boardbin-catfail"
@@ -751,7 +754,7 @@ chmod +x "$tmp/boardbin-catfail/cat"
 modrun "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin-catfail"
 ok "modules: a failed first archive step stops restore" test "$RC" -ne 0
 ok "modules: a failed first archive step is named" has "$OUT" "a step of the modules archive failed"
-ok "modules: an unknown interface stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+ok "modules: a failed first archive step stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
 
 # verify-only against devices that differ
 reset_devs
