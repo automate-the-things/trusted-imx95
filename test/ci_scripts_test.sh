@@ -557,10 +557,10 @@ check "ci.yml: the pull_request types include ready_for_review beside the others
 
 # --- ci.yml: every event runs the tree secret scan ---------------------------
 #
-# The tree secret scan runs in the lint job's `make gosec` step or in the
-# image job's `make security` step. This evaluates their `if:` conditions
-# (and their jobs') for each tier and for a docs-only change, so a condition
-# that leaves an event with neither fails here.
+# The CST guard and the tree and history secret scans run in the history-scan
+# job's `make security` step. This evaluates its `if:` conditions (and its
+# job's) for the run and proven verdicts and for a docs-only change, so a
+# condition that leaves an event without one of them fails here.
 sel="$TMP_ROOT/scan-selection.py"
 cat >"$sel" <<'EOF'
 import re, sys
@@ -605,39 +605,67 @@ def ev(expr, ctx):
     e = re.sub(r"\b(?:env|needs|github)\.[A-Za-z_.]+", lambda m: repr(ctx.get(m.group(0), "")), e)
     return bool(eval(e, {"__builtins__": {}}, {"contains": contains}))
 
-gosec = (job_if("lint"), step_if("make gosec (PR tier)"))
-# v1.80: `make security` left the pull request pipeline (nightly scans.yml),
-# so the image job may have no such step; `make gosec` alone must then run.
-has_security = any(l.strip() == "- name: make security" for l in lines)
-security = (job_if("image"), step_if("make security")) if has_security else None
+def job_step(job, name):
+    head = "  %s:" % job
+    start = lines.index(head) if head in lines else cond(None, "job " + job)
+    for i in range(start + 1, len(lines)):
+        if re.match(r"  \S", lines[i]):
+            break
+        if lines[i].strip() == "- name: " + name:
+            ifs, run = [], ""
+            for m in lines[i + 1:i + 4]:
+                s = m.strip()
+                if s.startswith("- "):
+                    break
+                if s.startswith("if: ${{"):
+                    ifs.append(s.split("if:", 1)[1].strip())
+                if s.startswith("run:"):
+                    run = s
+            return ifs, run
+    return cond(None, "step %s in job %s" % (name, job))
+
+# LOCAL (2026-12-10, #178): the lint job's `make gosec` step left; the
+# history-scan job's `make security` step runs the CST guard, the tree secret
+# scan and the history scan on every event the step ran on, and on `proven`.
+job = job_if("history-scan")
+ifs, run = job_step("history-scan", "make security")
+targets = run.rsplit(" make ", 1)[1].strip("\"'").split() if " make " in run else []
+has = lambda *t: any(x in targets for x in ("security",) + t)
+checks = (("the CST guard", has("check-tracked-cst")),
+          ("the tree secret scan", has("secret-scan-tree")),
+          ("the history secret scan", has("secret-scan-history")))
 bad = 0
-for docs in ("true", "false"):
-    for full in ("true", ""):
-        ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "env.CI_FULL_TIER": full,
-               "needs.preflight.outputs.verdict": "run", "needs.preflight.outputs.docs_only": docs}
-        ran = all(ev(c, ctx) for c in gosec) or (security is not None and all(ev(c, ctx) for c in security))
-        tier = "full" if full else "PR"
-        if ran:
-            print("scan-selection: ok   %s tier, docs_only=%s: the tree secret scan runs" % (tier, docs))
-        else:
-            print("scan-selection: FAIL %s tier, docs_only=%s: no tree secret scan" % (tier, docs))
-            bad = 1
+for verdict in ("run", "proven"):
+    for docs in ("true", "false"):
+        ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "needs.preflight.outputs.verdict": verdict,
+               "needs.preflight.outputs.docs_only": docs, "needs.preflight.outputs.mq_skip": ""}
+        ran = ev(job, ctx) and all(ev(c, ctx) for c in ifs)
+        for what, ok in checks:
+            if ran and ok:
+                print("scan-selection: ok   verdict=%s, docs_only=%s: %s runs" % (verdict, docs, what))
+            else:
+                print("scan-selection: FAIL verdict=%s, docs_only=%s: no %s" % (verdict, docs, what))
+                bad = 1
 sys.exit(bad)
 EOF
 run python3 "$sel" "$ROOT/.github/workflows/ci.yml"
-check "ci.yml: the tree secret scan runs on every tier, a docs-only PR included" 0 \
-	"PR tier, docs_only=true: the tree secret scan runs" "full tier, docs_only=true: the tree secret scan runs"
-# The condition before this fix, which skipped a docs-only PR, is caught.
-# v1.54: the gosec step has no tier test (every PR is the full tier), so the
-# old condition is the template's: a step that skips on a docs-only PR.
-gstep=$'      - name: make gosec (PR tier)\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != \'\' }}'
-old_gstep=${gstep/"!= '' }}"/"!= '' && needs.preflight.outputs.docs_only != 'true' }}"}
+check "ci.yml: the CST guard and both secret scans run on run and proven, a docs-only PR included" 0 \
+	"verdict=run, docs_only=true: the CST guard runs" "verdict=run, docs_only=true: the tree secret scan runs" \
+	"verdict=proven, docs_only=true: the CST guard runs" "verdict=proven, docs_only=false: the history secret scan runs"
+# A history-scan condition that skips a docs-only PR fails the selection.
+hif="(needs.preflight.outputs.verdict == 'run' || needs.preflight.outputs.verdict == 'proven') }}"
 yml=$(<"$ROOT/.github/workflows/ci.yml")
-yml=${yml//"$gstep"/"$old_gstep"}
-printf '%s\n' "$yml" >"$TMP_ROOT/ci-old.yml"
+printf '%s\n' "${yml//"$hif"/"(needs.preflight.outputs.verdict == 'run' || needs.preflight.outputs.verdict == 'proven') && needs.preflight.outputs.docs_only != 'true' }}"}" >"$TMP_ROOT/ci-old.yml"
 run python3 "$sel" "$TMP_ROOT/ci-old.yml"
-check "ci.yml: a gosec condition that skips docs-only PRs fails the selection" 1 \
-	"FAIL PR tier, docs_only=true: no tree secret scan"
+check "ci.yml: a history-scan condition that skips docs-only PRs fails the selection" 1 \
+	"FAIL verdict=run, docs_only=true: no the CST guard"
+# A step that drops the CST guard fails the selection.
+hrun="\"\$TOOLCHAIN_IMAGE\" make security"
+hnocst="\"\$TOOLCHAIN_IMAGE\" make secret-scan-tree secret-scan-history"
+printf '%s\n' "${yml//"$hrun"/"$hnocst"}" >"$TMP_ROOT/ci-nocst.yml"
+run python3 "$sel" "$TMP_ROOT/ci-nocst.yml"
+check "ci.yml: a history-scan step without the CST guard fails the selection" 1 \
+	"FAIL verdict=run, docs_only=false: no the CST guard"
 
 # --- make docker-run: CST_PATH outside the checkout ---------------------------
 #

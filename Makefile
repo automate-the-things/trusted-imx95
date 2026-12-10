@@ -216,7 +216,7 @@ docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no
 references-check: ## Every NXP document ID cited under docs/ and in README.md is in docs/references/README.md, at the revision it gives
 	@python3 -I scripts/references-check.py .
 
-gosec: check-tracked-cst secret-scan-tree ## The PR tier's security gate (ci.yml's `make gosec`): CST guard and tree secret scan
+gosec: check-tracked-cst secret-scan-tree ## CST guard and tree secret scan (developers' quick gate; CI runs both in make security)
 
 check-tracked-cst: ## Fails when a tracked path is cst-*.tgz or inside cst-*/
 	@scripts/check-tracked-cst.sh .
