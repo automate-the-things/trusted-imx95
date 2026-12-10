@@ -216,7 +216,7 @@ docs-check: references-check ## docs/, ROADMAP.md, README.md: links, anchors, no
 references-check: ## Every NXP document ID cited under docs/ and in README.md is in docs/references/README.md, at the revision it gives
 	@python3 -I scripts/references-check.py .
 
-gosec: check-tracked-cst secret-scan-tree ## The PR tier's security gate (ci.yml's `make gosec`): CST guard and tree secret scan
+gosec: check-tracked-cst secret-scan-tree ## CST guard and tree secret scan (developers' quick gate; CI runs both in make security)
 
 check-tracked-cst: ## Fails when a tracked path is cst-*.tgz or inside cst-*/
 	@scripts/check-tracked-cst.sh .
@@ -708,7 +708,12 @@ it-image: ## Print the integration image tag (by content)
 # in TOOLCHAIN_ID_FILE (IT_ID_FILE for the integration image), both in the
 # job's RUNNER_TEMP. `make -s toolchain-ref` (`it-ref`) prints that ID on a
 # trusted run and the tag otherwise; ci.yml exports it as TOOLCHAIN_IMAGE, so
-# every container a trusted job starts names an image ID, never a tag.
+# every container a trusted job starts names an image ID, never a tag. The
+# integration image is built once per run (ci.yml's integration-image job,
+# ci-template v1.85.0): a job that takes it, from the run's artifact under the
+# builder's ID or from the registry by digest, gets IT_VERIFIED_ID from
+# scripts/ci-image-cache.sh, and `it-ref` prints that ID while the daemon
+# holds it.
 TRUSTED_RUN := $(if $(filter-out pull_request pull_request_target,$(GITHUB_EVENT_NAME)),1)
 TOOLCHAIN_ID_FILE ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/toolchain-image.id)
 IT_ID_FILE        ?= $(if $(RUNNER_TEMP),$(RUNNER_TEMP)/it-image.id)
@@ -756,10 +761,16 @@ toolchain-ref: ## Print the toolchain image a stage starts: a trusted CI run's r
 		echo $(TOOLCHAIN_IMAGE); \
 	fi
 
-it-ref: ## Print the integration image a stage starts: a trusted CI run's recorded image ID, otherwise the tag
+it-ref: ## Print the integration image a stage starts: a trusted CI run's verified or recorded image ID, otherwise the tag
 	@if [ -n "$(TRUSTED_RUN)" ]; then \
-		$(call NEED_ID_FILE,$(IT_ID_FILE),IT_ID_FILE); \
-		$(call READ_ID,$(IT_ID_FILE)); \
+		v=$${IT_VERIFIED_ID:-}; \
+		if [[ "$$v" =~ ^sha256:[0-9a-f]{64}$$ ]] && \
+			[ "$$(docker image inspect --format '{{.Id}}' "$$v" 2>/dev/null || true)" = "$$v" ]; then \
+			echo "$$v"; \
+		else \
+			$(call NEED_ID_FILE,$(IT_ID_FILE),IT_ID_FILE); \
+			$(call READ_ID,$(IT_ID_FILE)); \
+		fi; \
 	else \
 		echo $(IT_IMAGE); \
 	fi

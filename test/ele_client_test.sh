@@ -1120,9 +1120,15 @@ EOF
 	cli 0 --trace-fd 8 5 3 sign 7 6 8</dev/null
 	check "sign with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
 	no_hsm_call "sign with a read-only trace descriptor"
+	cli 0 --trace-fd 9 5 3 sign 7 6 9<&-
+	check "sign with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
+	no_hsm_call "sign with a closed trace descriptor"
 	cli 0 --trace-fd 8 attest "$ch" 8</dev/null
 	check "attest with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
 	no_hsm_call "attest with a read-only trace descriptor"
+	cli 0 --trace-fd 9 attest "$ch" 9<&-
+	check "attest with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
+	no_hsm_call "attest with a closed trace descriptor"
 	# A trace that cannot be written at the end (a full device) makes the
 	# exit nonzero, after the operation's own report.
 	if [ -w /dev/full ]; then

@@ -347,6 +347,29 @@ run "$SCRIPT" --collect "$TMP_ROOT/ele-in2" --ele "$TMP_ROOT/ele.bin" --accept-e
 check "collect: an ELE container on no ele_container_sha256 line is refused" nonzero "is not an ele_container_sha256 line"
 run "$SCRIPT" --check --ele "$ROOT/boot-container/inputs.lock" --accept-ele-licence
 check "check: a tracked file given as the ELE container is refused" nonzero "is tracked by git; the ELE container is never committed"
+# The tracked lock pins one ELE container (firmware-ele-imx 2.0.7) and no M7
+# image: one ele_container_sha256 line of 64 lower-case hex digits, no m7_sha256.
+tracked_lock=$ROOT/boot-container/inputs.lock
+ele_lines=0
+ele_ok=0
+m7_lines=0
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in
+	ele_container_sha256=*)
+		ele_lines=$((ele_lines + 1))
+		[[ ${line#*=} =~ ^[0-9a-f]{64}$ ]] && ele_ok=$((ele_ok + 1))
+		;;
+	m7_sha256=*) m7_lines=$((m7_lines + 1)) ;;
+	esac
+done <"$tracked_lock"
+expect "lock: the tracked inputs.lock has exactly one ele_container_sha256 line ($ele_lines)" [ "$ele_lines" -eq 1 ]
+expect "lock: its ele_container_sha256 is 64 lower-case hex digits" [ "$ele_ok" -eq 1 ]
+expect "lock: the tracked inputs.lock has no m7_sha256 line ($m7_lines)" [ "$m7_lines" -eq 0 ]
+run "$SCRIPT" --check --lock "$tracked_lock"
+check "check: the tracked lock passes, and without --ele the ELE container is a STAND-IN" 0 "pins OK" "ele.bin STAND-IN" "m7_image.bin STAND-IN"
+run "$SCRIPT" --check --ele "$TMP_ROOT/ele.bin" --accept-ele-licence --lock "$tracked_lock"
+check "check: a run-time file that is not the pinned ELE container is refused" nonzero "is not an ele_container_sha256 line"
+expect "lock: no ELE container is tracked by git" [ -z "$(git -C "$ROOT" ls-files -- '*ahab-container*')" ]
 reallock=$TMP_ROOT/real.lock
 cp "$m7lock" "$reallock"
 echo "ele_container_sha256=$(sha256sum "$TMP_ROOT/ele.bin" | cut -d' ' -f1)" >>"$reallock"

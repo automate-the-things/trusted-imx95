@@ -52,6 +52,7 @@
 4 test/ci_secure_world_select_test.sh
 1 test/ci_trigger_gate_name_test.sh
 2 test/ci_v181_test.sh
+3 test/ci_v185_test.sh
 4 test/cst_guard_test.sh
 4 test/deps_check_test.sh
 4 test/device_lifecycle_bundle_test.sh spsdk
