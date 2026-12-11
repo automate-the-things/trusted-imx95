@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Run a command in the toolchain image against a copy of the checkout: scripts/in-toolchain-image.sh <image> <command...>.
+# v8 (ci-template v1.85.3): a pr or mq cache volume that is nearly empty (under SEED_MIN_KIB, 512 MiB, and under a quarter of main's) is seeded from main's, not only an empty one.
 # The container drops every capability, has no network unless IN_IMAGE_NETWORK=bridge, and gets the job's CPU and memory bounds; caches live in named volumes per trust class (CI_CACHE=off mounts none).
 # A trusted run accepts <image> only as an image ID (sha256:<64 hex>). The container is named <CI_STACK_PREFIX>tc-<pid>-<random> and runs as IN_IMAGE_UID (default 10001).
 # in-toolchain-template: v7 (ci-template v1.85.0): CI_CACHE_CLASS is pr, mq or main, and a pr or mq volume still empty is seeded once from main's (read-only);
 # CI_GO_CACHE_DIR (a GitHub-hosted job's restored Actions cache) binds <dir>/gobuild, <dir>/golangci and, on a bridge stage, <dir>/gomod in place of the volumes.
 set -euo pipefail
+
+# v8: the size under which a pr or mq cache volume counts as nearly empty.
+SEED_MIN_KIB=524288
 
 if [ "$#" -lt 2 ]; then
   echo "usage: $0 <image> <command...>" >&2
@@ -121,11 +125,12 @@ if [ "$cache" = on ] && [ -n "${CI_GO_CACHE_DIR:-}" ]; then
 elif [ "$cache" = on ]; then
   vols="${prefix}cache-${class}"
   main="${prefix}cache-main"
-  # v7: a pr or mq volume that is still empty starts from main's (read-only
+  # v8: a pr or mq volume that is empty or nearly empty (under SEED_MIN_KIB
+  # and under a quarter of main's, by du -sk) starts from main's (read-only
   # here); main's is never mounted writable by another class.
   seed=
   if [ "$class" != main ]; then
-    seed="for k in gobuild golangci gomod; do [ -n \"\$(ls -A /c/\$k 2>/dev/null)\" ] || [ ! -d /m/\$k ] || cp -a /m/\$k/. /c/\$k/ 2>/dev/null || true; done; "
+    seed="for k in gobuild golangci gomod; do [ -d /m/\$k ] || continue; c=\$(du -sk /c/\$k 2>/dev/null | cut -f1); m=\$(du -sk /m/\$k 2>/dev/null | cut -f1); c=\${c:-0}; m=\${m:-0}; if [ -n \"\$(ls -A /c/\$k 2>/dev/null)\" ]; then [ \"\$c\" -lt $SEED_MIN_KIB ] && [ \$((c * 4)) -lt \"\$m\" ] || continue; fi; cp -a /m/\$k/. /c/\$k/ 2>/dev/null || true; done; "
   fi
   margs=()
   if [ -n "$seed" ]; then

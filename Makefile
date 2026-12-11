@@ -75,7 +75,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
 .PHONY: help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
 	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
-	secret-scan-tree secret-scan-history docker-build docker-build-toolchain \
+	secret-scan-tree secret-scan-history docker-build docker-build-toolchain docker-build-it \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
@@ -798,7 +798,9 @@ docker-build-toolchain: ## Build the toolchain image when the daemon lacks its t
 			$(LEAK_CHECK) $(TOOLCHAIN_IMAGE); }; \
 	fi
 
-docker-build: docker-build-toolchain ## Build both images, each only when the daemon lacks its tag (a trusted CI run: always, recording the ID)
+docker-build: docker-build-toolchain docker-build-it ## Build both images, each only when the daemon lacks its tag (a trusted CI run: always, recording the ID)
+
+docker-build-it: ## Build the integration image alone, only when the daemon lacks its tag (a trusted CI run: always from source, recording the ID)
 	@if [ -n "$(TRUSTED_RUN)" ]; then \
 		$(call NEED_ID_FILE,$(IT_ID_FILE),IT_ID_FILE); \
 		rm -f "$(IT_ID_FILE)"; \
