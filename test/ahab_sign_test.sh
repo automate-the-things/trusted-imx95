@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# make ahab-sign-test: (a) the container verifies; (b) a flipped signature or payload byte is rejected; (c) the clone is unchanged and holds no key; (d) a wrong SPSDK version fails; (f) every export runs with --no-fuse-scripts, and a fuse script found after it fails the run.
+# make ahab-sign-test: (a) the container verifies; (b) a flipped signature or payload byte is rejected; (c) the clone is unchanged and holds no key; (d) a wrong SPSDK version fails; (f) every export runs with --no-fuse-scripts, and a fuse script found after it fails the run; (g) the nxpele-ro.sh option table agrees with the pinned nxpele --help.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -32,7 +32,7 @@ touch "$stamp"
 # verifies again through the same step.
 run env AHAB_OUT_DIR="$out" make -C "$ROOT" --no-print-directory ahab-sign-test
 check "(a) make ahab-sign-test builds, signs and verifies a mimx9596 b0 container" 0 \
-	"nxpimage, version 3.14.0" "verify: OK" "SRK table hash (test PKI only):" "ahab-sign-test: OK"
+	"nxpimage, version 3.14.1" "verify: OK" "SRK table hash (test PKI only):" "ahab-sign-test: OK"
 bin="$out/container.bin"
 if [ -s "$bin" ]; then
 	run "$SIGN" verify "$bin"
@@ -191,12 +191,173 @@ keys=$(git -C "$ROOT" ls-files -z --cached --others --exclude-standard | xargs -
 if [ -z "$keys" ]; then pass "(c) no private key under the clone"; else
 	fail "(c) private key material under the clone" "$keys"; fi
 
-# (d) a venv whose SPSDK is not 3.14.0 fails the run, naming the pin.
+# (d) a venv whose SPSDK is not 3.14.1 fails the run, naming the pin.
 fake="$TMP_ROOT/fake-venv"
 mkdir -p "$fake/bin"
 printf '#!/bin/sh\necho "nxpimage, version 3.12.1"\n' >"$fake/bin/nxpimage"
 chmod +x "$fake/bin/nxpimage"
 run env SPSDK_VENV="$fake" "$SIGN"
-check "(d) a run with SPSDK 3.12.1 in the venv fails naming the pin" nonzero "3.14.0" "3.12.1"
+check "(d) a run with SPSDK 3.12.1 in the venv fails naming the pin" nonzero "3.14.1" "3.12.1"
+
+# (g) The option table of scripts/ahab/nxpele-ro.sh agrees with the pinned
+# nxpele: a value option the wrapper skips with its value must take a value in
+# nxpele, a flag must take none, and every --x=* form must be a value option.
+# Only `nxpele --help` runs; no device is reached. nxpele options the wrapper
+# does not list are refused by it (fail-closed) and only reported.
+
+# help_opts: reads click `--help` text on stdin; prints "<name> value|flag"
+# for each option name of the Options section (option lines are indented by
+# exactly two spaces; the metavar follows the last name, up to a two-space gap).
+help_opts() {
+	local l spec w kind in=0
+	local -a words names
+	while IFS= read -r l; do
+		case "$l" in
+		Options:) in=1; continue ;;
+		Commands:*) in=0 ;;
+		esac
+		[ "$in" = 1 ] || continue
+		case "$l" in
+		"  -"*) ;;
+		*) continue ;;
+		esac
+		spec=${l:2}
+		spec=${spec%%"  "*}
+		read -ra words <<<"$spec"
+		names=()
+		kind=flag
+		for w in "${words[@]}"; do
+			if [ "${#names[@]}" -gt 0 ] && [[ "${names[-1]}" != *, ]]; then
+				kind=value
+				break
+			fi
+			names+=("$w")
+		done
+		for w in "${names[@]}"; do echo "${w%,} $kind"; done
+	done
+}
+
+# wrapper_opts <file>: prints "<name> value|flag|eq" from the option case of
+# nxpele-ro.sh: an arm whose body steps i by 2 lists value options; an arm
+# stepping by 1 lists flags, or --x=* forms ("eq", printed as --x).
+wrapper_opts() {
+	local l buf="" pats="" body="" p
+	local -a arr
+	while IFS= read -r l; do
+		l=${l#"${l%%[![:space:]]*}"}
+		if [[ "$l" == *\\ ]]; then
+			buf+="${l%\\}"
+			continue
+		fi
+		l=$buf$l
+		buf=""
+		if [ -z "$pats" ]; then
+			[[ "$l" == -*")" ]] && pats=${l%)}
+			continue
+		fi
+		body+="$l;"
+		[ "$l" = ";;" ] || continue
+		IFS='|' read -ra arr <<<"$pats"
+		for p in "${arr[@]}"; do
+			p=${p// /}
+			case "$body" in
+			*"i=\$((i + 2))"*) echo "$p value" ;;
+			*"i=\$((i + 1))"*) if [[ "$p" == *=\* ]]; then echo "${p%=\*} eq"; else echo "$p flag"; fi ;;
+			esac
+		done
+		pats=""
+		body=""
+	done <"$1"
+}
+
+# compare_opts <wrapper-table> <help-table>: prints one line per disagreement
+# and per nxpele option the wrapper does not list ("note:"); fails on any
+# disagreement.
+compare_opts() {
+	local name kind bad=0
+	local -A help=() listed=()
+	while read -r name kind; do help[$name]=$kind; done <"$2"
+	while read -r name kind; do
+		listed[$name]=1
+		case "$kind:${help[$name]:-}" in
+		value:value | flag:flag | eq:value) ;;
+		*:) echo "wrapper lists $name ($kind); nxpele has no such option"; bad=1 ;;
+		*:flag) echo "wrapper lists $name ($kind); nxpele takes no value for it"; bad=1 ;;
+		*:value) echo "wrapper lists $name as a flag; nxpele takes a value for it"; bad=1 ;;
+		esac
+	done <"$1"
+	for name in "${!help[@]}"; do
+		[ -n "${listed[$name]:-}" ] || echo "note: nxpele option $name (${help[$name]}) is not listed: the wrapper refuses it"
+	done
+	return "$bad"
+}
+
+wtab=$TMP_ROOT/nxpele-ro.table
+wrapper_opts "$ROOT/scripts/ahab/nxpele-ro.sh" >"$wtab"
+for k in value flag eq; do
+	if [ -n "$(while read -r _ kind; do [ "$kind" != "$k" ] || echo y; done <"$wtab")" ]; then
+		pass "(g) the wrapper's option case yields $k options"
+	else
+		fail "(g) the wrapper's option case yields $k options" "$(tr '\n' ' ' <"$wtab")"
+	fi
+done
+
+# Self-test of the comparison: a canned help in which -d/--device is a flag,
+# and one without --fb-size, must both fail it.
+canned=$TMP_ROOT/canned-help
+cat >"$canned" <<'EOF'
+Usage: nxpele [OPTIONS] COMMAND [ARGS]...
+
+Options:
+  -t, --timeout <ms>              Sets timeout.
+  -p, --port COM[,speed]          Serial port configuration.
+  -u, --usb VID:PID|USB_PATH|DEV_NAME
+                                  USB device identifier.
+  -l, --lpcusbsio [usb,VID:PID|USB_PATH|SER_NUM,]spi|i2c
+                                  USB-SIO bridge interface.
+                                  - index ... a description line
+  -b, --buspal spi[,speed,polarity,phase,lsb|msb] | i2c[,address,speed]
+                                  Buspal settings
+  --uboot-prompt TEXT             U-Boot prompt.
+  -d, --device                    Select connection method.
+  --buffer-addr INTEGER           Buffer address.
+  --buffer-size INTEGER           Buffer size.
+  --fb-addr INTEGER               Fastboot buffer address.
+  --fb-size INTEGER               Fastboot buffer size.
+  -v, --verbose                   Print more detailed information
+  -vv, --debug                    Display more debugging information.
+  -vvv, --trace                   Display raw communication data.
+  --help                          Show this message and exit.
+  -f, --family [mimx9596|..., and more. Use 'get-families' command to show all.]
+                                  [required] Select the chip family.
+
+Commands:
+  get-info                        Get information.
+EOF
+help_opts <"$canned" >"$TMP_ROOT/canned.table"
+run compare_opts "$wtab" "$TMP_ROOT/canned.table"
+check "(g) self-test: a help in which -d/--device is a flag fails the comparison" nonzero \
+	"wrapper lists -d (value); nxpele takes no value for it" "wrapper lists --device (value); nxpele takes no value for it" \
+	"wrapper lists --device (eq); nxpele takes no value for it"
+while IFS= read -r l; do
+	case "$l" in
+	*--fb-size*) ;;
+	*) printf '%s\n' "$l" ;;
+	esac
+done <"$canned" | help_opts | while read -r n k; do
+	if [ "$n" = -d ] || [ "$n" = --device ]; then echo "$n value"; else echo "$n $k"; fi
+done >"$TMP_ROOT/canned2.table"
+run compare_opts "$wtab" "$TMP_ROOT/canned2.table"
+check "(g) self-test: a help without --fb-size fails the comparison" nonzero \
+	"wrapper lists --fb-size (value); nxpele has no such option"
+
+# The pinned nxpele, run from the scratch directory with --help only.
+nxpele_help() { (cd "$TMP_ROOT" && "$venv/bin/nxpele" --help); }
+run nxpele_help
+check "(g) the pinned nxpele prints its help" 0 "Options:" "--family"
+help_opts <<<"$OUT" >"$TMP_ROOT/nxpele.table"
+run compare_opts "$wtab" "$TMP_ROOT/nxpele.table"
+check "(g) the nxpele-ro.sh option table agrees with the pinned nxpele --help" 0
+[ -z "$OUT" ] || echo "$OUT"
 
 finish

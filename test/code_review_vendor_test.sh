@@ -157,7 +157,7 @@ refused "a FINAL_S without the error report's calls" \
 refused "a FINAL_S without the steps' boundaries" \
 	's.replace("3 * FINAL_LOCAL_S + STEP_GAPS_S ))", "3 * FINAL_LOCAL_S ))", 1)'
 refused "a JOB_STEPS one short of the review job's runner steps" \
-	's.replace("          JOB_STEPS=25\n", "          JOB_STEPS=24\n", 1)'
+	's.replace("          JOB_STEPS=26\n", "          JOB_STEPS=25\n", 1)'
 refused "a step boundary at 0 s" \
 	's.replace("          STEP_GAP_S=1\n", "          STEP_GAP_S=0\n", 1)'
 refused "a POST_S short of the posting step's GETs" \

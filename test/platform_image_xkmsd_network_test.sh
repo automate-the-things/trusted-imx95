@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The recipe text holds a literal ${PN} and ${systemd_unitdir}; the single quotes are meant.
 # shellcheck disable=SC2016
-# Static check of the gbe-network recipe (R7, proposed, pending owner approval;
-# docs/plans/24.md slice S3): the two systemd-networkd files, the recipe that
-# installs only them, and that no image recipe installs it. No bitbake.
+# Static check of the gbe-network recipe (R7, owner decision (ruling 1873, queue item 479);
+# docs/plans/24.md slices S3 and S6): the two systemd-networkd files (DHCP for
+# IPv4, IPv6 off, no forwarding, no discovery responder), the recipe that
+# installs only them, and that the image recipe installs it once. No bitbake.
 set -u
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -231,20 +232,20 @@ recipe_ok() {
 	return 0
 }
 
-# image_ok FILE...: no image recipe installs gbe-network (R7 is pending owner
-# approval; the recipe is a proposal and stays out of the image).
+# image_ok FILE: an active IMAGE_INSTALL line (=, += or :append) of the image
+# recipe installs gbe-network, as a word, exactly once (R7, owner decision
+# (ruling 1873, queue item 479)).
 image_ok() {
-	local f l
-	for f in "$@"; do
-		while IFS= read -r l; do
-			case $l in '#'*) continue ;; esac
-			case $l in *gbe-network*)
-				echo "$f installs gbe-network"
-				return 1
-				;;
-			esac
-		done <"$f"
-	done
+	local f=$1 l v w n=0
+	while IFS= read -r l; do
+		[[ $l =~ ^IMAGE_INSTALL(:append)?\ *[+]?=\ *\"([^\"]*)\" ]] || continue
+		v=${BASH_REMATCH[2]}
+		for w in $v; do [ "$w" != gbe-network ] || n=$((n + 1)); done
+	done <"$f"
+	[ "$n" -eq 1 ] || {
+		echo "$f installs gbe-network $n times, want once"
+		return 1
+	}
 	return 0
 }
 
@@ -268,7 +269,7 @@ for p in "$port0_rel" "$port1_rel"; do
 done
 t "the two Path= values differ" differ_ok "$ROOT/$port0_rel" "$ROOT/$port1_rel"
 t "recipe: allarch, the two files only" recipe_ok "$ROOT/$recipe_rel"
-t "image recipes do not install gbe-network" image_ok "$ROOT"/platform-image/recipes-core/images/*.bb
+t "the image recipe installs gbe-network once" image_ok "$ROOT/platform-image/recipes-core/images/trusted-imx95-image.bb"
 
 # negative cases on scratch copies
 p0=$(<"$ROOT/$port0_rel")
@@ -333,7 +334,13 @@ neg "negative: recipe adds a unit" recipe_ok "$scratch/unit.bb"
 printf '%s\n' "$t0" 'FILES:${PN} += "${sysconfdir}"' >"$scratch/files.bb"
 neg "negative: FILES packages more" recipe_ok "$scratch/files.bb"
 
-printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot gbe-network"' >"$scratch/image.bb"
-neg "negative: image installs gbe-network" image_ok "$scratch/image.bb"
+printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot xkmsd"' >"$scratch/none.bb"
+neg "negative: image without gbe-network" image_ok "$scratch/none.bb"
+printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot gbe-network"' 'IMAGE_INSTALL:append = " gbe-network"' >"$scratch/twice.bb"
+neg "negative: image installs gbe-network twice" image_ok "$scratch/twice.bb"
+printf '%s\n' '# IMAGE_INSTALL:append = " gbe-network"' 'IMAGE_INSTALL = "packagegroup-core-boot"' >"$scratch/comment.bb"
+neg "negative: gbe-network only in a comment" image_ok "$scratch/comment.bb"
+printf '%s\n' 'IMAGE_INSTALL:append = " gbe-network-tools"' >"$scratch/prefix.bb"
+neg "negative: another package named gbe-network-*" image_ok "$scratch/prefix.bb"
 
 finish

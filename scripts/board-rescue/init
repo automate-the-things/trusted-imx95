@@ -68,6 +68,15 @@ RESCUE_MODE=${RESCUE_MODE:-emmc}
 RESCUE_CMDLINE=${RESCUE_CMDLINE:-/proc/cmdline}
 RESCUE_MEMINFO=${RESCUE_MEMINFO:-/proc/meminfo}
 RESCUE_REHEARSE_DIR=${RESCUE_REHEARSE_DIR:-/rehearse}
+# Where net_up looks for the interface, and where load_modules finds the
+# driver modules restore.sh appended (README.md, "Rescue protocol").
+RESCUE_NET_DIR=${RESCUE_NET_DIR:-/sys/class/net}
+RESCUE_MOD_DIR=${RESCUE_MOD_DIR:-/lib/modules/rescue}
+# The network wait (rescue.netwait=<seconds>): its default and its bounds.
+# Past it, with no network, the board reboots into its own system.
+NETWAIT_DEFAULT=600
+NETWAIT_MIN=30
+NETWAIT_MAX=3600
 # Fixed caps of the rehearsal's RAM devices, and the RAM left over for the
 # rescue system itself (a write's chunk, the tools).
 REHEARSE_MAX_USER_MIB=1024
@@ -222,16 +231,23 @@ cmd_write() {
 
 cmd_reboot() {
 	say OK
-	# Only the test switch skips the reboot: a rehearsal reboots like eMMC
-	# mode, so the board comes back to its own system.
+	reboot_board || true
+}
+
+# reboot_board: sync and reboot -f, into the board's own system. Only the test
+# switch skips the reboot (status 3): a rehearsal reboots like eMMC mode, so
+# the board comes back to its own system. Status 4 when reboot -f returned.
+reboot_board() {
 	if [ "${RESCUE_TEST_HOST:-}" = 1 ]; then
 		log "reboot (test: not rebooting)"
-		return 0
+		return 3
 	fi
 	log "sync, reboot"
 	sync
 	sleep 1
 	reboot -f
+	log "reboot -f returned"
+	return 4
 }
 
 # sha_of <string>: the SHA-256 of the string; printf is a builtin, so the
@@ -346,6 +362,10 @@ handle() {
 	if ! mode=$(system_mode); then
 		log "no usable mode (RESCUE_MODE ${RESCUE_MODE:-}): refused"
 		say "ERR refused: no usable mode"
+		# owner decision 1876: the refusal is an exit status too (3, see
+		# --handle), so no write, hash or boot-partition command of this
+		# mode ends as a success.
+		handle_rc=3
 		return 0
 	fi
 	read -r cmd a1 a2 a3 a4 extra <<EOF
@@ -373,22 +393,56 @@ EOF
 	esac
 }
 
-cmdline_get() {
-	# cmdline_get <key> <default>
-	read -r cl <"$RESCUE_CMDLINE"
-	for w in $cl; do
-		case $w in "$1="*) echo "${w#*=}"; return 0 ;; esac
-	done
-	echo "$2"
+# cmdline_read: reads RESCUE_CMDLINE once and keeps its first line in
+# cmdline_line, the line every later cmdline_word splits (no second read that
+# could differ), and sets cmdline_state to "read". Status 1, with cmdline_line
+# empty and cmdline_state "unreadable", when the file is missing, is not a
+# regular file, or cannot be read to its end (cat fails, saying why on
+# stderr, even after printing part of it): an unreadable command line is no
+# command line at all, and select_mode refuses every command
+# (owner decision 1876: board-rescue refuses when it cannot read its command
+# line). An empty readable file is a command line without words.
+cmdline_read() {
+	cmdline_line="" cmdline_state=unreadable _cl=""
+	{ [ -f "$RESCUE_CMDLINE" ] && _cl=$(cat -- "$RESCUE_CMDLINE"); } || return 1
+	cmdline_line=${_cl%%"
+"*}
+	cmdline_state="read"
 }
 
-# cmdline_has <key>: the key is on the command line, with a value or without.
-cmdline_has() {
-	read -r cl <"$RESCUE_CMDLINE"
-	for w in $cl; do
-		case $w in "$1" | "$1="*) return 0 ;; esac
+# cmdline_word <key> <bare>: the one tokeniser of the command line. It splits
+# cmdline_line on white space one word at a time with quoted parameter
+# expansions only, so no word is ever subject to pathname expansion: a word
+# holding *, ? or [ stays that word and no file name of the working directory
+# becomes one. It prints the first word that is "<key>=<value>", or, when
+# <bare> is 1, also a bare "<key>"; status 1 when there is none, and status 2
+# when no cmdline_read has read the command line (never "absent" from an
+# unread or unreadable input).
+cmdline_word() {
+	[ "${cmdline_state:-}" = read ] || return 2
+	_cr=$cmdline_line
+	while :; do
+		_cr=${_cr#"${_cr%%[![:space:]]*}"}
+		[ -n "$_cr" ] || return 1
+		_cx=${_cr%%[[:space:]]*}
+		_cr=${_cr#"$_cx"}
+		case $_cx in
+		"$1="*) printf '%s\n' "$_cx"; return 0 ;;
+		"$1") [ "$2" != 1 ] || { printf '%s\n' "$_cx"; return 0; } ;;
+		esac
 	done
-	return 1
+}
+
+cmdline_get() {
+	# cmdline_get <key> <default>: the value of the first "<key>=" word, else
+	# <default>.
+	if _cw=$(cmdline_word "$1" 0); then echo "${_cw#*=}"; else echo "$2"; fi
+}
+
+# cmdline_has <key>: the key is on the command line, with a value or without
+# (status 0); status 1 when it is not, 2 when the command line was not read.
+cmdline_has() {
+	cmdline_word "$1" 1 >/dev/null
 }
 
 # mib_ok <n> <cap>: a decimal MiB count from 1 to <cap>, no leading zero.
@@ -441,16 +495,35 @@ rehearse_setup() {
 }
 
 # select_mode: sets RESCUE_MODE, RESCUE_DEV_DIR and RESCUE_SYS_DIR from the
-# command line. Without rescue.rehearse: emmc on /dev and /sys. With it: the
-# RAM devices of rehearse_setup, or, when the setup fails, mode "refused", in
-# which the handler refuses every command. The flag only takes capability
-# away: no value of it reaches the real eMMC.
+# command line, which it reads once (cmdline_read). A missing or unreadable
+# command line: mode "refused", in which the handler refuses every command
+# (owner decision 1876: the mode that writes the eMMC is never chosen from an
+# unreadable input). The emmc mode is set only where cmdline_has answers
+# "absent" (status 1) from a command line it read to its end; any other answer
+# leaves mode "refused". A readable one without rescue.rehearse: emmc on /dev
+# and /sys. With it: the RAM devices of rehearse_setup, or, when the setup
+# fails, mode "refused". The flag only takes capability away: no value of it
+# reaches the real eMMC.
 select_mode() {
 	# The test switch never comes from the boot (boot_env removes it too).
 	unset RESCUE_TEST_HOST
-	RESCUE_MODE=emmc RESCUE_DEV_DIR=/dev RESCUE_SYS_DIR=/sys
-	cmdline_has rescue.rehearse || return 0
 	RESCUE_MODE=refused RESCUE_DEV_DIR=/nonexistent RESCUE_SYS_DIR=/nonexistent
+	if ! cmdline_read; then
+		log "cmdline: cannot read $RESCUE_CMDLINE: every command is refused"
+		return 0
+	fi
+	cmdline_has rescue.rehearse
+	case $? in
+	0) ;;
+	1)
+		RESCUE_MODE=emmc RESCUE_DEV_DIR=/dev RESCUE_SYS_DIR=/sys
+		return 0
+		;;
+	*)
+		log "cmdline: not read: every command is refused"
+		return 0
+		;;
+	esac
 	if ! rehearse_setup "$(cmdline_get rescue.rehearse "")"; then
 		log "rehearse: setup failed: every command is refused"
 		return 0
@@ -460,32 +533,141 @@ select_mode() {
 	RESCUE_SYS_DIR=$RESCUE_REHEARSE_DIR/sys
 }
 
+# The network wait's clock: net_elapsed counts the seconds net_sleep slept and
+# each DHCP try's own timeout, since the first attempt (no date arithmetic:
+# the pinned busybox's date may lack it). net_deadline is rescue.netwait.
+net_elapsed=0
+net_deadline=$NETWAIT_DEFAULT
+
+net_sleep() {
+	sleep "$1"
+	net_elapsed=$((net_elapsed + $1))
+}
+
+net_time_left() {
+	[ "$net_elapsed" -lt "$net_deadline" ]
+}
+
+# net_wait_secs: prints rescue.netwait from the command line read by
+# cmdline_read: a decimal number of seconds from NETWAIT_MIN to NETWAIT_MAX,
+# no leading zero. A missing word, a malformed or out-of-range value, or an
+# unread command line: NETWAIT_DEFAULT, logged. Never "wait forever".
+net_wait_secs() {
+	if cmdline_has rescue.netwait; then
+		_nw=$(cmdline_get rescue.netwait "")
+		case $_nw in
+		'' | 0* | *[!0-9]*) ;;
+		*)
+			if [ "${#_nw}" -le 4 ] && [ "$_nw" -ge "$NETWAIT_MIN" ] && [ "$_nw" -le "$NETWAIT_MAX" ]; then
+				log "network wait $_nw s"
+				echo "$_nw"
+				return 0
+			fi
+			;;
+		esac
+		log "cmdline: rescue.netwait '$_nw' is not $NETWAIT_MIN to $NETWAIT_MAX: network wait $NETWAIT_DEFAULT s (default)"
+	else
+		log "cmdline: no rescue.netwait: network wait $NETWAIT_DEFAULT s (default)"
+	fi
+	echo "$NETWAIT_DEFAULT"
+}
+
+# net_dhcp: one DHCP try. -t 3 -T 3 are busybox udhcpc's own defaults, set
+# here so the 9 s the try may take are counted against the network wait.
+net_dhcp() {
+	udhcpc -i "$ifc" -n -q -t 3 -T 3 -s /usr/share/udhcpc/default.script
+	_ds=$?
+	net_elapsed=$((net_elapsed + 9))
+	return "$_ds"
+}
+
+# net_carrier: status 0 when the interface's carrier reads 1. A down interface
+# makes the read fail (no carrier: status 1).
+net_carrier() {
+	_c=""
+	read -r _c 2>/dev/null <"$RESCUE_NET_DIR/$ifc/carrier"
+	[ "$_c" = 1 ]
+}
+
+# net_up: one attempt at the network of the command line. Its own waits (up to
+# 60 s for the interface, the carrier of a static address, up to 15 DHCP
+# tries) count against the network wait and stop at its deadline. An
+# interface that cannot be set up, or a static address with no link, is a
+# failed attempt.
 net_up() {
 	ifc=$(cmdline_get rescue.if eth0)
 	ipa=$(cmdline_get rescue.ip "")
 	gw=$(cmdline_get rescue.gw "")
 	n=0
-	while [ ! -e "/sys/class/net/$ifc" ] && [ "$n" -lt 60 ]; do
-		sleep 1
+	while [ ! -e "$RESCUE_NET_DIR/$ifc" ] && [ "$n" -lt 60 ] && net_time_left; do
+		net_sleep 1
 		n=$((n + 1))
 	done
-	[ -e "/sys/class/net/$ifc" ] || { log "no network interface $ifc"; return 1; }
+	[ -e "$RESCUE_NET_DIR/$ifc" ] || { log "no network interface $ifc"; return 1; }
 	ip link set lo up
-	ip link set "$ifc" up
+	ip link set "$ifc" up || { log "cannot set $ifc up"; return 1; }
 	if [ -n "$ipa" ]; then
 		log "static $ipa on $ifc gw ${gw:-none}"
 		ip addr add "$ipa" dev "$ifc" || return 1
 		[ -z "$gw" ] || ip route add default via "$gw" dev "$ifc" || return 1
+		# A static address is set on an interface with no link as well: the
+		# network is up only once the carrier reads 1 (a PHY driver that did
+		# not load leaves it 0 or unreadable). The wait counts against
+		# rescue.netwait.
+		until net_carrier; do
+			net_time_left || { log "no link on $ifc"; return 1; }
+			net_sleep 1
+		done
 	else
 		log "dhcp on $ifc"
 		n=0
-		until udhcpc -i "$ifc" -n -q -s /usr/share/udhcpc/default.script; do
+		until net_dhcp; do
 			n=$((n + 1))
-			[ "$n" -lt 15 ] || { log "dhcp failed"; return 1; }
-			sleep 2
+			{ [ "$n" -lt 15 ] && net_time_left; } || { log "dhcp failed"; return 1; }
+			net_sleep 2
 		done
 	fi
 	ip -4 addr show dev "$ifc" | while read -r l; do log "$l"; done
+}
+
+# net_wait: net_up until it succeeds (status 0) or rescue.netwait seconds
+# have passed since the first attempt; then the board reboots into its own
+# system (reboot_board: nothing has been written, the eMMC is never opened
+# before a client authenticates). Status 3 under the test switch, 4 when
+# reboot -f returned.
+net_wait() {
+	net_deadline=$(net_wait_secs)
+	net_elapsed=0
+	until net_up; do
+		if ! net_time_left; then
+			log "network not up after $net_elapsed s, rebooting"
+			reboot_board
+			return $?
+		fi
+		log "network not up, retry"
+		net_sleep 5
+	done
+	return 0
+}
+
+# load_modules: loads the driver modules restore.sh appended for the network
+# interface (README.md, "Rescue protocol"): each file named in
+# RESCUE_MOD_DIR/order, in that order (dependencies first), with insmod. A
+# failure is logged and the next module still loads; without an order file
+# there is nothing to load (every driver the interface needs is built in).
+load_modules() {
+	[ -f "$RESCUE_MOD_DIR/order" ] || { log "no driver modules to load"; return 0; }
+	while read -r _m; do
+		case $_m in
+		'') continue ;;
+		*/* | .*) log "module $_m refused: not a file name"; continue ;;
+		esac
+		if insmod "$RESCUE_MOD_DIR/$_m" </dev/null; then
+			log "module $_m loaded"
+		else
+			log "module $_m failed: $?"
+		fi
+	done <"$RESCUE_MOD_DIR/order"
 }
 
 serve() {
@@ -514,6 +696,7 @@ boot_env() {
 	RESCUE_KEY_FILE=/rescue.key RESCUE_TMP_DIR=/tmp
 	RESCUE_AUTH_SECS=30 RESCUE_LIFE_SECS=21600
 	RESCUE_CMDLINE=/proc/cmdline RESCUE_MEMINFO=/proc/meminfo RESCUE_REHEARSE_DIR=/rehearse
+	RESCUE_NET_DIR=/sys/class/net RESCUE_MOD_DIR=/lib/modules/rescue
 	export PATH RESCUE_KEY_FILE RESCUE_TMP_DIR RESCUE_AUTH_SECS RESCUE_LIFE_SECS
 }
 
@@ -537,9 +720,12 @@ main() {
 		done
 		if [ -e /dev/mmcblk0 ]; then log "mmcblk0 present"; else log "mmcblk0 absent"; fi
 	fi
-	until net_up; do
-		log "network not up, retry"
-		sleep 5
+	# The interface's driver modules (restore.sh carried them), then the
+	# network, bounded: past rescue.netwait the board reboots into its own
+	# system. Only a reboot -f that returns comes back here, to wait again.
+	load_modules
+	until net_wait; do
+		log "still in the rescue system: waiting for the network again"
 	done
 	serve
 }
@@ -547,8 +733,9 @@ main() {
 case ${1:-} in
 --handle)
 	trap 'disarm; [ -z "${chunk:-}" ] || rm -f "$chunk"' EXIT
+	handle_rc=0
 	handle
-	exit 0
+	exit "$handle_rc"
 	;;
 --watchdog)
 	shift
@@ -560,6 +747,25 @@ case ${1:-} in
 	# RESCUE_REHEARSE_DIR, printing what main would export.
 	select_mode
 	echo "mode=$RESCUE_MODE dev=$RESCUE_DEV_DIR sys=$RESCUE_SYS_DIR"
+	# Status 3 when the mode is no usable mode (system_mode fails: a missing
+	# or unreadable command line, a failed rehearsal setup), so a test proves
+	# by the status that such an input never yields the emmc mode
+	# (owner decision 1876).
+	system_mode >/dev/null || exit 3
+	exit 0
+	;;
+--net-wait)
+	# The tests: main's network step (net_wait) on RESCUE_CMDLINE and
+	# RESCUE_NET_DIR, with the tools (ip, udhcpc, sleep, sync, reboot) on PATH.
+	# Status 0 when the network came up, 3 when the wait ran out under the
+	# test switch, 4 when reboot -f returned.
+	cmdline_read || log "cmdline: cannot read $RESCUE_CMDLINE"
+	net_wait
+	exit $?
+	;;
+--load-modules)
+	# The tests: main's module step on RESCUE_MOD_DIR, insmod on PATH.
+	load_modules
 	exit 0
 	;;
 esac

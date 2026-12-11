@@ -37,10 +37,11 @@ state or the RPMB key, and no step to do so is scripted or documented as a comma
    ([question 2](README.md#open-questions-for-the-owner)).
 3. **The kernel driver is built in**, not a module. Reading the pinned kernel, OP-TEE and systemd shows this does not change when the device appears: the TA is put on the TEE bus only after
    `tee-supplicant` opens `/dev/teepriv0`.
-4. **The EK is RSA 2048 at 0x81010001** ([question 3](README.md#open-questions-for-the-owner), decided by the
-   owner). `trusted-imx95-ftpm-ek_1.0.bb` defaults `TRUSTED_IMX95_FTPM_EK_ALG` to `rsa2048` and
+4. **The EK is RSA 2048 at 0x81010001** ([question 3](README.md#open-questions-for-the-owner), accepted (owner decision 1873,
+   queue item 456: every recommendation of the board-row plans accepted as written)). `trusted-imx95-ftpm-ek_1.0.bb` defaults `TRUSTED_IMX95_FTPM_EK_ALG` to `rsa2048` and
    `TRUSTED_IMX95_FTPM_EK_HANDLE` to 0x81010001; its unit creates the key at first boot and keeps one that exists.
-5. **tpm2-tools in the production image** (decided by the owner): `trusted-imx95-image` installs
+   A malformed value fails the parse, and the production image refuses any value other than the default.
+5. **tpm2-tools in the production image** (owner decision 1873, queue item 463): `trusted-imx95-image` installs
    `trusted-imx95-ftpm-ek`, which needs tpm2-tools; the evidence collector needs it too.
 
 ## Measured-boot gaps

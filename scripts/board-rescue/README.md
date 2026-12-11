@@ -108,8 +108,36 @@ authenticated reply is the mode it expects.
 The boot partitions are unlocked (`force_ro` 0) for the write and locked again
 after. The kernel command line carries `rescue.ip=<addr/prefix>`,
 `rescue.gw=`, `rescue.if=` (default eth0) and `rescue.port=`; without
-`rescue.ip` the init runs `udhcpc`. The init logs every step to the console and
-never reads a file on the eMMC.
+`rescue.ip` the init runs `udhcpc`. When the init cannot read its command line
+(see Rehearsal) it still brings the network up with these defaults (`eth0`,
+`udhcpc`, port 7777), so a client gets a reply: every command on that
+connection is refused (`ERR auth refused` without a valid MAC, `ERR refused:
+no usable mode` with one) and nothing is written. The init logs every step to
+the console and never reads a file on the eMMC.
+
+The init waits a bounded time for the network: `rescue.netwait=<seconds>`
+(30 to 3600, default 600; `restore.sh --net-wait <seconds>` sets it and
+refuses any other value before any ssh). A malformed, out-of-range or
+missing value means the default, and the init logs which it took. When the
+interface has no link or address by then, the init logs it, syncs and runs
+`reboot -f`, so a board whose network never comes up returns to its own
+system instead of staying in the rescue system with nothing listening.
+`restore.sh` says so when the rescue port does not answer.
+
+Between the upload and the session key, `restore.sh` runs a `modules` step
+over the same ssh session. The kexec boots the board's own kernel, so the
+modules of the running system are the ones that match it. The board walks
+the interface's `device` and `phydev` links in sysfs (`rescue.if`, default
+`eth0`) up to `/sys/devices`, takes each driver that is a loaded module,
+adds the modules those need (from `modules.dep`, dependencies first),
+decompresses any `.ko.xz`, `.ko.zst` or `.ko.gz`, and appends one cpio
+archive holding `/lib/modules/rescue/NN-<name>.ko` (mode 0400) and an
+`order` file. `restore.sh` prints each module's name and SHA-256. A missing
+module tree or a compressed module without its decompressor on the board
+stops the restore before the kexec; drivers that are all built in append
+nothing. The session key's archive stays the last one. Before bringing the
+network up the init loads each module in `order` with `insmod`, logging
+each result and going on after a failure.
 
 ## Rehearsal
 
@@ -134,6 +162,10 @@ plain files in RAM instead of the eMMC:
    free memory in `/proc/meminfo`. A refused or failed setup does not fall
    back to the eMMC: the system answers every command, `mode` included, with
    `ERR refused: no usable mode`. The flag can only take capability away.
+   A command line the init cannot read (missing, not a regular file, or a
+   read that fails, even after part of it) is refused the same way, never
+   taken for one without `rescue.rehearse`, and each refused command's
+   handler exits with status 3 (owner decision 1876).
 4. `restore.sh --rehearse` then requires `mode` = `rehearsal` before each
    device's command and sends the token on every `hash` and `write`.
 5. At the end `reboot` does what it does in eMMC mode: `OK`, then sync and
@@ -159,6 +191,9 @@ back from the reboot.
 
 ## Limits
 
-The initramfs has no kernel modules: the board's Ethernet and eMMC drivers must
-be built into `/boot/Image`. The restore replaces the whole eMMC, so anything
+The initramfs itself has no kernel modules. The `modules` step carries the
+network drivers the running system has bound to the rescue interface, read
+from its sysfs, so a driver the running system has not bound (an interface
+that is down and unbound, or one probed only on demand) is not carried. The
+eMMC driver must be built into `/boot/Image`. The restore replaces the whole eMMC, so anything
 written since the backup is lost; fuses, life-cycle and RPMB are not touched.

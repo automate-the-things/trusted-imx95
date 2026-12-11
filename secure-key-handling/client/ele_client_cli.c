@@ -36,10 +36,14 @@
 static int usage(void)
 {
 	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen | sign <key-id> <msg-fd> | del <key-id>\n"
+			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id>\n"
 			"       ele_client [--raw] attest <challenge-hex>\n"
 			"       ele_client attest <challenge-hex> <info-out> <sig-out>\n"
 			"       the nonce is read from that file descriptor (e.g. 3<nonce-file), never from arguments\n"
 			"       sign reads the message from <msg-fd> to EOF (e.g. 6<msg-file; another fd, at most 65536 bytes), never from arguments\n"
+			"       put reads 1 to 2048 bytes of data from <data-fd> to EOF (not the nonce fd) and stores them in the\n"
+			"       enclave data storage under <data-id>; it prints \"stored <data-id> committed-not-rollback-protected\":\n"
+			"       stored data is never rollback-protected. get prints the stored bytes as hex, or exactly with --raw\n"
 			"       attest takes a 4- or 16-byte challenge (8 or 32 hex digits; 16 on i.MX 95) and prints the raw response:\n"
 			"       \"info <hex>\" and \"sig <hex>\" lines, or with --raw the information bytes then the 96 signature bytes;\n"
 			"       with <info-out> <sig-out> it writes the information bytes and the signature bytes to those two files\n"
@@ -49,11 +53,6 @@ static int usage(void)
 			"       never the nonce, a message, a signature or a challenge; an unwritable trace makes the exit nonzero\n");
 	return 2;
 }
-
-/* The enclave's attestation response, as returned: one "info <hex>" line
- * (the signed information buffer) and one "sig <hex>" line, lowercase hex;
- * --raw writes the information bytes then the signature bytes. Nothing is
- * verified here. */
 
 /* Resolves path's directory entry: the real path of its parent directory
  * and its last component. Returns -1 when the parent does not resolve. */
@@ -180,7 +179,10 @@ static void between_renames(void)
  * renamed onto their targets only after the call and both writes
  * succeeded. A failure leaves neither target changed, except when the second
  * rename fails: the new first target and any previous second target are
- * then removed, so no failure leaves one file of a pair. Neither target may
+ * then removed, so a failure leaves no file of a pair, with one exception:
+ * when the previous second target cannot be removed, the run exits 1 and
+ * says so, and no information file is left beside that old signature, so
+ * nothing pairs with it. Neither target may
  * name the other's lock file (checked before any HSM call). Writers of one pair are serialized by an exclusive flock
  * on <info-out>.lock (left in place: removing it would let two writers lock
  * different files), and SIGINT, SIGTERM, SIGHUP and SIGQUIT are blocked
@@ -263,6 +265,11 @@ out:
 	return rc;
 }
 
+/* attest <challenge-hex> [<info-out> <sig-out>]: the enclave's attestation
+ * response, as returned. With the two paths, attest_files writes it; else
+ * one "info <hex>" line (the signed information buffer) and one "sig <hex>"
+ * line, lowercase hex, and --raw writes the information bytes then the
+ * signature bytes. Nothing is verified here. */
 static int attest(const struct ele_cli_cmd *cmd)
 {
 	static struct ele_attest_resp r;
@@ -315,6 +322,8 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	size_t n = sizeof(sig), i;
 	static uint8_t msg[ELE_MSG_MAX];
 	size_t msg_len = 0;
+	static uint8_t data[ELE_DATA_MAX];
+	size_t data_len = 0;
 	int rc = 1;
 
 	/* Attestation opens no key store and reads no credential. */
@@ -347,7 +356,8 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 			cmd.msg_fd, ELE_MSG_MAX);
 		return 2;
 	}
-	/* Locked storage first: when it cannot be locked the credential is never read. */
+	/* Locked storage first: when the process memory cannot be locked
+	 * (mlockall) neither the credential nor the data to store is read. */
 	rc = ele_cli_open_nonce(cmd.nonce_fd, &slot);
 	if (rc == ELE_CLI_NONCE_NOLOCK) {
 		fprintf(stderr, "ele_client: cannot lock memory for the nonce; nothing was read\n");
@@ -357,9 +367,22 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		fprintf(stderr, "ele_client: cannot read the nonce from fd %d\n", cmd.nonce_fd);
 		return 2;
 	}
+	/* The data to store comes from its descriptor the same way as a message,
+	 * read whole to EOF only now, into locked memory, and before any HSM
+	 * call. More than ELE_DATA_MAX bytes is refused, never truncated;
+	 * nothing is empty. */
+	if (cmd.op == ELE_CLI_PUT &&
+	    (ele_cli_read_msg(cmd.msg_fd, data, sizeof(data), &data_len) != 0 || data_len == 0)) {
+		ele_nonce_slot_free(slot);
+		ele_secure_zero(data, sizeof(data));
+		fprintf(stderr, "ele_client: cannot read the data from fd %d (a file or pipe, not a terminal; 1 to %u bytes)\n",
+			cmd.msg_fd, ELE_DATA_MAX);
+		return 2;
+	}
 	rc = ele_hsm_open(&ctx, cmd.store_id, &slot->value);
 	if (rc != 0) {
 		ele_nonce_slot_free(slot);
+		ele_secure_zero(data, sizeof(data));
 		if (rc == ELE_HSM_OPEN_NOLOCK) {
 			fprintf(stderr, "ele_client: cannot lock the process memory (mlockall; check RLIMIT_MEMLOCK); the nonce was not used\n");
 			return 2;
@@ -414,6 +437,35 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 			goto done;
 		}
 		break;
+	case ELE_CLI_PUT:
+		/* Stored data is never rollback-protected: success reports
+		 * committed-not-rollback-protected and nothing else. */
+		rc = ele_store_data(&cl, cmd.data_id, data, data_len, &st) == 0 ? 0 : 1;
+		if (rc == 0 && (printf("stored %u %s\n", cmd.data_id, ele_commit_name(st)) < 0 || fflush(stdout) != 0)) {
+			fprintf(stderr, "ele_client: cannot write the result; data %u was stored, commit state %s\n",
+				cmd.data_id, ele_commit_name(st));
+			rc = 1;
+			goto done;
+		}
+		break;
+	case ELE_CLI_GET:
+		data_len = sizeof(data);
+		rc = ele_retrieve_data(&cl, cmd.data_id, data, &data_len) == 0 ? 0 : 1;
+		if (rc == 0 && cmd.raw) {
+			if (fwrite(data, 1, data_len, stdout) != data_len || ferror(stdout))
+				rc = 1;
+		} else if (rc == 0) {
+			for (i = 0; i < data_len && rc == 0; i++)
+				if (printf("%02x", data[i]) < 0)
+					rc = 1;
+			if (rc == 0 && putchar('\n') == EOF)
+				rc = 1;
+		}
+		if (rc == 0 && (fflush(stdout) != 0 || ferror(stdout)))
+			rc = 1;
+		if (rc == 1 && ferror(stdout))
+			fprintf(stderr, "ele_client: cannot write the data to stdout\n");
+		break;
 	case ELE_CLI_ATTEST:	/* answered before the nonce was read */
 		break;
 	}
@@ -421,9 +473,10 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	 * changed. Never success, never retried here; exit 3, distinct from a
 	 * plain failure (1) and a setup failure (2). */
 	if (rc != 0 && st == ELE_OUTCOME_UNKNOWN) {
-		fprintf(stderr, "ele_client: outcome unknown (%s): the result of the %s was lost after it started; the key store may have changed. Check the key store before any retry; nothing was retried\n",
+		fprintf(stderr, "ele_client: outcome unknown (%s): the result of the %s was lost after it started; the %s may have changed. Check it before any retry; nothing was retried\n",
 			ele_commit_name(st),
-			cmd.op == ELE_CLI_GEN ? "generate" : "delete");
+			cmd.op == ELE_CLI_GEN ? "generate" : cmd.op == ELE_CLI_PUT ? "data store" : "delete",
+			cmd.op == ELE_CLI_PUT ? "data storage" : "key store");
 		rc = 3;
 		goto done;
 	}
@@ -449,6 +502,7 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 	else if (rc != 0)
 		fprintf(stderr, "ele_client: failed\n");
 done:
+	ele_secure_zero(data, sizeof(data));
 	*idp = id;
 	*stp = st;
 	ele_hsm_close(&ctx);
@@ -490,6 +544,17 @@ static int trace_exit(const struct ele_cli_cmd *cmd, const struct ele_trace_rec 
 		break;
 	case ELE_CLI_ATTEST:
 		l.op = ELE_TRACE_ATTEST;
+		break;
+	case ELE_CLI_PUT:
+		l.op = ELE_TRACE_DATA_PUT;
+		l.has_key_id = true;
+		l.key_id = cmd->data_id;
+		l.claimed = ele_commit_name(st);
+		break;
+	case ELE_CLI_GET:
+		l.op = ELE_TRACE_DATA_GET;
+		l.has_key_id = true;
+		l.key_id = cmd->data_id;
 		break;
 	}
 	if (ele_trace_write(cmd->trace_fd, &l) != 0) {

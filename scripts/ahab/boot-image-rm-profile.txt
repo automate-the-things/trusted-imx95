@@ -2,7 +2,7 @@
 # scripts/ahab/boot-image.yaml against (docs/boot-container/boot-image.md, "Layout check").
 # PROVISIONAL: lane defaults, not the owner's.
 #
-# Where the image goes: the eMMC user area at 32 KB (IMX95RM Rev. 7 Table 49, p. 291),
+# Where the image goes: the eMMC user area at 32 KB (IMX95RM),
 # with a 512-byte page, so the OEM container is aligned to 1 KB.
 boot_device=emmc-user
 boot_offset=0x8000
@@ -17,11 +17,11 @@ page_size=512
 #
 # The ELE firmware entry names core 0x6 (SPSDK's ele core); the core values the lane holds
 # are M33, A55 and M7 only.
-deviation=ele-core-6 unconfirmed IMX95RM Rev. 7 §13.5, Table 51, pp. 292-293
+deviation=ele-core-6 unconfirmed IMX95RM §13.5
 # The M7 entry loads at 0x0, the M7's own view of its ITCM, with its entry at 0x303C0000 in the
 # M33 view; NXP's mkimage TCM target does the same (boot-image.md, The Cortex-M7 image is external). Which view the
 # M33 ROM expects for the load address is not in the facts held.
-deviation=m7-load-m7-view unconfirmed IMX95RM Rev. 7 §3.2, Table 13, pp. 63-64; Table 14, p. 77; §13.5, p. 287
-# SPSDK 3.14.0 writes the signature right after the SRK table array, at a 4-byte boundary of the
-# signature block; the RM puts each part on an 8-byte boundary.
-deviation=sig-align-4 unconfirmed IMX95RM Rev. 7 §13.5, Table 52, pp. 293-294
+deviation=m7-load-m7-view unconfirmed IMX95RM §3.2, IMX95RM §13.5
+# SPSDK 3.14.1 writes the signature right after the SRK table array, at a 4-byte boundary of the
+# signature block; the layout check wants each part on an 8-byte boundary.
+deviation=sig-align-4 unconfirmed IMX95RM §13.5

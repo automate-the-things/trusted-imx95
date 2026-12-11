@@ -3,12 +3,12 @@
 > **Status: PROVISIONAL** · Row: `oem-key-provisioning` ([SPEC.md](../SPEC.md)) · Issue #163
 
 A host-side exercise of the wrapped-key blob format. `make okp-import-tlv-test` builds a `key_import` TLV blob for
-`mimx9596` (revision `b0`) with the pinned SPSDK 3.14.0 (`nxpimage signed-msg tlv export`) around a fresh throwaway
+`mimx9596` (revision `b0`) with the pinned SPSDK 3.14.1 (`nxpimage signed-msg tlv export`) around a fresh throwaway
 test key, then parses and verifies it.
 
 **This proves nothing about a real device and documents no production import path.** A throwaway P-256 key stands in
 for the device key-agreement key; the wrapping key is derived from it only for this test. Nothing is sent to a board,
-no fuse or life-cycle step is involved, and this file gives no command to import a blob into a device. `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Keys that
+no fuse or life-cycle step is involved, and this file gives no command to import a blob into a device. On whether a development board may run a volatile key exchange and import on throwaway keys, the answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet. Yes only after a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the key store's non-volatile storage nor a counter bit, and that it does not need the SRK hash fused. `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Keys that
 protect a fleet wait for the owner's key ceremony decisions; wrapping or import keys held in memory or in files are
 acceptable only as disposable development keys, discarded after use.
 
@@ -31,9 +31,9 @@ acceptable only as disposable development keys, discarded after use.
 6. Flips one CMAC byte, one ciphertext byte (offsets from the blob layout, counted back from its end), and checks the
    blob under a different MK_SK: each is rejected by the independent check.
 
-## Findings with the pinned SPSDK 3.14.0
+## Findings with the pinned SPSDK 3.14.1
 
-Each finding below was rerun at the pin in `scripts/ahab/requirements.txt` (SPSDK 3.14.0).
+Each finding below was rerun at the pin in `scripts/ahab/requirements.txt` (SPSDK 3.14.1).
 
 - `nxpimage signed-msg tlv verify` holds no key, so it checks structure and field values only. It accepts a blob with a
   flipped CMAC byte or a flipped ciphertext byte. The test therefore asserts those rejections with the independent
@@ -49,7 +49,7 @@ Each may change.
 
 - Key: AES 256, usage Cache and Sign message, persistent lifetime, life cycle CURRENT, key ID 0, MK_SK key ID 0.
 - Wrapping RFC 3394, signing CMAC, no SRK hash (zero salt).
-- The blob offsets the tamper step uses are those of this blob under SPSDK 3.14.0 (32-byte key, 40-byte wrapped value);
+- The blob offsets the tamper step uses are those of this blob under SPSDK 3.14.1 (32-byte key, 40-byte wrapped value);
   a bump of the pin or another key size needs new ones.
 
 ## Production prerequisites

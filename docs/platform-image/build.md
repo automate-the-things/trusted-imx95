@@ -287,12 +287,22 @@ and the default CMA pool's `alloc-ranges` moved above it. What it reserves and w
   `dtb-$(CONFIG_ARCH_MXC) += imx95-19x19-frdm-pro-trusted.dtb` line to that directory's `Makefile`. It is compiled
   by the pinned kernel's own dtc, like the BSP's board trees.
 - The distro configuration sets `KERNEL_DEVICETREE = "freescale/imx95-19x19-frdm-pro-trusted.dtb"`. The plain
-  assignment replaces the machine's list, so the image no longer builds or deploys the BSP's
-  `imx95-19x19-frdm-pro.dtb`, its `-root` variant (SMMU disabled) or any other variant; each of them fails the
-  secure-window check ([dma-posture.md](../secure-world/dma-posture.md)). A use that needs a variant's overlay gets
+  assignment replaces only the machine's base value: meta-imx-bsp's machine configuration adds the BSP's
+  `imx95-19x19-frdm-pro.dtb` and nine variants with an `:append` under the `use-nxp-bsp` override, and bitbake
+  applies an `:append` after every assignment, so a real build deployed all eleven blobs. The distro
+  configuration therefore also removes the ten by name with one `KERNEL_DEVICETREE:remove` line, the only
+  operation bitbake applies after an `:append`. The image no longer builds or deploys `imx95-19x19-frdm-pro.dtb`,
+  its `-root` variant (SMMU disabled) or any other variant; each of them fails the secure-window check
+  ([dma-posture.md](../secure-world/dma-posture.md)). A variant a later BSP adds is deployed, and the image
+  build's device-tree gate refuses it until it is added to the removal. A use that needs a variant's overlay gets
   no blob until the overlay is rebuilt on this tree.
 - `scripts/platform-image-build.sh` publishes `imx95-19x19-frdm-pro-trusted.dtb` with `Image` and
   `imx-boot.tagged`, and dies before bitbake runs when the effective `KERNEL_DEVICETREE` does not list it.
+  After bitbake it runs the device-tree gate, `scripts/platform-image-dt-check.sh`, on the deploy directory
+  (every `*.dtb` at its top, a second blob too) before it copies anything, and fails closed: a finding or no
+  `*.dtb` (exit 1) or an input the gate cannot read (exit 2) ends the build with the gate's
+  `SUMMARY platform-image-dt:` line, the output directory is left as it was and no `SHA256SUMS` is written.
+  No setting skips it; each of the two `--repro` builds is gated the same way.
   `scripts/platform-image-ram-bundle.py` copies the same file into the RAM bundle. The name keeps the prefix
   `imx95-19x19-frdm-pro` that `scripts/platform-image-repro-check.sh` compares.
 - With the case switch on (row 26, opt-in, off by default), the kernel append adds
@@ -301,7 +311,9 @@ and the default CMA pool's `alloc-ranges` moved above it. What it reserves and w
   change, and nothing selects it at boot.
 
 `test/platform_image_secure_window_test.sh` checks the source's two values against the lock and the one
-`KERNEL_DEVICETREE` entry. No bitbake parse or build of this tree is recorded yet.
+`KERNEL_DEVICETREE` entry. A build of this tree published with `imx95-19x19-frdm-pro-trusted.dtb` as the deploy
+directory's one device tree, and the gate passed it
+([dma-posture.md](../secure-world/dma-posture.md#the-gate-on-a-real-deploy-directory)).
 
 ## Building the image (provisional)
 
@@ -316,9 +328,16 @@ make platform-image ARGS=--check              # names missing host tools; fetche
 Besides the images below, the build publishes three boot files of the deploy directory, by content
 and under their undated names: `imx-boot.tagged` (the boot container the wks
 writes), the kernel `Image` and the image's device tree
-`imx95-19x19-frdm-pro-trusted.dtb` ([Device tree](#device-tree)). A deploy directory that lacks one fails the build.
+`imx95-19x19-frdm-pro-trusted.dtb` ([Device tree](#device-tree)). It also publishes, by content, the
+boot container's own inputs, the copies `imx-boot` packs into `imx-boot.tagged` from the deploy directory's
+`imx-boot-tools/`: `u-boot.bin` (from `u-boot-<machine>.bin-sd`), `u-boot-spl.bin` (from
+`u-boot-spl.bin-<machine>-sd`) and `oei.bin` (from `oei-m33-ddr.bin`), the files
+`scripts/boot-image-inputs.sh --platform-image` reads ([boot image](../boot-container/boot-image.md)).
+A deploy directory that lacks any of these six files fails the build.
 `SHA256SUMS` lists them, so `make platform-image-verify` covers them and
-`--repro` requires them equal.
+`--repro` requires them equal. `build-info.txt` records the U-Boot revision bitbake builds,
+`uboot_commit=<40 hex>`, read before the build from the effective `SRCREV` of `bitbake -e u-boot-imx`; a
+value that is not 40 lower-case hex digits fails the build before bitbake builds anything.
 
 `scripts/platform-image-build.sh` removes, as the parse check does, the ignored,
 untracked `pyshtables.py` and `__pycache__` files of the layer checkouts (else it
@@ -334,8 +353,8 @@ to `.platform-image/out/` (git-ignored; `PLATFORM_IMAGE_OUT` overrides it),
 with `SHA256SUMS` and `build-info.txt` (machine, distro, targets,
 `SOURCE_DATE_EPOCH`, build seconds, this checkout's commit, whether
 `platform-image/` differs from it (`platform_image_dirty=yes`, with the sha256
-of the status and diff; dirty inputs are recorded, not refused), the manifest
-commit and every layer commit). The script deletes `PLATFORM_IMAGE_OUT` only
+of the status and diff; dirty inputs are recorded, not refused), the U-Boot
+revision (`uboot_commit`), the manifest commit and every layer commit). The script deletes `PLATFORM_IMAGE_OUT` only
 when it carries the `.platform-image-out` marker it wrote, and refuses an empty
 value, a relative path, any path with a `..` component (`.`, `//` and a
 trailing slash are collapsed first, so the path checked is the one used), `/`,

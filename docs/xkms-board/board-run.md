@@ -100,8 +100,12 @@ then B2 again.
 As in `docs/xkms-board/burn-in.md`:
 
     XKMS_BOARD=<target> XKMS_WORK=<work> scripts/xkms/burnin/suite.sh \
-        --ctl scripts/xkms/burnin/board-ctl.sh --ctl-args "--transport rest" \
+        --ctl scripts/xkms/burnin/board-ctl.sh --server /run/xkms/xkms.sock \
         --unseal-file <passphrase file> --soak-hours <hours> --destructive <target>
+
+The board's `xkmsctl` reaches xkmsd over its unix socket, not https: xkmsd's
+listeners are bound to the board's network address only and the name in its
+TLS certificate resolves to loopback on the board (burn-in.md, Board client).
 
 Then check the record on the host:
 

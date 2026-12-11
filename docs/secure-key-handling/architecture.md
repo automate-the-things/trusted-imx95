@@ -81,9 +81,11 @@ The keys stay in the enclave's key store (RM00284 Rev. 4.5 §2.4, §3.2), and th
 
 ## The SE051 secure element
 
-The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Whether it holds any key, and its
-role beside the enclave, is the owner's choice (see [Open questions](#open-questions)). A role for it needs the SE051's own
-documentation, which is under [Missing](#missing).
+The board also carries an NXP SE051 secure element (UM12527 §1.1, §1.5, §2.5). Whether it holds any key is owner
+question Q3 of the [plan](../plans/380.md#owner-questions), accepted (owner decision 1873, queue item 456: every
+recommendation of the board-row plans accepted as written): no: it stays unused, and is held disabled if UM12527 §2.5
+shows J4 can do that without rework. [Open questions](#open-questions), item 2, records it. A role for it needs the
+SE051's own documentation, which is under [Missing](#missing).
 
 ## What this feature does not do
 
@@ -230,7 +232,7 @@ yet, it says so; an unmet constraint is an open finding, never a waived one.
 ## Missing
 
 - **The i.MX 95 messaging units to the enclave**: which unit serves which core and world, and how the TRDC gates
-  them (IMX95RM Rev. 7 §4.2 and the i.MX 95 Security Reference Manual).
+  them (IMX95RM §4.2 and the i.MX 95 Security Reference Manual).
 - **The i.MX 95 Security Reference Manual**: the enclave's configuration on the i.MX 95, the fuse map behind the
   monotonic counter, and the TrustZone configuration.
 - **The SE051 documentation**: its key storage, its API, and how it would sit beside the enclave.
@@ -254,8 +256,11 @@ pass that rule in full; `committed-not-rollback-protected`, `not-committed` and 
 
 `ele_client --trace-fd <fd>`, the caller on the Cortex-A55, records the trace ([client.md](client.md), "The trace"): one line per
 run with the flags sent and acknowledged, the counter warning and split, the key identifier, `claimed` and the exit
-status, and never the nonce, a message, a signature or an attestation challenge. Data storage is not traced yet: the
-client has no data-storage command.
+status, and never the nonce, a message, a signature or an attestation challenge. `ele_client put` and `get` record
+`data_storage` lines, with the direction (`store` or `retrieve`) and the data identifier, and a `put` carries its claim.
+Stored data is never rollback-protected (RM00284 Rev. 4.5 §3.8), so the check fails a `data_storage` record that claims
+`rollback-protected`, and a `put` reports the object as stored and not rollback-protected, and succeeds (accepted,
+owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written).
 
 `test/skh_policy_check_test.sh` holds one vector per rule, and `make integration-test-secure-key-handling` drives the
 check through make end to end. What the trace cannot show, that the enclave on the board behaves as RM00284 Rev. 4.5 says, is
@@ -269,4 +274,6 @@ and [oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.
 These are the owner's.
 
 1. Closed: the Cortex-A55 Linux side calls the HSM API (the owner's decision).
-2. Does the SE051 hold any key, and what is its role beside the enclave?
+2. Does the SE051 hold any key, and what is its role beside the enclave? Accepted (owner decision 1873, queue item 456:
+   every recommendation of the board-row plans accepted as written; Q3 of the [plan](../plans/380.md#owner-questions)):
+   no: it stays unused, and is held disabled if UM12527 §2.5 shows J4 can do that without rework.

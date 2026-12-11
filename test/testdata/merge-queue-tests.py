@@ -89,12 +89,18 @@ def main():
     integ = re.search(r"\n  integration:\n(?:.*\n)*?    if: \$\{\{ (.*) \}\}\n", text)
     out = pre and "integration_paths: ${{ steps.diff.outputs.integration_paths }}" in pre.group(1)
     check(integ is not None and integ.group(1).endswith("&& needs.preflight.outputs.integration_paths != 'false'") and out
-          and re.search(r"\n  INTEGRATION_PATTERN: '\.'\n", text) is not None,
-          "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN defaults to every file")
-    diff = pre and re.search(r"integration_paths=true\n(.*?)\n          fi\n          if \[", pre.group(1), re.S)
+          and re.search(r"\n  INTEGRATION_PATTERN: '\^[^'\n]+'\n", text) is not None,
+          "M24 integration needs preflight's integration_paths, and INTEGRATION_PATTERN names the integration paths")
+    # v1.84.0: the first block is unchanged; one more place sets it false,
+    # on a pull request whose diff is docs-only or misses CODE_PATTERN (both
+    # are false off a pull request), and nothing else does.
+    diff = pre and re.search(r"integration_paths=true code_paths=true\n(.*?)\n          fi\n          if \[", pre.group(1), re.S)
+    v184 = ('          if [ "$docs_only" = true ] || [ "$code_paths" = false ]; then\n'
+            '            integration_paths=false\n          fi\n')
     check(diff is not None and diff.group(1).lstrip().startswith('if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then')
-          and diff.group(1).count("integration_paths=false") == 1,
-          "M24a integration_paths turns false only on a ci:full pull_request whose read, non-empty diff misses the pattern")
+          and diff.group(1).count("integration_paths=false") == 1
+          and pre.group(1).count(v184) == 1 and pre.group(1).count("integration_paths=false") == 2,
+          "M24a integration_paths turns false only on a ci:full pull_request whose read, non-empty diff misses the pattern, or (v1.84.0) on a docs-only or code-less pull request diff")
     check('elif [ "$3" = full ] && [ "${PULL}" = true ] && [ "${INTEGRATION_SEL}" != true ]; then' in text,
           "M24b CI Gate passes a skipped full job only on a pull request without integration paths")
 
@@ -170,7 +176,7 @@ def main():
           and "github.event.workflow_run.event == 'pull_request'" in rj.group(1)
           and "format('ci-run-{0}', github.event.workflow_run.id)" in am,
           "M22c v13.6: a completed pull_request CI run reaches the restart, in a concurrency group of its own")
-    check(re.match(r"# automerge v13\.7\b", am) is not None and rj is not None
+    check(re.match(r"# automerge v13\.[7-9]\b", am) is not None and rj is not None
           and "HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}" in rj.group(1)
           and rj.group(1).index('newest=$(latest)') < rj.group(1).index("actions/runs/$id/rerun"),
           "M22d v13.7: the restart lists the head's CI runs before any re-run and reads the run's branch through env")

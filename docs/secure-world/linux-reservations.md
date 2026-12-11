@@ -183,5 +183,18 @@ Every blob fails the gate. With the DMA posture lines of
 [dma-posture.md](dma-posture.md#41-the-first-run-on-a-resolved-config-and-built-blobs), `-root` and `-inmate` also
 fail `dt-smmu`, every other blob fails `dt-master` on `rcec@1,0`, and the kernel configuration passes. The device
 tree of row 377 slice 6 ([The image's device tree](#the-images-device-tree)) is expected to pass both reservation checks (`pool`, `coverage`) and to keep the one
-`dt-master` FAIL on `rcec@1,0` until slice 7b. A run on a real deploy directory needs the Yocto build host; its
-result is recorded here when one exists.
+`dt-master` FAIL on `rcec@1,0` until slice 7b.
+
+The gate's run on a real deploy directory (a Yocto build at NXP manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182` that published, `platform_image_dirty=no`; the whole record is in
+[dma-posture.md](dma-posture.md#the-gate-on-a-real-deploy-directory)) gave, for the secure window:
+
+- `imx95-19x19-frdm-pro-trusted.dtb`, the one device tree deployed: PASS, `PASS pool` on `/reserved-memory/linux,cma`
+  `0x8E000000-0xFEFFFFFF`, `PASS reservation` on `/reserved-memory/sm-secure@8a000000` and `PASS coverage` on
+  `0x8A000000-0x8DFFFFFF`. Its `dma-posture` passes too, with `rcec@1,0` printed as the gate's `INFO open dt-master`
+  line, not a FAIL (slice 7b).
+- An earlier build of the same tree deployed ten BSP blobs beside it, which failed `pool` or `coverage`; the distro
+  now removes them from `KERNEL_DEVICETREE`.
+- The kernel configuration passes, and the gate ends
+  `SUMMARY platform-image-dt: PASS (3 dtb, 7 checker runs, 0 failed, 0 unreadable)` (exit 0): it counts the blob's two
+  link names in the deploy directory as well.

@@ -24,18 +24,173 @@ kx='{"step":"key_exchange","status":"ok","warnings":[]}'
 imp="{\"step\":\"key_import\",\"wrapped\":true,$both}"
 fuse='{"step":"counter_fuse_config","status":"ok","owner_approval":"OD-test","already_configured":false,"warnings":[]}'
 evid='{"step":"counter_fuse_evidence","configured":true,"evidence":"OD-test-readout"}'
-close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[]}'
+# The device and the boot image the gate and the close ran on: the close is
+# compared against the gate's device_uid and boot_image_digest value.
+DEV=uid-0001
+DIGEST=$(printf 'ab%.0s' {1..32})
+DIGEST2=$(printf 'cd%.0s' {1..32})
+close='{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[],"boot":"boot-1","device_uid":"'"$DEV"'","boot_image_digest":"'"$DIGEST"'"}'
+# The pre-close gate (architecture.md, "Pre-close gate and the close"): a
+# read-only record of the seven checklist items, in the same boot as the close.
+# gate_rec <boot> <status> <items...>: items are key:value pairs.
+gate_rec() {
+	local boot=$1 status=$2 items='' kv
+	shift 2
+	for kv in "$@"; do
+		items="$items${items:+,}\"${kv%%:*}\":\"${kv#*:}\""
+	done
+	printf '{"step":"pre_close_gate","status":"%s","boot":"%s","device_uid":"%s","boot_image_digest":"%s","items":{%s}}' \
+		"$status" "$boot" "$DEV" "$DIGEST" "$items"
+}
+ITEMS="lifecycle_oem_open srk_hash_range zero_enclave_events keys_persist counter_agrees fuse_decisions boot_image_digest"
+# all_items <value of the first item> [extra key] [item to leave out]: the
+# seven items, every one "pass" but the first.
+all_items() {
+	local first=$1 i out=''
+	for i in $ITEMS; do
+		[ "$i" = "${3:-}" ] && continue
+		if [ -z "$out" ]; then out="$i:$first"; else out="$out $i:pass"; fi
+	done
+	[ -n "${2:-}" ] && out="$out $2:pass"
+	printf '%s' "$out"
+}
+read -ra items <<<"$(all_items pass)"
+gate=$(gate_rec boot-1 ok "${items[@]}")
 
-vec good "$kx" "$imp" "$fuse" "$close"
+vec good "$kx" "$imp" "$fuse" "$gate" "$close"
 run python3 "$CHK" "$TMP_ROOT/good.jsonl"
 check "a run that keeps the row passes" 0 \
 	"ok 1 key_exchange: ok" "ok 2 key_import: committed" "ok 3 counter_fuse_config: ok" \
-	"ok 4 lifecycle_close: ok" "okp-policy-check: OK (4 records"
+	"ok 4 pre_close_gate: passed" "ok 5 lifecycle_close: ok" "okp-policy-check: OK (5 records"
 
-vec good-evidence "$kx" "$imp" "$evid" "$close"
+vec good-evidence "$kx" "$imp" "$evid" "$gate" "$close"
 run python3 "$CHK" "$TMP_ROOT/good-evidence.jsonl"
 check "evidence of fuses configured before the run stands in for the write" 0 \
-	"ok 3 counter_fuse_evidence: ok" "okp-policy-check: OK (4 records"
+	"ok 3 counter_fuse_evidence: ok" "okp-policy-check: OK (5 records"
+
+# A trace that passed before the gate rule, with no gate before its close, now fails.
+vec no-gate "$kx" "$imp" "$fuse" "$close"
+run python3 "$CHK" "$TMP_ROOT/no-gate.jsonl"
+check "a close with no pre-close gate fails" 1 "FAIL 4 lifecycle_close: refused" \
+	"no passing pre-close gate in the same boot, with nothing in between" "FAIL end of trace: no life-cycle close"
+
+read -ra items <<<"$(all_items fail)"
+vec gate-item-fail "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok "${items[@]}")" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-item-fail.jsonl"
+check "a gate with one item failed does not admit the close" 1 \
+	"FAIL 4 pre_close_gate: not passed: item lifecycle_oem_open 'fail', not 'pass'" \
+	"FAIL 5 lifecycle_close: refused" "no passing pre-close gate in the same boot"
+
+read -ra items <<<"$(all_items pass '' boot_image_digest)"
+vec gate-item-missing "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok "${items[@]}")" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-item-missing.jsonl"
+check "a gate missing an item does not admit the close" 1 \
+	"FAIL 4 pre_close_gate: not passed: item boot_image_digest missing" "FAIL 5 lifecycle_close: refused"
+
+read -ra items <<<"$(all_items pass operator_ok)"
+vec gate-item-extra "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok "${items[@]}")" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-item-extra.jsonl"
+check "a gate with an eighth item does not admit the close" 1 \
+	"FAIL 4 pre_close_gate: not passed: item 'operator_ok' is not an item of the pre-close checklist" \
+	"FAIL 5 lifecycle_close: refused"
+
+read -ra items <<<"$(all_items pass)"
+vec gate-other-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-0 ok "${items[@]}")" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-other-boot.jsonl"
+check "a gate in another boot than the close does not admit it" 1 \
+	"ok 4 pre_close_gate: passed" "FAIL 5 lifecycle_close: refused" "no passing pre-close gate in the same boot"
+
+vec gate-then-record "$kx" "$imp" "$gate" "$fuse" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-then-record.jsonl"
+check "a record between the gate and the close fails the close" 1 \
+	"ok 3 pre_close_gate: passed" "ok 4 counter_fuse_config: ok" "FAIL 5 lifecycle_close: refused" \
+	"with nothing in between"
+
+read -ra items <<<"$(all_items pass)"
+vec gate-status "$kx" "$imp" "$fuse" "$(gate_rec boot-1 error "${items[@]}")" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-status.jsonl"
+check "a gate whose status is not ok does not admit the close" 1 \
+	"FAIL 4 pre_close_gate: not passed: pre-close gate status 'error', not ok" "FAIL 5 lifecycle_close: refused"
+
+vec close-no-boot "$kx" "$imp" "$fuse" "$gate" \
+	'{"step":"lifecycle_close","status":"ok","from":"oem_open","to":"oem_closed","via":"enclave","owner_approval":"OD-test","warnings":[]}'
+run python3 "$CHK" "$TMP_ROOT/close-no-boot.jsonl"
+check "a close without its boot fails" 1 "FAIL 5 lifecycle_close: refused" \
+	"lifecycle_close needs \"boot\"" "no passing pre-close gate in the same boot"
+
+# The gate record binds the close to one device and one boot image: it carries the
+# device_uid and the boot_image_digest value (record-format.md), and the close must
+# name the same two, so a gate record from another board or image is refused.
+vec gate-no-digest "$kx" "$imp" "$fuse" "${gate/,\"boot_image_digest\":\"$DIGEST\"/}" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-no-digest.jsonl"
+check "a gate without the image digest value does not admit the close" 1 \
+	"FAIL 4 pre_close_gate: not passed" "pre_close_gate needs \"boot_image_digest\"" \
+	"FAIL 5 lifecycle_close: refused"
+
+vec gate-digest-pass "$kx" "$imp" "$fuse" "${gate/\"boot_image_digest\":\"$DIGEST\"/\"boot_image_digest\":\"pass\"}" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-digest-pass.jsonl"
+check "a gate whose digest is not a hex value does not admit the close" 1 \
+	"FAIL 4 pre_close_gate: not passed" "boot_image_digest is not lowercase hex of 64 or 128 characters" \
+	"FAIL 5 lifecycle_close: refused"
+
+vec gate-digest-width "$kx" "$imp" "$fuse" "${gate/$DIGEST/${DIGEST}ab}" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-digest-width.jsonl"
+check "a gate whose digest has another width does not admit the close" 1 \
+	"FAIL 4 pre_close_gate: not passed" "boot_image_digest is not lowercase hex of 64 or 128 characters"
+
+vec gate-no-device "$kx" "$imp" "$fuse" "${gate/,\"device_uid\":\"$DEV\"/}" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-no-device.jsonl"
+check "a gate without the device id does not admit the close" 1 \
+	"FAIL 4 pre_close_gate: not passed" "pre_close_gate needs \"device_uid\"" \
+	"FAIL 5 lifecycle_close: refused"
+
+vec close-other-digest "$kx" "$imp" "$fuse" "$gate" "${close/$DIGEST/$DIGEST2}"
+run python3 "$CHK" "$TMP_ROOT/close-other-digest.jsonl"
+check "a close on another boot image than the gate's is refused" 1 \
+	"ok 4 pre_close_gate: passed" "FAIL 5 lifecycle_close: refused" \
+	"boot_image_digest differs from the pre-close gate's"
+
+vec close-other-device "$kx" "$imp" "$fuse" "$gate" "${close/\"device_uid\":\"$DEV\"/\"device_uid\":\"uid-0002\"}"
+run python3 "$CHK" "$TMP_ROOT/close-other-device.jsonl"
+check "a close on another device than the gate's is refused" 1 \
+	"ok 4 pre_close_gate: passed" "FAIL 5 lifecycle_close: refused" "device_uid differs from the pre-close gate's"
+
+vec close-no-device "$kx" "$imp" "$fuse" "$gate" "${close/,\"device_uid\":\"$DEV\"/}"
+run python3 "$CHK" "$TMP_ROOT/close-no-device.jsonl"
+check "a close without its device id is refused" 1 \
+	"FAIL 5 lifecycle_close: refused" "lifecycle_close needs \"device_uid\""
+
+vec close-no-digest "$kx" "$imp" "$fuse" "$gate" "${close/,\"boot_image_digest\":\"$DIGEST\"/}"
+run python3 "$CHK" "$TMP_ROOT/close-no-digest.jsonl"
+check "a close without its image digest is refused" 1 \
+	"FAIL 5 lifecycle_close: refused" "lifecycle_close needs \"boot_image_digest\""
+
+D512=$DIGEST$DIGEST
+vec gate-sha512 "$kx" "$imp" "$fuse" "${gate/$DIGEST/$D512}" "${close/$DIGEST/$D512}"
+run python3 "$CHK" "$TMP_ROOT/gate-sha512.jsonl"
+check "a gate and a close on the same device and SHA-512 image digest pass" 0 \
+	"ok 4 pre_close_gate: passed" "ok 5 lifecycle_close: ok"
+
+read -ra items <<<"$(all_items fail)"
+vec gate-failed-same-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-1 ok "${items[@]}")" "$gate" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-failed-same-boot.jsonl"
+check "a gate run again on the boot that failed does not pass" 1 \
+	"FAIL 4 pre_close_gate: not passed" "FAIL 5 pre_close_gate: not passed" \
+	"already failed a gate: the gate runs again from a fresh boot" "FAIL 6 lifecycle_close: refused"
+
+read -ra items <<<"$(all_items fail)"
+vec gate-fresh-boot "$kx" "$imp" "$fuse" "$(gate_rec boot-0 ok "${items[@]}")" "$gate" "$close"
+run python3 "$CHK" "$TMP_ROOT/gate-fresh-boot.jsonl"
+check "a failed gate, then a passing gate on a fresh boot, then the close passes" 0 \
+	"FAIL 4 pre_close_gate: not passed: item lifecycle_oem_open 'fail'" \
+	"ok 5 pre_close_gate: passed on a fresh boot after 1 failed gate(s)" "ok 6 lifecycle_close: ok" \
+	"okp-policy-check: OK (6 records" "1 failed pre-close gate(s) run again on a fresh boot"
+
+read -ra items <<<"$(all_items fail)"
+vec gate-failed-last "$kx" "$imp" "$fuse" "$gate" "$close" "$(gate_rec boot-2 ok "${items[@]}")"
+run python3 "$CHK" "$TMP_ROOT/gate-failed-last.jsonl"
+check "a failed gate that no passing gate follows stays a fault" 1 \
+	"ok 5 lifecycle_close: ok" "FAIL 6 pre_close_gate: not passed" "okp-policy-check: 1 of 6 records"
 
 vec kx-only "$kx"
 run python3 "$CHK" "$TMP_ROOT/kx-only.jsonl"

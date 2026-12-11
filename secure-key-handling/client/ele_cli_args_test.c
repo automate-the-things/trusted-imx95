@@ -1,4 +1,5 @@
 /* Host tests of the ele_client argument handling (no vendor header). */
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -8,6 +9,7 @@
 #endif
 
 #include "ele_cli_args.h"
+#include "ele_client.h"
 
 static int fails;
 
@@ -226,6 +228,113 @@ static void trace_fd_args(void)
 	}
 }
 
+/* Feeds len bytes of 0x5a through a pipe into ele_cli_read_msg with the
+ * data cap; returns its result and the length it read. */
+static int data_from_pipe(size_t len, size_t *got)
+{
+	static uint8_t src[ELE_DATA_MAX + 1], buf[ELE_DATA_MAX];
+	int p[2];
+	int rc;
+
+	memset(src, 0x5a, sizeof(src));
+	memset(buf, 0, sizeof(buf));
+	*got = 0;
+	if (len > sizeof(src) || pipe(p) != 0)
+		return -2;
+	if (write(p[1], src, len) != (ssize_t)len) {
+		close(p[0]);
+		close(p[1]);
+		return -2;
+	}
+	close(p[1]);
+	rc = ele_cli_read_msg(p[0], buf, ELE_DATA_MAX, got);
+	close(p[0]);
+	if (rc == 0 && *got && (buf[0] != 0x5a || buf[*got - 1] != 0x5a))
+		return -3;
+	return rc;
+}
+
+/* put DATA-ID DATA-FD and get DATA-ID [--raw]: strict numbers, the data
+ * descriptor is a number up to 1023 and not the nonce descriptor, and the
+ * data is read to EOF under ELE_DATA_MAX, never truncated. */
+static void data_args(void)
+{
+	struct ele_cli_cmd cmd;
+	size_t got;
+
+	{
+		char *put[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"put", (char *)"0x10", (char *)"6", NULL };
+		char *get[] = { (char *)"ele_client", (char *)"1", (char *)"3", (char *)"get", (char *)"16", NULL };
+		char *rget[] = { (char *)"ele_client", (char *)"--raw", (char *)"1", (char *)"3", (char *)"get", (char *)"16",
+				 NULL };
+		char *tput[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"9", (char *)"1", (char *)"3",
+				 (char *)"put", (char *)"7", (char *)"6", NULL };
+
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(6, put, &cmd) == 0 && cmd.op == ELE_CLI_PUT && cmd.store_id == 1 && cmd.nonce_fd == 3 &&
+			      cmd.data_id == 16 && cmd.msg_fd == 6 && !cmd.raw && cmd.trace_fd == -1,
+		      "put 0x10 6: data id 16 from descriptor 6");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(5, get, &cmd) == 0 && cmd.op == ELE_CLI_GET && cmd.data_id == 16 && !cmd.raw &&
+			      cmd.msg_fd == -1,
+		      "get 16: no data descriptor");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(6, rget, &cmd) == 0 && cmd.op == ELE_CLI_GET && cmd.raw, "--raw get is accepted");
+		memset(&cmd, 0xaa, sizeof(cmd));
+		CHECK(ele_cli_parse(8, tput, &cmd) == 0 && cmd.op == ELE_CLI_PUT && cmd.trace_fd == 9,
+		      "--trace-fd 9 put is accepted");
+	}
+	{
+		static const char *const bad[] = { "-1", "+1", " 1", "1 ", "1x", "", "0x", "0x0x1", "4294967296" };
+		size_t i;
+
+		for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+			CHECK(parse("1", "3", "put", bad[i], "6") != 0, "put with a data id that is not a strict number is refused");
+			CHECK(parse("1", "3", "get", bad[i], NULL) != 0, "get with a data id that is not a strict number is refused");
+			CHECK(parse("1", "3", "put", "7", bad[i]) != 0, "put with a descriptor that is not a strict number is refused");
+		}
+	}
+	{
+		char *rput[] = { (char *)"ele_client", (char *)"--raw", (char *)"1", (char *)"3", (char *)"put", (char *)"7",
+				 (char *)"6", NULL };
+		char *sput[] = { (char *)"ele_client", (char *)"--split-confirmed", (char *)"1", (char *)"3", (char *)"put",
+				 (char *)"7", (char *)"6", NULL };
+		char *sget[] = { (char *)"ele_client", (char *)"--split-confirmed", (char *)"1", (char *)"3", (char *)"get",
+				 (char *)"7", NULL };
+		char *tmsg[] = { (char *)"ele_client", (char *)"--trace-fd", (char *)"6", (char *)"1", (char *)"3",
+				 (char *)"put", (char *)"7", (char *)"6", NULL };
+
+		CHECK(parse("1", "3", "put", "7", "3") != 0, "put with the data descriptor equal to the nonce descriptor is refused");
+		CHECK(parse("1", "3", "put", "7", "0x3") != 0, "put with data descriptor 0x3 equal to the nonce descriptor is refused");
+		CHECK(parse("1", "3", "put", "7", "1024") != 0, "put with a data descriptor above 1023 is refused");
+		CHECK(parse("1", "3", "put", "7", NULL) != 0, "put without a data descriptor is refused");
+		CHECK(parse("1", "3", "put", "7", "-") != 0, "put with data on argv is refused");
+		CHECK(parse("1", "3", "get", NULL, NULL) != 0, "get without a data id is refused");
+		CHECK(parse("1", "3", "get", "7", "6") != 0, "get with an extra argument is refused");
+		CHECK(ele_cli_parse(7, rput, &cmd) != 0, "--raw put is refused");
+		CHECK(ele_cli_parse(7, sput, &cmd) != 0, "--split-confirmed put is refused");
+		CHECK(ele_cli_parse(6, sget, &cmd) != 0, "--split-confirmed get is refused");
+		CHECK(ele_cli_parse(8, tmsg, &cmd) != 0, "--trace-fd equal to the data descriptor is refused");
+	}
+	CHECK(data_from_pipe(1, &got) == 0 && got == 1, "one byte of data is read");
+	CHECK(data_from_pipe(ELE_DATA_MAX, &got) == 0 && got == ELE_DATA_MAX, "ELE_DATA_MAX bytes are read to EOF");
+	CHECK(data_from_pipe(ELE_DATA_MAX + 1, &got) != 0 && got == 0,
+	      "one byte over ELE_DATA_MAX is refused, never truncated");
+	{
+		int t = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+		uint8_t b[4];
+
+		if (t < 0 || !isatty(t)) {
+			printf("skip: no terminal for the descriptor check\n");
+		} else {
+			got = 0;
+			CHECK(ele_cli_read_msg(t, b, sizeof(b), &got) != 0 && got == 0, "a terminal as the data descriptor is refused");
+		}
+		if (t >= 0)
+			close(t);
+	}
+}
+
 static int nonce_from(const char *text, uint32_t *v)
 {
 	int p[2];
@@ -277,6 +386,7 @@ int main(void)
 	attest_args();
 	attest_files_args();
 	trace_fd_args();
+	data_args();
 	CHECK(ele_parse_u32("4294967295", &v) == 0 && v == 4294967295u, "UINT32_MAX accepted");
 	CHECK(ele_parse_u32("0x10", &v) == 0 && v == 16, "hex accepted");
 	CHECK(ele_parse_u32("4294967297", &v) != 0, "2^32+1 refused");

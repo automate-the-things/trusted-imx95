@@ -87,8 +87,10 @@ class Report:
 
 
 class OpenFault(str):
-    """A dt-master fault of a PCI function named by --open-function: a named open
-    finding, printed as INFO open in place of FAIL and not counted in the exit code."""
+    """The one dt-master fault of a PCI function named by --open-function that is a
+    named open finding: only its unmapped requester ID (the requester ID is in no
+    iommu-map entry). Printed as INFO open in place of FAIL and not counted in the
+    exit code. Every other fault of that function still fails."""
 
 
 # ---------------------------------------------------------------- device tree
@@ -329,13 +331,17 @@ def check_map(node, phandles):
 
 
 def check_function(node, host, phandles):
-    """A PCI function under a host with an iommu-map: its requester ID is mapped."""
+    """A PCI function under a host with an iommu-map: its requester ID is mapped.
+
+    Returns (faults, unmapped): faults are the faults that always fail; unmapped
+    is the fault that its requester ID is in no iommu-map entry, or None. Only
+    that fault can be a named open finding (--open-function)."""
     if "iommu-map" not in host.props:
-        return [f"its PCI host {host.path} has no iommu-map"]
+        return [f"its PCI host {host.path} has no iommu-map"], None
     reg = node.cells("reg")
     entries = parse_iommu_map(host, phandles)
     if not reg:
-        return [f"no reg: its requester ID under {host.path} is unknown"]
+        return [f"no reg: its requester ID under {host.path} is unknown"], None
     mask = host.cell("iommu-map-mask")
     rid = (reg[0] >> 8) & 0xFFFF
     if mask is not None:
@@ -343,10 +349,10 @@ def check_function(node, host, phandles):
     for rid_base, target, ph, _, length in entries:
         if rid_base <= rid < rid_base + length:
             if target is None:
-                return [f"requester ID {rid:#x}: {host.path} iommu-map phandle {ph:#x} resolves to no node"]
+                return [f"requester ID {rid:#x}: {host.path} iommu-map phandle {ph:#x} resolves to no node"], None
             why = smmu_verdict(target)
-            return [f"requester ID {rid:#x}: {why}"] if why else []
-    return [f"requester ID {rid:#x} is in no {host.path} iommu-map entry"]
+            return ([f"requester ID {rid:#x}: {why}"] if why else []), None
+    return [], f"requester ID {rid:#x} is in no {host.path} iommu-map entry"
 
 
 def bus_range(host):
@@ -388,20 +394,22 @@ def expected_rids(host, label):
 
 def check_coverage(host, label, phandles, open_functions=frozenset()):
     """Faults for each expected requester ID behind host that no iommu-map entry maps,
-    and the requester IDs the map does translate (for an INFO line). The fault of a
-    function named in open_functions is an OpenFault."""
+    and the requester IDs the map does translate (for an INFO line). Only the fault
+    that the requester ID of a function named in open_functions is in no iommu-map
+    entry is an OpenFault; its no-reg fault (requester ID unknown) still fails."""
     entries = parse_iommu_map(host, phandles)
     mask = host.cell("iommu-map-mask")
     faults = []
     for rid, what, path in expected_rids(host, label):
         if rid is None:
-            fault = what
-        else:
-            if mask is not None:
-                rid &= mask
-            if any(rid_base <= rid < rid_base + length for rid_base, _, _, _, length in entries):
-                continue
-            fault = f"requester ID {rid:#x} of {what} is in no iommu-map entry: its DMA is not translated"
+            # No reg: the requester ID is unknown. This fault always fails.
+            faults.append(what)
+            continue
+        if mask is not None:
+            rid &= mask
+        if any(rid_base <= rid < rid_base + length for rid_base, _, _, _, length in entries):
+            continue
+        fault = f"requester ID {rid:#x} of {what} is in no iommu-map entry: its DMA is not translated"
         faults.append(OpenFault(fault) if path in open_functions else fault)
     spans = ", ".join(f"{b:#x}" if n == 1 else f"{b:#x}-{b + n - 1:#x}" for b, _, _, _, n in entries if n)
     masked = "" if mask is None else f" (after iommu-map-mask {mask:#x})"
@@ -411,9 +419,12 @@ def check_coverage(host, label, phandles, open_functions=frozenset()):
 
 
 def check_tree(root, report, dtb=False, open_functions=()):
-    """open_functions: node paths of PCI functions whose own dt-master faults are a
-    named open finding (--open-function): INFO open, not FAIL. Only the faults of
-    exactly that function; a path that names no node is a FAIL."""
+    """open_functions: node paths of PCI functions whose unmapped requester ID is a
+    named open finding (--open-function): only its unmapped requester ID (in no
+    iommu-map entry) prints INFO open, not FAIL. Every other fault of that function
+    (no iommu-map on its host, no reg, a map entry to no node or to a disabled or
+    non-SMMUv3 node) still fails, as do the faults of every other node; a path that
+    names no node is a FAIL."""
     nodes, phandles = load_dtb(root) if dtb else load_tree(root)
     open_set = frozenset(open_functions)
     smmus = [n for n in nodes.values() if n.compatible_matches(re.escape(SMMU_V3))]
@@ -463,8 +474,10 @@ def check_tree(root, report, dtb=False, open_functions=()):
         elif host is not None:
             # A function behind a PCI host is translated by its requester ID
             # in the host's iommu-map; its own iommus is not used for it.
-            own = check_function(node, host, phandles)
-            faults.extend([OpenFault(f) for f in own] if path in open_set else own)
+            own, unmapped = check_function(node, host, phandles)
+            faults.extend(own)
+            if unmapped is not None:
+                faults.append(OpenFault(unmapped) if path in open_set else unmapped)
             via = f"its requester ID in {host.path} iommu-map"
         else:
             # A platform (non-PCI) device is translated only by its own
@@ -690,8 +703,9 @@ def parse_args(argv):
     p.add_argument("--kconfig", metavar="FILE", help="kernel .config")
     p.add_argument("--list-masters", action="store_true", help="print the DMA master table and exit")
     p.add_argument("--open-function", metavar="PATH", action="append", default=[],
-                   help="node path of a PCI function whose dt-master finding is a named open finding: "
-                        "its own dt-master lines print INFO open in place of FAIL; a PATH that names no node "
+                   help="node path of a PCI function whose unmapped requester ID is a named open finding: "
+                        "only its unmapped requester ID (in no iommu-map entry) prints INFO open in place of "
+                        "FAIL, every other fault of it still fails; a PATH that names no node "
                         "fails (repeatable; needs --dt-dir or --dtb)")
     args = p.parse_args(argv)
     if args.list_masters:

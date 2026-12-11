@@ -5,8 +5,9 @@
 # clone), writes the build directory's conf from the templates (refusing to
 # overwrite a conf that differs, unless PLATFORM_IMAGE_BUILD_FORCE=1), runs
 # bitbake, then copies the wic and rootfs artefacts, each target's package
-# manifest and SPDX SBOM (a missing SBOM fails), SHA256SUMS and
-# build-info.txt into OUT (default <clone>/.platform-image/out, git-ignored).
+# manifest and SPDX SBOM (a missing SBOM fails), the boot files, the boot
+# container's U-Boot, SPL and OEI, SHA256SUMS and build-info.txt (with the
+# U-Boot revision, uboot_commit) into OUT (default <clone>/.platform-image/out, git-ignored).
 # --check names every missing host tool and prints the plan; it fetches and
 # builds nothing. --repro builds twice in separate directories and publishes
 # to OUT only when platform-image-repro-compare.sh finds the outputs equal.
@@ -45,6 +46,18 @@ is_image() {
 # container the wks writes (and the layout check measures), the kernel and the
 # board's device tree. A deploy directory that lacks one fails the build.
 BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb"
+# container_inputs MACHINE: the boot container's U-Boot, SPL and OEI, one line
+# each: the name published in OUT (the names scripts/boot-image-inputs.sh
+# --platform-image reads), then the deploy-directory file it is copied from by
+# content. These are the files imx-boot packs into imx-boot.tagged: its
+# imx-boot-tools/ copies, named by the machine and the "sd" U-Boot
+# configuration. One fixed name each, never a glob; a deploy directory that
+# lacks one fails the build, as for BOOT_FILES.
+container_inputs() {
+	printf '%s\n' "u-boot.bin imx-boot-tools/u-boot-$1.bin-sd" \
+		"u-boot-spl.bin imx-boot-tools/u-boot-spl.bin-$1-sd" \
+		"oei.bin imx-boot-tools/oei-m33-ddr.bin"
+}
 
 check=0
 repro=0
@@ -356,6 +369,15 @@ if [ "$effective_nv" != "$ftpm_nv" ]; then
 fi
 echo "platform-image-build: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
 
+# The U-Boot revision bitbake builds (u-boot-imx's effective SRCREV), recorded
+# as uboot_commit in build-info.txt, where scripts/boot-image-inputs.sh
+# --platform-image compares it with boot-container/inputs.lock. Anything but a
+# 40-digit lower-case commit (none, AUTOREV, a short or a tag value) fails
+# here, before bitbake builds.
+uboot_commit=$(bbval "$(bitbake -e u-boot-imx)" SRCREV)
+[[ $uboot_commit =~ ^[0-9a-f]{40}$ ]] ||
+	die "bitbake -e u-boot-imx: SRCREV is '$uboot_commit', not a 40-digit lower-case commit"
+
 # PLATFORM_IMAGE_REPRO_STAMP (14 digits, set by --repro for its second build):
 # bitbake's build stamp (DATETIME, and so IMAGE_VERSION_SUFFIX and the deployed
 # kernel, dtb and image names) is that value instead of the wall clock, through
@@ -390,6 +412,25 @@ case $sde in '' | *[!0-9]*) sde= ;; esac
 
 deploy=$build/tmp/deploy/images/$machine
 [ -d "$deploy" ] || die "no deploy directory $deploy after the build"
+# The device-tree gate (docs/secure-world/dma-posture.md): every *.dtb at the
+# top of the deploy directory goes through scripts/platform-image-dt-check.sh
+# before anything is published. A finding or no *.dtb (exit 1), and a blob,
+# lock or open-findings list it cannot read (exit 2), end the build here, so
+# $out is left as it was and no SHA256SUMS is written. Nothing skips the gate.
+# --repro needs nothing more: each of its two builds is a run of this script,
+# gated here before its staged output exists, so neither can reach $out.
+dt_gate_rc=0
+dt_gate_out=$("$BASH" "$root/scripts/platform-image-dt-check.sh" "$deploy" 2>&1) || dt_gate_rc=$?
+dt_gate_summary=
+while IFS= read -r l; do
+	case $l in "SUMMARY platform-image-dt: "*) dt_gate_summary=$l ;; esac
+done <<<"$dt_gate_out"
+# A gate that exits 0 without its PASS summary is not a pass either.
+if [ "$dt_gate_rc" -ne 0 ] || [[ $dt_gate_summary != "SUMMARY platform-image-dt: PASS "* ]]; then
+	printf '%s\n' "$dt_gate_out" >&2
+	die "the device-tree gate failed (exit $dt_gate_rc) on $deploy: ${dt_gate_summary:-no SUMMARY line}; nothing published"
+fi
+printf '%s\n' "$dt_gate_out"
 check_out
 rm -rf "$out"
 mkdir -p "$out"
@@ -429,6 +470,12 @@ for f in $BOOT_FILES; do
 	cp -L "$deploy/$f" "$out/$f"
 	n=$((n + 1))
 done
+# The boot container's U-Boot, SPL and OEI, by content, before SHA256SUMS.
+while read -r f src; do
+	[ -f "$deploy/$src" ] || die "the deploy directory has no $src, the boot container's $f ($deploy)"
+	cp -L "$deploy/$src" "$out/$f"
+	n=$((n + 1))
+done < <(container_inputs "$machine")
 (cd "$out" && sha256sum -- * >SHA256SUMS)
 {
 	echo "# platform-image build-info (provisional, pending #14)"
@@ -440,6 +487,7 @@ done
 	echo "checkout_commit=$checkout_commit"
 	echo "platform_image_dirty=$inputs_dirty"
 	echo "platform_image_dirty_sha256=$inputs_sha"
+	echo "uboot_commit=$uboot_commit"
 	[ -z "$extra_conf" ] || printf '%s\n' "$extra_conf"
 	echo "manifest_commit=$(sed -n 's/^manifest_commit=//p' "$lock")"
 	sed -n 's/^\(layer_[A-Za-z0-9_]*_commit=.*\)$/\1/p' "$lock"

@@ -7,7 +7,10 @@ expected value kept in a file. It touches no board, no fuse and no life-cycle st
 
 **Programming the SRK hash into a device is the owner's decision alone. It is not scripted here and this file gives
 no command for it.** The same holds for the life-cycle close
-([architecture.md](architecture.md#life-cycle-close)). The check prints no fuse word layout; where the hash goes on
+([architecture.md](architecture.md#life-cycle-close)). The write needs the owner's recorded approval. On a development
+board it is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as
+written; plan 381, question 3): no. At the station only, after B1, plan 381's read-only read of the silicon revision,
+gives the revision and with it the hash width. The check prints no fuse word layout; where the hash goes on
 the i.MX 95 is the fuse map's question.
 
 ## Use
