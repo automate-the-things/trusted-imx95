@@ -22,6 +22,6 @@ deviation=ele-core-6 unconfirmed IMX95RM §13.5
 # M33 view; NXP's mkimage TCM target does the same (boot-image.md, The Cortex-M7 image is external). Which view the
 # M33 ROM expects for the load address is not in the facts held.
 deviation=m7-load-m7-view unconfirmed IMX95RM §3.2, IMX95RM §13.5
-# SPSDK 3.14.0 writes the signature right after the SRK table array, at a 4-byte boundary of the
+# SPSDK 3.14.1 writes the signature right after the SRK table array, at a 4-byte boundary of the
 # signature block; the layout check wants each part on an 8-byte boundary.
 deviation=sig-align-4 unconfirmed IMX95RM §13.5

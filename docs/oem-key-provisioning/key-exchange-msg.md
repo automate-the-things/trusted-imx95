@@ -29,9 +29,9 @@ optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out, and the di
 6. Builds a second message under a set whose SRK 0 is the foreign key, signed by that key: it verifies on its own, its
    SRK table hash differs, and `srk-hash-check` against the first set's hash reports a mismatch.
 
-## Findings with the pinned SPSDK 3.14.0
+## Findings with the pinned SPSDK 3.14.1
 
-Each finding below was rerun at the pin in `scripts/ahab/requirements.txt` (SPSDK 3.14.0).
+Each finding below was rerun at the pin in `scripts/ahab/requirements.txt` (SPSDK 3.14.1).
 
 - **SPSDK `verify` does not check the signature at the pinned version.** `nxpimage signed-msg verify` took a flipped
   byte at every probed offset of the signature's r and s values (every eighth byte after the 8-byte signature header)
@@ -50,7 +50,7 @@ Each is the owner's to change.
   of 256 bits, persistent lifetime, usage Cache and Derive. These are the template's defaults, not a choice for a device.
 - Container version 2, SRK set `oem`, used SRK 0, `fuse_version` 0, zero UUID (no restriction to a chip).
 - The offsets are read from the message header, but the layout read (header byte 12, block bytes 6 and 8, an 8-byte
-  signature header, r and s) is that SPSDK 3.14.0 writes for container version 2; a bump of the pin needs it checked.
+  signature header, r and s) is that SPSDK 3.14.1 writes for container version 2; a bump of the pin needs it checked.
   The signature algorithm is taken from the curve of the key (P-384: ECDSA with SHA-384).
 
 ## Open
