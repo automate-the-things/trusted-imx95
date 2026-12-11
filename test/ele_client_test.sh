@@ -778,9 +778,12 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	no_hsm_call "--split-confirmed attest with paths"
 	[ ! -e "$tmp/af/i" ] && [ ! -e "$tmp/af/s" ] && [ ! -e "$tmp/af/o" ] || fail "a usage error wrote a file"
 
-	# collect-evidence.sh with ELE_ATTEST_CMD bound to this client: the
-	# bundle's signed region and signature are the fake's. The TPM command is
-	# a double, as in test/device_lifecycle_collect_test.sh.
+	# collect-evidence.sh with ELE_ATTEST_CMD bound to this client, in the
+	# whole order of the stand-in control plane (test/device_lifecycle/
+	# control_plane.py, a test double): its nonce, the collector, endorse-01 of
+	# the bundle, enroll-01, device-attest-01 tpm. The bundle's signed region
+	# and signature are the fake's. The TPM commands are doubles, as in
+	# test/device_lifecycle_collect_test.sh; tpm2_readpublic logs each run.
 	rm -rf "$tmp/col" && mkdir -p "$tmp/col/bin"
 	{
 		printf '\000\076\000\043'
@@ -788,6 +791,7 @@ sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
 	} >"$tmp/col/ek.bin"
 	cat >"$tmp/col/bin/tpm2_readpublic" <<'EOF'
 #!/usr/bin/env bash
+echo run >>"$TPM_RUNS"
 out=
 while [ $# -gt 0 ]; do
 	[ "$1" != -o ] || out=$2
@@ -799,12 +803,18 @@ EOF
 		printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/col/bin/$n"
 	done
 	chmod +x "$tmp/col/bin"/*
-	nonce=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
-	rm -f "$tmp/hsm.log"
-	ELE_FAKE_LOG="$tmp/hsm.log" EK_FX="$tmp/col/ek.bin" PATH="$tmp/col/bin:$PATH" \
-		ELE_ATTEST_CMD="$tmp/ele_cli attest" run bash "$ROOT/scripts/device-lifecycle/collect-evidence.sh" \
-		--nonce "$nonce" --response-version 3 --ek-handle 0x81010001 --ek-template test-template -o "$tmp/col/out.json"
+	cp_() { CP_STATE="$tmp/col/cp.json" python3 -I "$ROOT/test/device_lifecycle/control_plane.py" "$@"; }
+	collect() { # collect NONCE OUT CLIENT: the collector with ELE_ATTEST_CMD="CLIENT attest"
+		rm -f "$tmp/hsm.log" "$tmp/col/tpm.runs"
+		ELE_FAKE_LOG="$tmp/hsm.log" EK_FX="$tmp/col/ek.bin" TPM_RUNS="$tmp/col/tpm.runs" PATH="$tmp/col/bin:$PATH" \
+			ELE_ATTEST_CMD="$3 attest" run bash "$ROOT/scripts/device-lifecycle/collect-evidence.sh" \
+			--nonce "$1" --response-version 3 --ek-handle 0x81010001 --ek-template test-template -o "$2"
+	}
+	nonce=$(cp_ nonce)
+	[[ $nonce =~ ^[0-9a-f]{32}$ ]] || fail "the stand-in's nonce is not 16 bytes of hex: $nonce"
+	collect "$nonce" "$tmp/col/out.json" "$tmp/ele_cli"
 	check "collect-evidence.sh with ELE_ATTEST_CMD bound to ele_client attest" 0
+	[ -s "$tmp/col/tpm.runs" ] || fail "collect-evidence.sh did not run the tpm2_readpublic double"
 	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "collect-evidence.sh did not reach hsm_dev_attest with the 16-byte nonce"
 	{
 		for i in $(seq 0 255); do printf '%b' "\\x$(printf '%02x' $(((5 * i + 2) & 255)))"; done
@@ -824,6 +834,47 @@ EOF
 	*"\"signed\":\"$(b64 "$tmp/col/info.bin")\""*) ;;
 	*) fail "the bundle's signed region is not the fake's information bytes" ;;
 	esac
+	run cp_ endorse "$tmp/col/out.json"
+	check "the stand-in's endorse-01 accepts the bundle of ele_client attest" 0 "endorse-01: EK certified"
+	run cp_ enroll
+	check "the stand-in's enroll-01 after endorse-01" 0 "enroll-01: enrolled"
+	run cp_ device-attest tpm
+	check "the stand-in's device-attest-01 tpm after enroll-01" 0 "device-attest-01: tpm attested"
+	# A bundle made for an earlier nonce is refused after a new nonce.
+	cp_ nonce >/dev/null
+	run cp_ endorse "$tmp/col/out.json"
+	check "endorse-01 refuses a bundle made for an earlier nonce" 1 "refused: endorse-01: the enclave attestation is not for this challenge"
+
+	# hsm_dev_attest fails: the client is linked with --wrap=hsm_dev_attest
+	# to a wrapper that sets the fake's own failure switch (attest_mode 1)
+	# and calls it. The collector exits non-zero, writes no bundle and never
+	# runs tpm2_readpublic; endorse-01 then has no bundle and refuses.
+	cat >"$tmp/col/attest_fail.c" <<'EOF'
+#include "hsm_api.h"
+#include "ele_hsm_fake.h"
+hsm_err_t __real_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
+hsm_err_t __wrap_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
+hsm_err_t __wrap_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args)
+{
+	fake.attest_mode = 1;
+	return __real_hsm_dev_attest(sess_hdl, args);
+}
+EOF
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -Wl,--wrap=hsm_dev_attest \
+		-o "$tmp/ele_cli_attest_fail" "${bsrc[@]}" "$ROOT/secure-key-handling/client/ele_cli_args.c" \
+		"$ROOT/secure-key-handling/client/ele_client_cli.c" "$ROOT/secure-key-handling/client/ele_trace.c" \
+		"$tmp/col/attest_fail.c"
+	check "ele_client over the fake with hsm_dev_attest failing compiles" 0
+	nonce=$(cp_ nonce)
+	collect "$nonce" "$tmp/col/fail.json" "$tmp/ele_cli_attest_fail"
+	check "collect-evidence.sh exits non-zero when hsm_dev_attest fails" nonzero
+	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "the failing case did not reach hsm_dev_attest"
+	[ ! -e "$tmp/col/fail.json" ] || fail "collect-evidence.sh wrote a bundle after a failed attestation"
+	[ ! -s "$tmp/col/tpm.runs" ] || fail "collect-evidence.sh ran tpm2_readpublic after a failed attestation"
+	run cp_ endorse "$tmp/col/fail.json"
+	check "endorse-01 refuses when the collector wrote no bundle" 1 "refused: endorse-01 without an enclave attestation"
+	run cp_ enroll
+	check "enroll-01 refuses with no endorse-01" 1 "refused: enroll-01 before endorse-01"
 
 	# --trace-fd N: the client appends one JSON line per operation, in the
 	# fields of scripts/skh-policy-check.py, after the operation's own report
