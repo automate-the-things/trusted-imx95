@@ -345,6 +345,37 @@ if [ "$sp_max" -gt 0 ] && [ "$sp_max" = "$sp_top" ]; then
 else
 	fail "repository plan 7: a shard carries ${sp_max} s of SPSDK, above the longest spsdk test (${sp_top} s)" "$(cat "$work/repo-load")"
 fi
+# The best spread whole tests allow: while the longest spsdk test left is longer
+# than the even share of the SPSDK seconds left, it fills a shard holding no
+# other spsdk test (no placement can bring that shard nearer the share); the
+# shards left after them each carry within 20 % of their mean.
+declare -A sp_at=() sp_alone=()
+while read -r s w x; do
+	if [ -n "${spsdk[$x]:-}" ]; then sp_at[$x]=$s; fi
+done <"$work/repo-plan"
+mapfile -t sp_desc < <(for x in "${!spsdk[@]}"; do printf '%s %s\n' "${spsdk[$x]}" "$x"; done | sort -rn)
+sp_left=$sp_total sp_k=7 sp_why='' sp_band=''
+for line in "${sp_desc[@]}"; do
+	w=${line%% *} x=${line#* }
+	[ $((w * sp_k)) -gt "$sp_left" ] || break
+	s=${sp_at[$x]:-0}
+	if [ "${sp_c[$s]:-0}" != 1 ]; then sp_why="$sp_why $x (${w} s) not alone in shard $s;"; fi
+	sp_alone[$s]=1
+	sp_left=$((sp_left - w)) sp_k=$((sp_k - 1))
+done
+for ((s = 1; s <= 7; s++)); do
+	[ -z "${sp_alone[$s]:-}" ] || continue
+	v=${sp_s[$s]:-0}
+	sp_band="$sp_band $v"
+	if [ $((v * sp_k * 100)) -lt $((sp_left * 80)) ] || [ $((v * sp_k * 100)) -gt $((sp_left * 120)) ]; then
+		sp_why="$sp_why shard $s (${v} s) not within 20 % of the mean ${sp_left} s / ${sp_k};"
+	fi
+done
+if [ "$sp_k" -gt 0 ] && [ -z "$sp_why" ]; then
+	pass "repository plan 7: $((7 - sp_k)) longest spsdk tests alone, the other $sp_k shards' SPSDK seconds ($sp_band ) within 20 % of their $((sp_left / sp_k)) s mean"
+else
+	fail "repository plan 7: SPSDK seconds not spread as whole tests allow:${sp_why:- every shard holds a lone spsdk test}" "$(cat "$work/repo-plan")"
+fi
 
 if [ "$fails" -ne 0 ]; then
 	echo "check_script_tests_test: $fails failed"
