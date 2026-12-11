@@ -21,7 +21,7 @@ tree() {
 }
 
 tree
-printf 'intro\nbase python:3.13-slim-bookworm and alpine:3.24 and alpine:3.24.4\n' >"$T/docs/a/ok.md"
+printf 'intro\nbase python:3.13-slim-bookworm and alpine:3.25 and alpine:3.25.0\n' >"$T/docs/a/ok.md"
 run bash "$CHECK" "$PINS" "$T"
 check "agreeing restatements pass" 0 "OK (3 restated pins in 1 files)"
 
@@ -33,10 +33,10 @@ check "stale python in a doc" 1 "docs/a/stale.md:3" "SW_PYTHON_VERSION is 3.13" 
 tree
 printf '#!/bin/sh\nFROM=alpine:3.20\n' >"$T/scripts/x.sh"
 run bash "$CHECK" "$PINS" "$T"
-check "stale alpine in a script" 1 "scripts/x.sh:2" "ALPINE_VERSION is 3.24.4" "alpine:3.20"
+check "stale alpine in a script" 1 "scripts/x.sh:2" "ALPINE_VERSION is 3.25.0" "alpine:3.20"
 
 tree
-printf 'a alpine:3.19 b alpine:3.24 c python:3.11-slim\n' >"$T/test/y_test.sh"
+printf 'a alpine:3.19 b alpine:3.25 c python:3.11-slim\n' >"$T/test/y_test.sh"
 run bash "$CHECK" "$PINS" "$T"
 check "two stale pins on one line" 1 "test/y_test.sh:1" "alpine:3.19" "python:3.11-slim" "2 stale"
 
