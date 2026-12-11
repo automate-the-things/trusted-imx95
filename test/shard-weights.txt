@@ -7,130 +7,129 @@
 #            (one test's path reads as a device command to another check)
 # A test missing here weighs the script's DEFAULT_WEIGHT and still runs.
 # Refresh the seconds from a CI run's per-test times when they drift.
-# Seconds measured 2026-12-10 from two CI pull request runs (the larger of the two
-# per test); the tests of one shard scaled down 2026-12-11 to its measured shard time.
-98 test/ahab_policy_test.sh spsdk
-204 test/code_review_vendor_test.sh
-170 test/ahab_accept_test.sh spsdk
-190 test/boot_image_test.sh spsdk
-157 test/boot_image_sign_test.sh spsdk
-324 test/no_lifecycle?close_test.sh
+# Seconds are the per-test times of one CI pull request run on 2026-12-11.
+101 test/ahab_policy_test.sh spsdk
+203 test/code_review_vendor_test.sh
+176 test/ahab_accept_test.sh spsdk
+236 test/boot_image_test.sh spsdk
+242 test/boot_image_sign_test.sh spsdk
+249 test/no_lifecycle?close_test.sh
 192 test/sm_build_test.sh
-191 test/code_review_workflow_test.sh
-32 test/xkms_board_tools_deploy_test.sh
-47 test/ahab_tamper_test.sh spsdk
-59 test/runner_labels_test.sh
-41 test/xkms_board_tools_burnin_test.sh
-35 test/xkms_board_tools_deploy_rollback_test.sh
-72 test/ahab_sign_test.sh spsdk
+294 test/code_review_workflow_test.sh
+42 test/xkms_board_tools_deploy_test.sh
+60 test/ahab_tamper_test.sh spsdk
+40 test/runner_labels_test.sh
+42 test/xkms_board_tools_burnin_test.sh
+36 test/xkms_board_tools_deploy_rollback_test.sh
+71 test/ahab_sign_test.sh spsdk
 38 test/platform_image_xkmsd_test.sh
-28 test/xkms_board_tools_suite_test.sh
-241 test/ahab_wic_place_test.sh spsdk
+24 test/xkms_board_tools_suite_test.sh
+229 test/ahab_wic_place_test.sh spsdk
 134 test/xkms_board_tools_build_test.sh
-35 test/sm_recipe_pins_check_test.sh
-24 test/xkms_board_tools_unseal_test.sh
-20 test/boot_container_fixtures_test.sh
-37 test/xkms_board_tools_deploy_probe_test.sh
+28 test/sm_recipe_pins_check_test.sh
+35 test/xkms_board_tools_unseal_test.sh
+25 test/boot_container_fixtures_test.sh
+41 test/xkms_board_tools_deploy_probe_test.sh
 12 test/platform_image_audit_test.sh
-16 test/platform_image_rootfs_audit_test.sh
+12 test/platform_image_rootfs_audit_test.sh
 17 test/tfa_posture_check_test.sh
-14 test/uboot_posture_check_test.sh
-20 test/xkmsd_build_check_test.sh
+15 test/uboot_posture_check_test.sh
+15 test/xkmsd_build_check_test.sh
 8 test/bsp_recipe_pins_check_test.sh
-9 test/ele_commit_scan_test.sh
+11 test/ele_commit_scan_test.sh
 7 test/ele_event_decode_test.sh
 11 test/ele_lib_pins_check_test.sh
-6 test/platform_image_recipe_check_test.sh
-8 test/sm_pd_map_test.sh
+8 test/platform_image_recipe_check_test.sh
+7 test/sm_pd_map_test.sh
 1 test/sm_scmi_check_test.sh
-41 test/ahab_hsm_test.sh spsdk
-3 test/ahab_rm_layout_test.sh
-18 test/board_rescue_test.sh
-4 test/check_script_tests_test.sh
-0 test/ci_gate_cancel_test.sh
-2 test/ci_helpers_test.sh
+31 test/ahab_hsm_test.sh spsdk
+4 test/ahab_rm_layout_test.sh
+24 test/board_rescue_test.sh
+5 test/check_script_tests_test.sh
+1 test/ci_gate_cancel_test.sh
+3 test/ci_helpers_test.sh
 1 test/ci_publish_test.sh
-46 test/ci_scripts_test.sh
+54 test/ci_scripts_test.sh
 2 test/ci_secure_world_select_test.sh
-0 test/ci_trigger_gate_name_test.sh
+1 test/ci_trigger_gate_name_test.sh
 3 test/ci_v181_test.sh
 2 test/ci_v185_test.sh
-2 test/cst_guard_test.sh
+1 test/cst_guard_test.sh
 16 test/deps_check_test.sh
 5 test/device_lifecycle_bundle_test.sh spsdk
 3 test/device_lifecycle_capture_check_test.sh
 2 test/device_lifecycle_collect_test.sh spsdk
-2 test/device_lifecycle_docs_test.sh
+4 test/device_lifecycle_docs_test.sh
 4 test/device_lifecycle_vectors_test.sh spsdk
-8 test/dma_posture_check_test.sh
+6 test/dma_posture_check_test.sh
 2 test/doc_hygiene_check_test.sh
 1 test/docs_constraint_trace_test.sh
-0 test/docs_owner_approval_test.sh
+1 test/docs_owner_approval_test.sh
 2 test/docs_owner_wording_test.sh
-0 test/docs_status_marks_test.sh
-5 test/dtb_secure_window_check_test.sh
+1 test/docs_status_marks_test.sh
+4 test/dtb_secure_window_check_test.sh
 1 test/ele_client_make_test.sh
-8 test/ele_client_test.sh
-3 test/ftpm_capture_check_test.sh
-0 test/go_tools_build_test.sh
-2 test/hdp_boundary_check_test.sh
+9 test/ele_client_test.sh
+2 test/ftpm_capture_check_test.sh
+1 test/go_tools_build_test.sh
+3 test/hdp_boundary_check_test.sh
 3 test/hold_test.sh
-16 test/hsd_a55_capture_check_test.sh
-8 test/hsd_a55_capture_test.sh
-3 test/hsd_a55_collect_test.sh
+24 test/hsd_a55_capture_check_test.sh
+7 test/hsd_a55_capture_test.sh
+2 test/hsd_a55_collect_test.sh
 5 test/hsd_a55_detect_test.sh
 2 test/hsd_a55_detector_test.sh
-3 test/hsd_a55_reader_test.sh
+4 test/hsd_a55_reader_test.sh
 1 test/hsd_a55_test.sh
 1 test/hsm_device_protocol_docs_test.sh
-0 test/hsm_docs_test.sh
+1 test/hsm_docs_test.sh
 1 test/hsm_self_defence_check_test.sh
-15 test/ima_capture_check_test.sh
+17 test/ima_capture_check_test.sh
 4 test/ima_capture_test.sh
-7 test/ima_log_check_test.sh
+5 test/ima_log_check_test.sh
 3 test/ima_policy_check_test.sh
-17 test/key_exchange_test.sh spsdk
-7 test/key_import_test.sh spsdk
+20 test/key_exchange_test.sh spsdk
+10 test/key_import_test.sh spsdk
 1 test/lint_coverage_test.sh
-0 test/lint_list_paths_test.sh
+1 test/lint_list_paths_test.sh
 2 test/okp_import_kat_test.sh spsdk
 2 test/okp_fixed_vectors_test.sh spsdk
-0 test/merge_queue_test.sh
+1 test/merge_queue_test.sh
 1 test/oem_key_provisioning_docs_test.sh
 1 test/okp_docs_test.sh
-24 test/okp_guard_coverage_test.sh
-4 test/okp_host_only_test.sh
-2 test/okp_policy_check_test.sh
+22 test/okp_guard_coverage_test.sh
+6 test/okp_host_only_test.sh
+3 test/okp_policy_check_test.sh
 3 test/okp_pre_close_test.sh
-4 test/okp_record_check_test.sh
+5 test/okp_record_check_test.sh
 1 test/okp_record_drift_test.sh
-0 test/okp_spsdk_lock_test.sh
-0 test/okp_station_preflight_test.sh
-40 test/pins_check_test.sh
-8 test/pins_drift_check_test.sh
+1 test/okp_spsdk_lock_test.sh
+1 test/okp_station_preflight_test.sh
+71 test/pins_check_test.sh
+12 test/pins_drift_check_test.sh
 4 test/pins_report_test.sh
 4 test/platform_image_bootlog_check_test.sh
-20 test/platform_image_build_test.sh
+25 test/platform_image_build_test.sh
 3 test/platform_image_case_switch_test.sh
-3 test/platform_image_secure_window_test.sh
+2 test/platform_image_secure_window_test.sh
 1 test/platform_image_collector_test.sh
-0 test/platform_image_docs_test.sh
-0 test/platform_image_ele_client_test.sh
-0 test/platform_image_enclave_access_test.sh
+1 test/platform_image_docs_test.sh
+1 test/platform_image_ele_client_test.sh
+1 test/platform_image_enclave_access_test.sh
 2 test/platform_image_ftpm_ek_test.sh
 1 test/platform_image_hsd_a55_test.sh
-0 test/platform_image_xkmsd_network_test.sh
-0 test/platform_image_ftpm_test.sh
-0 test/platform_image_hosttools_test.sh
-4 test/platform_image_dt_check_test.sh
-0 test/platform_image_kernel_config_test.sh
+1 test/platform_image_xkmsd_network_test.sh
+1 test/platform_image_ftpm_test.sh
+1 test/platform_image_hosttools_test.sh
+3 test/platform_image_dt_check_test.sh
+1 test/platform_image_kernel_config_test.sh
 36 test/platform_image_kernel_resolve_test.sh
-1 test/platform_image_kernel_test.sh
-0 test/platform_image_layer_check_test.sh
-0 test/platform_image_optee_flags_test.sh
+2 test/platform_image_kernel_test.sh
+1 test/platform_image_layer_check_test.sh
+1 test/platform_image_optee_flags_test.sh
 4 test/platform_image_parse_test.sh
 2 test/platform_image_ram_bundle_test.sh
-37 test/platform_image_repro_check_test.sh
+36 test/platform_image_repro_check_test.sh
 4 test/platform_image_repro_test.sh
 2 test/platform_image_sbom_check_test.sh
 7 test/platform_image_target_check_test.sh
@@ -138,37 +137,37 @@
 7 test/platform_image_verify_test.sh
 2 test/platform_image_wic_layout_test.sh
 2 test/platform_image_write_sd_test.sh
-4 test/platform_image_xkmsd_netface_test.sh
-2 test/platform_image_xkmsd_target_check_test.sh
-0 test/references_check_test.sh
-0 test/roadmap_rows_test.sh
-9 test/runner_select_test.sh
+5 test/platform_image_xkmsd_netface_test.sh
+3 test/platform_image_xkmsd_target_check_test.sh
+1 test/references_check_test.sh
+1 test/roadmap_rows_test.sh
+14 test/runner_select_test.sh
 1 test/secure_key_handling_docs_test.sh
-2 test/secure_world_bootlog_test.sh
-8 test/secure_world_board_check_test.sh
-33 test/secure_world_build_test.sh
-0 test/secure_world_docs_test.sh
+3 test/secure_world_bootlog_test.sh
+9 test/secure_world_board_check_test.sh
+40 test/secure_world_build_test.sh
+1 test/secure_world_docs_test.sh
 3 test/skh_capture_check_test.sh
 1 test/skh_policy_check_test.sh
-0 test/sm_cites_test.sh
+1 test/sm_cites_test.sh
 3 test/sm_fault_posture_check_test.sh
 3 test/sm_monitor_check_test.sh
-0 test/spec_roadmap_check_test.sh
-0 test/spsdk_venv_check_test.sh
-35 test/srk_hash_check_test.sh spsdk
-41 test/srk_denylist_test.sh spsdk
+1 test/spec_roadmap_check_test.sh
+1 test/spsdk_venv_check_test.sh
+41 test/srk_hash_check_test.sh spsdk
+39 test/srk_denylist_test.sh spsdk
 2 test/tamper_event_vectors_check_test.sh
-0 test/toolchain_image_test.sh
-6 test/xkms_burnin_ctl_test.sh
-103 test/xkms_burnin_netface_test.sh
-17 test/xkms_burnin_record_test.sh
+1 test/toolchain_image_test.sh
+9 test/xkms_burnin_ctl_test.sh
+99 test/xkms_burnin_netface_test.sh
+24 test/xkms_burnin_record_test.sh
 51 test/xkms_burnin_tls_test.sh
-5 test/xkms_upgrade_test.sh
+6 test/xkms_upgrade_test.sh
 2 test/optee_cve_check_test.sh
-29 test/xkms_board_scope_test.sh
-0 test/ftpm_nv_select_test.sh
-0 test/nxpele_ro_test.sh
+19 test/xkms_board_scope_test.sh
+1 test/ftpm_nv_select_test.sh
+1 test/nxpele_ro_test.sh
 1 test/devcontainer_apt_proxy_test.sh
-0 test/image_proxy_leak_check_test.sh
-10 test/key_chain_test.sh spsdk
-0 test/ci_v184_test.sh
+1 test/image_proxy_leak_check_test.sh
+11 test/key_chain_test.sh spsdk
+1 test/ci_v184_test.sh
