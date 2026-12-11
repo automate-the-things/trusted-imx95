@@ -5932,6 +5932,11 @@ jobs:
           if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
             bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
           fi
+          # trusted-imx95: a trusted run (merge_group) records the toolchain
+          # image's ID first: the verified pull's (tcache), else a rebuild, as
+          # every toolchain job; toolchain-ref below reads it. A pull request
+          # builds nothing when the daemon holds the tag.
+          make docker-build-toolchain ${bp:+"$bp"} MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
           # v1.85.2: the integration image alone (devcontainer.md §6).
           make docker-build-it ${bp:+"$bp"} MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env" IT_IMAGE="$IT_IMAGE"
           rm -f "$RUNNER_TEMP/gomodauth.env"

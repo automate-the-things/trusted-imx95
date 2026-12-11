@@ -636,6 +636,51 @@ def components_case():
     check(o["components"] == ",all,", "P1 CI_AFFECTED_ALL_PATTERN selects everything")
 
 
+def integration_image_toolchain_id_case():
+    """merge_group: the integration-image job records the toolchain image ID
+    (make docker-build-toolchain) before `make -s toolchain-ref` reads it.
+
+    T1 is the step's order; T2 runs the Makefile as a trusted run with a
+    docker stand-in that holds the verified pull: toolchain-ref fails with no
+    recorded ID (the merge_group failure) and prints the verified ID once
+    docker-build-toolchain has recorded it."""
+    script = step_run("integration-image", "Build the integration image once")
+    i_tc = script.find("make docker-build-toolchain ")
+    i_it = script.find("make docker-build-it ")
+    i_ref = script.find("make -s toolchain-ref")
+    check(-1 < i_tc < i_it < i_ref,
+          "T1 integration-image records the toolchain ID (docker-build-toolchain) before docker-build-it and toolchain-ref")
+    root = os.path.dirname(TOP)
+    vid = "sha256:" + "ab" * 32
+    d = tempfile.mkdtemp()
+    try:
+        bindir = os.path.join(d, "bin")
+        os.mkdir(bindir)
+        p = os.path.join(bindir, "docker")
+        with open(p, "w") as fh:
+            fh.write("#!/bin/sh\n"
+                     "[ \"$1 $2\" = \"image inspect\" ] && { echo \"$TOOLCHAIN_VERIFIED_ID\"; exit 0; }\n"
+                     "echo \"docker stand-in: unexpected $*\" >&2; exit 9\n")
+        os.chmod(p, 0o755)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("TOOLCHAIN_ID_FILE", "TOOLCHAIN_VERIFIED_ID", "MAKEFLAGS", "MAKELEVEL")}
+        env.update(PATH=bindir + os.pathsep + env.get("PATH", ""), GITHUB_EVENT_NAME="merge_group",
+                   RUNNER_TEMP=d, TOOLCHAIN_VERIFIED_ID=vid)
+
+        def mk(*a):
+            return subprocess.run(["make", "-s", "-C", root, *a], env=env, capture_output=True, text=True)
+        r = mk("toolchain-ref")
+        check(r.returncode != 0 and "holds no image ID" in r.stderr,
+              f"T2a merge_group toolchain-ref with no recorded ID fails: {r.stderr.strip()[-80:]}")
+        r = mk("docker-build-toolchain")
+        check(r.returncode == 0, f"T2b merge_group docker-build-toolchain records the verified pull: {r.stderr.strip()[-80:]}")
+        r = mk("toolchain-ref")
+        check(r.returncode == 0 and r.stdout.strip() == vid,
+              f"T2c merge_group toolchain-ref then prints the verified ID: {r.stdout.strip()[-80:]}")
+    finally:
+        shutil.rmtree(d)
+
+
 def free_disk_case():
     """F1: ci-free-disk.sh deletes only on a short hosted runner, in the
     background, and wait returns once it is done."""
@@ -668,6 +713,7 @@ try:
     free_disk_case()
     sweep_case()
     components_case()
+    integration_image_toolchain_id_case()
     wiring()
 except ImportError:
     failures.append("wiring: PyYAML missing")
