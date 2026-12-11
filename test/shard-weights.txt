@@ -58,6 +58,7 @@
 1 test/ci_trigger_gate_name_test.sh
 3 test/ci_v181_test.sh
 2 test/ci_v185_test.sh
+13 test/ci_v186_test.sh
 1 test/cst_guard_test.sh
 16 test/deps_check_test.sh
 5 test/device_lifecycle_bundle_test.sh spsdk
