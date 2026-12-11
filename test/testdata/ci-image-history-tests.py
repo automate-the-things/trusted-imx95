@@ -54,7 +54,7 @@ def check(cond, msg):
         failures.append(msg)
 
 
-def run(files, *images):
+def run(files, *images, env_extra=None):
     with tempfile.TemporaryDirectory() as stub:
         path = os.path.join(stub, "docker")
         with open(path, "w") as f:
@@ -63,7 +63,7 @@ def run(files, *images):
         for name, body in files.items():
             with open(os.path.join(stub, name), "w") as f:
                 f.write(body + "\n")
-        env = {"PATH": stub + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"), "STUB_DIR": stub}
+        env = {"PATH": stub + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"), "STUB_DIR": stub, **(env_extra or {})}
         out = subprocess.run(["bash", SCRIPT, *images], env=env, capture_output=True, text=True)
         return out.returncode, out.stdout + out.stderr
 
@@ -111,8 +111,11 @@ def steps_of(text):
 
 
 def is_build(run):
-    # v1.85.0: `ci-image-cache.sh save` hands a built image over; it builds nothing.
-    return "docker-build" in run or ("ci-image-cache.sh" in run and "ci-image-cache.sh save" not in run)
+    # v1.85.0: `ci-image-cache.sh save` hands a built image over; v1.85.2:
+    # `ci-image-cache.sh hash` prints the content hash. Neither builds.
+    for verb in ("save", "hash"):
+        run = run.replace("ci-image-cache.sh " + verb, "")
+    return "docker-build" in run or "ci-image-cache.sh" in run
 
 
 def is_use(run):
@@ -137,8 +140,9 @@ def wiring_problems(text):
         first_use = min((i for i, (_, r) in enumerate(steps) if is_use(r) and not is_build(r)), default=len(steps))
         if not last_build < c < first_use:
             probs.append(f"{job}: the image check is not after the last build and before the first use")
-        if POOL_ONLY not in cond:
-            probs.append(f"{job}: the image check runs under {cond!r}, not on pool runners alone")
+        # v1.85.3: on every runner kind, GitHub-hosted included.
+        if POOL_ONLY in cond:
+            probs.append(f"{job}: the image check runs under {cond!r}, on pool runners alone")
         for img in images:
             if f'"{img}"' not in run:
                 probs.append(f"{job}: the image check does not read {img}")
@@ -345,6 +349,40 @@ def publish_cases():
           "the forge publish does not run history, trivy, the crane upload, then the digest promotion in order")
 
 
+# ---- ci-image-history v2 (ci-template v1.85.3) -------------------------------
+# A runner-provided internal host NAME (the values ci-mask-lan.sh masks) and a
+# credential's shape fail too, naming the class, never the value.
+RUNNER_ENV = {"DEVCACHE_GOPROXY": "http://athens-cache:3000", "DEVCACHE_APT_PROXY": "http://apt.example.internal:3142",
+              "GOPROXY": "http://athens-cache:3000|https://proxy.golang.org"}
+SECRETS = ["athens-cache", "apt.example.internal", "ghp_", "s3cr3tpass", "AKIA"]
+
+
+def v2_cases():
+    rc, out = run(image(CLEAN_HISTORY + "\nRUN /bin/sh -c GOPROXY=https://proxy.golang.org go mod download", CLEAN_CONFIG), "a:1",
+                  env_extra=RUNNER_ENV)
+    check(rc == 0, f"v2: a clean image with the public proxy fails on a pool runner's environment ({rc}): {out}")
+    for name, history, config, want in [
+        ("a single-label cache host in a build argument", "RUN |1 GO_BUILD_PROXY=http://athens-cache:3000 /bin/sh -c go mod download",
+         CLEAN_CONFIG, "history entry 1 carries a runner-provided address"),
+        ("an internal-suffix apt proxy", CLEAN_HISTORY + "\nRUN |1 APT_PROXY=http://apt.example.internal:3142 /bin/sh -c apt-get update",
+         CLEAN_CONFIG, "history entry 5 carries a runner-provided address"),
+        ("a cache host in the config env", CLEAN_HISTORY, '{"Env":["GOPROXY=http://ATHENS-CACHE:3000"]}',
+         "config (env, labels, command) carries a runner-provided address"),
+        ("a GitHub token", "RUN |1 TOKEN=ghp_" + "a1" * 18 + " /bin/sh -c x", CLEAN_CONFIG, "history entry 1 carries a credential"),
+        ("a URL with a password", CLEAN_HISTORY, '{"Env":["SRC=https://bot:s3cr3tpass@git.example.com/x"]}',
+         "config (env, labels, command) carries a credential"),
+        ("an AWS access key id", "ENV K=AKIA" + "ABCDEFGHIJKLMNOP", CLEAN_CONFIG, "history entry 1 carries a credential"),
+    ]:
+        rc, out = run(image(history, config), "a:1", env_extra=RUNNER_ENV)
+        check(rc != 0, f"v2 {name}: the image passes: {out}")
+        check(want in out, f"v2 {name}: the failure does not say {want!r}: {out}")
+        for secret in SECRETS:
+            check(secret.lower() not in out.lower(), f"v2 {name}: the failure prints {secret!r}: {out}")
+    # On a GitHub-hosted runner the variables are unset: the host name alone is no finding.
+    rc, out = run(image("RUN /bin/sh -c echo athens-cache", CLEAN_CONFIG), "a:1")
+    check(rc == 0, f"v2: with no runner-provided value a word is not a finding ({rc}): {out}")
+
+
 def main():
     if not os.path.exists(SCRIPT):
         print("FAIL: no ci-image-history.sh beside the template")
@@ -372,6 +410,7 @@ def main():
     check(rc != 0 and "missing:1" in out, f"an image docker cannot read passes ({rc}): {out}")
     rc, out = run(image(CLEAN_HISTORY, CLEAN_CONFIG))
     check(rc != 0 and "usage" in out, f"no image passes ({rc}): {out}")
+    v2_cases()
     wiring_cases()
     publish_cases()
     for f in failures:
