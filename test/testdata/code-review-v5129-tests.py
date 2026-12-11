@@ -356,6 +356,9 @@ def main():
     # required check for an absent runner last.
     if re.search(r"^# code-review-template: v5\.(19|[2-9]\d)\.\d+\b", src, re.M) is not None:
         known = known[:2] + ["runner"] + known[2:] + ["norunner"]
+    # v5.20.3: the API-only status job of the codex review, before the queue job.
+    if re.search(r"^# code-review-template: v5\.(20\.([3-9]|\d\d)|2[1-9]\.\d+|[3-9]\d\.\d+)\b", src, re.M) is not None:
+        known.insert(known.index("queue"), "review-status")
     check(ids == known, f"S1 the jobs are the known ({ids})")
     # v5.12.11 (ruling 1079): scope runs on every non-draft event the gate
     # runs on; its shared-condition check is superseded by

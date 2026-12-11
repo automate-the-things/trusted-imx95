@@ -53,6 +53,7 @@ IMA_READ_POLICY=y
 IMA_WRITE_POLICY=n
 IMA_APPRAISE=n
 IMA_ARCH_POLICY=n
+IMA_KEXEC=n
 EVM=n
 # xkmsd node (issue #24), set by xkmsd-node.cfg.
 # The enclave driver that registers hsm0_ch0 and the drivers of the two 1 GbE
