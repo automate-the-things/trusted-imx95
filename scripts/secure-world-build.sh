@@ -211,6 +211,44 @@ done <"$container" 2>/dev/null || die "$container: cannot read the boot containe
 { [ "$((tee_load))" -eq "$bl32_base" ] && [ "$((tee_entry))" -eq "$bl32_base" ]; } ||
 	die "$lock: BL32_BASE ${pin[BL32_BASE]} differs from the boot container's tee.bin (load_address $tee_load, entry_point $tee_entry in ${container#"$root"/}): BL31 would enter an address where OP-TEE was not loaded"
 
+# BL31_BASE must be where the boot container loads and enters bl31.bin (#377
+# slice 3). The container takes one of two forms for it:
+#   - the SPSDK shorthand "- atf: bl31.bin", which carries no address: SPSDK
+#     3.14.1 (the pinned SPSDK, test/boot_image_test.sh asserts the parsed
+#     address) places it at its atf default, spsdk_atf_default below. That is
+#     SPSDK's value, not a window value: the lock's BL31_BASE is compared with
+#     it, so a lock that moves BL31 is refused until the container names the
+#     address itself;
+#   - an explicit "- image_path: bl31.bin" entry whose load_address and
+#     entry_point both equal BL31_BASE.
+# Any other atf or bl31.bin form, none, or more than one, is refused (fail
+# closed): the script cannot know where SPSDK would put it.
+spsdk_atf_default=0x8A200000
+atf_load='' atf_entry='' atf_n=0 in_atf=0 atf_odd=''
+while IFS= read -r line || [ -n "$line" ]; do
+	if [[ "$line" =~ ^[[:space:]]*-[[:space:]]+atf:[[:space:]]*[\'\"]?bl31\.bin[\'\"]?[[:space:]]*$ ]]; then
+		atf_n=$((atf_n + 1)) in_atf=0
+		atf_load=$spsdk_atf_default atf_entry=$spsdk_atf_default
+	elif [[ "$line" =~ ^[[:space:]]*-[[:space:]]+image_path:[[:space:]]*[\'\"]?bl31\.bin[\'\"]?[[:space:]]*$ ]]; then
+		atf_n=$((atf_n + 1)) in_atf=1
+	elif [[ "$line" =~ ^[[:space:]]*-?[[:space:]]*atf: || "$line" =~ ^[^#]*bl31\.bin ]]; then
+		# Recorded, not died on: the loop's stderr goes to /dev/null.
+		[ -n "$atf_odd" ] || atf_odd=$line
+	elif [[ "$line" =~ ^[[:space:]]*-[[:space:]] ]]; then
+		in_atf=0
+	elif [ "$in_atf" = 1 ] && [[ "$line" =~ ^[[:space:]]*load_address:[[:space:]]*[\'\"]?(0x[0-9A-Fa-f]{1,16})[\'\"]?[[:space:]]*$ ]]; then
+		atf_load=${BASH_REMATCH[1]}
+	elif [ "$in_atf" = 1 ] && [[ "$line" =~ ^[[:space:]]*entry_point:[[:space:]]*[\'\"]?(0x[0-9A-Fa-f]{1,16})[\'\"]?[[:space:]]*$ ]]; then
+		atf_entry=${BASH_REMATCH[1]}
+	fi
+done <"$container" 2>/dev/null || die "$container: cannot read the boot container description"
+[ -z "$atf_odd" ] ||
+	die "$container: an atf or bl31.bin entry in a form this script does not read ($atf_odd): want '- atf: bl31.bin' or '- image_path: bl31.bin' with load_address and entry_point"
+[ "$atf_n" -eq 1 ] || die "$container: $atf_n atf (bl31.bin) entries, want one"
+{ [ -n "$atf_load" ] && [ -n "$atf_entry" ]; } || die "$container: the bl31.bin entry has no load_address or entry_point"
+{ [ "$((atf_load))" -eq "$bl31_base" ] && [ "$((atf_entry))" -eq "$bl31_base" ]; } ||
+	die "$lock: BL31_BASE ${pin[BL31_BASE]} differs from the boot container's bl31.bin (load_address $atf_load, entry_point $atf_entry in ${container#"$root"/}): the boot ROM chain would enter an address where BL31 was not loaded"
+
 # By the owner's decision, BL31 is NXP's imx-atf at the BSP release's tag (TFA_TAG = LF_RELEASE), the
 # only BL31 source; OP-TEE OS is NXP's BSP OP-TEE. The lock may name nothing
 # else. The build fetches the tag and requires it to peel to TFA_COMMIT.
@@ -303,7 +341,7 @@ for hv in HARDENING CONF_REQUIRED; do
 		die "$nv_inc: no TRUSTED_IMX95_OPTEE_$hv line, the production OP-TEE set (#306)"
 	[[ "$hs" =~ ^[A-Z0-9_]+=[a-z0-9]+(\ [A-Z0-9_]+=[a-z0-9]+)*$ ]] ||
 		die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv is not NAME=value words: $hs"
-	hfloor="CFG_ENABLE_EMBEDDED_TESTS=n"
+	hfloor="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"
 	if [ "$hv" = HARDENING ]; then
 		read -ra optee_hardening <<<"$hs"
 	else
@@ -320,6 +358,31 @@ for hv in HARDENING CONF_REQUIRED; do
 			die "$nv_inc: TRUSTED_IMX95_OPTEE_$hv must carry $hw, a production OP-TEE (#306): $hs"
 	done
 done
+
+# --- The TF-A release set --------------------------------------------------------
+# One set for both builds (#377): TRUSTED_IMX95_TFA_RELEASE of imx-atf-flags.inc,
+# which the image's imx-atf bbappend requires as well, goes on the BL31 make
+# line. A missing inc, a repeated name (make keeps the last word, so the set
+# would not say what is built), a set without DEBUG=0 (bl31.bin is published
+# from release/) or one naming what the lock or this script sets stops here.
+tfa_inc=$root/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
+[ -f "$tfa_inc" ] || die "$tfa_inc: no such file; it holds the TF-A release set (#377)"
+tfa_set=$(nv_value "$tfa_inc" TRUSTED_IMX95_TFA_RELEASE) ||
+	die "$tfa_inc: no TRUSTED_IMX95_TFA_RELEASE line, the TF-A release set (#377)"
+[[ "$tfa_set" =~ ^[A-Z0-9_]+=[A-Za-z0-9]+(\ [A-Z0-9_]+=[A-Za-z0-9]+)*$ ]] ||
+	die "$tfa_inc: TRUSTED_IMX95_TFA_RELEASE is not NAME=value words: $tfa_set"
+read -ra tfa_release <<<"$tfa_set"
+declare -A tfa_seen=()
+for tw in "${tfa_release[@]}"; do
+	tn=${tw%%=*}
+	[ -z "${tfa_seen[$tn]+set}" ] || die "$tfa_inc: TRUSTED_IMX95_TFA_RELEASE sets $tn twice: $tfa_set"
+	tfa_seen[$tn]=1
+	case "$tn" in PLAT | SPD | BL32_BASE | BL32_SIZE | CROSS_COMPILE | BUILD_BASE)
+		die "$tfa_inc: TRUSTED_IMX95_TFA_RELEASE must not carry $tn, the lock or this script sets it: $tfa_set" ;;
+	esac
+done
+[ "$(nv_last DEBUG "$tfa_set")" = DEBUG=0 ] ||
+	die "$tfa_inc: TRUSTED_IMX95_TFA_RELEASE must carry DEBUG=0, a release BL31: $tfa_set"
 
 if [ "$check_only" = 1 ]; then
 	echo "secure-world-build: $lock OK (${pin[LF_RELEASE]}, TF-A ${pin[TFA_TAG]} ${pin[TFA_COMMIT]:0:12}, OP-TEE ${pin[OPTEE_COMMIT]:0:12}, fTPM ${pin[FTPM_COMMIT]:0:12}, toolchain ${pin[TOOLCHAIN_VERSION]})"
@@ -489,6 +552,26 @@ step src-optee fetch_src optee "${pin[OPTEE_REPO]}" "${pin[OPTEE_COMMIT]}"
 step src-ftpm fetch_src ftpm "${pin[FTPM_REPO]}" "${pin[FTPM_COMMIT]}"
 step src-mstpm fetch_src mstpm "${pin[MSTPM_REPO]}" "${pin[MSTPM_COMMIT]}"
 
+# The OP-TEE advisory check (docs/secure-world/optee-cves.md): before OP-TEE is
+# built, optee-cve-check.py reads the fetched tree against the CVE table. An
+# open or unread CVE is reported, not a stop (the open finding of
+# docs/secure-world/architecture.md); a check that cannot run, or prints no
+# summary, stops the build before anything is published. build-info.txt
+# records the counts and the table's SHA-256.
+cve_table=$root/secure-world/optee-cves.txt
+optee_cves=$(python3 -I "$root/scripts/optee-cve-check.py" --tree "$work/src/optee" --table "$cve_table") || {
+	printf '%s\n' "$optee_cves" >&2
+	die "OP-TEE advisory check: optee-cve-check.py could not judge $work/src/optee against $cve_table; nothing published"
+}
+printf '%s\n' "$optee_cves"
+optee_cves_line=
+while IFS= read -r cl; do
+	[[ "$cl" != "SUMMARY optee-cves: "* ]] || optee_cves_line=${cl#SUMMARY }
+done <<<"$optee_cves"
+[ -n "$optee_cves_line" ] || die "OP-TEE advisory check: optee-cve-check.py printed no SUMMARY optee-cves: line; nothing published"
+optee_cves_line="$optee_cves_line table-sha256=$(sha256sum "$cve_table" | cut -d' ' -f1)"
+echo "secure-world-build: OP-TEE advisories: ${optee_cves_line#optee-cves: }"
+
 # --- The build ---------------------------------------------------------------
 
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$work/src/optee" log -1 --format=%ct)}
@@ -515,8 +598,33 @@ vmake() {
 
 # TF-A BL31, release build, with the OP-TEE dispatcher (SPD=opteed), as the
 # NXP imx-atf platform imx95 (plat/imx/imx9/imx95) builds it with OP-TEE.
-step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" \
-	PLAT="${pin[TFA_PLAT]}" SPD=opteed BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" bl31
+# One argument list for the BL31 make line and its posture gate below, so the
+# gate judges exactly the line that builds bl31.bin.
+bl31_args=(BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cross" PLAT="${pin[TFA_PLAT]}" SPD=opteed
+	BL32_BASE="${pin[BL32_BASE]}" BL32_SIZE="${pin[BL32_SIZE]}" "${tfa_release[@]}" bl31)
+step bl31 vmake -C "$src/tfa" -j"$jobs" "${bl31_args[@]}"
+
+# The BL31 posture gate (#377 slice 2): make's own database of the BL31 make
+# line above (bl31_args, -p -n in place of -j), judged by
+# tfa-posture-check.py --make-db against the release settings of
+# docs/secure-world/tfa-posture.md. ENABLE_STACK_PROTECTOR is the one setting
+# accepted as open, by name (the platform has no canary source yet); any other
+# setting not met stops the build before anything is published.
+tfa_make_db() {
+	vmake -C "$src/tfa" -p -n "${bl31_args[@]}"
+}
+step bl31-db tfa_make_db
+tfa_posture=$(python3 -I "$root/scripts/tfa-posture-check.py" --make-db "$logs/bl31-db.log" \
+	--open ENABLE_STACK_PROTECTOR) || {
+	printf '%s\n' "$tfa_posture" >&2
+	die "BL31 posture: make's database of the BL31 make line ($logs/bl31-db.log) does not meet the release settings of docs/secure-world/tfa-posture.md; nothing published"
+}
+tfa_posture_line=
+while IFS= read -r tl; do
+	[[ "$tl" != "tfa-posture: "* ]] || tfa_posture_line=$tl
+done <<<"$tfa_posture"
+[ -n "$tfa_posture_line" ] || die "tfa-posture-check.py printed no tfa-posture: line; nothing published"
+echo "secure-world-build: BL31 posture OK: ${tfa_posture_line#tfa-posture: }"
 
 # OP-TEE's flags: the release recipe's log levels, the secure storage of the
 # TRUSTED_IMX95_FTPM_NV selection (above), the PKCS#11 TA, and both TAs early. Both
@@ -534,7 +642,9 @@ step bl31 vmake -C "$src/tfa" -j"$jobs" BUILD_BASE="$bld/tfa" CROSS_COMPILE="$cr
 # selection's (above; n for rpmb, y for reefs, whose REE FS needs it) and
 # CFG_ENABLE_EMBEDDED_TESTS=n (plat-imx/conf.mk:744 sets it y; it
 # turns on the core's internal test PTAs and the TA bget test,
-# mk/config.mk:589,595). CFG_WITH_SOFTWARE_PRNG=y is the ELE driver's default
+# mk/config.mk:589,595) and CFG_TA_MBEDTLS_SELF_TEST=n (#315; its default y
+# in mk/config.mk compiles mbedTLS's self-test functions into the TA library,
+# and CFG_ENABLE_EMBEDDED_TESTS does not turn it off). CFG_WITH_SOFTWARE_PRNG=y is the ELE driver's default
 # (core/drivers/crypto/ele/crypto.mk:26), stated: its seed comes from the ELE
 # TRNG. The ELE runtime RNG (=n) does not link with CFG_INSECURE=n at this pin
 # and NXP warns it clashes with the Linux ELE driver (docs/secure-world/build.md).
@@ -560,7 +670,8 @@ step optee vmake -C "$src/optee" -j"$jobs" O="$bld/optee" "${optee_flags[@]}" \
 	CFG_IN_TREE_EARLY_TAS="pkcs11/$pkcs11_uuid" all
 
 # The production gate (#306): the conf.mk OP-TEE generated, after its platform
-# and upstream defaults, must show no test code built in and the NV
+# and upstream defaults, must show no test code built in (the mbedTLS
+# self-test included, #315) and the NV
 # selection's storage set (its CFG_INSECURE included), for the dev kit the TAs
 # build against and for tee.bin. A pin or platform that forces another value
 # stops the build here.
@@ -585,10 +696,95 @@ optee_conf_check() {
 		[ "$name=$v" = "$want" ] ||
 			die "${conf#"$bld"/}: $name=${v:-<unset>}, the $nv NV storage needs $want; nothing published"
 	done
+	# OP-TEE's effective window (#377 slice 3): the TZDRAM the generated
+	# conf.mk gives, after every platform default, must be the lock's BL32
+	# window, compared as numbers (conf.mk may write hex or decimal).
+	local key num lockv
+	for key in CFG_TZDRAM_START:BL32_BASE CFG_TZDRAM_SIZE:BL32_SIZE; do
+		name=${key%%:*} lockv=${pin[${key#*:}]}
+		v=$(conf_value "$conf" "$name")
+		num=$(conf_num "$v") ||
+			die "${conf#"$bld"/}: $name=${v:-<unset>} is not a number; nothing published"
+		[ "$num" -eq "$((lockv))" ] ||
+			die "${conf#"$bld"/}: $name=$v differs from the lock's ${key#*:} $lockv; nothing published"
+	done
+}
+# conf_value <conf.mk> <NAME>: the value of NAME (the last assignment wins), or
+# nothing.
+conf_value() {
+	local l v=
+	while IFS= read -r l || [ -n "$l" ]; do
+		[[ "$l" == "$2="* ]] && v=${l#*=}
+	done <"$1"
+	printf '%s\n' "$v"
+}
+# conf_num <value>: a conf.mk number (0x hex or decimal) printed in decimal;
+# fails on anything else.
+conf_num() {
+	if [[ "$1" =~ ^0[xX][0-9A-Fa-f]{1,16}$ ]]; then
+		echo $(($1))
+	elif [[ "$1" =~ ^[0-9]{1,19}$ ]]; then
+		echo $((10#$1))
+	else
+		return 1
+	fi
 }
 optee_conf_check "$bld/optee-devkit"
 optee_conf_check "$bld/optee"
 echo "secure-world-build: optee conf.mk: ${optee_conf_required[*]} ${optee_nv_conf[*]}"
+
+# The board tee.bin was built for (#377 slice 3): the DDR size, the console
+# UART base and the non-secure shared memory, as tee.bin's generated conf.mk
+# gives them. CFG_SHMEM_START is a sum there ("(A + B)"), worked out here; a
+# CFG_UART_BASE that names a register (UART1_BASE) is read from the flavour's
+# register header in the fetched tree. A value in any other form is written
+# as unread. build.md compares the line with the board's device tree; nothing
+# gates on it.
+optee_reg_header=core/arch/arm/plat-imx/registers/imx95.h
+# conf_expr <value>: a conf.mk number, or a sum of two in parentheses, printed
+# as 0x%08X; fails on anything else.
+conf_expr() {
+	local v=${1//[[:space:]]/} a b
+	if [[ "$v" =~ ^\(([^+()]+)\+([^+()]+)\)$ ]]; then
+		b=${BASH_REMATCH[2]}
+		a=$(conf_num "${BASH_REMATCH[1]}") && b=$(conf_num "$b") || return 1
+	else
+		a=$(conf_num "$v") || return 1
+		b=0
+	fi
+	[ "$a" -ge 0 ] && [ "$b" -ge 0 ] && [ $((a + b)) -ge 0 ] || return 1
+	printf '0x%08X\n' $((a + b))
+}
+# header_define <header> <NAME>: the number `#define NAME <number>` gives in
+# header (the last wins); fails when there is none.
+header_define() {
+	local l v=
+	[[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -f "$1" ] || return 1
+	while IFS= read -r l || [ -n "$l" ]; do
+		[[ "$l" =~ ^#[[:space:]]*define[[:space:]]+$2[[:space:]]+([^[:space:]]+)[[:space:]]*$ ]] && v=${BASH_REMATCH[1]}
+	done <"$1"
+	conf_expr "$v"
+}
+optee_board() {
+	local conf=$bld/optee/conf.mk ddr uart uname shm start size
+	ddr=$(conf_expr "$(conf_value "$conf" CFG_DDR_SIZE)") || ddr=unread
+	uname=$(conf_value "$conf" CFG_UART_BASE)
+	if uart=$(conf_expr "$uname"); then
+		uname="conf.mk"
+	elif uart=$(header_define "$src/optee/$optee_reg_header" "$uname"); then
+		uname="$uname in $optee_reg_header"
+	else
+		uart=unread uname="${uname:-<unset>}"
+	fi
+	if start=$(conf_expr "$(conf_value "$conf" CFG_SHMEM_START)") &&
+		size=$(conf_expr "$(conf_value "$conf" CFG_SHMEM_SIZE)") && [ $((size)) -gt 0 ]; then
+		shm=$(printf '0x%08X-0x%08X' $((start)) $((start + size - 1)))
+	else
+		shm=unread
+	fi
+	echo "optee-board: PLATFORM=${pin[OPTEE_PLATFORM]} ddr-size=$ddr console-uart=$uart nsec-shm=$shm (console-uart from $uname)"
+}
+optee_board_line=$(optee_board)
 
 # --- The artefacts -----------------------------------------------------------
 
@@ -608,13 +804,16 @@ cp "$stage/bl31.bin" "$stage/tee.bin" "$stage/SHA256SUMS" "$out/"
 {
 	echo "lock: $(sha256sum "$lock" | cut -d' ' -f1)"
 	echo "release: ${pin[LF_RELEASE]} (provisional, #14 Q2)"
-	echo "tfa: ${pin[TFA_COMMIT]} tag ${pin[TFA_TAG]} PLAT=${pin[TFA_PLAT]} SPD=opteed BL32_BASE=${pin[BL32_BASE]} BL32_SIZE=${pin[BL32_SIZE]}"
+	echo "tfa: ${pin[TFA_COMMIT]} tag ${pin[TFA_TAG]} PLAT=${pin[TFA_PLAT]} SPD=opteed BL32_BASE=${pin[BL32_BASE]} BL32_SIZE=${pin[BL32_SIZE]} release: ${tfa_release[*]}"
+	echo "$tfa_posture_line"
 	echo "optee: ${pin[OPTEE_COMMIT]} ${optee_flags[*]//CROSS_COMPILE*=*/} CFG_EARLY_TA=y early TAs $ftpm_uuid (fTPM) $pkcs11_uuid (PKCS#11)"
 	echo "ftpm: ${pin[FTPM_COMMIT]} ms-tpm-20-ref ${pin[MSTPM_COMMIT]} storage $nv_sid"
 	echo "ftpm-nv: $nv (TRUSTED_IMX95_FTPM_NV; ${nv_flags[*]})"
 	echo "toolchain: $("${cross}gcc" --version | head -n 1)"
 	echo "ta-signing: upstream OP-TEE default test key (keys/default_ta.pem in the fetched optee_os); REE FS TAs are rejected (CFG_REE_FS_TA=n)"
 	echo "optee-hardening: ${optee_hardening[*]} (ELE-seeded)"
+	echo "$optee_board_line"
+	echo "$optee_cves_line"
 	echo "vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 	echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 } >"$out/build-info.txt"

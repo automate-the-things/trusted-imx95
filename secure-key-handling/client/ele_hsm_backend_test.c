@@ -622,6 +622,177 @@ static void read_form_only(void)
 				}
 }
 
+/* Device attestation: the session only (no key store, no credential), in one
+ * child; the signed information and the 96-byte signature reach the parent;
+ * any other length, an error or a bad challenge fails closed. */
+static void attest(void)
+{
+	static const char *const seq_att[] = { "open_session", "dev_attest", "close_session" };
+	static const size_t lens[] = { ELE_ATTEST_CHALLENGE_V1, ELE_ATTEST_CHALLENGE_V2 };
+	struct ele_attest_resp r;
+	uint8_t ch[ELE_ATTEST_CHALLENGE_V2 + 1];
+	size_t k, i;
+
+	for (i = 0; i < sizeof(ch); i++)
+		ch[i] = (uint8_t)(0x40 + i);
+
+	for (k = 0; k < sizeof(lens) / sizeof(lens[0]); k++) {
+		size_t len = lens[k];
+		int same = 1;
+
+		reset();
+		memset(&r, 0xaa, sizeof(r));
+		CHECK(ele_hsm_attest(ch, len, &r) == 0, "attest succeeds");
+		CHECK(r.info_len == 272 && r.sig_len == ELE_ATTEST_SIG_LEN, "attest reports 272 info bytes and 96 signature bytes");
+		for (i = 0; i + len < r.info_len; i++)
+			if (r.info[i] != (uint8_t)(5 * i + 2))
+				same = 0;
+		CHECK(same && memcmp(r.info + r.info_len - len, ch, len) == 0,
+		      "the fake's information bytes and the challenge reach the parent unchanged");
+		same = 1;
+		for (i = 0; i < ELE_ATTEST_SIG_LEN; i++)
+			if (r.sig[i] != (uint8_t)(7 * i + 3))
+				same = 0;
+		CHECK(same, "the fake's signature bytes reach the parent unchanged");
+		CHECK(fake.attest_calls == 1 && fake.attest_ch_len == len && memcmp(fake.attest_ch, ch, len) == 0,
+		      "one attest call carrying the challenge and its length");
+		CHECK(one_child(seq_att, NSEQ(seq_att)), "attest: open session, attest, close session in one child pid");
+		CHECK(ks_seen->calls == 0 && ks_seen->nonce == 0, "attest opens no key store and passes no credential");
+		CHECK(fake.mc_calls == 0, "attest reads no counter split");
+	}
+
+	/* A challenge of another length is refused before any fork. */
+	{
+		static const size_t bad[] = { 0, 3, 5, 8, 15, 17 };
+
+		for (k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+			reset();
+			memset(&r, 0xaa, sizeof(r));
+			CHECK(ele_hsm_attest(ch, bad[k], &r) != 0 && fake.calls == 0 && r.info_len == 0 && r.sig_len == 0,
+			      "a challenge length other than 4 or 16 is refused before any library call");
+		}
+		reset();
+		CHECK(ele_hsm_attest(NULL, 16, &r) != 0 && fake.calls == 0, "no challenge is refused");
+		CHECK(ele_hsm_attest(ch, 16, NULL) != 0 && fake.calls == 0, "no response buffer is refused");
+	}
+
+	/* An error, a signature of another length, oversize or empty information. */
+	{
+		static const struct {
+			uint32_t mode;
+			const char *what;
+		} cases[] = {
+			{ 1, "a library error" },
+			{ 2, "a 64-byte signature" },
+			{ 3, "600 bytes of information" },
+			{ 4, "empty information" },
+		};
+
+		for (k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+			char msg[96];
+			int clean = 1;
+
+			reset();
+			fake.attest_mode = cases[k].mode;
+			memset(&r, 0xaa, sizeof(r));
+			snprintf(msg, sizeof(msg), "attest fails closed on %s", cases[k].what);
+			CHECK(ele_hsm_attest(ch, 16, &r) != 0 && fake.attest_calls == 1, msg);
+			for (i = 0; i < sizeof(r); i++)
+				if (((const uint8_t *)&r)[i] != 0)
+					clean = 0;
+			snprintf(msg, sizeof(msg), "no response bytes are left after %s", cases[k].what);
+			CHECK(clean, msg);
+			snprintf(msg, sizeof(msg), "%s: the session is closed in the child", cases[k].what);
+			CHECK(one_child(seq_att, NSEQ(seq_att)), msg);
+		}
+	}
+
+	/* The session does not open: no attest call. */
+	reset();
+	fake.session_err = OTHER_ERR;
+	CHECK(ele_hsm_attest(ch, 16, &r) != 0 && fake.attest_calls == 0, "no attest call without a session");
+
+	/* A child that cannot lock its memory fails before any library call. */
+	reset();
+	ele_hsm_lockall_override = lock_fails;
+	CHECK(ele_hsm_attest(ch, 16, &r) != 0 && fake.calls == 0, "attest fails closed when the child cannot lock");
+	ele_hsm_lockall_override = lock_ok;
+	reset();
+}
+
+/* Data storage: put and get each run in one child with the key-store nonce;
+ * a put killed after the started marker is an unknown outcome, before it a
+ * plain failure; a get whose reported length exceeds the cap returns nothing. */
+static void data_storage(void)
+{
+	static const char *const seq_put[] = { "open_session", "key_store", "open_data_storage", "data_storage",
+					       "close_data_storage", "close_key_store", "close_session" };
+	static const struct {
+		uint32_t mode;
+		enum ele_commit want;
+		const char *what;
+	} kills[] = {
+		{ 1, ELE_NOT_COMMITTED, "a put killed before the started marker is a plain failure" },
+		{ 2, ELE_NOT_COMMITTED, "a put whose child exits before the started marker is a plain failure" },
+		{ 3, ELE_OUTCOME_UNKNOWN, "a put killed after the started marker is an unknown outcome" },
+		{ 4, ELE_OUTCOME_UNKNOWN, "a put whose child exits after the started marker is an unknown outcome" },
+	};
+	struct ele_hsm_ctx x;
+	struct ele_client c;
+	enum ele_commit st;
+	uint32_t nonce;
+	uint8_t out[ELE_DATA_MAX];
+	size_t n, k, i;
+	bool zero;
+
+	begin(&x, &c, &nonce, false);
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 11, (const uint8_t *)"a\0b", 3, &st) == 0 && st == ELE_COMMITTED_UNPROTECTED,
+	      "put succeeds, committed-not-rollback-protected, with the split not configured");
+	CHECK(one_child(seq_put, NSEQ(seq_put)), "put: every vendor call in one child pid, none in the parent");
+	CHECK(fake.ds_flags == HSM_OP_DATA_STORAGE_FLAGS_STORE && fake.ds_id == 11 && fake.ds_len == 3 &&
+		      memcmp(fake.ds_buf, "a\0b", 3) == 0,
+	      "put sends STORE, the id and the bytes");
+	CHECK(fake.mc_calls == 0, "put reads no counter split");
+	CHECK(nonce == 0 && ks_seen->nonce == NONCE, "put: the nonce reached the key store in the child, parent copy zero");
+	ele_hsm_close(&x);
+
+	begin(&x, &c, &nonce, true);
+	memcpy(fake.ds_buf, "a\0b", 3);
+	fake.ds_len = 3;
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out);
+	CHECK(ele_retrieve_data(&c, 11, out, &n) == 0 && n == 3 && memcmp(out, "a\0b", 3) == 0,
+	      "get returns the stored bytes");
+	CHECK(fake.ds_flags == HSM_OP_DATA_STORAGE_FLAGS_RETRIEVE && fake.ds_id == 11, "get sends RETRIEVE and the id");
+	CHECK(fake.calls == NSEQ(seq_put) && fake.call_pid[0] != 0 && fake.call_pid[0] != (uint32_t)getpid(),
+	      "get: the vendor calls ran in another pid");
+	ele_hsm_close(&x);
+
+	begin(&x, &c, &nonce, true);
+	memcpy(fake.ds_buf, "a\0b", 3);
+	fake.ds_len = 3;
+	fake.ds_mode = 1;
+	memset(out, 0xaa, sizeof(out));
+	n = sizeof(out);
+	CHECK(ele_retrieve_data(&c, 11, out, &n) != 0 && n == 0, "a get reporting more than the cap is refused");
+	for (zero = true, i = 0; i < sizeof(out); i++)
+		if (out[i])
+			zero = false;
+	CHECK(zero, "the refused get's buffer is zero");
+	CHECK(nonce == 0, "the parent's nonce buffer is zero after a refused get");
+	ele_hsm_close(&x);
+
+	for (k = 0; k < sizeof(kills) / sizeof(kills[0]); k++) {
+		begin(&x, &c, &nonce, true);
+		fake.ks_mode = kills[k].mode;
+		st = ELE_ROLLBACK_PROTECTED;
+		CHECK(ele_store_data(&c, 11, (const uint8_t *)"x", 1, &st) != 0 && st == kills[k].want, kills[k].what);
+		CHECK(nonce == 0, "the parent's nonce buffer is zero after a failed put");
+		ele_hsm_close(&x);
+	}
+}
+
 int main(void)
 {
 	/* A unit test cannot count on its host's memory-lock limit: the real
@@ -637,6 +808,8 @@ int main(void)
 	nonce_order();
 	fail_closed_default();
 	read_form_only();
+	attest();
+	data_storage();
 	reset();	/* checks the last test's split reads too */
 	if (fails)
 		return 1;

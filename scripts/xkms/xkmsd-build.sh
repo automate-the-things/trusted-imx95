@@ -2,7 +2,7 @@
 # Build xkmsd (and the xkmsctl client) from go-xkms for the board:
 # a static linux/arm64 binary, versioned by the go-xkms commit.
 #
-#   scripts/xkms/xkmsd-build.sh [<go-xkms commit>]
+#   scripts/xkms/xkmsd-build.sh [--repro] [<go-xkms commit>]
 #
 # With no argument the tip of go-xkms main is used. The commit chosen is
 # printed. Output: build/xkms/<commit>/{xkmsd,xkmsctl,manifest.txt}.
@@ -31,7 +31,7 @@ go_pin=go1.27.4
 
 usage() {
 	cat <<'EOF'
-usage: xkmsd-build.sh [--help] [--dry-run] [<go-xkms commit>]
+usage: xkmsd-build.sh [--help] [--dry-run] [--repro] [<go-xkms commit>]
 
 Build a static linux/arm64 xkmsd and xkmsctl at a go-xkms commit (default:
 the tip of go-xkms main) into build/xkms/<commit>/ with a manifest.txt of
@@ -55,6 +55,13 @@ CGO_ENABLED=0) is also built into build/xkms/<commit>/host/xkmsctl, with its
 SHA-256 in the manifest. Off by default.
 
   --dry-run   print the plan; clone and build nothing
+  --repro     build the one commit twice, each time in its own fresh checkout
+              (a different directory) with its own empty GOCACHE, its own
+              empty GOPATH (so its own module download cache) and its own
+              Go home, all three removed before and after the build, into
+              build/xkms/repro-1/<commit>/ and build/xkms/repro-2/<commit>/,
+              and fail unless every binary is byte-identical between the two.
+              Prints each binary's two SHA-256 values.
 EOF
 }
 
@@ -66,6 +73,9 @@ tags=${XKMSD_TAGS:-codec_cbor codec_json codec_msgpack pkcs8 frost ui}
 ui=0
 case " $tags " in *" ui "*) ui=1 ;; esac
 outroot=${XKMS_OUT:-$root/build/xkms}
+# The build later runs from its own checkout: a relative XKMS_OUT is taken
+# from the directory the script was started in, before any cd.
+case $outroot in /*) ;; *) outroot=$PWD/$outroot ;; esac
 src=${XKMS_SRC:-$root/build/go-xkms/src}
 
 # Every variable that changes the output is set here, and go runs under
@@ -75,13 +85,31 @@ src=${XKMS_SRC:-$root/build/go-xkms/src}
 # the source tree. The values are recorded in the manifest, with the two paths
 # relative to the repository.
 gobase_rel=build/go-xkms
+# XKMS_REPRO_RUN is set by --repro for the two builds it runs: each gets its own
+# empty build cache, its own empty GOPATH (so its own module download cache)
+# and its own Go home, so the second build cannot reuse anything of the first.
+gocache_rel=gocache
+gopath_rel=gopath
+home_rel=home
+case ${XKMS_REPRO_RUN:-} in
+"") ;;
+1 | 2)
+	gocache_rel=gocache-repro-$XKMS_REPRO_RUN
+	gopath_rel=gopath-repro-$XKMS_REPRO_RUN
+	home_rel=home-repro-$XKMS_REPRO_RUN
+	;;
+*)
+	echo "xkmsd-build: XKMS_REPRO_RUN is set by --repro only, 1 or 2" >&2
+	exit 2
+	;;
+esac
 buildenv=(
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64
 	GOAMD64=v1 GOARM64=v8.0
 	GOFLAGS= GOEXPERIMENT= GODEBUG= GOFIPS140=off
 	GOTOOLCHAIN=local GOWORK=off GOENV=off
 	"GOPROXY=https://proxy.golang.org,direct" GOSUMDB=sum.golang.org
-	GOPATH="$root/$gobase_rel/gopath" GOCACHE="$root/$gobase_rel/gocache"
+	GOPATH="$root/$gobase_rel/$gopath_rel" GOCACHE="$root/$gobase_rel/$gocache_rel"
 )
 buildenv_record=$(printf '%s ' "${buildenv[@]}")
 buildenv_record=${buildenv_record//"$root/"/}
@@ -91,18 +119,19 @@ for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy SSL_CER
 done
 # cleango <go args>: go in the clean environment
 cleango() {
-	env -i PATH="$PATH" HOME="$root/$gobase_rel/home" ${passenv[@]+"${passenv[@]}"} "${buildenv[@]}" go "$@"
+	env -i PATH="$PATH" HOME="$root/$gobase_rel/$home_rel" ${passenv[@]+"${passenv[@]}"} "${buildenv[@]}" go "$@"
 }
 # cleango_host <goos> <goarch> <go args>: the same, for another target (a
 # later NAME=value of env wins over the arm64 one in buildenv)
 cleango_host() {
 	local os=$1 arch=$2
 	shift 2
-	env -i PATH="$PATH" HOME="$root/$gobase_rel/home" ${passenv[@]+"${passenv[@]}"} "${buildenv[@]}" \
+	env -i PATH="$PATH" HOME="$root/$gobase_rel/$home_rel" ${passenv[@]+"${passenv[@]}"} "${buildenv[@]}" \
 		GOOS="$os" GOARCH="$arch" go "$@"
 }
 
 dry=0
+repro=0
 want=""
 hostctl=${XKMSCTL_HOST:-0}
 case $hostctl in 0 | 1) ;; *)
@@ -117,6 +146,7 @@ while [ $# -gt 0 ]; do
 		exit 0
 		;;
 	--dry-run) dry=1 ;;
+	--repro) repro=1 ;;
 	-*)
 		echo "xkmsd-build: unknown option $1" >&2
 		exit 2
@@ -147,6 +177,9 @@ if [ "$dry" = 1 ]; then
 	if [ "$hostctl" = 1 ]; then
 		echo "plan: XKMSCTL_HOST=1: also build xkmsctl for the build host's own GOOS/GOARCH (CGO_ENABLED=0, same flags) into $outroot/<commit>/host/xkmsctl"
 	fi
+	if [ "$repro" = 1 ]; then
+		echo "plan: --repro: build the commit twice, each in its own fresh checkout with its own empty GOCACHE, GOPATH and Go home (removed before and after), into $outroot/repro-1/<commit> and $outroot/repro-2/<commit>; fail unless every binary is byte-identical between the two"
+	fi
 	exit 0
 fi
 
@@ -174,6 +207,64 @@ commit=$(git -C "$src" rev-parse --verify -q "$want^{commit}" || git -C "$src" r
 	echo "xkmsd-build: $want is not a commit of $repo" >&2
 	exit 1
 }
+# --repro: this script again, twice, on the one resolved commit (not a ref that
+# could move between the runs). Each run makes its own fresh checkout in a
+# different directory and uses its own empty GOCACHE, GOPATH (with the module
+# download cache in it) and Go home (XKMS_REPRO_RUN), so only the commit, the
+# toolchain and the environment are shared. A binary that differs, or is
+# missing from either run, fails the whole run.
+# rm_repro_dirs <n>: remove the three per-run directories of build <n>. Go
+# writes its module download cache read-only, so make it writable first.
+rm_repro_dirs() {
+	local d
+	for d in gocache gopath home; do
+		d=$root/$gobase_rel/$d-repro-$1
+		[ -e "$d" ] || continue
+		chmod -R u+w "$d" 2>/dev/null || true
+		rm -rf "$d"
+	done
+}
+if [ "$repro" = 1 ]; then
+	echo "xkmsd-build: repro: go-xkms $commit with $go_pin, two builds"
+	for n in 1 2; do
+		rm -rf "$outroot/repro-$n"
+		rm_repro_dirs "$n"
+		echo "xkmsd-build: repro: build $n of 2 into $outroot/repro-$n/$commit"
+		XKMS_OUT="$outroot/repro-$n" XKMS_REPRO_RUN=$n XKMS_SRC="$src" XKMS_REPO="$repo" \
+			"${BASH_SOURCE[0]}" "$commit" || {
+			echo "xkmsd-build: repro: build $n failed" >&2
+			rm_repro_dirs "$n"
+			exit 1
+		}
+		rm_repro_dirs "$n"
+	done
+	files=(xkmsd xkmsctl)
+	[ "$hostctl" = 0 ] || files+=(host/xkmsctl)
+	differ=0
+	for f in "${files[@]}"; do
+		a=$outroot/repro-1/$commit/$f
+		b=$outroot/repro-2/$commit/$f
+		if [ ! -f "$a" ] || [ ! -f "$b" ]; then
+			echo "xkmsd-build: repro: $f MISSING from a run"
+			differ=1
+			continue
+		fi
+		ha=$(sha256sum "$a" | cut -d' ' -f1)
+		hb=$(sha256sum "$b" | cut -d' ' -f1)
+		if [ "$ha" = "$hb" ] && cmp -s "$a" "$b"; then
+			echo "xkmsd-build: repro: $f identical sha256 $ha $hb"
+		else
+			echo "xkmsd-build: repro: $f DIFFERS sha256 $ha $hb"
+			differ=1
+		fi
+	done
+	if [ "$differ" != 0 ]; then
+		echo "xkmsd-build: repro: FAIL: the two builds of $commit are not byte-identical" >&2
+		exit 1
+	fi
+	echo "xkmsd-build: repro: OK: the two builds of $commit are byte-identical"
+	exit 0
+fi
 echo "xkmsd-build: building go-xkms $commit"
 
 # The cached clone is only an object store. A `checkout --force` there leaves
@@ -224,7 +315,7 @@ if [ "$ui" = 1 ]; then
 fi
 
 out=$outroot/$commit
-mkdir -p "$out" "$root/$gobase_rel/home" "$root/$gobase_rel/gopath" "$root/$gobase_rel/gocache"
+mkdir -p "$out" "$root/$gobase_rel/$home_rel" "$root/$gobase_rel/$gopath_rel" "$root/$gobase_rel/$gocache_rel"
 for b in xkmsd xkmsctl; do
 	(
 		cd "$work"

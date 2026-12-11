@@ -87,6 +87,7 @@ printf '%s' "$pp" >"$R/run/pass"
 XKMS_HEALTH_WAIT=2 XKMS_STAMP=20260101T000022Z D "$tmp/unseal-noca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
 ok "unseal without the board certificate: exits nonzero" [ "$RC" = 1 ]
 ok "unseal without the board certificate: says the passphrase was not sent" out_has "$tmp/unseal-noca.log" "no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem; the passphrase was not sent"
+ok "unseal without the board certificate: names the missing bootstrap certificate too" out_has "$tmp/unseal-noca.log" "unseal: failed (no bootstrap certificate at /var/lib/xkms/storage/unified-tls/cert.pem and no board CA bundle"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
 ok "unseal without the board certificate: no unseal request is made" bash -c '[ ! -e "$1/run/unseal.body" ] && ! grep -qs "/v1/barrier/unseal" "$1/run/curl.argv"' _ "$R"
 # shellcheck disable=SC2016 # $1.. are bash -c positional args, expanded by the inner shell
@@ -183,6 +184,89 @@ ok "sealed window, no --unseal-file: deploy exits 0" [ "$RC" = 0 ]
 ok "sealed window, no --unseal-file: the sealed barrier is reported" out_has "$tmp/boot-sealed.log" "health: barrier sealed; unseal with --unseal-file or the UI"
 ok "sealed window, no --unseal-file: /ui/ answers through the bootstrap pin" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --resolve $bootname:8443:"
 ok "sealed window, no --unseal-file: /ui/ goes to the cert's name" out_has "$R/run/curl.argv" "https://$bootname:8443/ui/"
+
+# --- freshly initialised data (xkmsd init): only the bootstrap cert.pem, no
+# CA bundle until the first unseal, which writes it (run/fresh-ca)
+fresh() { # fresh <root> [with the CA bundle the first unseal writes: 1|0]
+	mkboard "$1"
+	cp "$tmp/tls/boot.pem" "$1/var/lib/xkms/storage/unified-tls/cert.pem"
+	if [ "${2:-1}" = 1 ]; then
+		mv "$1/var/lib/xkms/storage/unified-tls/ca-bundle.pem" "$1/run/fresh-ca"
+	else
+		rm -f "$1/var/lib/xkms/storage/unified-tls/ca-bundle.pem"
+	fi
+	echo "$bootname" >"$1/run/bootname"
+	touch "$1/run/bootstrap"
+	printf '%s' "$pp" >"$1/run/pass"
+}
+nposts() { grep -c "/v1/barrier/unseal" "$R/run/curl.argv"; }
+ui_ca() { # ui_ca <curl argv> <root> <CA file under unified-tls>: every /ui/ request pins that file, never the other
+	local other=ca-bundle.pem
+	[ "$3" != ca-bundle.pem ] || other=cert.pem
+	grep -F "/ui/" "$1" | grep -qF -- "--cacert $2/var/lib/xkms/storage/unified-tls/$3 " &&
+		! grep -F "/ui/" "$1" | grep -qF "unified-tls/$other"
+}
+pp_nowhere() { # pp_nowhere <passphrase> <root> <log>: the passphrase is in neither the curl argv nor the log
+	! grep -qsF -- "$1" "$2/run/curl.argv" "$3"
+}
+R=$tmp/board-fresh
+fresh "$R"
+export XKMS_FAKE_ROOT=$R
+XKMS_STAMP=20260101T000040Z D "$tmp/fresh.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "fresh init: deploy exits 0" [ "$RC" = 0 ]
+ok "fresh init: the passphrase is sent once" [ "$(nposts)" = 1 ]
+ok "fresh init: the unseal POST pins the bootstrap cert by its name" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --resolve $bootname:8443:"
+ok "fresh init: the barrier opens" out_has "$tmp/fresh.log" "unseal: barrier unsealed"
+ok "fresh init: the first unseal wrote the CA bundle" [ -s "$R/var/lib/xkms/storage/unified-tls/ca-bundle.pem" ]
+ok "fresh init: health sees it unsealed" out_has "$tmp/fresh.log" "health: barrier unsealed"
+ok "fresh init: /ui/ is checked" out_has "$tmp/fresh.log" "health: /ui/ serves the console"
+ok "fresh init: the /ui/ check uses the CA bundle" ui_ca "$R/run/curl.argv" "$R" ca-bundle.pem
+ok "fresh init: no rollback" out_lacks "$tmp/fresh.log" "restoring backup"
+ok "fresh init: the passphrase is nowhere in the curl argv or output" pp_nowhere "$pp" "$R" "$tmp/fresh.log"
+
+R=$tmp/board-fresh-noca
+fresh "$R" 0
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapF"
+XKMS_STAMP=20260101T000041Z D "$tmp/fresh-noca.log" --unseal-file "$pf" board.invalid "$tmp/b-new"
+ok "fresh init, no CA bundle after the unseal: exits nonzero" [ "$RC" = 1 ]
+ok "fresh init, no CA bundle after the unseal: the passphrase was sent once" [ "$(nposts)" = 1 ]
+ok "fresh init, no CA bundle after the unseal: says the CA bundle never appeared" out_has "$tmp/fresh-noca.log" "unseal: failed (no board CA bundle at /var/lib/xkms/storage/unified-tls/ca-bundle.pem 2s after the unseal)"
+ok "fresh init, no CA bundle after the unseal: rolls back" out_has "$tmp/fresh-noca.log" "FAILED: unseal failed; restoring backup"
+ok "fresh init, no CA bundle after the unseal: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapF"
+ok "fresh init, no CA bundle after the unseal: the passphrase is nowhere in the curl argv or output" pp_nowhere "$pp" "$R" "$tmp/fresh-noca.log"
+
+R=$tmp/board-fresh-sealed
+fresh "$R"
+export XKMS_FAKE_ROOT=$R
+XKMS_STAMP=20260101T000042Z D "$tmp/fresh-sealed.log" board.invalid "$tmp/b-new"
+ok "fresh init, no --unseal-file: deploy exits 0" [ "$RC" = 0 ]
+ok "fresh init, no --unseal-file: the sealed barrier is reported" out_has "$tmp/fresh-sealed.log" "health: barrier sealed; unseal with --unseal-file or the UI"
+ok "fresh init, no --unseal-file: /ui/ is checked" out_has "$tmp/fresh-sealed.log" "health: /ui/ serves the console"
+ok "fresh init, no --unseal-file: /ui/ answers through the bootstrap pin" out_has "$R/run/curl.argv" "--cacert $R/var/lib/xkms/storage/unified-tls/cert.pem --resolve $bootname:8443:"
+ok "fresh init, no --unseal-file: /ui/ goes to the cert's name" out_has "$R/run/curl.argv" "https://$bootname:8443/ui/"
+ok "fresh init, no --unseal-file: the /ui/ check pins the bootstrap cert" ui_ca "$R/run/curl.argv" "$R" cert.pem
+ok "fresh init, no --unseal-file: no unseal request" [ "$(nposts)" = 0 ]
+ok "fresh init, no --unseal-file: no rollback" out_lacks "$tmp/fresh-sealed.log" "restoring backup"
+R=$tmp/board-fresh-noui
+fresh "$R"
+export XKMS_FAKE_ROOT=$R
+snap "$R" "$tmp/snapFN"
+mkbuild "$tmp/b-fresh-noui" NOUICOMMIT NOUI
+XKMS_STAMP=20260101T000043Z D "$tmp/fresh-noui.log" board.invalid "$tmp/b-fresh-noui"
+ok "fresh init, sealed, /ui/ 404: exit 1" [ "$RC" = 1 ]
+ok "fresh init, sealed, /ui/ 404: says why" out_has "$tmp/fresh-noui.log" "health: GET /ui/ answered 404"
+ok "fresh init, sealed, /ui/ 404: rolls back" out_has "$tmp/fresh-noui.log" "FAILED: health check failed"
+ok "fresh init, sealed, /ui/ 404: old binary, config and data restored byte for byte" restored "$R" "$tmp/snapFN"
+R=$tmp/board-fresh-sealed
+export XKMS_FAKE_ROOT=$R
+D "$tmp/fresh-status.log" --barrier-status board.invalid
+ok "fresh init, --barrier-status: exits 0" [ "$RC" = 0 ]
+ok "fresh init, --barrier-status: reports the sealed barrier" out_has "$tmp/fresh-status.log" "health: barrier sealed"
+D "$tmp/fresh-uo.log" --unseal-only --unseal-file "$pf" board.invalid
+ok "fresh init, --unseal-only: exits 0" [ "$RC" = 0 ]
+ok "fresh init, --unseal-only: the barrier ends unsealed through the CA bundle" out_has "$tmp/fresh-uo.log" "health: barrier unsealed"
+ok "fresh init, --unseal-only: the passphrase is sent once" [ "$(nposts)" = 1 ]
 
 # --- real TLS: the deploy's own r_curl against openssl s_server serving the
 # CN-only bootstrap cert on 127.0.0.1, with the host's real curl. curl checks

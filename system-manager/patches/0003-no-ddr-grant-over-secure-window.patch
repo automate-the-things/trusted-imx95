@@ -1,3 +1,7 @@
+mx95frdm-pro.cfg: no DDR grant over the secure window
+
+Upstream-Status: Inappropriate [project configuration]
+
 --- a/configs/other/mx95frdm-pro.cfg
 +++ b/configs/other/mx95frdm-pro.cfg
 @@ -79,7 +79,8 @@

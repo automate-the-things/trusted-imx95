@@ -280,6 +280,26 @@ sed -i "s/^targets=.*/targets=$t trusted-imx95-image-debug/" "$info"
 run bash "$script" "$d"
 check "debug package in the debug target's manifest" 0 "OK, 6 artefacts"
 
+# The boot files the build publishes under their undated names are covered by
+# SHA256SUMS like the images.
+mk "$d"
+echo boot >"$d/imx-boot.tagged"
+echo kernel >"$d/Image"
+echo dtb >"$d/imx95-19x19-frdm-pro.dtb"
+rehash
+run bash "$script" "$d"
+check "an output directory with the three boot files" 0 "OK, 6 artefacts"
+for bf in imx-boot.tagged Image imx95-19x19-frdm-pro.dtb; do
+	mk "$d"
+	echo boot >"$d/imx-boot.tagged"
+	echo kernel >"$d/Image"
+	echo dtb >"$d/imx95-19x19-frdm-pro.dtb"
+	rehash
+	echo changed >"$d/$bf"
+	run bash "$script" "$d"
+	check "boot file $bf no longer matches SHA256SUMS" 1 "$bf" "does not match"
+done
+
 # A package manager in the production manifest fails; the name is matched whole.
 mk "$d"
 printf 'busybox cortexa55 1.36\nopkg cortexa55 0.7\n' >"$mf"
@@ -321,6 +341,41 @@ run make -s -C "$ROOT" platform-image-verify OUT="$d"
 check "make platform-image-verify" 0 "OK, 3 artefacts"
 run make -s -C "$ROOT" platform-image-verify
 check "make without OUT" 2 "set OUT="
+
+# OUT reaches the check as one literal argument, never as shell source: a
+# double quote, a space and ;touch ...; in the path run no command (the marker
+# would land in the make directory). A command-line OUT holding a dollar sign
+# is refused before anything runs; the same path from the environment is
+# passed on as it is.
+vmark=pi-verify-meta-marker
+rm -f "$ROOT/$vmark"
+no_vmark() {
+	if [ -e "$ROOT/$vmark" ]; then
+		rm -f "$ROOT/$vmark"
+		fail "$1: no command ran" "$vmark exists"
+	else
+		pass "$1: no command ran"
+	fi
+}
+odd="$tmp/a\" ;touch $vmark; \`touch $vmark\` \"b"
+run make -s -C "$ROOT" platform-image-verify OUT="$odd"
+check "make: an OUT with shell syntax is one literal path" 2 "$odd is not a directory"
+no_vmark "make: an OUT with shell syntax"
+cp -r "$d" "$odd"
+run make -s -C "$ROOT" platform-image-verify OUT="$odd"
+check "make: an OUT with shell syntax is checked" 0 "OK, 3 artefacts"
+no_vmark "make: an OUT with shell syntax, checked"
+ds="$tmp/d\$(touch $vmark)x"
+run make -s -C "$ROOT" platform-image-verify OUT="$ds"
+check "make: a command-line OUT with a dollar sign is refused" 2 "a command-line OUT holding a dollar sign is refused" "set it in the environment"
+no_vmark "make: a command-line OUT with a dollar sign"
+cp -r "$d" "$ds"
+run env OUT="$ds" make -s -C "$ROOT" platform-image-verify
+check "make: an environment OUT with a dollar sign is passed on" 0 "OK, 3 artefacts"
+no_vmark "make: an environment OUT with a dollar sign"
+run make -s -C "$ROOT" platform-image-audit OUT="$odd.none"
+check "make: platform-image-audit takes a literal OUT" nonzero "$odd.none"
+no_vmark "make: platform-image-audit"
 run make -C "$ROOT" help
 check "make help lists the target" 0 "platform-image-verify"
 

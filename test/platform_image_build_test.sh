@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks of scripts/platform-image-build.sh (provisional default,
-# pending the owner's answer on #14): a stub fetcher and a stub bitbake on
+# issue #14): a stub fetcher and a stub bitbake on
 # PATH, in a mktemp dir outside the clone. No network, no Yocto.
 set -euo pipefail
 # shellcheck source=test/lib.sh
@@ -21,12 +21,16 @@ hosttools="gcc g++ make git python3 tar xz bzip2 patch perl unzip wget diffstat 
 tools=$tmp/tools
 stub=$tmp/stub
 mkdir -p "$tools" "$stub"
-for t in env sed cp mkdir dirname basename cat rm git date sha256sum ln; do
+for t in env sed cp mkdir dirname basename cat rm rmdir git date sha256sum ln; do
 	ln -s "$(command -v "$t")" "$tools/$t"
 done
 for t in $hosttools; do
 	[ "$t" != git ] || continue # the real git (in $tools) records the checkout
-	printf '#!/bin/sh\nexit 0\n' >"$stub/$t"
+	if [ "$t" = python3 ]; then # the real one: the device-tree gate runs it
+		printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" >"$stub/$t"
+	else
+		printf '#!/bin/sh\nexit 0\n' >"$stub/$t"
+	fi
 	chmod +x "$stub/$t"
 done
 
@@ -40,6 +44,114 @@ cd "$1"
 INNER
 EOF
 chmod +x "$tmp/fetch"
+# fdt-writer.py <lock> <case> <out> [--truncate]: the stub bitbake's device
+# tree, an FDT v17 blob written the way test/platform_image_dt_check_test.sh
+# writes its blobs (window from secure-world/bsp.lock). Case pass: the window
+# reserved, the SMMU on, the default CMA pool clear of the window, and the
+# BSP's rcec@1,0 on the NETC bus (at the node path the list names) in no
+# iommu-map entry (the repository's named
+# open finding, platform-image/dt-open-findings.txt); case pool: the same with
+# the CMA pool's alloc-ranges over the window. --truncate cuts the blob short.
+export BB_FDT_WRITER=$tmp/fdt-writer.py BB_LOCK=$ROOT/secure-world/bsp.lock
+cat >"$BB_FDT_WRITER" <<'EOF'
+import struct
+import sys
+
+lock, case, out, *flags = sys.argv[1:]
+vals = {}
+with open(lock, encoding="utf-8") as f:
+    for ln in f:
+        k, _, v = ln.strip().partition("=")
+        vals[k] = v
+WIN = int(vals["SM_SECURE_BASE"], 16)
+WSIZE = int(vals["SM_SECURE_END"], 16) + 1 - WIN
+
+
+def s(text):
+    return text.encode() + b"\0"
+
+
+def u32(*vs):
+    return b"".join(struct.pack(">I", v) for v in vs)
+
+
+def u64(*vs):
+    return b"".join(struct.pack(">Q", v) for v in vs)
+
+
+def node(name, props=(), children=()):
+    return (name, list(props), list(children))
+
+
+cma = [("compatible", s("shared-dma-pool")), ("reusable", b""), ("size", u64(0x10000000)),
+       ("linux,cma-default", b"")]
+if case == "pool":
+    cma.append(("alloc-ranges", u64(WIN - 0x2000000, 0x10000000)))
+else:
+    cma.append(("alloc-ranges", u64(0xC0000000, 0x30000000)))
+rsv = [node(f"secure@{WIN:x}", [("reg", u64(WIN, WSIZE)), ("no-map", b"")]), node("linux,cma", cma)]
+smmu = [("compatible", s("arm,smmu-v3")), ("phandle", u32(1)), ("#iommu-cells", u32(1))]
+soc = node("soc", [("#address-cells", u32(2)), ("#size-cells", u32(2)), ("ranges", b"")], [
+    node("iommu@490d0000", smmu),
+    node("pcie@4c300000", [("compatible", s("fsl,imx95-pcie")), ("device_type", s("pci")),
+                           ("iommu-map", u32(0, 1, 0x10, 1, 0x100, 1, 0x11, 7)),
+                           ("iommu-map-mask", u32(0x1FF)), ("status", s("okay"))]),
+    node("system-controller@4cde0000", [], [node("pcie@4ca00000", [("compatible", s("pci-host-ecam-generic")),
+                                             ("device_type", s("pci")),
+                                             ("iommu-map", u32(0, 1, 0x20, 1, 0x40, 1, 0x23, 1))], [
+        node("ethernet@0,0", [("compatible", s("pci1131,e101")), ("reg", u32(0, 0, 0, 0, 0)),
+                              ("status", s("okay"))]),
+        node("ethernet@8,0", [("compatible", s("pci1131,e101")), ("reg", u32(0x4000, 0, 0, 0, 0)),
+                              ("status", s("okay"))]),
+        node("rcec@1,0", [("reg", u32(0x800, 0, 0, 0, 0))]),
+    ])]),
+])
+root = node("", [("#address-cells", u32(2)), ("#size-cells", u32(2)), ("compatible", s("example,board"))], [
+    node("chosen", [("bootargs", s("console=ttyLP0,115200 root=/dev/mmcblk0p2 rootwait"))]),
+    node("memory@80000000", [("device_type", s("memory")), ("reg", u64(0x80000000, 0x80000000))]),
+    node("reserved-memory", [("#address-cells", u32(2)), ("#size-cells", u32(2)), ("ranges", b"")], rsv),
+    soc,
+])
+
+strings, offs = b"", {}
+
+
+def stroff(name):
+    global strings
+    if name not in offs:
+        offs[name] = len(strings)
+        strings += name.encode() + b"\0"
+    return offs[name]
+
+
+def pad(b):
+    return b + b"\0" * (-len(b) % 4)
+
+
+def emit(n):
+    name, props, children = n
+    body = struct.pack(">I", 1) + pad(name.encode() + b"\0")
+    for pname, val in props:
+        body += struct.pack(">III", 3, len(val), stroff(pname)) + pad(val)
+    for c in children:
+        body += emit(c)
+    return body + struct.pack(">I", 2)
+
+
+dt_struct = emit(root) + struct.pack(">I", 9)
+rsvmap = struct.pack(">QQ", 0, 0)
+off_rsv = 48
+off_struct = off_rsv + len(rsvmap)
+off_strings = off_struct + len(dt_struct)
+total = off_strings + len(strings)
+header = struct.pack(">10I", 0xD00DFEED, total, off_struct, off_strings, off_rsv, 17, 16, 0,
+                     len(strings), len(dt_struct))
+blob = header + b"\0" * 8 + rsvmap + dt_struct + strings
+if "--truncate" in flags:
+    blob = blob[:len(blob) - 16]
+with open(out, "wb") as f:
+    f.write(blob)
+EOF
 # Stub bitbake: `bitbake TARGET...` logs its arguments and writes the deploy
 # files a Yocto build leaves (real files, plus the plain-name symlinks);
 # `-e` prints SOURCE_DATE_EPOCH; `-m` is the server stop.
@@ -47,7 +159,13 @@ cat >"$stub/bitbake" <<'EOF'
 #!/bin/sh
 case $1 in
 -m) exit 0 ;;
--e) # the effective values (BB_EXTRA_FEATURES: what an auto.conf adds), then SDE.
+-e) # u-boot-imx: its SRCREV only (BB_SRCREV, default 40 digits; BB_NOSRCREV=1
+	# prints none).
+	if [ "${2:-}" = u-boot-imx ]; then
+		[ -n "${BB_NOSRCREV:-}" ] || printf 'SRCREV="%s"\n' "${BB_SRCREV-$(printf '%040d' 7)}"
+		exit 0
+	fi
+	# the effective values (BB_EXTRA_FEATURES: what an auto.conf adds), then SDE.
 	# TRUSTED_IMX95_FTPM_NV: BB_NV is a conf assignment (it wins); else the
 	# environment's, only when the script passes it through to bitbake; else the
 	# recipe default, reefs.
@@ -58,6 +176,9 @@ case $1 in
 	printf '%s\n' "MACHINE=\"$BB_MACHINE\"" "DISTRO=\"trusted-imx95\"" "INIT_MANAGER=\"$BB_INIT\"" \
 		"IMAGE_FEATURES=\"ssh-server-dropbear\"" "EXTRA_IMAGE_FEATURES=\"${BB_EXTRA_FEATURES:-}\"" \
 		"TRUSTED_IMX95_FTPM_NV=\"${nv:-reefs}\""
+	# KERNEL_DEVICETREE: BB_KDT is the machine's value (default: the dtb the
+	# script publishes); BB_NOKDT=1 prints none.
+	[ -n "${BB_NOKDT:-}" ] || printf '%s\n' "KERNEL_DEVICETREE=\"${BB_KDT-freescale/imx95-19x19-frdm-pro-trusted.dtb}\""
 	printf '%s\n' "${BB_E_OUT-export SOURCE_DATE_EPOCH=\"1700000000\"}"; exit 0 ;;
 esac
 echo "bitbake $*" >>"$BB_LOG"
@@ -131,6 +252,38 @@ for t in "$@"; do
 	ln -sf "$b.tar" "$d/$t-$BB_MACHINE.rootfs.tar"
 	ln -sf "$b.ext4" "$d/$t-$BB_MACHINE.rootfs.ext4"
 done
+# The machine's boot files, each an undated link to a dated copy, once per
+# build. BB_NOBOOT=<name>: that one is not written. The dtb is a real FDT
+# blob (fdt-writer.py); BB_DTB_CASE picks it: pass (the default), pool (the
+# CMA pool over the secure window), truncated (a blob cut short), none (no
+# *.dtb at all), other (the passing blob under another dtb name only).
+[ -n "${BB_NOART:-}" ] || {
+	ts=${BB_TS:-20261123000000}
+	for bf in imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb; do
+		[ "${BB_NOBOOT:-}" != "$bf" ] || continue
+		case $bf in
+		*.dtb)
+			dcase=${BB_DTB_CASE:-pass}
+			[ "$dcase" != none ] || continue
+			[ "$dcase" != other ] || bf=imx95-19x19-frdm-pro.dtb
+			case $dcase in
+			pool) python3 -I "$BB_FDT_WRITER" "$BB_LOCK" pool "$d/$bf-$ts.dated" ;;
+			truncated) python3 -I "$BB_FDT_WRITER" "$BB_LOCK" pass "$d/$bf-$ts.dated" --truncate ;;
+			*) python3 -I "$BB_FDT_WRITER" "$BB_LOCK" pass "$d/$bf-$ts.dated" ;;
+			esac || exit 1
+			;;
+		*) echo "boot-$bf" >"$d/$bf-$ts.dated" ;;
+		esac
+		ln -sf "$bf-$ts.dated" "$d/$bf"
+	done
+	# The boot container's U-Boot, SPL and OEI under the names imx-boot packs
+	# (imx-boot-tools/); BB_NOBOOT=imx-boot-tools/<name>: that one is not written.
+	mkdir -p "$d/imx-boot-tools"
+	for bf in "u-boot-$BB_MACHINE.bin-sd" "u-boot-spl.bin-$BB_MACHINE-sd" oei-m33-ddr.bin; do
+		[ "${BB_NOBOOT:-}" != "imx-boot-tools/$bf" ] || continue
+		echo "container-$bf" >"$d/imx-boot-tools/$bf"
+	done
+}
 EOF
 chmod +x "$stub/bitbake"
 
@@ -140,7 +293,7 @@ brun() {
 	shift
 	rm -f "$tmp/log"
 	RC=0
-	OUT=$(PATH=$p PLATFORM_IMAGE_FETCH=$tmp/fetch BB_LOG=$tmp/log BB_MACHINE=$want \
+	OUT=$(PATH=$p PLATFORM_IMAGE_FETCH=${FETCH:-$tmp/fetch} FETCH_ST_LOG=$tmp/st.log BB_LOG=$tmp/log BB_MACHINE=$want \
 		PLATFORM_IMAGE_OUT=$tmp/out "$real_bash" "$script" "$@" "$tmp/d" 2>&1) || RC=$?
 }
 bbtargets() { sed -n 's/^bitbake //p' "$tmp/log"; }
@@ -164,7 +317,7 @@ check "--check names a missing tool" nonzero "missing host tools:"
 # A full run with the production image only.
 rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools"
-check "build: passes" 0 "OK, 7 artefacts"
+check "build: passes" 0 "OK, 13 artefacts"
 expect "build: bitbake got the production target only" test "$(bbtargets)" = trusted-imx95-image
 expect "build: conf written from the templates" cmp -s "$ROOT/platform-image/conf/local.conf.template" "$tmp/d/build/conf/local.conf"
 for e in wic.zst tar.zst tar ext4 wic.bmap manifest spdx.json; do
@@ -178,18 +331,34 @@ for e in manifest spdx.json; do
 	expect "build: SHA256SUMS lists the $e" grep -q "trusted-imx95-image-$want.rootfs-20261123000000.$e\$" "$tmp/out/SHA256SUMS"
 done
 expect "build: SHA256SUMS verifies" bash -c "cd '$tmp/out' && sha256sum -c --quiet SHA256SUMS"
-expect "build: SHA256SUMS lists the 7 artefacts" test "$(wc -l <"$tmp/out/SHA256SUMS")" -eq 7
+expect "build: SHA256SUMS lists the 13 artefacts" test "$(wc -l <"$tmp/out/SHA256SUMS")" -eq 13
 expect "build: SHA256SUMS lists the plain rootfs .tar" \
 	grep -q " trusted-imx95-image-$want.rootfs-20261123000000.tar\$" "$tmp/out/SHA256SUMS"
+for bf in imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb; do
+	expect "build: SHA256SUMS lists the boot file $bf" grep -q " $bf\$" "$tmp/out/SHA256SUMS"
+	expect "build: $bf published as a file, not a link" bash -c "test -f '$tmp/out/$bf' && test ! -L '$tmp/out/$bf'"
+	expect "build: $bf holds the dated copy's bytes" cmp -s "$tmp/d/build/tmp/deploy/images/$want/$bf-20261123000000.dated" "$tmp/out/$bf"
+	expect "build: the dated $bf is not published" test ! -e "$tmp/out/$bf-20261123000000.dated"
+done
 info=$(cat "$tmp/out/build-info.txt")
 for s in "machine=$want" "distro=trusted-imx95" "SOURCE_DATE_EPOCH=1700000000" "manifest_commit=" "layer_bitbake_commit="; do
 	expect "build-info.txt holds $s" test "${info##*"$s"*}" != "$info"
 done
+# The boot container's U-Boot, SPL and OEI: imx-boot's own copies, by content,
+# under the names scripts/boot-image-inputs.sh --platform-image reads.
+for c in "u-boot.bin:u-boot-$want.bin-sd" "u-boot-spl.bin:u-boot-spl.bin-$want-sd" oei.bin:oei-m33-ddr.bin; do
+	f=${c%%:*}
+	expect "build: SHA256SUMS lists the boot container's $f" grep -q " $f\$" "$tmp/out/SHA256SUMS"
+	expect "build: $f holds the bytes of imx-boot-tools/${c#*:}" \
+		cmp -s "$tmp/d/build/tmp/deploy/images/$want/imx-boot-tools/${c#*:}" "$tmp/out/$f"
+done
+expect "build-info.txt records u-boot-imx's SRCREV as uboot_commit" \
+	grep -qx "uboot_commit=$(printf '%040d' 7)" "$tmp/out/build-info.txt"
 
 # PI_DEBUG=1 adds the debug image.
 rm -rf "$tmp/d" "$tmp/out"
 PI_DEBUG=1 brun "$stub:$tools"
-check "PI_DEBUG=1: passes" 0 "OK, 14 artefacts"
+check "PI_DEBUG=1: passes" 0 "OK, 20 artefacts"
 expect "PI_DEBUG=1: bitbake got both targets" test "$(bbtargets)" = "trusted-imx95-image trusted-imx95-image-debug"
 sums=$(cat "$tmp/out/SHA256SUMS")
 dbg=trusted-imx95-image-debug-
@@ -208,7 +377,90 @@ check "a failing bitbake fails the script" nonzero
 expect "a failing bitbake leaves no artefacts" test ! -e "$tmp/out"
 rm -rf "$tmp/d" "$tmp/out"
 BB_NOART=1 brun "$stub:$tools"
-check "no artefacts: fails" nonzero "left no wic or rootfs image for trusted-imx95-image"
+# An empty deploy directory stops at the device-tree gate (no *.dtb), before
+# the artefacts are looked at; BB_META and BB_SKIP below reach that check.
+check "no artefacts: fails" nonzero "FAIL gate: no *.dtb in" "the device-tree gate failed (exit 1)"
+expect "no artefacts: nothing published" test ! -e "$tmp/out"
+
+# A deploy directory that lacks a boot file fails the build, naming it. (The
+# dtb: a deploy directory whose only blob has another name passes the
+# device-tree gate below and still fails here.)
+for bf in imx-boot.tagged Image; do
+	rm -rf "$tmp/d" "$tmp/out"
+	BB_NOBOOT=$bf brun "$stub:$tools"
+	check "no $bf in the deploy directory: fails" nonzero "the deploy directory has no $bf"
+	expect "no $bf: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
+done
+for bf in "u-boot-$want.bin-sd" "u-boot-spl.bin-$want-sd" oei-m33-ddr.bin; do
+	rm -rf "$tmp/d" "$tmp/out"
+	BB_NOBOOT=imx-boot-tools/$bf brun "$stub:$tools"
+	check "no imx-boot-tools/$bf in the deploy directory: fails" nonzero "the deploy directory has no imx-boot-tools/$bf"
+	expect "no imx-boot-tools/$bf: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
+done
+# u-boot-imx's SRCREV becomes uboot_commit: none, or anything but 40 lower-case
+# hex digits, fails before bitbake builds and publishes nothing.
+rm -rf "$tmp/d" "$tmp/out"
+BB_NOSRCREV=1 brun "$stub:$tools"
+check "no SRCREV in bitbake -e u-boot-imx: fails" nonzero "bitbake -e u-boot-imx: SRCREV is '', not a 40-digit"
+expect "no SRCREV: bitbake built nothing" test -z "$(bbtargets)"
+expect "no SRCREV: nothing published" test ! -e "$tmp/out"
+for v in AUTOINC "$(printf '%039d' 7)" "$(printf '%041d' 7)" "$(printf '%039dA' 7)" "$(printf '%039dg' 7)"; do
+	rm -rf "$tmp/d" "$tmp/out"
+	BB_SRCREV=$v brun "$stub:$tools"
+	check "SRCREV '$v': fails" nonzero "bitbake -e u-boot-imx: SRCREV is '$v', not a 40-digit"
+	expect "SRCREV '$v': bitbake built nothing" test -z "$(bbtargets)"
+	expect "SRCREV '$v': nothing published" test ! -e "$tmp/out"
+done
+# The seam: with the stub's SRCREV equal to a lock's uboot_commit (a copy of
+# boot-container/inputs.lock, never the tracked file), the OUT this script
+# publishes is a --platform-image input scripts/boot-image-inputs.sh accepts.
+cp "$ROOT/boot-container/inputs.lock" "$tmp/seam-inputs.lock"
+seam_uc=$(sed -n 's/^uboot_commit=//p' "$tmp/seam-inputs.lock")
+rm -rf "$tmp/d" "$tmp/out"
+BB_SRCREV=$seam_uc brun "$stub:$tools"
+check "seam: a build of the lock's U-Boot revision passes" 0 "OK, 13 artefacts"
+run "$real_bash" "$ROOT/scripts/boot-image-inputs.sh" --check --platform-image "$tmp/out" --lock "$tmp/seam-inputs.lock"
+check "seam: boot-image-inputs.sh --check takes U-Boot, SPL and OEI from the published OUT" 0 \
+	"u-boot.bin real $tmp/out/u-boot.bin" "spl.bin real $tmp/out/u-boot-spl.bin" "oei.bin real $tmp/out/oei.bin"
+rm -rf "$tmp/d" "$tmp/out"
+BB_DTB_CASE=other brun "$stub:$tools"
+check "no imx95-19x19-frdm-pro-trusted.dtb, another dtb that passes the gate: fails" nonzero \
+	"SUMMARY platform-image-dt: PASS (1 dtb" "the deploy directory has no imx95-19x19-frdm-pro-trusted.dtb"
+expect "no imx95-19x19-frdm-pro-trusted.dtb: no SHA256SUMS" test ! -e "$tmp/out/SHA256SUMS"
+
+# The device-tree gate: the build runs scripts/platform-image-dt-check.sh on
+# its deploy directory before it publishes. A finding (exit 1), no *.dtb
+# (exit 1) and a blob the gate cannot read (exit 2) each end the build with the
+# gate's SUMMARY line and publish nothing.
+rm -rf "$tmp/d" "$tmp/out"
+BB_DTB_CASE=pass brun "$stub:$tools"
+check "dt gate, a passing blob: published" 0 \
+	"INFO open dt-master: /soc/system-controller@4cde0000/pcie@4ca00000 (NETC bus): requester ID 0x8 of /soc/system-controller@4cde0000/pcie@4ca00000/rcec@1,0" \
+	"SUMMARY platform-image-dt: PASS (1 dtb, 2 checker runs, 0 failed, 0 unreadable)" "OK, 13 artefacts"
+expect "dt gate, a passing blob: the dtb is published" test -f "$tmp/out/imx95-19x19-frdm-pro-trusted.dtb"
+cp "$tmp/out/SHA256SUMS" "$tmp/sums.before"
+# A failing build after a published one leaves that output as it was.
+BB_DTB_CASE=pool brun "$stub:$tools"
+check "dt gate, a finding after a published build: fails" nonzero \
+	"FAIL pool: /reserved-memory/linux,cma" \
+	"platform-image-build: the device-tree gate failed (exit 1) on $tmp/d/build/tmp/deploy/images/$want: SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 1 failed, 0 unreadable); nothing published"
+expect "dt gate, a finding: the earlier output is left as it was" cmp -s "$tmp/sums.before" "$tmp/out/SHA256SUMS"
+rm -f "$tmp/sums.before"
+for c in pool:1 truncated:2 none:1; do
+	rm -rf "$tmp/d" "$tmp/out"
+	BB_DTB_CASE=${c%:*} brun "$stub:$tools"
+	check "dt gate, ${c%:*}: fails with the gate's summary" nonzero \
+		"platform-image-build: the device-tree gate failed (exit ${c#*:}) on $tmp/d/build/tmp/deploy/images/$want: SUMMARY platform-image-dt: FAIL"
+	expect "dt gate, ${c%:*}: bitbake ran" test "$(bbtargets)" = trusted-imx95-image
+	expect "dt gate, ${c%:*}: nothing published" test ! -e "$tmp/out"
+done
+rm -rf "$tmp/d" "$tmp/out"
+BB_DTB_CASE=none brun "$stub:$tools"
+check "dt gate, no *.dtb: the gate names it" nonzero "FAIL gate: no *.dtb in $tmp/d/build/tmp/deploy/images/$want"
+rm -rf "$tmp/d" "$tmp/out"
+BB_DTB_CASE=truncated brun "$stub:$tools"
+check "dt gate, a truncated blob: the gate's exit 2 is named" nonzero \
+	"(checker exit 2: input it cannot read)" "SUMMARY platform-image-dt: FAIL (1 dtb, 2 checker runs, 0 failed, 2 unreadable)"
 rm -rf "$tmp/d" "$tmp/out"
 BB_NOSPDX=1 brun "$stub:$tools"
 check "no SBOM: fails and names the target" nonzero "no SPDX SBOM" "trusted-imx95-image"
@@ -228,7 +480,7 @@ check "debug target missing: fails" nonzero "no wic or rootfs image for trusted-
 # its own: published (not its symlink), listed and counted.
 rm -rf "$tmp/d" "$tmp/out"
 BB_TARONLY=trusted-imx95-image brun "$stub:$tools"
-check "production target with a plain .tar only: passes" 0 "OK, 3 artefacts"
+check "production target with a plain .tar only: passes" 0 "OK, 9 artefacts"
 expect "plain .tar only: the real-layout .tar is published" \
 	test -f "$tmp/out/trusted-imx95-image-$want.rootfs-20261123000000.tar"
 expect "plain .tar only: its symlink is not" test ! -e "$tmp/out/trusted-imx95-image-$want.rootfs.tar"
@@ -236,7 +488,7 @@ expect "plain .tar only: SHA256SUMS lists it" \
 	grep -q " trusted-imx95-image-$want.rootfs-20261123000000.tar\$" "$tmp/out/SHA256SUMS"
 rm -rf "$tmp/d" "$tmp/out"
 PI_DEBUG=1 BB_TARONLY=trusted-imx95-image-debug brun "$stub:$tools"
-check "debug target with a plain .tar only: passes" 0 "OK, 10 artefacts"
+check "debug target with a plain .tar only: passes" 0 "OK, 16 artefacts"
 
 # Every IMAGE_FSTYPES type the image recipes add maps to an image suffix of
 # platform-image-build.sh (type <t> is suffix .<t>); wic.bmap is metadata.
@@ -357,7 +609,7 @@ rm -rf "$tmp/d" "$tmp/out"
 for v in "$tmp/./out" "$tmp/out/" "$tmp//out"; do
 	brun "$stub:$tools" --check
 	orun "$v"
-	check "OUT $v: accepted like the plain path" 0 "OK, 7 artefacts"
+	check "OUT $v: accepted like the plain path" 0 "OK, 13 artefacts"
 	expect "OUT $v: marker in the plain path" test -f "$tmp/out/.platform-image-out"
 	rm -rf "$tmp/d" "$tmp/out"
 done
@@ -369,12 +621,12 @@ rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools" --check
 check "a fresh OUT: accepted" 0 "check: OK"
 brun "$stub:$tools"
-check "build writes the marker" 0 "OK, 7 artefacts"
+check "build writes the marker" 0 "OK, 13 artefacts"
 expect "the output dir carries the ownership marker" test -f "$tmp/out/.platform-image-out"
-expect "the marker is not in SHA256SUMS" test "$(wc -l <"$tmp/out/SHA256SUMS")" -eq 7
+expect "the marker is not in SHA256SUMS" test "$(wc -l <"$tmp/out/SHA256SUMS")" -eq 13
 : >"$tmp/out/stale"
 brun "$stub:$tools"
-check "a marked OUT: accepted" 0 "OK, 7 artefacts"
+check "a marked OUT: accepted" 0 "OK, 13 artefacts"
 expect "a marked OUT is rebuilt: the stale file is gone" test ! -e "$tmp/out/stale"
 
 # The fetch directory is canonical before the overlap guard: a ".." under a
@@ -396,15 +648,15 @@ rm -rf "$tmp/result"
 # value wins; only a decimal integer is accepted.
 rm -rf "$tmp/d" "$tmp/out"
 BB_E_OUT='export SOURCE_DATE_EPOCH="1700000000"' brun "$stub:$tools"
-check "exported SOURCE_DATE_EPOCH: build ok" 0 "OK, 7 artefacts"
+check "exported SOURCE_DATE_EPOCH: build ok" 0 "OK, 13 artefacts"
 expect "exported SOURCE_DATE_EPOCH: in build-info" grep -q '^SOURCE_DATE_EPOCH=1700000000$' "$tmp/out/build-info.txt"
 rm -rf "$tmp/d" "$tmp/out"
 BB_E_OUT='SOURCE_DATE_EPOCH="1700000001"' brun "$stub:$tools"
-check "plain SOURCE_DATE_EPOCH: build ok" 0 "OK, 7 artefacts"
+check "plain SOURCE_DATE_EPOCH: build ok" 0 "OK, 13 artefacts"
 expect "plain SOURCE_DATE_EPOCH: in build-info" grep -q '^SOURCE_DATE_EPOCH=1700000001$' "$tmp/out/build-info.txt"
 rm -rf "$tmp/d" "$tmp/out"
 BB_E_OUT=$(printf '%s\n' 'SOURCE_DATE_EPOCH="1"' 'export SOURCE_DATE_EPOCH="1700000002"') brun "$stub:$tools"
-check "two SOURCE_DATE_EPOCH lines: build ok" 0 "OK, 7 artefacts"
+check "two SOURCE_DATE_EPOCH lines: build ok" 0 "OK, 13 artefacts"
 expect "two lines: the last wins" grep -q '^SOURCE_DATE_EPOCH=1700000002$' "$tmp/out/build-info.txt"
 rm -rf "$tmp/d" "$tmp/out"
 BB_E_OUT='export SOURCE_DATE_EPOCH="12ab"' brun "$stub:$tools"
@@ -419,7 +671,7 @@ BB_E_OUT='' brun "$stub:$tools"
 check "no SOURCE_DATE_EPOCH: dies" nonzero "no SOURCE_DATE_EPOCH in bitbake -e"
 rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools"
-check "default stub (exported form): build ok" 0 "OK, 7 artefacts"
+check "default stub (exported form): build ok" 0 "OK, 13 artefacts"
 
 # build-info names this checkout's commit and whether platform-image/ is dirty.
 info=$(cat "$tmp/out/build-info.txt")
@@ -457,7 +709,7 @@ brun "$stub:$tools"
 check "site.conf: refused" nonzero "site.conf"
 rm -rf "$tmp/out"
 ALLOW_DIRTY=1 brun "$stub:$tools"
-check "site.conf + ALLOW_DIRTY=1: builds" 0 "OK, 7 artefacts"
+check "site.conf + ALLOW_DIRTY=1: builds" 0 "OK, 13 artefacts"
 einfo=$(cat "$tmp/out/build-info.txt")
 expect "ALLOW_DIRTY=1 records dirty=yes" test "${einfo##*"platform_image_dirty=yes"*}" != "$einfo"
 sitesha=$(sha256sum <"$tmp/d/build/conf/site.conf" | sed 's/ .*//')
@@ -469,9 +721,39 @@ BB_INIT=other brun "$stub:$tools"
 check "a different effective INIT_MANAGER: refused" nonzero "INIT_MANAGER is 'other'"
 rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools"
-check "no override: build ok again" 0 "OK, 7 artefacts"
+check "no override: build ok again" 0 "OK, 13 artefacts"
 
-# The fTPM NV backend (owner ruling 1234) is one selection for this build and for
+# The dtb BOOT_FILES publishes is a literal; the machine comes from the lock.
+# The effective KERNEL_DEVICETREE must list it (by basename), else the build
+# dies before bitbake builds anything and before anything is published.
+dtb=imx95-19x19-frdm-pro-trusted.dtb
+for kdt in freescale/imx95-19x19-frdm-pro.dtb \
+	"freescale/imx95-19x19-frdm-pro.dtb freescale/x-$dtb freescale/$dtb.dtbo" ""; do
+	rm -rf "$tmp/d" "$tmp/out"
+	BB_KDT=$kdt brun "$stub:$tools"
+	check "KERNEL_DEVICETREE '$kdt': dies naming the dtb and the value" nonzero \
+		"platform-image-build: $dtb is not in the effective KERNEL_DEVICETREE of $want ($kdt)"
+	expect "KERNEL_DEVICETREE '$kdt': bitbake built nothing" test -z "$(bbtargets)"
+	expect "KERNEL_DEVICETREE '$kdt': nothing published" test ! -e "$tmp/out"
+done
+rm -rf "$tmp/d" "$tmp/out"
+BB_NOKDT=1 brun "$stub:$tools"
+check "no KERNEL_DEVICETREE in bitbake -e: dies" nonzero "$dtb is not in the effective KERNEL_DEVICETREE of $want ()"
+expect "no KERNEL_DEVICETREE: bitbake built nothing" test -z "$(bbtargets)"
+expect "no KERNEL_DEVICETREE: nothing published" test ! -e "$tmp/out"
+rm -rf "$tmp/d" "$tmp/out"
+PI_DEBUG=1 BB_KDT=freescale/imx95-19x19-frdm-pro.dtb brun "$stub:$tools"
+check "PI_DEBUG=1, KERNEL_DEVICETREE without the dtb: dies" nonzero "$dtb is not in the effective KERNEL_DEVICETREE"
+expect "PI_DEBUG=1, KERNEL_DEVICETREE without the dtb: bitbake built nothing" test -z "$(bbtargets)"
+rm -rf "$tmp/d" "$tmp/out"
+BB_KDT="freescale/imx95-19x19-frdm.dtb freescale/$dtb freescale/imx95-19x19-frdm-pro.dtb" brun "$stub:$tools"
+check "KERNEL_DEVICETREE with several entries, one the dtb: builds" 0 "OK, 13 artefacts"
+expect "several entries: the dtb is published" test -f "$tmp/out/$dtb"
+rm -rf "$tmp/d" "$tmp/out"
+BB_KDT=$dtb brun "$stub:$tools"
+check "KERNEL_DEVICETREE naming the dtb without a directory: builds" 0 "OK, 13 artefacts"
+
+# The fTPM NV backend (docs/ftpm/build.md) is one selection for this build and for
 # scripts/secure-world-build.sh. The stub bitbake sees the exported value only
 # when the script passes TRUSTED_IMX95_FTPM_NV through BB_ENV_PASSTHROUGH_ADDITIONS,
 # so a build that succeeds with rpmb or reefs exported shows the value reached
@@ -479,11 +761,11 @@ check "no override: build ok again" 0 "OK, 7 artefacts"
 for nv in reefs rpmb; do
 	rm -rf "$tmp/d" "$tmp/out"
 	TRUSTED_IMX95_FTPM_NV=$nv brun "$stub:$tools"
-	check "TRUSTED_IMX95_FTPM_NV=$nv exported: reaches bitbake, build ok" 0 "OK, 7 artefacts" "fTPM NV backend $nv"
+	check "TRUSTED_IMX95_FTPM_NV=$nv exported: reaches bitbake, build ok" 0 "OK, 13 artefacts" "fTPM NV backend $nv"
 done
 rm -rf "$tmp/d" "$tmp/out"
 brun "$stub:$tools"
-check "no TRUSTED_IMX95_FTPM_NV: the recipe default, reefs" 0 "OK, 7 artefacts" "fTPM NV backend reefs"
+check "no TRUSTED_IMX95_FTPM_NV: the recipe default, reefs" 0 "OK, 13 artefacts" "fTPM NV backend reefs"
 # An exported value that a conf assignment overrides in bitbake: refused before building.
 for pair in rpmb:reefs reefs:rpmb; do
 	rm -rf "$tmp/d" "$tmp/out"
@@ -506,7 +788,7 @@ PI_DEBUG=1 BB_NV=rpmb brun "$stub:$tools"
 check "debug image, rpmb in a conf file: refused" nonzero "the debug image is for development boards only"
 rm -rf "$tmp/d" "$tmp/out"
 PI_DEBUG=1 TRUSTED_IMX95_FTPM_NV=reefs brun "$stub:$tools"
-check "debug image, reefs: builds" 0 "OK, 14 artefacts"
+check "debug image, reefs: builds" 0 "OK, 20 artefacts"
 rm -rf "$tmp/d" "$tmp/out"
 # Nothing exported (Codex round 4): bitbake's value is still compared with the
 # standalone build's. A bitbake that uses rpmb from configuration the standalone
@@ -520,7 +802,7 @@ mkdir -p "$tmp/d/build/conf"
 printf 'TRUSTED_IMX95_FTPM_NV = "rpmb"\n' >"$tmp/d/build/conf/nv.inc"
 printf 'require nv.inc\n' >"$tmp/d/build/conf/auto.conf"
 ALLOW_DIRTY=1 BB_NV=rpmb brun "$stub:$tools"
-check "auto.conf requiring an .inc that sets rpmb: both builds use rpmb" 0 "OK, 7 artefacts" "fTPM NV backend rpmb" "$tmp/d/build/conf/auto.conf"
+check "auto.conf requiring an .inc that sets rpmb: both builds use rpmb" 0 "OK, 13 artefacts" "fTPM NV backend rpmb" "$tmp/d/build/conf/auto.conf"
 rm -rf "$tmp/out"
 ALLOW_DIRTY=1 BB_NV=rpmb TRUSTED_IMX95_FTPM_NV=reefs brun "$stub:$tools"
 check "reefs exported against rpmb in an included .inc: fails closed" nonzero "the fTPM NV backends disagree" "'reefs' in the environment"
@@ -536,8 +818,11 @@ rm -rf "$tmp/d" "$tmp/out"
 # build runs from a scratch git copy of the script and platform-image/.
 sc=$tmp/scratch-clone
 rm -rf "$sc" "$tmp/d" "$tmp/out"
-mkdir -p "$sc/scripts"
-cp "$script" "$ROOT/scripts/platform-image-effective.sh" "$ROOT/scripts/ftpm-nv-select.sh" "$sc/scripts/"
+mkdir -p "$sc/scripts" "$sc/secure-world"
+cp "$script" "$ROOT/scripts/platform-image-effective.sh" "$ROOT/scripts/platform-image-layers.sh" "$ROOT/scripts/ftpm-nv-select.sh" "$sc/scripts/"
+# The device-tree gate and its checkers, which read the window from the lock.
+cp "$ROOT/scripts/platform-image-dt-check.sh" "$ROOT/scripts/dtb-secure-window-check.py" "$ROOT/scripts/dma-posture-check.py" "$sc/scripts/"
+cp "$ROOT/secure-world/bsp.lock" "$sc/secure-world/"
 cp -r "$ROOT/platform-image" "$sc/platform-image"
 git -C "$sc" init -q
 git -C "$sc" add -A
@@ -548,19 +833,19 @@ sbrun() {
 		PLATFORM_IMAGE_OUT=$tmp/out "$real_bash" "$sc/scripts/platform-image-build.sh" "$tmp/d" 2>&1) || RC=$?
 }
 sbrun
-check "scratch clone, clean: build ok" 0 "OK, 7 artefacts"
+check "scratch clone, clean: build ok" 0 "OK, 13 artefacts"
 expect "scratch clone, clean: dirty=no" grep -q '^platform_image_dirty=no$' "$tmp/out/build-info.txt"
 rm -rf "$tmp/d" "$tmp/out"
 echo "platform-image/hidden.bbappend" >>"$sc/.git/info/exclude"
 echo "# loaded by BBFILES" >"$sc/platform-image/hidden.bbappend"
 sbrun
-check "scratch clone, ignored bbappend: build ok" 0 "OK, 7 artefacts"
+check "scratch clone, ignored bbappend: build ok" 0 "OK, 13 artefacts"
 expect "an ignored input records dirty=yes" grep -q '^platform_image_dirty=yes$' "$tmp/out/build-info.txt"
 
 # --repro: two builds in separate directories, compared, published on a match.
 rm -rf "$tmp/d" "$tmp/out" "$tmp"/d.repro-* "$tmp"/out.repro-*
 BB_TS_SEQ="$tmp/seq" brun "$stub:$tools" --repro
-check "--repro: deterministic stub passes" 0 "OK, 7 artefacts" "two builds identical"
+check "--repro: deterministic stub passes" 0 "OK, 13 artefacts" "two builds identical"
 expect "--repro: bitbake ran twice" test "$(wc -l <"$tmp/log")" -eq 4
 expect "--repro: SHA256SUMS published and verifies" bash -c "cd '$tmp/out' && sha256sum -c --quiet SHA256SUMS"
 expect "--repro: build-info published" test -f "$tmp/out/build-info.txt"
@@ -621,6 +906,58 @@ brun "$stub:$tools" --repro --check
 check "--repro --check: passes" 0 "check: --repro:" "check: OK, nothing fetched or built"
 expect "--repro --check: no bitbake, no fetch" test ! -e "$tmp/log"
 expect "--repro --check: no directories" test ! -e "$tmp/d.repro-a" -a ! -e "$tmp/out"
+
+# Python byte-code caches in the fetched layer checkouts: a file under a __pycache__
+# directory is removed before the fetch only when git reports it as ignored and
+# untracked; a tracked or not-ignored one fails closed and nothing is removed.
+cat >"$tmp/fetch-st" <<'EOF'
+#!/bin/sh
+# Records what platform-image-fetch.sh would see, then lays out the stub layers.
+for l in bitbake openembedded-core; do
+	git -C "$2/sources/$l" status --porcelain --untracked-files=all --ignored
+done >"$FETCH_ST_LOG" 2>&1
+exec "${0%-st}" "$@"
+EOF
+chmod +x "$tmp/fetch-st"
+pyc_bb=$tmp/d/sources/bitbake/lib/bb/__pycache__/a.cpython-312.pyc
+pyc_oe=$tmp/d/sources/openembedded-core/meta/lib/oe/__pycache__/b.cpython-312.pyc
+mklayers() { # bitbake and openembedded-core checkouts whose __pycache__ files are git-ignored
+	rm -rf "$tmp/d" "$tmp/out" "$tmp/st.log"
+	for l in bitbake openembedded-core; do
+		git init -q "$tmp/d/sources/$l"
+		printf '__pycache__/\n*.pyc\n' >"$tmp/d/sources/$l/.git/info/exclude"
+	done
+	mkdir -p "${pyc_bb%/*}" "${pyc_oe%/*}"
+	printf 'bb\n' >"$pyc_bb"
+	printf 'oe\n' >"$pyc_oe"
+}
+mklayers
+FETCH=$tmp/fetch-st brun "$stub:$tools"
+check "ignored __pycache__ files: build ok" 0 "OK, 13 artefacts"
+expect "ignored __pycache__ files: bitbake's is removed" test ! -e "$pyc_bb"
+expect "ignored __pycache__ files: openembedded-core's is removed" test ! -e "$pyc_oe"
+expect "ignored __pycache__ files: the emptied __pycache__ directories are removed" test ! -e "${pyc_bb%/*}" -a ! -e "${pyc_oe%/*}"
+expect "ignored __pycache__ files: they are gone before the fetcher is called" test -e "$tmp/st.log" -a ! -s "$tmp/st.log"
+mklayers
+printf 'stray\n' >"$tmp/d/sources/bitbake/lib/bb/stray.pyc"
+FETCH=$tmp/fetch-st brun "$stub:$tools"
+check "an ignored file outside __pycache__: build ok" 0 "OK, 13 artefacts"
+expect "an ignored file outside __pycache__: it is kept" test "$(cat "$tmp/d/sources/bitbake/lib/bb/stray.pyc")" = stray
+expect "an ignored file outside __pycache__: the __pycache__ file beside it is removed" test ! -e "$pyc_bb"
+mklayers
+git -C "$tmp/d/sources/openembedded-core" add -f meta/lib/oe/__pycache__/b.cpython-312.pyc
+FETCH=$tmp/fetch-st brun "$stub:$tools"
+check "a tracked __pycache__ file: fails closed and names it" nonzero "not removing it" "meta/lib/oe/__pycache__/b.cpython-312.pyc"
+expect "a tracked __pycache__ file: it is kept" test "$(cat "$pyc_oe")" = oe
+expect "a tracked __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
+expect "a tracked __pycache__ file: nothing fetched or built" test ! -e "$tmp/st.log" -a ! -e "$tmp/log"
+mklayers
+printf '*.pyc\n!b.cpython-312.pyc\n' >"$tmp/d/sources/openembedded-core/.git/info/exclude"
+FETCH=$tmp/fetch-st brun "$stub:$tools"
+check "an untracked, not ignored __pycache__ file: fails closed and names it" nonzero "not removing it" "meta/lib/oe/__pycache__/b.cpython-312.pyc"
+expect "an untracked, not ignored __pycache__ file: it is kept" test "$(cat "$pyc_oe")" = oe
+expect "an untracked, not ignored __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
+rm -rf "$tmp/d" "$tmp/out"
 
 # Options.
 brun "$stub:$tools" --bogus

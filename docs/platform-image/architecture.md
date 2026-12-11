@@ -1,18 +1,15 @@
 # platform-image — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-11-12
-> A reference digest for the SPEC row [`platform-image`](../SPEC.md#features), which stays blocked on the owner's
-> approval. Every statement cites a document and section; a fact the documents do not give is under
-> [Missing](#missing), never guessed. Nothing here decides an open question: those are under
-> [Open questions](#open-questions).
+> **Status: NORMATIVE** · Scope: trusted-imx95 `platform-image` · Last verified: 2026-12-08
+> A reference digest for the SPEC row [`platform-image`](../SPEC.md#features), which stays blocked on the owner's approval. Every statement cites a document and
+> section; a fact the documents do not give is under [Missing](#missing), never guessed. Nothing here decides an open
+> question: those are under [Open questions](#open-questions).
 
-## Sources and how they were read
+## Sources
 
-The vendor documents live in a private context repository ([references/README.md](../references/README.md), "NXP
-documents and the Code Signing Tool"). This digest was written from a clone that could not reach that repository, so
-its board facts are taken from the citations the SPEC row already carries (docs/SPEC.md, Features, `platform-image`):
-UM12527 §1.2 Table 1, §2.3 Table 7, §2.6, §2.9 and §2.10. Each is cited below as the SPEC row cites it, and each is
-listed under [Missing](#missing) as not yet checked against UM12527 itself.
+Board facts come from the SPEC row's own citations (docs/SPEC.md, Features, `platform-image`), which cite the
+FRDM-IMX95-PRO board user manual, UM12527 Rev. 1.0, §1.2, §2.1, §2.3, §2.6, §2.9 and §2.10. The vendor documents are
+listed in [references/README.md](../references/README.md), "NXP documents and the Code Signing Tool".
 
 ## The problem
 
@@ -22,32 +19,31 @@ go-trusted-platform's image pipeline (docs/SPEC.md, Boundaries).
 
 ## The device the image runs on
 
-- The board is the NXP FRDM-IMX95-PRO, built on the i.MX 95: six Cortex-A55, one Cortex-M33, one Cortex-M7, the
-  EdgeLock secure enclave and the NPU (UM12527 §1.2, §2.1, as cited in docs/SPEC.md, Purpose;
+- The board is the NXP FRDM-IMX95-PRO, built on the i.MX 95 (docs/SPEC.md, Purpose;
   [references/README.md](../references/README.md), "The device").
 - The Linux image runs on the Cortex-A55 side; xkmsd from go-xkms runs on that Linux side (docs/SPEC.md, Purpose;
   Features, `platform-image`).
-- The board boots on the Cortex-M33 (UM12527 §2.3 Table 7, as cited in docs/SPEC.md, Features, `boot-container`).
-  The System Manager on the Cortex-M33 stays NXP's; this repository holds only its configuration (docs/SPEC.md,
-  Boundaries; Features, `system-manager-config`).
+- The System Manager stays NXP's; this repository holds only its configuration (docs/SPEC.md, Boundaries; Features,
+  `system-manager-config`).
 
 ## Boot devices
 
-| Boot device | Role | Source |
-|---|---|---|
-| 32 GB eMMC on uSDHC1 | The default boot device | UM12527 §1.2 Table 1, §2.3 Table 7, §2.6, §2.9, §2.10 (as cited in docs/SPEC.md, Features, `platform-image`) |
-| microSD | An alternative boot device, selected with SW4 | Same citations |
-| FlexSPI NOR | An alternative boot device, selected with SW4 | Same citations |
+The SPEC row names the board's default boot device and its alternatives, and the board's boot-mode selection
+(docs/SPEC.md, Features, `platform-image`; Interfaces). This document does not restate them.
 
-- The SW4 switch selects the boot mode (UM12527 §2.3, as cited in docs/SPEC.md, Features, `platform-image`;
-  Interfaces).
-- The board also offers the USB serial downloader as a boot mode (UM12527 §2.3, as cited in docs/SPEC.md,
-  Interfaces).
-- The signed boot container sits on the default boot device, the eMMC (UM12527 §2.3, as cited in docs/SPEC.md,
-  Interfaces). Its signing and verification are the `boot-container` row's, not this row's (docs/SPEC.md, Features,
-  `boot-container`).
-- The SPEC row cites its sections together; which of them describes which device is listed under
+- The signed boot container sits on the default boot device (docs/SPEC.md, Interfaces). Its signing and verification
+  are the `boot-container` row's, not this row's (docs/SPEC.md, Features, `boot-container`).
+- How each boot device is laid out is in [emmc-layout.md](emmc-layout.md) for the eMMC; the others are under
   [Missing](#missing).
+- How the image reaches a board without writing the eMMC is in [board-boot.md](board-boot.md): started from RAM
+  (route `ram`, the RAM boot bundle of `make platform-image-ram-bundle`, board steps B1 and B2) or booted from a
+  removable microSD (route `media`) that `make platform-image-write-sd` writes
+  (`scripts/platform-image-write-sd.sh`, which refuses an eMMC or any device the kernel does not report removable).
+  Test images "boot from removable microSD or serial download to RAM, observation only; nothing writes the eMMC
+  boot partitions or any fuse" (owner decision 1873, queue item 457).
+- Writing the eMMC, its boot partitions or its user area, is scripted nowhere and waits on the owner (production
+  boot medium, eMMC user-area writes, `boot1` and the U-Boot environment:
+  [emmc-layout.md](emmc-layout.md#open-questions)).
 
 ## Component boundaries
 
@@ -55,70 +51,168 @@ go-trusted-platform's image pipeline (docs/SPEC.md, Boundaries).
 |---|---|---|
 | The Linux image and its build | This repository; how it is built is the owner's decision | docs/SPEC.md, Boundaries; Release criteria |
 | The boot container and its signing | This repository, row `boot-container` | docs/SPEC.md, Features, `boot-container` |
-| The System Manager configuration on the Cortex-M33 | This repository, row `system-manager-config`; the System Manager itself is NXP's | docs/SPEC.md, Boundaries |
+| The System Manager configuration | This repository, row `system-manager-config`; the System Manager itself is NXP's | docs/SPEC.md, Boundaries |
 | xkmsd and the wire protocol | go-xkms, running xkmsd on the board's Linux side | docs/SPEC.md, Boundaries |
 | Provisioning, enrollment and attestation of the device and its image | go-trusted-platform | docs/SPEC.md, Boundaries; Features, `device-lifecycle` |
 | The Cortex-M7 firmware | trusted-firmware's `imx95` row; the split is open for the owner | docs/SPEC.md, Boundaries; Release criteria |
 
+## The build
+
+The image is built as [build.md](build.md) has it: every choice there is a provisional default pending the owner's
+answer on #14 ([Open questions](#open-questions), question 1), and the inputs are pinned in
+`platform-image/manifest.lock`, which this document does not restate. On a build host, both images, the production
+image and the debug image, have been built ([build-host-check.md](build-host-check.md); build.md, "Verified and not
+verified"), and the two builds of a `--repro` run are identical (build.md, "Reproducibility status"). The checkers'
+results on real builds, with their open findings, are in [real-build-checks.md](real-build-checks.md);
+`make platform-image-audit OUT=<dir>` runs every checker on one output directory
+([build.md](build.md#all-checkers-on-one-output-directory)). The image is unsigned (build.md, "Reproducibility
+status").
+
 ## Data flow
 
-The image reaches the board on one of the boot devices above and boots from it, from the eMMC by default (UM12527
-§2.3 Table 7, as cited in docs/SPEC.md, Features, `platform-image`). After boot, go-trusted-platform's control plane
-provisions, enrolls and attests the device and its image (docs/SPEC.md, Features, `device-lifecycle`). How the image
-is written to each device, its partition layout and the update path are not in any document in
-[references/](../references/README.md): see [Missing](#missing).
+The image reaches the board on one of its boot devices and boots from it, from the default boot device unless the
+boot mode selects another (docs/SPEC.md, Features, `platform-image`). After boot, go-trusted-platform's control plane
+provisions, enrolls and attests the device and its image (docs/SPEC.md, Features, `device-lifecycle`). The routes
+from RAM and from a removable microSD are in [board-boot.md](board-boot.md#boot-routes); writing the eMMC and the
+update path are under [Missing](#missing).
 
 ## Trust boundaries
 
 - AHAB secure boot authenticates the signed boot containers only. The guarantee docs/SPEC.md gives (Features,
   `boot-container`) is that the Cortex-M7 image is verified as a signed container before it runs. Verification of
   the kernel (an AHAB OS container or a signed FIT) and the integrity of the root filesystem (dm-verity) need
-  separately configured controls and are **unresolved**: see the
-  [verified-boot survey §3.3-§3.6](verified-boot-survey.md#33-u-boot-spl-and-u-boot-proper-ahab-authentication-of-later-images)
-  and TH1 in the [threat model](../threat-model.md). Boot-container authentication is not verification of the Linux
-  image.
+  separately configured controls and are **unresolved**: see TH1 in the [threat model](../threat-model.md).
+  Boot-container authentication is not verification of the Linux image.
 - The image is attested by go-trusted-platform; the evidence the device presents is an open question for the owner
   (docs/SPEC.md, Features, `device-lifecycle`).
-- Keys stay in the EdgeLock secure enclave's key store (RM00284 §2.4, §3.2, as cited in docs/SPEC.md, Features,
-  `secure-key-handling`); the image holds no key in the clear.
+- Keys stay in the EdgeLock secure enclave's key store (docs/SPEC.md, Features, `secure-key-handling`); the image
+  holds no key in the clear.
+
+## Security constraints
+
+These are this project's design constraints for the platform image, not vendor statements. Where a constraint is not
+met yet, it says so; an unmet constraint is an open finding, never a waived one. The secure-world constraints on
+U-Boot SPL, debug and the second container are in [secure-world/architecture.md](../secure-world/architecture.md#security-constraints).
+
+### Debug and production images
+
+- The debug image (shells, debug tools, a package manager) is separate from the production image and never holds
+  production keys ([build.md](build.md#the-image-recipes)) (proposed, pending owner question 146). A debug image is
+  never shipped as a product image.
+- The production image is built from pinned inputs only, and its root file system is mounted read-only (proposed,
+  pending owner question 168).
+
+### Kernel and userspace hardening
+
+- Root, and any compromised service, must not be able to read kernel memory, load unsigned kernel code or replace the
+  running kernel. The kernel is therefore built without `/dev/mem`, `/dev/port` and kexec
+  ([build.md](build.md#kernel-hardening-fragment)), and a release also needs kernel lockdown enabled early in
+  confidentiality mode and module signatures enforced (proposed, pending owner questions 141 and 143). Lockdown and enforced module signatures are not set yet: until
+  they are, no release may claim that root cannot change the running kernel.
+- The module signing key is held offline (in the HSM), never on a build host; the release's public certificate is a
+  pinned build input. A signing key generated per build is not used (proposed, pending owner question 142).
+- xkmsd runs confined by its systemd sandbox, as an unprivileged user, with an empty capability set
+  ([xkmsd.md](xkmsd.md#the-on-target-check)).
+
+### Boot chain
+
+- The boot containers are signed in a separate step after the build, with keys held in the HSM, never on a build host
+  ([build.md](build.md#build-system-choices)). A container built without the enclave firmware (the `_no_ahabfw`
+  targets) is for development only. Signing as a separate step is proposed, pending owner question 134.
+- The Cortex-M7 image sits inside the signed boot container, so that AHAB checks it before it runs (proposed, pending
+  owner question 43).
+- The product U-Boot verifies what it loads with AHAB container checks. Its stored U-Boot environment is open, owner
+  question 70 (see also 129); its U-Boot command prompt is open, owner question 71; the boot paths and commands it
+  keeps are open, owner question 72 (see also 169); all in [owner-questions.md](../owner-questions.md). Whatever is chosen, a check that
+  an environment variable can switch off is not trusted.
+- Proposed, pending owner question 70: a writable environment that can change the boot command is not a production
+  setting.
+- Proposed, pending owner question 72: the product U-Boot carries no fastboot, serial-download, fuse or storage-write
+  commands; `uuu` and fastboot are factory and development paths only.
+- The kernel authentication method is open, owner question 69. The candidate here signs the kernel image, device
+  tree and initramfs as a FIT configuration, not as single images. The dm-verity
+  root hash for the root file system comes from that signed configuration. Both are **unresolved** today (see
+  [Trust boundaries](#trust-boundaries)).
+- A board that boots while OEM open is not proof that its signatures are correct: the design assumes an OEM-open
+  boot can go on past an authentication failure (IMX95RM §13.17). Verification of a signed image on an open board
+  requires an empty enclave event log.
+- The enclave's glitch, voltage, clock and temperature detector settings are signed into the boot container. Their
+  values are chosen together with the `hsm-self-defence` row and are never left at a default by omission (proposed,
+  pending owner question 173).
+
+### Updates and rollback
+
+- An update's signature is verified before anything is written to the device. The update signing key is held in the
+  HSM and is separate from the SRK keys (proposed, pending owner question 161).
+- One update signature covers the whole release as a single unit, so parts signed separately cannot be combined into a
+  release that was never built.
+- An update never leaves the device without a bootable image: the previous good image stays bootable until the new one
+  has booted and been marked good.
+- Downgrades are refused. AHAB's version check covers the boot containers only, so the kernel and root file system need
+  their own rollback rule. Proposed, pending owner question 163: a boot-time floor kept in rollback-resistant storage,
+  not only a check in the install step.
+- The boot script and environment may only choose among images that have been verified; they never select an image
+  that skipped verification.
+- The boot container is not updated in the field until a field-update design for it is approved. The boot ROM's
+  fallback to a secondary container set (IMX95RM §13.3.2, §13.12.2, §13.13.10) is part of that design, not
+  an assumed recovery path. Whether and how the boot container is updated in the field is open, owner question 159.
+
+### Irreversible steps
+
+- Committing a version floor (`ahab_commit`) happens only after the new image has booted and been marked good, never
+  at install time, and never automatically or from a script without the owner's explicit approval
+  ([secure-world/architecture.md](../secure-world/architecture.md#firmware-update-and-rollback)) (proposed, pending
+  owner questions 2 and 160).
+- `fuse_version` stays at 0 in every container until the anti-rollback fuse map and its capacity are known
+  (IMX95RM §13.5, §13.12.2): each step of the floor uses fuses that cannot be recovered (proposed, pending owner
+  questions 1, 6 and 172).
+- Life-cycle close is irreversible and is done only at the provisioning station with the owner's approval
+  ([oem-key-provisioning/architecture.md](../oem-key-provisioning/architecture.md#life-cycle-close)). Nothing in this row writes a fuse,
+  the life-cycle state or an RPMB key ([emmc-layout.md](emmc-layout.md#board-steps)).
+
+### Build inputs and outputs
+
+- Every input is pinned by commit hash, not by tag, and checked against the lock before a build
+  ([build.md](build.md#what-is-in-the-tree)) (proposed, pending owner question 151). A prebuilt binary input that cannot be rebuilt is pinned by digest and
+  listed in the SBOM.
+- The reproducibility check compares unsigned artefacts; a signature is checked on its own, since a signature need not
+  be byte-identical across signings.
+- The image carries vendor firmware that may not be redistributed, so built images and build caches stay private.
+- Each released image's SBOM is kept with it and tied to the image digest (proposed, pending owner question 155).
 
 ## What this row does not do
 
 - It does not build the image with go-trusted-platform's image pipeline (docs/SPEC.md, Boundaries).
-- It does not implement xkmsd or define the wire protocol: go-xkms owns both (docs/SPEC.md, Boundaries). xkmsd on
-  the image's Linux side is blocked on go-xkms.
+- It does not implement xkmsd or define the wire protocol: go-xkms owns both (docs/SPEC.md, Boundaries).
 - It does not use the CompuLab Yocto image in `resources/` as the device's image: that image is reference material
   for another i.MX 95 board ([references/README.md](../references/README.md), "CompuLab reference material";
   docs/SPEC.md, Boundaries).
-- It does not choose a build system or reject alternatives: the build is the owner's decision (docs/SPEC.md,
-  Release criteria) and is under [Open questions](#open-questions).
+- It does not choose a build system: the build is the owner's decision and is under [Open questions](#open-questions) (docs/SPEC.md,
+  Release criteria). The provisional default is in [build.md](build.md).
 
 ## Missing
 
-- **UM12527 not checked in this lane.** The vendor context repository was not reachable from this clone. Every
-  UM12527 fact above is taken from the SPEC row's citations and is not yet checked against UM12527 Rev. 1.0 itself:
-  the eMMC's size and its uSDHC1 controller, the eMMC as the default boot device, the microSD and the FlexSPI NOR as
-  the SW4 alternatives (§1.2 Table 1, §2.3 Table 7, §2.6, §2.9, §2.10), the USB serial downloader (§2.3), the boot on
-  the Cortex-M33 (§2.3 Table 7), and the processor's cores (§1.2, §2.1).
-- **Which UM12527 section describes which boot device**, and the SW4 positions for each boot mode, are not checked.
-- **The FlexSPI NOR's size and part**, and the microSD slot's controller, are not given in any cited section this
-  lane could read.
+- **The board facts are cited, not checked here** against UM12527 Rev. 1.0 itself: which section describes which
+  boot device, and the boot-mode settings for each.
+- **The non-eMMC boot devices' parts and controllers** are not given in any cited section.
 - **The NXP Linux BSP documentation** the build needs is not in [references/](../references/README.md)
   (docs/SPEC.md, Features, `platform-image`; Release criteria).
-- **The i.MX 95 Security Reference Manual** is still missing ([references/README.md](../references/README.md)).
-  **IMX95RM**, the i.MX 95 Applications Processor Reference Manual, has been held since 2026-11-30 (Rev. 7); it gives
-  the boot ROM behaviour, including the boot devices and the fallback to the secondary image set (§13.3, pp. 283-285;
-  §13.12.2, pp. 303-304). What the ROM enforces in each life-cycle state still needs the Security Reference Manual.
+- **The i.MX 95 Security Reference Manual** is missing ([references/README.md](../references/README.md)). The boot
+  ROM behaviour the design relies on is cited at IMX95RM §13.3 and IMX95RM §13.12.2. What the ROM enforces in each life-cycle state needs the Security Reference Manual.
 - **The System Manager documentation** is missing (docs/SPEC.md, Features, `system-manager-config`).
 - **The image's partition layout** is put together, region by region and with its sources, in
-  [emmc-layout.md](emmc-layout.md) (proposed, pending owner approval); the vendor documents in
-  [references/](../references/README.md) do not give it, and the user-area part is #140's proposal (PR #158).
-- **The update and rollback path, and how the image is written to each boot device,** are given by no document in
-  [references/](../references/README.md).
+  [emmc-layout.md](emmc-layout.md) (proposed, pending owner approval); the user-area part is #140's proposal.
+- **The update and rollback path** is given by no document in [references/](../references/README.md).
+- **Writing the image to the eMMC**, its boot partitions or its user area, is given by no document and scripted
+  nowhere: it waits on the owner's answers ([emmc-layout.md](emmc-layout.md#open-questions)). The RAM and microSD
+  routes are in [board-boot.md](board-boot.md).
+- **A boot on a board**: the image has not yet booted by any route. The on-target check
+  (`make platform-image-target-check`) and the console-log check (`make platform-image-bootlog-check`,
+  [board-boot.md](board-boot.md#the-console-log-check)) have run against fixtures only.
 
 ## Open questions
 
-These are the owner's. This document answers none of them.
+These are the owner's; this document answers none of them.
 
 1. How the platform image is built: the image build system (#14). The CompuLab Yocto image is reference only
    (docs/SPEC.md, Release criteria).

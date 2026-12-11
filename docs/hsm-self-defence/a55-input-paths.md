@@ -101,7 +101,7 @@ Status: **confirmed from source**
 ## dm-verity status and kernel log
 
 Path: `/run/hsd-a55/dmsetup-status` and `/run/hsd-a55/kernel-log`, both written by the
-collector (PR #304 owns it; this note gives facts only).
+collector `hsm-self-defence/a55/detector-collect.sh` (this note gives facts only).
 
 Source (tag `lf-6.18.37-2.1.0`): `imx_v8_defconfig` lines 268-270 (`CONFIG_MD=y`, `CONFIG_BLK_DEV_DM=m`; no
 `DM_VERITY`); `platform-image/recipes-core/images/trusted-imx95-image.bb` (package
@@ -124,8 +124,9 @@ Status: **not confirmed**
 
 ## Case-open switch
 
-Path: none chosen. No device tree node for a case switch exists in the PRO tree (no
-`gpio-keys` node), so there is nothing to read yet.
+Path: `/run/hsd-a55/case-switch`, written by the collector from the character device
+(the second option below). The stock PRO tree has no node for a case switch (no
+`gpio-keys` node); the overlay in `case-switch.md` names the line `case-open`.
 
 Source (tag `lf-6.18.37-2.1.0`): `drivers/gpio/Kconfig` lines 64-106; `drivers/gpio/gpiolib-sysfs.c` lines
 163, 604; `drivers/input/keyboard/gpio_keys.c` lines 72, 102-125, 305, 378-380,
@@ -148,10 +149,19 @@ Options, with config needs and costs:
   that reads the event device; the sysfs `switches` attribute lists which switch
   codes exist, not their state.
 
-Recommendation: none. The pin is not chosen here.
+Taken: the character device. It needs no kernel config change and no device tree
+change beyond the overlay's line name. `hsm-self-defence/a55/detector-collect.sh` runs
+`gpioget --numeric --strict --by-name case-open` from libgpiod 2 (the pinned
+meta-openembedded carries libgpiod 1.6.5 and 2.2.4; BitBake takes the newer unless a
+preferred version says otherwise; the tools are in the `libgpiod-tools` package). The
+line is found by name, refused when the name is not unique, requested as an input for
+the read only, and printed as the raw level `0` or `1`; the collector writes that to
+`/run/hsd-a55/case-switch` and writes no file on any other answer. The pin is in
+`case-switch.md`.
 
 Board check (read-only): read `/proc/bus/input/devices` and `/sys/kernel/debug/gpio`
-if debugfs is mounted, to see which lines are already claimed.
+if debugfs is mounted, to see which lines are already claimed; `gpioinfo` to see the
+line `case-open` once the overlay is applied, and whether the image has `gpioget`.
 
 Status: **not confirmed**
 
@@ -186,20 +196,25 @@ Status: **confirmed from source**
 
 ## What changes in the reader
 
-These are the default paths the facts support replacing. Nothing is changed by this
-note.
+These are the default paths the facts support replacing. The reader uses the
+replacement for the case-open switch only; the others are the defaults as written. One
+format follows from these facts: the parser takes `circuit_breaker_state` as the word
+`open` or `closed` and records it as that word (record format version 3 and later); any
+other text, a number included, is `malformed`.
 
 - ELE counters: the placeholder directory can be replaced by
   `sys/bus/platform/devices/secure-enclave-0/ele_stats/<counter>`, once the board
   check shows that node name. The documented decimal format holds for the two counts
-  and not for `circuit_breaker_state`, which is the word `open` or `closed`.
+  and not for `circuit_breaker_state`, which is the word `open` or `closed`; the parser
+  takes the word. Still not checked on a board.
 - Watchdog boot status: the default path stays valid, but it always reads 0, so it
   adds no signal on this driver.
 - Lockdown: the default path stays as written; the file does not exist until a
   kernel config change adds the lockdown LSM.
 - dm-verity status and kernel log: the collector paths stay as they are; there is no
   verity target for the first to report.
-- Case-open switch: the facts support no replacement. The placeholder stays until a
-  pin and one of the options above are chosen.
+- Case-open switch: replaced. `HSD_READER_DEFAULT_CASE_SWITCH` is
+  `run/hsd-a55/case-switch`, the file the collector writes from `gpioget`; the record
+  keeps the raw level.
 - SM reset reason: arrives through the kernel log path; the line shape matches the
   documented grammar apart from the capitalised boot kind.

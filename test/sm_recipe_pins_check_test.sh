@@ -43,6 +43,22 @@ trees() {
 	mkdir -p "$d/repo/scripts"
 	cp -R "$ROOT/system-manager" "$ROOT/platform-image" "$d/repo/"
 	cp "$ROOT/scripts/sm-build.sh" "$d/repo/scripts/"
+	# The scratch image route carries none of the system-manager patches:
+	# each case below adds the copies it tests.
+	local p name line keep=()
+	for p in "$d"/repo/system-manager/patches/*.patch; do
+		rm -f "$d/repo/platform-image/recipes-bsp/imx-system-manager/files/${p##*/}"
+	done
+	while IFS= read -r line; do
+		case "$line" in 'SRC_URI += "file://'*)
+			name=${line#'SRC_URI += "file://'}
+			name=${name%\"}
+			if [ -e "$d/repo/system-manager/patches/$name" ]; then continue; fi
+			;;
+		esac
+		keep+=("$line")
+	done <"$d/repo/$bba"
+	printf '%s\n' "${keep[@]}" >"$d/repo/$bba"
 	w "$mi/meta-imx-bsp/conf/layer.conf" \
 		'BBPATH .= ":${LAYERDIR}"' \
 		'BBFILES += "${LAYERDIR}/recipes-*/*/*.bb \' \
@@ -67,7 +83,7 @@ trees() {
 		'SYSTEM_MANAGER_CONFIG ?= "INVALID"' \
 		'EXTRA_OEMAKE = "CONFIG=${SYSTEM_MANAGER_CONFIG} \' \
 		'    M=${SYSTEM_MANAGER_MONITOR_MODE}"' \
-		"SYSTEM_MANAGER_MONITOR_MODE ??= \"$mode\"" \
+		'SYSTEM_MANAGER_MONITOR_MODE ??= "2"' \
 		'do_compile() {' \
 		'    SRCREV="not read"' \
 		'}' \
@@ -105,6 +121,27 @@ fresh() {
 	trees "$T"
 }
 
+# The image's distro conf sets SYSTEM_MANAGER_MONITOR_MODE to sm_monitor_mode
+# (line $dline); meta-imx's include above keeps NXP's weak default 2.
+distro=platform-image/conf/distro/trusted-imx95.conf
+dline=$(
+	n=0
+	while IFS= read -r line; do
+		n=$((n + 1))
+		case "$line" in 'SYSTEM_MANAGER_MONITOR_MODE '*) echo "$n" ;; esac
+	done <"$ROOT/$distro"
+)
+
+# nodistro: drops that line from $T's distro conf, so meta-imx's value stands.
+nodistro() {
+	local keep=() line
+	while IFS= read -r line; do
+		case "$line" in 'SYSTEM_MANAGER_MONITOR_MODE '*) continue ;; esac
+		keep+=("$line")
+	done <"$T/repo/$distro"
+	printf '%s\n' "${keep[@]}" >"$T/repo/$distro"
+}
+
 # full: runs the check on $T with both trees.
 full() {
 	run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale"
@@ -117,7 +154,8 @@ full
 check "good trees pass" 0 \
 	"PASS srcrev: SRCREV $commit (meta-imx:$rdir/imx-system-manager_2026q3.bb:5) equals sm_commit" \
 	"PASS config: SYSTEM_MANAGER_CONFIG $config (meta-imx:meta-imx-bsp/conf/machine/$machine.conf:4)" \
-	"PASS monitor-mode: SYSTEM_MANAGER_MONITOR_MODE $mode (meta-imx:$rdir/$inc:4)" \
+	"PASS monitor-mode: SYSTEM_MANAGER_MONITOR_MODE $mode ($distro:$dline) equals sm_monitor_mode" \
+	"PASS layer-override: $distro:$dline sets SYSTEM_MANAGER_MONITOR_MODE to sm_monitor_mode $mode, the one assignment of it the layer makes" \
 	"INFO branch: master (meta-imx:$rdir/imx-system-manager_2026q3.bb:4)" \
 	"PASS recipe-path:" "PASS lock:" "PASS layer-override:" \
 	"INFO recipe-selection: bitbake selects meta-imx:$rdir/imx-system-manager_2026q3.bb" \
@@ -138,29 +176,48 @@ run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --strict
 check "--strict: an UNKNOWN exits 1, no --meta-freescale among them" 1 \
 	"UNKNOWN recipe-selection: not run: needs --meta-freescale too" "SUMMARY sm-recipe-pins: UNKNOWN"
 
-# The real repository, in-tree checks only: one image-delta INFO per patch.
+# The real repository, in-tree checks only: the image route carries every
+# system-manager patch, so --strict-delta passes with one PASS per patch.
 patches=("$ROOT"/system-manager/patches/*.patch)
-run python3 "$chk" --tree-only
-check "--tree-only on the repo: no FAIL, UNKNOWN for the distro conf's unread include" 0 \
+run python3 "$chk" --tree-only --strict-delta
+check "--tree-only --strict-delta on the repo: no FAIL, UNKNOWN for the distro conf's unread include" 0 \
 	"UNKNOWN parse: conf/distro/poky.conf (require at platform-image/conf/distro/trusted-imx95.conf:3) is not read" \
 	"PASS layer-override:" "SUMMARY sm-recipe-pins: UNKNOWN" \
 	"is image-only: it fixes the build date"
-n=0
-while IFS= read -r line; do
-	case "$line" in "INFO image-delta: system-manager/patches/"*" is not carried by the image route"*) n=$((n + 1)) ;; esac
-done <<<"$OUT"
-if [ "$n" -eq "${#patches[@]}" ] && [ "$n" -gt 0 ]; then
-	pass "--tree-only: one image-delta INFO per patch ($n)"
+if [[ "$OUT" == *FAIL* ]]; then
+	fail "--tree-only --strict-delta on the repo prints no FAIL line" "$OUT"
 else
-	fail "--tree-only: one image-delta INFO per patch" "$n INFO lines for ${#patches[@]} patches"
+	pass "--tree-only --strict-delta on the repo prints no FAIL line"
+fi
+n=0
+for p in "${patches[@]}"; do
+	name=${p#"$ROOT/"}
+	case "$OUT" in *"PASS image-delta: $name is carried by the image route as platform-image/recipes-bsp/imx-system-manager/files/${p##*/} ("*) n=$((n + 1)) ;; esac
+done
+if [ "$n" -eq "${#patches[@]}" ] && [ "$n" -gt 0 ]; then
+	pass "--tree-only --strict-delta: one image-delta PASS per patch ($n)"
+else
+	fail "--tree-only --strict-delta: one image-delta PASS per patch" "$n PASS lines for ${#patches[@]} patches"
 fi
 
-run python3 "$chk" --tree-only --strict-delta
-check "--strict-delta on the repo fails on each patch" 1 \
-	"FAIL image-delta: system-manager/patches/0001-" \
-	"FAIL image-delta: system-manager/patches/0002-" \
-	"FAIL image-delta: system-manager/patches/0003-" \
-	"applying it in the image is an open decision (#13)" "SUMMARY sm-recipe-pins: FAIL"
+# A copy of the repository whose image copy of 0002 differs by one byte.
+D=$(mktemp -d "$TMP_ROOT/onebyte.XXXXXX")
+mkdir -p "$D/scripts"
+cp -R "$ROOT/system-manager" "$ROOT/platform-image" "$D/"
+cp "$ROOT/scripts/sm-build.sh" "$D/scripts/"
+p2=("$D"/system-manager/patches/0002-*.patch)
+c2=$D/platform-image/recipes-bsp/imx-system-manager/files/${p2[0]##*/}
+if [ -f "$c2" ]; then
+	first=$(dd if="$c2" bs=1 count=1 2>/dev/null)
+	if [ "$first" = X ]; then flip=Y; else flip=X; fi
+	printf '%s' "$flip" | dd of="$c2" bs=1 count=1 conv=notrunc 2>/dev/null
+	run python3 "$chk" --root "$D" --tree-only --strict-delta
+	check "an image copy of 0002 one byte off fails --strict-delta" 1 \
+		"FAIL image-delta: ${p2[0]#"$D/"} is not carried by the image route" \
+		"SUMMARY sm-recipe-pins: FAIL"
+else
+	fail "an image copy of 0002 one byte off fails --strict-delta" "the image has no copy ${c2#"$D/"}"
+fi
 
 # A byte-identical copy of 0003 under another name, added by a bbappend.
 fresh carry
@@ -651,10 +708,55 @@ check "the machine conf's own line wins over its include" 0 \
 	"PASS config: SYSTEM_MANAGER_CONFIG $config (meta-imx:meta-imx-bsp/conf/machine/$machine.conf:4)"
 
 fresh mode
+nodistro
 w "$T/meta-imx/$rdir/$inc" 'SYSTEM_MANAGER_MONITOR_MODE ??= "1"'
 full
 check "SYSTEM_MANAGER_MONITOR_MODE ??= 1 fails" 1 \
 	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 1 (meta-imx:$rdir/$inc:1) is not sm_monitor_mode $mode"
+
+# The distro conf's plain = beats meta-imx's weak default; without it NXP's 2 stands.
+fresh mode-nodistro
+nodistro
+full
+check "without the distro conf's line, meta-imx's default 2 fails a mode $mode lock" 1 \
+	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 2 (meta-imx:$rdir/$inc:4) is not sm_monitor_mode $mode" \
+	"PASS layer-override: no file under platform-image/ sets"
+fresh mode-weak
+w "$T/meta-imx/$rdir/$inc" 'SYSTEM_MANAGER_MONITOR_MODE ??= "1"'
+full
+check "the distro conf's line beats a meta-imx ??= 1" 0 \
+	"PASS monitor-mode: SYSTEM_MANAGER_MONITOR_MODE $mode ($distro:$dline) equals sm_monitor_mode"
+
+# The distro conf may set it once, plainly, to the lock's value; nothing else.
+fresh distro-differs
+nodistro
+printf '%s\n' 'SYSTEM_MANAGER_MONITOR_MODE = "2"' >>"$T/repo/$distro"
+full
+check "a distro conf value that differs from the lock fails" 1 \
+	"sets SYSTEM_MANAGER_MONITOR_MODE to \"2\", not sm_monitor_mode \"$mode\" (SYSTEM_MANAGER_MONITOR_MODE = \"2\"); the distro conf sets it once, plainly, to sm_monitor_mode" \
+	"FAIL monitor-mode: SYSTEM_MANAGER_MONITOR_MODE 2 ($distro:"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "--tree-only: a distro conf value that differs from the lock fails" 1 \
+	"FAIL layer-override: $distro:" "not sm_monitor_mode \"$mode\""
+fresh distro-twice
+printf '%s\n' "SYSTEM_MANAGER_MONITOR_MODE = \"$mode\"" >>"$T/repo/$distro"
+full
+check "a second distro conf assignment fails, even of the lock's value" 1 \
+	"sets SYSTEM_MANAGER_MONITOR_MODE a second time (first at $distro:$dline)"
+fresh distro-weak
+nodistro
+printf '%s\n' "SYSTEM_MANAGER_MONITOR_MODE ?= \"$mode\"" >>"$T/repo/$distro"
+full
+check "a ?= in the distro conf fails" 1 \
+	"sets SYSTEM_MANAGER_MONITOR_MODE with ?=, not a plain ="
+fresh distro-override
+nodistro
+printf '%s\n' "SYSTEM_MANAGER_MONITOR_MODE:mx95 = \"$mode\"" >>"$T/repo/$distro"
+# With the layers given the parse stops on the override (exit 2); the
+# in-tree check alone names it.
+run python3 "$chk" --root "$T/repo" --tree-only
+check "an override in the distro conf fails" 1 \
+	"sets SYSTEM_MANAGER_MONITOR_MODE through an override or a flag"
 
 # make takes the last M= and CONFIG= on its command line.
 fresh make-args
@@ -710,6 +812,45 @@ printf '%s\n' 'SM_ARGS = "unused M=1"' 'EXTRA_OEMAKE += "OTHER=${SM_ARGS}"' >>"$
 full
 check "an M= a reference adds inside another assignment's value fails" 1 \
 	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+# make takes every assignment operator on its command line, not only =.
+fresh make-colon
+printf '%s\n' 'EXTRA_OEMAKE:append = " M:=1"' >>"$T/repo/$bba"
+full
+check "an EXTRA_OEMAKE:append of M:=1 with the locked mode fails" 1 \
+	"FAIL monitor-mode: make gets M=1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+run python3 "$chk" --root "$T/repo" --tree-only
+check "an EXTRA_OEMAKE:append of M:=1 fails layer-override under --tree-only" 1 \
+	"FAIL layer-override: $bba:9 passes M= or CONFIG= to make for imx-system-manager (EXTRA_OEMAKE:append = \" M:=1\"); make takes them from the locked SYSTEM_MANAGER_* variables only"
+fresh make-config-assign
+printf '%s\n' "EXTRA_OEMAKE += \"'CONFIG ::= other'\"" >>"$T/meta-imx/$rdir/$inc"
+full
+check "an EXTRA_OEMAKE += 'CONFIG ::= other' fails" 1 \
+	"FAIL config: make gets CONFIG=other, the last of 2 CONFIG= in EXTRA_OEMAKE, not sm_config $config"
+fresh make-plus
+printf '%s\n' 'EXTRA_OEMAKE += "M+=1"' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an M+=1 after the locked M= fails" 1 \
+	"FAIL monitor-mode: make gets M=$mode 1, the last of 2 M= in EXTRA_OEMAKE, not sm_monitor_mode $mode"
+fresh make-cond
+printf '%s\n' 'EXTRA_OEMAKE += "M?=1"' >>"$T/meta-imx/$rdir/$inc"
+full
+check "an M?=1 after the locked M= leaves the locked mode" 0 \
+	"PASS monitor-mode: make gets M=$mode from EXTRA_OEMAKE, equal to sm_monitor_mode"
+fresh make-shell
+printf '%s\n' 'EXTRA_OEMAKE += "M!=true"' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "an M!= from a shell command is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: the arguments EXTRA_OEMAKE passes to make are not established: EXTRA_OEMAKE sets M from a shell command: M!=true"
+fresh make-eval
+printf '%s\n' 'EXTRA_OEMAKE += "--eval=M=1"' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "a make --eval is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: the arguments EXTRA_OEMAKE passes to make are not established: EXTRA_OEMAKE passes make text to evaluate: --eval=M=1"
+fresh make-unparsed
+printf '%s\n' 'EXTRA_OEMAKE += "M:x=1"' >>"$T/meta-imx/$rdir/$inc"
+run python3 "$chk" --root "$T/repo" --meta-imx "$T/meta-imx" --meta-freescale "$T/meta-freescale" --strict
+check "an argument with = the check does not parse is UNKNOWN, not PASS" 1 \
+	"UNKNOWN monitor-mode: the arguments EXTRA_OEMAKE passes to make are not established: EXTRA_OEMAKE passes make an argument the check does not parse: M:x=1"
 # make can get arguments outside EXTRA_OEMAKE: a bbappend's do_compile, or
 # MAKEFLAGS in its environment.
 fresh make-task
@@ -741,6 +882,7 @@ check "a do_compile in the layer's bbappend fails layer-override" 1 \
 	"FAIL layer-override: $bba:9 defines or extends do_compile, which decides make's command line for imx-system-manager (do_compile:append() {); make takes its arguments from the recipe's EXTRA_OEMAKE only"
 
 fresh mode-layer
+nodistro
 printf '%s\n' 'SYSTEM_MANAGER_MONITOR_MODE = "1"' >>"$T/meta-imx/meta-imx-bsp/conf/layer.conf"
 full
 check "SYSTEM_MANAGER_MONITOR_MODE = 1 in a layer.conf beats the recipe default and fails" 1 \

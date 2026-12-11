@@ -192,6 +192,67 @@ hsm_err_t hsm_delete_key(hsm_hdl_t key_management_hdl, op_delete_key_args_t *arg
 	return env_err();
 }
 
+hsm_err_t hsm_open_data_storage_service(hsm_hdl_t key_store_hdl, open_svc_data_storage_args_t *args,
+					hsm_hdl_t *data_storage_hdl)
+{
+	(void)key_store_hdl;
+	note("open_data_storage flags=0x%x", (unsigned)args->flags);
+	*data_storage_hdl = 5;
+	return HSM_NO_ERROR;
+}
+
+hsm_err_t hsm_close_data_storage_service(hsm_hdl_t data_storage_hdl)
+{
+	(void)data_storage_hdl;
+	note("close_data_storage");
+	return HSM_NO_ERROR;
+}
+
+static FILE *data_file(uint32_t id, const char *mode)
+{
+	const char *base = getenv("ELE_FAKE_DATA");
+	char path[512];
+
+	if (!base || snprintf(path, sizeof(path), "%s.%u", base, (unsigned)id) >= (int)sizeof(path))
+		return NULL;
+	return fopen(path, mode);
+}
+
+hsm_err_t hsm_data_storage(hsm_hdl_t data_storage_hdl, op_data_storage_args_t *args)
+{
+	FILE *f;
+
+	(void)data_storage_hdl;
+	fake.ds_calls++;
+	fake.ds_flags = args->flags;
+	fake.ds_id = args->data_id;
+	note("data_storage id=%u flags=0x%x size=%u", (unsigned)args->data_id, (unsigned)args->flags,
+	     (unsigned)args->data_size);
+	if (args->flags & HSM_OP_DATA_STORAGE_FLAGS_STORE) {
+		update_dies();
+		if (fake.ds_mode == 2 || args->data_size > sizeof(fake.ds_buf))
+			return HSM_GENERAL_ERROR;
+		memcpy(fake.ds_buf, args->data, args->data_size);
+		fake.ds_len = args->data_size;
+		if ((f = data_file(args->data_id, "wb"))) {
+			fwrite(args->data, 1, args->data_size, f);
+			fclose(f);
+		}
+		return env_err();
+	}
+	if (fake.ds_mode == 2)
+		return HSM_GENERAL_ERROR;
+	if ((f = data_file(args->data_id, "rb"))) {
+		fake.ds_len = (uint32_t)fread(fake.ds_buf, 1, sizeof(fake.ds_buf), f);
+		fclose(f);
+	}
+	if (fake.ds_len == 0)
+		return HSM_GENERAL_ERROR;
+	memcpy(args->data, fake.ds_buf, fake.ds_len < args->data_size ? fake.ds_len : args->data_size);
+	args->exp_output_size = fake.ds_mode == 1 ? args->data_size + 1 : fake.ds_len;
+	return HSM_NO_ERROR;
+}
+
 /* The counter-split read. Mode (fake.split_mode, else ELE_FAKE_SPLIT): 0 the
  * device reports a split with ELE HSM words, 1 a split with none for the ELE
  * HSM, 2 the read fails, 3 the read succeeds with ELE HSM words and a warning
@@ -219,6 +280,45 @@ hsm_err_t hsm_dev_mono_counter(hsm_hdl_t sess_hdl, op_dev_mono_counter_args_t *a
 	 * library returns as HSM_NO_ERROR with the counts copied. */
 	if (mode == 3)
 		args->warning = 0x10;
+	return HSM_NO_ERROR;
+}
+
+/* Known bytes: information byte i is (5*i + 2) & 0xff, then the challenge;
+ * signature byte i is (7*i + 3) & 0xff. Every output buffer is allocated,
+ * as the pinned library does, for the caller to free. */
+hsm_err_t hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args)
+{
+	uint16_t info = fake.attest_mode == 3 ? 600 : fake.attest_mode == 4 ? 0 : 272;
+	uint16_t sig = fake.attest_mode == 2 ? 64 : 96;
+	uint16_t i;
+
+	(void)sess_hdl;
+	fake.attest_calls++;
+	fake.attest_ch_len = args->nounce_sz;
+	if (args->nounce && args->nounce_sz <= sizeof(fake.attest_ch))
+		memcpy(fake.attest_ch, args->nounce, args->nounce_sz);
+	note("dev_attest len=%u", (unsigned)args->nounce_sz);
+	if (fake.attest_mode == 1 || !args->nounce || (args->nounce_sz != 4 && args->nounce_sz != 16))
+		return HSM_GENERAL_ERROR;
+	args->uid = malloc(16);
+	args->sha_rom_patch = malloc(32);
+	args->sha_fw = malloc(32);
+	args->rsp_nounce = malloc(16);
+	args->oem_srkh = malloc(64);
+	args->oem_pqc_srkh = malloc(64);
+	args->info_buf = malloc(info ? info : 1);
+	args->signature = malloc(sig);
+	if (!args->uid || !args->sha_rom_patch || !args->sha_fw || !args->rsp_nounce || !args->oem_srkh ||
+	    !args->oem_pqc_srkh || !args->info_buf || !args->signature)
+		abort();
+	for (i = 0; i < info; i++)
+		args->info_buf[i] = (uint8_t)(5 * i + 2);
+	if (info >= args->nounce_sz)
+		memcpy(args->info_buf + info - args->nounce_sz, args->nounce, args->nounce_sz);
+	for (i = 0; i < sig; i++)
+		args->signature[i] = (uint8_t)(7 * i + 3);
+	args->info_buf_sz = info;
+	args->sign_sz = sig;
 	return HSM_NO_ERROR;
 }
 

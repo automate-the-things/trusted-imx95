@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Offline checks of the firmware TPM image configuration (proposed, pending owner
-# approval, SPEC row ftpm, issue #140): the revision pins match
-# docs/secure-world/build.md, NV is on REE FS with RPMB off, and the debug image
-# alone carries tpm2-tools.
+# Offline checks of the firmware TPM image configuration (SPEC row ftpm,
+# approved; issue #378; provisional defaults): the revision pins match
+# docs/secure-world/build.md, the NV storage follows TRUSTED_IMX95_FTPM_NV (REE FS
+# by default, RPMB only under rpmb), and the debug image
+# installs tpm2-tools by name; the production image gets it through the EK package.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -85,7 +86,7 @@ expect "optee-os: EARLY_TA_PATHS names the fTPM TA UUID" nc "$os_app" 'EARLY_TA_
 expect "the fTPM TA UUID is the one the secure-world doc gives" ncstr "$os_app" 'FTPM_TA_UUID = "bc50d971-d4c9-42c4-82cb-343fb7f37896"'
 expect "optee-os: the PKCS#11 TA is an in-tree early TA (as secure-world-build.sh)" ncstr "$os_app" 'CFG_IN_TREE_EARLY_TAS=pkcs11/fd02c9da-306c-48c7-a49c-bbd827ae86ee'
 
-# tee-supplicant and the persistent NV (SPEC row ftpm, #140).
+# tee-supplicant and the persistent NV (SPEC row ftpm, #378).
 nv=$odir/trusted-imx95-tee-nv_1.0.bb
 nvf=$odir/trusted-imx95-tee-nv
 wks=$ROOT/platform-image/files/wic/trusted-imx95.wks.in
@@ -248,10 +249,10 @@ incval() {
 }
 hard=$(incval TRUSTED_IMX95_OPTEE_HARDENING || true)
 gate=$(incval TRUSTED_IMX95_OPTEE_CONF_REQUIRED || true)
-for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y; do
+for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y; do
 	expect "the shared hardening set carries $w" has_in " $hard " " $w "
 done
-for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n; do
+for w in CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n; do
 	expect "the shared conf.mk gate requires $w" has_in " $gate " " $w "
 done
 expect "the shared flags pass the hardening set to make" nc "$flags" '^EXTRA_OEMAKE \+= "\$\{TRUSTED_IMX95_OPTEE_HARDENING\}"$'
@@ -308,7 +309,7 @@ mkconf() { # mkconf NAME LINE...: a conf.mk fixture in $ck/NAME
 }
 reefs_conf="CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
 rpmb_conf="CFG_REE_FS=y CFG_RPMB_FS=y CFG_REE_FS_INTEGRITY_RPMB=y CFG_INSECURE=n"
-gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_WITH_SOFTWARE_PRNG=y"
+gate_ok="CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"
 # shellcheck disable=SC2086
 {
 	mkconf ok $reefs_conf $gate_ok
@@ -360,9 +361,16 @@ done
 rpfs=$(git -C "$ROOT" grep -h 'CFG_RPMB_FS=y' -- platform-image | grep -v "^${sel}_CONF\[rpmb\] = " || true)
 expect "CFG_RPMB_FS=y occurs only in the rpmb set" test "$rpfs" = "$rpset"
 
-# tpm2-tools: the debug image only.
+# tpm2-tools (owner decision 1873, queue item 463; plan 378 slice 6): the production image installs
+# the EK package, which brings tpm2-tools through its RDEPENDS; the debug image
+# requires the production image and names tpm2-tools as well.
 expect "the debug image installs tpm2-tools" nc "$dbg" 'IMAGE_INSTALL.*tpm2-tools'
-expect "the production image does not name tpm2-tools" none tpm2-tools "$img"
+expect "the debug image requires the production image" nc "$dbg" '^require trusted-imx95-image\.bb$'
+expect "the production image installs the EK package" nc "$img" '^IMAGE_INSTALL:append = " trusted-imx95-ftpm-ek"$'
+no_tools() { ! nc "$1" 'tpm2-tools'; }
+expect "the production image takes tpm2-tools only through the EK package" no_tools "$img"
+ek_rec=$ROOT/platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb
+expect "the EK package needs tpm2-tools" nc "$ek_rec" '^RDEPENDS:\$\{PN\} = "tpm2-tools"$'
 
 # The documentation: exists, marks its defaults provisional, no internal detail.
 expect "docs/ftpm/build.md exists" test -s "$doc"
@@ -378,7 +386,26 @@ expect "docs/ftpm/build.md names the reefs value" has "$doc" '`reefs`'
 expect "docs/ftpm/build.md names the rpmb value" has "$doc" '`rpmb`'
 expect "docs/ftpm/build.md ties the selector to the design's question 1" has "$doc" '[question 1](README.md#open-questions-for-the-owner)'
 # shellcheck disable=SC2016 # markdown backticks, literal
-expect "docs/ftpm/build.md says no Yocto build used rpmb" has "$doc" 'no Yocto build parsed or built the image with `rpmb`'
+expect "docs/ftpm/build.md says the Yocto parse took rpmb and no Yocto build used it" has "$doc" 'the Yocto parse took `rpmb`, but no Yocto build built the image with `rpmb`'
+# The image parse takes the selector (issue #378): the script passes it through,
+# checks the recipe's value, and the parse under rpmb skips the debug image.
+pdoc=$ROOT/docs/ftpm/rpmb-parse.md
+pscript=$ROOT/scripts/platform-image-parse.sh
+expect "docs/ftpm/rpmb-parse.md exists" test -s "$pdoc"
+expect "docs/ftpm/rpmb-parse.md says PROPOSED" has "$pdoc" '**Status: PROPOSED**'
+expect "docs/ftpm/rpmb-parse.md names the NV selector" has "$pdoc" "$sel"
+expect "docs/ftpm/rpmb-parse.md links build.md" has "$pdoc" '(build.md)'
+expect "docs/ftpm/rpmb-parse.md names no /home path" none '/home/' "$pdoc"
+expect "docs/ftpm/rpmb-parse.md records the Yocto parse with rpmb" has "$pdoc" 'TRUSTED_IMX95_FTPM_NV=rpmb make platform-image-parse'
+expect "docs/ftpm/rpmb-parse.md quotes the parse's OK line" has "$pdoc" 'platform-image-parse: OK'
+expect "docs/ftpm/rpmb-parse.md quotes the debug image skipped" has "$pdoc" 'trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb'
+# shellcheck disable=SC2016 # markdown backticks, literal
+expect "docs/ftpm/rpmb-parse.md says the image was not built with rpmb" has "$pdoc" 'The image was not built with `rpmb`'
+expect "the parse script passes the selector through to bitbake" ncstr "$pscript" "BB_NUMBER_THREADS PARALLEL_MAKE $sel\""
+expect "the parse script reads the selector from the fTPM recipe" ncstr "$pscript" "bitbake -e optee-ftpm"
+# shellcheck disable=SC2016 # a shell test, literal
+expect "the parse script skips the debug image under rpmb" ncstr "$pscript" '[ "$effective_nv" = rpmb ]'
+expect "the parse script resolves the selection with the shared helper" ncstr "$pscript" 'scripts/ftpm-nv-select.sh'
 expect "docs/ftpm/README.md names the NV selector" has "$ROOT/docs/ftpm/README.md" "$sel"
 expect "docs/ftpm/README.md marks the RPMB frame route unconfirmed" has "$ROOT/docs/ftpm/README.md" 'Open, all **unconfirmed**'
 

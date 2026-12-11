@@ -36,6 +36,9 @@ sha() { local h; h=$(sha256sum "$1") && echo "${h%% *}"; }
 shabytes() { local h; h=$(head -c "$2" "$1" | sha256sum) && echo "${h%% *}"; }
 
 # --- fixtures ---------------------------------------------------------------
+# init's test switch: on a test host the handler never reboots and never drops
+# the page cache. Only rehearsal_reboots runs a handler without it.
+export RESCUE_TEST_HOST=1
 dev=$tmp/dev
 sys=$tmp/sys
 mkdir -p "$dev" "$sys/block/mmcblk0boot0" "$sys/block/mmcblk0boot1" "$tmp/bk" "$tmp/fakebin"
@@ -72,6 +75,10 @@ while True:
     c, _ = s.accept()
     p = subprocess.Popen(["sh", init, "--handle"], stdin=c.fileno(), stdout=c.fileno())
     p.wait()
+    # Each handler's exit status, one line per connection, before the
+    # client sees the end of its reply.
+    with open(portfile + ".rc", "a") as f:
+        f.write("%d\n" % p.returncode)
     c.close()
 EOS
 # A client of the rescue protocol: client.py <port> <key file> <line>
@@ -355,6 +362,21 @@ for name in sda mmcblk0p1 mmcblk1 ../dev/mmcblk0 mmcblk0boot2 "mmcblk0;x"; do
 done
 ok "the refused writes changed nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 ok "decoys untouched" test "$(<"$dev/sda")" = decoy
+
+# The replay-protected partition is never a target: a stand-in holds
+# random bytes, and both verbs are refused with no byte read or written.
+head -c 4096 /dev/urandom >"$dev/mmcblk0rpmb"
+rpmb_before=$(sha "$dev/mmcblk0rpmb")
+rpmb_head=$(shabytes "$dev/mmcblk0rpmb" 10)
+boot_before=$(sha "$dev/mmcblk0boot0")$(sha "$dev/mmcblk0boot1")
+out=$(rq "hash mmcblk0rpmb 10")
+ok "hash mmcblk0rpmb is refused" has "$out" "ERR refused"
+ok "hash mmcblk0rpmb returns no digest of its bytes" lacks "$out" "$rpmb_head"
+out=$(rq "write mmcblk0rpmb 10 $want" "$payload")
+ok "write mmcblk0rpmb is refused" has "$out" "ERR refused"
+ok "write mmcblk0rpmb left the stand-in byte-identical" test "$(sha "$dev/mmcblk0rpmb")" = "$rpmb_before"
+ok "write mmcblk0rpmb changed no other device" test "$(sha "$dev/mmcblk0")$(sha "$dev/mmcblk0boot0")$(sha "$dev/mmcblk0boot1")" = "$before$boot_before"
+rm -f "$dev/mmcblk0rpmb"
 out=$(rq "frobnicate")
 ok "an unknown command is refused" has "$out" "ERR"
 out=$(rq "write mmcblk0 10 nothex")
@@ -446,10 +468,18 @@ case $* in
 	echo "ip=127.0.0.1/8"
 	;;
 "cat >/tmp/rescue.cpio.gz") cat >"$FAKE_UPLOAD" ;;
+"sh -s -- rescue-modules "*)
+	# The board's sysfs, module tree and uname -r are fakes (FAKE_BOARD_*), and
+	# the script sees only the tools in FAKE_BOARD_BIN.
+	script=$(cat)
+	env PATH="$FAKE_BOARD_BIN" RESCUE_MOD_SYS="$FAKE_BOARD_SYS" RESCUE_MOD_LIB="$FAKE_BOARD_LIB" \
+		"$FAKE_SH" -c "${script//\/tmp\//$FAKE_TMP/}" sh rescue-modules "${*##* }" || exit 1
+	;;
 "sh -s -- rescue-key")
 	script=$(cat)
 	sh -c "${script//\/tmp\//$FAKE_TMP/}" || exit 1
-	python3 -I "$FAKE_CPIO_PY" "$FAKE_TMP/rescue-initrd.img" "$FAKE_UPLOAD" "$FAKE_BOARD_KEY" >&2 || exit 1
+	rm -rf "$FAKE_TMP/unpacked"
+	python3 -I "$FAKE_CPIO_PY" "$FAKE_TMP/rescue-initrd.img" "$FAKE_UPLOAD" "$FAKE_BOARD_KEY" "$FAKE_TMP/unpacked" >&2 || exit 1
 	;;
 "sha256sum /tmp/rescue.cpio.gz")
 	h=$(sha256sum "$FAKE_UPLOAD")
@@ -463,44 +493,73 @@ true) ;;
 esac
 EOS
 chmod +x "$tmp/fakebin/zstd" "$tmp/fakebin/ssh"
-# cpio.py <initrd> <uploaded initramfs> <out>: the initrd must be the upload,
-# zero padding to a 4-byte boundary, then one newc archive with rescue.key
-# (mode 0100400) and the trailer; writes the key file's content to <out>.
+# cpio.py <initrd> <uploaded initramfs> <out> [<dir>]: the initrd must be the
+# upload, then appended newc archives, each after zero padding to a 4-byte
+# boundary; the last holds only rescue.key (mode 0100400) and the trailer.
+# Writes the key file's content to <out>. With <dir>: <dir>/LISTING has one
+# line "<archive> <octal mode> <size> <name>" per entry, the key archive's
+# included, and the files of the other archives are unpacked under <dir>.
 cat >"$tmp/cpio.py" <<'EOS'
-import sys
+import os, sys
 initrd, orig, out = sys.argv[1:4]
+unpack = sys.argv[4] if len(sys.argv) > 4 else None
 data = open(initrd, "rb").read()
 base = open(orig, "rb").read()
 if not data.startswith(base):
     sys.exit("the initrd does not start with the uploaded initramfs")
 off = len(base)
-while off < len(data) and data[off] == 0:
-    off += 1
-if off % 4:
-    sys.exit("the appended cpio is not 4-byte aligned")
-files = {}
-while True:
-    h = data[off:off + 110]
-    if h[:6] != b"070701":
-        sys.exit("bad newc magic at %d" % off)
-    f = [int(h[6 + 8 * i:14 + 8 * i], 16) for i in range(13)]
-    mode, size, ns = f[1], f[6], f[11]
-    name = data[off + 110:off + 110 + ns - 1].decode()
-    if data[off + 110 + ns - 1] != 0:
-        sys.exit("name not NUL-terminated")
-    off = (off + 110 + ns + 3) & ~3
-    body = data[off:off + size]
-    off = (off + size + 3) & ~3
-    if name == "TRAILER!!!":
-        break
-    files[name] = (mode, body)
+archives = []
+while off < len(data):
+    pad = -off % 4
+    if data[off:off + pad] != b"\0" * pad:
+        sys.exit("no zero padding to a 4-byte boundary at %d" % off)
+    off += pad
+    files = []
+    while True:
+        h = data[off:off + 110]
+        if h[:6] != b"070701":
+            sys.exit("bad newc magic at %d" % off)
+        f = [int(h[6 + 8 * i:14 + 8 * i], 16) for i in range(13)]
+        mode, size, ns = f[1], f[6], f[11]
+        name = data[off + 110:off + 110 + ns - 1].decode()
+        if data[off + 110 + ns - 1] != 0:
+            sys.exit("name not NUL-terminated")
+        off = (off + 110 + ns + 3) & ~3
+        body = data[off:off + size]
+        if len(body) != size:
+            sys.exit("%s cut short" % name)
+        off = (off + size + 3) & ~3
+        if name == "TRAILER!!!":
+            break
+        files.append((name, mode, body))
+    archives.append(files)
 if off != len(data):
-    sys.exit("bytes after the trailer")
-mode, body = files.get("rescue.key", (None, b""))
+    sys.exit("bytes after the last trailer")
+if not archives or [n for n, _, _ in archives[-1]] != ["rescue.key"]:
+    sys.exit("the last archive is not rescue.key alone")
+_, mode, body = archives[-1][0]
 if mode != 0o100400 or len(body.strip()) != 64:
     sys.exit("no rescue.key of mode 0400 with a 64-hex key")
 with open(out, "wb") as o:
     o.write(body)
+if unpack:
+    os.makedirs(unpack)
+    with open(os.path.join(unpack, "LISTING"), "w") as lst:
+        for i, files in enumerate(archives):
+            for name, mode, body in files:
+                lst.write("%d %o %d %s\n" % (i, mode, len(body), name))
+                if i == len(archives) - 1:
+                    continue
+                if name.startswith("/") or ".." in name.split("/"):
+                    sys.exit("bad name %s" % name)
+                p = os.path.join(unpack, name)
+                if mode & 0o170000 == 0o040000:
+                    os.makedirs(p, exist_ok=True)
+                elif mode & 0o170000 == 0o100000:
+                    with open(p, "wb") as o:
+                        o.write(body)
+                else:
+                    sys.exit("unexpected entry %s" % name)
 EOS
 mkdir -p "$tmp/cpio" "$tmp/board-tmp"
 printf 'fake initramfs\n' >"$tmp/rescue.cpio.gz"
@@ -518,6 +577,58 @@ export FAKE_SSH_LOG=$tmp/ssh.log FAKE_BOARD_BYTES=$size0
 export FAKE_TMP=$tmp/board-tmp FAKE_UPLOAD=$tmp/board-tmp/rescue.cpio.gz
 export FAKE_CPIO_PY=$tmp/cpio.py FAKE_BOARD_KEY=$bkey
 export RESCUE_PORT=$port RESTORE_WAIT=10 RESTORE_SETTLE=0
+# The board of the modules step: a fake sysfs (mkboard), a fake module tree
+# (mk_modtree) for the release the uname stub reports, and the tools the
+# board script may use (mk_boardbin).
+mkboard() { # mkboard <dir> <MAC driver> <PHY driver>; a driver is mod:<name> or builtin:<name>
+	local s e
+	mkdir -p "$1/class/net"
+	s=$(cd "$1" && pwd -P)
+	e=$s/devices/platform/soc/30be0000.ethernet
+	mkdir -p "$e/net/eth9" "$e/mdio_bus/fec-0/fec-0:01"
+	ln -s "$e/net/eth9" "$s/class/net/eth9"
+	ln -s "$e" "$e/net/eth9/device"
+	ln -s "$e/mdio_bus/fec-0/fec-0:01" "$e/net/eth9/phydev"
+	link_driver "$s" "$s/devices/platform/soc" "$s/bus/platform/drivers/simple-pm-bus" builtin:simple_pm_bus
+	link_driver "$s" "$e" "$s/bus/platform/drivers/fec" "$2"
+	link_driver "$s" "$e/mdio_bus/fec-0/fec-0:01" "$s/bus/mdio_bus/drivers/phy" "$3"
+}
+link_driver() { # link_driver <sys> <device> <driver dir> <mod:|builtin:><module name>
+	mkdir -p "$3" "$1/module/${4#*:}"
+	ln -s "$3" "$2/driver"
+	ln -s "$1/module/${4#*:}" "$3/module"
+	[ "${4%%:*}" != mod ] || echo live >"$1/module/${4#*:}/initstate"
+}
+fake_rel=6.6.0-fake
+mk_modtree() { # mk_modtree <dir> <suffix of fsl-fec's file, "" .gz or .zst>; originals under <dir>/orig
+	local k=$1/$fake_rel/kernel/drivers/net
+	mkdir -p "$k/ethernet/freescale" "$k/phy" "$1/orig"
+	head -c 1001 /dev/urandom >"$1/orig/fsl-fec.ko"
+	head -c 2002 /dev/urandom >"$1/orig/phy-helper.ko"
+	head -c 3003 /dev/urandom >"$1/orig/motorcomm.ko"
+	case $2 in
+	.gz) gzip -c "$1/orig/fsl-fec.ko" >"$k/ethernet/freescale/fsl-fec.ko.gz" ;;
+	*) cp "$1/orig/fsl-fec.ko" "$k/ethernet/freescale/fsl-fec.ko$2" ;;
+	esac
+	cp "$1/orig/phy-helper.ko" "$1/orig/motorcomm.ko" "$k/phy/"
+	{
+		echo "kernel/drivers/net/ethernet/freescale/fsl-fec.ko$2:"
+		echo "kernel/drivers/net/other.ko:"
+		echo "kernel/drivers/net/phy/motorcomm.ko: kernel/drivers/net/phy/phy-helper.ko"
+		echo "kernel/drivers/net/phy/phy-helper.ko:"
+	} >"$1/$fake_rel/modules.dep"
+}
+mk_boardbin() { # mk_boardbin <dir> [tool...]: uname -r says fake_rel; host links for the rest
+	local t
+	mkdir -p "$1"
+	printf '#!/bin/sh\necho %s\n' "$fake_rel" >"$1/uname"
+	chmod +x "$1/uname"
+	for t in cat wc rm mkdir sha256sum "${@:2}"; do ln -s "$(command -v "$t")" "$1/$t"; done
+}
+mkboard "$tmp/bsys-builtin" builtin:fsl_fec builtin:motorcomm
+mk_boardbin "$tmp/boardbin"
+export FAKE_SH FAKE_BOARD_BIN=$tmp/boardbin FAKE_BOARD_SYS=$tmp/bsys-builtin FAKE_BOARD_LIB=$tmp/blib-none
+FAKE_SH=$(command -v sh)
 skey=$tmp/bk/rescue-session.key
 run_restore() { PATH="$tmp/fakebin:$PATH" bash "$restore" "$@" >"$tmp/out" 2>&1; RC=$?; OUT=$(<"$tmp/out"); }
 
@@ -532,13 +643,118 @@ ok "verify-only on matching devices exits 0" test "$RC" -eq 0
 ok "verify-only reports MATCH for all three" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = MATCH ] && echo x; done | wc -l)" -eq 3
 ok "verify-only wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 log=$(<"$FAKE_SSH_LOG")
-ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9'"
+ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600'"
 ok "kexec -e follows stopping xkmsd and a sync" has "$log" "systemctl stop xkmsd; sync; sleep 1; kexec -e"
 ok "the initramfs was uploaded intact" test "$(sha "$FAKE_UPLOAD")" = "$(sha "$tmp/rescue.cpio.gz")"
 ok "the board's root device is reported" has "$OUT" "board root device: /dev/mmcblk0p2"
 ok "the session key step ran on the board before the kexec" has "$log" "ssh: sh -s -- rescue-key"
 ok "the initrd carries the board's session key (cpio.py checked it)" test -s "$bkey"
 ok "the session key file is deleted once the board is back" test ! -e "$skey"
+
+# --net-wait: bounds checked before any ssh; the kexec carries the value
+for v in 10 29 3601 x 030 ""; do
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait "$v"
+	ok "restore: --net-wait '$v' is refused" test "$RC" -ne 0
+	ok "restore: --net-wait '$v' names the bounds" has "$OUT" "--net-wait must be a number of seconds from 30 to 3600"
+	ok "restore: --net-wait '$v' is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+done
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait 45
+ok "restore: --net-wait 45 runs" test "$RC" -eq 0
+ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45'"
+# A port wait longer than the network wait plus 120 s leaves no wait: the
+# message says 0 s, never a negative number. Port 1 has no listener and
+# sleep is a no-op stub, so the 200 tries take no time.
+mkdir -p "$tmp/nosleep"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/nosleep/sleep"
+chmod +x "$tmp/nosleep/sleep"
+: >"$FAKE_SSH_LOG"
+PATH="$tmp/nosleep:$tmp/fakebin:$PATH" RESCUE_PORT=1 RESTORE_WAIT=200 bash "$restore" board "$tmp/bk" --verify-only \
+	--cpio "$tmp/rescue.cpio.gz" --net-wait 30 >"$tmp/out" 2>&1
+RC=$?
+OUT=$(<"$tmp/out")
+ok "restore: a port wait past the network wait fails" test "$RC" -ne 0
+ok "restore: the remaining wait is clamped to 0 s" has "$OUT" "wait 0 s more before ssh-ing back"
+ok "restore: the remaining wait is never negative" lacks "$OUT" "wait -"
+# The failed run keeps its session key file ($skey, set above) for a retry:
+# remove it so the runs below start without one.
+rm -f "$skey"
+
+# The modules step (board finding F5): the board script runs for real against
+# a fake sysfs and module tree. modrun <sys> <lib> <bin>: a verify-only run.
+modrun() {
+	: >"$FAKE_SSH_LOG"
+	rm -rf "$FAKE_TMP/unpacked"
+	FAKE_BOARD_SYS=$1 FAKE_BOARD_LIB=$2 FAKE_BOARD_BIN=$3
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz"
+	FAKE_BOARD_SYS=$tmp/bsys-builtin FAKE_BOARD_LIB=$tmp/blib-none FAKE_BOARD_BIN=$tmp/boardbin
+}
+mods=lib/modules/rescue
+# (a) the MAC's driver and the PHY's driver are modules, the PHY's needs a third
+mkboard "$tmp/bsys-mod" mod:fsl_fec mod:motorcomm
+mk_modtree "$tmp/blib-mod" ""
+modrun "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin"
+ok "modules: a run with module drivers exits 0" test "$RC" -eq 0
+ok "modules: the step ran on the board for the kexec's interface" has "$(<"$FAKE_SSH_LOG")" "ssh: sh -s -- rescue-modules eth9"
+for m in fsl-fec phy-helper motorcomm; do
+	ok "modules: restore prints $m and its digest" has "$OUT" "restore: module $m $(sha "$tmp/blib-mod/orig/$m.ko")"
+done
+ok "modules: restore prints the count" has "$OUT" "restore: 3 driver module(s) for eth9 carried to the rescue system"
+ok "modules: the built-in bus driver is not carried" lacks "$OUT" "simple"
+ok "modules: the order file lists dependencies first" test "$(cat "$FAKE_TMP/unpacked/$mods/order" 2>/dev/null)" = "01-fsl-fec.ko
+02-phy-helper.ko
+03-motorcomm.ko"
+ok "modules: fsl-fec is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/01-fsl-fec.ko" "$tmp/blib-mod/orig/fsl-fec.ko"
+ok "modules: phy-helper is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/02-phy-helper.ko" "$tmp/blib-mod/orig/phy-helper.ko"
+ok "modules: motorcomm is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/03-motorcomm.ko" "$tmp/blib-mod/orig/motorcomm.ko"
+listing=$(cat "$FAKE_TMP/unpacked/LISTING" 2>/dev/null)
+ok "modules: the module archive holds the lib directories" has "$listing" "0 40755 0 lib
+0 40755 0 lib/modules
+0 40755 0 $mods
+"
+ok "modules: a module file has mode 0400" has "$listing" "0 100400 1001 $mods/01-fsl-fec.ko"
+ok "modules: the key archive follows the module archive" test "${listing##*$'\n'}" = "1 100400 65 rescue.key"
+ok "modules: the session key still reads back" test -s "$bkey"
+# (b) every driver built in: nothing appended, the initrd is as before
+modrun "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
+ok "modules: built-in drivers exit 0" test "$RC" -eq 0
+ok "modules: built-in drivers carry no module" has "$OUT" "restore: 0 driver module(s) for eth9"
+ok "modules: built-in drivers: the initrd is the upload and the key archive only" test "$(cat "$FAKE_TMP/unpacked/LISTING" 2>/dev/null)" = "0 100400 65 rescue.key"
+# (c) a needed module and no module tree for the running kernel
+modrun "$tmp/bsys-mod" "$tmp/blib-none" "$tmp/boardbin"
+ok "modules: no module tree stops restore" test "$RC" -ne 0
+ok "modules: no module tree is named" has "$OUT" "board modules: the drivers of eth9 need modules (fsl_fec motorcomm) and there is no $tmp/blib-none/$fake_rel/modules.dep"
+ok "modules: no module tree stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+ok "modules: no module tree stops before the session key" lacks "$(<"$FAKE_SSH_LOG")" "rescue-key"
+# (d) a .ko.zst and no zstd on the board
+mk_modtree "$tmp/blib-zst" .zst
+modrun "$tmp/bsys-mod" "$tmp/blib-zst" "$tmp/boardbin"
+ok "modules: a .ko.zst without zstd stops restore" test "$RC" -ne 0
+ok "modules: the missing decompressor is named" has "$OUT" "and the board has no zstd to decompress it"
+ok "modules: a .ko.zst without zstd stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+# a .ko.gz with gzip on the board is carried decompressed
+mk_modtree "$tmp/blib-gz" .gz
+mk_boardbin "$tmp/boardbin-gz" gzip
+modrun "$tmp/bsys-mod" "$tmp/blib-gz" "$tmp/boardbin-gz"
+ok "modules: a .ko.gz with gzip exits 0" test "$RC" -eq 0
+ok "modules: a .ko.gz is carried decompressed" cmp -s "$FAKE_TMP/unpacked/$mods/01-fsl-fec.ko" "$tmp/blib-gz/orig/fsl-fec.ko"
+# an interface the running system does not have
+mkdir -p "$tmp/bsys-noif/class/net"
+modrun "$tmp/bsys-noif" "$tmp/blib-mod" "$tmp/boardbin"
+ok "modules: an unknown interface stops restore" has "$OUT" "board modules: no network interface eth9 on the running system"
+ok "modules: an unknown interface stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+# The archive's first step (cat of the uploaded initramfs) fails while the
+# later steps succeed: restore still stops, naming the archive.
+mk_boardbin "$tmp/boardbin-catfail"
+rm -f "$tmp/boardbin-catfail/cat"
+# shellcheck disable=SC2016 # $1 and $@ belong to the stub
+printf '#!/bin/sh\ncase ${1:-} in *rescue.cpio.gz) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v cat)" >"$tmp/boardbin-catfail/cat"
+chmod +x "$tmp/boardbin-catfail/cat"
+modrun "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin-catfail"
+ok "modules: a failed first archive step stops restore" test "$RC" -ne 0
+ok "modules: a failed first archive step is named" has "$OUT" "a step of the modules archive failed"
+ok "modules: a failed first archive step stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
 
 # verify-only against devices that differ
 reset_devs
@@ -639,6 +855,708 @@ run_restore board "$tmp/bk" --manifest "$tmp/bk/manifest.bad" --cpio "$tmp/rescu
 ok "a manifest naming another device is refused" has "$OUT" "does not write"
 run_restore board
 ok "missing arguments exit 2" test "$RC" -eq 2
+
+# --- rehearsal (row 382, slice 4) -------------------------------------------
+# The listener above is an eMMC system: its device files stand in for the real
+# eMMC. A rehearsal command line (trailing token "rehearsal", inside the MAC)
+# must be refused there, and nothing written.
+rehearsal_emmc_refuses_token() {
+	local out before beforeb
+	reset_devs
+	before=$(sha "$dev/mmcblk0")
+	beforeb=$(sha "$dev/mmcblk0boot0")
+	out=$(rq "mode")
+	ok "rehearsal: an eMMC system answers mode with emmc" test "$out" = emmc
+	out=$(rq "write mmcblk0 $size0 $(sha "$dump0") rehearsal" "$dump0")
+	ok "rehearsal: an eMMC system refuses a rehearsal write" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	out=$(rq "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
+	ok "rehearsal: an eMMC system refuses a rehearsal boot write" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	out=$(rq "hash mmcblk0 100000 rehearsal")
+	ok "rehearsal: an eMMC system refuses a rehearsal hash" test "$out" = "ERR refused: rehearsal token on an eMMC system"
+	ok "rehearsal: the refused rehearsal commands wrote nothing" test "$(sha "$dev/mmcblk0")$(sha "$dev/mmcblk0boot0")" = "$before$beforeb"
+	ok "rehearsal: force_ro stayed 1 on the eMMC system" test "$(<"$sys/block/mmcblk0boot0/force_ro")$(<"$sys/block/mmcblk0boot1/force_ro")" = 11
+}
+rehearsal_emmc_refuses_token
+
+# rqp <port> <line> [payload file] [mode] [key file]: rq to another listener.
+rqp() {
+	local p=$1
+	shift
+	python3 -I "$tmp/client.py" "$p" "${4:-$bkey}" "$1" "${2:-}" "${3:-auth}"
+}
+# rsel <command line> <MemAvailable kB> <dir>: init's boot-time mode step
+# (select_mode, through init --select-mode) on plain files.
+rsel() {
+	printf '%s\n' "$1" >"$tmp/r.cmdline"
+	printf 'MemTotal: 99999999 kB\nMemFree: 1 kB\nMemAvailable: %s kB\n' "$2" >"$tmp/r.meminfo"
+	RESCUE_CMDLINE=$tmp/r.cmdline RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$3 sh "$init" --select-mode 2>>"$tmp/rsel.err"
+}
+# wait_portfile <file>: the port a listener wrote, once it is there.
+wait_portfile() {
+	local n=0
+	while [ ! -s "$1" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+	[ -s "$1" ] && cat "$1"
+}
+# devsums <dir>: the digests of the three device files in <dir>.
+devsums() { echo "$(sha "$1/mmcblk0") $(sha "$1/mmcblk0boot0") $(sha "$1/mmcblk0boot1")"; }
+rl_pid="" ol_pid="" rport="" oport=""
+rehearse=$tmp/rehearse
+trap '[ -z "$rl_pid" ] || kill "$rl_pid" 2>/dev/null; [ -z "$ol_pid" ] || kill "$ol_pid" 2>/dev/null; cleanup' EXIT
+
+rehearsal_select_mode() {
+	local out v
+	out=$(rsel "console=ttyLP0,115200 rescue.port=7777" 9999999 "$tmp/r-none")
+	ok "rehearsal: without rescue.rehearse the mode is emmc on /dev and /sys" test "$out" = "mode=emmc dev=/dev sys=/sys"
+	ok "rehearsal: without rescue.rehearse no RAM device is made" test ! -e "$tmp/r-none"
+	for v in rescue.rehearse rescue.rehearse= rescue.rehearse=3 rescue.rehearse=0,1 rescue.rehearse=3,0 rescue.rehearse=03,1 \
+		rescue.rehearse=1025,1 rescue.rehearse=3,65 rescue.rehearse=-3,1 rescue.rehearse=3,1,1 rescue.rehearse=x,1 \
+		rescue.rehearse=99999999999999999999,1; do
+		out=$(rsel "console=ttyLP0,115200 $v" 99999999 "$tmp/r-bad")
+		ok "rehearsal: $v leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	done
+	ok "rehearsal: a refused value makes no RAM device" test ! -e "$tmp/r-bad"
+	# 3 + 2 x 1 MiB and the 128 MiB headroom: 136192 KiB.
+	out=$(rsel "rescue.rehearse=3,1" 136191 "$tmp/r-mem")
+	ok "rehearsal: sizes above the free memory are refused" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	ok "rehearsal: the memory refusal makes no RAM device" test ! -e "$tmp/r-mem"
+	mkdir -p "$tmp/r-exists"
+	out=$(rsel "rescue.rehearse=3,1" 9999999 "$tmp/r-exists")
+	ok "rehearsal: an existing directory is refused" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	for v in /dev/rehearse /sys/rehearse rehearse; do
+		out=$(rsel "rescue.rehearse=3,1" 9999999 "$v")
+		ok "rehearsal: the directory $v is refused" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	done
+	out=$(rsel "console=ttyLP0,115200 rescue.rehearse=3,1 rescue.port=7777" 136192 "$rehearse")
+	ok "rehearsal: rescue.rehearse points the mode at RAM devices" test "$out" = "mode=rehearsal dev=$rehearse/dev sys=$rehearse/sys"
+	ok "rehearsal: the user stand-in has the asked size" test "$(wc -c <"$rehearse/dev/mmcblk0")" -eq 3145728
+	ok "rehearsal: the boot stand-ins have the asked size" test "$(wc -c <"$rehearse/dev/mmcblk0boot0") $(wc -c <"$rehearse/dev/mmcblk0boot1")" = "1048576 1048576"
+	ok "rehearsal: the stand-ins' force_ro start at 1" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")$(<"$rehearse/sys/block/mmcblk0boot1/force_ro")" = 11
+	ok "rehearsal: the three stand-ins and no RPMB stand-in" test "$(cd "$rehearse/dev" && echo *)" = "mmcblk0 mmcblk0boot0 mmcblk0boot1"
+	# The command line is split into words without pathname expansion: run
+	# from a directory whose file names a glob word would match, no file name
+	# reaches the parse.
+	mkdir -p "$tmp/r-glob"
+	: >"$tmp/r-glob/rescue.rehearse" && : >"$tmp/r-glob/rescue.rehearse=x,1"
+	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.reh[e]arse* rescue.rehearse=3,1" 136192 "$tmp/r-glob-on")
+	ok "rehearsal: glob words before rescue.rehearse=3,1 still select the rehearsal" test "$out" = "mode=rehearsal dev=$tmp/r-glob-on/dev sys=$tmp/r-glob-on/sys"
+	ok "rehearsal: glob words before rescue.rehearse=3,1 keep its sizes" test "$(wc -c <"$tmp/r-glob-on/dev/mmcblk0") $(wc -c <"$tmp/r-glob-on/dev/mmcblk0boot0")" = "3145728 1048576"
+	out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * rescue.rehearse?" 99999999 "$tmp/r-glob-off")
+	ok "rehearsal: a glob word matching a file named rescue.rehearse is not the key" test "$out" = "mode=emmc dev=/dev sys=/sys"
+	ok "rehearsal: a glob word makes no RAM device" test ! -e "$tmp/r-glob-off"
+	for v in rescue.rehearse rescue.rehearse=; do
+		out=$(cd "$tmp/r-glob" && rsel "console=ttyLP0,115200 * $v" 99999999 "$tmp/r-glob-bad")
+		ok "rehearsal: $v after a glob word leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	done
+	ok "rehearsal: a refused value after a glob word makes no RAM device" test ! -e "$tmp/r-glob-bad"
+	# The first of two words with the same key is the one used (cmdline_get,
+	# as for rescue.port in serve).
+	out=$(rsel "rescue.rehearse=3,1 rescue.rehearse=x,1" 136192 "$tmp/r-first-on")
+	ok "rehearsal: the first of two rescue.rehearse= words is used (valid first)" test "$out" = "mode=rehearsal dev=$tmp/r-first-on/dev sys=$tmp/r-first-on/sys"
+	out=$(rsel "rescue.rehearse=x,1 rescue.rehearse=3,1" 136192 "$tmp/r-first-off")
+	ok "rehearsal: the first of two rescue.rehearse= words is used (bad first)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+	# A missing or unreadable command line is no command line: every command
+	# is refused, never the eMMC mode. An empty readable one has no words.
+	# Each unreadable path fails for every uid, root included: missing, a
+	# directory, a parent component that is a regular file (ENOTDIR) and a
+	# symlink loop (ELOOP).
+	mkdir -p "$tmp/r-cl-dir"
+	: >"$tmp/r-cl-file"
+	ln -s r-cl-loop-b "$tmp/r-cl-loop-a" && ln -s r-cl-loop-a "$tmp/r-cl-loop-b"
+	for v in "$tmp/r-no-cmdline" "$tmp/r-cl-dir" "$tmp/r-cl-file/cmdline" "$tmp/r-cl-loop-a"; do
+		out=$(RESCUE_CMDLINE=$v RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>>"$tmp/rsel.err")
+		ok "rehearsal: the unreadable command line ${v##*/} leaves no mode (every command refused)" test "$out" = "mode=refused dev=/nonexistent sys=/nonexistent"
+		ok "rehearsal: the unreadable command line ${v##*/} was not silent" has "$(<"$tmp/rsel.err")" "cmdline: cannot read $v: every command is refused"
+	done
+	ok "rehearsal: an unreadable command line makes no RAM device" test ! -e "$tmp/r-no-cl"
+	: >"$tmp/r-cl-empty"
+	out=$(RESCUE_CMDLINE=$tmp/r-cl-empty RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$init" --select-mode 2>/dev/null)
+	ok "rehearsal: an empty readable command line has no rescue.rehearse (emmc)" test "$out" = "mode=emmc dev=/dev sys=/sys"
+	ok "rehearsal: no failed setup was silent" has "$(<"$tmp/rsel.err")" "rehearse: setup failed: every command is refused"
+}
+rehearsal_select_mode
+
+# A listener of the rehearsal system: the real handler on the RAM devices
+# select_mode made, with the mode main exports.
+RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR=$rehearse/dev RESCUE_SYS_DIR=$rehearse/sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/rport" 2>"$tmp/rlistener.err" &
+rl_pid=$!
+rport=$(wait_portfile "$tmp/rport") || { echo "FAIL the rehearsal listener did not start"; exit 1; }
+# A rescue system built before the mode command (an old initramfs): it checks
+# the command MAC, logs every command line, answers mode with "ERR unknown
+# command" and anything else with OK, as if it had written.
+cat >"$tmp/oldrescue.py" <<'EOS'
+import hashlib, os, socket, sys
+portfile, keyfile, log = sys.argv[1:4]
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(4)
+with open(portfile, "w") as f:
+    f.write(str(s.getsockname()[1]))
+while True:
+    c, _ = s.accept()
+    try:
+        f = c.makefile("rb")
+        nonce = sha(os.urandom(32))
+        c.sendall(f"nonce {nonce}\n".encode())
+        w = f.readline().decode().rstrip("\n").split(" ", 2)
+        key = open(keyfile).read().strip()
+        if len(w) == 3 and w[0] == "auth" and w[1] == sha(f"{key}:{nonce}:{w[2]}".encode()):
+            with open(log, "a") as o:
+                o.write(w[2] + "\n")
+            r = "ERR unknown command" if w[2] == "mode" else "OK"
+            c.sendall(f"reply {sha(f'{key}:{nonce}:b:1:{len(r)}:{r}'.encode())} {r}\n".encode())
+        else:
+            c.sendall(b"ERR auth refused\n")
+    except OSError:
+        pass
+    c.close()
+EOS
+: >"$tmp/oldrescue.log"
+python3 -I "$tmp/oldrescue.py" "$tmp/oport" "$bkey" "$tmp/oldrescue.log" 2>"$tmp/oldrescue.err" &
+ol_pid=$!
+oport=$(wait_portfile "$tmp/oport") || { echo "FAIL the old rescue stub did not start"; exit 1; }
+
+rehearsal_listener_needs_token() {
+	local out before
+	out=$(rqp "$rport" mode)
+	ok "rehearsal: a rehearsal system answers mode with rehearsal" test "$out" = rehearsal
+	before=$(devsums "$rehearse/dev")
+	out=$(rqp "$rport" "write mmcblk0 $size0 $(sha "$dump0")" "$dump0")
+	ok "rehearsal: a rehearsal system refuses a write without the token" test "$out" = "ERR refused: no rehearsal token on a rehearsal system"
+	out=$(rqp "$rport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0")" "$dumpb0")
+	ok "rehearsal: a rehearsal system refuses a boot write without the token" test "$out" = "ERR refused: no rehearsal token on a rehearsal system"
+	out=$(rqp "$rport" "hash mmcblk0 100000")
+	ok "rehearsal: a rehearsal system refuses a hash without the token" test "$out" = "ERR refused: no rehearsal token on a rehearsal system"
+	out=$(rqp "$rport" "hash mmcblk0 100000 rehearsals")
+	ok "rehearsal: a rehearsal system refuses a near-miss token" has "$out" "ERR"
+	ok "rehearsal: the refused commands wrote nothing" test "$(devsums "$rehearse/dev")" = "$before"
+	ok "rehearsal: the refused boot write left force_ro at 1" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")" = 1
+	before=$(devsums "$dev")
+	out=$(rqp "$rport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
+	ok "rehearsal: a rehearsal write with the token is OK" test "$out" = OK
+	ok "rehearsal: it went to the RAM device" test "$(shabytes "$rehearse/dev/mmcblk0boot0" "$sizeb")" = "$(sha "$dumpb0")"
+	ok "rehearsal: the RAM device's force_ro is 1 again" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")" = 1
+	out=$(rqp "$rport" "hash mmcblk0boot0 $sizeb rehearsal")
+	ok "rehearsal: a rehearsal hash with the token reads the RAM device" test "$out" = "$(sha "$dumpb0")"
+	ok "rehearsal: the stand-in real devices are untouched" test "$(devsums "$dev")" = "$before"
+}
+rehearsal_listener_needs_token
+
+# owner decision 1876: board-rescue refuses when it cannot read its command
+# line and never defaults to the eMMC-writing mode from an unreadable input.
+# Proved by exit statuses: for each unreadable command line, select_mode
+# (init --select-mode) exits 3 and names no emmc mode, and the mode it gives,
+# exported as main does, makes the real handler refuse a write, a
+# boot-partition write and a hash, each with exit status 3, while the fixture
+# eMMC images keep their sha256.
+# usel <init> <cmdline> [<dir first on PATH>]: the --select-mode line of
+# <init> on <cmdline>, then " rc=<its exit status>".
+usel() {
+	local out rc
+	out=$(PATH=${3:+$3:}$PATH RESCUE_CMDLINE=$2 RESCUE_MEMINFO=$tmp/r.meminfo RESCUE_REHEARSE_DIR=$tmp/r-no-cl sh "$1" --select-mode 2>>"$tmp/usel.err")
+	rc=$?
+	echo "$out rc=$rc"
+}
+# cannot_cat <path>: cat fails on <path>.
+cannot_cat() { ! cat -- "$1" >/dev/null 2>&1; }
+# ustart <mode> <dir>: a listener of the real handler in <mode> on a copy of
+# the fixture eMMC in <dir>, never this host's /dev; sets upid and uport.
+ustart() {
+	rm -rf "$2" "$tmp/uport" "$tmp/uport.rc"
+	mkdir -p "$2" && cp -r "$dev" "$sys" "$2/"
+	RESCUE_MODE=$1 RESCUE_DEV_DIR=$2/dev RESCUE_SYS_DIR=$2/sys RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 \
+		RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/uport" 2>"$tmp/ulistener.err" &
+	upid=$!
+	uport=$(wait_portfile "$tmp/uport") && return 0
+	ustop
+	return 1
+}
+# ustop: stop the ustart listener once its handlers are done.
+ustop() {
+	kill "$upid" 2>/dev/null
+	wait "$upid" 2>/dev/null
+}
+rehearsal_unreadable_cmdline_refuses() {
+	local c v pfx res m out before upid uport src needle
+	mkdir -p "$tmp/u-cl-dir" "$tmp/catfail"
+	# Faults no uid bypasses, root included: a command line whose parent
+	# component is a regular file (ENOTDIR), and one of two symlinks that
+	# name each other (ELOOP).
+	: >"$tmp/u-cl-file"
+	ln -s u-cl-loop-b "$tmp/u-cl-loop-a" && ln -s u-cl-loop-a "$tmp/u-cl-loop-b"
+	# A read that fails after part of the line: the stub cat prints the
+	# start of the line, without its rescue.rehearse= word, and exits 1.
+	printf 'console=ttyLP0,115200 rescue.rehearse=3,1\n' >"$tmp/u-cl-partial"
+	printf '#!/bin/sh\nprintf "console=ttyLP0,115200 rescue.reh"\nexit 1\n' >"$tmp/catfail/cat"
+	chmod +x "$tmp/catfail/cat"
+	head -c "$size0" /dev/urandom >"$tmp/upay"
+	for c in missing directory not-a-directory symlink-loop read-error; do
+		pfx=""
+		case $c in
+		missing) v=$tmp/u-no-cmdline ;;
+		directory) v=$tmp/u-cl-dir ;;
+		not-a-directory) v=$tmp/u-cl-file/cmdline ;;
+		symlink-loop) v=$tmp/u-cl-loop-a ;;
+		read-error) v=$tmp/u-cl-partial pfx=$tmp/catfail ;;
+		esac
+		case $c in
+		not-a-directory | symlink-loop)
+			ok "unreadable command line $c: the path resolves for no uid" test ! -e "$v"
+			ok "unreadable command line $c: cat cannot read it" cannot_cat "$v"
+			;;
+		esac
+		res=$(usel "$init" "$v" "$pfx")
+		ok "unreadable command line $c: select_mode exits 3" test "${res##* rc=}" = 3
+		ok "unreadable command line $c: the mode is not emmc" test "${res%% *}" != mode=emmc
+		ok "unreadable command line $c: the mode is refused" test "${res% rc=*}" = "mode=refused dev=/nonexistent sys=/nonexistent"
+		m=${res%% *}
+		if ! ustart "${m#mode=}" "$tmp/u-$c"; then
+			fail "unreadable command line $c: the listener did not start"
+			continue
+		fi
+		before=$(devsums "$tmp/u-$c/dev")
+		out=$(rqp "$uport" "write mmcblk0 $size0 $(sha "$tmp/upay")" "$tmp/upay")
+		ok "unreadable command line $c: a write is refused" test "$out" = "ERR refused: no usable mode"
+		out=$(rqp "$uport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0")" "$dumpb0")
+		ok "unreadable command line $c: a boot-partition write is refused" test "$out" = "ERR refused: no usable mode"
+		out=$(rqp "$uport" "hash mmcblk0 100000")
+		ok "unreadable command line $c: a hash is refused" test "$out" = "ERR refused: no usable mode"
+		ustop
+		ok "unreadable command line $c: each handler exits 3" test "$(tr '\n' ' ' <"$tmp/uport.rc")" = "3 3 3 "
+		ok "unreadable command line $c: the fixture eMMC images are unchanged" test "$(devsums "$tmp/u-$c/dev")" = "$before"
+		ok "unreadable command line $c: the handler logged the refusal" has "$(<"$tmp/ulistener.err")" "no usable mode (RESCUE_MODE refused): refused"
+		# Negative check: the same path made readable, with a command line
+		# that names the eMMC mode (no rescue.rehearse), is not refused.
+		case $c in
+		not-a-directory) rm -f "$tmp/u-cl-file" && mkdir "$tmp/u-cl-file" ;;
+		symlink-loop) rm -f "$tmp/u-cl-loop-b" ;;
+		*) continue ;;
+		esac
+		printf 'console=ttyLP0,115200\n' >"$v"
+		res=$(usel "$init" "$v")
+		ok "negative, $c: the same path readable, naming the emmc mode, is not refused (exit 0)" test "$res" = "mode=emmc dev=/dev sys=/sys rc=0"
+		m=${res%% *}
+		if ! ustart "${m#mode=}" "$tmp/u-$c-ok"; then
+			fail "negative, $c: the listener did not start"
+			continue
+		fi
+		out=$(rqp "$uport" "hash mmcblk0 100000")
+		ok "negative, $c: with that mode a hash is answered, not refused" test "$out" = "$(shabytes "$tmp/u-$c-ok/dev/mmcblk0" 100000)"
+		ustop
+		ok "negative, $c: the hash handler exits 0" test "$(<"$tmp/uport.rc")" = 0
+	done
+	# A readable command line, even an empty one, exits 0: the status is the
+	# mode's, not a constant.
+	: >"$tmp/u-cl-empty"
+	ok "a readable empty command line: emmc, select_mode exits 0" test "$(usel "$init" "$tmp/u-cl-empty")" = "mode=emmc dev=/dev sys=/sys rc=0"
+	# Negative checks: the test above fails without the refusal. A copy of
+	# init whose cmdline_read has no failure branch takes a missing command
+	# line for an empty one: emmc, exit 0.
+	src=$(<"$init")
+	# shellcheck disable=SC2016 # the literal text of init, not an expansion
+	needle='{ [ -f "$RESCUE_CMDLINE" ] && _cl=$(cat -- "$RESCUE_CMDLINE"); } || return 1'
+	printf '%s\n' "${src/"$needle"/"${needle% || return 1} || :"}" >"$tmp/init-no-fail"
+	ok "negative: the copy without cmdline_read's failure branch differs from init" test "$(<"$tmp/init-no-fail")" != "$src"
+	ok "negative: without cmdline_read's failure branch a missing command line gives emmc with exit 0" \
+		test "$(usel "$tmp/init-no-fail" "$tmp/u-no-cmdline")" = "mode=emmc dev=/dev sys=/sys rc=0"
+	# A select_mode that ignored cmdline_read's status still refuses: an
+	# unread command line is never "absent" to cmdline_has (status 2).
+	needle='	if ! cmdline_read; then'
+	printf '%s\n' "${src/"$needle"/'	cmdline_read; if false; then'}" >"$tmp/init-no-check"
+	ok "negative: the copy without select_mode's read check differs from init" test "$(<"$tmp/init-no-check")" != "$src"
+	ok "a select_mode ignoring cmdline_read's status still refuses with exit 3" \
+		test "$(usel "$tmp/init-no-check" "$tmp/u-no-cmdline")" = "mode=refused dev=/nonexistent sys=/nonexistent rc=3"
+	ok "a command line never read was not silent" has "$(<"$tmp/usel.err")" "cmdline: not read: every command is refused"
+}
+rehearsal_unreadable_cmdline_refuses
+
+# A rehearsal reboots like an eMMC system: only the test switch
+# (RESCUE_TEST_HOST, which this harness exports) skips the reboot, never the
+# device directory. A rehearsal listener without the switch, with a reboot
+# stub first on PATH, must run "reboot -f" after its OK.
+rehearsal_reboots() {
+	local out p pid
+	mkdir -p "$tmp/rbbin"
+	# shellcheck disable=SC2016 # the stub's own $*
+	printf '#!/bin/sh\necho "reboot $*" >>"$REBOOT_STUB_LOG"\n' >"$tmp/rbbin/reboot"
+	chmod +x "$tmp/rbbin/reboot"
+	rm -f "$tmp/rbport" "$tmp/reboot.called"
+	env -u RESCUE_TEST_HOST PATH="$tmp/rbbin:$PATH" REBOOT_STUB_LOG="$tmp/reboot.called" \
+		RESCUE_MODE=rehearsal RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=30 RESCUE_DEV_DIR="$rehearse/dev" RESCUE_SYS_DIR="$rehearse/sys" \
+		RESCUE_KEY_FILE="$bkey" RESCUE_TMP_DIR="$tmp/ram" python3 -I "$tmp/listener.py" "$init" "$tmp/rbport" 2>"$tmp/rblistener.err" &
+	pid=$!
+	p=$(wait_portfile "$tmp/rbport") || { kill "$pid" 2>/dev/null; fail "rehearsal: the no-switch listener did not start"; return; }
+	out=$(rqp "$p" reboot)
+	kill "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	ok "rehearsal: reboot answers OK" test "$out" = OK
+	ok "rehearsal: a rehearsal system runs reboot -f" test "$(cat "$tmp/reboot.called" 2>/dev/null)" = "reboot -f"
+	ok "rehearsal: a rehearsal system does not take the test path" lacks "$(<"$tmp/rblistener.err")" "test: not rebooting"
+}
+rehearsal_reboots
+
+rehearsal_backup_maker() {
+	local m out
+	PATH="$tmp/fakebin:$PATH" bash "$root/scripts/board-rescue/mk-rehearsal-backup.sh" "$tmp/rbk" >"$tmp/mk.out" 2>&1
+	ok "rehearsal: mk-rehearsal-backup.sh exits 0" test "$?" -eq 0
+	m=$(<"$tmp/rbk/manifest.txt")
+	ok "rehearsal: the manifest is marked" has "$m" $'\nrehearsal-only\n'
+	ok "rehearsal: the manifest names the three dumps" test "$(echo "$m" | while read -r d f _; do case $d in mmcblk0*) [ -f "$tmp/rbk/$f" ] && echo x ;; esac; done | wc -l)" -eq 3
+	ok "rehearsal: the dumps' sizes and digests are in the manifest" has "$m" "mmcblk0 mmcblk0.img.zst 2101248 $(sha "$tmp/rbk/mmcblk0.img")"
+	cp "$tmp/rbk/manifest.txt" "$tmp/rbk.manifest"
+	PATH="$tmp/fakebin:$PATH" bash "$root/scripts/board-rescue/mk-rehearsal-backup.sh" "$tmp/rbk" >"$tmp/mk.out" 2>&1
+	ok "rehearsal: mk-rehearsal-backup.sh refuses a directory that is not empty" test "$?" -ne 0
+	ok "rehearsal: the refused run left the manifest alone" cmp -s "$tmp/rbk/manifest.txt" "$tmp/rbk.manifest"
+	out=$(bash "$root/scripts/board-rescue/mk-rehearsal-backup.sh" 2>&1)
+	ok "rehearsal: mk-rehearsal-backup.sh without a directory prints its usage" has "$out" "usage:"
+}
+rehearsal_backup_maker
+
+rehearsal_end_to_end() {
+	local before writes0 d f b s
+	reset_devs
+	before=$(devsums "$dev")
+	writes0=$(logcount "rescue: write ")
+	: >"$FAKE_SSH_LOG"
+	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: restore.sh --rehearse exits 0" test "$RC" -eq 0
+	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1 rescue.netwait=600'"
+	ok "rehearsal: the mode was checked" has "$OUT" "rescue system mode: rehearsal"
+	ok "rehearsal: each write reported OK" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = OK ] && echo x; done | wc -l)" -eq 3
+	while read -r d f b s; do
+		case $d in mmcblk0*) ok "rehearsal: the RAM $d holds the rehearsal image" test "$(shabytes "$rehearse/dev/$d" "$b")" = "$s" ;; esac
+	done <"$tmp/rbk/manifest.txt"
+	ok "rehearsal: the RAM boot devices are read-only again" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")$(<"$rehearse/sys/block/mmcblk0boot1/force_ro")" = 11
+	ok "rehearsal: the stand-in real devices are byte-identical" test "$(devsums "$dev")" = "$before"
+	ok "rehearsal: the stand-in real force_ro stayed 1" test "$(<"$sys/block/mmcblk0boot0/force_ro")$(<"$sys/block/mmcblk0boot1/force_ro")" = 11
+	ok "rehearsal: the eMMC system saw no write" test "$(logcount "rescue: write ")" -eq "$writes0"
+	ok "rehearsal: the session key file is deleted at the end" test ! -e "$tmp/rbk/rescue-session.key"
+}
+rehearsal_end_to_end
+
+rehearsal_restore_refusals() {
+	local before rbefore writes0
+	reset_devs
+	before=$(devsums "$dev")
+	rbefore=$(devsums "$rehearse/dev")
+	writes0=$(logcount "rescue: write ")
+	RESCUE_PORT=$port run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: --rehearse against an eMMC system fails" test "$RC" -ne 0
+	ok "rehearsal: --rehearse names the eMMC mode" has "$OUT" "mode is 'emmc', not rehearsal"
+	ok "rehearsal: --rehearse against an eMMC system wrote nothing" test "$(devsums "$dev")" = "$before"
+	ok "rehearsal: --rehearse sent the eMMC system no write" test "$(logcount "rescue: write ")" -eq "$writes0"
+	rm -f "$tmp/rbk/rescue-session.key"
+	RESCUE_PORT=$oport run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: --rehearse against a rescue system without mode fails" test "$RC" -ne 0
+	ok "rehearsal: --rehearse names the unknown command" has "$OUT" "mode is 'ERR unknown command', not rehearsal"
+	ok "rehearsal: the rescue system without mode got only the mode command" test "$(<"$tmp/oldrescue.log")" = mode
+	rm -f "$tmp/rbk/rescue-session.key"
+	: >"$FAKE_SSH_LOG"
+	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: restore.sh refuses a marked manifest without --rehearse" has "$OUT" "use --rehearse"
+	ok "rehearsal: the refusal comes before the kexec (no ssh at all)" test ! -s "$FAKE_SSH_LOG"
+	RESCUE_PORT=$rport run_restore board "$tmp/bk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: --rehearse refuses an unmarked manifest" has "$OUT" "takes only a manifest marked by mk-rehearsal-backup.sh"
+	ok "rehearsal: that refusal comes before the kexec" test ! -s "$FAKE_SSH_LOG"
+	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --rehearse --no-kexec --ip 127.0.0.1/8
+	ok "rehearsal: --rehearse with --no-kexec is refused" has "$OUT" "--rehearse with --no-kexec is refused"
+	ok "rehearsal: the refused runs sent no ssh" test ! -s "$FAKE_SSH_LOG"
+	ok "rehearsal: the refused runs wrote no device" test "$(devsums "$dev") $(devsums "$rehearse/dev")" = "$before $rbefore"
+}
+rehearsal_restore_refusals
+
+# An on-path host without the key that turns a mode reply into the other one:
+# flip.py <port file> <board port> <state file> keeps the reply's MAC and
+# swaps "rehearsal" and "emmc", noting each swap in <state file>.
+cat >"$tmp/flip.py" <<'EOS'
+import socket, sys, threading
+portfile, bport, state = sys.argv[1:4]
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(4)
+with open(portfile, "w") as f:
+    f.write(str(s.getsockname()[1]))
+def up(c, b):
+    try:
+        while True:
+            d = c.recv(65536)
+            if not d:
+                break
+            b.sendall(d)
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+def down(c, b):
+    bf = b.makefile("rb")
+    try:
+        c.sendall(bf.readline())
+        r = bf.readline()
+        for a, z in ((b" rehearsal\n", b" emmc\n"), (b" emmc\n", b" rehearsal\n")):
+            if r.startswith(b"reply ") and r.endswith(a):
+                r = r[:-len(a)] + z
+                with open(state, "a") as o:
+                    o.write("flipped %s\n" % a.strip().decode())
+                break
+        c.sendall(r + bf.read())
+        c.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+while True:
+    c, _ = s.accept()
+    b = socket.create_connection(("127.0.0.1", int(bport)))
+    ts = [threading.Thread(target=up, args=(c, b)), threading.Thread(target=down, args=(c, b))]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    c.close()
+    b.close()
+EOS
+# with_flip <board port> <restore arguments...>: run_restore through flip.py.
+with_flip() {
+	local bport=$1 fp
+	shift
+	rm -f "$tmp/fport" "$tmp/flip.state"
+	python3 -I "$tmp/flip.py" "$tmp/fport" "$bport" "$tmp/flip.state" 2>>"$tmp/flip.err" &
+	proxy_pid=$!
+	fp=$(wait_portfile "$tmp/fport")
+	RESCUE_PORT=$fp run_restore "$@"
+	kill "$proxy_pid" 2>/dev/null
+	wait "$proxy_pid" 2>/dev/null
+	proxy_pid=""
+}
+
+rehearsal_forged_mode() {
+	local before rbefore
+	reset_devs
+	before=$(devsums "$dev")
+	rbefore=$(devsums "$rehearse/dev")
+	with_flip "$port" board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: the proxy turned emmc into rehearsal" has "$(<"$tmp/flip.state")" "flipped emmc"
+	ok "rehearsal: the forged rehearsal mode fails the run" test "$RC" -ne 0
+	ok "rehearsal: restore.sh saw the forged mode unauthenticated" has "$OUT" "mode is 'UNAUTHENTICATED"
+	ok "rehearsal: the forged rehearsal mode wrote nothing" test "$(devsums "$dev")" = "$before"
+	rm -f "$tmp/rbk/rescue-session.key"
+	with_flip "$rport" board "$tmp/bk" --cpio "$tmp/rescue.cpio.gz"
+	ok "rehearsal: the proxy turned rehearsal into emmc" has "$(<"$tmp/flip.state")" "flipped rehearsal"
+	ok "rehearsal: the forged emmc mode fails the run" test "$RC" -ne 0
+	ok "rehearsal: restore.sh saw the forged emmc unauthenticated" has "$OUT" "mode is 'UNAUTHENTICATED"
+	ok "rehearsal: the forged emmc mode wrote nothing" test "$(devsums "$dev") $(devsums "$rehearse/dev")" = "$before $rbefore"
+	rm -f "$tmp/bk/rescue-session.key"
+}
+rehearsal_forged_mode
+
+# --- build-initramfs.sh: a relative BUSYBOX_DEB ---------------------------------
+# The unpack runs after a cd, so the .deb path must be made absolute first. A
+# fake .deb holds a minimal static aarch64 ELF as usr/bin/busybox; a stub
+# sha256sum on PATH gives the pinned hash for it alone (the real one otherwise).
+relative_busybox_deb() {
+	local d=$tmp/reldeb rc
+	fake_busybox_deb "$d" "$bb_all" || return 1
+	(cd "$d/cwd" && PATH="$d/bin:$PATH" BUSYBOX_DEB=fake.deb bash "$root/scripts/board-rescue/build-initramfs.sh" "$d/out") >"$d/log" 2>&1
+	rc=$?
+	ok "build-initramfs: a relative BUSYBOX_DEB builds" [ "$rc" = 0 ]
+	ok "build-initramfs: a relative BUSYBOX_DEB unpacks" not_has "$(<"$d/log")" "cannot unpack the .deb"
+	ok "build-initramfs: a relative BUSYBOX_DEB writes its output" [ -n "$(ls -A "$d/out")" ]
+}
+
+# The applets the rescue system calls, as build-initramfs.sh lists them, and
+# a few more a real busybox has.
+bb_all="[ [[ ash blockdev cat dd echo head insmod ip ls mkdir mkfifo mount nc reboot rm sh sha256sum sleep sync tail test tr udhcpc umount wc"
+
+# fake_busybox_deb <dir> <applet names>: <dir>/cwd/fake.deb holds a static
+# aarch64 ELF header followed by busybox's applet table (sorted
+# NUL-separated names, an empty name last) of the given names, and
+# <dir>/bin/sha256sum gives fake.deb the pinned SHA-256. An empty list
+# writes no table.
+fake_busybox_deb() {
+	local d=$1 pin
+	rm -rf "$d"
+	mkdir -p "$d/pkg/usr/bin" "$d/bin" "$d/cwd"
+	python3 -I -c 'import struct,sys
+h=bytearray(64); h[:6]=b"\x7fELF\x02\x01"
+struct.pack_into("<HH",h,16,2,0xB7); struct.pack_into("<Q",h,32,64); struct.pack_into("<HH",h,54,56,0)
+names=sorted(n.encode() for n in sys.argv[2].split())
+t=(b"\x00".join(names)+b"\x00\x00") if names else b""
+open(sys.argv[1],"wb").write(bytes(h)+b"usage text\x00"+t+b"zz other\x00")' "$d/pkg/usr/bin/busybox" "$2"
+	(cd "$d/pkg" && tar -cJf ../data.tar.xz ./usr/bin/busybox && printf '2.0\n' >../debian-binary &&
+		cd .. && ar rc cwd/fake.deb debian-binary data.tar.xz) || return 1
+	pin=$(sed -n "s/^BUSYBOX_DEB_SHA256='\([0-9a-f]*\)'$/\1/p" "$root/scripts/board-rescue/build-initramfs.sh")
+	# shellcheck disable=SC2016 # $1 and $@ belong to the stub
+	printf '#!/bin/bash\ncase $1 in *fake.deb) echo "%s  $1" ;; *) exec %s "$@" ;; esac\n' "$pin" "$(command -v sha256sum)" >"$d/bin/sha256sum"
+	chmod +x "$d/bin/sha256sum"
+}
+
+# build_with_table <label> <applet names>: build from a fake .deb whose
+# busybox has that applet table; BT_RC and BT_LOG hold the result.
+build_with_table() {
+	local d=$tmp/bbtable-$1
+	fake_busybox_deb "$d" "$2" || return 1
+	(cd "$d/cwd" && PATH="$d/bin:$PATH" BUSYBOX_DEB=fake.deb bash "$root/scripts/board-rescue/build-initramfs.sh" "$d/out") >"$d/log" 2>&1
+	BT_RC=$?
+	BT_LOG=$(<"$d/log")
+}
+
+busybox_applet_check() {
+	local no_insmod=" $bb_all "
+	no_insmod=${no_insmod/ insmod / }
+	build_with_table all "$bb_all"
+	ok "build-initramfs: a busybox with every applet builds" [ "$BT_RC" = 0 ]
+	build_with_table noinsmod "$no_insmod"
+	ok "build-initramfs: a busybox without insmod fails the build" [ "$BT_RC" != 0 ]
+	ok "build-initramfs: the failure names insmod" has "$BT_LOG" "lacks applets the rescue system calls: insmod"
+	ok "build-initramfs: no output is written without insmod" [ ! -e "$tmp/bbtable-noinsmod/out/rescue.cpio.gz" ]
+	# "insmodx" holds insmod as a substring, never as a whole entry
+	build_with_table substr "${no_insmod} insmodx"
+	ok "build-initramfs: insmod as a substring of another name is not insmod" [ "$BT_RC" != 0 ]
+	build_with_table none ""
+	ok "build-initramfs: a busybox without an applet table fails the build" [ "$BT_RC" != 0 ]
+	ok "build-initramfs: the failure says the table is unreadable" has "$BT_LOG" "cannot read the applet table of the pinned busybox"
+}
+not_has() { ! has "$1" "$2"; }
+relative_busybox_deb
+busybox_applet_check
+
+# --- network wait (row 382, board finding F5) ----------------------------------
+# init --net-wait runs main's network step with stubs first on PATH: sleep
+# only adds its argument to a total, ip fails "addr add" NW_IP_FAILS times
+# and "link set eth0 up" when NW_LINK_FAIL=1, udhcpc always fails, sync does
+# nothing, reboot records its arguments. net/eth0 has a link (carrier 1),
+# nolink/eth0 none (carrier 0).
+nw=$tmp/nw
+mkdir -p "$nw/bin" "$nw/nonet" "$nw/net/eth0" "$nw/nolink/eth0"
+echo 1 >"$nw/net/eth0/carrier"
+echo 0 >"$nw/nolink/eth0/carrier"
+# shellcheck disable=SC2016 # the stubs' own variables
+{
+	printf '#!/bin/sh\necho "$1" >>"$NW_DIR/slept"\n' >"$nw/bin/sleep"
+	printf '#!/bin/sh\necho "reboot $*" >>"$NW_DIR/reboot.called"\n' >"$nw/bin/reboot"
+	printf '#!/bin/sh\nexit 0\n' >"$nw/bin/sync"
+	printf '#!/bin/sh\necho "udhcpc $*" >>"$NW_DIR/udhcpc.log"\nexit 1\n' >"$nw/bin/udhcpc"
+	printf '%s\n' '#!/bin/sh' 'echo "ip $*" >>"$NW_DIR/ip.log"' \
+		'[ "$*" != "link set eth0 up" ] || [ "${NW_LINK_FAIL:-0}" != 1 ] || exit 1' \
+		'[ "$1 $2" = "addr add" ] || exit 0' \
+		'n=0; [ ! -f "$NW_DIR/ip.n" ] || read -r n <"$NW_DIR/ip.n"' \
+		'n=$((n + 1)); echo "$n" >"$NW_DIR/ip.n"' \
+		'[ "$n" -gt "${NW_IP_FAILS:-0}" ]' >"$nw/bin/ip"
+}
+chmod +x "$nw/bin/sleep" "$nw/bin/reboot" "$nw/bin/sync" "$nw/bin/udhcpc" "$nw/bin/ip"
+# nw_run <switch 1|0> <cmdline> <net dir> [NAME=value...]: sets NW_RC, NW_ERR,
+# NW_SLEPT (the stub sleep's total) and NW_REBOOT (the reboot stub's lines).
+nw_run() {
+	local sw=$1 nd=$3 s
+	printf '%s\n' "$2" >"$nw/cmdline"
+	rm -f "$nw/slept" "$nw/reboot.called" "$nw/ip.n" "$nw/ip.log" "$nw/udhcpc.log"
+	shift 3
+	if [ "$sw" = 1 ]; then
+		env PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+			sh "$init" --net-wait 2>"$nw/err"
+	else
+		env -u RESCUE_TEST_HOST PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+			sh "$init" --net-wait 2>"$nw/err"
+	fi
+	NW_RC=$?
+	NW_ERR=$(<"$nw/err")
+	NW_SLEPT=0
+	if [ -f "$nw/slept" ]; then
+		while read -r s; do NW_SLEPT=$((NW_SLEPT + s)); done <"$nw/slept"
+	fi
+	NW_REBOOT=""
+	[ ! -f "$nw/reboot.called" ] || NW_REBOOT=$(<"$nw/reboot.called")
+}
+between() { [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+nw_lines() { # nw_lines <file> <text>: how many lines of the file hold the text
+	local n=0 l
+	[ -f "$1" ] || { echo 0; return; }
+	while IFS= read -r l; do has "$l" "$2" && n=$((n + 1)); done <"$1"
+	echo "$n"
+}
+
+# (a) an interface that never appears, rescue.netwait=30, test switch
+nw_run 1 "console=ttyLP0,115200 rescue.netwait=30" "$nw/nonet"
+ok "netwait: no interface ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: the wait is read from the command line" has "$NW_ERR" "network wait 30 s"
+ok "netwait: no interface logs the reboot" has "$NW_ERR" "network not up after "
+ok "netwait: the reboot line says rebooting" has "$NW_ERR" "s, rebooting"
+ok "netwait: the test switch does not reboot" has "$NW_ERR" "reboot (test: not rebooting)"
+ok "netwait: the test switch calls no reboot" test -z "$NW_REBOOT"
+ok "netwait: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+
+# (b) the same without the test switch: reboot -f, once
+nw_run 0 "console=ttyLP0,115200 rescue.netwait=30" "$nw/nonet"
+ok "netwait: without the test switch reboot -f is called once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+ok "netwait: without the test switch the test path is not taken" lacks "$NW_ERR" "test: not rebooting"
+
+# (c) an interface whose static address takes on the third try
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_IP_FAILS=2
+ok "netwait: up on the third try exits 0" test "$NW_RC" -eq 0
+ok "netwait: up on the third try does not reboot" lacks "$NW_ERR" "rebooting"
+ok "netwait: up on the third try took three tries" test "$(nw_lines "$nw/ip.log" "addr add 192.0.2.10/24 dev eth0")" -eq 3
+ok "netwait: two retries are logged" test "$(echo "$NW_ERR" | while IFS= read -r l; do has "$l" "network not up, retry" && echo x; done | wc -l)" -eq 2
+ok "netwait: no reboot stub call when the network comes up" test -z "$NW_REBOOT"
+
+# DHCP tries count against the wait: each try is charged its 9 s
+nw_run 1 "rescue.netwait=30 rescue.if=eth0" "$nw/net"
+ok "netwait: failing DHCP ends in the reboot status" test "$NW_RC" -eq 3
+ok "netwait: failing DHCP stops at the deadline, not after 15 tries" test "$(nw_lines "$nw/udhcpc.log" "udhcpc -i eth0")" -le 4
+ok "netwait: DHCP tries keep the busybox timeouts explicit" test "$(nw_lines "$nw/udhcpc.log" "-n -q -t 3 -T 3 ")" -ge 1
+
+# (d) malformed, out of range and absent values use the default
+for v in rescue.netwait=abc rescue.netwait=5 rescue.netwait=99999 rescue.netwait=030 rescue.netwait= rescue.netwait ""; do
+	nw_run 1 "rescue.if=eth0 rescue.ip=192.0.2.10/24 $v" "$nw/net"
+	ok "netwait: '$v' brings the network up" test "$NW_RC" -eq 0
+	ok "netwait: '$v' uses the default 600 s" has "$NW_ERR" "network wait 600 s (default)"
+done
+nw_run 1 "rescue.netwait=99999" "$nw/nonet"
+ok "netwait: an out-of-range value waits the default 600 to 605 s (got $NW_SLEPT)" between "$NW_SLEPT" 600 605
+ok "netwait: then reboots" test "$NW_RC" -eq 3
+
+# (e) a static address on an interface with no link (carrier 0): the address
+# is set, but the network is not up; the board reboots within the wait
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/nolink"
+ok "netwait: no link ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: no link: the static address was set" test "$(nw_lines "$nw/ip.log" "addr add 192.0.2.10/24 dev eth0")" -ge 1
+ok "netwait: no link is logged" has "$NW_ERR" "no link on eth0"
+ok "netwait: no link logs the reboot" has "$NW_ERR" "s, rebooting"
+ok "netwait: no link: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+nw_run 0 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/nolink"
+ok "netwait: no link without the test switch calls reboot -f once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: no link: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+
+# (f) "ip link set eth0 up" fails, the static address would be set: the board
+# reboots within the wait
+nw_run 1 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_LINK_FAIL=1
+ok "netwait: a failed link up ends with the test switch's reboot status 3" test "$NW_RC" -eq 3
+ok "netwait: a failed link up is logged" has "$NW_ERR" "cannot set eth0 up"
+ok "netwait: a failed link up logs the reboot" has "$NW_ERR" "s, rebooting"
+ok "netwait: a failed link up: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+nw_run 0 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW_LINK_FAIL=1
+ok "netwait: a failed link up without the test switch calls reboot -f once" test "$NW_REBOOT" = "reboot -f"
+ok "netwait: a failed link up: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
+
+# --- load_modules (row 382, board finding F5) ----------------------------------
+# init --load-modules with a stub insmod that records its argument and fails
+# for the second module.
+lm=$tmp/lm
+mkdir -p "$lm/bin" "$lm/mods" "$lm/none"
+# shellcheck disable=SC2016 # the stub's own variables
+printf '%s\n' '#!/bin/sh' 'echo "$1" >>"$LM_LOG"' 'case $1 in *02-b.ko) exit 7 ;; esac' >"$lm/bin/insmod"
+chmod +x "$lm/bin/insmod"
+printf '01-a.ko\n02-b.ko\n03-c.ko\n' >"$lm/mods/order"
+rm -f "$lm/log"
+out=$(PATH="$lm/bin:$PATH" LM_LOG="$lm/log" RESCUE_MOD_DIR="$lm/mods" sh "$init" --load-modules 2>&1)
+ok "load_modules: three insmod calls in order" test "$(cat "$lm/log" 2>/dev/null)" = "$lm/mods/01-a.ko
+$lm/mods/02-b.ko
+$lm/mods/03-c.ko"
+ok "load_modules: a loaded module is logged" has "$out" "module 01-a.ko loaded"
+ok "load_modules: the failure is logged with its status" has "$out" "module 02-b.ko failed: 7"
+ok "load_modules: the next module still loads" has "$out" "module 03-c.ko loaded"
+rm -f "$lm/log"
+out=$(PATH="$lm/bin:$PATH" LM_LOG="$lm/log" RESCUE_MOD_DIR="$lm/none" sh "$init" --load-modules 2>&1)
+ok "load_modules: no order file, no insmod call" test ! -e "$lm/log"
+ok "load_modules: no order file is logged" has "$out" "no driver modules to load"
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"

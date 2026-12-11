@@ -8,7 +8,7 @@ die() {
 	exit 2
 }
 
-nonce= version= handle= template= out=
+nonce='' version='' handle='' template='' out=''
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--nonce | --response-version | --ek-handle | --ek-template | -o)
@@ -69,6 +69,7 @@ for ((i = 0; i < 32; i += 2)); do nonce_bytes+="\\x${nonce:i:2}"; done
 printf "$nonce_bytes" >"$work/nonce.bin"
 # Compact JSON, keys in sorted order, as the fixture's build writes it. The
 # template matched [A-Za-z0-9._-]{1,64} above, so it needs no JSON escaping.
+# shellcheck disable=SC2015 # die is meant to run when any of the four encodings fails
 b_sig=$(b64 "$work/sig.bin") && b_signed=$(b64 "$work/signed.bin") &&
 	b_nonce=$(b64 "$work/nonce.bin") && b_ek=$(b64 "$work/ek.bin") ||
 	die "bundle composition failed"

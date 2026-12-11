@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/uboot-posture-check.py: the closed-device posture of a U-Boot build
-# (docs/boot-container/uboot-auth-survey.md §5.1-5.3), reported from its
+# (docs/boot-container/architecture.md, Product U-Boot), reported from its
 # configuration and default environment. Every fixture is written here, into
 # the suite's temp dir; none is committed. U-Boot's ${var} references are
 # fixture text, kept unexpanded in single quotes.
@@ -622,6 +622,29 @@ check "env: an alias to go.l is a raw boot, OPEN" 1 "OPEN env:raw-boot got=x"
 fx dotenvim.env 'sec_boot=yes' 'k=echo' 'bootcmd=env im.x ${loadaddr}; ${k}; auth_cntr ${cntr_addr}'
 run python3 "$CHK" --strict --env "$T/dotenvim.env" "$T/closed.config"
 check "env: env im.x (env import) may change any variable, UNKNOWN" 1 "UNKNOWN env:bootcmd-order"
+# Only a value that is one command word is an alias: a dotted raw boot
+# command with arguments in a helper variable is a raw boot itself.
+fx dotbooti.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'rescue=booti.x ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/dotbooti.env" "$T/closed.config"
+check "env: a helper variable rescue=booti.x \${loadaddr} is a raw boot, OPEN" 1 \
+	"OPEN env:raw-boot got=rescue want=none" "CLOSED env:bootcmd-order"
+fx dotgo.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'rescue=go.l 0x90000000'
+run python3 "$CHK" --strict --env "$T/dotgo.env" "$T/closed.config"
+check "env: a helper variable rescue=go.l 0x90000000 is a raw boot, OPEN" 1 \
+	"OPEN env:raw-boot got=rescue want=none"
+fx dotalias.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'kboot=booti.x' 'x=${kboot} ${cntr_addr}'
+run python3 "$CHK" --strict --env "$T/dotalias.env" "$T/closed.config"
+check "env: a bare dotted alias kboot=booti.x used on \${cntr_addr} boots nothing raw" 0 \
+	"CLOSED env:raw-boot"
+fx dotunsup.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'rescue=booti.x | echo'
+run python3 "$CHK" --strict --env "$T/dotunsup.env" "$T/closed.config"
+check "env: a dotted raw boot command in a pipeline is never CLOSED, OPEN" 1 \
+	"OPEN env:raw-boot got=rescue want=none"
+fx dotsetexpr.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'setk=setexpr k fmt booti' \
+	'rescue=${k}.x ${loadaddr}'
+run python3 "$CHK" --strict --env "$T/dotsetexpr.env" "$T/closed.config"
+check "env: a dotted command name whose value is not followed is UNKNOWN, never CLOSED" 1 \
+	"UNKNOWN env:raw-boot got=rescue want=none"
 
 # preboot runs before bootcmd when CONFIG_USE_PREBOOT is on: it is walked
 # first and its environment carries into bootcmd.
@@ -679,5 +702,37 @@ fx altboot.env 'sec_boot=yes' 'bootcmd=auth_cntr ${cntr_addr}' 'altbootcmd=go 0x
 run python3 "$CHK" --strict --env "$T/altboot.env" "$T/altboot.config"
 check "env: altbootcmd runs in place of bootcmd past the boot limit, OPEN" 1 \
 	"OPEN env:bootcmd-order got=go-first(altbootcmd)"
+
+# The docstring names the owner questions the script leaves open, by number in
+# docs/owner-questions.md (70: a stored environment, 71: a prompt on a closed
+# device, as docs/boot-container/uboot-posture.md cites them); the survey the
+# questions came from is no longer in the public tree, so nothing cites it.
+OQ="$ROOT/docs/owner-questions.md"
+if grep -qi 'survey' "$CHK"; then
+	fail "script: cites no survey" "$(grep -ni 'survey' "$CHK")"
+else
+	pass "script: cites no survey"
+fi
+DOC=$(python3 -c 'import ast, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    d = ast.get_docstring(ast.parse(f.read())) or ""
+print(" ".join(d.split()))' "$CHK")
+for want in "docs/owner-questions.md" \
+	"decides neither owner question 70 nor 71 (docs/owner-questions.md)"; do
+	case "$DOC" in
+	*"$want"*) pass "docstring: names $want" ;;
+	*) fail "docstring: names $want" "docstring lacks: $want" ;;
+	esac
+done
+if grep -q '^70\. \*\*Is there a stored U-Boot environment on a closed device?\*\*' "$OQ"; then
+	pass "owner-questions.md: 70 is the stored U-Boot environment"
+else
+	fail "owner-questions.md: 70 is the stored U-Boot environment" "no entry '70. **Is there a stored U-Boot environment...' in $OQ"
+fi
+if grep -q '^71\. \*\*Is there a U-Boot prompt on a closed device?\*\*' "$OQ"; then
+	pass "owner-questions.md: 71 is the U-Boot prompt"
+else
+	fail "owner-questions.md: 71 is the U-Boot prompt" "no entry '71. **Is there a U-Boot prompt...' in $OQ"
+fi
 
 finish

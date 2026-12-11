@@ -2,11 +2,16 @@
 """uboot-posture-check.py [--defconfig] [--env FILE [--include-dir DIR]] [--strict] <config>
 
 Reports the closed-device posture of a U-Boot build from its configuration:
-for each setting that docs/boot-container/uboot-auth-survey.md sections 5.1 to
-5.3 name as closing a way around AHAB authentication (stored environment,
-prompt and autoboot, boot command and other boot paths), one line
+for each setting that closes a way around AHAB authentication (stored
+environment, prompt and autoboot, boot command and other boot paths: the
+"Product U-Boot" section of docs/boot-container/architecture.md, owner
+questions 69 to 72 in docs/owner-questions.md), one line
 
     CLOSED|OPEN|UNKNOWN <item> got=<value> want=<value> (§5.x[, owner Q<k>])
+
+where §5.1 is the stored environment, §5.2 the prompt and autoboot and §5.3
+the boot paths, and owner Q<k> is owner question 68+k (the table in
+docs/boot-container/uboot-posture.md gives both).
 
 and a last line `SUMMARY uboot-posture: <c> closed, <o> open, <u> unknown`.
 
@@ -43,8 +48,8 @@ Exit 0 in report mode; with --strict, 1 when any item is OPEN or UNKNOWN.
 Exit 2 on a usage error, a file that cannot be read, or a config line that is
 neither `CONFIG_X=...`, `# CONFIG_X is not set`, a comment nor blank.
 
-The script reports only: it writes no file, fetches nothing, and decides none
-of the survey's owner questions.
+The script reports only: it writes no file, fetches nothing, and decides
+neither owner question 70 nor 71 (docs/owner-questions.md).
 """
 
 import argparse
@@ -55,7 +60,8 @@ import sys
 PROG = "uboot-posture-check"
 
 # Markers of a boot path that does not go through the AHAB container check,
-# and of the AHAB path itself (uboot-auth-survey.md §5.3, [S3]).
+# and of the AHAB path itself (§5.3: boot-container architecture.md, Product
+# U-Boot; owner question 72).
 UNAUTH_CMDS = ("bootflow", "source", "sysboot", "bootefi", "pxe")
 AUTH_CMDS = ("auth_cntr",)
 RAW_BOOT_CMDS = ("booti", "bootz", "bootm")
@@ -85,7 +91,8 @@ CONTROL_CMDS = (UNAUTH_CMDS + AUTH_CMDS + RAW_BOOT_CMDS + JUMP_CMDS + AUTOSTART_
 PREFIX_CMDS = ("usb", "ide", "scsi", "cp")
 CNTR_ADDR_RE = re.compile(r"\$\{?cntr_addr\}?")
 
-# One row per item of uboot-auth-survey.md §5.1-5.3:
+# One row per closing setting of §5.1-5.3 (boot-container architecture.md,
+# Product U-Boot; measured in docs/boot-container/uboot-posture.md):
 # (item, kind, symbols, want, display, section, owner question or None).
 # kind: "eq" one symbol equal to want; "all" every symbol equal to want;
 # "any" one symbol equal to want; "none_prefix" no symbol with the prefix set;
@@ -1208,17 +1215,33 @@ def wide_env(env):
     return env_reload(wide)
 
 
+def bare_alias(value):
+    """True when a value is one literal command word naming a raw boot or
+    jump command (kboot=booti, kboot=go.l): an alias that boots nothing
+    itself. A value with any argument (booti.x ${loadaddr}), more than one
+    command, or syntax the walk does not follow is not an alias."""
+    if unsupported(value):
+        return False
+    segs = split_commands(value)
+    if len(segs) != 1:
+        return False
+    words = shell_words(segs[0])
+    return (len(words) == 1 and not words[0][1]
+            and cmd_name(words[0][0]) in RAW_BOOT_CMDS + JUMP_CMDS)
+
+
 def raw_boots(env):
     """(raw, unknown): the variables that, in any value they may hold at run
     time (wide_env), start code with no AHAB check, and the others with a
     command name whose value is not followed. A value that is the bare
-    command (an alias such as kboot=booti) boots nothing itself; the
-    variables that use it are listed."""
+    command (an alias such as kboot=booti or kboot=go.l, bare_alias) boots
+    nothing itself; the variables that use it are listed. A value with
+    arguments (rescue=booti.x ${loadaddr}) is read as any other."""
     wide = wide_env(env)
     raw, unknown = [], []
     for name in sorted(n for n in wide if n not in (ANY_VAR, UNSET_EMPTY)):
         states = {raw_boot_in(v, wide) for v, _c in wide[name][2]
-                  if v is not None and cmd_name(v.strip()) not in RAW_BOOT_CMDS + JUMP_CMDS}
+                  if v is not None and not bare_alias(v)}
         if "raw" in states:
             raw.append(name)
         elif "unknown" in states:
@@ -1342,7 +1365,8 @@ def main(argv):
     ap = argparse.ArgumentParser(
         prog="uboot-posture-check.py",
         description="Report a U-Boot build's closed-device posture "
-                    "(uboot-auth-survey.md §5.1-5.3) from its configuration.")
+                    "(boot-container architecture.md, Product U-Boot) from its "
+                    "configuration.")
     ap.add_argument("config", help="a resolved U-Boot .config (or a defconfig with --defconfig)")
     ap.add_argument("--defconfig", action="store_true",
                     help="the file is a defconfig: Kconfig defaults are not applied; absent is UNKNOWN")

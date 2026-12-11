@@ -22,6 +22,7 @@ ci.yml is read line by line (no YAML library on the host): job headers at two
 spaces under `jobs:`, a job's `if:` and `needs:` at four, steps at six.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -33,8 +34,19 @@ STATUS = re.compile(r"\b(always|cancelled|failure|success)\(")
 SCANS = re.compile(r"secret-scan-history|secret-scan\.sh history|make security\b")
 
 
+def uncomment(expr):
+    """Drop a trailing YAML comment: ` #...` outside a quoted string."""
+    quoted = False
+    for i, c in enumerate(expr):
+        if c == "'":
+            quoted = not quoted
+        elif c == "#" and not quoted and (i == 0 or expr[i - 1].isspace()):
+            return expr[:i]
+    return expr
+
+
 def tokens(expr):
-    expr = expr.strip()
+    expr = uncomment(expr).strip()
     if expr.startswith("${{") and expr.endswith("}}"):
         expr = expr[3:-2]
     out, pos = [], 0
@@ -143,6 +155,10 @@ class Eval:
             return text(needle) in text(hay)
         if name == "startsWith":
             return text(args[0]).startswith(text(args[1]))
+        if name == "fromJSON":
+            # ci-template v1.85.0: the handover terms read
+            # contains(fromJSON('["success","skipped"]'), needs.toolchain.result).
+            return json.loads(text(args[0]))
         raise ValueError("unknown function " + name)
 
 
@@ -234,6 +250,11 @@ def main():
     def ctx(name):
         if name in flat:
             return flat[name]
+        m = re.fullmatch(r"needs\.([A-Za-z0-9_-]+)\.result", name)
+        if m:
+            # ci-template v1.85.0: a job that needs `toolchain` reads the
+            # results of preflight and toolchain in its if:.
+            return results.get(m.group(1))
         if name.startswith("env."):
             key = name[4:]
             if key in step_env:

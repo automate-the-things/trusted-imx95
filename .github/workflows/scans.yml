@@ -1,0 +1,304 @@
+# scans-template: v1.1.1 (customized) — the nightly security scan on main.
+# v1.1.1 (2026-12-04, ci-template v1.81): the reusable workflow's output
+# `issue` is the `security` issue this run opened or commented on (empty
+# when it wrote none); nightly.yml passes it to failure-issue.yml.
+# v1.1.0 (2026-12-03, Tenant Agent order 15:33Z; ci-template v1.80): every
+# security scan is off the pull request pipeline. This repository had no
+# scans.yml (ci.yml's image job carried `make security` and `trivy image`
+# on the full tier, the #159 carry); ci.yml v1.80 drops both from the image
+# job, and this workflow is where they run, nightly on main and on
+# workflow_dispatch on main. It is a reusable workflow: nightly.yml's
+# `scans` job calls it on nightly's schedule, and it has no cron of its own
+# (a called workflow sees the caller's event, `schedule` or
+# `workflow_dispatch`, and ref). Its own workflow_dispatch on main runs it
+# alone. The caller grants the union of the permissions below (contents
+# and packages read, issues write), or the call fails before any job.
+# The job `security` scans main's own tree: it builds the toolchain and
+# integration images from main as ci.yml's image job does, runs `make
+# security` and `trivy image` with the image job's flags, unchanged, and
+# fails on any finding. The job `security-issue` (needs security,
+# `if: always()`, issues: write only) opens ONE issue labelled `security`,
+# titled SECURITY_ISSUE_TITLE, when none is open, or adds a comment to the
+# open one with the findings summary and the run link. A clean run leaves
+# the issue alone; a person closes it once main is clean. A security job
+# that did not finish (failed before its scans, or cancelled) is reported on
+# the issue as such. It creates the `security` label when the repository
+# lacks it. GITHUB_TOKEN only.
+# CUSTOMIZE (trusted-imx95): only the template's `security` and
+# `security-issue` jobs. This repository has no `make deps-bump`, so the
+# template's `scans` job (the bump and its ONE fix PR) is not taken. Its
+# `deps-check` job (#460) is ci.yml's former lint-job deps-check (the #144
+# carry), moved here by ruling 742 (1): it checks, it bumps nothing. `make security`
+# here is check-tracked-cst, secret-scan-tree and secret-scan-history
+# (Makefile), so the checkout takes full history. TOOLCHAIN_IMAGE comes
+# from `make -s toolchain-ref` alone (#19), as in ci.yml.
+
+name: Scheduled Scans
+
+on:
+  workflow_call:
+    # v1.1.1: the issue this run wrote, for failure-issue.yml.
+    outputs:
+      issue:
+        description: 'the security issue number this run wrote, empty when it wrote none'
+        value: ${{ jobs.security-issue.outputs.issue }}
+  workflow_dispatch:
+
+permissions:
+  contents: read   # each job below names its own
+
+concurrency:
+  group: scans-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  GO_BUILD_TAGS: ""   # CUSTOMIZE: ci.yml's GO_BUILD_TAGS
+  SECURITY_ISSUE_TITLE: 'Nightly security scan findings'
+
+jobs:
+  # #460 (ruling 742 (1), handbook sdlc.md: a deps, vulnerability or
+  # advisory check runs here, never in a PR or queue gate): the
+  # latest-release check that was ci.yml's lint-job carry (#144). Its
+  # answer follows upstream releases and the GitHub API, not the tree, so
+  # it runs on main's tree on nightly's schedule and on workflow_dispatch
+  # on main. The steps are the lint job's, unchanged: the toolchain image
+  # from the registry cache, rebuilt as a trusted run rebuilds it; the
+  # tools' latest releases fetched on the runner with the job's read-only
+  # token (no token enters the image, which reads the tags as data); then
+  # `make deps-check` in the image with the event on make's command line.
+  # A release it cannot read fails on a schedule or dispatch event
+  # (scripts/deps-check.sh), so a failure here is a red nightly run and
+  # nightly's failure issue, never a red PR or queue run.
+  deps-check:
+    name: Scheduled deps-check [tools, Alpine, PyPI, action pins]
+    if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read   # the toolchain image from ghcr.io
+    env:
+      CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
+      CI_CACHE_CLASS: main
+      CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      - name: Pull the toolchain image from the registry cache
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # packages: read
+        run: scripts/ci-image-cache.sh pull || true
+
+      # As ci.yml's lint job on a trusted run: with the pull's verified ID
+      # this builds nothing and records it; with none it builds the image.
+      - name: Build the toolchain image
+        run: |
+          ( umask 077; : > "$RUNNER_TEMP/gomodauth.env"
+            for v in GOPRIVATE; do
+              if [ -n "${!v:-}" ]; then printf '%s=%s\n' "$v" "${!v}" >> "$RUNNER_TEMP/gomodauth.env"; fi
+            done )
+          make docker-build-toolchain MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
+          rm -f "$RUNNER_TEMP/gomodauth.env"
+
+      - name: Name the toolchain image
+        run: |
+          if ref=$(make -s toolchain-ref) && [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1; then
+            echo "TOOLCHAIN_IMAGE=$ref" >> "$GITHUB_ENV"
+          else
+            echo "::error title=toolchain-image::no toolchain image to run: make -s toolchain-ref gave '${ref:-}'"
+            exit 1
+          fi
+
+      - name: Fetch the tools' latest releases
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/deps-check.sh --fetch .deps-releases scripts/tool-pins.sh
+
+      - name: make deps-check
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        # The image inherits no runner variable: the event goes on make's
+        # command line (#178). No token enters the image.
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check DEPS_RELEASES_DIR=.deps-releases GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}"
+
+      - name: Tear down
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gomodauth.env"
+
+  # The security scans that left the pull request pipeline, on main's tree
+  # as it is. Each scan runs to the end and its output goes to a file;
+  # `fired` names the ones that found something and `summary` carries the
+  # last lines of each (base64, at most 48 KiB) for the issue. Any finding
+  # fails the job.
+  security:
+    name: Nightly security scans [make security, trivy image]
+    if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read   # the toolchain image from ghcr.io
+    env:
+      CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
+      CI_CACHE_CLASS: main
+      CI_IMAGE_NAMESPACE: ${{ vars.CI_IMAGE_NAMESPACE }}
+    outputs:
+      fired: ${{ steps.scan.outputs.fired }}
+      summary: ${{ steps.scan.outputs.summary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # CUSTOMIZE: full history. make security scans every commit
+        # (scripts/secret-scan.sh history), and a shallow checkout hides a
+        # secret committed and removed earlier; the scan refuses one.
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      - name: Pull the toolchain image from the registry cache
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # packages: read
+        run: scripts/ci-image-cache.sh pull || true
+
+      # As ci.yml's image job: the images it builds from this tree.
+      - name: Build the devcontainer images
+        run: |
+          APK_INDEX_SUM=$(scripts/apk-index-sum.sh)
+          export APK_INDEX_SUM
+          echo "APK_INDEX_SUM=$APK_INDEX_SUM" >> "$GITHUB_ENV"
+          it=$(make -s it-image)
+          echo "IT_IMAGE=$it" >> "$GITHUB_ENV"
+          ( umask 077; : > "$RUNNER_TEMP/gomodauth.env"
+            for v in GOPRIVATE; do
+              if [ -n "${!v:-}" ]; then printf '%s=%s\n' "$v" "${!v}" >> "$RUNNER_TEMP/gomodauth.env"; fi
+            done )
+          make docker-build MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env" IT_IMAGE="$it"
+          rm -f "$RUNNER_TEMP/gomodauth.env"
+          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-ref)" >> "$GITHUB_ENV"
+
+      # make security is check-tracked-cst, secret-scan-tree and
+      # secret-scan-history (Makefile); trivy image takes the image job's
+      # flags, unchanged (--ignore-unfixed, v1.19; --skip-dirs /opt/go/mod,
+      # v1.20).
+      - name: Scans (make security, trivy image)
+        id: scan
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        run: |
+          set -uo pipefail
+          fired=
+          out="$RUNNER_TEMP/security"
+          mkdir -p "$out"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make security GO_BUILD_TAGS='$GO_BUILD_TAGS'" \
+            > "$out/security.log" 2>&1 || fired="$fired security"
+          cat "$out/security.log"
+          if docker save -o it-image.tar "$IT_IMAGE"; then
+            scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" \
+              trivy image --input it-image.tar --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1 \
+              > "$out/trivy-image.log" 2>&1 || fired="$fired trivy-image"
+          else
+            echo "docker save of $IT_IMAGE failed: the image was not scanned" > "$out/trivy-image.log"
+            fired="$fired trivy-image"
+          fi
+          cat "$out/trivy-image.log"
+          rm -f it-image.tar
+          fired=${fired# }
+          echo "security scans: ${fired:-none fired}"
+          {
+            for f in $fired; do
+              printf '### %s\n\n```\n' "$f"
+              tail -n 60 "$out/$f.log"
+              printf '```\n\n'
+            done
+          } | head -c 49152 > "$out/summary.md"
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "fired=$fired"
+            echo "summary=$(base64 -w0 "$out/summary.md")"
+          } >> "$GITHUB_OUTPUT"
+          if [ -n "$fired" ]; then
+            echo "::error title=nightly security scans::findings on main: $fired (see this step's log)"
+            exit 1
+          fi
+
+      - name: Tear down
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gomodauth.env" it-image.tar
+
+  # The ONE `security` issue. It runs whatever the security job did
+  # (`if: always()`), but only where that job could run, so a run off main
+  # never reaches it. Clean (security succeeded, nothing fired): nothing is
+  # written. A finding, or a security job that did not finish its scans,
+  # opens the issue or comments on the open one.
+  security-issue:
+    name: Nightly security issue
+    needs: [security]
+    outputs:
+      issue: ${{ steps.security-issue.outputs.number }}   # v1.1.1
+    if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RESULT: ${{ needs.security.result }}
+      FIRED: ${{ needs.security.outputs.fired }}
+      SUMMARY_B64: ${{ needs.security.outputs.summary }}
+      SHA: ${{ github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or comment on the security issue
+        id: security-issue
+        run: |
+          set -euo pipefail
+          if [ "$RESULT" = success ] && [ -z "$FIRED" ]; then
+            echo "clean: the security issue is left as it is"
+            exit 0
+          fi
+          if [ -n "$FIRED" ]; then
+            head="The nightly security scans found something on main at $SHA: $FIRED."
+          else
+            head="The nightly security scans did not finish on main at $SHA (security job: $RESULT), so main is unscanned tonight."
+          fi
+          summary=
+          [ -z "$SUMMARY_B64" ] || summary=$(base64 -d <<<"$SUMMARY_B64" 2>/dev/null || true)
+          body=$(printf '%s\n\nRun: %s\n\n%s\n' "$head" "$RUN_URL" "$summary")
+          if ! gh api "repos/$REPO/labels/security" >/dev/null 2>&1; then
+            gh api "repos/$REPO/labels" -f name=security -f color=b60205 \
+              -f description='Nightly security scan findings' >/dev/null || true
+          fi
+          issue=$(gh api --paginate "repos/$REPO/issues?state=open&labels=security&per_page=100" \
+            --jq ".[] | select(.pull_request == null and .title == \"$SECURITY_ISSUE_TITLE\") | .number" | head -n1)
+          if [ -z "$issue" ]; then
+            issue=$(jq -n --arg t "$SECURITY_ISSUE_TITLE" --arg b "$body" '{title: $t, body: $b, labels: ["security"]}' \
+              | gh api "repos/$REPO/issues" --input - --jq .number)
+            echo "opened #$issue"
+          else
+            jq -n --arg b "$body" '{body: $b}' | gh api "repos/$REPO/issues/$issue/comments" --input - >/dev/null
+            echo "commented on #$issue"
+          fi
+          echo "number=$issue" >> "$GITHUB_OUTPUT"   # v1.1.1

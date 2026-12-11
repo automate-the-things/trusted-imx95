@@ -28,10 +28,10 @@ def payload(tag, n=0x400):
     return body
 
 
-def srk_parts():
+def srk_parts(seed=b"fake srk"):
     recs = b""
     for i in range(4):
-        key = hashlib.sha384(b"fake srk %d" % i).digest() * 2
+        key = hashlib.sha384(seed + b" %d" % i).digest() * 2
         recs += bytes([0xE1, 0x4C, 0x00, 0x27, 0x01, 0x02, 0x00, 0x00]) + struct.pack("<HH", 48, 48)
         recs += hashlib.sha512(key).digest()
     table = bytes([0xD7]) + struct.pack("<H", 4 + len(recs)) + bytes([0x43]) + recs
@@ -43,11 +43,11 @@ def srk_parts():
     return arr, table
 
 
-def container(start, entries, srk_set=2, flags_extra=0):
+def container(start, entries, srk_set=2, flags_extra=0, seed=b"fake srk"):
     """entries: (abs payload offset, payload, load, entry, flags); returns the header bytes."""
     n = len(entries)
     sigoff = 0x10 + 128 * n
-    arr, table = srk_parts()
+    arr, table = srk_parts(seed)
     sig_at = 0x10 + len(arr)
     if mut == "sig-align":
         sig_at += 2
@@ -98,6 +98,22 @@ if mut == "ele-after":
     specs.append([("ele", 0, 0, 0x166 & ~0xF0 | 0x10)])
 if mut in ("a55-extra", "a55-big"):
     specs.append([("a55b", 0x8A400000, 0x8A400000, 0x223)])
+# vo*: the V1/O1/O2 layout (docs/plans/376.md slice 2): V1 an ELE firmware entry on the
+# vendor (NXP) SRK set with its own table; O1 OEI (type 0x5), M33, M7 and the A55 SPL;
+# O2 three A55 executables, the set the SPL loads.
+VENDOR = b"fake vendor srk"
+if mut.startswith("vo"):
+    o1 = [("oei", 0x1FFC0000, 0x1FFC0001, 0x115), ("m33", 0x1FFC0000, 0x1FFC0000, 0x113),
+          ("m7", m7_load, 0x303C0000, 0x0B3), ("spl", 0x20480000, 0x20480000, 0x223)]
+    if mut == "vo-no-spl":
+        o1 = o1[:3]
+    o2 = [("atf", 0x8A200000, 0x8A200000, 0x223), ("ubt", 0x90200000, 0x90200000, 0x223),
+          ("tee", 0x8C000000, 0x8C000000, 0x223)]
+    if mut == "vo-o2-m7":
+        o2[2] = ("m7b", 0x303C0000, 0x303C0000, 0x0B3)
+    specs = [[("ele", 0, 0, 0x116)], o1, o2]
+    if mut == "vo-o3":
+        specs.append([("a55c", 0x8A400000, 0x8A400000, 0x223)])
 nslots = len(specs)
 img = bytearray(SLOT * nslots + (0x8000 if mut == "a55-big" else 0))
 pos = len(img)
@@ -114,11 +130,16 @@ for k, spec in enumerate(specs):
         img += p
         pos += len(p)
     srk_set = 1 if spec[0][0] == "ele" else 2
-    hdr, table = container(SLOT * k, ents, srk_set)
+    seed = b"fake srk"
+    if mut.startswith("vo") and k == 0:
+        srk_set = 2 if mut == "vo-ele-oem" else 1
+        seed = b"fake srk" if mut in ("vo-ele-oem", "vo-same") else VENDOR
+    hdr, table = container(SLOT * k, ents, srk_set, seed=seed)
     img[SLOT * k:SLOT * k + len(hdr)] = hdr
     tables.append(table)
 open(out + ".bin", "wb").write(img)
-want = hashlib.sha512(tables[0]).hexdigest()
+open(out + ".nsrk", "w").write(hashlib.sha512(srk_parts(VENDOR)[1]).hexdigest() + "\n")
+want = hashlib.sha512(tables[1] if mut.startswith("vo") else tables[0]).hexdigest()
 if mut == "srk-hash":
     want = hashlib.sha512(b"another table").hexdigest()
 open(out + ".srk", "w").write(want + "\n")
@@ -130,7 +151,7 @@ profile() {
 	local f=$1 d
 	shift
 	printf 'boot_device=emmc-user\nboot_offset=0x8000\npage_size=512\n' >"$f"
-	for d in "$@"; do printf 'deviation=%s unconfirmed IMX95RM Rev. 7 \302\24713.5, p. 287\n' "$d" >>"$f"; done
+	for d in "$@"; do printf 'deviation=%s unconfirmed IMX95RM \302\24713.5\n' "$d" >>"$f"; done
 }
 
 # rmc <fixture> <profile>: runs the checker with the fixture's SRK hash.
@@ -196,23 +217,30 @@ rmc clean "$P3"
 check "profile: an unknown deviation name is refused" 1 "FAIL profile -: line 4"
 printf 'boot_device=emmc-user\nboot_offset=0x8000\npage_size=512\ndeviation=sig-align-4 unconfirmed see the RM\n' >"$P3"
 rmc clean "$P3"
-check "profile: a deviation without an IMX95RM Rev. 7 cite is refused" 1 "has no IMX95RM Rev. 7"
+check "profile: a deviation without an IMX95RM section cite is refused" 1 "has no bare IMX95RM § cite"
+# A cite that adds a revision or a page to the section is refused too (fixture values, not the manual's).
+page='p. 1'
+rev='Rev. 1'
+printf 'boot_device=emmc-user\nboot_offset=0x8000\npage_size=512\ndeviation=sig-align-4 unconfirmed IMX95RM \302\24713.5, %s\n' "$page" >"$P3"
+rmc clean "$P3"
+check "profile: a deviation cite with a page is refused" 1 "has no bare IMX95RM § cite"
+printf 'boot_device=emmc-user\nboot_offset=0x8000\npage_size=512\ndeviation=sig-align-4 unconfirmed IMX95RM %s \302\24713.5\n' "$rev" >"$P3"
+rmc clean "$P3"
+check "profile: a deviation cite with a revision is refused" 1 "has no bare IMX95RM § cite"
 printf 'boot_device=sd\nboot_offset=0x9000\npage_size=512\n' >"$P3"
 rmc clean "$P3"
 check "profile: an SD image at 36 KB fails the boot offset" 1 "FAIL boot-offset -"
 printf 'boot_device=sd\nboot_offset=0x108000\npage_size=512\n' >"$P3"
 rmc clean "$P3"
 check "profile: an SD image at 32 KB + 1 MB (the second set) passes" 0 "ok boot-offset -"
-# a55-own-container lifts only one-per-kind: the extra A55 container is still held to
+# The A55 loader set lifts only one-per-kind: the extra A55 container is still held to
 # header-size and oem-align.
-P4=$TMP_ROOT/a55.profile
-profile "$P4" a55-own-container
 gen a55-extra a55-extra
-rmc a55-extra "$P4"
-check "deviation: an extra A55-only OEM container passes when a55-own-container is listed" 0 \
-	"known deviation a55-own-container" "ok header-size c1/-" "ok oem-align c1/-" "rm-layout: OK, containers 2"
+rmc a55-extra "$P0"
+check "loader-set: an extra A55-only OEM container after one carrying an A55 executable passes" 0 \
+	"ok loader-set c1/-" "ok header-size c1/-" "ok oem-align c1/-" "rm-layout: OK, containers 2"
 gen m-a55-big a55-big
-rmc m-a55-big "$P4"
+rmc m-a55-big "$P0"
 check "mutant a55-big: the extra A55 container's header over 16 KB fails header-size" 1 \
 	"FAIL header-size c1/-" "rm-layout: FAIL"
 # Header discovery stops at the earliest payload: payload bytes on the next 16 KB
@@ -225,13 +253,122 @@ if [[ "$OUT" == *c1/* ]]; then fail "payload: no c1 line for header-shaped paylo
 run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash 00
 check "srk-hash: a value that is not a SHA-512 is refused" 1 "FAIL srk-hash -"
 
-# The committed profile of the test boot image names its five deviations with cites.
+# The committed profile of the test boot image names its three deviations with cites.
 run python3 -I - "$ROOT/scripts/ahab/boot-image-rm-profile.txt" <<'PY'
 import sys
 names = [l.split("=", 1)[1].split()[0] for l in open(sys.argv[1]) if l.startswith("deviation=")]
 print(" ".join(sorted(names)))
 PY
 check "profile: boot-image-rm-profile.txt lists the test image's deviations" 0 \
-	"a55-own-container ele-core-6 ele-oem-srk m7-load-m7-view sig-align-4"
+	"ele-core-6 m7-load-m7-view sig-align-4"
+
+# --- V1, O1, O2 (docs/plans/376.md slice 2) ---
+# rmcv <fixture> <profile>: the checker with the fixture's OEM and vendor SRK hashes.
+rmcv() {
+	run python3 -I "$CHK" "$FX/$1.bin" --profile "$2" --srk-hash "$(<"$FX/$1.srk")" --nxp-srk-hash "$(<"$FX/$1.nsrk")"
+}
+gen vo vo
+rmcv vo "$P0"
+check "v1o1o2: V1 on the vendor set, O1 and the A55 loader set O2 pass with no deviation" 0 \
+	"ok srk-set c0/-" "ok srk-hash c0/-" "ok srk-hash c1/-" "ok loader-set c2/-" \
+	"rm-layout: OK, containers 3, known deviations: none"
+if [[ "$OUT" == *FAIL* ]]; then fail "v1o1o2: no FAIL line" "$OUT"; else pass "v1o1o2: no FAIL line"; fi
+while read -r mut rule where; do
+	gen "m-$mut" "$mut"
+	rmcv "m-$mut" "$P0"
+	check "v1o1o2 mutant $mut fails on $rule" 1 "FAIL $rule $where" "rm-layout: FAIL"
+done <<'EOF'
+vo-o2-m7 one-per-kind c2/-
+vo-no-spl one-per-kind c2/-
+vo-o3 one-per-kind c3/-
+vo-ele-oem srk-set c0/-
+vo-same srk-hash c0/-
+EOF
+run python3 -I "$CHK" "$FX/vo.bin" --profile "$P0" --srk-hash "$(<"$FX/vo.srk")"
+check "v1o1o2: a vendor-set container with no --nxp-srk-hash fails" 1 "FAIL srk-hash c0/-: vendor SRK set, no --nxp-srk-hash" "rm-layout: FAIL"
+run python3 -I "$CHK" "$FX/vo.bin" --profile "$P0" --srk-hash "$(<"$FX/vo.srk")" --nxp-srk-hash "$(<"$FX/vo.srk")"
+check "v1o1o2: the OEM anchor given as the vendor anchor is refused" 1 "FAIL nxp-srk-hash -" "rm-layout: FAIL"
+# The retired deviations: a profile naming either is refused, and an image that shows
+# either shape fails.
+for dev in ele-oem-srk a55-own-container; do
+	profile "$TMP_ROOT/$dev.profile" "$dev"
+	rmcv vo "$TMP_ROOT/$dev.profile"
+	check "profile: the retired deviation $dev is refused" 1 "FAIL profile -: line 4"
+done
+rmcv m-vo-ele-oem "$TMP_ROOT/ele-oem-srk.profile"
+check "v1o1o2: an ELE container on the OEM set fails with ele-oem-srk listed" 1 "rm-layout: FAIL"
+rmcv m-vo-no-spl "$TMP_ROOT/a55-own-container.profile"
+check "v1o1o2: an A55 container with no SPL in O1 fails with a55-own-container listed" 1 "rm-layout: FAIL"
+run python3 -I - "$ROOT/scripts/ahab/boot-image-rm-profile.txt" <<'PY'
+import sys
+names = [l.split("=", 1)[1].split()[0] for l in open(sys.argv[1]) if l.startswith("deviation=")]
+print("deviations: " + " ".join(sorted(names)) + ";")
+PY
+check "profile: boot-image-rm-profile.txt lists neither retired deviation" 0 \
+	"deviations: ele-core-6 m7-load-m7-view sig-align-4;"
+
+# --- --reference: the unsigned container the Yocto build assembled ---
+# The clean fixture is its own matching reference; the reference with its last
+# image entry dropped (num_images one less) has an entry missing.
+python3 -I - "$FX/clean.bin" "$FX/ref-short.bin" "$FX/ref-last.txt" <<'PY'
+import struct
+import sys
+
+d = bytearray(open(sys.argv[1], "rb").read())
+n = d[11]
+e = 0x10 + 128 * (n - 1)
+_off, _size, load, entry, fl, _meta = struct.unpack_from("<IIQQII", d, e)
+d[11] = n - 1
+open(sys.argv[2], "wb").write(bytes(d))
+open(sys.argv[3], "w").write("%#x %#x %#x %#x\n" % (fl & 0xF, (fl >> 4) & 0xF, load, entry))
+PY
+read -r l_type l_core l_load l_entry <"$FX/ref-last.txt"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/clean.bin"
+check "reference: an image matching its reference passes" 0 "ok reference-count -" "ok reference-entries c0/-" "rm-layout: OK, containers 1"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-short.bin"
+check "reference: a reference with an entry missing fails" 1 \
+	"FAIL reference-entries c0/-: the image adds an entry type $l_type core $l_core load $l_load entry $l_entry the reference does not hold" "rm-layout: FAIL (1)"
+P1=$TMP_ROOT/refdiff.profile
+profile "$P1"
+echo "reference_difference=c0 extra $l_type $l_core $l_load $l_entry the test names it" >>"$P1"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P1" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-short.bin"
+check "reference: a difference the profile names passes" 0 "named difference: extra type $l_type" "rm-layout: OK"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P1" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/clean.bin"
+check "reference: a named difference the images do not show fails" 1 "FAIL reference-unused -"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P1" --srk-hash "$(<"$FX/clean.srk")"
+check "reference: reference_difference lines without --reference fail" 1 "no --reference was given"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P0" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/none.bin"
+check "reference: a missing reference file fails" 1 "FAIL reference -"
+
+# One reference_difference line names one occurrence: a reference holding the
+# clean fixture's last entry twice more makes the image lack it twice.
+python3 -I - "$FX/clean.bin" "$FX/ref-dup.bin" <<'PY'
+import sys
+
+d = bytearray(open(sys.argv[1], "rb").read())
+n = d[11]
+last = d[0x10 + 128 * (n - 1):0x10 + 128 * n]
+for i in (n, n + 1):
+    d[0x10 + 128 * i:0x10 + 128 * (i + 1)] = last
+d[11] = n + 2
+open(sys.argv[2], "wb").write(bytes(d))
+PY
+lacks="the image lacks an entry type $l_type core $l_core load $l_load entry $l_entry the reference holds"
+P1=$TMP_ROOT/refdup1.profile
+profile "$P1"
+echo "reference_difference=c0 missing $l_type $l_core $l_load $l_entry the test names one" >>"$P1"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P1" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-dup.bin"
+check "reference: one line for an entry lacking twice fails" 1 \
+	"named difference: missing type $l_type" "FAIL reference-entries c0/-: $lacks" "rm-layout: FAIL (1)"
+P2=$TMP_ROOT/refdup2.profile
+profile "$P2"
+echo "reference_difference=c0 missing $l_type $l_core $l_load $l_entry the test names one" >>"$P2"
+echo "reference_difference=c0 missing $l_type $l_core $l_load $l_entry the test names two" >>"$P2"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P2" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-dup.bin"
+check "reference: two lines for an entry lacking twice pass" 0 "named difference: missing type $l_type" "rm-layout: OK"
+echo "reference_difference=c0 missing $l_type $l_core $l_load $l_entry the test names three" >>"$P2"
+run python3 -I "$CHK" "$FX/clean.bin" --profile "$P2" --srk-hash "$(<"$FX/clean.srk")" --reference "$FX/ref-dup.bin"
+check "reference: three lines for an entry lacking twice fail" 1 \
+	"FAIL reference-unused -: profile line" "the test names three" "rm-layout: FAIL (1)"
 
 finish

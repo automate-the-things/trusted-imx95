@@ -37,6 +37,9 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/rescue-build.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$work"' EXIT
 
 deb=${BUSYBOX_DEB:-$out/cache/$BUSYBOX_DEB_NAME}
+# a relative BUSYBOX_DEB names a file from the caller's directory: make it
+# absolute before the unpack changes directory
+case $deb in /*) ;; *) deb=$PWD/$deb ;; esac
 if [ -z "${BUSYBOX_DEB:-}" ] && [ ! -f "$deb" ]; then
 	mkdir -p "$out/cache"
 	echo "build-initramfs: fetching $BUSYBOX_DEB_NAME"
@@ -54,7 +57,7 @@ bb=$work/deb/usr/bin/busybox
 
 cpio=$out/rescue.cpio
 python3 -I - "$bb" "$here/init" "$here/udhcpc.script" "$cpio" <<'PY' || die "cpio write failed"
-import struct, sys
+import re, struct, sys
 
 bb, init, dhcp, dest = sys.argv[1:5]
 
@@ -77,8 +80,34 @@ for i in range(e_phnum):
     if p_type in (2, 3):  # PT_DYNAMIC, PT_INTERP
         sys.exit("busybox is not static")
 
+# Every applet init, its handler and udhcpc.script call (insmod included):
+# the links below and the check that the pinned busybox provides them.
 applets = ("sh mount umount mkdir sleep cat dd head tail wc sha256sum nc ip udhcpc reboot "
-           "sync mkfifo blockdev echo test ls rm tr").split()
+           "sync mkfifo blockdev echo test ls rm tr insmod").split()
+
+# The pinned busybox is arm64 and does not run here, so its applet list is
+# read from the binary itself: busybox keeps the applet names as one sorted
+# table of NUL-separated names. The table is the longest sorted run of
+# name-like entries that holds "sh"; each required applet must be a whole
+# entry of it. No table found fails the build.
+table = None
+for m in re.finditer(rb"(?:[][a-z0-9_.-]{1,32}\x00){20,}", busybox):
+    # other strings may sit next to the table: split the run where the
+    # order breaks and keep each strictly ascending part
+    seg = []
+    for name in m.group(0)[:-1].split(b"\x00") + [None]:
+        if name is not None and (not seg or name > seg[-1]):
+            seg.append(name)
+            continue
+        if b"sh" in seg and len(seg) >= 20 and (table is None or len(seg) > len(table)):
+            table = seg
+        seg = [] if name is None else [name]
+if table is None:
+    sys.exit("cannot read the applet table of the pinned busybox")
+have = set(table)
+missing = [a for a in applets if a.encode() not in have]
+if missing:
+    sys.exit("the pinned busybox lacks applets the rescue system calls: " + " ".join(missing))
 
 S_DIR, S_REG, S_LNK, S_CHR = 0o040000, 0o100000, 0o120000, 0o020000
 entries = {}  # name -> (mode, data, rdev_major, rdev_minor)

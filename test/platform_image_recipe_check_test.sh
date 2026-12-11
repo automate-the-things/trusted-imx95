@@ -11,13 +11,17 @@ CHECK=$ROOT/scripts/platform-image-recipe-check.py
 SUM=platform-image-recipe-check
 
 # fresh <name>: a copy of the layer (and of scripts/device-lifecycle, which the
-# collector recipe takes its script from) under $TMP_ROOT/<name>; prints the
-# layer's path.
+# collector recipe takes its script from, and of secure-key-handling/client,
+# which the ele_client recipe takes its sources from, and of hsm-self-defence/a55,
+# which the hsd-a55 recipe takes its sources from) under $TMP_ROOT/<name>;
+# prints the layer's path.
 fresh() {
 	local d=$TMP_ROOT/$1
-	mkdir -p "$d/scripts"
+	mkdir -p "$d/scripts" "$d/secure-key-handling" "$d/hsm-self-defence"
 	cp -R "$ROOT/platform-image" "$d/"
 	cp -R "$ROOT/scripts/device-lifecycle" "$d/scripts/"
+	cp -R "$ROOT/secure-key-handling/client" "$d/secure-key-handling/"
+	cp -R "$ROOT/hsm-self-defence/a55" "$d/hsm-self-defence/"
 	printf '%s\n' "$d/platform-image"
 }
 
@@ -92,6 +96,8 @@ want_pass=(
 	"licence recipes-security/enclave-access/enclave-access.bb"
 	"local-file recipes-security/ima/trusted-imx95-ima-policy_1.0.bb"
 	"licence recipes-security/ima/trusted-imx95-ima-policy_1.0.bb"
+	"local-file recipes-security/secure-key-handling/trusted-imx95-ele-client_1.0.bb"
+	"licence recipes-security/secure-key-handling/trusted-imx95-ele-client_1.0.bb"
 	"git-pin recipes-security/optee/optee-ftpm_4.10.0.bb"
 	"licence recipes-security/optee/optee-ftpm_4.10.0.bb"
 	"require recipes-security/optee/optee-os-tadevkit_%.bbappend"
@@ -124,14 +130,20 @@ check "real layer: image licence is INFO (inherited)" 0 \
 	"INFO expand recipes-security/ima/trusted-imx95-ima-policy_1.0.bb: \${COREBASE} in LIC_FILES_CHKSUM"
 
 # linux/files also holds the case-open switch overlay source
-# (docs/hsm-self-defence/case-switch.md), which no SRC_URI names yet: INFO, so
-# that directory has no PASS line.
-check "real layer: the unapplied case-switch overlay is INFO" 0 \
-	"INFO unused-file recipes-kernel/linux/files/imx95-frdm-pro-case-switch.dtso: no SRC_URI in the layer names it"
-if [ "$(count "PASS unused-file recipes-kernel/linux/files: ")" -eq 0 ]; then
-	pass "real layer: no PASS unused-file line for linux/files"
+# (docs/hsm-self-defence/case-switch.md). The kernel append names it in a plain
+# SRC_URI line (only its task is opt-in), so every file there is named: one
+# PASS line for the directory and no INFO line for any file in it.
+check "real layer: linux/files, the case-switch overlay included, is all named" 0 \
+	"PASS unused-file recipes-kernel/linux/files: "
+if [ "$(count "PASS unused-file recipes-kernel/linux/files: ")" -eq 1 ]; then
+	pass "real layer: one PASS unused-file line for linux/files"
 else
-	fail "real layer: PASS unused-file line for linux/files" "$OUT"
+	fail "real layer: PASS unused-file line for linux/files, want once" "$OUT"
+fi
+if [ "$(count "INFO unused-file recipes-kernel/linux/files/")" -eq 0 ]; then
+	pass "real layer: no INFO unused-file line in linux/files"
+else
+	fail "real layer: INFO unused-file line in linux/files" "$OUT"
 fi
 
 # --- FAIL cases ------------------------------------------------------------

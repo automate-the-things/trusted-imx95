@@ -110,7 +110,12 @@ In-tree checks (always run):
   `.conf.template`), FAIL, naming file:line, on:
   - any line, in any form, that sets `SYSTEM_MANAGER_CONFIG`, `SYSTEM_MANAGER_MONITOR_MODE`,
     `IMX_SYSTEM_MANAGER_SRC`, `PREFERRED_VERSION_imx-system-manager` or a
-    `PREFERRED_PROVIDER` for it;
+    `PREFERRED_PROVIDER` for it, but for one exception: the distro conf
+    (`platform-image/conf/distro/trusted-imx95.conf`) may set `SYSTEM_MANAGER_MONITOR_MODE` once,
+    with a plain `=`, to the quoted `sm_monitor_mode` (a PASS naming the line). The distro conf is
+    read after the layer confs and the machine conf and before the recipe, so that line beats
+    meta-imx's `??=` default. A second assignment there, an `export`, an override or flag, another
+    operator, or a value other than the lock's is a FAIL;
   - in an `imx-system-manager` bbappend, or with a `pn-imx-system-manager` override anywhere: any
     `SRCREV`, `SRCREV_<name>`, `SRCBRANCH` or `PV`; a `SRC_URI` set as a replacement (`=`, `:=`,
     `?=`, `:remove`, an override such as `SRC_URI:<machine>`) or through an override variable
@@ -195,8 +200,8 @@ Recipe checks (with `--meta-imx`):
 
 - **recipe-path**: FAIL if `meta-imx-bsp/recipes-bsp/imx-system-manager/` holds no
   `imx-system-manager_*.bb` or more than one, or if `meta-imx-bsp/conf/machine/<machine>.conf` is
-  missing. The FAIL says that `sm.lock`'s comment and `sm-build-survey.md` name a file that has
-  moved.
+  missing. The FAIL says that `sm.lock`'s comment and this page's [Citations](#citations) name a file
+  that has moved.
 - **srcrev**: the resolved `SRCREV` equals `sm_commit`. With no single meta-imx recipe it is
   UNKNOWN (not run), beside the recipe-path FAIL.
 - **branch**: INFO only. It shows `SRCBRANCH` (or `SRC_URI`'s `branch=`) beside `sm_tag`, and
@@ -206,8 +211,12 @@ Recipe checks (with `--meta-imx`):
 - **config** and **monitor-mode** also read `EXTRA_OEMAKE` as make gets it (`+=`, `.=`, `:append`,
   `:prepend` and references followed): the last `CONFIG=` and `M=` there must equal `sm_config`
   and `sm_monitor_mode`, a missing one fails, and a value the check cannot resolve (`:remove`,
-  another override, inline python, an unset reference) is UNKNOWN. A layer bbappend whose
-  `EXTRA_OEMAKE` passes `M=`, `CONFIG=` or a reference fails layer-override. make can also get
+  another override, inline python, an unset reference) is UNKNOWN. make takes every assignment
+  operator on its command line: `=`, `:=`, `::=` and `:::=` set the value, `+=` appends to an
+  earlier one and `?=` after an earlier one keeps it; `!=`, `+=` or `?=` with no earlier value,
+  `--eval` or `-E`, and an argument holding `=` that does not parse as an assignment are UNKNOWN. A layer
+  bbappend whose `EXTRA_OEMAKE` passes `M` or `CONFIG` with any assignment operator, or a
+  reference, fails layer-override. make can also get
   arguments outside `EXTRA_OEMAKE`: a bbappend that defines, extends, deletes or flags `do_compile`
   or `oe_runmake`, or any `MAKEFLAGS`, `MFLAGS`, `GNUMAKEFLAGS` or exported `M` or `CONFIG`, makes
   both verdicts UNKNOWN, and fails layer-override in this layer's System Manager files.
@@ -268,8 +277,7 @@ meta-freescale at `layer_meta_freescale_commit` `ca31f33c5b5e433939c5f8442d2de56
   - line 21: `require`
   - line 23: monitor mode through `PACKAGECONFIG`, not `SYSTEM_MANAGER_MONITOR_MODE`
 
-`sm-build-survey.md` source S8 (line 20) read meta-freescale at branch `wrynose` (`2d08c05`). The
-image pins `ca31f33`, so the citations above are from `ca31f33`.
+An earlier read took meta-freescale at branch `wrynose` (`2d08c05`). The image pins `ca31f33`, so the citations above are from `ca31f33`.
 
 In this repository:
 
@@ -278,9 +286,9 @@ In this repository:
 - `platform-image/recipes-bsp/imx-system-manager/imx-system-manager_%.bbappend`
   - line 7: `FILESEXTRAPATHS`
   - line 8: the build-date patch added to `SRC_URI`
-- `docs/system-manager-config/sm-build-survey.md`
-  - section 5: the pinning facts
-  - section 8 item 3: the bbappend route
+- [build.md](build.md)
+  - section 1: the pins
+  - section 4: how this repository carries its own changes
 
 ## Findings
 
@@ -288,8 +296,10 @@ Run on meta-imx `2eb758f` and meta-freescale `ca31f33`, the recipe checks pass:
 
 - `SRCREV` is `sm_commit` (`eec2328`).
 - `SYSTEM_MANAGER_CONFIG` resolves to `mx95frdm-pro` from the machine conf.
-- `SYSTEM_MANAGER_MONITOR_MODE` is 2, from the include's weak default.
-- The platform-image layer overrides none of them.
+- `SYSTEM_MANAGER_MONITOR_MODE` was 2 then, from the include's weak default. Since slice H1 of
+  [docs/plans/379.md](../plans/379.md) it is 0, from the distro conf's one plain assignment,
+  equal to `sm_monitor_mode=0`.
+- The platform-image layer overrides none of the others.
 
 That read predates five rules: the layer confs read first, the anonymous python FAIL, the
 bbappend version match, the `BBFILES`/`BBMASK` gate on recipes and bbappends, and
@@ -308,12 +318,12 @@ requires. `--tree-only` on this repository gives UNKNOWN for the poky distro con
 - The selection does not depend on the conf files the check does not read: `local.conf` and
   poky's distro conf. A `PREFERRED_VERSION` set there would change it.
 
-**Image delta.** The image does not carry the three patches in `system-manager/patches/` (0001,
-0002, 0003). `make system-manager` applies them; the platform image's System Manager is built
-without them. Applying them in the image is an open decision (#13). Section 8 item 3 of
-`sm-build-survey.md` describes a bbappend route for the configuration. If that route sets
-`SYSTEM_MANAGER_CONFIG` in the layer, the layer-override check reports that line as a FAIL until
-the check and `sm.lock` change with it. This document proposes nothing.
+**Image delta.** The image carries the four patches in `system-manager/patches/` (0001 to
+0004). The bbappend adds byte-identical copies from its `files/` directory, one `SRC_URI` line
+each, after the build-date patch, so `make system-manager` and the platform image apply the same
+patches to the same commit. `--strict-delta` fails when a copy drifts from its source by a single
+byte. The bbappend sets no other variable: the configuration name stays the recipe's, and the
+layer-override check still reports any `SYSTEM_MANAGER_CONFIG` line in the layer as a FAIL.
 
 The one image-only patch, the build-date patch in the bbappend, fixes the firmware's build date
 for bitbake. `scripts/sm-build.sh` gets the same result another way, with a `date` shim; the INFO

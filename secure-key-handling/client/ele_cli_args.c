@@ -52,28 +52,94 @@ int ele_parse_u32(const char *s, uint32_t *out)
 	return 0;
 }
 
+/* Hex digits, two per byte, no prefix, no separators, at most cap bytes. */
+static int ele_parse_hex(const char *s, uint8_t *out, size_t cap, size_t *len)
+{
+	size_t n = 0;
+	int hi = -1, d;
+
+	if (!s || !*s)
+		return -1;
+	for (; *s; s++) {
+		if (*s >= '0' && *s <= '9')
+			d = *s - '0';
+		else if (*s >= 'a' && *s <= 'f')
+			d = *s - 'a' + 10;
+		else if (*s >= 'A' && *s <= 'F')
+			d = *s - 'A' + 10;
+		else
+			return -1;
+		if (hi < 0) {
+			hi = d;
+			continue;
+		}
+		if (n == cap)
+			return -1;
+		out[n++] = (uint8_t)(hi << 4 | d);
+		hi = -1;
+	}
+	if (hi >= 0)
+		return -1;
+	*len = n;
+	return 0;
+}
+
 int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 {
 	uint32_t fd;
 	bool split = false, raw = false;
+	int trace = -1;
 
-	if (argc < 4 || !argv || !cmd)
+	if (argc < 3 || !argv || !cmd)
 		return -1;
 	while (argc > 1 && !strncmp(argv[1], "--", 2)) {
-		if (!strcmp(argv[1], "--split-confirmed"))
+		if (!strcmp(argv[1], "--split-confirmed")) {
 			split = true;
-		else if (!strcmp(argv[1], "--raw"))
+		} else if (!strcmp(argv[1], "--raw")) {
 			raw = true;
-		else
+		} else if (!strcmp(argv[1], "--trace-fd")) {
+			/* A strict number, at most 1023, given once. */
+			if (trace != -1 || argc < 3 || ele_parse_u32(argv[2], &fd) != 0 || fd > 1023)
+				return -1;
+			trace = (int)fd;
+			argc--;
+			argv++;
+		} else {
 			return -1;
+		}
 		argc--;
 		argv++;
+	}
+	/* attest <challenge-hex> [<info-out> <sig-out>]: no key store and no
+	 * credential, so no store id and no nonce descriptor; --split-confirmed
+	 * does not apply. Exactly one or exactly three arguments; with the two
+	 * paths (non-empty, distinct) the output is raw bytes in files, so
+	 * --raw does not apply either. */
+	if (argc >= 2 && !strcmp(argv[1], "attest")) {
+		if (split || (argc != 3 && argc != 5))
+			return -1;
+		memset(cmd, 0, sizeof(*cmd));
+		cmd->op = ELE_CLI_ATTEST;
+		cmd->raw = raw;
+		cmd->nonce_fd = -1;
+		cmd->msg_fd = -1;
+		cmd->trace_fd = trace;
+		if (argc == 5) {
+			if (raw || !argv[3][0] || !argv[4][0] || !strcmp(argv[3], argv[4]))
+				return -1;
+			cmd->info_out = argv[3];
+			cmd->sig_out = argv[4];
+		}
+		return ele_parse_hex(argv[2], cmd->challenge, sizeof(cmd->challenge), &cmd->challenge_len) != 0 ||
+		       (cmd->challenge_len != 4 && cmd->challenge_len != 16) ? -1 : 0;
 	}
 	if (argc < 4)
 		return -1;
 	memset(cmd, 0, sizeof(*cmd));
 	cmd->split_confirmed = split;
 	cmd->raw = raw;
+	cmd->msg_fd = -1;
+	cmd->trace_fd = trace;
 	if (ele_parse_u32(argv[1], &cmd->store_id) != 0)
 		return -1;
 	if (ele_parse_u32(argv[2], &fd) != 0 || fd > 1023)
@@ -94,10 +160,29 @@ int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd)
 		cmd->op = ELE_CLI_DEL;
 		if (ele_parse_u32(argv[4], &cmd->key_id) != 0)
 			return -1;
+	} else if (!strcmp(argv[3], "put") && argc == 6) {
+		/* put DATA-ID DATA-FD: the data comes from a descriptor under the
+		 * message's rules, never from argv and never the nonce's. */
+		cmd->op = ELE_CLI_PUT;
+		if (ele_parse_u32(argv[4], &cmd->data_id) != 0)
+			return -1;
+		if (ele_parse_u32(argv[5], &fd) != 0 || fd > 1023 || (int)fd == cmd->nonce_fd)
+			return -1;
+		cmd->msg_fd = (int)fd;
+	} else if (!strcmp(argv[3], "get") && argc == 5) {
+		cmd->op = ELE_CLI_GET;
+		if (ele_parse_u32(argv[4], &cmd->data_id) != 0)
+			return -1;
 	} else {
 		return -1;
 	}
-	if (raw && cmd->op != ELE_CLI_SIGN)
+	if (raw && cmd->op != ELE_CLI_SIGN && cmd->op != ELE_CLI_GET)
+		return -1;
+	if (split && (cmd->op == ELE_CLI_PUT || cmd->op == ELE_CLI_GET))
+		return -1;
+	/* The trace never shares a descriptor with the credential or the
+	 * message: it is written to, they are read whole. */
+	if (trace != -1 && (trace == cmd->nonce_fd || trace == cmd->msg_fd))
 		return -1;
 	return 0;
 }

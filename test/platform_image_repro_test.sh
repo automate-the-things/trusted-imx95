@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline checks of scripts/platform-image-repro-compare.sh (provisional,
-# pending the owner's answer on #14): synthetic output directories in
+# issue #14): synthetic output directories in
 # $TMP_ROOT. No network, no bitbake.
 set -euo pipefail
 # shellcheck source=test/lib.sh
@@ -137,15 +137,40 @@ mkdir "$b/build-info.txt"
 run bash "$script" "$a" "$b"
 check "build-info.txt is a directory" 1 "$b/build-info.txt: not a regular file"
 noinfo "build-info.txt is a directory"
+# run_unreadable: runs the compare of $a and $b for the mode 000 cases. As
+# root, mode 000 denies nothing, so the compare runs as uid/gid 65534 with no
+# supplementary groups and sees a real EACCES: the temp tree is made searchable
+# by that uid and the script is a readable copy in it. A failure to drop the
+# privileges fails the case (exit 125, or 127 with no python3); it never skips.
+run_unreadable() {
+	if [ "$(id -u)" -ne 0 ]; then
+		run bash "$script" "$a" "$b"
+		return
+	fi
+	chmod o+x "$tmp" "$a" "$b"
+	cp "$script" "$tmp/repro-compare.sh"
+	chmod 644 "$tmp/repro-compare.sh"
+	run python3 -I -c '
+import os, sys
+try:
+    os.chdir("/")
+    os.setgroups([])
+    os.setgid(65534)
+    os.setuid(65534)
+except OSError as e:
+    print("run_unreadable: cannot drop privileges: %s" % e, file=sys.stderr)
+    sys.exit(125)
+if 0 in (os.getuid(), os.geteuid(), os.getgid(), os.getegid()):
+    print("run_unreadable: still root", file=sys.stderr)
+    sys.exit(125)
+os.execvp(sys.argv[1], sys.argv[1:])
+' bash "$tmp/repro-compare.sh" "$a" "$b"
+}
 mk "$b"
 chmod 000 "$b/build-info.txt"
-if [ "$(id -u)" -eq 0 ]; then
-	echo "SKIP: build-info.txt chmod 000 (running as root, chmod cannot deny the read; the directory case covers the path)"
-else
-	run bash "$script" "$a" "$b"
-	check "build-info.txt unreadable" 1 "$b/build-info.txt: cannot be read"
-	noinfo "build-info.txt unreadable"
-fi
+run_unreadable
+check "build-info.txt unreadable" 1 "$b/build-info.txt: cannot be read"
+noinfo "build-info.txt unreadable"
 chmod 644 "$b/build-info.txt"
 : >"$b/build-info.txt"
 run bash "$script" "$a" "$b"
@@ -163,10 +188,8 @@ noinfo "build-info.txt without a layer revision"
 mk "$a"
 chmod 000 "$a/build-info.txt"
 mk "$b"
-if [ "$(id -u)" -ne 0 ]; then
-	run bash "$script" "$a" "$b"
-	check "first dir's build-info.txt unreadable" 1 "$a/build-info.txt: cannot be read"
-fi
+run_unreadable
+check "first dir's build-info.txt unreadable" 1 "$a/build-info.txt: cannot be read"
 chmod 644 "$a/build-info.txt"
 
 # Yocto's names carry the build timestamp (.rootfs-<14 digits>.<ext>): two
@@ -197,6 +220,30 @@ check "identical bytes, different timestamps" 0 "3 artefacts identical"
 mkts "$b" 20261123000002 other
 run bash "$script" "$a" "$b"
 check "different bytes, different timestamps: names the member" 1 "img-m.rootfs.tar.zst differs"
+
+# The boot files the build publishes under their undated names (no target
+# prefix, no timestamp). mkboot DIR TIMESTAMP [IMX-BOOT-CONTENT]
+mkboot() {
+	mkts "$1" "$2"
+	echo "${3:-boot}" >"$1/imx-boot.tagged"
+	echo kernel >"$1/Image"
+	echo dtb >"$1/imx95-19x19-frdm-pro.dtb"
+	(cd "$1" && sha256sum -- img-m.* imx-boot.tagged Image imx95-19x19-frdm-pro.dtb >SHA256SUMS)
+}
+mkboot "$a" 20261123000001
+mkboot "$b" 20261123000002
+run bash "$script" "$a" "$b"
+check "boot files identical, different timestamps" 0 "6 artefacts identical"
+mkboot "$b" 20261123000002 other
+ha=$(sum "$a/imx-boot.tagged")
+hb=$(sum "$b/imx-boot.tagged")
+run bash "$script" "$a" "$b"
+check "the two builds' imx-boot.tagged differ" 1 "imx-boot.tagged differs" "$ha" "$hb"
+expect "imx-boot.tagged differs: the identical Image is not named" test "${OUT##*Image*}" = "$OUT"
+rm "$b/Image"
+(cd "$b" && sha256sum -- img-m.* imx-boot.tagged imx95-19x19-frdm-pro.dtb >SHA256SUMS)
+run bash "$script" "$a" "$b"
+check "the kernel Image only in one build" 1 "Image: only in $a"
 mkts "$b" 20261123000002
 rm "$b/img-m.rootfs-20261123000002.ext4"
 (cd "$b" && sha256sum -- img-m.* >SHA256SUMS)

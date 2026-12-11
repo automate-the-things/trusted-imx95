@@ -108,9 +108,14 @@ What follows, also from source:
 | (c) Change the TA flag to `TA_FLAG_DEVICE_ENUM` | probe-time enumeration | Not viable: the fTPM's storage needs tee-supplicant, which is not running at probe. |
 | (d) Userspace replay | a service extends a PCR from the list once `/dev/tpmrm0` exists | Weak: userspace becomes the anchor, and entries after the replay still are not extended unless it keeps polling. |
 
-Choice for this slice: none of them. The gap is recorded and IMA ships as a log
-only. (a) is the only option without a local kernel change, and it waits on the owner's RPMB decision; (b) is the follow-up if the log has to be anchored on
-development boards.
+TPM anchor of the list, accepted (owner decision 1873, queue item 456: every
+recommendation of the board-row plans accepted as written): development boards
+stay in TPM-bypass, so the list is a log only, checked against the built image
+(see [Checking the list against the built image](#checking-the-list-against-the-built-image)),
+and issue #284 closes on that. Option (a) is decided together with the RPMB key
+for production boards. If an anchored log is wanted on development boards
+first, option (b) becomes its own issue, since it changes no hardware. None of
+the options is taken in this image: IMA ships as a log only.
 
 ## How a verifier reads the list
 
@@ -183,16 +188,17 @@ that the list is what ran. A compromised kernel can still report a made-up
 list with the right hashes, and nothing anchors it (see
 [What IMA cannot show](#what-ima-cannot-show)).
 
-Source of the binary layout: the pinned linux-imx tree was not available to
-the lane that wrote the checker, so the layout is upstream's: the `ima-ng`
-and `ima-sig` fields from the kernel's IMA templates documentation
-(`Documentation/security/IMA-templates.rst`: `d-ng` is `<algo>:` then the
-digest, `n-ng` the path, `sig` the file signature) and the record framing of upstream
-`security/integrity/ima/ima_fs.c` (`ima_measurements_show`: PCR index, template
-digest, name length and name, data length and data; each field a length then
-its bytes; little-endian on the board). It has not been checked at the pinned
-revision: the first board run confirms it when the ASCII and binary copies
-give the same replay. The test
+Source of the binary layout: the pinned linux-imx tree, revision
+6e694eda40aabd6671fca82b5416dbd76beeebb9 (tag lf-6.18.37-2.1.0, the
+`kernel_commit` of `platform-image/manifest.lock`), checked file by file in
+[ima-log-layout.md](ima-log-layout.md): `ima_measurements_show` in
+`security/integrity/ima/ima_fs.c` writes the PCR index, the template digest
+in the file's bank (`sha1` for `binary_runtime_measurements`), the name
+length and name, the data length and data, each u32 little-endian on arm64;
+the `ima-ng` and `ima-sig` fields come from `ima_template_lib.c` (`d-ng` is
+`<algo>:` and a NUL then the digest, `n-ng` the path and a NUL, `sig` the
+file signature), each a u32 length then its bytes. The checker matches that
+layout. The test
 [`test/ima_log_check_test.sh`](../../test/ima_log_check_test.sh) holds a
 fixture written byte by byte from that description, with its template
 digests and PCR 10 value worked out by `sha1sum`, not by the checker.
@@ -208,7 +214,11 @@ digests and PCR 10 value worked out by `sha1sum`, not by the checker.
 - Measurement only: a changed file is recorded, then runs anyway.
 - Writable partitions are not measured, nor are files read before the policy
   is loaded (the kernel's default policy is empty, so the earliest userspace,
-  up to systemd's IMA setup, is not in the list).
+  up to systemd's IMA setup, is not in the list). Files read before the policy
+  loads, accepted (owner decision 1873, queue item 456: every recommendation of
+  the board-row plans accepted as written): the gap is accepted and kept
+  documented. A built-in policy from the kernel command line to cover them is
+  not taken ([plan 284](../plans/284.md#options-not-taken)).
 - Files read again after a change on the same inode are measured again only
   when IMA sees the change; on the read-only root that does not arise.
 
@@ -249,5 +259,130 @@ same files. Every other wic region is unchanged.
 5. `tpm2_pcrread sha256:10` (after tee-supplicant) gives the reset value.
 6. xkmsd starts and serves as before; the boot time and the list length after
    an hour of service are recorded.
-7. No file is refused: an edited copy of a binary on a writable partition still
-   runs (measurement only).
+7. No file is refused: an edited copy of a binary on a tmpfs (RAM) still runs
+   (measurement only).
+8. The fuse words read at the boot loader prompt before the run equal those
+   read after it. Test images boot from a microSD card or a serial download
+   to RAM, observation only, and no fuse word changes (owner decision 1873,
+   queue item 457); this check confirms it by comparing the fuse words read
+   before the run with those read after it. The reads are read-only; no step
+   writes a fuse.
+
+## Checking a capture
+
+[`scripts/ima-capture-check.py`](../../scripts/ima-capture-check.py) (Python 3,
+no dependencies) judges the board validation list on the host, from files
+copied off the board into one directory:
+
+`make ima-capture-check IMA_CAPTURE=<dir> IMA_MANIFEST=<manifest.txt>`
+
+The manifest is the output of `scripts/ima-log-check.py manifest <rootfs dir>`
+for the same build. The two variables reach the script through the
+environment. The capture directory holds these files:
+
+| File | Content | Board validation item |
+| --- | --- | --- |
+| `config` | the running kernel's configuration, uncompressed | 1 |
+| `dmesg` | the kernel log of this boot | 2 |
+| `policy` | securityfs `ima/policy` | 3 |
+| `journal` | PID 1's journal lines of this boot | 3 |
+| `ascii_runtime_measurements` | securityfs, the legacy file, as read | 4 |
+| `binary_runtime_measurements` | securityfs, the legacy file, as read | 4 |
+| `pcr10-sha1` | PCR 10 of the sha1 bank, hex; left out when the TPM has no such bank | 4 |
+| `pcr10-sha256` | PCR 10 of the sha256 bank, hex | 5 |
+| `count`, `violations` | securityfs `ima/runtime_measurements_count`, `ima/violations` | 4, 6 |
+| `uptime`, `boot-time` | `/proc/uptime`; the output of `systemd-analyze time` | 6 |
+| `edited-run` | lines `path=`, `sha256=` and `status=` of the edited program | 7 |
+| `fuses-before.txt`, `fuses-after.txt` | the fuse words read at the boot loader prompt before the run and after it, copied in by the operator | 8 |
+
+It prints one `PASS`, `FAIL` or `UNKNOWN` line per item, numbered as the list:
+
+1. Every `IMA*` line of `platform-image/kernel-required.txt` holds in
+   `config`, and no symbol that the measurement-only gate refuses is set.
+2. `dmesg` has the TPM-bypass line; when it does not, the check fails and
+   prints the kernel's IMA and TPM lines, which name the TPM IMA found.
+3. The rules of `policy`, white space normalised, equal the rules of
+   `ima-policy` in order; `journal` has systemd's policy-load line. The text
+   of that line is not yet confirmed against the pinned systemd source; when
+   it is absent the check is `UNKNOWN`, not `FAIL`.
+4. Both lists pass `scripts/ima-log-check.py check` with `--expect-bypass`,
+   the manifest, the two required paths and `--pcr10` from `pcr10-sha1` when
+   present; its output is passed through. Both lists and `count` must agree on
+   the length (else `UNKNOWN`: capture again) and the lists on the replay.
+5. `pcr10-sha256` is the reset value, all zeros.
+6. `violations` is 0; `count`, `uptime` and `boot-time` are printed as
+   recorded values.
+7. `edited-run` has status 0, and the ASCII list holds its path with its
+   sha256.
+8. `fuses-before.txt` and `fuses-after.txt` both parse, and then hold the same
+   words. Each file may start with comment lines beginning `#`; every other
+   line is `word <n>: 0x<8 hex digits>`, lowercase hex, with `<n>` counting 0,
+   1, 2, ... in order and at least one word. Any other line makes the item
+   `UNKNOWN`, naming the file and line number, even when both files hold the
+   same text. A different word count, or a word that differs, is `FAIL`
+   naming the first differing word index. No message prints a fuse value or
+   the text of a refused line.
+
+A file that is missing, empty or does not parse makes its item `UNKNOWN`,
+never `PASS`. The exit status is 0 only when every item passes, 1 otherwise,
+and 2 on a usage error. Captures are never committed: the test
+[`test/ima_capture_check_test.sh`](../../test/ima_capture_check_test.sh)
+builds synthetic ones at run time.
+
+## Capturing on a board
+
+[`scripts/ima-capture.sh`](../../scripts/ima-capture.sh) writes that directory
+from a booted image over ssh, as root:
+
+`make ima-capture IMA_TARGET_HOST=<host> IMA_CAPTURE=<dir>`
+
+`IMA_TARGET_HOST` is required and has no default; it is refused, before any
+ssh runs, when empty, starting with `-` or holding white space.
+`IMA_TARGET_SSH_OPTS` adds ssh options (for example `-i <key> -p <port>`).
+`IMA_CAPTURE` must be new or empty, so a capture is never mixed with an older
+one. Then judge it with `make ima-capture-check`.
+
+The fuse words of item 8 are read by a person at the boot loader prompt, not
+by this script, and only with the boot loader's read-only fuse read command.
+Test images boot from a microSD card or a serial download to RAM, observation
+only, and no fuse word changes (owner decision 1873, queue item 457); comparing
+the reads taken before and after the run is how item 8 confirms it:
+
+1. Before the image under test boots, read the fuse words at the boot loader
+   prompt and save them as `fuses-before.txt`, one line per word in the form
+   of item 8 of [Checking a capture](#checking-a-capture).
+2. Boot the image and run `make ima-capture`.
+3. After the capture, reboot to the boot loader prompt, read the same words in
+   the same order and save them as `fuses-after.txt`.
+4. Copy both files into the capture directory (`make ima-capture` takes a new
+   directory, so this comes after it), then run `make ima-capture-check`.
+
+This document names no fuse bank or word: the same words are read both times
+and are chosen by the operator. No step writes a fuse.
+
+Each file is one ssh call running POSIX `sh -s` fed on standard input (the
+image has no bash). The board side only reads: `gzip -dc /proc/config.gz`,
+`dmesg`, `journalctl -b _PID=1`, `systemd-analyze time`, the securityfs files
+of the table, `/proc/uptime`, and PCR 10 of both banks from the TPM's sysfs PCR
+files (`/sys/class/tpm/tpm0/pcr-<bank>/10`) where the kernel has them, else from
+`tpm2_pcrread` where the image has it (the debug image). PCR values are stored
+as one line of lowercase hex. With neither source the PCR file is left out and
+the check reports `UNKNOWN`; a missing sha1 bank leaves out `pcr10-sha1` only.
+
+One step writes, in RAM only. It looks in `/proc/mounts` for a tmpfs that is
+neither `noexec` nor read-only, makes a fresh directory on it, copies `true`
+from the root there, appends one byte, runs it, records the copy's path, its
+sha256 and the exit status in `edited-run`, and removes the directory. With no
+such tmpfs it writes no `edited-run`, and item 7 is `UNKNOWN`. Nothing is
+written to eMMC, RPMB or any persistent store, nothing is remounted, and no
+service is restarted.
+
+The lists are read after that step, so they hold the edited run: `count`, the
+ASCII list, the binary list, then `count` again, up to five times until the two
+counts agree. The binary list is copied byte for byte.
+
+A remote step that fails, or prints nothing, leaves its file out; the script
+names every file left out and exits 1, and exits 2 on a usage error. The test
+[`test/ima_capture_test.sh`](../../test/ima_capture_test.sh) runs it against a
+fake ssh that answers from synthetic files and keeps every remote script, and
+checks that each is one of the allowed reads or the tmpfs step.

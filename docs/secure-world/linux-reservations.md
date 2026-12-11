@@ -76,17 +76,12 @@ On a built blob (`--lock` defaults to `secure-world/bsp.lock`):
 scripts/dtb-secure-window-check.py --dtb path/to/imx95-board.dtb --lock secure-world/bsp.lock
 ```
 
-On a live tree, first capture it on the board (this only reads):
+On a live tree: `scripts/secure-world-board-capture.sh` captures the tree and `/sys/firmware/fdt` on the board,
+read only, and `scripts/secure-world-board-check.sh` runs this check with `--stage live` on both on the host
+([board-check.md](board-check.md#the-capture-read-only)). By hand, on an unpacked tree:
 
 ```sh
-tar -C /sys/firmware/devicetree -czf dt-live.tgz base
-```
-
-Then unpack it on the host and run the check against it:
-
-```sh
-mkdir dt-live && tar -C dt-live -xzf dt-live.tgz
-scripts/dtb-secure-window-check.py --dt-dir dt-live/base --lock secure-world/bsp.lock --stage live
+scripts/dtb-secure-window-check.py --dt-dir <capture>/devicetree --lock secure-world/bsp.lock --stage live
 ```
 
 The directory form has no `/memreserve/` block. To include it, check `/sys/firmware/fdt` (the blob the kernel
@@ -94,7 +89,7 @@ booted with) with `--dtb` as well.
 
 `--window BASE-END` replaces the lock's window (the lock is still read for BL31 and BL32), for example `--window 0x8A000000-0x8DFFFFFF`.
 
-## Real read, 2026-12-01
+## Real read of linux-imx `6e694eda`
 
 - Source: meta-imx `2eb758f4`, `meta-imx-bsp/recipes-kernel/linux/linux-imx_6.18.bb:22,24` pins linux-imx branch
   `lf-6.18.y` at `6e694eda40aabd6671fca82b5416dbd76beeebb9`. All the line ranges below are in that commit, under
@@ -119,7 +114,87 @@ Verdict:
   window, so the check FAILs the `pool` rule on this tree and WARNs the `coverage` rule in the built stage.
 - `0x8B000000`: nothing in the tree reserves or references it. There is no V2X or ISP buffer there. The ISP
   firmware region is on-chip RAM at `0x4AF80000`.
-- No `dtc` and no built `imx95-19x19-frdm-pro*.dtb` were available, so the checker has not run on the real blob.
-- Restricting the CMA `alloc-ranges` to above the window (for example from `0x8E000000`), or adding a `no-map`
-  window node, is a device tree change for a separate reviewed row. This read changed no lock and no System Manager
+- The checker's run on the built blobs is in the next section.
+- The image's own device tree makes both changes: a `no-map` window node, and the CMA `alloc-ranges` from
+  `0x8E000000` ([The image's device tree](#the-images-device-tree)). This read changed no lock and no System Manager
   patch.
+
+## Real run on the built blobs
+
+The blobs are the `imx95-19x19-frdm-pro*.dtb` that linux-imx `6e694eda40aabd6671fca82b5416dbd76beeebb9` builds with
+its own dtc (DTC 1.7.2-g52f07dcc) in the build directory of `make platform-image-kernel-resolve`; the commands and
+every blob's SHA-256 are in [dma-posture.md](dma-posture.md#41-the-first-run-on-a-resolved-config-and-built-blobs).
+The check ran as `scripts/dtb-secure-window-check.py --dtb <blob>`, stage `built`, lock `secure-world/bsp.lock`.
+
+- `imx95-19x19-frdm-pro.dtb` (SHA-256 `38206590c64ec3ed3ddde090c344afc0987c353ef12ddb348011423e95282982`): exit 1,
+  `SUMMARY dtb-secure-window: FAIL`. The `pool` rule FAILs on `/reserved-memory/linux,cma`
+  (`0x80000000`-`0xFEFFFFFF`, dynamic, mapped: it may be placed in the window); the `coverage` rule WARNs that no
+  `no-map` node covers `0x8A000000`-`0x8DFFFFFF`. Every `device` line PASSes: the M7 vring and buffer regions
+  (`0x88000000`-`0x8811FFFF`, `0x88220000`), the enclave region (`0xA4120000`) and the ISP's on-chip RAM
+  (`0x4AF80000`) lie outside the window. An INFO line notes the CMA pool may also reach the V2X window
+  `0x8B000000`-`0x8BFFFFFF`. This is the verdict the source read above predicted.
+- The 12 other blobs of the board's overlay list, except `-root` and `-inmate`, give the same two lines and the
+  same verdict.
+- `-root` gives the same two lines, with the CMA `alloc-ranges` ending at `0xEFFFFFFF`.
+- `-inmate` has no `/memory` node and no CMA pool; exit 0, with WARNs for the missing memory and the uncovered window.
+
+The checker needed no change to read these blobs.
+
+## The image's device tree
+
+Row 377 slice 6 (`docs/plans/377.md`) gives the image one device tree of its own,
+`platform-image/recipes-kernel/linux/files/imx95-19x19-frdm-pro-trusted.dts`. It is a board source, not an overlay:
+it includes the BSP's `imx95-19x19-frdm-pro.dts` and adds two things, nothing else.
+
+- `/reserved-memory/sm-secure@8a000000`, `no-map`, over `0x8A000000`-`0x8DFFFFFF` (64 MiB). These are
+  `SM_SECURE_BASE` and `SM_SECURE_END` of `secure-world/bsp.lock`, the System Manager's secure window for the A55
+  (BL31 and OP-TEE). With `no-map`, Linux keeps the window out of its linear map, so no Linux access, stray or
+  speculative, reaches it, and no allocator hands it out. This closes the `coverage` WARN recorded above.
+- The default CMA pool `/reserved-memory/linux,cma` gets `alloc-ranges` `0x8E000000`-`0xFEFFFFFF`, from
+  `SM_SECURE_END + 1` to the BSP pool's own upper bound. The pool can no longer be placed in the window. This
+  closes the `pool` FAIL recorded above. The pool's size, `0x3C000000`, is unchanged, and it fits: the range holds
+  `0x71000000` bytes.
+
+The source writes each of the window's two values once, as a `#define`, and derives the node's size and the pool's
+first address from them. `test/platform_image_secure_window_test.sh` reads the window from the lock and fails when
+the source differs from it, so a window move fails the test until the tree follows. It also builds a blob with the
+reserved-memory layout recorded above plus the two values, and requires this checker to print `PASS pool` and
+`PASS coverage` for it (with `--require-coverage`) and to FAIL the same blob without them.
+
+The tree does not change `rcec@1,0` (row 377 slice 7b) and keeps every bus and slot the BSP tree enables. The image
+builds and deploys this one blob ([build.md](../platform-image/build.md#device-tree)). The opt-in case-switch blob of
+row 26 is still built on the BSP tree, not on this one, so it carries neither change.
+
+## Image gate verdict on the recorded run
+
+`--require-coverage` makes both built-stage `coverage` WARNs a FAIL: a window that no `no-map` node covers, and a
+tree with no `/memory` range to check. It changes nothing for `--stage live`. The image gate,
+`scripts/platform-image-dt-check.sh` (`make platform-image-dt-check DEPLOY=<dir>`), runs the checker with it on every
+`*.dtb` of a deploy directory, beside `scripts/dma-posture-check.py`; its rules are in
+[dma-posture.md](dma-posture.md#42-image-gate-verdict-on-the-recorded-inputs).
+
+Computed from the lines recorded above, not from a new build, the gate's secure-window verdict is:
+
+- `imx95-19x19-frdm-pro.dtb`, the 12 other blobs and `-root`: FAIL, `pool` on `/reserved-memory/linux,cma` and
+  `coverage` on `0x8A000000`-`0x8DFFFFFF`.
+- `-inmate`: FAIL, `coverage` (no `/memory` range to check); it has no CMA pool, so no `pool` line.
+
+Every blob fails the gate. With the DMA posture lines of
+[dma-posture.md](dma-posture.md#41-the-first-run-on-a-resolved-config-and-built-blobs), `-root` and `-inmate` also
+fail `dt-smmu`, every other blob fails `dt-master` on `rcec@1,0`, and the kernel configuration passes. The device
+tree of row 377 slice 6 ([The image's device tree](#the-images-device-tree)) is expected to pass both reservation checks (`pool`, `coverage`) and to keep the one
+`dt-master` FAIL on `rcec@1,0` until slice 7b.
+
+The gate's run on a real deploy directory (a Yocto build at NXP manifest commit
+`0c44ab18abe471b4326037b61893f4e69b6fc182` that published, `platform_image_dirty=no`; the whole record is in
+[dma-posture.md](dma-posture.md#the-gate-on-a-real-deploy-directory)) gave, for the secure window:
+
+- `imx95-19x19-frdm-pro-trusted.dtb`, the one device tree deployed: PASS, `PASS pool` on `/reserved-memory/linux,cma`
+  `0x8E000000-0xFEFFFFFF`, `PASS reservation` on `/reserved-memory/sm-secure@8a000000` and `PASS coverage` on
+  `0x8A000000-0x8DFFFFFF`. Its `dma-posture` passes too, with `rcec@1,0` printed as the gate's `INFO open dt-master`
+  line, not a FAIL (slice 7b).
+- An earlier build of the same tree deployed ten BSP blobs beside it, which failed `pool` or `coverage`; the distro
+  now removes them from `KERNEL_DEVICETREE`.
+- The kernel configuration passes, and the gate ends
+  `SUMMARY platform-image-dt: PASS (3 dtb, 7 checker runs, 0 failed, 0 unreadable)` (exit 0): it counts the blob's two
+  link names in the deploy directory as well.

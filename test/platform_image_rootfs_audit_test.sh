@@ -23,6 +23,7 @@ done
 # the suffix of <out> (.tar.zst is written uncompressed, for the zstd shim).
 cat >"$MK" <<'EOF'
 import io
+import os
 import sys
 import tarfile
 
@@ -44,6 +45,20 @@ shadow = ["root:*:20000:0:99999:7:::", "daemon:*:20000:0:99999:7:::", "xkmsd:!:2
 group = ["root:x:0:", "daemon:x:1:", "xkmsd:x:999:"]
 entries = {}
 unread = None
+
+
+# Finding 1 of docs/platform-image/real-build-checks.md: path -> (mode, gid)
+# as a real build installed it. trusted-imx95-image.bb clears both bits of
+# each; SETUID_ALLOW holds none of them.
+BOOT_SUID = {
+    "usr/bin/busybox.suid": (0o4755, 0),
+    "usr/bin/mount.util-linux": (0o4755, 0),
+    "usr/bin/umount.util-linux": (0o4755, 0),
+    "usr/bin/newgrp.shadow": (0o4755, 0),
+    "usr/bin/su.shadow": (0o4755, 0),
+    "usr/libexec/dbus-daemon-launch-helper": (0o4755, 999),
+    "usr/sbin/unix_chkpwd": (0o4755, 0),
+}
 
 
 def d(p, mode=0o755, uid=0, gid=0):
@@ -85,6 +100,18 @@ for mut in muts:
         f("usr/bin/newtool", ELF, 0o4755)
     elif name == "setgid":
         f("usr/bin/grouptool", ELF, 0o2755)
+    elif name == "boot-files":
+        # The seven files of finding 1 as trusted-imx95-image.bb leaves
+        # them: present, their setuid and setgid bits cleared.
+        d("usr/libexec")
+        for p, (mode, gid) in BOOT_SUID.items():
+            f(p, ELF, mode & 0o1777, 0, gid)
+    elif name == "boot-suid":
+        # One of them with the mode a real build gave it (the recipe step
+        # taken out for that path).
+        d("usr/libexec")
+        mode, gid = BOOT_SUID[arg]
+        f(arg, ELF, mode, 0, gid)
     elif name == "empty-pw":
         passwd.append("guest:x:1000:1000::/home/guest:/bin/sh")
         shadow.append("guest::20000:0:99999:7:::")
@@ -144,6 +171,14 @@ for mut in muts:
         elif arg == "keys":
             f("etc/ssh/sshd_config", b"PermitRootLogin prohibit-password\n"
               b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n")
+        elif arg in ("keys-ro", "keys-ro-pw"):
+            # The debug image: key-only settings first in sshd_config and in
+            # sshd_config_readonly (read on a read-only root).
+            keys = (b"PermitRootLogin prohibit-password\n"
+                    b"PasswordAuthentication no\nKbdInteractiveAuthentication no\n")
+            f("etc/ssh/sshd_config", keys + b"UsePAM yes\n")
+            f("etc/ssh/sshd_config_readonly",
+              (b"PasswordAuthentication yes\n" if arg == "keys-ro-pw" else keys) + b"UsePAM yes\n")
         elif arg == "include":
             d("etc/ssh/sshd_config.d")
             f("etc/ssh/sshd_config.d/10-local.conf", b"PasswordAuthentication no\n")
@@ -251,6 +286,29 @@ for mut in muts:
               b"OnFailure=rescue.service \\\n  xkmsd.service\n[Service]\nExecStart=/bin/true\n")
         elif arg == "trigger":
             f("usr/lib/systemd/system/xkmsd.socket", b"[Socket]\nListenStream=/run/xkms.sock\n")
+        elif arg == "spec-prefix":
+            f("etc/systemd/system/xkmsd.target", b"[Unit]\nDescription=x\nWants=%p.service\n")
+        elif arg == "spec-dropin":
+            d("etc/systemd/system/xkmsd.path.d")
+            f("etc/systemd/system/xkmsd.path.d/unit.conf", b"[Path]\nUnit=%N.service\n")
+        elif arg == "spec-alias":
+            f("usr/lib/systemd/system/helper.target", b"[Unit]\nRequires=%Nd.service\n")
+            ln("etc/systemd/system/xkms.target", "/usr/lib/systemd/system/helper.target")
+        elif arg == "spec-template":
+            f("usr/lib/systemd/system/pull@.service", b"[Unit]\nRequires=%i.service\n"
+              b"[Service]\nExecStart=/bin/true\n")
+        elif arg == "spec-host":
+            f("etc/systemd/system/helper.service", b"[Unit]\nWants=xkms%H.service\n"
+              b"[Service]\nExecStart=/bin/true\n")
+        elif arg == "spec-shared":
+            d("etc/systemd/system/target.d")
+            f("etc/systemd/system/target.d/pull.conf", b"[Unit]\nWants=%p.service\n")
+        elif arg == "spec-benign":
+            f("usr/lib/systemd/system/check@.service", b"[Unit]\nBindsTo=%i.device\nAfter=%i.device\n"
+              b"[Service]\nExecStart=/bin/true\n")
+            f("etc/systemd/system/other.target", b"[Unit]\nWants=%p-helper.service xkmsd%%.service %j.socket\n")
+            d("etc/systemd/system/xkmsd-.service.d")
+            f("etc/systemd/system/xkmsd-.service.d/10-x.conf", b"[Unit]\nWants=%H.timer\n")
         elif arg == "preset-enable":
             d("etc/systemd/system-preset")
             f("etc/systemd/system-preset/50-local.preset", b"# local\nenable xkms*\n")
@@ -343,6 +401,44 @@ for mut in muts:
             del entries[""]
         else:
             sys.exit(f"mk.py: unknown xkms-link {arg}")
+    elif name == "dev-profile":
+        # The development xkmsd profile the debug image installs: its
+        # configuration, the repository's drop-in that starts xkmsd on it, and
+        # the link that enables the unit. arg names one part to leave out
+        # (config, dropin, enable) or "extra", a drop-in that sets one more line;
+        # "shared" or "etc" installs the repository's drop-in, the same name
+        # and content, in the shared service.d/ or under /etc instead.
+        if arg not in ("", "config", "dropin", "enable", "extra", "shared", "etc"):
+            sys.exit(f"mk.py: unknown dev-profile {arg}")
+        if arg != "config":
+            f("etc/xkms/xkmsd-dev.yaml", b"log:\n  level: debug\n", 0o640, 0, 999)
+        if arg != "dropin":
+            with open(os.path.join(os.path.dirname(unit_path), "..", "dev", "50-xkmsd-dev.conf"), "rb") as fh:
+                dropin = fh.read()
+            if arg == "extra":
+                dropin += b"User=root\n"
+            dropin_dir = {"shared": "usr/lib/systemd/system/service.d",
+                          "etc": "etc/systemd/system/xkmsd.service.d"}.get(
+                              arg, "usr/lib/systemd/system/xkmsd.service.d")
+            d(dropin_dir)
+            f(f"{dropin_dir}/50-xkmsd-dev.conf", dropin)
+        if arg != "enable":
+            ln("etc/systemd/system/multi-user.target.wants/xkmsd.service", "/usr/lib/systemd/system/xkmsd.service")
+    elif name == "dev-config":
+        # Something at /etc/xkms/xkmsd-dev.yaml that does not resolve to a
+        # file: a dangling link, two links to each other, or /etc/xkms
+        # itself a dangling link.
+        if arg == "dangling":
+            ln("etc/xkms/xkmsd-dev.yaml", "/usr/share/xkms/xkmsd-dev.yaml")
+        elif arg == "loop":
+            ln("etc/xkms/xkmsd-dev.yaml", "xkmsd-dev-loop.yaml")
+            ln("etc/xkms/xkmsd-dev-loop.yaml", "./xkmsd-dev.yaml")
+        elif arg == "dirlink":
+            for p in [p for p in entries if p == "etc/xkms" or p.startswith("etc/xkms/")]:
+                del entries[p]
+            ln("etc/xkms", "/usr/share/xkms-etc")
+        else:
+            sys.exit(f"mk.py: unknown dev-config {arg}")
     elif name == "no-xkmsd":
         del entries["usr/bin/xkmsd"]
     elif name == "unread":
@@ -396,6 +492,10 @@ mk() {
 	python3 "$MK" "$TMP_ROOT/$name" "$UNIT" "$@" || fail "mk.py $name $*"
 }
 audit() { run python3 "$AUD" "$@"; }
+# mkdebug NAME MUTATION...: a debug image fixture, which always carries the
+# development xkmsd profile (check h requires it under --profile debug), so a
+# debug case fails or passes on what it names alone.
+mkdebug() { mk "$@" dev-profile; }
 
 mk clean.tar
 audit --tar "$TMP_ROOT/clean.tar" --repo "$ROOT"
@@ -416,6 +516,29 @@ check "a setuid binary not in the allow-list fails" 1 \
 mk setgid.tar setgid
 audit --tar "$TMP_ROOT/setgid.tar"
 check "a setgid binary not in the allow-list fails" 1 "FAIL setuid: /usr/bin/grouptool setgid mode 2755"
+# Finding 1 (owner decision 1873, queue item 463): the allow-list is empty, and the image
+# recipe clears the bits of the seven files a real build carries. The files as
+# the recipe leaves them pass; one more setuid file fails; each of the seven
+# with its build-time setuid bit fails, naming it.
+mk boot.tar boot-files
+audit --tar "$TMP_ROOT/boot.tar"
+check "the seven files of finding 1 with their bits cleared pass check a" 0 \
+	"PASS setuid: no setuid or setgid file outside the allow-list (0 found)" "SUMMARY rootfs-audit: PASS"
+mk boot-more.tar boot-files setuid
+audit --tar "$TMP_ROOT/boot-more.tar"
+check "the seven cleared files plus one more setuid file fail check a, naming it" 1 \
+	"FAIL setuid: /usr/bin/newtool setuid mode 4755 uid 0 gid 0, not in the allow-list"
+for sp in usr/bin/busybox.suid usr/bin/mount.util-linux usr/bin/umount.util-linux \
+	usr/bin/newgrp.shadow usr/bin/su.shadow usr/sbin/unix_chkpwd; do
+	mk boot-suid.tar boot-files "boot-suid=$sp"
+	audit --tar "$TMP_ROOT/boot-suid.tar"
+	check "/$sp with its setuid bit fails check a" 1 \
+		"FAIL setuid: /$sp setuid mode 4755 uid 0 gid 0, not in the allow-list"
+done
+mk boot-suid.tar boot-files boot-suid=usr/libexec/dbus-daemon-launch-helper
+audit --tar "$TMP_ROOT/boot-suid.tar"
+check "/usr/libexec/dbus-daemon-launch-helper with its setuid bit fails check a" 1 \
+	"FAIL setuid: /usr/libexec/dbus-daemon-launch-helper setuid mode 4755 uid 0 gid 999, not in the allow-list"
 
 # b. accounts.
 mk empty-pw.tar empty-pw
@@ -428,7 +551,8 @@ check "a second uid-0 account fails" 1 "FAIL accounts: toor has uid 0: a second 
 mk root-pw.tar root-pw
 audit --tar "$TMP_ROOT/root-pw.tar"
 check "root with a usable password fails in production" 1 "FAIL accounts: root has a usable password hash (production profile)"
-audit --tar "$TMP_ROOT/root-pw.tar" --profile debug
+mkdebug root-pw-debug.tar root-pw
+audit --tar "$TMP_ROOT/root-pw-debug.tar" --profile debug
 check "root with a usable password is INFO in the debug profile" 0 "INFO accounts: root has a usable password hash (debug profile)"
 mk uid00.tar uid00
 audit --tar "$TMP_ROOT/uid00.tar"
@@ -477,7 +601,8 @@ done
 mk gdb.tar tool=usr/bin/gdb
 audit --tar "$TMP_ROOT/gdb.tar"
 check "gdb in the production profile fails" 1 "FAIL debug-tools: /usr/bin/gdb (debugger)"
-audit --tar "$TMP_ROOT/gdb.tar" --profile debug
+mkdebug gdb-debug.tar tool=usr/bin/gdb
+audit --tar "$TMP_ROOT/gdb-debug.tar" --profile debug
 check "gdb in the debug profile is INFO" 0 "INFO debug-tools: /usr/bin/gdb (debugger)" "SUMMARY rootfs-audit: PASS"
 mk tools.tar tool=usr/bin/tpm2_getcap tool=usr/bin/opkg tool=usr/bin/aarch64-poky-linux-gcc tool=usr/sbin/tcpdump
 audit --tar "$TMP_ROOT/tools.tar"
@@ -513,88 +638,101 @@ check "a file owned by a uid with no passwd entry fails" 1 \
 	"FAIL ownership: /usr/lib/orphan owner uid 1234 has no passwd entry"
 
 # g. sshd.
-mk sshd-rootpw.tar sshd=rootpw
-audit --tar "$TMP_ROOT/sshd-rootpw.tar"
+mkdebug sshd-rootpw.tar sshd=rootpw
+audit --tar "$TMP_ROOT/sshd-rootpw.tar" --profile debug
 check "sshd with password root login fails" 1 "INFO sshd: /usr/sbin/sshd present" \
 	"FAIL sshd: PasswordAuthentication yes" "FAIL sshd: PermitRootLogin yes: root logs in with a password"
-mk sshd-default.tar sshd=default
-audit --tar "$TMP_ROOT/sshd-default.tar"
+mkdebug sshd-default.tar sshd=default
+audit --tar "$TMP_ROOT/sshd-default.tar" --profile debug
 check "sshd on OpenSSH's defaults allows passwords and fails" 1 \
 	"no /etc/ssh/sshd_config: OpenSSH's defaults apply" "FAIL sshd: PasswordAuthentication yes"
-mk sshd-keys.tar sshd=keys
-audit --tar "$TMP_ROOT/sshd-keys.tar"
+mkdebug sshd-keys.tar sshd=keys
+audit --tar "$TMP_ROOT/sshd-keys.tar" --profile debug
 check "sshd with keys only passes, present as INFO" 0 "INFO sshd: /usr/sbin/sshd present" "PASS sshd: sshd accepts no password"
-mk sshd-include.tar sshd=include
-audit --tar "$TMP_ROOT/sshd-include.tar"
+# The production image installs no ssh server: any sshd fails there, a
+# key-only one included (the debug image's server is key-only).
+audit --tar "$TMP_ROOT/sshd-keys.tar"
+check "production: a key-only sshd fails" 1 \
+	"FAIL sshd: /usr/sbin/sshd present: the production image installs no ssh server"
+mkdebug sshd-ro.tar sshd=keys-ro
+audit --tar "$TMP_ROOT/sshd-ro.tar" --profile debug
+check "debug: key-only sshd_config and sshd_config_readonly pass" 0 \
+	"KbdInteractiveAuthentication no, UsePAM yes (/etc/ssh/sshd_config_readonly)" "PASS sshd: sshd accepts no password"
+mkdebug sshd-ro-pw.tar sshd=keys-ro-pw
+audit --tar "$TMP_ROOT/sshd-ro-pw.tar" --profile debug
+check "debug: a password in sshd_config_readonly fails" 1 \
+	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted (/etc/ssh/sshd_config_readonly)"
+mkdebug sshd-include.tar sshd=include
+audit --tar "$TMP_ROOT/sshd-include.tar" --profile debug
 check "an Include read first wins over a later line of sshd_config" 0 "PasswordAuthentication no" "PASS sshd:"
 # OpenSSH's quoting, keyword case, = separator and first-match rule.
-mk sshd-quoted-yes.tar sshd=quoted-yes
-audit --tar "$TMP_ROOT/sshd-quoted-yes.tar"
+mkdebug sshd-quoted-yes.tar sshd=quoted-yes
+audit --tar "$TMP_ROOT/sshd-quoted-yes.tar" --profile debug
 check "PasswordAuthentication \"yes\" fails" 1 "FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
-mk sshd-quoted-no.tar sshd=quoted-no
-audit --tar "$TMP_ROOT/sshd-quoted-no.tar"
+mkdebug sshd-quoted-no.tar sshd=quoted-no
+audit --tar "$TMP_ROOT/sshd-quoted-no.tar" --profile debug
 check "PasswordAuthentication \"no\" passes, the first value wins" 0 \
 	"PasswordAuthentication no, KbdInteractiveAuthentication no" "PASS sshd: sshd accepts no password"
-mk sshd-include-quoted.tar sshd=include-quoted
-audit --tar "$TMP_ROOT/sshd-include-quoted.tar"
+mkdebug sshd-include-quoted.tar sshd=include-quoted
+audit --tar "$TMP_ROOT/sshd-include-quoted.tar" --profile debug
 check "a quoted Include glob is expanded and its drop-in's yes fails" 1 \
 	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
-mk sshd-include-subdir.tar sshd=include-subdir
-audit --tar "$TMP_ROOT/sshd-include-subdir.tar"
+mkdebug sshd-include-subdir.tar sshd=include-subdir
+audit --tar "$TMP_ROOT/sshd-include-subdir.tar" --profile debug
 check "an Include * matches neither a subdirectory nor a dot file" 1 \
 	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
-mk sshd-include-linkdir.tar sshd=include-linkdir
-audit --tar "$TMP_ROOT/sshd-include-linkdir.tar"
+mkdebug sshd-include-linkdir.tar sshd=include-linkdir
+audit --tar "$TMP_ROOT/sshd-include-linkdir.tar" --profile debug
 check "an Include through a linked directory outside /etc/ssh is followed and its yes fails" 1 \
 	"FAIL sshd: PasswordAuthentication yes: password authentication is permitted"
-mk sshd-include-unread.tar sshd=include-unread
-audit --tar "$TMP_ROOT/sshd-include-unread.tar"
+mkdebug sshd-include-unread.tar sshd=include-unread
+audit --tar "$TMP_ROOT/sshd-include-unread.tar" --profile debug
 check "an included file whose contents were not kept fails" 1 "FAIL sshd: /usr/share/sshd-extra: not read"
-mk sshd-unknown.tar sshd=unknown
-audit --tar "$TMP_ROOT/sshd-unknown.tar"
+mkdebug sshd-unknown.tar sshd=unknown
+audit --tar "$TMP_ROOT/sshd-unknown.tar" --profile debug
 check "a PasswordAuthentication value sshd does not support fails" 1 \
 	"FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, no)"
-mk sshd-extra-arg.tar sshd=extra-arg
-audit --tar "$TMP_ROOT/sshd-extra-arg.tar"
+mkdebug sshd-extra-arg.tar sshd=extra-arg
+audit --tar "$TMP_ROOT/sshd-extra-arg.tar" --profile debug
 check "a second argument fails" 1 "FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 1): not a value" \
 	"FAIL sshd: PasswordAuthentication (unsupported): password authentication is permitted" \
 	"INFO sshd: PermitRootLogin prohibit-password, PasswordAuthentication (unsupported), KbdInteractiveAuthentication no, UsePAM no"
-mk sshd-open-quote.tar sshd=open-quote
-audit --tar "$TMP_ROOT/sshd-open-quote.tar"
+mkdebug sshd-open-quote.tar sshd=open-quote
+audit --tar "$TMP_ROOT/sshd-open-quote.tar" --profile debug
 check "an unclosed quote fails" 1 "FAIL sshd: /etc/ssh/sshd_config line 1: PasswordAuthentication: a quote is not closed"
-mk sshd-match.tar sshd=match
-audit --tar "$TMP_ROOT/sshd-match.tar"
+mkdebug sshd-match.tar sshd=match
+audit --tar "$TMP_ROOT/sshd-match.tar" --profile debug
 check "a Match block enabling passwords fails" 1 \
 	"FAIL sshd: /etc/ssh/sshd_config line 4: PasswordAuthentication yes in the Match block of /etc/ssh/sshd_config line 3"
-mk sshd-match-no.tar sshd=match-no
-audit --tar "$TMP_ROOT/sshd-match-no.tar"
+mkdebug sshd-match-no.tar sshd=match-no
+audit --tar "$TMP_ROOT/sshd-match-no.tar" --profile debug
 check "a Match block keeping passwords off passes" 0 "INFO sshd: /etc/ssh/sshd_config line 3: Match blocks are not evaluated" \
 	"PASS sshd: sshd accepts no password"
-mk sshd-include-twice.tar sshd=include-twice
-audit --tar "$TMP_ROOT/sshd-include-twice.tar"
+mkdebug sshd-include-twice.tar sshd=include-twice
+audit --tar "$TMP_ROOT/sshd-include-twice.tar" --profile debug
 check "a file included again inside a Match block is read again there and its yes fails" 1 \
 	"FAIL sshd: /etc/ssh/allow.conf line 1: PasswordAuthentication yes in the Match block of /etc/ssh/sshd_config line 4"
-mk sshd-include-match-scope.tar sshd=include-match-scope
-audit --tar "$TMP_ROOT/sshd-include-match-scope.tar"
+mkdebug sshd-include-match-scope.tar sshd=include-match-scope
+audit --tar "$TMP_ROOT/sshd-include-match-scope.tar" --profile debug
 check "a Match in an included file ends with that file" 1 \
 	"FAIL sshd: KbdInteractiveAuthentication yes with UsePAM yes: password login through PAM is permitted"
-mk sshd-include-loop.tar sshd=include-loop
-audit --tar "$TMP_ROOT/sshd-include-loop.tar"
+mkdebug sshd-include-loop.tar sshd=include-loop
+audit --tar "$TMP_ROOT/sshd-include-loop.tar" --profile debug
 check "a file that includes itself fails" 1 "FAIL sshd: /etc/ssh/loop.conf: includes itself (an Include loop)"
-mk sshd-include-cycle.tar sshd=include-cycle
-audit --tar "$TMP_ROOT/sshd-include-cycle.tar"
+mkdebug sshd-include-cycle.tar sshd=include-cycle
+audit --tar "$TMP_ROOT/sshd-include-cycle.tar" --profile debug
 check "two files that include each other fail" 1 "FAIL sshd: /etc/ssh/a.conf: includes itself (an Include loop)"
-mk sshd-include-tilde.tar sshd=include-tilde
-audit --tar "$TMP_ROOT/sshd-include-tilde.tar"
+mkdebug sshd-include-tilde.tar sshd=include-tilde
+audit --tar "$TMP_ROOT/sshd-include-tilde.tar" --profile debug
 check "an Include path starting with ~ fails" 1 \
 	"FAIL sshd: /etc/ssh/sshd_config line 1: an Include path starting with ~ is not resolved"
-mk sshd-include-many.tar sshd=include-many
-audit --tar "$TMP_ROOT/sshd-include-many.tar"
+mkdebug sshd-include-many.tar sshd=include-many
+audit --tar "$TMP_ROOT/sshd-include-many.tar" --profile debug
 check "more inclusions than the audit reads fails" 1 "inclusions in all; the options of the rest are unknown"
 # Option values sshd refuses are named by the literal (unsupported) only,
 # globally and in a Match block: the run-time marker MARK is never printed.
-mk sshd-marker.tar "sshd-marker=$MARK"
-audit --tar "$TMP_ROOT/sshd-marker.tar"
+mkdebug sshd-marker.tar "sshd-marker=$MARK"
+audit --tar "$TMP_ROOT/sshd-marker.tar" --profile debug
 check "sshd option values are reported by literal only" 1 \
 	"FAIL sshd: PermitRootLogin (/etc/ssh/sshd_config line 1): not a value sshd supports (yes, prohibit-password, without-password, forced-commands-only, no)" \
 	"FAIL sshd: PasswordAuthentication (/etc/ssh/sshd_config line 2): not a value sshd supports (yes, no)" \
@@ -663,6 +801,33 @@ mk enable-trigger.tar enable-path=trigger
 audit --tar "$TMP_ROOT/enable-trigger.tar"
 check "a socket unit of xkmsd.service's name fails" 1 \
 	"FAIL units: xkmsd.service may be started: /usr/lib/systemd/system/xkmsd.socket activates the service of its name$DIS"
+mk enable-spec-prefix.tar enable-path=spec-prefix
+audit --tar "$TMP_ROOT/enable-spec-prefix.tar"
+check "a unit whose Wants=%p.service expands to xkmsd.service fails" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/xkmsd.target line 3: [Unit] Wants= %p.service names it (xkmsd.service)$DIS"
+mk enable-spec-dropin.tar enable-path=spec-dropin
+audit --tar "$TMP_ROOT/enable-spec-dropin.tar"
+check "a drop-in whose Unit=%N.service expands in its directory's unit fails" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/xkmsd.path.d/unit.conf line 2: [Path] Unit= %N.service names it (xkmsd.service)$DIS"
+mk enable-spec-alias.tar enable-path=spec-alias
+audit --tar "$TMP_ROOT/enable-spec-alias.tar"
+check "a specifier expands under the alias name a unit file is linked as" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/xkms.target line 2: [Unit] Requires= %Nd.service names it (xkmsd.service)$DIS"
+mk enable-spec-template.tar enable-path=spec-template
+audit --tar "$TMP_ROOT/enable-spec-template.tar"
+check "a template's Requires=%i.service is unknown and fails closed" 1 \
+	"FAIL units: xkmsd.service may be started: /usr/lib/systemd/system/pull@.service line 2: [Unit] Requires= %i.service holds a specifier the audit does not expand: what it starts is unknown$DIS"
+mk enable-spec-host.tar enable-path=spec-host
+audit --tar "$TMP_ROOT/enable-spec-host.tar"
+check "a host specifier that may complete xkmsd.service fails closed" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/helper.service line 2: [Unit] Wants= xkms%H.service holds a specifier the audit does not expand: what it starts is unknown$DIS"
+mk enable-spec-shared.tar enable-path=spec-shared
+audit --tar "$TMP_ROOT/enable-spec-shared.tar"
+check "a name specifier in a type-wide drop-in fails closed" 1 \
+	"FAIL units: xkmsd.service may be started: /etc/systemd/system/target.d/pull.conf line 2: [Unit] Wants= %p.service holds a specifier the audit does not expand"
+mk enable-spec-benign.tar enable-path=spec-benign
+audit --tar "$TMP_ROOT/enable-spec-benign.tar" --repo "$ROOT"
+check "specifiers that cannot name xkmsd.service pass" 0 "PASS units:" "SUMMARY rootfs-audit: PASS"
 mk enable-preset.tar enable-path=preset-enable
 audit --tar "$TMP_ROOT/enable-preset.tar"
 check "a preset enabling xkmsd.service fails" 1 \
@@ -733,6 +898,61 @@ mk vendor-wants.tar vendor-wants
 audit --tar "$TMP_ROOT/vendor-wants.tar"
 check "xkmsd.service enabled by a link under /usr/lib fails while the recipe says disable" 1 \
 	"FAIL units: xkmsd.service is enabled (/usr/lib/systemd/system/multi-user.target.wants/xkmsd.service)"
+# The development xkmsd profile: required under --profile debug, whatever
+# xkmsd_git.bb's SYSTEMD_AUTO_ENABLE says; a FAIL on a production image.
+DEVP="the debug profile runs the development profile"
+DEVD="/usr/lib/systemd/system/xkmsd.service.d/50-xkmsd-dev.conf"
+mkdebug dev.tar
+audit --tar "$TMP_ROOT/dev.tar" --profile debug --repo "$ROOT"
+check "a debug rootfs with the development profile passes" 0 \
+	"INFO units: $DEVD starts xkmsd.service on /etc/xkms/xkmsd-dev.yaml (development profile)" \
+	"PASS units:" "SUMMARY rootfs-audit: PASS"
+mk dev-noenable.tar dev-profile=enable
+audit --tar "$TMP_ROOT/dev-noenable.tar" --profile debug
+check "a debug rootfs whose xkmsd.service is not enabled fails" 1 \
+	"FAIL units: xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); $DEVP"
+mk dev-noconfig.tar dev-profile=config
+audit --tar "$TMP_ROOT/dev-noconfig.tar" --profile debug
+check "a debug rootfs without the development configuration fails" 1 \
+	"FAIL units: no /etc/xkms/xkmsd-dev.yaml regular file: the debug image runs xkmsd on it; $DEVP"
+mk dev-nodropin.tar dev-profile=dropin
+audit --tar "$TMP_ROOT/dev-nodropin.tar" --profile debug
+check "a debug rootfs without the development drop-in fails" 1 \
+	"FAIL units: no 50-xkmsd-dev.conf drop-in that starts xkmsd.service on /etc/xkms/xkmsd-dev.yaml; $DEVP"
+mk dev-extra.tar dev-profile=extra
+audit --tar "$TMP_ROOT/dev-extra.tar" --profile debug
+check "a development drop-in that sets one more line fails" 1 \
+	"FAIL units: $DEVD line 8: [Service] User=: a drop-in changes xkmsd.service" \
+	"FAIL units: no 50-xkmsd-dev.conf drop-in that starts xkmsd.service"
+audit --tar "$TMP_ROOT/dev.tar"
+check "the development profile on a production rootfs fails" 1 \
+	"FAIL units: /etc/xkms/xkmsd-dev.yaml is the development configuration: never on a production image" \
+	"FAIL units: xkmsd.service is enabled (/etc/systemd/system/multi-user.target.wants/xkmsd.service)$DIS" \
+	"FAIL units: $DEVD line 6: [Service] ExecStart=: a drop-in changes xkmsd.service"
+# On a production image anything at /etc/xkms/xkmsd-dev.yaml fails, whether
+# it resolves or not: a dangling link, a link loop, /etc/xkms a dangling link.
+DEVC="FAIL units: /etc/xkms/xkmsd-dev.yaml is the development configuration: never on a production image"
+mk dev-dangling.tar dev-config=dangling
+audit --tar "$TMP_ROOT/dev-dangling.tar"
+check "a dangling xkmsd-dev.yaml link on a production rootfs fails" 1 \
+	"$DEVC (/usr/share is not in the archive)"
+# The development drop-in is the recipe's file at its one path: the same
+# name and content anywhere else is an ordinary drop-in.
+for where in shared:/usr/lib/systemd/system/service.d etc:/etc/systemd/system/xkmsd.service.d; do
+	mk "dev-${where%%:*}.tar" "dev-profile=${where%%:*}"
+	audit --tar "$TMP_ROOT/dev-${where%%:*}.tar" --profile debug
+	check "a debug rootfs with the development drop-in in ${where#*:} fails" 1 \
+		"FAIL units: ${where#*:}/50-xkmsd-dev.conf line 6: [Service] ExecStart=: a drop-in changes xkmsd.service" \
+		"FAIL units: no 50-xkmsd-dev.conf drop-in that starts xkmsd.service on /etc/xkms/xkmsd-dev.yaml; $DEVP"
+done
+mk dev-loop.tar dev-config=loop
+audit --tar "$TMP_ROOT/dev-loop.tar"
+check "an xkmsd-dev.yaml link loop on a production rootfs fails" 1 \
+	"$DEVC (/etc/xkms/xkmsd-dev.yaml: more than 40 symbolic links (a loop))"
+mk dev-dirlink.tar dev-config=dirlink
+audit --tar "$TMP_ROOT/dev-dirlink.tar"
+check "/etc/xkms a dangling link on a production rootfs fails the development configuration" 1 \
+	"$DEVC (/usr/share is not in the archive)"
 
 # i. xkmsd permissions.
 mk xkmsd-writable.tar xkmsd-writable

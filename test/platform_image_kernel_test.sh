@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Offline checks of the kernel hardening fragment (proposed, pending owner
-# approval, issue #14; hardening-survey section 10, Q1 (c) and Q5 (b)).
+# Offline checks of the kernel hardening fragment (issue #14).
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -8,10 +7,10 @@ set -euo pipefail
 kdir=$ROOT/platform-image/recipes-kernel/linux
 bbappend=$kdir/linux-imx_%.bbappend
 frag=$kdir/files/hardening.cfg
-survey=$ROOT/docs/platform-image/hardening-survey.md
 layer=$ROOT/platform-image/conf/layer.conf
 
-# Symbols the fragment must not name (survey sections 3, 4, 6, 9, Q2 to Q4).
+# Symbols the fragment must not name: modules, module signing, lockdown,
+# compat, toolchain-dependent and removed options.
 out_re='^(MODULES|MODULE_SIG[A-Z0-9_]*|SECURITY_LOCKDOWN_LSM[A-Z0-9_]*|LOCK_DOWN_KERNEL_FORCE_[A-Z0-9_]*|COMPAT|SHADOW_CALL_STACK|CFI_CLANG|ARM64_BTI_KERNEL|ARM64_MTE|KASAN_HW_TAGS|UNWIND_PATCH_PAC_INTO_SCS|DEBUG_RODATA|DEBUG_CREDENTIALS|REFCOUNT_FULL|RANDOM_TRUST_CPU|RANDOM_TRUST_BOOTLOADER|DEBUG_SET_MODULE_RONX|PAGE_POISONING_ZERO)$'
 val_re='^(y|n|-?[0-9]+|0x[0-9a-fA-F]+)$'
 
@@ -24,10 +23,26 @@ FTPM_REQ=()
 ftpmfrag=$kdir/files/ftpm.cfg
 IMA_REQ=()
 imafrag=$kdir/files/ima.cfg
+# The xkmsd node's section (issue #24): every line between its two marker
+# comments belongs to xkmsd-node.cfg.
+XKMSD_REQ=()
+xkmsdfrag=$kdir/files/xkmsd-node.cfg
+xkmsd_begin='# xkmsd node (issue #24), set by xkmsd-node.cfg.'
+xkmsd_end='# End of the xkmsd node section.'
+xsec=0 xbegins=0 xends=0
 while IFS= read -r l || [ -n "$l" ]; do
+	case $l in
+	"$xkmsd_begin") xsec=1 xbegins=$((xbegins + 1)) && continue ;;
+	"$xkmsd_end") xsec=0 xends=$((xends + 1)) && continue ;;
+	esac
 	case $l in '' | '#'*) continue ;; esac
+	if [ "$xsec" -eq 1 ]; then
+		XKMSD_REQ+=("$l")
+		continue
+	fi
 	# The firmware TPM symbols belong to ftpm.cfg, the IMA ones (issue #284) to
-	# ima.cfg, the rest to hardening.cfg.
+	# ima.cfg, the xkmsd node's (issue #24) to xkmsd-node.cfg, the rest to
+	# hardening.cfg.
 	case $l in
 	TCG_TPM=* | TCG_FTPM_TEE=*) FTPM_REQ+=("$l") ;;
 	INTEGRITY=* | IMA=* | IMA_*=* | EVM=* | CRYPTO_SHA256=*) IMA_REQ+=("$l") ;;
@@ -74,7 +89,7 @@ checker() {
 		n=$((n + 1))
 		if [ -n "${seen[$s]+x}" ]; then echo "duplicate symbol: $s"; rc=1; fi
 		seen[$s]=$v
-		if ! named "$s"; then echo "not named in the survey: $s"; rc=1; fi
+		if ! named "$s"; then echo "not on the reviewed list: $s"; rc=1; fi
 		if [[ $s =~ $out_re ]]; then echo "out-of-scope symbol: $s"; rc=1; fi
 	done < <(symbols "$f")
 	[ "$n" -gt 0 ] || { echo "no symbols"; rc=1; }
@@ -86,9 +101,24 @@ checker() {
 	return "$rc"
 }
 
-survey_text=$(<"$survey")
-# named SYM: the survey names SYM (without the CONFIG_ prefix).
-named() { [[ $survey_text == *"$1"* ]]; }
+# The reviewed hardening symbols (without the CONFIG_ prefix). A symbol added
+# to the fragment must be added here too, so every change gets a review.
+REVIEWED=(
+	HARDENED_USERCOPY SLAB_FREELIST_RANDOM SLAB_FREELIST_HARDENED SLAB_BUCKETS
+	RANDOM_KMALLOC_CACHES SLAB_MERGE_DEFAULT SHUFFLE_PAGE_ALLOCATOR LIST_HARDENED
+	BUG_ON_DATA_CORRUPTION SCHED_STACK_END_CHECK FORTIFY_SOURCE
+	SECURITY_DMESG_RESTRICT RANDOMIZE_KSTACK_OFFSET_DEFAULT INIT_ON_ALLOC_DEFAULT_ON
+	SYN_COOKIES LDISC_AUTOLOAD LEGACY_PTYS LEGACY_TIOCSTI PROC_MEM_NO_FORCE
+	DEBUG_WX DEFAULT_MMAP_MIN_ADDR ARM64_SW_TTBR0_PAN ZERO_CALL_USED_REGS DEVMEM
+	DEVPORT KEXEC KEXEC_FILE CRASH_DUMP PANIC_ON_OOPS PANIC_TIMEOUT
+	MAGIC_SYSRQ_DEFAULT_ENABLE
+)
+# named SYM: SYM is on the reviewed list (exact match).
+named() {
+	local r
+	for r in "${REVIEWED[@]}"; do [ "$r" = "$1" ] && return 0; done
+	return 1
+}
 
 # live FILE ERE: true when a non-comment line matches.
 live() {
@@ -138,7 +168,7 @@ unnamed=
 while read -r s _; do
 	[ "$s" = BAD ] || named "$s" || unnamed="$unnamed $s"
 done < <(symbols "$frag")
-expect "every symbol is named in the survey" test -z "$unnamed"
+expect "every symbol is on the reviewed list" test -z "$unnamed"
 
 banned=
 while read -r s _; do
@@ -168,6 +198,10 @@ cp "$frag" "$tmp/bad.cfg"
 echo 'CONFIG_MODULE_SIG_FORCE=y' >>"$tmp/bad.cfg"
 run checker "$tmp/bad.cfg"
 check "negative: checker rejects an added out-of-scope symbol" nonzero "out-of-scope symbol: MODULE_SIG_FORCE"
+cp "$frag" "$tmp/unreviewed.cfg"
+echo 'CONFIG_KEXEC_SIG=y' >>"$tmp/unreviewed.cfg"
+run checker "$tmp/unreviewed.cfg"
+check "negative: checker rejects a symbol not on the reviewed list (no prefix match)" nonzero "not on the reviewed list: KEXEC_SIG"
 
 # Each case edits a copy: a missing, flipped or wrong-base value must fail.
 run checker "$frag"
@@ -239,5 +273,68 @@ while IFS= read -r -d '' f; do
 	live "$f" 'ima_appraise' && { appraise_arg=1; echo "ima_appraise in $f"; }
 done < <(find "$ROOT/platform-image" -type f -print0)
 expect "no ima_appraise boot argument in the image layer" test "$appraise_arg" -eq 0
+
+# The xkmsd node (issue #24, docs/plans/24.md S1): xkmsd-node.cfg builds in the
+# driver that registers hsm0_ch0 and the drivers the two 1 GbE ports need. Its
+# section of the required table and the fragment must agree both ways, and
+# every symbol is built in (=y): module support is off (hardening.cfg).
+expect "the required table has one xkmsd node section" test "$xbegins" -eq 1 -a "$xends" -eq 1 -a "$xsec" -eq 0
+expect "the xkmsd node section names the enclave and the port symbols" test "${#XKMSD_REQ[@]}" -ge 5
+# The symbols the node needs by name (the per-symbol negatives below only cover
+# what the section lists): the enclave driver, the ENETC port, the NETC block
+# control, the EMDIO bus and the fitted Motorcomm YT8521 PHY of both ports.
+XKMSD_NAMED=(IMX_SEC_ENCLAVE NXP_ENETC4 NXP_NETC_BLK_CTRL FSL_ENETC_MDIO MOTORCOMM_PHY)
+xkmsdnamed() {
+	local s kv ok rc=0
+	for s in "${XKMSD_NAMED[@]}"; do
+		ok=0
+		for kv in "$@"; do [ "$kv" = "$s=y" ] && ok=1; done
+		[ "$ok" = 1 ] || { echo "the xkmsd node section lacks $s=y"; rc=1; }
+	done
+	return "$rc"
+}
+run xkmsdnamed "${XKMSD_REQ[@]}"
+check "positive: the xkmsd node section names every enclave and port symbol" 0
+nophy=()
+for kv in "${XKMSD_REQ[@]}"; do [ "$kv" = MOTORCOMM_PHY=y ] || nophy+=("$kv"); done
+run xkmsdnamed "${nophy[@]}"
+check "negative: an xkmsd node section without MOTORCOMM_PHY=y fails" nonzero "the xkmsd node section lacks MOTORCOMM_PHY=y"
+xkmsdcheck() {
+	local f=$1 kv s v rc=0 n=0
+	local -A want=()
+	[ -f "$f" ] || { echo "missing: $f"; return 1; }
+	for kv in "${XKMSD_REQ[@]}"; do
+		want[${kv%%=*}]=${kv#*=}
+		[ "${kv#*=}" = y ] || { echo "not built in: $kv"; rc=1; }
+		v=$(value_of "$f" "${kv%%=*}" || echo missing)
+		[ "$v" = "${kv#*=}" ] || { echo "required ${kv%%=*}: want ${kv#*=}, got $v"; rc=1; }
+	done
+	while read -r s v; do
+		[ "$s" = BAD ] && { echo "malformed: $v"; rc=1; continue; }
+		n=$((n + 1))
+		[ -n "${want[$s]+x}" ] || { echo "not in the xkmsd node section: $s=$v"; rc=1; }
+	done < <(symbols "$f")
+	[ "$n" -eq "${#XKMSD_REQ[@]}" ] || { echo "symbol count: fragment $n, section ${#XKMSD_REQ[@]}"; rc=1; }
+	return "$rc"
+}
+expect "xkmsd-node.cfg exists" test -f "$xkmsdfrag"
+expect "the bbappend names xkmsd-node.cfg" live "$bbappend" 'SRC_URI[[:space:]]*\+=.*file://xkmsd-node\.cfg'
+run xkmsdcheck "$xkmsdfrag"
+check "positive: xkmsd-node.cfg agrees with the xkmsd node section" 0
+if [ -f "$xkmsdfrag" ]; then
+	cp "$xkmsdfrag" "$tmp/xkmsd-extra.cfg"
+	echo 'CONFIG_XKMSD_TEST_EXTRA=y' >>"$tmp/xkmsd-extra.cfg"
+	run xkmsdcheck "$tmp/xkmsd-extra.cfg"
+	check "negative: a symbol not in the xkmsd node section fails" nonzero "not in the xkmsd node section: XKMSD_TEST_EXTRA=y"
+	# One negative per symbol: a copy of the fragment without it fails.
+	for kv in "${XKMSD_REQ[@]}"; do
+		s=${kv%%=*}
+		while IFS= read -r l || [ -n "$l" ]; do
+			[ "$l" = "CONFIG_$s=y" ] || printf '%s\n' "$l"
+		done <"$xkmsdfrag" >"$tmp/xkmsd-no-$s.cfg"
+		run xkmsdcheck "$tmp/xkmsd-no-$s.cfg"
+		check "negative: xkmsd-node.cfg without $s fails" nonzero "required $s: want y, got missing"
+	done
+fi
 
 finish

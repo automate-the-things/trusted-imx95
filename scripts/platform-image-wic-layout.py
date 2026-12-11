@@ -66,6 +66,9 @@ MIB = 1024 * 1024
 FLAGS = {"active", "use-uuid", "use-label", "no-table", "no-fstab-update"}
 VALUED = {"source", "sourceparams", "ondisk", "ondrive", "fstype", "label",
           "align", "offset", "fixed-size", "uuid", "fsuuid", "part-name"}
+# --fsoptions only sets the partition's fstab options (wic direct.py
+# update_fstab); it moves no extent and is accepted without effect here.
+VALUED.add("fsoptions")
 BOOTLOADER = {"ptable", "diskid"}
 
 
@@ -358,62 +361,81 @@ def check_array(h, which, want_lba, last, regions, fails):
             fails.append("overlap: %s GPT entry array [%d,%d) and %s [%d,%d)" % (which, start, end, name, s, e))
 
 
+def read_gpt(img, regions, fails):
+    """The protective MBR, both GPT headers and both entry arrays of an open image.
+
+    Every check here holds without the wks: each header's own LBA and its
+    partner's, the entry arrays' extent (check_array, against regions when
+    the plan gives them), their CRCs, the backup agreeing with the primary
+    on the entries CRC and the disk GUID, and each entry inside the usable
+    LBAs. Returns (image size, last LBA, primary header or None, primary
+    entries).
+    """
+    img.seek(0, 2)
+    size = img.tell()
+    last = size // SECTOR - 1
+    img.seek(0)
+    mbr = img.read(SECTOR)
+    if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa" or mbr[446 + 4] != 0xEE \
+            or struct.unpack_from("<I", mbr, 446 + 8)[0] != 1:
+        fails.append("protective MBR: no 0x55AA signature or no type 0xEE entry at LBA 1")
+    h = read_header(img, 1, fails, "primary")
+    if h is None:
+        return size, last, None, []
+    if h["my"] != 1:
+        fails.append("primary GPT header: my LBA %d, want 1" % h["my"])
+    if h["alt"] != last:
+        fails.append("primary GPT header: backup LBA %d, image ends at LBA %d" % (h["alt"], last))
+    check_array(h, "primary", 2, last, regions, fails)
+    ents = read_entries(img, h, fails, "primary")
+    for e in ents:
+        if e["sectors"] < 1 or e["start"] < h["first"] or e["start"] + e["sectors"] - 1 > h["last"]:
+            fails.append("entry %d (%s): LBA %d..%d outside the usable LBAs %d..%d" % (
+                e["index"], e["name"], e["start"], e["start"] + e["sectors"] - 1, h["first"], h["last"]))
+    b = read_header(img, last, fails, "backup") if last > 1 else None
+    if b is None:
+        fails.append("backup GPT header missing at the image end (LBA %d)" % last)
+    else:
+        if b["my"] != last or b["alt"] != 1:
+            fails.append("backup GPT header: my/alternate LBA %d/%d" % (b["my"], b["alt"]))
+        if b["ecrc"] != h["ecrc"] or b["disk"] != h["disk"]:
+            fails.append("backup GPT header: entries CRC or disk GUID differ from the primary")
+        check_array(b, "backup", last - BACKUP_SECTORS + 1, last, regions, fails)
+        read_entries(img, b, fails, "backup")
+    return size, last, h, ents
+
+
+def open_image(path):
+    try:
+        return open(path, "rb")
+    except OSError as e:
+        raise UsageError("cannot read %s: %s" % (path, e))
+
+
 def cmd_check(args):
     # The plan's own failures (an overlap, flash.bin off IMX_BOOT_SEEK, a
     # refused --offset) hold whatever the image says: the check starts from
     # them, so a GPT that matches a bad plan still fails.
     regions, table, boot, disk_end, plan_fails, notes = plan(args)
     fails = list(plan_fails)
-    try:
-        img = open(args.wic, "rb")
-    except OSError as e:
-        raise UsageError("cannot read %s: %s" % (args.wic, e))
-    with img:
-        img.seek(0, 2)
-        size = img.tell()
-        if size % SECTOR or size < disk_end:
-            fails.append("image size %d: not a whole number of sectors or smaller than the plan's %d" % (size, disk_end))
-        last = size // SECTOR - 1
-        img.seek(0)
-        mbr = img.read(SECTOR)
-        if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa" or mbr[446 + 4] != 0xEE \
-                or struct.unpack_from("<I", mbr, 446 + 8)[0] != 1:
-            fails.append("protective MBR: no 0x55AA signature or no type 0xEE entry at LBA 1")
-        h = read_header(img, 1, fails, "primary")
-        if h is not None:
-            if h["my"] != 1:
-                fails.append("primary GPT header: my LBA %d, want 1" % h["my"])
-            if h["alt"] != last:
-                fails.append("primary GPT header: backup LBA %d, image ends at LBA %d" % (h["alt"], last))
-            if boot["diskid"] and h["disk"] != boot["diskid"]:
-                fails.append("disk GUID %s, wks --diskid %s" % (h["disk"], boot["diskid"]))
-            check_array(h, "primary", 2, last, regions, fails)
-            ents = read_entries(img, h, fails, "primary")
-            byidx = {e["index"]: e for e in ents}
-            for t in table:
-                e = byidx.pop(t["num"], None)
-                if e is None:
-                    fails.append("entry %d (%s): missing" % (t["num"], t["name"]))
-                    continue
-                for k in ("guid", "name", "start", "sectors"):
-                    if t[k] is not None and e[k] != t[k]:
-                        fails.append("entry %d (%s): %s %s, plan %s" % (t["num"], t["name"], k, e[k], t[k]))
-            for e in byidx.values():
-                fails.append("entry %d (%s): extra, not in the wks" % (e["index"], e["name"]))
-            for e in ents:
-                if e["sectors"] < 1 or e["start"] < h["first"] or e["start"] + e["sectors"] - 1 > h["last"]:
-                    fails.append("entry %d (%s): LBA %d..%d outside the usable LBAs %d..%d" % (
-                        e["index"], e["name"], e["start"], e["start"] + e["sectors"] - 1, h["first"], h["last"]))
-            b = read_header(img, last, fails, "backup") if last > 1 else None
-            if b is None:
-                fails.append("backup GPT header missing at the image end (LBA %d)" % last)
-            else:
-                if b["my"] != last or b["alt"] != 1:
-                    fails.append("backup GPT header: my/alternate LBA %d/%d" % (b["my"], b["alt"]))
-                if b["ecrc"] != h["ecrc"] or b["disk"] != h["disk"]:
-                    fails.append("backup GPT header: entries CRC or disk GUID differ from the primary")
-                check_array(b, "backup", last - BACKUP_SECTORS + 1, last, regions, fails)
-                read_entries(img, b, fails, "backup")
+    with open_image(args.wic) as img:
+        size, last, h, ents = read_gpt(img, regions, fails)
+    if size % SECTOR or size < disk_end:
+        fails.append("image size %d: not a whole number of sectors or smaller than the plan's %d" % (size, disk_end))
+    if h is not None:
+        if boot["diskid"] and h["disk"] != boot["diskid"]:
+            fails.append("disk GUID %s, wks --diskid %s" % (h["disk"], boot["diskid"]))
+        byidx = {e["index"]: e for e in ents}
+        for t in table:
+            e = byidx.pop(t["num"], None)
+            if e is None:
+                fails.append("entry %d (%s): missing" % (t["num"], t["name"]))
+                continue
+            for k in ("guid", "name", "start", "sectors"):
+                if t[k] is not None and e[k] != t[k]:
+                    fails.append("entry %d (%s): %s %s, plan %s" % (t["num"], t["name"], k, e[k], t[k]))
+        for e in byidx.values():
+            fails.append("entry %d (%s): extra, not in the wks" % (e["index"], e["name"]))
     for t in table:
         print("ENTRY %d %-12s start=%d sectors=%d guid=%s" % (t["num"], t["name"], t["start"], t["sectors"], t["guid"]))
     for n in notes:
@@ -424,6 +446,30 @@ def cmd_check(args):
     return 1 if fails else 0
 
 
+def cmd_entries(args):
+    """One line per used GPT entry: name, start LBA, sectors, sector size.
+
+    The lines are the GPT's, in entry order, for a comparison of two images
+    (platform-image-repro-check.sh). Any header or entry array that check
+    rejects without the wks fails here: the FAIL lines go to stderr and
+    nothing goes to stdout.
+    """
+    fails = []
+    with open_image(args.wic) as img:
+        size, _last, h, ents = read_gpt(img, [], fails)
+    if size % SECTOR:
+        fails.append("image size %d: not a whole number of sectors" % size)
+    if h is None and not fails:
+        fails.append("no primary GPT header")
+    if fails:
+        for f in fails:
+            print("FAIL " + f, file=sys.stderr)
+        return 1
+    for e in ents:
+        print("%s %d %d %d" % (e["name"], e["start"], e["sectors"], SECTOR))
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(
         description="Plan the eMMC user-area layout of a wks with wic's placement rules "
@@ -431,6 +477,8 @@ def main(argv):
                     ".wic's GPT against it. Offsets are bytes; end is exclusive. "
                     "Exit 0 PASS, 1 FAIL, 2 usage or an unparsable or unmodelled input.")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sp = sub.add_parser("entries", help="print each used GPT entry: name, start LBA, sectors, sector size")
+    sp.add_argument("--wic", required=True, help="the built image; read only")
     for name in ("plan", "check"):
         sp = sub.add_parser(name)
         if name == "check":
@@ -445,7 +493,7 @@ def main(argv):
         sp.add_argument("--env-size", type=lambda s: int(s, 0), metavar="BYTES")
     args = ap.parse_args(argv)
     try:
-        return cmd_plan(args) if args.cmd == "plan" else cmd_check(args)
+        return {"plan": cmd_plan, "check": cmd_check, "entries": cmd_entries}[args.cmd](args)
     except UsageError as e:
         print("ERROR %s" % e, file=sys.stderr)
         return 2

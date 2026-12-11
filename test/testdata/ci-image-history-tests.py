@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for ci-image-history.sh (Tenant Agent rulings 888, 899 and 901).
+"""Tests for ci-image-history.sh.
 
 A pool build takes the LAN caches as BuildKit secrets, which no layer and no
 history entry keeps; a build argument's value is recorded in every RUN of the
@@ -54,7 +54,7 @@ def check(cond, msg):
         failures.append(msg)
 
 
-def run(files, *images):
+def run(files, *images, env_extra=None):
     with tempfile.TemporaryDirectory() as stub:
         path = os.path.join(stub, "docker")
         with open(path, "w") as f:
@@ -63,7 +63,7 @@ def run(files, *images):
         for name, body in files.items():
             with open(os.path.join(stub, name), "w") as f:
                 f.write(body + "\n")
-        env = {"PATH": stub + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"), "STUB_DIR": stub}
+        env = {"PATH": stub + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"), "STUB_DIR": stub, **(env_extra or {})}
         out = subprocess.run(["bash", SCRIPT, *images], env=env, capture_output=True, text=True)
         return out.returncode, out.stdout + out.stderr
 
@@ -72,7 +72,7 @@ def image(history, config):
     return {"a_1.history": history, "a_1.config": config}
 
 
-# ---- ci.yml v1.45 and ci-image-cache.sh v4 (ruling 901) ----------------------
+# ---- ci.yml v1.45 and ci-image-cache.sh v4 ---------------------------------
 # Every pool-routable job that builds an image checks the images it will use,
 # after its last build step and before its first use, on a pool runner; and
 # publish (ci-image-cache.sh, the release runner) checks the toolchain image
@@ -80,6 +80,9 @@ def image(history, config):
 
 CI = os.path.join(os.path.dirname(HERE), "ci.yml")
 CACHE = os.path.join(os.path.dirname(HERE), "ci-image-cache.sh")
+# v1.80: the scheduled `trivy image` gate moved out of ci.yml into scans.yml,
+# which nightly.yml's `security` job calls.
+SCANS = os.path.join(os.path.dirname(HERE), "scans.yml")
 CHECK = "scripts/ci-image-history.sh"
 POOL_ONLY = "runner.environment != 'github-hosted'"
 # The images each job uses: the toolchain image the build step exports, the
@@ -87,7 +90,12 @@ POOL_ONLY = "runner.environment != 'github-hosted'"
 IMAGE_JOBS = {
     "lint": ["$TOOLCHAIN_IMAGE"],
     "lint-gates": ["$TOOLCHAIN_IMAGE"],
-    "image": ["$TOOLCHAIN_IMAGE", "$IT_LEASE_ID"],
+    # v1.85.0: the image job uses the toolchain image alone; the
+    # integration-image job builds the integration image once per run.
+    # CUSTOMIZE (trusted-imx95, #19): it checks the integration image by
+    # `make -s it-ref` ($IT_REF), the recorded ID on a trusted run.
+    "image": ["$TOOLCHAIN_IMAGE"],
+    "integration-image": ["$TOOLCHAIN_IMAGE", "$IT_REF"],
     "integration": ["$IT_LEASE_ID"],
     "soak": ["$IT_LEASE_ID"],
 }
@@ -103,6 +111,10 @@ def steps_of(text):
 
 
 def is_build(run):
+    # v1.85.0: `ci-image-cache.sh save` hands a built image over; v1.85.2:
+    # `ci-image-cache.sh hash` prints the content hash. Neither builds.
+    for verb in ("save", "hash"):
+        run = run.replace("ci-image-cache.sh " + verb, "")
     return "docker-build" in run or "ci-image-cache.sh" in run
 
 
@@ -128,8 +140,9 @@ def wiring_problems(text):
         first_use = min((i for i, (_, r) in enumerate(steps) if is_use(r) and not is_build(r)), default=len(steps))
         if not last_build < c < first_use:
             probs.append(f"{job}: the image check is not after the last build and before the first use")
-        if POOL_ONLY not in cond:
-            probs.append(f"{job}: the image check runs under {cond!r}, not on pool runners alone")
+        # v1.85.3: on every runner kind, GitHub-hosted included.
+        if POOL_ONLY in cond:
+            probs.append(f"{job}: the image check runs under {cond!r}, on pool runners alone")
         for img in images:
             if f'"{img}"' not in run:
                 probs.append(f"{job}: the image check does not read {img}")
@@ -282,7 +295,8 @@ def publish_cases():
           f"publish does not run login, probe, build, the image ID, save, trivy, history, then tag and push in order: {log}")
     check(TRIVY_GATE in log, f"publish does not gate the saved archive of {IMAGE_ID} with the template's trivy image invocation: {log}")
     check(not any(l.startswith("trivy-in-image-refused") for l in log), f"publish passes in-toolchain-image.sh a tag: {log}")
-    check(TRIVY_FLAGS in open(CI).read(), "ci.yml's trivy image gate does not take the publish gate's flags")
+    check(any("trivy image " in l and TRIVY_FLAGS in l for l in open(SCANS).read().splitlines()),
+          "scans.yml's trivy image gate does not take the publish gate's flags")
     check(f"docker save -o toolchain-image.tar {IMAGE_ID}" in log and f"history {IMAGE_ID}" in log,
           f"publish does not save and history-check the image ID {IMAGE_ID}: {log}")
     check(f"docker tag {IMAGE_ID} {GHCR_REF}" in log and f"docker push -q {GHCR_REF}" in log,
@@ -335,6 +349,43 @@ def publish_cases():
           "the forge publish does not run history, trivy, the crane upload, then the digest promotion in order")
 
 
+# ---- ci-image-history v2 (ci-template v1.85.3) -------------------------------
+# A runner-provided internal host NAME (the values ci-mask-lan.sh masks) and a
+# credential's shape fail too, naming the class, never the value.
+RUNNER_ENV = {
+    "DEVCACHE_GOPROXY": "http://build-cache-1:3000",
+    "DEVCACHE_APT_PROXY": "http://apt.example.internal:3142",
+    "GOPROXY": "http://build-cache-1:3000|https://proxy.golang.org",
+}
+SECRETS = ["build-cache-1", "apt.example.internal", "ghp_", "s3cr3tpass", "AKIA"]
+
+
+def v2_cases():
+    rc, out = run(image(CLEAN_HISTORY + "\nRUN /bin/sh -c GOPROXY=https://proxy.golang.org go mod download", CLEAN_CONFIG), "a:1",
+                  env_extra=RUNNER_ENV)
+    check(rc == 0, f"v2: a clean image with the public proxy fails on a pool runner's environment ({rc}): {out}")
+    for name, history, config, want in [
+        ("a single-label cache host in a build argument", "RUN |1 GO_BUILD_PROXY=http://build-cache-1:3000 /bin/sh -c go mod download",
+         CLEAN_CONFIG, "history entry 1 carries a runner-provided address"),
+        ("an internal-suffix apt proxy", CLEAN_HISTORY + "\nRUN |1 APT_PROXY=http://apt.example.internal:3142 /bin/sh -c apt-get update",
+         CLEAN_CONFIG, "history entry 5 carries a runner-provided address"),
+        ("a cache host in the config env", CLEAN_HISTORY, '{"Env":["GOPROXY=http://BUILD-CACHE-1:3000"]}',
+         "config (env, labels, command) carries a runner-provided address"),
+        ("a GitHub token", "RUN |1 TOKEN=ghp_" + "a1" * 18 + " /bin/sh -c x", CLEAN_CONFIG, "history entry 1 carries a credential"),
+        ("a URL with a password", CLEAN_HISTORY, '{"Env":["SRC=https://bot:s3cr3tpass@git.example.com/x"]}',
+         "config (env, labels, command) carries a credential"),
+        ("an AWS access key id", "ENV K=AKIA" + "ABCDEFGHIJKLMNOP", CLEAN_CONFIG, "history entry 1 carries a credential"),
+    ]:
+        rc, out = run(image(history, config), "a:1", env_extra=RUNNER_ENV)
+        check(rc != 0, f"v2 {name}: the image passes: {out}")
+        check(want in out, f"v2 {name}: the failure does not say {want!r}: {out}")
+        for secret in SECRETS:
+            check(secret.lower() not in out.lower(), f"v2 {name}: the failure prints {secret!r}: {out}")
+    # On a GitHub-hosted runner the variables are unset: the host name alone is no finding.
+    rc, out = run(image("RUN /bin/sh -c echo build-cache-1", CLEAN_CONFIG), "a:1")
+    check(rc == 0, f"v2: with no runner-provided value a word is not a finding ({rc}): {out}")
+
+
 def main():
     if not os.path.exists(SCRIPT):
         print("FAIL: no ci-image-history.sh beside the template")
@@ -362,6 +413,7 @@ def main():
     check(rc != 0 and "missing:1" in out, f"an image docker cannot read passes ({rc}): {out}")
     rc, out = run(image(CLEAN_HISTORY, CLEAN_CONFIG))
     check(rc != 0 and "usage" in out, f"no image passes ({rc}): {out}")
+    v2_cases()
     wiring_cases()
     publish_cases()
     for f in failures:

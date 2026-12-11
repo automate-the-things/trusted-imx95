@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Offline checks of platform-image/ (provisional default, pending the owner's
-# answer on #14): the lock parses, every commit is 40 hex, the machine matches
+# Offline checks of platform-image/ (provisional default, issue #14): the lock parses, every commit is 40 hex, the machine matches
 # sm.lock, and the distro configuration names no signing step.
 set -euo pipefail
 # shellcheck source=test/lib.sh
@@ -62,7 +61,7 @@ expect "distro does not require an fsl-imx-* distro (the release's fsl-imx-fb-mi
 expect "distro sets neither DISTRO_FEATURES_DEFAULT nor DISTRO_FEATURES_BACKFILL_CONSIDERED (obsolete on wrynose)" test "$obsolete" -eq 0
 expect "distro names no signing step" test "$signs" -eq 0
 
-# The image recipes (provisional default, hardening-survey section 7).
+# The image recipes (provisional default, docs/platform-image/build.md).
 img=$ROOT/platform-image/recipes-core/images/trusted-imx95-image.bb
 dbg=$ROOT/platform-image/recipes-core/images/trusted-imx95-image-debug.bb
 layer=$ROOT/platform-image/conf/layer.conf
@@ -128,6 +127,86 @@ cp -R "$ROOT/platform-image" "$nt/pi"
 printf 'EXTRA_IMAGE_FEATURES += "empty-root-password"\n' >>"$nt/pi/conf/local.conf.template"
 expect "negative: empty-root-password in a template is caught" test "$(login_clean "$nt/pi" && echo clean || echo caught)" = caught
 rm -rf "$nt/pi"
+
+# The ssh server (plan 204 slice 9; docs/platform-image/build.md, "Reaching the
+# debug image"): the debug image, and only it, installs OpenSSH's server,
+# key-only, with root's key from a file outside the tree.
+sshd_re='(openssh|openssh-sshd|dropbear|ssh-server-openssh|ssh-server-dropbear|packagegroup-core-ssh-openssh|packagegroup-core-ssh-dropbear)'
+# no_ssh_server FILE: true when no non-comment line of FILE names an ssh server.
+no_ssh_server() { ! noncomment "$1" "$sshd_re"; }
+# key_only FILE: true when the debug recipe FILE installs openssh-sshd and the
+# authorised-key recipe, writes the three key-only settings first in the sshd
+# configuration, and names no password login, dropbear or login relaxation.
+key_only() {
+	noncomment "$1" 'IMAGE_INSTALL:append[[:space:]]*=.*openssh-sshd' &&
+		noncomment "$1" 'IMAGE_INSTALL:append[[:space:]]*=.*trusted-imx95-debug-ssh-key' &&
+		noncomment "$1" 'ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*"trusted_imx95_sshd_key_only"' &&
+		noncomment "$1" "'PermitRootLogin prohibit-password'" &&
+		noncomment "$1" "'PasswordAuthentication no'" &&
+		noncomment "$1" "'KbdInteractiveAuthentication no'" &&
+		! noncomment "$1" '(dropbear|ssh-server-dropbear|ssh-server-openssh|debug-tweaks|empty-root-password|allow-empty-password|allow-root-login|PasswordAuthentication[[:space:]]+yes|KbdInteractiveAuthentication[[:space:]]+yes|PermitRootLogin[[:space:]]+yes)'
+}
+only=1
+for f in "$img" "$layer" "$ROOT"/platform-image/conf/distro/*.conf "$ROOT"/platform-image/conf/*.template; do
+	no_ssh_server "$f" || only=0
+done
+expect "the production image, the distro and the templates name no ssh server" test "$only" -eq 1
+expect "the debug image installs a key-only OpenSSH server" key_only "$dbg"
+dk=$ROOT/platform-image/recipes-core/debug-ssh/trusted-imx95-debug-ssh-key_1.0.bb
+expect "the authorised-key recipe exists" test -f "$dk"
+expect "the authorised-key recipe has no key by default" noncomment "$dk" 'TRUSTED_IMX95_DEBUG_SSH_PUBKEY[[:space:]]*\?\?=[[:space:]]*""'
+expect "the authorised-key recipe skips itself naming the variable" noncomment "$dk" "raise bb.parse.SkipRecipe\('%s is not set"
+expect "the template names the key variable, commented out" matches "$ROOT/platform-image/conf/local.conf.template" '#TRUSTED_IMX95_DEBUG_SSH_PUBKEY'
+! noncomment "$ROOT/platform-image/conf/local.conf.template" 'TRUSTED_IMX95_DEBUG_SSH_PUBKEY' && r=0 || r=1
+expect "the template sets no key file" test "$r" -eq 0
+keys=0
+while IFS= read -r f; do
+	matches "$f" '(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+|ssh-dss)[[:space:]]+AAAA' && keys=$((keys + 1))
+done <<EOF
+$(find "$ROOT/platform-image" -type f)
+EOF
+expect "no file of the layer holds an ssh public key" test "$keys" -eq 0
+# Bitbake's shell parser raises NotImplementedError on arithmetic expansion,
+# so a recipe, append, class, include or conf holding one fails the parse
+# (the authorised-key recipe did, whenever the key was set). arith_files DIR:
+# the bitbake-parsed files under DIR that hold one.
+arith_files() {
+	local f l
+	while IFS= read -r f; do
+		case $f in *.bb | *.bbappend | *.bbclass | *.inc | *.conf) ;; *) continue ;; esac
+		while IFS= read -r l || [ -n "$l" ]; do
+			# shellcheck disable=SC2016 # the literal text $((, not an expansion
+			[[ $l == *'$(('* ]] && { printf '%s\n' "$f"; break; }
+		done <"$f"
+	done <<EOF
+$(find "$1" -type f)
+EOF
+}
+expect "no bitbake-parsed file of the layer uses shell arithmetic expansion" test -z "$(arith_files "$ROOT/platform-image")"
+mkdir -p "$nt/arith"
+cp "$dk" "$nt/arith/k.bb"
+# shellcheck disable=SC2016 # the arithmetic is the text under test
+printf '\tn=$((n + 1))\n' >>"$nt/arith/k.bb"
+expect "negative: a recipe with shell arithmetic expansion is caught" test "$(arith_files "$nt/arith")" = "$nt/arith/k.bb"
+cp "$img" "$nt/prod.bb"
+printf 'IMAGE_INSTALL:append = " openssh-sshd"\n' >>"$nt/prod.bb"
+expect "negative: a production recipe naming openssh-sshd is caught" test "$(no_ssh_server "$nt/prod.bb" && echo clean || echo caught)" = caught
+cp "$img" "$nt/prod.bb"
+printf 'IMAGE_FEATURES += "ssh-server-dropbear"\n' >>"$nt/prod.bb"
+expect "negative: a production recipe with ssh-server-dropbear is caught" test "$(no_ssh_server "$nt/prod.bb" && echo clean || echo caught)" = caught
+cp "$dbg" "$nt/dbg.bb"
+printf 'IMAGE_FEATURES += "allow-empty-password"\n' >>"$nt/dbg.bb"
+expect "negative: a debug recipe with a password feature is caught" test "$(key_only "$nt/dbg.bb" && echo ok || echo caught)" = caught
+# The debug recipe without its PasswordAuthentication no line.
+while IFS= read -r l || [ -n "$l" ]; do
+	case $l in *"'PasswordAuthentication no'"*) continue ;; esac
+	printf '%s\n' "$l"
+done <"$dbg" >"$nt/dbg.bb"
+expect "negative: a debug recipe without PasswordAuthentication no is caught" test "$(key_only "$nt/dbg.bb" && echo ok || echo caught)" = caught
+cp "$dbg" "$nt/dbg.bb"
+printf "\t\t'PasswordAuthentication yes'\n" >>"$nt/dbg.bb"
+expect "negative: a debug recipe with PasswordAuthentication yes is caught" test "$(key_only "$nt/dbg.bb" && echo ok || echo caught)" = caught
+rm -f "$nt/prod.bb" "$nt/dbg.bb"
 
 # The templates agree with the lock and the distro (POSIX sed on the copies).
 localt=$ROOT/platform-image/conf/local.conf.template
@@ -245,6 +324,174 @@ neg() {
 	"$@" && r=1
 	expect "negative: $d" test "$r" -eq 0
 }
+
+# Finding 1 of docs/platform-image/real-build-checks.md (owner decision 1873, queue item 463): the
+# production recipe clears the setuid and setgid bits of the fifteen files real builds carry
+# in a rootfs post-process step, which fails the build when a listed path is missing or keeps
+# a bit; the audit's allow-list stays empty. suid_cleared RECIPE: the step is hooked, defined
+# with chmod ug-s and bbfatal, and the list holds exactly the fifteen paths: the seven of
+# finding 1 and the eight setuid tools of shadow, which useradd.bbclass makes a dependency.
+suid_paths='/usr/bin/busybox.suid /usr/bin/mount.util-linux /usr/bin/umount.util-linux /usr/bin/newgrp.shadow /usr/bin/su.shadow /usr/libexec/dbus-daemon-launch-helper /usr/sbin/unix_chkpwd'
+suid_paths+=' /usr/bin/chage /usr/bin/chfn.shadow /usr/bin/chsh.shadow /usr/bin/expiry /usr/bin/gpasswd /usr/bin/newgidmap /usr/bin/newuidmap /usr/bin/passwd.shadow'
+suid_cleared() {
+	local l t p hook=0 fn=0 inlist=0 n=0 chm=0 fatal=0 want
+	local -A listed=()
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in '#'*) continue ;; esac
+		[[ $l =~ ^ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*\"[[:space:]]*trusted_imx95_clear_suid[[:space:]]*\"[[:space:]]*$ ]] && hook=1
+		[[ $l =~ ^trusted_imx95_clear_suid\(\)[[:space:]]*\{ ]] && fn=1
+		[[ $l =~ chmod[[:space:]]+ug-s[[:space:]] ]] && chm=1
+		[[ $l =~ bbfatal ]] && fatal=$((fatal + 1))
+		if [[ $l =~ ^TRUSTED_IMX95_SUID_CLEAR[[:space:]]*=[[:space:]]*\"\\$ ]]; then
+			inlist=1
+			continue
+		fi
+		[ "$inlist" -eq 1 ] || continue
+		t=${l%\\}
+		t=${t//[[:space:]]/}
+		if [ "$t" = '"' ]; then
+			inlist=0
+			continue
+		fi
+		listed[$t]=1
+		n=$((n + 1))
+	done <"$1"
+	[ "$hook" -eq 1 ] && [ "$fn" -eq 1 ] && [ "$chm" -eq 1 ] && [ "$fatal" -ge 2 ] || return 1
+	want=0
+	for p in $suid_paths; do
+		[ -n "${listed[$p]:-}" ] || return 1
+		want=$((want + 1))
+	done
+	[ "$n" -eq "$want" ]
+}
+expect "the production recipe clears the setuid and setgid bits of the fifteen files" suid_cleared "$img"
+expect "the debug image requires the production recipe, so the same step runs there" noncomment "$dbg" 'require trusted-imx95-image\.bb'
+sed '/^ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"/d' "$img" >"$nt/img.nohook"
+neg "a recipe without the post-process step is caught" suid_cleared "$nt/img.nohook"
+sed '/^    \/usr\/bin\/su\.shadow \\$/d' "$img" >"$nt/img.nosu"
+neg "a recipe whose list leaves out su.shadow is caught" suid_cleared "$nt/img.nosu"
+sed '/^    \/usr\/bin\/passwd\.shadow \\$/d' "$img" >"$nt/img.nopasswd"
+neg "a recipe whose list leaves out passwd.shadow is caught" suid_cleared "$nt/img.nopasswd"
+sed 's/chmod ug-s/chmod u-s/' "$img" >"$nt/img.ukeepsg"
+neg "a recipe that clears only the setuid bit is caught" suid_cleared "$nt/img.ukeepsg"
+
+# The image build fails on any setuid or setgid file left in the rootfs, not
+# only on the fifteen listed paths. suid_none RECIPE: trusted_imx95_no_suid() is
+# defined, finds every non-directory with the setuid or the setgid bit and calls
+# bbfatal, and its post-process line comes after the clear step's line.
+suid_none() {
+	local l n=0 infn=0 fn=0 findok=0 fatal=0 clear=0 hook=0
+	while IFS= read -r l || [ -n "$l" ]; do
+		n=$((n + 1))
+		case $l in '#'*) continue ;; esac
+		if [[ $l =~ ^trusted_imx95_no_suid\(\)[[:space:]]*\{ ]]; then
+			fn=1
+			infn=1
+			continue
+		fi
+		if [ "$infn" -eq 1 ]; then
+			if [ "$l" = '}' ]; then
+				infn=0
+				continue
+			fi
+			# shellcheck disable=SC2016 # the recipe's text, not an expansion
+			[[ $l == *'find "${IMAGE_ROOTFS}" -xdev ! -type d \( -perm -4000 -o -perm -2000 \)'* ]] && findok=1
+			[[ $l =~ bbfatal ]] && fatal=1
+		fi
+		[[ $l =~ ^ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*\"[[:space:]]*trusted_imx95_clear_suid[[:space:]]*\"[[:space:]]*$ ]] && clear=$n
+		[[ $l =~ ^ROOTFS_POSTPROCESS_COMMAND[[:space:]]*\+=[[:space:]]*\"[[:space:]]*trusted_imx95_no_suid[[:space:]]*\"[[:space:]]*$ ]] && hook=$n
+	done <"$1"
+	[ "$fn" -eq 1 ] && [ "$findok" -eq 1 ] && [ "$fatal" -eq 1 ] && [ "$clear" -gt 0 ] && [ "$hook" -gt "$clear" ]
+}
+expect "the production recipe fails the build on any setuid or setgid file in the rootfs" suid_none "$img"
+sed '/^ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_no_suid"/d' "$img" >"$nt/img.nonone"
+neg "a recipe without the no-setuid post-process step is caught" suid_none "$nt/img.nonone"
+while IFS= read -r l || [ -n "$l" ]; do
+	case $l in
+	'ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_no_suid"') continue ;;
+	'ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_clear_suid"') printf '%s\n' 'ROOTFS_POSTPROCESS_COMMAND += "trusted_imx95_no_suid"' ;;
+	esac
+	printf '%s\n' "$l"
+done <"$img" >"$nt/img.noneearly"
+neg "a recipe that runs the no-setuid step before the clear step is caught" suid_none "$nt/img.noneearly"
+sed 's/ -o -perm -2000//' "$img" >"$nt/img.nonesg"
+neg "a recipe whose no-setuid step misses setgid files is caught" suid_none "$nt/img.nonesg"
+
+# The step itself, run on fixture rootfs trees with a bbfatal stub, as bitbake
+# runs it (set -e). nosuid_check DIR pass|fail [PATH]: fail also needs PATH,
+# relative to the rootfs, in the message.
+nosuid_fn=$(sed -n '/^trusted_imx95_no_suid() {$/,/^}$/p' "$img")
+expect "the no-setuid step's function body is found in the recipe" test -n "$nosuid_fn"
+nosuid_check() {
+	local out rc=0
+	out=$(IMAGE_ROOTFS=$1 bash -c 'set -e
+bbfatal() { printf "%s\n" "$*"; exit 1; }
+'"$nosuid_fn"'
+trusted_imx95_no_suid' 2>&1) || rc=$?
+	if [ "$2" = pass ]; then
+		[ "$rc" -eq 0 ]
+	else
+		[ "$rc" -ne 0 ] && [[ $out == *" $3"* ]] && [[ $out != *"$1"* ]] && [[ $out == *trusted_imx95_no_suid* ]]
+	fi
+}
+for d in clean suid sgid sgdir; do
+	mkdir -p "$nt/rfs-$d/usr/bin" "$nt/rfs-$d/var/mail"
+	printf 'x\n' >"$nt/rfs-$d/usr/bin/tool"
+	chmod 755 "$nt/rfs-$d/usr/bin/tool"
+done
+printf 'x\n' >"$nt/rfs-suid/usr/bin/extra-su"
+chmod 755 "$nt/rfs-suid/usr/bin/extra-su"
+chmod u+s "$nt/rfs-suid/usr/bin/extra-su"
+printf 'x\n' >"$nt/rfs-sgid/usr/bin/extra-sg"
+chmod 755 "$nt/rfs-sgid/usr/bin/extra-sg"
+chmod g+s "$nt/rfs-sgid/usr/bin/extra-sg"
+chmod g+s "$nt/rfs-sgdir/var/mail"
+expect "the fixture files carry their setuid and setgid bits" test -u "$nt/rfs-suid/usr/bin/extra-su" -a -g "$nt/rfs-sgid/usr/bin/extra-sg" -a -g "$nt/rfs-sgdir/var/mail"
+expect "a rootfs with no setuid or setgid file passes the no-setuid step" nosuid_check "$nt/rfs-clean" pass
+expect "a setuid file fails the no-setuid step, which names it" nosuid_check "$nt/rfs-suid" fail /usr/bin/extra-su
+expect "a setgid file fails the no-setuid step, which names it" nosuid_check "$nt/rfs-sgid" fail /usr/bin/extra-sg
+expect "a setgid directory alone passes the no-setuid step" nosuid_check "$nt/rfs-sgdir" pass
+# nosuid_whole FN DIR PATH PART: the step body FN fails on DIR, and its message
+# has a line that is PATH whole and none that is PART alone (one path per line).
+nosuid_whole() {
+	local out rc=0
+	out=$(IMAGE_ROOTFS=$2 bash -c 'set -e
+bbfatal() { printf "%s\n" "$*"; exit 1; }
+'"$1"'
+trusted_imx95_no_suid' 2>&1) || rc=$?
+	local nl=$'\n'
+	[ "$rc" -ne 0 ] && [[ $out == *trusted_imx95_no_suid* ]] && [[ $out != *"$2"* ]] &&
+		[[ "$nl$out$nl" == *"$nl $3$nl"* ]] && [[ "$nl$out$nl" != *"$nl $4$nl"* ]]
+}
+mkdir -p "$nt/rfs-space/sub"
+printf 'x\n' >"$nt/rfs-space/sub/a b"
+chmod 4755 "$nt/rfs-space/sub/a b"
+expect "the fixture file with a space in its name carries its setuid bit" test -u "$nt/rfs-space/sub/a b"
+expect "a setuid file named with a space fails the no-setuid step, which names it whole" nosuid_whole "$nosuid_fn" "$nt/rfs-space" "/sub/a b" /sub/a
+# A find fault fails the step. nosuid_fault FN DIR [STUBDIR]: run the step body
+# FN on DIR, STUBDIR first on PATH; it must exit non-zero with the find-failure
+# message, not a setuid list. No mode-000 tree, so the cases hold under any uid.
+nosuid_fault() {
+	local out rc=0
+	out=$(PATH=${3:+$3:}$PATH IMAGE_ROOTFS=$2 bash -c 'set -e
+bbfatal() { printf "%s\n" "$*"; exit 1; }
+'"$1"'
+trusted_imx95_no_suid' 2>&1) || rc=$?
+	[ "$rc" -ne 0 ] && [[ $out == *"trusted_imx95_no_suid: find failed in the rootfs"* ]] &&
+		[[ $out != *"setuid or setgid files in the rootfs"* ]]
+}
+mkdir -p "$nt/findstub"
+cat >"$nt/findstub/find" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$IMAGE_ROOTFS/usr/bin/fake-su"
+exit 2
+EOF
+chmod 755 "$nt/findstub/find"
+expect "a rootfs path that does not exist fails the no-setuid step as a find fault" nosuid_fault "$nosuid_fn" "$nt/rfs-missing"
+expect "a find that prints a path and exits 2 fails the no-setuid step as a find fault" nosuid_fault "$nosuid_fn" "$nt/rfs-clean" "$nt/findstub"
+nosuid_nofault=${nosuid_fn/ || bbfatal \"trusted_imx95_no_suid: find failed in the rootfs\"/}
+expect "the step body without its find-failure bbfatal differs from the recipe's" test "$nosuid_nofault" != "$nosuid_fn"
+neg "a no-setuid step without its find-failure bbfatal is caught" nosuid_fault "$nosuid_nofault" "$nt/rfs-missing"
 export LC_ALL=C
 expect "local.conf.template MACHINE is the lock's machine" check_local "$localt" "$ROOT/platform-image/conf/distro"
 sed 's/^MACHINE = .*/MACHINE = "other-machine"/' "$localt" >"$nt/local.machine"
@@ -296,7 +543,7 @@ for t in trusted-imx95-image trusted-imx95-image-debug; do
 	neg "a Makefile naming $t differently is caught" check_target "$imgdir" "$t" "$nt/Makefile.renamed"
 done
 
-# No file of ours overrides Yocto's reproducible or SBOM defaults (reproducible-build-survey sections 3, 4).
+# No file of ours overrides Yocto's reproducible or SBOM defaults (docs/platform-image/build.md, "Reproducibility status").
 ovr=0
 for f in "$ROOT"/platform-image/conf/layer.conf "$ROOT"/platform-image/conf/distro/*.conf \
 	"$ROOT"/platform-image/conf/*.template "$img" "$dbg"; do
@@ -306,15 +553,15 @@ for f in "$ROOT"/platform-image/conf/layer.conf "$ROOT"/platform-image/conf/dist
 done
 expect "no platform-image file overrides the epoch, the rootfs timestamp or create-spdx" test "$ovr" -eq 0
 
-# Every assignment is preceded by a comment citing a source (a survey, a docs/
-# path or a SPEC row) or saying MISSING.
+# Every assignment is preceded by a comment citing docs/platform-image/build.md or another design note
+# (a path ending .md) or saying MISSING.
 assign_re='^[A-Za-z_][A-Za-z0-9_.:-]*[[:space:]]*[?:+.]*='
 uncited_count() { # file: how many assignments lack a citing comment above them
 	local l cited=0 uncited=0 prev=
 	while IFS= read -r l || [ -n "$l" ]; do
 		case $l in
 		'#'*)
-			[[ $l == *survey* || $l == *MISSING* || $l == *docs/* || $l == *SPEC.md* || $l == *"SPEC row"* ]] && cited=1
+			[[ $l == *.md* || $l == *MISSING* ]] && cited=1
 			prev=c
 			continue
 			;;
@@ -328,7 +575,7 @@ uncited_count() { # file: how many assignments lack a citing comment above them
 	echo "$uncited"
 }
 for f in "$img" "$dbg" "$distro"; do
-	expect "every assignment in ${f##*/} cites a source or MISSING" test "$(uncited_count "$f")" -eq 0
+	expect "every assignment in ${f##*/} cites a design note or MISSING" test "$(uncited_count "$f")" -eq 0
 done
 uf=$(mktemp)
 printf '# a comment that cites nothing\nFOO = "bar"\n' >"$uf"
@@ -535,5 +782,39 @@ neg "a bbappend that does not add the patch is caught" fw_date_pinned "$nt/bsp/i
 sed -i 's/ -u -d @[$](SOURCE_DATE_EPOCH)//' "$nt/bsp/imx-system-manager/files/0001-build-info-use-source-date-epoch.patch"
 neg "a patch that leaves a plain date call is caught" fw_date_pinned "$nt/bsp/imx-system-manager" 'imx-system-manager_%.bbappend'
 rm -rf "$nt/bsp"
+
+# OE-core's patch-status QA fails do_patch on any layer patch without an Upstream-Status
+# line; a real build stopped in imx-system-manager do_patch on the four carried
+# system-manager patches (#204).
+patches_have_status() { # layer-dir
+	local p n=0
+	while IFS= read -r p; do
+		n=$((n + 1))
+		grep -Eq '^Upstream-Status: ' "$p" || return 1
+	done < <(find "$1" -name '*.patch' -type f)
+	[ "$n" -gt 0 ]
+}
+expect "every patch of the layer carries an Upstream-Status line" patches_have_status "$ROOT/platform-image"
+# imx-test compiles with -g but sets CFLAGS to TOOLCHAIN_OPTIONS alone, so the
+# build directory reached its build-ids and two --repro builds differed (#204);
+# the bbappend puts DEBUG_PREFIX_MAP in LDFLAGS, which the recipe passes in CC.
+maps_prefix() { # bbappend
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do
+		# shellcheck disable=SC2016
+		[ "$l" = 'LDFLAGS:append = " ${DEBUG_PREFIX_MAP}"' ] && return 0
+	done <"$1"
+	return 1
+}
+expect "the imx-test bbappend maps the build directory out of the build-ids" \
+	maps_prefix "$ROOT/platform-image/recipes-bsp/imx-test/imx-test_%.bbappend"
+printf '%s\n' '# no prefix map' 'LDFLAGS:append = " -g"' >"$nt/imx-test.bbappend"
+neg "an imx-test bbappend without the prefix map is caught" maps_prefix "$nt/imx-test.bbappend"
+rm -rf "$nt/layer"
+mkdir -p "$nt/layer/files"
+cp "$bsp"/imx-system-manager/files/*.patch "$nt/layer/files/"
+printf '%s\n' '--- a/x' '+++ b/x' '@@ -1 +1 @@' '-a' '+b' >"$nt/layer/files/0100-no-status.patch"
+neg "a layer patch without an Upstream-Status line is caught" patches_have_status "$nt/layer"
+rm -rf "$nt/layer"
 
 finish

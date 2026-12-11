@@ -22,7 +22,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
 
 # Handbook template companions (software/templates/github-actions).
-companions=" in-toolchain-image.sh ci-image-cache.sh trim-ci-caches.sh apk-index-sum.sh reap-stale-ci-stacks.sh "
+companions=" in-toolchain-image.sh ci-image-cache.sh trim-ci-caches.sh apk-index-sum.sh reap-stale-ci-stacks.sh ci-budget.py "
 weights=test/shard-weights.txt
 DEFAULT_WEIGHT=30
 mark=check-script-tests-shard
@@ -92,6 +92,7 @@ candidates() {
 		case "$companions" in *" $base "*) continue ;; esac
 		[ "$base" = tool-pins.sh ] && continue # data, sourced by the others
 		[ "$base" = platform-image-effective.sh ] && continue # sourced by platform-image-parse.sh and -build.sh
+		[ "$base" = platform-image-layers.sh ] && continue # sourced by platform-image-parse.sh and -build.sh
 		printf '%s\n' "$f"
 	done
 }

@@ -610,4 +610,192 @@ expect "xkmsd-build.sh still records -trimpath -buildvcs=false in flags:" \
 	grep -qF "echo \"flags: -trimpath -buildvcs=false -tags '\$tags' -ldflags '\$ldflags'\"" "$BUILD"
 expect "xkmsd-build.sh still sets GOARM64 in buildenv" grep -qE '^[[:space:]]+GOAMD64=v1 GOARM64=' "$BUILD"
 
+# --repro: the output root of xkmsd-build.sh --repro, repro-1/<commit> and
+# repro-2/<commit>, each a build directory whose env: line names its own GOCACHE
+# and GOPATH.
+# repro_root <name>: two identical good builds; R is the root.
+repro_root() {
+	local n
+	R="$TMP_ROOT/$1"
+	case_dir "$1-src"
+	for n in 1 2; do
+		mkdir -p "$R/repro-$n"
+		cp -R "$D" "$R/repro-$n/$commit"
+		drop_line "$R/repro-$n/$commit/manifest.txt" "env:" "env: $envline GOPATH=build/go-xkms/gopath-repro-$n GOCACHE=build/go-xkms/gocache-repro-$n"
+	done
+}
+repro_root repro-good
+run python3 "$CHK" --repro "$R"
+check "repro: two identical builds, GOCACHE and GOPATH apart, pass" 0 \
+	"OK repro-build repro-1 got=repro-1/$commit want=one build directory" \
+	"OK repro-build repro-2 got=repro-2/$commit" \
+	"OK repro-manifest manifest got=identical-but-GOCACHE-GOPATH want=identical-but-GOCACHE-GOPATH" \
+	"OK repro-gocache manifest got=build/go-xkms/gocache-repro-1,build/go-xkms/gocache-repro-2 want=two-distinct-values" \
+	"OK repro-gopath manifest got=build/go-xkms/gopath-repro-1,build/go-xkms/gopath-repro-2 want=two-distinct-values" \
+	"OK repro-sha256 xkmsd got=" "OK repro-sha256 xkmsctl got=" \
+	"SUMMARY xkmsd-build-check: 7 ok, 0 failed, 0 info, 0 unbound"
+expect "repro: the good pair prints no FAIL line" test "${OUT/FAIL /}" = "$OUT"
+
+repro_root repro-hash
+printf 'x' >>"$R/repro-2/$commit/xkmsctl"
+manifest "$R/repro-2/$commit" "ui: web/dist embedded in xkmsd ($title), served at /ui/"
+drop_line "$R/repro-2/$commit/manifest.txt" "env:" "env: $envline GOPATH=build/go-xkms/gopath-repro-2 GOCACHE=build/go-xkms/gocache-repro-2"
+run python3 "$CHK" --repro "$R"
+check "repro: a binary whose hash differs fails, named" 1 \
+	"FAIL repro-sha256 xkmsctl got=$(sha256sum "$R/repro-2/$commit/xkmsctl" | cut -d' ' -f1) want=$(sha256sum "$R/repro-1/$commit/xkmsctl" | cut -d' ' -f1)" \
+	"OK repro-sha256 xkmsd got=" "FAIL repro-manifest manifest got=differs:sha256"
+
+repro_root repro-env
+drop_line "$R/repro-2/$commit/manifest.txt" "env:" "env: ${envline/GOFLAGS=/GOFLAGS=-mod=mod} GOPATH=build/go-xkms/gopath-repro-2 GOCACHE=build/go-xkms/gocache-repro-2"
+run python3 "$CHK" --repro "$R"
+check "repro: an env: value other than GOCACHE and GOPATH that differs fails" 1 \
+	"FAIL repro-manifest manifest got=differs:env want=identical-but-GOCACHE-GOPATH" "OK repro-sha256 xkmsd got="
+
+repro_root repro-other
+drop_line "$R/repro-2/$commit/manifest.txt" "build-date:" "build-date: 2026-02-02T00:00:00Z"
+run python3 "$CHK" --repro "$R"
+check "repro: any other manifest line that differs fails, named" 1 "FAIL repro-manifest manifest got=differs:build-date"
+
+repro_root repro-samecache
+drop_line "$R/repro-2/$commit/manifest.txt" "env:" "env: $envline GOPATH=build/go-xkms/gopath-repro-2 GOCACHE=build/go-xkms/gocache-repro-1"
+run python3 "$CHK" --repro "$R"
+check "repro: two builds that shared one GOCACHE fail" 1 \
+	"FAIL repro-gocache manifest got=build/go-xkms/gocache-repro-1,build/go-xkms/gocache-repro-1 want=two-distinct-values" \
+	"OK repro-gopath manifest got=build/go-xkms/gopath-repro-1,build/go-xkms/gopath-repro-2 want=two-distinct-values"
+
+repro_root repro-samegopath
+drop_line "$R/repro-2/$commit/manifest.txt" "env:" "env: $envline GOPATH=build/go-xkms/gopath-repro-1 GOCACHE=build/go-xkms/gocache-repro-2"
+run python3 "$CHK" --repro "$R"
+check "repro: two builds that shared one GOPATH fail" 1 \
+	"FAIL repro-gopath manifest got=build/go-xkms/gopath-repro-1,build/go-xkms/gopath-repro-1 want=two-distinct-values" \
+	"OK repro-gocache manifest got=build/go-xkms/gocache-repro-1,build/go-xkms/gocache-repro-2" \
+	"OK repro-manifest manifest got=identical-but-GOCACHE-GOPATH"
+
+repro_root repro-nogopath
+drop_line "$R/repro-2/$commit/manifest.txt" "env:" "env: $envline GOCACHE=build/go-xkms/gocache-repro-2"
+run python3 "$CHK" --repro "$R"
+check "repro: a build whose env: has no GOPATH fails" 1 \
+	"FAIL repro-gopath manifest got=build/go-xkms/gopath-repro-1,(absent) want=two-distinct-values"
+
+repro_root repro-missing
+rm -rf "$R/repro-2"
+run python3 "$CHK" --repro "$R"
+check "repro: a missing repro-2 fails, named" 1 \
+	"OK repro-build repro-1 got=repro-1/$commit" "FAIL repro-build repro-2 got=(missing) want=one build directory" \
+	"SUMMARY xkmsd-build-check: 1 ok, 1 failed, 0 info, 0 unbound"
+
+repro_root repro-two
+cp -R "$R/repro-2/$commit" "$R/repro-2/$other"
+run python3 "$CHK" --repro "$R"
+check "repro: a repro-2 with two build directories fails" 1 "FAIL repro-build repro-2 got=(2 build directories)"
+
+repro_root repro-hostonly
+mkdir -p "$R/repro-1/$commit/host"
+gen "$R/repro-1/$commit/host/xkmsctl" --machine 62
+run python3 "$CHK" --repro "$R"
+check "repro: a host client in one build only fails" 1 "FAIL repro-sha256 host/xkmsctl got=(missing) want="
+
+repro_root repro-nomanifest
+rm "$R/repro-2/$commit/manifest.txt"
+run python3 "$CHK" --repro "$R"
+check "repro: a build without its manifest exits 2" 2 "missing manifest.txt in"
+
+# The recorded --repro runs in build-check.md: every hash table
+# (| File | Build 1 SHA-256 | Build 2 SHA-256 |) is introduced by a line ending
+# "(exit 0):" or "(exit 1):", and each row holds two 64 lower-case hex hashes in
+# backquotes, equal unless the run is recorded as a FAIL ("(exit 1):").
+TABLES="$TMP_ROOT/hash_tables.py"
+cat >"$TABLES" <<'EOF'
+import re, sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+head = re.compile(r"^\| File \| Build 1 SHA-256 \| Build 2 SHA-256 \|$")
+sep = re.compile(r"^\|(---\|){3}$")
+cell = re.compile(r"^`([0-9a-f]{64})`$")
+bad, tables, rows = [], 0, 0
+for i, line in enumerate(lines):
+    if not head.match(line):
+        continue
+    tables += 1
+    j = i - 1
+    while j >= 0 and not lines[j].strip():
+        j -= 1
+    intro = lines[j].rstrip() if j >= 0 else ""
+    if intro.endswith("(exit 0):"):
+        recorded_fail = False
+    elif intro.endswith("(exit 1):"):
+        recorded_fail = True
+    else:
+        bad.append(f"line {i + 1}: table not introduced by '(exit 0):' or '(exit 1):'")
+        continue
+    if i + 1 >= len(lines) or not sep.match(lines[i + 1]):
+        bad.append(f"line {i + 2}: no separator row")
+        continue
+    k, n = i + 2, 0
+    while k < len(lines) and lines[k].startswith("|"):
+        cells = [c.strip() for c in lines[k].strip()[1:-1].split("|")]
+        hashes = [cell.match(c) for c in cells[1:]]
+        if len(cells) != 3 or not all(hashes):
+            bad.append(f"line {k + 1}: not two 64 lower-case hex hashes")
+        elif hashes[0].group(1) != hashes[1].group(1) and not recorded_fail:
+            bad.append(f"line {k + 1}: {cells[0]} differs in a run recorded as exit 0")
+        n += 1
+        k += 1
+    if n == 0:
+        bad.append(f"line {i + 1}: table has no rows")
+    rows += n
+if tables == 0:
+    bad.append("no hash table")
+for b in bad:
+    print("BAD", b)
+print(f"tables={tables} rows={rows}")
+sys.exit(1 if bad else 0)
+EOF
+DOC="$ROOT/docs/xkms-board/build-check.md"
+run python3 -I "$TABLES" "$DOC"
+check "build-check.md: every recorded repro hash table is well formed and equal" 0 "tables="
+
+D="$TMP_ROOT/doc-hash-changed.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"\| `[0-9a-f]{64}` \| `([0-9a-f]{63})([0-9a-f])` \|", text)
+last = "0" if m.group(2) != "0" else "1"
+text = text[:m.start(2)] + last + text[m.end(2):]
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: a copy with one build 2 hash changed fails" 1 "differs in a run recorded as exit 0"
+
+D="$TMP_ROOT/doc-hash-short.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"\| `([0-9a-f]{64})` \|", text)
+text = text[:m.start(1)] + m.group(1)[:63].upper() + text[m.end(1):]
+open(sys.argv[2], "w", encoding="utf-8").write(text)
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: a copy with a short upper-case hash fails" 1 "not two 64 lower-case hex hashes"
+
+D="$TMP_ROOT/doc-no-exit.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[2], "w", encoding="utf-8").write(text.replace("(exit 0):", "(exit unknown):"))
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: a table with no recorded exit status fails" 1 "table not introduced by"
+
+D="$TMP_ROOT/doc-recorded-fail.md"
+python3 -I - "$DOC" "$D" <<'EOF'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read().replace("(exit 0):", "(exit 1):")
+m = re.search(r"\| `[0-9a-f]{64}` \| `([0-9a-f]{63})([0-9a-f])` \|", text)
+last = "0" if m.group(2) != "0" else "1"
+open(sys.argv[2], "w", encoding="utf-8").write(text[:m.start(2)] + last + text[m.end(2):])
+EOF
+run python3 -I "$TABLES" "$D"
+check "build-check.md: differing hashes of a run recorded as a FAIL pass" 0 "tables="
+
 finish

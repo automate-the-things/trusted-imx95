@@ -1,0 +1,66 @@
+# nightly-template: v1.14 — the known-red and long-horizon jobs, off the push path.
+# v1.14 (2026-12-04, Tenant Agent order 12:40Z, ci-template v1.81): a
+# failed job is never silent. The new `failure-issue` job needs every other
+# job and, on every schedule or dispatch run on main on github.com, calls
+# failure-issue.yml v1: a failed run opens or updates the workflow's ONE
+# issue, listing the failed jobs, labelled `main-fix` and `task:ready`, on
+# the milestone "Dev complete"; the next green run closes it. `scans`
+# (scans.yml's deps bump and security scan) passes the scan and `security`
+# issues it wrote as its output `issue` (scans.yml v1.1.1), and the failure
+# issue links them instead of opening a second one. `issues: write` is on
+# that job only. nightly.yml has no concurrency group, so nothing cancels a
+# nightly run.
+# v1.13 (2026-12-03, Tenant Agent order 15:33Z, ci-template v1.80): a `scans`
+# job calls the reusable scans.yml (v1.1.0) on the schedule and on
+# workflow_dispatch, on `main` only, on github.com only. scans.yml has no cron
+# of its own, so the nightly security scan (`make security` and `trivy
+# image`, moved off the pull request pipeline in ci.yml v1.80) runs once a
+# night from here. The job grants the union of the permissions scans.yml's
+# jobs request; a called workflow cannot raise them.
+# CUSTOMIZE (trusted-imx95): this repository had no nightly.yml; it takes the
+# template's `scans` job only, named `security` (Security scans). The template's trivy, fips and lint-sweep jobs
+# are not taken (ci.yml keeps its own jobs, and its 04:00 schedule run of
+# the full tier, ruling 255). The scans job runs on GitHub-hosted runners
+# only, so this schedule adds no self-hosted run. scans.yml has no deps
+# bump here, so the caller grants no write beyond issues.
+
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 3 * * *'   # CUSTOMIZE: the template's hour, off ci.yml's 04:00
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  # v1.80: every security scan, nightly on main. The scans and the ONE
+  # `security` issue (a finding opens it, or comments on the open one) live
+  # in scans.yml; this schedule runs it. A called workflow sees this run's
+  # event and ref, so its own main-only guards hold.
+  security:
+    name: Security scans
+    if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    permissions:
+      contents: read        # the checkout
+      issues: write         # the `security` issue and its label
+      packages: read        # the security job's toolchain image
+    uses: ./.github/workflows/scans.yml
+
+  # v1.14 (ci-template v1.81): the workflow's ONE failure issue, listing the
+  # failed jobs, opened or updated by a failed run and closed by a green one;
+  # never on a pull request.
+  failure-issue:
+    name: Failure issue
+    needs: [security]
+    if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/failure-issue.yml
+    with:
+      needs: ${{ toJSON(needs) }}

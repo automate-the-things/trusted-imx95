@@ -154,6 +154,14 @@ refused "a review need that keeps main's 440 s for the finalization" \
 	's.replace("REVIEW_NEED=$(( 2700 + 30 + FINAL_S ))", "REVIEW_NEED=$(( 2700 + 30 + 440 ))", 1)'
 refused "a FINAL_S without the error report's calls" \
 	's.replace("ARM_S + REPORT_S + 3 * FINAL_LOCAL_S", "ARM_S + 3 * FINAL_LOCAL_S", 1)'
+refused "a FINAL_S without the steps' boundaries" \
+	's.replace("3 * FINAL_LOCAL_S + STEP_GAPS_S ))", "3 * FINAL_LOCAL_S ))", 1)'
+# v5.20.3: the Codex status comment left the review job for an API-only job,
+# so the job runs 25 steps; JOB_STEPS=26 keeps one spare, and one short is 24.
+refused "a JOB_STEPS one short of the review job's runner steps" \
+	's.replace("          JOB_STEPS=26\n", "          JOB_STEPS=24\n", 1)'
+refused "a step boundary at 0 s" \
+	's.replace("          STEP_GAP_S=1\n", "          STEP_GAP_S=0\n", 1)'
 refused "a POST_S short of the posting step's GETs" \
 	's.replace("POST_S=$(( (3 + 2 * FINAL_PAGES)", "POST_S=$(( (2 + 2 * FINAL_PAGES)", 1)'
 refused "a posting step with one more list read than POST_S counts" \
@@ -161,7 +169,7 @@ refused "a posting step with one more list read than POST_S counts" \
 refused "an api_all that reads past API_PAGES pages" \
 	's.replace("if [ -n \"${API_PAGES:-}\" ] && [ \"$page\" -gt \"$API_PAGES\" ]; then", "if false; then", 1)'
 refused "a posting step that reads its lists with no page cap" \
-	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          if [ \"$NOCODE\" = true ]; then", "\n          if [ \"$NOCODE\" = true ]; then", 1)'
+	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          # v5.17.0 (owner order 12-05 (5)): the usage line", "\n          # v5.17.0 (owner order 12-05 (5)): the usage line", 1)'
 refused "a confirm step that reads its lists with no page cap" \
 	's.replace("[ ! -e \"$WORK/need\" ] || API_PAGES=$FINAL_PAGES\n\n          pr=$(api GET", "\n          pr=$(api GET", 1)'
 refused "an error report that stops on a comment list past its pages" \
@@ -169,7 +177,7 @@ refused "an error report that stops on a comment list past its pages" \
 refused "a re-arm call bounded by 60 s, not API_TRY_S" \
 	's.replace("--max-time \"$API_TRY_S\" -o \"$WORK/arm.json\"", "--max-time 60 -o \"$WORK/arm.json\"", 1)'
 refused "a cleanup step with no timeout" \
-	's.replace("      - name: Shred codex\x27s per-job login\n        if: always()\n        # FINAL_LOCAL_S (lib.sh), in minutes.\n        timeout-minutes: 1\n", "      - name: Shred codex\x27s per-job login\n        if: always()\n", 1)'
+	's.replace("      - name: Shred codex\x27s per-job login\n        if: always()\n        timeout-minutes: 1\n", "      - name: Shred codex\x27s per-job login\n        if: always()\n", 1)'
 refused "a review job whose timeout-minutes is not JOB_BUDGET's" \
 	's.replace("    timeout-minutes: 110\n", "    timeout-minutes: 75\n", 1)'
 refused "a preparation that takes a PR with more reviews than the finalization reads" \
@@ -1142,6 +1150,68 @@ for spec in "main=${VENDOR_TIMELINE_MAIN:-}" "before=${VENDOR_TIMELINE_BEFORE:-}
 		esac
 	done
 done
+
+# --- the whole job, from its start to its end, on GitHub's numbers -----------
+# e2e WF PREP: the review job of WF on GitHub with a large head, one second
+# for every step boundary from the job's start to its end: the runner's
+# set-up and the boundary to the clock step before the clock starts, the
+# steps up to the preparation's end at PREP s on the clock, the fetch to its
+# deadline, codex_pass's lock at the last second its lock_wait leaves (and
+# 1 s for the clock's whole seconds), the largest codex pass with its kill
+# grace, the finalization's work at the bound of every call (POST_S,
+# CONFIRM_S, ARM_S, REPORT_S and the three cleanup steps), the gate steps'
+# timeout-minutes and every boundary after codex's step. Sets e2e_window
+# (the fetch's seconds), e2e_end and e2e_limit (timeout-minutes * 60).
+e2e() {
+	local _ mins after gate
+	e2e_window=none e2e_end=none e2e_limit=0
+	python3 -I "$check" extract "$1" lib "$tmp/e2e-lib.sh" > /dev/null 2>&1 || return 0
+	read -r _ mins after gate < <(python3 -I "$check" jobsteps "$1") || return 0
+	e2e_limit=$(( mins * 60 ))
+	read -r e2e_window e2e_end < <(FORGE=github bash -c 'set -euo pipefail; . "$1"; prep=$2 after=$3 gate=$4
+		clock=2
+		need=$REVIEW_NEED
+		fetch=$(( clock + prep + 1 ))
+		deadline=$(( clock + JOB_BUDGET - need - VENDOR_MARGIN ))
+		t=$(( clock + JOB_BUDGET - need + 1 ))
+		t=$(( t + 2700 + 30 ))
+		t=$(( t + POST_S + CONFIRM_S + ARM_S + REPORT_S + 3 * FINAL_LOCAL_S ))
+		t=$(( t + gate + after + 1 ))
+		echo "$(( deadline - fetch )) $t"' _ "$tmp/e2e-lib.sh" "$2" "$after" "$gate") || true
+	[ -n "$e2e_end" ] || e2e_window=none e2e_end=none
+}
+# The preparation at its worst: the tip's timeline above with a 300 s chown
+# and every GET at 124 s, where it ended on the clock.
+e2e_prep=$(sed -n 's/^clock: the preparation step ended at \([0-9][0-9]*\) s$/\1/p' "$tl/tip-300/log")
+if [ -z "$e2e_prep" ]; then
+	bad "the whole job: the timeline's preparation did not end: $(tail -n 3 "$tl/tip-300/log" | tr '\n' ' ')"
+else
+	e2e "$wf" "$e2e_prep"
+	if [ "$e2e_window" != none ] && [ "$e2e_window" -ge 30 ] && [ "$e2e_end" -le "$e2e_limit" ]; then
+		pass "the whole job: a preparation ending at $e2e_prep s leaves the vendor fetch $e2e_window s; the job ends at $e2e_end s of its $e2e_limit s"
+	else
+		bad "the whole job: the vendor fetch has $e2e_window s (30 s needed); the job ends at $e2e_end s of its $e2e_limit s"
+	fi
+	# The same timeline with a reserve without the steps' boundaries, or
+	# without FINAL_S, passes the job's timeout-minutes.
+	for mut in "3 * FINAL_LOCAL_S + STEP_GAPS_S ))|3 * FINAL_LOCAL_S ))" \
+		"REVIEW_NEED=\$(( 2700 + 30 + FINAL_S ))|REVIEW_NEED=\$(( 2700 + 30 ))"; do
+		python3 -I -c 'import sys
+old, new = sys.argv[3].split("|")
+s = open(sys.argv[1]).read()
+assert s.count(old) == 1, "the needle is not in the workflow once"
+open(sys.argv[2], "w").write(s.replace(old, new))' "$wf" "$tmp/e2e.yml" "$mut" || {
+			bad "the whole job: the mutation ${mut%%|*} did not apply"
+			continue
+		}
+		e2e "$tmp/e2e.yml" "$e2e_prep"
+		if [ "$e2e_end" != none ] && [ "$e2e_end" -gt "$e2e_limit" ]; then
+			pass "the whole job with '${mut%%|*}' cut to '${mut#*|}': it ends at $e2e_end s, past its $e2e_limit s (refused)"
+		else
+			bad "the whole job with '${mut%%|*}' cut to '${mut#*|}': it ends at $e2e_end s of its $e2e_limit s (not refused)"
+		fi
+	done
+fi
 
 # A fetch step that never ran: the prompt still says so.
 chmod -R u+w "$tmp/run"

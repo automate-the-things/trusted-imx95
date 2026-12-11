@@ -233,20 +233,35 @@ mkdir -p "$stub"
 # shellcheck disable=SC2016 # the stub's own variables expand when it runs
 cat >"$stub/curl" <<'EOF'
 #!/usr/bin/env bash
-# Answers from $STUB_DIR: the last argument is the URL; -o <file> writes it.
-out= url=
+# Answers from $STUB_DIR as real curl does: the last argument is the URL; -o <file> writes the body, -D <file>
+# the status line, --write-out/-w prints the status for %{http_code}. A URL with no answer is a 404: with -f
+# (or -sSf...) it exits 22, as curl does; without -f it is a 404 reply, exit 0, which the caller reads.
+out= url= hdr= wo= fail=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-o) out=$2; shift 2 ;;
+	-D) hdr=$2; shift 2 ;;
+	-w | --write-out) wo=$2; shift 2 ;;
 	-H) shift 2 ;;
 	--config) if [ "$2" = - ]; then cat >"$STUB_DIR/.config"; fi; shift 2 ;;
+	--*) shift ;;
+	-*f*) fail=1; shift ;;
 	-*) shift ;;
 	*) url=$1; shift ;;
 	esac
 done
 key=$(printf '%s' "$url" | tr -c 'A-Za-z0-9.\n' '_')
-[ -f "$STUB_DIR/$key" ] || { echo "stub curl: no answer for $url" >&2; exit 22; }
-if [ -n "$out" ]; then cp "$STUB_DIR/$key" "$out"; else cat "$STUB_DIR/$key"; fi
+code=200
+[ -f "$STUB_DIR/$key" ] || code=404
+if [ "$code" = 404 ] && [ -n "$fail" ]; then
+	echo "stub curl: no answer for $url" >&2
+	exit 22
+fi
+[ -z "$hdr" ] || printf 'HTTP/1.1 %s\r\n\r\n' "$code" >"$hdr"
+src="$STUB_DIR/$key"
+if [ "$code" = 404 ]; then src="$STUB_DIR/.notfound" && printf '{"message":"Not Found"}' >"$src"; fi
+if [ -n "$out" ]; then cp "$src" "$out"; else cat "$src"; fi
+[ -z "$wo" ] || printf '%s' "${wo//%\{http_code\}/$code}"
 EOF
 chmod +x "$stub/curl"
 export STUB_DIR="$TMP_ROOT/answers"
@@ -427,7 +442,7 @@ check "check-script-tests: a failing test fails the count" 1 "test/mini_test.sh 
 # and docs-check targets run. Its one test counts its runs.
 mk2="$TMP_ROOT/mk2"
 mkdir -p "$mk2/scripts" "$mk2/test" "$mk2/docs"
-for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py; do
+for s in tool-pins.sh check-script-tests.sh check-tracked-cst.sh docs-check.py check-doc-links.py doc-hygiene-check.py references-check.py; do
 	cp "$ROOT/scripts/$s" "$mk2/scripts/"
 done
 cp "$ROOT/Makefile" "$mk2/"
@@ -440,6 +455,9 @@ EOF
 printf '# Readme\n\nSee [the roadmap](ROADMAP.md#roadmap) and [a doc](docs/a.md).\n' >"$mk2/README.md"
 printf '# Roadmap\n\nRM00284 §3.2.6.3; an example host at 192.0.2.10.\n' >"$mk2/ROADMAP.md"
 printf '# A\n\n## Part one\n\nBack to [the readme](../README.md) and [part one](#part-one).\n' >"$mk2/docs/a.md"
+# docs-check runs references-check first: the ROADMAP's RM00284 needs an index row.
+mkdir -p "$mk2/docs/references"
+printf '# References\n\n| Document |\n|---|\n| NXP RM00284, Rev. 4.5 |\n' >"$mk2/docs/references/README.md"
 git -C "$mk2" init -q && git -C "$mk2" add -A
 export COUNT_FILE="$TMP_ROOT/count"
 : >"$COUNT_FILE"
@@ -452,7 +470,7 @@ check "make coverage: a failing test fails it" nonzero "FAIL test/count_test.sh"
 expect "make coverage: a failing suite also runs once" test "$(grep -c . "$COUNT_FILE")" = 1
 
 run make --no-print-directory -C "$mk2" docs-check
-check "make docs-check: links, anchors, a § section and an RFC 5737 address pass" 0 "docs-check: OK (3 Markdown files"
+check "make docs-check: links, anchors, a § section and an RFC 5737 address pass" 0 "references-check: PASS" "docs-check: OK (4 Markdown files"
 printf 'A [broken link](docs/none.md).\n' >>"$mk2/README.md"
 run make --no-print-directory -C "$mk2" docs-check
 check "make docs-check: a broken relative link fails it" nonzero "README.md:4: link target does not exist"
@@ -520,7 +538,7 @@ check "docs-check: this repository's docs/, ROADMAP.md and README.md pass" 0 "do
 expect "make lint runs docs-check (so ci.yml's make lint enforces it)" \
 	grep -qE '^lint:.* docs-check( |$)' "$ROOT/Makefile"
 
-# --- ci.yml: marking a draft ready starts the Gate (handbook v1.35.3, DS-8551)
+# --- ci.yml: marking a draft ready starts the Gate (handbook v1.35.3)
 run python3 - "$ROOT/.github/workflows/ci.yml" <<'EOF'
 import re, sys
 lines = open(sys.argv[1]).read().split("\n")
@@ -539,13 +557,13 @@ check "ci.yml: the pull_request types include ready_for_review beside the others
 
 # --- ci.yml: every event runs the tree secret scan ---------------------------
 #
-# The tree secret scan runs in the lint job's `make gosec` step or in the
-# image job's `make security` step. This evaluates their `if:` conditions
-# (and their jobs') for each tier and for a docs-only change, so a condition
-# that leaves an event with neither fails here.
+# The CST guard and the tree and history secret scans run in the history-scan
+# job's `make security` step. This evaluates its `if:` conditions (and its
+# job's) for the run and proven verdicts and for a docs-only change, so a
+# condition that leaves an event without one of them fails here.
 sel="$TMP_ROOT/scan-selection.py"
 cat >"$sel" <<'EOF'
-import re, sys
+import json, re, sys
 lines = open(sys.argv[1]).read().splitlines()
 
 def cond(found, what):
@@ -571,43 +589,86 @@ def job_if(job):
                     return m.split("if:", 1)[1].strip()
     return cond(None, "job " + job)
 
+def contains(hay, needle):
+    if isinstance(hay, list):
+        return any(str(h).lower() == str(needle).lower() for h in hay)
+    return str(needle).lower() in str(hay).lower()
+
 def ev(expr, ctx):
+    # A trailing YAML comment follows the closing braces: drop it.
+    expr = expr.strip()
+    if expr.startswith("${{") and "}}" in expr:
+        expr = expr[:expr.rindex("}}") + 2]
     e = expr[3:-2] if expr.startswith("${{") and expr.endswith("}}") else sys.exit("scan-selection: not an expression: " + expr)
     e = e.replace("!cancelled()", "True").replace("!=", " NE ").replace("!", " not ").replace(" NE ", " != ")
     e = e.replace("&&", " and ").replace("||", " or ")
     e = re.sub(r"\b(?:env|needs|github)\.[A-Za-z_.]+", lambda m: repr(ctx.get(m.group(0), "")), e)
-    return bool(eval(e, {"__builtins__": {}}, {}))
+    return bool(eval(e, {"__builtins__": {}}, {"contains": contains, "fromJSON": json.loads}))
 
-gosec = (job_if("lint"), step_if("make gosec (PR tier)"))
-security = (job_if("image"), step_if("make security"))
+def job_step(job, name):
+    head = "  %s:" % job
+    start = lines.index(head) if head in lines else cond(None, "job " + job)
+    for i in range(start + 1, len(lines)):
+        if re.match(r"  \S", lines[i]):
+            break
+        if lines[i].strip() == "- name: " + name:
+            ifs, run = [], ""
+            for m in lines[i + 1:i + 4]:
+                s = m.strip()
+                if s.startswith("- "):
+                    break
+                if s.startswith("if: ${{"):
+                    ifs.append(s.split("if:", 1)[1].strip())
+                if s.startswith("run:"):
+                    run = s
+            return ifs, run
+    return cond(None, "step %s in job %s" % (name, job))
+
+# LOCAL (2026-12-10, #178): the lint job's `make gosec` step left; the
+# history-scan job's `make security` step runs the CST guard, the tree secret
+# scan and the history scan on every event the step ran on, and on `proven`.
+job = job_if("history-scan")
+ifs, run = job_step("history-scan", "make security")
+targets = run.rsplit(" make ", 1)[1].strip("\"'").split() if " make " in run else []
+has = lambda *t: any(x in targets for x in ("security",) + t)
+checks = (("the CST guard", has("check-tracked-cst")),
+          ("the tree secret scan", has("secret-scan-tree")),
+          ("the history secret scan", has("secret-scan-history")))
 bad = 0
-for docs in ("true", "false"):
-    for full in ("true", ""):
-        ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "env.CI_FULL_TIER": full,
-               "needs.preflight.outputs.verdict": "run", "needs.preflight.outputs.docs_only": docs}
-        ran = all(ev(c, ctx) for c in gosec) or all(ev(c, ctx) for c in security)
-        tier = "full" if full else "PR"
-        if ran:
-            print("scan-selection: ok   %s tier, docs_only=%s: the tree secret scan runs" % (tier, docs))
-        else:
-            print("scan-selection: FAIL %s tier, docs_only=%s: no tree secret scan" % (tier, docs))
-            bad = 1
+for verdict in ("run", "proven"):
+    for docs in ("true", "false"):
+        # v1.85.0: history-scan waits for the toolchain job, which skips on a
+        # registry hit (the status terms in its if:).
+        ctx = {"env.TOOLCHAIN_IMAGE": "toolchain", "needs.preflight.outputs.verdict": verdict,
+               "needs.preflight.result": "success", "needs.toolchain.result": "skipped",
+               "needs.preflight.outputs.docs_only": docs, "needs.preflight.outputs.mq_skip": ""}
+        ran = ev(job, ctx) and all(ev(c, ctx) for c in ifs)
+        for what, ok in checks:
+            if ran and ok:
+                print("scan-selection: ok   verdict=%s, docs_only=%s: %s runs" % (verdict, docs, what))
+            else:
+                print("scan-selection: FAIL verdict=%s, docs_only=%s: no %s" % (verdict, docs, what))
+                bad = 1
 sys.exit(bad)
 EOF
 run python3 "$sel" "$ROOT/.github/workflows/ci.yml"
-check "ci.yml: the tree secret scan runs on every tier, a docs-only PR included" 0 \
-	"PR tier, docs_only=true: the tree secret scan runs" "full tier, docs_only=true: the tree secret scan runs"
-# The condition before this fix, which skipped a docs-only PR, is caught.
-# v1.54: the gosec step has no tier test (every PR is the full tier), so the
-# old condition is the template's: a step that skips on a docs-only PR.
-gstep=$'      - name: make gosec (PR tier)\n        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != \'\' }}'
-old_gstep=${gstep/"!= '' }}"/"!= '' && needs.preflight.outputs.docs_only != 'true' }}"}
+check "ci.yml: the CST guard and both secret scans run on run and proven, a docs-only PR included" 0 \
+	"verdict=run, docs_only=true: the CST guard runs" "verdict=run, docs_only=true: the tree secret scan runs" \
+	"verdict=proven, docs_only=true: the CST guard runs" "verdict=proven, docs_only=false: the history secret scan runs"
+# A history-scan condition that skips a docs-only PR fails the selection.
+hif="(needs.preflight.outputs.verdict == 'run' || needs.preflight.outputs.verdict == 'proven') && "
 yml=$(<"$ROOT/.github/workflows/ci.yml")
-yml=${yml//"$gstep"/"$old_gstep"}
-printf '%s\n' "$yml" >"$TMP_ROOT/ci-old.yml"
+printf '%s\n' "${yml//"$hif"/"$hif needs.preflight.outputs.docs_only != 'true' && "}" >"$TMP_ROOT/ci-old.yml"
 run python3 "$sel" "$TMP_ROOT/ci-old.yml"
-check "ci.yml: a gosec condition that skips docs-only PRs fails the selection" 1 \
-	"FAIL PR tier, docs_only=true: no tree secret scan"
+check "ci.yml: a history-scan condition that skips docs-only PRs fails the selection" 1 \
+	"FAIL verdict=run, docs_only=true: no the CST guard"
+# A step that drops the CST guard fails the selection.
+hrun="\"\$TOOLCHAIN_IMAGE\" make security"
+hnocst="\"\$TOOLCHAIN_IMAGE\" make secret-scan-tree secret-scan-history"
+printf '%s\n' "${yml//"$hrun"/"$hnocst"}" >"$TMP_ROOT/ci-nocst.yml"
+run python3 "$sel" "$TMP_ROOT/ci-nocst.yml"
+check "ci.yml: a history-scan step without the CST guard fails the selection" 1 \
+	"FAIL verdict=run, docs_only=false: no the CST guard"
 
 # --- make docker-run: CST_PATH outside the checkout ---------------------------
 #
@@ -779,10 +840,14 @@ mkdir -p "$TMP_ROOT/tcsrc/sub"
 echo x >"$TMP_ROOT/tcsrc/sub/file"
 run env -u GITHUB_EVENT_NAME PATH="$bbtar:$tstub:$PATH" IN_IMAGE_NETWORK=bridge CI_CACHE=off IN_IMAGE_CPUS=1 IN_IMAGE_MEMORY=1g \
 	GOPRIVATE=example.invalid GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://u:fake@example.invalid/.insteadOf GIT_CONFIG_VALUE_0=https://example.invalid/ \
+	TRIVY_DB_REPOSITORY=mirror.example.invalid/trivy-db TRIVY_JAVA_DB_REPOSITORY=mirror.example.invalid/trivy-java-db TRIVY_INSECURE=true \
 	GITHUB_TOKEN=fake EXAMPLE_TOKEN=fake "$ROOT/scripts/in-toolchain-image.sh" img:test true
 cd "$here" || exit 1
 check "in-toolchain-image: a bridge run with the forge credentials set succeeds" 0
 expect "in-toolchain-image: a bridge run passes GOPRIVATE in" grep -qxF GOPRIVATE "$TC_LOG"
+for v in TRIVY_DB_REPOSITORY TRIVY_JAVA_DB_REPOSITORY TRIVY_INSECURE; do
+	expect "in-toolchain-image: a bridge run passes $v in (template v6)" grep -qxF "$v" "$TC_LOG"
+done
 if grep -qE 'GIT_CONFIG|TOKEN|fake' "$TC_LOG"; then fail "in-toolchain-image: no GIT_CONFIG_* or token variable reaches the container" "$(grep -E 'GIT_CONFIG|TOKEN|fake' "$TC_LOG")"; else pass "in-toolchain-image: no GIT_CONFIG_* or token variable reaches the container"; fi
 expect "in-toolchain-image: with a BusyBox-style tar, every entry in the tree's stream is owned by uid:gid 10001 and names no user" \
 	python3 -c '
@@ -868,6 +933,9 @@ check "ci.yml: an env-file loop that copies GIT_CONFIG_* fails the check" 1 "a l
 #   IMG_RACE_PUSH   on every call, each daemon tag is moved to $IMG_EVIL
 #   IMG_REG_OVERWRITE  after a buildx push, the registry's tag names $DOLD
 #   IMG_NOBUILDX    the runner has no buildx plugin
+# and the ways a docker build can end:
+#   IMG_BUILD_FAIL  a build prints an error and exits 1, writing no --iidfile
+#   IMG_BUILD_NOID  a build exits 0 but writes no --iidfile
 mkdir -p "$TMP_ROOT/imgbin"
 cat >"$TMP_ROOT/imgbin/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -893,6 +961,7 @@ case "$1 ${2:-}" in
 	*) echo '[]' ;;
 	esac ;;
 "image rm") rm -f "$s/$(key "$3")" "$s/$(key "$3").digests" ;;
+"image history") ;; # scripts/image-proxy-leak-check.sh after each build: a clean history
 "pull -q")
 	[ -d "$r" ] || exit 1
 	ref=$3
@@ -922,6 +991,7 @@ case "$1 ${2:-}" in
 	echo "$id" >"$r/$(key "$d")"
 	echo "${ref%:*}@$d" >"$s/$(key "$ref").digests" ;;
 "build "*)
+	[ -z "${IMG_BUILD_FAIL:-}" ] || { echo "stub docker: the build failed" >&2; exit 1; }
 	iid= tag= target=
 	shift
 	while [ $# -gt 0 ]; do
@@ -935,7 +1005,7 @@ case "$1 ${2:-}" in
 	id=sha256:$(h "$target")
 	echo "$id" >"$s/$(key "$id")"
 	if [ -n "$tag" ]; then echo "$id" >"$s/$(key "$tag")"; rm -f "$s/$(key "$tag").digests"; fi
-	if [ -n "$iid" ]; then printf '%s' "$id" >"$iid"; fi ;;
+	if [ -n "$iid" ] && [ -z "${IMG_BUILD_NOID:-}" ]; then printf '%s' "$id" >"$iid"; fi ;;
 "buildx "*)
 	[ -z "${IMG_NOBUILDX:-}" ] || { echo "docker: unknown command: docker buildx" >&2; exit 1; }
 	case $2 in
@@ -1199,6 +1269,37 @@ sw_seed
 run mk pull_request -s sw-ref SW_IMAGE="$stag"
 check "make sw-ref: a pull request prints the tag" 0 "$stag"
 
+# A trusted build that fails, or that records no image ID, fails its target
+# before scripts/image-proxy-leak-check.sh runs: no image history call reaches
+# the stub. A build that succeeds runs the check once, on the recorded ID.
+it_built=sha256:$(printf '%s' integration | sha256sum | cut -c1-64)
+noleak() { ! grep -q '^image history' "$IMG_LOG"; }
+leak_once() { [ "$(grep -c "^image history .* $1\$" "$IMG_LOG")" = 1 ]; }
+build_end_cases() { # <target> <ID file> <built ID> <verified toolchain ID> [make args...]
+	local tgt=$1 idf=$2 built=$3 tcv=$4
+	shift 4
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv run mk push "$tgt" "$@"
+	check "make $tgt: a trusted build succeeds" 0
+	expect "make $tgt: a trusted build runs the leak check once, on the recorded ID" leak_once "$built"
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv IMG_BUILD_FAIL=1 run mk push "$tgt" "$@"
+	check "make $tgt: a failed trusted build fails the target" nonzero "the build failed"
+	expect "make $tgt: a failed trusted build never reaches the leak check" noleak
+	sw_seed
+	echo "$IMG_GOOD" >"$IMG_STATE/$(skey "$IMG_GOOD")"
+	TOOLCHAIN_VERIFIED_ID=$tcv IMG_BUILD_NOID=1 run mk push "$tgt" "$@"
+	check "make $tgt: a trusted build that records no ID fails, naming the ID file" nonzero "$idf holds no image ID"
+	expect "make $tgt: a trusted build that records no ID never reaches the leak check" noleak
+}
+# docker-build-toolchain with no verified pull rebuilds; docker-build's
+# toolchain step takes the verified pull, so only the integration image builds.
+build_end_cases docker-build-toolchain "$rt/toolchain-image.id" "$tc_built" ""
+build_end_cases docker-build "$rt/it-image.id" "$it_built" "$IMG_GOOD"
+build_end_cases docker-build-sw "$swid" "$sw_built" "" SW_IMAGE="$stag"
+
 # A trusted job end to end, as ci.yml runs it: the pull, the build, the
 # exported reference; then a pull request's job moves both tags, and every
 # container the job starts (the cache trim, each stage, the integration
@@ -1328,17 +1429,18 @@ n_ref=$(grep -c 'ref=$(make -s toolchain-ref)' <<<"$ci" || true)
 n_tag=$(grep -c 'TOOLCHAIN_IMAGE=$(make -s toolchain-image)' <<<"$ci" || true)
 # shellcheck disable=SC2016
 n_it=$(grep -cE 'make (integration-test|"\$SOAK_TARGET") .*IT_IMAGE_ID="\$IT_LEASE_ID"' <<<"$ci" || true)
-# The integration, image and soak lease blocks resolve the image through
-# `make -s it-ref`, never the $IT_IMAGE tag directly (Codex P1, security): on
-# a trusted run the tag names whatever the daemon holds under it.
+# The integration and soak lease blocks resolve the image through `make -s
+# it-ref`, never the $IT_IMAGE tag directly (Codex P1, security): on a
+# trusted run the tag names whatever the daemon holds under it. ci-template
+# v1.85.0: the image job no longer builds or leases the integration image.
 # shellcheck disable=SC2016
 n_itref=$(grep -c 'ref=$(make -s it-ref IT_IMAGE="$IT_IMAGE" 2>/dev/null) || return 1' <<<"$ci" || true)
 # shellcheck disable=SC2016
 n_ittag=$(grep -cE "docker image inspect -f '\{\{\.Id\}\}' \"\\\$IT_IMAGE\"" <<<"$ci" || true)
-if [ "$n_itref" = 3 ] && [ "$n_ittag" = 0 ]; then
-	pass "ci.yml: the three lease blocks resolve the integration image through make it-ref, never the tag"
+if [ "$n_itref" = 2 ] && [ "$n_ittag" = 0 ]; then
+	pass "ci.yml: the two lease blocks resolve the integration image through make it-ref, never the tag"
 else
-	fail "ci.yml: the three lease blocks resolve the integration image through make it-ref, never the tag" "it-ref $n_itref, tag inspect $n_ittag"
+	fail "ci.yml: the two lease blocks resolve the integration image through make it-ref, never the tag" "it-ref $n_itref, tag inspect $n_ittag"
 fi
 
 # The image job's checkout is the full history while it runs make security,
@@ -1467,15 +1569,55 @@ fi
 # request only when labelled ci:full, never a docs-only one, and CI Gate reads
 # it as `full`. The dispatch term admits main alone (#159: no ci/deps-bump).
 # v1.76: and a pull request only when its diff touches INTEGRATION_PATTERN.
+# v1.84.0: and not on a pull request under the merge queue whose diff misses
+# CODE_PATTERN (code_paths is false only there; merge_group, push and
+# schedule keep it true, so Integration still runs on every full-tier event).
+# v1.85.0: after the tier terms, the status terms that keep it running when
+# integration-image's toolchain need skips on a registry hit.
 it_if=$(awk '/^  integration:$/ { j = 1; next } j && /^    if:/ { sub(/^    if: /, ""); print; exit }' <<<"$ci")
 # shellcheck disable=SC2016 # the expression is ci.yml's literal text
-want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
+want_if='${{ (github.event_name != '"'workflow_dispatch'"' || github.ref == '"'refs/heads/main'"') && (github.event_name != '"'pull_request'"' || contains(github.event.pull_request.labels.*.name, '"'ci:full'"')) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == '"'run'"' && !cancelled() && needs.preflight.result == '"'success'"' && needs.integration-image.result == '"'success'"' && needs.preflight.outputs.docs_only != '"'true'"' && needs.preflight.outputs.code_paths != '"'false'"' && needs.preflight.outputs.integration_paths != '"'false'"' }}'
 # shellcheck disable=SC2016
 if [ "$it_if" = "$want_if" ] && grep -qF '          check integration "${{ needs.integration.result }}" full' <<<"$ci"; then
 	pass "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full"
 else
 	fail "ci.yml: integration runs on the full tier (a pull request only with ci:full), checked as full" "if: $it_if"
 fi
+# Issue #701: INTEGRATION_PATTERN names the paths the integration job builds
+# or runs; a docs or unit-test change alone does not start it on a ci:full PR.
+it_pat=
+while IFS= read -r line; do
+	case $line in "  INTEGRATION_PATTERN: '"*"'")
+		it_pat=${line#"  INTEGRATION_PATTERN: '"}
+		it_pat=${it_pat%"'"}
+		break
+		;;
+	esac
+done <<<"$ci"
+if [ -n "$it_pat" ] && [ "$it_pat" != . ]; then
+	pass "ci.yml: INTEGRATION_PATTERN is narrowed from every file"
+else
+	fail "ci.yml: INTEGRATION_PATTERN is narrowed from every file" "pattern: $it_pat"
+fi
+for f in docs/foo.md README.md docs/plans/x.md test/sm_pd_map_test.sh; do
+	if grep -qE -- "$it_pat" <<<"$f"; then
+		fail "ci.yml: INTEGRATION_PATTERN skips $f" "pattern: $it_pat"
+	else
+		pass "ci.yml: INTEGRATION_PATTERN skips $f"
+	fi
+done
+for f in test/integration/make_targets_test.sh .github/workflows/ci.yml Makefile .dockerignore test/lib.sh \
+	test/fixtures/ftpm-capture/ek-differs/device.txt test/device_lifecycle/control_plane.py \
+	scripts/device-lifecycle/collect-evidence.sh scripts/hsm-self-defence-check.py \
+	build/docker/devcontainer/Dockerfile platform-image/manifest.lock secure-world/bsp.lock \
+	system-manager/sm.lock hsm-self-defence/a55/detector_main.c secure-key-handling/ele-lib.lock \
+	boot-container/inputs.lock; do
+	if [ -e "$ROOT/$f" ] && grep -qE -- "$it_pat" <<<"$f"; then
+		pass "ci.yml: INTEGRATION_PATTERN matches $f"
+	else
+		fail "ci.yml: INTEGRATION_PATTERN matches $f" "pattern: $it_pat"
+	fi
+done
 
 # --- reap-stale-ci-stacks.sh v6: the dangling images a rebuild leaves --------
 # (Codex reliability P1: each trusted rebuild moves the content tag to a new
@@ -1494,7 +1636,15 @@ case "$1 ${2:-}" in
 		img=${!#}
 		img=${img#ancestor=}
 		while read -r cid on; do [ "$on" != "$img" ] || echo "$cid"; done <"$RP/containers" ;;
+	# v9: one container outside compose, STUB_CONTAINER, when it is set.
+	*" --filter name=^"*) [ -z "${STUB_CONTAINER:-}" ] || echo "$STUB_CONTAINER ${REAP_PREFIX}bound" ;;
 	esac ;;
+"inspect "*)
+	# v9: STUB_CONTAINER exited at STUB_FINISHED; under STUB_HANG its inspect
+	# blocks, as behind a long `docker cp` on a host under I/O pressure.
+	[ "${!#}" = "${STUB_CONTAINER:-}" ] || exit 1
+	[ -z "${STUB_HANG:-}" ] || exec sleep 30
+	echo "exited ${STUB_FINISHED:?} ${STUB_FINISHED:?}" ;;
 "images "*)
 	case " $* " in
 	*" --filter dangling=true "*)
@@ -1525,7 +1675,7 @@ case "$1 ${2:-}" in
 	ref=${*: -1}
 	while read -r id created _ tag; do
 		if [ "$ref" = "$id" ] || [ "$ref" = "$tag" ]; then
-			case $3 in -f) case $4 in *Id*) echo "$id $created" ;; *LastTagTime*) echo "0001-01-01 00:00:00 +0000 UTC" ;; *) echo "$created" ;; esac ;; esac
+			case $3 in -f) case $4 in *Id*) echo "$id $created" ;; *LastTagTime*) case ${STUB_TAGTIME:-} in hang) exec sleep 30 ;; empty) ;; *) echo "0001-01-01 00:00:00 +0000 UTC" ;; esac ;; *) echo "$created" ;; esac ;; esac
 			exit 0
 		fi
 	done <"$RP/images"
@@ -1538,6 +1688,7 @@ case "$1 ${2:-}" in
 	grep -v "^$id " "$RP/images" >"$RP/images.new"
 	mv "$RP/images.new" "$RP/images"
 	echo "$id" >>"$RP/removed" ;;
+"image history") ;; # scripts/image-proxy-leak-check.sh after each build: a clean history
 "create --pull") echo lock-id ;;
 "rm "*) ;;
 *) echo "stub docker: unexpected $*" >&2; exit 3 ;;
@@ -1640,12 +1791,109 @@ expect "reap-stale-ci-stacks: the current secure-world tag's image is kept, howe
 expect "reap-stale-ci-stacks: a secure-world tag a container uses is kept" grep -q "^$(rid sw-used-tag) " "$RP/images"
 expect "reap-stale-ci-stacks: a secure-world tag made within the image age is kept" grep -q "^$(rid sw-fresh-tag) " "$RP/images"
 
+# --- reap-stale-ci-stacks.sh v9 (template reaper v6, ci-template v1.83.1): a
+# bounded reaper. A `docker inspect` that waits on a container's lock blocked
+# the reaper step past its 15-minute timeout and failed CI Gate (go-xkms runs
+# 48243503866, 48242085749, 48270619089). Stub docker: one stale container
+# outside compose, whose inspect blocks for 30 s under STUB_HANG.
+: >"$RP/images" && : >"$RP/containers" && : >"$RP/removed" && : >"$RP/log"
+echo "$(rid bound-dangling) $old ${REAP_PREFIX}it -" >"$RP/images"
+t0=$SECONDS
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" STUB_HANG=1 REAP_CMD_TIMEOUT=1 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+secs=$((SECONDS - t0))
+check "reap-stale-ci-stacks: an inspect that does not answer within REAP_CMD_TIMEOUT keeps the container, with a warning, and exits 0" 0 \
+	"warn  container c-bound kept (inspect failed or did not answer within 1s)"
+if grep -q "^rm -v c-bound" "$RP/log"; then
+	fail "reap-stale-ci-stacks: the container it could not inspect is never asked to go" "$(cat "$RP/log")"
+else
+	pass "reap-stale-ci-stacks: the container it could not inspect is never asked to go"
+fi
+expect "reap-stale-ci-stacks: the reaper ends in ${secs}s, not after the 30 s inspect" test "$secs" -lt 20
+: >"$RP/log"
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" REAP_CMD_TIMEOUT=1 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: with its inspect answering, the same container is reaped (it was eligible)" 0 "reap  container ${REAP_PREFIX}bound"
+expect "reap-stale-ci-stacks: the answered container is removed" grep -qx "rm -v c-bound" "$RP/log"
+
+echo "$(rid bound-dangling) $old ${REAP_PREFIX}it -" >"$RP/images"
+: >"$RP/removed" && : >"$RP/log"
+run env PATH="$TMP_ROOT/reapbin:$PATH" STUB_CONTAINER=c-bound STUB_FINISHED="$old" REAP_BUDGET=0 \
+	"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: REAP_BUDGET=0 starts nothing, warns and exits 0" 0 \
+	"::warning::reaper: the 0s budget is spent; what is left goes on the next job's reap" \
+	"keep  every ${REAP_PREFIX}it" "(the image lock was not free within"
+expect "reap-stale-ci-stacks: a spent budget warns once" test "$(printf '%s\n' "$OUT" | grep -c 'budget is spent')" = 1
+if [ -s "$RP/removed" ] || grep -qE '^(rm |create |image rm )' "$RP/log"; then
+	fail "reap-stale-ci-stacks: a spent budget removes nothing and takes no image lock" "$(cat "$RP/log")"
+else
+	pass "reap-stale-ci-stacks: a spent budget removes nothing and takes no image lock"
+fi
+
+run env REAP_CMD_TIMEOUT=0 "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: REAP_CMD_TIMEOUT=0 is refused (exit 2)" 2 "REAP_CMD_TIMEOUT must be a positive number: 0"
+run env REAP_CMD_TIMEOUT=1s "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: a REAP_CMD_TIMEOUT that is not a number is refused (exit 2)" 2 "REAP_CMD_TIMEOUT must be a positive number: 1s"
+run env REAP_BUDGET=abc "$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+check "reap-stale-ci-stacks: a REAP_BUDGET that is not a number is refused (exit 2)" 2 "REAP_BUDGET must be a number: abc"
+
+# An image's LastTagTime inspect that times out or prints nothing keeps the
+# image: an empty time made date -d give today's midnight, which passed the
+# age check. REAP_IMAGE_MIN_AGE=0 makes that pass at any hour of the day.
+tagtime_run() { # tagtime_run [env...]: the reaper on one old, unused tagged image
+	echo "$(rid tagtime) $old ${REAP_PREFIX}it ${REAP_PREFIX}it:tagtime" >"$RP/images"
+	: >"$RP/containers" && : >"$RP/removed" && : >"$RP/log"
+	run env PATH="$TMP_ROOT/reapbin:$PATH" REAP_IMAGE_MIN_AGE=0 REAP_CMD_TIMEOUT=1 "$@" \
+		"$ROOT/scripts/reap-stale-ci-stacks.sh" "$REAP_PREFIX"
+}
+tagtime_run
+check "reap-stale-ci-stacks: an old unused tagged image whose tag time reads is reaped (it is eligible)" 0 "reap  image ${REAP_PREFIX}it:tagtime"
+tagtime_run STUB_TAGTIME=hang
+check "reap-stale-ci-stacks: a LastTagTime inspect that times out keeps the image" 0 \
+	"keep  image ${REAP_PREFIX}it:tagtime (image inspect gave no tag time or did not answer within 1s)"
+expect "reap-stale-ci-stacks: the image whose tag-time inspect timed out is not removed" grep -q "^$(rid tagtime) " "$RP/images"
+tagtime_run STUB_TAGTIME=empty
+check "reap-stale-ci-stacks: a LastTagTime inspect that prints nothing keeps the image" 0 \
+	"keep  image ${REAP_PREFIX}it:tagtime (image inspect gave no tag time or did not answer within 1s)"
+expect "reap-stale-ci-stacks: the image whose tag-time inspect printed nothing is not removed" grep -q "^$(rid tagtime) " "$RP/images"
+
+# --- the toolchain image requires the cpio listing -----------------------------
+# (plan 204 slice 10: test/platform_image_ram_bundle_test.sh lists the RAM
+# bundle's initramfs with BusyBox's cpio and fails, not skips, without it where
+# REQUIRE_CPIO=1.)
+toolchain_requires_cpio() {
+	python3 -I -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"^ENV REQUIRE_CPIO=1$", m.group(1), re.M) else 1)' \
+		"$1"
+}
+expect "Dockerfile: the toolchain stage sets REQUIRE_CPIO=1" \
+	toolchain_requires_cpio "$ROOT/build/docker/devcontainer/Dockerfile"
+mkdir -p "$TMP_ROOT/cpio-gate"
+python3 -I -c 'import sys; open(sys.argv[2], "w").write("".join(l for l in open(sys.argv[1]) if l.rstrip("\n") != "ENV REQUIRE_CPIO=1"))' \
+	"$ROOT/build/docker/devcontainer/Dockerfile" "$TMP_ROOT/cpio-gate/Dockerfile"
+toolchain_requires_cpio "$TMP_ROOT/cpio-gate/Dockerfile"
+expect "Dockerfile: the REQUIRE_CPIO check fails a toolchain stage without it (exit 1)" test "$?" -eq 1
+
 # --- the toolchain image carries ssh-keygen ------------------------------------
 # (Codex P1: git's SSH signature checks below run ssh-keygen -Y; Alpine's
 # git package does not supply it.)
 expect "Dockerfile: the toolchain stage installs openssh-keygen" \
 	python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"apk add [^\n]*\bopenssh-keygen\b", m.group(1)) else 1)' \
 	"$ROOT/build/docker/devcontainer/Dockerfile"
+
+# --- the toolchain image carries dtc ----------------------------------------------
+# (plan 26 slice 13: a gate compiles the case-switch device-tree overlay.)
+expect "Dockerfile: the toolchain stage installs dtc" \
+	python3 -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"apk add [^\n]*(?<![\w-])dtc(?![\w-])", m.group(1)) else 1)' \
+	"$ROOT/build/docker/devcontainer/Dockerfile"
+# The image requires the compile: REQUIRE_DTC=1 turns the case-switch test's skip
+# into a failure. The negative runs the same regex on a copy without that line.
+dtc_require_re='import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"FROM base AS toolchain\n(.*?)\n(?:FROM|\Z)", t, re.S); sys.exit(0 if m and re.search(r"^ENV REQUIRE_DTC=1$", m.group(1), re.M) else 1)'
+expect "Dockerfile: the toolchain stage sets REQUIRE_DTC=1" \
+	python3 -c "$dtc_require_re" "$ROOT/build/docker/devcontainer/Dockerfile"
+python3 -c 'import sys; t=open(sys.argv[1]).read().split("\n"); open(sys.argv[2], "w").write("\n".join(l for l in t if l != "ENV REQUIRE_DTC=1"))' \
+	"$ROOT/build/docker/devcontainer/Dockerfile" "$TMP_ROOT/Dockerfile.no-require-dtc"
+run python3 -c "$dtc_require_re" "$TMP_ROOT/Dockerfile.no-require-dtc"
+check "Dockerfile: a toolchain stage without ENV REQUIRE_DTC=1 fails the REQUIRE_DTC check" 1
 
 # --- the image carries every tool secure-world-build.sh requires ---------------
 # (Codex round 3 P1: the build test runs tar -cJf, and the image had no xz.)
@@ -2262,7 +2510,7 @@ mqgate() { # mqgate <queue commit> <pr> [server]: the job on merge_group, in the
 	: >"$TMP_ROOT/mq.log"
 	(cd "$mq" && env PATH="$mqstub:$PATH" MQ_ROUTES="$mqr" REL_LOG="$TMP_ROOT/mq.log" EVENT=merge_group \
 		REL_BASE_CODE="${relbase:-200}" REL_WAIT_SECONDS="${relwait-30}" REL_POLL_SECONDS="${relpoll-10}" \
-		SERVER="${3:-https://github.com}" HEAD_SHA="$1" BASE_SHA="$MB" REPO=o/r \
+		REL_QUEUE_MAX="${mqmax-}" SERVER="${3:-https://github.com}" HEAD_SHA="$1" BASE_SHA="$MB" REPO=o/r \
 		HEAD_REF="refs/heads/gh-readonly-queue/main/pr-$2-$MB" BASE_REF=refs/heads/main \
 		REPO_API=https://forge.example/api/v1/repos/o/r GH_API=https://api.github.example/repos/o/r \
 		JOB_TOKEN=tok-not-printed RUNNER_TEMP="$TMP_ROOT" bash "$TMP_ROOT/relgate.sh")
@@ -2480,9 +2728,24 @@ for mqk in 21 22 23 24 25; do
 done
 mg checkout -q main
 route refs "200 [$mqrefs]"
+mqmax=5
 run mqgate "$mqcur" 25
+mqmax=
 check "ci.yml releasability: merge_group fails a chain of more queued entries than it reads" 1 \
 	"FAIL more than 5 queued pull requests below ${mqcur:0:12}"
+run mqgate "$mqcur" 25
+check "ci.yml releasability: by default merge_group passes a chain of 6 queued entries" 0 \
+	"OK   merge_group: ${mqcur:0:12} is the clean merge of scanned commits"
+if [[ "$OUT" != *"queued pull requests below"* ]]; then
+	pass "ci.yml releasability: by default a chain of 6 queued entries is under the ruleset's 20"
+else
+	fail "ci.yml releasability: by default a chain of 6 queued entries is under the ruleset's 20" "$OUT"
+fi
+if grep -qF "max=\${REL_QUEUE_MAX:-20} " "$ROOT/.github/workflows/ci.yml"; then
+	pass "ci.yml releasability: the queue chain limit is the ruleset's 20 entries"
+else
+	fail "ci.yml releasability: the queue chain limit is the ruleset's 20 entries" "max is not \${REL_QUEUE_MAX:-20}"
+fi
 mqreset
 mqbadref() { (cd "$mq" && env PATH="$mqstub:$PATH" MQ_ROUTES="$mqr" REL_LOG="$TMP_ROOT/mq.log" EVENT=merge_group \
 	SERVER=https://github.com HEAD_SHA="$M11" BASE_SHA="$MB" REPO=o/r HEAD_REF=refs/heads/main BASE_REF=refs/heads/main \
@@ -2601,7 +2864,7 @@ check "ci.yml releasability: merge_group: git's own merge of a side with a NUL c
 	"FAIL #35's head ${MNH:0:12} does not merge cleanly onto ${MNB:0:12}"
 txm run mqgate "$MNQ" 35
 check "ci.yml releasability: merge_group fails a file binary in the head's scan and text in the merge: its blob is neither side's" 1 \
-	"FAIL merge_group: ${MNQ:0:12} holds paths whose blob and mode are in neither ${MNB:0:12} nor #35's head ${MNH:0:12} at that path, so no scan read them: d.dat." \
+	"FAIL merge_group: ${MNQ:0:12} holds paths whose blob and mode are in neither ${MNB:0:12} nor #35's head ${MNH:0:12} at that path, so no scan read them: d.dat (a NUL byte in the merge or a parent)." \
 	"merge the base branch into #35's branch, so its own scan reads the merged text, and queue it again"
 mg checkout -q vn0
 printf 'l1\nl2\nl3\nl4\n' >"$mq/d.dat"
@@ -2613,7 +2876,12 @@ MNQ2=$(txm sq "$MNB2" "$MNH2")
 mqone 36 "$MNB2" "$MNH2" "$MNQ2"
 txm run mqgate "$MNQ2" 36
 check "ci.yml releasability: merge_group fails a file binary in the base's scan and text in the merge: its blob is neither side's" 1 \
-	"nor #36's head ${MNH2:0:12} at that path, so no scan read them: d.dat."
+	"nor #36's head ${MNH2:0:12} at that path, so no scan read them: d.dat (a NUL byte in the merge or a parent)."
+# The line rule's NUL test (iii): the merge is NUL-free text and each of its
+# lines is a line of main's blob, but main's scan skipped that blob as binary.
+expect "ci.yml releasability: the NUL fixture's merge is NUL-free and every line of it is main's" \
+	test "$(mg cat-file -p "$MNQ2:d.dat" | tr -d '\000' | wc -c)" -eq "$(mg cat-file -s "$MNQ2:d.dat")" -a \
+	"$(mg cat-file -p "$MNQ2:d.dat" | tr -d '\000')" = "$(mg cat-file -p "$MNB2:d.dat" | tr -d '\000' | tail -n +2)"
 mg checkout -q vn0
 printf '\0\nother\n' >"$mq/d.dat"
 MNH3=$(mqcommit vn3-head "$MN0" pr37)
@@ -2641,7 +2909,7 @@ MVQ=$(sq "$MVB" "$MVH")
 mqone 41 "$MVB" "$MVH" "$MVQ"
 fx r5-rename mqgate "$MVQ" 41
 check "ci.yml releasability: merge_group fails a rename on the head merged with main's change to the old path" 1 \
-	"FAIL merge_group: ${MVQ:0:12} holds paths whose blob and mode are in neither ${MVB:0:12} nor #41's head ${MVH:0:12} at that path, so no scan read them: new.txt." \
+	"FAIL merge_group: ${MVQ:0:12} holds paths whose blob and mode are in neither ${MVB:0:12} nor #41's head ${MVH:0:12} at that path, so no scan read them: new.txt (absent from a parent)." \
 	"merge the base branch into #41's branch, so its own scan reads the merged text, and queue it again"
 expect "ci.yml releasability: the rename fixture's merge holds main's line in new.txt" \
 	test "$(mg cat-file -p "$MVQ:new.txt" | tail -n 1)" = "see host-17.corp.example"
@@ -2652,9 +2920,16 @@ mg commit -qam pr42
 MLH=$(mg rev-parse HEAD)
 MLQ=$(sq "$MB" "$MLH")
 mqone 42 "$MB" "$MLH" "$MLQ"
-fx r5-same-file mqgate "$MLQ" 42
-check "ci.yml releasability: merge_group fails a line merge of disjoint hunks of one file" 1 \
-	"FAIL merge_group: ${MLQ:0:12} holds paths whose blob and mode are in neither ${MB:0:12} nor #42's head ${MLH:0:12} at that path, so no scan read them: a.txt."
+# The line rule (2026-12-06): every line of the merged a.txt is a line of
+# main's blob or #42's, each read by that side's scan, so the merge passes.
+fx pass-line-merge mqgate "$MLQ" 42
+check "ci.yml releasability: merge_group passes a line merge of disjoint hunks of one file" 0 \
+	"::notice::merge_group: a.txt is a line merge whose every line is in a parent's scanned blob" \
+	"merge_group: every path of ${MLQ:0:12} is ${MB:0:12}'s or #42's head's, or one of 1 line merges of the two" "OK   merge_group:"
+expect "ci.yml releasability: the line-merge fixture's a.txt is in neither side" \
+	test "$(mg rev-parse "$MLQ:a.txt")" != "$(mg rev-parse "$MB:a.txt")" -a "$(mg rev-parse "$MLQ:a.txt")" != "$(mg rev-parse "$MLH:a.txt")"
+fx pass-line-merge-no-grep-z nozgrepon mqgate "$MLQ" 42
+check "ci.yml releasability: merge_group passes the line merge with a -z-refusing grep (BusyBox)" 0 "OK   merge_group:"
 # #43 copies c.txt to d.txt, changes the copy and drops c.txt; main changes
 # c.txt; the merge carries main's change into d.txt.
 mg checkout -q main
@@ -2672,7 +2947,7 @@ MCQ=$(sq "$MCB" "$MCH")
 mqone 43 "$MCB" "$MCH" "$MCQ"
 fx r5-copy-modify mqgate "$MCQ" 43
 check "ci.yml releasability: merge_group fails a copy that is changed and merged with main's change" 1 \
-	"in neither ${MCB:0:12} nor #43's head ${MCH:0:12} at that path, so no scan read them: d.txt."
+	"in neither ${MCB:0:12} nor #43's head ${MCH:0:12} at that path, so no scan read them: d.txt (absent from a parent)."
 # #44 keeps c.txt: each path is one side's, read by that side's scan.
 mg checkout -q -b vc2-head "$MC0"
 printf 'c1\nc2\nc3\nc4\nc5\nc6, on 44\n' >"$mq/d.txt"
@@ -2683,16 +2958,18 @@ mqone 44 "$MCB" "$MC2H" "$MC2Q"
 fx pass-copy-kept mqgate "$MC2Q" 44
 check "ci.yml releasability: merge_group passes a copy whose every path is one side's" 0 "OK   merge_group:"
 # #45 makes c.txt executable; main changes its text: the merge's mode is
-# #45's and its blob main's, a path in neither side.
+# #45's and its blob main's, a path in neither side. Under the line rule it
+# passes: its mode is #45's, and every line is main's (git grep reads a
+# regular file whatever its mode).
 mg checkout -q -b vx-head "$MC0"
 chmod +x "$mq/c.txt"
 mg commit -qam pr45
 MXH=$(mg rev-parse HEAD)
 MXQ=$(sq "$MCB" "$MXH")
 mqone 45 "$MCB" "$MXH" "$MXQ"
-fx r5-mode mqgate "$MXQ" 45
-check "ci.yml releasability: merge_group fails a mode change merged with main's change to the file" 1 \
-	"in neither ${MCB:0:12} nor #45's head ${MXH:0:12} at that path, so no scan read them: c.txt."
+fx pass-mode-and-text mqgate "$MXQ" 45
+check "ci.yml releasability: merge_group passes a mode change merged with main's change to the file, as a line merge" 0 \
+	"::notice::merge_group: c.txt is a line merge whose every line is in a parent's scanned blob" "OK   merge_group:"
 # #46 merged main in first: the queue commit's tree is its head's, read by
 # its own scan.
 mg checkout -q -b vj-head "$MR0"
@@ -2706,6 +2983,99 @@ fx pass-main-merged-in mqgate "$MJQ" 46
 check "ci.yml releasability: merge_group passes a pull request that merged main in" 0 \
 	"merge_group: every path of ${MJQ:0:12} is ${MB:0:12}'s or #46's head's" "OK   merge_group:"
 mg checkout -q main
+# The line rule fails closed (2026-12-06). (ii) A merge driver adds a line
+# neither side has: the job merges with the same driver, through the
+# environment, so the tree is the clean merge, and the line rule refuses it.
+# shellcheck disable=SC2016 # the driver's text, for git's shell
+drvadd='git merge-file -q %A %O %B && printf "added by the driver\n" >>%A'
+drv() {
+	GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=merge.default GIT_CONFIG_VALUE_0=drvadd \
+		GIT_CONFIG_KEY_1=merge.drvadd.driver GIT_CONFIG_VALUE_1="$drvadd" "$@"
+}
+printf 'e1\ne2\ne3\ne4\ne5\ne6\n' >"$mq/e.txt"
+ME0=$(mqcommit ve0 "$MB" 'a file both sides change')
+printf 'e1, on main\ne2\ne3\ne4\ne5\ne6\n' >"$mq/e.txt"
+mg commit -qam 'main changes line 1'
+MEB=$(mg rev-parse HEAD)
+mg checkout -q -b ve-head "$ME0"
+printf 'e1\ne2\ne3\ne4\ne5\ne6, on 48\n' >"$mq/e.txt"
+mg commit -qam pr48
+MEH=$(mg rev-parse HEAD)
+MEQ=$(drv sq "$MEB" "$MEH")
+mqone 48 "$MEB" "$MEH" "$MEQ"
+expect "ci.yml releasability: the driver fixture's merge holds the driver's line" \
+	test "$(mg cat-file -p "$MEQ:e.txt" | tail -n 1)" = "added by the driver"
+drv fx r6-driver-line mqgate "$MEQ" 48
+check "ci.yml releasability: merge_group fails a merge driver's line that is in neither side" 1 \
+	"FAIL merge_group: ${MEQ:0:12} holds paths whose blob and mode are in neither ${MEB:0:12} nor #48's head ${MEH:0:12} at that path, so no scan read them: e.txt (a line in neither parent's blob)." \
+	"merge the base branch into #48's branch, so its own scan reads the merged text, and queue it again"
+mg checkout -q main
+# Crafted trees: git's merge never makes these, so a git shim answers the
+# job's merge-tree with the crafted tree ($MQ_FAKE_TREE) and each case
+# reaches the line rule. Every other git command is git's.
+gshim=$TMP_ROOT/gshim
+mkdir -p "$gshim"
+# shellcheck disable=SC2016 # the shim's text
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = merge-tree ] && [ -n "${MQ_FAKE_TREE:-}" ]; then printf "%%s\\n" "$MQ_FAKE_TREE"; exit 0; fi\nexec %q "$@"\n' "$(command -v git)" >"$gshim/git"
+chmod +x "$gshim/git"
+mqfake() { MQ_FAKE_TREE=$(mg rev-parse "$1^{tree}") PATH="$gshim:$PATH" "${@:2}"; } # mqfake <queue commit> <cmd>...
+mqtree() { # mqtree <commit> <mode> <path> < content: <commit>'s tree, its top-level <path> the content at <mode>
+	local o t
+	o=$(mg hash-object -w --stdin) || return 1
+	t=$(mg ls-tree "$1" | awk -F '\t' -v p="$3" '$2 != p')
+	{ [ -z "$t" ] || printf '%s\n' "$t"; printf '%s blob %s\t%s\n' "$2" "$o" "$3"; } | mg mktree
+}
+mqcraft() { # mqcraft <pr> <path> <base mode> <base text> <head mode> <head text> <queue mode> <queue text>: sets CB CH CQ
+	CB=$(mg commit-tree -m base -p "$MB" "$(printf '%b' "$4" | mqtree "$MB" "$3" "$2")")
+	CH=$(mg commit-tree -m "pr$1" -p "$MB" "$(printf '%b' "$6" | mqtree "$MB" "$5" "$2")")
+	CQ=$(mg commit-tree -m queue -p "$CB" "$(printf '%b' "$8" | mqtree "$CB" "$7" "$2")")
+	mqone "$1" "$CB" "$CH" "$CQ"
+}
+# The shim itself: a crafted line merge of awkward lines passes. Bash keys
+# take each line as data: an empty line, brackets, an expansion, glob and
+# array characters, a backslash, a tab; the last line counts with or
+# without its LF.
+# shellcheck disable=SC2016 # lines that must stay text
+mqcraft 51 w.txt 100644 '\nx]y\n$(touch pwned)\n*\n@\nback\\\\slash\nend' 100644 'tab\there\n\nend\n' \
+	100644 '*\n\ntab\there\n$(touch pwned)\nx]y\n@\nback\\\\slash\nend\n'
+mqfake "$CQ" fx pass-crafted-lines mqgate "$CQ" 51
+check "ci.yml releasability: merge_group passes a line merge of empty, bracket, expansion, glob and backslash lines" 0 \
+	"::notice::merge_group: w.txt is a line merge whose every line is in a parent's scanned blob" "OK   merge_group:"
+expect "ci.yml releasability: the line rule runs no line as code" test ! -e "$mq/pwned"
+# (ii) A line in neither side, in a crafted tree.
+mqcraft 52 w.txt 100644 'a\nb\n' 100644 'a\nc\n' 100644 'a\nb\nc\nd\n'
+mqfake "$CQ" fx r6-crafted-line mqgate "$CQ" 52
+check "ci.yml releasability: merge_group fails a crafted merge holding a line in neither side" 1 \
+	"so no scan read them: w.txt (a line in neither parent's blob)."
+# A CR is part of its line: "a" is not "a<CR>".
+mqcraft 53 w.txt 100644 'a\r\nb\n' 100644 'a\r\nc\n' 100644 'a\nb\nc\n'
+mqfake "$CQ" fx r6-crafted-cr mqgate "$CQ" 53
+check "ci.yml releasability: merge_group fails a merged line that differs from a side's by its CR" 1 \
+	"so no scan read them: w.txt (a line in neither parent's blob)."
+# (iii) A NUL in the merged blob, every line otherwise a side's.
+mqcraft 54 w.txt 100644 'a\nb\n' 100644 'a\nc\n' 100644 'a\nb\0\nc\n'
+mqfake "$CQ" fx r6-crafted-nul mqgate "$CQ" 54
+check "ci.yml releasability: merge_group fails a crafted merge holding a NUL" 1 \
+	"so no scan read them: w.txt (a NUL byte in the merge or a parent)."
+# (v) A symlink in all three, its target's lines each a side's.
+mqcraft 55 l 120000 'x' 120000 'y' 120000 'x\ny'
+mqfake "$CQ" fx r6-symlink mqgate "$CQ" 55
+check "ci.yml releasability: merge_group fails a symlink in neither side, as a line merge" 1 \
+	"so no scan read them: l (not a regular file in the merge and both parents)."
+# A type change: the head's path is a symlink, the merge a regular file.
+mqcraft 56 w.txt 100644 'x\n' 120000 'y' 100644 'x\ny\n'
+mqfake "$CQ" fx r6-type-change mqgate "$CQ" 56
+check "ci.yml releasability: merge_group fails a line merge of a file and a symlink" 1 \
+	"so no scan read them: w.txt (not a regular file in the merge and both parents)."
+# (vi) A mode neither side has.
+mqcraft 57 w.txt 100644 'a\nb\n' 100644 'a\nc\n' 100755 'a\nb\nc\n'
+mqfake "$CQ" fx r6-mode mqgate "$CQ" 57
+check "ci.yml releasability: merge_group fails a line merge whose mode is neither side's" 1 \
+	"so no scan read them: w.txt (a mode neither parent has)."
+# The same merge at a side's mode passes.
+mqcraft 58 w.txt 100644 'a\nb\n' 100755 'a\nc\n' 100755 'a\nb\nc\n'
+mqfake "$CQ" fx pass-crafted-mode mqgate "$CQ" 58
+check "ci.yml releasability: merge_group passes a line merge at one side's mode" 0 "OK   merge_group:"
 # The scans' digests. A base whose releasability.yml publishes one needs
 # every scan's: one pattern digest, one script digest, the base's attributes.
 mkdir -p "$mq/.github/workflows"

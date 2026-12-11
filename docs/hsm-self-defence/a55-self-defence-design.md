@@ -1,6 +1,6 @@
 # hsm-self-defence: what the Cortex-A55 side can and cannot do (design note)
 
-Status: design note for the owner's decision (issue #26). Documentation only, and **provisional**, pending the owner, while the go-xkms and trusted-firmware `hsm-self-defence` rows, `system-manager-config` and the
+Status: design note (issue #26); the owner has accepted the recommended answer to each of its open questions (owner decision 1873, queue item 456). Documentation only, and **provisional** while the go-xkms and trusted-firmware `hsm-self-defence` rows, `system-manager-config` and the
 EdgeLock tamper-pin wiring are open. Nothing here was run on a board. No key, fuse or
 zeroisation procedure is described, and no protocol or message format is defined.
 
@@ -132,7 +132,10 @@ Every item is to be validated on the board.
 
 ## Open questions
 
-These are the owner's to answer. All provisional; none is answered here.
+These were the owner's to answer, and the owner has answered all six: the recommendation of each is
+accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as
+written), as its Answer line states. None stays open; a fact an answer rests on that is marked **unconfirmed**
+or not confirmed stays so.
 
 1. **Who consumes the A55 reset-reason record?**
    - (a) The HSM service only, as a local file.
@@ -142,6 +145,8 @@ These are the owner's to answer. All provisional; none is answered here.
    Recommendation: (c) if the M7 can read it (its read grant is **unconfirmed**), otherwise (a). The A55 copy is only a
    witness statement.
 
+   Answer: accepted (owner decision 1873, queue item 456): (c) if the M7 can read it, otherwise (a).
+
 2. **May the A55 request an LM reset itself, or only report?**
    - (a) Report only; the M7 decides.
    - (b) The A55 may request an LM reset of itself.
@@ -149,12 +154,16 @@ These are the owner's to answer. All provisional; none is answered here.
    Recommendation: (a). A request from a compromised A55 can be a denial-of-service
    lever, and a missing request proves nothing.
 
+   Answer: accepted (owner decision 1873, queue item 456): (a).
+
 3. **Is the A55 watchdog in the baseline?**
    - (a) Yes, enabled, timeout chosen on the board.
    - (b) No, rely on the SM and M7 only.
 
    Recommendation: (a); it needs the SM reaction to an A55 watchdog fault (LM reset of
    the A55) to be set explicitly.
+
+   Answer: accepted (owner decision 1873, queue item 456): (a).
 
 4. **Which A55 inputs feed a ladder rung above "log only"?**
    - (a) SM reset reason and watchdog status only.
@@ -164,6 +173,8 @@ These are the owner's to answer. All provisional; none is answered here.
    Recommendation: (a); the others are A55-self-reported, and the dm-verity, lockdown,
    audit and IMA rows are not confirmed.
 
+   Answer: accepted (owner decision 1873, queue item 456): (a).
+
 5. **Which channel carries an A55 report to the M7 or go-xkms?**
    - (a) Decide with the trusted-firmware and go-xkms rows.
    - (b) Use an existing SCMI notification path, if one is confirmed.
@@ -171,10 +182,14 @@ These are the owner's to answer. All provisional; none is answered here.
    Recommendation: (a). For the M7's tamper event the same question is question 1 of the
    [tamper-response note](a55-tamper-response-design.md), which names the candidates.
 
-6. **Does the A55 HSM service quarantine its key-store sessions on the M7's tamper event?** (proposed, pending owner approval)
+   Answer: accepted (owner decision 1873, queue item 456): (a).
+
+6. **Does the A55 HSM service quarantine its key-store sessions on the M7's tamper event?**
    - (a) Yes, as the tamper-response note designs it: refuse new key operations, end the
      service's sessions, do not retry; no A55 observation of its own triggers deletion.
    - (b) No: the A55 stays a pure witness and the M7 alone stops it.
 
    Recommendation: (a). It costs one state machine on the side that holds the sessions
    and removes an open session from the window in which the M7 stops the A55 LM.
+
+   Answer: accepted (owner decision 1873, queue item 456): (a).

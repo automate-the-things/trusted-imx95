@@ -56,6 +56,33 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml"
+# v5.20.0: the version history ships beside the workflow (CHANGELOG-code-review.md);
+# the header checks read the header and it, in that order.
+_CL = WORKFLOW.parent / "CHANGELOG-code-review.md"
+CHANGELOG = _CL.read_text().split("```text\n", 1)[-1].rsplit("```", 1)[0] if _CL.is_file() else ""
+
+
+# v5.19.0 (Tenant review B1): the head approval's env, HEAD_APPROVAL_JQ and
+# its inputs, read from the workflow; every approval_of reads it.
+def head_env(src):
+    out = {}
+    m = re.search(r"\n  HEAD_APPROVAL_JQ: \|\n((?:    [^\n]*\n|\n)+?)(?=  \S|\S)", src)
+    out["HEAD_APPROVAL_JQ"] = "".join(l[4:] + "\n" for l in m.group(1).split("\n")) if m else ""
+    for k in ("TENANT_APPROVER_ID", "SENSITIVE_PATHS", "SENSITIVE_WORDS", "SENSITIVE_PARTS"):
+        m = re.search(r"\n  " + k + r": '([^']*)'\n", src)
+        out[k] = m.group(1) if m else ""
+    # v5.19.0: no repository list here (code-review-v5190-tests.py tests the reader).
+    out["SENSITIVE_REPO_PATHS"] = ""
+    # v5.20.1: skip_cause, which both gates eval (CR_SKIP_SH in the workflow env).
+    m = re.search(r"\n  CR_SKIP_SH: \|\n((?:    [^\n]*\n|\n)+?)(?=  \S|\S)", src)
+    out["CR_SKIP_SH"] = "".join(l[4:] + "\n" for l in m.group(1).split("\n")) if m else ""
+    out["SENSITIVE_REPO_SH"] = "cr_repo_paths() { SENSITIVE_REPO_PATHS=; export SENSITIVE_REPO_PATHS; }"
+    return out
+
+
+HEAD_ENV = head_env(WORKFLOW.read_text())
+# The Tenant as GitHub's review API names it: its App's bot account, by id.
+TENANT_USER = {"login": "automatethethings-agent[bot]", "id": int(HEAD_ENV["TENANT_APPROVER_ID"] or 0), "type": "Bot"}
 FAILS = []
 HEAD = "a" * 40
 OLD = "c" * 40
@@ -71,7 +98,7 @@ REPO = "o/r"
 GATE = "Require a Codex approval of the head, or a no-review change"
 GUARD = "Check the container, the request, the head and any standing verdict"
 CODE_STEP = "Does the change touch code, and is it a SPEC row PR?"
-QUEUE_STEP = "Require a Codex approval of the queued PR's head"
+QUEUE_STEP = "Require an allowlisted approval of the queued PR's head"
 REQUIRED = "Code Review (codex)"
 UNL = "(github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')"
 READER = re.compile(r"\n( *)# v5\.14\.7 \(ruling 443\): THE CONFIG-ONLY READER,.*?\n\1# End of the config-only reader\.\n", re.S)
@@ -213,7 +240,9 @@ def labeled(actor, label="ci", event="labeled"):
 
 
 def review(login, state="APPROVED", commit=HEAD, rid=1, at="2026-12-02T02:00:00Z"):
-    return {"id": rid, "user": {"login": login}, "state": state, "commit_id": commit, "submitted_at": at, "body": "read"}
+    # v5.19.0 (B1): the Tenant's reviews carry its App's bot account, matched by id.
+    user = dict(TENANT_USER) if login == TENANT_USER["login"] else {"login": login}
+    return {"id": rid, "user": user, "state": state, "commit_id": commit, "submitted_at": at, "body": "read"}
 
 
 ROLLOUT = [f(".github/workflows/ci.yml", patch=SAFE), f(".github/workflows/code-review.yml"), f(".github/workflows/automerge.yml", "added"),
@@ -228,7 +257,7 @@ OK_REVIEWS = [review(TENANT)]
 def section_v(src):
     m = re.match(r"# code-review-template: v5\.(14\.(\d+)|(1[5-9]|[2-9]\d)\.\d+) ", src)
     check(m is not None and (m.group(2) is None or int(m.group(2)) >= 7), "V1 line 1 is v5.14.7 or later")
-    head = src.split("\njobs:\n", 1)[0]
+    head = src.split("\njobs:\n", 1)[0] + "\n" + CHANGELOG
     check("\n# v5.14.7 (" in head and "code-review-v5147-tests.py" in head, "V2 the header has the v5.14.7 changelog entry")
     check(len(re.findall(r"\n  # code-review\.yml and automerge\.yml leave the class \(empty this value\) when the template rollout is complete\.\n  CONFIG_ONLY_KEEP: ", src)) == 1,
           "V5 one comment line says code-review.yml and automerge.yml leave the class when the rollout is complete")
@@ -247,7 +276,7 @@ def env_of(src):
              "CONFIG_ONLY_PR", "CONFIG_ONLY_APPROVER", "ROW_BRANCH", "FIX_BRANCH", "TRUSTED_AUTHORS", "TRUSTED_PR",
              "DEPENDENCY_BOT", "DEPENDENCY_PATHS", "DEPENDENCY_UPDATE", "DEPENDENCY_BOT_ID", "DEPENDENCY_COMMITTER",
              "DEPENDENCY_COMMITTER_ID", "CONFIG_ONLY_KEEP", "CONFIG_ONLY_DENY", "REVIEWED_PATHS")
-    return {k: env_value(src, k) for k in names}
+    return {**{k: env_value(src, k) for k in names}, **head_env(src)}
 
 
 def section_e(env):
@@ -534,7 +563,8 @@ def section_r(src):
 
 
 def gate_routes(files=ROLLOUT, events=BY_TENANT, reviews=OK_REVIEWS, rv_code=200, pr=None, pr2=None):
-    pr = pr or live_pr()
+    # v5.19.0 (B1): the gates count the changed files against changed_files.
+    pr = dict(pr or live_pr(), changed_files=len(files))
     return [[f"/compare/{BASE}...{HEAD}", 200, json.dumps({"files": files})],
             ["/pulls/7/files?*&page=1", 200, json.dumps(files)], ["/pulls/7/files?*", 200, "[]"],
             ["/issues/7/timeline?*&page=1", 200, json.dumps(events)], ["/issues/7/timeline?*", 200, "[]"],
@@ -553,8 +583,9 @@ def section_g(src, env):
         rc, out, reqs, _ = run_fake(script, gate_routes(), genv)
         check(rc == 0 and f"config-only change, approved by {TENANT}" in out and "no Codex round" in out,
               f"G1 {name} gate: a config-only rollout the Tenant approved on the head passes, saying so (rc={rc}, {tail(out, -300)})")
+        # v5.19.0 (B1): .github/ is a sensitive path, so Software's approval alone no longer passes.
         rc, out, reqs, _ = run_fake(script, gate_routes(reviews=[review(SOFTWARE)]), genv)
-        check(rc == 0 and f"approved by {SOFTWARE}" in out, f"G1 {name} gate: approved by Software: passes (rc={rc})")
+        check(rc != 0 and "config-only change" not in out, f"G1 {name} gate: approved by Software alone: not config-only, fails (rc={rc})")
         refusals = (
             ("no approval", {"reviews": []}),
             ("the approval is of an older head", {"reviews": [review(TENANT, commit=OLD)]}),
@@ -582,8 +613,16 @@ def section_g(src, env):
         check(rc == 3 and "on hold (needs-owner)" in out, f"G3 {name} gate: a config-only PR under needs-owner is held (rc={rc})")
         rc, out, reqs, _ = run_fake(script, gate_routes(reviews=[review(REVIEWER)], events=[labeled(APP, "ci")]),
                                     dict(genv, HEAD_REF="row/12-x"))
+        # v5.19.0 (Tenant review B1): the rollout's files are under .github/, a sensitive
+        # path, so a Codex approval alone no longer passes; with the Tenant's approval
+        # of the head beside it, it does (code-review-v5190-tests.py B1).
+        check(rc == 3 and "config-only change" not in out and "sensitive path" in out,
+              f"G4 {name} gate: not config-only, a Codex approval of a sensitive head alone: fails, naming the Tenant (rc={rc}, {tail(out, -200)})")
+        tn = dict(review(TENANT_USER["login"], rid=2), user=TENANT_USER)
+        rc, out, reqs, _ = run_fake(script, gate_routes(reviews=[review(REVIEWER), tn], events=[labeled(APP, "ci")]),
+                                    dict(genv, HEAD_REF="row/12-x"))
         check(rc == 0 and "config-only change" not in out and f"{REVIEWER} approved {HEAD}" in out,
-              f"G4 {name} gate: not config-only, a Codex approval of the head: passes as before (rc={rc}, {tail(out, -200)})")
+              f"G4b {name} gate: not config-only, Codex and the Tenant approved the head: passes (rc={rc}, {tail(out, -200)})")
 
 
 def section_q(src, env):
@@ -651,11 +690,15 @@ def section_u(src, v, ev):
                       f"U4 {where}: the {carrier} job runs as {REQUIRED} ({ran}, {names})")
                 check(not any(names[j] == REQUIRED for j in ran if not ran[j]),
                       f"U4 {where}: no skipped job is named {REQUIRED} ({ran}, {names})")
+                # v5.15.2 (go-xkms PR #2518) takes this local change upstream:
+                # off GitHub's same-repository path the scope job now runs on
+                # every removal as the gate's input, so a review starts only
+                # when the review job runs; a fork head is never reviewed.
                 if carrier == "review":
                     starts = did and folded["review"]
                 else:
-                    starts = ran["scope"] or ran["review"] or ran["review-opencode"]
-                want = label == "needs-owner"
+                    starts = ran["review"] or ran["review-opencode"]
+                want = label == "needs-owner" and not fork
                 check(starts == want and not ran["supersede"] and not ran["queue"],
                       f"U4 {where}: a review {'starts' if want else 'never starts'} ({ran}, {folded})")
 
@@ -670,7 +713,9 @@ def section_u(src, v, ev):
     for action, label, server, want in (("unlabeled", "ci:full", v.GH, gate_group),
                                         ("unlabeled", "task:in-progress", v.GH, gate_group),
                                         ("unlabeled", "dept:software", v.GH, gate_group),
-                                        ("unlabeled", "needs-owner", v.GH, review_group),
+                                        # v5.18.0: needs-owner coming off starts no round either,
+                                        # so it takes the gate-codex group too.
+                                        ("unlabeled", "needs-owner", v.GH, gate_group),
                                         ("labeled", "ci:full", v.GH, gate_group),
                                         ("labeled", "code-review", v.GH, review_group),
                                         ("unlabeled", "ci:full", v.GITEA, review_group)):
@@ -681,19 +726,23 @@ def section_u(src, v, ev):
 
     # U5: the guard reads the removal as a fresh request on the live head.
     guard = run_script(step(job(src, "review"), GUARD))
-    lab = once(r'\n(case "\$\{EVENT_ACTION\}:\$\{EVENT_LABEL\}" in\n.*?\nesac\n)', guard, "the guard's label case")
+    lab = once(r'\n(case "\$\{EVENT_ACTION\}:\$\{EVENT_LABEL\}" in\n  labeled:code-review\|.*?\nesac\n)', guard, "the guard's label case")
     again = once(r'\n(again=""\ncase "\$\{agent\}:\$\{EVENT_ACTION\}:\$\{EVENT_LABEL\}" in\n.*?\nesac\n)', guard, "the guard's reuse case")
+    # v5.18.0: the event case after the carry; only ready_for_review and the code-review label go on to a round.
+    ready = once(r'\n(case "\$\{EVENT_ACTION\}:\$\{EVENT_LABEL\}" in\n  ready_for_review:\*\|.*?\nesac\n)', guard, "the guard's v5.18.0 event case")
     stubs = ("set -euo pipefail\ndie() { echo \"die: $*\"; exit 9; }\nowner_hold() { :; }\n"
              "reusable() { echo ok; }\nagent=codex\nlabels='[]'\n")
     for mine, want in (('[{"state": "APPROVED", "id": 1}]', "reviewed"), ("[]", None)):
-        rc, out, _, o = run_fake(stubs + "mine=" + shlex.quote(mine) + "\n" + lab + again + "echo REVIEWS\n", [],
-                                 {"EVENT_ACTION": "unlabeled", "EVENT_LABEL": "needs-owner", "EVENT_SHA": HEAD, "REVIEWER": REVIEWER})
+        rc, out, _, o = run_fake(stubs + "mine=" + shlex.quote(mine) + "\n" + lab + again + ready + "echo REVIEWS\n", [],
+                                 {"EVENT_ACTION": "unlabeled", "EVENT_LABEL": "needs-owner", "EVENT_SHA": HEAD, "REVIEWER": REVIEWER,
+                                  "FORGE": "github", **HEAD_ENV})
         if want:
             check(rc == 0 and o.get("skip") == "reviewed" and "REVIEWS" not in out,
                   f"U5 needs-owner removed on a head Codex approved: the guard ends skip=reviewed, no new round ({rc}, {o})")
         else:
-            check(rc == 0 and "skip" not in o and "REVIEWS" in out,
-                  f"U5 needs-owner removed on an unreviewed head: the guard goes on to review it ({rc}, {o}, {tail(out, -200)})")
+            # v5.18.0 (owner order 12-06): a label removal starts no round.
+            check(rc == 0 and o.get("skip") == "not-ready" and "REVIEWS" not in out,
+                  f"U5 needs-owner removed on an unreviewed head: no round, skip=not-ready (v5.18.0) ({rc}, {o}, {tail(out, -200)})")
     # And the gate passes on that standing approval (no config-only, the review step ended skip=reviewed).
     env = env_of(src)
     genv = dict(env, REVIEWER=REVIEWER, EVENT_SHA=HEAD, BASE_SHA=BASE, BASE_REF="main", GITHUB_RUN_ID="77",

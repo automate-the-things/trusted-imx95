@@ -32,8 +32,8 @@ import sys
 import urllib.parse
 
 PN = "imx-system-manager"
-# Paths at meta-imx rel_imx_6.18.37_2.1.0 (2eb758f), as sm-build-survey.md
-# section 5 names them (docs/system-manager-config/recipe-pins.md cites lines).
+# Paths at meta-imx rel_imx_6.18.37_2.1.0 (2eb758f), as
+# docs/system-manager-config/recipe-pins.md (Citations) names them, with lines.
 RECIPE_DIR = "meta-imx-bsp/recipes-bsp/imx-system-manager"
 MACHINE_DIR = "meta-imx-bsp/conf/machine"
 # The image's distro conf, in this repository.
@@ -927,13 +927,38 @@ def layer_scope(report, trees, parser, conf, root):
     return scope
 
 
-def check_layer_override(report, trees, root, parser, conf):
+MODE_VAR = "SYSTEM_MANAGER_MONITOR_MODE"
+
+
+def distro_mode_fault(m, text, sm, earlier):
+    """Why the distro conf's SYSTEM_MANAGER_MONITOR_MODE line is not the one
+    it may hold, a plain `= "<sm_monitor_mode>"`; None when it is."""
+    if earlier:
+        return "sets %s a second time (first at %s)" % (MODE_VAR, earlier[0])
+    if re.match(r"^export\s", text):
+        return "exports %s" % MODE_VAR
+    if m.group("name") != MODE_VAR or m.group("flag"):
+        return "sets %s through an override or a flag" % MODE_VAR
+    if m.group("op") != "=":
+        return "sets %s with %s, not a plain =" % (MODE_VAR, m.group("op"))
+    val, quoted = unquote(m.group("val"))
+    if not quoted or val != sm["sm_monitor_mode"]:
+        return "sets %s to %s, not sm_monitor_mode \"%s\"" % (
+            MODE_VAR, m.group("val").strip(), sm["sm_monitor_mode"])
+    return None
+
+
+def check_layer_override(report, trees, root, parser, conf, sm):
     """FAIL on any line of platform-image/ that pins the System Manager
     differently, with every file the recipe reads from it (includes,
     inherited classes, classes its configuration INHERITs) held to the
-    recipe's rules; INFO every line that touches the recipe."""
+    recipe's rules; INFO every line that touches the recipe. The one
+    exception is the distro conf's single plain SYSTEM_MANAGER_MONITOR_MODE
+    assignment equal to sm_monitor_mode (docs/plans/379.md H1)."""
     bad = 0
     bbappends = []
+    distro = os.path.realpath(os.path.join(root, DISTRO_CONF))
+    mode_lines = []
     scope = layer_scope(report, trees, parser, conf, root)
     files = layer_files(root)
     listed = {os.path.realpath(p) for p in files}
@@ -988,13 +1013,25 @@ def check_layer_override(report, trees, root, parser, conf):
             base, _, suffix = name.partition(":")
             quals = suffix.split(":") if suffix else []
             pn_scoped = "pn-" + PN in quals
+            if base == MODE_VAR and distro and os.path.realpath(path) == distro:
+                why = distro_mode_fault(m, text, sm, mode_lines)
+                mode_lines.append(where)
+                if why:
+                    report.add("FAIL", "layer-override", "%s %s (%s); the distro conf sets it "
+                               "once, plainly, to sm_monitor_mode" % (where, why, text))
+                    bad += 1
+                else:
+                    report.add("PASS", "layer-override", "%s sets %s to sm_monitor_mode %s, the "
+                               "one assignment of it the layer makes" % (where, MODE_VAR,
+                                                                        sm["sm_monitor_mode"]))
+                continue
             if base in GLOBAL_SM_VARS:
                 report.add("FAIL", "layer-override", "%s sets %s for %s (%s); the layer never "
                            "sets it" % (where, base, PN, text))
                 bad += 1
                 continue
             if base == "EXTRA_OEMAKE" and (recipe or pn_scoped) and re.search(
-                    r"(?:^|[\s\"'])(?:M|CONFIG)=|\$\{", m.group("val")):
+                    r"(?:^|[\s\"'])(?:M|CONFIG)\s*(?::{1,3}|[?+!])?=|\$\{", m.group("val")):
                 report.add("FAIL", "layer-override", "%s passes M= or CONFIG= to make for %s (%s); "
                            "make takes them from the locked SYSTEM_MANAGER_* variables only"
                            % (where, PN, text))
@@ -1042,7 +1079,8 @@ def check_layer_override(report, trees, root, parser, conf):
     if not bad:
         report.add("PASS", "layer-override", "no file under %s/ sets SRCREV, SRCBRANCH, a "
                    "replacement SRC_URI, PV, PREFERRED_VERSION_%s, SYSTEM_MANAGER_CONFIG or "
-                   "SYSTEM_MANAGER_MONITOR_MODE for %s, and no %s file of it, nor a file it "
+                   "SYSTEM_MANAGER_MONITOR_MODE (but the distro conf's one plain assignment "
+                   "of sm_monitor_mode) for %s, and no %s file of it, nor a file it "
                    "includes or inherits or a class its configuration INHERITs, holds python "
                    "that runs at parse time" % (LAYER_DIR, PN, PN, PN))
     return bbappends
@@ -1996,12 +2034,16 @@ def report_anon(report, store):
 # configuration, whatever SYSTEM_MANAGER_MONITOR_MODE and
 # SYSTEM_MANAGER_CONFIG say.
 MAKE_ARGS = (("M", "monitor-mode", "sm_monitor_mode"), ("CONFIG", "config", "sm_config"))
-MAKE_ARG = re.compile(r"^([A-Za-z0-9_.-]+)=(.*)$")
+# A make command-line argument is a variable definition when it parses as a
+# makefile assignment: a name (no whitespace, ':', '#' or '='), then one of
+# make's assignment operators, then the value (leading whitespace dropped).
+MAKE_ARG = re.compile(r"^\s*([^\s:#=]+?)\s*(:::=|::=|:=|\?=|\+=|!=|=)\s*(.*)$", re.S)
 
 
 def make_args(store):
     """{make variable: [(value, where)]} for M and CONFIG in EXTRA_OEMAKE, in
-    the order make reads them. InputError when the value is not established."""
+    the order make reads them, each the value after that assignment. InputError
+    when the value, or an argument make reads it from, is not established."""
     name = "EXTRA_OEMAKE"
     val, where = None, None
     if store.ops.get(name):
@@ -2048,9 +2090,28 @@ def make_args(store):
         raise InputError("EXTRA_OEMAKE does not split as shell words (%s): %s" % (e, text))
     got = {}
     for word in words:
+        if word.startswith("--eval") or (word.startswith("-") and not word.startswith("--")
+                                         and "E" in word[1:]):
+            raise InputError("EXTRA_OEMAKE passes make text to evaluate: %s" % word)
+        if word.startswith("-") or "=" not in word:
+            continue
         m = MAKE_ARG.match(word)
-        if m and m.group(1) in ("M", "CONFIG"):
-            got.setdefault(m.group(1), []).append((m.group(2), where))
+        if not m:
+            raise InputError("EXTRA_OEMAKE passes make an argument the check does not "
+                             "parse: %s" % word)
+        var, op, value = m.groups()
+        if var not in ("M", "CONFIG"):
+            continue
+        vals = got.setdefault(var, [])
+        if op == "!=":
+            raise InputError("EXTRA_OEMAKE sets %s from a shell command: %s" % (var, word))
+        if op in ("+=", "?=") and not vals:
+            raise InputError("EXTRA_OEMAKE passes %s, which takes %s from make's environment "
+                             "when it is set there" % (word, var))
+        if op == "+=":
+            vals.append((vals[-1][0] + " " + value, where))
+        elif op != "?=":
+            vals.append((value, where))
     return got
 
 
@@ -2096,7 +2157,7 @@ def recipe_checks(report, trees, args, sm, manifest, root, parser, conf, gate):
     rdir = os.path.join(meta_imx, RECIPE_DIR)
     recipes = sorted(glob.glob(os.path.join(rdir, PN + "_*.bb")))
     machine_conf = os.path.join(meta_imx, MACHINE_DIR, manifest["machine"] + ".conf")
-    note = ("; sm.lock's comment and docs/system-manager-config/sm-build-survey.md name a file "
+    note = ("; sm.lock's comment and docs/system-manager-config/recipe-pins.md (Citations) name a file "
             "that has moved")
     path_ok = True
     if len(recipes) != 1:
@@ -2219,7 +2280,7 @@ def main(argv):
         machine_conf = os.path.join(os.path.realpath(args.meta_imx), MACHINE_DIR,
                                     manifest["machine"] + ".conf") if args.meta_imx else None
         conf = read_confs(report, trees, parser, root, machine_conf)
-        bbappends = check_layer_override(report, trees, root, parser, conf)
+        bbappends = check_layer_override(report, trees, root, parser, conf, sm)
         gate = ReadGate(trees, parser, conf)
         pv = store = None
         if args.meta_imx:

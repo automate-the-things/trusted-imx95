@@ -95,10 +95,13 @@ def read(root, rel):
 
 
 def table_rows(lines, name):
+    # The first cell is the name itself, or the name followed by ", Rev. <n>" (the references
+    # index writes each document with its revision in one cell); any other trailing text is no match.
+    rev = re.compile(re.escape(name) + r", Rev\. [0-9][0-9A-Za-z.]*")
     out = []
     for line in lines:
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if line.lstrip().startswith("|") and cells and cells[0] == name:
+        if line.lstrip().startswith("|") and cells and (cells[0] == name or rev.fullmatch(cells[0])):
             out.append(cells)
     return out
 
@@ -109,7 +112,7 @@ INCLUDE = re.compile(r"^\s*(-|s?)include\s+(.*)$")
 CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\r?\n[ \t]*")
 ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_.-]*)\s*(?:::=|:=|\?=|=)\s*(.*)$")
 VARREF = re.compile(r"\$(?:\(([A-Za-z_][A-Za-z0-9_.-]*)\)|\{([A-Za-z_][A-Za-z0-9_.-]*)\})")
-BUILD_SUFFIXES = (".bb", ".bbappend", ".inc", ".mk", ".sh")
+BUILD_SUFFIXES = (".bb", ".bbappend", ".bbclass", ".conf", ".inc", ".mk", ".service", ".sh")
 # The IMA log (#284) is measurement only: its kernel fragment turns on no
 # appraisal or EVM option, and its policy has only measure rules.
 IMA_CFG = "platform-image/recipes-kernel/linux/files/ima.cfg"
@@ -160,7 +163,8 @@ def make_includes(root, rel, seen, variables, unresolved):
 def compiling_files(root):
     """The build files that name the A55 sources: the Makefile and what it
     includes, every script under scripts/ but this checker, and the BitBake
-    recipes, appends, includes and scripts under platform-image/."""
+    recipes, appends, classes, configuration files, includes, scripts and
+    systemd units under platform-image/."""
     files = set()
     unresolved = []
     make_includes(root, "Makefile", files, {"CURDIR": root}, unresolved)

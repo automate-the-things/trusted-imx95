@@ -257,6 +257,87 @@ run python3 "$CHECK" --dt-dir "$T/netc-other-noreg"
 check "a listed function without reg fails its host" 1 \
 	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): no reg on /soc/netc/pcie@4ca00000/ptp-timer@18,0: its requester ID is unknown"
 
+# --- named open findings (--open-function, plan 377 slice 7b)
+# lacks <output> <substring>: the output does not hold the substring.
+lacks() {
+	[[ $1 != *"$2"* ]]
+}
+PTP=/soc/netc/pcie@4ca00000/ptp-timer@18,0
+RCEC=/soc/netc/pcie@4ca00000/rcec@1,0
+run python3 "$CHECK" --dt-dir "$T/netc-other-unmapped" --open-function "$PTP"
+check "an open function's uncovered requester ID is INFO open, not FAIL" 0 \
+	"INFO open dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0xc0 of $PTP is in no iommu-map entry" \
+	"SUMMARY dma-posture: PASS"
+expect "an open function prints no FAIL" lacks "$OUT" "FAIL"
+
+run python3 "$CHECK" --dt-dir "$T/netc-other-noreg" --open-function "$PTP"
+check "an open function without reg still fails: only an unmapped requester ID is open" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): no reg on $PTP: its requester ID is unknown" \
+	"SUMMARY dma-posture: FAIL"
+expect "an open function without reg prints no INFO open" lacks "$OUT" "INFO open"
+
+run python3 "$CHECK" --dt-dir "$T/netc-other-unmapped" --open-function "$RCEC"
+check "an --open-function path that names no node fails and names the path" 1 \
+	"FAIL dt-master: --open-function $RCEC: names no node in the tree" \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0xc0 of $PTP is in no iommu-map entry" \
+	"SUMMARY dma-posture: FAIL"
+
+run python3 "$CHECK" --dt-dir "$T/netc-other-unmapped" --open-function /soc/netc/ptp-timer@18,0
+check "a wrong path names the nodes of the same name" 1 \
+	"FAIL dt-master: --open-function /soc/netc/ptp-timer@18,0: names no node in the tree; nodes named ptp-timer@18,0: $PTP"
+
+tree netc-two-unmapped "$PTP;compatible=s:pci1131,ee02;reg=c:0xc000,0,0,0,0
+$RCEC;reg=c:0x800,0,0,0,0;interrupts=c:0,1,4"
+run python3 "$CHECK" --dt-dir "$T/netc-two-unmapped" --open-function "$RCEC"
+check "a second uncovered function still fails beside the open one" 1 \
+	"INFO open dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0x8 of $RCEC is in no iommu-map entry" \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0xc0 of $PTP is in no iommu-map entry" \
+	"SUMMARY dma-posture: FAIL"
+expect "the open function prints no FAIL beside the other" lacks "$OUT" "FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0x8"
+
+run python3 "$CHECK" --dt-dir "$T/netc-two-unmapped" --open-function "$RCEC" --open-function "$PTP"
+check "--open-function repeats" 0 \
+	"INFO open dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0x8 of $RCEC" \
+	"INFO open dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0xc0 of $PTP" \
+	"SUMMARY dma-posture: PASS"
+
+run python3 "$CHECK" --dt-dir "$T/netc-other-unmapped" --open-function /soc/netc/pcie@4ca00000
+check "naming the host opens none of its functions" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0xc0 of $PTP is in no iommu-map entry"
+
+run python3 "$CHECK" --dt-dir "$T/enetc-unmapped" --open-function /soc/netc/pcie@4ca00000/ethernet@10,0
+check "an open ENETC function's own line is INFO open" 0 \
+	"INFO open dt-master: /soc/netc/pcie@4ca00000/ethernet@10,0 (ENETC function): requester ID 0x80 is in no /soc/netc/pcie@4ca00000 iommu-map entry" \
+	"SUMMARY dma-posture: PASS"
+
+run python3 "$CHECK" --dt-dir "$T/smmu-off" --open-function /soc/netc/pcie@4ca00000/ethernet@0,0
+check "an open function whose map entry goes to a disabled SMMU still fails" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@0,0 (ENETC function)" \
+	"FAIL dt-smmu: /soc/iommu@490d0000 (arm,smmu-v3) is disabled" \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus)" \
+	"SUMMARY dma-posture: FAIL"
+expect "a disabled SMMU prints no INFO open" lacks "$OUT" "INFO open"
+
+tree netc-nomap-open '/soc/netc/pcie@4ca00000;iommu-map=-'
+run python3 "$CHECK" --dt-dir "$T/netc-nomap-open" --open-function /soc/netc/pcie@4ca00000/ethernet@0,0
+check "an open ENETC function under a host with no iommu-map still fails" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@0,0 (ENETC function): its PCI host /soc/netc/pcie@4ca00000 has no iommu-map" \
+	"SUMMARY dma-posture: FAIL"
+expect "a host with no iommu-map prints no INFO open" lacks "$OUT" "INFO open"
+
+tree netc-dangling-open '/soc/netc/pcie@4ca00000;iommu-map=c:0,9,0x20,1,0x40,1,0x23,1'
+run python3 "$CHECK" --dt-dir "$T/netc-dangling-open" --open-function /soc/netc/pcie@4ca00000/ethernet@0,0
+check "an open function whose map entry resolves to no node still fails" 1 \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000/ethernet@0,0 (ENETC function): requester ID 0x0: /soc/netc/pcie@4ca00000 iommu-map phandle 0x9 resolves to no node" \
+	"SUMMARY dma-posture: FAIL"
+expect "a map entry to no node prints no INFO open" lacks "$OUT" "INFO open"
+
+run python3 "$CHECK" --cmdline-string 'root=/dev/sda' --open-function "$RCEC"
+check "--open-function without a tree exits 2" 2 "--open-function needs --dt-dir or --dtb"
+
+run python3 "$CHECK" --dt-dir "$T/netc-two-unmapped" --open-function soc/netc/pcie@4ca00000/rcec@1,0
+check "a relative --open-function path exits 2" 2 "not an absolute device tree node path"
+
 tree restricted '/reserved-memory/restricted@a0000000;compatible=s:restricted-dma-pool;phandle=c:5
 /soc/usb@4c200000;memory-region=c:5'
 run python3 "$CHECK" --dt-dir "$T/restricted"
@@ -430,6 +511,107 @@ check "a garbled kconfig line exits 2" 2 "garbled.config:5: not a kernel config 
 run python3 "$CHECK" --kconfig "$T/nonexistent.config"
 check "an unreadable --kconfig exits 2" 2 "--kconfig"
 
+# --- flattened device tree (--dtb)
+# mkdtb.py <dir> <out>: writes the tree under <dir> as an FDT version 17 blob.
+cat >"$T/mkdtb.py" <<'EOF'
+import os
+import struct
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+strings = bytearray()
+offsets = {}
+
+
+def name_off(name):
+    if name not in offsets:
+        offsets[name] = len(strings)
+        strings.extend(name.encode() + b"\0")
+    return offsets[name]
+
+
+def pad(b):
+    return b + b"\0" * (-len(b) % 4)
+
+
+def node(path, name):
+    body = struct.pack(">I", 1) + pad(name.encode() + b"\0")
+    entries = sorted(os.listdir(path))
+    for e in entries:
+        full = os.path.join(path, e)
+        if os.path.isfile(full):
+            data = open(full, "rb").read()
+            body += struct.pack(">III", 3, len(data), name_off(e)) + pad(data)
+    for e in entries:
+        full = os.path.join(path, e)
+        if os.path.isdir(full):
+            body += node(full, e)
+    return body + struct.pack(">I", 2)
+
+
+struct_block = node(src, "") + struct.pack(">I", 9)
+rsv = b"\0" * 16
+off_rsv = 40
+off_struct = off_rsv + len(rsv)
+off_strings = off_struct + len(struct_block)
+total = off_strings + len(strings)
+header = struct.pack(">10I", 0xD00DFEED, total, off_struct, off_strings, off_rsv, 17, 16, 0, len(strings), len(struct_block))
+with open(out, "wb") as f:
+    f.write(header + rsv + struct_block + bytes(strings))
+EOF
+
+python3 -I "$T/mkdtb.py" "$T/good" "$T/good.dtb"
+run python3 "$CHECK" --dtb "$T/good.dtb" --kconfig "$T/good.config"
+check "a good blob and config pass as the same tree does as a directory" 0 \
+	"PASS dt-smmu: /soc/iommu@490d0000 (arm,smmu-v3) is enabled" \
+	"PASS dt-master: /soc/pcie@4c300000 (PCIe host controller)" \
+	"PASS dt-master: /soc/netc/pcie@4ca00000/ethernet@8,0 (ENETC function): behind an enabled arm,smmu-v3 by its requester ID" \
+	"PASS dt-master: /soc/usb@4c200000 (USB controller): behind an enabled arm,smmu-v3 by iommus" \
+	"INFO cmdline-source: /chosen/bootargs of --dtb" "SUMMARY dma-posture: PASS"
+
+python3 -I "$T/mkdtb.py" "$T/smmu-off" "$T/smmu-off.dtb"
+run python3 "$CHECK" --dtb "$T/smmu-off.dtb"
+check "a blob with the SMMU disabled fails the same checks" 1 \
+	"FAIL dt-smmu: /soc/iommu@490d0000 (arm,smmu-v3) is disabled" "SUMMARY dma-posture: FAIL"
+
+python3 -I "$T/mkdtb.py" "$T/netc-two-unmapped" "$T/netc-two-unmapped.dtb"
+run python3 "$CHECK" --dtb "$T/netc-two-unmapped.dtb" --open-function "$RCEC"
+check "--open-function on a blob: INFO open on the listed function, FAIL on the other" 1 \
+	"INFO open dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0x8 of $RCEC" \
+	"FAIL dt-master: /soc/netc/pcie@4ca00000 (NETC bus): requester ID 0xc0 of $PTP"
+run python3 "$CHECK" --dtb "$T/netc-two-unmapped.dtb" --open-function "$RCEC" --open-function "$PTP"
+check "--open-function on a blob naming both passes" 0 "SUMMARY dma-posture: PASS"
+
+printf 'not a device tree blob, only text that is long enough to hold an FDT header\n' >"$T/bad.dtb"
+run python3 "$CHECK" --dtb "$T/bad.dtb"
+check "a file that is not a blob exits 2" 2 "--dtb $T/bad.dtb: bad magic"
+
+run python3 "$CHECK" --dtb "$T/missing.dtb"
+check "a missing blob exits 2" 2 "--dtb $T/missing.dtb:"
+
+run python3 "$CHECK" --dtb "$T/good.dtb" --dt-dir "$T/good"
+check "--dtb with --dt-dir exits 2" 2 "not allowed with argument"
+
+# The FDT parser is loaded from next to the script. A copy of the script in a scratch
+# directory finds no parser, or one that raises: both are an input error, not a traceback.
+one_line_no_traceback() {
+	[[ $1 != *Traceback* && $1 != *$'\n'* ]]
+}
+mkdir -p "$T/noparser" "$T/badparser"
+cp "$CHECK" "$T/noparser/dma-posture-check.py"
+cp "$CHECK" "$T/badparser/dma-posture-check.py"
+printf 'raise RuntimeError("parser broke on load")\n' >"$T/badparser/dtb-secure-window-check.py"
+
+run python3 "$T/noparser/dma-posture-check.py" --dtb "$T/good.dtb"
+check "an unreadable FDT parser exits 2 naming the parser" 2 \
+	"cannot load the FDT parser $T/noparser/dtb-secure-window-check.py"
+expect "an unreadable FDT parser prints no traceback" one_line_no_traceback "$OUT"
+
+run python3 "$T/badparser/dma-posture-check.py" --dtb "$T/good.dtb"
+check "an FDT parser that raises on load exits 2 naming the parser" 2 \
+	"cannot load the FDT parser $T/badparser/dtb-secure-window-check.py: parser broke on load"
+expect "an FDT parser that raises prints no traceback" one_line_no_traceback "$OUT"
+
 # --- usage
 run python3 "$CHECK"
 check "no input exits 2" 2 "give at least one of"
@@ -445,6 +627,6 @@ check "--list-masters prints the master table" 0 "PCIe host controller [host]" "
 	"ENETC function [device]" "USB controller [device]"
 
 run python3 "$CHECK" --help
-check "--help prints usage" 0 "--dt-dir DIR" "--kconfig FILE"
+check "--help prints usage" 0 "--dt-dir DIR" "--dtb FILE" "--kconfig FILE"
 
 finish

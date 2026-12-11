@@ -19,6 +19,7 @@ cp "$SCRIPT" "$fx/scripts/"
 cp "$LOCK" "$fx/boot-container/"
 cp "$ROOT/secure-world/bsp.lock" "$fx/secure-world/"
 cp "$ROOT/system-manager/sm.lock" "$fx/system-manager/"
+chmod -R u+w "$fx" # a read-only checkout gives read-only copies
 FX=$fx/scripts/boot-image-inputs.sh
 FXLOCK=$fx/boot-container/inputs.lock
 
@@ -91,12 +92,33 @@ run "$SCRIPT" --collect "$out" --m7 "$TMP_ROOT/empty.bin"
 check "collect: an empty file is refused" nonzero "empty file"
 
 printf 'real m7 bytes' >"$TMP_ROOT/m7.bin"
-run env SM_OUT="$TMP_ROOT/no-sm" SW_OUT="$TMP_ROOT/no-sw" "$SCRIPT" --collect "$out" --m7 "$TMP_ROOT/m7.bin"
-check "collect: one real input, five stand-ins" 0 "System Manager: STAND-IN" "ELE firmware: STAND-IN"
+# --m7 takes only an image whose SHA-256 is an m7_sha256 line of the lock.
+run "$SCRIPT" --collect "$TMP_ROOT/m7-unpinned" --m7 "$TMP_ROOT/m7.bin"
+check "collect: an M7 image on no m7_sha256 line is refused" nonzero "is not an m7_sha256 line"
+m7lock=$TMP_ROOT/m7.lock
+cp "$LOCK" "$m7lock"
+chmod u+w "$m7lock"
+echo "m7_sha256=$(printf 'other m7 bytes' | sha256sum | cut -d' ' -f1)" >>"$m7lock"
+run "$SCRIPT" --collect "$TMP_ROOT/m7-wrong" --m7 "$TMP_ROOT/m7.bin" --lock "$m7lock"
+check "collect: an M7 image with a wrong digest is refused" nonzero "Cortex-M7 image" "is not an m7_sha256 line"
+if [ ! -e "$TMP_ROOT/m7-wrong/inputs.txt" ]; then
+	pass "collect: a refused M7 image leaves no inputs.txt"
+else
+	fail "collect: a refused M7 image leaves no inputs.txt"
+fi
+echo "m7_sha256=$(sha256sum "$TMP_ROOT/m7.bin" | cut -d' ' -f1)" >>"$m7lock"
+run "$SCRIPT" --check --lock "$m7lock" --m7 "$TMP_ROOT/m7.lock.none"
+check "check: a missing --m7 file is refused" nonzero "no such file"
+printf 'm7_sha256=%s\n' 0123 >"$TMP_ROOT/m7bad.lock"
+cat "$LOCK" >>"$TMP_ROOT/m7bad.lock"
+run "$SCRIPT" --check --lock "$TMP_ROOT/m7bad.lock"
+check "check: a malformed m7_sha256 line is refused" nonzero "m7_sha256 is not 64 hex digits"
+run env SM_OUT="$TMP_ROOT/no-sm" SW_OUT="$TMP_ROOT/no-sw" "$SCRIPT" --collect "$out" --m7 "$TMP_ROOT/m7.bin" --lock "$m7lock"
+check "collect: one real input, seven stand-ins" 0 "System Manager: STAND-IN" "ELE firmware: STAND-IN"
 if [ "$(cat "$out/m7_image.bin")" = "real m7 bytes" ] &&
-	[ "$(wc -l <"$out/inputs.txt")" -eq 6 ] &&
+	[ "$(wc -l <"$out/inputs.txt")" -eq 8 ] &&
 	[[ "$(cat "$out/inputs.txt")" == *"m7_image.bin real $(sha256sum "$TMP_ROOT/m7.bin" | cut -d' ' -f1)"* ]] &&
-	[ "$(count_in "$out/inputs.txt" STAND-IN)" -eq 5 ]; then
+	[ "$(count_in "$out/inputs.txt" STAND-IN)" -eq 7 ]; then
 	pass "collect: inputs.txt names each source and digest"
 else
 	fail "collect: inputs.txt names each source and digest" "$(cat "$out/inputs.txt")"
@@ -114,7 +136,8 @@ printf 'bl31' >"$TMP_ROOT/sw/bl31.bin"
 printf 'tee' >"$TMP_ROOT/sw/tee.bin"
 # what make secure-world publishes: SHA256SUMS and build-info.txt with the lock: line
 (cd "$TMP_ROOT/sw" && sha256sum bl31.bin tee.bin >SHA256SUMS)
-printf 'lock: %s\nrelease: test\n' "$(sha256sum "$ROOT/secure-world/bsp.lock" | cut -d' ' -f1)" >"$TMP_ROOT/sw/build-info.txt"
+printf 'lock: %s\nrelease: test\ntfa-posture: DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 ENABLE_STACK_PROTECTOR=none(open)\n' \
+	"$(sha256sum "$ROOT/secure-world/bsp.lock" | cut -d' ' -f1)" >"$TMP_ROOT/sw/build-info.txt"
 # what make system-manager publishes: SHA256SUMS and sm-manifest.txt (the sm.lock lines, then the build lines)
 (cd "$TMP_ROOT/sm" && sha256sum m33_image.bin >SHA256SUMS)
 {
@@ -225,6 +248,251 @@ else
 	fail "fetch: nothing is left behind after a mismatch" "$(ls "$TMP_ROOT/fetch")"
 fi
 
+# --- the ELE installer is fetched only once the licence is accepted ---
+# The stub records each URL and writes fixed bytes; the lock below pins the
+# U-Boot archive to those bytes, so the U-Boot download is accepted.
+cat >"$stub/curl" <<'EOF'
+#!/usr/bin/env bash
+url=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-o) shift; out=$1 ;;
+	https://*) url=$1 ;;
+	esac
+	shift
+done
+echo "$url" >>"$CURL_LOG"
+printf 'stub bytes' >"$out"
+EOF
+fetchlock=$TMP_ROOT/fetch.lock
+stubsum=$(printf 'stub bytes' | sha256sum | cut -d' ' -f1)
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in uboot_archive_sha256=*) echo "uboot_archive_sha256=$stubsum" ;; *) echo "$line" ;; esac
+done <"$LOCK" >"$fetchlock"
+run env PATH="$stub:$PATH" CURL_LOG="$TMP_ROOT/curl1.log" BI_ELE_LICENCE= "$SCRIPT" --fetch "$TMP_ROOT/fetch1" --lock "$fetchlock"
+check "fetch: without licence acceptance only the U-Boot archive is fetched" 0 "ELE installer not fetched: the NXP licence is not accepted"
+expect "fetch: no ELE URL was requested without licence acceptance" [ "$(count_in "$TMP_ROOT/curl1.log" https://)$(count_in "$TMP_ROOT/curl1.log" firmware-ele)" = 10 ]
+run env PATH="$stub:$PATH" CURL_LOG="$TMP_ROOT/curl2.log" "$SCRIPT" --fetch "$TMP_ROOT/fetch2" --lock "$fetchlock" --accept-ele-licence
+check "fetch: with --accept-ele-licence the ELE installer is fetched and checked" nonzero "SHA-256 mismatch for https://www.nxp.com/"
+expect "fetch: the ELE URL was requested after licence acceptance" [ "$(count_in "$TMP_ROOT/curl2.log" firmware-ele)" -eq 1 ]
+run env PATH="$stub:$PATH" CURL_LOG="$TMP_ROOT/curl3.log" BI_ELE_LICENCE=yes "$SCRIPT" --fetch "$TMP_ROOT/fetch3" --lock "$fetchlock"
+check "fetch: BI_ELE_LICENCE other than 'accepted' is no acceptance" 0 "ELE installer not fetched"
+
+# --- U-Boot, SPL and OEI from a platform-image build output (a fixture) ---
+pi=$TMP_ROOT/pi
+mkdir -p "$pi"
+printf 'u-boot fixture bytes' >"$pi/u-boot.bin"
+printf 'spl fixture bytes' >"$pi/u-boot-spl.bin"
+printf 'oei fixture bytes' >"$pi/oei.bin"
+(cd "$pi" && sha256sum u-boot.bin u-boot-spl.bin oei.bin >SHA256SUMS)
+uboot_pin=
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in uboot_commit=*) uboot_pin=${line#*=} ;; esac
+done <"$LOCK"
+{
+	echo "distro=fixture"
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in machine=* | manifest_commit=* | layer_*_commit=*) echo "$line" ;; esac
+	done <"$ROOT/platform-image/manifest.lock"
+	echo "uboot_commit=$uboot_pin"
+	echo "platform_image_dirty=no"
+} >"$pi/build-info.txt"
+run "$SCRIPT" --collect "$TMP_ROOT/pi-in" --platform-image "$pi"
+check "platform-image: a build output whose revisions equal the locks is accepted" 0 "collected into"
+expect "platform-image: u-boot.bin, oei.bin and spl.bin are real" [ "$(count_in "$TMP_ROOT/pi-in/inputs.txt" 'u-boot.bin real')$(count_in "$TMP_ROOT/pi-in/inputs.txt" 'oei.bin real')$(count_in "$TMP_ROOT/pi-in/inputs.txt" 'spl.bin real')" = 111 ]
+expect "platform-image: spl.bin holds u-boot-spl.bin" cmp -s "$pi/u-boot-spl.bin" "$TMP_ROOT/pi-in/spl.bin"
+run env BI_PLATFORM_IMAGE="$pi" "$SCRIPT" --check
+check "check: BI_PLATFORM_IMAGE marks U-Boot real and the rest STAND-IN" 0 "u-boot.bin real $pi/u-boot.bin" "spl.bin real" "oei.bin real" "ele.bin STAND-IN" "m7_image.bin STAND-IN"
+
+# pi_refused <label> <command run in a copy of $pi> <message>
+pi_refused() {
+	rm -rf "$TMP_ROOT/pi2" "$TMP_ROOT/pi2-in"
+	cp -r "$pi" "$TMP_ROOT/pi2"
+	(cd "$TMP_ROOT/pi2" && eval "$2")
+	run "$SCRIPT" --collect "$TMP_ROOT/pi2-in" --platform-image "$TMP_ROOT/pi2"
+	check "platform-image: $1 is refused" nonzero "$3"
+	expect "platform-image: $1 leaves no inputs.txt" [ ! -e "$TMP_ROOT/pi2-in/inputs.txt" ]
+}
+# set_info <key> <value>: rewrite one build-info.txt line in the current directory.
+set_info() {
+	local line
+	while IFS= read -r line; do
+		case "$line" in "$1="*) echo "$1=$2" ;; *) echo "$line" ;; esac
+	done <build-info.txt >build-info.new
+	mv build-info.new build-info.txt
+}
+pi_refused "a U-Boot whose recorded revision differs from the lock" "set_info uboot_commit $(printf '%040d' 0)" "uboot_commit is $(printf '%040d' 0), boot-container/inputs.lock pins $uboot_pin"
+pi_refused "a build of a different meta-imx commit" "set_info layer_meta_imx_commit $(printf '%040d' 1)" "layer_meta_imx_commit is $(printf '%040d' 1), platform-image/manifest.lock pins"
+pi_refused "a build of a different manifest" "set_info manifest_commit $(printf '%040d' 2)" "manifest_commit is $(printf '%040d' 2), platform-image/manifest.lock pins"
+pi_refused "a build for a different machine" "set_info machine other-machine" "machine is other-machine"
+pi_refused "a build-info.txt with no layer_meta_arm_commit line" "set_info layer_meta_arm_commit x; while IFS= read -r l; do case \"\$l\" in layer_meta_arm_commit=*) ;; *) echo \"\$l\" ;; esac; done <build-info.txt >b.new; mv b.new build-info.txt" "no layer_meta_arm_commit line"
+pi_refused "a build-info.txt with no uboot_commit line" "while IFS= read -r l; do case \"\$l\" in uboot_commit=*) ;; *) echo \"\$l\" ;; esac; done <build-info.txt >b.new; mv b.new build-info.txt" "no uboot_commit line"
+pi_refused "a dirty build" "set_info platform_image_dirty yes" "platform_image_dirty is 'yes'"
+pi_refused "a changed u-boot.bin byte" "printf 'X' | dd of=u-boot.bin bs=1 seek=1 conv=notrunc 2>/dev/null" "u-boot.bin: SHA-256"
+pi_refused "a SHA256SUMS with no oei.bin entry" "sha256sum u-boot.bin u-boot-spl.bin >SHA256SUMS" "no entry for oei.bin"
+pi_refused "a build output with no build-info.txt" "rm build-info.txt" "build-info.txt: missing"
+run "$SCRIPT" --collect "$TMP_ROOT/pi3-in" --uboot "$pi/u-boot.bin"
+check "collect: --uboot outside a platform-image build output is refused" nonzero "come only from a platform-image build output"
+# make boot-image-inputs hands BI_PLATFORM_IMAGE to --platform-image, never --uboot
+run make -s -C "$ROOT" -n boot-image-inputs BI_PLATFORM_IMAGE="$pi" BI_OUT="$TMP_ROOT/mk-out"
+check "make: boot-image-inputs passes BI_PLATFORM_IMAGE as --platform-image" 0 "--platform-image \"\$BI_PLATFORM_IMAGE\""
+mk_recipe=$(make -s -C "$ROOT" -n boot-image-inputs BI_PLATFORM_IMAGE="$pi" BI_OUT="$TMP_ROOT/mk-out" 2>&1)
+expect "make: boot-image-inputs passes no --uboot" [ "${mk_recipe//--uboot/}" = "$mk_recipe" ]
+
+# --- the ELE container: licence, digest line, never a tracked file ---
+printf 'ele fixture bytes' >"$TMP_ROOT/ele.bin"
+run env BI_ELE_LICENCE= "$SCRIPT" --collect "$TMP_ROOT/ele-in1" --ele "$TMP_ROOT/ele.bin"
+check "collect: --ele without licence acceptance is refused" nonzero "ELE firmware: the NXP licence is not accepted"
+run "$SCRIPT" --collect "$TMP_ROOT/ele-in2" --ele "$TMP_ROOT/ele.bin" --accept-ele-licence
+check "collect: an ELE container on no ele_container_sha256 line is refused" nonzero "is not an ele_container_sha256 line"
+run "$SCRIPT" --check --ele "$ROOT/boot-container/inputs.lock" --accept-ele-licence
+check "check: a tracked file given as the ELE container is refused" nonzero "is tracked by git; the ELE container is never committed"
+# The tracked lock pins one ELE container (firmware-ele-imx 2.0.7) and no M7
+# image: one ele_container_sha256 line of 64 lower-case hex digits, no m7_sha256.
+tracked_lock=$ROOT/boot-container/inputs.lock
+ele_lines=0
+ele_ok=0
+m7_lines=0
+while IFS= read -r line || [ -n "$line" ]; do
+	case "$line" in
+	ele_container_sha256=*)
+		ele_lines=$((ele_lines + 1))
+		[[ ${line#*=} =~ ^[0-9a-f]{64}$ ]] && ele_ok=$((ele_ok + 1))
+		;;
+	m7_sha256=*) m7_lines=$((m7_lines + 1)) ;;
+	esac
+done <"$tracked_lock"
+expect "lock: the tracked inputs.lock has exactly one ele_container_sha256 line ($ele_lines)" [ "$ele_lines" -eq 1 ]
+expect "lock: its ele_container_sha256 is 64 lower-case hex digits" [ "$ele_ok" -eq 1 ]
+expect "lock: the tracked inputs.lock has no m7_sha256 line ($m7_lines)" [ "$m7_lines" -eq 0 ]
+run "$SCRIPT" --check --lock "$tracked_lock"
+check "check: the tracked lock passes, and without --ele the ELE container is a STAND-IN" 0 "pins OK" "ele.bin STAND-IN" "m7_image.bin STAND-IN"
+run "$SCRIPT" --check --ele "$TMP_ROOT/ele.bin" --accept-ele-licence --lock "$tracked_lock"
+check "check: a run-time file that is not the pinned ELE container is refused" nonzero "is not an ele_container_sha256 line"
+expect "lock: no ELE container is tracked by git" [ -z "$(git -C "$ROOT" ls-files -- '*ahab-container*')" ]
+reallock=$TMP_ROOT/real.lock
+cp "$m7lock" "$reallock"
+echo "ele_container_sha256=$(sha256sum "$TMP_ROOT/ele.bin" | cut -d' ' -f1)" >>"$reallock"
+# The tracked-file check reads the path it digests: resolved once, from the
+# caller's directory, through symlinks and .. components.
+ln -s "$ROOT/boot-container/inputs.lock" "$TMP_ROOT/ele-link.bin"
+run "$SCRIPT" --check --ele "$TMP_ROOT/ele-link.bin" --accept-ele-licence
+check "check: a symlink outside the tree to a tracked file is refused as tracked" nonzero "$TMP_ROOT/ele-link.bin is tracked by git"
+pushd "$ROOT/boot-container" >/dev/null
+run "$SCRIPT" --check --ele inputs.lock --accept-ele-licence
+popd >/dev/null
+check "check: a tracked file given by a path relative to another directory is refused" nonzero "inputs.lock is tracked by git"
+pushd "$ROOT/test" >/dev/null
+run "$SCRIPT" --check --ele ../boot-container/inputs.lock --accept-ele-licence
+popd >/dev/null
+check "check: a .. path into the tree to a tracked file is refused" nonzero "../boot-container/inputs.lock is tracked by git"
+run "$SCRIPT" --check --ele "$TMP_ROOT/no-such-dir/../ele.bin" --accept-ele-licence
+check "check: an ELE path that does not resolve is refused" nonzero "ELE firmware: "
+# A git-ignored container given by a relative path passes when pinned. The
+# script judges "tracked" against its own work tree, so the case runs a copy
+# of it in a scratch repository under the temp dir: nothing is written into
+# the checkout (CI runs the suite as a user that cannot write it).
+ele_repo=$TMP_ROOT/ele-repo
+mkdir -p "$ele_repo"
+cp -R "$ROOT/scripts" "$ROOT/boot-container" "$ROOT/secure-world" "$ROOT/system-manager" "$ROOT/platform-image" "$ele_repo/"
+chmod -R u+w "$ele_repo"
+printf '/.ele-lib/\n' >"$ele_repo/.gitignore"
+git -C "$ele_repo" init -q
+git -C "$ele_repo" add -A
+mkdir -p "$ele_repo/.ele-lib/c"
+cp "$TMP_ROOT/ele.bin" "$ele_repo/.ele-lib/c/ele.bin"
+pushd "$ele_repo/.ele-lib" >/dev/null
+run "$ele_repo/scripts/boot-image-inputs.sh" --check --lock "$reallock" --ele c/ele.bin --accept-ele-licence
+popd >/dev/null
+check "check: a git-ignored ELE container given by relative path passes when pinned (scratch repository)" 0 "ele.bin real "
+# The same case in the checkout itself, only where the checkout is writable.
+if [ -w "$ROOT" ] && { [ ! -e "$ROOT/.ele-lib" ] || [ -w "$ROOT/.ele-lib" ]; }; then
+	ele_lib_new=0
+	[ -e "$ROOT/.ele-lib" ] || ele_lib_new=1
+	ign=$ROOT/.ele-lib/boot-image-test.$$
+	mkdir -p "$ign"
+	cp "$TMP_ROOT/ele.bin" "$ign/ele.bin"
+	pushd "$ROOT/.ele-lib" >/dev/null
+	run "$SCRIPT" --check --lock "$reallock" --ele "boot-image-test.$$/ele.bin" --accept-ele-licence
+	popd >/dev/null
+	rm -rf "$ign"
+	[ "$ele_lib_new" -eq 0 ] || rmdir "$ROOT/.ele-lib" 2>/dev/null || true
+	check "check: a git-ignored ELE container given by relative path passes when pinned" 0 "ele.bin real "
+else
+	echo "skip: the in-checkout git-ignored ELE case ($ROOT is not writable; the scratch-repository case covers it)"
+fi
+
+# --- --require-real ---
+printf 'sm' >"$TMP_ROOT/sm.bin"
+printf 'bl31' >"$TMP_ROOT/bl31.bin"
+printf 'tee' >"$TMP_ROOT/tee.bin"
+allreal=(--platform-image "$pi" --m7 "$TMP_ROOT/m7.bin" --system-manager "$TMP_ROOT/sm.bin" --bl31 "$TMP_ROOT/bl31.bin" --tee "$TMP_ROOT/tee.bin" --lock "$reallock")
+run "$SCRIPT" --collect "$TMP_ROOT/rr1" --require-real "${allreal[@]}"
+check "require-real: one stand-in (ele.bin) is refused" nonzero "--require-real: STAND-IN inputs: ele.bin"
+expect "require-real: the refused run leaves no inputs.txt" [ ! -e "$TMP_ROOT/rr1/inputs.txt" ]
+run "$SCRIPT" --check --require-real "${allreal[@]}"
+check "require-real: --check names the one stand-in" nonzero "ele.bin STAND-IN" "--require-real: STAND-IN inputs: ele.bin"
+run "$SCRIPT" --collect "$TMP_ROOT/rr2" --require-real --accept-ele-licence --ele "$TMP_ROOT/ele.bin" "${allreal[@]}"
+check "require-real: eight real inputs are collected" 0 "collected into"
+expect "require-real: inputs.txt has eight real lines" [ "$(count_in "$TMP_ROOT/rr2/inputs.txt" ' real ')" -eq 8 ]
+run "$SCRIPT" --check --require-real
+check "require-real: the committed tree, all stand-ins, is refused" nonzero "STAND-IN inputs: m33_image.bin m7_image.bin bl31.bin tee.bin u-boot.bin ele.bin oei.bin spl.bin"
+
+# --- collect re-checks each pinned copy against its pin ---
+# A cp first on PATH appends a byte to the source as it copies $SWAP_NAME: the
+# file the check step digested is not the file copied. The refused run removes
+# every file it wrote.
+swapbin=$TMP_ROOT/swapbin
+mkdir -p "$swapbin"
+cat >"$swapbin/cp" <<'SH'
+#!/bin/bash
+for last; do :; done
+if [ "${last##*/}" = "$SWAP_NAME" ]; then printf 'X' >>"${@: -2:1}"; fi
+exec "$REAL_CP" "$@"
+SH
+chmod +x "$swapbin/cp"
+swap_collect() { # swap_collect <out dir> <name to swap>
+	cp "$TMP_ROOT/m7.bin" "$TMP_ROOT/swap-m7.bin"
+	cp "$TMP_ROOT/ele.bin" "$TMP_ROOT/swap-ele.bin"
+	run env SWAP_NAME="$2" REAL_CP="$(command -v cp)" PATH="$swapbin:$PATH" "$SCRIPT" --collect "$1" \
+		--accept-ele-licence --m7 "$TMP_ROOT/swap-m7.bin" --ele "$TMP_ROOT/swap-ele.bin" --lock "$reallock"
+}
+for spec in "m7 m7_image.bin m7_sha256" "ele ele.bin ele_container_sha256"; do
+	read -r k nm pin <<<"$spec"
+	swap_collect "$TMP_ROOT/swap-$k" "$nm"
+	check "collect: an $k copy that differs from the checked source is refused" nonzero "of the copy is not an $pin line"
+	left=$(ls -A "$TMP_ROOT/swap-$k" 2>/dev/null || true)
+	expect "collect: a refused $k copy leaves no file (found: ${left//$'\n'/ })" [ -z "$left" ]
+done
+swap_collect "$TMP_ROOT/swap-ok" none
+check "collect: ELE and M7 copies equal to their pins are collected" 0 "collected into"
+expect "collect: inputs.txt lists the pinned ELE and M7 copies as real" \
+	[ "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'ele.bin real')" -eq 1 -a "$(count_in "$TMP_ROOT/swap-ok/inputs.txt" 'm7_image.bin real')" -eq 1 ]
+
+# --- a copy that fails removes what the collection wrote ---
+# A cp first on PATH writes part of $FAIL_NAME and exits 1 (a full disk, an
+# unreadable source). The M7 copy and the stand-ins before ele.bin are
+# already written; the failed run removes them, the partial file and
+# inputs.txt.
+failbin=$TMP_ROOT/failbin
+mkdir -p "$failbin"
+cat >"$failbin/cp" <<'SH'
+#!/bin/bash
+for last; do :; done
+if [ "${last##*/}" = "$FAIL_NAME" ]; then
+	head -c 16 -- "${@: -2:1}" >"$last"
+	echo "cp: error writing '$last': No space left on device" >&2
+	exit 1
+fi
+exec "$REAL_CP" "$@"
+SH
+chmod +x "$failbin/cp"
+run env FAIL_NAME=ele.bin REAL_CP="$(command -v cp)" PATH="$failbin:$PATH" "$SCRIPT" --collect "$TMP_ROOT/cpfail" \
+	--accept-ele-licence --m7 "$TMP_ROOT/m7.bin" --ele "$TMP_ROOT/ele.bin" --lock "$reallock"
+check "collect: a cp that fails is refused" nonzero "No space left on device"
+left=$(ls -A "$TMP_ROOT/cpfail" 2>/dev/null || true)
+expect "collect: a failed cp leaves no input file and no inputs.txt (found: ${left//$'\n'/ })" [ -z "$left" ]
+
 # --- assembly, signing, verification and tamper (scripts/ahab/boot-image.sh) ---
 BI=$ROOT/scripts/ahab/boot-image.sh
 img_out=$TMP_ROOT/img
@@ -235,41 +503,102 @@ run "$SCRIPT" --collect "$TMP_ROOT/in3"
 expect "image: stand-in inputs collected" [ -s "$TMP_ROOT/in3/inputs.txt" ]
 run "$BI" --inputs "$TMP_ROOT/in3" --out "$img_out" --policy-out "$TMP_ROOT/img.policy"
 check "image: assemble, verify every container, check the whole image, tamper payloads, headers, signature blocks" 0 \
-	"3 of 3 containers authenticate" "6 payloads equal their inputs" "policy: OK" \
-	"rm-layout: OK, containers 3, known deviations: a55-own-container(simplification) ele-core-6(unconfirmed) ele-oem-srk(simplification) m7-load-m7-view(unconfirmed) sig-align-4(unconfirmed)" \
+	"3 of 3 containers authenticate" "8 payloads equal their inputs" "policy: OK" \
+	"rm-layout: OK, containers 3, known deviations: ele-core-6(unconfirmed) m7-load-m7-view(unconfirmed) sig-align-4(unconfirmed)" \
 	"tamper: ele.bin" "tamper: m33_image.bin" "tamper: m7_image.bin" \
 	"tamper: bl31.bin" "tamper: u-boot.bin" "tamper: tee.bin" \
 	"tamper: container 0 header" "tamper: container 0 signature block" \
 	"tamper: container 1 header" "tamper: container 1 signature block" \
 	"tamper: container 2 header" "tamper: container 2 signature block" \
-	"STAND-IN payloads in this image: 6" "boot-image-test: OK"
-expect "image: boot-image.bin and SHA256SUMS written" [ -s "$img_out/boot-image.bin" ] && [ -s "$img_out/SHA256SUMS" ]
-if (cd "$img_out" && sha256sum -c SHA256SUMS >/dev/null 2>&1); then
-	pass "image: SHA256SUMS verifies"
-else
-	fail "image: SHA256SUMS verifies"
-fi
+	"STAND-IN payloads in this image: 8 (see $img_out/current/inputs.txt)" \
+	"image: $img_out/current/boot-image.bin" "boot-image-test: OK"
+# The set is published as make boot-image publishes it: BI_OUT/current, a
+# relative link to one version directory v.*, and nothing flat in BI_OUT.
+# is_current <link>: a relative link to a version directory v.* beside it
+is_current() {
+	local t
+	[ -L "$1" ] && t=$(readlink "$1") || return 1
+	case "$t" in */*) return 1 ;; v.*) [ -d "$1" ] ;; *) return 1 ;; esac
+}
+# no_flat <BI_OUT>: no boot-image.bin, inputs.txt or SHA256SUMS straight in it
+no_flat() {
+	local f
+	for f in boot-image.bin inputs.txt SHA256SUMS; do [ ! -e "$1/$f" ] && [ ! -L "$1/$f" ] || return 1; done
+}
+# nothing_published <BI_OUT>: no image and no current link
+nothing_published() { [ ! -e "$1/boot-image.bin" ] && [ ! -e "$1/current" ] && [ ! -L "$1/current" ]; }
+# one_version <BI_OUT>: exactly one version directory, the one current names
+one_version() {
+	local f n=0
+	for f in "$1"/v.*; do [ ! -e "$f" ] || n=$((n + 1)); done
+	[ "$n" -eq 1 ] && [ -d "$1/$(readlink "$1/current")" ]
+}
+# sums_ok <dir>: the SHA256SUMS in <dir> verifies
+sums_ok() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }
+expect "image: current is a relative link to a version directory v.*" is_current "$img_out/current"
+expect "image: boot-image.bin written under current/" [ -s "$img_out/current/boot-image.bin" ]
+expect "image: SHA256SUMS written under current/" [ -s "$img_out/current/SHA256SUMS" ]
+expect "image: SHA256SUMS verifies" sums_ok "$img_out/current"
+expect "image: BI_OUT holds no flat boot-image.bin, inputs.txt or SHA256SUMS" no_flat "$img_out"
+expect "image: BI_OUT holds one version directory" one_version "$img_out"
 extra=0
-for f in "$img_out"/*; do
+for f in "$img_out/current"/*; do
 	case "${f##*/}" in boot-image.bin | inputs.txt | SHA256SUMS) ;; *) extra=$((extra + 1)) ;; esac
+done
+for f in "$img_out"/* "$img_out"/.[!.]*; do
+	[ -e "$f" ] || [ -L "$f" ] || continue
+	case "${f##*/}" in current | v.*) ;; *) extra=$((extra + 1)) ;; esac
 done
 if [ "$extra" -eq 0 ]; then
 	pass "image: the out directory holds no key or fuse script"
 else
-	fail "image: the out directory holds no key or fuse script" "$(ls "$img_out")"
+	fail "image: the out directory holds no key or fuse script" "$(ls -A "$img_out" "$img_out/current/")"
 fi
+# a second run into the same BI_OUT, one that also holds a flat set of the
+# layout before current, replaces the set: one version directory, nothing flat
+cp -a "$img_out" "$TMP_ROOT/img-again"
+cp "$img_out/current/"* "$TMP_ROOT/img-again/"
+old_ver=$(readlink "$TMP_ROOT/img-again/current")
+run "$BI" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/img-again"
+check "image: a second run into the same BI_OUT succeeds" 0 "image: $TMP_ROOT/img-again/current/boot-image.bin" "boot-image-test: OK"
+expect "image: the second run's current is a link to a version directory" is_current "$TMP_ROOT/img-again/current"
+expect "image: the second run's current names a new version directory" [ "$(readlink "$TMP_ROOT/img-again/current")" != "$old_ver" ]
+expect "image: the second run leaves one version directory" one_version "$TMP_ROOT/img-again"
+expect "image: the second run removes the flat set" no_flat "$TMP_ROOT/img-again"
+expect "image: the second run's SHA256SUMS verifies" sums_ok "$TMP_ROOT/img-again/current"
+rm -rf "$TMP_ROOT/img-again"
 
 # --no-tamper is not an option: the tamper checks cannot be skipped
 run "$BI" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/img-nt" --no-tamper
 check "image: --no-tamper is rejected as an unknown option" nonzero "usage: boot-image.sh"
-expect "image: --no-tamper wrote no image" [ ! -e "$TMP_ROOT/img-nt/boot-image.bin" ]
+# A container block of boot-image.yaml without fuse_version or sw_version is
+# refused before anything is signed (nxpimage would take 0 for it).
+for vkey in sw_version fuse_version; do
+	bifx=$TMP_ROOT/bifx-$vkey/scripts/ahab
+	mkdir -p "$bifx"
+	for f in "$ROOT/scripts/ahab"/*; do [ ! -f "$f" ] || cp -p "$f" "$bifx/"; done
+	chmod -R u+w "$bifx"
+	seen=0
+	while IFS= read -r l; do
+		if [[ "$l" =~ ^[[:space:]]+$vkey: ]]; then
+			seen=$((seen + 1))
+			[ "$seen" -ne 2 ] || continue
+		fi
+		printf '%s\n' "$l"
+	done <"$ROOT/scripts/ahab/boot-image.yaml" >"$bifx/boot-image.yaml"
+	run "$bifx/boot-image.sh" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/bifx-$vkey/out"
+	check "image: a configuration whose container block 1 has no $vkey is refused before signing" nonzero \
+		"container block 1 of boot-image.yaml has no $vkey" "lacks a version key, nothing signed"
+	expect "image: no image is published for a configuration without $vkey" nothing_published "$TMP_ROOT/bifx-$vkey/out"
+done
+expect "image: --no-tamper published no image" nothing_published "$TMP_ROOT/img-nt"
 
 # a payload changed after collection, inputs.txt left alone: refused, nothing written
 cp -r "$TMP_ROOT/in3" "$TMP_ROOT/in4"
 printf 'X' >>"$TMP_ROOT/in4/bl31.bin"
 run "$BI" --inputs "$TMP_ROOT/in4" --out "$TMP_ROOT/img-ch"
 check "image: a payload changed after collection is refused" nonzero "bl31.bin" "changed since collection"
-expect "image: the refused run wrote no image" [ ! -e "$TMP_ROOT/img-ch/boot-image.bin" ]
+expect "image: the refused run published no image" nothing_published "$TMP_ROOT/img-ch"
 # a missing inputs.txt entry is refused too
 cp -r "$TMP_ROOT/in3" "$TMP_ROOT/in5"
 : >"$TMP_ROOT/in5/inputs.txt.new"
@@ -278,13 +607,13 @@ mv "$TMP_ROOT/in5/inputs.txt.new" "$TMP_ROOT/in5/inputs.txt"
 run "$BI" --inputs "$TMP_ROOT/in5" --out "$TMP_ROOT/img-ms"
 check "image: an inputs.txt without an entry for a payload is refused" nonzero "no entry for tee.bin"
 
-run "$BI" verify "$img_out/boot-image.bin"
+run "$BI" verify "$img_out/current/boot-image.bin"
 check "verify: the written image verifies" 0 "verify: OK"
 
 # The whole-image policy check, and two mutations of its manifest (each in the temp dir).
 PC=$ROOT/scripts/ahab/policy-check.sh
 BIM=$ROOT/scripts/ahab/boot-image-manifest.yaml
-run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/img.policy" "$BIM"
+run "$PC" "$img_out/current/boot-image.bin" "$TMP_ROOT/img.policy" "$BIM"
 check "policy: the whole image passes against boot-image-manifest.yaml" 0 "policy: OK"
 
 # The SPSDK-free layout check (scripts/ahab/rm-layout-check.py): the build above printed
@@ -293,24 +622,25 @@ check "policy: the whole image passes against boot-image-manifest.yaml" 0 "polic
 # the policy file carries (nxpimage's hash file).
 RMC=$ROOT/scripts/ahab/rm-layout-check.py
 RMP=$ROOT/scripts/ahab/boot-image-rm-profile.txt
-rm_srk=
+rm_srk='' rm_nsrk=''
 while IFS='=' read -r k v; do
 	if [ "$k" = SRK_TABLE_HASH ]; then rm_srk=$v; fi
+	if [ "$k" = NXP_SRK_TABLE_HASH ]; then rm_nsrk=$v; fi
 done <"$TMP_ROOT/img.policy"
-run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$RMP" --srk-hash "$rm_srk"
+run python3 -I "$RMC" "$img_out/current/boot-image.bin" --profile "$RMP" --srk-hash "$rm_srk" --nxp-srk-hash "$rm_nsrk"
 check "rm-layout: the written image passes boot-image-rm-profile.txt" 0 "rm-layout: OK, containers 3"
 while IFS= read -r l; do
 	[[ "$l" == deviation=m7-load-m7-view* ]] || echo "$l"
 done <"$RMP" >"$TMP_ROOT/rm-no-m7.profile"
-run python3 -I "$RMC" "$img_out/boot-image.bin" --profile "$TMP_ROOT/rm-no-m7.profile" --srk-hash "$rm_srk"
+run python3 -I "$RMC" "$img_out/current/boot-image.bin" --profile "$TMP_ROOT/rm-no-m7.profile" --srk-hash "$rm_srk" --nxp-srk-hash "$rm_nsrk"
 check "rm-layout: the image fails a profile without m7-load-m7-view" 1 \
-	"FAIL deviation c1/e1: m7-load-m7-view (rule m7-tcm)" "rm-layout: FAIL (1)"
+	"FAIL deviation c1/e2: m7-load-m7-view (rule m7-tcm)" "rm-layout: FAIL (1)"
 man=$(<"$BIM")
 swapped=${man//ATF_/@@_}
 swapped=${swapped//TEE_/ATF_}
 swapped=${swapped//@@_/TEE_}
 printf '%s\n' "$swapped" >"$TMP_ROOT/man-swap.yaml"
-run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/img.policy" "$TMP_ROOT/man-swap.yaml"
+run "$PC" "$img_out/current/boot-image.bin" "$TMP_ROOT/img.policy" "$TMP_ROOT/man-swap.yaml"
 check "policy: a manifest with the atf and tee entries swapped is refused" nonzero "policy: FAILED"
 mapfile -t man_lines <"$BIM"
 # The last image entry starts at the last "- core_id:" line and runs to the end of the file;
@@ -327,10 +657,10 @@ for i in "${!man_lines[@]}"; do
 	esac
 done
 printf '%s\n' "${man_lines[@]:0:$last_entry}" >"$TMP_ROOT/man-drop.yaml"
-run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/img.policy" "$TMP_ROOT/man-drop.yaml"
+run "$PC" "$img_out/current/boot-image.bin" "$TMP_ROOT/img.policy" "$TMP_ROOT/man-drop.yaml"
 check "policy: a manifest with one entry dropped is refused" nonzero "policy: FAILED" "image entries, the manifest lists 2"
 printf '%s\n' "${man_lines[@]:0:$role_first}" "${man_lines[@]:$role_second}" >"$TMP_ROOT/man-dropc.yaml"
-run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/img.policy" "$TMP_ROOT/man-dropc.yaml"
+run "$PC" "$img_out/current/boot-image.bin" "$TMP_ROOT/img.policy" "$TMP_ROOT/man-dropc.yaml"
 check "policy: a manifest with one container dropped is refused" nonzero "policy: FAILED" "the image holds"
 
 # The M7 execution metadata of the built image, read back with nxpimage ahab parse.
@@ -344,18 +674,19 @@ WANT_M7_ENTRY=0x303c0000
 WANT_M7_CONTAINER_OFFSET=$((0x4000))
 spsdk_venv=$("$ROOT/scripts/ahab/spsdk-venv.sh")
 mkdir -p "$TMP_ROOT/m7parse"
-run "$spsdk_venv/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$img_out/boot-image.bin" -o "$TMP_ROOT/m7parse"
+run "$spsdk_venv/bin/nxpimage" ahab parse -f mimx9596 -r b0 -b "$img_out/current/boot-image.bin" -o "$TMP_ROOT/m7parse"
 expect "m7: nxpimage ahab parse reads the full image" [ "$RC" -eq 0 -a -f "$TMP_ROOT/m7parse/parsed_config.yaml" ]
-# m7_field <key>: <key> of the second image of the second container in parsed_config.yaml
+# m7_field <key>: <key> of the third image of the second container in parsed_config.yaml
+# (V1 is parsed as a binary_container, O1 a container)
 m7_field() {
 	local l ci=-1 ii=-1
 	while IFS= read -r l; do
 		l=${l%$'\r'}
 		case "$l" in
-		"    container:"*) ci=$((ci + 1)); ii=-1 ;;
+		"    container:"* | "    binary_container:"*) ci=$((ci + 1)); ii=-1 ;;
 		*"image_path:"*) ii=$((ii + 1)) ;;
 		*"$1:"*)
-			if [ "$ci" -eq 1 ] && [ "$ii" -eq 1 ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
+			if [ "$ci" -eq 1 ] && [ "$ii" -eq 2 ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
 				l=${l#*"$1:"}; l=${l//[\'\" ]/}; echo "${l,,}"; return
 			fi ;;
 		esac
@@ -400,7 +731,7 @@ for o in range(0, int(sys.argv[2]), 0x400):
 print(" ".join(out))
 PY
 }
-offsets=$(walk_containers "$img_out/boot-image.bin" "${first_payload:-0}")
+offsets=$(walk_containers "$img_out/current/boot-image.bin" "${first_payload:-0}")
 read -r -a offs <<<"$offsets"
 WANT_LAST_CONTAINER_OFFSET=$((0x8000))
 # the bound must lie past the last container header, or the walk could not see it
@@ -422,15 +753,15 @@ PY
 m7_refused() { ! m7_offsets_ok "$@"; }
 # (a) a header-shaped 0x02 ?? ?? 0x87 inside a payload, past the bound, is not a container
 planted=$((0x10000))
-patch_image "$img_out/boot-image.bin" "$TMP_ROOT/plant.bin" "$planted" "02a1b287"
+patch_image "$img_out/current/boot-image.bin" "$TMP_ROOT/plant.bin" "$planted" "02a1b287"
 read -r -a poffs <<<"$(walk_containers "$TMP_ROOT/plant.bin" "$first_payload")"
 expect "m7: a planted 02 ?? ?? 87 at $planted, past the bound $first_payload, is not counted (found: ${poffs[*]})" \
 	m7_offsets_ok "${poffs[@]}"
 # (b) the M7 container header dropped, or moved off its offset, is refused
-patch_image "$img_out/boot-image.bin" "$TMP_ROOT/nom7.bin" "$WANT_M7_CONTAINER_OFFSET" "00000000"
+patch_image "$img_out/current/boot-image.bin" "$TMP_ROOT/nom7.bin" "$WANT_M7_CONTAINER_OFFSET" "00000000"
 read -r -a doffs <<<"$(walk_containers "$TMP_ROOT/nom7.bin" "$first_payload")"
 expect "m7: a dropped M7 container header is refused (found: ${doffs[*]})" m7_refused "${doffs[@]}"
-patch_image "$img_out/boot-image.bin" "$TMP_ROOT/mv.bin" "$WANT_M7_CONTAINER_OFFSET" "00000000"
+patch_image "$img_out/current/boot-image.bin" "$TMP_ROOT/mv.bin" "$WANT_M7_CONTAINER_OFFSET" "00000000"
 patch_image "$TMP_ROOT/mv.bin" "$TMP_ROOT/mv2.bin" "$((WANT_M7_CONTAINER_OFFSET + 0x400))" "02ac0387"
 read -r -a moffs <<<"$(walk_containers "$TMP_ROOT/mv2.bin" "$first_payload")"
 expect "m7: an M7 container header moved off its offset is refused (found: ${moffs[*]})" m7_refused "${moffs[@]}"
@@ -442,7 +773,7 @@ field() {
 	while IFS= read -r l; do
 		l=${l%$'\r'}
 		case "$l" in
-		"    container:"*) ci=$((ci + 1)); ii=-1 ;;
+		"    container:"* | "    binary_container:"*) ci=$((ci + 1)); ii=-1 ;;
 		*"image_path:"*) ii=$((ii + 1)) ;;
 		*"$3:"*)
 			if [ "$ci" -eq "$1" ] && [ "$ii" -eq "$2" ] && [[ "$l" != "#"* && "$l" != *"# "* ]]; then
@@ -468,7 +799,7 @@ done
 #       CFG_DRAM_BASE + 0x0C000000, with CFG_DRAM_BASE ?= 0x80000000 for the mx95
 #       flavours at conf.mk:299.
 #  atf: imx-atf af9eb2c plat/imx/imx9/imx95/include/platform_def.h:33,
-#       BL31_BASE U(0x8A200000); SPSDK 3.14.0's atf default is the same address.
+#       BL31_BASE U(0x8A200000); SPSDK 3.14.1's atf default is the same address.
 #  uboot: a stand-in, SPSDK's default, not asserted.
 WANT_ATF_LOAD=0x8a200000 WANT_ATF_ENTRY=0x8a200000
 WANT_TEE_LOAD=0x8c000000 WANT_TEE_ENTRY=0x8c000000
@@ -486,7 +817,7 @@ for spec in "0 bl31.bin" "1 u-boot.bin" "2 tee.bin"; do
 	expect "a55: container 3 entry $ii carries $nm" a55_carries "$pf" "$TMP_ROOT/in3/$nm"
 done
 # One flipped byte in the first signed payload (the ELE entry): the standalone verify rejects it.
-python3 -I - "$img_out/boot-image.bin" "$TMP_ROOT/bad.bin" <<'PY'
+python3 -I - "$img_out/current/boot-image.bin" "$TMP_ROOT/bad.bin" <<'PY'
 import sys
 d = bytearray(open(sys.argv[1], "rb").read())
 off = d.find(b"STAND-IN ELE firmware") + 100
@@ -498,7 +829,7 @@ check "verify: an image with one changed payload byte is rejected" 1 "verify: FA
 
 # --- negatives beyond payload bytes, on scratch copies of the image ---
 # (a) the image cut short by the last 1 KiB
-cp "$img_out/boot-image.bin" "$TMP_ROOT/cut.bin"
+cp "$img_out/current/boot-image.bin" "$TMP_ROOT/cut.bin"
 truncate -s -1024 "$TMP_ROOT/cut.bin"
 run "$BI" verify "$TMP_ROOT/cut.bin"
 v_rc=$RC
@@ -516,7 +847,7 @@ yaml_vals() { # yaml_vals <key>: the values of <key>: in boot-image.yaml, space 
 	done <"$ROOT/scripts/ahab/boot-image.yaml"
 	echo "${out# }"
 }
-parsed_vals=$("$spsdk_venv/bin/python" -I - "$img_out/boot-image.bin" <<'PY'
+parsed_vals=$("$spsdk_venv/bin/python" -I - "$img_out/current/boot-image.bin" <<'PY'
 import sys
 from spsdk.image.ahab.ahab_image import AHABImage
 from spsdk.utils.family import FamilyRevision
@@ -542,7 +873,7 @@ done
 
 # (b) one non-zero byte in a gap no header, signature block or payload covers: the first
 # zero byte outside every span, read from the parse (not from the bytes)
-gap=$("$spsdk_venv/bin/python" -I - "$img_out/boot-image.bin" <<'PY'
+gap=$("$spsdk_venv/bin/python" -I - "$img_out/current/boot-image.bin" <<'PY'
 import sys
 from spsdk.image.ahab.ahab_image import AHABImage
 from spsdk.utils.family import FamilyRevision
@@ -558,7 +889,7 @@ print(next(o for o in range(len(d)) if not ok[o] and not d[o]))
 PY
 )
 expect "negative (b): a gap offset was found in the parse (got '$gap')" [ -n "$gap" -a -z "${gap//[0-9]/}" ]
-patch_image "$img_out/boot-image.bin" "$TMP_ROOT/gap.bin" "$gap" "01"
+patch_image "$img_out/current/boot-image.bin" "$TMP_ROOT/gap.bin" "$gap" "01"
 run "$PC" "$TMP_ROOT/gap.bin" "$TMP_ROOT/img.policy" "$BIM"
 check "negative (b): a non-zero byte in a gap is refused, naming its offset" nonzero \
 	"policy: FAILED" "$(printf 'non-zero byte at offset 0x%x' "$gap")"
@@ -566,24 +897,123 @@ check "negative (b): a non-zero byte in a gap is refused, naming its offset" non
 # (c) a second image on a fresh test PKI: verify OK, policy FAILED on the SRK table hash
 run "$BI" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/img2" --policy-out "$TMP_ROOT/img2.policy"
 check "negative (c): a second image is built on a fresh test PKI" 0 "policy: OK"
-run "$BI" verify "$TMP_ROOT/img2/boot-image.bin"
+run "$BI" verify "$TMP_ROOT/img2/current/boot-image.bin"
 check "negative (c): the second image verifies on its own PKI" 0 "verify: OK"
-run "$PC" "$TMP_ROOT/img2/boot-image.bin" "$TMP_ROOT/img.policy" "$BIM"
+# The second image has its own V1 (fresh vendor keys): take its NXP_* lines, so that only the
+# OEM values of the first policy file differ.
+{ grep -v '^NXP_' "$TMP_ROOT/img.policy"; grep '^NXP_' "$TMP_ROOT/img2.policy"; } >"$TMP_ROOT/img-c.policy"
+run "$PC" "$TMP_ROOT/img2/current/boot-image.bin" "$TMP_ROOT/img-c.policy" "$BIM"
 check "negative (c): the second image against the first policy file is refused on the SRK table hash" nonzero \
 	"policy: FAILED" "srk_table_hash"
 
 # (d) a policy file with USED_SRK_ID 1
 pol=$(<"$TMP_ROOT/img.policy")
 printf '%s\n' "${pol/USED_SRK_ID=0/USED_SRK_ID=1}" >"$TMP_ROOT/srk1.policy"
-run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/srk1.policy" "$BIM"
+run "$PC" "$img_out/current/boot-image.bin" "$TMP_ROOT/srk1.policy" "$BIM"
 check "negative (d): a policy file with USED_SRK_ID 1 is refused" nonzero "policy: FAILED" "used_srk_id"
 
 # (e) a floor above the image's fuse_version is refused; the same file at 0 is the control
 printf '%s\n' "${pol/FUSE_VERSION_MIN=0/FUSE_VERSION_MIN=1}" >"$TMP_ROOT/fv1.policy"
-run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/fv1.policy" "$BIM"
+run "$PC" "$img_out/current/boot-image.bin" "$TMP_ROOT/fv1.policy" "$BIM"
 check "negative (e): a policy file with FUSE_VERSION_MIN 1 is refused" nonzero "policy: FAILED" "fuse_version"
 printf '%s\n' "${pol/FUSE_VERSION_MIN=0/FUSE_VERSION_MIN=0}" >"$TMP_ROOT/fv0.policy"
-run "$PC" "$img_out/boot-image.bin" "$TMP_ROOT/fv0.policy" "$BIM"
+run "$PC" "$img_out/current/boot-image.bin" "$TMP_ROOT/fv0.policy" "$BIM"
 check "negative (e) control: the same policy file with FUSE_VERSION_MIN 0 passes" 0 "policy: OK"
+
+# --- V1, O1, O2 (docs/plans/376.md slice 2) ---
+# Each container's SRK set and entries (image type/core from the flags, IMX95RM
+# §13.5 as docs/boot-container/dev-boot-workflow-survey.md §8 records them:
+# type 0x3 executable, 0x5 OEI, 0x6 ELE firmware; core 0x1 M33, 0x2 A55, 0xB M7), each
+# container's SRK table hash, and whether each entry's payload starts with its input.
+vo_out=$("$spsdk_venv/bin/python" -I - "$img_out/current/boot-image.bin" "$TMP_ROOT/in3" <<'PY'
+import sys
+from spsdk.image.ahab.ahab_image import AHABImage
+from spsdk.utils.family import FamilyRevision
+d = open(sys.argv[1], "rb").read()
+img = AHABImage.parse(d, FamilyRevision("mimx9596", "b0"))
+names = [["ele.bin"], ["oei.bin", "m33_image.bin", "m7_image.bin", "spl.bin"], ["bl31.bin", "u-boot.bin", "tee.bin"]]
+lay = []
+for k, c in enumerate(img.ahab_containers):
+    lay.append("c%d:%d:%s" % (k, c.flags & 0xF, ",".join("%x/%x" % (i.flags & 0xF, (i.flags >> 4) & 0xF) for i in c.image_array)))
+    print("srk c%d %s" % (k, c.get_srk_hash().hex().lower()))
+    for j, i in enumerate(c.image_array):
+        name = names[k][j] if k < len(names) and j < len(names[k]) else "-"
+        try:
+            b = open(sys.argv[2] + "/" + name, "rb").read()
+        except OSError:
+            b = None
+        ok = b is not None and d[i.image_offset:i.image_offset + len(b)] == b
+        print("carries c%d/e%d %s: %s" % (k, j, name, "yes" if ok else "no"))
+print("layout: " + " ".join(lay) + ";")
+PY
+)
+vo_has() { [[ "$vo_out" == *"$1"* ]]; }
+expect "v1o1o2: V1 on the NXP set (ELE), O1 OEI/M33/M7/SPL and O2 three A55 entries on the OEM set" \
+	vo_has "layout: c0:1:6/6 c1:2:5/1,3/1,3/b,3/2 c2:2:3/2,3/2,3/2;"
+for spec in "0 0 ele.bin" "1 0 oei.bin" "1 1 m33_image.bin" "1 2 m7_image.bin" "1 3 spl.bin" \
+	"2 0 bl31.bin" "2 1 u-boot.bin" "2 2 tee.bin"; do
+	read -r ci ii nm <<<"$spec"
+	expect "v1o1o2: container $ci entry $ii carries $nm" vo_has "carries c$ci/e$ii $nm: yes"
+done
+for nm in oei.bin spl.bin; do
+	in_line=
+	while IFS= read -r l; do case "$l" in "$nm "*) in_line=$l ;; esac; done <"$TMP_ROOT/in3/inputs.txt"
+	expect "v1o1o2: $nm is collected as a STAND-IN (inputs.txt: '$in_line')" [ "${in_line#"$nm STAND-IN "}" != "$in_line" ]
+	expect "v1o1o2: the $nm stand-in is labelled" [ "$(dd if="$TMP_ROOT/in3/$nm" bs=9 count=1 2>/dev/null)" = "STAND-IN " ]
+done
+# V1 is not signed by the OEM SRK: its table hash is the policy's NXP_SRK_TABLE_HASH, not
+# SRK_TABLE_HASH (the OEM anchor), and the layout check refuses the OEM hash as V1's anchor.
+oem_srk='' nxp_srk=''
+while IFS='=' read -r k v; do
+	case $k in SRK_TABLE_HASH) oem_srk=${v,,} ;; NXP_SRK_TABLE_HASH) nxp_srk=${v,,} ;; esac
+done <"$TMP_ROOT/img.policy"
+expect "v1o1o2: the policy file carries two different SRK table hashes" [ -n "$oem_srk" -a -n "$nxp_srk" -a "$oem_srk" != "$nxp_srk" ]
+expect "v1o1o2: O1 and O2 are signed by the OEM SRK table" vo_has "srk c1 $oem_srk"
+expect "v1o1o2: O2 is signed by the OEM SRK table" vo_has "srk c2 $oem_srk"
+expect "v1o1o2: V1 is signed by the vendor SRK table" vo_has "srk c0 $nxp_srk"
+vo_lacks() { ! vo_has "$1"; }
+expect "v1o1o2: V1 is not signed by the OEM SRK table" vo_lacks "srk c0 $oem_srk"
+run python3 -I "$RMC" "$img_out/current/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$nxp_srk"
+check "v1o1o2: the image passes the layout check with both anchors" 0 "ok srk-hash c0/-" "ok loader-set c2/-" "rm-layout: OK, containers 3"
+run python3 -I "$RMC" "$img_out/current/boot-image.bin" --profile "$RMP" --srk-hash "$oem_srk" --nxp-srk-hash "$oem_srk"
+check "v1o1o2: the OEM anchor never accepts V1" 1 "FAIL nxp-srk-hash -" "rm-layout: FAIL"
+# The two SRK table hashes are selected by each container's srk_set (srk-hash.py), never by
+# its position: a mislabelled container fails the build before anything is signed, instead
+# of hashing the wrong table. mislabel <name> <srk_set line number, 1-based> <new value>
+# writes a copy of scripts/ahab with that srk_set line of boot-image.yaml changed.
+mislabel() {
+	local d=$TMP_ROOT/srkset-$1/scripts/ahab l n=0
+	mkdir -p "$d"
+	for f in "$ROOT/scripts/ahab"/*; do [ ! -f "$f" ] || cp -p "$f" "$d/"; done
+	chmod -R u+w "$d"
+	while IFS= read -r l; do
+		if [[ "$l" =~ ^[[:space:]]+srk_set: ]]; then
+			n=$((n + 1))
+			[ "$n" -ne "$2" ] || l=${l%%srk_set:*}"srk_set: $3"
+		fi
+		printf '%s\n' "$l"
+	done <"$ROOT/scripts/ahab/boot-image.yaml" >"$d/boot-image.yaml"
+}
+mislabel v1-oem 1 oem
+run "$TMP_ROOT/srkset-v1-oem/scripts/ahab/boot-image.sh" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/srkset-v1-oem/out"
+check "srk-set: V1 labelled oem (no vendor-set container) is refused before signing" nonzero \
+	"no container with srk_set nxp" "no vendor SRK table hash, nothing signed"
+expect "srk-set: no image is published with V1 labelled oem" nothing_published "$TMP_ROOT/srkset-v1-oem/out"
+mislabel o2-nxp 3 nxp
+run "$TMP_ROOT/srkset-o2-nxp/scripts/ahab/boot-image.sh" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/srkset-o2-nxp/out"
+check "srk-set: O2 labelled nxp (two vendor-set tables) is refused before signing" nonzero \
+	"different SRK tables" "no vendor SRK table hash, nothing signed"
+expect "srk-set: no image is published with O2 labelled nxp" nothing_published "$TMP_ROOT/srkset-o2-nxp/out"
+mislabel o1-nxp 2 nxp
+run "$TMP_ROOT/srkset-o1-nxp/scripts/ahab/boot-image.sh" --inputs "$TMP_ROOT/in3" --out "$TMP_ROOT/srkset-o1-nxp/out"
+check "srk-set: O1 labelled nxp (O1 read as a vendor table) is refused before signing" nonzero \
+	"different SRK tables" "no vendor SRK table hash, nothing signed"
+expect "srk-set: no image is published with O1 labelled nxp" nothing_published "$TMP_ROOT/srkset-o1-nxp/out"
+# One manifest: no tracked file names the retired container manifest (the plan records the
+# change and is left as written).
+cm=container-manifest
+retired=$(cd "$ROOT" && git grep -l "$cm.yaml" -- . ':!docs/plans/' 2>/dev/null || true)
+expect "manifest: no tracked file names $cm.yaml (found: ${retired//$'\n'/ })" [ -z "$retired" ]
+expect "manifest: $cm.yaml is gone" [ ! -e "$ROOT/scripts/ahab/$cm.yaml" ]
 
 finish

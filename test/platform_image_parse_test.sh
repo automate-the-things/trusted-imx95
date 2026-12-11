@@ -17,7 +17,7 @@ real_bash=$(command -v bash)
 # A PATH with only the tools the script uses, and no bitbake of the host.
 tools=$tmp/tools
 mkdir -p "$tools" "$tmp/stub"
-for t in env sed cp mkdir dirname basename cat rm git; do
+for t in env sed cp mkdir dirname basename cat rm rmdir git; do
 	ln -s "$(command -v "$t")" "$tools/$t"
 done
 
@@ -39,14 +39,34 @@ case $1 in
 -m) echo kill >>"$BB_KILL_LOG" ;;
 -p)
 	echo "$BB_NUMBER_THREADS|$PARALLEL_MAKE" >"$BB_KILL_LOG.env"
+	echo "$BB_ENV_PASSTHROUGH_ADDITIONS" >"$BB_KILL_LOG.pass"
 	exit "${BB_P_RC:-0}"
 	;;
 -e)
 	echo "$2" >>"$BB_LOG"
+	# BB_DBG_MODE: how the debug image answers under rpmb (skip is the real recipe).
+	if [ "$2" = trusted-imx95-image-debug ] && [ "${TRUSTED_IMX95_FTPM_NV:-}" = rpmb ] && [ "${BB_DBG_MODE-skip}" != ok ]; then
+		case ${BB_DBG_MODE-skip} in
+		skip) echo "ERROR: trusted-imx95-image-debug was skipped: the debug image is for development boards only: TRUSTED_IMX95_FTPM_NV = \"rpmb\" (production) is refused" >&2 ;;
+		*) echo "ERROR: ParseError in trusted-imx95-image-debug: syntax error" >&2 ;;
+		esac
+		exit 1
+	fi
 	echo "MACHINE=\"$BB_MACHINE\""
 	echo "DISTRO=\"${BB_DISTRO-trusted-imx95}\""
 	echo "INIT_MANAGER=\"${BB_INIT-systemd}\""
 	echo "IMAGE_FEATURES=\"${BB_FEATURES-read-only-rootfs tools-debug package-management}\""
+	# What bitbake holds for the selector: the environment's value (it is passed
+	# through) or the recipe default; BB_NV overrides both.
+	echo "TRUSTED_IMX95_FTPM_NV=\"${BB_NV-${TRUSTED_IMX95_FTPM_NV:-reefs}}\""
+	# The EK recipe's defaults; BB_EK_HANDLE and BB_EK_ALG override them, and
+	# BB_EK_FAIL makes the recipe fail to parse (as an emptied value skips it).
+	if [ "$2" = trusted-imx95-ftpm-ek ] && [ -n "${BB_EK_FAIL:-}" ]; then
+		echo "ERROR: Nothing PROVIDES 'trusted-imx95-ftpm-ek'" >&2
+		exit 1
+	fi
+	echo "TRUSTED_IMX95_FTPM_EK_HANDLE=\"${BB_EK_HANDLE-0x81010001}\""
+	echo "TRUSTED_IMX95_FTPM_EK_ALG=\"${BB_EK_ALG-rsa2048}\""
 	;;
 esac
 EOF
@@ -55,7 +75,7 @@ chmod +x "$tmp/stub/bitbake"
 run2() { # PATH-dir MACHINE [P-RC]: runs the script into $tmp/d as it is; sets rc and out
 	rm -f "$tmp/log" "$tmp/kill"
 	rc=0
-	out=$(PATH=$1 PLATFORM_IMAGE_FETCH=$tmp/fetch BB_LOG=$tmp/log BB_KILL_LOG=$tmp/kill BB_INIT_LOG=$tmp/init.log \
+	out=$(PATH=$1 PLATFORM_IMAGE_FETCH=${FETCH:-$tmp/fetch} FETCH_ST_LOG=$tmp/st.log BB_LOG=$tmp/log BB_KILL_LOG=$tmp/kill BB_INIT_LOG=$tmp/init.log \
 		BB_MACHINE=$2 BB_P_RC=${3:-0} "$real_bash" "$script" "$tmp/d" 2>&1) || rc=$?
 }
 run() { # PATH-dir MACHINE [P-RC]: the same into a fresh dir
@@ -70,8 +90,83 @@ expect "no bitbake: it says bitbake is not on PATH" test "${out##*bitbake is not
 run "$tmp/stub:$tools" "$want"
 expect "matching MACHINE: the script passes" test "$rc" -eq 0
 expect "matching MACHINE: it reports OK" test "${out##*parse: OK*}" != "$out"
-expect "both image targets were queried" test "$(cat "$tmp/log")" = "trusted-imx95-image
+expect "the fTPM recipe, the EK recipe and both image targets were queried" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek
+trusted-imx95-image
 trusted-imx95-image-debug"
+expect "the default NV backend is reefs and the run says so" test "${out##*fTPM NV backend reefs (TRUSTED_IMX95_FTPM_NV, the recipe default*}" != "$out"
+expect "the default EK pair: the run says so" test "${out##*fTPM EK handle 0x81010001, algorithm rsa2048*}" != "$out"
+expect "the selector is passed through to bitbake" test "$(cat "$tmp/kill.pass")" = " BB_NUMBER_THREADS PARALLEL_MAKE TRUSTED_IMX95_FTPM_NV"
+
+# TRUSTED_IMX95_FTPM_NV=rpmb (production): the production image parses, the debug image skips itself.
+TRUSTED_IMX95_FTPM_NV=rpmb run "$tmp/stub:$tools" "$want"
+expect "rpmb: the parse passes" test "$rc" -eq 0
+expect "rpmb: it reports OK" test "${out##*parse: OK*}" != "$out"
+expect "rpmb: the run says the backend is rpmb, from the environment" test "${out##*fTPM NV backend rpmb (TRUSTED_IMX95_FTPM_NV, the environment)*}" != "$out"
+expect "rpmb: the production image was checked, the debug image was only probed for its skip" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek
+trusted-imx95-image
+trusted-imx95-image-debug"
+expect "rpmb: the production image line is printed" test "${out##*trusted-imx95-image MACHINE=*}" != "$out"
+expect "rpmb: the debug image is reported skipped" test "${out##*trusted-imx95-image-debug skipped under TRUSTED_IMX95_FTPM_NV=rpmb*}" != "$out"
+expect "rpmb: the debug image has no MACHINE line" test "${out##*trusted-imx95-image-debug MACHINE=*}" = "$out"
+
+# The skip is proved: a debug image that parses under rpmb, or fails for another reason, fails the parse.
+TRUSTED_IMX95_FTPM_NV=rpmb BB_DBG_MODE=ok run "$tmp/stub:$tools" "$want"
+expect "rpmb: a debug image that no longer skips fails the parse" test "$rc" -ne 0
+expect "rpmb: the regression is named" test "${out##*the recipe no longer skips itself*}" != "$out"
+expect "rpmb: no OK line on the regression" test "${out##*parse: OK*}" = "$out"
+TRUSTED_IMX95_FTPM_NV=rpmb BB_DBG_MODE=other run "$tmp/stub:$tools" "$want"
+expect "rpmb: a debug image failing for another reason fails the parse" test "$rc" -ne 0
+msg="but not with the recipe's 'was skipped' reason"
+expect "rpmb: the missing skip reason is named" test "${out##*"$msg"*}" != "$out"
+
+# reefs set explicitly parses both images, as the default does.
+TRUSTED_IMX95_FTPM_NV=reefs run "$tmp/stub:$tools" "$want"
+expect "reefs: the parse passes and queries both images" test "$rc" -eq 0 -a "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek
+trusted-imx95-image
+trusted-imx95-image-debug"
+
+# A value that is neither backend stops the parse, before any image is queried.
+BB_NV=flash run "$tmp/stub:$tools" "$want"
+expect "a bad backend: the script fails" test "$rc" -ne 0
+msg="TRUSTED_IMX95_FTPM_NV is 'flash', not reefs or rpmb"
+expect "a bad backend: it names the value" test "${out##*"$msg"*}" != "$out"
+expect "a bad backend: no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm"
+
+# The EK handle and algorithm bitbake uses must be the documented pair.
+BB_EK_HANDLE=0x81010002 run "$tmp/stub:$tools" "$want"
+expect "another EK handle: the script fails" test "$rc" -ne 0
+msg="trusted-imx95-ftpm-ek: TRUSTED_IMX95_FTPM_EK_HANDLE is '0x81010002', the documented EK handle is '0x81010001'"
+expect "another EK handle: it names the variable, the value and the wanted value" test "${out##*"$msg"*}" != "$out"
+expect "another EK handle: the EK recipe was asked for, no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek"
+expect "another EK handle: no OK line" test "${out##*parse: OK*}" = "$out"
+BB_EK_ALG=ecc256 run "$tmp/stub:$tools" "$want"
+expect "another EK algorithm: the script fails" test "$rc" -ne 0
+msg="trusted-imx95-ftpm-ek: TRUSTED_IMX95_FTPM_EK_ALG is 'ecc256', the documented EK algorithm is 'rsa2048'"
+expect "another EK algorithm: it names the variable, the value and the wanted value" test "${out##*"$msg"*}" != "$out"
+BB_EK_HANDLE='' run "$tmp/stub:$tools" "$want"
+expect "an empty EK handle: the script fails" test "$rc" -ne 0
+msg="TRUSTED_IMX95_FTPM_EK_HANDLE is '', the documented EK handle is '0x81010001'"
+expect "an empty EK handle: it names the empty value" test "${out##*"$msg"*}" != "$out"
+BB_EK_ALG='' run "$tmp/stub:$tools" "$want"
+expect "an empty EK algorithm: the script fails" test "$rc" -ne 0
+BB_EK_FAIL=1 run "$tmp/stub:$tools" "$want"
+expect "an EK recipe that does not parse: the script fails" test "$rc" -ne 0
+expect "an EK recipe that does not parse: it says so" test "${out##*bitbake -e trusted-imx95-ftpm-ek failed*}" != "$out"
+expect "an EK recipe that does not parse: no image was queried" test "$(cat "$tmp/log")" = "optee-ftpm
+trusted-imx95-ftpm-ek"
+
+# The environment and bitbake must agree.
+TRUSTED_IMX95_FTPM_NV=rpmb BB_NV=reefs run "$tmp/stub:$tools" "$want"
+expect "disagreeing backends: the script fails" test "$rc" -ne 0
+expect "disagreeing backends: it says they disagree" test "${out##*the fTPM NV backends disagree*}" != "$out"
+
+# The same the other way round.
+TRUSTED_IMX95_FTPM_NV=reefs BB_NV=rpmb run "$tmp/stub:$tools" "$want"
+expect "environment reefs, bitbake rpmb: the script fails" test "$rc" -ne 0
 expect "the build conf was written from the templates" test -f "$tmp/d/build/conf/bblayers.conf" -a -f "$tmp/d/build/conf/local.conf"
 
 run "$tmp/stub:$tools" other-machine
@@ -170,6 +265,76 @@ printf 'mine\n' >"$py"
 run2 "$tmp/stub:$tools" "$want"
 expect "a pyshtables.py in no git checkout: the run fails closed" test "$rc" -ne 0
 expect "a pyshtables.py in no git checkout: it is preserved" test "$(cat "$py")" = mine
+
+# Python byte-code caches in the fetched layer checkouts: a file under a __pycache__
+# directory is removed before the fetch only when git reports it as ignored and
+# untracked; a tracked or not-ignored one fails closed and nothing is removed.
+cat >"$tmp/fetch-st" <<'EOF'
+#!/bin/sh
+# Records what platform-image-fetch.sh would see, then lays out the stub layers.
+for l in bitbake openembedded-core; do
+	git -C "$2/sources/$l" status --porcelain --untracked-files=all --ignored
+done >"$FETCH_ST_LOG" 2>&1
+exec "${0%-st}" "$@"
+EOF
+chmod +x "$tmp/fetch-st"
+pyc_bb=$tmp/d/sources/bitbake/lib/bb/__pycache__/a.cpython-312.pyc
+pyc_oe=$tmp/d/sources/openembedded-core/meta/lib/oe/__pycache__/b.cpython-312.pyc
+mklayers() { # bitbake and openembedded-core checkouts whose __pycache__ files are git-ignored
+	rm -rf "$tmp/d"
+	for l in bitbake openembedded-core; do
+		git init -q "$tmp/d/sources/$l"
+		printf '__pycache__/\n*.pyc\n' >"$tmp/d/sources/$l/.git/info/exclude"
+	done
+	mkdir -p "${pyc_bb%/*}" "${pyc_oe%/*}"
+	printf 'bb\n' >"$pyc_bb"
+	printf 'oe\n' >"$pyc_oe"
+}
+runst() { # runs the script with the recording fetcher
+	rm -f "$tmp/st.log"
+	FETCH=$tmp/fetch-st run2 "$tmp/stub:$tools" "$want"
+}
+mklayers
+runst
+expect "ignored __pycache__ files: the run passes" test "$rc" -eq 0
+expect "ignored __pycache__ files: bitbake's is removed" test ! -e "$pyc_bb"
+expect "ignored __pycache__ files: openembedded-core's is removed" test ! -e "$pyc_oe"
+expect "ignored __pycache__ files: the emptied __pycache__ directories are removed" test ! -e "${pyc_bb%/*}" -a ! -e "${pyc_oe%/*}"
+expect "ignored __pycache__ files: they are gone before the fetcher is called" test -e "$tmp/st.log" -a ! -s "$tmp/st.log"
+
+mklayers
+printf 'stray\n' >"$tmp/d/sources/bitbake/lib/bb/stray.pyc"
+runst
+expect "an ignored file outside __pycache__: the run passes" test "$rc" -eq 0
+expect "an ignored file outside __pycache__: it is kept" test "$(cat "$tmp/d/sources/bitbake/lib/bb/stray.pyc")" = stray
+expect "an ignored file outside __pycache__: the __pycache__ file beside it is removed" test ! -e "$pyc_bb"
+
+mklayers
+git -C "$tmp/d/sources/openembedded-core" add -f meta/lib/oe/__pycache__/b.cpython-312.pyc
+runst
+expect "a tracked __pycache__ file: the run fails closed" test "$rc" -ne 0
+expect "a tracked __pycache__ file: it is kept" test "$(cat "$pyc_oe")" = oe
+expect "a tracked __pycache__ file: the message names it" test "${out##*meta/lib/oe/__pycache__/b.cpython-312.pyc*}" != "$out"
+expect "a tracked __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
+expect "a tracked __pycache__ file: the fetcher is not called" test ! -e "$tmp/st.log"
+
+mklayers
+printf '*.pyc\n!b.cpython-312.pyc\n' >"$tmp/d/sources/openembedded-core/.git/info/exclude"
+runst
+expect "an untracked, not ignored __pycache__ file: the run fails closed" test "$rc" -ne 0
+expect "an untracked, not ignored __pycache__ file: it is kept" test "$(cat "$pyc_oe")" = oe
+expect "an untracked, not ignored __pycache__ file: the message names it" test "${out##*meta/lib/oe/__pycache__/b.cpython-312.pyc*}" != "$out"
+expect "an untracked, not ignored __pycache__ file: nothing is removed" test "$(cat "$pyc_bb")" = bb
+
+# One implementation: the build and parse scripts source the layer clean-up
+# helper and define neither function themselves.
+defines_no_clean() { ! grep -Eq '^[[:space:]]*(pycache_clean|pyshtables_clean)[[:space:]]*\(\)' "$1"; }
+for f in platform-image-build.sh platform-image-parse.sh; do
+	expect "$f: defines no pycache_clean or pyshtables_clean of its own" defines_no_clean "$ROOT/scripts/$f"
+	expect "$f: sources platform-image-layers.sh" grep -q 'scripts/platform-image-layers\.sh"$' "$ROOT/scripts/$f"
+done
+expect "platform-image-layers.sh: defines pycache_clean" grep -q '^pycache_clean() {' "$ROOT/scripts/platform-image-layers.sh"
+expect "platform-image-layers.sh: defines pyshtables_clean" grep -q '^pyshtables_clean() {' "$ROOT/scripts/platform-image-layers.sh"
 
 # A directory inside this clone is rejected before anything is deleted or created.
 inside=$ROOT/.parse-test-inside-$$

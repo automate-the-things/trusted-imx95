@@ -7,8 +7,7 @@ A host-side exercise of the message format. `make okp-keyexchange-test` builds a
 `nxpimage signed-msg verify`.
 
 **This exercises the message format only. It sends nothing to a device, proves nothing about a real enclave, and this
-file documents no command to send a message to a board.** `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Whether and when a key exchange is run on a device is the
-owner's decision ([architecture.md](architecture.md#provisioning-flow)). The message holds no ECDH key: the template's
+file documents no command to send a message to a board.** `test/okp_host_only_test.sh` reads this exercise's scripts and fails on any device-transport tool or path in them. Whether and when a key exchange is run on a device is the owner's decision, and it runs only at the provisioning station ([architecture.md](architecture.md#provisioning-flow)). On whether a development board may run a volatile key exchange and import on throwaway keys, the answer is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as written; plan 381, question 2): not yet. Yes only after a reader who holds RM00284 Rev. 4.5 confirms from §3.20, §3.2.6.3 and §2.4.2 that such a run writes neither the key store's non-volatile storage nor a counter bit, and that it does not need the SRK hash fused. The message holds no ECDH key: the template's
 optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out, and the digests and key IDs are zero test values.
 
 ## What the test does
@@ -30,11 +29,14 @@ optional `oem_private_key` and `nxp_prod_ka_pub` fields are left out, and the di
 6. Builds a second message under a set whose SRK 0 is the foreign key, signed by that key: it verifies on its own, its
    SRK table hash differs, and `srk-hash-check` against the first set's hash reports a mismatch.
 
-## Findings with the pinned SPSDK 3.13.0
+## Findings with the pinned SPSDK 3.14.1
+
+Each finding below was rerun at the pin in `scripts/ahab/requirements.txt` (SPSDK 3.14.1).
 
 - **SPSDK `verify` does not check the signature at the pinned version.** `nxpimage signed-msg verify` took a flipped
-  byte at every probed offset (every eighth byte) of the trailing signature without complaint, and a flipped byte in
-  the message body (the command fields). It rejected flips in the header and the SRK table. A message whose signature
+  byte at every probed offset of the signature's r and s values (every eighth byte after the 8-byte signature header)
+  without complaint, and a flipped byte in the message body (the command fields). It rejected flips in the header, in
+  the first byte of the signature header (a pre-parse check, not a signature check) and in the SRK table. A message whose signature
   was altered therefore passes `verify`. The test asserts the signature with the independent check of step 4, and
   records that SPSDK `verify` accepts a flipped body byte. A caller must not rely on `verify` for authenticity.
 - `nxpimage signed-msg export` accepted a signer key that is not in the SRK table. The test therefore stands in for
@@ -48,11 +50,18 @@ Each is the owner's to change.
   of 256 bits, persistent lifetime, usage Cache and Derive. These are the template's defaults, not a choice for a device.
 - Container version 2, SRK set `oem`, used SRK 0, `fuse_version` 0, zero UUID (no restriction to a chip).
 - The offsets are read from the message header, but the layout read (header byte 12, block bytes 6 and 8, an 8-byte
-  signature header, r and s) is that SPSDK 3.13.0 writes for container version 2; a bump of the pin needs it checked.
+  signature header, r and s) is that SPSDK 3.14.1 writes for container version 2; a bump of the pin needs it checked.
   The signature algorithm is taken from the curve of the key (P-384: ECDSA with SHA-384).
 
 ## Open
 
-- Which fields a real key-exchange message carries, and the UUID restriction: the owner's, with the vendor documents
-  cited in [key-ceremony-survey.md](key-ceremony-survey.md) and [public-flow-survey.md](public-flow-survey.md).
+- Which fields a real key-exchange message carries, and the UUID restriction: the owner's, not decided (AN14861 §5.2;
+  RM00284 §3.20).
 - Whether the enclave rejects a message signed by a key outside its SRK table: not tested, needs a device.
+- **Production blocker: the enclave's key-agreement public key.** Signing this request authenticates the OEM to
+  the enclave. It does not authenticate the enclave's key-agreement public key to the HSM side, and that key reaches
+  the HSM side only through the station. Before any production wrap, the HSM or go-xkms side must authenticate that
+  key independently of the station. It can check the key against an NXP key-agreement public key it trusts from an
+  authenticated NXP source, or against device-bound evidence that it checks against an NXP root it trusts. No held
+  vendor document shows either for the i.MX 95, so production import stays blocked until one is confirmed
+  ([key-import-tlv.md](key-import-tlv.md#production-prerequisites)).

@@ -1,30 +1,50 @@
-# nxpimage ahab export configuration for make boot-image-test (SPSDK 3.14.0).
+# nxpimage ahab export configuration for make boot-image-test (SPSDK 3.14.1).
 # PROVISIONAL (docs/boot-container/boot-image.md). The full i.MX 95 B0 (SPSDK
-# family mimx9596, revision b0) boot image as three OEM containers signed with
-# a throwaway ECDSA P-384 test SRK; scripts/ahab/boot-image.sh copies this file
-# and the inputs into its mktemp -d work directory, where every relative path
-# below lives. Nothing here describes a real device or a real key.
+# family mimx9596, revision b0) boot image as V1, O1, O2: V1 on a throwaway
+# vendor SRK set (vnd0-3, srk_set nxp), O1 and O2 on a throwaway OEM SRK set
+# (srk0-3), all ECDSA P-384; scripts/ahab/boot-image.sh makes both key sets and
+# copies this file and the inputs into its mktemp -d work directory, where every
+# relative path below lives. Nothing here describes a real device or a real key.
 #
-#   container 1  the ELE firmware image (ele.bin). On a device this position
-#                is NXP's own container; here it is an OEM-signed entry
-#                (core ele, image type ele), because the NXP container is NXP's
-#                binary and not in this repository.
-#   container 2  System Manager (core cortex-m33, SPSDK's system_manager entry
-#                with its defaults) and the Cortex-M7 image (the entry laid out
-#                as scripts/ahab/m7-container.yaml lays it out).
-#   container 3  the Cortex-A55 images: BL31, U-Boot, tee.bin (SPSDK's atf,
-#                uboot and tee entries; atf at the cited 0x8A200000, tee at the
-#                cited 0x8C000000, uboot at SPSDK's default; see the entries).
+#   V1  the ELE firmware image (ele.bin, core ele, image type ele): the stand-in
+#       for NXP's own container, which is NXP's binary and not in this repository.
+#   O1  OEI (SPSDK's oei_tcm entry), System Manager (system_manager), the
+#       Cortex-M7 image (laid out as scripts/ahab/m7-container.yaml lays it out)
+#       and U-Boot SPL (spl), in the order of SPSDK 3.14.1's mimx9596 database
+#       boot target (oei, system_manager, cortex_m7_app, spl).
+#   O2  the Cortex-A55 set SPL loads: BL31, U-Boot, tee.bin (SPSDK's atf,
+#       uboot and tee entries; atf at the cited 0x8A200000, tee at the cited
+#       0x8C000000, uboot at SPSDK's default; see the entries).
 #
-# Addresses, core ids and image types are SPSDK 3.14.0 defaults or the values of
-# m7-container.yaml; the boot ROM's order and the real load addresses are
-# MISSING (IMX95RM, docs/boot-container/architecture.md "Missing"). The
-# fuse_version and sw_version are 0 for this test image only.
+# Addresses, core ids and image types are SPSDK 3.14.1 defaults or the values of
+# m7-container.yaml; the real load addresses are MISSING (IMX95RM,
+# docs/boot-container/architecture.md "Missing"). The fuse_version and
+# sw_version are 0 for this test image only.
 family: mimx9596
 revision: b0
 target_memory: standard
 output: boot-image.bin
 containers:
+  - container:
+      srk_set: nxp
+      used_srk_id: 0
+      srk_revoke_mask: '0x00'
+      fuse_version: 0
+      sw_version: 0
+      signer: type=file;file_path=vnd0.pem
+      images:
+        - image_path: ele.bin
+          load_address: '0x00000000'
+          entry_point: '0x00000000'
+          image_type: ele
+          core_id: ele
+          hash_type: sha384
+      srk_table:
+        srk_array:
+          - vnd0.pub
+          - vnd1.pub
+          - vnd2.pub
+          - vnd3.pub
   - container:
       srk_set: oem
       used_srk_id: 0
@@ -33,12 +53,15 @@ containers:
       sw_version: 0
       signer: type=file;file_path=srk0.pem
       images:
-        - image_path: ele.bin
+        - oei_tcm: oei.bin
+        - system_manager: m33_image.bin
+        - image_path: m7_image.bin
           load_address: '0x00000000'
-          entry_point: '0x00000000'
-          image_type: ele
-          core_id: ele
+          entry_point: '0x303C0000'
+          image_type: executable
+          core_id: cortex-m7-1
           hash_type: sha384
+        - spl: spl.bin
       srk_table:
         srk_array: &srk
           - srk0.pub
@@ -53,25 +76,8 @@ containers:
       sw_version: 0
       signer: type=file;file_path=srk0.pem
       images:
-        - system_manager: m33_image.bin
-        - image_path: m7_image.bin
-          load_address: '0x00000000'
-          entry_point: '0x303C0000'
-          image_type: executable
-          core_id: cortex-m7-1
-          hash_type: sha384
-      srk_table:
-        srk_array: *srk
-  - container:
-      srk_set: oem
-      used_srk_id: 0
-      srk_revoke_mask: '0x00'
-      fuse_version: 0
-      sw_version: 0
-      signer: type=file;file_path=srk0.pem
-      images:
         # BL31 at 0x8A200000: imx-atf af9eb2c (secure-world/bsp.lock TFA_COMMIT)
-        # plat/imx/imx9/imx95/include/platform_def.h:33 (BL31_BASE). SPSDK 3.14.0's atf default
+        # plat/imx/imx9/imx95/include/platform_def.h:33 (BL31_BASE). SPSDK 3.14.1's atf default
         # is the same address, so the shorthand stays; the test asserts it.
         - atf: bl31.bin
         # U-Boot is a stand-in here: SPSDK's default address, not a pinned value.
@@ -82,7 +88,7 @@ containers:
         # (CFG_TZDRAM_START = CFG_DRAM_BASE + 0x0C000000), with CFG_DRAM_BASE
         # 0x80000000 for the mx95 flavours at conf.mk:299. Written out
         # because the tee shorthand cannot carry an address; every other field
-        # is what the shorthand produced under SPSDK 3.14.0.
+        # is what the shorthand produced under SPSDK 3.14.1.
         - image_path: tee.bin
           load_address: '0x8C000000'
           entry_point: '0x8C000000'

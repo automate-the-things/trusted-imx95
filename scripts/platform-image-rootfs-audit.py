@@ -38,6 +38,19 @@ REPO_UNIT = "platform-image/recipes-security/xkmsd/files/xkmsd.service"
 # The recipe whose SYSTEMD_AUTO_ENABLE says whether the image enables that unit
 # (check h). Read from --repo, or from the checkout this script lives in.
 REPO_RECIPE = "platform-image/recipes-security/xkmsd/xkmsd_git.bb"
+# The development xkmsd profile (check h), debug image only: the recipe, the
+# configuration it installs, and its drop-in, which may set exactly
+# DEV_DROPIN_SETS (start xkmsd on that configuration) and nothing else.
+DEV_RECIPE = "platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb"
+DEV_CONFIG = "etc/xkms/xkmsd-dev.yaml"
+DEV_DROPIN = "50-xkmsd-dev.conf"
+# The system unit directory packages install units into (in UNIT_DIRS), and
+# the one path the recipe installs the drop-in at: the same name elsewhere is
+# an ordinary drop-in.
+SYSTEM_UNIT_DIR = "usr/lib/systemd/system"
+DEV_DROPIN_PATH = f"{SYSTEM_UNIT_DIR}/xkmsd.service.d/{DEV_DROPIN}"
+DEV_DROPIN_SETS = [("Service", "ExecStart", ""),
+                   ("Service", "ExecStart", "/usr/bin/xkmsd --config /etc/xkms/xkmsd-dev.yaml")]
 SCRIPT_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # systemd unit types (systemd.unit(5)); the archive keeps these files whole.
 UNIT_SUFFIXES = (".service", ".socket", ".target", ".path", ".timer", ".mount", ".automount",
@@ -52,14 +65,19 @@ AUTO_ENABLE_RE = re.compile(
 # reason. Empty on purpose: booting the production image (systemd from
 # packagegroup-core-boot, xkmsd, tee-supplicant) needs no setuid or setgid
 # program, and xkmsd's unit sets NoNewPrivileges=yes and RestrictSUIDSGID=yes
-# (hardening-survey section 8), so none of them could raise xkmsd's
-# privileges anyway. An entry needs the owner's decision (#14) and a reason.
+# (owner question 147), so none of them could raise xkmsd's
+# privileges anyway. By owner decision 1873, queue item 463, a file the boot
+# does not need leaves the image and only the rest is allowed here, one by one
+# with its reason. The seven files a real build carried (finding 1 of
+# docs/platform-image/real-build-checks.md) are all unneeded: the image recipe
+# clears their bits (trusted_imx95_clear_suid in trusted-imx95-image.bb), and
+# docs/platform-image/rootfs-audit.md gives the reason for each.
 SETUID_ALLOW = {}
 
 # Directories searched for tool names (checks c and g).
 BIN_DIRS = ("bin", "sbin", "usr/bin", "usr/sbin", "usr/local/bin", "usr/local/sbin")
 
-# Check c. hardening-survey section 7: "no gdb, no strace, no imx-test, no
+# Check c. owner question 146: "no gdb, no strace, no imx-test, no
 # package manager" in the production image; trusted-imx95-image-debug.bb adds
 # gdb, strace, imx-test and tpm2-tools to the debug image only (its
 # IMAGE_INSTALL:append lines and IMAGE_FEATURES "tools-debug
@@ -87,7 +105,7 @@ DEBUG_TOOLS = {
 }
 # gcc, g++, clang, clang++, with a target prefix or a version suffix.
 COMPILER_RE = re.compile(r"^(?:[\w.]+-)*(?:gcc|g\+\+|clang|clang\+\+)(?:-[0-9.]+)?$")
-# Shells present are reported (hardening-survey section 7: "no bash" in the
+# Shells present are reported (owner question 146: "no bash" in the
 # production image); which shell boot needs is the owner's call (#14).
 SHELLS = ("sh", "ash", "bash", "dash", "zsh", "ksh", "mksh", "busybox")
 # Shells that do not log in (check b).
@@ -294,6 +312,24 @@ def walk(members, path):
     return "/".join(out), None, seen
 
 
+def absent(members, path):
+    """True only when nothing is at path: the walk to it stops at a name of
+    path itself (not of a link's target) that the directory it resolved to
+    so far does not hold. A member at the path of any kind, a link on the
+    way that dangles or loops, or a non-directory on the way is not absence.
+    path is relative to the root and has no "..".
+    """
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    parent = ""
+    for i, p in enumerate(parts):
+        final, err, _ = walk(members, "/".join(parts[:i + 1]))
+        if err is not None:
+            here = f"{parent}/{p}" if parent else p
+            return here not in members and (parent == "" or members[parent].kind == "dir")
+        parent = final
+    return False
+
+
 def lookup(members, path):
     """The regular file at path, symbolic links followed, or None."""
     real = resolve(members, path)
@@ -463,7 +499,7 @@ class Accounts:
 
 
 def check_setuid(rep, members):
-    # Check a. hardening-survey section 8: xkmsd's sandbox sets
+    # Check a. owner question 147: xkmsd's sandbox sets
     # NoNewPrivileges=yes and RestrictSUIDSGID=yes; section 7: nothing beyond
     # what boot needs. Any setuid or setgid file is a way to root for every
     # other process, so each one is listed and only SETUID_ALLOW passes.
@@ -519,7 +555,7 @@ def check_accounts(rep, acc, profile):
 
 
 def check_debug_tools(rep, members, profile):
-    # Check c. hardening-survey section 7: no debug tools and no package
+    # Check c. owner question 146: no debug tools and no package
     # manager in the production image; they belong to the debug image
     # (trusted-imx95-image-debug.bb), which never holds production keys.
     c = "debug-tools"
@@ -581,7 +617,7 @@ def check_private_keys(rep, members):
 
 
 def check_world_writable(rep, members):
-    # Check e. hardening-survey section 7 mounts the root read-only, but the
+    # Check e. owner question 146: the root is read-only, but the
     # same tree is the source of any overlay or copy; a world-writable file
     # or a world-writable directory without the sticky bit lets any process
     # replace what another runs or reads.
@@ -686,7 +722,7 @@ def sshd_value(k, args):
     return SSHD_OPTIONS[k][2].get(args[0].lower(), SSHD_BAD)
 
 
-def sshd_options(members, rep, c):
+def sshd_options(members, rep, c, top="etc/ssh/sshd_config"):
     """Effective global sshd options, read as OpenSSH's servconf.c reads
     them: keywords case-insensitive and ended by a space, a tab or one =,
     arguments split and unquoted as ssh_split(), the first value of a
@@ -781,19 +817,21 @@ def sshd_options(members, rep, c):
                 continue
             opts.setdefault(k, (args, where))
 
-    if resolve(members, "etc/ssh/sshd_config") not in members:
-        rep.line("INFO", c, "no /etc/ssh/sshd_config: OpenSSH's defaults apply")
+    if resolve(members, top) not in members:
+        rep.line("INFO", c, f"no {show(top)}: OpenSSH's defaults apply")
     else:
-        load("etc/ssh/sshd_config", 0, None)
+        load(top, 0, None)
     for k, (_label, default, _values) in SSHD_OPTIONS.items():
         opts.setdefault(k, ([default], "OpenSSH's default"))
     return opts
 
 
-def check_sshd(rep, members):
+def check_sshd(rep, members, profile):
     # Check g. The production image installs no ssh server
-    # (trusted-imx95-image.bb IMAGE_INSTALL); if one is there, it does not
-    # accept passwords, and root does not log in with one. Only an explicit
+    # (trusted-imx95-image.bb IMAGE_INSTALL): in the production profile an
+    # OpenSSH server fails. The debug image installs one, key-only
+    # (trusted-imx95-image-debug.bb). In either profile a server that is
+    # there does not accept passwords, and root does not log in with one. Only an explicit
     # no turns a password option off; a value sshd does not support fails.
     # Every option value the report prints is a literal of SSHD_OPTIONS or
     # SSHD_BAD chosen by sshd_value(), never text read from the image.
@@ -807,8 +845,26 @@ def check_sshd(rep, members):
     if not sshd:
         rep.passed(c, "no OpenSSH server in the archive")
         return
-    rep.line("INFO", c, f"{show(sshd[0])} present")
-    o = sshd_options(members, rep, c)
+    if profile == "production":
+        rep.line("FAIL", c, f"{show(sshd[0])} present: the production image installs no ssh server")
+    else:
+        rep.line("INFO", c, f"{show(sshd[0])} present ({profile} profile)")
+    # sshd_config_readonly is the file sshd reads on a read-only root
+    # (OE-core's read_only_rootfs_hook sets SSHD_OPTS to -f it in
+    # /etc/default/ssh): when the archive holds it, it is read the same way.
+    tops = ["etc/ssh/sshd_config"]
+    if resolve(members, "etc/ssh/sshd_config_readonly") in members:
+        tops.append("etc/ssh/sshd_config_readonly")
+    for top in tops:
+        sshd_config_check(rep, c, members, top)
+    rep.passed(c, "sshd accepts no password")
+
+
+def sshd_config_check(rep, c, members, top):
+    # The password rules of check g on one sshd configuration file, top. A
+    # line about a file other than sshd_config names it at its end.
+    o = sshd_options(members, rep, c, top)
+    tag = f" ({show(top)})" if top != "etc/ssh/sshd_config" else ""
     v = {}
     for k, (label, _default, values) in SSHD_OPTIONS.items():
         args, where = o[k]
@@ -819,16 +875,16 @@ def check_sshd(rep, members):
     typed = v["opt_typed"] != "no"
     pam_kbd = v["opt_kbd"] != "no" and v["opt_pam"] != "no"
     if typed:
-        rep.line("FAIL", c, f"PasswordAuthentication {v['opt_typed']}: password authentication is permitted")
+        rep.line("FAIL", c, f"PasswordAuthentication {v['opt_typed']}: password authentication is permitted{tag}")
     if pam_kbd:
         rep.line("FAIL", c, f"KbdInteractiveAuthentication {v['opt_kbd']} with UsePAM "
-                 f"{v['opt_pam']}: password login through PAM is permitted")
+                 f"{v['opt_pam']}: password login through PAM is permitted{tag}")
     if v["opt_root"] == "yes" and (typed or pam_kbd):
-        rep.line("FAIL", c, "PermitRootLogin yes: root logs in with a password")
+        rep.line("FAIL", c, f"PermitRootLogin yes: root logs in with a password{tag}")
     rep.line("INFO", c, f"PermitRootLogin {v['opt_root']}, PasswordAuthentication "
              f"{v['opt_typed']}, KbdInteractiveAuthentication "
-             f"{v['opt_kbd']}, UsePAM {v['opt_pam']}")
-    rep.passed(c, "sshd accepts no password")
+             f"{v['opt_kbd']}, UsePAM {v['opt_pam']}{tag}")
+
 
 
 def recipe_auto_enable(repo):
@@ -854,7 +910,7 @@ UNIT_DIRS = (
     "etc/systemd/system.control", "run/systemd/system.control", "run/systemd/transient",
     "run/systemd/generator.early", "etc/systemd/system", "etc/systemd/system.attached",
     "run/systemd/system", "run/systemd/system.attached", "run/systemd/generator",
-    "usr/local/lib/systemd/system", "usr/lib/systemd/system", "lib/systemd/system",
+    "usr/local/lib/systemd/system", SYSTEM_UNIT_DIR, "lib/systemd/system",
     "run/systemd/generator.late",
 )
 # What a drop-in may set for xkmsd.service and only be reported: its
@@ -1106,12 +1162,94 @@ def link_names(members, n):
     return names
 
 
+def sd_unescape(s):
+    """systemd-escape(1) --unescape: "-" is "/" and "\\xNN" the byte NN."""
+    raw, out, i = s.encode(), bytearray(), 0
+    while i < len(raw):
+        if raw[i:i + 2] == b"\\x" and re.fullmatch(rb"[0-9A-Fa-f]{2}", raw[i + 2:i + 4]):
+            out.append(int(raw[i + 2:i + 4], 16))
+            i += 4
+        else:
+            out.append(0x2F if raw[i] == 0x2D else raw[i])
+            i += 1
+    return out.decode("utf-8", "replace")
+
+
+def name_specifiers(unit):
+    """The systemd.unit(5) specifiers that a unit called unit expands from
+    its own name: %n %N %p %P %j %J, and %i %I %f unless unit is a template
+    (foo@.service), whose instance is any string. unit None (a drop-in of a
+    whole type or of a dash prefix, which applies to units of many names)
+    expands none of them."""
+    if unit is None:
+        return {}
+    stem = unit.rpartition(".")[0]
+    prefix, at, instance = stem.partition("@")
+    last = prefix.rpartition("-")[2]
+    spec = {"p": prefix, "P": sd_unescape(prefix), "j": last, "J": sd_unescape(last)}
+    if not (at and not instance):
+        spec.update(n=unit, N=stem, i=instance, I=sd_unescape(instance),
+                    f="/" + sd_unescape(instance or prefix))
+    return spec
+
+
+def specifier_word(word, unit):
+    """(regex, expanded) for one word of a dependency value read in the unit
+    called unit (see name_specifiers). A specifier this does not expand (one
+    of the host, the boot, the user or a directory, any name specifier when
+    the name is not known, or one systemd does not define) matches any
+    string in the regex, and expanded is then None."""
+    spec = name_specifiers(unit)
+    pattern, text, i = [], [], 0
+    while i < len(word):
+        ch, i = word[i], i + 1
+        if ch == "%":
+            key, i = word[i:i + 1], i + 1
+            if key == "%":
+                ch = "%"
+            elif key in spec:
+                ch = spec[key]
+            else:
+                pattern.append(".*")
+                text = None
+                continue
+        pattern.append(re.escape(ch))
+        if text is not None:
+            text.append(ch)
+    return "".join(pattern), None if text is None else "".join(text)
+
+
+def specifier_pulls(names, value, units):
+    """[why] for every word of value holding a specifier that names, or may
+    name, one of names when read in any of units."""
+    out = []
+    for word in value.split():
+        if "%" not in word:
+            continue
+        for unit in units:
+            pattern, expanded = specifier_word(word, unit)
+            if expanded is not None and expanded in names:
+                why = f"{word} names it ({expanded})"
+            elif expanded is None and any(re.fullmatch(pattern, nm, re.S) for nm in names):
+                why = f"{word} holds a specifier the audit does not expand: what it starts is unknown"
+            else:
+                continue
+            if why not in out:
+                out.append(why)
+    return out
+
+
 def unit_pulls(members, children, names):
     """[why] for every unit file or drop-in in a unit directory that can
     start or enable a unit of names: an assignment of UNIT_PULL_KEYS that
     names one, a trigger unit (UNIT_TRIGGERS) of the name of one, and a file
     whose contents are unknown. The files of names themselves are left out:
-    check h audits their drop-ins, and a unit does not start itself."""
+    check h audits their drop-ins, and a unit does not start itself. A word
+    holding a specifier is expanded in the unit the file belongs to (the
+    name it is listed under and the name of the unit file it links to; the
+    unit of a drop-in directory, none for a type or dash-prefix one), and
+    one that may name a unit of names through a specifier not expanded fails
+    closed (specifier_pulls)."""
     out, done = [], set()
     files = []
     for d in UNIT_DIRS:
@@ -1128,15 +1266,20 @@ def unit_pulls(members, children, names):
                 if "." + kind in UNIT_TRIGGERS and stem + ".service" in names:
                     if sd_entry(members, shown)[0] != "masked":
                         out.append(f"{show(shown)} activates the service of its name")
-                files.append(shown)
+                files.append((shown, base))
             elif base.endswith(".d") and base[:-2] not in names:
                 dropins = real_dir(members, sub)
                 if dropins is None:
                     continue
+                unit = base[:-2]
+                stem = unit.rpartition(".")[0]
+                if not stem or stem.endswith("-"):
+                    unit = None
                 for n in sorted(children.get(dropins, ())):
                     if n.endswith(".conf"):
-                        files.append(f"{shown}/{posixpath.basename(n)}")
-    for path in files:
+                        files.append((f"{shown}/{posixpath.basename(n)}", unit))
+    said = set()
+    for path, unit in files:
         state, got = sd_entry(members, path)
         if state in ("absent", "masked"):
             continue
@@ -1144,12 +1287,22 @@ def unit_pulls(members, children, names):
             out.append(f"{show(path)}: {got}: what it starts is unknown")
             continue
         final = walk(members, path)[0]
-        if final in done:
-            continue
+        first = final not in done
         done.add(final)
+        units = [unit]
+        target = posixpath.basename(final) if final else ""
+        if unit is not None and target != unit and target.endswith(UNIT_SUFFIXES) and path.rpartition("/")[2] == unit:
+            units.append(target)
         for n, section, key, value in unit_assignments(got.data, strict=False):
-            if (section, key) in UNIT_PULL_KEYS and names & set(value.split()):
-                out.append(f"{show(path)} line {n}: [{show(section)[1:]}] {key}= names it")
+            if (section, key) not in UNIT_PULL_KEYS:
+                continue
+            where = f"{show(path)} line {n}: [{show(section)[1:]}] {key}="
+            if first and names & set(value.split()):
+                out.append(f"{where} names it")
+            for why in specifier_pulls(names, value, units):
+                if (final, n, key, why) not in said:
+                    said.add((final, n, key, why))
+                    out.append(f"{where} {why}")
     return out
 
 
@@ -1190,10 +1343,10 @@ def preset_enables(members, children, names):
     return out
 
 
-def check_units(rep, members, repo, auto_enable):
+def check_units(rep, members, repo, auto_enable, profile="production"):
     # Check h. docs/SPEC.md, `platform-image`: the board runs xkmsd; its unit
     # is platform-image/recipes-security/xkmsd/files/xkmsd.service, which
-    # carries the hardening-survey section 8 sandbox. The effective unit is
+    # carries the owner question 147 sandbox. The effective unit is
     # built as systemd builds it: the first unit file found on the unit
     # search path, then every drop-in from xkmsd.service.d/ (and those of the
     # unit's other names) and the shared service.d/ in systemd's precedence
@@ -1207,7 +1360,19 @@ def check_units(rep, members, repo, auto_enable):
     # aliases among them). With "disable", whatever else can start or
     # enable it at boot fails too: another unit or drop-in that pulls it in
     # (unit_pulls) and a first-boot preset that enables it (preset_enables).
+    #
+    # The development profile (DEV_RECIPE) is the debug image's alone. With
+    # --profile debug the unit must be enabled whatever xkmsd_git.bb says,
+    # DEV_CONFIG must be a regular file, and the drop-in at DEV_DROPIN_PATH
+    # (the recipe's one path) must set exactly DEV_DROPIN_SETS (it is
+    # reported, not failed); any other drop-in setting, a DEV_DROPIN of the
+    # same content elsewhere included, fails as in production. With
+    # --profile production anything at DEV_CONFIG fails unless it is absent
+    # (absent): a dangling or looping link too; the drop-in fails as any other.
     c = "units"
+    debug = profile == "debug"
+    final, err, _ = walk(members, DEV_CONFIG)
+    dev_config = err is None and members[final].kind == "reg"
     rep.start()
     children = dir_children(members)
     names = unit_names(members, "xkmsd.service")
@@ -1217,9 +1382,18 @@ def check_units(rep, members, repo, auto_enable):
         rep.line("INFO", c, f"enabled: {shown} -> {show(members[n].linkname)[1:]}")
     links = [shown for shown, n in enabled if link_names(members, n) & names]
     recipe = f'{REPO_RECIPE} sets SYSTEMD_AUTO_ENABLE "{auto_enable}"'
-    if auto_enable == "enable" and not links:
+    if debug:
+        recipe = f"the debug profile runs the development profile ({DEV_RECIPE})"
+        if not dev_config:
+            rep.line("FAIL", c, f"no {show(DEV_CONFIG)} regular file: the debug image runs xkmsd on it; {recipe}")
+    elif not absent(members, DEV_CONFIG):
+        # Anything at the path fails, resolved or not: a dangling or looping
+        # link is named with the reason the walk stopped.
+        why = f" ({err})" if err is not None else ""
+        rep.line("FAIL", c, f"{show(DEV_CONFIG)} is the development configuration: never on a production image{why}")
+    if (debug or auto_enable == "enable") and not links:
         rep.line("FAIL", c, f"xkmsd.service is not enabled (no etc/systemd/system/*.wants/ link); {recipe}")
-    if auto_enable == "disable":
+    if auto_enable == "disable" and not debug:
         for shown in links:
             rep.line("FAIL", c, f"xkmsd.service is enabled ({show(shown)}); {recipe}")
         for why in unit_pulls(members, children, names):
@@ -1249,6 +1423,7 @@ def check_units(rep, members, repo, auto_enable):
         if unit.data != want:
             rep.line("FAIL", c, f"{show(unit_path)} differs from {REPO_UNIT}")
     dropins = unit_dropins(members, "xkmsd.service")
+    dev_dropin = False
     for path, state, got in dropins:
         if state == "bad":
             rep.line("FAIL", c, f"{show(path)}: {got}; a drop-in xkmsd.service would read")
@@ -1258,12 +1433,18 @@ def check_units(rep, members, repo, auto_enable):
         except ValueError as err:
             rep.line("FAIL", c, f"{show(path)}: {err}; a drop-in xkmsd.service would read")
             continue
+        if debug and path == DEV_DROPIN_PATH and [s[1:] for s in sets] == DEV_DROPIN_SETS:
+            dev_dropin = True
+            rep.line("INFO", c, f"{show(path)} starts xkmsd.service on /{DEV_CONFIG} (development profile)")
+            continue
         for n, section, key, _value in sets:
             where = f"{show(path)} line {n}: [{show(section)[1:]}] {key}="
             if (section, key) in UNIT_DROPIN_SAFE:
                 rep.line("INFO", c, f"{where} applies to xkmsd.service")
             else:
                 rep.line("FAIL", c, f"{where}: a drop-in changes xkmsd.service")
+    if debug and not dev_dropin:
+        rep.line("FAIL", c, f"no {DEV_DROPIN} drop-in that starts xkmsd.service on /{DEV_CONFIG}; {recipe}")
     state = "enabled" if links else "installed, not enabled"
     rep.passed(c, f"xkmsd.service {state} as {recipe} ({len(enabled)} enabled units, "
                f"{len(dropins)} drop-ins)"
@@ -1344,7 +1525,8 @@ def main(argv):
     ap.add_argument("--tar", required=True, metavar="FILE",
                     help=".tar, .tar.gz, .tar.xz, .tar.bz2, or .tar.zst (needs zstd on PATH)")
     ap.add_argument("--profile", choices=("production", "debug"), default="production",
-                    help="debug turns debug tools and a root password into INFO (default production)")
+                    help="debug turns debug tools and a root password into INFO and requires the "
+                    "development xkmsd profile (default production)")
     ap.add_argument("--repo", metavar="DIR",
                     help="repository checkout: compare the image's xkmsd.service with " + REPO_UNIT
                     + " and read SYSTEMD_AUTO_ENABLE from " + REPO_RECIPE
@@ -1368,8 +1550,8 @@ def main(argv):
     check_private_keys(rep, members)
     check_world_writable(rep, members)
     check_ownership(rep, members, acc)
-    check_sshd(rep, members)
-    check_units(rep, members, args.repo, auto_enable)
+    check_sshd(rep, members, args.profile)
+    check_units(rep, members, args.repo, auto_enable, args.profile)
     check_xkmsd_perms(rep, members)
     print(f"SUMMARY rootfs-audit: {'FAIL' if rep.failed else 'PASS'}")
     return 1 if rep.failed else 0

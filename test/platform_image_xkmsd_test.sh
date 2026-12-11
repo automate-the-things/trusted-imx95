@@ -13,9 +13,13 @@ image_rel=platform-image/recipes-core/images/trusted-imx95-image.bb
 unit_rel=platform-image/recipes-security/xkmsd/files/xkmsd.service
 conf_rel=platform-image/recipes-security/xkmsd/files/xkmsd.yaml
 dev_rel=platform-image/recipes-security/xkmsd/dev/xkmsd-dev.yaml
+netface_rel=scripts/platform-image-xkmsd-netface.sh
 build_rel=platform-image/recipes-security/xkmsd/files/xkmsd-build.sh
 mount_rel=platform-image/recipes-security/xkmsd/files/var-lib-xkms.mount
 wks_rel=platform-image/files/wic/trusted-imx95.wks.in
+devrec_rel=platform-image/recipes-security/xkmsd/trusted-imx95-xkmsd-dev_1.0.bb
+debug_rel=platform-image/recipes-core/images/trusted-imx95-image-debug.bb
+devpkg=trusted-imx95-xkmsd-dev
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch" "$TMP_ROOT"' EXIT
@@ -141,8 +145,15 @@ user_ok() {
 	return 0
 }
 
+# cleanbroken_ok FILE: go-xkms's Makefile clean target calls go, which is not
+# on the PATH at do_configure; base_do_configure runs `make clean` unless the
+# recipe sets CLEANBROKEN = "1" (a rebuild failed there with Error 127).
+cleanbroken_ok() {
+	[ "$(val "$1" CLEANBROKEN)" = 1 ] || { echo "no CLEANBROKEN = \"1\": do_configure runs the Makefile's clean, which needs go"; return 1; }
+}
+
 # install_ok FILE: the recipe installs the unit and the config, and ships the
-# unit DISABLED (Tenant ruling, 2026-11-29): SYSTEMD_AUTO_ENABLE must say
+# unit DISABLED (fail-safe): SYSTEMD_AUTO_ENABLE must say
 # "disable" (the systemd class enables a unit when it is unset), and the recipe
 # makes no wants link and writes no preset that would enable it another way.
 install_ok() {
@@ -247,18 +258,196 @@ custody_ok() {
 	return 0
 }
 
-# image_ok FILE: an active IMAGE_INSTALL line installs xkmsd (a word, not a
-# substring of another package name).
+# yval FILE SECTION KEY: the value of `  KEY:` in top-level SECTION (quotes,
+# blanks and a trailing comment dropped); fails if the key is not there.
+yval() {
+	local f=$1 s=$2 k=$3 l sect='' v
+	while IFS= read -r l; do
+		case $l in '#'* | '') continue ;; [!\ ]*)
+			sect=${l%%:*}
+			continue
+			;;
+		esac
+		[ "$sect" = "$s" ] || continue
+		case $l in "  $k:"*)
+			v=${l#*:}
+			v=${v%%#*}
+			v=${v//[\" ]/}
+			printf '%s\n' "$v"
+			return 0
+			;;
+		esac
+	done <"$f"
+	return 1
+}
+
+# net_on FILE: the network protocols (rest, grpc, quic, mcp) FILE turns on.
+net_on() {
+	local p
+	for p in rest grpc quic mcp; do
+		[ "$(yval "$1" protocols "$p")" != true ] || printf '%s ' "$p"
+	done
+}
+
+# protocols_ok CONF SCRIPT: the network protocols CONF turns on are exactly
+# MEASURED_PROTOCOLS of SCRIPT, the set the listener measurement turns on
+# (scripts/platform-image-xkmsd-netface.sh, docs/plans/24.md S4 and S6).
+protocols_ok() {
+	local l want='' on p
+	while IFS= read -r l; do
+		case $l in MEASURED_PROTOCOLS=*) want=${l#MEASURED_PROTOCOLS=} ;; esac
+	done <"$2"
+	want=${want//\"/}
+	[ -n "$want" ] || {
+		echo "$2 sets no MEASURED_PROTOCOLS"
+		return 1
+	}
+	on=$(net_on "$1")
+	for p in $want; do
+		case " $on" in *" $p "*) ;; *)
+			echo "measured protocol $p is not on in the config (on: ${on:-none})"
+			return 1
+			;;
+		esac
+	done
+	for p in $on; do
+		case " $want " in *" $p "*) ;; *)
+			echo "the config turns on $p, which the measurement does not (measured: $want)"
+			return 1
+			;;
+		esac
+	done
+	return 0
+}
+
+# secure_ok CONF: whenever a network protocol is on, tls.enabled and
+# auth.enabled are true.
+secure_ok() {
+	[ -n "$(net_on "$1")" ] || return 0
+	[ "$(yval "$1" tls enabled)" = true ] || {
+		echo "a network protocol is on with tls.enabled not true"
+		return 1
+	}
+	[ "$(yval "$1" auth enabled)" = true ] || {
+		echo "a network protocol is on with auth.enabled not true"
+		return 1
+	}
+	return 0
+}
+
+# clientcert_ok CONF: TLS requires and verifies a client certificate (mutual
+# TLS; go-xkms's tls.client_auth require_and_verify).
+clientcert_ok() {
+	local v
+	v=$(yval "$1" tls client_auth) || {
+		echo "tls.client_auth is not set"
+		return 1
+	}
+	[ "$v" = require_and_verify ] || {
+		echo "tls.client_auth is '$v', not require_and_verify"
+		return 1
+	}
+	return 0
+}
+
+# The board's client-CA root on the device: <datastore.path>/ca-bundle.pem,
+# which `xkmsd init` writes at the pinned tag (cmd/xkmsd persistCABundle) and
+# which issues the admin client certificate (docs/xkms-board/README.md). Not
+# unified-tls/ca-bundle.pem: that root verifies the server, not clients.
+board_ca=/var/lib/xkms/storage/ca-bundle.pem
+
+# clientca_ok CONF: when tls.client_auth asks for client certificates, they
+# verify against the board CA, not the system roots: tls.ca_file (the key
+# go-xkms reads at the pinned tag, pkg/config TLSConfig.CAFile, into the
+# server's client-CA pool) names $board_ca, and no tls.client_cas list widens
+# the pool. With neither key go-xkms leaves the pool empty and Go verifies
+# client certificates against the system roots.
+clientca_ok() {
+	local v
+	v=$(yval "$1" tls client_auth) || v=''
+	case $v in '' | none) return 0 ;; esac
+	v=$(yval "$1" tls ca_file) || {
+		echo "tls.client_auth is '$(yval "$1" tls client_auth)' with no tls.ca_file: client certificates verify against the system roots"
+		return 1
+	}
+	[ "$v" = "$board_ca" ] || {
+		echo "tls.ca_file is '$v', not the board CA $board_ca"
+		return 1
+	}
+	if yval "$1" tls client_cas >/dev/null; then
+		echo "tls.client_cas adds client CAs beyond the board CA"
+		return 1
+	fi
+	return 0
+}
+
+# ratelimit_ok CONF: the rate limit is on, with a positive sustained rate and
+# burst (a zero rate refuses every client).
+ratelimit_ok() {
+	local k v
+	[ "$(yval "$1" ratelimit enabled)" = true ] || {
+		echo "ratelimit.enabled is not true"
+		return 1
+	}
+	for k in requests_per_min burst; do
+		v=$(yval "$1" ratelimit "$k") || v=''
+		[[ $v =~ ^[1-9][0-9]*$ ]] || {
+			echo "ratelimit.$k is '$v', not a positive number"
+			return 1
+		}
+	done
+	return 0
+}
+
+# image_ok FILE [PACKAGE]: an active IMAGE_INSTALL line installs PACKAGE
+# (default xkmsd; a word, not a substring of another package name).
 image_ok() {
-	local l v w
+	local l v w pkg=${2:-xkmsd}
 	while IFS= read -r l; do
 		case $l in '#'*) continue ;; esac
 		[[ $l =~ ^IMAGE_INSTALL(:append)?\ *[+]?=\ *\"([^\"]*)\" ]] || continue
 		v=${BASH_REMATCH[2]}
-		for w in $v; do [ "$w" != xkmsd ] || return 0; done
+		for w in $v; do [ "$w" != "$pkg" ] || return 0; done
 	done <"$1"
-	echo "$1 does not install xkmsd"
+	echo "$1 does not install $pkg"
 	return 1
+}
+
+# dev_recipe_ok FILE: the development profile recipe fetches only its local
+# files and builds nothing. Its name keeps it out of the xkmsd and go-xkms
+# recipes whose go-xkms release pin hdp-boundary-check B5 reads, so this is
+# what holds it to that: every URL on an active line is file://, it names no
+# go-xkms, SRCREV, build script, compile or configure step or binary, inherits
+# useradd only, and depends on the xkmsd package for the daemon.
+dev_recipe_ok() {
+	local f=$1 l s w ws
+	while IFS= read -r l; do
+		s=${l#"${l%%[![:space:]]*}"}
+		case $s in '#'* | '') continue ;; esac
+		read -ra ws <<<"$s"
+		for w in "${ws[@]}"; do
+			w=${w#\"}
+			w=${w%\"}
+			case $w in *://*) case $w in file://*) ;; *) echo "the recipe fetches '$w': only file:// entries"; return 1 ;; esac ;; esac
+		done
+		case $s in inherit\ * | inherit) [ "$s" = 'inherit useradd' ] || { echo "the recipe has '$s': it inherits useradd only"; return 1; } ;; esac
+	done <"$f"
+	for w in go-xkms SRCREV xkmsd-build.sh do_compile do_configure '${bindir}'; do
+		! has "$f" "$w" || { echo "the recipe names '$w': it fetches and builds nothing"; return 1; }
+	done
+	has "$f" 'file://xkmsd-dev.yaml' || { echo "the development config is not in SRC_URI"; return 1; }
+	has "$f" 'file://50-xkmsd-dev.conf' || { echo "the drop-in is not in SRC_URI"; return 1; }
+	[ "$(val "$f" 'RDEPENDS:${PN}')" = xkmsd ] || { echo "RDEPENDS is not the xkmsd package"; return 1; }
+	return 0
+}
+
+# nodev_ok FILE...: no active line of any FILE names the development package.
+nodev_ok() {
+	local f
+	for f in "$@"; do
+		! has "$f" "$devpkg" || { echo "$f names $devpkg: only the debug image installs it"; return 1; }
+	done
+	return 0
 }
 
 t() {
@@ -276,9 +465,15 @@ t "the xkmsd recipe" recipe_ok "$ROOT/$recipe_rel"
 t "the production image installs xkmsd" image_ok "$ROOT/$image_rel"
 t "the xkmsd recipe adds the xkmsd system user" user_ok "$ROOT/$recipe_rel"
 t "the xkmsd recipe installs and enables the unit and the config" install_ok "$ROOT/$recipe_rel"
+t "do_configure does not run go-xkms's make clean" cleanbroken_ok "$ROOT/$recipe_rel"
 t "the xkmsd unit" unit_ok "$ROOT/$unit_rel"
 t "the xkmsd production config" config_ok "$ROOT/$conf_rel"
 t "the xkmsd production config holds no software key custody" custody_ok "$ROOT/$conf_rel"
+t "the production config's network protocols are the measured ones" protocols_ok "$ROOT/$conf_rel" "$ROOT/$netface_rel"
+t "the production config's network listeners have TLS and auth on" secure_ok "$ROOT/$conf_rel"
+t "the production config requires client certificates" clientcert_ok "$ROOT/$conf_rel"
+t "the production config verifies client certificates against the board CA" clientca_ok "$ROOT/$conf_rel"
+t "the production config's rate limit is on" ratelimit_ok "$ROOT/$conf_rel"
 t "the xkmsd development config" config_ok "$ROOT/$dev_rel"
 neg "negative: the development config is software custody (the check is not vacuous)" custody_ok "$ROOT/$dev_rel"
 t "the xkmsd build script" build_ok "$ROOT/$build_rel"
@@ -348,6 +543,7 @@ CONFFILES:${PN}' preset)"
 neg "negative: no SYSTEMD_SERVICE" install_ok "$(rcopy 'SYSTEMD_SERVICE:${PN}' 'X_SERVICE:${PN}' nosvc)"
 neg "negative: config world-readable" install_ok "$(rcopy 'install -m 0640 -g xkmsd' 'install -m 0644' confmode)"
 neg "negative: config not in SRC_URI" install_ok "$(rcopy 'file://xkmsd.yaml' 'file://other.yaml' confsrc)"
+neg "negative: no CLEANBROKEN (do_configure runs make clean)" cleanbroken_ok "$(rcopy 'CLEANBROKEN = "1"' '' nocleanbroken)"
 
 u0=$(<"$ROOT/$unit_rel")
 ucopy() { # FROM TO NAME: a copy of the unit with FROM replaced by TO
@@ -418,6 +614,42 @@ neg "negative: production config has a software CA keystore" custody_ok "$scratc
 neg "negative: the pre-split config (software custody in the production file)" custody_ok "$ROOT/$dev_rel"
 printf '%s\n' "$c0" '# software custody is not configured here' >"$scratch/cust-comment.yaml"
 t "a comment that names software custody is not a setting" custody_ok "$scratch/cust-comment.yaml"
+# The listener posture (docs/plans/24.md S6): one negative per assertion.
+printf '%s\n' "${c0/  grpc: true/  grpc: false}" >"$scratch/nogrpc.yaml"
+neg "negative: a measured protocol (grpc) is off" protocols_ok "$scratch/nogrpc.yaml" "$ROOT/$netface_rel"
+printf '%s\n' "${c0/  quic: false/  quic: true}" >"$scratch/quic.yaml"
+neg "negative: an unmeasured protocol (quic) is on" protocols_ok "$scratch/quic.yaml" "$ROOT/$netface_rel"
+printf '%s\n' 'MEASURED_PROTOCOLS="rest"' >"$scratch/netface-rest.sh"
+neg "negative: the measurement covers fewer protocols than the config opens" protocols_ok "$ROOT/$conf_rel" "$scratch/netface-rest.sh"
+printf '%s\n' "${c0/$'tls:\n  enabled: true'/$'tls:\n  enabled: false'}" >"$scratch/notls.yaml"
+neg "negative: network listeners with tls off" secure_ok "$scratch/notls.yaml"
+printf '%s\n' "${c0/$'auth:\n  enabled: true'/$'auth:\n  enabled: false'}" >"$scratch/noauth.yaml"
+neg "negative: network listeners with auth off" secure_ok "$scratch/noauth.yaml"
+nl=$(<"$scratch/notls.yaml")
+nl=${nl/  rest: true/  rest: false}
+printf '%s\n' "${nl/  grpc: true/  grpc: false}" >"$scratch/local-notls.yaml"
+t "tls off with no network protocol on is not a network posture" secure_ok "$scratch/local-notls.yaml"
+printf '%s\n' "${c0/require_and_verify/none}" >"$scratch/noclient.yaml"
+neg "negative: client certificates not required" clientcert_ok "$scratch/noclient.yaml"
+printf '%s\n' "${c0/  client_auth: \"require_and_verify\"/}" >"$scratch/noclientkey.yaml"
+neg "negative: tls.client_auth left to go-xkms's default" clientcert_ok "$scratch/noclientkey.yaml"
+# The client CA, from a copy with any tls.ca_file line taken out and the line
+# under test put back after client_auth, so each case holds whatever the
+# production file says.
+ca0=${c0/$'\n  ca_file: "'"$board_ca"'"'/}
+ca_at='  client_auth: "require_and_verify"'
+printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "'"$board_ca"'"'}" >"$scratch/boardca.yaml"
+t "client certificates verified against the board CA" clientca_ok "$scratch/boardca.yaml"
+printf '%s\n' "$ca0" >"$scratch/nocafile.yaml"
+neg "negative: client certificates with no tls.ca_file (the system roots)" clientca_ok "$scratch/nocafile.yaml"
+printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "/etc/ssl/certs/ca-certificates.crt"'}" >"$scratch/sysca.yaml"
+neg "negative: tls.ca_file is the system bundle" clientca_ok "$scratch/sysca.yaml"
+printf '%s\n' "${ca0/"$ca_at"/"$ca_at"$'\n  ca_file: "'"$board_ca"$'"\n  client_cas: "/etc/ssl/certs/ca-certificates.crt"'}" >"$scratch/clientcas.yaml"
+neg "negative: tls.client_cas widens the pool beyond the board CA" clientca_ok "$scratch/clientcas.yaml"
+printf '%s\n' "${c0/$'ratelimit:\n  enabled: true'/$'ratelimit:\n  enabled: false'}" >"$scratch/norl.yaml"
+neg "negative: the rate limit is off" ratelimit_ok "$scratch/norl.yaml"
+printf '%s\n' "${c0/  requests_per_min: 60/  requests_per_min: 0}" >"$scratch/rl0.yaml"
+neg "negative: the rate limit refuses every client (rate 0)" ratelimit_ok "$scratch/rl0.yaml"
 neg "negative: the recipe packages the development config" install_ok "$(rcopy 'file://xkmsd.yaml' 'file://xkmsd.yaml file://xkmsd-dev.yaml' devpkg)"
 printf '%s\n' "$c0" 'auth:' '  password: x' >"$scratch/secret.yaml"
 neg "negative: config holds a password" config_ok "$scratch/secret.yaml"
@@ -430,6 +662,36 @@ printf '%s\n' 'IMAGE_INSTALL = "packagegroup-core-boot xkmsd-tools"' >"$scratch/
 neg "negative: another package named xkmsd-*" image_ok "$scratch/prefix.bb"
 printf '%s\n' 'IMAGE_INSTALL:append = " xkmsd"' >"$scratch/append.bb"
 t "an IMAGE_INSTALL:append installs xkmsd" image_ok "$scratch/append.bb"
+
+# The development profile: a config-only recipe, installed by the debug image
+# and named by nothing else under platform-image/.
+t "the development profile recipe fetches only local files and builds nothing" dev_recipe_ok "$ROOT/$devrec_rel"
+t "the debug image installs the development profile" image_ok "$ROOT/$debug_rel" "$devpkg"
+pifiles=()
+while IFS= read -r pf; do
+	case $pf in "$ROOT/$devrec_rel" | "$ROOT/$debug_rel") ;; *) pifiles+=("$pf") ;; esac
+done < <(find "$ROOT/platform-image" -type f \( -name '*.bb' -o -name '*.bbappend' -o -name '*.bbclass' -o -name '*.inc' -o -name '*.conf' \))
+t "no production recipe, class or config names the development profile (${#pifiles[@]} files)" nodev_ok "${pifiles[@]}"
+printf '%s\n' "$i0" "IMAGE_INSTALL:append = \" $devpkg\"" >"$scratch/proddev.bb"
+neg "negative: the production image installs the development profile" nodev_ok "$scratch/proddev.bb"
+g0=$(<"$ROOT/$debug_rel")
+printf '%s\n' "${g0//\" $devpkg\"/\" xkmsd-dev\"}" >"$scratch/debugold.bb"
+neg "negative: the debug image installs another package (the old xkmsd-dev name)" image_ok "$scratch/debugold.bb" "$devpkg"
+e0=$(<"$ROOT/$devrec_rel")
+dcopy() { # NAME LINE...: a copy of the development recipe with LINEs appended
+	local n=$1
+	shift
+	printf '%s\n' "$e0" "$@" >"$scratch/dev-$n.bb"
+	printf '%s' "$scratch/dev-$n.bb"
+}
+neg "negative: the development recipe fetches go-xkms" dev_recipe_ok "$(dcopy git 'SRC_URI += "git://github.com/jeremyhahn/go-xkms;protocol=https;nobranch=1;tag=v0.64.2-alpha"')"
+neg "negative: the development recipe fetches over https" dev_recipe_ok "$(dcopy https 'SRC_URI += "https://example.org/xkmsd.tar.gz"')"
+neg "negative: the development recipe compiles" dev_recipe_ok "$(dcopy compile 'do_compile() {' '    go build -o ${B}/xkmsd ./cmd/xkmsd' '}')"
+neg "negative: the development recipe inherits go" dev_recipe_ok "$(dcopy go 'inherit go')"
+printf '%s\n' "${e0//RDEPENDS:\$\{PN\} = \"xkmsd\"/}" >"$scratch/dev-nordep.bb"
+neg "negative: the development recipe without RDEPENDS on xkmsd" dev_recipe_ok "$scratch/dev-nordep.bb"
+printf '%s\n' "$e0" '# SRC_URI += "git://github.com/jeremyhahn/go-xkms"' >"$scratch/dev-comment.bb"
+t "a go-xkms fetch only in a comment is not a fetch" dev_recipe_ok "$scratch/dev-comment.bb"
 
 # The smoke script itself (scripts/platform-image-xkmsd-smoke.sh), run on a copy
 # of its tree with the fetch, the build and the daemon stubbed: git, go, gcc and
