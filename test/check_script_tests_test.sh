@@ -215,6 +215,18 @@ run bash "$CST" --plan 2
 check "weights: a pattern naming one test weighs it, a key naming none is unused" 0 " 77 test/zz_new_test.sh"
 run bash "$CST" --shard 1/1
 check "weights: a pattern's spsdk tag warms the venv" 0 "the SPSDK venv, once before the shard's tests"
+# A noisy tag: the noisy tests are placed first, at most one per shard. Untagged,
+# t05 (1 s) would join t01 in shard 1 of 2; tagged noisy with t01, it goes to
+# shard 2. Tags follow the test in any order, beside spsdk.
+printf '%s\n' '50 test/t01_test.sh noisy' '40 test/t02_test.sh' '30 test/t03_test.sh spsdk' \
+	'20 test/t04_test.sh' '1 test/t05_test.sh noisy spsdk' >"$t/test/shard-weights.txt"
+run bash "$CST" --plan 2
+check "weights: the noisy tests are planned first" 0 "1 50 test/t01_test.sh"$'\n'"2 1 test/t05_test.sh"$'\n'"2 40 test/t02_test.sh"
+run bash "$CST" --shard 2/2
+check "weights: a noisy test's spsdk tag still warms the venv" 0 "the SPSDK venv, once before the shard's tests" "--- test/t05_test.sh"
+printf '%s\n' '50 test/t01_test.sh noisy' '40 test/t02_test.sh noisy' '30 test/t03_test.sh noisy' >"$t/test/shard-weights.txt"
+run bash "$CST" --plan 2
+check "weights: more noisy tests than shards spread over the shards" 0 "1 50 test/t01_test.sh"$'\n'"2 40 test/t02_test.sh"$'\n'"2 30 test/t03_test.sh"
 cp "$work/weights.keep" "$t/test/shard-weights.txt"
 
 # Selectors.
@@ -232,7 +244,7 @@ case $OUT in *check-script-tests-shard*) fail "unsharded: no trace block" "$OUT"
 
 # This repository's own tests and weight table: a partition for 1 to 8 shards,
 # and the 7-shard plan's (CI's Unit tests matrix) longest shard load at most
-# 20 % above its shortest.
+# 20 % above its shortest, with at most one noisy test in each shard.
 (cd "$ROOT" && printf '%s\n' test/*_test.sh) >"$work/repo-tests"
 mapfile -t repo <"$work/repo-tests"
 for n in 1 2 3 4 5 6 7 8; do
@@ -251,7 +263,29 @@ while read -r w key _; do
 	[ "$n" = 1 ] || stale="$stale $key ($n)"
 done <"$ROOT/test/shard-weights.txt"
 if [ -z "$stale" ]; then pass "repository weights: every key names one test"; else fail "repository weights: keys not naming one test:$stale"; fi
-bash "$ROOT/scripts/check-script-tests.sh" --plan 7 >/dev/null 2>"$work/repo-load"
+bash "$ROOT/scripts/check-script-tests.sh" --plan 7 >"$work/repo-plan" 2>"$work/repo-load"
+# The 7-shard plan puts at most one noisy test (its time follows the runner's
+# speed, #767) in each shard, and the table tags at least one.
+declare -A noisy=() per=()
+while read -r w key tags; do
+	case $w in '' | '#'*) continue ;; esac
+	case " $tags " in *" noisy "*) ;; *) continue ;; esac
+	for x in "${repo[@]}"; do
+		# shellcheck disable=SC2053 # $key is a pattern on purpose
+		if [[ $x == $key ]]; then noisy[$x]=1; fi
+	done
+done <"$ROOT/test/shard-weights.txt"
+twice=
+while read -r s _ x; do
+	[ -n "${noisy[$x]:-}" ] || continue
+	per[$s]=$((${per[$s]:-0} + 1))
+	[ "${per[$s]}" -le 1 ] || twice="$twice $s"
+done <"$work/repo-plan"
+if [ "${#noisy[@]}" -gt 0 ] && [ -z "$twice" ]; then
+	pass "repository plan 7: ${#noisy[@]} noisy tests, at most one in each shard"
+else
+	fail "repository plan 7: noisy tests ${#noisy[@]}, shards holding two or more:${twice:- none}" "$(cat "$work/repo-plan")"
+fi
 longest=0 shortest=
 while read -r _ _ _ secs _; do
 	if [ "$secs" -gt "$longest" ]; then longest=$secs; fi

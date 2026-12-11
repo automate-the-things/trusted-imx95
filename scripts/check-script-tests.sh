@@ -12,10 +12,11 @@
 #       are all there and together ran every test/*_test.sh exactly once, and
 #       applies the threshold to the union.
 # The plan is longest-first bin packing over the weights in
-# test/shard-weights.txt (`<seconds> <test> [spsdk]`); a test missing from the
-# file weighs DEFAULT_WEIGHT, so a new test always lands in some shard. A shard
-# holding an `spsdk` test creates or checks the SPSDK venv once, under a lock,
-# before its first test.
+# test/shard-weights.txt (`<seconds> <test> [spsdk] [noisy]`); a test missing
+# from the file weighs DEFAULT_WEIGHT, so a new test always lands in some shard.
+# A shard holding an `spsdk` test creates or checks the SPSDK venv once, under a
+# lock, before its first test. The `noisy` tests are placed first, at most one
+# per shard while there are no more of them than shards.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -135,16 +136,17 @@ report() {
 	[ "$pct" -ge "$threshold" ]
 }
 
-# load_weights: W[test]=seconds and S[test]=1 for a test tagged spsdk. A line's
+# load_weights: W[test]=seconds, S[test]=1 for a test tagged spsdk and
+# N[test]=1 for one tagged noisy (the tags follow the test, in any order). A line's
 # key is a test's path or a shell pattern naming exactly one test of test/ (a
 # pattern lets the table name a test whose path other checks read as a
 # command); a key naming no test is unused, one naming two or more, or a test
 # weighed twice, fails.
 load_weights() {
-	declare -gA W=() S=()
-	local w t tag rest x m n
+	declare -gA W=() S=() N=()
+	local w t tags tag x m n
 	[ -f "$weights" ] || return 0
-	while read -r w t tag rest || [ -n "${w:-}" ]; do
+	while read -r w t tags || [ -n "${w:-}" ]; do
 		case $w in '' | '#'*) continue ;; esac
 		case $w in *[!0-9]*) die "$weights: weight '$w' is not a whole number of seconds" ;; esac
 		[ -n "$t" ] || die "$weights: weight $w names no test"
@@ -160,15 +162,22 @@ load_weights() {
 		[ "$n" = 1 ] || continue
 		[ -z "${W[$m]:-}" ] || die "$weights: $m is weighed twice"
 		W[$m]=$w
-		if [ "$tag" = spsdk ]; then S[$m]=1; fi
+		read -r -a tag <<<"$tags"
+		for x in "${tag[@]}"; do
+			case $x in spsdk) S[$m]=1 ;; noisy) N[$m]=1 ;; esac
+		done
 	done <"$weights"
 }
 
-# plan <N>: longest first, each test to the least loaded shard (the lowest
-# number on a tie); equal weights keep the test list's order. Sets P_SHARD,
-# P_LOAD, and P_ORDER/P_WTS (the tests heaviest first and their weights).
+# plan <N>: the tests tagged noisy first, then the rest; each group longest
+# first, each test to the least loaded shard (the lowest number on a tie);
+# equal weights keep the test list's order. A noisy test goes to a shard
+# holding the fewest noisy tests, so with N or fewer of them no shard holds
+# two: their run time follows the runner's speed, and two in one shard add
+# their swings (#767). Sets P_SHARD, P_LOAD, and P_ORDER/P_WTS (the tests in
+# placing order and their weights).
 plan() {
-	local n=$1 i j k best kw kt m
+	local n=$1 i j k best kw kt m pass noisy
 	load_weights
 	P_ORDER=() P_WTS=()
 	for kt in "${tests[@]}"; do
@@ -185,16 +194,31 @@ plan() {
 		P_WTS[j + 1]=$kw P_ORDER[j + 1]=$kt
 	done
 	declare -gA P_SHARD=()
-	P_LOAD=()
-	for ((k = 1; k <= n; k++)); do P_LOAD[k]=0; done
-	for ((i = 0; i < m; i++)); do
-		best=1
-		for ((k = 2; k <= n; k++)); do
-			if ((P_LOAD[k] < P_LOAD[best])); then best=$k; fi
+	P_LOAD=() P_NOISY=()
+	for ((k = 1; k <= n; k++)); do P_LOAD[k]=0 P_NOISY[k]=0; done
+	local -a order=() wts=()
+	for pass in 1 0; do
+		for ((i = 0; i < m; i++)); do
+			kt=${P_ORDER[i]}
+			noisy=0
+			if [ -n "${N[$kt]:-}" ]; then noisy=1; fi
+			[ "$noisy" = "$pass" ] || continue
+			best=1
+			for ((k = 2; k <= n; k++)); do
+				if ((noisy == 1 && P_NOISY[k] != P_NOISY[best])); then
+					if ((P_NOISY[k] < P_NOISY[best])); then best=$k; fi
+				elif ((P_LOAD[k] < P_LOAD[best])); then
+					best=$k
+				fi
+			done
+			P_SHARD[$kt]=$best
+			P_LOAD[best]=$((P_LOAD[best] + P_WTS[i]))
+			P_NOISY[best]=$((P_NOISY[best] + noisy))
+			order+=("$kt")
+			wts+=("${P_WTS[i]}")
 		done
-		P_SHARD[${P_ORDER[i]}]=$best
-		P_LOAD[best]=$((P_LOAD[best] + P_WTS[i]))
 	done
+	P_ORDER=("${order[@]}") P_WTS=("${wts[@]}")
 }
 
 # spsdk_warmup: create or check the SPSDK venv once, before any test, under a

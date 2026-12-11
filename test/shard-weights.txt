@@ -1,8 +1,10 @@
 # Weights for scripts/check-script-tests.sh's shard plan (make coverage-shard).
-# One line per test: <seconds> <test> [spsdk]
+# One line per test: <seconds> <test> [spsdk] [noisy]
 #   seconds  the test's wall time in a CI pull request run, a whole number
 #   spsdk    the test runs the pinned SPSDK venv (scripts/ahab/spsdk-venv.sh);
 #            a shard holding one creates or checks the venv once, first
+#   noisy    the test's time swings with the runner's speed (repeated tool
+#            start-up it exists to test); the plan puts at most one per shard
 #   test     the test's path, or a shell pattern naming exactly that one test
 #            (one test's path reads as a device command to another check)
 # A test missing here weighs the script's DEFAULT_WEIGHT and still runs.
@@ -12,10 +14,10 @@
 203 test/code_review_vendor_test.sh
 167 test/ahab_accept_test.sh spsdk
 236 test/boot_image_test.sh spsdk
-230 test/boot_image_sign_test.sh spsdk
+230 test/boot_image_sign_test.sh spsdk noisy
 58 test/no_lifecycle?close_test.sh
 192 test/sm_build_test.sh
-231 test/code_review_workflow_test.sh
+231 test/code_review_workflow_test.sh noisy
 42 test/xkms_board_tools_deploy_test.sh
 46 test/ahab_tamper_test.sh spsdk
 55 test/runner_labels_test.sh
@@ -24,7 +26,7 @@
 71 test/ahab_sign_test.sh spsdk
 38 test/platform_image_xkmsd_test.sh
 24 test/xkms_board_tools_suite_test.sh
-286 test/ahab_wic_place_test.sh spsdk
+286 test/ahab_wic_place_test.sh spsdk noisy
 134 test/xkms_board_tools_build_test.sh
 28 test/sm_recipe_pins_check_test.sh
 31 test/xkms_board_tools_unseal_test.sh
