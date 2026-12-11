@@ -294,16 +294,17 @@ newc_sh=$(
 	cat <<'EOS'
 zeros() {
 	i=0
-	while [ "$i" -lt "$1" ]; do printf '\000'; i=$((i + 1)); done
+	while [ "$i" -lt "$1" ]; do printf '\000' || return 1; i=$((i + 1)); done
 }
 entry() {
 	ns=$((${#1} + 1))
-	printf '070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X' 1 "$2" 0 0 1 0 "$3" 0 0 0 0 "$ns" 0
-	printf '%s\000' "$1"
+	printf '070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X' 1 "$2" 0 0 1 0 "$3" 0 0 0 0 "$ns" 0 || return 1
+	printf '%s\000' "$1" || return 1
 	zeros $(((4 - (110 + ns) % 4) % 4))
 }
 size_of() {
-	set -- $(wc -c <"$1")
+	n=$(wc -c <"$1") || return 1
+	set -- $n
 	echo "$1"
 }
 EOS
@@ -492,20 +493,22 @@ for k in $order; do
 done
 printf '%s\n' $list >"$work/order"
 sz=$(size_of "$in")
-{
-	cat "$in"
-	zeros $(((4 - sz % 4) % 4))
-	entry lib 16877 0
-	entry lib/modules 16877 0
-	entry lib/modules/rescue 16877 0
+# Every step is checked: a failed step, not only the last one, fails the
+# archive.
+(
+	cat "$in" || exit 1
+	zeros $(((4 - sz % 4) % 4)) || exit 1
+	entry lib 16877 0 || exit 1
+	entry lib/modules 16877 0 || exit 1
+	entry lib/modules/rescue 16877 0 || exit 1
 	for fn in $list order; do
-		fs=$(size_of "$work/$fn")
-		entry "lib/modules/rescue/$fn" 33024 "$fs"
-		cat "$work/$fn"
-		zeros $(((4 - fs % 4) % 4))
+		fs=$(size_of "$work/$fn") || exit 1
+		entry "lib/modules/rescue/$fn" 33024 "$fs" || exit 1
+		cat "$work/$fn" || exit 1
+		zeros $(((4 - fs % 4) % 4)) || exit 1
 	done
-	entry 'TRAILER!!!' 0 0
-} >"$out" || err "cannot write $out"
+	entry 'TRAILER!!!' 0 0 || exit 1
+) >"$out" || err "cannot write $out: a step of the modules archive failed"
 rm -rf "$work"
 echo "modules=$cnt"
 EOS
@@ -540,14 +543,20 @@ k=${k%% *}
 [ "${#k}" -eq 64 ] || { echo "ERR no random key"; exit 0; }
 sz=$(size_of "$in")
 rm -f "$out"
-{
-	cat "$in"
-	zeros $(((4 - sz % 4) % 4))
-	entry rescue.key 33024 65
-	printf '%s\n' "$k"
-	zeros 3
-	entry 'TRAILER!!!' 0 0
-} >"$out"
+# Every step is checked (set -e does not reach into a tested list): a failed
+# step, not only the last one, fails the archive.
+if ! (
+	cat "$in" || exit 1
+	zeros $(((4 - sz % 4) % 4)) || exit 1
+	entry rescue.key 33024 65 || exit 1
+	printf '%s\n' "$k" || exit 1
+	zeros 3 || exit 1
+	entry 'TRAILER!!!' 0 0 || exit 1
+) >"$out"; then
+	rm -f "$out"
+	echo "ERR cannot write $out: a step of the session key archive failed"
+	exit 0
+fi
 echo "key=$k"
 EOS
 	} | board 'sh -s -- rescue-key') || die "session key step failed"
@@ -582,7 +591,9 @@ fi
 
 step wait-rescue
 if ! wait_port; then
-	[ "$nokexec" -eq 1 ] || die "the rescue port $rescue_host:$port did not open in ${wait_s}s: when the rescue system has no network it reboots the board into its own system after its network wait of $netwait s (nothing written); wait $((netwait + 120 - wait_s)) s more before ssh-ing back to $target"
+	remain=$((netwait + 120 - wait_s))
+	[ "$remain" -ge 0 ] || remain=0
+	[ "$nokexec" -eq 1 ] || die "the rescue port $rescue_host:$port did not open in ${wait_s}s: when the rescue system has no network it reboots the board into its own system after its network wait of $netwait s (nothing written); wait $remain s more before ssh-ing back to $target"
 	die "the rescue port $rescue_host:$port did not open in ${wait_s}s"
 fi
 
