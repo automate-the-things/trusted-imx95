@@ -12,7 +12,7 @@
 #
 # Two pins override SPSDK 3.14.1's own caps (cryptography<50, filelock<4),
 # because the capped releases have fixed HIGH vulnerabilities and no SPSDK
-# release allows the fixed ones: cryptography 51.0.1 and filelock 4.2.12.
+# release allows the fixed ones: cryptography 51.0.1 and filelock 4.3.0.
 # spsdk-venv.sh therefore installs this file with --no-deps and then runs
 # pip check, which may report only those two caps. Drop the override when an
 # SPSDK release allows the fixed versions.
@@ -73,8 +73,8 @@ deepmerge==2.1.0 \
     --hash=sha256:8f148339a91d680a75ecb74ade235d9e759a93df373a0b04e9d31c8666cfeb75
 fastjsonschema==2.22.3 \
     --hash=sha256:f670b443830b75aca3f00b75949efa20f4b2a80302ec7a21505c28dd54cffd43
-filelock==4.2.12 \
-    --hash=sha256:21decfec02f116ed4c954433cdb31f28c3b346b784543177b6d7059da2702ee9
+filelock==4.3.0 \
+    --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
 hexdump==3.3 \
     --hash=sha256:d781a43b0c16ace3f9366aade73e8ad3a7bd5137d58f0b45ab2d3f54876f20db
 hidapi==0.15.0 \
@@ -134,8 +134,8 @@ ruamel-yaml-clib==0.2.14 \
     --hash=sha256:e7cb9ad1d525d40f7d87b6df7c0ff916a66bc52cb61b66ac1b2a16d0c1b07640
 ruamel-yaml==0.19.1 \
     --hash=sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93
-setuptools==83.0.0 \
-    --hash=sha256:29b23c360f22f414dc7336bb39178cc7bcbf6021ed2733cde173f09dba19abb3
+setuptools==84.1.0 \
+    --hash=sha256:5231689c6ac8156cd155cfb98c3fd6fb252c3e7e9bd3d78b64d3c55f132624c9
 setuptools-scm==9.2.2 \
     --hash=sha256:30e8f84d2ab1ba7cb0e653429b179395d0c33775d54807fc5f1dd6671801aef7
 sly==0.5 \
