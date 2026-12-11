@@ -184,12 +184,41 @@ echo td >"$d/$t-$machine.rootfs-20261123000001.testdata.json"
 run bash "$script" "$d"
 check "testdata.json, manifest and SBOM but no image" 1 "$t: no wic or rootfs image listed"
 
-# The two scripts carry the same image-suffix list.
+# The plain rootfs .tar (the image recipe's IMAGE_FSTYPES "tar") is an image.
+pt=$t-$machine.rootfs-20261123000001.tar
+mk "$d"
+rm "$d/$t-$machine.rootfs-20261123000001.wic.zst"
+echo plaintar >"$d/$pt"
+(cd "$d" && sha256sum -- $t-* >SHA256SUMS)
+run bash "$script" "$d"
+check "a plain .tar as the only image" 0 "OK, 3 artefacts"
+echo changed >"$d/$pt"
+run bash "$script" "$d"
+check "a listed plain .tar whose bytes changed" 1 "$pt" "does not match"
+
+# A compressed rootfs archive is an image; a name that only starts like one is not.
+mk "$d"
+rm "$d/$t-$machine.rootfs-20261123000001.wic.zst"
+echo tz >"$d/$t-$machine.rootfs-20261123000001.tar.zst"
+(cd "$d" && sha256sum -- $t-* >SHA256SUMS)
+run bash "$script" "$d"
+check "a .tar.zst as the only image" 0 "OK, 3 artefacts"
+for e in tar.zst.sig tarball tar.bmap; do
+	mk "$d"
+	rm "$d/$t-$machine.rootfs-20261123000001.wic.zst"
+	echo x >"$d/$t-$machine.rootfs-20261123000001.$e"
+	(cd "$d" && sha256sum -- $t-* >SHA256SUMS)
+	run bash "$script" "$d"
+	check "a .$e is not an image" 1 "$t: no wic or rootfs image listed"
+done
+
+# The three scripts carry the same image-suffix list, with the plain .tar.
 sfx() { sed -n 's/^IMAGE_SUFFIXES=//p' "$1"; }
 v=$(sfx "$script")
 c=$(sfx "$ROOT/scripts/platform-image-repro-compare.sh")
 b=$(sfx "$ROOT/scripts/platform-image-build.sh")
 if [ -n "$v" ] && [ "$v" = "$c" ] && [ "$v" = "$b" ]; then pass "build, verify and compare share the image suffix list"; else fail "build, verify and compare share the image suffix list"; fi
+case " ${v//\"/} " in *" .tar "*) pass "the image suffix list has the plain .tar" ;; *) fail "the image suffix list has the plain .tar" ;; esac
 
 # The production manifest holds no debug package (named in the debug recipe).
 mf=$d/$t-$machine.rootfs-20261123000001.manifest

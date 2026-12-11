@@ -67,6 +67,14 @@ FLAGS_OFFSET = 15
 FLAGS_VERSION_INL = 0x2
 
 REQUIRED_KEYS = ("go-xkms-commit", "version", "go-pinned", "go-version", "env", "flags", "sha256")
+# Every key xkmsd-build.sh writes; any other key is a line nothing checks.
+MANIFEST_KEYS = REQUIRED_KEYS + ("build-date", "source", "ui", "host-xkmsctl")
+# The files whose sha256 lines are verified, relative to the build directory.
+SHA_FILES = ("xkmsd", "xkmsctl", "host/xkmsctl")
+# Build settings the board requires, in report order; GOARM64's value is the one
+# the build script sets (script_goarm64), the others are fixed.
+ENV_KEYS = ("CGO_ENABLED", "GOOS", "GOARCH", "GOARM64", "-trimpath")
+BOARD_ENV = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64", "-trimpath": "true"}
 
 
 class Unusable(Exception):
@@ -366,19 +374,75 @@ class Elf:
 # --- manifest and build script ---
 
 
+def inside(builddir, rel):
+    """builddir/rel, refused when it resolves (through any symbolic link) outside the
+    build directory: a file elsewhere is not the build output the manifest describes."""
+    path = os.path.join(builddir, rel)
+    root = os.path.realpath(builddir)
+    real = os.path.realpath(path)
+    if os.path.commonpath([root, real]) != root or real == root:
+        raise Unusable("%s resolves outside the build directory %s" % (path, builddir))
+    return path
+
+
+def env_values(env):
+    """NAME=value words of the manifest's env: line (shell-quoted). A word that is not
+    NAME=value, or a name given twice, leaves no single value to check: unusable."""
+    try:
+        words = shlex.split(env)
+    except ValueError as exc:
+        raise Unusable("manifest env: line does not parse (%s)" % exc) from None
+    out = {}
+    for w in words:
+        name, eq, value = w.partition("=")
+        if not eq or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise Unusable("manifest env: word %r is not NAME=value" % w)
+        if name in out:
+            raise Unusable("manifest env: repeated %s" % name)
+        out[name] = value
+    return out
+
+
 def read_manifest(path):
+    """The manifest's keys and its sha256 entries ({file: hex digest}). Every line must be
+    one the build script writes: 'key: value' with a known key, one line per key, and
+    'sha256: <64 hex>  <file>' for a file this checker verifies, one line per file. Any
+    other line (blank, malformed, an unknown key, a file name the checker does not
+    verify) would be silently unchecked, so the manifest is unusable."""
     keys, shas = {}, {}
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            line = line.rstrip("\n")
-            key, sep, value = line.partition(": ")
-            if not sep:
-                continue
-            if key == "sha256":
-                parts = value.split()
-                if len(parts) == 2:
-                    shas[parts[1]] = parts[0]
+    try:
+        with open(path, encoding="utf-8", errors="strict", newline="") as f:
+            lines = f.read().split("\n")
+    except UnicodeDecodeError as exc:
+        raise Unusable("%s: not UTF-8 text (%s)" % (path, exc.reason)) from None
+    if lines and lines[-1] == "":
+        lines.pop()
+    for n, line in enumerate(lines, 1):
+        if any(ord(c) < 0x20 and c != "\t" or ord(c) == 0x7F for c in line):
+            raise Unusable("%s: line %d holds a control character: %r" % (path, n, line))
+        key, sep, value = line.partition(": ")
+        if not sep or not key:
+            raise Unusable("%s: line %d is not 'key: value': %r" % (path, n, line))
+        if key not in MANIFEST_KEYS:
+            raise Unusable("%s: line %d has unknown manifest key %r" % (path, n, key))
+        # One line per key (one sha256 line per file): a second line, equal or
+        # contradicting, leaves no single value to check, so the manifest is unusable.
+        if key == "sha256":
+            m = re.fullmatch(r"([0-9a-f]{64})  (\S+)", value)
+            if m is None:
+                raise Unusable("%s: line %d is not 'sha256: <64 hex>  <file>': %r" % (path, n, line))
+            digest, name = m.groups()
+            if name not in SHA_FILES:
+                raise Unusable("%s: line %d: unsupported manifest sha256 entry %r (checked files: %s)"
+                               % (path, n, name, ", ".join(SHA_FILES)))
+            if name in shas:
+                raise Unusable("%s: repeated manifest sha256 line for %s" % (path, name))
+            shas[name] = digest
             keys.setdefault(key, value)
+            continue
+        if key in keys:
+            raise Unusable("%s: repeated manifest key %s" % (path, key))
+        keys[key] = value
     for k in REQUIRED_KEYS:
         if k not in keys:
             raise Unusable("%s: missing manifest key %s" % (path, k))
@@ -388,31 +452,49 @@ def read_manifest(path):
 
 
 def flag_values(flags):
-    """-tags and -ldflags of the manifest's flags: line (shell-quoted)."""
+    """-tags, -ldflags and -trimpath of the manifest's flags: line (shell-quoted). The go
+    command reads -name and --name alike; a flag given twice, or a value flag with no
+    value, leaves no single value to check, so the manifest is unusable."""
     try:
         words = shlex.split(flags)
     except ValueError as exc:
         raise Unusable("manifest flags: line does not parse (%s)" % exc) from None
     out = {}
-    for i, w in enumerate(words):
-        for name in ("-tags", "-ldflags"):
-            if w == name and i + 1 < len(words):
-                out[name] = words[i + 1]
-            elif w.startswith(name + "="):
-                out[name] = w[len(name) + 1 :]
+    i = 0
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w.startswith("--"):
+            w = w[1:]
+        name, eq, value = w.partition("=")
+        if name in ("-tags", "-ldflags"):
+            if not eq:
+                if i >= len(words):
+                    raise Unusable("manifest flags: %s has no value" % name)
+                value = words[i]
+                i += 1
+        elif name == "-trimpath":
+            if not eq:
+                value = "true"
+        else:
+            continue
+        if name in out:
+            raise Unusable("manifest flags: repeated %s" % name)
+        out[name] = value
     return out
 
 
-def script_defaults(path):
-    """GOARM64 and the default tag list of the build script, read as text."""
+def script_goarm64(path):
+    """The GOARM64 the build script sets, read as text: the board's required value."""
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except OSError as exc:
         raise Unusable("cannot read build script %s: %s" % (path, exc.strerror)) from None
     goarm = re.search(r"\bGOARM64=([^\s\"']+)", text)
-    tags = re.search(r"tags=\$\{XKMSD_TAGS:-([^}]*)\}", text)
-    return (goarm.group(1) if goarm else None), (tags.group(1).split() if tags else None)
+    if goarm is None:
+        raise Unusable("no GOARM64 in %s" % path)
+    return goarm.group(1)
 
 
 def stamp_of(ldflags):
@@ -440,7 +522,7 @@ def stamp_of(ldflags):
 class Report:
     def __init__(self):
         self.lines = []
-        self.counts = {"OK": 0, "FAIL": 0, "INFO": 0, "INCONCLUSIVE": 0}
+        self.counts = {"OK": 0, "FAIL": 0, "INFO": 0, "UNBOUND": 0}
 
     def add(self, status, check, binary, got, want):
         self.counts[status] += 1
@@ -475,7 +557,8 @@ def check_binary(rep, name, elf, info, exp):
     rep.cmp("buildinfo-go", name, vers, exp["go-pinned"])
 
     got_tags = s["-tags"].split(",") if "-tags" in s else []
-    rep.cmp("buildinfo-tags", name, ",".join(got_tags) or "(absent)", ",".join(exp["tags"]))
+    want_tags = ",".join(exp["tags"]) if exp["tags"] is not None else "(not-in-manifest)"
+    rep.cmp("buildinfo-tags", name, ",".join(got_tags) or "(absent)", want_tags)
 
     if "-ldflags" in s:
         rep.cmp("buildinfo-ldflags", name, repr(s["-ldflags"]), repr(exp["ldflags"]))
@@ -496,20 +579,22 @@ def check_binary(rep, name, elf, info, exp):
         got = "symtab:GitCommit=%s,Version=%s" % (elf.go_string("main.GitCommit"), elf.go_string("main.Version"))
     elif got is None:
         # Stripped (-s): no symbol names, so a value cannot be bound to its variable. A
-        # string header of exactly the expected bytes is necessary for a match, not proof.
+        # string header of exactly the expected bytes is necessary for a match, not proof:
+        # any other string variable holding the value makes the same header. UNBOUND is
+        # never a pass; there is no option that turns it into one.
         marks = ["exact-header" if elf.has_string_header(exp[k]) else "(no-exact-header)" for k in ("commit", "version")]
         got = "stripped:GitCommit=%s,Version=%s" % tuple(marks)
-        status = "INCONCLUSIVE" if marks == ["exact-header"] * 2 and manifest_ok else "FAIL"
+        status = "UNBOUND" if marks == ["exact-header"] * 2 and manifest_ok else "FAIL"
     if status is None:
         status = "OK" if got.split(":", 1)[-1] == want_stamp and manifest_ok else "FAIL"
     rep.add(status, "buildinfo-stamp", name,
             got if manifest_ok else got + ";manifest-ldflags-lacks-stamp", want_stamp)
 
-    env_keys = ("CGO_ENABLED", "GOOS", "GOARCH", "GOARM64", "-trimpath")
-    want_env = {"CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": "arm64", "GOARM64": exp["goarm64"], "-trimpath": "true"}
+    # The binary against the manifest's own values: a value the manifest does not
+    # record is never filled in, so it cannot match.
     rep.cmp("buildinfo-env", name,
-            " ".join("%s=%s" % (k, s.get(k, "(absent)")) for k in env_keys),
-            " ".join("%s=%s" % (k, want_env[k]) for k in env_keys))
+            " ".join("%s=%s" % (k, s.get(k, "(absent)")) for k in ENV_KEYS),
+            " ".join("%s=%s" % (k, exp["env"].get(k) or "(not-in-manifest)") for k in ENV_KEYS))
 
     vcs = [k for k, _ in settings if k == "vcs" or k.startswith("vcs.")]
     rep.cmp("buildinfo-vcs", name, ",".join(vcs) or "none", "none")
@@ -540,50 +625,40 @@ def main(argv=None):
         description="Check offline that a built xkmsd (build/xkms/<commit>) is what its manifest.txt says: "
         "SHA-256s, static linux/arm64 ELF, Go build information (toolchain, tags, ldflags, commit and "
         "version stamp, CGO_ENABLED=0, GOOS, GOARCH, GOARM64, -trimpath, no vcs.* key). "
-        "Exit 0 all OK, 1 a check failed or is INCONCLUSIVE (unless accepted), 2 usage error or an "
+        "Exit 0 all OK, 1 a check failed or the stamp is UNBOUND (a stripped binary), 2 usage error or an "
         "input it cannot judge.",
     )
     ap.add_argument("builddir", help="build directory holding xkmsd, xkmsctl and manifest.txt")
-    ap.add_argument("--script", default=os.path.join(here, "scripts", "xkms", "xkmsd-build.sh"),
-                    help="build script read as text (never run) for GOARM64 and the tag list when the "
-                    "manifest lacks them (default: scripts/xkms/xkmsd-build.sh of this repository)")
-    ap.add_argument("--accept-unbound-stamp", action="store_true",
-                    help="exit 0 when the only non-OK check is an INCONCLUSIVE buildinfo-stamp: a stripped "
-                    "binary (-ldflags -s) whose commit and version cannot be bound to main.GitCommit and "
-                    "main.Version, though a string header of exactly each value exists")
     args = ap.parse_args(argv)
+    # The board's GOARM64 is the one this repository's build script sets; no option replaces it.
+    script = os.path.join(here, "scripts", "xkms", "xkmsd-build.sh")
 
     try:
         d = args.builddir
         if not os.path.isdir(d):
             raise Unusable("%s is not a directory" % d)
         for f in ("manifest.txt", "xkmsd", "xkmsctl"):
-            if not os.path.isfile(os.path.join(d, f)):
+            if not os.path.isfile(inside(d, f)):
                 raise Unusable("missing %s in %s" % (f, d))
-        keys, shas = read_manifest(os.path.join(d, "manifest.txt"))
+        keys, shas = read_manifest(inside(d, "manifest.txt"))
         fv = flag_values(keys["flags"])
-        try:
-            env = dict(w.split("=", 1) for w in shlex.split(keys["env"]) if "=" in w)
-        except ValueError as exc:
-            raise Unusable("manifest env: line does not parse (%s)" % exc) from None
-        goarm64, tags = env.get("GOARM64"), (fv["-tags"].split() if "-tags" in fv else None)
-        if goarm64 is None or tags is None:
-            s_goarm, s_tags = script_defaults(args.script)
-            goarm64 = goarm64 if goarm64 is not None else s_goarm
-            tags = tags if tags is not None else s_tags
-            if goarm64 is None or tags is None:
-                raise Unusable("no GOARM64 or tag list in the manifest or in %s" % args.script)
+        env = env_values(keys["env"])
         if "-ldflags" not in fv:
             raise Unusable("manifest flags: line has no -ldflags")
+        board = dict(BOARD_ENV, GOARM64=script_goarm64(script))
+        # What the manifest itself records, absent values left absent.
+        recorded = {k: env.get(k) for k in ENV_KEYS if k != "-trimpath"}
+        recorded["-trimpath"] = fv.get("-trimpath")
         exp = {"commit": keys["go-xkms-commit"], "version": keys["version"], "go-pinned": keys["go-pinned"],
-               "tags": tags, "ldflags": fv["-ldflags"], "goarm64": goarm64, "shas": shas}
+               "tags": fv["-tags"].split() if "-tags" in fv else None, "ldflags": fv["-ldflags"],
+               "env": recorded, "shas": shas}
         host_listed = "host/xkmsctl" in shas or "host-xkmsctl" in keys
-        host = os.path.join(d, "host", "xkmsctl")
+        host = inside(d, "host/xkmsctl")
         if host_listed and not os.path.isfile(host):
             raise Unusable("manifest lists host/xkmsctl, %s is missing" % host)
         loaded = []
         for name in ("xkmsd", "xkmsctl"):
-            elf = Elf(os.path.join(d, name))
+            elf = Elf(inside(d, name))
             info = None
             if elf.ok64le:
                 vers, mod, where = elf.buildinfo()
@@ -598,6 +673,10 @@ def main(argv=None):
         return 2
 
     rep = Report()
+    # The manifest's recorded settings against the board's required ones.
+    rep.cmp("manifest-env", "manifest",
+            " ".join("%s=%s" % (k, recorded[k] if recorded[k] is not None else "(absent)") for k in ENV_KEYS),
+            " ".join("%s=%s" % (k, board[k]) for k in ENV_KEYS))
     for name, elf, info in loaded:
         check_binary(rep, name, elf, info, exp)
         if name == "xkmsd":
@@ -609,10 +688,10 @@ def main(argv=None):
     for line in rep.lines:
         print(line)
     c = rep.counts
-    print("SUMMARY %s: %d ok, %d failed, %d info, %d inconclusive%s"
-          % (PROG, c["OK"], c["FAIL"], c["INFO"], c["INCONCLUSIVE"],
-             " (accepted)" if c["INCONCLUSIVE"] and args.accept_unbound_stamp else ""))
-    return 1 if c["FAIL"] or (c["INCONCLUSIVE"] and not args.accept_unbound_stamp) else 0
+    print("SUMMARY %s: %d ok, %d failed, %d info, %d unbound"
+          % (PROG, c["OK"], c["FAIL"], c["INFO"], c["UNBOUND"]))
+    # Only a run where every check proved its match exits 0.
+    return 1 if c["FAIL"] or c["UNBOUND"] else 0
 
 
 if __name__ == "__main__":

@@ -29,9 +29,9 @@
 #define HSD_READER_DEFAULT_LOCKDOWN "sys/kernel/security/lockdown"
 
 /* PLACEHOLDERS: the board paths of the ELE stats group and of the case-open
- * switch's GPIO value are not known yet (a55 F1; tamper stage 1 board
- * slice). These name a directory that does not exist on the platform image,
- * so the inputs read as absent until a board slice sets the real paths. */
+ * switch's GPIO value are not known yet (a55 F1; tamper stage 1 on
+ * the board). These name a directory that does not exist on the platform
+ * image, so the inputs read as absent until the real board paths are set. */
 #define HSD_READER_PLACEHOLDER_DIR "hsd-a55-placeholder"
 #define HSD_READER_DEFAULT_ELE_TIMEOUT_COUNT \
 	HSD_READER_PLACEHOLDER_DIR "/ele_stats/timeout_count"
@@ -116,5 +116,20 @@ int hsd_read_inputs(const struct hsd_reader_config *cfg, struct hsd_inputs *out,
 /* Stable names: "ok", "missing", "unreadable", "symlink", "not-regular",
  * "bad-path", "no-root". */
 const char *hsd_read_status_name(enum hsd_read_status s);
+
+/* Stable input names, one per enum hsd_reader_input: "kernel-log",
+ * "watchdog-bootstatus", "ele-timeout-count", "ele-recovery-count",
+ * "ele-circuit-breaker-state", "dmsetup-status", "lockdown", "case-switch".
+ * Out of range: "unknown". */
+const char *hsd_reader_input_name(enum hsd_reader_input i);
+
+/* The address of cfg's path for input i (NULL when i is out of range), so a
+ * caller can replace one default path by input name. */
+const char **hsd_reader_config_path(struct hsd_reader_config *cfg,
+				    enum hsd_reader_input i);
+
+/* 1 when the reader would try to open path p (not NULL, not empty, not
+ * absolute, no ".." component), else 0: the reader's HSD_READ_BAD_PATH rule. */
+int hsd_reader_path_ok(const char *p);
 
 #endif /* HSD_READER_H */

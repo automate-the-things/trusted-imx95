@@ -128,9 +128,10 @@ commit=$(printf 'c%.0s' $(seq 40))
 other=$(printf 'd%.0s' $(seq 40))
 version=v0.0.0-test-$(printf 'e%.0s' $(seq 12))
 tags="codec_cbor codec_json codec_msgpack pkcs8 frost ui"
-ldflags="-s -w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=2026-01-01T00:00:00Z"
+ldflags="-w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=2026-01-01T00:00:00Z"
 title="<title>xkms test console</title>"
 envline="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOAMD64=v1 GOARM64=v8.0 GOFLAGS= GOTOOLCHAIN=local"
+good_env="CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true"
 good_sets=(-buildmode=exe -compiler=gc "-tags=${tags// /,}" -trimpath=true CGO_ENABLED=0 GOARCH=arm64 GOARM64=v8.0 GOOS=linux)
 
 # gen <file> [generator options...]: a binary with the good settings, the
@@ -173,7 +174,7 @@ manifest() {
 		echo "go-version: go version go1.27.4 linux/amd64"
 		echo "env: $envline "
 		echo "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$ldflags'"
-		printf '%s\n' "$@"
+		[ $# -eq 0 ] || printf '%s\n' "$@"
 		for f in xkmsd xkmsctl host/xkmsctl; do
 			[ -f "$d/$f" ] && echo "sha256: $(sha256sum "$d/$f" | cut -d' ' -f1)  $f"
 		done
@@ -211,8 +212,29 @@ check "a good xkmsd and xkmsctl pass every check" 0 \
 	"INFO buildinfo-path xkmsd got=example.invalid/cmd/xkmsd" "INFO buildinfo-deps xkmsd got=2" \
 	"INFO buildinfo-where xkmsd got=.go.buildinfo-section" \
 	"OK buildinfo-env xkmsctl got=" "INFO buildinfo-path xkmsctl got=example.invalid/cmd/xkmsctl" \
-	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info, 0 inconclusive"
+	"OK manifest-env manifest got=$good_env want=$good_env" \
+	"SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info, 0 unbound"
 expect "the good case prints no FAIL line" test "${OUT/FAIL /}" = "$OUT"
+
+# The board build: the ldflags xkmsd-build.sh itself sets, with this test's
+# values put in. A -s among them strips the fixture as the linker would.
+board_ldflags=$(while IFS= read -r l; do
+	case $l in 'ldflags="'*) l=${l#ldflags=\"} && echo "${l%\"}" && break ;; esac
+done <"$BUILD")
+expect "xkmsd-build.sh sets its ldflags on one ldflags= line" test -n "$board_ldflags"
+board_ldflags=${board_ldflags//\$version/$version}
+board_ldflags=${board_ldflags//\$commit/$commit}
+board_ldflags=${board_ldflags//\$bdate/2026-01-01T00:00:00Z}
+board_strip=()
+case " $board_ldflags " in *" -s "*) board_strip=(--stripped) ;; esac
+case_dir board-flags "${board_strip[@]}"
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$board_ldflags'"
+run python3 "$CHK" "$D"
+check "a binary built with xkmsd-build.sh's ldflags binds its stamp and passes" 0 \
+	"OK buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=$version want=GitCommit=$commit,Version=$version" \
+	"SUMMARY xkmsd-build-check: 18 ok, 0 failed, 10 info, 0 unbound"
+expect "xkmsd-build.sh's ldflags keep -w (no DWARF)" test "${board_ldflags#-w }" != "$board_ldflags"
+expect "xkmsd-build.sh's ldflags keep the symbol table (no -s)" test "${#board_strip[@]}" = 0
 
 case_dir ldflags-recorded --set="-ldflags=$ldflags"
 run python3 "$CHK" "$D"
@@ -242,7 +264,63 @@ check "CGO_ENABLED=1 fails" 1 "FAIL buildinfo-env xkmsd got=CGO_ENABLED=1 GOOS=l
 
 case_dir goarm --set=GOARM64=v9.0
 run python3 "$CHK" "$D"
-check "a GOARM64 other than the build's fails" 1 "FAIL buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v9.0 -trimpath=true"
+check "a GOARM64 other than the manifest's fails" 1 "FAIL buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v9.0 -trimpath=true"
+
+# The manifest's own env: and flags: values are checked against the board
+# settings and are what the binary is compared with: each case below changes
+# only the manifest, never the binary.
+case_dir menv-same
+drop_line "$D/manifest.txt" "env:" "env: $envline"
+run python3 "$CHK" "$D"
+check "a manifest env: equal to the board settings and the binary passes" 0 \
+	"OK manifest-env manifest got=$good_env want=$good_env" "OK buildinfo-env xkmsd got=$good_env want=$good_env"
+
+case_dir menv-cgo
+drop_line "$D/manifest.txt" "env:" "env: ${envline/CGO_ENABLED=0/CGO_ENABLED=1}"
+run python3 "$CHK" "$D"
+check "a manifest with CGO_ENABLED=1 fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=1 GOOS=linux" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=1 GOOS=linux"
+
+case_dir menv-goos
+drop_line "$D/manifest.txt" "env:" "env: ${envline/GOOS=linux/GOOS=windows}"
+run python3 "$CHK" "$D"
+check "a manifest with GOOS=windows fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=windows GOARCH=arm64" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=0 GOOS=windows"
+
+case_dir menv-goarch
+drop_line "$D/manifest.txt" "env:" "env: ${envline/GOARCH=arm64/GOARCH=amd64}"
+run python3 "$CHK" "$D"
+check "a manifest with GOARCH=amd64 fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=amd64" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=amd64"
+
+case_dir menv-nogoarm
+drop_line "$D/manifest.txt" "env:" "env: ${envline/GOARM64=v8.0 /}"
+run python3 "$CHK" "$D"
+check "a manifest env: without GOARM64 fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=(absent) -trimpath=true" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=(not-in-manifest) -trimpath=true"
+
+case_dir menv-goarm
+drop_line "$D/manifest.txt" "env:" "env: ${envline/GOARM64=v8.0/GOARM64=v9.0}"
+run python3 "$CHK" "$D"
+check "a manifest GOARM64 other than the build script's fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v9.0 -trimpath=true want=$good_env"
+
+case_dir mflags-notrimpath
+drop_line "$D/manifest.txt" "flags:" "flags: -buildvcs=false -tags '$tags' -ldflags '$ldflags'"
+run python3 "$CHK" "$D"
+check "a manifest flags: without -trimpath fails" 1 \
+	"FAIL manifest-env manifest got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=(absent)" \
+	"FAIL buildinfo-env xkmsd got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=(not-in-manifest)"
+
+case_dir mflags-notags
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -ldflags '$ldflags'"
+run python3 "$CHK" "$D"
+check "a manifest flags: without -tags fails" 1 \
+	"FAIL buildinfo-tags xkmsd got=${tags// /,} want=(not-in-manifest)"
 
 case_dir tag --set="-tags=codec_cbor,codec_json,codec_msgpack,pkcs8,ui"
 run python3 "$CHK" "$D"
@@ -285,24 +363,34 @@ run python3 "$CHK" "$D"
 check "a wrong main.Version fails though the expected bytes are elsewhere and the commit is right" 1 \
 	"FAIL buildinfo-stamp xkmsd got=symtab:GitCommit=$commit,Version=v9.9.9 want=GitCommit=$commit,Version=$version"
 
-# Stripped (-s): no symbols to bind the values, so at best INCONCLUSIVE.
+# Stripped (-s): no symbols to bind the values, so at best UNBOUND, never OK.
 case_dir stripped --stripped
 run python3 "$CHK" "$D"
-check "a stripped binary with exact string headers is INCONCLUSIVE and exits 1" 1 \
-	"INCONCLUSIVE buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=exact-header" \
-	"SUMMARY xkmsd-build-check: 16 ok, 0 failed, 10 info, 1 inconclusive"
-run python3 "$CHK" --accept-unbound-stamp "$D"
-check "--accept-unbound-stamp accepts the INCONCLUSIVE stamp" 0 \
-	"INCONCLUSIVE buildinfo-stamp xkmsd" "1 inconclusive (accepted)"
+check "a stripped binary with exact string headers is UNBOUND and exits 1" 1 \
+	"UNBOUND buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=exact-header" \
+	"SUMMARY xkmsd-build-check: 17 ok, 0 failed, 10 info, 1 unbound"
+
+case_dir stripped-decoy --stripped --drop-var main.GitCommit --drop-var main.Version \
+	--var "main.Decoy1=$commit" --var "main.Decoy2=$version"
+run python3 "$CHK" "$D"
+check "a stripped binary whose expected strings are only in unrelated variables is UNBOUND, not 0" 1 \
+	"UNBOUND buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=exact-header" \
+	"0 failed, 10 info, 1 unbound"
+
+# The option that once let an unbound stamp exit 0 is gone: an argument error.
+removed_opt="--accept-unbound"
+removed_opt+="-stamp"
+run python3 "$CHK" "$removed_opt" "$D"
+check "the removed option is an argument error" 2 "unrecognized arguments: $removed_opt"
 
 case_dir stripped-abbrev --stripped --drop-var main.Version
 set_version "$D" "$abbrev"
-run python3 "$CHK" --accept-unbound-stamp "$D"
-check "a stripped binary with no exact header for the version fails, accepted or not" 1 \
+run python3 "$CHK" "$D"
+check "a stripped binary with no exact header for the version fails" 1 \
 	"FAIL buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=(no-exact-header)"
 
 case_dir stripped-prefix --stripped --var "main.Version=$version-dirty"
-run python3 "$CHK" --accept-unbound-stamp "$D"
+run python3 "$CHK" "$D"
 check "a stripped binary whose version string only starts with the expected one fails" 1 \
 	"FAIL buildinfo-stamp xkmsd got=stripped:GitCommit=exact-header,Version=(no-exact-header)"
 
@@ -322,10 +410,10 @@ run python3 "$CHK" "$D"
 check "a ui line whose title is absent from xkmsd fails" 1 "FAIL ui xkmsd got=(absent) want=$title"
 
 case_dir nosection --no-section
-run python3 "$CHK" --accept-unbound-stamp "$D"
-check "the blob is found by its aligned magic when the section header is absent" 0 \
+run python3 "$CHK" "$D"
+check "the blob is found by its aligned magic when the section header is absent" 1 \
 	"INFO buildinfo-where xkmsd got=first-writable-PT_LOAD" "OK buildinfo-go xkmsd got=go1.27.4" \
-	"INCONCLUSIVE buildinfo-stamp xkmsd got=stripped:"
+	"UNBOUND buildinfo-stamp xkmsd got=stripped:" "0 failed, 10 info, 1 unbound"
 
 case_dir hostctl
 mkdir -p "$D/host"
@@ -337,19 +425,153 @@ printf 'x' >>"$D/host/xkmsctl"
 run python3 "$CHK" "$D"
 check "a listed host/xkmsctl with a wrong hash fails" 1 "FAIL sha256 host/xkmsctl got="
 
-case_dir scriptdefault
-manifest "$D"
-drop_line "$D/manifest.txt" "env:" "env: CGO_ENABLED=0 GOOS=linux GOARCH=arm64"
-printf '%s\n' 'GOARM64=v8.2' >"$TMP_ROOT/fake-build.sh"
-run python3 "$CHK" --script "$TMP_ROOT/fake-build.sh" "$D"
-check "GOARM64 comes from --script when the manifest's env lacks it" 1 \
-	"FAIL buildinfo-env xkmsd got=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 -trimpath=true want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.2 -trimpath=true"
+# The required GOARM64 comes from the build script beside the checker; a
+# fixture tree (a copy of the checker and its own build script) is the only
+# way to give it another one.
+case_dir scriptgoarm
+FX="$TMP_ROOT/fixture-repo"
+mkdir -p "$FX/scripts/xkms"
+cp "$CHK" "$FX/scripts/xkmsd-build-check.py"
+printf '%s\n' 'GOARM64=v8.2' >"$FX/scripts/xkms/xkmsd-build.sh"
+run python3 -I "$FX/scripts/xkmsd-build-check.py" "$D"
+check "the required GOARM64 is the one the checker's build script sets" 1 \
+	"FAIL manifest-env manifest got=$good_env want=CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.2 -trimpath=true"
+printf '%s\n' 'true' >"$FX/scripts/xkms/xkmsd-build.sh"
+run python3 -I "$FX/scripts/xkmsd-build-check.py" "$D"
+check "a build script that sets no GOARM64 exits 2" 2 "no GOARM64 in"
+rm "$FX/scripts/xkms/xkmsd-build.sh"
+run python3 -I "$FX/scripts/xkmsd-build-check.py" "$D"
+check "a missing build script exits 2" 2 "cannot read build script"
 
 # Inputs the checker cannot judge: exit 2, nothing on stdout.
 case_dir nocommit
 drop_line "$D/manifest.txt" "go-xkms-commit:"
 run python3 "$CHK" "$D"
 check "a manifest without go-xkms-commit exits 2, naming it" 2 "missing manifest key go-xkms-commit"
+
+# A repeated key leaves no single value to check: exit 2, whichever line came first.
+case_dir dupenv
+drop_line "$D/manifest.txt" "env:" "env: $envline
+env: ${envline/CGO_ENABLED=0/CGO_ENABLED=1}"
+run python3 "$CHK" "$D"
+check "a second, contradicting env: line exits 2, naming the key" 2 "repeated manifest key env"
+expect "a repeated env: line prints no check or SUMMARY line" test "${OUT/SUMMARY /}" = "$OUT"
+
+case_dir dupversion
+drop_line "$D/manifest.txt" "version:" "version: $version
+version: $version"
+run python3 "$CHK" "$D"
+check "a repeated version: line, even with the same value, exits 2" 2 "repeated manifest key version"
+
+case_dir dupsha
+echo "sha256: $(printf 'f%.0s' $(seq 64))  xkmsd" >>"$D/manifest.txt"
+run python3 "$CHK" "$D"
+check "a repeated sha256 line for one file exits 2, naming the file" 2 "repeated manifest sha256 line for xkmsd"
+
+# Every manifest line is one the checker verifies; any other line would go unchecked,
+# so the manifest is unusable: exit 2, nothing on stdout.
+ff=$(printf 'f%.0s' $(seq 64))
+unusable() { # unusable <case> <manifest line> <description> <message>
+	case_dir "$1"
+	printf '%s\n' "$2" >>"$D/manifest.txt"
+	run python3 "$CHK" "$D"
+	check "$3 exits 2" 2 "$4"
+	expect "$3 prints no SUMMARY line" test "${OUT/SUMMARY /}" = "$OUT"
+}
+unusable shaextra "sha256: $ff  extra.bin" "a sha256 line for a file the checker does not verify" \
+	"unsupported manifest sha256 entry 'extra.bin'"
+unusable shahosttypo "sha256: $ff  host/xkmsct1" "a sha256 line for a misspelled host client" \
+	"unsupported manifest sha256 entry 'host/xkmsct1'"
+unusable shaup "sha256: $ff  ../xkmsd" "a sha256 line for a path above the build directory" \
+	"unsupported manifest sha256 entry '../xkmsd'"
+unusable shaabs "sha256: $ff  /bin/sh" "a sha256 line for an absolute path" \
+	"unsupported manifest sha256 entry '/bin/sh'"
+unusable shadot "sha256: $ff  ./xkmsd" "a sha256 line for ./xkmsd" \
+	"unsupported manifest sha256 entry './xkmsd'"
+unusable shashort "sha256: fff  xkmsctl" "a sha256 line with a short digest" "is not 'sha256: <64 hex>  <file>'"
+unusable shaupper "sha256: ${ff^^}  xkmsctl" "a sha256 line with an upper-case digest" "is not 'sha256: <64 hex>  <file>'"
+unusable shaonespace "sha256: $ff xkmsctl" "a sha256 line with one space before the name" "is not 'sha256: <64 hex>  <file>'"
+unusable shathree "sha256: $ff  xkmsctl extra" "a sha256 line with a third field" "is not 'sha256: <64 hex>  <file>'"
+unusable shanoname "sha256: $ff" "a sha256 line with no file name" "is not 'sha256: <64 hex>  <file>'"
+unusable nocolon "sha256 $ff  xkmsctl" "a line without ': '" "is not 'key: value'"
+unusable blank "" "a blank line" "is not 'key: value'"
+unusable nokey ": value" "a line with an empty key" "is not 'key: value'"
+unusable unknownkey "go-xkms-comit: $commit" "an unknown (misspelled) key" "unknown manifest key 'go-xkms-comit'"
+unusable indented " version: $version" "an indented key" "unknown manifest key ' version'"
+
+case_dir crlf
+drop_line "$D/manifest.txt" "version:" "version: $version"$'\r'
+run python3 "$CHK" "$D"
+check "a line ending in CR LF exits 2" 2 "holds a control character"
+
+case_dir notutf8
+printf 'source: \377\n' >>"$D/manifest.txt"
+run python3 "$CHK" "$D"
+check "a manifest that is not UTF-8 exits 2" 2 "not UTF-8 text"
+
+# The env: and flags: lines: every word is read, one value per name.
+case_dir envdup
+drop_line "$D/manifest.txt" "env:" "env: $envline CGO_ENABLED=1"
+run python3 "$CHK" "$D"
+check "an env: line naming CGO_ENABLED twice exits 2" 2 "manifest env: repeated CGO_ENABLED"
+
+case_dir envword
+drop_line "$D/manifest.txt" "env:" "env: $envline CGO_ENABLED"
+run python3 "$CHK" "$D"
+check "an env: word that is not NAME=value exits 2" 2 "manifest env: word 'CGO_ENABLED' is not NAME=value"
+
+case_dir flagsdup
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$ldflags' --ldflags='-s'"
+run python3 "$CHK" "$D"
+check "a flags: line with -ldflags and --ldflags exits 2" 2 "manifest flags: repeated -ldflags"
+
+case_dir flagstagsdup
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags=other -tags '$tags' -ldflags '$ldflags'"
+run python3 "$CHK" "$D"
+check "a flags: line with -tags twice exits 2" 2 "manifest flags: repeated -tags"
+
+case_dir flagstrimdup
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -tags '$tags' -ldflags '$ldflags' -trimpath=false"
+run python3 "$CHK" "$D"
+check "a flags: line with -trimpath twice exits 2" 2 "manifest flags: repeated -trimpath"
+
+case_dir flagsnovalue
+drop_line "$D/manifest.txt" "flags:" "flags: -trimpath -buildvcs=false -ldflags '$ldflags' -tags"
+run python3 "$CHK" "$D"
+check "a flags: line ending in -tags with no value exits 2" 2 "manifest flags: -tags has no value"
+
+case_dir flagsdashdash
+drop_line "$D/manifest.txt" "flags:" "flags: --trimpath -buildvcs=false --tags '$tags' --ldflags='$ldflags'"
+run python3 "$CHK" "$D"
+check "a flags: line in the --name form is read as -name" 0 "SUMMARY"
+
+# Checked files resolve inside the build directory: a symbolic link out of it is
+# not the build output the manifest describes.
+mkdir -p "$TMP_ROOT/elsewhere"
+case_dir linkhost
+gen "$TMP_ROOT/elsewhere/xkmsctl" --machine 62
+ln -s "$TMP_ROOT/elsewhere" "$D/host"
+manifest "$D" "host-xkmsctl: GOOS/GOARCH linux/amd64, CGO_ENABLED=0, same flags and ldflags"
+run python3 "$CHK" "$D"
+check "a host/ directory linked out of the build directory exits 2" 2 "resolves outside the build directory"
+
+case_dir linkxkmsd
+mv "$D/xkmsd" "$TMP_ROOT/elsewhere/xkmsd"
+ln -s "$TMP_ROOT/elsewhere/xkmsd" "$D/xkmsd"
+run python3 "$CHK" "$D"
+check "an xkmsd linked out of the build directory exits 2" 2 "resolves outside the build directory"
+
+case_dir linkmanifest
+mv "$D/manifest.txt" "$TMP_ROOT/elsewhere/manifest.txt"
+ln -s "$TMP_ROOT/elsewhere/manifest.txt" "$D/manifest.txt"
+run python3 "$CHK" "$D"
+check "a manifest.txt linked out of the build directory exits 2" 2 "resolves outside the build directory"
+
+case_dir linkinside
+mv "$D/xkmsctl" "$D/xkmsctl.real"
+ln -s xkmsctl.real "$D/xkmsctl"
+run python3 "$CHK" "$D"
+check "an xkmsctl linked to a file inside the build directory is still checked" 0 "OK sha256 xkmsctl got="
 
 case_dir notelf
 printf 'not an executable\n' >"$D/xkmsd"
@@ -372,7 +594,11 @@ run python3 "$CHK" --frobnicate "$TMP_ROOT/good"
 check "an unknown option exits 2" 2 "unrecognized arguments: --frobnicate"
 
 run python3 "$CHK" --help
-check "--help exits 0" 0 "usage: xkmsd-build-check" "--script"
+check "--help exits 0" 0 "usage: xkmsd-build-check"
+case $OUT in
+*"-script"*) fail "--help offers no option to replace the build script" ;;
+*) pass "--help offers no option to replace the build script" ;;
+esac
 
 # The build script still writes what the checker reads (read-only grep).
 for key in go-xkms-commit version go-pinned go-version env flags sha256; do

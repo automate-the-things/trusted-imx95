@@ -139,7 +139,7 @@ if [ "$dry" = 1 ]; then
 	echo "plan: clone $repo into $src (object cache), build in a fresh checkout of $want, refused unless git status --ignored is empty"
 	echo "plan: refuse to build unless go version is $go_pin"
 	echo "plan: env -i $buildenv_record go build -trimpath -buildvcs=false -tags '$tags' ./cmd/xkmsd ./cmd/xkmsctl"
-	echo "plan: -ldflags '-s -w -X main.Version=<git describe --tags --always --abbrev=12 of the commit> -X main.GitCommit=<full commit sha> -X main.BuildDate=<commit date, UTC, RFC 3339>' on both binaries"
+	echo "plan: -ldflags '-w -X main.Version=<git describe --tags --always --abbrev=12 of the commit> -X main.GitCommit=<full commit sha> -X main.BuildDate=<commit date, UTC, RFC 3339>' on both binaries"
 	if [ "$ui" = 1 ]; then
 		echo "plan: tags include ui: refuse unless the checkout has web/dist/index.html, and unless the built xkmsd embeds its <title>"
 	fi
@@ -203,7 +203,9 @@ dirty=$(git -C "$work" status --porcelain --ignored)
 version=$(git -C "$work" describe --tags --always --abbrev=12 HEAD)
 # The commit date, not the wall clock, so a rebuild is byte-identical.
 bdate=$(TZ=UTC git -C "$work" show -s --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)
-ldflags="-s -w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=$bdate"
+# -w drops DWARF; no -s, so the symbol table stays and
+# scripts/xkmsd-build-check.py can bind the -X stamps to their variables.
+ldflags="-w -X main.Version=$version -X main.GitCommit=$commit -X main.BuildDate=$bdate"
 
 # The `ui` tag embeds web/dist; a checkout without it cannot serve /ui/.
 uititle=""
