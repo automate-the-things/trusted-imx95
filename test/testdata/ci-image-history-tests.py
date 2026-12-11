@@ -352,9 +352,12 @@ def publish_cases():
 # ---- ci-image-history v2 (ci-template v1.85.3) -------------------------------
 # A runner-provided internal host NAME (the values ci-mask-lan.sh masks) and a
 # credential's shape fail too, naming the class, never the value.
-RUNNER_ENV = {"DEVCACHE_GOPROXY": "http://athens-cache:3000", "DEVCACHE_APT_PROXY": "http://apt.example.internal:3142",
-              "GOPROXY": "http://athens-cache:3000|https://proxy.golang.org"}
-SECRETS = ["athens-cache", "apt.example.internal", "ghp_", "s3cr3tpass", "AKIA"]
+RUNNER_ENV = {
+    "DEVCACHE_GOPROXY": "http://build-cache-1:3000",
+    "DEVCACHE_APT_PROXY": "http://apt.example.internal:3142",
+    "GOPROXY": "http://build-cache-1:3000|https://proxy.golang.org",
+}
+SECRETS = ["build-cache-1", "apt.example.internal", "ghp_", "s3cr3tpass", "AKIA"]
 
 
 def v2_cases():
@@ -362,11 +365,11 @@ def v2_cases():
                   env_extra=RUNNER_ENV)
     check(rc == 0, f"v2: a clean image with the public proxy fails on a pool runner's environment ({rc}): {out}")
     for name, history, config, want in [
-        ("a single-label cache host in a build argument", "RUN |1 GO_BUILD_PROXY=http://athens-cache:3000 /bin/sh -c go mod download",
+        ("a single-label cache host in a build argument", "RUN |1 GO_BUILD_PROXY=http://build-cache-1:3000 /bin/sh -c go mod download",
          CLEAN_CONFIG, "history entry 1 carries a runner-provided address"),
         ("an internal-suffix apt proxy", CLEAN_HISTORY + "\nRUN |1 APT_PROXY=http://apt.example.internal:3142 /bin/sh -c apt-get update",
          CLEAN_CONFIG, "history entry 5 carries a runner-provided address"),
-        ("a cache host in the config env", CLEAN_HISTORY, '{"Env":["GOPROXY=http://ATHENS-CACHE:3000"]}',
+        ("a cache host in the config env", CLEAN_HISTORY, '{"Env":["GOPROXY=http://BUILD-CACHE-1:3000"]}',
          "config (env, labels, command) carries a runner-provided address"),
         ("a GitHub token", "RUN |1 TOKEN=ghp_" + "a1" * 18 + " /bin/sh -c x", CLEAN_CONFIG, "history entry 1 carries a credential"),
         ("a URL with a password", CLEAN_HISTORY, '{"Env":["SRC=https://bot:s3cr3tpass@git.example.com/x"]}',
@@ -379,7 +382,7 @@ def v2_cases():
         for secret in SECRETS:
             check(secret.lower() not in out.lower(), f"v2 {name}: the failure prints {secret!r}: {out}")
     # On a GitHub-hosted runner the variables are unset: the host name alone is no finding.
-    rc, out = run(image("RUN /bin/sh -c echo athens-cache", CLEAN_CONFIG), "a:1")
+    rc, out = run(image("RUN /bin/sh -c echo build-cache-1", CLEAN_CONFIG), "a:1")
     check(rc == 0, f"v2: with no runner-provided value a word is not a finding ({rc}): {out}")
 
 
