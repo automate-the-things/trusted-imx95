@@ -3,7 +3,8 @@
 #
 # Sharded, for a CI matrix (make coverage-shard, make coverage-fan-in):
 #   check-script-tests.sh --plan <N>
-#       prints the N-shard plan, one `<shard> <weight> <test>` line per test.
+#       prints the N-shard plan, one `<shard> <weight> <test>` line per test,
+#       and each shard's planned seconds and SPSDK seconds on stderr.
 #   check-script-tests.sh --shard <i>/<N>
 #       runs shard i of N and, when every test passed, prints its trace block
 #       last: the tests it ran and the project scripts they executed.
@@ -16,7 +17,8 @@
 # from the file weighs DEFAULT_WEIGHT, so a new test always lands in some shard.
 # A shard holding an `spsdk` test creates or checks the SPSDK venv once, under a
 # lock, before its first test. The `noisy` tests are placed first, at most one
-# per shard while there are no more of them than shards.
+# per shard while there are no more of them than shards; each `spsdk` test goes
+# to the shard holding the fewest SPSDK seconds, the others level the totals.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -170,14 +172,18 @@ load_weights() {
 }
 
 # plan <N>: the tests tagged noisy first, then the rest; each group longest
-# first, each test to the least loaded shard (the lowest number on a tie);
-# equal weights keep the test list's order. A noisy test goes to a shard
-# holding the fewest noisy tests, so with N or fewer of them no shard holds
-# two: their run time follows the runner's speed, and two in one shard add
-# their swings (#767). Sets P_SHARD, P_LOAD, and P_ORDER/P_WTS (the tests in
-# placing order and their weights).
+# first, equal weights keeping the test list's order. A noisy test goes to a
+# shard holding the fewest noisy tests, so with N or fewer of them no shard
+# holds two: their run time follows the runner's speed, and two in one shard
+# add their swings (#767). An spsdk test goes to the shard holding the fewest
+# SPSDK seconds: the runner's speed scales those more than any other test's
+# (0.60 to 1.17 of their weights over one CI run's 7 shards, #767), so SPSDK
+# seconds stacked in one shard swing its time. Any other test goes to the least
+# loaded shard, which levels the totals. Ties go to the least loaded shard,
+# then the lowest number. Sets P_SHARD, P_LOAD, P_SPSDK (each shard's SPSDK
+# seconds), and P_ORDER/P_WTS (the tests in placing order and their weights).
 plan() {
-	local n=$1 i j k best kw kt m pass noisy
+	local n=$1 i j k best kw kt m pass noisy spsdk
 	load_weights
 	P_ORDER=() P_WTS=()
 	for kt in "${tests[@]}"; do
@@ -194,19 +200,22 @@ plan() {
 		P_WTS[j + 1]=$kw P_ORDER[j + 1]=$kt
 	done
 	declare -gA P_SHARD=()
-	P_LOAD=() P_NOISY=()
-	for ((k = 1; k <= n; k++)); do P_LOAD[k]=0 P_NOISY[k]=0; done
+	P_LOAD=() P_NOISY=() P_SPSDK=()
+	for ((k = 1; k <= n; k++)); do P_LOAD[k]=0 P_NOISY[k]=0 P_SPSDK[k]=0; done
 	local -a order=() wts=()
 	for pass in 1 0; do
 		for ((i = 0; i < m; i++)); do
 			kt=${P_ORDER[i]}
-			noisy=0
+			noisy=0 spsdk=0
 			if [ -n "${N[$kt]:-}" ]; then noisy=1; fi
+			if [ -n "${S[$kt]:-}" ]; then spsdk=1; fi
 			[ "$noisy" = "$pass" ] || continue
 			best=1
 			for ((k = 2; k <= n; k++)); do
 				if ((noisy == 1 && P_NOISY[k] != P_NOISY[best])); then
 					if ((P_NOISY[k] < P_NOISY[best])); then best=$k; fi
+				elif ((spsdk == 1 && P_SPSDK[k] != P_SPSDK[best])); then
+					if ((P_SPSDK[k] < P_SPSDK[best])); then best=$k; fi
 				elif ((P_LOAD[k] < P_LOAD[best])); then
 					best=$k
 				fi
@@ -214,6 +223,7 @@ plan() {
 			P_SHARD[$kt]=$best
 			P_LOAD[best]=$((P_LOAD[best] + P_WTS[i]))
 			P_NOISY[best]=$((P_NOISY[best] + noisy))
+			P_SPSDK[best]=$((P_SPSDK[best] + spsdk * P_WTS[i]))
 			order+=("$kt")
 			wts+=("${P_WTS[i]}")
 		done
@@ -251,7 +261,7 @@ mode_plan() {
 		echo "${P_SHARD[${P_ORDER[i]}]} ${P_WTS[i]} ${P_ORDER[i]}"
 	done
 	for ((i = 1; i <= n; i++)); do
-		echo "check-script-tests: shard $i/$n: ${P_LOAD[i]} s planned" >&2
+		echo "check-script-tests: shard $i/$n: ${P_LOAD[i]} s planned, ${P_SPSDK[i]} s of them SPSDK" >&2
 	done
 }
 

@@ -2,20 +2,22 @@
 # One line per test: <seconds> <test> [spsdk] [noisy]
 #   seconds  the test's wall time in a CI pull request run, a whole number
 #   spsdk    the test runs the pinned SPSDK venv (scripts/ahab/spsdk-venv.sh);
-#            a shard holding one creates or checks the venv once, first
+#            a shard holding one creates or checks the venv once, first; the
+#            plan spreads their seconds evenly, the runner's speed scales them most
 #   noisy    the test's time swings with the runner's speed (repeated tool
 #            start-up it exists to test); the plan puts at most one per shard
 #   test     the test's path, or a shell pattern naming exactly that one test
 #            (one test's path reads as a device command to another check)
 # A test missing here weighs the script's DEFAULT_WEIGHT and still runs.
 # Refresh the seconds from a CI run's per-test times when they drift.
-# Seconds are each test's median over three CI pull request runs on 2026-12-11.
+# Seconds are each test's median over three CI pull request runs on 2026-12-11,
+# but no_lifecycle_close's, which is its time after its fix (PR #768 at 866145cc).
 100 test/ahab_policy_test.sh spsdk
 203 test/code_review_vendor_test.sh
 167 test/ahab_accept_test.sh spsdk
 236 test/boot_image_test.sh spsdk
 230 test/boot_image_sign_test.sh spsdk noisy
-58 test/no_lifecycle?close_test.sh
+30 test/no_lifecycle?close_test.sh
 192 test/sm_build_test.sh
 231 test/code_review_workflow_test.sh noisy
 42 test/xkms_board_tools_deploy_test.sh

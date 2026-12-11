@@ -227,6 +227,15 @@ check "weights: a noisy test's spsdk tag still warms the venv" 0 "the SPSDK venv
 printf '%s\n' '50 test/t01_test.sh noisy' '40 test/t02_test.sh noisy' '30 test/t03_test.sh noisy' >"$t/test/shard-weights.txt"
 run bash "$CST" --plan 2
 check "weights: more noisy tests than shards spread over the shards" 0 "1 50 test/t01_test.sh"$'\n'"2 40 test/t02_test.sh"$'\n'"2 30 test/t03_test.sh"
+# The spsdk tests spread by their own seconds: by load alone t03 (30 s) would
+# join t02 in shard 2 (40 s against 50); it goes to shard 1, which holds no
+# SPSDK seconds, and the untagged tests (the unlisted ones at the default
+# weight) level the totals after it.
+printf '%s\n' '50 test/t01_test.sh' '40 test/t02_test.sh spsdk' '30 test/t03_test.sh spsdk' \
+	'20 test/t04_test.sh' '1 test/t05_test.sh' >"$t/test/shard-weights.txt"
+run bash "$CST" --plan 2
+check "weights: the spsdk tests spread by their SPSDK seconds" 0 "1 50 test/t01_test.sh"$'\n'"2 40 test/t02_test.sh"$'\n'"1 30 test/t03_test.sh" \
+	"shard 1/2: 141 s planned, 30 s of them SPSDK" "shard 2/2: 150 s planned, 40 s of them SPSDK"
 cp "$work/weights.keep" "$t/test/shard-weights.txt"
 
 # Selectors.
@@ -244,7 +253,8 @@ case $OUT in *check-script-tests-shard*) fail "unsharded: no trace block" "$OUT"
 
 # This repository's own tests and weight table: a partition for 1 to 8 shards,
 # and the 7-shard plan's (CI's Unit tests matrix) longest shard load at most
-# 20 % above its shortest, with at most one noisy test in each shard.
+# 20 % above its shortest, with at most one noisy test in each shard and the
+# SPSDK seconds spread.
 (cd "$ROOT" && printf '%s\n' test/*_test.sh) >"$work/repo-tests"
 mapfile -t repo <"$work/repo-tests"
 for n in 1 2 3 4 5 6 7 8; do
@@ -296,6 +306,44 @@ if [ "$longest" -gt 0 ] && [ "$shortest" -gt 0 ] && [ $((longest * 100)) -le $((
 	pass "repository plan 7: longest shard ${longest} s within 20 % of shortest ${shortest} s"
 else
 	fail "repository plan 7: longest shard ${longest} s more than 20 % above shortest ${shortest} s" "$(cat "$work/repo-load")"
+fi
+# The 7-shard plan spreads the SPSDK seconds (the runner's speed scales them
+# most, #767): a shard holding two or more spsdk tests carries at most 120 % of
+# the even share, and the most a shard carries is the longest spsdk test, which
+# no plan can split. The plan's own SPSDK seconds per shard (stderr) agree.
+declare -A spsdk=() sp_s=() sp_c=()
+while read -r w key tags; do
+	case $w in '' | '#'*) continue ;; esac
+	case " $tags " in *" spsdk "*) ;; *) continue ;; esac
+	for x in "${repo[@]}"; do
+		# shellcheck disable=SC2053 # $key is a pattern on purpose
+		if [[ $x == $key ]]; then spsdk[$x]=$w; fi
+	done
+done <"$ROOT/test/shard-weights.txt"
+sp_total=0 sp_top=0
+while read -r s w x; do
+	[ -n "${spsdk[$x]:-}" ] || continue
+	sp_s[$s]=$((${sp_s[$s]:-0} + w)) sp_c[$s]=$((${sp_c[$s]:-0} + 1))
+	sp_total=$((sp_total + w))
+	if [ "$w" -gt "$sp_top" ]; then sp_top=$w; fi
+done <"$work/repo-plan"
+stacked='' sp_max=0 sp_min='' sp_said=''
+for ((s = 1; s <= 7; s++)); do
+	v=${sp_s[$s]:-0}
+	if [ "${sp_c[$s]:-0}" -ge 2 ] && [ $((v * 700)) -gt $((sp_total * 120)) ]; then stacked="$stacked $s ($v s)"; fi
+	if [ "$v" -gt "$sp_max" ]; then sp_max=$v; fi
+	if [ -z "$sp_min" ] || [ "$v" -lt "$sp_min" ]; then sp_min=$v; fi
+	case $(cat "$work/repo-load") in *"shard $s/7: "*" s planned, $v s of them SPSDK"*) ;; *) sp_said="$sp_said $s" ;; esac
+done
+if [ "$sp_total" -gt 0 ] && [ -z "$stacked" ] && [ -z "$sp_said" ]; then
+	pass "repository plan 7: SPSDK ${sp_min}-${sp_max} s per shard, none stacked above 120 % of the $((sp_total / 7)) s share"
+else
+	fail "repository plan 7: SPSDK ${sp_total} s, stacked above 120 % of the share:${stacked:- none}; stderr wrong for shards:${sp_said:- none}" "$(cat "$work/repo-load")"
+fi
+if [ "$sp_max" -gt 0 ] && [ "$sp_max" = "$sp_top" ]; then
+	pass "repository plan 7: the most SPSDK seconds in a shard, ${sp_max} s, is the longest spsdk test"
+else
+	fail "repository plan 7: a shard carries ${sp_max} s of SPSDK, above the longest spsdk test (${sp_top} s)" "$(cat "$work/repo-load")"
 fi
 
 if [ "$fails" -ne 0 ]; then
