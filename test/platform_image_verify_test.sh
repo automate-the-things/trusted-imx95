@@ -184,12 +184,41 @@ echo td >"$d/$t-$machine.rootfs-20261123000001.testdata.json"
 run bash "$script" "$d"
 check "testdata.json, manifest and SBOM but no image" 1 "$t: no wic or rootfs image listed"
 
-# The two scripts carry the same image-suffix list.
+# The plain rootfs .tar (the image recipe's IMAGE_FSTYPES "tar") is an image.
+pt=$t-$machine.rootfs-20261123000001.tar
+mk "$d"
+rm "$d/$t-$machine.rootfs-20261123000001.wic.zst"
+echo plaintar >"$d/$pt"
+(cd "$d" && sha256sum -- $t-* >SHA256SUMS)
+run bash "$script" "$d"
+check "a plain .tar as the only image" 0 "OK, 3 artefacts"
+echo changed >"$d/$pt"
+run bash "$script" "$d"
+check "a listed plain .tar whose bytes changed" 1 "$pt" "does not match"
+
+# A compressed rootfs archive is an image; a name that only starts like one is not.
+mk "$d"
+rm "$d/$t-$machine.rootfs-20261123000001.wic.zst"
+echo tz >"$d/$t-$machine.rootfs-20261123000001.tar.zst"
+(cd "$d" && sha256sum -- $t-* >SHA256SUMS)
+run bash "$script" "$d"
+check "a .tar.zst as the only image" 0 "OK, 3 artefacts"
+for e in tar.zst.sig tarball tar.bmap; do
+	mk "$d"
+	rm "$d/$t-$machine.rootfs-20261123000001.wic.zst"
+	echo x >"$d/$t-$machine.rootfs-20261123000001.$e"
+	(cd "$d" && sha256sum -- $t-* >SHA256SUMS)
+	run bash "$script" "$d"
+	check "a .$e is not an image" 1 "$t: no wic or rootfs image listed"
+done
+
+# The three scripts carry the same image-suffix list, with the plain .tar.
 sfx() { sed -n 's/^IMAGE_SUFFIXES=//p' "$1"; }
 v=$(sfx "$script")
 c=$(sfx "$ROOT/scripts/platform-image-repro-compare.sh")
 b=$(sfx "$ROOT/scripts/platform-image-build.sh")
 if [ -n "$v" ] && [ "$v" = "$c" ] && [ "$v" = "$b" ]; then pass "build, verify and compare share the image suffix list"; else fail "build, verify and compare share the image suffix list"; fi
+case " ${v//\"/} " in *" .tar "*) pass "the image suffix list has the plain .tar" ;; *) fail "the image suffix list has the plain .tar" ;; esac
 
 # The production manifest holds no debug package (named in the debug recipe).
 mf=$d/$t-$machine.rootfs-20261123000001.manifest
@@ -251,6 +280,26 @@ sed -i "s/^targets=.*/targets=$t trusted-imx95-image-debug/" "$info"
 run bash "$script" "$d"
 check "debug package in the debug target's manifest" 0 "OK, 6 artefacts"
 
+# The boot files the build publishes under their undated names are covered by
+# SHA256SUMS like the images.
+mk "$d"
+echo boot >"$d/imx-boot.tagged"
+echo kernel >"$d/Image"
+echo dtb >"$d/imx95-19x19-frdm-pro.dtb"
+rehash
+run bash "$script" "$d"
+check "an output directory with the three boot files" 0 "OK, 6 artefacts"
+for bf in imx-boot.tagged Image imx95-19x19-frdm-pro.dtb; do
+	mk "$d"
+	echo boot >"$d/imx-boot.tagged"
+	echo kernel >"$d/Image"
+	echo dtb >"$d/imx95-19x19-frdm-pro.dtb"
+	rehash
+	echo changed >"$d/$bf"
+	run bash "$script" "$d"
+	check "boot file $bf no longer matches SHA256SUMS" 1 "$bf" "does not match"
+done
+
 # A package manager in the production manifest fails; the name is matched whole.
 mk "$d"
 printf 'busybox cortexa55 1.36\nopkg cortexa55 0.7\n' >"$mf"
@@ -292,6 +341,41 @@ run make -s -C "$ROOT" platform-image-verify OUT="$d"
 check "make platform-image-verify" 0 "OK, 3 artefacts"
 run make -s -C "$ROOT" platform-image-verify
 check "make without OUT" 2 "set OUT="
+
+# OUT reaches the check as one literal argument, never as shell source: a
+# double quote, a space and ;touch ...; in the path run no command (the marker
+# would land in the make directory). A command-line OUT holding a dollar sign
+# is refused before anything runs; the same path from the environment is
+# passed on as it is.
+vmark=pi-verify-meta-marker
+rm -f "$ROOT/$vmark"
+no_vmark() {
+	if [ -e "$ROOT/$vmark" ]; then
+		rm -f "$ROOT/$vmark"
+		fail "$1: no command ran" "$vmark exists"
+	else
+		pass "$1: no command ran"
+	fi
+}
+odd="$tmp/a\" ;touch $vmark; \`touch $vmark\` \"b"
+run make -s -C "$ROOT" platform-image-verify OUT="$odd"
+check "make: an OUT with shell syntax is one literal path" 2 "$odd is not a directory"
+no_vmark "make: an OUT with shell syntax"
+cp -r "$d" "$odd"
+run make -s -C "$ROOT" platform-image-verify OUT="$odd"
+check "make: an OUT with shell syntax is checked" 0 "OK, 3 artefacts"
+no_vmark "make: an OUT with shell syntax, checked"
+ds="$tmp/d\$(touch $vmark)x"
+run make -s -C "$ROOT" platform-image-verify OUT="$ds"
+check "make: a command-line OUT with a dollar sign is refused" 2 "a command-line OUT holding a dollar sign is refused" "set it in the environment"
+no_vmark "make: a command-line OUT with a dollar sign"
+cp -r "$d" "$ds"
+run env OUT="$ds" make -s -C "$ROOT" platform-image-verify
+check "make: an environment OUT with a dollar sign is passed on" 0 "OK, 3 artefacts"
+no_vmark "make: an environment OUT with a dollar sign"
+run make -s -C "$ROOT" platform-image-audit OUT="$odd.none"
+check "make: platform-image-audit takes a literal OUT" nonzero "$odd.none"
+no_vmark "make: platform-image-audit"
 run make -C "$ROOT" help
 check "make help lists the target" 0 "platform-image-verify"
 

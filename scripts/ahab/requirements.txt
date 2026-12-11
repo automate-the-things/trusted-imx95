@@ -1,4 +1,4 @@
-# SPSDK 3.14.0 and its whole dependency closure, each pinned to one version and
+# SPSDK 3.14.1 and its whole dependency closure, each pinned to one version and
 # to the SHA-256 of every file pip may pick for it on Linux x86_64: the
 # CPython 3.13 and 3.14 manylinux and musllinux wheels, the abi3 and the
 # pure-Python wheels, or the sdist when a project publishes no wheel (hexdump,
@@ -10,6 +10,13 @@
 # prebuilt glibc libuuu.so, which nxpimage ahab export and verify never load.
 # See docs/boot-container/signing-pipeline.md.
 #
+# Two pins override SPSDK 3.14.1's own caps (cryptography<50, filelock<4),
+# because the capped releases have fixed HIGH vulnerabilities and no SPSDK
+# release allows the fixed ones: cryptography 50.0.2 and filelock 4.2.12.
+# spsdk-venv.sh therefore installs this file with --no-deps and then runs
+# pip check, which may report only those two caps. Drop the override when an
+# SPSDK release allows the fixed versions.
+#
 # Upgrade by a reviewed PR that re-resolves the closure (pip download
 # spsdk==<v>), re-hashes it from PyPI and re-runs make ahab-sign-test.
 argparse-addons==0.12.0 \
@@ -18,11 +25,11 @@ asn1crypto==1.5.1 \
     --hash=sha256:db4e40728b728508912cbb3d44f19ce188f218e9eba635821bb4b68564f8fd67
 bincopy==20.1.1 \
     --hash=sha256:6bbdecbb784beb470bb380c4e262103d2dfaf5ac24fb52ea6202510dbc00b004
-bitarray==3.12.4 \
-    --hash=sha256:91a8484ed9f4499630b0d8429403b53d853b996844af07dac3c638792cf90ff9 \
-    --hash=sha256:9983f7b153ef2d71d9da93eb6147667996a5175bff3d40c2c43635ea089badd1 \
-    --hash=sha256:bd5d4c9da150c4e284eb4d71bffc4cdf77205dc1a858390d1e1694cc5e952a43 \
-    --hash=sha256:d6141194d3f14c85121997e12d78d0d0457b3a1c55082f481abc6b2607afa486
+bitarray==3.12.5 \
+    --hash=sha256:0ad3845f02ec76684a468ce9d0ffd6a18949e962fcfa338f90e8d85133d0e883 \
+    --hash=sha256:1e0d5831f3891b3172e353ed61d19415b7d6895cd60b1e6e1e157267dc110a15 \
+    --hash=sha256:71793454efab174324814eed409baabb6ae38bf4e0c65f00be924404b1163e81 \
+    --hash=sha256:a5df06a5fdc384a777b0b45e7c5aaec5f02fafe597c18f0f482cca0f1313bde8
 bitstring==4.4.0 \
     --hash=sha256:feac49524fcf3ef27e6081e86f02b10d2adf6c3773bf22fbe0e7eea9534bc737
 certifi==2026.11.20 \
@@ -53,21 +60,21 @@ colorama==0.4.6 \
 crcmod-plus==2.3.6 \
     --hash=sha256:0fa63621363bd0b9ea8434b87afd285f8699243df7f39cfde23bcd884285aab6 \
     --hash=sha256:2f06347c9b1eeb7ed40262cec5c658fcaf189b5f213a446aacf1d3da545522da
-cryptography==49.0.0 \
-    --hash=sha256:0e959b578856a3924bc0cbb710fc12c387b9412a951389f3ca61704a9e25f325 \
-    --hash=sha256:2400ef9c9e2299a25614eb1dea3db54a69b1349efd043bfac9c67630d136df36 \
-    --hash=sha256:2afe9051da7ae7bd5905da5a949280c7d2bb75682e188f650a9d0f2756b834c6 \
-    --hash=sha256:35b151772baff2c74cba7fa290ceaff4c3b11c0c881eb93eb5dbc05a7cfbba18 \
-    --hash=sha256:42b0684e0e40cf26122427802486f6d93aea593612603a94fbf260c7eb1e9c1b \
-    --hash=sha256:66ec79c3904820572d7e987abdf304281f141d37ad9a489b8e97066e7b9b6459 \
-    --hash=sha256:6f2debedf9ca60cf1d5bd466475638af5130f89965605cd818484d19987d3a21 \
-    --hash=sha256:cbc77da8c523d5abd028635ba850a6966fcee2c82e2bf65a41d1d8afe0f98be9
+cryptography==50.0.2 \
+    --hash=sha256:1981f1db4630889b9ef7803fadef12b056f428cb6b85c27ba57b774793b6093c \
+    --hash=sha256:4061c0079120205fb760c58acab6443e217307dcf05e3702cf970e0689972856 \
+    --hash=sha256:630ebfea3bf689d075f82316324ff7433dc447fe6bc1bfc76524b74b4a9567d2 \
+    --hash=sha256:85d0d9a31b9098e98534226d5686b47264b95e62ce459dc2e62fdfc809f9fe93 \
+    --hash=sha256:9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079 \
+    --hash=sha256:ce47f66801c20ec6c6632453bb5960fe38939e9306970b48b3a5a26de7745d94 \
+    --hash=sha256:ee247f5c245c9a2fe7c8e2214e295918838e44e00a45a6718451e4004219e767 \
+    --hash=sha256:f21e8a22c8605750c7af886bab299a363721264061b4ac0a30efb73cfd58efc5
 deepmerge==2.1.0 \
     --hash=sha256:8f148339a91d680a75ecb74ade235d9e759a93df373a0b04e9d31c8666cfeb75
 fastjsonschema==2.22.3 \
     --hash=sha256:f670b443830b75aca3f00b75949efa20f4b2a80302ec7a21505c28dd54cffd43
-filelock==3.32.7 \
-    --hash=sha256:65ff0d0190ea42038b32bda4b77834fb05be2cad4c5b9b01aa4dfb3614536e52
+filelock==4.2.12 \
+    --hash=sha256:21decfec02f116ed4c954433cdb31f28c3b346b784543177b6d7059da2702ee9
 hexdump==3.3 \
     --hash=sha256:d781a43b0c16ace3f9366aade73e8ad3a7bd5137d58f0b45ab2d3f54876f20db
 hidapi==0.15.0 \
@@ -95,8 +102,8 @@ oscrypto==1.3.0 \
     --hash=sha256:2b2f1d2d42ec152ca90ccb5682f3e051fb55986e1b170ebde472b133713e7085
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
-platformdirs==4.14.8 \
-    --hash=sha256:1e34af590de4d978631b751eb2202f2fee4497537a17c1720b12fcf57b331392
+platformdirs==4.14.9 \
+    --hash=sha256:d0d3a23e7ff282cfa94b77f5a22b81030dcb68ba0430f90c74f4bd8d090782ea
 prettytable==3.19.0 \
     --hash=sha256:66d0eaf75f21198e92ce09e59a12c140be76c78b8a89252e7e87ac8994f96383
 pyasn1==0.6.5 \
@@ -133,8 +140,8 @@ setuptools-scm==9.2.2 \
     --hash=sha256:30e8f84d2ab1ba7cb0e653429b179395d0c33775d54807fc5f1dd6671801aef7
 sly==0.5 \
     --hash=sha256:20485483259eec7f6ba85ff4d2e96a4e50c6621902667fc2695cc8bc2a3e5133
-spsdk==3.14.0 \
-    --hash=sha256:ce14ae18d0799da48d8b508a782a8d31ceed5821868b1386b2a3928b6db74fea
+spsdk==3.14.1 \
+    --hash=sha256:ea4cc3f173048e0b8c1bb7426552dcff59f3e7dc1d498db265339c682efe6b74
 spsdk-mcu-link==0.6.19 \
     --hash=sha256:45663bcb07a0219484e0ef9c3ed021fbfdbb216f2c4f1f12f542189897e87911
 t61codec==1.0.1 \
@@ -150,10 +157,10 @@ wasmtime==24.0.0 \
     --hash=sha256:94799597e5067fb5d3c0d14fe2b06aff735a12eb4ed4389df5d2d449fa72a227 \
     --hash=sha256:f30a3bfa87118133582654fcce1d3967efd2b4cb1b2d4a818ca8f74666627c47 \
     --hash=sha256:fd75f520ca988b4a63aab6e93d0844c7dfaaf2361605cb27907fd3e641eb5d03
-wcwidth==0.9.5 \
-    --hash=sha256:61ffb194ccf2224ff552b46912aa44f1bc841f8ef751b193335b317a286b7c03 \
-    --hash=sha256:76523d4013b1373b74654b19f4c68ce2af2deb00bacdd7ef497403eeeaff2ec6 \
-    --hash=sha256:ef205150ff317032d633de2d8ca26d03dc8d5ba6a00294f6acfd1d0cfe1365d6
+wcwidth==0.9.6 \
+    --hash=sha256:a1e564ff7fc57c735e8d798048c2be7ccad6f6e8caa5e2e44979ec56b98aa85c \
+    --hash=sha256:d71521ccee1bf117a6cc7d1fed8c8d926e908e5b8cda9bc6f84fef386be7233b \
+    --hash=sha256:eab8b5b9a702918a4ecfc9461005020a6fc358df583c4be25fb198455624bd65
 x690==1.0.0.post1 \
     --hash=sha256:de754c27c9a46e6ede08036a804478ecd79591ecbe92df6f97b34adee55e9d64
 zipp==4.1.2 \

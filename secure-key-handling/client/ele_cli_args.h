@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL };
+enum ele_cli_op { ELE_CLI_GEN, ELE_CLI_SIGN, ELE_CLI_DEL, ELE_CLI_ATTEST, ELE_CLI_PUT, ELE_CLI_GET };
 
 struct ele_cli_cmd {
 	bool split_confirmed;	/* --split-confirmed: the caller confirmed the counter split on the device */
@@ -20,7 +20,22 @@ struct ele_cli_cmd {
 	int nonce_fd;
 	enum ele_cli_op op;
 	uint32_t key_id;
-	int msg_fd; /* sign: the message is read from this descriptor */
+	uint32_t data_id; /* put, get: the data object's id */
+	int msg_fd; /* sign: the message, put: the data, is read from this descriptor */
+	/* attest (no store, no nonce): the challenge, 4 or 16 bytes, given as
+	 * 8 or 32 hex digits; it is public, so it may come from argv. */
+	uint8_t challenge[16];
+	size_t challenge_len;
+	/* attest <challenge-hex> <info-out> <sig-out>: the two output paths
+	 * (pointers into argv, non-empty and distinct), or both NULL for the
+	 * one-argument form, which prints the response on stdout. */
+	const char *info_out;
+	const char *sig_out;
+	/* --trace-fd N (before the command, any command): one JSON line per
+	 * operation is appended to this descriptor after the operation; -1
+	 * without the option. At most 1023, never the nonce or the message
+	 * descriptor. */
+	int trace_fd;
 };
 
 /* Decimal digits, or 0x and hex digits. No sign, no space, no trailing

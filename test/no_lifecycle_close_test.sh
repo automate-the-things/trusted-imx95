@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The repository never closes the device life cycle (owner ruling 1234: the life
-# cycle closes only at the provisioning station, never on a development board).
+# The repository never closes the device life cycle (the life cycle closes only at
+# the provisioning station, never on a development board).
 # This test fails if any script, make target or workflow runs an OEM-close or
 # life-cycle-change command, the enclave's forward-life-cycle message, or a fuse
 # write. It reads files only; it runs none of them and touches no device.
@@ -21,11 +21,18 @@ ALLOW=$'scripts/ahab/key-exchange-test.sh\tfixture: builds a key-exchange messag
 scripts/ahab/key-import-test.sh\tfixture: builds a wrapped-key blob on test keys, sends nothing
 test/okp_host_only_test.sh\tthe host-only guard: its tool list and fixtures name the device tools it rejects
 test/okp_guard_coverage_test.sh\tthe coverage check: its tool-name filter and fixtures name the spellings it feeds to this guard, and run none of them
+test/nxpele_ro_test.sh\ttest data for the read-only nxpele wrapper: passes refused command names to the wrapper over a stub nxpele, reaches no device
 scripts/okp-policy-check.py\thost-side trace reader: names the lifecycle_close step and the oem_open/oem_closed states of a recorded trace, reads one JSONL file, talks to no enclave and runs no close
 test/okp_policy_check_test.sh\ttest data for the trace reader: trace records that name the lifecycle_close step; run no close
+test/srk_denylist_test.sh\ttest data for the SRK deny-list of the trace reader: trace records that name the lifecycle_close step; run no close
 test/integration/oem_key_provisioning_test.sh\ttest data for the trace reader through make: trace records that name the lifecycle_close step; run no close
 test/oem_key_provisioning_docs_test.sh\tdoc-consistency check: its expected phrases quote the SPEC row text on OEM open to OEM closed; reads two files
 test/device_lifecycle_docs_test.sh\tthe docs check: it greps architecture.md and the README for the heading and anchor "where the life cycle closes", and runs nothing
+scripts/ele-commit-scan.py\tstatic source scanner: names the ahab_commit command and its handler to find them in source and environment files, opens files read-only, runs only git ls-files, issues no command and opens no device
+test/ele_commit_scan_test.sh\ttest data for the source scanner: fixture sources and environments that name ahab_commit; writes them to a temporary tree and runs only the scanner
+scripts/ele-event-decode.py\thost-side console-log reader: its code tables name the ELE_WRITE_FUSE_REQ command and the OEM closed and OEM Locked life-cycle states to decode captured ahab_status text, reads one log file and the lock, talks to no enclave and runs no close or fuse write
+scripts/ele-event-codes.txt\tdata only, the code tables of the decoder copied from ele_ahab.c in U-Boot: names the ELE_WRITE_FUSE_REQ command and the OEM closed and OEM Locked life-cycle states so captured ahab_status text decodes, holds no command and is run by nothing
+test/ele_event_decode_test.sh\ttest data for the ELE event decoder: captured ahab_status text that names the OEM closed life-cycle state; writes it to a temporary directory and runs only the decoder, no close
 test/no_lifecycle_close_test.sh\tthis guard: it holds the patterns it searches for'
 
 # Commands that change the life cycle or write a fuse. Matched per line, case
@@ -38,8 +45,7 @@ PATTERNS=(
   'ahab_close'
   'close[-_ ]?life[-_ ]?cycle'
   'lc[-_ ]?(close|forward|change|transition)'
-  # The enclave library's life-cycle-changing call and its types, as named in the
-  # decommission and failure surveys: hsm_lc_update, hsm_lc_update.h, HsmLcUpdate,
+  # The enclave library's life-cycle-changing call and its types: hsm_lc_update, hsm_lc_update.h, HsmLcUpdate,
   # hsm_lc_new_state_t, and a wrapper's lc_update (not "calc update").
   'hsm[-_ ]?lc[-_ ]?(update|new[-_ ]?state|change)'
   '(^|[^[:alpha:]])lc[-_ ]?update'
@@ -58,15 +64,13 @@ PATTERNS=(
   'ahab_lock'
   'ahab_return_lifecycle'
   'oem[-_ ]?lock'
-  # Found by test/okp_guard_coverage_test.sh (slice 176-okp-s6): the enclave's
-  # write-fuse service (fuse-map-survey.md), the signed field-return request
-  # (public-flow-survey.md) and U-Boot's ele_message console command, which sends
-  # any enclave message (public-flow-survey.md).
+  # Found by test/okp_guard_coverage_test.sh: the enclave's write-fuse service
+  # (RM00284), the signed field-return request and U-Boot's ele_message console
+  # command, which sends any enclave message.
   '(^|[^[:alpha:]])fuse_prog'
   'return[-_ ]?life[-_ ]?cycle'
   "(^|[[:space:];&|(])ele_message([[:space:]]|\$)"
-  # SPSDK nxpfuses programs a whole fuse configuration (fuse-map-survey.md, sources
-  # table: whole-configuration fuse programming); the survey shows no read-only
+  # SPSDK nxpfuses programs a whole fuse configuration and has no read-only
   # subcommand that cannot write, so any use is flagged (sudo, path, env prefix,
   # python -m spsdk.apps.nxpfuses, continuations all contain the word).
   'nxpfuses'
@@ -333,7 +337,7 @@ for fx in \
   else bad "benign fixture was flagged: $name"; fi
 done
 
-# Slice 176-okp-s5 fixtures: the enclave library's life-cycle-changing call in its
+# Enclave library fixtures: the enclave library's life-cycle-changing call in its
 # documented spellings, each alone in its own scratch tree, command on line 2.
 i=0
 for fx in \
@@ -368,7 +372,7 @@ for fx in \
   else bad "benign enclave fixture was flagged: $name"; fi
 done
 
-# Slice 176-okp-s6 fixtures: spellings the survey-to-guard coverage check found.
+# Coverage fixtures: spellings the document-to-guard coverage check found.
 i=0
 for fx in \
   'fuse_prog call|err = fuse_prog(bank, word, val);' \

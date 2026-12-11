@@ -5,8 +5,9 @@
 # clone), writes the build directory's conf from the templates (refusing to
 # overwrite a conf that differs, unless PLATFORM_IMAGE_BUILD_FORCE=1), runs
 # bitbake, then copies the wic and rootfs artefacts, each target's package
-# manifest and SPDX SBOM (a missing SBOM fails), SHA256SUMS and
-# build-info.txt into OUT (default <clone>/.platform-image/out, git-ignored).
+# manifest and SPDX SBOM (a missing SBOM fails), the boot files, the boot
+# container's U-Boot, SPL and OEI, SHA256SUMS and build-info.txt (with the
+# U-Boot revision, uboot_commit) into OUT (default <clone>/.platform-image/out, git-ignored).
 # --check names every missing host tool and prints the plan; it fetches and
 # builds nothing. --repro builds twice in separate directories and publishes
 # to OUT only when platform-image-repro-compare.sh finds the outputs equal.
@@ -28,15 +29,34 @@ die() {
 }
 
 # The image suffixes (the same list as platform-image-verify.sh and
-# platform-image-repro-compare.sh; a test keeps them equal). Metadata
-# (.testdata.json, .manifest, .spdx.json, .wic.bmap) is never an image.
-IMAGE_SUFFIXES=".wic .wic.zst .wic.gz .wic.xz .wic.bz2 .ext4 .tar.zst .tar.gz .tar.xz .tar.bz2"
+# platform-image-repro-compare.sh; a test keeps them equal). The plain .tar
+# is the image recipe's IMAGE_FSTYPES "tar", the input of
+# platform-image-repro-check.sh; a test ties every IMAGE_FSTYPES type in the
+# image recipes to this list. Metadata (.testdata.json, .manifest, .spdx.json,
+# .wic.bmap) is never an image.
+IMAGE_SUFFIXES=".wic .wic.zst .wic.gz .wic.xz .wic.bz2 .ext4 .tar .tar.zst .tar.gz .tar.xz .tar.bz2"
 is_image() {
 	local s
 	for s in $IMAGE_SUFFIXES; do
 		[[ $1 == *"$s" ]] && return 0
 	done
 	return 1
+}
+# The machine's boot files, published under these undated names: the boot
+# container the wks writes (and the layout check measures), the kernel and the
+# board's device tree. A deploy directory that lacks one fails the build.
+BOOT_FILES="imx-boot.tagged Image imx95-19x19-frdm-pro-trusted.dtb"
+# container_inputs MACHINE: the boot container's U-Boot, SPL and OEI, one line
+# each: the name published in OUT (the names scripts/boot-image-inputs.sh
+# --platform-image reads), then the deploy-directory file it is copied from by
+# content. These are the files imx-boot packs into imx-boot.tagged: its
+# imx-boot-tools/ copies, named by the machine and the "sd" U-Boot
+# configuration. One fixed name each, never a glob; a deploy directory that
+# lacks one fails the build, as for BOOT_FILES.
+container_inputs() {
+	printf '%s\n' "u-boot.bin imx-boot-tools/u-boot-$1.bin-sd" \
+		"u-boot-spl.bin imx-boot-tools/u-boot-spl.bin-$1-sd" \
+		"oei.bin imx-boot-tools/oei-m33-ddr.bin"
 }
 
 check=0
@@ -203,18 +223,11 @@ if [ "$repro" -eq 1 ]; then
 	exit 0
 fi
 
-# bitbake's generated, git-ignored pyshtables.py would fail the next fetch
-# (a layer with ignored files is refused): remove it only when git reports
-# exactly that path as an ignored, untracked file of the checkout.
-bb=$phys/sources/bitbake
-pysh=lib/bb/pysh/pyshtables.py
-if [ -e "$bb/$pysh" ] || [ -L "$bb/$pysh" ]; then
-	top=$(git -C "$bb" rev-parse --show-toplevel 2>/dev/null || true)
-	st=$(git -C "$bb" status --porcelain --ignored --untracked-files=all -- "$pysh" 2>/dev/null || true)
-	{ [ "$top" = "$bb" ] && [ "$st" = "!! $pysh" ]; } ||
-		die "$bb/$pysh is not an ignored, untracked generated file of the bitbake checkout; not removing it"
-	rm -f "$bb/$pysh"
-fi
+# Remove the files bitbake generates into the layer checkouts (the next fetch
+# refuses a layer with ignored files); anything else fails closed.
+. "$root/scripts/platform-image-layers.sh"
+pyshtables_clean ""
+pycache_clean "$lock" ""
 "${PLATFORM_IMAGE_FETCH:-$root/scripts/platform-image-fetch.sh}" "$lock" "$dir"
 dir=$(cd "$dir" && pwd -P)
 build=$dir/build
@@ -236,7 +249,7 @@ printf '%s\n' "$want_bbl" >"$conf/bblayers.conf"
 cpus=$(nproc 2>/dev/null || echo 6)
 [ "$cpus" -le 16 ] || cpus=16
 export BB_NUMBER_THREADS=${BB_NUMBER_THREADS:-$cpus} PARALLEL_MAKE=${PARALLEL_MAKE:--j $cpus}
-# TRUSTED_IMX95_FTPM_NV: the fTPM NV backend selection (owner ruling 1234) is one
+# TRUSTED_IMX95_FTPM_NV: the fTPM NV backend selection (the owner's decision, docs/ftpm/build.md) is one
 # value for this build and for scripts/secure-world-build.sh, so an exported
 # value reaches bitbake too (checked against bitbake -e below).
 export BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} BB_NUMBER_THREADS PARALLEL_MAKE TRUSTED_IMX95_FTPM_NV"
@@ -303,8 +316,28 @@ export effective_who=platform-image-build
 effective_distro=
 # shellcheck disable=SC1091
 . "$root/scripts/platform-image-effective.sh"
+# BOOT_FILES names its dtb as a literal while the machine comes from the lock:
+# each target's effective KERNEL_DEVICETREE (from the same `bitbake -e` of the
+# image, whose boot files come from it) must list that dtb by basename, so a
+# machine change fails here, before bitbake builds or anything is published.
+boot_dtb=
+for f in $BOOT_FILES; do
+	case $f in *.dtb)
+		[ -z "$boot_dtb" ] || die "BOOT_FILES names more than one dtb ($BOOT_FILES)"
+		boot_dtb=$f
+		;;
+	esac
+done
+[ -n "$boot_dtb" ] || die "BOOT_FILES names no dtb ($BOOT_FILES)"
 for t in $targets; do
 	effective_check "$t" "$machine" "$distro" "$want_init"
+	dtb_found=
+	set -f
+	for f in $effective_kernel_devicetree; do
+		[ "${f##*/}" != "$boot_dtb" ] || dtb_found=1
+	done
+	set +f
+	[ -n "$dtb_found" ] || die "$boot_dtb is not in the effective KERNEL_DEVICETREE of $machine ($effective_kernel_devicetree)"
 done
 distro=$effective_distro
 
@@ -335,6 +368,15 @@ if [ "$effective_nv" != "$ftpm_nv" ]; then
 	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$ftpm_nv' in $ftpm_nv_src (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv' (an assignment BitBake reads that the standalone build does not, or the reverse); make them equal"
 fi
 echo "platform-image-build: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
+
+# The U-Boot revision bitbake builds (u-boot-imx's effective SRCREV), recorded
+# as uboot_commit in build-info.txt, where scripts/boot-image-inputs.sh
+# --platform-image compares it with boot-container/inputs.lock. Anything but a
+# 40-digit lower-case commit (none, AUTOREV, a short or a tag value) fails
+# here, before bitbake builds.
+uboot_commit=$(bbval "$(bitbake -e u-boot-imx)" SRCREV)
+[[ $uboot_commit =~ ^[0-9a-f]{40}$ ]] ||
+	die "bitbake -e u-boot-imx: SRCREV is '$uboot_commit', not a 40-digit lower-case commit"
 
 # PLATFORM_IMAGE_REPRO_STAMP (14 digits, set by --repro for its second build):
 # bitbake's build stamp (DATETIME, and so IMAGE_VERSION_SUFFIX and the deployed
@@ -370,6 +412,25 @@ case $sde in '' | *[!0-9]*) sde= ;; esac
 
 deploy=$build/tmp/deploy/images/$machine
 [ -d "$deploy" ] || die "no deploy directory $deploy after the build"
+# The device-tree gate (docs/secure-world/dma-posture.md): every *.dtb at the
+# top of the deploy directory goes through scripts/platform-image-dt-check.sh
+# before anything is published. A finding or no *.dtb (exit 1), and a blob,
+# lock or open-findings list it cannot read (exit 2), end the build here, so
+# $out is left as it was and no SHA256SUMS is written. Nothing skips the gate.
+# --repro needs nothing more: each of its two builds is a run of this script,
+# gated here before its staged output exists, so neither can reach $out.
+dt_gate_rc=0
+dt_gate_out=$("$BASH" "$root/scripts/platform-image-dt-check.sh" "$deploy" 2>&1) || dt_gate_rc=$?
+dt_gate_summary=
+while IFS= read -r l; do
+	case $l in "SUMMARY platform-image-dt: "*) dt_gate_summary=$l ;; esac
+done <<<"$dt_gate_out"
+# A gate that exits 0 without its PASS summary is not a pass either.
+if [ "$dt_gate_rc" -ne 0 ] || [[ $dt_gate_summary != "SUMMARY platform-image-dt: PASS "* ]]; then
+	printf '%s\n' "$dt_gate_out" >&2
+	die "the device-tree gate failed (exit $dt_gate_rc) on $deploy: ${dt_gate_summary:-no SUMMARY line}; nothing published"
+fi
+printf '%s\n' "$dt_gate_out"
 check_out
 rm -rf "$out"
 mkdir -p "$out"
@@ -377,7 +438,8 @@ printf '%s\n' "written by scripts/platform-image-build.sh; the script may delete
 n=0
 for t in $targets; do
 	# Real files only (the deploy directory links the latest build by a plain
-	# name): the wic image, its bmap, and the rootfs tarball and ext4. The
+	# name): the wic image, its bmap, the rootfs tarballs (plain .tar and
+	# compressed) and the ext4. The
 	# debug image's prefix "-debug-" never matches the production one.
 	# The package manifest and the SPDX SBOM (create-spdx stays on) are
 	# published with them: what went into the image. A target with an image
@@ -402,6 +464,18 @@ for t in $targets; do
 	[ "$t_spdx" -eq 1 ] || die "the build left no SPDX SBOM (.spdx.json) for $t"
 done
 [ "$n" -gt 0 ] || die "the build left no wic or rootfs artefact for: $targets"
+# The boot files by content (the undated names are links to dated copies).
+for f in $BOOT_FILES; do
+	[ -f "$deploy/$f" ] || die "the deploy directory has no $f ($deploy)"
+	cp -L "$deploy/$f" "$out/$f"
+	n=$((n + 1))
+done
+# The boot container's U-Boot, SPL and OEI, by content, before SHA256SUMS.
+while read -r f src; do
+	[ -f "$deploy/$src" ] || die "the deploy directory has no $src, the boot container's $f ($deploy)"
+	cp -L "$deploy/$src" "$out/$f"
+	n=$((n + 1))
+done < <(container_inputs "$machine")
 (cd "$out" && sha256sum -- * >SHA256SUMS)
 {
 	echo "# platform-image build-info (provisional, pending #14)"
@@ -413,6 +487,7 @@ done
 	echo "checkout_commit=$checkout_commit"
 	echo "platform_image_dirty=$inputs_dirty"
 	echo "platform_image_dirty_sha256=$inputs_sha"
+	echo "uboot_commit=$uboot_commit"
 	[ -z "$extra_conf" ] || printf '%s\n' "$extra_conf"
 	echo "manifest_commit=$(sed -n 's/^manifest_commit=//p' "$lock")"
 	sed -n 's/^\(layer_[A-Za-z0-9_]*_commit=.*\)$/\1/p' "$lock"

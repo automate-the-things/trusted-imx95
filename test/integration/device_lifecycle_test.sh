@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The device-lifecycle row end to end (make integration-test-device-lifecycle,
 # make integration-test): the board's side of go-trusted-platform's
-# hsm-device-lifecycle under owner rulings 927 and 1234. The Cortex-A55's
+# hsm-device-lifecycle as the SPEC row sets it. The Cortex-A55's
 # collector (scripts/device-lifecycle/collect-evidence.sh) runs against doubles
 # of the enclave's HSM API attestation call and of tpm2_readpublic, and a
-# stand-in control plane (a test double here, not an interface of this
-# repository) takes the device through endorse-01, enroll-01 and
+# stand-in control plane (test/device_lifecycle/control_plane.py, a test
+# double, not an interface of this repository) takes the device through endorse-01, enroll-01 and
 # device-attest-01 in the `tpm` format, in that order and only in that order.
 # The double checks structure only (python3 stdlib; no signature check, which
 # test/device_lifecycle_bundle_test.sh covers with real keys): the root, the
@@ -19,82 +19,16 @@ COLLECT="$ROOT/scripts/device-lifecycle/collect-evidence.sh"
 W="$TMP_ROOT/w"
 BIN="$W/bin"
 LOG="$W/device.log"
-CP="$W/control-plane.py"
+CP="$ROOT/test/device_lifecycle/control_plane.py"
 mkdir -p "$BIN"
 
 # --- The stand-in control plane -------------------------------------------
-# State in $W/cp.json. Verbs: nonce, endorse BUNDLE, enroll, device-attest FMT.
-# Every verb refuses (exit 1, "refused: ...") out of order.
-cat >"$CP" <<'EOF'
-import base64, json, os, re, sys
-
-state_path = os.environ["CP_STATE"]
-st = json.load(open(state_path)) if os.path.exists(state_path) else {"steps": []}
-
-def save():
-    json.dump(st, open(state_path, "w"))
-
-def refuse(msg):
-    print(f"refused: {msg}")
-    sys.exit(1)
-
-def b64(s):
-    if not isinstance(s, str) or not re.fullmatch(r"[A-Za-z0-9_-]*", s):
-        refuse("not unpadded base64url")
-    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
-
-verb = sys.argv[1]
-if verb == "nonce":
-    st = {"steps": [], "nonce": os.urandom(16).hex()}
-    save()
-    print(st["nonce"])
-elif verb == "endorse":
-    if "nonce" not in st:
-        refuse("endorse-01 without a challenge")
-    try:
-        b = json.load(open(sys.argv[2]))
-    except (OSError, ValueError):
-        refuse("endorse-01 without an enclave attestation")
-    if set(b) != {"format", "version", "ele_attestation", "ftpm_ek", "binding"}:
-        refuse("endorse-01: unexpected keys")
-    if b["format"] != "trusted-imx95/endorse-evidence" or b["version"] != 1:
-        refuse("endorse-01: unknown format")
-    ele = b["ele_attestation"]
-    if set(ele) != {"response_version", "signed", "signature", "verifier_nonce"}:
-        refuse("endorse-01: no enclave attestation")
-    if ele["response_version"] not in (2, 3):
-        refuse("endorse-01: enclave response version")
-    n = b64(ele["verifier_nonce"])
-    if n.hex() != st["nonce"]:
-        refuse("endorse-01: the enclave attestation is not for this challenge")
-    if b64(ele["signed"]).count(n) != 1:
-        refuse("endorse-01: the nonce is not in the signed region once")
-    if len(b64(ele["signature"])) != 96:
-        refuse("endorse-01: signature length")
-    ek = b64(b["ftpm_ek"]["public"])
-    if len(ek) < 4 or int.from_bytes(ek[:2], "big") != len(ek) - 2 or ek[2:4] not in (b"\x00\x01", b"\x00\x23"):
-        refuse("endorse-01: not a TPM2B_PUBLIC EK")
-    st["steps"].append("endorse-01")
-    st["ek"] = ek.hex()
-    save()
-    print("endorse-01: EK certified")
-elif verb == "enroll":
-    if st["steps"] != ["endorse-01"]:
-        refuse("enroll-01 before endorse-01")
-    st["steps"].append("enroll-01")
-    save()
-    print("enroll-01: enrolled")
-elif verb == "device-attest":
-    if sys.argv[2] != "tpm":
-        refuse(f"device-attest-01 format {sys.argv[2]}: only tpm (ruling 927)")
-    if st["steps"] != ["endorse-01", "enroll-01"]:
-        refuse("device-attest-01 before enroll-01")
-    st["steps"].append("device-attest-01")
-    save()
-    print("device-attest-01: tpm attested")
-else:
-    refuse(f"unknown verb {verb}")
-EOF
+# test/device_lifecycle/control_plane.py, state in $W/cp.json. Verbs: nonce,
+# endorse BUNDLE, enroll, device-attest FMT. Every verb refuses (exit 1,
+# "refused: ...") out of order. The file carries a python3 shebang, so git
+# keeps it mode 100755; the test still runs it through python3 -I.
+[ -f "$CP" ] || { echo "FAIL: no stand-in control plane at $CP"; exit 1; }
+[ -x "$CP" ] || { echo "FAIL: $CP is not executable (git mode 100755)"; exit 1; }
 cp_() { CP_STATE="$W/cp.json" python3 -I "$CP" "$@"; }
 
 # --- Device doubles --------------------------------------------------------
@@ -130,7 +64,7 @@ collect() { # collect <nonce> <out> [env...]
 		--response-version 3 --ek-handle 0x81010001 --ek-template test-template -o "$out"
 }
 
-# --- 1. The whole lifecycle in the order ruling 1234 sets ------------------
+# --- 1. The whole lifecycle in the order the SPEC row sets ---------------
 nonce=$(cp_ nonce)
 collect "$nonce" "$W/bundle.json"
 check "device: the A55 collects the enclave attestation and the EK" 0 "collect-evidence: wrote"
@@ -201,7 +135,7 @@ for line in open(sys.argv[1]):
 EOF
 )
 for want in "go-trusted-platform's \`hsm-device-lifecycle\`" "which builds no firmware for it" \
-	"RM00284 §3.12" "Owner ruling 927" "Owner ruling 1234" "endorse-01 certify the fTPM's EK" \
+	"RM00284 §3.12" "has the device attest through its firmware TPM" "the device presents an EdgeLock enclave attestation" "endorse-01 certify the fTPM's EK" \
 	"followed by enroll-01 and device-attest-01 in the \`tpm\` format" \
 	"(device-lifecycle/architecture.md)"; do
 	if [[ "$row" == *"$want"* ]]; then pass "SPEC row: $want"; else fail "SPEC row lacks: $want" "$row"; fi
@@ -218,7 +152,7 @@ assert "EK" in steps[1] and "/dev/tpmrm0" in steps[1], steps[1]
 assert "endorse-01 checks the attestation, then certifies the EK" in steps[2], steps[2]
 assert "enroll-01, then device-attest-01 in the `tpm` format" in steps[3], steps[3]
 items = text.split("## Open items for go-xkms", 1)[1]
-for label in ("(A2)", "(B1, B3)", "(C2, F2)"):
+for label in ("The root the enclave attestation chains to", "How the attestation binds the EK", "The wire format of the attestation"):
     assert label in items, label
 print("architecture: order and open items")
 EOF

@@ -6,7 +6,8 @@
 # A consumer runs it before AHAB signing (#14 Q4 (b)) or provisioning.
 #
 # PROVISIONAL, pending #14: what an output directory must carry is not final.
-# It has not been run on real artefacts: the EULA (#14) blocks the build.
+# On the outputs of two real --repro builds it passed (7 artefacts, pins match):
+# docs/platform-image/real-build-checks.md, "Checks on each build".
 #
 # Checks, and every problem is named, not only the first:
 #   - OUT/SHA256SUMS verifies and OUT holds no unlisted file (the logic of
@@ -20,7 +21,8 @@
 #     packages that IMAGE_INSTALL:append in trusted-imx95-image-debug.bb adds
 #     (read from that recipe; exit 2 if it cannot be parsed), and none of the
 #     package managers rpm opkg dnf apt dpkg (a list here; whole names). The
-#     debug target is not checked. Provisional, pending #14; not run on real artefacts.
+#     debug target is not checked. Provisional, pending #14; passed on the
+#     real artefacts above (real-build-checks.md).
 # Exit 0 OK, 1 mismatch, 2 usage error.
 set -u
 LC_ALL=C
@@ -38,7 +40,7 @@ fail() {
 # The image suffixes (the same list as platform-image-repro-compare.sh; a test
 # keeps them equal). Metadata (.testdata.json, .manifest, .spdx.json, .wic.bmap)
 # is never an image.
-IMAGE_SUFFIXES=".wic .wic.zst .wic.gz .wic.xz .wic.bz2 .ext4 .tar.zst .tar.gz .tar.xz .tar.bz2"
+IMAGE_SUFFIXES=".wic .wic.zst .wic.gz .wic.xz .wic.bz2 .ext4 .tar .tar.zst .tar.gz .tar.xz .tar.bz2"
 is_image() {
 	local s
 	for s in $IMAGE_SUFFIXES; do
@@ -75,8 +77,8 @@ dbgline=$(sed -n 's/^IMAGE_INSTALL:append[[:space:]]*=[[:space:]]*"\(.*\)"[[:spa
 for p in $dbgline; do dbgpkg[$p]=1; done
 [ "${#dbgpkg[@]}" -gt 0 ] || usage "cannot parse IMAGE_INSTALL:append in $debug_recipe"
 
-# The package managers: hardening-survey section 7 says the production image
-# has none. The debug recipe gets one through the package-management image
+# The package managers: the production image has none
+# (docs/platform-image/build.md, "The image recipes"). The debug recipe gets one through the package-management image
 # feature, not through a package name, so the recipe cannot supply this list.
 # A provisional default, pending #14; a name is matched whole.
 declare -A pmpkg=()

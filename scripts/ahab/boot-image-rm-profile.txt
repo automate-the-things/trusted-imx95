@@ -1,0 +1,27 @@
+# The profile scripts/ahab/rm-layout-check.py checks the test boot image of
+# scripts/ahab/boot-image.yaml against (docs/boot-container/boot-image.md, "Layout check").
+# PROVISIONAL: lane defaults, not the owner's.
+#
+# Where the image goes: the eMMC user area at 32 KB (IMX95RM),
+# with a 512-byte page, so the OEM container is aligned to 1 KB.
+boot_device=emmc-user
+boot_offset=0x8000
+page_size=512
+#
+# Known deviations: deviation=<name> <class> <cite>. Each name lifts one rule for one
+# shape only (rm-layout-check.py, DEVIATIONS). A deviation the image shows that is not
+# listed here fails, and so does a listed one the image does not show.
+#   simplification  a test-image choice; a device image would not have it.
+#   unconfirmed     the tool's or NXP's usual output, which departs from the RM facts as
+#                   the lane holds them; a board run or the Security Reference Manual decides.
+#
+# The ELE firmware entry names core 0x6 (SPSDK's ele core); the core values the lane holds
+# are M33, A55 and M7 only.
+deviation=ele-core-6 unconfirmed IMX95RM §13.5
+# The M7 entry loads at 0x0, the M7's own view of its ITCM, with its entry at 0x303C0000 in the
+# M33 view; NXP's mkimage TCM target does the same (boot-image.md, The Cortex-M7 image is external). Which view the
+# M33 ROM expects for the load address is not in the facts held.
+deviation=m7-load-m7-view unconfirmed IMX95RM §3.2, IMX95RM §13.5
+# SPSDK 3.14.1 writes the signature right after the SRK table array, at a 4-byte boundary of the
+# signature block; the layout check wants each part on an 8-byte boundary.
+deviation=sig-align-4 unconfirmed IMX95RM §13.5

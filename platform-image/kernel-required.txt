@@ -1,5 +1,5 @@
 # The required kernel symbol=value set (proposed, pending owner approval, issue #14;
-# hardening-survey section 10, Q1 (c) and Q5 (b)). One SYMBOL=VALUE per line, no
+# docs/platform-image/build.md). One SYMBOL=VALUE per line, no
 # CONFIG_ prefix; n means "not set". The one table both checks read, so they
 # cannot drift apart:
 #   test/platform_image_kernel_test.sh        the fragment hardening.cfg (offline, in make test)
@@ -36,7 +36,7 @@ CRASH_DUMP=n
 PANIC_ON_OOPS=y
 PANIC_TIMEOUT=-1
 MAGIC_SYSRQ_DEFAULT_ENABLE=0xb0
-# The firmware TPM driver (SPEC row ftpm, issue #140; provisional), set by
+# The firmware TPM driver (SPEC row ftpm, issue #378; provisional), set by
 # ftpm.cfg. The offline test checks these against ftpm.cfg, not hardening.cfg.
 TCG_TPM=y
 TCG_FTPM_TEE=y
@@ -54,3 +54,13 @@ IMA_WRITE_POLICY=n
 IMA_APPRAISE=n
 IMA_ARCH_POLICY=n
 EVM=n
+# xkmsd node (issue #24), set by xkmsd-node.cfg.
+# The enclave driver that registers hsm0_ch0 and the drivers of the two 1 GbE
+# ports, built in (docs/plans/24.md S1). The offline test checks the lines
+# between this comment and the end marker against xkmsd-node.cfg, both ways.
+IMX_SEC_ENCLAVE=y
+NXP_ENETC4=y
+NXP_NETC_BLK_CTRL=y
+FSL_ENETC_MDIO=y
+MOTORCOMM_PHY=y
+# End of the xkmsd node section.

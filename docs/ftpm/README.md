@@ -3,53 +3,53 @@
 > **Status: NORMATIVE** · Scope: trusted-imx95 `ftpm` · Last verified: 2026-11-20
 > The detail of the `ftpm` row of [SPEC.md](../SPEC.md). Conflicts with SPEC.md are defects in this file.
 
-Owner ruling 927 (2026-11-18) gives the board a firmware TPM 2.0, so that it is provisioned like any other system
-through go-xkms's existing TPM 2.0 workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm`
-format. Issue #140. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138).
-
-Documentation only: nothing here is run, scripted or provisioned. In particular, no RPMB key is programmed and no
-fuse is touched; the RPMB key is a provisioning-station step after OEM close (owner ruling 1234), a fuse burn the
+The `ftpm` row of SPEC.md gives the board a firmware TPM 2.0, so that it is provisioned like any other system through go-xkms's existing TPM 2.0
+workflows: endorse-01, then enroll-01, then device-attest-01 in the `tpm` format. Issue #378. The SPEC.md row this file details was approved by the owner on 2026-11-21 (PR #138). On main are the image configuration
+([build.md](build.md)), the NV storage selector `TRUSTED_IMX95_FTPM_NV` and the host-side checkers
+([Checking a capture](#checking-a-capture)); nothing has run on the board, and nothing provisions it. In particular, no RPMB key is programmed and no
+fuse is touched; the RPMB key is a provisioning-station step after OEM close, a one-time, irreversible step that is the
 owner's decision alone.
 
 Sources are the documents in [references/](../references/README.md) and public upstream projects named in the
-text. Facts this repository's surveys already hold are linked, not restated. A version not yet chosen is marked
-**to be pinned**; a fact no source read here gives is marked **unconfirmed**.
+text. A version not yet chosen is marked **to be pinned**; a fact no source read here gives is marked
+**unconfirmed**.
 
 ## Starting point
 
-- Per the ruling, today's board image has no firmware TPM: the kernel's `CONFIG_TCG_FTPM_TEE` is off, and the
-  BSP's OP-TEE (4.10, as the ruling reports it) carries the PKCS#11 TA only. The BSP release is pinned, provisionally,
+- The BSP's board image has no firmware TPM: the kernel's `CONFIG_TCG_FTPM_TEE` is off, and the
+  BSP's OP-TEE (4.10) carries the PKCS#11 TA only. The BSP release is pinned, provisionally,
   under the `secure-world` row (`secure-world` step (a), [secure-world/build.md](../secure-world/build.md#the-pins)):
   `lf-6.18.37-2.1.0`, whose recipe builds OP-TEE 4.10.0 (`optee-os_4.10.0.imx.bb`).
-- `secure-world` provides TF-A BL31 and OP-TEE ([secure-world/architecture.md](../secure-world/architecture.md#scope-owner-ruling-771)).
+- `secure-world` provides TF-A BL31 and OP-TEE ([secure-world/architecture.md](../secure-world/architecture.md)).
   This row owns what the firmware TPM adds on top: the TA, the kernel driver, the TPM's NV storage, the EK and
   measured boot.
 
 ## Components and boot order
 
 The A55 boot path, in order. The stages before BL31 are the board's existing boot chain; how the boot container
-hands the A55 its first image is in the `boot-container` row, IMX95RM Rev. 7 (held since 2026-11-30) and the Security Reference Manual (still missing).
+hands the A55 its first image is in the `boot-container` row.
 
 1. **Boot ROM and EdgeLock secure enclave.** AHAB verifies each signed container image before it runs
    ([SPEC.md](../SPEC.md), `boot-container` row).
-2. **System Manager on the Cortex-M33.** NXP's firmware; the board boots on the M33 (UM12527 §2.3 Table 7).
+2. **System Manager on the Cortex-M33.** NXP's firmware; the board boots on the M33 (UM12527 Rev. 1.0 §2.3).
 3. **The A55 loader stage that starts BL31.** In NXP's i.MX flow this is U-Boot SPL loading BL31, OP-TEE and
-   U-Boot proper from the boot container; that this holds for the FRDM-IMX95-PRO image is **unconfirmed**.
+   U-Boot proper from the boot container. The pinned sources confirm this for the FRDM-IMX95-PRO image, with no
+   TF-A BL2 ([measured-boot.md](measured-boot.md#boot-flow)); that the deployed binary is that build is
+   **unconfirmed (board)**.
 4. **TF-A BL31** (`secure-world`).
 5. **OP-TEE OS with the fTPM as an early TA.** The fTPM TA is OP-TEE's `optee_ftpm` project, which runs
-   Microsoft's TPM 2.0 reference implementation (`ms-tpm-20-ref`); it is not part of `optee_os` itself
-   ([ta-options-survey.md](../secure-world/ta-options-survey.md#ftpm-ta), S7, S8). Built as an early TA, it is
-   linked into the OP-TEE image, so the TA itself needs no file system to load. Its source revision is pinned,
-   pending [question 2](#open-questions-for-the-owner): `optee_ftpm` 4.10.0 on the `ms-tpm-20-ref` commit its
+   Microsoft's TPM 2.0 reference implementation (`ms-tpm-20-ref`); it is not part of `optee_os` itself. Built as an
+   early TA, it is linked into the OP-TEE image, so the TA itself needs no file system to load. Its source revision is
+   pinned, pending [question 2](#open-questions-for-the-owner): `optee_ftpm` 4.10.0 on the `ms-tpm-20-ref` commit its
    README names, built by `make secure-world` ([secure-world/build.md](../secure-world/build.md#the-flags)).
 6. **U-Boot proper.** Upstream U-Boot has a TEE-backed TPM 2.0 driver for the OP-TEE fTPM (`CONFIG_TPM2_FTPM_TEE`);
-   whether the BSP's U-Boot builds it for this board is **unconfirmed**. Without it U-Boot cannot extend PCRs.
+   the BSP's U-Boot does not build it for this board at the pinned commit
+   ([measured-boot.md](measured-boot.md#u-boot-proper)). Without it U-Boot cannot extend PCRs.
 7. **Linux with `tpm_ftpm_tee`.** The kernel's firmware-TPM driver (`CONFIG_TCG_FTPM_TEE`) finds the TA on the TEE
    bus and registers a TPM 2.0 device; the kernel's resource manager exposes it as `/dev/tpmrm0`. With REE FS
    storage the TA's NV needs `tee-supplicant`: the kernel lists the TA on the TEE bus only when the supplicant first
-   opens `/dev/teepriv0`, and the driver's probe then opens the TA and registers the chip
-   ([trace, item 6](../secure-world/ta-options-survey.md#unconfirmed-items), read at the pinned kernel,
-   OP-TEE and systemd commits). "`/dev/tpmrm0` present at boot" therefore means present once the supplicant has
+   opens `/dev/teepriv0`, and the driver's probe then opens the TA and registers the chip (read at the pinned
+   kernel, OP-TEE and systemd commits). "`/dev/tpmrm0` present at boot" therefore means present once the supplicant has
    started. The pinned systemd's udev rules already provide `dev-tpmrm0.device`, but its `tpm2.target` is not held for
    a unit that does not name it, so the image carries `trusted-imx95-tpm.target` (`Requires=` and `After=`
    `dev-tpmrm0.device`, `After=tee-supplicant@teepriv0.service`, wanted by `multi-user.target`). A TPM user
@@ -59,41 +59,42 @@ hands the A55 its first image is in the `boot-container` row, IMX95RM Rev. 7 (he
 ## NV storage
 
 The TPM's NV memory (seeds, persistent handles, NV indices, counters) is kept as the TA's OP-TEE persistent
-objects, in the storage `CFG_FTPM_TA_TEE_STORAGE_ID` selects
-([ta-options-survey.md](../secure-world/ta-options-survey.md#ftpm-ta);
-[optee-storage-survey.md](../secure-world/optee-storage-survey.md)).
+objects, in the storage `CFG_FTPM_TA_TEE_STORAGE_ID` selects.
 
 | | RPMB on the board's eMMC | REE file system |
 |---|---|---|
-| Rollback | The eMMC's write counter anchors the state ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §2) | None: root on Linux can restore an older copy of the files |
+| Rollback | The eMMC's write counter anchors the state | None: root on Linux can restore an older copy of the files |
 | Survives a rootfs reflash | Yes, unless the RPMB data is wiped too | Yes for a rewrite of the root partition (the NV is on `tee-data`, which it does not touch); no for a full-image flash, which recreates `tee-data` empty |
 | Use from U-Boot | U-Boot can serve OP-TEE's RPMB requests itself (unconfirmed for this board) | No `tee-supplicant` before Linux, so U-Boot cannot reach the TPM's NV |
-| Precondition | The eMMC's RPMB authentication key is programmed: once, irreversibly ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §5) | None |
+| Precondition | The eMMC's RPMB authentication key is programmed: once, irreversibly | None |
 | Confidentiality | OP-TEE encrypts objects with keys derived from the hardware unique key | The same |
 
-Both rest on OP-TEE's hardware unique key; whether the i.MX 95 port derives it from the enclave is unconfirmed
-([ta-options-survey.md](../secure-world/ta-options-survey.md), unconfirmed item 1). Wiping the NV store destroys
+Both rest on OP-TEE's hardware unique key; whether the i.MX 95 port derives it from the enclave is unconfirmed. Wiping the NV store destroys
 the TPM's seeds, and with them the EK the issued certificate names ([EK lifecycle](#ek-lifecycle)).
 
-Owner ruling 1234 (2026-11-23) decides the location: on production devices the NV is in the eMMC RPMB, written
+The `ftpm` row of SPEC.md sets the location: on production devices the NV is in the eMMC RPMB, written
 only after OEM close; the REE file system (on the `tee-data` partition) holds it on development boards only. A
-development board therefore has no rollback protection. Programming the RPMB key is a
-provisioning-station step after OEM close and stays out of this repository: nothing here writes it.
+development board therefore has no rollback protection. Programming the RPMB key is open: the key is not programmed
+on any board, and nothing in this repository programs it.
 
 The build selects the location with `TRUSTED_IMX95_FTPM_NV`: `reefs` (default, development boards) or `rpmb`
 (production). Neither lets OP-TEE program the RPMB key, so RPMB writes fail until the provisioning station has
-programmed it after OEM close; nothing was parsed or built with `rpmb` ([build.md](build.md#the-defaults-each-provisional)).
+programmed it after OEM close. The secure world (`bl31.bin`, `tee.bin`) was built with `rpmb`, twice and
+byte-identical, with `CFG_RPMB_WRITE_KEY=n` and `CFG_RPMB_TESTKEY=n` in its effective configuration. The Yocto parse
+took `rpmb` ([rpmb-parse.md](rpmb-parse.md)), but no Yocto build built the image with it
+([build.md](build.md#what-the-build-host-showed), [the `rpmb` selection](build.md#the-rpmb-selection-built)). The pinned OP-TEE 4.10 has
+`CFG_REE_FS_INTEGRITY_RPMB`, and the `rpmb` build turns it on (it follows `CFG_RPMB_FS`).
 Open, all **unconfirmed**: how OP-TEE's RPMB frames reach the eMMC (`tee-supplicant`, or the kernel's in-kernel RPMB
-routing and `CONFIG_RPMB`); whether the pinned OP-TEE 4.10 has `CFG_REE_FS_INTEGRITY_RPMB` (the survey reads it in
-4.11.0) and what it means for the RPMB objects when a full-image flash recreates `/data/tee` under `rpmb`; U-Boot's
-RPMB path on this board.
+routing and `CONFIG_RPMB`); what `CFG_REE_FS_INTEGRITY_RPMB` means for the RPMB objects when a full-image flash
+recreates `/data/tee` under `rpmb`; U-Boot's RPMB path on this board; RPMB access at runtime (no board has run the
+`rpmb` `tee.bin`).
 
 **Where the NV lives (provisional).** `tee-supplicant` (the BSP's OP-TEE client, enabled in the image) keeps OP-TEE's
 REE file system under `/data/tee` (`--fs-parent-path`). `/data` is a separate writable partition, GPT name `tee-data`
 (`platform-image/files/wic/trusted-imx95.wks.in`), mounted by `tee-data-mount.service` before the supplicant starts; the root file system
 stays read-only, which is why the NV cannot live on it. The NV therefore persists across a reboot.
 
-**Lifecycle (owner, 2026-11-25).** The NV is not wiped automatically:
+**Lifecycle (as the SPEC.md row states it).** The NV is not wiped automatically:
 - A rewrite of the root partition keeps the NV. It lives on `tee-data`, which a root update does not touch, so the
   TPM's seeds and EK and the PKCS#11 keys survive root updates. Nothing on the board erases the NV on its own.
 - Writing the whole `.wic` is the reprovisioning path: it recreates `tee-data` empty, and so erases the fTPM NV
@@ -109,13 +110,14 @@ is none or more than one. The NV is plain files that root on Linux can copy or r
 
 ## EK lifecycle
 
-1. **First boot.** The TPM has empty NV. An endorsement key is created from the endorsement primary seed with the
-   template the owner picks ([question 3](#open-questions-for-the-owner)), and made persistent if the owner wants
-   it at a persistent handle. Nothing is done before the owner approves the template.
+1. **First boot.** The TPM has empty NV. The `trusted-imx95-ftpm-ek` unit, which the production image installs with
+   tpm2-tools, creates the endorsement key from the endorsement primary seed with the RSA 2048 default template of the
+   TCG EK Credential Profile (`rsa2048`) and makes it persistent at 0x81010001, the handle the device-lifecycle tests
+   use ([question 3](#open-questions-for-the-owner), decided). Endorsement authorisation is empty at creation. A key
+   already at the handle is kept; the unit never clears or replaces one.
 2. **No manufacturer certificate.** A discrete TPM ships an EK certificate from its maker; this fTPM has none, and
    nothing on the board vouches for the EK on its own.
-3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock
-   enclave attestation (owner ruling 1234). What it checks before it signs, and where it
+3. **endorse-01.** go-xkms's endorse-01 issues the EK certificate, and certifies the fTPM EK only after an EdgeLock enclave attestation (the owner's decision). What it checks before it signs, and where it
    stores the certificate, are go-xkms's; go-xkms was not read here.
 4. **enroll-01**, then **device-attest-01** in the `tpm` format, as go-xkms defines them.
 5. **Re-provisioning.** Anything that clears the endorsement hierarchy or wipes the NV store gives the board a new
@@ -135,42 +137,120 @@ forward and replayed.
 | Stage | Can it extend the fTPM PCRs? | Gap |
 |---|---|---|
 | Boot ROM, enclave (AHAB) | No: runs before OP-TEE | No TCG event log from the ROM or the enclave is known; AHAB verification is not a measurement. The enclave's own attestation (RM00284 §3.12) is a separate root |
-| System Manager (M33) | No: runs before OP-TEE, on another core | No known event log; unconfirmed |
-| Cortex-M7 image | No: another core | Measured, if at all, only by whatever loads it; unconfirmed |
-| U-Boot SPL | No: before BL31 and OP-TEE | Could only add to an event log a later stage forwards; unconfirmed |
-| TF-A BL31 | Not directly | Upstream TF-A has a measured-boot option that writes an event log; the fTPM TA can take such a log through `CFG_TA_MEASURED_BOOT` (off by default, 1 KiB by default) ([ta-options-survey.md](../secure-world/ta-options-survey.md#ftpm-ta)). Whether the i.MX 95 BL31 port builds it is unconfirmed |
-| OP-TEE OS and early TAs | Not by itself | Not measured by any stage read here |
-| U-Boot proper | Yes, with `CONFIG_TPM2_FTPM_TEE` and reachable NV (RPMB only) | With REE FS, U-Boot has no NV path; whether the BSP builds the driver is unconfirmed |
-| Linux kernel, initramfs | Yes, once `/dev/tpmrm0` exists | Anything before the supplicant starts is measured only if U-Boot extended it |
-| Linux user space (IMA) | Yes | Whether IMA is built is `hsm-self-defence`'s open question ([SPEC.md](../SPEC.md)) |
+| System Manager (M33) | No: runs before OP-TEE, on another core | No event log at the pinned imx-sm ([measured-boot.md](measured-boot.md#system-manager)); nothing measures it |
+| Cortex-M7 image | No: another core | Loaded by the ROM and enclave flow, measured by no stage ([measured-boot.md](measured-boot.md#cortex-m7-image)) |
+| U-Boot SPL | No: before BL31 and OP-TEE | Loads BL31, OP-TEE and U-Boot and logs nothing ([measured-boot.md](measured-boot.md#u-boot-spl)) |
+| TF-A BL31 | Not directly | Upstream TF-A has a measured-boot option that writes an event log; the fTPM TA can take such a log through `CFG_TA_MEASURED_BOOT` (off by default, 1 KiB by default). The i.MX 95 BL31 port does not build it and there is no BL2 ([measured-boot.md](measured-boot.md#tf-a-bl31)) |
+| OP-TEE OS and early TAs | Not by itself | Not measured by any stage; its event-log forwarding is off ([measured-boot.md](measured-boot.md#op-tee-os-and-early-tas)) |
+| U-Boot proper | Yes, with `CONFIG_TPM2_FTPM_TEE` and reachable NV (RPMB only) | With REE FS, U-Boot has no NV path; the BSP does not build the driver ([measured-boot.md](measured-boot.md#u-boot-proper)) |
+| Linux kernel, initramfs | Yes, once `/dev/tpmrm0` exists | Anything before the supplicant starts is measured only if U-Boot extended it; no firmware log reaches it ([measured-boot.md](measured-boot.md#linux-kernel-and-initramfs)) |
+| Linux user space (IMA) | Yes | IMA starts in TPM-bypass ([measured-boot.md](measured-boot.md#linux-user-space-ima)) |
 
-Each "unconfirmed" above is a gap until the board shows otherwise. The depth device-attest-01 needs is
-[question 6](#open-questions-for-the-owner).
+The per-stage reading at the pinned sources, with what closing each gap would take, is
+[measured-boot.md](measured-boot.md). What source cannot settle is marked **unconfirmed (board)** there.
+The depth device-attest-01 needs is [question 6](#open-questions-for-the-owner).
+
+## Checking a capture
+
+`make ftpm-capture-check FTPM_CAPTURE=<dir>` (`scripts/ftpm-capture-check.py`) checks, on the host, text and files
+captured on the board from read-only tpm2-tools commands. It talks to no TPM and no board. `<dir>` holds:
+
+| File | Command on the board |
+|---|---|
+| `properties-fixed.txt` | `tpm2_getcap properties-fixed > properties-fixed.txt` |
+| `pcrs.txt` | `tpm2_getcap pcrs > pcrs.txt` |
+| `ek-before.pub` | `tpm2_readpublic -c <EK handle> -f tss -o ek-before.pub` |
+| `ek-after.pub` | the same command after a reboot, `-o ek-after.pub` |
+| `device.txt` | `ls -l /dev/tpm0 /dev/tpmrm0 > device.txt` |
+| `units.txt` | `systemctl is-active trusted-imx95-tpm.target tee-supplicant@teepriv0.service > units.txt` |
+| `pcr-values.txt` | `tpm2_pcrread sha256 > pcr-values.txt` |
+| `fuses-before.txt` | read-only fuse read; command not yet recorded. Read before the first boot command of the run |
+| `fuses-after.txt` | the same read after the last boot command of the run |
+
+The image's EK is at 0x81010001 ([question 3](#open-questions-for-the-owner)). Every capture
+command is read-only: the capture uses only `tpm2_getcap`, `tpm2_readpublic`, `tpm2_pcrread`, `ls`,
+`systemctl is-active` and a fuse read that writes nothing; it never runs `tpm2_createek`, `tpm2_clear`, `tpm2_evictcontrol` or
+any command that writes NV.
+
+The checker prints one line per check, starting `PASS`, `FAIL` or `UNKNOWN`, and exits 0 only when all eight pass:
+
+- `tpm-identity`: the manufacturer and vendor strings are those the pinned `optee_ftpm` reports, so the TPM that
+  answers is the fTPM TA and not another TPM;
+- `firmware-version`: `TPM2_PT_FIRMWARE_VERSION_1` and `_2` are those of the pinned `optee_ftpm`;
+- `sha256-bank`: a SHA-256 PCR bank is allocated;
+- `ek-stable`: the EK public area is byte-for-byte the same after the reboot;
+- `device-node`: `/dev/tpm0` and `/dev/tpmrm0` are both character devices;
+- `tpm-target`: `trusted-imx95-tpm.target` and `tee-supplicant@teepriv0.service` are both `active`;
+- `pcr-unextended`: SHA-256 PCRs 0 to 16 hold the reset value, as [measured-boot.md](measured-boot.md#summary) says
+  of every boot stage; a `FAIL` names the extended PCRs and means that page is wrong;
+- `fuses-unchanged`: `fuses-after.txt` is byte-for-byte `fuses-before.txt`, so no fuse word changed during the run.
+  Both reads must be `word <n>: 0x<8 hex digits>` lines, `<n>` counting up from 0, with `#` comment lines first; a
+  read that does not parse makes the check `UNKNOWN` naming the file, a `FAIL` names the first differing line, and no
+  message prints a fuse value.
+
+A missing, empty, truncated or unparsable file makes its checks `UNKNOWN`, never `PASS`. The pin is read from the
+`optee-ftpm` recipe (its version and `SRCREV_ftpm`). The pinned `optee_ftpm` 4.10.0 force-includes its own
+`reference/include/VendorString.h` (its `sub.mk`), which sets the manufacturer, the vendor strings and the
+firmware version; that firmware version is a date constant of the header, not the release number. A recipe that
+moves to another revision fails both pinned checks until that revision's values are read and recorded in the
+checker. The fixtures under `test/fixtures/ftpm-capture/` are synthetic.
+
+## Board run
+
+The procedure for the board steps 1 to 4 of [issue #378's plan](../plans/378.md#steps-that-need-the-board). No run
+has taken place; the board result is recorded in [build.md](build.md) after the run.
+
+- **Boot media.** The `reefs` debug image boots from a microSD card, or by serial download to RAM
+  ([board-boot.md](../platform-image/board-boot.md#the-ram-boot-bundle-and-board-steps-b1-and-b2)). The
+  boot-switch position is in UM12527 Rev. 1.0 §2.3. The eMMC, its boot partitions and its RPMB are never written;
+  no step writes a fuse, changes the life cycle or programs the RPMB key, and the `rpmb` build is never booted on
+  the board. With the card, `tee-data-mount` takes the card's `tee-data` partition, so the fTPM NV is created on the
+  card.
+- **The gate on step 1.** The card carries this build's unsigned `imx-boot`. Step 1 waits until the
+  `boot-container` row's documents state that booting this unsigned `imx-boot` on a board in its open life cycle
+  changes no fuse word, as the plan's step 1 says; steps 2 to 4 wait with it.
+- **Fuse words.** The fuse words are read before and after the run (`fuses-before.txt` before the first boot
+  command, `fuses-after.txt` after the last one), and both readings go into the run record. `fuses-unchanged`
+  compares them.
+- **The capture, read-only.** The console log of the boot and the runtime transcript of
+  [board-check.md](../secure-world/board-check.md#the-capture-read-only), and the files of
+  [Checking a capture](#checking-a-capture). The EK files follow the plan's step 3: once an image creates the EK on
+  first boot, `ek-before.pub` is read, the board rebooted, and `ek-after.pub` read. Before that, `ek-stable` is
+  `UNKNOWN` and the other checks stand.
+- **On the host.** `python3 scripts/secure-world-bootlog-check.py --log boot.log --runtime runtime.txt` and
+  `make ftpm-capture-check FTPM_CAPTURE=<dir>`.
+- **Never committed.** The capture carries the device's EK and fuse words; it is never committed to this
+  repository.
 
 ## Later steps, not this design
 
-The image configuration is in [build.md](build.md) (provisional). The board test ([ROADMAP.md](../../ROADMAP.md), `ftpm`) come after the owner approves this
-row. The redeploy is coordinated with Infra together with the xkmsd web-console build and the barrier re-init;
-hardware runs happen on the lab's board host, one lane at a time. The boot media does not change (owner ruling
-769).
+On main: the image configuration ([build.md](build.md), provisional), its parse under both NV selections
+([rpmb-parse.md](rpmb-parse.md)) and the capture checker ([Checking a capture](#checking-a-capture)). Left to
+issue #378's plan: a first-boot EK, installed in the production image ([question 3](#open-questions-for-the-owner), decided); a
+`make integration-test-ftpm` that drives it with the evidence collector on a TPM double; and the board test
+([ROADMAP.md](../../ROADMAP.md), `ftpm` step (c)), whose capture the checker reads. Provisioning through go-xkms and
+measured boot (steps (d) and (e)) wait on other rows and on the owner. The redeploy goes together with the xkmsd
+web-console build and the barrier re-init. The boot media does not change.
 
 ## Open questions for the owner
 
-1. **RPMB key programming. Decided, owner ruling 1234.** The NV is in the eMMC RPMB on production devices, written
-   only after OEM close, and in the REE file system on development boards only (no rollback protection). The key
-   programming is a one-time, irreversible provisioning-station step after OEM close
-   ([rpmb-survey.md](../secure-key-handling/rpmb-survey.md) §5, §10), outside this repository. A root rewrite keeps
-   the NV; a full-image flash erases it (owner, 2026-11-25).
+1. **RPMB key programming. Open.** The RPMB key is not programmed on any board, and nothing in this repository
+   programs it. The build option `TRUSTED_IMX95_FTPM_NV` selects where the NV lives; development boards hold it in the REE file system, with
+   no rollback protection. A root rewrite keeps the NV; a full-image flash erases it, as the SPEC.md row states.
 2. **fTPM TA source and revision.** The `ms-tpm-20-ref` TA in OP-TEE's `optee_ftpm`, or an fTPM carried in a newer
    `optee_os`; which revision; and whether the BSP's OP-TEE 4.10 builds it unchanged. Proposed and built
    ([secure-world/build.md](../secure-world/build.md#the-pins)): `optee_ftpm` 4.10.0, which the BSP's OP-TEE 4.10 builds
    unchanged; OP-TEE 4.10 carries no fTPM of its own.
-3. **EK template.** RSA 2048 or ECC P-256, the default templates of the TCG EK Credential Profile, and whether the
-   EK persists at that profile's default handle.
+3. **EK template. Accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans
+   accepted as written).** The plan's recommended answer ([plans/378.md](../plans/378.md#owner-questions)): the RSA 2048 default template of the TCG EK Credential
+   Profile, persistent at 0x81010001 (`TRUSTED_IMX95_FTPM_EK_ALG` `rsa2048`, `TRUSTED_IMX95_FTPM_EK_HANDLE`
+   0x81010001, the defaults of `trusted-imx95-ftpm-ek_1.0.bb`), with empty endorsement authorisation at creation;
+   hierarchy authorisations are go-xkms provisioning's. go-xkms endorse-01 takes an EK of either algorithm, so the
+   ECC P-256 exception does not apply. tpm2-tools is in the production image (owner decision 1873, queue item 463).
 4. **Re-provisioning.** What clears the TPM (`TPM2_Clear`, a secure-storage wipe, a full-image flash under REE FS),
    who may do it, and what happens to the issued EK certificate: revoked, or reissued through endorse-01.
 5. **Image scope for the redeploy.** The full image, or only `flash.bin`, `tee.bin` and the kernel. The boot media
-   does not change (ruling 769).
+   does not change.
 6. **Measured-boot depth for device-attest-01.** Which of the gaps above device-attest-01 must close, and whether
    evidence that starts at U-Boot or at the kernel is accepted.
 7. **The TPM identity and the key tier.** Confirm that the EK and the attestation keys are the device's TPM

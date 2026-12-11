@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # sm-perf-placement-check.sh <built tree>   test where a PERF_M7 PRIV line must go
 #
-# docs/system-manager-config/scmi-permissions-survey.md section 8.2 item 7: in
+# docs/system-manager-config/build.md section 5 (the PERF_M7 row): in
 # the M7 LM (LMn name="M7") an explicit `PERF_M7  PRIV` line in the API list does
 # not lower the grant of `M7P  OWNER`; only one after it does. This script
 # generates the SCMI table for two scratch variants of the tree's patched
@@ -87,7 +87,7 @@ run_one() { # <kind> <want>
 	(cd "$t" && make config="$config" cfg) >"$scratch/$kind.log" 2>&1 ||
 		{ tail -n 10 "$scratch/$kind.log" >&2; die "make cfg failed for the $kind variant"; }
 	if got=$("$root/scripts/sm-perf-check.sh" --want "$want" "$t/configs/$config/config_scmi.h" 2>&1); then
-		echo "sm-perf-placement-check: $kind variant: M7 PERF_M7=$want (as item 7 says)"
+		echo "sm-perf-placement-check: $kind variant: M7 PERF_M7=$want (as build.md section 5 says)"
 	else
 		echo "sm-perf-placement-check: $kind variant: want $want; ${got#sm-perf-check: }" >&2
 		return 1
@@ -97,5 +97,5 @@ run_one() { # <kind> <want>
 rc=0
 run_one api ALL || rc=1
 run_one res PRIV || rc=1
-[ "$rc" = 0 ] || die "the placement result differs from survey 8.2 item 7"
+[ "$rc" = 0 ] || die "the placement result differs from docs/system-manager-config/build.md section 5"
 echo "sm-perf-placement-check: OK (API list: ALL, after M7P OWNER: PRIV)"

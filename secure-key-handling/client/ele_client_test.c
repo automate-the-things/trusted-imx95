@@ -81,6 +81,117 @@ static void case_success_then_failure(void)
 	CHECK(st == ELE_NOT_COMMITTED, "a failed delete reports not committed, not the previous state");
 }
 
+static bool all_zero(const uint8_t *p, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (p[i])
+			return false;
+	return true;
+}
+
+/* Data storage: a put is never rollback-protected; a null member, an
+ * oversize put or get and any failure fail closed with the output zero. */
+static bool all_byte(const uint8_t *p, size_t n, uint8_t v)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		if (p[i] != v)
+			return false;
+	return true;
+}
+
+/* Each output buffer is followed by guard bytes: ele_retrieve_data zeroes
+ * exactly the capacity the caller declares, so a guard byte that changes
+ * means a write past the buffer. */
+struct guarded {
+	uint8_t buf[ELE_DATA_MAX];
+	uint8_t guard[16];
+};
+
+struct guarded_big {
+	uint8_t buf[ELE_DATA_MAX + 1];
+	uint8_t guard[16];
+};
+
+static void case_data(void)
+{
+	static uint8_t big[ELE_DATA_MAX + 1];
+	static struct guarded g;
+	static struct guarded_big gb;
+	struct ele_stub s = make(true, true, false, true);
+	struct ele_ops nulls = ele_stub_ops;
+	struct ele_client c;
+	enum ele_commit st;
+	size_t i, n;
+
+	ele_client_init(&c, &ele_stub_ops, &s);
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, (const uint8_t *)"d\0a\n", 4, &st) == 0 && st == ELE_COMMITTED_UNPROTECTED,
+	      "put succeeds as committed-not-rollback-protected");
+	CHECK(s.last_flags == 0, "put sends no strict or counter flag");
+	memset(&g, 0xaa, sizeof(g));
+	n = sizeof(g.buf);
+	CHECK(ele_retrieve_data(&c, 9, g.buf, &n) == 0 && n == 4 && memcmp(g.buf, "d\0a\n", 4) == 0 &&
+		      all_byte(g.guard, sizeof(g.guard), 0xaa),
+	      "get returns the bytes put");
+
+	for (i = 0; i < ELE_DATA_MAX; i++)
+		big[i] = (uint8_t)(i * 7u + 1u);
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, big, ELE_DATA_MAX, &st) == 0 && st == ELE_COMMITTED_UNPROTECTED,
+	      "a put of exactly ELE_DATA_MAX bytes succeeds");
+	memset(&g, 0xaa, sizeof(g));
+	n = sizeof(g.buf);
+	CHECK(ele_retrieve_data(&c, 9, g.buf, &n) == 0 && n == ELE_DATA_MAX && memcmp(g.buf, big, ELE_DATA_MAX) == 0 &&
+		      all_byte(g.guard, sizeof(g.guard), 0xaa),
+	      "a get of exactly ELE_DATA_MAX bytes returns them, guard untouched");
+	CHECK(ele_store_data(&c, 9, (const uint8_t *)"d\0a\n", 4, &st) == 0, "put restores the short object");
+
+	s.data_calls = 0;
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, big, sizeof(big), &st) != 0 && st == ELE_NOT_COMMITTED && s.data_calls == 0,
+	      "an oversize put is refused before any call");
+	memset(&gb, 0xaa, sizeof(gb));
+	n = sizeof(gb.buf);
+	CHECK(ele_retrieve_data(&c, 9, gb.buf, &n) != 0 && n == 0 && s.data_calls == 0,
+	      "a get buffer over ELE_DATA_MAX is refused before any call");
+	CHECK(all_zero(gb.buf, sizeof(gb.buf)) && all_byte(gb.guard, sizeof(gb.guard), 0xaa),
+	      "the oversize refusal zeroes exactly the declared capacity, guard untouched");
+	memset(&g, 0xaa, sizeof(g));
+	n = sizeof(g.buf);
+	CHECK(ele_retrieve_data(&c, 8, g.buf, &n) != 0 && n == 0 && all_zero(g.buf, sizeof(g.buf)) &&
+		      all_byte(g.guard, sizeof(g.guard), 0xaa),
+	      "a failed get zeroes the output, guard untouched");
+	s.data_report = ELE_DATA_MAX + 1;
+	memset(&g, 0xaa, sizeof(g));
+	n = sizeof(g.buf);
+	CHECK(ele_retrieve_data(&c, 9, g.buf, &n) != 0 && n == 0 && all_zero(g.buf, sizeof(g.buf)) &&
+		      all_byte(g.guard, sizeof(g.guard), 0xaa),
+	      "a get whose reported length exceeds the cap is refused, output zero, guard untouched");
+	s.data_report = 0;
+	s.fail = 1;
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, (const uint8_t *)"x", 1, &st) != 0 && st == ELE_NOT_COMMITTED,
+	      "a failed put is not committed");
+	s.fail = 0;
+
+	nulls.data_store = NULL;
+	nulls.data_retrieve = NULL;
+	ele_client_init(&c, &nulls, &s);
+	s.data_calls = 0;
+	st = ELE_ROLLBACK_PROTECTED;
+	CHECK(ele_store_data(&c, 9, (const uint8_t *)"x", 1, &st) != 0 && st == ELE_NOT_COMMITTED,
+	      "a null data_store member fails closed");
+	memset(&g, 0xaa, sizeof(g));
+	n = sizeof(g.buf);
+	CHECK(ele_retrieve_data(&c, 9, g.buf, &n) != 0 && n == 0 && all_zero(g.buf, sizeof(g.buf)) &&
+		      s.data_calls == 0 && all_byte(g.guard, sizeof(g.guard), 0xaa),
+	      "a null data_retrieve member fails closed, output zero, guard untouched");
+}
+
 int main(void)
 {
 	const uint32_t both = ELE_REQ_STRICT_OPERATION | ELE_REQ_MONOTONIC_COUNTER;
@@ -153,6 +264,7 @@ int main(void)
 	}
 
 	case_success_then_failure();
+	case_data();
 	CHECK(strcmp(ele_commit_name(ELE_ROLLBACK_PROTECTED), "rollback-protected") == 0, "name");
 
 	if (fails)

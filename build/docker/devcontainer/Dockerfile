@@ -15,6 +15,9 @@ ARG ALPINE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e08478660210859
 # The secure-world stage's glibc base (below). Must equal scripts/tool-pins.sh's
 # SW_PYTHON_VERSION@SW_PYTHON_DIGEST, which `make build` checks.
 ARG SW_IMAGE=python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72
+# The gosec and go-tools stages' Go toolchain (below). Must equal scripts/tool-pins.sh's
+# GO_VERSION-alpine<ALPINE_VERSION major.minor>@GO_DIGEST, which `make build` checks.
+ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
 
 FROM ${ALPINE_IMAGE} AS base
 # coreutils: the scripts and tests use GNU date -d. safe.directory: the
@@ -34,6 +37,44 @@ FROM base AS fetch
 RUN apk add --no-cache curl
 COPY scripts/tool-pins.sh scripts/fetch-tools.sh /pins/
 RUN sh /pins/fetch-tools.sh /pins/tool-pins.sh /out/bin
+
+# Build-only: gosec from source at the pinned GOSEC_VERSION, with golang.org/x/net
+# raised to GOSEC_XNET_VERSION (scripts/tool-pins.sh). The go.sum lines must
+# carry the pinned module sums and the built binary must record both versions,
+# or the build fails. Only the gosec binary leaves it: no Go toolchain reaches
+# the toolchain stage. The ARG defaults must equal the pins (`make build` checks).
+FROM ${GO_IMAGE} AS gosec
+ARG GOSEC_VERSION=2.30.0
+ARG GOSEC_SUM=h1:67aF6LHa7SAL6QEc4es857GrXTT50gUqmrl0XPhtDx0=
+ARG GOSEC_XNET_VERSION=v0.63.0
+ARG GOSEC_XNET_SUM=h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
+ENV GOFLAGS=-trimpath CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out
+WORKDIR /gosec-build
+# The Go module proxy (Makefile GO_BUILD_PROXY) comes only as the BuildKit
+# secret go_build_proxy: GOPROXY for this RUN's commands, kept in no layer,
+# history entry or config. Without the secret Go fetches as it defaults.
+RUN --mount=type=secret,id=go_build_proxy,required=false set -eu; \
+    if [ -s /run/secrets/go_build_proxy ]; then GOPROXY=$(cat /run/secrets/go_build_proxy); export GOPROXY; fi; \
+    go mod init gosec-build \
+ && go get "github.com/securego/gosec/v2/cmd/gosec@v${GOSEC_VERSION}" "golang.org/x/net@${GOSEC_XNET_VERSION}" \
+ && grep -qxF "github.com/securego/gosec/v2 v${GOSEC_VERSION} ${GOSEC_SUM}" go.sum \
+ && grep -qxF "golang.org/x/net ${GOSEC_XNET_VERSION} ${GOSEC_XNET_SUM}" go.sum \
+ && go install github.com/securego/gosec/v2/cmd/gosec \
+ && go version -m /out/gosec | tr '\t' ' ' >/tmp/gosec-version.txt \
+ && grep -qxF " mod github.com/securego/gosec/v2 v${GOSEC_VERSION} ${GOSEC_SUM}" /tmp/gosec-version.txt \
+ && grep -qxF " dep golang.org/x/net ${GOSEC_XNET_VERSION} ${GOSEC_XNET_SUM}" /tmp/gosec-version.txt
+
+# Build-only: actionlint and gitleaks from source on the same Go, at their pins
+# in scripts/tool-pins.sh (SOURCE_TOOLS), with the dependencies the pins raise.
+# scripts/go-tools-build.sh fails the build unless go.sum holds every pinned
+# module sum and each built binary records every pinned module and sum. Only
+# the two binaries leave it.
+FROM ${GO_IMAGE} AS go-tools
+COPY scripts/tool-pins.sh scripts/go-tools-build.sh /pins/
+# The Go module proxy comes as in the gosec stage: the secret, this RUN only.
+RUN --mount=type=secret,id=go_build_proxy,required=false set -eu; \
+    if [ -s /run/secrets/go_build_proxy ]; then GOPROXY=$(cat /run/secrets/go_build_proxy); export GOPROXY; fi; \
+    sh /pins/go-tools-build.sh /pins/tool-pins.sh /out/bin
 
 # Build-only: the pinned imx-secure-enclave source, fetched by the commit in
 # secure-key-handling/ele-lib.lock and checked against its archive SHA-256
@@ -58,16 +99,23 @@ FROM base AS toolchain
 # build-base: a native C compiler (cc), musl-dev's libc headers and binutils, which
 # test/hsd_a55_test.sh compiles the A55 host tests with (it fails without cc).
 # Also for test/ele_client_test.sh (the secure-key-handling client's unit and backend tests are built on the host).
-# openssl: test/xkms_board_tools_test.sh makes a throwaway bootstrap cert and
+# openssl: test/xkms_board_tools_deploy_test.sh makes a throwaway bootstrap cert and
 # serves it with openssl s_server for the sealed-window TLS tests.
-RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl
+# dtc: the device-tree compiler, for the case-switch overlay compile (plan 26 slice 13).
+RUN apk add --no-cache curl jq ca-certificates openssh-keygen uv xz perl gcompat build-base openssl dtc
+# Where dtc is meant to exist, a missing one fails test/platform_image_case_switch_test.sh.
+ENV REQUIRE_DTC=1
 COPY --from=fetch /out/bin/ /usr/local/bin/
+COPY --from=gosec /out/gosec /usr/local/bin/gosec
+COPY --from=go-tools /out/bin/ /usr/local/bin/
 # The verified pinned secure-enclave source, for the backend tests (ELE_SRC).
 COPY --from=ele-src /ele-src /opt/ele-src
 ENV ELE_SRC=/opt/ele-src
 # Where the pinned source is meant to exist, a missing one fails the test.
 ENV REQUIRE_ELE_SRC=1
-# SPSDK 3.14.0 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
+# BusyBox's cpio lists the RAM bundle's initramfs; a missing one fails test/platform_image_ram_bundle_test.sh.
+ENV REQUIRE_CPIO=1
+# SPSDK 3.14.1 for make ahab-sign-test (docs/boot-container/signing-pipeline.md):
 # scripts/ahab/spsdk-venv.sh installs its closure, every file checked against a
 # SHA-256 in scripts/ahab, into /opt/spsdk. CI stages run without network, so
 # the venv is built here. py3-pip is a normal package and stays in the image: the
@@ -96,17 +144,33 @@ FROM ${SW_IMAGE} AS secure-world
 ARG SW_DEBIAN_SNAPSHOT=20261122T000000Z
 ARG SW_UV_VERSION=0.13.9
 ARG SW_UV_SHA256=d7f459fe4fd247d830351c75686d3996ace3c6f3f728eb0e85a30b7ada0cef19
+# The runner's apt cache (issue #580) comes only as the BuildKit secret
+# apt_proxy (Makefile, docker-build-sw), mounted for this RUN alone: no ARG,
+# ENV, LABEL or file carries it, so neither a layer nor the image history nor
+# the config holds the address (scripts/image-proxy-leak-check.sh checks).
+# Without the secret apt fetches directly, as before. Acquire::http::Proxy
+# covers http:// sources only, so while a proxy is used the snapshot URIs are
+# http:// (apt still checks every index against the Signed-By keyring); the
+# same RUN writes the https:// sources back before it ends.
 # git: the checkout's own tooling. curl, make, xz-utils: scripts/secure-world-build.sh
 # unpacks the pinned .tar.xz sources and toolchain. GNU tar and coreutils come with
 # the base; scripts/in-toolchain-image.sh needs GNU tar for its --owner stream.
-RUN set -eu; \
-    for s in debian:bookworm debian-security:bookworm-security; do \
-      printf 'Types: deb\nURIs: https://snapshot.debian.org/archive/%s/%s/\nSuites: %s\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n' \
-        "${s%%:*}" "$SW_DEBIAN_SNAPSHOT" "${s##*:}"; \
-    done > /etc/apt/sources.list.d/debian.sources; \
+RUN --mount=type=secret,id=apt_proxy,required=false set -eu; \
+    proxy=; \
+    if [ -s /run/secrets/apt_proxy ]; then proxy=$(cat /run/secrets/apt_proxy); fi; \
+    sources() { \
+      for s in debian:bookworm debian-security:bookworm-security; do \
+        printf 'Types: deb\nURIs: %s://snapshot.debian.org/archive/%s/%s/\nSuites: %s\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n' \
+          "$1" "${s%%:*}" "$SW_DEBIAN_SNAPSHOT" "${s##*:}"; \
+      done > /etc/apt/sources.list.d/debian.sources; \
+    }; \
+    set --; \
+    if [ -n "$proxy" ]; then sources http; set -- -o "Acquire::http::Proxy=$proxy"; else sources https; fi; \
     printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot; \
-    apt-get update -qq; \
-    apt-get install -y -qq --no-install-recommends git curl make xz-utils; \
+    apt-get "$@" update -qq; \
+    apt-get "$@" install -y -qq --no-install-recommends git curl make xz-utils; \
+    set --; proxy=; \
+    sources https; \
     rm -rf /var/lib/apt/lists/*; \
     printf '%s\n' "uv==${SW_UV_VERSION} --hash=sha256:${SW_UV_SHA256}" > /tmp/uv-req.txt; \
     python -m pip install -q --no-cache-dir --require-hashes --only-binary :all: -r /tmp/uv-req.txt; \

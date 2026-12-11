@@ -68,7 +68,7 @@ if [ "$check_only" = 1 ]; then
 	exit 0
 fi
 
-for t in git curl tar xz make perl sha256sum; do
+for t in git curl tar xz make perl python3 sha256sum; do
 	command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH"
 done
 out=${SM_OUT:-$root/out/system-manager}
@@ -80,7 +80,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 
 # m7_clean <config>: the M7 LM's block of the (patched) configuration, from its
 # "LM<n> ... name="M7"" line to the next LM line, holds no `test` key and no
-# BRD_SM_CTRL_TEST* grant (the survey's production rule; the delta in
+# BRD_SM_CTRL_TEST* grant (the production rule of build.md section 7; the delta in
 # system-manager/patches/0002). No M7 block is an error too.
 m7_clean() {
 	local l in=0 seen=0 bad=""
@@ -197,19 +197,43 @@ build() {
 		die "the AP-S grants differ from system-manager/ap-s-grants.txt"
 	"$root/scripts/sm-grants-check.sh" --secure-window "$tree/${pin[sm_config_file]}" "$win_base" "$win_end" >&2 ||
 		die "a DDR grant other than AP-S's overlaps the secure window $win_base to $win_end"
+	"$root/scripts/sm-pd-map-check.sh" "$patches_dir/../power-domains.txt" "$tree/${pin[sm_config_file]}" >&2 ||
+		die "system-manager/power-domains.txt does not hold for the patched ${pin[sm_config_file]}"
+	# The fault posture (fault-posture.md): every item closed. Any exit but
+	# 0, an open or unknown item (1) or an unreadable input (2), stops the
+	# build before make.
+	python3 "$root/scripts/sm-fault-posture-check.py" --strict --lock "$lock" "$tree/${pin[sm_config_file]}" >&2 ||
+		die "the patched ${pin[sm_config_file]} fails scripts/sm-fault-posture-check.py --strict"
 	if ! (cd "$tree" && export SOURCE_DATE_EPOCH="$epoch" SM_CROSS_COMPILE="$cross" PATH="$out/shim:$PATH" &&
 		make config="${pin[sm_config]}" cfg &&
-		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" all) >"$log" 2>&1; then
+		make -j"$jobs" config="${pin[sm_config]}" M="${pin[sm_monitor_mode]}" V=1 all) >"$log" 2>&1; then
 		tail -n 20 "$log" >&2
 		die "build $1 failed; log: $log"
 	fi
 	# The generated SCMI table: the M7 agent holds PERF_M7 at ALL and no other
-	# agent does (survey section 8). Stdout goes to stderr, so `build` prints
+	# agent does (build.md section 5). Stdout goes to stderr, so `build` prints
 	# only the hash.
 	"$root/scripts/sm-perf-check.sh" "$tree/configs/${pin[sm_config]}/config_scmi.h" >&2 ||
 		die "the generated config_scmi.h fails scripts/sm-perf-check.sh"
+	# Every SCMI permission of the M7 agent, with its numeric identifier, as
+	# system-manager/m7-scmi.txt lists it.
+	"$root/scripts/sm-scmi-check.sh" "$tree" "${pin[sm_config]}" "$patches_dir/../m7-scmi.txt" >&2 ||
+		die "the M7 agent's SCMI permissions differ from system-manager/m7-scmi.txt"
 	img="$tree/build/${pin[sm_config]}/m33_image.bin"
 	[ -f "$img" ] || die "build $1 made no ${img#"$tree"/}; log: $log"
+	# The monitor check skips a missing map or ELF; the build does not, so
+	# the check never rests on the image's strings alone.
+	local f
+	for f in map elf; do
+		[ -f "${img%.bin}.$f" ] || die "build $1 made no build/${pin[sm_config]}/m33_image.$f; log: $log"
+	done
+	# The built image carries the lock's monitor mode: the map, the ELF, the
+	# image and the compiler command lines of the log (make V=1 above) agree
+	# with sm_monitor_mode (monitor-check.md). The log stays beside the trees.
+	# Any exit but 0, a failed check (1) or an unreadable input (2), stops the
+	# build.
+	python3 "$root/scripts/sm-monitor-check.py" --lock "$lock" --tree "$tree" --log "$log" >&2 ||
+		die "build $1 fails scripts/sm-monitor-check.py at sm_monitor_mode=${pin[sm_monitor_mode]}"
 	sha "$img"
 }
 
@@ -226,6 +250,9 @@ cp "$out/tree-1/build/${pin[sm_config]}/m33_image.bin" "$out/m33_image.bin"
 	for k in $keys; do echo "$k=${pin[$k]}"; done
 	echo "source_date_epoch=$epoch"
 	echo "m7_perf_m7=ALL"
+	echo "m7_scmi_sha256=$(sha "$patches_dir/../m7-scmi.txt")"
+	echo "monitor_mode=${pin[sm_monitor_mode]}"
+	echo "monitor_check=PASS"
 	echo "build1_sha256=$h1"
 	echo "build2_sha256=$h2"
 	echo "reproducible=$reproducible"

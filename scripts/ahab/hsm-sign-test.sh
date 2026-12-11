@@ -11,15 +11,19 @@
 # SPSDK's `proxy` signature provider on 127.0.0.1. The build directory (another
 # mktemp -d) receives only the four public SRKs and m7-container.yaml with its
 # signer set to that proxy, pre-hashing with SHA-384: the HSM sees a digest,
-# never the container. The run then requires that
+# never the container. Before the export, the four public SRKs and the SRK
+# table hash are checked against scripts/ahab/srk-denylist.txt (the public test
+# SRKs of okp-fixed-keys.py); a deny-listed one stops the run with nothing
+# signed, with no override, in every mode. The run then requires that
 #   - nxpimage ahab export signs the container through the HSM (its log holds
 #     a sha384 sign request) and nxpimage ahab verify accepts it;
 #   - no private key is in the build directory, before or after the export.
 # --hsm-key 1 makes the HSM hold a key that is not the container's used SRK
 # (used_srk_id 0); --no-hsm starts no HSM. Both must fail: there is no
 # fallback to a key file. AHAB_OUT_DIR, if set, receives m7-container.bin.
-# The SPSDK venv comes from spsdk-venv.sh (pinned 3.14.0). No real key, no real
-# HSM, no fuse: the .bcf fuse script nxpimage writes is deleted unread.
+# The SPSDK venv comes from spsdk-venv.sh (pinned 3.14.1). No real key, no real
+# HSM, no fuse: the export writes no .bcf fuse script (--no-fuse-scripts), and
+# one found after it fails the run.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -121,11 +125,29 @@ done <"$here/m7-container.yaml" >"$work/m7-container.yaml"
 head -c 4096 /dev/urandom >"$work/payload.bin"
 
 no_private_key "$work" "before export"
-if ! (cd "$work" && "$nxpimage" ahab export -c m7-container.yaml) >"$work/export.log" 2>&1; then
+# Before anything is signed: no key of the SRK table and not the table hash may
+# be a public test SRK (scripts/ahab/srk-denylist.txt, the keys
+# okp-fixed-keys.py derives from a public label). There is no override.
+# srk-hash.py would build the proxy signer (and need a listening HSM), so the
+# hash is computed from a copy of m7-container.yaml without its signer line:
+# the SRK table comes from the four public keys alone, and the hash is checked
+# in every mode, --no-hsm included.
+while IFS= read -r l; do
+	[[ "$l" =~ ^[[:space:]]+signer: ]] || printf '%s\n' "$l"
+done <"$work/m7-container.yaml" >"$work/srk-hash.yaml"
+srk_hash=$(cd "$work" && "$venv/bin/python" -I "$here/srk-hash.py" srk-hash.yaml) || die "srk-hash.py failed"
+rm -f "$work/srk-hash.yaml"
+"$venv/bin/python" -I "$here/srk-denylist.py" check --srk-hash "$srk_hash" "$work"/srk[0-3].pub >"$work/denylist.log" 2>&1 ||
+	{ cat "$work/denylist.log" >&2; die "the SRK table holds a deny-listed public test SRK: nothing signed"; }
+if ! (cd "$work" && "$nxpimage" ahab export -c m7-container.yaml --no-fuse-scripts) >"$work/export.log" 2>&1; then
 	tail -n 3 "$work/export.log" >&2
 	die "nxpimage ahab export failed: the container was not signed through the HSM"
 fi
-rm -f "$work"/*.bcf
+# A fuse script is for a real device's fuses: the export writes none
+# (--no-fuse-scripts), and one found anyway fails the run. It is never run.
+for f in "$work"/*.bcf; do
+	[ ! -e "$f" ] || die "nxpimage ahab export left a fuse script ($(basename "$f")) despite --no-fuse-scripts: nothing handed back"
+done
 [ -s "$work/m7-container.bin" ] || die "nxpimage ahab export wrote no m7-container.bin"
 no_private_key "$work" "after export"
 if [ ! -s "$hsm/hsm.log" ] || ! grep -q '^sign sha384 [0-9a-f]\{96\}$' "$hsm/hsm.log"; then

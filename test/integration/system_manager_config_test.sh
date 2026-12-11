@@ -5,12 +5,16 @@
 # 1. `make system-manager` in a fixture copy of the repository, on a fake
 #    imx-sm whose M7 LM block, after the fake patch, is the committed
 #    allowlist system-manager/m7-grants.txt: the build passes, reproducible,
-#    with the grants check OK, and fails on a widened grant or a test grant.
+#    with the grants and power-domain map checks OK, and fails on a widened
+#    grant, a test grant, a map whose owners disagree with the grants or an
+#    image that does not carry the lock's monitor mode.
 # 2. The committed allowlist gives the M7 its SCMI agent, channels and mailbox,
 #    its core and its power domain, and no test grant.
-# 3. The row's documents hold as SPEC.md writes the row: the approval after the
-#    survey of #167, the power domains and PHYs of hsm-self-defence, and the
-#    System Manager documentation listed as missing, and IMX95RM Rev. 7 as held.
+# 3. The row's documents hold as SPEC.md writes the row: the approval that
+#    follows #167, the power domains and PHYs of hsm-self-defence, and the
+#    System Manager documentation listed as missing, IMX95RM as held,
+#    and the power-domain map's page (what switching NETC off does and does
+#    not cut).
 #
 # Offline. The integration image has neither curl nor perl: the fake imx-sm
 # needs no perl, and its toolchain is a file:// URL, so a shim stands in for
@@ -18,7 +22,7 @@
 set -uo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
-unset FAKE_NONDET FAKE_FAIL SM_OUT
+unset FAKE_NONDET FAKE_FAIL FAKE_MONITOR SM_OUT
 
 GRANTS="$ROOT/system-manager/m7-grants.txt"
 SPEC="$ROOT/docs/SPEC.md"
@@ -69,11 +73,21 @@ cfg() {
 	mkdir -p "$(dirname "$f")"
 	{
 		echo '# fake mx95frdm-pro'
+		# The define that makes "X OWNER" a grant, before any agent uses it.
+		echo 'OWNER: perm=rw, api=all'
 		echo 'LM0 name="AP"'
+		# The fault posture (fault-posture.md), every item closed: the
+		# system faults on sys_reset and the A55 watchdog faults on the AP
+		# LM's reset, before the AP-S agent so its allowlist holds none of
+		# them; the M7's faults are in the committed allowlist.
+		printf '%s\n' 'FAULT_DRAM OWNER, reaction=sys_reset' 'FAULT_MAIN_NOC OWNER, reaction=sys_reset' \
+			'FAULT_MEGA_NOC OWNER, reaction=sys_reset' 'FAULT_CENTRAL_NOC OWNER, reaction=sys_reset' \
+			'FAULT_WDOG3 OWNER, reaction=lm_reset' 'FAULT_WDOG4 OWNER, reaction=lm_reset'
 		echo 'SCMI_AGENT1 name="AP-S"'
 		echo 'SYS ALL'
-		echo 'PD_HSIO OWNER'
-		echo 'LM1 name="M7"'
+		echo 'PD_HSIO_TOP OWNER'
+		# The one S-EENV LM.
+		echo 'LM1 name="M7", safe=seenv'
 		allowlist
 		[ $# -eq 0 ] || printf '%s\n' "$@"
 	} >"$f"
@@ -83,21 +97,64 @@ cfg() {
 # them out, so the patched block is the allowlist.
 repo="$TMP_ROOT/imx-sm"
 cfg "$repo/configs/other/fakepro.cfg" 'BRD_SM_CTRL_TEST ALL' 'PD_M7 test'
+# `make all` writes an m33_image.elf too, which scripts/sm-build.sh requires:
+# an ELF32 with one .symtab (test/sm_monitor_check_test.sh, mkelf), defining
+# MONITOR_Cmd when the monitor is in.
+python3 -I - "$repo/configs/other" <<'EOF'
+import struct
+import sys
+
+def elf(out, syms):
+    strtab, ents = b"\0", [b"\0" * 16]
+    for s in syms:
+        ents.append(struct.pack("<IIIBBH", len(strtab), 0x1FFC1000, 4, 0x12, 0, 1))
+        strtab += s.encode() + b"\0"
+    symtab = b"".join(ents)
+    sym_off = 52 + len(strtab)
+    sym_off += (-sym_off) % 4
+    shoff = sym_off + len(symtab)
+    heads = [(0,) * 10, (0, 2, 0, 0, sym_off, len(symtab), 2, 1, 4, 16),
+             (0, 3, 0, 0, 52, len(strtab), 0, 0, 1, 0)]
+    body = b"\x7fELF\x01\x01\x01" + b"\0" * 9
+    body += struct.pack("<HHIIIIIHHHHHH", 2, 40, 1, 0, 0, shoff, 0, 52, 0, 0, 40, 3, 0) + strtab
+    body += b"\0" * (sym_off - len(body)) + symtab
+    body += b"".join(struct.pack("<10I", *h) for h in heads)
+    with open(out, "wb") as fh:
+        fh.write(body)
+
+elf(sys.argv[1] + "/fake-mon.elf", ["main", "MONITOR_Cmd"])
+elf(sys.argv[1] + "/fake-clean.elf", ["main", "BRD_SM_Init"])
+EOF
 # shellcheck disable=SC2016 # make's $(...), not the shell's
 printf '%s\n' 'cfg:' \
-	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h && cp configs/other/scmi.h configs/$(config)/config_scmi.h' \
+	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h && cp configs/other/scmi.h configs/$(config)/config_scmi.h && cp configs/other/config.mak configs/$(config)/config.mak' \
 	'all:' \
 	'	mkdir -p build/$(config)' \
-	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); cat configs/$(config)/config.h; } >build/$(config)/m33_image.bin' \
+	'	[ "$(V)" != 1 ] || echo "$(SM_CROSS_COMPILE)gcc -mcpu=cortex-m33 -DMONITOR_MODE=$(MON)$(if $(filter 0,$(MON)),, -DMONITOR -DTEST_MODE) -O3 -c sm/boot/sm.c -o build/$(config)/sm.o"' \
+	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); cat configs/$(config)/config.h; [ "$(MON)" = 0 ] || echo "*** SM Debug Monitor ***"; } >build/$(config)/m33_image.bin' \
+	'	{ printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
+	'	cp configs/other/fake-$(if $(filter 0,$(MON)),clean,mon).elf build/$(config)/m33_image.elf' \
+	'MON = $(or $(FAKE_MONITOR),$(M))' \
 	>"$repo/Makefile"
 # What `make cfg` generates for scripts/sm-perf-check.sh: the M7 agent's record
 # holds the one PERF_M7 line, ALL, and no other agent holds that domain.
+# shellcheck disable=SC1003 # the trailing backslashes are the header's own
 printf '%s\n' \
-	'/* SCMI AGENT0 Config (AP) */' \
+	'/* SCMI AGENT0 Config (M7) */' \
+	'#define SM_SCMI_AGNT0_CONFIG \' \
+	'    { \' \
+	'        .name = "M7", \' \
+	'        .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL, \' \
+	'    }' \
+	'/* SCMI AGENT1 Config (AP) */' \
 	'	.perfPerms[DEV_SM_PERF_A55] = SM_SCMI_PERM_ALL,' \
-	'/* SCMI AGENT1 Config (M7) */' \
-	'	.perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL,' \
 	>"$repo/configs/other/scmi.h"
+# What scripts/sm-scmi-check.sh resolves PERF_M7's number from (3).
+mkdir -p "$repo/devices/FAKE/sm" "$repo/devices/FAKE/drivers" "$repo/boards/fakeboard/sm"
+printf 'BOARD ?= fakeboard\ninclude ./devices/FAKE/sm/Makefile\n' >"$repo/configs/other/config.mak"
+printf '#define DEV_SM_PERF_M7  PERF_IDX_M7\n' >"$repo/devices/FAKE/sm/dev_sm_perf.h"
+printf '#define PERF_IDX_M7  3U\n' >"$repo/devices/FAKE/drivers/fsl_perf.h"
+printf '#define BRD_SM_NONE  0U\n' >"$repo/boards/fakeboard/sm/brd_sm_fake.h"
 g() { git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 git -C "$repo" init -q
 g add -A
@@ -118,7 +175,14 @@ fixture() {
 	# The A55 secure window sm-build.sh refuses other DDR grants in.
 	cp "$ROOT/secure-world/bsp.lock" "$d/secure-world/bsp.lock"
 	# The fake AP-S block's two lines (see cfg): the allowlist sm-build.sh checks it against.
-	printf '# fake\nSYS ALL\nPD_HSIO OWNER\n' >"$sm/ap-s-grants.txt"
+	printf '# fake\nSYS ALL\nPD_HSIO_TOP OWNER\n' >"$sm/ap-s-grants.txt"
+	# The M7's SCMI manifest: the fake table's one grant, PERF_IDX_M7 = 3.
+	printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$sm/m7-scmi.txt"
+	# The committed power-domain map, its owners moved to fit the fake cfg,
+	# which gives HSIO_TOP to AP-S, PD_M7 to the M7 and no other slice to
+	# any agent: those are the System Manager's.
+	awk '/^[0-9]/ { $8 = "SM"; if ($3 == "PD_M7") $8 = "M7"; if ($3 == "PD_HSIO_TOP") $8 = "AP-S" } { print }' \
+		"$ROOT/system-manager/power-domains.txt" >"$sm/power-domains.txt"
 	cp "$repo/configs/other/fakepro.cfg" "$TMP_ROOT/pa/configs/other/fakepro.cfg"
 	mkdir -p "$TMP_ROOT/pb/configs/other"
 	cp "$patched" "$TMP_ROOT/pb/configs/other/fakepro.cfg"
@@ -147,15 +211,34 @@ cfg "$TMP_ROOT/good.cfg"
 fixture "$TMP_ROOT/good" "$TMP_ROOT/good.cfg"
 run make -s -C "$TMP_ROOT/good" system-manager
 check "make system-manager: the patched M7 block equals the committed allowlist" 0 \
-	"grants: OK ($n lines)" "reproducible, m33_image.bin"
+	"grants: OK ($n lines)" "pd-map: OK (23 slices, owners checked against fakepro.cfg and 2 grants files)" "reproducible, m33_image.bin" \
+	"sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match m7-scmi.txt" \
+	"SUMMARY sm-fault-posture: 11 closed, 0 open, 0 unknown"
 expect "make system-manager: the image is in out/system-manager" \
 	test -s "$TMP_ROOT/good/out/system-manager/m33_image.bin"
+expect "make system-manager: the build proved the lock's monitor mode" \
+	grep -qx 'monitor_check=PASS' "$TMP_ROOT/good/out/system-manager/sm-manifest.txt"
+expect "make system-manager: the manifest names the monitor mode" \
+	grep -qx 'monitor_mode=2' "$TMP_ROOT/good/out/system-manager/sm-manifest.txt"
+expect "make system-manager: the build keeps its make V=1 log" \
+	grep -q -e ' -DMONITOR_MODE=2 .* -c sm/boot/sm.c ' "$TMP_ROOT/good/out/system-manager/build-1.log"
 
-cfg "$TMP_ROOT/wide.cfg" 'PD_HSIO OWNER'
+# A build that links the monitor under a lock at mode 0 stops the build.
+fixture "$TMP_ROOT/sm-tree" "$TMP_ROOT/good.cfg"
+lockfile="$TMP_ROOT/sm-tree/system-manager/sm.lock"
+body=$(<"$lockfile")
+printf '%s\n' "${body//sm_monitor_mode=2/sm_monitor_mode=0}" >"$lockfile"
+run env FAKE_MONITOR=1 make -s -C "$TMP_ROOT/sm-tree" system-manager
+check "make system-manager: a lock at mode 0 over a build that links the monitor stops the build" nonzero \
+	"FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" \
+	"FAIL compile-lines: monitor defines or objects compiled: -DMONITOR (mode 0 carries none)" \
+	"fails scripts/sm-monitor-check.py"
+
+cfg "$TMP_ROOT/wide.cfg" 'PD_HSIO_TOP OWNER'
 fixture "$TMP_ROOT/wide" "$TMP_ROOT/wide.cfg"
 run make -s -C "$TMP_ROOT/wide" system-manager
 check "make system-manager: a grant the allowlist lacks stops the build" nonzero \
-	"grants: UNLISTED PD_HSIO OWNER" "differ from system-manager/m7-grants.txt"
+	"grants: UNLISTED PD_HSIO_TOP OWNER" "differ from system-manager/m7-grants.txt"
 
 cfg "$TMP_ROOT/test.cfg" 'PD_M7 test'
 fixture "$TMP_ROOT/test" "$TMP_ROOT/test.cfg"
@@ -169,6 +252,15 @@ fixture "$TMP_ROOT/ns" "$TMP_ROOT/ns.cfg"
 run make -s -C "$TMP_ROOT/ns" system-manager
 check "make system-manager: a non-secure DDR grant overlapping the secure window stops the build" nonzero \
 	"window: OVERLAP" "overlaps the secure window"
+
+# A power-domain map whose M7 slice is not the M7's, against the committed
+# m7-grants.txt (which powers PD_M7 with the M7 LM), stops the build.
+fixture "$TMP_ROOT/pdm" "$TMP_ROOT/good.cfg"
+awk '$3 == "PD_M7" { $8 = "SM" } { print }' "$TMP_ROOT/pdm/system-manager/power-domains.txt" >"$TMP_ROOT/pdm.txt"
+mv "$TMP_ROOT/pdm.txt" "$TMP_ROOT/pdm/system-manager/power-domains.txt"
+run make -s -C "$TMP_ROOT/pdm" system-manager
+check "make system-manager: a power-domain map that disagrees with the grants stops the build" nonzero \
+	"pd-map: OWNER PD_M7 is SM in the map, but m7-grants.txt grants it to M7" "power-domains.txt does not hold for the patched"
 
 # --- 2. what the committed allowlist gives the Cortex-M7 ---
 
@@ -197,6 +289,86 @@ no_test_grant() {
 }
 expect "grants: no test key or test grant but the default test channel" no_test_grant
 
+# The grants the hsm-self-defence response acts through (docs/plans/379.md,
+# slice 6; owner questions Q4 and Q5): the M7 shuts the AP LM down through
+# LMM, with a system shutdown as the fallback, and holds no grant on the
+# network's power domain, which stays with the AP's non-secure agent.
+PDS="$ROOT/system-manager/power-domains.txt"
+# grants_has <grants file> <line>: that file's allowlist holds the line.
+grants_has() {
+	local a
+	a=$(GRANTS=$1 allowlist)
+	[[ $'\n'"$a"$'\n' == *$'\n'"$2"$'\n'* ]]
+}
+# no_netc_grant <grants file>: no allowlist line of that file names PD_NETC.
+no_netc_grant() {
+	local l
+	while IFS= read -r l; do
+		[[ $l == *PD_NETC* ]] && return 1
+	done < <(GRANTS=$1 allowlist)
+	return 0
+}
+# pd_owner <power-domains file> <sm_pd>: prints the domain's owner. The
+# sm_pd and owner columns are found by name in the header comment line that
+# names the columns.
+pd_owner() {
+	local l pd=-1 own=-1 i
+	local -a f
+	while IFS= read -r l; do
+		[[ $l == \#* ]] || continue
+		read -ra f <<<"${l#\#}"
+		pd=-1 own=-1
+		for i in "${!f[@]}"; do
+			[ "${f[i]}" = sm_pd ] && pd=$i
+			[ "${f[i]}" = owner ] && own=$i
+		done
+		[ "$pd" -ge 0 ] && [ "$own" -ge 0 ] && break
+	done <"$1"
+	[ "$pd" -ge 0 ] && [ "$own" -ge 0 ] || return 1
+	while IFS= read -r l; do
+		[[ $l == \#* ]] && continue
+		read -ra f <<<"$l"
+		if [ "${f[pd]:-}" = "$2" ]; then
+			printf '%s\n' "${f[own]:-}"
+			return 0
+		fi
+	done <"$1"
+	return 1
+}
+# pd_owned_by <power-domains file> <sm_pd> <owner>
+pd_owned_by() { [ "$(pd_owner "$1" "$2")" = "$3" ]; }
+expect "grants: the M7 shuts the AP LM down through LMM" grants_has "$GRANTS" 'LMM_2 ALL'
+expect "grants: the M7 may shut the system down" grants_has "$GRANTS" 'SYS ALL'
+expect "grants: the M7 holds no grant on the network's power domain" no_netc_grant "$GRANTS"
+expect "power-domains.txt: PD_NETC is the AP's non-secure agent's" pd_owned_by "$PDS" PD_NETC AP-NS
+
+# drop_line <line>: the committed allowlist without that line.
+drop_line() {
+	local l
+	while IFS= read -r l; do
+		[ "$l" = "$1" ] || printf '%s\n' "$l"
+	done <<<"$ALLOW"
+}
+# Negative: an allowlist without LMM_2 ALL fails the check.
+drop_line 'LMM_2 ALL' >"$TMP_ROOT/no-lmm.txt"
+run grants_has "$TMP_ROOT/no-lmm.txt" 'LMM_2 ALL'
+check "negative: an allowlist without LMM_2 ALL fails the check" 1
+# Negative: an allowlist without SYS ALL fails the check.
+drop_line 'SYS ALL' >"$TMP_ROOT/no-sys.txt"
+run grants_has "$TMP_ROOT/no-sys.txt" 'SYS ALL'
+check "negative: an allowlist without SYS ALL fails the check" 1
+# Negative: an allowlist with a PD_NETC line fails the check.
+printf '%s\n' "$ALLOW" 'PD_NETC start=1, stop=2' >"$TMP_ROOT/netc.txt"
+run no_netc_grant "$TMP_ROOT/netc.txt"
+check "negative: an allowlist with a PD_NETC line fails the check" 1
+# Negative: a power-domains.txt that gives PD_NETC to the M7 fails the check.
+while IFS= read -r l; do
+	[[ $l != \#* && $l == *" PD_NETC "* ]] && l=${l// AP-NS / M7 }
+	printf '%s\n' "$l"
+done <"$PDS" >"$TMP_ROOT/pds.txt"
+run pd_owned_by "$TMP_ROOT/pds.txt" PD_NETC AP-NS
+check "negative: a power-domains.txt whose PD_NETC owner is not AP-NS fails the check" 1
+
 # --- 3. the row's documents ---
 
 # holds <file> <text>: the file holds the text.
@@ -214,10 +386,10 @@ done
 
 expect "architecture.md: the System Manager stays NXP's code" holds "$ARCH" \
 	"NXP's System Manager runs on the Cortex-M33 and stays NXP's code"
-expect "architecture.md: approved after the survey of #167" holds "$ARCH" \
-	"approved after the survey of #167 (owner rulings 1243 and 1244) and follows that survey"
-expect "architecture.md: what the rulings leave open stays proposed" holds "$ARCH" \
-	"What rulings 1243 and 1244 do not decide stays proposed, pending owner approval"
+expect "architecture.md: approved, following the review of #167" holds "$ARCH" \
+	"The configuration change is approved by the owner and follows the review of #167"
+expect "architecture.md: the four deltas are the accepted configuration" holds "$ARCH" \
+	"are the accepted configuration, plan 379's recommended answer (owner decision 1873, queue item 456; Q1"
 expect "architecture.md: the M7's clocks, power and resources through SCMI" holds "$ARCH" \
 	"its clocks, power and resources through SCMI"
 expect "architecture.md: the power domains and PHYs hsm-self-defence acts on" holds "$ARCH" \
@@ -226,16 +398,19 @@ expect "architecture.md: the grants are the committed allowlist" holds "$ARCH" \
 	"[\`system-manager/m7-grants.txt\`](../../system-manager/m7-grants.txt)"
 expect "architecture.md: the System Manager documentation is missing" holds "$ARCH" \
 	"- The System Manager documentation:"
-expect "architecture.md: IMX95RM Rev. 7 is held" holds "$ARCH" "- IMX95RM is now held as Rev. 7"
+expect "architecture.md: IMX95RM is held" holds "$ARCH" "- IMX95RM: held"
+expect "architecture.md: Missing points at the power-domain map" holds "$ARCH" \
+	"are now
+  recorded in [power-domain-map.md](power-domain-map.md)"
 expect "references/README.md: IMX95RM is listed" holds "$REFS" "| IMX95RM, i.MX 95 Applications Processor Reference Manual |"
-expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation |"
+expect "references/README.md: the System Manager documentation is listed" holds "$REFS" "| System Manager documentation, built from the pinned"
 
 # Negative: the document check sees a dropped IMX95RM held entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
 body=$(<"$TMP_ROOT/arch.md")
-printf '%s\n' "${body//- IMX95RM is now held as Rev. 7/- (dropped)}" >"$TMP_ROOT/arch.md"
-run holds "$TMP_ROOT/arch.md" "- IMX95RM is now held as Rev. 7"
-check "negative: an architecture.md without the IMX95RM Rev. 7 held entry fails the check" 1
+printf '%s\n' "${body//- IMX95RM: held/- (dropped)}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "- IMX95RM: held"
+check "negative: an architecture.md without the IMX95RM held entry fails the check" 1
 
 # Negative: the document check sees a dropped System Manager documentation Missing entry.
 cp "$ARCH" "$TMP_ROOT/arch.md"
@@ -243,5 +418,32 @@ body=$(<"$TMP_ROOT/arch.md")
 printf '%s\n' "${body//- The System Manager documentation:/- (dropped):}" >"$TMP_ROOT/arch.md"
 run holds "$TMP_ROOT/arch.md" "- The System Manager documentation:"
 check "negative: an architecture.md without the System Manager documentation under Missing fails the check" 1
+
+# The power-domain map's page: what switching NETC off cuts and what it does
+# not, with cites, and no decision on owner question 1.
+PDMAP="$ROOT/docs/system-manager-config/power-domain-map.md"
+for s in "**18 NETC**, \`PD_NETC\`, off." \
+	"## Powering NETC off: what it cuts and what it does not" \
+	"The Ethernet SerDes PHY's supply. The SerDes PHY runs from its own VDD_ETH rail (IMX95RM), so switching the
+    slice off does not remove that supply." \
+	"Its individual reset, IRST_0, belongs to the NETC slice (IMX95RM)" \
+	"is an open owner question
+and is not decided here"; do
+	expect "power-domain-map.md says: ${s:0:60}" holds "$PDMAP" "$s"
+done
+# Negative: a page that drops the VDD_ETH fact fails the check.
+body=$(<"$PDMAP")
+printf '%s\n' "${body//VDD_ETH rail/rail}" >"$TMP_ROOT/pdmap.md"
+run holds "$TMP_ROOT/pdmap.md" "runs from its own VDD_ETH rail"
+check "negative: a power-domain-map.md without the VDD_ETH fact fails the check" 1
+
+# The hsm-self-defence shutdown path, the owner's answer to Q4 and Q5.
+SHUTDOWN="The \`hsm-self-defence\` shutdown path is the owner's answer to Q4 and Q5"
+expect "architecture.md: the hsm-self-defence shutdown path is the owner's answer" holds "$ARCH" "$SHUTDOWN"
+# Negative: an architecture.md without the shutdown path fails the check.
+body=$(<"$ARCH")
+printf '%s\n' "${body//"$SHUTDOWN"/(dropped)}" >"$TMP_ROOT/arch.md"
+run holds "$TMP_ROOT/arch.md" "$SHUTDOWN"
+check "negative: an architecture.md without the hsm-self-defence shutdown path fails the check" 1
 
 finish

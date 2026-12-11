@@ -7,8 +7,11 @@ expected value kept in a file. It touches no board, no fuse and no life-cycle st
 
 **Programming the SRK hash into a device is the owner's decision alone. It is not scripted here and this file gives
 no command for it.** The same holds for the life-cycle close
-([architecture.md](architecture.md#life-cycle-close)). The check prints no fuse word layout; where the hash goes on
-the i.MX 95 is the fuse map's question ([fuse-map-survey.md](fuse-map-survey.md)).
+([architecture.md](architecture.md#life-cycle-close)). The write needs the owner's recorded approval. On a development
+board it is accepted (owner decision 1873, queue item 456: every recommendation of the board-row plans accepted as
+written; plan 381, question 3): no. At the station only, after B1, plan 381's read-only read of the silicon revision,
+gives the revision and with it the hash width. The check prints no fuse word layout; where the hash goes on
+the i.MX 95 is the fuse map's question.
 
 ## Use
 
@@ -42,7 +45,10 @@ scripts/ahab/srk-hash-check.sh <expected-hash-file> <srk0> <srk1> <srk2> <srk3>
 
 With the SPSDK pinned in [scripts/ahab/requirements.txt](../../scripts/ahab/requirements.txt) (venv from
 `scripts/ahab/spsdk-venv.sh`, outside the clone). `scripts/ahab/srk-hash.py` loads an AHAB configuration for the
-`mimx9596` B0 OEM SRK set with the given files as the `srk_array` and prints the hash SPSDK derives from the table.
+`mimx9596` B0 OEM SRK set with the given files as the `srk_array` and prints the hash SPSDK derives from the table. It hashes only containers with `srk_set: oem`, never
+a vendor (`nxp`) container wherever it stands, and fails closed when there is no OEM container or the OEM containers
+carry different tables. `--srk-set nxp` selects the vendor-set containers instead, with the same fail-closed rules;
+`scripts/ahab/boot-image.sh` takes both of its SRK table hashes this way, never by container position.
 Nothing is signed or exported. SPSDK needs a signer to load a configuration; the script generates a throwaway key in
 its own work directory (outside the clone, deleted on exit) and never uses it to sign. The check of the signing
 side is in [boot-container/signing-pipeline.md](../boot-container/signing-pipeline.md).
@@ -60,12 +66,11 @@ Each is the owner's to change.
 - **PEM only.** Other encodings are refused rather than guessed.
 - **Hash format.** The value SPSDK writes for the OEM SRK table (128 hex digits, SRK set `oem`, SRK table 0).
   Whether the device compares this digest or a truncation of it is the fuse map's question and is not confirmed
-  here ([fuse-map-survey.md](fuse-map-survey.md)).
+  here.
 - **Expected-value custody.** The expected-hash file is supplied by the caller; this repository holds none for any
   device.
 
 ## Open
 
-- Who writes the expected-hash file and from which ceremony record
-  ([key-ceremony-survey.md](key-ceremony-survey.md)): the owner's.
+- Who writes the expected-hash file and from which ceremony record: the owner's.
 - Whether the SRK set may have fewer than four keys on a real device: not given by the cited sources.

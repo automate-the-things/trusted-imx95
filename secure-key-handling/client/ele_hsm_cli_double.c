@@ -7,11 +7,22 @@
  * delete never succeeds through it; this double answers every update as
  * committed with both flags acknowledged, so the command line's success path,
  * and the checks of its stdout writes, can be run. No library, no nonce kept. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "ele_client.h"
 #include "ele_hsm_backend.h"
 #include "ele_secure.h"
+
+/* The split the device would report, as the shipped backend's fake does:
+ * ELE_FAKE_SPLIT unset or 0 configured, anything else not. The operator's
+ * --split-confirmed (ctx->operator_split_asserted) never sets it. */
+static bool device_split(void)
+{
+	const char *e = getenv("ELE_FAKE_SPLIT");
+
+	return !e || strcmp(e, "0") == 0;
+}
 
 static void ack_all(uint32_t flags, bool split, struct ele_ack *ack)
 {
@@ -25,7 +36,8 @@ static int dbl_generate(void *ctx, uint32_t flags, uint32_t *key_id, struct ele_
 {
 	struct ele_hsm_ctx *x = ctx;
 
-	ack_all(flags, x->counter_split_confirmed, ack);
+	(void)x;
+	ack_all(flags, device_split(), ack);
 	*key_id = 7;
 	return 0;
 }
@@ -46,14 +58,46 @@ static int dbl_del(void *ctx, uint32_t flags, uint32_t key_id, struct ele_ack *a
 	struct ele_hsm_ctx *x = ctx;
 
 	(void)key_id;
-	ack_all(flags, x->counter_split_confirmed, ack);
+	(void)x;
+	ack_all(flags, device_split(), ack);
 	/* A delete sends the strict flag only; ele_delete_key still needs the
 	 * counter acknowledgement, which only a library exposing it could give. */
 	ack->counter_acked = true;
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del };
+/* Data storage: one object in this process's memory. A put succeeds; a get
+ * returns what this process put under the same id, else fails. */
+static struct {
+	uint32_t id;
+	size_t len;
+	uint8_t data[ELE_DATA_MAX];
+} dbl_data;
+
+static int dbl_data_store(void *ctx, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
+			  struct ele_ack *ack)
+{
+	(void)ctx;
+	if (!data || len == 0 || len > ELE_DATA_MAX)
+		return -1;
+	ack_all(flags, device_split(), ack);
+	memcpy(dbl_data.data, data, len);
+	dbl_data.len = len;
+	dbl_data.id = data_id;
+	return 0;
+}
+
+static int dbl_data_retrieve(void *ctx, uint32_t data_id, uint8_t *out, size_t *out_len)
+{
+	(void)ctx;
+	if (dbl_data.len == 0 || data_id != dbl_data.id || *out_len < dbl_data.len)
+		return -1;
+	memcpy(out, dbl_data.data, dbl_data.len);
+	*out_len = dbl_data.len;
+	return 0;
+}
+
+const struct ele_ops ele_hsm_ops = { dbl_generate, dbl_sign, dbl_del, dbl_data_store, dbl_data_retrieve };
 
 int ele_hsm_open(struct ele_hsm_ctx *c, uint32_t key_store_id, uint32_t *nonce)
 {
@@ -69,4 +113,33 @@ int ele_hsm_open(struct ele_hsm_ctx *c, uint32_t key_store_id, uint32_t *nonce)
 void ele_hsm_close(struct ele_hsm_ctx *ctx)
 {
 	memset(ctx, 0, sizeof(*ctx));
+}
+
+/* Attestation: the same known bytes as the backend's fake (information byte
+ * i is (5*i + 2) & 0xff over 272 bytes, ending in the challenge; signature
+ * byte i is (7*i + 3) & 0xff); ELE_FAKE_ATTEST=1 fails it. */
+int ele_hsm_attest(const uint8_t *challenge, size_t challenge_len, struct ele_attest_resp *out)
+{
+	const char *e = getenv("ELE_FAKE_ATTEST");
+	uint16_t i;
+
+	if (!out)
+		return -1;
+	memset(out, 0, sizeof(*out));
+	if (!challenge || (challenge_len != ELE_ATTEST_CHALLENGE_V1 && challenge_len != ELE_ATTEST_CHALLENGE_V2) ||
+	    (e && !strcmp(e, "1")))
+		return -1;
+	out->info_len = 272;
+	for (i = 0; i < out->info_len; i++)
+		out->info[i] = (uint8_t)(5 * i + 2);
+	memcpy(out->info + out->info_len - challenge_len, challenge, challenge_len);
+	out->sig_len = ELE_ATTEST_SIG_LEN;
+	for (i = 0; i < ELE_ATTEST_SIG_LEN; i++)
+		out->sig[i] = (uint8_t)(7 * i + 3);
+	/* ELE_FAKE_ATTEST=bind: the signature ends with the challenge too, so
+	 * a test can tell whether an information file and a signature file
+	 * come from one response. */
+	if (e && !strcmp(e, "bind"))
+		memcpy(out->sig + out->sig_len - challenge_len, challenge, challenge_len);
+	return 0;
 }

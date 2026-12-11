@@ -83,7 +83,23 @@ def main():
     review = job(src, "review")
     lib = dedent(once(r"cat > \"\$WORK/lib\.sh\" <<'LIB'\n(.*?)\n          LIB\n", review, "lib.sh"))
     fok = once(r"\n(findings_ok\(\) \{\n.*?\n\})\n", lib, "findings_ok")
-    codex = step(review, "Review the head with codex as uid 1000")
+    # The review's preparation (its prompt among it) runs in its own step
+    # before the vendor fetch (#373); the codex step is the rest.
+    codex = step(review, "Prepare the review as uid 1000") + "\n" + step(review, "Review the head with codex as uid 1000")
+    # The continuation block reads lib.sh's LOCK_SLACK_S (set -u): the
+    # harness takes its value from lib.sh, not a copy.
+    slack = int(once(r"\nLOCK_SLACK_S=(\d+)\n", "\n" + lib + "\n", "LOCK_SLACK_S in lib.sh"))
+    # ... and its FINAL_S, the finalization's reserve, as lib.sh computes it
+    # on GitHub (440 where lib.sh names none).
+    final_s = 440
+    if re.search(r"\nFINAL_S=", lib):
+        budget = once(r"\n(JOB_BUDGET=.*?\nREVIEW_NEED=[^\n]*)\n", "\n" + lib + "\n", "lib.sh's budget block")
+        res = subprocess.run(["bash", "-c", 'set -euo pipefail; eval "$1"; echo "$FINAL_S"', "_", budget],
+                             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "FORGE": "github"},
+                             capture_output=True, text=True)
+        if res.returncode != 0 or not res.stdout.strip().isdigit():
+            fatal(f"FINAL_S in lib.sh did not evaluate: {res.stderr.strip()}")
+        final_s = int(res.stdout.strip())
     post = step(review, "Post the verdict")
     cont = dedent(once(r"\n(          unread=\$\(jq -r '\(\.unread // \[\]\)\[\]'.*?printf '%s' \"\$unread\" > \"\$WORK/unread\"\n)",
                        codex, "the continuation block"))
@@ -122,9 +138,14 @@ def main():
             for f in ("calls", "unread", "prompt2.md"):
                 (work / f).unlink(missing_ok=True)
             (work / "prompt.md").write_text("PROMPT\n")
-            (work / "job-start").write_text(str(int(__import__("time").time()) - 4500 + left + 470))
+            # `left` s remain beyond codex_pass's kill grace (30 s) and the
+            # finalization's reserve; the job is 4030 s old at left=0.
+            job_budget = 4060 + final_s
+            (work / "job-start").write_text(str(int(__import__("time").time()) - job_budget + left + 30 + final_s))
             harness = f"""set -euo pipefail
-WORK=$1; JOB_BUDGET=4500; limit={limit}; mark=m4rk
+WORK=$1; JOB_BUDGET={job_budget}; limit={limit}; mark=m4rk
+LOCK_SLACK_S={slack}
+FINAL_S={final_s}
 files=$'{files.replace(chr(10), "\\n")}'
 die() {{ echo "DIE: $*"; exit 7; }}
 codex_pass() {{ echo "$1 $2 $3" >> "$WORK/calls"; cp "$WORK/second.json" "$3"; }}

@@ -1,7 +1,7 @@
 # xkmsd on the FRDM-IMX95-PRO (docs/SPEC.md, `platform-image`). Based on
 # go-xkms's own configs/xkmsd.service at the pinned tag; the user is the
-# image's xkmsd system user, and the sandbox adds the directives of
-# docs/platform-image/hardening-survey.md section 8 that do not need a device
+# image's xkmsd system user, and the sandbox adds the systemd hardening
+# directives (docs/platform-image/xkmsd.md) that do not need a device
 # node or address family xkmsd's use on the board has not confirmed.
 [Unit]
 Description=xkmsd, the go-xkms key management daemon

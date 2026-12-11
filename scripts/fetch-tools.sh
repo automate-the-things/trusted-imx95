@@ -32,6 +32,4 @@ fetch() {
 }
 
 fetch SHELLCHECK "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-fetch ACTIONLINT actionlint
-fetch GITLEAKS gitleaks
 fetch TRIVY trivy

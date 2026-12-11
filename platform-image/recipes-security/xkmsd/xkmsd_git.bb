@@ -47,6 +47,11 @@ SRC_URI[go.sha256sum] = "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac7
 
 S = "${UNPACKDIR}/go-xkms"
 
+# go-xkms's Makefile has a clean target that calls go, which is not on the
+# PATH at do_configure (do_compile sets up its own toolchain). base_do_configure
+# runs `make clean` on a rebuild unless the recipe says the target is broken.
+CLEANBROKEN = "1"
+
 # The board's Cortex-A55 side is aarch64 Linux.
 COMPATIBLE_HOST = "aarch64.*-linux"
 
@@ -61,7 +66,7 @@ USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system xkmsd"
 USERADD_PARAM:${PN} = "--system --gid xkmsd --home-dir /var/lib/xkms --no-create-home --shell /sbin/nologin xkmsd"
 
-# The unit is installed but DISABLED (Tenant ruling, 2026-11-29): on the
+# The unit is installed but DISABLED (fail-safe): on the
 # production configuration the daemon refuses to start until an enclave
 # backend exists, so an enabled unit would only restart and fail at boot. The
 # image-build row enables it, with this one line, once that backend exists;

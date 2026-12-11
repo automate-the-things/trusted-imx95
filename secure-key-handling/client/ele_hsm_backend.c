@@ -6,6 +6,8 @@
  * at the pinned commit; ele_hsm_consts_check.c asserts their values.
  */
 #include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -116,16 +118,18 @@ static bool fill_ack(hsm_err_t err, uint32_t sent, bool split, struct ele_ack *a
  * session, open the key store with the nonce, do the operation, close
  * everything, write this fixed-size result to the parent, _exit. The parent
  * holds no session or key-store handle and calls the vendor library never. */
-enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL };
+enum op_kind { OP_GEN = 1, OP_SIGN, OP_DEL, OP_ATTEST, OP_DATA_PUT, OP_DATA_GET };
 
 struct op_req {
 	enum op_kind kind;
 	uint32_t store_id;
 	uint32_t flags;
 	uint32_t key_id;
-	const uint8_t *msg;
+	uint32_t data_id;	/* data storage */
+	const uint8_t *msg;	/* sign: the message; put: the data (by pointer) */
 	size_t msg_len;
-	bool split;
+	uint8_t challenge[ELE_ATTEST_CHALLENGE_V2];	/* attest */
+	uint16_t challenge_len;
 };
 
 struct op_res {
@@ -134,7 +138,15 @@ struct op_res {
 	uint32_t sig_len;	/* sign: the length the library reported */
 	uint8_t strict_acked, counter_warning, counter_acked, split_configured;
 	uint8_t sig[ELE_SIG_LEN];
+	uint16_t att_info_len, att_sig_len;	/* attest */
+	uint8_t att_info[ELE_ATTEST_INFO_MAX];
+	uint8_t att_sig[ELE_ATTEST_SIG_LEN];
+	uint32_t data_len;	/* get: the length the library reported */
+	uint8_t data[ELE_DATA_MAX];
 };
+
+/* The result frame goes through one pipe: keep it within PIPE_BUF. */
+_Static_assert(sizeof(struct op_res) <= PIPE_BUF, "struct op_res exceeds PIPE_BUF");
 
 static int run_op(struct ele_hsm_ctx *c, const struct op_req *rq, struct op_res *out);
 
@@ -163,15 +175,12 @@ static int hsm_generate(void *p, uint32_t flags, uint32_t *key_id, struct ele_ac
 
 	if (!c->open)
 		return -1;
-	/* The split cannot be read through the API. Generating while it is
-	 * unconfirmed would update the store (and may spend a finite counter
-	 * step) and then be refused, leaving an untracked key: refuse first. */
-	if (!c->counter_split_confirmed)
-		return -1;
+	/* The counter split is not taken from the caller: the operation's child
+	 * reads it from the device (read_split) before the key store opens, and
+	 * refuses the generate there when it is not configured. */
 	memset(&rq, 0, sizeof(rq));
 	rq.kind = OP_GEN;
 	rq.flags = flags;
-	rq.split = c->counter_split_confirmed;
 	rc = run_op(c, &rq, &r);
 	if (rc != 0)
 		return rc == ELE_OP_UNKNOWN ? ELE_OP_UNKNOWN : -1;
@@ -227,7 +236,6 @@ static int hsm_del(void *p, uint32_t flags, uint32_t key_id, struct ele_ack *ack
 	rq.kind = OP_DEL;
 	rq.flags = flags;
 	rq.key_id = key_id;
-	rq.split = c->counter_split_confirmed;
 	rc = run_op(c, &rq, &r);
 	if (rc != 0)
 		return rc == ELE_OP_UNKNOWN ? ELE_OP_UNKNOWN : -1;
@@ -235,7 +243,65 @@ static int hsm_del(void *p, uint32_t flags, uint32_t key_id, struct ele_ack *ack
 	return 0;
 }
 
-const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del };
+/* Data storage (RM00284 Rev. 4.5 §3.8): data, never a key. The store call
+ * has no strict or counter flag, so flags is not used and no counter is
+ * ever acknowledged: the client reports a put as not rollback-protected. */
+static int hsm_data_store(void *p, uint32_t flags, uint32_t data_id, const uint8_t *data, size_t len,
+			  struct ele_ack *ack)
+{
+	struct ele_hsm_ctx *c = p;
+	struct op_req rq;
+	struct op_res r;
+	int rc;
+
+	(void)flags;
+	if (!c->open || !data || len == 0 || len > ELE_DATA_MAX)
+		return -1;
+	memset(&rq, 0, sizeof(rq));
+	rq.kind = OP_DATA_PUT;
+	rq.data_id = data_id;
+	rq.msg = data;
+	rq.msg_len = len;
+	rc = run_op(c, &rq, &r);
+	if (rc != 0)
+		return rc == ELE_OP_UNKNOWN ? ELE_OP_UNKNOWN : -1;
+	ack_from_res(&r, ack);
+	ele_secure_zero(&r, sizeof(r));
+	return 0;
+}
+
+static int hsm_data_retrieve(void *p, uint32_t data_id, uint8_t *out, size_t *out_len)
+{
+	struct ele_hsm_ctx *c = p;
+	struct op_req rq;
+	struct op_res r;
+	int rc;
+
+	if (!out || !out_len)
+		return -1;
+	if (!c->open || *out_len == 0) {
+		ele_secure_zero(out, *out_len);
+		*out_len = 0;
+		return -1;
+	}
+	memset(&rq, 0, sizeof(rq));
+	rq.kind = OP_DATA_GET;
+	rq.data_id = data_id;
+	rc = run_op(c, &rq, &r);
+	/* The child checks the reported length; the parent checks it again. */
+	if (rc != 0 || r.data_len == 0 || r.data_len > ELE_DATA_MAX || r.data_len > *out_len) {
+		ele_secure_zero(&r, sizeof(r));
+		ele_secure_zero(out, *out_len);
+		*out_len = 0;
+		return -1;
+	}
+	memcpy(out, r.data, r.data_len);
+	*out_len = r.data_len;
+	ele_secure_zero(&r, sizeof(r));
+	return 0;
+}
+
+const struct ele_ops ele_hsm_ops = { hsm_generate, hsm_sign, hsm_del, hsm_data_store, hsm_data_retrieve };
 
 /* The service step of the child: open the service, run the one operation,
  * close the service. res->status stays -1 unless the answer is valid. */
@@ -262,12 +328,73 @@ static void mark_started(int wfd)
 	child_started = true;
 }
 
-static void op_service(const struct op_req *rq, hsm_hdl_t store, struct op_res *res, int wfd)
+/* The counter split, read from the device. The pinned library's
+ * hsm_dev_mono_counter with a nil configuration (every fuse-word count 0) is a
+ * read of the partition already written in OTP; it fails when none exists
+ * (include/hsm/internal/hsm_dev_mono_counter.h at the commit in
+ * secure-key-handling/ele-lib.lock; client.md). Configured means the read
+ * succeeded with no warning rating and gave the ELE HSM at least one fuse
+ * word; anything else is not configured (fail closed). That includes a
+ * failed read, and a success-tagged reply whose rating the library stores in
+ * the warning field while still returning HSM_NO_ERROR with the counts
+ * copied. The arguments are zeroed and never set: a nonzero count would
+ * write the fuses. */
+static bool read_split(hsm_hdl_t sess)
+{
+	op_dev_mono_counter_args_t a;
+
+	memset(&a, 0, sizeof(a));
+	if (hsm_dev_mono_counter(sess, &a) != HSM_NO_ERROR)
+		return false;
+	return a.warning == 0 && a.ele_hsm_fuse_word != 0;
+}
+
+/* Data storage in the child, on the open key store. A put is an update: the
+ * started marker goes out just before the store call. A get is a read: its
+ * reported length must be 1..ELE_DATA_MAX, else nothing is returned. */
+static void op_data(const struct op_req *rq, hsm_hdl_t store, struct op_res *res, int wfd)
+{
+	open_svc_data_storage_args_t ds;
+	op_data_storage_args_t a;
+	hsm_hdl_t svc = 0;
+
+	memset(&ds, 0, sizeof(ds));
+	if (hsm_open_data_storage_service(store, &ds, &svc) != HSM_NO_ERROR)
+		return;
+	memset(&a, 0, sizeof(a));
+	a.data_id = rq->data_id;
+	if (rq->kind == OP_DATA_PUT) {
+		a.data = (uint8_t *)rq->msg;
+		a.data_size = (uint32_t)rq->msg_len;
+		a.flags = HSM_OP_DATA_STORAGE_FLAGS_STORE;
+		mark_started(wfd);
+		if (hsm_data_storage(svc, &a) == HSM_NO_ERROR)
+			res->status = 0;
+	} else {
+		a.data = res->data;
+		a.data_size = ELE_DATA_MAX;
+		a.flags = HSM_OP_DATA_STORAGE_FLAGS_RETRIEVE;
+		if (hsm_data_storage(svc, &a) == HSM_NO_ERROR && a.exp_output_size > 0 &&
+		    a.exp_output_size <= ELE_DATA_MAX) {
+			res->data_len = a.exp_output_size;
+			res->status = 0;
+		} else {
+			ele_secure_zero(res->data, sizeof(res->data));
+		}
+	}
+	(void)hsm_close_data_storage_service(svc);
+}
+
+static void op_service(const struct op_req *rq, hsm_hdl_t store, bool split, struct op_res *res, int wfd)
 {
 	hsm_hdl_t svc = 0;
 	struct ele_ack ack;
 
 	memset(&ack, 0, sizeof(ack));
+	if (rq->kind == OP_DATA_PUT || rq->kind == OP_DATA_GET) {
+		op_data(rq, store, res, wfd);
+		return;
+	}
 	if (rq->kind == OP_SIGN) {
 		open_svc_sign_gen_args_t sg;
 		op_generate_sign_args_t a;
@@ -320,7 +447,7 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, struct op_res *
 			err = hsm_generate_key(svc, &a);
 			/* A success reply that leaves the identifier at the zero
 			 * sentinel names no key: status stays -1 (unknown outcome). */
-			if (err == HSM_NO_ERROR && id != 0 && fill_ack(err, rq->flags, rq->split, &ack)) {
+			if (err == HSM_NO_ERROR && id != 0 && fill_ack(err, rq->flags, split, &ack)) {
 				res_ack(res, &ack);
 				res->key_id = id;
 				res->status = 0;
@@ -335,13 +462,49 @@ static void op_service(const struct op_req *rq, hsm_hdl_t store, struct op_res *
 				a.flags = HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION;
 			mark_started(wfd);
 			err = hsm_delete_key(svc, &a);
-			if (fill_ack(err, rq->flags & ELE_REQ_STRICT_OPERATION, rq->split, &ack)) {
+			if (fill_ack(err, rq->flags & ELE_REQ_STRICT_OPERATION, split, &ack)) {
 				res_ack(res, &ack);
 				res->status = 0;
 			}
 		}
 		(void)hsm_close_key_management_service(svc);
 	}
+}
+
+/* The attestation call, in the operation's child, on an open session. The
+ * library allocates every output buffer of a successful call; they are copied
+ * (the information buffer and the signature only) and freed here. After an
+ * error the library may have freed some of them already without clearing the
+ * pointers, so nothing is freed: the child exits right after. */
+static void op_attest(hsm_hdl_t sess, const struct op_req *rq, struct op_res *res)
+{
+	op_dev_attest_args_t a;
+	uint8_t ch[ELE_ATTEST_CHALLENGE_V2];
+
+	if (rq->challenge_len != ELE_ATTEST_CHALLENGE_V1 && rq->challenge_len != ELE_ATTEST_CHALLENGE_V2)
+		return;
+	memset(&a, 0, sizeof(a));
+	memcpy(ch, rq->challenge, rq->challenge_len);
+	a.nounce = ch;
+	a.nounce_sz = rq->challenge_len;
+	if (hsm_dev_attest(sess, &a) != HSM_NO_ERROR)
+		return;
+	if (a.info_buf && a.signature && a.info_buf_sz > 0 && a.info_buf_sz <= ELE_ATTEST_INFO_MAX &&
+	    a.sign_sz == ELE_ATTEST_SIG_LEN) {
+		memcpy(res->att_info, a.info_buf, a.info_buf_sz);
+		memcpy(res->att_sig, a.signature, ELE_ATTEST_SIG_LEN);
+		res->att_info_len = a.info_buf_sz;
+		res->att_sig_len = ELE_ATTEST_SIG_LEN;
+		res->status = 0;
+	}
+	free(a.uid);
+	free(a.sha_rom_patch);
+	free(a.sha_fw);
+	free(a.rsp_nounce);
+	free(a.info_buf);
+	free(a.signature);
+	free(a.oem_srkh);
+	free(a.oem_pqc_srkh);
 }
 
 /* The whole operation, in the child: session, key store, service, operation,
@@ -359,6 +522,7 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 	const unsigned char *p = (const unsigned char *)&res;
 	hsm_hdl_t sess = 0, store = 0;
 	hsm_err_t err;
+	bool split = false;
 	uint32_t nonce = 0;
 	unsigned char *np = (unsigned char *)&nonce;
 	size_t nleft = sizeof(nonce);
@@ -400,6 +564,29 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 		scrub_stack();
 		goto out;
 	}
+	/* An attestation needs the session only: the key-store nonce it was sent
+	 * (zero, see ele_hsm_attest) is dropped and no store is opened. */
+	if (rq->kind == OP_ATTEST) {
+		ele_secure_zero(&nonce, sizeof(nonce));
+		scrub_stack();
+		op_attest(sess, rq, &res);
+		(void)hsm_close_session(sess);
+		goto out;
+	}
+	/* An update needs the counter split from the device, read before the
+	 * key store opens. A generate on a split that is not configured, or
+	 * that could not be read, would update the store without rollback
+	 * protection and then be refused, leaving an untracked key: it is
+	 * refused here, before any update (status -1, not started). A delete
+	 * runs and reports what was read. */
+	if (rq->kind == OP_GEN || rq->kind == OP_DEL)
+		split = read_split(sess);
+	if (rq->kind == OP_GEN && !split) {
+		ele_secure_zero(&nonce, sizeof(nonce));
+		scrub_stack();
+		(void)hsm_close_session(sess);
+		goto out;
+	}
 	memset(&ks, 0, sizeof(ks));
 	ks.key_store_identifier = rq->store_id;
 	ks.authentication_nonce = nonce;
@@ -416,7 +603,7 @@ __attribute__((noreturn)) static void op_child(int wfd, int rfd, const struct op
 #endif
 	scrub_stack();
 	if (err == HSM_NO_ERROR) {
-		op_service(rq, store, &res, wfd);
+		op_service(rq, store, split, &res, wfd);
 		(void)hsm_close_key_store_service(store);
 	}
 	(void)hsm_close_session(sess);
@@ -619,4 +806,40 @@ void ele_hsm_close(struct ele_hsm_ctx *c)
 	if (c->nonce)
 		ele_secure_zero(c->nonce, sizeof(*c->nonce));
 	memset(c, 0, sizeof(*c));
+}
+
+int ele_hsm_attest(const uint8_t *challenge, size_t challenge_len, struct ele_attest_resp *out)
+{
+	struct ele_hsm_ctx c;
+	struct op_req rq;
+	struct op_res r;
+	uint32_t none = 0;	/* no credential: the child drops it unused */
+	int rc;
+
+	if (!out)
+		return -1;
+	memset(out, 0, sizeof(*out));
+	if (!challenge || (challenge_len != ELE_ATTEST_CHALLENGE_V1 && challenge_len != ELE_ATTEST_CHALLENGE_V2))
+		return -1;
+	memset(&c, 0, sizeof(c));
+	c.nonce = &none;
+	c.open = true;
+	memset(&rq, 0, sizeof(rq));
+	rq.kind = OP_ATTEST;
+	memcpy(rq.challenge, challenge, challenge_len);
+	rq.challenge_len = (uint16_t)challenge_len;
+	memset(&r, 0, sizeof(r));
+	rc = run_op(&c, &rq, &r);
+	/* The parent checks the child's lengths again before it copies. */
+	if (rc != 0 || r.att_info_len == 0 || r.att_info_len > ELE_ATTEST_INFO_MAX ||
+	    r.att_sig_len != ELE_ATTEST_SIG_LEN) {
+		ele_secure_zero(&r, sizeof(r));
+		return -1;
+	}
+	memcpy(out->info, r.att_info, r.att_info_len);
+	memcpy(out->sig, r.att_sig, ELE_ATTEST_SIG_LEN);
+	out->info_len = r.att_info_len;
+	out->sig_len = ELE_ATTEST_SIG_LEN;
+	ele_secure_zero(&r, sizeof(r));
+	return 0;
 }

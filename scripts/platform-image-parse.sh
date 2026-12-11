@@ -37,16 +37,11 @@ done
 phys=$(cd "$anc" && pwd -P)$rest
 case "$phys/" in "$root"/*) die "$dir is inside this clone; use a directory outside it" ;; esac
 
-# Remove bitbake's generated ignored file only when git reports exactly that path as ignored and untracked; anything else fails closed.
-bb=$phys/sources/bitbake
-pysh=lib/bb/pysh/pyshtables.py
-if [ -e "$bb/$pysh" ] || [ -L "$bb/$pysh" ]; then
-	top=$(git -C "$bb" rev-parse --show-toplevel 2>/dev/null || true)
-	st=$(git -C "$bb" status --porcelain --ignored --untracked-files=all -- "$pysh" 2>/dev/null || true)
-	{ [ "$top" = "$bb" ] && [ "$st" = "!! $pysh" ]; } ||
-		die "$bb/$pysh is not an ignored, untracked generated file of the bitbake checkout; not removing it: remove it yourself or the directory $phys"
-	rm -f "$bb/$pysh"
-fi
+# Remove the files bitbake generates into the layer checkouts (the next fetch
+# refuses a layer with ignored files); anything else fails closed.
+. "$root/scripts/platform-image-layers.sh"
+pyshtables_clean ": remove it yourself or the directory $phys"
+pycache_clean "$root/platform-image/manifest.lock" ": remove it yourself or the directory $phys"
 "${PLATFORM_IMAGE_FETCH:-$root/scripts/platform-image-fetch.sh}" "$root/platform-image/manifest.lock" "$dir"
 dir=$(cd "$dir" && pwd -P)
 build=$dir/build
@@ -73,7 +68,10 @@ printf '%s\n' "$want_bbl" >"$conf/bblayers.conf"
 cpus=$(nproc 2>/dev/null || echo 6)
 [ "$cpus" -le 16 ] || cpus=16
 export BB_NUMBER_THREADS=${BB_NUMBER_THREADS:-$cpus} PARALLEL_MAKE=${PARALLEL_MAKE:--j $cpus}
-export BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} BB_NUMBER_THREADS PARALLEL_MAKE"
+# TRUSTED_IMX95_FTPM_NV: the fTPM NV backend selection (reefs, the default, or rpmb,
+# production; docs/ftpm/build.md) reaches bitbake from the environment, as it does
+# for scripts/platform-image-build.sh and scripts/secure-world-build.sh.
+export BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:-} BB_NUMBER_THREADS PARALLEL_MAKE TRUSTED_IMX95_FTPM_NV"
 
 # oe-init-build-env reads unset variables and may return nonzero: source it
 # with -u off, then restore -u. It takes the build dir and the bitbake dir.
@@ -100,7 +98,48 @@ export effective_who=platform-image-parse
 effective_machine=
 # shellcheck disable=SC1091
 . "$root/scripts/platform-image-effective.sh"
+# The fTPM NV backend the recipes parse with (the optee-ftpm datastore, which holds
+# the recipe default too), against the selection scripts/secure-world-build.sh
+# resolves from the environment, the templates and this build's conf/*.conf.
+effective_nv=$(bbval "$(bitbake -e optee-ftpm)" TRUSTED_IMX95_FTPM_NV)
+case $effective_nv in
+reefs | rpmb) ;;
+*) die "bitbake -e optee-ftpm: TRUSTED_IMX95_FTPM_NV is '$effective_nv', not reefs or rpmb" ;;
+esac
+ftpm_nv_who=platform-image-parse
+# shellcheck source=scripts/ftpm-nv-select.sh
+. "$root/scripts/ftpm-nv-select.sh"
+ftpm_nv_select "$root" "$conf" || exit 1
+if [ "$effective_nv" != "$ftpm_nv" ]; then
+	die "the fTPM NV backends disagree: TRUSTED_IMX95_FTPM_NV is '$ftpm_nv' in $ftpm_nv_src (what make secure-world builds tee.bin with) but bitbake uses '$effective_nv'; make them equal"
+fi
+echo "platform-image-parse: fTPM NV backend $effective_nv (TRUSTED_IMX95_FTPM_NV, $ftpm_nv_src)"
+# The fTPM endorsement key the image creates on first boot: its persistent handle
+# and algorithm are defaults (??=) of
+# platform-image/recipes-security/ftpm/trusted-imx95-ftpm-ek_1.0.bb, so a conf file
+# or the environment could change them unseen. The values bitbake uses must be the
+# documented pair (docs/ftpm/README.md, "EK lifecycle"); an empty one fails too.
+ek_env=$(bitbake -e trusted-imx95-ftpm-ek) ||
+	die "bitbake -e trusted-imx95-ftpm-ek failed (an empty TRUSTED_IMX95_FTPM_EK_HANDLE or TRUSTED_IMX95_FTPM_EK_ALG makes the recipe skip itself)"
+must_equal trusted-imx95-ftpm-ek TRUSTED_IMX95_FTPM_EK_HANDLE "$(bbval "$ek_env" TRUSTED_IMX95_FTPM_EK_HANDLE)" 0x81010001 "the documented EK handle is"
+must_equal trusted-imx95-ftpm-ek TRUSTED_IMX95_FTPM_EK_ALG "$(bbval "$ek_env" TRUSTED_IMX95_FTPM_EK_ALG)" rsa2048 "the documented EK algorithm is"
+echo "platform-image-parse: fTPM EK handle 0x81010001, algorithm rsa2048 (trusted-imx95-ftpm-ek)"
 for t in $targets; do
+	# The debug image skips itself under rpmb (bb.parse.SkipRecipe): the production
+	# image is the one that parses, and bitbake has no datastore for the other.
+	# The skip is proved, not assumed: bitbake -e must fail with the recipe's own
+	# reason, so a recipe that stopped refusing rpmb fails the parse.
+	if [ "$t" = trusted-imx95-image-debug ] && [ "$effective_nv" = rpmb ]; then
+		if skip_out=$(bitbake -e "$t" 2>&1); then
+			die "$t parsed under TRUSTED_IMX95_FTPM_NV=rpmb: the recipe no longer skips itself (SkipRecipe regressed)"
+		fi
+		case $skip_out in
+		*"was skipped: the debug image is for development boards only"*) ;;
+		*) die "$t: bitbake -e failed under TRUSTED_IMX95_FTPM_NV=rpmb, but not with the recipe's 'was skipped' reason" ;;
+		esac
+		echo "platform-image-parse: $t skipped under TRUSTED_IMX95_FTPM_NV=rpmb (development boards only)"
+		continue
+	fi
 	effective_check "$t" "$want" "$want_distro" "$want_init"
 	echo "platform-image-parse: $t MACHINE=$effective_machine DISTRO=$want_distro INIT_MANAGER=$want_init"
 done

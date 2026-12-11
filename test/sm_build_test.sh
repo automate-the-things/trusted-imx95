@@ -6,7 +6,7 @@ set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sm="$ROOT/scripts/sm-build.sh"
-unset FAKE_NONDET FAKE_FAIL FAKE_PERF SM_OUT
+unset FAKE_NONDET FAKE_FAIL FAKE_PERF FAKE_MONITOR FAKE_NOCC FAKE_CCMODE SM_OUT
 
 run bash "$sm" --check "$ROOT/system-manager/sm.lock"
 check "the committed lock validates" 0 "lf-6.18.37-2.1.0" "mx95frdm-pro" "15.2.rel1"
@@ -21,15 +21,43 @@ tc_sha=$(sha256sum "$TMP_ROOT/tc.tar.xz" | cut -d' ' -f1)
 
 # A fake imx-sm: `make cfg` copies the .cfg, `make all` writes an image from
 # the compiler, M and SOURCE_DATE_EPOCH; FAKE_NONDET adds the tree's path,
-# FAKE_FAIL fails the build. `make cfg` also writes a synthetic
+# FAKE_FAIL fails the build. `make all` also writes an m33_image.map that
+# links monitor.o, and puts the monitor's banner in the image, when M is not
+# 0; FAKE_MONITOR=0 or 1 overrides M for that. It writes an m33_image.elf whose
+# symbol table defines MONITOR_Cmd in the same case; FAKE_NOMAP=1 and
+# FAKE_NOELF=1 leave out the map and the ELF. With V=1 `make all` prints a
+# compiler command line with -DMONITOR_MODE=<M> (FAKE_CCMODE overrides the
+# value), and -DMONITOR -DTEST_MODE when M is not 0; FAKE_NOCC=1 leaves it
+# out. `make cfg` also writes a synthetic
 # config_scmi.h (written here, not NXP's): FAKE_PERF picks the fixture
 # configs/other/perf-<FAKE_PERF>.h (default "good"); FAKE_PERF=missing writes none.
 repo="$TMP_ROOT/imx-sm"
 mkdir -p "$repo/configs/other"
-printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$repo/configs/other/fakepro.cfg"
+# The fault posture (fault-posture.md), every item closed: LM0 "SM" holds the
+# system faults and the A55 watchdog faults on sys_reset, the M7 LM is the one
+# S-EENV LM and holds its four faults on sys_reset (listed in the fake
+# m7-grants.txt below).
+sm_faults='LM0 name="SM", safe=feenv
+FAULT_DRAM OWNER, reaction=sys_reset
+FAULT_MAIN_NOC OWNER, reaction=sys_reset
+FAULT_MEGA_NOC OWNER, reaction=sys_reset
+FAULT_CENTRAL_NOC OWNER, reaction=sys_reset
+FAULT_WDOG3 OWNER, reaction=sys_reset
+FAULT_WDOG4 OWNER, reaction=sys_reset'
+m7_faults='FAULT_M7_LOCKUP OWNER, reaction=sys_reset
+FAULT_M7_RESET OWNER, reaction=sys_reset
+FAULT_SW1 OWNER, reaction=sys_reset
+FAULT_WDOG5 OWNER, reaction=sys_reset'
+# fake_cfg <file> <board= value> [LM0 block] [M7 faults] [AP LM line suffix]:
+# the fake board file.
+fake_cfg() {
+	printf '%s\nLM1 name="M7", safe=seenv\nboard=%s\n%s\nLM2 name="AP"%s\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' \
+		"${3-$sm_faults}" "$2" "${4-$m7_faults}" "${5-}" >"$1"
+}
+fake_cfg "$repo/configs/other/fakepro.cfg" fake
 perf_fixture() { # <name> <M7 record's perf line> [other record's perf line]
 	{
-		printf '/* SCMI AGENT0 Config (M7) */\n#define A0 \\\n    { \\\n        .name = "M7", \\\n%s\n    }\n' "$2"
+		printf '/* SCMI AGENT0 Config (M7) */\n#define SM_SCMI_AGNT0_CONFIG \\\n    { \\\n        .name = "M7", \\\n%s\n    }\n' "$2"
 		printf '/* SCMI Instance 0 Config (M7) */\n#define I0 \\\n    { \\\n    }\n'
 		printf '/* SCMI AGENT1 Config (AP-NS) */\n#define A1 \\\n    { \\\n        .name = "AP-NS", \\\n%s\n    }\n' "${3:-        .sysPerms = SM_SCMI_PERM_ALL, \\}"
 	} >"$repo/configs/other/perf-$1.h"
@@ -41,14 +69,53 @@ perf_fixture priv "        .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_PRIV, $bs"
 perf_fixture second "$perf_all" "$perf_all"
 perf_fixture none "        .sysPerms = SM_SCMI_PERM_ALL, $bs"
 printf '/* SCMI AGENT1 Config (AP-NS) */\n#define A1 \\\n    { \\\n        .name = "AP-NS", \\\n        .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL, \\\n    }\n' >"$repo/configs/other/perf-norec.h"
+# What scripts/sm-scmi-check.sh resolves numbers from: the config.mak `make cfg`
+# writes, and one definition file each for the device and the board.
+mkdir -p "$repo/devices/FAKE/sm" "$repo/devices/FAKE/drivers" "$repo/boards/fakeboard/sm"
+printf 'BOARD ?= fakeboard\ninclude ./devices/FAKE/sm/Makefile\n' >"$repo/configs/other/config.mak"
+printf '#define DEV_SM_PERF_M7  PERF_IDX_M7\n' >"$repo/devices/FAKE/sm/dev_sm_perf.h"
+printf '#define PERF_IDX_M7  3U\n' >"$repo/devices/FAKE/drivers/fsl_perf.h"
+printf '#define BRD_SM_NONE  0U\n' >"$repo/boards/fakeboard/sm/brd_sm_fake.h"
+# The two ELFs `make all` copies: an ELF32 with one .symtab, as
+# scripts/sm-monitor-check.py reads it (test/sm_monitor_check_test.sh, mkelf).
+python3 -I - "$repo/configs/other" <<'EOF'
+import struct
+import sys
+
+def elf(out, syms):
+    strtab, ents = b"\0", [b"\0" * 16]
+    for s in syms:
+        ents.append(struct.pack("<IIIBBH", len(strtab), 0x1FFC1000, 4, 0x12, 0, 1))
+        strtab += s.encode() + b"\0"
+    symtab = b"".join(ents)
+    sym_off = 52 + len(strtab)
+    sym_off += (-sym_off) % 4
+    shoff = sym_off + len(symtab)
+    heads = [(0,) * 10, (0, 2, 0, 0, sym_off, len(symtab), 2, 1, 4, 16),
+             (0, 3, 0, 0, 52, len(strtab), 0, 0, 1, 0)]
+    body = b"\x7fELF\x01\x01\x01" + b"\0" * 9
+    body += struct.pack("<HHIIIIIHHHHHH", 2, 40, 1, 0, 0, shoff, 0, 52, 0, 0, 40, 3, 0) + strtab
+    body += b"\0" * (sym_off - len(body)) + symtab
+    body += b"".join(struct.pack("<10I", *h) for h in heads)
+    with open(out, "wb") as fh:
+        fh.write(body)
+
+elf(sys.argv[1] + "/fake-mon.elf", ["main", "MONITOR_Cmd"])
+elf(sys.argv[1] + "/fake-clean.elf", ["main", "BRD_SM_Init"])
+EOF
 # shellcheck disable=SC2016 # make's $(...), not the shell's
 printf '%s\n' 'cfg:' \
 	'	mkdir -p configs/$(config) && cp configs/other/$(config).cfg configs/$(config)/config.h' \
 	'	[ "$(FAKE_PERF)" = missing ] || cp configs/other/perf-$(or $(FAKE_PERF),good).h configs/$(config)/config_scmi.h' \
+	'	cp configs/other/config.mak configs/$(config)/config.mak' \
 	'all:' \
 	'	[ -z "$(FAKE_FAIL)" ]' \
 	'	mkdir -p build/$(config)' \
-	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); date +%FT%T; [ -z "$(FAKE_NONDET)" ] || pwd; } >build/$(config)/m33_image.bin' \
+	'	[ "$(V)" != 1 ] || [ -n "$(FAKE_NOCC)" ] || echo "$(SM_CROSS_COMPILE)gcc -mcpu=cortex-m33 -DMONITOR_MODE=$(or $(FAKE_CCMODE),$(MON))$(if $(filter 0,$(MON)),, -DMONITOR -DTEST_MODE) -O3 -c sm/boot/sm.c -o build/$(config)/sm.o"' \
+	'	{ $(SM_CROSS_COMPILE)gcc; echo $(M) $(SOURCE_DATE_EPOCH); date +%FT%T; [ -z "$(FAKE_NONDET)" ] || pwd; [ "$(MON)" = 0 ] || echo "*** SM Debug Monitor ***"; } >build/$(config)/m33_image.bin' \
+	'	[ -n "$(FAKE_NOMAP)" ] || { printf "Linker script and memory map\n\n.text 0x1ffc0800 0x2000\n .text.main 0x1ffc0800 0x40 build/$(config)/board.o\n"; [ "$(MON)" = 0 ] || printf " .text.mon 0x1ffc0900 0x1c build/$(config)/monitor.o\n"; } >build/$(config)/m33_image.map' \
+	'	[ -n "$(FAKE_NOELF)" ] || cp configs/other/fake-$(if $(filter 0,$(MON)),clean,mon).elf build/$(config)/m33_image.elf' \
+	'MON = $(or $(FAKE_MONITOR),$(M))' \
 	>"$repo/Makefile"
 g() { git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
 git -C "$repo" init -q
@@ -61,11 +128,14 @@ cfg_sha=$(sha256sum "$repo/configs/other/fakepro.cfg" | cut -d' ' -f1)
 # The repository's patch, faked: one patch beside the lock, changing the fake
 # configuration. patched_sha is the configuration after it applies.
 mkdir -p "$TMP_ROOT/patches" "$TMP_ROOT/pa/configs/other" "$TMP_ROOT/pb/configs/other"
-printf 'LM1 name="M7"\nboard=fake\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/pa/configs/other/fakepro.cfg"
-printf 'LM1 name="M7"\nboard=fake-closed\nLM2 name="AP"\nSCMI_AGENT1 name="AP-S"\nSYS ALL\nSCMI_AGENT2 name="AP-NS"\nDDR EXEC, begin=0x090000000, end=0x0FFFFFFFF\n' >"$TMP_ROOT/pb/configs/other/fakepro.cfg"
-(cd "$TMP_ROOT" && diff -u pa/configs/other/fakepro.cfg pb/configs/other/fakepro.cfg |
-	{ read -r _; read -r _; echo "--- a/configs/other/fakepro.cfg"; echo "+++ b/configs/other/fakepro.cfg"; cat; }) \
-	>"$TMP_ROOT/patches/0001-fake.patch" || true
+fake_cfg "$TMP_ROOT/pa/configs/other/fakepro.cfg" fake
+fake_cfg "$TMP_ROOT/pb/configs/other/fakepro.cfg" fake-closed
+# mkpatch <dir>: the patch from pa to <dir>'s fakepro.cfg, a/ and b/ prefixes.
+mkpatch() {
+	(cd "$TMP_ROOT" && diff -u pa/configs/other/fakepro.cfg "$1/configs/other/fakepro.cfg" |
+		{ read -r _; read -r _; echo "--- a/configs/other/fakepro.cfg"; echo "+++ b/configs/other/fakepro.cfg"; cat; }) || true
+}
+mkpatch pb >"$TMP_ROOT/patches/0001-fake.patch"
 patch_sha=$(sha256sum "$TMP_ROOT/patches/0001-fake.patch" | cut -d' ' -f1)
 patched_sha=$(sha256sum "$TMP_ROOT/pb/configs/other/fakepro.cfg" | cut -d' ' -f1)
 
@@ -102,13 +172,20 @@ has_line() {
 	return 1
 }
 
-# The M7 grants allowlist sits beside the lock; the fake patched block is one line.
-printf '# fake\nboard=fake-closed\n' >"$TMP_ROOT/m7-grants.txt"
+# The M7 grants allowlist sits beside the lock: the fake patched block, its
+# board line and its four faults.
+printf '# fake\nboard=fake-closed\n%s\n' "$m7_faults" >"$TMP_ROOT/m7-grants.txt"
 printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
+# The M7's SCMI manifest: the fake table's one grant, PERF_IDX_M7 = 3.
+printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
+# The power-domain map sits there too: the committed map with every owner SM,
+# which the fake grants (they name no slice) agree with.
+awk '/^[0-9]/ { $8 = "SM" } { print }' "$ROOT/system-manager/power-domains.txt" >"$TMP_ROOT/power-domains.txt"
 lock
 out="$TMP_ROOT/out"
 run env SM_OUT="$out" bash "$sm" "$TMP_ROOT/lock"
-check "two identical builds pass" 0 "fetching" "reproducible, m33_image.bin"
+check "two identical builds pass" 0 "fetching" "reproducible, m33_image.bin" "pd-map: OK (23 slices, owners checked against fakepro.cfg and 2 grants files)" \
+	"SUMMARY sm-fault-posture: 11 closed, 0 open, 0 unknown"
 expect "the manifest says reproducible" has_line "reproducible=yes" "$out/sm-manifest.txt"
 expect "the image's date stamp is the commit's" has_line "2023-11-14T22:13:20" "$out/m33_image.bin"
 expect "the manifest has the commit's time" has_line "source_date_epoch=1700000000" "$out/sm-manifest.txt"
@@ -134,13 +211,57 @@ printf 'board=fake\n' >"$TMP_ROOT/m7-grants.txt"
 lock
 run env SM_OUT="$TMP_ROOT/out4" bash "$sm" "$TMP_ROOT/lock"
 check "sm-build.sh stops a build whose patched file widens the M7 block" nonzero "grants: UNLISTED board=fake-closed" "differ from system-manager/m7-grants.txt"
-printf '# fake\nboard=fake-closed\n' >"$TMP_ROOT/m7-grants.txt"
+printf '# fake\nboard=fake-closed\n%s\n' "$m7_faults" >"$TMP_ROOT/m7-grants.txt"
 # The same for the AP-S agent: an allowlist that lacks a granted line stops the build.
 printf '# fake\nPERF_A55 ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
 lock
 run env SM_OUT="$TMP_ROOT/out4b" bash "$sm" "$TMP_ROOT/lock"
 check "sm-build.sh stops a build whose AP-S block is not on the allowlist" nonzero "grants: UNLISTED SYS ALL" "the AP-S grants differ from system-manager/ap-s-grants.txt"
 printf '# fake\nSYS ALL\n' >"$TMP_ROOT/ap-s-grants.txt"
+# The power-domain map: an M7 slice the M7 grants do not name stops the build.
+cp "$TMP_ROOT/power-domains.txt" "$TMP_ROOT/pd.keep"
+awk '$3 == "PD_M7" { $8 = "M7" } { print }' "$TMP_ROOT/pd.keep" >"$TMP_ROOT/power-domains.txt"
+lock
+run env SM_OUT="$TMP_ROOT/out4c" bash "$sm" "$TMP_ROOT/lock"
+check "sm-build.sh stops a build whose power-domain map disagrees with the grants" nonzero "pd-map: OWNER PD_M7 is M7 in the map, but m7-grants.txt does not name it" "power-domains.txt does not hold for the patched"
+cp "$TMP_ROOT/pd.keep" "$TMP_ROOT/power-domains.txt"
+
+# The fault posture gate (fault-posture.md): a patched file that reopens an
+# item stops the build before `make`, with no build log and no manifest.
+# posture_build <out>: the build over a patch from pa to the variant in pv.
+mkdir -p "$TMP_ROOT/pv/configs/other"
+posture_build() {
+	mkpatch pv >"$TMP_ROOT/patches/0001-fake.patch"
+	lock "sm_patch_sha256=$(sha256sum "$TMP_ROOT/patches/0001-fake.patch" | cut -d' ' -f1)" \
+		"sm_patched_config_sha256=$(sha256sum "$TMP_ROOT/pv/configs/other/fakepro.cfg" | cut -d' ' -f1)"
+	run env SM_OUT="$TMP_ROOT/$1" bash "$sm" "$TMP_ROOT/lock"
+}
+# An M7 fault back on lm_reset, with the M7 allowlist agreeing, so only the
+# posture gate can stop it.
+m7_lm=${m7_faults/FAULT_M7_LOCKUP OWNER, reaction=sys_reset/FAULT_M7_LOCKUP OWNER, reaction=lm_reset}
+printf '# fake\nboard=fake-closed\n%s\n' "$m7_lm" >"$TMP_ROOT/m7-grants.txt"
+fake_cfg "$TMP_ROOT/pv/configs/other/fakepro.cfg" fake-closed "$sm_faults" "$m7_lm"
+posture_build out-fp1
+check "posture: an M7 fault back on lm_reset stops the build" nonzero \
+	"OPEN FAULT_M7_LOCKUP got=lm_reset" "fails scripts/sm-fault-posture-check.py"
+expect "posture: the M7 lm_reset build never ran make" [ ! -e "$TMP_ROOT/out-fp1/build-1.log" ]
+expect "posture: the M7 lm_reset build writes no manifest" [ ! -e "$TMP_ROOT/out-fp1/sm-manifest.txt" ]
+printf '# fake\nboard=fake-closed\n%s\n' "$m7_faults" >"$TMP_ROOT/m7-grants.txt"
+# A NoC fault line removed.
+fake_cfg "$TMP_ROOT/pv/configs/other/fakepro.cfg" fake-closed "${sm_faults/$'\n'FAULT_MEGA_NOC OWNER, reaction=sys_reset/}"
+posture_build out-fp2
+check "posture: a missing NoC fault line stops the build" nonzero \
+	"OPEN FAULT_MEGA_NOC got=absent" "fails scripts/sm-fault-posture-check.py"
+expect "posture: the missing NoC build never ran make" [ ! -e "$TMP_ROOT/out-fp2/build-1.log" ]
+expect "posture: the missing NoC build writes no manifest" [ ! -e "$TMP_ROOT/out-fp2/sm-manifest.txt" ]
+# A second S-EENV LM.
+fake_cfg "$TMP_ROOT/pv/configs/other/fakepro.cfg" fake-closed "$sm_faults" "$m7_faults" ", safe=seenv"
+posture_build out-fp3
+check "posture: a second S-EENV LM stops the build" nonzero \
+	"OPEN S-EENV got=LM1:M7,LM2:AP" "fails scripts/sm-fault-posture-check.py"
+expect "posture: the second S-EENV build never ran make" [ ! -e "$TMP_ROOT/out-fp3/build-1.log" ]
+expect "posture: the second S-EENV build writes no manifest" [ ! -e "$TMP_ROOT/out-fp3/sm-manifest.txt" ]
+mkpatch pb >"$TMP_ROOT/patches/0001-fake.patch"
 
 # The generated SCMI table: the M7 agent holds PERF_M7 at ALL, no other agent.
 lock
@@ -157,6 +278,58 @@ run env SM_OUT="$TMP_ROOT/out5" FAKE_PERF=norec bash "$sm" "$TMP_ROOT/lock"
 check "perf: a table with no M7 record fails the build" nonzero "no M7 agent record"
 run env SM_OUT="$TMP_ROOT/out5" FAKE_PERF=missing bash "$sm" "$TMP_ROOT/lock"
 check "perf: a missing config_scmi.h fails the build" nonzero "cannot read config_scmi.h"
+# The M7's SCMI manifest: the good table matches it; a changed number stops the build.
+lock
+run env SM_OUT="$TMP_ROOT/out5" bash "$sm" "$TMP_ROOT/lock"
+check "scmi: the good table matches the manifest in the build" 0 "sm-scmi-check: OK, 1 SCMI permissions of the M7 agent match"
+expect "scmi: the build manifest names the checked m7-scmi.txt" \
+	has_line "m7_scmi_sha256=$(sha256sum "$TMP_ROOT/m7-scmi.txt" | cut -d' ' -f1)" "$TMP_ROOT/out5/sm-manifest.txt"
+printf '# fake\nperf DEV_SM_PERF_M7 4 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
+run env SM_OUT="$TMP_ROOT/out5" bash "$sm" "$TMP_ROOT/lock"
+check "scmi: a changed number fails the build" nonzero "the number of perf DEV_SM_PERF_M7 is 3, manifest 4" "differ from system-manager/m7-scmi.txt"
+printf '# fake\nperf DEV_SM_PERF_M7 3 ALL\n' >"$TMP_ROOT/m7-scmi.txt"
+
+# The monitor check (monitor-check.md): every build proves the lock's monitor
+# mode from each tree's map and image.
+lock
+run env SM_OUT="$TMP_ROOT/out6" bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a mode 2 build that links the monitor passes" 0 "PASS mode-agreement: mode 2 and the monitor is linked" "SUMMARY sm-monitor: PASS"
+expect "monitor: the manifest names the mode" has_line "monitor_mode=2" "$TMP_ROOT/out6/sm-manifest.txt"
+expect "monitor: the manifest says the check passed" has_line "monitor_check=PASS" "$TMP_ROOT/out6/sm-manifest.txt"
+lock sm_monitor_mode=0
+run env SM_OUT="$TMP_ROOT/out6" bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a mode 0 build without the monitor passes" 0 "PASS mode-agreement: mode 0 and no monitor or test code" "SUMMARY sm-monitor: PASS"
+check "monitor: the build log's compile lines carry mode 0 and no monitor define" 0 \
+	"PASS compile-lines: no monitor, gcov or test code (1 compiler command lines read)" \
+	"PASS compile-mode: every one of 1 compiler command lines has -DMONITOR_MODE=0"
+expect "monitor: the manifest names mode 0" has_line "monitor_mode=0" "$TMP_ROOT/out6/sm-manifest.txt"
+expect "monitor: the build keeps its V=1 log" grep -q -e ' -DMONITOR_MODE=0 .* -c sm/boot/sm.c ' "$TMP_ROOT/out6/build-1.log"
+rm -f "$TMP_ROOT/out6/sm-manifest.txt"
+run env SM_OUT="$TMP_ROOT/out6" FAKE_MONITOR=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a lock at mode 0 over a build that links the monitor fails" nonzero "FAIL map-objects: monitor objects linked: monitor.o (mode 0 carries none)" \
+	"FAIL compile-lines: monitor defines or objects compiled: -DMONITOR (mode 0 carries none)" \
+	"FAIL compile-mode: mode 0 but compiler command lines differ: 1 with -DMONITOR_MODE=1" \
+	"build 1 fails scripts/sm-monitor-check.py"
+expect "monitor: a failed check writes no manifest" [ ! -e "$TMP_ROOT/out6/sm-manifest.txt" ]
+# A log with no compiler command line (a build without V=1) proves nothing:
+# at mode 0 it would read as clean, so the check stops with exit 2.
+run env SM_OUT="$TMP_ROOT/out6" FAKE_NOCC=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a build log without compiler command lines fails" nonzero "not a make V=1 build log" "build 1 fails scripts/sm-monitor-check.py"
+expect "monitor: a log without command lines writes no manifest" [ ! -e "$TMP_ROOT/out6/sm-manifest.txt" ]
+lock
+run env SM_OUT="$TMP_ROOT/out6" FAKE_MONITOR=0 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a lock at mode 2 over a build without the monitor fails" nonzero "FAIL mode-agreement: mode 2 but no input shows the monitor" "build 1 fails scripts/sm-monitor-check.py"
+# Mode 1 and mode 2 link the same objects; only the compile lines tell them apart.
+run env SM_OUT="$TMP_ROOT/out6" FAKE_CCMODE=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a lock at mode 2 over a build compiled at mode 1 fails" nonzero "FAIL compile-mode: mode 2 but compiler command lines differ: 1 with -DMONITOR_MODE=1" "build 1 fails scripts/sm-monitor-check.py"
+# The map and the ELF are required: without them the monitor check would rest
+# on the image's strings alone.
+run env SM_OUT="$TMP_ROOT/out-nomap" FAKE_NOMAP=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a build that writes no m33_image.map fails" nonzero "build 1 made no build/fakepro/m33_image.map"
+expect "monitor: a build without a map writes no manifest" [ ! -e "$TMP_ROOT/out-nomap/sm-manifest.txt" ]
+run env SM_OUT="$TMP_ROOT/out-noelf" FAKE_NOELF=1 bash "$sm" "$TMP_ROOT/lock"
+check "monitor: a build that writes no m33_image.elf fails" nonzero "build 1 made no build/fakepro/m33_image.elf"
+expect "monitor: a build without an ELF writes no manifest" [ ! -e "$TMP_ROOT/out-noelf/sm-manifest.txt" ]
 # The line outside the M7 record (header present, line only in the other agent).
 printf '/* SCMI AGENT0 Config (M7) */\n#define A0 \\\n    { \\\n    }\n/* SCMI AGENT1 Config (AP-NS) */\n    .perfPerms[DEV_SM_PERF_M7] = SM_SCMI_PERM_ALL, \\\n' >"$TMP_ROOT/outside.h"
 run "$ROOT/scripts/sm-perf-check.sh" "$TMP_ROOT/outside.h"
@@ -226,7 +399,9 @@ run python3 -I -c '
 import re, sys
 want = {"FAULT_M7_LOCKUP", "FAULT_M7_RESET", "FAULT_SW1", "FAULT_WDOG5"}
 old, new = {}, {}
-for l in open(sys.argv[1]).read().split("\n"):
+lines = open(sys.argv[1]).read().split("\n")
+# The description and Upstream-Status header above the first "--- " is not the diff.
+for l in lines[[x.startswith("--- ") for x in lines].index(True):]:
     if l.startswith(("---", "+++", "@@", " ")) or not l:
         continue
     m = re.match(r"^([-+])(FAULT_[A-Z0-9_]+) +OWNER, reaction=([a-z_]+)$", l)
@@ -252,7 +427,9 @@ def norm(s):
 def untest(s):
     return re.sub(r",? ?\btest(=\w+)?\b,?", lambda m: "," if m[0].startswith(",") and m[0].endswith(",") else "", s)
 rem, add = [], []
-for l in open(sys.argv[1]).read().split("\n"):
+lines = open(sys.argv[1]).read().split("\n")
+# The description and Upstream-Status header above the first "--- " is not the diff.
+for l in lines[[x.startswith("--- ") for x in lines].index(True):]:
     if l.startswith(("---", "+++", "@@", " ")) or not l:
         continue
     (rem if l[0] == "-" else add).append(l[1:])
@@ -458,6 +635,44 @@ run "$gc" --secure-window "$dom_cfg" 0x8A000000 0x8DFFFFFF
 check "secure-window: the ELE and V2X grants pass after 0003" 0 "secure-window: OK $dom_cfg 0x8A000000..0x8DFFFFFF (4 non-AP-S DDR grants checked)"
 run awk '/^[-+][^-+]/ && !/^[-+]DDR / { print "not a DDR line: " $0; bad = 1 } END { exit bad }' "$patch3"
 check "0003 changes only DDR lines" 0
+
+# 0004: the three NoC faults of the LM0 "SM" list, on sys_reset, added and
+# nothing else (docs/plans/379.md slice 1; build.md section 5).
+patch4="$ROOT/system-manager/patches/0004-noc-faults-sys-reset.patch"
+expect "0004 exists" test -f "$patch4"
+run python3 -I -c '
+import re, sys
+want = ["FAULT_MAIN_NOC", "FAULT_MEGA_NOC", "FAULT_CENTRAL_NOC"]
+try:
+    text = open(sys.argv[1]).read()
+except OSError as e:
+    sys.exit("cannot read the patch: %s" % e)
+added = []
+lines = text.split("\n")
+# The description and Upstream-Status header above the first "--- " is not the diff.
+for l in lines[[x.startswith("--- ") for x in lines].index(True):]:
+    if l.startswith(("---", "+++", "@@", " ")) or not l:
+        continue
+    if l[0] != "+":
+        sys.exit("the patch removes a line: " + l)
+    m = re.match(r"^\+(FAULT_[A-Z0-9_]+) +OWNER, reaction=([a-z_]+)$", l)
+    if not m:
+        sys.exit("added line is not a fault reaction: " + l)
+    if m[2] != "sys_reset":
+        sys.exit("%s is on %s, not sys_reset" % (m[1], m[2]))
+    added.append(m[1])
+if added != want:
+    sys.exit("added faults %s, want %s" % (added, want))
+print("0004 adds only the three NoC faults on sys_reset")
+' "$patch4"
+check "0004 only adds FAULT_MAIN_NOC, FAULT_MEGA_NOC and FAULT_CENTRAL_NOC on sys_reset" 0 \
+	"0004 adds only the three NoC faults on sys_reset"
+run python3 -I -c '
+import sys
+c = " ".join(l[1:].strip() for l in open(sys.argv[1]) if l.startswith("#"))
+sys.exit(0 if "0004" in c else "the lock comment does not name 0004")
+' "$ROOT/system-manager/sm.lock"
+check "the lock's comment names 0004" 0
 
 lock toolchain_sha256=0000000000000000000000000000000000000000000000000000000000000000
 run env SM_OUT="$TMP_ROOT/out2" bash "$sm" "$TMP_ROOT/lock"

@@ -4,7 +4,7 @@ Build, deploy and burn in the go-xkms daemon on the i.MX95 board. The board's
 ssh target is always an argument; no address is kept in the repository.
 
 Scope: the `xkms-board` row of [SPEC.md](../SPEC.md#features), in progress;
-the owner approved it on 2026-11-25. It is not done.
+the owner approved it. It is not done.
 
 | Step | Command | Result |
 | --- | --- | --- |
@@ -44,6 +44,18 @@ proxy and CA variables the module download needs. The manifest lists the
 commit, the pinned and the actual Go version, the exact environment, the flags
 (with the `-X` version stamp: `git describe` of the commit, the full sha, the
 commit's own date) and the hashes.
+
+`scripts/xkms/xkmsd-build.sh --repro [<commit>]` builds the one commit twice,
+into `repro-1/<commit>/` and `repro-2/<commit>/` under the output root. Each
+build has its own fresh checkout, its own empty `GOCACHE`, its own empty
+`GOPATH` (so its own module download cache) and its own Go home, all under
+`build/go-xkms/` as `gocache-repro-<n>`, `gopath-repro-<n>` and
+`home-repro-<n>`; the script removes all three before and after each build,
+also when a build fails. It exits 1 unless `xkmsd`, `xkmsctl` and, with
+`XKMSCTL_HOST=1`, `host/xkmsctl` are byte-identical between the two builds.
+`python3 scripts/xkmsd-build-check.py --repro <output root>` then checks the
+pair offline; see [build-check.md](build-check.md). A plain build keeps the
+shared `GOPATH` and `GOCACHE` above.
 
 ## Deploy
 
@@ -92,8 +104,12 @@ is sent. Once the status answers `"sealed":false`, every request
 the served certificate, `/var/lib/xkms/storage/unified-tls/ca-bundle.pem` (the
 same file the burn-in's `board-ctl.sh` trusts).
 `/var/lib/xkms/storage/ca-bundle.pem` (the client-CA root) never verifies
-the server. Without the CA bundle no
-request is sent and the deploy fails and restores the backup. With only
+the server. On freshly initialised data (after `xkmsd init`) the CA bundle
+appears only after the first unseal: the sealed window pins the bootstrap
+certificate as above, the unseal then waits for the CA bundle and requires
+`"sealed":false` through it, and without `--unseal-file` the sealed barrier is
+reported and `/ui/` is checked through the bootstrap pin. With neither
+file no request is sent and the deploy fails and restores the backup. With only
 `/proc/net/tcp` and `/proc/net/tcp6` to read, the address is taken from a
 listening socket that xkmsd itself holds open, never from another daemon's
 listener. An IPv6 address goes in brackets in the URL and an IPv4-mapped
@@ -114,7 +130,7 @@ IPv6-only listener is refused, and the deploy restores the backup.
 
 ### Live check
 
-What the real board answered on 2026-11-29 to the deploy's own curl calls
+What the real board answered to the deploy's own curl calls
 (go-xkms e9c1ae3, real curl):
 
 - xkmsd serves a leaf `O=go-xkms, OU=system, CN=<board>` issued by
@@ -163,7 +179,7 @@ path `/ui/`. You log in with mTLS: import the
 admin client certificate (the owner's admin `.p12`) into the browser. A sealed
 daemon can also be unsealed from the UI.
 
-`bash test/xkms_board_tools_test.sh` runs the deploy against a fake board
+`bash test/xkms_board_tools_deploy_test.sh` (and the other `test/xkms_board_tools_*_test.sh` files) runs the deploy against a fake board
 (stub ssh, systemctl, df, curl for the barrier and `/ui/` and, per case, ss,
 netstat or /proc/net/tcp), the
 burn-in ledger, restart proofs and `concurrency.sh` against a stub xkmsctl,
@@ -172,7 +188,7 @@ It does not touch a real board.
 
 ## Upgrade
 
-The board runs the latest go-xkms (the owner's 2026-11-24 directive).
+The board runs the latest go-xkms (the owner's directive).
 `scripts/xkms/xkmsd-upgrade.sh [--apply] [--ref <go-xkms ref>] <ssh target>`
 resolves the ref (default `refs/heads/main` of `XKMS_REPO`, the same default as
 the build script; an annotated tag is peeled) to exactly one commit, runs
@@ -196,9 +212,12 @@ with the deploy script. Every upgrade goes through the deploy, so its backup
 and its restore on a failed health check cover every upgrade. `--dry-run`
 contacts nothing.
 
-`make integration-test-xkms-board` runs the host-side tests of this row in
-turn (the deploy and burn-in tools, the upgrade check, the rescue protocol),
-stops on the first failure and ends with `integration-test-xkms-board: OK`.
+`make integration-test-xkms-board` runs every host-side test of this row in
+turn: each `test/xkms_*_test.sh`, `test/xkmsd_*_test.sh` and
+`test/board_rescue*_test.sh` (the deploy and burn-in tools, the xkmsd build
+check, the upgrade check, the rescue protocol). It stops on the first failure,
+naming the test, fails when no test matches, and ends with
+`integration-test-xkms-board: OK`.
 The upgrade test uses a local bare repository, a stub ssh and stub build and
 deploy scripts. The burn-in run on the board is a separate step.
 

@@ -35,23 +35,24 @@ https://github.com/nxp-imx/imx-atf.git)
 esac
 expect "bsp.lock's TFA_REPO is NXP's imx-atf (ruling 1234): $tfa_repo" test "$tfa_ok" -eq 0
 
-# The documents follow ruling 1234: no tag of upstream Arm TF-A pins BL31, and the
-# release criterion names imx-atf and the ruling.
+# The documents agree: no tag of upstream Arm TF-A pins BL31, and the
+# release criterion names imx-atf and secure-world/bsp.lock.
 file_has() { local l; while IFS= read -r l || [ -n "$l" ]; do [[ "$l" == *$2* ]] && return 0; done <"$1"; return 1; }
 file_lacks() { ! file_has "$@"; }
-criterion_ok() { # <file>: the BL31 release criterion line names imx-atf and ruling 1234
+criterion_ok() { # <file>: the BL31 release criterion line names imx-atf and secure-world/bsp.lock
 	local l
 	while IFS= read -r l || [ -n "$l" ]; do
-		[[ "$l" == "- BL31 is pinned"* && "$l" == *imx-atf* && "$l" == *"ruling 1234"* && "$l" != *"tagged upstream"* ]] && return 0
+		[[ "$l" == "- BL31 is pinned"* && "$l" == *imx-atf* && "$l" == *"secure-world/bsp.lock"* && "$l" != *"tagged upstream"* ]] && return 0
 	done <"$1"
 	return 1
 }
 expect "docs/SPEC.md has no 'tagged upstream Arm TF-A' text" file_lacks "$ROOT/docs/SPEC.md" "tagged upstream Arm TF-A"
-expect "docs/SPEC.md's BL31 release criterion names imx-atf and ruling 1234" criterion_ok "$ROOT/docs/SPEC.md"
+expect "docs/SPEC.md's BL31 release criterion names imx-atf and secure-world/bsp.lock" criterion_ok "$ROOT/docs/SPEC.md"
 expect "docs/secure-world/architecture.md has no 'tagged upstream release'" file_lacks "$ROOT/docs/secure-world/architecture.md" "tagged upstream release"
 expect "ROADMAP.md has no 'tagged upstream release'" file_lacks "$ROOT/ROADMAP.md" "tagged upstream release"
 planted=$TMP_ROOT/planted-spec.md
-printf '%s\n' '- BL31 is pinned to a tagged upstream Arm TF-A release (owner ruling 771), imx-atf ruling 1234.' >"$planted"
+# shellcheck disable=SC2016 # literal Markdown backticks
+printf '%s\n' '- BL31 is pinned to a tagged upstream Arm TF-A release, imx-atf, `secure-world/bsp.lock`.' >"$planted"
 expect "a planted 'tagged upstream Arm TF-A' criterion is flagged by the wording check" file_has "$planted" "tagged upstream Arm TF-A"
 criterion_flagged() { ! criterion_ok "$1"; }
 expect "a planted 'tagged upstream' criterion fails the criterion check" criterion_flagged "$planted"
@@ -306,6 +307,42 @@ check "a container with no tee.bin entry is refused" nonzero "0 tee.bin entries"
 run bash "$sw" --lock "$good" --container "$TMP_ROOT/no-such-container.yaml" --check-lock
 check "a missing container description is refused" nonzero "cannot read the boot container description"
 
+# The atf entry (#377 slice 3): the SPSDK shorthand at SPSDK's default, or an
+# explicit bl31.bin entry whose load_address and entry_point equal BL31_BASE.
+# atf_ctr <name> <load> <entry>: a copy of $ctr whose atf shorthand is an
+# explicit entry at <load>/<entry>.
+atf_ctr() {
+	local o=$TMP_ROOT/ctr-atf-$1.yaml e
+	e="- image_path: bl31.bin
+          load_address: '$2'
+          entry_point: '$3'
+          image_type: executable
+          core_id: cortex-a55"
+	printf '%s\n' "${ctr_t/- atf: bl31.bin/$e}" >"$o"
+	echo "$o"
+}
+bl31_lock=$(sed -n 's/^BL31_BASE=//p' "$good")
+bl31_off=$(printf '0x%08X' $((bl31_lock + 0x1000)))
+atfmsg="differs from the boot container's bl31.bin"
+run bash "$sw" --lock "$good" --container "$(atf_ctr same "$bl31_lock" "$bl31_lock")" --check-lock
+check "a container with an explicit bl31.bin entry at BL31_BASE passes" 0 "OK"
+run bash "$sw" --lock "$good" --container "$(atf_ctr load "$bl31_off" "$bl31_lock")" --check-lock
+check "a container whose bl31.bin load address differs from BL31_BASE is refused, naming both" nonzero \
+	"$atfmsg" "BL31_BASE $bl31_lock" "load_address $bl31_off"
+run bash "$sw" --lock "$good" --container "$(atf_ctr entry "$bl31_lock" "$bl31_off")" --check-lock
+check "a container whose bl31.bin entry point alone differs from BL31_BASE is refused" nonzero \
+	"$atfmsg" "entry_point $bl31_off"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/}" >"$TMP_ROOT/ctr-noatf.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-noatf.yaml" --check-lock
+check "a container with no atf entry is refused" nonzero "0 atf (bl31.bin) entries"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/- atf: bl31.bin
+        - atf: bl31.bin}" >"$TMP_ROOT/ctr-twoatf.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-twoatf.yaml" --check-lock
+check "a container with two atf entries is refused" nonzero "2 atf (bl31.bin) entries"
+printf '%s\n' "${ctr_t/- atf: bl31.bin/- atf: other.bin}" >"$TMP_ROOT/ctr-atfother.yaml"
+run bash "$sw" --lock "$good" --container "$TMP_ROOT/ctr-atfother.yaml" --check-lock
+check "an atf entry in a form the script does not read is refused" nonzero "in a form this script does not read"
+
 sm_grants=$ROOT/system-manager/ap-s-grants.txt
 f=$(lockcopy grantend edit_grantend)
 run bash "$sw" --lock "$f" --check-lock
@@ -420,6 +457,10 @@ fetch)
 			mkdir -p "$p/include"
 			{ for i in $(seq 62); do echo "# $i"; done; printf 'BL32_BASE\t\t?=\t0x8C000000\nBL32_SIZE ?= %s\n$(eval $(call add_define,BL32_BASE))\n' "${STUB_CITE_SIZE:-0x02000000}"; } >"$p/platform.mk"
 			{ for i in $(seq $((32 - ${STUB_CITE_SHIFT:-0}))); do echo "/* $i */"; done; printf '#define BL31_BASE\t\t\tU(0x8A200000)\n#define BL31_LIMIT\t\t\tU(0x8A240000)\n'; } >"$p/include/platform_def.h"
+		elif [ "${dir##*/}" = optee ]; then
+			# The flavour's register header the optee-board line reads.
+			mkdir -p "$dir/core/arch/arm/plat-imx/registers"
+			printf '#define UART1_BASE\t\t0x44380000\n' >"$dir/core/arch/arm/plat-imx/registers/imx95.h"
 		fi ;;
 	esac ;;
 checkout) ;;
@@ -440,8 +481,56 @@ cat >"$fs/make" <<'EOF'
 envnames=$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u | tr '\n' ' ')
 # shellcheck disable=SC1091
 . "${0%/*}/make.env"
+# make -p -n (the BL31 posture gate, #377 slice 2): logged apart from the build
+# calls; prints a make database whose Variables section holds every NAME=value
+# argument as a command-line variable, the pinned tree's stack protector default
+# (none), then STUB_TFA_DB_SET (NAME=value ...), which replaces a value.
+if [[ " $* " == *" -p -n "* ]]; then
+	echo "$*" >>"$STUB_LOG.db"
+	echo "$envnames" >>"$STUB_LOG.env"
+	declare -A dbv=([ENABLE_STACK_PROTECTOR]=none)
+	for a in "$@" ${STUB_TFA_DB_SET:-}; do
+		[[ "$a" =~ ^[A-Z_][A-Z0-9_]*= ]] && dbv[${a%%=*}]=${a#*=}
+	done
+	printf '# GNU Make 4.3\n\n# Make data base, printed on Thu Jan  1 00:00:00 1970\n\n# Variables\n\n'
+	for a in "${!dbv[@]}"; do printf '# command line\n%s = %s\n' "$a" "${dbv[$a]}"; done
+	printf '\n# Files\n\n# finished make data base\n'
+	exit 0
+fi
 echo "$*" >>"$STUB_LOG"
 echo "$envnames" >>"$STUB_LOG.env"
+args=("$@")
+# conf_mk <O dir>: the conf.mk fixture OP-TEE generates: every CFG_ argument
+# (the last wins), CFG_TEE_CORE_EMBED_INTERNAL_TESTS following
+# CFG_ENABLE_EMBEDDED_TESTS as mk/config.mk does, then STUB_CONF_SET
+# (NAME=value ...), which stands for a platform default that overrides them.
+conf_mk() {
+	local a emb= rpmb=n tzs= tzz=
+	mkdir -p "$1"
+	{
+		echo "# auto-generated TEE configuration file"
+		for a in "${args[@]}"; do
+			[[ "$a" == CFG_*=* ]] || continue
+			echo "$a"
+			[[ "$a" == CFG_ENABLE_EMBEDDED_TESTS=* ]] && emb=${a#*=}
+			[[ "$a" == CFG_RPMB_FS=* ]] && rpmb=${a#*=}
+		done
+		[ -z "$emb" ] || echo "CFG_TEE_CORE_EMBED_INTERNAL_TESTS=$emb"
+		# mk/config.mk: CFG_REE_FS_INTEGRITY_RPMB ?= $(CFG_RPMB_FS)
+		echo "CFG_REE_FS_INTEGRITY_RPMB=$rpmb"
+		# The mx95evk board values, the shared memory right after the TZDRAM
+		# window as plat-imx/conf.mk derives it, written as a sum.
+		echo "CFG_DDR_SIZE=0x80000000"
+		echo "CFG_UART_BASE=UART1_BASE"
+		for a in "${args[@]}"; do
+			[[ "$a" == CFG_TZDRAM_START=* ]] && tzs=${a#*=}
+			[[ "$a" == CFG_TZDRAM_SIZE=* ]] && tzz=${a#*=}
+		done
+		echo "CFG_SHMEM_START=($tzs + $tzz)"
+		echo "CFG_SHMEM_SIZE=0x00200000"
+		for a in ${STUB_CONF_SET:-}; do echo "$a"; done
+	} >"$1/conf.mk"
+}
 dir= o= bb= plat= target=
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -460,7 +549,8 @@ key=${dir##*/}
 case "$key" in
 tfa) mkdir -p "$bb/$plat/release" && echo bl31 >"$bb/$plat/release/bl31.bin" ;;
 ftpm) mkdir -p "$o" && echo ta >"$o/bc50d971-d4c9-42c4-82cb-343fb7f37896.stripped.elf" ;;
-optee) mkdir -p "$o/core" && echo "tee${STUB_DIFF_TEE:+$([[ "$o" == */build-2/* ]] && echo -2)}" >"$o/core/tee-raw.bin" ;;
+optee-devkit) conf_mk "$o" ;;
+optee) conf_mk "$o" && mkdir -p "$o/core" && echo "tee${STUB_DIFF_TEE:+$([[ "$o" == */build-2/* ]] && echo -2)}" >"$o/core/tee-raw.bin" ;;
 esac
 EOF
 cat >"$fs/cp" <<'EOF'
@@ -491,12 +581,13 @@ fullrun() {
 	mkdir -p "$TMP_ROOT/$n"
 	: >"$TMP_ROOT/$n/make.log"
 	: >"$TMP_ROOT/$n/make.log.env"
+	: >"$TMP_ROOT/$n/make.log.db"
 	: >"$TMP_ROOT/$n/bash.log"
 	{
 		printf 'STUB_LOG=%q\n' "$TMP_ROOT/$n/make.log"
 		local a
 		for a in "$@"; do
-			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
+			case "$a" in STUB_MAKE_FAIL=* | STUB_DIFF_TEE=* | STUB_CONF_SET=* | STUB_TFA_DB_SET=*) printf '%s=%q\n' "${a%%=*}" "${a#*=}" ;; esac
 		done
 	} >"$fs/make.env"
 	run env PATH="$fp" STUB_TARBALL="$TMP_ROOT/fix/toolchain.tar.xz" STUB_LOG="$TMP_ROOT/$n/make.log" \
@@ -555,18 +646,190 @@ all_optee_hardened() {
 	while IFS= read -r l; do
 		[[ "$l" == *"/optee "* ]] || continue
 		n=$((n + 1))
-		for f in CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y; do
+		for f in CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y \
+			CFG_ENABLE_EMBEDDED_TESTS=n CFG_WITH_SOFTWARE_PRNG=y; do
 			[[ " $l " == *" $f "* ]] || return 1
 		done
 		[[ "$l" != *CFG_TEE_CORE_DEBUG=y* && "$l" != *CFG_CORE_ASLR=n* ]] || return 1
+		[[ "$l" != *CFG_ENABLE_EMBEDDED_TESTS=y* ]] || return 1
 	done <<<"$1"
 	[ "$n" -ge 4 ]
 }
 expect "every OP-TEE make call sets debug off, ASLR and the stack protector" all_optee_hardened "$mlog"
 not_hardened() { ! all_optee_hardened "$1"; }
 expect "a make log without CFG_CORE_ASLR=y fails the hardening check" not_hardened "${mlog//CFG_CORE_ASLR=y/}"
+expect "a make log with CFG_ENABLE_EMBEDDED_TESTS=y fails the hardening check" not_hardened \
+	"${mlog//CFG_ENABLE_EMBEDDED_TESTS=n/CFG_ENABLE_EMBEDDED_TESTS=y}"
 expect "build-info records the OP-TEE hardening" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
-	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y"
+	"optee-hardening: CFG_TEE_CORE_DEBUG=n CFG_CORE_ASLR=y CFG_CORE_STACK_PROTECTOR_STRONG=y CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y (ELE-seeded)"
+# CFG_INSECURE follows the NV selection: without RPMB the pinned OP-TEE's REE
+# FS has no rollback counter (core/kernel/nv_counter.c) and opens or commits
+# no object unless CFG_INSECURE=y (core/tee/tee_ree_fs.c), so the default
+# reefs build is y; rpmb is n.
+# optee_insecure <make log> <y|n>: every OP-TEE make call's last CFG_INSECURE
+# word, the one make keeps, is the value.
+optee_insecure() {
+	local l w got n=0
+	while IFS= read -r l; do
+		[[ "$l" == *"/optee "* ]] || continue
+		n=$((n + 1))
+		got=
+		for w in $l; do [[ "$w" == CFG_INSECURE=* ]] && got=${w#*=}; done
+		[ "$got" = "$2" ] || return 1
+	done <<<"$1"
+	[ "$n" -ge 4 ]
+}
+expect "reefs: every OP-TEE make call ends with CFG_INSECURE=y, so the REE FS opens and commits objects" \
+	optee_insecure "$mlog" y
+not_insecure() { ! optee_insecure "$1" y; }
+expect "a reefs make log with CFG_INSECURE=n fails the reefs check" not_insecure "${mlog//CFG_INSECURE=y/CFG_INSECURE=n}"
+
+# (f) the production gate (#306) reads the conf.mk OP-TEE generated. Passing:
+# the fixtures of a good build show no test code and the NV selection's
+# storage flags (reefs: CFG_INSECURE=y, no RPMB integrity), and the build says
+# it checked them.
+check "the build checks the generated OP-TEE conf.mk" 0 \
+	"secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS=y CFG_RPMB_FS=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"
+conf_has() { local c=$1 f; shift; for f in "$@"; do file_has "$c" "$f" || return 1; done; }
+for c in optee optee-devkit; do
+	expect "the passing $c conf.mk fixture is production with the reefs storage" conf_has "$TMP_ROOT/ok/work/build-1/build/$c/conf.mk" \
+		CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y
+done
+# Failing: a conf.mk in which a platform default turned one back on.
+for c in CFG_ENABLE_EMBEDDED_TESTS=y CFG_TEE_CORE_EMBED_INTERNAL_TESTS=y CFG_TA_MBEDTLS_SELF_TEST=y; do
+	n=conf-${c%%=*}
+	fullrun "$n" "$oklock" STUB_CONF_SET="$c"
+	check "a conf.mk with $c fails the build" nonzero "$c, a production OP-TEE needs ${c%=y}=n" "nothing published"
+	expect "a conf.mk with $c publishes nothing" nothing_published "$n"
+done
+# conf_refused <name> <selection> <conf.mk words> <message>: refused, nothing published.
+conf_refused() {
+	fullrun "$1" "$oklock" TRUSTED_IMX95_FTPM_NV="$2" STUB_CONF_SET="$3"
+	check "$2: a conf.mk with $3 fails the build" nonzero "$4" "nothing published"
+	expect "$2: a conf.mk with $3 publishes nothing" nothing_published "$1"
+}
+conf_refused conf-reefs-secure reefs CFG_INSECURE=n \
+	"CFG_INSECURE=n, the reefs NV storage needs CFG_INSECURE=y"
+conf_refused conf-reefs-rpmbint reefs CFG_REE_FS_INTEGRITY_RPMB=y \
+	"CFG_REE_FS_INTEGRITY_RPMB=y, the reefs NV storage needs CFG_REE_FS_INTEGRITY_RPMB=n"
+conf_refused conf-unset reefs CFG_INSECURE= \
+	"CFG_INSECURE=<unset>, the reefs NV storage needs CFG_INSECURE=y"
+conf_refused conf-rpmb-insecure rpmb CFG_INSECURE=y \
+	"CFG_INSECURE=y, the rpmb NV storage needs CFG_INSECURE=n"
+conf_refused conf-rpmb-noint rpmb CFG_REE_FS_INTEGRITY_RPMB=n \
+	"CFG_REE_FS_INTEGRITY_RPMB=n, the rpmb NV storage needs CFG_REE_FS_INTEGRITY_RPMB=y"
+
+# OP-TEE's effective window (#377 slice 3): conf.mk's TZDRAM is the lock's BL32
+# window, as numbers. The values come from the lock at run time.
+tz_base=$(sed -n 's/^BL32_BASE=//p' "$oklock")
+tz_size=$(sed -n 's/^BL32_SIZE=//p' "$oklock")
+tz_base_off=$(printf '0x%08X' $((tz_base + 0x200000)))
+tz_size_off=$(printf '0x%08X' $((tz_size - 0x200000)))
+conf_refused conf-tz-start reefs "CFG_TZDRAM_START=$tz_base_off" \
+	"CFG_TZDRAM_START=$tz_base_off differs from the lock's BL32_BASE $tz_base"
+conf_refused conf-tz-size reefs "CFG_TZDRAM_SIZE=$tz_size_off" \
+	"CFG_TZDRAM_SIZE=$tz_size_off differs from the lock's BL32_SIZE $tz_size"
+conf_refused conf-tz-unset reefs "CFG_TZDRAM_START=" \
+	"CFG_TZDRAM_START=<unset> is not a number"
+conf_refused conf-tz-word reefs "CFG_TZDRAM_SIZE=SZ_32M" \
+	"CFG_TZDRAM_SIZE=SZ_32M is not a number"
+fullrun conf-tz-dec "$oklock" STUB_CONF_SET="CFG_TZDRAM_START=$((tz_base)) CFG_TZDRAM_SIZE=$((tz_size))"
+check "a conf.mk giving the lock's window in decimal builds and publishes" 0 "secure-world-build: OK"
+
+# The optee-board line (#377 slice 3): conf.mk's DDR size, the console UART
+# base from the register header and the shared memory worked out from the sum.
+oplat=$(sed -n 's/^OPTEE_PLATFORM=//p' "$oklock")
+shm_end=$(printf '0x%08X-0x%08X' $((tz_base + tz_size)) $((tz_base + tz_size + 0x00200000 - 1)))
+board_line() { local l; while IFS= read -r l; do [[ "$l" == "optee-board: "* ]] && echo "$l"; done <"$1"; }
+expect "build-info records the board tee.bin was built for" [ "$(board_line "$TMP_ROOT/ok/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=0x80000000 console-uart=0x44380000 nsec-shm=$shm_end (console-uart from UART1_BASE in core/arch/arm/plat-imx/registers/imx95.h)" ]
+expect "build-info keeps the lock line check_sw_build reads" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" "lock: "
+fullrun board-num "$oklock" STUB_CONF_SET="CFG_UART_BASE=0x44380000 CFG_SHMEM_START=$((tz_base + tz_size))"
+check "a conf.mk giving the board values as plain numbers builds" 0 "secure-world-build: OK"
+expect "plain numbers: the line names conf.mk as the UART's source" [ "$(board_line "$TMP_ROOT/board-num/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=0x80000000 console-uart=0x44380000 nsec-shm=$shm_end (console-uart from conf.mk)" ]
+fullrun board-unread "$oklock" STUB_CONF_SET="CFG_DDR_SIZE= CFG_UART_BASE=UART9_BASE CFG_SHMEM_SIZE=SZ_2M"
+check "board values this script cannot read do not stop the build" 0 "secure-world-build: OK"
+expect "values this script cannot read are written as unread" [ "$(board_line "$TMP_ROOT/board-unread/out/build-info.txt")" = \
+	"optee-board: PLATFORM=$oplat ddr-size=unread console-uart=unread nsec-shm=unread (console-uart from UART9_BASE)" ]
+
+# The hardening set and the gate's flags are the platform image's
+# (TRUSTED_IMX95_OPTEE_HARDENING and TRUSTED_IMX95_OPTEE_CONF_REQUIRED of
+# optee-ftpm-flags.inc, which optee-os and optee-os-tadevkit require), not a
+# copy in the script: the build runs from a copy of the repository whose inc is
+# edited, and follows it.
+# inc_run <name> <from> <to> [VAR=value...]: fullrun of a repository copy with
+# from -> to in the inc.
+inc_run() {
+	local n=$1 r=$TMP_ROOT/$1.repo l swsave=$sw inc
+	mkdir -p "$r"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$ROOT/secure-world" "$r/"
+	inc=$r/platform-image/recipes-security/optee/optee-ftpm-flags.inc
+	: >"$inc.new"
+	while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "${l//"$2"/"$3"}" >>"$inc.new"; done <"$inc"
+	if cmp -s "$inc" "$inc.new"; then
+		RC=99 OUT="inc_run: '$2' is not in optee-ftpm-flags.inc"
+		return 0
+	fi
+	mv "$inc.new" "$inc"
+	sw=$r/scripts/secure-world-build.sh
+	fullrun "$n" "$oklock" "${@:4}"
+	sw=$swsave
+}
+hend='CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"'
+inc_run inc-extra "$hend" "${hend%\"} CFG_CORE_PAUTH=y\""
+check "a flag added to the inc's hardening set builds and publishes" 0 "secure-world-build: OK"
+inc_log=
+[ ! -f "$TMP_ROOT/inc-extra/make.log" ] || inc_log=$(<"$TMP_ROOT/inc-extra/make.log")
+inc_os=$(printf '%s\n' "$inc_log" | while IFS= read -r l; do [[ "$l" == *"/optee "* && "$l" == *" all"* ]] && echo "$l"; done | head -n 1 || true)
+inc_kit=$(printf '%s\n' "$inc_log" | while IFS= read -r l; do [[ "$l" == *ta_dev_kit* ]] && echo "$l"; done | head -n 1 || true)
+expect "OP-TEE OS takes the inc's hardening set" has "$inc_os" " CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y "
+expect "the TA dev kit takes the inc's hardening set" has "$inc_kit" " CFG_TA_STACK_PROTECTOR_STRONG=y CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y "
+inc_info=
+[ ! -f "$TMP_ROOT/inc-extra/out/build-info.txt" ] || inc_info=$(<"$TMP_ROOT/inc-extra/out/build-info.txt")
+expect "build-info records the inc's hardening set" has "$inc_info" \
+	"CFG_WITH_SOFTWARE_PRNG=y CFG_CORE_PAUTH=y (ELE-seeded)"
+# CFG_INSECURE is the NV selection's, never the shared sets': a hardening set or
+# gate that carries it, or a selection whose flag set or conf.mk set has the
+# wrong value, stops the build.
+for v in n y; do
+	inc_run "inc-insecure-$v" "$hend" "${hend%\"} CFG_INSECURE=$v\""
+	check "an inc hardening set carrying CFG_INSECURE=$v fails the build" nonzero \
+		"TRUSTED_IMX95_OPTEE_HARDENING must not carry CFG_INSECURE"
+	expect "an inc hardening set carrying CFG_INSECURE=$v publishes nothing" nothing_published "inc-insecure-$v"
+done
+inc_run inc-gate-insecure 'CFG_TA_MBEDTLS_SELF_TEST=n"' 'CFG_TA_MBEDTLS_SELF_TEST=n CFG_INSECURE=n"'
+check "an inc gate carrying CFG_INSECURE fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must not carry CFG_INSECURE"
+expect "an inc gate carrying CFG_INSECURE publishes nothing" nothing_published inc-gate-insecure
+inc_run inc-reefs-secure 'CFG_RPMB_FS=n CFG_INSECURE=y"' 'CFG_RPMB_FS=n CFG_INSECURE=n"'
+check "a reefs flag set with CFG_INSECURE=n, whose REE FS refuses every object, fails the build" nonzero \
+	"the reefs flag set must carry CFG_INSECURE=y"
+expect "a reefs flag set with CFG_INSECURE=n publishes nothing" nothing_published inc-reefs-secure
+inc_run inc-rpmb-insecure 'CFG_RPMB_TESTKEY=n CFG_INSECURE=n"' 'CFG_RPMB_TESTKEY=n CFG_INSECURE=y"' TRUSTED_IMX95_FTPM_NV=rpmb
+check "an rpmb flag set with CFG_INSECURE=y fails the build" nonzero \
+	"the rpmb flag set must carry CFG_INSECURE=n"
+expect "an rpmb flag set with CFG_INSECURE=y publishes nothing" nothing_published inc-rpmb-insecure
+inc_run inc-reefs-conf 'CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=y"' 'CFG_REE_FS_INTEGRITY_RPMB=n CFG_INSECURE=n"'
+check "a reefs conf.mk set that disagrees with its flag set fails the build" nonzero \
+	"TRUSTED_IMX95_FTPM_NV_CONF[reefs] must require CFG_INSECURE=y"
+expect "a reefs conf.mk set that disagrees with its flag set publishes nothing" nothing_published inc-reefs-conf
+inc_run inc-tests "$hend" 'CFG_ENABLE_EMBEDDED_TESTS=y CFG_TA_MBEDTLS_SELF_TEST=n CFG_WITH_SOFTWARE_PRNG=y"'
+check "an inc hardening set with embedded tests fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_HARDENING must carry CFG_ENABLE_EMBEDDED_TESTS=n"
+# The mbedTLS self-test (#315) is off in both sets as well.
+inc_run inc-selftest "$hend" 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=y CFG_WITH_SOFTWARE_PRNG=y"'
+check "an inc hardening set with the mbedTLS self-test fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_HARDENING must carry CFG_TA_MBEDTLS_SELF_TEST=n"
+expect "an inc hardening set with the mbedTLS self-test publishes nothing" nothing_published inc-selftest
+inc_run inc-gate-selftest 'CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"' 'CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"'
+check "an inc gate without CFG_TA_MBEDTLS_SELF_TEST=n fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must carry CFG_TA_MBEDTLS_SELF_TEST=n"
+expect "an inc gate without CFG_TA_MBEDTLS_SELF_TEST=n publishes nothing" nothing_published inc-gate-selftest
+inc_run inc-gate 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"' 'CFG_ENABLE_EMBEDDED_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n"'
+check "an inc gate without CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n fails the build" nonzero \
+	"TRUSTED_IMX95_OPTEE_CONF_REQUIRED must carry CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n"
+expect "an inc gate without CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n publishes nothing" nothing_published inc-gate
 expect "build-info records the vendor make environment" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" \
 	"vendor-make-env: env -i PATH=<work>/venv/bin:/usr/local/bin:/usr/bin:/bin HOME=<work>/home LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH"
 
@@ -589,7 +852,7 @@ no_leaked_args() { [[ "$(<"$1")" != *"/leaked-by-caller/"* ]]; }
 expect "no make command line carries the caller's CC or CROSS_COMPILE" no_leaked_args "$TMP_ROOT/leak/make.log"
 
 # The OP-TEE the boot container ships takes its NV storage from the selector
-# the platform image uses (optee-ftpm-flags.inc, owner ruling 1234): for each
+# the platform image uses (optee-ftpm-flags.inc, the owner's decision): for each
 # value, the same OP-TEE flag set on the dev kit and OS builds, and the fTPM
 # TA's storage ID from optee-ftpm_*.bb. A script that hard-codes one set, or
 # ignores the selector, fails here.
@@ -631,12 +894,18 @@ for nv in reefs rpmb; do
 	expect "$nv: the TA dev kit carries the inc's flag set" carries_set "$nv_kit" "$nv_set"
 	expect "$nv: the fTPM TA's storage ID is the recipe's ($nv_sid)" has "$nv_ta" " CFG_FTPM_TA_TEE_STORAGE_ID=$nv_sid"
 	expect "$nv: build-info.txt names the NV selection" has "$(<"$TMP_ROOT/nv-$nv/out/build-info.txt")" "ftpm-nv: $nv"
+	nv_ins=y
+	[ "$nv" = reefs ] || nv_ins=n
+	expect "$nv: every OP-TEE make call ends with CFG_INSECURE=$nv_ins" optee_insecure "$nv_log" "$nv_ins"
+	nv_conf=$(flag_value "$nv_inc" TRUSTED_IMX95_FTPM_NV_CONF "$nv" || true)
+	expect "optee-ftpm-flags.inc has a $nv conf.mk set" test -n "$nv_conf"
+	check "$nv: the build checks the conf.mk set of the selection" 0 "secure-world-build: optee conf.mk: CFG_ENABLE_EMBEDDED_TESTS=n CFG_TEE_CORE_EMBED_INTERNAL_TESTS=n CFG_TA_MBEDTLS_SELF_TEST=n $nv_conf"
 done
 fullrun nv-bad "$oklock" TRUSTED_IMX95_FTPM_NV=emmc
 check "an unknown TRUSTED_IMX95_FTPM_NV is refused" nonzero "TRUSTED_IMX95_FTPM_NV must be reefs or rpmb, not emmc"
 expect "nothing is published for an unknown NV selection" nothing_published nv-bad
 
-# One selection for both builds (owner ruling 1234): the image build's own
+# One selection for both builds (the owner's decision): the image build's own
 # configuration, the conf/*.conf of its build directory, selects the NV backend
 # of this build when the environment does not, and a disagreement with the
 # environment or between two files fails closed before anything is built.
@@ -794,6 +1063,162 @@ bl32_size=$(lock_value "$good" BL32_SIZE)
 tfa_log_ok() { tfa_call_ok "$mlog" "$TMP_ROOT/ok/work" "$tfa_plat"; }
 tfa_log_ok_with() { tfa_call_ok "$1" "$TMP_ROOT/ok/work" "$tfa_plat"; }
 tfa_log_bad() { ! tfa_log_ok_with "$1"; }
+
+# The TF-A release set (#377 slice 1) is TRUSTED_IMX95_TFA_RELEASE of
+# imx-atf-flags.inc, which the image's imx-atf bbappend requires as well: one
+# set, two readers. The script passes it on the BL31 make line, names it on the
+# build-info tfa: line, and stops when the inc is missing or a name repeats.
+tfa_inc=$ROOT/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
+# tfa_set_of <inc>: the quoted value of the TRUSTED_IMX95_TFA_RELEASE line.
+tfa_set_of() {
+	local l
+	[ -f "$1" ] || return 1
+	while IFS= read -r l || [ -n "$l" ]; do
+		if [[ "$l" == 'TRUSTED_IMX95_TFA_RELEASE = "'*'"' ]]; then
+			l=${l#*\"}
+			printf '%s\n' "${l%\"}"
+			return 0
+		fi
+	done <"$1"
+	return 1
+}
+tfa_set=$(tfa_set_of "$tfa_inc" || true)
+expect "imx-atf-flags.inc has a TF-A release set" test -n "$tfa_set"
+expect "the TF-A release set is the plan's" test "$tfa_set" = \
+	"DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0"
+# bl31_carries <log> <set>: every BL31 call carries the set, in order, once.
+bl31_carries() {
+	local l c=0
+	while IFS= read -r l; do
+		[[ "$l" == *"/src/tfa "* ]] || continue
+		c=$((c + 1))
+		[[ " $l " == *" $2 "* ]] || return 1
+		[[ "$l" != *" DEBUG="*" DEBUG="* ]] || return 1
+	done <<<"$1"
+	[ "$c" -eq 2 ]
+}
+expect "the BL31 make line carries the inc's TF-A release set" bl31_carries "$mlog" "$tfa_set"
+expect "build-info names the TF-A release set" has "$(<"$TMP_ROOT/ok/out/build-info.txt")" "release: $tfa_set"
+# The BL31 posture gate (#377 slice 2): each build writes make's own database
+# of the BL31 make line (its arguments, -p -n in place of -j), judges it with
+# tfa-posture-check.py --make-db, the stack protector open by name, and stops
+# before publishing on a FAIL.
+# db_calls_ok <build log> <db log> <work>: one database call per build, with the
+# BL31 build call's arguments.
+db_calls_ok() {
+	local n l b d c
+	for n in 1 2; do
+		b='' d='' c=0
+		while IFS= read -r l; do [[ "$l" == *"-C $3/build-$n/src/tfa "* ]] && b=$l; done <<<"$1"
+		while IFS= read -r l; do
+			[[ "$l" == *"-C $3/build-$n/src/tfa "* ]] || continue
+			d=$l
+			c=$((c + 1))
+		done <<<"$2"
+		[ "$c" -eq 1 ] && [ -n "$b" ] || return 1
+		[[ "$b" =~ ^(.*)\ -j[0-9]+(\ .*)$ ]] || return 1
+		b=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
+		[ "${d/ -p -n / }" = "$b" ] || return 1
+	done
+}
+expect "each build dumps make's database of the BL31 make line, -p -n in place of -j" \
+	db_calls_ok "$mlog" "$(<"$TMP_ROOT/ok/make.log.db")" "$TMP_ROOT/ok/work"
+db_calls_bad() { ! db_calls_ok "$@"; }
+dblog=$(<"$TMP_ROOT/ok/make.log.db")
+expect "a database call with another argument is refused by the check" db_calls_bad "$mlog" \
+	"${dblog// SPD=opteed / SPD=tspd }" "$TMP_ROOT/ok/work"
+expect "build-info carries the judged BL31 posture, the stack protector open" has \
+	"$(<"$TMP_ROOT/ok/out/build-info.txt")" \
+	"tfa-posture: DEBUG=0 LOG_LEVEL=20 ENABLE_ASSERTIONS=1 HARDEN_SLS=1 SEPARATE_CODE_AND_RODATA=1 SDEI_SUPPORT=0 ENABLE_STACK_PROTECTOR=none(open)"
+fullrun tfadb-fail "$oklock" STUB_TFA_DB_SET=ENABLE_ASSERTIONS=0
+check "a BL31 setting make's database does not meet stops the build" nonzero \
+	"FAIL ENABLE_ASSERTIONS got=0 want=1" "BL31 posture"
+expect "a BL31 posture FAIL publishes nothing" nothing_published tfadb-fail
+# The OP-TEE advisory check (#377 slice 4): each build runs optee-cve-check.py
+# on the fetched OP-TEE tree before it builds OP-TEE, and build-info.txt records
+# the counts with the table's SHA-256. Open CVEs do not stop the build (the
+# report is docs/secure-world/optee-cves.md); a check that cannot run does.
+cve_sum=$(sha256sum "$ROOT/secure-world/optee-cves.txt" | cut -d' ' -f1)
+cve_line() { local l; [ -f "$1" ] || return 0; while IFS= read -r l; do [[ "$l" == "optee-cves: "* ]] && echo "$l"; done <"$1"; }
+# The stub OP-TEE tree carries none of the files the table names: every CVE open.
+expect "build-info records the OP-TEE advisory result and the table's SHA-256" \
+	[ "$(cve_line "$TMP_ROOT/ok/out/build-info.txt")" = "optee-cves: fixed=0 open=4 unread=0 table-sha256=$cve_sum" ]
+# optee_image_built <name>: the run made the OP-TEE image (the optee ... all call).
+optee_image_built() {
+	local l
+	while IFS= read -r l; do [[ "$l" == *"/optee "* && "$l" == *" all"* ]] && return 0; done <"$TMP_ROOT/$1/make.log"
+	return 1
+}
+expect "an ok build makes the OP-TEE image" optee_image_built ok
+# cve_run <name> <table text, or empty for no table>: a stubbed build from a copy
+# of the repository whose secure-world/optee-cves.txt is replaced.
+cve_run() {
+	local n=$1 r=$TMP_ROOT/$1.repo swsave=$sw
+	mkdir -p "$r/secure-world"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$r/"
+	[ -z "$2" ] || printf '%s\n' "$2" >"$r/secure-world/optee-cves.txt"
+	sw=$r/scripts/secure-world-build.sh
+	fullrun "$n" "$oklock"
+	sw=$swsave
+}
+optee_image_not_built() { ! optee_image_built "$1"; }
+cve_run cve-malformed "CVE-2026-33317 not-a-commit core/x.c pattern"
+check "a malformed advisory table stops the build" nonzero "optee-cve-check" "OP-TEE advisory check"
+expect "a malformed advisory table publishes nothing" nothing_published cve-malformed
+expect "the advisory check runs before the OP-TEE image is built" optee_image_not_built cve-malformed
+cve_run cve-missing ""
+check "a missing advisory table stops the build" nonzero "OP-TEE advisory check"
+expect "a missing advisory table publishes nothing" nothing_published cve-missing
+cve_run cve-unread "CVE-2026-33317 UNREAD UNREAD UNREAD"
+check "an unread advisory line is reported, not a stop" 0 "secure-world-build: OK" "FAIL unread: CVE-2026-33317"
+expect "build-info counts the unread CVE" \
+	[ "$(cve_line "$TMP_ROOT/cve-unread/out/build-info.txt")" = \
+		"optee-cves: fixed=0 open=0 unread=1 table-sha256=$(sha256sum "$TMP_ROOT/cve-unread.repo/secure-world/optee-cves.txt" | cut -d' ' -f1)" ]
+# tfa_inc_run <name> <from> <to>: fullrun of a repository copy with from -> to
+# in imx-atf-flags.inc; an empty <from> removes the inc.
+tfa_inc_run() {
+	local n=$1 r=$TMP_ROOT/$1.repo l swsave=$sw inc
+	mkdir -p "$r"
+	cp -R "$ROOT/scripts" "$ROOT/platform-image" "$ROOT/system-manager" "$ROOT/secure-world" "$r/"
+	inc=$r/platform-image/recipes-bsp/imx-atf/imx-atf-flags.inc
+	if [ -z "$2" ]; then
+		rm -f "$inc"
+	else
+		if [ ! -f "$inc" ]; then
+			RC=99 OUT="tfa_inc_run: no imx-atf-flags.inc"
+			return 0
+		fi
+		: >"$inc.new"
+		while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "${l//"$2"/"$3"}" >>"$inc.new"; done <"$inc"
+		if cmp -s "$inc" "$inc.new"; then
+			RC=99 OUT="tfa_inc_run: '$2' is not in imx-atf-flags.inc"
+			return 0
+		fi
+		mv "$inc.new" "$inc"
+	fi
+	sw=$r/scripts/secure-world-build.sh
+	fullrun "$n" "$oklock"
+	sw=$swsave
+}
+tfa_inc_run tfa-inc-missing '' ''
+check "the build dies when the TF-A inc is missing" nonzero "imx-atf-flags.inc: no such file"
+expect "a missing TF-A inc publishes nothing" nothing_published tfa-inc-missing
+tfa_inc_run tfa-inc-twice 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 LOG_LEVEL=40"'
+check "the build dies when a name appears twice in TRUSTED_IMX95_TFA_RELEASE" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE sets LOG_LEVEL twice"
+expect "a TF-A set with a repeated name publishes nothing" nothing_published tfa-inc-twice
+tfa_inc_run tfa-inc-debug 'DEBUG=0 ' 'DEBUG=1 '
+check "a TF-A set without DEBUG=0 fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE must carry DEBUG=0"
+expect "a TF-A set without DEBUG=0 publishes nothing" nothing_published tfa-inc-debug
+tfa_inc_run tfa-inc-plat 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 SPD=none"'
+check "a TF-A set that names SPD, which the lock and script set, fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE must not carry SPD"
+expect "a TF-A set that names SPD publishes nothing" nothing_published tfa-inc-plat
+tfa_inc_run tfa-inc-shape 'SDEI_SUPPORT=0"' 'SDEI_SUPPORT=0 X=a;b"'
+check "a TF-A set that is not NAME=value words fails the build" nonzero \
+	"TRUSTED_IMX95_TFA_RELEASE is not NAME=value words"
+expect "a malformed TF-A set publishes nothing" nothing_published tfa-inc-shape
 expect "the BL31 build is one make call per clean build: PLAT=$tfa_plat (from bsp.lock) SPD=opteed bl31, output under the build dir" tfa_log_ok
 bl31_line="-C $TMP_ROOT/ok/work/build-1/src/tfa -j1 BUILD_BASE=$TMP_ROOT/ok/work/build-1/build/tfa PLAT=$tfa_plat SPD=opteed BL32_BASE=$bl32_base BL32_SIZE=$bl32_size bl31"
 bl31_line2=${bl31_line//build-1/build-2}
@@ -916,12 +1341,20 @@ expect "a wrong artefact hash publishes nothing" nothing_published badhash
 # files, so a changed pin or flag cannot leave old hashes standing.
 # The NV storage selection is part of it: the TRUSTED_IMX95_FTPM_NV lines of
 # optee-ftpm-flags.inc and the FTPM_TA_STORAGE_ID lines of the fTPM recipe,
-# which the script reads its OP-TEE storage flags and TA storage ID from.
-# optee_config_digest [lock [script [inc [recipe]]]]: defaults to the committed files.
+# which the script reads its OP-TEE storage flags and TA storage ID from, and
+# the inc's TRUSTED_IMX95_OPTEE_HARDENING line, its hardening set.
+# The TF-A release set (TRUSTED_IMX95_TFA_RELEASE of imx-atf-flags.inc, #377)
+# is part of it as well: the BL31 make line takes it.
+# optee_config_digest [lock [script [inc [recipe [tfa-inc]]]]]: defaults to the committed files.
 optee_config_digest() {
-	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} l on=0 acc=
+	local lk=${1:-$good} sc=${2:-$sw} inc=${3:-$nv_inc} bb=${4:-$nv_bb} ti=${5:-$tfa_inc} l on=0 acc=
+	if [ -f "$ti" ]; then
+		while IFS= read -r l || [ -n "$l" ]; do
+			[[ "$l" == "TRUSTED_IMX95_TFA_RELEASE "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
+		done <"$ti"
+	fi
 	while IFS= read -r l || [ -n "$l" ]; do
-		[[ "$l" == TRUSTED_IMX95_FTPM_NV* ]] && acc+="${l//[[:space:]]/ }"$'\n'
+		[[ "$l" == TRUSTED_IMX95_FTPM_NV* || "$l" == "TRUSTED_IMX95_OPTEE_HARDENING "* ]] && acc+="${l//[[:space:]]/ }"$'\n'
 	done <"$inc"
 	while IFS= read -r l || [ -n "$l" ]; do
 		[[ "$l" == "FTPM_TA_STORAGE_ID["* || "$l" == "TRUSTED_IMX95_FTPM_NV ?="* ]] && acc+="${l//[[:space:]]/ }"$'\n'
@@ -987,10 +1420,17 @@ edited_copy() {
 }
 ftpm_script=$(edited_copy ftpm-script.sh "$sw" CFG_PKCS11_TA=y CFG_PKCS11_TA=n)
 expect "a changed OP-TEE flag in the script fails the digest guard" not_tied_with "$good" "$ftpm_script"
-dg_inc=$(edited_copy flags.inc "$nv_inc" '[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n"' '[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y"')
+dg_inc=$(edited_copy flags.inc "$nv_inc" 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_FLAGS[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
+dg_conf=$(edited_copy conf.inc "$nv_inc" 'NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=n ' 'NV_CONF[reefs] = "CFG_REE_FS=y CFG_RPMB_FS=y ')
+expect "a changed conf.mk set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_conf"
 expect "a changed NV flag set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_inc"
+dg_hard=$(edited_copy hard.inc "$nv_inc" 'CFG_CORE_ASLR=y CFG_CORE_STACK' 'CFG_CORE_ASLR=n CFG_CORE_STACK')
+expect "a changed hardening set in optee-ftpm-flags.inc fails the digest guard" not_tied_with "$good" "$sw" "$dg_hard"
 dg_bb=$(edited_copy ftpm.bb "$nv_bb" '[reefs] = "TEE_STORAGE_PRIVATE_REE"' '[reefs] = "TEE_STORAGE_PRIVATE_RPMB"')
 expect "a changed fTPM storage ID in the recipe fails the digest guard" not_tied_with "$good" "$sw" "$nv_inc" "$dg_bb"
+dg_tfa=$(edited_copy tfa.inc "$tfa_inc" 'LOG_LEVEL=20' 'LOG_LEVEL=40' || true)
+expect "a changed TF-A release set in imx-atf-flags.inc fails the digest guard" \
+	not_tied_with "$good" "$sw" "$nv_inc" "$nv_bb" "${dg_tfa:-$tfa_inc}"
 
 # --- build.md's pin rows follow bsp.lock ----------------------------------------
 # The pin table of build.md states each source's repository and commit as prose.

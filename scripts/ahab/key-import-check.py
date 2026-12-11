@@ -9,7 +9,7 @@ is a production derivation.
       real device.
 
   key-import-check.py check <blob> <MK_SK hex file> <raw key file>
-      Check a key_import TLV blob built by SPSDK 3.14.0 (RFC 3394 wrapping,
+      Check a key_import TLV blob built by SPSDK 3.14.1 (RFC 3394 wrapping,
       CMAC): derive OEM_IMPORT_WRAP_SK and OEM_IMPORT_CMAC_SK from the MK_SK
       (HKDF-SHA256, zero salt, the info strings the SPSDK source uses), check the
       trailing 16-byte CMAC over everything before it, and unwrap the wrapped key
@@ -17,9 +17,18 @@ is a production derivation.
       value, the 16 bytes before them are not part of it but the tag and length
       bytes of the signature TLV are; the wrapped key is the TLV before that.
 
+  key-import-check.py kat <vectors JSON>
+      Run the three primitives `check` uses (HKDF-SHA256, AES key unwrap,
+      AES-CMAC) and the P-256 ECDH the key chain's enclave double uses on
+      published known-answer vectors (test/fixtures/okp-kat: RFC 5869
+      Appendix A.1, RFC 3394 section 4, RFC 4493 section 4, RFC 5903 section
+      8.1) and print one ok/FAIL line per vector.
+
 Exit codes of `check`: 0 valid, 1 CMAC or key mismatch, 2 blob or input unusable.
+Exit codes of `kat`: 0 every vector matches, 1 a vector differs, 2 file unusable.
 """
 
+import json
 import sys
 
 from cryptography.exceptions import InvalidSignature
@@ -30,10 +39,45 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.keywrap import InvalidUnwrap, aes_key_unwrap
 
 SIG_LEN = 16
+# The identifier octets of the blob's last two items. SPSDK 3.14.1
+# spsdk/image/ahab/tlv.py, KeyImportTLV: KiEncryptedPrk (the wrapped key) has
+# TAG 21 and KiSignature (the CMAC) TAG 30, both via Ki: application class,
+# primitive, so each identifier octet is 0x40 | TAG.
+WRAPPED_TAG = 0x40 | 21
+SIG_TAG = 0x40 | 30
+
+
+def hkdf_sha256(ikm, salt, info, length):
+    """HKDF-SHA256 (RFC 5869): the general form the known-answer test drives."""
+    return HKDF(algorithm=hashes.SHA256(), length=length, salt=salt, info=info).derive(ikm)
 
 
 def hkdf(ikm, info):
-    return HKDF(algorithm=hashes.SHA256(), length=32, salt=bytes(32), info=info).derive(ikm)
+    """The import path's HKDF: zero 32-byte salt, 32-byte output."""
+    return hkdf_sha256(ikm, bytes(32), info, 32)
+
+
+def unwrap(kek, wrapped):
+    """AES key unwrap (RFC 3394); raises InvalidUnwrap on an integrity failure."""
+    return aes_key_unwrap(kek, wrapped)
+
+
+def cmac_tag(key, msg):
+    """AES-CMAC (RFC 4493): the 16-byte tag of msg under key."""
+    c = cmac.CMAC(algorithms.AES(key))
+    c.update(msg)
+    return c.finalize()
+
+
+def cmac_ok(key, msg, tag):
+    """True when tag is the AES-CMAC of msg under key (constant-time compare)."""
+    c = cmac.CMAC(algorithms.AES(key))
+    c.update(msg)
+    try:
+        c.verify(tag)
+    except InvalidSignature:
+        return False
+    return True
 
 
 def derive(own_path, peer_path):
@@ -77,19 +121,17 @@ def check(blob_path, mksk_path, raw_path):
     items = find_wrapped(blob)
     sig_start, sig_value_start, sig = items[-1]
     wrapped = items[-2][2]
+    if blob[sig_start] != SIG_TAG or blob[items[-2][0]] != WRAPPED_TAG:
+        raise ValueError("last two TLVs are not the wrapped key and the signature")
     if len(sig) != SIG_LEN:
         raise ValueError("signature TLV is not 16 bytes")
     wrap_sk = hkdf(mksk, b"oemelefwkeyimportwrap256")
     cmac_sk = hkdf(mksk, b"oemelefwkeyimportcmac256")
-    c = cmac.CMAC(algorithms.AES(cmac_sk))
-    c.update(blob[:-SIG_LEN])
-    try:
-        c.verify(sig)
-    except InvalidSignature:
+    if not cmac_ok(cmac_sk, blob[:-SIG_LEN], sig):
         print("key-import-check: CMAC mismatch")
         return 1
     try:
-        plain = aes_key_unwrap(wrap_sk, wrapped)
+        plain = unwrap(wrap_sk, wrapped)
     except InvalidUnwrap:
         print("key-import-check: unwrap failed")
         return 1
@@ -100,6 +142,62 @@ def check(blob_path, mksk_path, raw_path):
     return 0
 
 
+def p256_point(x, y):
+    """The P-256 public key at (x, y); raises ValueError off the curve."""
+    return ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"), int.from_bytes(y, "big"), ec.SECP256R1()).public_key()
+
+
+def ecdh_p256_ok(v):
+    """ECDH on P-256 (RFC 5903 section 8.1 layout): each private key gives its
+    public point and both sides agree on the shared x coordinate."""
+    h = bytes.fromhex
+    try:
+        i = ec.derive_private_key(int.from_bytes(h(v["i"]), "big"), ec.SECP256R1())
+        r = ec.derive_private_key(int.from_bytes(h(v["r"]), "big"), ec.SECP256R1())
+        gi = p256_point(h(v["gix"]), h(v["giy"]))
+        gr = p256_point(h(v["grx"]), h(v["gry"]))
+    except ValueError:
+        return False
+    want = h(v["girx"])
+    return (
+        i.public_key().public_numbers() == gi.public_numbers()
+        and r.public_key().public_numbers() == gr.public_numbers()
+        and i.exchange(ec.ECDH(), gr) == want
+        and r.exchange(ec.ECDH(), gi) == want
+    )
+
+
+def kat_one(v):
+    """Run one known-answer vector; True when the primitive gives the expected bytes."""
+    h = bytes.fromhex
+    kind = v["primitive"]
+    if kind == "hkdf-sha256":
+        return hkdf_sha256(h(v["ikm"]), h(v["salt"]), h(v["info"]), v["length"]) == h(v["okm"])
+    if kind == "aes-key-unwrap":
+        try:
+            return unwrap(h(v["kek"]), h(v["wrapped"])) == h(v["key_data"])
+        except InvalidUnwrap:
+            return False
+    if kind == "aes-cmac":
+        tag = h(v["tag"])
+        return cmac_tag(h(v["key"]), h(v["message"])) == tag and cmac_ok(h(v["key"]), h(v["message"]), tag)
+    if kind == "ecdh-p256":
+        return ecdh_p256_ok(v)
+    raise ValueError(f"unknown primitive {kind!r}")
+
+
+def kat(path):
+    vectors = json.load(open(path))["vectors"]
+    if not vectors:
+        raise ValueError("no vectors")
+    failed = 0
+    for v in vectors:
+        good = kat_one(v)
+        print(f"{'ok' if good else 'FAIL'} {v['name']} ({v['source']})")
+        failed += not good
+    return 1 if failed else 0
+
+
 def main(argv):
     try:
         if len(argv) == 4 and argv[1] == "derive":
@@ -107,7 +205,9 @@ def main(argv):
             return 0
         if len(argv) == 5 and argv[1] == "check":
             return check(argv[2], argv[3], argv[4])
-    except (OSError, ValueError, IndexError) as e:
+        if len(argv) == 3 and argv[1] == "kat":
+            return kat(argv[2])
+    except (OSError, ValueError, IndexError, KeyError, TypeError) as e:
         print(f"key-import-check: {e}", file=sys.stderr)
         return 2
     print(__doc__, file=sys.stderr)

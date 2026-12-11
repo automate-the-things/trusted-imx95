@@ -8,6 +8,7 @@
 #include "hsm_api.h"
 
 #include "ele_client.h"
+#include "ele_hsm_backend.h"
 
 _Static_assert(HSM_SVC_KEY_STORE_FLAGS_LOAD == 0, "key store LOAD");
 _Static_assert(HSM_SVC_KEY_STORE_FLAGS_CREATE == (1u << 0), "key store CREATE");
@@ -22,6 +23,12 @@ _Static_assert(HSM_OP_KEY_GENERATION_FLAGS_STRICT_OPERATION == (1u << 7), "gener
 
 _Static_assert(HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION == (1u << 7), "delete STRICT_OPERATION");
 
+/* Data storage (PSA build): the store and retrieve request flags the backend sends. */
+_Static_assert(HSM_OP_DATA_STORAGE_FLAGS_STORE == (1u << 1), "data storage STORE");
+_Static_assert(HSM_OP_DATA_STORAGE_FLAGS_RETRIEVE == 0, "data storage RETRIEVE");
+_Static_assert(HSM_OP_DATA_STORAGE_FLAGS_EL2GO == (1u << 0), "data storage EL2GO (never sent)");
+_Static_assert(sizeof(((op_data_storage_args_t *)0)->data_id) == 4, "data storage id is 32 bits");
+
 _Static_assert(HSM_NO_ERROR == 0x0, "HSM_NO_ERROR");
 _Static_assert(HSM_NVM_ERROR == 0x5, "HSM_NVM_ERROR");
 _Static_assert(HSM_KEY_STORE_ERROR == 0xA, "HSM_KEY_STORE_ERROR");
@@ -33,5 +40,10 @@ _Static_assert(HSM_GENERAL_ERROR == 0xFF, "HSM_GENERAL_ERROR");
  * mapping in ele_hsm_backend.c is a renaming, not a shift. */
 _Static_assert(ELE_REQ_STRICT_OPERATION == 0x1u && ELE_REQ_MONOTONIC_COUNTER == 0x2u,
 	       "client request flags");
+
+/* Device attestation: the challenge lengths the backend accepts are the
+ * library's request nonce sizes (API version 1, and versions 2 and 3). */
+_Static_assert(DEV_ATTEST_NOUNCE_SIZE_V1 == ELE_ATTEST_CHALLENGE_V1, "attest challenge, API version 1");
+_Static_assert(DEV_ATTEST_NOUNCE_SIZE_V2 == ELE_ATTEST_CHALLENGE_V2, "attest challenge, API version 2 and 3");
 
 int ele_hsm_consts_ok;

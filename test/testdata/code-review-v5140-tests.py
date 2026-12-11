@@ -31,6 +31,29 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 SRC = (HERE.parent / "code-review.yml").read_text()
+
+
+# v5.19.0 (Tenant review B1): the head approval's env, HEAD_APPROVAL_JQ and
+# its inputs, read from the workflow; every approval_of reads it.
+def head_env(src):
+    out = {}
+    m = re.search(r"\n  HEAD_APPROVAL_JQ: \|\n((?:    [^\n]*\n|\n)+?)(?=  \S|\S)", src)
+    out["HEAD_APPROVAL_JQ"] = "".join(l[4:] + "\n" for l in m.group(1).split("\n")) if m else ""
+    for k in ("TENANT_APPROVER_ID", "SENSITIVE_PATHS", "SENSITIVE_WORDS", "SENSITIVE_PARTS"):
+        m = re.search(r"\n  " + k + r": '([^']*)'\n", src)
+        out[k] = m.group(1) if m else ""
+    # v5.19.0: no repository list here (code-review-v5190-tests.py tests the reader).
+    out["SENSITIVE_REPO_PATHS"] = ""
+    # v5.20.1: skip_cause, which both gates eval (CR_SKIP_SH in the workflow env).
+    m = re.search(r"\n  CR_SKIP_SH: \|\n((?:    [^\n]*\n|\n)+?)(?=  \S|\S)", src)
+    out["CR_SKIP_SH"] = "".join(l[4:] + "\n" for l in m.group(1).split("\n")) if m else ""
+    out["SENSITIVE_REPO_SH"] = "cr_repo_paths() { SENSITIVE_REPO_PATHS=; export SENSITIVE_REPO_PATHS; }"
+    return out
+
+
+HEAD_ENV = head_env(SRC)
+# The Tenant as GitHub's review API names it: its App's bot account, by id.
+TENANT_USER = {"login": "automatethethings-agent[bot]", "id": int(HEAD_ENV["TENANT_APPROVER_ID"] or 0), "type": "Bot"}
 TOKEN = "<fake-token-0123456789>"
 FAILS = 0
 
@@ -92,8 +115,9 @@ def main():
           "T1 line 1 is v5.14.0 or later")
     on = SRC.split("\non:\n", 1)[1].split("\n\n", 1)[0]
     check("\n  merge_group:\n    types: [checks_requested]" in "\n" + on, "T2 on: takes merge_group (checks_requested)")
-    check("pull_request_target:\n    types: [opened, reopened, synchronize, labeled, ready_for_review]" in on,
-          "T3 pull_request_target is unchanged")
+    # v5.14.7: `unlabeled` too (code-review-v5147-tests.py).
+    check(re.search(r"pull_request_target:\n    types: \[opened, reopened, synchronize, labeled, (unlabeled, )?ready_for_review\]", on) is not None,
+          "T3 pull_request_target is unchanged (v5.14.7: unlabeled added)")
     m = re.search(r"\nconcurrency:\n  group: \$\{\{ (.*) \}\}\n", SRC)
     check(m is not None and "github.event_name != 'merge_group'" in m.group(1), "T4 the workflow group keeps merge_group out of the PR group")
     if m:
@@ -104,7 +128,10 @@ def main():
         got = evaluate(g, dict(mg, **{"github.event_name": "pull_request_target", "github.event.action": "synchronize"}))
         check(got == "pr",
               "T6 a pull request's head event keeps the PR group")
-    check(list(J)[-1] == "queue", "T7 the queue job is the last job")
+    # v5.19.0: the norunner job follows it (code-review-v5190-tests.py).
+    v519 = re.search(r"^# code-review-template: v5\.(19|[2-9]\d)\.\d+\b", SRC, re.M) is not None
+    check(list(J)[-1] == "queue" or (v519 and list(J)[-2:] == ["queue", "norunner"]),
+          "T7 the queue job is the last job (v5.19.0: before norunner)")
     q = J.get("queue", "")
     check(block(q, "if") == "github.event_name == 'merge_group'", "T8 the queue job runs on merge_group alone")
     check(re.search(r"\n    runs-on: ubuntu-latest\n", q) is not None, "T9 the queue job runs on a hosted runner")
@@ -146,7 +173,7 @@ def main():
     check(not gate_bad, "E5 a fork head's non-draft pull request still runs the gate as Code Review (codex)")
 
     # Q
-    step = "      - name: Require a Codex approval of the queued PR's head\n        run: |\n"
+    step = "      - name: Require an allowlisted approval of the queued PR's head\n        run: |\n"
     if q.count(step) != 1:
         fatal("the queue step is not in the queue job exactly once")
     lines = []
@@ -163,7 +190,9 @@ def main():
     qref = f"refs/heads/gh-readonly-queue/main/pr-7-{QS}"
 
     def pr(**kw):
-        d = {"state": "open", "draft": False, "base": {"ref": "main"}, "head": {"sha": H}, "labels": [{"name": "task:ready"}]}
+        # v5.16.0: the queue job reads the PR's author (approval_of), so the PR names one.
+        d = {"state": "open", "draft": False, "base": {"ref": "main"}, "head": {"sha": H}, "labels": [{"name": "task:ready"}],
+             "user": {"login": "lane-author"}, "changed_files": 1}
         d.update(kw)
         return d
 
@@ -187,7 +216,7 @@ def main():
                    "GH_API_TOKEN": TOKEN, "REVIEWER": reviewer, "REPO_API": "https://api.github.com/repos/o/r",
                    "QUEUE_REF": ref, "QUEUE_BASE": base_ref, "QUEUE_SHA": sha, "FAKE_TOKEN": TOKEN,
                    # v5.14.2: this run (99, workflow 5) and the attempt reader.
-                   "GITHUB_RUN_ID": "99", "CODEX_ATTEMPT_JQ": ATTEMPT_JQ}
+                   "GITHUB_RUN_ID": "99", "CODEX_ATTEMPT_JQ": ATTEMPT_JQ, **HEAD_ENV}
             p = subprocess.run(["bash", "--noprofile", "--norc", "-e", str(d / "step.sh")], cwd=d, env=env,
                                capture_output=True, text=True, timeout=60)
             return p.returncode, p.stdout + p.stderr
@@ -201,6 +230,8 @@ def main():
         pages = [reviews[i:i + 100] for i in range(0, len(reviews), 100)] + [[]]
         for i, page in enumerate(pages, 1):
             t[f"/pulls/7/reviews?per_page=100&page={i}"] = [200, page]
+        # v5.19.0 (B1): the changed files, no sensitive path.
+        t["/pulls/7/files?per_page=100&page=1"] = [200, [{"filename": "cmd/app/main.go"}]]
         return t
 
     def case(label, tbl, want_pass, want=(), **kw):
@@ -223,7 +254,7 @@ def main():
     case("Q8 a draft flag unread: fail", table({k: v for k, v in pr().items() if k != "draft"}, A), False, ["draft"])
     case("Q9 another base: fail", table(pr(base={"ref": "dev"}), A), False, ["not the queue base"])
     case("Q10 needs-owner: fail", table(pr(labels=[{"name": "needs-owner"}]), A), False, ["on hold (needs-owner)"])
-    case("Q11 needs-coordinator: fail", table(pr(labels=[{"name": "needs-coordinator"}]), A), False, ["on hold (needs-coordinator)"])
+    case("Q11 needs-coordinator: no hold since v5.14.4, pass", table(pr(labels=[{"name": "needs-coordinator"}]), A), True)
     case("Q12 labels unread: fail", table(pr(labels=None), A), False, ["cannot read the labels"])
     case("Q13 an approval of an older head only: fail", table(pr(), [rv(1, "APPROVED", sha=OLD)]), False, ["no codex-bot approval"])
     case("Q14 an approval, then changes requested on the head: fail",

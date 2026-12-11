@@ -215,7 +215,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 
 	# The command line over the same double.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli" \
-		"${bsrc[@]}" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
+		"${bsrc[@]}" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles against the double" 0
 	# This is the shipped link (backend plus the library's double, no success
 	# double): none of the success double's own symbols are in it.
@@ -234,7 +234,7 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	# checks of its stdout writes run against a test-only backend double,
 	# linked with the same command line source; it is not part of the shipped build.
 	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -o "$tmp/ele_cli_ok" \
-		"$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c"
+		"$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
 	check "ele_client command line compiles against the success double" 0
 	# Control for the nm check above: the success double's symbols do show in its own build.
 	nm "$tmp/ele_cli_ok" >"$tmp/ele_cli_ok.nm" 2>&1 || fail "nm could not read the success-double CLI"
@@ -245,6 +245,13 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	check "del that commits with the strict acknowledgement exits 0" 0 "deleted "
 	run "$tmp/ele_cli_ok" 5 3 gen 3<"$tmp/nonce"
 	check "gen with the split unconfirmed still fails on the double" 1 "refused"
+	# The split comes from the device (here the double's ELE_FAKE_SPLIT): the
+	# operator flag alone does not make the update rollback-protected.
+	for sm in 1 2; do
+		ELE_FAKE_SPLIT=$sm run "$tmp/ele_cli_ok" --split-confirmed 5 3 gen 3<"$tmp/nonce"
+		check "gen with --split-confirmed but the device split not configured ($sm) is refused" 1 "NOT rollback-protected"
+		case $OUT in *"key 7 rollback-protected"*) fail "the operator flag alone marked the split configured" ;; esac
+	done
 	# The message to sign is read from a descriptor (here fd 6), never argv.
 	# Binary, with NUL bytes and a newline: a cut at a NUL or a newline shows.
 	printf 'm\000s\000\000g\n' >"$tmp/msg"
@@ -282,6 +289,18 @@ open(sys.argv[2],"w").write(s)' "$d/ele_hsm_consts_check.c" "$tmp/bad_consts.c"
 	no_hsm_call "gen with the split unconfirmed (no session, no service, no generate)"
 	cli 0 --split-confirmed 5 3 gen
 	check "gen with a confirmed split releases no key handle" 1 "no key handle"
+	# Over the shipped backend: the split is read from the device before the
+	# key store opens; not configured (1) or a failed read (2) refuses the
+	# generate before any update, whatever --split-confirmed says.
+	for sm in 1 2; do
+		ELE_FAKE_SPLIT=$sm cli 0 --split-confirmed 5 3 gen
+		[ "$RC" = 1 ] || fail "gen with the device split mode $sm: exit $RC, want 1"
+		grep -q '^dev_mono_counter' "$tmp/hsm.log" 2>/dev/null || fail "gen with the device split mode $sm: the split was not read"
+		if grep -q -e '^generate' -e '^key_store' "$tmp/hsm.log" 2>/dev/null; then
+			fail "gen with the device split mode $sm: the key store opened or a generate ran"
+		fi
+		pass "gen with --split-confirmed and the device split mode $sm: exit 1, split read, no key store, no generate"
+	done
 	grep -q '^open_session dumpable=0$' "$tmp/hsm.log" || fail "the CLI did not set PR_SET_DUMPABLE 0 before opening the HSM"
 	# sign prints the double's known signature bytes, byte i = (3i+1)&0xff.
 	want=
@@ -457,6 +476,93 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	ELE_FAKE_MODE=2 cli 0 --split-confirmed 5 3 gen
 	check "generate, child dies before the started marker: exit 1" 1 "failed"
 	case $OUT in *"outcome unknown"*) fail "a death before the marker was reported as unknown" ;; esac
+	# Data storage over the fake's file-per-id store (ELE_FAKE_DATA): a put in
+	# one process, a get in the next. Stored data is never rollback-protected.
+	ds=$tmp/ds
+	head -c 300 /dev/urandom >"$tmp/data.bin"
+	printf '\0\n\377' >>"$tmp/data.bin"
+	f0=$FAILS
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin" >"$tmp/put.out" 2>"$tmp/put.err" || rc=$?
+	[ "$rc" = 0 ] || fail "put over the fake: exit $rc, want 0" "$(cat "$tmp/put.err")"
+	[ "$(cat "$tmp/put.out")" = "stored 9 committed-not-rollback-protected" ] ||
+		fail "put output is not exactly 'stored 9 committed-not-rollback-protected'" "$(cat "$tmp/put.out")"
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" 5 3 get 9 3<"$tmp/nonce" >"$tmp/get.hex" 2>"$tmp/get.err" || rc=$?
+	[ "$rc" = 0 ] || fail "get over the fake: exit $rc, want 0" "$(cat "$tmp/get.err")"
+	[ "$(cat "$tmp/get.hex")" = "$(od -An -v -tx1 "$tmp/data.bin" | tr -d ' \n')" ] ||
+		fail "get returned other bytes than the put stored (hex)"
+	rc=0
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --raw 5 3 get 9 3<"$tmp/nonce" >"$tmp/get.raw" 2>"$tmp/get.err" || rc=$?
+	[ "$rc" = 0 ] || fail "raw get over the fake: exit $rc, want 0" "$(cat "$tmp/get.err")"
+	cmp -s "$tmp/get.raw" "$tmp/data.bin" || fail "raw get returned other bytes than the put stored"
+	[ "$FAILS" != "$f0" ] ||
+		pass "put then get over the fake returns the same bytes (hex and --raw); put reports committed-not-rollback-protected"
+	# The trace of a put and a get: op data_storage, the put's claim only.
+	rm -f "$tmp/tr_ds.jsonl"
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --trace-fd 8 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin" 8>>"$tmp/tr_ds.jsonl" >/dev/null 2>&1 ||
+		fail "put with --trace-fd exited nonzero"
+	ELE_FAKE_DATA=$ds "$tmp/ele_cli" --trace-fd 8 5 3 get 9 3<"$tmp/nonce" 8>>"$tmp/tr_ds.jsonl" >/dev/null 2>&1 ||
+		fail "get with --trace-fd exited nonzero"
+	want_ds='{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"claimed":"committed-not-rollback-protected","exit":0}
+{"api":"hsm","op":"data_storage","direction":"retrieve","data_id":9,"exit":0}'
+	[ "$(cat "$tmp/tr_ds.jsonl")" = "$want_ds" ] || fail "the put/get trace differs" "$(cat "$tmp/tr_ds.jsonl")"
+	run python3 "$ROOT/scripts/skh-policy-check.py" "$tmp/tr_ds.jsonl"
+	check "the put/get trace: op data_storage, the put claims committed-not-rollback-protected, the policy check accepts it" 0 \
+		"data_storage: not rollback-protected (reported)" "data_storage: ok"
+	ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 get 10 3<"$tmp/nonce"
+	check "get of an id never stored exits 1" 1 "failed"
+	head -c 2049 /dev/zero >"$tmp/data.big"
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.big"
+	check "put of 2049 bytes exits 2" 2 "cannot read the data"
+	no_hsm_call "put of 2049 bytes"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6</dev/null
+	check "put of no bytes exits 2" 2 "cannot read the data"
+	no_hsm_call "put of no bytes"
+	# A data descriptor that is not open: exit 2 with the data message, read
+	# after the memory lock and the nonce, and no HSM call.
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<&-
+	check "put with a closed data descriptor exits 2" 2 "cannot read the data"
+	no_hsm_call "put with a closed data descriptor"
+	# The put data is read only after the process memory is locked: with the
+	# lock refused (RLIMIT_MEMLOCK 0) a put exits 2 and has not read its data
+	# descriptor. The descriptor shares one open file description with this
+	# shell, so any byte the client read would be missing from what is left.
+	if [ "$(id -u)" = 0 ]; then
+		echo "skip: uid 0 can lock memory under any RLIMIT_MEMLOCK (put reads no data before the lock)"
+	else
+		rm -f "$tmp/hsm.log" "$tmp/left"
+		rc=0
+		{
+			(
+				ulimit -l 0
+				ELE_FAKE_LOG="$tmp/hsm.log" exec "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" >/dev/null 2>"$tmp/nolock.err"
+			) || rc=$?
+			cat <&6 >"$tmp/left"
+		} 6<"$tmp/data.bin"
+		f0=$FAILS
+		[ "$rc" = 2 ] || fail "put with the memory lock refused: exit $rc, want 2" "$(cat "$tmp/nolock.err")"
+		grep -q 'cannot lock memory' "$tmp/nolock.err" ||
+			fail "put with the memory lock refused: no lock-failure message" "$(cat "$tmp/nolock.err")"
+		cmp -s "$tmp/left" "$tmp/data.bin" || fail "put with the memory lock refused read its data descriptor"
+		no_hsm_call "put with the memory lock refused"
+		[ "$FAILS" != "$f0" ] ||
+			pass "put with the memory lock refused exits 2 and has not read its data descriptor"
+	fi
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --raw 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+	check "--raw on put is refused" 2
+	no_hsm_call "--raw on put"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --split-confirmed 5 3 get 9 3<"$tmp/nonce"
+	check "--split-confirmed on get is refused" 2
+	no_hsm_call "--split-confirmed on get"
+	for mode in 3 4; do
+		ELE_FAKE_MODE=$mode ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+		check "put, child dies after the started marker (mode $mode): exit 3" 3 "outcome unknown" "data stor"
+		case $OUT in *"stored 9"*) fail "put mode $mode: a lost result printed stored" ;; esac
+	done
+	ELE_FAKE_ERR=0xfe ELE_FAKE_DATA=$ds run "$tmp/ele_cli" 5 3 put 9 6 3<"$tmp/nonce" 6<"$tmp/data.bin"
+	check "put, vendor error after the started marker: exit 3" 3 "outcome unknown"
 	# Hexadecimal sign output on an unbuffered stdout that cannot be written.
 	if [ -w /dev/full ] && command -v stdbuf >/dev/null 2>&1; then
 		rc=0
@@ -504,6 +610,550 @@ sys.exit(0 if re.search(r"(?<!NOT )(?<!not-)rollback-protected", t) else 1)' "$t
 	cli 0 --split-confirmed 5 3 import "$tmp/blob.bin"
 	check "import is not a command: usage error" 2 "usage"
 	no_hsm_call "the removed import verb"
+
+	# attest <challenge-hex>: the device attestation over the shipped backend
+	# and the library's double. A session only: no key store, no nonce read.
+	ch=00112233445566778899aabbccddeeff
+	want_info=$(for i in $(seq 0 255); do printf '%02x' $(((5 * i + 2) & 255)); done)$ch
+	want_sig=$(for i in $(seq 0 95); do printf '%02x' $(((7 * i + 3) & 255)); done)
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" attest "$ch" 3<&- 6<&-
+	check "attest prints the information and the signature" 0 "info $want_info"
+	[ "$OUT" = "info $want_info
+sig $want_sig" ] || fail "attest output is not exactly the info and sig lines"
+	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "attest did not reach hsm_dev_attest with the 16-byte challenge"
+	if grep -Eq 'key_store|open_key|sign|generate|delete|mono_counter' "$tmp/hsm.log"; then
+		fail "attest made a key-store, key or counter call"
+	fi
+	rm -f "$tmp/hsm.log"
+	ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" attest 0a0b0c0d 3<&- 6<&-
+	check "attest with a 4-byte challenge" 0 "0a0b0c0d"
+	grep -q 'dev_attest len=4' "$tmp/hsm.log" || fail "attest did not pass the 4-byte challenge"
+	ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" --raw attest "$ch" 3<&- 6<&- >"$tmp/att.out"
+	{
+		for i in $(seq 0 255); do printf '%b' "\\x$(printf '%02x' $(((5 * i + 2) & 255)))"; done
+		for i in $(seq 0 15); do printf '%b' "\\x$(printf '%02x' $((0x11 * i)))"; done
+		for i in $(seq 0 95); do printf '%b' "\\x$(printf '%02x' $(((7 * i + 3) & 255)))"; done
+	} >"$tmp/att.bin"
+	cmp -s "$tmp/att.out" "$tmp/att.bin" || fail "attest --raw is not exactly the information then the signature bytes"
+	for bad in '' 0 001122 0011223344 001122334455667788 0011223344556677889900aabbccddeeff00 00112233445566778899aabbccddeeffzz \
+		0g112233 '00 11 22 33'; do
+		rm -f "$tmp/hsm.log"
+		cli 0 attest "$bad"
+		check "attest with challenge '$bad' is a usage error" 2 "usage"
+		no_hsm_call "attest with challenge '$bad'"
+	done
+	cli 0 attest
+	check "attest without a challenge is a usage error" 2 "usage"
+	cli 0 --split-confirmed attest "$ch"
+	check "--split-confirmed on attest refused" 2 "usage"
+	no_hsm_call "--split-confirmed on attest"
+	cli 0 attest "$ch" extra
+	check "attest with an extra argument is a usage error" 2 "usage"
+	run "$tmp/ele_cli_ok" attest "$ch"
+	check "attest over the CLI double" 0 "sig $want_sig"
+	ELE_FAKE_ATTEST=1 run "$tmp/ele_cli_ok" attest "$ch"
+	check "a failed attest exits 1" 1 "attest failed"
+	case $OUT in *"info "* | *"sig "*) fail "a failed attest printed a response" ;; esac
+	if [ -w /dev/full ]; then
+		rc=0
+		"$tmp/ele_cli_ok" attest "$ch" >/dev/full 2>"$tmp/full.err" || rc=$?
+		[ "$rc" = 1 ] || fail "attest with a full stdout: exit $rc, want 1"
+		rc=0
+		"$tmp/ele_cli_ok" --raw attest "$ch" >/dev/full 2>"$tmp/full.err" || rc=$?
+		[ "$rc" = 1 ] || fail "raw attest with a full stdout: exit $rc, want 1"
+	fi
+
+	# attest <challenge-hex> <info-out> <sig-out>: the information bytes and
+	# the 96 signature bytes in two files, both or neither, nothing on stdout.
+	{
+		for i in $(seq 0 255); do printf '%b' "\\x$(printf '%02x' $(((5 * i + 2) & 255)))"; done
+		for i in $(seq 0 15); do printf '%b' "\\x$(printf '%02x' $((0x11 * i)))"; done
+	} >"$tmp/att_info.bin"
+	for i in $(seq 0 95); do printf '%b' "\\x$(printf '%02x' $(((7 * i + 3) & 255)))"; done >"$tmp/att_sig.bin"
+	# no_tmp DIR NAME: DIR holds no temporary file of the client (".<name>.*").
+	no_tmp() {
+		local f
+		for f in "$1"/.*; do
+			[ -e "$f" ] || continue
+			case ${f##*/} in . | ..) ;; *) fail "$2: a temporary file was left: $f" ;; esac
+		done
+	}
+	for bin in ele_cli ele_cli_ok; do
+		rm -rf "$tmp/af" && mkdir "$tmp/af"
+		rm -f "$tmp/hsm.log"
+		ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/$bin" attest "$ch" "$tmp/af/info.bin" "$tmp/af/sig.bin" 3<&- 6<&-
+		check "$bin: attest with two paths exits 0" 0
+		[ -z "$OUT" ] || fail "$bin: attest with two paths printed: $OUT"
+		cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" || fail "$bin: the information file is not the fake's information bytes"
+		cmp -s "$tmp/af/sig.bin" "$tmp/att_sig.bin" || fail "$bin: the signature file is not the fake's 96 signature bytes"
+		no_tmp "$tmp/af" "$bin: attest with two paths"
+		# Existing targets are replaced whole.
+		printf 'an older, longer information file than the new one: %0400d\n' 0 >"$tmp/af/info.bin"
+		run "$tmp/$bin" attest "$ch" "$tmp/af/info.bin" "$tmp/af/sig.bin" 3<&- 6<&-
+		check "$bin: attest with two paths over existing targets" 0
+		cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" || fail "$bin: an existing information file was not replaced whole"
+	done
+	if [ "$(stat -c %a "$tmp/af/info.bin")" != 600 ] || [ "$(stat -c %a "$tmp/af/sig.bin")" != 600 ]; then
+		fail "the attestation files are not mode 0600"
+	fi
+	(cd "$tmp/af" && rm -f info.bin sig.bin && "$tmp/ele_cli_ok" attest "$ch" info.bin sig.bin) >"$tmp/af.out" 2>&1 ||
+		fail "attest with two relative paths failed: $(cat "$tmp/af.out")"
+	if ! cmp -s "$tmp/af/info.bin" "$tmp/att_info.bin" || ! cmp -s "$tmp/af/sig.bin" "$tmp/att_sig.bin"; then
+		fail "attest with two relative paths did not write both files"
+	fi
+	[ "$(stat -c %a "$tmp/af/info.bin.lock")" = 600 ] || fail "the pair's lock file is not mode 0600"
+
+	# Publication of the pair, through a build with the test-only seam
+	# between the two renames (ELE_CLI_PUBLISH_HOOK; no shipped build has it).
+	# ELE_FAKE_ATTEST=bind ends both files with the challenge.
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -DELE_CLI_PUBLISH_HOOK -Wall -Wextra -Werror "${inc[@]}" \
+		-o "$tmp/ele_cli_hook" "$d/ele_hsm_cli_double.c" "$d/ele_client.c" "$d/ele_cli_args.c" "$d/ele_client_cli.c" "$d/ele_trace.c"
+	check "ele_client command line compiles with the publication seam" 0
+	if nm "$tmp/ele_cli" | grep -qw between_renames || nm "$tmp/ele_cli_ok" | grep -qw between_renames; then
+		fail "a build without ELE_CLI_PUBLISH_HOOK has the publication seam"
+	fi
+	ch_a=a1a2a3a4a5a6a7a8a9aaabacadaeafa0
+	ch_b=b1b2b3b4b5b6b7b8b9babbbcbdbebfb0
+	# pair_of DIR: the challenge both files of DIR end with, or "mixed".
+	pair_of() {
+		local i s
+		i=$(tail -c 16 "$1/info.bin" | od -An -tx1 | tr -d ' \n')
+		s=$(tail -c 16 "$1/sig.bin" | od -An -tx1 | tr -d ' \n')
+		if [ -n "$i" ] && [ "$i" = "$s" ]; then printf '%s' "$i"; else printf 'mixed'; fi
+	}
+	rm -rf "$tmp/ap" && mkdir "$tmp/ap"
+	ELE_FAKE_ATTEST=bind "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" ||
+		fail "the seam build could not write the first pair"
+	[ "$(pair_of "$tmp/ap")" = "$ch_a" ] || fail "the bound pair does not carry its challenge in both files"
+	# SIGTERM between the two renames: it waits for the second rename, so
+	# the pair is the old one or the new one, never one file of each.
+	rc=0
+	# shellcheck disable=SC2016 # $PPID expands in the seam's shell
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES='kill -TERM $PPID' \
+		"$tmp/ele_cli_hook" attest "$ch_b" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" >/dev/null 2>&1 || rc=$?
+	[ "$rc" = 143 ] || fail "SIGTERM between the renames: exit $rc, want 143 (the signal acts after the pair)"
+	case $(pair_of "$tmp/ap") in
+	"$ch_a" | "$ch_b") pass "SIGTERM between the two renames leaves a matching pair" ;;
+	*) fail "SIGTERM between the two renames left the information and the signature of different attestations" ;;
+	esac
+	no_tmp "$tmp/ap" "SIGTERM between the two renames"
+	# Two writers of one pair: writer A, between its renames, starts writer
+	# B and waits up to 2 s for it. Unserialized, B publishes its whole pair
+	# inside A's window and A's signature then lands on B's information.
+	# A's output (captured) stays open in B's subshell until B is done.
+	rm -f "$tmp/ap.fifo" && mkfifo "$tmp/ap.fifo"
+	# B runs without the seam command, so it starts no writer of its own.
+	# shellcheck disable=SC2016 # the hook script's own arguments
+	printf '%s\n' 'unset ELE_TEST_BETWEEN_RENAMES' 'exec 9<>"$1"' \
+		'( ELE_FAKE_ATTEST=bind "$4" attest "$2" "$3/info.bin" "$3/sig.bin" >/dev/null 2>&1; echo "B rc=$?"; echo done >&9 ) &' \
+		'IFS= read -r -t 2 line <&9' 'exit 0' >"$tmp/ap_hook.sh"
+	out=$(ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="bash $tmp/ap_hook.sh $tmp/ap.fifo $ch_b $tmp/ap $tmp/ele_cli_hook" \
+		"$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" 2>&1; echo "A rc=$?")
+	case $out in *"B rc=0"*"A rc=0"* | *"A rc=0"*"B rc=0"*) ;; *) fail "two writers of one pair: $out" ;; esac
+	case $(pair_of "$tmp/ap") in
+	"$ch_b") pass "two writers of one pair: the second waits, the final pair matches" ;;
+	*) fail "two writers of one pair left the information and the signature of different attestations" ;;
+	esac
+	no_tmp "$tmp/ap" "two writers of one pair"
+	# The second rename fails over an existing pair (the seam removes the
+	# signature's temporary file): neither file of the pair is left, not
+	# the new information and not the previous signature.
+	[ -f "$tmp/ap/info.bin" ] && [ -f "$tmp/ap/sig.bin" ] || fail "no previous pair before the second-rename failure"
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="rm -f $tmp/ap/.sig.bin.*" \
+		run "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin"
+	check "a failed second rename exits 1 and reports both files removed" 1 "were removed"
+	[ ! -e "$tmp/ap/info.bin" ] || fail "a failed second rename left the new information file"
+	[ ! -e "$tmp/ap/sig.bin" ] || fail "a failed second rename left the previous signature file"
+	no_tmp "$tmp/ap" "a failed second rename"
+	# The one exception: the previous signature cannot be removed. The seam
+	# also puts a non-empty directory where the signature was (unlink fails
+	# on a directory, as root too). The run exits 1 and says so, and no
+	# information file is left beside it, so nothing pairs with it.
+	rm -rf "$tmp/ap" && mkdir "$tmp/ap"
+	ELE_FAKE_ATTEST=bind "$tmp/ele_cli_hook" attest "$ch_a" "$tmp/ap/info.bin" "$tmp/ap/sig.bin" ||
+		fail "the seam build could not write the pair before the unremovable-signature case"
+	ELE_FAKE_ATTEST=bind ELE_TEST_BETWEEN_RENAMES="rm -f $tmp/ap/.sig.bin.* $tmp/ap/sig.bin && mkdir $tmp/ap/sig.bin && : >$tmp/ap/sig.bin/keep" \
+		run "$tmp/ele_cli_hook" attest "$ch_b" "$tmp/ap/info.bin" "$tmp/ap/sig.bin"
+	check "a failed second rename over an unremovable signature exits 1 and says so" 1 "could not be removed"
+	[ ! -e "$tmp/ap/info.bin" ] || fail "a failed second rename left an information file beside an unremovable signature"
+	[ -d "$tmp/ap/sig.bin" ] && [ -e "$tmp/ap/sig.bin/keep" ] ||
+		fail "the unremovable signature (a non-empty directory) is not in place"
+	no_tmp "$tmp/ap" "a failed second rename over an unremovable signature"
+	rm -rf "$tmp/ap"
+
+	# A failed attestation: exit 1, neither file created, an existing target
+	# byte for byte as it was, no temporary file.
+	rm -rf "$tmp/af" && mkdir "$tmp/af"
+	printf 'previous information\n' >"$tmp/af/info.bin"
+	cp "$tmp/af/info.bin" "$tmp/af.keep"
+	ELE_FAKE_ATTEST=1 run "$tmp/ele_cli_ok" attest "$ch" "$tmp/af/info.bin" "$tmp/af/sig.bin"
+	check "a failed attest with two paths exits 1" 1 "attest failed"
+	cmp -s "$tmp/af/info.bin" "$tmp/af.keep" || fail "a failed attest changed an existing target"
+	[ ! -e "$tmp/af/sig.bin" ] || fail "a failed attest created the signature file"
+	no_tmp "$tmp/af" "a failed attest"
+	ELE_FAKE_ATTEST=1 run "$tmp/ele_cli_ok" attest "$ch" "$tmp/af/new.bin" "$tmp/af/sig.bin"
+	check "a failed attest with two new paths exits 1" 1 "attest failed"
+	[ ! -e "$tmp/af/new.bin" ] && [ ! -e "$tmp/af/sig.bin" ] || fail "a failed attest created a file"
+
+	# A target directory that cannot be written. The lane and CI may run as
+	# root, where a mode-0500 directory is still writable, so the directory is
+	# a regular file or missing; a non-root run also tries mode 0500.
+	printf 'x' >"$tmp/af/notdir"
+	bad_dirs="$tmp/af/notdir $tmp/af/missing"
+	if [ "$(id -u)" != 0 ]; then
+		mkdir "$tmp/af/ro" && chmod 0500 "$tmp/af/ro"
+		bad_dirs="$bad_dirs $tmp/af/ro"
+	fi
+	for d in $bad_dirs; do
+		# The signature directory is the bad one: the information file was
+		# already written to its temporary file and must be removed.
+		run "$tmp/ele_cli_ok" attest "$ch" "$tmp/af/info.bin" "$d/sig.bin"
+		check "attest into the unwritable directory ${d##*/} exits 1" 1 "nothing was written"
+		cmp -s "$tmp/af/info.bin" "$tmp/af.keep" || fail "${d##*/}: a failed write changed an existing target"
+		no_tmp "$tmp/af" "${d##*/} (signature)"
+		run "$tmp/ele_cli_ok" attest "$ch" "$d/info.bin" "$tmp/af/sig.bin"
+		check "attest of the information into ${d##*/} exits 1" 1 "nothing was written"
+		[ ! -e "$tmp/af/sig.bin" ] || fail "${d##*/}: a failed write created the signature file"
+		no_tmp "$tmp/af" "${d##*/} (information)"
+	done
+	[ ! -d "$tmp/af/ro" ] || chmod 0700 "$tmp/af/ro"
+
+	# Usage errors: exit 2 before any HSM call.
+	cli 0 attest "$ch" "$tmp/af/i"
+	check "attest with two arguments is a usage error" 2 "usage"
+	no_hsm_call "attest with two arguments"
+	cli 0 attest "$ch" "$tmp/af/i" "$tmp/af/s" "$tmp/af/t"
+	check "attest with four arguments is a usage error" 2 "usage"
+	no_hsm_call "attest with four arguments"
+	cli 0 attest "$ch" "" "$tmp/af/s"
+	check "attest with an empty information path is a usage error" 2 "usage"
+	no_hsm_call "attest with an empty information path"
+	cli 0 attest "$ch" "$tmp/af/s" ""
+	check "attest with an empty signature path is a usage error" 2 "usage"
+	no_hsm_call "attest with an empty signature path"
+	cli 0 attest "$ch" "$tmp/af/o" "$tmp/af/o"
+	check "attest with two equal paths is a usage error" 2 "usage"
+	no_hsm_call "attest with two equal paths"
+	# Two spellings of one file: a and ./a, a dot-dot path, a symlinked
+	# directory. Each is a usage error before any HSM call.
+	mkdir -p "$tmp/af/sub"
+	ln -sfn "$tmp/af" "$tmp/afl"
+	for pair in "$tmp/af/o $tmp/af/./o" "$tmp/af/o $tmp/af/sub/../o" "$tmp/af/o $tmp/afl/o" "$tmp/afl/o $tmp/af/o"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with two spellings of one file ($pair) is a usage error" 2 "same file" "usage"
+		no_hsm_call "attest with two spellings of one file ($pair)"
+	done
+	# A target that names the other target's lock file (<info-out>.lock or
+	# <sig-out>.lock, any spelling): the rename would replace the locked
+	# inode, so it is a usage error before any HSM call.
+	for pair in "$tmp/af/o $tmp/af/o.lock" "$tmp/af/o $tmp/af/./o.lock" "$tmp/af/o $tmp/afl/o.lock" "$tmp/af/s.lock $tmp/af/s" "$tmp/af/sub/../s.lock $tmp/af/s"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with a target on the other's lock file ($pair) is a usage error" 2 "lock file" "usage"
+		no_hsm_call "attest with a target on the other's lock file ($pair)"
+	done
+	cd "$tmp/af" || fail "cannot enter $tmp/af"
+	for pair in "o o.lock" "o ./o.lock"; do
+		# shellcheck disable=SC2086 # the pair is split into two paths on purpose
+		cli 0 attest "$ch" $pair
+		check "attest with a relative target on the lock file ($pair) is a usage error" 2 "lock file" "usage"
+		no_hsm_call "attest with a relative target on the lock file ($pair)"
+	done
+	cd - >/dev/null || fail "cannot leave $tmp/af"
+	rm -f "$tmp/hsm.log"
+	rc=0
+	(cd "$tmp/af" && ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" attest "$ch" a ./a 3<&- 6<&-) >"$tmp/af.out" 2>&1 || rc=$?
+	[ "$rc" = 2 ] || fail "attest a ./a: exit $rc, want 2"
+	no_hsm_call "attest a ./a"
+	[ ! -e "$tmp/af/a" ] || fail "attest a ./a wrote a file"
+	# Distinct entries in one directory, one through the symlink, still work.
+	run "$tmp/ele_cli_ok" attest "$ch" "$tmp/afl/i2" "$tmp/af/s2"
+	check "attest with distinct paths through a symlinked directory" 0
+	rm -f "$tmp/af/i2" "$tmp/af/s2" "$tmp/afl"
+	cli 0 --raw attest "$ch" "$tmp/af/i" "$tmp/af/s"
+	check "--raw attest with paths is a usage error" 2 "usage"
+	no_hsm_call "--raw attest with paths"
+	cli 0 --split-confirmed attest "$ch" "$tmp/af/i" "$tmp/af/s"
+	check "--split-confirmed attest with paths is a usage error" 2 "usage"
+	no_hsm_call "--split-confirmed attest with paths"
+	[ ! -e "$tmp/af/i" ] && [ ! -e "$tmp/af/s" ] && [ ! -e "$tmp/af/o" ] || fail "a usage error wrote a file"
+
+	# collect-evidence.sh with ELE_ATTEST_CMD bound to this client, in the
+	# whole order of the stand-in control plane (test/device_lifecycle/
+	# control_plane.py, a test double): its nonce, the collector, endorse-01 of
+	# the bundle, enroll-01, device-attest-01 tpm. The bundle's signed region
+	# and signature are the fake's. The TPM commands are doubles, as in
+	# test/device_lifecycle_collect_test.sh; tpm2_readpublic logs each run.
+	rm -rf "$tmp/col" && mkdir -p "$tmp/col/bin"
+	{
+		printf '\000\076\000\043'
+		head -c 60 /dev/urandom
+	} >"$tmp/col/ek.bin"
+	cat >"$tmp/col/bin/tpm2_readpublic" <<'EOF'
+#!/usr/bin/env bash
+echo run >>"$TPM_RUNS"
+out=
+while [ $# -gt 0 ]; do
+	[ "$1" != -o ] || out=$2
+	shift
+done
+cp "$EK_FX" "$out"
+EOF
+	for n in tpm2_createek tpm2_clear tpm2_evictcontrol tpm2_nvwrite tpm2_nvdefine; do
+		printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/col/bin/$n"
+	done
+	chmod +x "$tmp/col/bin"/*
+	cp_() { CP_STATE="$tmp/col/cp.json" python3 -I "$ROOT/test/device_lifecycle/control_plane.py" "$@"; }
+	collect() { # collect NONCE OUT CLIENT: the collector with ELE_ATTEST_CMD="CLIENT attest"
+		rm -f "$tmp/hsm.log" "$tmp/col/tpm.runs"
+		ELE_FAKE_LOG="$tmp/hsm.log" EK_FX="$tmp/col/ek.bin" TPM_RUNS="$tmp/col/tpm.runs" PATH="$tmp/col/bin:$PATH" \
+			ELE_ATTEST_CMD="$3 attest" run bash "$ROOT/scripts/device-lifecycle/collect-evidence.sh" \
+			--nonce "$1" --response-version 3 --ek-handle 0x81010001 --ek-template test-template -o "$2"
+	}
+	nonce=$(cp_ nonce)
+	[[ $nonce =~ ^[0-9a-f]{32}$ ]] || fail "the stand-in's nonce is not 16 bytes of hex: $nonce"
+	collect "$nonce" "$tmp/col/out.json" "$tmp/ele_cli"
+	check "collect-evidence.sh with ELE_ATTEST_CMD bound to ele_client attest" 0
+	[ -s "$tmp/col/tpm.runs" ] || fail "collect-evidence.sh did not run the tpm2_readpublic double"
+	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "collect-evidence.sh did not reach hsm_dev_attest with the 16-byte nonce"
+	{
+		for i in $(seq 0 255); do printf '%b' "\\x$(printf '%02x' $(((5 * i + 2) & 255)))"; done
+		i=0
+		while [ "$i" -lt 32 ]; do
+			printf '%b' "\\x${nonce:i:2}"
+			i=$((i + 2))
+		done
+	} >"$tmp/col/info.bin"
+	b64() { base64 <"$1" | tr -d '\n=' | tr '+/' '-_'; }
+	json=$(cat "$tmp/col/out.json" 2>/dev/null || true)
+	case $json in
+	*"\"signature\":\"$(b64 "$tmp/att_sig.bin")\""*) ;;
+	*) fail "the bundle's signature is not the fake's signature bytes" ;;
+	esac
+	case $json in
+	*"\"signed\":\"$(b64 "$tmp/col/info.bin")\""*) ;;
+	*) fail "the bundle's signed region is not the fake's information bytes" ;;
+	esac
+	run cp_ endorse "$tmp/col/out.json"
+	check "the stand-in's endorse-01 accepts the bundle of ele_client attest" 0 "endorse-01: EK certified"
+	run cp_ enroll
+	check "the stand-in's enroll-01 after endorse-01" 0 "enroll-01: enrolled"
+	run cp_ device-attest tpm
+	check "the stand-in's device-attest-01 tpm after enroll-01" 0 "device-attest-01: tpm attested"
+	# A bundle made for an earlier nonce is refused after a new nonce.
+	cp_ nonce >/dev/null
+	run cp_ endorse "$tmp/col/out.json"
+	check "endorse-01 refuses a bundle made for an earlier nonce" 1 "refused: endorse-01: the enclave attestation is not for this challenge"
+
+	# hsm_dev_attest fails: the client is linked with --wrap=hsm_dev_attest
+	# to a wrapper that sets the fake's own failure switch (attest_mode 1)
+	# and calls it. The collector exits non-zero, writes no bundle and never
+	# runs tpm2_readpublic; endorse-01 then has no bundle and refuses.
+	cat >"$tmp/col/attest_fail.c" <<'EOF'
+#include "hsm_api.h"
+#include "ele_hsm_fake.h"
+hsm_err_t __real_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
+hsm_err_t __wrap_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args);
+hsm_err_t __wrap_hsm_dev_attest(hsm_hdl_t sess_hdl, op_dev_attest_args_t *args)
+{
+	fake.attest_mode = 1;
+	return __real_hsm_dev_attest(sess_hdl, args);
+}
+EOF
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -Wl,--wrap=hsm_dev_attest \
+		-o "$tmp/ele_cli_attest_fail" "${bsrc[@]}" "$ROOT/secure-key-handling/client/ele_cli_args.c" \
+		"$ROOT/secure-key-handling/client/ele_client_cli.c" "$ROOT/secure-key-handling/client/ele_trace.c" \
+		"$tmp/col/attest_fail.c"
+	check "ele_client over the fake with hsm_dev_attest failing compiles" 0
+	nonce=$(cp_ nonce)
+	collect "$nonce" "$tmp/col/fail.json" "$tmp/ele_cli_attest_fail"
+	check "collect-evidence.sh exits non-zero when hsm_dev_attest fails" nonzero
+	grep -q 'dev_attest len=16' "$tmp/hsm.log" || fail "the failing case did not reach hsm_dev_attest"
+	[ ! -e "$tmp/col/fail.json" ] || fail "collect-evidence.sh wrote a bundle after a failed attestation"
+	[ ! -s "$tmp/col/tpm.runs" ] || fail "collect-evidence.sh ran tpm2_readpublic after a failed attestation"
+	run cp_ endorse "$tmp/col/fail.json"
+	check "endorse-01 refuses when the collector wrote no bundle" 1 "refused: endorse-01 without an enclave attestation"
+	run cp_ enroll
+	check "enroll-01 refuses with no endorse-01" 1 "refused: enroll-01 before endorse-01"
+
+	# --trace-fd N: the client appends one JSON line per operation, in the
+	# fields of scripts/skh-policy-check.py, after the operation's own report
+	# and before the exit; `make skh-policy-check` judges what it claimed.
+	printf '0xaabbccdd\n' >"$tmp/tnonce"
+	printf 'trace-test-message-5f3e\n' >"$tmp/tmsg"
+	tsig=$(for i in $(seq 0 63); do printf '%02x' $(((3 * i + 1) & 255)); done)
+	tr_policy() { # tr_policy NAME WANT_RC TRACE [WANT...]: make skh-policy-check on TRACE
+		local name=$1 want=$2 trace=$3
+		shift 3
+		run make -s -C "$ROOT" skh-policy-check SKH_TRACE="$trace"
+		check "$name" "$want" "$@"
+	}
+	# tr_clean NAME TRACE: printable ASCII only (no raw signature, response or
+	# message bytes), and none of the nonce, message, signature, challenge or
+	# response the runs used, in any spelling the test can name.
+	tr_clean() {
+		local name=$1 trace=$2 s bad=
+		[ -s "$trace" ] || { fail "$name: the trace is empty"; return 0; }
+		[ "$(LC_ALL=C tr -d '\n -~' <"$trace" | wc -c)" -eq 0 ] || bad="a byte that is not printable ASCII"
+		for s in aabbccdd 2864434397 trace-test-message 7472616365 "$ch" 0a0b0c0d "${tsig:0:16}" "${want_sig:0:16}" \
+			"${want_info:0:16}" "$(printf '%s' "$ch" | tr a-f A-F)"; do
+			if grep -qiF -e "$s" "$trace"; then bad="${bad:+$bad; }$s"; fi
+		done
+		if [ -z "$bad" ]; then pass "$name"; else fail "$name" "the trace holds: $bad"; fi
+	}
+
+	# Over the success double: every command, one exact line each.
+	rm -f "$tmp/tr_ok.jsonl"
+	"$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
+		fail "gen over the success double with --trace-fd exited nonzero"
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 del 7 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
+		fail "del over the success double with --trace-fd exited nonzero"
+	rc=0
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
+	[ "$rc" = 1 ] || fail "sign over the success double (which refuses every sign) exited $rc, want 1"
+	"$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 ||
+		fail "attest over the success double with --trace-fd exited nonzero"
+	rc=0
+	"$tmp/ele_cli_ok" --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" >/dev/null 2>&1 || rc=$?
+	[ "$rc" = 1 ] || fail "gen with the split unconfirmed and --trace-fd exited $rc, want 1"
+	rc=0
+	ELE_FAKE_SPLIT=1 "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_ok.jsonl" \
+		>/dev/null 2>&1 || rc=$?
+	[ "$rc" = 1 ] || fail "gen with the device split not configured and --trace-fd exited $rc, want 1"
+	want_tr='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"rollback-protected","exit":0}
+{"api":"hsm","op":"key_delete","request_flags":["strict"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"committed-not-rollback-protected","exit":0}
+{"api":"hsm","op":"sign","key_id":7,"exit":1}
+{"api":"hsm","op":"attest","exit":0}
+{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}
+{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":false,"key_id":7,"claimed":"committed-not-rollback-protected","exit":1}'
+	got_tr=$(cat "$tmp/tr_ok.jsonl" 2>/dev/null || true)
+	if [ "$got_tr" = "$want_tr" ]; then
+		pass "--trace-fd over the success double: one line per command, in the policy check's fields"
+	else
+		fail "--trace-fd over the success double: one line per command, in the policy check's fields" "got: $got_tr"
+	fi
+	tr_policy "make skh-policy-check accepts the success double's trace" 0 "$tmp/tr_ok.jsonl" "OK (6 records" \
+		"ok 1 key_generate: rollback-protected" "ok 2 key_delete: not rollback-protected (reported)" \
+		"ok 5 key_generate: not rollback-protected (reported)"
+	tr_clean "the success double's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_ok.jsonl"
+
+	# Over the shipped backend and the fake: the backend never reports the
+	# counter acknowledged, so no update claims protection, and the check
+	# accepts every record as reported.
+	rm -f "$tmp/tr_fake.jsonl" "$tmp/tr_att_i" "$tmp/tr_att_s"
+	trun() { # trun WANT_RC ARGS...: the shipped-backend CLI, trace on fd 8
+		local want=$1 rc=0
+		shift
+		ELE_FAKE_LOG="$tmp/hsm.log" "$tmp/ele_cli" "$@" 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>>"$tmp/tr_fake.jsonl" \
+			>"$tmp/trun.out" 2>&1 || rc=$?
+		[ "$rc" = "$want" ] || fail "ele_client $* over the fake with --trace-fd exited $rc, want $want"
+	}
+	trun 1 --split-confirmed --trace-fd 8 5 3 gen
+	trun 0 --trace-fd 8 5 3 sign 7 6
+	[ "$(head -n 1 "$tmp/trun.out")" = "$tsig" ] || fail "sign with --trace-fd did not print the signature as before"
+	trun 1 --trace-fd 8 5 3 del 7
+	trun 0 --trace-fd 8 attest "$ch"
+	trun 0 --trace-fd 8 attest "$ch" "$tmp/tr_att_i" "$tmp/tr_att_s"
+	if [ ! -s "$tmp/tr_att_i" ] || [ ! -s "$tmp/tr_att_s" ]; then
+		fail "attest with paths and --trace-fd did not write both files"
+	fi
+	# A failed attest: its target directory does not exist.
+	trun 1 --trace-fd 8 attest "$ch" "$tmp/tr_none/i" "$tmp/tr_none/s"
+	ELE_FAKE_SPLIT=1 trun 1 --split-confirmed --trace-fd 8 5 3 gen
+	n=$(wc -l <"$tmp/tr_fake.jsonl" 2>/dev/null || echo 0)
+	[ "$n" -eq 7 ] || fail "the fake's trace has $n lines, want one per command (7)"
+	for want in '"op":"key_generate","generated_in":"enclave","request_flags":["strict","monotonic"]' \
+		'{"api":"hsm","op":"sign","key_id":7,"exit":0}' '"op":"key_delete","request_flags":["strict"]' \
+		'{"api":"hsm","op":"attest","exit":0}' '{"api":"hsm","op":"attest","exit":1}'; do
+		grep -qF -e "$want" "$tmp/tr_fake.jsonl" || fail "the fake's trace lacks $want"
+	done
+	if grep -qF '"claimed":"rollback-protected"' "$tmp/tr_fake.jsonl"; then
+		fail "an update over the shipped backend claimed rollback protection"
+	fi
+	tr_policy "make skh-policy-check accepts the shipped backend's trace" 0 "$tmp/tr_fake.jsonl" "OK (7 records"
+	tr_clean "the shipped backend's trace holds no nonce, message, signature, challenge or response" "$tmp/tr_fake.jsonl"
+
+	# A double changed to claim protection without the counter acknowledgement
+	# (test-only copies: the double withholds the counter acknowledgement and
+	# the client's classifier no longer asks for it) writes a trace the check
+	# refuses.
+	mkdir -p "$tmp/mut"
+	# The client directory by its own name: the attest loop above reuses d.
+	cdir=$ROOT/secure-key-handling/client
+	src=$(cat "$cdir/ele_hsm_cli_double.c")
+	mut=${src/'ack->counter_acked = (flags & ELE_REQ_MONOTONIC_COUNTER) != 0;'/'ack->counter_acked = false;'}
+	[ "$mut" != "$src" ] || fail "the double mutation did not apply"
+	printf '%s\n' "$mut" >"$tmp/mut/ele_hsm_cli_double.c"
+	src=$(cat "$cdir/ele_client.c")
+	mut=${src/'&& ack && ack->counter_acked;'/'&& ack;'}
+	[ "$mut" != "$src" ] || fail "the classifier mutation did not apply"
+	printf '%s\n' "$mut" >"$tmp/mut/ele_client.c"
+	run cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -DELE_TEST -Wall -Wextra -Werror "${inc[@]}" -I"$cdir" -o "$tmp/ele_cli_mut" \
+		"$tmp/mut/ele_hsm_cli_double.c" "$tmp/mut/ele_client.c" "$cdir/ele_cli_args.c" "$cdir/ele_client_cli.c" "$cdir/ele_trace.c"
+	check "the claiming double compiles" 0
+	rm -f "$tmp/tr_mut.jsonl"
+	run "$tmp/ele_cli_mut" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>>"$tmp/tr_mut.jsonl"
+	check "the claiming double reports rollback protection" 0 "rollback-protected"
+	grep -qF '"ack_flags":["strict"],' "$tmp/tr_mut.jsonl" || fail "the claiming double's trace does not show the counter unacknowledged"
+	# make exits 2 when the check's recipe fails (the check itself exits 1).
+	tr_policy "make skh-policy-check refuses a claim of protection without the counter acknowledgement" 2 "$tmp/tr_mut.jsonl" \
+		"FAIL 1 key_generate" "monotonic flag not acknowledged"
+
+	# A trace descriptor that is not open for writing (closed or read-only)
+	# is refused before any HSM call: no update commits in the enclave
+	# behind a nonzero exit, and a closed number cannot be reused by a
+	# descriptor the run opens later.
+	cli 0 --split-confirmed --trace-fd 8 5 3 gen 8</dev/null
+	check "gen with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
+	no_hsm_call "gen with a read-only trace descriptor"
+	cli 0 --split-confirmed --trace-fd 9 5 3 gen 9<&-
+	check "gen with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
+	no_hsm_call "gen with a closed trace descriptor"
+	cli 0 --trace-fd 8 5 3 del 7 8</dev/null
+	check "del with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
+	no_hsm_call "del with a read-only trace descriptor"
+	cli 0 --trace-fd 9 5 3 del 7 9<&-
+	check "del with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
+	no_hsm_call "del with a closed trace descriptor"
+	cli 0 --trace-fd 8 5 3 sign 7 6 8</dev/null
+	check "sign with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
+	no_hsm_call "sign with a read-only trace descriptor"
+	cli 0 --trace-fd 9 5 3 sign 7 6 9<&-
+	check "sign with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
+	no_hsm_call "sign with a closed trace descriptor"
+	cli 0 --trace-fd 8 attest "$ch" 8</dev/null
+	check "attest with a read-only trace descriptor is refused" 2 "trace fd 8 is not open for writing"
+	no_hsm_call "attest with a read-only trace descriptor"
+	cli 0 --trace-fd 9 attest "$ch" 9<&-
+	check "attest with a closed trace descriptor is refused" 2 "trace fd 9 is not open for writing"
+	no_hsm_call "attest with a closed trace descriptor"
+	# A trace that cannot be written at the end (a full device) makes the
+	# exit nonzero, after the operation's own report.
+	if [ -w /dev/full ]; then
+		run "$tmp/ele_cli_ok" --split-confirmed --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>/dev/full
+		check "gen with a full trace descriptor exits 1 after its report" 1 "key 7 rollback-protected" "cannot write the trace"
+		case $OUT in *"key 7 rollback-protected"*"cannot write the trace"*) ;; *) fail "the trace failure came before the gen report" ;; esac
+		run "$tmp/ele_cli_ok" --trace-fd 8 attest "$ch" 8>/dev/full
+		check "attest with a full trace descriptor exits 1 after its report" 1 "sig $want_sig" "cannot write the trace"
+		ELE_FAKE_LOG="$tmp/hsm.log" run "$tmp/ele_cli" --trace-fd 8 5 3 sign 7 6 3<"$tmp/tnonce" 6<"$tmp/tmsg" 8>/dev/full
+		check "sign with a full trace descriptor exits 1 after the signature" 1 "$tsig" "cannot write the trace"
+		# An update that already failed keeps its own exit status.
+		run "$tmp/ele_cli_ok" --trace-fd 8 5 3 gen 3<"$tmp/tnonce" 8>/dev/full
+		check "a refused gen with a full trace descriptor keeps exit 1" 1 "refused" "cannot write the trace"
+	fi
+	# The trace never shares the nonce or the message descriptor: a usage
+	# error before any HSM call.
+	cli 0 --split-confirmed --trace-fd 3 5 3 gen
+	check "--trace-fd on the nonce descriptor is a usage error" 2 "usage"
+	no_hsm_call "--trace-fd on the nonce descriptor"
+	cli 0 --trace-fd 6 5 3 sign 7 6
+	check "--trace-fd on the message descriptor is a usage error" 2 "usage"
+	no_hsm_call "--trace-fd on the message descriptor"
+	cli 0 --trace-fd 1024 attest "$ch"
+	check "--trace-fd 1024 is a usage error" 2 "usage"
+	no_hsm_call "--trace-fd 1024"
 elif [ "${REQUIRE_ELE_SRC:-}" = 1 ]; then
 	# The toolchain image sets REQUIRE_ELE_SRC=1 beside ELE_SRC, the verified
 	# pinned source. There, not finding it is a failure, not a skip.

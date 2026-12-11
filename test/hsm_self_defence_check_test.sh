@@ -19,7 +19,7 @@ t="$TMP_ROOT/min"
 mkdir -p "$t/docs/references"
 old_opening="Later (owner rulings 1243 and 1244, #26): it stays blocked."
 opening="The Cortex-A55 tamper detector and the IMA log are built in this repository (owner, item 372 (a), 2026-11-30); the NPU model is a later row."
-spec="| hsm-self-defence | in progress | $opening The parts that need trusted-firmware's or go-xkms's \`hsm-self-defence\` row or \`system-manager-config\` stay blocked until those rows land (owner rulings 1243 and 1244, #26), and \`make hsm-self-defence-check\` refuses any build of them. The HSM device side of the tamper response that trusted-firmware's \`hsm-self-defence\` row enforces on the Cortex-M7 and go-xkms's \`hsm-self-defence\` row names. The M7 acts through NXP's System Manager, whose configuration is this repository's (\`system-manager-config\`), and the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown. No document gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files, are with the owner to download. | [hsm-self-defence/](hsm-self-defence/README.md) |"
+spec="| hsm-self-defence | in progress | $opening The parts that need trusted-firmware's or go-xkms's \`hsm-self-defence\` row or \`system-manager-config\` stay blocked until those rows land (owner rulings 1243 and 1244, #26; #284, #297, #307, #311, #362), and \`make hsm-self-defence-check\` refuses any build of them. The HSM device side of the tamper response that trusted-firmware's \`hsm-self-defence\` row enforces on the Cortex-M7 and go-xkms's \`hsm-self-defence\` row names. The M7 acts through NXP's System Manager, whose configuration is this repository's (\`system-manager-config\`), and the EdgeLock secure enclave: power domains, PHYs, key zeroisation and shutdown. No document gives the EdgeLock tamper pins; the documents that give them, UM12527 and the FRDM-IMX95-PRO design files, are with the owner to download. | [hsm-self-defence/](hsm-self-defence/README.md) |"
 printf '%s\n' "| Row | Status | Requirements | Folder |" "|---|---|---|---|" "$spec" >"$t/docs/SPEC.md"
 printf '%s\n' "- **hsm-self-defence** — x — in progress: the A55 tamper detector (#283) and the IMA log (#284); the M7-facing parts blocked on the lower rows" \
 	"  - NPU model: a later row — no issue yet" >"$t/ROADMAP.md"
@@ -28,7 +28,7 @@ printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual | hsm-
 printf 'build:\n\t@true\n' >"$t/Makefile"
 # The A55 service files #183 and #283 put in hsm-self-defence/: the checker wants exactly these.
 mkdir -p "$t/hsm-self-defence/a55"
-for f in detector.c detector.h detector_test.c quarantine.c quarantine.h quarantine_test.c reader.c reader.h reader_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
+for f in detector.c detector.h detector_test.c detector_main.c detector-collect.sh quarantine.c quarantine.h quarantine_test.c reader.c reader.h reader_test.c tamper_event.c tamper_event.h tamper_event_test.c; do
 	: >"$t/hsm-self-defence/a55/$f"
 done
 # The IMA log (#284): a measurement-only fragment and policy.
@@ -40,6 +40,16 @@ printf '%s\n' "# measure only" "measure func=BPRM_CHECK mask=MAY_EXEC" \
 
 run python3 "$CHECK" "$t"
 check "hsm-self-defence-check: a minimal tree that keeps the row passes" 0 "hsm-self-defence-check: OK"
+cp "$t/docs/references/README.md" "$t/refs.keep"
+printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual | hsm-self-defence | x |" \
+	"| i.MX 95 Security Reference Manual, Rev. 1 | secure-world, hsm-self-defence | x | x |" >"$t/docs/references/README.md"
+run python3 "$CHECK" "$t"
+check "hsm-self-defence-check: a references cell of the document name and its revision passes" 0 "hsm-self-defence-check: OK"
+printf '%s\n' "| IMX95RM, i.MX 95 Applications Processor Reference Manual, draft | hsm-self-defence | x |" \
+	"| i.MX 95 Security Reference Manual | secure-world, hsm-self-defence | x | x |" >"$t/docs/references/README.md"
+run python3 "$CHECK" "$t"
+check "hsm-self-defence-check: a references cell with other trailing text fails" 1 "IMX95RM, i.MX 95 Applications Processor Reference Manual"
+mv "$t/refs.keep" "$t/docs/references/README.md"
 
 printf '%s\n' "$spec" >>"$t/docs/SPEC.md"
 run python3 "$CHECK" "$t"
@@ -130,6 +140,46 @@ mkdir -p "$b/platform-image/meta/recipes"
 printf 'SRC_URI += "file://hsm-self-defence/a55/tamper_event.c"\n' >"$b/platform-image/meta/recipes/x.bbappend"
 run python3 "$CHECK" "$b"
 check "hsm-self-defence-check: a bbappend adding an A55 source fails" 1 "$MSG" "named by platform-image/meta/recipes/x.bbappend"
+
+# A systemd unit, a BitBake class and a BitBake configuration file are build
+# files too: each one naming a refused part fails.
+b=$(fixture service)
+mkdir -p "$b/platform-image/meta/recipes/files"
+printf 'ExecStart=/usr/bin/tamper_event\n' >"$b/platform-image/meta/recipes/files/x.service"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .service naming tamper_event fails" 1 "$MSG" "named by platform-image/meta/recipes/files/x.service"
+
+b=$(fixture bbclass)
+mkdir -p "$b/platform-image/meta/classes"
+printf 'DEPENDS += "quarantine"\n' >"$b/platform-image/meta/classes/x.bbclass"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .bbclass naming quarantine fails" 1 "$MSG" "named by platform-image/meta/classes/x.bbclass"
+
+b=$(fixture conf)
+mkdir -p "$b/platform-image/meta/conf"
+printf 'HSD_SRC = "hsm-self-defence/m7/handler.c"\n' >"$b/platform-image/meta/conf/x.conf"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .conf naming a blocked path fails" 1 "$MSG" "named by platform-image/meta/conf/x.conf"
+
+# The same kinds naming only the detector or its reader pass: the A55 detector
+# is allowed in every build file.
+b=$(fixture serviceok)
+mkdir -p "$b/platform-image/meta/recipes/files"
+printf '%s\n' "# hsm-self-defence/a55/detector.c" "ExecStart=/usr/bin/hsd-a55-detector" >"$b/platform-image/meta/recipes/files/x.service"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .service naming only the detector passes" 0 "hsm-self-defence-check: OK"
+
+b=$(fixture bbclassok)
+mkdir -p "$b/platform-image/meta/classes"
+printf 'SRC_URI += "file://hsm-self-defence/a55/detector.c"\n' >"$b/platform-image/meta/classes/x.bbclass"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .bbclass naming only the detector passes" 0 "hsm-self-defence-check: OK"
+
+b=$(fixture confok)
+mkdir -p "$b/platform-image/meta/conf"
+printf 'HSD_SRC = "hsm-self-defence/a55/reader.c"\n' >"$b/platform-image/meta/conf/x.conf"
+run python3 "$CHECK" "$b"
+check "hsm-self-defence-check: a .conf naming only the reader passes" 0 "hsm-self-defence-check: OK"
 
 # An include operand is expanded from the literal variables set before it; one
 # still holding a Make expression fails closed.

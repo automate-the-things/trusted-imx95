@@ -1,10 +1,9 @@
 # Boot image on the test PKI (provisional)
 
 Status: **PROVISIONAL**, the assembly slice of issue #161 in the `boot-container` row of
-[docs/SPEC.md](../SPEC.md). Every value marked *default* below is a lane's choice, not the owner's,
-and is open to change. Signing tool: SPSDK 3.14.0, the owner's decision in
-[signing-tool-options.md](signing-tool-options.md); chip: i.MX 95 B0 (SPSDK family `mimx9596`,
-revision `b0`).
+[docs/SPEC.md](../SPEC.md). Every value marked *default* below is a provisional choice, not the owner's, and is open to
+change. Signing tool: SPSDK 3.14.1, the owner's decision ([signing-pipeline.md](signing-pipeline.md)); chip: i.MX 95 B0 (SPSDK
+family `mimx9596`, revision `b0`).
 
 `make boot-image-test` assembles the full boot image from its inputs, signs it with a throwaway
 test PKI, verifies it and tamper-tests it. It never touches a board, a real block device, a fuse, the
@@ -13,24 +12,76 @@ directory outside the clone and deleted on exit, and the `.bcf` fuse script `nxp
 writes is deleted unread. The SRK table hash it prints belongs to the test PKI only.
 
 ```sh
-make boot-image-test                  # inputs, image, verify, tamper; out/boot-image/
-make boot-image-test BI_M7=<file>     # trusted-firmware's Cortex-M7 image for that entry (also BI_UBOOT, BI_ELE)
+make boot-image-test                  # inputs, image, verify, tamper; out/boot-image/current/
+make boot-image-test BI_M7=<file>     # trusted-firmware's Cortex-M7 image, on an m7_sha256 line
+make boot-image-test BI_PLATFORM_IMAGE=<dir>               # U-Boot, SPL and OEI of a platform-image build
+make boot-image-test BI_ELE=<file> BI_ELE_LICENCE=accepted # the ELE container, licence accepted
 make boot-image-inputs                # only collect the inputs (pins checked first)
 ```
 
-The image, `inputs.txt` and a `SHA256SUMS` over both go to `out/boot-image/` (`BI_OUT`), which is
-git-ignored. The pinned SPSDK venv is the one of [signing-pipeline.md](signing-pipeline.md).
+The image, `inputs.txt` and a `SHA256SUMS` over both go to `out/boot-image/current/`
+(`BI_OUT/current/`; `BI_OUT` is git-ignored), published the way `make boot-image` publishes its set
+(below), so both targets write one layout. The pinned SPSDK venv is the one of [signing-pipeline.md](signing-pipeline.md).
+
+For a release image, `make boot-image` signs the same layout through an external signer instead of
+the test PKI: real, pinned inputs only, O1 and O2 signed through `BI_SIGNER` over the SRK public keys in
+`BI_SRK_PUBKEYS`, V1 included as delivered, and the image accepted by `scripts/ahab/accept.sh` against
+the reviewed policy file in `BI_POLICY` (no default) before the image, its SRK table hash and a record
+of every input digest and tool version are written to `BI_OUT`. Readers read them from
+`BI_OUT/current/` (`out/boot-image/current/boot-image.bin`): `current` is a link to a version
+directory in `BI_OUT`, and a run publishes its whole set with one rename, of the new link over
+`current` (or of a new `BI_OUT` whole). Only then are the old version directory and a set written
+straight into `BI_OUT` by an earlier layout removed; a run that cannot remove them fails, with the
+new set published. To read one whole set, resolve the `current` link once and read every file from
+the version directory it names: a reader that opens files through `current/` one by one can mix two
+sets when a run publishes between them. The old version directory is removed right after the
+rename, so a reader still in it can get "No such file or directory"; it then resolves `current`
+again and starts over. A run that fails before the rename,
+or is stopped by a signal at any point, leaves no staging directory behind and never removes the set
+`current` names. `make boot-image-sign-test` tests it
+with `scripts/ahab/test-hsm.py` as the signer. See [signing-pipeline.md](signing-pipeline.md),
+"External signer".
+
+```sh
+BI_SIGNER='type=proxy;...' BI_SRK_PUBKEYS='srk0.pub srk1.pub srk2.pub srk3.pub' BI_POLICY=<policy file> \
+  make boot-image BI_PLATFORM_IMAGE=<dir> BI_M7=<file> BI_ELE=<file> BI_ELE_LICENCE=accepted
+make boot-image-sign-test             # the test HSM on loopback, throwaway keys
+```
+
+## The signed container in the platform image
+
+```sh
+make boot-image-place BI_WIC=<image file> BI_CONTAINER=<signed container> BI_POLICY=<policy file> [BI_MANIFEST=<manifest>]
+make ahab-wic-place-test              # the same on a small image file made at run time
+```
+
+`make boot-image-place` runs `scripts/ahab/wic-place.sh` on a built platform image file on the host. It
+refuses a block or character device and anything that is not a regular file, and it has no defaults. The
+place is the extent of the wks `u-boot` part as `scripts/platform-image-wic-layout.py plan` computes it
+without `--uboot-size`: from `IMX_BOOT_SEEK` up to the U-Boot environment
+([emmc-layout.md](../platform-image/emmc-layout.md), M1 and U1; `WP_WKS`, `WP_BOOT_SEEK`, `WP_ENV_OFFSET`
+and `WP_ENV_SIZE` override the wks and the three values). The script refuses, leaving the file untouched,
+a container that `accept.sh` rejects, one larger than the extent and an image that ends inside it. It then
+writes the container at the offset, zero-fills the rest of the extent, reads the extent back, checks the
+bytes and the zero fill, and runs `accept.sh` on the bytes read; if that fails, the old extent is written
+back. It prints, and writes to `<image file>.place` (`WP_RECORD`), the extent, the container's SHA-256
+and the image's SHA-256 before and after placement.
+
+Which digest is which: the digest **before** placement is the platform-image build output, the one its
+reproducibility checks record; placement changes nothing in the build. The **release** digest is taken
+**after** placement, of the image that carries the signed container, and is the one published for the
+image that is written to a device.
 
 ## Containers and order (default)
 
-`scripts/ahab/boot-image.yaml` writes three OEM containers, in this order, each signed with test SRK 0 of
-a four-key table:
+`scripts/ahab/boot-image.yaml` writes three containers, V1, O1, O2, in this order: V1 signed with key 0 of
+a throwaway vendor test SRK table (`srk_set: nxp`), O1 and O2 with test SRK 0 of a four-key OEM table:
 
 | # | Container | Image entries (SPSDK name, core) | Input |
 |---|---|---|---|
-| 1 | ELE | `ele`, core `ele` | `ele.bin` |
-| 2 | System Manager and M7 | `system_manager`, `cortex-m33`; `executable`, `cortex-m7-1`, load `0x00000000`, entry `0x303C0000` | `m33_image.bin`, `m7_image.bin` |
-| 3 | Cortex-A55 | `atf`, `uboot`, `tee`, all `cortex-a55`; `atf` load and entry `0x8A200000`; `tee` load and entry `0x8C000000`; `uboot` at SPSDK's default | `bl31.bin`, `u-boot.bin`, `tee.bin` |
+| 1 | V1, NXP stand-in | `ele`, core `ele` | `ele.bin` |
+| 2 | O1, OEM | `oei_tcm`, `cortex-m33`, type `oei`; `system_manager`, `cortex-m33`; `executable`, `cortex-m7-1`, load `0x00000000`, entry `0x303C0000`; `spl`, `cortex-a55` | `oei.bin`, `m33_image.bin`, `m7_image.bin`, `spl.bin` |
+| 3 | O2, OEM | `atf`, `uboot`, `tee`, all `cortex-a55`; `atf` load and entry `0x8A200000`; `tee` load and entry `0x8C000000`; `uboot` at SPSDK's default | `bl31.bin`, `u-boot.bin`, `tee.bin` |
 
 Container 3's addresses:
 
@@ -40,57 +91,107 @@ Container 3's addresses:
   written out in the yaml, because the `tee` shorthand cannot carry an address; its other fields equal what
   the shorthand produced.
 - `atf` `0x8A200000` is imx-atf `af9eb2c` `plat/imx/imx9/imx95/include/platform_def.h:33`
-  (`BL31_BASE U(0x8A200000)`). SPSDK 3.14.0's `atf` default is the same address, so the shorthand stays.
+  (`BL31_BASE U(0x8A200000)`). SPSDK 3.14.1's `atf` default is the same address, so the shorthand stays.
 - `uboot` is a stand-in with SPSDK's default address.
 
 `test/boot_image_test.sh` reads the parse of the built image: container 3 holds three entries, all
 `cortex-a55`, carrying `bl31.bin`, `u-boot.bin`, `tee.bin` in that order, and the `atf` and `tee`
 load address and entry point equal the values above.
 
-The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out
-([m7-load-path-survey.md](m7-load-path-survey.md) §3, §5). The order and the grouping into containers
-are a default. The boot ROM's order is now known: it loads a container set, has the enclave verify it, then
-jumps. The set is the NXP/ELE container, an optional V2X container, then the mandatory OEM container (the
-Cortex-M33 System Manager, OEI, DDR firmware, optional Cortex-A55 images, the Cortex-M7 image, which the M33 ROM
-loads) (IMX95RM Rev. 7 §13.5, pp. 286-293, Tables 47-51; §13.12.3, pp. 305-308). `scripts/ahab/container-manifest.yaml` (the policy
-checker's manifest, #12) describes a different split (an NXP container, then an M7-only OEM container,
-then a data-only A55 container); this image does not satisfy it and is not checked against it.
+The M7 entry is laid out as `scripts/ahab/m7-container.yaml` lays it out. The order and the grouping into containers are a default; the container set
+the image gives the boot ROM to load and verify follows IMX95RM §13.5 and IMX95RM §13.12.3. O1 follows the order of
+SPSDK 3.14.1's `mimx9596` boot target (OEI, System Manager, M7, SPL); O2 is the set SPL loads.
+`scripts/ahab/boot-image-manifest.yaml` is the one manifest, and the policy checker's default.
 
 ## Inputs and their pins
 
-`scripts/boot-image-inputs.sh --collect` copies the six inputs and writes `inputs.txt`
-(`name`, `real` or `STAND-IN`, SHA-256). `--check` validates the pins offline (it is in `make test`);
-`--fetch DIR` downloads the two pinned sources and fails closed on a SHA-256 mismatch.
-[`boot-container/inputs.lock`](../../boot-container/inputs.lock) holds the pins, for the BSP release
-`lf-6.18.37-2.1.0` that `system-manager/sm.lock` and `secure-world/bsp.lock` pin (provisional until
-#14 Q2).
+`scripts/boot-image-inputs.sh --collect DIR` copies the eight inputs into `DIR` and writes `inputs.txt`
+(`name`, `real` or `STAND-IN`, SHA-256). [`boot-container/inputs.lock`](../../boot-container/inputs.lock)
+holds the pins, for the BSP release `lf-6.18.37-2.1.0` that `system-manager/sm.lock` and
+`secure-world/bsp.lock` pin (provisional). The lock is read as `key=value` lines and never sourced.
 
 | Input | Source | Pin |
 |---|---|---|
 | System Manager `m33_image.bin` | `make system-manager`, `out/system-manager/` | `system-manager/sm.lock` |
-| Cortex-M7 image `m7_image.bin` | external, trusted-firmware's: `BI_M7=<file>`, else a stand-in (see below) | none; not tied to a source |
+| Cortex-M7 image `m7_image.bin` | external, trusted-firmware's: `BI_M7=<file>` (`--m7`) | an `m7_sha256=` line of `inputs.lock` |
 | BL31 `bl31.bin`, `tee.bin` | `make secure-world`, `.secure-world/out/` | `secure-world/bsp.lock` |
-| U-Boot `u-boot.bin` | a build of NXP's `uboot-imx`, branch `lf_v2026.04` | commit `bb41975a…` and the SHA-256 of its source archive, in `inputs.lock` |
-| ELE firmware `ele.bin` | NXP's `firmware-ele-imx` 2.0.7 installer | the installer's SHA-256 in `inputs.lock` |
+| U-Boot `u-boot.bin`, SPL `spl.bin`, OEI `oei.bin` | a platform-image build output, `BI_PLATFORM_IMAGE=<dir>` (`--platform-image`) | `platform-image/manifest.lock` and `uboot_commit` of `inputs.lock` |
+| ELE container `ele.bin` | NXP's `firmware-ele-imx` 2.0.7, only after the licence is accepted | an `ele_container_sha256=` line of `inputs.lock` (one committed: `mx95b0-ahab-container.img` of `firmware-ele-imx` 2.0.7, a hash only, owner decision 1873, queue item 480); the installer's SHA-256 |
+
+An input with no file is a stand-in (see [Stand-ins](#stand-ins)). Every refusal below fails closed,
+names the file and writes no `inputs.txt`.
 
 `bl31.bin` and `tee.bin` count as real only if they come from a verified `make secure-world` output: when
 they are taken from `.secure-world/out/` (not given with `--bl31` or `--tee`), `--collect` requires
 `SHA256SUMS` there to list both files with the files' SHA-256, and the `lock:` line of `build-info.txt` to
-equal the SHA-256 of this tree's `secure-world/bsp.lock`. A miss fails closed, naming the file, and
-writes no `inputs.txt`. A file passed with `--bl31` or `--tee` is not checked.
+equal the SHA-256 of this tree's `secure-world/bsp.lock`. A file passed with `--bl31` or `--tee` is not
+checked.
 
 `m33_image.bin` counts as real only if it comes from a verified `make system-manager` output: when it is
 taken from `out/system-manager/` (not given with `--system-manager`), `--collect` reads, without sourcing
 them, `SHA256SUMS` there, which must list `m33_image.bin` with the file's SHA-256, and `sm-manifest.txt`,
 which must hold every `key=value` line of `system-manager/sm.lock` unchanged and the line
-`reproducible=yes`. A missing file, a missing or different line or a different digest fails closed,
-naming `m33_image.bin`, and writes no `inputs.txt`. A file passed with `--system-manager` is not checked.
+`reproducible=yes`. A file passed with `--system-manager` is not checked.
 
-`inputs.lock` also records that `meta_imx_commit` equals `META_IMX_COMMIT` of `secure-world/bsp.lock`;
-`--check` fails if the two differ. The U-Boot and ELE values were read from the meta-imx recipes at
-that commit (`u-boot-imx-common_2026.04.inc`, `firmware-ele-imx_2.0.7.bb`) and each digest was also
-computed from the downloaded file. A U-Boot or ELE binary you pass in is **not** checked against a pin:
-the pins cover the sources, and nothing here ties a built binary to its source.
+### U-Boot, SPL and OEI: a platform-image build output
+
+U-Boot, SPL and OEI come only from a platform-image build output directory, given as
+`--platform-image <dir>` or `BI_PLATFORM_IMAGE=<dir>`. `--uboot` is refused with
+`come only from a platform-image build output`. The directory must hold `u-boot.bin`, `u-boot-spl.bin`
+and `oei.bin` (collected as `u-boot.bin`, `spl.bin` and `oei.bin`), a `SHA256SUMS` that lists each with
+its SHA-256, and a `build-info.txt` read as `key=value` lines:
+
+- `machine`, `manifest_commit` and every `layer_*_commit` must equal `platform-image/manifest.lock`; a
+  different value fails with `<key> is <value>, platform-image/manifest.lock pins <pin>`, a missing line
+  with `no <key> line`. A layer the manifest lock does not pin is refused.
+- `uboot_commit` must equal `uboot_commit` of `inputs.lock`: `uboot_commit is <value>,
+  boot-container/inputs.lock pins <pin>`.
+- `platform_image_dirty` must be `no`: `platform_image_dirty is 'yes', not no`.
+- A missing `build-info.txt` fails with `build-info.txt: missing`, a changed byte with
+  `u-boot.bin: SHA-256 ...`, a `SHA256SUMS` without a file with `no entry for oei.bin`.
+
+`make platform-image` (`scripts/platform-image-build.sh`) publishes `u-boot.bin`, `u-boot-spl.bin` and
+`oei.bin` in its output directory, lists them in its `SHA256SUMS` and records `uboot_commit` in its
+`build-info.txt` ([platform-image build](../platform-image/build.md)).
+
+### The Cortex-M7 image
+
+`--m7 <file>` (`BI_M7`) takes only a file whose SHA-256 is an `m7_sha256=<64 hex>` line of `inputs.lock`;
+the line may repeat, one per accepted image, and no m7 line is committed yet. Any other file fails with
+`Cortex-M7 image: <file>: SHA-256 <digest> is not an m7_sha256 line of <lock>`; a line that is not 64 hex
+digits fails `--check` with `m7_sha256 is not 64 hex digits`.
+
+### The ELE container and the NXP licence
+
+The ELE firmware is under NXP's licence. Its acceptance is expressed by the person running the
+script, never by default: `--accept-ele-licence`, or `BI_ELE_LICENCE=accepted` (exactly that value; any
+other value is no acceptance).
+
+- `--ele <file>` (`BI_ELE`) without acceptance fails with
+  `ELE firmware: the NXP licence is not accepted (--accept-ele-licence or BI_ELE_LICENCE=accepted)`.
+- With acceptance, the file's SHA-256 must be an `ele_container_sha256=<64 hex>` line of `inputs.lock`
+  (repeatable), else `... is not an ele_container_sha256 line`. One line is committed: the SHA-256 of
+  `mx95b0-ahab-container.img` from NXP's `firmware-ele-imx` 2.0.7, the installer `inputs.lock` pins (owner
+  decision 1873, queue item 480: the EdgeLock Enclave firmware is downloaded by hash, never stored in the
+  repository). The lock holds the hash only; the container itself is never committed.
+- A file tracked by git is refused: `... is tracked by git; the ELE container is never committed`.
+
+The script never unpacks the installer. On a device this position is NXP's own container; here it is
+V1, signed by a throwaway vendor test SRK set that the OEM SRK hash never accepts (see "Containers").
+
+### `--fetch`, `--check` and `--require-real`
+
+- `--fetch DIR` downloads the pinned sources and fails closed on a SHA-256 mismatch
+  (`SHA-256 mismatch for <url>`), leaving nothing behind. Without licence acceptance it fetches only
+  the U-Boot source archive and prints `ELE installer not fetched: the NXP licence is not accepted ...`;
+  with it, the ELE installer is fetched and checked against its pin too.
+- `--check` validates the pins offline (it is in `make test`) and, after `pins OK`, prints one line per
+  input: `<file> real <source>` or `<file> STAND-IN -`. `inputs.lock` also records that
+  `meta_imx_commit` equals `META_IMX_COMMIT` of `secure-world/bsp.lock`; `--check` fails if the two
+  differ.
+- `--require-real`, with `--collect` or `--check`, fails on any stand-in before anything is written:
+  `--require-real: STAND-IN inputs: <files>`. On the committed tree, with no build outputs, it names all
+  eight.
 
 ## Stand-ins
 
@@ -98,7 +199,8 @@ An input with no file becomes a **STAND-IN** payload: a 4 KiB random blob whose 
 `STAND-IN <name>: not a real image`. It is signed like a real payload, so the container, signature and
 hash checks are real for it, but the image is not bootable. `inputs.txt` and the run's last lines say
 how many entries are stand-ins. The target uses `make system-manager` and `make secure-world` output
-when it is there; the M7 image is only ever one you pass in. The run recorded here (2026-11-23, lane #161) had three real inputs and three stand-ins:
+when it is there. A run on 2026-11-23, before OEI and SPL were inputs, had three real inputs and three
+stand-ins:
 
 | Input | State | SHA-256 |
 |---|---|---|
@@ -109,52 +211,35 @@ when it is there; the M7 image is only ever one you pass in. The run recorded he
 | `u-boot.bin` | STAND-IN | random per run |
 | `ele.bin` | STAND-IN | random per run |
 
-All six entries, real and stand-in, were signed, verified (3 of 3 containers) and tamper-rejected. The
-blockers of the two stand-ins:
-
-- **U-Boot**: the pinned source archive downloads and matches its SHA-256 (checked in the lane), and the
-  pinned Arm aarch64 toolchain of `secure-world/bsp.lock` is there, but `make imx95_19x19_frdm_pro_defconfig`
-  stopped at `bison: not found`. The lane host has no bison, flex, bc, swig, setuptools or gnutls
-  headers, no Docker, and an empty apt index; installing host packages was out of scope. The platform
-  image's Yocto build (#14) is the intended builder. Until then pass `BI_UBOOT=<file>` (not tied to its
-  source, see above).
-- **ELE firmware**: the installer's SHA-256 matched when downloaded in the lane, but unpacking it needs a
-  person to accept NXP's licence agreement, so the script never unpacks it. Pass `BI_ELE=<file>`. On a
-  device this position is NXP's own container; here it is an OEM-signed `ele` entry (see "Containers").
-
 ## The Cortex-M7 image is external
 
 The M7 image is trusted-firmware's `imx95` row's (`docs/SPEC.md`, the Cortex-M7 firmware bullet and the
 firmware-split rule). This repository does not build one. `boot-image-inputs.sh` takes the file given as
-`BI_M7=<file>` (`--m7`), and otherwise signs the labelled stand-in. An earlier slice of this lane added an
-in-repo idle image and a `make m7-image` target; they were removed again because the M7 firmware is outside
-this row. The lane also fetched NXP's `mcux-component` repository once while exploring a public M7 demo,
-before reading its click-through licence; it built nothing from it and deleted it, and nothing from it or
-from any other NXP-licensed repository is in this repository.
+`BI_M7=<file>` (`--m7`) when its digest is on an `m7_sha256` line, and otherwise signs the labelled
+stand-in. Nothing from an NXP-licensed repository is in this repository.
 
-The address facts the entry relies on stay as before: load `0x00000000`, the M7's own view of its TCM, and
-entry `0x303C0000` (survey §3, §5). The TCM is 256 KB ITCM plus 256 KB DTCM by default, ITCM at `0x303C0000`
-in the M33's view; `M7_CFG` TCM_SIZE can change the split only while the M7 TCM-size fuse is unblown and the M7 is
-held in reset (IMX95RM Rev. 7 §3.2 Table 13, pp. 63-64, p. 77; §32.5.1.42, pp. 1111-1112). Whether the TCM needs
-ECC initialisation before it is written stays **unconfirmed** (not in the facts read from IMX95RM Rev. 7).
+The entry's load address and entry point are those of `scripts/ahab/m7-container.yaml`: the load address is
+the M7's own view of its TCM, the entry point the TCM in the Cortex-M33's view. The TCM size split and
+whether the TCM needs ECC initialisation before it is written are left open (IMX95RM §3.2, IMX95RM §32.5).
 
 ## What the test checks
 
 1. `nxpimage ahab verify` accepts the whole image, and its log shows three containers authenticating
    against the OEM test SRK with one signature each.
-2. `nxpimage ahab parse` writes six payloads, and each input is the prefix of its parsed payload (SPSDK pads
+2. `nxpimage ahab parse` writes eight payloads, and each input is the prefix of its parsed payload (SPSDK pads
    the System Manager, BL31, U-Boot and tee entries to 1 KiB; the U-Boot padding is not all zero bytes).
 3. `scripts/ahab/policy-check.sh` runs on the whole image against `scripts/ahab/boot-image-manifest.yaml`
    and must print `policy: OK`. The manifest has three `oem` positions in the order of `boot-image.yaml`
    and lists the entries as `nxpimage ahab parse` reports them; every sha256, load address and entry
-   point is a `policy:<NAME>_...` key, and no value is committed. `boot-image.sh` writes the policy file
+   point is a `policy:<NAME>_...` key, and no value is committed. Then
+   `scripts/ahab/rm-layout-check.py` reads the same image without SPSDK and must print `rm-layout: OK`
+   (see [Layout check](#layout-check)). `boot-image.sh` writes the policy file
    in its work directory: the test-PKI SRK table hash, `USED_SRK_ID` 0, `SRK_REVOKE_MASK` 0,
-   `FUSE_VERSION_MIN` 0, each payload's sha256 as parsed (SPSDK pads it, so it is not the `inputs.txt`
+   `FUSE_VERSION_MIN` 0, `SW_VERSION_MIN` 0 (and the placeholder vendor record with `NXP_SW_VERSION` 0), each payload's sha256 as parsed (SPSDK pads it, so it is not the `inputs.txt`
    digest), and the addresses (the ELE, M7 and tee ones from `boot-image.yaml`; the System Manager, BL31
    and U-Boot entries are SPSDK shorthands with no address there, so theirs are read from the parse).
    The checker also requires that every non-zero byte lies in a container header, a signature block or a
-   referenced payload. The manifest is separate from #12's `container-manifest.yaml`, which stays as #12
-   leaves it. The run fails on anything but `policy: OK`.
+   referenced payload. The manifest is the policy checker's default. The run fails on anything but `policy: OK`.
 4. For each of the six signed payloads, each of the three container headers (a byte past the 4-byte tag
    word) and each of the three signature blocks, one byte is flipped in a copy of the image and
    `nxpimage ahab verify` must fail. The offsets come from the parse, not a byte-pattern scan. The run
@@ -170,26 +255,106 @@ image's policy file on the SRK table hash; (d) a policy file with `USED_SRK_ID` 
 with `FUSE_VERSION_MIN` 1 fails, naming `fuse_version` (the same file at 0 prints `policy: OK`, as the control).
 The test also reads `fuse_version` and `sw_version` of each of the three containers from the parse of the
 built image and requires each to equal 0, the value `boot-image.yaml` sets (the test holds the constants, so
-a yaml change must be made in the test too). The test checks this host side only.
+a yaml change must be made in the test too). The test checks this host side only. It also runs the layout
+check on the written image against the committed profile and requires that a copy of the profile without
+`m7-load-m7-view` fails, naming that deviation and the M7 entry.
+
+## Layout check
+
+`scripts/ahab/rm-layout-check.py <image> --profile <file> --srk-hash <hex>` is a second checker of the
+built image, independent of SPSDK: it reads the bytes with the Python standard library (`python3 -I`) and
+checks them against the AHAB container layout with the rules below (IMX95RM Ch. 13). `boot-image.sh` runs it right after the policy check, with
+`scripts/ahab/boot-image-rm-profile.txt` and the SRK table hashes `scripts/ahab/srk-hash.py` prints for the
+same configuration (the OEM one from the `srk_set: oem` containers, the vendor one with `--srk-set nxp` from the
+`srk_set: nxp` containers, never by container position; no container of a set, or two tables in one set, stops
+the build before anything is signed), and stops on anything but `rm-layout: OK`. It prints one `ok <rule> <where>` or
+`FAIL <rule> <where>: <why>` line per check (`<where>` is `c<k>/-` for container k, `c<k>/e<i>` for its
+entry i) and exits 1 on any FAIL. `test/ahab_rm_layout_test.sh` (in `make test`) builds byte fixtures in
+a temp dir and runs one mutant per rule.
+
+It walks the containers from the image offset in 16 KB steps for as long as a container tag is found
+and the slot's header starts before the earliest payload any container read so far points at, so payload
+bytes are never read as a header (the test image puts every header in its own 16 KB slot). The rule names are those of the output.
+
+- **Container header** (IMX95RM §13.5): `header-tag`, `header-version`, `header-length`; in the flags
+  word `flags-srk-set`, `flags-reserved`, `flags-vdet` and `fast-boot` (IMX95RM §13.12.3);
+  `header-reserved` and `image-array` (the image array ends before the signature block).
+- **Image entries** (IMX95RM §13.5): `entry-type`, `entry-core`, `entry-hash-type`, `entry-reserved`;
+  `entry-bounds` (the payload lies inside the file and after its container's header and signature block);
+  `image-hash` (recomputed with `hashlib`; a SHAKE hash fails closed, as its output length is not in the
+  facts held); `image-iv` (zero); `entry-overlap` (no payload overlaps a header or another payload).
+- **Signature block** (IMX95RM §13.5): `sigblk-tag`, `sigblk-version`, `sigblk-length` (the signature
+  block's offset plus its length is the container length), `sigblk-parts`, `sigblk-order`, `sigblk-align`
+  (8-byte boundaries), `sigblk-overlap` (each part starts at or after the previous part's end),
+  `sigblk-padding` (zero), `sigblk-bounds`, `signature-tag`, `signature-length` (for the selected SRK's curve).
+- **SRK** (IMX95RM §13.5): `srk-array-tag`, `srk-table-tag`, `srk-record-tag`, `srk-record-alg`,
+  `srk-record-curve`, `srk-record-flags`, `srk-table-length`, `srk-data-tag`, `srk-data` (the SRK data
+  names the selected key), `srk-array-length`, and `srk-hash`: its own SHA-512 over the SRK table alone,
+  compared with the value passed in.
+- **Profile** (the boot device, its page size, the known deviations; IMX95RM §13.5): `boot-offset`
+  (including the second image set); `set-order`, `one-per-kind`, `oem-present`, `oem-m33` and `srk-set`
+  (a container whose entries are all ELE firmware is the ELE container, all V2X dummy the V2X container,
+  any other the OEM container); `header-size` and `oem-align` (on every container; `loader-set` is the one
+  second OEM container, the A55 set SPL loads); `m7-tcm` (the M7 entry point in the M33-view ITCM, its
+  load range in the M33-view ITCM or DTCM; IMX95RM §3.2); `profile`, `deviation` and `deviation-unused`.
+
+### Against the unsigned reference
+
+`--reference <file>` (with `--reference-offset <n>`, default 0) compares the image with the unsigned
+container the Yocto build assembled. It reads only the reference's headers (no signature checks) and
+compares the number of containers (`reference-count`) and, per container, the set of entries as
+(type, core, load address, entry point) (`reference-entries`). A difference fails, for example
+`FAIL reference-entries c0/-: the image adds an entry type .. core .. load .. entry .. the reference does not hold`,
+or `the image lacks an entry ... the reference holds`, or
+`FAIL reference-count -: the image holds N containers, the reference M`. A difference passes only when
+the profile names it on a line `reference_difference=c<k> missing|extra <type> <core> <load> <entry> <reason>`;
+a named difference the images do not show fails as `reference-unused`, and `reference_difference` lines
+without `--reference` fail with `no --reference was given`.
+
+It does not check the signature itself or the range it covers (`nxpimage ahab verify` does), the key
+digests in the SRK records, or any per-life-cycle rule (the Security Reference Manual is not available).
+
+### Known deviations of the test image
+
+The profile lists each deviation as `deviation=<name> <class> <cite>`; the checker knows each name and
+lifts one rule for that one shape only. A deviation the image shows that is not listed fails as
+`deviation`, a listed one the image does not show fails as `deviation-unused`. *Simplification*: a
+test-image choice a device image would not make. *Unconfirmed*: SPSDK's or NXP's usual output, which
+departs from the RM facts as held here; a board run or the Security Reference Manual decides.
+
+| Deviation | Class | What the test image does | Cite |
+|---|---|---|---|
+| `ele-core-6` | unconfirmed | The ELE firmware entry names core 0x6 (SPSDK's `ele`); the core values held are the M33, A55 and M7 ones. | IMX95RM §13.5 |
+| `m7-load-m7-view` | unconfirmed | The M7 entry loads at `0x0`, the M7's own view of its ITCM, with its entry at `0x303C0000` in the M33 view, as NXP's mkimage TCM target does. Which view the M33 ROM wants for the load address is not in the facts held. | IMX95RM §3.2, IMX95RM §13.5 |
+| `sig-align-4` | unconfirmed | SPSDK 3.14.1 writes the signature directly after the SRK table array, on a 4-byte boundary of the signature block, where the layout check wants each part on an 8-byte boundary. `nxpimage ahab verify` accepts it; whether the enclave does is for a board run. | IMX95RM §13.5 |
+
+Not deviations: the image carries no DDR firmware, which the layout
+check does not require (IMX95RM §13.5); the order, the vendor container V1 first and then the OEM container O1, is the
+ROM's; O1 carries OEI and the M33 System Manager; V1 is on its own SRK set, and the checker fails it on the OEM
+SRK hash (`--nxp-srk-hash` must differ from `--srk-hash`); the headers fit their 16 KB and the OEM container
+is 1 KB aligned. O2 is the A55 set SPL loads (`loader-set`: one A55-only OEM container right after an O1
+that carries an A55 executable, on the OEM SRK set).
 
 ## What step (c) on the board would check
 
-The brief's "step (c)" is read here as the on-board run of
-[dev-boot-workflow-survey.md](dev-boot-workflow-survey.md) §8 step 3: the accepted image loaded in the
-OEM open life cycle, and the enclave's events and info read back afterwards. It would show only that this
-image starts on this board at its silicon revision; it says nothing about the signing root, because an
-OEM-open device holds no SRK hash (§7 there). Nothing in this repository does it, and the test PKI image
-cannot pass a closed device, whose fuses hold another SRK hash. What it would add to the host checks:
-whether the enclave accepts the container order and entry layout chosen above, whether each core starts
-at the stated address, and what the event log says. IMX95RM Rev. 7 gives the container order and the ROM's
-load, verify and jump sequence (§13.5, §13.12.3); the board run is still what confirms them on this board. The
-per-life-cycle rules need the i.MX 95 Security Reference Manual, which is not yet available.
+Step (c) is the on-board run: the accepted image loaded in the OEM open life cycle, and the enclave's
+events and info read back afterwards. It would show only that this image starts on this board at its
+silicon revision; it says nothing about the signing root, because an OEM-open device holds no SRK hash.
+Nothing in this repository does it, and the test PKI image cannot pass a closed device, whose fuses hold
+another SRK hash. What it would add to the host checks: whether the enclave accepts the container order and
+entry layout chosen above, whether each core starts at the stated address, and what the event log says. The host
+checks follow IMX95RM §13.5 and IMX95RM §13.12.3; the board run is still what confirms them on this board. The
+per-life-cycle rules are in the i.MX 95 Security Reference Manual, which this repository does not cite.
 
 ## Left open
 
-- Whether the container order, the grouping and the M7 addresses above are what the ROM expects.
+- The container order, the grouping and the M7 addresses against the ROM's rules: answered by the
+  [Layout check](#layout-check) (IMX95RM §13.5, IMX95RM §3.2). The order and the grouping are the ROM's, with O2 as the A55 set SPL
+  loads and V1 on its own vendor test SRK set; the M7 entry point is in the
+  M33-view ITCM, its load address in the M7's own view. Still open: the three *unconfirmed* deviations
+  (`ele-core-6`, `m7-load-m7-view`, `sig-align-4`), for a board run or the Security Reference Manual.
 - trusted-firmware's Cortex-M7 image in place of the stand-in, and the TCM size and ECC.
-- Real inputs for the two stand-ins (U-Boot, ELE), and a pin that ties a built U-Boot to its source.
-- `container_version` is SPSDK's default; `fuse_version` and `sw_version` are 0 for this test image only. The real anti-rollback floor and the fuse capacity for it are open
-  (`anti-rollback-survey.md`); this test decides neither.
-- The relation to `scripts/ahab/container-manifest.yaml` (a different split) is for #12 to settle.
+- A platform-image build that publishes `u-boot.bin`, `u-boot-spl.bin`, `oei.bin` and `uboot_commit`;
+  until then U-Boot, SPL and OEI stay stand-ins.
+- `container_version` is SPSDK's default; `fuse_version` and `sw_version` are 0 for this test image only. The real anti-rollback floor and the fuse capacity for it are open;
+  this test decides neither.

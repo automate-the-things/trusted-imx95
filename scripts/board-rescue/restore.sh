@@ -5,7 +5,24 @@
 # usage: restore.sh <board ssh target> <backup dir> [--verify-only]
 #                   [--ip <addr/prefix> --gw <gw>] [--if <iface>]
 #                   [--manifest <file>] [--cpio <rescue.cpio.gz>] [--no-kexec]
-#                   [--key-file <file>]
+#                   [--key-file <file>] [--rehearse] [--net-wait <seconds>]
+#
+# Before the kexec the board collects the kernel modules that drive the
+# rescue system's network interface (its device's and its PHY's drivers and
+# every driver above them in sysfs, with their modules.dep dependencies) and
+# appends them to the initramfs; the rescue system loads them before the
+# network. --net-wait (30 to 3600, default 600) bounds the rescue system's
+# network wait (rescue.netwait): past it, with no network, the board reboots
+# into its own system, nothing written (README.md, "Rescue protocol").
+#
+# --rehearse runs the whole restore against RAM stand-ins of the three devices
+# (README.md, "Rehearsal"): the kexec carries rescue.rehearse=<user MiB>,<boot
+# MiB>, the rescue system must answer `mode` with rehearsal before each
+# command that reads or writes a device (so before the first), every hash and write line carries the
+# token "rehearsal", the board-size check is skipped, and only a manifest that
+# mk-rehearsal-backup.sh marked (its "rehearsal-only" line) is taken. Without
+# --rehearse the rescue system must answer emmc and a marked manifest is
+# refused. --rehearse with --no-kexec is refused.
 #
 # The backup dir holds the three dumps and a manifest (default manifest.txt):
 #   <dev> <file> <raw bytes> <sha256 of the raw bytes>      one line per device,
@@ -27,7 +44,7 @@
 # ssh after the reboot, 240), RESTORE_IO_TIMEOUT (seconds per hash or write
 # command, 7200).
 # Prints only paths, sizes, hashes and step names; reads nothing from the board
-# but its size, boot files and network setup.
+# but its size, boot files, network setup and its network drivers' modules.
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -36,7 +53,7 @@ root=$(cd "$here/../.." && pwd -P)
 usage() {
 	echo "usage: restore.sh <board ssh target> <backup dir> [--verify-only] [--ip <addr/prefix> --gw <gw>]"
 	echo "                  [--if <iface>] [--manifest <file>] [--cpio <rescue.cpio.gz>] [--no-kexec]"
-	echo "                  [--key-file <file>]"
+	echo "                  [--key-file <file>] [--rehearse] [--net-wait <seconds>]"
 	echo "see scripts/board-rescue/README.md"
 }
 
@@ -49,29 +66,38 @@ step() { echo "restore: step $*"; }
 
 verify_only=0
 nokexec=0
+rehearse=0
 ip=""
 gw=""
 ifc=""
 manifest=""
 cpio=$root/build/board-rescue/rescue.cpio.gz
 keyfile=""
+# The rescue system's network wait (rescue.netwait, init's NETWAIT_* bounds).
+netwait=600
 pos=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	-h | --help) usage; exit 0 ;;
 	--verify-only) verify_only=1 ;;
 	--no-kexec) nokexec=1 ;;
+	--rehearse) rehearse=1 ;;
 	--ip) [ $# -ge 2 ] || die "--ip needs a value"; ip=$2; shift ;;
 	--gw) [ $# -ge 2 ] || die "--gw needs a value"; gw=$2; shift ;;
 	--if) [ $# -ge 2 ] || die "--if needs a value"; ifc=$2; shift ;;
 	--manifest) [ $# -ge 2 ] || die "--manifest needs a value"; manifest=$2; shift ;;
 	--cpio) [ $# -ge 2 ] || die "--cpio needs a value"; cpio=$2; shift ;;
 	--key-file) [ $# -ge 2 ] || die "--key-file needs a value"; keyfile=$2; shift ;;
+	--net-wait) [ $# -ge 2 ] || die "--net-wait needs a value"; netwait=$2; shift ;;
 	-*) die "unknown option $1" ;;
 	*) pos+=("$1") ;;
 	esac
 	shift
 done
+case $netwait in
+'' | 0* | *[!0-9]*) die "--net-wait must be a number of seconds from 30 to 3600, not '$netwait'" ;;
+esac
+{ [ "${#netwait}" -le 4 ] && [ "$netwait" -ge 30 ] && [ "$netwait" -le 3600 ]; } || die "--net-wait must be a number of seconds from 30 to 3600, not '$netwait'"
 [ "${#pos[@]}" -eq 2 ] || { usage >&2; exit 2; }
 target=${pos[0]}
 backup=${pos[1]}
@@ -79,6 +105,9 @@ backup=${pos[1]}
 [ -n "$manifest" ] || manifest=$backup/manifest.txt
 [ -f "$manifest" ] || die "no manifest $manifest"
 [ -n "$keyfile" ] || keyfile=$backup/rescue-session.key
+# A rehearsal is decided at the kexec (rescue.rehearse); a board already in
+# a rescue system may be in either mode.
+[ "$rehearse" -eq 0 ] || [ "$nokexec" -eq 0 ] || die "--rehearse with --no-kexec is refused: the rehearsal is set at the kexec"
 [ -z "$gw" ] || [ -n "$ip" ] || die "--gw needs --ip"
 [ "$nokexec" -eq 0 ] || [ -n "$ip" ] || die "--no-kexec needs --ip (the rescue address)"
 if [ -n "$ip" ]; then
@@ -103,8 +132,14 @@ devs=(mmcblk0 mmcblk0boot0 mmcblk0boot1)
 declare -A m_file m_bytes m_sha
 
 # --- manifest ---------------------------------------------------------------
+marked=0
 while read -r d f b s extra; do
 	case $d in '' | '#'*) continue ;; esac
+	if [ "$d" = rehearsal-only ]; then
+		[ -z "$f$b$s$extra" ] || die "manifest: the rehearsal-only line has extra fields"
+		marked=1
+		continue
+	fi
 	[ -z "$extra" ] || die "manifest line for $d has extra fields"
 	case $d in mmcblk0 | mmcblk0boot0 | mmcblk0boot1) ;; *) die "manifest names a device this tool does not write: $d" ;; esac
 	case $b in '' | *[!0-9]*) die "manifest: bad byte count for $d" ;; esac
@@ -119,6 +154,22 @@ for d in "${devs[@]}"; do
 	[ -f "$backup/${m_file[$d]}" ] || die "missing dump $backup/${m_file[$d]}"
 	echo "restore: dump $d $backup/${m_file[$d]} ${m_bytes[$d]} bytes sha256 ${m_sha[$d]}"
 done
+if [ "$rehearse" -eq 1 ]; then
+	[ "$marked" -eq 1 ] || die "--rehearse takes only a manifest marked by mk-rehearsal-backup.sh (its rehearsal-only line)"
+	# The RAM devices' sizes, in whole MiB, hold the rehearsal images.
+	mib=1048576
+	r_user=$(((m_bytes[mmcblk0] + mib - 1) / mib))
+	r_boot=$(((m_bytes[mmcblk0boot0] + mib - 1) / mib))
+	b1=$(((m_bytes[mmcblk0boot1] + mib - 1) / mib))
+	[ "$b1" -le "$r_boot" ] || r_boot=$b1
+	tok=" rehearsal"
+	want_mode=rehearsal
+	echo "restore: rehearsal: RAM devices of $r_user MiB and 2 x $r_boot MiB; the eMMC is not written"
+else
+	[ "$marked" -eq 0 ] || die "the manifest is a rehearsal's (rehearsal-only line, mk-rehearsal-backup.sh): it restores nothing to an eMMC; use --rehearse"
+	tok=""
+	want_mode=emmc
+fi
 
 # --- rescue protocol --------------------------------------------------------
 rescue_host=""
@@ -235,6 +286,29 @@ wait_ssh() {
 	done
 }
 
+# The newc writer the board scripts of the modules and session-key steps share:
+# each appends one newc cpio archive to the initramfs, 4-byte aligned as the
+# kernel's initramfs unpacker requires. zeros <n>: n NUL bytes; entry <name>
+# <mode, decimal> <size>: a newc header and the name, padded; size_of <file>.
+newc_sh=$(
+	cat <<'EOS'
+zeros() {
+	i=0
+	while [ "$i" -lt "$1" ]; do printf '\000'; i=$((i + 1)); done
+}
+entry() {
+	ns=$((${#1} + 1))
+	printf '070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X' 1 "$2" 0 0 1 0 "$3" 0 0 0 0 "$ns" 0
+	printf '%s\000' "$1"
+	zeros $(((4 - (110 + ns) % 4) % 4))
+}
+size_of() {
+	set -- $(wc -c <"$1")
+	echo "$1"
+}
+EOS
+)
+
 # --- board preflight and kexec ---------------------------------------------
 if [ "$nokexec" -eq 0 ]; then
 	step preflight
@@ -267,7 +341,7 @@ EOS
 		esac
 	done <<<"$pre"
 	echo "restore: board mmcblk0 $b_bytes bytes, backup ${m_bytes[mmcblk0]} bytes"
-	[ "$b_bytes" = "${m_bytes[mmcblk0]}" ] || die "the board's mmcblk0 is $b_bytes bytes, the backup's is ${m_bytes[mmcblk0]}"
+	[ "$rehearse" -eq 1 ] || [ "$b_bytes" = "${m_bytes[mmcblk0]}" ] || die "the board's mmcblk0 is $b_bytes bytes, the backup's is ${m_bytes[mmcblk0]}"
 	if [ -z "$ip" ]; then
 		[ -n "$b_ip" ] || die "cannot read the board's address; pass --ip and --gw"
 		ip=$b_ip gw=$b_gw
@@ -285,31 +359,186 @@ EOS
 	[ "$have" = "$want" ] || die "uploaded initramfs has SHA-256 $have, want $want"
 	echo "restore: /tmp/rescue.cpio.gz $want"
 
+	step modules
+	# The rescue system runs this kernel (/boot/Image), so this system's own
+	# modules match it: the board collects the modules that drive the
+	# interface the rescue system will use (the device's and the PHY's drivers
+	# and every driver above them in sysfs, with their modules.dep
+	# dependencies) and appends them to a copy of the initramfs as one more
+	# newc archive under lib/modules/rescue, with an order file (dependencies
+	# first) that init's load_modules follows. A driver that is built in has no
+	# module: nothing to carry, and zero modules appends nothing. It refuses a
+	# needed module it cannot carry (no modules.dep for this kernel, a
+	# compressed file without its decompressor), so the kexec never starts a
+	# rescue system that cannot reach the network for want of a driver.
+	mod_if=${ifc:-${b_if:-eth0}}
+	case $mod_if in '' | *[!A-Za-z0-9_.:@-]*) die "bad interface name '$mod_if'" ;; esac
+	modout=$({
+		printf '%s\n' "$newc_sh"
+		cat <<'EOS'
+set -f
+umask 077
+sys=${RESCUE_MOD_SYS:-/sys}
+lib=${RESCUE_MOD_LIB:-/lib/modules}
+in=/tmp/rescue.cpio.gz
+out=/tmp/rescue-modules.img
+work=/tmp/rescue-modules.d
+ifc=$2
+err() { echo "ERR $*"; rm -rf "$out" "$work"; exit 0; }
+rm -rf "$out" "$work"
+[ -e "$sys/class/net/$ifc" ] || err "no network interface $ifc on the running system: cannot tell which drivers the rescue system needs"
+sysr=$(cd "$sys" && pwd -P) || err "cannot read $sys"
+need=""
+# walk <sysfs path>: the loadable module of every driver bound to the device
+# there and to every device above it, up to $sys/devices. A driver whose
+# module link leads to a /sys/module entry without initstate is built in.
+walk() {
+	p=$(cd "$1" 2>/dev/null && pwd -P) || return 0
+	while :; do
+		case $p in "$sysr"/devices/*) ;; *) return 0 ;; esac
+		if m=$(cd "$p/driver/module" 2>/dev/null && pwd -P) && [ -e "$m/initstate" ]; then
+			m=${m##*/}
+			case " $need " in *" $m "*) ;; *) need="$need $m" ;; esac
+		fi
+		p=${p%/*}
+	done
+}
+walk "$sys/class/net/$ifc/device"
+walk "$sys/class/net/$ifc/phydev"
+if [ -z "$need" ]; then
+	echo "modules=0"
+	exit 0
+fi
+rel=$(uname -r) || err "uname -r failed"
+dir=$lib/$rel
+[ -f "$dir/modules.dep" ] || err "the drivers of $ifc need modules (${need# }) and there is no $dir/modules.dep"
+# key_of <module name>: its modules.dep key (a path under $dir); a module
+# name has _ where its file name may have -.
+key_of() {
+	pat="" r=$1
+	while [ -n "$r" ]; do
+		c=${r%"${r#?}"}
+		r=${r#?}
+		case $c in _) pat="$pat[-_]" ;; *) pat="$pat$c" ;; esac
+	done
+	while IFS= read -r l; do
+		k=${l%%:*}
+		b=${k##*/}
+		# shellcheck disable=SC2254 # $pat is the pattern
+		case ${b%%.ko*} in $pat) echo "$k"; return 0 ;; esac
+	done <"$dir/modules.dep"
+	return 1
+}
+# deps_of <key>: its dependencies' keys; status 1 when the key has no line.
+deps_of() {
+	while IFS= read -r l; do
+		case $l in "$1:"*) echo "${l#*:}"; return 0 ;; esac
+	done <"$dir/modules.dep"
+	return 1
+}
+all="" todo=""
+for m in $need; do
+	k=$(key_of "$m") || err "module $m drives $ifc but is not in $dir/modules.dep"
+	todo="$todo $k"
+done
+while :; do
+	set -- $todo
+	[ "$#" -gt 0 ] || break
+	k=$1
+	shift
+	todo=$*
+	case " $all " in *" $k "*) continue ;; esac
+	all="$all $k"
+	d=$(deps_of "$k") || err "$k is not in $dir/modules.dep"
+	todo="$todo $d"
+done
+# Dependencies first: a module goes in once every one of its dependencies has.
+set -- $all
+order="" left=$*
+while [ -n "$left" ]; do
+	next="" moved=0
+	for k in $left; do
+		ready=1
+		for d in $(deps_of "$k"); do
+			case " $order " in *" $d "*) ;; *) ready=0 ;; esac
+		done
+		if [ "$ready" = 1 ]; then order="$order $k" moved=1; else next="$next $k"; fi
+	done
+	[ "$moved" = 1 ] || err "a dependency cycle in $dir/modules.dep:$next"
+	set -- $next
+	left=$*
+done
+mkdir "$work" || err "cannot create $work"
+cnt=0 list=""
+for k in $order; do
+	cnt=$((cnt + 1))
+	f=$dir/$k
+	b=${k##*/}
+	case $b in
+	*.ko) n=${b%.ko} dec="" ;;
+	*.ko.xz) n=${b%.ko.xz} dec=xz ;;
+	*.ko.zst) n=${b%.ko.zst} dec=zstd ;;
+	*.ko.gz) n=${b%.ko.gz} dec=gzip ;;
+	*) err "$k is not a kernel module file this step can carry" ;;
+	esac
+	[ -f "$f" ] || err "module $n: no $f"
+	[ -z "$dec" ] || command -v "$dec" >/dev/null || err "module $n is $f and the board has no $dec to decompress it"
+	fn=$cnt-$n.ko
+	[ "$cnt" -ge 10 ] || fn=0$fn
+	if [ -z "$dec" ]; then cat "$f"; else "$dec" -dc "$f"; fi >"$work/$fn" || err "cannot read $f"
+	h=$(sha256sum "$work/$fn") || err "cannot hash $fn"
+	echo "module=$n ${h%% *}"
+	list="$list $fn"
+done
+printf '%s\n' $list >"$work/order"
+sz=$(size_of "$in")
+{
+	cat "$in"
+	zeros $(((4 - sz % 4) % 4))
+	entry lib 16877 0
+	entry lib/modules 16877 0
+	entry lib/modules/rescue 16877 0
+	for fn in $list order; do
+		fs=$(size_of "$work/$fn")
+		entry "lib/modules/rescue/$fn" 33024 "$fs"
+		cat "$work/$fn"
+		zeros $(((4 - fs % 4) % 4))
+	done
+	entry 'TRAILER!!!' 0 0
+} >"$out" || err "cannot write $out"
+rm -rf "$work"
+echo "modules=$cnt"
+EOS
+	} | board "sh -s -- rescue-modules $mod_if") || die "modules step failed"
+	nmods=""
+	while IFS= read -r l; do
+		case $l in
+		ERR*) die "board modules: ${l#ERR }" ;;
+		module=*) echo "restore: module ${l#module=}" ;;
+		modules=*) nmods=${l#modules=} ;;
+		esac
+	done <<<"$modout"
+	[[ $nmods =~ ^[0-9]+$ ]] || die "the board's module step gave no module count"
+	echo "restore: $nmods driver module(s) for $mod_if carried to the rescue system"
+
 	step session-key
 	# The board generates the key and appends it to the initramfs as one more
 	# newc cpio archive holding /rescue.key, 4-byte aligned as the kernel's
 	# initramfs unpacker requires. The key comes back over this ssh session
 	# only; it is not printed here.
-	keyout=$(board 'sh -s -- rescue-key' <<'EOS'
+	keyout=$({
+		printf '%s\n' "$newc_sh"
+		cat <<'EOS'
 set -e
 umask 077
 in=/tmp/rescue.cpio.gz
+# The modules step's result, when it carried any: the key archive stays last.
+[ ! -f /tmp/rescue-modules.img ] || in=/tmp/rescue-modules.img
 out=/tmp/rescue-initrd.img
 k=$(head -c 32 /dev/urandom | sha256sum)
 k=${k%% *}
 [ "${#k}" -eq 64 ] || { echo "ERR no random key"; exit 0; }
-zeros() {
-	i=0
-	while [ "$i" -lt "$1" ]; do printf '\000'; i=$((i + 1)); done
-}
-entry() { # entry <name> <mode, decimal> <size>: a newc header and the name
-	ns=$((${#1} + 1))
-	printf '070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X' 1 "$2" 0 0 1 0 "$3" 0 0 0 0 "$ns" 0
-	printf '%s\000' "$1"
-	zeros $(((4 - (110 + ns) % 4) % 4))
-}
-set -- $(wc -c <"$in")
-sz=$1
+sz=$(size_of "$in")
 rm -f "$out"
 {
 	cat "$in"
@@ -321,7 +550,7 @@ rm -f "$out"
 } >"$out"
 echo "key=$k"
 EOS
-	) || die "session key step failed"
+	} | board 'sh -s -- rescue-key') || die "session key step failed"
 	key=""
 	while IFS= read -r l; do
 		case $l in
@@ -338,6 +567,8 @@ EOS
 	append="console=ttyLP0,115200 rescue.ip=$ip rescue.port=$port"
 	[ -z "$gw" ] || append="$append rescue.gw=$gw"
 	[ -z "$ifc" ] || append="$append rescue.if=$ifc"
+	[ "$rehearse" -eq 0 ] || append="$append rescue.rehearse=$r_user,$r_boot"
+	append="$append rescue.netwait=$netwait"
 	board "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='$append'" || die "kexec -l failed"
 
 	step kexec-exec
@@ -350,14 +581,31 @@ else
 fi
 
 step wait-rescue
-wait_port || die "the rescue port $rescue_host:$port did not open in ${wait_s}s"
+if ! wait_port; then
+	[ "$nokexec" -eq 1 ] || die "the rescue port $rescue_host:$port did not open in ${wait_s}s: when the rescue system has no network it reboots the board into its own system after its network wait of $netwait s (nothing written); wait $((netwait + 120 - wait_s)) s more before ssh-ing back to $target"
+	die "the rescue port $rescue_host:$port did not open in ${wait_s}s"
+fi
+
+# check_mode <dev>: asks the rescue system's mode before the command that
+# reads or writes <dev>, and stops unless it is $want_mode. The reply is
+# authenticated like every other: an on-path host cannot turn one mode into
+# the other, and an initramfs that does not know `mode` answers "ERR unknown
+# command", which is refused here too.
+check_mode() {
+	local got
+	got=$(rescue_cmd mode) || die "mode before $1: no answer"
+	echo "restore: rescue system mode: $got (before $1)"
+	[ "$got" = "$want_mode" ] || die "$1 $got: the rescue system's mode is '$got', not $want_mode: nothing written (board stays in the rescue system)"
+}
 
 # --- per device -------------------------------------------------------------
 rc=0
 for d in "${devs[@]}"; do
+	step "mode $d"
+	check_mode "$d"
 	if [ "$verify_only" -eq 1 ]; then
 		step "verify $d"
-		got=$(rescue_cmd "hash $d ${m_bytes[$d]}") || die "hash $d: no answer"
+		got=$(rescue_cmd "hash $d ${m_bytes[$d]}$tok") || die "hash $d: no answer"
 		if [ "$got" = "${m_sha[$d]}" ]; then
 			echo "restore: $d MATCH $got"
 		else
@@ -366,7 +614,7 @@ for d in "${devs[@]}"; do
 		fi
 	else
 		step "write $d"
-		got=$(rescue_cmd "write $d ${m_bytes[$d]} ${m_sha[$d]}" "$backup/${m_file[$d]}") || die "write $d: no answer"
+		got=$(rescue_cmd "write $d ${m_bytes[$d]} ${m_sha[$d]}$tok" "$backup/${m_file[$d]}") || die "write $d: no answer"
 		echo "restore: $d $got"
 		[ "$got" = OK ] || die "write $d did not verify (board stays in the rescue system; retry with --no-kexec --ip $ip --key-file $keyfile)"
 	fi

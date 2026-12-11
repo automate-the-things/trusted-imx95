@@ -98,4 +98,98 @@ check "a missing trace stops the check" 2 "skh-policy-check:"
 run python3 "$CHK"
 check "no argument prints the usage" 2 "usage: skh-policy-check.py"
 
+# Records that carry `claimed` (ele_client --trace-fd): judged on the claim.
+# A rollback-protected claim must pass the full two-flag rule; a lesser claim
+# is reported, not refused; a value outside the four commit states fails.
+gen='"op":"key_generate","api":"hsm","generated_in":"enclave"'
+vec claimed-kept \
+	"{$gen,$both,\"key_id\":7,\"claimed\":\"rollback-protected\",\"exit\":0}" \
+	"{\"op\":\"key_update\",\"api\":\"hsm\",$both,\"claimed\":\"rollback-protected\",\"exit\":0}" \
+	"{\"op\":\"key_delete\",\"api\":\"hsm\",$both,\"key_id\":7,\"claimed\":\"rollback-protected\",\"exit\":0}" \
+	'{"op":"key_delete","api":"hsm","request_flags":["strict"],"ack_flags":["strict"],"warnings":[],"counter_split":true,"key_id":7,"claimed":"committed-not-rollback-protected","exit":1}' \
+	'{"op":"key_update","api":"hsm","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}' \
+	"{$gen,\"request_flags\":[\"strict\",\"monotonic\"],\"ack_flags\":[],\"warnings\":[],\"counter_split\":true,\"claimed\":\"outcome-unknown\",\"exit\":3}" \
+	'{"op":"sign","api":"hsm","key_id":7,"exit":0}' \
+	'{"op":"attest","api":"hsm","exit":0}'
+run python3 "$CHK" "$TMP_ROOT/claimed-kept.jsonl"
+check "each claimed commit state is judged on its claim" 0 \
+	"ok 1 key_generate: rollback-protected" "ok 2 key_update: rollback-protected" \
+	"ok 3 key_delete: rollback-protected" "ok 4 key_delete: not rollback-protected (reported)" \
+	"ok 5 key_update: not rollback-protected (reported)" "ok 6 key_generate: not rollback-protected (reported)" \
+	"ok 7 sign: ok" "ok 8 attest: ok" "skh-policy-check: OK (8 records"
+case $OUT in *FAIL*) fail "a kept claimed trace printed a FAIL line" ;; esac
+
+for op in key_generate key_update key_delete; do
+	base="\"op\":\"$op\",\"api\":\"hsm\""
+	[ "$op" = key_generate ] && base=$gen
+	vec "$op-claim-half-acked" "{$base,\"request_flags\":[\"strict\",\"monotonic\"],\"ack_flags\":[\"strict\"],\"warnings\":[],\"counter_split\":true,\"claimed\":\"rollback-protected\",\"exit\":0}"
+	run python3 "$CHK" "$TMP_ROOT/$op-claim-half-acked.jsonl"
+	check "$op claiming rollback protection with the counter flag unacknowledged fails" 1 \
+		"FAIL 1 $op: not rollback-protected" "monotonic flag not acknowledged"
+
+	vec "$op-claim-warning" "{$base,\"request_flags\":[\"strict\",\"monotonic\"],\"ack_flags\":[\"strict\",\"monotonic\"],\"warnings\":[\"counter\"],\"counter_split\":true,\"claimed\":\"rollback-protected\",\"exit\":0}"
+	run python3 "$CHK" "$TMP_ROOT/$op-claim-warning.jsonl"
+	check "$op claiming rollback protection with a counter warning fails" 1 \
+		"FAIL 1 $op: not rollback-protected" "enclave warning counter"
+
+	vec "$op-claim-no-split" "{$base,\"request_flags\":[\"strict\",\"monotonic\"],\"ack_flags\":[\"strict\",\"monotonic\"],\"warnings\":[],\"counter_split\":false,\"claimed\":\"rollback-protected\",\"exit\":0}"
+	run python3 "$CHK" "$TMP_ROOT/$op-claim-no-split.jsonl"
+	check "$op claiming rollback protection without the counter split fails" 1 \
+		"FAIL 1 $op: not rollback-protected" "counter split not configured"
+
+	vec "$op-claim-unknown" "{$base,$both,\"claimed\":\"protected\",\"exit\":0}"
+	run python3 "$CHK" "$TMP_ROOT/$op-claim-unknown.jsonl"
+	check "$op with a claimed value outside the four commit states fails" 1 \
+		"FAIL 1 $op:" "claimed 'protected' is not a commit state"
+done
+
+vec claim-not-string "{$gen,$both,\"claimed\":true,\"exit\":0}"
+run python3 "$CHK" "$TMP_ROOT/claim-not-string.jsonl"
+check "a claimed value that is not a string fails" 1 "FAIL 1 key_generate:" "claimed True is not a commit state"
+
+vec claim-on-sign '{"op":"sign","api":"hsm","key_id":7,"claimed":"rollback-protected","exit":0}'
+run python3 "$CHK" "$TMP_ROOT/claim-on-sign.jsonl"
+check "a claim on an operation that commits nothing fails" 1 "FAIL 1 sign: refused" "sign commits nothing"
+
+vec claim-host-gen '{"op":"key_generate","api":"hsm","generated_in":"host","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"not-committed","exit":1}'
+run python3 "$CHK" "$TMP_ROOT/claim-host-gen.jsonl"
+check "a lesser claim keeps the other rules: a key generated outside the enclave fails" 1 \
+	"FAIL 1 key_generate:" "key not generated in the enclave"
+
+# Data storage (ele_client put/get): a store claims at most
+# committed-not-rollback-protected; a rollback-protected claim is a fault.
+vec data-kept \
+	'{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"claimed":"committed-not-rollback-protected","exit":0}' \
+	'{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"claimed":"outcome-unknown","exit":3}' \
+	'{"api":"hsm","op":"data_storage","direction":"retrieve","data_id":9,"exit":0}'
+run python3 "$CHK" "$TMP_ROOT/data-kept.jsonl"
+check "data storage: a store's lesser claim is reported, a retrieve is ok" 0 \
+	"ok 1 data_storage: not rollback-protected (reported)" "ok 2 data_storage: not rollback-protected (reported)" \
+	"ok 3 data_storage: ok"
+vec data-claim-protected '{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"request_flags":["strict","monotonic"],"ack_flags":["strict","monotonic"],"warnings":[],"counter_split":true,"claimed":"rollback-protected","exit":0}'
+run python3 "$CHK" "$TMP_ROOT/data-claim-protected.jsonl"
+check "data storage claimed rollback-protected fails, whatever the acknowledgement" 1 \
+	"FAIL 1 data_storage: refused" "stored data is never rollback-protected"
+vec data-store-no-claim '{"api":"hsm","op":"data_storage","direction":"store","data_id":9,"exit":0}'
+run python3 "$CHK" "$TMP_ROOT/data-store-no-claim.jsonl"
+check "a data storage store record without a claim fails" 1 \
+	"FAIL 1 data_storage: refused" "a data_storage store record carries no claim"
+for dir in '"wipe"' '""' 'null' '7'; do
+	vec data-direction-bad "{\"api\":\"hsm\",\"op\":\"data_storage\",\"direction\":$dir,\"data_id\":9,\"claimed\":\"committed-not-rollback-protected\",\"exit\":0}"
+	run python3 "$CHK" "$TMP_ROOT/data-direction-bad.jsonl"
+	check "a data storage record with direction $dir fails" 1 \
+		"FAIL 1 data_storage: refused" "is neither store nor retrieve"
+done
+vec data-retrieve-no-claim '{"api":"hsm","op":"data_storage","direction":"retrieve","data_id":9,"exit":0}'
+run python3 "$CHK" "$TMP_ROOT/data-retrieve-no-claim.jsonl"
+check "a data storage retrieve record without a claim is ok" 0 "ok 1 data_storage: ok"
+
+# Without `claimed`, a record is judged exactly as before: a generate is ok,
+# and an update with one flag fails whatever its exit status.
+vec no-claim '{"op":"key_generate","api":"hsm","generated_in":"enclave","exit":0}' \
+	'{"op":"key_delete","api":"hsm","request_flags":["strict"],"ack_flags":["strict"],"warnings":[],"counter_split":true,"exit":0}'
+run python3 "$CHK" "$TMP_ROOT/no-claim.jsonl"
+check "records without claimed keep their verdicts" 1 "ok 1 key_generate: ok" \
+	"FAIL 2 key_delete: not rollback-protected" "monotonic flag not sent"
+
 finish

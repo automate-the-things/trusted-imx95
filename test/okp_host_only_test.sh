@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The oem-key-provisioning row's host-side tools talk to no device (issue #176,
-# owner ruling 1234: key exchange, key import, counter fuses and the life-cycle
-# close run only at the provisioning station). This test reads, and never runs,
+# The oem-key-provisioning row's host-side tools talk to no device (issue #176:
+# key exchange, key import, counter fuses and the life-cycle close run only at
+# the provisioning station). This test reads, and never runs,
 # a fixed list of files and fails on any device-transport use:
 #   - nxpele, blhost, sdphost, sdpshost, nxpuuu, uuu, fastboot, nxpdevhsm, el2go-host
 #     as a command (also after sudo/env/VAR=, after a shell keyword such as if,
@@ -35,8 +35,11 @@ FILES=(
   test/key_exchange_test.sh
   test/key_import_test.sh
   test/srk_hash_check_test.sh
+  scripts/ahab/key-chain-test.sh
+  scripts/ahab/enclave-double.py
+  test/key_chain_test.sh
 )
-TARGETS=(okp-keyexchange-test okp-import-tlv-test srk-hash-check)
+TARGETS=(okp-keyexchange-test okp-import-tlv-test srk-hash-check okp-chain-test)
 
 TOOLS='nxpele|blhost|sdphost|sdpshost|nxpuuu|uuu|fastboot|nxpdevhsm|el2go-host'
 BT='`'
