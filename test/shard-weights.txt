@@ -13,7 +13,7 @@
 167 test/ahab_accept_test.sh spsdk
 236 test/boot_image_test.sh spsdk
 230 test/boot_image_sign_test.sh spsdk
-270 test/no_lifecycle?close_test.sh
+58 test/no_lifecycle?close_test.sh
 192 test/sm_build_test.sh
 231 test/code_review_workflow_test.sh
 42 test/xkms_board_tools_deploy_test.sh
