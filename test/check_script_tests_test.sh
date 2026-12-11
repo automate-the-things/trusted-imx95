@@ -255,7 +255,8 @@ longest=0
 while read -r _ _ _ secs _; do
 	if [ "$secs" -gt "$longest" ]; then longest=$secs; fi
 done <"$work/repo-load"
-if [ "$longest" -gt 0 ] && [ "$longest" -lt 360 ]; then pass "repository plan 7: longest shard ${longest} s"; else fail "repository plan 7: longest shard ${longest} s, not under 360" "$(cat "$work/repo-load")"; fi
+# The weights are measured CI seconds (test/shard-weights.txt header); the bound is about 10 % above the level 7-shard plan.
+if [ "$longest" -gt 0 ] && [ "$longest" -lt 560 ]; then pass "repository plan 7: longest shard ${longest} s"; else fail "repository plan 7: longest shard ${longest} s, not under 560" "$(cat "$work/repo-load")"; fi
 
 if [ "$fails" -ne 0 ]; then
 	echo "check_script_tests_test: $fails failed"
