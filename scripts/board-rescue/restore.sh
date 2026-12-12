@@ -6,6 +6,18 @@
 #                   [--ip <addr/prefix> --gw <gw>] [--if <iface>]
 #                   [--manifest <file>] [--cpio <rescue.cpio.gz>] [--no-kexec]
 #                   [--key-file <file>] [--rehearse] [--net-wait <seconds>]
+#                   [--deadline <seconds>] [--idle <seconds>]
+#
+# The rescue system feeds the board's hardware watchdog (watchdog0) and stops
+# feeding it, so the watchdog resets the board into its own system, once
+# --deadline (600 to 86400, default 28800) seconds have passed since it
+# started (rescue.deadline) or once nothing has happened for --idle (300 to
+# 21600, default 1800) seconds (rescue.idle): no network, no command, no
+# chunk (README.md, "Hardware watchdog"). Before the kexec the board must show
+# a watchdog0 whose driver is built into its kernel: a driver that is a
+# loadable module, or no watchdog0, refuses the kexec, since the rescue system
+# loads no watchdog module and nothing could then reset a rescue system that
+# hangs.
 #
 # Before the kexec the board collects the kernel modules that drive the
 # rescue system's network interface (its device's and its PHY's drivers and
@@ -44,7 +56,8 @@
 # ssh after the reboot, 240), RESTORE_IO_TIMEOUT (seconds per hash or write
 # command, 7200).
 # Prints only paths, sizes, hashes and step names; reads nothing from the board
-# but its size, boot files, network setup and its network drivers' modules.
+# but its size, boot files, network setup, its network drivers' modules and
+# its watchdog's driver.
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -54,6 +67,7 @@ usage() {
 	echo "usage: restore.sh <board ssh target> <backup dir> [--verify-only] [--ip <addr/prefix> --gw <gw>]"
 	echo "                  [--if <iface>] [--manifest <file>] [--cpio <rescue.cpio.gz>] [--no-kexec]"
 	echo "                  [--key-file <file>] [--rehearse] [--net-wait <seconds>]"
+	echo "                  [--deadline <seconds>] [--idle <seconds>]"
 	echo "see scripts/board-rescue/README.md"
 }
 
@@ -75,6 +89,10 @@ cpio=$root/build/board-rescue/rescue.cpio.gz
 keyfile=""
 # The rescue system's network wait (rescue.netwait, init's NETWAIT_* bounds).
 netwait=600
+# The hardware watchdog's deadlines (rescue.deadline, rescue.idle, init's
+# DEADLINE_* and IDLE_* bounds).
+deadline=28800
+idle=1800
 pos=()
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -89,6 +107,8 @@ while [ $# -gt 0 ]; do
 	--cpio) [ $# -ge 2 ] || die "--cpio needs a value"; cpio=$2; shift ;;
 	--key-file) [ $# -ge 2 ] || die "--key-file needs a value"; keyfile=$2; shift ;;
 	--net-wait) [ $# -ge 2 ] || die "--net-wait needs a value"; netwait=$2; shift ;;
+	--deadline) [ $# -ge 2 ] || die "--deadline needs a value"; deadline=$2; shift ;;
+	--idle) [ $# -ge 2 ] || die "--idle needs a value"; idle=$2; shift ;;
 	-*) die "unknown option $1" ;;
 	*) pos+=("$1") ;;
 	esac
@@ -98,6 +118,15 @@ case $netwait in
 '' | 0* | *[!0-9]*) die "--net-wait must be a number of seconds from 30 to 3600, not '$netwait'" ;;
 esac
 { [ "${#netwait}" -le 4 ] && [ "$netwait" -ge 30 ] && [ "$netwait" -le 3600 ]; } || die "--net-wait must be a number of seconds from 30 to 3600, not '$netwait'"
+# bounded <option> <value> <min> <max>: refuses a value that is not a plain
+# decimal number of seconds within the bounds (no leading zero, no sign).
+bounded() {
+	local msg="$1 must be a number of seconds from $3 to $4, not '$2'"
+	case $2 in '' | 0* | *[!0-9]*) die "$msg" ;; esac
+	{ [ "${#2}" -le "${#4}" ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ]; } || die "$msg"
+}
+bounded --deadline "$deadline" 600 86400
+bounded --idle "$idle" 300 21600
 [ "${#pos[@]}" -eq 2 ] || { usage >&2; exit 2; }
 target=${pos[0]}
 backup=${pos[1]}
@@ -351,6 +380,59 @@ EOS
 	fi
 	rescue_host=${ip%%/*}
 
+	step watchdog
+	# The rescue system runs the board's own kernel and loads only network
+	# driver modules: its hardware watchdog (init's --wdog-feed) is there
+	# only when watchdog0's driver is built into that kernel. Built in: no
+	# module link under the driver, a module link to a /sys/module entry
+	# without initstate, or (a link that does not resolve) the driver named
+	# in modules.builtin. Anything else refuses the kexec, naming what is
+	# missing; nothing on the board changes.
+	wdout=$(board 'sh -s -- rescue-wdog' <<'EOS'
+sys=${RESCUE_MOD_SYS:-/sys}
+lib=${RESCUE_MOD_LIB:-/lib/modules}
+w=$sys/class/watchdog/watchdog0
+d=$w/device/driver
+[ -e "$w" ] || { echo "ERR no hardware watchdog: $w is missing"; exit 0; }
+drv=$(cd "$d" 2>/dev/null && pwd -P) || { echo "ERR watchdog0 has no driver: $d is missing"; exit 0; }
+drv=${drv##*/}
+t=""
+[ ! -r "$w/timeout" ] || read -r t <"$w/timeout" || t=""
+ok() { echo "driver=$drv timeout=${t:-unknown}"; exit 0; }
+[ -e "$d/module" ] || [ -L "$d/module" ] || ok
+if m=$(cd "$d/module" 2>/dev/null && pwd -P); then
+	[ -e "$m/initstate" ] || ok
+	echo "ERR watchdog0's driver $drv is the loadable module ${m##*/}, not built into the kernel"
+	exit 0
+fi
+rel=$(uname -r) || { echo "ERR watchdog0's driver $drv: its module link does not resolve and uname -r failed"; exit 0; }
+b=$lib/$rel/modules.builtin
+[ -r "$b" ] || { echo "ERR watchdog0's driver $drv: its module link does not resolve and there is no $b"; exit 0; }
+pat=""
+r=$drv
+while [ -n "$r" ]; do
+	c=${r%"${r#?}"}
+	r=${r#?}
+	case $c in _ | -) pat="$pat[-_]" ;; *) pat="$pat$c" ;; esac
+done
+while IFS= read -r l; do
+	l=${l##*/}
+	# shellcheck disable=SC2254 # $pat is the pattern
+	case ${l%%.ko*} in $pat) ok ;; esac
+done <"$b"
+echo "ERR watchdog0's driver $drv: its module link does not resolve and $b does not list it"
+EOS
+	) || die "watchdog step failed"
+	wd_drv="" wd_t=""
+	while IFS= read -r l; do
+		case $l in
+		ERR*) die "board watchdog: ${l#ERR }: the rescue system could not reset a hung board; refusing the kexec" ;;
+		driver=*) read -r wd_drv wd_t <<<"$l" ;;
+		esac
+	done <<<"$wdout"
+	[ -n "$wd_drv" ] || die "the board's watchdog step gave no driver"
+	echo "restore: watchdog0 ${wd_drv#driver=} built in, ${wd_t#timeout=} s timeout; rescue.deadline $deadline s, rescue.idle $idle s"
+
 	step upload
 	want=$(sha256sum "$cpio") || die "cannot hash $cpio"
 	want=${want%% *}
@@ -577,7 +659,7 @@ EOS
 	[ -z "$gw" ] || append="$append rescue.gw=$gw"
 	[ -z "$ifc" ] || append="$append rescue.if=$ifc"
 	[ "$rehearse" -eq 0 ] || append="$append rescue.rehearse=$r_user,$r_boot"
-	append="$append rescue.netwait=$netwait"
+	append="$append rescue.netwait=$netwait rescue.deadline=$deadline rescue.idle=$idle"
 	board "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='$append'" || die "kexec -l failed"
 
 	step kexec-exec

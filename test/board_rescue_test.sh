@@ -476,6 +476,11 @@ case $* in
 	env PATH="$FAKE_BOARD_BIN" RESCUE_MOD_SYS="$FAKE_BOARD_SYS" RESCUE_MOD_LIB="$FAKE_BOARD_LIB" \
 		"$FAKE_SH" -c "${script//\/tmp\//$FAKE_TMP/}" sh rescue-modules "${*##* }" || exit 1
 	;;
+"sh -s -- rescue-wdog")
+	# The watchdog step reads the same fake sysfs and module tree.
+	env PATH="$FAKE_BOARD_BIN" RESCUE_MOD_SYS="$FAKE_BOARD_SYS" RESCUE_MOD_LIB="$FAKE_BOARD_LIB" \
+		"$FAKE_SH" -s -- rescue-wdog || exit 1
+	;;
 "sh -s -- rescue-key")
 	script=$(cat)
 	sh -c "${script//\/tmp\//$FAKE_TMP/}" || exit 1
@@ -593,6 +598,20 @@ mkboard() { # mkboard <dir> <MAC driver> <PHY driver>; a driver is mod:<name> or
 	link_driver "$s" "$s/devices/platform/soc" "$s/bus/platform/drivers/simple-pm-bus" builtin:simple_pm_bus
 	link_driver "$s" "$e" "$s/bus/platform/drivers/fec" "$2"
 	link_driver "$s" "$e/mdio_bus/fec-0/fec-0:01" "$s/bus/mdio_bus/drivers/phy" "$3"
+	mk_wdog "$1" builtin:imx7ulp_wdt
+}
+# mk_wdog <dir> <mod:|builtin:><name> [timeout]: watchdog0 of a fake sysfs,
+# bound to the driver <name> (the module name too).
+mk_wdog() {
+	local s w
+	mkdir -p "$1/class/watchdog"
+	s=$(cd "$1" && pwd -P)
+	w=$s/devices/platform/soc/42490000.watchdog
+	mkdir -p "$w/watchdog/watchdog0"
+	ln -s "$w/watchdog/watchdog0" "$s/class/watchdog/watchdog0"
+	ln -s "$w" "$w/watchdog/watchdog0/device"
+	echo "${3:-40}" >"$w/watchdog/watchdog0/timeout"
+	link_driver "$s" "$w" "$s/bus/platform/drivers/${2#*:}" "$2"
 }
 link_driver() { # link_driver <sys> <device> <driver dir> <mod:|builtin:><module name>
 	mkdir -p "$3" "$1/module/${4#*:}"
@@ -644,7 +663,7 @@ ok "verify-only on matching devices exits 0" test "$RC" -eq 0
 ok "verify-only reports MATCH for all three" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = MATCH ] && echo x; done | wc -l)" -eq 3
 ok "verify-only wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 log=$(<"$FAKE_SSH_LOG")
-ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600'"
+ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600 rescue.deadline=28800 rescue.idle=1800'"
 ok "kexec -e follows stopping xkmsd and a sync" has "$log" "systemctl stop xkmsd; sync; sleep 1; kexec -e"
 ok "the initramfs was uploaded intact" test "$(sha "$FAKE_UPLOAD")" = "$(sha "$tmp/rescue.cpio.gz")"
 ok "the board's root device is reported" has "$OUT" "board root device: /dev/mmcblk0p2"
@@ -663,7 +682,33 @@ done
 : >"$FAKE_SSH_LOG"
 run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait 45
 ok "restore: --net-wait 45 runs" test "$RC" -eq 0
-ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45'"
+ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45 rescue.deadline=28800 rescue.idle=1800'"
+# --deadline and --idle (the hardware watchdog's deadlines): bounds checked
+# before any ssh; the kexec carries both values.
+for v in 599 86401 100000 x 0600 -600 ""; do
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline "$v"
+	ok "restore: --deadline '$v' is refused" test "$RC" -ne 0
+	ok "restore: --deadline '$v' names the bounds" has "$OUT" "--deadline must be a number of seconds from 600 to 86400, not '$v'"
+	ok "restore: --deadline '$v' is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+done
+for v in 299 21601 x 0300 ""; do
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --idle "$v"
+	ok "restore: --idle '$v' is refused" test "$RC" -ne 0
+	ok "restore: --idle '$v' names the bounds" has "$OUT" "--idle must be a number of seconds from 300 to 21600, not '$v'"
+	ok "restore: --idle '$v' is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+done
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline
+ok "restore: --deadline without a value is refused" has "$OUT" "--deadline needs a value"
+for v in "600 21600" "86400 300"; do
+	read -r dl il <<<"$v"
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline "$dl" --idle "$il"
+	ok "restore: --deadline $dl --idle $il runs" test "$RC" -eq 0
+	ok "restore: the kexec carries rescue.deadline=$dl rescue.idle=$il" has "$(<"$FAKE_SSH_LOG")" "rescue.netwait=600 rescue.deadline=$dl rescue.idle=$il'"
+	ok "restore: --deadline $dl --idle $il are reported" has "$OUT" "rescue.deadline $dl s, rescue.idle $il s"
+done
 # A port wait longer than the network wait plus 120 s leaves no wait: the
 # message says 0 s, never a negative number. Port 1 has no listener and
 # sleep is a no-op stub, so the 200 tries take no time.
@@ -742,6 +787,7 @@ ok "modules: a .ko.gz with gzip exits 0" test "$RC" -eq 0
 ok "modules: a .ko.gz is carried decompressed" cmp -s "$FAKE_TMP/unpacked/$mods/01-fsl-fec.ko" "$tmp/blib-gz/orig/fsl-fec.ko"
 # an interface the running system does not have
 mkdir -p "$tmp/bsys-noif/class/net"
+mk_wdog "$tmp/bsys-noif" builtin:imx7ulp_wdt
 modrun "$tmp/bsys-noif" "$tmp/blib-mod" "$tmp/boardbin"
 ok "modules: an unknown interface stops restore" has "$OUT" "board modules: no network interface eth9 on the running system"
 ok "modules: an unknown interface stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
@@ -756,6 +802,55 @@ modrun "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin-catfail"
 ok "modules: a failed first archive step stops restore" test "$RC" -ne 0
 ok "modules: a failed first archive step is named" has "$OUT" "a step of the modules archive failed"
 ok "modules: a failed first archive step stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+
+# The watchdog step (row 382, no-strand hardening): the board script runs for
+# real against a fake sysfs; only a watchdog0 whose driver is built in lets
+# the kexec go ahead. wd_refused <case> <message>: the run stopped before the
+# upload with the message.
+wd_refused() {
+	ok "watchdog: $1 stops restore" test "$RC" -ne 0
+	ok "watchdog: $1 is named" has "$OUT" "restore: board watchdog: $2"
+	ok "watchdog: $1 says why" has "$OUT" "the rescue system could not reset a hung board; refusing the kexec"
+	ok "watchdog: $1 stops before the upload" lacks "$(<"$FAKE_SSH_LOG")" "cat >/tmp/rescue.cpio.gz"
+	ok "watchdog: $1 stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+}
+modrun "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
+ok "watchdog: a built-in driver (module link, no initstate) passes" test "$RC" -eq 0
+ok "watchdog: the step ran on the board" has "$(<"$FAKE_SSH_LOG")" "ssh: sh -s -- rescue-wdog
+ssh: cat >/tmp/rescue.cpio.gz"
+ok "watchdog: the driver and timeout are reported" has "$OUT" "restore: watchdog0 imx7ulp_wdt built in, 40 s timeout; rescue.deadline 28800 s, rescue.idle 1800 s"
+# (a) no module link under the driver: built in
+mkboard "$tmp/bsys-wd-nolink" builtin:fsl_fec builtin:motorcomm
+rm "$tmp/bsys-wd-nolink/bus/platform/drivers/imx7ulp_wdt/module"
+modrun "$tmp/bsys-wd-nolink" "$tmp/blib-none" "$tmp/boardbin"
+ok "watchdog: a driver without a module link passes" test "$RC" -eq 0
+# (b) no watchdog0
+mkboard "$tmp/bsys-wd-none" builtin:fsl_fec builtin:motorcomm
+rm "$tmp/bsys-wd-none/class/watchdog/watchdog0"
+modrun "$tmp/bsys-wd-none" "$tmp/blib-none" "$tmp/boardbin"
+wd_refused "no watchdog0" "no hardware watchdog: $tmp/bsys-wd-none/class/watchdog/watchdog0 is missing"
+# (c) watchdog0 without a driver
+mkboard "$tmp/bsys-wd-nodrv" builtin:fsl_fec builtin:motorcomm
+rm "$tmp/bsys-wd-nodrv/devices/platform/soc/42490000.watchdog/driver"
+modrun "$tmp/bsys-wd-nodrv" "$tmp/blib-none" "$tmp/boardbin"
+wd_refused "no driver" "watchdog0 has no driver: $tmp/bsys-wd-nodrv/class/watchdog/watchdog0/device/driver is missing"
+# (d) the driver is a loadable module
+mkboard "$tmp/bsys-wd-mod" builtin:fsl_fec builtin:motorcomm
+echo live >"$tmp/bsys-wd-mod/module/imx7ulp_wdt/initstate"
+modrun "$tmp/bsys-wd-mod" "$tmp/blib-none" "$tmp/boardbin"
+wd_refused "a modular driver" "watchdog0's driver imx7ulp_wdt is the loadable module imx7ulp_wdt, not built into the kernel"
+# (e) a module link that does not resolve: modules.builtin decides
+mkboard "$tmp/bsys-wd-dangle" builtin:fsl_fec builtin:motorcomm
+rm -r "$tmp/bsys-wd-dangle/module/imx7ulp_wdt"
+mkdir -p "$tmp/blib-wd-yes/$fake_rel" "$tmp/blib-wd-no/$fake_rel"
+printf '%s\n' kernel/drivers/watchdog/imx2_wdt.ko kernel/drivers/watchdog/imx7ulp_wdt.ko >"$tmp/blib-wd-yes/$fake_rel/modules.builtin"
+printf '%s\n' kernel/drivers/watchdog/imx2_wdt.ko kernel/drivers/watchdog/imx7ulp_wdtx.ko >"$tmp/blib-wd-no/$fake_rel/modules.builtin"
+modrun "$tmp/bsys-wd-dangle" "$tmp/blib-wd-yes" "$tmp/boardbin"
+ok "watchdog: a driver listed in modules.builtin passes" test "$RC" -eq 0
+modrun "$tmp/bsys-wd-dangle" "$tmp/blib-wd-no" "$tmp/boardbin"
+wd_refused "a driver modules.builtin does not list" "watchdog0's driver imx7ulp_wdt: its module link does not resolve and $tmp/blib-wd-no/$fake_rel/modules.builtin does not list it"
+modrun "$tmp/bsys-wd-dangle" "$tmp/blib-none" "$tmp/boardbin"
+wd_refused "no modules.builtin" "watchdog0's driver imx7ulp_wdt: its module link does not resolve and there is no $tmp/blib-none/$fake_rel/modules.builtin"
 
 # verify-only against devices that differ
 reset_devs
@@ -1222,7 +1317,7 @@ rehearsal_end_to_end() {
 	: >"$FAKE_SSH_LOG"
 	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
 	ok "rehearsal: restore.sh --rehearse exits 0" test "$RC" -eq 0
-	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1 rescue.netwait=600'"
+	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1 rescue.netwait=600 rescue.deadline=28800 rescue.idle=1800'"
 	ok "rehearsal: the mode was checked" has "$OUT" "rescue system mode: rehearsal"
 	ok "rehearsal: each write reported OK" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = OK ] && echo x; done | wc -l)" -eq 3
 	while read -r d f b s; do
