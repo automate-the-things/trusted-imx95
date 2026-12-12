@@ -364,5 +364,44 @@ hset no-vendor nxp h-oem.yaml 1 "no container with srk_set nxp"
 hset vendor-tables-differ nxp h-nxp-differ.yaml 1 "different SRK tables"
 hset unknown-set none h-nxp-first.yaml 2 "usage"
 
+# The test PKI's curve (AHAB_TEST_CURVE): for secp256r1 and for secp384r1, four
+# SRKs on that curve, a reference export whose image hash_type follows the
+# curve, and the checker with a throwaway signer on that curve must match it;
+# the P-256 set's hash must not match the P-384 one. A curve outside the two is
+# refused (exit 2) before a key is made.
+for curve in secp256r1 secp384r1; do
+	case "$curve" in secp256r1) h=sha256 ;; *) h=sha384 ;; esac
+	d=$work/curve-$curve
+	mkdir "$d"
+	for i in 0 1 2 3; do
+		"$venv/bin/nxpcrypto" key generate -k "$curve" -o "$d/srk$i.pem" >/dev/null 2>&1
+	done
+	while IFS= read -r l; do
+		if [[ "$l" =~ ^([[:space:]]+)hash_type: ]]; then
+			printf '%shash_type: %s\n' "${BASH_REMATCH[1]}" "$h"
+		else
+			printf '%s\n' "$l"
+		fi
+	done <"$root/scripts/ahab/container.yaml" >"$d/container.yaml"
+	head -c 4096 /dev/urandom >"$d/payload.bin"
+	if ! (cd "$d" && "$venv/bin/nxpimage" ahab export --no-fuse-scripts -c container.yaml) >"$d/ref.log" 2>&1; then
+		tail -n 5 "$d/ref.log" >&2
+		bad "$curve: reference export"
+		continue
+	fi
+	ref_hash "$d" >"$d/expected.txt" || { bad "$curve: reference hash"; continue; }
+	export AHAB_TEST_CURVE=$curve
+	run "$curve-match" 0 "srk-hash-check: match" -- "$d/expected.txt" "$d"/srk[0-3].pub
+	unset AHAB_TEST_CURVE
+done
+if [ -s "$work/curve-secp256r1/expected.txt" ]; then
+	export AHAB_TEST_CURVE=secp384r1
+	run curve-other-set 1 "srk-hash-check: mismatch" -- "$work/curve-secp256r1/expected.txt" "$work"/curve-secp384r1/srk[0-3].pub
+	unset AHAB_TEST_CURVE
+fi
+export AHAB_TEST_CURVE=secp521r1
+run curve-refused 2 "AHAB_TEST_CURVE=secp521r1" -- "$work/expected.txt" "${pub[@]}"
+unset AHAB_TEST_CURVE
+
 [ "$fails" -eq 0 ] || { echo "srk_hash_check_test: $fails FAILED" >&2; exit 1; }
 echo "srk_hash_check_test: OK"

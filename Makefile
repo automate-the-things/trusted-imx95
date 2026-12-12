@@ -73,7 +73,7 @@ UNIT_TESTS := $(sort $(wildcard test/*_test.sh))
 IT_TESTS   := $(sort $(wildcard test/integration/*_test.sh))
 PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 
-.PHONY: help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
+.PHONY: public-surface-check help build test coverage coverage-shard coverage-fan-in integration-test integration-test-local security gosec \
 	deps-check pins-check pins-report lint lint-shell lint-python lint-files lint-workflows lint-docs docs-check references-check check-tracked-cst cst-check \
 	secret-scan-tree secret-scan-history docker-build docker-build-toolchain docker-build-it \
 	docker-run toolchain-image it-image toolchain-ref it-ref tools system-manager integration-test-system-manager-config secure-world ahab-sign-test \
@@ -617,6 +617,19 @@ hdp-boundary-check: ## Check a tree keeps the hsm-device-protocol row (HDP_TREE=
 
 integration-test-hsm-device-protocol: ## Integration test of the hsm-device-protocol row: make hdp-boundary-check end to end on the repository and on a tree that breaks the row
 	@bash test/integration/hsm_device_protocol_test.sh
+
+PSS_TREE ?= $(CURDIR)
+# PSS_TREE reaches the recipe through the environment, never expanded into its shell source
+# (as HDP_TREE above): a command-line value holding a dollar sign is refused.
+ifeq ($(origin PSS_TREE),command line)
+ifneq ($(findstring $$,$(value PSS_TREE)),)
+$(error public-surface-check: a command-line PSS_TREE holding a dollar sign is refused, Make would expand it; set it in the environment instead: PSS_TREE='<dir>' make public-surface-check)
+endif
+endif
+export PSS_TREE
+
+public-surface-check: ## Check the public surface list (public-surface/surfaces.lock) of a tree (PSS_TREE=<dir>, default this repository; a path holding a dollar sign only through the environment, never on the command line): each surface listed with its version, the bundle equal to its reader, the vendor formats pinned and not versioned
+	@python3 scripts/public-surface-check.py "$$PSS_TREE"
 
 # OKP_TRACE reaches the recipe through the environment, never expanded into its shell source.
 export OKP_TRACE

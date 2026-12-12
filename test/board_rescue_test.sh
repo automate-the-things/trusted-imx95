@@ -35,6 +35,104 @@ lacks() { ! has "$1" "$2"; }
 sha() { local h; h=$(sha256sum "$1") && echo "${h%% *}"; }
 shabytes() { local h; h=$(head -c "$2" "$1" | sha256sum) && echo "${h%% *}"; }
 
+# --- the rescue's network drivers (scripts/board-rescue/net-drivers.txt) -------
+# netlist_check <net-drivers.txt> <kernel-required.txt> <manifest.lock>: the
+# list names each symbol of the xkmsd node section once and nothing else, each
+# with a module name or "-", at least one driver, and the kernel tag the
+# manifest pins. It prints one line per difference.
+netlist_check() {
+	local l s m x insec=0 rc=0 n=0 tag="" ref=""
+	local -A list=() sect=()
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		'# kernel_ref='*) tag=${l#\# kernel_ref=} ;;
+		'' | '#'*) ;;
+		*)
+			s="" m="" x=""
+			read -r s m x <<<"$l"
+			if ! [[ $s =~ ^[A-Z0-9_]+$ && $m =~ ^([a-z0-9_]+|-)$ && -z $x ]]; then
+				echo "bad line in the driver list: $l"
+				rc=1
+			elif [ -n "${list[$s]+x}" ]; then
+				echo "twice in the driver list: $s"
+				rc=1
+			else
+				list[$s]=$m
+				[ "$m" = - ] || n=$((n + 1))
+			fi
+			;;
+		esac
+	done <"$1"
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in
+		'# xkmsd node '*) insec=1 ;;
+		'# End of the xkmsd node section.') insec=0 ;;
+		'#'* | '') ;;
+		*=*) [ "$insec" = 0 ] || sect[${l%%=*}]=1 ;;
+		esac
+	done <"$2"
+	for s in "${!sect[@]}"; do
+		[ -n "${list[$s]+x}" ] || { echo "not in the driver list: $s"; rc=1; }
+	done
+	for s in "${!list[@]}"; do
+		[ -n "${sect[$s]+x}" ] || { echo "not in the xkmsd node section: $s"; rc=1; }
+	done
+	[ "$n" -gt 0 ] || { echo "the driver list names no driver"; rc=1; }
+	while IFS= read -r l || [ -n "$l" ]; do
+		case $l in kernel_ref=*) ref=${l#kernel_ref=} ;; esac
+	done <"$3"
+	[ -n "$tag" ] && [ "$tag" = "$ref" ] || { echo "the driver list's kernel_ref '$tag' is not the manifest's '$ref'"; rc=1; }
+	return "$rc"
+}
+# without_line <file> <line>: the file without that exact line
+without_line() {
+	local l
+	while IFS= read -r l || [ -n "$l" ]; do [ "$l" = "$2" ] || printf '%s\n' "$l"; done <"$1"
+}
+netlist=$root/scripts/board-rescue/net-drivers.txt
+kreq=$root/platform-image/kernel-required.txt
+mlock=$root/platform-image/manifest.lock
+nlout=$(netlist_check "$netlist" "$kreq" "$mlock")
+ok "netlist: the driver list matches the xkmsd node section and the kernel pin" test "$?" -eq 0 -a -z "$nlout"
+for s in NXP_ENETC4 NXP_NETC_BLK_CTRL FSL_ENETC_MDIO MOTORCOMM_PHY; do
+	ok "netlist: $s is a driver of the list" has "$(<"$netlist")" $'\n'"$s "
+done
+# One negative per line of the list: a copy without it fails, naming it.
+mapfile -t nl_lines <"$netlist"
+for l in "${nl_lines[@]}"; do
+	case $l in '' | '#'*) continue ;; esac
+	without_line "$netlist" "$l" >"$tmp/nl-short.txt"
+	nlout=$(netlist_check "$tmp/nl-short.txt" "$kreq" "$mlock")
+	ok "netlist: a list without ${l%% *} fails" test "$?" -ne 0
+	ok "netlist: a list without ${l%% *} names it" has "$nlout" "not in the driver list: ${l%% *}"
+done
+# The section gains a driver the list lacks.
+without_line "$kreq" '# End of the xkmsd node section.' >"$tmp/kreq-extra.txt"
+printf '%s\n' NXP_TEST_EXTRA=y '# End of the xkmsd node section.' >>"$tmp/kreq-extra.txt"
+nlout=$(netlist_check "$netlist" "$tmp/kreq-extra.txt" "$mlock")
+ok "netlist: a section symbol the list lacks fails" has "$nlout" "not in the driver list: NXP_TEST_EXTRA"
+# The list gains a symbol the section lacks; a malformed line; a second line
+# for one symbol; no driver at all; another kernel tag.
+{ cat "$netlist"; echo "NXP_TEST_EXTRA nxp_test_extra"; } >"$tmp/nl-extra.txt"
+nlout=$(netlist_check "$tmp/nl-extra.txt" "$kreq" "$mlock")
+ok "netlist: a list symbol the section lacks fails" has "$nlout" "not in the xkmsd node section: NXP_TEST_EXTRA"
+for bad in "MOTORCOMM_PHY" "MOTORCOMM_PHY motor-comm" "MOTORCOMM_PHY motorcomm extra" "motorcomm_phy motorcomm"; do
+	{ without_line "$netlist" "MOTORCOMM_PHY motorcomm"; echo "$bad"; } >"$tmp/nl-bad.txt"
+	nlout=$(netlist_check "$tmp/nl-bad.txt" "$kreq" "$mlock")
+	ok "netlist: the line '$bad' fails" has "$nlout" "bad line in the driver list: $bad"
+done
+{ cat "$netlist"; echo "MOTORCOMM_PHY motorcomm"; } >"$tmp/nl-twice.txt"
+nlout=$(netlist_check "$tmp/nl-twice.txt" "$kreq" "$mlock")
+ok "netlist: a symbol listed twice fails" has "$nlout" "twice in the driver list: MOTORCOMM_PHY"
+while IFS= read -r l; do
+	case $l in '' | '#'*) printf '%s\n' "$l" ;; *) echo "${l%% *} -" ;; esac
+done <"$netlist" >"$tmp/nl-none.txt"
+nlout=$(netlist_check "$tmp/nl-none.txt" "$kreq" "$mlock")
+ok "netlist: a list with no driver fails" has "$nlout" "the driver list names no driver"
+{ without_line "$mlock" "$(while IFS= read -r l; do case $l in kernel_ref=*) echo "$l" ;; esac; done <"$mlock")"; echo kernel_ref=refs/tags/other; } >"$tmp/mlock-other.txt"
+nlout=$(netlist_check "$netlist" "$kreq" "$tmp/mlock-other.txt")
+ok "netlist: another kernel tag in the manifest fails" has "$nlout" "is not the manifest's 'refs/tags/other'"
+
 # --- fixtures ---------------------------------------------------------------
 # init's test switch: on a test host the handler never reboots and never drops
 # the page cache. Only rehearsal_reboots runs a handler without it.
@@ -252,7 +350,7 @@ with open(out, "w") as o:
         o.write("held\n")
 EOS
 mkdir -p "$tmp/ram"
-RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=8 RESCUE_DEV_DIR=$dev RESCUE_SYS_DIR=$sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram python3 -I "$tmp/listener.py" "$init" "$tmp/port" 2>"$tmp/listener.err" &
+RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=8 RESCUE_DEV_DIR=$dev RESCUE_SYS_DIR=$sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ram RESCUE_WDOG_STAMP=$tmp/active python3 -I "$tmp/listener.py" "$init" "$tmp/port" 2>"$tmp/listener.err" &
 listener_pid=$!
 n=0
 while [ ! -s "$tmp/port" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
@@ -272,9 +370,12 @@ ok "hash leaves the device unchanged" test "$(sha "$dev/mmcblk0")" = "$before"
 out=$(rq "hash mmcblk0 99999999999")
 ok "hash past the device size is refused" has "$out" "ERR"
 
+ok "no written marker before the first write" test ! -e "$tmp/ram/rescue.written"
 want=$(sha "$dump0")
 out=$(rq "write mmcblk0 $size0 $want" "$dump0")
 ok "write then OK" test "$out" = OK
+ok "an eMMC write leaves the written marker (the idle limit stops applying)" test -s "$tmp/ram/rescue.written"
+ok "the written marker is logged" has "$(<"$tmp/listener.err")" "the eMMC is being written: the idle limit no longer applies"
 ok "the device holds the stream" test "$(sha "$dev/mmcblk0")" = "$want"
 ok "the device keeps its size" test "$(wc -c <"$dev/mmcblk0")" -eq "$size0"
 
@@ -341,7 +442,8 @@ before=$(sha "$dev/mmcblk0")
 out=$(rq "write mmcblk0 $size0 $want" "" replay="$tmp/session1.chunks")
 ok "chunks replayed from an earlier session are refused" test "$out" = "ERR write aborted: chunk 0: bad MAC"
 ok "the replayed chunks wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
-ok "no chunk is left in RAM" test -z "$(ls -A "$tmp/ram")"
+ok "no chunk is left in RAM (the written marker only)" test "$(ls -A "$tmp/ram")" = rescue.written
+ok "authenticated commands touched the watchdog's activity stamp" test -s "$tmp/active"
 
 wantb=$(sha "$dumpb0")
 out=$(rq "write mmcblk0boot0 $sizeb $wantb" "$dumpb0")
@@ -473,7 +575,13 @@ case $* in
 	# the script sees only the tools in FAKE_BOARD_BIN.
 	script=$(cat)
 	env PATH="$FAKE_BOARD_BIN" RESCUE_MOD_SYS="$FAKE_BOARD_SYS" RESCUE_MOD_LIB="$FAKE_BOARD_LIB" \
+		RESCUE_MOD_CONFIG="$FAKE_BOARD_CONFIG" RESCUE_MOD_BUILTIN="${FAKE_BOARD_BUILTIN:-}" \
 		"$FAKE_SH" -c "${script//\/tmp\//$FAKE_TMP/}" sh rescue-modules "${*##* }" || exit 1
+	;;
+"sh -s -- rescue-wdog")
+	# The watchdog step reads the same fake sysfs and module tree.
+	env PATH="$FAKE_BOARD_BIN" RESCUE_MOD_SYS="$FAKE_BOARD_SYS" RESCUE_MOD_LIB="$FAKE_BOARD_LIB" \
+		"$FAKE_SH" -s -- rescue-wdog || exit 1
 	;;
 "sh -s -- rescue-key")
 	script=$(cat)
@@ -592,6 +700,20 @@ mkboard() { # mkboard <dir> <MAC driver> <PHY driver>; a driver is mod:<name> or
 	link_driver "$s" "$s/devices/platform/soc" "$s/bus/platform/drivers/simple-pm-bus" builtin:simple_pm_bus
 	link_driver "$s" "$e" "$s/bus/platform/drivers/fec" "$2"
 	link_driver "$s" "$e/mdio_bus/fec-0/fec-0:01" "$s/bus/mdio_bus/drivers/phy" "$3"
+	mk_wdog "$1" builtin:imx7ulp_wdt
+}
+# mk_wdog <dir> <mod:|builtin:><name> [timeout]: watchdog0 of a fake sysfs,
+# bound to the driver <name> (the module name too).
+mk_wdog() {
+	local s w
+	mkdir -p "$1/class/watchdog"
+	s=$(cd "$1" && pwd -P)
+	w=$s/devices/platform/soc/42490000.watchdog
+	mkdir -p "$w/watchdog/watchdog0"
+	ln -s "$w/watchdog/watchdog0" "$s/class/watchdog/watchdog0"
+	ln -s "$w" "$w/watchdog/watchdog0/device"
+	echo "${3:-40}" >"$w/watchdog/watchdog0/timeout"
+	link_driver "$s" "$w" "$s/bus/platform/drivers/${2#*:}" "$2"
 }
 link_driver() { # link_driver <sys> <device> <driver dir> <mod:|builtin:><module name>
 	mkdir -p "$3" "$1/module/${4#*:}"
@@ -611,12 +733,48 @@ mk_modtree() { # mk_modtree <dir> <suffix of fsl-fec's file, "" .gz or .zst>; or
 	*) cp "$1/orig/fsl-fec.ko" "$k/ethernet/freescale/fsl-fec.ko$2" ;;
 	esac
 	cp "$1/orig/phy-helper.ko" "$1/orig/motorcomm.ko" "$k/phy/"
+	# Two modules no fake board binds: a listed driver and a supplier's.
+	mkdir -p "$k/ethernet/freescale/enetc" "$1/$fake_rel/kernel/drivers/clk/imx"
+	head -c 4004 /dev/urandom >"$1/orig/nxp-netc-blk-ctrl.ko"
+	head -c 5005 /dev/urandom >"$1/orig/clk-imx95-blk-ctl.ko"
+	cp "$1/orig/nxp-netc-blk-ctrl.ko" "$k/ethernet/freescale/enetc/"
+	cp "$1/orig/clk-imx95-blk-ctl.ko" "$1/$fake_rel/kernel/drivers/clk/imx/"
 	{
 		echo "kernel/drivers/net/ethernet/freescale/fsl-fec.ko$2:"
 		echo "kernel/drivers/net/other.ko:"
 		echo "kernel/drivers/net/phy/motorcomm.ko: kernel/drivers/net/phy/phy-helper.ko"
 		echo "kernel/drivers/net/phy/phy-helper.ko:"
+		echo "kernel/drivers/net/ethernet/freescale/enetc/nxp-netc-blk-ctrl.ko:"
+		echo "kernel/drivers/clk/imx/clk-imx95-blk-ctl.ko:"
 	} >"$1/$fake_rel/modules.dep"
+}
+# add_supplier <sys> <consumer device> <supplier device> [<mod:|builtin:><module>]:
+# a device link as the kernel shows it (supplier:<name> in the consumer, to a
+# devlink device whose supplier link leads to the supplier device).
+add_supplier() {
+	local l=$1/devices/virtual/devlink/platform:${3##*/}--platform:${2##*/}
+	mkdir -p "$3" "$l"
+	ln -s "$3" "$l/supplier"
+	ln -s "$2" "$l/consumer"
+	ln -s "$l" "$2/supplier:platform:${3##*/}"
+	[ -z "${4:-}" ] || link_driver "$1" "$3" "$1/bus/platform/drivers/${4#*:}" "$4"
+}
+# mk_kconfig <file> <SYMBOL=value>...: a kernel config with the four port
+# drivers built in but for the symbols given ("SYMBOL=" is "is not set"),
+# and a symbol whose name starts with a listed one.
+mk_kconfig() {
+	local f=$1 kv
+	shift
+	{
+		echo "# Automatically generated file; DO NOT EDIT."
+		for kv in NXP_ENETC4=y NXP_NETC_BLK_CTRL=y FSL_ENETC_MDIO=y MOTORCOMM_PHY=y; do
+			case " $* " in *" ${kv%%=*}="*) ;; *) echo "CONFIG_$kv" ;; esac
+		done
+		for kv in "$@"; do
+			case $kv in *=) echo "# CONFIG_${kv%=} is not set" ;; *) echo "CONFIG_$kv" ;; esac
+		done
+		echo "CONFIG_NXP_ENETC4_EXTRA=n"
+	} >"$f"
 }
 mk_boardbin() { # mk_boardbin <dir> [tool...]: uname -r says fake_rel; host links for the rest
 	local t
@@ -627,7 +785,9 @@ mk_boardbin() { # mk_boardbin <dir> [tool...]: uname -r says fake_rel; host link
 }
 mkboard "$tmp/bsys-builtin" builtin:fsl_fec builtin:motorcomm
 mk_boardbin "$tmp/boardbin"
+mk_kconfig "$tmp/kconfig-y"
 export FAKE_SH FAKE_BOARD_BIN=$tmp/boardbin FAKE_BOARD_SYS=$tmp/bsys-builtin FAKE_BOARD_LIB=$tmp/blib-none
+export FAKE_BOARD_CONFIG=$tmp/kconfig-y FAKE_BOARD_BUILTIN=""
 FAKE_SH=$(command -v sh)
 skey=$tmp/bk/rescue-session.key
 run_restore() { PATH="$tmp/fakebin:$PATH" bash "$restore" "$@" >"$tmp/out" 2>&1; RC=$?; OUT=$(<"$tmp/out"); }
@@ -643,7 +803,7 @@ ok "verify-only on matching devices exits 0" test "$RC" -eq 0
 ok "verify-only reports MATCH for all three" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = MATCH ] && echo x; done | wc -l)" -eq 3
 ok "verify-only wrote nothing" test "$(sha "$dev/mmcblk0")" = "$before"
 log=$(<"$FAKE_SSH_LOG")
-ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600'"
+ok "kexec loads the board's own kernel with the initramfs and the address" has "$log" "kexec -l /boot/Image --initrd=/tmp/rescue-initrd.img --append='console=ttyLP0,115200 rescue.ip=127.0.0.1/8 rescue.port=$RESCUE_PORT rescue.gw=192.0.2.1 rescue.if=eth9 rescue.netwait=600 rescue.deadline=28800 rescue.idle=1800'"
 ok "kexec -e follows stopping xkmsd and a sync" has "$log" "systemctl stop xkmsd; sync; sleep 1; kexec -e"
 ok "the initramfs was uploaded intact" test "$(sha "$FAKE_UPLOAD")" = "$(sha "$tmp/rescue.cpio.gz")"
 ok "the board's root device is reported" has "$OUT" "board root device: /dev/mmcblk0p2"
@@ -662,7 +822,81 @@ done
 : >"$FAKE_SSH_LOG"
 run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --net-wait 45
 ok "restore: --net-wait 45 runs" test "$RC" -eq 0
-ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45'"
+ok "restore: the kexec carries rescue.netwait=45" has "$(<"$FAKE_SSH_LOG")" "rescue.if=eth9 rescue.netwait=45 rescue.deadline=28800 rescue.idle=1800'"
+# --deadline and --idle (the hardware watchdog's deadlines): bounds checked
+# before any ssh; the kexec carries both values.
+for v in 599 86401 100000 x 0600 -600 ""; do
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline "$v"
+	ok "restore: --deadline '$v' is refused" test "$RC" -ne 0
+	ok "restore: --deadline '$v' names the bounds" has "$OUT" "--deadline must be a number of seconds from 600 to 86400, not '$v'"
+	ok "restore: --deadline '$v' is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+done
+for v in 299 21601 x 0300 ""; do
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --idle "$v"
+	ok "restore: --idle '$v' is refused" test "$RC" -ne 0
+	ok "restore: --idle '$v' names the bounds" has "$OUT" "--idle must be a number of seconds from 300 to 21600, not '$v'"
+	ok "restore: --idle '$v' is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+done
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline
+ok "restore: --deadline without a value is refused" has "$OUT" "--deadline needs a value"
+# Review P2: the deadline must cover the restore's estimate (the dumps' raw
+# bytes at 2 MB/s written and 20 MB/s read back, the network wait, 900 s).
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz"
+ok "restore: the default deadline runs" test "$RC" -eq 0
+est=${OUT#*restore: estimate }
+est=${est%% s for *}
+ok "restore: the estimate is printed ('$est')" test -n "$est" -a -z "${est//[0-9]/}"
+ok "restore: a small restore keeps the default deadline 28800" has "$(<"$FAKE_SSH_LOG")" "rescue.deadline=28800 rescue.idle=1800'"
+ok "restore: the watchdog line names the estimate" has "$OUT" "rescue.deadline 28800 s (estimate $est s), rescue.idle 1800 s"
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline "$((est - 1))"
+ok "restore: --deadline below the estimate is refused" test "$RC" -ne 0
+ok "restore: the refusal names the estimate" has "$OUT" "--deadline $((est - 1)) is below the restore's estimate of $est s"
+ok "restore: --deadline below the estimate is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+for v in "$est 21600" "86400 300"; do
+	read -r dl il <<<"$v"
+	: >"$FAKE_SSH_LOG"
+	run_restore board "$tmp/bk" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline "$dl" --idle "$il"
+	ok "restore: --deadline $dl --idle $il runs" test "$RC" -eq 0
+	ok "restore: the kexec carries rescue.deadline=$dl rescue.idle=$il" has "$(<"$FAKE_SSH_LOG")" "rescue.netwait=600 rescue.deadline=$dl rescue.idle=$il'"
+	ok "restore: --deadline $dl --idle $il are reported" has "$OUT" "rescue.deadline $dl s (estimate $est s), rescue.idle $il s"
+done
+# A large eMMC: the manifest's raw byte counts drive the estimate (checked
+# before any ssh). 64 GB: 32000 s written + 3200 s read back + 600 + 900 and
+# the boot partitions' few seconds raise the default deadline; 200 GB is past
+# the 86400 s bound and refused.
+big_manifest() { # big_manifest <dir> <raw bytes of mmcblk0>
+	local d f b s
+	rm -rf "$1"
+	cp -r "$tmp/bk" "$1"
+	while read -r d f b s; do
+		[ "$d" != mmcblk0 ] || b=$2
+		echo "$d $f $b $s"
+	done <"$tmp/bk/manifest.txt" >"$1/manifest.txt"
+}
+big_manifest "$tmp/bk64" 64000000000
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk64" --verify-only --cpio "$tmp/rescue.cpio.gz"
+est64=${OUT#*restore: estimate }
+est64=${est64%% s for *}
+ok "restore: 64 GB: the estimate covers the write and read-back ($est64)" test "$est64" -ge 36700 -a "$est64" -le 36800
+ok "restore: 64 GB: the default deadline is raised to the estimate" has "$OUT" "restore: estimate $est64 s for "
+ok "restore: 64 GB: rescue.deadline is the estimate" has "$OUT" "; rescue.deadline $est64 s"
+run_restore board "$tmp/bk64" --verify-only --cpio "$tmp/rescue.cpio.gz" --deadline 28800
+ok "restore: 64 GB: --deadline 28800 is refused" has "$OUT" "--deadline 28800 is below the restore's estimate of $est64 s"
+big_manifest "$tmp/bk200" 200000000000
+: >"$FAKE_SSH_LOG"
+run_restore board "$tmp/bk200" --verify-only --cpio "$tmp/rescue.cpio.gz"
+ok "restore: 200 GB is refused" test "$RC" -ne 0
+ok "restore: 200 GB: the refusal names the 86400 s bound" has "$OUT" "exceeds the watchdog's 86400 s deadline bound"
+ok "restore: 200 GB is refused before any ssh" test ! -s "$FAKE_SSH_LOG"
+big_manifest "$tmp/bkbad" 1234567890123456
+run_restore board "$tmp/bkbad" --verify-only --cpio "$tmp/rescue.cpio.gz"
+ok "restore: a 16-digit byte count is refused" has "$OUT" "manifest: bad byte count for mmcblk0"
+rm -rf "$tmp/bk64" "$tmp/bk200" "$tmp/bkbad"
 # A port wait longer than the network wait plus 120 s leaves no wait: the
 # message says 0 s, never a negative number. Port 1 has no listener and
 # sleep is a no-op stub, so the 200 tries take no time.
@@ -741,6 +975,7 @@ ok "modules: a .ko.gz with gzip exits 0" test "$RC" -eq 0
 ok "modules: a .ko.gz is carried decompressed" cmp -s "$FAKE_TMP/unpacked/$mods/01-fsl-fec.ko" "$tmp/blib-gz/orig/fsl-fec.ko"
 # an interface the running system does not have
 mkdir -p "$tmp/bsys-noif/class/net"
+mk_wdog "$tmp/bsys-noif" builtin:imx7ulp_wdt
 modrun "$tmp/bsys-noif" "$tmp/blib-mod" "$tmp/boardbin"
 ok "modules: an unknown interface stops restore" has "$OUT" "board modules: no network interface eth9 on the running system"
 ok "modules: an unknown interface stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
@@ -755,6 +990,154 @@ modrun "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin-catfail"
 ok "modules: a failed first archive step stops restore" test "$RC" -ne 0
 ok "modules: a failed first archive step is named" has "$OUT" "a step of the modules archive failed"
 ok "modules: a failed first archive step stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+
+# The watchdog step (row 382, no-strand hardening): the board script runs for
+# real against a fake sysfs; only a watchdog0 whose driver is built in lets
+# the kexec go ahead. wd_refused <case> <message>: the run stopped before the
+# upload with the message.
+wd_refused() {
+	ok "watchdog: $1 stops restore" test "$RC" -ne 0
+	ok "watchdog: $1 is named" has "$OUT" "restore: board watchdog: $2"
+	ok "watchdog: $1 says why" has "$OUT" "the rescue system could not reset a hung board; refusing the kexec"
+	ok "watchdog: $1 stops before the upload" lacks "$(<"$FAKE_SSH_LOG")" "cat >/tmp/rescue.cpio.gz"
+	ok "watchdog: $1 stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+}
+modrun "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
+ok "watchdog: a built-in driver (module link, no initstate) passes" test "$RC" -eq 0
+ok "watchdog: the step ran on the board" has "$(<"$FAKE_SSH_LOG")" "ssh: sh -s -- rescue-wdog
+ssh: cat >/tmp/rescue.cpio.gz"
+ok "watchdog: the driver and timeout are reported" has "$OUT" "restore: watchdog0 imx7ulp_wdt built in, 40 s timeout; rescue.deadline 28800 s (estimate 1503 s), rescue.idle 1800 s"
+# (a) no module link under the driver: built in
+mkboard "$tmp/bsys-wd-nolink" builtin:fsl_fec builtin:motorcomm
+rm "$tmp/bsys-wd-nolink/bus/platform/drivers/imx7ulp_wdt/module"
+modrun "$tmp/bsys-wd-nolink" "$tmp/blib-none" "$tmp/boardbin"
+ok "watchdog: a driver without a module link passes" test "$RC" -eq 0
+# (b) no watchdog0
+mkboard "$tmp/bsys-wd-none" builtin:fsl_fec builtin:motorcomm
+rm "$tmp/bsys-wd-none/class/watchdog/watchdog0"
+modrun "$tmp/bsys-wd-none" "$tmp/blib-none" "$tmp/boardbin"
+wd_refused "no watchdog0" "no hardware watchdog: $tmp/bsys-wd-none/class/watchdog/watchdog0 is missing"
+# (c) watchdog0 without a driver
+mkboard "$tmp/bsys-wd-nodrv" builtin:fsl_fec builtin:motorcomm
+rm "$tmp/bsys-wd-nodrv/devices/platform/soc/42490000.watchdog/driver"
+modrun "$tmp/bsys-wd-nodrv" "$tmp/blib-none" "$tmp/boardbin"
+wd_refused "no driver" "watchdog0 has no driver: $tmp/bsys-wd-nodrv/class/watchdog/watchdog0/device/driver is missing"
+# (d) the driver is a loadable module
+mkboard "$tmp/bsys-wd-mod" builtin:fsl_fec builtin:motorcomm
+echo live >"$tmp/bsys-wd-mod/module/imx7ulp_wdt/initstate"
+modrun "$tmp/bsys-wd-mod" "$tmp/blib-none" "$tmp/boardbin"
+wd_refused "a modular driver" "watchdog0's driver imx7ulp_wdt is the loadable module imx7ulp_wdt, not built into the kernel"
+# (e) a module link that does not resolve: modules.builtin decides
+mkboard "$tmp/bsys-wd-dangle" builtin:fsl_fec builtin:motorcomm
+rm -r "$tmp/bsys-wd-dangle/module/imx7ulp_wdt"
+mkdir -p "$tmp/blib-wd-yes/$fake_rel" "$tmp/blib-wd-no/$fake_rel"
+printf '%s\n' kernel/drivers/watchdog/imx2_wdt.ko kernel/drivers/watchdog/imx7ulp_wdt.ko >"$tmp/blib-wd-yes/$fake_rel/modules.builtin"
+printf '%s\n' kernel/drivers/watchdog/imx2_wdt.ko kernel/drivers/watchdog/imx7ulp_wdtx.ko >"$tmp/blib-wd-no/$fake_rel/modules.builtin"
+modrun "$tmp/bsys-wd-dangle" "$tmp/blib-wd-yes" "$tmp/boardbin"
+ok "watchdog: a driver listed in modules.builtin passes" test "$RC" -eq 0
+# (f) review P3: a driver name with glob characters ("imx*", "imx?_wdt",
+# "imx[27]_wdt" would each match imx2_wdt as a pattern) is refused, not
+# matched against modules.builtin.
+for gname in 'imx*' 'imx?_wdt' 'imx[27]_wdt'; do
+	mkboard "$tmp/bsys-wd-glob" builtin:fsl_fec builtin:motorcomm
+	gs=$(cd "$tmp/bsys-wd-glob" && pwd -P)
+	mv "$gs/bus/platform/drivers/imx7ulp_wdt" "$gs/bus/platform/drivers/$gname"
+	rm "$gs/devices/platform/soc/42490000.watchdog/driver"
+	ln -s "$gs/bus/platform/drivers/$gname" "$gs/devices/platform/soc/42490000.watchdog/driver"
+	rm -r "$gs/module/imx7ulp_wdt"
+	modrun "$tmp/bsys-wd-glob" "$tmp/blib-wd-yes" "$tmp/boardbin"
+	wd_refused "driver name '$gname'" "watchdog0's driver name is not a plain driver name"
+	rm -rf "$tmp/bsys-wd-glob"
+done
+modrun "$tmp/bsys-wd-dangle" "$tmp/blib-wd-no" "$tmp/boardbin"
+wd_refused "a driver modules.builtin does not list" "watchdog0's driver imx7ulp_wdt: its module link does not resolve and $tmp/blib-wd-no/$fake_rel/modules.builtin does not list it"
+modrun "$tmp/bsys-wd-dangle" "$tmp/blib-none" "$tmp/boardbin"
+wd_refused "no modules.builtin" "watchdog0's driver imx7ulp_wdt: its module link does not resolve and there is no $tmp/blib-none/$fake_rel/modules.builtin"
+# The drivers of net-drivers.txt against the running kernel's config
+# (FAKE_BOARD_CONFIG), modules.builtin (FAKE_BOARD_BUILTIN) and modules.dep.
+# cfgrun <config> <sys> <lib> <bin>: modrun with that config.
+cfgrun() {
+	FAKE_BOARD_CONFIG=$1
+	modrun "$2" "$3" "$4"
+	FAKE_BOARD_CONFIG=$tmp/kconfig-y
+}
+# (e) all four built in: the default config of the runs above
+modrun "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
+ok "drivers: every listed driver built in exits 0" test "$RC" -eq 0
+ok "drivers: every listed driver built in is reported" test "$(echo "$OUT" | while IFS= read -r l; do case $l in "restore: driver CONFIG_"*"=y built in") echo x ;; esac; done | wc -l)" -eq 4
+# (f) a listed driver =m that nothing has bound is carried
+mk_kconfig "$tmp/kconfig-blk-m" NXP_NETC_BLK_CTRL=m
+cfgrun "$tmp/kconfig-blk-m" "$tmp/bsys-mod" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: an =m listed driver exits 0" test "$RC" -eq 0
+ok "drivers: an =m listed driver is reported" has "$OUT" "restore: driver CONFIG_NXP_NETC_BLK_CTRL=m module nxp_netc_blk_ctrl"
+ok "drivers: an =m listed driver is carried with the bound ones" has "$OUT" "restore: 4 driver module(s) for eth9 carried"
+ok "drivers: an =m listed driver is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/02-nxp-netc-blk-ctrl.ko" "$tmp/blib-mod/orig/nxp-netc-blk-ctrl.ko"
+ok "drivers: an =m listed driver is in the order file" has "$(cat "$FAKE_TMP/unpacked/$mods/order" 2>/dev/null)" "02-nxp-netc-blk-ctrl.ko"
+# (g) a listed driver the kernel lacks, and one =m without its module file
+mk_kconfig "$tmp/kconfig-nophy" MOTORCOMM_PHY=
+cfgrun "$tmp/kconfig-nophy" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: a symbol not set stops restore" test "$RC" -ne 0
+ok "drivers: a symbol not set is named" has "$OUT" "board modules: the running kernel lacks CONFIG_MOTORCOMM_PHY (not set in $tmp/kconfig-nophy): the rescue system would have no motorcomm driver"
+ok "drivers: a symbol not set stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+ok "drivers: a symbol not set stops before the session key" lacks "$(<"$FAKE_SSH_LOG")" "rescue-key"
+mk_kconfig "$tmp/kconfig-mdio-n" FSL_ENETC_MDIO=n
+cfgrun "$tmp/kconfig-mdio-n" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: a symbol =n is named" has "$OUT" "the running kernel lacks CONFIG_FSL_ENETC_MDIO (n in"
+ok "drivers: a symbol =n stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+mk_kconfig "$tmp/kconfig-mdio-m" FSL_ENETC_MDIO=m
+cfgrun "$tmp/kconfig-mdio-m" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: an =m driver without its module stops restore" has "$OUT" "board modules: module fsl_enetc_mdio drives eth9 but is not in $tmp/blib-mod/$fake_rel/modules.dep"
+ok "drivers: an =m driver without its module stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+# a gzip config (as /proc/config.gz is) with and without gzip on the board
+gzip -c "$tmp/kconfig-nophy" >"$tmp/kconfig-nophy.gz"
+cfgrun "$tmp/kconfig-nophy.gz" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin-gz"
+ok "drivers: a gzip config is read" has "$OUT" "the running kernel lacks CONFIG_MOTORCOMM_PHY (not set in $tmp/kconfig-nophy.gz)"
+gzip -c "$tmp/kconfig-y" >"$tmp/kconfig-y.gz"
+cfgrun "$tmp/kconfig-y.gz" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin-gz"
+ok "drivers: a gzip config with every driver exits 0" test "$RC" -eq 0
+cfgrun "$tmp/kconfig-y.gz" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: a gzip config without gzip stops restore" has "$OUT" "is $tmp/kconfig-y.gz and the board has no gzip to read it"
+ok "drivers: a gzip config without gzip stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+# no config: modules.builtin, then modules.dep, decide; neither readable refuses
+mkdir -p "$tmp/builtin"
+for m in nxp-enetc4 nxp-netc-blk-ctrl fsl-enetc-mdio motorcomm; do
+	echo "kernel/drivers/net/x/$m.ko"
+done >"$tmp/builtin/all"
+without_line "$tmp/builtin/all" kernel/drivers/net/x/nxp-netc-blk-ctrl.ko >"$tmp/builtin/no-blk"
+FAKE_BOARD_BUILTIN=$tmp/builtin/all
+cfgrun "$tmp/no-config" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: no config, all in modules.builtin exits 0" test "$RC" -eq 0
+ok "drivers: no config, modules.builtin is named" has "$OUT" "restore: driver CONFIG_MOTORCOMM_PHY motorcomm built in ($tmp/builtin/all)"
+FAKE_BOARD_BUILTIN=$tmp/builtin/no-blk
+cfgrun "$tmp/no-config" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: no config, a driver in modules.dep is carried" has "$OUT" "restore: driver CONFIG_NXP_NETC_BLK_CTRL nxp_netc_blk_ctrl module ($tmp/blib-mod/$fake_rel/modules.dep)"
+ok "drivers: no config, the modules.dep driver is the one module" has "$OUT" "restore: 1 driver module(s) for eth9 carried"
+cfgrun "$tmp/no-config" "$tmp/bsys-builtin" "$tmp/blib-none" "$tmp/boardbin"
+ok "drivers: no config, a driver in neither file stops restore" has "$OUT" "the running kernel lacks CONFIG_NXP_NETC_BLK_CTRL: no $tmp/no-config, and nxp_netc_blk_ctrl is in neither"
+ok "drivers: no config, a driver in neither file stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+FAKE_BOARD_BUILTIN=$tmp/builtin/none
+cfgrun "$tmp/no-config" "$tmp/bsys-builtin" "$tmp/blib-mod" "$tmp/boardbin"
+ok "drivers: no config and no modules.builtin stops restore" has "$OUT" "neither the running kernel's config ($tmp/no-config) nor $tmp/builtin/none is readable"
+ok "drivers: no config and no modules.builtin stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
+FAKE_BOARD_BUILTIN=""
+# (h) a module only a supplier of the MAC needs (a clock provider through a
+# device link) is carried; a supplier link back to the MAC ends the walk.
+mkboard "$tmp/bsys-sup" builtin:fsl_fec builtin:motorcomm
+bs=$(cd "$tmp/bsys-sup" && pwd -P)
+add_supplier "$bs" "$bs/devices/platform/soc/30be0000.ethernet" "$bs/devices/platform/soc/4c010000.clock-controller" mod:clk_imx95_blk_ctl
+add_supplier "$bs" "$bs/devices/platform/soc/4c010000.clock-controller" "$bs/devices/platform/soc/30be0000.ethernet"
+modrun "$tmp/bsys-sup" "$tmp/blib-mod" "$tmp/boardbin"
+ok "suppliers: a supplier's module exits 0" test "$RC" -eq 0
+ok "suppliers: a supplier's module is the one module" has "$OUT" "restore: 1 driver module(s) for eth9 carried"
+ok "suppliers: a supplier's module is printed" has "$OUT" "restore: module clk-imx95-blk-ctl $(sha "$tmp/blib-mod/orig/clk-imx95-blk-ctl.ko")"
+ok "suppliers: a supplier's module is carried byte for byte" cmp -s "$FAKE_TMP/unpacked/$mods/01-clk-imx95-blk-ctl.ko" "$tmp/blib-mod/orig/clk-imx95-blk-ctl.ko"
+# (i) an interface without a phydev link
+mkboard "$tmp/bsys-nophy" builtin:fsl_fec builtin:motorcomm
+rm "$tmp/bsys-nophy/devices/platform/soc/30be0000.ethernet/net/eth9/phydev"
+modrun "$tmp/bsys-nophy" "$tmp/blib-mod" "$tmp/boardbin"
+ok "phydev: an interface without a PHY stops restore" test "$RC" -ne 0
+ok "phydev: an interface without a PHY is named" has "$OUT" "board modules: eth9 has no phydev link on the running system"
+ok "phydev: an interface without a PHY stops before kexec -l" lacks "$(<"$FAKE_SSH_LOG")" "kexec -l"
 
 # verify-only against devices that differ
 reset_devs
@@ -809,6 +1192,7 @@ reset_devs
 : >"$FAKE_SSH_LOG"
 run_restore board "$tmp/bk" --no-kexec --ip 127.0.0.1/8
 ok "--no-kexec restores without kexec" test "$RC" -eq 0
+ok "--no-kexec says the retry has only what is left of rescue.deadline" has "$OUT" "this retry has only what is left of it"
 ok "--no-kexec deletes the session key at the end" test ! -e "$skey"
 ok "--no-kexec ran no kexec" lacks "$(<"$FAKE_SSH_LOG")" kexec
 ok "--no-kexec result verifies" test "$(sha "$dev/mmcblk0")" = "$(sha "$dump0")"
@@ -1033,8 +1417,10 @@ rehearsal_listener_needs_token() {
 	ok "rehearsal: the refused commands wrote nothing" test "$(devsums "$rehearse/dev")" = "$before"
 	ok "rehearsal: the refused boot write left force_ro at 1" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")" = 1
 	before=$(devsums "$dev")
+	rm -f "$tmp/ram/rescue.written"
 	out=$(rqp "$rport" "write mmcblk0boot0 $sizeb $(sha "$dumpb0") rehearsal" "$dumpb0")
 	ok "rehearsal: a rehearsal write with the token is OK" test "$out" = OK
+	ok "rehearsal: a rehearsal write leaves no written marker (its idle limit stays)" test ! -e "$tmp/ram/rescue.written"
 	ok "rehearsal: it went to the RAM device" test "$(shabytes "$rehearse/dev/mmcblk0boot0" "$sizeb")" = "$(sha "$dumpb0")"
 	ok "rehearsal: the RAM device's force_ro is 1 again" test "$(<"$rehearse/sys/block/mmcblk0boot0/force_ro")" = 1
 	out=$(rqp "$rport" "hash mmcblk0boot0 $sizeb rehearsal")
@@ -1221,7 +1607,7 @@ rehearsal_end_to_end() {
 	: >"$FAKE_SSH_LOG"
 	RESCUE_PORT=$rport run_restore board "$tmp/rbk" --rehearse --cpio "$tmp/rescue.cpio.gz"
 	ok "rehearsal: restore.sh --rehearse exits 0" test "$RC" -eq 0
-	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1 rescue.netwait=600'"
+	ok "rehearsal: the kexec carries rescue.rehearse with the RAM sizes" has "$(<"$FAKE_SSH_LOG")" "rescue.rehearse=3,1 rescue.netwait=600 rescue.deadline=28800 rescue.idle=1800'"
 	ok "rehearsal: the mode was checked" has "$OUT" "rescue system mode: rehearsal"
 	ok "rehearsal: each write reported OK" test "$(echo "$OUT" | while read -r _ _ c _; do [ "$c" = OK ] && echo x; done | wc -l)" -eq 3
 	while read -r d f b s; do
@@ -1447,13 +1833,13 @@ chmod +x "$nw/bin/sleep" "$nw/bin/reboot" "$nw/bin/sync" "$nw/bin/udhcpc" "$nw/b
 nw_run() {
 	local sw=$1 nd=$3 s
 	printf '%s\n' "$2" >"$nw/cmdline"
-	rm -f "$nw/slept" "$nw/reboot.called" "$nw/ip.n" "$nw/ip.log" "$nw/udhcpc.log"
+	rm -f "$nw/slept" "$nw/reboot.called" "$nw/ip.n" "$nw/ip.log" "$nw/udhcpc.log" "$nw/stamp"
 	shift 3
 	if [ "$sw" = 1 ]; then
-		env PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+		env PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" RESCUE_WDOG_STAMP="$nw/stamp" "$@" \
 			sh "$init" --net-wait 2>"$nw/err"
 	else
-		env -u RESCUE_TEST_HOST PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" "$@" \
+		env -u RESCUE_TEST_HOST PATH="$nw/bin:$PATH" NW_DIR="$nw" RESCUE_CMDLINE="$nw/cmdline" RESCUE_NET_DIR="$nd" RESCUE_WDOG_STAMP="$nw/stamp" "$@" \
 			sh "$init" --net-wait 2>"$nw/err"
 	fi
 	NW_RC=$?
@@ -1482,6 +1868,7 @@ ok "netwait: the reboot line says rebooting" has "$NW_ERR" "s, rebooting"
 ok "netwait: the test switch does not reboot" has "$NW_ERR" "reboot (test: not rebooting)"
 ok "netwait: the test switch calls no reboot" test -z "$NW_REBOOT"
 ok "netwait: the waits add up to 30 to 35 s (got $NW_SLEPT)" between "$NW_SLEPT" 30 35
+ok "netwait: the wait touches the watchdog's activity stamp" test -s "$nw/stamp"
 
 # (b) the same without the test switch: reboot -f, once
 nw_run 0 "console=ttyLP0,115200 rescue.netwait=30" "$nw/nonet"
@@ -1536,6 +1923,201 @@ nw_run 0 "rescue.netwait=30 rescue.if=eth0 rescue.ip=192.0.2.10/24" "$nw/net" NW
 ok "netwait: a failed link up without the test switch calls reboot -f once" test "$NW_REBOOT" = "reboot -f"
 ok "netwait: a failed link up: a reboot -f that returns gives status 4" test "$NW_RC" -eq 4
 
+# --- hardware watchdog feeder (row 382, no-strand hardening) -------------------
+# init --wdog-feed with stubs first on PATH and plain files for its inputs.
+# The clock (RESCUE_UPTIME) starts at 1000.5 s and only the sleep stub moves
+# it, by its argument; while the clock is below WD_ACTIVE_UNTIL the stub also
+# writes it to the stamp, as the rescue's activity would. The device is a
+# plain file, so every feed is one byte in it. reboot records its arguments,
+# sync does nothing.
+wd=$tmp/wd
+mkdir -p "$wd/bin" "$wd/sys"
+# shellcheck disable=SC2016 # the stubs' own variables
+{
+	printf '%s\n' '#!/bin/sh' \
+		'read -r u _ <"$WD_DIR/uptime"; u=${u%%.*}; u=$((u + $1))' \
+		'echo "$u.50 7.00" >"$WD_DIR/uptime"' \
+		'[ "$u" -ge "${WD_ACTIVE_UNTIL:-0}" ] || echo "$u" >"$WD_DIR/stamp"' \
+		'[ -z "${WD_WRITTEN_AT:-}" ] || [ "$u" -lt "$WD_WRITTEN_AT" ] || echo "$u" >"$WD_DIR/written"' >"$wd/bin/sleep"
+	printf '#!/bin/sh\necho "reboot $*" >>"$WD_DIR/reboot.called"\n' >"$wd/bin/reboot"
+	printf '#!/bin/sh\nexit 0\n' >"$wd/bin/sync"
+}
+chmod +x "$wd/bin/sleep" "$wd/bin/reboot" "$wd/bin/sync"
+# wd_run <switch 1|0> <cmdline> <timeout|-> [NAME=value...]: sets WD_RC,
+# WD_ERR, WD_FEED (the device's bytes), WD_PETS (their count), WD_RAN (the
+# clock's seconds since the start) and WD_REBOOT (the reboot stub's lines).
+# The stamp starts at wd_stamp0, 1000 as main's touch before the feeder
+# leaves it.
+wd_stamp0=1000
+wd_run() {
+	local sw=$1 to=$3 u a wsh=(sh)
+	printf '%s\n' "$2" >"$wd/cmdline"
+	# WD_SH=<shell words> among the NAME=value words runs init under that shell.
+	for a in "${@:4}"; do case $a in WD_SH=*) read -ra wsh <<<"${a#WD_SH=}" ;; esac; done
+	rm -f "$wd/dev" "$wd/reboot.called" "$wd/sys/timeout" "$wd/written"
+	echo "1000.50 7.00" >"$wd/uptime"
+	printf '%s\n' "$wd_stamp0" >"$wd/stamp"
+	[ "$to" = - ] || echo "$to" >"$wd/sys/timeout"
+	shift 3
+	if [ "$sw" = 1 ]; then
+		env PATH="$wd/bin:$PATH" WD_DIR="$wd" RESCUE_CMDLINE="$wd/cmdline" RESCUE_WDOG_DEV="$wd/dev" \
+			RESCUE_WDOG_SYS="$wd/sys" RESCUE_UPTIME="$wd/uptime" RESCUE_WDOG_STAMP="$wd/stamp" RESCUE_WDOG_WRITTEN="$wd/written" "$@" \
+			"${wsh[@]}" "$init" --wdog-feed 2>"$wd/err"
+	else
+		env -u RESCUE_TEST_HOST PATH="$wd/bin:$PATH" WD_DIR="$wd" RESCUE_CMDLINE="$wd/cmdline" RESCUE_WDOG_DEV="$wd/dev" \
+			RESCUE_WDOG_SYS="$wd/sys" RESCUE_UPTIME="$wd/uptime" RESCUE_WDOG_STAMP="$wd/stamp" RESCUE_WDOG_WRITTEN="$wd/written" "$@" \
+			"${wsh[@]}" "$init" --wdog-feed 2>"$wd/err"
+	fi
+	WD_RC=$?
+	WD_ERR=$(<"$wd/err")
+	WD_FEED=""
+	[ ! -f "$wd/dev" ] || WD_FEED=$(<"$wd/dev")
+	WD_PETS=${#WD_FEED}
+	read -r u _ <"$wd/uptime"
+	u=${u%%.*}
+	WD_RAN=$((u - 1000))
+	WD_REBOOT=""
+	[ ! -f "$wd/reboot.called" ] || WD_REBOOT=$(<"$wd/reboot.called")
+}
+# wd_clean: the feed holds bytes, none of them "V" (the magic close), all of
+# them the one feed byte.
+wd_clean() { [ -n "$WD_FEED" ] && lacks "$WD_FEED" V && [ -z "${WD_FEED//./}" ]; }
+
+# (a) the hard deadline: activity all along, feeding stops at 600 s
+wd_run 1 "console=ttyLP0,115200 rescue.deadline=600 rescue.idle=21600" 60 WD_ACTIVE_UNTIL=999999
+ok "wdog: the deadline ends with the test switch's reboot status 3 (got $WD_RC)" test "$WD_RC" -eq 3
+ok "wdog: the timeout's quarter is the feed interval" has "$WD_ERR" "timeout 60 s, feeding every 15 s"
+ok "wdog: the deadline is read from the command line" has "$WD_ERR" "watchdog: rescue.deadline 600 s"
+ok "wdog: the deadline is logged" has "$WD_ERR" "rescue.deadline 600 s passed"
+ok "wdog: feeding stopped is logged" has "$WD_ERR" "feeding stopped, the watchdog resets the board"
+ok "wdog: the test switch does not reboot" has "$WD_ERR" "reboot (test: not rebooting)"
+ok "wdog: 40 feeds every 15 s up to the deadline (got $WD_PETS)" test "$WD_PETS" -eq 40
+ok "wdog: feeding stopped at 600 s (got $WD_RAN)" test "$WD_RAN" -eq 600
+ok "wdog: no V (magic close) is ever written" wd_clean
+
+# (b) no activity after the start: feeding stops at rescue.idle
+wd_run 1 "rescue.deadline=86400 rescue.idle=300" 60
+ok "wdog: a stale stamp ends with status 3 (got $WD_RC)" test "$WD_RC" -eq 3
+ok "wdog: the idle limit is logged" has "$WD_ERR" "no activity for rescue.idle 300 s"
+ok "wdog: 20 feeds up to the idle limit (got $WD_PETS)" test "$WD_PETS" -eq 20
+ok "wdog: a stale stamp: no V is written" wd_clean
+
+# (b2) review P1: once a chunk is written to the eMMC (the written marker,
+# here from 1100 s on) the idle limit no longer applies: activity stops at
+# 1200, and feeding goes on to rescue.deadline 3000 instead of stopping at
+# 1500, so a dropped client can reconnect to a half-written board.
+wd_run 1 "rescue.deadline=3000 rescue.idle=300" 60 WD_ACTIVE_UNTIL=1200 WD_WRITTEN_AT=1100
+ok "wdog: written: the deadline ends with status 3 (got $WD_RC)" test "$WD_RC" -eq 3
+ok "wdog: written: the idle limit stops applying, logged" has "$WD_ERR" "the eMMC is being written: rescue.idle no longer applies"
+ok "wdog: written: no idle stop" lacks "$WD_ERR" "no activity for rescue.idle"
+ok "wdog: written: feeding stops at rescue.deadline 3000 s (got $WD_RAN)" test "$WD_RAN" -eq 3000
+ok "wdog: written: the deadline is logged" has "$WD_ERR" "rescue.deadline 3000 s passed"
+ok "wdog: written: no V is written" wd_clean
+# The same run without the marker stops at the idle limit, 300 s after the
+# last activity.
+wd_run 1 "rescue.deadline=3000 rescue.idle=300" 60 WD_ACTIVE_UNTIL=1200
+ok "wdog: not written: feeding stops at the idle limit (got $WD_RAN)" test "$WD_RAN" -eq 495
+
+# (c) activity until 2000 s on the clock, then none: the idle limit counts
+# from the last touch (1990), so feeding stops at 2290
+wd_run 1 "rescue.deadline=86400 rescue.idle=300" 60 WD_ACTIVE_UNTIL=2000
+ok "wdog: activity then none ends with status 3" test "$WD_RC" -eq 3
+ok "wdog: activity keeps feeding, the idle limit counts from the last touch (got $WD_RAN)" test "$WD_RAN" -eq 1290
+ok "wdog: activity then none: 86 feeds (got $WD_PETS)" test "$WD_PETS" -eq 86
+ok "wdog: activity then none: the idle limit is logged" has "$WD_ERR" "no activity for rescue.idle 300 s"
+
+# (d) a stamp that is not a number, or lies ahead of the clock, is no activity
+for s in abc 999999 -5 ""; do
+	wd_stamp0=$s
+	wd_run 1 "rescue.deadline=86400 rescue.idle=300" 600
+	ok "wdog: stamp '$s' is no activity: feeding stops at 300 s (got $WD_RAN)" test "$WD_RAN" -eq 300
+done
+wd_stamp0=1000
+
+# (e) out-of-range and malformed values use the defaults, never "feed forever"
+for v in rescue.deadline=abc rescue.deadline=60 rescue.deadline=99999999 rescue.deadline=0600 rescue.deadline= rescue.deadline ""; do
+	wd_run 1 "$v rescue.idle=300" 60
+	ok "wdog: '$v' uses the default 28800 s" has "$WD_ERR" "rescue.deadline 28800 s (default)"
+	ok "wdog: '$v': the idle limit still stops feeding at 300 s (got $WD_RAN)" test "$WD_RAN" -eq 300
+done
+for v in rescue.idle=abc rescue.idle=100 rescue.idle=99999 rescue.idle=0300 rescue.idle= rescue.idle ""; do
+	wd_run 1 "rescue.deadline=600 $v" 60
+	ok "wdog: '$v' uses the default 1800 s" has "$WD_ERR" "rescue.idle 1800 s (default)"
+	ok "wdog: '$v': the deadline still stops feeding at 600 s (got $WD_RAN)" test "$WD_RAN" -eq 600
+done
+wd_run 1 "rescue.idle=99999" 60
+ok "wdog: an out-of-range idle limit stops feeding at the default 1800 s (got $WD_RAN)" test "$WD_RAN" -eq 1800
+wd_run 1 "rescue.deadline=86400 rescue.idle=21600" 600
+ok "wdog: rescue.deadline 86400 is in range" has "$WD_ERR" "watchdog: rescue.deadline 86400 s"
+ok "wdog: rescue.idle 21600 is in range (got $WD_RAN)" test "$WD_RAN" -eq 21600
+
+# (f) the feed interval: a quarter of the timeout, at least 1 s, 1 s unread
+wd_run 1 "rescue.deadline=600 rescue.idle=300" 8
+ok "wdog: timeout 8 feeds every 2 s" has "$WD_ERR" "timeout 8 s, feeding every 2 s"
+ok "wdog: timeout 8: 150 feeds (got $WD_PETS)" test "$WD_PETS" -eq 150
+wd_run 1 "rescue.deadline=600 rescue.idle=300" 2
+ok "wdog: timeout 2 feeds every 1 s" has "$WD_ERR" "timeout 2 s, feeding every 1 s"
+for t in - abc 0; do
+	wd_run 1 "rescue.deadline=600 rescue.idle=300" "$t"
+	ok "wdog: timeout '$t' feeds every 1 s" has "$WD_ERR" "timeout unreadable: feeding every 1 s"
+	ok "wdog: timeout '$t': 300 feeds (got $WD_PETS)" test "$WD_PETS" -eq 300
+done
+
+# (g) without the test switch: reboot -f once (the soft path)
+wd_run 0 "rescue.deadline=600 rescue.idle=300" 60
+ok "wdog: without the test switch reboot -f is called once" test "$WD_REBOOT" = "reboot -f"
+ok "wdog: a reboot -f that returns gives status 4" test "$WD_RC" -eq 4
+ok "wdog: without the test switch: no V is written" wd_clean
+
+# (h) nothing to arm: the feeder says so and ends, the rescue runs on
+wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog"
+ok "wdog: a device that cannot be opened gives status 1" test "$WD_RC" -eq 1
+ok "wdog: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
+ok "wdog: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
+# The board runs init under busybox ash: the same failed open there, when the
+# host has busybox (the CI devcontainer does).
+if command -v busybox >/dev/null 2>&1 && busybox sh -c : 2>/dev/null; then
+	wd_run 1 "rescue.idle=300" 60 RESCUE_WDOG_DEV="$wd/none/watchdog" WD_SH="busybox sh"
+	ok "wdog: busybox ash: a device that cannot be opened gives status 1 (got $WD_RC)" test "$WD_RC" -eq 1
+	ok "wdog: busybox ash: a device that cannot be opened is logged" has "$WD_ERR" "cannot open $wd/none/watchdog: NOT ARMED"
+	ok "wdog: busybox ash: a device that cannot be opened calls no reboot" lacks "$WD_ERR" "reboot"
+else
+	echo "skip wdog: busybox ash: no busybox on this host"
+fi
+wd_run 1 "rescue.idle=300" 60 RESCUE_UPTIME="$wd/none/uptime"
+ok "wdog: a clock that cannot be read gives status 1" test "$WD_RC" -eq 1
+ok "wdog: a clock that cannot be read is logged" has "$WD_ERR" "cannot read the clock"
+ok "wdog: a clock that cannot be read opens no device" test ! -e "$wd/dev"
+
+# (i) main starts the feeder before the modules and the network wait, the
+# real boot resets its seams, and busybox's watchdog applet (which writes "V"
+# when stopped) is not in the initramfs
+init_text=$(<"$init")
+main_text=${init_text#*$'\nmain() {\n'}
+ok "wdog: main starts the feeder" has "$main_text" "sh \"\$0\" --wdog-feed"
+ok "wdog: main starts the feeder before load_modules" has "${main_text%%$'\tload_modules'*}" '--wdog-feed'
+ok "wdog: main starts the feeder before the network wait" has "${main_text%%until net_wait*}" '--wdog-feed'
+boot_text=${init_text#*$'\nboot_env() {\n'}
+boot_text=${boot_text%%$'\n}'*}
+for s in RESCUE_WDOG_DEV=/dev/watchdog RESCUE_WDOG_SYS=/sys/class/watchdog/watchdog0 RESCUE_UPTIME=/proc/uptime RESCUE_WDOG_STAMP=/tmp/rescue.active RESCUE_WDOG_WRITTEN=/tmp/rescue.written; do
+	ok "wdog: boot_env resets $s" has "$boot_text" "$s"
+done
+# The applet list of build-initramfs.sh (applets = ("..." "...").split()),
+# word by word: none of them is watchdog, however it is spelled in the list.
+bi_text=$(<"$root/scripts/board-rescue/build-initramfs.sh")
+bi_applets=${bi_text#*$'\napplets = ('}
+bi_applets=${bi_applets%%').split()'*}
+bi_applets=${bi_applets//[\"\'(),]/ }
+no_watchdog_applet() {
+	local w
+	for w in $bi_applets; do
+		case $w in *watchdog*) return 1 ;; esac
+	done
+}
+ok "wdog: the initramfs applet list was found" has " $bi_applets " " insmod "
+ok "wdog: the initramfs has no busybox watchdog applet" no_watchdog_applet
+ok "wdog: build-initramfs.sh never names a watchdog applet link" lacks "$bi_text" "bin/watchdog"
+
 # --- load_modules (row 382, board finding F5) ----------------------------------
 # init --load-modules with a stub insmod that records its argument and fails
 # for the second module.
@@ -1557,6 +2139,87 @@ rm -f "$lm/log"
 out=$(PATH="$lm/bin:$PATH" LM_LOG="$lm/log" RESCUE_MOD_DIR="$lm/none" sh "$init" --load-modules 2>&1)
 ok "load_modules: no order file, no insmod call" test ! -e "$lm/log"
 ok "load_modules: no order file is logged" has "$out" "no driver modules to load"
+
+# --- the keep-alive dies with its handler ----------------------------------
+# A hash keeps the stamp fresh with a background loop (wdog_keepalive_start)
+# while it reads. The loop must die with its handler, or a handler killed
+# mid-hash would keep the board's watchdog fed until rescue.deadline. A
+# listener runs the real handler with a 1 s keep-alive and a 4 s connection
+# life; a head stub stalls the hash of mmcblk0 for 30 s, so the connection
+# watchdog kills the handler (by its PID, with its tree) mid-hash. A sleep
+# stub records the loop's PID (the parent of every 1 s sleep).
+# ka_up: the clock's whole seconds.
+ka_up() {
+	local u
+	read -r u _ </proc/uptime
+	echo "${u%%.*}"
+}
+# ka_alive <pid>: <pid> runs (a zombie is dead).
+ka_alive() {
+	local st
+	[ -n "$1" ] && [ -r "/proc/$1/stat" ] || return 1
+	read -r _ _ st _ <"/proc/$1/stat" 2>/dev/null || return 1
+	[ "$st" != Z ]
+}
+# ka_run <init>: one stalled hash through a listener of <init>. Sets KA_U0
+# (the clock before the request), KA_S1 (the stamp right after the drop),
+# KA_S2 (the stamp 3 s later), KA_LOOP (the loop's PID), KA_LOOP_ALIVE (yes
+# or no, right after the drop) and KA_HEAD (the stalled head's PID).
+ka_run() {
+	local pid p kb=$tmp/kabin rs rh
+	rs=$(command -v sleep) rh=$(command -v head)
+	rm -rf "$kb" "$tmp/ka.ram" "$tmp/ka.active" "$tmp/ka.loop" "$tmp/ka.head" "$tmp/kaport" "$tmp/kaport.rc"
+	mkdir -p "$kb" "$tmp/ka.ram"
+	# shellcheck disable=SC2016 # the stubs' own variables
+	printf '#!/bin/sh\n[ "$1" != 1 ] || echo "$PPID" >>"%s"\nexec "%s" "$@"\n' "$tmp/ka.loop" "$rs" >"$kb/sleep"
+	# shellcheck disable=SC2016 # the stubs' own variables
+	printf '#!/bin/sh\ncase $3 in */mmcblk0) echo "$$" >"%s"; exec "%s" 30 </dev/null ;; esac\nexec "%s" "$@"\n' "$tmp/ka.head" "$rs" "$rh" >"$kb/head"
+	chmod +x "$kb/sleep" "$kb/head"
+	PATH="$kb:$PATH" RESCUE_WDOG_KEEPALIVE_SECS=1 RESCUE_AUTH_SECS=2 RESCUE_LIFE_SECS=4 \
+		RESCUE_DEV_DIR=$dev RESCUE_SYS_DIR=$sys RESCUE_KEY_FILE=$bkey RESCUE_TMP_DIR=$tmp/ka.ram \
+		RESCUE_UPTIME=/proc/uptime RESCUE_WDOG_STAMP=$tmp/ka.active \
+		python3 -I "$tmp/listener.py" "$1" "$tmp/kaport" 2>"$tmp/ka.err" &
+	pid=$!
+	KA_U0="" KA_S1="" KA_S2="" KA_LOOP="" KA_LOOP_ALIVE="" KA_HEAD=""
+	if p=$(wait_portfile "$tmp/kaport"); then
+		KA_U0=$(ka_up)
+		rqp "$p" "hash mmcblk0 100000" >/dev/null 2>&1
+		read -r KA_LOOP <"$tmp/ka.loop" 2>/dev/null
+		read -r KA_HEAD <"$tmp/ka.head" 2>/dev/null
+		KA_S1=$(cat "$tmp/ka.active" 2>/dev/null)
+		if ka_alive "$KA_LOOP"; then KA_LOOP_ALIVE=yes; else KA_LOOP_ALIVE=no; fi
+		sleep 3
+		KA_S2=$(cat "$tmp/ka.active" 2>/dev/null)
+	fi
+	# A loop or head left behind (the negative case) is stopped by its PID.
+	if ka_alive "$KA_LOOP"; then kill "$KA_LOOP" 2>/dev/null; fi
+	if ka_alive "$KA_HEAD"; then kill "$KA_HEAD" 2>/dev/null; fi
+	kill "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+	return 0
+}
+keepalive_dies_with_handler() {
+	local src needle
+	ka_run "$init"
+	ok "keep-alive: the listener ran the hash" test -n "$KA_U0"
+	ok "keep-alive: the hash was dropped by the connection watchdog" has "$(<"$tmp/ka.err")" "command still running after 4 s: dropping the connection"
+	ok "keep-alive: the loop ran (its PID was recorded)" test -n "$KA_LOOP"
+	ok "keep-alive: the loop refreshed the stamp while the hash ran" test "${KA_S1:-0}" -ge $((KA_U0 + 2))
+	ok "keep-alive: the loop is gone once the handler is killed" test "$KA_LOOP_ALIVE" = no
+	ok "keep-alive: the stamp goes stale after the kill" test "$KA_S2" = "$KA_S1"
+	# Negative: a watchdog that kills only the handler, not its tree, leaves
+	# the loop running, and the same checks fail.
+	src=$(<"$init")
+	# shellcheck disable=SC2016 # init's text
+	needle='for p in $(tree "$2"); do'
+	# shellcheck disable=SC2016 # init's text
+	printf '%s\n' "${src/"$needle"/'for p in "$2"; do'}" >"$tmp/init-no-tree"
+	ok "negative: the copy without the tree kill differs from init" test "$(<"$tmp/init-no-tree")" != "$src"
+	ka_run "$tmp/init-no-tree"
+	ok "negative: without the tree kill the loop outlives its handler" test "$KA_LOOP_ALIVE" = yes
+	ok "negative: without the tree kill the stamp keeps moving" test "${KA_S2:-0}" -gt "${KA_S1:-0}"
+}
+keepalive_dies_with_handler
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "board_rescue_test: $FAILS failed"

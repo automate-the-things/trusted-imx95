@@ -1,0 +1,34 @@
+# public-surface/surfaces.lock: the public surfaces of this repository, each
+# with its version, and the vendor formats it pins and does not version.
+# Read by scripts/public-surface-check.py (make public-surface-check).
+# Documented in docs/public-surface-stability/README.md.
+#
+# Format: one key=value per line; blank lines and # lines are ignored. The
+# check parses this file, it never sources it; each key appears once.
+#
+# A commit that changes a surface changes this list in the same commit.
+
+# Device side of hsm-device-protocol: the go-xkms release the xkmsd recipe
+# pins (platform-image/recipes-security/xkmsd/xkmsd_git.bb: the tag in
+# SRC_URI, SRCREV).
+hdp_device_side_release=v0.64.2-alpha
+hdp_device_side_commit=9f040cea0e06a2afd3233d0e669885249f49c4c2
+
+# Endorsement evidence bundle (PROPOSED): FORMAT and VERSION of
+# scripts/device-lifecycle-capture-check.py, which the check reads as text.
+evidence_bundle_format=trusted-imx95/endorse-evidence
+evidence_bundle_version=1
+
+# Provisioning record (PROPOSED): version 1 names the Fields table of
+# docs/oem-key-provisioning/record-format.md. The record carries no version
+# in band.
+station_record_version=1
+
+# Update interface of the platform image: none exists yet.
+update_interface_version=none
+
+# Vendor formats: pinned, never versioned here. Each value is a space-separated
+# list of <file>:<key>; the file holds the key with a value (key=value in a
+# lock file, key==value in a requirements file).
+vendor_pin_boot_container=scripts/ahab/requirements.txt:spsdk boot-container/inputs.lock:ele_version boot-container/inputs.lock:uboot_commit boot-container/inputs.lock:meta_imx_commit
+vendor_pin_enclave_messages=secure-key-handling/ele-lib.lock:ELE_COMMIT secure-key-handling/ele-lib.lock:ELE_ARCHIVE_SHA256 boot-container/inputs.lock:ele_version

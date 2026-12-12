@@ -23,10 +23,14 @@
 #       a TEST fixture (test/boot_image_sign_test.sh): the policy file of a V1,
 #       O1, O2 image, values read from it. Never the policy of a release.
 #
-# The build generates two sets of four ECDSA P-384 test SRKs in a mktemp -d
-# directory outside the clone, a vendor set for V1 (the NXP container stand-in)
-# and an OEM set for O1 and O2, refuses to sign when a key of either table or its
-# hash is on scripts/ahab/srk-denylist.txt (no override) or the two tables are
+# The build generates two sets of four ECDSA test SRKs in a mktemp -d
+# directory outside the clone, on the curve AHAB_TEST_CURVE names (secp256r1 or
+# secp384r1, default secp384r1; any other value is refused before a key is
+# made); every image entry's hash_type in the work copy of boot-image.yaml is
+# the key set's hash, as scripts/ahab/key-set.py reads it from the eight public
+# SRKs (sha256 for P-256, sha384 for P-384). The sets are a vendor set for V1
+# (the NXP container stand-in) and an OEM set for O1 and O2. The build refuses
+# to sign when a key of either table or its hash is on scripts/ahab/srk-denylist.txt (no override) or the two tables are
 # the same, signs V1, O1, O2 (boot-image.yaml), runs nxpimage ahab verify on the
 # image and checks that V1 authenticates as NXP's and O1 and O2 as OEM, that the
 # payloads nxpimage ahab parse extracts are the inputs byte for byte, runs
@@ -52,6 +56,11 @@ die() {
 	echo "boot-image: $*" >&2
 	exit 1
 }
+
+# The test PKI's curve: AHAB_TEST_CURVE, default secp384r1.
+curve=${AHAB_TEST_CURVE:-secp384r1}
+[[ "$curve" =~ ^secp(256|384)r1$ ]] ||
+	die "AHAB_TEST_CURVE=$curve: the test PKI's curve is secp256r1 or secp384r1; no key made"
 
 venv=$("$here/spsdk-venv.sh")
 nxpimage=$venv/bin/nxpimage
@@ -239,10 +248,40 @@ done
 for key in srk0 srk1 srk2 srk3 vnd0 vnd1 vnd2 vnd3; do
 	# Writes $key.pem (the private key) and $key.pub, both in $work only: srk*
 	# is the OEM set (O1, O2), vnd* the vendor set V1 is signed with.
-	"$nxpcrypto" key generate -k secp384r1 -o "$work/$key.pem" >/dev/null 2>"$work/keygen.log" ||
+	"$nxpcrypto" key generate -k "$curve" -o "$work/$key.pem" >/dev/null 2>"$work/keygen.log" ||
 		{ cat "$work/keygen.log" >&2; die "nxpcrypto key generate failed for $key"; }
 	[ -s "$work/$key.pub" ] || die "nxpcrypto wrote no $key.pub"
 done
+# The hash follows the key set: scripts/ahab/key-set.py on the eight public SRKs
+# (one curve for both sets), its stdout read as name=value lines, never
+# evaluated. Every image entry's hash_type in the work copy is set to it.
+keyset=$("$py" -I "$here/key-set.py" "$work"/srk[0-3].pub "$work"/vnd[0-3].pub) ||
+	die "key-set.py refused the test SRK sets: nothing signed"
+srk_type=''
+set_curve=''
+hash_type=''
+while IFS='=' read -r name value; do
+	case "$name" in
+	srk_type) srk_type=$value ;;
+	curve) set_curve=$value ;;
+	hash_type) hash_type=$value ;;
+	prehash) ;;
+	*) die "key-set.py printed an unknown line ($name): nothing signed" ;;
+	esac
+done <<<"$keyset"
+[ "$srk_type" = ecdsa ] && [ "$set_curve" = "$curve" ] && [[ "$hash_type" =~ ^sha(256|384)$ ]] ||
+	die "key-set.py gave '$srk_type $set_curve $hash_type' for a $curve test PKI: nothing signed"
+hashed=0
+while IFS= read -r l; do
+	if [[ "$l" =~ ^([[:space:]]+)hash_type: ]]; then
+		printf '%shash_type: %s\n' "${BASH_REMATCH[1]}" "$hash_type"
+		hashed=$((hashed + 1))
+	else
+		printf '%s\n' "$l"
+	fi
+done <"$work/boot-image.yaml" >"$work/boot-image.yaml.hashed"
+[ "$hashed" -ge 1 ] || die "boot-image.yaml has no hash_type line"
+mv "$work/boot-image.yaml.hashed" "$work/boot-image.yaml"
 # Before anything is signed: no key of either SRK table and neither table hash may
 # be a public test SRK (scripts/ahab/srk-denylist.txt, the keys
 # okp-fixed-keys.py derives from a public label). There is no override. Each hash
