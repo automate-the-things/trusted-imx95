@@ -399,8 +399,12 @@ def check_tree(root, rep, bsp, inputs, manifest):
 
 
 def check_ftpm(root, rep, ftpm, mstpm):
-    """The rule test/platform_image_ftpm_test.sh applies: the optee-ftpm
-    recipe carries the line SRCREV_<name> = "<bsp.lock commit>"."""
+    """The rule test/platform_image_ftpm_test.sh applies, on the value BitBake
+    builds: the optee-ftpm recipe's effective SRCREV_<name> (its last plain
+    assignment, through the files it requires) is the bsp.lock commit, and
+    nothing else in the layer sets it. A construct that could change the value
+    and that this check does not resolve (an override, +=, an unread include,
+    code naming the variable) is a FAIL, never a PASS."""
     found = []
     for dirpath, dirnames, filenames in os.walk(os.path.join(root, LAYER)):
         dirnames.sort()
@@ -409,14 +413,56 @@ def check_ftpm(root, rep, ftpm, mstpm):
         rep.line("FAIL", "ftpm-srcrev", f"want one optee-ftpm_*.bb under {LAYER}/, found {len(found)}")
         return
     rel = os.path.relpath(found[0], root)
-    with open(found[0], encoding="utf-8") as f:
-        lines = f.read().splitlines()
+    try:
+        recipe = Recipe(os.path.join(root, LAYER), found[0])
+    except ParseError as e:
+        for check in ("ftpm-srcrev", "mstpm-srcrev"):
+            rep.line("FAIL", check, f"{rel}: {e}; cannot resolve its revisions")
+        return
+    own = {os.path.join(LAYER, f) for f in recipe.files}
+    others = ftpm_setters(root, own)
     for check, var, lockkey, want in (("ftpm-srcrev", "SRCREV_ftpm", "FTPM_COMMIT", ftpm), ("mstpm-srcrev", "SRCREV_mstpm", "MSTPM_COMMIT", mstpm)):
-        rule = re.compile("^" + var + r' = "' + re.escape(want) + '"')
-        if any(rule.match(ln) for ln in lines):
-            rep.line("PASS", check, f"{var} in {rel} = {lockkey} ({BSP_LOCK}) = {want}")
+        try:
+            got, where = recipe.resolve(var)
+        except ParseError as e:
+            rep.line("FAIL", check, f"{rel}: {e}; cannot show {var} is {lockkey} ({BSP_LOCK})")
+            continue
+        bad = [w for w, name in others if name == var or name is None]
+        if got is None:
+            rep.line("FAIL", check, f"{rel} sets no {var} ({lockkey} of {BSP_LOCK} is {want})")
+        elif got != want:
+            rep.line("FAIL", check, f"{var} in {rel} is {got} ({where}), {lockkey} ({BSP_LOCK}) is {want}")
+        elif bad:
+            rep.line("FAIL", check, f"{var} in {rel} = {want} ({where}), but {', '.join(bad)} may set it for optee-ftpm")
         else:
-            rep.line("FAIL", check, f"{rel} has no line {var} = \"{want}\" ({lockkey} of {BSP_LOCK})")
+            rep.line("PASS", check, f"{var} in {rel} = {lockkey} ({BSP_LOCK}) = {want} ({where}, the effective value)")
+
+
+def ftpm_setters(root, own):
+    """(file:line, variable) of every assignment under the layer, outside the
+    optee-ftpm recipe and the files it requires, that may set its SRCREV_ftpm
+    or SRCREV_mstpm: an optee-ftpm bbappend's SRCREV* (variable None: any of
+    them), or a SRCREV_ftpm / SRCREV_mstpm assignment in any other file."""
+    hits = []
+    layer = os.path.join(root, LAYER)
+    for dirpath, dirnames, filenames in os.walk(layer):
+        dirnames.sort()
+        for f in sorted(filenames):
+            path = os.path.join(dirpath, f)
+            rel = os.path.relpath(path, root)
+            if rel in own or not re.search(r"\.(bb|bbappend|inc|conf|bbclass)$", f):
+                continue
+            append = f.endswith(".bbappend") and f.split("_")[0].split(".")[0] == "optee-ftpm"
+            for n, text in logical_lines(path):
+                m = ASSIGN.match(text.strip())
+                if not m:
+                    continue
+                base = re.sub(r"_pn-.*$", "", m.group("name").split(":")[0])
+                if base in ("SRCREV_ftpm", "SRCREV_mstpm"):
+                    hits.append((f"{rel}:{n}", base))
+                elif append and (base == "SRCREV" or base.startswith("SRCREV_")):
+                    hits.append((f"{rel}:{n}", None))
+    return hits
 
 
 def family_of(name):

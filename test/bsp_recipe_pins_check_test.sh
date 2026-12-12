@@ -183,6 +183,34 @@ chk "a bbappend setting SRCREV:pn-optee-os fails" 1 "FAIL layer-overrides:" "set
 run python3 "$script" --root "$W/repo" --tree-only
 check "the same bbappend fails --tree-only" 1 "FAIL layer-overrides:"
 
+# --- the fTPM revisions are the effective values, not any matching line.
+FTPM_BB=repo/platform-image/recipes-security/optee/optee-ftpm_4.10.0.bb
+for var in SRCREV_ftpm SRCREV_mstpm; do
+	what=${var#SRCREV_}
+	fresh
+	add "$FTPM_BB" "$var = \"$other\""
+	run python3 "$script" --root "$W/repo" --tree-only
+	check "a later $var to another commit in the recipe fails" 1 "FAIL $what-srcrev: $var in" "is $other"
+	fresh
+	add "$FTPM_BB" "$var:append = \"x\""
+	run python3 "$script" --root "$W/repo" --tree-only
+	check "an override on $var in the recipe fails" 1 "FAIL $what-srcrev:" "(an override) is not resolved"
+	fresh
+	add repo/platform-image/recipes-security/optee/optee-ftpm_%.bbappend "$var = \"$other\""
+	run python3 "$script" --root "$W/repo" --tree-only
+	check "an optee-ftpm bbappend setting $var fails" 1 "FAIL $what-srcrev:" "optee-ftpm_%.bbappend:1 may set it"
+	fresh
+	add repo/platform-image/conf/distro/trusted-imx95.conf "${var}:pn-optee-ftpm = \"$other\""
+	run python3 "$script" --root "$W/repo" --tree-only
+	check "a conf line setting $var for optee-ftpm fails" 1 "FAIL $what-srcrev:" "trusted-imx95.conf:"
+done
+fresh
+add "$FTPM_BB" 'require optee-ftpm-pins.inc'
+add repo/platform-image/recipes-security/optee/optee-ftpm-pins.inc "SRCREV_ftpm = \"$other\""
+run python3 "$script" --root "$W/repo" --tree-only
+check "a required file setting SRCREV_ftpm later is the effective value and fails" 1 \
+	"FAIL ftpm-srcrev: SRCREV_ftpm in" "optee-ftpm-pins.inc:1" "PASS mstpm-srcrev:"
+
 fresh
 add repo/platform-image/conf/distro/trusted-imx95.conf 'PREFERRED_VERSION_u-boot-imx = "2025.04%"'
 chk "a PREFERRED_VERSION_u-boot-imx conf line fails" 1 "FAIL layer-overrides:" \
