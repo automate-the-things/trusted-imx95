@@ -16,6 +16,12 @@
 #   BI_SRK_PUBKEYS  the four OEM SRK public keys, in SRK table order,
 #                   separated by spaces. A file holding a private key, or
 #                   one that cannot be read, is refused. The signer signs with SRK 0 (used_srk_id 0).
+#                   scripts/ahab/key-set.py reads the set before anything is
+#                   signed: a set it refuses (mixed curves or types, a key
+#                   that is not ECDSA P-256, P-384 or P-521) signs nothing.
+#                   Its hash_type goes into every image entry of O1 and O2,
+#                   and a prehash=<hash> field of BI_SIGNER other than the
+#                   set's is refused (a BI_SIGNER without one is left as is).
 #   BI_POLICY       the reviewed policy file scripts/ahab/accept.sh reads.
 #                   There is no default; unset or missing: refused.
 #   BI_OUT          where boot-image.bin, srk-table-hash.txt, inputs.txt,
@@ -218,6 +224,34 @@ for k in "${pubkeys[@]}"; do
 	keycheck public "$k" || die "BI_SRK_PUBKEYS: only public keys are given to the build"
 done
 
+# --- the SRK type and hash come from the key set (key-set.py), before anything
+# is signed. Its stdout is read as name=value lines, never evaluated ---
+keyset=$("$py" -I "$here/key-set.py" "${pubkeys[@]}") ||
+	die "BI_SRK_PUBKEYS: key-set.py refused the SRK set: nothing signed"
+srk_type= srk_curve= hash_type= set_prehash=
+while IFS='=' read -r name value; do
+	case "$name" in
+	srk_type) srk_type=$value ;;
+	curve) srk_curve=$value ;;
+	hash_type) hash_type=$value ;;
+	prehash) set_prehash=$value ;;
+	*) die "key-set.py printed an unknown line ($name): nothing signed" ;;
+	esac
+done <<<"$keyset"
+[ "$srk_type" = ecdsa ] && [[ "$srk_curve" =~ ^secp(256|384|521)r1$ ]] &&
+	[[ "$hash_type" =~ ^sha(256|384|512)$ ]] && [ "$set_prehash" = "$hash_type" ] ||
+	die "key-set.py gave no SRK type, curve and hash: nothing signed"
+IFS=';' read -r -a signer_fields <<<"$BI_SIGNER"
+for f in "${signer_fields[@]:1}"; do
+	case "$f" in
+	prehash=*)
+		[ "${f#prehash=}" = "$set_prehash" ] ||
+			die "BI_SIGNER prehash=${f#prehash=} is not the SRK set's prehash=$set_prehash ($srk_curve): nothing signed"
+		;;
+	esac
+done
+echo "key set: srk_type=$srk_type curve=$srk_curve hash_type=$hash_type"
+
 umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"; bi_out_cleanup' EXIT
@@ -250,12 +284,12 @@ echo "inputs: real (boot-image-inputs.sh --require-real)"
 # --- the configuration: boot-image.yaml with V1 taken whole, O1 and O2 signed
 # through BI_SIGNER over the four public SRKs ---
 for i in 0 1 2 3; do cp "${pubkeys[$i]}" "$work/srk$i.pub"; done
-"$py" -I - "$CONFIG" "$work/sign.yaml" "$work/srk-hash.yaml" "$BI_SIGNER" <<'PY' || die "cannot write the signing configuration from boot-image.yaml"
+"$py" -I - "$CONFIG" "$work/sign.yaml" "$work/srk-hash.yaml" "$BI_SIGNER" "$hash_type" <<'PY' || die "cannot write the signing configuration from boot-image.yaml"
 import sys
 
 import yaml
 
-base, out, hashcfg, signer = sys.argv[1:5]
+base, out, hashcfg, signer, hash_type = sys.argv[1:6]
 conf = yaml.safe_load(open(base))
 cs = conf["containers"]
 if len(cs) != 3 or cs[0]["container"]["srk_set"] != "nxp":
@@ -268,6 +302,11 @@ for c in cs[1:]:
     cc = c["container"]
     if cc.get("srk_set") != "oem" or "fuse_version" not in cc or "sw_version" not in cc:
         sys.exit("O1 and O2 of boot-image.yaml must be srk_set oem with both version keys")
+    if not cc.get("images"):
+        sys.exit("O1 and O2 of boot-image.yaml must hold images")
+    # The key set's hash, in every image entry of the containers signed here.
+    for img in cc["images"]:
+        img["hash_type"] = hash_type
     cc["used_srk_id"] = 0
     cc["signer"] = signer
     cc["srk_table"] = {"srk_array": list(srks)}
@@ -319,6 +358,8 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 	echo "tool python $("$py" -I -c 'import platform; print(platform.python_version())')"
 	echo "tool spsdk-venv $(basename "$venv")"
 	echo "signer type=$signer_type"
+	echo "srk_type $srk_type $srk_curve"
+	echo "hash_type $hash_type"
 	echo "config scripts/ahab/boot-image.yaml $(sha "$CONFIG")"
 	echo "manifest scripts/ahab/boot-image-manifest.yaml $(sha "$MANIFEST")"
 	echo "policy $(sha "$policy")"

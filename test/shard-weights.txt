@@ -16,7 +16,7 @@
 203 test/code_review_vendor_test.sh
 167 test/ahab_accept_test.sh spsdk
 236 test/boot_image_test.sh spsdk
-230 test/boot_image_sign_test.sh spsdk noisy
+260 test/boot_image_sign_test.sh spsdk noisy
 30 test/no_lifecycle?close_test.sh
 192 test/sm_build_test.sh
 231 test/code_review_workflow_test.sh noisy
