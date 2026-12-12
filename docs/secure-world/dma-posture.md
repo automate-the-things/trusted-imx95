@@ -67,6 +67,7 @@ init and are not checked), and `-` and `_` in a name are the same, as in the ker
 | `CONFIG_ARM_SMMU_V3` not `y` (unset or `m`) | FAIL: the driver is not there from boot |
 | `CONFIG_IOMMU_DEFAULT_PASSTHROUGH=y` | FAIL |
 | `CONFIG_IOMMU_DEFAULT_DMA_STRICT`, `CONFIG_IOMMU_DEFAULT_DMA_LAZY`, `CONFIG_DMA_RESTRICTED_POOL` | INFO |
+| Effective invalidation (`dma-strict`): the last `iommu.strict=` the kernel accepts on the checked command line, or, with none, `CONFIG_IOMMU_DEFAULT_DMA_STRICT=y` (the kernel's `iommu_dma_strict` starts from that symbol) | FAIL when lazy: `CONFIG_IOMMU_DEFAULT_DMA_LAZY=y` (or neither choice set) with no `iommu.strict=1` overriding it, also when no command line was checked |
 
 The input is a full `.config` (as the kernel build writes it). A defconfig leaves out symbols at their
 default, so `CONFIG_IOMMU_SUPPORT` reads as unset there.

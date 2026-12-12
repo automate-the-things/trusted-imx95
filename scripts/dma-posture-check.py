@@ -374,12 +374,17 @@ def split_cmdline(text):
 
 
 def check_cmdline(text, source, report):
+    """Check the command line; return its effective iommu.strict (the last one
+    the kernel accepts) as True or False, or None when it sets none."""
     report.line("INFO", "cmdline-source", source)
     bad = 0
+    strict = None
     for arg in split_cmdline(text):
         name, eq, value = arg.partition("=")
         key = name.replace("-", "_").lower()
         val = value if eq else None
+        if key == "iommu.strict" and kbool(val) is not None:
+            strict = kbool(val)
         for param, failing, why in CMDLINE_FAILS:
             if key == param.replace("-", "_") and failing(val):
                 report.line("FAIL", "cmdline", f"{arg}: {why}")
@@ -390,6 +395,7 @@ def check_cmdline(text, source, report):
                 report.line("INFO", "cmdline", f"{arg}")
     if not bad:
         report.line("PASS", "cmdline", "no argument turns the SMMU off, into passthrough or into lazy invalidation")
+    return strict
 
 
 # ------------------------------------------------------------- kernel config
@@ -419,7 +425,8 @@ def load_kconfig(path):
     return symbols
 
 
-def check_kconfig(path, report):
+def check_kconfig(path, report, strict_arg=None, cmdline_checked=False):
+    """strict_arg: the command line's effective iommu.strict (None: unset)."""
     symbols = load_kconfig(path)
 
     def shown(sym):
@@ -438,6 +445,22 @@ def check_kconfig(path, report):
         report.line("PASS", "kconfig", shown("IOMMU_DEFAULT_PASSTHROUGH"))
     for sym in ("IOMMU_DEFAULT_DMA_STRICT", "IOMMU_DEFAULT_DMA_LAZY", "DMA_RESTRICTED_POOL"):
         report.line("INFO", "kconfig", shown(sym))
+    # The kernel starts strict only when CONFIG_IOMMU_DEFAULT_DMA_STRICT=y
+    # (iommu_dma_strict in drivers/iommu/iommu.c); iommu.strict= on the command
+    # line overrides that. Lazy invalidation leaves a device reaching unmapped
+    # pages until the next flush, as iommu.strict=0 does (#309).
+    if strict_arg is not None:
+        effective, why = strict_arg, f"iommu.strict={int(strict_arg)} on the command line"
+    else:
+        effective = symbols.get("IOMMU_DEFAULT_DMA_STRICT") == "y"
+        why = shown("IOMMU_DEFAULT_DMA_STRICT") + ", " + shown("IOMMU_DEFAULT_DMA_LAZY") + (
+            ", no iommu.strict on the command line" if cmdline_checked else ", no command line checked")
+    if effective:
+        report.line("PASS", "dma-strict", f"strict invalidation: {why}")
+    else:
+        report.line("FAIL", "dma-strict",
+                    f"lazy invalidation is the effective default: {why}; "
+                    "a device keeps reaching unmapped pages until the next flush")
 
 
 # ----------------------------------------------------------------------- main
@@ -478,21 +501,23 @@ def main(argv):
     report = Report()
     try:
         nodes = check_tree(args.dt_dir, report) if args.dt_dir is not None else {}
+        strict_arg, cmdline_checked = None, True
         if args.cmdline_string is not None:
-            check_cmdline(args.cmdline_string, "--cmdline-string", report)
+            strict_arg = check_cmdline(args.cmdline_string, "--cmdline-string", report)
         elif args.cmdline is not None:
             try:
                 with open(args.cmdline, encoding="utf-8") as f:
                     text = f.read()
             except (OSError, UnicodeDecodeError) as err:
                 raise InputError(f"--cmdline {args.cmdline}: {err}") from err
-            check_cmdline(text.rstrip("\0\n"), f"--cmdline {args.cmdline}", report)
+            strict_arg = check_cmdline(text.rstrip("\0\n"), f"--cmdline {args.cmdline}", report)
         elif "/chosen" in nodes and nodes["/chosen"].string("bootargs") is not None:
-            check_cmdline(nodes["/chosen"].string("bootargs"), "/chosen/bootargs of --dt-dir", report)
+            strict_arg = check_cmdline(nodes["/chosen"].string("bootargs"), "/chosen/bootargs of --dt-dir", report)
         else:
+            cmdline_checked = False
             report.line("INFO", "cmdline-source", "none: no --cmdline, --cmdline-string or /chosen/bootargs; the command line is not checked")
         if args.kconfig is not None:
-            check_kconfig(args.kconfig, report)
+            check_kconfig(args.kconfig, report, strict_arg, cmdline_checked)
     except InputError as err:
         print(f"dma-posture-check: {err}", file=sys.stderr)
         return 2
