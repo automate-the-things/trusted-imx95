@@ -21,8 +21,8 @@ struct ele_cli_cmd {
 	uint32_t store_id;
 	int nonce_fd;
 	enum ele_cli_op op;
-	/* gen <key-params>: the key parameter (ele_key_params_find), never NULL
-	 * for gen; NULL for every other command. */
+	/* gen and sign <key-params>: the key parameter (ele_key_params_find),
+	 * never NULL for gen and sign; NULL for every other command. */
 	const struct ele_key_params *params;
 	uint32_t key_id;
 	uint32_t data_id; /* put, get: the data object's id */
@@ -47,8 +47,8 @@ struct ele_cli_cmd {
  * character, no overflow, at most UINT32_MAX. Returns 0 or -1. */
 int ele_parse_u32(const char *s, uint32_t *out);
 
-/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-id> <msg-fd> | del <key-id>.
- * <key-params> is ecdsa-p256 or ecdsa-p384; gen without it or with another name is refused.
+/* ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>.
+ * <key-params> is ecdsa-p256 or ecdsa-p384; gen or sign without it or with another name is refused.
  * --raw is for sign only. Both descriptors are at most 1023 and differ; the
  * message is never an argument. Returns 0 or -1; nothing is opened here. */
 int ele_cli_parse(int argc, char **argv, struct ele_cli_cmd *cmd);

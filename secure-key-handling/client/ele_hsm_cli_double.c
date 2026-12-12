@@ -45,9 +45,11 @@ static int dbl_generate(void *ctx, const struct ele_key_params *kp, uint32_t fla
 	return 0;
 }
 
-static int dbl_sign(void *ctx, uint32_t key_id, const uint8_t *msg, size_t msg_len, uint8_t *sig, size_t *sig_len)
+static int dbl_sign(void *ctx, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+		    size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
 	(void)ctx;
+	(void)kp;
 	(void)key_id;
 	(void)msg;
 	(void)msg_len;

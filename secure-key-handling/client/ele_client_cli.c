@@ -4,8 +4,10 @@
  * never a key: a key is an id.
  *
  *   ele_client <store-id> <nonce-fd> gen <key-params>
- *       <key-params>: ecdsa-p256 or ecdsa-p384, the curve and size of the key
- *   ele_client [--raw] <store-id> <nonce-fd> sign <key-id> <msg-fd>
+ *       <key-params>: ecdsa-p256 or ecdsa-p384, the curve and size of the key;
+ *       sign takes the key's parameter, which sets the scheme and the
+ *       signature length (64 or 96 bytes)
+ *   ele_client [--raw] <store-id> <nonce-fd> sign <key-params> <key-id> <msg-fd>
  *       the signature on stdout: one line of lowercase hex, or --raw bytes
  *   ele_client <store-id> <nonce-fd> del <key-id>
  * The nonce is a credential: read from the descriptor, never from argv.
@@ -36,8 +38,9 @@
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-id> <msg-fd> | del <key-id>\n"
-			"       <key-params> is ecdsa-p256 or ecdsa-p384: the curve and size of the key gen asks for\n"
+	fprintf(stderr, "usage: ele_client [--split-confirmed] [--raw] <store-id> <nonce-fd> gen <key-params> | sign <key-params> <key-id> <msg-fd> | del <key-id>\n"
+			"       <key-params> is ecdsa-p256 or ecdsa-p384: the curve and size of the key gen asks for;\n"
+			"       sign takes the key's parameter: the signature is 64 bytes for ecdsa-p256, 96 for ecdsa-p384\n"
 			"       ele_client [--raw] <store-id> <nonce-fd> put <data-id> <data-fd> | get <data-id>\n"
 			"       ele_client [--raw] attest <challenge-hex>\n"
 			"       ele_client attest <challenge-hex> <info-out> <sig-out>\n"
@@ -410,7 +413,7 @@ static int run_command(const struct ele_cli_cmd *c, struct ele_trace_rec *tr, ui
 		}
 		break;
 	case ELE_CLI_SIGN:
-		rc = ele_sign(&cl, cmd.key_id, msg, msg_len, sig, &n) == 0 ? 0 : 1;
+		rc = ele_sign(&cl, cmd.params, cmd.key_id, msg, msg_len, sig, &n) == 0 ? 0 : 1;
 		if (rc == 0 && cmd.raw) {
 			/* The signature bytes, exactly, on stdout. */
 			if (fwrite(sig, 1, n, stdout) != n || ferror(stdout))

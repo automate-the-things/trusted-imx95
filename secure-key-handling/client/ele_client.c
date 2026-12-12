@@ -110,12 +110,12 @@ int ele_generate_key(struct ele_client *c, const struct ele_key_params *kp, uint
 	return 0;
 }
 
-int ele_sign(struct ele_client *c, uint32_t key_id, const uint8_t *msg, size_t msg_len,
-	     uint8_t *sig, size_t *sig_len)
+int ele_sign(struct ele_client *c, const struct ele_key_params *kp, uint32_t key_id, const uint8_t *msg,
+	     size_t msg_len, uint8_t *sig, size_t *sig_len)
 {
-	if (!c || !c->ops || !c->ops->sign || !msg || !sig || !sig_len)
+	if (!c || !c->ops || !c->ops->sign || !kp || !msg || !sig || !sig_len)
 		return -1;
-	return c->ops->sign(c->ctx, key_id, msg, msg_len, sig, sig_len) == 0 ? 0 : -1;
+	return c->ops->sign(c->ctx, kp, key_id, msg, msg_len, sig, sig_len) == 0 ? 0 : -1;
 }
 
 int ele_delete_key(struct ele_client *c, uint32_t key_id, enum ele_commit *state)
