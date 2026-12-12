@@ -56,7 +56,10 @@ def tree(case):
         node("fw@90000000", [("reg", pair(0x90000000, 0x100000)), ("no-map", b"")]),
     ]
     if base not in ("nowin", "memreserve", "usable"):
-        rsv.append(node("secure@8a000000", [("reg", pair(WIN, WSIZE)), ("no-map", b"")]))
+        secure = [("reg", pair(WIN, WSIZE)), ("no-map", b"")]
+        if base in ("disabled", "okay"):
+            secure.append(("status", s(base)))
+        rsv.append(node("secure@8a000000", secure))
     cma = [("compatible", s("shared-dma-pool")), ("reusable", b""), ("size", num(0x10000000)),
            ("alignment", num(0x2000)), ("linux,cma-default", b"")]
     if base == "cma-over":
@@ -199,6 +202,17 @@ check "no window reservation: --stage live fails" 1 "FAIL coverage: - 0x8A000000
 dtb nowin-ac1
 run python3 "$CHK" --dtb "$D" --stage live
 check "no window reservation with #address-cells = 1: --stage live fails" 1 "FAIL coverage: - 0x8A000000-0x8DFFFFFF"
+
+dtb disabled
+run python3 "$CHK" --dtb "$D" --stage live
+check "a status = \"disabled\" window reservation covers nothing: --stage live fails" 1 \
+	"INFO disabled: /reserved-memory/secure@8a000000 - status \"disabled\": Linux ignores this reservation" \
+	"FAIL coverage: - 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: FAIL"
+
+dtb okay
+run python3 "$CHK" --dtb "$D" --stage live
+check "a status = \"okay\" window reservation still covers the window" 0 \
+	"PASS reservation: /reserved-memory/secure@8a000000 0x8A000000-0x8DFFFFFF" "SUMMARY dtb-secure-window: PASS"
 
 dtb memreserve
 run python3 "$CHK" --dtb "$D" --stage live
