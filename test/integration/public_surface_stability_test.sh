@@ -9,7 +9,7 @@ set -uo pipefail
 
 run make -s -C "$ROOT" public-surface-check
 check "make public-surface-check: the repository keeps its surface list" 0 \
-	"ok L1 surfaces" "ok L2 vendor pins" "public-surface-check: OK (2 checks"
+	"ok L1 surfaces" "ok L2 vendor pins" "public-surface-check: OK (3 checks"
 
 t="$TMP_ROOT/tree"
 mkdir -p "$t/public-surface" "$t/scripts/ahab" "$t/boot-container" "$t/secure-key-handling"

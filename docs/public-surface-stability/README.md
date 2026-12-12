@@ -48,6 +48,20 @@ prints one line per check and exits 0 only when none fails, 1 when one fails,
 |---|---|
 | L1 surfaces | A surface has no version; `none` is listed for a surface other than the update interface; a key is unknown or repeated; the bundle's format or version differs from `FORMAT` or `VERSION` of the bundle reader |
 | L2 vendor pins | A vendor format names no `<file>:<key>`; a pinned file is missing or lacks the key with a value; a vendor format has a version key |
+| G1 goldens | `test/fixtures/golden/evidence-bundle/v<evidence_bundle_version>/` is missing or empty |
 
-Tests: `test/public_surface_check_test.sh` and
+## Golden evidence bundles
+
+`test/fixtures/golden/evidence-bundle/v1/` holds two cases, `rsa-ek-v2` (response
+version 2, an RSA EK) and `ecc-ek-v3` (response version 3, an ECC EK). Each case is
+the collector's own output for patterned inputs: a directory of exactly the six
+files of the capture procedure. The signed region and the 96-byte signature the
+doubles return sit under `v1.inputs/<case>/`. They hold no key and no signature
+made with one. The version directory is named by `evidence_bundle_version`: a
+change of the bundle's version adds a new `v<N>` directory and changes the list in
+one commit.
+
+Tests: `test/public_surface_check_test.sh`,
+`test/public_surface_golden_test.sh` (the reader passes every case; the collector
+writes each bundle byte for byte) and
 `test/integration/public_surface_stability_test.sh`.
