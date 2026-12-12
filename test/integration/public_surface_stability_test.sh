@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# The public-surface-stability row end to end through make: make
+# public-surface-check and make hdp-boundary-check on the repository (every
+# public surface listed with its version, the vendor formats pinned, the
+# protocol boundary kept), and make public-surface-check on copies that break
+# the list. Runs offline on a read-only root (make integration-test, make
+# integration-test-public-surface-stability); writes only under $TMP_ROOT.
+set -uo pipefail
+# shellcheck source=test/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+
+PINNED=(public-surface/surfaces.lock scripts/ahab/requirements.txt boot-container/inputs.lock secure-key-handling/ele-lib.lock)
+
+# copy_tree <dir>: the list and every file it pins, under <dir>.
+copy_tree() {
+	local f
+	for f in "${PINNED[@]}"; do
+		mkdir -p "$1/$(dirname "$f")"
+		cp "$ROOT/$f" "$1/$f"
+	done
+}
+
+run make -s -C "$ROOT" public-surface-check
+check "make public-surface-check: the repository lists every public surface with its version" 0 \
+	"ok L1 surfaces" "ok L2 vendor pins" "public-surface-check: OK (2 checks)"
+
+run make -s -C "$ROOT" hdp-boundary-check
+check "make hdp-boundary-check: the protocol boundary guard passes on the repository" 0 \
+	"hdp-boundary-check: OK"
+
+t="$TMP_ROOT/tree"
+copy_tree "$t"
+printf 'station_record_version=1\n' >>"$t/public-surface/surfaces.lock"
+printf 'boot_container_version=1\n' >>"$t/public-surface/surfaces.lock"
+run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
+check "make public-surface-check: a list that repeats a surface and versions a vendor format fails" nonzero \
+	"FAIL L1 surfaces" "lists station_record_version a second time" \
+	"FAIL L2 vendor pins" "boot_container_version gives the boot container a version"
+
+t="$TMP_ROOT/gone"
+copy_tree "$t"
+rm "$t/boot-container/inputs.lock"
+run make -s -C "$ROOT" public-surface-check PSS_TREE="$t"
+check "make public-surface-check: a tree that lost a pinned vendor file fails" nonzero \
+	"ok L1 surfaces" "FAIL L2 vendor pins" "boot-container/inputs.lock is not a file in the tree"
+
+# PSS_TREE is a path, never shell source: a directory whose name holds a
+# backtick command, a $( ) command and a space reaches the check literally
+# through the environment, and a command-line value with a dollar sign is
+# refused before Make expands it.
+PSS_MARK="$TMP_ROOT/pss-mark-backtick"
+PSS_MARK2="$TMP_ROOT/pss-mark-dollar"
+PSS_MARK3="$TMP_ROOT/pss-mark-shell"
+export PSS_MARK PSS_MARK2 PSS_MARK3
+t="$TMP_ROOT/inj/a \`touch \"\$PSS_MARK\"\` \$(touch \"\$PSS_MARK2\") b"
+copy_tree "$t"
+run env PSS_TREE="$t" make -s -C "$ROOT" public-surface-check
+check "make public-surface-check: a tree path with a backtick, \$( ) and a space reaches the check literally" 0 \
+	"public-surface-check: OK (2 checks)"
+expect "make public-surface-check: no command in the tree path ran" \
+	test ! -e "$PSS_MARK" -a ! -e "$PSS_MARK2"
+run make -s -C "$ROOT" public-surface-check "PSS_TREE=$TMP_ROOT/\$(shell touch $PSS_MARK3)"
+check "make public-surface-check: a command-line PSS_TREE holding a dollar sign is refused, not run" 2 \
+	"a command-line PSS_TREE holding a dollar sign is refused"
+expect "make public-surface-check: the command-line \$(shell ...) did not run" test ! -e "$PSS_MARK3"
+run env PSS_TREE="$TMP_ROOT/absent" make -s -C "$ROOT" public-surface-check
+check "make public-surface-check: a tree that does not exist exits 2" 2 "not a readable directory"
+
+finish

@@ -80,7 +80,7 @@ PI_TESTS   := $(sort $(wildcard test/platform_image*_test.sh))
 	sw-image sw-ref docker-build-sw secure-world-check-lock integration-test-secure-world integration-test-ftpm \
 	ahab-m7-test ahab-policy-test ahab-tamper-test ahab-accept-test ahab-wic-place-test boot-image-place ahab-hsm-test integration-test-boot-container ele-event-codes-check srk-hash-check okp-keyexchange-test okp-import-tlv-test \
 	boot-image-inputs boot-image-test skh-policy-check skh-capture-check integration-test-secure-key-handling integration-test-device-lifecycle device-lifecycle-capture-check \
-	hdp-boundary-check integration-test-hsm-device-protocol \
+	hdp-boundary-check integration-test-hsm-device-protocol public-surface-check integration-test-public-surface-stability \
 	okp-policy-check integration-test-oem-key-provisioning integration-test-xkms-board xkms-board-record-check ftpm-capture-check \
 	hsm-self-defence-check integration-test-hsm-self-defence \
 	platform-image platform-image-fetch platform-image-parse platform-image-kernel-config platform-image-dt-check platform-image-kernel-resolve platform-image-layer-check platform-image-hosttools platform-image-verify platform-image-audit \
@@ -617,6 +617,24 @@ hdp-boundary-check: ## Check a tree keeps the hsm-device-protocol row (HDP_TREE=
 
 integration-test-hsm-device-protocol: ## Integration test of the hsm-device-protocol row: make hdp-boundary-check end to end on the repository and on a tree that breaks the row
 	@bash test/integration/hsm_device_protocol_test.sh
+
+PSS_TREE ?= $(CURDIR)
+# PSS_TREE reaches the recipe through the environment, never expanded into its
+# shell source; a command-line value holding a dollar sign is refused before
+# Make expands it, as for HDP_TREE above. A path with a dollar sign goes through
+# the environment: PSS_TREE='<dir>' make public-surface-check.
+ifeq ($(origin PSS_TREE),command line)
+ifneq ($(findstring $$,$(value PSS_TREE)),)
+$(error public-surface-check: a command-line PSS_TREE holding a dollar sign is refused, Make would expand it; set it in the environment instead: PSS_TREE='<dir>' make public-surface-check)
+endif
+endif
+export PSS_TREE
+
+public-surface-check: ## Check a tree's list of public surfaces (PSS_TREE=<dir>, default this repository; a path holding a dollar sign only through the environment): each surface listed with its version, the vendor formats pinned and not versioned
+	@python3 scripts/public-surface-check.py "$$PSS_TREE"
+
+integration-test-public-surface-stability: ## Integration test of the public-surface-stability row: make public-surface-check and make hdp-boundary-check end to end on the repository and on trees that break the list
+	@bash test/integration/public_surface_stability_test.sh
 
 # OKP_TRACE reaches the recipe through the environment, never expanded into its shell source.
 export OKP_TRACE
