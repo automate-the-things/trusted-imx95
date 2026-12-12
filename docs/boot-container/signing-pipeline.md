@@ -109,7 +109,7 @@ signer, never with a key file the build can read. Its settings come from the env
 
 | Variable | Value |
 |---|---|
-| `BI_SIGNER` | an SPSDK 3.14.1 signature provider string, e.g. `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=sha384` |
+| `BI_SIGNER` | an SPSDK 3.14.1 signature provider string, e.g. `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=sha384` for a P-384 SRK set (`prehash=sha256` for P-256); a `prehash=` other than the SRK set's is refused |
 | `BI_SRK_PUBKEYS` | the four SRK public keys, space-separated, SRK 0 first (the one `BI_SIGNER` signs with) |
 | `BI_POLICY` | the reviewed policy file `accept.sh` checks the image against; there is no default |
 | `BI_OUT` | where the outputs go (Make default `out/boot-image`, git-ignored) |
@@ -118,6 +118,12 @@ The inputs are given as `boot-image-inputs.sh` options (`BI_PLATFORM_IMAGE`, `BI
 Make, or any input option on the script's command line). V1, the vendor's ELE container, is included as
 delivered; it is not re-signed.
 
+The SRK type and the hash come from the key set, not from `scripts/ahab/boot-image.yaml`:
+`scripts/ahab/key-set.py` reads `BI_SRK_PUBKEYS` before anything is signed, and its `hash_type`
+(`sha256` for ECDSA P-256, `sha384` for P-384, `sha512` for P-521) goes into every image entry of O1
+and O2 in the work copy of the configuration (the committed file keeps `sha384`; V1 is taken whole and
+not touched).
+
 The run refuses, before anything is signed:
 
 - an unset `BI_SIGNER`, `BI_SRK_PUBKEYS`, `BI_POLICY` or `BI_OUT`, and a missing or unreadable policy file;
@@ -125,6 +131,10 @@ The run refuses, before anything is signed:
   key file or a file the check cannot read;
 - a private key among `BI_SRK_PUBKEYS`, a file there the check cannot read, or other than four public
   keys;
+- an SRK set `key-set.py` refuses: keys that differ in type or curve, or a key that is not ECDSA
+  P-256, P-384 or P-521;
+- a `prehash=` field in `BI_SIGNER` other than the key set's hash (a `BI_SIGNER` without one is passed
+  as given);
 - any input that `boot-image-inputs.sh --check --require-real` does not take as real and pinned (a
   stand-in is never signed);
 - an SRK table hash on the deny list (`scripts/ahab/srk-denylist.py`).
@@ -142,6 +152,7 @@ is in [boot-image.md](boot-image.md)):
 - `srk-table-hash.txt`, the SRK table hash of the four public keys;
 - `inputs.txt`, as `boot-image-inputs.sh --collect` wrote it;
 - `record.txt`: the `nxpimage`, Python and SPSDK venv versions, the signer type (not its address), the
+  SRK type and curve (`srk_type ecdsa <curve>`) and the hash (`hash_type <hash>`) of the key set, the
   digests of the configuration, manifest, policy, each SRK public key, each input and the image, and the
   SRK table hash;
 - `SHA256SUMS` of the four files above.
@@ -152,7 +163,9 @@ No key, fuse script or policy value is written into the tree.
 outside the clone: a vendor-signed test V1, fixtures that the input check takes as real, and
 `scripts/ahab/test-hsm.py` on loopback (ephemeral port) as the signer. A test-only policy comes from a
 reference image (`boot-image.sh policy`). The test checks that the image is accepted, and that each
-refusal above and a foreign `SRK_TABLE_HASH` write nothing. Private keys (a nested PEM key, an
+refusal above and a foreign `SRK_TABLE_HASH` write nothing. A second run signs with a P-256 SRK set
+(its own reference policy and test signer): `rm-layout-check.py` reads SHA-256 image hashes and 32-byte
+signature coordinates in O1 and O2, and `msg-sig-check.py` accepts both signatures. Private keys (a nested PEM key, an
 OpenSSH key, a DER PKCS#8 key) and an unreadable file are planted in the work directory through a
 `mktemp` shim, so the scan is tested on the real script path; the unreadable-file cases are skipped
 when the test runs as root.
