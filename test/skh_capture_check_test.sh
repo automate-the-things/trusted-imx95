@@ -196,12 +196,16 @@ open(os.path.join(d, "k1-pub.bin"), "wb").write(pub[-96:])
 EOF
 printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"exit":0}' \
 	'{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}' >"$k1/k1-trace.jsonl"
-printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":4}' \
-	>"$k1/k2-trace.jsonl"
+# The client's record of the refused generate (ele_trace.c), and parts of it.
+k2_head='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[]'
+k2_tail='"warnings":[],"counter_split":false,"claimed":"not-committed","exit":4}'
+k2_line="$k2_head,\"ack_flags\":[],$k2_tail"
+printf '%s\n' "$k2_line" >"$k1/k2-trace.jsonl"
 
-k_dir() { # k_dir: the good capture with the K1 and K2 files
+k_dir() { # k_dir: the good capture with B3 unconfigured and the K1 and K2 files
 	local d
 	d=$(case_dir)
+	echo "counter_split=unconfigured" >"$d/b3-split.txt"
 	cp "$k1/k1-sig.bin" "$k1/k1-pub.bin" "$k1/k1-msg.bin" "$k1/k1-trace.jsonl" "$k1/k2-trace.jsonl" "$d/"
 	echo "$d"
 }
@@ -233,11 +237,66 @@ d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"encl
 expect_fail "a K2 record with exit 0" k2-unsupported "$d" "no key_generate record that exited 4"
 d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":4}' \
 	'{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":0}' >"$d/k2-trace.jsonl"
-expect_fail "a K2 trace with a generate that went further" k2-unsupported "$d" "expected only exit 4"
+expect_fail "a K2 trace with a generate that went further" k2-unsupported "$d" "2 operation records"
 d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":["strict"],"exit":4}' >"$d/k2-trace.jsonl"
 expect_fail "a K2 record that sent a flag" k2-unsupported "$d"
 d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"exit":true}' >"$d/k2-trace.jsonl"
 expect_fail "a K2 exit of true" k2-unsupported "$d" "is a bool, expected the integer 4"
+
+# A K1 input that is not a regular file is refused before anything is opened:
+# a FIFO would block the read.
+d=$(k_dir); rm "$d/k1-pub.bin"; mkfifo "$d/k1-pub.bin"
+rc=0; timeout 20 python3 -I "$check" "$d" >"$work/out" 2>&1 || rc=$?
+if [ "$rc" = 124 ]; then
+	echo "FAIL a FIFO at k1-pub.bin: the checker hung"; fail=1
+elif [ "$rc" = 1 ] && grep -q "^FAIL k1-signature: K1 not judged, nothing opened: k1-pub.bin is not a regular file" "$work/out" &&
+	grep -q "^PASS k2-unsupported: " "$work/out"; then
+	echo "ok   a FIFO at k1-pub.bin fails K1 without a read"
+else
+	echo "FAIL a FIFO at k1-pub.bin: rc=$rc"; cat "$work/out"; fail=1
+fi
+d=$(k_dir); rm "$d/k1-trace.jsonl"; ln -s "$k1/k1-trace.jsonl" "$d/k1-trace.jsonl"
+expect_fail "a symlinked K1 trace" k1-signature "$d" "k1-trace.jsonl is not a regular file"
+d=$(k_dir); rm "$d/k2-trace.jsonl"; ln -s "$k1/k2-trace.jsonl" "$d/k2-trace.jsonl"
+expect_fail "a symlinked K2 trace" k2-unsupported "$d" "K2 not judged, nothing opened: k2-trace.jsonl is not a regular file"
+
+# K1 runs only after B3 read no counter split configured.
+d=$(k_dir); rm "$d/b3-split.txt"
+expect_fail "K1 without B3" k1-signature "$d" "K1 needs B3 first, nothing opened: b3-split.txt missing"
+d=$(k_dir); echo "counter_split=3:1" >"$d/b3-split.txt"
+expect_fail "K1 after a configured counter split" k1-signature "$d" "K1 needs B3 to read counter_split=unconfigured"
+
+# The signing key and the recovered key are one key.
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"sign","key_id":7,"exit":0}' \
+	'{"api":"hsm","op":"pub_key_recovery","key_id":8,"exit":0}' >"$d/k1-trace.jsonl"
+expect_fail "K1 sign and pub_key_recovery of different keys" k1-signature "$d" "name keys 7, 8; one key expected"
+d=$(k_dir); printf '%s\n' '{"api":"hsm","op":"sign","key_id":"7","exit":0}' \
+	'{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}' >"$d/k1-trace.jsonl"
+expect_fail "a K1 key_id that is not an integer" k1-signature "$d" 'has key_id "7", expected an integer'
+
+# K2 holds the one refused generate and nothing that went further.
+d=$(k_dir); printf '%s\n' "$k2_head,\"ack_flags\":[],\"key_id\":9,$k2_tail" >"$d/k2-trace.jsonl"
+expect_fail "a K2 record with a key_id" k2-unsupported "$d" "a refused generate returns no key"
+d=$(k_dir); printf '%s\n' "$k2_head,\"ack_flags\":[\"strict\"],$k2_tail" >"$d/k2-trace.jsonl"
+expect_fail "a K2 record with acknowledged flags" k2-unsupported "$d" 'ack_flags ["strict"], expected []'
+d=$(k_dir); printf '%s\n' "$k2_head,\"ack_flags\":[],\"warnings\":[],\"counter_split\":false,\"claimed\":\"committed-not-rollback-protected\",\"exit\":4}" \
+	>"$d/k2-trace.jsonl"
+expect_fail "a K2 record with a committed outcome" k2-unsupported "$d" 'claimed "committed-not-rollback-protected"'
+d=$(k_dir); printf '%s\n' "$k2_head,$k2_tail" >"$d/k2-trace.jsonl"
+expect_fail "a K2 record without ack_flags" k2-unsupported "$d" "no ack_flags, expected the explicit empty list"
+d=$(k_dir); printf '%s\n' "$k2_line" '{"api":"hsm","op":"attest","exit":0}' >"$d/k2-trace.jsonl"
+expect_fail "a K2 trace with a second operation record" k2-unsupported "$d" "2 operation records"
+
+# An unusable TMPDIR fails K1 with a message; K2 and the summary still run.
+d=$(k_dir); : >"$work/notadir"
+rc=0; TMPDIR="$work/notadir" python3 -I "$check" "$d" >"$work/out" 2>&1 || rc=$?
+if [ "$rc" = 1 ] && grep -q "^FAIL k1-signature: the temporary files for openssl could not be written" "$work/out" &&
+	grep -q "^PASS k2-unsupported: " "$work/out" && grep -q "^SUMMARY skh-capture-check: FAIL" "$work/out"; then
+	echo "ok   an unusable TMPDIR fails K1 and the checker goes on"
+else
+	echo "FAIL an unusable TMPDIR: rc=$rc"; cat "$work/out"; fail=1
+fi
+
 # A host without openssl fails K1; it does not skip it.
 d=$(k_dir); mkdir "$work/nobin"
 py=$(command -v python3)

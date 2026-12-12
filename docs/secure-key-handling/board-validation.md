@@ -60,14 +60,20 @@ approved, B4 is not run. Without the files the check reports `SKIP`.
 §3.21). `k1-sig.bin` is the 96-byte r||s of `sign ecdsa-p384` over `k1-msg.bin`, and `k1-pub.bin` the 96-byte X||Y that
 `pub ecdsa-p384` reads back for the same key. The check verifies the signature as ECDSA P-384 with SHA-384 with
 `openssl dgst -sha384 -verify`: it converts r||s to DER and X||Y to a public key file in a temporary directory on the
-host, and a host without `openssl` fails the step, it does not skip it. The trace must keep the row and hold a `sign`
-and a `pub_key_recovery` record that exited 0. K1 runs on the conditions of B4, only after B3 shows no split is
-configured, and writes nothing to the eMMC. Without the files the check reports `SKIP`.
+host (the one `TMPDIR` names, when set), and a host without `openssl` or a temporary directory it cannot write fails
+the step, it does not skip it. The trace must keep the row and hold a `sign` and a `pub_key_recovery` record that
+exited 0, both naming the same integer `key_id`. K1 runs on the conditions of B4, only after B3 shows no split is
+configured, and writes nothing to the eMMC: a capture with any K1 file must hold `b3-split.txt` reading
+`counter_split=unconfigured`, else K1 fails. Every K1 file must be a regular file and not a symbolic link; otherwise
+the step fails before any of them is opened. Without the files the check reports `SKIP`.
 
 **K2.** An ML-DSA request is refused on the board's binary before any enclave call. `gen ml-dsa-65` exits 4: the
-parameter is known but no firmware lists it ([client.md](client.md)). The trace must keep the row and hold a
-`key_generate` record that exited with the integer 4 and sent no flag; a record with any other exit fails the step.
-Without the file the check reports `SKIP`.
+parameter is known but no firmware lists it ([client.md](client.md)). The trace must keep the row and hold exactly one
+record, the `key_generate` record the client writes for the refusal: `exit` the integer 4, `request_flags` and
+`ack_flags` both present and empty, no `key_id`, and `claimed` `not-committed`. A second record, a record with any
+other exit, a flag sent or acknowledged, a key id or a committed outcome fails the step. `k2-trace.jsonl` must be a
+regular file and not a symbolic link; otherwise the step fails before it is opened. Without the file the check
+reports `SKIP`.
 
 **B5.** Whether the enclave acknowledges both flags for one update (RM00284 Rev. 4.5 §2.4.2). It is never run here.
 Owner question Q4 of the [plan](../plans/380.md#owner-questions) asked whether the counter split may be configured,
@@ -79,8 +85,9 @@ for a board the owner assigns for it.
 ## The check
 
 `make skh-capture-check SKH_CAPTURE=<dir>` prints one line per check and a summary, and exits 0 only when no check
-fails. A trace record passes only when its `exit` is the JSON integer 0; `false`, `0.0`, `"0"` and a missing `exit`
-fail and the line names the value and its type. The `enclave-node` line names the access rule file it was judged
+fails. A trace record passes only when its `exit` is the JSON integer its operation expects: 0 for the `attest` record
+of B2, the `sign` record of B4 and the `sign` and `pub_key_recovery` records of K1, and 4 for the `key_generate`
+refusal of K2. `false`, `0.0`, `"0"` and a missing `exit` fail and the line names the value and its type. The `enclave-node` line names the access rule file it was judged
 against, the default rule or the one given with `--rule`:
 
 | Check | Fails when |
@@ -92,7 +99,7 @@ against, the default rule or the one given with `--rule`:
 | `trace` | a trace that `scripts/skh-policy-check.py` refuses, an `attest` or `sign` record whose `exit` is not a JSON integer (`false`, `0.0`, `"0"` or no `exit` at all), or no `attest` (B2) or `sign` (B4) record that exited with the integer 0 |
 | `counter-split` | B3 captured in another form (skipped without it) |
 | `signature` | a B4 signature that is not 64 bytes (skipped without it) |
-| `k1-signature` | a K1 signature or public key that is not 96 bytes, a signature that does not verify over `k1-msg.bin` as ECDSA P-384 with SHA-384, no `openssl` on the host, a trace that `scripts/skh-policy-check.py` refuses, or no `sign` and `pub_key_recovery` record that exited with the integer 0 (skipped without K1) |
-| `k2-unsupported` | a trace that `scripts/skh-policy-check.py` refuses, no `key_generate` record that exited with the integer 4, a flag sent with it, or a record with any other exit (skipped without K2) |
+| `k1-signature` | a K1 signature or public key that is not 96 bytes, a signature that does not verify over `k1-msg.bin` as ECDSA P-384 with SHA-384, no `openssl` on the host, a trace that `scripts/skh-policy-check.py` refuses, no `sign` and `pub_key_recovery` record that exited with the integer 0, the two naming different or no integer `key_id`, `b3-split.txt` missing or not reading `counter_split=unconfigured`, a K1 file that is not a regular file (nothing is opened), or a temporary directory that cannot be written (skipped without K1) |
+| `k2-unsupported` | a trace that `scripts/skh-policy-check.py` refuses, a trace that is not a regular file (it is not opened), no `key_generate` record that exited with the integer 4, any second record, `request_flags` or `ack_flags` missing or not empty, a `key_id`, or `claimed` other than `not-committed` (skipped without K2) |
 
 `test/skh_capture_check_test.sh` builds a passing capture at run time and one failing capture per rule.

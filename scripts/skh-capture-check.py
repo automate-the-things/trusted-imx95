@@ -25,6 +25,7 @@ import base64
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -353,27 +354,91 @@ def openssl_verify(sig, xy, msg):
     openssl = shutil.which("openssl")
     if openssl is None:
         raise Failed("openssl not found on this host: K1 needs it to verify the signature")
-    with tempfile.TemporaryDirectory(prefix="skh-k1-") as tmp:
-        files = {"pub.pem": p384_pem(xy), "sig.der": ecdsa_der(sig), "msg.bin": msg}
-        for fname, data in files.items():
-            with open(os.path.join(tmp, fname), "wb") as fh:
-                fh.write(data)
-        try:
-            proc = subprocess.run(
-                [openssl, "dgst", "-sha384", "-verify", os.path.join(tmp, "pub.pem"),
-                 "-signature", os.path.join(tmp, "sig.der"), os.path.join(tmp, "msg.bin")],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-        except OSError as err:
-            raise Failed(f"openssl did not run: {err.strerror or err}") from err
+    # TMPDIR as given, with no fall back to another directory: an unusable
+    # TMPDIR fails K1 here, and the other checks and the summary still run.
+    tmpdir = os.environ.get("TMPDIR") or None
+    try:
+        with tempfile.TemporaryDirectory(prefix="skh-k1-", dir=tmpdir) as tmp:
+            files = {"pub.pem": p384_pem(xy), "sig.der": ecdsa_der(sig), "msg.bin": msg}
+            for fname, data in files.items():
+                with open(os.path.join(tmp, fname), "wb") as fh:
+                    fh.write(data)
+            try:
+                proc = subprocess.run(
+                    [openssl, "dgst", "-sha384", "-verify", os.path.join(tmp, "pub.pem"),
+                     "-signature", os.path.join(tmp, "sig.der"), os.path.join(tmp, "msg.bin")],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+            except OSError as err:
+                raise Failed(f"openssl did not run: {err.strerror or err}") from err
+    except OSError as err:
+        raise Failed(f"the temporary files for openssl could not be written: {err.strerror or err}") from err
     out = proc.stdout.decode("utf-8", "replace").strip().splitlines()
     if proc.returncode != 0:
         raise Failed(f"k1-sig.bin does not verify over k1-msg.bin as ECDSA P-384 with SHA-384: "
                      f"openssl exit {proc.returncode}: " + (out[0] if out else "no output"))
 
 
+def captured(capture, names):
+    """True when any file of a step exists, whatever its type."""
+    return any(os.path.lexists(capture / name) for name in names)
+
+
+def regular_inputs(capture, what, names):
+    """Refuse a step before any of its inputs is opened unless each is a
+    regular file and not a symbolic link: lstat opens nothing, so a FIFO or a
+    device in the capture cannot block the checker."""
+    faults = []
+    for name in names:
+        try:
+            mode = os.lstat(capture / name).st_mode
+        except FileNotFoundError:
+            faults.append(f"{name} missing")
+            continue
+        except OSError as err:
+            faults.append(f"{name}: {err.strerror or err}")
+            continue
+        if not stat.S_ISREG(mode):
+            faults.append(f"{name} is not a regular file")
+    if faults:
+        raise Failed(f"{what}, nothing opened: " + "; ".join(faults))
+
+
+def k1_split_unconfigured(capture):
+    """K1 runs only after B3 read that no counter split is configured."""
+    regular_inputs(capture, "K1 needs B3 first", ("b3-split.txt",))
+    lines = [line.strip() for line in text_lines(capture, "b3-split.txt")]
+    if lines != ["counter_split=unconfigured"]:
+        raise Failed("K1 needs B3 to read counter_split=unconfigured; b3-split.txt reads "
+                     + (" | ".join(lines) if lines else "nothing"))
+
+
+def k1_key_id(capture):
+    """The one integer key_id of the sign and pub_key_recovery records that exited 0."""
+    import json
+
+    ids = set()
+    for op in ("sign", "pub_key_recovery"):
+        for rec in trace_records(capture, "k1-trace.jsonl"):
+            if rec.get("op") != op or type(rec.get("exit")) is not int or rec["exit"] != 0:
+                continue
+            if "key_id" not in rec:
+                raise Failed(f"k1-trace.jsonl: a {op} record that exited 0 has no key_id")
+            if type(rec["key_id"]) is not int:
+                raise Failed(f"k1-trace.jsonl: a {op} record that exited 0 has key_id "
+                             f"{json.dumps(rec['key_id'])}, expected an integer")
+            ids.add(rec["key_id"])
+    if len(ids) != 1:
+        raise Failed("k1-trace.jsonl: the sign and pub_key_recovery records that exited 0 name keys "
+                     + ", ".join(str(i) for i in sorted(ids)) + "; one key expected")
+    return ids.pop()
+
+
 def check_k1(capture):
-    if not present(capture, "k1-sig.bin"):
+    names = OPTIONAL_STEPS["K1"]
+    if not captured(capture, names):
         raise Skipped("K1 not captured (physical board; owner question Q6)")
+    regular_inputs(capture, "K1 not judged", names)
+    k1_split_unconfigured(capture)
     sig = read_bytes(capture, "k1-sig.bin")
     if len(sig) != K1_SIG_LEN:
         raise Failed(f"k1-sig.bin is {len(sig)} bytes, not {K1_SIG_LEN}")
@@ -383,22 +448,43 @@ def check_k1(capture):
     msg = read_bytes(capture, "k1-msg.bin")
     details = [policy_check(capture, "k1-trace.jsonl", "sign"),
                policy_check(capture, "k1-trace.jsonl", "pub_key_recovery")]
+    key_id = k1_key_id(capture)
     openssl_verify(sig, xy, msg)
-    return (f"{K1_SIG_LEN}-byte signature verifies over k1-msg.bin as ECDSA P-384 with SHA-384; "
-            + "; ".join(details))
+    return (f"{K1_SIG_LEN}-byte signature of key {key_id} verifies over k1-msg.bin as ECDSA P-384 "
+            "with SHA-384, after B3 read counter_split=unconfigured; " + "; ".join(details))
 
 
 def check_k2(capture):
-    if not present(capture, "k2-trace.jsonl"):
+    """The client's trace of the refused generate (ele_trace.c): one
+    key_generate record, exit 4, no flag sent or acknowledged, no key
+    returned, not committed."""
+    import json
+
+    names = OPTIONAL_STEPS["K2"]
+    if not captured(capture, names):
         raise Skipped("K2 not captured (physical board)")
+    regular_inputs(capture, "K2 not judged", names)
     detail = policy_check(capture, "k2-trace.jsonl", "key_generate", want=UNSUPPORTED_EXIT)
-    # The refusal reaches no enclave call: a record with any other exit is a
-    # request that went further.
-    for rec in trace_records(capture, "k2-trace.jsonl"):
-        if rec.get("exit") != UNSUPPORTED_EXIT or type(rec.get("exit")) is not int:
-            raise Failed(f"k2-trace.jsonl: a {rec.get('op')} record exited {rec.get('exit')!r}, "
-                         f"expected only exit {UNSUPPORTED_EXIT}")
-    return detail + f" refused with exit {UNSUPPORTED_EXIT} and no flag sent"
+    # The refusal reaches no enclave call: any other record is a request
+    # that went further.
+    records = trace_records(capture, "k2-trace.jsonl")
+    if len(records) != 1:
+        raise Failed(f"k2-trace.jsonl: {len(records)} operation records, expected only the one "
+                     f"key_generate refused with exit {UNSUPPORTED_EXIT}")
+    rec = records[0]
+    faults = []
+    for field in ("request_flags", "ack_flags"):
+        if field not in rec:
+            faults.append(f"no {field}, expected the explicit empty list")
+        elif rec[field] != []:
+            faults.append(f"{field} {json.dumps(rec[field])}, expected []")
+    if "key_id" in rec:
+        faults.append(f"key_id {json.dumps(rec['key_id'])}, a refused generate returns no key")
+    if rec.get("claimed") != "not-committed":
+        faults.append(f"claimed {json.dumps(rec.get('claimed'))}, expected \"not-committed\"")
+    if faults:
+        raise Failed("k2-trace.jsonl: the key_generate record has " + "; ".join(faults))
+    return detail + f" refused with exit {UNSUPPORTED_EXIT}, no flag sent or acknowledged, no key, not committed"
 
 
 def parse_args(argv):
