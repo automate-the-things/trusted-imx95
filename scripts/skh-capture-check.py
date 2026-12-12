@@ -22,6 +22,7 @@ Each client trace is passed through scripts/skh-policy-check.py.
 """
 
 import base64
+import errno
 import os
 import re
 import shutil
@@ -67,6 +68,15 @@ K1_PUB_LEN = 2 * P384_LEN  # X||Y
 # point: id-ecPublicKey with the named curve secp384r1 (RFC 5480).
 P384_SPKI_PREFIX = bytes.fromhex("3076301006072a8648ce3d020106052b81040022036200") + b"\x04"
 UNSUPPORTED_EXIT = 4  # an unlisted key parameter, refused before any HSM call
+# The most bytes ele_client signs (ELE_MSG_MAX of ele_cli_args.h): a larger
+# message is refused before any enclave call, so K1 never verifies one.
+ELE_MSG_MAX = 65536
+# The most bytes read of any other K1, K2 or B3 file: each is a few lines or
+# under a hundred bytes.
+SNAPSHOT_MAX = 1 << 20
+# The operations of the one K1 probe run: generate the volatile key, sign,
+# recover its public key. Any other record is an operation K1 does not make.
+K1_OPS = ("key_generate", "sign", "pub_key_recovery")
 UNIT_STATE = {"LoadState": "loaded", "ActiveState": "active", "SubState": "running"}
 LS_LINE = re.compile(r"([a-zA-Z-])([rwxsStT-]{9})([.+@]?)")
 RULE_KEY = re.compile(r'([A-Z]+)(==|\+=|=)"([^"]*)"')
@@ -98,7 +108,10 @@ def read_bytes(capture, name):
 
 
 def text_lines(capture, name):
-    data = read_bytes(capture, name)
+    return decode_lines(name, read_bytes(capture, name))
+
+
+def decode_lines(name, data):
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as err:
@@ -249,13 +262,13 @@ def check_attestation(capture):
             f"a {ATTEST_SIG_LEN}-byte signature (not verified here)")
 
 
-def trace_records(capture, name):
-    """The JSON objects of a trace, one per line; other lines are skipped
-    (skh-policy-check.py refuses them)."""
+def trace_records(name, data):
+    """The JSON objects of a trace snapshot, one per line; other lines are
+    skipped (skh-policy-check.py refuses them)."""
     import json
 
     records = []
-    for line in text_lines(capture, name):
+    for line in decode_lines(name, data):
         try:
             rec = json.loads(line)
         except ValueError:
@@ -265,19 +278,20 @@ def trace_records(capture, name):
     return records
 
 
-def policy_check(capture, name, op, want=0):
-    """Pass the trace through skh-policy-check.py and require an `op` record
-    whose exit is the JSON integer `want`; an exit-4 record must send no flag."""
+def policy_check(name, data, op, want=0):
+    """Pass the trace snapshot `data` through skh-policy-check.py on its
+    standard input, never the path, so the policy and the checks after it
+    judge the same bytes; require an `op` record whose exit is the JSON
+    integer `want`; an exit-4 record must send no flag."""
     import json
 
-    path = capture / name
-    proc = subprocess.run([sys.executable, "-I", str(POLICY_CHECK), str(path)],
+    proc = subprocess.run([sys.executable, "-I", str(POLICY_CHECK), "/dev/stdin"], input=data,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
     out = proc.stdout.decode("utf-8", "replace").strip().splitlines()
     if proc.returncode != 0:
         raise Failed(f"{name}: skh-policy-check exit {proc.returncode}: " + (out[-1] if out else "no output"))
     found = False
-    for rec in trace_records(capture, name):
+    for rec in trace_records(name, data):
         if rec.get("op") != op:
             continue
         if "exit" not in rec:
@@ -299,9 +313,9 @@ def policy_check(capture, name, op, want=0):
 
 
 def check_trace(capture):
-    details = [policy_check(capture, "b2-trace.jsonl", "attest")]
+    details = [policy_check("b2-trace.jsonl", read_bytes(capture, "b2-trace.jsonl"), "attest")]
     if present(capture, "b4-trace.jsonl"):
-        details.append(policy_check(capture, "b4-trace.jsonl", "sign"))
+        details.append(policy_check("b4-trace.jsonl", read_bytes(capture, "b4-trace.jsonl"), "sign"))
     return "; ".join(details)
 
 
@@ -403,32 +417,80 @@ def regular_inputs(capture, what, names):
         raise Failed(f"{what}, nothing opened: " + "; ".join(faults))
 
 
+def read_snapshot(capture, name, limit=SNAPSHOT_MAX, why=""):
+    """The one read of a K1, K2 or B3 file, after regular_inputs: opened with
+    O_NOFOLLOW and O_NONBLOCK and judged by fstat on that descriptor, so an
+    entry replaced by a symbolic link or a FIFO after the lstat is refused,
+    never followed and never waited on. At most `limit` bytes are read; a
+    longer file fails. Every check of the step judges these bytes, and no
+    check opens the path again."""
+    flags = (os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+             | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOCTTY", 0))
+    try:
+        fd = os.open(capture / name, flags)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            raise Failed(f"{name} is not a regular file when opened (a symbolic link); not read") from err
+        raise Failed(f"{name}: {err.strerror or err}") from err
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Failed(f"{name} is not a regular file when opened; not read")
+        chunks, total = [], 0
+        while True:
+            chunk = os.read(fd, min(1 << 16, limit + 1 - total))
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > limit:
+                raise Failed(f"{name} is larger than {limit} bytes{why}")
+    except OSError as err:
+        raise Failed(f"{name}: {err.strerror or err}") from err
+    finally:
+        os.close(fd)
+
+
 def k1_split_unconfigured(capture):
     """K1 runs only after B3 read that no counter split is configured."""
     regular_inputs(capture, "K1 needs B3 first", ("b3-split.txt",))
-    lines = [line.strip() for line in text_lines(capture, "b3-split.txt")]
+    data = read_snapshot(capture, "b3-split.txt")
+    lines = [line.strip() for line in decode_lines("b3-split.txt", data)]
     if lines != ["counter_split=unconfigured"]:
         raise Failed("K1 needs B3 to read counter_split=unconfigured; b3-split.txt reads "
                      + (" | ".join(lines) if lines else "nothing"))
 
 
-def k1_key_id(capture):
-    """The one integer key_id of the sign and pub_key_recovery records that exited 0."""
+def k1_key_id(records):
+    """The one integer key_id of the sign and pub_key_recovery records that
+    exited 0, and of the probe's key_generate record when it is there. The
+    trace holds the operations of the one probe run only (K1_OPS), at most
+    one key_generate: any other record, a key_delete or a key_update among
+    them, is an operation K1 does not make and fails the step."""
     import json
 
+    others = sorted({str(rec.get("op")) for rec in records if rec.get("op") not in K1_OPS})
+    if others:
+        raise Failed("k1-trace.jsonl: records " + ", ".join(others) + ", an operation K1 does not make; "
+                     "the trace holds only " + ", ".join(K1_OPS))
+    gens = [rec for rec in records if rec.get("op") == "key_generate"]
+    if len(gens) > 1:
+        raise Failed(f"k1-trace.jsonl: {len(gens)} key_generate records, at most one expected")
     ids = set()
-    for op in ("sign", "pub_key_recovery"):
-        for rec in trace_records(capture, "k1-trace.jsonl"):
-            if rec.get("op") != op or type(rec.get("exit")) is not int or rec["exit"] != 0:
-                continue
-            if "key_id" not in rec:
-                raise Failed(f"k1-trace.jsonl: a {op} record that exited 0 has no key_id")
-            if type(rec["key_id"]) is not int:
-                raise Failed(f"k1-trace.jsonl: a {op} record that exited 0 has key_id "
-                             f"{json.dumps(rec['key_id'])}, expected an integer")
-            ids.add(rec["key_id"])
+    for rec in records:
+        if rec.get("op") == "key_generate" and (type(rec.get("exit")) is not int or rec["exit"] != 0):
+            raise Failed(f"k1-trace.jsonl: the key_generate record exit {json.dumps(rec.get('exit'))}, "
+                         "expected the integer 0")
+        if type(rec.get("exit")) is not int or rec["exit"] != 0:
+            continue
+        op = rec["op"]
+        if "key_id" not in rec:
+            raise Failed(f"k1-trace.jsonl: a {op} record that exited 0 has no key_id")
+        if type(rec["key_id"]) is not int:
+            raise Failed(f"k1-trace.jsonl: a {op} record that exited 0 has key_id "
+                         f"{json.dumps(rec['key_id'])}, expected an integer")
+        ids.add(rec["key_id"])
     if len(ids) != 1:
-        raise Failed("k1-trace.jsonl: the sign and pub_key_recovery records that exited 0 name keys "
+        raise Failed("k1-trace.jsonl: the records that exited 0 name keys "
                      + ", ".join(str(i) for i in sorted(ids)) + "; one key expected")
     return ids.pop()
 
@@ -439,16 +501,18 @@ def check_k1(capture):
         raise Skipped("K1 not captured (physical board; owner question Q6)")
     regular_inputs(capture, "K1 not judged", names)
     k1_split_unconfigured(capture)
-    sig = read_bytes(capture, "k1-sig.bin")
+    sig = read_snapshot(capture, "k1-sig.bin")
     if len(sig) != K1_SIG_LEN:
         raise Failed(f"k1-sig.bin is {len(sig)} bytes, not {K1_SIG_LEN}")
-    xy = read_bytes(capture, "k1-pub.bin")
+    xy = read_snapshot(capture, "k1-pub.bin")
     if len(xy) != K1_PUB_LEN:
         raise Failed(f"k1-pub.bin is {len(xy)} bytes, not {K1_PUB_LEN}")
-    msg = read_bytes(capture, "k1-msg.bin")
-    details = [policy_check(capture, "k1-trace.jsonl", "sign"),
-               policy_check(capture, "k1-trace.jsonl", "pub_key_recovery")]
-    key_id = k1_key_id(capture)
+    msg = read_snapshot(capture, "k1-msg.bin", ELE_MSG_MAX,
+                        ", the most ele_client signs (ELE_MSG_MAX); not verified")
+    trace = read_snapshot(capture, "k1-trace.jsonl")
+    details = [policy_check("k1-trace.jsonl", trace, "sign"),
+               policy_check("k1-trace.jsonl", trace, "pub_key_recovery")]
+    key_id = k1_key_id(trace_records("k1-trace.jsonl", trace))
     openssl_verify(sig, xy, msg)
     return (f"{K1_SIG_LEN}-byte signature of key {key_id} verifies over k1-msg.bin as ECDSA P-384 "
             "with SHA-384, after B3 read counter_split=unconfigured; " + "; ".join(details))
@@ -464,10 +528,11 @@ def check_k2(capture):
     if not captured(capture, names):
         raise Skipped("K2 not captured (physical board)")
     regular_inputs(capture, "K2 not judged", names)
-    detail = policy_check(capture, "k2-trace.jsonl", "key_generate", want=UNSUPPORTED_EXIT)
+    trace = read_snapshot(capture, "k2-trace.jsonl")
+    detail = policy_check("k2-trace.jsonl", trace, "key_generate", want=UNSUPPORTED_EXIT)
     # The refusal reaches no enclave call: any other record is a request
     # that went further.
-    records = trace_records(capture, "k2-trace.jsonl")
+    records = trace_records("k2-trace.jsonl", trace)
     if len(records) != 1:
         raise Failed(f"k2-trace.jsonl: {len(records)} operation records, expected only the one "
                      f"key_generate refused with exit {UNSUPPORTED_EXIT}")
@@ -478,13 +543,23 @@ def check_k2(capture):
             faults.append(f"no {field}, expected the explicit empty list")
         elif rec[field] != []:
             faults.append(f"{field} {json.dumps(rec[field])}, expected []")
+    # Both come from the enclave's acknowledgement (ele_trace.c), which the
+    # exit-4 refusal never receives: a warning or a split is a reply that
+    # contradicts the refusal.
+    if "warnings" not in rec:
+        faults.append("no warnings, expected the explicit empty list")
+    elif type(rec["warnings"]) is not list or rec["warnings"] != []:
+        faults.append(f"warnings {json.dumps(rec['warnings'])}, expected [] (no enclave reply)")
+    if rec.get("counter_split", None) is not False:
+        faults.append(f"counter_split {json.dumps(rec.get('counter_split'))}, expected false (no enclave reply)")
     if "key_id" in rec:
         faults.append(f"key_id {json.dumps(rec['key_id'])}, a refused generate returns no key")
     if rec.get("claimed") != "not-committed":
         faults.append(f"claimed {json.dumps(rec.get('claimed'))}, expected \"not-committed\"")
     if faults:
         raise Failed("k2-trace.jsonl: the key_generate record has " + "; ".join(faults))
-    return detail + f" refused with exit {UNSUPPORTED_EXIT}, no flag sent or acknowledged, no key, not committed"
+    return detail + (f" refused with exit {UNSUPPORTED_EXIT}, no flag sent or acknowledged, no warning, "
+                     "no counter split, no key, not committed")
 
 
 def parse_args(argv):

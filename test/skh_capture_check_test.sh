@@ -286,6 +286,98 @@ d=$(k_dir); printf '%s\n' "$k2_head,$k2_tail" >"$d/k2-trace.jsonl"
 expect_fail "a K2 record without ack_flags" k2-unsupported "$d" "no ack_flags, expected the explicit empty list"
 d=$(k_dir); printf '%s\n' "$k2_line" '{"api":"hsm","op":"attest","exit":0}' >"$d/k2-trace.jsonl"
 expect_fail "a K2 trace with a second operation record" k2-unsupported "$d" "2 operation records"
+# The refusal never reaches the enclave: a warning or a split is a reply.
+d=$(k_dir); printf '%s\n' "$k2_head,\"ack_flags\":[],\"warnings\":[\"counter\"],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}" \
+	>"$d/k2-trace.jsonl"
+expect_fail "a K2 record with a warning" k2-unsupported "$d" 'warnings ["counter"], expected []'
+d=$(k_dir); printf '%s\n' "$k2_head,\"ack_flags\":[],\"counter_split\":false,\"claimed\":\"not-committed\",\"exit\":4}" \
+	>"$d/k2-trace.jsonl"
+expect_fail "a K2 record without warnings" k2-unsupported "$d" "no warnings, expected the explicit empty list"
+d=$(k_dir); printf '%s\n' "$k2_head,\"ack_flags\":[],\"warnings\":[],\"counter_split\":true,\"claimed\":\"not-committed\",\"exit\":4}" \
+	>"$d/k2-trace.jsonl"
+expect_fail "a K2 record with counter_split true" k2-unsupported "$d" "counter_split true, expected false"
+d=$(k_dir); printf '%s\n' "$k2_head,\"ack_flags\":[],\"warnings\":[],\"counter_split\":0,\"claimed\":\"not-committed\",\"exit\":4}" \
+	>"$d/k2-trace.jsonl"
+expect_fail "a K2 record with counter_split 0" k2-unsupported "$d" "counter_split 0, expected false"
+
+# The K1 trace holds the one probe run: generate, sign, pub_key_recovery.
+k1_gen='{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":7,"claimed":"not-committed","exit":0}'
+k1_sign='{"api":"hsm","op":"sign","key_id":7,"exit":0}'
+k1_pub='{"api":"hsm","op":"pub_key_recovery","key_id":7,"exit":0}'
+d=$(k_dir); printf '%s\n' "$k1_gen" "$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
+expect_pass "a K1 trace with the probe's generate" "$d"
+d=$(k_dir); printf '%s\n' "$k1_gen" "$k1_gen" "$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
+expect_fail "a K1 trace with two generates" k1-signature "$d" "2 key_generate records, at most one expected"
+d=$(k_dir); printf '%s\n' \
+	'{"api":"hsm","op":"key_generate","generated_in":"enclave","request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"key_id":8,"claimed":"not-committed","exit":0}' \
+	"$k1_sign" "$k1_pub" >"$d/k1-trace.jsonl"
+expect_fail "a K1 generate of another key" k1-signature "$d" "name keys 7, 8; one key expected"
+d=$(k_dir); printf '%s\n' "$k1_sign" "$k1_pub" \
+	'{"api":"hsm","op":"key_delete","key_id":7,"request_flags":[],"ack_flags":[],"warnings":[],"counter_split":false,"claimed":"committed-not-rollback-protected","exit":0}' \
+	>"$d/k1-trace.jsonl"
+expect_fail "a K1 trace with a committed key_delete" k1-signature "$d" "records key_delete, an operation K1 does not make"
+d=$(k_dir); printf '%s\n' "$k1_sign" "$k1_pub" '{"api":"hsm","op":"attest","exit":0}' >"$d/k1-trace.jsonl"
+expect_fail "a K1 trace with an attest" k1-signature "$d" "records attest, an operation K1 does not make"
+
+# A message larger than ele_client signs (ELE_MSG_MAX, 65536 bytes) fails K1
+# before openssl, even with a good signature over it; 65536 bytes pass.
+k1_resign() { # k1_resign <dir>: sign <dir>/k1-msg.bin with the test key into <dir>/k1-sig.bin
+	openssl dgst -sha384 -sign "$k1/key.pem" -out "$1/sig.der" "$1/k1-msg.bin"
+	python3 -I -c '
+import sys
+der = open(sys.argv[1] + "/sig.der", "rb").read()
+def integer(buf, at):
+    n = buf[at + 1]
+    return int.from_bytes(buf[at + 2:at + 2 + n], "big"), at + 2 + n
+r, at = integer(der, 2)
+s, _ = integer(der, at)
+open(sys.argv[1] + "/k1-sig.bin", "wb").write(r.to_bytes(48, "big") + s.to_bytes(48, "big"))
+' "$1"
+	rm "$1/sig.der"
+}
+d=$(k_dir); binfile "$d/k1-msg.bin" 'bytes(range(256)) * 256'; k1_resign "$d"
+expect_pass "a 65536-byte K1 message" "$d"
+d=$(k_dir); binfile "$d/k1-msg.bin" 'bytes(range(256)) * 256 + b"x"'; k1_resign "$d"
+expect_fail "a 65537-byte K1 message" k1-signature "$d" "k1-msg.bin is larger than 65536 bytes, the most ele_client signs (ELE_MSG_MAX); not verified"
+
+# An input replaced after the type check is judged on the opened descriptor:
+# a FIFO is not waited on and a symbolic link is not followed.
+# swap.py <checker> <dir> <file> fifo|link <step> <k1>: replace <file> once
+# the step's regular_inputs passed, then run the checker on <dir>.
+cat >"$work/swap.py" <<'EOF'
+import importlib.util, os, sys
+check, d, name, kind, step, k1 = sys.argv[1:7]
+spec = importlib.util.spec_from_file_location("skh_capture_check", check)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+orig = mod.regular_inputs
+def swapped(capture, what, names):
+    orig(capture, what, names)
+    if what == step + " not judged":
+        path = os.path.join(d, name)
+        os.unlink(path)
+        if kind == "fifo":
+            os.mkfifo(path)
+        else:
+            os.symlink(os.path.join(k1, name), path)
+mod.regular_inputs = swapped
+sys.exit(mod.main(["skh-capture-check", d]))
+EOF
+for swap in "k1-msg.bin fifo K1 k1-signature" "k1-trace.jsonl link K1 k1-signature" "k2-trace.jsonl fifo K2 k2-unsupported" \
+	"k2-trace.jsonl link K2 k2-unsupported"; do
+	# shellcheck disable=SC2086 # four words: file, kind, step, check
+	set -- $swap
+	if [ "$2" = fifo ]; then want="$1 is not a regular file when opened; not read"; else
+		want="$1 is not a regular file when opened (a symbolic link); not read"; fi
+	d=$(k_dir); rc=0; timeout 20 python3 -I "$work/swap.py" "$check" "$d" "$1" "$2" "$3" "$k1" >"$work/out" 2>&1 || rc=$?
+	if [ "$rc" = 124 ]; then
+		echo "FAIL $1 replaced by a $2 after the check: the checker hung"; fail=1
+	elif [ "$rc" = 1 ] && grep -q "^FAIL $4: " "$work/out" && grep -qF -- "$want" "$work/out"; then
+		echo "ok   $1 replaced by a $2 after the check fails $3"
+	else
+		echo "FAIL $1 replaced by a $2 after the check: rc=$rc"; cat "$work/out"; fail=1
+	fi
+done
 
 # An unusable TMPDIR fails K1 with a message; K2 and the summary still run.
 d=$(k_dir); : >"$work/notadir"
