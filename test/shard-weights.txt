@@ -16,7 +16,7 @@
 203 test/code_review_vendor_test.sh
 167 test/ahab_accept_test.sh spsdk
 236 test/boot_image_test.sh spsdk
-230 test/boot_image_sign_test.sh spsdk noisy
+260 test/boot_image_sign_test.sh spsdk noisy
 30 test/no_lifecycle?close_test.sh
 192 test/sm_build_test.sh
 231 test/code_review_workflow_test.sh noisy
@@ -25,7 +25,7 @@
 55 test/runner_labels_test.sh
 45 test/xkms_board_tools_burnin_test.sh
 36 test/xkms_board_tools_deploy_rollback_test.sh
-71 test/ahab_sign_test.sh spsdk
+98 test/ahab_sign_test.sh spsdk
 38 test/platform_image_xkmsd_test.sh
 24 test/xkms_board_tools_suite_test.sh
 286 test/ahab_wic_place_test.sh spsdk noisy
@@ -46,7 +46,7 @@
 8 test/platform_image_recipe_check_test.sh
 7 test/sm_pd_map_test.sh
 1 test/sm_scmi_check_test.sh
-33 test/ahab_hsm_test.sh spsdk
+70 test/ahab_hsm_test.sh spsdk
 20 test/ahab_key_set_test.sh spsdk
 4 test/ahab_rm_layout_test.sh
 22 test/board_rescue_test.sh
@@ -162,7 +162,7 @@
 3 test/sm_monitor_check_test.sh
 1 test/spec_roadmap_check_test.sh
 1 test/spsdk_venv_check_test.sh
-41 test/srk_hash_check_test.sh spsdk
+54 test/srk_hash_check_test.sh spsdk
 39 test/srk_denylist_test.sh spsdk
 2 test/tamper_event_vectors_check_test.sh
 1 test/toolchain_image_test.sh

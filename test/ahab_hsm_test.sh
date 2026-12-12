@@ -12,7 +12,10 @@
 #       key on any other curve;
 #   (f) the run leaves no new or changed file in the clone;
 #   (g) the export runs with --no-fuse-scripts, and a fuse script found after
-#       it fails the run.
+#       it fails the run;
+#   (h) AHAB_TEST_CURVE secp256r1 and secp384r1: the run signs through the HSM
+#       with the key set's hash (SHA-256, SHA-384) and the container verifies;
+#       any other curve is refused by name before a key is made.
 set -euo pipefail
 # shellcheck source=test/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -172,6 +175,26 @@ else
 	fail "(g) nxpimage ahab export is called with --no-fuse-scripts" "$(cat "$TMP_ROOT/export-args" 2>/dev/null || echo 'export not reached')"
 fi
 expect "(g) a run that found a fuse script hands back no container" [ ! -e "$TMP_ROOT/fuse-out" ]
+
+# (h) The test PKI's curve is AHAB_TEST_CURVE: on each curve the HSM signs a
+# digest of the key set's hash and the container it hands back verifies.
+for curve in secp256r1 secp384r1; do
+	case "$curve" in secp256r1) bits=256 ;; *) bits=384 ;; esac
+	cout="$TMP_ROOT/curve-$curve"
+	run env AHAB_TEST_CURVE="$curve" AHAB_OUT_DIR="$cout" "$HSMSIGN"
+	check "(h) $curve: the run signs a SHA-$bits digest through the test HSM" 0 \
+		"custody: no private key in the build directory (after export)" \
+		"test HSM: signed a SHA-$bits digest" "verify: OK (HSM-signed Cortex-M7 container)" "ahab-hsm-test: OK"
+	if [ -s "$cout/m7-container.bin" ]; then
+		run "$SIGN" verify "$cout/m7-container.bin"
+		check "(h) $curve: the handed-back HSM-signed container passes nxpimage ahab verify" 0 "verify: OK"
+	else
+		fail "(h) $curve: the run handed back no container in AHAB_OUT_DIR"
+	fi
+done
+run env AHAB_TEST_CURVE=secp521r1 "$HSMSIGN"
+check "(h) AHAB_TEST_CURVE=secp521r1 is refused by name" nonzero "AHAB_TEST_CURVE=secp521r1"
+if [[ "$OUT" == *"test HSM:"* ]]; then fail "(h) the refused curve started a test HSM" "$OUT"; fi
 
 # (f)
 changed=$(find "$ROOT" -path "$ROOT/.git" -prune -o -newer "$stamp" -print)

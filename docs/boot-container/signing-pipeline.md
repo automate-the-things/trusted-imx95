@@ -29,9 +29,14 @@ Set `AHAB_OUT_DIR` to keep a copy of the signed `container.bin`; nothing else le
 
 What one run does, in a `mktemp -d` work directory outside the clone that is removed on exit:
 
-1. `nxpcrypto key generate -k secp384r1` writes four test SRKs (`srkN.pem`, `srkN.pub`).
-2. `nxpimage ahab export -c container.yaml --no-fuse-scripts` builds and signs the container from
-   [scripts/ahab/container.yaml](../../scripts/ahab/container.yaml) with SRK 0.
+1. `nxpcrypto key generate -k <curve>` writes four test SRKs (`srkN.pem`, `srkN.pub`). The curve is
+   `AHAB_TEST_CURVE`, `secp256r1` or `secp384r1` (default `secp384r1`); any other value is refused by
+   name before a key is made. The same variable sets the test PKI's curve of `sign-test.sh`,
+   `hsm-sign-test.sh` and `boot-image.sh`, and the throwaway signer's curve of `srk-hash-check.sh`.
+2. [scripts/ahab/key-set.py](../../scripts/ahab/key-set.py) reads the four public SRKs, and its
+   `hash_type` (`sha256` for P-256, `sha384` for P-384) goes into every image entry of the work copy of
+   [scripts/ahab/container.yaml](../../scripts/ahab/container.yaml). `nxpimage ahab export -c
+   container.yaml --no-fuse-scripts` builds and signs the container from it with SRK 0.
 3. No `.bcf` fuse script is written, and the run fails if one is present after the export.
 4. `nxpimage ahab verify` checks the container.
 5. The run prints the SRK table hash, labelled as for this test PKI only. It is not a value for any
@@ -67,7 +72,7 @@ load and entry address match the yaml, and that a flipped payload byte is reject
 | `load_address` | `0x0` | the M7's own view of its TCM (`m7-container.yaml`) |
 | `entry_point` | `0x303C0000` | the TCM seen from the system bus (`m7-container.yaml`) |
 | `image_type` | `executable` | `m7_image.bin` is firmware the core runs |
-| `hash_type` | `sha384` | the test PKI's P-384 (this page) |
+| `hash_type` | `sha384` | the default test PKI's P-384; the run writes the key set's hash (`sha256` for P-256) |
 
 The TCM lies in the M7MIX ranges the System Manager grants the M7
 ([system-manager-config/build.md](../system-manager-config/build.md) §5). Whether the M7 image runs from TCM or DDR is open, a question for the owner; this container uses the TCM.
@@ -82,17 +87,20 @@ The `boot-container` row of [SPEC.md](../SPEC.md) signs containers with keys hel
 AN14471's model for the custody of the signing keys (AN14471 §3.1, §3.6). `make ahab-hsm-test`
 (`scripts/ahab/hsm-sign-test.sh`) tests that model with the test PKI, before any real HSM:
 
-1. Four test SRKs are generated in an "HSM" directory (`mktemp -d`, outside the clone). Only the four
-   public keys move to the build directory, a second `mktemp -d`.
+1. Four test SRKs on the `AHAB_TEST_CURVE` curve (default `secp384r1`) are generated in an "HSM"
+   directory (`mktemp -d`, outside the clone). Only the four public keys move to the build directory,
+   a second `mktemp -d`, where `key-set.py` reads the key set's hash from them.
 2. [scripts/ahab/test-hsm.py](../../scripts/ahab/test-hsm.py), a test stand-in for the HSM, holds
    SRK 0's private key and serves SPSDK 3.14.1's `proxy` signature provider (REST API 2.0) on
-   the loopback interface, on an ephemeral port. It signs only a pre-hashed SHA-384 digest: it never sees the
-   container.
+   the loopback interface, on an ephemeral port. It signs only a pre-hashed digest of its key's curve
+   hash (SHA-256 for P-256, SHA-384 for P-384): it never sees the container.
 3. The M7 configuration ([m7-container.yaml](../../scripts/ahab/m7-container.yaml)) has its `signer`
-   set to `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=sha384`.
+   set to `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=<hash>` and its `hash_type`
+   to `<hash>`, the key set's hash (`prehash=sha384` for the default P-384 set).
    `nxpimage ahab export` signs through the HSM, and `nxpimage ahab verify` checks the container.
 4. The run fails when the build directory holds a private key, before or after the export, or when
-   the HSM logged no SHA-384 sign request.
+   the HSM logged no sign request of the key set's hash (`sign <hash> <digest>`, the digest 64 hex
+   digits for SHA-256 and 96 for SHA-384).
 
 `test/ahab_hsm_test.sh` (in `make test`) also checks that a flipped payload byte is rejected, that an
 HSM holding a key other than the used SRK (`--hsm-key 1`) and no HSM at all (`--no-hsm`) both fail the
@@ -109,7 +117,7 @@ signer, never with a key file the build can read. Its settings come from the env
 
 | Variable | Value |
 |---|---|
-| `BI_SIGNER` | an SPSDK 3.14.1 signature provider string, e.g. `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=sha384` |
+| `BI_SIGNER` | an SPSDK 3.14.1 signature provider string, e.g. `type=proxy;host=<hsm-host>;port=<port>;url_prefix=api;prehash=sha384` for a P-384 SRK set (`prehash=sha256` for P-256); a `prehash=` other than the SRK set's is refused |
 | `BI_SRK_PUBKEYS` | the four SRK public keys, space-separated, SRK 0 first (the one `BI_SIGNER` signs with) |
 | `BI_POLICY` | the reviewed policy file `accept.sh` checks the image against; there is no default |
 | `BI_OUT` | where the outputs go (Make default `out/boot-image`, git-ignored) |
@@ -118,6 +126,12 @@ The inputs are given as `boot-image-inputs.sh` options (`BI_PLATFORM_IMAGE`, `BI
 Make, or any input option on the script's command line). V1, the vendor's ELE container, is included as
 delivered; it is not re-signed.
 
+The SRK type and the hash come from the key set, not from `scripts/ahab/boot-image.yaml`:
+`scripts/ahab/key-set.py` reads `BI_SRK_PUBKEYS` before anything is signed, and its `hash_type`
+(`sha256` for ECDSA P-256, `sha384` for P-384, `sha512` for P-521) goes into every image entry of O1
+and O2 in the work copy of the configuration (the committed file keeps `sha384`; V1 is taken whole and
+not touched).
+
 The run refuses, before anything is signed:
 
 - an unset `BI_SIGNER`, `BI_SRK_PUBKEYS`, `BI_POLICY` or `BI_OUT`, and a missing or unreadable policy file;
@@ -125,6 +139,10 @@ The run refuses, before anything is signed:
   key file or a file the check cannot read;
 - a private key among `BI_SRK_PUBKEYS`, a file there the check cannot read, or other than four public
   keys;
+- an SRK set `key-set.py` refuses: keys that differ in type or curve, or a key that is not ECDSA
+  P-256, P-384 or P-521;
+- a `prehash=` field in `BI_SIGNER` other than the key set's hash (a `BI_SIGNER` without one is passed
+  as given);
 - any input that `boot-image-inputs.sh --check --require-real` does not take as real and pinned (a
   stand-in is never signed);
 - an SRK table hash on the deny list (`scripts/ahab/srk-denylist.py`).
@@ -142,6 +160,7 @@ is in [boot-image.md](boot-image.md)):
 - `srk-table-hash.txt`, the SRK table hash of the four public keys;
 - `inputs.txt`, as `boot-image-inputs.sh --collect` wrote it;
 - `record.txt`: the `nxpimage`, Python and SPSDK venv versions, the signer type (not its address), the
+  SRK type and curve (`srk_type ecdsa <curve>`) and the hash (`hash_type <hash>`) of the key set, the
   digests of the configuration, manifest, policy, each SRK public key, each input and the image, and the
   SRK table hash;
 - `SHA256SUMS` of the four files above.
@@ -152,7 +171,9 @@ No key, fuse script or policy value is written into the tree.
 outside the clone: a vendor-signed test V1, fixtures that the input check takes as real, and
 `scripts/ahab/test-hsm.py` on loopback (ephemeral port) as the signer. A test-only policy comes from a
 reference image (`boot-image.sh policy`). The test checks that the image is accepted, and that each
-refusal above and a foreign `SRK_TABLE_HASH` write nothing. Private keys (a nested PEM key, an
+refusal above and a foreign `SRK_TABLE_HASH` write nothing. A second run signs with a P-256 SRK set
+(its own reference policy and test signer): `rm-layout-check.py` reads SHA-256 image hashes and 32-byte
+signature coordinates in O1 and O2, and `msg-sig-check.py` accepts both signatures. Private keys (a nested PEM key, an
 OpenSSH key, a DER PKCS#8 key) and an unreadable file are planted in the work directory through a
 `mktemp` shim, so the scan is tested on the real script path; the unreadable-file cases are skipped
 when the test runs as root.
