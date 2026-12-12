@@ -117,7 +117,7 @@ vout=$("$bin" -version 2>&1) || die "xkmsd -version failed"
 # ignores an -X symbol the binary does not have, so the fields are read back
 # and compared exactly: the version to PV, the commit to the full SRCREV. A
 # missing or other value fails (a version line alone is not enough).
-got_ver= got_rev=
+got_ver='' got_rev=''
 while IFS= read -r vline; do
 	vline=${vline#"${vline%%[![:space:]]*}"}
 	case $vline in
